@@ -83,7 +83,6 @@ func TestX402DiscoveryStatsPriceUsesOwnPath(t *testing.T) {
 	srv.paymentGate = NewPaymentGate(PaymentGateConfig{
 		PriceSats:      100,
 		PayeeScriptHex: testPayeeScript(t),
-		NonceProvider:  &DevNonceProvider{},
 		EndpointPrices: map[string]int{
 			"/status": 10,
 			"/stats":  50,

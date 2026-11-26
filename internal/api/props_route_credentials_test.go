@@ -58,19 +58,6 @@ func serveRouteCase(srv *Server, row pricedRouteCase, headers map[string]string)
 	return w
 }
 
-func challengeForRoute(t *testing.T, srv *Server, row pricedRouteCase) *X402Challenge {
-	t.Helper()
-	w := serveRouteCase(srv, row, nil)
-	if w.Code != http.StatusPaymentRequired {
-		t.Fatalf("challenge status = %d: %s", w.Code, w.Body.String())
-	}
-	var challenge X402Challenge
-	if err := json.Unmarshal(w.Body.Bytes(), &challenge); err != nil {
-		t.Fatalf("decode challenge: %v", err)
-	}
-	return &challenge
-}
-
 func TestRouteCredentialPropertyPricedRoutesRejectNoCredential(t *testing.T) {
 	srv := testServerWithPaymentGate(t, 100)
 	for _, row := range pricedRouteCases() {
@@ -101,7 +88,7 @@ func TestRouteCredentialPropertyPaymentsReachAllowedRoutes(t *testing.T) {
 		{"publish", http.MethodPost, "/data", []byte(`{}`)},
 		{"broadcast", http.MethodPost, "/broadcast", []byte("not-a-beef")},
 	}
-	for _, kind := range []string{"proof", "direct", "brc121"} {
+	for _, kind := range []string{"direct", "brc121"} {
 		for _, row := range rows {
 			t.Run(kind+"/"+row.name, func(t *testing.T) {
 				var w *httptest.ResponseRecorder
@@ -119,13 +106,7 @@ func TestRouteCredentialPropertyPaymentsReachAllowedRoutes(t *testing.T) {
 					srv.paymentGate.arcClient = usePaymentTransport(t, func(r *http.Request) (*http.Response, error) {
 						return arcJSONResponse(t, r, "SEEN_ON_NETWORK"), nil
 					})
-					headers := map[string]string{}
-					if kind == "proof" {
-						ch := challengeForRoute(t, srv, row)
-						headers[HeaderX402Proof] = buildProof(t, ch, 100, testPayeeScript(t))
-					} else {
-						headers[HeaderBSVPayment] = signedEFPaying(t, paidOut{testPayeeScript(t), 100})
-					}
+					headers := map[string]string{HeaderBSVPayment: signedEFPaying(t, paidOut{testPayeeScript(t), 100})}
 					w = serveRouteCase(srv, row, headers)
 				}
 				if w.Code == http.StatusPaymentRequired || w.Code == http.StatusUnauthorized || w.Code == http.StatusServiceUnavailable {

@@ -158,7 +158,7 @@ func TestPaymentPropertyDirectUnknownParentIsClearlyRefused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pg := NewPaymentGate(PaymentGateConfig{PriceSats: 100, PayeeScriptHex: payee, NonceProvider: &DevNonceProvider{}, ARCClient: arc})
+	pg := NewPaymentGate(PaymentGateConfig{PriceSats: 100, PayeeScriptHex: payee, ARCClient: arc})
 	_, err = pg.verifyDirectPayment(context.Background(), hex.EncodeToString(ef), []Payee{{Role: "infrastructure", LockingScriptHex: payee, AmountSats: 100}})
 	if err == nil || !strings.Contains(err.Error(), "462") || !strings.Contains(err.Error(), "inputs missing or spent") || !bytes.Equal(submitted, ef) {
 		t.Fatalf("unknown parent: submitted subject %v, refusal %v", bytes.Equal(submitted, ef), err)

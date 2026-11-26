@@ -10,11 +10,16 @@ import (
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 )
 
+// TestSettlementPropertyUnderpaymentIsRejected. A third kind, "proof",
+// predated the removed X402-Proof scheme and was dropped with it: a
+// non-empty X402-Proof header is now always refused as unavailable,
+// regardless of amount, so there is no underpayment case left to pay that
+// way.
 func TestSettlementPropertyUnderpaymentIsRejected(t *testing.T) {
 	usePaymentTransport(t, func(r *http.Request) (*http.Response, error) {
 		return arcJSONResponse(t, r, "SEEN_ON_NETWORK"), nil
 	})
-	for _, kind := range []string{"proof", "direct", "brc121"} {
+	for _, kind := range []string{"direct", "brc121"} {
 		t.Run(kind, func(t *testing.T) {
 			if kind == "brc121" {
 				f := newBRC121Fix(t, 100)
@@ -31,13 +36,7 @@ func TestSettlementPropertyUnderpaymentIsRejected(t *testing.T) {
 			srv.paymentGate.arcClient = usePaymentTransport(t, func(r *http.Request) (*http.Response, error) {
 				return arcJSONResponse(t, r, "SEEN_ON_NETWORK"), nil
 			})
-			headers := map[string]string{}
-			if kind == "proof" {
-				challenge := getChallenge(t, srv, http.MethodGet, "/stats")
-				headers[HeaderX402Proof] = buildProof(t, challenge, 99, testPayeeScript(t))
-			} else {
-				headers[HeaderBSVPayment] = signedEFPaying(t, paidOut{testPayeeScript(t), 99})
-			}
+			headers := map[string]string{HeaderBSVPayment: signedEFPaying(t, paidOut{testPayeeScript(t), 99})}
 			w := getWithHeaders(srv, "/stats", headers)
 			if w.Code != http.StatusPaymentRequired {
 				t.Fatalf("underpayment = %d %s", w.Code, w.Body.String())

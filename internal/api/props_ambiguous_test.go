@@ -12,7 +12,7 @@ import (
 )
 
 func TestAmbiguousOutcomePropertyHandlerPaths(t *testing.T) {
-	for _, kind := range []string{"proof", "direct", "brc121"} {
+	for _, kind := range []string{"direct", "brc121"} {
 		t.Run(kind, func(t *testing.T) {
 			var calls atomic.Int32
 			if kind != "brc121" {
@@ -23,10 +23,7 @@ func TestAmbiguousOutcomePropertyHandlerPaths(t *testing.T) {
 					return arcJSONResponse(t, r, "SEEN_ON_NETWORK"), nil
 				})
 			}
-			srv, f, brc, direct, raw := replayPropertyServer(t)
-			if kind == "proof" {
-				f.pg.requireMempool = true
-			}
+			srv, f, brc, direct := replayPropertyServer(t)
 			if kind == "brc121" {
 				f.pg.brc121.submit = func(_ context.Context, p *brc121Payment, _ bool) (*txrelay.ARCResponse, error) {
 					if calls.Add(1) == 1 {
@@ -38,12 +35,6 @@ func TestAmbiguousOutcomePropertyHandlerPaths(t *testing.T) {
 
 			headers := map[string]string{}
 			switch kind {
-			case "proof":
-				gate := f.pg.brc121
-				f.pg.brc121 = nil
-				challenge := getChallenge(t, srv, http.MethodGet, "/stats")
-				f.pg.brc121 = gate
-				headers[HeaderX402Proof] = proofCarrying(t, challenge, raw)
 			case "direct":
 				headers[HeaderBSVPayment] = direct
 			case "brc121":

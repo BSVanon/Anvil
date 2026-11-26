@@ -1,16 +1,11 @@
 package api
 
 import (
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"sync"
-	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/bsv-blockchain/go-sdk/chainhash"
 	"github.com/bsv-blockchain/go-sdk/script"
@@ -29,13 +24,12 @@ func testPayeeScript(t *testing.T) string {
 	return "76a91462e907b15cbf27d5425399ebf6f0fb50ebb88f1888ac"
 }
 
-// testGate creates a PaymentGate with dev nonces and a known payee script.
+// testGate creates a PaymentGate with a known payee script.
 func testGate(t *testing.T, priceSats int) *PaymentGate {
 	t.Helper()
 	return NewPaymentGate(PaymentGateConfig{
 		PriceSats:      priceSats,
 		PayeeScriptHex: testPayeeScript(t),
-		NonceProvider:  &DevNonceProvider{}, // explicit — gate won't create without it
 	})
 }
 
@@ -49,9 +43,22 @@ func testServerWithPaymentGate(t *testing.T, priceSats int) *Server {
 	return srv
 }
 
-// getChallenge makes a request and extracts the 402 challenge.
+// X402Challenge named the removed X402-Proof scheme's 402 body. It is kept
+// as an alias to the surviving direct-payment offer (payment_required.go) so
+// this file's payment-test helpers, written against the old name, still
+// compile and exercise the surviving X-Bsv-Payment path unchanged. A caller
+// that needs a field the old challenge had and the offer does not — the old
+// nonce UTXO, or the request method/path/query/header-hash binding — was
+// testing the removed scheme itself and has no equivalent here.
+type X402Challenge = directPaymentOffer
+
+// getChallenge makes a request and decodes its 402 offer. It also gives
+// srv's payment gate a test ARC client, if it has none: a direct payment
+// (what buildProof now returns) needs ARC to be accepted, where the removed
+// X402-Proof scheme's basic case did not.
 func getChallenge(t *testing.T, srv *Server, method, path string) *X402Challenge {
 	t.Helper()
+	ensureAcceptingARCClient(t, srv.paymentGate)
 	req := httptest.NewRequest(method, path, nil)
 	req.Host = "localhost"
 	w := httptest.NewRecorder()
@@ -64,143 +71,76 @@ func getChallenge(t *testing.T, srv *Server, method, path string) *X402Challenge
 	return &ch
 }
 
-// buildProof builds a spec-compliant X402Proof for a given challenge.
+// ensureAcceptingARCClient gives pg a test ARC client that reports
+// SEEN_ON_NETWORK for any submission, if it does not already have one.
+func ensureAcceptingARCClient(t *testing.T, pg *PaymentGate) {
+	t.Helper()
+	if pg == nil || pg.arcClient != nil {
+		return
+	}
+	pg.arcClient = mockARCServer(t)
+}
+
+// buildProof returns a signed X-Bsv-Payment transaction, as hex, paying
+// payeeScriptHex at least payeeSats. challenge is unused: a direct payment
+// carries no challenge binding. The name and signature are unchanged from
+// when this helper built an X402-Proof — X402-Proof was removed in v3.7.0,
+// so every one of this file's many callers now pays through the surviving
+// X-Bsv-Payment path instead, via queryWithProof (private_payment_test.go).
 func buildProof(t *testing.T, challenge *X402Challenge, payeeSats uint64, payeeScriptHex string) string {
 	t.Helper()
-
-	// Build a tx that spends the nonce UTXO and pays the payee
-	tx := transaction.NewTransaction()
-	tx.Version = 1
-
-	// Input: spend the nonce UTXO
-	nonceTxIDHash, _ := chainhash.NewHashFromHex(challenge.NonceUTXO.TxID)
-	tx.AddInput(&transaction.TransactionInput{
-		SourceTXID:       nonceTxIDHash,
-		SourceTxOutIndex: uint32(challenge.NonceUTXO.Vout),
-		SequenceNumber:   0xffffffff,
-	})
-
-	// Output: pay the payee
-	payeeScript, _ := hex.DecodeString(payeeScriptHex)
-	ls := script.Script(payeeScript)
-	tx.AddOutput(&transaction.TransactionOutput{
-		Satoshis:      payeeSats,
-		LockingScript: &ls,
-	})
-
-	rawBytes := tx.Bytes()
-	txid := tx.TxID().String()
-
-	// Compute challenge hash
-	challengeJSON, _ := json.Marshal(challenge)
-	challengeHash := sha256Hex(challengeJSON)
-
-	proof := X402Proof{
-		V:               1,
-		Scheme:          "bsv-tx-v1",
-		ChallengeSHA256: challengeHash,
-		Request: ProofRequest{
-			Method:           challenge.Method,
-			Path:             challenge.Path,
-			Query:            challenge.Query,
-			ReqHeadersSHA256: challenge.ReqHeadersSHA256,
-			ReqBodySHA256:    challenge.ReqBodySHA256,
-		},
-		Payment: ProofPayment{
-			TxID:     txid,
-			RawTxB64: base64.StdEncoding.EncodeToString(rawBytes),
-		},
-	}
-
-	proofJSON, _ := json.Marshal(proof)
-	return base64Url(proofJSON)
+	_ = challenge
+	return signedEFPaying(t, paidOut{script: payeeScriptHex, sats: payeeSats})
 }
 
 // --- Tests ---
 
-func TestX402ChallengeIssuedOn402(t *testing.T) {
-	srv := testServerWithPaymentGate(t, 100)
-	ch := getChallenge(t, srv, "GET", "/status")
-
-	if ch.V != 1 {
-		t.Fatalf("expected v=1, got %d", ch.V)
-	}
-	if ch.Scheme != "bsv-tx-v1" {
-		t.Fatalf("expected scheme=bsv-tx-v1, got %s", ch.Scheme)
-	}
-	if ch.AmountSats != 100 {
-		t.Fatalf("expected amount_sats=100, got %d", ch.AmountSats)
-	}
-	if ch.NonceUTXO == nil {
-		t.Fatal("expected nonce_utxo in challenge")
-	}
-	if ch.PayeeLockingScriptHex == "" {
-		t.Fatal("expected payee_locking_script_hex in challenge")
-	}
-	if ch.Method != "GET" {
-		t.Fatalf("expected method=GET, got %s", ch.Method)
-	}
-	if ch.Path != "/status" {
-		t.Fatalf("expected path=/status, got %s", ch.Path)
-	}
-	if ch.ExpiresAt <= time.Now().Unix() {
-		t.Fatal("expected future expires_at")
-	}
-
-	t.Logf("challenge: nonce=%s:%d price=%d expires=%d",
-		ch.NonceUTXO.TxID[:16], ch.NonceUTXO.Vout, ch.AmountSats, ch.ExpiresAt)
-}
-
-func TestX402AcceptsValidProofWithPayeeBinding(t *testing.T) {
+// TestDirectPaymentAcceptsValidPayment: a direct payment to the right payee,
+// for at least the price, is accepted and receives a receipt. Replaces
+// TestX402AcceptsValidProofWithPayeeBinding — X-Bsv-Payment has no challenge
+// to bind to, but still only accepts a payment to its own payee.
+func TestDirectPaymentAcceptsValidPayment(t *testing.T) {
 	srv := testServerWithPaymentGate(t, 100)
 	payeeScript := testPayeeScript(t)
 
-	// Get challenge
 	ch := getChallenge(t, srv, "GET", "/status")
-
-	// Build proof that pays the right payee
 	proofB64 := buildProof(t, ch, 200, payeeScript)
 
-	// Retry with proof
 	req := httptest.NewRequest("GET", "/status", nil)
 	req.Host = "localhost"
-	req.Header.Set(HeaderX402Proof, proofB64)
+	req.Header.Set(HeaderBSVPayment, proofB64)
 	w := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(w, req)
 
 	if w.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d: %s", w.Code, w.Body.String())
 	}
-
-	receiptB64 := w.Header().Get(HeaderX402Receipt)
-	if receiptB64 == "" {
+	if w.Header().Get(HeaderX402Receipt) == "" {
 		t.Fatal("expected X402-Receipt header")
 	}
-	t.Logf("payment accepted with payee binding")
 }
 
-func TestX402RejectsWrongPayee(t *testing.T) {
+func TestDirectPaymentRejectsWrongPayee(t *testing.T) {
 	srv := testServerWithPaymentGate(t, 100)
 
 	ch := getChallenge(t, srv, "GET", "/status")
 
-	// Build proof that pays a DIFFERENT script (not the node's payee)
+	// Build a payment that pays a DIFFERENT script (not the node's payee).
 	wrongPayee := "76a914000000000000000000000000000000000000000088ac"
 	proofB64 := buildProof(t, ch, 200, wrongPayee)
 
 	req := httptest.NewRequest("GET", "/status", nil)
 	req.Host = "localhost"
-	req.Header.Set(HeaderX402Proof, proofB64)
+	req.Header.Set(HeaderBSVPayment, proofB64)
 	w := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(w, req)
 
 	if w.Code != http.StatusPaymentRequired {
 		t.Fatalf("expected 402 for wrong payee, got %d: %s", w.Code, w.Body.String())
 	}
-	t.Log("correctly rejected payment to wrong payee")
 }
 
-func TestX402RejectsInsufficientPayment(t *testing.T) {
+func TestDirectPaymentRejectsInsufficientPayment(t *testing.T) {
 	srv := testServerWithPaymentGate(t, 1000)
 	payeeScript := testPayeeScript(t)
 
@@ -209,7 +149,7 @@ func TestX402RejectsInsufficientPayment(t *testing.T) {
 
 	req := httptest.NewRequest("GET", "/status", nil)
 	req.Host = "localhost"
-	req.Header.Set(HeaderX402Proof, proofB64)
+	req.Header.Set(HeaderBSVPayment, proofB64)
 	w := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(w, req)
 
@@ -218,77 +158,31 @@ func TestX402RejectsInsufficientPayment(t *testing.T) {
 	}
 }
 
-func TestX402RejectsReplayedProof(t *testing.T) {
+func TestDirectPaymentRejectsReplayedPayment(t *testing.T) {
 	srv := testServerWithPaymentGate(t, 100)
 	payeeScript := testPayeeScript(t)
 
 	ch := getChallenge(t, srv, "GET", "/status")
 	proofB64 := buildProof(t, ch, 200, payeeScript)
 
-	// First use succeeds
+	// First use succeeds.
 	req1 := httptest.NewRequest("GET", "/status", nil)
 	req1.Host = "localhost"
-	req1.Header.Set(HeaderX402Proof, proofB64)
+	req1.Header.Set(HeaderBSVPayment, proofB64)
 	w1 := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(w1, req1)
 	if w1.Code != http.StatusOK {
 		t.Fatalf("first use: expected 200, got %d", w1.Code)
 	}
 
-	// Second use (replay) must fail — challenge was consumed
+	// Second use (replay) must fail — the transaction already paid.
 	req2 := httptest.NewRequest("GET", "/status", nil)
 	req2.Host = "localhost"
-	req2.Header.Set(HeaderX402Proof, proofB64)
+	req2.Header.Set(HeaderBSVPayment, proofB64)
 	w2 := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(w2, req2)
 	if w2.Code != http.StatusPaymentRequired {
 		t.Fatalf("replay: expected 402, got %d: %s", w2.Code, w2.Body.String())
-	}
-	t.Log("correctly rejected replayed proof")
-}
-
-func TestX402RejectsWrongPath(t *testing.T) {
-	srv := testServerWithPaymentGate(t, 100)
-	payeeScript := testPayeeScript(t)
-
-	// Get challenge for /status
-	ch := getChallenge(t, srv, "GET", "/status")
-	proofB64 := buildProof(t, ch, 200, payeeScript)
-
-	// Try to use it on /headers/tip — different path
-	req := httptest.NewRequest("GET", "/headers/tip", nil)
-	req.Host = "localhost"
-	req.Header.Set(HeaderX402Proof, proofB64)
-	w := httptest.NewRecorder()
-	srv.Handler().ServeHTTP(w, req)
-
-	if w.Code != http.StatusPaymentRequired {
-		t.Fatalf("expected 402 for wrong path, got %d: %s", w.Code, w.Body.String())
-	}
-	t.Log("correctly rejected proof for wrong path")
-}
-
-func TestX402RejectsUnknownChallenge(t *testing.T) {
-	srv := testServerWithPaymentGate(t, 100)
-
-	// Build a proof with a fake challenge hash
-	proof := X402Proof{
-		V:               1,
-		Scheme:          "bsv-tx-v1",
-		ChallengeSHA256: "0000000000000000000000000000000000000000000000000000000000000000",
-		Request:         ProofRequest{Method: "GET", Path: "/status"},
-		Payment:         ProofPayment{TxID: "fake", RawTxB64: "AAAA"},
-	}
-	proofJSON, _ := json.Marshal(proof)
-
-	req := httptest.NewRequest("GET", "/status", nil)
-	req.Host = "localhost"
-	req.Header.Set(HeaderX402Proof, base64Url(proofJSON))
-	w := httptest.NewRecorder()
-	srv.Handler().ServeHTTP(w, req)
-
-	if w.Code != http.StatusPaymentRequired {
-		t.Fatalf("expected 402 for unknown challenge, got %d: %s", w.Code, w.Body.String())
 	}
 }
 
@@ -352,27 +246,6 @@ func TestX402DiscoveryShowsZeroWhenFree(t *testing.T) {
 	}
 }
 
-func TestX402ChallengeBindsToRequest(t *testing.T) {
-	srv := testServerWithPaymentGate(t, 100)
-
-	ch1 := getChallenge(t, srv, "GET", "/status")
-	ch2 := getChallenge(t, srv, "GET", "/data")
-
-	if ch1.Path == ch2.Path {
-		t.Fatal("challenges for different paths should differ")
-	}
-	if ch1.NonceUTXO.TxID == ch2.NonceUTXO.TxID {
-		t.Fatal("challenges should have different nonce UTXOs")
-	}
-
-	// Verify challenge JSON hashes differ
-	j1, _ := json.Marshal(ch1)
-	j2, _ := json.Marshal(ch2)
-	if sha256Hex(j1) == sha256Hex(j2) {
-		t.Fatal("challenge hashes should differ for different requests")
-	}
-}
-
 func TestProxyTrustFalseIgnoresXFF(t *testing.T) {
 	rl := NewRateLimiter(2, false)
 	handler := rl.Middleware(func(w http.ResponseWriter, r *http.Request) {
@@ -432,96 +305,9 @@ func TestPaymentGateNilIsNoOp(t *testing.T) {
 	}
 }
 
-func TestX402ConcurrentChallengesNoRace(t *testing.T) {
-	srv := testServerWithPaymentGate(t, 100)
-	payeeScript := testPayeeScript(t)
-
-	// Issue challenges sequentially (each modifies server state)
-	const n = 20
-	type challengeProof struct {
-		proofB64 string
-	}
-	proofs := make([]challengeProof, n)
-	for i := 0; i < n; i++ {
-		ch := getChallenge(t, srv, "GET", "/status")
-		proofs[i].proofB64 = buildProof(t, ch, 200, payeeScript)
-	}
-
-	// Redeem all proofs concurrently — this exercises the mutex
-	var wg sync.WaitGroup
-	successCount := atomic.Int32{}
-	wg.Add(n)
-	for i := 0; i < n; i++ {
-		go func(idx int) {
-			defer wg.Done()
-			req := httptest.NewRequest("GET", "/status", nil)
-			req.Host = "localhost"
-			req.Header.Set(HeaderX402Proof, proofs[idx].proofB64)
-			w := httptest.NewRecorder()
-			srv.Handler().ServeHTTP(w, req)
-			if w.Code == http.StatusOK {
-				successCount.Add(1)
-			}
-		}(i)
-	}
-	wg.Wait()
-
-	got := int(successCount.Load())
-	if got != n {
-		t.Fatalf("expected %d successful payments, got %d", n, got)
-	}
-	t.Logf("concurrent 402: %d/%d proofs redeemed concurrently without race", got, n)
-}
-
-func TestX402RejectsMutatedHeaderHash(t *testing.T) {
-	srv := testServerWithPaymentGate(t, 100)
-	payeeScript := testPayeeScript(t)
-
-	ch := getChallenge(t, srv, "GET", "/status")
-
-	// Build proof but tamper with the header hash
-	ch.ReqHeadersSHA256 = "0000000000000000000000000000000000000000000000000000000000000000"
-	proofB64 := buildProof(t, ch, 200, payeeScript)
-
-	req := httptest.NewRequest("GET", "/status", nil)
-	req.Host = "localhost"
-	req.Header.Set(HeaderX402Proof, proofB64)
-	w := httptest.NewRecorder()
-	srv.Handler().ServeHTTP(w, req)
-
-	// The proof's challenge_sha256 won't match any pending challenge (we tampered with it)
-	if w.Code != http.StatusPaymentRequired {
-		t.Fatalf("expected 402 for mutated header hash, got %d: %s", w.Code, w.Body.String())
-	}
-	t.Log("correctly rejected proof with mutated req_headers_sha256")
-}
-
-func TestX402RejectsMutatedBodyHash(t *testing.T) {
-	srv := testServerWithPaymentGate(t, 100)
-	payeeScript := testPayeeScript(t)
-
-	ch := getChallenge(t, srv, "GET", "/status")
-
-	// Build proof but tamper with the body hash
-	ch.ReqBodySHA256 = "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
-	proofB64 := buildProof(t, ch, 200, payeeScript)
-
-	req := httptest.NewRequest("GET", "/status", nil)
-	req.Host = "localhost"
-	req.Header.Set(HeaderX402Proof, proofB64)
-	w := httptest.NewRecorder()
-	srv.Handler().ServeHTTP(w, req)
-
-	if w.Code != http.StatusPaymentRequired {
-		t.Fatalf("expected 402 for mutated body hash, got %d: %s", w.Code, w.Body.String())
-	}
-	t.Log("correctly rejected proof with mutated req_body_sha256")
-}
-
 func TestNewPaymentGateRefusesWithoutPayee(t *testing.T) {
 	pg := NewPaymentGate(PaymentGateConfig{
-		PriceSats:     100,
-		NonceProvider: &DevNonceProvider{},
+		PriceSats: 100,
 		// PayeeScriptHex intentionally empty
 	})
 	if pg != nil {
@@ -529,25 +315,15 @@ func TestNewPaymentGateRefusesWithoutPayee(t *testing.T) {
 	}
 }
 
-func TestNewPaymentGateRefusesWithoutNonceProvider(t *testing.T) {
-	pg := NewPaymentGate(PaymentGateConfig{
-		PriceSats:      100,
-		PayeeScriptHex: "76a91462e907b15cbf27d5425399ebf6f0fb50ebb88f1888ac",
-		// NonceProvider intentionally nil
-	})
-	if pg != nil {
-		t.Fatal("expected nil gate when no nonce provider configured")
-	}
-}
-
 func TestPaymentGateDisabledWithoutWalletInConfig(t *testing.T) {
-	// Simulate: payment_satoshis > 0 but no payee/nonce (what main.go does without wallet)
+	// Simulate: payment_satoshis > 0 but no payee script (what main.go does
+	// without an identity WIF or wallet).
 	pg := NewPaymentGate(PaymentGateConfig{
 		PriceSats: 100,
-		// No PayeeScriptHex, no NonceProvider
+		// PayeeScriptHex intentionally empty
 	})
 	if pg != nil {
-		t.Fatal("gate should be nil when neither payee nor nonce provider are set")
+		t.Fatal("gate should be nil when no payee script is set")
 	}
 
 	// Nil gate should pass through as no-op
@@ -568,37 +344,11 @@ func TestPaymentGateDisabledWithoutWalletInConfig(t *testing.T) {
 	t.Log("payment gate correctly disabled without wallet — free access")
 }
 
-func TestX402RejectsLiveHeaderMismatch(t *testing.T) {
-	srv := testServerWithPaymentGate(t, 100)
-	payeeScript := testPayeeScript(t)
-
-	// Get challenge with specific headers (default Accept, Content-Type, Host)
-	ch := getChallenge(t, srv, "GET", "/status")
-
-	// Build proof from the real challenge (correct challenge hash)
-	proofB64 := buildProof(t, ch, 200, payeeScript)
-
-	// Retry with DIFFERENT headers than the original challenge request.
-	// The live header hash will differ from the stored challenge's hash.
-	req := httptest.NewRequest("GET", "/status", nil)
-	req.Host = "localhost"
-	req.Header.Set("Accept", "text/xml") // different from challenge request
-	req.Header.Set(HeaderX402Proof, proofB64)
-	w := httptest.NewRecorder()
-	srv.Handler().ServeHTTP(w, req)
-
-	if w.Code != http.StatusPaymentRequired {
-		t.Fatalf("expected 402 for live header mismatch, got %d: %s", w.Code, w.Body.String())
-	}
-	t.Log("correctly rejected proof where live request headers differ from challenged request")
-}
-
 func TestDirectPaymentRejectsEmptyHeader(t *testing.T) {
 	payeeScript := testPayeeScript(t)
 	pg := NewPaymentGate(PaymentGateConfig{
 		PriceSats:      100,
 		PayeeScriptHex: payeeScript,
-		NonceProvider:  &DevNonceProvider{},
 		ARCClient:      mockARCServer(t), // direct payments need ARC
 	})
 
@@ -616,7 +366,6 @@ func TestDirectPaymentRejectsGarbage(t *testing.T) {
 	pg := NewPaymentGate(PaymentGateConfig{
 		PriceSats:      100,
 		PayeeScriptHex: payeeScript,
-		NonceProvider:  &DevNonceProvider{},
 		ARCClient:      mockARCServer(t), // direct payments need ARC
 	})
 
@@ -631,7 +380,6 @@ func TestDirectPaymentRejectsInsufficientOutputs(t *testing.T) {
 	pg := NewPaymentGate(PaymentGateConfig{
 		PriceSats:      100,
 		PayeeScriptHex: payeeScript,
-		NonceProvider:  &DevNonceProvider{},
 		ARCClient:      mockARCServer(t), // direct payments need ARC
 	})
 
@@ -662,6 +410,3 @@ func buildRawTx(lockingScript []byte, satoshis uint64) []byte {
 	})
 	return tx.Bytes()
 }
-
-// helper to suppress unused import
-var _ = fmt.Sprintf

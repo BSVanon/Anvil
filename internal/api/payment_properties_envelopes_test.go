@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 	"time"
 
@@ -41,7 +40,7 @@ func propertyPaidRequest(t *testing.T, pg *PaymentGate, path, kind string, outs 
 // transfer either form of coverage to an older envelope.
 func TestPaymentPropertyPerEnvelopeNodePriceOnEveryPath(t *testing.T) {
 	node, app := testPayeeScript(t), appPayeeScript()
-	pg := NewPaymentGate(PaymentGateConfig{PriceSats: 100, PayeeScriptHex: node, NonceProvider: &DevNonceProvider{}, AllowPassthrough: true, AllowSplit: true})
+	pg := NewPaymentGate(PaymentGateConfig{PriceSats: 100, PayeeScriptHex: node, AllowPassthrough: true, AllowSplit: true})
 	plain := &envelope.Envelope{Topic: "priced"}
 	free := &envelope.Envelope{Topic: "priced", Monetization: &envelope.Monetization{Model: envelope.MonetizationFree}}
 	split := &envelope.Envelope{Topic: "priced", Monetization: &envelope.Monetization{Model: envelope.MonetizationSplit, PayeeLockingScriptHex: app, PriceSats: 50}}
@@ -49,7 +48,10 @@ func TestPaymentPropertyPerEnvelopeNodePriceOnEveryPath(t *testing.T) {
 	key, _ := ec.NewPrivateKey()
 	token := &envelope.Envelope{Topic: "priced", Monetization: tokenModel(key)}
 
-	for _, kind := range []string{"proof", "direct"} {
+	// propertyPaidRequest's receipt shape does not distinguish "direct" from
+	// the removed "proof" kind (both just populated receipt.outputs), so
+	// there is only one non-brc121 kind to cover now.
+	for _, kind := range []string{"direct"} {
 		t.Run(kind, func(t *testing.T) {
 			nodeOnly := propertyPaidRequest(t, pg, "/data?topic=priced", kind, paidOut{node, 100})
 			underpaid := propertyPaidRequest(t, pg, "/data?topic=priced", kind, paidOut{node, 99})
@@ -130,7 +132,7 @@ func TestPaymentPropertySplitUsesDistinctOutputsAndExactReceiptSum(t *testing.T)
 	arc := usePaymentTransport(t, func(r *http.Request) (*http.Response, error) {
 		return arcJSONResponse(t, r, "SEEN_ON_NETWORK"), nil
 	})
-	pg := NewPaymentGate(PaymentGateConfig{PriceSats: 1, PayeeScriptHex: payee, NonceProvider: &DevNonceProvider{}, ARCClient: arc})
+	pg := NewPaymentGate(PaymentGateConfig{PriceSats: 1, PayeeScriptHex: payee, ARCClient: arc})
 	ef := signedEFPaying(t, paidOut{payee, 60}, paidOut{payee, 80}, paidOut{otherAppScript(), 999})
 	receipt, err := pg.verifyDirectPayment(t.Context(), ef, payees)
 	if err != nil {
@@ -144,19 +146,19 @@ func TestPaymentPropertySplitUsesDistinctOutputsAndExactReceiptSum(t *testing.T)
 	seedEnvelopeAt(t, srv.envelopeStore, "same-script", `{"split":true}`, time.Now().Unix(), &envelope.Monetization{
 		Model: envelope.MonetizationSplit, PayeeLockingScriptHex: payee, PriceSats: 50,
 	})
-	srv.paymentGate = NewPaymentGate(PaymentGateConfig{PriceSats: 100, PayeeScriptHex: payee, NonceProvider: &DevNonceProvider{},
-		Resolver: NewTopicMonetizationResolver(srv.envelopeStore), AllowSplit: true})
+	srv.paymentGate = NewPaymentGate(PaymentGateConfig{PriceSats: 100, PayeeScriptHex: payee,
+		Resolver: NewTopicMonetizationResolver(srv.envelopeStore), AllowSplit: true, ARCClient: mockARCServer(t)})
 	rebuildRoutes(srv)
 	path := "/data?topic=same-script"
 	challenge := getChallenge(t, srv, http.MethodGet, path)
-	w := getWithHeaders(srv, path, map[string]string{HeaderX402Proof: buildMultiPayeeProof(t, challenge, challenge.Payees)})
+	w := getWithHeaders(srv, path, map[string]string{HeaderBSVPayment: buildMultiPayeeProof(t, challenge, challenge.Payees)})
 	raw, decodeErr := base64.RawURLEncoding.DecodeString(w.Header().Get(HeaderX402Receipt))
 	if decodeErr != nil {
 		t.Fatal(decodeErr)
 	}
-	var proofReceipt X402Receipt
-	if w.Code != http.StatusOK || json.Unmarshal(raw, &proofReceipt) != nil || proofReceipt.Satoshis != 150 {
-		t.Fatalf("proof receipt: %d %s", w.Code, string(raw))
+	var directReceipt X402Receipt
+	if w.Code != http.StatusOK || json.Unmarshal(raw, &directReceipt) != nil || directReceipt.Satoshis != 150 {
+		t.Fatalf("direct payment receipt: %d %s", w.Code, string(raw))
 	}
 }
 
@@ -166,7 +168,7 @@ func TestPaymentPropertyPaidRequestNeverReceivesPrivateEnvelope(t *testing.T) {
 	srv := testServer(t)
 	storePrivate(t, srv, `{"secret":"private"}`)
 	pg := testGate(t, 100)
-	for _, kind := range []string{"proof", "direct", "brc121"} {
+	for _, kind := range []string{"direct", "brc121"} {
 		t.Run(kind, func(t *testing.T) {
 			r := propertyPaidRequest(t, pg, "/data?topic=app:private-x", kind, paidOut{testPayeeScript(t), 100})
 			w := httptest.NewRecorder()
@@ -178,21 +180,5 @@ func TestPaymentPropertyPaidRequestNeverReceivesPrivateEnvelope(t *testing.T) {
 				t.Fatalf("paid private read: %d %s", w.Code, w.Body.String())
 			}
 		})
-	}
-}
-
-// BRC-121 deliberately has no challenge token (0121.md:21-26). Offering it
-// must therefore avoid both nonce minting and the proof-path header.
-func TestPaymentPropertyBRC121OfferMintsNoNonce(t *testing.T) {
-	provider := &countingProvider{}
-	pg := NewPaymentGate(PaymentGateConfig{PriceSats: 100, PayeeScriptHex: testPayeeScript(t), NonceProvider: provider,
-		mintBudget: newMintBudget(10, 60, time.Now)})
-	pg.brc121 = &brc121Gate{server: "02" + strings.Repeat("0", 64)}
-	w := serveGate(pg, http.MethodGet, "/status", "", "")
-	if w.Code != http.StatusPaymentRequired || w.Header().Get(headerBRC121Sats) != "100" {
-		t.Fatalf("BRC-121 offer: %d %v", w.Code, w.Header())
-	}
-	if provider.mints.Load() != 0 || w.Header().Get(HeaderX402Challenge) != "" {
-		t.Fatalf("BRC-121 offer minted %d nonces or carried a proof challenge", provider.mints.Load())
 	}
 }

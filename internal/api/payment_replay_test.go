@@ -248,7 +248,7 @@ func TestServerPaymentGateUsesHeaderTip(t *testing.T) {
 	srv := testServer(t)
 	pg := newServerPaymentGate(ServerConfig{
 		HeaderStore: srv.headerStore, PaymentSatoshis: 100,
-		PayeeScriptHex: testPayeeScript(t), NonceProvider: &DevNonceProvider{},
+		PayeeScriptHex: testPayeeScript(t),
 	}, nil)
 	if pg.headerTip == nil || pg.headerTip() != srv.headerStore.Tip() {
 		t.Fatal("the server's payment gate must read the header store's tip")

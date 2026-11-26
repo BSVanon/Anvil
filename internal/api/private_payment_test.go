@@ -24,13 +24,17 @@ import (
 // content on its own topic only; it never gates `private` data. See
 // docs/API_REFERENCE.md, section Private envelopes.
 
-// queryWithProof submits a GET to path with a valid x402 proof attached and
-// returns the decoded /data response. t.Fatal on anything but 200.
+// queryWithProof submits a GET to path with a direct payment (built by
+// buildProof, payment_test.go) attached and returns the decoded /data
+// response. t.Fatal on anything but 200. ch is unused: a direct payment
+// carries no challenge binding. Kept name: see the X402Challenge comment in
+// payment_test.go.
 func queryWithProof(t *testing.T, srv *Server, path string, ch *X402Challenge, proofB64 string) (count int, envs []map[string]interface{}) {
 	t.Helper()
+	_ = ch
 	req := httptest.NewRequest("GET", path, nil)
 	req.Host = "localhost"
-	req.Header.Set(HeaderX402Proof, proofB64)
+	req.Header.Set(HeaderBSVPayment, proofB64)
 	w := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(w, req)
 	if w.Code != http.StatusOK {
@@ -143,7 +147,6 @@ func TestSpoofedPaidMarkerIgnoredUnderChargingConfig(t *testing.T) {
 	resolver := NewTopicMonetizationResolver(srv.envelopeStore)
 	srv.paymentGate = NewPaymentGate(PaymentGateConfig{
 		PriceSats:        0,
-		NonceProvider:    &DevNonceProvider{},
 		Resolver:         resolver,
 		AllowPassthrough: true,
 	})
@@ -181,7 +184,6 @@ func TestTokenGatedWriteRoutesRequirePayment(t *testing.T) {
 	srv.paymentGate = NewPaymentGate(PaymentGateConfig{
 		PriceSats:      100,
 		PayeeScriptHex: testPayeeScript(t),
-		NonceProvider:  &DevNonceProvider{},
 		Resolver:       resolver,
 	})
 	srv.mux = http.NewServeMux()

@@ -96,7 +96,7 @@ func TestDirectPaymentSubmitEndsAtItsBound(t *testing.T) {
 
 	arc, arrived, _ := holdingARC(t)
 	payee := testPayeeScript(t)
-	pg := NewPaymentGate(PaymentGateConfig{PriceSats: 100, PayeeScriptHex: payee, NonceProvider: &DevNonceProvider{}, ARCClient: arc})
+	pg := NewPaymentGate(PaymentGateConfig{PriceSats: 100, PayeeScriptHex: payee, ARCClient: arc})
 	payees := []Payee{{Role: "infrastructure", LockingScriptHex: payee, AmountSats: 100}}
 	ef := signedEFPaying(t, paidOut{payee, 100})
 
@@ -159,33 +159,7 @@ func TestDirectPaymentSubmitEndsWithItsRequest(t *testing.T) {
 	}
 }
 
-func TestProofSubmitEndsWithItsRequest(t *testing.T) {
-	arc, arrived, _ := holdingARC(t)
-	payee := testPayeeScript(t)
-	pg := NewPaymentGate(PaymentGateConfig{
-		PriceSats: 100, PayeeScriptHex: payee, NonceProvider: &DevNonceProvider{},
-		RequireMempool: true, ARCClient: arc,
-	})
-	ch := gateChallenge(t, pg, "/status")
-	ctx, cancel := context.WithCancel(context.Background())
-	req := httptest.NewRequest(http.MethodGet, "/status", nil).WithContext(ctx)
-	req.Host = "localhost"
-	req.Header.Set(HeaderX402Proof, buildProof(t, ch, 100, payee))
-	w := httptest.NewRecorder()
-	done := make(chan struct{})
-	go func() {
-		pg.Middleware(func(http.ResponseWriter, *http.Request) {})(w, req)
-		close(done)
-	}()
-	<-arrived
-	cancel()
-	select {
-	case <-done:
-		var body codedError
-		if w.Code != http.StatusServiceUnavailable || json.Unmarshal(w.Body.Bytes(), &body) != nil || body.Code != codePaymentSubmitUncertain {
-			t.Fatalf("canceled proof submit: got %d %s, want an uncertain 503", w.Code, w.Body.String())
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("proof ARC submission outlived its request")
-	}
-}
+// TestProofSubmitEndsWithItsRequest predated the removed X402-Proof scheme.
+// TestDirectPaymentSubmitEndsWithItsRequest above covers the same property —
+// an in-flight ARC submit ends with its request — for the payment method
+// that replaced it.

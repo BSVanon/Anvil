@@ -101,9 +101,9 @@ func readSSEUntilSentinel(t *testing.T, srv *Server, resp *http.Response, topic 
 }
 
 // subscribeSSE issues a GET /data/subscribe request against a real server,
-// asserts 200, and returns the response for the caller to read from. host
-// MUST be "localhost" to match a challenge obtained via getChallenge (which
-// binds to req.Host="localhost"); callers with no x402 proof can pass "".
+// asserts 200, and returns the response for the caller to read from. host,
+// when non-empty, sets req.Host; callers with no payment or token credential
+// can pass "".
 func subscribeSSE(t *testing.T, ts *httptest.Server, path, host string, setHeaders func(*http.Request)) (*http.Response, context.CancelFunc) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
@@ -137,16 +137,16 @@ func subscribeSSE(t *testing.T, ts *httptest.Server, path, host string, setHeade
 // private envelope on the same topic never reaches the paying subscriber.
 func TestSubscribePayerOmitsPrivateEnvelope(t *testing.T) {
 	srv := testServerWithPaymentGate(t, 100)
+	srv.paymentGate.arcClient = mockARCServer(t)
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
 
 	const topic = "sse:private"
 	path := "/data/subscribe?topic=" + topic
-	ch := getChallenge(t, srv, "GET", path)
-	proofB64 := buildProof(t, ch, 200, testPayeeScript(t))
+	payment := signedEFPaying(t, paidOut{testPayeeScript(t), 200})
 
 	resp, cancel := subscribeSSE(t, ts, path, "localhost", func(r *http.Request) {
-		r.Header.Set(HeaderX402Proof, proofB64)
+		r.Header.Set(HeaderBSVPayment, payment)
 	})
 	defer cancel()
 	defer resp.Body.Close()
@@ -205,19 +205,19 @@ func TestSubscribeOperatorSeesPrivateEnvelope(t *testing.T) {
 // still unlocks monetized PUBLIC content over SSE, unredacted, when it covers
 // the envelope by the envelope's own monetization: one of its outputs pays
 // the envelope's own payee at least its own price. Here the envelope's payee
-// is the script the proof pays.
+// is the script the payment pays.
 func TestSubscribePayerSeesUnredactedMonetizedContent(t *testing.T) {
 	srv := testServerWithPaymentGate(t, 100)
+	srv.paymentGate.arcClient = mockARCServer(t)
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
 
 	const topic = "sse:monetized"
 	path := "/data/subscribe?topic=" + topic
-	ch := getChallenge(t, srv, "GET", path)
-	proofB64 := buildProof(t, ch, 200, testPayeeScript(t))
+	payment := signedEFPaying(t, paidOut{testPayeeScript(t), 200})
 
 	resp, cancel := subscribeSSE(t, ts, path, "localhost", func(r *http.Request) {
-		r.Header.Set(HeaderX402Proof, proofB64)
+		r.Header.Set(HeaderBSVPayment, payment)
 	})
 	defer cancel()
 	defer resp.Body.Close()

@@ -292,7 +292,6 @@ func TestChaintracksPublicUnderPaymentGate(t *testing.T) {
 	srv.paymentGate = NewPaymentGate(PaymentGateConfig{
 		PriceSats:      100,
 		PayeeScriptHex: testPayeeScript(t),
-		NonceProvider:  &DevNonceProvider{},
 	})
 	srv.mux = http.NewServeMux()
 	srv.routes()

@@ -60,12 +60,14 @@ const (
 	ReasonBodyRejected Reason = "body_rejected"
 
 	// ReasonPaymentHeaderTooLarge is the x402 payment gate's 431: an
-	// X402-Proof or X-BSV-Payment header over its size limit
+	// X-Bsv-Payment header over its size limit
 	// (internal/api/payment_bounds.go's errPaymentHeaderTooLarge). Wired at
 	// payment_bounds.go's paymentRejectionStatus, called from payment.go's
-	// two rejection sites. That lane is outside this package's own guard
-	// errors; the constant lets its call site and this package's other
-	// callers share one vocabulary.
+	// one rejection site. (BRC-121's own oversized x-bsv-beef header gets a
+	// plain 402, not this 431: brc121_parse.go flattens that check's error
+	// before it ever reaches paymentRejectionStatus.) That lane is outside
+	// this package's own guard errors; the constant lets its call site and
+	// this package's other callers share one vocabulary.
 	ReasonPaymentHeaderTooLarge Reason = "payment_header_too_large"
 	// ReasonBroadcastTooComplex is POST /broadcast's refusal of a BEEF
 	// beefscan finds too costly, with its own 422 (spv.ConfidenceInvalid): a
@@ -98,14 +100,6 @@ const (
 	// unlogged -- without widening the closed Reason vocabulary for every
 	// future case there.
 	ReasonOtherGuardError Reason = "other_guard_error"
-	// ReasonPendingCapExceeded is the x402 pending-challenge cap's 503
-	// (PaymentGate.reservePending): too many challenges are outstanding.
-	// Wired at internal/api/payment.go's issueChallengeForPayees.
-	ReasonPendingCapExceeded Reason = "pending_cap_exceeded"
-	// ReasonMintBudgetExceeded is the x402 nonce mint budget's 503
-	// (*mintBudgetError): the process-wide wallet-mint token bucket is
-	// spent. Wired at internal/api/payment.go's issueChallengeForPayees.
-	ReasonMintBudgetExceeded Reason = "mint_budget_exceeded"
 )
 
 // overflowReason is the shared entry for any Reason beyond maxReasons

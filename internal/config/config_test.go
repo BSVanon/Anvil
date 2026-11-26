@@ -46,7 +46,7 @@ func TestLoadDefaults(t *testing.T) {
 		t.Fatalf("unexpected messagebox defaults: %+v", cfg.API)
 	}
 	if cfg.API.X402MintBurst != 0 || cfg.API.X402MintsPerMinute != 0 {
-		t.Fatalf("an unset x402 mint budget should stay 0, for api.ConfigureMintBudget to apply its defaults; got burst=%d per_minute=%d", cfg.API.X402MintBurst, cfg.API.X402MintsPerMinute)
+		t.Fatalf("an unset x402 mint budget should stay 0; these settings are inert, kept only so an old config keeps loading; got burst=%d per_minute=%d", cfg.API.X402MintBurst, cfg.API.X402MintsPerMinute)
 	}
 }
 

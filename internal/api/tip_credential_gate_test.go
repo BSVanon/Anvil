@@ -1,8 +1,6 @@
 package api
 
 import (
-	"encoding/base64"
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -13,39 +11,17 @@ import (
 	"github.com/bsv-blockchain/go-sdk/transaction"
 )
 
-// sameReply fails unless a and b are the same reply, apart from what a
-// payment challenge varies per request: its nonce and its expiry.
+// sameReply fails unless a and b are the same reply: same status, same
+// headers and same body. The removed X402-Proof scheme varied a challenge's
+// nonce and expiry per request, so this used to decode and compare challenge
+// bodies with those two fields zeroed; the surviving direct-payment offer
+// carries neither, so for the same payees and amount it is byte-for-byte
+// deterministic, and a plain comparison is exact.
 func sameReply(t *testing.T, name string, a, b *httptest.ResponseRecorder) {
 	t.Helper()
-	ha, hb := a.Header().Clone(), b.Header().Clone()
-	ca, cb := ha.Get(HeaderX402Challenge), hb.Get(HeaderX402Challenge)
-	ha.Del(HeaderX402Challenge)
-	hb.Del(HeaderX402Challenge)
-	if a.Code != b.Code || !reflect.DeepEqual(ha, hb) {
-		t.Fatalf("%s: %d %v vs %d %v", name, a.Code, ha, b.Code, hb)
+	if a.Code != b.Code || !reflect.DeepEqual(a.Header(), b.Header()) || a.Body.String() != b.Body.String() {
+		t.Fatalf("%s: %d %v %q vs %d %v %q", name, a.Code, a.Header(), a.Body.String(), b.Code, b.Header(), b.Body.String())
 	}
-	if ca == "" || cb == "" {
-		if ca != cb || a.Body.String() != b.Body.String() {
-			t.Fatalf("%s: body %q vs %q", name, a.Body.String(), b.Body.String())
-		}
-		return
-	}
-	ja, jb := challengeOf(t, a.Body.Bytes()), challengeOf(t, b.Body.Bytes())
-	hca, _ := base64.RawURLEncoding.DecodeString(ca)
-	hcb, _ := base64.RawURLEncoding.DecodeString(cb)
-	if !reflect.DeepEqual(ja, jb) || !reflect.DeepEqual(challengeOf(t, hca), challengeOf(t, hcb)) {
-		t.Fatalf("%s: challenge %+v vs %+v", name, ja, jb)
-	}
-}
-
-func challengeOf(t *testing.T, b []byte) X402Challenge {
-	t.Helper()
-	var c X402Challenge
-	if err := json.Unmarshal(b, &c); err != nil {
-		t.Fatalf("decode challenge %q: %v", b, err)
-	}
-	c.NonceUTXO, c.ExpiresAt = nil, 0
-	return c
 }
 
 // unrelatedBEEF is a valid BEEF of a transaction that spends no tip.
@@ -79,11 +55,6 @@ func TestRequestsThatAreNotTipUpdatesGetTodaysReplies(t *testing.T) {
 			sameReply(t, node.name+", "+name, got, want)
 			if got.Code != node.want {
 				t.Fatalf("%s, %s: %d, want %d", node.name, name, got.Code, node.want)
-			}
-			if got.Code == http.StatusPaymentRequired {
-				if c := challengeOf(t, got.Body.Bytes()); c.ReqBodySHA256 != sha256Hex(body) {
-					t.Fatalf("%s: the gate hashed another body", name)
-				}
 			}
 		}
 		if f.cred.verifies.Load() != 0 || f.counted.roots.Load() != roots {

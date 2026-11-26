@@ -118,9 +118,8 @@ Unacknowledged messages expire after 7 days.
 4. Resend the request with the BRC-121 `x-bsv-*` headers
 5. Receive data + receipt
 
-The older `X402-Proof` challenge path is deprecated in favor of BRC-121. It
-remains accepted for existing challenges and for offers BRC-121 cannot cover.
-App passthrough and split payments use `X-Bsv-Payment`.
+The older `X402-Proof` challenge path was removed in v3.7.0, in favor of
+BRC-121. App passthrough and split payments use `X-Bsv-Payment`.
 
 Price discovery: `GET /.well-known/x402` returns all gated endpoints and prices.
 

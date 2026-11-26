@@ -175,7 +175,6 @@ func TestBroadcastRejectsBypassWhenPaymentGateZeroPriced(t *testing.T) {
 	srv.paymentGate = NewPaymentGate(PaymentGateConfig{
 		PriceSats:      0, // node is free — reproduces production config
 		PayeeScriptHex: testPayeeScript(t),
-		NonceProvider:  &DevNonceProvider{},
 	})
 	srv.mux = http.NewServeMux()
 	srv.routes()

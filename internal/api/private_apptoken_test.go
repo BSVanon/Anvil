@@ -109,7 +109,6 @@ func TestAppTokenNeverUnlocksPrivateOrOtherTopics(t *testing.T) {
 	srv.tokenGate = NewTokenGate(resolver, true)
 	srv.paymentGate = NewPaymentGate(PaymentGateConfig{
 		PriceSats:        0, // node itself is free; only the attacker's own topic is token-gated
-		NonceProvider:    &DevNonceProvider{},
 		Resolver:         resolver,
 		AllowPassthrough: true,
 	})

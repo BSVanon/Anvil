@@ -123,15 +123,12 @@ type ServerConfig struct {
 	MessageboxRateBurst  int
 	PaymentSatoshis      int
 	PayeeScriptHex       string
-	NonceProvider        NonceProvider
-	NoProofScheme        bool
 	AllowPassthrough     bool
 	AllowSplit           bool
 	AllowTokenGating     bool
 	MaxAppPriceSats      int
 	EndpointPrices       map[string]int // per-endpoint price overrides
 	ARCClient            *txrelay.ARCClient
-	RequireMempool       bool
 	HeaderStaleAfterSecs int
 	Logger               *slog.Logger
 	NodeName             string
@@ -653,18 +650,14 @@ This node accepts HTTP 402 micropayments in Bitcoin SV (BSV).
 ` + "GET `/.well-known/x402`" + ` — returns endpoints with prices in satoshis.
 ` + "GET `/.well-known/x402-info`" + ` — this document (JSON with Accept: application/json).
 
-### Payment Method 1: Challenge-Proof (recommended)
-1. Send your request without payment.
-2. Receive 402 with ` + "`X402-Challenge`" + ` header (base64url JSON).
-3. Build a BSV transaction spending the challenge's nonce UTXO, paying declared payees.
-4. Resend request with ` + "`X402-Proof`" + ` header containing the signed proof.
-5. Receive response with ` + "`X402-Receipt`" + ` header.
-
-### Payment Method 2: Direct Payment
+### Payment Method: Direct Payment
 1. Discover pricing via ` + "`/.well-known/x402`" + `.
 2. Build a BSV transaction paying the node's payee script the required satoshis.
 3. Send request with ` + "`X-Bsv-Payment`" + ` header containing the raw tx (hex or base64).
 4. Node verifies outputs, broadcasts to ARC, returns response with receipt.
+
+### Removed: Challenge-Proof
+This node removed the deprecated Challenge-Proof scheme in v3.7.0 (the ` + "`X402-Challenge`" + ` and ` + "`X402-Proof`" + ` headers). A request that still sends an ` + "`X402-Proof`" + ` header is treated as carrying no payment; it gets a 402 and never a credential. Use Direct Payment above instead.
 
 ### Authentication
 BRC-31 mutual authentication via secp256k1 identity keys.
@@ -928,18 +921,6 @@ func (s *Server) RequireAuth(next http.HandlerFunc) http.HandlerFunc {
 // the subsystem is degraded, or "" if healthy.
 func (s *Server) RegisterHealthCheck(name string, check func() string) {
 	s.healthChecks = append(s.healthChecks, HealthCheck{Name: name, Check: check})
-}
-
-// NoncePoolSize returns the number of ready nonces in the x402 payment gate.
-// Returns 0 if no payment gate or nonce pool is configured.
-func (s *Server) NoncePoolSize() int {
-	if s.paymentGate == nil || s.paymentGate.nonceProvider == nil {
-		return 0
-	}
-	if pool, ok := s.paymentGate.nonceProvider.(*UTXONoncePool); ok {
-		return pool.PoolSize()
-	}
-	return -1 // unknown provider type, don't alarm
 }
 
 // CorsWrap adds CORS headers to a handler. Exported for use by overlay engine.

@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"log"
 	"os"
 
 	"github.com/BurntSushi/toml"
@@ -174,23 +173,28 @@ type EnvelopeConfig struct {
 }
 
 type APIConfig struct {
-	AuthToken           string           `toml:"auth_token"`
-	TLSCert             string           `toml:"tls_cert"`
-	TLSKey              string           `toml:"tls_key"`
-	RateLimit           int              `toml:"rate_limit"`
-	TrustProxy          bool             `toml:"trust_proxy"`
-	TrustProxyHops      int              `toml:"trust_proxy_hops"`
-	MessageboxRateLimit int              `toml:"messagebox_rate_limit"`
-	MessageboxRateBurst int              `toml:"messagebox_rate_burst"`
-	PaymentSatoshis     int              `toml:"payment_satoshis"`      // default per-request price; 0 = free
-	RequireMempool      bool             `toml:"require_mempool"`       // require ARC SEEN_ON_NETWORK or MINED before accepting an X402-Proof; refused without ARC
-	EndpointPrices      map[string]int   `toml:"endpoint_prices"`       // per-endpoint price overrides (path → sats)
-	X402ProofScheme     bool             `toml:"x402_proof_scheme"`     // deprecated development-only proof scheme; default false
-	X402MintBurst       int              `toml:"x402_mint_burst"`       // proof nonce budget; only used with x402_proof_scheme
-	X402MintsPerMinute  int              `toml:"x402_mints_per_minute"` // proof nonce rate; only used with x402_proof_scheme
-	AppPayments         AppPaymentConfig `toml:"app_payments"`
-	ExplorerOrigin      string           `toml:"explorer_origin"` // fallback content_origin for /explorer (survives catalog expiry)
-	NoncePoolSize       int              `toml:"nonce_pool_size"` // charging-node proof nonce target; only with x402_proof_scheme; 0 defaults to 100
+	AuthToken           string `toml:"auth_token"`
+	TLSCert             string `toml:"tls_cert"`
+	TLSKey              string `toml:"tls_key"`
+	RateLimit           int    `toml:"rate_limit"`
+	TrustProxy          bool   `toml:"trust_proxy"`
+	TrustProxyHops      int    `toml:"trust_proxy_hops"`
+	MessageboxRateLimit int    `toml:"messagebox_rate_limit"`
+	MessageboxRateBurst int    `toml:"messagebox_rate_burst"`
+	PaymentSatoshis     int    `toml:"payment_satoshis"` // default per-request price; 0 = free
+	// RequireMempool, X402ProofScheme, X402MintBurst, X402MintsPerMinute and
+	// NoncePoolSize named the deprecated X402-Proof scheme, removed in
+	// v3.7.0. They are still parsed so an old anvil.toml keeps loading, but
+	// none of them does anything now; Load warns once per key set to a
+	// non-default value.
+	RequireMempool     bool             `toml:"require_mempool"`
+	EndpointPrices     map[string]int   `toml:"endpoint_prices"` // per-endpoint price overrides (path → sats)
+	X402ProofScheme    bool             `toml:"x402_proof_scheme"`
+	X402MintBurst      int              `toml:"x402_mint_burst"`
+	X402MintsPerMinute int              `toml:"x402_mints_per_minute"`
+	AppPayments        AppPaymentConfig `toml:"app_payments"`
+	ExplorerOrigin     string           `toml:"explorer_origin"` // fallback content_origin for /explorer (survives catalog expiry)
+	NoncePoolSize      int              `toml:"nonce_pool_size"` // 0 defaults to 100; see the comment above RequireMempool
 }
 
 // AppPaymentConfig controls which non-custodial payment models apps can use.
@@ -288,9 +292,7 @@ func Load(path string) (*Config, error) {
 	if err := finalizeCertGate(data, cfg); err != nil {
 		return nil, err
 	}
-	if cfg.API.X402ProofScheme {
-		log.Printf("x402: x402_proof_scheme is deprecated and for development only")
-	}
+	warnRemovedProofSchemeSettings(cfg)
 	if cfg.API.TrustProxyHops < 1 {
 		cfg.API.TrustProxyHops = 1
 	}

@@ -19,11 +19,9 @@ import (
 
 // buildSignedDirectPaymentTx builds a real, validly-signed P2PKH transaction
 // paying paySats to payeeScriptHex, with its input's source output embedded
-// (SourceTransaction) the same way buildSignedNonceTx (payment_spv_test.go)
-// does for the challenge-proof path, and the same way an Extended
-// Format/BEEF-encoded X-Bsv-Payment arrives in production
-// (transaction/input.go's ReadFrom sets this via SetSourceTxOutput when
-// extended==true).
+// (SourceTransaction), the same way an Extended Format/BEEF-encoded
+// X-Bsv-Payment arrives in production (transaction/input.go's ReadFrom sets
+// this via SetSourceTxOutput when extended==true).
 func buildSignedDirectPaymentTx(t *testing.T, payeeScriptHex string, paySats uint64) *transaction.Transaction {
 	t.Helper()
 
@@ -111,7 +109,6 @@ func TestDirectPaymentRejectsUnsignedTxNoARC(t *testing.T) {
 	pg := NewPaymentGate(PaymentGateConfig{
 		PriceSats:      100,
 		PayeeScriptHex: payeeScript,
-		NonceProvider:  &DevNonceProvider{},
 		// No ARC client.
 	})
 
@@ -132,7 +129,6 @@ func TestDirectPaymentRejectsUnsignedTxWithARC(t *testing.T) {
 	pg := NewPaymentGate(PaymentGateConfig{
 		PriceSats:      100,
 		PayeeScriptHex: payeeScript,
-		NonceProvider:  &DevNonceProvider{},
 		ARCClient:      mockARCServer(t), // would happily accept this via SEEN_ON_NETWORK if asked
 	})
 
@@ -153,7 +149,6 @@ func TestDirectPaymentAcceptsSignedTxWithARC(t *testing.T) {
 	pg := NewPaymentGate(PaymentGateConfig{
 		PriceSats:      100,
 		PayeeScriptHex: payeeScript,
-		NonceProvider:  &DevNonceProvider{},
 		ARCClient:      mockARCServer(t),
 	})
 
@@ -179,7 +174,6 @@ func TestDirectPaymentRejectsForgedSignature(t *testing.T) {
 	pg := NewPaymentGate(PaymentGateConfig{
 		PriceSats:      100,
 		PayeeScriptHex: payeeScript,
-		NonceProvider:  &DevNonceProvider{},
 		ARCClient:      mockARCServer(t),
 	})
 
@@ -252,7 +246,6 @@ func TestDirectPaymentRejectsTxAlteredAfterSigning(t *testing.T) {
 	pg := NewPaymentGate(PaymentGateConfig{
 		PriceSats:      100,
 		PayeeScriptHex: payeeScript,
-		NonceProvider:  &DevNonceProvider{},
 		ARCClient:      mockARCServer(t),
 	})
 	payees := []Payee{{Role: "infrastructure", LockingScriptHex: payeeScript, AmountSats: 100}}

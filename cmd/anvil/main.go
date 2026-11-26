@@ -676,7 +676,7 @@ func main() {
 			log.Printf("feeds: heartbeat (60s) publisher started")
 		}
 	}
-	paymentSatoshis, payeeScriptHex, nonceProvider, err := wireX402Payment(cfg.API, cfg.Identity.WIF, nodeWallet, logger)
+	paymentSatoshis, payeeScriptHex, err := wireX402Payment(cfg.API, cfg.Identity.WIF, nodeWallet)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -729,15 +729,12 @@ func main() {
 		MessageboxRateBurst:  cfg.API.MessageboxRateBurst,
 		PaymentSatoshis:      paymentSatoshis,
 		PayeeScriptHex:       payeeScriptHex,
-		NonceProvider:        nonceProvider,
-		NoProofScheme:        !cfg.API.X402ProofScheme,
 		AllowPassthrough:     cfg.API.AppPayments.AllowPassthrough,
 		AllowSplit:           cfg.API.AppPayments.AllowSplit,
 		AllowTokenGating:     cfg.API.AppPayments.AllowTokenGating,
 		MaxAppPriceSats:      cfg.API.AppPayments.MaxAppPriceSats,
 		EndpointPrices:       cfg.API.EndpointPrices,
 		ARCClient:            arcClient,
-		RequireMempool:       cfg.API.RequireMempool,
 		HeaderStaleAfterSecs: cfg.BSV.HeaderStaleAfterSecs,
 		Logger:               logger,
 		NodeName:             cfg.Node.Name,
@@ -857,14 +854,6 @@ func main() {
 	} else if cfg.Identity.WIF != "" {
 		srv.RegisterHealthCheck("wallet", func() string {
 			return "wallet failed to initialize — check logs, CGO may be disabled"
-		})
-	}
-	if cfg.API.PaymentSatoshis > 0 {
-		srv.RegisterHealthCheck("nonce_pool", func() string {
-			if srv.NoncePoolSize() == 0 {
-				return "x402 nonce pool is empty — payment challenges will be slow or fail (wallet may need funding)"
-			}
-			return ""
 		})
 	}
 	if mpool != nil && mpool.monitor != nil {

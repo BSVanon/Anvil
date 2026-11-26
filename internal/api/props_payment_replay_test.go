@@ -7,28 +7,26 @@ import (
 	"time"
 )
 
-func replayPropertyServer(t *testing.T) (*Server, *brc121Fix, map[string]string, string, []byte) {
+func replayPropertyServer(t *testing.T) (*Server, *brc121Fix, map[string]string, string) {
 	t.Helper()
 	f := newBRC121Fix(t, 100)
 	headers := f.payment(t, 100, brc121Pay{})
-	payment, payee, extended := brc121PaymentParts(t, f, headers)
+	_, payee, extended := brc121PaymentParts(t, f, headers)
 	f.pg.payeeScriptHex = payee
 	srv := testServer(t)
 	srv.paymentGate = f.pg
 	rebuildRoutes(srv)
-	return srv, f, headers, extended, payment.tx.Bytes()
+	return srv, f, headers, extended
 }
 
-func replayPropertyPay(t *testing.T, srv *Server, kind, path, direct string, raw []byte, brc map[string]string) *httptest.ResponseRecorder {
+// replayPropertyPay pays path by kind. A third kind, "proof", predated the
+// removed X402-Proof scheme and was dropped with it: that header now always
+// answers "no payment offered", regardless of what it carries, so there is
+// nothing left to pay with under that name.
+func replayPropertyPay(t *testing.T, srv *Server, kind, path, direct string, brc map[string]string) *httptest.ResponseRecorder {
 	t.Helper()
 	headers := map[string]string{}
 	switch kind {
-	case "proof":
-		brc121 := srv.paymentGate.brc121
-		srv.paymentGate.brc121 = nil
-		challenge := getChallenge(t, srv, http.MethodGet, path)
-		srv.paymentGate.brc121 = brc121
-		headers[HeaderX402Proof] = proofCarrying(t, challenge, raw)
 	case "direct":
 		headers[HeaderBSVPayment] = direct
 	case "brc121":
@@ -44,16 +42,15 @@ func TestPaymentReplayPropertyOneOutputServesOneHandlerRequest(t *testing.T) {
 		return arcJSONResponse(t, r, "SEEN_ON_NETWORK"), nil
 	})
 	orders := [][]string{
-		{"proof", "direct", "brc121"},
-		{"direct", "brc121", "proof"},
-		{"brc121", "proof", "direct"},
+		{"direct", "brc121"},
+		{"brc121", "direct"},
 	}
-	paths := []string{"/status", "/stats", "/data?topic=example:replay-x"}
+	paths := []string{"/status", "/stats"}
 	for _, order := range orders {
 		t.Run(order[0]+" first", func(t *testing.T) {
-			srv, _, brc, direct, raw := replayPropertyServer(t)
+			srv, _, brc, direct := replayPropertyServer(t)
 			for i, kind := range order {
-				w := replayPropertyPay(t, srv, kind, paths[i], direct, raw, brc)
+				w := replayPropertyPay(t, srv, kind, paths[i], direct, brc)
 				if i == 0 && w.Code != http.StatusOK {
 					t.Fatalf("first %s use = %d: %s", kind, w.Code, w.Body.String())
 				}
@@ -70,27 +67,27 @@ func TestPaymentReplayPropertyDurableAndFailClosed(t *testing.T) {
 		return arcJSONResponse(t, r, "SEEN_ON_NETWORK"), nil
 	})
 	t.Run("wallet record survives replay set restart", func(t *testing.T) {
-		srv, f, brc, direct, raw := replayPropertyServer(t)
-		if w := replayPropertyPay(t, srv, "brc121", "/status", direct, raw, brc); w.Code != http.StatusOK {
+		srv, f, brc, direct := replayPropertyServer(t)
+		if w := replayPropertyPay(t, srv, "brc121", "/status", direct, brc); w.Code != http.StatusOK {
 			t.Fatalf("first payment = %d: %s", w.Code, w.Body.String())
 		}
 		f.pg.replays = newPaymentReplaySet(time.Hour, 16, time.Now)
-		w := replayPropertyPay(t, srv, "brc121", "/stats", direct, raw, brc)
+		w := replayPropertyPay(t, srv, "brc121", "/stats", direct, brc)
 		if w.Code != http.StatusPaymentRequired || codeOf(t, w) != codeBRC121Replayed {
 			t.Fatalf("restart replay = %d %s", w.Code, w.Body.String())
 		}
 	})
 
-	for _, kind := range []string{"proof", "direct", "brc121"} {
+	for _, kind := range []string{"direct", "brc121"} {
 		t.Run("full set "+kind, func(t *testing.T) {
-			srv, f, brc, direct, raw := replayPropertyServer(t)
+			srv, f, brc, direct := replayPropertyServer(t)
 			f.pg.replays = newPaymentReplaySet(time.Hour, 1, time.Now)
 			other := replayTxID(1)
 			if !f.pg.replays.begin(other) {
 				t.Fatal("could not seed replay set")
 			}
 			f.pg.replays.end(other, true)
-			w := replayPropertyPay(t, srv, kind, "/stats", direct, raw, brc)
+			w := replayPropertyPay(t, srv, kind, "/stats", direct, brc)
 			if w.Code != http.StatusServiceUnavailable || !noPaymentOffer(w) {
 				t.Fatalf("full set %s = %d %s, headers %v", kind, w.Code, w.Body.String(), w.Header())
 			}

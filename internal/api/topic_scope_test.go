@@ -63,7 +63,7 @@ func TestAppTokenNeverWaivesNodeTollOnNodeRoute(t *testing.T) {
 	resolver := NewTopicMonetizationResolver(srv.envelopeStore)
 	srv.tokenGate = NewTokenGate(resolver, true)
 	srv.paymentGate = NewPaymentGate(PaymentGateConfig{
-		PriceSats: 50, PayeeScriptHex: testPayeeScript(t), NonceProvider: &DevNonceProvider{}, Resolver: resolver,
+		PriceSats: 50, PayeeScriptHex: testPayeeScript(t), Resolver: resolver,
 	})
 	srv.mux = http.NewServeMux()
 	srv.routes()

@@ -125,7 +125,7 @@ func TestBRC121SetupReportsActualError(t *testing.T) {
 	payer := newBRC121Payer()
 	hs := brc121HeaderStore(t, payer.source)
 	_, client := newBRC121Stub()
-	pg := NewPaymentGate(PaymentGateConfig{PriceSats: 100, PayeeScriptHex: testPayeeScript(t), NonceProvider: &DevNonceProvider{}, ARCClient: client})
+	pg := NewPaymentGate(PaymentGateConfig{PriceSats: 100, PayeeScriptHex: testPayeeScript(t), ARCClient: client})
 	err := pg.startBRC121(brokenDeriveWallet{newFakeBRC121Wallet()}, spv.NewValidator(hs), t.TempDir(), slog.Default())
 	if err == nil {
 		t.Fatal("setup unexpectedly succeeded")

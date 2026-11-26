@@ -74,9 +74,9 @@ func nodePriced(env *envelope.Envelope) bool {
 // by the gate that priced it (nodePrice): true when that price is 0 or no
 // gate ran, since a free node prices nothing; otherwise only when r carries a
 // verified payment with one output that pays the node's own payee script at
-// least that price, on the X-Bsv-Payment or X402-Proof path, or a BRC-121
-// payment of at least that price to the node wallet (its nodeCoverage). An
-// output paying any other script, an app's or the payer's own, never counts.
+// least that price, on the X-Bsv-Payment path, or a BRC-121 payment of at
+// least that price to the node wallet (its nodeCoverage). An output paying
+// any other script, an app's or the payer's own, never counts.
 func nodePriceCovered(r *http.Request) bool {
 	np, _ := r.Context().Value(nodePriceKey{}).(*nodePrice)
 	if np == nil || np.sats <= 0 {

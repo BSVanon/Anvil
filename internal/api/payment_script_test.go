@@ -4,14 +4,11 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
-	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"math"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 	"time"
 
@@ -23,34 +20,6 @@ import (
 	"github.com/bsv-blockchain/go-sdk/transaction"
 	"github.com/bsv-blockchain/go-sdk/transaction/template/p2pkh"
 )
-
-// keyNonceProvider mints P2PKH nonces locked to key at fresh random outpoints,
-// the way WalletNonceProvider locks them to a node wallet key. Tests hold the
-// key, so they can sign a valid nonce spend.
-type keyNonceProvider struct {
-	key *ec.PrivateKey
-}
-
-// noncesCostNothing exempts the provider from the process-wide mint budget
-// (payment_budget.go), which the tests of this package would otherwise share
-// and exhaust; payment_budget_test.go tests the budget.
-func (*keyNonceProvider) noncesCostNothing() {}
-
-func (p *keyNonceProvider) MintNonce(context.Context) (*NonceUTXO, error) {
-	addr, err := bsvscript.NewAddressFromPublicKey(p.key.PubKey(), true)
-	if err != nil {
-		return nil, err
-	}
-	lock, err := p2pkh.Lock(addr)
-	if err != nil {
-		return nil, err
-	}
-	var txid [32]byte
-	if _, err := rand.Read(txid[:]); err != nil {
-		return nil, err
-	}
-	return &NonceUTXO{TxID: hex.EncodeToString(txid[:]), Vout: 0, Satoshis: 1, LockingScriptHex: hex.EncodeToString(*lock)}, nil
-}
 
 // scriptBomb is the reviewer's slow unlocking script: a 1000-byte push, doubled
 // with OP_DUP OP_CAT, then hashed again and again with OP_DUP OP_SHA256 OP_DROP.
@@ -70,23 +39,35 @@ func scriptBomb(doublings, hashes int) *bsvscript.Script {
 // hashed 1021 times, 4094 bytes in all.
 func fourKBBomb() *bsvscript.Script { return scriptBomb(14, 1021) }
 
-// nonceSpend builds a transaction whose input 0 spends nonce and whose output
-// pays payeeSats to payeeScriptHex. With unlock nil it signs input 0 with key;
-// otherwise unlock is the input's unlocking script.
-func nonceSpend(t *testing.T, nonce *NonceUTXO, key *ec.PrivateKey, version uint32, payeeSats uint64, payeeScriptHex string, unlock *bsvscript.Script) *transaction.Transaction {
+// nonceSpend builds a transaction whose input 0 spends a fresh P2PKH output
+// locked to key, at a random outpoint, and whose output pays payeeSats to
+// payeeScriptHex. With unlock nil it signs input 0 with key; otherwise
+// unlock is the input's unlocking script. The input carries its source
+// output (SetSourceTxOutput), as every input of an Extended Format
+// transaction does, so the tx is ready for checkNonceUnlockingScript and
+// runNonceScripts (payment_bounds.go) — shared P2PKH-spend verification also
+// used by the surviving X-Bsv-Payment path (payment_direct_verify.go). The
+// name predates the removed X402-Proof scheme, which exercised the same
+// shared checks through its own nonce input.
+func nonceSpend(t *testing.T, key *ec.PrivateKey, version uint32, payeeSats uint64, payeeScriptHex string, unlock *bsvscript.Script) *transaction.Transaction {
 	t.Helper()
-	nonceTxID, err := chainhash.NewHashFromHex(nonce.TxID)
+	addr, err := bsvscript.NewAddressFromPublicKey(key.PubKey(), true)
 	if err != nil {
-		t.Fatalf("nonce txid: %v", err)
+		t.Fatalf("address: %v", err)
 	}
-	lock, err := bsvscript.NewFromHex(nonce.LockingScriptHex)
+	sourceLock, err := p2pkh.Lock(addr)
 	if err != nil {
-		t.Fatalf("nonce lock: %v", err)
+		t.Fatalf("lock: %v", err)
 	}
+	var randTxID [32]byte
+	if _, err := rand.Read(randTxID[:]); err != nil {
+		t.Fatalf("random txid: %v", err)
+	}
+	sourceTxID := chainhash.Hash(randTxID)
 	tx := transaction.NewTransaction()
 	tx.Version = version
-	in := &transaction.TransactionInput{SourceTXID: nonceTxID, SourceTxOutIndex: uint32(nonce.Vout), SequenceNumber: 0xffffffff}
-	in.SetSourceTxOutput(&transaction.TransactionOutput{Satoshis: uint64(nonce.Satoshis), LockingScript: lock})
+	in := &transaction.TransactionInput{SourceTXID: &sourceTxID, SourceTxOutIndex: 0, SequenceNumber: 0xffffffff}
+	in.SetSourceTxOutput(&transaction.TransactionOutput{Satoshis: 1, LockingScript: sourceLock})
 	tx.AddInput(in)
 	payee, err := bsvscript.NewFromHex(payeeScriptHex)
 	if err != nil {
@@ -108,29 +89,6 @@ func nonceSpend(t *testing.T, nonce *NonceUTXO, key *ec.PrivateKey, version uint
 	return tx
 }
 
-// proofForTx encodes tx as an X402-Proof header value for challenge ch.
-func proofForTx(t *testing.T, ch *X402Challenge, tx *transaction.Transaction) string {
-	t.Helper()
-	challengeJSON, err := json.Marshal(ch)
-	if err != nil {
-		t.Fatalf("marshal challenge: %v", err)
-	}
-	proofJSON, err := json.Marshal(X402Proof{
-		V:               1,
-		Scheme:          "bsv-tx-v1",
-		ChallengeSHA256: sha256Hex(challengeJSON),
-		Request: ProofRequest{
-			Method: ch.Method, Path: ch.Path, Query: ch.Query,
-			ReqHeadersSHA256: ch.ReqHeadersSHA256, ReqBodySHA256: ch.ReqBodySHA256,
-		},
-		Payment: ProofPayment{TxID: tx.TxID().String(), RawTxB64: base64.StdEncoding.EncodeToString(tx.Bytes())},
-	})
-	if err != nil {
-		t.Fatalf("marshal proof: %v", err)
-	}
-	return base64Url(proofJSON)
-}
-
 // serveGate runs one request through pg's middleware in front of a 200 handler.
 func serveGate(pg *PaymentGate, method, target, header, value string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(method, target, nil)
@@ -143,7 +101,7 @@ func serveGate(pg *PaymentGate, method, target, header, value string) *httptest.
 	return w
 }
 
-// gateChallenge requests target without payment and returns the 402 challenge.
+// gateChallenge requests target without payment and returns the 402 offer.
 func gateChallenge(t *testing.T, pg *PaymentGate, target string) *X402Challenge {
 	t.Helper()
 	w := serveGate(pg, http.MethodGet, target, "", "")
@@ -157,14 +115,13 @@ func gateChallenge(t *testing.T, pg *PaymentGate, target string) *X402Challenge 
 	return &ch
 }
 
-// keyNonceGate is a gate that charges 100 sats and mints real P2PKH nonces.
-func keyNonceGate(t *testing.T) (*PaymentGate, *ec.PrivateKey) {
+func mustKey(t *testing.T) *ec.PrivateKey {
 	t.Helper()
 	key, err := ec.NewPrivateKey()
 	if err != nil {
 		t.Fatalf("key: %v", err)
 	}
-	return NewPaymentGate(PaymentGateConfig{PriceSats: 100, PayeeScriptHex: testPayeeScript(t), NonceProvider: &keyNonceProvider{key: key}}), key
+	return key
 }
 
 func TestNonceScriptFlags(t *testing.T) {
@@ -200,12 +157,10 @@ func TestNonceScriptsRefuseNonPushOnly(t *testing.T) {
 	previous := nonceScriptTimeout
 	nonceScriptTimeout = 5 * time.Second // long enough that running the bomb shows
 	t.Cleanup(func() { nonceScriptTimeout = previous })
-	nonce, _ := (&keyNonceProvider{key: mustKey(t)}).MintNonce(t.Context())
-	lock, _ := bsvscript.NewFromHex(nonce.LockingScriptHex)
 	for _, version := range []uint32{1, 2} {
-		tx := nonceSpend(t, nonce, nil, version, 500, testPayeeScript(t), fourKBBomb())
+		tx := nonceSpend(t, mustKey(t), version, 500, testPayeeScript(t), fourKBBomb())
 		start := time.Now()
-		err := runNonceScripts(tx, 0, &transaction.TransactionOutput{LockingScript: lock, Satoshis: 1})
+		err := runNonceScripts(tx, 0, tx.Inputs[0].SourceTxOutput())
 		elapsed := time.Since(start)
 		if !errs.IsErrorCode(err, errs.ErrNotPushOnly) {
 			t.Fatalf("version %d: err = %v, want ErrNotPushOnly", version, err)
@@ -227,8 +182,7 @@ func TestNonceScriptsStopAtTimeout(t *testing.T) {
 	slowLock := bsvscript.Script((*slow)[1003:]) // the opcodes after the 1000-byte push
 	seed := &bsvscript.Script{}
 	_ = seed.AppendPushData(bytes.Repeat([]byte{0x42}, 1000))
-	nonce, _ := (&keyNonceProvider{key: mustKey(t)}).MintNonce(t.Context())
-	tx := nonceSpend(t, nonce, nil, 1, 500, testPayeeScript(t), seed)
+	tx := nonceSpend(t, mustKey(t), 1, 500, testPayeeScript(t), seed)
 	start := time.Now()
 	err := runNonceScripts(tx, 0, &transaction.TransactionOutput{LockingScript: &slowLock, Satoshis: 1})
 	elapsed := time.Since(start)
@@ -241,11 +195,25 @@ func TestNonceScriptsStopAtTimeout(t *testing.T) {
 	t.Logf("slow script stopped after %s with a 100ms deadline", elapsed)
 }
 
-// Anything that cannot be a P2PKH spend of the nonce is refused before the
-// interpreter, with errNonceUnlockingNotP2PKH.
+// Anything that cannot be a P2PKH spend of the source output is refused
+// with errNonceUnlockingNotP2PKH, before the interpreter ever runs. This is
+// checkNonceUnlockingScript's own shape check (payment_bounds.go), shared
+// infrastructure also used by the surviving X-Bsv-Payment verification
+// (payment_direct_verify.go).
 func TestNonceUnlockingMustBeP2PKHShaped(t *testing.T) {
 	key := mustKey(t)
-	nonce, _ := (&keyNonceProvider{key: key}).MintNonce(t.Context())
+	addr, err := bsvscript.NewAddressFromPublicKey(key.PubKey(), true)
+	if err != nil {
+		t.Fatalf("address: %v", err)
+	}
+	p2pkhLock, err := p2pkh.Lock(addr)
+	if err != nil {
+		t.Fatalf("lock: %v", err)
+	}
+	notP2PKHLock, err := bsvscript.NewFromHex("51") // OP_TRUE
+	if err != nil {
+		t.Fatalf("not-P2PKH lock: %v", err)
+	}
 	sig := bytes.Repeat([]byte{0x30}, 71)
 	pub := key.PubKey().Compressed()
 	pushes := func(items ...[]byte) *bsvscript.Script {
@@ -257,30 +225,25 @@ func TestNonceUnlockingMustBeP2PKHShaped(t *testing.T) {
 	}
 	withOps := func(s *bsvscript.Script, ops ...byte) *bsvscript.Script { _ = s.AppendOpcodes(ops...); return s }
 	cases := []struct {
-		name   string
-		unlock *bsvscript.Script
-		lock   string
+		name    string
+		unlock  *bsvscript.Script
+		locking *bsvscript.Script
 	}{
-		{"4 KB bomb", fourKBBomb(), ""},
-		{"push-only but oversized", pushes(sig, pub, bytes.Repeat([]byte{1}, 60)), ""},
-		{"not push-only", withOps(pushes(sig), bsvscript.OpDUP), ""},
-		{"three pushes", pushes([]byte{1}, pub, pub), ""},
-		{"one push", pushes(sig), ""},
-		{"small-integer opcode", withOps(pushes(sig), bsvscript.Op1), ""},
-		{"74-byte signature", pushes(bytes.Repeat([]byte{0x30}, 74), pub), ""},
-		{"32-byte public key", pushes(sig, pub[:32]), ""},
-		{"truncated push", &bsvscript.Script{0x00, 0x48, 0x30, 0x45}, ""},
-		{"nonce lock not P2PKH", pushes(sig, pub), "51"},
+		{"4 KB bomb", fourKBBomb(), p2pkhLock},
+		{"push-only but oversized", pushes(sig, pub, bytes.Repeat([]byte{1}, 60)), p2pkhLock},
+		{"not push-only", withOps(pushes(sig), bsvscript.OpDUP), p2pkhLock},
+		{"three pushes", pushes([]byte{1}, pub, pub), p2pkhLock},
+		{"one push", pushes(sig), p2pkhLock},
+		{"small-integer opcode", withOps(pushes(sig), bsvscript.Op1), p2pkhLock},
+		{"74-byte signature", pushes(bytes.Repeat([]byte{0x30}, 74), pub), p2pkhLock},
+		{"32-byte public key", pushes(sig, pub[:32]), p2pkhLock},
+		{"truncated push", &bsvscript.Script{0x00, 0x48, 0x30, 0x45}, p2pkhLock},
+		{"source lock not P2PKH", pushes(sig, pub), notP2PKHLock},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			n := *nonce
-			if tc.lock != "" {
-				n.LockingScriptHex = tc.lock
-			}
-			tx := nonceSpend(t, &n, nil, 1, 500, testPayeeScript(t), tc.unlock)
 			start := time.Now()
-			err := verifyNonceInputSignature(tx, &n)
+			err := checkNonceUnlockingScript(tc.locking, tc.unlock)
 			elapsed := time.Since(start)
 			if !errors.Is(err, errNonceUnlockingNotP2PKH) {
 				t.Fatalf("err = %v, want errNonceUnlockingNotP2PKH", err)
@@ -291,40 +254,48 @@ func TestNonceUnlockingMustBeP2PKHShaped(t *testing.T) {
 		})
 	}
 	// A signed spend has the shape and passes the interpreter.
-	if err := verifyNonceInputSignature(nonceSpend(t, nonce, key, 2, 500, testPayeeScript(t), nil), nonce); err != nil {
-		t.Fatalf("signed version-2 spend: %v", err)
+	tx := nonceSpend(t, key, 2, 500, testPayeeScript(t), nil)
+	if err := checkNonceUnlockingScript(p2pkhLock, tx.Inputs[0].UnlockingScript); err != nil {
+		t.Fatalf("signed version-2 spend shape: %v", err)
+	}
+	if err := runNonceScripts(tx, 0, tx.Inputs[0].SourceTxOutput()); err != nil {
+		t.Fatalf("signed version-2 spend interpreter: %v", err)
 	}
 }
 
-// Through the HTTP gate: a proof whose nonce input carries the 4 KB bomb is
-// refused within the bound, and a signed nonce spend is accepted.
-func TestX402NonceScriptThroughGate(t *testing.T) {
-	pg, key := keyNonceGate(t)
-	ch := gateChallenge(t, pg, "/status")
-	bomb := proofForTx(t, ch, nonceSpend(t, ch.NonceUTXO, nil, 2, 200, testPayeeScript(t), fourKBBomb()))
+// Through the HTTP gate: an X-Bsv-Payment whose input carries the 4 KB bomb
+// as its unlocking script is refused within the bound, and a genuinely
+// signed spend is accepted. Replaces TestX402NonceScriptThroughGate, which
+// routed the same bomb fixture through the removed X402-Proof scheme's
+// nonce input; checkNonceUnlockingScript and runNonceScripts are shared, so
+// the surviving X-Bsv-Payment path needs the same bound.
+func TestDirectPaymentNonceScriptThroughGate(t *testing.T) {
+	payee := testPayeeScript(t)
+	pg := NewPaymentGate(PaymentGateConfig{PriceSats: 100, PayeeScriptHex: payee, ARCClient: mockARCServer(t)})
+	key := mustKey(t)
+
+	bomb := nonceSpend(t, key, 2, 200, payee, fourKBBomb())
+	bombHex, err := bomb.EFHex()
+	if err != nil {
+		t.Fatalf("serialize bomb: %v", err)
+	}
 	start := time.Now()
-	w := serveGate(pg, http.MethodGet, "/status", HeaderX402Proof, bomb)
+	w := serveGate(pg, http.MethodGet, "/status", HeaderBSVPayment, bombHex)
 	elapsed := time.Since(start)
-	if w.Code != http.StatusPaymentRequired || !strings.Contains(w.Body.String(), "nonce input signature invalid") {
-		t.Fatalf("bomb: got %d %s, want 402 from the nonce check", w.Code, w.Body.String())
+	if w.Code != http.StatusPaymentRequired {
+		t.Fatalf("bomb: got %d %s, want 402 from the input script check", w.Code, w.Body.String())
 	}
 	if elapsed > 100*time.Millisecond {
 		t.Fatalf("bomb refused after %s, want under 100ms", elapsed)
 	}
-	t.Logf("4094-byte bomb proof refused in %s", elapsed)
+	t.Logf("4094-byte bomb payment refused in %s", elapsed)
 
-	ch = gateChallenge(t, pg, "/status")
-	good := proofForTx(t, ch, nonceSpend(t, ch.NonceUTXO, key, 1, 200, testPayeeScript(t), nil))
-	if w := serveGate(pg, http.MethodGet, "/status", HeaderX402Proof, good); w.Code != http.StatusOK || w.Header().Get(HeaderX402Receipt) == "" {
-		t.Fatalf("signed nonce spend: got %d %s, want 200 with a receipt", w.Code, w.Body.String())
-	}
-}
-
-func mustKey(t *testing.T) *ec.PrivateKey {
-	t.Helper()
-	key, err := ec.NewPrivateKey()
+	good := nonceSpend(t, key, 1, 200, payee, nil)
+	goodHex, err := good.EFHex()
 	if err != nil {
-		t.Fatalf("key: %v", err)
+		t.Fatalf("serialize signed spend: %v", err)
 	}
-	return key
+	if w := serveGate(pg, http.MethodGet, "/status", HeaderBSVPayment, goodHex); w.Code != http.StatusOK || w.Header().Get(HeaderX402Receipt) == "" {
+		t.Fatalf("signed spend: got %d %s, want 200 with a receipt", w.Code, w.Body.String())
+	}
 }

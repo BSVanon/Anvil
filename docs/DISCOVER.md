@@ -133,9 +133,8 @@ x-bsv-time: <unix milliseconds>
 x-bsv-vout: <payment output index>
 ```
 
-`X402-Proof` is deprecated in favor of BRC-121. Existing proof challenges are
-still accepted, but a 402 that offers BRC-121 advertises no proof challenge
-and mints no proof-path nonce coin.
+`X402-Proof` was removed in v3.7.0, in favor of BRC-121. A 402 that offers
+BRC-121 advertises no challenge and mints no nonce coin.
 
 ### 6. Subscribe for real-time
 

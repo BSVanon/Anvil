@@ -106,7 +106,7 @@ func TestSubscribePaymentToCheapNewerEnvelopeLeavesPricierRedacted(t *testing.T)
 	path := "/data/subscribe?topic=sprem"
 	ch := getChallenge(t, srv, http.MethodGet, path)
 	proof := buildProof(t, ch, uint64(ch.AmountSats), ch.PayeeLockingScriptHex)
-	resp, cancel := subscribeSSE(t, ts, path, "localhost", func(r *http.Request) { r.Header.Set(HeaderX402Proof, proof) })
+	resp, cancel := subscribeSSE(t, ts, path, "localhost", func(r *http.Request) { r.Header.Set(HeaderBSVPayment, proof) })
 	defer cancel()
 	defer resp.Body.Close()
 	waitForSSESubscription(t, srv, "sprem")
@@ -135,7 +135,7 @@ func TestNodeTollLeavesAppPricedEnvelopeRedacted(t *testing.T) {
 		seedEnvelopeAt(t, srv.envelopeStore, "a", `{"secret":"app-priced"}`, base, passthrough(appPayeeScript(), tc.appPrice))
 		seedEnvelopeAt(t, srv.envelopeStore, "a", `{"free":"node-priced"}`, base+100, nil)
 		srv.paymentGate = NewPaymentGate(PaymentGateConfig{ // passthrough off: only the node's toll is charged
-			PriceSats: tc.toll, PayeeScriptHex: testPayeeScript(t), NonceProvider: &DevNonceProvider{},
+			PriceSats: tc.toll, PayeeScriptHex: testPayeeScript(t),
 			Resolver: NewTopicMonetizationResolver(srv.envelopeStore),
 		})
 		srv.mux = http.NewServeMux()
@@ -162,7 +162,7 @@ func TestNodeTollLeavesTokenModelEnvelopeRedacted(t *testing.T) {
 	key, _ := ec.NewPrivateKey()
 	seedEnvelopeAt(t, srv.envelopeStore, "lic", `{"secret":"licensed-only"}`, time.Now().Unix(), tokenModel(key))
 	srv.paymentGate = NewPaymentGate(PaymentGateConfig{
-		PriceSats: 100, PayeeScriptHex: testPayeeScript(t), NonceProvider: &DevNonceProvider{},
+		PriceSats: 100, PayeeScriptHex: testPayeeScript(t),
 		Resolver: NewTopicMonetizationResolver(srv.envelopeStore),
 	})
 	srv.mux = http.NewServeMux()
@@ -207,7 +207,7 @@ func TestCappedAppPriceUnlocksAtTheCapOnly(t *testing.T) {
 	newSrv := func() *Server {
 		srv := testServer(t)
 		srv.paymentGate = NewPaymentGate(PaymentGateConfig{
-			NonceProvider: &DevNonceProvider{}, Resolver: NewTopicMonetizationResolver(srv.envelopeStore),
+			Resolver:         NewTopicMonetizationResolver(srv.envelopeStore),
 			AllowPassthrough: true, MaxAppPriceSats: 500,
 		})
 		srv.mux = http.NewServeMux()

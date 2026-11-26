@@ -112,7 +112,7 @@ func privateSSEBody(t *testing.T, srv *Server, topic string, headers map[string]
 }
 
 func TestPrivateEnvelopePropertySSECredentialMatrix(t *testing.T) {
-	for _, kind := range []string{"proof", "direct", "brc121", "app token", "operator"} {
+	for _, kind := range []string{"direct", "brc121", "app token", "operator"} {
 		t.Run(kind, func(t *testing.T) {
 			var srv *Server
 			headers := map[string]string{}
@@ -128,18 +128,10 @@ func TestPrivateEnvelopePropertySSECredentialMatrix(t *testing.T) {
 				usePaymentTransport(t, func(r *http.Request) (*http.Response, error) {
 					return arcJSONResponse(t, r, "SEEN_ON_NETWORK"), nil
 				})
-				var f *brc121Fix
 				var brc map[string]string
 				var direct string
-				var raw []byte
-				srv, f, brc, direct, raw = replayPropertyServer(t)
+				srv, _, brc, direct = replayPropertyServer(t)
 				switch kind {
-				case "proof":
-					gate := f.pg.brc121
-					f.pg.brc121 = nil
-					challenge := getChallenge(t, srv, http.MethodGet, "/data/subscribe?topic="+topic)
-					f.pg.brc121 = gate
-					headers[HeaderX402Proof] = proofCarrying(t, challenge, raw)
 				case "direct":
 					headers[HeaderBSVPayment] = direct
 				case "brc121":

@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-func TestPaymentDocumentationDescribesProofOffContract(t *testing.T) {
+func TestPaymentDocumentationDescribesProofRemovalContract(t *testing.T) {
 	read := func(path string) string {
 		t.Helper()
 		body, err := os.ReadFile(path)
@@ -26,8 +26,8 @@ func TestPaymentDocumentationDescribesProofOffContract(t *testing.T) {
 
 	docs := read("../../docs/PAYMENTS.md")
 	assertContains("payment documentation", docs,
-		"off by default",
-		"[api] x402_proof_scheme = true",
+		"was removed in v3.7.0",
+		"x402_proof_scheme",
 		"ERR_PAYMENT_REQUIRED",
 		"ERR_PROOF_PAYMENT_UNAVAILABLE",
 		"no challenge coin is minted",

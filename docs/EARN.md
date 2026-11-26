@@ -21,11 +21,10 @@ This is x402 — micropayments over HTTP, using BSV transactions as proof-of-pay
 
 The client pays. The node verifies. Your address receives the funds. Nobody custodies anything.
 
-`X402-Proof` challenges are deprecated in favor of BRC-121. A 402 that offers
-BRC-121 does not advertise an `X402-Challenge` and does not mint a nonce coin.
-Existing proofs and challenges from routes where BRC-121 cannot pay all payees
-remain accepted. App passthrough and split prices use `X-Bsv-Payment` direct
-payments because the node cannot derive or hold an app's BRC-121 key.
+`X402-Proof` challenges were removed in v3.7.0, in favor of BRC-121. A 402
+that offers BRC-121 does not advertise a challenge and does not mint a nonce
+coin. App passthrough and split prices use `X-Bsv-Payment` direct payments
+because the node cannot derive or hold an app's BRC-121 key.
 
 ## Four payment models
 

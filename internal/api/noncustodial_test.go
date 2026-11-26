@@ -12,10 +12,7 @@ import (
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/envelope"
-	"github.com/bsv-blockchain/go-sdk/chainhash"
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
-	"github.com/bsv-blockchain/go-sdk/script"
-	"github.com/bsv-blockchain/go-sdk/transaction"
 )
 
 // appPayeeScript returns a distinct P2PKH script for the "app" (not the node).
@@ -31,7 +28,6 @@ func testGateWithAppPayments(t *testing.T, priceSats int, es *envelope.Store) *P
 	return NewPaymentGate(PaymentGateConfig{
 		PriceSats:        priceSats,
 		PayeeScriptHex:   testPayeeScript(t),
-		NonceProvider:    &DevNonceProvider{},
 		Resolver:         resolver,
 		AllowPassthrough: true,
 		AllowSplit:       true,
@@ -57,56 +53,20 @@ func seedEnvelope(t *testing.T, es *envelope.Store, topic string, mon *envelope.
 	}
 }
 
-// buildMultiPayeeProof builds a proof tx that pays multiple payees.
+// buildMultiPayeeProof returns a signed X-Bsv-Payment transaction, as hex,
+// with one output per payee. challenge is unused: a direct payment carries
+// no challenge binding. Kept name and signature from when this built an
+// X402-Proof; X402-Proof was removed in v3.7.0, so its callers now pay
+// through the surviving X-Bsv-Payment path instead (see the X402Challenge
+// comment in payment_test.go).
 func buildMultiPayeeProof(t *testing.T, challenge *X402Challenge, payees []Payee) string {
 	t.Helper()
-
-	tx := transaction.NewTransaction()
-	tx.Version = 1
-
-	// Input: spend the nonce UTXO
-	nonceTxIDHash, _ := chainhash.NewHashFromHex(challenge.NonceUTXO.TxID)
-	tx.AddInput(&transaction.TransactionInput{
-		SourceTXID:       nonceTxIDHash,
-		SourceTxOutIndex: uint32(challenge.NonceUTXO.Vout),
-		SequenceNumber:   0xffffffff,
-	})
-
-	// Outputs: one per payee
-	for _, p := range payees {
-		scriptBytes, _ := hex.DecodeString(p.LockingScriptHex)
-		ls := script.Script(scriptBytes)
-		tx.AddOutput(&transaction.TransactionOutput{
-			Satoshis:      uint64(p.AmountSats),
-			LockingScript: &ls,
-		})
+	_ = challenge
+	outs := make([]paidOut, len(payees))
+	for i, p := range payees {
+		outs[i] = paidOut{script: p.LockingScriptHex, sats: uint64(p.AmountSats)}
 	}
-
-	rawBytes := tx.Bytes()
-	txid := tx.TxID().String()
-
-	challengeJSON, _ := json.Marshal(challenge)
-	challengeHash := sha256Hex(challengeJSON)
-
-	proof := X402Proof{
-		V:               1,
-		Scheme:          "bsv-tx-v1",
-		ChallengeSHA256: challengeHash,
-		Request: ProofRequest{
-			Method:           challenge.Method,
-			Path:             challenge.Path,
-			Query:            challenge.Query,
-			ReqHeadersSHA256: challenge.ReqHeadersSHA256,
-			ReqBodySHA256:    challenge.ReqBodySHA256,
-		},
-		Payment: ProofPayment{
-			TxID:     txid,
-			RawTxB64: hex.EncodeToString(rawBytes), // hex fallback
-		},
-	}
-
-	proofJSON, _ := json.Marshal(proof)
-	return base64Url(proofJSON)
+	return signedEFPaying(t, outs...)
 }
 
 // --- Passthrough (Model 2) Tests ---
@@ -158,7 +118,7 @@ func TestPassthroughAcceptsPaymentToApp(t *testing.T) {
 
 	req := httptest.NewRequest("GET", "/data?topic=oracle:rates", nil)
 	req.Host = "localhost"
-	req.Header.Set(HeaderX402Proof, proofB64)
+	req.Header.Set(HeaderBSVPayment, proofB64)
 	w := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(w, req)
 
@@ -224,7 +184,7 @@ func TestSplitAcceptsDualOutputPayment(t *testing.T) {
 
 	req := httptest.NewRequest("GET", "/data?topic=oracle:premium", nil)
 	req.Host = "localhost"
-	req.Header.Set(HeaderX402Proof, proofB64)
+	req.Header.Set(HeaderBSVPayment, proofB64)
 	w := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(w, req)
 
@@ -253,7 +213,7 @@ func TestSplitRejectsMissingAppOutput(t *testing.T) {
 
 	req := httptest.NewRequest("GET", "/data?topic=oracle:premium", nil)
 	req.Host = "localhost"
-	req.Header.Set(HeaderX402Proof, proofB64)
+	req.Header.Set(HeaderBSVPayment, proofB64)
 	w := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(w, req)
 
@@ -277,7 +237,6 @@ func TestFreeNodeEnforcesAppPassthrough(t *testing.T) {
 	resolver := NewTopicMonetizationResolver(srv.envelopeStore)
 	srv.paymentGate = NewPaymentGate(PaymentGateConfig{
 		PriceSats:        0, // node is free
-		NonceProvider:    &DevNonceProvider{},
 		Resolver:         resolver,
 		AllowPassthrough: true,
 		AllowSplit:       true,
@@ -422,10 +381,10 @@ func TestPaidPostDataRoundTrip(t *testing.T) {
 	srv.paymentGate = NewPaymentGate(PaymentGateConfig{
 		PriceSats:        10,
 		PayeeScriptHex:   testPayeeScript(t),
-		NonceProvider:    &DevNonceProvider{},
 		Resolver:         resolver,
 		AllowPassthrough: true,
 		AllowSplit:       true,
+		ARCClient:        mockARCServer(t),
 	})
 	srv.mux = http.NewServeMux()
 	srv.routes()
@@ -452,22 +411,23 @@ func TestPaidPostDataRoundTrip(t *testing.T) {
 		t.Fatalf("expected 402 without payment, got %d: %s", w1.Code, w1.Body.String())
 	}
 
-	// Extract challenge from the 402 response
-	var ch X402Challenge
-	json.NewDecoder(w1.Body).Decode(&ch)
-	if ch.AmountSats != 10 {
-		t.Fatalf("expected price 10, got %d", ch.AmountSats)
+	// Extract the offer from the 402 response
+	var offer directPaymentOffer
+	json.NewDecoder(w1.Body).Decode(&offer)
+	if offer.AmountSats != 10 {
+		t.Fatalf("expected price 10, got %d", offer.AmountSats)
 	}
 
-	// Step 2: Build payment proof
-	proofB64 := buildProof(t, &ch, 10, testPayeeScript(t))
+	// Step 2: Build a direct payment
+	payment := signedEFPaying(t, paidOut{testPayeeScript(t), 10})
 
-	// Step 3: POST /data with payment proof — body must survive through
-	// the payment gate (which reads it for hashing) to the handler
+	// Step 3: POST /data with the payment — the gate reads only the
+	// X-Bsv-Payment header, never this body, so the body must still survive
+	// untouched through to the handler
 	req2 := httptest.NewRequest("POST", "/data", bytes.NewReader(envJSON))
 	req2.Host = "localhost"
 	req2.Header.Set("Content-Type", "application/json")
-	req2.Header.Set(HeaderX402Proof, proofB64)
+	req2.Header.Set(HeaderBSVPayment, payment)
 	w2 := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(w2, req2)
 
@@ -485,10 +445,5 @@ func TestPaidPostDataRoundTrip(t *testing.T) {
 		t.Fatalf("expected topic=test:paid-ingest, got %v", result["topic"])
 	}
 
-	t.Log("paid POST /data round-trip: 402 → payment → accepted (body survived x402 verify)")
+	t.Log("paid POST /data round-trip: 402 -> payment -> accepted (body survived the gate)")
 }
-
-// suppress unused imports
-var _ = script.Script{}
-var _ = chainhash.Hash{}
-var _ = transaction.NewTransaction

@@ -41,9 +41,14 @@ func TestDiscoveryHasPricedRoute(t *testing.T) {
 	}
 }
 
+// TestDoctorPaymentPathCheckNoARCNoUsableProof covers every now-inert
+// combination of the removed scheme's settings (x402_proof_scheme,
+// require_mempool): with ARC disabled, a priced route always gets the same
+// generic warning, never one naming the removed scheme as a usable path.
 func TestDoctorPaymentPathCheckNoARCNoUsableProof(t *testing.T) {
 	for _, apiCfg := range []config.APIConfig{
 		{PaymentSatoshis: 1},
+		{PaymentSatoshis: 1, X402ProofScheme: true},
 		{PaymentSatoshis: 1, X402ProofScheme: true, RequireMempool: true},
 	} {
 		cfg := config.Config{API: apiCfg}
@@ -56,19 +61,6 @@ func TestDoctorPaymentPathCheckNoARCNoUsableProof(t *testing.T) {
 			!strings.Contains(out, "X-Bsv-Payment") || !strings.Contains(out, "enable [arc]") {
 			t.Fatalf("unexpected output: %q", out)
 		}
-	}
-}
-
-func TestDoctorPaymentPathCheckNoARCDeprecatedProofOnly(t *testing.T) {
-	cfg := config.Config{API: config.APIConfig{PaymentSatoshis: 1, X402ProofScheme: true}}
-	out := captureStdout(t, func() {
-		if got := doctorPaymentPathCheckWithDiscovery(&cfg, pricedDiscovery()); got != 1 {
-			t.Fatalf("got %d issues, want 1", got)
-		}
-	})
-	if !strings.Contains(out, "only the deprecated X402-Proof scheme") || !strings.Contains(out, "BRC-121") ||
-		!strings.Contains(out, "X-Bsv-Payment") || !strings.Contains(out, "enable [arc]") {
-		t.Fatalf("unexpected output: %q", out)
 	}
 }
 

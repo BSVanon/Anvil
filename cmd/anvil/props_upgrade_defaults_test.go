@@ -71,8 +71,8 @@ func TestVersion340ConfigurationsRemainFeatureColdAtStartup(t *testing.T) {
 
 			logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 			wallet := &countedPaymentWallet{}
-			if _, _, nonce, err := wireX402Payment(cfg.API, cfg.Identity.WIF, wallet, logger); err != nil || nonce != nil {
-				t.Fatalf("proof-off payment wiring = nonce %T, error %v", nonce, err)
+			if _, _, err := wireX402Payment(cfg.API, cfg.Identity.WIF, wallet); err != nil {
+				t.Fatalf("payment wiring error: %v", err)
 			}
 			if wallet.calls.Load() != 0 {
 				t.Fatalf("challenge wallet calls = %d, want 0", wallet.calls.Load())

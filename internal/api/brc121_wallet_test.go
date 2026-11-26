@@ -48,7 +48,7 @@ func newRealBRC121Node(t *testing.T) *realBRC121Node {
 	}
 	t.Cleanup(nw.Close)
 	pg := NewPaymentGate(PaymentGateConfig{PriceSats: 100, PayeeScriptHex: testPayeeScript(t),
-		NonceProvider: &DevNonceProvider{}, ARCClient: client, HeaderTip: hs.Tip})
+		ARCClient: client, HeaderTip: hs.Tip})
 	if err := pg.enableBRC121(nw.Wallet(), spv.NewValidator(hs), t.TempDir(), slog.Default()); err != nil {
 		t.Fatal(err)
 	}

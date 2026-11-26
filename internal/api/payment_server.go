@@ -38,9 +38,6 @@ func newServerPaymentGate(cfg ServerConfig, resolver *TopicMonetizationResolver)
 	pg := NewPaymentGate(PaymentGateConfig{
 		PriceSats:        cfg.PaymentSatoshis,
 		PayeeScriptHex:   cfg.PayeeScriptHex,
-		NonceProvider:    cfg.NonceProvider,
-		NoProofScheme:    cfg.NoProofScheme,
-		RequireMempool:   cfg.RequireMempool,
 		ARCClient:        cfg.ARCClient,
 		Resolver:         resolver,
 		AllowPassthrough: cfg.AllowPassthrough,

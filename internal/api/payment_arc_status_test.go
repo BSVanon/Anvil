@@ -37,7 +37,7 @@ func TestDirectPaymentNeedsNetworkAcceptance(t *testing.T) {
 	payees := []Payee{{Role: "infrastructure", LockingScriptHex: payee, AmountSats: 100}}
 	pay := func(status string) error {
 		pg := NewPaymentGate(PaymentGateConfig{
-			PriceSats: 100, PayeeScriptHex: payee, NonceProvider: &DevNonceProvider{},
+			PriceSats: 100, PayeeScriptHex: payee,
 			ARCClient: mockARCWithStatus(t, status, 0),
 		})
 		ef, err := buildSignedDirectPaymentTx(t, payee, 100).EFHex()
@@ -67,42 +67,9 @@ func TestDirectPaymentNeedsNetworkAcceptance(t *testing.T) {
 	}
 }
 
-// A challenge-bound proof whose challenge requires mempool acceptance takes
-// SEEN_ON_NETWORK. MINED additionally needs a local-header merkle proof.
-func TestProofPaymentNeedsNetworkAcceptance(t *testing.T) {
-	pay := func(status string) *httptest.ResponseRecorder {
-		srv := testServer(t)
-		srv.paymentGate = NewPaymentGate(PaymentGateConfig{
-			PriceSats: 100, PayeeScriptHex: testPayeeScript(t), NonceProvider: &DevNonceProvider{},
-			RequireMempool: true, ARCClient: mockARCWithStatus(t, status, 0),
-		})
-		srv.mux = http.NewServeMux()
-		srv.routes()
-		ch := getChallenge(t, srv, http.MethodGet, "/stats")
-		if !ch.RequireMempoolAccept {
-			t.Fatal("the challenge must require mempool acceptance")
-		}
-		req := httptest.NewRequest(http.MethodGet, "/stats", nil)
-		req.Host = "localhost"
-		req.Header.Set(HeaderX402Proof, buildProof(t, ch, 100, testPayeeScript(t)))
-		w := httptest.NewRecorder()
-		srv.Handler().ServeHTTP(w, req)
-		return w
-	}
-	for _, status := range ambiguousARCStatuses {
-		w := pay(status)
-		if w.Code != http.StatusServiceUnavailable {
-			t.Fatalf("ARC status %q: got %d %s, want 503", status, w.Code, w.Body.String())
-		}
-		if codeOf(t, w) != codePaymentSubmitUncertain {
-			t.Fatalf("ARC status %q: got %s, want %s", status, codeOf(t, w), codePaymentSubmitUncertain)
-		}
-	}
-	requirePaymentCode(t, pay("REJECTED"), codePaymentNotAccepted)
-	if w := pay("SEEN_ON_NETWORK"); w.Code != http.StatusOK {
-		t.Fatalf("ARC status SEEN_ON_NETWORK: got %d %s, want 200", w.Code, w.Body.String())
-	}
-	if w := pay("MINED"); w.Code != http.StatusServiceUnavailable || codeOf(t, w) != codePaymentHeadersBehind {
-		t.Fatalf("unproved ARC status MINED: got %d %s, want retryable 503", w.Code, w.Body.String())
-	}
-}
+// TestProofPaymentNeedsNetworkAcceptance predated the removed X402-Proof
+// scheme and its require_mempool gate, which existed only for that scheme.
+// TestDirectPaymentNeedsNetworkAcceptance above and
+// TestMinedARCResponseNeedsLocalMerkleProof
+// (payment_safety_regression_test.go) cover the same ARC-status and
+// MINED/local-merkle-proof properties for the paths that survive.

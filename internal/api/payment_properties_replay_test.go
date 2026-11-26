@@ -65,38 +65,23 @@ func brc121PaymentParts(t *testing.T, f *brc121Fix, h map[string]string) (*brc12
 	return p, hex.EncodeToString(*p.tx.Outputs[p.vout].LockingScript), ef
 }
 
-func useAsProof(t *testing.T, pg *PaymentGate, tx *transaction.Transaction, payee string) error {
-	t.Helper()
-	req := httptest.NewRequest(http.MethodGet, "/status", nil)
-	req.Host = "localhost"
-	ch := &X402Challenge{V: 1, Scheme: "bsv-tx-v1", Domain: req.Host, Method: req.Method,
-		Path: req.URL.Path, ReqHeadersSHA256: canonicalHeaderHash(req), ReqBodySHA256: sha256Hex(nil),
-		AmountSats: 100, PayeeLockingScriptHex: payee, ExpiresAt: time.Now().Add(time.Minute).Unix()}
-	b, _ := json.Marshal(ch)
-	hash := sha256Hex(b)
-	pg.mu.Lock()
-	pg.pendingChallenges[hash] = &pendingChallenge{challenge: ch, payees: []Payee{{Role: "infrastructure", LockingScriptHex: payee, AmountSats: 100}}}
-	pg.mu.Unlock()
-	req.Header.Set(HeaderX402Proof, proofCarrying(t, ch, tx.Bytes()))
-	_, err := pg.verifyProof(httptest.NewRecorder(), req, req.Header.Get(HeaderX402Proof))
-	return err
-}
-
 // BRC-120 requires nonce replay protection and settlement-gated execution
 // (0120.md:40-47). BRC-121 independently refuses a wallet merge
-// (0121.md:85-101). The same txid is claimed by all three paths here.
+// (0121.md:85-101). The same txid is claimed by both paths here. (A third,
+// "proof", arm predated the removed X402-Proof scheme and was dropped with
+// it: the scheme's own verifier is gone, so there is nothing left to claim
+// the txid a third way.)
 func TestPaymentPropertyOneTransactionUnlocksOneRequest(t *testing.T) {
 	usePaymentTransport(t, func(r *http.Request) (*http.Response, error) {
 		return arcJSONResponse(t, r, "SEEN_ON_NETWORK"), nil
 	})
-	for _, first := range []string{"proof", "direct", "brc121"} {
+	for _, first := range []string{"direct", "brc121"} {
 		t.Run(first, func(t *testing.T) {
 			f := newBRC121Fix(t, 100)
 			h := f.payment(t, 100, brc121Pay{})
-			p, payee, ef := brc121PaymentParts(t, f, h)
+			_, payee, ef := brc121PaymentParts(t, f, h)
 			payees := []Payee{{Role: "infrastructure", LockingScriptHex: payee, AmountSats: 100}}
 			uses := map[string]func() bool{
-				"proof": func() bool { return useAsProof(t, f.pg, p.tx, payee) == nil },
 				"direct": func() bool {
 					_, err := f.pg.verifyDirectPayment(context.Background(), ef, payees)
 					return err == nil
@@ -104,7 +89,7 @@ func TestPaymentPropertyOneTransactionUnlocksOneRequest(t *testing.T) {
 				"brc121": func() bool { return f.serve(brc121Path, "192.0.2.1:1", h).Code == http.StatusOK },
 			}
 			order := []string{first}
-			for _, path := range []string{"proof", "direct", "brc121"} {
+			for _, path := range []string{"direct", "brc121"} {
 				if path != first {
 					order = append(order, path)
 				}
@@ -136,7 +121,7 @@ func TestPaymentPropertyOneTransactionUnlocksOneRequest(t *testing.T) {
 }
 
 func noPaymentOffer(w *httptest.ResponseRecorder) bool {
-	return w.Header().Get(HeaderX402Challenge) == "" && w.Header().Get(headerBRC121Sats) == ""
+	return w.Header().Get("X402-Challenge") == "" && w.Header().Get(headerBRC121Sats) == ""
 }
 
 // Once submission has begun, a transitional or lost ARC answer is ambiguous. Every path must
@@ -162,26 +147,10 @@ func TestPaymentPropertyAmbiguousOutcomeRetriesSameTransactionOnce(t *testing.T)
 		}
 	})
 
-	t.Run("proof", func(t *testing.T) {
-		var calls atomic.Int32
-		arc := usePaymentTransport(t, func(r *http.Request) (*http.Response, error) {
-			if calls.Add(1) == 1 {
-				return arcJSONResponse(t, r, "QUEUED"), nil
-			}
-			return arcJSONResponse(t, r, "SEEN_ON_NETWORK"), nil
-		})
-		srv := testServerWithPaymentGate(t, 100)
-		srv.paymentGate.arcClient, srv.paymentGate.requireMempool = arc, true
-		ch := getChallenge(t, srv, http.MethodGet, "/stats")
-		proof := buildProof(t, ch, 100, testPayeeScript(t))
-		pay := func() *httptest.ResponseRecorder {
-			return getWithHeaders(srv, "/stats", map[string]string{HeaderX402Proof: proof})
-		}
-		first, second, third := pay(), pay(), pay()
-		if first.Code != http.StatusServiceUnavailable || !noPaymentOffer(first) || second.Code != http.StatusOK || third.Code != http.StatusPaymentRequired || calls.Load() != 2 {
-			t.Fatalf("codes %d, %d, %d; ARC calls %d", first.Code, second.Code, third.Code, calls.Load())
-		}
-	})
+	// A third, "proof", arm predated the removed X402-Proof scheme: the
+	// scheme's own challenge/ARC-submit flow is gone, and "direct" above
+	// already covers the same property (an ambiguous ARC answer retries the
+	// same transaction once) for the payment method that replaced it.
 
 	t.Run("brc121", func(t *testing.T) {
 		f := newBRC121Fix(t, 100)

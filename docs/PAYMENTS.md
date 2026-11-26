@@ -45,14 +45,14 @@ A production node offers two payment paths for a priced request:
   node parses, Atomic BEEF included, is refused with 402 and code
   `ERR_PAYMENT_MALFORMED`.
 
-`X402-Proof` is deprecated, development-only, and off by default. A node
-offers it only when `[api] x402_proof_scheme = true`. When it is off, an
-unpaid request receives a proof-free direct offer with `ERR_PAYMENT_REQUIRED`
-and no challenge coin is minted. An `X402-Proof` is not verified and receives
-`ERR_PROOF_PAYMENT_UNAVAILABLE` with the same direct offer. When the switch is
-on, the node mints challenge coins and accepts proofs as before. The scheme is
-unsuitable for outside payers because the challenge output is locked to a key
-derived by the node, while the payer is expected to spend it.
+`X402-Proof` was removed in v3.7.0. An unpaid request receives a proof-free
+direct offer with `ERR_PAYMENT_REQUIRED` and no challenge coin is minted. An
+`X402-Proof` header is never verified: it is treated as no payment at all,
+and receives `ERR_PROOF_PAYMENT_UNAVAILABLE` with the same direct offer. A few
+now-inert `[api]` settings (`x402_proof_scheme`, `x402_mint_burst`,
+`x402_mints_per_minute`, `nonce_pool_size`, `require_mempool`) still parse, so
+an old `anvil.toml` keeps loading; the node logs a warning naming each one set
+to a non-default value, and none of them changes anything.
 
 The proof-free 402 body has this shape:
 
@@ -73,11 +73,11 @@ The proof-free 402 body has this shape:
 `amount_sats` is the total. A one-payee offer omits `payees` and makes
 `payee_locking_script_hex` that payee's script; a multi-payee offer includes
 the itemized list. `description` is omitted for the ordinary unpaid response.
-An attempted `X402-Proof` while the scheme is off returns the same fields with
-code `ERR_PROOF_PAYMENT_UNAVAILABLE` and a description.
+An attempted `X402-Proof` returns the same fields with code
+`ERR_PROOF_PAYMENT_UNAVAILABLE` and a description.
 
-When a 402 offers BRC-121 it carries no `X402-Challenge`: the node does not
-mint a nonce coin that the advertised payment path does not need.
+When a 402 offers BRC-121, no challenge coin is minted: BRC-121 never needs
+one.
 
 **Direct payments need ARC.** The node broadcasts a direct payment and
 accepts it only when ARC reports that the network accepted it:
@@ -88,19 +88,14 @@ code `ERR_PAYMENT_NOT_ACCEPTED`. Every other ARC transaction status, including
 retry the same transaction. A node
 with no ARC client refuses every `X-Bsv-Payment` with 402 and code
 `ERR_DIRECT_PAYMENT_UNAVAILABLE`. Such a node cannot take a payment from a
-client. When the deprecated proof scheme is enabled, a proof whose challenge
-sets `require_mempool_accept` is held to the same two statuses. A node with
-that setting and no ARC client refuses the proof with 402 and code
-`ERR_MEMPOOL_CHECK_UNAVAILABLE`.
+client.
 
 Discovery does not filter its method list by ARC availability. With
 `[arc] enabled = false`, `/.well-known/x402` still lists BRC-121 and
-`X-Bsv-Payment`, plus the deprecated proof method when its switch is on. A
-proof-off 402 also advertises `X-Bsv-Payment` even though submitting it gets
-`ERR_DIRECT_PAYMENT_UNAVAILABLE`; BRC-121 offer headers are absent because that
-path could not be started. If the proof method is enabled without its mempool
-requirement it remains usable; with the requirement it is refused as described
-above. `anvil doctor` warns for both ARC-disabled configurations.
+`X-Bsv-Payment`. A 402 also advertises `X-Bsv-Payment` even though submitting
+it gets `ERR_DIRECT_PAYMENT_UNAVAILABLE`; BRC-121 offer headers are absent
+because that path could not be started. `anvil doctor` warns for this
+ARC-disabled configuration.
 
 The ARC answer must name the submitted txid. A mismatched answer is ambiguous.
 A `MINED` answer is final only
@@ -114,8 +109,7 @@ have accepted the transaction. It answers 503 with
 retry the same transaction.
 
 **One transaction pays for one request.** The node remembers the txid of every
-direct payment it accepts for 24 hours and up to 100,000 txids. When the
-deprecated proof scheme is enabled, accepted proofs share that same set. It
+direct payment it accepts for 24 hours and up to 100,000 txids. It
 refuses a reused transaction with 402 and code `ERR_PAYMENT_REPLAYED`. When
 the set is full,
 it evicts nothing: a new payment is refused with 503
@@ -141,27 +135,13 @@ pays the node's payee script at least the price, unmined or mined at most
 144 blocks deep, buys one request for whoever presents it.
 
 **Payment broadcasts are bounded.** The node waits at most 10 seconds for ARC
-to answer a direct payment, or a proof-path broadcast when that scheme is
-enabled, and no longer than the request itself lasts. A broadcast cut off this way has an ambiguous result,
-so the same transaction—not a new payment—must be retried. Direct payments
-take one of the 16 process-wide slots before any header decoding or
-verification; enabled proof-path ARC submits share those slots. One more is answered
-503 with code
-`ERR_DIRECT_PAYMENT_BUSY` and a `Retry-After`, without being broadcast, and
-the same transaction can be sent again.
-
-**Proof-bound request bodies are read under bounds.** When the deprecated
-proof scheme is enabled, the node reads a priced request's body before it
-checks the payment: at most 1 MiB, which
-must start within 2 seconds and then arrive at 16 KiB a second or faster on
-average. The read ends within 60 seconds and no later than its challenge
-expires. A body over the cap gets 413, and one too slow gets 408. The node
-reads at most 32 such bodies at once; a body that finds none of those reads
-free within 2 seconds gets 503. One client, counted as the rate limiter
-counts it (with the same `trust_proxy` settings), may have at most 4 of its
-bodies being read at once; one more is answered 503 with code
-`ERR_PAYMENT_BODY_SHARE` and a `Retry-After`. Global and per-client capacity
-is released when the body completes, fails, or reaches challenge expiry.
+to answer a direct payment, and no longer than the request itself lasts. A
+broadcast cut off this way has an ambiguous result, so the same
+transaction—not a new payment—must be retried. Direct payments take one of
+the 16 process-wide slots before any header decoding or verification. One
+more is answered 503 with code `ERR_DIRECT_PAYMENT_BUSY` and a
+`Retry-After`, without being broadcast, and the same transaction can be sent
+again.
 
 A refused payment answers 402, except where this section names 503. When
 the refusal has a stable code, the body is
@@ -195,10 +175,9 @@ price never makes an offer, and there the `x-bsv-*` request headers are
 ignored: nothing is checked, broadcast or recorded. A node without its
 wallet or ARC makes no offer either, and ignores the headers.
 
-The BRC-121 402 has an empty body and no `X402-Challenge`. It therefore mints
-no proof-path nonce coin. If BRC-121 is unavailable, the response advertises
-`X-Bsv-Payment` with the required amount and payees. A proof challenge is a
-fallback only when the deprecated development switch is on.
+The BRC-121 402 has an empty body: it mints no challenge coin. If BRC-121 is
+unavailable, the response advertises `X-Bsv-Payment` with the required
+amount and payees instead.
 
 **The paid request** repeats the request with five headers: `x-bsv-beef`
 (the payment as a canonical-base64 Atomic BEEF, BRC-95), `x-bsv-sender`

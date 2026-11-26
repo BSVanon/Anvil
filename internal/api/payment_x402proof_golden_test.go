@@ -10,22 +10,21 @@ import (
 // This file pins the 402 response for every payment path that survives the
 // removal of the deprecated X402-Proof scheme: the unpaid offer, a valid
 // X-Bsv-Payment, a BRC-121 offer, and — critically — the handling of a
-// request that still sends an X402-Proof header. Production already runs
-// with x402_proof_scheme=false (NoProofScheme=true, the default); these
-// tests build that same configuration explicitly with NewPaymentGate, so
-// they hold unchanged both before and after the scheme's removal, when
-// NoProofScheme stops existing and its true-branch becomes the only
-// behavior.
+// request that still sends an X402-Proof header. Before the scheme's
+// removal, these tests built this same configuration explicitly with
+// NewPaymentGate's NoProofScheme: true (production already ran with
+// x402_proof_scheme=false, the default); now that the scheme and that field
+// are gone, goldenGate's construction below is the only configuration there
+// is. The assertions are unchanged from before removal — this file is the
+// proof that they still hold.
 
-// goldenGate builds a PaymentGate the way a production node with
-// x402_proof_scheme=false (the default) builds one: no nonce provider, no
+// goldenGate builds a PaymentGate the way a production node builds one: no
 // challenge issuance, every payment either X-Bsv-Payment or none.
 func goldenGate(t *testing.T, priceSats int) *PaymentGate {
 	t.Helper()
 	pg := NewPaymentGate(PaymentGateConfig{
 		PriceSats:      priceSats,
 		PayeeScriptHex: testPayeeScript(t),
-		NoProofScheme:  true,
 	})
 	if pg == nil {
 		t.Fatal("goldenGate: NewPaymentGate returned nil")
@@ -59,7 +58,7 @@ func TestGoldenUnpaidRequestGetsDirectPaymentOffer(t *testing.T) {
 	if ct := w.Header().Get("Content-Type"); ct != "application/json" {
 		t.Fatalf("unpaid request: Content-Type %q, want application/json", ct)
 	}
-	if w.Header().Get(HeaderX402Challenge) != "" {
+	if w.Header().Get("X402-Challenge") != "" {
 		t.Fatal("unpaid request minted a challenge coin; want none")
 	}
 	var offer directPaymentOffer
@@ -136,7 +135,7 @@ func TestGoldenX402ProofHeaderIsTreatedAsNoPayment(t *testing.T) {
 			if w.Code != http.StatusPaymentRequired {
 				t.Fatalf("got %d %s, want 402", w.Code, w.Body.String())
 			}
-			if w.Header().Get(HeaderX402Receipt) != "" || w.Header().Get(HeaderX402Challenge) != "" {
+			if w.Header().Get(HeaderX402Receipt) != "" || w.Header().Get("X402-Challenge") != "" {
 				t.Fatal("got a receipt or challenge header for a request carrying X402-Proof")
 			}
 			var offer directPaymentOffer
@@ -163,7 +162,7 @@ func TestGoldenBRC121OfferUnaffected(t *testing.T) {
 	if w.Header().Get(headerBRC121Sats) != "100" {
 		t.Fatalf("want a BRC-121 offer of 100 sats, got headers %v", w.Header())
 	}
-	if w.Header().Get(HeaderX402Challenge) != "" {
+	if w.Header().Get("X402-Challenge") != "" {
 		t.Fatal("a BRC-121 offer also minted a challenge")
 	}
 }

@@ -293,7 +293,7 @@ func newBRC121Fix(t *testing.T, price int) *brc121Fix {
 	hs := brc121HeaderStore(t, payer.source)
 	arc, client := newBRC121Stub()
 	pg := NewPaymentGate(PaymentGateConfig{PriceSats: price, PayeeScriptHex: testPayeeScript(t),
-		NonceProvider: &DevNonceProvider{}, ARCClient: client, HeaderTip: hs.Tip})
+		ARCClient: client, HeaderTip: hs.Tip})
 	f := &brc121Fix{pg: pg, wallet: newFakeBRC121Wallet(), arc: arc, payer: payer, now: time.Now(), dir: t.TempDir()}
 	if err := pg.startBRC121(f.wallet, spv.NewValidator(hs), f.dir, slog.Default()); err != nil {
 		t.Fatal(err)

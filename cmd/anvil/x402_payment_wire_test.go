@@ -2,125 +2,104 @@ package main
 
 import (
 	"bytes"
-	"context"
-	"errors"
 	"log"
-	"log/slog"
 	"strings"
 	"sync/atomic"
 	"testing"
 
-	"github.com/BSVanon/Anvil/internal/api"
 	"github.com/BSVanon/Anvil/internal/config"
 	sdkwallet "github.com/bsv-blockchain/go-sdk/wallet"
 )
 
 const paymentTestWIF = "KwDiBf89QgGbjEhKnhXJuH7LrciVrZi3qYjgd9M7rFU74sHUHy8S"
 
+// countedPaymentWallet counts calls to Wallet(), so a test can show
+// wireX402Payment never reaches the wallet: deriving the payee script from
+// the identity key needs no wallet method call.
 type countedPaymentWallet struct {
 	calls atomic.Int64
-	w     sdkwallet.Interface
 }
 
 func (w *countedPaymentWallet) Wallet() sdkwallet.Interface {
 	w.calls.Add(1)
-	return w.w
+	return nil
 }
 
-// rejectingSDKWallet embeds the full wallet interface and overrides the only
-// method a background pool refill reaches, so the startup test stays local.
-type rejectingSDKWallet struct{ sdkwallet.Interface }
-
-func (rejectingSDKWallet) GetPublicKey(context.Context, sdkwallet.GetPublicKeyArgs, string) (*sdkwallet.GetPublicKeyResult, error) {
-	return nil, errors.New("test wallet does not mint")
+func TestWireX402PaymentDerivesPayeeFromIdentity(t *testing.T) {
+	wallet := &countedPaymentWallet{}
+	sats, payee, err := wireX402Payment(config.APIConfig{PaymentSatoshis: 100}, paymentTestWIF, wallet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sats != 100 || payee == "" || wallet.calls.Load() != 0 {
+		t.Fatalf("got sats=%d payee=%q wallet_calls=%d, want sats=100, a payee script, and no wallet calls",
+			sats, payee, wallet.calls.Load())
+	}
 }
 
-func TestWireX402PaymentOffDoesNotOpenWalletOrBuildProvider(t *testing.T) {
+// TestWireX402PaymentIgnoresRemovedSchemeSettings proves x402_proof_scheme,
+// x402_mint_burst, x402_mints_per_minute and nonce_pool_size no longer change
+// what this function returns: the same identity and wallet always derive the
+// same price and payee script, whatever those settings are.
+func TestWireX402PaymentIgnoresRemovedSchemeSettings(t *testing.T) {
+	baseSats, basePayee, err := wireX402Payment(config.APIConfig{PaymentSatoshis: 100}, paymentTestWIF, &countedPaymentWallet{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed := config.APIConfig{
+		PaymentSatoshis: 100, X402ProofScheme: true, X402MintBurst: 7,
+		X402MintsPerMinute: 3, NoncePoolSize: 5,
+	}
+	sats, payee, err := wireX402Payment(changed, paymentTestWIF, &countedPaymentWallet{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sats != baseSats || payee != basePayee || payee == "" {
+		t.Fatalf("removed scheme settings changed the result: base=(%d,%q) changed=(%d,%q)", baseSats, basePayee, sats, payee)
+	}
+}
+
+// TestWireX402PaymentNoIdentityOrWalletDisablesPayment: missing either the
+// identity key or the wallet forces payment_satoshis to 0 and leaves the
+// payee script empty, with a log line naming why.
+func TestWireX402PaymentNoIdentityOrWalletDisablesPayment(t *testing.T) {
 	var logs bytes.Buffer
-	var backgroundLogs bytes.Buffer
-	oldWriter := log.Writer()
-	oldFlags := log.Flags()
-	oldPrefix := log.Prefix()
-	oldLogger := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&backgroundLogs, nil)))
+	oldWriter, oldFlags, oldPrefix := log.Writer(), log.Flags(), log.Prefix()
 	log.SetOutput(&logs)
 	log.SetFlags(0)
 	log.SetPrefix("")
 	t.Cleanup(func() {
-		slog.SetDefault(oldLogger)
 		log.SetOutput(oldWriter)
 		log.SetFlags(oldFlags)
 		log.SetPrefix(oldPrefix)
 	})
 
-	wallet := &countedPaymentWallet{w: rejectingSDKWallet{}}
-	sats, payee, provider, err := wireX402Payment(config.APIConfig{
-		PaymentSatoshis: 100, X402ProofScheme: false, NoncePoolSize: 1,
-	}, paymentTestWIF, wallet, slog.Default())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if sats != 100 || payee == "" || provider != nil || wallet.calls.Load() != 0 {
-		t.Fatalf("proof-off wiring touched nonce wallet: sats=%d payee=%q provider=%T wallet_calls=%d", sats, payee, provider, wallet.calls.Load())
-	}
-	const line = "x402: proof scheme off; no challenge coins are minted"
-	if strings.Count(logs.String(), line) != 1 {
-		t.Fatalf("proof-off startup log count = %d: %q", strings.Count(logs.String(), line), logs.String())
-	}
-	if strings.Contains(backgroundLogs.String(), "nonce mint budget") || strings.Contains(backgroundLogs.String(), "nonce pool") {
-		t.Fatalf("proof-off startup began mint background work: %q", backgroundLogs.String())
-	}
-}
-
-func TestWireX402PaymentSwitchKeepsPayeeScript(t *testing.T) {
-	offWallet := &countedPaymentWallet{w: rejectingSDKWallet{}}
-	onWallet := &countedPaymentWallet{w: rejectingSDKWallet{}}
-	offSats, offPayee, offProvider, err := wireX402Payment(config.APIConfig{
-		PaymentSatoshis: 100, X402ProofScheme: false, NoncePoolSize: 1,
-	}, paymentTestWIF, offWallet, slog.Default())
-	if err != nil {
-		t.Fatal(err)
-	}
-	onSats, onPayee, onProvider, err := wireX402Payment(config.APIConfig{
-		PaymentSatoshis: 100, X402ProofScheme: true, NoncePoolSize: 1,
-	}, paymentTestWIF, onWallet, slog.Default())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if offSats != onSats || offPayee == "" || offPayee != onPayee {
-		t.Fatalf("switch changed payment inputs: off=(%d,%q) on=(%d,%q)", offSats, offPayee, onSats, onPayee)
-	}
-	if offProvider != nil || onProvider == nil || offWallet.calls.Load() != 0 || onWallet.calls.Load() != 1 {
-		t.Fatalf("provider wiring mismatch: off=%T on=%T off_wallet=%d on_wallet=%d",
-			offProvider, onProvider, offWallet.calls.Load(), onWallet.calls.Load())
-	}
-}
-
-func TestWireX402PaymentOnKeepsPoolAndOnDemandRules(t *testing.T) {
 	for _, tc := range []struct {
-		name     string
-		price    int
-		wantPool bool
+		name   string
+		wif    string
+		wallet paymentWallet
 	}{
-		{name: "charging pool", price: 100, wantPool: true},
-		{name: "free on demand", price: 0, wantPool: false},
+		{name: "no identity.wif", wif: "", wallet: &countedPaymentWallet{}},
+		{name: "no wallet", wif: paymentTestWIF, wallet: nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			wallet := &countedPaymentWallet{w: rejectingSDKWallet{}}
-			_, payee, provider, err := wireX402Payment(config.APIConfig{
-				PaymentSatoshis: tc.price, X402ProofScheme: true, NoncePoolSize: 1,
-			}, paymentTestWIF, wallet, slog.Default())
+			logs.Reset()
+			sats, payee, err := wireX402Payment(config.APIConfig{PaymentSatoshis: 100}, tc.wif, tc.wallet)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if payee == "" || provider == nil || wallet.calls.Load() != 1 {
-				t.Fatalf("proof-on wiring incomplete: payee=%q provider=%T wallet_calls=%d", payee, provider, wallet.calls.Load())
+			if sats != 0 || payee != "" {
+				t.Fatalf("got sats=%d payee=%q, want payment disabled", sats, payee)
 			}
-			_, isPool := provider.(*api.UTXONoncePool)
-			_, isOnDemand := provider.(*api.WalletNonceProvider)
-			if isPool != tc.wantPool || isOnDemand == tc.wantPool {
-				t.Fatalf("price=%d provider=%T, want pool=%v", tc.price, provider, tc.wantPool)
+			if !strings.Contains(logs.String(), "payment gating DISABLED") {
+				t.Fatalf("missing disabled log line: %q", logs.String())
 			}
 		})
+	}
+}
+
+func TestWireX402PaymentInvalidWIFErrors(t *testing.T) {
+	if _, _, err := wireX402Payment(config.APIConfig{PaymentSatoshis: 100}, "not-a-wif", &countedPaymentWallet{}); err == nil {
+		t.Fatal("invalid identity WIF did not error")
 	}
 }

@@ -110,7 +110,7 @@ func TestBRC121NotOfferedOrTakenWithoutWalletOrARC(t *testing.T) {
 	for _, noARC := range []bool{false, true} {
 		wallet := newFakeBRC121Wallet()
 		_, client := newBRC121Stub()
-		cfg := PaymentGateConfig{PriceSats: 100, PayeeScriptHex: testPayeeScript(t), NonceProvider: &DevNonceProvider{}, ARCClient: client}
+		cfg := PaymentGateConfig{PriceSats: 100, PayeeScriptHex: testPayeeScript(t), ARCClient: client}
 		if noARC {
 			cfg.ARCClient = nil
 		}
@@ -127,8 +127,8 @@ func TestBRC121NotOfferedOrTakenWithoutWalletOrARC(t *testing.T) {
 		}
 		f := &brc121Fix{pg: pg, wallet: wallet, payer: payer, now: time.Now()}
 		w := f.serve(brc121Path, "10.0.0.1:1", payer.pay(t, wallet.root.PubKey(), 100, time.Now(), brc121Pay{}))
-		if w.Code != http.StatusPaymentRequired || w.Header().Get(HeaderX402Challenge) == "" {
-			t.Fatalf("no ARC %v: want the plain x402 challenge, got %d %s", noARC, w.Code, w.Body.String())
+		if w.Code != http.StatusPaymentRequired || codeOf(t, w) != codePaymentRequired {
+			t.Fatalf("no ARC %v: want the plain direct-payment offer, got %d %s", noARC, w.Code, w.Body.String())
 		}
 		if w.Header().Get(headerBRC121Sats) != "" || w.Header().Get(headerBRC121Server) != "" {
 			t.Fatalf("no ARC %v: BRC-121 was offered", noARC)

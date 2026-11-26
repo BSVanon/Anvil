@@ -19,15 +19,14 @@ import (
 // discovery/metadata route, and private topic metadata never
 // leaks through a path that was never `.Private`-gated at all. ---
 
-// payerGet issues a GET with a verified x402 proof for path against a
+// payerGet issues a GET with a verified direct payment for path against a
 // charging srv and returns the recorder. t.Fatal on anything but 200.
 func payerGet(t *testing.T, srv *Server, path string) *httptest.ResponseRecorder {
 	t.Helper()
-	ch := getChallenge(t, srv, "GET", path)
-	proofB64 := buildProof(t, ch, 200, testPayeeScript(t))
+	ensureAcceptingARCClient(t, srv.paymentGate)
 	req := httptest.NewRequest("GET", path, nil)
 	req.Host = "localhost"
-	req.Header.Set(HeaderX402Proof, proofB64)
+	req.Header.Set(HeaderBSVPayment, signedEFPaying(t, paidOut{testPayeeScript(t), 200}))
 	w := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(w, req)
 	if w.Code != http.StatusOK {
@@ -52,22 +51,18 @@ func TestPayerSeesPublicOnlyDiscovery(t *testing.T) {
 		t.Fatal("a payer must not see a private topic via GET /topics")
 	}
 
-	ch2 := getChallenge(t, srv, "GET", "/topics/app:private-x")
-	proof2 := buildProof(t, ch2, 200, testPayeeScript(t))
 	req2 := httptest.NewRequest("GET", "/topics/app:private-x", nil)
 	req2.Host = "localhost"
-	req2.Header.Set(HeaderX402Proof, proof2)
+	req2.Header.Set(HeaderBSVPayment, signedEFPaying(t, paidOut{testPayeeScript(t), 200}))
 	w2 := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(w2, req2)
 	if w2.Code != http.StatusNotFound {
 		t.Fatalf("GET /topics/{private}: a payer should get 404 (same as anonymous), got %d: %s", w2.Code, w2.Body.String())
 	}
 
-	ch3 := getChallenge(t, srv, "GET", "/identity/"+pub)
-	proof3 := buildProof(t, ch3, 200, testPayeeScript(t))
 	req3 := httptest.NewRequest("GET", "/identity/"+pub, nil)
 	req3.Host = "localhost"
-	req3.Header.Set(HeaderX402Proof, proof3)
+	req3.Header.Set(HeaderBSVPayment, signedEFPaying(t, paidOut{testPayeeScript(t), 200}))
 	w3 := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(w3, req3)
 	if w3.Code != http.StatusNotFound {

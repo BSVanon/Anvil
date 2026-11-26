@@ -15,36 +15,19 @@ import (
 	"github.com/bsv-blockchain/go-sdk/transaction"
 )
 
-// Bounds on the work one x402 payment can make the node do: the size of the
-// payment header, the number of proofs one challenge verifies, and the nonce
-// input's script run.
+// Bounds on the work one payment can make the node do: the size of the
+// X-Bsv-Payment header, and the script run verifying its inputs.
 
-// maxPaymentHeaderBytes caps the X402-Proof and X-Bsv-Payment values the gate
-// decodes: 256 KiB (262,144 bytes). BRC-118 measured BEEF payments in a
-// production x402 wallet (7,416 transactions): 4.9 KB on average and 155.7 KB
-// for a 300-link unconfirmed chain, which is about 208 KB as base64 in a
-// BRC-105 JSON header, under the cap. The same document puts proxy and CDN
-// header limits at 8 to 16 KB and Cloudflare Workers at about 128 KB in total,
-// so a larger header rarely arrives through a proxy. Anvil's own payments are
-// far smaller: sdk/ts has no x402 client, and the proofs in payment_test.go are
-// under 1 KB. An X402-Proof is base64 inside base64url JSON, so the cap still
-// carries a raw transaction of about 147 KB; BRC-118 gives 200 to 700 bytes for
-// one payment transaction. Without the cap the HTTP server's own 1 MiB header
-// limit applies (net/http DefaultMaxHeaderBytes; cmd/anvil/main.go sets no
-// MaxHeaderBytes).
+// maxPaymentHeaderBytes caps the X-Bsv-Payment value the gate decodes: 256
+// KiB (262,144 bytes). BRC-118 measured BEEF payments in a production x402
+// wallet (7,416 transactions): 4.9 KB on average and 155.7 KB for a 300-link
+// unconfirmed chain, which is about 208 KB as base64 in a BRC-105 JSON
+// header, under the cap. The same document puts proxy and CDN header limits
+// at 8 to 16 KB and Cloudflare Workers at about 128 KB in total, so a larger
+// header rarely arrives through a proxy. Without the cap the HTTP server's
+// own 1 MiB header limit applies (net/http DefaultMaxHeaderBytes;
+// cmd/anvil/main.go sets no MaxHeaderBytes).
 const maxPaymentHeaderBytes = 256 << 10
-
-// maxProofAttempts is how many proofs one challenge verifies: the first try
-// and two retries. A proof is counted when it reaches the transaction decode,
-// so one that fails the request binding or arrives after expiry is refused
-// without counting, and only a caller that holds the challenge and repeats the
-// exact request can use up its attempts. The retries are for a failure an
-// honest client cannot avoid, such as ARC being unreachable at step 9 (each
-// attempt already tries the failover ARC, ARCClient.Submit). A failed decode,
-// script or payee check fails the same way on every retry of the same proof.
-// Three attempts bound one challenge to three transaction decodes and three
-// nonce script runs.
-const maxProofAttempts = 3
 
 // maxNonceUnlockingScriptBytes is the size of the largest P2PKH unlocking
 // script: a signature push of at most 73 bytes and a public key push of at
@@ -60,27 +43,29 @@ const maxP2PKHSignatureBytes = 73
 // verifies an unmined transaction with, BlockValidationFlags for an unmined
 // spend of an unmined output on mainnet, without its two Chronicle bits. They
 // include VerifySigPushOnly, VerifyLowS, VerifyNullFail, VerifyDERSignatures
-// and VerifyStrictEncoding. Without Chronicle and UTXOAfterChronicle the nonce
-// input keeps the epoch it was verified under before (WithAfterGenesis: an
-// output created after Genesis, spent under Genesis rules), and those rules
-// hold for every transaction version: under Chronicle the interpreter waives
-// them, VerifySigPushOnly included, for a transaction version above 1.
+// and VerifyStrictEncoding. Without Chronicle and UTXOAfterChronicle a direct
+// payment's input keeps the epoch it was verified under before
+// (WithAfterGenesis: an output created after Genesis, spent under Genesis
+// rules), and those rules hold for every transaction version: under
+// Chronicle the interpreter waives them, VerifySigPushOnly included, for a
+// transaction version above 1.
 var nonceScriptFlags = scriptflag.MainNetActivationHeights.BlockValidationFlags(math.MaxUint32, math.MaxUint32) &^
 	(scriptflag.Chronicle | scriptflag.UTXOAfterChronicle)
 
-// nonceScriptTimeout stops the interpreter on the nonce input. A spend that
-// passes checkNonceUnlockingScript runs four opcodes and checks one signature,
-// measured at about 0.15 ms per verification over 2,000 runs. The 2 s deadline
-// is more than 10,000 times that, so it never cuts off a valid spend; it backs
-// the shape check and the flags up. Before these bounds a 4 KB unlocking script
-// ran for 7 to 13 s. A variable so tests can shorten it.
+// nonceScriptTimeout stops the interpreter on one input. A spend that passes
+// checkNonceUnlockingScript runs four opcodes and checks one signature,
+// measured at about 0.15 ms per verification over 2,000 runs. The 2 s
+// deadline is more than 10,000 times that, so it never cuts off a valid
+// spend; it backs the shape check and the flags up. Before these bounds a
+// 4 KB unlocking script ran for 7 to 13 s. A variable so tests can shorten
+// it.
 var nonceScriptTimeout = 2 * time.Second
 
 // errPaymentHeaderTooLarge marks a payment header refused by its size.
 var errPaymentHeaderTooLarge = errors.New("payment header too large")
 
-// errNonceUnlockingNotP2PKH marks an input refused before the interpreter: the
-// nonce input of a proof, or any input of a direct payment.
+// errNonceUnlockingNotP2PKH marks a direct payment's input refused before the
+// interpreter.
 var errNonceUnlockingNotP2PKH = errors.New("unlocking script is not a P2PKH spend")
 
 // checkPaymentHeaderSize refuses a payment header value longer than
@@ -107,46 +92,13 @@ func paymentRejectionStatus(r *http.Request, err error) int {
 	return http.StatusPaymentRequired
 }
 
-// reserveProofAttempt counts one proof against the challenge stored under
-// hash. It fails when the challenge is no longer pending, or when
-// maxProofAttempts proofs have already been counted against it.
-func (pg *PaymentGate) reserveProofAttempt(hash string, pending *pendingChallenge) error {
-	pg.mu.Lock()
-	defer pg.mu.Unlock()
-	if pg.pendingChallenges[hash] != pending {
-		return fmt.Errorf("unknown or expired challenge")
-	}
-	if pending.attempts >= maxProofAttempts {
-		return fmt.Errorf("challenge spent: %d proofs already tried, request a new challenge", maxProofAttempts)
-	}
-	pending.attempts++
-	return nil
-}
-
-// endProofAttempt removes the challenge after a proof that passed, since a
-// challenge pays for one request, and after a failed proof that used its last
-// attempt.
-func (pg *PaymentGate) endProofAttempt(hash string, pending *pendingChallenge, passed, ambiguous bool) {
-	pg.mu.Lock()
-	defer pg.mu.Unlock()
-	if pg.pendingChallenges[hash] != pending {
-		return
-	}
-	if ambiguous {
-		pending.attempts--
-		return
-	}
-	if passed || pending.attempts >= maxProofAttempts {
-		delete(pg.pendingChallenges, hash)
-	}
-}
-
-// checkNonceUnlockingScript refuses, without running the interpreter, a nonce
-// input that cannot be a P2PKH spend. The node mints every nonce output as
-// P2PKH (WalletNonceProvider, p2pkh.Lock), and the only unlocking script that
-// satisfies P2PKH is a signature push followed by a public key push. The check
-// does not depend on the transaction version, which can waive
-// VerifySigPushOnly under Chronicle rules.
+// checkNonceUnlockingScript refuses, without running the interpreter, a
+// direct payment's input that cannot be a P2PKH spend of the source output
+// the client claimed (verifyDirectPaymentInputs, payment_direct_verify.go).
+// The only unlocking script that satisfies P2PKH is a signature push
+// followed by a public key push. The check does not depend on the
+// transaction version, which can waive VerifySigPushOnly under Chronicle
+// rules.
 func checkNonceUnlockingScript(locking, unlocking *bsvscript.Script) error {
 	if !locking.IsP2PKH() {
 		return fmt.Errorf("%w: the locking script it spends is not P2PKH", errNonceUnlockingNotP2PKH)
@@ -179,13 +131,13 @@ func isDataPush(chunk *bsvscript.ScriptChunk) bool {
 }
 
 // runNonceScripts runs the unlocking script of the input at inputIdx against
-// nonceOutput under nonceScriptFlags, and stops once nonceScriptTimeout has
+// sourceOutput under nonceScriptFlags, and stops once nonceScriptTimeout has
 // passed.
-func runNonceScripts(tx *transaction.Transaction, inputIdx int, nonceOutput *transaction.TransactionOutput) error {
+func runNonceScripts(tx *transaction.Transaction, inputIdx int, sourceOutput *transaction.TransactionOutput) error {
 	ctx, cancel := context.WithTimeout(context.Background(), nonceScriptTimeout)
 	defer cancel()
 	return interpreter.NewEngine().Execute(
-		interpreter.WithTx(tx, inputIdx, nonceOutput),
+		interpreter.WithTx(tx, inputIdx, sourceOutput),
 		interpreter.WithFlags(nonceScriptFlags),
 		interpreter.WithContext(ctx),
 	)

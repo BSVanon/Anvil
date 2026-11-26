@@ -12,8 +12,8 @@ import (
 // requests. BRC-121 section 5 step 5 refuses a replayed payment with 402
 // (0121.md:97). The gate remembers the txid of every payment it accepts, on
 // either payment path, in one set, and refuses that txid again on either path
-// with ERR_PAYMENT_REPLAYED: a transaction accepted as an X402-Proof cannot pay
-// again as an X-Bsv-Payment, or the other way round.
+// with ERR_PAYMENT_REPLAYED: a transaction accepted as a BRC-121 payment
+// cannot pay again as an X-Bsv-Payment, or the other way round.
 //
 // The memory is bounded: a txid is kept for directPaymentReplayWindow, and at
 // most directPaymentReplayCapacity txids are kept. Once full, the set refuses

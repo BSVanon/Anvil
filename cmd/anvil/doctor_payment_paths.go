@@ -30,10 +30,6 @@ func doctorPaymentPathCheckWithDiscovery(cfg *config.Config, discovery map[strin
 		return 0
 	}
 	if !cfg.ARC.Enabled {
-		if cfg.API.X402ProofScheme && !cfg.API.RequireMempool {
-			warn("only the deprecated X402-Proof scheme can take payments because ARC is disabled — enable [arc] for BRC-121 and X-Bsv-Payment")
-			return 1
-		}
 		warn("clients can't pay priced routes because the node refuses BRC-121 and X-Bsv-Payment without ARC — enable [arc]")
 		return 1
 	}

@@ -29,10 +29,11 @@ var errDirectPaymentUnverifiable = &paymentRefusal{
 
 // verifyDirectPaymentInputs checks that every input of tx is a genuine,
 // signature-verified P2PKH spend of the source output the client supplied,
-// the same way the challenge-proof flow verifies its nonce input
-// (verifyNonceInputSignature, payment_verify.go): go-sdk's own script
-// interpreter, behind payment_bounds.go's checkNonceUnlockingScript and
-// runNonceScripts, never a hand-rolled check.
+// using go-sdk's own script interpreter, behind payment_bounds.go's
+// checkNonceUnlockingScript and runNonceScripts, never a hand-rolled check.
+// This machinery predates the removed X402-Proof scheme, which verified its
+// nonce input the same way; it is shared, not proof-specific, and this is
+// now its only caller.
 //
 // Each input must carry the output it spends, as every input of an Extended
 // Format (BRC-30) transaction does. An input without one is refused as

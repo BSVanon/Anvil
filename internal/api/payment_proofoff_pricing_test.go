@@ -1,10 +1,8 @@
 package api
 
 import (
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"reflect"
 	"testing"
 	"time"
 
@@ -33,7 +31,14 @@ func servePaymentGate(pg *PaymentGate, method, target string, headers map[string
 	return w
 }
 
-func TestProofOffOffersMatchProofPricingAndPayDirectly(t *testing.T) {
+// TestProofOffOfferPricingPaysExactlyAndRefusesUnderpayment covers the
+// direct-payment offer across every pricing shape the gate resolves —
+// node-only, app passthrough, split, token-gated, a disabled fallback model,
+// and a per-endpoint price override — confirming the offer's amount and
+// payees match what resolvePayees actually resolved for the request, that
+// paying exactly what the offer asks for is accepted, and that paying one
+// satoshi short of any one payee's share is refused.
+func TestProofOffOfferPricingPaysExactlyAndRefusesUnderpayment(t *testing.T) {
 	srv := testServer(t)
 	node, app := testPayeeScript(t), appPayeeScript()
 	key := mustKey(t)
@@ -68,52 +73,34 @@ func TestProofOffOffersMatchProofPricingAndPayDirectly(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			makeConfig := func(off bool) PaymentGateConfig {
-				cfg := PaymentGateConfig{
-					PriceSats: 100, PayeeScriptHex: node, Resolver: resolver,
-					NoProofScheme: off, ARCClient: arc,
-				}
-				if !off {
-					cfg.NonceProvider = &DevNonceProvider{}
-				}
-				if tc.configure != nil {
-					tc.configure(&cfg)
-				}
-				return cfg
+			cfg := PaymentGateConfig{
+				PriceSats: 100, PayeeScriptHex: node, Resolver: resolver, ARCClient: arc,
 			}
-			offGate := NewPaymentGate(makeConfig(true))
-			onGate := NewPaymentGate(makeConfig(false))
-			offResponse := servePaymentGate(offGate, http.MethodGet, tc.target, nil)
-			onResponse := servePaymentGate(onGate, http.MethodGet, tc.target, nil)
+			if tc.configure != nil {
+				tc.configure(&cfg)
+			}
+			pg := NewPaymentGate(cfg)
+			response := servePaymentGate(pg, http.MethodGet, tc.target, nil)
 
 			if tc.noOffer {
-				if offResponse.Code != http.StatusOK || onResponse.Code != http.StatusOK {
-					t.Fatalf("disabled fallback differed: off=%d on=%d", offResponse.Code, onResponse.Code)
+				if response.Code != http.StatusOK {
+					t.Fatalf("disabled fallback did not pass through: %d", response.Code)
 				}
 				return
 			}
 
-			offer := decodeDirectOffer(t, offResponse)
-			var challenge X402Challenge
-			if onResponse.Code != http.StatusPaymentRequired || json.Unmarshal(onResponse.Body.Bytes(), &challenge) != nil {
-				t.Fatalf("decode proof-on challenge: %d %s", onResponse.Code, onResponse.Body.String())
-			}
-			if offer.AmountSats != challenge.AmountSats || offer.PayeeLockingScriptHex != challenge.PayeeLockingScriptHex ||
-				!reflect.DeepEqual(offer.Payees, challenge.Payees) {
-				t.Fatalf("proof-off offer differs from proof-on pricing: offer=%+v challenge=%+v", offer, challenge)
-			}
-
+			offer := decodeDirectOffer(t, response)
 			outputs := directOfferOutputs(offer)
 			payment := signedEFPaying(t, outputs...)
-			paid := servePaymentGate(offGate, http.MethodGet, tc.target, map[string]string{HeaderBSVPayment: payment})
+			paid := servePaymentGate(pg, http.MethodGet, tc.target, map[string]string{HeaderBSVPayment: payment})
 			if paid.Code != http.StatusOK || paid.Header().Get(HeaderX402Receipt) == "" {
-				t.Fatalf("payment built from offer was refused: %d %s", paid.Code, paid.Body.String())
+				t.Fatalf("payment built from the offer was refused: %d %s", paid.Code, paid.Body.String())
 			}
 
 			for underpaid := range outputs {
 				short := append([]paidOut(nil), outputs...)
 				short[underpaid].sats--
-				w := servePaymentGate(offGate, http.MethodGet, tc.target, map[string]string{
+				w := servePaymentGate(pg, http.MethodGet, tc.target, map[string]string{
 					HeaderBSVPayment: signedEFPaying(t, short...),
 				})
 				if w.Code != http.StatusPaymentRequired {

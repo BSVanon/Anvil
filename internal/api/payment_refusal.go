@@ -2,7 +2,9 @@ package api
 
 import (
 	"errors"
+	"math"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/refusallog"
@@ -45,20 +47,12 @@ const (
 	// (checkPaymentDepth, payment_arc.go). The same transaction can be
 	// retried once they catch up.
 	codePaymentHeadersBehind = "ERR_PAYMENT_HEADERS_BEHIND"
-	// codeMempoolCheckUnavailable: the challenge requires that the network
-	// accept the payment, and the node has no ARC client to ask
-	// (errMempoolCheckUnavailable).
-	codeMempoolCheckUnavailable = "ERR_MEMPOOL_CHECK_UNAVAILABLE"
 	// codeDirectPaymentBusy (503): every direct-payment ARC submit slot is
 	// taken (errDirectPaymentSubmitsBusy, payment_submit.go).
 	codeDirectPaymentBusy = "ERR_DIRECT_PAYMENT_BUSY"
 	// codePaymentSubmitUncertain (503): ARC may have accepted the transaction,
 	// but its answer was lost or could not be interpreted.
 	codePaymentSubmitUncertain = "ERR_PAYMENT_SUBMIT_UNCERTAIN"
-	// codePaymentBodyShare (503): the client already has its share of
-	// payment request bodies being read (errPaymentBodyShare,
-	// payment_bodyshare.go).
-	codePaymentBodyShare = "ERR_PAYMENT_BODY_SHARE"
 )
 
 // paymentRefusal is a payment refused with one of the codes above. One with a
@@ -92,28 +86,12 @@ func errPaymentMalformed(msg string) error {
 	return &paymentRefusal{code: codePaymentMalformed, msg: msg}
 }
 
-// errMempoolCheckUnavailable refuses an X402-Proof whose challenge requires
-// mempool acceptance (the operator's require_mempool setting) on a node with
-// no ARC client. Such a node cannot learn whether the network accepted the
-// payment, so it fails closed rather than skip the check.
-var errMempoolCheckUnavailable = &paymentRefusal{
-	code: codeMempoolCheckUnavailable,
-	msg:  "this node requires that the network accept a payment before it serves the request, and it has no ARC client to confirm that",
-}
-
-// writePaymentRejection answers a refused payment: the body-read status for
-// a request body that could not be read (writePaymentBodyError,
-// payment_bodyread.go), 431 for a payment header refused by its size
-// (paymentRejectionStatus, payment_bounds.go), a coded 503 for a busy
-// paymentRefusal, a coded 402 for any other paymentRefusal, and a plain 402
-// for any other payment failure. prefix names the payment path in the
-// message.
+// writePaymentRejection answers a refused payment: 431 for a payment header
+// refused by its size (paymentRejectionStatus, payment_bounds.go), a coded
+// 503 for a busy paymentRefusal, a coded 402 for any other paymentRefusal,
+// and a plain 402 for any other payment failure. prefix names the payment
+// path in the message.
 func writePaymentRejection(w http.ResponseWriter, r *http.Request, prefix string, err error) {
-	var bodyErr *paymentBodyError
-	if errors.As(err, &bodyErr) {
-		writePaymentBodyError(w, r, bodyErr)
-		return
-	}
 	status := paymentRejectionStatus(r, err)
 	var refusal *paymentRefusal
 	if status == http.StatusPaymentRequired && errors.As(err, &refusal) {
@@ -133,4 +111,14 @@ func writePaymentRejection(w http.ResponseWriter, r *http.Request, prefix string
 func writeCodedUnavailable(w http.ResponseWriter, retryAfter time.Duration, code, msg string) {
 	setRetryAfter(w, retryAfter)
 	writeCodedError(w, http.StatusServiceUnavailable, code, msg)
+}
+
+// setRetryAfter sets a Retry-After of retryAfter, rounded up to whole
+// seconds and at least one.
+func setRetryAfter(w http.ResponseWriter, retryAfter time.Duration) {
+	secs := int64(math.Ceil(retryAfter.Seconds()))
+	if secs < 1 {
+		secs = 1
+	}
+	w.Header().Set("Retry-After", strconv.FormatInt(secs, 10))
 }

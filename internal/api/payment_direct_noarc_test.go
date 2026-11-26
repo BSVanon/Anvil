@@ -139,7 +139,6 @@ func TestDirectPaymentRefusedWithoutARC(t *testing.T) {
 	pg := NewPaymentGate(PaymentGateConfig{
 		PriceSats:      100,
 		PayeeScriptHex: payeeScript,
-		NonceProvider:  &DevNonceProvider{},
 		// No ARC client.
 	})
 

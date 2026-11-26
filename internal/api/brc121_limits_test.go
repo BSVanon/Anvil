@@ -3,7 +3,6 @@ package api
 import (
 	"bytes"
 	"context"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"runtime"
@@ -62,7 +61,7 @@ func TestBRC121ThirtySeventhPaymentRefusedWithoutOffer(t *testing.T) {
 		<-done
 	}
 
-	pg := NewPaymentGate(PaymentGateConfig{PriceSats: 100, PayeeScriptHex: testPayeeScript(t), NonceProvider: &DevNonceProvider{}})
+	pg := NewPaymentGate(PaymentGateConfig{PriceSats: 100, PayeeScriptHex: testPayeeScript(t)})
 	pg.brc121 = &brc121Gate{server: "server", now: time.Now, shares: newBRC121Shares()}
 	req := httptest.NewRequest(http.MethodGet, brc121Path, nil)
 	req.RemoteAddr = "10.0.0.1:1"
@@ -78,44 +77,21 @@ func TestBRC121ThirtySeventhPaymentRefusedWithoutOffer(t *testing.T) {
 	assertNoBRC121Offer(t, w)
 }
 
-type failedBRC121Nonce struct{}
-
-func (failedBRC121Nonce) MintNonce(context.Context) (*NonceUTXO, error) {
-	return nil, errors.New("mint failed")
-}
-
-func TestBRC121OfferDoesNotMintChallengeNonce(t *testing.T) {
-	pg := NewPaymentGate(PaymentGateConfig{PriceSats: 100, PayeeScriptHex: testPayeeScript(t), NonceProvider: failedBRC121Nonce{}})
-	pg.brc121 = &brc121Gate{server: "server"}
-	req := httptest.NewRequest(http.MethodGet, brc121Path, nil)
-	w := httptest.NewRecorder()
-	pg.Middleware(func(http.ResponseWriter, *http.Request) {})(w, req)
-	if w.Code != http.StatusPaymentRequired || w.Header().Get(headerBRC121Sats) != "100" {
-		t.Fatalf("want a BRC-121-only 402 without minting, got %d %s", w.Code, w.Body.String())
-	}
-	if w.Header().Get(HeaderX402Challenge) != "" {
-		t.Fatal("BRC-121 offer also minted an X402 challenge")
-	}
-	if pg.brc121.counts.offered != 1 {
-		t.Fatalf("counted %d offers for one 402", pg.brc121.counts.offered)
-	}
-}
-
 func TestBRC121StaleHeadersSuppressOffer(t *testing.T) {
-	pg := NewPaymentGate(PaymentGateConfig{PriceSats: 100, PayeeScriptHex: testPayeeScript(t), NonceProvider: &DevNonceProvider{},
+	pg := NewPaymentGate(PaymentGateConfig{PriceSats: 100, PayeeScriptHex: testPayeeScript(t),
 		HeadersFresh: func(time.Time) bool { return false }})
 	pg.brc121 = &brc121Gate{server: "server"}
 	req := httptest.NewRequest(http.MethodGet, brc121Path, nil)
 	w := httptest.NewRecorder()
 	pg.Middleware(func(http.ResponseWriter, *http.Request) {})(w, req)
-	if w.Code != http.StatusPaymentRequired || w.Header().Get(HeaderX402Challenge) == "" {
-		t.Fatalf("want the ordinary 402 challenge, got %d", w.Code)
+	if w.Code != http.StatusPaymentRequired || codeOf(t, w) != codePaymentRequired {
+		t.Fatalf("want the ordinary unpaid 402, got %d %s", w.Code, w.Body.String())
 	}
 	assertNoBRC121Offer(t, w)
 }
 
 func TestBRC121DisabledModelFallbackNotOffered(t *testing.T) {
-	pg := NewPaymentGate(PaymentGateConfig{PriceSats: 100, PayeeScriptHex: testPayeeScript(t), NonceProvider: &DevNonceProvider{}})
+	pg := NewPaymentGate(PaymentGateConfig{PriceSats: 100, PayeeScriptHex: testPayeeScript(t)})
 	pg.brc121 = &brc121Gate{server: "server"}
 	req := httptest.NewRequest(http.MethodGet, brc121Path, nil)
 	payees := []Payee{*pg.nodePayee(req.URL.Path)}
@@ -131,7 +107,7 @@ func TestServerBRC121OfferUsesHeaderStalenessRule(t *testing.T) {
 	payer := newBRC121Payer()
 	hs := brc121HeaderStore(t, payer.source)
 	pg := newServerPaymentGate(ServerConfig{HeaderStore: hs, HeaderStaleAfterSecs: 1800,
-		PaymentSatoshis: 100, PayeeScriptHex: testPayeeScript(t), NonceProvider: &DevNonceProvider{}}, nil)
+		PaymentSatoshis: 100, PayeeScriptHex: testPayeeScript(t)}, nil)
 	if pg.headersFresh == nil {
 		t.Fatal("server payment gate has no header freshness check")
 	}
