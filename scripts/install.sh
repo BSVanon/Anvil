@@ -14,6 +14,11 @@
 #   - All source code is public at https://github.com/BSVanon/Anvil
 #
 # Requirements: Linux (amd64 or arm64), root/sudo, ~50MB disk
+#
+# Unattended (no terminal — cron, cloud-init, a provisioning tool):
+# set ANVIL_UNATTENDED=1 and answer every question with its environment
+# variable; see the Install section of README.md for the full list and
+# a worked example.
 
 set -euo pipefail
 
@@ -25,6 +30,23 @@ NODE_NAME="${ANVIL_NAME:-}"
 API_PORT="9333"
 CONFIG_FILE="/etc/anvil/node-a.toml"
 
+# Unattended mode: no question is ever read from a prompt. Every answer
+# must already be in the environment; a missing one exits non-zero,
+# naming it. See the Install section of README.md.
+UNATTENDED=0
+if [ "${ANVIL_UNATTENDED:-}" = "1" ]; then
+  UNATTENDED=1
+fi
+
+# ── Test-only overrides — never set these for a real install ──
+# A test harness sets ANVIL_INSTALL_TEST_ROOT so the fresh-install flow
+# can run end to end without root and without touching /opt or /etc.
+# Unset, both paths below are exactly today's fixed values.
+if [ -n "${ANVIL_INSTALL_TEST_ROOT:-}" ]; then
+  INSTALL_DIR="${ANVIL_INSTALL_TEST_ROOT}/opt-anvil"
+  CONFIG_FILE="${ANVIL_INSTALL_TEST_ROOT}/etc-anvil/node-a.toml"
+fi
+
 # ── Colors & formatting ──
 RED='\033[0;31m'
 GREEN='\033[0;32m'
@@ -35,9 +57,29 @@ DIM='\033[2m'
 NC='\033[0m'
 
 pause_msg() {
+  if [ "$UNATTENDED" -eq 1 ]; then
+    return 0
+  fi
   echo ""
   echo -e "  ${DIM}press enter to continue...${NC}"
   read -r < /dev/tty
+}
+
+# True (exit 0) when a controlling terminal can be opened for reading.
+# Piping the script into bash (curl ... | bash) still leaves this true
+# on an interactive box — stdin carries the script, not operator input,
+# which is exactly why the prompts above read from /dev/tty instead of
+# stdin. This is false only when there is no controlling terminal at
+# all: cron, a systemd unit, CI, or a detached session.
+have_tty() {
+  ( : < /dev/tty ) 2>/dev/null
+}
+
+# clear(1) can fail (e.g. TERM unset, common with no controlling
+# terminal) — under `set -e` that would kill the script on the very
+# first screen. Never let a cosmetic screen-clear abort the install.
+clear_screen() {
+  clear 2>/dev/null || true
 }
 
 # ── Detect architecture ──
@@ -51,8 +93,8 @@ case "$ARCH" in
     ;;
 esac
 
-# ── Check root ──
-if [ "$(id -u)" -ne 0 ]; then
+# ── Check root ── (skipped under the test-only override above)
+if [ -z "${ANVIL_INSTALL_TEST_ROOT:-}" ] && [ "$(id -u)" -ne 0 ]; then
   echo -e "${RED}Error: run with sudo or as root${NC}"
   echo "  curl -fsSL https://raw.githubusercontent.com/${ANVIL_REPO}/main/scripts/install.sh | sudo bash"
   exit 1
@@ -200,10 +242,34 @@ if [ -f "$CONFIG_FILE" ]; then
 fi
 
 # ══════════════════════════════════════════════════════════════
+# Unattended / no-tty gate (fresh-install path only — the upgrade
+# flow above never reads a terminal, so it needs none of this).
+# ══════════════════════════════════════════════════════════════
+
+if [ "$UNATTENDED" -eq 1 ]; then
+  # Every question from here on must already be answered by its
+  # environment variable. Never read a prompt, never guess.
+  if [ -z "${ANVIL_MODE:-}" ]; then
+    echo -e "${RED}Error: ANVIL_UNATTENDED=1 requires ANVIL_MODE (standard or gateway)${NC}"
+    exit 1
+  fi
+  if [ "$ANVIL_MODE" = "gateway" ] && [ -z "${ANVIL_API_HOST:-}" ]; then
+    echo -e "${RED}Error: ANVIL_UNATTENDED=1 with ANVIL_MODE=gateway requires ANVIL_API_HOST${NC}"
+    exit 1
+  fi
+elif ! have_tty; then
+  echo -e "${RED}Error: no terminal to read from, and ANVIL_UNATTENDED is not set.${NC}"
+  echo -e "${RED}Set ANVIL_UNATTENDED=1 and answer every question by environment${NC}"
+  echo -e "${RED}variable: ANVIL_MODE=standard or ANVIL_MODE=gateway (gateway also${NC}"
+  echo -e "${RED}needs ANVIL_API_HOST). See the Install section of README.md.${NC}"
+  exit 1
+fi
+
+# ══════════════════════════════════════════════════════════════
 # SCREEN 1: Welcome (fresh install path)
 # ══════════════════════════════════════════════════════════════
 
-clear
+clear_screen
 echo ""
 echo ""
 cat << 'BANNER'
@@ -251,7 +317,7 @@ GATEWAY_ACME_ACCEPT_TOS="${ANVIL_ACME_ACCEPT_TOS:-}"
 GATEWAY_ACME_EMAIL="${ANVIL_ACME_EMAIL:-}"
 
 if [ -z "$NODE_MODE" ]; then
-  clear
+  clear_screen
   echo ""
   echo ""
   echo -e "  ${BOLD}Node type:${NC}"
@@ -289,7 +355,7 @@ fi
 # SCREEN 2: Download + Verify + Install
 # ══════════════════════════════════════════════════════════════
 
-clear
+clear_screen
 echo ""
 echo ""
 echo -e "  ${BOLD}━━━ STEP 1 of 4: Installing Anvil ━━━${NC}"
@@ -427,7 +493,7 @@ fi
 # The operator views + backs it up with `sudo cat` instead.
 ENV_FILE="${CONFIG_FILE%.toml}.env"
 
-clear
+clear_screen
 echo ""
 echo ""
 echo -e "  ${BOLD}━━━ STEP 2 of 4: Your Node Identity ━━━${NC}"
@@ -458,50 +524,56 @@ if [ -n "$IDENTITY" ]; then
   echo ""
 fi
 echo ""
-# Require an explicit acknowledgement that the key is backed up before moving
-# on — the old flow let people press enter without ever seeing the key.
-while true; do
-  printf "  %bType SAVED once you have backed up your key: %b" "${BOLD}" "${NC}"
-  read -r _ack < /dev/tty || break
-  case "$_ack" in
-    SAVED|saved) break ;;
-    *) echo -e "  ${DIM}Back it up with the command above, then type SAVED to continue.${NC}" ;;
-  esac
-done
+if [ "$UNATTENDED" -eq 1 ]; then
+  echo -e "  ${YELLOW}Unattended mode: continuing without waiting for acknowledgement.${NC}"
+  echo -e "  ${YELLOW}Back up ${ENV_FILE} now.${NC}"
+  echo ""
+else
+  # Require an explicit acknowledgement that the key is backed up before
+  # moving on — the old flow let people press enter without ever seeing
+  # the key.
+  while true; do
+    printf "  %bType SAVED once you have backed up your key: %b" "${BOLD}" "${NC}"
+    read -r _ack < /dev/tty || break
+    case "$_ack" in
+      SAVED|saved) break ;;
+      *) echo -e "  ${DIM}Back it up with the command above, then type SAVED to continue.${NC}" ;;
+    esac
+  done
+fi
 
 # ══════════════════════════════════════════════════════════════
 # SCREEN 4: Fund your node
+#
+# Gateway mode never spends from the node wallet on its own: it has
+# no adverts to pay for (no public_url, and with named_peers set the
+# advertiser is never built) and tip updates use the free path. So a
+# gateway skips this screen entirely — one line instead.
 # ══════════════════════════════════════════════════════════════
 
-clear
-echo ""
-echo ""
-echo -e "  ${BOLD}━━━ STEP 3 of 4: Fund Your Node ━━━${NC}"
-echo ""
-echo ""
-echo -e "  Your node needs BSV to operate. Send ${BOLD}1,000,000 satoshis${NC}"
-echo -e "  (about \$0.50 USD) to this address:"
-echo ""
-echo ""
+if [ "$NODE_MODE" = "gateway" ]; then
+  echo -e "  ${DIM}Gateway mode never spends from this node's wallet — no funding needed.${NC}"
+  echo -e "  ${DIM}Find its address later with: sudo anvil info -config ${CONFIG_FILE}${NC}"
+else
+  clear_screen
+  echo ""
+  echo ""
+  echo -e "  ${BOLD}━━━ STEP 3 of 4: Fund Your Node ━━━${NC}"
+  echo ""
+  echo ""
+  echo -e "  Your node needs BSV to operate. Send ${BOLD}1,000,000 satoshis${NC}"
+  echo -e "  (about \$0.50 USD) to this address:"
+  echo ""
+  echo ""
 
-if [ -n "$WALLET_ADDR" ]; then
-  echo -e "       ┌──────────────────────────────────────────┐"
-  echo -e "       │                                          │"
-  echo -e "       │   ${GREEN}${BOLD}${WALLET_ADDR}${NC}   │"
-  echo -e "       │                                          │"
-  echo -e "       └──────────────────────────────────────────┘"
+  if [ -n "$WALLET_ADDR" ]; then
+    echo -e "       ┌──────────────────────────────────────────┐"
+    echo -e "       │                                          │"
+    echo -e "       │   ${GREEN}${BOLD}${WALLET_ADDR}${NC}   │"
+    echo -e "       │                                          │"
+    echo -e "       └──────────────────────────────────────────┘"
 
-  # Try to generate a QR code if qrencode is available
-  if command -v qrencode &>/dev/null; then
-    echo ""
-    echo -e "  ${DIM}Scan with your wallet:${NC}"
-    echo ""
-    qrencode -t ANSIUTF8 -m 2 "bitcoin:${WALLET_ADDR}?sv&amount=0.01" 2>/dev/null | while IFS= read -r line; do
-      echo "       $line"
-    done
-  else
-    # Try to install qrencode silently
-    apt-get install -y qrencode >/dev/null 2>&1 || true
+    # Try to generate a QR code if qrencode is available
     if command -v qrencode &>/dev/null; then
       echo ""
       echo -e "  ${DIM}Scan with your wallet:${NC}"
@@ -509,28 +581,39 @@ if [ -n "$WALLET_ADDR" ]; then
       qrencode -t ANSIUTF8 -m 2 "bitcoin:${WALLET_ADDR}?sv&amount=0.01" 2>/dev/null | while IFS= read -r line; do
         echo "       $line"
       done
+    else
+      # Try to install qrencode silently
+      apt-get install -y qrencode >/dev/null 2>&1 || true
+      if command -v qrencode &>/dev/null; then
+        echo ""
+        echo -e "  ${DIM}Scan with your wallet:${NC}"
+        echo ""
+        qrencode -t ANSIUTF8 -m 2 "bitcoin:${WALLET_ADDR}?sv&amount=0.01" 2>/dev/null | while IFS= read -r line; do
+          echo "       $line"
+        done
+      fi
     fi
+  else
+    echo -e "  ${RED}Could not derive address. Run manually:${NC}"
+    echo -e "    ${CYAN}anvil info -config ${CONFIG_FILE}${NC}"
   fi
-else
-  echo -e "  ${RED}Could not derive address. Run manually:${NC}"
-  echo -e "    ${CYAN}anvil info -config ${CONFIG_FILE}${NC}"
+
+  echo ""
+  echo ""
+  echo -e "  ${YELLOW}${BOLD}After sending, wait for 1 confirmation.${NC}"
+  echo ""
+  echo -e "  ${DIM}While you wait, your node is syncing block headers${NC}"
+  echo -e "  ${DIM}in the background. We'll show you the progress next.${NC}"
+  echo ""
+
+  pause_msg
 fi
-
-echo ""
-echo ""
-echo -e "  ${YELLOW}${BOLD}After sending, wait for 1 confirmation.${NC}"
-echo ""
-echo -e "  ${DIM}While you wait, your node is syncing block headers${NC}"
-echo -e "  ${DIM}in the background. We'll show you the progress next.${NC}"
-echo ""
-
-pause_msg
 
 # ══════════════════════════════════════════════════════════════
 # SCREEN 5: Header sync progress
 # ══════════════════════════════════════════════════════════════
 
-clear
+clear_screen
 echo ""
 echo ""
 echo -e "  ${BOLD}━━━ STEP 4 of 4: Syncing Block Headers ━━━${NC}"
@@ -546,7 +629,7 @@ LAST_HEIGHT=0
 PREV_HEIGHT=0
 STALL_COUNT=0
 SYNCED=false
-MAX_WAIT=300
+MAX_WAIT="${ANVIL_INSTALL_MAX_WAIT:-300}"  # test-only override; real installs always get 300
 WAITED=0
 
 while [ "$WAITED" -lt "$MAX_WAIT" ]; do
@@ -607,7 +690,7 @@ sleep 2
 # SCREEN 6: Final — claim funds + you're live
 # ══════════════════════════════════════════════════════════════
 
-clear
+clear_screen
 echo ""
 echo ""
 cat << 'DONE_ART'
@@ -702,8 +785,8 @@ if [ "$NODE_MODE" = "gateway" ]; then
   echo -e "  ${RED}  peer gateways' addresses — this is a closed network, not a${NC}"
   echo -e "  ${RED}  public mesh node.${NC}"
   echo ""
-  echo -e "  ${DIM}  Ports 80 and 443 will carry public site traffic once this${NC}"
-  echo -e "  ${DIM}  node's TLS is set up; they are not used yet.${NC}"
+  echo -e "  ${RED}  Ports 80 and 443 are bound now and must be open to the internet:${NC}"
+  echo -e "  ${RED}  80 for ACME certificate issuance, 443 for site traffic.${NC}"
   echo ""
 else
   echo -e "  ${RED}  Ports 8333 (mesh) and 9333 (API) MUST be open for${NC}"

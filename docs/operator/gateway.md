@@ -19,6 +19,17 @@ the new gateway config. Omit it to leave certificate issuance disabled. These
 values only affect a new config, so an upgrade leaves existing ACME and
 messaging settings unchanged.
 
+A gateway never spends from the node wallet on its own (no adverts, and tip
+updates use the free path), so the installer skips the funding screen for
+gateway mode — it prints one line instead, pointing at `anvil info` for the
+node's address if you want it later.
+
+For a fully unattended run (no terminal — cron, cloud-init, a provisioning
+tool), add `ANVIL_UNATTENDED=1` to the command above. The identity-backup
+screen is skipped and the private key is never printed; back it up from the
+printed `.env` path yourself. See [the Install section of README.md](../../README.md#unattended-install)
+for the full variable list.
+
 ## Routing order
 
 Every request to a gateway-enabled listener is dispatched by its Host header, normalised

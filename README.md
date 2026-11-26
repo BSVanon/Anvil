@@ -46,6 +46,41 @@ curl -X POST http://localhost:9333/wallet/scan \
 
 Your node is live. Run `anvil help` for the full command reference.
 
+### Unattended install
+
+For a box with no terminal — cron, cloud-init, a provisioning tool — set
+`ANVIL_UNATTENDED=1`. Every question the guided tour would otherwise ask
+must be answered by its environment variable instead:
+
+| Variable | Required | Meaning |
+|---|---|---|
+| `ANVIL_MODE` | always | `standard` or `gateway` |
+| `ANVIL_API_HOST` | gateway only | the domain or IP this gateway is reached at |
+| `ANVIL_SEED`, `ANVIL_NAME`, `ANVIL_GATEWAY_PEERS`, `ANVIL_ACME_ACCEPT_TOS`, `ANVIL_ACME_EMAIL` | no | same defaults as an interactive install |
+
+A missing required variable exits immediately, naming it — the script never
+hangs waiting for a prompt that can't be answered, and never guesses. If no
+terminal is available and `ANVIL_UNATTENDED` isn't set either, it also exits
+immediately with a message pointing here instead of failing with a raw
+error.
+
+The identity-backup screen (`type SAVED to continue`) is skipped too, and the
+private key is never printed — logs capture stdout. **Back up the identity
+file from the path the run prints** (`/etc/anvil/node-a.env` by default)
+before you consider the install finished.
+
+Example — fully unattended standard node, no terminal, downloads the
+pinned release and checks its SHA256 the same as any other install:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/BSVanon/Anvil/v3.6.2/scripts/install.sh \
+  | sudo env ANVIL_UNATTENDED=1 ANVIL_MODE=standard bash
+```
+
+Gateway mode also skips the funding screen in both interactive and
+unattended installs — a gateway never spends from the node wallet on its
+own, so there's nothing to fund. See [the gateway guide](docs/operator/gateway.md#install).
+
 ## Upgrade
 
 If you already have an Anvil node, the canonical upgrade path is:
