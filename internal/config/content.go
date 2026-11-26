@@ -51,6 +51,18 @@ type ContentConfig struct {
 	// TxFolder; a larger file is refused without being read. 0 or unset:
 	// 100000000 (100 MB, the miners' published transaction size limit).
 	TxFolderMaxBytes int64 `toml:"tx_folder_max_bytes"`
+
+	// Serve is which on-chain content the API's /content routes answer
+	// with: "all" (the default: any), "scoped" (only transactions in
+	// TxFolder and the content scope of an allowed origin) or "off" (none).
+	// Gateway site hosts keep their own scope in every mode. See
+	// content_serve.go and docs/operator/content-serving.md.
+	Serve string `toml:"serve"`
+
+	// AllowOrigins lists, for Serve = "scoped", origin outpoints whose
+	// content scope is served besides TrackOrigins' (and a gateway's
+	// sites'). Load normalizes each as it does TrackOrigins.
+	AllowOrigins []string `toml:"allow_origins"`
 }
 
 const (
@@ -81,6 +93,9 @@ func finalizeContent(c *ContentConfig) error {
 			return fmt.Errorf(`invalid [content] track_origins entry %q: want "txid_vout" or "txid.vout"`, o)
 		}
 		c.TrackOrigins[i] = n
+	}
+	if err := finalizeContentServe(c); err != nil {
+		return err
 	}
 	if c.TxFolderMaxBytes <= 0 {
 		c.TxFolderMaxBytes = defaultTxFolderMaxBytes

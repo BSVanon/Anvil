@@ -306,6 +306,13 @@ Every raw transaction fetched to serve `/content` is decoded and its bytes are
 hashed before use. A transaction whose computed txid does not match the
 requested txid is rejected.
 
+A node's `[content] serve` setting can narrow what every `/content` form serves
+(`"scoped"`) or close them (`"off"`). A refused request gets the route's own
+not-found answer: `404` "no inscription found in output N" for the plain form,
+`404` "origin not tracked by this node" for the sequence forms. `/status` and
+`/stats` then carry a `content` field. See
+[Which Content the API Serves](operator/content-serving.md).
+
 For back-compatibility, a miss from `/findHeaderHexForHeight` retains its
 existing response shape, unlike the canonical-shaped miss from
 `/findHeaderHexForBlockHash`.

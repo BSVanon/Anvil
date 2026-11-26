@@ -41,6 +41,9 @@ tx_folder_max_bytes = 100000000
   while converting. A transaction near the size cap above will briefly use several times
   its raw size in memory while being served. This is existing behavior, unrelated to where
   the bytes came from, and isn't changed by using this folder.
+- On a node with `[content] serve = "scoped"`, a transaction in this folder may be served
+  on its own, without being in any allowed origin's scope. See
+  [Which Content the API Serves](content-serving.md).
 
 ## The outside provider list
 

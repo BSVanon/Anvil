@@ -1,0 +1,273 @@
+package gateway
+
+import (
+	"context"
+	"time"
+
+	"github.com/BSVanon/Anvil/internal/content"
+)
+
+// pollJob is one origin due for a latest-version read, with what the index
+// last read for it.
+type pollJob struct {
+	origin, latest string
+	rooted         bool
+}
+
+// round is one pass of the builder: follow SetOrigins' list, read the
+// latest versions that are due, queue the scans that are due and, when
+// anything changed, publish a new view.
+func (x *ScopeIndex) round(ctx context.Context) {
+	now := x.now()
+	for _, p := range x.sync(now) {
+		if ctx.Err() != nil {
+			return
+		}
+		x.poll(p, now)
+	}
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	x.dispatch(now)
+	if x.dirty {
+		x.rebuild()
+		x.dirty = false
+	}
+}
+
+// sync drops the entries of origins no longer listed, adds entries for new
+// ones, and returns the entries due for a latest-version read. Dropping an
+// origin frees room under the outpoint cap, so it also lets every origin
+// refused at the cap try again.
+func (x *ScopeIndex) sync(now time.Time) []pollJob {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	listed := make(map[string]bool, len(x.want))
+	for _, o := range x.want {
+		listed[o] = true
+	}
+	freed := false
+	for o, e := range x.entries {
+		if !listed[o] {
+			x.stored -= e.held
+			delete(x.entries, o)
+			x.scope.forget(o)
+			x.dirty, freed = true, true
+		}
+	}
+	var due []pollJob
+	for _, o := range x.want {
+		e := x.entries[o]
+		if e == nil {
+			e = &indexEntry{}
+			x.entries[o] = e
+			x.dirty = true
+		}
+		if freed && e.capped {
+			e.capped, e.latest, e.nextPoll = false, "", time.Time{}
+		}
+		if !now.Before(e.nextPoll) {
+			due = append(due, pollJob{origin: o, latest: e.latest, rooted: e.rooted})
+		}
+	}
+	return due
+}
+
+// poll reads p's latest version and, only when it changed (or the history
+// did not reach it last time), the versions before it. It never scans.
+func (x *ScopeIndex) poll(p pollJob, now time.Time) {
+	got, err := x.versions.Latest(p.origin)
+	latest, ok := parseOutpoint(got)
+	if err != nil || !ok {
+		x.mu.Lock()
+		defer x.mu.Unlock()
+		if e := x.entries[p.origin]; e != nil {
+			e.nextPoll = now.Add(x.cfg.tick)
+		}
+		if now.Sub(x.warned) >= time.Minute {
+			x.warned = now
+			x.logger.Warn("content index: an origin's latest version is unavailable; trying again", "origin", p.origin, "error", err)
+		}
+		return
+	}
+	var roots []string
+	rooted := p.rooted
+	if latest != p.latest || !p.rooted {
+		var versions []string
+		versions, rooted = x.scope.versionRoots(p.origin, latest)
+		roots = rootsOf(p.origin, latest, versions)
+	}
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	x.applyPoll(p.origin, latest, roots, rooted, now)
+}
+
+// applyPoll records a read latest version. roots is nil when nothing but
+// the time of the read changed.
+func (x *ScopeIndex) applyPoll(origin, latest string, roots []string, rooted bool, now time.Time) {
+	e := x.entries[origin]
+	if e == nil {
+		return
+	}
+	e.nextPoll = now.Add(x.cfg.versionPoll)
+	if roots == nil || (e.capped && latest == e.latest) {
+		return
+	}
+	e.capped = false
+	held := len(roots)
+	if e.result != nil { // the last scope stays until the new version's scan lands
+		held += len(e.result.set)
+	}
+	if !x.fit(e, held) {
+		x.refuse(e, origin, latest)
+		return
+	}
+	e.latest, e.roots, e.rooted = latest, roots, rooted
+	x.dirty = true
+}
+
+// rootsOf is what an origin admits before any scan: itself, its latest
+// version and the versions before it (versionRoots), normalized.
+func rootsOf(origin, latest string, versions []string) []string {
+	roots := []string{origin}
+	if latest != origin {
+		roots = append(roots, latest)
+	}
+	for _, v := range versions {
+		if n, ok := parseOutpoint(v); ok && n != origin && n != latest {
+			roots = append(roots, n)
+		}
+	}
+	return roots
+}
+
+// dispatch queues, in SetOrigins' order, a scan for every entry whose
+// scope is not indexed for its latest version, and for every incomplete
+// scan whose retry time has come. Each entry has at most one scan queued.
+func (x *ScopeIndex) dispatch(now time.Time) {
+	for _, o := range x.want {
+		e := x.entries[o]
+		if e == nil || e.queued != "" || e.capped || e.latest == "" {
+			continue
+		}
+		if e.result != nil && e.scannedFor == e.latest && (e.result.expires.IsZero() || now.Before(e.retryAt)) {
+			continue
+		}
+		select {
+		case x.jobs <- indexJob{origin: o, latest: e.latest}:
+			e.queued = e.latest
+		default:
+			return
+		}
+	}
+}
+
+// finish records a worker's scan. A scan for a version that is no longer
+// the latest is dropped; one that does not fit under the outpoint cap
+// refuses its origin.
+func (x *ScopeIndex) finish(job indexJob, result *scopeResult) {
+	defer x.wake()
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	e := x.entries[job.origin]
+	if e == nil {
+		x.scope.forget(job.origin)
+		return
+	}
+	if e.queued == job.latest {
+		e.queued = ""
+	}
+	if e.capped || e.latest != job.latest || result == nil {
+		// Not taken: the scope cache keeps no result the cap does not count.
+		// Each entry has one scan at a time, so this is the result just made.
+		x.scope.forget(job.origin)
+		return
+	}
+	if !x.fit(e, len(e.roots)+len(result.set)) {
+		x.refuse(e, job.origin, job.latest)
+		return
+	}
+	e.result, e.scannedFor = result, job.latest
+	if result.expires.IsZero() {
+		e.retry = 0
+	} else {
+		e.retry = min(max(2*e.retry, indexRetryMin), indexRetryMax)
+		e.retryAt = x.now().Add(e.retry)
+	}
+	x.dirty = true
+}
+
+// fit makes held e's count of outpoints if the index stays under its cap.
+// Every outpoint an entry holds counts, its roots and its scan's set alike,
+// so one two origins share counts twice: the cap bounds memory, not just
+// the view.
+func (x *ScopeIndex) fit(e *indexEntry, held int) bool {
+	if x.stored-e.held+held > x.cfg.maxOutpoints {
+		return false
+	}
+	x.stored += held - e.held
+	e.held = held
+	return true
+}
+
+// refuse drops all an entry holds and keeps its outpoints out of the view
+// until a listed origin is dropped or it gets a new latest version.
+func (x *ScopeIndex) refuse(e *indexEntry, origin, latest string) {
+	x.stored -= e.held
+	*e = indexEntry{latest: latest, rooted: e.rooted, capped: true, queued: e.queued, nextPoll: e.nextPoll}
+	x.scope.forget(origin)
+	x.dirty = true
+	x.logger.Warn("content index: origin refused, its scope does not fit under the index cap", "origin", origin, "outpoints_cap", x.cfg.maxOutpoints)
+}
+
+// forget drops origin's cached scan from the index's scope cache, so a
+// result the index does not hold keeps no memory there.
+func (c *scopeCache) forget(origin string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if key, ok := c.keyOf[origin]; ok {
+		delete(c.byKey, key)
+		delete(c.keyOf, origin)
+	}
+}
+
+// rebuild publishes a new view: the union of every admitted entry's
+// roots and scope, every listed origin, and the progress. An origin refused
+// at the outpoint cap stays listed: its sequence forms hold no outpoints,
+// so the cap, which bounds memory, has no reason to refuse them.
+func (x *ScopeIndex) rebuild() {
+	v := &indexView{
+		outpoints: make(map[string]struct{}, x.stored),
+		origins:   make(map[string]struct{}, len(x.want)),
+	}
+	st := content.IndexStatus{Origins: len(x.want) + x.cut, OriginsRefused: x.cut, OutpointsCap: x.cfg.maxOutpoints}
+	for _, o := range x.want {
+		v.origins[o] = struct{}{}
+		e := x.entries[o]
+		if e != nil && e.capped {
+			st.OriginsRefused++
+			continue
+		}
+		if e == nil {
+			continue
+		}
+		for _, op := range e.roots {
+			v.outpoints[op] = struct{}{}
+		}
+		if e.result == nil {
+			continue
+		}
+		for op := range e.result.set {
+			v.outpoints[op] = struct{}{}
+		}
+		if e.scannedFor == e.latest {
+			st.OriginsScanned++
+			if !e.result.expires.IsZero() {
+				st.OriginsIncomplete++
+			}
+		}
+	}
+	st.Outpoints = len(v.outpoints)
+	st.Warm = st.OriginsScanned+st.OriginsRefused == st.Origins
+	v.status = st
+	x.view.Store(v)
+}

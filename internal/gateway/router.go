@@ -5,7 +5,10 @@
 //
 // With [gateway] off, nothing in this package is constructed at all — see
 // cmd/anvil's wiring helper — so a standard node's behaviour, config and
-// output stay byte-for-byte what they are today.
+// output stay byte-for-byte what they are today. The one exception is a
+// node with [content] serve = "scoped", gateway or not: it builds a
+// ScopeIndex (scope_index.go), the same content scope a site is served by,
+// for its API's /content routes.
 //
 // The package separates version tracking, policy, and routing:
 //

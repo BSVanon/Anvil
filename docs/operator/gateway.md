@@ -115,6 +115,10 @@ ORDFS. See [Proof and Content Endpoints](../API_REFERENCE.md#proof-and-content-e
 for the complete cache and numbering contract.
 When enforcing its content-scope limits, the gateway scans the origin and latest-version trees before older-version roots.
 
+`[content] serve` governs only the API's `/content` routes, never a site host: each site
+keeps its `content_scope` in every mode, `"off"` included. On a `"scoped"` gateway the API
+host serves the sites' scope as well. See [Which Content the API Serves](content-serving.md).
+
 ## TLS and ACME
 
 Gateway mode starts HTTPS on `[gateway] https_listen` (default `:443`) and an

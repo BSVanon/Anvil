@@ -322,7 +322,7 @@ func TestGatewayTracksTheSitesFilesOrigins(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	h := gatewayHandler(ctx, n.cfg, n.srv, quietLogger, tr, nil)
+	h := gatewayHandler(ctx, n.cfg, n.srv, quietLogger, tr, nil, nil)
 	waitFor(t, "the sites file's origin to be tracked", tr.Active)
 	req := httptest.NewRequest(http.MethodGet, "/content/"+op(origin, 0)+"?seq=-1", nil)
 	req.Host = "localhost"

@@ -78,18 +78,35 @@ func (s *Server) serveVersion(w http.ResponseWriter, r *http.Request, rawLocator
 		http.Error(w, "invalid origin", http.StatusBadRequest)
 		return
 	}
+	// [content] serve, when not "all" (serve_gate.go): "off" refuses before
+	// any lookup; "scoped" checks the version a lookup resolves to before any
+	// fetch, and answers a failed lookup for a locator it does not serve as
+	// it answers an origin this node does not track.
+	p := s.policy.Load()
+	if p != nil && p.mode != ServeScoped {
+		p.refuseVersion(w)
+		return
+	}
 	h := s.versions.Load()
 	if h == nil {
 		http.Error(w, ErrNotTracked.Error(), http.StatusNotFound)
 		return
 	}
 	resolved, err := h.r.ResolveVersionAt(locator, seq)
+	if err != nil && p != nil && !p.admitsLocator(locator) {
+		p.refuseVersion(w)
+		return
+	}
 	switch {
 	case errors.Is(err, ErrNotTracked), errors.Is(err, ErrNoVersion):
 		http.Error(w, err.Error(), http.StatusNotFound)
 		return
 	case err != nil:
 		http.Error(w, "version lookup failed", http.StatusBadGateway)
+		return
+	}
+	if p != nil && !p.allowsVersion(resolved.Origin, resolved.ContentOutpoint) {
+		p.refuseVersion(w)
 		return
 	}
 	txid, vout, _ := strings.Cut(resolved.ContentOutpoint, "_")

@@ -206,10 +206,18 @@ func (c *scopeCache) InScope(ctx context.Context, origin, latestOutpoint, target
 	if target == origin || target == latestOutpoint {
 		return true
 	}
+	result := c.scope(ctx, origin, latestOutpoint)
+	return result != nil && result.has(target)
+}
+
+// scope is InScope's cached, singleflighted scan, returning the whole
+// result: the content index (scope_index.go) needs every outpoint in it,
+// not one answer. Its scan, context and caching are exactly InScope's.
+func (c *scopeCache) scope(ctx context.Context, origin, latestOutpoint string) *scopeResult {
 	key := origin + "|" + latestOutpoint
 
 	if cached := c.cacheGet(key); cached != nil {
-		return cached.has(target)
+		return cached
 	}
 
 	v, _, _ := c.sf.Do(key, func() (interface{}, error) {
@@ -236,10 +244,7 @@ func (c *scopeCache) InScope(ctx context.Context, origin, latestOutpoint, target
 		return result, nil
 	})
 	result, _ := v.(*scopeResult)
-	if result == nil {
-		return false
-	}
-	return result.has(target)
+	return result
 }
 
 // cacheGet returns key's cached result if present and not expired. A

@@ -275,6 +275,14 @@ warn_at_percent = 80
 # docs/operator/content-sources.md.
 # tx_folder = ""
 # tx_folder_max_bytes = 100000000  # refuse to read a file over this size (100 MB, the miners' published tx limit)
+#
+# serve picks which on-chain content the API's /content routes answer:
+# "all" (the default: any), "scoped" (only transactions in tx_folder and the
+# content scope of an allowed origin: allow_origins, track_origins and, on a
+# gateway, its sites' origins) or "off" (none). Gateway site hosts keep their
+# own scope in every mode. See docs/operator/content-serving.md.
+# serve = "all"
+# allow_origins = []               # serve = "scoped" only: origins whose content scope is served
 
 # Outside providers Anvil falls back to for a transaction's raw bytes and
 # merkle proof once tx_folder and the existing P2P/ARC sources have

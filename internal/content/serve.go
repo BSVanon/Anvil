@@ -6,7 +6,6 @@
 package content
 
 import (
-	"bytes"
 	"encoding/binary"
 	"encoding/hex"
 	"fmt"
@@ -51,6 +50,8 @@ type Server struct {
 	txidMismatchLimiter *txidMismatchLimiter // per-Server rate limit state; see txid_verify.go
 	// versions answers ?seq requests; see seq.go.
 	versions atomic.Pointer[versionHook]
+	// policy is [content] serve when it is not "all"; see serve_gate.go.
+	policy atomic.Pointer[servePolicy]
 
 	// txFolder and providers are the two optional outside-WhatsOnChain
 	// raw-tx sources from internal/txsource, wired by SetTxFolder/
@@ -154,6 +155,12 @@ func (s *Server) ServeContent(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid txid", http.StatusBadRequest)
 		return
 	}
+	if p := s.policy.Load(); p != nil {
+		var ok bool
+		if txid, vout, ok = p.gatePlain(w, txid, vout); !ok {
+			return
+		}
+	}
 
 	cacheKey := txid + "_" + vout
 
@@ -233,7 +240,14 @@ func parseInscription(rawTxHex string, voutStr string) (*inscription, error) {
 		return insc, nil
 	}
 
-	return nil, fmt.Errorf("no inscription found in output %d", vout)
+	return nil, errNoInscription(strconv.Itoa(vout))
+}
+
+// errNoInscription is parseInscription's error for an output holding no
+// inscription. A refusal by the serving switch (serve_gate.go) answers with
+// it too, so the two can never drift apart.
+func errNoInscription(vout string) error {
+	return fmt.Errorf("no inscription found in output %s", vout)
 }
 
 // extractOutputScript parses a raw Bitcoin transaction and returns the script at the given output index.
@@ -324,110 +338,5 @@ func readVarInt(data []byte) (uint64, int) {
 			return 0, 1
 		}
 		return binary.LittleEndian.Uint64(data[1:9]), 9
-	}
-}
-
-// tryParseBProtocol looks for OP_RETURN followed by B:// protocol data.
-// B:// format: OP_RETURN <B-address> <data> <content-type> [<encoding>]
-// The B address is "19HxigV4QyBv3tHpQVcUEQyq1pzZVdoAut"
-func tryParseBProtocol(txBytes []byte) *inscription {
-	// Find OP_RETURN (0x6a)
-	idx := bytes.Index(txBytes, []byte{0x6a})
-	if idx < 0 {
-		return nil
-	}
-
-	pos := idx + 1
-	// Read all pushes after OP_RETURN
-	var pushes [][]byte
-	for pos < len(txBytes) {
-		data, newPos, err := readPush(txBytes, pos)
-		if err != nil {
-			break
-		}
-		pushes = append(pushes, data)
-		pos = newPos
-	}
-
-	// B:// protocol: push[0] = B address, push[1] = data, push[2] = content-type
-	bAddr := "19HxigV4QyBv3tHpQVcUEQyq1pzZVdoAut"
-	if len(pushes) >= 3 && string(pushes[0]) == bAddr {
-		return &inscription{
-			ContentType: string(pushes[2]),
-			Data:        pushes[1],
-			FetchedAt:   time.Now(),
-		}
-	}
-
-	// Fallback: if first push looks like it contains the B address + separator
-	if len(pushes) >= 1 {
-		first := string(pushes[0])
-		if strings.Contains(first, bAddr) && len(pushes) >= 3 {
-			return &inscription{
-				ContentType: string(pushes[2]),
-				Data:        pushes[1],
-				FetchedAt:   time.Now(),
-			}
-		}
-	}
-
-	return nil
-}
-
-// readPush reads a Bitcoin script push data element at the given position.
-func readPush(data []byte, pos int) ([]byte, int, error) {
-	if pos >= len(data) {
-		return nil, pos, fmt.Errorf("unexpected end")
-	}
-
-	op := data[pos]
-	pos++
-
-	switch {
-	case op >= 0x01 && op <= 0x4b: // direct push (1-75 bytes)
-		end := pos + int(op)
-		if end > len(data) {
-			return nil, pos, fmt.Errorf("push exceeds data")
-		}
-		return data[pos:end], end, nil
-
-	case op == 0x4c: // OP_PUSHDATA1
-		if pos >= len(data) {
-			return nil, pos, fmt.Errorf("missing length byte")
-		}
-		length := int(data[pos])
-		pos++
-		end := pos + length
-		if end > len(data) {
-			return nil, pos, fmt.Errorf("pushdata1 exceeds data")
-		}
-		return data[pos:end], end, nil
-
-	case op == 0x4d: // OP_PUSHDATA2
-		if pos+1 >= len(data) {
-			return nil, pos, fmt.Errorf("missing length bytes")
-		}
-		length := int(data[pos]) | int(data[pos+1])<<8
-		pos += 2
-		end := pos + length
-		if end > len(data) {
-			return nil, pos, fmt.Errorf("pushdata2 exceeds data")
-		}
-		return data[pos:end], end, nil
-
-	case op == 0x4e: // OP_PUSHDATA4
-		if pos+3 >= len(data) {
-			return nil, pos, fmt.Errorf("missing length bytes")
-		}
-		length := int(data[pos]) | int(data[pos+1])<<8 | int(data[pos+2])<<16 | int(data[pos+3])<<24
-		pos += 4
-		end := pos + length
-		if end > len(data) {
-			return nil, pos, fmt.Errorf("pushdata4 exceeds data")
-		}
-		return data[pos:end], end, nil
-
-	default:
-		return nil, pos, fmt.Errorf("expected push op, got 0x%02x", op)
 	}
 }

@@ -68,7 +68,7 @@ func (s *FolderSource) FetchRawTx(txid string) ([]byte, error) {
 	if !ValidTxid(txid) {
 		return nil, fmt.Errorf("%w: txid is not 64 lowercase hex characters", ErrMiss)
 	}
-	path := filepath.Join(s.dir, txid+".tx")
+	path := s.path(txid)
 
 	info, err := os.Stat(path)
 	if err != nil {
@@ -101,6 +101,32 @@ func (s *FolderSource) FetchRawTx(txid string) ([]byte, error) {
 		return nil, verr
 	}
 	return raw, nil
+}
+
+// path is txid's file. Callers validate txid with ValidTxid first, so no
+// other string ever reaches the filesystem.
+func (s *FolderSource) path(txid string) string { return filepath.Join(s.dir, txid+".tx") }
+
+// Stat describes txid's file under FetchRawTx's name rule and size cap,
+// without opening or reading it, and refuses anything but a regular file.
+// An invalid txid, or a missing, oversize or non-regular file, is an error
+// wrapping ErrMiss. Stat never checks the bytes: only FetchRawTx proves a
+// file holds the transaction it is named for.
+func (s *FolderSource) Stat(txid string) (os.FileInfo, error) {
+	if s == nil || s.dir == "" {
+		return nil, ErrMiss
+	}
+	if !ValidTxid(txid) {
+		return nil, fmt.Errorf("%w: txid is not 64 lowercase hex characters", ErrMiss)
+	}
+	info, err := os.Stat(s.path(txid))
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrMiss, err)
+	}
+	if !info.Mode().IsRegular() || info.Size() > s.maxBytes {
+		return nil, fmt.Errorf("%w: not a regular file within the %d-byte cap", ErrMiss, s.maxBytes)
+	}
+	return info, nil
 }
 
 func (s *FolderSource) logOversize(txid string, size int64) {

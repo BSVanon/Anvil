@@ -20,10 +20,13 @@ const gatewayReloadInterval = 5 * time.Second
 
 // wireGateway returns the handler main's API listener goroutine serves,
 // once it has started version tracking where the node tracks versions
-// (wireTracking, given deps): gatewayHandler's, with that tracker and the
-// mesh manager in deps.
+// (wireTracking, given deps) and installed [content] serve
+// (wireContentServe): gatewayHandler's, with that tracker, the content
+// index and the mesh manager in deps.
 func wireGateway(cfg *config.Config, srv *api.Server, logger *slog.Logger, deps trackingDeps) http.Handler {
-	return gatewayHandler(context.Background(), cfg, srv, logger, wireTracking(cfg, srv, logger, deps), deps.gossip)
+	tracker := wireTracking(cfg, srv, logger, deps)
+	index := wireContentServe(context.Background(), cfg, srv, logger, tracker)
+	return gatewayHandler(context.Background(), cfg, srv, logger, tracker, index, deps.gossip)
 }
 
 // gatewayHandler: with [gateway] off (the default), this is exactly
@@ -41,8 +44,10 @@ func wireGateway(cfg *config.Config, srv *api.Server, logger *slog.Logger, deps 
 // to the SiteHandler; the same Router instance also serves the new 443
 // and 80 listeners, so all three listeners agree on what to serve. A
 // non-nil tracker serves the sites' versions and, until ctx ends, tracks
-// every origin the policy allows.
-func gatewayHandler(ctx context.Context, cfg *config.Config, srv *api.Server, logger *slog.Logger, tracker *ordtrack.Tracker, gossipMgr *anvilgossip.Manager) http.Handler {
+// every origin the policy allows; a non-nil index (a scoped node's, from
+// wireContentServe) covers them too, so the API host serves their scope.
+// [content] serve never changes what a site host serves.
+func gatewayHandler(ctx context.Context, cfg *config.Config, srv *api.Server, logger *slog.Logger, tracker *ordtrack.Tracker, index *gateway.ScopeIndex, gossipMgr *anvilgossip.Manager) http.Handler {
 	if !cfg.Gateway.Enabled {
 		return srv.Handler()
 	}
@@ -69,11 +74,14 @@ func gatewayHandler(ctx context.Context, cfg *config.Config, srv *api.Server, lo
 	policy := gateway.NewPolicy(allow, resolver)
 
 	// Sites serve their versions from the tracker, which tracks every
-	// origin the policy allows.
+	// origin the policy allows, as the content index of a scoped node
+	// covers them.
 	var versions gateway.Versions
 	if tracker != nil {
 		versions = tracker
-		f := &policyFollower{set: tracker.SetTracked, allow: allow, policy: policy, configured: cfg.Content.TrackOrigins, max: cfg.Content.MaxTrackedOrigins}
+	}
+	if tracker != nil || index != nil {
+		f := &policyFollower{set: followSet(tracker, index, cfg.Content.AllowOrigins), allow: allow, policy: policy, configured: cfg.Content.TrackOrigins, max: cfg.Content.MaxTrackedOrigins}
 		go f.run(ctx, gatewayReloadInterval)
 	}
 	sites := gateway.NewSiteHandler(gateway.SiteHandlerConfig{

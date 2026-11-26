@@ -56,6 +56,9 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	// instead of them only landing in logs nobody watches until an outsider does.
 	oh := health.Default.Snapshot()
 	resp["overlay_health"] = oh
+	if cs := s.contentServer.ServeStatus(); cs != nil { // [content] serve, when not "all"
+		resp["content"] = cs
+	}
 	if oh.RecentTotal > 0 {
 		warnings = append(warnings, fmt.Sprintf("%d overlay lookup-notify error(s) in the last hour", oh.RecentTotal))
 	}
@@ -150,6 +153,9 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 	}
 	if t := s.trackingStats(); t != nil {
 		stats["tracking"] = t
+	}
+	if cs := s.contentServer.ServeStatus(); cs != nil { // [content] serve, when not "all"
+		stats["content"] = cs
 	}
 
 	if s.isAuthed(r) { // the operator's view only (brc121.go)
