@@ -19,6 +19,7 @@ import (
 	"github.com/BSVanon/Anvil/internal/overlay"
 	"github.com/BSVanon/Anvil/internal/spv"
 	"github.com/BSVanon/Anvil/internal/txrelay"
+	"github.com/BSVanon/Anvil/internal/txsource"
 	"github.com/BSVanon/Anvil/internal/version"
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 	sdk "github.com/bsv-blockchain/go-sdk/wallet"
@@ -139,9 +140,15 @@ type ServerConfig struct {
 	P2PTxSource          content.TxSource
 	P2PBlockSource       content.BlockTxSource
 	HeaderLookup         func(int) string
-	ExplorerOrigin       string // fallback content_origin for /explorer when catalog is empty
-	PublicURL            string // HTTPS public URL for /app/ redirects (e.g. "https://anvil.sendbsv.com")
-	HeaderSyncStatus     func() headers.SyncStats
+	// TxFolder and Providers wire the content server's local transaction
+	// folder and outside provider list (internal/txsource); nil (the
+	// default) keeps content's original block-cache/P2P/WhatsOnChain-only
+	// behavior exactly as it was before these fields existed.
+	TxFolder         *txsource.FolderSource
+	Providers        *txsource.Providers
+	ExplorerOrigin   string // fallback content_origin for /explorer when catalog is empty
+	PublicURL        string // HTTPS public URL for /app/ redirects (e.g. "https://anvil.sendbsv.com")
+	HeaderSyncStatus func() headers.SyncStats
 	// ServiceHealthFn returns this node's own service-process health as
 	// "healthy" | "degraded" | "broken" | "" (unknown). Wired from main.go
 	// using the diagnostics package. Used to surface service_health on
@@ -235,6 +242,11 @@ func NewServer(cfg ServerConfig) *Server {
 	if s.nodeName == "" {
 		s.nodeName = "anvil"
 	}
+	// Local tx folder / outside provider list (internal/txsource); nil
+	// (SetTxFolder/SetProviders no-ops) keeps content's original
+	// behavior exactly as it was before these fields existed.
+	s.contentServer.SetTxFolder(cfg.TxFolder)
+	s.contentServer.SetProviders(cfg.Providers)
 	// Wire message store notifications to SSE hub.
 	if s.msgStore != nil {
 		s.msgStore.SetOnStoredMessage(s.NotifyMessage)

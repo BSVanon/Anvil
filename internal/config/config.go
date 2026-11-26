@@ -29,6 +29,7 @@ type Config struct {
 	Gateway      GatewayConfig      `toml:"gateway"`
 	Content      ContentConfig      `toml:"content"`
 	CertGate     CertGateConfig     `toml:"certgate"`
+	Providers    ProvidersConfig    `toml:"providers"`
 }
 
 // CapabilitiesConfig holds custom entries surfaced in /.well-known/anvil.
@@ -337,6 +338,9 @@ func Load(path string) (*Config, error) {
 		return nil, err
 	}
 	if err := finalizeContent(&cfg.Content); err != nil {
+		return nil, err
+	}
+	if err := finalizeProviders(&cfg.Providers); err != nil {
 		return nil, err
 	}
 

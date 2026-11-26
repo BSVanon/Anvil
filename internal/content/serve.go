@@ -16,6 +16,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/BSVanon/Anvil/internal/txsource"
 )
 
 // inscription holds parsed inscription data.
@@ -49,7 +51,25 @@ type Server struct {
 	txidMismatchLimiter *txidMismatchLimiter // per-Server rate limit state; see txid_verify.go
 	// versions answers ?seq requests; see seq.go.
 	versions atomic.Pointer[versionHook]
+
+	// txFolder and providers are the two optional outside-WhatsOnChain
+	// raw-tx sources from internal/txsource, wired by SetTxFolder/
+	// SetProviders. Both nil (the default, and every existing caller of
+	// NewServer that never calls these setters) keeps fetchRawTx's
+	// behavior exactly as it was before this field existed. See fetch.go.
+	txFolder  *txsource.FolderSource
+	providers *txsource.Providers
 }
+
+// SetTxFolder wires a local transaction folder (internal/txsource), read
+// before every other source in fetchRawTx. nil disables it.
+func (s *Server) SetTxFolder(f *txsource.FolderSource) { s.txFolder = f }
+
+// SetProviders wires the outside provider list (internal/txsource),
+// tried in fetchRawTx in place of today's single WhatsOnChain-only step
+// when set. nil keeps the original WhatsOnChain-only behavior, driven by
+// wocURL.
+func (s *Server) SetProviders(p *txsource.Providers) { s.providers = p }
 
 // NewServer creates a content server.
 func NewServer(wocURL string, p2pSource TxSource, blockSource BlockTxSource, headerLookup func(int) string) *Server {

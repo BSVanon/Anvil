@@ -2,6 +2,9 @@ package config
 
 import (
 	"fmt"
+	"log"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 )
@@ -35,6 +38,19 @@ type ContentConfig struct {
 	// may stay unmined before it, and every link after it, is rolled back.
 	// 0 or unset: 86400.
 	TipPendingTimeout int `toml:"tip_pending_timeout"`
+
+	// TxFolder is a directory holding one file per transaction, named
+	// "<txid>.tx" and holding that transaction's raw (binary, not hex)
+	// bytes — written by the operator's own app, read by Anvil before
+	// every other raw-transaction source. See internal/txsource and
+	// docs/operator/content-sources.md. Empty (the default) means this
+	// source is off.
+	TxFolder string `toml:"tx_folder"`
+
+	// TxFolderMaxBytes caps the size of a file this node will read from
+	// TxFolder; a larger file is refused without being read. 0 or unset:
+	// 100000000 (100 MB, the miners' published transaction size limit).
+	TxFolderMaxBytes int64 `toml:"tx_folder_max_bytes"`
 }
 
 const (
@@ -42,6 +58,7 @@ const (
 	defaultContentMaxWatchedOutpoints = 10000
 	defaultContentSpendPollInterval   = 600   // 10m
 	defaultContentTipPendingTimeout   = 86400 // 24h
+	defaultTxFolderMaxBytes           = 100_000_000
 )
 
 // finalizeContent applies [content]'s defaults and checks its origins.
@@ -64,6 +81,22 @@ func finalizeContent(c *ContentConfig) error {
 			return fmt.Errorf(`invalid [content] track_origins entry %q: want "txid_vout" or "txid.vout"`, o)
 		}
 		c.TrackOrigins[i] = n
+	}
+	if c.TxFolderMaxBytes <= 0 {
+		c.TxFolderMaxBytes = defaultTxFolderMaxBytes
+	}
+	if c.TxFolder != "" {
+		if !filepath.IsAbs(c.TxFolder) {
+			return fmt.Errorf("content.tx_folder must be an absolute path, got %q", c.TxFolder)
+		}
+		// Startup must not fail if the folder doesn't exist yet — the
+		// operator's app may create it after Anvil starts. Log one warning
+		// now (not per read: internal/txsource.FolderSource.FetchRawTx
+		// simply treats a missing directory as a miss, like any missing
+		// file, with no further logging).
+		if _, err := os.Stat(c.TxFolder); err != nil {
+			log.Printf("content: tx_folder %q does not exist yet; reads will miss until it is created", c.TxFolder)
+		}
 	}
 	return nil
 }

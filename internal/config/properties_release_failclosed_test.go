@@ -13,6 +13,7 @@ func TestChangedConfigurationSectionsRejectInvalidValues(t *testing.T) {
 		{"certgate.revocation_check", "[certgate]\nrevocation_check = \"sometimes\"\n"},
 		{"gateway.txt_cache_ttl", "[gateway]\ntxt_cache_ttl = -1\n"},
 		{"content.max_tracked_origins", "[content]\nmax_tracked_origins = -1\n"},
+		{"content.tx_folder_max_bytes", "[content]\ntx_folder_max_bytes = -1\n"},
 		{"messaging.forward_copy_ttl", "[messaging]\nforward_copy_ttl = -1\n"},
 		{"api.payment_satoshis", "[api]\npayment_satoshis = -1\n"},
 		{"api.endpoint_prices", "[api]\nendpoint_prices = { \"/data\" = -1 }\n"},

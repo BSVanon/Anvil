@@ -1,6 +1,9 @@
 package config
 
 import (
+	"log"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -14,6 +17,63 @@ func TestLoadContentDefaults(t *testing.T) {
 	if len(c.TrackOrigins) != 0 || c.MaxTrackedOrigins != 1000 || c.MaxWatchedOutpoints != 10000 ||
 		c.SpendPollInterval != 600 || c.TipPendingTimeout != 86400 {
 		t.Fatalf("defaults = %+v", c)
+	}
+	if c.TxFolder != "" {
+		t.Fatalf("expected tx_folder off by default, got %q", c.TxFolder)
+	}
+	if c.TxFolderMaxBytes != 100_000_000 {
+		t.Fatalf("expected default tx_folder_max_bytes=100000000, got %d", c.TxFolderMaxBytes)
+	}
+}
+
+// TestLoadContentTxFolderMustBeAbsolute: a relative tx_folder is a config
+// error naming the field.
+func TestLoadContentTxFolderMustBeAbsolute(t *testing.T) {
+	_, err := Load(writeTestConfig(t, t.TempDir(), "[content]\ntx_folder = \"relative/path\"\n"))
+	if err == nil || !strings.Contains(err.Error(), "tx_folder") {
+		t.Fatalf("expected a tx_folder error, got %v", err)
+	}
+}
+
+// TestLoadContentTxFolderExplicitValues: an absolute path and a custom
+// cap load without error and round-trip exactly.
+func TestLoadContentTxFolderExplicitValues(t *testing.T) {
+	dir := t.TempDir()
+	folder := filepath.Join(dir, "txs")
+	if err := os.Mkdir(folder, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(writeTestConfig(t, dir, "[content]\ntx_folder = \""+folder+"\"\ntx_folder_max_bytes = 5000\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Content.TxFolder != folder {
+		t.Fatalf("got tx_folder=%q, want %q", cfg.Content.TxFolder, folder)
+	}
+	if cfg.Content.TxFolderMaxBytes != 5000 {
+		t.Fatalf("got tx_folder_max_bytes=%d, want 5000", cfg.Content.TxFolderMaxBytes)
+	}
+}
+
+// TestLoadContentTxFolderMissingDirLogsOneWarningAndDoesNotFail: Load must
+// succeed (not fail startup) when tx_folder names a directory that does
+// not exist yet, logging exactly one warning naming it.
+func TestLoadContentTxFolderMissingDirLogsOneWarningAndDoesNotFail(t *testing.T) {
+	var logged strings.Builder
+	log.SetOutput(&logged)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+
+	dir := t.TempDir()
+	missing := filepath.Join(dir, "does-not-exist-yet")
+	cfg, err := Load(writeTestConfig(t, dir, "[content]\ntx_folder = \""+missing+"\"\n"))
+	if err != nil {
+		t.Fatalf("a missing tx_folder must not fail Load, got: %v", err)
+	}
+	if cfg.Content.TxFolder != missing {
+		t.Fatalf("got tx_folder=%q, want %q", cfg.Content.TxFolder, missing)
+	}
+	if !strings.Contains(logged.String(), missing) {
+		t.Fatalf("expected a warning naming %q, got log:\n%s", missing, logged.String())
 	}
 }
 

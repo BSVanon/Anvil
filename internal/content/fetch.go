@@ -1,23 +1,49 @@
 package content
 
 import (
+	"encoding/hex"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
+
+	"github.com/BSVanon/Anvil/internal/txsource"
 )
 
 // This file holds Server's remote-fetch logic — the sources fetchRawTx
-// tries, in order, to get a transaction's raw hex: the block cache, a
-// single-tx P2P fetch, WhatsOnChain (hex endpoint then JSON fallback), and a
-// P2P block fetch. serve.go holds HTTP serving and inscription parsing.
+// tries, in order, to get a transaction's raw hex: a local tx folder, the
+// block cache, a single-tx P2P fetch, an outside provider list (default:
+// WhatsOnChain, then BananaBlocks, then Bitails — WhatsOnChain alone when
+// SetProviders was never called), and a P2P block fetch. serve.go holds
+// HTTP serving and inscription parsing.
 
 // fetchRawTx gets the raw transaction hex.
-// Tries: block cache → P2P individual tx → WoC API → P2P block fetch.
+// Tries: tx folder → block cache → P2P individual tx → provider list (or
+// plain WhatsOnChain) → P2P block fetch.
 // Every source is checked with verifyTxidMatch before its bytes are
 // accepted: a mismatch is treated exactly like that source failing, so
 // fetchRawTx moves on to the next one rather than ever returning (and so
 // ServeContent ever caching or serving) bytes that are not the requested tx.
 func (s *Server) fetchRawTx(txid string) (string, error) {
+	// Local transaction folder — a permanent copy outside any outside
+	// provider's control, tried before every other source. See
+	// internal/txsource.
+	if s.txFolder != nil {
+		raw, err := s.txFolder.FetchRawTx(txid)
+		if err == nil {
+			return hex.EncodeToString(raw), nil
+		}
+		if errors.Is(err, txsource.ErrMismatch) {
+			// Re-wrap as errTxidMismatch (this package's own sentinel, from
+			// txid_verify.go) so logTxidMismatch classifies this correctly
+			// as a hash mismatch rather than its "failed to decode" branch
+			// — txsource.ErrMismatch alone doesn't satisfy errors.Is(_,
+			// errTxidMismatch), since it's a different, independent
+			// sentinel from a different package.
+			s.txidMismatchLimiter.logTxidMismatch("tx_folder", txid, fmt.Errorf("%w: %v", errTxidMismatch, err))
+		}
+	}
+
 	// Check block cache first (instant if block was previously bootstrapped)
 	if s.blockSource != nil {
 		if rawHex, ok := s.blockSource.LookupCachedTx(txid); ok {
@@ -41,8 +67,10 @@ func (s *Server) fetchRawTx(txid string) (string, error) {
 		}
 	}
 
-	// Try WoC API (verified internally — see fetchRawTxFromWoC)
-	rawHex, err := s.fetchRawTxFromWoC(txid)
+	// Try the outside provider list if one is configured (SetProviders),
+	// else fall back to the original WhatsOnChain-only step — both
+	// verified internally (see fetchRawTxFromProviders / fetchRawTxFromWoC).
+	rawHex, err := s.fetchRawTxFromProviders(txid)
 	if err == nil {
 		return rawHex, nil
 	}
@@ -168,11 +196,32 @@ func (s *Server) tryWoCConfirmation(txid string) string {
 	return ""
 }
 
+// fetchRawTxFromProviders tries s.providers (internal/txsource) — by
+// default WhatsOnChain, then BananaBlocks, then Bitails, or whatever
+// [providers].order configured — and converts the first verified hit to
+// hex. s.providers.FetchRawTx already verifies the bytes hash to txid
+// before returning them, so no further check is needed here. When no
+// provider list was wired (SetProviders never called — true for every
+// test and deployment that predates this field), it falls back to the
+// original WhatsOnChain-only path, unchanged.
+func (s *Server) fetchRawTxFromProviders(txid string) (string, error) {
+	if s.providers == nil {
+		return s.fetchRawTxFromWoC(txid)
+	}
+	raw, _, err := s.providers.FetchRawTx(txid)
+	if err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(raw), nil
+}
+
 // fetchRawTxFromWoC gets the raw transaction hex from WhatsOnChain API,
 // verified against txid. The dedicated hex endpoint is tried first; a
 // non-200 status, or a 200 reply whose bytes don't hash to txid, falls
 // through to the JSON endpoint's embedded hex field, which is verified the
-// same way before being returned.
+// same way before being returned. This is the original, pre-[providers]
+// single-source path — kept exactly as it was, reachable whenever no
+// provider list has been wired via SetProviders.
 func (s *Server) fetchRawTxFromWoC(txid string) (string, error) {
 	url := fmt.Sprintf("%s/tx/%s/hex", s.wocURL, txid)
 	resp, err := s.client.Get(url)

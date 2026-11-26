@@ -1,0 +1,111 @@
+package txsource
+
+import (
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"time"
+)
+
+// oversizeLogInterval rate-limits the oversize warning to once per txid: a
+// folder holding one permanently-oversize file must not be able to flood
+// the log every time something asks for it.
+const oversizeLogInterval = time.Minute
+
+// FolderSource reads raw transactions the operator's own app has already
+// written to a local directory, one file per transaction, named
+// "<txid>.tx" and holding the transaction's raw (binary, not hex) bytes.
+// It is the first source both internal/content and internal/spv try for a
+// raw transaction — a permanent local copy that survives any outside
+// provider going away. See docs/operator/content-sources.md for the file
+// format and the writer's atomic-rename contract.
+//
+// FetchRawTx never trusts a name it builds into a path: it validates the
+// requested txid's shape before touching any path (so no other string
+// ever reaches the filesystem), bounds how much it will read, and
+// verifies the bytes it reads hash to the requested txid before returning
+// them. A file that is missing, too large, or whose bytes don't match
+// comes back as a miss, exactly like any other source failing — the
+// caller moves on. Nothing here caches a failure: the operator's app may
+// finish writing the file a moment later, and the very next call re-reads
+// from disk.
+type FolderSource struct {
+	dir      string
+	maxBytes int64
+	logger   *slog.Logger
+	oversize *onceLimiter
+}
+
+// NewFolderSource builds a reader over dir, refusing to read any file
+// larger than maxBytes. maxBytes must be > 0 — internal/config validates
+// this (and defaults it) at config load. logger may be nil.
+func NewFolderSource(dir string, maxBytes int64, logger *slog.Logger) *FolderSource {
+	if logger == nil {
+		logger = slog.Default()
+	}
+	return &FolderSource{
+		dir:      dir,
+		maxBytes: maxBytes,
+		logger:   logger,
+		oversize: newOnceLimiter(oversizeLogInterval),
+	}
+}
+
+// FetchRawTx returns txid's raw transaction bytes, or an error wrapping
+// ErrMiss (ErrMismatch specifically, when the file's bytes don't hash to
+// txid) if this folder has nothing usable for it right now. A nil
+// receiver is a convenience for callers that hold a possibly-unconfigured
+// *FolderSource (content.TxFolder is unset) and simply guard with
+// `if s.txFolder != nil` already — calling through a nil pointer the same
+// way every other optional source in this codebase is checked would be an
+// easy mistake, so this makes it harmless instead.
+func (s *FolderSource) FetchRawTx(txid string) ([]byte, error) {
+	if s == nil || s.dir == "" {
+		return nil, ErrMiss
+	}
+	if !ValidTxid(txid) {
+		return nil, fmt.Errorf("%w: txid is not 64 lowercase hex characters", ErrMiss)
+	}
+	path := filepath.Join(s.dir, txid+".tx")
+
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrMiss, err)
+	}
+	if info.Size() > s.maxBytes {
+		s.logOversize(txid, info.Size())
+		return nil, fmt.Errorf("%w: %s is %d bytes, over the %d-byte cap", ErrMiss, path, info.Size(), s.maxBytes)
+	}
+
+	f, err := os.Open(path) // #nosec G304 -- path is dir + a validated 64-lowercase-hex txid + ".tx"; no other input reaches it
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrMiss, err)
+	}
+	defer f.Close()
+
+	raw, err := io.ReadAll(io.LimitReader(f, s.maxBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrMiss, err)
+	}
+	if int64(len(raw)) > s.maxBytes {
+		// Grew between Stat and Read (the app is still writing, or the
+		// rename landed a bigger file after the Stat above). Same refusal,
+		// same once-per-txid warning, as the Stat-time check.
+		s.logOversize(txid, int64(len(raw)))
+		return nil, fmt.Errorf("%w: exceeds %d bytes", ErrMiss, s.maxBytes)
+	}
+
+	if verr := verifyBytes(raw, txid); verr != nil {
+		return nil, verr
+	}
+	return raw, nil
+}
+
+func (s *FolderSource) logOversize(txid string, size int64) {
+	if s.oversize.allow(txid) {
+		s.logger.Warn("txsource: local tx file exceeds the configured size cap, refusing to read it",
+			"txid", txid, "size", size, "max", s.maxBytes)
+	}
+}

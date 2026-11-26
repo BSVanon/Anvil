@@ -10,18 +10,43 @@ import (
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/txrelay"
-	"github.com/bsv-blockchain/go-sdk/chainhash"
+	"github.com/BSVanon/Anvil/internal/txsource"
 	"github.com/bsv-blockchain/go-sdk/transaction"
+	p2pchainhash "github.com/libsv/go-p2p/chaincfg/chainhash"
 )
 
+// HeightForHashLookup resolves a block's height from its hash. It is the
+// same method internal/headers.Store already exposes (and the same
+// package-qualified type internal/api's headerStore interface already
+// names it with — see internal/api/server.go), narrowed to the one method
+// fetchHeightAndProof needs: a last-resort way to learn a confirmed tx's
+// height when neither ARC nor WhatsOnChain's tx-info endpoint could name
+// one, from a fallback provider's proof target instead. Defined here
+// (rather than importing internal/headers) purely to avoid spv depending
+// on headers for one method; *headers.Store satisfies it structurally.
+type HeightForHashLookup interface {
+	HeightForHash(*p2pchainhash.Hash) (uint32, error)
+}
+
 // ProofFetcher fetches raw transactions and merkle proofs from external
-// sources (ARC, WhatsOnChain) and builds Atomic BEEF envelopes. This is a
+// sources (ARC, WhatsOnChain, and — once SetTxFolder/SetProviders wire
+// them — a local tx folder and an outside provider list; see
+// internal/txsource) and builds Atomic BEEF envelopes. This is a
 // stateless service — caching is handled by the caller (typically via ProofStore).
 type ProofFetcher struct {
 	arcClient  *txrelay.ARCClient
 	httpClient *http.Client
 	logger     *slog.Logger
 	wocBaseURL string // overridable for testing; defaults to WoC mainnet
+
+	// folder, providers and headerLookup are optional; all nil (the
+	// default, and every existing caller that never calls their setters)
+	// keeps every behavior below exactly as it was before these fields
+	// existed — see fetcher_providers.go's fetchRawTx and
+	// fetchHeightAndProof.
+	folder       *txsource.FolderSource
+	providers    *txsource.Providers
+	headerLookup HeightForHashLookup
 }
 
 // NewProofFetcher creates a proof fetcher. arcClient may be nil (WoC-only mode).
@@ -39,6 +64,33 @@ func (f *ProofFetcher) SetBaseURL(base string) {
 	f.wocBaseURL = base
 }
 
+// SetTxFolder wires a local transaction folder (internal/txsource), read
+// before every other raw-transaction source. nil disables it.
+func (f *ProofFetcher) SetTxFolder(folder *txsource.FolderSource) {
+	f.folder = folder
+}
+
+// SetProviders wires the outside provider list (internal/txsource), used
+// for both the raw transaction and, after ARC, the merkle proof. nil (the
+// default) keeps this fetcher's original ARC+WhatsOnChain-only behavior.
+func (f *ProofFetcher) SetProviders(providers *txsource.Providers) {
+	f.providers = providers
+}
+
+// SetHeaderLookup gives the fetcher a way to resolve a block hash to its
+// height from this node's own header chain. It is consulted only as a
+// last resort in fetchHeightAndProof, when neither ARC nor WhatsOnChain's
+// tx-info endpoint could name a confirmed height for a txid, so the
+// height can still come from matching a fallback provider's proof target
+// against this node's own headers rather than trusting any provider's
+// say-so for it outright — the BEEF built from it is still checked
+// against those same headers before being cached or served, same as
+// always. nil (the default) disables that fallback; FetchBEEF still works
+// exactly as before for a height it cannot otherwise resolve.
+func (f *ProofFetcher) SetHeaderLookup(lookup HeightForHashLookup) {
+	f.headerLookup = lookup
+}
+
 // BEEF source constants — identifies which upstream supplied a fetched proof.
 // "cached" is set by the caller when the ProofStore was hit directly; the fetcher
 // itself never returns "cached" because it only runs on cache miss.
@@ -50,10 +102,12 @@ const (
 
 // FetchBEEF fetches a raw transaction and its merkle proof from external
 // sources, builds Atomic BEEF, and returns the binary plus the source
-// ("arc" or "woc") that supplied the merkle proof. Returns an error if the
+// ("arc", "woc", or — once SetProviders is wired — another configured
+// provider's name) that supplied the merkle proof. Returns an error if the
 // transaction is not found or has no confirmed proof yet.
 func (f *ProofFetcher) FetchBEEF(txid string) ([]byte, string, error) {
-	// 1. Fetch raw transaction hex from WhatsOnChain
+	// 1. Fetch raw transaction hex: local folder → provider list (or, with
+	// neither configured, the original WhatsOnChain-only path).
 	rawHex, err := f.fetchRawTx(txid)
 	if err != nil {
 		return nil, "", fmt.Errorf("fetch raw tx: %w", err)
@@ -69,20 +123,13 @@ func (f *ProofFetcher) FetchBEEF(txid string) ([]byte, string, error) {
 		return nil, "", fmt.Errorf("parse raw tx: %w", err)
 	}
 
-	// 3. Get block height from ARC or WoC to know where to look for proof
-	blockHeight, err := f.fetchBlockHeight(txid)
+	// 3+4. Resolve block height and merkle proof together — see
+	// fetcher_providers.go's fetchHeightAndProof for the fallback chain
+	// (ARC, then WhatsOnChain, then, once configured, the provider list
+	// and this node's own header store).
+	blockHeight, merkleHex, source, err := f.fetchHeightAndProof(txid)
 	if err != nil {
-		return nil, "", fmt.Errorf("tx not confirmed or height unknown: %w", err)
-	}
-	if blockHeight == 0 {
-		return nil, "", fmt.Errorf("tx %s is unconfirmed — no merkle proof available", txid)
-	}
-
-	// 4. Fetch merkle proof (ARC first, WoC fallback). The source tracks which
-	// upstream actually supplied the proof so callers can report it to consumers.
-	merkleHex, source, err := f.fetchMerkleProof(txid, blockHeight)
-	if err != nil {
-		return nil, "", fmt.Errorf("fetch merkle proof: %w", err)
+		return nil, "", err
 	}
 
 	// 5. Build Atomic BEEF
@@ -126,6 +173,11 @@ func syntheticStatus(mined bool) string {
 // (upstream outage) — callers should surface that as a 5xx, NOT as "not found".
 // A found-but-unmined tx returns {Found:true} with a nil error; a genuinely
 // unknown tx returns {Found:false} with a nil error.
+//
+// TxStatus never consults the local tx folder or the outside provider list
+// (SetTxFolder/SetProviders) — it is an unverified status probe that payment
+// flows rely on, and its sources stay exactly ARC then WhatsOnChain, same as
+// before those fields existed.
 func (f *ProofFetcher) TxStatus(txid string) (*TxStatusResult, error) {
 	// ARC first — if ARC knows the tx at all, its response is authoritative for
 	// status/height. An ARC error (404 unknown, or unreachable) falls through to
@@ -201,28 +253,6 @@ func (f *ProofFetcher) txStatusFromWoC(txid string) (*TxStatusResult, error) {
 	return &TxStatusResult{Found: true, Mined: true, BlockHeight: uint32(info.BlockHeight), Status: syntheticStatus(true), Source: BEEFSourceWoC}, nil
 }
 
-// fetchRawTx fetches the raw transaction hex from WhatsOnChain.
-func (f *ProofFetcher) fetchRawTx(txid string) (string, error) {
-	url := f.wocBaseURL + "/tx/" + txid + "/hex"
-	resp, err := f.httpClient.Get(url)
-	if err != nil {
-		return "", fmt.Errorf("HTTP request: %w", err)
-	}
-	defer resp.Body.Close()
-
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 10<<20))
-	if err != nil {
-		return "", fmt.Errorf("read response: %w", err)
-	}
-	if resp.StatusCode == http.StatusNotFound {
-		return "", fmt.Errorf("transaction not found")
-	}
-	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("WoC returned %d: %s", resp.StatusCode, string(body))
-	}
-	return string(body), nil
-}
-
 // fetchBlockHeight determines the confirmed block height for a txid.
 // Tries ARC first, falls back to WoC tx info.
 func (f *ProofFetcher) fetchBlockHeight(txid string) (uint32, error) {
@@ -260,112 +290,6 @@ func (f *ProofFetcher) fetchBlockHeight(txid string) (uint32, error) {
 		return 0, nil // unconfirmed or out of uint32 range
 	}
 	return uint32(info.BlockHeight), nil
-}
-
-// fetchMerkleProof gets a merkle proof for a confirmed tx.
-// Tries ARC first (BRC-74 hex), falls back to WhatsOnChain TSC format.
-// Returns (merkle_hex, source, err) — source is "arc" or "woc".
-func (f *ProofFetcher) fetchMerkleProof(txid string, blockHeight uint32) (string, string, error) {
-	if f.arcClient != nil {
-		arcResp, err := f.arcClient.QueryStatus(txid)
-		if err == nil && arcResp.MerklePath != "" {
-			return arcResp.MerklePath, BEEFSourceARC, nil
-		}
-	}
-	mp, err := f.fetchMerkleProofFromWoC(txid, blockHeight)
-	if err != nil {
-		return "", "", err
-	}
-	return mp, BEEFSourceWoC, nil
-}
-
-// tscProof is a single TSC merkle proof entry from WhatsOnChain.
-type tscProof struct {
-	Index  uint64   `json:"index"`
-	TxOrID string   `json:"txOrId"`
-	Target string   `json:"target"`
-	Nodes  []string `json:"nodes"`
-}
-
-// fetchMerkleProofFromWoC fetches a TSC merkle proof from WhatsOnChain
-// and converts it to BRC-74 hex format for BEEF construction.
-func (f *ProofFetcher) fetchMerkleProofFromWoC(txid string, blockHeight uint32) (string, error) {
-	url := f.wocBaseURL + "/tx/" + txid + "/proof/tsc"
-	resp, err := f.httpClient.Get(url)
-	if err != nil {
-		return "", fmt.Errorf("WoC TSC request: %w", err)
-	}
-	defer resp.Body.Close()
-
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
-		return "", fmt.Errorf("read WoC TSC response: %w", err)
-	}
-	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("WoC TSC returned %d: %s", resp.StatusCode, string(body))
-	}
-
-	var proofs []tscProof
-	if err := json.Unmarshal(body, &proofs); err != nil {
-		return "", fmt.Errorf("parse TSC proof: %w", err)
-	}
-	if len(proofs) == 0 {
-		return "", fmt.Errorf("no TSC proof returned for %s", txid)
-	}
-
-	proof := proofs[0]
-	treeHeight := len(proof.Nodes)
-	path := make([][]*transaction.PathElement, treeHeight)
-	offset := proof.Index
-
-	txidHash, _ := chainhash.NewHashFromHex(proof.TxOrID)
-
-	for level := 0; level < treeHeight; level++ {
-		sibOffset := offset ^ 1
-
-		if level == 0 {
-			isTrue := true
-			var elements []*transaction.PathElement
-			if offset < sibOffset {
-				elements = append(elements, &transaction.PathElement{
-					Offset: offset, Hash: txidHash, Txid: &isTrue,
-				})
-				elements = append(elements, tscNodeToElement(proof.Nodes[0], sibOffset))
-			} else {
-				elements = append(elements, tscNodeToElement(proof.Nodes[0], sibOffset))
-				elements = append(elements, &transaction.PathElement{
-					Offset: offset, Hash: txidHash, Txid: &isTrue,
-				})
-			}
-			path[0] = elements
-		} else {
-			path[level] = []*transaction.PathElement{
-				tscNodeToElement(proof.Nodes[level], sibOffset),
-			}
-		}
-		offset = offset / 2
-	}
-
-	mp := transaction.NewMerklePath(blockHeight, path)
-	return hex.EncodeToString(mp.Bytes()), nil
-}
-
-// tscNodeToElement converts a TSC node hash (or "*" duplicate) to a PathElement.
-func tscNodeToElement(node string, offset uint64) *transaction.PathElement {
-	if node == "*" {
-		dup := true
-		return &transaction.PathElement{Offset: offset, Duplicate: &dup}
-	}
-	nodeBytes, _ := hex.DecodeString(node)
-	reverseBytes(nodeBytes)
-	h, _ := chainhash.NewHash(nodeBytes)
-	return &transaction.PathElement{Offset: offset, Hash: h}
-}
-
-func reverseBytes(b []byte) {
-	for i, j := 0, len(b)-1; i < j; i, j = i+1, j-1 {
-		b[i], b[j] = b[j], b[i]
-	}
 }
 
 // buildBEEF constructs Atomic BEEF from a parsed transaction and BRC-74 merkle path hex.

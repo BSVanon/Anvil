@@ -29,6 +29,9 @@ func validateChangedSectionValues(cfg *Config) error {
 			return fmt.Errorf("%s must not be negative, got %d", key, value)
 		}
 	}
+	if cfg.Content.TxFolderMaxBytes < 0 {
+		return fmt.Errorf("content.tx_folder_max_bytes must not be negative, got %d", cfg.Content.TxFolderMaxBytes)
+	}
 	pay := cfg.API
 	for key, value := range map[string]int{
 		"payment_satoshis":                pay.PaymentSatoshis,

@@ -257,6 +257,22 @@ warn_at_percent = 80
 # max_watched_outpoints = 10000    # cap on the outpoints the spend watch follows
 # spend_poll_interval = 600        # seconds between WhatsOnChain spent-output lookups of one outpoint (±20%; 1 request/s overall)
 # tip_pending_timeout = 86400      # seconds an unmined tip may stay unmined before it is rolled back
+#
+# tx_folder holds raw transactions an operator's own app has already saved,
+# one file per tx ("<txid>.tx", binary, not hex) — read before every other
+# raw-transaction source. Empty (the default) means this source is off. See
+# docs/operator/content-sources.md.
+# tx_folder = ""
+# tx_folder_max_bytes = 100000000  # refuse to read a file over this size (100 MB, the miners' published tx limit)
+
+# Outside providers Anvil falls back to for a transaction's raw bytes and
+# merkle proof once tx_folder and the existing P2P/ARC sources have
+# nothing. See docs/operator/content-sources.md.
+# [providers]
+# order = ["whatsonchain", "bananablocks", "bitails"]  # unset = this default order
+# whatsonchain_url = ""            # override for self-hosting or tests
+# bananablocks_url = ""
+# bitails_url = ""
 
 [api]
 # auth_token is auto-derived from identity.wif — you don't need to set it.
