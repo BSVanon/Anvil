@@ -29,6 +29,7 @@ func (m *Manager) removePeerWithReason(origKey, reason string) {
 		peerCount := len(m.peers)
 		m.mu.Unlock()
 		m.clearPeerRateIfDisconnected(identity)
+		m.clearSHIPRateIfDisconnected(identity)
 		m.closeDetachedPeer(exact, reason, peerCount)
 		return
 	}
@@ -57,6 +58,9 @@ func (m *Manager) removePeerWithReason(origKey, reason string) {
 	m.peerRateMu.Lock()
 	delete(m.peerRates, origKey)
 	m.peerRateMu.Unlock()
+	m.shipRateMu.Lock()
+	delete(m.shipRates, origKey)
+	m.shipRateMu.Unlock()
 	for peer := range unique {
 		m.closeDetachedPeer(peer, reason, peerCount)
 	}

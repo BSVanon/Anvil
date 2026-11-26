@@ -73,6 +73,15 @@ func (m *Manager) SendDropped() int64 { return m.sendDropped.Load() }
 // since this manager started. It is primarily useful for mesh health tests.
 func (m *Manager) SHIPSyncsReceived() int64 { return m.shipReceived.Load() }
 
+// IncrSHIPSyncDropped counts an inbound SHIP sync message dropped because
+// the sending peer exceeded its per-peer SHIP sync budget (see
+// ship_rate.go). The connection is not closed for this alone.
+func (m *Manager) IncrSHIPSyncDropped() { m.shipSyncDropped.Add(1) }
+
+// SHIPSyncDropped returns the cumulative number of SHIP sync messages
+// dropped for exceeding the per-peer SHIP sync rate limit.
+func (m *Manager) SHIPSyncDropped() int64 { return m.shipSyncDropped.Load() }
+
 // IncrDedupEviction bumps the gossip dedup-set eviction counter (lock-free).
 // Called once per entry evicted from seen or msgSeen when either hits its
 // maxSeen cap and is trimmed back to half (see onData and

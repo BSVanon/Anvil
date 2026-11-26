@@ -161,8 +161,8 @@ func (m *Manager) establishAndAuthorizePeer(ctx context.Context, peer *auth.Peer
 	if _, bindErr := m.bindPeerIdentity(mp, senderPK, true); bindErr != nil {
 		return pkHex, bindErr
 	}
-	if !m.admitPeer(mp, balance) {
-		return pkHex, errDuplicateConnection
+	if admitErr := m.admitPeer(mp, balance); admitErr != nil {
+		return pkHex, admitErr
 	}
 	return pkHex, nil
 }

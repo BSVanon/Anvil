@@ -67,7 +67,7 @@ func (m *Manager) connectPeer(ctx context.Context, endpoint string, opts connect
 
 	identity, err := m.establishAndAuthorizePeer(ctx, peer, mp, strings.ToLower(opts.expectedIdentity), endpoint, 10000)
 	if err != nil {
-		if !errors.Is(err, errDuplicateConnection) && !errors.Is(err, errSelfConnection) && !errors.Is(err, errPeerRefused) && !errors.Is(err, errIdentityMismatch) && !errors.Is(err, errBondRejected) && !errors.Is(err, errIdentityRemoved) && !errors.Is(err, errConnectionClosed) {
+		if !errors.Is(err, errDuplicateConnection) && !errors.Is(err, errSelfConnection) && !errors.Is(err, errPeerRefused) && !errors.Is(err, errIdentityMismatch) && !errors.Is(err, errBondRejected) && !errors.Is(err, errIdentityRemoved) && !errors.Is(err, errConnectionClosed) && !errors.Is(err, errMeshFull) {
 			m.removeMeshPeerWithReason(mp, "handshake_failed")
 		}
 		return mp, transport, identity, fmt.Errorf("peer identity not established: %w", err)
@@ -129,10 +129,14 @@ func (m *Manager) handlePeerMessage(ctx context.Context, mp *MeshPeer, transport
 		mp.admissionMu.Unlock()
 		return err
 	}
-	newlyAdmitted := needsAdmission && m.admitPeer(mp, balance)
+	var admitErr error
+	if needsAdmission {
+		admitErr = m.admitPeer(mp, balance)
+	}
+	newlyAdmitted := needsAdmission && admitErr == nil
 	mp.admissionMu.Unlock()
 	if needsAdmission && !newlyAdmitted {
-		return errDuplicateConnection
+		return admitErr
 	}
 	if firstIdentity || newlyAdmitted {
 		m.notePeerIdentity(identity)

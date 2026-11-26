@@ -27,10 +27,18 @@ type MeshConfig struct {
 	LocalPubkeys []string `toml:"local_pubkeys"`  // app pubkeys exempt from double-publish slashing on this node
 	RatePerSec   float64  `toml:"rate_per_sec"`   // per-peer envelope rate limit (default: 30)
 	RateBurst    int      `toml:"rate_burst"`     // per-peer burst allowance (default: 100)
+
+	// MaxPeers caps authenticated mesh peers, inbound or outbound (default
+	// 64; must be positive — 0 or negative is a config error, not
+	// "unlimited"). Configured seeds, allow-listed peers (closed-network
+	// mode), and peers with a verified bond are exempt and not counted.
+	// Sized for small operator boxes that need to stay up as the mesh
+	// scales past 50 nodes: see docs/MESH_PEERING.md.
+	MaxPeers int `toml:"max_peers"`
 }
 
 func defaultMeshConfig() MeshConfig {
-	return MeshConfig{PeerExchange: true, MaxExchangePeers: 8}
+	return MeshConfig{PeerExchange: true, MaxExchangePeers: 8, MaxPeers: 64}
 }
 
 func finalizeMeshConfig(mesh *MeshConfig, deprecated MeshConfig) error {
@@ -40,6 +48,9 @@ func finalizeMeshConfig(mesh *MeshConfig, deprecated MeshConfig) error {
 	}
 	if mesh.MaxExchangePeers < 0 || mesh.MaxExchangePeers > 64 {
 		return fmt.Errorf("mesh.max_exchange_peers must be between 0 and 64")
+	}
+	if mesh.MaxPeers <= 0 {
+		return fmt.Errorf("mesh.max_peers must be a positive number, got %d", mesh.MaxPeers)
 	}
 	if mesh.AdvertiseURL != "" {
 		if err := validateMeshAdvertiseURL(mesh.AdvertiseURL); err != nil {

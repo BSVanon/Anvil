@@ -37,13 +37,19 @@ func (m *Manager) RunPeerExchange(ctx context.Context) {
 func (m *Manager) exchangeCandidates(now time.Time) []*peerCandidate {
 	connected := make(map[string]struct{})
 	liveExchange := 0
+	nonExemptAdmitted := 0
 	m.mu.RLock()
 	for identity, peer := range m.peers {
 		if peer.admitted && peer.IdentityPK != nil {
 			connected[peerIdentity(peer)] = struct{}{}
 		}
-		if peer.exchange && admittedPrimaryLocked(identity, peer) {
-			liveExchange++
+		if admittedPrimaryLocked(identity, peer) {
+			if peer.exchange {
+				liveExchange++
+			}
+			if !m.meshCapExemptLocked(peer, peer.BondSats) {
+				nonExemptAdmitted++
+			}
 		}
 	}
 	m.mu.RUnlock()
@@ -57,6 +63,13 @@ func (m *Manager) exchangeCandidates(now time.Time) []*peerCandidate {
 		}
 	}
 	available := m.pex.maxPeers - liveExchange - inFlight
+	// Peer exchange has its own, smaller sub-cap (max_exchange_peers), but
+	// must not push the node past the overall max_peers cap either — see
+	// mesh_cap.go. This is a best-effort pre-filter to avoid a wasted dial;
+	// admitPeer is the authoritative, race-free enforcement regardless.
+	if capRoom := m.maxPeers - nonExemptAdmitted; capRoom < available {
+		available = capRoom
+	}
 	if available <= 0 {
 		return nil
 	}

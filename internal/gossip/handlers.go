@@ -22,6 +22,9 @@ func (m *Manager) onSHIPSync(senderPK string, raw json.RawMessage) error {
 	if m.overlayDir == nil {
 		return nil
 	}
+	if !m.allowPeerSHIPSync(senderPK) {
+		return nil
+	}
 	var sp SHIPSyncPayload
 	if err := json.Unmarshal(raw, &sp); err != nil {
 		return nil

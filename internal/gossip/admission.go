@@ -17,16 +17,32 @@ type admittedSendPeer struct {
 	transport  *ServerWSTransport
 }
 
-func (m *Manager) admitPeer(target *MeshPeer, bondSats int) bool {
+// admitPeer is the single place, for both inbound and outbound connections,
+// that flips a socket from authenticated to admitted. The max_peers cap
+// (mesh_cap.go) is enforced here, inside the same critical section that
+// decides admission, so two connections racing the last free slot cannot
+// both be admitted: whichever reaches this lock second sees the first's
+// count and is refused. Returns nil on admission; errDuplicateConnection
+// for every pre-existing refusal reason (closed, already replaced,
+// unidentified — unchanged from before); errMeshFull when a non-exempt peer
+// found the cap full, in which case target has already been closed with
+// reasonMeshFull by the time this returns.
+func (m *Manager) admitPeer(target *MeshPeer, bondSats int) error {
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	if target.closed || !m.peerMappedLocked(target) || target.IdentityPK == nil {
-		return false
+		m.mu.Unlock()
+		return errDuplicateConnection
+	}
+	if !m.meshCapExemptLocked(target, bondSats) && m.countNonExemptAdmittedLocked() >= m.maxPeers {
+		m.mu.Unlock()
+		m.refuseMeshFull(target)
+		return errMeshFull
 	}
 	target.BondSats = bondSats
 	target.bondChecked = true
 	target.admitted = true
-	return true
+	m.mu.Unlock()
+	return nil
 }
 
 func admittedPrimaryLocked(key string, peer *MeshPeer) bool {

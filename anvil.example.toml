@@ -20,6 +20,7 @@ seeds = [
 peer_exchange = true               # advertise/dial signed heartbeat peer records (default)
 # advertise_url = "wss://anvil.example.org/mesh" # explicit address; otherwise derived and self-checked in open mode
 max_exchange_peers = 8             # learned live peers; 0 advertises but never dials (range 0..64)
+max_peers = 64                     # cap on authenticated mesh peers; seeds/allowed_peers/bonded peers are exempt
 # local_pubkeys = [
 #   "0231600bb272175e990e1639cba5c8f0a8e8c820c7c1b446d2301b0950957f9f66",
 # ]

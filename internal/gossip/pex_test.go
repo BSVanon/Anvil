@@ -137,6 +137,104 @@ func TestAdvertiserSelectsFirstVerifiedCandidate(t *testing.T) {
 	}
 }
 
+// TestPeerAdvertStartupGraceScheduleSumsToAboutOneMinute pins the spec-level
+// requirement directly against the real, unmodified schedule: a genuinely
+// wrong advertise_url must still warn within about a minute of start, not
+// however long individual tests choose to shrink the schedule to.
+func TestPeerAdvertStartupGraceScheduleSumsToAboutOneMinute(t *testing.T) {
+	var total time.Duration
+	for _, d := range peerAdvertStartupGraceSchedule {
+		total += d
+	}
+	if total < 45*time.Second || total > 90*time.Second {
+		t.Fatalf("peerAdvertStartupGraceSchedule sums to %s, want roughly one minute", total)
+	}
+}
+
+// TestExplicitAdvertiseStartupCheckSucceedsWithinGraceSuppressesWarning
+// proves a normal start — the self-check failing at first because this
+// node's own mesh listener is not serving yet, then succeeding once it is —
+// returns nil (the condition RunPeerExchangeAdvertiser's caller-side guard,
+// err != nil && ctx.Err() == nil, uses to skip logging a warning) rather
+// than retrying forever or warning on the very first failure.
+func TestExplicitAdvertiseStartupCheckSucceedsWithinGraceSuppressesWarning(t *testing.T) {
+	oldSchedule := peerAdvertStartupGraceSchedule
+	peerAdvertStartupGraceSchedule = []time.Duration{time.Millisecond, time.Millisecond, time.Millisecond}
+	t.Cleanup(func() { peerAdvertStartupGraceSchedule = oldSchedule })
+
+	attempts := 0
+	err := explicitAdvertiseStartupCheck(context.Background(), "wss://self.example/mesh",
+		func(_ context.Context, _ string) error {
+			attempts++
+			if attempts < 3 {
+				return errors.New("listener not up yet")
+			}
+			return nil
+		})
+	if err != nil {
+		t.Fatalf("explicitAdvertiseStartupCheck() = %v, want nil once the check starts succeeding", err)
+	}
+	if attempts != 3 {
+		t.Fatalf("attempts = %d, want exactly 3 (stopped retrying once it succeeded)", attempts)
+	}
+}
+
+// TestExplicitAdvertiseStartupCheckExhaustsScheduleThenReturnsError proves
+// the other side: a persistently wrong URL is retried across the whole
+// grace schedule — never warning early — and only then returns the error
+// for the caller to log, exactly once.
+func TestExplicitAdvertiseStartupCheckExhaustsScheduleThenReturnsError(t *testing.T) {
+	oldSchedule := peerAdvertStartupGraceSchedule
+	peerAdvertStartupGraceSchedule = []time.Duration{time.Millisecond, time.Millisecond, time.Millisecond}
+	t.Cleanup(func() { peerAdvertStartupGraceSchedule = oldSchedule })
+
+	attempts := 0
+	wantErr := errors.New("handshake revealed a different identity")
+	err := explicitAdvertiseStartupCheck(context.Background(), "wss://wrong.example/mesh",
+		func(_ context.Context, _ string) error {
+			attempts++
+			return wantErr
+		})
+	if !errors.Is(err, wantErr) {
+		t.Fatalf("explicitAdvertiseStartupCheck() = %v, want %v", err, wantErr)
+	}
+	if want := 1 + len(peerAdvertStartupGraceSchedule); attempts != want {
+		t.Fatalf("attempts = %d, want %d (one immediate check plus one per grace delay)", attempts, want)
+	}
+}
+
+// TestExplicitAdvertiseStartupCheckStopsOnCancelWithoutWarning proves a
+// context cancelled mid-grace (node shutting down) stops retrying and
+// reports ctx.Err(), which RunPeerExchangeAdvertiser's existing
+// ctx.Err() == nil guard already treats as "don't warn" — shutdown must not
+// look like a misconfigured URL.
+func TestExplicitAdvertiseStartupCheckStopsOnCancelWithoutWarning(t *testing.T) {
+	oldSchedule := peerAdvertStartupGraceSchedule
+	peerAdvertStartupGraceSchedule = []time.Duration{time.Hour}
+	t.Cleanup(func() { peerAdvertStartupGraceSchedule = oldSchedule })
+
+	ctx, cancel := context.WithCancel(context.Background())
+	var attempts atomic.Int32
+	done := make(chan error, 1)
+	go func() {
+		done <- explicitAdvertiseStartupCheck(ctx, "wss://self.example/mesh",
+			func(_ context.Context, _ string) error {
+				attempts.Add(1)
+				return errors.New("not up yet")
+			})
+	}()
+	waitForMesh(t, time.Second, func() bool { return attempts.Load() >= 1 })
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("explicitAdvertiseStartupCheck() = %v, want context.Canceled", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("explicitAdvertiseStartupCheck did not return promptly after cancel")
+	}
+}
+
 func TestAdvertiserInitialStateControlsHeartbeatSource(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()

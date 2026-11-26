@@ -118,6 +118,7 @@ func TestEveryAcceptedTOMLKeyIsInExampleOrExplained(t *testing.T) {
 		"foundry.peer_exchange":              "deprecated foundry alias; only seeds are merged",
 		"foundry.advertise_url":              "deprecated foundry alias; only seeds are merged",
 		"foundry.max_exchange_peers":         "deprecated foundry alias; only seeds are merged",
+		"foundry.max_peers":                  "deprecated foundry alias; only seeds are merged",
 		"junglebus.subscriptions":            "retired JungleBus compatibility field; runtime no-op",
 		"junglebus.subscriptions.id":         "retired JungleBus compatibility field; runtime no-op",
 		"junglebus.subscriptions.name":       "retired JungleBus compatibility field; runtime no-op",

@@ -10,18 +10,19 @@ func TestMeshPeerExchangeDefaultsAndOverrides(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !cfg.Mesh.PeerExchange || cfg.Mesh.MaxExchangePeers != 8 || cfg.Mesh.AdvertiseURL != "" {
+	if !cfg.Mesh.PeerExchange || cfg.Mesh.MaxExchangePeers != 8 || cfg.Mesh.AdvertiseURL != "" || cfg.Mesh.MaxPeers != 64 {
 		t.Fatalf("unexpected defaults: %+v", cfg.Mesh)
 	}
 	override, err := Load(writeTestConfig(t, t.TempDir(), `[mesh]
 peer_exchange = false
 advertise_url = "wss://node.example/mesh"
 max_exchange_peers = 0
+max_peers = 10
 `))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if override.Mesh.PeerExchange || override.Mesh.MaxExchangePeers != 0 || override.Mesh.AdvertiseURL != "wss://node.example/mesh" {
+	if override.Mesh.PeerExchange || override.Mesh.MaxExchangePeers != 0 || override.Mesh.AdvertiseURL != "wss://node.example/mesh" || override.Mesh.MaxPeers != 10 {
 		t.Fatalf("overrides not preserved: %+v", override.Mesh)
 	}
 }
@@ -32,6 +33,8 @@ func TestMeshPeerExchangeValidationNamesKey(t *testing.T) {
 	}{
 		{"[mesh]\nmax_exchange_peers = -1\n", "mesh.max_exchange_peers"},
 		{"[mesh]\nmax_exchange_peers = 65\n", "mesh.max_exchange_peers"},
+		{"[mesh]\nmax_peers = 0\n", "mesh.max_peers"},
+		{"[mesh]\nmax_peers = -1\n", "mesh.max_peers"},
 		{"[mesh]\nadvertise_url = \"https://node.example/mesh\"\n", "mesh.advertise_url"},
 		{"[mesh]\nadvertise_url = \"ws://user@node.example\"\n", "mesh.advertise_url"},
 		{"[mesh]\nadvertise_url = \"ws://node.example?query=1\"\n", "mesh.advertise_url"},

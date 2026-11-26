@@ -34,6 +34,13 @@ func cfgRateBurst(v int) int {
 	return 100 // default: burst 100
 }
 
+func cfgMaxPeers(v int) int {
+	if v > 0 {
+		return v
+	}
+	return defaultMaxPeers // default: 64 — see mesh_cap.go for the reasoning
+}
+
 // Manager wraps go-sdk auth.Peer instances for mesh communication.
 // Each connected mesh peer is an authenticated session via auth.Peer.
 // The auth layer handles identity verification and transport;
@@ -85,6 +92,10 @@ type Manager struct {
 	peerRateMu sync.Mutex
 	homeRates  map[string]*homeControlRate
 	homeRateMu sync.Mutex
+	// per-peer SHIP sync rate limiting — separate from peerRates, see
+	// ship_rate.go for sizing.
+	shipRates  map[string]*shipSyncRate
+	shipRateMu sync.Mutex
 
 	// unstoredRelay budgets relays of forwards this node could not store.
 	unstoredRelay unstoredRelayBucket
@@ -140,6 +151,7 @@ type Manager struct {
 	duplicateArrivals atomic.Int64
 	catchupTruncated  atomic.Int64
 	sendDropped       atomic.Int64
+	shipSyncDropped   atomic.Int64
 
 	// unauthConns counts inbound MeshHandler connections currently open
 	// that have not yet reached MarkAuthorized (see reserveUnauthConn).
@@ -152,6 +164,11 @@ type Manager struct {
 	localIdentity string
 	pex           *peerExchangeState
 	transports    managerTransportState
+
+	// maxPeers bounds authenticated, non-exempt mesh peers (see mesh_cap.go).
+	// capRefusals counts admissions refused solely because of that cap.
+	maxPeers    int
+	capRefusals atomic.Int64
 
 	// Duplicate convergence is enabled per remote identity only after that
 	// peer advertises exact-connection removal support. Keeping this state
@@ -250,6 +267,10 @@ type ManagerConfig struct {
 	MaxExchangePeers int
 	// SeedURLs are excluded from exchange dialing and never count toward its cap.
 	SeedURLs []string
+	// MaxPeers caps authenticated mesh peers, inbound or outbound (default:
+	// 64 when <= 0). Configured seeds, allow-listed peers, and peers with a
+	// verified bond are exempt and not counted — see mesh_cap.go.
+	MaxPeers int
 }
 
 // NewManager creates a gossip manager backed by go-sdk auth.Peer.
@@ -280,6 +301,7 @@ func NewManager(cfg ManagerConfig) *Manager {
 		allowlist:          newPeerAllowlist(cfg.AllowedPeers),
 		peerRates:          make(map[string]*peerRate),
 		homeRates:          make(map[string]*homeControlRate),
+		shipRates:          make(map[string]*shipSyncRate),
 		ratePerSec:         cfgRatePerSec(cfg.RatePerSec),
 		rateBurst:          cfgRateBurst(cfg.RateBurst),
 		slashTracker:       newSlashTracker(),
@@ -289,6 +311,7 @@ func NewManager(cfg ManagerConfig) *Manager {
 		onTxCallback:       cfg.OnTx,
 		duplicateSafePeers: make(map[string]struct{}),
 		identityRemovalSeq: make(map[string]uint64),
+		maxPeers:           cfgMaxPeers(cfg.MaxPeers),
 	}
 	m.startedAt = time.Now()
 	m.catchUpTopics = cfg.CatchUpTopics

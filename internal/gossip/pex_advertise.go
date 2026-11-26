@@ -14,6 +14,16 @@ import (
 var (
 	peerAdvertVerifyInterval = 6 * time.Hour
 	peerAdvertRetrySchedule  = []time.Duration{time.Minute, 5 * time.Minute, 15 * time.Minute, time.Hour, 6 * time.Hour}
+	// peerAdvertStartupGraceSchedule is tried, silently, before the first
+	// warning for a configured advertise_url (see
+	// explicitAdvertiseStartupCheck). The node's own mesh listener may not
+	// be serving yet by the time this goroutine's first check runs — peer
+	// exchange still works regardless, since nothing depends on the
+	// self-check succeeding — so an immediate failure here is at least as
+	// likely to be "listener not up yet" as a real misconfiguration. Sums
+	// to one minute, matching the bound on how long a genuine bad URL can
+	// stay silent.
+	peerAdvertStartupGraceSchedule = []time.Duration{5 * time.Second, 10 * time.Second, 15 * time.Second, 30 * time.Second}
 )
 
 type PeerAdvertiseConfig struct {
@@ -54,12 +64,15 @@ func (m *Manager) RunPeerExchangeAdvertiser(ctx context.Context, cfg PeerAdverti
 	}
 	if cfg.ExplicitURL != "" {
 		m.setAdvertiseStatus(cfg.ExplicitURL, "configured")
+		if err := explicitAdvertiseStartupCheck(ctx, cfg.ExplicitURL, m.selfCheckMeshURL); err != nil && ctx.Err() == nil {
+			m.logger.Warn("configured mesh advertise_url self-check failed", "url", cfg.ExplicitURL, "error", err)
+		}
 		for {
-			if err := m.selfCheckMeshURL(ctx, cfg.ExplicitURL); err != nil && ctx.Err() == nil {
-				m.logger.Warn("configured mesh advertise_url self-check failed", "url", cfg.ExplicitURL, "error", err)
-			}
 			if !waitAdvertise(ctx, peerAdvertVerifyInterval) {
 				return
+			}
+			if err := m.selfCheckMeshURL(ctx, cfg.ExplicitURL); err != nil && ctx.Err() == nil {
+				m.logger.Warn("configured mesh advertise_url self-check failed", "url", cfg.ExplicitURL, "error", err)
 			}
 		}
 	}
@@ -137,6 +150,32 @@ func verifyAdvertiseCandidates(ctx context.Context, candidates []string, check f
 		}
 	}
 	return ""
+}
+
+// explicitAdvertiseStartupCheck retries check against url across
+// peerAdvertStartupGraceSchedule, silently, returning nil the moment one
+// attempt succeeds — this is what keeps a normal start (self-check dialed
+// before this node's own mesh listener is serving) from logging a warning.
+// Once every attempt in the schedule has also failed, it returns that last
+// error (or ctx.Err(), if a wait between attempts was cancelled instead),
+// leaving it to the caller to decide whether to log — the same
+// err != nil && ctx.Err() == nil guard used everywhere else in this file.
+// check is injected (production passes m.selfCheckMeshURL) so tests can
+// drive this without a real listener or socket.
+func explicitAdvertiseStartupCheck(ctx context.Context, url string, check func(context.Context, string) error) error {
+	err := check(ctx, url)
+	if err == nil {
+		return nil
+	}
+	for _, delay := range peerAdvertStartupGraceSchedule {
+		if !waitAdvertise(ctx, delay) {
+			return ctx.Err()
+		}
+		if err = check(ctx, url); err == nil {
+			return nil
+		}
+	}
+	return err
 }
 
 func (m *Manager) selfCheckMeshURL(parent context.Context, endpoint string) error {

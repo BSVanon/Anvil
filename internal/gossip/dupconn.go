@@ -16,6 +16,7 @@ var (
 	errIdentityRemoved     = errors.New("mesh identity removed while connection was authenticating")
 	errBondRejected        = errors.New("mesh peer bond rejected")
 	errConnectionClosed    = errors.New("mesh connection already closed")
+	errMeshFull            = errors.New("mesh connection refused: at max_peers cap")
 )
 
 const exactRemovalCapability = "exact_connection_removal_v1"

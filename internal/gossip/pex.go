@@ -58,6 +58,24 @@ func (m *Manager) noteSeedIdentity(identity string) {
 	m.pex.mu.Unlock()
 }
 
+// isSeedIdentity reports whether identity has previously been learned as a
+// configured seed's authenticated identity (via noteSeedIdentity). This
+// lets the max_peers cap (mesh_cap.go) exempt a seed that reconnects
+// inbound — MeshPeer.seed itself is only set on the dial-time connection
+// options, so it cannot see that direction. Safe to call with m.mu already
+// held: nothing in this package acquires m.mu while holding pex.mu, so the
+// reverse order used here and by meshCapExemptLocked's callers is never a
+// deadlock risk.
+func (p *peerExchangeState) isSeedIdentity(identity string) bool {
+	if p == nil || identity == "" {
+		return false
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	_, ok := p.seedIDs[identity]
+	return ok
+}
+
 // validateAdvertiseURL applies the wire-record bound as well as its URL shape
 // rules. DNS and address safety are checked later against the actual dial.
 func validateAdvertiseURL(raw string) error {

@@ -60,6 +60,41 @@ max_exchange_peers = 8     # default; 0..64, with 0 meaning advertise only
 Anyone who can read the `mesh:heartbeat` topic can read its `mesh_url`. Do not
 advertise an address that is intended to remain confidential.
 
+## Connection cap
+
+```toml
+[mesh]
+max_peers = 64   # default; cap on authenticated mesh peers
+```
+
+`max_peers` bounds how many peers — inbound or outbound, combined — this
+node will keep authenticated at once. Without it, open mode has no ceiling
+on authenticated connections: each one costs a goroutine, a socket, and
+receive buffer regardless of the per-connection send-side budgets already in
+place, so enough distinct identities can still grow unbounded. 64 is sized
+for small operator-run boxes ($5-10/mo) that need to stay reachable as the
+wider mesh scales past 50 nodes — generous headroom above any legitimate
+mesh size today, while keeping the worst case a small, fixed multiple of one
+connection's cost rather than unbounded. Must be a positive number;
+`max_peers = 0` is a configuration error, not "unlimited."
+
+A new peer over the cap is refused right after authentication, with a clean
+close logged on this node (reason `mesh_full` in
+`<data_dir>/mesh/connections.jsonl`); it is never accepted and then dropped,
+and peer-exchange dialing (above) will not knowingly dial past the cap
+either. `GET /mesh/status` reports the configured cap, how many peers
+currently count against it, and the cumulative refusal count under
+`mesh.peer_cap`.
+
+Three kinds of peer are exempt and do not count toward `max_peers`, because
+each is already a deliberate, bounded admission decision of its own:
+
+- configured `[mesh] seeds`, including one that reconnects to this node
+  inbound;
+- every peer once `[mesh] allowed_peers` is non-empty — closed-network mode
+  already restricts connections to exactly that named set;
+- a peer admitted under `[mesh] min_bond_sats` with a positive verified bond.
+
 ## Duplicate connections
 
 Current nodes advertise exact-connection removal support in their topic
@@ -205,6 +240,12 @@ connections. See [Messaging privacy](operator/messaging-privacy.md).
 
 Nodes self-register on the `anvil:mainnet` overlay topic at startup. When two nodes connect via gossip, they exchange SHIP registrations — so every node learns about every other node in the mesh.
 
+Each peer's inbound SHIP sync messages share a small per-peer budget, separate
+from the general gossip rate limit above. A peer sending SHIP sync far faster
+than a directory exchange ever needs has the excess dropped and counted
+(never closed for this alone); the drop count is cumulative under
+`activity.ship_sync_dropped` on `GET /mesh/status`.
+
 The overlay lookup API shows all known peers:
 
 ```bash
@@ -266,6 +307,7 @@ seeds = ["wss://seed-node.example.com/mesh"]
 peer_exchange = true
 advertise_url = ""
 max_exchange_peers = 8
+max_peers = 64
 min_bond_sats = 10000
 local_pubkeys = ["02...optional-local-app-pubkey..."]
 

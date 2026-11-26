@@ -75,6 +75,7 @@ func (s *Server) handleMeshStatus(w http.ResponseWriter, r *http.Request) {
 			"peer_list":   peers,
 			"started_at":  activity.StartedAt,
 			"uptime_secs": activity.UptimeSecs,
+			"peer_cap":    s.gossipMgr.PeerCapStatus(),
 		}
 		if recent := s.gossipMgr.RecentConnections(10); len(recent) > 0 {
 			result["recent_connections"] = recent
@@ -83,6 +84,7 @@ func (s *Server) handleMeshStatus(w http.ResponseWriter, r *http.Request) {
 			"envelopes_received": activity.EnvsReceived,
 			"envelopes_sent":     activity.EnvsSent,
 			"send_dropped":       s.gossipMgr.SendDropped(),
+			"ship_sync_dropped":  s.gossipMgr.SHIPSyncDropped(),
 		}
 		result["peer_exchange"] = s.gossipMgr.PeerExchangeStatus()
 	} else {

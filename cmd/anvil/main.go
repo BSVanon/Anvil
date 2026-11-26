@@ -549,6 +549,7 @@ func main() {
 			PeerExchange:     cfg.Mesh.PeerExchange,
 			MaxExchangePeers: cfg.Mesh.MaxExchangePeers,
 			SeedURLs:         cfg.Mesh.Seeds,
+			MaxPeers:         cfg.Mesh.MaxPeers,
 			OnEnvelope: func() func(*envelope.Envelope) {
 				var firstData sync.Once
 				return func(env *envelope.Envelope) {
