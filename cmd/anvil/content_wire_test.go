@@ -20,6 +20,7 @@ import (
 	"github.com/BSVanon/Anvil/internal/gateway"
 	"github.com/BSVanon/Anvil/internal/headers"
 	"github.com/BSVanon/Anvil/internal/ordtrack/ordtracktest"
+	"github.com/BSVanon/Anvil/internal/sitesfile"
 	"github.com/BSVanon/Anvil/internal/txsource"
 )
 
@@ -345,5 +346,60 @@ func TestContentServeOffAndUnknownServeNothing(t *testing.T) {
 		if n.src.calls.Load() != 0 {
 			t.Fatalf("%q: fetched %d times", mode, n.src.calls.Load())
 		}
+	}
+}
+
+// TestContentScopeAnyWarning is contentScopeAnyWarning's table test: a
+// gateway site with content_scope = "any" overrides a narrowed [content]
+// serve, and the warning fires only when all three are true at once —
+// serve is actually narrowed, content_scope is "any", and there is at
+// least one site to name.
+func TestContentScopeAnyWarning(t *testing.T) {
+	site := []sitesfile.Entry{{Kind: "domain", Value: "example.com"}}
+	cases := []struct {
+		name         string
+		serve        string
+		contentScope string
+		entries      []sitesfile.Entry
+		wantEmpty    bool
+		wantContains []string
+	}{
+		{name: "unfinalized default serve (empty) never warns", serve: "", contentScope: "any", entries: site, wantEmpty: true},
+		{name: "serve all never warns", serve: config.ContentServeAll, contentScope: "any", entries: site, wantEmpty: true},
+		{name: "scoped with content_scope site does not warn", serve: config.ContentServeScoped, contentScope: "site", entries: site, wantEmpty: true},
+		{name: "scoped with content_scope empty (default) does not warn", serve: config.ContentServeScoped, contentScope: "", entries: site, wantEmpty: true},
+		{name: "scoped with content_scope any but no sites does not warn", serve: config.ContentServeScoped, contentScope: "any", entries: nil, wantEmpty: true},
+		{
+			name:  "scoped with content_scope any and a site warns, naming it",
+			serve: config.ContentServeScoped, contentScope: "any", entries: site,
+			wantContains: []string{`serve="scoped"`, `content_scope="any"`, "example.com"},
+		},
+		{
+			name:  "off with content_scope any and a site warns too",
+			serve: config.ContentServeOff, contentScope: "any", entries: site,
+			wantContains: []string{`serve="off"`, `content_scope="any"`, "example.com"},
+		},
+		{
+			name:  "every site is named",
+			serve: config.ContentServeOff, contentScope: "any",
+			entries:      []sitesfile.Entry{{Kind: "domain", Value: "a.example"}, {Kind: "origin", Value: "deadbeef_0"}},
+			wantContains: []string{"a.example", "deadbeef_0"},
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got := contentScopeAnyWarning(c.serve, c.contentScope, c.entries)
+			if c.wantEmpty {
+				if got != "" {
+					t.Fatalf("got %q, want empty", got)
+				}
+				return
+			}
+			for _, want := range c.wantContains {
+				if !strings.Contains(got, want) {
+					t.Fatalf("got %q, want it to contain %q", got, want)
+				}
+			}
+		})
 	}
 }

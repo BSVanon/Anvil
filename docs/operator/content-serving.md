@@ -29,8 +29,43 @@ The switch covers every form of the API's content route: `/content/<txid>`,
 `/content/<outpoint>:N` path form. `/app/{name}` and `/explorer` only redirect to
 `/content/<origin>`, so they work in `"scoped"` mode when that origin is allowed: list the
 app's origin (for `/explorer`, your `[api] explorer_origin`) in `allow_origins`. The switch
-does not change what a gateway's site hosts serve (see [Gateway sites](#gateway-sites)), and
-it does not apply to proof data such as `/tx/{txid}/beef` or to overlay lookups.
+does not change what a gateway's site hosts serve (see [Gateway sites](#gateway-sites)). It
+also does not narrow `/tx/{txid}/beef` or the tip data `/data` can carry — see
+[What the switch does not narrow](#what-the-switch-does-not-narrow) below — or overlay
+lookups.
+
+## What the switch does not narrow
+
+Two routes serve full transaction bytes, inscriptions included, in every mode —
+`"scoped"` and `"off"` included. Both exist for Anvil's SPV/proof contract, not for content
+hosting, and this switch does not gate either:
+
+- **`GET /tx/{txid}/beef`** (`internal/api/handlers_beef.go`) takes any txid and returns
+  that transaction's BEEF: the full raw subject transaction — every output script, so an
+  inscription envelope or a B:// `OP_RETURN` is included verbatim — plus its merkle path
+  once mined, or its full raw unproven ancestors until then. It answers
+  `application/octet-stream` or JSON with hex, with `X-BEEF-Source` and
+  `X-BEEF-Subject-Proven` headers, never under the inscription's own content type, so
+  unlike `/content` it cannot be embedded as `<img src>` or loaded as a page. On a cache
+  miss the node fetches the transaction from its configured sources and writes it to its
+  on-disk proof store before serving — the fetch and the write happen regardless of
+  `[content] serve`.
+- **`GET /data?topic=ordtip:v1`** can carry a tracked origin's tip BEEF, when it fits the
+  envelope payload cap: `internal/ordtrack/gossip.go`'s `publish` signs it in, and
+  `cmd/anvil/tracking_wire.go`'s `tipPublisher` stores every tip this node verifies and
+  publishes in the same envelope store `/data` reads from (one `*envelope.Store`, shared
+  by both at construction in `cmd/anvil/main.go`). That storage is unconditional for a
+  peer's tip envelopes too — `internal/gossip/handlers.go`'s `onData` ingests every
+  incoming envelope, on any topic, before it checks whether this node tracks the origin
+  named in it — so an `ordtip:v1` hint gossiped by any mesh peer, for any origin that peer
+  tracks, lands here and answers `/data` for up to the envelope's one-hour TTL
+  (`internal/ordtrack/gossip.go`'s `tipTTL`), whether or not this node's own
+  `track_origins` names that origin, and in every `serve` mode.
+
+Neither route is gated here: a wallet or proof-builder fetches BEEF for any payment
+transaction, and gating either by the content-serving scope index would break that for
+every scoped or off node. A separate control to stop a node relaying full transaction
+bytes through these two routes is planned — not part of this release.
 
 ## Allowed origins and their scope
 
@@ -67,8 +102,9 @@ refused:
   for an origin this node does not track.
 
 A request that is not an outpoint at all (not 64 hex characters, or an output number that
-is not a plain decimal) gets `400 invalid txid` in `"scoped"` and `"off"` modes. Refusals are
-counted in `/status` and `/stats` (below).
+is not a plain decimal) gets `400 invalid txid` for the plain form, `400 invalid origin` for
+the sequence forms. This is a malformed request, not a policy refusal, so unlike the two
+`404`s above it is never counted in `/status` or `/stats` (below).
 
 ## How requests stay cheap
 
@@ -82,7 +118,9 @@ The index is built in the background, two scans at a time:
 - at start;
 - when the allowed origins change (a gateway's sites-file reload, or a TXT record naming
   another origin);
-- when an allowed origin's latest version changes (read every 30 seconds);
+- when an allowed origin's latest version changes — read every 30 seconds (the poll); a
+  new version can take up to about 30 seconds plus scan time to be picked up, not
+  instantly;
 - after a scan that could not fetch everything, again after 1 minute, doubling up to
   1 hour.
 
@@ -106,7 +144,10 @@ versions, are served at once.
 `index` becomes `"ready"` once every listed origin has been scanned for its latest version,
 or refused at a cap. `origins_incomplete` counts scans that hit a fetch error or timeout;
 they are retried. An `"off"` node shows only `serve` and `refused`, and an `"all"` node has
-no `content` field at all.
+no `content` field at all. A `"scoped"` node with no allowed origin at all — no
+`allow_origins`, `track_origins`, `tx_folder`, or gateway site — has nothing to scan, so it
+reports `"ready"` with `origins: 0` immediately, and serves nothing; the startup log's zero
+counts are the only other sign of this.
 
 ## Bounds and memory
 
@@ -130,7 +171,10 @@ A gateway's site hosts keep their own content scope (`[gateway] content_scope`) 
 mode. **`"off"` closes only the API's `/content`**: each site is still served on its own
 domain. A gateway with `content_scope = "any"` still serves any outpoint on its site hosts,
 whatever `serve` says; keep `content_scope = "site"` (the default) for a gateway that should
-serve only its own sites.
+serve only its own sites. `content_scope` always wins this precedence: when `serve` is
+narrowed (`"scoped"` or `"off"`) and any site is configured with `content_scope = "any"`,
+the node logs a warning once at startup, naming the site, and `anvil doctor` repeats it; the
+warning is informational only and changes nothing about what is served.
 
 On a `"scoped"` gateway, the API host serves its sites' scope too, since the sites' origins
 are allowed origins.

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/BurntSushi/toml"
 )
@@ -288,8 +289,12 @@ func Load(path string) (*Config, error) {
 		},
 	}
 
-	if err := toml.Unmarshal(data, cfg); err != nil {
+	md, err := toml.Decode(string(data), cfg)
+	if err != nil {
 		return nil, fmt.Errorf("parse config: %w", err)
+	}
+	if keys := undecodedContentKeys(md); len(keys) > 0 {
+		log.Printf("content: unknown [content] key(s), check for a typo: %s", strings.Join(keys, ", "))
 	}
 	if err := finalizeCertGate(data, cfg); err != nil {
 		return nil, err

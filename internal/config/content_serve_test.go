@@ -5,6 +5,8 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/BurntSushi/toml"
 )
 
 // captureLog collects the standard logger's output until the test ends.
@@ -70,5 +72,73 @@ func TestLoadContentAllowOriginsRefusesNonOutpoints(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "allow_origins") {
 			t.Fatalf("%q: %v", bad, err)
 		}
+	}
+}
+
+// A misspelled [content] key is otherwise silent: TOML accepts it (an
+// unknown key is not a parse error), and no ContentConfig field claims it,
+// so serve quietly keeps its default. Load must warn about this, by name,
+// through the standard logger — the same channel the allow_origins/serve
+// mismatch above already warns on.
+func TestLoadWarnsOnUnknownContentKey(t *testing.T) {
+	logged := captureLog(t)
+	cfg, err := Load(writeTestConfig(t, t.TempDir(), "[content]\nserv = \"off\"\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Content.Serve != ContentServeAll {
+		t.Fatalf("serve = %q, want the default to still apply", cfg.Content.Serve)
+	}
+	if !strings.Contains(logged.String(), "content: unknown [content] key(s)") || !strings.Contains(logged.String(), "content.serv") {
+		t.Fatalf("expected a warning naming content.serv, got: %s", logged.String())
+	}
+}
+
+// A correctly spelled [content] block, and a misspelled key under some
+// other table entirely, must both stay silent — this warning is scoped to
+// [content] only.
+func TestLoadNoUnknownContentKeyWarningWhenNotApplicable(t *testing.T) {
+	cases := []string{
+		"[content]\nserve = \"scoped\"\nallow_origins = [\"" + strings.Repeat("0", 64) + "_0\"]\n",
+		"[node]\nnam = \"test\"\n",
+	}
+	for _, body := range cases {
+		logged := captureLog(t)
+		if _, err := Load(writeTestConfig(t, t.TempDir(), body)); err != nil {
+			t.Fatalf("%q: %v", body, err)
+		}
+		if strings.Contains(logged.String(), "unknown [content] key") {
+			t.Fatalf("%q: unexpected warning: %s", body, logged.String())
+		}
+	}
+}
+
+func TestUndecodedContentKeys(t *testing.T) {
+	var cfg Config
+	md, err := toml.Decode("[content]\nserv = \"off\"\nallow_origins = [\"x\"]\n\n[node]\nnam = \"test\"\n", &cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := undecodedContentKeys(md)
+	want := []string{"content.serv"}
+	if len(got) != len(want) || got[0] != want[0] {
+		t.Fatalf("got %v, want %v (node.nam is a different table and must not appear)", got, want)
+	}
+}
+
+func TestUnknownContentKeys(t *testing.T) {
+	dir := t.TempDir()
+	path := writeTestConfig(t, dir, "[content]\nserv = \"off\"\n")
+	if got := UnknownContentKeys(path); len(got) != 1 || got[0] != "content.serv" {
+		t.Fatalf("got %v, want [content.serv]", got)
+	}
+
+	cleanPath := writeTestConfig(t, dir, "[content]\nserve = \"off\"\n")
+	if got := UnknownContentKeys(cleanPath); len(got) != 0 {
+		t.Fatalf("got %v, want none for a correctly spelled key", got)
+	}
+
+	if got := UnknownContentKeys(dir + "/does-not-exist.conf"); got != nil {
+		t.Fatalf("got %v, want nil for a path that fails to read — Load already reports that error", got)
 	}
 }

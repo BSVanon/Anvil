@@ -2,14 +2,17 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"slices"
+	"strings"
 
 	"github.com/BSVanon/Anvil/internal/api"
 	"github.com/BSVanon/Anvil/internal/config"
 	"github.com/BSVanon/Anvil/internal/content"
 	"github.com/BSVanon/Anvil/internal/gateway"
 	"github.com/BSVanon/Anvil/internal/ordtrack"
+	"github.com/BSVanon/Anvil/internal/sitesfile"
 )
 
 // wireContentServe installs [content] serve on srv's content server. It
@@ -51,6 +54,28 @@ func wireContentServe(ctx context.Context, cfg *config.Config, srv *api.Server, 
 	logger.Info("content serving scoped", "allow_origins", len(cfg.Content.AllowOrigins),
 		"track_origins", len(cfg.Content.TrackOrigins), "tx_folder", cfg.Content.TxFolder != "", "gateway", cfg.Gateway.Enabled)
 	return index
+}
+
+// contentScopeAnyWarning reports the precedence a [gateway] content_scope =
+// "any" gives over a narrowed [content] serve: whatever serve says, every
+// site entries names still answers any outpoint (internal/gateway/site.go's
+// scopeAny skips the scope check entirely). Empty when serve is not
+// narrowing anything ("" or "all"), content_scope is not "any", or there are
+// no sites yet to name. Shared by gatewayHandler (the startup warning) and
+// doctorGatewayChecksWithAPI (the doctor warning), so the two can never say
+// different things.
+func contentScopeAnyWarning(serve, contentScope string, entries []sitesfile.Entry) string {
+	if serve == "" || serve == config.ContentServeAll {
+		return ""
+	}
+	if contentScope != "any" || len(entries) == 0 {
+		return ""
+	}
+	names := make([]string, len(entries))
+	for i, e := range entries {
+		names[i] = e.Value
+	}
+	return fmt.Sprintf(`[content] serve=%q is narrowed, but [gateway] content_scope="any" still serves any outpoint on %s, whatever serve says`, serve, strings.Join(names, ", "))
 }
 
 // followSet is what a gateway's policyFollower does with each set of

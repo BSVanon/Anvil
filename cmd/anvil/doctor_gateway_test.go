@@ -141,6 +141,48 @@ func TestDoctorGatewayChecks_TXTStatusIsWarnNotIssue(t *testing.T) {
 	})
 }
 
+func TestDoctorGatewayChecks_ContentScopeAnyOverridesServeWarnsButIsNotAnIssue(t *testing.T) {
+	dir := t.TempDir()
+	cfg := &config.Config{}
+	cfg.Gateway.Enabled = true
+	cfg.Gateway.ContentScope = "any"
+	cfg.Content.Serve = config.ContentServeOff
+	cfg.Gateway.SitesFile = dir + "/gateway-sites.conf"
+	cfg.Overlay.NamedPeers = []string{"https://peer.example"}
+	cfg.Mesh.AllowedPeers = []string{"02" + strings.Repeat("a", 64)}
+	if err := os.WriteFile(cfg.Gateway.SitesFile, []byte("domain example.com\n"), 0640); err != nil {
+		t.Fatal(err)
+	}
+
+	var issues int
+	out := captureStdout(t, func() { issues = doctorGatewayChecks(cfg, noAPIURL, noTXTStatus, noPortBound) })
+	if issues != 0 {
+		t.Errorf(`issues = %d, want 0 — content_scope="any" overriding serve is a warning, not an issue`, issues)
+	}
+	for _, want := range []string{"example.com", `serve="off"`, `content_scope="any"`} {
+		if !bytes.Contains([]byte(out), []byte(want)) {
+			t.Errorf("expected output to contain %q, got:\n%s", want, out)
+		}
+	}
+}
+
+func TestDoctorGatewayChecks_ContentScopeSiteDoesNotWarnEvenWhenServeIsNarrowed(t *testing.T) {
+	dir := t.TempDir()
+	cfg := &config.Config{}
+	cfg.Gateway.Enabled = true
+	cfg.Gateway.ContentScope = "site"
+	cfg.Content.Serve = config.ContentServeOff
+	cfg.Gateway.SitesFile = dir + "/gateway-sites.conf"
+	if err := os.WriteFile(cfg.Gateway.SitesFile, []byte("domain example.com\n"), 0640); err != nil {
+		t.Fatal(err)
+	}
+
+	out := captureStdout(t, func() { doctorGatewayChecks(cfg, noAPIURL, noTXTStatus, noPortBound) })
+	if bytes.Contains([]byte(out), []byte("content_scope")) {
+		t.Errorf(`did not expect a content_scope warning when content_scope is "site", got:\n%s`, out)
+	}
+}
+
 func TestDoctorGatewayChecks_ClosedPostureWarnings(t *testing.T) {
 	base := func() *config.Config {
 		cfg := &config.Config{}

@@ -11,6 +11,7 @@ import (
 	"github.com/BSVanon/Anvil/internal/gateway"
 	anvilgossip "github.com/BSVanon/Anvil/internal/gossip"
 	"github.com/BSVanon/Anvil/internal/ordtrack"
+	"github.com/BSVanon/Anvil/internal/sitesfile"
 )
 
 // gatewayReloadInterval is how often the sites file's mtime is checked
@@ -84,6 +85,16 @@ func gatewayHandler(ctx context.Context, cfg *config.Config, srv *api.Server, lo
 		f := &policyFollower{set: followSet(tracker, index, cfg.Content.AllowOrigins), allow: allow, policy: policy, configured: cfg.Content.TrackOrigins, max: cfg.Content.MaxTrackedOrigins}
 		go f.run(ctx, gatewayReloadInterval)
 	}
+
+	// content_scope = "any" overrides [content] serve for every site this
+	// sites file names; warn once at startup (doctorGatewayChecksWithAPI
+	// gives the same warning in `anvil doctor`, via the same helper).
+	if entries, err := sitesfile.Read(cfg.Gateway.SitesFile); err == nil {
+		if msg := contentScopeAnyWarning(cfg.Content.Serve, cfg.Gateway.ContentScope, entries); msg != "" {
+			logger.Warn(msg)
+		}
+	}
+
 	sites := gateway.NewSiteHandler(gateway.SiteHandlerConfig{
 		Policy:         policy,
 		Content:        srv.ContentServer(),

@@ -1,12 +1,15 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -137,6 +140,50 @@ func TestWireGateway_EnabledBuildsRouterAndWiresStats(t *testing.T) {
 	h.ServeHTTP(w2, req2)
 	if w2.Code != http.StatusNotFound {
 		t.Fatalf("expected 404 for an unrecognised Host, got %d", w2.Code)
+	}
+}
+
+// TestGatewayHandler_WarnsOnceWhenContentScopeAnyOverridesServe is
+// contentScopeAnyWarning's startup-log half, exercised through the real
+// wireGateway path rather than the pure function directly (that table test
+// lives in content_wire_test.go; doctorGatewayChecksWithAPI's own test
+// proves the doctor half): with serve narrowed and content_scope = "any",
+// the warning must actually reach the logger exactly once, naming the
+// configured site, when a real node boots this way.
+func TestGatewayHandler_WarnsOnceWhenContentScopeAnyOverridesServe(t *testing.T) {
+	dir := t.TempDir()
+	cfg := &config.Config{}
+	cfg.Gateway.Enabled = true
+	cfg.Gateway.APIHost = "admin.example.org"
+	cfg.Gateway.ContentScope = "any"
+	cfg.Content.Serve = config.ContentServeOff
+	cfg.Gateway.SitesFile = filepath.Join(dir, "gateway-sites.conf")
+	cfg.Node.DataDir = dir
+	cfg.Gateway.HTTPSListen = "127.0.0.1:0"
+	cfg.Gateway.HTTPListen = "127.0.0.1:0"
+	if err := os.WriteFile(cfg.Gateway.SitesFile, []byte("domain example.com\n"), 0640); err != nil {
+		t.Fatal(err)
+	}
+
+	var buf bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&buf, nil))
+	srv := newTestAPIServer(t)
+
+	_ = wireGateway(cfg, srv, logger, trackingDeps{})
+
+	out := buf.String()
+	// Quote-free and unique to this one message, so this holds regardless
+	// of how the text handler escapes the content_scope="any" literal
+	// quotes inside the logged value.
+	const marker = "still serves any outpoint on"
+	if got := strings.Count(out, marker); got != 1 {
+		t.Fatalf("expected exactly one content_scope-overrides-serve warning, got %d:\n%s", got, out)
+	}
+	if !strings.Contains(out, "example.com") {
+		t.Fatalf("expected the warning to name example.com, got:\n%s", out)
+	}
+	if !strings.Contains(out, "level=WARN") {
+		t.Fatalf("expected the warning to be logged at WARN level, got:\n%s", out)
 	}
 }
 

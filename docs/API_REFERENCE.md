@@ -308,10 +308,16 @@ requested txid is rejected.
 
 A node's `[content] serve` setting can narrow what every `/content` form serves
 (`"scoped"`) or close them (`"off"`). A refused request gets the route's own
-not-found answer: `404` "no inscription found in output N" for the plain form,
-`404` "origin not tracked by this node" for the sequence forms. `/status` and
-`/stats` then carry a `content` field. See
+not-found answer: `404` "parse inscription: no inscription found in output N"
+for the plain form, `404` "origin not tracked by this node" for the sequence
+forms. `/status` and `/stats` then carry a `content` field. See
 [Which Content the API Serves](operator/content-serving.md).
+
+`[content] serve` does not narrow `/tx/{txid}/beef` (above) or the tip BEEF
+`GET /data?topic=ordtip:v1` can carry: both keep serving full transaction
+bytes, inscriptions included, in every mode, including `"off"`. See
+[What the switch does not narrow](operator/content-serving.md#what-the-switch-does-not-narrow)
+for exactly what stays exposed and why.
 
 For back-compatibility, a miss from `/findHeaderHexForHeight` retains its
 existing response shape, unlike the canonical-shaped miss from
