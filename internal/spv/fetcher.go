@@ -1,16 +1,20 @@
 package spv
 
 import (
+	"context"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/txrelay"
 	"github.com/BSVanon/Anvil/internal/txsource"
+	"github.com/bsv-blockchain/go-sdk/chainhash"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 	p2pchainhash "github.com/libsv/go-p2p/chaincfg/chainhash"
 )
@@ -18,14 +22,21 @@ import (
 // HeightForHashLookup resolves a block's height from its hash. It is the
 // same method internal/headers.Store already exposes (and the same
 // package-qualified type internal/api's headerStore interface already
-// names it with — see internal/api/server.go), narrowed to the one method
-// fetchHeightAndProof needs: a last-resort way to learn a confirmed tx's
-// height when neither ARC nor WhatsOnChain's tx-info endpoint could name
-// one, from a fallback provider's proof target instead. Defined here
-// (rather than importing internal/headers) purely to avoid spv depending
-// on headers for one method; *headers.Store satisfies it structurally.
+// names it with — see internal/api/server.go). Defined here (rather than
+// importing internal/headers) purely to avoid spv depending on headers;
+// *headers.Store satisfies it structurally.
 type HeightForHashLookup interface {
 	HeightForHash(*p2pchainhash.Hash) (uint32, error)
+}
+
+// HeaderLookup is the part of this node's own header chain a ProofFetcher
+// checks a provider-list proof against before using it: HeightForHash, to
+// resolve the height of the block a proof names, and IsValidRootForHeight,
+// to confirm the proof's merkle root is the header root at that height (see
+// fetcher_proofcheck.go). *headers.Store satisfies it structurally.
+type HeaderLookup interface {
+	HeightForHashLookup
+	IsValidRootForHeight(ctx context.Context, root *chainhash.Hash, height uint32) (bool, error)
 }
 
 // ProofFetcher fetches raw transactions and merkle proofs from external
@@ -39,14 +50,24 @@ type ProofFetcher struct {
 	logger     *slog.Logger
 	wocBaseURL string // overridable for testing; defaults to WoC mainnet
 
-	// folder, providers and headerLookup are optional; all nil (the
-	// default, and every existing caller that never calls their setters)
-	// keeps every behavior below exactly as it was before these fields
-	// existed — see fetcher_providers.go's fetchRawTx and
-	// fetchHeightAndProof.
+	// folder, providers and headerLookup are optional. With all three nil
+	// (the default, and any caller that never calls their setters) the
+	// sources are the original ones: the raw tx from WhatsOnChain, the
+	// height from ARC then WhatsOnChain, and the proof from ARC then
+	// WhatsOnChain's TSC endpoint (see fetcher_providers.go's fetchRawTx and
+	// fetchHeightAndProof). That path still differs from the original in
+	// three ways: the proof's leaf is the requested txid, never the reply's
+	// own txOrId; a malformed proof node is an error, not a panic; and
+	// WhatsOnChain's tx info counts as a definitive "unconfirmed" only when
+	// it names the requested txid. A provider-list proof is used only once
+	// it checks out against headerLookup, so with providers set and
+	// headerLookup nil no provider-list proof is ever used.
 	folder       *txsource.FolderSource
 	providers    *txsource.Providers
-	headerLookup HeightForHashLookup
+	headerLookup HeaderLookup
+
+	// folderWarn rate-limits the folder-mismatch warning, per txid.
+	folderWarn *warnLimiter
 }
 
 // NewProofFetcher creates a proof fetcher. arcClient may be nil (WoC-only mode).
@@ -56,6 +77,7 @@ func NewProofFetcher(arcClient *txrelay.ARCClient, logger *slog.Logger) *ProofFe
 		httpClient: &http.Client{Timeout: 30 * time.Second},
 		logger:     logger,
 		wocBaseURL: "https://api.whatsonchain.com/v1/bsv/main",
+		folderWarn: newWarnLimiter(folderWarnInterval, folderWarnMaxKeys),
 	}
 }
 
@@ -77,17 +99,17 @@ func (f *ProofFetcher) SetProviders(providers *txsource.Providers) {
 	f.providers = providers
 }
 
-// SetHeaderLookup gives the fetcher a way to resolve a block hash to its
-// height from this node's own header chain. It is consulted only as a
-// last resort in fetchHeightAndProof, when neither ARC nor WhatsOnChain's
-// tx-info endpoint could name a confirmed height for a txid, so the
-// height can still come from matching a fallback provider's proof target
-// against this node's own headers rather than trusting any provider's
-// say-so for it outright — the BEEF built from it is still checked
-// against those same headers before being cached or served, same as
-// always. nil (the default) disables that fallback; FetchBEEF still works
-// exactly as before for a height it cannot otherwise resolve.
-func (f *ProofFetcher) SetHeaderLookup(lookup HeightForHashLookup) {
+// SetHeaderLookup gives the fetcher this node's own header chain
+// (*headers.Store satisfies HeaderLookup). Every provider-list proof is
+// checked against it before it is used: its height comes from its
+// block-hash target through HeightForHash, or from the height ARC or
+// WhatsOnChain gave, and the merkle root it computes must be the header
+// root at that height (see fetcher_proofcheck.go). Consumers still verify
+// the BEEF built from it, as before. nil (the default) means no
+// provider-list proof is ever used. ARC's own merkle path, and the
+// WhatsOnChain-only path used when no provider list is set, do not depend
+// on it.
+func (f *ProofFetcher) SetHeaderLookup(lookup HeaderLookup) {
 	f.headerLookup = lookup
 }
 
@@ -254,7 +276,12 @@ func (f *ProofFetcher) txStatusFromWoC(txid string) (*TxStatusResult, error) {
 }
 
 // fetchBlockHeight determines the confirmed block height for a txid.
-// Tries ARC first, falls back to WoC tx info.
+// Tries ARC first, falls back to WoC tx info. (0, nil) is a definitive
+// "unconfirmed", which fetchHeightAndProof acts on by asking no provider
+// for a proof. WhatsOnChain's reply counts as that only when it is its
+// record of this very transaction: a reply with no confirmed height that
+// does not name txid ({}, null, an error object, another tx's record) is an
+// error, so the provider list still gets its turn.
 func (f *ProofFetcher) fetchBlockHeight(txid string) (uint32, error) {
 	// Try ARC
 	if f.arcClient != nil {
@@ -281,15 +308,22 @@ func (f *ProofFetcher) fetchBlockHeight(txid string) (uint32, error) {
 	}
 
 	var info struct {
-		BlockHeight int64 `json:"blockheight"`
+		Txid        string `json:"txid"`
+		BlockHeight int64  `json:"blockheight"`
 	}
 	if err := json.Unmarshal(body, &info); err != nil {
 		return 0, fmt.Errorf("parse WoC tx info: %w", err)
 	}
-	if info.BlockHeight <= 0 || info.BlockHeight > int64(^uint32(0)) {
-		return 0, nil // unconfirmed or out of uint32 range
+	if info.BlockHeight > int64(^uint32(0)) {
+		return 0, errors.New("WoC tx info gave a block height out of range")
 	}
-	return uint32(info.BlockHeight), nil
+	if info.BlockHeight > 0 {
+		return uint32(info.BlockHeight), nil
+	}
+	if !strings.EqualFold(info.Txid, txid) {
+		return 0, errors.New("WoC tx info has no confirmed height and is not a record of this transaction")
+	}
+	return 0, nil // unconfirmed
 }
 
 // buildBEEF constructs Atomic BEEF from a parsed transaction and BRC-74 merkle path hex.

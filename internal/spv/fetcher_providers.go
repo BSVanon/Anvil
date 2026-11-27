@@ -11,30 +11,29 @@ import (
 	"github.com/BSVanon/Anvil/internal/txsource"
 	"github.com/bsv-blockchain/go-sdk/chainhash"
 	"github.com/bsv-blockchain/go-sdk/transaction"
-	p2pchainhash "github.com/libsv/go-p2p/chaincfg/chainhash"
 )
 
 // This file holds every raw-transaction and merkle-proof fetch/convert
-// function for ProofFetcher: the original, untouched ARC+WhatsOnChain-only
-// functions (fetchRawTxFromWoCOnly, fetchMerkleProof,
-// fetchMerkleProofFromWoC and the TSC-to-BRC74 conversion machinery below
-// them), plus the local-folder/provider-list dispatch and fallback that
-// runs ahead of them once SetTxFolder/SetProviders (and, for the
-// last-resort height lookup, SetHeaderLookup) have been wired. Every
-// existing caller of NewProofFetcher that never calls any of those
-// setters keeps behaving exactly as before these fields existed.
-// fetcher.go holds ProofFetcher's identity, construction, and its two
-// top-level public operations (FetchBEEF, TxStatus).
+// function for ProofFetcher: the original ARC+WhatsOnChain-only functions
+// (fetchRawTxFromWoCOnly, fetchMerkleProof, fetchMerkleProofFromWoC), the
+// TSC-to-BRC74 conversion they share with the provider list (which now
+// refuses a malformed node instead of building a path with a nil hash), and
+// the local-folder/provider-list dispatch that runs ahead of them once
+// SetTxFolder/SetProviders have been wired. A provider-list proof is used
+// only once it checks out against this node's own headers (SetHeaderLookup);
+// see fetcher_proofcheck.go. fetcher.go holds ProofFetcher's identity,
+// construction, and its two top-level public operations (FetchBEEF,
+// TxStatus).
 
 // fetchHeightAndProof resolves a confirmed tx's block height and merkle
 // path together. Height always starts from fetchBlockHeight (ARC, then
-// WhatsOnChain — unchanged). With no provider list configured, this is
-// exactly FetchBEEF's original steps 3 and 4: a height-lookup failure or
-// a definitive "unconfirmed" both stop here, and the proof comes from
-// fetchMerkleProof (ARC, then WhatsOnChain's TSC endpoint), untouched.
-// With a provider list configured, a height-lookup failure (as opposed to
-// a confirmed "unconfirmed" — WhatsOnChain being unreachable is the
-// motivating case here) no longer stops things: see
+// WhatsOnChain). With no provider list configured, this is exactly
+// FetchBEEF's original steps 3 and 4: a height-lookup failure or a
+// definitive "unconfirmed" both stop here, and the proof comes from
+// fetchMerkleProof (ARC, then WhatsOnChain's TSC endpoint). With a provider
+// list configured, a height-lookup failure (as opposed to a definitive
+// "unconfirmed", which fetchBlockHeight now reports only from WhatsOnChain's
+// own record of this txid) no longer stops things: see
 // fetchHeightAndProofWithProviders.
 func (f *ProofFetcher) fetchHeightAndProof(txid string) (uint32, string, string, error) {
 	blockHeight, heightErr := f.fetchBlockHeight(txid)
@@ -68,19 +67,19 @@ func (f *ProofFetcher) fetchHeightAndProof(txid string) (uint32, string, string,
 
 // fetchHeightAndProofWithProviders is fetchHeightAndProof's path once
 // SetProviders has been wired. blockHeight is whatever fetchBlockHeight
-// already resolved — possibly 0, when ARC and WhatsOnChain's tx-info
-// endpoint both failed or were unreachable. ARC's own merkle path is
-// still tried first, exactly as fetchMerkleProof already does; only then
-// does the provider list get a turn, for both the proof and, when the
-// height is still unknown, a last-resort height lookup against this
-// node's own headers (SetHeaderLookup) from the proof's own target hash —
-// never trusted from the provider outright. Whatever height is used here
-// is still checked by the existing SPV verification path once a BEEF is
-// built from the returned merkle path (internal/api's
-// fetchedBEEFVerified / fetchedBEEFSPVVerified), so a wrong height, or a
-// provider's proof for the wrong block outright, simply fails there and
-// is never cached or served — this function does not itself verify
-// anything.
+// already resolved: possibly 0, when ARC and WhatsOnChain's tx-info endpoint
+// both failed or were unreachable. ARC's own merkle path is still tried
+// first, exactly as fetchMerkleProof already does. Only then does the
+// provider list get a turn, one provider at a time and in its configured
+// order: a provider's proof is used only once checkProviderProof finds that
+// it converts cleanly, that its height is resolved (from its block-hash
+// target through this node's own headers, or from the height ARC or
+// WhatsOnChain gave) and that the merkle root it computes is this node's own
+// header root at that height. Any other proof is passed over and the next
+// provider is asked. That check is in addition to, never instead of, the
+// SPV verification every consumer still runs on the BEEF built from the
+// returned path before caching or serving it (internal/api's
+// fetchedBEEFVerified / fetchedBEEFSPVVerified).
 func (f *ProofFetcher) fetchHeightAndProofWithProviders(txid string, blockHeight uint32) (uint32, string, string, error) {
 	if f.arcClient != nil {
 		arcResp, err := f.arcClient.QueryStatus(txid)
@@ -89,46 +88,20 @@ func (f *ProofFetcher) fetchHeightAndProofWithProviders(txid string, blockHeight
 		}
 	}
 
-	proof, err := f.providers.FetchProof(txid)
-	if err != nil {
-		return 0, "", "", fmt.Errorf("fetch merkle proof: %w", err)
-	}
-
-	if blockHeight == 0 {
-		resolved, herr := f.heightFromProofTarget(proof)
-		if herr != nil && f.logger != nil {
-			f.logger.Warn("spv: could not resolve height from provider proof target",
-				"txid", txid, "provider", proof.Source, "err", herr)
+	var height uint32
+	var merkleHex, source string
+	err := f.providers.FetchProofEach(txid, func(p txsource.Proof) error {
+		h, mh, err := f.checkProviderProof(txid, p, blockHeight)
+		if err != nil {
+			return err
 		}
-		blockHeight = resolved
-		if blockHeight == 0 {
-			return 0, "", "", fmt.Errorf("tx %s is unconfirmed — no merkle proof available", txid)
-		}
-	}
-
-	merkleHex, err := buildMerklePathHex(blockHeight, proof.Index, txid, proof.Nodes)
+		height, merkleHex, source = h, mh, p.Source
+		return nil
+	})
 	if err != nil {
-		return 0, "", "", fmt.Errorf("build merkle path from %s proof: %w", proof.Source, err)
+		return 0, "", "", fmt.Errorf("no provider proof checked out for tx %s: %w", txid, err)
 	}
-	return blockHeight, merkleHex, proof.Source, nil
-}
-
-// heightFromProofTarget resolves a confirmed height from a fallback
-// provider's proof target, via this node's own header store
-// (SetHeaderLookup) — never from the provider's say-so directly. Returns
-// (0, nil), not an error, when the proof's target isn't a block hash
-// (BananaBlocks' target is a merkle root; see
-// internal/txsource.Proof.TargetIsHash) or when no header lookup was ever
-// wired: both are ordinary "can't try this" cases, not failures.
-func (f *ProofFetcher) heightFromProofTarget(proof *txsource.Proof) (uint32, error) {
-	if !proof.TargetIsHash || proof.TargetHash == "" || f.headerLookup == nil {
-		return 0, nil
-	}
-	hash, err := p2pchainhash.NewHashFromStr(proof.TargetHash)
-	if err != nil {
-		return 0, fmt.Errorf("parse proof target hash: %w", err)
-	}
-	return f.headerLookup.HeightForHash(hash)
+	return height, merkleHex, source, nil
 }
 
 // fetchRawTx gets the raw transaction hex. Tries, in order: the local tx
@@ -143,8 +116,8 @@ func (f *ProofFetcher) fetchRawTx(txid string) (string, error) {
 		if err == nil {
 			return hex.EncodeToString(raw), nil
 		}
-		if errors.Is(err, txsource.ErrMismatch) && f.logger != nil {
-			f.logger.Warn("spv: local tx folder bytes did not hash to requested txid", "txid", txid, "err", err)
+		if errors.Is(err, txsource.ErrMismatch) && f.logger != nil && f.folderWarn.allow(txid) {
+			f.logger.Warn("spv: local tx folder bytes did not hash to requested txid", "source", "tx_folder", "txid", txid, "err", err)
 		}
 	}
 	if f.providers != nil {
@@ -243,60 +216,85 @@ func (f *ProofFetcher) fetchMerkleProofFromWoC(txid string, blockHeight uint32) 
 // BRC-74 merkle path hex for the given block height. txidHex is always
 // the txid actually requested, never whatever a provider's reply happens
 // to echo back as its own "txOrId"/"TxOrID" field, since that value
-// becomes the proof's own leaf hash. Shared by fetchMerkleProofFromWoC
-// (WhatsOnChain's own TSC reply) and fetchHeightAndProofWithProviders
-// above (internal/txsource.Providers' already-normalized Proof), so both
-// produce BRC-74 bytes from the same math.
+// becomes the proof's own leaf hash. Used by fetchMerkleProofFromWoC
+// (WhatsOnChain's own TSC reply); a provider-list proof goes through
+// tscMerklePath directly, in checkProviderProof. A malformed node is an
+// error, never a path element with a nil hash.
 func buildMerklePathHex(blockHeight uint32, index uint64, txidHex string, nodes []string) (string, error) {
-	txidHash, err := chainhash.NewHashFromHex(txidHex)
+	path, err := tscMerklePath(index, txidHex, nodes)
 	if err != nil {
-		return "", fmt.Errorf("parse txid: %w", err)
+		return "", err
 	}
-
-	treeHeight := len(nodes)
-	path := make([][]*transaction.PathElement, treeHeight)
-	offset := index
-
-	for level := 0; level < treeHeight; level++ {
-		sibOffset := offset ^ 1
-
-		if level == 0 {
-			isTrue := true
-			var elements []*transaction.PathElement
-			if offset < sibOffset {
-				elements = append(elements, &transaction.PathElement{
-					Offset: offset, Hash: txidHash, Txid: &isTrue,
-				})
-				elements = append(elements, tscNodeToElement(nodes[0], sibOffset))
-			} else {
-				elements = append(elements, tscNodeToElement(nodes[0], sibOffset))
-				elements = append(elements, &transaction.PathElement{
-					Offset: offset, Hash: txidHash, Txid: &isTrue,
-				})
-			}
-			path[0] = elements
-		} else {
-			path[level] = []*transaction.PathElement{
-				tscNodeToElement(nodes[level], sibOffset),
-			}
-		}
-		offset = offset / 2
-	}
-
 	mp := transaction.NewMerklePath(blockHeight, path)
 	return hex.EncodeToString(mp.Bytes()), nil
 }
 
-// tscNodeToElement converts a TSC node hash (or "*" duplicate) to a PathElement.
-func tscNodeToElement(node string, offset uint64) *transaction.PathElement {
-	if node == "*" {
-		dup := true
-		return &transaction.PathElement{Offset: offset, Duplicate: &dup}
+// tscMerklePath builds the BRC-74 path levels for txidHex from a TSC
+// (BRC-10) proof's index and nodes: level 0 holds the tx's own leaf and its
+// sibling, and each level above holds one sibling. Every node must be
+// exactly 64 hex characters (either case, as BRC-10 and the canonical
+// TypeScript converter accept), or "*" where TSC allows it; anything else is
+// an error naming the node's position, so a provider's malformed proof can
+// never reach transaction.MerklePath.Bytes with a nil hash.
+func tscMerklePath(index uint64, txidHex string, nodes []string) ([][]*transaction.PathElement, error) {
+	txidHash, err := chainhash.NewHashFromHex(txidHex)
+	if err != nil {
+		return nil, fmt.Errorf("parse txid: %w", err)
 	}
-	nodeBytes, _ := hex.DecodeString(node)
+	if len(nodes) == 0 {
+		return nil, errors.New("proof has no nodes")
+	}
+
+	path := make([][]*transaction.PathElement, len(nodes))
+	offset := index
+	for level, node := range nodes {
+		sib, err := tscNodeToElement(node, offset^1)
+		if err != nil {
+			return nil, fmt.Errorf("proof node %d: %w", level, err)
+		}
+		if level == 0 {
+			isTxid := true
+			leaf := &transaction.PathElement{Offset: offset, Hash: txidHash, Txid: &isTxid}
+			if offset < sib.Offset {
+				path[0] = []*transaction.PathElement{leaf, sib}
+			} else {
+				path[0] = []*transaction.PathElement{sib, leaf}
+			}
+		} else {
+			path[level] = []*transaction.PathElement{sib}
+		}
+		offset /= 2
+	}
+	return path, nil
+}
+
+// tscNodeToElement converts one TSC node (a display-order hash, or "*") into
+// the path element for the sibling at sibOffset. "*" stands for a copy of
+// the node being climbed, which Bitcoin's merkle rule only ever makes as the
+// right-hand partner of a level's last node, so TSC allows it only when the
+// sibling sits to the right (an odd sibOffset). The error text never quotes
+// the node itself.
+func tscNodeToElement(node string, sibOffset uint64) (*transaction.PathElement, error) {
+	if node == "*" {
+		if sibOffset%2 == 0 {
+			return nil, errors.New(`"*" stands for a duplicate, which TSC allows only as a right-hand sibling`)
+		}
+		dup := true
+		return &transaction.PathElement{Offset: sibOffset, Duplicate: &dup}, nil
+	}
+	if len(node) != 2*chainhash.HashSize {
+		return nil, fmt.Errorf("node is %d characters, not 64 hex characters or \"*\"", len(node))
+	}
+	nodeBytes, err := hex.DecodeString(node)
+	if err != nil {
+		return nil, errors.New("node is not hex")
+	}
 	reverseBytes(nodeBytes)
-	h, _ := chainhash.NewHash(nodeBytes)
-	return &transaction.PathElement{Offset: offset, Hash: h}
+	h, err := chainhash.NewHash(nodeBytes)
+	if err != nil {
+		return nil, fmt.Errorf("node: %w", err)
+	}
+	return &transaction.PathElement{Offset: sibOffset, Hash: h}, nil
 }
 
 func reverseBytes(b []byte) {
