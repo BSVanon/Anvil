@@ -106,9 +106,9 @@ connections benefit from the onion; nothing changes for outbound ones. So an oni
 address can never be:
 
 - a mesh seed (`[mesh] seeds`)
-- a SHIP/GASP sync target, including a named peer in a closed network
-  (`[overlay] named_peers`)
+- a SHIP or GASP sync target
 - a header fallback peer (`[bsv] header_fallback_peers`)
+- a named peer in a closed network (`[overlay] named_peers`)
 
 Node-to-node mesh links, and every other connection the node makes outbound on its own
 behalf — BSV P2P nodes, ARC, the block-explorer providers headers and content fall back
