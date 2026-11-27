@@ -48,6 +48,20 @@ func buildTxSources(cfg *config.Config, arcClient *txrelay.ARCClient, headerLook
 	return folder, providers, fetcher, nil
 }
 
+func newGatewayProofFetcher(arcClient *txrelay.ARCClient, logger *slog.Logger, txFolder *txsource.FolderSource, providers *txsource.Providers, headerStore spv.HeaderLookup) *spv.ProofFetcher {
+	// A second, separate ProofFetcher (pre-existing: the gateway's
+	// tracking source has always used its own instance rather than
+	// srv's) — given the same shared folder/providers/header lookup so
+	// its fetches get the same sources and process-wide pacing as the
+	// main API server's, instead of silently keeping the old
+	// ARC+WhatsOnChain-only behavior.
+	gatewayProofFetcher := spv.NewProofFetcher(arcClient, logger)
+	gatewayProofFetcher.SetTxFolder(txFolder)
+	gatewayProofFetcher.SetProviders(providers)
+	gatewayProofFetcher.SetHeaderLookup(headerStore)
+	return gatewayProofFetcher
+}
+
 // rawTxFunc fetches txid's raw transaction.
 type rawTxFunc = func(ctx context.Context, txid string) ([]byte, error)
 

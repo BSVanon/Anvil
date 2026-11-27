@@ -850,16 +850,7 @@ func main() {
 	}
 
 	go func() {
-		// A second, separate ProofFetcher (pre-existing: the gateway's
-		// tracking source has always used its own instance rather than
-		// srv's) — given the same shared folder/providers/header lookup so
-		// its fetches get the same sources and process-wide pacing as the
-		// main API server's, instead of silently keeping the old
-		// ARC+WhatsOnChain-only behavior.
-		gatewayProofFetcher := spv.NewProofFetcher(arcClient, logger)
-		gatewayProofFetcher.SetTxFolder(txFolder)
-		gatewayProofFetcher.SetProviders(providers)
-		gatewayProofFetcher.SetHeaderLookup(headerStore)
+		gatewayProofFetcher := newGatewayProofFetcher(arcClient, logger, txFolder, providers, headerStore)
 		handler := wireGateway(cfg, srv, logger, trackingDeps{headerStore, proofStore, gatewayProofFetcher, broadcaster, gossipMgr, envStore, identityPrivKey, providers, spends.verify})
 		if cfg.API.TLSCert != "" && cfg.API.TLSKey != "" {
 			log.Printf("REST API listening on %s (TLS)", cfg.Node.APIListen)
