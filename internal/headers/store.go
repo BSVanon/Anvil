@@ -53,6 +53,13 @@ type Store struct {
 	skipPoW bool        // skips only the hash-meets-target comparison; set only by NewTestStore
 	rules   *chainRules // always mainnetRules() outside tests (rules.go)
 	diff    *difficultyObserver
+	// observeRules keeps a header that breaks a header rule, counted as a
+	// violation, instead of rejecting it (SetRulesEnforced, health.go).
+	observeRules bool
+	health       *healthMonitor
+	// failWindowRead is set only by tests: the error it returns for a height
+	// fails the rule window's read of that stored header (window.go).
+	failWindowRead func(height uint32) error
 
 	tipFeed   *broadcaster[uint32]
 	reorgFeed *broadcaster[ReorgNotice]
@@ -67,7 +74,7 @@ func NewStore(path string) (*Store, error) {
 	}
 
 	s := &Store{db: db, work: big.NewInt(0), rules: mainnetRules(), diff: newDifficultyObserver(),
-		tipFeed: newBroadcaster[uint32](), reorgFeed: newBroadcaster[ReorgNotice]()}
+		health: newHealthMonitor(), tipFeed: newBroadcaster[uint32](), reorgFeed: newBroadcaster[ReorgNotice]()}
 
 	// Load current tip
 	tipBytes, err := db.Get(keyTip, nil)
@@ -93,6 +100,10 @@ func NewStore(path string) (*Store, error) {
 		return nil, fmt.Errorf("read work: %w", err)
 	}
 
+	// Compare the stored chain with the checkpoint now, so a store that
+	// disagrees with it is logged as it opens. It is one read, and its
+	// result never fails the open (health.go).
+	s.CheckpointStatus()
 	return s, nil
 }
 
@@ -140,12 +151,14 @@ func (s *Store) SubscribeReorg(ch chan ReorgNotice) func() { return s.reorgFeed.
 //
 // The batch is stored whole or not at all. Once it is stored, the
 // observe-only difficulty check (observe.go) counts any header whose bits
-// differ from the exact difficulty algorithm; that check never rejects.
+// differ from the exact difficulty algorithm; that check never rejects. In
+// observe mode (SetRulesEnforced(false)) a header that breaks a rule is kept
+// and counted as a violation (health.go).
 func (s *Store) AddHeaders(startHeight uint32, headers []*wire.BlockHeader) error {
-	// Registered before the unlock, so it runs after it: the observe-only
-	// check logs, and logging never happens under the store lock.
-	var observed []bitsObservation
-	defer func() { s.diff.record(observed) }()
+	// Registered before the unlock, so it runs after it: what the rule check
+	// found is logged, and logging never happens under the store lock.
+	var rc *ruleCheck
+	defer func() { s.finishRuleCheck(rc) }()
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -162,10 +175,7 @@ func (s *Store) AddHeaders(startHeight uint32, headers []*wire.BlockHeader) erro
 	if err != nil {
 		return fmt.Errorf("get tip hash: %w", err)
 	}
-	rc, err := s.newRuleCheck(startHeight, len(headers))
-	if err != nil {
-		return fmt.Errorf("header rules: %w", err)
-	}
+	rc = s.newRuleCheck(startHeight, len(headers), *tipHash)
 
 	batch := new(leveldb.Batch)
 	height := startHeight
@@ -223,7 +233,7 @@ func (s *Store) AddHeaders(startHeight uint32, headers []*wire.BlockHeader) erro
 
 	s.tip = newTip
 	s.work = newWork
-	observed = rc.observed
+	rc.committed = true
 	s.tipFeed.publish(newTip)
 	return nil
 }

@@ -77,8 +77,8 @@ func (s *Store) Rollback(toHeight uint32) error {
 // surfaces it for operator/doctor handling.
 func (s *Store) ReorgTo(headers []*wire.BlockHeader) (adopted bool, forkHeight uint32, err error) {
 	// Registered before the unlock, so it runs after it (see AddHeaders).
-	var observed []bitsObservation
-	defer func() { s.diff.record(observed) }()
+	var rc *ruleCheck
+	defer func() { s.finishRuleCheck(rc) }()
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -107,10 +107,7 @@ func (s *Store) ReorgTo(headers []*wire.BlockHeader) (adopted bool, forkHeight u
 	}
 
 	// Validate the incoming chain from the fork point and sum its work.
-	rc, err := s.newRuleCheck(forkHeight+1, len(headers))
-	if err != nil {
-		return false, forkHeight, fmt.Errorf("reorg: header rules: %w", err)
-	}
+	rc = s.newRuleCheck(forkHeight+1, len(headers), forkHash)
 	prevHash := forkHash
 	newBatchWork := new(big.Int)
 	for i, hdr := range headers {
@@ -143,7 +140,7 @@ func (s *Store) ReorgTo(headers []*wire.BlockHeader) (adopted bool, forkHeight u
 	if newBatchWork.Cmp(discardedWork) <= 0 {
 		return false, forkHeight, nil
 	}
-	if err := s.checkCheckpointKept(rc.next - 1); err != nil {
+	if err := s.checkCheckpointKept(rc); err != nil {
 		return false, forkHeight, fmt.Errorf("reorg: %w", err)
 	}
 
@@ -202,7 +199,7 @@ func (s *Store) ReorgTo(headers []*wire.BlockHeader) (adopted bool, forkHeight u
 	}
 	s.tip = newTip
 	s.work = newWork
-	observed = rc.observed
+	rc.committed = true
 	s.reorgFeed.publish(ReorgNotice{ForkHeight: forkHeight, NewTip: newTip, OrphanedHashes: orphaned})
 	s.tipFeed.publish(newTip)
 	return true, forkHeight, nil

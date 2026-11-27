@@ -148,8 +148,10 @@ func (s *Syncer) SyncWith(peer HeaderPeer) (uint32, error) {
 // or stale. Every fetched header is applied through the SAME header rules +
 // linkage + most-work validation (AddHeaders / ReorgTo) as a native BSV peer:
 // it rejects a lower-work chain, any header failing its own stated target or
-// the proof-of-work limit, a chain without the checkpoint block, and a header
-// below the difficulty floor, but checks the exact difficulty adjustment only
+// the proof-of-work limit, any header at the checkpoint height that is not the
+// checkpoint block, and a header below the difficulty floor ([bsv]
+// header_rules_enforce = false keeps a header that breaks a header rule and
+// counts it instead), but checks the exact difficulty adjustment only
 // in observe mode, so a configured peer is trusted to the same degree as a
 // [bsv] node. Returns the resulting tip height (unchanged when the peer is not
 // ahead — the caller then tries the next configured peer).

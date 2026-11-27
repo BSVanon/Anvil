@@ -26,10 +26,12 @@ const httpMaxHeadersPerReq = 50
 // within the proof-of-work limit, the checkpoint, the difficulty floor) +
 // prev-hash linkage + cumulative most-work validation (AddHeaders / ReorgTo) —
 // the same path a native BSV peer's headers take. That rejects a minority
-// (lower-work) chain, any header failing its own stated target, a chain
-// without the checkpoint block, and a header far easier than the chain before
-// it. The exact difficulty-adjustment (DAA) result is only checked in observe
-// mode (counted, never rejected), so a configured fallback peer is trusted to
+// (lower-work) chain, any header failing its own stated target, any header at
+// the checkpoint height that is not the checkpoint block, and a header far
+// easier than the chain before it ([bsv] header_rules_enforce = false keeps a
+// header that breaks a header rule and counts it instead). The exact
+// difficulty-adjustment (DAA) result is only checked in observe mode
+// (counted, never rejected), so a configured fallback peer is trusted to
 // the SAME degree as a configured [bsv] node — which is exactly why these
 // peers are opt-in and explicit, not auto-discovered from mesh gossip.
 type HTTPHeaderSource struct {

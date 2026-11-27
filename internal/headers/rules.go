@@ -36,6 +36,12 @@ import (
 // A separate check (daa.go, observe.go) compares each header above the
 // checkpoint with the exact difficulty the algorithm requires. It only
 // counts and logs a difference; it never rejects a header.
+//
+// An operator can put the three rules above in observe mode ([bsv]
+// header_rules_enforce = false, Store.SetRulesEnforced): a header that
+// breaks one is then kept and counted under headers.rules in /status, so
+// the store accepts what v3.6.2 accepted (legacyProofOfWork). It is an
+// emergency switch for a rule that rejects a real header.
 
 var (
 	// ErrTargetOutOfRange: the header's compact target is flagged negative
@@ -103,7 +109,18 @@ var mainnetPowLimit = new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 224), big
 // and update the height, the hash and this comment. Pick a block no higher
 // than the last one in the test fixture, or refresh the fixture the same way
 // (two sources, byte-for-byte equal), since the tests read the checkpoint
-// block from it.
+// block from it. Then update the tests that depend on the checkpoint height,
+// which fail loudly until they are moved with it:
+//
+//   - TestProductionStoresUseMainnetRules (rules_unit_test.go) checks the
+//     height 976000;
+//   - the forged-header, real-store and store-health tests
+//     (rules_forged_test.go, rules_real_test.go, health_*_test.go) seed
+//     stores around 976000 to 976500 and expect 976501 to be floor-checked
+//     above the checkpoint, so a checkpoint at 976501 or higher breaks them;
+//   - the forged header (forgedHeader976501, rules_fixture_test.go) carries
+//     real proof of work built on block 976500, so moving those tests
+//     higher also means mining a new forged header on the new parent.
 const (
 	mainnetCheckpointHeight = 976000
 	mainnetCheckpointHash   = "00000000000000000410f3a9b647da18f6421063b9a9a0c34889037d7fddee8f"
@@ -167,6 +184,26 @@ func checkProofOfWork(hdr *wire.BlockHeader, powLimit *big.Int, skipHash bool) e
 	target, err := checkTarget(hdr.Bits, powLimit)
 	if err != nil {
 		return err
+	}
+	if skipHash {
+		return nil
+	}
+	hash := hdr.BlockHash()
+	if hashToBig(hash[:]).Cmp(target) > 0 {
+		return fmt.Errorf("hash %s exceeds target for bits 0x%08x", hash, hdr.Bits)
+	}
+	return nil
+}
+
+// legacyProofOfWork is the proof-of-work check the store applied before these
+// rules (ValidatePoW in v3.6.2), which observe mode keeps enforcing: the
+// target, decoded without the overflow and proof-of-work-limit checks, must
+// be above zero, and the header's hash must not exceed it. skipHash skips
+// only the hash comparison, as in checkProofOfWork.
+func legacyProofOfWork(hdr *wire.BlockHeader, skipHash bool) error {
+	target := compactToBig(hdr.Bits)
+	if target.Sign() <= 0 {
+		return fmt.Errorf("%w: bits 0x%08x encode a target of zero or below", ErrTargetOutOfRange, hdr.Bits)
 	}
 	if skipHash {
 		return nil
