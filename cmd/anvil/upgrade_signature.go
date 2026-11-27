@@ -3,7 +3,6 @@ package main
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -77,22 +76,13 @@ func durationOr(value, fallback time.Duration) time.Duration {
 func resolveReleaseAt(version, binary, apiURL, downloadBase string, client *http.Client) (releaseTarget, error) {
 	tag := version
 	if version == "latest" {
-		body, err := downloadBytes(client, apiURL, "GitHub API response", githubAPIMaxBytes, metadataRequestLimit)
+		metadata, err := fetchLatestReleaseMetadata(client, apiURL)
 		if err != nil {
-			return releaseTarget{}, fmt.Errorf("GitHub API request failed: %w", err)
+			return releaseTarget{}, err
 		}
-		var response struct {
-			TagName string `json:"tag_name"`
-		}
-		if err := json.Unmarshal(body, &response); err != nil {
-			return releaseTarget{}, fmt.Errorf("parse GitHub response: %w", err)
-		}
-		tag = response.TagName
-		if tag == "" {
-			return releaseTarget{}, errors.New("no releases found on GitHub")
-		}
-		if err := anvilrelease.ValidTag(tag); err != nil {
-			return releaseTarget{}, fmt.Errorf("invalid GitHub release tag %s: %w", quotedUntrustedTag(tag), err)
+		tag, err = requireLatestTag(metadata)
+		if err != nil {
+			return releaseTarget{}, err
 		}
 	} else if !strings.HasPrefix(tag, "v") {
 		tag = "v" + tag
@@ -100,14 +90,7 @@ func resolveReleaseAt(version, binary, apiURL, downloadBase string, client *http
 	if err := anvilrelease.ValidTag(tag); err != nil {
 		return releaseTarget{}, err
 	}
-	base := strings.TrimRight(downloadBase, "/") + "/" + tag + "/"
-	return releaseTarget{
-		tag:          tag,
-		binaryName:   binary,
-		binaryURL:    base + binary,
-		checksumsURL: base + "checksums.txt",
-		signatureURL: base + "checksums.txt.sig",
-	}, nil
+	return releaseTargetForTag(tag, binary, downloadBase), nil
 }
 
 // verifyReleaseThen is the mandatory pre-install gate. The callback cannot run

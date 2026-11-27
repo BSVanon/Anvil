@@ -14,13 +14,13 @@ import (
 func TestAutomaticUnitFilesGolden(t *testing.T) {
 	wantService := `[Unit]
 Description=Anvil automatic update
-Wants=network-online.target
-After=network-online.target
+Wants=network-online.target time-sync.target
+After=network-online.target time-sync.target
 
 [Service]
 Type=oneshot
 ExecStart=/usr/local/bin/anvil upgrade auto run --delay 24h
-TimeoutStartSec=1h
+TimeoutStartSec=infinity
 `
 	wantTimer := `[Timer]
 OnCalendar=hourly
@@ -68,10 +68,10 @@ func TestAutoOnUpdatesDelayClearsAttentionAndIsIdempotent(t *testing.T) {
 		calls = append(calls, strings.Join(args, " "))
 		return "", nil
 	}
-	if err := enableAutomaticUpdates(24*time.Hour, deps); err != nil {
+	if _, err := enableAutomaticUpdates(24*time.Hour, deps); err != nil {
 		t.Fatal(err)
 	}
-	if err := enableAutomaticUpdates(48*time.Hour, deps); err != nil {
+	if _, err := enableAutomaticUpdates(48*time.Hour, deps); err != nil {
 		t.Fatal(err)
 	}
 	raw, err := os.ReadFile(filepath.Join(deps.paths.systemdDir, autoServiceName))
@@ -97,7 +97,7 @@ func TestAutoOnUpdatesDelayClearsAttentionAndIsIdempotent(t *testing.T) {
 func TestAutoOnRefusesWithoutCompiledKeys(t *testing.T) {
 	deps, _, _ := automaticTestDeps(t)
 	deps.hasKeys = func() error { return errors.New("no trusted release keys") }
-	if err := enableAutomaticUpdates(defaultAutoUpdateDelay, deps); err == nil || !strings.Contains(err.Error(), "compiled-in") {
+	if _, err := enableAutomaticUpdates(defaultAutoUpdateDelay, deps); err == nil || !strings.Contains(err.Error(), "compiled-in") {
 		t.Fatalf("error=%v", err)
 	}
 	if _, err := os.Stat(filepath.Join(deps.paths.systemdDir, autoServiceName)); !errors.Is(err, os.ErrNotExist) {
@@ -107,14 +107,20 @@ func TestAutoOnRefusesWithoutCompiledKeys(t *testing.T) {
 
 func TestAutoOffRemovesUnitsAndReportsRunningService(t *testing.T) {
 	deps, _, _ := automaticTestDeps(t)
-	if err := enableAutomaticUpdates(defaultAutoUpdateDelay, deps); err != nil {
+	if _, err := enableAutomaticUpdates(defaultAutoUpdateDelay, deps); err != nil {
 		t.Fatal(err)
 	}
 	var calls []string
 	deps.systemctl = func(args ...string) (string, error) {
 		calls = append(calls, strings.Join(args, " "))
-		if len(args) > 0 && args[0] == "is-active" {
+		if len(args) > 1 && args[0] == "is-active" && args[1] == autoServiceName {
 			return "activating", nil
+		}
+		if len(args) > 0 && args[0] == "is-active" {
+			return "inactive", errors.New("inactive")
+		}
+		if len(args) > 0 && args[0] == "is-enabled" {
+			return "disabled", errors.New("disabled")
 		}
 		return "", nil
 	}
@@ -127,7 +133,7 @@ func TestAutoOffRemovesUnitsAndReportsRunningService(t *testing.T) {
 			t.Fatalf("%s remains: %v", name, err)
 		}
 	}
-	want := []string{"is-active anvil_upgrade.service", "disable --now anvil_upgrade.timer", "daemon-reload"}
+	want := []string{"is-active anvil_upgrade.service", "disable --now anvil_upgrade.timer", "daemon-reload", "is-active anvil_upgrade.timer", "is-enabled anvil_upgrade.timer"}
 	if !reflect.DeepEqual(calls, want) {
 		t.Fatalf("calls=%v want=%v", calls, want)
 	}
@@ -162,7 +168,7 @@ func TestAutomaticStatusReadsUnitsStateAndSystemd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !status.Enabled || status.DelaySeconds != 36*3600 || status.NextRun == nil || *status.NextRun != "2026-12-01T14:00:00Z" {
+	if status.Enabled == nil || !*status.Enabled || status.DelaySeconds != 36*3600 || status.NextRun == nil || *status.NextRun != "2026-12-01T14:00:00Z" {
 		t.Fatalf("status=%+v", status)
 	}
 }
@@ -181,7 +187,7 @@ func TestAutomaticStatusJSONContractAndNulls(t *testing.T) {
 	if err := json.Unmarshal(raw, &fields); err != nil {
 		t.Fatal(err)
 	}
-	wantNames := []string{"enabled", "delay_seconds", "current_version", "next_run", "last_run", "last_installed", "skipped_releases", "needs_attention"}
+	wantNames := []string{"enabled", "delay_seconds", "current_version", "next_run", "last_run", "last_installed", "skipped_releases", "needs_attention", "installing", "state_error", "timer_error"}
 	if len(fields) != len(wantNames) {
 		t.Fatalf("JSON fields=%v", fields)
 	}
@@ -190,7 +196,7 @@ func TestAutomaticStatusJSONContractAndNulls(t *testing.T) {
 			t.Fatalf("missing JSON field %q", name)
 		}
 	}
-	for _, name := range []string{"next_run", "last_run", "last_installed", "needs_attention"} {
+	for _, name := range []string{"next_run", "last_run", "last_installed", "needs_attention", "installing", "state_error", "timer_error"} {
 		if fields[name] != nil {
 			t.Fatalf("%s=%v want null", name, fields[name])
 		}
@@ -251,10 +257,10 @@ func TestAutomaticUnitNameIsOutsideEveryNodeUnitFilter(t *testing.T) {
 }
 
 func TestDeployAutoUpdateFlagAndDryRunChoice(t *testing.T) {
-	original := deployAutoUpdateEnable
-	t.Cleanup(func() { deployAutoUpdateEnable = original })
+	original := deployAutoUpdateEnableLocked
+	t.Cleanup(func() { deployAutoUpdateEnableLocked = original })
 	calls := 0
-	deployAutoUpdateEnable = func() error { calls++; return nil }
+	deployAutoUpdateEnableLocked = func() error { calls++; return nil }
 	enableDeployAutoUpdate(false, false)
 	enableDeployAutoUpdate(true, true)
 	if calls != 0 {

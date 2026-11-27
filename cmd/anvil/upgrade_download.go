@@ -47,40 +47,45 @@ func newBinaryHTTPClient() *http.Client {
 }
 
 func downloadBytes(client *http.Client, url, resource string, limit int64, timeout time.Duration) ([]byte, error) {
+	contents, _, err := downloadBytesAndHeaders(client, url, resource, limit, timeout)
+	return contents, err
+}
+
+func downloadBytesAndHeaders(client *http.Client, url, resource string, limit int64, timeout time.Duration) ([]byte, http.Header, error) {
 	if client == nil {
-		return nil, errors.New("HTTP client is nil")
+		return nil, nil, errors.New("HTTP client is nil")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	resp, err := client.Do(req)
 	if err != nil {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			return nil, fmt.Errorf("%s request exceeded %s: %w", resource, timeout, ctx.Err())
+			return nil, nil, fmt.Errorf("%s request exceeded %s: %w", resource, timeout, ctx.Err())
 		}
-		return nil, err
+		return nil, nil, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, &httpStatusError{status: resp.StatusCode, url: url}
+		return nil, nil, &httpStatusError{status: resp.StatusCode, url: url}
 	}
 	if contentLength := declaredContentLength(resp); contentLength > limit {
-		return nil, fmt.Errorf("%s is too large: Content-Length %d exceeds %d bytes", resource, contentLength, limit)
+		return nil, nil, fmt.Errorf("%s is too large: Content-Length %d exceeds %d bytes", resource, contentLength, limit)
 	}
 	contents, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			return nil, fmt.Errorf("%s request exceeded %s: %w", resource, timeout, ctx.Err())
+			return nil, nil, fmt.Errorf("%s request exceeded %s: %w", resource, timeout, ctx.Err())
 		}
-		return nil, err
+		return nil, nil, err
 	}
 	if int64(len(contents)) > limit {
-		return nil, fmt.Errorf("%s is too large: exceeds %d bytes", resource, limit)
+		return nil, nil, fmt.Errorf("%s is too large: exceeds %d bytes", resource, limit)
 	}
-	return contents, nil
+	return contents, resp.Header.Clone(), nil
 }
 
 func downloadTo(client *http.Client, url string, dst io.Writer, limit int64, overall, stall time.Duration) (int64, error) {

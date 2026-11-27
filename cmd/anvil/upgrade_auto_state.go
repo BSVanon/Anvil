@@ -36,6 +36,12 @@ type autoNeedsAttention struct {
 	At     string `json:"at"`
 }
 
+type autoInstalling struct {
+	Release   string `json:"release"`
+	From      string `json:"from"`
+	StartedAt string `json:"started_at"`
+}
+
 type autoFailureState struct {
 	Release   string `json:"release"`
 	Count     int    `json:"count"`
@@ -48,11 +54,12 @@ type autoUpdateState struct {
 	LastInstalled   *autoLastInstalled   `json:"last_installed"`
 	SkippedReleases []autoSkippedRelease `json:"skipped_releases"`
 	NeedsAttention  *autoNeedsAttention  `json:"needs_attention"`
+	Installing      *autoInstalling      `json:"installing"`
 	Failure         *autoFailureState    `json:"failure,omitempty"`
 }
 
 type autoStatus struct {
-	Enabled         bool                 `json:"enabled"`
+	Enabled         *bool                `json:"enabled"`
 	DelaySeconds    int64                `json:"delay_seconds"`
 	CurrentVersion  string               `json:"current_version"`
 	NextRun         *string              `json:"next_run"`
@@ -60,6 +67,9 @@ type autoStatus struct {
 	LastInstalled   *autoLastInstalled   `json:"last_installed"`
 	SkippedReleases []autoSkippedRelease `json:"skipped_releases"`
 	NeedsAttention  *autoNeedsAttention  `json:"needs_attention"`
+	Installing      *autoInstalling      `json:"installing"`
+	StateError      *string              `json:"state_error"`
+	TimerError      *string              `json:"timer_error"`
 }
 
 func readAutoUpdateState(path string) (autoUpdateState, error) {
@@ -69,10 +79,10 @@ func readAutoUpdateState(path string) (autoUpdateState, error) {
 		return state, nil
 	}
 	if err != nil {
-		return state, err
+		return state, fmt.Errorf("read automatic-update state %s: %w", path, err)
 	}
 	if err := json.Unmarshal(raw, &state); err != nil {
-		return autoUpdateState{}, fmt.Errorf("parse automatic-update state: %w", err)
+		return autoUpdateState{}, fmt.Errorf("parse automatic-update state %s: %w", path, err)
 	}
 	if state.SkippedReleases == nil {
 		state.SkippedReleases = []autoSkippedRelease{}
@@ -82,6 +92,13 @@ func readAutoUpdateState(path string) (autoUpdateState, error) {
 }
 
 func writeAutoUpdateState(path string, state autoUpdateState, owner func(string) error) error {
+	if err := writeAutoUpdateStateFile(path, state, owner); err != nil {
+		return fmt.Errorf("write automatic-update state %s: %w", path, err)
+	}
+	return nil
+}
+
+func writeAutoUpdateStateFile(path string, state autoUpdateState, owner func(string) error) error {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return fmt.Errorf("create state directory: %w", err)
@@ -136,6 +153,14 @@ func writeAutoUpdateState(path string, state autoUpdateState, owner func(string)
 		return err
 	}
 	remove = false
+	dirHandle, err := os.Open(dir)
+	if err != nil {
+		return fmt.Errorf("open state directory for sync: %w", err)
+	}
+	defer dirHandle.Close()
+	if err := dirHandle.Sync(); err != nil {
+		return fmt.Errorf("sync state directory: %w", err)
+	}
 	return nil
 }
 

@@ -1,7 +1,7 @@
 package main
 
 import (
-	"encoding/json"
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -35,8 +35,15 @@ func cmdUpgradeAuto(args []string) {
 			fatal(err.Error())
 		}
 		assertRoot()
-		if err := enableAutomaticUpdates(*delay, deps); err != nil {
+		enabled, err := enableAutomaticUpdates(*delay, deps)
+		if err != nil {
 			fatal(err.Error())
+		}
+		if enabled.QuarantinedState != "" {
+			fmt.Printf("WARNING: moved corrupt automatic-update state to %s and created fresh state.\n", enabled.QuarantinedState)
+		}
+		if enabled.ClearedInstalling != "" {
+			fmt.Printf("Cleared interrupted upgrade marker for %s.\n", enabled.ClearedInstalling)
 		}
 		fmt.Printf("Automatic updates enabled with a %s release delay.\n", formatAutoDelay(*delay))
 	case "off":
@@ -95,12 +102,12 @@ func formatAutoDelay(delay time.Duration) string {
 func renderAutoService(delay time.Duration) string {
 	return "[Unit]\n" +
 		"Description=Anvil automatic update\n" +
-		"Wants=network-online.target\n" +
-		"After=network-online.target\n\n" +
+		"Wants=network-online.target time-sync.target\n" +
+		"After=network-online.target time-sync.target\n\n" +
 		"[Service]\n" +
 		"Type=oneshot\n" +
 		"ExecStart=/usr/local/bin/anvil upgrade auto run --delay " + formatAutoDelay(delay) + "\n" +
-		"TimeoutStartSec=1h\n"
+		"TimeoutStartSec=infinity\n"
 }
 
 func renderAutoTimer() string {
@@ -113,48 +120,124 @@ func renderAutoTimer() string {
 		"WantedBy=timers.target\n"
 }
 
-func enableAutomaticUpdates(delay time.Duration, deps autoUpdateDeps) error {
+type autoEnableResult struct {
+	ClearedInstalling string
+	QuarantinedState  string
+}
+
+func enableAutomaticUpdates(delay time.Duration, deps autoUpdateDeps) (autoEnableResult, error) {
+	unlock, acquired, err := deps.lock(deps.paths.lockPath)
+	if err != nil {
+		return autoEnableResult{}, fmt.Errorf("take upgrade lock: %w", err)
+	}
+	if !acquired {
+		return autoEnableResult{}, errors.New("an upgrade is running; run this again when it finishes")
+	}
+	defer unlock()
+	return enableAutomaticUpdatesLocked(delay, deps)
+}
+
+func enableAutomaticUpdatesLocked(delay time.Duration, deps autoUpdateDeps) (autoEnableResult, error) {
+	result := autoEnableResult{}
 	if err := validateAutoDelay(delay); err != nil {
-		return err
+		return result, err
 	}
 	if err := deps.hasKeys(); err != nil {
-		return fmt.Errorf("automatic updates require a compiled-in trusted release key: %w", err)
+		return result, fmt.Errorf("automatic updates require a compiled-in trusted release key: %w", err)
 	}
 	state, err := readAutoUpdateState(deps.paths.statePath)
 	if err != nil {
-		return err
+		quarantine := deps.paths.statePath + ".corrupt-" + deps.now().UTC().Format("20060102T150405Z")
+		if renameErr := os.Rename(deps.paths.statePath, quarantine); renameErr != nil {
+			return result, fmt.Errorf("quarantine corrupt automatic-update state %s as %s: %w", deps.paths.statePath, quarantine, renameErr)
+		}
+		result.QuarantinedState = quarantine
+		state = autoUpdateState{Version: autoStateVersion, SkippedReleases: []autoSkippedRelease{}}
+	}
+	if state.Installing != nil {
+		result.ClearedInstalling = state.Installing.Release
 	}
 	state.NeedsAttention = nil
-	if err := writeAutoUpdateState(deps.paths.statePath, state, deps.owner); err != nil {
-		return err
+	state.Installing = nil
+	if err := writeAutoState(deps, state); err != nil {
+		return result, err
 	}
 	if err := writeAutoUnit(filepath.Join(deps.paths.systemdDir, autoServiceName), renderAutoService(delay), deps.owner); err != nil {
-		return err
+		return result, err
 	}
 	if err := writeAutoUnit(filepath.Join(deps.paths.systemdDir, autoTimerName), renderAutoTimer(), deps.owner); err != nil {
-		return err
+		return result, err
 	}
 	if _, err := deps.systemctl("daemon-reload"); err != nil {
-		return fmt.Errorf("systemctl daemon-reload: %w", err)
+		return result, fmt.Errorf("systemctl daemon-reload: %w", err)
 	}
 	if _, err := deps.systemctl("enable", "--now", autoTimerName); err != nil {
-		return fmt.Errorf("enable automatic-update timer: %w", err)
+		return result, fmt.Errorf("enable automatic-update timer: %w", err)
 	}
-	return nil
+	return result, nil
 }
 
 func disableAutomaticUpdates(deps autoUpdateDeps) (bool, error) {
 	active, _ := deps.systemctl("is-active", autoServiceName)
-	_, _ = deps.systemctl("disable", "--now", autoTimerName)
+	disableOutput, disableErr := deps.systemctl("disable", "--now", autoTimerName)
+	if disableErr != nil && !isMissingSystemdUnit(disableOutput) {
+		return false, fmt.Errorf("disable automatic-update timer: %s: %w", strings.TrimSpace(disableOutput), disableErr)
+	}
+	var removeFailures []string
 	for _, name := range []string{autoServiceName, autoTimerName} {
 		if err := os.Remove(filepath.Join(deps.paths.systemdDir, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return false, err
+			removeFailures = append(removeFailures, fmt.Sprintf("%s: %v", name, err))
 		}
 	}
 	if _, err := deps.systemctl("daemon-reload"); err != nil {
 		return false, fmt.Errorf("systemctl daemon-reload: %w", err)
 	}
+	if len(removeFailures) > 0 {
+		return false, partialAutoRemovalError(deps, strings.Join(removeFailures, "; "))
+	}
+	timerActive, activeErr := deps.systemctl("is-active", autoTimerName)
+	if activeErr == nil && strings.TrimSpace(timerActive) != "inactive" {
+		return false, fmt.Errorf("automatic-update timer is still active (%s)", strings.TrimSpace(timerActive))
+	}
+	if activeErr != nil && !isInactiveSystemdUnit(timerActive) {
+		return false, fmt.Errorf("confirm automatic-update timer is inactive: %s: %w", strings.TrimSpace(timerActive), activeErr)
+	}
+	timerEnabled, enabledErr := deps.systemctl("is-enabled", autoTimerName)
+	if enabledErr == nil && strings.TrimSpace(timerEnabled) != "disabled" {
+		return false, fmt.Errorf("automatic-update timer is still enabled (%s)", strings.TrimSpace(timerEnabled))
+	}
+	if enabledErr != nil && !isDisabledSystemdUnit(timerEnabled) {
+		return false, fmt.Errorf("confirm automatic-update timer is disabled: %s: %w", strings.TrimSpace(timerEnabled), enabledErr)
+	}
 	return strings.TrimSpace(active) == "active" || strings.TrimSpace(active) == "activating", nil
+}
+
+// isMissingSystemdUnit recognizes each systemd's answer for a unit that does
+// not exist: newer versions print "not-found", while older ones (before about
+// 254) fail with "Failed to get unit file state ...: No such file or directory".
+func isMissingSystemdUnit(output string) bool {
+	lower := strings.ToLower(output)
+	return strings.Contains(lower, "not found") || strings.Contains(lower, "not-found") || strings.Contains(lower, "not loaded") || strings.Contains(lower, "does not exist") || strings.Contains(lower, "no such file or directory")
+}
+
+func isInactiveSystemdUnit(output string) bool {
+	lower := strings.ToLower(strings.TrimSpace(output))
+	return lower == "inactive" || lower == "unknown" || isMissingSystemdUnit(output)
+}
+
+func isDisabledSystemdUnit(output string) bool {
+	lower := strings.ToLower(strings.TrimSpace(output))
+	return lower == "disabled" || lower == "static" || isMissingSystemdUnit(output)
+}
+
+func partialAutoRemovalError(deps autoUpdateDeps, detail string) error {
+	var remaining []string
+	for _, name := range []string{autoServiceName, autoTimerName} {
+		if _, err := os.Stat(filepath.Join(deps.paths.systemdDir, name)); err == nil {
+			remaining = append(remaining, name)
+		}
+	}
+	return fmt.Errorf("automatic-update unit removal was partial (%s); files remaining: %s; running this command again is safe", detail, strings.Join(remaining, ", "))
 }
 
 func writeAutoUnit(path, contents string, owner func(string) error) error {
@@ -186,96 +269,10 @@ func writeAutoUnit(path, contents string, owner func(string) error) error {
 	return os.Rename(tmpPath, path)
 }
 
-func automaticUpdateStatus(deps autoUpdateDeps) (autoStatus, error) {
-	state, err := readAutoUpdateState(deps.paths.statePath)
-	if err != nil {
-		return autoStatus{}, err
-	}
-	serviceRaw, serviceErr := os.ReadFile(filepath.Join(deps.paths.systemdDir, autoServiceName))
-	_, timerErr := os.Stat(filepath.Join(deps.paths.systemdDir, autoTimerName))
-	delay := int64(0)
-	if serviceErr == nil {
-		match := serviceDelayPattern.FindSubmatch(serviceRaw)
-		if len(match) == 2 {
-			if parsed, parseErr := time.ParseDuration(string(match[1])); parseErr == nil {
-				delay = int64(parsed / time.Second)
-			}
-		}
-	}
-	unitState, _ := deps.systemctl("show", autoTimerName, "--property=UnitFileState", "--value")
-	nextValue, _ := deps.systemctl("show", autoTimerName, "--property=NextElapseUSecRealtime", "--value", "--timestamp=unix")
-	next := parseSystemdNextRun(nextValue)
-	return autoStatus{
-		Enabled:      serviceErr == nil && timerErr == nil && strings.TrimSpace(unitState) == "enabled",
-		DelaySeconds: delay, CurrentVersion: deps.current, NextRun: next,
-		LastRun: state.LastRun, LastInstalled: state.LastInstalled,
-		SkippedReleases: newestSkippedFirst(state.SkippedReleases), NeedsAttention: state.NeedsAttention,
-	}, nil
-}
-
-func parseSystemdNextRun(value string) *string {
-	value = strings.TrimSpace(value)
-	if value == "" || value == "n/a" {
-		return nil
-	}
-	if strings.HasPrefix(value, "@") {
-		seconds, err := strconv.ParseFloat(strings.TrimPrefix(value, "@"), 64)
-		if err == nil {
-			formatted := formatAutoTime(time.Unix(0, int64(seconds*float64(time.Second))))
-			return &formatted
-		}
-	}
-	layouts := []string{time.RFC3339, "Mon 2006-01-02 15:04:05 MST", "Mon 2006-01-02 15:04:05 MST -0700"}
-	for _, layout := range layouts {
-		if parsed, err := time.Parse(layout, value); err == nil {
-			formatted := formatAutoTime(parsed)
-			return &formatted
-		}
-	}
-	return nil
-}
-
-func printAutomaticUpdateStatus(status autoStatus, asJSON bool) {
-	if asJSON {
-		raw, _ := json.MarshalIndent(status, "", "  ")
-		fmt.Println(string(raw))
-		return
-	}
-	fmt.Printf("Automatic updates: %v\n", status.Enabled)
-	fmt.Printf("Delay: %s\n", time.Duration(status.DelaySeconds)*time.Second)
-	fmt.Printf("Current version: %s\n", status.CurrentVersion)
-	if status.NextRun == nil {
-		fmt.Println("Next run: not scheduled")
-	} else {
-		fmt.Println("Next run: " + *status.NextRun)
-	}
-	if status.LastRun != nil {
-		fmt.Printf("Last run: %s (%s): %s\n", status.LastRun.At, status.LastRun.Result, status.LastRun.Message)
-	}
-	if status.LastInstalled != nil {
-		fmt.Printf("Last installed: %s at %s\n", status.LastInstalled.Release, status.LastInstalled.At)
-	}
-	for _, skipped := range status.SkippedReleases {
-		fmt.Printf("Skipped: %s at %s: %s\n", skipped.Release, skipped.At, skipped.Reason)
-	}
-	if status.NeedsAttention != nil {
-		fmt.Printf("Needs attention: %s at %s\nRun: sudo anvil upgrade auto on\n", status.NeedsAttention.Reason, status.NeedsAttention.At)
-	}
-}
-
-func autoRunSummary(result autoRunResult) string {
-	if result.Result == "waiting" && result.EligibleAt != nil {
-		return fmt.Sprintf("automatic update: waiting: %s can be installed after %s", result.Release, formatAutoTime(*result.EligibleAt))
-	}
-	release := ""
-	if result.Release != "" {
-		release = result.Release + ": "
-	}
-	return fmt.Sprintf("automatic update: %s: %s%s", result.Result, release, result.Message)
-}
-
 func execSystemctl(args ...string) ([]byte, error) {
-	return exec.Command("systemctl", args...).CombinedOutput()
+	ctx, cancel := context.WithTimeout(context.Background(), systemctlCommandTimeout)
+	defer cancel()
+	return exec.CommandContext(ctx, "systemctl", args...).CombinedOutput()
 }
 
 func step(msg string) { fmt.Printf("\n[→] %s\n", msg) }
@@ -285,13 +282,16 @@ func fatal(msg string) {
 	os.Exit(1)
 }
 
-var deployAutoUpdateEnable = func() error {
-	return enableAutomaticUpdates(defaultAutoUpdateDelay, productionAutoUpdateDeps())
+var deployAcquireUpgradeLock = acquireUpgradeLock
+
+var deployAutoUpdateEnableLocked = func() error {
+	_, err := enableAutomaticUpdatesLocked(defaultAutoUpdateDelay, productionAutoUpdateDeps())
+	return err
 }
 
 func enableDeployAutoUpdate(enabled, dryRun bool) {
 	if enabled && !dryRun {
-		if err := deployAutoUpdateEnable(); err != nil {
+		if err := deployAutoUpdateEnableLocked(); err != nil {
 			fatal("enable automatic updates: " + err.Error())
 		}
 	}

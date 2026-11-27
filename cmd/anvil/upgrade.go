@@ -3,6 +3,7 @@ package main
 import (
 	"flag"
 	"fmt"
+	"path/filepath"
 	"time"
 
 	anvilversion "github.com/BSVanon/Anvil/internal/version"
@@ -43,6 +44,14 @@ func cmdUpgrade(args []string) {
 		}
 		return
 	}
+	var startIdentity binaryIdentity
+	if !*check {
+		var err error
+		startIdentity, err = installedBinaryIdentity(filepath.Join(*installDir, "anvil"))
+		if err != nil {
+			fatal("inspect installed binary: " + err.Error())
+		}
+	}
 
 	current := anvilversion.Version
 	target := resolveRelease(*version)
@@ -66,6 +75,13 @@ func cmdUpgrade(args []string) {
 		fatal("another anvil upgrade is running; try again when it finishes")
 	}
 	defer unlock()
+	lockedIdentity, err := installedBinaryIdentity(filepath.Join(*installDir, "anvil"))
+	if err != nil {
+		fatal("inspect installed binary after taking upgrade lock: " + err.Error())
+	}
+	if !startIdentity.equal(lockedIdentity) {
+		fatal("the installed binary changed while this command was starting; run it again")
+	}
 
 	fmt.Println("=== Anvil Upgrade ===")
 	fmt.Printf("  current:  %s\n", current)
@@ -82,21 +98,20 @@ func cmdUpgrade(args []string) {
 			fmt.Println("    Continuing only because --allow-unsigned was explicitly supplied.")
 		}
 		ok("SHA256 verified: " + verified.sha256[:16] + "...")
-		var applyErr error
-		applied, applyErr = applyVerifiedUpgrade(verified.tempPath, upgradeApplyOptions{
+		return applyVerifiedUpgrade(verified.tempPath, upgradeApplyOptions{
 			current: current, target: latest, installDir: *installDir, healthTimeout: *healthTimeout,
+			result: &applied,
 		})
-		return applyErr
 	})
 	if err != nil {
 		fatal(err.Error())
 	}
 
 	fmt.Println()
-	if !applied.doctorWarnings {
+	if !applied.doctorWarnings && !applied.warnings {
 		fmt.Printf("  Upgrade complete: %s → %s\n", current, latest)
 	} else {
-		fmt.Printf("  Upgrade partial: binary is %s but some issues need manual follow-up (see doctor output above)\n", latest)
+		fmt.Printf("  Upgrade partial: binary is %s but some issues need manual follow-up (see the warnings above)\n", latest)
 	}
 	fmt.Println()
 }

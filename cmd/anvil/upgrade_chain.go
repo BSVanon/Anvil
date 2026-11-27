@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -25,9 +26,10 @@ type chainUpgradeDeps struct {
 	current       string
 	binaryName    func() string
 	beforeInstall func()
+	identity      func(string) (binaryIdentity, error)
 	lock          func(string) (func(), bool, error)
 	chmod         func(string, os.FileMode) error
-	apply         func(string, upgradeApplyOptions) (upgradeApplyResult, error)
+	apply         func(string, upgradeApplyOptions) error
 }
 
 func upgradeVersionAllowed(current, target string, force bool) bool {
@@ -53,16 +55,27 @@ func upgradeFromChain(txid string, opts chainUpgradeOptions) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), binaryRequestLimit)
 	defer cancel()
-	return runUpgradeFromChain(ctx, txid, opts, chainUpgradeDeps{chainVerifyDeps: verifyDeps, current: anvilversion.Version, binaryName: binaryName, beforeInstall: assertRoot, lock: acquireUpgradeLock, chmod: os.Chmod, apply: applyVerifiedUpgrade})
+	return runUpgradeFromChain(ctx, txid, opts, chainUpgradeDeps{chainVerifyDeps: verifyDeps, current: anvilversion.Version, binaryName: binaryName, beforeInstall: assertRoot, identity: installedBinaryIdentity, lock: acquireUpgradeLock, chmod: os.Chmod, apply: applyVerifiedUpgrade})
 }
 
 func runUpgradeFromChain(ctx context.Context, txid string, opts chainUpgradeOptions, deps chainUpgradeDeps) error {
+	if deps.binaryName == nil || deps.identity == nil || deps.lock == nil || deps.chmod == nil || deps.apply == nil {
+		return errors.New("chain upgrade dependencies are incomplete")
+	}
+	// As on the GitHub path, the installed binary is noted before anything is
+	// fetched and compared again under the lock, so a process started from a
+	// binary that another upgrade has since replaced stops.
+	installedPath := filepath.Join(opts.installDir, "anvil")
+	var startIdentity binaryIdentity
+	if !opts.check {
+		var err error
+		if startIdentity, err = deps.identity(installedPath); err != nil {
+			return fmt.Errorf("inspect installed binary: %w", err)
+		}
+	}
 	manifest, signer, err := fetchVerifiedManifest(ctx, txid, deps.chainVerifyDeps)
 	if err != nil {
 		return err
-	}
-	if deps.binaryName == nil || deps.lock == nil || deps.chmod == nil || deps.apply == nil {
-		return errors.New("chain upgrade dependencies are incomplete")
 	}
 	name := deps.binaryName()
 	var selected *releasechain.ManifestBinary
@@ -94,6 +107,13 @@ func runUpgradeFromChain(ctx context.Context, txid string, opts chainUpgradeOpti
 			return errors.New("another anvil upgrade is running; try again when it finishes")
 		}
 		defer unlock()
+		lockedIdentity, err := deps.identity(installedPath)
+		if err != nil {
+			return fmt.Errorf("inspect installed binary after taking upgrade lock: %w", err)
+		}
+		if !startIdentity.equal(lockedIdentity) {
+			return errors.New("the installed binary changed while this command was starting; run it again")
+		}
 	}
 	verified, err := releasechain.VerifyBinaryParts(ctx, deps.fetcher, *selected, "")
 	if err != nil {
@@ -108,11 +128,11 @@ func runUpgradeFromChain(ctx context.Context, txid string, opts chainUpgradeOpti
 		return fmt.Errorf("make verified binary executable: %w", err)
 	}
 	fmt.Println("=== Anvil Upgrade (on chain) ===")
-	applied, err := deps.apply(verified.Path, upgradeApplyOptions{current: current, target: manifest.Tag, installDir: opts.installDir, healthTimeout: opts.healthTimeout})
-	if err != nil {
+	var applied upgradeApplyResult
+	if err := deps.apply(verified.Path, upgradeApplyOptions{current: current, target: manifest.Tag, installDir: opts.installDir, healthTimeout: opts.healthTimeout, result: &applied}); err != nil {
 		return err
 	}
-	if !applied.doctorWarnings {
+	if !applied.doctorWarnings && !applied.warnings {
 		fmt.Printf("\n  Upgrade complete: %s → %s\n\n", current, manifest.Tag)
 	} else {
 		fmt.Printf("\n  Upgrade partial: binary is %s but some issues need manual follow-up\n\n", manifest.Tag)

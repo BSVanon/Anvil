@@ -15,6 +15,7 @@ func automaticTestDeps(t *testing.T) (autoUpdateDeps, *autoLatestRelease, *time.
 	release := &autoLatestRelease{
 		Target:      releaseTarget{tag: "v3.7.1", binaryName: "anvil-linux-amd64", binaryURL: "tag/v3.7.1/anvil"},
 		PublishedAt: formatAutoTime(now.Add(-25 * time.Hour)),
+		ServerDate:  now,
 	}
 	root := t.TempDir()
 	deps := autoUpdateDeps{
@@ -23,11 +24,16 @@ func automaticTestDeps(t *testing.T) (autoUpdateDeps, *autoLatestRelease, *time.
 			statePath:  filepath.Join(root, "state", "state.json"),
 			lockPath:   filepath.Join(root, "upgrade.lock"),
 		},
-		now:       func() time.Time { return now },
-		current:   "3.7.0",
-		resolve:   func() (autoLatestRelease, error) { return *release, nil },
-		inspect:   func(releaseTarget) error { return nil },
-		upgrade:   func(releaseTarget, bool) (upgradeApplyResult, error) { return upgradeApplyResult{}, nil },
+		now:     func() time.Time { return now },
+		current: "3.7.0",
+		resolve: func() (autoLatestRelease, error) {
+			release.ServerDate = now
+			return *release, nil
+		},
+		inspect: func(releaseTarget) error { return nil },
+		upgrade: func(_ releaseTarget, _ bool, before func() error, _ func(string)) (upgradeApplyResult, error) {
+			return upgradeApplyResult{}, before()
+		},
 		lock:      func(string) (func(), bool, error) { return func() {}, true, nil },
 		systemctl: func(...string) (string, error) { return "", nil },
 		hasKeys:   func() error { return nil },
@@ -49,7 +55,10 @@ func TestAutomaticVersionEligibility(t *testing.T) {
 			deps, release, _ := automaticTestDeps(t)
 			deps.current, release.Target.tag = tt.current, tt.latest
 			called := false
-			deps.upgrade = func(releaseTarget, bool) (upgradeApplyResult, error) { called = true; return upgradeApplyResult{}, nil }
+			deps.upgrade = func(_ releaseTarget, _ bool, before func() error, _ func(string)) (upgradeApplyResult, error) {
+				called = true
+				return upgradeApplyResult{}, before()
+			}
 			if got := runAutomaticUpdate(defaultAutoUpdateDelay, deps); got.Result != tt.result {
 				t.Fatalf("result = %s, want %s (%s)", got.Result, tt.result, got.Message)
 			}
@@ -118,7 +127,7 @@ func TestAutomaticSignaturePrecheckFailuresDoNotDownloadBinary(t *testing.T) {
 			deps, _, _ := automaticTestDeps(t)
 			deps.inspect = func(releaseTarget) error { return signatureErr }
 			downloaded := false
-			deps.upgrade = func(releaseTarget, bool) (upgradeApplyResult, error) {
+			deps.upgrade = func(releaseTarget, bool, func() error, func(string)) (upgradeApplyResult, error) {
 				downloaded = true
 				return upgradeApplyResult{}, nil
 			}
@@ -135,9 +144,9 @@ func TestAutomaticPinsExactTagAndDisallowsUnsigned(t *testing.T) {
 	var inspected, installed string
 	allowUnsigned := true
 	deps.inspect = func(target releaseTarget) error { inspected = target.tag; return nil }
-	deps.upgrade = func(target releaseTarget, allow bool) (upgradeApplyResult, error) {
+	deps.upgrade = func(target releaseTarget, allow bool, before func() error, _ func(string)) (upgradeApplyResult, error) {
 		installed, allowUnsigned = target.tag, allow
-		return upgradeApplyResult{}, nil
+		return upgradeApplyResult{}, before()
 	}
 	got := runAutomaticUpdate(defaultAutoUpdateDelay, deps)
 	if got.Result != "installed" || inspected != release.Target.tag || installed != release.Target.tag || allowUnsigned {
@@ -162,7 +171,10 @@ func TestAutomaticSkipListPersistsUntilNewerLatest(t *testing.T) {
 		t.Fatal(err)
 	}
 	called := 0
-	deps.upgrade = func(releaseTarget, bool) (upgradeApplyResult, error) { called++; return upgradeApplyResult{}, nil }
+	deps.upgrade = func(_ releaseTarget, _ bool, before func() error, _ func(string)) (upgradeApplyResult, error) {
+		called++
+		return upgradeApplyResult{}, before()
+	}
 	if got := runAutomaticUpdate(defaultAutoUpdateDelay, deps); got.Result != "skipped" || called != 0 {
 		t.Fatalf("outcome=%+v calls=%d", got, called)
 	}
@@ -192,7 +204,17 @@ func TestAutomaticOutcomeClasses(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			deps, _, _ := automaticTestDeps(t)
-			deps.upgrade = func(releaseTarget, bool) (upgradeApplyResult, error) { return tt.run() }
+			deps.upgrade = func(_ releaseTarget, _ bool, before func() error, _ func(string)) (upgradeApplyResult, error) {
+				result, err := tt.run()
+				var binaryErr *newBinaryCheckError
+				var rollbackErr *cleanRollbackError
+				if err == nil || result.installBegan || errors.As(err, &binaryErr) || errors.As(err, &rollbackErr) {
+					if markerErr := before(); markerErr != nil {
+						return upgradeApplyResult{}, markerErr
+					}
+				}
+				return result, err
+			}
 			if got := runAutomaticUpdate(defaultAutoUpdateDelay, deps); got.Result != tt.want {
 				t.Fatalf("outcome=%+v want=%s", got, tt.want)
 			}
@@ -203,8 +225,11 @@ func TestAutomaticOutcomeClasses(t *testing.T) {
 func TestCleanRollbackReleaseIsRememberedAndNotRetried(t *testing.T) {
 	deps, _, _ := automaticTestDeps(t)
 	calls := 0
-	deps.upgrade = func(releaseTarget, bool) (upgradeApplyResult, error) {
+	deps.upgrade = func(_ releaseTarget, _ bool, before func() error, _ func(string)) (upgradeApplyResult, error) {
 		calls++
+		if err := before(); err != nil {
+			return upgradeApplyResult{}, err
+		}
 		return upgradeApplyResult{installBegan: true}, &cleanRollbackError{"rolled back and healthy"}
 	}
 	if got := runAutomaticUpdate(defaultAutoUpdateDelay, deps); got.Result != "skipped" {
@@ -221,7 +246,10 @@ func TestCleanRollbackReleaseIsRememberedAndNotRetried(t *testing.T) {
 
 func TestNeedsAttentionBlocksUntilAutoOn(t *testing.T) {
 	deps, _, _ := automaticTestDeps(t)
-	deps.upgrade = func(releaseTarget, bool) (upgradeApplyResult, error) {
+	deps.upgrade = func(_ releaseTarget, _ bool, before func() error, _ func(string)) (upgradeApplyResult, error) {
+		if err := before(); err != nil {
+			return upgradeApplyResult{}, err
+		}
 		return upgradeApplyResult{installBegan: true}, errors.New("migration failed")
 	}
 	if got := runAutomaticUpdate(defaultAutoUpdateDelay, deps); got.Result != "needs_attention" {
@@ -235,10 +263,12 @@ func TestNeedsAttentionBlocksUntilAutoOn(t *testing.T) {
 	deps.resolve = func() (autoLatestRelease, error) {
 		called = true
 		now := deps.now()
-		return autoLatestRelease{Target: releaseTarget{tag: "v3.7.2"}, PublishedAt: formatAutoTime(now.Add(-25 * time.Hour))}, nil
+		return autoLatestRelease{Target: releaseTarget{tag: "v3.7.2"}, PublishedAt: formatAutoTime(now.Add(-25 * time.Hour)), ServerDate: now}, nil
 	}
-	deps.upgrade = func(releaseTarget, bool) (upgradeApplyResult, error) { return upgradeApplyResult{}, nil }
-	if err := enableAutomaticUpdates(defaultAutoUpdateDelay, deps); err != nil {
+	deps.upgrade = func(_ releaseTarget, _ bool, before func() error, _ func(string)) (upgradeApplyResult, error) {
+		return upgradeApplyResult{}, before()
+	}
+	if _, err := enableAutomaticUpdates(defaultAutoUpdateDelay, deps); err != nil {
 		t.Fatal(err)
 	}
 	if got := runAutomaticUpdate(defaultAutoUpdateDelay, deps); got.Result != "installed" || !called {
@@ -249,7 +279,7 @@ func TestNeedsAttentionBlocksUntilAutoOn(t *testing.T) {
 func TestAutomaticFailureBackoffTimingsAndNewReleaseReset(t *testing.T) {
 	deps, release, now := automaticTestDeps(t)
 	deps.now = func() time.Time { return *now }
-	deps.upgrade = func(releaseTarget, bool) (upgradeApplyResult, error) {
+	deps.upgrade = func(releaseTarget, bool, func() error, func(string)) (upgradeApplyResult, error) {
 		return upgradeApplyResult{}, errors.New("download failed")
 	}
 	wants := []time.Duration{time.Hour, 2 * time.Hour, 4 * time.Hour, 8 * time.Hour, 16 * time.Hour, 24 * time.Hour}
@@ -275,7 +305,9 @@ func TestAutomaticFailureBackoffTimingsAndNewReleaseReset(t *testing.T) {
 		*now = next
 	}
 	release.Target.tag = "v3.7.2"
-	deps.upgrade = func(releaseTarget, bool) (upgradeApplyResult, error) { return upgradeApplyResult{}, nil }
+	deps.upgrade = func(_ releaseTarget, _ bool, before func() error, _ func(string)) (upgradeApplyResult, error) {
+		return upgradeApplyResult{}, before()
+	}
 	if got := runAutomaticUpdate(defaultAutoUpdateDelay, deps); got.Result != "installed" {
 		t.Fatalf("new release=%+v", got)
 	}

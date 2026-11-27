@@ -138,19 +138,19 @@ func TestReleaseChainFullRoundTrip(t *testing.T) {
 
 	installed := 0
 	rootChecked := false
-	upgradeDeps := chainUpgradeDeps{chainVerifyDeps: verifyDeps, current: "3.6.0", binaryName: func() string { return "anvil-linux-amd64" }, beforeInstall: func() { rootChecked = true }, lock: func(string) (func(), bool, error) { return func() {}, true, nil }, chmod: os.Chmod, apply: func(path string, opts upgradeApplyOptions) (upgradeApplyResult, error) {
+	upgradeDeps := chainUpgradeDeps{chainVerifyDeps: verifyDeps, current: "3.6.0", binaryName: func() string { return "anvil-linux-amd64" }, beforeInstall: func() { rootChecked = true }, identity: func(string) (binaryIdentity, error) { return binaryIdentity{}, nil }, lock: func(string) (func(), bool, error) { return func() {}, true, nil }, chmod: os.Chmod, apply: func(path string, opts upgradeApplyOptions) error {
 		installed++
 		raw, err := os.ReadFile(path)
 		if err != nil {
-			return upgradeApplyResult{}, err
+			return err
 		}
 		if !bytes.Equal(raw, f.binary) {
-			return upgradeApplyResult{}, fmt.Errorf("wrong install bytes")
+			return fmt.Errorf("wrong install bytes")
 		}
-		if opts.target != "v3.7.0" {
-			return upgradeApplyResult{}, fmt.Errorf("wrong target")
+		if opts.target != "v3.7.0" || opts.result == nil {
+			return fmt.Errorf("wrong target or no result")
 		}
-		return upgradeApplyResult{}, nil
+		return nil
 	}}
 	if err := runUpgradeFromChain(context.Background(), journal.ManifestTxid, chainUpgradeOptions{installDir: t.TempDir(), healthTimeout: time.Second}, upgradeDeps); err != nil {
 		t.Fatal(err)

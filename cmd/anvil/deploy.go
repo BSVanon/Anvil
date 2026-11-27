@@ -43,6 +43,9 @@ func cmdDeploy(args []string) {
 	skipHealth := fs.Bool("skip-health", false, "skip post-deploy health check")
 	autoUpdate := fs.Bool("auto-update", false, "enable signed automatic updates after deployment")
 	_ = fs.Parse(args)
+	if *autoUpdate && *skipHealth {
+		fatal("--auto-update cannot be used with --skip-health")
+	}
 	acmeAcceptTOSSet := false
 	acmeEmailSet := false
 	fs.Visit(func(f *flag.Flag) {
@@ -62,6 +65,14 @@ func cmdDeploy(args []string) {
 
 	if !*dryRun {
 		assertRoot()
+		unlock, acquired, err := deployAcquireUpgradeLock(productionAutoUpdatePaths.lockPath)
+		if err != nil {
+			fatal("take upgrade lock: " + err.Error())
+		}
+		if !acquired {
+			fatal("another anvil upgrade is running; deploy made no changes")
+		}
+		defer unlock()
 	}
 
 	fmt.Println("=== Anvil Deploy ===")
@@ -141,20 +152,24 @@ func cmdDeploy(args []string) {
 
 	step("Post-flight health check")
 	time.Sleep(5 * time.Second) // allow header sync to start
-	allHealthy := true
+	unhealthy := 0
 	for _, n := range nodeList {
 		port := apiPort(n)
 		if !healthCheck(port) {
-			allHealthy = false
+			unhealthy++
 		}
 	}
 
-	if !allHealthy {
+	if unhealthy > 0 {
 		fmt.Println("\n⚠ Some nodes did not pass health check. Run: anvil doctor -config /etc/anvil/node-a.toml")
 	} else {
 		ok("All nodes healthy")
 	}
 
+	if *autoUpdate && unhealthy > 0 {
+		fmt.Printf("deploy finished, but automatic updates were left off because %d node(s) were unhealthy; fix them, then run sudo anvil upgrade auto on\n", unhealthy)
+		os.Exit(1)
+	}
 	enableDeployAutoUpdate(*autoUpdate, false)
 	fmt.Println("\n=== Deploy complete ===")
 	fmt.Println("Monitor: journalctl -u anvil-a -f")

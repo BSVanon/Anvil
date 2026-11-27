@@ -22,7 +22,7 @@ type recordedUpgradeControl struct {
 	events []string
 }
 
-func (r *recordedUpgradeControl) deps(probe func(string) error) upgradeHealthDeps {
+func (r *recordedUpgradeControl) deps(probe func(string, string) error) upgradeHealthDeps {
 	now := time.Unix(1_700_000_000, 0)
 	return upgradeHealthDeps{
 		probe: probe,
@@ -62,7 +62,7 @@ func writeUpgradeBinaryPair(t *testing.T) (string, string) {
 func TestRestartedServicesHealthyKeepsUpgrade(t *testing.T) {
 	control := &recordedUpgradeControl{}
 	probes := make(map[string]int)
-	deps := control.deps(func(url string) error {
+	deps := control.deps(func(url, _ string) error {
 		probes[url]++
 		return nil
 	})
@@ -91,7 +91,7 @@ func TestUnresponsiveUpgradedServiceRestoresPreviousBinary(t *testing.T) {
 		t.Fatal(err)
 	}
 	control := &recordedUpgradeControl{}
-	deps := control.deps(func(url string) error {
+	deps := control.deps(func(url, _ string) error {
 		binary, err := os.ReadFile(destination)
 		if err != nil {
 			return err
@@ -141,7 +141,7 @@ func TestDaemonMigrationPreventsAutomaticHealthRollback(t *testing.T) {
 		t.Fatal(err)
 	}
 	control := &recordedUpgradeControl{}
-	deps := control.deps(func(string) error { return errors.New("API unavailable") })
+	deps := control.deps(func(string, string) error { return errors.New("API unavailable") })
 	deps.service.start = func(unit string) error {
 		control.events = append(control.events, "start "+unit)
 		f, err := os.OpenFile(marker, os.O_APPEND|os.O_WRONLY, 0)
@@ -185,7 +185,7 @@ func TestDaemonMigrationPreventsAutomaticHealthRollback(t *testing.T) {
 func TestUnreadableMigrationMarkerStartsServicesWithoutAutomaticRollback(t *testing.T) {
 	destination, backup := writeUpgradeBinaryPair(t)
 	control := &recordedUpgradeControl{}
-	deps := control.deps(func(string) error { return errors.New("API unavailable") })
+	deps := control.deps(func(string, string) error { return errors.New("API unavailable") })
 	plan := upgradeRestartPlan{
 		services:        []string{"anvil-a"},
 		endpoints:       map[string]string{"anvil-a": "http://a/status"},
@@ -216,7 +216,7 @@ func TestUnreadableMigrationMarkerStartsServicesWithoutAutomaticRollback(t *test
 func TestPreviousBinaryHealthFailureRequestsManualIntervention(t *testing.T) {
 	destination, backup := writeUpgradeBinaryPair(t)
 	control := &recordedUpgradeControl{}
-	deps := control.deps(func(url string) error {
+	deps := control.deps(func(url, _ string) error {
 		if strings.Contains(url, "b/status") {
 			return errors.New("API unavailable")
 		}
@@ -251,7 +251,7 @@ func TestPreviousBinaryHealthFailureRequestsManualIntervention(t *testing.T) {
 func TestMigrationPreventsAutomaticHealthRollback(t *testing.T) {
 	destination, backup := writeUpgradeBinaryPair(t)
 	control := &recordedUpgradeControl{}
-	deps := control.deps(func(string) error { return errors.New("API unavailable") })
+	deps := control.deps(func(string, string) error { return errors.New("API unavailable") })
 	plan := upgradeRestartPlan{
 		services:        []string{"anvil-a"},
 		endpoints:       map[string]string{"anvil-a": "http://a/status"},
@@ -285,7 +285,7 @@ func TestMigrationPreventsAutomaticHealthRollback(t *testing.T) {
 func TestServiceNotPreviouslyRunningRemainsUntouched(t *testing.T) {
 	control := &recordedUpgradeControl{}
 	var probed []string
-	deps := control.deps(func(url string) error {
+	deps := control.deps(func(url, _ string) error {
 		probed = append(probed, url)
 		return nil
 	})
@@ -353,7 +353,7 @@ func TestHealthProbeRequiresStatusOK(t *testing.T) {
 		}, nil
 	})}
 
-	err := probeUpgradeStatusWithClient(client, "http://127.0.0.1:9444/status")
+	err := probeUpgradeStatusWithClient(client, "http://127.0.0.1:9444/status", "v3.7.1")
 	if err == nil || !strings.Contains(err.Error(), "503 Service Unavailable") {
 		t.Fatalf("non-200 probe result = %v", err)
 	}

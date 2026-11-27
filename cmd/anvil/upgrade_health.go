@@ -2,11 +2,10 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -28,20 +27,27 @@ type upgradeClock struct {
 }
 
 type upgradeHealthDeps struct {
-	probe   func(string) error
+	probe   func(string, string) error
 	service upgradeServiceControl
 	clock   upgradeClock
 }
 
 type upgradeRestartPlan struct {
-	services        []string
-	endpoints       map[string]string
-	markerPaths     map[string]string
-	destination     string
-	backup          string
-	backupAvailable bool
-	migrationRan    bool
-	timeout         time.Duration
+	services         []string
+	endpoints        map[string]string
+	markerPaths      map[string]string
+	destination      string
+	backup           string
+	backupAvailable  bool
+	migrationRan     bool
+	timeout          time.Duration
+	targetVersion    string
+	previousVersion  string
+	mutationBoundary func(string)
+	// uncheckedIsWarning lets a manual upgrade restart a unit that has no
+	// readable health configuration; the caller reports it as not checked
+	// and the upgrade as partial. Automatic updates leave it false.
+	uncheckedIsWarning bool
 }
 
 type serviceHealthFailure struct {
@@ -66,8 +72,8 @@ func productionUpgradeHealthDeps() upgradeHealthDeps {
 	return upgradeHealthDeps{
 		probe: probeUpgradeStatus,
 		service: upgradeServiceControl{
-			start: func(unit string) error { return exec.Command("systemctl", "start", unit).Run() },
-			stop:  func(unit string) error { return exec.Command("systemctl", "stop", unit).Run() },
+			start: func(unit string) error { return runSystemctl("start", unit) },
+			stop:  func(unit string) error { return runSystemctl("stop", unit) },
 		},
 		clock: upgradeClock{now: time.Now, sleep: time.Sleep},
 	}
@@ -75,7 +81,7 @@ func productionUpgradeHealthDeps() upgradeHealthDeps {
 
 // serviceHealthEndpoints resolves each restarted unit's local /status endpoint
 // and migration marker from one config load. A missing or unreadable config is
-// returned as a per-unit error so the caller can warn and skip its health check.
+// returned as a per-unit error so the caller can report the unit as not checked.
 func serviceHealthEndpoints(systemdDir string, services []string) (map[string]string, map[string]string, map[string]error) {
 	paths := extractServiceConfigs(systemdDir, services)
 	endpoints := make(map[string]string, len(paths))
@@ -98,20 +104,30 @@ func serviceHealthEndpoints(systemdDir string, services []string) (map[string]st
 	return endpoints, markers, failures
 }
 
-func probeUpgradeStatus(url string) error {
+func probeUpgradeStatus(url, expected string) error {
 	client := &http.Client{Timeout: 5 * time.Second}
-	return probeUpgradeStatusWithClient(client, url)
+	return probeUpgradeStatusWithClient(client, url, expected)
 }
 
-func probeUpgradeStatusWithClient(client *http.Client, url string) error {
+func probeUpgradeStatusWithClient(client *http.Client, url, expected string) error {
 	resp, err := client.Get(url)
 	if err != nil {
 		return fmt.Errorf("GET %s: %w", url, err)
 	}
 	defer resp.Body.Close()
-	_, _ = io.Copy(io.Discard, resp.Body)
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("GET %s returned %s", url, resp.Status)
+	}
+	var status struct {
+		Version string `json:"version"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&status); err != nil {
+		return fmt.Errorf("GET %s returned invalid status JSON: %w", url, err)
+	}
+	running := strings.TrimPrefix(status.Version, "v")
+	want := strings.TrimPrefix(expected, "v")
+	if running == "" || running != want {
+		return fmt.Errorf("GET %s reported version %q, expected %q", url, status.Version, expected)
 	}
 	return nil
 }
@@ -123,7 +139,7 @@ func probeUpgradeStatusWithClient(client *http.Client, url string) error {
 // snapshot could not be read.
 func restartServicesWithHealth(plan upgradeRestartPlan, deps upgradeHealthDeps) error {
 	markerSnapshots, markerSnapshotErr := snapshotMigrationMarkers(plan.services, plan.markerPaths)
-	failures := startAndCheckUpgradeServices(plan.services, plan.endpoints, plan.timeout, deps)
+	failures := startAndCheckUpgradeServices(plan.services, plan.endpoints, plan.timeout, plan.targetVersion, plan.uncheckedIsWarning, plan.mutationBoundary, deps)
 	if len(failures) == 0 {
 		return nil
 	}
@@ -165,6 +181,7 @@ func restartServicesWithHealth(plan upgradeRestartPlan, deps upgradeHealthDeps) 
 		if err := deps.service.stop(unit); err != nil {
 			stopFailures[unit] = err
 		}
+		noteUpgradeMutation(plan.mutationBoundary, "rollback_service_stop:"+unit)
 	}
 	if err := os.Rename(plan.backup, plan.destination); err != nil {
 		return fmt.Errorf("upgrade health check failed: %s\n"+
@@ -172,8 +189,9 @@ func restartServicesWithHealth(plan upgradeRestartPlan, deps upgradeHealthDeps) 
 			"manual intervention required for units: %s",
 			failureDetail, err, strings.Join(failedUnits, ", "))
 	}
+	noteUpgradeMutation(plan.mutationBoundary, "rollback_binary_restored")
 
-	rollbackFailures := startAndCheckUpgradeServices(plan.services, plan.endpoints, plan.timeout, deps)
+	rollbackFailures := startAndCheckUpgradeServices(plan.services, plan.endpoints, plan.timeout, plan.previousVersion, plan.uncheckedIsWarning, plan.mutationBoundary, deps)
 	for _, unit := range plan.services {
 		if err, ok := stopFailures[unit]; ok {
 			rollbackFailures = append(rollbackFailures, serviceHealthFailure{
@@ -261,15 +279,16 @@ func formatMigrationMarkerChanges(changes []migrationMarkerChange) string {
 	return strings.Join(lines, "\n")
 }
 
-func startAndCheckUpgradeServices(services []string, endpoints map[string]string, timeout time.Duration, deps upgradeHealthDeps) []serviceHealthFailure {
+func startAndCheckUpgradeServices(services []string, endpoints map[string]string, timeout time.Duration, expectedVersion string, uncheckedIsWarning bool, boundary func(string), deps upgradeHealthDeps) []serviceHealthFailure {
 	startFailures := make(map[string]error)
 	for _, unit := range services {
 		if err := deps.service.start(unit); err != nil {
 			startFailures[unit] = err
 		}
+		noteUpgradeMutation(boundary, "service_start:"+unit)
 	}
 
-	probeFailures := waitForUpgradeHealth(services, endpoints, timeout, deps.probe, deps.clock)
+	probeFailures := waitForUpgradeHealth(services, endpoints, timeout, expectedVersion, deps.probe, deps.clock)
 	failures := make([]serviceHealthFailure, 0, len(probeFailures)+len(startFailures))
 	for _, unit := range services {
 		if err, failed := probeFailures[unit]; failed {
@@ -283,14 +302,19 @@ func startAndCheckUpgradeServices(services []string, endpoints map[string]string
 		if _, checked := endpoints[unit]; checked {
 			continue
 		}
-		if err, failed := startFailures[unit]; failed {
-			failures = append(failures, serviceHealthFailure{unit: unit, reason: fmt.Sprintf("systemctl start failed: %v", err)})
+		if _, startFailed := startFailures[unit]; !startFailed && uncheckedIsWarning {
+			continue
 		}
+		reason := "not checked: health configuration unavailable"
+		if err, failed := startFailures[unit]; failed {
+			reason = fmt.Sprintf("systemctl start failed: %v; %s", err, reason)
+		}
+		failures = append(failures, serviceHealthFailure{unit: unit, reason: reason})
 	}
 	return failures
 }
 
-func waitForUpgradeHealth(services []string, endpoints map[string]string, timeout time.Duration, probe func(string) error, clock upgradeClock) map[string]error {
+func waitForUpgradeHealth(services []string, endpoints map[string]string, timeout time.Duration, expectedVersion string, probe func(string, string) error, clock upgradeClock) map[string]error {
 	pending := make(map[string]bool, len(endpoints))
 	lastFailure := make(map[string]error, len(endpoints))
 	for _, unit := range services {
@@ -304,7 +328,7 @@ func waitForUpgradeHealth(services []string, endpoints map[string]string, timeou
 			if !pending[unit] {
 				continue
 			}
-			if err := probe(endpoints[unit]); err != nil {
+			if err := probe(endpoints[unit], expectedVersion); err != nil {
 				lastFailure[unit] = err
 			} else {
 				delete(pending, unit)

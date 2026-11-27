@@ -1,12 +1,11 @@
 package main
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"os"
-	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -18,8 +17,6 @@ const (
 	defaultAutoUpdateDelay = 24 * time.Hour
 	maxAutoUpdateDelay     = 720 * time.Hour
 )
-
-var stableReleaseTag = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+$`)
 
 type autoUpdatePaths struct {
 	systemdDir string
@@ -38,19 +35,23 @@ type autoLatestRelease struct {
 	PublishedAt string
 	Prerelease  bool
 	Draft       bool
+	ServerDate  time.Time
 }
 
 type autoUpdateDeps struct {
-	paths     autoUpdatePaths
-	now       func() time.Time
-	current   string
-	resolve   func() (autoLatestRelease, error)
-	inspect   func(releaseTarget) error
-	upgrade   func(releaseTarget, bool) (upgradeApplyResult, error)
-	lock      func(string) (func(), bool, error)
-	systemctl func(...string) (string, error)
-	hasKeys   func() error
-	owner     func(string) error
+	paths            autoUpdatePaths
+	now              func() time.Time
+	current          string
+	resolve          func() (autoLatestRelease, error)
+	inspect          func(releaseTarget) error
+	preflight        func() error
+	upgrade          func(releaseTarget, bool, func() error, func(string)) (upgradeApplyResult, error)
+	lock             func(string) (func(), bool, error)
+	systemctl        func(...string) (string, error)
+	hasKeys          func() error
+	owner            func(string) error
+	writeState       func(string, autoUpdateState, func(string) error) error
+	mutationBoundary func(string)
 }
 
 type autoRunResult struct {
@@ -71,18 +72,24 @@ func productionAutoUpdateDeps() autoUpdateDeps {
 			_, err := inspectReleaseSignature(target, artifactDeps)
 			return err
 		},
-		upgrade: func(target releaseTarget, allowUnsigned bool) (upgradeApplyResult, error) {
+		preflight: func() error {
+			return automaticUpgradePreflight("/etc/systemd/system", strictRunningAnvilServices)
+		},
+		upgrade: func(target releaseTarget, allowUnsigned bool, beforeApply func() error, boundary func(string)) (upgradeApplyResult, error) {
 			step("Downloading and verifying release")
 			var applied upgradeApplyResult
 			_, err := verifyReleaseThen(target, "", allowUnsigned, artifactDeps, func(verified verifiedRelease) error {
 				ok(fmt.Sprintf("Downloaded %s (%.1f MB)", target.tag, float64(verified.size)/(1024*1024)))
 				ok("Release signature verified: " + publicKeyHex(verified.signer))
 				ok("SHA256 verified: " + verified.sha256[:16] + "...")
-				var applyErr error
-				applied, applyErr = applyVerifiedUpgrade(verified.tempPath, upgradeApplyOptions{
+				if err := beforeApply(); err != nil {
+					return err
+				}
+				return applyVerifiedUpgrade(verified.tempPath, upgradeApplyOptions{
 					current: anvilversion.Version, target: target.tag, installDir: "/opt/anvil", healthTimeout: 300 * time.Second,
+					automatic: true, systemdDir: "/etc/systemd/system", runningServices: strictRunningAnvilServices,
+					result: &applied, mutationBoundary: boundary,
 				})
-				return applyErr
 			})
 			return applied, err
 		},
@@ -101,145 +108,190 @@ func productionAutoUpdateDeps() autoUpdateDeps {
 			}
 			return nil
 		},
-		owner: func(path string) error { return os.Chown(path, 0, 0) },
+		owner:      func(path string) error { return os.Chown(path, 0, 0) },
+		writeState: writeAutoUpdateState,
 	}
 }
 
 func resolveLatestAutoRelease() (autoLatestRelease, error) {
-	client := &http.Client{Timeout: 10 * time.Second}
-	resp, err := client.Get(githubAPI)
+	return resolveLatestAutoReleaseAt(githubAPI, githubDL, binaryName(), &http.Client{})
+}
+
+func resolveLatestAutoReleaseAt(apiURL, downloadBase, binary string, client *http.Client) (autoLatestRelease, error) {
+	metadata, err := fetchLatestReleaseMetadata(client, apiURL)
 	if err != nil {
-		return autoLatestRelease{}, fmt.Errorf("GitHub API request failed: %w", err)
+		return autoLatestRelease{}, err
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return autoLatestRelease{}, fmt.Errorf("GitHub API returned %d", resp.StatusCode)
+	tag, err := requireAutomaticMetadata(metadata)
+	if err != nil {
+		safeTag := ""
+		if metadata.TagName != nil {
+			safeTag = quotedUntrustedTag(*metadata.TagName)
+		}
+		return autoLatestRelease{Target: releaseTarget{tag: safeTag}}, err
 	}
-	var payload struct {
-		TagName     string `json:"tag_name"`
-		PublishedAt string `json:"published_at"`
-		Prerelease  bool   `json:"prerelease"`
-		Draft       bool   `json:"draft"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
-		return autoLatestRelease{}, fmt.Errorf("parse GitHub response: %w", err)
-	}
-	if payload.TagName == "" {
-		return autoLatestRelease{}, errors.New("no releases found on GitHub")
-	}
-	binary := binaryName()
-	base := strings.TrimRight(githubDL, "/") + "/" + payload.TagName + "/"
-	target := releaseTarget{
-		tag:          payload.TagName,
-		binaryName:   binary,
-		binaryURL:    base + binary,
-		checksumsURL: base + "checksums.txt",
-		signatureURL: base + "checksums.txt.sig",
-	}
-	return autoLatestRelease{Target: target, PublishedAt: payload.PublishedAt, Prerelease: payload.Prerelease, Draft: payload.Draft}, nil
+	return autoLatestRelease{
+		Target: releaseTargetForTag(tag, binary, downloadBase), PublishedAt: *metadata.PublishedAt,
+		Prerelease: *metadata.Prerelease, Draft: *metadata.Draft, ServerDate: metadata.ServerDate,
+	}, nil
 }
 
 func runAutomaticUpdate(delay time.Duration, deps autoUpdateDeps) autoRunResult {
-	now := deps.now().UTC()
-	state, err := readAutoUpdateState(deps.paths.statePath)
-	if err != nil {
-		return autoRunResult{Result: "failed", Message: err.Error()}
-	}
 	unlock, acquired, err := deps.lock(deps.paths.lockPath)
 	if err != nil {
-		return finishAutoRun(&state, autoRunResult{Result: "failed", Message: "take upgrade lock: " + err.Error()}, now, deps)
+		return autoRunResult{Result: "failed", Message: "take upgrade lock: " + err.Error()}
 	}
 	if !acquired {
-		return finishAutoRun(&state, autoRunResult{Result: "busy", Message: "another anvil upgrade is running"}, now, deps)
+		return autoRunResult{Result: "busy", Message: "another anvil upgrade is running"}
 	}
 	defer unlock()
+	state, err := readAutoUpdateState(deps.paths.statePath)
+	if err != nil {
+		return autoRunResult{Result: "needs_attention", Message: err.Error() + "; the state may hide an interrupted upgrade"}
+	}
+	decisionAt := deps.now().UTC()
+
+	if state.Installing != nil {
+		return autoRunResult{
+			Result: "needs_attention", Release: state.Installing.Release,
+			Message: fmt.Sprintf("an interrupted installation of %s from %s was recorded; check the services with 'anvil doctor', then run 'sudo anvil upgrade auto on'", state.Installing.Release, state.Installing.From),
+		}
+	}
 
 	if state.NeedsAttention != nil {
 		return finishAutoRun(&state, autoRunResult{
 			Result:  "needs_attention",
 			Message: state.NeedsAttention.Reason + "; run 'sudo anvil upgrade auto on' after correcting it",
-		}, now, deps)
+		}, deps.now().UTC(), deps, false)
 	}
 
 	release, err := deps.resolve()
 	if err != nil {
-		return failAutoRun(&state, "", "resolve latest release: "+err.Error(), now, deps)
+		return finishAutoRun(&state, autoRunResult{Result: "failed", Release: release.Target.tag, Message: "resolve latest release: " + err.Error()}, deps.now().UTC(), deps, false)
 	}
 	tag := release.Target.tag
-	if state.Failure != nil && state.Failure.Release != tag && semverCompare(tag, state.Failure.Release) > 0 {
-		state.Failure = nil
+	if err := anvilrelease.ValidTag(tag); err != nil {
+		safeTag := quotedUntrustedTag(tag)
+		return failAutoRun(&state, safeTag, "latest release tag "+safeTag+" is invalid: "+err.Error(), deps)
 	}
-	if state.Failure != nil && state.Failure.Release == tag {
-		if next, parseErr := time.Parse(time.RFC3339, state.Failure.NextTryAt); parseErr == nil && now.Before(next) {
-			return finishAutoRun(&state, autoRunResult{Result: "backing_off", Release: tag, Message: "retry after " + formatAutoTime(next)}, now, deps)
+	if release.ServerDate.IsZero() {
+		return failAutoRun(&state, tag, "GitHub response is missing a valid Date header", deps)
+	}
+	clockDifference := decisionAt.Sub(release.ServerDate.UTC())
+	if clockDifference < 0 {
+		clockDifference = -clockDifference
+	}
+	if clockDifference > time.Hour {
+		return failAutoRun(&state, tag, fmt.Sprintf("this server's clock differs from GitHub's by %s; fix the clock", clockDifference.Round(time.Second)), deps)
+	}
+	if state.Failure != nil && state.Failure.Release != tag {
+		if comparison, compareErr := semverCompare(tag, state.Failure.Release); compareErr == nil && comparison > 0 {
+			state.Failure = nil
 		}
 	}
-	if !stableReleaseTag.MatchString(tag) {
-		return failAutoRun(&state, tag, "latest release tag is not a stable vMAJOR.MINOR.PATCH tag", now, deps)
+	if state.Failure != nil && state.Failure.Release == tag {
+		if next, parseErr := time.Parse(time.RFC3339, state.Failure.NextTryAt); parseErr == nil && decisionAt.Before(next) {
+			return finishAutoRun(&state, autoRunResult{Result: "backing_off", Release: tag, Message: "retry after " + formatAutoTime(next)}, deps.now().UTC(), deps, false)
+		}
 	}
 	if release.Prerelease {
-		return failAutoRun(&state, tag, "latest release is marked prerelease", now, deps)
+		return failAutoRun(&state, tag, "latest release is marked prerelease", deps)
 	}
 	if release.Draft {
-		return failAutoRun(&state, tag, "latest release is marked draft", now, deps)
+		return failAutoRun(&state, tag, "latest release is marked draft", deps)
 	}
 	publishedAt, err := time.Parse(time.RFC3339, release.PublishedAt)
 	if err != nil {
-		return failAutoRun(&state, tag, "latest release has missing or invalid published_at", now, deps)
+		return failAutoRun(&state, tag, "latest release has missing or invalid published_at", deps)
 	}
 
-	comparison := semverCompare(tag, deps.current)
-	currentParts, latestParts := parseVersion(deps.current), parseVersion(tag)
+	comparison, err := semverCompare(tag, deps.current)
+	if err != nil {
+		return failAutoRun(&state, tag, "compare release versions: "+err.Error(), deps)
+	}
+	currentParts, err := parseSemverParts(deps.current)
+	if err != nil {
+		return failAutoRun(&state, tag, "parse current version: "+err.Error(), deps)
+	}
+	latestParts, err := parseSemverParts(tag)
+	if err != nil {
+		return failAutoRun(&state, tag, "parse latest version: "+err.Error(), deps)
+	}
 	if latestParts[0] > currentParts[0] {
-		return finishAutoRun(&state, autoRunResult{Result: "held_major", Release: tag, Message: "new major versions require a manual upgrade"}, now, deps)
+		return finishAutoRun(&state, autoRunResult{Result: "held_major", Release: tag, Message: "new major versions require a manual upgrade"}, deps.now().UTC(), deps, false)
 	}
 	if comparison <= 0 {
-		return finishAutoRun(&state, autoRunResult{Result: "up_to_date", Release: tag, Message: "running version is equal to or newer than latest"}, now, deps)
+		state.Failure = nil
+		return finishAutoRun(&state, autoRunResult{Result: "up_to_date", Release: tag, Message: "running version is equal to or newer than latest"}, deps.now().UTC(), deps, false)
 	}
 
 	eligibleAt := publishedAt.Add(delay).UTC()
-	if now.Before(eligibleAt) {
-		return finishAutoRun(&state, autoRunResult{Result: "waiting", Release: tag, EligibleAt: &eligibleAt, Message: "release delay has not elapsed"}, now, deps)
+	if decisionAt.Before(eligibleAt) {
+		return finishAutoRun(&state, autoRunResult{Result: "waiting", Release: tag, EligibleAt: &eligibleAt, Message: "release delay has not elapsed"}, deps.now().UTC(), deps, false)
 	}
 	if skipped, found := isSkipped(state, tag); found {
-		return finishAutoRun(&state, autoRunResult{Result: "skipped", Release: tag, Message: skipped.Reason}, now, deps)
+		return finishAutoRun(&state, autoRunResult{Result: "skipped", Release: tag, Message: skipped.Reason}, deps.now().UTC(), deps, false)
 	}
 	if err := deps.inspect(release.Target); err != nil {
-		return failAutoRun(&state, tag, "release signature pre-check failed: "+err.Error(), now, deps)
+		return failAutoRun(&state, tag, "release signature pre-check failed: "+err.Error(), deps)
 	}
-	applied, err := deps.upgrade(release.Target, false)
+	if deps.preflight != nil {
+		if err := deps.preflight(); err != nil {
+			return failAutoRun(&state, tag, "automatic-upgrade health preflight failed: "+err.Error(), deps)
+		}
+	}
+	installingWritten := false
+	beforeApply := func() error {
+		state.Installing = &autoInstalling{Release: tag, From: deps.current, StartedAt: formatAutoTime(deps.now().UTC())}
+		if err := writeAutoState(deps, state); err != nil {
+			state.Installing = nil
+			return fmt.Errorf("record installation in progress: %w", err)
+		}
+		installingWritten = true
+		return nil
+	}
+	applied, err := deps.upgrade(release.Target, false, beforeApply, deps.mutationBoundary)
+	if err == nil && !installingWritten {
+		return failAutoRun(&state, tag, "installer did not record installation in progress", deps)
+	}
+	if installingWritten {
+		state.Installing = nil
+	}
 	if err != nil {
 		var binaryErr *newBinaryCheckError
 		var rollbackErr *cleanRollbackError
 		switch {
 		case errors.As(err, &binaryErr):
-			rememberSkipped(&state, tag, err.Error(), now)
+			rememberSkipped(&state, tag, err.Error(), deps.now().UTC())
 			state.Failure = nil
-			return finishAutoRun(&state, autoRunResult{Result: "skipped", Release: tag, Message: err.Error()}, now, deps)
+			return finishAutoRun(&state, autoRunResult{Result: "skipped", Release: tag, Message: err.Error()}, deps.now().UTC(), deps, installingWritten)
 		case errors.As(err, &rollbackErr):
-			rememberSkipped(&state, tag, err.Error(), now)
+			rememberSkipped(&state, tag, err.Error(), deps.now().UTC())
 			state.Failure = nil
-			return finishAutoRun(&state, autoRunResult{Result: "skipped", Release: tag, Message: err.Error()}, now, deps)
-		case applied.installBegan:
-			state.NeedsAttention = &autoNeedsAttention{Reason: err.Error(), At: formatAutoTime(now)}
-			return finishAutoRun(&state, autoRunResult{Result: "needs_attention", Release: tag, Message: err.Error()}, now, deps)
+			return finishAutoRun(&state, autoRunResult{Result: "skipped", Release: tag, Message: err.Error()}, deps.now().UTC(), deps, installingWritten)
+		case installingWritten || applied.installBegan:
+			eventAt := deps.now().UTC()
+			state.NeedsAttention = &autoNeedsAttention{Reason: err.Error(), At: formatAutoTime(eventAt)}
+			return finishAutoRun(&state, autoRunResult{Result: "needs_attention", Release: tag, Message: err.Error()}, eventAt, deps, true)
 		default:
-			return failAutoRun(&state, tag, err.Error(), now, deps)
+			return failAutoRun(&state, tag, err.Error(), deps)
 		}
 	}
 
 	state.Failure = nil
 	result := "installed"
 	message := "upgrade installed successfully"
-	if applied.doctorWarnings {
+	if applied.doctorWarnings || applied.warnings {
 		result = "installed_with_warnings"
-		message = "upgrade installed; doctor reported unresolved issues"
+		message = "upgrade installed with warnings"
 	}
-	state.LastInstalled = &autoLastInstalled{Release: tag, At: formatAutoTime(now)}
-	return finishAutoRun(&state, autoRunResult{Result: result, Release: tag, Message: message}, now, deps)
+	eventAt := deps.now().UTC()
+	state.LastInstalled = &autoLastInstalled{Release: tag, At: formatAutoTime(eventAt)}
+	return finishAutoRun(&state, autoRunResult{Result: result, Release: tag, Message: message}, eventAt, deps, true)
 }
 
-func failAutoRun(state *autoUpdateState, release, message string, now time.Time, deps autoUpdateDeps) autoRunResult {
+func failAutoRun(state *autoUpdateState, release, message string, deps autoUpdateDeps) autoRunResult {
+	eventAt := deps.now().UTC()
 	count := 1
 	if state.Failure != nil && state.Failure.Release == release {
 		count = state.Failure.Count + 1
@@ -251,32 +303,70 @@ func failAutoRun(state *autoUpdateState, release, message string, now time.Time,
 	if hours > 24 {
 		hours = 24
 	}
-	state.Failure = &autoFailureState{Release: release, Count: count, NextTryAt: formatAutoTime(now.Add(time.Duration(hours) * time.Hour))}
-	return finishAutoRun(state, autoRunResult{Result: "failed", Release: release, Message: message}, now, deps)
+	state.Failure = &autoFailureState{Release: release, Count: count, NextTryAt: formatAutoTime(eventAt.Add(time.Duration(hours) * time.Hour))}
+	return finishAutoRun(state, autoRunResult{Result: "failed", Release: release, Message: message}, eventAt, deps, false)
 }
 
-func finishAutoRun(state *autoUpdateState, result autoRunResult, now time.Time, deps autoUpdateDeps) autoRunResult {
+func finishAutoRun(state *autoUpdateState, result autoRunResult, eventAt time.Time, deps autoUpdateDeps, installationStarted bool) autoRunResult {
 	var eligible *string
 	if result.EligibleAt != nil {
 		formatted := formatAutoTime(*result.EligibleAt)
 		eligible = &formatted
 	}
-	state.LastRun = &autoLastRun{At: formatAutoTime(now), Result: result.Result, Release: result.Release, EligibleAt: eligible, Message: result.Message}
-	if err := writeAutoUpdateState(deps.paths.statePath, *state, deps.owner); err != nil {
-		return autoRunResult{Result: "failed", Release: result.Release, Message: "write automatic-update state: " + err.Error()}
+	state.LastRun = &autoLastRun{At: formatAutoTime(eventAt), Result: result.Result, Release: result.Release, EligibleAt: eligible, Message: result.Message}
+	if err := writeAutoState(deps, *state); err != nil {
+		message := result.Message + "; persist automatic-update outcome: " + err.Error()
+		if installationStarted {
+			return autoRunResult{Result: "needs_attention", Release: result.Release, Message: message}
+		}
+		return autoRunResult{Result: "failed", Release: result.Release, Message: message}
 	}
 	return result
 }
 
-func semverCompare(a, b string) int {
-	ap, bp := parseVersion(a), parseVersion(b)
+func writeAutoState(deps autoUpdateDeps, state autoUpdateState) error {
+	writer := deps.writeState
+	if writer == nil {
+		writer = writeAutoUpdateState
+	}
+	return writer(deps.paths.statePath, state, deps.owner)
+}
+
+func semverCompare(a, b string) (int, error) {
+	ap, err := parseSemverParts(a)
+	if err != nil {
+		return 0, fmt.Errorf("parse %q: %w", a, err)
+	}
+	bp, err := parseSemverParts(b)
+	if err != nil {
+		return 0, fmt.Errorf("parse %q: %w", b, err)
+	}
 	for i := 0; i < 3; i++ {
 		if ap[i] < bp[i] {
-			return -1
+			return -1, nil
 		}
 		if ap[i] > bp[i] {
-			return 1
+			return 1, nil
 		}
 	}
-	return 0
+	return 0, nil
+}
+
+func parseSemverParts(version string) ([3]uint64, error) {
+	var parsed [3]uint64
+	parts := strings.Split(strings.TrimPrefix(version, "v"), ".")
+	if len(parts) != 3 {
+		return parsed, errors.New("version must contain exactly three numeric components")
+	}
+	for i, part := range parts {
+		if part == "" {
+			return parsed, fmt.Errorf("component %d is empty", i+1)
+		}
+		value, err := strconv.ParseUint(part, 10, 64)
+		if err != nil {
+			return parsed, fmt.Errorf("component %d: %w", i+1, err)
+		}
+		parsed[i] = value
+	}
+	return parsed, nil
 }

@@ -8,12 +8,10 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
-	"os/exec"
 	"runtime"
 	"strings"
 	"time"
 
-	"github.com/BSVanon/Anvil/internal/diagnostics"
 	anvilrelease "github.com/BSVanon/Anvil/internal/release"
 	anvilversion "github.com/BSVanon/Anvil/internal/version"
 )
@@ -50,14 +48,14 @@ func binaryName() string {
 // restart it on the new binary — the orphan kill we do first should let it
 // come up cleanly.
 func runningAnvilServices() []string {
-	states, err := diagnostics.EnumerateAnvilServices()
+	states, err := enumerateUpgradeServices(false)
 	if err != nil {
 		// Fall back to the historical hardcoded list if enumeration fails
 		// (e.g. systemctl not installed in a test env). Preserves the prior
 		// behavior exactly.
 		var running []string
 		for _, svc := range []string{"anvil-a", "anvil-b"} {
-			out, err := exec.Command("systemctl", "is-active", svc).Output()
+			out, err := combinedOutputWithTimeout(systemctlCommandTimeout, "systemctl", "is-active", svc)
 			if err == nil && strings.TrimSpace(string(out)) == "active" {
 				running = append(running, svc)
 			}
@@ -137,14 +135,14 @@ func fileSHA256(path string) (string, error) {
 // killZombieOnPort finds and kills any process listening on the given port.
 // Handles the case where systemctl stop misses processes started outside systemd.
 func killZombieOnPort(port string) {
-	out, err := exec.Command("fuser", fmt.Sprintf("%s/tcp", port)).Output()
+	out, err := combinedOutputWithTimeout(systemctlCommandTimeout, "fuser", fmt.Sprintf("%s/tcp", port))
 	if err != nil || len(out) == 0 {
 		return // nothing on this port
 	}
 	pids := strings.Fields(strings.TrimSpace(string(out)))
 	for _, pid := range pids {
 		fmt.Printf("    killing zombie PID %s on port %s\n", pid, port)
-		_ = exec.Command("kill", "-9", pid).Run()
+		_, _ = combinedOutputWithTimeout(systemctlCommandTimeout, "kill", "-9", pid)
 	}
 	time.Sleep(500 * time.Millisecond)
 }
