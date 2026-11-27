@@ -119,7 +119,15 @@ url = "https://arc.gorillapool.io"
 #
 # Setting one or more [[arc.broadcasters]] entries replaces the whole default
 # list. ARC and BSV Broadcaster require url. The three txid-only services use
-# their [providers] base URL when url is omitted. API keys are optional.
+# their [providers] base URL when url is omitted. API keys are optional; put
+# credentials in api_key, not the URL (URLs with userinfo are refused).
+# A transport/read failure or timeout cools a broadcaster down for 60 seconds;
+# HTTP 429/5xx does too, except BananaBlocks' defined pending response.
+# Direct-payment submissions have a 20-second total budget; only a response
+# naming the submitted txid counts, and a matching REJECTED response stops the
+# ordered list.
+# Configured API keys of four or more characters are redacted from provider
+# response text before it reaches errors or logs.
 #
 # Kinds:
 #   arc             ARC lifecycle API; sends raw or Extended Format bytes

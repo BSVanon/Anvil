@@ -97,6 +97,12 @@ Current versions accept only canonical `vMAJOR.MINOR.PATCH` release tags (while 
 
 Release metadata has a 30-second request deadline and strict size limits: 1 MiB for the GitHub API response, 64 KiB for `checksums.txt`, and 4 KiB for its signature. Binary downloads are streamed to disk, limited to 256 MiB, given 30 minutes overall, and stopped after two minutes without body data.
 
+Upgrades download into the system temporary directory (`TMPDIR`, usually
+`/tmp`). A GitHub upgrade needs room for one binary, at most 256 MiB. An
+on-chain upgrade keeps compressed and unpacked copies there, at most 512 MiB
+total. If `/tmp` is small, use `sudo TMPDIR=/path/with/room anvil upgrade`;
+`sudo` does not preserve your own `TMPDIR`.
+
 A first installation cannot be checked by a copy of Anvil that is not installed yet. Likewise, the first upgrade from a version without signed-release support cannot perform this check; verify that transition through the same trusted channel used for the original install. Later upgrades enforce signatures by default.
 
 An unsigned legacy release can be installed only when it is older than `v3.7.0` and its signature asset is absent. For example:

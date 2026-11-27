@@ -138,8 +138,10 @@ contains data directories, wallet records, logs, or TLS/ACME keys and
 certificates. Move wallet funds before replacement if the node holds funds; the
 identity alone cannot restore the wallet's transaction and output records.
 
-These commands are supported for Linux servers. Other platforms are kept
-buildable, but are not supported identity migration targets. Treat the TOML as
+These commands are supported for Linux servers. On non-Linux builds, both
+identity export and import need `--passphrase-stdin`; terminal passphrase entry
+is unavailable. Other platforms are kept buildable, but are not supported
+identity migration targets. Treat the TOML as
 trusted operational input: knowing the bundle passphrase does not prove who
 created it. Import only a bundle exported from your own server. Settings move
 as they are, including listener, data, TLS, content, and sites-file paths; every

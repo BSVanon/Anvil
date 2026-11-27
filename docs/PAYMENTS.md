@@ -100,6 +100,18 @@ answers to `SEEN_ON_NETWORK`. This is node/mempool admission, not a block
 confirmation; only a proof-checked `MINED` answer is confirmation.
 Legacy TAAL settings remain compatible but are deprecated.
 
+A direct-payment broadcast has a 20-second budget, including failover. A
+transport failure, timeout, or response-read error puts that broadcaster on a
+60-second cooldown; HTTP 429/5xx does too, except BananaBlocks' defined
+pending response. An answer counts only when it names the submitted txid; a
+mismatched answer does not count and can advance the walk to the next
+broadcaster. A matching `REJECTED` answer is conclusive and ends the walk rather than trying
+later broadcasters. Configured API keys of four or more characters are
+redacted from provider response text before it reaches errors or logs.
+
+Broadcaster URLs must not contain credentials. Put a credential in `api_key`;
+URLs with userinfo are refused when the configuration is loaded.
+
 The node accepts a direct payment only when the broadcaster reports that the
 network accepted it:
 `SEEN_ON_NETWORK` or `MINED`. `REJECTED` is an outright refusal with 402 and

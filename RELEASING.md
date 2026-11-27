@@ -44,13 +44,20 @@ cd dist && sha256sum -c checksums.txt
 
 ### 4. Sign and verify the checksum manifest
 
-Sign on an offline machine that holds the WIF outside every repository. Copy `checksums.txt` to that machine and run:
+Sign on an offline machine that holds the WIF outside every repository. To
+make a new signing key, run `anvil release keygen --out FILE`; it creates a
+new private-key file and prints its public key. `anvil release keys` prints
+the public keys trusted by the built binary. Copy `checksums.txt` to the
+offline machine and run:
 
 ```bash
-anvil release sign --key <file> --tag vX.Y.Z checksums.txt
+anvil release sign --key <file> --tag vX.Y.Z [--out FILE] [--force] checksums.txt
 ```
 
-Copy only `checksums.txt.sig` back to `dist/`. Never put the WIF in this repository (or any repository); the later `git add -A` would otherwise stage it.
+Without `--out`, the signature is `checksums.txt.sig`; use `--force` only to
+replace an existing signature. Copy only `checksums.txt.sig` (or the selected
+output file) back to `dist/`. Never put the WIF in this repository (or any
+repository); the later `git add -A` would otherwise stage it.
 
 Verify with the built binary and its compiled-in keys, without `--key`:
 
@@ -78,6 +85,27 @@ Use a separate, disposable funding key. Never fund or pass the offline release-s
    anvil release verify-chain <manifest-txid>
    ```
 5. Put the manifest txid in the GitHub release notes.
+
+`anvil release publish` accepts `--sat-per-kb N` to set the fee rate,
+`--change-address ADDRESS` for change, `--work DIR` for its private working
+files, and `--config FILE` to use that node TOML's broadcaster list (and its
+first ARC policy when selecting a rate). `--part-size N` sets compressed bytes
+per part; it accepts 1,000 through 400,000 and defaults to 400,000. A smaller
+part size increases the transaction count. A binary may have at most 1,024
+parts; if it does not fit, the command reports the smallest part size that
+does. The plan prints `part size`, and its `next:` command retains both the
+part size and work directory.
+
+Publishing keeps `publish-journal.json` and `publish-transactions/` under
+`--work`, which defaults to `<dir>/onchain-<tag>`. On Unix, this directory and
+its transaction directory must be private and owned by the effective user;
+otherwise publishing is refused. The journal is authenticated with the funding
+key. If an interruption leaves work behind, rerun the same command with the
+original `--funding-tx`: it resumes from that journal without rebuilding or
+re-signing. A different `--part-size` or any other conflicting publish flag is
+refused. Before broadcasting (including on resume), confirmation names the
+release and manifest txid, the pending transaction count, and the exact
+satoshis still to spend.
 
 ### 6. Update every hardcoded version/install pin
 
