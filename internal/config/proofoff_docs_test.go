@@ -36,7 +36,6 @@ func TestPaymentDocumentationDescribesProofRemovalContract(t *testing.T) {
 	example := read("../../anvil.example.toml")
 	assertContains("example configuration", example,
 		"x402_proof_scheme = false",
-		"Set x402_proof_scheme = true",
 		"ERR_PAYMENT_REQUIRED",
 		"ERR_PROOF_PAYMENT_UNAVAILABLE",
 		"no challenge coin is minted",

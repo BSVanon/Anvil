@@ -51,7 +51,7 @@ Node ──pays──► App (separate transaction, node's own funds, node's own
 
 ### Model 2: App as Direct Merchant (x402 passthrough)
 
-The app embeds its own payee locking script in the envelope metadata. When a consumer queries that topic, Anvil's x402 challenge uses the **app's payee script**, not the node's. Payment goes directly from consumer to app on-chain. The node verifies the TX structure but never touches the funds.
+The app embeds its own payee locking script in the envelope metadata. When a consumer queries that topic, Anvil's 402 response uses the **app's payee script**, not the node's. Payment goes directly from consumer to app on-chain. The node verifies the TX structure but never touches the funds.
 
 **Payment flow:**
 ```
@@ -64,8 +64,8 @@ Node = verification only, zero fund contact
 **Implementation (new):**
 - Envelope metadata gains optional fields: `payee_locking_script_hex`, `price_sats`
 - x402 middleware checks: if the topic's envelopes carry a payee script, use it instead of the node's
-- All other verification is identical (nonce UTXO, amount, request binding)
-- Node's wallet is not involved in the payment output — only in nonce UTXO minting
+- All other verification is identical (payment amount, output ownership, ARC acceptance)
+- Node's wallet is not involved in the payment output, or in verifying it — the app's script is checked directly, with nothing minted or held by the node
 
 **Use case:** An oracle publishes rates and wants to charge per-query. The oracle controls its own keys and receives payment directly. The node operator provides infrastructure for free or charges separately (see Model 3).
 
@@ -83,18 +83,20 @@ Consumer ──pays──► Node + App (one TX, two outputs, each party's own s
 **Why it's clean:** Funds never pool. Each party receives directly from the consumer in the same atomic transaction. No custodial relationship exists at any point. This is a marketplace fee model enforced on-chain.
 
 **Implementation (new):**
-- x402 challenge includes both payee scripts and both prices:
+- The 402 response includes both payee scripts and both prices:
   ```json
   {
+    "amount_sats": 60,
+    "accepts": ["X-Bsv-Payment"],
+    "code": "ERR_PAYMENT_REQUIRED",
     "payees": [
       { "role": "infrastructure", "locking_script_hex": "76a914<node>88ac", "amount_sats": 10 },
       { "role": "content",        "locking_script_hex": "76a914<app>88ac",  "amount_sats": 50 }
-    ],
-    "nonce_utxo": { ... }
+    ]
   }
   ```
 - Verification checks that the TX has outputs paying each script >= each amount
-- Node's wallet mints the nonce UTXO (1 sat overhead, same as today)
+- Node receives its own share directly, as one more entry in `payees` — the same path Model 1 uses, with nothing minted
 - App's price and script come from envelope metadata
 
 **Use case:** Node charges 10 sats for serving the request (bandwidth, storage, infrastructure). Oracle charges 50 sats for the data itself. Consumer pays 60 sats total in one transaction, each party receives directly.
@@ -211,24 +213,24 @@ The prohibitions are not config options. They are not toggleable. They are enfor
 
 ---
 
-## x402 Middleware Changes
+## Payment Middleware Behavior
 
-The existing x402 middleware (`payment.go`) needs these extensions:
+The x402 middleware (`payment.go`) implements this behavior:
 
-### Challenge generation
+### 402 response
 1. Check if the requested topic has envelopes with `monetization` metadata
 2. If `model: "passthrough"` → use app's payee script, app's price
 3. If `model: "split"` → include both node's and app's payee scripts and prices
 4. If `model: "token"` → skip x402, check for credential header instead
 5. If no monetization → use node's payee script and node's price (today's behavior)
 
-### Proof verification
+### Payment verification
 1. For passthrough: verify TX output pays app's script >= app's price
 2. For split: verify TX has outputs paying BOTH scripts >= BOTH prices
-3. Nonce UTXO verification is unchanged (always node-minted)
+3. Every direct payment must be accepted by ARC before any payee is treated as paid, and a mined payment must be proven against this node's own header (`verifyDirectPayment`, `payment_arc.go`) — there is no nonce step
 
 ### Key invariant
-**The node's wallet is only ever used for nonce UTXO minting.** Payment outputs go to whoever the challenge specified — node, app, or both. The node never receives-and-forwards.
+**The node's wallet is only ever used for the node's own BRC-121 payments (Model 1); it plays no part in an app's passthrough or split payment.** Payment outputs go to whoever the payment offer named — node, app, or both, each paid directly by the consumer. The node never receives-and-forwards.
 
 ---
 

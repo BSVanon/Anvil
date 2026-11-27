@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/BSVanon/Anvil/internal/txrelay"
 )
 
 // This file pins the 402 response for every payment path that survives the
@@ -95,9 +97,11 @@ func TestGoldenXBsvPaymentSucceeds(t *testing.T) {
 // TestGoldenX402ProofHeaderIsTreatedAsNoPayment pins the two shapes a
 // request carrying a non-empty X402-Proof can arrive in — alone, and
 // alongside a valid X-Bsv-Payment — and confirms both get exactly the same
-// answer: 402, ERR_PROOF_PAYMENT_UNAVAILABLE, the fixed description, no
-// X402-Receipt, no X402-Challenge, and the wrapped handler never runs. (An
-// X402-Proof header set to the empty string is indistinguishable, at
+// answer: 402, ERR_PROOF_PAYMENT_UNAVAILABLE, the fixed description, an
+// Accepts naming only X-Bsv-Payment, no X402-Receipt, no X402-Challenge, the
+// wrapped handler never runs, and — the case that matters most for the
+// second shape, since it is the one with a payment attached — ARC is never
+// called. (An X402-Proof header set to the empty string is indistinguishable, at
 // r.Header.Get, from the header being absent, so it takes the ordinary
 // unpaid-offer path covered by TestGoldenUnpaidRequestGetsDirectPaymentOffer
 // — not this one.) This is the one branch that must be identical before and
@@ -119,7 +123,19 @@ func TestGoldenX402ProofHeaderIsTreatedAsNoPayment(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			pg := goldenGate(t, 100)
-			pg.arcClient = mockARCServer(t)
+			// A real, working ARC client, counting calls — not
+			// mockARCServer's, so "ARC never called" below is a check that
+			// could actually fail, not one that passes vacuously because
+			// nothing was wired to receive a call.
+			var arcCalls int
+			arcSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				arcCalls++
+				w.WriteHeader(http.StatusOK)
+				_ = json.NewEncoder(w).Encode(txrelay.ARCResponse{TxID: submittedTxID(t, r), Status: "SEEN_ON_NETWORK"})
+			}))
+			t.Cleanup(arcSrv.Close)
+			pg.arcClient = txrelay.NewARCClient(arcSrv.URL, "")
+
 			req := httptest.NewRequest(http.MethodGet, "/status", nil)
 			req.Host = "localhost"
 			req.Header.Set(HeaderX402Proof, tc.proof)
@@ -138,12 +154,18 @@ func TestGoldenX402ProofHeaderIsTreatedAsNoPayment(t *testing.T) {
 			if w.Header().Get(HeaderX402Receipt) != "" || w.Header().Get("X402-Challenge") != "" {
 				t.Fatal("got a receipt or challenge header for a request carrying X402-Proof")
 			}
+			if arcCalls != 0 {
+				t.Fatalf("ARC was called %d times for a request carrying X402-Proof", arcCalls)
+			}
 			var offer directPaymentOffer
 			if err := json.Unmarshal(w.Body.Bytes(), &offer); err != nil {
 				t.Fatalf("decode offer: %v", err)
 			}
 			if offer.Code != codeProofPaymentUnavailable || offer.Description != "proof payments aren't offered by this node" {
 				t.Fatalf("offer = %+v, want code %s and the fixed description", offer, codeProofPaymentUnavailable)
+			}
+			if len(offer.Accepts) != 1 || offer.Accepts[0] != HeaderBSVPayment {
+				t.Fatalf("offer.Accepts = %v, want [%s]", offer.Accepts, HeaderBSVPayment)
 			}
 		})
 	}

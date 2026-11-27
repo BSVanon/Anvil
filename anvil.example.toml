@@ -296,17 +296,15 @@ payment_satoshis = 0              # x402 price per request (0 = free, experiment
 # explorer_origin = ""             # fallback origin used when the explorer catalog is empty
 # nonce_pool_size = 100            # removed in v3.7.0 with the X402-Proof scheme; now ignored
 
-# X402-Proof, and the mint budget below for it, were removed in v3.7.0:
-# no challenge coin is minted, on any node. An unpaid request gets
-# ERR_PAYMENT_REQUIRED; a request that still sends X402-Proof gets
-# ERR_PROOF_PAYMENT_UNAVAILABLE instead of verification. The three settings
-# below still parse, so an old anvil.toml keeps loading, but none of them
-# does anything now; the node warns once at startup for each one set to a
-# non-default value. Set x402_proof_scheme = true and the warning also
-# explains that those requests now get the normal payment challenge.
+# X402-Proof was removed in v3.7.0: no challenge coin is minted, on any
+# node. An unpaid request gets ERR_PAYMENT_REQUIRED; a request that still
+# sends X402-Proof gets ERR_PROOF_PAYMENT_UNAVAILABLE instead of
+# verification. The settings below still parse, so an old anvil.toml keeps
+# loading, but none of them does anything now; the node warns once at
+# startup for each one set to a non-default value.
 x402_proof_scheme = false
-x402_mint_burst = 10               # ignored; kept only so old configs keep loading
-x402_mints_per_minute = 2          # ignored; kept only so old configs keep loading
+# x402_mint_burst = 10             # removed in v3.7.0 with the X402-Proof scheme; now ignored
+# x402_mints_per_minute = 2        # removed in v3.7.0 with the X402-Proof scheme; now ignored
 
 # Non-custodial app payment models.
 # These control which payment flows third-party apps can use.

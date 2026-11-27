@@ -22,8 +22,9 @@ type directPaymentOffer struct {
 	Description           string   `json:"description,omitempty"`
 }
 
-// issueDirectPaymentOffer applies the same request-footprint bound as proof
-// challenge issuance, then advertises only the challenge-free payment path.
+// issueDirectPaymentOffer bounds the request's footprint (challengeFootprint,
+// payment_pending.go) before keeping any of it, then advertises only the
+// challenge-free X-Bsv-Payment path.
 func (pg *PaymentGate) issueDirectPaymentOffer(w http.ResponseWriter, r *http.Request, payees []Payee, code, description string) {
 	if n := challengeFootprint(r, payees); n > maxChallengeFootprint {
 		writeError(w, http.StatusBadRequest, fmt.Sprintf(

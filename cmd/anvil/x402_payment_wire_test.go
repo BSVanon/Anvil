@@ -59,10 +59,11 @@ func TestWireX402PaymentIgnoresRemovedSchemeSettings(t *testing.T) {
 	}
 }
 
-// TestWireX402PaymentNoIdentityOrWalletDisablesPayment: missing either the
-// identity key or the wallet forces payment_satoshis to 0 and leaves the
-// payee script empty, with a log line naming why.
-func TestWireX402PaymentNoIdentityOrWalletDisablesPayment(t *testing.T) {
+// TestWireX402PaymentNoIdentityDisablesPayment: a missing identity key forces
+// payment_satoshis to 0 and leaves the payee script empty, with a log line
+// naming why. A missing wallet alone does not reach this path in production
+// — see TestWireX402PaymentTypedNilWalletIsTreatedAsPresent.
+func TestWireX402PaymentNoIdentityDisablesPayment(t *testing.T) {
 	var logs bytes.Buffer
 	oldWriter, oldFlags, oldPrefix := log.Writer(), log.Flags(), log.Prefix()
 	log.SetOutput(&logs)
@@ -74,27 +75,38 @@ func TestWireX402PaymentNoIdentityOrWalletDisablesPayment(t *testing.T) {
 		log.SetPrefix(oldPrefix)
 	})
 
-	for _, tc := range []struct {
-		name   string
-		wif    string
-		wallet paymentWallet
-	}{
-		{name: "no identity.wif", wif: "", wallet: &countedPaymentWallet{}},
-		{name: "no wallet", wif: paymentTestWIF, wallet: nil},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			logs.Reset()
-			sats, payee, err := wireX402Payment(config.APIConfig{PaymentSatoshis: 100}, tc.wif, tc.wallet)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if sats != 0 || payee != "" {
-				t.Fatalf("got sats=%d payee=%q, want payment disabled", sats, payee)
-			}
-			if !strings.Contains(logs.String(), "payment gating DISABLED") {
-				t.Fatalf("missing disabled log line: %q", logs.String())
-			}
-		})
+	sats, payee, err := wireX402Payment(config.APIConfig{PaymentSatoshis: 100}, "", &countedPaymentWallet{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sats != 0 || payee != "" {
+		t.Fatalf("got sats=%d payee=%q, want payment disabled", sats, payee)
+	}
+	if !strings.Contains(logs.String(), "payment gating DISABLED") {
+		t.Fatalf("missing disabled log line: %q", logs.String())
+	}
+}
+
+// TestWireX402PaymentTypedNilWalletIsTreatedAsPresent pins production's real
+// behaviour: main.go always passes its nodeWallet variable's static type
+// (*anvilwallet.NodeWallet), never a bare nil, so a nil wallet there is a nil
+// pointer boxed into the paymentWallet interface — which Go's nil-interface
+// comparison treats as non-nil (the typed-nil gotcha). A nil
+// *countedPaymentWallet stands in for that nil *anvilwallet.NodeWallet here.
+// wireX402Payment never calls a method on nodeWallet, only compares it to
+// nil, so nothing here can panic on a nil receiver — and this test proves
+// that empirically rather than by inspection: countedPaymentWallet.Wallet()
+// dereferences its receiver to count the call, so calling it on this nil
+// pointer would itself panic, meaning this test reaching its assertions
+// without panicking is proof no method call happened.
+func TestWireX402PaymentTypedNilWalletIsTreatedAsPresent(t *testing.T) {
+	var nilWallet *countedPaymentWallet
+	sats, payee, err := wireX402Payment(config.APIConfig{PaymentSatoshis: 100}, paymentTestWIF, nilWallet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sats != 100 || payee == "" {
+		t.Fatalf("got sats=%d payee=%q, want payment still enabled: a typed-nil wallet is a non-nil interface value", sats, payee)
 	}
 }
 

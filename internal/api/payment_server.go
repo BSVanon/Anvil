@@ -13,9 +13,9 @@ import (
 // header store's tip backs the depth check on direct payments
 // (checkPaymentDepth, payment_arc.go); a server with no header store has no
 // tip, and refuses every direct payment ARC reports as mined. A client's
-// payment body reads are shared out under the key the server's rate limiter
+// BRC-121 payments are throttled under the key the server's rate limiter
 // gives that client, with the same trust_proxy settings
-// (payment_bodyshare.go).
+// (payment_bodyshare.go, brc121_share.go).
 func newServerPaymentGate(cfg ServerConfig, resolver *TopicMonetizationResolver) *PaymentGate {
 	var tip func() uint32
 	if cfg.HeaderStore != nil {

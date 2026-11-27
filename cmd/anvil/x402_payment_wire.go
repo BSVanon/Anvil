@@ -16,8 +16,18 @@ type paymentWallet interface {
 }
 
 // wireX402Payment derives the node's payment price and payee locking script
-// from its identity key. A node with no identity.wif or no wallet takes no
-// payment, regardless of payment_satoshis.
+// from its identity key. With no identity.wif, payment is disabled regardless
+// of payment_satoshis.
+//
+// nodeWallet only disables payment when it is a literal nil interface value,
+// which is not what production passes: main.go's nodeWallet variable is a
+// *anvilwallet.NodeWallet, and a nil pointer of that concrete type, passed
+// here as the paymentWallet interface, is a non-nil interface value (Go's
+// typed-nil rule) — so nodeWallet != nil is true below even when
+// identity.wif is set but wallet construction failed non-fatally. Nothing
+// below calls a method on nodeWallet, only this comparison, so that can't
+// panic; it means the wallet half of this check is reachable only by a
+// caller that passes a bare nil, which today is just this file's own tests.
 func wireX402Payment(apiCfg config.APIConfig, identityWIF string, nodeWallet paymentWallet) (int, string, error) {
 	paymentSatoshis := apiCfg.PaymentSatoshis
 

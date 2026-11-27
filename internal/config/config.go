@@ -292,7 +292,10 @@ func Load(path string) (*Config, error) {
 	if err := finalizeCertGate(data, cfg); err != nil {
 		return nil, err
 	}
-	warnRemovedProofSchemeSettings(cfg)
+	// Removed-scheme settings are no longer warned about here: every CLI
+	// subcommand calls Load, and warning on each of them would print on
+	// every one, not just at daemon start. See WarnRemovedProofSchemeSettings
+	// (proofoff_warnings.go), which the daemon-start path calls once instead.
 	if cfg.API.TrustProxyHops < 1 {
 		cfg.API.TrustProxyHops = 1
 	}

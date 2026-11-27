@@ -98,6 +98,7 @@ func main() {
 	if err != nil {
 		log.Fatalf("config: %v", err)
 	}
+	config.WarnRemovedProofSchemeSettings(cfg) // once, here only — not on every Load (anvil doctor prints its own advisory line)
 	migrationStarted := migrationmarker.Recorder(cfg.Node.DataDir, anvilversion.Version)
 
 	logger := installEngineLog()

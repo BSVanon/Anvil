@@ -12,9 +12,9 @@ import (
 // x402 HTTP headers per merkleworks-x402-spec v1.0.
 const (
 	// HeaderX402Proof named the deprecated X402-Proof scheme's payment
-	// header. The scheme was removed; the constant stays so the gate can
-	// still recognize the header and treat it as no payment, never a
-	// credential (Middleware).
+	// header. The scheme was removed: the header buys nothing and is never
+	// a credential. That is an approximation, not quite true everywhere —
+	// see the three exceptions noted on Middleware's final branch below.
 	HeaderX402Proof   = "X402-Proof"
 	HeaderX402Receipt = "X402-Receipt"
 	// Direct payment: an Extended Format (BRC-30) tx; raw and Atomic BEEF are refused.
@@ -52,7 +52,7 @@ type PaymentGate struct {
 	payeeScriptHex string
 	arcClient      *txrelay.ARCClient // for mempool acceptance verification
 	resolver       *TopicMonetizationResolver
-	clientKey      func(*http.Request) string // the key a client's body reads are shared out under (payment_bodyshare.go)
+	clientKey      func(*http.Request) string // the key a client's BRC-121 payments are throttled under (payment_bodyshare.go, brc121_share.go)
 	brc121         *brc121Gate                // BRC-121 payments, nil when the gate takes none (brc121.go)
 	brc121Off      string                     // why the gate takes no BRC-121 payments
 
@@ -187,9 +187,19 @@ func (pg *PaymentGate) Middleware(next http.HandlerFunc) http.HandlerFunc {
 		}
 
 		// X402-Proof named the removed scheme's payment header. A request
-		// that still sends it is treated as carrying no payment: it never
-		// reaches a verifier, and gets the same offer an unpaid request
-		// would, naming the removed scheme instead.
+		// that still sends it never reaches a verifier and buys nothing —
+		// but "treated as no payment" is an approximation, not quite true
+		// in three places:
+		//  (a) mixed with a BRC-121 x-bsv-* header, it trips the mixed-
+		//      methods refusal (400 ERR_BRC121_MIXED_METHODS, brc121.go)
+		//      before reaching here, instead of the 402 below;
+		//  (b) on a node that would otherwise send the BRC-121 offer
+		//      above, its presence still produces THIS direct offer
+		//      instead of that one, naming the removed scheme and with no
+		//      x-bsv-* fields;
+		//  (c) carriesCredential (tip_credential.go) counts it as a
+		//      credential, so a verified tip update that also carries it
+		//      loses the free tip path and is routed into this gate.
 		pg.issueDirectPaymentOffer(w, r, payees, codeProofPaymentUnavailable, "proof payments aren't offered by this node")
 	}
 }

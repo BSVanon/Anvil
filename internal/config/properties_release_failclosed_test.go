@@ -5,6 +5,12 @@ import (
 	"testing"
 )
 
+// TestChangedConfigurationSectionsRejectInvalidValues covers keys that still
+// do something, where a negative value must stop startup. The removed
+// X402-Proof scheme's x402_mint_burst, x402_mints_per_minute and
+// nonce_pool_size do nothing now, so a negative value for one of them must
+// not stop startup either — see TestRemovedProofSchemeNegativeValuesLoadAndWarn
+// (proofoff_test.go) for that half of the contract.
 func TestChangedConfigurationSectionsRejectInvalidValues(t *testing.T) {
 	tests := []struct {
 		key  string
@@ -17,9 +23,6 @@ func TestChangedConfigurationSectionsRejectInvalidValues(t *testing.T) {
 		{"messaging.forward_copy_ttl", "[messaging]\nforward_copy_ttl = -1\n"},
 		{"api.payment_satoshis", "[api]\npayment_satoshis = -1\n"},
 		{"api.endpoint_prices", "[api]\nendpoint_prices = { \"/data\" = -1 }\n"},
-		{"api.x402_mint_burst", "[api]\nx402_mint_burst = -1\n"},
-		{"api.x402_mints_per_minute", "[api]\nx402_mints_per_minute = -1\n"},
-		{"api.nonce_pool_size", "[api]\nnonce_pool_size = -1\n"},
 		{"api.app_payments.max_app_price_sats", "[api.app_payments]\nmax_app_price_sats = -1\n"},
 		{"mesh.allowed_peers", "[mesh]\nallowed_peers = [\"not-a-key\"]\n"},
 		{"overlay.named_peers", "[overlay]\nnamed_peers = [\"not-a-url\"]\n"},

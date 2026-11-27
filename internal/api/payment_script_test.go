@@ -4,11 +4,11 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
-	"encoding/json"
 	"errors"
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -99,20 +99,6 @@ func serveGate(pg *PaymentGate, method, target, header, value string) *httptest.
 	w := httptest.NewRecorder()
 	pg.Middleware(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })(w, req)
 	return w
-}
-
-// gateChallenge requests target without payment and returns the 402 offer.
-func gateChallenge(t *testing.T, pg *PaymentGate, target string) *X402Challenge {
-	t.Helper()
-	w := serveGate(pg, http.MethodGet, target, "", "")
-	if w.Code != http.StatusPaymentRequired {
-		t.Fatalf("challenge: got %d: %s", w.Code, w.Body.String())
-	}
-	var ch X402Challenge
-	if err := json.NewDecoder(w.Body).Decode(&ch); err != nil {
-		t.Fatalf("decode challenge: %v", err)
-	}
-	return &ch
 }
 
 func mustKey(t *testing.T) *ec.PrivateKey {
@@ -284,6 +270,14 @@ func TestDirectPaymentNonceScriptThroughGate(t *testing.T) {
 	elapsed := time.Since(start)
 	if w.Code != http.StatusPaymentRequired {
 		t.Fatalf("bomb: got %d %s, want 402 from the input script check", w.Code, w.Body.String())
+	}
+	// The bomb is refused for its shape (checkNonceUnlockingScript, well
+	// short of running the interpreter on it), which carries no
+	// *paymentRefusal and so writes a plain, uncoded 402 naming the reason
+	// in its message rather than a coded one — codeOf is checked too, in
+	// case a future change routes this rejection through a coded path instead.
+	if code := codeOf(t, w); code != codeDirectPaymentUnverifiable && !strings.Contains(w.Body.String(), "not a P2PKH spend") {
+		t.Fatalf("bomb: got code %q body %s, want code %s or \"not a P2PKH spend\"", code, w.Body.String(), codeDirectPaymentUnverifiable)
 	}
 	if elapsed > 100*time.Millisecond {
 		t.Fatalf("bomb refused after %s, want under 100ms", elapsed)

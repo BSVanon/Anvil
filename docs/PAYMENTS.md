@@ -47,8 +47,13 @@ A production node offers two payment paths for a priced request:
 
 `X402-Proof` was removed in v3.7.0. An unpaid request receives a proof-free
 direct offer with `ERR_PAYMENT_REQUIRED` and no challenge coin is minted. An
-`X402-Proof` header is never verified: it is treated as no payment at all,
-and receives `ERR_PROOF_PAYMENT_UNAVAILABLE` with the same direct offer. A few
+`X402-Proof` header is never verified and buys nothing — most requests that
+carry it receive `ERR_PROOF_PAYMENT_UNAVAILABLE` with the same direct offer,
+but not in every case: paired with a BRC-121 `x-bsv-*` header it gets the
+mixed-methods refusal instead; on a node that would otherwise send the
+BRC-121 offer, it still gets this direct offer rather than that one; and a
+verified tip subscription update that also carries it is routed through this
+same payment check instead of the free tip path. A few
 now-inert `[api]` settings (`x402_proof_scheme`, `x402_mint_burst`,
 `x402_mints_per_minute`, `nonce_pool_size`, `require_mempool`) still parse, so
 an old `anvil.toml` keeps loading; the node logs a warning naming each one set

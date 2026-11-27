@@ -17,7 +17,7 @@ This is x402 — micropayments over HTTP, using BSV transactions as proof-of-pay
    BRC-121 offer in the `x-bsv-sats` and `x-bsv-server` headers
 3. A BRC-42 wallet builds the BRC-121 payment transaction
 4. The client retries the request with the five `x-bsv-*` payment headers
-5. Anvil verifies the proof and serves the response
+5. Anvil verifies the payment and serves the response
 
 The client pays. The node verifies. Your address receives the funds. Nobody custodies anything.
 
@@ -145,8 +145,9 @@ paid submissions:
 endpoint_prices = { "/broadcast" = 50 }
 ```
 
-With a positive price, machine consumers submit BEEF via x402
-challenge/response. With price=0, `/broadcast` stays auth-token-only.
+With a positive price, machine consumers pay with the same BRC-121
+`x-bsv-*` payment described above, or an `X-Bsv-Payment` direct payment.
+With price=0, `/broadcast` stays auth-token-only.
 Zero-priced endpoints on payment-gated nodes do NOT pass through to
 free access — the credential requirement remains intact.
 

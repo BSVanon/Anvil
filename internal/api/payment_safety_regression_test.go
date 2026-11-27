@@ -71,6 +71,39 @@ func TestDisabledAppModelMakesNoPaymentOffer(t *testing.T) {
 	}
 }
 
+// TestSplitPayeesNeedDistinctOutputs adapts the pre-removal test of the same
+// name to the direct-payment path (X-Bsv-Payment): the old version proved
+// this at the gate, through a challenge and a proof, both now gone; what it
+// proved still needs proving through the one credential that survives it.
+func TestSplitPayeesNeedDistinctOutputs(t *testing.T) {
+	payee := testPayeeScript(t)
+	srv := testServer(t)
+	seedEnvelopeAt(t, srv.envelopeStore, "same-payee", `{"paid":true}`, time.Now().Unix(), &envelope.Monetization{
+		Model: envelope.MonetizationSplit, PayeeLockingScriptHex: payee, PriceSats: 50,
+	})
+	srv.paymentGate = NewPaymentGate(PaymentGateConfig{
+		PriceSats: 100, PayeeScriptHex: payee,
+		Resolver: NewTopicMonetizationResolver(srv.envelopeStore), AllowSplit: true,
+	})
+	// A real, working ARC client: the payment must get past verification
+	// far enough to reach matchPayees, not be refused earlier for having
+	// none configured.
+	srv.paymentGate.arcClient = usePaymentTransport(t, func(r *http.Request) (*http.Response, error) {
+		return arcJSONResponse(t, r, "SEEN_ON_NETWORK"), nil
+	})
+	rebuildRoutes(srv)
+
+	// The node (infrastructure, 100 sats) and the app (content, 50 sats)
+	// deliberately share one payee script here. A single output large
+	// enough for either requirement alone must not satisfy both: matchPayees
+	// (payment_outputs.go) marks each output used at most once.
+	ef := signedEFPaying(t, paidOut{payee, 100})
+	w := serveDirectPayment(srv, "/data?topic=same-payee", ef)
+	if w.Code != http.StatusPaymentRequired {
+		t.Fatalf("one output satisfied two payee requirements: got %d %s", w.Code, w.Body.String())
+	}
+}
+
 func TestARCResponseNamesSubmittedTransaction(t *testing.T) {
 	submitted := chainhash.Hash(sha256.Sum256([]byte("submitted")))
 	resp := &txrelay.ARCResponse{TxID: strings.Repeat("f", 64), Status: "SEEN_ON_NETWORK"}

@@ -107,6 +107,22 @@ func TestX402ChallengeIssuance(t *testing.T) {
 			{"GET", "/status", false},
 			{"POST", "/broadcast", false},
 		}},
+		// Behaviour change: at base, a node with no identity.wif or
+		// wallet built no gate at all (NewPaymentGate required a
+		// nonce provider, which that node has none of), so app-priced
+		// reads were served free. NewPaymentGate no longer has any
+		// such requirement — appModels alone (AllowPassthrough or
+		// AllowSplit, with no node price or payee) is now enough for
+		// it to build a gate — so this config is mechanically the
+		// same case the "default config: free node" row above
+		// exercises. It is kept as its own named row because the
+		// scenario it documents, and the answer changing under it,
+		// is what needs to survive the next change here, not that it
+		// happens to share a config with another row today.
+		{"no identity.wif or wallet", appModels, []row{
+			{"GET", "/data?topic=probe:priced", true},
+			{"GET", "/status", false},
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			srv := issuanceServer(t, tc.cfg)

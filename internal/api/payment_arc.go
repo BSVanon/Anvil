@@ -2,7 +2,6 @@ package api
 
 import (
 	"bytes"
-	"errors"
 	"fmt"
 	"strings"
 
@@ -48,12 +47,6 @@ func paymentOutcomeUncertain(reason string) error {
 		msg:        reason + "; ARC may still accept this transaction, so retry the same transaction rather than paying again",
 		retryAfter: directPaymentBusyRetry,
 	}
-}
-
-func isPaymentOutcomeUncertain(err error) bool {
-	var refusal *paymentRefusal
-	return errors.As(err, &refusal) &&
-		(refusal.code == codePaymentSubmitUncertain || refusal.code == codePaymentHeadersBehind)
 }
 
 func paymentNotAccepted(reason string) error {

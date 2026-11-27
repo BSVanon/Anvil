@@ -63,6 +63,7 @@ func cmdDoctor(args []string) {
 		os.Exit(1)
 	}
 	pass("config loaded from %s", *configPath)
+	doctorRemovedProofSchemeCheck(cfg)
 
 	if cfg.Identity.WIF == "" {
 		// Check if the env file exists but wasn't loaded (e.g. permissions)

@@ -186,8 +186,8 @@ func (pg *PaymentGate) brc121Offer(r *http.Request, payees []Payee, tokenGated, 
 	return node.AmountSats
 }
 
-// issueBRC121Offer answers a node-only 402 with BRC-121 headers and no proof
-// challenge. Existing proof submissions remain accepted by Middleware.
+// issueBRC121Offer answers a node-only 402 with BRC-121 headers (price and
+// the node's identity key) and no other payment offer alongside them.
 func (pg *PaymentGate) issueBRC121Offer(w http.ResponseWriter, sats int) {
 	pg.brc121.setOffer(w, sats)
 	pg.brc121.counts.add(&pg.brc121.counts.offered)

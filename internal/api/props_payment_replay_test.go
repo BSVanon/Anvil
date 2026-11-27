@@ -20,9 +20,10 @@ func replayPropertyServer(t *testing.T) (*Server, *brc121Fix, map[string]string,
 }
 
 // replayPropertyPay pays path by kind. A third kind, "proof", predated the
-// removed X402-Proof scheme and was dropped with it: that header now always
-// answers "no payment offered", regardless of what it carries, so there is
-// nothing left to pay with under that name.
+// removed X402-Proof scheme and was dropped with it: a request carrying that
+// header now gets a 402 direct-payment offer (ERR_PROOF_PAYMENT_UNAVAILABLE)
+// like an unpaid request, never a successful payment, so there is nothing
+// left to pay with under that name.
 func replayPropertyPay(t *testing.T, srv *Server, kind, path, direct string, brc map[string]string) *httptest.ResponseRecorder {
 	t.Helper()
 	headers := map[string]string{}
@@ -42,10 +43,10 @@ func TestPaymentReplayPropertyOneOutputServesOneHandlerRequest(t *testing.T) {
 		return arcJSONResponse(t, r, "SEEN_ON_NETWORK"), nil
 	})
 	orders := [][]string{
-		{"direct", "brc121"},
-		{"brc121", "direct"},
+		{"direct", "brc121", "direct"},
+		{"brc121", "direct", "brc121"},
 	}
-	paths := []string{"/status", "/stats"}
+	paths := []string{"/status", "/stats", "/data?topic=example:replay-x"}
 	for _, order := range orders {
 		t.Run(order[0]+" first", func(t *testing.T) {
 			srv, _, brc, direct := replayPropertyServer(t)

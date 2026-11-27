@@ -8,8 +8,8 @@ import (
 
 // maxDirectPaymentInputs caps how many inputs verifyDirectPaymentInputs will
 // verify on one X-Bsv-Payment transaction. Each input runs the same
-// checkNonceUnlockingScript + runNonceScripts pair the challenge-proof
-// nonce spend uses (payment_bounds.go), bounded at nonceScriptTimeout (2s)
+// checkNonceUnlockingScript + runNonceScripts pair the removed X402-Proof
+// scheme's nonce spend used (payment_bounds.go), bounded at nonceScriptTimeout (2s)
 // and a push-only P2PKH shape. A typical x402 micropayment spends one or a
 // few inputs; 10 bounds the worst case at 10 * nonceScriptTimeout (20s)
 // while leaving headroom for a wallet that coalesces several small UTXOs.

@@ -76,7 +76,7 @@ If an endpoint requires payment:
 1. Request the endpoint
 2. Receive HTTP 402 with price and payment address
 3. Create a BSV transaction for the exact amount
-4. Resend request with payment proof in `X402-Proof` header
+4. Resend the request with the signed transaction (Extended Format) in the `X-Bsv-Payment` header, or, for BRC-121 clients, the `x-bsv-*` headers
 5. Receive data — transaction settles on BSV network
 
 No accounts, no API keys, no signups. Sub-cent costs, instant settlement.

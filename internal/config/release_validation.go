@@ -32,12 +32,15 @@ func validateChangedSectionValues(cfg *Config) error {
 	if cfg.Content.TxFolderMaxBytes < 0 {
 		return fmt.Errorf("content.tx_folder_max_bytes must not be negative, got %d", cfg.Content.TxFolderMaxBytes)
 	}
+	// x402_mint_burst, x402_mints_per_minute and nonce_pool_size belonged to
+	// the removed X402-Proof scheme and do nothing now, whatever value they
+	// hold: a negative one must not stop startup. WarnRemovedProofSchemeSettings
+	// (proofoff_warnings.go), which the daemon-start path calls once Load
+	// succeeds, already warns about any of the three set away from its
+	// default, negative included — nothing more is needed for that case.
 	pay := cfg.API
 	for key, value := range map[string]int{
 		"payment_satoshis":                pay.PaymentSatoshis,
-		"x402_mint_burst":                 pay.X402MintBurst,
-		"x402_mints_per_minute":           pay.X402MintsPerMinute,
-		"nonce_pool_size":                 pay.NoncePoolSize,
 		"app_payments.max_app_price_sats": pay.AppPayments.MaxAppPriceSats,
 	} {
 		if value < 0 {

@@ -42,9 +42,9 @@ var errDirectPaymentSubmitsBusy = &paymentRefusal{
 }
 
 // takePaymentSubmitSlot takes shared admission for payment verification and
-// ARC submission. Direct payments take it before decoding; proofs take it
-// immediately before ARC because their challenge checks are separately
-// bounded.
+// ARC submission. A direct payment (verifyDirectPayment, its only caller
+// now that the removed X402-Proof scheme's own proof-path submit is gone
+// too) takes it before decoding its header.
 func takePaymentSubmitSlot() (func(), error) {
 	slots := directPaymentSubmitSlots
 	select {
@@ -64,16 +64,6 @@ func submitPaymentWithSlot(ctx context.Context, arc *txrelay.ARCClient, raw []by
 		return nil, fmt.Errorf("ARC broadcast failed: %w", err)
 	}
 	return resp, nil
-}
-
-// submitPayment takes a shared slot for a proof-path ARC submission.
-func submitPayment(ctx context.Context, arc *txrelay.ARCClient, raw []byte) (*txrelay.ARCResponse, error) {
-	release, err := takePaymentSubmitSlot()
-	if err != nil {
-		return nil, err
-	}
-	defer release()
-	return submitPaymentWithSlot(ctx, arc, raw)
 }
 
 // ambiguousPaymentSubmit turns a submit error that does not prove ARC
