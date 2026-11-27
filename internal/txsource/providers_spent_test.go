@@ -17,9 +17,9 @@ import (
 // comments on bananaBlocksSpend/bitailsOutputStatus in providers_http.go
 // for what each provider actually answered.
 const (
-	spentFixtureUnspentTxid   = "ec62e1ab5cfaa346d29d8014b0c4587177ce20d5351817be914e59259a034674"
-	spentFixtureSpentOutTxid  = "a6fc3290694b4872fa291b140e49b3f295e7ef0d5e346e084bdb207d165653b2"
-	spentFixtureSpendingTxid  = "aa5a2747207d1406f755ca5706c474ce3482006b5131d60465bffcff6ffdafc6"
+	spentFixtureUnspentTxid  = "ec62e1ab5cfaa346d29d8014b0c4587177ce20d5351817be914e59259a034674"
+	spentFixtureSpentOutTxid = "a6fc3290694b4872fa291b140e49b3f295e7ef0d5e346e084bdb207d165653b2"
+	spentFixtureSpendingTxid = "aa5a2747207d1406f755ca5706c474ce3482006b5131d60465bffcff6ffdafc6"
 )
 
 // newSpentStubServer serves a single path's body/status for every request,
@@ -104,17 +104,82 @@ func TestSpentStatus_BitailsLiveFixtures(t *testing.T) {
 	})
 }
 
-// TestSpentStatus_WhatsOnChainNotConfigured: WhatsOnChain's spent-status
-// check is a separate, pre-existing path (internal/spendwatch/woc.go); it
-// must never be reachable through this method, even when WhatsOnChain is
-// a configured provider for raw-tx/proof fetching.
-func TestSpentStatus_WhatsOnChainNotConfigured(t *testing.T) {
-	p, err := NewProviders([]string{WhatsOnChain}, URLOverrides{}, nil)
+// TestSpentStatus_WhatsOnChainLiveFixtures parses WhatsOnChain's real
+// unspent (404) and spent (200) replies for GET /tx/{txid}/{vout}/spent.
+// The 200 body's shape matches internal/spendwatch's own inline fixtures
+// for its separate built-in client (woc.go) — same fields, same confirmed
+// rule — confirmed live 2026-11-26.
+func TestSpentStatus_WhatsOnChainLiveFixtures(t *testing.T) {
+	t.Run("unspent", func(t *testing.T) {
+		url := newSpentStubServer(t, http.StatusNotFound, []byte(`{"error":"Transaction not found"}`))
+		p, err := NewProviders([]string{WhatsOnChain}, URLOverrides{WhatsOnChain: url}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		spent, txid, confirmed, err := p.SpentStatus(WhatsOnChain, spentFixtureUnspentTxid, 0)
+		if err != nil || spent || txid != "" || confirmed {
+			t.Fatalf("got spent=%v txid=%q confirmed=%v err=%v, want a 404 parsed as unspent", spent, txid, confirmed, err)
+		}
+	})
+	t.Run("spent, confirmed", func(t *testing.T) {
+		body := []byte(`{"txid":"` + spentFixtureSpendingTxid + `","vin":0,"status":"confirmed"}`)
+		url := newSpentStubServer(t, http.StatusOK, body)
+		p, err := NewProviders([]string{WhatsOnChain}, URLOverrides{WhatsOnChain: url}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		spent, txid, confirmed, err := p.SpentStatus(WhatsOnChain, spentFixtureSpentOutTxid, 1)
+		if err != nil || !spent || txid != spentFixtureSpendingTxid || !confirmed {
+			t.Fatalf("got spent=%v txid=%q confirmed=%v err=%v, want the fixture's spend", spent, txid, confirmed, err)
+		}
+	})
+	t.Run("spent, unconfirmed", func(t *testing.T) {
+		body := []byte(`{"txid":"` + spentFixtureSpendingTxid + `","vin":0,"status":"unconfirmed"}`)
+		url := newSpentStubServer(t, http.StatusOK, body)
+		p, err := NewProviders([]string{WhatsOnChain}, URLOverrides{WhatsOnChain: url}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		spent, txid, confirmed, err := p.SpentStatus(WhatsOnChain, spentFixtureSpentOutTxid, 1)
+		if err != nil || !spent || txid != spentFixtureSpendingTxid || confirmed {
+			t.Fatalf("got spent=%v txid=%q confirmed=%v err=%v, want spent but not yet confirmed", spent, txid, confirmed, err)
+		}
+	})
+}
+
+// TestSpentStatus_WhatsOnChainSharesFetchRawTxsGate proves WhatsOnChain's
+// spent-status call is paced by the exact same gate FetchRawTx already
+// uses for it, matching BananaBlocks/Bitails (see
+// TestSpentStatus_SharesFetchRawTxsGate).
+func TestSpentStatus_WhatsOnChainSharesFetchRawTxsGate(t *testing.T) {
+	raw := []byte{0x01, 0x02, 0x03}
+	txid := realTxid(raw)
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"txid":"` + spentFixtureSpendingTxid + `","vin":0,"status":"confirmed"}`))
+	}))
+	t.Cleanup(srv.Close)
+
+	p, err := NewProviders([]string{WhatsOnChain}, URLOverrides{WhatsOnChain: srv.URL}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if spent, _, _, err := p.SpentStatus(WhatsOnChain, spentFixtureUnspentTxid, 0); err == nil || spent {
-		t.Fatalf("WhatsOnChain must not answer SpentStatus: spent=%v err=%v", spent, err)
+	p.clients[0].gate.rateLimited(time.Hour)
+
+	if _, _, err := p.FetchRawTx(txid); err == nil {
+		t.Fatal("expected the cooled-down gate to refuse the raw-tx fetch")
+	}
+	spent, _, _, err := p.SpentStatus(WhatsOnChain, spentFixtureUnspentTxid, 0)
+	if err == nil || spent {
+		t.Fatalf("SpentStatus must be refused by the same cool-down: spent=%v err=%v", spent, err)
+	}
+	if !errors.Is(err, ErrMiss) {
+		t.Fatalf("a gate refusal must surface as the bare ErrMiss, got %v", err)
+	}
+	if calls != 0 {
+		t.Fatalf("the cooled-down gate must have refused the request before any HTTP call: %d calls", calls)
 	}
 }
 

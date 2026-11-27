@@ -146,7 +146,11 @@ func TestCheckCachesAnswers(t *testing.T) {
 			return http.StatusOK, `{"txid":"` + txC + `","vin":0,"status":"unconfirmed"}`, nil
 		}
 	})
-	w := New(Config{WoCBase: f.srv.URL, RequestGap: time.Millisecond})
+	// This test is about caching and request de-duplication, not
+	// verification semantics (see resolve_test.go for those); alwaysVerified
+	// keeps every claimed spend trusted so the caching assertions below
+	// stay about caching alone.
+	w := New(Config{WoCBase: f.srv.URL, RequestGap: time.Millisecond, Verifier: alwaysVerified})
 	ctx := context.Background()
 
 	for i := 0; i < 2; i++ {
@@ -310,7 +314,9 @@ func TestPollReportsSpend(t *testing.T) {
 	f := newFakeWoC(t, func(string, int) (int, string, http.Header) {
 		return http.StatusOK, `{"txid":"` + txC + `","vin":2,"status":"confirmed"}`, nil
 	})
-	w := New(Config{WoCBase: f.srv.URL, RequestGap: time.Millisecond, PollInterval: 10 * time.Millisecond})
+	// Like TestCheckCachesAnswers, this test is about the poll loop
+	// dispatching what it finds, not verification semantics.
+	w := New(Config{WoCBase: f.srv.URL, RequestGap: time.Millisecond, PollInterval: 10 * time.Millisecond, Verifier: alwaysVerified})
 	var spends spendLog
 	w.OnSpent("a", spends.add)
 	if err := w.Watch(txA+"_3", "a"); err != nil {

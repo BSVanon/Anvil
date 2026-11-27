@@ -3,12 +3,13 @@
 // node's own P2P/ARC connections: a local folder the operator's own app
 // has already written to (folder.go), and, failing that, a short ordered
 // list of outside block explorers (providers.go). The same provider list
-// also answers a spent-output status check for BananaBlocks and Bitails
-// (providers_http.go's spentStatus; WhatsOnChain's own spent-status check
-// stays in internal/spendwatch/woc.go, unrelated to this package).
-// Sharing this package means every caller paces and caps the same outside
-// providers consistently, and a daily cap (Bitails) is enforced once
-// process-wide, not once per call site.
+// also answers a spent-output status check for every configured provider
+// (providers_http.go's spentStatus; internal/spendwatch is the one caller,
+// and keeps its own built-in WhatsOnChain client, woc.go, only as a
+// fallback for when no *Providers is configured there). Sharing this
+// package means every caller paces and caps the same outside providers
+// consistently, and a daily cap (Bitails) is enforced once process-wide,
+// not once per call site.
 package txsource
 
 import (

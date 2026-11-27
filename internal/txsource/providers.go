@@ -47,18 +47,19 @@ type endpoint struct {
 	proofIsArray bool
 	// spentPath builds this provider's spent-output status URL from a
 	// (possibly overridden) base, a txid and a vout — used only by
-	// SpentStatus. Nil for WhatsOnChain: its spent-status check is a
-	// separate, pre-existing path kept in internal/spendwatch/woc.go, not
-	// part of this package.
+	// SpentStatus.
 	spentPath func(base, txid string, vout uint32) string
 }
 
 var endpoints = map[string]endpoint{
 	WhatsOnChain: {
-		name:         WhatsOnChain,
-		defaultBase:  "https://api.whatsonchain.com/v1/bsv/main",
-		rawPath:      func(base, txid string) string { return base + "/tx/" + txid + "/hex" },
-		proofPath:    func(base, txid string) string { return base + "/tx/" + txid + "/proof/tsc" },
+		name:        WhatsOnChain,
+		defaultBase: "https://api.whatsonchain.com/v1/bsv/main",
+		rawPath:     func(base, txid string) string { return base + "/tx/" + txid + "/hex" },
+		proofPath:   func(base, txid string) string { return base + "/tx/" + txid + "/proof/tsc" },
+		spentPath: func(base, txid string, vout uint32) string {
+			return base + "/tx/" + txid + "/" + strconv.FormatUint(uint64(vout), 10) + "/spent"
+		},
 		proofIsArray: true,
 	},
 	BananaBlocks: {
@@ -203,19 +204,17 @@ func (p *Providers) FetchRawTx(txid string) ([]byte, string, error) {
 // that provider's existing client — the same gate FetchRawTx/FetchProof
 // already use for it (pacing, 429 back-off, Bitails' daily cap), so a
 // spent-status check counts against the same process-wide budget as every
-// other call to that provider: no second limiter. Only BananaBlocks and
-// Bitails are wired for this; WhatsOnChain's spent-status check is a
-// separate, pre-existing path kept in internal/spendwatch/woc.go, so
-// name == WhatsOnChain, or any name not present in this Providers'
-// configured order, returns ErrMiss here exactly like an unreachable
-// provider — a caller tries its next source either way. A 429 or the
-// provider's own pacing refusing the call both surface as the bare,
-// unwrapped ErrMiss (never attempted or not yet resolved); every other
-// failure (a reply that doesn't parse or doesn't name a usable spend) is
-// wrapped, so a caller that cares can tell "paced" apart from "asked and
-// got nothing usable" — internal/spendwatch uses this to count a second
-// opinion skipped for pacing without miscounting a provider that simply
-// does not know.
+// other call to that provider: no second limiter. Every configured
+// provider, including WhatsOnChain, answers through this one method; any
+// name not present in this Providers' configured order returns ErrMiss
+// here exactly like an unreachable provider — a caller tries its next
+// source either way. A 429 or the provider's own pacing refusing the call
+// both surface as the bare, unwrapped ErrMiss (never attempted or not yet
+// resolved); every other failure (a reply that doesn't parse or doesn't
+// name a usable spend) is wrapped, so a caller that cares can tell "paced"
+// apart from "asked and got nothing usable" — internal/spendwatch uses
+// this to count a second opinion skipped for pacing without miscounting a
+// provider that simply does not know.
 func (p *Providers) SpentStatus(name, txid string, vout uint32) (spent bool, spendingTxid string, confirmed bool, err error) {
 	if p == nil {
 		return false, "", false, ErrMiss

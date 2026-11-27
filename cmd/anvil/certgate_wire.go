@@ -9,13 +9,18 @@ import (
 	"github.com/BSVanon/Anvil/internal/config"
 	"github.com/BSVanon/Anvil/internal/gateway"
 	"github.com/BSVanon/Anvil/internal/spendwatch"
+	"github.com/BSVanon/Anvil/internal/txsource"
 	"github.com/bsv-blockchain/go-sdk/wallet"
 )
 
-// wireCertificateGate starts the shared verifier only for a configured policy.
-func wireCertificateGate(cfg *config.Config, verifierWallet wallet.Interface, logger *slog.Logger) (*certgate.Gate, func()) {
+// wireCertificateGate starts the shared verifier only for a configured
+// policy, returning its Watcher too: it is constructed here, before the
+// trackSource/Providers main.go builds later are available, so
+// wireCertificateSpendVerifier gives it a Verifier and Providers once
+// those exist (see that call site in main.go).
+func wireCertificateGate(cfg *config.Config, verifierWallet wallet.Interface, logger *slog.Logger) (*certgate.Gate, *spendwatch.Watcher, func()) {
 	if cfg == nil || !cfg.CertGate.Enabled() {
-		return nil, func() {}
+		return nil, nil, func() {}
 	}
 	watch := spendwatch.New(spendwatch.Config{MaxWatched: spendwatch.DefaultMaxWatched, Logger: logger})
 	gate, err := certgate.New(certgate.Config{
@@ -29,7 +34,7 @@ func wireCertificateGate(cfg *config.Config, verifierWallet wallet.Interface, lo
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	go watch.Run(ctx)
-	return gate, cancel
+	return gate, watch, cancel
 }
 
 func wireAPICertificateGate(cfg *config.Config, gate *certgate.Gate, logger *slog.Logger) api.CertificateAdmission {
@@ -46,8 +51,19 @@ func wireAPICertificateGate(cfg *config.Config, gate *certgate.Gate, logger *slo
 	return admission
 }
 
-func wireCertificateSpendVerifier(gate *certgate.Gate, source certgate.TransactionSource) {
+// wireCertificateSpendVerifier gives gate's own background revocation
+// check, and watch's Check/poll decision, the same script-verifying
+// function built from source — one verifier, not two drifting copies —
+// and gives watch the same outside provider list and order every other
+// caller in the process shares, so a WhatsOnChain spent-status call from
+// either path counts against the one gate and 429 back-off, not a second
+// one.
+func wireCertificateSpendVerifier(gate *certgate.Gate, watch *spendwatch.Watcher, source certgate.TransactionSource, providers *txsource.Providers, order []string) {
 	if gate != nil {
 		gate.SetSpendVerifier(certgate.SpendVerifier(source))
+	}
+	if watch != nil {
+		watch.SetVerifier(certgate.SpendVerifier(source))
+		watch.SetProviders(providers, order)
 	}
 }

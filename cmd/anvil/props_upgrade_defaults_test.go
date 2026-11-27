@@ -77,7 +77,7 @@ func TestVersion340ConfigurationsRemainFeatureColdAtStartup(t *testing.T) {
 			if wallet.calls.Load() != 0 {
 				t.Fatalf("challenge wallet calls = %d, want 0", wallet.calls.Load())
 			}
-			gate, stopGate := wireCertificateGate(cfg, nil, logger)
+			gate, _, stopGate := wireCertificateGate(cfg, nil, logger)
 			defer stopGate()
 			if gate != nil {
 				t.Fatal("certificate gate started from v3.4 configuration")

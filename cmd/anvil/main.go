@@ -493,7 +493,7 @@ func main() {
 	if nodeWallet != nil {
 		verifierWallet = nodeWallet.Wallet()
 	}
-	certGate, stopCertGate := wireCertificateGate(cfg, verifierWallet, logger)
+	certGate, certWatch, stopCertGate := wireCertificateGate(cfg, verifierWallet, logger)
 	defer stopCertGate()
 	messagingPolicy, gossipMgr := buildStartupMessagingPolicy(cfg, v3Eng, overlayDir, msgStore, certGate, logger), (*anvilgossip.Manager)(nil)
 	meshURLFn := func() string { return "" }
@@ -810,7 +810,7 @@ func main() {
 		CustomCapabilities: cfg.Capabilities.Custom,
 		DataDir:            cfg.Node.DataDir,
 	})
-	wireCertificateSpendVerifier(certGate, &trackSource{proofs: proofStore, fetcher: proofFetcher, rawTx: srv.ContentServer().RawTx, headers: headerStore})
+	wireCertificateSpendVerifier(certGate, certWatch, &trackSource{proofs: proofStore, fetcher: proofFetcher, rawTx: srv.ContentServer().RawTx, headers: headerStore}, providers, cfg.Providers.Order)
 	if nodeWallet != nil {
 		nodeWallet.RegisterRoutes(srv.Mux(), srv.RequireAuth)
 	}
@@ -879,7 +879,7 @@ func main() {
 		gatewayProofFetcher.SetTxFolder(txFolder)
 		gatewayProofFetcher.SetProviders(providers)
 		gatewayProofFetcher.SetHeaderLookup(headerStore)
-		handler := wireGateway(cfg, srv, logger, trackingDeps{headerStore, proofStore, gatewayProofFetcher, broadcaster, gossipMgr, envStore, identityPrivKey})
+		handler := wireGateway(cfg, srv, logger, trackingDeps{headerStore, proofStore, gatewayProofFetcher, broadcaster, gossipMgr, envStore, identityPrivKey, providers})
 		if cfg.API.TLSCert != "" && cfg.API.TLSKey != "" {
 			log.Printf("REST API listening on %s (TLS)", cfg.Node.APIListen)
 			tlsSrv := newTLSAPIServer(cfg.Node.APIListen, handler)

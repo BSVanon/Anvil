@@ -6,16 +6,20 @@
 //  1. Observe: every transaction this node broadcasts or relays is checked
 //     against the watched set, one map lookup per input.
 //  2. Hint: a peer's claim that an outpoint was spent by a given txid.
-//  3. A poll of WhatsOnChain's spent-output endpoint for each watched
-//     outpoint, every PollInterval with ±20% jitter, all requests through
-//     one global limiter (1 request/s by default) that backs off on a 429.
+//  3. A poll of one or more outside providers' spent-output endpoints for
+//     each watched outpoint (see providers.go), every PollInterval with
+//     ±20% jitter.
 //
 // It never scans P2P blocks or the mempool for spends: finding a spend that
 // way means reading every transaction the network carries, a cost that grows
 // with the whole chain rather than with the few outpoints being watched.
 //
-// A reported spending txid is only a candidate. Nothing here checks that the
-// transaction exists, is valid or spends the outpoint; owners verify it.
+// Observe and Hint report an unverified candidate: nothing here checks that
+// the named transaction exists, is valid or spends the outpoint — the owner
+// verifies it (OnSpent). Check and the poll loop (source 3) are different:
+// neither ever reports spent=true or dispatches a spend unless a provider's
+// claim passes script verification first — see Config.Verifier and
+// resolve, in providers.go.
 package spendwatch
 
 import (
@@ -30,6 +34,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/txsource"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 )
 
@@ -66,6 +71,16 @@ type Config struct {
 	BackoffBase time.Duration
 	BackoffMax  time.Duration
 	Logger      *slog.Logger
+
+	// Verifier gates every provider's "spent" claim (ScriptVerifier, in
+	// this package). Nil (the default): fail closed — see providers.go.
+	Verifier func(ctx context.Context, outpoint, spendingTxid string) error
+
+	// Providers and ProviderOrder, both set, are tried in order for a
+	// spent-status check instead of the built-in WhatsOnChain client
+	// above — see providers.go.
+	Providers     *txsource.Providers
+	ProviderOrder []string
 }
 
 // Watcher is a generic spend watcher. Its methods are safe for concurrent
@@ -78,15 +93,19 @@ type Watcher struct {
 	logger   *slog.Logger
 	jitter   func() float64 // in [0, 1)
 
-	mu        sync.Mutex
-	watched   map[string]*watch
-	callbacks map[string]func(outpoint, spendingTxid string)
-	cache     map[string]cached
-	cacheKeys []string // insertion order, for the cache's bound
-	wake      chan struct{}
+	mu            sync.Mutex
+	watched       map[string]*watch
+	callbacks     map[string]func(outpoint, spendingTxid string)
+	cache         map[string]cached
+	cacheKeys     []string // insertion order, for the cache's bound
+	wake          chan struct{}
+	verifier      func(ctx context.Context, outpoint, spendingTxid string) error
+	providers     *txsource.Providers
+	providerOrder []string
 
-	polls      atomic.Int64
-	pollErrors atomic.Int64
+	polls                atomic.Int64
+	pollErrors           atomic.Int64
+	secondOpinionSkipped atomic.Int64
 }
 
 type watch struct {
@@ -135,12 +154,15 @@ func New(cfg Config) *Watcher {
 			client: cfg.HTTPClient,
 			lim:    &limiter{gap: cfg.RequestGap, backoffBase: cfg.BackoffBase, backoffMax: cfg.BackoffMax},
 		},
-		logger:    cfg.Logger,
-		jitter:    rand.Float64,
-		watched:   make(map[string]*watch),
-		callbacks: make(map[string]func(string, string)),
-		cache:     make(map[string]cached),
-		wake:      make(chan struct{}, 1),
+		logger:        cfg.Logger,
+		jitter:        rand.Float64,
+		watched:       make(map[string]*watch),
+		callbacks:     make(map[string]func(string, string)),
+		cache:         make(map[string]cached),
+		wake:          make(chan struct{}, 1),
+		verifier:      cfg.Verifier,
+		providers:     cfg.Providers,
+		providerOrder: cfg.ProviderOrder,
 	}
 }
 
@@ -238,9 +260,10 @@ func (w *Watcher) Hint(outpoint, spendingTxid string) {
 	w.dispatch(key, strings.ToLower(spendingTxid))
 }
 
-// Check asks whether outpoint is spent, now, through the same limiter as the
-// poll. An unspent answer is cached for 5 minutes, a confirmed spend for
-// good.
+// Check asks whether outpoint is spent, now, resolving it (see resolve, in
+// providers.go) the same way the poll loop does. An unspent answer is
+// cached for 5 minutes, a verified confirmed spend for good; see Verifier
+// and Providers on Config for what "spent" requires here.
 func (w *Watcher) Check(ctx context.Context, outpoint string) (spent bool, spendingTxid string, err error) {
 	key, txid, vout, ok := normalize(outpoint)
 	if !ok {
@@ -252,7 +275,7 @@ func (w *Watcher) Check(ctx context.Context, outpoint string) (spent bool, spend
 	if hit && (c.expires.IsZero() || time.Now().Before(c.expires)) {
 		return c.ans.spent, c.ans.txid, nil
 	}
-	ans, err := w.woc.spent(ctx, txid, vout)
+	ans, err := w.resolve(ctx, outpoint, txid, vout)
 	if err != nil {
 		return false, "", err
 	}
@@ -281,7 +304,7 @@ func (w *Watcher) Run(ctx context.Context) {
 			}
 			continue
 		}
-		ans, err := w.woc.spent(ctx, txid, vout)
+		ans, err := w.resolve(ctx, key, txid, vout)
 		if ctx.Err() != nil {
 			return
 		}

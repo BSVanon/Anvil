@@ -142,10 +142,8 @@ type bitailsOutputStatus struct {
 	Spent  *bool  `json:"spent"`
 }
 
-// spentStatus gets and parses txid:vout's spent status from this provider
-// (BananaBlocks or Bitails; Providers.SpentStatus never reaches here for a
-// client whose endpoint.spentPath is nil), paced by c.gate exactly like
-// fetchRaw/fetchProof.
+// spentStatus gets and parses txid:vout's spent status from this provider,
+// paced by c.gate exactly like fetchRaw/fetchProof.
 func (c *client) spentStatus(txid string, vout uint32) (bool, string, bool, error) {
 	if !c.gate.allow() {
 		return false, "", false, ErrMiss
@@ -156,6 +154,14 @@ func (c *client) spentStatus(txid string, vout uint32) (bool, string, bool, erro
 	}
 	defer resp.Body.Close()
 
+	if c.name == WhatsOnChain && resp.StatusCode == http.StatusNotFound {
+		// WhatsOnChain's spent-output endpoint answers 404 for an unspent
+		// output — the one place a 404 is not this package's usual "this
+		// provider doesn't have it" (statusOK below, unchanged, still
+		// treats a 404 as errProviderNotFound for every other endpoint,
+		// WhatsOnChain's raw-tx/proof fetches included).
+		return false, "", false, nil
+	}
 	if err := c.statusOK(resp); err != nil {
 		return false, "", false, err
 	}
@@ -166,14 +172,36 @@ func (c *client) spentStatus(txid string, vout uint32) (bool, string, bool, erro
 	return c.decodeSpent(body)
 }
 
-// decodeSpent parses body per this client's provider. BananaBlocks always
-// names spent and, when true, a spentTxid naming the spender. Bitails only
-// ever usably confirms "unspent" (status":"exists", spent:false); anything
-// else from it — "unknown", or a hypothetical spent:true with no spending
-// txid field to check — is not a usable answer and comes back as an
-// error, never guessed at.
+// whatsOnChainSpent is WhatsOnChain's GET /tx/{txid}/{vout}/spent 200
+// body: the spending input's txid and vin, and a status that is
+// "confirmed" once the spending transaction itself is mined — a 404
+// (handled in spentStatus before this is reached) is this endpoint's
+// unspent answer, not an error. Same shape and the same confirmed rule
+// internal/spendwatch's own built-in WhatsOnChain client (woc.go) already
+// parses for its separate fallback path.
+type whatsOnChainSpent struct {
+	TxID   string `json:"txid"`
+	Status string `json:"status"`
+}
+
+// decodeSpent parses body per this client's provider. BananaBlocks and
+// WhatsOnChain always name a spender when spent. Bitails only ever usably
+// confirms "unspent" (status":"exists", spent:false); anything else from
+// it — "unknown", or a hypothetical spent:true with no spending txid field
+// to check — is not a usable answer and comes back as an error, never
+// guessed at.
 func (c *client) decodeSpent(body []byte) (bool, string, bool, error) {
 	switch c.name {
+	case WhatsOnChain:
+		var r whatsOnChainSpent
+		if err := json.Unmarshal(body, &r); err != nil {
+			return false, "", false, fmt.Errorf("decode spent reply: %w", err)
+		}
+		spender := strings.ToLower(r.TxID)
+		if !ValidTxid(spender) {
+			return false, "", false, fmt.Errorf("provider reported spent without a usable spending txid")
+		}
+		return true, spender, r.Status == "confirmed", nil
 	case BananaBlocks:
 		var r bananaBlocksSpend
 		if err := json.Unmarshal(body, &r); err != nil {

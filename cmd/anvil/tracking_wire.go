@@ -18,6 +18,7 @@ import (
 	"github.com/BSVanon/Anvil/internal/spendwatch"
 	"github.com/BSVanon/Anvil/internal/spv"
 	"github.com/BSVanon/Anvil/internal/txrelay"
+	"github.com/BSVanon/Anvil/internal/txsource"
 	anvilversion "github.com/BSVanon/Anvil/internal/version"
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 	"github.com/bsv-blockchain/go-sdk/transaction"
@@ -37,7 +38,8 @@ type trackingDeps struct {
 	broadcaster *txrelay.Broadcaster
 	gossip      *anvilgossip.Manager // nil without the mesh
 	envelopes   *envelope.Store
-	key         *ec.PrivateKey // nil: verified tips are not published
+	key         *ec.PrivateKey      // nil: verified tips are not published
+	providers   *txsource.Providers // nil: the spend watch's built-in WhatsOnChain client is used instead
 }
 
 // wireTracking starts BRC-159 version tracking when [content] track_origins
@@ -73,6 +75,13 @@ func startTracking(ctx context.Context, cfg *config.Config, srv *api.Server, log
 	watchCfg.PollInterval = time.Duration(cfg.Content.SpendPollInterval) * time.Second
 	watchCfg.MaxWatched = cfg.Content.MaxWatchedOutpoints
 	watchCfg.Logger = logger
+	// A verified decision: Check and the poll loop require src's script
+	// verification before ever reporting a spend, through the same
+	// outside providers (and the same gate/429 back-off) every other
+	// caller in the process shares — see internal/spendwatch's doc.
+	watchCfg.Verifier = spendwatch.ScriptVerifier(src)
+	watchCfg.Providers = d.providers
+	watchCfg.ProviderOrder = cfg.Providers.Order
 	watch := spendwatch.New(watchCfg)
 	tracker, err := ordtrack.New(ordtrack.Config{
 		Path:             filepath.Join(cfg.Node.DataDir, "ordtrack"),
