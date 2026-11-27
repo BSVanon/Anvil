@@ -208,6 +208,7 @@ func validateIdentityPayload(p *identityPayload) error {
 	allowed := allowedIdentityPaths(p.Node)
 	seen := make(map[string]bool, len(p.Files))
 	var envWIF []byte
+	defer func() { wipeBytes(envWIF) }()
 	var configMode string
 	for i := range p.Files {
 		f := &p.Files[i]
@@ -255,7 +256,6 @@ func validateIdentityPayload(p *identityPayload) error {
 	if !seen[canonicalIdentityEnvPath(p.Node)] || !seen[canonicalIdentityConfigPath(p.Node)] {
 		return errors.New("identity bundle is missing the node env or config file")
 	}
-	defer wipeBytes(envWIF)
 	if !bytes.Equal(envWIF, p.IdentityWIF) {
 		return errors.New("identity WIF in the env file does not match the bundle")
 	}
