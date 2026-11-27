@@ -105,6 +105,19 @@ func TestSpendHintRevokesOnlyAfterScriptVerification(t *testing.T) {
 		assertRejectedHintKeepsAdmission(t, outpoint, different, spend.TxID().String(), verify)
 	})
 
+	t.Run("hint names missing output", func(t *testing.T) {
+		missing := transaction.NewTransaction()
+		candidate := transaction.NewTransaction()
+		candidate.AddInput(&transaction.TransactionInput{
+			SourceTXID: missing.TxID(), SourceTxOutIndex: 1,
+			UnlockingScript: &script.Script{script.Op1}, SequenceNumber: transaction.DefaultSequenceNumber,
+		})
+		missingOutpoint := (&transaction.Outpoint{Txid: *missing.TxID(), Index: 1}).String()
+		all := map[string]*transaction.Transaction{missing.TxID().String(): missing, candidate.TxID().String(): candidate}
+		missingOutput := SpendVerifier(propertyTransactionSource{txs: all})
+		assertRejectedHintKeepsAdmission(t, missingOutpoint, missingOutpoint, candidate.TxID().String(), missingOutput)
+	})
+
 	t.Run("transaction cannot be fetched", func(t *testing.T) {
 		unavailable := SpendVerifier(propertyTransactionSource{err: errors.New("unavailable")})
 		if unavailable(t.Context(), outpoint, spend.TxID().String()) == nil {

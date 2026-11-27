@@ -1,6 +1,7 @@
 package content
 
 import (
+	"context"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -24,7 +25,10 @@ import (
 // accepted: a mismatch is treated exactly like that source failing, so
 // fetchRawTx moves on to the next one rather than ever returning (and so
 // ServeContent ever caching or serving) bytes that are not the requested tx.
-func (s *Server) fetchRawTx(txid string) (string, error) {
+func (s *Server) fetchRawTx(ctx context.Context, txid string) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	// Local transaction folder — a permanent copy outside any outside
 	// provider's control, tried before every other source. See
 	// internal/txsource.
@@ -70,9 +74,12 @@ func (s *Server) fetchRawTx(txid string) (string, error) {
 	// Try the outside provider list if one is configured (SetProviders),
 	// else fall back to the original WhatsOnChain-only step — both
 	// verified internally (see fetchRawTxFromProviders / fetchRawTxFromWoC).
-	rawHex, err := s.fetchRawTxFromProviders(txid)
+	rawHex, err := s.fetchRawTxFromProviders(ctx, txid)
 	if err == nil {
 		return rawHex, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
 	}
 
 	// Last resort: fetch from block via P2P
@@ -204,11 +211,11 @@ func (s *Server) tryWoCConfirmation(txid string) string {
 // provider list was wired (SetProviders never called — true for every
 // test and deployment that predates this field), it falls back to the
 // original WhatsOnChain-only path, unchanged.
-func (s *Server) fetchRawTxFromProviders(txid string) (string, error) {
+func (s *Server) fetchRawTxFromProviders(ctx context.Context, txid string) (string, error) {
 	if s.providers == nil {
-		return s.fetchRawTxFromWoC(txid)
+		return s.fetchRawTxFromWoC(ctx, txid)
 	}
-	raw, _, err := s.providers.FetchRawTx(txid)
+	raw, _, err := s.providers.FetchRawTx(ctx, txid)
 	if err != nil {
 		return "", err
 	}
@@ -222,9 +229,13 @@ func (s *Server) fetchRawTxFromProviders(txid string) (string, error) {
 // same way before being returned. This is the original, pre-[providers]
 // single-source path — kept exactly as it was, reachable whenever no
 // provider list has been wired via SetProviders.
-func (s *Server) fetchRawTxFromWoC(txid string) (string, error) {
+func (s *Server) fetchRawTxFromWoC(ctx context.Context, txid string) (string, error) {
 	url := fmt.Sprintf("%s/tx/%s/hex", s.wocURL, txid)
-	resp, err := s.client.Get(url)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return "", err
+	}
+	resp, err := s.client.Do(req)
 	if err != nil {
 		return "", err
 	}
@@ -247,7 +258,11 @@ func (s *Server) fetchRawTxFromWoC(txid string) (string, error) {
 
 	// Try JSON endpoint as fallback
 	url2 := fmt.Sprintf("%s/tx/%s", s.wocURL, txid)
-	resp2, err := s.client.Get(url2)
+	req2, err := http.NewRequestWithContext(ctx, http.MethodGet, url2, nil)
+	if err != nil {
+		return "", err
+	}
+	resp2, err := s.client.Do(req2)
 	if err != nil {
 		return "", fmt.Errorf("WoC returned %d", resp.StatusCode)
 	}

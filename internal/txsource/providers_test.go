@@ -1,6 +1,7 @@
 package txsource
 
 import (
+	"context"
 	"encoding/hex"
 	"errors"
 	"net/http"
@@ -84,7 +85,7 @@ func TestProviders_OrderIsHonoured(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, source, err := p.FetchRawTx(txid)
+	got, source, err := p.FetchRawTx(context.Background(), txid)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -129,7 +130,7 @@ func TestProviders_FallbackOnErrorAnd404AndMismatch(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			got, source, err := p.FetchRawTx(txid)
+			got, source, err := p.FetchRawTx(context.Background(), txid)
 			if err != nil {
 				t.Fatalf("expected fallback to succeed, got error: %v", err)
 			}
@@ -172,7 +173,7 @@ func TestProviders_429SkipsForRetryAfter(t *testing.T) {
 	p.clients[0].gate.gap, p.clients[1].gate.gap = 0, 0
 
 	// First call: hits the 429, falls through.
-	if _, source, err := p.FetchRawTx(txid); err != nil || source != BananaBlocks {
+	if _, source, err := p.FetchRawTx(context.Background(), txid); err != nil || source != BananaBlocks {
 		t.Fatalf("got source=%q err=%v, want fallback to bananablocks", source, err)
 	}
 	if len(hitsFirst) != 1 {
@@ -181,7 +182,7 @@ func TestProviders_429SkipsForRetryAfter(t *testing.T) {
 
 	// Second call, immediately after: the 429 cool-down must still be in
 	// effect, so the first provider must not be hit again.
-	if _, source, err := p.FetchRawTx(txid); err != nil || source != BananaBlocks {
+	if _, source, err := p.FetchRawTx(context.Background(), txid); err != nil || source != BananaBlocks {
 		t.Fatalf("got source=%q err=%v, want fallback to bananablocks again", source, err)
 	}
 	if len(hitsFirst) != 1 {
@@ -219,7 +220,7 @@ func TestProviders_BitailsDailyCap(t *testing.T) {
 
 	// FetchRawTx must see the same refusal and report a miss rather than
 	// making an HTTP request.
-	if _, _, err := p.FetchRawTx(txid); !errors.Is(err, ErrMiss) {
+	if _, _, err := p.FetchRawTx(context.Background(), txid); !errors.Is(err, ErrMiss) {
 		t.Fatalf("expected ErrMiss once the daily cap is spent, got %v", err)
 	}
 	if len(hits) != 0 {
@@ -276,7 +277,7 @@ func TestProviders_LiveFixtureParsers(t *testing.T) {
 			// budget), so the second call would otherwise be skipped.
 			p.clients[0].gate.gap = 0
 
-			raw, source, err := p.FetchRawTx(fixtureTxid)
+			raw, source, err := p.FetchRawTx(context.Background(), fixtureTxid)
 			if err != nil {
 				t.Fatalf("FetchRawTx: %v", err)
 			}

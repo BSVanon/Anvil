@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"sort"
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/txsource"
@@ -37,12 +36,6 @@ type reply struct {
 	err     error                 // why it is not usable
 }
 
-// paced is a provider whose gate paced it in resolve's first pass.
-type paced struct {
-	index int
-	until time.Time
-}
-
 // resolve answers outpoint's spent status: the one decision Check and the
 // poll loop both act on. It first waits on the Watcher's limiter, bounded
 // by ctx, then asks the providers (w.names, fixed at New) in order without
@@ -64,7 +57,7 @@ func (w *Watcher) resolve(ctx context.Context, outpoint, txid string, vout uint3
 	if err := w.lim.wait(ctx); err != nil {
 		return answer{}, err
 	}
-	var waitFor []paced
+	var waitFor []txsource.PacedProvider
 	var last error
 	for i := range w.names {
 		r, err := w.ask(ctx, i, outpoint, txid, vout, false)
@@ -76,19 +69,30 @@ func (w *Watcher) resolve(ctx context.Context, outpoint, txid string, vout uint3
 		}
 		last = r.err
 		if r.refusal != nil && !r.refusal.DailyCap {
-			waitFor = append(waitFor, paced{index: i, until: r.refusal.Until})
+			waitFor = append(waitFor, txsource.PacedProvider{Index: i, Until: r.refusal.Until})
 		}
 	}
-	sort.SliceStable(waitFor, func(a, b int) bool { return waitFor[a].until.Before(waitFor[b].until) })
-	for _, p := range waitFor {
-		r, err := w.ask(ctx, p.index, outpoint, txid, vout, true)
+	var settled answer
+	done, err := txsource.WaitForPacedProviders(ctx, waitFor, func(i int) (bool, *txsource.GateRefusal, error) {
+		r, err := w.ask(ctx, i, outpoint, txid, vout, false)
 		if err != nil {
-			return answer{}, err
+			return false, nil, err
 		}
 		if r.usable {
-			return w.settle(ctx, p.index, r.ans, outpoint, txid, vout)
+			settled, err = w.settle(ctx, i, r.ans, outpoint, txid, vout)
+			return err == nil, nil, err
 		}
 		last = r.err
+		if r.refusal != nil && !r.refusal.DailyCap {
+			return false, r.refusal, nil
+		}
+		return false, nil, nil
+	})
+	if err != nil {
+		return answer{}, err
+	}
+	if done {
+		return settled, nil
 	}
 	if last == nil {
 		return answer{}, errNoUsableAnswer

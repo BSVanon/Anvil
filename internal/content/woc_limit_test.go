@@ -2,6 +2,7 @@ package content
 
 import (
 	"bytes"
+	"context"
 	"encoding/hex"
 	"errors"
 	"net/http"
@@ -62,7 +63,7 @@ func assertTooLarge(t *testing.T, err error) {
 // maxWoCTxHexBytes must be refused instead of read into memory whole.
 func TestFetchRawTxFromWoC_HexPathCapped(t *testing.T) {
 	s := newWoCStub(t, bytes.Repeat([]byte("a"), maxWoCTxHexBytes+1), nil)
-	_, err := s.fetchRawTxFromWoC(testWoCTxid)
+	_, err := s.fetchRawTxFromWoC(context.Background(), testWoCTxid)
 	assertTooLarge(t, err)
 }
 
@@ -74,7 +75,7 @@ func TestFetchRawTxFromWoC_JSONFallbackCapped(t *testing.T) {
 	body.Write(bytes.Repeat([]byte("a"), maxWoCTxHexBytes))
 	body.WriteString(`"}`)
 	s := newWoCStub(t, nil, body.Bytes())
-	_, err := s.fetchRawTxFromWoC(testWoCTxid)
+	_, err := s.fetchRawTxFromWoC(context.Background(), testWoCTxid)
 	assertTooLarge(t, err)
 }
 
@@ -91,7 +92,7 @@ func TestFetchRawTxFromWoC_AtCapAccepted(t *testing.T) {
 	txid := realTxid(raw)
 
 	s := newWoCStub(t, hexBody, nil)
-	got, err := s.fetchRawTxFromWoC(txid)
+	got, err := s.fetchRawTxFromWoC(context.Background(), txid)
 	if err != nil {
 		t.Fatalf("a reply at the cap, matching the requested txid, must be accepted, got: %v", err)
 	}
@@ -105,13 +106,13 @@ func TestFetchRawTxFromWoC_AtCapAccepted(t *testing.T) {
 // returned), given each body's real matching txid.
 func TestFetchRawTxFromWoC_SmallRepliesUnchanged(t *testing.T) {
 	hexRaw := []byte{0x01, 0x00, 0xbe, 0xef}
-	got, err := newWoCStub(t, []byte(" 0100beef\n"), nil).fetchRawTxFromWoC(realTxid(hexRaw))
+	got, err := newWoCStub(t, []byte(" 0100beef\n"), nil).fetchRawTxFromWoC(context.Background(), realTxid(hexRaw))
 	if err != nil || got != "0100beef" {
 		t.Fatalf("hex path: got %q, %v; want \"0100beef\"", got, err)
 	}
 
 	jsonRaw := []byte{0x02, 0x00, 0xbe, 0xef}
-	got, err = newWoCStub(t, nil, []byte(`{"txid":"x","hex":"0200beef"}`)).fetchRawTxFromWoC(realTxid(jsonRaw))
+	got, err = newWoCStub(t, nil, []byte(`{"txid":"x","hex":"0200beef"}`)).fetchRawTxFromWoC(context.Background(), realTxid(jsonRaw))
 	if err != nil || got != "0200beef" {
 		t.Fatalf("JSON fallback: got %q, %v; want \"0200beef\"", got, err)
 	}
@@ -127,7 +128,7 @@ func TestFetchRawTxFromWoC_HexMismatchRejected(t *testing.T) {
 	requestedTxid := realTxid([]byte{0x00, 0x01, 0x02, 0x03}) // a different, real txid
 
 	s := newWoCStub(t, []byte(hex.EncodeToString(wrongRaw)), []byte(`{"hex":"deadbeef"}`))
-	got, err := s.fetchRawTxFromWoC(requestedTxid)
+	got, err := s.fetchRawTxFromWoC(context.Background(), requestedTxid)
 	if got != "" {
 		t.Fatalf("mismatched bytes must never be returned, got %q", got)
 	}
@@ -146,7 +147,7 @@ func TestFetchRawTxFromWoC_JSONFallbackOnHexMismatch(t *testing.T) {
 	txid := realTxid(correctRaw)
 
 	s := newWoCStub(t, []byte(hex.EncodeToString(wrongRaw)), []byte(`{"hex":"0200beef"}`))
-	got, err := s.fetchRawTxFromWoC(txid)
+	got, err := s.fetchRawTxFromWoC(context.Background(), txid)
 	if err != nil {
 		t.Fatalf("expected the JSON fallback to succeed after the hex mismatch, got: %v", err)
 	}

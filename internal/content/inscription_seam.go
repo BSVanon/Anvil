@@ -46,9 +46,8 @@ func (s *Server) storeInscription(cacheKey string, insc *inscription) {
 // domain's "/" and "/content/..." and to walk content scope's reference
 // graph, all against the one cache this package already keeps warm.
 //
-// ctx is only checked before any work starts — fails fast on an
-// already-canceled context — because the underlying fetch (fetchRawTx) has
-// no per-call cancellation of its own yet.
+// ctx is passed through to outside provider requests and fails fast when it
+// has already ended.
 func (s *Server) Inscription(ctx context.Context, txid string, vout int) (data []byte, contentType string, err error) {
 	if err := ctx.Err(); err != nil {
 		return nil, "", err
@@ -69,7 +68,7 @@ func (s *Server) Inscription(ctx context.Context, txid string, vout int) (data [
 		return cached.Data, defaultContentType(cached.ContentType), nil
 	}
 
-	rawHex, err := s.fetchRawTx(txid)
+	rawHex, err := s.fetchRawTx(ctx, txid)
 	if err != nil {
 		return nil, "", fmt.Errorf("fetch tx: %w", err)
 	}

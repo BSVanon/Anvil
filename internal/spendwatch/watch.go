@@ -257,6 +257,9 @@ func (w *Watcher) Hint(outpoint, spendingTxid string) {
 // on Config for what "spent" requires here. When ctx ends first, Check
 // returns ctx's error and caches nothing.
 func (w *Watcher) Check(ctx context.Context, outpoint string) (spent bool, spendingTxid string, err error) {
+	if err := ctx.Err(); err != nil {
+		return false, "", err
+	}
 	key, txid, vout, ok := normalize(outpoint)
 	if !ok {
 		return false, "", errors.New("invalid outpoint")

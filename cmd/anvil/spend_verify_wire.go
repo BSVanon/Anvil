@@ -88,7 +88,7 @@ func (v *spendVerification) rawTx(ctx context.Context, txid string) ([]byte, err
 	if raw, err := v.folder.FetchRawTx(txid); err == nil {
 		return raw, nil
 	}
-	raw, _, err := v.providers.FetchRawTx(txid)
+	raw, _, err := v.providers.FetchRawTx(ctx, txid)
 	return raw, err
 }
 

@@ -57,7 +57,7 @@ func TestSpentStatus_SharesFetchRawTxsGate(t *testing.T) {
 			// The same gate.rateLimited path fetchRaw/fetchProof use on a 429.
 			p.clients[0].gate.rateLimited(time.Hour)
 
-			if _, _, err := p.FetchRawTx(txid); err == nil {
+			if _, _, err := p.FetchRawTx(context.Background(), txid); err == nil {
 				t.Fatal("expected the cooled-down gate to refuse the raw-tx fetch")
 			}
 			spent, _, _, err := p.SpentStatus(context.Background(), name, spentFixtureUnspentTxid, 0)

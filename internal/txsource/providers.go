@@ -1,6 +1,8 @@
 package txsource
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -189,32 +191,75 @@ func baseOverride(name string, o URLOverrides) string {
 	}
 }
 
-// FetchRawTx tries each configured provider in order, skipping one that
-// is paced, capped, or 429-cooling-down, and treating a non-200 status, an
-// oversize reply, or bytes that don't hash to txid exactly like that
-// provider being unreachable: it moves on to the next one. Returns the
-// verified bytes and the provider's name, or an error wrapping ErrMiss
-// once every configured provider has been tried without success.
-func (p *Providers) FetchRawTx(txid string) ([]byte, string, error) {
+// FetchRawTx tries each configured provider in order without waiting. If no
+// provider answers and one or more were skipped only for their request gap,
+// it waits, bounded by ctx, until the earliest may be ready and re-probes the
+// whole queued set. Daily caps and 429 cool-downs remain skips. Provider
+// errors, oversize replies, and bytes that do not hash to txid fall through.
+func (p *Providers) FetchRawTx(ctx context.Context, txid string) ([]byte, string, error) {
 	if p == nil {
 		return nil, "", ErrMiss
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, "", err
 	}
 	if !ValidTxid(txid) {
 		return nil, "", fmt.Errorf("%w: txid is not 64 lowercase hex characters", ErrMiss)
 	}
-	for _, c := range p.clients {
-		raw, err := c.fetchRaw(txid)
+	var raw []byte
+	var source string
+	try := func(i int) (bool, *GateRefusal, error) {
+		c := p.clients[i]
+		candidate, err := c.fetchRaw(ctx, txid)
 		if err != nil {
-			continue
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return false, nil, ctxErr
+			}
+			var refusal *GateRefusal
+			if errors.As(err, &refusal) {
+				return false, refusal, nil
+			}
+			return false, nil, nil
 		}
-		if verr := verifyBytes(raw, txid); verr != nil {
+		if err := ctx.Err(); err != nil {
+			return false, nil, err
+		}
+		if verr := verifyBytes(candidate, txid); verr != nil {
 			if p.mismatch.allow(c.name) {
 				p.logger.Warn("txsource: provider's raw tx bytes did not hash to the requested txid",
 					"provider", c.name, "txid", txid, "err", verr)
 			}
-			continue
+			return false, nil, nil
 		}
-		return raw, c.name, nil
+		raw, source = candidate, c.name
+		return true, nil, nil
+	}
+
+	queued := make([]PacedProvider, 0, len(p.clients))
+	for i := range p.clients {
+		done, refusal, err := try(i)
+		if err != nil {
+			return nil, "", err
+		}
+		if done {
+			return raw, source, nil
+		}
+		if refusal != nil && !refusal.DailyCap && !refusal.Cooldown {
+			queued = append(queued, PacedProvider{Index: i, Until: refusal.Until})
+		}
+	}
+	done, err := WaitForPacedProviders(ctx, queued, func(i int) (bool, *GateRefusal, error) {
+		done, refusal, err := try(i)
+		if refusal != nil && (refusal.DailyCap || refusal.Cooldown) {
+			refusal = nil
+		}
+		return done, refusal, err
+	})
+	if err != nil {
+		return nil, "", err
+	}
+	if done {
+		return raw, source, nil
 	}
 	return nil, "", fmt.Errorf("%w: no configured provider had it", ErrMiss)
 }

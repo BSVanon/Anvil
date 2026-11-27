@@ -1,6 +1,7 @@
 package content
 
 import (
+	"context"
 	"encoding/hex"
 	"net/http"
 	"net/http/httptest"
@@ -109,7 +110,7 @@ func TestFetchRawTx_SkipsMismatchedSourceForNextOne(t *testing.T) {
 	p2p := &fakeTxSource{rawHex: correctHex}
 
 	s := NewServer("", p2p, block, nil)
-	got, err := s.fetchRawTx(txid)
+	got, err := s.fetchRawTx(context.Background(), txid)
 	if err != nil {
 		t.Fatalf("expected fetchRawTx to recover via the next source, got: %v", err)
 	}
@@ -131,7 +132,7 @@ func TestFetchRawTx_AllSourcesMismatchedFails(t *testing.T) {
 	p2p := &fakeTxSource{rawHex: wrongHex}
 
 	s := NewServer(woc.wocURL, p2p, block, nil)
-	got, err := s.fetchRawTx(txid)
+	got, err := s.fetchRawTx(context.Background(), txid)
 	if err == nil {
 		t.Fatalf("expected an error when every source mismatches, got bytes %q", got)
 	}

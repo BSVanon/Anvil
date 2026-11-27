@@ -1,6 +1,7 @@
 package txsource
 
 import (
+	"context"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -51,11 +52,18 @@ type tscProof struct {
 
 // fetchRaw gets and decodes txid's raw transaction hex from this
 // provider, paced by its gate.
-func (c *client) fetchRaw(txid string) ([]byte, error) {
-	if !c.gate.allow() {
-		return nil, ErrMiss
+func (c *client) fetchRaw(ctx context.Context, txid string) ([]byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
-	resp, err := c.http.Get(c.rawPath(c.base, txid)) //nolint:noctx // bounded by the client's own Timeout
+	if err := c.gate.refusal(c.name); err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.rawPath(c.base, txid), nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := c.http.Do(req)
 	if err != nil {
 		return nil, err
 	}

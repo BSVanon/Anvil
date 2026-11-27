@@ -41,12 +41,14 @@ func newGate(gap time.Duration, dailyCap int) *gate {
 // cool-down after a 429 is running, or (Bitails) its daily cap is spent.
 // It wraps ErrMiss, so a caller that only asks "did this provider answer?"
 // sees a plain miss. Until is the earliest time the gate could allow a
-// call. DailyCap marks a refusal that frees only at the next UTC day: a
-// caller must never wait on one (WaitSpentStatus does not).
+// call. DailyCap marks a refusal that frees only at the next UTC day;
+// Cooldown marks a 429 hold. Raw fetches skip both, while spent-status waits
+// out a cool-down but never a daily cap.
 type GateRefusal struct {
 	Provider string
 	Until    time.Time
 	DailyCap bool
+	Cooldown bool
 }
 
 func (e *GateRefusal) Error() string {
@@ -66,14 +68,15 @@ func (e *GateRefusal) Unwrap() error { return ErrMiss }
 // matters, since it can only make this node use a provider less than its
 // real limit allows, never more.
 func (g *gate) allow() bool {
-	ok, _, _ := g.try(time.Now())
+	ok, _, _, _ := g.try(time.Now())
 	return ok
 }
 
 // try is allow at now. When it refuses, until is the earliest time it
-// could allow a request and capped reports a refusal by the daily cap,
-// which is checked first so a capped gate is always reported as capped.
-func (g *gate) try(now time.Time) (ok bool, until time.Time, capped bool) {
+// could allow a request; capped and cooldown identify the two refusals that
+// raw-transaction fetches must skip rather than wait for. The cap is checked
+// first so a capped gate is always reported as capped.
+func (g *gate) try(now time.Time) (ok bool, until time.Time, capped, cooldown bool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.dailyCap > 0 {
@@ -83,30 +86,30 @@ func (g *gate) try(now time.Time) (ok bool, until time.Time, capped bool) {
 		}
 		if g.dayCount >= g.dailyCap {
 			y, m, d := now.UTC().Date()
-			return false, time.Date(y, m, d+1, 0, 0, 0, 0, time.UTC), true
+			return false, time.Date(y, m, d+1, 0, 0, 0, 0, time.UTC), true, false
 		}
 	}
 	if now.Before(g.blockedUntil) {
-		return false, g.blockedUntil, false
+		return false, g.blockedUntil, false, true
 	}
 	if !g.last.IsZero() && now.Sub(g.last) < g.gap {
-		return false, g.last.Add(g.gap), false
+		return false, g.last.Add(g.gap), false, false
 	}
 	g.last = now
 	if g.dailyCap > 0 {
 		g.dayCount++
 	}
-	return true, time.Time{}, false
+	return true, time.Time{}, false, false
 }
 
 // refusal is try at time.Now, as an error: nil when the request is
 // reserved, else a *GateRefusal for provider.
 func (g *gate) refusal(provider string) error {
-	ok, until, capped := g.try(time.Now())
+	ok, until, capped, cooldown := g.try(time.Now())
 	if ok {
 		return nil
 	}
-	return &GateRefusal{Provider: provider, Until: until, DailyCap: capped}
+	return &GateRefusal{Provider: provider, Until: until, DailyCap: capped, Cooldown: cooldown}
 }
 
 // wait blocks until the gate allows a request, reserving it, or until ctx
@@ -117,7 +120,7 @@ func (g *gate) wait(ctx context.Context, provider string) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		ok, until, capped := g.try(time.Now())
+		ok, until, capped, _ := g.try(time.Now())
 		if ok {
 			return nil
 		}

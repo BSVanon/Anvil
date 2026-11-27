@@ -1,12 +1,14 @@
 package spv
 
 import (
+	"context"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"time"
 
 	"github.com/BSVanon/Anvil/internal/txsource"
 	"github.com/bsv-blockchain/go-sdk/chainhash"
@@ -121,7 +123,9 @@ func (f *ProofFetcher) fetchRawTx(txid string) (string, error) {
 		}
 	}
 	if f.providers != nil {
-		raw, _, err := f.providers.FetchRawTx(txid)
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		raw, _, err := f.providers.FetchRawTx(ctx, txid)
 		if err != nil {
 			return "", fmt.Errorf("no configured source had raw tx %s: %w", txid, err)
 		}

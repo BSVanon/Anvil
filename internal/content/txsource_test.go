@@ -1,6 +1,7 @@
 package content
 
 import (
+	"context"
 	"encoding/hex"
 	"net/http"
 	"net/http/httptest"
@@ -68,7 +69,7 @@ func TestFetchRawTx_FolderServedBeforeBlockCache(t *testing.T) {
 	s := NewServer("", p2p, block, nil)
 	s.SetTxFolder(txsource.NewFolderSource(dir, 1_000_000, nil))
 
-	got, err := s.fetchRawTx(txid)
+	got, err := s.fetchRawTx(context.Background(), txid)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -101,7 +102,7 @@ func TestFetchRawTx_FolderMismatchFallsThroughToBlockCache(t *testing.T) {
 	s := NewServer("", nil, block, nil)
 	s.SetTxFolder(txsource.NewFolderSource(dir, 1_000_000, nil))
 
-	got, err := s.fetchRawTx(txid)
+	got, err := s.fetchRawTx(context.Background(), txid)
 	if err != nil {
 		t.Fatalf("expected fallthrough to the block cache, got error: %v", err)
 	}
@@ -144,7 +145,7 @@ func TestFetchRawTx_ProvidersTriedWhenConfigured(t *testing.T) {
 	s := NewServer("http://127.0.0.1:1", nil, nil, nil) // a wocURL that would fail fast if ever dialed
 	s.SetProviders(providers)
 
-	got, err := s.fetchRawTx(txid)
+	got, err := s.fetchRawTx(context.Background(), txid)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -167,7 +168,7 @@ func TestFetchRawTx_NoProvidersConfiguredKeepsWoCOnlyPath(t *testing.T) {
 	txid := realTxid(tx)
 
 	s := newWoCStub(t, []byte(txHex), nil)
-	got, err := s.fetchRawTx(txid)
+	got, err := s.fetchRawTx(context.Background(), txid)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}

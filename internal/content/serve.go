@@ -174,7 +174,7 @@ func (s *Server) ServeContent(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Fetch raw tx from WoC
-	rawHex, err := s.fetchRawTx(txid)
+	rawHex, err := s.fetchRawTx(r.Context(), txid)
 	if err != nil {
 		http.Error(w, fmt.Sprintf("fetch tx: %v", err), http.StatusBadGateway)
 		return

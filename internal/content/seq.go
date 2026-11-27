@@ -110,7 +110,7 @@ func (s *Server) serveVersion(w http.ResponseWriter, r *http.Request, rawLocator
 		return
 	}
 	txid, vout, _ := strings.Cut(resolved.ContentOutpoint, "_")
-	insc, status, err := s.inscriptionAt(txid, vout)
+	insc, status, err := s.inscriptionAt(r.Context(), txid, vout)
 	if err != nil {
 		http.Error(w, err.Error(), status)
 		return
@@ -174,7 +174,7 @@ func versionOrigin(raw string) (string, bool) {
 
 // inscriptionAt is ServeContent's cache, fetch and parse for one outpoint,
 // with the status ServeContent answers each failure with.
-func (s *Server) inscriptionAt(txid, vout string) (*inscription, int, error) {
+func (s *Server) inscriptionAt(ctx context.Context, txid, vout string) (*inscription, int, error) {
 	key := txid + "_" + vout
 	s.mu.RLock()
 	cached, ok := s.cache[key]
@@ -182,7 +182,7 @@ func (s *Server) inscriptionAt(txid, vout string) (*inscription, int, error) {
 	if ok && time.Since(cached.FetchedAt) < s.maxAge {
 		return cached, http.StatusOK, nil
 	}
-	rawHex, err := s.fetchRawTx(txid)
+	rawHex, err := s.fetchRawTx(ctx, txid)
 	if err != nil {
 		return nil, http.StatusBadGateway, fmt.Errorf("fetch tx: %w", err)
 	}
@@ -196,7 +196,7 @@ func (s *Server) inscriptionAt(txid, vout string) (*inscription, int, error) {
 
 // RawTx returns txid's raw transaction through the content fetch path:
 // the block cache, a P2P fetch, then WhatsOnChain, each answer checked to
-// hash to txid. ctx is only checked before the fetch starts.
+// hash to txid. Outside provider requests and pacing waits honor ctx.
 func (s *Server) RawTx(ctx context.Context, txid string) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -204,7 +204,7 @@ func (s *Server) RawTx(ctx context.Context, txid string) ([]byte, error) {
 	if len(txid) != 64 {
 		return nil, fmt.Errorf("invalid txid")
 	}
-	rawHex, err := s.fetchRawTx(strings.ToLower(txid))
+	rawHex, err := s.fetchRawTx(ctx, strings.ToLower(txid))
 	if err != nil {
 		return nil, err
 	}
