@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"net/url"
+	"strings"
 )
 
 // ProvidersConfig configures the ordered list of outside providers Anvil
@@ -16,7 +17,8 @@ type ProvidersConfig struct {
 	// twice is a config error.
 	Order []string `toml:"order"`
 
-	// Base URL overrides, for tests and self-hosting a compatible mirror.
+	// Base URL overrides, for tests and self-hosting a compatible mirror:
+	// an http:// or https:// base URL, with no query string or fragment.
 	// Empty keeps that provider's public default. These do not change
 	// internal/content's or internal/spv's separate, pre-existing
 	// WhatsOnChain base-URL settings (content.NewServer's wocURL
@@ -71,9 +73,20 @@ func finalizeProviders(c *ProvidersConfig) error {
 
 // validateProviderBaseURL accepts an empty override (keep the default) or
 // an http(s) URL with a host and nothing else unusual as a base URL.
+// http:// is the operator's choice and stays allowed.
+//
+// A query string or fragment is refused: each request path is appended to
+// the base URL, so it would land inside the query or fragment and the
+// request would go somewhere other than the provider's endpoint. Any "?"
+// or "#" in a URL starts one, so the raw string is checked before it is
+// parsed, and the error never repeats the URL, since a query may carry an
+// API key.
 func validateProviderBaseURL(raw string) error {
 	if raw == "" {
 		return nil
+	}
+	if strings.ContainsAny(raw, "?#") {
+		return fmt.Errorf("must not contain a query string or fragment; give only the base URL, request paths are appended to it")
 	}
 	u, err := url.Parse(raw)
 	if err != nil {
