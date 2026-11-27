@@ -55,6 +55,13 @@ type migrationMarkerChange struct {
 	err   error
 }
 
+// cleanRollbackError reports the one post-install failure that is safe for an
+// automatic updater to remember and skip: the previous binary is back in place
+// and its services passed their health checks. Error preserves the old text.
+type cleanRollbackError struct{ message string }
+
+func (e *cleanRollbackError) Error() string { return e.message }
+
 func productionUpgradeHealthDeps() upgradeHealthDeps {
 	return upgradeHealthDeps{
 		probe: probeUpgradeStatus,
@@ -183,9 +190,9 @@ func restartServicesWithHealth(plan upgradeRestartPlan, deps upgradeHealthDeps) 
 			failureDetail, formatHealthFailures(rollbackFailures), strings.Join(rollbackUnits, ", "), journalUnitArgs(rollbackUnits))
 	}
 
-	return fmt.Errorf("upgrade rolled back because health checks failed: %s\n"+
+	return &cleanRollbackError{message: fmt.Sprintf("upgrade rolled back because health checks failed: %s\n"+
 		"the previous binary was restored and the restarted services are healthy",
-		failureDetail)
+		failureDetail)}
 }
 
 func snapshotMigrationMarkers(services []string, paths map[string]string) (map[string][]byte, error) {

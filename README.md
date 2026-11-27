@@ -105,6 +105,18 @@ Anyone can download a release's two checksum files and verify them by hand with 
 anvil release verify --tag vX.Y.Z checksums.txt checksums.txt.sig --key PUBHEX
 ```
 
+### Automatic updates
+
+Automatic updates are off by default and are enabled separately on each server. Enable them with `sudo anvil upgrade auto on`; use `--delay 24h` to change the default 24-hour release delay (the allowed range is zero through 720 hours). `sudo anvil upgrade auto off` disables future runs without interrupting one already in progress. `sudo anvil upgrade auto run` performs one check even when the timer is disabled, and `anvil upgrade auto status` reports the current setting without requiring root. Add `--json` for a stable machine-readable response. Deployers can pass `anvil deploy --auto-update` to enable the default schedule after a successful deployment; dry runs never enable it.
+
+Each run resolves GitHub's latest release again. It installs only a stable `vMAJOR.MINOR.PATCH` release in the running major version that is newer than the installed version, old enough for the configured delay, and signed by a trusted key compiled into Anvil. The signature is checked from the small checksum files before the binary is downloaded, and the normal signed upgrade, restart, health check, rollback, and doctor flow still runs. Major-version upgrades remain manual. Drafts, pre-releases, unsigned releases, malformed tags, downgrades, and equal versions are never installed automatically.
+
+The delay lets the publisher withdraw a release before automatic installation: deleting it or marking it as a pre-release before the delay expires removes it from the latest stable path considered by the next run. Automatic runs do not remember a candidate tag between checks.
+
+If a downloaded binary cannot run its help check, or if the old binary is cleanly restored after a failed health check, that release is put on this server's skip list while it remains latest. A newer latest release is considered normally. Failures before installation are retried with an hourly exponential backoff capped at 24 hours. Other failures after installation starts set a needs-attention state and stop later automatic attempts. Correct the problem, then run `sudo anvil upgrade auto on` to clear that state and resume.
+
+JSON status contains `enabled`, `delay_seconds`, `current_version`, and `next_run`; `next_run` is an RFC3339 time or null. `last_run` contains `at`, `result`, `release`, `eligible_at`, and `message`. `last_installed` contains the release and installation time. `skipped_releases` contains up to the 20 newest release, reason, and time records. `needs_attention` contains its reason and time. The last-run result is one of `up_to_date`, `waiting`, `held_major`, `skipped`, `backing_off`, `busy`, `installed`, `installed_with_warnings`, `failed`, or `needs_attention`. The three optional objects are null until they have something to report.
+
 ## anvil-mesh SDK
 
 ```bash

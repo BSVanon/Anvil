@@ -41,6 +41,7 @@ func cmdDeploy(args []string) {
 	acmeEmail := fs.String("acme-email", "", "ACME account contact email for a new gateway config (gateway mode only)")
 	dryRun := fs.Bool("dry-run", false, "validate and show what would happen without changing anything")
 	skipHealth := fs.Bool("skip-health", false, "skip post-deploy health check")
+	autoUpdate := fs.Bool("auto-update", false, "enable signed automatic updates after deployment")
 	_ = fs.Parse(args)
 	acmeAcceptTOSSet := false
 	acmeEmailSet := false
@@ -113,6 +114,7 @@ func cmdDeploy(args []string) {
 	}
 
 	if *dryRun {
+		enableDeployAutoUpdate(*autoUpdate, true)
 		fmt.Println("\n=== Dry run complete — no changes made ===")
 		return
 	}
@@ -132,6 +134,7 @@ func cmdDeploy(args []string) {
 
 	// ── Post-flight health check ──
 	if *skipHealth {
+		enableDeployAutoUpdate(*autoUpdate, false)
 		fmt.Println("\n=== Deploy complete (health check skipped) ===")
 		return
 	}
@@ -152,6 +155,7 @@ func cmdDeploy(args []string) {
 		ok("All nodes healthy")
 	}
 
+	enableDeployAutoUpdate(*autoUpdate, false)
 	fmt.Println("\n=== Deploy complete ===")
 	fmt.Println("Monitor: journalctl -u anvil-a -f")
 	fmt.Println("Doctor:  anvil doctor -config /etc/anvil/node-a.toml")
@@ -597,11 +601,4 @@ func isValidPublicIPv4(ip string) bool {
 		return false
 	}
 	return true
-}
-
-func step(msg string) { fmt.Printf("\n[→] %s\n", msg) }
-func ok(msg string)   { fmt.Printf("  ✓ %s\n", msg) }
-func fatal(msg string) {
-	_, _ = fmt.Fprintf(os.Stderr, "FATAL: %s\n", msg)
-	os.Exit(1)
 }
