@@ -752,6 +752,8 @@ configured value on upgrade.
 
 See [Authentication and payment](PAYMENTS.md) for bearer authentication, x402, BRC-121, direct payments, limits, and refusal handling.
 
+Every route answers a browser CORS preflight for the methods it serves with `204`, `Access-Control-Allow-Origin: *`, and the node's CORS allow-list. A browser app on another origin can therefore send the operator token, an app token, a payment header, or a binary body.
+
 ## Private envelopes
 
 Only this node's operator token, sent as `X-Anvil-Auth` or

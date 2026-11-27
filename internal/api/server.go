@@ -869,6 +869,9 @@ func (s *Server) Handler() http.Handler {
 		// (app_token_context.go, paid_context.go). Stripped here as defense
 		// in depth only.
 		r.Header.Del("X-Anvil-Authed")
+		if s.serveCORSPreflight(w, r) {
+			return
+		}
 		serveAndAbandonUnread(s.mux, w, r)
 	})
 }
