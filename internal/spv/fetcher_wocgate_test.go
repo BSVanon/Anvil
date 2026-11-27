@@ -95,3 +95,11 @@ func TestHeightLookupDrainsAndClosesErrorResponse(t *testing.T) {
 		t.Fatalf("body closed=%v read=%d, want closed and fully drained", body.closed, body.read)
 	}
 }
+
+func TestDrainAndCloseBodyLimitsReadBeforeClosing(t *testing.T) {
+	body := &spvObservedBody{reader: strings.NewReader(strings.Repeat("x", 64<<10+1))}
+	drainAndCloseBody(body)
+	if !body.closed || body.read != 64<<10 {
+		t.Fatalf("body closed=%v read=%d, want closed and %d bytes drained", body.closed, body.read, 64<<10)
+	}
+}

@@ -2,11 +2,12 @@ package txsource
 
 import (
 	"context"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -186,32 +187,40 @@ func TestFetchProofEachTriesEveryWhatsOnChainArrayEntry(t *testing.T) {
 	}
 }
 
-func TestWhatsOnChainRawJSONFallback(t *testing.T) {
+func TestWhatsOnChainRawFailureOrMismatchUsesNextProvider(t *testing.T) {
 	raw := []byte{1, 3, 3, 7}
 	txid := realTxid(raw)
-	p, err := NewProviders([]string{WhatsOnChain}, URLOverrides{}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var paths []string
-	var mu sync.Mutex
-	p.clients[0].http.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
-		mu.Lock()
-		paths = append(paths, req.URL.Path)
-		mu.Unlock()
-		if strings.HasSuffix(req.URL.Path, "/hex") {
-			return part2Response(req, http.StatusNotFound, ""), nil
-		}
-		return part2Response(req, http.StatusOK, fmt.Sprintf(`{"hex":%q}`, hex.EncodeToString(raw))), nil
-	})
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	got, source, err := p.FetchRawTx(ctx, txid)
-	if err != nil || source != WhatsOnChain || string(got) != string(raw) {
-		t.Fatalf("fallback = %x, %q, %v", got, source, err)
-	}
-	if fmt.Sprint(paths) != fmt.Sprintf("[/v1/bsv/main/tx/%s/hex /v1/bsv/main/tx/%s]", txid, txid) {
-		t.Fatalf("paths = %v", paths)
+	for _, tc := range []struct {
+		name   string
+		status int
+		body   string
+	}{
+		{name: "failure", status: http.StatusBadGateway},
+		{name: "mismatch", status: http.StatusOK, body: fmtHex([]byte{7, 3, 3, 1})},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p, err := NewProviders([]string{WhatsOnChain, BananaBlocks}, URLOverrides{}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			p.clients[0].gate.gap = 0
+			var whatsOnChainHits, bananaBlocksHits atomic.Int32
+			p.clients[0].http.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				whatsOnChainHits.Add(1)
+				return part2Response(req, tc.status, tc.body), nil
+			})
+			p.clients[1].http.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				bananaBlocksHits.Add(1)
+				return part2Response(req, http.StatusOK, fmtHex(raw)), nil
+			})
+			got, source, err := p.FetchRawTx(context.Background(), txid)
+			if err != nil || source != BananaBlocks || string(got) != string(raw) {
+				t.Fatalf("FetchRawTx = %x, %q, %v", got, source, err)
+			}
+			if whatsOnChainHits.Load() != 1 || bananaBlocksHits.Load() != 1 {
+				t.Fatalf("requests: WhatsOnChain=%d BananaBlocks=%d, want one each", whatsOnChainHits.Load(), bananaBlocksHits.Load())
+			}
+		})
 	}
 }
 
@@ -220,5 +229,26 @@ func TestRetryAfterHTTPDate(t *testing.T) {
 	got := retryAfter(header)
 	if got < 118*time.Second || got > 2*time.Minute {
 		t.Fatalf("retryAfter(%q) = %v, want about two minutes", header, got)
+	}
+}
+
+func TestRetryAfterCapsHugeSeconds(t *testing.T) {
+	for _, value := range []string{"9223372036854775807", strings.Repeat("9", 40)} {
+		if got := retryAfter(value); got != time.Hour {
+			t.Fatalf("retryAfter(%q) = %v, want one-hour cap", value, got)
+		}
+	}
+}
+
+func TestOperatorDocsDescribeWhatsOnChainAndBEEFFetch(t *testing.T) {
+	doc, err := os.ReadFile(filepath.Join("..", "..", "docs", "operator", "content-sources.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(doc), "WhatsOnChain raw transactions come only from its `/tx/{txid}/hex` endpoint.") {
+		t.Fatal("operator documentation does not state the WhatsOnChain raw-transaction endpoint")
+	}
+	if strings.Contains(string(doc), "FetchBEEF") {
+		t.Fatal("operator documentation exposes the FetchBEEF implementation name")
 	}
 }

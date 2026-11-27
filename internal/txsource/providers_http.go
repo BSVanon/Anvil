@@ -51,23 +51,15 @@ type tscProof struct {
 }
 
 // fetchRaw gets and decodes txid's raw transaction hex from this provider,
-// paced by its gate. jsonFallback selects WhatsOnChain's older /tx/{txid}
-// object after its dedicated /hex endpoint did not yield verified bytes.
-func (c *client) fetchRaw(ctx context.Context, txid string, jsonFallback bool) ([]byte, error) {
+// paced by its gate.
+func (c *client) fetchRaw(ctx context.Context, txid string) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	if err := c.gate.refusal(c.name); err != nil {
 		return nil, err
 	}
-	url := c.rawPath(c.base, txid)
-	if jsonFallback {
-		if c.name != WhatsOnChain {
-			return nil, errors.New("JSON raw-transaction fallback is only available for WhatsOnChain")
-		}
-		url = c.base + "/tx/" + txid
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.rawPath(c.base, txid), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -84,17 +76,7 @@ func (c *client) fetchRaw(ctx context.Context, txid string, jsonFallback bool) (
 	if err != nil {
 		return nil, err
 	}
-	rawHex := strings.TrimSpace(string(body))
-	if jsonFallback {
-		var tx struct {
-			Hex string `json:"hex"`
-		}
-		if err := json.Unmarshal(body, &tx); err != nil {
-			return nil, fmt.Errorf("decode transaction JSON: %w", err)
-		}
-		rawHex = strings.TrimSpace(tx.Hex)
-	}
-	raw, err := hex.DecodeString(rawHex)
+	raw, err := hex.DecodeString(strings.TrimSpace(string(body)))
 	if err != nil {
 		return nil, fmt.Errorf("decode hex: %w", err)
 	}
@@ -261,17 +243,21 @@ func readLimited(r io.Reader, max int64) ([]byte, error) {
 }
 
 func drainAndClose(body io.ReadCloser) {
-	_, _ = io.Copy(io.Discard, body)
+	_, _ = io.CopyN(io.Discard, body, 64<<10)
 	_ = body.Close()
 }
 
 // retryAfter reads a Retry-After header given as seconds or an HTTP date,
 // including the provider gate's one-hour cap.
 func retryAfter(v string) time.Duration {
-	n, err := strconv.Atoi(v)
+	n, err := strconv.ParseInt(v, 10, 64)
 	var hold time.Duration
-	if err == nil && n > 0 {
+	if err == nil && n > int64(time.Hour/time.Second) {
+		return time.Hour
+	} else if err == nil && n > 0 {
 		hold = time.Duration(n) * time.Second
+	} else if err != nil && v != "" && strings.Trim(v, "0123456789") == "" {
+		return time.Hour
 	} else if when, dateErr := http.ParseTime(v); dateErr == nil {
 		hold = time.Until(when)
 	}

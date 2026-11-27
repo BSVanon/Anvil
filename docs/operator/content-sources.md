@@ -70,9 +70,10 @@ order = ["whatsonchain", "bananablocks", "bitails"]
   each provider's normal public address. Give only a base URL: an override containing a
   query string or fragment is refused because request paths are appended to it.
 - The overrides apply to provider-list raw-transaction, proof and spent-status requests,
-  and the WhatsOnChain override also applies to FetchBEEF's transaction-height lookup.
+  and the WhatsOnChain override also applies to a BEEF fetch's transaction-height lookup.
   They do not move legacy WhatsOnChain calls such as the transaction-status probe or the
   content block-metadata helpers.
+- WhatsOnChain raw transactions come only from its `/tx/{txid}/hex` endpoint.
 - Every raw transaction, from any of these providers (and from the local folder above), is
   checked against the transaction ID that was asked for before it's accepted — bytes that
   don't match are treated as that source failing, not as a wrong answer that gets served.
@@ -107,7 +108,7 @@ On a cache miss, `GET /tx/{txid}/beef` gives the provider raw-transaction phase 
 seconds, then gives the provider height-and-proof phase another 30 seconds. ARC attempts
 and local parsing or verification add their own time, so with every source waiting or
 failing the request can take roughly a minute plus ARC time. A client disconnect does not
-cancel `FetchBEEF`, but these provider deadlines keep its pacing waits bounded.
+cancel a BEEF fetch, but these provider deadlines keep its pacing waits bounded.
 
 When providers return proofs but none checks out against this node's headers, the route
 returns `404` with text beginning `no BEEF available: no provider proof checked out for tx`

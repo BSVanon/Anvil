@@ -44,6 +44,14 @@ func TestProviderResponseBodyDrainedAndClosedOnHTTPError(t *testing.T) {
 	}
 }
 
+func TestDrainAndCloseLimitsReadBeforeClosing(t *testing.T) {
+	body := newObservedBody(strings.Repeat("x", 64<<10+1))
+	drainAndClose(body)
+	if !body.closed || body.read != 64<<10 {
+		t.Fatalf("body closed=%v read=%d, want closed and %d bytes drained", body.closed, body.read, 64<<10)
+	}
+}
+
 func TestProofSpentAndHeightBodiesDrainOnHTTPError(t *testing.T) {
 	for _, kind := range []string{"proof", "spent", "height"} {
 		t.Run(kind, func(t *testing.T) {

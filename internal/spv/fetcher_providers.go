@@ -320,6 +320,6 @@ func reverseBytes(b []byte) {
 }
 
 func drainAndCloseBody(body io.ReadCloser) {
-	_, _ = io.Copy(io.Discard, body)
+	_, _ = io.CopyN(io.Discard, body, 64<<10)
 	_ = body.Close()
 }

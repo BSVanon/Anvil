@@ -33,6 +33,26 @@ func TestFolderSourceRefusesFIFOWithoutBlocking(t *testing.T) {
 	}
 }
 
+func TestFolderSourceRefusesFIFOBeforeOpening(t *testing.T) {
+	dir := t.TempDir()
+	txid := realTxid([]byte("fifo before open"))
+	if err := syscall.Mkfifo(filepath.Join(dir, txid+".tx"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	oldOpenFile := openFile
+	opens := 0
+	openFile = func(name string, flag int, perm os.FileMode) (*os.File, error) {
+		opens++
+		return oldOpenFile(name, flag, perm)
+	}
+	t.Cleanup(func() { openFile = oldOpenFile })
+
+	_, err := NewFolderSource(dir, 1024, nil).FetchRawTx(txid)
+	if !errors.Is(err, ErrMiss) || opens != 0 {
+		t.Fatalf("FetchRawTx error=%v opens=%d, want miss without opening FIFO", err, opens)
+	}
+}
+
 func TestFolderSourceRefusesSymlinkToDeviceWithoutReading(t *testing.T) {
 	if _, err := os.Stat("/dev/zero"); err != nil {
 		t.Skip("/dev/zero is unavailable")

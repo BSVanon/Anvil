@@ -15,6 +15,8 @@ import (
 // the log every time something asks for it.
 const oversizeLogInterval = time.Minute
 
+var openFile = os.OpenFile
+
 // FolderSource reads raw transactions the operator's own app has already
 // written to a local directory, one file per transaction, named
 // "<txid>.tx" and holding the transaction's raw (binary, not hex) bytes.
@@ -75,12 +77,15 @@ func (s *FolderSource) FetchRawTx(txid string) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrMiss, err)
 	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%w: path is not a regular file", ErrMiss)
+	}
 	if info.Size() > s.maxBytes {
 		s.logOversize(txid, info.Size())
 		return nil, fmt.Errorf("%w: %s is %d bytes, over the %d-byte cap", ErrMiss, path, info.Size(), s.maxBytes)
 	}
 
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0) // #nosec G304 -- path is dir + a validated 64-lowercase-hex txid + ".tx"; no other input reaches it
+	f, err := openFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0) // #nosec G304 -- path is dir + a validated 64-lowercase-hex txid + ".tx"; no other input reaches it
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrMiss, err)
 	}

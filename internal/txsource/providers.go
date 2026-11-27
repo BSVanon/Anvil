@@ -229,11 +229,10 @@ func (p *Providers) FetchRawTx(ctx context.Context, txid string) ([]byte, string
 	}
 	var raw []byte
 	var source string
-	fallback := make([]bool, len(p.clients))
 	var try func(int) (bool, *GateRefusal, error)
 	try = func(i int) (bool, *GateRefusal, error) {
 		c := p.clients[i]
-		candidate, err := c.fetchRaw(ctx, txid, fallback[i])
+		candidate, err := c.fetchRaw(ctx, txid)
 		if err != nil {
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return false, nil, ctxErr
@@ -241,10 +240,6 @@ func (p *Providers) FetchRawTx(ctx context.Context, txid string) ([]byte, string
 			var refusal *GateRefusal
 			if errors.As(err, &refusal) {
 				return false, refusal, nil
-			}
-			if c.name == WhatsOnChain && !fallback[i] {
-				fallback[i] = true
-				return try(i)
 			}
 			return false, nil, nil
 		}
@@ -255,10 +250,6 @@ func (p *Providers) FetchRawTx(ctx context.Context, txid string) ([]byte, string
 			if p.mismatch.allow(c.name) {
 				p.logger.Warn("txsource: provider's raw tx bytes did not hash to the requested txid",
 					"provider", c.name, "txid", txid, "err", verr)
-			}
-			if c.name == WhatsOnChain && !fallback[i] {
-				fallback[i] = true
-				return try(i)
 			}
 			return false, nil, nil
 		}
