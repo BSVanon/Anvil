@@ -147,6 +147,7 @@ func BuildRelease(fundingTx *transaction.Transaction, key *ec.PrivateKey, change
 			fanout.Outputs[len(fanout.Outputs)-1].Satoshis = result.Change
 		} else {
 			fanout.Outputs = fanout.Outputs[:len(fanout.Outputs)-1]
+			fanoutFee = fundingTotal - childFees
 		}
 	}
 	if err := fanout.Sign(); err != nil {
@@ -238,7 +239,7 @@ func appendSigned(result *BuildResult, kind, name string, tx *transaction.Transa
 		return err
 	}
 	if fee < required {
-		return fmt.Errorf("%s transaction fee %d does not meet %d sat/kB", name, fee, rate)
+		return fmt.Errorf("%s transaction fee %d does not meet %d sat/kB", BoundedQuote(name), fee, rate)
 	}
 	ef, err := tx.EF()
 	if err != nil {

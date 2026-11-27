@@ -2,22 +2,30 @@ package main
 
 import (
 	"bytes"
-	"context"
+	"crypto/hmac"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
-	"time"
+	"io"
 
 	"github.com/BSVanon/Anvil/internal/releasechain"
-	"github.com/BSVanon/Anvil/internal/txrelay"
+	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
+	"github.com/bsv-blockchain/go-sdk/script"
+)
+
+const (
+	publishJournalVersion = 2
+	journalMACDomain      = "anvil release publish journal v2"
+	maxPublishJournalData = releasechain.MaxPublishJournalTransactions*512 + 256<<10
 )
 
 type publishJournal struct {
+	Version        int                            `json:"version"`
 	Tag            string                         `json:"tag"`
 	Rate           uint64                         `json:"sat_per_kb"`
+	PartSize       int                            `json:"part_size"`
 	FundingTxid    string                         `json:"funding_txid"`
 	FundingAddress string                         `json:"funding_address"`
 	ChangeAddress  string                         `json:"change_address"`
@@ -26,27 +34,82 @@ type publishJournal struct {
 	Funding        []releasechain.FundingOutpoint `json:"funding_outpoints"`
 	Transactions   []journalTransaction           `json:"transactions"`
 	ManifestTxid   string                         `json:"manifest_txid"`
+	MAC            string                         `json:"mac"`
 }
+
 type journalTransaction struct {
-	Kind   string `json:"kind"`
-	Name   string `json:"name"`
-	RawHex string `json:"raw_hex"`
-	EFHex  string `json:"ef_hex"`
-	Txid   string `json:"txid"`
-	Fee    uint64 `json:"fee"`
-	State  string `json:"state"`
+	Kind          string `json:"kind"`
+	Name          string `json:"name"`
+	Txid          string `json:"txid"`
+	Fee           uint64 `json:"fee"`
+	State         string `json:"state"`
+	SidecarSHA256 string `json:"sidecar_sha256"`
+	SidecarSize   int64  `json:"sidecar_size"`
 }
 
-func journalFromBuild(tag string, rate uint64, fundingTxid, fundingAddress, changeAddress, releaseDir, configPath string, built *releasechain.BuildResult) publishJournal {
-	j := publishJournal{Tag: tag, Rate: rate, FundingTxid: fundingTxid, FundingAddress: fundingAddress, ChangeAddress: changeAddress, ReleaseDir: releaseDir, ConfigPath: configPath, Funding: built.Funding, ManifestTxid: built.ManifestTxid}
+func journalFromBuild(tag string, rate uint64, partSize int, fundingTxid, fundingAddress, changeAddress, releaseDir, configPath string, built *releasechain.BuildResult) (publishJournal, error) {
+	j := publishJournal{Version: publishJournalVersion, Tag: tag, Rate: rate, PartSize: partSize, FundingTxid: fundingTxid, FundingAddress: fundingAddress, ChangeAddress: changeAddress, ReleaseDir: releaseDir, ConfigPath: configPath, Funding: built.Funding, ManifestTxid: built.ManifestTxid}
 	for _, tx := range built.Transactions {
-		j.Transactions = append(j.Transactions, journalTransaction{tx.Kind, tx.Name, tx.RawHex, tx.EFHex, tx.Txid, tx.Fee, "pending"})
+		ef, err := hex.DecodeString(tx.EFHex)
+		if err != nil {
+			return publishJournal{}, fmt.Errorf("decode built EF: %w", err)
+		}
+		digest := sha256.Sum256(ef)
+		j.Transactions = append(j.Transactions, journalTransaction{Kind: tx.Kind, Name: tx.Name, Txid: tx.Txid, Fee: tx.Fee, State: "pending", SidecarSHA256: hex.EncodeToString(digest[:]), SidecarSize: int64(len(ef))})
 	}
-	return j
+	return j, nil
 }
 
-func loadJournal(path string) (*publishJournal, error) {
-	raw, err := readCapped(path, 64<<20)
+func deriveJournalMACKey(key *ec.PrivateKey) []byte {
+	privateBytes := key.Serialize()
+	defer wipeJournalBytes(privateBytes)
+	h := sha256.New()
+	_, _ = h.Write([]byte(journalMACDomain))
+	_, _ = h.Write([]byte{0})
+	_, _ = h.Write(privateBytes)
+	return h.Sum(nil)
+}
+
+func wipeJournalBytes(value []byte) {
+	for i := range value {
+		value[i] = 0
+	}
+}
+
+func canonicalJournal(journal *publishJournal) ([]byte, error) {
+	mac := journal.MAC
+	journal.MAC = ""
+	raw, err := json.Marshal(journal)
+	journal.MAC = mac
+	return raw, err
+}
+
+func journalMAC(journal *publishJournal, key []byte) ([]byte, error) {
+	raw, err := canonicalJournal(journal)
+	if err != nil {
+		return nil, err
+	}
+	h := hmac.New(sha256.New, key)
+	_, _ = h.Write(raw)
+	return h.Sum(nil), nil
+}
+
+func sealJournal(journal *publishJournal, key []byte) error {
+	journal.MAC = ""
+	mac, err := journalMAC(journal, key)
+	if err != nil {
+		return err
+	}
+	journal.MAC = hex.EncodeToString(mac)
+	wipeJournalBytes(mac)
+	return nil
+}
+
+func loadJournal(path string, macKey []byte) (*publishJournal, error) {
+	if len(macKey) == 0 {
+		return nil, errors.New("publish journal MAC key is required")
+	}
+	raw, err := readCapped(path, maxPublishJournalData)
 	if err != nil {
 		return nil, err
 	}
@@ -56,122 +119,42 @@ func loadJournal(path string) (*publishJournal, error) {
 	if err := dec.Decode(&journal); err != nil {
 		return nil, fmt.Errorf("read publish journal: %w", err)
 	}
-	if journal.Tag == "" || journal.Rate == 0 || journal.ManifestTxid == "" || len(journal.Transactions) == 0 {
+	var extra any
+	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
+		return nil, errors.New("data follows publish journal JSON value")
+	}
+	if journal.Version != publishJournalVersion {
+		return nil, fmt.Errorf("unsupported publish journal version %d; want %d", journal.Version, publishJournalVersion)
+	}
+	provided, err := hex.DecodeString(journal.MAC)
+	if err != nil || len(provided) != sha256.Size {
+		return nil, errors.New("publish journal MAC is invalid")
+	}
+	expected, err := journalMAC(&journal, macKey)
+	if err != nil {
+		return nil, err
+	}
+	macOK := hmac.Equal(provided, expected)
+	wipeJournalBytes(provided)
+	wipeJournalBytes(expected)
+	if !macOK {
+		return nil, errors.New("publish journal MAC does not match the funding key")
+	}
+	if journal.Tag == "" || journal.Rate == 0 || journal.PartSize < 1 || journal.PartSize > releasechain.MaxPartData || journal.ManifestTxid == "" || len(journal.Transactions) == 0 || len(journal.Transactions) > releasechain.MaxPublishJournalTransactions {
 		return nil, errors.New("publish journal is incomplete")
 	}
 	for _, tx := range journal.Transactions {
 		if tx.State != "pending" && tx.State != "accepted" {
-			return nil, fmt.Errorf("journal transaction %s has invalid state", tx.Txid)
-		}
-		if _, err := hex.DecodeString(tx.RawHex); err != nil {
-			return nil, errors.New("journal has invalid raw transaction hex")
-		}
-		if _, err := hex.DecodeString(tx.EFHex); err != nil {
-			return nil, errors.New("journal has invalid EF transaction hex")
+			return nil, fmt.Errorf("journal transaction %s has invalid state", releasechain.BoundedQuote(tx.Txid))
 		}
 	}
 	return &journal, nil
 }
 
-func writeJournal(path string, journal *publishJournal) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-		return err
+func journalGraph(journal *publishJournal, sidecarDir string, fundingLock *script.Script, verify releaseVerifier) releasechain.JournalGraph {
+	graph := releasechain.JournalGraph{Tag: journal.Tag, FundingTxid: journal.FundingTxid, ManifestTxid: journal.ManifestTxid, ChangeAddress: journal.ChangeAddress, FundingLock: fundingLock, Funding: journal.Funding, SidecarDir: sidecarDir, Verify: verify}
+	for _, tx := range journal.Transactions {
+		graph.Transactions = append(graph.Transactions, releasechain.JournalGraphTransaction{Kind: tx.Kind, Name: tx.Name, Txid: tx.Txid, Fee: tx.Fee, SidecarSHA256: tx.SidecarSHA256, SidecarSize: tx.SidecarSize})
 	}
-	raw, err := json.MarshalIndent(journal, "", "  ")
-	if err != nil {
-		return err
-	}
-	raw = append(raw, '\n')
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".publish-journal-*")
-	if err != nil {
-		return err
-	}
-	tmpPath := tmp.Name()
-	keep := false
-	defer func() {
-		_ = tmp.Close()
-		if !keep {
-			_ = os.Remove(tmpPath)
-		}
-	}()
-	if err := tmp.Chmod(0600); err != nil {
-		return err
-	}
-	if _, err := tmp.Write(raw); err != nil {
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if err := os.Rename(tmpPath, path); err != nil {
-		return err
-	}
-	keep = true
-	return nil
-}
-
-type submitRelease func(context.Context, []byte) (*txrelay.ARCResponse, error)
-
-func broadcastJournal(ctx context.Context, path string, journal *publishJournal, submit submitRelease, backoff time.Duration) error {
-	if submit == nil {
-		return errors.New("release broadcaster is nil")
-	}
-	for i := range journal.Transactions {
-		tx := &journal.Transactions[i]
-		if tx.State == "accepted" {
-			continue
-		}
-		ef, err := hex.DecodeString(tx.EFHex)
-		if err != nil {
-			return err
-		}
-		accepted := false
-		last := "no answer"
-		for attempt := 1; attempt <= 3; attempt++ {
-			response, submitErr := submit(ctx, ef)
-			bound := submitErr == nil && response != nil && response.TxID == tx.Txid
-			if bound && (response.Status == "SEEN_ON_NETWORK" || response.Status == "MINED") {
-				accepted = true
-				break
-			}
-			if bound && response.Status == "REJECTED" {
-				return fmt.Errorf("broadcast %s refused: status %q", tx.Name, response.Status)
-			}
-			var httpErr *txrelay.ARCHTTPError
-			if errors.As(submitErr, &httpErr) && httpErr.Refused() {
-				return fmt.Errorf("broadcast %s refused: %w", tx.Name, submitErr)
-			}
-			// Anything else, such as an error or a status that is not final
-			// (STORED, UNKNOWN), is ambiguous: the transaction may still reach
-			// the network, so it stays pending and is tried again.
-			switch {
-			case submitErr != nil:
-				last = submitErr.Error()
-			case response == nil:
-				last = "an empty answer"
-			default:
-				last = fmt.Sprintf("status %q for txid %q", response.Status, response.TxID)
-			}
-			if attempt < 3 && backoff > 0 {
-				timer := time.NewTimer(backoff * time.Duration(1<<(attempt-1)))
-				select {
-				case <-ctx.Done():
-					timer.Stop()
-					return ctx.Err()
-				case <-timer.C:
-				}
-			}
-		}
-		if !accepted {
-			return fmt.Errorf("broadcast %s remained ambiguous (last answer: %s); run the same command again to resume", tx.Name, last)
-		}
-		tx.State = "accepted"
-		if err := writeJournal(path, journal); err != nil {
-			return err
-		}
-	}
-	return nil
+	return graph
 }

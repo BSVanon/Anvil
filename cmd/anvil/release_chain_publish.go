@@ -25,6 +25,8 @@ import (
 type publishOptions struct {
 	tag, dir, keyPath, fundingTxid, changeAddress, work, configPath string
 	rate                                                            uint64
+	partSize                                                        int
+	partSizeSet                                                     bool
 }
 type publishDeps struct {
 	input        io.Reader
@@ -34,14 +36,17 @@ type publishDeps struct {
 	fetcher      releasechain.Fetcher
 	submit       submitRelease
 	trustedKeys  func() ([]*ec.PublicKey, error)
+	journalStore *journalStorage
 }
+
+const defaultPublishPartSize = releasechain.MaxPartData
 
 func releasePublish(args []string, out io.Writer) error {
 	opts, err := parsePublishOptions(args)
 	if err != nil {
 		return err
 	}
-	return runReleasePublish(context.Background(), opts, out, publishDeps{input: os.Stdin, verify: anvilrelease.Verify, policyClient: &http.Client{}, partSize: releasechain.MaxPartData})
+	return runReleasePublish(context.Background(), opts, out, publishDeps{input: os.Stdin, verify: anvilrelease.Verify, policyClient: &http.Client{}})
 }
 
 func parsePublishOptions(args []string) (publishOptions, error) {
@@ -56,14 +61,19 @@ func parsePublishOptions(args []string) (publishOptions, error) {
 	fs.StringVar(&opts.changeAddress, "change-address", "", "change P2PKH address")
 	fs.StringVar(&opts.work, "work", "", "work directory")
 	fs.StringVar(&opts.configPath, "config", "", "node TOML")
+	fs.IntVar(&opts.partSize, "part-size", defaultPublishPartSize, "compressed bytes per part")
 	if err := fs.Parse(args); err != nil || fs.NArg() != 0 || opts.tag == "" || opts.keyPath == "" {
-		return publishOptions{}, errors.New("usage: anvil release publish --tag vX.Y.Z --funding-key FILE [--dir DIR] [--funding-tx TXID] [--sat-per-kb N] [--change-address ADDRESS] [--work DIR] [--config FILE]")
+		return publishOptions{}, errors.New("usage: anvil release publish --tag vX.Y.Z --funding-key FILE [--dir DIR] [--funding-tx TXID] [--sat-per-kb N] [--part-size N] [--change-address ADDRESS] [--work DIR] [--config FILE]")
 	}
 	if err := validReleaseCLITag(opts.tag); err != nil {
 		return publishOptions{}, err
 	}
 	if opts.rate == 0 && flagWasSet(args, "sat-per-kb") {
 		return publishOptions{}, errors.New("--sat-per-kb must be greater than zero")
+	}
+	opts.partSizeSet = flagWasSet(args, "part-size")
+	if opts.partSize < 1000 || opts.partSize > releasechain.MaxPartData {
+		return publishOptions{}, fmt.Errorf("--part-size must be between 1000 and %d", releasechain.MaxPartData)
 	}
 	if opts.work == "" {
 		opts.work = filepath.Join(opts.dir, "onchain-"+opts.tag)
@@ -109,17 +119,56 @@ func runReleasePublish(ctx context.Context, opts publishOptions, out io.Writer, 
 	if opts.changeAddress == "" {
 		opts.changeAddress = address.AddressString
 	}
+	partSize := opts.partSize
+	if partSize == 0 {
+		partSize = defaultPublishPartSize
+	}
+	if deps.partSize > 0 && !opts.partSizeSet {
+		partSize = deps.partSize
+	}
+	if deps.partSize == 0 && (partSize < 1000 || partSize > releasechain.MaxPartData) {
+		return fmt.Errorf("--part-size must be between 1000 and %d", releasechain.MaxPartData)
+	}
+	deps.partSize = partSize
+	macKey := deriveJournalMACKey(key)
+	defer wipeJournalBytes(macKey)
+	if err := ensurePrivatePublishDirectory(opts.work); err != nil {
+		return err
+	}
+	store := deps.journalStore
+	if store == nil {
+		store = newJournalStorage()
+	}
 	journalPath := filepath.Join(opts.work, "publish-journal.json")
-	if journal, loadErr := loadJournal(journalPath); loadErr == nil {
+	sidecarDir := filepath.Join(opts.work, publishSidecarDirectory)
+	journalInfo, journalStatErr := os.Lstat(journalPath)
+	if journalStatErr == nil {
+		if journalInfo.Mode()&os.ModeSymlink != 0 || !journalInfo.Mode().IsRegular() {
+			return fmt.Errorf("publish journal %s is not a regular file", journalPath)
+		}
+		journal, loadErr := loadJournal(journalPath, macKey)
+		if loadErr != nil {
+			return loadErr
+		}
 		if opts.fundingTxid == "" {
 			return errors.New("existing publish journal requires the original --funding-tx")
 		}
-		if journal.Tag != opts.tag || journal.FundingTxid != opts.fundingTxid || journal.FundingAddress != address.AddressString || journal.ChangeAddress != opts.changeAddress || journal.ReleaseDir != opts.dir || journal.ConfigPath != opts.configPath || (opts.rate != 0 && opts.rate != journal.Rate) {
+		if journal.Tag != opts.tag || journal.FundingTxid != opts.fundingTxid || journal.FundingAddress != address.AddressString || journal.ChangeAddress != opts.changeAddress || journal.ReleaseDir != opts.dir || journal.ConfigPath != opts.configPath || (opts.rate != 0 && opts.rate != journal.Rate) || (opts.partSizeSet && partSize != journal.PartSize) {
 			return errors.New("publish flags conflict with the existing journal")
 		}
-		return confirmAndBroadcast(ctx, journalPath, journal, out, deps, opts.configPath)
-	} else if !errors.Is(loadErr, os.ErrNotExist) {
-		return loadErr
+		if err := ensurePrivatePublishDirectory(sidecarDir); err != nil {
+			return err
+		}
+		verify := deps.verify
+		if verify == nil {
+			verify = anvilrelease.Verify
+		}
+		if err := releasechain.ValidatePublishJournal(journalGraph(journal, sidecarDir, lock, verify)); err != nil {
+			return fmt.Errorf("validate publish journal: %w", err)
+		}
+		return confirmAndBroadcast(ctx, journalPath, sidecarDir, journal, macKey, store, out, deps, opts.configPath)
+	} else if !errors.Is(journalStatErr, os.ErrNotExist) {
+		return journalStatErr
 	}
 
 	checksums, sigFile, prepared, manifest, err := prepareSignedRelease(opts, deps)
@@ -133,13 +182,13 @@ func runReleasePublish(ctx context.Context, opts publishOptions, out io.Writer, 
 		return err
 	}
 	rate, source := choosePublishRate(ctx, opts.rate, endpoints, deps.policyClient)
-	plan, err := releasechain.PlanPrepared(manifest, prepared, deps.partSize, lock, rate)
+	plan, err := releasechain.PlanPrepared(manifest, prepared, partSize, lock, rate)
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(out, "fee rate: %d sat/kB (%s)\ntransactions: %d\nmaximum signed bytes: %d\nfan-out fee: %d sat\npart fees: %d sat\nmanifest fee: %d sat\nexact funding needed: %d sat\nfunding address: %s\n", rate, source, plan.TransactionCount, plan.TotalBytes, plan.FanoutFee, sumU64(plan.PartFees), plan.ManifestFee, plan.Required, address.AddressString)
+	fmt.Fprintf(out, "fee rate: %d sat/kB (%s)\npart size: %d bytes\ntransactions: %d\nmaximum signed bytes: %d\nfan-out fee: %d sat\npart fees: %d sat\nmanifest fee: %d sat\nexact funding needed: %d sat\nfunding address: %s\n", rate, source, partSize, plan.TransactionCount, plan.TotalBytes, plan.FanoutFee, sumU64(plan.PartFees), plan.ManifestFee, plan.Required, address.AddressString)
 	if opts.fundingTxid == "" {
-		fmt.Fprintf(out, "next: anvil release publish --tag %s --dir %s --funding-key %s --funding-tx <txid> --work %s\n", opts.tag, opts.dir, opts.keyPath, opts.work)
+		fmt.Fprintf(out, "next: anvil release publish --tag %s --dir %s --funding-key %s --funding-tx <txid> --part-size %d --work %s\n", opts.tag, opts.dir, opts.keyPath, partSize, opts.work)
 		return nil
 	}
 	if !txsource.ValidTxid(opts.fundingTxid) {
@@ -162,16 +211,32 @@ func runReleasePublish(ctx context.Context, opts publishOptions, out io.Writer, 
 	if fundingTx.TxID().String() != opts.fundingTxid {
 		return errors.New("fetched funding transaction bytes do not hash to --funding-tx")
 	}
-	built, err := releasechain.BuildRelease(fundingTx, key, opts.changeAddress, rate, manifest, prepared, deps.partSize)
+	built, err := releasechain.BuildRelease(fundingTx, key, opts.changeAddress, rate, manifest, prepared, partSize)
 	if err != nil {
 		return err
 	}
-	journal := journalFromBuild(opts.tag, rate, opts.fundingTxid, address.AddressString, opts.changeAddress, opts.dir, opts.configPath, built)
-	if err := writeJournal(journalPath, &journal); err != nil {
+	journal, err := journalFromBuild(opts.tag, rate, partSize, opts.fundingTxid, address.AddressString, opts.changeAddress, opts.dir, opts.configPath, built)
+	if err != nil {
+		return err
+	}
+	if err := ensurePrivatePublishDirectory(sidecarDir); err != nil {
+		return err
+	}
+	if err := store.writeSidecars(sidecarDir, built); err != nil {
+		return err
+	}
+	verify := deps.verify
+	if verify == nil {
+		verify = anvilrelease.Verify
+	}
+	if err := releasechain.ValidatePublishJournal(journalGraph(&journal, sidecarDir, lock, verify)); err != nil {
+		return fmt.Errorf("validate built publish journal: %w", err)
+	}
+	if err := store.writeJournal(journalPath, &journal, macKey); err != nil {
 		return err
 	}
 	fmt.Fprintf(out, "built %d transactions costing %d satoshis\nmanifest txid: %s\n", len(journal.Transactions), built.TotalFee, built.ManifestTxid)
-	return confirmAndBroadcast(ctx, journalPath, &journal, out, deps, opts.configPath)
+	return confirmAndBroadcast(ctx, journalPath, sidecarDir, &journal, macKey, store, out, deps, opts.configPath)
 }
 
 func prepareSignedRelease(opts publishOptions, deps publishDeps) ([]byte, []byte, []releasechain.PreparedBinary, releasechain.Manifest, error) {
@@ -251,8 +316,8 @@ func sumU64(values []uint64) (n uint64) {
 	return
 }
 
-func confirmAndBroadcast(ctx context.Context, path string, journal *publishJournal, out io.Writer, deps publishDeps, configPath string) error {
-	fmt.Fprintf(out, "Type PUBLISH to broadcast %d transactions costing %d satoshis: ", pendingCount(journal), journalFee(journal))
+func confirmAndBroadcast(ctx context.Context, path, sidecarDir string, journal *publishJournal, macKey []byte, store *journalStorage, out io.Writer, deps publishDeps, configPath string) error {
+	fmt.Fprintf(out, "release %s manifest %s has %d pending transactions costing exactly %d satoshis\nType PUBLISH to broadcast: ", journal.Tag, journal.ManifestTxid, pendingCount(journal), journalFee(journal))
 	answer := ""
 	if deps.input == nil {
 		deps.input = os.Stdin
@@ -272,7 +337,7 @@ func confirmAndBroadcast(ctx context.Context, path string, journal *publishJourn
 	}
 	deadline, cancel := context.WithTimeout(ctx, binaryRequestLimit)
 	defer cancel()
-	if err := broadcastJournal(deadline, path, journal, deps.submit, time.Second); err != nil {
+	if err := broadcastJournal(deadline, path, sidecarDir, journal, macKey, store, deps.submit, time.Second); err != nil {
 		return err
 	}
 	fmt.Fprintf(out, "published manifest: %s\nverify: anvil release verify-chain %s\n", journal.ManifestTxid, journal.ManifestTxid)

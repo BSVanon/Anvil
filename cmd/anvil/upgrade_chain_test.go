@@ -29,7 +29,7 @@ func TestChainUpgradeRefusesWhenTheInstalledBinaryChanged(t *testing.T) {
 	if err := runReleasePublish(context.Background(), f.opts, io.Discard, f.deps); err != nil {
 		t.Fatal(err)
 	}
-	journal, err := loadJournal(filepath.Join(f.opts.work, "publish-journal.json"))
+	journal, err := loadJournal(filepath.Join(f.opts.work, "publish-journal.json"), deriveJournalMACKey(f.fundingKey))
 	if err != nil {
 		t.Fatal(err)
 	}

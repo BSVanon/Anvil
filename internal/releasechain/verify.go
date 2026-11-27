@@ -51,7 +51,7 @@ func FetchManifest(ctx context.Context, fetcher Fetcher, txid string) (*Manifest
 	}
 	want := "anvil-" + manifest.Tag + "-manifest.json"
 	if string(record.Filename) != want {
-		return nil, fmt.Errorf("manifest filename is %q; want %q", record.Filename, want)
+		return nil, fmt.Errorf("manifest filename is %s; want %s", BoundedQuote(string(record.Filename)), BoundedQuote(want))
 	}
 	return manifest, nil
 }
@@ -92,7 +92,7 @@ func VerifyBinaryParts(ctx context.Context, fetcher Fetcher, binary ManifestBina
 		wantName := fmt.Sprintf("%s.zst.%03d", binary.Name, i+1)
 		if string(record.Filename) != wantName {
 			_ = compressed.Close()
-			return fail(fmt.Errorf("part %d filename is %q; want %q", i+1, record.Filename, wantName))
+			return fail(fmt.Errorf("part %d filename is %s; want %s", i+1, BoundedQuote(string(record.Filename)), BoundedQuote(wantName)))
 		}
 		if len(record.Data) > MaxPartData {
 			_ = compressed.Close()
@@ -115,7 +115,7 @@ func VerifyBinaryParts(ctx context.Context, fetcher Fetcher, binary ManifestBina
 		return fail(fmt.Errorf("compressed size is %d; want %d", written, binary.CompressedSize))
 	}
 	if got := hex.EncodeToString(h.Sum(nil)); got != binary.CompressedSHA256 {
-		return fail(fmt.Errorf("compressed SHA-256 mismatch: got %s want %s", got, binary.CompressedSHA256))
+		return fail(fmt.Errorf("compressed SHA-256 mismatch: got %s want %s", BoundedQuote(got), BoundedQuote(binary.CompressedSHA256)))
 	}
 
 	in, err := os.Open(compressedPath)
@@ -149,7 +149,7 @@ func VerifyBinaryParts(ctx context.Context, fetcher Fetcher, binary ManifestBina
 		return fail(fmt.Errorf("decompressed size is %d; want %d", n, binary.Size))
 	}
 	if got := hex.EncodeToString(plainHash.Sum(nil)); got != binary.SHA256 {
-		return fail(fmt.Errorf("binary SHA-256 mismatch: got %s want %s", got, binary.SHA256))
+		return fail(fmt.Errorf("binary SHA-256 mismatch: got %s want %s", BoundedQuote(got), BoundedQuote(binary.SHA256)))
 	}
 	return &VerifiedBinary{Name: binary.Name, Path: outPath, SHA256: binary.SHA256, Size: binary.Size, cleanup: cleanup}, nil
 }

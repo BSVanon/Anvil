@@ -52,3 +52,23 @@ func TestBDecodeRefusals(t *testing.T) {
 		})
 	}
 }
+
+func TestBFieldCaps(t *testing.T) {
+	for _, test := range []struct {
+		name                      string
+		media, encoding, filename []byte
+	}{
+		{"media", bytes.Repeat([]byte("m"), MaxBMediaType+1), []byte(PartEncoding), []byte("x.zst.001")},
+		{"encoding", []byte(PartMediaType), bytes.Repeat([]byte("e"), MaxBEncoding+1), []byte("x.zst.001")},
+		{"filename", []byte(PartMediaType), []byte(PartEncoding), bytes.Repeat([]byte("f"), MaxBFilename+1)},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			s := &script.Script{}
+			_ = s.AppendOpcodes(script.OpFALSE, script.OpRETURN)
+			_ = s.AppendPushDataArray([][]byte{[]byte(BPrefix), []byte("data"), test.media, test.encoding, test.filename})
+			if _, isB, err := DecodeB(s); err == nil || !isB {
+				t.Fatalf("isB=%v error=%v", isB, err)
+			}
+		})
+	}
+}

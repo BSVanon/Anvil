@@ -86,7 +86,7 @@ func DecodeManifest(raw []byte) (*Manifest, error) {
 	dec.DisallowUnknownFields()
 	var w manifestWire
 	if err := dec.Decode(&w); err != nil {
-		return nil, fmt.Errorf("decode manifest: %w", err)
+		return nil, fmt.Errorf("decode manifest: %s", BoundedQuote(err.Error()))
 	}
 	if err := requireEOF(dec); err != nil {
 		return nil, err
@@ -113,7 +113,7 @@ func requireEOF(dec *json.Decoder) error {
 		if err == nil {
 			return errors.New("data follows manifest JSON value")
 		}
-		return fmt.Errorf("data follows manifest JSON value: %w", err)
+		return fmt.Errorf("data follows manifest JSON value: %s", BoundedQuote(err.Error()))
 	}
 	return nil
 }
@@ -138,37 +138,37 @@ func ValidateManifest(m *Manifest) error {
 	names, parts := map[string]bool{}, map[string]bool{}
 	for _, b := range m.Binaries {
 		if filepath.Base(b.Name) != b.Name || b.Name == "." || b.Name == ".." {
-			return fmt.Errorf("unsafe binary name %q", b.Name)
+			return fmt.Errorf("unsafe binary name %s", BoundedQuote(b.Name))
 		}
 		if b.Name == "" || names[b.Name] {
-			return fmt.Errorf("duplicate or empty binary name %q", b.Name)
+			return fmt.Errorf("duplicate or empty binary name %s", BoundedQuote(b.Name))
 		}
 		names[b.Name] = true
 		want, ok := checksums[b.Name]
 		if !ok {
-			return fmt.Errorf("binary %s is not listed in checksums", b.Name)
+			return fmt.Errorf("binary %s is not listed in checksums", BoundedQuote(b.Name))
 		}
 		if b.SHA256 != want {
-			return fmt.Errorf("binary %s SHA-256 differs from checksums", b.Name)
+			return fmt.Errorf("binary %s SHA-256 differs from checksums", BoundedQuote(b.Name))
 		}
 		if b.Compression != "zstd" {
-			return fmt.Errorf("binary %s has unsupported compression", b.Name)
+			return fmt.Errorf("binary %s has unsupported compression %s", BoundedQuote(b.Name), BoundedQuote(b.Compression))
 		}
 		if b.Size < 1 || b.Size > MaxBinarySize || b.CompressedSize < 1 || b.CompressedSize > MaxBinarySize {
-			return fmt.Errorf("binary %s size is outside 1..256 MiB", b.Name)
+			return fmt.Errorf("binary %s size is outside 1..256 MiB", BoundedQuote(b.Name))
 		}
 		if !validSHA256(b.CompressedSHA256) {
-			return fmt.Errorf("binary %s has invalid compressed SHA-256", b.Name)
+			return fmt.Errorf("binary %s has invalid compressed SHA-256", BoundedQuote(b.Name))
 		}
 		if len(b.Parts) < 1 || len(b.Parts) > MaxPartsPerBinary {
-			return fmt.Errorf("binary %s has invalid part count", b.Name)
+			return fmt.Errorf("binary %s has invalid part count", BoundedQuote(b.Name))
 		}
 		for _, part := range b.Parts {
 			if !txidPattern.MatchString(part) {
-				return fmt.Errorf("invalid part txid %q", part)
+				return fmt.Errorf("invalid part txid %s", BoundedQuote(part))
 			}
 			if parts[part] {
-				return fmt.Errorf("duplicate part txid %s", part)
+				return fmt.Errorf("duplicate part txid %s", BoundedQuote(part))
 			}
 			parts[part] = true
 		}
@@ -191,7 +191,7 @@ func ParseChecksums(raw []byte) (map[string]string, error) {
 		}
 		name := strings.TrimPrefix(fields[1], "*")
 		if name == "" || result[name] != "" {
-			return nil, fmt.Errorf("invalid or duplicate checksum name %q", name)
+			return nil, fmt.Errorf("invalid or duplicate checksum name %s", BoundedQuote(name))
 		}
 		result[name] = strings.ToLower(fields[0])
 	}

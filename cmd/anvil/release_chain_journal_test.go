@@ -2,7 +2,10 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -14,7 +17,10 @@ import (
 // as refused only on a bound REJECTED or a refusal error; any other answer
 // leaves it pending and is tried again.
 func TestBroadcastJournalSeparatesRefusalFromAmbiguity(t *testing.T) {
-	const txid = "1111111111111111111111111111111111111111111111111111111111111111"
+	tx := chainBTransaction(t, []byte("payload"), "application/octet-stream", "binary", "part.zst.001")
+	txid := tx.TxID().String()
+	ef := tx.Bytes()
+	digest := sha256.Sum256(ef)
 	type answer struct {
 		resp *txrelay.ARCResponse
 		err  error
@@ -30,20 +36,28 @@ func TestBroadcastJournalSeparatesRefusalFromAmbiguity(t *testing.T) {
 		{"non-final then accepted", []answer{bound("STORED"), bound("SEEN_ON_NETWORK")}, 2, "", "accepted"},
 		{"mined", []answer{bound("MINED")}, 1, "", "accepted"},
 		{"never final", []answer{bound("UNKNOWN"), bound("STORED"), bound("UNKNOWN")}, 3, "remained ambiguous (last answer: status \"UNKNOWN\"", "pending"},
-		{"errors", []answer{{err: errors.New("timeout")}, {err: errors.New("timeout")}, {err: errors.New("HTTP 503")}}, 3, "remained ambiguous (last answer: HTTP 503)", "pending"},
+		{"errors", []answer{{err: errors.New("timeout")}, {err: errors.New("timeout")}, {err: errors.New("HTTP 503")}}, 3, "remained ambiguous (last answer:", "pending"},
 		{"REJECTED for another txid", []answer{{resp: &txrelay.ARCResponse{TxID: strings.Repeat("2", 64), Status: "REJECTED"}}, bound("SEEN_ON_NETWORK")}, 2, "", "accepted"},
 		{"bound REJECTED", []answer{bound("REJECTED")}, 1, "refused", "pending"},
 		{"refusal error", []answer{{err: &txrelay.ARCHTTPError{StatusCode: 465}}}, 1, "refused", "pending"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			journal := &publishJournal{Transactions: []journalTransaction{{Kind: "part", Name: "part 1", EFHex: "00", Txid: txid, State: "pending"}}}
+			dir := t.TempDir()
+			sidecars := filepath.Join(dir, publishSidecarDirectory)
+			if err := os.Mkdir(sidecars, 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(sidecarPath(sidecars, txid), ef, 0600); err != nil {
+				t.Fatal(err)
+			}
+			journal := &publishJournal{Version: publishJournalVersion, Transactions: []journalTransaction{{Kind: "part", Name: "part 1", Txid: txid, State: "pending", SidecarSHA256: hex.EncodeToString(digest[:]), SidecarSize: int64(len(ef))}}}
 			calls := 0
 			submit := func(context.Context, []byte) (*txrelay.ARCResponse, error) {
 				a := c.answers[calls]
 				calls++
 				return a.resp, a.err
 			}
-			err := broadcastJournal(context.Background(), filepath.Join(t.TempDir(), "journal.json"), journal, submit, 0)
+			err := broadcastJournal(context.Background(), filepath.Join(dir, "journal.json"), sidecars, journal, []byte("test mac key"), newJournalStorage(), submit, 0)
 			if c.wantErr == "" && err != nil {
 				t.Fatalf("err = %v, want accepted", err)
 			}

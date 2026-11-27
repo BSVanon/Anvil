@@ -31,7 +31,7 @@ func PrepareBinary(inputPath, workDir, name, signedSHA string, partSize int) (Pr
 		return PreparedBinary{}, err
 	}
 	if info.Size() < 1 || info.Size() > MaxBinarySize {
-		return PreparedBinary{}, fmt.Errorf("binary %s size is outside 1..256 MiB", name)
+		return PreparedBinary{}, fmt.Errorf("binary %s size is outside 1..256 MiB", BoundedQuote(name))
 	}
 	if err := os.MkdirAll(workDir, 0700); err != nil {
 		return PreparedBinary{}, err
@@ -90,7 +90,7 @@ func inspectPrepared(compressedPath, name, signedSHA string, plainSize int64, pa
 	}
 	if info.Size() < 1 || info.Size() > MaxBinarySize {
 		_ = compressed.Close()
-		return PreparedBinary{}, fmt.Errorf("compressed binary %s size is outside 1..256 MiB", name)
+		return PreparedBinary{}, fmt.Errorf("compressed binary %s size is outside 1..256 MiB", BoundedQuote(name))
 	}
 	decoder, err := zstd.NewReader(compressed, zstd.WithDecoderConcurrency(1), zstd.WithDecoderLowmem(true), zstd.WithDecoderMaxMemory(MaxBinarySize+1), zstd.WithDecoderMaxWindow(MaxBinarySize))
 	if err != nil {
@@ -108,7 +108,7 @@ func inspectPrepared(compressedPath, name, signedSHA string, plainSize int64, pa
 		return PreparedBinary{}, closeErr
 	}
 	if n != plainSize || hex.EncodeToString(plainHash.Sum(nil)) != signedSHA {
-		return PreparedBinary{}, fmt.Errorf("stored compressed binary %s does not reproduce the signed binary", name)
+		return PreparedBinary{}, fmt.Errorf("stored compressed binary %s does not reproduce the signed binary", BoundedQuote(name))
 	}
 	compressed, err = os.Open(compressedPath)
 	if err != nil {
@@ -122,7 +122,8 @@ func inspectPrepared(compressedPath, name, signedSHA string, plainSize int64, pa
 	}
 	parts := int((compressedSize + int64(partSize) - 1) / int64(partSize))
 	if parts < 1 || parts > MaxPartsPerBinary {
-		return PreparedBinary{}, fmt.Errorf("binary %s needs %d parts", name, parts)
+		minimum := (compressedSize + MaxPartsPerBinary - 1) / MaxPartsPerBinary
+		return PreparedBinary{}, fmt.Errorf("part size %d gives binary %s %d parts; smallest size that fits is %d", partSize, BoundedQuote(name), parts, minimum)
 	}
 	return PreparedBinary{ManifestBinary: ManifestBinary{
 		Name: name, Size: plainSize, SHA256: signedSHA, Compression: "zstd",

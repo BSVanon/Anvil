@@ -2,6 +2,7 @@
 package releasechain
 
 import (
+	"bytes"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -17,6 +18,9 @@ const (
 	ManifestMediaType = "application/json"
 	ManifestEncoding  = "utf-8"
 	MaxPartData       = 400_000 // UNCERTAIN: chosen below the common 500 KB node script-policy limit.
+	MaxBMediaType     = 128
+	MaxBEncoding      = 32
+	MaxBFilename      = 256
 )
 
 // BRecord is one canonical single-protocol B output.
@@ -27,6 +31,15 @@ type BRecord struct {
 func EncodeB(record BRecord) (*script.Script, error) {
 	if len(record.Filename) == 0 {
 		return nil, errors.New("B filename is required")
+	}
+	if len(record.MediaType) > MaxBMediaType {
+		return nil, fmt.Errorf("B media type exceeds %d bytes", MaxBMediaType)
+	}
+	if len(record.Encoding) > MaxBEncoding {
+		return nil, fmt.Errorf("B encoding exceeds %d bytes", MaxBEncoding)
+	}
+	if len(record.Filename) > MaxBFilename {
+		return nil, fmt.Errorf("B filename exceeds %d bytes", MaxBFilename)
 	}
 	s := &script.Script{}
 	_ = s.AppendOpcodes(script.OpFALSE, script.OpRETURN)
@@ -48,11 +61,20 @@ func DecodeB(s *script.Script) (BRecord, bool, error) {
 	if err != nil {
 		return BRecord{}, false, err
 	}
-	if len(fields) == 0 || string(fields[0]) != BPrefix {
+	if len(fields) == 0 || !bytes.Equal(fields[0], []byte(BPrefix)) {
 		return BRecord{}, false, nil
 	}
 	if len(fields) != 5 {
 		return BRecord{}, true, fmt.Errorf("B output has %d fields after prefix; want 4", len(fields)-1)
+	}
+	if len(fields[2]) > MaxBMediaType {
+		return BRecord{}, true, fmt.Errorf("B media type exceeds %d bytes", MaxBMediaType)
+	}
+	if len(fields[3]) > MaxBEncoding {
+		return BRecord{}, true, fmt.Errorf("B encoding exceeds %d bytes", MaxBEncoding)
+	}
+	if len(fields[4]) > MaxBFilename {
+		return BRecord{}, true, fmt.Errorf("B filename exceeds %d bytes", MaxBFilename)
 	}
 	return BRecord{Data: fields[1], MediaType: fields[2], Encoding: fields[3], Filename: fields[4]}, true, nil
 }

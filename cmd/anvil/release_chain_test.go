@@ -108,7 +108,9 @@ func TestReleaseChainFullRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	journalPath := filepath.Join(f.opts.work, "publish-journal.json")
-	journal, err := loadJournal(journalPath)
+	macKey := deriveJournalMACKey(f.fundingKey)
+	defer wipeJournalBytes(macKey)
+	journal, err := loadJournal(journalPath, macKey)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -236,7 +238,9 @@ func TestPublishJournalResumeAndConfirmation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	journal, err := loadJournal(path)
+	macKey := deriveJournalMACKey(f.fundingKey)
+	defer wipeJournalBytes(macKey)
+	journal, err := loadJournal(path, macKey)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -275,7 +279,7 @@ func TestPublishJournalResumeAndConfirmation(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i := range j1.Transactions {
-		if j1.Transactions[i].RawHex != j2.Transactions[i].RawHex || j1.Transactions[i].Txid != j2.Transactions[i].Txid {
+		if j1.Transactions[i].SidecarSHA256 != j2.Transactions[i].SidecarSHA256 || j1.Transactions[i].SidecarSize != j2.Transactions[i].SidecarSize || j1.Transactions[i].Txid != j2.Transactions[i].Txid {
 			t.Fatal("resume rebuilt a signed transaction")
 		}
 	}
