@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -86,10 +87,10 @@ func TestBSVBroadcasterPollReturnsLastNonFinalStatus(t *testing.T) {
 }
 
 func TestBSVBroadcasterRefusalStopsWalk(t *testing.T) {
-	ef, _ := testEFAndTxID(t)
+	ef, txid := testEFAndTxID(t)
 	first := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusBadRequest)
-		_, _ = w.Write([]byte(`{"status":465,"error":"fee"}`))
+		_, _ = w.Write([]byte(`{"status":465,"error":"fee","txid":"` + txid + `"}`))
 	}))
 	t.Cleanup(first.Close)
 	var secondHits atomic.Int32
@@ -110,7 +111,7 @@ func TestBSVBroadcasterRefusalStopsWalk(t *testing.T) {
 }
 
 func TestBSVBroadcasterNonVerdict400MovesOn(t *testing.T) {
-	for _, body := range []string{`{"status":460,"error":"format"}`, `{"error":"bad request"}`} {
+	for _, body := range []string{`{"status":460,"error":"format"}`, `{"error":"bad request"}`, `{"status":465,"error":"fee"}`} {
 		t.Run(body, func(t *testing.T) {
 			ef, txid := testEFAndTxID(t)
 			first := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -162,8 +163,8 @@ func TestBSVBroadcaster503MovesOnAndCoolsDown(t *testing.T) {
 
 func TestBSVBroadcasterStatusMapsFieldsAndRejectedException(t *testing.T) {
 	responses := []bsvTransactionStatus{
-		{TxID: "ABC", TxStatus: "IMMUTABLE", BlockHash: "block", BlockHeight: 900001, MerklePath: "beef"},
-		{TxID: "ABC", TxStatus: "REJECTED", ExtraInfo: "no network verdict from nodes"},
+		{TxID: strings.ToUpper(fixedStatusTxID), TxStatus: "IMMUTABLE", BlockHash: "block", BlockHeight: 900001, MerklePath: "beef"},
+		{TxID: strings.ToUpper(fixedStatusTxID), TxStatus: "REJECTED", ExtraInfo: "no network verdict from nodes"},
 	}
 	var call atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -172,11 +173,11 @@ func TestBSVBroadcasterStatusMapsFieldsAndRejectedException(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 	client := bsvClient(BroadcasterEndpoint{Kind: BroadcasterBSVBroadcaster, URL: server.URL})
-	mined, err := client.QueryStatus("abc")
-	if err != nil || mined.TxID != "abc" || mined.Status != "MINED" || mined.BlockHash != "block" || mined.BlockHeight != 900001 || mined.MerklePath != "beef" {
+	mined, err := client.QueryStatus(fixedStatusTxID)
+	if err != nil || mined.TxID != fixedStatusTxID || mined.Status != "MINED" || mined.BlockHash != "block" || mined.BlockHeight != 900001 || mined.MerklePath != "beef" {
 		t.Fatalf("mined status = %+v, %v", mined, err)
 	}
-	unknown, err := client.QueryStatus("abc")
+	unknown, err := client.QueryStatus(fixedStatusTxID)
 	if err != nil || unknown.Status != "UNKNOWN" {
 		t.Fatalf("rejected exception = %+v, %v", unknown, err)
 	}
@@ -186,13 +187,13 @@ func TestQueryStatus404MovesToNextLifecycleEndpoint(t *testing.T) {
 	first := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNotFound) }))
 	t.Cleanup(first.Close)
 	second := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_ = json.NewEncoder(w).Encode(ARCResponse{TxID: "abc", Status: "MINED"})
+		_ = json.NewEncoder(w).Encode(ARCResponse{TxID: fixedStatusTxID, Status: "MINED"})
 	}))
 	t.Cleanup(second.Close)
 	response, err := bsvClient(
 		BroadcasterEndpoint{Kind: BroadcasterBSVBroadcaster, URL: first.URL},
 		BroadcasterEndpoint{Kind: BroadcasterARC, URL: second.URL},
-	).QueryStatus("abc")
+	).QueryStatus(fixedStatusTxID)
 	if err != nil || response.Status != "MINED" {
 		t.Fatalf("QueryStatus = %+v, %v", response, err)
 	}

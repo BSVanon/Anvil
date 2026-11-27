@@ -73,7 +73,7 @@ func (s *trackSource) lookup(ctx context.Context, txid string) (*transaction.Tra
 	if s.fetcher == nil {
 		return nil, ordtrack.Status{}, nil
 	}
-	st, err := s.fetcher.TxStatus(txid)
+	st, err := s.txStatus(ctx, txid)
 	if err != nil {
 		return nil, ordtrack.Status{}, fmt.Errorf("tx status: %w", err)
 	}
@@ -92,6 +92,18 @@ func (s *trackSource) lookup(ctx context.Context, txid string) (*transaction.Tra
 		return nil, ordtrack.Status{Known: true}, nil
 	}
 	return tx, minedStatus(tx), nil
+}
+
+// txStatus asks the tx-status path under ctx when the fetcher takes one
+// (spv.ProofFetcher does), so a tracker that is stopping does not wait out
+// a broadcaster walk.
+func (s *trackSource) txStatus(ctx context.Context, txid string) (*spv.TxStatusResult, error) {
+	if f, ok := s.fetcher.(interface {
+		TxStatusContext(context.Context, string) (*spv.TxStatusResult, error)
+	}); ok {
+		return f.TxStatusContext(ctx, txid)
+	}
+	return s.fetcher.TxStatus(txid)
 }
 
 // fetchBEEF is the fetcher's FetchBEEF behind a panic recover. A panic

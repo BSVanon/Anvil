@@ -207,7 +207,7 @@ func TestConcurrentBroadcasterSubmits(t *testing.T) {
 
 func TestQueryStatusNeedsLifecycleEndpoint(t *testing.T) {
 	client := NewARCClientFromBroadcasters([]BroadcasterEndpoint{{Kind: BroadcasterBitails, URL: "https://example.com"}})
-	if _, err := client.QueryStatus("abc"); err == nil || !strings.Contains(err.Error(), "no arc or bsv-broadcaster") {
+	if _, err := client.QueryStatus(fixedStatusTxID); err == nil || !strings.Contains(err.Error(), "no arc or bsv-broadcaster") {
 		t.Fatalf("QueryStatus error=%v", err)
 	}
 }

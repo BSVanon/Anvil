@@ -96,7 +96,7 @@ func TestTxStatusARCFirstShortCircuitsWoC(t *testing.T) {
 	f := fetcherWithARC(t,
 		func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"txid":"x","txStatus":"MINED","blockHeight":900200}`))
+			_, _ = w.Write([]byte(`{"txid":"` + statusTestTxID + `","txStatus":"MINED","blockHeight":900200}`))
 		},
 		func(w http.ResponseWriter, r *http.Request) {
 			t.Error("WoC must not be called when ARC answers")
@@ -121,7 +121,7 @@ func TestTxStatusARCStatusPassthrough(t *testing.T) {
 	f := fetcherWithARC(t,
 		func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"txid":"x","txStatus":"DOUBLE_SPEND_ATTEMPTED"}`))
+			_, _ = w.Write([]byte(`{"txid":"` + statusTestTxID + `","txStatus":"DOUBLE_SPEND_ATTEMPTED"}`))
 		},
 		func(w http.ResponseWriter, r *http.Request) {
 			t.Error("WoC must not be called when ARC answers")
@@ -166,7 +166,7 @@ func TestTxStatusStaleBlockNotConfirmed(t *testing.T) {
 	f := fetcherWithARC(t,
 		func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"txid":"x","txStatus":"MINED_IN_STALE_BLOCK","blockHeight":900500}`))
+			_, _ = w.Write([]byte(`{"txid":"` + statusTestTxID + `","txStatus":"MINED_IN_STALE_BLOCK","blockHeight":900500}`))
 		},
 		func(w http.ResponseWriter, r *http.Request) {
 			t.Error("WoC must not be called when ARC answers")
@@ -194,7 +194,7 @@ func TestTxStatusMinedWithoutHeightNotConfirmed(t *testing.T) {
 	f := fetcherWithARC(t,
 		func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"txid":"x","txStatus":"MINED"}`)) // no blockHeight
+			_, _ = w.Write([]byte(`{"txid":"` + statusTestTxID + `","txStatus":"MINED"}`)) // no blockHeight
 		},
 		func(w http.ResponseWriter, r *http.Request) {
 			t.Error("WoC must not be called when ARC answers")
@@ -212,5 +212,25 @@ func TestTxStatusMinedWithoutHeightNotConfirmed(t *testing.T) {
 	}
 	if st.Status != "MINED" {
 		t.Fatalf("txStatus must pass through, got %q", st.Status)
+	}
+}
+
+// TestTxStatusLifecycleHeightWithoutStatusFallsBack is a loopback regression:
+// a lifecycle 200 with a height but no txStatus is not a found/mined answer.
+func TestTxStatusLifecycleHeightWithoutStatusFallsBack(t *testing.T) {
+	f := fetcherWithARC(t,
+		func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte(`{"txid":"` + statusTestTxID + `","blockHeight":900600}`))
+		},
+		func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusNotFound)
+		},
+	)
+	st, err := f.TxStatus(statusTestTxID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Found || st.Mined || st.BlockHeight != 0 {
+		t.Fatalf("status-less lifecycle height became found/mined: %+v", st)
 	}
 }

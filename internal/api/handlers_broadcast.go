@@ -1,7 +1,6 @@
 package api
 
 import (
-	"context"
 	"fmt"
 	"net/http"
 	"strings"
@@ -71,7 +70,7 @@ func (s *Server) handleBroadcast(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	result, err := s.validator.ValidateBEEF(context.Background(), beefBytes)
+	result, err := s.validator.ValidateBEEF(r.Context(), beefBytes)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, fmt.Sprintf("validation error: %v", err))
 		return
@@ -130,7 +129,7 @@ func (s *Server) handleBroadcast(w http.ResponseWriter, r *http.Request) {
 			if perr != nil {
 				arcStatus.Error = fmt.Sprintf("parse tx for ARC: %v", perr)
 			} else {
-				arcResult, aerr := s.broadcaster.BroadcastToARCTx(tx)
+				arcResult, aerr := s.broadcaster.BroadcastToARCTxContext(r.Context(), tx)
 				if aerr != nil {
 					// Configuration error (e.g. ARC not wired). Submitted stays false.
 					arcStatus.Error = aerr.Error()

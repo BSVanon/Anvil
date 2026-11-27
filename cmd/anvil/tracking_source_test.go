@@ -13,6 +13,7 @@ import (
 	"github.com/BSVanon/Anvil/internal/gateway"
 	"github.com/BSVanon/Anvil/internal/ordtrack"
 	"github.com/BSVanon/Anvil/internal/ordtrack/ordtracktest"
+	"github.com/BSVanon/Anvil/internal/spv"
 )
 
 // proofMap is a proof store holding the BEEFs it is given.
@@ -143,5 +144,35 @@ func TestPolicyFollowerReadsThePolicyAgain(t *testing.T) {
 	}
 	if len(f.configured) != 1 {
 		t.Fatal("the configured origins were changed")
+	}
+}
+
+// ctxFetcher is a tx-status path that takes a context, as spv.ProofFetcher
+// does; it answers only while the context is live.
+type ctxFetcher struct{ chainFetcher }
+
+func (f *ctxFetcher) TxStatusContext(ctx context.Context, txid string) (*spv.TxStatusResult, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return f.chainFetcher.TxStatus(txid)
+}
+
+// The tracker asks the tx-status path under its own context, so a tracker
+// that is stopping does not wait out a broadcaster walk.
+func TestTrackSourcePassesItsContextToTheStatusPath(t *testing.T) {
+	w := ordtracktest.NewWallet(t)
+	store := ordtracktest.NewStore()
+	unmined := w.Fund(ordtracktest.Out{Sats: 1})
+	store.Add(unmined)
+	src := &trackSource{proofs: proofMap{}, fetcher: &ctxFetcher{chainFetcher{store: store}}, headers: ordtracktest.NewChain()}
+	txid := unmined.TxID().String()
+	if st, err := src.Status(context.Background(), txid); err != nil || st != (ordtrack.Status{Known: true}) {
+		t.Fatalf("live context: status %+v, err %v; want known and unmined", st, err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := src.Status(ctx, txid); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled context: err %v; want context.Canceled from the status path", err)
 	}
 }

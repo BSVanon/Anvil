@@ -211,29 +211,28 @@ func syntheticStatus(mined bool) string {
 // flows rely on, and its sources stay exactly ARC then WhatsOnChain, same as
 // before those fields existed.
 func (f *ProofFetcher) TxStatus(txid string) (*TxStatusResult, error) {
+	return f.TxStatusContext(context.Background(), txid)
+}
+
+// TxStatusContext is TxStatus with caller cancellation threaded through ARC
+// and the WhatsOnChain fallback.
+func (f *ProofFetcher) TxStatusContext(ctx context.Context, txid string) (*TxStatusResult, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	// ARC first — if ARC knows the tx at all, its response is authoritative for
 	// status/height. An ARC error (404 unknown, or unreachable) falls through to
 	// WoC rather than being treated as "not found".
 	if f.arcClient != nil {
-		if arcResp, err := f.arcClient.QueryStatus(txid); err == nil && arcResp != nil {
+		if arcResp, err := f.arcClient.QueryStatusContext(ctx, txid); err == nil && arcResp != nil {
 			status := arcResp.Status
 			// "Mined" means confirmed on the ACTIVE chain. ARC's MINED is
 			// active-chain; MINED_IN_STALE_BLOCK (and every other status) may
 			// carry a blockHeight but is NOT an active-chain confirmation — so a
 			// blockHeight>0 heuristic would wrongly report confirmations for an
-			// orphaned tx. Only fall back to that heuristic when ARC gave no
-			// status string at all.
-			var mined bool
-			if status != "" {
-				// A real MINED needs an active-chain height to derive
-				// confirmations from; MINED without a height (blockHeight omits
-				// to 0 on absent JSON), or any non-MINED status, is not a usable
-				// confirmation.
-				mined = status == "MINED" && arcResp.BlockHeight > 0
-			} else {
-				mined = arcResp.BlockHeight > 0
-				status = syntheticStatus(mined)
-			}
+			// orphaned tx. A lifecycle answer without a status is never found;
+			// ARCClient rejects that shape before it reaches this layer.
+			mined := status == "MINED" && arcResp.BlockHeight > 0
 			blockHeight := uint32(0)
 			if mined {
 				blockHeight = arcResp.BlockHeight
@@ -247,14 +246,14 @@ func (f *ProofFetcher) TxStatus(txid string) (*TxStatusResult, error) {
 			}, nil
 		}
 	}
-	return f.txStatusFromWoC(txid)
+	return f.txStatusFromWoC(ctx, txid)
 }
 
 // txStatusFromWoC resolves tx status from WhatsOnChain's tx-info endpoint.
 // A 404 is a definitive "not found" (nil error); any other non-200 is an
 // upstream failure (returned as an error so the caller emits a 5xx).
-func (f *ProofFetcher) txStatusFromWoC(txid string) (*TxStatusResult, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+func (f *ProofFetcher) txStatusFromWoC(ctx context.Context, txid string) (*TxStatusResult, error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	url := f.wocBaseURL + "/tx/" + txid
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
@@ -304,7 +303,7 @@ func (f *ProofFetcher) fetchBlockHeight(ctx context.Context, txid string) (uint3
 	}
 	// Try ARC
 	if f.arcClient != nil {
-		arcResp, err := f.arcClient.QueryStatus(txid)
+		arcResp, err := f.arcClient.QueryStatusContext(ctx, txid)
 		if err == nil && arcResp.BlockHeight > 0 {
 			return arcResp.BlockHeight, nil
 		}

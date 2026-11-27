@@ -12,6 +12,7 @@ import (
 )
 
 func TestARCClientSubmit(t *testing.T) {
+	ef, txid := testEFAndTxID(t)
 	// Mock ARC server
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != "POST" {
@@ -26,19 +27,19 @@ func TestARCClientSubmit(t *testing.T) {
 
 		w.WriteHeader(http.StatusOK)
 		json.NewEncoder(w).Encode(ARCResponse{
-			TxID:   "abc123",
+			TxID:   txid,
 			Status: "SEEN_ON_NETWORK",
 		})
 	}))
 	defer srv.Close()
 
 	client := NewARCClient(srv.URL, "")
-	resp, err := client.Submit([]byte{0x01, 0x00})
+	resp, err := client.Submit(ef)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if resp.TxID != "abc123" {
-		t.Fatalf("expected txid abc123, got %s", resp.TxID)
+	if resp.TxID != txid {
+		t.Fatalf("expected txid %s, got %s", txid, resp.TxID)
 	}
 	if resp.Status != "SEEN_ON_NETWORK" {
 		t.Fatalf("expected SEEN_ON_NETWORK, got %s", resp.Status)
@@ -46,22 +47,23 @@ func TestARCClientSubmit(t *testing.T) {
 }
 
 func TestARCClientSubmitWithAPIKey(t *testing.T) {
+	ef, txid := testEFAndTxID(t)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		auth := r.Header.Get("Authorization")
 		if auth != "Bearer test-key" {
 			t.Fatalf("expected Bearer test-key, got %s", auth)
 		}
 		w.WriteHeader(http.StatusOK)
-		json.NewEncoder(w).Encode(ARCResponse{TxID: "def456", Status: "SEEN_ON_NETWORK"})
+		json.NewEncoder(w).Encode(ARCResponse{TxID: txid, Status: "SEEN_ON_NETWORK"})
 	}))
 	defer srv.Close()
 
 	client := NewARCClient(srv.URL, "test-key")
-	resp, err := client.Submit([]byte{0x01})
+	resp, err := client.Submit(ef)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if resp.TxID != "def456" {
+	if resp.TxID != txid {
 		t.Fatalf("got %s", resp.TxID)
 	}
 }
@@ -81,18 +83,19 @@ func TestARCClientSubmitError(t *testing.T) {
 }
 
 func TestARCClientSubmitRejected(t *testing.T) {
+	ef, txid := testEFAndTxID(t)
 	// ARC returns 200 but with a non-acceptance status
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		json.NewEncoder(w).Encode(ARCResponse{
-			TxID:   "bad123",
+			TxID:   txid,
 			Status: "REJECTED",
 		})
 	}))
 	defer srv.Close()
 
 	client := NewARCClient(srv.URL, "")
-	resp, err := client.Submit([]byte{0x01})
+	resp, err := client.Submit(ef)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,7 +173,7 @@ func TestARCClientQueryStatus(t *testing.T) {
 		}
 		w.WriteHeader(http.StatusOK)
 		json.NewEncoder(w).Encode(ARCResponse{
-			TxID:        "abc123",
+			TxID:        fixedStatusTxID,
 			Status:      "MINED",
 			BlockHeight: 850000,
 			MerklePath:  "deadbeef",
@@ -179,7 +182,7 @@ func TestARCClientQueryStatus(t *testing.T) {
 	defer srv.Close()
 
 	client := NewARCClient(srv.URL, "")
-	resp, err := client.QueryStatus("abc123")
+	resp, err := client.QueryStatus(fixedStatusTxID)
 	if err != nil {
 		t.Fatal(err)
 	}

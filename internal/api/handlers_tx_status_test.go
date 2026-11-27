@@ -246,7 +246,7 @@ func statusServerWithARC(t *testing.T, arc http.HandlerFunc) *Server {
 func TestTxStatusStaleBlockHandler(t *testing.T) {
 	srv := statusServerWithARC(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"txid":"x","txStatus":"MINED_IN_STALE_BLOCK","blockHeight":900500}`))
+		_, _ = w.Write([]byte(`{"txid":"` + statusTxID + `","txStatus":"MINED_IN_STALE_BLOCK","blockHeight":900500}`))
 	})
 	code, body := getStatus(t, srv, statusTxID)
 	if code != http.StatusOK {
@@ -272,7 +272,7 @@ func TestTxStatusStaleBlockHandler(t *testing.T) {
 func TestTxStatusMinedWithoutHeightHandler(t *testing.T) {
 	srv := statusServerWithARC(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"txid":"x","txStatus":"MINED"}`)) // no blockHeight
+		_, _ = w.Write([]byte(`{"txid":"` + statusTxID + `","txStatus":"MINED"}`)) // no blockHeight
 	})
 	addStatusChain(t, srv, 10) // currentHeight = 10, to expose a bogus +1 count
 	code, body := getStatus(t, srv, statusTxID)

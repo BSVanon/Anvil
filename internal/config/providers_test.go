@@ -77,6 +77,19 @@ bitails_url = "https://bt.example.test"
 	}
 }
 
+func TestProviderBaseURLRejectsUserinfoWithoutEchoingIt(t *testing.T) {
+	_, err := Load(writeTestConfig(t, t.TempDir(), `
+[providers]
+whatsonchain_url = "https://user:do-not-repeat@example.com"
+`))
+	if err == nil || !strings.Contains(err.Error(), "userinfo is not allowed") {
+		t.Fatalf("userinfo URL error = %v", err)
+	}
+	if strings.Contains(err.Error(), "do-not-repeat") || strings.Contains(err.Error(), "user:") {
+		t.Fatalf("validation error echoed userinfo: %v", err)
+	}
+}
+
 // A base URL carrying a query string or a fragment, even an empty one, is
 // a config error naming the key, never repeating the URL (a query may hold
 // an API key); a plain http:// base URL is still accepted.

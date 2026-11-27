@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"log/slog"
 	"math/big"
@@ -52,6 +53,10 @@ type headerStore interface {
 type beefFetcher interface {
 	FetchBEEF(string) ([]byte, string, error)
 	TxStatus(string) (*spv.TxStatusResult, error)
+}
+
+type contextualTxStatusFetcher interface {
+	TxStatusContext(context.Context, string) (*spv.TxStatusResult, error)
 }
 
 // Server is the Anvil REST API server.

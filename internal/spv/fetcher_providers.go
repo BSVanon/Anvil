@@ -86,7 +86,7 @@ func (f *ProofFetcher) fetchHeightAndProof(txid string) (uint32, string, string,
 // fetchedBEEFVerified / fetchedBEEFSPVVerified).
 func (f *ProofFetcher) fetchHeightAndProofWithProviders(ctx context.Context, txid string, blockHeight uint32) (uint32, string, string, error) {
 	if f.arcClient != nil {
-		arcResp, err := f.arcClient.QueryStatus(txid)
+		arcResp, err := f.arcClient.QueryStatusContext(ctx, txid)
 		if err == nil && arcResp.MerklePath != "" {
 			return blockHeight, arcResp.MerklePath, BEEFSourceARC, nil
 		}
@@ -172,7 +172,7 @@ func (f *ProofFetcher) fetchRawTxFromWoCOnly(ctx context.Context, txid string) (
 // Returns (merkle_hex, source, err) — source is "arc" or "woc".
 func (f *ProofFetcher) fetchMerkleProof(ctx context.Context, txid string, blockHeight uint32) (string, string, error) {
 	if f.arcClient != nil {
-		arcResp, err := f.arcClient.QueryStatus(txid)
+		arcResp, err := f.arcClient.QueryStatusContext(ctx, txid)
 		if err == nil && arcResp.MerklePath != "" {
 			return arcResp.MerklePath, BEEFSourceARC, nil
 		}

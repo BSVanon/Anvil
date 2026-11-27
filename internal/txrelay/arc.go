@@ -41,12 +41,15 @@ type ARCResponse struct {
 
 // Durations are variables so focused tests can shorten waits and cooldowns.
 var (
-	arcRequestTimeout       = 30 * time.Second
-	broadcasterWalkTimeout  = 60 * time.Second
-	broadcasterCooldown     = 60 * time.Second
-	broadcasterContextGrace = 5 * time.Second
-	bsvPollInterval         = 500 * time.Millisecond
-	bsvPollWindow           = 5 * time.Second
+	arcRequestTimeout        = 30 * time.Second
+	broadcasterWalkTimeout   = 60 * time.Second
+	broadcasterAttemptFloor  = 2 * time.Second
+	broadcasterARCReserve    = 6 * time.Second
+	broadcasterSubmitReserve = 2 * time.Second
+	broadcasterCooldown      = 60 * time.Second
+	broadcasterContextGrace  = 5 * time.Second
+	bsvPollInterval          = 500 * time.Millisecond
+	bsvPollWindow            = 5 * time.Second
 )
 
 // ARCClient walks an ordered list of transaction broadcasters. Cooldowns are
@@ -76,7 +79,12 @@ func NewARCClientFromBroadcasters(endpoints []BroadcasterEndpoint) *ARCClient {
 	}
 	return &ARCClient{
 		endpoints: copyOf,
-		client:    &http.Client{Timeout: arcRequestTimeout},
+		client: &http.Client{
+			Timeout: arcRequestTimeout,
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		},
 		logger:    slog.Default(),
 		cooldowns: make(map[int]time.Time),
 	}
@@ -111,23 +119,25 @@ func (c *ARCClient) SubmitContext(ctx context.Context, raw []byte) (*ARCResponse
 	defer cancel()
 
 	input := makeSubmitInput(raw)
+	if input.parseErr != nil {
+		return nil, fmt.Errorf("broadcaster submit rejected locally: %w", input.parseErr)
+	}
 	indices := c.walkIndices(false)
 	if len(indices) == 0 {
 		return nil, errors.New("no transaction broadcasters configured")
 	}
 
 	var failures []walkFailure
-	for _, index := range indices {
+	for position, index := range indices {
 		if err := ctx.Err(); err != nil {
-			if len(failures) == 0 {
-				return nil, fmt.Errorf("broadcaster walk ended: %w", err)
-			}
-			return nil, joinWalkFailures(failures)
+			return nil, joinWalkContext(failures, err)
 		}
 
 		endpoint := c.endpoints[index]
 		started := time.Now()
-		result := c.submitEndpoint(ctx, endpoint, input)
+		attemptCtx, attemptCancel := c.attemptContext(ctx, indices, position)
+		result := c.submitEndpoint(attemptCtx, endpoint, input)
+		attemptCancel()
 		if result.response != nil {
 			return result.response, nil
 		}
@@ -136,7 +146,7 @@ func (c *ARCClient) SubmitContext(ctx context.Context, raw []byte) (*ARCResponse
 		}
 
 		cooldownReason := result.cooldownReason
-		if ctx.Err() != nil && errors.Is(result.err, ctx.Err()) {
+		if ctx.Err() != nil {
 			cooldownReason = ""
 			if time.Since(started) >= broadcasterContextGrace {
 				cooldownReason = "caller context ended after a long attempt"
@@ -155,7 +165,7 @@ func (c *ARCClient) SubmitContext(ctx context.Context, raw []byte) (*ARCResponse
 			return nil, joinWalkFailures(failures)
 		}
 		if ctx.Err() != nil {
-			return nil, joinWalkFailures(failures)
+			return nil, joinWalkContext(failures, ctx.Err())
 		}
 	}
 	return nil, joinWalkFailures(failures)
@@ -164,7 +174,17 @@ func (c *ARCClient) SubmitContext(ctx context.Context, raw []byte) (*ARCResponse
 // QueryStatus walks only lifecycle-capable endpoints. The first HTTP 200 with
 // a valid response wins; every other result advances to the next endpoint.
 func (c *ARCClient) QueryStatus(txid string) (*ARCResponse, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), broadcasterWalkTimeout)
+	return c.QueryStatusContext(context.Background(), txid)
+}
+
+// QueryStatusContext walks lifecycle-capable endpoints while honoring ctx.
+// A context without a deadline is bounded by broadcasterWalkTimeout.
+func (c *ARCClient) QueryStatusContext(ctx context.Context, txid string) (*ARCResponse, error) {
+	canonicalTxID, err := normalizeTxID(txid)
+	if err != nil {
+		return nil, fmt.Errorf("invalid status query txid: %w", err)
+	}
+	ctx, cancel := boundWalk(ctx)
 	defer cancel()
 
 	indices := c.walkIndices(true)
@@ -172,18 +192,20 @@ func (c *ARCClient) QueryStatus(txid string) (*ARCResponse, error) {
 		return nil, errors.New("no arc or bsv-broadcaster endpoint is configured for status queries")
 	}
 	var failures []walkFailure
-	for _, index := range indices {
-		if ctx.Err() != nil {
-			break
+	for position, index := range indices {
+		if err := ctx.Err(); err != nil {
+			return nil, joinWalkContext(failures, err)
 		}
 		endpoint := c.endpoints[index]
 		started := time.Now()
-		result := c.queryEndpoint(ctx, endpoint, txid)
+		attemptCtx, attemptCancel := c.attemptContext(ctx, indices, position)
+		result := c.queryEndpoint(attemptCtx, endpoint, canonicalTxID)
+		attemptCancel()
 		if result.response != nil {
 			return result.response, nil
 		}
 		cooldownReason := result.cooldownReason
-		if ctx.Err() != nil && errors.Is(result.err, ctx.Err()) {
+		if ctx.Err() != nil {
 			cooldownReason = ""
 			if time.Since(started) >= broadcasterContextGrace {
 				cooldownReason = "status context ended after a long attempt"
@@ -195,6 +217,9 @@ func (c *ARCClient) QueryStatus(txid string) (*ARCResponse, error) {
 		failures = append(failures, walkFailure{
 			host: endpointHost(endpoint), reason: result.reason, err: result.err,
 		})
+		if ctx.Err() != nil {
+			return nil, joinWalkContext(failures, ctx.Err())
+		}
 	}
 	return nil, joinWalkFailures(failures)
 }
@@ -326,4 +351,19 @@ func joinWalkFailures(failures []walkFailure) error {
 		earlier = append(earlier, failure.host+": "+reason)
 	}
 	return fmt.Errorf("broadcasters failed (%s); last %s: %w", strings.Join(earlier, "; "), last.host, last.err)
+}
+
+func joinWalkContext(failures []walkFailure, cause error) error {
+	if len(failures) == 0 {
+		return fmt.Errorf("broadcaster walk ended: %w", cause)
+	}
+	summaries := make([]string, 0, len(failures))
+	for _, failure := range failures {
+		reason := failure.reason
+		if reason == "" {
+			reason = "failed"
+		}
+		summaries = append(summaries, failure.host+": "+reason)
+	}
+	return fmt.Errorf("broadcasters failed (%s); walk ended: %w", strings.Join(summaries, "; "), cause)
 }

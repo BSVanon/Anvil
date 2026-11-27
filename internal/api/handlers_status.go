@@ -12,6 +12,7 @@ import (
 
 	"github.com/BSVanon/Anvil/internal/headers"
 	"github.com/BSVanon/Anvil/internal/overlay/health"
+	"github.com/BSVanon/Anvil/internal/spv"
 	"github.com/BSVanon/Anvil/internal/version"
 	"github.com/libsv/go-p2p/wire"
 )
@@ -301,7 +302,13 @@ func (s *Server) handleTxStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	status, err := s.proofFetcher.TxStatus(txid)
+	var status *spv.TxStatusResult
+	var err error
+	if contextual, ok := s.proofFetcher.(contextualTxStatusFetcher); ok {
+		status, err = contextual.TxStatusContext(r.Context(), txid)
+	} else {
+		status, err = s.proofFetcher.TxStatus(txid)
+	}
 	if err != nil {
 		s.logger.Debug("tx status lookup failed", "txid", txid, "error", err)
 		writeError(w, http.StatusBadGateway, "tx status lookup unavailable")

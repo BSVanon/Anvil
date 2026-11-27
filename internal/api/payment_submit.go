@@ -18,10 +18,10 @@ import (
 const maxDirectPaymentSubmits = 16
 
 // directPaymentSubmitTimeout bounds one direct payment's ARC submit, failover
-// included: 10 seconds, twice the 5 seconds ARC itself waits for
-// SEEN_ON_NETWORK before it answers (payment_arc.go). The submit also ends
+// included: 20 seconds, leaving a reserved attempt for every default
+// broadcaster after an early endpoint stalls. The submit also ends
 // when the request's own context does. A var so tests can shorten it.
-var directPaymentSubmitTimeout = 10 * time.Second
+var directPaymentSubmitTimeout = 20 * time.Second
 
 // directPaymentBusyRetry is the Retry-After for a direct payment refused
 // because every submit slot is taken: a slot comes free as soon as any one of

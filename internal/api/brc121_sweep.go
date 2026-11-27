@@ -97,6 +97,10 @@ func (pg *PaymentGate) sweepEntry(ctx context.Context, e *brc121Entry) (busy boo
 		}
 		return false
 	}
+	if err := pg.checkPaymentDepth(resp, &p.txid); err != nil {
+		b.logger.Warn("BRC-121 kept payment finality not yet verified", "txid", e.TxID, "error", err)
+		return false
+	}
 	rctx, cancel := context.WithTimeout(ctx, brc121RecordTimeout)
 	defer cancel()
 	if err := b.record(rctx, p); err != nil {

@@ -201,7 +201,7 @@ func (s *Scanner) ScanAddress(ctx context.Context, address string) (*ScanResult,
 			result.Details = append(result.Details, detail)
 			continue
 		}
-		merkleHex, err := s.fetchMerkleProof(utxo.TxHash, uint32(utxo.Height))
+		merkleHex, err := s.fetchMerkleProof(ctx, utxo.TxHash, uint32(utxo.Height))
 		if err != nil {
 			detail.Status = "error"
 			detail.Error = fmt.Sprintf("fetch merkle proof: %v", err)
@@ -409,10 +409,10 @@ func (s *Scanner) fetchRawTx(txid string) (string, error) {
 
 // fetchMerkleProof gets a merkle proof for a confirmed tx.
 // Tries ARC first (BRC-74 hex), falls back to WhatsOnChain TSC format.
-func (s *Scanner) fetchMerkleProof(txid string, blockHeight uint32) (string, error) {
+func (s *Scanner) fetchMerkleProof(ctx context.Context, txid string, blockHeight uint32) (string, error) {
 	// Try ARC first
 	if s.arcClient != nil {
-		arcResp, err := s.arcClient.QueryStatus(txid)
+		arcResp, err := s.arcClient.QueryStatusContext(ctx, txid)
 		if err == nil && arcResp.MerklePath != "" {
 			return arcResp.MerklePath, nil
 		}

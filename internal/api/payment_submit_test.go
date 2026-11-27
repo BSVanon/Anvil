@@ -85,10 +85,10 @@ func TestDirectPaymentSubmitsAreCappedNodeWide(t *testing.T) {
 
 // TestDirectPaymentSubmitEndsAtItsBound: an ARC that never answers holds a
 // direct payment only until directPaymentSubmitTimeout, whose stated value is
-// at most 10 seconds.
+// 20 seconds.
 func TestDirectPaymentSubmitEndsAtItsBound(t *testing.T) {
-	if directPaymentSubmitTimeout > 10*time.Second {
-		t.Fatalf("the direct-payment submit bound is %v, want at most 10s", directPaymentSubmitTimeout)
+	if directPaymentSubmitTimeout != 20*time.Second {
+		t.Fatalf("the direct-payment submit bound is %v, want 20s", directPaymentSubmitTimeout)
 	}
 	prev := directPaymentSubmitTimeout
 	directPaymentSubmitTimeout = 100 * time.Millisecond

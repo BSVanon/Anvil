@@ -52,11 +52,23 @@ func (c *ARCClient) doRequest(ctx context.Context, endpoint BroadcasterEndpoint,
 		}
 	}
 	defer resp.Body.Close()
-	responseBody, err := io.ReadAll(io.LimitReader(resp.Body, maxBroadcasterResponse))
+	if resp.ContentLength > maxBroadcasterResponse {
+		return httpAttempt{
+			err:    &safeRequestError{message: "broadcaster response exceeds size limit"},
+			reason: "oversized response",
+		}
+	}
+	responseBody, err := io.ReadAll(io.LimitReader(resp.Body, maxBroadcasterResponse+1))
 	if err != nil {
 		return httpAttempt{
 			err:    &safeRequestError{message: "read response failed", cause: err},
 			reason: "response read error", cooldownReason: "response read error",
+		}
+	}
+	if len(responseBody) > maxBroadcasterResponse {
+		return httpAttempt{
+			err:    &safeRequestError{message: "broadcaster response exceeds size limit"},
+			reason: "oversized response",
 		}
 	}
 	return httpAttempt{status: resp.StatusCode, body: responseBody}
@@ -87,14 +99,15 @@ func (c *ARCClient) submitARC(ctx context.Context, endpoint BroadcasterEndpoint,
 		return attemptResult{err: httpResult.err, reason: httpResult.reason, cooldownReason: httpResult.cooldownReason}
 	}
 	if httpResult.status != http.StatusOK && httpResult.status != http.StatusCreated {
-		err := &ARCHTTPError{StatusCode: httpResult.status, Body: string(httpResult.body)}
+		err := &ARCHTTPError{StatusCode: httpResult.status, Body: c.sanitizeRemoteText(httpResult.body)}
 		return attemptResult{err: err, reason: fmt.Sprintf("HTTP %d", httpResult.status), cooldownReason: cooldownForStatus(httpResult.status)}
 	}
 	var response ARCResponse
 	if err := json.Unmarshal(httpResult.body, &response); err != nil {
 		return failedAttempt(fmt.Errorf("parse ARC response: %w", err), "invalid response")
 	}
-	if input.txid != "" && response.TxID != input.txid {
+	response.Status = c.sanitizeRemoteText([]byte(response.Status))
+	if response.TxID != input.txid {
 		return failedAttempt(errors.New("ARC response txid does not match submitted transaction"), "txid mismatch")
 	}
 	return attemptResult{response: &response}
@@ -111,13 +124,20 @@ func (c *ARCClient) queryARC(ctx context.Context, endpoint BroadcasterEndpoint, 
 	}
 	if httpResult.status != http.StatusOK {
 		return attemptResult{
-			err:    fmt.Errorf("ARC returned %d: %s", httpResult.status, string(httpResult.body)),
+			err:    fmt.Errorf("ARC returned %d: %s", httpResult.status, c.sanitizeRemoteText(httpResult.body)),
 			reason: fmt.Sprintf("HTTP %d", httpResult.status), cooldownReason: cooldownForStatus(httpResult.status),
 		}
 	}
 	var response ARCResponse
 	if err := json.Unmarshal(httpResult.body, &response); err != nil {
 		return failedAttempt(fmt.Errorf("parse ARC response: %w", err), "invalid response")
+	}
+	response.Status = c.sanitizeRemoteText([]byte(response.Status))
+	if response.TxID != txid {
+		return failedAttempt(errors.New("ARC status txid does not match queried transaction"), "txid mismatch")
+	}
+	if response.Status == "" {
+		return failedAttempt(errors.New("ARC status response has no txStatus"), "missing status")
 	}
 	return attemptResult{response: &response}
 }

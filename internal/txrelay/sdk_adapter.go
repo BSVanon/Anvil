@@ -3,6 +3,7 @@ package txrelay
 import (
 	"context"
 	"log/slog"
+	"sync/atomic"
 
 	"github.com/bsv-blockchain/go-sdk/transaction"
 )
@@ -43,13 +44,16 @@ import (
 //     ARC's view of the mempool). Operators see the ARC status in the
 //     logs and via BroadcastResult metrics.
 type SDKBroadcaster struct {
-	inner  *Broadcaster
-	logger *slog.Logger
+	inner       *Broadcaster
+	logger      *slog.Logger
+	skipped     atomic.Uint64
+	lastSkipLog atomic.Int64
 }
 
 // NewSDKBroadcaster wraps an Anvil Broadcaster for use by go-sdk
 // consumers. Caller retains ownership of the inner broadcaster; the
-// adapter holds no goroutines and adds no lifecycle.
+// adapter uses the package's fixed worker pool and adds no caller-owned
+// lifecycle.
 func NewSDKBroadcaster(inner *Broadcaster) *SDKBroadcaster {
 	return &SDKBroadcaster{inner: inner, logger: slog.Default()}
 }
@@ -74,10 +78,9 @@ func (a *SDKBroadcaster) Broadcast(tx *transaction.Transaction) (*transaction.Br
 	return a.BroadcastCtx(context.Background(), tx)
 }
 
-// BroadcastCtx is the ctx-aware variant. Anvil's underlying ARC client
-// doesn't currently honor context cancellation (HTTP request without
-// ctx plumbing); ctx is accepted to satisfy the canonical interface
-// and to be wired through when the underlying client gains support.
+// BroadcastCtx performs local admission synchronously. External propagation
+// deliberately outlives the caller's context: queued work receives its own
+// bounded walk context so a disconnected overlay caller cannot cancel it.
 func (a *SDKBroadcaster) BroadcastCtx(_ context.Context, tx *transaction.Transaction) (*transaction.BroadcastSuccess, *transaction.BroadcastFailure) {
 	if a == nil || a.inner == nil {
 		return nil, &transaction.BroadcastFailure{
@@ -133,31 +136,25 @@ func (a *SDKBroadcaster) BroadcastCtx(_ context.Context, tx *transaction.Transac
 		}
 	}
 
-	// ARC propagation is best-effort AND fire-and-forget. The engine calls
+	// ARC propagation is best-effort AND queued. The engine calls
 	// this synchronously inside Submit (before admission is signalled), so a
 	// slow or unreachable ARC must never add latency to — let alone hang —
 	// /overlay/submit. The tx is already in the local mempool; ARC
 	// failures/rejections are logged only and do not affect admission. Running
-	// it in a goroutine keeps the admission response independent of ARC health.
-	go func() {
-		if arcResult, arcErr := a.inner.BroadcastToARC(arcWire); arcErr != nil {
-			if a.logger != nil {
-				a.logger.Warn("ARC propagation failed (admission unaffected)",
-					"txid", txid,
-					"error", arcErr)
-			}
-		} else if arcResult != nil && !arcResult.Accepted {
-			if a.logger != nil {
-				a.logger.Warn("ARC rejected tx (admission unaffected)",
-					"txid", txid,
-					"status", arcResult.Status,
-					"message", arcResult.Message)
-			}
-		}
-	}()
+	// the fixed worker queue keeps admission independent of upstream health.
+	a.enqueuePropagation(arcWire, txid)
 
 	return &transaction.BroadcastSuccess{
 		Txid:    localResult.TxID,
 		Message: localResult.Message,
 	}, nil
+}
+
+// SkippedPropagations is the number of external propagation attempts dropped
+// because the bounded worker queue was full. Local admission still succeeded.
+func (a *SDKBroadcaster) SkippedPropagations() uint64 {
+	if a == nil {
+		return 0
+	}
+	return a.skipped.Load()
 }

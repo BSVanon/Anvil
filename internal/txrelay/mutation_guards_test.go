@@ -192,7 +192,7 @@ func TestQueryStatusAllFailedWrapsLastError(t *testing.T) {
 		}
 		return nil, lastErr
 	})
-	_, err := client.QueryStatus("abc")
+	_, err := client.QueryStatus(fixedStatusTxID)
 	if !errors.Is(err, lastErr) || !strings.Contains(err.Error(), "first.example: HTTP 404") {
 		t.Fatalf("QueryStatus error = %v, want earlier summary and wrapped last error", err)
 	}

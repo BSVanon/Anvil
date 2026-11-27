@@ -26,7 +26,8 @@ type bsvTransactionStatus struct {
 }
 
 type bsvValidationError struct {
-	Status int `json:"status"`
+	Status int    `json:"status"`
+	TxID   string `json:"txid"`
 }
 
 func (c *ARCClient) submitBSVBroadcaster(ctx context.Context, endpoint BroadcasterEndpoint, input submitInput) attemptResult {
@@ -42,16 +43,18 @@ func (c *ARCClient) submitBSVBroadcaster(ctx context.Context, endpoint Broadcast
 		status := http.StatusBadRequest
 		var validation bsvValidationError
 		if json.Unmarshal(httpResult.body, &validation) == nil && validation.Status >= 460 && validation.Status <= 476 {
-			status = validation.Status
+			if responseTxID, err := normalizeTxID(validation.TxID); err == nil && responseTxID == input.txid {
+				status = validation.Status
+			}
 		}
 		return attemptResult{
-			err:    &ARCHTTPError{StatusCode: status, Body: string(httpResult.body)},
+			err:    &ARCHTTPError{StatusCode: status, Body: c.sanitizeRemoteText(httpResult.body)},
 			reason: fmt.Sprintf("HTTP %d", status),
 		}
 	}
 	if httpResult.status != http.StatusAccepted {
 		return attemptResult{
-			err:    &ARCHTTPError{StatusCode: httpResult.status, Body: string(httpResult.body)},
+			err:    &ARCHTTPError{StatusCode: httpResult.status, Body: c.sanitizeRemoteText(httpResult.body)},
 			reason: fmt.Sprintf("HTTP %d", httpResult.status), cooldownReason: cooldownForStatus(httpResult.status),
 		}
 	}
@@ -60,12 +63,23 @@ func (c *ARCClient) submitBSVBroadcaster(ctx context.Context, endpoint Broadcast
 	if err := json.Unmarshal(httpResult.body, &submitted); err != nil {
 		return failedAttempt(fmt.Errorf("parse BSV Broadcaster response: %w", err), "invalid response")
 	}
-	response := &ARCResponse{TxID: strings.ToLower(submitted.TxID), Status: mapBSVStatus(submitted.TxStatus, "")}
-	if response.TxID == "" {
-		return failedAttempt(errors.New("BSV Broadcaster response has no txid"), "missing txid")
+	responseTxID, err := normalizeTxID(submitted.TxID)
+	if err != nil {
+		return failedAttempt(errors.New("BSV Broadcaster response has no valid txid"), "invalid txid")
 	}
-	if input.txid != "" && response.TxID != input.txid {
+	response := &ARCResponse{TxID: responseTxID, Status: mapBSVStatus(c.sanitizeRemoteText([]byte(submitted.TxStatus)), "")}
+	if response.TxID != input.txid {
 		return failedAttempt(errors.New("BSV Broadcaster response txid does not match submitted transaction"), "txid mismatch")
+	}
+	if response.Status == "REJECTED" {
+		resolved := c.queryBSVBroadcaster(ctx, endpoint, response.TxID)
+		if resolved.response == nil {
+			return attemptResult{
+				err:    errors.New("BSV Broadcaster REJECTED response could not be resolved to a txid-bound verdict"),
+				reason: "rejected status lookup failed", cooldownReason: resolved.cooldownReason,
+			}
+		}
+		return resolved
 	}
 	if finalBroadcastStatus(response.Status) {
 		return attemptResult{response: response}
@@ -114,12 +128,23 @@ func (c *ARCClient) queryBSVBroadcaster(ctx context.Context, endpoint Broadcaste
 	if err := json.Unmarshal(httpResult.body, &status); err != nil {
 		return failedAttempt(fmt.Errorf("parse BSV Broadcaster status: %w", err), "invalid response")
 	}
-	if status.TxID == "" {
-		return failedAttempt(errors.New("BSV Broadcaster status has no txid"), "missing txid")
+	responseTxID, err := normalizeTxID(status.TxID)
+	if err != nil {
+		return failedAttempt(errors.New("BSV Broadcaster status has no valid txid"), "invalid txid")
+	}
+	if responseTxID != txid {
+		return failedAttempt(errors.New("BSV Broadcaster status txid does not match queried transaction"), "txid mismatch")
+	}
+	if status.TxStatus == "" {
+		return failedAttempt(errors.New("BSV Broadcaster status has no txStatus"), "missing status")
+	}
+	mappedStatus := mapBSVStatus(c.sanitizeRemoteText([]byte(status.TxStatus)), status.ExtraInfo)
+	if mappedStatus == "REJECTED" && strings.TrimSpace(status.ExtraInfo) == "" {
+		return failedAttempt(errors.New("BSV Broadcaster REJECTED status has no verdict detail"), "missing verdict detail")
 	}
 	return attemptResult{response: &ARCResponse{
-		TxID:        strings.ToLower(status.TxID),
-		Status:      mapBSVStatus(status.TxStatus, status.ExtraInfo),
+		TxID:        responseTxID,
+		Status:      mappedStatus,
 		BlockHash:   status.BlockHash,
 		BlockHeight: status.BlockHeight,
 		MerklePath:  status.MerklePath,
@@ -133,7 +158,7 @@ func mapBSVStatus(status, extraInfo string) string {
 	case "IMMUTABLE":
 		return "MINED"
 	case "REJECTED":
-		extra := strings.ToLower(extraInfo)
+		extra := strings.ToLower(strings.TrimSpace(extraInfo))
 		if strings.HasPrefix(extra, "no network verdict") || strings.HasPrefix(extra, "parent rejected") {
 			return "UNKNOWN"
 		}

@@ -91,8 +91,13 @@ ordered broadcaster list. By default it tries GorillaPool ARC, BSV
 Broadcaster, WhatsOnChain, Bitails, and BananaBlocks. Configure the complete
 order with `[[arc.broadcasters]]` entries whose `kind` is `arc`,
 `bsv-broadcaster`, `whatsonchain`, `bitails`, or `bananablocks`. ARC and BSV
-Broadcaster use lifecycle status APIs. The other three return a txid after a
-node accepts the transaction and Anvil reports that as `SEEN_ON_NETWORK`.
+Broadcaster use lifecycle status APIs: their success means the named
+transaction reached `SEEN_ON_NETWORK` or `MINED`. WhatsOnChain and
+BananaBlocks success means their node accepted the broadcast and returned its
+txid; Bitails success means its broadcast endpoint accepted the transaction
+without an error and returned its txid. Anvil maps each of those submit-only
+answers to `SEEN_ON_NETWORK`. This is node/mempool admission, not a block
+confirmation; only a proof-checked `MINED` answer is confirmation.
 Legacy TAAL settings remain compatible but are deprecated.
 
 The node accepts a direct payment only when the broadcaster reports that the
@@ -150,8 +155,8 @@ gets `ERR_PAYMENT_REPLAYED`. In the same way, any unused transaction that
 pays the node's payee script at least the price, unmined or mined at most
 144 blocks deep, buys one request for whoever presents it.
 
-**Payment broadcasts are bounded.** The node waits at most 10 seconds for ARC
-to answer a direct payment, and no longer than the request itself lasts. A
+**Payment broadcasts are bounded.** The node waits at most 20 seconds for the
+ordered broadcaster walk to answer a direct payment, and no longer than the request itself lasts. A
 broadcast cut off this way has an ambiguous result, so the same
 transaction—not a new payment—must be retried. Direct payments take one of
 the 16 process-wide slots before any header decoding or verification. One
@@ -234,7 +239,7 @@ shows that the payment is valid and pays this node.
    held under one-way client hashes rather than addresses.
 7. ARC accepts it, under the same rules as a direct payment: unconfirmed
    ancestors are submitted in dependency order before the payment, under
-   one 10-second bound and one of the 16 shared slots. The payment must reach
+   one 20-second bound and one of the 16 shared slots. The payment must reach
    `SEEN_ON_NETWORK` or `MINED` and pass the same depth bounds. A conclusive
    refusal gets `ERR_BRC121_NOT_ACCEPTED`.
 8. The node wallet records it as a wallet payment, with fixed text that

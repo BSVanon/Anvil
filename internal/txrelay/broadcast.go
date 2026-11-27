@@ -1,6 +1,8 @@
 package txrelay
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"sync/atomic"
@@ -136,6 +138,11 @@ func (b *Broadcaster) BroadcastRaw(raw []byte) (*BroadcastResult, error) {
 // BroadcastToARC submits a transaction to ARC for miner acceptance.
 // Returns the ARC response including any merkle proof.
 func (b *Broadcaster) BroadcastToARC(raw []byte) (*BroadcastResult, error) {
+	return b.BroadcastToARCContext(context.Background(), raw)
+}
+
+// BroadcastToARCContext is BroadcastToARC with caller cancellation.
+func (b *Broadcaster) BroadcastToARCContext(ctx context.Context, raw []byte) (*BroadcastResult, error) {
 	if b.arc == nil {
 		return nil, fmt.Errorf("ARC is not configured")
 	}
@@ -146,31 +153,8 @@ func (b *Broadcaster) BroadcastToARC(raw []byte) (*BroadcastResult, error) {
 	}
 	txid := tx.TxID().String()
 
-	resp, err := b.arc.Submit(raw)
-	now := time.Now().Unix()
-	if err != nil {
-		b.arcLastFailure.Store(now)
-		return &BroadcastResult{
-			TxID:    txid,
-			ARC:     true,
-			Status:  "error",
-			Message: fmt.Sprintf("ARC submit failed: %v", err),
-		}, nil
-	}
-	b.arcLastSuccess.Store(now)
-
-	// ARC returns a txStatus — only certain statuses mean acceptance.
-	// SEEN_ON_NETWORK and MINED indicate the tx was accepted.
-	// Other statuses (REJECTED, DOUBLE_SPEND_ATTEMPTED, etc.) are failures.
-	accepted := resp.Status == "SEEN_ON_NETWORK" || resp.Status == "MINED"
-
-	return &BroadcastResult{
-		TxID:     txid,
-		Accepted: accepted,
-		ARC:      true,
-		Status:   resp.Status,
-		Message:  fmt.Sprintf("ARC status: %s", resp.Status),
-	}, nil
+	resp, err := b.arc.SubmitContext(ctx, raw)
+	return b.arcBroadcastResult(txid, resp, err), nil
 }
 
 // BroadcastToARCTx submits a parsed transaction to ARC, preferring EXTENDED
@@ -185,6 +169,11 @@ func (b *Broadcaster) BroadcastToARC(raw []byte) (*BroadcastResult, error) {
 // parsed *Transaction (with ancestry from BEEF) and would otherwise lose it in a
 // raw round-trip through the mempool, forcing ARC to refetch parents.
 func (b *Broadcaster) BroadcastToARCTx(tx *transaction.Transaction) (*BroadcastResult, error) {
+	return b.BroadcastToARCTxContext(context.Background(), tx)
+}
+
+// BroadcastToARCTxContext is BroadcastToARCTx with caller cancellation.
+func (b *Broadcaster) BroadcastToARCTxContext(ctx context.Context, tx *transaction.Transaction) (*BroadcastResult, error) {
 	if b.arc == nil {
 		return nil, fmt.Errorf("ARC is not configured")
 	}
@@ -201,16 +190,27 @@ func (b *Broadcaster) BroadcastToARCTx(tx *transaction.Transaction) (*BroadcastR
 			"txid", txid, "error", efErr)
 	}
 
-	resp, err := b.arc.Submit(wire)
+	resp, err := b.arc.SubmitContext(ctx, wire)
+	return b.arcBroadcastResult(txid, resp, err), nil
+}
+
+func (b *Broadcaster) arcBroadcastResult(txid string, resp *ARCResponse, err error) *BroadcastResult {
 	now := time.Now().Unix()
 	if err != nil {
 		b.arcLastFailure.Store(now)
+		status := "error"
+		message := fmt.Sprintf("ARC submit failed: %v", err)
+		var httpErr *ARCHTTPError
+		if errors.As(err, &httpErr) && httpErr.Refused() {
+			status = "REJECTED"
+			message = fmt.Sprintf("ARC refused transaction: %v", err)
+		}
 		return &BroadcastResult{
 			TxID:    txid,
 			ARC:     true,
-			Status:  "error",
-			Message: fmt.Sprintf("ARC submit failed: %v", err),
-		}, nil
+			Status:  status,
+			Message: message,
+		}
 	}
 	b.arcLastSuccess.Store(now)
 
@@ -221,7 +221,7 @@ func (b *Broadcaster) BroadcastToARCTx(tx *transaction.Transaction) (*BroadcastR
 		ARC:      true,
 		Status:   resp.Status,
 		Message:  fmt.Sprintf("ARC status: %s", resp.Status),
-	}, nil
+	}
 }
 
 // UpstreamStatus returns the current health of the broadcast upstream (ARC

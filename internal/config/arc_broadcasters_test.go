@@ -97,6 +97,7 @@ func TestBroadcasterValidation(t *testing.T) {
 		{"host", "[[arc.broadcasters]]\nkind='arc'\nurl='https:path'\n", "host is required"},
 		{"query", "[[arc.broadcasters]]\nkind='arc'\nurl='https://example.com?key=do-not-repeat'\n", "must not contain"},
 		{"fragment", "[[arc.broadcasters]]\nkind='arc'\nurl='https://example.com#secret'\n", "must not contain"},
+		{"userinfo", "[[arc.broadcasters]]\nkind='arc'\nurl='https://user:do-not-repeat@example.com'\n", "userinfo is not allowed"},
 		{"duplicate", "[[arc.broadcasters]]\nkind='arc'\nurl='https://one.example/'\n[[arc.broadcasters]]\nkind='arc'\nurl='https://one.example'\n", "duplicates"},
 	}
 	for _, test := range tests {

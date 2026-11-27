@@ -98,5 +98,8 @@ func validateProviderBaseURL(raw string) error {
 	if u.Host == "" {
 		return fmt.Errorf("host is required")
 	}
+	if u.User != nil {
+		return fmt.Errorf("userinfo is not allowed; configure credentials with api_key")
+	}
 	return nil
 }
