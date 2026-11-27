@@ -77,23 +77,45 @@ type MessagingPolicy struct {
 	PrivateHomes          *messaging.PrivateHomeStore
 }
 
+var zeroMessagingPolicy MessagingPolicy
+
+func (m *Manager) messagingPolicySnapshot() *MessagingPolicy {
+	if policy := m.messagingPolicy.Load(); policy != nil {
+		return policy
+	}
+	return &zeroMessagingPolicy
+}
+
 // SetMessagingPolicy wires the Home/forward/forward_peers policy into the manager.
 // Production calls it before mesh startup. ResyncPrivateHomes also repairs a
 // missed announcement if a caller installs it after a peer was admitted.
 func (m *Manager) SetMessagingPolicy(p MessagingPolicy) {
-	if m.messagingPolicy.PrivateHomes != nil && m.messagingPolicy.PrivateHomes != p.PrivateHomes {
-		m.messagingPolicy.PrivateHomes.SetOnRecordChanged(nil)
+	m.messagingPolicyMu.Lock()
+	defer m.messagingPolicyMu.Unlock()
+
+	snapshot := p
+	if p.ForwardCopyTTLSeconds != nil {
+		ttl := *p.ForwardCopyTTLSeconds
+		snapshot.ForwardCopyTTLSeconds = &ttl
 	}
-	m.messagingPolicy = p
-	if p.PrivateHomes != nil {
-		p.PrivateHomes.SetOnRecordChanged(m.onPrivateHomeRecordChanged)
+	old := m.messagingPolicySnapshot()
+	if old.PrivateHomes != nil && old.PrivateHomes != snapshot.PrivateHomes {
+		old.PrivateHomes.SetOnRecordChanged(nil)
+	}
+	m.messagingPolicy.Store(&snapshot)
+	if snapshot.PrivateHomes != nil {
+		snapshot.PrivateHomes.SetOnRecordChanged(m.onPrivateHomeRecordChanged)
 	}
 	m.ResyncPrivateHomes()
 }
 
 func (m *Manager) homeResolverOrDefault() messaging.HomeResolver {
-	if m.messagingPolicy.Home != nil {
-		return m.messagingPolicy.Home
+	return homeResolverOrDefault(m.messagingPolicySnapshot())
+}
+
+func homeResolverOrDefault(policy *MessagingPolicy) messaging.HomeResolver {
+	if policy.Home != nil {
+		return policy.Home
 	}
 	return messaging.AlwaysUnadvertised
 }
@@ -101,7 +123,11 @@ func (m *Manager) homeResolverOrDefault() messaging.HomeResolver {
 // peerAllowedForForward reports whether peerKey may receive a message
 // forward or relay. Always true when forward_peers is unset.
 func (m *Manager) peerAllowedForForward(peerKey string) bool {
-	filter := m.messagingPolicy.ForwardPeers
+	return peerAllowedForForward(m.messagingPolicySnapshot(), peerKey)
+}
+
+func peerAllowedForForward(policy *MessagingPolicy, peerKey string) bool {
+	filter := policy.ForwardPeers
 	return filter == nil || filter(peerKey)
 }
 
@@ -125,10 +151,11 @@ type forwardDeliveryOutcome struct {
 // consulting the Home resolver at all (the original code had no such
 // concept).
 func (m *Manager) deliverForward(msg *messaging.Message, attestedBy string) forwardDeliveryOutcome {
-	if m.messagingPolicy.ForwardCopyTTLSeconds == nil {
+	policy := m.messagingPolicySnapshot()
+	if policy.ForwardCopyTTLSeconds == nil {
 		return m.deliverLegacyForward(msg, attestedBy)
 	}
-	res, err := m.homeResolverOrDefault().Resolve(msg.Recipient)
+	res, err := homeResolverOrDefault(policy).Resolve(msg.Recipient)
 	if err != nil {
 		m.logger.Debug("home resolution failed, treating recipient as unadvertised", "error", err)
 		res = messaging.Resolution{State: messaging.Unadvertised}
@@ -136,7 +163,7 @@ func (m *Manager) deliverForward(msg *messaging.Message, attestedBy string) forw
 	if res.State == messaging.Home {
 		return m.deliverHomeForward(msg, attestedBy, res.HasOtherHost)
 	}
-	return m.deliverNonHomeForward(msg, attestedBy, *m.messagingPolicy.ForwardCopyTTLSeconds)
+	return m.deliverNonHomeForward(msg, attestedBy, *policy.ForwardCopyTTLSeconds)
 }
 
 // deliverLegacyForward is the original (no Home-policy) contract: store

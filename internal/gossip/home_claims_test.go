@@ -136,7 +136,9 @@ func TestPrivateHomeForwardTargetsNamedConnectedHomesThenFallsBack(t *testing.T)
 	if err := registry.Apply(context.Background(), record); err != nil {
 		t.Fatal(err)
 	}
-	manager.messagingPolicy.ForwardPeers = NewForwardPeerFilter([]string{hexKey("allowed"), hexKey("nonhome")})
+	policy := *manager.messagingPolicySnapshot()
+	policy.ForwardPeers = NewForwardPeerFilter([]string{hexKey("allowed"), hexKey("nonhome")})
+	manager.SetMessagingPolicy(policy)
 	manager.peers[hexKey("allowed")] = &MeshPeer{
 		Peer: &auth.Peer{}, IdentityPK: keys["allowed"].PubKey(), admitted: true,
 		privateHomeVersion: privateHomeProtocolVersion, appliedHomeClaims: map[string]int64{record.Member: record.IssuedAt},

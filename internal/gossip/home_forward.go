@@ -147,10 +147,11 @@ func (m *Manager) CanApplyPrivateHomeClaim(homes []string) bool {
 // relevant claim. If no named home is ready, the fallback includes only other
 // admitted, capable peers that acknowledged the same claim.
 func (m *Manager) selectedForwardPeers(recipient, source string) []peerSendTarget {
+	policy := m.messagingPolicySnapshot()
 	var homes []string
 	claimVersion := int64(0)
-	if m.messagingPolicy.PrivateHomes != nil {
-		if claim, ok, err := m.messagingPolicy.PrivateHomes.Current(recipient); err == nil && ok {
+	if policy.PrivateHomes != nil {
+		if claim, ok, err := policy.PrivateHomes.Current(recipient); err == nil && ok {
 			homes, claimVersion = claim.Homes, claim.IssuedAt
 			m.pruneAppliedHomeRecords([]messaging.PrivateHomeRecord{claim})
 		} else if err == nil {
@@ -165,7 +166,7 @@ func (m *Manager) selectedForwardPeers(recipient, source string) []peerSendTarge
 		if !admittedPrimaryLocked(identity, peer) || identity == source || identity == own {
 			continue
 		}
-		if !m.peerAllowedForForward(identity) {
+		if !peerAllowedForForward(policy, identity) {
 			continue
 		}
 		if claimVersion > 0 {

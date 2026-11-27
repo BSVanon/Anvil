@@ -126,10 +126,12 @@ type Manager struct {
 	// or not wired up yet) means the message is decoded then dropped — see
 	// acme_relay.go.
 	onACMEChallengeHook func(senderPKHex, key string, value []byte, expires time.Time)
-	// messagingPolicy holds the Home Rule, forward_copy_ttl
-	// and forward_peers configuration (handlers_msg_policy.go). The zero
-	// value reproduces today's behaviour exactly.
-	messagingPolicy MessagingPolicy
+	// messagingPolicy holds immutable snapshots of the Home Rule,
+	// forward_copy_ttl and forward_peers configuration
+	// (handlers_msg_policy.go). A nil pointer reproduces today's behaviour
+	// exactly.
+	messagingPolicy   atomic.Pointer[MessagingPolicy]
+	messagingPolicyMu sync.Mutex
 
 	// Demand tracking: topic → subscriber/query count (local node).
 	// Updated by SSE hub and query handlers. Gossiped in heartbeat.

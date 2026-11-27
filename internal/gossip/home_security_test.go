@@ -121,7 +121,9 @@ func TestPrivateHomeForwardWaitsForCapabilityAndClaimApplication(t *testing.T) {
 		t.Fatalf("legacy gateway selected for private mail: %+v", selected)
 	}
 	copyTTL := int64(0)
-	manager.messagingPolicy.ForwardCopyTTLSeconds = &copyTTL
+	policy := *manager.messagingPolicySnapshot()
+	policy.ForwardCopyTTLSeconds = &copyTTL
+	manager.SetMessagingPolicy(policy)
 	message := &messaging.Message{
 		MessageID: "legacy-only-home", Sender: hexKey("sender"), Recipient: record.Member,
 		MessageBox: "inbox", Body: "ciphertext", Timestamp: time.Now().Unix(),

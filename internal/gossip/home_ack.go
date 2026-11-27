@@ -12,10 +12,11 @@ import (
 // The same IDs remain as local persistent tombstones and are replayed during
 // reconnect anti-entropy if this immediate send fails.
 func (m *Manager) BroadcastHomeAck(recipient string, ids []string) {
-	if !m.privateHomesEnabled() || len(ids) == 0 || len(ids) > maxHomeAckIDs {
+	policy := m.messagingPolicySnapshot()
+	if !m.privateHomesEnabledForPolicy(policy) || len(ids) == 0 || len(ids) > maxHomeAckIDs {
 		return
 	}
-	claim, ok, err := m.messagingPolicy.PrivateHomes.Current(recipient)
+	claim, ok, err := policy.PrivateHomes.Current(recipient)
 	if err != nil || !ok || !containsHome(claim.Homes, m.ownIdentity()) {
 		return
 	}
@@ -33,7 +34,8 @@ func (m *Manager) BroadcastHomeAck(recipient string, ids []string) {
 }
 
 func (m *Manager) onHomeAck(sender string, raw json.RawMessage) error {
-	if !m.privateHomesEnabled() || !m.allowlist.allows(sender) || len(raw) > maxHomeAckPayload {
+	policy := m.messagingPolicySnapshot()
+	if !m.privateHomesEnabledForPolicy(policy) || !m.allowlist.allows(sender) || len(raw) > maxHomeAckPayload {
 		return nil
 	}
 	var ack HomeAckPayload
@@ -52,7 +54,7 @@ func (m *Manager) onHomeAck(sender string, raw json.RawMessage) error {
 			return nil
 		}
 	}
-	claim, ok, err := m.messagingPolicy.PrivateHomes.Current(ack.Recipient)
+	claim, ok, err := policy.PrivateHomes.Current(ack.Recipient)
 	if err != nil || !ok || !containsHome(claim.Homes, sender) || !containsHome(claim.Homes, m.ownIdentity()) {
 		return nil
 	}
@@ -63,11 +65,12 @@ func (m *Manager) onHomeAck(sender string, raw json.RawMessage) error {
 }
 
 func (m *Manager) announcePrivateHomeAcks(target peerSendTarget, pacer *homeControlPacer) {
-	if m.msgStore == nil || !m.privateHomesEnabled() {
+	policy := m.messagingPolicySnapshot()
+	if m.msgStore == nil || !m.privateHomesEnabledForPolicy(policy) {
 		return
 	}
 	own := m.ownIdentity()
-	_ = m.messagingPolicy.PrivateHomes.ForEachRecordPage(maxHomeRecords, func(records []messaging.PrivateHomeRecord) error {
+	_ = policy.PrivateHomes.ForEachRecordPage(maxHomeRecords, func(records []messaging.PrivateHomeRecord) error {
 		for _, claim := range records {
 			if claim.Kind != messaging.PrivateHomeClaim || !containsHome(claim.Homes, own) || !containsHome(claim.Homes, target.identity) {
 				continue
