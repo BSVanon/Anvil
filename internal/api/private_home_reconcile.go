@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/certgate"
@@ -23,9 +24,13 @@ func (s *Server) reconcilePrivateHomeAdmissions() {
 	}
 }
 
-// ReconcilePrivateHomeAdmissions restores certificate watches and fails closed
-// on any binding that cannot be revalidated. Call it before mesh startup so a
-// stale persisted claim cannot be synchronized first.
+// ReconcilePrivateHomeAdmissions restores certificate watches and revokes a
+// binding whose certificate is verifiably revoked (certgate.ErrRevoked) or
+// that cannot be rebuilt at all. A binding whose revocation check could not
+// be made right now (certgate.ErrRestoredUnchecked: every provider failing,
+// or ctx ending) is kept, restored with a short recheck, and reported in
+// the returned error, never revoked. Call it before mesh startup so a stale
+// persisted claim cannot be synchronized first.
 func ReconcilePrivateHomeAdmissions(ctx context.Context, registry *messaging.PrivateHomeStore, gate *certgate.Gate) ([]messaging.PrivateHomeRevocation, error) {
 	if registry == nil || gate == nil {
 		return nil, nil
@@ -36,6 +41,7 @@ func ReconcilePrivateHomeAdmissions(ctx context.Context, registry *messaging.Pri
 	}
 	var revocations []messaging.PrivateHomeRevocation
 	var failures []error
+	unchecked, firstUnchecked := 0, error(nil)
 	for _, admission := range admissions {
 		claim, current, readErr := registry.Current(admission.Member)
 		if readErr != nil {
@@ -52,6 +58,12 @@ func ReconcilePrivateHomeAdmissions(ctx context.Context, registry *messaging.Pri
 		if restoreErr == nil {
 			continue
 		}
+		if errors.Is(restoreErr, certgate.ErrRestoredUnchecked) {
+			if unchecked++; firstUnchecked == nil {
+				firstUnchecked = restoreErr
+			}
+			continue
+		}
 		if !errors.Is(restoreErr, certgate.ErrRevoked) {
 			failures = append(failures, restoreErr)
 		}
@@ -65,6 +77,9 @@ func ReconcilePrivateHomeAdmissions(ctx context.Context, registry *messaging.Pri
 				Member: admission.Member, BeforeIssuedAt: before,
 			})
 		}
+	}
+	if unchecked > 0 {
+		failures = append(failures, fmt.Errorf("%d private home admissions restored without a revocation check, each due for another within a minute; first: %w", unchecked, firstUnchecked))
 	}
 	return revocations, errors.Join(failures...)
 }

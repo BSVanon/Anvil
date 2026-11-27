@@ -29,6 +29,11 @@ var (
 	ErrRevoked          = errors.New("certificate revoked")
 	ErrAdmissionFull    = errors.New("certificate admission cache is full")
 	ErrWatchUnavailable = errors.New("certificate revocation watch is unavailable")
+	// ErrRestoredUnchecked is RestoreAdmission's report that it restored an
+	// admission whose revocation check could not be made right now: the
+	// admission stands, watched and pinned, and is checked again within a
+	// minute. It is not a refusal; only ErrRevoked means revoke.
+	ErrRestoredUnchecked = errors.New("certificate admission restored without a revocation check")
 )
 
 // SpendWatcher is the part of spendwatch.Watcher used by certificate admission.

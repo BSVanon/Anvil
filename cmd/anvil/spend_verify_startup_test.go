@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/BSVanon/Anvil/internal/api"
 	"github.com/BSVanon/Anvil/internal/certgate"
 )
 
@@ -104,6 +105,34 @@ func TestStartupRestoreAdmissionVerifiesEveryClaim(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// TestSpendVerifierUsesTheContentFetchOnceTheAPIServerExists: until the
+// API server exists the verifier fetches through the transaction folder,
+// then the providers; from attachSpendVerification on, through the content
+// server, resolved at each call. A genuine spender that only the content
+// server's P2P source holds cannot be verified before, so the restore is
+// kept unchecked, and revokes after.
+func TestSpendVerifierUsesTheContentFetchOnceTheAPIServerExists(t *testing.T) {
+	c := startupCases()[0]
+	if !c.genuine {
+		t.Fatal("startupCases()[0] is no longer the genuine spend")
+	}
+	p2p := hexSource{c.spender: c.raw[c.spender]}
+	c.raw = nil // no provider serves the spender
+	n := newStartupNode(t, "strict", c)
+	w := n.wire(t)
+	outpoint := c.outpoint.String()
+	if err := w.gate.RestoreAdmission(t.Context(), n.member, outpoint); !errors.Is(err, certgate.ErrRestoredUnchecked) {
+		t.Fatalf("before the API server: %v, want the restore kept unchecked", err)
+	}
+	attachSpendVerification(n.apiServer(w, api.MessagingPolicy{}, p2p), w.spends, w.watch)
+	if err := w.gate.RestoreAdmission(t.Context(), n.member, outpoint); !errors.Is(err, certgate.ErrRevoked) {
+		t.Fatalf("after attachSpendVerification: %v, want ErrRevoked", err)
+	}
+	if outside := n.calls.spentLookups(); len(outside) != 0 {
+		t.Fatalf("a check asked the built-in spent-status client: %v", outside)
 	}
 }
 

@@ -107,8 +107,14 @@ func (g *Gate) AdmissionMatches(identity, outpoint string) bool {
 }
 
 // RestoreAdmission rebuilds the revocation check/watch for a persisted claim.
-// It does not trust the stored binding as proof: revocable outpoints are checked
-// before the claim may remain active.
+// It does not trust the stored binding as proof: a revocable outpoint is
+// checked, and a verified spend of it gives ErrRevoked, the one result that
+// means the claim must be revoked. When the check itself cannot be made
+// (every provider failing, or ctx ending), the admission is restored all
+// the same, in either revocation mode, watched, pinned and due for another
+// check within lazyRetry, and the result wraps ErrRestoredUnchecked: an
+// outage at restore time must never revoke a valid member. Any other error
+// means the admission could not be rebuilt at all.
 func (g *Gate) RestoreAdmission(ctx context.Context, identity, outpoint string) error {
 	identity = strings.ToLower(identity)
 	raw, err := hex.DecodeString(identity)
@@ -126,13 +132,10 @@ func (g *Gate) RestoreAdmission(ctx context.Context, identity, outpoint string) 
 		_, err := g.PinAdmission(identity, "")
 		return err
 	}
-	spent, _, err := g.watch.Check(ctx, outpoint)
+	spent, _, checkErr := g.watch.Check(ctx, outpoint)
 	expires := g.now().Add(g.recheck)
-	if err != nil {
+	if checkErr != nil {
 		g.checkError.Add(1)
-		if g.strict {
-			return err
-		}
 		expires = g.now().Add(min(g.recheck, lazyRetry))
 	} else if spent {
 		return ErrRevoked
@@ -147,6 +150,9 @@ func (g *Gate) RestoreAdmission(ctx context.Context, identity, outpoint string) 
 	if _, err := g.PinAdmission(identity, outpoint); err != nil {
 		g.forget(key)
 		return err
+	}
+	if checkErr != nil {
+		return fmt.Errorf("%w: %w", ErrRestoredUnchecked, checkErr)
 	}
 	return nil
 }

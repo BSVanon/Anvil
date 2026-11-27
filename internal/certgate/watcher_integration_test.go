@@ -161,3 +161,59 @@ func TestWatcherRestoreAdmissionRefusesOnlyAGenuineSpend(t *testing.T) {
 		}
 	}
 }
+
+// TestWatcherRestoreKeepsTheAdmissionWhenTheCheckFails: when the restore's
+// revocation check cannot be made (every provider failing), the admission
+// is restored in either mode, pinned, with its next check due within
+// lazyRetry, and the result wraps ErrRestoredUnchecked, never ErrRevoked.
+// That next check, once the providers answer, finds it unspent and keeps
+// it for the full recheck interval.
+func TestWatcherRestoreKeepsTheAdmissionWhenTheCheckFails(t *testing.T) {
+	for _, mode := range revocationModes {
+		t.Run(mode, func(t *testing.T) {
+			c := revocationMatrix()[0] // a real outpoint; no provider will answer for it
+			stub := newClaimStub(t, txsource.BananaBlocks, c.spender)
+			stub.set("", "", true)
+			clock := &stepClock{now: time.Now()}
+			gate, f := newRealGate(t, c.src, stub, mode, clock)
+			identity := hex.EncodeToString(f.subject.PubKey().Compressed())
+			outpoint := c.outpoint.String()
+
+			err := gate.RestoreAdmission(t.Context(), identity, outpoint)
+			if !errors.Is(err, ErrRestoredUnchecked) || errors.Is(err, ErrRevoked) {
+				t.Fatalf("got %v, want ErrRestoredUnchecked", err)
+			}
+			if !gate.AdmissionMatches(identity, outpoint) || !gate.Admitted(t.Context(), identity) {
+				t.Fatal("the admission was not restored, current and pinned")
+			}
+			key := cacheKey{identity: identity, typ: restoredAdmissionType, outpoint: outpoint}
+			gate.mu.Lock()
+			expires := gate.cache[key].expires
+			gate.mu.Unlock()
+			if expires.After(clock.Now().Add(lazyRetry)) {
+				t.Fatalf("next check due %v from now, want within %v", expires.Sub(clock.Now()), lazyRetry)
+			}
+			if n := gate.Stats()["certgate_check_errors"]; n != 1 {
+				t.Fatalf("certgate_check_errors = %d, want 1", n)
+			}
+
+			// The providers recover; once the short retry is due, the next
+			// use of the admission checks it again and keeps it.
+			stub.set("", "", false)
+			before := stub.count()
+			clock.advance(lazyRetry + time.Second)
+			if !gate.Admitted(t.Context(), identity) {
+				t.Fatal("the restored admission did not survive its recheck")
+			}
+			if stub.count() == before {
+				t.Fatal("no revocation check was made when the short retry came due")
+			}
+			gate.mu.Lock()
+			expires = gate.cache[key].expires
+			gate.mu.Unlock()
+			if want := clock.Now().Add(time.Hour); !expires.Equal(want) {
+				t.Fatalf("after a clean recheck the admission expires %v from now, want the full hour", expires.Sub(clock.Now()))
+			}
+		})
+	}
+}
