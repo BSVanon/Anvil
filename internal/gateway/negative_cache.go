@@ -9,11 +9,10 @@ import (
 )
 
 // scopeFailedFetchCap bounds the negative-fetch cache's size: once it
-// holds this many entries, the one nearest to expiring (which, since
-// every entry shares the same TTL offset from when it was recorded, is
-// always one already expired if any are) is evicted before a new failure
-// is recorded — so a flood of distinct failing outpoints cannot grow it
-// forever. See negativeCachingFetcher.record.
+// holds this many entries, every entry already past its TTL is dropped,
+// or, if none is, the one nearest to expiring is evicted, before a new
+// failure is recorded — so a flood of distinct failing outpoints cannot
+// grow it forever. See negativeCachingFetcher.record.
 const scopeFailedFetchCap = 10_000
 
 // errOutpointRecentlyFailed is returned in place of a real fetch error
@@ -37,10 +36,11 @@ var errOutpointRecentlyFailed = errors.New("outpoint fetch failed recently; stil
 // suppressed fetch, not two independent ones.
 //
 // It is a real bounded cache, not just a growing map: an entry past its
-// TTL stops being honored and is deleted the next time its own outpoint
-// is looked up (Inscription); a successful retry deletes it at once
-// regardless of its TTL; record evicts the entry nearest to expiring
-// before adding a new one once the cache is at scopeFailedFetchCap; and
+// TTL, which runs from when the failure was seen, stops being honored and
+// is deleted the next time its own outpoint is looked up (Inscription); a
+// successful retry deletes it at once regardless of its TTL; record drops
+// every expired entry, or else evicts the one nearest to expiring, before
+// adding a new one once the cache is at scopeFailedFetchCap; and
 // forgetOutpoints lets scopeCache drop a removed or rolled-back origin's
 // entries by name, rather than wait for them to expire or be evicted on
 // their own.
@@ -69,7 +69,9 @@ func (f *negativeCachingFetcher) Inscription(ctx context.Context, txid string, v
 
 	data, contentType, err := f.inner.Inscription(ctx, txid, vout)
 	if err != nil {
-		f.record(outpoint, now)
+		// The TTL runs from when the failure is seen, not from when the
+		// fetch began, so a fetch that is slow to fail is still held off.
+		f.record(outpoint, f.now())
 		return nil, "", err
 	}
 	f.mu.Lock()
@@ -79,13 +81,14 @@ func (f *negativeCachingFetcher) Inscription(ctx context.Context, txid string, v
 }
 
 // record adds outpoint's failure, due to expire scopeFailedFetchTTL from
-// now. Once the cache already holds scopeFailedFetchCap entries, it
-// evicts the one nearest to expiring first, making room: every entry
-// shares the same TTL offset from when it was recorded, so the smallest
-// expires is always the oldest — among them, any already past its own
-// TTL is reclaimed ahead of entries still within it — needing no
-// separate insertion-order structure to track age (which would itself
-// grow without bound as entries came and went).
+// now. Once the cache already holds scopeFailedFetchCap entries, it makes
+// room first: every entry already past its TTL is dropped, and if none
+// was, the one nearest to expiring is evicted, the smallest outpoint
+// among equals, so which one goes does not depend on map order. Every
+// entry shares the same TTL offset from when it was recorded, so the
+// smallest expires is always the oldest, needing no separate
+// insertion-order structure to track age (which would itself grow
+// without bound as entries came and went).
 func (f *negativeCachingFetcher) record(outpoint string, now time.Time) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -94,11 +97,15 @@ func (f *negativeCachingFetcher) record(outpoint string, now time.Time) {
 		var oldestExpires time.Time
 		found := false
 		for op, expires := range f.failed {
-			if !found || expires.Before(oldestExpires) {
+			if !now.Before(expires) {
+				delete(f.failed, op) // past its TTL: deleting during range is safe
+				continue
+			}
+			if !found || expires.Before(oldestExpires) || (expires.Equal(oldestExpires) && op < oldest) {
 				oldest, oldestExpires, found = op, expires, true
 			}
 		}
-		if found {
+		if found && len(f.failed) >= scopeFailedFetchCap {
 			delete(f.failed, oldest)
 		}
 	}

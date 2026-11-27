@@ -68,12 +68,15 @@ them:
   full hour.
 - **`GET /data/subscribe?topic=ordtip:v1`** (`internal/api/sse.go`) streams that same kind
   of tip envelope live, over SSE, as each one arrives. It is not a history query — a
-  subscriber only ever sees envelopes that arrive after it connects — and none of
-  `/data`'s storage rules apply to it: `internal/gossip/handlers.go`'s `onData` notifies
-  this route's hub (`internal/api/sse.go`'s `envelopeHub`) right after it tries
-  `envelope.Store.Ingest`, but not conditionally on that succeeding, so a tip the store
-  rejects — past `max_ephemeral_ttl`, say — can still reach a subscriber. No `serve` mode
-  affects it either.
+  subscriber only ever sees envelopes that arrive after it connects. For a tip from a mesh
+  peer, `/data`'s storage rules do not apply to it: `internal/gossip/handlers.go`'s
+  `onData` notifies this route's hub (`internal/api/sse.go`'s `envelopeHub`) right after it
+  tries `envelope.Store.Ingest`, but not conditionally on that succeeding, so a peer's tip
+  the store rejects — past `max_ephemeral_ttl`, say — can still reach a subscriber. A tip
+  this node generates for an origin it tracks is different: `cmd/anvil/tracking_wire.go`'s
+  `tipPublisher` hands it to the mesh and to this route only once the store has admitted
+  it, so with `max_ephemeral_ttl` below a standard tip's hour this node's own tips reach no
+  subscriber at all. No `serve` mode affects either path.
 
 None of these routes is gated here: a wallet or proof-builder fetches BEEF for any payment
 transaction, and gating any of them by the content-serving scope index would break that for
@@ -135,7 +138,9 @@ The index is built in the background, two scans at a time:
   new version can take up to about 30 seconds plus scan time to be picked up, not
   instantly;
 - the same poll catches a rollback too — an origin's latest version reverting to an
-  earlier one, or to one outside its old history. The stale scan is dropped at once, its
+  earlier one, or to one outside its old history — and, for an origin with more than 500
+  versions, each new version moving the 500-version window past the oldest versions a scan
+  was rooted at. The stale scan is dropped at once, its
   new roots (the origin and its current version history) published right away, but
   anything only that scan had reached — a page's own images, scripts or other referenced
   inscriptions, even a surviving version's — stays refused until a fresh scan for the new
@@ -181,10 +186,12 @@ counts are the only other sign of this.
   versions. It is tried again when an allowed origin is dropped, making room, or when it
   gets a new version.
 - **Failed fetches:** at most 10,000 outpoints remembered as having recently failed to
-  fetch, shared across every origin's scan rather than counted per origin. Past the cap,
-  the entry nearest to expiring is forgotten to make room for a new one; an origin that is
-  no longer allowed, or that rolls back, forgets its own outpoints from this cache too,
-  rather than wait for them to expire on their own.
+  fetch, shared across every origin's scan rather than counted per origin. Each is held off
+  for 1 minute from when its fetch failed. At the cap, every entry past its minute is
+  forgotten to make room for a new one, or, if none is, the one nearest to expiring (the
+  smallest outpoint among equals); an origin that is no longer allowed, or that rolls back,
+  forgets its last scan's outpoints from this cache too, rather than wait for them to
+  expire on their own.
 - **Memory:** about 170 bytes per indexed outpoint, so about 34 MB at the cap for the
   outpoint index itself, plus about 35 bytes per outpoint for a moment while a new index
   replaces the old one. The failed-fetch cache above adds about 190 bytes per entry, so

@@ -289,3 +289,107 @@ func TestScopeCache_ForgetAlsoForgetsTheNegativeCache(t *testing.T) {
 		t.Fatal("forget did not forward the origin's outpoints to the negative-fetch cache")
 	}
 }
+
+// slowFailFetcher fails every fetch only once the clock has moved past the
+// TTL, as a fetch whose sources are slow to give up does.
+type slowFailFetcher struct {
+	clock *testClock
+	calls int
+}
+
+func (f *slowFailFetcher) Inscription(context.Context, string, int) ([]byte, string, error) {
+	f.calls++
+	f.clock.add(scopeFailedFetchTTL + time.Second)
+	return nil, "", errors.New("slow failure")
+}
+
+// A fetch that takes longer than the TTL to fail is still held off for the
+// whole TTL after it fails: the TTL runs from the failure, not from when
+// the fetch began.
+func TestNegativeCachingFetcher_SlowFailureIsStillHeldOff(t *testing.T) {
+	clock := &testClock{t: time.Now()}
+	inner := &slowFailFetcher{clock: clock}
+	nf := &negativeCachingFetcher{inner: inner, now: clock.Now, failed: map[string]time.Time{}}
+	txid, vout, _ := splitOutpoint(testOutpoint(1, 0))
+	if _, _, err := nf.Inscription(context.Background(), txid, vout); err == nil || errors.Is(err, errOutpointRecentlyFailed) {
+		t.Fatalf("want the slow fetch's own failure, got %v", err)
+	}
+	if _, _, err := nf.Inscription(context.Background(), txid, vout); !errors.Is(err, errOutpointRecentlyFailed) {
+		t.Fatalf("want the retry held off, got %v", err)
+	}
+	if inner.calls != 1 {
+		t.Fatalf("the slow failure was fetched %d times, want 1", inner.calls)
+	}
+}
+
+// At the cap with every entry due to expire at the same moment, the one
+// evicted is the smallest outpoint, whatever order the map ranges in.
+func TestNegativeCachingFetcher_CapEvictionBreaksTiesBySmallestOutpoint(t *testing.T) {
+	for run := 0; run < 5; run++ {
+		inner := newFakeInscriptionFetcher()
+		clock := &testClock{t: time.Now()}
+		nf := &negativeCachingFetcher{inner: inner, now: clock.Now, failed: make(map[string]time.Time, scopeFailedFetchCap)}
+		expires := clock.Now().Add(scopeFailedFetchTTL)
+		smallest := ""
+		for i := 0; i < scopeFailedFetchCap; i++ {
+			op := testOutpoint(1000+i, 0)
+			nf.failed[op] = expires
+			if smallest == "" || op < smallest {
+				smallest = op
+			}
+		}
+		extra := testOutpoint(1, 0)
+		inner.setFail(extra, true)
+		txid, vout, _ := splitOutpoint(extra)
+		if _, _, err := nf.Inscription(context.Background(), txid, vout); err == nil {
+			t.Fatal("want the fake's failure for the entry past the cap, got none")
+		}
+		nf.mu.Lock()
+		_, smallestKept := nf.failed[smallest]
+		count := len(nf.failed)
+		nf.mu.Unlock()
+		if count != scopeFailedFetchCap {
+			t.Fatalf("run %d: cache holds %d entries past the cap, want %d", run, count, scopeFailedFetchCap)
+		}
+		if smallestKept {
+			t.Fatalf("run %d: a tie at the cap did not evict the smallest outpoint", run)
+		}
+	}
+}
+
+// At the cap, every entry already past its TTL is dropped before a new
+// failure is added, not just one, and no entry still within its TTL is.
+func TestNegativeCachingFetcher_CapDropsEveryExpiredEntryFirst(t *testing.T) {
+	inner := newFakeInscriptionFetcher()
+	clock := &testClock{t: time.Now()}
+	nf := &negativeCachingFetcher{inner: inner, now: clock.Now, failed: make(map[string]time.Time, scopeFailedFetchCap)}
+	var live []string
+	for i := 0; i < scopeFailedFetchCap; i++ {
+		op := testOutpoint(1000+i, 0)
+		if i%1000 == 0 {
+			nf.failed[op] = clock.Now().Add(time.Second) // still within its TTL
+			live = append(live, op)
+		} else {
+			nf.failed[op] = clock.Now() // due now: past its TTL
+		}
+	}
+	extra := testOutpoint(1, 0)
+	inner.setFail(extra, true)
+	txid, vout, _ := splitOutpoint(extra)
+	if _, _, err := nf.Inscription(context.Background(), txid, vout); err == nil {
+		t.Fatal("want the fake's failure for the entry past the cap, got none")
+	}
+	nf.mu.Lock()
+	defer nf.mu.Unlock()
+	if len(nf.failed) != len(live)+1 {
+		t.Fatalf("cache holds %d entries after making room, want %d: the live ones and the new one", len(nf.failed), len(live)+1)
+	}
+	for _, op := range live {
+		if _, ok := nf.failed[op]; !ok {
+			t.Fatalf("entry %s, still within its TTL, was dropped", op)
+		}
+	}
+	if _, ok := nf.failed[extra]; !ok {
+		t.Fatal("the new failure is missing")
+	}
+}

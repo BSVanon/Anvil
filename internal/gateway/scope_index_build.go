@@ -114,37 +114,58 @@ func (x *ScopeIndex) applyPoll(origin, latest string, roots []string, rooted boo
 		return
 	}
 	e.capped = false
-	// extends is whether the new latest still descends from the one the
-	// held result, if any, was scanned for: true trivially on an entry's
-	// first poll (nothing held to question yet), and otherwise true only
-	// when the old latest is still among the new roots — rootsOf always
-	// puts latest itself, and versionRoots' earlier versions, in roots,
-	// so an old latest that is still an ancestor of the new one is always
-	// there, and one that a rollback dropped from the (now shorter)
-	// history (see rollbackLocked, internal/ordtrack/chain.go, which
-	// deletes the rolled-back links outright) never is.
-	extends := e.latest == "" || slices.Contains(roots, e.latest)
+	drop := e.result != nil && !e.keepsResult(latest, roots)
 	held := len(roots)
-	if extends && e.result != nil { // the last scope stays until the new version's scan lands
+	if e.result != nil && !drop { // the last scope stays until the new version's scan lands
 		held += len(e.result.set)
 	}
 	if !x.fit(e, held) {
 		x.refuse(e, origin, latest)
 		return
 	}
-	if !extends && e.result != nil {
-		// A rollback: the held scope was scanned for a version the new
-		// history no longer reaches. Drop it and its scope-cache entry
-		// at once, publishing only the new roots, so the index fails
-		// closed on every outpoint the rolled-back version reached until
-		// the new scan lands — rather than keep serving content only a
-		// version that no longer exists reached.
-		e.result, e.scannedFor = nil, ""
+	if drop {
+		// The held scope reaches a version that is not a root any more.
+		// Drop it and its scope-cache entry at once, publishing only the
+		// new roots, so the index fails closed on every outpoint that scan
+		// reached until the new scan lands — rather than keep serving
+		// content only a version outside the new roots reached.
+		if slices.Contains(roots, e.scannedFor) {
+			x.logger.Warn("content index: origin's last scan is not rooted within its current version roots; dropping it until rescanned", "origin", origin, "scanned_for", e.scannedFor, "to", latest)
+		} else {
+			x.logger.Warn("content index: origin's latest version rolled back; dropping its stale scope until rescanned", "origin", origin, "from", e.latest, "to", latest)
+		}
+		e.result, e.scannedFor, e.resultRoots = nil, "", nil
 		x.scope.forget(origin)
-		x.logger.Warn("content index: origin's latest version rolled back; dropping its stale scope until rescanned", "origin", origin, "from", e.latest, "to", latest)
 	}
 	e.latest, e.roots, e.rooted = latest, roots, rooted
 	x.dirty = true
+}
+
+// keepsResult is whether e's held scan may stay published beside roots,
+// latest's, until latest's own scan lands: when it was scanned for latest
+// itself, or when every root it was scanned with is still among roots. A
+// rollback fails that (the version it was scanned for is gone from the
+// history: see rollbackLocked, internal/ordtrack/chain.go, which deletes
+// the rolled-back links outright), and so does the version window moving
+// on past an origin's first scopeMaxVersionRoots versions (its oldest roots
+// are no longer roots), and so does a scan whose roots are not known.
+func (e *indexEntry) keepsResult(latest string, roots []string) bool {
+	if latest == e.scannedFor {
+		return true
+	}
+	if e.resultRoots == nil {
+		return false
+	}
+	now := make(map[string]struct{}, len(roots))
+	for _, r := range roots {
+		now[r] = struct{}{}
+	}
+	for _, r := range e.resultRoots {
+		if _, ok := now[r]; !ok {
+			return false
+		}
+	}
+	return true
 }
 
 // rootsOf is what an origin admits before any scan: itself, its latest
@@ -209,6 +230,14 @@ func (x *ScopeIndex) finish(job indexJob, result *scopeResult) {
 		return
 	}
 	e.result, e.scannedFor = result, job.latest
+	// e.roots are latest's roots, which versionRoots reads from the same
+	// immutable history up to latest as the scan did; while the history
+	// did not reach latest they are only a part, so the scan's own are
+	// not known.
+	e.resultRoots = nil
+	if e.rooted {
+		e.resultRoots = e.roots
+	}
 	if result.expires.IsZero() {
 		e.retry = 0
 	} else {

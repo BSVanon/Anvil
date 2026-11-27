@@ -98,12 +98,16 @@ type indexEntry struct {
 	roots      []string     // origin, latest and earlier versions: admitted before any scan
 	result     *scopeResult // the last scan accepted, for scannedFor
 	scannedFor string
-	queued     string // the latest a scan is queued or running for
-	capped     bool   // refused: what it holds would not fit under maxOutpoints
-	held       int    // len(roots) + len(result.set), counted in stored
-	nextPoll   time.Time
-	retryAt    time.Time
-	retry      time.Duration
+	// resultRoots are the roots result was scanned with, or nil when they
+	// are not known (the history had not yet reached scannedFor): what
+	// decides whether result may stay published past a new latest version.
+	resultRoots []string
+	queued      string // the latest a scan is queued or running for
+	capped      bool   // refused: what it holds would not fit under maxOutpoints
+	held        int    // len(roots) + len(result.set), counted in stored
+	nextPoll    time.Time
+	retryAt     time.Time
+	retry       time.Duration
 }
 
 // indexView is what the request path reads.
