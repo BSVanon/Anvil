@@ -92,8 +92,9 @@ client will trust. A self-signed certificate won't do — nothing in the stack s
 Tor, so an ordinary client just refuses it the same as it would refuse any other
 untrusted certificate.
 
-HARICA issues free, domain-validated certificates for v3 onion addresses; Let's Encrypt
-doesn't issue certificates for `.onion` names at all. Either way, something needs to hold
+Let's Encrypt doesn't issue certificates for `.onion` names. A few certificate
+authorities do: HARICA, for one, issues domain-validated certificates for v3 onion
+addresses (check its current terms and price). Either way, something needs to hold
 that certificate and present it over TLS — a reverse proxy such as Caddy or nginx, sitting
 in front of the plain-HTTP API and forwarding requests to it, is the normal shape, and the
 same one Anvil's own startup log already points you toward if you run the API with no TLS
@@ -126,7 +127,7 @@ any other key material on the box.
 (`[api] rate_limit`, `trust_proxy`, `trust_proxy_hops`). A Tor hidden service hands every
 connection to whatever's listening on the configured port as a plain local connection — it
 never carries the real visitor's address to begin with. So however the reverse proxy in
-front of the API is wired, every visitor arriving over the onion normally ends up on one
-side of it rather than a separate budget each, the same as any other request the rate
-limiter can't tell apart. That's the existing behavior; nothing here is asking for it to
+front of the API is wired, every visitor arriving over the onion lands in the same
+rate-limit bucket — the one for the local address Tor or the proxy connects from — instead
+of getting a budget each. That's the existing behavior; nothing here is asking for it to
 change.
