@@ -28,6 +28,10 @@ func parse(data []byte, configPath string, finalizeARC bool) (*Config, error) {
 	if err := finalizeCertGate(data, cfg); err != nil {
 		return nil, err
 	}
+	// Removed-scheme settings are no longer warned about here: every CLI
+	// subcommand calls Load, and warning on each of them would print on every
+	// one, not just at daemon start. See WarnRemovedProofSchemeSettings
+	// (proofoff_warnings.go), which the daemon-start path calls once instead.
 	applyScalarDefaults(cfg)
 	if err := normalizeMessagingPrivacy(&cfg.Messaging); err != nil {
 		return nil, fmt.Errorf("messaging privacy config: %w", err)
@@ -55,7 +59,20 @@ func parse(data []byte, configPath string, finalizeARC bool) (*Config, error) {
 			return nil, err
 		}
 	}
+	// Guarantee the BSV header-sync peer list always carries the canonical
+	// fallback seeds. Older `anvil deploy` templates wrote a single peer
+	// (seed.bitcoinsv.io:8333); when that seed drops the P2P handshake the syncer
+	// has nothing to rotate to and headers go stale. Appending the defaults here
+	// repairs those configs at runtime — the fix takes effect on `anvil upgrade`
+	// with no config edit required.
 	cfg.BSV.Nodes = ensureFallbackSeeds(cfg.BSV.Nodes)
+	// Bake the canonical header-fallback peer into every config (unless the
+	// operator disabled it), minus this node's own public URL. This makes the
+	// mesh header self-heal automatic on `anvil upgrade` — no per-node config edit
+	// — mirroring the default BSV seeds above. Consulted when P2P sync fails or the
+	// stored tip is stale. A closed-network node ([overlay] named_peers set) never
+	// gets the baked-in default appended here either — only its own explicitly
+	// configured header_fallback_peers apply.
 	cfg.BSV.HeaderFallbackPeers = ensureHeaderFallbackPeers(cfg.BSV.HeaderFallbackPeers, cfg.Node.PublicURL, cfg.BSV.HeaderFallbackDisabled, len(cfg.Overlay.NamedPeers) > 0)
 	return cfg, nil
 }
@@ -84,6 +101,10 @@ func Load(path string) (*Config, error) {
 	if err := finalizeARCBroadcasters(&cfg.ARC, &cfg.Providers); err != nil {
 		return nil, err
 	}
+	// Derive API auth token from WIF if not explicitly set.
+	// HMAC(key=WIF, msg="anvil-api-auth") → deterministic 32-byte hex token.
+	// Anyone who knows the WIF can compute this — which is the right trust model
+	// because the WIF IS the root of trust for the node.
 	if cfg.API.AuthToken == "" && cfg.Identity.WIF != "" {
 		cfg.API.AuthToken = deriveAuthToken(cfg.Identity.WIF)
 	}
@@ -92,10 +113,16 @@ func Load(path string) (*Config, error) {
 
 func defaultConfig() *Config {
 	return &Config{
-		Node:      NodeConfig{Name: "anvil", DataDir: "/var/lib/anvil", Listen: "0.0.0.0:8333", APIListen: "0.0.0.0:9333"},
-		Mesh:      defaultMeshConfig(),
-		BSV:       BSVConfig{Nodes: append([]string(nil), defaultBSVSeeds...), HeaderSyncIntervalSecs: 30, HeaderStaleAfterSecs: defaultHeaderStaleAfterSecs, HeaderRulesEnforce: true},
-		ARC:       ARCConfig{Enabled: true, URL: defaultARCURL, TAALURL: defaultTAALURL},
+		Node: NodeConfig{Name: "anvil", DataDir: "/var/lib/anvil", Listen: "0.0.0.0:8333", APIListen: "0.0.0.0:9333"},
+		Mesh: defaultMeshConfig(),
+		BSV:  BSVConfig{Nodes: append([]string(nil), defaultBSVSeeds...), HeaderSyncIntervalSecs: 30, HeaderStaleAfterSecs: defaultHeaderStaleAfterSecs, HeaderRulesEnforce: true},
+		ARC:  ARCConfig{Enabled: true, URL: defaultARCURL, TAALURL: defaultTAALURL},
+		// JungleBus is backwards-compatibility-only as of v3.0.0. The bespoke
+		// SHIP/SLAP discovery + on-chain publish paths it powered have been
+		// retired in favor of canonical BRC-88 SHIP/SLAP via go-sdk's LookupResolver
+		// — see built-in federation. The TOML parser still accepts this section so
+		// legacy anvil.toml files don't break, but every field below is a runtime
+		// no-op. Default is disabled to avoid suggesting the old path is still active.
 		JungleBus: JungleBusConfig{Enabled: false, URL: "junglebus.gorillapool.io"},
 		Overlay:   OverlayConfig{Enabled: true, Topics: []string{"anvil:mainnet"}, EnableGASPSync: true, GASPSyncIntervalSecs: 1800, GASPSyncRunTimeoutSecs: 600, AdvertiseIntervalSecs: 1800},
 		Mempool:   MempoolConfig{MaxTxSize: 1 << 20, TTLSeconds: 3600},

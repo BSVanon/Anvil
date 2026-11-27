@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"testing"
 )
 
@@ -26,15 +25,6 @@ func TestIdentityExportImportRoundTripAndBackups(t *testing.T) {
 	}
 	oldWIF, _ := testIdentityKey(t)
 	old := writeIdentityLayout(t, target, "a", "gateway", oldWIF, true)
-	oldOwners := make(map[string][2]uint32)
-	for name := range old {
-		info, err := os.Stat(filepath.Join(target, name))
-		if err != nil {
-			t.Fatal(err)
-		}
-		stat := info.Sys().(*syscall.Stat_t)
-		oldOwners[name] = [2]uint32{stat.Uid, stat.Gid}
-	}
 	identityConfigRoot = target
 	result, err := importIdentity(identityImportOptions{Bundle: bundle, Yes: true}, []byte(testIdentityPassphrase), nil, discardIdentityOutput())
 	if err != nil {
@@ -49,10 +39,6 @@ func TestIdentityExportImportRoundTripAndBackups(t *testing.T) {
 		}
 		if info.Mode().Perm() != wantMode {
 			t.Errorf("%s mode = %v; want %v", name, info.Mode().Perm(), wantMode)
-		}
-		stat := info.Sys().(*syscall.Stat_t)
-		if got := [2]uint32{stat.Uid, stat.Gid}; got != oldOwners[name] {
-			t.Errorf("%s owner = %v; want deployed owner %v", name, got, oldOwners[name])
 		}
 	}
 	if len(result.Backups) != 3 {

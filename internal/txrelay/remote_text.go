@@ -1,6 +1,9 @@
 package txrelay
 
-import "strings"
+import (
+	"sort"
+	"strings"
+)
 
 const maxRemoteText = 200
 
@@ -9,10 +12,8 @@ const maxRemoteText = 200
 // bounds output, and makes every byte safe printable ASCII.
 func (c *ARCClient) sanitizeRemoteText(raw []byte) string {
 	text := string(raw)
-	for _, endpoint := range c.endpoints {
-		if len(endpoint.APIKey) >= 4 {
-			text = strings.ReplaceAll(text, endpoint.APIKey, "[redacted]")
-		}
+	if c.redactor != nil {
+		text = c.redactor.Replace(text)
 	}
 
 	shaped := []byte(text)
@@ -25,4 +26,28 @@ func (c *ARCClient) sanitizeRemoteText(raw []byte) string {
 		}
 	}
 	return string(shaped)
+}
+
+func newRemoteTextRedactor(endpoints []BroadcasterEndpoint) *strings.Replacer {
+	keys := make(map[string]struct{})
+	for _, endpoint := range endpoints {
+		if len(endpoint.APIKey) >= 4 {
+			keys[endpoint.APIKey] = struct{}{}
+		}
+	}
+	ordered := make([]string, 0, len(keys))
+	for key := range keys {
+		ordered = append(ordered, key)
+	}
+	sort.Slice(ordered, func(i, j int) bool {
+		if len(ordered[i]) != len(ordered[j]) {
+			return len(ordered[i]) > len(ordered[j])
+		}
+		return ordered[i] < ordered[j]
+	})
+	pairs := make([]string, 0, len(ordered)*2)
+	for _, key := range ordered {
+		pairs = append(pairs, key, "[redacted]")
+	}
+	return strings.NewReplacer(pairs...)
 }

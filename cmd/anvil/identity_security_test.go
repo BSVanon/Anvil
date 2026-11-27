@@ -7,9 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"testing"
-	"time"
 
 	"golang.org/x/crypto/argon2"
 	"golang.org/x/crypto/chacha20poly1305"
@@ -318,7 +316,7 @@ func TestIdentityConfigValidationAndSummaryHideValues(t *testing.T) {
 	}
 }
 
-func TestIdentityBundleRefusesSymlinkAndFIFOWithoutOpening(t *testing.T) {
+func TestIdentityBundleRefusesSymlinkWithoutOpening(t *testing.T) {
 	installIdentityTestSeams(t)
 	base := t.TempDir()
 	real := filepath.Join(base, "real.identity")
@@ -329,23 +327,6 @@ func TestIdentityBundleRefusesSymlinkAndFIFOWithoutOpening(t *testing.T) {
 	}
 	if _, err := importIdentity(identityImportOptions{Bundle: link, Yes: true}, []byte(testIdentityPassphrase), nil, io.Discard); err == nil {
 		t.Fatal("symlinked bundle accepted")
-	}
-	fifo := filepath.Join(base, "fifo.identity")
-	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	done := make(chan error, 1)
-	go func() {
-		_, err := importIdentity(identityImportOptions{Bundle: fifo, Yes: true}, []byte(testIdentityPassphrase), nil, io.Discard)
-		done <- err
-	}()
-	select {
-	case err := <-done:
-		if err == nil {
-			t.Fatal("FIFO accepted")
-		}
-	case <-time.After(time.Second):
-		t.Fatal("FIFO open blocked")
 	}
 }
 

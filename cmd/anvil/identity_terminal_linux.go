@@ -29,7 +29,9 @@ var (
 		}
 		return nil
 	}
-	identityTerminalExit = os.Exit
+	identityTerminalExit   = os.Exit
+	identityTerminalNotify = signal.Notify
+	identityTerminalStop   = signal.Stop
 )
 
 func readIdentityTerminalPassphrase(stderr io.Writer, confirm bool) ([]byte, error) {
@@ -70,28 +72,34 @@ func readIdentitySecretLine(tty *os.File, prompt io.Writer, label string) (line 
 	}
 	noEcho := old
 	noEcho.Lflag &^= syscall.ECHO
-	if identityTerminalSet(fd, &noEcho) != nil {
-		return nil, errors.New("cannot disable terminal echo")
-	}
 	signals := make(chan os.Signal, 1)
 	done := make(chan struct{})
-	signal.Notify(signals, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+	handlerDone := make(chan struct{})
+	identityTerminalNotify(signals, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 	go func() {
+		defer close(handlerDone)
 		select {
 		case sig := <-signals:
 			handleIdentityTerminalSignal(fd, &old, prompt, sig)
 		case <-done:
 		}
 	}()
+	if identityTerminalSet(fd, &noEcho) != nil {
+		identityTerminalStop(signals)
+		close(done)
+		<-handlerDone
+		return nil, errors.New("cannot disable terminal echo")
+	}
 	fmt.Fprint(prompt, label)
 	defer func() {
-		signal.Stop(signals)
-		close(done)
 		if restoreErr := identityTerminalSet(fd, &old); restoreErr != nil {
 			wipeBytes(line)
 			line = nil
 			err = fmt.Errorf("restore terminal echo: %w", restoreErr)
 		}
+		identityTerminalStop(signals)
+		close(done)
+		<-handlerDone
 		fmt.Fprintln(prompt)
 	}()
 	line, err = readIdentityLine(bufio.NewReaderSize(tty, 4096))

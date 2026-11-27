@@ -7,14 +7,13 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"testing"
 )
 
 type identityFileSnapshot struct {
-	data     []byte
-	mode     os.FileMode
-	uid, gid uint32
+	data  []byte
+	mode  os.FileMode
+	owner identityOwner
 }
 
 func snapshotIdentityTestLayout(t *testing.T, root string, names ...string) map[string]identityFileSnapshot {
@@ -30,8 +29,7 @@ func snapshotIdentityTestLayout(t *testing.T, root string, names ...string) map[
 		if err != nil {
 			t.Fatal(err)
 		}
-		stat := info.Sys().(*syscall.Stat_t)
-		result[name] = identityFileSnapshot{data: data, mode: info.Mode().Perm(), uid: stat.Uid, gid: stat.Gid}
+		result[name] = identityFileSnapshot{data: data, mode: info.Mode().Perm(), owner: identityOwnerFromInfo(info)}
 	}
 	return result
 }
@@ -50,8 +48,8 @@ func assertIdentityTestSnapshot(t *testing.T, root string, want map[string]ident
 			t.Errorf("stat %s: %v", name, err)
 			continue
 		}
-		stat := info.Sys().(*syscall.Stat_t)
-		if !bytes.Equal(data, expected.data) || info.Mode().Perm() != expected.mode || stat.Uid != expected.uid || stat.Gid != expected.gid {
+		ownerMatches := !expected.owner.Valid || identityOwnerMatches(info, expected.owner)
+		if !bytes.Equal(data, expected.data) || info.Mode().Perm() != expected.mode || !ownerMatches {
 			t.Errorf("%s was not fully restored", name)
 		}
 	}

@@ -5,6 +5,9 @@ package main
 import (
 	"bytes"
 	"errors"
+	"io"
+	"os"
+	"strings"
 	"syscall"
 	"testing"
 )
@@ -23,6 +26,44 @@ func TestIdentityTerminalSignalsRestoreEchoAndExitCode(t *testing.T) {
 		if !restored || exited != test.code {
 			t.Errorf("signal %v restored=%v exit=%d", test.sig, restored, exited)
 		}
+	}
+}
+
+func TestIdentityTerminalRegistersSignalsBeforeDisablingEcho(t *testing.T) {
+	oldGet, oldSet := identityTerminalGet, identityTerminalSet
+	oldNotify, oldStop := identityTerminalNotify, identityTerminalStop
+	t.Cleanup(func() {
+		identityTerminalGet, identityTerminalSet = oldGet, oldSet
+		identityTerminalNotify, identityTerminalStop = oldNotify, oldStop
+	})
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	if _, err := writer.WriteString("secret\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	var calls []string
+	identityTerminalGet = func(uintptr, *syscall.Termios) error { return nil }
+	identityTerminalNotify = func(chan<- os.Signal, ...os.Signal) { calls = append(calls, "notify") }
+	identityTerminalSet = func(uintptr, *syscall.Termios) error {
+		if len(calls) == 1 {
+			calls = append(calls, "disable")
+		} else {
+			calls = append(calls, "restore")
+		}
+		return nil
+	}
+	identityTerminalStop = func(chan<- os.Signal) { calls = append(calls, "stop") }
+	if _, err := readIdentitySecretLine(reader, io.Discard, "Passphrase: "); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := strings.Join(calls, ","), "notify,disable,restore,stop"; got != want {
+		t.Fatalf("terminal call order = %s, want %s", got, want)
 	}
 }
 

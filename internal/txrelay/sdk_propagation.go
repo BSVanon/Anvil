@@ -68,7 +68,11 @@ func (job sdkPropagationJob) run() {
 		return
 	}
 	if arcResult != nil && !arcResult.Accepted && job.adapter.logger != nil {
-		job.adapter.logger.Warn("ARC rejected tx (admission unaffected)",
+		message := "ARC propagation not final (admission unaffected)"
+		if arcResult.Status == "REJECTED" {
+			message = "ARC rejected tx (admission unaffected)"
+		}
+		job.adapter.logger.Warn(message,
 			"txid", job.txid, "status", arcResult.Status, "message", arcResult.Message)
 	}
 }

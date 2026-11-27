@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -23,6 +24,7 @@ var (
 	identityEnvNameRE = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 	identityTAALRE    = regexp.MustCompile(`^[A-Za-z0-9._-]{1,256}$`)
 	identityMemRE     = regexp.MustCompile(`^([0-9]{1,15}(B|KiB|MiB|GiB|TiB)?|off)$`)
+	identityTOMLPosRE = regexp.MustCompile(`toml: line ([0-9]+)`)
 )
 
 type identityEnvValues struct {
@@ -54,7 +56,7 @@ func parseIdentityEnv(data []byte, allowExtras bool) (identityEnvValues, []strin
 			continue
 		}
 		name := envLineName(line)
-		if bytes.HasPrefix(line, []byte("export ")) || bytes.ContainsAny(line, "\\\"'") || bytes.Count(line, []byte{'='}) != 1 {
+		if bytes.HasPrefix(line, []byte("export ")) || bytes.ContainsAny(line, "\\\"'") {
 			values.wipe()
 			return values, nil, fmt.Errorf("node env line %d variable %s has unsupported syntax", lineNo, name)
 		}
@@ -73,6 +75,10 @@ func parseIdentityEnv(data []byte, allowExtras bool) (identityEnvValues, []strin
 			}
 			values.wipe()
 			return values, nil, fmt.Errorf("node env line %d variable %s is not allowed", lineNo, name)
+		}
+		if bytes.Count(line, []byte{'='}) != 1 {
+			values.wipe()
+			return values, nil, fmt.Errorf("node env line %d variable %s has unsupported syntax", lineNo, name)
 		}
 		if seen[name] {
 			values.wipe()
@@ -192,8 +198,16 @@ func validateIdentityConfig(data []byte, path string, exporting bool) (*config.C
 }
 
 func safeIdentityConfigError(path string, data []byte, err error) error {
-	if line, name := identitySensitiveSetting(data); name != "" {
-		return fmt.Errorf("settings file %s is invalid; line %d contains sensitive setting %s (value hidden)", path, line, name)
+	if sensitiveLine, sensitiveName := identitySensitiveSetting(data); sensitiveName != "" {
+		// Only the line number is reported: a key name is not echoed, because
+		// text typed where a key belongs could be the secret itself.
+		if line, ok := identityConfigErrorPosition(err); ok {
+			if line == sensitiveLine {
+				return fmt.Errorf("settings file %s is invalid; line %d contains sensitive setting %s (value hidden)", path, sensitiveLine, sensitiveName)
+			}
+			return fmt.Errorf("settings file %s is invalid at line %d; details hidden because it holds sensitive setting %s", path, line, sensitiveName)
+		}
+		return fmt.Errorf("settings file %s is invalid; details hidden because it holds sensitive setting %s", path, sensitiveName)
 	}
 	lower := strings.ToLower(err.Error())
 	for _, word := range []string{"token", "key", "secret", "password", "wif"} {
@@ -202,6 +216,22 @@ func safeIdentityConfigError(path string, data []byte, err error) error {
 		}
 	}
 	return fmt.Errorf("settings file %s is invalid: %w", path, err)
+}
+
+func identityConfigErrorPosition(err error) (int, bool) {
+	var parseErr toml.ParseError
+	if errors.As(err, &parseErr) {
+		return parseErr.Position.Line, parseErr.Position.Line > 0
+	}
+	matches := identityTOMLPosRE.FindStringSubmatch(err.Error())
+	if len(matches) == 0 {
+		return 0, false
+	}
+	line, convErr := strconv.Atoi(matches[1])
+	if convErr != nil || line < 1 {
+		return 0, false
+	}
+	return line, true
 }
 
 func identitySensitiveSetting(data []byte) (int, string) {

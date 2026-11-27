@@ -58,6 +58,7 @@ type ARCClient struct {
 	endpoints []BroadcasterEndpoint
 	client    *http.Client
 	logger    *slog.Logger
+	redactor  *strings.Replacer
 
 	cooldownMu sync.Mutex
 	cooldowns  map[int]time.Time
@@ -79,6 +80,7 @@ func NewARCClientFromBroadcasters(endpoints []BroadcasterEndpoint) *ARCClient {
 	}
 	return &ARCClient{
 		endpoints: copyOf,
+		redactor:  newRemoteTextRedactor(copyOf),
 		client: &http.Client{
 			Timeout: arcRequestTimeout,
 			CheckRedirect: func(*http.Request, []*http.Request) error {
@@ -95,6 +97,7 @@ func (c *ARCClient) SetFailover(rawURL, apiKey string) {
 	c.endpoints = append(c.endpoints, BroadcasterEndpoint{
 		Kind: BroadcasterARC, URL: strings.TrimRight(rawURL, "/"), APIKey: apiKey,
 	})
+	c.redactor = newRemoteTextRedactor(c.endpoints)
 }
 
 // EndpointSummary returns kinds and hosts only, suitable for startup output.
