@@ -288,7 +288,7 @@ func TestProviders_LiveFixtureParsers(t *testing.T) {
 				t.Fatalf("raw bytes did not round-trip the fixture hex")
 			}
 
-			proof, err := p.FetchProof(fixtureTxid)
+			proof, err := p.FetchProof(context.Background(), fixtureTxid)
 			if err != nil {
 				t.Fatalf("FetchProof: %v", err)
 			}

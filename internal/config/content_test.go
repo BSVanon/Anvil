@@ -77,6 +77,28 @@ func TestLoadContentTxFolderMissingDirLogsOneWarningAndDoesNotFail(t *testing.T)
 	}
 }
 
+func TestLoadContentTxFolderRegularFileWarns(t *testing.T) {
+	var logged strings.Builder
+	log.SetOutput(&logged)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+
+	dir := t.TempDir()
+	notDir := filepath.Join(dir, "transactions.txt")
+	if err := os.WriteFile(notDir, []byte("not a directory"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(writeTestConfig(t, dir, "[content]\ntx_folder = \""+notDir+"\"\n"))
+	if err != nil {
+		t.Fatalf("a non-directory tx_folder must warn without failing startup: %v", err)
+	}
+	if cfg.Content.TxFolder != notDir {
+		t.Fatalf("tx_folder = %q, want %q", cfg.Content.TxFolder, notDir)
+	}
+	if got := logged.String(); !strings.Contains(got, notDir) || !strings.Contains(got, "is not a directory") {
+		t.Fatalf("warning = %q, want path and directory diagnosis", got)
+	}
+}
+
 func TestLoadContentExplicitValues(t *testing.T) {
 	upper := strings.Repeat("AB", 32)
 	cfg, err := Load(writeTestConfig(t, t.TempDir(), `

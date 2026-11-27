@@ -1,6 +1,7 @@
 package txsource
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -63,7 +64,7 @@ func TestFetchProofEach_TriesInOrderUntilAccepted(t *testing.T) {
 	p := eachProviders(t, URLOverrides{WhatsOnChain: woc.URL, BananaBlocks: bb.URL, Bitails: bt.URL})
 
 	var seen []string
-	err := p.FetchProofEach(txid, func(pr Proof) error {
+	err := p.FetchProofEach(context.Background(), txid, func(pr Proof) error {
 		seen = append(seen, pr.Source)
 		if pr.Source == WhatsOnChain {
 			return errors.New("root does not match")
@@ -92,7 +93,7 @@ func TestFetchProofEach_ExhaustedNamesEachReason(t *testing.T) {
 	bt := newEachStub(t, http.StatusOK, eachFixture(t, "bitails_proof.json"))
 	p := eachProviders(t, URLOverrides{WhatsOnChain: woc.URL, BananaBlocks: bb.URL, Bitails: bt.URL})
 
-	err := p.FetchProofEach(txid, func(Proof) error { return errors.New("height unresolved: test") })
+	err := p.FetchProofEach(context.Background(), txid, func(Proof) error { return errors.New("height unresolved: test") })
 	if !errors.Is(err, ErrMiss) {
 		t.Fatalf("error %v does not wrap ErrMiss", err)
 	}
@@ -115,7 +116,7 @@ func TestFetchProofEach_ExhaustedNamesEachReason(t *testing.T) {
 	// A 429 starts that provider's cool-down, and it is reported as skipped.
 	limited := newEachStub(t, http.StatusTooManyRequests, "")
 	p = eachProviders(t, URLOverrides{WhatsOnChain: limited.URL, BananaBlocks: bb.URL, Bitails: bt.URL})
-	err = p.FetchProofEach(txid, func(Proof) error { return errors.New("rejected") })
+	err = p.FetchProofEach(context.Background(), txid, func(Proof) error { return errors.New("rejected") })
 	if err == nil || !strings.Contains(err.Error(), "whatsonchain: skipped") {
 		t.Fatalf("error = %v, want WhatsOnChain reported as skipped after its 429", err)
 	}
@@ -125,15 +126,15 @@ func TestFetchProofEach_ExhaustedNamesEachReason(t *testing.T) {
 // a miss with no request made; a nil try is an error.
 func TestFetchProofEach_RefusesBadInput(t *testing.T) {
 	var nilProviders *Providers
-	if err := nilProviders.FetchProofEach(strings.Repeat("ab", 32), func(Proof) error { return nil }); !errors.Is(err, ErrMiss) {
+	if err := nilProviders.FetchProofEach(context.Background(), strings.Repeat("ab", 32), func(Proof) error { return nil }); !errors.Is(err, ErrMiss) {
 		t.Fatalf("nil Providers: %v, want ErrMiss", err)
 	}
 	stub := newEachStub(t, http.StatusOK, eachFixture(t, "bitails_proof.json"))
 	p := eachProviders(t, URLOverrides{WhatsOnChain: stub.URL, BananaBlocks: stub.URL, Bitails: stub.URL})
-	if err := p.FetchProofEach("../"+strings.Repeat("A", 61), func(Proof) error { return nil }); !errors.Is(err, ErrMiss) {
+	if err := p.FetchProofEach(context.Background(), "../"+strings.Repeat("A", 61), func(Proof) error { return nil }); !errors.Is(err, ErrMiss) {
 		t.Fatalf("invalid txid: %v, want ErrMiss", err)
 	}
-	if err := p.FetchProofEach(eachFixture(t, "txid.txt"), nil); err == nil {
+	if err := p.FetchProofEach(context.Background(), eachFixture(t, "txid.txt"), nil); err == nil {
 		t.Fatal("nil try accepted")
 	}
 	if stub.hits.Load() != 0 {

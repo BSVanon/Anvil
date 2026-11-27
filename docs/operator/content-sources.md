@@ -18,8 +18,8 @@ tx_folder_max_bytes = 100000000
 ```
 
 - `tx_folder` is empty (off) by default. When set, it must be an absolute path. The node
-  does not need the folder to exist at startup — it logs one warning and treats every read
-  as a miss until the folder appears.
+  does not need the folder to exist at startup. It logs one warning if the path is missing,
+  inaccessible or not a directory, and treats every read as a miss until it is usable.
 - `tx_folder_max_bytes` caps how large a single file may be before the node refuses to read
   it; the default, 100,000,000 bytes, matches the miners' published per-transaction limit.
 - **File format:** one file per transaction, named `<txid>.tx` — exactly 64 lowercase hex
@@ -31,16 +31,18 @@ tx_folder_max_bytes = 100000000
   temporary file.
 - **Permissions.** The account the node runs as needs read access to this directory and
   its files. It never writes to this folder itself.
-- A file that doesn't match the name pattern, is missing, is larger than the configured
-  cap, or whose contents don't actually hash to the name it's filed under, is treated as a
-  miss — the node moves on to its next source, the same as if the file weren't there at
-  all. Nothing is ever cached as a failure, so a file that shows up a moment later is
-  picked up on the very next request.
+- Only regular files are read. A FIFO, device or other special file is a miss, including a
+  link that opens a special file. A file that doesn't match the name pattern, is missing,
+  is larger than the configured cap, or whose contents don't actually hash to the name
+  it's filed under is also a miss — the node moves on to its next source. Nothing is ever
+  cached as a failure, so a file that shows up a moment later is picked up on the next
+  request.
 - **Memory note:** the content-serving code path works with hex strings internally, which
   costs roughly twice a transaction's raw size, plus the usual overhead of a second copy
-  while converting. A transaction near the size cap above will briefly use several times
-  its raw size in memory while being served. This is existing behavior, unrelated to where
-  the bytes came from, and isn't changed by using this folder.
+  while converting. The folder can admit a transaction up to its configured cap (100 MB by
+  default), which is larger than the outside-provider reply cap. Its bytes and converted
+  form are held in memory while it is served, so concurrent requests for a large folder
+  transaction can use several times its raw size per request.
 - On a node with `[content] serve = "scoped"`, a transaction in this folder may be served
   on its own, without being in any allowed origin's scope. See
   [Which Content the API Serves](content-serving.md).
@@ -65,20 +67,26 @@ order = ["whatsonchain", "bananablocks", "bitails"]
   empty, and every name must be one of the three above, listed at most once.
 - The three `*_url` settings are optional overrides, mainly useful for testing or for
   pointing at your own self-hosted mirror of one of these services; leave them unset to use
-  each provider's normal public address.
+  each provider's normal public address. Give only a base URL: an override containing a
+  query string or fragment is refused because request paths are appended to it.
+- The overrides apply to provider-list raw-transaction, proof and spent-status requests,
+  and the WhatsOnChain override also applies to FetchBEEF's transaction-height lookup.
+  They do not move legacy WhatsOnChain calls such as the transaction-status probe or the
+  content block-metadata helpers.
 - Every raw transaction, from any of these providers (and from the local folder above), is
   checked against the transaction ID that was asked for before it's accepted — bytes that
   don't match are treated as that source failing, not as a wrong answer that gets served.
-  Every proof, from any provider, is only ever used after being checked against this node's
-  own header chain before it is cached or served; a proof for the wrong block simply fails
-  that check and is never used.
+  Every proof, from any provider, is checked against this node's own header chain before it
+  is cached or served. A malformed proof, or a proof for the wrong block, is that provider's
+  failure: the node moves on to the next proof entry and then the next provider.
 
 ### Rate limits
 
-Each provider's free tier allows only so many requests per second or per day. The node
-paces its own requests to each provider so it never exceeds these limits on its own, and
-backs off further — skipping that provider until it recovers — whenever a provider itself
-says to slow down.
+Each provider's free tier allows only so many requests per second or per day. One shared
+gate paces every raw-transaction, proof, height and spent-status request made through that
+provider client. If every usable provider is inside its ordinary request gap, the fetch
+waits for the earliest slot within its deadline and then tries every eligible provider
+again.
 
 | Provider | Normal pace | Daily cap |
 |---|---|---|
@@ -88,6 +96,20 @@ says to slow down.
 
 If a provider responds with "too many requests," the node skips it for the time the
 provider asked to wait (or one minute, if it didn't say), then tries it again normally.
-Bitails' daily count resets at the start of each UTC day. None of this pacing blocks a
-request that's in progress — a paced-out or capped-out provider is simply skipped in favor
-of the next one on the list, the same as if it had failed outright.
+Raw-transaction and proof fetches do not wait through that 429 hold, and never wait through
+a daily cap. Spent-status resolution may wait through a 429 hold only after every provider
+has failed, but also never waits through a daily cap. Bitails' daily count is held only in
+memory: it resets at the start of each UTC day and also starts at zero after a node restart.
+
+### BEEF failures and worst-case latency
+
+On a cache miss, `GET /tx/{txid}/beef` gives the provider raw-transaction phase up to 30
+seconds, then gives the provider height-and-proof phase another 30 seconds. ARC attempts
+and local parsing or verification add their own time, so with every source waiting or
+failing the request can take roughly a minute plus ARC time. A client disconnect does not
+cancel `FetchBEEF`, but these provider deadlines keep its pacing waits bounded.
+
+When providers return proofs but none checks out against this node's headers, the route
+returns `404` with text beginning `no BEEF available: no provider proof checked out for tx`
+and does not cache anything. That is different from the `unconfirmed` text used only when
+an upstream record positively identifies this transaction as unconfirmed.

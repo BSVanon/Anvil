@@ -109,8 +109,14 @@ func finalizeContent(c *ContentConfig) error {
 		// now (not per read: internal/txsource.FolderSource.FetchRawTx
 		// simply treats a missing directory as a miss, like any missing
 		// file, with no further logging).
-		if _, err := os.Stat(c.TxFolder); err != nil {
+		info, err := os.Stat(c.TxFolder)
+		switch {
+		case err != nil && os.IsNotExist(err):
 			log.Printf("content: tx_folder %q does not exist yet; reads will miss until it is created", c.TxFolder)
+		case err != nil:
+			log.Printf("content: tx_folder %q cannot be inspected (%v); reads will miss until it is accessible", c.TxFolder, err)
+		case !info.IsDir():
+			log.Printf("content: tx_folder %q is not a directory; reads will miss until it names a directory", c.TxFolder)
 		}
 	}
 	return nil

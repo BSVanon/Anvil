@@ -7,20 +7,12 @@ import (
 	"time"
 )
 
-// gate paces one provider client-side: it refuses — never blocks — a call
-// that would exceed the provider's published rate, refuses every call
-// during a cool-down window after a 429, and, for a provider with a daily
-// cap (Bitails), refuses once that day's count is spent. "Refuses" means
-// the caller tries its next provider immediately. These clients are
-// reached from synchronous HTTP handlers (ServeContent, GET /tx/{txid}/
-// beef), and a provider's own up-to-60-second 429 cool-down must never
-// stall a request that long, so this adapts internal/spendwatch's
-// pacing idea (a Retry-After-or-default cool-down, reset by success) from
-// "wait" to "skip": spendwatch's caller is a background poll loop that can
-// afford to block, and these cannot. The one exception is wait, which
-// WaitSpentStatus uses for a caller that has already tried every other
-// provider and prefers a delay to no answer; it still never waits on a
-// daily cap.
+// gate paces one provider client-side. Its immediate operation reports why
+// a call cannot start yet; higher-level searches first try every provider,
+// then wait only for ordinary request gaps when no provider answered. A 429
+// cool-down and, for Bitails, the daily cap remain skips for raw transaction
+// and proof fetches. Spent-status resolution may wait out a cool-down after
+// every other provider has failed, but it never waits on a daily cap.
 type gate struct {
 	gap      time.Duration // minimum spacing between requests
 	dailyCap int           // 0 = no daily cap (WhatsOnChain, BananaBlocks)

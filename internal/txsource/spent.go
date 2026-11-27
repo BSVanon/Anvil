@@ -82,7 +82,7 @@ func (c *client) spentStatus(ctx context.Context, txid string, vout uint32, wait
 	if err != nil {
 		return false, "", false, err
 	}
-	defer resp.Body.Close()
+	defer drainAndClose(resp.Body)
 
 	if c.name == WhatsOnChain && resp.StatusCode == http.StatusNotFound {
 		// WhatsOnChain's spent-output endpoint answers 404 for an unspent

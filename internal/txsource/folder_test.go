@@ -95,6 +95,9 @@ func TestFolderSource_OversizeRefusedWithoutReading(t *testing.T) {
 	if !errors.Is(err, ErrMiss) {
 		t.Fatalf("expected ErrMiss, got %v", err)
 	}
+	if !strings.Contains(err.Error(), filepath.Join(dir, txid+".tx")) {
+		t.Fatalf("error %q does not prove the path was refused by the pre-open size check", err)
+	}
 	if got != nil {
 		t.Fatalf("an oversize file must never be returned, got %x", got)
 	}
@@ -122,7 +125,8 @@ func TestFolderSource_MissingFileIsAMiss(t *testing.T) {
 // but we additionally confirm ValidTxid itself rejects each one, which is
 // the actual gate fetchRawTx checks before building any path).
 func TestFolderSource_InvalidTxidNeverTouchesFilesystem(t *testing.T) {
-	validHex64 := strings.Repeat("ab", 32) // exactly 64 lowercase hex characters
+	raw := []byte("an uppercase file must never be opened")
+	validHex64 := realTxid(raw)
 	cases := []string{
 		"../x",
 		strings.ToUpper(validHex64), // uppercase
@@ -130,7 +134,8 @@ func TestFolderSource_InvalidTxidNeverTouchesFilesystem(t *testing.T) {
 		validHex64 + "0",            // 65 chars
 		"../../../../etc/passwd" + validHex64[:42],
 	}
-	dir := filepath.Join(t.TempDir(), "does-not-exist")
+	dir := t.TempDir()
+	writeTxFile(t, dir, strings.ToUpper(validHex64), raw)
 	s := NewFolderSource(dir, 1000, nil)
 	for _, txid := range cases {
 		if ValidTxid(txid) {
@@ -142,6 +147,9 @@ func TestFolderSource_InvalidTxidNeverTouchesFilesystem(t *testing.T) {
 		}
 		if !errors.Is(err, ErrMiss) {
 			t.Errorf("FetchRawTx(%q): expected ErrMiss, got %v", txid, err)
+		}
+		if err != nil && !strings.Contains(err.Error(), "not 64 lowercase hex characters") {
+			t.Errorf("FetchRawTx(%q): error %q did not come from the txid gate", txid, err)
 		}
 	}
 }

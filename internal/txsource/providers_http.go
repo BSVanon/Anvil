@@ -50,16 +50,24 @@ type tscProof struct {
 	Nodes      []string `json:"nodes"`
 }
 
-// fetchRaw gets and decodes txid's raw transaction hex from this
-// provider, paced by its gate.
-func (c *client) fetchRaw(ctx context.Context, txid string) ([]byte, error) {
+// fetchRaw gets and decodes txid's raw transaction hex from this provider,
+// paced by its gate. jsonFallback selects WhatsOnChain's older /tx/{txid}
+// object after its dedicated /hex endpoint did not yield verified bytes.
+func (c *client) fetchRaw(ctx context.Context, txid string, jsonFallback bool) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	if err := c.gate.refusal(c.name); err != nil {
 		return nil, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.rawPath(c.base, txid), nil)
+	url := c.rawPath(c.base, txid)
+	if jsonFallback {
+		if c.name != WhatsOnChain {
+			return nil, errors.New("JSON raw-transaction fallback is only available for WhatsOnChain")
+		}
+		url = c.base + "/tx/" + txid
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -67,7 +75,7 @@ func (c *client) fetchRaw(ctx context.Context, txid string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
+	defer drainAndClose(resp.Body)
 
 	if err := c.statusOK(resp); err != nil {
 		return nil, err
@@ -76,7 +84,17 @@ func (c *client) fetchRaw(ctx context.Context, txid string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	raw, err := hex.DecodeString(strings.TrimSpace(string(body)))
+	rawHex := strings.TrimSpace(string(body))
+	if jsonFallback {
+		var tx struct {
+			Hex string `json:"hex"`
+		}
+		if err := json.Unmarshal(body, &tx); err != nil {
+			return nil, fmt.Errorf("decode transaction JSON: %w", err)
+		}
+		rawHex = strings.TrimSpace(tx.Hex)
+	}
+	raw, err := hex.DecodeString(rawHex)
 	if err != nil {
 		return nil, fmt.Errorf("decode hex: %w", err)
 	}
@@ -87,15 +105,22 @@ func (c *client) fetchRaw(ctx context.Context, txid string) ([]byte, error) {
 // paced by its gate, and sanity-checks that the proof actually names this
 // txid before handing it back (cheap, not a substitute for the real SPV
 // verification that happens once a BEEF is built).
-func (c *client) fetchProof(txid string) (*Proof, error) {
-	if !c.gate.allow() {
-		return nil, ErrMiss
+func (c *client) fetchProof(ctx context.Context, txid string) ([]Proof, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
-	resp, err := c.http.Get(c.proofPath(c.base, txid)) //nolint:noctx // bounded by the client's own Timeout
+	if err := c.gate.refusal(c.name); err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.proofPath(c.base, txid), nil)
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer drainAndClose(resp.Body)
 
 	if err := c.statusOK(resp); err != nil {
 		return nil, err
@@ -105,17 +130,50 @@ func (c *client) fetchProof(txid string) (*Proof, error) {
 		return nil, err
 	}
 
-	tsc, err := c.decodeProof(body)
+	entries, err := c.decodeProof(body)
 	if err != nil {
 		return nil, err
 	}
+	proofs := make([]Proof, 0, len(entries))
+	var firstErr error
+	for _, tsc := range entries {
+		proof, err := c.normalizeProof(tsc, txid)
+		if err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		proofs = append(proofs, proof)
+	}
+	if len(proofs) == 0 {
+		if firstErr != nil {
+			return nil, firstErr
+		}
+		return nil, errors.New("provider returned no proof")
+	}
+	return proofs, nil
+}
+
+func (c *client) normalizeProof(tsc tscProof, txid string) (Proof, error) {
 	if len(tsc.Nodes) == 0 {
-		return nil, fmt.Errorf("provider returned an empty proof")
+		return Proof{}, errors.New("provider returned an empty proof")
 	}
 	if tsc.TxOrID != "" && !strings.EqualFold(tsc.TxOrID, txid) {
-		return nil, fmt.Errorf("provider's proof names a different tx")
+		return Proof{}, errors.New("provider's proof names a different tx")
 	}
-	return &Proof{
+	for _, node := range tsc.Nodes {
+		if node == "*" {
+			continue
+		}
+		if len(node) != 64 {
+			return Proof{}, fmt.Errorf("provider proof node is %d characters, not 64 hex characters or \"*\"", len(node))
+		}
+		if _, err := hex.DecodeString(node); err != nil {
+			return Proof{}, errors.New("provider proof node is not hex")
+		}
+	}
+	return Proof{
 		Index:        tsc.Index,
 		Nodes:        tsc.Nodes,
 		TargetHash:   tsc.Target,
@@ -126,22 +184,49 @@ func (c *client) fetchProof(txid string) (*Proof, error) {
 
 // decodeProof unwraps the array (WhatsOnChain) or decodes the object
 // directly (BananaBlocks, Bitails), per this client's endpoint shape.
-func (c *client) decodeProof(body []byte) (tscProof, error) {
+func (c *client) decodeProof(body []byte) ([]tscProof, error) {
 	if c.proofIsArray {
 		var arr []tscProof
 		if err := json.Unmarshal(body, &arr); err != nil {
-			return tscProof{}, fmt.Errorf("decode proof array: %w", err)
+			return nil, fmt.Errorf("decode proof array: %w", err)
 		}
 		if len(arr) == 0 {
-			return tscProof{}, fmt.Errorf("provider returned no proof")
+			return nil, fmt.Errorf("provider returned no proof")
 		}
-		return arr[0], nil
+		return arr, nil
 	}
 	var tsc tscProof
 	if err := json.Unmarshal(body, &tsc); err != nil {
-		return tscProof{}, fmt.Errorf("decode proof: %w", err)
+		return nil, fmt.Errorf("decode proof: %w", err)
 	}
-	return tsc, nil
+	return []tscProof{tsc}, nil
+}
+
+// fetchTxInfo gets WhatsOnChain's small /tx/{txid} metadata object through
+// the same client, gate and 429 cool-down as its raw/proof/spent requests.
+func (c *client) fetchTxInfo(ctx context.Context, base, txid string) ([]byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if err := c.gate.refusal(c.name); err != nil {
+		return nil, err
+	}
+	if base == "" {
+		base = c.base
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(base, "/")+"/tx/"+txid, nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer drainAndClose(resp.Body)
+	if err := c.statusOK(resp); err != nil {
+		return nil, err
+	}
+	return readLimited(resp.Body, maxProviderMetadataBytes)
 }
 
 // statusOK maps an HTTP response's status to this package's own control
@@ -175,16 +260,26 @@ func readLimited(r io.Reader, max int64) ([]byte, error) {
 	return b, nil
 }
 
-// retryAfter reads a Retry-After header given in seconds, mirroring
-// internal/spendwatch/woc.go's helper of the same name, including its
-// one-hour cap.
+func drainAndClose(body io.ReadCloser) {
+	_, _ = io.Copy(io.Discard, body)
+	_ = body.Close()
+}
+
+// retryAfter reads a Retry-After header given as seconds or an HTTP date,
+// including the provider gate's one-hour cap.
 func retryAfter(v string) time.Duration {
 	n, err := strconv.Atoi(v)
-	if err != nil || n <= 0 {
+	var hold time.Duration
+	if err == nil && n > 0 {
+		hold = time.Duration(n) * time.Second
+	} else if when, dateErr := http.ParseTime(v); dateErr == nil {
+		hold = time.Until(when)
+	}
+	if hold <= 0 {
 		return 0
 	}
-	if n > 3600 {
-		n = 3600
+	if hold > time.Hour {
+		return time.Hour
 	}
-	return time.Duration(n) * time.Second
+	return hold
 }

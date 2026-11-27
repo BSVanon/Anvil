@@ -38,7 +38,9 @@ import (
 // own record of this txid) no longer stops things: see
 // fetchHeightAndProofWithProviders.
 func (f *ProofFetcher) fetchHeightAndProof(txid string) (uint32, string, string, error) {
-	blockHeight, heightErr := f.fetchBlockHeight(txid)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	blockHeight, heightErr := f.fetchBlockHeight(ctx, txid)
 
 	if f.providers == nil {
 		if heightErr != nil {
@@ -47,7 +49,7 @@ func (f *ProofFetcher) fetchHeightAndProof(txid string) (uint32, string, string,
 		if blockHeight == 0 {
 			return 0, "", "", fmt.Errorf("tx %s is unconfirmed — no merkle proof available", txid)
 		}
-		merkleHex, source, err := f.fetchMerkleProof(txid, blockHeight)
+		merkleHex, source, err := f.fetchMerkleProof(ctx, txid, blockHeight)
 		if err != nil {
 			return 0, "", "", fmt.Errorf("fetch merkle proof: %w", err)
 		}
@@ -64,7 +66,7 @@ func (f *ProofFetcher) fetchHeightAndProof(txid string) (uint32, string, string,
 		return 0, "", "", fmt.Errorf("tx %s is unconfirmed — no merkle proof available", txid)
 	}
 
-	return f.fetchHeightAndProofWithProviders(txid, blockHeight)
+	return f.fetchHeightAndProofWithProviders(ctx, txid, blockHeight)
 }
 
 // fetchHeightAndProofWithProviders is fetchHeightAndProof's path once
@@ -82,7 +84,7 @@ func (f *ProofFetcher) fetchHeightAndProof(txid string) (uint32, string, string,
 // SPV verification every consumer still runs on the BEEF built from the
 // returned path before caching or serving it (internal/api's
 // fetchedBEEFVerified / fetchedBEEFSPVVerified).
-func (f *ProofFetcher) fetchHeightAndProofWithProviders(txid string, blockHeight uint32) (uint32, string, string, error) {
+func (f *ProofFetcher) fetchHeightAndProofWithProviders(ctx context.Context, txid string, blockHeight uint32) (uint32, string, string, error) {
 	if f.arcClient != nil {
 		arcResp, err := f.arcClient.QueryStatus(txid)
 		if err == nil && arcResp.MerklePath != "" {
@@ -92,7 +94,7 @@ func (f *ProofFetcher) fetchHeightAndProofWithProviders(txid string, blockHeight
 
 	var height uint32
 	var merkleHex, source string
-	err := f.providers.FetchProofEach(txid, func(p txsource.Proof) error {
+	err := f.providers.FetchProofEach(ctx, txid, func(p txsource.Proof) error {
 		h, mh, err := f.checkProviderProof(txid, p, blockHeight)
 		if err != nil {
 			return err
@@ -131,20 +133,26 @@ func (f *ProofFetcher) fetchRawTx(txid string) (string, error) {
 		}
 		return hex.EncodeToString(raw), nil
 	}
-	return f.fetchRawTxFromWoCOnly(txid)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	return f.fetchRawTxFromWoCOnly(ctx, txid)
 }
 
 // fetchRawTxFromWoCOnly fetches the raw transaction hex from WhatsOnChain.
 // This is the original, pre-[providers] single-source implementation,
 // kept exactly as it was — reachable whenever no provider list has been
 // wired via SetProviders (and folder didn't already answer).
-func (f *ProofFetcher) fetchRawTxFromWoCOnly(txid string) (string, error) {
+func (f *ProofFetcher) fetchRawTxFromWoCOnly(ctx context.Context, txid string) (string, error) {
 	url := f.wocBaseURL + "/tx/" + txid + "/hex"
-	resp, err := f.httpClient.Get(url)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return "", fmt.Errorf("HTTP request: %w", err)
 	}
-	defer resp.Body.Close()
+	resp, err := f.httpClient.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("HTTP request: %w", err)
+	}
+	defer drainAndCloseBody(resp.Body)
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 10<<20))
 	if err != nil {
@@ -162,14 +170,14 @@ func (f *ProofFetcher) fetchRawTxFromWoCOnly(txid string) (string, error) {
 // fetchMerkleProof gets a merkle proof for a confirmed tx.
 // Tries ARC first (BRC-74 hex), falls back to WhatsOnChain TSC format.
 // Returns (merkle_hex, source, err) — source is "arc" or "woc".
-func (f *ProofFetcher) fetchMerkleProof(txid string, blockHeight uint32) (string, string, error) {
+func (f *ProofFetcher) fetchMerkleProof(ctx context.Context, txid string, blockHeight uint32) (string, string, error) {
 	if f.arcClient != nil {
 		arcResp, err := f.arcClient.QueryStatus(txid)
 		if err == nil && arcResp.MerklePath != "" {
 			return arcResp.MerklePath, BEEFSourceARC, nil
 		}
 	}
-	mp, err := f.fetchMerkleProofFromWoC(txid, blockHeight)
+	mp, err := f.fetchMerkleProofFromWoC(ctx, txid, blockHeight)
 	if err != nil {
 		return "", "", err
 	}
@@ -186,13 +194,17 @@ type tscProof struct {
 
 // fetchMerkleProofFromWoC fetches a TSC merkle proof from WhatsOnChain
 // and converts it to BRC-74 hex format for BEEF construction.
-func (f *ProofFetcher) fetchMerkleProofFromWoC(txid string, blockHeight uint32) (string, error) {
+func (f *ProofFetcher) fetchMerkleProofFromWoC(ctx context.Context, txid string, blockHeight uint32) (string, error) {
 	url := f.wocBaseURL + "/tx/" + txid + "/proof/tsc"
-	resp, err := f.httpClient.Get(url)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return "", fmt.Errorf("WoC TSC request: %w", err)
 	}
-	defer resp.Body.Close()
+	resp, err := f.httpClient.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("WoC TSC request: %w", err)
+	}
+	defer drainAndCloseBody(resp.Body)
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
@@ -305,4 +317,9 @@ func reverseBytes(b []byte) {
 	for i, j := 0, len(b)-1; i < j; i, j = i+1, j-1 {
 		b[i], b[j] = b[j], b[i]
 	}
+}
+
+func drainAndCloseBody(body io.ReadCloser) {
+	_, _ = io.Copy(io.Discard, body)
+	_ = body.Close()
 }

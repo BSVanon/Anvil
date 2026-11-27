@@ -125,6 +125,18 @@ func newClient(ep endpoint, base string, g *gate, httpClient *http.Client) *clie
 	return &client{endpoint: ep, base: strings.TrimRight(base, "/"), gate: g, http: httpClient}
 }
 
+func providerHTTPClient() *http.Client {
+	return &http.Client{
+		Timeout: 20 * time.Second,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) > 0 && !strings.EqualFold(req.URL.Host, via[0].URL.Host) {
+				return http.ErrUseLastResponse
+			}
+			return nil
+		},
+	}
+}
+
 // Providers holds one process-wide, rate-limited client per configured
 // outside provider, in the order internal/config validated. Both
 // internal/content and internal/spv share one *Providers instance (wired
@@ -132,6 +144,7 @@ func newClient(ep endpoint, base string, g *gate, httpClient *http.Client) *clie
 // cap are enforced once process-wide, not once per call site.
 type Providers struct {
 	clients  []*client
+	woc      *client
 	logger   *slog.Logger
 	mismatch *onceLimiter
 }
@@ -152,6 +165,7 @@ func NewProviders(order []string, overrides URLOverrides, logger *slog.Logger) (
 	}
 	seen := make(map[string]bool, len(order))
 	clients := make([]*client, 0, len(order))
+	var woc *client
 	for _, name := range order {
 		ep, ok := endpoints[name]
 		if !ok {
@@ -161,9 +175,16 @@ func NewProviders(order []string, overrides URLOverrides, logger *slog.Logger) (
 			return nil, fmt.Errorf("txsource: provider %q listed more than once", name)
 		}
 		seen[name] = true
-		clients = append(clients, newClient(ep, baseOverride(name, overrides), gateFor(name), &http.Client{Timeout: 20 * time.Second}))
+		c := newClient(ep, baseOverride(name, overrides), gateFor(name), providerHTTPClient())
+		clients = append(clients, c)
+		if name == WhatsOnChain {
+			woc = c
+		}
 	}
-	return &Providers{clients: clients, logger: logger, mismatch: newOnceLimiter(time.Minute)}, nil
+	if woc == nil {
+		woc = newClient(endpoints[WhatsOnChain], overrides.WhatsOnChain, gateFor(WhatsOnChain), providerHTTPClient())
+	}
+	return &Providers{clients: clients, woc: woc, logger: logger, mismatch: newOnceLimiter(time.Minute)}, nil
 }
 
 // Names returns the configured provider order, a copy.
@@ -208,9 +229,11 @@ func (p *Providers) FetchRawTx(ctx context.Context, txid string) ([]byte, string
 	}
 	var raw []byte
 	var source string
-	try := func(i int) (bool, *GateRefusal, error) {
+	fallback := make([]bool, len(p.clients))
+	var try func(int) (bool, *GateRefusal, error)
+	try = func(i int) (bool, *GateRefusal, error) {
 		c := p.clients[i]
-		candidate, err := c.fetchRaw(ctx, txid)
+		candidate, err := c.fetchRaw(ctx, txid, fallback[i])
 		if err != nil {
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return false, nil, ctxErr
@@ -218,6 +241,10 @@ func (p *Providers) FetchRawTx(ctx context.Context, txid string) ([]byte, string
 			var refusal *GateRefusal
 			if errors.As(err, &refusal) {
 				return false, refusal, nil
+			}
+			if c.name == WhatsOnChain && !fallback[i] {
+				fallback[i] = true
+				return try(i)
 			}
 			return false, nil, nil
 		}
@@ -228,6 +255,10 @@ func (p *Providers) FetchRawTx(ctx context.Context, txid string) ([]byte, string
 			if p.mismatch.allow(c.name) {
 				p.logger.Warn("txsource: provider's raw tx bytes did not hash to the requested txid",
 					"provider", c.name, "txid", txid, "err", verr)
+			}
+			if c.name == WhatsOnChain && !fallback[i] {
+				fallback[i] = true
+				return try(i)
 			}
 			return false, nil, nil
 		}
@@ -272,7 +303,7 @@ func (p *Providers) FetchRawTx(ctx context.Context, txid string) ([]byte, string
 type Proof struct {
 	Index        uint64
 	Nodes        []string
-	TargetHash   string // display-order block hash; "" when TargetIsHash is false
+	TargetHash   string // display-order target; a block hash when TargetIsHash, otherwise usually a merkle root
 	TargetIsHash bool
 	Source       string
 }
@@ -285,19 +316,24 @@ type Proof struct {
 // internal/api's fetchedBEEFVerified / fetchedBEEFSPVVerified) once a BEEF
 // is built from it: a provider's proof for the wrong block fails there and
 // is never cached or served.
-func (p *Providers) FetchProof(txid string) (*Proof, error) {
+func (p *Providers) FetchProof(ctx context.Context, txid string) (*Proof, error) {
 	if p == nil {
 		return nil, ErrMiss
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	if !ValidTxid(txid) {
 		return nil, fmt.Errorf("%w: txid is not 64 lowercase hex characters", ErrMiss)
 	}
-	for _, c := range p.clients {
-		proof, err := c.fetchProof(txid)
-		if err != nil {
-			continue
-		}
-		return proof, nil
+	var accepted *Proof
+	err := p.fetchProofEach(ctx, txid, func(proof Proof) error {
+		copy := proof
+		accepted = &copy
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
-	return nil, fmt.Errorf("%w: no configured provider had a proof", ErrMiss)
+	return accepted, nil
 }

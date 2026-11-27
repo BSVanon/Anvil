@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"syscall"
 	"time"
 )
 
@@ -79,11 +80,22 @@ func (s *FolderSource) FetchRawTx(txid string) ([]byte, error) {
 		return nil, fmt.Errorf("%w: %s is %d bytes, over the %d-byte cap", ErrMiss, path, info.Size(), s.maxBytes)
 	}
 
-	f, err := os.Open(path) // #nosec G304 -- path is dir + a validated 64-lowercase-hex txid + ".tx"; no other input reaches it
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0) // #nosec G304 -- path is dir + a validated 64-lowercase-hex txid + ".tx"; no other input reaches it
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrMiss, err)
 	}
 	defer f.Close()
+	opened, err := f.Stat()
+	if err != nil {
+		return nil, fmt.Errorf("%w: stat open file: %v", ErrMiss, err)
+	}
+	if !opened.Mode().IsRegular() {
+		return nil, fmt.Errorf("%w: open path is not a regular file", ErrMiss)
+	}
+	if opened.Size() > s.maxBytes {
+		s.logOversize(txid, opened.Size())
+		return nil, fmt.Errorf("%w: open file is %d bytes, over the %d-byte cap", ErrMiss, opened.Size(), s.maxBytes)
+	}
 
 	raw, err := io.ReadAll(io.LimitReader(f, s.maxBytes+1))
 	if err != nil {

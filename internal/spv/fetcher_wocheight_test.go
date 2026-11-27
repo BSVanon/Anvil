@@ -1,6 +1,7 @@
 package spv
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -101,7 +102,7 @@ func TestFetchBlockHeight_WoCTxInfoParse(t *testing.T) {
 	} {
 		f := NewProofFetcher(nil, slog.Default())
 		f.SetBaseURL(wocTxInfo(t, tc.body).URL)
-		got, err := f.fetchBlockHeight(txid)
+		got, err := f.fetchBlockHeight(context.Background(), txid)
 		if tc.wantErr != (err != nil) || got != tc.want {
 			t.Fatalf("body %s: got (%d, %v), want (%d, error %v)", tc.body, got, err, tc.want, tc.wantErr)
 		}

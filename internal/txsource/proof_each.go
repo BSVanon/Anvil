@@ -1,6 +1,7 @@
 package txsource
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -26,7 +27,7 @@ import (
 // that did not answer with one. A provider's network error is logged at
 // debug level but kept out of the returned error, which a caller may hand
 // to a client (GET /tx/{txid}/beef does).
-func (p *Providers) FetchProofEach(txid string, try func(Proof) error) error {
+func (p *Providers) FetchProofEach(ctx context.Context, txid string, try func(Proof) error) error {
 	if p == nil {
 		return ErrMiss
 	}
@@ -36,21 +37,77 @@ func (p *Providers) FetchProofEach(txid string, try func(Proof) error) error {
 	if !ValidTxid(txid) {
 		return fmt.Errorf("%w: txid is not 64 lowercase hex characters", ErrMiss)
 	}
-	reasons := make([]string, 0, len(p.clients))
-	for _, c := range p.clients {
-		proof, err := c.fetchProof(txid)
+	return p.fetchProofEach(ctx, txid, try)
+}
+
+// fetchProofEach supplies the common two-pass search used by FetchProof and
+// FetchProofEach. The first pass never waits. If every usable answer failed
+// and a provider was skipped only for its steady-state request gap, the
+// shared waiter wakes at the earliest slot and re-probes all queued providers.
+func (p *Providers) fetchProofEach(ctx context.Context, txid string, accept func(Proof) error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	reasons := make([][]string, len(p.clients))
+	tryProvider := func(i int) (bool, *GateRefusal, error) {
+		c := p.clients[i]
+		proofs, err := c.fetchProof(ctx, txid)
 		if err != nil {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return false, nil, ctxErr
+			}
+			var refusal *GateRefusal
+			if errors.As(err, &refusal) && !refusal.DailyCap && !refusal.Cooldown {
+				return false, refusal, nil
+			}
 			p.logger.Debug("txsource: provider gave no usable proof", "provider", c.name, "txid", txid, "err", err)
-			reasons = append(reasons, c.name+": "+proofFetchFailure(err))
-			continue
+			reasons[i] = append(reasons[i], proofFetchFailure(err))
+			return false, nil, nil
 		}
-		if err := try(*proof); err != nil {
-			reasons = append(reasons, c.name+": "+err.Error())
-			continue
+		for _, proof := range proofs {
+			if err := ctx.Err(); err != nil {
+				return false, nil, err
+			}
+			if err := accept(proof); err != nil {
+				reasons[i] = append(reasons[i], err.Error())
+				continue
+			}
+			return true, nil, nil
 		}
+		return false, nil, nil
+	}
+
+	queued := make([]PacedProvider, 0, len(p.clients))
+	for i := range p.clients {
+		done, refusal, err := tryProvider(i)
+		if err != nil {
+			return err
+		}
+		if done {
+			return nil
+		}
+		if refusal != nil {
+			queued = append(queued, PacedProvider{Index: i, Until: refusal.Until})
+		}
+	}
+	done, err := WaitForPacedProviders(ctx, queued, tryProvider)
+	if err != nil {
+		return err
+	}
+	if done {
 		return nil
 	}
-	return fmt.Errorf("%w: no configured provider's proof was accepted (%s)", ErrMiss, strings.Join(reasons, "; "))
+
+	flat := make([]string, 0, len(p.clients))
+	for i, c := range p.clients {
+		if len(reasons[i]) == 0 {
+			reasons[i] = append(reasons[i], "no usable reply")
+		}
+		for _, reason := range reasons[i] {
+			flat = append(flat, c.name+": "+reason)
+		}
+	}
+	return fmt.Errorf("%w: no configured provider's proof was accepted (%s)", ErrMiss, strings.Join(flat, "; "))
 }
 
 // proofFetchFailure describes why fetchProof gave no proof, in fixed words

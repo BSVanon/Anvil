@@ -49,6 +49,7 @@ type ProofFetcher struct {
 	httpClient *http.Client
 	logger     *slog.Logger
 	wocBaseURL string // overridable for testing; defaults to WoC mainnet
+	wocBaseSet bool
 
 	// folder, providers and headerLookup are optional. With all three nil
 	// (the default, and any caller that never calls their setters) the
@@ -73,8 +74,16 @@ type ProofFetcher struct {
 // NewProofFetcher creates a proof fetcher. arcClient may be nil (WoC-only mode).
 func NewProofFetcher(arcClient *txrelay.ARCClient, logger *slog.Logger) *ProofFetcher {
 	return &ProofFetcher{
-		arcClient:  arcClient,
-		httpClient: &http.Client{Timeout: 30 * time.Second},
+		arcClient: arcClient,
+		httpClient: &http.Client{
+			Timeout: 30 * time.Second,
+			CheckRedirect: func(req *http.Request, via []*http.Request) error {
+				if len(via) > 0 && !strings.EqualFold(req.URL.Host, via[0].URL.Host) {
+					return http.ErrUseLastResponse
+				}
+				return nil
+			},
+		},
 		logger:     logger,
 		wocBaseURL: "https://api.whatsonchain.com/v1/bsv/main",
 		folderWarn: newWarnLimiter(folderWarnInterval, folderWarnMaxKeys),
@@ -84,6 +93,7 @@ func NewProofFetcher(arcClient *txrelay.ARCClient, logger *slog.Logger) *ProofFe
 // SetBaseURL overrides the WoC base URL (for testing).
 func (f *ProofFetcher) SetBaseURL(base string) {
 	f.wocBaseURL = base
+	f.wocBaseSet = true
 }
 
 // SetTxFolder wires a local transaction folder (internal/txsource), read
@@ -244,12 +254,18 @@ func (f *ProofFetcher) TxStatus(txid string) (*TxStatusResult, error) {
 // A 404 is a definitive "not found" (nil error); any other non-200 is an
 // upstream failure (returned as an error so the caller emits a 5xx).
 func (f *ProofFetcher) txStatusFromWoC(txid string) (*TxStatusResult, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
 	url := f.wocBaseURL + "/tx/" + txid
-	resp, err := f.httpClient.Get(url)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return nil, fmt.Errorf("WoC tx info request: %w", err)
 	}
-	defer resp.Body.Close()
+	resp, err := f.httpClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("WoC tx info request: %w", err)
+	}
+	defer drainAndCloseBody(resp.Body)
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
@@ -282,7 +298,10 @@ func (f *ProofFetcher) txStatusFromWoC(txid string) (*TxStatusResult, error) {
 // record of this very transaction: a reply with no confirmed height that
 // does not name txid ({}, null, an error object, another tx's record) is an
 // error, so the provider list still gets its turn.
-func (f *ProofFetcher) fetchBlockHeight(txid string) (uint32, error) {
+func (f *ProofFetcher) fetchBlockHeight(ctx context.Context, txid string) (uint32, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
 	// Try ARC
 	if f.arcClient != nil {
 		arcResp, err := f.arcClient.QueryStatus(txid)
@@ -291,20 +310,37 @@ func (f *ProofFetcher) fetchBlockHeight(txid string) (uint32, error) {
 		}
 	}
 
-	// Fall back to WoC
-	url := f.wocBaseURL + "/tx/" + txid
-	resp, err := f.httpClient.Get(url)
-	if err != nil {
-		return 0, fmt.Errorf("WoC tx info request: %w", err)
-	}
-	defer resp.Body.Close()
-
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
-		return 0, fmt.Errorf("read WoC tx info: %w", err)
-	}
-	if resp.StatusCode != http.StatusOK {
-		return 0, fmt.Errorf("WoC returned %d", resp.StatusCode)
+	// Fall back to WoC. Once the shared provider list is wired, this goes
+	// through its WhatsOnChain client and gate, including its 429 hold.
+	var body []byte
+	var err error
+	if f.providers != nil {
+		base := ""
+		if f.wocBaseSet {
+			base = f.wocBaseURL
+		}
+		body, err = f.providers.FetchWhatsOnChainTxInfo(ctx, txid, base)
+		if err != nil {
+			return 0, fmt.Errorf("WoC tx info request: %w", err)
+		}
+	} else {
+		url := f.wocBaseURL + "/tx/" + txid
+		req, reqErr := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+		if reqErr != nil {
+			return 0, fmt.Errorf("WoC tx info request: %w", reqErr)
+		}
+		resp, reqErr := f.httpClient.Do(req)
+		if reqErr != nil {
+			return 0, fmt.Errorf("WoC tx info request: %w", reqErr)
+		}
+		defer drainAndCloseBody(resp.Body)
+		body, err = io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		if err != nil {
+			return 0, fmt.Errorf("read WoC tx info: %w", err)
+		}
+		if resp.StatusCode != http.StatusOK {
+			return 0, fmt.Errorf("WoC returned %d", resp.StatusCode)
+		}
 	}
 
 	var info struct {
