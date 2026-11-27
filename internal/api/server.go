@@ -860,6 +860,14 @@ func (s *Server) authOrPayBinary(next http.HandlerFunc) http.HandlerFunc {
 }
 
 func (s *Server) Handler() http.Handler {
+	// A preflight is answered inside serveAndAbandonUnread like any other
+	// request, so one that declares a body it never sends is still closed.
+	routes := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.serveCORSPreflight(w, r) {
+			return
+		}
+		s.mux.ServeHTTP(w, r)
+	})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Trust boundary: strip any client-supplied X-Anvil-Authed. Nothing in
 		// this codebase sets or reads it as a signal anymore — the operator
@@ -869,10 +877,7 @@ func (s *Server) Handler() http.Handler {
 		// (app_token_context.go, paid_context.go). Stripped here as defense
 		// in depth only.
 		r.Header.Del("X-Anvil-Authed")
-		if s.serveCORSPreflight(w, r) {
-			return
-		}
-		serveAndAbandonUnread(s.mux, w, r)
+		serveAndAbandonUnread(routes, w, r)
 	})
 }
 
