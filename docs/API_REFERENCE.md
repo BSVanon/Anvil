@@ -4,7 +4,7 @@
 
 | Endpoint | Method | Auth | Description |
 |----------|--------|------|-------------|
-| `/status` | GET | No | Node health: version, header tip, sync lag, `headers.difficulty_check`, `headers.checkpoint`, `headers.rules` (see [Header status fields](#header-status-fields)), warnings |
+| `/status` | GET | No | Node health: version, public `identity_key`, header tip, sync lag, `headers.difficulty_check`, `headers.checkpoint`, `headers.rules` (see [Header status fields](#header-status-fields)), warnings |
 | `/stats` | GET | No | Extended stats: envelopes, peers, recent connections, demand; the same `headers` object as `/status` |
 | `/data` | GET | No | Query envelopes by topic (`?since=TIMESTAMP` for incremental) |
 | `/data/subscribe` | GET | No | SSE stream of new envelopes by topic (real-time push) |
@@ -14,6 +14,10 @@
 | `/messages/subscribe` | GET | Session ticket, or operator token in a header | SSE stream of new BRC-33 messages in real time |
 | `/mesh/status` | GET | No | Rate-limited health snapshot; up to 1,000 newest topics, `upstream_status`, and peer-exchange state |
 | `/mesh/nodes` | GET | No | Rate-limited federation directory; up to 500 nodes with up to 100 topics each |
+
+`GET /status` returns the compressed public node key as `identity_key`. It is
+the same value returned as `identity` by `GET /mesh/status`; neither field is a
+private key.
 
 ## Discovery Endpoints
 

@@ -100,26 +100,25 @@ func finalizeContent(c *ContentConfig) error {
 	if c.TxFolderMaxBytes <= 0 {
 		c.TxFolderMaxBytes = defaultTxFolderMaxBytes
 	}
-	if c.TxFolder != "" {
-		if !filepath.IsAbs(c.TxFolder) {
-			return fmt.Errorf("content.tx_folder must be an absolute path, got %q", c.TxFolder)
-		}
-		// Startup must not fail if the folder doesn't exist yet — the
-		// operator's app may create it after Anvil starts. Log one warning
-		// now (not per read: internal/txsource.FolderSource.FetchRawTx
-		// simply treats a missing directory as a miss, like any missing
-		// file, with no further logging).
-		info, err := os.Stat(c.TxFolder)
-		switch {
-		case err != nil && os.IsNotExist(err):
-			log.Printf("content: tx_folder %q does not exist yet; reads will miss until it is created", c.TxFolder)
-		case err != nil:
-			log.Printf("content: tx_folder %q cannot be inspected (%v); reads will miss until it is accessible", c.TxFolder, err)
-		case !info.IsDir():
-			log.Printf("content: tx_folder %q is not a directory; reads will miss until it names a directory", c.TxFolder)
-		}
+	if c.TxFolder != "" && !filepath.IsAbs(c.TxFolder) {
+		return fmt.Errorf("content.tx_folder must be an absolute path, got %q", c.TxFolder)
 	}
 	return nil
+}
+
+func warnContentFolder(c *ContentConfig) {
+	if c.TxFolder == "" {
+		return
+	}
+	info, err := os.Stat(c.TxFolder)
+	switch {
+	case err != nil && os.IsNotExist(err):
+		log.Printf("content: tx_folder %q does not exist yet; reads will miss until it is created", c.TxFolder)
+	case err != nil:
+		log.Printf("content: tx_folder %q cannot be inspected (%v); reads will miss until it is accessible", c.TxFolder, err)
+	case !info.IsDir():
+		log.Printf("content: tx_folder %q is not a directory; reads will miss until it names a directory", c.TxFolder)
+	}
 }
 
 // normalizeOutpoint returns "txid_vout" with a lowercase txid, from either

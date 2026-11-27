@@ -110,11 +110,10 @@ func validateNodeMode(mode string) error {
 	}
 }
 
-// finalizeGateway is the one call Load makes for every gateway-related
-// default and validation: [node] mode (validateNodeMode),
-// GatewayConfig's own numeric/path defaults, strict content_scope checking,
-// and api_host resolution and its two overlap rules with the
-// sites file. configPath is Load's own config-file path, needed for
+// finalizeGateway applies every gateway default and intrinsic validation:
+// [node] mode, numeric/path defaults, strict content_scope checking, and
+// api_host resolution. Load separately checks the external sites file; Parse
+// deliberately performs no file reads. configPath is the config-file path used for
 // SitesFile's "next to this node's own config file" default.
 func finalizeGateway(cfg *Config, configPath string) error {
 	if err := validateNodeMode(cfg.Node.Mode); err != nil {
@@ -174,10 +173,13 @@ func finalizeGateway(cfg *Config, configPath string) error {
 	}
 	cfg.Gateway.APIHost = apiHost
 
-	if cfg.Gateway.Enabled && apiHost != "" && sitesFileListsDomain(cfg.Gateway.SitesFile, apiHost) {
-		return fmt.Errorf("[gateway] api_host %q must not also be listed as a site in the sites file (%s): the API always wins, so a conflicting domain entry there is refused", apiHost, cfg.Gateway.SitesFile)
-	}
+	return nil
+}
 
+func validateGatewaySitesOverlap(cfg *Config) error {
+	if cfg.Gateway.Enabled && cfg.Gateway.APIHost != "" && sitesFileListsDomain(cfg.Gateway.SitesFile, cfg.Gateway.APIHost) {
+		return fmt.Errorf("[gateway] api_host %q must not also be listed as a site in the sites file (%s): the API always wins, so a conflicting domain entry there is refused", cfg.Gateway.APIHost, cfg.Gateway.SitesFile)
+	}
 	return nil
 }
 

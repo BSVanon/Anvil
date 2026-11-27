@@ -6,10 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"os"
-	"os/user"
 	"path/filepath"
-	"strconv"
 	"strings"
 )
 
@@ -76,6 +73,9 @@ func runIdentityImport(args []string, stdin io.Reader, stdout, stderr io.Writer)
 		return err
 	}
 	fmt.Fprintf(stdout, "Imported node %s (%s), identity %s.\n", result.Node, result.Mode, result.IdentityPub)
+	for _, backup := range result.Backups {
+		fmt.Fprintf(stdout, "Backup retained: %s\n", backup)
+	}
 	fmt.Fprintln(stdout, "WARNING: Keep the old server off permanently. Two running nodes with one identity confuse the mesh.")
 	fmt.Fprintln(stdout, "Data directories were not touched; headers and indexes rebuild as on a fresh node.")
 	return nil
@@ -86,25 +86,9 @@ func importIdentity(opts identityImportOptions, passphrase []byte, confirmation 
 	if !identityPassphraseLongEnough(passphrase) {
 		return result, fmt.Errorf("passphrase must be at least %d characters", identityMinPassphrase)
 	}
-	bundleFile, err := os.Open(opts.Bundle)
+	raw, _, err := readIdentityRegular(opts.Bundle, "identity bundle", identityMaxBundleSize)
 	if err != nil {
-		return result, fmt.Errorf("open identity bundle: %w", err)
-	}
-	defer bundleFile.Close()
-	info, err := bundleFile.Stat()
-	if err != nil {
-		return result, fmt.Errorf("stat identity bundle: %w", err)
-	}
-	if !info.Mode().IsRegular() || info.Size() > identityMaxBundleSize {
-		return result, errors.New("identity bundle is not a small regular file")
-	}
-	raw, err := io.ReadAll(io.LimitReader(bundleFile, identityMaxBundleSize+1))
-	if err != nil {
-		return result, fmt.Errorf("read identity bundle: %w", err)
-	}
-	if len(raw) > identityMaxBundleSize {
-		wipeBytes(raw)
-		return result, errors.New("identity bundle is too large")
+		return result, err
 	}
 	defer wipeBytes(raw)
 	payload, err := openIdentityPayload(raw, passphrase)
@@ -114,27 +98,46 @@ func importIdentity(opts identityImportOptions, passphrase []byte, confirmation 
 	defer wipeIdentityPayload(payload)
 	currentConfig, currentEnv, err := readDeployedIdentity(payload.Node)
 	if err != nil {
-		return result, err
+		return result, fmt.Errorf("%w; run anvil deploy --nodes %s --mode %s first", err, payload.Node, payload.Mode)
 	}
 	defer wipeBytes(currentConfig)
 	defer wipeBytes(currentEnv)
-	deployedMode, err := identityModeFromConfig(currentConfig)
+	deployedCfg, err := validateIdentityConfig(currentConfig, canonicalIdentityConfigPath(payload.Node), false)
 	if err != nil {
-		return result, errors.New("deployed node config is not valid")
+		return result, fmt.Errorf("deployed node config: %w", err)
 	}
+	deployedMode := normalizedIdentityMode(deployedCfg.Node.Mode)
 	if deployedMode != payload.Mode {
-		return result, fmt.Errorf("node mode mismatch: bundle is %s but deployed node is %s; run anvil deploy with --mode %s first", payload.Mode, deployedMode, payload.Mode)
+		return result, fmt.Errorf("node mode mismatch: bundle is %s but deployed node is %s; run anvil deploy --nodes %s --mode %s first", payload.Mode, deployedMode, payload.Node, payload.Mode)
 	}
-	currentWIF, err := identityWIFInEnv(currentEnv)
+	currentValues, _, err := parseIdentityEnv(currentEnv, true)
 	if err != nil {
 		return result, errors.New("deployed node env has no valid identity")
 	}
+	defer currentValues.wipe()
+	currentWIF := currentValues.WIF
 	defer wipeBytes(currentWIF)
 	currentPub, err := identityPublicKey(currentWIF)
 	if err != nil {
 		return result, errors.New("deployed node env has an invalid identity")
 	}
-	fmt.Fprintf(output, "Identity in file: %s\nIdentity being replaced: %s\n", payload.IdentityPub, currentPub)
+	importedConfig := findIdentityFile(payload.Files, canonicalIdentityConfigPath(payload.Node))
+	differences, err := identitySettingsDiff(currentConfig, importedConfig.Contents)
+	if err != nil {
+		return result, errors.New("compare deployed and bundled settings")
+	}
+	fmt.Fprintf(output, "Identity in file: %s\nIdentity being replaced: %s\nSettings that differ:\n", payload.IdentityPub, currentPub)
+	if len(differences) == 0 {
+		fmt.Fprintln(output, "  (none)")
+	} else {
+		for _, name := range differences {
+			fmt.Fprintf(output, "  %s\n", name)
+		}
+	}
+	fmt.Fprintln(output, "These settings come from the bundle as they are. Import only a bundle you exported from your own server.")
+	if findIdentityFile(payload.Files, filepath.Join(identityCanonicalRoot, "gateway-sites.conf")).Path != "" {
+		fmt.Fprintln(output, "The gateway sites file is shared by the whole server and will be replaced.")
+	}
 	if !opts.Yes {
 		fmt.Fprint(output, "Type REPLACE to continue: ")
 		answer, err := readIdentityConfirmation(confirmation)
@@ -146,22 +149,31 @@ func importIdentity(opts identityImportOptions, passphrase []byte, confirmation 
 		}
 	}
 	timestamp := identityNow().UTC().Format("20060102T150405.000000000Z")
-	backups, err := backupIdentityTargets(payload.Files, timestamp)
+	states, err := snapshotIdentityTargets(payload.Files, timestamp)
 	if err != nil {
 		return result, err
 	}
-	for _, file := range payload.Files {
-		destination := identityHostPath(file.Path)
-		if err := atomicIdentityWrite(destination, file.Contents, os.FileMode(file.Mode)); err != nil {
-			return result, fmt.Errorf("replace settings file %s (backups retained): %w", file.Path, err)
+	defer wipeIdentityStates(states)
+	backups, err := createIdentityBackups(states)
+	if err != nil {
+		return result, err
+	}
+	service := serviceName(payload.Node)
+	for i, file := range payload.Files {
+		mode, modeErr := identityFinalMode(file.Path)
+		if modeErr != nil {
+			return result, modeErr
+		}
+		if err := identityWriteTarget(states[i].Target, file.Contents, mode, states[i].Owner); err != nil {
+			cause := fmt.Errorf("replace settings file %s: %w", file.Path, err)
+			return result, handleIdentityImportFailure(output, cause, states, service, currentConfig, currentPub)
 		}
 	}
-	if err := identityRestart(serviceName(payload.Node)); err != nil {
-		return result, fmt.Errorf("settings imported but service restart verification failed (backups retained): %w", err)
+	if err := identityRestart(service); err != nil {
+		return result, handleIdentityImportFailure(output, fmt.Errorf("restart %s: %w", service, err), states, service, currentConfig, currentPub)
 	}
-	importedConfig := findIdentityFile(payload.Files, canonicalIdentityConfigPath(payload.Node))
 	if err := identityVerify(importedConfig.Contents, payload.IdentityPub); err != nil {
-		return result, fmt.Errorf("settings imported but running identity verification failed (backups retained): %w", err)
+		return result, handleIdentityImportFailure(output, fmt.Errorf("running identity verification: %w", err), states, service, currentConfig, currentPub)
 	}
 	paths := make([]string, 0, len(payload.Files))
 	for _, file := range payload.Files {
@@ -176,23 +188,14 @@ func importIdentity(opts identityImportOptions, passphrase []byte, confirmation 
 func readDeployedIdentity(node string) ([]byte, []byte, error) {
 	configPath := identityHostPath(canonicalIdentityConfigPath(node))
 	envPath := identityHostPath(canonicalIdentityEnvPath(node))
-	for _, path := range []string{configPath, envPath} {
-		info, err := os.Lstat(path)
-		if err != nil {
-			return nil, nil, fmt.Errorf("target is not deployed: %s is missing", filepath.Base(path))
-		}
-		if !info.Mode().IsRegular() {
-			return nil, nil, fmt.Errorf("target is not deployed: %s is not a regular file", filepath.Base(path))
-		}
-	}
-	configBytes, err := os.ReadFile(configPath)
+	configBytes, _, err := readIdentityRegular(configPath, "deployed node config", identityMaxFileSize)
 	if err != nil {
-		return nil, nil, fmt.Errorf("read deployed node config: %w", err)
+		return nil, nil, fmt.Errorf("target is not deployed: %w", err)
 	}
-	envBytes, err := os.ReadFile(envPath)
+	envBytes, _, err := readIdentityRegular(envPath, "deployed node env", identityMaxFileSize)
 	if err != nil {
 		wipeBytes(configBytes)
-		return nil, nil, fmt.Errorf("read deployed node env: %w", err)
+		return nil, nil, fmt.Errorf("target is not deployed: %w", err)
 	}
 	return configBytes, envBytes, nil
 }
@@ -214,133 +217,4 @@ func asIdentityBufferedReader(r io.Reader) *bufio.Reader {
 		return buffered
 	}
 	return bufio.NewReaderSize(r, 4096)
-}
-
-func backupIdentityTargets(files []identityBundleFile, timestamp string) ([]string, error) {
-	type plannedBackup struct {
-		target string
-		backup string
-		info   os.FileInfo
-	}
-	var planned []plannedBackup
-	for _, file := range files {
-		target := identityHostPath(file.Path)
-		info, err := os.Lstat(target)
-		if os.IsNotExist(err) {
-			continue
-		}
-		if err != nil || !info.Mode().IsRegular() {
-			return nil, fmt.Errorf("cannot back up settings file %s", file.Path)
-		}
-		backup := target + ".replaced-" + timestamp
-		if _, err := os.Lstat(backup); err == nil {
-			return nil, fmt.Errorf("backup path already exists: %s", backup)
-		} else if !os.IsNotExist(err) {
-			return nil, fmt.Errorf("check backup path: %w", err)
-		}
-		planned = append(planned, plannedBackup{target: target, backup: backup, info: info})
-	}
-	backups := make([]string, 0, len(planned))
-	for _, plan := range planned {
-		contents, err := os.ReadFile(plan.target)
-		if err != nil {
-			return backups, fmt.Errorf("read settings for backup: %w", err)
-		}
-		err = writeIdentityBackup(plan.backup, contents, plan.info)
-		wipeBytes(contents)
-		if err != nil {
-			return backups, err
-		}
-		backups = append(backups, plan.backup)
-	}
-	return backups, nil
-}
-
-func writeIdentityBackup(path string, contents []byte, owner os.FileInfo) error {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
-		return fmt.Errorf("create replacement backup: %w", err)
-	}
-	complete := false
-	defer func() {
-		_ = f.Close()
-		if !complete {
-			_ = os.Remove(path)
-		}
-	}()
-	if err := f.Chmod(0o600); err != nil {
-		return fmt.Errorf("set replacement backup mode: %w", err)
-	}
-	applyIdentityOwner(f, owner)
-	if _, err := f.Write(contents); err != nil {
-		return fmt.Errorf("write replacement backup: %w", err)
-	}
-	if err := f.Sync(); err != nil {
-		return fmt.Errorf("sync replacement backup: %w", err)
-	}
-	if err := f.Close(); err != nil {
-		return fmt.Errorf("close replacement backup: %w", err)
-	}
-	complete = true
-	return syncIdentityDir(filepath.Dir(path))
-}
-
-func atomicIdentityWrite(path string, contents []byte, mode os.FileMode) (err error) {
-	owner, statErr := os.Lstat(path)
-	if statErr != nil && !os.IsNotExist(statErr) {
-		return statErr
-	}
-	if statErr == nil && !owner.Mode().IsRegular() {
-		return errors.New("destination is not a regular file")
-	}
-	f, err := os.CreateTemp(filepath.Dir(path), ".identity-import-*")
-	if err != nil {
-		return err
-	}
-	tmp := f.Name()
-	defer func() {
-		_ = f.Close()
-		_ = os.Remove(tmp)
-	}()
-	if err := f.Chmod(mode.Perm()); err != nil {
-		return err
-	}
-	if owner != nil {
-		applyIdentityOwner(f, owner)
-	} else {
-		applyNewSitesOwner(f, path)
-	}
-	if _, err := f.Write(contents); err != nil {
-		return err
-	}
-	if err := f.Sync(); err != nil {
-		return err
-	}
-	if err := f.Close(); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		return err
-	}
-	return syncIdentityDir(filepath.Dir(path))
-}
-
-func applyNewSitesOwner(f *os.File, path string) {
-	if filepath.Base(path) != "gateway-sites.conf" {
-		return
-	}
-	if group, err := user.LookupGroup("anvil"); err == nil {
-		if gid, err := strconv.Atoi(group.Gid); err == nil {
-			_ = f.Chown(-1, gid)
-		}
-	}
-}
-
-func syncIdentityDir(path string) error {
-	dir, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	defer dir.Close()
-	return dir.Sync()
 }

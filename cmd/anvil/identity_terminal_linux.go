@@ -9,8 +9,27 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"syscall"
 	"unsafe"
+)
+
+var (
+	identityTerminalGet = func(fd uintptr, state *syscall.Termios) error {
+		_, _, errno := syscall.Syscall6(syscall.SYS_IOCTL, fd, syscall.TCGETS, uintptr(unsafe.Pointer(state)), 0, 0, 0)
+		if errno != 0 {
+			return errno
+		}
+		return nil
+	}
+	identityTerminalSet = func(fd uintptr, state *syscall.Termios) error {
+		_, _, errno := syscall.Syscall6(syscall.SYS_IOCTL, fd, syscall.TCSETS, uintptr(unsafe.Pointer(state)), 0, 0, 0)
+		if errno != 0 {
+			return errno
+		}
+		return nil
+	}
+	identityTerminalExit = os.Exit
 )
 
 func readIdentityTerminalPassphrase(stderr io.Writer, confirm bool) ([]byte, error) {
@@ -43,25 +62,59 @@ func readIdentityTerminalPassphrase(stderr io.Writer, confirm bool) ([]byte, err
 	return first, nil
 }
 
-func readIdentitySecretLine(tty *os.File, prompt io.Writer, label string) ([]byte, error) {
+func readIdentitySecretLine(tty *os.File, prompt io.Writer, label string) (line []byte, err error) {
 	fd := tty.Fd()
 	var old syscall.Termios
-	if _, _, errno := syscall.Syscall6(syscall.SYS_IOCTL, fd, syscall.TCGETS, uintptr(unsafe.Pointer(&old)), 0, 0, 0); errno != 0 {
+	if identityTerminalGet(fd, &old) != nil {
 		return nil, errors.New("cannot disable terminal echo")
 	}
 	noEcho := old
 	noEcho.Lflag &^= syscall.ECHO
-	if _, _, errno := syscall.Syscall6(syscall.SYS_IOCTL, fd, syscall.TCSETS, uintptr(unsafe.Pointer(&noEcho)), 0, 0, 0); errno != 0 {
+	if identityTerminalSet(fd, &noEcho) != nil {
 		return nil, errors.New("cannot disable terminal echo")
 	}
+	signals := make(chan os.Signal, 1)
+	done := make(chan struct{})
+	signal.Notify(signals, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+	go func() {
+		select {
+		case sig := <-signals:
+			handleIdentityTerminalSignal(fd, &old, prompt, sig)
+		case <-done:
+		}
+	}()
 	fmt.Fprint(prompt, label)
 	defer func() {
-		_, _, _ = syscall.Syscall6(syscall.SYS_IOCTL, fd, syscall.TCSETS, uintptr(unsafe.Pointer(&old)), 0, 0, 0)
+		signal.Stop(signals)
+		close(done)
+		if restoreErr := identityTerminalSet(fd, &old); restoreErr != nil {
+			wipeBytes(line)
+			line = nil
+			err = fmt.Errorf("restore terminal echo: %w", restoreErr)
+		}
 		fmt.Fprintln(prompt)
 	}()
-	line, err := readIdentityLine(bufio.NewReaderSize(tty, 4096))
+	line, err = readIdentityLine(bufio.NewReaderSize(tty, 4096))
 	if err != nil {
 		return nil, errors.New("read passphrase from terminal")
 	}
 	return line, nil
+}
+
+func handleIdentityTerminalSignal(fd uintptr, old *syscall.Termios, output io.Writer, sig os.Signal) {
+	if err := identityTerminalSet(fd, old); err != nil {
+		fmt.Fprintf(output, "\nfailed to restore terminal echo: %v\n", err)
+	} else {
+		fmt.Fprintln(output)
+	}
+	code := 1
+	switch sig {
+	case syscall.SIGINT:
+		code = 130
+	case syscall.SIGTERM:
+		code = 143
+	case syscall.SIGHUP:
+		code = 129
+	}
+	identityTerminalExit(code)
 }

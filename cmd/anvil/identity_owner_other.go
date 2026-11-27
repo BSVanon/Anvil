@@ -1,8 +1,19 @@
-//go:build !linux && !darwin
+//go:build !linux && !darwin && !freebsd
 
 package main
 
-import "os"
+import (
+	"errors"
+	"os"
+)
 
-// applyIdentityOwner is a no-op where file ownership has no uid and gid.
-func applyIdentityOwner(*os.File, os.FileInfo) {}
+type identityOwner struct {
+	UID, GID int
+	Valid    bool
+}
+
+func identityOwnerFromInfo(os.FileInfo) identityOwner      { return identityOwner{} }
+func applyIdentityOwner(*os.File, identityOwner) error     { return nil }
+func newIdentitySitesOwner() (identityOwner, error)        { return identityOwner{}, nil }
+func identityOwnerMatches(os.FileInfo, identityOwner) bool { return true }
+func errorsOwnerUnavailable() error                        { return errors.New("file owner information is unavailable") }

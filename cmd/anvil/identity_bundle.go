@@ -8,12 +8,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"path/filepath"
 	"strings"
 	"time"
 	"unicode/utf8"
 
-	"github.com/BurntSushi/toml"
+	"github.com/BSVanon/Anvil/internal/config"
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 	"golang.org/x/crypto/argon2"
 	"golang.org/x/crypto/chacha20poly1305"
@@ -159,8 +160,15 @@ func openIdentityPayload(raw, passphrase []byte) (*identityPayload, error) {
 	}
 	defer wipeBytes(plain)
 	var payload identityPayload
-	if err := json.Unmarshal(plain, &payload); err != nil {
+	decoder := json.NewDecoder(bytes.NewReader(plain))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&payload); err != nil {
+		wipeIdentityPayload(&payload)
 		return nil, errors.New("identity bundle payload is not valid JSON")
+	}
+	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
+		wipeIdentityPayload(&payload)
+		return nil, errors.New("identity bundle payload has trailing data")
 	}
 	if err := validateIdentityPayload(&payload); err != nil {
 		wipeIdentityPayload(&payload)
@@ -201,12 +209,16 @@ func validateIdentityPayload(p *identityPayload) error {
 	seen := make(map[string]bool, len(p.Files))
 	var envWIF []byte
 	var configMode string
-	for _, f := range p.Files {
+	for i := range p.Files {
+		f := &p.Files[i]
 		if err := validateIdentityPath(f.Path); err != nil {
 			return err
 		}
 		if !allowed[f.Path] {
 			return fmt.Errorf("identity bundle contains an unexpected settings path %q", f.Path)
+		}
+		if p.Mode != "gateway" && filepath.Base(f.Path) == "gateway-sites.conf" {
+			return errors.New("standard-mode identity bundle must not contain the shared gateway sites file")
 		}
 		if seen[f.Path] {
 			return errors.New("identity bundle contains a duplicate file path")
@@ -216,15 +228,27 @@ func validateIdentityPayload(p *identityPayload) error {
 			return errors.New("identity bundle contains invalid file metadata")
 		}
 		if f.Path == canonicalIdentityEnvPath(p.Node) {
-			envWIF, err = identityWIFInEnv(f.Contents)
-			if err != nil {
-				return err
+			values, _, parseErr := parseIdentityEnv(f.Contents, false)
+			if parseErr != nil {
+				return parseErr
 			}
+			envWIF = append([]byte(nil), values.WIF...)
+			canonical := buildIdentityEnv(values)
+			values.wipe()
+			wipeBytes(f.Contents)
+			f.Contents = canonical
 		}
 		if f.Path == canonicalIdentityConfigPath(p.Node) {
-			configMode, err = identityModeFromConfig(f.Contents)
+			cfg, configErr := validateIdentityConfig(f.Contents, f.Path, false)
+			if configErr != nil {
+				return configErr
+			}
+			configMode = normalizedIdentityMode(cfg.Node.Mode)
+		}
+		if filepath.Base(f.Path) == "gateway-sites.conf" {
+			err = validateIdentitySites(f.Contents)
 			if err != nil {
-				return errors.New("identity bundle contains an invalid node config")
+				return err
 			}
 		}
 	}
@@ -264,30 +288,18 @@ func identityPublicKey(wif []byte) (string, error) {
 }
 
 func identityWIFInEnv(contents []byte) ([]byte, error) {
-	var found []byte
-	for _, line := range bytes.Split(contents, []byte{'\n'}) {
-		line = bytes.TrimSpace(line)
-		if bytes.HasPrefix(line, []byte("ANVIL_IDENTITY_WIF=")) {
-			if found != nil {
-				return nil, errors.New("node env file contains more than one identity WIF")
-			}
-			found = append([]byte(nil), bytes.TrimSpace(bytes.TrimPrefix(line, []byte("ANVIL_IDENTITY_WIF=")))...)
-		}
+	values, _, err := parseIdentityEnv(contents, false)
+	if err != nil {
+		return nil, err
 	}
-	if len(found) == 0 {
-		return nil, errors.New("node env file has no ANVIL_IDENTITY_WIF")
-	}
-	return found, nil
+	defer values.wipe()
+	return append([]byte(nil), values.WIF...), nil
 }
 
 func identityModeFromConfig(contents []byte) (string, error) {
-	var decoded struct {
-		Node struct {
-			Mode string `toml:"mode"`
-		} `toml:"node"`
-	}
-	if _, err := toml.NewDecoder(bytes.NewReader(contents)).Decode(&decoded); err != nil {
-		return "", errors.New("node config is not valid TOML")
+	decoded, err := config.Parse(contents)
+	if err != nil {
+		return "", errors.New("node config is not valid")
 	}
 	mode := normalizedIdentityMode(decoded.Node.Mode)
 	if mode != "standard" && mode != "gateway" {

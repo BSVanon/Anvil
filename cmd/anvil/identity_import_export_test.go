@@ -121,7 +121,7 @@ func TestIdentityImportRejectionsWriteNothing(t *testing.T) {
 		{"KDF bounds", badKDF, testIdentityPassphrase, "safe bounds"},
 		{"path escape", escape, testIdentityPassphrase, "'..'"},
 		{"WIF mismatch", mismatch, testIdentityPassphrase, "does not match"},
-		{"mode mismatch", mode, testIdentityPassphrase, "mode mismatch"},
+		{"standard bundle with sites", mode, testIdentityPassphrase, "standard-mode"},
 	}
 	identityConfigRoot = target
 	for _, test := range tests {

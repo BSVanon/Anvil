@@ -34,7 +34,7 @@ func writeIdentityLayout(t *testing.T, root, node, mode, wif string, sites bool)
 		t.Fatal(err)
 	}
 	files := map[string][]byte{
-		"node-" + node + ".env":  []byte("# deployed identity\nANVIL_IDENTITY_WIF=" + wif + "\nEXTRA_SETTING=kept\n"),
+		"node-" + node + ".env":  []byte(identityEnvHeader + "ANVIL_IDENTITY_WIF=" + wif + "\nANVIL_TAAL_API_KEY=test-key\n"),
 		"node-" + node + ".toml": []byte(fmt.Sprintf("[node]\nname = %q\nmode = %q\napi_listen = %q\n\n# operator settings\n", "test-"+node, mode, "127.0.0.1:9333")),
 	}
 	if sites {
@@ -59,14 +59,24 @@ func installIdentityTestSeams(t *testing.T) {
 	oldRoot, oldNow := identityConfigRoot, identityNow
 	oldRootCheck := identityRootCheck
 	oldRestart, oldVerify := identityRestart, identityVerify
+	oldWrite, oldSitesOwner, oldApplyOwner := identityWriteTarget, identitySitesOwner, identityApplyOwner
 	identityRootCheck = func() error { return nil }
 	identityNow = func() time.Time { return time.Date(2026, 11, 27, 12, 34, 56, 789, time.UTC) }
 	identityRestart = func(string) error { return nil }
 	identityVerify = func([]byte, string) error { return nil }
+	identityWriteTarget = writeIdentityTarget
+	identityApplyOwner = applyIdentityOwner
+	ownerInfo, err := os.Stat(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	testOwner := identityOwnerFromInfo(ownerInfo)
+	identitySitesOwner = func() (identityOwner, error) { return testOwner, nil }
 	t.Cleanup(func() {
 		identityConfigRoot, identityNow = oldRoot, oldNow
 		identityRootCheck = oldRootCheck
 		identityRestart, identityVerify = oldRestart, oldVerify
+		identityWriteTarget, identitySitesOwner, identityApplyOwner = oldWrite, oldSitesOwner, oldApplyOwner
 	})
 }
 
