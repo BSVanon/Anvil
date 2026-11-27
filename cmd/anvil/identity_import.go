@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 )
 
 var (
@@ -324,12 +323,6 @@ func atomicIdentityWrite(path string, contents []byte, mode os.FileMode) (err er
 		return err
 	}
 	return syncIdentityDir(filepath.Dir(path))
-}
-
-func applyIdentityOwner(f *os.File, info os.FileInfo) {
-	if stat, ok := info.Sys().(*syscall.Stat_t); ok {
-		_ = f.Chown(int(stat.Uid), int(stat.Gid))
-	}
 }
 
 func applyNewSitesOwner(f *os.File, path string) {
