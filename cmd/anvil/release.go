@@ -22,7 +22,7 @@ func cmdRelease(args []string) {
 
 func runReleaseCommand(args []string, out io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("usage: anvil release <keygen|sign|verify|keys>")
+		return errors.New("usage: anvil release <keygen|sign|verify|verify-chain|publish|keys>")
 	}
 	switch args[0] {
 	case "keygen":
@@ -31,6 +31,10 @@ func runReleaseCommand(args []string, out io.Writer) error {
 		return releaseSign(args[1:], out)
 	case "verify":
 		return releaseVerify(args[1:], out)
+	case "verify-chain":
+		return releaseVerifyChain(args[1:], out)
+	case "publish":
+		return releasePublish(args[1:], out)
 	case "keys":
 		return releaseKeys(args[1:], out)
 	default:

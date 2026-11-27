@@ -1,0 +1,121 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/BSVanon/Anvil/internal/releasechain"
+	"github.com/BSVanon/Anvil/internal/txsource"
+	anvilversion "github.com/BSVanon/Anvil/internal/version"
+)
+
+type chainUpgradeOptions struct {
+	installDir    string
+	check         bool
+	force         bool
+	healthTimeout time.Duration
+}
+
+type chainUpgradeDeps struct {
+	chainVerifyDeps
+	current       string
+	binaryName    func() string
+	beforeInstall func()
+	lock          func(string) (func(), bool, error)
+	chmod         func(string, os.FileMode) error
+	apply         func(string, upgradeApplyOptions) (upgradeApplyResult, error)
+}
+
+func upgradeVersionAllowed(current, target string, force bool) bool {
+	latestClean := strings.TrimPrefix(target, "v")
+	if !versionNewerOrEqual(current, latestClean) || force {
+		return true
+	}
+	if current == latestClean {
+		fmt.Printf("  Already on %s (latest). Use --force to reinstall.\n", current)
+	} else {
+		fmt.Printf("  Current %s is ahead of release %s. Use --force to downgrade.\n", current, target)
+	}
+	return false
+}
+
+func upgradeFromChain(txid string, opts chainUpgradeOptions) error {
+	if !txsource.ValidTxid(txid) {
+		return errors.New("manifest txid must be 64 lowercase hex characters")
+	}
+	verifyDeps, err := productionChainVerifyDeps()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), binaryRequestLimit)
+	defer cancel()
+	return runUpgradeFromChain(ctx, txid, opts, chainUpgradeDeps{chainVerifyDeps: verifyDeps, current: anvilversion.Version, binaryName: binaryName, beforeInstall: assertRoot, lock: acquireUpgradeLock, chmod: os.Chmod, apply: applyVerifiedUpgrade})
+}
+
+func runUpgradeFromChain(ctx context.Context, txid string, opts chainUpgradeOptions, deps chainUpgradeDeps) error {
+	manifest, signer, err := fetchVerifiedManifest(ctx, txid, deps.chainVerifyDeps)
+	if err != nil {
+		return err
+	}
+	if deps.binaryName == nil || deps.lock == nil || deps.chmod == nil || deps.apply == nil {
+		return errors.New("chain upgrade dependencies are incomplete")
+	}
+	name := deps.binaryName()
+	var selected *releasechain.ManifestBinary
+	for i := range manifest.Binaries {
+		if manifest.Binaries[i].Name == name {
+			selected = &manifest.Binaries[i]
+			break
+		}
+	}
+	if selected == nil {
+		return fmt.Errorf("manifest has no binary for this platform (%s)", name)
+	}
+	// The manifest's signature already vouches for its tag, so an install
+	// settles the version, root and lock, as the GitHub path does, before it
+	// downloads any part.
+	current := deps.current
+	if !opts.check {
+		if !upgradeVersionAllowed(current, manifest.Tag, opts.force) {
+			return nil
+		}
+		if deps.beforeInstall != nil {
+			deps.beforeInstall()
+		}
+		unlock, acquired, err := deps.lock(productionAutoUpdatePaths.lockPath)
+		if err != nil {
+			return fmt.Errorf("take upgrade lock: %w", err)
+		}
+		if !acquired {
+			return errors.New("another anvil upgrade is running; try again when it finishes")
+		}
+		defer unlock()
+	}
+	verified, err := releasechain.VerifyBinaryParts(ctx, deps.fetcher, *selected, "")
+	if err != nil {
+		return err
+	}
+	defer verified.Cleanup()
+	fmt.Printf("  tag: %s\n  signer: %s\n  binary: %s (%d bytes, %s)\n", manifest.Tag, publicKeyHex(signer), selected.Name, verified.Size, verified.SHA256)
+	if opts.check {
+		return nil
+	}
+	if err := deps.chmod(verified.Path, 0755); err != nil {
+		return fmt.Errorf("make verified binary executable: %w", err)
+	}
+	fmt.Println("=== Anvil Upgrade (on chain) ===")
+	applied, err := deps.apply(verified.Path, upgradeApplyOptions{current: current, target: manifest.Tag, installDir: opts.installDir, healthTimeout: opts.healthTimeout})
+	if err != nil {
+		return err
+	}
+	if !applied.doctorWarnings {
+		fmt.Printf("\n  Upgrade complete: %s → %s\n\n", current, manifest.Tag)
+	} else {
+		fmt.Printf("\n  Upgrade partial: binary is %s but some issues need manual follow-up\n\n", manifest.Tag)
+	}
+	return nil
+}

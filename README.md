@@ -125,6 +125,12 @@ If a downloaded binary cannot run its help check, or if the old binary is cleanl
 
 JSON status contains `enabled`, `delay_seconds`, `current_version`, and `next_run`; `next_run` is an RFC3339 time or null. `last_run` contains `at`, `result`, `release`, `eligible_at`, and `message`. `last_installed` contains the release and installation time. `skipped_releases` contains up to the 20 newest release, reason, and time records. `needs_attention` contains its reason and time. The last-run result is one of `up_to_date`, `waiting`, `held_major`, `skipped`, `backing_off`, `busy`, `installed`, `installed_with_warnings`, `failed`, or `needs_attention`. The three optional objects are null until they have something to report.
 
+### Releases on chain
+
+Every signed release can also be retrieved by its on-chain manifest transaction ID. `anvil release verify-chain <manifest-txid>` downloads and verifies every release binary without installing anything; add `--out <dir>` to keep the verified binaries. `sudo anvil upgrade --from-chain <manifest-txid>` verifies and installs the binary for the current platform, while `--check` verifies it without installing.
+
+The on-chain path applies the same compiled-in release-key signature check and signed SHA-256 checks as the GitHub path. Transactions are fetched through Anvil's default transaction sources, so an operator can upgrade by manifest txid when GitHub is unavailable.
+
 ## anvil-mesh SDK
 
 ```bash

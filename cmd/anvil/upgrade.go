@@ -3,7 +3,6 @@ package main
 import (
 	"flag"
 	"fmt"
-	"strings"
 	"time"
 
 	anvilversion "github.com/BSVanon/Anvil/internal/version"
@@ -29,10 +28,20 @@ func cmdUpgrade(args []string) {
 	check := fs.Bool("check", false, "check for updates without installing")
 	force := fs.Bool("force", false, "install even if already on the latest version")
 	allowUnsigned := fs.Bool("allow-unsigned", false, "bypass release signature verification (unsafe)")
+	fromChain := fs.String("from-chain", "", "install the release identified by an on-chain manifest txid")
 	healthTimeout := fs.Duration("health-timeout", 300*time.Second, "maximum time to wait for restarted service APIs")
 	_ = fs.Parse(args)
 	if *healthTimeout <= 0 {
 		fatal("--health-timeout must be greater than zero")
+	}
+	if *fromChain != "" {
+		if flagWasSet(args, "version") || flagWasSet(args, "allow-unsigned") {
+			fatal("--from-chain cannot be combined with --version or --allow-unsigned")
+		}
+		if err := upgradeFromChain(*fromChain, chainUpgradeOptions{installDir: *installDir, check: *check, force: *force, healthTimeout: *healthTimeout}); err != nil {
+			fatal(err.Error())
+		}
+		return
 	}
 
 	current := anvilversion.Version
@@ -44,13 +53,7 @@ func cmdUpgrade(args []string) {
 		return
 	}
 
-	latestClean := strings.TrimPrefix(latest, "v")
-	if versionNewerOrEqual(current, latestClean) && !*force {
-		if current == latestClean {
-			fmt.Printf("  Already on %s (latest). Use --force to reinstall.\n", current)
-		} else {
-			fmt.Printf("  Current %s is ahead of release %s. Use --force to downgrade.\n", current, latest)
-		}
+	if !upgradeVersionAllowed(current, latest, *force) {
 		return
 	}
 

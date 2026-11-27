@@ -10,6 +10,7 @@ require (
 	github.com/bsv-blockchain/go-overlay-services v1.3.1
 	github.com/bsv-blockchain/go-sdk v1.7.8
 	github.com/bsv-blockchain/go-wallet-toolbox v0.183.6
+	github.com/klauspost/compress v1.18.6
 	github.com/libsv/go-p2p v0.3.3
 	github.com/syndtr/goleveldb v1.0.0
 	golang.org/x/crypto v0.59.0
@@ -39,7 +40,6 @@ require (
 	github.com/jackc/puddle/v2 v2.2.2 // indirect
 	github.com/jinzhu/inflection v1.0.0 // indirect
 	github.com/jinzhu/now v1.1.5 // indirect
-	github.com/klauspost/compress v1.18.6 // indirect
 	github.com/mattn/go-isatty v0.0.22 // indirect
 	github.com/mattn/go-sqlite3 v1.14.44 // indirect
 	github.com/montanaflynn/stats v0.9.0 // indirect

@@ -60,7 +60,26 @@ dist/anvil-linux-amd64 release verify --tag vX.Y.Z dist/checksums.txt dist/check
 
 Use the host-native release binary if the release host is not amd64.
 
-### 5. Update every hardcoded version/install pin
+### 5. Publish the signed release on chain
+
+Use a separate, disposable funding key. Never fund or pass the offline release-signing key.
+
+1. Plan the transactions and print the exact funding requirement:
+   ```bash
+   anvil release publish --tag vX.Y.Z --dir dist --funding-key <funding-key-file>
+   ```
+2. Send the printed number of satoshis to the printed funding address. The funding address must be separate from the release-signing key.
+3. Publish using the funding transaction from that payment:
+   ```bash
+   anvil release publish --tag vX.Y.Z --dir dist --funding-key <funding-key-file> --funding-tx <txid>
+   ```
+4. Verify the resulting manifest and all binaries:
+   ```bash
+   anvil release verify-chain <manifest-txid>
+   ```
+5. Put the manifest txid in the GitHub release notes.
+
+### 6. Update every hardcoded version/install pin
 
 The `Version` constant from step 1 is the single source of truth for the
 running binary, but these files separately hardcode the release tag as a
@@ -76,9 +95,9 @@ of them point at the same new `vX.Y.Z` tag:
 - **`docs/operator/gateway.md`** — the gateway-install one-liner in its "Install" section.
 - **`RELEASING.md`** (this file) — the "For operators who want maximum security" section below hardcodes a pinned curl one-liner and a `git checkout` example; both must track the release you're cutting, not stay on the previous one.
 
-Steps 6–8 below keep the `vX.Y.Z` placeholder because they describe the release process itself, not a specific file to edit.
+Steps 7–9 below keep the `vX.Y.Z` placeholder because they describe the release process itself, not a specific file to edit.
 
-### 6. Commit, tag, push
+### 7. Commit, tag, push
 
 ```bash
 git add -A
@@ -87,17 +106,17 @@ git tag -a vX.Y.Z -m "vX.Y.Z: <summary>"
 git push origin main --tags
 ```
 
-### 7. Create GitHub Release
+### 8. Create GitHub Release
 
 ```bash
 gh release create vX.Y.Z dist/anvil-linux-amd64 dist/anvil-linux-arm64 dist/checksums.txt dist/checksums.txt.sig \
   --title "vX.Y.Z" \
-  --notes "Release notes here"
+  --notes "Release notes here (on-chain manifest: <manifest-txid>)"
 ```
 
 Upload all four files: both binaries, `checksums.txt`, and `checksums.txt.sig`.
 
-### 8. Verify the install works
+### 9. Verify the install works
 
 On a clean machine (or VM):
 
