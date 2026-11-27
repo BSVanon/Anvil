@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
+	"runtime/debug"
 
 	"github.com/BSVanon/Anvil/internal/ordtrack"
 	"github.com/BSVanon/Anvil/internal/spv"
@@ -24,6 +26,7 @@ type trackSource struct {
 	fetcher proofFetcher // nil: no tx-status path
 	rawTx   func(ctx context.Context, txid string) ([]byte, error)
 	headers chaintracker.ChainTracker
+	logger  *slog.Logger // nil: slog.Default()
 }
 
 // proofReader is the part of spv.ProofStore the tracker uses.
@@ -80,7 +83,7 @@ func (s *trackSource) lookup(ctx context.Context, txid string) (*transaction.Tra
 	if !st.Mined {
 		return nil, ordtrack.Status{Known: true}, nil
 	}
-	beef, _, err := s.fetcher.FetchBEEF(txid)
+	beef, err := s.fetchBEEF(txid)
 	if err != nil {
 		return nil, ordtrack.Status{Known: true}, nil
 	}
@@ -89,6 +92,28 @@ func (s *trackSource) lookup(ctx context.Context, txid string) (*transaction.Tra
 		return nil, ordtrack.Status{Known: true}, nil
 	}
 	return tx, minedStatus(tx), nil
+}
+
+// fetchBEEF is the fetcher's FetchBEEF behind a panic recover. A panic
+// inside it, such as an upstream reply reaching code that does not expect
+// it, becomes this one txid's error, logged with its stack, so the loop
+// calling lookup (the version tracker's, or a certificate spend check)
+// keeps running and the txid is checked again later, like any other failed
+// fetch.
+func (s *trackSource) fetchBEEF(txid string) (beef []byte, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			logger := s.logger
+			if logger == nil {
+				logger = slog.Default()
+			}
+			logger.Error("fetching a transaction's proof panicked; treating it as not yet proven",
+				"txid", txid, "panic", p, "stack", string(debug.Stack()))
+			beef, err = nil, fmt.Errorf("fetch BEEF panicked: %v", p)
+		}
+	}()
+	beef, _, err = s.fetcher.FetchBEEF(txid)
+	return beef, err
 }
 
 // proven returns beef's subject when it is txid with a merkle path that
