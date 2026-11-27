@@ -76,6 +76,9 @@ func main() {
 		case "gateway":
 			cmdGateway(os.Args[2:])
 			return
+		case "identity":
+			cmdIdentity(os.Args[2:])
+			return
 		case "version", "--version", "-v":
 			// Minimal output so diagnostics.BinaryVersion() can parse the
 			// on-disk binary's version without starting the full node.

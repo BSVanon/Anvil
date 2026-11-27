@@ -119,6 +119,37 @@ When enforcing its content-scope limits, the gateway scans the origin and latest
 keeps its `content_scope` in every mode, `"off"` included. On a `"scoped"` gateway the API
 host serves the sites' scope as well. See [Which Content the API Serves](content-serving.md).
 
+## Replacing a server without changing identity
+
+Create an encrypted identity bundle while the old server is still available:
+
+```sh
+sudo anvil identity export --out /secure/anvil-a.identity --node a
+```
+
+The command asks twice for a passphrase of at least 12 characters. Automation
+may pass its first stdin line with `--passphrase-stdin`. The bundle contains
+the node identity WIF, `node-a.env`, `node-a.toml` (including gateway peers),
+and `gateway-sites.conf` when present. It never contains data directories,
+wallet records, logs, or TLS/ACME keys and certificates. Move wallet funds
+before replacement if the node holds funds; the identity alone cannot restore
+the wallet's transaction and output records.
+
+On a freshly deployed replacement, deploy the same mode first, copy the bundle
+there, and import it:
+
+```sh
+sudo anvil deploy --mode gateway # use the old node's mode
+sudo anvil identity import /secure/anvil-a.identity
+```
+
+Import shows both public keys and requires typing `REPLACE` (`--yes` is the
+non-interactive acknowledgement). Existing files are retained as
+`.replaced-<UTC timestamp>` backups before replacement. Import restarts the
+service and verifies the imported key through the local `/status` endpoint.
+Keep the old server off permanently afterward: two live nodes with one identity
+confuse the mesh. Headers and indexes rebuild in the fresh data directory.
+
 ## TLS and ACME
 
 Gateway mode starts HTTPS on `[gateway] https_listen` (default `:443`) and an

@@ -98,6 +98,7 @@ func testServerNoAuth(t *testing.T) *Server {
 
 func TestStatusEndpoint(t *testing.T) {
 	srv := testServer(t)
+	srv.identityPub = "02imported-identity"
 	req := httptest.NewRequest("GET", "/status", nil)
 	w := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(w, req)
@@ -110,6 +111,9 @@ func TestStatusEndpoint(t *testing.T) {
 	json.NewDecoder(w.Body).Decode(&resp)
 	if resp["node"] != "anvil" {
 		t.Fatalf("expected node=anvil, got %v", resp["node"])
+	}
+	if resp["identity_key"] != "02imported-identity" {
+		t.Fatalf("expected /status identity_key, got %v", resp["identity_key"])
 	}
 	h := resp["headers"].(map[string]interface{})
 	if h["height"].(float64) != 0 {

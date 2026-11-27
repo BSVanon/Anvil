@@ -29,6 +29,9 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		"version": version.Version,
 		"headers": headersInfo,
 	}
+	if s.identityPub != "" {
+		resp["identity_key"] = s.identityPub
+	}
 	if spvInfo, spvWarnings := s.buildSPVStatus(); len(spvInfo) > 0 {
 		resp["spv"] = spvInfo
 		warnings = append(warnings, spvWarnings...)

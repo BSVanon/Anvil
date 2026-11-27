@@ -56,6 +56,8 @@ func cmdHelp(args []string) {
 	fmt.Printf("    %ssudo systemctl restart anvil-a%s                Restart\n", cyan, nc)
 	fmt.Printf("    %ssudo systemctl stop anvil-a%s                   Stop\n", cyan, nc)
 	fmt.Printf("    %ssudo anvil doctor%s                             Diagnostics\n", cyan, nc)
+	fmt.Printf("    %ssudo anvil identity export --out FILE%s         Encrypted identity backup\n", cyan, nc)
+	fmt.Printf("    %ssudo anvil identity import FILE%s               Replace identity + settings\n", cyan, nc)
 	fmt.Println()
 	fmt.Printf("  %s─────────────────────────────────────────────────────%s\n", dim, nc)
 	fmt.Println()
