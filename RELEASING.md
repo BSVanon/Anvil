@@ -47,9 +47,9 @@ The `Version` constant from step 1 is the single source of truth for the
 running binary, but these files separately hardcode the release tag as a
 literal string and are not derived from it. Find them with
 `git grep -n "<previous version, e.g. 3.4.0>"` and update each by hand so all
-three point at the same new `vX.Y.Z` tag:
+of them point at the same new `vX.Y.Z` tag:
 
-- **`README.md`** — the one-liner install command in the "Install" section:
+- **`README.md`** — the one-liner install command in the "Install" section, and the fully unattended example further down (its curl line ends in `\`):
   ```bash
   curl -fsSL https://raw.githubusercontent.com/BSVanon/Anvil/vX.Y.Z/scripts/install.sh | sudo bash
   ```
