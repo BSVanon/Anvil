@@ -9,8 +9,8 @@ import (
 	"github.com/BurntSushi/toml"
 )
 
-// captureLog collects the standard logger's output until the test ends.
-func captureLog(t *testing.T) *strings.Builder {
+// captureStdLog collects the standard logger's output until the test ends.
+func captureStdLog(t *testing.T) *strings.Builder {
 	t.Helper()
 	var logged strings.Builder
 	log.SetOutput(&logged)
@@ -19,7 +19,7 @@ func captureLog(t *testing.T) *strings.Builder {
 }
 
 func TestLoadContentServeDefaultsToAll(t *testing.T) {
-	logged := captureLog(t)
+	logged := captureStdLog(t)
 	cfg, err := Load(writeTestConfig(t, t.TempDir(), "[node]\nname = \"test\"\n"))
 	if err != nil {
 		t.Fatal(err)
@@ -37,7 +37,7 @@ func TestLoadContentServeDefaultsToAll(t *testing.T) {
 func TestLoadContentServeValues(t *testing.T) {
 	upper := strings.Repeat("AB", 32)
 	for _, mode := range []string{ContentServeAll, ContentServeScoped, ContentServeOff} {
-		logged := captureLog(t)
+		logged := captureStdLog(t)
 		cfg, err := Load(writeTestConfig(t, t.TempDir(), `
 [content]
 serve = "`+mode+`"
@@ -81,7 +81,7 @@ func TestLoadContentAllowOriginsRefusesNonOutpoints(t *testing.T) {
 // through the standard logger — the same channel the allow_origins/serve
 // mismatch above already warns on.
 func TestLoadWarnsOnUnknownContentKey(t *testing.T) {
-	logged := captureLog(t)
+	logged := captureStdLog(t)
 	cfg, err := Load(writeTestConfig(t, t.TempDir(), "[content]\nserv = \"off\"\n"))
 	if err != nil {
 		t.Fatal(err)
@@ -103,7 +103,7 @@ func TestLoadNoUnknownContentKeyWarningWhenNotApplicable(t *testing.T) {
 		"[node]\nnam = \"test\"\n",
 	}
 	for _, body := range cases {
-		logged := captureLog(t)
+		logged := captureStdLog(t)
 		if _, err := Load(writeTestConfig(t, t.TempDir(), body)); err != nil {
 			t.Fatalf("%q: %v", body, err)
 		}
