@@ -116,6 +116,103 @@ func TestPreflightPlainOptionsIsUnchanged(t *testing.T) {
 	}
 }
 
+func TestPreflightPreservesServeMuxSemantics(t *testing.T) {
+	srv := testServer(t)
+	srv.Mux().HandleFunc("POST /tree/", func(http.ResponseWriter, *http.Request) {})
+	srv.Mux().HandleFunc("GET example.test/hostonly", func(http.ResponseWriter, *http.Request) {})
+	srv.Mux().HandleFunc("GET /headonly", func(http.ResponseWriter, *http.Request) {})
+	srv.Mux().HandleFunc("OPTIONS /optown", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("X-Own-Options", "kept")
+	})
+
+	for _, tc := range []struct {
+		name            string
+		path            string
+		requestedMethod string
+		host            string
+		wantStatus      int
+		wantLocation    string
+		wantOwnHeader   string
+	}{
+		{
+			name:            "unclean path keeps mux redirect",
+			path:            "/x/../broadcast",
+			requestedMethod: http.MethodPost,
+			wantStatus:      http.StatusTemporaryRedirect,
+			wantLocation:    "/broadcast",
+		},
+		{
+			name:            "missing trailing slash keeps method not allowed",
+			path:            "/tree",
+			requestedMethod: http.MethodPost,
+			wantStatus:      http.StatusMethodNotAllowed,
+		},
+		{
+			name:            "present trailing slash is answered",
+			path:            "/tree/",
+			requestedMethod: http.MethodPost,
+			wantStatus:      http.StatusNoContent,
+		},
+		{
+			name:            "matching host is answered",
+			path:            "/hostonly",
+			requestedMethod: http.MethodGet,
+			host:            "example.test",
+			wantStatus:      http.StatusNoContent,
+		},
+		{
+			name:            "other host keeps not found",
+			path:            "/hostonly",
+			requestedMethod: http.MethodGet,
+			host:            "other.test",
+			wantStatus:      http.StatusNotFound,
+		},
+		{
+			name:            "head is served by get pattern",
+			path:            "/headonly",
+			requestedMethod: http.MethodHead,
+			wantStatus:      http.StatusNoContent,
+		},
+		{
+			name:            "lowercase method keeps method not allowed",
+			path:            "/headonly",
+			requestedMethod: "get",
+			wantStatus:      http.StatusMethodNotAllowed,
+		},
+		{
+			name:       "empty requested method keeps plain options",
+			path:       "/broadcast",
+			wantStatus: http.StatusMethodNotAllowed,
+		},
+		{
+			name:            "explicit options route keeps own answer",
+			path:            "/optown",
+			requestedMethod: http.MethodPost,
+			wantStatus:      http.StatusOK,
+			wantOwnHeader:   "kept",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := preflightRequest(tc.requestedMethod, tc.path, nil)
+			if tc.host != "" {
+				r.Host = tc.host
+			}
+			w := httptest.NewRecorder()
+			srv.Handler().ServeHTTP(w, r)
+
+			if w.Code != tc.wantStatus {
+				t.Fatalf("status = %d, want %d", w.Code, tc.wantStatus)
+			}
+			if got := w.Header().Get("Location"); got != tc.wantLocation {
+				t.Fatalf("Location = %q, want %q", got, tc.wantLocation)
+			}
+			if got := w.Header().Get("X-Own-Options"); got != tc.wantOwnHeader {
+				t.Fatalf("X-Own-Options = %q, want %q", got, tc.wantOwnHeader)
+			}
+		})
+	}
+}
+
 func TestCorsRealRequestsKeepAllowOrigin(t *testing.T) {
 	srv := testServer(t)
 	for _, tc := range []struct {
