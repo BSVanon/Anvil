@@ -570,9 +570,12 @@ The `headers` object in `/status` and `/stats` carries, beside `height`,
 - `rules` — `{mode, violations, last_violation, damage}`. `mode` is
   `enforce` (the default: a header that breaks the proof-of-work limit, the
   checkpoint or the difficulty floor is rejected) or `observe` (`[bsv]
-  header_rules_enforce = false`: such a header is kept and counted in
-  `violations`, with the latest in `last_violation`
-  `{height, hash, rule, error, at}`; any violation adds a warning). `damage`
+  header_rules_enforce = false`: such a header is kept and counted once in
+  `violations`, however many rules it broke, with the latest in
+  `last_violation` `{height, hash, rule, error, at}`, whose `rule` lists
+  every rule that header broke, comma-separated, in the order checked:
+  `target_range`, `checkpoint`, `difficulty_floor`; any violation adds a
+  warning). `damage`
   `{height, kind, error, at}` is the latest stored header below a new batch
   that the rules could not use: `missing`, `unreadable`, `undecodable`, or
   `unlinked` (not the block the header above it links to). The rules skip
@@ -584,7 +587,8 @@ The `error` in `checkpoint`, `last_violation` and `damage`, and the warnings
 that quote it, is a fixed vocabulary, never the raw error, so a storage error
 never shows a file name or path; the node log has the full error.
 `last_violation.error` is `target out of range`, `checkpoint mismatch` or
-`work below the difficulty floor`. `checkpoint.error` and `damage.error` are
+`work below the difficulty floor`, or several of them joined by `; ` when the
+header broke more than one rule. `checkpoint.error` and `damage.error` are
 `no header stored at this height`, `stored header cannot be decoded` or
 `storage read error (see the node log)`; `damage.error` can also be `stored
 header is not the block the header above it links to` (kind `unlinked`).

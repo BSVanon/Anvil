@@ -72,6 +72,35 @@ func TestObserveModeKeepsFloorViolation(t *testing.T) {
 	}
 }
 
+// TestObserveModeCountsHeadersNotRules: a header that breaks two rules is one
+// violation. Above the checkpoint, a positive target past the proof-of-work
+// limit (bits 0xff123456) is kept as v3.6.2 kept it, and its zero work also
+// breaks the difficulty floor: /status counts one header and names both
+// rules, and the log line names both for that one header.
+func TestObserveModeCountsHeadersNotRules(t *testing.T) {
+	c := loadRealChain(t)
+	logs := captureLog(t)
+	s := openSeededStore(t, productionStore, c.first, c.span(c.first, 976500))
+	s.SetRulesEnforced(false)
+	hdr := *c.at(976501)
+	hdr.Bits = 0xff123456
+	if err := s.AddHeaders(976501, []*wire.BlockHeader{&hdr}); err != nil {
+		t.Fatalf("observe mode must keep the header: %v", err)
+	}
+	st := s.RulesStatus()
+	v := st.LastViolation
+	wantRule := ruleTargetRange + "," + ruleFloor
+	wantErr := publicRuleText[ruleTargetRange] + "; " + publicRuleText[ruleFloor]
+	if st.Violations != 1 || v == nil || v.Height != 976501 || v.Hash != hdr.BlockHash().String() ||
+		v.Rule != wantRule || v.Error != wantErr {
+		t.Fatalf("rules status %+v (last %+v), want 1 violation at 976501 by %q (%q)", st, v, wantRule, wantErr)
+	}
+	if out := logs.String(); strings.Count(out, logRuleKept) != 1 || !strings.Contains(out, "rule="+wantRule) ||
+		!strings.Contains(out, "in_batch=1") {
+		t.Fatalf("want one WARN line naming both rules of one header:\n%s", out)
+	}
+}
+
 // TestObserveModeTargetRange: in observe mode a target past the
 // proof-of-work limit is kept and counted, as v3.6.2 kept it, but the store
 // still rejects what v3.6.2 rejected: a target of zero or below, and a hash

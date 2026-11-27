@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 
@@ -19,7 +20,7 @@ import (
 // instead: an ERROR log line, a /status warning, and an `anvil doctor` offer
 // to rebuild the header store.
 
-// Rule names, as RuleViolation.Rule reports them.
+// Rule names, as RuleViolation.Rule lists them.
 const (
 	ruleTargetRange = "target_range"     // ErrTargetOutOfRange
 	ruleCheckpoint  = "checkpoint"       // ErrCheckpointMismatch
@@ -87,7 +88,8 @@ type RulesStatus struct {
 	// which it is kept and counted as a violation.
 	Mode string `json:"mode"`
 	// Violations counts the headers stored in observe mode that broke a
-	// rule; LastViolation is the most recent.
+	// rule, once per header however many rules it broke; LastViolation is
+	// the most recent.
 	Violations    uint64         `json:"violations"`
 	LastViolation *RuleViolation `json:"last_violation,omitempty"`
 	// Damage is the most recent damage found in the stored headers the
@@ -96,13 +98,18 @@ type RulesStatus struct {
 	Damage *StoreDamage `json:"damage,omitempty"`
 }
 
-// RuleViolation describes a header stored in observe mode that broke a rule.
+// RuleViolation describes a header stored in observe mode that broke one or
+// more rules.
 type RuleViolation struct {
 	Height uint32 `json:"height"`
 	Hash   string `json:"hash"`
-	Rule   string `json:"rule"`  // "target_range", "checkpoint" or "difficulty_floor"
-	Error  string `json:"error"` // fixed text (publicErrorText); the log has the full error
-	At     string `json:"at"`
+	// Rule lists every rule the header broke, comma-separated, in the order
+	// they are checked: "target_range", "checkpoint", "difficulty_floor".
+	Rule string `json:"rule"`
+	// Error is the fixed text (publicErrorText) of each rule in Rule, joined
+	// by "; "; the log has the full errors.
+	Error string `json:"error"`
+	At    string `json:"at"`
 }
 
 // StoreDamage describes a stored header the rules could not use.
@@ -191,18 +198,49 @@ func (m *healthMonitor) recordDamage(d storeDamage) {
 	}
 }
 
-// recordViolations counts a stored batch's violations, keeps the last for
-// /status, and logs the first.
+// violatingHeader is one stored header and every rule it broke, in the order
+// the rules ran.
+type violatingHeader struct {
+	height uint32
+	hash   chainhash.Hash
+	rules  []string
+	public []string // publicErrorText of each error, for /status
+	full   []string // each full error, for the log
+}
+
+// groupViolations folds a batch's violations into one entry per header, in
+// the order the headers were checked, so a header that broke two rules is
+// still one header.
+func groupViolations(vs []ruleViolation) []violatingHeader {
+	var out []violatingHeader
+	at := make(map[chainhash.Hash]int)
+	for _, v := range vs {
+		i, ok := at[v.hash]
+		if !ok {
+			i = len(out)
+			at[v.hash] = i
+			out = append(out, violatingHeader{height: v.height, hash: v.hash})
+		}
+		out[i].rules = append(out[i].rules, v.rule)
+		out[i].public = append(out[i].public, publicErrorText(v.err))
+		out[i].full = append(out[i].full, v.err.Error())
+	}
+	return out
+}
+
+// recordViolations counts the headers in a stored batch that broke a rule,
+// once each, keeps the last for /status, and logs the first.
 func (m *healthMonitor) recordViolations(vs []ruleViolation) {
-	if len(vs) == 0 {
+	hs := groupViolations(vs)
+	if len(hs) == 0 {
 		return
 	}
 	m.mu.Lock()
 	now := m.now()
-	m.violations += uint64(len(vs))
-	last := vs[len(vs)-1]
-	m.lastViolation = &RuleViolation{Height: last.height, Hash: last.hash.String(), Rule: last.rule,
-		Error: publicErrorText(last.err), At: now.UTC().Format(time.RFC3339)}
+	m.violations += uint64(len(hs))
+	last := hs[len(hs)-1]
+	m.lastViolation = &RuleViolation{Height: last.height, Hash: last.hash.String(), Rule: strings.Join(last.rules, ","),
+		Error: strings.Join(last.public, "; "), At: now.UTC().Format(time.RFC3339)}
 	total := m.violations
 	logIt := m.lastViolLog.IsZero() || now.Sub(m.lastViolLog) >= mismatchLogInterval
 	if logIt {
@@ -210,10 +248,10 @@ func (m *healthMonitor) recordViolations(vs []ruleViolation) {
 	}
 	m.mu.Unlock()
 	if logIt {
-		first := vs[0]
+		first := hs[0]
 		m.warnf("header broke a header rule and was kept (observe mode: [bsv] header_rules_enforce = false)",
-			"height", first.height, "hash", first.hash.String(), "rule", first.rule, "error", first.err.Error(),
-			"in_batch", len(vs), "violations", total)
+			"height", first.height, "hash", first.hash.String(), "rule", strings.Join(first.rules, ","),
+			"error", strings.Join(first.full, "; "), "in_batch", len(hs), "violations", total)
 	}
 }
 
