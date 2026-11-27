@@ -2,7 +2,6 @@ package spendwatch
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -10,13 +9,17 @@ import (
 	"strconv"
 	"sync"
 	"time"
+
+	"github.com/BSVanon/Anvil/internal/txsource"
 )
 
 // WhatsOnChain's spent-output endpoint, GET {base}/tx/{txid}/{vout}/spent
 // (the "(Un)Spent Transaction Outputs" section of the WhatsOnChain API
 // docs). A spent output answers 200 with the spending input,
 // {"txid":"<spending txid>","vin":<input index>,"status":"confirmed"}; an
-// unspent one answers 404.
+// unspent one answers 404. The 200 body is parsed by
+// txsource.ParseWhatsOnChainSpent, the one parser internal/txsource's own
+// WhatsOnChain client uses too.
 const defaultWoCBase = "https://api.whatsonchain.com/v1/bsv/main"
 
 // maxSpentReplyBytes caps a spent-output reply. The real one is about a
@@ -27,13 +30,6 @@ const maxSpentReplyBytes = 64 << 10
 // the next request back when a caller sees it.
 var errRateLimited = errors.New("WhatsOnChain rate limit (429)")
 
-// spentReply is the spent-output endpoint's 200 body.
-type spentReply struct {
-	TxID   string `json:"txid"`
-	Vin    int    `json:"vin"`
-	Status string `json:"status"`
-}
-
 // answer is one spent-output lookup's result.
 type answer struct {
 	spent     bool
@@ -41,11 +37,13 @@ type answer struct {
 	confirmed bool
 }
 
-// limiter spaces every WhatsOnChain request this package makes, polls and
-// one-shot checks alike, at least gap apart, and holds them all back after a
-// 429: for the reply's Retry-After when it gives one, else for a backoff
-// that starts at backoffBase and doubles up to backoffMax, reset by the
-// next success.
+// limiter spaces every lookup a Watcher starts, polls and one-shot checks
+// alike and on either path (resolve waits on it once per lookup), at least
+// gap apart. After a 429 from the built-in WhatsOnChain client it also holds
+// them all back: for the reply's Retry-After when it gives one, else for a
+// backoff that starts at backoffBase and doubles up to backoffMax, reset by
+// that client's next success. A configured Providers' 429s are held back by
+// each provider's own gate instead.
 type limiter struct {
 	gap         time.Duration
 	backoffBase time.Duration
@@ -105,18 +103,17 @@ func (l *limiter) succeeded() {
 	l.mu.Unlock()
 }
 
-// wocClient asks WhatsOnChain whether an outpoint is spent.
+// wocClient asks WhatsOnChain whether an outpoint is spent: the built-in
+// client a Watcher uses when no Providers is configured.
 type wocClient struct {
 	base   string
 	client *http.Client
-	lim    *limiter
+	lim    *limiter // the Watcher's, shared
 }
 
-// spent looks up txid:vout through the limiter.
+// spent looks up txid:vout. resolve has already waited on the limiter for
+// this lookup; a 429 pushes the limiter's next slot back.
 func (c *wocClient) spent(ctx context.Context, txid string, vout uint32) (answer, error) {
-	if err := c.lim.wait(ctx); err != nil {
-		return answer{}, err
-	}
 	url := fmt.Sprintf("%s/tx/%s/%d/spent", c.base, txid, vout)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
@@ -145,15 +142,12 @@ func (c *wocClient) spent(ctx context.Context, txid string, vout uint32) (answer
 	if len(body) > maxSpentReplyBytes {
 		return answer{}, fmt.Errorf("spent reply exceeds %d bytes", maxSpentReplyBytes)
 	}
-	var r spentReply
-	if err := json.Unmarshal(body, &r); err != nil {
-		return answer{}, fmt.Errorf("decode spent reply: %w", err)
-	}
-	if !isTxid(r.TxID) {
-		return answer{}, fmt.Errorf("spent reply names no valid txid")
+	spender, confirmed, err := txsource.ParseWhatsOnChainSpent(body)
+	if err != nil {
+		return answer{}, err
 	}
 	c.lim.succeeded()
-	return answer{spent: true, txid: r.TxID, confirmed: r.Status == "confirmed"}, nil
+	return answer{spent: true, txid: spender, confirmed: confirmed}, nil
 }
 
 // retryAfter reads a Retry-After header given in seconds.
@@ -168,7 +162,9 @@ func retryAfter(v string) time.Duration {
 	return time.Duration(n) * time.Second
 }
 
-// isTxid reports whether s is 64 lowercase or uppercase hex characters.
+// isTxid reports whether s is 64 lowercase or uppercase hex characters:
+// the outpoint and Hint check, whose callers lowercase afterwards. A
+// provider's reply is checked by internal/txsource's parsers instead.
 func isTxid(s string) bool {
 	if len(s) != 64 {
 		return false

@@ -40,6 +40,9 @@ type trackingDeps struct {
 	envelopes   *envelope.Store
 	key         *ec.PrivateKey      // nil: verified tips are not published
 	providers   *txsource.Providers // nil: the spend watch's built-in WhatsOnChain client is used instead
+	// verifier is the process's one spend verifier (spendVerification);
+	// nil: one built over the tracker's own transaction source.
+	verifier func(ctx context.Context, outpoint, spendingTxid string) error
 }
 
 // wireTracking starts BRC-159 version tracking when [content] track_origins
@@ -75,13 +78,15 @@ func startTracking(ctx context.Context, cfg *config.Config, srv *api.Server, log
 	watchCfg.PollInterval = time.Duration(cfg.Content.SpendPollInterval) * time.Second
 	watchCfg.MaxWatched = cfg.Content.MaxWatchedOutpoints
 	watchCfg.Logger = logger
-	// A verified decision: Check and the poll loop require src's script
+	// A verified decision: Check and the poll loop require script
 	// verification before ever reporting a spend, through the same
 	// outside providers (and the same gate/429 back-off) every other
 	// caller in the process shares — see internal/spendwatch's doc.
-	watchCfg.Verifier = spendwatch.ScriptVerifier(src)
+	watchCfg.Verifier = d.verifier
+	if watchCfg.Verifier == nil {
+		watchCfg.Verifier = spendwatch.ScriptVerifier(src)
+	}
 	watchCfg.Providers = d.providers
-	watchCfg.ProviderOrder = cfg.Providers.Order
 	watch := spendwatch.New(watchCfg)
 	tracker, err := ordtrack.New(ordtrack.Config{
 		Path:             filepath.Join(cfg.Node.DataDir, "ordtrack"),
@@ -112,6 +117,7 @@ func startTracking(ctx context.Context, cfg *config.Config, srv *api.Server, log
 	unsubscribe := srv.SubscribeEnvelopes(ordtrack.TipTopic, tracker.HandleEnvelope)
 	srv.ContentServer().SetVersions(tracker, time.Duration(cfg.Gateway.RootMaxAge)*time.Second)
 	srv.SetTipCredential(tracker, tracker.Stats)
+	srv.SetSpendWatchStatus("tracking", watch.StatusCounters)
 	if !cfg.Gateway.Enabled {
 		// A gateway's set, these and its policy's origins, comes from its
 		// policyFollower; until then it keeps the set it had.
@@ -123,6 +129,7 @@ func startTracking(ctx context.Context, cfg *config.Config, srv *api.Server, log
 	return tracker, func() {
 		once.Do(func() {
 			srv.SetTipCredential(nil, nil)
+			srv.SetSpendWatchStatus("tracking", nil)
 			srv.ContentServer().SetVersions(nil, 0)
 			d.broadcaster.SetObserver(nil)
 			unsubscribe()

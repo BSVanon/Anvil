@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -35,14 +36,7 @@ func (s resolveTxSource) Tx(_ context.Context, txid string) (*transaction.Transa
 // TransactionSource serving both, for proving resolve (providers.go) only
 // ever reports a spend that actually verifies.
 func genuineSpend() (sourceTx, spendTx *transaction.Transaction, src resolveTxSource) {
-	sourceTx = transaction.NewTransaction()
-	sourceTx.AddOutput(&transaction.TransactionOutput{Satoshis: 1, LockingScript: &script.Script{script.OpTRUE}})
-	spendTx = transaction.NewTransaction()
-	spendTx.AddInput(&transaction.TransactionInput{
-		SourceTXID: sourceTx.TxID(), SourceTxOutIndex: 0,
-		UnlockingScript: &script.Script{}, SequenceNumber: transaction.DefaultSequenceNumber,
-	})
-	spendTx.AddOutput(&transaction.TransactionOutput{Satoshis: 1, LockingScript: &script.Script{script.OpTRUE}})
+	sourceTx, spendTx = spendPair(0, script.Script{script.OpTRUE}, script.Script{})
 	txs := map[string]*transaction.Transaction{
 		sourceTx.TxID().String(): sourceTx, spendTx.TxID().String(): spendTx,
 	}
@@ -141,142 +135,146 @@ func TestResolveFailsClosedWithNoVerifierConfigured(t *testing.T) {
 	}
 }
 
-// bananaBlocksSpentBody and bitailsUnspentBody match internal/txsource's
-// real reply shapes (see its providers_http.go), so these tests exercise
-// resolve through the exact same configured-Providers path production
-// wiring uses.
-func bananaBlocksSpentBody(spender string) string {
-	return `{"spent":true,"spentTxid":"` + spender + `","spendScope":"confirmed"}`
-}
-
-const bitailsUnspentBody = `{"status":"exists","spent":false}`
-
-// newStubProviders builds a *txsource.Providers configured for Bitails and
-// BananaBlocks, each pointed at its own stub server, in that order — an
-// order chosen so a second opinion (always the next name in order) lands
-// on BananaBlocks, the one of the two that can actually name a spender.
-func newStubProviders(t *testing.T, bitailsHandler, bananaHandler http.HandlerFunc) (*txsource.Providers, []string) {
-	t.Helper()
-	bitailsSrv := httptest.NewServer(bitailsHandler)
-	t.Cleanup(bitailsSrv.Close)
-	bananaSrv := httptest.NewServer(bananaHandler)
-	t.Cleanup(bananaSrv.Close)
-	order := []string{txsource.Bitails, txsource.BananaBlocks}
-	providers, err := txsource.NewProviders(order, txsource.URLOverrides{Bitails: bitailsSrv.URL, BananaBlocks: bananaSrv.URL}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return providers, order
-}
-
-func jsonHandler(body string) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(body))
-	}
-}
-
-// TestResolveTriesTheNextConfiguredProviderInOrder proves a provider with
-// nothing usable (Bitails' permanently-ambiguous "unknown") is skipped in
-// favor of the next configured provider, which answers with the genuine,
-// verifiable spend.
+// TestResolveTriesTheNextConfiguredProviderInOrder: a provider with nothing
+// usable (Bitails' "unknown", what it answers for a spent output) is passed
+// over for the next configured provider, whose genuine spend verifies.
 func TestResolveTriesTheNextConfiguredProviderInOrder(t *testing.T) {
 	source, spend, src := genuineSpend()
-	outpoint := source.TxID().String() + "_0"
+	stub := newProviderStub(t).
+		set(txsource.Bitails, answerSpentBy(spend.TxID().String())).
+		set(txsource.BananaBlocks, answerSpentBy(spend.TxID().String()))
+	w := New(Config{RequestGap: time.Millisecond, Verifier: ScriptVerifier(src), Providers: stub.providers(t, txsource.Bitails, txsource.BananaBlocks)})
 
-	providers, order := newStubProviders(t,
-		jsonHandler(`{"status":"unknown"}`),
-		jsonHandler(bananaBlocksSpentBody(spend.TxID().String())),
-	)
-	w := New(Config{Verifier: ScriptVerifier(src)})
-	w.SetProviders(providers, order)
-
-	got, by, err := w.Check(context.Background(), outpoint)
+	got, by, err := w.Check(context.Background(), source.TxID().String()+"_0")
 	if err != nil || !got || by != spend.TxID().String() {
 		t.Fatalf("got spent=%v by=%q err=%v, want the second provider's genuine spend", got, by, err)
 	}
 }
 
-// TestResolveSecondOpinionOverridesAnUnspentFirstAnswer proves a usable
-// "unspent" from the first provider still gets exactly one second opinion,
-// and that a verified spend from it wins.
+// TestResolveSecondOpinionOverridesAnUnspentFirstAnswer: a usable "unspent"
+// gets exactly one second opinion, and a verified spend from it wins.
 func TestResolveSecondOpinionOverridesAnUnspentFirstAnswer(t *testing.T) {
 	source, spend, src := genuineSpend()
-	outpoint := source.TxID().String() + "_0"
+	stub := newProviderStub(t).
+		set(txsource.Bitails, answerUnspent).
+		set(txsource.BananaBlocks, answerSpentBy(spend.TxID().String()))
+	w := New(Config{RequestGap: time.Millisecond, Verifier: ScriptVerifier(src), Providers: stub.providers(t, txsource.Bitails, txsource.BananaBlocks)})
 
-	bananaCalls := 0
-	providers, order := newStubProviders(t,
-		jsonHandler(bitailsUnspentBody),
-		func(w http.ResponseWriter, r *http.Request) {
-			bananaCalls++
-			jsonHandler(bananaBlocksSpentBody(spend.TxID().String()))(w, r)
-		},
-	)
-	w := New(Config{Verifier: ScriptVerifier(src)})
-	w.SetProviders(providers, order)
-
-	got, by, err := w.Check(context.Background(), outpoint)
+	got, by, err := w.Check(context.Background(), source.TxID().String()+"_0")
 	if err != nil || !got || by != spend.TxID().String() {
 		t.Fatalf("got spent=%v by=%q err=%v, want the second opinion's verified spend to override", got, by, err)
 	}
-	if bananaCalls != 1 {
-		t.Fatalf("a second opinion must ask exactly once, got %d calls", bananaCalls)
+	if n := stub.count(txsource.BananaBlocks); n != 1 {
+		t.Fatalf("a second opinion must ask exactly once, got %d calls", n)
 	}
 }
 
-// TestResolveSecondOpinionAgreeingLeavesUnspentStandingUncounted proves a
-// second opinion that itself has nothing usable (agrees, in effect) leaves
-// the first unspent answer standing, and is not counted as skipped — that
-// counter is specifically for a gate/pacing refusal.
+// TestResolveSecondOpinionAgreeingLeavesUnspentStandingUncounted: a second
+// opinion that agrees leaves the first "unspent" standing, uncounted.
 func TestResolveSecondOpinionAgreeingLeavesUnspentStandingUncounted(t *testing.T) {
 	source, _, src := genuineSpend()
-	outpoint := source.TxID().String() + "_0"
+	stub := newProviderStub(t).set(txsource.Bitails, answerUnspent).set(txsource.BananaBlocks, answerUnspent)
+	w := New(Config{RequestGap: time.Millisecond, Verifier: ScriptVerifier(src), Providers: stub.providers(t, txsource.Bitails, txsource.BananaBlocks)})
 
-	providers, order := newStubProviders(t, jsonHandler(bitailsUnspentBody), jsonHandler(`{"spent":false}`))
-	w := New(Config{Verifier: ScriptVerifier(src)})
-	w.SetProviders(providers, order)
-
-	before := w.SecondOpinionsSkipped()
-	spent, _, err := w.Check(context.Background(), outpoint)
+	spent, _, err := w.Check(context.Background(), source.TxID().String()+"_0")
 	if err != nil || spent {
 		t.Fatalf("got spent=%v err=%v, want unspent", spent, err)
 	}
-	if got := w.SecondOpinionsSkipped(); got != before {
-		t.Fatalf("SecondOpinionsSkipped = %d, want unchanged at %d", got, before)
+	if got := w.SecondOpinionsSkipped(); got != 0 {
+		t.Fatalf("SecondOpinionsSkipped = %d, want 0", got)
 	}
 }
 
-// TestResolveSecondOpinionSkippedForPacingIsCounted proves a second
-// opinion refused by its provider's own gate (not asked, not answered) is
-// counted distinctly from one that was asked and had nothing usable.
+// TestResolveSecondOpinionSkippedForPacingIsCounted: a second opinion its
+// provider's own gate refuses (never asked) is counted.
 func TestResolveSecondOpinionSkippedForPacingIsCounted(t *testing.T) {
 	source, _, src := genuineSpend()
-	outpoint := source.TxID().String() + "_0"
-
-	bananaCalls := 0
-	providers, order := newStubProviders(t,
-		jsonHandler(bitailsUnspentBody),
-		func(w http.ResponseWriter, r *http.Request) { bananaCalls++; w.WriteHeader(http.StatusTooManyRequests) },
-	)
-	// Prime BananaBlocks' gate into a long cool-down, as a 429 from some
-	// earlier, unrelated call elsewhere in the process would (the same
-	// gate every other txsource caller for that provider shares).
-	if _, _, _, err := providers.SpentStatus(txsource.BananaBlocks, strings.Repeat("1", 64), 0); err == nil {
+	stub := newProviderStub(t).set(txsource.Bitails, answerUnspent).set(txsource.BananaBlocks, answerStatus(http.StatusTooManyRequests))
+	providers := stub.providers(t, txsource.Bitails, txsource.BananaBlocks)
+	// A 429 from some earlier, unrelated call puts BananaBlocks' shared gate
+	// into its cool-down.
+	if _, _, _, err := providers.SpentStatus(context.Background(), txsource.BananaBlocks, strings.Repeat("1", 64), 0); err == nil {
 		t.Fatal("expected the priming call to fail")
 	}
+	w := New(Config{RequestGap: time.Millisecond, Verifier: ScriptVerifier(src), Providers: providers})
 
-	w := New(Config{Verifier: ScriptVerifier(src)})
-	w.SetProviders(providers, order)
-
-	before := w.SecondOpinionsSkipped()
-	spent, _, err := w.Check(context.Background(), outpoint)
+	spent, _, err := w.Check(context.Background(), source.TxID().String()+"_0")
 	if err != nil || spent {
 		t.Fatalf("got spent=%v err=%v, want the first provider's unspent answer to stand", spent, err)
 	}
-	if got := w.SecondOpinionsSkipped(); got != before+1 {
-		t.Fatalf("SecondOpinionsSkipped = %d, want %d", got, before+1)
+	if got := w.SecondOpinionsSkipped(); got != 1 {
+		t.Fatalf("SecondOpinionsSkipped = %d, want 1", got)
 	}
-	if bananaCalls != 1 {
-		t.Fatalf("a gated second opinion must be refused before any HTTP call reaches it again: %d calls", bananaCalls)
+	if n := stub.count(txsource.BananaBlocks); n != 1 {
+		t.Fatalf("a gated second opinion must be refused before any request: %d calls", n)
+	}
+}
+
+// TestSecondOpinionCountsOnlyGateRefusals: a second opinion that was asked
+// and answered with an error (a 429 reply included) is not counted as
+// skipped; only a gate refusal is.
+func TestSecondOpinionCountsOnlyGateRefusals(t *testing.T) {
+	for _, code := range []int{http.StatusTooManyRequests, http.StatusInternalServerError} {
+		t.Run(strconv.Itoa(code), func(t *testing.T) {
+			stub := newProviderStub(t).set(txsource.Bitails, answerUnspent).set(txsource.BananaBlocks, answerStatus(code))
+			w := New(Config{RequestGap: time.Millisecond, Verifier: alwaysVerified, Providers: stub.providers(t, txsource.Bitails, txsource.BananaBlocks)})
+			spent, _, err := w.Check(context.Background(), fakeOutpoint(code))
+			if err != nil || spent {
+				t.Fatalf("got spent=%v err=%v, want the first answer to stand", spent, err)
+			}
+			if n := stub.count(txsource.BananaBlocks); n != 1 {
+				t.Fatalf("the second opinion was asked %d times, want 1", n)
+			}
+			if got := w.SecondOpinionsSkipped(); got != 0 {
+				t.Fatalf("SecondOpinionsSkipped = %d after an answered second opinion, want 0", got)
+			}
+		})
+	}
+}
+
+// TestSecondOpinionOnlyFromAProviderThatCanNameASpend: Bitails, which can
+// never name a spender, is never asked for a second opinion; the next
+// provider after it that can name one is, and none before the answer's.
+func TestSecondOpinionOnlyFromAProviderThatCanNameASpend(t *testing.T) {
+	t.Run("skips Bitails for the next that can name a spend", func(t *testing.T) {
+		stub := newProviderStub(t).set(txsource.BananaBlocks, answerUnspent).
+			set(txsource.Bitails, answerUnspent).set(txsource.WhatsOnChain, answerUnspent)
+		w := New(Config{RequestGap: time.Millisecond, Verifier: alwaysVerified,
+			Providers: stub.providers(t, txsource.BananaBlocks, txsource.Bitails, txsource.WhatsOnChain)})
+		if spent, _, err := w.Check(context.Background(), fakeOutpoint(1)); err != nil || spent {
+			t.Fatalf("got spent=%v err=%v, want unspent", spent, err)
+		}
+		if n := stub.count(txsource.Bitails); n != 0 {
+			t.Fatalf("Bitails was asked %d times for a second opinion", n)
+		}
+		if n := stub.count(txsource.WhatsOnChain); n != 1 {
+			t.Fatalf("WhatsOnChain was asked %d times, want 1 second opinion", n)
+		}
+	})
+	t.Run("no wrap-around and no Bitails", func(t *testing.T) {
+		stub := newProviderStub(t).set(txsource.WhatsOnChain, answerUnspent).set(txsource.Bitails, answerUnspent)
+		w := New(Config{RequestGap: time.Millisecond, Verifier: alwaysVerified,
+			Providers: stub.providers(t, txsource.WhatsOnChain, txsource.Bitails)})
+		if spent, _, err := w.Check(context.Background(), fakeOutpoint(2)); err != nil || spent {
+			t.Fatalf("got spent=%v err=%v, want unspent", spent, err)
+		}
+		if n := stub.count(txsource.Bitails); n != 0 {
+			t.Fatalf("Bitails was asked %d times; it cannot name a spend", n)
+		}
+		if n := stub.count(txsource.WhatsOnChain); n != 1 {
+			t.Fatalf("WhatsOnChain was asked %d times, want 1", n)
+		}
+	})
+}
+
+// TestResolveFailsClosedOnTheProvidersPathWithNoVerifier: with Providers
+// set but no Verifier, a genuine claimed spend is still never reported.
+func TestResolveFailsClosedOnTheProvidersPathWithNoVerifier(t *testing.T) {
+	source, spend, _ := genuineSpend()
+	stub := newProviderStub(t).set(txsource.BananaBlocks, answerSpentBy(spend.TxID().String()))
+	w := New(Config{RequestGap: time.Millisecond, Providers: stub.providers(t, txsource.BananaBlocks)})
+	spent, _, err := w.Check(context.Background(), source.TxID().String()+"_0")
+	if !errors.Is(err, errNoUsableAnswer) || !errors.Is(err, errNoVerifier) || spent {
+		t.Fatalf("got spent=%v err=%v, want errNoUsableAnswer naming the missing verifier", spent, err)
 	}
 }

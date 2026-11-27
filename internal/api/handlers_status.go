@@ -62,6 +62,9 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	if oh.RecentTotal > 0 {
 		warnings = append(warnings, fmt.Sprintf("%d overlay lookup-notify error(s) in the last hour", oh.RecentTotal))
 	}
+	if counters := s.spendWatchCounters(); counters != nil {
+		resp["spend_watch"] = counters
+	}
 	if len(warnings) > 0 {
 		resp["warnings"] = warnings
 	}

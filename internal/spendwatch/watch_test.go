@@ -147,9 +147,9 @@ func TestCheckCachesAnswers(t *testing.T) {
 		}
 	})
 	// This test is about caching and request de-duplication, not
-	// verification semantics (see resolve_test.go for those); alwaysVerified
-	// keeps every claimed spend trusted so the caching assertions below
-	// stay about caching alone.
+	// verification semantics (see providers_test.go and matrix_test.go for
+	// those); alwaysVerified keeps every claimed spend trusted so the
+	// caching assertions below stay about caching alone.
 	w := New(Config{WoCBase: f.srv.URL, RequestGap: time.Millisecond, Verifier: alwaysVerified})
 	ctx := context.Background()
 

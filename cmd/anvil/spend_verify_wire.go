@@ -1,0 +1,111 @@
+package main
+
+// The process's shared transaction sources and its one spend verifier.
+// main builds both before the certificate gate, so the gate's spend watch
+// has its Verifier and Providers from construction: no Check, the startup
+// reconcile's first included, can run without them.
+
+import (
+	"context"
+	"log/slog"
+	"strings"
+	"sync/atomic"
+
+	"github.com/BSVanon/Anvil/internal/api"
+	"github.com/BSVanon/Anvil/internal/config"
+	"github.com/BSVanon/Anvil/internal/spendwatch"
+	"github.com/BSVanon/Anvil/internal/spv"
+	"github.com/BSVanon/Anvil/internal/txrelay"
+	"github.com/BSVanon/Anvil/internal/txsource"
+	"github.com/bsv-blockchain/go-sdk/transaction/chaintracker"
+)
+
+// buildTxSources opens the local transaction folder (optional, off by
+// default) and the outside provider list (always configured:
+// cfg.Providers.Order defaults to whatsonchain,bananablocks,bitails when
+// unset; see internal/config/providers.go), and the main ProofFetcher over
+// both. They are shared process-wide, between the content server, every
+// spv.ProofFetcher and the spend verifier, so a provider's rate limit and
+// Bitails' daily cap are enforced once, not once per call site. See
+// internal/txsource.
+func buildTxSources(cfg *config.Config, arcClient *txrelay.ARCClient, headerLookup spv.HeightForHashLookup, logger *slog.Logger) (*txsource.FolderSource, *txsource.Providers, *spv.ProofFetcher, error) {
+	var folder *txsource.FolderSource
+	if cfg.Content.TxFolder != "" {
+		folder = txsource.NewFolderSource(cfg.Content.TxFolder, cfg.Content.TxFolderMaxBytes, logger)
+	}
+	providers, err := txsource.NewProviders(cfg.Providers.Order, txsource.URLOverrides{
+		WhatsOnChain: cfg.Providers.WhatsOnChainURL,
+		BananaBlocks: cfg.Providers.BananaBlocksURL,
+		Bitails:      cfg.Providers.BitailsURL,
+	}, logger)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	fetcher := spv.NewProofFetcher(arcClient, logger)
+	fetcher.SetTxFolder(folder)
+	fetcher.SetProviders(providers)
+	fetcher.SetHeaderLookup(headerLookup)
+	return folder, providers, fetcher, nil
+}
+
+// rawTxFunc fetches txid's raw transaction.
+type rawTxFunc = func(ctx context.Context, txid string) ([]byte, error)
+
+// spendVerification is the process's one spend verifier
+// (internal/spendwatch's ScriptVerifier: the check a provider's claimed
+// spend must pass before it counts), shared by the certificate gate, the
+// gate's spend watch and version tracking's spend watch, with the provider
+// list all of them ask.
+//
+// Its transactions come from the proof store and the tx-status path
+// (trackSource), else from a raw-transaction fetch: the content server's
+// once main has built it (useContent), until then the transaction folder,
+// then the providers. Each is the same size-capped, hash-checked fetch the
+// content server itself makes.
+type spendVerification struct {
+	verify    func(ctx context.Context, outpoint, spendingTxid string) error
+	providers *txsource.Providers
+
+	folder  *txsource.FolderSource
+	content atomic.Pointer[rawTxFunc]
+}
+
+func newSpendVerification(proofs proofReader, fetcher proofFetcher, headers chaintracker.ChainTracker, folder *txsource.FolderSource, providers *txsource.Providers) *spendVerification {
+	v := &spendVerification{providers: providers, folder: folder}
+	v.verify = spendwatch.ScriptVerifier(&trackSource{proofs: proofs, fetcher: fetcher, rawTx: v.rawTx, headers: headers})
+	return v
+}
+
+// rawTx is the verifier's raw-transaction fetch, resolved at each call.
+func (v *spendVerification) rawTx(ctx context.Context, txid string) ([]byte, error) {
+	if content := v.content.Load(); content != nil {
+		return (*content)(ctx, txid)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	txid = strings.ToLower(txid)
+	if raw, err := v.folder.FetchRawTx(txid); err == nil {
+		return raw, nil
+	}
+	raw, _, err := v.providers.FetchRawTx(txid)
+	return raw, err
+}
+
+// useContent makes fn, the content server's raw-transaction fetch, the
+// verifier's from now on.
+func (v *spendVerification) useContent(fn rawTxFunc) {
+	if v != nil && fn != nil {
+		v.content.Store(&fn)
+	}
+}
+
+// attachSpendVerification hands the verifier the API server's content
+// fetch and shows the certificate gate's spend-watch counters in GET
+// /status. main calls it as soon as the API server exists.
+func attachSpendVerification(srv *api.Server, spends *spendVerification, certWatch *spendwatch.Watcher) {
+	spends.useContent(srv.ContentServer().RawTx)
+	if certWatch != nil {
+		srv.SetSpendWatchStatus("certgate", certWatch.StatusCounters)
+	}
+}

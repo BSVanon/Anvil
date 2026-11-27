@@ -97,7 +97,8 @@ type Server struct {
 	gatewayStatsFn    func() map[string]int64 // optional: merged into GET /stats under "gateway" — see SetGatewayStats
 	messagingPolicy   MessagingPolicy         // see MessagingPolicy's doc comment
 	certificateGate   CertificateAdmission
-	tracking          trackingSlot // POST /broadcast's tip credential; see SetTipCredential
+	tracking          trackingSlot     // POST /broadcast's tip credential; see SetTipCredential
+	spendWatch        spendWatchStatus // GET /status's spend_watch; see SetSpendWatchStatus
 }
 
 // HealthCheck is a named subsystem health probe; an empty result is healthy.

@@ -1,25 +1,3 @@
-// Package spendwatch watches a bounded set of outpoints and reports
-// candidate spends of them to the subsystems that asked (each an "owner").
-//
-// A spend is learned from three sources, cheapest first:
-//
-//  1. Observe: every transaction this node broadcasts or relays is checked
-//     against the watched set, one map lookup per input.
-//  2. Hint: a peer's claim that an outpoint was spent by a given txid.
-//  3. A poll of one or more outside providers' spent-output endpoints for
-//     each watched outpoint (see providers.go), every PollInterval with
-//     ±20% jitter.
-//
-// It never scans P2P blocks or the mempool for spends: finding a spend that
-// way means reading every transaction the network carries, a cost that grows
-// with the whole chain rather than with the few outpoints being watched.
-//
-// Observe and Hint report an unverified candidate: nothing here checks that
-// the named transaction exists, is valid or spends the outpoint — the owner
-// verifies it (OnSpent). Check and the poll loop (source 3) are different:
-// neither ever reports spent=true or dispatches a spend unless a provider's
-// claim passes script verification first — see Config.Verifier and
-// resolve, in providers.go.
 package spendwatch
 
 import (
@@ -66,21 +44,27 @@ type Config struct {
 	// (default https://api.whatsonchain.com/v1/bsv/main).
 	WoCBase    string
 	HTTPClient *http.Client
-	// RequestGap is the least time between two WhatsOnChain requests.
-	RequestGap  time.Duration
+	// RequestGap is the least time between two lookups this Watcher starts,
+	// Check's and the poll loop's alike, with or without Providers.
+	RequestGap time.Duration
+	// BackoffBase and BackoffMax bound the hold after a 429 from the
+	// built-in WhatsOnChain client. With Providers set, each provider's own
+	// gate holds it back after a 429 instead (internal/txsource).
 	BackoffBase time.Duration
 	BackoffMax  time.Duration
 	Logger      *slog.Logger
 
 	// Verifier gates every provider's "spent" claim (ScriptVerifier, in
-	// this package). Nil (the default): fail closed — see providers.go.
+	// this package). Nil (the default): fail closed, so no lookup ever
+	// reports a spend.
 	Verifier func(ctx context.Context, outpoint, spendingTxid string) error
 
-	// Providers and ProviderOrder, both set, are tried in order for a
-	// spent-status check instead of the built-in WhatsOnChain client
-	// above — see providers.go.
-	Providers     *txsource.Providers
-	ProviderOrder []string
+	// Providers, when set, are asked in their configured order (Names) for
+	// a spent status instead of the built-in WhatsOnChain client above,
+	// through the same per-provider gates every other caller in the
+	// process shares. Both it and Verifier are fixed at New, so no lookup
+	// can ever run without them.
+	Providers *txsource.Providers
 }
 
 // Watcher is a generic spend watcher. Its methods are safe for concurrent
@@ -89,23 +73,26 @@ type Config struct {
 type Watcher struct {
 	interval time.Duration
 	max      int
+	lim      *limiter // paces every lookup, on either path
 	woc      *wocClient
 	logger   *slog.Logger
 	jitter   func() float64 // in [0, 1)
 
-	mu            sync.Mutex
-	watched       map[string]*watch
-	callbacks     map[string]func(outpoint, spendingTxid string)
-	cache         map[string]cached
-	cacheKeys     []string // insertion order, for the cache's bound
-	wake          chan struct{}
-	verifier      func(ctx context.Context, outpoint, spendingTxid string) error
-	providers     *txsource.Providers
-	providerOrder []string
+	// Fixed at New: what resolve verifies with and asks, in order.
+	verifier  func(ctx context.Context, outpoint, spendingTxid string) error
+	providers *txsource.Providers // nil: the built-in client alone
+	names     []string
 
-	polls                atomic.Int64
-	pollErrors           atomic.Int64
-	secondOpinionSkipped atomic.Int64
+	mu        sync.Mutex
+	watched   map[string]*watch
+	callbacks map[string]func(outpoint, spendingTxid string)
+	cache     map[string]cached
+	cacheKeys []string // insertion order, for the cache's bound
+	wake      chan struct{}
+
+	polls      atomic.Int64
+	pollErrors atomic.Int64
+	counters   *counters
 }
 
 type watch struct {
@@ -146,23 +133,26 @@ func New(cfg Config) *Watcher {
 	if cfg.Logger == nil {
 		cfg.Logger = slog.Default()
 	}
+	lim := &limiter{gap: cfg.RequestGap, backoffBase: cfg.BackoffBase, backoffMax: cfg.BackoffMax}
+	names := cfg.Providers.Names()
+	if cfg.Providers == nil || len(names) == 0 {
+		cfg.Providers, names = nil, []string{builtinProvider}
+	}
 	return &Watcher{
-		interval: cfg.PollInterval,
-		max:      cfg.MaxWatched,
-		woc: &wocClient{
-			base:   strings.TrimRight(cfg.WoCBase, "/"),
-			client: cfg.HTTPClient,
-			lim:    &limiter{gap: cfg.RequestGap, backoffBase: cfg.BackoffBase, backoffMax: cfg.BackoffMax},
-		},
-		logger:        cfg.Logger,
-		jitter:        rand.Float64,
-		watched:       make(map[string]*watch),
-		callbacks:     make(map[string]func(string, string)),
-		cache:         make(map[string]cached),
-		wake:          make(chan struct{}, 1),
-		verifier:      cfg.Verifier,
-		providers:     cfg.Providers,
-		providerOrder: cfg.ProviderOrder,
+		interval:  cfg.PollInterval,
+		max:       cfg.MaxWatched,
+		lim:       lim,
+		woc:       &wocClient{base: strings.TrimRight(cfg.WoCBase, "/"), client: cfg.HTTPClient, lim: lim},
+		logger:    cfg.Logger,
+		jitter:    rand.Float64,
+		verifier:  cfg.Verifier,
+		providers: cfg.Providers,
+		names:     names,
+		watched:   make(map[string]*watch),
+		callbacks: make(map[string]func(string, string)),
+		cache:     make(map[string]cached),
+		wake:      make(chan struct{}, 1),
+		counters:  newCounters(names),
 	}
 }
 
@@ -262,8 +252,10 @@ func (w *Watcher) Hint(outpoint, spendingTxid string) {
 
 // Check asks whether outpoint is spent, now, resolving it (see resolve, in
 // providers.go) the same way the poll loop does. An unspent answer is
-// cached for 5 minutes, a verified confirmed spend for good; see Verifier
-// and Providers on Config for what "spent" requires here.
+// cached for 5 minutes, a verified spend WhatsOnChain reports confirmed for
+// good, any other verified spend for 5 minutes; see Verifier and Providers
+// on Config for what "spent" requires here. When ctx ends first, Check
+// returns ctx's error and caches nothing.
 func (w *Watcher) Check(ctx context.Context, outpoint string) (spent bool, spendingTxid string, err error) {
 	key, txid, vout, ok := normalize(outpoint)
 	if !ok {
@@ -276,6 +268,9 @@ func (w *Watcher) Check(ctx context.Context, outpoint string) (spent bool, spend
 		return c.ans.spent, c.ans.txid, nil
 	}
 	ans, err := w.resolve(ctx, outpoint, txid, vout)
+	if err == nil {
+		err = ctx.Err() // never remember an answer once ctx has ended
+	}
 	if err != nil {
 		return false, "", err
 	}

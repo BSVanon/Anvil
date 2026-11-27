@@ -27,13 +27,15 @@ type TransactionSource interface {
 //
 // This is the check certificate revocation (internal/certgate) has always
 // required before trusting a reported spend — moved here, not
-// reimplemented, so Check and the poll loop (watch.go) can require the
-// exact same proof: every provider's "spent" answer passes through this
-// (or whatever Verifier a Config supplies) before either one ever reports
-// spent=true or dispatches a spend. A provider's unverifiable "spent" —
-// wrong hash, no matching input, a script that does not execute, or the
-// claimed spend simply being unfetchable — is treated exactly like that
-// provider being unreachable (see providers.go's resolve).
+// reimplemented, and its error texts kept, so Check and the poll loop
+// (watch.go) can require the exact same proof: every provider's "spent"
+// answer passes through this (or whatever Verifier a Config supplies)
+// before either one ever reports spent=true or dispatches a spend. A
+// provider's unverifiable "spent" — a different transaction served under
+// the claimed txid (the two hash checks below), no input naming the
+// outpoint, a script that does not execute, or the claimed spend simply
+// being unfetchable — is treated exactly like that provider being
+// unreachable (see resolve, in providers.go).
 func ScriptVerifier(source TransactionSource) func(context.Context, string, string) error {
 	return func(ctx context.Context, outpoint, spendingTxid string) error {
 		if source == nil {
@@ -41,7 +43,7 @@ func ScriptVerifier(source TransactionSource) func(context.Context, string, stri
 		}
 		op, err := transaction.OutpointFromString(outpoint)
 		if err != nil {
-			return fmt.Errorf("invalid outpoint")
+			return fmt.Errorf("invalid revocation outpoint")
 		}
 		spend, err := source.Tx(ctx, spendingTxid)
 		if err != nil || spend == nil || spend.TxID().String() != spendingTxid {
@@ -55,14 +57,14 @@ func ScriptVerifier(source TransactionSource) func(context.Context, string, stri
 			}
 		}
 		if inputIndex < 0 {
-			return fmt.Errorf("candidate does not spend the outpoint")
+			return fmt.Errorf("candidate does not spend revocation outpoint")
 		}
 		sourceTx, err := source.Tx(ctx, op.Txid.String())
 		if err != nil || sourceTx == nil || sourceTx.TxID().String() != op.Txid.String() {
-			return fmt.Errorf("fetch spent transaction: %w", err)
+			return fmt.Errorf("fetch revocation transaction: %w", err)
 		}
 		if int(op.Index) >= len(sourceTx.Outputs) || sourceTx.Outputs[op.Index].LockingScript == nil {
-			return fmt.Errorf("spent output is missing")
+			return fmt.Errorf("revocation output is missing")
 		}
 		vctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 		defer cancel()

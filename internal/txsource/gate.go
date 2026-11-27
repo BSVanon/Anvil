@@ -1,6 +1,8 @@
 package txsource
 
 import (
+	"context"
+	"fmt"
 	"sync"
 	"time"
 )
@@ -15,7 +17,10 @@ import (
 // stall a request that long, so this adapts internal/spendwatch's
 // pacing idea (a Retry-After-or-default cool-down, reset by success) from
 // "wait" to "skip": spendwatch's caller is a background poll loop that can
-// afford to block, and these cannot.
+// afford to block, and these cannot. The one exception is wait, which
+// WaitSpentStatus uses for a caller that has already tried every other
+// provider and prefers a delay to no answer; it still never waits on a
+// daily cap.
 type gate struct {
 	gap      time.Duration // minimum spacing between requests
 	dailyCap int           // 0 = no daily cap (WhatsOnChain, BananaBlocks)
@@ -31,6 +36,29 @@ func newGate(gap time.Duration, dailyCap int) *gate {
 	return &gate{gap: gap, dailyCap: dailyCap}
 }
 
+// GateRefusal is the error a provider's gate gives when it refuses a call
+// right now, before any request is made: its pacing gap has not passed, a
+// cool-down after a 429 is running, or (Bitails) its daily cap is spent.
+// It wraps ErrMiss, so a caller that only asks "did this provider answer?"
+// sees a plain miss. Until is the earliest time the gate could allow a
+// call. DailyCap marks a refusal that frees only at the next UTC day: a
+// caller must never wait on one (WaitSpentStatus does not).
+type GateRefusal struct {
+	Provider string
+	Until    time.Time
+	DailyCap bool
+}
+
+func (e *GateRefusal) Error() string {
+	if e.DailyCap {
+		return fmt.Sprintf("txsource: %s daily request cap is spent", e.Provider)
+	}
+	return fmt.Sprintf("txsource: %s is paced until %s", e.Provider, e.Until.UTC().Format(time.RFC3339Nano))
+}
+
+// Unwrap makes a refusal match ErrMiss.
+func (e *GateRefusal) Unwrap() error { return ErrMiss }
+
 // allow reports whether a request may start now, reserving it (and, with
 // a daily cap, counting it) if so. A request that is allowed but then
 // fails for an unrelated reason (network error, a non-429 status) still
@@ -38,29 +66,76 @@ func newGate(gap time.Duration, dailyCap int) *gate {
 // matters, since it can only make this node use a provider less than its
 // real limit allows, never more.
 func (g *gate) allow() bool {
-	now := time.Now()
+	ok, _, _ := g.try(time.Now())
+	return ok
+}
+
+// try is allow at now. When it refuses, until is the earliest time it
+// could allow a request and capped reports a refusal by the daily cap,
+// which is checked first so a capped gate is always reported as capped.
+func (g *gate) try(now time.Time) (ok bool, until time.Time, capped bool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if now.Before(g.blockedUntil) {
-		return false
-	}
 	if g.dailyCap > 0 {
 		key := now.UTC().Format("2006-01-02")
 		if key != g.dayKey {
 			g.dayKey, g.dayCount = key, 0
 		}
 		if g.dayCount >= g.dailyCap {
-			return false
+			y, m, d := now.UTC().Date()
+			return false, time.Date(y, m, d+1, 0, 0, 0, 0, time.UTC), true
 		}
 	}
+	if now.Before(g.blockedUntil) {
+		return false, g.blockedUntil, false
+	}
 	if !g.last.IsZero() && now.Sub(g.last) < g.gap {
-		return false
+		return false, g.last.Add(g.gap), false
 	}
 	g.last = now
 	if g.dailyCap > 0 {
 		g.dayCount++
 	}
-	return true
+	return true, time.Time{}, false
+}
+
+// refusal is try at time.Now, as an error: nil when the request is
+// reserved, else a *GateRefusal for provider.
+func (g *gate) refusal(provider string) error {
+	ok, until, capped := g.try(time.Now())
+	if ok {
+		return nil
+	}
+	return &GateRefusal{Provider: provider, Until: until, DailyCap: capped}
+}
+
+// wait blocks until the gate allows a request, reserving it, or until ctx
+// ends (ctx's error). A daily-cap refusal comes back at once as a
+// *GateRefusal: it is never waited on.
+func (g *gate) wait(ctx context.Context, provider string) error {
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		ok, until, capped := g.try(time.Now())
+		if ok {
+			return nil
+		}
+		if capped {
+			return &GateRefusal{Provider: provider, Until: until, DailyCap: true}
+		}
+		delay := time.Until(until)
+		if delay < time.Millisecond {
+			delay = time.Millisecond
+		}
+		t := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			return ctx.Err()
+		case <-t.C:
+		}
+	}
 }
 
 // rateLimited starts a cool-down after a 429: for retryAfter if given,

@@ -47,8 +47,11 @@ type endpoint struct {
 	proofIsArray bool
 	// spentPath builds this provider's spent-output status URL from a
 	// (possibly overridden) base, a txid and a vout — used only by
-	// SpentStatus.
+	// SpentStatus (spent.go).
 	spentPath func(base, txid string, vout uint32) string
+	// namesSpend reports whether this provider's spent-status reply can
+	// ever name a spending transaction (see CanNameSpend).
+	namesSpend bool
 }
 
 var endpoints = map[string]endpoint{
@@ -61,6 +64,7 @@ var endpoints = map[string]endpoint{
 			return base + "/tx/" + txid + "/" + strconv.FormatUint(uint64(vout), 10) + "/spent"
 		},
 		proofIsArray: true,
+		namesSpend:   true,
 	},
 	BananaBlocks: {
 		name:        BananaBlocks,
@@ -71,6 +75,7 @@ var endpoints = map[string]endpoint{
 			return base + "/txo/" + txid + "/" + strconv.FormatUint(uint64(vout), 10) + "/spend"
 		},
 		proofIsArray: false,
+		namesSpend:   true,
 	},
 	Bitails: {
 		name:        Bitails,
@@ -81,6 +86,7 @@ var endpoints = map[string]endpoint{
 			return base + "/tx/" + txid + "/output/" + strconv.FormatUint(uint64(vout), 10) + "/status"
 		},
 		proofIsArray: false,
+		namesSpend:   false, // it only ever confirms "unspent"; see bitailsOutputStatus
 	},
 }
 
@@ -101,7 +107,8 @@ func gateFor(name string) *gate {
 
 // client is one configured provider: its fixed endpoint shape, its
 // resolved base URL, its own pacing gate, and the HTTP client it fetches
-// with. See providers_http.go for fetchRaw/fetchProof.
+// with. See providers_http.go for fetchRaw/fetchProof, and spent.go for
+// spentStatus.
 type client struct {
 	endpoint
 	base string
@@ -157,6 +164,18 @@ func NewProviders(order []string, overrides URLOverrides, logger *slog.Logger) (
 	return &Providers{clients: clients, logger: logger, mismatch: newOnceLimiter(time.Minute)}, nil
 }
 
+// Names returns the configured provider order, a copy.
+func (p *Providers) Names() []string {
+	if p == nil {
+		return nil
+	}
+	names := make([]string, len(p.clients))
+	for i, c := range p.clients {
+		names[i] = c.name
+	}
+	return names
+}
+
 func baseOverride(name string, o URLOverrides) string {
 	switch name {
 	case WhatsOnChain:
@@ -198,37 +217,6 @@ func (p *Providers) FetchRawTx(txid string) ([]byte, string, error) {
 		return raw, c.name, nil
 	}
 	return nil, "", fmt.Errorf("%w: no configured provider had it", ErrMiss)
-}
-
-// SpentStatus asks name's spent-output endpoint for txid:vout, through
-// that provider's existing client — the same gate FetchRawTx/FetchProof
-// already use for it (pacing, 429 back-off, Bitails' daily cap), so a
-// spent-status check counts against the same process-wide budget as every
-// other call to that provider: no second limiter. Every configured
-// provider, including WhatsOnChain, answers through this one method; any
-// name not present in this Providers' configured order returns ErrMiss
-// here exactly like an unreachable provider — a caller tries its next
-// source either way. A 429 or the provider's own pacing refusing the call
-// both surface as the bare, unwrapped ErrMiss (never attempted or not yet
-// resolved); every other failure (a reply that doesn't parse or doesn't
-// name a usable spend) is wrapped, so a caller that cares can tell "paced"
-// apart from "asked and got nothing usable" — internal/spendwatch uses
-// this to count a second opinion skipped for pacing without miscounting a
-// provider that simply does not know.
-func (p *Providers) SpentStatus(name, txid string, vout uint32) (spent bool, spendingTxid string, confirmed bool, err error) {
-	if p == nil {
-		return false, "", false, ErrMiss
-	}
-	if !ValidTxid(txid) {
-		return false, "", false, fmt.Errorf("%w: txid is not 64 lowercase hex characters", ErrMiss)
-	}
-	for _, c := range p.clients {
-		if c.name != name || c.spentPath == nil {
-			continue
-		}
-		return c.spentStatus(txid, vout)
-	}
-	return false, "", false, ErrMiss
 }
 
 // Proof is one provider's merkle-proof reply, normalized to the TSC-ish

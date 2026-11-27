@@ -124,7 +124,7 @@ func newTrackingNode(t *testing.T) *trackingNode {
 	n.cfg.Content = config.ContentConfig{MaxTrackedOrigins: 10, MaxWatchedOutpoints: 100, SpendPollInterval: 600, TipPendingTimeout: 86400}
 	n.cfg.Gateway.RootMaxAge = 60
 	n.cfg.Envelopes.MaxDurableSize = 65536
-	n.deps = trackingDeps{n.chain, ps, &chainFetcher{store: n.store}, bc, nil, n.envs, n.key, nil}
+	n.deps = trackingDeps{n.chain, ps, &chainFetcher{store: n.store}, bc, nil, n.envs, n.key, nil, nil}
 	return n
 }
 

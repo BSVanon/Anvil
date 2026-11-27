@@ -36,7 +36,6 @@ import (
 	"github.com/BSVanon/Anvil/internal/p2p"
 	"github.com/BSVanon/Anvil/internal/spv"
 	"github.com/BSVanon/Anvil/internal/txrelay"
-	"github.com/BSVanon/Anvil/internal/txsource"
 	anvilversion "github.com/BSVanon/Anvil/internal/version"
 	anvilwallet "github.com/BSVanon/Anvil/internal/wallet"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
@@ -489,11 +488,16 @@ func main() {
 			// canonical primitive instead of the bespoke path.
 		}
 	}
+	txFolder, providers, proofFetcher, err := buildTxSources(cfg, arcClient, headerStore, logger)
+	if err != nil {
+		log.Fatalf("providers: %v", err)
+	}
+	spends := newSpendVerification(proofStore, proofFetcher, headerStore, txFolder, providers)
 	var verifierWallet sdkwallet.Interface
 	if nodeWallet != nil {
 		verifierWallet = nodeWallet.Wallet()
 	}
-	certGate, certWatch, stopCertGate := wireCertificateGate(cfg, verifierWallet, logger)
+	certGate, certWatch, stopCertGate := wireCertificateGate(cfg, verifierWallet, spends, logger)
 	defer stopCertGate()
 	messagingPolicy, gossipMgr := buildStartupMessagingPolicy(cfg, v3Eng, overlayDir, msgStore, certGate, logger), (*anvilgossip.Manager)(nil)
 	meshURLFn := func() string { return "" }
@@ -691,29 +695,6 @@ func main() {
 	}
 	validator := spv.NewValidator(headerStore)
 
-	// Local transaction folder (optional, off by default) and outside
-	// provider list (always configured — cfg.Providers.Order defaults to
-	// whatsonchain,bananablocks,bitails when unset; see internal/config/
-	// providers.go) — shared process-wide between the content server and
-	// every spv.ProofFetcher so a provider's rate limit and Bitails' daily
-	// cap are enforced once, not once per call site. See internal/txsource.
-	var txFolder *txsource.FolderSource
-	if cfg.Content.TxFolder != "" {
-		txFolder = txsource.NewFolderSource(cfg.Content.TxFolder, cfg.Content.TxFolderMaxBytes, logger)
-	}
-	providers, err := txsource.NewProviders(cfg.Providers.Order, txsource.URLOverrides{
-		WhatsOnChain: cfg.Providers.WhatsOnChainURL,
-		BananaBlocks: cfg.Providers.BananaBlocksURL,
-		Bitails:      cfg.Providers.BitailsURL,
-	}, logger)
-	if err != nil {
-		log.Fatalf("providers: %v", err)
-	}
-
-	proofFetcher := spv.NewProofFetcher(arcClient, logger)
-	proofFetcher.SetTxFolder(txFolder)
-	proofFetcher.SetProviders(providers)
-	proofFetcher.SetHeaderLookup(headerStore)
 	certificateAPI := wireAPICertificateGate(cfg, certGate, logger)
 	srv := api.NewServer(api.ServerConfig{
 		HeaderStore:          headerStore,
@@ -810,7 +791,7 @@ func main() {
 		CustomCapabilities: cfg.Capabilities.Custom,
 		DataDir:            cfg.Node.DataDir,
 	})
-	wireCertificateSpendVerifier(certGate, certWatch, &trackSource{proofs: proofStore, fetcher: proofFetcher, rawTx: srv.ContentServer().RawTx, headers: headerStore}, providers, cfg.Providers.Order)
+	attachSpendVerification(srv, spends, certWatch)
 	if nodeWallet != nil {
 		nodeWallet.RegisterRoutes(srv.Mux(), srv.RequireAuth)
 	}
@@ -879,7 +860,7 @@ func main() {
 		gatewayProofFetcher.SetTxFolder(txFolder)
 		gatewayProofFetcher.SetProviders(providers)
 		gatewayProofFetcher.SetHeaderLookup(headerStore)
-		handler := wireGateway(cfg, srv, logger, trackingDeps{headerStore, proofStore, gatewayProofFetcher, broadcaster, gossipMgr, envStore, identityPrivKey, providers})
+		handler := wireGateway(cfg, srv, logger, trackingDeps{headerStore, proofStore, gatewayProofFetcher, broadcaster, gossipMgr, envStore, identityPrivKey, providers, spends.verify})
 		if cfg.API.TLSCert != "" && cfg.API.TLSKey != "" {
 			log.Printf("REST API listening on %s (TLS)", cfg.Node.APIListen)
 			tlsSrv := newTLSAPIServer(cfg.Node.APIListen, handler)

@@ -3,155 +3,211 @@ package spendwatch
 import (
 	"context"
 	"errors"
+	"fmt"
+	"sort"
+	"time"
 
 	"github.com/BSVanon/Anvil/internal/txsource"
 )
 
-// errNoUsableAnswer means every provider tried for this resolve either had
-// nothing usable (an error, including being paced, gated or
-// 429-cooling-down) or named a spend that did not verify. Check and the
-// poll loop treat it exactly like any other per-provider error: never
-// spent=true.
+// errNoUsableAnswer means no provider asked in a lookup gave a usable
+// answer: each had an error, was refused by its gate and could not be
+// waited for, or named a spend that did not verify. resolve wraps the last
+// such reason in it. Check and the poll loop treat it like any other lookup
+// error: never spent=true.
 var errNoUsableAnswer = errors.New("spendwatch: no provider has a usable spent-status answer")
 
-// builtinProvider names the single always-available fallback resolve tries
-// when no Providers is configured: this package's own WhatsOnChain client
-// (woc.go), paced by its own blocking limiter exactly as before Providers
-// existed. Check and the poll loop both already wait() for it, so this
-// path keeps doing that rather than switching to the non-blocking gate
-// model a configured Providers' clients use (see internal/txsource/gate.go
-// for why the two are different).
+// errNoVerifier is what a claimed spend gets with no Config.Verifier to
+// check it: the fail-closed default.
+var errNoVerifier = errors.New("spendwatch: no spend verifier is configured")
+
+// builtinProvider names the one provider resolve asks when no Providers is
+// configured: this package's own WhatsOnChain client (woc.go).
 const builtinProvider = txsource.WhatsOnChain
 
-// SetVerifier supplies the check a provider's "spent" answer must pass
-// before Check or the poll loop will ever report it (see ScriptVerifier,
-// in verifier.go). Replacing it with nil returns to the fail-closed
-// default: no verifier configured means a "spent" answer is never usable,
-// from any provider.
-func (w *Watcher) SetVerifier(fn func(ctx context.Context, outpoint, spendingTxid string) error) {
-	w.mu.Lock()
-	w.verifier = fn
-	w.mu.Unlock()
+// secondOpinionTimeout is the most time a second opinion may take. A lookup
+// whose ctx has less than this left skips it. A var so tests can shorten it.
+var secondOpinionTimeout = 3 * time.Second
+
+// reply is one provider's part in a lookup.
+type reply struct {
+	ans     answer
+	usable  bool                  // ans is a final answer: unspent, or a verified spend
+	refusal *txsource.GateRefusal // set when the provider's gate refused the call
+	err     error                 // why it is not usable
 }
 
-// SetProviders supplies the outside providers Check and the poll loop try,
-// in order, for a watched outpoint's spent status — the same client and
-// gate every other caller in the process shares for that provider (see
-// internal/txsource). Replacing it with nil (or an empty order) returns to
-// trying only the built-in WhatsOnChain client this package configures
-// itself (WoCBase, HTTPClient, RequestGap, BackoffBase, BackoffMax).
-func (w *Watcher) SetProviders(p *txsource.Providers, order []string) {
-	w.mu.Lock()
-	w.providers = p
-	w.providerOrder = order
-	w.mu.Unlock()
+// paced is a provider whose gate paced it in resolve's first pass.
+type paced struct {
+	index int
+	until time.Time
 }
 
-// SecondOpinionsSkipped counts how many times an unspent answer's second
-// opinion (see resolve) was skipped because the next provider's gate did
-// not allow it right now — never counted because that provider simply did
-// not know. It is a separate counter from Stats so that method's existing
-// two-value signature, which internal/ordtrack already destructures
-// positionally, does not have to change.
-func (w *Watcher) SecondOpinionsSkipped() int64 {
-	return w.secondOpinionSkipped.Load()
-}
-
-// activeProviders returns the configured provider list and names to try,
-// under lock: the externally supplied Providers/order when both are set,
-// else the single built-in client. providerNames and askProvider both
-// derive from this one place so they can never disagree about which mode
-// is active.
-func (w *Watcher) activeProviders() (*txsource.Providers, []string) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if w.providers != nil && len(w.providerOrder) > 0 {
-		return w.providers, w.providerOrder
+// resolve answers outpoint's spent status: the one decision Check and the
+// poll loop both act on. It first waits on the Watcher's limiter, bounded
+// by ctx, then asks the providers (w.names, fixed at New) in order without
+// waiting, skipping one whose gate refuses right now. If none gave a
+// usable answer and one or more were skipped only for pacing (never for a
+// daily cap), it waits, bounded by ctx, for whichever of those frees first
+// and asks it, then the next.
+//
+// A claimed spend counts only once the Verifier accepts it. One that does
+// not verify counts exactly like no answer from that provider, so the next
+// one is asked: a hostile provider can delay an answer, never make one. A
+// usable "unspent" gets one second opinion (withSecondOpinion). Once ctx
+// has ended, resolve returns ctx's error, never an answer; with no usable
+// answer from any provider it returns errNoUsableAnswer.
+func (w *Watcher) resolve(ctx context.Context, outpoint, txid string, vout uint32) (answer, error) {
+	if err := ctx.Err(); err != nil {
+		return answer{}, err // before taking a limiter slot
 	}
-	return nil, []string{builtinProvider}
+	if err := w.lim.wait(ctx); err != nil {
+		return answer{}, err
+	}
+	var waitFor []paced
+	var last error
+	for i := range w.names {
+		r, err := w.ask(ctx, i, outpoint, txid, vout, false)
+		if err != nil {
+			return answer{}, err
+		}
+		if r.usable {
+			return w.settle(ctx, i, r.ans, outpoint, txid, vout)
+		}
+		last = r.err
+		if r.refusal != nil && !r.refusal.DailyCap {
+			waitFor = append(waitFor, paced{index: i, until: r.refusal.Until})
+		}
+	}
+	sort.SliceStable(waitFor, func(a, b int) bool { return waitFor[a].until.Before(waitFor[b].until) })
+	for _, p := range waitFor {
+		r, err := w.ask(ctx, p.index, outpoint, txid, vout, true)
+		if err != nil {
+			return answer{}, err
+		}
+		if r.usable {
+			return w.settle(ctx, p.index, r.ans, outpoint, txid, vout)
+		}
+		last = r.err
+	}
+	if last == nil {
+		return answer{}, errNoUsableAnswer
+	}
+	return answer{}, fmt.Errorf("%w: %w", errNoUsableAnswer, last)
 }
 
-// providerNames returns the provider names resolve tries, in order.
-func (w *Watcher) providerNames() []string {
-	_, names := w.activeProviders()
-	return names
+// settle returns names[i]'s usable answer: a verified spend as it is, an
+// "unspent" after its second opinion.
+func (w *Watcher) settle(ctx context.Context, i int, ans answer, outpoint, txid string, vout uint32) (answer, error) {
+	if ans.spent {
+		return ans, nil
+	}
+	return w.withSecondOpinion(ctx, i, ans, outpoint, txid, vout)
 }
 
-// askProvider asks name for txid:vout's raw (unverified) spent status: the
-// built-in client when no Providers is configured, else that name's
-// client in the configured Providers — the same call FetchRawTx/
-// FetchProof already share that provider's gate through.
-func (w *Watcher) askProvider(ctx context.Context, name, txid string, vout uint32) (spent bool, spendingTxid string, confirmed bool, err error) {
-	providers, _ := w.activeProviders()
-	if providers == nil {
+// withSecondOpinion takes first, a usable "unspent" from names[i], and asks
+// for one second opinion: from the next provider after it in order that
+// can name a spend (txsource.CanNameSpend), never wrapping around, and
+// without waiting on that provider's gate. The second opinion has
+// secondOpinionTimeout at most, never past ctx, and is skipped when ctx has
+// less than that left. Only a verified spend overrides first; anything
+// else, the second opinion's own deadline included, leaves first standing,
+// and a gate refusal is counted (SecondOpinionsSkipped). Once ctx itself
+// has ended, the result is ctx's error.
+func (w *Watcher) withSecondOpinion(ctx context.Context, i int, first answer, outpoint, txid string, vout uint32) (answer, error) {
+	j := i + 1
+	for j < len(w.names) && !txsource.CanNameSpend(w.names[j]) {
+		j++
+	}
+	if j >= len(w.names) {
+		return first, nil
+	}
+	if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) < secondOpinionTimeout {
+		return first, nil
+	}
+	sub, cancel := context.WithTimeout(ctx, secondOpinionTimeout)
+	defer cancel()
+	second, err := w.ask(sub, j, outpoint, txid, vout, false)
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return answer{}, ctxErr
+	}
+	switch {
+	case err != nil: // the second opinion's own deadline: first stands
+	case second.refusal != nil:
+		w.counters.secondOpinionSkipped.Add(1)
+	case second.usable && second.ans.spent:
+		return second.ans, nil
+	}
+	return first, nil
+}
+
+// ask asks provider names[i] once about txid:vout, waiting out its gate's
+// pacing only with wait, and verifies a claimed spend. The error is ctx's,
+// once ctx has ended, and nothing else: whatever else makes the reply not
+// usable is in the reply.
+func (w *Watcher) ask(ctx context.Context, i int, outpoint, txid string, vout uint32, wait bool) (reply, error) {
+	if err := ctx.Err(); err != nil {
+		return reply{}, err
+	}
+	name := w.names[i]
+	spent, spender, confirmed, err := w.spentStatus(ctx, name, txid, vout, wait)
+	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return reply{}, ctxErr
+		}
+		r := reply{err: fmt.Errorf("%s: %w", name, err)}
+		errors.As(err, &r.refusal)
+		return r, nil
+	}
+	if !spent {
+		return reply{usable: true}, nil
+	}
+	if err := w.verify(ctx, outpoint, spender); err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return reply{}, ctxErr
+		}
+		w.noteUnverifiable(name, outpoint, spender, err)
+		return reply{err: fmt.Errorf("%s's claimed spend %s did not verify: %w", name, spender, err)}, nil
+	}
+	return reply{ans: answer{spent: true, txid: spender, confirmed: confirmed}, usable: true}, nil
+}
+
+// spentStatus asks provider name for txid:vout's raw, unverified spent
+// status: the built-in client when no Providers is configured, else that
+// provider's client in Providers, through the gate every other caller in
+// the process shares for it.
+func (w *Watcher) spentStatus(ctx context.Context, name, txid string, vout uint32, wait bool) (bool, string, bool, error) {
+	if w.providers == nil {
 		ans, err := w.woc.spent(ctx, txid, vout)
 		return ans.spent, ans.txid, ans.confirmed, err
 	}
-	return providers.SpentStatus(name, txid, vout)
+	if wait {
+		return w.providers.WaitSpentStatus(ctx, name, txid, vout)
+	}
+	return w.providers.SpentStatus(ctx, name, txid, vout)
 }
 
-// tryProvider asks name for outpoint's spent status and, when it claims a
-// spend, verifies it before it is trusted. ok=false covers everything not
-// safe to use as a final answer right now: the provider had nothing
-// (pacedSkip reports specifically a gate/pacing refusal, via the bare,
-// unwrapped txsource.ErrMiss — see Providers.SpentStatus's doc), or it
-// claimed a spend that does not verify — including when no Verifier is
-// configured at all, the fail-closed default.
-func (w *Watcher) tryProvider(ctx context.Context, name, outpoint, txid string, vout uint32) (ans answer, ok bool, pacedSkip bool) {
-	spent, spender, confirmed, err := w.askProvider(ctx, name, txid, vout)
-	if err != nil {
-		return answer{}, false, errors.Is(err, txsource.ErrMiss)
+// verify checks a claimed spend with the Verifier, failing closed without
+// one. It returns as soon as ctx ends, with ctx's error, even when the
+// Verifier's transaction source does not itself honour ctx; the Verifier
+// then finishes in the background. A Verifier that panics fails the check.
+func (w *Watcher) verify(ctx context.Context, outpoint, spender string) error {
+	if w.verifier == nil {
+		return errNoVerifier
 	}
-	if !spent {
-		return answer{}, true, false
-	}
-	w.mu.Lock()
-	verify := w.verifier
-	w.mu.Unlock()
-	if verify == nil || verify(ctx, outpoint, spender) != nil {
-		return answer{}, false, false
-	}
-	return answer{spent: true, txid: spender, confirmed: confirmed}, true, false
-}
-
-// resolve answers outpoint's spent status by trying each configured
-// provider in order (providerNames) — the one shared decision Check and
-// the poll loop both act on.
-//
-// A provider's "spent" that verifies wins immediately. A provider's usable
-// "unspent" gets exactly one second opinion, from the next provider in
-// order, but only when that provider's gate allows it right now — never
-// blocking for one. The second opinion overrides the first only by also
-// naming a verified spend; agreeing, or having nothing usable itself,
-// leaves the first unspent answer standing, and a gate refusal
-// specifically is counted (SecondOpinionsSkipped) rather than confused
-// with a provider that simply does not know.
-//
-// Every "spent" this returns has already passed script verification
-// (tryProvider); an unverifiable spend, from a hostile or buggy provider,
-// is indistinguishable here from that provider being unreachable — it
-// costs a delay while the next provider is tried, never a false positive.
-// With nothing usable from any provider, this returns errNoUsableAnswer:
-// Check and the poll loop never report spent=true on anything else.
-func (w *Watcher) resolve(ctx context.Context, outpoint, txid string, vout uint32) (answer, error) {
-	names := w.providerNames()
-	for i, name := range names {
-		ans, ok, _ := w.tryProvider(ctx, name, outpoint, txid, vout)
-		if !ok {
-			continue
-		}
-		if ans.spent {
-			return ans, nil
-		}
-		if j := i + 1; j < len(names) {
-			second, ok2, paced := w.tryProvider(ctx, names[j], outpoint, txid, vout)
-			if paced {
-				w.secondOpinionSkipped.Add(1)
-			} else if ok2 && second.spent {
-				return second, nil
+	done := make(chan error, 1)
+	go func() {
+		defer func() {
+			if p := recover(); p != nil {
+				done <- fmt.Errorf("spend verifier panicked: %v", p)
 			}
-		}
-		return ans, nil
+		}()
+		done <- w.verifier(ctx, outpoint, spender)
+	}()
+	select {
+	case err := <-done:
+		return err
+	case <-ctx.Done():
+		return ctx.Err()
 	}
-	return answer{}, errNoUsableAnswer
 }

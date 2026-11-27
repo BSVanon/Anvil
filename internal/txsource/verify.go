@@ -4,9 +4,10 @@
 // has already written to (folder.go), and, failing that, a short ordered
 // list of outside block explorers (providers.go). The same provider list
 // also answers a spent-output status check for every configured provider
-// (providers_http.go's spentStatus; internal/spendwatch is the one caller,
-// and keeps its own built-in WhatsOnChain client, woc.go, only as a
-// fallback for when no *Providers is configured there). Sharing this
+// (spent.go; internal/spendwatch is the one caller, and keeps its own
+// built-in WhatsOnChain client, woc.go, only as a fallback for when no
+// *Providers is configured there; both parse WhatsOnChain's reply with
+// the one ParseWhatsOnChainSpent). Sharing this
 // package means every caller paces and caps the same outside providers
 // consistently, and a daily cap (Bitails) is enforced once process-wide,
 // not once per call site.
