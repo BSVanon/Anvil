@@ -4,8 +4,8 @@
 
 | Endpoint | Method | Auth | Description |
 |----------|--------|------|-------------|
-| `/status` | GET | No | Node health: version, header tip, sync lag, warnings |
-| `/stats` | GET | No | Extended stats: envelopes, peers, recent connections, demand |
+| `/status` | GET | No | Node health: version, header tip, sync lag, `headers.difficulty_check`, `headers.checkpoint`, `headers.rules` (see [Header status fields](#header-status-fields)), warnings |
+| `/stats` | GET | No | Extended stats: envelopes, peers, recent connections, demand; the same `headers` object as `/status` |
 | `/data` | GET | No | Query envelopes by topic (`?since=TIMESTAMP` for incremental) |
 | `/data/subscribe` | GET | No | SSE stream of new envelopes by topic (real-time push) |
 | `/data` | POST | Bearer or x402 | Publish a signed envelope |
@@ -550,6 +550,41 @@ self node's topics are sorted by name; heartbeat topics keep their heartbeat
 order. When a node's topics are capped, its optional `topics_total` gives the
 number before that cap.
 
+## Header status fields
+
+The `headers` object in `/status` and `/stats` carries, beside `height`,
+`work`, `hash`, `tip_time`, `sync_lag_secs` and `sync`:
+
+- `difficulty_check` — `{mode, checked, mismatches, last_mismatch}`. Each
+  header above the checkpoint is compared with the exact difficulty the
+  network's algorithm requires. `mode` is always `observe`: a difference is
+  counted and logged, the header is kept, and no warning is raised.
+- `checkpoint` — `{height, hash, ok, state, stored_hash, error}`: whether the
+  stored block at the checkpoint height (976000) is the checkpoint block.
+  `state` is `match` (`ok: true`), `mismatch` (`ok: false`, with
+  `stored_hash`), `unreadable` (`ok: null`, with `error`) or `not_reached`
+  (`ok: null`, the tip is below the checkpoint height). A read error is never
+  reported as a mismatch. A mismatch or an unreadable block adds a warning
+  and is logged at ERROR once; sync keeps going, and `anvil doctor` offers a
+  header rebuild.
+- `rules` — `{mode, violations, last_violation, damage}`. `mode` is
+  `enforce` (the default: a header that breaks the proof-of-work limit, the
+  checkpoint or the difficulty floor is rejected) or `observe` (`[bsv]
+  header_rules_enforce = false`: such a header is kept and counted in
+  `violations`, with the latest in `last_violation`
+  `{height, hash, rule, error, at}`; any violation adds a warning). `damage`
+  `{height, kind, error, at}` is the latest stored header below a new batch
+  that the rules could not use: `missing`, `unreadable`, `undecodable`, or
+  `unlinked` (not the block the header above it links to). The rules skip
+  what they cannot use rather than stop sync, so damage adds a warning, is
+  logged at ERROR once per height, and `anvil doctor` offers a header
+  rebuild. Counts start at zero when the node starts.
+
+`[bsv] header_rules_enforce` is absent from older configs, which keeps the
+rules on. Setting it false logs a warning at startup, and `anvil doctor`
+reports it in its Config section; it is meant only to unstick a node while
+the cause of a rejection is found.
+
 ## Operator self-healing (v2.2.0+; ergonomics overhauled v2.3.0)
 
 ```
@@ -576,6 +611,13 @@ flags from v2.2.x scripts are still accepted.
   sync path. Means the stored chain is reorg-incompatible with current
   BSV tip. Fix: wipe `<data_dir>/headers/*` (safe — only headers, preserves
   wallet/envelopes/overlay), restart services, verify lag drops within 45s.
+- **Header store integrity** — `/status` reports a stored block at the
+  checkpoint height that is not the checkpoint block (`headers.checkpoint`
+  state `mismatch`), a checkpoint block that cannot be read (`unreadable`),
+  or damage in the stored headers (`headers.rules.damage`). Sync keeps going
+  in each case, so no lag or sync error shows it. Fix: the same header
+  rebuild; verify `/status` no longer reports it and the rebuilt store's
+  height has risen above 0 within 90s.
 - **Version skew** — running process version ≠ binary on disk. Happens
   when a shared-binary upgrade restarts only some services. Fix:
   `systemctl restart` mismatched services; verify each reaches

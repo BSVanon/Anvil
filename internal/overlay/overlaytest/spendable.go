@@ -64,8 +64,8 @@ func FundingTx() *transaction.Transaction {
 
 // SeedFundingBlock appends a header at FundingHeight whose merkle root is
 // FundingTx's txid, so that store accepts FundingTx's BUMP. store must be a
-// fresh headers test store (headers.NewTestStore, PoW checks off) still at
-// the genesis tip.
+// fresh headers test store (headers.NewTestStore, which skips only the check
+// that a header's hash meets its target) still at the genesis tip.
 func SeedFundingBlock(t testing.TB, store *headers.Store) {
 	t.Helper()
 	if tip := store.Tip(); tip != FundingHeight-1 {

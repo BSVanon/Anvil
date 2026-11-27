@@ -119,6 +119,7 @@ sudo anvil doctor
 | `node.data_dir` | `./data` | Where headers, envelopes, and wallet are stored |
 | `node.api_listen` | `0.0.0.0:9333` | REST API address |
 | `bsv.nodes` | `["seed.bitcoinsv.io:8333"]` | BSV peers for header sync |
+| `bsv.header_rules_enforce` | `true` | Reject a header that breaks the proof-of-work limit, the checkpoint or the difficulty floor; `false` keeps it and counts it under `headers.rules` in `/status` |
 | `arc.enabled` | `true` | Enable transaction broadcast via ARC |
 | `arc.url` | `https://arc.gorillapool.io` | ARC endpoint |
 

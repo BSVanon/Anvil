@@ -22,7 +22,7 @@ Edit `internal/version/version.go`:
 const Version = "X.Y.Z"
 ```
 
-Optionally move the header checkpoint in `internal/headers/rules.go` forward to a block at least 1,000 deep, following the steps in the comment above it.
+Optionally move the header checkpoint in `internal/headers/rules.go` forward to a block at least 1,000 deep, following the steps in the comment above it, and update the tests that depend on it (the comment lists them).
 
 ### 2. Build release binaries + checksums
 
