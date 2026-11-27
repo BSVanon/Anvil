@@ -69,8 +69,14 @@ func newGateNode(t *testing.T, raws ...[]byte) *gateNode {
 }
 
 func (n *gateNode) get(path string) *httptest.ResponseRecorder {
+	return n.do(http.MethodGet, path)
+}
+
+// do issues method against path through the same mux a real request
+// reaches — the locator-variant matrix below needs HEAD as well as GET.
+func (n *gateNode) do(method, path string) *httptest.ResponseRecorder {
 	rec := httptest.NewRecorder()
-	n.mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+	n.mux.ServeHTTP(rec, httptest.NewRequest(method, path, nil))
 	return rec
 }
 
@@ -99,8 +105,63 @@ func sameReply(t *testing.T, what string, got, want *httptest.ResponseRecorder) 
 	}
 }
 
-// "off" answers every form of the route with the 404 it gives content it
-// cannot find, before any cache, fetch or version lookup.
+// contentLocatorVariants is the permanent matrix of locator forms a
+// scoped or off node must refuse exactly like a genuinely missing one:
+// a plain txid, an explicit vout, an uppercase txid, a leading-zero
+// vout, a percent-encoded separator (net/http's ServeMux unescapes a
+// wildcard path segment before the handler ever sees it — see
+// r.PathValue("origin") at serve.go:121 — so "%5F" must reach the same
+// gate as a literal "_", not slip past it), and the sequence forms
+// (?seq=N, the :N suffix). txid must be a's txid: outputs 0 and 1 are
+// genuinely inscribed ("v0", "v1"), which is what makes "refused looks
+// exactly like not-found" a real claim rather than a vacuous one — a
+// node that was not refusing anything would answer these with 200, not
+// with the same 404 as output 2 (genuinely uninscribed).
+func contentLocatorVariants(txid string) (plain, sequence map[string]string) {
+	upper := strings.ToUpper(txid)
+	plain = map[string]string{
+		"/content/" + txid:          notInscribed("0"),
+		"/content/" + txid + "_0":   notInscribed("0"), // genuinely inscribed; refused all the same
+		"/content/" + txid + "_1":   notInscribed("1"), // genuinely inscribed; refused all the same
+		"/content/" + txid + "_2":   notInscribed("2"), // genuinely not inscribed
+		"/content/" + upper + "_0":  notInscribed("0"), // uppercase txid
+		"/content/" + txid + "_00":  notInscribed("0"), // leading-zero vout
+		"/content/" + txid + "%5F0": notInscribed("0"), // percent-encoded underscore
+	}
+	sequence = map[string]string{
+		"/content/" + txid + "_0?seq=0":  notTracked,
+		"/content/" + txid + "_0?seq=-1": notTracked,
+		"/content/" + txid + "?seq=-1":   notTracked,
+		"/content/" + txid + "_0:1":      notTracked,
+		"/content/" + txid + "_0:-1":     notTracked,
+	}
+	return plain, sequence
+}
+
+// assertRefusesVariants checks every case contentLocatorVariants returns
+// against n, for both GET and HEAD, and that none of them ever reached
+// the fetcher — the same 404, the same body, before any fetch, whatever
+// form the locator takes or which of the two methods asks for it.
+func assertRefusesVariants(t *testing.T, n *gateNode, plain, sequence map[string]string) {
+	t.Helper()
+	fetches := n.src.calls.Load()
+	for _, cases := range []map[string]string{plain, sequence} {
+		for path, want := range cases {
+			for _, method := range []string{http.MethodGet, http.MethodHead} {
+				if rec := n.do(method, path); rec.Code != http.StatusNotFound || rec.Body.String() != want {
+					t.Fatalf("%s %s: %d %q, want 404 %q", method, path, rec.Code, rec.Body.String(), want)
+				}
+			}
+		}
+	}
+	if n.src.calls.Load() != fetches {
+		t.Fatal("a refused locator variant fetched")
+	}
+}
+
+// "off" answers every form of the route, GET or HEAD, with the 404 it
+// gives content it cannot find, before any cache, fetch or version
+// lookup.
 func TestServeOffRefusesEveryForm(t *testing.T) {
 	a, _, _ := gateTxs(t)
 	n := newGateNode(t, a)
@@ -112,28 +173,32 @@ func TestServeOffRefusesEveryForm(t *testing.T) {
 	}
 
 	n.s.SetServePolicy(ServeOff, nil)
-	fetches, lookups := n.src.calls.Load(), versions.calls.Load()
-	for path, want := range map[string]string{
-		"/content/" + txid:               notInscribed("0"),
-		"/content/" + txid + "_0":        notInscribed("0"), // cached: refused all the same
-		"/content/" + txid + "_1":        notInscribed("1"),
-		"/content/" + txid + "_2":        notInscribed("2"),
-		"/content/" + txid + "_0?seq=0":  notTracked,
-		"/content/" + txid + "_0?seq=-1": notTracked,
-		"/content/" + txid + "?seq=-1":   notTracked,
-		"/content/" + txid + "_0:1":      notTracked,
-		"/content/" + txid + "_0:-1":     notTracked,
-	} {
-		if rec := n.get(path); rec.Code != http.StatusNotFound || rec.Body.String() != want {
-			t.Fatalf("%s: %d %q, want 404 %q", path, rec.Code, rec.Body.String(), want)
-		}
+	lookups := versions.calls.Load()
+	plain, sequence := contentLocatorVariants(txid)
+	assertRefusesVariants(t, n, plain, sequence)
+	if versions.calls.Load() != lookups {
+		t.Fatal("off mode looked up a version")
 	}
-	if n.src.calls.Load() != fetches || versions.calls.Load() != lookups {
-		t.Fatal("off mode fetched or looked up a version")
+	wantRefused := int64((len(plain) + len(sequence)) * 2) // GET and HEAD each count
+	if got := n.s.ServeStatus(); !reflect.DeepEqual(got, map[string]interface{}{"serve": "off", "refused": wantRefused}) {
+		t.Fatalf("status %v, want refused %d", got, wantRefused)
 	}
-	if got := n.s.ServeStatus(); !reflect.DeepEqual(got, map[string]interface{}{"serve": "off", "refused": int64(9)}) {
-		t.Fatalf("status %v", got)
-	}
+}
+
+// A scoped node with nothing allowed refuses the same full locator
+// matrix the same way "off" does: GET or HEAD, a 404 identical to a
+// genuinely missing one, and never a fetch — even though a real version
+// resolver is configured and would serve the sequence forms if the
+// index allowed their origin.
+func TestScopedRefusesEveryLocatorVariant(t *testing.T) {
+	a, _, _ := gateTxs(t)
+	n := newGateNode(t, a)
+	txid := realTxid(a)
+	n.s.SetVersions(&fakeVersions{versions: map[string][]string{txid + "_0": {txid + "_0", txid + "_1"}}}, time.Minute)
+	n.s.SetServePolicy(ServeScoped, &gateIndex{})
+
+	plain, sequence := contentLocatorVariants(txid)
+	assertRefusesVariants(t, n, plain, sequence)
 }
 
 // A scoped refusal is, byte for byte, the answer for an outpoint whose

@@ -104,6 +104,17 @@ func (v *indexVersions) extend(origin, version string) {
 	v.chains[origin] = append(v.chains[origin], version)
 }
 
+// rollback replaces origin's whole chain with chain, as a real rollback
+// does: ordtrack's rollbackLocked (internal/ordtrack/chain.go) deletes
+// the rolled-back links from its store outright, so History(origin)
+// comes back shorter, or carrying different outpoints at the same
+// positions, rather than merely stale.
+func (v *indexVersions) rollback(origin string, chain []string) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.chains[origin] = append([]string(nil), chain...)
+}
+
 // testClock is a clock a test moves by hand.
 type testClock struct {
 	mu sync.Mutex

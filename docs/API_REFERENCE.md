@@ -313,9 +313,9 @@ for the plain form, `404` "origin not tracked by this node" for the sequence
 forms. `/status` and `/stats` then carry a `content` field. See
 [Which Content the API Serves](operator/content-serving.md).
 
-`[content] serve` does not narrow `/tx/{txid}/beef` (above) or the tip BEEF
-`GET /data?topic=ordtip:v1` can carry: both keep serving full transaction
-bytes, inscriptions included, in every mode, including `"off"`. See
+`[content] serve` does not narrow `/tx/{txid}/beef` (above), the tip BEEF
+`GET /data?topic=ordtip:v1` can carry, or `GET /data/subscribe?topic=ordtip:v1`'s live
+stream of the same: all three keep working in every mode, including `"off"`. See
 [What the switch does not narrow](operator/content-serving.md#what-the-switch-does-not-narrow)
 for exactly what stays exposed and why.
 

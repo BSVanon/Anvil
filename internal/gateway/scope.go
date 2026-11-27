@@ -2,7 +2,6 @@ package gateway
 
 import (
 	"context"
-	"errors"
 	"regexp"
 	"strconv"
 	"strings"
@@ -75,54 +74,6 @@ const (
 // content.Server (which needs a live fetch source).
 type contentFetcher interface {
 	Inscription(ctx context.Context, txid string, vout int) (data []byte, contentType string, err error)
-}
-
-// errOutpointRecentlyFailed is returned in place of a real fetch error
-// when negativeCachingFetcher short-circuits a known-recently-failing
-// outpoint. scanScope treats it exactly like any other fetch error — the
-// node stays in scope (it WAS referenced) but isn't expanded further, and
-// the result is marked incomplete — so nothing else needs to know this
-// cache exists.
-var errOutpointRecentlyFailed = errors.New("outpoint fetch failed recently; still within its negative-cache window")
-
-// negativeCachingFetcher wraps a contentFetcher with the per-outpoint
-// half of the amplification bound: a fetch that failed within
-// the last scopeFailedFetchTTL is not retried at all — it's reported as
-// still failing without ever reaching inner — because a persistently
-// failing reference's fetch failures otherwise compound across every
-// scan that reaches it, including one for a completely different site's
-// origin that happens to reference the same outpoint. The failed map is
-// shared across every scan scopeCache runs (constructed once, in
-// newScopeCache), not scoped to one (origin, latestOutpoint) key — two
-// different sites referencing the same broken outpoint share one
-// suppressed fetch, not two independent ones.
-type negativeCachingFetcher struct {
-	inner contentFetcher
-	now   func() time.Time
-
-	mu     sync.Mutex
-	failed map[string]time.Time // outpoint -> when its negative cache expires
-}
-
-func (f *negativeCachingFetcher) Inscription(ctx context.Context, txid string, vout int) ([]byte, string, error) {
-	outpoint := txid + "_" + strconv.Itoa(vout)
-	now := f.now()
-
-	f.mu.Lock()
-	expires, failing := f.failed[outpoint]
-	f.mu.Unlock()
-	if failing && now.Before(expires) {
-		return nil, "", errOutpointRecentlyFailed
-	}
-
-	data, contentType, err := f.inner.Inscription(ctx, txid, vout)
-	if err != nil {
-		f.mu.Lock()
-		f.failed[outpoint] = now.Add(scopeFailedFetchTTL)
-		f.mu.Unlock()
-		return nil, "", err
-	}
-	return data, contentType, nil
 }
 
 // scopeRefRe matches a literal "/content/<64 hex>_<digits>" reference

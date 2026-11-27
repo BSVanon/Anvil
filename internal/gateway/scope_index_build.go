@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/content"
@@ -113,13 +114,34 @@ func (x *ScopeIndex) applyPoll(origin, latest string, roots []string, rooted boo
 		return
 	}
 	e.capped = false
+	// extends is whether the new latest still descends from the one the
+	// held result, if any, was scanned for: true trivially on an entry's
+	// first poll (nothing held to question yet), and otherwise true only
+	// when the old latest is still among the new roots — rootsOf always
+	// puts latest itself, and versionRoots' earlier versions, in roots,
+	// so an old latest that is still an ancestor of the new one is always
+	// there, and one that a rollback dropped from the (now shorter)
+	// history (see rollbackLocked, internal/ordtrack/chain.go, which
+	// deletes the rolled-back links outright) never is.
+	extends := e.latest == "" || slices.Contains(roots, e.latest)
 	held := len(roots)
-	if e.result != nil { // the last scope stays until the new version's scan lands
+	if extends && e.result != nil { // the last scope stays until the new version's scan lands
 		held += len(e.result.set)
 	}
 	if !x.fit(e, held) {
 		x.refuse(e, origin, latest)
 		return
+	}
+	if !extends && e.result != nil {
+		// A rollback: the held scope was scanned for a version the new
+		// history no longer reaches. Drop it and its scope-cache entry
+		// at once, publishing only the new roots, so the index fails
+		// closed on every outpoint the rolled-back version reached until
+		// the new scan lands — rather than keep serving content only a
+		// version that no longer exists reached.
+		e.result, e.scannedFor = nil, ""
+		x.scope.forget(origin)
+		x.logger.Warn("content index: origin's latest version rolled back; dropping its stale scope until rescanned", "origin", origin, "from", e.latest, "to", latest)
 	}
 	e.latest, e.roots, e.rooted = latest, roots, rooted
 	x.dirty = true
@@ -220,13 +242,29 @@ func (x *ScopeIndex) refuse(e *indexEntry, origin, latest string) {
 }
 
 // forget drops origin's cached scan from the index's scope cache, so a
-// result the index does not hold keeps no memory there.
+// result the index does not hold keeps no memory there, and forgets the
+// same outpoints from the negative-fetch cache, so a removed or
+// rolled-back origin's failed fetches do not outlive it either. An
+// outpoint another origin's scope also references is forgotten too —
+// the negative-fetch cache has no per-origin attribution to check
+// against — costing at most one premature retry for that other origin.
 func (c *scopeCache) forget(origin string) {
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	if key, ok := c.keyOf[origin]; ok {
+	key, ok := c.keyOf[origin]
+	var outpoints []string
+	if ok {
+		if result := c.byKey[key]; result != nil {
+			outpoints = make([]string, 0, len(result.set))
+			for op := range result.set {
+				outpoints = append(outpoints, op)
+			}
+		}
 		delete(c.byKey, key)
 		delete(c.keyOf, origin)
+	}
+	c.mu.Unlock()
+	if neg, ok := c.content.(*negativeCachingFetcher); ok {
+		neg.forgetOutpoints(outpoints)
 	}
 }
 

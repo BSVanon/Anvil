@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -189,6 +190,120 @@ func TestScopeIndexFollowsNewVersions(t *testing.T) {
 		if !x.Has(op) {
 			t.Fatalf("%s dropped by the new version", op)
 		}
+	}
+}
+
+// A rollback of a tracked origin's unmined tail drops the scope the
+// rolled-back version reached at once, before the new version's rescan
+// lands — rather than go on serving it for as long as the rescan takes.
+func TestScopeIndexDropsStaleScopeOnPendingRollback(t *testing.T) {
+	c := newIndexContent()
+	origin, v1, v2 := testOutpoint(1, 0), testOutpoint(2, 0), testOutpoint(3, 0)
+	app(c, origin, testOutpoint(10, 0))
+	app(c, v1, testOutpoint(11, 0))
+	app(c, v2, testOutpoint(12, 0))
+	v := &indexVersions{chains: map[string][]string{origin: {origin, v1, v2}}}
+	x, logs := startIndex(t, c, v, []string{origin}, nil)
+	waitIndex(t, "the scope to warm at v2", func() bool { return x.Status().Warm && x.Has(testOutpoint(12, 0)) })
+	if !x.Has(v1) || !x.Has(testOutpoint(11, 0)) || !x.Has(testOutpoint(10, 0)) {
+		t.Fatal("did not warm to the full chain's scope")
+	}
+
+	// Block the rescan the rollback is about to trigger, then roll v2's
+	// unmined link back off the chain: an unmined tail removed, exactly
+	// rollbackLocked's pending case. closeHold is also registered as a
+	// cleanup so a t.Fatal before the explicit close below still releases
+	// the blocked worker, instead of leaving it, and the test's teardown
+	// waiting on it, blocked for up to scopeScanTimeout.
+	hold := make(chan struct{})
+	c.hold = hold
+	closeHold := sync.OnceFunc(func() { close(hold) })
+	t.Cleanup(closeHold)
+	v.rollback(origin, []string{origin, v1})
+
+	waitIndex(t, "the rolled-back version's scope to drop", func() bool { return !x.Has(v2) })
+	// Fail closed on everything the dropped scan held, not only v2's own
+	// file: the whole held result is dropped, not filtered down to what
+	// is still reachable, so even origin's and v1's own files (reachable
+	// from roots that remain valid) are refused until the blocked rescan
+	// lands.
+	if x.Has(testOutpoint(12, 0)) || x.Has(testOutpoint(11, 0)) || x.Has(testOutpoint(10, 0)) {
+		t.Fatal("stale scope still admitted after the rollback")
+	}
+	if !x.Has(origin) || !x.Has(v1) {
+		t.Fatal("the new roots are not admitted at once")
+	}
+	if x.Has(v2) {
+		t.Fatal("the rolled-back version is still admitted")
+	}
+	// The blocked rescan has not reached scope()'s own cache write yet
+	// (that happens only once scanScope returns), so the forgotten
+	// origin's key must still be absent here.
+	x.scope.mu.Lock()
+	_, kept := x.scope.keyOf[origin]
+	x.scope.mu.Unlock()
+	if kept {
+		t.Fatal("the rolled-back version's scan cache entry was not forgotten")
+	}
+	if !strings.Contains(logs.String(), "rolled back") {
+		t.Fatalf("rollback not logged: %s", logs.String())
+	}
+
+	closeHold()
+	waitIndex(t, "the rescan for v1 to land", func() bool { return x.Status().Warm && x.Has(testOutpoint(11, 0)) })
+	if !x.Has(testOutpoint(10, 0)) || !x.Has(testOutpoint(11, 0)) {
+		t.Fatal("the surviving versions' scope did not come back after the rescan")
+	}
+	if x.Has(v2) || x.Has(testOutpoint(12, 0)) {
+		t.Fatal("the rolled-back version's scope came back")
+	}
+}
+
+// A best-chain rollback — a deeper reorg where a different fork's version
+// replaces the tracked tip outright, sharing no outpoint with the old
+// chain — drops the old fork's scope the same way a pending rollback does.
+func TestScopeIndexDropsStaleScopeOnBestChainRollback(t *testing.T) {
+	c := newIndexContent()
+	origin, v1, v2, v1b := testOutpoint(1, 0), testOutpoint(2, 0), testOutpoint(3, 0), testOutpoint(4, 0)
+	app(c, origin, testOutpoint(10, 0))
+	app(c, v1, testOutpoint(11, 0))
+	app(c, v2, testOutpoint(12, 0))
+	app(c, v1b, testOutpoint(13, 0))
+	v := &indexVersions{chains: map[string][]string{origin: {origin, v1, v2}}}
+	x, logs := startIndex(t, c, v, []string{origin}, nil)
+	waitIndex(t, "the scope to warm at v2", func() bool { return x.Status().Warm && x.Has(testOutpoint(12, 0)) })
+
+	hold := make(chan struct{})
+	c.hold = hold
+	closeHold := sync.OnceFunc(func() { close(hold) })
+	t.Cleanup(closeHold) // see the pending-rollback test above
+	// A different fork's version at the same position wins instead: v1
+	// and v2 both lose, and neither outpoint appears in the new chain at
+	// all.
+	v.rollback(origin, []string{origin, v1b})
+
+	waitIndex(t, "the old fork's scope to drop", func() bool {
+		return !x.Has(v1) && !x.Has(v2) && !x.Has(testOutpoint(11, 0)) && !x.Has(testOutpoint(12, 0))
+	})
+	if x.Has(testOutpoint(10, 0)) {
+		t.Fatal("origin's own file stayed admitted instead of failing closed")
+	}
+	if !x.Has(origin) || !x.Has(v1b) {
+		t.Fatal("the new fork's roots are not admitted at once")
+	}
+	if x.Has(testOutpoint(13, 0)) {
+		t.Fatal("the new version's file was admitted before its own scan")
+	}
+
+	closeHold()
+	waitIndex(t, "the rescan for the new fork to land", func() bool {
+		return x.Status().Warm && x.Has(testOutpoint(13, 0))
+	})
+	if x.Has(v1) || x.Has(v2) || x.Has(testOutpoint(11, 0)) || x.Has(testOutpoint(12, 0)) {
+		t.Fatal("the old fork's scope came back after the rescan")
+	}
+	if !strings.Contains(logs.String(), "rolled back") {
+		t.Fatalf("rollback not logged: %s", logs.String())
 	}
 }
 

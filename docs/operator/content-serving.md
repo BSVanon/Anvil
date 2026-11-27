@@ -30,42 +30,55 @@ The switch covers every form of the API's content route: `/content/<txid>`,
 `/content/<origin>`, so they work in `"scoped"` mode when that origin is allowed: list the
 app's origin (for `/explorer`, your `[api] explorer_origin`) in `allow_origins`. The switch
 does not change what a gateway's site hosts serve (see [Gateway sites](#gateway-sites)). It
-also does not narrow `/tx/{txid}/beef` or the tip data `/data` can carry — see
+also does not narrow `/tx/{txid}/beef` or the tip data `/data` and `/data/subscribe`
+can carry — see
 [What the switch does not narrow](#what-the-switch-does-not-narrow) below — or overlay
 lookups.
 
 ## What the switch does not narrow
 
-Two routes serve full transaction bytes, inscriptions included, in every mode —
-`"scoped"` and `"off"` included. Both exist for Anvil's SPV/proof contract, not for content
-hosting, and this switch does not gate either:
+Three routes can carry full transaction bytes, inscriptions included, in every mode —
+`"scoped"` and `"off"` included. None exist for content hosting — they serve Anvil's
+SPV/proof contract and its tip-gossip delivery — so this switch does not gate any of
+them:
 
 - **`GET /tx/{txid}/beef`** (`internal/api/handlers_beef.go`) takes any txid and returns
   that transaction's BEEF: the full raw subject transaction — every output script, so an
   inscription envelope or a B:// `OP_RETURN` is included verbatim — plus its merkle path
-  once mined, or its full raw unproven ancestors until then. It answers
-  `application/octet-stream` or JSON with hex, with `X-BEEF-Source` and
-  `X-BEEF-Subject-Proven` headers, never under the inscription's own content type, so
-  unlike `/content` it cannot be embedded as `<img src>` or loaded as a page. On a cache
-  miss the node fetches the transaction from its configured sources and writes it to its
-  on-disk proof store before serving — the fetch and the write happen regardless of
-  `[content] serve`.
+  once mined, or its full raw unproven ancestors until then. A binary
+  (`application/octet-stream`) reply carries both the `X-BEEF-Source` and
+  `X-BEEF-Subject-Proven` headers; a JSON reply carries `source` in the body instead, and
+  only `X-BEEF-Subject-Proven` as a header. Neither is under the inscription's own content
+  type, so unlike `/content` this cannot be embedded as `<img src>` or loaded as a page. On
+  a cache miss the node fetches the transaction from its configured sources and tries to
+  write it to its on-disk proof store before serving, regardless of `[content] serve`; a
+  failed write is only logged — it does not stop the reply.
 - **`GET /data?topic=ordtip:v1`** can carry a tracked origin's tip BEEF, when it fits the
   envelope payload cap: `internal/ordtrack/gossip.go`'s `publish` signs it in, and
   `cmd/anvil/tracking_wire.go`'s `tipPublisher` stores every tip this node verifies and
   publishes in the same envelope store `/data` reads from (one `*envelope.Store`, shared
-  by both at construction in `cmd/anvil/main.go`). That storage is unconditional for a
-  peer's tip envelopes too — `internal/gossip/handlers.go`'s `onData` ingests every
-  incoming envelope, on any topic, before it checks whether this node tracks the origin
-  named in it — so an `ordtip:v1` hint gossiped by any mesh peer, for any origin that peer
-  tracks, lands here and answers `/data` for up to the envelope's one-hour TTL
-  (`internal/ordtrack/gossip.go`'s `tipTTL`), whether or not this node's own
-  `track_origins` names that origin, and in every `serve` mode.
+  by both at construction in `cmd/anvil/main.go`). Storage applies to any valid envelope
+  within `[envelopes] max_ephemeral_ttl` — tip or not, this node's own or a peer's
+  — and that is unconditional on topic too: `internal/gossip/handlers.go`'s `onData`
+  ingests every incoming envelope before it checks whether this node tracks the origin
+  named in it. So an `ordtip:v1` hint gossiped by any mesh peer, for any origin that peer
+  tracks, lands here, whether or not this node's own `track_origins` names that origin,
+  and in every `serve` mode. With the default cap, a standard tip's one-hour TTL
+  (`internal/ordtrack/gossip.go`'s `tipTTL`) fits whole, so it answers `/data` for its
+  full hour.
+- **`GET /data/subscribe?topic=ordtip:v1`** (`internal/api/sse.go`) streams that same kind
+  of tip envelope live, over SSE, as each one arrives. It is not a history query — a
+  subscriber only ever sees envelopes that arrive after it connects — and none of
+  `/data`'s storage rules apply to it: `internal/gossip/handlers.go`'s `onData` notifies
+  this route's hub (`internal/api/sse.go`'s `envelopeHub`) right after it tries
+  `envelope.Store.Ingest`, but not conditionally on that succeeding, so a tip the store
+  rejects — past `max_ephemeral_ttl`, say — can still reach a subscriber. No `serve` mode
+  affects it either.
 
-Neither route is gated here: a wallet or proof-builder fetches BEEF for any payment
-transaction, and gating either by the content-serving scope index would break that for
-every scoped or off node. A separate control to stop a node relaying full transaction
-bytes through these two routes is planned — not part of this release.
+None of these routes is gated here: a wallet or proof-builder fetches BEEF for any payment
+transaction, and gating any of them by the content-serving scope index would break that for
+every scoped or off node. A separate control to stop a node relaying full transaction bytes
+through these routes is planned — not part of this release.
 
 ## Allowed origins and their scope
 
@@ -121,6 +134,13 @@ The index is built in the background, two scans at a time:
 - when an allowed origin's latest version changes — read every 30 seconds (the poll); a
   new version can take up to about 30 seconds plus scan time to be picked up, not
   instantly;
+- the same poll catches a rollback too — an origin's latest version reverting to an
+  earlier one, or to one outside its old history. The stale scan is dropped at once, its
+  new roots (the origin and its current version history) published right away, but
+  anything only that scan had reached — a page's own images, scripts or other referenced
+  inscriptions, even a surviving version's — stays refused until a fresh scan for the new
+  version lands: the same up to about 30 seconds plus scan time as any other version
+  change, not instantly either;
 - after a scan that could not fetch everything, again after 1 minute, doubling up to
   1 hour.
 
@@ -160,10 +180,16 @@ counts are the only other sign of this.
   of it, while its sequence forms, which take no room in the index, still serve its
   versions. It is tried again when an allowed origin is dropped, making room, or when it
   gets a new version.
-- **Memory:** about 170 bytes per indexed outpoint, so about 34 MB at the cap, plus about
-  35 bytes per outpoint for a moment while a new index replaces the old one. A scan in
-  progress also holds the content it fetched, up to its 32 MiB budget, and reads through
-  the node's existing content cache.
+- **Failed fetches:** at most 10,000 outpoints remembered as having recently failed to
+  fetch, shared across every origin's scan rather than counted per origin. Past the cap,
+  the entry nearest to expiring is forgotten to make room for a new one; an origin that is
+  no longer allowed, or that rolls back, forgets its own outpoints from this cache too,
+  rather than wait for them to expire on their own.
+- **Memory:** about 170 bytes per indexed outpoint, so about 34 MB at the cap for the
+  outpoint index itself, plus about 35 bytes per outpoint for a moment while a new index
+  replaces the old one. The failed-fetch cache above adds about 190 bytes per entry, so
+  about 2 MB at its own cap. A scan in progress also holds the content it fetched, up to
+  its 32 MiB budget, and reads through the node's existing content cache.
 
 ## Gateway sites
 
