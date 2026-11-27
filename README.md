@@ -125,6 +125,7 @@ const health  = await anvil.health();
 | [API Reference](docs/API_REFERENCE.md) | All endpoints, SSE, messaging, discovery, auth |
 | [Payment Policy](docs/NON_CUSTODIAL_PAYMENT_POLICY.md) | Non-custodial design constraints |
 | [Capabilities](docs/ANVIL_CAPABILITIES.md) | Machine-readable reference for AI agents |
+| [Onion Service](docs/operator/onion.md) | Serving the API over Tor: setup, adverts, limits |
 
 ## Live network
 
