@@ -22,14 +22,16 @@ const httpMaxHeadersPerReq = 50
 // when a node cannot reach its BSV P2P peers, it catches up over HTTPS from a
 // TRUSTED, operator-configured Anvil peer (config header_fallback_peers).
 //
-// Every fetched header still passes the store's PoW (hash ≤ its stated target) +
+// Every fetched header still passes the store's header rules (rules.go: PoW
+// within the proof-of-work limit, the checkpoint, the difficulty floor) +
 // prev-hash linkage + cumulative most-work validation (AddHeaders / ReorgTo) —
 // the same path a native BSV peer's headers take. That rejects a minority
-// (lower-work) chain and any header failing its own stated target, but it does
-// NOT verify difficulty-adjustment (DAA) correctness or a min-difficulty floor.
-// So a configured fallback peer is trusted to the SAME degree as a configured
-// [bsv] node — which is exactly why these peers are opt-in and explicit, not
-// auto-discovered from mesh gossip.
+// (lower-work) chain, any header failing its own stated target, a chain
+// without the checkpoint block, and a header far easier than the chain before
+// it. The exact difficulty-adjustment (DAA) result is only checked in observe
+// mode (counted, never rejected), so a configured fallback peer is trusted to
+// the SAME degree as a configured [bsv] node — which is exactly why these
+// peers are opt-in and explicit, not auto-discovered from mesh gossip.
 type HTTPHeaderSource struct {
 	baseURL string
 	client  *http.Client

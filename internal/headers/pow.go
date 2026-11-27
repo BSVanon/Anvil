@@ -8,21 +8,15 @@ import (
 	"github.com/libsv/go-p2p/wire"
 )
 
-// ValidatePoW checks that a block header's hash meets the difficulty target
-// encoded in its Bits field. Returns an error if the proof of work is invalid.
+// ValidatePoW checks a block header's proof of work as the BSV node's
+// CheckProofOfWork does (src/pow.cpp): the target encoded in its Bits field
+// must not be flagged negative or overflowing, must not be zero, and must be
+// no easier than mainnet's proof-of-work limit, and the header's hash must not
+// exceed it. Returns an error if the proof of work is invalid. The store
+// applies this and the other header rules through checkProofOfWork
+// (rules.go).
 func ValidatePoW(hdr *wire.BlockHeader) error {
-	target := compactToBig(hdr.Bits)
-	if target.Sign() <= 0 {
-		return fmt.Errorf("non-positive target from bits 0x%08x", hdr.Bits)
-	}
-
-	hash := hdr.BlockHash()
-	hashInt := hashToBig(hash[:])
-
-	if hashInt.Cmp(target) > 0 {
-		return fmt.Errorf("hash %s exceeds target for bits 0x%08x", hash, hdr.Bits)
-	}
-	return nil
+	return checkProofOfWork(hdr, mainnetPowLimit, false)
 }
 
 // compactToBig converts a compact target representation (nBits) to a big.Int.

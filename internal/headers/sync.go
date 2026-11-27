@@ -145,12 +145,14 @@ func (s *Syncer) SyncWith(peer HeaderPeer) (uint32, error) {
 // SyncFromHTTPPeer catches up (or reorgs) the header chain from a TRUSTED,
 // operator-configured peer Anvil node's HTTP header API (config
 // header_fallback_peers) — the fallback used when BSV P2P peers are unreachable
-// or stale. Every fetched header is applied through the SAME PoW + linkage +
-// most-work validation (AddHeaders / ReorgTo) as a native BSV peer: it rejects a
-// lower-work chain and any header failing its own stated target, but does not
-// verify difficulty-adjustment, so a configured peer is trusted to the same
-// degree as a [bsv] node. Returns the resulting tip height (unchanged when the
-// peer is not ahead — the caller then tries the next configured peer).
+// or stale. Every fetched header is applied through the SAME header rules +
+// linkage + most-work validation (AddHeaders / ReorgTo) as a native BSV peer:
+// it rejects a lower-work chain, any header failing its own stated target or
+// the proof-of-work limit, a chain without the checkpoint block, and a header
+// below the difficulty floor, but checks the exact difficulty adjustment only
+// in observe mode, so a configured peer is trusted to the same degree as a
+// [bsv] node. Returns the resulting tip height (unchanged when the peer is not
+// ahead — the caller then tries the next configured peer).
 func (s *Syncer) SyncFromHTTPPeer(baseURL string) (uint32, error) {
 	label := "mesh:" + baseURL
 

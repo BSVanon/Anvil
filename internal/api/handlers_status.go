@@ -354,6 +354,13 @@ func (s *Server) buildHeaderStatus() (map[string]interface{}, []string) {
 			warnings = append(warnings, "latest header sync failed: "+sync.LastError)
 		}
 	}
+	// Observe-only: headers whose bits differ from the exact difficulty
+	// algorithm are counted here and kept, so this never adds a warning.
+	if dc, ok := s.headerStore.(interface {
+		DifficultyCheck() headers.DifficultyCheckStats
+	}); ok {
+		info["difficulty_check"] = dc.DifficultyCheck()
+	}
 	return info, warnings
 }
 

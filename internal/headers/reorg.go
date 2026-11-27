@@ -62,18 +62,24 @@ func (s *Store) Rollback(toHeight uint32) error {
 // ReorgTo attempts to adopt a competing chain delivered as a batch of headers
 // that fork below the current tip — the case the strict AddHeaders path reports
 // as ErrPrevHashMismatch. It locates the fork point from headers[0].PrevBlock,
-// validates the batch (linkage + PoW), and adopts it (atomically rolling back
-// the orphaned tip range and writing the new chain in one LevelDB batch) ONLY
-// if the resulting chain has strictly more cumulative work — Bitcoin's
-// most-work rule. A fork deeper than maxReorgDepth, or a fork point we don't
-// have, is refused so a broken/hostile peer cannot force an unbounded rollback
-// or trick us onto a lighter chain.
+// validates the batch (linkage + the header rules in rules.go), and adopts it
+// (atomically rolling back the orphaned tip range and writing the new chain in
+// one LevelDB batch) ONLY if the resulting chain has strictly more cumulative
+// work — Bitcoin's most-work rule. A fork deeper than maxReorgDepth, or a fork
+// point we don't have, is refused so a broken/hostile peer cannot force an
+// unbounded rollback or trick us onto a lighter chain. A heavier chain that
+// would take the checkpoint block off the chain is refused too.
 //
 // Returns adopted=true when the new chain was committed; adopted=false when the
 // competing chain was valid but not heavier (current chain kept). A non-nil
-// error means the batch was unusable (unknown/too-deep fork, or invalid PoW) —
-// the caller surfaces it for operator/doctor handling.
+// error means the batch was unusable (unknown/too-deep fork, a header failing
+// a header rule, or a chain without the checkpoint block) — the caller
+// surfaces it for operator/doctor handling.
 func (s *Store) ReorgTo(headers []*wire.BlockHeader) (adopted bool, forkHeight uint32, err error) {
+	// Registered before the unlock, so it runs after it (see AddHeaders).
+	var observed []bitsObservation
+	defer func() { s.diff.record(observed) }()
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -101,16 +107,18 @@ func (s *Store) ReorgTo(headers []*wire.BlockHeader) (adopted bool, forkHeight u
 	}
 
 	// Validate the incoming chain from the fork point and sum its work.
+	rc, err := s.newRuleCheck(forkHeight+1, len(headers))
+	if err != nil {
+		return false, forkHeight, fmt.Errorf("reorg: header rules: %w", err)
+	}
 	prevHash := forkHash
 	newBatchWork := new(big.Int)
 	for i, hdr := range headers {
 		if hdr.PrevBlock != prevHash {
 			return false, forkHeight, fmt.Errorf("reorg: header %d does not link at height %d", i, forkHeight+uint32(i)+1)
 		}
-		if !s.skipPoW {
-			if err := ValidatePoW(hdr); err != nil {
-				return false, forkHeight, fmt.Errorf("reorg: header %d invalid pow: %w", i, err)
-			}
+		if err := rc.check(hdr); err != nil {
+			return false, forkHeight, fmt.Errorf("reorg: header %d at height %d: %w", i, forkHeight+uint32(i)+1, err)
 		}
 		newBatchWork.Add(newBatchWork, WorkForHeader(hdr))
 		bh := hdr.BlockHash()
@@ -134,6 +142,9 @@ func (s *Store) ReorgTo(headers []*wire.BlockHeader) (adopted bool, forkHeight u
 	// Most-work rule: adopt only if the competing chain is strictly heavier.
 	if newBatchWork.Cmp(discardedWork) <= 0 {
 		return false, forkHeight, nil
+	}
+	if err := s.checkCheckpointKept(rc.next - 1); err != nil {
+		return false, forkHeight, fmt.Errorf("reorg: %w", err)
 	}
 
 	// Adopt atomically: delete the orphaned tip range, write the new chain,
@@ -191,6 +202,7 @@ func (s *Store) ReorgTo(headers []*wire.BlockHeader) (adopted bool, forkHeight u
 	}
 	s.tip = newTip
 	s.work = newWork
+	observed = rc.observed
 	s.reorgFeed.publish(ReorgNotice{ForkHeight: forkHeight, NewTip: newTip, OrphanedHashes: orphaned})
 	s.tipFeed.publish(newTip)
 	return true, forkHeight, nil

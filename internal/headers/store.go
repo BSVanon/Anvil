@@ -51,8 +51,10 @@ type Store struct {
 	db      *leveldb.DB
 	mu      sync.RWMutex
 	tip     uint32
-	work    *big.Int // cumulative work of the active chain
-	skipPoW bool     // for testing only
+	work    *big.Int    // cumulative work of the active chain
+	skipPoW bool        // skips only the hash-meets-target comparison; set only by NewTestStore
+	rules   *chainRules // always mainnetRules() outside tests (rules.go)
+	diff    *difficultyObserver
 
 	tipFeed   *broadcaster[uint32]
 	reorgFeed *broadcaster[ReorgNotice]
@@ -66,7 +68,8 @@ func NewStore(path string) (*Store, error) {
 		return nil, fmt.Errorf("open header store: %w", err)
 	}
 
-	s := &Store{db: db, work: big.NewInt(0), tipFeed: newBroadcaster[uint32](), reorgFeed: newBroadcaster[ReorgNotice]()}
+	s := &Store{db: db, work: big.NewInt(0), rules: mainnetRules(), diff: newDifficultyObserver(),
+		tipFeed: newBroadcaster[uint32](), reorgFeed: newBroadcaster[ReorgNotice]()}
 
 	// Load current tip
 	tipBytes, err := db.Get(keyTip, nil)
@@ -95,8 +98,10 @@ func NewStore(path string) (*Store, error) {
 	return s, nil
 }
 
-// NewTestStore creates a store with PoW validation disabled, for unit tests
-// that use synthetic headers which don't have valid proof of work.
+// NewTestStore creates a store for unit tests that use synthetic headers
+// without real proof of work. It skips only the check that a header's hash
+// meets its target; every other header rule (rules.go) still applies, so the
+// synthetic headers must still claim a target within the proof-of-work limit.
 func NewTestStore(path string) (*Store, error) {
 	s, err := NewStore(path)
 	if err != nil {
@@ -131,9 +136,19 @@ func (s *Store) SubscribeReorg(ch chan ReorgNotice) func() { return s.reorgFeed.
 // AddHeaders stores a batch of sequential headers starting at the given height.
 // Validates:
 //   - Prev-hash linkage against the existing chain tip
-//   - Proof of work (block hash meets difficulty target)
+//   - The header rules (rules.go): proof of work within the network's
+//     proof-of-work limit, the checkpoint, and the difficulty floor
 //   - Tracks cumulative chain work
+//
+// The batch is stored whole or not at all. Once it is stored, the
+// observe-only difficulty check (observe.go) counts any header whose bits
+// differ from the exact difficulty algorithm; that check never rejects.
 func (s *Store) AddHeaders(startHeight uint32, headers []*wire.BlockHeader) error {
+	// Registered before the unlock, so it runs after it: the observe-only
+	// check logs, and logging never happens under the store lock.
+	var observed []bitsObservation
+	defer func() { s.diff.record(observed) }()
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -149,6 +164,10 @@ func (s *Store) AddHeaders(startHeight uint32, headers []*wire.BlockHeader) erro
 	if err != nil {
 		return fmt.Errorf("get tip hash: %w", err)
 	}
+	rc, err := s.newRuleCheck(startHeight, len(headers))
+	if err != nil {
+		return fmt.Errorf("header rules: %w", err)
+	}
 
 	batch := new(leveldb.Batch)
 	height := startHeight
@@ -163,11 +182,9 @@ func (s *Store) AddHeaders(startHeight uint32, headers []*wire.BlockHeader) erro
 			return fmt.Errorf("header %d at height %d: batch linkage mismatch", i, height)
 		}
 
-		// Validate proof of work
-		if !s.skipPoW {
-			if err := ValidatePoW(hdr); err != nil {
-				return fmt.Errorf("header %d at height %d: %w", i, height, err)
-			}
+		// Apply the header rules
+		if err := rc.check(hdr); err != nil {
+			return fmt.Errorf("header %d at height %d: %w", i, height, err)
 		}
 
 		// Serialize header
@@ -208,6 +225,7 @@ func (s *Store) AddHeaders(startHeight uint32, headers []*wire.BlockHeader) erro
 
 	s.tip = newTip
 	s.work = newWork
+	observed = rc.observed
 	s.tipFeed.publish(newTip)
 	return nil
 }
