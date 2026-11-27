@@ -30,8 +30,7 @@ func (x *ScopeIndex) round(ctx context.Context) {
 	defer x.mu.Unlock()
 	x.dispatch(now)
 	if x.dirty {
-		x.rebuild()
-		x.dirty = false
+		x.publish()
 	}
 }
 
@@ -69,6 +68,11 @@ func (x *ScopeIndex) sync(now time.Time) []pollJob {
 		if !now.Before(e.nextPoll) {
 			due = append(due, pollJob{origin: o, latest: e.latest, rooted: e.rooted})
 		}
+	}
+	if freed {
+		// Do not let a later origin's version read hold removed entries in
+		// the request view for the rest of this round.
+		x.publish()
 	}
 	return due
 }
@@ -115,6 +119,7 @@ func (x *ScopeIndex) applyPoll(origin, latest string, roots []string, rooted boo
 	}
 	e.capped = false
 	drop := e.result != nil && !e.keepsResult(latest, roots)
+	rootsNarrowed := omitsAny(roots, e.roots)
 	held := len(roots)
 	if e.result != nil && !drop { // the last scope stays until the new version's scan lands
 		held += len(e.result.set)
@@ -139,6 +144,23 @@ func (x *ScopeIndex) applyPoll(origin, latest string, roots []string, rooted boo
 	}
 	e.latest, e.roots, e.rooted = latest, roots, rooted
 	x.dirty = true
+	if drop {
+		// A later poll must not extend the lifetime of the held scan that was
+		// just dropped. Publish the replacement roots while x.mu is held.
+		x.publish()
+	} else if rootsNarrowed {
+		// A rollback can remove an old root even when no scan has landed yet.
+		x.publish()
+	}
+}
+
+func omitsAny(current, previous []string) bool {
+	for _, outpoint := range previous {
+		if !slices.Contains(current, outpoint) {
+			return true
+		}
+	}
+	return false
 }
 
 // keepsResult is whether e's held scan may stay published beside roots,
@@ -267,6 +289,9 @@ func (x *ScopeIndex) refuse(e *indexEntry, origin, latest string) {
 	*e = indexEntry{latest: latest, rooted: e.rooted, capped: true, queued: e.queued, nextPoll: e.nextPoll}
 	x.scope.forget(origin)
 	x.dirty = true
+	// Both poll-time and finished-scan cap refusals withdraw everything the
+	// entry held, so publish before either caller releases x.mu.
+	x.publish()
 	x.logger.Warn("content index: origin refused, its scope does not fit under the index cap", "origin", origin, "outpoints_cap", x.cfg.maxOutpoints)
 }
 
@@ -337,4 +362,11 @@ func (x *ScopeIndex) rebuild() {
 	st.Warm = st.OriginsScanned+st.OriginsRefused == st.Origins
 	v.status = st
 	x.view.Store(v)
+}
+
+// publish rebuilds the immutable request view and records that it includes
+// every index-state change made so far. The caller holds x.mu.
+func (x *ScopeIndex) publish() {
+	x.rebuild()
+	x.dirty = false
 }
