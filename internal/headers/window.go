@@ -120,10 +120,10 @@ func (s *Store) loadRuleWindow(start uint32, n int, top chainhash.Hash) (*ruleWi
 	want := top
 	for h := start; h > lo; {
 		h--
-		hdr, kind, err := s.readWindowHeader(h)
+		hdr, kind, err := s.readStoredHeader(h)
 		if err == nil {
 			if got := hdr.BlockHash(); got != want {
-				kind, err = damageUnlinked, fmt.Errorf("stored block %s, the chain above it links to %s", got, want)
+				kind, err = damageUnlinked, fmt.Errorf("%w: stored block %s, the chain above it links to %s", errUnlinked, got, want)
 			}
 		}
 		if err != nil {
@@ -141,28 +141,30 @@ func (s *Store) loadRuleWindow(start uint32, n int, top chainhash.Hash) (*ruleWi
 	return win, damage
 }
 
-// readWindowHeader reads and decodes the stored header at height h, or
-// returns the kind of damage that stops it.
-func (s *Store) readWindowHeader(h uint32) (*wire.BlockHeader, string, error) {
+// readStoredHeader reads and decodes the stored header at height h, for the
+// rule window and the checkpoint check, or returns the kind of damage that
+// stops it. A database error is returned as it is, for the log; /status
+// shows only publicErrorText of it.
+func (s *Store) readStoredHeader(h uint32) (*wire.BlockHeader, string, error) {
 	var raw []byte
 	var err error
-	if s.failWindowRead != nil {
-		err = s.failWindowRead(h)
+	if s.failHeaderRead != nil {
+		err = s.failHeaderRead(h)
 	}
 	if err == nil {
 		raw, err = s.db.Get(heightToKey(prefixHeader, h), nil)
 	}
 	switch {
 	case errors.Is(err, leveldb.ErrNotFound):
-		return nil, damageMissing, errors.New("no header stored at this height")
+		return nil, damageMissing, errNotStored
 	case err != nil:
 		return nil, damageUnreadable, err
 	case len(raw) != 80:
-		return nil, damageUndecodable, fmt.Errorf("%d bytes stored, a header is 80", len(raw))
+		return nil, damageUndecodable, fmt.Errorf("%w: %d bytes stored, a header is 80", errUndecodable, len(raw))
 	}
 	var hdr wire.BlockHeader
 	if err := hdr.Deserialize(bytes.NewReader(raw)); err != nil {
-		return nil, damageUndecodable, err
+		return nil, damageUndecodable, fmt.Errorf("%w: %w", errUndecodable, err)
 	}
 	return &hdr, "", nil
 }

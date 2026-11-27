@@ -57,9 +57,10 @@ type Store struct {
 	// violation, instead of rejecting it (SetRulesEnforced, health.go).
 	observeRules bool
 	health       *healthMonitor
-	// failWindowRead is set only by tests: the error it returns for a height
-	// fails the rule window's read of that stored header (window.go).
-	failWindowRead func(height uint32) error
+	// failHeaderRead is set only by tests: the error it returns for a height
+	// fails readStoredHeader's read of that stored header (window.go), as
+	// the rule window and the checkpoint check read it.
+	failHeaderRead func(height uint32) error
 
 	tipFeed   *broadcaster[uint32]
 	reorgFeed *broadcaster[ReorgNotice]

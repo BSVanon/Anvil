@@ -580,6 +580,15 @@ The `headers` object in `/status` and `/stats` carries, beside `height`,
   logged at ERROR once per height, and `anvil doctor` offers a header
   rebuild. Counts start at zero when the node starts.
 
+The `error` in `checkpoint`, `last_violation` and `damage`, and the warnings
+that quote it, is a fixed vocabulary, never the raw error, so a storage error
+never shows a file name or path; the node log has the full error.
+`last_violation.error` is `target out of range`, `checkpoint mismatch` or
+`work below the difficulty floor`. `checkpoint.error` and `damage.error` are
+`no header stored at this height`, `stored header cannot be decoded` or
+`storage read error (see the node log)`; `damage.error` can also be `stored
+header is not the block the header above it links to` (kind `unlinked`).
+
 `[bsv] header_rules_enforce` is absent from older configs, which keeps the
 rules on. Setting it false logs a warning at startup, and `anvil doctor`
 reports it in its Config section; it is meant only to unstick a node while

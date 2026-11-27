@@ -29,10 +29,10 @@ func headerBytes(t *testing.T, hdr *wire.BlockHeader) []byte {
 	return buf.Bytes()
 }
 
-// failReadAt makes the rule window's read of the stored header at height h
-// fail on every attempt, as a persistent database read error would.
+// failReadAt makes reads of the stored header at height h fail on every
+// attempt, as a persistent database read error would.
 func failReadAt(s *Store, h uint32) {
-	s.failWindowRead = func(height uint32) error {
+	s.failHeaderRead = func(height uint32) error {
 		if height == h {
 			return errors.New("injected read error")
 		}
@@ -40,11 +40,19 @@ func failReadAt(s *Store, h uint32) {
 	}
 }
 
+// publicDamageText is the fixed /status text of each kind of damage.
+var publicDamageText = map[string]string{
+	damageMissing:     "no header stored at this height",
+	damageUnreadable:  "storage read error (see the node log)",
+	damageUndecodable: "stored header cannot be decoded",
+	damageUnlinked:    "stored header is not the block the header above it links to",
+}
+
 func wantDamage(t *testing.T, s *Store, height uint32, kind string) {
 	t.Helper()
 	d := s.RulesStatus().Damage
-	if d == nil || d.Height != height || d.Kind != kind || d.Error == "" || d.At == "" {
-		t.Fatalf("damage %+v, want height %d kind %s", d, height, kind)
+	if d == nil || d.Height != height || d.Kind != kind || d.Error != publicDamageText[kind] || d.At == "" {
+		t.Fatalf("damage %+v, want height %d kind %s error %q", d, height, kind, publicDamageText[kind])
 	}
 }
 

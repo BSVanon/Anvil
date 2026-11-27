@@ -1,12 +1,14 @@
 package headers
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"sync"
 	"time"
 
 	"github.com/libsv/go-p2p/chaincfg/chainhash"
+	"github.com/syndtr/goleveldb/leveldb"
 )
 
 // What /status reports about the header rules and the stored chain, under
@@ -31,6 +33,43 @@ const (
 	damageUndecodable = "undecodable" // the stored bytes are not a header
 	damageUnlinked    = "unlinked"    // the header is not the one the header above it links to
 )
+
+// The errors a damaged stored header is reported with (window.go). The log
+// shows the full error; /status shows only this fixed text (publicErrorText).
+var (
+	errNotStored   = errors.New("no header stored at this height")
+	errUndecodable = errors.New("stored header cannot be decoded")
+	errUnlinked    = errors.New("stored header is not the block the header above it links to")
+)
+
+// textStorageError is the /status text for any other error reading the store.
+const textStorageError = "storage read error (see the node log)"
+
+// publicErrors are the errors whose own text /status may show. Each is fixed
+// text that names no header, file or path.
+var publicErrors = []error{
+	ErrTargetOutOfRange, ErrCheckpointMismatch, ErrDifficultyFloor, ErrPrevHashMismatch,
+	errNotStored, errUndecodable, errUnlinked,
+}
+
+// publicErrorText is the text /status shows for err, in CheckpointStatus.Error,
+// StoreDamage.Error and RuleViolation.Error: the text of the error in
+// publicErrors that err wraps, the errNotStored text for a key the database
+// does not hold, and textStorageError for anything else. An error from the
+// database or the file system can carry a file name, a path or other storage
+// detail, so its own text goes only to the log, never to /status, which
+// anyone can read.
+func publicErrorText(err error) string {
+	for _, known := range publicErrors {
+		if errors.Is(err, known) {
+			return known.Error()
+		}
+	}
+	if errors.Is(err, leveldb.ErrNotFound) {
+		return errNotStored.Error()
+	}
+	return textStorageError
+}
 
 // Checkpoint states, as CheckpointStatus.State reports them.
 const (
@@ -61,16 +100,16 @@ type RulesStatus struct {
 type RuleViolation struct {
 	Height uint32 `json:"height"`
 	Hash   string `json:"hash"`
-	Rule   string `json:"rule"` // "target_range", "checkpoint" or "difficulty_floor"
-	Error  string `json:"error"`
+	Rule   string `json:"rule"`  // "target_range", "checkpoint" or "difficulty_floor"
+	Error  string `json:"error"` // fixed text (publicErrorText); the log has the full error
 	At     string `json:"at"`
 }
 
 // StoreDamage describes a stored header the rules could not use.
 type StoreDamage struct {
 	Height uint32 `json:"height"`
-	Kind   string `json:"kind"` // "missing", "unreadable", "undecodable" or "unlinked"
-	Error  string `json:"error"`
+	Kind   string `json:"kind"`  // "missing", "unreadable", "undecodable" or "unlinked"
+	Error  string `json:"error"` // fixed text (publicErrorText); the log has the full error
 	At     string `json:"at"`
 }
 
@@ -86,7 +125,9 @@ type CheckpointStatus struct {
 	OK         *bool  `json:"ok"`
 	State      string `json:"state"`                 // "match", "mismatch", "unreadable" or "not_reached"
 	StoredHash string `json:"stored_hash,omitempty"` // the stored block, on a mismatch
-	Error      string `json:"error,omitempty"`       // why the stored block could not be read
+	// Error says why the stored block could not be read, in fixed text
+	// (publicErrorText); the log has the full error.
+	Error string `json:"error,omitempty"`
 }
 
 // ruleViolation and storeDamage are what one batch's rule check found; they
@@ -138,7 +179,7 @@ func newHealthMonitor() *healthMonitor {
 func (m *healthMonitor) recordDamage(d storeDamage) {
 	key := fmt.Sprintf("%d/%s", d.height, d.kind)
 	m.mu.Lock()
-	m.damage = &StoreDamage{Height: d.height, Kind: d.kind, Error: d.err.Error(), At: m.now().UTC().Format(time.RFC3339)}
+	m.damage = &StoreDamage{Height: d.height, Kind: d.kind, Error: publicErrorText(d.err), At: m.now().UTC().Format(time.RFC3339)}
 	logIt := !m.damageLogged[key] && len(m.damageLogged) < maxLoggedDamage
 	if logIt {
 		m.damageLogged[key] = true
@@ -161,7 +202,7 @@ func (m *healthMonitor) recordViolations(vs []ruleViolation) {
 	m.violations += uint64(len(vs))
 	last := vs[len(vs)-1]
 	m.lastViolation = &RuleViolation{Height: last.height, Hash: last.hash.String(), Rule: last.rule,
-		Error: last.err.Error(), At: now.UTC().Format(time.RFC3339)}
+		Error: publicErrorText(last.err), At: now.UTC().Format(time.RFC3339)}
 	total := m.violations
 	logIt := m.lastViolLog.IsZero() || now.Sub(m.lastViolLog) >= mismatchLogInterval
 	if logIt {
@@ -177,8 +218,9 @@ func (m *healthMonitor) recordViolations(vs []ruleViolation) {
 }
 
 // noteCheckpoint logs a mismatch or an unreadable checkpoint block once,
-// and again only after the state has changed.
-func (m *healthMonitor) noteCheckpoint(st CheckpointStatus) {
+// and again only after the state has changed. readErr is the full error that
+// made the block unreadable, which only the log shows.
+func (m *healthMonitor) noteCheckpoint(st CheckpointStatus, readErr error) {
 	key := ""
 	switch st.State {
 	case CheckpointMismatch:
@@ -197,7 +239,7 @@ func (m *healthMonitor) noteCheckpoint(st CheckpointStatus) {
 			"height", st.Height, "stored_hash", st.StoredHash, "checkpoint_hash", st.Hash)
 	default:
 		m.errorf("header store cannot read its block at the checkpoint height, so it cannot be compared with the checkpoint; run anvil doctor to rebuild the header store",
-			"height", st.Height, "error", st.Error)
+			"height", st.Height, "error", readErr)
 	}
 }
 
@@ -253,10 +295,13 @@ func (s *Store) CheckpointStatus() CheckpointStatus {
 	s.mu.RLock()
 	cp := s.rules.checkpoint
 	reached := s.tip >= cp.height
-	var stored *chainhash.Hash
+	var stored chainhash.Hash
 	var err error
 	if reached {
-		stored, err = s.hashAtHeight(cp.height)
+		hdr, _, readErr := s.readStoredHeader(cp.height)
+		if err = readErr; err == nil {
+			stored = hdr.BlockHash()
+		}
 	}
 	s.mu.RUnlock()
 
@@ -264,15 +309,15 @@ func (s *Store) CheckpointStatus() CheckpointStatus {
 	switch {
 	case !reached:
 	case err != nil:
-		st.State, st.Error = CheckpointUnreadable, err.Error()
-	case *stored == cp.hash:
+		st.State, st.Error = CheckpointUnreadable, publicErrorText(err)
+	case stored == cp.hash:
 		ok := true
 		st.OK, st.State = &ok, CheckpointMatch
 	default:
 		ok := false
 		st.OK, st.State, st.StoredHash = &ok, CheckpointMismatch, stored.String()
 	}
-	s.health.noteCheckpoint(st)
+	s.health.noteCheckpoint(st, err)
 	return st
 }
 

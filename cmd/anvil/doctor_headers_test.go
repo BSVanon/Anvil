@@ -20,8 +20,8 @@ import (
 const (
 	statusMismatch = `{"headers":{"height":976500,"checkpoint":{"height":976000,"hash":"00000000000000000410f3a9b647da18f6421063b9a9a0c34889037d7fddee8f","ok":false,"state":"mismatch","stored_hash":"` +
 		`abababababababababababababababababababababababababababababababab"},"rules":{"mode":"enforce","violations":0}}}`
-	statusUnreadable = `{"headers":{"height":976500,"checkpoint":{"height":976000,"hash":"h","ok":null,"state":"unreadable","error":"unexpected EOF"},"rules":{"mode":"enforce","violations":0}}}`
-	statusDamaged    = `{"headers":{"height":976500,"checkpoint":{"height":976000,"hash":"h","ok":true,"state":"match"},"rules":{"mode":"enforce","violations":0,"damage":{"height":976450,"kind":"unlinked","error":"stored block x, the chain above it links to y"}}}}`
+	statusUnreadable = `{"headers":{"height":976500,"checkpoint":{"height":976000,"hash":"h","ok":null,"state":"unreadable","error":"storage read error (see the node log)"},"rules":{"mode":"enforce","violations":0}}}`
+	statusDamaged    = `{"headers":{"height":976500,"checkpoint":{"height":976000,"hash":"h","ok":true,"state":"match"},"rules":{"mode":"enforce","violations":0,"damage":{"height":976450,"kind":"unlinked","error":"stored header is not the block the header above it links to"}}}}`
 	statusClean      = `{"headers":{"height":976500,"checkpoint":{"height":976000,"hash":"h","ok":true,"state":"match"},"rules":{"mode":"enforce","violations":0}}}`
 	statusFresh      = `{"headers":{"height":0,"checkpoint":{"height":976000,"hash":"h","ok":null,"state":"not_reached"},"rules":{"mode":"enforce","violations":0}}}`
 	statusSyncing    = `{"headers":{"height":5000,"checkpoint":{"height":976000,"hash":"h","ok":null,"state":"not_reached"},"rules":{"mode":"enforce","violations":0}}}`
@@ -104,8 +104,8 @@ func TestApplyHeaderRules(t *testing.T) {
 func TestHeaderIntegrityProblem(t *testing.T) {
 	for _, tc := range []struct{ body, want string }{
 		{statusMismatch, "disagrees with the checkpoint: it holds block abab"},
-		{statusUnreadable, "cannot read its block at the checkpoint height 976000 (unexpected EOF)"},
-		{statusDamaged, "damaged at height 976450 (unlinked:"},
+		{statusUnreadable, "cannot read its block at the checkpoint height 976000 (storage read error (see the node log))"},
+		{statusDamaged, "damaged at height 976450 (unlinked: stored header is not the block the header above it links to)"},
 		{statusClean, ""},
 		{statusFresh, ""},
 		{statusOldNode, ""},

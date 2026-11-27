@@ -3,6 +3,8 @@ package headers
 import (
 	"bytes"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -84,18 +86,45 @@ func TestCheckpointMismatchIsReportedNotFrozen(t *testing.T) {
 	}
 }
 
+// readErrorNamingAFile returns a real file-system read error, whose text
+// names a file and its path, and that file name.
+func readErrorNamingAFile(t *testing.T) (error, string) {
+	t.Helper()
+	const name = "000123.ldb"
+	_, err := os.Open(filepath.Join(t.TempDir(), "headers", name))
+	if err == nil || !strings.Contains(err.Error(), name) {
+		t.Fatalf("want a read error naming %s, got %v", name, err)
+	}
+	return err, name
+}
+
 // TestCheckpointUnreadableIsUnknown: a block at the checkpoint height that
 // cannot be read or decoded is reported as unreadable, with ok unknown
 // (null), never as a mismatch, and is logged at ERROR once. Sync goes on.
+// /status shows the reason only in fixed text; the log has the full error.
 func TestCheckpointUnreadableIsUnknown(t *testing.T) {
 	c := loadRealChain(t)
 	cp := uint32(mainnetCheckpointHeight)
+	readErr, fileName := readErrorNamingAFile(t)
 	for _, tc := range []struct {
 		name   string
 		damage func(s *Store) error
+		public string // CheckpointStatus.Error
+		logged string // in the ERROR line
 	}{
-		{"undecodable", func(s *Store) error { return s.db.Put(heightToKey(prefixHeader, cp), make([]byte, 79), nil) }},
-		{"missing", func(s *Store) error { return s.db.Delete(heightToKey(prefixHeader, cp), nil) }},
+		{"undecodable", func(s *Store) error { return s.db.Put(heightToKey(prefixHeader, cp), make([]byte, 79), nil) },
+			"stored header cannot be decoded", "79 bytes stored, a header is 80"},
+		{"missing", func(s *Store) error { return s.db.Delete(heightToKey(prefixHeader, cp), nil) },
+			"no header stored at this height", "no header stored at this height"},
+		{"read error", func(s *Store) error {
+			s.failHeaderRead = func(h uint32) error {
+				if h == cp {
+					return readErr
+				}
+				return nil
+			}
+			return nil
+		}, "storage read error (see the node log)", fileName},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			logs := captureLog(t)
@@ -108,13 +137,16 @@ func TestCheckpointUnreadableIsUnknown(t *testing.T) {
 			}
 			for i := 0; i < 3; i++ {
 				st := s.CheckpointStatus()
-				if st.State != CheckpointUnreadable || st.OK != nil || st.Error == "" || st.StoredHash != "" {
-					t.Fatalf("status %+v, want unreadable with ok unknown", st)
+				if st.State != CheckpointUnreadable || st.OK != nil || st.Error != tc.public || st.StoredHash != "" {
+					t.Fatalf("status %+v, want unreadable with ok unknown and error %q", st, tc.public)
 				}
 			}
 			out := logs.String()
 			if got := strings.Count(out, logCheckpointUnreadable); got != 1 || strings.Contains(out, logCheckpointMismatch) {
 				t.Fatalf("logged unreadable %d times (want 1) or as a mismatch:\n%s", got, out)
+			}
+			if !strings.Contains(out, tc.logged) {
+				t.Fatalf("the log lacks the full error (%q):\n%s", tc.logged, out)
 			}
 			if err := s.AddHeaders(976101, c.span(976101, 976101)); err != nil {
 				t.Fatalf("the real block 976101: %v", err)

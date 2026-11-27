@@ -22,7 +22,9 @@ import (
 // with the remedy, which anvil doctor offers: a header rebuild. Headers kept
 // in observe mode warn too. None of these stops sync. The warnings never name
 // header bits or difficulty: those words belong to the observe-only
-// difficulty check, which never warns.
+// difficulty check, which never warns. The error texts they quote are the
+// store's fixed text, never a raw storage error, so they show no file name or
+// path.
 func (s *Server) headerIntegrity(info map[string]interface{}) []string {
 	var warnings []string
 	if cs, ok := s.headerStore.(interface {

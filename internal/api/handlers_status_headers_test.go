@@ -110,13 +110,14 @@ func TestStatusWarnsOnHeaderIntegrity(t *testing.T) {
 			warn: "disagrees with the checkpoint",
 		},
 		{
-			name:  "checkpoint block unreadable",
-			cp:    headers.CheckpointStatus{Height: 976000, Hash: cpHash, State: headers.CheckpointUnreadable, Error: "unexpected EOF"},
+			name: "checkpoint block unreadable",
+			cp: headers.CheckpointStatus{Height: 976000, Hash: cpHash, State: headers.CheckpointUnreadable,
+				Error: "storage read error (see the node log)"},
 			rules: headers.RulesStatus{Mode: "enforce"},
 			field: func(h map[string]interface{}) bool {
 				cp := h["checkpoint"].(map[string]interface{})
 				ok, present := cp["ok"]
-				return present && ok == nil && cp["state"] == "unreadable" && cp["error"] == "unexpected EOF"
+				return present && ok == nil && cp["state"] == "unreadable" && cp["error"] == "storage read error (see the node log)"
 			},
 			warn: "cannot read its block at the checkpoint height",
 		},
@@ -124,7 +125,7 @@ func TestStatusWarnsOnHeaderIntegrity(t *testing.T) {
 			name: "damage in the stored window",
 			cp:   headers.CheckpointStatus{Height: 976000, Hash: cpHash, State: headers.CheckpointNotReached},
 			rules: headers.RulesStatus{Mode: "enforce", Damage: &headers.StoreDamage{Height: 976450, Kind: "unlinked",
-				Error: "stored block x, the chain above it links to y", At: "2026-11-27T00:00:00Z"}},
+				Error: "stored header is not the block the header above it links to", At: "2026-11-27T00:00:00Z"}},
 			field: func(h map[string]interface{}) bool {
 				d, _ := h["rules"].(map[string]interface{})["damage"].(map[string]interface{})
 				return d["height"] == float64(976450) && d["kind"] == "unlinked"
@@ -135,7 +136,7 @@ func TestStatusWarnsOnHeaderIntegrity(t *testing.T) {
 			name: "headers kept in observe mode",
 			cp:   headers.CheckpointStatus{Height: 976000, Hash: cpHash, State: headers.CheckpointNotReached},
 			rules: headers.RulesStatus{Mode: "observe", Violations: 3, LastViolation: &headers.RuleViolation{
-				Height: 976501, Hash: strings.Repeat("cd", 32), Rule: "difficulty_floor", Error: "e", At: "2026-11-27T00:00:00Z"}},
+				Height: 976501, Hash: strings.Repeat("cd", 32), Rule: "difficulty_floor", Error: "work below the difficulty floor", At: "2026-11-27T00:00:00Z"}},
 			field: func(h map[string]interface{}) bool {
 				r := h["rules"].(map[string]interface{})
 				lv, _ := r["last_violation"].(map[string]interface{})

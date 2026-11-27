@@ -10,14 +10,22 @@ import (
 
 const logRuleKept = "header broke a header rule and was kept"
 
+// publicRuleText is the fixed /status text of a violation of each rule.
+var publicRuleText = map[string]string{
+	ruleTargetRange: "target out of range",
+	ruleCheckpoint:  "checkpoint mismatch",
+	ruleFloor:       "work below the difficulty floor",
+}
+
 // wantViolation fails unless the store has counted n violations, the last
-// one by rule at height h.
+// one by rule at height h, reported in the rule's fixed text.
 func wantViolation(t *testing.T, s *Store, n uint64, rule string, h uint32) {
 	t.Helper()
 	st := s.RulesStatus()
 	v := st.LastViolation
-	if st.Mode != "observe" || st.Violations != n || v == nil || v.Rule != rule || v.Height != h || v.Hash == "" || v.Error == "" || v.At == "" {
-		t.Fatalf("rules status %+v (last %+v), want %d violations, the last by %s at %d", st, v, n, rule, h)
+	if st.Mode != "observe" || st.Violations != n || v == nil || v.Rule != rule || v.Height != h || v.Hash == "" ||
+		v.Error != publicRuleText[rule] || v.At == "" {
+		t.Fatalf("rules status %+v (last %+v), want %d violations, the last by %s at %d (%q)", st, v, n, rule, h, publicRuleText[rule])
 	}
 }
 
@@ -57,7 +65,9 @@ func TestObserveModeKeepsFloorViolation(t *testing.T) {
 	if v := s.RulesStatus().LastViolation; v.Hash != forgedHash976501 || !strings.Contains(v.Error, ErrDifficultyFloor.Error()) {
 		t.Fatalf("violation %+v, want the forged header's floor error", v)
 	}
-	if out := logs.String(); strings.Count(out, logRuleKept) != 1 || !strings.Contains(out, "rule="+ruleFloor) {
+	// The log keeps the full error, which names the work and the floor.
+	if out := logs.String(); strings.Count(out, logRuleKept) != 1 || !strings.Contains(out, "rule="+ruleFloor) ||
+		!strings.Contains(out, ErrDifficultyFloor.Error()+": ") {
 		t.Fatalf("want one WARN line for the kept header:\n%s", out)
 	}
 }
