@@ -28,7 +28,7 @@ import (
 // spv.ProofFetcher and the spend verifier, so a provider's rate limit and
 // Bitails' daily cap are enforced once, not once per call site. See
 // internal/txsource.
-func buildTxSources(cfg *config.Config, arcClient *txrelay.ARCClient, headerLookup spv.HeightForHashLookup, logger *slog.Logger) (*txsource.FolderSource, *txsource.Providers, *spv.ProofFetcher, error) {
+func buildTxSources(cfg *config.Config, arcClient *txrelay.ARCClient, headerLookup spv.HeaderLookup, logger *slog.Logger) (*txsource.FolderSource, *txsource.Providers, *spv.ProofFetcher, error) {
 	var folder *txsource.FolderSource
 	if cfg.Content.TxFolder != "" {
 		folder = txsource.NewFolderSource(cfg.Content.TxFolder, cfg.Content.TxFolderMaxBytes, logger)
