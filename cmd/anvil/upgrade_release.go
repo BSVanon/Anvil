@@ -14,13 +14,14 @@ import (
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/diagnostics"
+	anvilrelease "github.com/BSVanon/Anvil/internal/release"
 	anvilversion "github.com/BSVanon/Anvil/internal/version"
 )
 
 // resolveRelease resolves a moving release name once, then pins every artifact
 // URL to that tag.
 func resolveRelease(version string) releaseTarget {
-	client := &http.Client{Timeout: 10 * time.Second}
+	client := &http.Client{}
 	target, err := resolveReleaseAt(version, binaryName(), githubAPI, githubDL, client)
 	if err != nil {
 		fatal(err.Error())
@@ -190,19 +191,18 @@ func fetchRunningVersion(port string) string {
 // checkForUpdate queries GitHub for the latest release and logs if behind.
 // Called once on startup in a goroutine — never blocks the node.
 func checkForUpdate(logger *slog.Logger) {
-	client := &http.Client{Timeout: 10 * time.Second}
-	resp, err := client.Get(githubAPI)
+	client := &http.Client{}
+	body, err := downloadBytes(client, githubAPI, "GitHub API response", githubAPIMaxBytes, metadataRequestLimit)
 	if err != nil {
 		return // silent — don't spam logs if offline
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != 200 {
-		return
 	}
 	var release struct {
 		TagName string `json:"tag_name"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&release); err != nil || release.TagName == "" {
+	if err := json.Unmarshal(body, &release); err != nil || release.TagName == "" {
+		return
+	}
+	if err := anvilrelease.ValidTag(release.TagName); err != nil {
 		return
 	}
 	latestClean := strings.TrimPrefix(release.TagName, "v")

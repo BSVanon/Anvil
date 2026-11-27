@@ -31,6 +31,9 @@ func Message(tag string, checksums []byte) []byte {
 
 // Sign creates an anyone-verifiable BRC-77 signature for a release manifest.
 func Sign(tag string, checksums []byte, key *ec.PrivateKey) ([]byte, error) {
+	if err := ValidTag(tag); err != nil {
+		return nil, err
+	}
 	if key == nil {
 		return nil, errors.New("release signing key is nil")
 	}
@@ -39,6 +42,9 @@ func Sign(tag string, checksums []byte, key *ec.PrivateKey) ([]byte, error) {
 
 // Verify checks a signature against the public keys compiled into Anvil.
 func Verify(tag string, checksums, sig []byte) (*ec.PublicKey, error) {
+	if err := ValidTag(tag); err != nil {
+		return nil, err
+	}
 	keys, err := TrustedKeys()
 	if err != nil {
 		return nil, err
@@ -50,6 +56,9 @@ func Verify(tag string, checksums, sig []byte) (*ec.PublicKey, error) {
 // It is useful to independent verifiers and keeps upgrade verification easy to
 // reuse without changing the binary's built-in trust roots.
 func VerifyWithKeys(tag string, checksums, sig []byte, keys []*ec.PublicKey) (signer *ec.PublicKey, err error) {
+	if err := ValidTag(tag); err != nil {
+		return nil, err
+	}
 	signer, err = parseSignature(sig)
 	if err != nil {
 		return signer, err

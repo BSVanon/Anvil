@@ -93,6 +93,15 @@ func releaseSign(args []string, out io.Writer) error {
 	if *outPath == "" {
 		*outPath = checksumsPath + ".sig"
 	}
+	if err := validReleaseCLITag(*tag); err != nil {
+		return err
+	}
+	if looksLikeWIF(*keyPath) {
+		return errors.New("--key takes the path of a key file, not the key itself")
+	}
+	if err := refuseSignatureOutputAlias(*outPath, *keyPath, checksumsPath); err != nil {
+		return err
+	}
 	checksums, err := os.ReadFile(checksumsPath)
 	if err != nil {
 		return fmt.Errorf("read checksums file: %w", err)
@@ -116,6 +125,9 @@ func releaseVerify(args []string, out io.Writer) error {
 	tag, keyHex, positional, err := parseVerifyArgs(args)
 	if err != nil || tag == "" || len(positional) != 2 {
 		return errors.New("usage: anvil release verify --tag vX.Y.Z checksums.txt checksums.txt.sig [--key PUBHEX ...]")
+	}
+	if err := validReleaseCLITag(tag); err != nil {
+		return err
 	}
 	checksums, err := os.ReadFile(positional[0])
 	if err != nil {
@@ -169,8 +181,15 @@ func releaseKeys(args []string, out io.Writer) error {
 }
 
 func readReleasePrivateKey(path string) (*ec.PrivateKey, error) {
+	if looksLikeWIF(path) {
+		return nil, errors.New("--key takes the path of a key file, not the key itself")
+	}
 	raw, err := os.ReadFile(filepath.Clean(path))
 	if err != nil {
+		var pathErr *os.PathError
+		if errors.As(err, &pathErr) {
+			err = pathErr.Err
+		}
 		return nil, fmt.Errorf("read private key file: %w", err)
 	}
 	key, err := ec.PrivateKeyFromWif(strings.TrimSpace(string(raw)))
@@ -178,6 +197,59 @@ func readReleasePrivateKey(path string) (*ec.PrivateKey, error) {
 		return nil, errors.New("private key file does not contain a valid WIF")
 	}
 	return key, nil
+}
+
+func validReleaseCLITag(tag string) error {
+	if err := anvilrelease.ValidTag(tag); err != nil {
+		if !strings.HasPrefix(tag, "v") && anvilrelease.ValidTag("v"+tag) == nil {
+			return fmt.Errorf("invalid release tag %q; use v%s", tag, tag)
+		}
+		return err
+	}
+	return nil
+}
+
+func looksLikeWIF(value string) bool {
+	if len(value) < 51 || len(value) > 52 || !strings.ContainsRune("5KL", rune(value[0])) {
+		return false
+	}
+	const base58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+	for _, char := range value {
+		if !strings.ContainsRune(base58, char) {
+			return false
+		}
+	}
+	return true
+}
+
+func refuseSignatureOutputAlias(outPath string, inputPaths ...string) error {
+	outAbs, err := filepath.Abs(filepath.Clean(outPath))
+	if err != nil {
+		return errors.New("resolve signature output path failed")
+	}
+	outInfo, outStatErr := os.Stat(outAbs)
+	if outStatErr != nil && !errors.Is(outStatErr, os.ErrNotExist) {
+		return errors.New("inspect signature output path failed")
+	}
+	for _, inputPath := range inputPaths {
+		inputAbs, err := filepath.Abs(filepath.Clean(inputPath))
+		if err != nil {
+			return errors.New("resolve signature input path failed")
+		}
+		if outAbs == inputAbs {
+			return errors.New("signature output must not be the private key or checksums file")
+		}
+		if outStatErr == nil {
+			inputInfo, statErr := os.Stat(inputAbs)
+			if statErr == nil && os.SameFile(outInfo, inputInfo) {
+				return errors.New("signature output must not be the private key or checksums file")
+			}
+			if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
+				return errors.New("inspect signature input path failed")
+			}
+		}
+	}
+	return nil
 }
 
 func writeSignatureFile(path string, contents []byte, force bool) error {

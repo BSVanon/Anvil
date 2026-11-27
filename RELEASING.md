@@ -8,9 +8,10 @@ The install script (`scripts/install.sh`) is served from GitHub, not from a VPS.
 
 - **Compromising the VPS does not compromise the installer.** The script URL points at `raw.githubusercontent.com` at a specific tag, which is immutable.
 - **The binary is verified.** The install script downloads both the binary and `checksums.txt` from the same GitHub Release, then verifies SHA256 before executing.
+- **Signing-capable upgrades verify an offline signature.** A version with signed-release support verifies the release tag and `checksums.txt` against a compiled-in public key before accepting the binary. A GitHub account takeover alone therefore cannot get a tampered binary installed by `anvil upgrade` from such a version.
 - **All source is public.** Anyone can audit the script, build from source, and verify the binary matches.
 
-An attacker would need to compromise GitHub (or the repo owner's credentials) to tamper with the install. This is a much higher bar than compromising a VPS.
+First installation still trusts its delivery channel. For later signing-capable upgrades, an attacker must compromise both GitHub delivery and the offline release-signing key to install a tampered binary.
 
 ## Release steps
 
@@ -41,7 +42,25 @@ This produces:
 cd dist && sha256sum -c checksums.txt
 ```
 
-### 4. Update every hardcoded version/install pin
+### 4. Sign and verify the checksum manifest
+
+Sign on an offline machine that holds the WIF outside every repository. Copy `checksums.txt` to that machine and run:
+
+```bash
+anvil release sign --key <file> --tag vX.Y.Z checksums.txt
+```
+
+Copy only `checksums.txt.sig` back to `dist/`. Never put the WIF in this repository (or any repository); the later `git add -A` would otherwise stage it.
+
+Verify with the built binary and its compiled-in keys, without `--key`:
+
+```bash
+dist/anvil-linux-amd64 release verify --tag vX.Y.Z dist/checksums.txt dist/checksums.txt.sig
+```
+
+Use the host-native release binary if the release host is not amd64.
+
+### 5. Update every hardcoded version/install pin
 
 The `Version` constant from step 1 is the single source of truth for the
 running binary, but these files separately hardcode the release tag as a
@@ -57,9 +76,9 @@ of them point at the same new `vX.Y.Z` tag:
 - **`docs/operator/gateway.md`** — the gateway-install one-liner in its "Install" section.
 - **`RELEASING.md`** (this file) — the "For operators who want maximum security" section below hardcodes a pinned curl one-liner and a `git checkout` example; both must track the release you're cutting, not stay on the previous one.
 
-Steps 5–7 below keep the `vX.Y.Z` placeholder because they describe the release process itself, not a specific file to edit.
+Steps 6–8 below keep the `vX.Y.Z` placeholder because they describe the release process itself, not a specific file to edit.
 
-### 5. Commit, tag, push
+### 6. Commit, tag, push
 
 ```bash
 git add -A
@@ -68,17 +87,17 @@ git tag -a vX.Y.Z -m "vX.Y.Z: <summary>"
 git push origin main --tags
 ```
 
-### 6. Create GitHub Release
+### 7. Create GitHub Release
 
 ```bash
-gh release create vX.Y.Z dist/anvil-linux-amd64 dist/anvil-linux-arm64 dist/checksums.txt \
+gh release create vX.Y.Z dist/anvil-linux-amd64 dist/anvil-linux-arm64 dist/checksums.txt dist/checksums.txt.sig \
   --title "vX.Y.Z" \
   --notes "Release notes here"
 ```
 
-Upload all three files: both binaries and `checksums.txt`.
+Upload all four files: both binaries, `checksums.txt`, and `checksums.txt.sig`.
 
-### 7. Verify the install works
+### 8. Verify the install works
 
 On a clean machine (or VM):
 

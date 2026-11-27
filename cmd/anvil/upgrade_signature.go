@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -37,41 +36,69 @@ type verifiedRelease struct {
 type releaseVerifier func(tag string, checksums, sig []byte) (*ec.PublicKey, error)
 
 type upgradeArtifactDeps struct {
-	client *http.Client
-	verify releaseVerifier
+	client             *http.Client
+	metadataClient     *http.Client
+	binaryClient       *http.Client
+	verify             releaseVerifier
+	metadataTimeout    time.Duration
+	binaryTimeout      time.Duration
+	binaryStallTimeout time.Duration
 }
 
 func productionUpgradeArtifactDeps() upgradeArtifactDeps {
 	return upgradeArtifactDeps{
-		client: &http.Client{Timeout: 2 * time.Minute},
-		verify: anvilrelease.Verify,
+		metadataClient: &http.Client{},
+		binaryClient:   newBinaryHTTPClient(),
+		verify:         anvilrelease.Verify,
 	}
+}
+
+func (deps upgradeArtifactDeps) metadataHTTPClient() *http.Client {
+	if deps.metadataClient != nil {
+		return deps.metadataClient
+	}
+	return deps.client
+}
+
+func (deps upgradeArtifactDeps) binaryHTTPClient() *http.Client {
+	if deps.binaryClient != nil {
+		return deps.binaryClient
+	}
+	return deps.client
+}
+
+func durationOr(value, fallback time.Duration) time.Duration {
+	if value > 0 {
+		return value
+	}
+	return fallback
 }
 
 func resolveReleaseAt(version, binary, apiURL, downloadBase string, client *http.Client) (releaseTarget, error) {
 	tag := version
 	if version == "latest" {
-		resp, err := client.Get(apiURL)
+		body, err := downloadBytes(client, apiURL, "GitHub API response", githubAPIMaxBytes, metadataRequestLimit)
 		if err != nil {
 			return releaseTarget{}, fmt.Errorf("GitHub API request failed: %w", err)
-		}
-		defer resp.Body.Close()
-		if resp.StatusCode != http.StatusOK {
-			return releaseTarget{}, fmt.Errorf("GitHub API returned %d", resp.StatusCode)
 		}
 		var response struct {
 			TagName string `json:"tag_name"`
 		}
-		if err := json.NewDecoder(resp.Body).Decode(&response); err != nil {
+		if err := json.Unmarshal(body, &response); err != nil {
 			return releaseTarget{}, fmt.Errorf("parse GitHub response: %w", err)
 		}
 		tag = response.TagName
 		if tag == "" {
 			return releaseTarget{}, errors.New("no releases found on GitHub")
 		}
-	}
-	if !strings.HasPrefix(tag, "v") {
+		if err := anvilrelease.ValidTag(tag); err != nil {
+			return releaseTarget{}, fmt.Errorf("invalid GitHub release tag %s: %w", quotedUntrustedTag(tag), err)
+		}
+	} else if !strings.HasPrefix(tag, "v") {
 		tag = "v" + tag
+	}
+	if err := anvilrelease.ValidTag(tag); err != nil {
+		return releaseTarget{}, err
 	}
 	base := strings.TrimRight(downloadBase, "/") + "/" + tag + "/"
 	return releaseTarget{
@@ -101,7 +128,7 @@ func verifyReleaseThen(target releaseTarget, tempDir string, allowUnsigned bool,
 }
 
 func downloadAndVerifyRelease(target releaseTarget, tempDir string, allowUnsigned bool, deps upgradeArtifactDeps) (verifiedRelease, error) {
-	if deps.client == nil || deps.verify == nil {
+	if deps.metadataHTTPClient() == nil || deps.binaryHTTPClient() == nil || deps.verify == nil {
 		return verifiedRelease{}, errors.New("upgrade verification dependencies are incomplete")
 	}
 	tmp, err := os.CreateTemp(tempDir, "anvil-upgrade-*")
@@ -117,7 +144,11 @@ func downloadAndVerifyRelease(target releaseTarget, tempDir string, allowUnsigne
 		}
 	}()
 
-	size, err := downloadTo(deps.client, target.binaryURL, tmp)
+	size, err := downloadTo(
+		deps.binaryHTTPClient(), target.binaryURL, tmp, binaryMaxBytes,
+		durationOr(deps.binaryTimeout, binaryRequestLimit),
+		durationOr(deps.binaryStallTimeout, binaryStallLimit),
+	)
 	if closeErr := tmp.Close(); err == nil && closeErr != nil {
 		err = closeErr
 	}
@@ -128,11 +159,12 @@ func downloadAndVerifyRelease(target releaseTarget, tempDir string, allowUnsigne
 		return verifiedRelease{}, fmt.Errorf("make downloaded binary executable: %w", err)
 	}
 
-	checksums, err := downloadBytes(deps.client, target.checksumsURL)
+	metadataTimeout := durationOr(deps.metadataTimeout, metadataRequestLimit)
+	checksums, err := downloadBytes(deps.metadataHTTPClient(), target.checksumsURL, "checksums.txt", checksumsMaxBytes, metadataTimeout)
 	if err != nil {
 		return verifiedRelease{}, fmt.Errorf("download %s checksums.txt failed: %w", target.tag, err)
 	}
-	sigFile, sigDownloadErr := downloadBytes(deps.client, target.signatureURL)
+	sigFile, sigDownloadErr := downloadBytes(deps.metadataHTTPClient(), target.signatureURL, "checksums.txt.sig", signatureMaxBytes, metadataTimeout)
 	var signer *ec.PublicKey
 	var signatureErr error
 	if sigDownloadErr != nil {
@@ -145,7 +177,10 @@ func downloadAndVerifyRelease(target releaseTarget, tempDir string, allowUnsigne
 			signer, signatureErr = deps.verify(target.tag, checksums, sig)
 		}
 	}
-	if signatureErr != nil && !allowUnsigned {
+	allowLegacyMissingSignature := allowUnsigned &&
+		isHTTPStatus(sigDownloadErr, http.StatusNotFound) &&
+		isLegacyUnsignedRelease(target.tag)
+	if signatureErr != nil && !allowLegacyMissingSignature {
 		return verifiedRelease{}, signatureFailure(target.tag, signer, signatureErr)
 	}
 
@@ -172,11 +207,12 @@ func downloadAndVerifyRelease(target releaseTarget, tempDir string, allowUnsigne
 }
 
 func inspectReleaseSignature(target releaseTarget, deps upgradeArtifactDeps) (*ec.PublicKey, error) {
-	checksums, err := downloadBytes(deps.client, target.checksumsURL)
+	metadataTimeout := durationOr(deps.metadataTimeout, metadataRequestLimit)
+	checksums, err := downloadBytes(deps.metadataHTTPClient(), target.checksumsURL, "checksums.txt", checksumsMaxBytes, metadataTimeout)
 	if err != nil {
 		return nil, fmt.Errorf("download checksums.txt: %w", err)
 	}
-	sigFile, err := downloadBytes(deps.client, target.signatureURL)
+	sigFile, err := downloadBytes(deps.metadataHTTPClient(), target.signatureURL, "checksums.txt.sig", signatureMaxBytes, metadataTimeout)
 	if err != nil {
 		return nil, fmt.Errorf("download checksums.txt.sig: %w", err)
 	}
@@ -196,30 +232,6 @@ func printReleaseSignatureCheck(target releaseTarget) {
 	fmt.Printf("  signature: trusted for %s (signer %s)\n", target.tag, publicKeyHex(signer))
 }
 
-func downloadTo(client *http.Client, url string, dst io.Writer) (int64, error) {
-	resp, err := client.Get(url)
-	if err != nil {
-		return 0, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return 0, fmt.Errorf("server returned %d for %s", resp.StatusCode, url)
-	}
-	return io.Copy(dst, resp.Body)
-}
-
-func downloadBytes(client *http.Client, url string) ([]byte, error) {
-	resp, err := client.Get(url)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("server returned %d for %s", resp.StatusCode, url)
-	}
-	return io.ReadAll(resp.Body)
-}
-
 func checksumForBinary(checksums []byte, binary string) (string, error) {
 	for _, line := range strings.Split(string(checksums), "\n") {
 		parts := strings.Fields(line)
@@ -233,6 +245,25 @@ func checksumForBinary(checksums []byte, binary string) (string, error) {
 		return strings.ToLower(parts[0]), nil
 	}
 	return "", fmt.Errorf("no checksum found for %s in checksums.txt", binary)
+}
+
+const firstSignedReleaseTag = "v3.7.0"
+
+func isLegacyUnsignedRelease(tag string) bool {
+	return !versionNewerOrEqual(strings.TrimPrefix(tag, "v"), strings.TrimPrefix(firstSignedReleaseTag, "v"))
+}
+
+func quotedUntrustedTag(tag string) string {
+	const maxTagBytes = 64
+	truncated := tag
+	if len(truncated) > maxTagBytes {
+		truncated = truncated[:maxTagBytes]
+	}
+	quoted := fmt.Sprintf("%q", truncated)
+	if len(tag) > maxTagBytes {
+		quoted += "..."
+	}
+	return quoted
 }
 
 func signatureFailure(tag string, signer *ec.PublicKey, err error) error {

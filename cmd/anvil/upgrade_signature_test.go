@@ -20,11 +20,12 @@ import (
 )
 
 type upgradeReleaseFixture struct {
-	tag        string
-	binary     []byte
-	checksums  []byte
-	sigFile    []byte
-	missingSig bool
+	tag             string
+	binary          []byte
+	checksums       []byte
+	sigFile         []byte
+	missingSig      bool
+	signatureStatus int
 }
 
 type upgradeRoundTripFunc func(*http.Request) (*http.Response, error)
@@ -240,12 +241,12 @@ func TestUpgradeSignaturePrecedesChecksumAndInstall(t *testing.T) {
 }
 
 func TestUpgradeAllowUnsignedStillChecksChecksum(t *testing.T) {
-	fixture, key := signedUpgradeFixture(t, "v3.7.1")
+	fixture, key := signedUpgradeFixture(t, "v3.6.2")
+	fixture.tag = "v3.6.2"
 	fixture.missingSig = true
-	server, _ := serveUpgradeRelease(t, fixture)
-	defer server.Close()
+	target, deps, _ := memoryReleaseFixture(fixture, key)
 	installDir := filepath.Join(t.TempDir(), "install")
-	verified, err := verifyReleaseThen(fixtureTarget(t, server), t.TempDir(), true, fixtureDeps(server, key), installFixtureAt(installDir))
+	verified, err := verifyReleaseThen(target, t.TempDir(), true, deps, installFixtureAt(installDir))
 	if err != nil {
 		t.Fatalf("allow unsigned: %v", err)
 	}
@@ -256,21 +257,19 @@ func TestUpgradeAllowUnsignedStillChecksChecksum(t *testing.T) {
 		t.Fatalf("unsigned legacy binary was not installed: %v", err)
 	}
 
-	badFixture, key := signedUpgradeFixture(t, "v3.7.1")
+	badFixture, key := signedUpgradeFixture(t, "v3.6.2")
+	badFixture.tag = "v3.6.2"
 	badFixture.missingSig = true
 	badFixture.binary = []byte("checksum mismatch")
-	badServer, _ := serveUpgradeRelease(t, badFixture)
-	defer badServer.Close()
-	badDir := filepath.Join(t.TempDir(), "install")
+	badTarget, badDeps, _ := memoryReleaseFixture(badFixture, key)
 	called := false
-	_, err = verifyReleaseThen(fixtureTarget(t, badServer), t.TempDir(), true, fixtureDeps(badServer, key), func(verifiedRelease) error {
+	_, err = verifyReleaseThen(badTarget, t.TempDir(), true, badDeps, func(verifiedRelease) error {
 		called = true
 		return nil
 	})
 	if err == nil || !strings.Contains(strings.ToLower(err.Error()), "sha256 mismatch") || called {
 		t.Fatalf("err=%v installCalled=%v", err, called)
 	}
-	assertInstallDirEmpty(t, badDir)
 }
 
 func TestResolveExplicitReleasePinsTagWithoutLatestDownload(t *testing.T) {
@@ -346,7 +345,9 @@ func memoryReleaseFixture(fixture upgradeReleaseFixture, key *ec.PrivateKey) (re
 			body = fixture.checksums
 		case target.signatureURL:
 			body = fixture.sigFile
-			if fixture.missingSig {
+			if fixture.signatureStatus != 0 {
+				status = fixture.signatureStatus
+			} else if fixture.missingSig {
 				status = http.StatusNotFound
 			}
 		default:

@@ -93,11 +93,19 @@ That handles download, SHA256 verification, atomic binary swap, in-process v2→
 
 ### Signed releases
 
-Current versions download the binary, `checksums.txt`, and `checksums.txt.sig` from one resolved release tag. Before the installed binary is touched, Anvil verifies the signature over the tag and the exact checksum file with a trusted release key, then verifies the binary's SHA-256 against that signed file. `sudo anvil upgrade --check` reports whether the latest release has a trusted signature.
+Current versions accept only canonical `vMAJOR.MINOR.PATCH` release tags (while `--version 3.7.1` is normalized to `v3.7.1`). They download the binary, `checksums.txt`, and `checksums.txt.sig` from one resolved tag. Before the installed binary is touched, Anvil verifies the signature over the tag and the exact checksum file with a trusted release key, then verifies the binary's SHA-256 against that signed file. `sudo anvil upgrade --check` reports whether the latest release has a trusted signature.
+
+Release metadata has a 30-second request deadline and strict size limits: 1 MiB for the GitHub API response, 64 KiB for `checksums.txt`, and 4 KiB for its signature. Binary downloads are streamed to disk, limited to 256 MiB, given 30 minutes overall, and stopped after two minutes without body data.
 
 A first installation cannot be checked by a copy of Anvil that is not installed yet. Likewise, the first upgrade from a version without signed-release support cannot perform this check; verify that transition through the same trusted channel used for the original install. Later upgrades enforce signatures by default.
 
-Old releases that predate signing can be installed only with the explicit `--allow-unsigned` option. This prints a prominent warning and still requires the SHA-256 checksum to match. Do not use it for a release that is expected to be signed.
+An unsigned legacy release can be installed only when it is older than `v3.7.0` and its signature asset is absent. For example:
+
+```bash
+sudo anvil upgrade --version v3.6.2 --force --allow-unsigned
+```
+
+`--force` permits the downgrade. `--allow-unsigned` applies only to a pre-`v3.7.0` release with no signature; it never ignores an invalid signature, an unknown signer, a timeout, or a server error. The SHA-256 checksum is still required to match.
 
 Anyone can download a release's two checksum files and verify them by hand with a known public key:
 
