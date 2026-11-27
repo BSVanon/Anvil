@@ -91,6 +91,20 @@ sudo anvil upgrade
 
 That handles download, SHA256 verification, atomic binary swap, in-process v2→v3 data migration if needed, and a post-upgrade `anvil doctor --yes` self-heal pass. Only services that were running before the upgrade are restarted. Each restarted service's configured `api_listen` must answer `GET /status` with HTTP 200 within 5 minutes (large nodes can take more than a minute to open their stores); use a duration such as `--health-timeout=10m` to change that limit. If a unit's config cannot be read, its check is skipped with a warning. If a health check fails, Anvil restores the `.bak` binary, restarts the same services, checks them again, and exits non-zero with the failed unit names. Automatic rollback is disabled after either the upgrade command or a restarted daemon begins a data migration, because the older binary may not understand migrated data. Daemons durably append migration starts to `migration-started.log` under `data_dir`; if that marker changes during restart, Anvil leaves the new binary installed, prints the new marker lines, and gives manual recovery guidance. If the marker cannot be read before restart, services are still started and checked, but a health failure requires manual recovery because a startup migration cannot be ruled out. Works on any version from v2.3.0 forward. For nodes running v2.2.x or earlier (where the old `anvil upgrade` predates the auto-doctor step), use the `curl … | sudo bash` install.sh one-liner above — it detects existing installs and runs the same flow.
 
+### Signed releases
+
+Current versions download the binary, `checksums.txt`, and `checksums.txt.sig` from one resolved release tag. Before the installed binary is touched, Anvil verifies the signature over the tag and the exact checksum file with a trusted release key, then verifies the binary's SHA-256 against that signed file. `sudo anvil upgrade --check` reports whether the latest release has a trusted signature.
+
+A first installation cannot be checked by a copy of Anvil that is not installed yet. Likewise, the first upgrade from a version without signed-release support cannot perform this check; verify that transition through the same trusted channel used for the original install. Later upgrades enforce signatures by default.
+
+Old releases that predate signing can be installed only with the explicit `--allow-unsigned` option. This prints a prominent warning and still requires the SHA-256 checksum to match. Do not use it for a release that is expected to be signed.
+
+Anyone can download a release's two checksum files and verify them by hand with a known public key:
+
+```bash
+anvil release verify --tag vX.Y.Z checksums.txt checksums.txt.sig --key PUBHEX
+```
+
 ## anvil-mesh SDK
 
 ```bash

@@ -49,6 +49,7 @@ func cmdHelp(args []string) {
 	fmt.Println()
 	fmt.Printf("    %ssudo anvil upgrade%s                            Download latest + restart\n", cyan, nc)
 	fmt.Printf("    %ssudo anvil upgrade --check%s                    Check for updates\n", cyan, nc)
+	fmt.Printf("    %sanvil release verify ...%s                      Verify a signed release\n", cyan, nc)
 	fmt.Printf("    %scurl -s http://localhost:9333/status%s          Node status\n", cyan, nc)
 	fmt.Printf("    %scurl -s http://localhost:9333/mesh/status%s     Live mesh activity\n", cyan, nc)
 	fmt.Printf("    %ssudo journalctl -u anvil-a -f%s                 Live logs\n", cyan, nc)

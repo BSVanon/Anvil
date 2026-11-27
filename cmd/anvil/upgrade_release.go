@@ -17,45 +17,15 @@ import (
 	anvilversion "github.com/BSVanon/Anvil/internal/version"
 )
 
-// resolveRelease determines the download URL for a given version.
-func resolveRelease(version string) (tag, url string) {
-	binary := binaryName()
-
-	if version == "latest" {
-		tag = fetchLatestTag()
-		return tag, githubLatest + "/" + binary
-	}
-
-	// Normalize: ensure "v" prefix
-	if !strings.HasPrefix(version, "v") {
-		version = "v" + version
-	}
-	return version, githubDL + "/" + version + "/" + binary
-}
-
-// fetchLatestTag queries the GitHub API for the latest release tag.
-func fetchLatestTag() string {
+// resolveRelease resolves a moving release name once, then pins every artifact
+// URL to that tag.
+func resolveRelease(version string) releaseTarget {
 	client := &http.Client{Timeout: 10 * time.Second}
-	resp, err := client.Get(githubAPI)
+	target, err := resolveReleaseAt(version, binaryName(), githubAPI, githubDL, client)
 	if err != nil {
-		fatal("GitHub API request failed: " + err.Error())
+		fatal(err.Error())
 	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != 200 {
-		fatal(fmt.Sprintf("GitHub API returned %d", resp.StatusCode))
-	}
-
-	var release struct {
-		TagName string `json:"tag_name"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&release); err != nil {
-		fatal("parse GitHub response: " + err.Error())
-	}
-	if release.TagName == "" {
-		fatal("no releases found on GitHub")
-	}
-	return release.TagName
+	return target
 }
 
 // binaryName returns the expected release artifact name for this platform.

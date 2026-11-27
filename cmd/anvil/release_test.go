@@ -1,0 +1,90 @@
+package main
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestReleaseKeygenSignVerifyRoundTrip(t *testing.T) {
+	dir := t.TempDir()
+	keyPath := filepath.Join(dir, "offline.wif")
+	checksumsPath := filepath.Join(dir, "checksums.txt")
+	checksums := []byte("0123456789abcdef  anvil-linux-amd64\n")
+	if err := os.WriteFile(checksumsPath, checksums, 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	var keygenOut bytes.Buffer
+	if err := runReleaseCommand([]string{"keygen", "--out", keyPath}, &keygenOut); err != nil {
+		t.Fatalf("keygen: %v", err)
+	}
+	lines := strings.Split(strings.TrimSpace(keygenOut.String()), "\n")
+	if len(lines) != 2 || len(lines[0]) != 66 {
+		t.Fatalf("unexpected keygen output %q", keygenOut.String())
+	}
+	info, err := os.Stat(keyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := info.Mode().Perm(); got != 0600 {
+		t.Fatalf("key mode = %o, want 0600", got)
+	}
+
+	var signOut bytes.Buffer
+	if err := runReleaseCommand([]string{
+		"sign", "--key", keyPath, "--tag", "v3.7.1", checksumsPath,
+	}, &signOut); err != nil {
+		t.Fatalf("sign: %v", err)
+	}
+	if got := strings.TrimSpace(signOut.String()); got != lines[0] {
+		t.Fatalf("signer = %q, want %q", got, lines[0])
+	}
+
+	var verifyOut bytes.Buffer
+	if err := runReleaseCommand([]string{
+		"verify", "--tag", "v3.7.1", checksumsPath, checksumsPath + ".sig", "--key", lines[0],
+	}, &verifyOut); err != nil {
+		t.Fatalf("verify: %v", err)
+	}
+	if got := strings.TrimSpace(verifyOut.String()); got != lines[0] {
+		t.Fatalf("verified signer = %q, want %q", got, lines[0])
+	}
+}
+
+func TestReleaseKeygenRefusesOverwrite(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "offline.wif")
+	if err := os.WriteFile(path, []byte("keep me"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	err := runReleaseCommand([]string{"keygen", "--out", path}, &bytes.Buffer{})
+	if err == nil || !strings.Contains(err.Error(), "refusing to overwrite") {
+		t.Fatalf("keygen error = %v", err)
+	}
+	got, readErr := os.ReadFile(path)
+	if readErr != nil || string(got) != "keep me" {
+		t.Fatalf("existing key changed: %q, %v", got, readErr)
+	}
+}
+
+func TestReleaseSignRefusesOverwriteWithoutForce(t *testing.T) {
+	dir := t.TempDir()
+	keyPath := filepath.Join(dir, "offline.wif")
+	checksumsPath := filepath.Join(dir, "checksums.txt")
+	if err := runReleaseCommand([]string{"keygen", "--out", keyPath}, &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(checksumsPath, []byte("hash  binary\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"sign", "--key", keyPath, "--tag", "v3.7.1", checksumsPath}
+	if err := runReleaseCommand(args, &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	err := runReleaseCommand(args, &bytes.Buffer{})
+	if err == nil || !strings.Contains(err.Error(), "refusing to overwrite") {
+		t.Fatalf("second sign error = %v", err)
+	}
+}

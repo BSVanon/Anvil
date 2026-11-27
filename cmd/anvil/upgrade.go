@@ -3,11 +3,8 @@ package main
 import (
 	"flag"
 	"fmt"
-	"io"
-	"net/http"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -16,10 +13,9 @@ import (
 )
 
 const (
-	githubRepo   = "BSVanon/Anvil"
-	githubAPI    = "https://api.github.com/repos/" + githubRepo + "/releases/latest"
-	githubDL     = "https://github.com/" + githubRepo + "/releases/download"
-	githubLatest = "https://github.com/" + githubRepo + "/releases/latest/download"
+	githubRepo = "BSVanon/Anvil"
+	githubAPI  = "https://api.github.com/repos/" + githubRepo + "/releases/latest"
+	githubDL   = "https://github.com/" + githubRepo + "/releases/download"
 )
 
 // cmdUpgrade handles `anvil upgrade` — downloads the latest release binary,
@@ -36,6 +32,7 @@ func cmdUpgrade(args []string) {
 	version := fs.String("version", "latest", "version to install (e.g. v0.5.0, or 'latest')")
 	check := fs.Bool("check", false, "check for updates without installing")
 	force := fs.Bool("force", false, "install even if already on the latest version")
+	allowUnsigned := fs.Bool("allow-unsigned", false, "bypass release signature verification (unsafe)")
 	healthTimeout := fs.Duration("health-timeout", 300*time.Second, "maximum time to wait for restarted service APIs")
 	_ = fs.Parse(args)
 	if *healthTimeout <= 0 {
@@ -45,10 +42,12 @@ func cmdUpgrade(args []string) {
 	current := anvilversion.Version
 
 	// Resolve latest version from GitHub
-	latest, downloadURL := resolveRelease(*version)
+	target := resolveRelease(*version)
+	latest := target.tag
 
 	if *check {
 		printVersionCheck(current, latest)
+		printReleaseSignatureCheck(target)
 		return
 	}
 
@@ -70,139 +69,48 @@ func cmdUpgrade(args []string) {
 	fmt.Printf("  target:   %s\n", latest)
 	fmt.Println()
 
-	// Download to temp file
-	step("Downloading binary")
-	tmpFile, err := os.CreateTemp("", "anvil-upgrade-*")
-	if err != nil {
-		fatal("create temp file: " + err.Error())
-	}
-	tmpPath := tmpFile.Name()
-	defer func() { _ = os.Remove(tmpPath) }()
-
-	resp, err := http.Get(downloadURL)
-	if err != nil {
-		fatal("download failed: " + err.Error())
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != 200 {
-		fatal(fmt.Sprintf("download returned %d (URL: %s)", resp.StatusCode, downloadURL))
-	}
-
-	written, err := io.Copy(tmpFile, resp.Body)
-	_ = tmpFile.Close()
-	if err != nil {
-		fatal("download write failed: " + err.Error())
-	}
-	_ = os.Chmod(tmpPath, 0755)
-	ok(fmt.Sprintf("Downloaded %s (%.1f MB)", latest, float64(written)/(1024*1024)))
-
-	// Verify SHA256 checksum against checksums.txt from the same release
-	step("Verifying checksum")
-	checksumURL := ""
-	if *version == "latest" {
-		checksumURL = githubLatest + "/checksums.txt"
-	} else {
-		v := latest
-		if !strings.HasPrefix(v, "v") {
-			v = "v" + v
-		}
-		checksumURL = githubDL + "/" + v + "/checksums.txt"
-	}
-	chkResp, err := http.Get(checksumURL)
-	if err != nil {
-		fatal("download checksums.txt failed: " + err.Error())
-	}
-	defer chkResp.Body.Close()
-	if chkResp.StatusCode != 200 {
-		fatal(fmt.Sprintf("checksums.txt returned %d", chkResp.StatusCode))
-	}
-	chkBody, err := io.ReadAll(chkResp.Body)
-	if err != nil {
-		fatal("read checksums.txt: " + err.Error())
-	}
-
-	expectedHash := ""
-	binaryFile := binaryName()
-	for _, line := range strings.Split(string(chkBody), "\n") {
-		parts := strings.Fields(line)
-		if len(parts) == 2 && parts[1] == binaryFile {
-			expectedHash = parts[0]
-			break
-		}
-	}
-	if expectedHash == "" {
-		fatal("no checksum found for " + binaryFile + " in checksums.txt")
-	}
-
-	actualHash, err := fileSHA256(tmpPath)
-	if err != nil {
-		fatal("compute checksum: " + err.Error())
-	}
-	if actualHash != expectedHash {
-		fatal(fmt.Sprintf("SHA256 MISMATCH!\n  expected: %s\n  got:      %s\n  The binary may have been tampered with.", expectedHash, actualHash))
-	}
-	ok("SHA256 verified: " + actualHash[:16] + "...")
-
-	// Verify the new binary runs
-	step("Verifying new binary")
-	out, err := exec.Command(tmpPath, "help").CombinedOutput()
-	if err != nil {
-		fatal(fmt.Sprintf("new binary failed to run: %v\n%s", err, string(out)))
-	}
-	ok("Binary verified")
-
-	// Find running services to restart after
-	step("Checking running services")
-	services := runningAnvilServices()
-	if len(services) > 0 {
-		fmt.Printf("    running: %s\n", strings.Join(services, ", "))
-	} else {
-		fmt.Println("    no anvil services running")
-	}
-
-	// Install binary atomically BEFORE stopping services.
-	// Strategy: write to temp file in install dir (same filesystem),
-	// then os.Rename (atomic on Linux). Services keep running until
-	// the new binary is fully on disk.
-	step("Installing binary")
-	destBin := filepath.Join(*installDir, "anvil")
-	if err := os.MkdirAll(*installDir, 0755); err != nil {
-		fatal("create install dir: " + err.Error())
-	}
-
-	// Backup old binary for rollback
-	backupBin := destBin + ".bak"
-	backedUp := false
-	if _, err := os.Stat(destBin); err == nil {
-		if err := copyFileE(destBin, backupBin, 0755); err != nil {
-			fmt.Printf("    WARNING: could not backup old binary: %v\n", err)
+	step("Downloading and verifying release")
+	var services []string
+	var destBin, backupBin string
+	var backedUp bool
+	_, err := verifyReleaseThen(target, "", *allowUnsigned, productionUpgradeArtifactDeps(), func(verified verifiedRelease) error {
+		ok(fmt.Sprintf("Downloaded %s (%.1f MB)", latest, float64(verified.size)/(1024*1024)))
+		if verified.signatureWasValid {
+			ok("Release signature verified: " + publicKeyHex(verified.signer))
 		} else {
-			backedUp = true
+			fmt.Printf("\n    WARNING: UNSIGNED RELEASE OVERRIDE FOR %s\n", latest)
+			fmt.Printf("    Signature verification failed: %v\n", releaseVerificationError(verified.signer, verified.unsignedReason))
+			fmt.Println("    Continuing only because --allow-unsigned was explicitly supplied.")
 		}
-	}
+		ok("SHA256 verified: " + verified.sha256[:16] + "...")
 
-	// Atomic replace: copy tmp → install dir staging file, then rename
-	stagingBin := destBin + ".new"
-	if err := copyFileE(tmpPath, stagingBin, 0755); err != nil {
-		fatal("write staging binary failed: " + err.Error())
-	}
-	if err := os.Rename(stagingBin, destBin); err != nil {
-		_ = os.Remove(stagingBin)
-		fatal("atomic rename failed: " + err.Error())
-	}
+		step("Verifying new binary")
+		out, runErr := exec.Command(verified.tempPath, "help").CombinedOutput()
+		if runErr != nil {
+			return fmt.Errorf("new binary failed to run: %v\n%s", runErr, string(out))
+		}
+		ok("Binary verified")
 
-	// Update symlink atomically: create new symlink, then rename over old
-	symlinkPath := "/usr/local/bin/anvil"
-	symlinkTmp := symlinkPath + ".new"
-	_ = os.Remove(symlinkTmp)
-	if err := os.Symlink(destBin, symlinkTmp); err != nil {
-		fmt.Printf("    WARNING: symlink create failed: %v\n", err)
-	} else if err := os.Rename(symlinkTmp, symlinkPath); err != nil {
-		_ = os.Remove(symlinkTmp)
-		fmt.Printf("    WARNING: symlink rename failed: %v\n", err)
+		step("Checking running services")
+		services = runningAnvilServices()
+		if len(services) > 0 {
+			fmt.Printf("    running: %s\n", strings.Join(services, ", "))
+		} else {
+			fmt.Println("    no anvil services running")
+		}
+
+		step("Installing binary")
+		state, installErr := installUpgradeBinary(verified.tempPath, *installDir, "/usr/local/bin/anvil")
+		if installErr != nil {
+			return installErr
+		}
+		destBin, backupBin, backedUp = state.destination, state.backup, state.backupAvailable
+		ok("Binary installed: " + destBin)
+		return nil
+	})
+	if err != nil {
+		fatal(err.Error())
 	}
-	ok("Binary installed: " + destBin)
 
 	// Stop services and kill any orphan anvil processes.
 	//

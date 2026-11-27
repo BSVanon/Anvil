@@ -64,6 +64,9 @@ func main() {
 		case "upgrade":
 			cmdUpgrade(os.Args[2:])
 			return
+		case "release":
+			cmdRelease(os.Args[2:])
+			return
 		case "overlay-migrate":
 			cmdOverlayMigrate(os.Args[2:])
 			return

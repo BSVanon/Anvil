@@ -1,0 +1,284 @@
+package main
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	anvilrelease "github.com/BSVanon/Anvil/internal/release"
+	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
+)
+
+type releaseTarget struct {
+	tag          string
+	binaryName   string
+	binaryURL    string
+	checksumsURL string
+	signatureURL string
+}
+
+type verifiedRelease struct {
+	tempPath          string
+	size              int64
+	sha256            string
+	signer            *ec.PublicKey
+	unsignedReason    error
+	signatureWasValid bool
+}
+
+type releaseVerifier func(tag string, checksums, sig []byte) (*ec.PublicKey, error)
+
+type upgradeArtifactDeps struct {
+	client *http.Client
+	verify releaseVerifier
+}
+
+func productionUpgradeArtifactDeps() upgradeArtifactDeps {
+	return upgradeArtifactDeps{
+		client: &http.Client{Timeout: 2 * time.Minute},
+		verify: anvilrelease.Verify,
+	}
+}
+
+func resolveReleaseAt(version, binary, apiURL, downloadBase string, client *http.Client) (releaseTarget, error) {
+	tag := version
+	if version == "latest" {
+		resp, err := client.Get(apiURL)
+		if err != nil {
+			return releaseTarget{}, fmt.Errorf("GitHub API request failed: %w", err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			return releaseTarget{}, fmt.Errorf("GitHub API returned %d", resp.StatusCode)
+		}
+		var response struct {
+			TagName string `json:"tag_name"`
+		}
+		if err := json.NewDecoder(resp.Body).Decode(&response); err != nil {
+			return releaseTarget{}, fmt.Errorf("parse GitHub response: %w", err)
+		}
+		tag = response.TagName
+		if tag == "" {
+			return releaseTarget{}, errors.New("no releases found on GitHub")
+		}
+	}
+	if !strings.HasPrefix(tag, "v") {
+		tag = "v" + tag
+	}
+	base := strings.TrimRight(downloadBase, "/") + "/" + tag + "/"
+	return releaseTarget{
+		tag:          tag,
+		binaryName:   binary,
+		binaryURL:    base + binary,
+		checksumsURL: base + "checksums.txt",
+		signatureURL: base + "checksums.txt.sig",
+	}, nil
+}
+
+// verifyReleaseThen is the mandatory pre-install gate. The callback cannot run
+// until the manifest signature and then the binary checksum have succeeded, or
+// until the operator has explicitly selected the unsigned override.
+func verifyReleaseThen(target releaseTarget, tempDir string, allowUnsigned bool, deps upgradeArtifactDeps, install func(verifiedRelease) error) (verifiedRelease, error) {
+	verified, err := downloadAndVerifyRelease(target, tempDir, allowUnsigned, deps)
+	if err != nil {
+		return verifiedRelease{}, err
+	}
+	defer func() { _ = os.Remove(verified.tempPath) }()
+	if install != nil {
+		if err := install(verified); err != nil {
+			return verifiedRelease{}, err
+		}
+	}
+	return verified, nil
+}
+
+func downloadAndVerifyRelease(target releaseTarget, tempDir string, allowUnsigned bool, deps upgradeArtifactDeps) (verifiedRelease, error) {
+	if deps.client == nil || deps.verify == nil {
+		return verifiedRelease{}, errors.New("upgrade verification dependencies are incomplete")
+	}
+	tmp, err := os.CreateTemp(tempDir, "anvil-upgrade-*")
+	if err != nil {
+		return verifiedRelease{}, fmt.Errorf("create temp file: %w", err)
+	}
+	tmpPath := tmp.Name()
+	keep := false
+	defer func() {
+		_ = tmp.Close()
+		if !keep {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+
+	size, err := downloadTo(deps.client, target.binaryURL, tmp)
+	if closeErr := tmp.Close(); err == nil && closeErr != nil {
+		err = closeErr
+	}
+	if err != nil {
+		return verifiedRelease{}, fmt.Errorf("download %s binary failed: %w", target.tag, err)
+	}
+	if err := os.Chmod(tmpPath, 0755); err != nil {
+		return verifiedRelease{}, fmt.Errorf("make downloaded binary executable: %w", err)
+	}
+
+	checksums, err := downloadBytes(deps.client, target.checksumsURL)
+	if err != nil {
+		return verifiedRelease{}, fmt.Errorf("download %s checksums.txt failed: %w", target.tag, err)
+	}
+	sigFile, sigDownloadErr := downloadBytes(deps.client, target.signatureURL)
+	var signer *ec.PublicKey
+	var signatureErr error
+	if sigDownloadErr != nil {
+		signatureErr = sigDownloadErr
+	} else {
+		sig, parseErr := anvilrelease.ParseSigFile(sigFile)
+		if parseErr != nil {
+			signatureErr = parseErr
+		} else {
+			signer, signatureErr = deps.verify(target.tag, checksums, sig)
+		}
+	}
+	if signatureErr != nil && !allowUnsigned {
+		return verifiedRelease{}, signatureFailure(target.tag, signer, signatureErr)
+	}
+
+	expected, err := checksumForBinary(checksums, target.binaryName)
+	if err != nil {
+		return verifiedRelease{}, fmt.Errorf("release %s: %w", target.tag, err)
+	}
+	actual, err := fileSHA256(tmpPath)
+	if err != nil {
+		return verifiedRelease{}, fmt.Errorf("compute checksum: %w", err)
+	}
+	if !strings.EqualFold(actual, expected) {
+		return verifiedRelease{}, fmt.Errorf("release %s SHA256 mismatch: expected %s, got %s; the binary may have been tampered with", target.tag, expected, actual)
+	}
+	keep = true
+	return verifiedRelease{
+		tempPath:          tmpPath,
+		size:              size,
+		sha256:            actual,
+		signer:            signer,
+		unsignedReason:    signatureErr,
+		signatureWasValid: signatureErr == nil,
+	}, nil
+}
+
+func inspectReleaseSignature(target releaseTarget, deps upgradeArtifactDeps) (*ec.PublicKey, error) {
+	checksums, err := downloadBytes(deps.client, target.checksumsURL)
+	if err != nil {
+		return nil, fmt.Errorf("download checksums.txt: %w", err)
+	}
+	sigFile, err := downloadBytes(deps.client, target.signatureURL)
+	if err != nil {
+		return nil, fmt.Errorf("download checksums.txt.sig: %w", err)
+	}
+	sig, err := anvilrelease.ParseSigFile(sigFile)
+	if err != nil {
+		return nil, err
+	}
+	return deps.verify(target.tag, checksums, sig)
+}
+
+func printReleaseSignatureCheck(target releaseTarget) {
+	signer, err := inspectReleaseSignature(target, productionUpgradeArtifactDeps())
+	if err != nil {
+		fmt.Printf("  signature: NOT trusted for %s (%v)\n", target.tag, releaseVerificationError(signer, err))
+		return
+	}
+	fmt.Printf("  signature: trusted for %s (signer %s)\n", target.tag, publicKeyHex(signer))
+}
+
+func downloadTo(client *http.Client, url string, dst io.Writer) (int64, error) {
+	resp, err := client.Get(url)
+	if err != nil {
+		return 0, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return 0, fmt.Errorf("server returned %d for %s", resp.StatusCode, url)
+	}
+	return io.Copy(dst, resp.Body)
+}
+
+func downloadBytes(client *http.Client, url string) ([]byte, error) {
+	resp, err := client.Get(url)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("server returned %d for %s", resp.StatusCode, url)
+	}
+	return io.ReadAll(resp.Body)
+}
+
+func checksumForBinary(checksums []byte, binary string) (string, error) {
+	for _, line := range strings.Split(string(checksums), "\n") {
+		parts := strings.Fields(line)
+		if len(parts) != 2 || strings.TrimPrefix(parts[1], "*") != binary {
+			continue
+		}
+		decoded, err := hex.DecodeString(parts[0])
+		if err != nil || len(decoded) != sha256.Size {
+			return "", fmt.Errorf("invalid checksum for %s in checksums.txt", binary)
+		}
+		return strings.ToLower(parts[0]), nil
+	}
+	return "", fmt.Errorf("no checksum found for %s in checksums.txt", binary)
+}
+
+func signatureFailure(tag string, signer *ec.PublicKey, err error) error {
+	if signer != nil {
+		return fmt.Errorf("release %s signature from signer %s failed: %w", tag, publicKeyHex(signer), err)
+	}
+	return fmt.Errorf("release %s signature verification failed: %w", tag, err)
+}
+
+type upgradeInstallState struct {
+	destination     string
+	backup          string
+	backupAvailable bool
+}
+
+func installUpgradeBinary(source, installDir, symlinkPath string) (upgradeInstallState, error) {
+	destination := filepath.Join(installDir, "anvil")
+	if err := os.MkdirAll(installDir, 0755); err != nil {
+		return upgradeInstallState{}, fmt.Errorf("create install dir: %w", err)
+	}
+	backup := destination + ".bak"
+	backedUp := false
+	if _, err := os.Stat(destination); err == nil {
+		if err := copyFileE(destination, backup, 0755); err != nil {
+			fmt.Printf("    WARNING: could not backup old binary: %v\n", err)
+		} else {
+			backedUp = true
+		}
+	}
+	staging := destination + ".new"
+	if err := copyFileE(source, staging, 0755); err != nil {
+		return upgradeInstallState{}, fmt.Errorf("write staging binary failed: %w", err)
+	}
+	if err := os.Rename(staging, destination); err != nil {
+		_ = os.Remove(staging)
+		return upgradeInstallState{}, fmt.Errorf("atomic rename failed: %w", err)
+	}
+	if symlinkPath != "" {
+		tmp := symlinkPath + ".new"
+		_ = os.Remove(tmp)
+		if err := os.Symlink(destination, tmp); err != nil {
+			fmt.Printf("    WARNING: symlink create failed: %v\n", err)
+		} else if err := os.Rename(tmp, symlinkPath); err != nil {
+			_ = os.Remove(tmp)
+			fmt.Printf("    WARNING: symlink rename failed: %v\n", err)
+		}
+	}
+	return upgradeInstallState{destination: destination, backup: backup, backupAvailable: backedUp}, nil
+}

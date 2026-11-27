@@ -27,6 +27,9 @@ checksums:
 	@cat dist/checksums.txt
 
 release: release-amd64 release-arm64 checksums
+	@dist/anvil-linux-amd64 release keys >/dev/null || { \
+		echo "ERROR: release binary has no valid trusted release keys"; exit 1; \
+	}
 	@echo "Built v$(VERSION): dist/anvil-linux-amd64 dist/anvil-linux-arm64 dist/checksums.txt"
 
 test:
