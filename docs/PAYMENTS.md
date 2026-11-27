@@ -53,7 +53,9 @@ but not in every case: paired with a BRC-121 `x-bsv-*` header it gets the
 mixed-methods refusal instead; on a node that would otherwise send the
 BRC-121 offer, it still gets this direct offer rather than that one; and a
 verified tip subscription update that also carries it is routed through this
-same payment check instead of the free tip path. A few
+same payment check instead of the free tip path. So a valid `X-Bsv-Payment`,
+BRC-121 payment or tip credential that also carries `X402-Proof` is refused
+rather than accepted: send one payment method per request. A few
 now-inert `[api]` settings (`x402_proof_scheme`, `x402_mint_burst`,
 `x402_mints_per_minute`, `nonce_pool_size`, `require_mempool`) still parse, so
 an old `anvil.toml` keeps loading; the node logs a warning naming each one set

@@ -665,7 +665,7 @@ This pays only the node's own price. An app's passthrough or split price is paid
 4. Node verifies outputs, broadcasts to ARC, returns response with receipt.
 
 ### Removed: X402-Proof Scheme
-This node removed the deprecated X402-Proof scheme in v3.7.0 (the ` + "`X402-Challenge`" + ` and ` + "`X402-Proof`" + ` headers). An ` + "`X402-Proof`" + ` header is never verified and never a credential; on its own it gets the same 402 Direct Payment offer as an unpaid request, though not in every case. Use BRC-121 or Direct Payment above instead.
+This node removed the deprecated X402-Proof scheme in v3.7.0 (the ` + "`X402-Challenge`" + ` and ` + "`X402-Proof`" + ` headers). An ` + "`X402-Proof`" + ` header is never verified and never pays. On its own it gets 402 ` + "`ERR_PROOF_PAYMENT_UNAVAILABLE`" + `, and a valid ` + "`X-Bsv-Payment`" + `, BRC-121 payment or tip credential sent with it is refused rather than accepted (BRC-121 gets 400 ` + "`ERR_BRC121_MIXED_METHODS`" + `). Send one payment method per request: BRC-121 or Direct Payment above.
 
 ### Authentication
 BRC-31 mutual authentication via secp256k1 identity keys.

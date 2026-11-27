@@ -185,8 +185,9 @@ type APIConfig struct {
 	// RequireMempool, X402ProofScheme, X402MintBurst, X402MintsPerMinute and
 	// NoncePoolSize named the deprecated X402-Proof scheme, removed in
 	// v3.7.0. They are still parsed so an old anvil.toml keeps loading, but
-	// none of them does anything now; Load warns once per key set to a
-	// non-default value.
+	// none of them does anything now. Load itself stays silent: daemon
+	// startup warns once per key set to a non-default value, and anvil
+	// doctor reports the same keys.
 	RequireMempool     bool             `toml:"require_mempool"`
 	EndpointPrices     map[string]int   `toml:"endpoint_prices"` // per-endpoint price overrides (path → sats)
 	X402ProofScheme    bool             `toml:"x402_proof_scheme"`

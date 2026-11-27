@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -70,6 +71,37 @@ func TestX402InfoAdvertisesBroadcast(t *testing.T) {
 	}
 	if !found {
 		t.Error("POST /broadcast missing from /.well-known/x402-info endpoints")
+	}
+}
+
+// TestX402InfoMarkdownDescribesRemovedProofHeader pins the public wording for
+// a request that still carries X402-Proof: it never pays, and a valid payment
+// sent alongside it is refused (payment.go, brc121.go, tip_credential.go).
+func TestX402InfoMarkdownDescribesRemovedProofHeader(t *testing.T) {
+	srv := testServer(t)
+
+	req := httptest.NewRequest("GET", "/.well-known/x402-info", nil)
+	req.Header.Set("Accept", "text/markdown")
+	w := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", w.Code)
+	}
+	body := w.Body.String()
+	for _, want := range []string{
+		"header is never verified and never pays",
+		"`ERR_PROOF_PAYMENT_UNAVAILABLE`",
+		"is refused rather than accepted",
+		"`ERR_BRC121_MIXED_METHODS`",
+		"Send one payment method per request",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("x402-info markdown missing %q", want)
+		}
+	}
+	if strings.Contains(body, "never a credential") {
+		t.Error("x402-info markdown still says X402-Proof is never a credential; carriesCredential counts it")
 	}
 }
 

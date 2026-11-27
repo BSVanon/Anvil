@@ -31,6 +31,7 @@ func TestPaymentDocumentationDescribesProofRemovalContract(t *testing.T) {
 		"ERR_PAYMENT_REQUIRED",
 		"ERR_PROOF_PAYMENT_UNAVAILABLE",
 		"no challenge coin is minted",
+		"send one payment method per request",
 	)
 
 	example := read("../../anvil.example.toml")
