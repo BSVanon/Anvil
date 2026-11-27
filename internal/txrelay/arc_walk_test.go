@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -108,6 +109,7 @@ func TestLongContextCutoffStartsCooldown(t *testing.T) {
 	var firstHits atomic.Int32
 	first := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		firstHits.Add(1)
+		_, _ = io.Copy(io.Discard, r.Body) // read to the end, so the server sees the client go
 		<-r.Context().Done()
 	}))
 	t.Cleanup(first.Close)

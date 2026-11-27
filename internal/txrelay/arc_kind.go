@@ -42,6 +42,10 @@ func (c *ARCClient) doRequest(ctx context.Context, endpoint BroadcasterEndpoint,
 			message = "request timed out"
 			reason = "request timeout"
 			cooldown = "request timeout"
+		} else if errors.Is(err, context.Canceled) {
+			// The cause stays hidden (it carries the URL); its kind is safe to name.
+			message = "request failed: " + context.Canceled.Error()
+			reason = "request canceled"
 		}
 		return httpAttempt{
 			err: &safeRequestError{message: message, cause: err}, reason: reason, cooldownReason: cooldown,
