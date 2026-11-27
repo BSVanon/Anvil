@@ -96,6 +96,7 @@ func cmdDoctor(args []string) {
 			}
 		}
 	}
+	doctorHeaderRules(cfg.BSV) // doctor_headers.go
 
 	// ── 1b. Version ──
 	section("Version")

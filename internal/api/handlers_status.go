@@ -361,6 +361,7 @@ func (s *Server) buildHeaderStatus() (map[string]interface{}, []string) {
 	}); ok {
 		info["difficulty_check"] = dc.DifficultyCheck()
 	}
+	warnings = append(warnings, s.headerIntegrity(info)...) // handlers_status_headers.go
 	return info, warnings
 }
 

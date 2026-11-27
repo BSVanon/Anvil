@@ -99,6 +99,10 @@ func runSelfHealingChecksWithAPI(dataDir, apiURL string, fix, yes, apiAvailable 
 				} else {
 					unresolved++
 				}
+			} else {
+				// A store that disagrees with the checkpoint or holds damaged
+				// headers keeps syncing, so no lag or sync error shows it.
+				unresolved += checkHeaderIntegrity(dataDir, apiURL, svcs, fix, yes) // doctor_headers.go
 			}
 		}
 	} else {
@@ -270,56 +274,16 @@ func applyServiceRestartAndVerify(svcName string) error {
 // end-to-end: wipe headers dir, restart any active anvil services, wait
 // for re-sync to kick in, and verify the post-restart lag is STRICTLY
 // LESS than the pre-wipe lag. Returns nil only if the full chain succeeded.
+// Steps 1 to 3a, shared with the header-integrity rebuild, are
+// rebuildHeaderStore (doctor_headers.go).
 //
 // This is the "apply + verify" pattern added in v2.3.0 to prevent
 // half-done remediations from slipping through. Prior versions only did
 // the wipe and told the operator to restart; many forgot, leaving a
 // wiped-but-still-stuck node.
 func applyHeaderRebuildAndVerify(dataDir, apiURL string, svcs []diagnostics.ServiceState, preLagSecs int) error {
-	// Step 1: wipe on-disk header store
-	if err := wipeHeadersDir(dataDir); err != nil {
-		return fmt.Errorf("wipe %s/headers/: %w", dataDir, err)
-	}
-	fmt.Printf("      ✓ wiped %s/headers/\n", dataDir)
-
-	// Step 2: restart anvil services so they drop the unlinked-inode handles
-	// and start reading from the fresh (empty) header store.
-	restartedAny := false
-	for _, s := range svcs {
-		if s.ActiveState == "active" || s.ActiveState == "activating" {
-			if err := exec.Command("systemctl", "restart", s.Name+".service").Run(); err != nil {
-				return fmt.Errorf("restart %s: %w", s.Name, err)
-			}
-			fmt.Printf("      ✓ restarted %s\n", s.Name)
-			restartedAny = true
-		}
-	}
-	if !restartedAny {
-		// No services were active (unusual). Record the wipe as done but
-		// note the operator will need to start at least one service themselves.
-		fmt.Println("      ⚠ no active anvil services to restart — start one manually to trigger resync")
-		return nil
-	}
-
-	// Step 3a: wait for the restarted daemon to come back up. On busy
-	// nodes (large wallet load, header init) this can take 10-30s after
-	// `systemctl restart`. Pre-v3.0.4 we'd start polling lag immediately
-	// and the entire 45s window would expire while checkHeaderSyncHealth
-	// returned have=false — best-seen lag never updated from preLag and
-	// we'd report "did not decrease meaningfully" even though sync hadn't
-	// even been measured.
-	fmt.Println("      ⏳ waiting for daemon HTTP listener to come back up...")
-	apiUpDeadline := time.Now().Add(60 * time.Second)
-	apiReady := false
-	for time.Now().Before(apiUpDeadline) {
-		time.Sleep(3 * time.Second)
-		if _, _, have := checkHeaderSyncHealth(apiURL); have {
-			apiReady = true
-			break
-		}
-	}
-	if !apiReady {
-		return fmt.Errorf("post-wipe daemon never bound its HTTP listener — check journalctl -u anvil-a")
+	if restarted, err := rebuildHeaderStore(dataDir, apiURL, svcs); err != nil || !restarted {
+		return err
 	}
 
 	// Step 3b: now that API is responsive, measure lag decrease.

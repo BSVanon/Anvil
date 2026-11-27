@@ -124,6 +124,7 @@ func main() {
 	}
 	defer headerStore.Close()
 	log.Printf("header store opened at height %d", headerStore.Tip())
+	applyHeaderRules(headerStore, cfg.BSV) // header_rules.go
 
 	syncer := headers.NewSyncer(headerStore, wire.MainNet, logger)
 	// Header sync runs entirely in the background so the API binds immediately.

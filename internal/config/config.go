@@ -229,6 +229,7 @@ func Load(path string) (*Config, error) {
 			Nodes:                  append([]string(nil), defaultBSVSeeds...),
 			HeaderSyncIntervalSecs: 30,
 			HeaderStaleAfterSecs:   defaultHeaderStaleAfterSecs,
+			HeaderRulesEnforce:     true, // an absent key keeps the rules on
 		},
 		ARC: ARCConfig{
 			Enabled: true,

@@ -29,9 +29,11 @@ type BSVConfig struct {
 	// own trusted peers (tried first) or turn the fallback off entirely with
 	// HeaderFallbackDisabled. TRUST MODEL — headers fetched from these peers are
 	// applied through the same validation as BSV P2P headers (per-header PoW: hash
-	// ≤ stated target, prev-hash linkage, cumulative most-work) but NOT full
-	// difficulty-adjustment (DAA) or a min-difficulty floor, so a source could in
-	// principle feed an easy-difficulty chain. This is the standard SPV-header
+	// ≤ stated target, prev-hash linkage, cumulative most-work, and the header
+	// rules: the proof-of-work limit, the checkpoint block and the difficulty
+	// floor) but the exact difficulty adjustment (DAA) is only observed, so a
+	// source could in principle feed a chain easier than the DAA allows, though
+	// not below the floor. This is the standard SPV-header
 	// trust model — you trust the (few, baked-in or operator-listed) peers, which
 	// is why the source is a fixed default, NOT auto-discovered from the gossip
 	// mesh: a SHIP/SLAP-advertised peer is not trust-qualified for header authority.
@@ -42,6 +44,16 @@ type BSVConfig struct {
 	// An operator only needs this to opt a node out of consulting any HTTPS header
 	// fallback (e.g. a node that must never reach outside its own BSV P2P peers).
 	HeaderFallbackDisabled bool `toml:"header_fallback_disabled"`
+
+	// HeaderRulesEnforce chooses what the header store does with a header that
+	// breaks a header rule: the proof-of-work limit, the checkpoint block or the
+	// difficulty floor. True, the default and the value when the key is absent,
+	// rejects it. False keeps it, as v3.6.2 kept it, and counts it under
+	// headers.rules in /status, which then warns; the node logs a warning at
+	// startup and anvil doctor reports the setting. It is a way out for a node
+	// whose sync stops on a rule while the cause is found, not a setting to
+	// leave on.
+	HeaderRulesEnforce bool `toml:"header_rules_enforce"`
 }
 
 // defaultBSVSeeds is the canonical set of BSV P2P peers the header syncer pulls
@@ -57,11 +69,11 @@ var defaultBSVSeeds = []string{
 }
 
 // isTrustedHeaderPeerURL reports whether a header_fallback_peers entry is safe to
-// trust as a header source. This feature deliberately omits DAA / max-target
-// consensus validation, so the transport MUST be authenticated (https) — a
-// plaintext peer would let a network MITM substitute the header stream, turning
-// transport into header authority. An explicit loopback http URL is allowed for
-// local/dev use only.
+// trust as a header source. Headers from it are not checked against the exact
+// difficulty adjustment (it is only observed), so the transport MUST be
+// authenticated (https) — a plaintext peer would let a network MITM substitute
+// the header stream, turning transport into header authority. An explicit
+// loopback http URL is allowed for local/dev use only.
 func isTrustedHeaderPeerURL(raw string) bool {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil || u.Host == "" {

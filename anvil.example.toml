@@ -94,6 +94,16 @@ nodes = ["seed.bitcoinsv.io:8333"]
 # localhost). A healthy, advancing P2P tip never calls the fallback.
 # header_fallback_peers = ["https://my-other-node.example"]
 # header_fallback_disabled = false   # set true to disable the self-heal on this node
+#
+# Header rules (ON by default). Every header this node stores, from a P2P peer
+# or the fallback, must claim a target within the proof-of-work limit, the block
+# at height 976000 must be the checkpoint block, and each header above it must
+# carry at least a quarter of the average work of the 144 headers before it.
+# Set false to keep a header that breaks a rule, as v3.6.2 did: it is counted
+# under headers.rules in /status, the node logs a warning at startup, and
+# `anvil doctor` reports the setting. Use it only to unstick a node while you
+# find out why a rule stopped its sync, then remove it.
+# header_rules_enforce = true
 
 # ARC — GorillaPool is the default (free, no API key required)
 [arc]
