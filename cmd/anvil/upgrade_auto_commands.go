@@ -180,7 +180,7 @@ func enableAutomaticUpdatesLocked(delay time.Duration, deps autoUpdateDeps) (aut
 func disableAutomaticUpdates(deps autoUpdateDeps) (bool, error) {
 	active, _ := deps.systemctl("is-active", autoServiceName)
 	disableOutput, disableErr := deps.systemctl("disable", "--now", autoTimerName)
-	if disableErr != nil && !isMissingSystemdUnit(disableOutput) {
+	if disableErr != nil && !isMissingSystemdUnit(disableOutput, autoTimerName) {
 		return false, fmt.Errorf("disable automatic-update timer: %s: %w", strings.TrimSpace(disableOutput), disableErr)
 	}
 	var removeFailures []string
@@ -199,14 +199,14 @@ func disableAutomaticUpdates(deps autoUpdateDeps) (bool, error) {
 	if activeErr == nil && strings.TrimSpace(timerActive) != "inactive" {
 		return false, fmt.Errorf("automatic-update timer is still active (%s)", strings.TrimSpace(timerActive))
 	}
-	if activeErr != nil && !isInactiveSystemdUnit(timerActive) {
+	if activeErr != nil && !isInactiveSystemdUnit(timerActive, autoTimerName) {
 		return false, fmt.Errorf("confirm automatic-update timer is inactive: %s: %w", strings.TrimSpace(timerActive), activeErr)
 	}
 	timerEnabled, enabledErr := deps.systemctl("is-enabled", autoTimerName)
 	if enabledErr == nil && strings.TrimSpace(timerEnabled) != "disabled" {
 		return false, fmt.Errorf("automatic-update timer is still enabled (%s)", strings.TrimSpace(timerEnabled))
 	}
-	if enabledErr != nil && !isDisabledSystemdUnit(timerEnabled) {
+	if enabledErr != nil && !isDisabledSystemdUnit(timerEnabled, autoTimerName) {
 		return false, fmt.Errorf("confirm automatic-update timer is disabled: %s: %w", strings.TrimSpace(timerEnabled), enabledErr)
 	}
 	return strings.TrimSpace(active) == "active" || strings.TrimSpace(active) == "activating", nil
@@ -214,20 +214,29 @@ func disableAutomaticUpdates(deps autoUpdateDeps) (bool, error) {
 
 // isMissingSystemdUnit recognizes each systemd's answer for a unit that does
 // not exist: newer versions print "not-found", while older ones (before about
-// 254) fail with "Failed to get unit file state ...: No such file or directory".
-func isMissingSystemdUnit(output string) bool {
-	lower := strings.ToLower(output)
+// 254) fail with "Failed to get unit file state for <unit>: No such file or
+// directory". A phrase counts only when the answer names the unit, so a manager
+// failure such as "Failed to connect to bus: No such file or directory" is never
+// taken for a missing unit.
+func isMissingSystemdUnit(output, unit string) bool {
+	lower := strings.ToLower(strings.TrimSpace(output))
+	if lower == "not-found" {
+		return true
+	}
+	if !strings.Contains(lower, strings.ToLower(unit)) {
+		return false
+	}
 	return strings.Contains(lower, "not found") || strings.Contains(lower, "not-found") || strings.Contains(lower, "not loaded") || strings.Contains(lower, "does not exist") || strings.Contains(lower, "no such file or directory")
 }
 
-func isInactiveSystemdUnit(output string) bool {
+func isInactiveSystemdUnit(output, unit string) bool {
 	lower := strings.ToLower(strings.TrimSpace(output))
-	return lower == "inactive" || lower == "unknown" || isMissingSystemdUnit(output)
+	return lower == "inactive" || lower == "unknown" || isMissingSystemdUnit(output, unit)
 }
 
-func isDisabledSystemdUnit(output string) bool {
+func isDisabledSystemdUnit(output, unit string) bool {
 	lower := strings.ToLower(strings.TrimSpace(output))
-	return lower == "disabled" || lower == "static" || isMissingSystemdUnit(output)
+	return lower == "disabled" || lower == "static" || isMissingSystemdUnit(output, unit)
 }
 
 func partialAutoRemovalError(deps autoUpdateDeps, detail string) error {

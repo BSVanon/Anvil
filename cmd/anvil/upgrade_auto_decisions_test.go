@@ -129,6 +129,28 @@ func TestAutoOffPropagatesAndConfirmsSystemctlState(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
+	t.Run("a manager failure is not a missing unit", func(t *testing.T) {
+		busFailure := "Failed to connect to bus: No such file or directory"
+		for _, failing := range []string{"disable", "confirm"} {
+			deps, _, _ := automaticTestDeps(t)
+			makeUnits(t, deps)
+			deps.systemctl = func(args ...string) (string, error) {
+				switch {
+				case args[0] == "disable" && failing == "disable":
+					return busFailure, errors.New("exit 1")
+				case args[0] == "disable":
+					return "Failed to get unit file state for anvil_upgrade.timer: No such file or directory", errors.New("exit 1")
+				case args[0] == "daemon-reload", strings.Join(args, " ") == "is-active "+autoServiceName:
+					return "", nil
+				default:
+					return busFailure, errors.New("exit 1")
+				}
+			}
+			if _, err := disableAutomaticUpdates(deps); err == nil {
+				t.Fatalf("%s: auto off reported success without confirming the timer", failing)
+			}
+		}
+	})
 	t.Run("partial removal names remaining files", func(t *testing.T) {
 		deps, _, _ := automaticTestDeps(t)
 		servicePath := filepath.Join(deps.paths.systemdDir, autoServiceName)
