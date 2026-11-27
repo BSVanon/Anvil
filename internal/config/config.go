@@ -64,15 +64,6 @@ type PeersConfig struct {
 	Seeds []string `toml:"seeds"`
 }
 
-type ARCConfig struct {
-	Enabled     bool   `toml:"enabled"`
-	URL         string `toml:"url"`          // primary ARC (default: GorillaPool, free)
-	APIKey      string `toml:"api_key"`      // for primary ARC if it requires auth
-	TAALEnabled bool   `toml:"taal_enabled"` // optional TAAL failover
-	TAALURL     string `toml:"taal_url"`     // default: https://arc.taal.com
-	TAALAPIKey  string `toml:"taal_api_key"` // TAAL API key (recommended but not required)
-}
-
 type JungleBusSubscription struct {
 	ID        string `toml:"id"`
 	Name      string `toml:"name"`
@@ -235,8 +226,8 @@ func Load(path string) (*Config, error) {
 		},
 		ARC: ARCConfig{
 			Enabled: true,
-			URL:     "https://arc.gorillapool.io",
-			TAALURL: "https://arc.taal.com",
+			URL:     defaultARCURL,
+			TAALURL: defaultTAALURL,
 		},
 		// JungleBus is backwards-compatibility-only as of v3.0.0
 		// . The bespoke SHIP/SLAP discovery + on-chain publish
@@ -385,6 +376,9 @@ func Load(path string) (*Config, error) {
 	if v := os.Getenv("ANVIL_TAAL_API_KEY"); v != "" {
 		cfg.ARC.TAALAPIKey = v
 		cfg.ARC.TAALEnabled = true
+	}
+	if err := finalizeARCBroadcasters(&cfg.ARC, &cfg.Providers); err != nil {
+		return nil, err
 	}
 
 	// Derive API auth token from WIF if not explicitly set.

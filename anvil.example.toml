@@ -105,15 +105,36 @@ nodes = ["seed.bitcoinsv.io:8333"]
 # find out why a rule stopped its sync, then remove it.
 # header_rules_enforce = true
 
-# ARC — GorillaPool is the default (free, no API key required)
+# Transaction broadcasters. With no explicit list, Anvil tries GorillaPool
+# ARC, BSV Broadcaster, WhatsOnChain, Bitails, then BananaBlocks. A configured
+# legacy TAAL ARC is inserted after GorillaPool for compatibility.
 [arc]
 enabled = true
 url = "https://arc.gorillapool.io"
-# api_key = ""                    # primary ARC credential, when required
-# TAAL failover (recommended but not required — set ANVIL_TAAL_API_KEY env var)
+# api_key = ""                    # credential for the legacy primary ARC
+# These TAAL keys are deprecated; use the ordered list below.
 # taal_enabled = false
 # taal_url = "https://arc.taal.com"
-# taal_api_key = ""               # or set ANVIL_TAAL_API_KEY
+# taal_api_key = ""               # ANVIL_TAAL_API_KEY is still honored
+#
+# Setting one or more [[arc.broadcasters]] entries replaces the whole default
+# list. ARC and BSV Broadcaster require url. The three txid-only services use
+# their [providers] base URL when url is omitted. API keys are optional.
+#
+# Kinds:
+#   arc             ARC lifecycle API; sends raw or Extended Format bytes
+#   bsv-broadcaster successor lifecycle API; requires Extended Format
+#   whatsonchain    txid-only node broadcast API
+#   bitails         txid-only node broadcast API
+#   bananablocks    txid-only ARC-backed API, kept last by default for its cap
+#
+# [[arc.broadcasters]]
+# kind = "arc"
+# url = "https://arc.gorillapool.io"
+# api_key = ""
+#
+# [[arc.broadcasters]]
+# kind = "whatsonchain"
 
 # JungleBus — backwards-compatibility section only.
 #

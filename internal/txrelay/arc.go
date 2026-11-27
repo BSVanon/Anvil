@@ -1,153 +1,329 @@
 package txrelay
 
 import (
-	"bytes"
 	"context"
-	"encoding/hex"
-	"encoding/json"
+	"errors"
 	"fmt"
-	"io"
+	"log/slog"
 	"net/http"
+	"net/url"
+	"strings"
+	"sync"
 	"time"
+
+	"github.com/bsv-blockchain/go-sdk/transaction"
 )
 
-// ARCResponse is the response from ARC's transaction submission endpoint.
+const (
+	BroadcasterARC            = "arc"
+	BroadcasterBSVBroadcaster = "bsv-broadcaster"
+	BroadcasterWhatsOnChain   = "whatsonchain"
+	BroadcasterBitails        = "bitails"
+	BroadcasterBananaBlocks   = "bananablocks"
+)
+
+// BroadcasterEndpoint is one ordered transaction broadcast destination.
+// URL is already defaulted and validated by internal/config in normal use.
+type BroadcasterEndpoint struct {
+	Kind   string `toml:"kind"`
+	URL    string `toml:"url"`
+	APIKey string `toml:"api_key"`
+}
+
+// ARCResponse is the common answer presented to existing Anvil callers.
 type ARCResponse struct {
 	TxID        string `json:"txid"`
-	Status      string `json:"txStatus"` // SEEN_ON_NETWORK, MINED, etc.
+	Status      string `json:"txStatus"`
 	BlockHash   string `json:"blockHash,omitempty"`
 	BlockHeight uint32 `json:"blockHeight,omitempty"`
-	MerklePath  string `json:"merklePath,omitempty"` // BRC-74 hex if mined
+	MerklePath  string `json:"merklePath,omitempty"`
 }
 
-// ARCClient is an HTTP client for the ARC transaction processor.
-// ARC accepts transactions and returns status + merkle proofs when mined.
-// Supports automatic failover to a secondary ARC (e.g. TAAL) when the
-// primary is unreachable.
+// Durations are variables so focused tests can shorten waits and cooldowns.
+var (
+	arcRequestTimeout       = 30 * time.Second
+	broadcasterWalkTimeout  = 60 * time.Second
+	broadcasterCooldown     = 60 * time.Second
+	broadcasterContextGrace = 5 * time.Second
+	bsvPollInterval         = 500 * time.Millisecond
+	bsvPollWindow           = 5 * time.Second
+)
+
+// ARCClient walks an ordered list of transaction broadcasters. Cooldowns are
+// shared by submissions and status queries and protected for concurrent use.
 type ARCClient struct {
-	baseURL     string
-	apiKey      string
-	failoverURL string // secondary ARC (empty = no failover)
-	failoverKey string // API key for secondary
-	client      *http.Client
+	endpoints []BroadcasterEndpoint
+	client    *http.Client
+	logger    *slog.Logger
+
+	cooldownMu sync.Mutex
+	cooldowns  map[int]time.Time
 }
 
-// NewARCClient creates a new ARC client.
+// NewARCClient preserves the original single-ARC constructor.
 func NewARCClient(baseURL, apiKey string) *ARCClient {
+	return NewARCClientFromBroadcasters([]BroadcasterEndpoint{{
+		Kind: BroadcasterARC, URL: baseURL, APIKey: apiKey,
+	}})
+}
+
+// NewARCClientFromBroadcasters constructs a client from the effective config
+// list. The slice is copied so callers cannot change a live walk.
+func NewARCClientFromBroadcasters(endpoints []BroadcasterEndpoint) *ARCClient {
+	copyOf := append([]BroadcasterEndpoint(nil), endpoints...)
+	for i := range copyOf {
+		copyOf[i].URL = strings.TrimRight(copyOf[i].URL, "/")
+	}
 	return &ARCClient{
-		baseURL: baseURL,
-		apiKey:  apiKey,
-		client: &http.Client{
-			Timeout: 30 * time.Second,
-		},
+		endpoints: copyOf,
+		client:    &http.Client{Timeout: arcRequestTimeout},
+		logger:    slog.Default(),
+		cooldowns: make(map[int]time.Time),
 	}
 }
 
-// SetFailover configures a secondary ARC for automatic failover.
-func (c *ARCClient) SetFailover(url, apiKey string) {
-	c.failoverURL = url
-	c.failoverKey = apiKey
+// SetFailover preserves the legacy API by appending another ARC endpoint.
+func (c *ARCClient) SetFailover(rawURL, apiKey string) {
+	c.endpoints = append(c.endpoints, BroadcasterEndpoint{
+		Kind: BroadcasterARC, URL: strings.TrimRight(rawURL, "/"), APIKey: apiKey,
+	})
 }
 
-// Submit sends a raw transaction to ARC.
-// Tries the primary ARC first; on failure, falls back to the secondary if configured.
-// ARC endpoint: POST /v1/tx
+// EndpointSummary returns kinds and hosts only, suitable for startup output.
+func (c *ARCClient) EndpointSummary() string {
+	parts := make([]string, 0, len(c.endpoints))
+	for _, endpoint := range c.endpoints {
+		parts = append(parts, endpoint.Kind+"="+endpointHost(endpoint))
+	}
+	return strings.Join(parts, ", ")
+}
+
+// Submit sends raw or Extended Format transaction bytes through the list.
 func (c *ARCClient) Submit(raw []byte) (*ARCResponse, error) {
 	return c.SubmitContext(context.Background(), raw)
 }
 
-// SubmitContext is Submit under ctx: each request to ARC carries ctx, so the
-// submit, failover included, ends when ctx does, and once ctx has ended the
-// secondary is not tried. Submit is SubmitContext with a context that never
-// ends, bounded only by the client's own timeout.
+// SubmitContext walks endpoints in order and stops on an answer, a conclusive
+// ARC refusal, or the caller's context. A context without a deadline is
+// bounded across the whole walk at broadcasterWalkTimeout.
 func (c *ARCClient) SubmitContext(ctx context.Context, raw []byte) (*ARCResponse, error) {
-	resp, err := c.submitTo(ctx, c.baseURL, c.apiKey, raw)
-	if err != nil && c.failoverURL != "" && ctx.Err() == nil {
-		resp, err = c.submitTo(ctx, c.failoverURL, c.failoverKey, raw)
+	ctx, cancel := boundWalk(ctx)
+	defer cancel()
+
+	input := makeSubmitInput(raw)
+	indices := c.walkIndices(false)
+	if len(indices) == 0 {
+		return nil, errors.New("no transaction broadcasters configured")
 	}
-	return resp, err
+
+	var failures []walkFailure
+	for _, index := range indices {
+		if err := ctx.Err(); err != nil {
+			if len(failures) == 0 {
+				return nil, fmt.Errorf("broadcaster walk ended: %w", err)
+			}
+			return nil, joinWalkFailures(failures)
+		}
+
+		endpoint := c.endpoints[index]
+		started := time.Now()
+		result := c.submitEndpoint(ctx, endpoint, input)
+		if result.response != nil {
+			return result.response, nil
+		}
+		if result.err == nil {
+			result.err = errors.New("broadcaster returned no answer")
+		}
+
+		cooldownReason := result.cooldownReason
+		if ctx.Err() != nil && errors.Is(result.err, ctx.Err()) {
+			cooldownReason = ""
+			if time.Since(started) >= broadcasterContextGrace {
+				cooldownReason = "caller context ended after a long attempt"
+			}
+		}
+		if cooldownReason != "" {
+			c.startCooldown(index, endpoint, cooldownReason)
+		}
+
+		failures = append(failures, walkFailure{
+			host: endpointHost(endpoint), reason: result.reason, err: result.err,
+		})
+		var httpErr *ARCHTTPError
+		if (endpoint.Kind == BroadcasterARC || endpoint.Kind == BroadcasterBSVBroadcaster) &&
+			errors.As(result.err, &httpErr) && httpErr.Refused() {
+			return nil, joinWalkFailures(failures)
+		}
+		if ctx.Err() != nil {
+			return nil, joinWalkFailures(failures)
+		}
+	}
+	return nil, joinWalkFailures(failures)
 }
 
-func (c *ARCClient) submitTo(ctx context.Context, baseURL, apiKey string, raw []byte) (*ARCResponse, error) {
-	url := baseURL + "/v1/tx"
-
-	body := bytes.NewReader(raw)
-	req, err := http.NewRequestWithContext(ctx, "POST", url, body)
-	if err != nil {
-		return nil, fmt.Errorf("create request: %w", err)
-	}
-	req.Header.Set("Content-Type", "application/octet-stream")
-	if apiKey != "" {
-		req.Header.Set("Authorization", "Bearer "+apiKey)
-	}
-
-	resp, err := c.client.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("ARC request: %w", err)
-	}
-	defer resp.Body.Close()
-
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
-		return nil, fmt.Errorf("read ARC response: %w", err)
-	}
-
-	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated {
-		return nil, &ARCHTTPError{StatusCode: resp.StatusCode, Body: string(respBody)}
-	}
-
-	var arcResp ARCResponse
-	if err := json.Unmarshal(respBody, &arcResp); err != nil {
-		return nil, fmt.Errorf("parse ARC response: %w", err)
-	}
-
-	return &arcResp, nil
-}
-
-// QueryStatus checks the status of a previously submitted transaction.
-// Tries primary ARC first; on failure, falls back to secondary if configured.
-// ARC endpoint: GET /v1/tx/{txid}
+// QueryStatus walks only lifecycle-capable endpoints. The first HTTP 200 with
+// a valid response wins; every other result advances to the next endpoint.
 func (c *ARCClient) QueryStatus(txid string) (*ARCResponse, error) {
-	resp, err := c.queryStatusFrom(c.baseURL, c.apiKey, txid)
-	if err != nil && c.failoverURL != "" {
-		resp, err = c.queryStatusFrom(c.failoverURL, c.failoverKey, txid)
+	ctx, cancel := context.WithTimeout(context.Background(), broadcasterWalkTimeout)
+	defer cancel()
+
+	indices := c.walkIndices(true)
+	if len(indices) == 0 {
+		return nil, errors.New("no arc or bsv-broadcaster endpoint is configured for status queries")
 	}
-	return resp, err
+	var failures []walkFailure
+	for _, index := range indices {
+		if ctx.Err() != nil {
+			break
+		}
+		endpoint := c.endpoints[index]
+		started := time.Now()
+		result := c.queryEndpoint(ctx, endpoint, txid)
+		if result.response != nil {
+			return result.response, nil
+		}
+		cooldownReason := result.cooldownReason
+		if ctx.Err() != nil && errors.Is(result.err, ctx.Err()) {
+			cooldownReason = ""
+			if time.Since(started) >= broadcasterContextGrace {
+				cooldownReason = "status context ended after a long attempt"
+			}
+		}
+		if cooldownReason != "" {
+			c.startCooldown(index, endpoint, cooldownReason)
+		}
+		failures = append(failures, walkFailure{
+			host: endpointHost(endpoint), reason: result.reason, err: result.err,
+		})
+	}
+	return nil, joinWalkFailures(failures)
 }
 
-func (c *ARCClient) queryStatusFrom(baseURL, apiKey, txid string) (*ARCResponse, error) {
-	url := baseURL + "/v1/tx/" + txid
-
-	req, err := http.NewRequest("GET", url, nil)
-	if err != nil {
-		return nil, fmt.Errorf("create request: %w", err)
+func (c *ARCClient) submitEndpoint(ctx context.Context, endpoint BroadcasterEndpoint, input submitInput) attemptResult {
+	switch endpoint.Kind {
+	case BroadcasterARC:
+		return c.submitARC(ctx, endpoint, input)
+	case BroadcasterBSVBroadcaster:
+		return c.submitBSVBroadcaster(ctx, endpoint, input)
+	case BroadcasterWhatsOnChain, BroadcasterBitails, BroadcasterBananaBlocks:
+		return c.submitTxIDService(ctx, endpoint, input)
+	default:
+		return failedAttempt(fmt.Errorf("unknown broadcaster kind %q", endpoint.Kind), "unknown kind")
 	}
-	if apiKey != "" {
-		req.Header.Set("Authorization", "Bearer "+apiKey)
-	}
-
-	resp, err := c.client.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("ARC request: %w", err)
-	}
-	defer resp.Body.Close()
-
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
-		return nil, fmt.Errorf("read ARC response: %w", err)
-	}
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("ARC returned %d: %s", resp.StatusCode, string(respBody))
-	}
-
-	var arcResp ARCResponse
-	if err := json.Unmarshal(respBody, &arcResp); err != nil {
-		return nil, fmt.Errorf("parse ARC response: %w", err)
-	}
-
-	return &arcResp, nil
 }
 
-// Suppress unused import
-var _ = hex.EncodeToString
+func (c *ARCClient) queryEndpoint(ctx context.Context, endpoint BroadcasterEndpoint, txid string) attemptResult {
+	switch endpoint.Kind {
+	case BroadcasterARC:
+		return c.queryARC(ctx, endpoint, txid)
+	case BroadcasterBSVBroadcaster:
+		return c.queryBSVBroadcaster(ctx, endpoint, txid)
+	default:
+		return failedAttempt(errors.New("broadcaster has no status endpoint"), "status unsupported")
+	}
+}
+
+func (c *ARCClient) walkIndices(statusOnly bool) []int {
+	now := time.Now()
+	eligible := make([]int, 0, len(c.endpoints))
+	ready := make([]int, 0, len(c.endpoints))
+	c.cooldownMu.Lock()
+	defer c.cooldownMu.Unlock()
+	for i, endpoint := range c.endpoints {
+		if statusOnly && endpoint.Kind != BroadcasterARC && endpoint.Kind != BroadcasterBSVBroadcaster {
+			continue
+		}
+		eligible = append(eligible, i)
+		if !c.cooldowns[i].After(now) {
+			ready = append(ready, i)
+		}
+	}
+	if len(ready) == 0 {
+		return eligible
+	}
+	return ready
+}
+
+func (c *ARCClient) startCooldown(index int, endpoint BroadcasterEndpoint, reason string) {
+	now := time.Now()
+	c.cooldownMu.Lock()
+	alreadyCooling := c.cooldowns[index].After(now)
+	c.cooldowns[index] = now.Add(broadcasterCooldown)
+	c.cooldownMu.Unlock()
+	if !alreadyCooling {
+		c.logger.Warn("broadcaster cooling down", "host", endpointHost(endpoint), "reason", reason)
+	}
+}
+
+func boundWalk(ctx context.Context) (context.Context, context.CancelFunc) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if _, ok := ctx.Deadline(); ok {
+		return context.WithCancel(ctx)
+	}
+	return context.WithTimeout(ctx, broadcasterWalkTimeout)
+}
+
+func endpointHost(endpoint BroadcasterEndpoint) string {
+	u, err := url.Parse(endpoint.URL)
+	if err != nil || u.Host == "" {
+		return "invalid-host"
+	}
+	return u.Host
+}
+
+type submitInput struct {
+	original []byte
+	standard []byte
+	txid     string
+	parseErr error
+}
+
+func makeSubmitInput(raw []byte) submitInput {
+	in := submitInput{original: raw}
+	tx, err := transaction.NewTransactionFromBytes(raw)
+	if err != nil {
+		in.parseErr = fmt.Errorf("parse transaction: %w", err)
+		return in
+	}
+	in.standard = tx.Bytes()
+	in.txid = tx.TxID().String()
+	return in
+}
+
+type attemptResult struct {
+	response       *ARCResponse
+	err            error
+	reason         string
+	cooldownReason string
+}
+
+func failedAttempt(err error, reason string) attemptResult {
+	return attemptResult{err: err, reason: reason}
+}
+
+type walkFailure struct {
+	host   string
+	reason string
+	err    error
+}
+
+func joinWalkFailures(failures []walkFailure) error {
+	if len(failures) == 0 {
+		return errors.New("broadcaster walk ended before an endpoint was attempted")
+	}
+	last := failures[len(failures)-1]
+	if len(failures) == 1 {
+		return fmt.Errorf("broadcaster %s failed: %w", last.host, last.err)
+	}
+	earlier := make([]string, 0, len(failures)-1)
+	for _, failure := range failures[:len(failures)-1] {
+		reason := failure.reason
+		if reason == "" {
+			reason = "failed"
+		}
+		earlier = append(earlier, failure.host+": "+reason)
+	}
+	return fmt.Errorf("broadcasters failed (%s); last %s: %w", strings.Join(earlier, "; "), last.host, last.err)
+}

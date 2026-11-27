@@ -208,24 +208,15 @@ func (b *brc121Gate) record(ctx context.Context, p *brc121Payment) error {
 //
 // REJECTED is ARC's documented final transaction status. Orphan, double-spend
 // attempt, unknown and stale-block statuses remain eligible to transition.
-// The HTTP statuses are ARC's codes for an invalid transaction
-// (pkg/api/status.go:14-31 and 53-120): unlocking scripts (461), inputs
-// missing or spent (462), malformed (463), outputs (464), fee too low (465),
-// conflicting (466), frozen inputs (471, 472), cumulative fee (473) and size
-// (474). 460 (not extended format), 468 (invalid BEEF), 469 (merkle roots)
-// and 475 (mined ancestors without a BUMP) are about the form the node sent,
-// and are retried.
-var (
-	arcRefusedStatuses = map[string]bool{"REJECTED": true}
-	arcRefusedHTTP     = map[int]bool{461: true, 462: true, 463: true, 464: true, 465: true, 466: true, 471: true, 472: true, 473: true, 474: true}
-)
+// ARCHTTPError.Refused owns the documented transaction-policy HTTP codes.
+var arcRefusedStatuses = map[string]bool{"REJECTED": true}
 
 // arcRefusedOutright reports whether ARC's answer (resp, or the error err
 // from the submit) refuses the transaction outright.
 func arcRefusedOutright(resp *txrelay.ARCResponse, err error) bool {
 	var httpErr *txrelay.ARCHTTPError
 	if errors.As(err, &httpErr) {
-		return arcRefusedHTTP[httpErr.StatusCode]
+		return httpErr.Refused()
 	}
 	return resp != nil && arcRefusedStatuses[resp.Status]
 }

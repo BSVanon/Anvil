@@ -86,14 +86,23 @@ An attempted `X402-Proof` returns the same fields with code
 When a 402 offers BRC-121, no challenge coin is minted: BRC-121 never needs
 one.
 
-**Direct payments need ARC.** The node broadcasts a direct payment and
-accepts it only when ARC reports that the network accepted it:
+**Direct payments need a broadcaster.** `[arc] enabled = true` builds an
+ordered broadcaster list. By default it tries GorillaPool ARC, BSV
+Broadcaster, WhatsOnChain, Bitails, and BananaBlocks. Configure the complete
+order with `[[arc.broadcasters]]` entries whose `kind` is `arc`,
+`bsv-broadcaster`, `whatsonchain`, `bitails`, or `bananablocks`. ARC and BSV
+Broadcaster use lifecycle status APIs. The other three return a txid after a
+node accepts the transaction and Anvil reports that as `SEEN_ON_NETWORK`.
+Legacy TAAL settings remain compatible but are deprecated.
+
+The node accepts a direct payment only when the broadcaster reports that the
+network accepted it:
 `SEEN_ON_NETWORK` or `MINED`. `REJECTED` is an outright refusal with 402 and
 code `ERR_PAYMENT_NOT_ACCEPTED`. Every other ARC transaction status, including
 `SEEN_IN_ORPHAN_MEMPOOL`, may still transition to acceptance and is answered
 503 with `ERR_PAYMENT_SUBMIT_UNCERTAIN`, no new offer, and instructions to
 retry the same transaction. A node
-with no ARC client refuses every `X-Bsv-Payment` with 402 and code
+with no broadcaster client refuses every `X-Bsv-Payment` with 402 and code
 `ERR_DIRECT_PAYMENT_UNAVAILABLE`. Such a node cannot take a payment from a
 client.
 

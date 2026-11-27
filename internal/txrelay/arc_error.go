@@ -15,3 +15,21 @@ type ARCHTTPError struct {
 func (e *ARCHTTPError) Error() string {
 	return fmt.Sprintf("ARC returned %d: %s", e.StatusCode, e.Body)
 }
+
+// Refused reports whether the HTTP status is ARC's conclusive refusal of the
+// transaction bytes. These codes cover invalid unlocking scripts (461),
+// missing or spent inputs (462), malformed transactions (463), invalid
+// outputs (464), insufficient fees (465), conflicts (466), frozen inputs
+// (471 and 472), cumulative fees (473), and transaction size (474). Form and
+// request errors such as 460 and 476 are deliberately not refusals.
+func (e *ARCHTTPError) Refused() bool {
+	if e == nil {
+		return false
+	}
+	switch e.StatusCode {
+	case 461, 462, 463, 464, 465, 466, 471, 472, 473, 474:
+		return true
+	default:
+		return false
+	}
+}

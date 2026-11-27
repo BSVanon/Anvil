@@ -219,12 +219,10 @@ func main() {
 	mempool := txrelay.NewMempool()
 	var arcClient *txrelay.ARCClient
 	if cfg.ARC.Enabled {
-		arcClient = txrelay.NewARCClient(cfg.ARC.URL, cfg.ARC.APIKey)
-		if cfg.ARC.TAALEnabled && cfg.ARC.TAALURL != "" {
-			arcClient.SetFailover(cfg.ARC.TAALURL, cfg.ARC.TAALAPIKey)
-			log.Printf("ARC enabled: %s (failover: %s)", cfg.ARC.URL, cfg.ARC.TAALURL)
-		} else {
-			log.Printf("ARC enabled: %s", cfg.ARC.URL)
+		arcClient = txrelay.NewARCClientFromBroadcasters(cfg.ARC.Broadcasters)
+		log.Printf("broadcasters enabled: %s", arcClient.EndpointSummary())
+		if cfg.ARC.TAALEnabled {
+			log.Printf("deprecated ARC settings: taal_enabled, taal_url and taal_api_key will be removed; use [[arc.broadcasters]]")
 		}
 	}
 	broadcaster := txrelay.NewBroadcaster(mempool, arcClient, logger)

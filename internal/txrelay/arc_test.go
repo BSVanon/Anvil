@@ -2,6 +2,7 @@ package txrelay
 
 import (
 	"encoding/json"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -104,9 +105,11 @@ func TestARCClientSubmitRejected(t *testing.T) {
 func TestBroadcastToARCRejectsNonAccepted(t *testing.T) {
 	// Mock ARC that returns DOUBLE_SPEND_ATTEMPTED
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		tx, _ := transaction.NewTransactionFromBytes(raw)
 		w.WriteHeader(http.StatusOK)
 		json.NewEncoder(w).Encode(ARCResponse{
-			TxID:   "ds123",
+			TxID:   tx.TxID().String(),
 			Status: "DOUBLE_SPEND_ATTEMPTED",
 		})
 	}))
@@ -134,9 +137,11 @@ func TestBroadcastToARCRejectsNonAccepted(t *testing.T) {
 
 func TestBroadcastToARCAcceptsSeenOnNetwork(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		tx, _ := transaction.NewTransactionFromBytes(raw)
 		w.WriteHeader(http.StatusOK)
 		json.NewEncoder(w).Encode(ARCResponse{
-			TxID:   "good123",
+			TxID:   tx.TxID().String(),
 			Status: "SEEN_ON_NETWORK",
 		})
 	}))

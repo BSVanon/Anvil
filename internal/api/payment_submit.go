@@ -68,7 +68,7 @@ func submitPaymentWithSlot(ctx context.Context, arc *txrelay.ARCClient, raw []by
 
 // ambiguousPaymentSubmit turns a submit error that does not prove ARC
 // rejected the transaction into a retryable 503. ARC's documented
-// transaction-policy errors in arcRefusedHTTP are definite rejections;
+// transaction-policy errors reported by ARCHTTPError.Refused are definite rejections;
 // transport, form and server failures may have happened after acceptance.
 func ambiguousPaymentSubmit(err error) error {
 	if !paymentSubmitIsAmbiguous(err) {
@@ -85,7 +85,7 @@ func ambiguousPaymentSubmit(err error) error {
 func paymentSubmitIsAmbiguous(err error) bool {
 	var httpErr *txrelay.ARCHTTPError
 	if errors.As(err, &httpErr) {
-		return !arcRefusedHTTP[httpErr.StatusCode]
+		return !httpErr.Refused()
 	}
 	return true
 }

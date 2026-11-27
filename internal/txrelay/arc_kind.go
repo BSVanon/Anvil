@@ -1,0 +1,119 @@
+package txrelay
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+)
+
+const maxBroadcasterResponse = 1 << 20
+
+type httpAttempt struct {
+	status         int
+	body           []byte
+	err            error
+	reason         string
+	cooldownReason string
+}
+
+func (c *ARCClient) doRequest(ctx context.Context, endpoint BroadcasterEndpoint, method, path string, body []byte, contentType string, headers map[string]string) httpAttempt {
+	req, err := http.NewRequestWithContext(ctx, method, endpoint.URL+path, bytes.NewReader(body))
+	if err != nil {
+		return httpAttempt{err: &safeRequestError{message: "create request failed", cause: err}, reason: "request creation failed"}
+	}
+	if contentType != "" {
+		req.Header.Set("Content-Type", contentType)
+	}
+	for name, value := range headers {
+		if value != "" {
+			req.Header.Set(name, value)
+		}
+	}
+	resp, err := c.client.Do(req)
+	if err != nil {
+		message := "request failed"
+		reason := "transport error"
+		cooldown := "transport error"
+		if errors.Is(err, context.DeadlineExceeded) {
+			message = "request timed out"
+			reason = "request timeout"
+			cooldown = "request timeout"
+		}
+		return httpAttempt{
+			err: &safeRequestError{message: message, cause: err}, reason: reason, cooldownReason: cooldown,
+		}
+	}
+	defer resp.Body.Close()
+	responseBody, err := io.ReadAll(io.LimitReader(resp.Body, maxBroadcasterResponse))
+	if err != nil {
+		return httpAttempt{
+			err:    &safeRequestError{message: "read response failed", cause: err},
+			reason: "response read error", cooldownReason: "response read error",
+		}
+	}
+	return httpAttempt{status: resp.StatusCode, body: responseBody}
+}
+
+type safeRequestError struct {
+	message string
+	cause   error
+}
+
+func (e *safeRequestError) Error() string { return e.message }
+func (e *safeRequestError) Unwrap() error { return e.cause }
+
+func cooldownForStatus(status int) string {
+	if status == http.StatusTooManyRequests || (status >= 500 && status <= 599) {
+		return fmt.Sprintf("HTTP %d", status)
+	}
+	return ""
+}
+
+func (c *ARCClient) submitARC(ctx context.Context, endpoint BroadcasterEndpoint, input submitInput) attemptResult {
+	headers := map[string]string{}
+	if endpoint.APIKey != "" {
+		headers["Authorization"] = "Bearer " + endpoint.APIKey
+	}
+	httpResult := c.doRequest(ctx, endpoint, http.MethodPost, "/v1/tx", input.original, "application/octet-stream", headers)
+	if httpResult.err != nil {
+		return attemptResult{err: httpResult.err, reason: httpResult.reason, cooldownReason: httpResult.cooldownReason}
+	}
+	if httpResult.status != http.StatusOK && httpResult.status != http.StatusCreated {
+		err := &ARCHTTPError{StatusCode: httpResult.status, Body: string(httpResult.body)}
+		return attemptResult{err: err, reason: fmt.Sprintf("HTTP %d", httpResult.status), cooldownReason: cooldownForStatus(httpResult.status)}
+	}
+	var response ARCResponse
+	if err := json.Unmarshal(httpResult.body, &response); err != nil {
+		return failedAttempt(fmt.Errorf("parse ARC response: %w", err), "invalid response")
+	}
+	if input.txid != "" && response.TxID != input.txid {
+		return failedAttempt(errors.New("ARC response txid does not match submitted transaction"), "txid mismatch")
+	}
+	return attemptResult{response: &response}
+}
+
+func (c *ARCClient) queryARC(ctx context.Context, endpoint BroadcasterEndpoint, txid string) attemptResult {
+	headers := map[string]string{}
+	if endpoint.APIKey != "" {
+		headers["Authorization"] = "Bearer " + endpoint.APIKey
+	}
+	httpResult := c.doRequest(ctx, endpoint, http.MethodGet, "/v1/tx/"+txid, nil, "", headers)
+	if httpResult.err != nil {
+		return attemptResult{err: httpResult.err, reason: httpResult.reason, cooldownReason: httpResult.cooldownReason}
+	}
+	if httpResult.status != http.StatusOK {
+		return attemptResult{
+			err:    fmt.Errorf("ARC returned %d: %s", httpResult.status, string(httpResult.body)),
+			reason: fmt.Sprintf("HTTP %d", httpResult.status), cooldownReason: cooldownForStatus(httpResult.status),
+		}
+	}
+	var response ARCResponse
+	if err := json.Unmarshal(httpResult.body, &response); err != nil {
+		return failedAttempt(fmt.Errorf("parse ARC response: %w", err), "invalid response")
+	}
+	return attemptResult{response: &response}
+}
