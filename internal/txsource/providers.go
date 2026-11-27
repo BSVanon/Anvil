@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -44,6 +45,12 @@ type endpoint struct {
 	// Bitails) — confirmed against each provider's live API; see
 	// testdata/ for the saved fixtures.
 	proofIsArray bool
+	// spentPath builds this provider's spent-output status URL from a
+	// (possibly overridden) base, a txid and a vout — used only by
+	// SpentStatus. Nil for WhatsOnChain: its spent-status check is a
+	// separate, pre-existing path kept in internal/spendwatch/woc.go, not
+	// part of this package.
+	spentPath func(base, txid string, vout uint32) string
 }
 
 var endpoints = map[string]endpoint{
@@ -55,17 +62,23 @@ var endpoints = map[string]endpoint{
 		proofIsArray: true,
 	},
 	BananaBlocks: {
-		name:         BananaBlocks,
-		defaultBase:  "https://bananablocks.com/api/v1",
-		rawPath:      func(base, txid string) string { return base + "/tx/" + txid + "/hex" },
-		proofPath:    func(base, txid string) string { return base + "/tx/" + txid + "/proof" },
+		name:        BananaBlocks,
+		defaultBase: "https://bananablocks.com/api/v1",
+		rawPath:     func(base, txid string) string { return base + "/tx/" + txid + "/hex" },
+		proofPath:   func(base, txid string) string { return base + "/tx/" + txid + "/proof" },
+		spentPath: func(base, txid string, vout uint32) string {
+			return base + "/txo/" + txid + "/" + strconv.FormatUint(uint64(vout), 10) + "/spend"
+		},
 		proofIsArray: false,
 	},
 	Bitails: {
-		name:         Bitails,
-		defaultBase:  "https://api.bitails.io",
-		rawPath:      func(base, txid string) string { return base + "/download/tx/" + txid + "/hex" },
-		proofPath:    func(base, txid string) string { return base + "/tx/" + txid + "/proof/tsc" },
+		name:        Bitails,
+		defaultBase: "https://api.bitails.io",
+		rawPath:     func(base, txid string) string { return base + "/download/tx/" + txid + "/hex" },
+		proofPath:   func(base, txid string) string { return base + "/tx/" + txid + "/proof/tsc" },
+		spentPath: func(base, txid string, vout uint32) string {
+			return base + "/tx/" + txid + "/output/" + strconv.FormatUint(uint64(vout), 10) + "/status"
+		},
 		proofIsArray: false,
 	},
 }
@@ -184,6 +197,39 @@ func (p *Providers) FetchRawTx(txid string) ([]byte, string, error) {
 		return raw, c.name, nil
 	}
 	return nil, "", fmt.Errorf("%w: no configured provider had it", ErrMiss)
+}
+
+// SpentStatus asks name's spent-output endpoint for txid:vout, through
+// that provider's existing client — the same gate FetchRawTx/FetchProof
+// already use for it (pacing, 429 back-off, Bitails' daily cap), so a
+// spent-status check counts against the same process-wide budget as every
+// other call to that provider: no second limiter. Only BananaBlocks and
+// Bitails are wired for this; WhatsOnChain's spent-status check is a
+// separate, pre-existing path kept in internal/spendwatch/woc.go, so
+// name == WhatsOnChain, or any name not present in this Providers'
+// configured order, returns ErrMiss here exactly like an unreachable
+// provider — a caller tries its next source either way. A 429 or the
+// provider's own pacing refusing the call both surface as the bare,
+// unwrapped ErrMiss (never attempted or not yet resolved); every other
+// failure (a reply that doesn't parse or doesn't name a usable spend) is
+// wrapped, so a caller that cares can tell "paced" apart from "asked and
+// got nothing usable" — internal/spendwatch uses this to count a second
+// opinion skipped for pacing without miscounting a provider that simply
+// does not know.
+func (p *Providers) SpentStatus(name, txid string, vout uint32) (spent bool, spendingTxid string, confirmed bool, err error) {
+	if p == nil {
+		return false, "", false, ErrMiss
+	}
+	if !ValidTxid(txid) {
+		return false, "", false, fmt.Errorf("%w: txid is not 64 lowercase hex characters", ErrMiss)
+	}
+	for _, c := range p.clients {
+		if c.name != name || c.spentPath == nil {
+			continue
+		}
+		return c.spentStatus(txid, vout)
+	}
+	return false, "", false, ErrMiss
 }
 
 // Proof is one provider's merkle-proof reply, normalized to the TSC-ish

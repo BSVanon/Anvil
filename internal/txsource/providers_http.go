@@ -116,6 +116,91 @@ func (c *client) fetchProof(txid string) (*Proof, error) {
 	}, nil
 }
 
+// bananaBlocksSpend is BananaBlocks' GET .../txo/{txid}/{vout}/spend 200
+// body. Confirmed live 2026-11-26 against both a spent and an unspent
+// mainnet outpoint — see testdata/bananablocks_spend_*.json. spendScope is
+// "confirmed" once the spending transaction itself is mined; any other
+// value (unset included) is treated as not yet confirmed, the same way
+// internal/spendwatch/woc.go only trusts WhatsOnChain's own
+// status=="confirmed".
+type bananaBlocksSpend struct {
+	Spent      bool   `json:"spent"`
+	SpentTxid  string `json:"spentTxid"`
+	SpendScope string `json:"spendScope"`
+}
+
+// bitailsOutputStatus is Bitails' GET .../tx/{txid}/output/{i}/status 200
+// body. Confirmed live 2026-11-26 — see testdata/bitails_status_*.json.
+// Bitails' own reply carries a deprecation notice ("The outputs spentIn
+// are no longer available"): a spent output and a nonexistent one both
+// answer status":"unknown" with no spent field at all, so this endpoint,
+// as deployed today, can confirm "unspent" (status":"exists", spent:false)
+// but never supplies a spending txid — see decodeSpent and the package
+// doc on what that means for the second opinion.
+type bitailsOutputStatus struct {
+	Status string `json:"status"`
+	Spent  *bool  `json:"spent"`
+}
+
+// spentStatus gets and parses txid:vout's spent status from this provider
+// (BananaBlocks or Bitails; Providers.SpentStatus never reaches here for a
+// client whose endpoint.spentPath is nil), paced by c.gate exactly like
+// fetchRaw/fetchProof.
+func (c *client) spentStatus(txid string, vout uint32) (bool, string, bool, error) {
+	if !c.gate.allow() {
+		return false, "", false, ErrMiss
+	}
+	resp, err := c.http.Get(c.spentPath(c.base, txid, vout)) //nolint:noctx // bounded by the client's own Timeout
+	if err != nil {
+		return false, "", false, err
+	}
+	defer resp.Body.Close()
+
+	if err := c.statusOK(resp); err != nil {
+		return false, "", false, err
+	}
+	body, err := readLimited(resp.Body, maxProviderMetadataBytes)
+	if err != nil {
+		return false, "", false, err
+	}
+	return c.decodeSpent(body)
+}
+
+// decodeSpent parses body per this client's provider. BananaBlocks always
+// names spent and, when true, a spentTxid naming the spender. Bitails only
+// ever usably confirms "unspent" (status":"exists", spent:false); anything
+// else from it — "unknown", or a hypothetical spent:true with no spending
+// txid field to check — is not a usable answer and comes back as an
+// error, never guessed at.
+func (c *client) decodeSpent(body []byte) (bool, string, bool, error) {
+	switch c.name {
+	case BananaBlocks:
+		var r bananaBlocksSpend
+		if err := json.Unmarshal(body, &r); err != nil {
+			return false, "", false, fmt.Errorf("decode spend status: %w", err)
+		}
+		if !r.Spent {
+			return false, "", false, nil
+		}
+		spender := strings.ToLower(r.SpentTxid)
+		if !ValidTxid(spender) {
+			return false, "", false, fmt.Errorf("provider reported spent without a usable spending txid")
+		}
+		return true, spender, r.SpendScope == "confirmed", nil
+	case Bitails:
+		var r bitailsOutputStatus
+		if err := json.Unmarshal(body, &r); err != nil {
+			return false, "", false, fmt.Errorf("decode output status: %w", err)
+		}
+		if r.Status == "exists" && r.Spent != nil && !*r.Spent {
+			return false, "", false, nil
+		}
+		return false, "", false, fmt.Errorf("provider's output status does not usably confirm either way")
+	default:
+		return false, "", false, fmt.Errorf("spent status is not configured for %s", c.name)
+	}
+}
+
 // decodeProof unwraps the array (WhatsOnChain) or decodes the object
 // directly (BananaBlocks, Bitails), per this client's endpoint shape.
 func (c *client) decodeProof(body []byte) (tscProof, error) {
