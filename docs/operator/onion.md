@@ -41,10 +41,10 @@ one of two layouts:
   at the same time, with nothing else to change.
 - **Loopback only.** Set `api_listen = "127.0.0.1:9333"` in `anvil.toml` and don't open
   the API's port in your firewall. The onion address becomes the only way into the API
-  from outside the box. This doesn't affect Anvil's own local tooling: `anvil doctor`,
-  the upgrade health check, and the CLI's own help examples already always reach the API
-  at `127.0.0.1` and whichever port it's configured on, never the externally-bound
-  address, so none of them notice the change.
+  from outside the box. This doesn't affect Anvil's own local tooling: `anvil doctor`
+  and the upgrade health check always reach the API at `127.0.0.1` on its configured
+  port, never the externally-bound address, and the CLI help's examples already use
+  `localhost`, so none of them notice the change.
 
 ## Which routes work over the onion
 
