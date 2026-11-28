@@ -76,7 +76,65 @@ func TestPublishWorkDirectorySafety(t *testing.T) {
 	})
 }
 
+func TestPublishWorkDirectoryCreatesAndSyncsEachMissingLevel(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("directory sync is a no-op off Unix")
+	}
+	root := t.TempDir()
+	work := filepath.Join(root, "missing", "nested")
+	store := newJournalStorage()
+	var synced []string
+	store.syncParentDir = func(path string) error {
+		synced = append(synced, path)
+		return nil
+	}
+	if err := ensurePrivatePublishDirectory(work, store.syncParent); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{root, filepath.Join(root, "missing")}
+	if len(synced) != len(want) {
+		t.Fatalf("synced parents=%v want %v", synced, want)
+	}
+	for i := range want {
+		if synced[i] != want[i] {
+			t.Fatalf("synced parents=%v want %v", synced, want)
+		}
+	}
+	for _, path := range []string{filepath.Join(root, "missing"), work} {
+		info, err := os.Stat(path)
+		if err != nil || info.Mode().Perm() != 0700 {
+			t.Fatalf("directory %s mode/info: %v %v", path, info, err)
+		}
+	}
+}
+
 func TestPublishDurabilityFailureOrdering(t *testing.T) {
+	t.Run("work-root-parent-sync-fails-before-journal-or-prompt", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("directory sync is a no-op off Unix")
+		}
+		f := newPublishFixture(t, 2_000_000)
+		store := newJournalStorage()
+		workParent := filepath.Dir(f.opts.work)
+		store.fault = func(point, path string) error {
+			if point == "sync-parent-directory" && path == workParent {
+				return errors.New("injected work-root parent sync failure")
+			}
+			return nil
+		}
+		f.deps.journalStore = store
+		var out bytes.Buffer
+		err := runReleasePublish(t.Context(), f.opts, &out, f.deps)
+		if err == nil || !strings.Contains(err.Error(), workParent) || !strings.Contains(err.Error(), "injected work-root parent sync failure") {
+			t.Fatalf("error=%v; want parent path %q", err, workParent)
+		}
+		if _, statErr := os.Lstat(filepath.Join(f.opts.work, "publish-journal.json")); !errors.Is(statErr, os.ErrNotExist) {
+			t.Fatalf("journal exists after work-root parent sync failure: %v", statErr)
+		}
+		if f.submits != 0 || strings.Contains(out.String(), "Type PUBLISH") {
+			t.Fatalf("parent sync failure reached prompt/submit: output=%q submits=%d", out.String(), f.submits)
+		}
+	})
 	t.Run("failed-sidecar-write-leaves-no-journal", func(t *testing.T) {
 		f := newPublishFixture(t, 2_000_000)
 		store := newJournalStorage()

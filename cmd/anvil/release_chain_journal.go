@@ -117,7 +117,7 @@ func loadJournal(path string, macKey []byte) (*publishJournal, error) {
 	dec.DisallowUnknownFields()
 	var journal publishJournal
 	if err := dec.Decode(&journal); err != nil {
-		return nil, fmt.Errorf("read publish journal: %w", err)
+		return nil, fmt.Errorf("decode publish journal: %s", releasechain.BoundedQuote(err.Error()))
 	}
 	var extra any
 	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {

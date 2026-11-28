@@ -10,6 +10,7 @@ import (
 
 	"github.com/BSVanon/Anvil/internal/release"
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
+	"github.com/bsv-blockchain/go-sdk/script"
 )
 
 func journalGraphFixture(t *testing.T) JournalGraph {
@@ -74,6 +75,27 @@ func TestValidatePublishJournalAcceptsBuiltGraph(t *testing.T) {
 	graph := journalGraphFixture(t)
 	if err := ValidatePublishJournal(graph); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestValidatePublishJournalRejectsInvalidInputScripts(t *testing.T) {
+	base := journalGraphFixture(t)
+	for index, entry := range base.Transactions {
+		index, entry := index, entry
+		t.Run(entry.Kind+"-"+entry.Name, func(t *testing.T) {
+			graph := journalGraphFixture(t)
+			changed := replaceJournalUnlockingScript(t, &graph, index)
+			if changed.Kind == "part" {
+				partIndex := index - 1
+				rewriteGraphManifest(t, &graph, func(manifest *Manifest) {
+					manifest.Binaries[0].Parts[partIndex] = changed.Txid
+				})
+			}
+			err := ValidatePublishJournal(graph)
+			if err == nil || !strings.Contains(err.Error(), "unlocking script is invalid") {
+				t.Fatalf("invalid %s input script error=%v", changed.Kind, err)
+			}
+		})
 	}
 }
 
@@ -197,4 +219,31 @@ func rewriteGraphManifest(t *testing.T, graph *JournalGraph, mutate func(*Manife
 	}
 	graph.Transactions[index] = entry
 	graph.ManifestTxid = entry.Txid
+}
+
+func replaceJournalUnlockingScript(t *testing.T, graph *JournalGraph, index int) JournalGraphTransaction {
+	t.Helper()
+	entry := graph.Transactions[index]
+	tx, err := readJournalEF(graph.SidecarDir, entry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	invalid := script.Script{script.OpTRUE}
+	tx.Inputs[0].UnlockingScript = &invalid
+	ef, err := tx.EF()
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry.Txid = tx.TxID().String()
+	digest := sha256.Sum256(ef)
+	entry.SidecarSHA256 = hex.EncodeToString(digest[:])
+	entry.SidecarSize = int64(len(ef))
+	if err := os.WriteFile(filepath.Join(graph.SidecarDir, entry.Txid+".ef"), ef, 0600); err != nil {
+		t.Fatal(err)
+	}
+	graph.Transactions[index] = entry
+	if entry.Kind == "manifest" {
+		graph.ManifestTxid = entry.Txid
+	}
+	return entry
 }

@@ -103,7 +103,9 @@ otherwise publishing is refused. The journal is authenticated with the funding
 key. If an interruption leaves work behind, rerun the same command with the
 original `--funding-tx`: it resumes from that journal without rebuilding or
 re-signing. A different `--part-size` or any other conflicting publish flag is
-refused. Before broadcasting (including on resume), confirmation names the
+refused. An interrupted publish can leave `.publish-write-*` temporary files in
+the work directory; later runs ignore them, and they can be deleted while no
+publish is running. Before broadcasting (including on resume), confirmation names the
 release and manifest txid, the pending transaction count, and the exact
 satoshis still to spend.
 

@@ -61,6 +61,10 @@ func parseIdentityEnv(data []byte, allowExtras bool) (identityEnvValues, []strin
 			return values, nil, fmt.Errorf("node env line %d variable %s has unsupported syntax", lineNo, name)
 		}
 		eq := bytes.IndexByte(line, '=')
+		if eq < 1 {
+			values.wipe()
+			return values, nil, fmt.Errorf("node env line %d variable %s has unsupported syntax", lineNo, name)
+		}
 		rawName, value := line[:eq], line[eq+1:]
 		name = string(rawName)
 		if !identityEnvNameRE.Match(rawName) || !bytes.Equal(rawName, bytes.TrimSpace(rawName)) || len(value) != len(bytes.TrimSpace(value)) {

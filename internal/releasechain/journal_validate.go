@@ -13,6 +13,7 @@ import (
 	"github.com/BSVanon/Anvil/internal/release"
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 	"github.com/bsv-blockchain/go-sdk/script"
+	"github.com/bsv-blockchain/go-sdk/script/interpreter"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 	"github.com/bsv-blockchain/go-sdk/transaction/template/p2pkh"
 )
@@ -40,8 +41,11 @@ type JournalGraph struct {
 	Verify                         func(string, []byte, []byte) (*ec.PublicKey, error)
 }
 
-// ValidatePublishJournal authenticates the transaction graph represented by
-// immutable EF sidecars. Callers must verify the journal MAC before calling it.
+// ValidatePublishJournal proves that canonical EF sidecars match the
+// caller-authenticated journal's txids, sources, outputs, fees, manifest data,
+// and order; that every input unlocks its EF source under post-Genesis fork-ID
+// rules; and that the release signature verifies. Callers must verify the
+// journal MAC before calling it.
 func ValidatePublishJournal(graph JournalGraph) error {
 	if graph.FundingLock == nil || !txidPattern.MatchString(graph.FundingTxid) || !txidPattern.MatchString(graph.ManifestTxid) {
 		return errors.New("publish journal graph metadata is invalid")
@@ -115,6 +119,9 @@ func ValidatePublishJournal(graph JournalGraph) error {
 	if err != nil {
 		return err
 	}
+	if err := validateInputScripts(fanout, entries[0]); err != nil {
+		return err
+	}
 	if err := validateFanout(graph, fanout); err != nil {
 		return err
 	}
@@ -133,6 +140,9 @@ func ValidatePublishJournal(graph JournalGraph) error {
 			tx, readErr := readJournalEF(graph.SidecarDir, entry)
 			if readErr != nil {
 				return readErr
+			}
+			if scriptErr := validateInputScripts(tx, entry); scriptErr != nil {
+				return scriptErr
 			}
 			record, childErr := validateChild(tx, fanout, entryIndex-1, entry, PartMediaType, PartEncoding, wantName, spent)
 			if childErr != nil {
@@ -154,6 +164,26 @@ func ValidatePublishJournal(graph JournalGraph) error {
 	}
 	if _, err := validateChild(manifestTx, fanout, entryIndex-1, manifestEntry, ManifestMediaType, ManifestEncoding, manifestName, spent); err != nil {
 		return err
+	}
+	if err := validateInputScripts(manifestTx, manifestEntry); err != nil {
+		return err
+	}
+	return nil
+}
+
+func validateInputScripts(tx *transaction.Transaction, entry JournalGraphTransaction) error {
+	for i, input := range tx.Inputs {
+		source := input.SourceTxOutput()
+		if source == nil {
+			return fmt.Errorf("transaction %s input %d has no EF source output", BoundedQuote(entry.Txid), i+1)
+		}
+		if err := interpreter.NewEngine().Execute(
+			interpreter.WithTx(tx, i, source),
+			interpreter.WithForkID(),
+			interpreter.WithAfterGenesis(),
+		); err != nil {
+			return fmt.Errorf("transaction %s input %d unlocking script is invalid: %s", BoundedQuote(entry.Txid), i+1, BoundedQuote(err.Error()))
+		}
 	}
 	return nil
 }

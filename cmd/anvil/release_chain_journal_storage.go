@@ -16,12 +16,13 @@ import (
 const publishSidecarDirectory = "publish-transactions"
 
 type journalStorage struct {
-	syncDir func(string) error
-	fault   func(string, string) error
+	syncDir       func(string) error
+	syncParentDir func(string) error
+	fault         func(string, string) error
 }
 
 func newJournalStorage() *journalStorage {
-	return &journalStorage{syncDir: syncPublishDirectory}
+	return &journalStorage{syncDir: syncPublishDirectory, syncParentDir: syncPublishDirectory}
 }
 
 func (s *journalStorage) fail(point, path string) error {
@@ -39,6 +40,16 @@ func (s *journalStorage) sync(path string) error {
 		return syncPublishDirectory(path)
 	}
 	return s.syncDir(path)
+}
+
+func (s *journalStorage) syncParent(path string) error {
+	if err := s.fail("sync-parent-directory", path); err != nil {
+		return err
+	}
+	if s == nil || s.syncParentDir == nil {
+		return syncPublishDirectory(path)
+	}
+	return s.syncParentDir(path)
 }
 
 func sidecarPath(dir, txid string) string {

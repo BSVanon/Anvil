@@ -7,7 +7,7 @@ import (
 	"os"
 )
 
-func ensurePrivatePublishDirectory(path string) error {
+func ensurePrivatePublishDirectory(path string, _ func(string) error) error {
 	if err := os.MkdirAll(path, 0700); err != nil {
 		return fmt.Errorf("create publish directory %s: %w", path, err)
 	}

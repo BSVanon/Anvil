@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	anvilrelease "github.com/BSVanon/Anvil/internal/release"
@@ -68,10 +67,10 @@ func parsePublishOptions(args []string) (publishOptions, error) {
 	if err := validReleaseCLITag(opts.tag); err != nil {
 		return publishOptions{}, err
 	}
-	if opts.rate == 0 && flagWasSet(args, "sat-per-kb") {
+	if opts.rate == 0 && flagWasSet(fs, "sat-per-kb") {
 		return publishOptions{}, errors.New("--sat-per-kb must be greater than zero")
 	}
-	opts.partSizeSet = flagWasSet(args, "part-size")
+	opts.partSizeSet = flagWasSet(fs, "part-size")
 	if opts.partSize < 1000 || opts.partSize > releasechain.MaxPartData {
 		return publishOptions{}, fmt.Errorf("--part-size must be between 1000 and %d", releasechain.MaxPartData)
 	}
@@ -81,14 +80,14 @@ func parsePublishOptions(args []string) (publishOptions, error) {
 	return opts, nil
 }
 
-func flagWasSet(args []string, name string) bool {
-	prefix := "--" + name
-	for _, arg := range args {
-		if arg == prefix || strings.HasPrefix(arg, prefix+"=") {
-			return true
+func flagWasSet(fs *flag.FlagSet, name string) bool {
+	set := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == name {
+			set = true
 		}
-	}
-	return false
+	})
+	return set
 }
 
 func runReleasePublish(ctx context.Context, opts publishOptions, out io.Writer, deps publishDeps) error {
@@ -132,12 +131,12 @@ func runReleasePublish(ctx context.Context, opts publishOptions, out io.Writer, 
 	deps.partSize = partSize
 	macKey := deriveJournalMACKey(key)
 	defer wipeJournalBytes(macKey)
-	if err := ensurePrivatePublishDirectory(opts.work); err != nil {
-		return err
-	}
 	store := deps.journalStore
 	if store == nil {
 		store = newJournalStorage()
+	}
+	if err := ensurePrivatePublishDirectory(opts.work, store.syncParent); err != nil {
+		return err
 	}
 	journalPath := filepath.Join(opts.work, "publish-journal.json")
 	sidecarDir := filepath.Join(opts.work, publishSidecarDirectory)
@@ -156,7 +155,7 @@ func runReleasePublish(ctx context.Context, opts publishOptions, out io.Writer, 
 		if journal.Tag != opts.tag || journal.FundingTxid != opts.fundingTxid || journal.FundingAddress != address.AddressString || journal.ChangeAddress != opts.changeAddress || journal.ReleaseDir != opts.dir || journal.ConfigPath != opts.configPath || (opts.rate != 0 && opts.rate != journal.Rate) || (opts.partSizeSet && partSize != journal.PartSize) {
 			return errors.New("publish flags conflict with the existing journal")
 		}
-		if err := ensurePrivatePublishDirectory(sidecarDir); err != nil {
+		if err := ensurePrivatePublishDirectory(sidecarDir, store.syncParent); err != nil {
 			return err
 		}
 		verify := deps.verify
@@ -219,7 +218,7 @@ func runReleasePublish(ctx context.Context, opts publishOptions, out io.Writer, 
 	if err != nil {
 		return err
 	}
-	if err := ensurePrivatePublishDirectory(sidecarDir); err != nil {
+	if err := ensurePrivatePublishDirectory(sidecarDir, store.syncParent); err != nil {
 		return err
 	}
 	if err := store.writeSidecars(sidecarDir, built); err != nil {

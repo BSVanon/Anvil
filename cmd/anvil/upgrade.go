@@ -36,7 +36,7 @@ func cmdUpgrade(args []string) {
 		fatal("--health-timeout must be greater than zero")
 	}
 	if *fromChain != "" {
-		if flagWasSet(args, "version") || flagWasSet(args, "allow-unsigned") {
+		if flagWasSet(fs, "version") || flagWasSet(fs, "allow-unsigned") {
 			fatal("--from-chain cannot be combined with --version or --allow-unsigned")
 		}
 		if err := upgradeFromChain(*fromChain, chainUpgradeOptions{installDir: *installDir, check: *check, force: *force, healthTimeout: *healthTimeout}); err != nil {
