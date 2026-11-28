@@ -123,7 +123,9 @@ url = "https://arc.gorillapool.io"
 # credentials in api_key, not the URL (URLs with userinfo are refused).
 # A transport/read failure or timeout cools a broadcaster down for 60 seconds;
 # HTTP 429/5xx does too. BananaBlocks is last because its native broadcast
-# endpoint has a 10-transaction-per-minute-per-IP cap for anonymous/free use.
+# endpoint has a 10-transaction-per-minute-per-IP cap for anonymous/free use;
+# a quick burst can draw HTTP 429 sooner (a live test's fifth back-to-back
+# submission did).
 # Direct-payment submissions have a 20-second total budget; only a response
 # naming the submitted txid counts, and a matching REJECTED response stops the
 # ordered list.

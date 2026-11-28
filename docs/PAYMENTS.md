@@ -116,7 +116,10 @@ code `-27` when its txid is absent or matches the submitted transaction.
 BananaBlocks uses its native `POST /api/v1/tx/broadcast` endpoint with
 `{"rawtx":"hex"}` and accepts only a txid-bound `accepted:true`
 `SEEN_ON_NETWORK` or `MINED` result. It is last in the default order because
-anonymous and free callers are capped at 10 broadcasts per minute per IP.
+anonymous and free callers are capped at 10 broadcasts per minute per IP, and
+a quick burst can be refused sooner: in a live test the fifth back-to-back
+submission got HTTP 429. A 429 is never counted as accepted and starts the
+usual 60-second cooldown.
 This is node/mempool admission, not a block confirmation; only a proof-checked
 `MINED` answer is confirmation.
 Legacy TAAL settings remain compatible but are deprecated.
