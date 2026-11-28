@@ -44,6 +44,8 @@ curl -X POST http://localhost:9333/wallet/scan \
   -H "Authorization: Bearer $TOKEN"
 ```
 
+Node-wallet sends go through the configured broadcaster list. An accepted send becomes `unproven`; an unclear answer remains `sending` and is retried every 5 minutes once it is at least 2 minutes old; a conclusive refusal becomes `failed` and releases its inputs. `POST /wallet/send` returns 200 with `"status":"accepted"` or `"status":"sending"`, and 422 when refused. The lower-level create-action and sign-action calls remain delayed by default.
+
 Your node is live. Run `anvil help` for the full command reference.
 
 ### Unattended install

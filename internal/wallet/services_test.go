@@ -193,9 +193,20 @@ func TestPostFromBEEFMissingTx(t *testing.T) {
 
 func TestPostFromBEEFNoBroadcaster(t *testing.T) {
 	svc := tmpServices(t) // no broadcaster
-	beef := transaction.NewBeef()
-	_, err := svc.PostFromBEEF(context.Background(), beef, []string{"abc"})
-	if err == nil {
-		t.Fatal("expected error when broadcaster is nil")
+	tx := transaction.NewTransaction()
+	tx.Version = 1
+	s, _ := script.NewFromHex("76a9140000000000000000000000000000000000000000ac")
+	tx.AddOutput(&transaction.TransactionOutput{Satoshis: 1, LockingScript: s})
+	beef, err := transaction.NewBeefFromTransaction(tx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := svc.PostFromBEEF(context.Background(), beef, []string{tx.TxID().String()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	posted := result[0].PostedBEEFResult.TxIDResults[0]
+	if posted.Result != wdk.PostedTxIDResultError || posted.Error == nil || posted.Error.Error() != "no broadcaster configured" {
+		t.Fatalf("expected ambiguous no-broadcaster result, got %+v", posted)
 	}
 }

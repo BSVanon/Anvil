@@ -93,6 +93,9 @@ func (pg *PaymentGate) acceptBRC121(ctx context.Context, h http.Header, price in
 		}
 		return nil, errBRC121Kept(p.txid.String(), fmt.Sprintf("the network outcome is not final: %v", err))
 	}
+	if b.recordAccepted != nil {
+		b.recordAccepted(p.txid.String())
+	}
 	if b.beforeRecord != nil {
 		if err := b.beforeRecord(); err != nil {
 			return nil, errBRC121Kept(p.txid.String(), err.Error())

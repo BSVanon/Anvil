@@ -65,22 +65,27 @@ type brc121Wallet interface {
 	ListTransactions(ctx context.Context, args wdk.ListTransactionsArgs, originator string) (*wdk.ListTransactionsResult, error)
 }
 
+type brc121AcceptanceRecorder interface {
+	RecordBroadcastAcceptance(txid string)
+}
+
 // brc121Gate is what the payment gate holds once it takes BRC-121 payments.
 type brc121Gate struct {
-	wallet       brc121Wallet
-	validator    *spv.Validator
-	server       string           // the node wallet's identity key: x-bsv-server
-	now          func() time.Time // the clock x-bsv-time is checked against
-	journal      *brc121Journal
-	shares       *brc121Shares
-	live         brc121LiveCounts
-	counts       brc121Counts
-	logger       *slog.Logger
-	stopOnce     sync.Once
-	stop         chan struct{}
-	done         chan struct{}
-	beforeRecord func() error
-	submit       func(context.Context, *brc121Payment, bool) (*txrelay.ARCResponse, error)
+	wallet         brc121Wallet
+	validator      *spv.Validator
+	server         string           // the node wallet's identity key: x-bsv-server
+	now            func() time.Time // the clock x-bsv-time is checked against
+	journal        *brc121Journal
+	shares         *brc121Shares
+	live           brc121LiveCounts
+	counts         brc121Counts
+	logger         *slog.Logger
+	stopOnce       sync.Once
+	stop           chan struct{}
+	done           chan struct{}
+	beforeRecord   func() error
+	recordAccepted func(string)
+	submit         func(context.Context, *brc121Payment, bool) (*txrelay.ARCResponse, error)
 }
 
 // enableBRC121 lets pg offer and take BRC-121 payments with the node wallet,
@@ -95,7 +100,15 @@ func (pg *PaymentGate) enableBRC121(wallet sdk.Interface, validator *spv.Validat
 			return errors.New(pg.brc121Off)
 		}
 	}
-	return pg.startBRC121(bw, validator, dataDir, logger)
+	if err := pg.startBRC121(bw, validator, dataDir, logger); err != nil {
+		return err
+	}
+	if pg != nil && pg.brc121 != nil {
+		if recorder, ok := wallet.(brc121AcceptanceRecorder); ok {
+			pg.brc121.recordAccepted = recorder.RecordBroadcastAcceptance
+		}
+	}
+	return nil
 }
 
 // startBRC121 needs the node wallet, an ARC client, the node's SPV validator

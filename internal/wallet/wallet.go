@@ -47,13 +47,29 @@ type Invoice struct {
 // NodeWallet wraps go-wallet-toolbox's Wallet with Anvil's infrastructure.
 type NodeWallet struct {
 	inner     *wallet.Wallet
+	services  *AnvilServices
+	storage   waitingTransactionSender
 	validator *spv.Validator
 	scanner   *Scanner // UTXO scanner for external payment discovery
 	logger    *slog.Logger
+	retryStop context.CancelFunc
+	retryDone chan struct{}
+	closeOnce sync.Once
 
 	invoiceDB *leveldb.DB // persistent invoice storage
 	invoiceMu sync.RWMutex
 	nextID    int // monotonic invoice counter, recovered from DB on startup
+}
+
+type broadcastAwareWallet struct {
+	*wallet.Wallet
+	broadcasts *walletBroadcastCoordinator
+}
+
+// RecordBroadcastAcceptance lets a caller that independently obtained a
+// bound network acceptance make the wallet's duplicate post monotonic.
+func (w *broadcastAwareWallet) RecordBroadcastAcceptance(txid string) {
+	w.broadcasts.recordAccepted(txid)
 }
 
 // New creates a new NodeWallet from a WIF key, backed by SQLite storage
@@ -69,7 +85,13 @@ func New(
 	logger *slog.Logger,
 	migrationStarted ...func(string) error,
 ) (*NodeWallet, error) {
-	services := NewAnvilServices(headerStore, proofStore, broadcaster)
+	if logger == nil {
+		logger = slog.Default()
+	}
+	if arcClient == nil {
+		logger.Warn("node wallet has no transaction broadcaster configured; sends will remain waiting until one is configured")
+	}
+	services := NewAnvilServices(headerStore, proofStore, broadcaster, logger)
 
 	walletDB := dataDir + "/wallet.db"
 	needsInitialization, err := walletDatabaseNeedsInitialization(walletDB)
@@ -151,20 +173,24 @@ func New(
 		scanner = NewScanner(w, identityKey, arcClient, logger)
 	}
 
-	return &NodeWallet{
+	nodeWallet := &NodeWallet{
 		inner:     w,
+		services:  services,
+		storage:   storageProvider,
 		validator: validator,
 		scanner:   scanner,
 		logger:    logger,
 		invoiceDB: invoiceDB,
 		nextID:    maxID,
-	}, nil
+	}
+	nodeWallet.startWaitingTransactionRetry(walletRetryInterval, walletRetryMinimumAge)
+	return nodeWallet, nil
 }
 
 // Wallet returns the underlying wallet.Interface for use by other subsystems
 // (e.g. gossip mesh auth). The caller must not close it — NodeWallet owns the lifecycle.
 func (nw *NodeWallet) Wallet() sdk.Interface {
-	return nw.inner
+	return &broadcastAwareWallet{Wallet: nw.inner, broadcasts: nw.services.broadcasts}
 }
 
 // RunAutoScan runs a UTXO scan immediately, then every interval. This ensures
@@ -227,10 +253,20 @@ func (nw *NodeWallet) SpendableOutputCount() int {
 
 // Close shuts down the wallet and invoice store.
 func (nw *NodeWallet) Close() {
-	nw.inner.Close()
-	if nw.invoiceDB != nil {
-		_ = nw.invoiceDB.Close() // best-effort close on shutdown
-	}
+	nw.closeOnce.Do(func() {
+		if nw.retryStop != nil {
+			nw.retryStop()
+		}
+		if nw.retryDone != nil {
+			<-nw.retryDone
+		}
+		if nw.inner != nil {
+			nw.inner.Close()
+		}
+		if nw.invoiceDB != nil {
+			_ = nw.invoiceDB.Close() // best-effort close on shutdown
+		}
+	})
 }
 
 // saveInvoice persists an invoice to LevelDB.
@@ -500,7 +536,9 @@ func (nw *NodeWallet) handleSend(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// CreateAction via go-wallet-toolbox — handles UTXO selection + change
+	// /wallet/send waits for this transaction's broadcaster answer. The lower
+	// level create/sign endpoints retain the caller's delayed-broadcast option.
+	acceptDelayed := false
 	createResult, err := nw.inner.CreateAction(r.Context(), sdk.CreateActionArgs{
 		Description: req.Description,
 		Outputs: []sdk.CreateActionOutput{
@@ -510,8 +548,13 @@ func (nw *NodeWallet) handleSend(w http.ResponseWriter, r *http.Request) {
 				OutputDescription: req.Description,
 			},
 		},
+		Options: &sdk.CreateActionOptions{AcceptDelayedBroadcast: &acceptDelayed},
 	}, "anvil")
 	if err != nil {
+		if outcome, ok := errorSendOutcome(err); ok {
+			nw.writeSendOutcome(w, outcome, req.To, req.Satoshis)
+			return
+		}
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": fmt.Sprintf("create action: %v", err)})
 		return
 	}
@@ -520,35 +563,21 @@ func (nw *NodeWallet) handleSend(w http.ResponseWriter, r *http.Request) {
 	if createResult.SignableTransaction != nil {
 		signResult, err := nw.inner.SignAction(r.Context(), sdk.SignActionArgs{
 			Reference: createResult.SignableTransaction.Reference,
+			Options:   &sdk.SignActionOptions{AcceptDelayedBroadcast: &acceptDelayed},
 		}, "anvil")
 		if err != nil {
+			if outcome, ok := errorSendOutcome(err); ok {
+				nw.writeSendOutcome(w, outcome, req.To, req.Satoshis)
+				return
+			}
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": fmt.Sprintf("sign action: %v", err)})
 			return
 		}
-		resp := map[string]interface{}{
-			"txid":     signResult.Txid.String(),
-			"satoshis": req.Satoshis,
-			"to":       req.To,
-		}
-		// Include BEEF if available (wallet-toolbox Tx field is BEEF format)
-		if len(signResult.Tx) > 0 {
-			resp["beef"] = hex.EncodeToString(signResult.Tx)
-		}
-		writeJSON(w, http.StatusOK, resp)
+		nw.writeSendOutcome(w, signActionSendOutcome(signResult), req.To, req.Satoshis)
 		return
 	}
 
-	// If no signing needed (already complete)
-	resp := map[string]interface{}{
-		"txid":     createResult.Txid.String(),
-		"satoshis": req.Satoshis,
-		"to":       req.To,
-	}
-	// Include BEEF if available
-	if len(createResult.Tx) > 0 {
-		resp["beef"] = hex.EncodeToString(createResult.Tx)
-	}
-	writeJSON(w, http.StatusOK, resp)
+	nw.writeSendOutcome(w, createActionSendOutcome(createResult), req.To, req.Satoshis)
 }
 
 func (nw *NodeWallet) handleCreateAction(w http.ResponseWriter, r *http.Request) {
@@ -566,7 +595,7 @@ func (nw *NodeWallet) handleCreateAction(w http.ResponseWriter, r *http.Request)
 
 	result, err := nw.inner.CreateAction(r.Context(), args, "anvil")
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeActionError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, result)
@@ -587,7 +616,7 @@ func (nw *NodeWallet) handleSignAction(w http.ResponseWriter, r *http.Request) {
 
 	result, err := nw.inner.SignAction(r.Context(), args, "anvil")
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeActionError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, result)

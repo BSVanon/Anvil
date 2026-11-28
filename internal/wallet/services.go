@@ -5,6 +5,10 @@ import (
 	"context"
 	"encoding/hex"
 	"fmt"
+	"log/slog"
+	"runtime/debug"
+	"strings"
+	"time"
 
 	"github.com/BSVanon/Anvil/internal/headers"
 	"github.com/BSVanon/Anvil/internal/spv"
@@ -21,18 +25,32 @@ type AnvilServices struct {
 	headerStore *headers.Store
 	proofStore  *spv.ProofStore
 	broadcaster *txrelay.Broadcaster
+	logger      *slog.Logger
+	broadcasts  *walletBroadcastCoordinator
 }
+
+const (
+	walletBroadcastDeadline    = 30 * time.Second
+	walletBroadcastAnswerLimit = 300
+)
 
 // NewAnvilServices creates a Services adapter for go-wallet-toolbox.
 func NewAnvilServices(
 	headerStore *headers.Store,
 	proofStore *spv.ProofStore,
 	broadcaster *txrelay.Broadcaster,
+	loggers ...*slog.Logger,
 ) *AnvilServices {
+	logger := slog.Default()
+	if len(loggers) > 0 && loggers[0] != nil {
+		logger = loggers[0]
+	}
 	return &AnvilServices{
 		headerStore: headerStore,
 		proofStore:  proofStore,
 		broadcaster: broadcaster,
+		logger:      logger,
+		broadcasts:  newWalletBroadcastCoordinator(),
 	}
 }
 
@@ -78,39 +96,12 @@ func (s *AnvilServices) ChainHeaderByHeight(ctx context.Context, height uint32) 
 // --- Services methods ---
 
 func (s *AnvilServices) PostFromBEEF(ctx context.Context, beef *transaction.Beef, txids []string) (wdk.PostFromBeefResult, error) {
-	if s.broadcaster == nil {
-		return nil, fmt.Errorf("broadcaster not configured")
-	}
-
-	// Broadcast each tx in the BEEF through Anvil's broadcaster.
-	// The broadcaster adds to mempool (and eventually relays to P2P peers).
-	var txResults []wdk.PostedTxID
-	for _, txid := range txids {
-		tx := beef.FindTransaction(txid)
-		if tx == nil {
-			txResults = append(txResults, wdk.PostedTxID{
-				Result: wdk.PostedTxIDResultError,
-				TxID:   txid,
-				Error:  fmt.Errorf("tx %s not found in BEEF", txid),
-			})
-			continue
-		}
-
-		raw := tx.Bytes()
-		br, err := s.broadcaster.BroadcastRaw(raw)
-		if err != nil {
-			txResults = append(txResults, wdk.PostedTxID{
-				Result: wdk.PostedTxIDResultError,
-				TxID:   txid,
-				Error:  err,
-			})
-			continue
-		}
-
-		txResults = append(txResults, wdk.PostedTxID{
-			Result: wdk.PostedTxIDResultSuccess,
-			TxID:   br.TxID,
-		})
+	results := make(map[string]wdk.PostedTxID, len(txids))
+	txResults := make([]wdk.PostedTxID, 0, len(txids))
+	for _, node := range walletBroadcastOrder(beef, txids) {
+		result := s.postWalletNode(ctx, node, results)
+		results[node.txid] = result
+		txResults = append(txResults, result)
 	}
 
 	return wdk.PostFromBeefResult{
@@ -121,6 +112,122 @@ func (s *AnvilServices) PostFromBEEF(ctx context.Context, beef *transaction.Beef
 			},
 		},
 	}, nil
+}
+
+func (s *AnvilServices) postWalletTransaction(ctx context.Context, txid string, tx *transaction.Transaction) wdk.PostedTxID {
+	if s.broadcaster == nil {
+		result := s.ambiguousResult(ctx, txid, "no broadcaster configured")
+		result.Error = fmt.Errorf("no broadcaster configured")
+		return result
+	}
+
+	submitCtx, cancel := context.WithTimeout(ctx, walletBroadcastDeadline)
+	answer, submitErr := s.broadcaster.BroadcastToARCTxContext(submitCtx, tx)
+	cancel()
+
+	if walletBroadcastAccepted(txid, answer) {
+		s.broadcasts.recordAccepted(txid)
+		if _, err := s.broadcaster.BroadcastRaw(tx.Bytes()); err != nil {
+			return s.ambiguousResult(ctx, txid, fmt.Sprintf("local admission failed: %v", err))
+		}
+		return walletAcceptedResult(txid)
+	}
+
+	if walletBroadcastRefused(txid, answer) {
+		message := boundedWalletAnswer(answer.Message)
+		s.logger.WarnContext(ctx, "wallet transaction refused by broadcaster", "txid", txid, "message", message)
+		return wdk.PostedTxID{
+			Result: wdk.PostedTxIDResultError,
+			TxID:   txid,
+			Data:   message,
+			Notes: wdk.HistoryNotes{&wdk.HistoryNote{
+				When:       time.Now(),
+				What:       "walletBroadcastRefused",
+				Attributes: map[string]any{"message": message},
+			}},
+		}
+	}
+
+	message := walletLastBroadcastAnswer(answer, submitErr)
+	if _, err := s.broadcaster.BroadcastRaw(tx.Bytes()); err != nil {
+		message = boundedWalletAnswer(message + "; local admission failed: " + err.Error())
+	}
+	return s.ambiguousResult(ctx, txid, message)
+}
+
+func (s *AnvilServices) ambiguousResult(ctx context.Context, txid, answer string) wdk.PostedTxID {
+	answer = boundedWalletAnswer(answer)
+	if s.broadcasts.markAmbiguousLogged(txid) {
+		s.logger.WarnContext(ctx, "wallet transaction is still waiting for broadcaster acceptance", "txid", txid, "message", answer)
+	}
+	return walletAmbiguousResult(txid, answer)
+}
+
+func (s *AnvilServices) runWalletPost(ctx context.Context, txid string, post func() wdk.PostedTxID) (result wdk.PostedTxID) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			stack := debug.Stack()
+			if len(stack) > walletRetryStackLimit {
+				stack = stack[:walletRetryStackLimit]
+			}
+			panicText := boundedWalletAnswer(fmt.Sprint(recovered))
+			s.logger.ErrorContext(ctx, "wallet transaction post panicked",
+				"txid", txid, "panic", panicText, "stack", string(stack))
+			result = s.ambiguousResult(ctx, txid, "wallet broadcast panicked: "+panicText)
+		}
+	}()
+	return post()
+}
+
+func walletBroadcastAccepted(txid string, answer *txrelay.BroadcastResult) bool {
+	return answer != nil && answer.TxID == txid && answer.Accepted &&
+		(answer.Status == "SEEN_ON_NETWORK" || answer.Status == "MINED")
+}
+
+func walletBroadcastRefused(txid string, answer *txrelay.BroadcastResult) bool {
+	return answer != nil && answer.TxID == txid && answer.Status == "REJECTED"
+}
+
+func walletLastBroadcastAnswer(answer *txrelay.BroadcastResult, submitErr error) string {
+	if submitErr != nil {
+		if strings.Contains(submitErr.Error(), "ARC is not configured") {
+			return "no broadcaster configured"
+		}
+		return boundedWalletAnswer(submitErr.Error())
+	}
+	if answer == nil {
+		return "empty broadcaster answer"
+	}
+	if answer.Message != "" {
+		return boundedWalletAnswer(answer.Message)
+	}
+	if answer.Status != "" {
+		return boundedWalletAnswer("broadcaster status: " + answer.Status)
+	}
+	return "empty broadcaster answer"
+}
+
+func walletAmbiguousResult(txid, answer string) wdk.PostedTxID {
+	answer = boundedWalletAnswer(answer)
+	return wdk.PostedTxID{
+		Result: wdk.PostedTxIDResultError,
+		TxID:   txid,
+		Data:   answer,
+		Error:  fmt.Errorf("ambiguous broadcaster answer for %s: %s", txid, answer),
+	}
+}
+
+func boundedWalletAnswer(message string) string {
+	message = strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f {
+			return '?'
+		}
+		return r
+	}, message)
+	if len(message) > walletBroadcastAnswerLimit {
+		return message[:walletBroadcastAnswerLimit]
+	}
+	return message
 }
 
 func (s *AnvilServices) MerklePath(ctx context.Context, txid string) (*wdk.MerklePathResult, error) {

@@ -25,6 +25,23 @@ Get your auth token:
 sudo anvil token
 ```
 
+## Node-wallet sends
+
+The node wallet submits sends through the configured broadcaster list. A
+bound network acceptance records the transaction as `unproven`. An ambiguous
+answer records it as `sending`, keeps its inputs locked, and retries it every
+5 minutes after a minimum age of 2 minutes. A conclusive refusal records it as
+`failed` and releases its inputs.
+
+`POST /wallet/send` waits for that answer: accepted returns HTTP 200 with
+`"status":"accepted"`, ambiguous returns HTTP 200 with
+`"status":"sending"`, and refused returns HTTP 422 with a bounded refusal
+detail. HTTP 200 for `sending` is intentional: the wallet is still retrying,
+so a client must not create a replacement payment. The lower-level
+create-action and sign-action calls accept delayed broadcast by default and
+return the toolbox send-with results so callers can distinguish `sending`
+from `failed`.
+
 ## Paying a request
 
 A production node offers two payment paths for a priced request:

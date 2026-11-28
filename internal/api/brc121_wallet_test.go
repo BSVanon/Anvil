@@ -2,9 +2,12 @@ package api
 
 import (
 	"context"
+	"encoding/json"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -39,7 +42,26 @@ func newRealBRC121Node(t *testing.T) *realBRC121Node {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { ps.Close() })
-	arc, client := newBRC121Stub()
+	arc, _ := newBRC121Stub()
+	client := usePaymentTransport(t, func(request *http.Request) (*http.Response, error) {
+		raw, err := io.ReadAll(request.Body)
+		if err != nil {
+			return nil, err
+		}
+		answer, err := arc.send(request.Context(), raw)
+		if err != nil {
+			return nil, err
+		}
+		body, err := json.Marshal(answer)
+		if err != nil {
+			return nil, err
+		}
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     make(http.Header),
+			Body:       io.NopCloser(strings.NewReader(string(body))),
+		}, nil
+	})
 	broadcaster := txrelay.NewBroadcaster(txrelay.NewMempool(), client, slog.Default())
 	key, _ := ec.NewPrivateKey()
 	nw, err := anvilwallet.New(key.Wif(), t.TempDir(), hs, ps, broadcaster, client, slog.Default())
@@ -172,5 +194,48 @@ func TestBRC121RealWalletRecordsSpendablePayment(t *testing.T) {
 	again := n.serve(h)
 	if again.Code != http.StatusPaymentRequired || codeOf(t, again) != codeBRC121Replayed || n.arc.calls.Load() != calls {
 		t.Fatalf("a recorded payment presented again: want 402 %s before ARC, got %d %s", codeBRC121Replayed, again.Code, again.Body.String())
+	}
+}
+
+func TestBRC121RecordsStickyAcceptanceBeforeInternalize(t *testing.T) {
+	n := newRealBRC121Node(t)
+	n.pg.brc121.beforeRecord = func() error {
+		// The request-time submission was accepted. If the wallet's duplicate
+		// background post reaches this later refusal, sticky acceptance failed.
+		n.arc.answer("REJECTED", 0)
+		return nil
+	}
+	h := n.payer.pay(t, n.server, 100, time.Now(), brc121Pay{})
+	w := n.serve(h)
+	if w.Code != http.StatusOK {
+		t.Fatalf("want 200, got %d %s", w.Code, w.Body.String())
+	}
+	p := &brc121Payment{}
+	if err := p.readBRC121BEEF(h[headerBRC121Beef], 100); err != nil {
+		t.Fatal(err)
+	}
+	txid := p.txid.String()
+	deadline := time.Now().Add(3 * time.Second)
+	status := ""
+	for time.Now().Before(deadline) {
+		res, err := n.nw.Wallet().(brc121Wallet).ListTransactions(
+			context.Background(), wdk.ListTransactionsArgs{TxIDs: []string{txid}, Limit: 1}, "anvil",
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(res.Transactions) == 1 {
+			status = string(res.Transactions[0].Status)
+			if status == "broadcasted" {
+				break
+			}
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if status != "broadcasted" {
+		t.Fatalf("sticky accepted payment status=%q, want broadcasted", status)
+	}
+	if calls := n.arc.calls.Load(); calls != 1 {
+		t.Fatalf("ARC calls=%d, want only the accepted request-time submission", calls)
 	}
 }
