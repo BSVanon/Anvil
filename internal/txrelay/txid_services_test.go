@@ -24,7 +24,9 @@ func TestTxIDServicesAcceptSuccessAndStandardizeEF(t *testing.T) {
 	}{
 		{BroadcasterWhatsOnChain, "/tx/raw", "Authorization", "secret", "txhex", func(txid string) any { return txid }, http.StatusOK},
 		{BroadcasterBitails, "/tx/broadcast", "apikey", "secret", "raw", func(txid string) any { return map[string]string{"txid": txid} }, http.StatusCreated},
-		{BroadcasterBananaBlocks, "/tx/raw", "Authorization", "Bearer secret", "txhex", func(txid string) any { return strings.ToUpper(txid) }, http.StatusOK},
+		{BroadcasterBananaBlocks, "/tx/broadcast", "Authorization", "Bearer secret", "rawtx", func(txid string) any {
+			return map[string]any{"txid": strings.ToUpper(txid), "txStatus": "SEEN_ON_NETWORK", "accepted": true}
+		}, http.StatusOK},
 	}
 	for _, test := range tests {
 		t.Run(test.kind, func(t *testing.T) {
@@ -108,14 +110,14 @@ func TestTxIDServiceProbeErrorsAreAmbiguousAndWalkMovesOn(t *testing.T) {
 	}
 }
 
-func TestBananaBlocksPendingDoesNotCoolBut429Does(t *testing.T) {
+func TestBananaBlocksAmbiguous5xxCoolsDown(t *testing.T) {
 	for _, test := range []struct {
 		name     string
 		status   int
 		body     string
 		wantHits int32
 	}{
-		{"pending", http.StatusServiceUnavailable, `{"accepted":false,"txStatus":"QUEUED"}`, 2},
+		{"pending", http.StatusServiceUnavailable, `{"accepted":false,"txStatus":"QUEUED"}`, 1},
 		{"rate limited", http.StatusTooManyRequests, `{"error":"rate limit"}`, 1},
 	} {
 		t.Run(test.name, func(t *testing.T) {

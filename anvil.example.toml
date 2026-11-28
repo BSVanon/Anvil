@@ -122,7 +122,8 @@ url = "https://arc.gorillapool.io"
 # their [providers] base URL when url is omitted. API keys are optional; put
 # credentials in api_key, not the URL (URLs with userinfo are refused).
 # A transport/read failure or timeout cools a broadcaster down for 60 seconds;
-# HTTP 429/5xx does too, except BananaBlocks' defined pending response.
+# HTTP 429/5xx does too. BananaBlocks is last because its native broadcast
+# endpoint has a 10-transaction-per-minute-per-IP cap for anonymous/free use.
 # Direct-payment submissions have a 20-second total budget; only a response
 # naming the submitted txid counts, and a matching REJECTED response stops the
 # ordered list.
@@ -132,9 +133,12 @@ url = "https://arc.gorillapool.io"
 # Kinds:
 #   arc             ARC lifecycle API; sends raw or Extended Format bytes
 #   bsv-broadcaster successor lifecycle API; requires Extended Format
-#   whatsonchain    txid-only node broadcast API
-#   bitails         txid-only node broadcast API
-#   bananablocks    txid-only ARC-backed API, kept last by default for its cap
+#   whatsonchain    txid-only node broadcast API; its documented "already known"
+#                   replies are treated as SEEN_ON_NETWORK for this transaction
+#   bitails         txid-only node broadcast API; error code -27 (already known)
+#                   is SEEN_ON_NETWORK when its txid is absent or matches
+#   bananablocks    native POST /api/v1/tx/broadcast ARC-backed API, using
+#                   {"rawtx":"hex"}; kept last for its 10/minute/IP cap
 #
 # [[arc.broadcasters]]
 # kind = "arc"

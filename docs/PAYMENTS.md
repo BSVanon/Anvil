@@ -92,18 +92,22 @@ Broadcaster, WhatsOnChain, Bitails, and BananaBlocks. Configure the complete
 order with `[[arc.broadcasters]]` entries whose `kind` is `arc`,
 `bsv-broadcaster`, `whatsonchain`, `bitails`, or `bananablocks`. ARC and BSV
 Broadcaster use lifecycle status APIs: their success means the named
-transaction reached `SEEN_ON_NETWORK` or `MINED`. WhatsOnChain and
-BananaBlocks success means their node accepted the broadcast and returned its
-txid; Bitails success means its broadcast endpoint accepted the transaction
-without an error and returned its txid. Anvil maps each of those submit-only
-answers to `SEEN_ON_NETWORK`. This is node/mempool admission, not a block
-confirmation; only a proof-checked `MINED` answer is confirmation.
+transaction reached `SEEN_ON_NETWORK` or `MINED`. WhatsOnChain maps its
+documented `already in mempool`, `already in the mempool`, and
+`txn-already-known` replies to `SEEN_ON_NETWORK`; Bitails likewise maps error
+code `-27` when its txid is absent or matches the submitted transaction.
+BananaBlocks uses its native `POST /api/v1/tx/broadcast` endpoint with
+`{"rawtx":"hex"}` and accepts only a txid-bound `accepted:true`
+`SEEN_ON_NETWORK` or `MINED` result. It is last in the default order because
+anonymous and free callers are capped at 10 broadcasts per minute per IP.
+This is node/mempool admission, not a block confirmation; only a proof-checked
+`MINED` answer is confirmation.
 Legacy TAAL settings remain compatible but are deprecated.
 
 A direct-payment broadcast has a 20-second budget, including failover. A
 transport failure, timeout, or response-read error puts that broadcaster on a
-60-second cooldown; HTTP 429/5xx does too, except BananaBlocks' defined
-pending response. An answer counts only when it names the submitted txid; a
+60-second cooldown; HTTP 429/5xx does too. An answer counts only when it names
+the submitted txid; a
 mismatched answer does not count and can advance the walk to the next
 broadcaster. A matching `REJECTED` answer is conclusive and ends the walk rather than trying
 later broadcasters. Configured API keys of four or more characters are

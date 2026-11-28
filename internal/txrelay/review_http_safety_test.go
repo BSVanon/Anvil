@@ -184,7 +184,7 @@ func TestAttemptReservesReachEveryLaterDefaultEndpoint(t *testing.T) {
 				if index < 4 {
 					return fixResponse(http.StatusInternalServerError, "failed"), nil
 				}
-				return fixResponse(http.StatusOK, `"`+txid+`"`), nil
+				return fixResponse(http.StatusOK, `{"txid":"`+txid+`","txStatus":"SEEN_ON_NETWORK","accepted":true}`), nil
 			})
 			ctx, cancel := tc.context()
 			defer cancel()
