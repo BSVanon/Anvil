@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -86,5 +87,59 @@ func TestReleaseSignRefusesOverwriteWithoutForce(t *testing.T) {
 	err := runReleaseCommand(args, &bytes.Buffer{})
 	if err == nil || !strings.Contains(err.Error(), "refusing to overwrite") {
 		t.Fatalf("second sign error = %v", err)
+	}
+}
+
+func TestWriteSignatureFileKeepsForcedTargetOnWriteFailure(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "checksums.txt.sig")
+	if err := os.WriteFile(target, []byte("existing"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	old := signatureFileWrite
+	signatureFileWrite = func(*os.File, []byte) (int, error) { return 0, errors.New("injected") }
+	t.Cleanup(func() { signatureFileWrite = old })
+	if err := writeSignatureFile(target, []byte("replacement"), true); err == nil {
+		t.Fatal("writeSignatureFile unexpectedly succeeded")
+	}
+	contents, err := os.ReadFile(target)
+	if err != nil || string(contents) != "existing" {
+		t.Fatalf("target = %q, %v", contents, err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), ".anvil-signature-") {
+			t.Fatalf("temporary signature file remains: %s", entry.Name())
+		}
+	}
+}
+
+func TestWriteSignatureFileWithoutHardLinks(t *testing.T) {
+	old := signatureFileLink
+	signatureFileLink = func(string, string) error {
+		return &os.LinkError{Op: "link", Err: errors.New("operation not permitted")}
+	}
+	t.Cleanup(func() { signatureFileLink = old })
+	dir := t.TempDir()
+	target := filepath.Join(dir, "checksums.txt.sig")
+	if err := writeSignatureFile(target, []byte("first"), false); err != nil {
+		t.Fatalf("write without hard links: %v", err)
+	}
+	if err := writeSignatureFile(target, []byte("second"), false); err == nil || !strings.Contains(err.Error(), "refusing to overwrite") {
+		t.Fatalf("second write error = %v", err)
+	}
+	contents, err := os.ReadFile(target)
+	if err != nil || string(contents) != "first" {
+		t.Fatalf("target = %q, %v", contents, err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 {
+		t.Fatalf("directory has %d entries, want only the signature", len(entries))
 	}
 }

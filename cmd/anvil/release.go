@@ -14,6 +14,12 @@ import (
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 )
 
+var signatureFileWrite = func(f *os.File, contents []byte) (int, error) {
+	return f.Write(contents)
+}
+
+var signatureFileLink = os.Link
+
 func cmdRelease(args []string) {
 	if err := runReleaseCommand(args, os.Stdout); err != nil {
 		fatal(err.Error())
@@ -275,25 +281,54 @@ func refuseSignatureOutputAlias(outPath string, inputPaths ...string) error {
 }
 
 func writeSignatureFile(path string, contents []byte, force bool) error {
-	flags := os.O_WRONLY | os.O_CREATE
-	if force {
-		flags |= os.O_TRUNC
-	} else {
-		flags |= os.O_EXCL
+	dir := filepath.Dir(path)
+	f, err := os.CreateTemp(dir, ".anvil-signature-*")
+	if err != nil {
+		return fmt.Errorf("create signature file: %w", err)
 	}
-	f, err := os.OpenFile(path, flags, 0644)
+	tempPath := f.Name()
+	defer os.Remove(tempPath)
+	if err := f.Chmod(0644); err != nil {
+		_ = f.Close()
+		return errors.New("write signature file failed")
+	}
+	if _, err := signatureFileWrite(f, contents); err != nil {
+		_ = f.Close()
+		return errors.New("write signature file failed")
+	}
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		return errors.New("sync signature file failed")
+	}
+	if err := f.Close(); err != nil {
+		return errors.New("close signature file failed")
+	}
+	if force {
+		if err := os.Rename(tempPath, path); err != nil {
+			return fmt.Errorf("install signature file: %w", err)
+		}
+		return nil
+	}
+	err = signatureFileLink(tempPath, path)
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, os.ErrExist) {
+		return fmt.Errorf("refusing to overwrite %s (use --force)", path)
+	}
+	// Filesystems without hard links (FAT and exFAT USB sticks): reserve the
+	// name exclusively, then replace the empty placeholder in one rename.
+	placeholder, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644)
 	if err != nil {
 		if errors.Is(err, os.ErrExist) {
 			return fmt.Errorf("refusing to overwrite %s (use --force)", path)
 		}
-		return fmt.Errorf("create signature file: %w", err)
+		return fmt.Errorf("install signature file: %w", err)
 	}
-	if _, err := f.Write(contents); err != nil {
-		_ = f.Close()
-		return errors.New("write signature file failed")
-	}
-	if err := f.Close(); err != nil {
-		return errors.New("close signature file failed")
+	_ = placeholder.Close()
+	if err := os.Rename(tempPath, path); err != nil {
+		_ = os.Remove(path)
+		return fmt.Errorf("install signature file: %w", err)
 	}
 	return nil
 }

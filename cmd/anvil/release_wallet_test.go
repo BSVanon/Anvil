@@ -50,7 +50,7 @@ func (f *walletRoundTripper) RoundTrip(req *http.Request) (*http.Response, error
 		if err := json.Unmarshal(body, &args); err != nil {
 			f.t.Fatal(err)
 		}
-		if !args.Privileged || args.PrivilegedReason != "Sign Anvil release "+f.tag || !bytes.Equal(args.Data, anvilrelease.Message(f.tag, f.checksums)) || args.ProtocolID != anvilrelease.WalletProtocol || args.KeyID != anvilrelease.WalletKeyID || args.Counterparty.Type != sdk.CounterpartyTypeSelf {
+		if !args.Privileged || args.PrivilegedReason != walletSignReason(f.tag, f.checksums) || !bytes.Equal(args.Data, anvilrelease.Message(f.tag, f.checksums)) || args.ProtocolID != anvilrelease.WalletProtocol || args.KeyID != anvilrelease.WalletKeyID || args.Counterparty.Type != sdk.CounterpartyTypeSelf {
 			f.t.Fatalf("signature request did not use release parameters: %+v", args)
 		}
 		signer := f.signingWallet
@@ -162,8 +162,13 @@ func TestReleaseSignWalletWritesVerifiableSignature(t *testing.T) {
 	releaseTrustedKeys = func() ([]*ec.PublicKey, error) { return []*ec.PublicKey{pub.PublicKey}, nil }
 	t.Cleanup(func() { walletHTTPTransport, releaseTrustedKeys = oldTransport, oldKeys })
 	outPath := t.TempDir() + "/checksums.txt.sig"
-	if err := releaseSignWallet(defaultWalletURL, fake.tag, checksums, outPath, false, io.Discard); err != nil {
+	var output bytes.Buffer
+	if err := releaseSignWallet(defaultWalletURL, fake.tag, checksums, outPath, false, &output); err != nil {
 		t.Fatal(err)
+	}
+	wantOutput := "approve only a request from anvil-release with reason: " + walletSignReason(fake.tag, checksums) + "\n" + publicKeyHex(pub.PublicKey) + "\n"
+	if output.String() != wantOutput {
+		t.Fatalf("output = %q, want %q", output.String(), wantOutput)
 	}
 	contents, err := os.ReadFile(outPath)
 	if err != nil {

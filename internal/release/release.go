@@ -164,7 +164,8 @@ func parseSignature(encoded []byte) (*ec.PublicKey, *ec.Signature, error) {
 		return pub, nil, ErrMalformedSignature
 	}
 	sig, err := ec.FromDER(der)
-	if err != nil || sig.R == nil || sig.S == nil || isHighS(sig.S) {
+	if err != nil || sig.R == nil || sig.S == nil || sig.R.Sign() <= 0 || sig.S.Sign() <= 0 ||
+		sig.R.Cmp(ec.S256().N) >= 0 || sig.S.Cmp(ec.S256().N) >= 0 || isHighS(sig.S) {
 		return pub, nil, ErrMalformedSignature
 	}
 	return pub, sig, nil
@@ -187,7 +188,7 @@ func strictDER(der []byte) bool {
 }
 
 func strictPositiveInteger(value []byte) bool {
-	return len(value) > 0 && value[0]&0x80 == 0 &&
+	return len(value) > 0 && !(len(value) == 1 && value[0] == 0) && value[0]&0x80 == 0 &&
 		!(len(value) > 1 && value[0] == 0 && value[1]&0x80 == 0)
 }
 

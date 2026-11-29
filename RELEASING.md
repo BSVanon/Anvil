@@ -25,7 +25,40 @@ const Version = "X.Y.Z"
 
 Optionally move the header checkpoint in `internal/headers/rules.go` forward to a block at least 1,000 deep, following the steps in the comment above it, and update the tests that depend on it (the comment lists them).
 
-### 2. Build release binaries + checksums
+### 2. Enroll a signing key before building
+
+The primary signing path uses a BRC-100 desktop wallet such as BSV Desktop.
+In BSV Desktop 3.3.1, a 12-word recovery-phrase wallet works and asks for no
+password. An older password-login wallet asks for its password. A wallet
+restored from a private key is a single-key wallet and cannot make privileged
+signatures; use the offline key file path below instead.
+
+Before every `wallet-key` or `sign --wallet` command:
+
+- Confirm that the listener on `127.0.0.1:3321` is BSV Desktop: on Linux run
+  `ss -ltnp 'sport = :3321'`; on macOS run
+  `lsof -nP -iTCP:3321 -sTCP:LISTEN`.
+- Revoke existing `anvil-release` access at **Dashboard → Apps → anvil-release**
+  so the next request must show a prompt.
+- Approve only a request from `anvil-release` for protocol `anvil release signing`.
+  Stop if no prompt appears.
+
+For one-time wallet enrollment, run:
+
+```bash
+anvil release wallet-key
+```
+
+Check that `wallet identity key` matches the identity BSV Desktop shows under
+**Settings → Identity**. Record the `release signing key`, put it in
+`internal/release/keys.go`, then revoke the approval. Build the binary and
+confirm that `anvil release keys` prints exactly that key.
+
+The offline WIF-file alternative also enrolls its key before the build: on an
+offline machine, run `anvil release keygen --out FILE`, record the printed
+public key in `internal/release/keys.go`, and keep the private-key file offline.
+
+### 3. Build release binaries + checksums
 
 ```bash
 make release
@@ -36,29 +69,26 @@ This produces:
 - `dist/anvil-linux-arm64`
 - `dist/checksums.txt` (SHA256 hashes of both binaries)
 
-### 3. Verify checksums match
+### 4. Verify checksums match
 
 ```bash
 cd dist && sha256sum -c checksums.txt
 ```
 
-### 4. Sign and verify the checksum manifest
+### 5. Sign and verify the checksum manifest
 
-The primary signing path uses a BRC-100 desktop wallet such as BSV Desktop,
-logged in with a password and configured to require permission for signature
-creation. Run `anvil release wallet-key` once to print and record the wallet
-identity and release-signing keys. Then, for each release, approve the wallet
-prompt and enter the password when requested:
+For each wallet-signed release, do the pre-command listener, revocation, and
+prompt check above. Then run:
 
 ```bash
 anvil release sign --wallet --tag vX.Y.Z [--out FILE] [--force] checksums.txt
 ```
 
-`anvil release keys` prints the public keys trusted by the built binary.
+Approve only if the wallet prompt matches the reason printed by the command.
+After signing, revoke the `anvil-release` approval again.
 
-An offline WIF file is the alternative. On an offline machine, run
-`anvil release keygen --out FILE`; it creates a new private-key file and prints its
-public key. Copy `checksums.txt` to that machine and run:
+For the enrolled offline WIF file, copy `checksums.txt` to the offline machine
+and run:
 
 ```bash
 anvil release sign --key <file> --tag vX.Y.Z [--out FILE] [--force] checksums.txt
@@ -77,7 +107,7 @@ dist/anvil-linux-amd64 release verify --tag vX.Y.Z dist/checksums.txt dist/check
 
 Use the host-native release binary if the release host is not amd64.
 
-### 5. Publish the signed release on chain
+### 6. Publish the signed release on chain
 
 Use a separate, disposable funding key. Never fund or pass the wallet-held or offline release-signing key.
 

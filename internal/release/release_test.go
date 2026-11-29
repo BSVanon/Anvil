@@ -112,6 +112,52 @@ func TestMalformedSignatures(t *testing.T) {
 	}
 }
 
+func TestOutOfRangeScalarsAreMalformed(t *testing.T) {
+	key, checksums, sig := testSignature(t)
+	valid, err := ec.FromDER(sig[37:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	values := []struct {
+		name  string
+		value *big.Int
+	}{
+		{"zero", big.NewInt(0)},
+		{"order", new(big.Int).Set(ec.S256().N)},
+		{"order plus one", new(big.Int).Add(ec.S256().N, big.NewInt(1))},
+	}
+	for _, position := range []string{"R", "S"} {
+		for _, test := range values {
+			t.Run(position+" "+test.name, func(t *testing.T) {
+				r, s := new(big.Int).Set(valid.R), new(big.Int).Set(valid.S)
+				if position == "R" {
+					r.Set(test.value)
+				} else {
+					s.Set(test.value)
+				}
+				encoded := append(append([]byte{}, sig[:37]...), testDER(r, s)...)
+				if _, err := VerifyWithKeys("v3.7.1", checksums, encoded, []*ec.PublicKey{key.PubKey()}); !errors.Is(err, ErrMalformedSignature) {
+					t.Fatalf("VerifyWithKeys error = %v, want ErrMalformedSignature", err)
+				}
+			})
+		}
+	}
+}
+
+func testDER(r, s *big.Int) []byte {
+	integer := func(value *big.Int) []byte {
+		encoded := value.Bytes()
+		if len(encoded) == 0 {
+			encoded = []byte{0}
+		} else if encoded[0]&0x80 != 0 {
+			encoded = append([]byte{0}, encoded...)
+		}
+		return append([]byte{2, byte(len(encoded))}, encoded...)
+	}
+	body := append(integer(r), integer(s)...)
+	return append([]byte{0x30, byte(len(body))}, body...)
+}
+
 func TestEveryTruncatedSignatureIsRejectedWithoutPanic(t *testing.T) {
 	key, checksums, sig := testSignature(t)
 	for length := 0; length < len(sig); length++ {

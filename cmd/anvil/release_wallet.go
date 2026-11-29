@@ -49,10 +49,11 @@ func releaseSignWallet(walletURL, tag string, checksums []byte, outPath string, 
 	if !trustedReleaseKey(pub, keys) {
 		return fmt.Errorf("wallet release signing key %s is not trusted by this binary", publicKeyHex(pub))
 	}
-	reason := "Sign Anvil release " + tag
+	reason := walletSignReason(tag, checksums)
 	if len(reason) > 50 {
 		return errors.New("wallet privileged reason is too long")
 	}
+	fmt.Fprintf(out, "approve only a request from anvil-release with reason: %s\n", reason)
 	result, err := wallet.CreateSignature(ctx, sdk.CreateSignatureArgs{
 		EncryptionArgs: anvilrelease.WalletParameters(true, reason), Data: anvilrelease.Message(tag, checksums),
 	})
@@ -76,6 +77,11 @@ func releaseSignWallet(walletURL, tag string, checksums []byte, outPath string, 
 	return nil
 }
 
+func walletSignReason(tag string, checksums []byte) string {
+	digest := sha256.Sum256(anvilrelease.Message(tag, checksums))
+	return fmt.Sprintf("Sign Anvil %s checksums %x", tag, digest[:6])
+}
+
 func releaseWalletKey(args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("release wallet-key", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
@@ -88,6 +94,7 @@ func releaseWalletKey(args []string, out io.Writer) error {
 		return err
 	}
 	ctx := context.Background()
+	fmt.Fprintln(out, `approve only requests from anvil-release for protocol "anvil release signing"`)
 	identity, err := wallet.GetPublicKey(ctx, sdk.GetPublicKeyArgs{IdentityKey: true})
 	if err != nil {
 		return walletRequestError(*walletURL, err)
@@ -129,63 +136,190 @@ func releaseWalletKey(args []string, out io.Writer) error {
 func newReleaseWallet(rawURL string) (*substrates.HTTPWalletJSON, error) {
 	parsed, err := url.Parse(rawURL)
 	if err != nil || parsed.User != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || !walletHostAllowed(parsed.Hostname()) {
-		return nil, errors.New("--wallet-url must be an http or https loopback URL")
+		return nil, errors.New("--wallet-url must be an http or https URL with host 127.0.0.1 or [::1]")
 	}
-	client := &http.Client{Timeout: 10 * time.Minute, Transport: canonicalWalletTransport{base: walletHTTPTransport}, CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+	base := walletHTTPTransport
+	if base == http.DefaultTransport {
+		base = http.DefaultTransport.(*http.Transport).Clone()
+		base.(*http.Transport).Proxy = nil
+	}
+	client := &http.Client{Timeout: 10 * time.Minute, Transport: canonicalWalletTransport{base: base}, CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
 		return http.ErrUseLastResponse
 	}}
 	return substrates.NewHTTPWalletJSON(anvilrelease.WalletOriginator, strings.TrimRight(rawURL, "/"), client), nil
 }
 
-// canonicalWalletTransport corrects value-typed SDK JSON fields because go-sdk v1.7.8 wallet/encoding_json.go:29,62 uses pointer-receiver MarshalJSON.
+const maxWalletResponseBytes = 64 * 1024
+
+var errWalletResponseTooLarge = errors.New("wallet response too large")
+
+// canonicalWalletTransport restricts requests to the fixed release-wallet API.
 type canonicalWalletTransport struct{ base http.RoundTripper }
 
 func (t canonicalWalletTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	if req.Method == http.MethodPost && (req.URL.Path == "/getPublicKey" || req.URL.Path == "/createSignature") {
-		body, err := io.ReadAll(req.Body)
-		if err != nil {
-			return nil, err
-		}
-		var fields map[string]json.RawMessage
-		if err := json.Unmarshal(body, &fields); err != nil {
-			return nil, err
-		}
-		var identityKey bool
-		if raw, ok := fields["identityKey"]; ok {
-			if err := json.Unmarshal(raw, &identityKey); err != nil {
-				return nil, err
-			}
-		}
-		if identityKey {
-			delete(fields, "protocolID")
-			delete(fields, "keyID")
-			delete(fields, "counterparty")
-			delete(fields, "privileged")
-			delete(fields, "privilegedReason")
-			body, err = json.Marshal(fields)
-			if err != nil {
-				return nil, err
-			}
-		} else if _, ok := fields["protocolID"]; ok {
-			fields["protocolID"] = json.RawMessage(`[2,"anvil release signing"]`)
-			fields["counterparty"] = json.RawMessage(`"self"`)
-			body, err = json.Marshal(fields)
-			if err != nil {
-				return nil, err
-			}
-		}
-		req.Body = io.NopCloser(bytes.NewReader(body))
-		req.ContentLength = int64(len(body))
+	if req.Method != http.MethodPost || (req.URL.Path != "/getPublicKey" && req.URL.Path != "/createSignature") {
+		return nil, errors.New("wallet request is not a permitted release-wallet request")
 	}
+	body, err := io.ReadAll(req.Body)
+	if err != nil {
+		return nil, err
+	}
+	canonical, err := canonicalWalletBody(req.URL.Path, body)
+	if err != nil {
+		return nil, err
+	}
+	req.Body = io.NopCloser(bytes.NewReader(canonical))
+	req.ContentLength = int64(len(canonical))
 	base := t.base
 	if base == nil {
 		base = http.DefaultTransport
 	}
-	return base.RoundTrip(req)
+	response, err := base.RoundTrip(req)
+	if err != nil || response == nil || response.Body == nil {
+		return response, err
+	}
+	response.Body = &walletResponseBody{ReadCloser: response.Body}
+	return response, nil
 }
 
 func walletHostAllowed(host string) bool {
-	return host == "127.0.0.1" || host == "::1" || strings.EqualFold(host, "localhost")
+	return host == "127.0.0.1" || host == "::1"
+}
+
+func canonicalWalletBody(path string, body []byte) ([]byte, error) {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(body, &fields); err != nil {
+		return nil, errors.New("wallet request has invalid JSON")
+	}
+	if path == "/getPublicKey" {
+		if len(fields) == 1 && jsonFieldEquals(fields, "identityKey", true) {
+			return []byte(`{"identityKey":true}`), nil
+		}
+		if identityWalletRequest(fields) {
+			return []byte(`{"identityKey":true}`), nil
+		}
+		if _, ok := fields["identityKey"]; ok {
+			return nil, errors.New("wallet identity request has contradictory fields")
+		}
+		if len(fields) != 5 {
+			return nil, errors.New("wallet request has an unexpected shape")
+		}
+		return canonicalReleaseWalletBody(fields, nil)
+	}
+	if len(fields) != 6 {
+		return nil, errors.New("wallet signature request has an unexpected shape")
+	}
+	data, ok := fields["data"]
+	if !ok || !nonEmptyJSONByteArray(data) {
+		return nil, errors.New("wallet signature request has no data")
+	}
+	return canonicalReleaseWalletBody(fields, data)
+}
+
+func canonicalReleaseWalletBody(fields map[string]json.RawMessage, data json.RawMessage) ([]byte, error) {
+	var reason string
+	if !releaseWalletProtocol(fields["protocolID"]) || !jsonFieldEquals(fields, "keyID", "1") || !releaseWalletCounterparty(fields["counterparty"]) ||
+		!jsonFieldEquals(fields, "privileged", true) || !jsonFieldString(fields, "privilegedReason", &reason) ||
+		reason == "" || len(reason) > 50 {
+		return nil, errors.New("wallet request does not use fixed release parameters")
+	}
+	if data == nil {
+		return json.Marshal(struct {
+			ProtocolID       [2]any `json:"protocolID"`
+			KeyID            string `json:"keyID"`
+			Counterparty     string `json:"counterparty"`
+			Privileged       bool   `json:"privileged"`
+			PrivilegedReason string `json:"privilegedReason"`
+		}{[2]any{float64(2), "anvil release signing"}, "1", "self", true, reason})
+	}
+	return json.Marshal(struct {
+		ProtocolID       [2]any          `json:"protocolID"`
+		KeyID            string          `json:"keyID"`
+		Counterparty     string          `json:"counterparty"`
+		Privileged       bool            `json:"privileged"`
+		PrivilegedReason string          `json:"privilegedReason"`
+		Data             json.RawMessage `json:"data"`
+	}{[2]any{float64(2), "anvil release signing"}, "1", "self", true, reason, data})
+}
+
+func identityWalletRequest(fields map[string]json.RawMessage) bool {
+	return len(fields) == 3 && jsonFieldEquals(fields, "identityKey", true) &&
+		emptyWalletProtocol(fields["protocolID"]) && emptyWalletCounterparty(fields["counterparty"])
+}
+
+func releaseWalletProtocol(raw json.RawMessage) bool {
+	if string(raw) == `[2,"anvil release signing"]` {
+		return true
+	}
+	var value struct {
+		SecurityLevel int
+		Protocol      string
+	}
+	return json.Unmarshal(raw, &value) == nil && value.SecurityLevel == 2 && value.Protocol == "anvil release signing"
+}
+
+func emptyWalletProtocol(raw json.RawMessage) bool {
+	var value struct {
+		SecurityLevel int
+		Protocol      string
+	}
+	return json.Unmarshal(raw, &value) == nil && value.SecurityLevel == 0 && value.Protocol == ""
+}
+
+func releaseWalletCounterparty(raw json.RawMessage) bool {
+	if string(raw) == `"self"` {
+		return true
+	}
+	var value struct{ Type int }
+	return json.Unmarshal(raw, &value) == nil && value.Type == 2
+}
+
+func emptyWalletCounterparty(raw json.RawMessage) bool {
+	var value struct{ Type int }
+	return json.Unmarshal(raw, &value) == nil && value.Type == 0
+}
+
+func jsonFieldEquals(fields map[string]json.RawMessage, name string, want any) bool {
+	raw, ok := fields[name]
+	if !ok {
+		return false
+	}
+	var got any
+	return json.Unmarshal(raw, &got) == nil && fmt.Sprintf("%#v", got) == fmt.Sprintf("%#v", want)
+}
+
+func jsonFieldString(fields map[string]json.RawMessage, name string, value *string) bool {
+	raw, ok := fields[name]
+	return ok && json.Unmarshal(raw, value) == nil
+}
+
+func nonEmptyJSONByteArray(raw json.RawMessage) bool {
+	if len(raw) == 0 || raw[0] != '[' {
+		return false
+	}
+	var bytes []uint8
+	return json.Unmarshal(raw, &bytes) == nil && len(bytes) > 0
+}
+
+type walletResponseBody struct {
+	io.ReadCloser
+	read int
+}
+
+func (b *walletResponseBody) Read(p []byte) (int, error) {
+	if b.read > maxWalletResponseBytes {
+		return 0, errWalletResponseTooLarge
+	}
+	remaining := maxWalletResponseBytes + 1 - b.read
+	if len(p) > remaining {
+		p = p[:remaining]
+	}
+	n, err := b.ReadCloser.Read(p)
+	b.read += n
+	if b.read > maxWalletResponseBytes {
+		return n, errWalletResponseTooLarge
+	}
+	return n, err
 }
 
 func walletPublicKey(result *sdk.GetPublicKeyResult) (*ec.PublicKey, error) {
@@ -212,7 +346,7 @@ func walletRequestError(walletURL string, err error) error {
 		return fmt.Errorf("wallet is not answering at %s and must be open and logged in: %s", walletURL, message)
 	}
 	if strings.Contains(strings.ToLower(message), "direct-key mode") {
-		return fmt.Errorf("wallet at %s refused or failed the request: %s\nthis wallet login has no password-protected key, so sign with --key instead", walletURL, message)
+		return fmt.Errorf("wallet at %s refused or failed the request: %s\nthis wallet cannot make privileged signatures (it is a single-key wallet, for example one restored from a private key); use a 12-word recovery-phrase wallet, or sign with --key instead", walletURL, message)
 	}
 	return fmt.Errorf("wallet at %s refused or failed the request: %s", walletURL, message)
 }

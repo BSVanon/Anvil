@@ -143,7 +143,7 @@ func TestReleaseWalletKeyPrintsKeysAndProvesPossession(t *testing.T) {
 		t.Fatalf("wallet calls = %d", len(transport.calls))
 	}
 	identity := decodeWalletCall(t, transport.calls[0])
-	if string(identity["identityKey"]) != "true" {
+	if string(transport.calls[0].body) != `{"identityKey":true}` || string(identity["identityKey"]) != "true" {
 		t.Fatalf("identity request = %s", transport.calls[0].body)
 	}
 	if _, ok := identity["protocolID"]; ok {
@@ -175,11 +175,68 @@ func TestReleaseWalletKeyPrintsKeysAndProvesPossession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantOutput := "wallet identity key: " + publicKeyHex(identityResult.PublicKey) + "\n" +
+	wantOutput := "approve only requests from anvil-release for protocol \"anvil release signing\"\n" +
+		"wallet identity key: " + publicKeyHex(identityResult.PublicKey) + "\n" +
 		"release signing key: " + publicKeyHex(releaseResult.PublicKey) + "\n" +
 		"trusted by this binary: false\n"
 	if output.String() != wantOutput {
 		t.Fatalf("output = %q, want %q", output.String(), wantOutput)
+	}
+}
+
+func TestReleaseSignWalletRequestUsesExactMessageByteArray(t *testing.T) {
+	wallet := testProtoWallet(t)
+	checksums := []byte("hash  file\n")
+	transport := &walletCallTransport{t: t}
+	transport.respond = func(call walletCall) (*http.Response, error) {
+		var args sdk.GetPublicKeyArgs
+		if call.path == "/getPublicKey" {
+			if err := json.Unmarshal(call.body, &args); err != nil {
+				t.Fatal(err)
+			}
+			result, err := wallet.GetPublicKey(t.Context(), args, anvilrelease.WalletOriginator)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return walletResponse(t, http.StatusOK, result), nil
+		}
+		var signatureArgs sdk.CreateSignatureArgs
+		if err := json.Unmarshal(call.body, &signatureArgs); err != nil {
+			t.Fatal(err)
+		}
+		result, err := wallet.CreateSignature(t.Context(), signatureArgs, anvilrelease.WalletOriginator)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return walletResponse(t, http.StatusOK, result), nil
+	}
+	key, err := wallet.GetPublicKey(t.Context(), sdk.GetPublicKeyArgs{EncryptionArgs: anvilrelease.WalletParameters(true, "Show Anvil release signing key")}, anvilrelease.WalletOriginator)
+	if err != nil {
+		t.Fatal(err)
+	}
+	useWalletTransport(t, transport)
+	useTrustedKeys(t, []*ec.PublicKey{key.PublicKey})
+	if err := releaseSignWallet(defaultWalletURL, "v3.7.1", checksums, filepath.Join(t.TempDir(), "signature"), false, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if len(transport.calls) != 2 {
+		t.Fatalf("calls = %d", len(transport.calls))
+	}
+	fields := decodeWalletCall(t, transport.calls[1])
+	message := anvilrelease.Message("v3.7.1", checksums)
+	wantNumbers := make([]int, len(message))
+	for i, value := range message {
+		wantNumbers[i] = int(value)
+	}
+	wantData, err := json.Marshal(wantNumbers)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(fields["data"]) != string(wantData) {
+		t.Fatalf("data = %s, want %s", fields["data"], wantData)
+	}
+	if string(fields["privilegedReason"]) != `"`+walletSignReason("v3.7.1", checksums)+`"` {
+		t.Fatalf("reason = %s", fields["privilegedReason"])
 	}
 }
 
@@ -214,8 +271,8 @@ func TestReleaseWalletKeyRefusesBadProof(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "proof did not verify") {
 		t.Fatalf("releaseWalletKey error = %v", err)
 	}
-	if output.Len() != 0 {
-		t.Fatalf("wallet-key printed key lines: %q", output.String())
+	if output.String() != "approve only requests from anvil-release for protocol \"anvil release signing\"\n" {
+		t.Fatalf("wallet-key output: %q", output.String())
 	}
 }
 
@@ -237,6 +294,75 @@ func TestCanonicalWalletTransportLeavesIdentityRequestUntouched(t *testing.T) {
 	}
 }
 
+func TestCanonicalWalletTransportRejectsWrongShapesBeforeBase(t *testing.T) {
+	requests := []struct {
+		method, path, body string
+	}{
+		{http.MethodGet, "/getPublicKey", `{"identityKey":true}`},
+		{http.MethodPost, "/other", `{}`},
+		{http.MethodPost, "/getPublicKey", `{}`},
+		{http.MethodPost, "/getPublicKey", `{"identityKey":true,"keyID":"1"}`},
+		{http.MethodPost, "/getPublicKey", `{"protocolID":[2,"anvil release signing"],"keyID":"wrong","counterparty":"self","privileged":true,"privilegedReason":"reason"}`},
+		{http.MethodPost, "/createSignature", `{"protocolID":[2,"anvil release signing"],"keyID":"1","counterparty":"self","privileged":true,"privilegedReason":"reason","data":[]}`},
+		{http.MethodPost, "/createSignature", `{"protocolID":[2,"anvil release signing"],"keyID":"1","counterparty":"self","privileged":true,"privilegedReason":"reason","forSelf":false,"data":[1]}`},
+	}
+	for _, test := range requests {
+		t.Run(test.method+test.path+test.body, func(t *testing.T) {
+			calls := 0
+			transport := canonicalWalletTransport{base: roundTripFunc(func(*http.Request) (*http.Response, error) {
+				calls++
+				return walletResponse(t, http.StatusOK, map[string]string{}), nil
+			})}
+			req, err := http.NewRequest(test.method, defaultWalletURL+test.path, strings.NewReader(test.body))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := transport.RoundTrip(req); err == nil {
+				t.Fatal("wrong request shape was accepted")
+			}
+			if calls != 0 {
+				t.Fatalf("base round trips = %d, want 0", calls)
+			}
+		})
+	}
+}
+
+type countingReadCloser struct {
+	io.Reader
+	read int
+}
+
+func (r *countingReadCloser) Read(p []byte) (int, error) {
+	n, err := r.Reader.Read(p)
+	r.read += n
+	return n, err
+}
+
+func (r *countingReadCloser) Close() error { return nil }
+
+func TestWalletResponseSizeIsBounded(t *testing.T) {
+	body := &countingReadCloser{Reader: strings.NewReader(strings.Repeat("x", 2*1024*1024))}
+	transport := &walletCallTransport{t: t, respond: func(walletCall) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, Body: body, Header: make(http.Header)}, nil
+	}}
+	useWalletTransport(t, transport)
+	dir := t.TempDir()
+	checksums := filepath.Join(dir, "checksums.txt")
+	if err := os.WriteFile(checksums, []byte("hash  file\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	err := runReleaseCommand([]string{"sign", "--wallet", "--tag", "v3.7.1", checksums}, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "wallet response too large") {
+		t.Fatalf("sign error = %v", err)
+	}
+	if body.read > maxWalletResponseBytes+1 {
+		t.Fatalf("response bytes read = %d, want at most %d", body.read, maxWalletResponseBytes+1)
+	}
+	if _, err := os.Stat(checksums + ".sig"); !os.IsNotExist(err) {
+		t.Fatalf("signature file exists or stat failed: %v", err)
+	}
+}
+
 func TestReleaseSignWalletRequestFailuresDoNotWriteSignature(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -248,7 +374,7 @@ func TestReleaseSignWalletRequestFailuresDoNotWriteSignature(t *testing.T) {
 		}, "refused or failed"},
 		{"direct key", func(walletCall) (*http.Response, error) {
 			return walletResponse(t, http.StatusBadRequest, "Privileged operations are not available in direct-key mode"), nil
-		}, "sign with --key instead"},
+		}, "this wallet cannot make privileged signatures (it is a single-key wallet, for example one restored from a private key); use a 12-word recovery-phrase wallet, or sign with --key instead"},
 		{"transport", func(call walletCall) (*http.Response, error) {
 			return nil, &url.Error{Op: "Post", URL: call.path, Err: errors.New("connection refused")}
 		}, "not answering"},
