@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/BSVanon/Anvil/internal/fsutil"
 )
 
 // ErrReservedHost is wrapped into the error Add returns when a domain
@@ -195,12 +197,10 @@ func AtomicWriteFile(path string, data []byte, perm os.FileMode, newUID, newGID 
 		cleanup()
 		return fmt.Errorf("rename staging file: %w", err)
 	}
-	dirFile, err := os.Open(dir)
-	if err != nil {
-		return fmt.Errorf("open directory for fsync: %w", err)
-	}
-	defer dirFile.Close()
-	if err := dirFile.Sync(); err != nil {
+	if err := fsutil.SyncDir(dir); err != nil {
+		if pathErr, ok := err.(*os.PathError); ok && pathErr.Op == "open" {
+			return fmt.Errorf("open directory for fsync: %w", err)
+		}
 		return fmt.Errorf("fsync directory: %w", err)
 	}
 	return nil

@@ -12,6 +12,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/BSVanon/Anvil/internal/fsutil"
 )
 
 var (
@@ -285,7 +287,7 @@ func writeIdentityExport(path string, raw []byte) (err error) {
 	if err := f.Close(); err != nil {
 		return fmt.Errorf("close identity export: %w", err)
 	}
-	if err := syncIdentityDir(filepath.Dir(path)); err != nil {
+	if err := fsutil.SyncDir(filepath.Dir(path)); err != nil {
 		return fmt.Errorf("sync identity export directory: %w", err)
 	}
 	complete = true

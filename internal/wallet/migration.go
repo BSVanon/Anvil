@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"runtime/debug"
 	"strings"
+
+	"github.com/BSVanon/Anvil/internal/fsutil"
 )
 
 const (
@@ -141,12 +143,7 @@ func writeWalletToolboxVersion(path, version string) error {
 	}
 	removeTemporary = false
 
-	directory, err := os.Open(dir)
-	if err != nil {
-		return err
-	}
-	defer directory.Close()
-	return directory.Sync()
+	return fsutil.SyncDir(dir)
 }
 
 func recordWalletMigration(started []func(string) error) error {

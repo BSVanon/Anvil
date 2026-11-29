@@ -2,17 +2,6 @@
 
 package main
 
-import "os"
+import "github.com/BSVanon/Anvil/internal/fsutil"
 
-func syncPublishDirectory(path string) error {
-	dir, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	err = dir.Sync()
-	closeErr := dir.Close()
-	if err != nil {
-		return err
-	}
-	return closeErr
-}
+func syncPublishDirectory(path string) error { return fsutil.SyncDir(path) }

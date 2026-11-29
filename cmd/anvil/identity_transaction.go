@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/BSVanon/Anvil/internal/fsutil"
 )
 
 type identityTargetState struct {
@@ -147,7 +149,7 @@ func writeIdentityStaged(path string, contents []byte, mode os.FileMode, owner i
 	if err := os.Rename(tmp, path); err != nil {
 		return fmt.Errorf("rename staging file: %w", err)
 	}
-	if err := syncIdentityDir(dir); err != nil {
+	if err := fsutil.SyncDir(dir); err != nil {
 		return fmt.Errorf("sync settings directory: %w", err)
 	}
 	info, err := os.Stat(path)
@@ -191,7 +193,7 @@ func writeIdentityBackup(path string, contents []byte, owner identityOwner) (err
 		return err
 	}
 	complete = true
-	return syncIdentityDir(filepath.Dir(path))
+	return fsutil.SyncDir(filepath.Dir(path))
 }
 
 func handleIdentityImportFailure(output io.Writer, cause error, states []identityTargetState, service string, oldConfig []byte, oldPub string) error {
@@ -245,13 +247,4 @@ func wipeIdentityStates(states []identityTargetState) {
 	for i := range states {
 		wipeBytes(states[i].Contents)
 	}
-}
-
-func syncIdentityDir(path string) error {
-	dir, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	defer dir.Close()
-	return dir.Sync()
 }

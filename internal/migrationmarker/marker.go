@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/BSVanon/Anvil/internal/fsutil"
 )
 
 // FileName is the append-only marker stored directly under a node's data_dir.
@@ -56,12 +58,10 @@ func appendAndSync(path string, line []byte, open func() (syncWriteCloser, error
 		return fmt.Errorf("close migration marker %s: %w", path, err)
 	}
 
-	dir, err := os.Open(filepath.Dir(path))
-	if err != nil {
-		return fmt.Errorf("open migration marker directory: %w", err)
-	}
-	defer dir.Close()
-	if err := dir.Sync(); err != nil {
+	if err := fsutil.SyncDir(filepath.Dir(path)); err != nil {
+		if pathErr, ok := err.(*os.PathError); ok && pathErr.Op == "open" {
+			return fmt.Errorf("open migration marker directory: %w", err)
+		}
 		return fmt.Errorf("sync migration marker directory: %w", err)
 	}
 	return nil

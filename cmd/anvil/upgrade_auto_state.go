@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"sort"
 	"time"
+
+	"github.com/BSVanon/Anvil/internal/fsutil"
 )
 
 const autoStateVersion = 1
@@ -153,12 +155,10 @@ func writeAutoUpdateStateFile(path string, state autoUpdateState, owner func(str
 		return err
 	}
 	remove = false
-	dirHandle, err := os.Open(dir)
-	if err != nil {
-		return fmt.Errorf("open state directory for sync: %w", err)
-	}
-	defer dirHandle.Close()
-	if err := dirHandle.Sync(); err != nil {
+	if err := fsutil.SyncDir(dir); err != nil {
+		if pathErr, ok := err.(*os.PathError); ok && pathErr.Op == "open" {
+			return fmt.Errorf("open state directory for sync: %w", err)
+		}
 		return fmt.Errorf("sync state directory: %w", err)
 	}
 	return nil
