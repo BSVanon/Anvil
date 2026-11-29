@@ -341,25 +341,42 @@ func (r *countingReadCloser) Read(p []byte) (int, error) {
 func (r *countingReadCloser) Close() error { return nil }
 
 func TestWalletResponseSizeIsBounded(t *testing.T) {
-	body := &countingReadCloser{Reader: strings.NewReader(strings.Repeat("x", 2*1024*1024))}
-	transport := &walletCallTransport{t: t, respond: func(walletCall) (*http.Response, error) {
-		return &http.Response{StatusCode: http.StatusOK, Body: body, Header: make(http.Header)}, nil
-	}}
-	useWalletTransport(t, transport)
-	dir := t.TempDir()
-	checksums := filepath.Join(dir, "checksums.txt")
-	if err := os.WriteFile(checksums, []byte("hash  file\n"), 0600); err != nil {
-		t.Fatal(err)
+	for _, status := range []int{http.StatusOK, http.StatusBadRequest} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			body := &countingReadCloser{Reader: strings.NewReader(strings.Repeat("x", 2*1024*1024))}
+			transport := &walletCallTransport{t: t, respond: func(walletCall) (*http.Response, error) {
+				return &http.Response{StatusCode: status, Body: body, Header: make(http.Header)}, nil
+			}}
+			useWalletTransport(t, transport)
+			dir := t.TempDir()
+			checksums := filepath.Join(dir, "checksums.txt")
+			if err := os.WriteFile(checksums, []byte("hash  file\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			err := runReleaseCommand([]string{"sign", "--wallet", "--tag", "v3.7.1", checksums}, io.Discard)
+			if err == nil || !strings.Contains(err.Error(), "wallet response too large") {
+				t.Fatalf("sign error = %v", err)
+			}
+			if body.read > maxWalletResponseBytes+1 {
+				t.Fatalf("response bytes read = %d, want at most %d", body.read, maxWalletResponseBytes+1)
+			}
+			if _, err := os.Stat(checksums + ".sig"); !os.IsNotExist(err) {
+				t.Fatalf("signature file exists or stat failed: %v", err)
+			}
+		})
 	}
-	err := runReleaseCommand([]string{"sign", "--wallet", "--tag", "v3.7.1", checksums}, io.Discard)
-	if err == nil || !strings.Contains(err.Error(), "wallet response too large") {
-		t.Fatalf("sign error = %v", err)
+}
+
+func TestReleaseWalletRefusesLocalhostNames(t *testing.T) {
+	for _, raw := range []string{"http://localhost:3321", "http://LOCALHOST:3321", "http://localhost.:3321", "http://10.0.0.1:3321", "http://[fe80::1%25eth0]:3321", "http://user@127.0.0.1:3321"} {
+		if _, err := newReleaseWallet(raw); err == nil {
+			t.Errorf("newReleaseWallet(%q) accepted a non-literal-loopback URL", raw)
+		}
 	}
-	if body.read > maxWalletResponseBytes+1 {
-		t.Fatalf("response bytes read = %d, want at most %d", body.read, maxWalletResponseBytes+1)
-	}
-	if _, err := os.Stat(checksums + ".sig"); !os.IsNotExist(err) {
-		t.Fatalf("signature file exists or stat failed: %v", err)
+	for _, raw := range []string{"http://127.0.0.1:3321", "https://[::1]:3321"} {
+		if _, err := newReleaseWallet(raw); err != nil {
+			t.Errorf("newReleaseWallet(%q) = %v", raw, err)
+		}
 	}
 }
 

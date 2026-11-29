@@ -117,6 +117,34 @@ func TestWriteSignatureFileKeepsForcedTargetOnWriteFailure(t *testing.T) {
 	}
 }
 
+func TestWriteSignatureFileWithoutHardLinksCleansUpFailedWrite(t *testing.T) {
+	oldLink, oldWrite := signatureFileLink, signatureFileWrite
+	signatureFileLink = func(string, string) error {
+		return &os.LinkError{Op: "link", Err: errors.New("operation not permitted")}
+	}
+	t.Cleanup(func() { signatureFileLink, signatureFileWrite = oldLink, oldWrite })
+	dir := t.TempDir()
+	target := filepath.Join(dir, "checksums.txt.sig")
+	calls := 0
+	signatureFileWrite = func(f *os.File, b []byte) (int, error) {
+		calls++
+		if calls == 2 {
+			return 0, errors.New("injected")
+		}
+		return f.Write(b)
+	}
+	if err := writeSignatureFile(target, []byte("sig"), false); err == nil {
+		t.Fatal("writeSignatureFile unexpectedly succeeded")
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("directory has %d entries after a failed write, want none", len(entries))
+	}
+}
+
 func TestWriteSignatureFileWithoutHardLinks(t *testing.T) {
 	old := signatureFileLink
 	signatureFileLink = func(string, string) error {

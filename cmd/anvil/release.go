@@ -316,19 +316,29 @@ func writeSignatureFile(path string, contents []byte, force bool) error {
 	if errors.Is(err, os.ErrExist) {
 		return fmt.Errorf("refusing to overwrite %s (use --force)", path)
 	}
-	// Filesystems without hard links (FAT and exFAT USB sticks): reserve the
-	// name exclusively, then replace the empty placeholder in one rename.
-	placeholder, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644)
+	// Filesystems without hard links (FAT and exFAT USB sticks): create the
+	// target exclusively and write into it. A crash can leave an empty or
+	// partial file, which verification rejects as malformed; nothing that is
+	// already there is ever replaced.
+	target, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644)
 	if err != nil {
 		if errors.Is(err, os.ErrExist) {
 			return fmt.Errorf("refusing to overwrite %s (use --force)", path)
 		}
 		return fmt.Errorf("install signature file: %w", err)
 	}
-	_ = placeholder.Close()
-	if err := os.Rename(tempPath, path); err != nil {
-		_ = os.Remove(path)
-		return fmt.Errorf("install signature file: %w", err)
+	_, werr := signatureFileWrite(target, contents)
+	if werr == nil {
+		werr = target.Sync()
+	}
+	if cerr := target.Close(); werr == nil {
+		werr = cerr
+	}
+	if werr != nil {
+		if rerr := os.Remove(path); rerr != nil {
+			return fmt.Errorf("write signature file failed; remove %s by hand: %w", path, rerr)
+		}
+		return errors.New("write signature file failed")
 	}
 	return nil
 }

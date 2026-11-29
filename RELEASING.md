@@ -149,7 +149,7 @@ publish is running. Before broadcasting (including on resume), confirmation name
 release and manifest txid, the pending transaction count, and the exact
 satoshis still to spend.
 
-### 6. Update every hardcoded version/install pin
+### 7. Update every hardcoded version/install pin
 
 The `Version` constant from step 1 is the single source of truth for the
 running binary, but these files separately hardcode the release tag as a
@@ -165,9 +165,9 @@ of them point at the same new `vX.Y.Z` tag:
 - **`docs/operator/gateway.md`** — the gateway-install one-liner in its "Install" section.
 - **`RELEASING.md`** (this file) — the "For operators who want maximum security" section below hardcodes a pinned curl one-liner and a `git checkout` example; both must track the release you're cutting, not stay on the previous one.
 
-Steps 7–9 below keep the `vX.Y.Z` placeholder because they describe the release process itself, not a specific file to edit.
+Steps 8–10 below keep the `vX.Y.Z` placeholder because they describe the release process itself, not a specific file to edit.
 
-### 7. Commit, tag, push
+### 8. Commit, tag, push
 
 ```bash
 git add -A
@@ -176,7 +176,7 @@ git tag -a vX.Y.Z -m "vX.Y.Z: <summary>"
 git push origin main --tags
 ```
 
-### 8. Create GitHub Release
+### 9. Create GitHub Release
 
 ```bash
 gh release create vX.Y.Z dist/anvil-linux-amd64 dist/anvil-linux-arm64 dist/checksums.txt dist/checksums.txt.sig \
@@ -186,7 +186,7 @@ gh release create vX.Y.Z dist/anvil-linux-amd64 dist/anvil-linux-arm64 dist/chec
 
 Upload all four files: both binaries, `checksums.txt`, and `checksums.txt.sig`.
 
-### 9. Verify the install works
+### 10. Verify the install works
 
 On a clean machine (or VM):
 

@@ -179,6 +179,16 @@ func (t canonicalWalletTransport) RoundTrip(req *http.Request) (*http.Response, 
 		return response, err
 	}
 	response.Body = &walletResponseBody{ReadCloser: response.Body}
+	if response.StatusCode != http.StatusOK {
+		// go-sdk ignores body read errors on error replies, so read the
+		// bounded body here and report an oversize reply as such.
+		body, err := io.ReadAll(response.Body)
+		_ = response.Body.Close()
+		if err != nil {
+			return nil, err
+		}
+		response.Body = io.NopCloser(bytes.NewReader(body))
+	}
 	return response, nil
 }
 
