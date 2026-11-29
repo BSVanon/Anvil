@@ -2,11 +2,14 @@ package release
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"math/big"
 	"testing"
 
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
+	"github.com/bsv-blockchain/go-sdk/wallet"
 )
 
 const testPrivateKeyHex = "0000000000000000000000000000000000000000000000000000000000000001"
@@ -65,7 +68,7 @@ func TestChangedChecksumByteIsBadSignature(t *testing.T) {
 
 func TestChangedSignatureByteIsBadSignature(t *testing.T) {
 	key, checksums, sig := testSignature(t)
-	sig[38] ^= 1 // key ID remains structurally valid but derives another signing key.
+	sig[len(sig)-1] ^= 1
 	_, err := VerifyWithKeys("v3.7.1", checksums, sig, []*ec.PublicKey{key.PubKey()})
 	if !errors.Is(err, ErrBadSignature) {
 		t.Fatalf("got %v, want ErrBadSignature", err)
@@ -81,12 +84,31 @@ func TestUnknownSigner(t *testing.T) {
 	}
 }
 
-func TestSpecificRecipientSignatureIsMalformed(t *testing.T) {
+func TestMalformedSignatures(t *testing.T) {
 	key, checksums, sig := testSignature(t)
-	sig[37] = 2
-	_, err := VerifyWithKeys("v3.7.1", checksums, sig, []*ec.PublicKey{key.PubKey()})
-	if !errors.Is(err, ErrMalformedSignature) {
-		t.Fatalf("got %v, want ErrMalformedSignature", err)
+	cases := [][]byte{
+		nil,
+		[]byte{0x42, 0x42, 0x33, 0x01}, // previous BRC-77 marker
+		append(append([]byte{}, sig...), 0),
+	}
+	badKey := append([]byte{}, sig...)
+	badKey[4] = 4
+	cases = append(cases, badKey)
+	parsed, err := ec.FromDER(sig[37:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed.S = new(big.Int).Sub(ec.S256().N, parsed.S)
+	highDER, err := parsed.ToDER()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases = append(cases, append(append([]byte{}, sig[:37]...), highDER...))
+	for _, malformed := range cases {
+		_, err := VerifyWithKeys("v3.7.1", checksums, malformed, []*ec.PublicKey{key.PubKey()})
+		if !errors.Is(err, ErrMalformedSignature) {
+			t.Fatalf("got %v, want ErrMalformedSignature", err)
+		}
 	}
 }
 
@@ -127,15 +149,51 @@ func TestSignatureFileRoundTrip(t *testing.T) {
 	}
 }
 
-func TestFixedBRC77Vector(t *testing.T) {
-	const signatureHex = "424233010279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f8179800ff09240c9673997550cfb81c3b8ea94237cce8419c3a22ad84eee6b96baeb6333045022100eca204f64f1dc8bcc7b842deda8f7dc7558bf287d0fec29ff2f7270719e5573402207f2ae21e64fe856f41d9ae84b714b4b140a1de1a1eb21684407cbff782614a89"
-	sig, err := hex.DecodeString(signatureHex)
+func TestProtoWalletInterop(t *testing.T) {
+	root := testKey(t)
+	w, err := wallet.NewProtoWallet(wallet.ProtoWalletArgs{Type: wallet.ProtoWalletArgsTypePrivateKey, PrivateKey: root})
 	if err != nil {
 		t.Fatal(err)
 	}
+	args := wallet.GetPublicKeyArgs{EncryptionArgs: WalletParameters(false, "")}
+	pubResult, err := w.GetPublicKey(t.Context(), args, WalletOriginator)
+	if err != nil {
+		t.Fatal(err)
+	}
+	forSelf, notForSelf := true, false
+	selfKey, err := w.GetPublicKey(t.Context(), wallet.GetPublicKeyArgs{EncryptionArgs: WalletParameters(false, ""), ForSelf: &forSelf}, WalletOriginator)
+	if err != nil {
+		t.Fatal(err)
+	}
+	notSelfKey, err := w.GetPublicKey(t.Context(), wallet.GetPublicKeyArgs{EncryptionArgs: WalletParameters(false, ""), ForSelf: &notForSelf}, WalletOriginator)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(selfKey.PublicKey.Compressed(), notSelfKey.PublicKey.Compressed()) {
+		t.Fatal("self counterparty derivation changed with forSelf")
+	}
+	data := Message("v3.7.1", []byte("checksums\n"))
+	sigResult, err := w.CreateSignature(t.Context(), wallet.CreateSignatureArgs{EncryptionArgs: WalletParameters(false, ""), Data: data}, WalletOriginator)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := Encode(pubResult.PublicKey, sigResult.Signature)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := VerifyWithKeys("v3.7.1", []byte("checksums\n"), encoded, []*ec.PublicKey{pubResult.PublicKey}); err != nil {
+		t.Fatalf("VerifyWithKeys: %v", err)
+	}
+	digest := sha256.Sum256(data)
+	if !sigResult.Signature.Verify(digest[:], pubResult.PublicKey) {
+		t.Fatal("wallet signature did not verify")
+	}
+}
+
+func TestRandomInputDoesNotPanic(t *testing.T) {
 	key := testKey(t)
-	checksums := []byte("0123456789abcdef  anvil-linux-amd64\n")
-	if _, err := VerifyWithKeys("v3.7.1", checksums, sig, []*ec.PublicKey{key.PubKey()}); err != nil {
-		t.Fatalf("fixed BRC-77 vector no longer verifies: %v", err)
+	for size := 0; size < 128; size++ {
+		input := bytes.Repeat([]byte{byte(size)}, size)
+		_, _ = VerifyWithKeys("v3.7.1", nil, input, []*ec.PublicKey{key.PubKey()})
 	}
 }

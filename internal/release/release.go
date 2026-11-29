@@ -3,12 +3,13 @@ package release
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"math/big"
 	"strings"
 
-	"github.com/bsv-blockchain/go-sdk/message"
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 )
 
@@ -19,9 +20,7 @@ var (
 	ErrBadSignature       = errors.New("bad release signature")
 )
 
-var brc77Version = []byte{0x42, 0x42, 0x33, 0x01}
-
-const brc77HeaderLen = 4 + 33 + 1 + 32
+var signatureMagic = []byte{'A', 'N', 'V', 1}
 
 // Message returns the exact bytes covered by a release signature.
 func Message(tag string, checksums []byte) []byte {
@@ -29,7 +28,7 @@ func Message(tag string, checksums []byte) []byte {
 	return append(prefix, checksums...)
 }
 
-// Sign creates an anyone-verifiable BRC-77 signature for a release manifest.
+// Sign creates a version-one release signature using key directly.
 func Sign(tag string, checksums []byte, key *ec.PrivateKey) ([]byte, error) {
 	if err := ValidTag(tag); err != nil {
 		return nil, err
@@ -37,7 +36,31 @@ func Sign(tag string, checksums []byte, key *ec.PrivateKey) ([]byte, error) {
 	if key == nil {
 		return nil, errors.New("release signing key is nil")
 	}
-	return message.Sign(Message(tag, checksums), key, nil)
+	digest := sha256.Sum256(Message(tag, checksums))
+	sig, err := key.Sign(digest[:])
+	if err != nil {
+		return nil, err
+	}
+	return Encode(key.PubKey(), sig)
+}
+
+// Encode packages a wallet-produced public key and ECDSA signature.
+func Encode(pub *ec.PublicKey, sig *ec.Signature) ([]byte, error) {
+	if pub == nil || len(pub.Compressed()) != 33 {
+		return nil, errors.New("release signer public key is invalid")
+	}
+	if sig == nil || sig.R == nil || sig.S == nil || sig.R.Sign() <= 0 || sig.S.Sign() <= 0 ||
+		sig.R.Cmp(ec.S256().N) >= 0 || sig.S.Cmp(ec.S256().N) >= 0 || isHighS(sig.S) {
+		return nil, errors.New("release signature is invalid or high-S")
+	}
+	der := sig.Serialize()
+	if !strictDER(der) {
+		return nil, errors.New("release signature is not strict DER")
+	}
+	encoded := make([]byte, 0, len(signatureMagic)+33+len(der))
+	encoded = append(encoded, signatureMagic...)
+	encoded = append(encoded, pub.Compressed()...)
+	return append(encoded, der...), nil
 }
 
 // Verify checks a signature against the public keys compiled into Anvil.
@@ -53,39 +76,32 @@ func Verify(tag string, checksums, sig []byte) (*ec.PublicKey, error) {
 }
 
 // VerifyWithKeys checks a signature against an explicit set of trusted keys.
-// It is useful to independent verifiers and keeps upgrade verification easy to
-// reuse without changing the binary's built-in trust roots.
-func VerifyWithKeys(tag string, checksums, sig []byte, keys []*ec.PublicKey) (signer *ec.PublicKey, err error) {
+func VerifyWithKeys(tag string, checksums, encoded []byte, keys []*ec.PublicKey) (signer *ec.PublicKey, err error) {
+	defer func() {
+		if recover() != nil {
+			signer, err = nil, ErrMalformedSignature
+		}
+	}()
 	if err := ValidTag(tag); err != nil {
 		return nil, err
 	}
-	signer, err = parseSignature(sig)
+	signer, sig, err := parseSignature(encoded)
 	if err != nil {
 		return signer, err
 	}
 	if len(keys) == 0 {
 		return signer, ErrNoTrustedKeys
 	}
-
-	known := false
 	for _, key := range keys {
 		if key != nil && bytes.Equal(key.Compressed(), signer.Compressed()) {
-			known = true
-			break
+			digest := sha256.Sum256(Message(tag, checksums))
+			if !sig.Verify(digest[:], signer) {
+				return signer, ErrBadSignature
+			}
+			return signer, nil
 		}
 	}
-	if !known {
-		return signer, ErrUnknownSigner
-	}
-
-	valid, verifyErr := safeMessageVerify(Message(tag, checksums), sig)
-	if verifyErr != nil {
-		return signer, verifyErr
-	}
-	if !valid {
-		return signer, ErrBadSignature
-	}
-	return signer, nil
+	return signer, ErrUnknownSigner
 }
 
 // TrustedKeys returns the public keys compiled into this binary.
@@ -132,53 +148,50 @@ func ParseSigFile(contents []byte) ([]byte, error) {
 }
 
 // FormatSigFile encodes a signature as one lowercase-hex line.
-func FormatSigFile(sig []byte) []byte {
-	return []byte(hex.EncodeToString(sig) + "\n")
+func FormatSigFile(sig []byte) []byte { return []byte(hex.EncodeToString(sig) + "\n") }
+
+func parseSignature(encoded []byte) (*ec.PublicKey, *ec.Signature, error) {
+	if len(encoded) < len(signatureMagic)+33+8 || !bytes.Equal(encoded[:4], signatureMagic) {
+		return nil, nil, ErrMalformedSignature
+	}
+	pubBytes := encoded[4:37]
+	pub, err := ec.ParsePubKey(pubBytes)
+	if err != nil || len(pubBytes) != 33 || !bytes.Equal(pub.Compressed(), pubBytes) {
+		return nil, nil, ErrMalformedSignature
+	}
+	der := encoded[37:]
+	if !strictDER(der) {
+		return pub, nil, ErrMalformedSignature
+	}
+	sig, err := ec.FromDER(der)
+	if err != nil || sig.R == nil || sig.S == nil || isHighS(sig.S) {
+		return pub, nil, ErrMalformedSignature
+	}
+	return pub, sig, nil
 }
 
-func parseSignature(sig []byte) (*ec.PublicKey, error) {
-	if len(sig) < brc77HeaderLen+8 {
-		return nil, fmt.Errorf("%w: too short", ErrMalformedSignature)
-	}
-	if !bytes.Equal(sig[:4], brc77Version) {
-		return nil, fmt.Errorf("%w: unsupported BRC-77 version", ErrMalformedSignature)
-	}
-	signer, err := ec.ParsePubKey(sig[4:37])
-	if err != nil {
-		return nil, fmt.Errorf("%w: invalid signer public key", ErrMalformedSignature)
-	}
-	if sig[37] != 0 {
-		return signer, fmt.Errorf("%w: signature is not anyone-verifiable", ErrMalformedSignature)
-	}
-	if !validDERLayout(sig[brc77HeaderLen:]) {
-		return signer, fmt.Errorf("%w: invalid DER signature", ErrMalformedSignature)
-	}
-	return signer, nil
-}
-
-func validDERLayout(der []byte) bool {
+func strictDER(der []byte) bool {
 	if len(der) < 8 || der[0] != 0x30 || int(der[1]) != len(der)-2 || der[2] != 0x02 {
 		return false
 	}
 	rLen := int(der[3])
-	sMarker := 4 + rLen
-	if rLen == 0 || sMarker+2 > len(der) || der[sMarker] != 0x02 {
+	sAt := 4 + rLen
+	if rLen == 0 || sAt+2 > len(der) || der[sAt] != 0x02 {
 		return false
 	}
-	sLen := int(der[sMarker+1])
-	return sLen > 0 && sMarker+2+sLen == len(der)
+	sLen := int(der[sAt+1])
+	if sLen == 0 || sAt+2+sLen != len(der) {
+		return false
+	}
+	return strictPositiveInteger(der[4:sAt]) && strictPositiveInteger(der[sAt+2:])
 }
 
-func safeMessageVerify(msg, sig []byte) (valid bool, err error) {
-	defer func() {
-		if recovered := recover(); recovered != nil {
-			valid = false
-			err = fmt.Errorf("%w: BRC-77 verifier rejected its layout", ErrMalformedSignature)
-		}
-	}()
-	valid, err = message.Verify(msg, sig, nil)
-	if err != nil {
-		return false, fmt.Errorf("%w: BRC-77 verification failed", ErrBadSignature)
-	}
-	return valid, nil
+func strictPositiveInteger(value []byte) bool {
+	return len(value) > 0 && value[0]&0x80 == 0 &&
+		!(len(value) > 1 && value[0] == 0 && value[1]&0x80 == 0)
+}
+
+func isHighS(s *big.Int) bool {
+	half := new(big.Int).Rsh(new(big.Int).Set(ec.S256().N), 1)
+	return s.Cmp(half) > 0
 }

@@ -8,10 +8,10 @@ The install script (`scripts/install.sh`) is served from GitHub, not from a VPS.
 
 - **Compromising the VPS does not compromise the installer.** The script URL points at `raw.githubusercontent.com` at a specific tag, which is immutable.
 - **The binary is verified.** The install script downloads both the binary and `checksums.txt` from the same GitHub Release, then verifies SHA256 before executing.
-- **Signing-capable upgrades verify an offline signature.** A version with signed-release support verifies the release tag and `checksums.txt` against a compiled-in public key before accepting the binary. A GitHub account takeover alone therefore cannot get a tampered binary installed by `anvil upgrade` from such a version.
+- **Signing-capable upgrades verify a release signature.** A version with signed-release support verifies the release tag and `checksums.txt` against a compiled-in public key before accepting the binary. The signing key may be held in a wallet or offline key file, so a GitHub account takeover alone cannot get a tampered binary installed by `anvil upgrade` from such a version.
 - **All source is public.** Anyone can audit the script, build from source, and verify the binary matches.
 
-First installation still trusts its delivery channel. For later signing-capable upgrades, an attacker must compromise both GitHub delivery and the offline release-signing key to install a tampered binary.
+First installation still trusts its delivery channel. For later signing-capable upgrades, an attacker must compromise both GitHub delivery and the wallet-held or offline release-signing key to install a tampered binary.
 
 ## Release steps
 
@@ -44,11 +44,21 @@ cd dist && sha256sum -c checksums.txt
 
 ### 4. Sign and verify the checksum manifest
 
-Sign on an offline machine that holds the WIF outside every repository. To
-make a new signing key, run `anvil release keygen --out FILE`; it creates a
-new private-key file and prints its public key. `anvil release keys` prints
-the public keys trusted by the built binary. Copy `checksums.txt` to the
-offline machine and run:
+The primary signing path uses a BRC-100 desktop wallet such as BSV Desktop,
+logged in with a password and configured to require permission for signature
+creation. Run `anvil release wallet-key` once to print and record the wallet
+identity and release-signing keys. Then, for each release, approve the wallet
+prompt and enter the password when requested:
+
+```bash
+anvil release sign --wallet --tag vX.Y.Z [--out FILE] [--force] checksums.txt
+```
+
+`anvil release keys` prints the public keys trusted by the built binary.
+
+An offline WIF file is the alternative. On an offline machine, run
+`anvil release keygen --out FILE`; it creates a new private-key file and prints its
+public key. Copy `checksums.txt` to that machine and run:
 
 ```bash
 anvil release sign --key <file> --tag vX.Y.Z [--out FILE] [--force] checksums.txt
@@ -69,7 +79,7 @@ Use the host-native release binary if the release host is not amd64.
 
 ### 5. Publish the signed release on chain
 
-Use a separate, disposable funding key. Never fund or pass the offline release-signing key.
+Use a separate, disposable funding key. Never fund or pass the wallet-held or offline release-signing key.
 
 1. Plan the transactions and print the exact funding requirement:
    ```bash

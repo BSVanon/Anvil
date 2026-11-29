@@ -22,7 +22,7 @@ func cmdRelease(args []string) {
 
 func runReleaseCommand(args []string, out io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("usage: anvil release <keygen|sign|verify|verify-chain|publish|keys>")
+		return errors.New("usage: anvil release <keygen|sign|verify|verify-chain|publish|keys|wallet-key>")
 	}
 	switch args[0] {
 	case "keygen":
@@ -37,6 +37,8 @@ func runReleaseCommand(args []string, out io.Writer) error {
 		return releasePublish(args[1:], out)
 	case "keys":
 		return releaseKeys(args[1:], out)
+	case "wallet-key":
+		return releaseWalletKey(args[1:], out)
 	default:
 		return fmt.Errorf("unknown release command %q", args[0])
 	}
@@ -87,11 +89,20 @@ func releaseSign(args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("release sign", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	keyPath := fs.String("key", "", "WIF private key file")
+	wallet := fs.Bool("wallet", false, "sign with the release wallet")
+	walletURL := fs.String("wallet-url", defaultWalletURL, "release wallet URL")
 	tag := fs.String("tag", "", "release tag")
 	outPath := fs.String("out", "", "signature output file")
 	force := fs.Bool("force", false, "overwrite an existing signature")
-	if err := fs.Parse(args); err != nil || *keyPath == "" || *tag == "" || fs.NArg() != 1 {
-		return errors.New("usage: anvil release sign --key FILE --tag vX.Y.Z [--out FILE] [--force] checksums.txt")
+	if err := fs.Parse(args); err != nil {
+		return errors.New("usage: anvil release sign (--key FILE | --wallet [--wallet-url URL]) --tag vX.Y.Z [--out FILE] [--force] checksums.txt")
+	}
+	walletURLSet := false
+	fs.Visit(func(option *flag.Flag) {
+		walletURLSet = walletURLSet || option.Name == "wallet-url"
+	})
+	if (*keyPath == "" && !*wallet) || (*keyPath != "" && *wallet) || (*keyPath != "" && walletURLSet) || *tag == "" || fs.NArg() != 1 {
+		return errors.New("usage: anvil release sign (--key FILE | --wallet [--wallet-url URL]) --tag vX.Y.Z [--out FILE] [--force] checksums.txt")
 	}
 	checksumsPath := fs.Arg(0)
 	if *outPath == "" {
@@ -100,15 +111,22 @@ func releaseSign(args []string, out io.Writer) error {
 	if err := validReleaseCLITag(*tag); err != nil {
 		return err
 	}
-	if looksLikeWIF(*keyPath) {
+	if *keyPath != "" && looksLikeWIF(*keyPath) {
 		return errors.New("--key takes the path of a key file, not the key itself")
 	}
-	if err := refuseSignatureOutputAlias(*outPath, *keyPath, checksumsPath); err != nil {
+	aliasInputs := []string{checksumsPath}
+	if *keyPath != "" {
+		aliasInputs = append(aliasInputs, *keyPath)
+	}
+	if err := refuseSignatureOutputAlias(*outPath, aliasInputs...); err != nil {
 		return err
 	}
 	checksums, err := os.ReadFile(checksumsPath)
 	if err != nil {
 		return fmt.Errorf("read checksums file: %w", err)
+	}
+	if *wallet {
+		return releaseSignWallet(*walletURL, *tag, checksums, *outPath, *force, out)
 	}
 	key, err := readReleasePrivateKey(*keyPath)
 	if err != nil {
