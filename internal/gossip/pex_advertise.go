@@ -37,7 +37,7 @@ type PeerAdvertiseConfig struct {
 // returning, then owns verification and retries in a background goroutine.
 // In particular, an explicit URL is available to the first heartbeat.
 func (m *Manager) StartPeerExchangeAdvertiser(ctx context.Context, cfg PeerAdvertiseConfig) {
-	if m.pex == nil || !m.pex.enabled {
+	if m.pex == nil || !m.pex.enabled || m.unlisted {
 		m.setAdvertiseStatus("", "off")
 		return
 	}
@@ -58,7 +58,7 @@ func (m *Manager) StartPeerExchangeAdvertiser(ctx context.Context, cfg PeerAdver
 // records. Explicit addresses remain configured even when their advisory
 // self-check fails; derived addresses disappear immediately on a failed check.
 func (m *Manager) RunPeerExchangeAdvertiser(ctx context.Context, cfg PeerAdvertiseConfig) {
-	if m.pex == nil || !m.pex.enabled {
+	if m.pex == nil || !m.pex.enabled || m.unlisted {
 		m.setAdvertiseStatus("", "off")
 		return
 	}

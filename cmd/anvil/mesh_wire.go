@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/bond"
+	"github.com/BSVanon/Anvil/internal/config"
 	"github.com/BSVanon/Anvil/internal/diagnostics"
 	"github.com/BSVanon/Anvil/internal/envelope"
 	"github.com/BSVanon/Anvil/internal/feeds"
@@ -28,12 +29,24 @@ func (rt *nodeRuntime) wireMesh() {
 	certGate := rt.certGate
 	messagingPolicy, gossipMgr := buildStartupMessagingPolicy(cfg, v3Eng, overlayDir, msgStore, certGate, logger), (*anvilgossip.Manager)(nil)
 	meshURLFn := func() string { return "" }
-	meshWanted := len(cfg.Mesh.Seeds) > 0 || cfg.Node.Listen != ""
+	meshWanted := len(cfg.Mesh.Seeds) > 0 || len(cfg.Mesh.Classes) > 0 || cfg.Node.Listen != ""
 	if meshWanted && nodeWallet == nil {
 		log.Printf("mesh disabled: identity.wif required for authenticated peering (seeds=%d listen=%q)",
 			len(cfg.Mesh.Seeds), cfg.Node.Listen)
 	}
 	if meshWanted && nodeWallet != nil {
+		peerClasses := make([]anvilgossip.PeerClass, 0, len(cfg.Mesh.Classes))
+		for _, class := range cfg.Mesh.Classes {
+			peers := make([]string, 0, len(class.Peers))
+			for _, configuredPeer := range class.Peers {
+				identity, _, _ := config.ParseMeshClassPeer(configuredPeer)
+				peers = append(peers, identity)
+			}
+			peerClasses = append(peerClasses, anvilgossip.PeerClass{
+				Name: class.Name, Peers: peers, ReceiveTopics: class.ReceiveTopics,
+				RatePerSec: class.RatePerSec, RateBurst: class.RateBurst,
+			})
+		}
 		if cfg.Mesh.MinBondSats > 0 {
 			bondCheck = bond.NewChecker(cfg.Mesh.MinBondSats, cfg.Mesh.BondCheckURL)
 			log.Printf("bond required: %d sats minimum for mesh peering", cfg.Mesh.MinBondSats)
@@ -72,6 +85,8 @@ func (rt *nodeRuntime) wireMesh() {
 			OverlayDir:       overlayDir,
 			BondChecker:      bondCheck,
 			AllowedPeers:     cfg.Mesh.AllowedPeers,
+			Classes:          peerClasses,
+			Unlisted:         cfg.Mesh.Unlisted,
 			LocalPubkeys:     localPKs,
 			ConnectionLog:    connLog,
 			IdentityKey:      identityPrivKey,
@@ -125,7 +140,7 @@ func (rt *nodeRuntime) wireMesh() {
 	if cfg.Identity.WIF != "" && gossipMgr != nil {
 		feedKey, err := ec.PrivateKeyFromWif(cfg.Identity.WIF)
 		if err == nil {
-			pub := feeds.NewPublisher(feedKey, envStore, gossipMgr.BroadcastEnvelope, cfg.Node.Name, anvilversion.Version, logger)
+			pub := feeds.NewPublisher(feedKey, envStore, gossipMgr.BroadcastHeartbeat, cfg.Node.Name, anvilversion.Version, logger)
 
 			feedCtx, feedCancel := context.WithCancel(context.Background())
 			rt.addCleanup(feedCancel)

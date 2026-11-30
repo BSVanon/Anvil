@@ -1,0 +1,240 @@
+package gossip
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+
+	"github.com/BSVanon/Anvil/internal/envelope"
+	"github.com/bsv-blockchain/go-sdk/auth"
+	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
+)
+
+// sendPath names every application-data family with an outbound mesh gate.
+// Control frames (handshake, interests, catch-up requests and keepalives) do
+// not use this list because they are the only frames allowed to class peers.
+type sendPath string
+
+const (
+	sendEnvelope        sendPath = "envelope"
+	sendHeartbeat       sendPath = "heartbeat"
+	sendCatchUpResponse sendPath = "catch_up_response"
+	sendSHIP            sendPath = "ship"
+	sendSlash           sendPath = "slash"
+	sendMessage         sendPath = "message"
+	sendHomeRecord      sendPath = "home_record"
+	sendACME            sendPath = "acme"
+	sendTransaction     sendPath = "transaction"
+)
+
+var allApplicationSendPaths = []sendPath{
+	sendEnvelope,
+	sendHeartbeat,
+	sendCatchUpResponse,
+	sendSHIP,
+	sendSlash,
+	sendMessage,
+	sendHomeRecord,
+	sendACME,
+	sendTransaction,
+}
+
+var errClassPeerReceiveOnly = errors.New("class peer is receive-only")
+var errUnknownControlFrame = errors.New("unknown control frame")
+
+// isClassPeer is the single class-membership predicate. Every application
+// send gate calls allowPeerSend, which delegates membership here.
+func (m *Manager) isClassPeer(identity string) bool {
+	if m == nil || m.classes == nil {
+		return false
+	}
+	_, ok := m.classes.classFor(identity)
+	return ok
+}
+
+func (m *Manager) allowPeerSend(identity string, _ sendPath) bool {
+	return !m.isClassPeer(identity)
+}
+
+// sendApplication is the sole network write for application frames.
+func (m *Manager) sendApplication(identity string, path sendPath, peer *auth.Peer, identityPK *ec.PublicKey, payload []byte) error {
+	if !m.allowPeerSend(identity, path) {
+		return errClassPeerReceiveOnly
+	}
+	return peer.ToPeer(context.Background(), payload, identityPK, 5000)
+}
+
+type controlFrame interface {
+	encodeControl() ([]byte, error)
+}
+
+type interestControl TopicsPayload
+
+func (frame interestControl) encodeControl() ([]byte, error) {
+	return Encode(MsgTopics, TopicsPayload(frame))
+}
+
+type dataRequestControl DataRequestPayload
+
+func (frame dataRequestControl) encodeControl() ([]byte, error) {
+	return Encode(MsgDataRequest, DataRequestPayload(frame))
+}
+
+// sendControl is the sole network write for post-handshake control frames.
+// Its concrete-type switch admits only interests and data requests.
+func (m *Manager) sendControl(peer *auth.Peer, identityPK *ec.PublicKey, frame controlFrame) error {
+	var (
+		payload []byte
+		err     error
+	)
+	switch frame := frame.(type) {
+	case interestControl:
+		payload, err = frame.encodeControl()
+	case dataRequestControl:
+		payload, err = frame.encodeControl()
+	default:
+		return errUnknownControlFrame
+	}
+	if err != nil {
+		return err
+	}
+	return peer.ToPeer(context.Background(), payload, identityPK, 5000)
+}
+
+func (m *Manager) takeClassApplicationFrame(identity string) bool {
+	return m.classes == nil || m.classes.takeFrame(identity)
+}
+
+func (m *Manager) classTopicAllowed(identity, topic string) bool {
+	return m.classes == nil || m.classes.topicAllowed(identity, topic)
+}
+
+func (m *Manager) recordClassAccepted(identity string) {
+	if m.classes != nil {
+		m.classes.recordAccepted(identity)
+	}
+}
+
+func (m *Manager) recordClassOffTopic(identity string) {
+	if m.classes != nil {
+		m.classes.recordOffTopic(identity)
+	}
+}
+
+func (m *Manager) allowClassReceive(identity string, messageType MessageType) bool {
+	if !m.isClassPeer(identity) {
+		return true
+	}
+	switch messageType {
+	case MsgData, MsgDataResponse, MsgTopics:
+		return true
+	default:
+		return false
+	}
+}
+
+func classApplicationMessage(messageType MessageType) bool {
+	switch messageType {
+	case MsgTopics, MsgDataRequest:
+		return false
+	default:
+		return true
+	}
+}
+
+func classCatchUpKey(identity, topic string) string {
+	return strings.ToLower(identity) + "\x00" + topic
+}
+
+func (m *Manager) catchUpRoundKey(identity, topic string) string {
+	if m.isClassPeer(identity) {
+		return classCatchUpKey(identity, topic)
+	}
+	return identity + ":" + topic
+}
+
+func (m *Manager) noteClassCatchUpRequest(identity, topic string) {
+	if !m.isClassPeer(identity) {
+		return
+	}
+	m.mu.Lock()
+	m.classCatchUp[classCatchUpKey(identity, topic)] = struct{}{}
+	m.mu.Unlock()
+}
+
+func (m *Manager) classCatchUpWasRequested(identity, topic string) bool {
+	if !m.isClassPeer(identity) {
+		return true
+	}
+	m.mu.RLock()
+	_, ok := m.classCatchUp[classCatchUpKey(identity, topic)]
+	m.mu.RUnlock()
+	return ok
+}
+
+func (m *Manager) clearClassPeerState(identity string) {
+	if m.classes == nil {
+		return
+	}
+	m.classes.clearPeer(identity)
+	prefix := strings.ToLower(identity) + "\x00"
+	m.mu.Lock()
+	for key := range m.classCatchUp {
+		if strings.HasPrefix(key, prefix) {
+			delete(m.classCatchUp, key)
+			delete(m.catchUpRounds, key)
+		}
+	}
+	m.mu.Unlock()
+}
+
+// forwardToInterested sends an envelope to peers whose declared interests
+// match the topic, subject to the class send policy.
+func (m *Manager) forwardToInterested(senderPK string, topic string, rawEnvelope json.RawMessage) {
+	m.forwardToInterestedSet(senderPK, topic, rawEnvelope, false, sendEnvelope)
+}
+
+func (m *Manager) forwardToInterestedSet(senderPK string, topic string, rawEnvelope json.RawMessage, membersOnly bool, path sendPath) {
+	if path == sendEnvelope && topic == "mesh:heartbeat" {
+		if m.Unlisted() {
+			membersOnly = true
+		}
+		m.presenceMu.RLock()
+		env, err := envelope.UnmarshalEnvelope(rawEnvelope)
+		refused := err != nil || m.refusesPresenceEnvelope(env)
+		m.presenceMu.RUnlock()
+		if refused {
+			return
+		}
+	}
+	encoded, err := Encode(MsgData, rawEnvelope)
+	if err != nil {
+		return
+	}
+	m.mu.RLock()
+	peers := make([]admittedSendPeer, 0, len(m.peers))
+	for identity, peer := range m.peers {
+		if identity == senderPK || !admittedPrimaryLocked(identity, peer) || membersOnly && !m.allowlist.isMember(identity) {
+			continue
+		}
+		for _, prefix := range m.interests[identity] {
+			if strings.HasPrefix(topic, prefix) {
+				peers = append(peers, admittedSendPeer{identity: identity, peer: peer.Peer, identityPK: peer.IdentityPK, transport: peer.transport})
+				break
+			}
+		}
+	}
+	m.mu.RUnlock()
+	for _, peer := range peers {
+		if !m.allowPeerSend(peer.identity, path) {
+			continue
+		}
+		if peer.transport != nil && peer.transport.Backlogged() {
+			m.IncrSendDropped()
+			continue
+		}
+		_ = m.sendApplication(peer.identity, path, peer.peer, peer.identityPK, encoded)
+		m.IncrSent()
+	}
+}

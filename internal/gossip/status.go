@@ -20,15 +20,30 @@ type PeerInfo struct {
 
 // PeerList returns information about all connected mesh peers.
 func (m *Manager) PeerList() []PeerInfo {
+	hidden := m.unlistedIdentitySnapshot()
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	now := time.Now()
+	return m.peerListLocked(hidden, time.Now())
+}
+
+// peerListLocked builds the public snapshot without acquiring m.mu. Keeping
+// the hidden-identity lookup in the caller prevents an RWMutex read re-entry
+// from deadlocking behind a queued writer.
+func (m *Manager) peerListLocked(hidden map[string]struct{}, now time.Time) []PeerInfo {
 	list := make([]PeerInfo, 0, len(m.peers))
 	for _, p := range m.peers {
-		info := PeerInfo{Endpoint: p.Endpoint, BondSats: p.BondSats, Version: p.Version}
+		identity := ""
 		if p.IdentityPK != nil {
-			info.Identity = fmt.Sprintf("%x", p.IdentityPK.Compressed())
+			identity = fmt.Sprintf("%x", p.IdentityPK.Compressed())
 		}
+		if p.unlisted {
+			continue
+		}
+		if _, unlisted := hidden[normalizeIdentity(identity)]; unlisted {
+			continue
+		}
+		info := PeerInfo{Endpoint: p.Endpoint, BondSats: p.BondSats, Version: p.Version}
+		info.Identity = identity
 		if !p.ConnectedAt.IsZero() {
 			info.ConnectedAt = p.ConnectedAt.UTC().Format(time.RFC3339)
 			info.UptimeSecs = int(now.Sub(p.ConnectedAt).Seconds())

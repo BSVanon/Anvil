@@ -74,7 +74,7 @@ func (s *Server) handleMeshNodes(w http.ResponseWriter, r *http.Request) {
 	// already public-only at the source: they come from the gossiped
 	// heartbeat, which only ever names public topics (internal/feeds).
 	if s.envelopeStore != nil {
-		topics := s.envelopeStore.PublicTopics()
+		topics := s.publicTopics()
 		names := make([]string, 0, len(topics))
 		for t := range topics {
 			names = append(names, t)
@@ -121,11 +121,14 @@ func (s *Server) handleMeshNodes(w http.ResponseWriter, r *http.Request) {
 
 	// 3. Heartbeat envelopes — canonical for liveness
 	if s.envelopeStore != nil {
-		envs, err := s.envelopeStore.QueryExactTopic("mesh:heartbeat", 100)
+		envs, err := s.queryPublicEnvelopes(heartbeatTopic, 100, 0)
 		if err == nil {
 			// Dedup: keep newest heartbeat per pubkey
 			seen := make(map[string]bool)
 			for _, env := range envs {
+				if s.gossipMgr != nil && !s.gossipMgr.PublicIdentityAllowed(env.Pubkey) {
+					continue
+				}
 				if env.Private {
 					continue
 				}
@@ -188,6 +191,9 @@ func (s *Server) handleMeshNodes(w http.ResponseWriter, r *http.Request) {
 	// 4. Overlay directory — canonical for URL/domain registration
 	if s.overlayDir != nil {
 		s.overlayDir.ForEachSHIP(func(identity, domain, nodeName, ver, topic string) bool {
+			if s.gossipMgr != nil && !s.gossipMgr.PublicIdentityAllowed(identity) {
+				return true
+			}
 			if identity == s.identityPub {
 				return true // self already handled
 			}
@@ -235,12 +241,16 @@ func (s *Server) handleMeshNodes(w http.ResponseWriter, r *http.Request) {
 	if truncated {
 		result = result[:maxMeshNodes]
 	}
-	writeJSON(w, http.StatusOK, map[string]interface{}{
+	response := map[string]interface{}{
 		"nodes":     result,
 		"count":     len(result),
 		"total":     total,
 		"truncated": truncated,
-	})
+	}
+	if s.gossipMgr != nil && s.gossipMgr.Unlisted() {
+		delete(response, "nodes")
+	}
+	writeJSON(w, http.StatusOK, response)
 }
 
 // sortRank returns a sort priority: self=0, direct=1, heartbeat=2, overlay-only=3

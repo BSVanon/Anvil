@@ -1,0 +1,103 @@
+package gossip
+
+import (
+	"encoding/json"
+
+	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
+
+	"github.com/BSVanon/Anvil/internal/envelope"
+)
+
+// onDataResponse handles catch-up response. Stores locally without re-gossiping
+// and follows the last accepted envelope's compound cursor when more data exists.
+func (m *Manager) onDataResponse(senderPKHex string, senderPK *ec.PublicKey, raw json.RawMessage) error {
+	if m.isClassPeer(senderPKHex) && !m.takeClassApplicationFrame(senderPKHex) {
+		return nil
+	}
+	return m.onDataResponseAfterClassRate(senderPKHex, senderPK, raw)
+}
+
+func (m *Manager) onDataResponseAfterClassRate(senderPKHex string, senderPK *ec.PublicKey, raw json.RawMessage) error {
+	var resp DataResponsePayload
+	if err := json.Unmarshal(raw, &resp); err != nil {
+		return nil
+	}
+	if !m.classCatchUpWasRequested(senderPKHex, resp.Topic) {
+		return nil
+	}
+
+	var lastValid *envelope.Envelope
+	offTopic := false
+	for _, env := range resp.Envelopes {
+		if m.isClassPeer(senderPKHex) {
+			rawEnvelope, marshalErr := env.Marshal()
+			if marshalErr == nil {
+				disposition, _ := m.onDataAfterClassRate(senderPKHex, rawEnvelope, false)
+				if disposition == dataAccepted {
+					lastValid = env
+				} else if disposition == dataOffTopic {
+					offTopic = true
+				}
+			}
+			continue
+		}
+		if err := env.Validate(); err != nil {
+			continue
+		}
+		presenceLocked := env.Topic == "mesh:heartbeat"
+		if presenceLocked {
+			m.presenceMu.RLock()
+			if m.refusesPresenceEnvelope(env) {
+				m.presenceMu.RUnlock()
+				continue
+			}
+		}
+		m.observePeerAdvert(env)
+		lastValid = env
+		if m.store != nil {
+			if err := m.store.Ingest(env); err == nil && env.Topic == "anvil:catalog" && env.Durable {
+				m.store.DeduplicateDurable(env)
+			}
+		}
+		if presenceLocked {
+			m.presenceMu.RUnlock()
+		}
+	}
+	if m.isClassPeer(senderPKHex) {
+		if lastValid != nil {
+			m.recordClassAccepted(senderPKHex)
+		} else if offTopic {
+			m.recordClassOffTopic(senderPKHex)
+		}
+	}
+
+	if resp.HasMore && lastValid != nil {
+		m.continueCatchUp(senderPKHex, senderPK, resp.Topic, lastValid)
+	}
+	return nil
+}
+
+func (m *Manager) continueCatchUp(senderPKHex string, senderPK *ec.PublicKey, topic string, lastValid *envelope.Envelope) {
+	roundKey := m.catchUpRoundKey(senderPKHex, topic)
+	m.mu.RLock()
+	rounds := m.catchUpRounds[roundKey]
+	m.mu.RUnlock()
+	if rounds >= maxCatchUpRounds {
+		m.IncrCatchupTruncated()
+		return
+	}
+	m.mu.Lock()
+	if m.catchUpRounds == nil {
+		m.catchUpRounds = make(map[string]int)
+	}
+	m.catchUpRounds[roundKey] = rounds + 1
+	m.mu.Unlock()
+
+	cursorValue := envelope.CursorFor(lastValid)
+	request := dataRequestControl{
+		Topic: topic, Since: cursorValue.Timestamp, Limit: 100, Cursor: &cursorValue,
+	}
+	if peer, ok := m.admittedPeer(senderPKHex); ok {
+		_ = m.sendControl(peer.peer, senderPK, request)
+	}
+}

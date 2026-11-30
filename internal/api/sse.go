@@ -118,10 +118,7 @@ func (s *Server) handleSubscribe(w http.ResponseWriter, r *http.Request) {
 		case <-ctx.Done():
 			return
 		case env := <-ch:
-			// Private envelopes are never streamed to callers who are not
-			// authenticated (read-gated, matching GET /data omission). A
-			// verified payment alone is never sufficient.
-			if env.Private && !authed {
+			if !s.envelopeVisibleToSubscriber(env, authed) {
 				continue
 			}
 			// The hub delivers only envelopes on exactly the subscribed topic
@@ -140,4 +137,14 @@ func (s *Server) handleSubscribe(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+}
+
+func (s *Server) envelopeVisibleToSubscriber(env *envelope.Envelope, authed bool) bool {
+	if env == nil || env.Private && !authed {
+		return false
+	}
+	if !authed {
+		return s.publicEnvelopeAllowed(env)
+	}
+	return true
 }

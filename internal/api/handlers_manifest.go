@@ -14,7 +14,7 @@ func (s *Server) handleAnvilManifest(w http.ResponseWriter, r *http.Request) {
 	// name/count never appears in a manifest any crawler can fetch.
 	capabilities := []map[string]interface{}{}
 	if s.envelopeStore != nil {
-		for topic, count := range s.envelopeStore.PublicTopics() {
+		for topic, count := range s.publicTopics() {
 			cap := map[string]interface{}{
 				"type":      "data-feed",
 				"topic":     topic,

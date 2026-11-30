@@ -40,7 +40,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		mesh := map[string]interface{}{
 			"peers": s.gossipMgr.PeerCount(),
 		}
-		if recent := s.gossipMgr.RecentConnections(5); len(recent) > 0 {
+		if recent := s.gossipMgr.RecentPublicConnections(5); len(recent) > 0 {
 			mesh["recent_connections"] = recent
 		}
 		resp["mesh"] = mesh
@@ -90,13 +90,16 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 		// public-only topic map lets a caller recover the private count by
 		// subtraction (durable+ephemeral minus the topic sum), which is
 		// just as much a leak as naming the topic directly.
-		topics := s.envelopeStore.PublicTopics()
+		topics, _, hiddenEphemeral, hiddenDurable := s.publicEnvelopeSummary()
 		ephemeral := s.envelopeStore.PublicCountEphemeral()
 		durable := s.envelopeStore.PublicCountDurable()
 		if s.isAuthed(r) {
 			topics = s.envelopeStore.Topics()
 			ephemeral = s.envelopeStore.CountEphemeral()
 			durable = s.envelopeStore.CountDurable()
+		} else {
+			ephemeral -= hiddenEphemeral
+			durable -= hiddenDurable
 		}
 		stats["envelopes"] = map[string]interface{}{
 			"ephemeral": ephemeral,
@@ -107,16 +110,18 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 
 	if s.gossipMgr != nil {
 		mesh := map[string]interface{}{
-			"peers":     s.gossipMgr.PeerCount(),
-			"peer_list": s.gossipMgr.PeerList(),
+			"peers": s.gossipMgr.PeerCount(),
 			// Cumulative since boot — see internal/gossip/status.go.
 			"dedup_evictions":    s.gossipMgr.DedupEvictions(),
 			"duplicate_arrivals": s.gossipMgr.DuplicateArrivals(),
 			"catchup_truncated":  s.gossipMgr.CatchupTruncated(),
 			"send_dropped":       s.gossipMgr.SendDropped(),
 		}
-		if recent := s.gossipMgr.RecentConnections(10); len(recent) > 0 {
-			mesh["recent_connections"] = recent
+		if !s.gossipMgr.Unlisted() {
+			mesh["peer_list"] = s.gossipMgr.PeerList()
+			if recent := s.gossipMgr.RecentPublicConnections(10); len(recent) > 0 {
+				mesh["recent_connections"] = recent
+			}
 		}
 		stats["mesh"] = mesh
 		if s.gossipMgr.PeerCount() == 0 {
@@ -138,7 +143,7 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if s.gossipMgr != nil {
-		warnings := s.gossipMgr.SlashWarnings()
+		warnings := s.gossipMgr.PublicSlashWarnings()
 		if len(warnings) > 0 {
 			stats["slash_warnings"] = warnings
 		}

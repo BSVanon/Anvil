@@ -70,5 +70,5 @@ func (m *Manager) relayMessageForward(senderPKHex string, fwd MsgForwardPayload)
 	if err != nil {
 		return
 	}
-	m.sendPayloadToTargets(payload, m.selectedForwardPeers(fwd.Message.Recipient, senderPKHex))
+	m.sendPayloadToTargets(payload, m.selectedForwardPeers(fwd.Message.Recipient, senderPKHex), sendMessage)
 }

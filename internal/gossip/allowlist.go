@@ -28,7 +28,8 @@ const allowedPeerRefusalLogInterval = time.Minute
 // outbound. An empty/unset list disables the restriction entirely — that is
 // today's behaviour, preserved exactly.
 type peerAllowlist struct {
-	set map[string]struct{} // nil/empty = disabled; keys are lowercase hex
+	set     map[string]struct{} // nil/empty = disabled; keys are lowercase hex
+	classes *classPolicy
 
 	mu       sync.Mutex
 	lastWarn map[string]time.Time
@@ -38,8 +39,11 @@ type peerAllowlist struct {
 // keys. Blank entries are ignored; comparisons are case-insensitive (keys
 // are lowercased on both sides, mirroring how identity hex is produced
 // elsewhere in this package via fmt.Sprintf("%x", ...)).
-func newPeerAllowlist(hexKeys []string) *peerAllowlist {
+func newPeerAllowlist(hexKeys []string, classPolicies ...*classPolicy) *peerAllowlist {
 	a := &peerAllowlist{lastWarn: make(map[string]time.Time)}
+	if len(classPolicies) > 0 {
+		a.classes = classPolicies[0]
+	}
 	for _, k := range hexKeys {
 		k = strings.ToLower(strings.TrimSpace(k))
 		if k == "" {
@@ -63,6 +67,18 @@ func (a *peerAllowlist) enabled() bool {
 func (a *peerAllowlist) allows(pkHex string) bool {
 	if !a.enabled() {
 		return true
+	}
+	if a.isMember(pkHex) {
+		return true
+	}
+	_, classPeer := a.classes.classFor(pkHex)
+	return classPeer
+}
+
+// isMember reports explicit allowed_peers membership, excluding class peers.
+func (a *peerAllowlist) isMember(pkHex string) bool {
+	if a == nil {
+		return false
 	}
 	_, ok := a.set[strings.ToLower(pkHex)]
 	return ok

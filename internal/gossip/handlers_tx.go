@@ -8,7 +8,6 @@ package gossip
 //   4. Receiver stores in local mempool, re-announces to its peers
 
 import (
-	"context"
 	"encoding/hex"
 	"encoding/json"
 
@@ -47,8 +46,8 @@ func (m *Manager) onTxAnnounce(senderPKHex string, senderPK *ec.PublicKey, raw j
 		return nil
 	}
 
-	if peer, ok := m.admittedPeer(senderPKHex); ok {
-		_ = peer.peer.ToPeer(context.Background(), payload, senderPK, 5000)
+	if peer, ok := m.admittedPeer(senderPKHex); ok && m.allowPeerSend(senderPKHex, sendTransaction) {
+		_ = m.sendApplication(senderPKHex, sendTransaction, peer.peer, senderPK, payload)
 	}
 
 	return nil
@@ -83,8 +82,8 @@ func (m *Manager) onTxRequest(senderPKHex string, senderPK *ec.PublicKey, raw js
 		return nil
 	}
 
-	if peer, ok := m.admittedPeer(senderPKHex); ok {
-		_ = peer.peer.ToPeer(context.Background(), payload, senderPK, 5000)
+	if peer, ok := m.admittedPeer(senderPKHex); ok && m.allowPeerSend(senderPKHex, sendTransaction) {
+		_ = m.sendApplication(senderPKHex, sendTransaction, peer.peer, senderPK, payload)
 	}
 
 	return nil
@@ -144,7 +143,10 @@ func (m *Manager) AnnounceTx(txid string, size int, excludePK string) {
 	}
 
 	for _, peer := range m.admittedPeers(excludePK) {
-		_ = peer.peer.ToPeer(context.Background(), payload, peer.identityPK, 5000)
+		if !m.allowPeerSend(peer.identity, sendTransaction) {
+			continue
+		}
+		_ = m.sendApplication(peer.identity, sendTransaction, peer.peer, peer.identityPK, payload)
 	}
 }
 

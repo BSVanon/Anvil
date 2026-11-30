@@ -77,7 +77,7 @@ func (m *Manager) connectPeer(ctx context.Context, endpoint string, opts connect
 		return mp, transport, identity, errDuplicateConnection
 	}
 	transport.MarkAuthorized()
-	if err := m.announceInterests(peer); err != nil {
+	if err := m.announceInterests(peer, identity); err != nil {
 		if !m.hasPeerConnection(mp) {
 			return mp, transport, identity, errDuplicateConnection
 		}
@@ -87,11 +87,11 @@ func (m *Manager) connectPeer(ctx context.Context, endpoint string, opts connect
 	if !m.hasPeerConnection(mp) {
 		return mp, transport, identity, errDuplicateConnection
 	}
-	m.announceSHIP(peer)
+	m.announceSHIP(peer, identity)
 	if !m.hasPeerConnection(mp) {
 		return mp, transport, identity, errDuplicateConnection
 	}
-	m.requestCatchUp(peer)
+	m.requestCatchUp(peer, identity)
 	return mp, transport, identity, nil
 }
 
@@ -151,11 +151,11 @@ func (m *Manager) handlePeerMessage(ctx context.Context, mp *MeshPeer, transport
 	}
 	if newlyAdmitted && mp.Direction == "inbound" {
 		transport.MarkAuthorized()
-		if announceErr := m.announceInterests(mp.Peer); announceErr != nil {
+		if announceErr := m.announceInterests(mp.Peer, identity); announceErr != nil {
 			m.logger.Warn("inbound peer interest announce failed", "peer", truncate(identity), "error", announceErr)
 		}
-		m.announceSHIP(mp.Peer)
-		m.requestCatchUp(mp.Peer)
+		m.announceSHIP(mp.Peer, identity)
+		m.requestCatchUp(mp.Peer, identity)
 	}
 	return m.handleMessage(identity, senderPK, payload)
 }

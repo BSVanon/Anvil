@@ -339,6 +339,7 @@ func (d *Directory) removeStaleDomainLocked(topic, domain, currentIdentity strin
 // RemoveSHIPPeerByIdentity removes all SHIP registrations for a given identity.
 // Used by slash enforcement to deregister misbehaving peers.
 func (d *Directory) RemoveSHIPPeerByIdentity(identity string) {
+	identity = normalizeDirectoryIdentity(identity)
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
@@ -350,7 +351,7 @@ func (d *Directory) RemoveSHIPPeerByIdentity(identity string) {
 		if err := json.Unmarshal(iter.Value(), &entry); err != nil {
 			continue
 		}
-		if entry.IdentityPub == identity {
+		if normalizeDirectoryIdentity(entry.IdentityPub) == identity {
 			key := make([]byte, len(iter.Key()))
 			copy(key, iter.Key())
 			toDelete = append(toDelete, key)

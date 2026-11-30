@@ -12,7 +12,7 @@ type configBeforeCertificateGate struct {
 	Identity     IdentityConfig
 	Peers        PeersConfig
 	Mesh         MeshConfig
-	Foundry      MeshConfig
+	Foundry      DeprecatedMeshConfig
 	BSV          BSVConfig
 	ARC          ARCConfig
 	JungleBus    JungleBusConfig

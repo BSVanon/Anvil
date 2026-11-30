@@ -8,6 +8,10 @@ import (
 // MeshConfig defines Anvil mesh peering via go-sdk auth.Peer + WebSocket.
 type MeshConfig struct {
 	Seeds []string `toml:"seeds"` // WebSocket endpoints of seed peers
+	// Classes admit named receive-only peers with per-class topic and rate
+	// policy. Unlisted keeps this node out of public mesh discovery views.
+	Classes  []MeshClassConfig `toml:"classes"`
+	Unlisted bool              `toml:"unlisted"`
 	// PeerExchange advertises and dials authenticated heartbeat peer records.
 	PeerExchange     bool   `toml:"peer_exchange"`
 	AdvertiseURL     string `toml:"advertise_url"`
@@ -37,11 +41,28 @@ type MeshConfig struct {
 	MaxPeers int `toml:"max_peers"`
 }
 
+// DeprecatedMeshConfig retains the complete main-era [foundry] field shape so
+// legacy values and type errors decode identically. Finalization uses Seeds
+// only; policy remains exclusive to [mesh].
+type DeprecatedMeshConfig struct {
+	Seeds            []string `toml:"seeds"`
+	PeerExchange     bool     `toml:"peer_exchange"`
+	AdvertiseURL     string   `toml:"advertise_url"`
+	MaxExchangePeers int      `toml:"max_exchange_peers"`
+	AllowedPeers     []string `toml:"allowed_peers"`
+	MinBondSats      int      `toml:"min_bond_sats"`
+	BondCheckURL     string   `toml:"bond_check_url"`
+	LocalPubkeys     []string `toml:"local_pubkeys"`
+	RatePerSec       float64  `toml:"rate_per_sec"`
+	RateBurst        int      `toml:"rate_burst"`
+	MaxPeers         int      `toml:"max_peers"`
+}
+
 func defaultMeshConfig() MeshConfig {
 	return MeshConfig{PeerExchange: true, MaxExchangePeers: 8, MaxPeers: 64}
 }
 
-func finalizeMeshConfig(mesh *MeshConfig, deprecated MeshConfig) error {
+func finalizeMeshConfig(mesh *MeshConfig, deprecated DeprecatedMeshConfig) error {
 	// Merge deprecated [foundry] into [mesh] for backward compatibility.
 	if len(deprecated.Seeds) > 0 && len(mesh.Seeds) == 0 {
 		mesh.Seeds = deprecated.Seeds
@@ -56,6 +77,9 @@ func finalizeMeshConfig(mesh *MeshConfig, deprecated MeshConfig) error {
 		if err := validateMeshAdvertiseURL(mesh.AdvertiseURL); err != nil {
 			return fmt.Errorf("mesh.advertise_url: %w", err)
 		}
+	}
+	if err := finalizeMeshClasses(mesh); err != nil {
+		return err
 	}
 	return nil
 }

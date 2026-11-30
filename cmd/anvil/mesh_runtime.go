@@ -20,8 +20,22 @@ func startMeshNetworking(ctx context.Context, cfg *config.Config, manager *gossi
 	for _, seed := range cfg.Mesh.Seeds {
 		go manager.ConnectSeedWithReconnect(ctx, seed, 30*time.Second)
 	}
+	classDials := 0
+	for _, class := range cfg.Mesh.Classes {
+		for _, configuredPeer := range class.Peers {
+			identity, endpoint, err := config.ParseMeshClassPeer(configuredPeer)
+			if err != nil || endpoint == "" {
+				continue
+			}
+			classDials++
+			go manager.ConnectClassPeerWithReconnect(ctx, identity, endpoint, 30*time.Second)
+		}
+	}
 	if len(cfg.Mesh.Seeds) > 0 {
 		log.Printf("anvil mesh: connecting to %d seed peers (auto-reconnect enabled)", len(cfg.Mesh.Seeds))
+	}
+	if classDials > 0 {
+		log.Printf("anvil mesh: connecting to %d class peers (auto-reconnect enabled)", classDials)
 	}
 
 	startMeshListener(cfg, manager)

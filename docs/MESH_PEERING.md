@@ -60,6 +60,37 @@ max_exchange_peers = 8     # default; 0..64, with 0 meaning advertise only
 Anyone who can read the `mesh:heartbeat` topic can read its `mesh_url`. Do not
 advertise an address that is intended to remain confidential.
 
+## Unlisted nodes
+
+Set `unlisted = true` when this node should remain out of public mesh presence
+records while continuing to communicate with explicitly allowed members:
+
+```toml
+[mesh]
+unlisted = true
+allowed_peers = ["02...member-identity-key..."]
+```
+
+Current receivers retain recently observed unlisted identities for 12 hours so
+records learned before a disconnect remain suppressed. The retained
+disconnected history is capped at 4,096 identities; connected unlisted peers are
+never evicted to satisfy that cap. A residual limit remains: more than 4,096
+distinct identities churning within the 12-hour TTL can evict the oldest
+disconnected entry, which may make that identity visible again until it
+reconnects and announces the flag.
+
+`unlisted` suppresses mesh presence, not relayed data. Three limits are
+operator responsibilities:
+
+- canonical on-chain SHIP/SLAP advertisements are public chain data; when a
+  listed node becomes unlisted, revoke its existing advertisements according
+  to the protocol;
+- presence records published while the node was listed remain on other nodes
+  until their normal TTL expires;
+- API-posted envelopes signed with the node identity reveal that identity, so
+  application data that needs a separate identity must be signed with an
+  application key.
+
 ## Connection cap
 
 ```toml

@@ -45,6 +45,14 @@ func (tc *topicCache) get(summaryFn func() (map[string]int, map[string]int64)) (
 	return tc.counts, tc.latest
 }
 
+func (tc *topicCache) invalidate() {
+	tc.mu.Lock()
+	tc.updated = time.Time{}
+	tc.counts = nil
+	tc.latest = nil
+	tc.mu.Unlock()
+}
+
 // handleMeshStatus serves GET /mesh/status — a rich, public endpoint showing
 // live mesh activity. Designed to make a new node operator immediately see
 // that their node is alive, connected, and relaying data.
@@ -70,14 +78,17 @@ func (s *Server) handleMeshStatus(w http.ResponseWriter, r *http.Request) {
 		peers := s.gossipMgr.PeerList()
 		activity := s.gossipMgr.Activity()
 
-		result["mesh"] = map[string]interface{}{
-			"peers":       len(peers),
-			"peer_list":   peers,
+		mesh := map[string]interface{}{
+			"peers":       s.gossipMgr.PeerCount(),
 			"started_at":  activity.StartedAt,
 			"uptime_secs": activity.UptimeSecs,
 			"peer_cap":    s.gossipMgr.PeerCapStatus(),
 		}
-		if recent := s.gossipMgr.RecentConnections(10); len(recent) > 0 {
+		if !s.gossipMgr.Unlisted() {
+			mesh["peer_list"] = peers
+		}
+		result["mesh"] = mesh
+		if recent := s.gossipMgr.RecentPublicConnections(10); len(recent) > 0 {
 			result["recent_connections"] = recent
 		}
 		result["activity"] = map[string]interface{}{
@@ -96,7 +107,7 @@ func (s *Server) handleMeshStatus(w http.ResponseWriter, r *http.Request) {
 	// PublicTopicSummary so a private-only topic's name, count,
 	// and last-write time never appear here for any caller.
 	if s.envelopeStore != nil {
-		counts, latest := s.meshTopicCache.get(s.envelopeStore.PublicTopicSummary)
+		counts, latest := s.meshTopicCache.get(s.publicTopicSummary)
 
 		type topicInfo struct {
 			Topic    string `json:"topic"`

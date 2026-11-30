@@ -92,6 +92,47 @@ func (m *Manager) ConnectSeedWithReconnect(ctx context.Context, endpoint string,
 	}
 }
 
+// ConnectClassPeerWithReconnect maintains an identity-pinned receive-only
+// peer URL with the same reconnect behavior as a configured seed.
+func (m *Manager) ConnectClassPeerWithReconnect(ctx context.Context, identity, endpoint string, interval time.Duration) {
+	for {
+		if m.hasIdentityConnection(identity) {
+			if !waitSeedInterval(ctx, interval) {
+				return
+			}
+			continue
+		}
+		mp, transport, _, err := m.connectPeer(ctx, endpoint, connectPeerOptions{
+			expectedIdentity: identity,
+			dialTimeout:      10 * time.Second,
+		})
+		if err != nil {
+			if errors.Is(err, errSelfConnection) || errors.Is(err, errIdentityMismatch) {
+				m.logger.Warn("class peer configuration refused", "endpoint", endpoint, "peer", truncate(identity), "error", err)
+				return
+			}
+			if !waitSeedInterval(ctx, interval) {
+				return
+			}
+			continue
+		}
+		select {
+		case <-transport.Done():
+			reason := transport.CloseReason()
+			if reason == "" {
+				reason = "transport_closed"
+			}
+			m.removeMeshPeerWithReason(mp, reason)
+		case <-ctx.Done():
+			m.removeMeshPeerWithReason(mp, "context_cancelled")
+			return
+		}
+		if !waitSeedInterval(ctx, interval) {
+			return
+		}
+	}
+}
+
 func (m *Manager) identitySupportsExactRemoval(identity string) bool {
 	m.mu.RLock()
 	_, ok := m.duplicateSafePeers[identity]

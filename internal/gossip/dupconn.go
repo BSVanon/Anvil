@@ -132,7 +132,7 @@ func (m *Manager) bindPeerIdentity(candidate *MeshPeer, identityPK *ec.PublicKey
 		m.closeDetachedPeer(loser, "duplicate_connection", peerCount)
 	}
 	if target, ok := m.admittedPeer(identity); kept == existing && ok && target.peer == kept.Peer {
-		go func() { _ = m.announceInterests(target.peer) }()
+		go func() { _ = m.announceInterests(target.peer, identity) }()
 	}
 	if candidate != kept {
 		return false, errDuplicateConnection
@@ -233,6 +233,7 @@ func (m *Manager) clearPeerRateIfDisconnected(identity string) {
 	m.peerRateMu.Lock()
 	delete(m.peerRates, identity)
 	m.peerRateMu.Unlock()
+	m.clearClassPeerState(identity)
 }
 
 func (m *Manager) removeMeshPeerWithReason(target *MeshPeer, reason string) {

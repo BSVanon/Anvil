@@ -1,7 +1,6 @@
 package gossip
 
 import (
-	"context"
 	"encoding/json"
 	"strings"
 
@@ -35,7 +34,7 @@ func (m *Manager) BroadcastHomeAck(recipient string, ids []string) {
 
 func (m *Manager) onHomeAck(sender string, raw json.RawMessage) error {
 	policy := m.messagingPolicySnapshot()
-	if !m.privateHomesEnabledForPolicy(policy) || !m.allowlist.allows(sender) || len(raw) > maxHomeAckPayload {
+	if !m.privateHomesEnabledForPolicy(policy) || !m.allowlist.isMember(sender) || len(raw) > maxHomeAckPayload {
 		return nil
 	}
 	var ack HomeAckPayload
@@ -65,6 +64,9 @@ func (m *Manager) onHomeAck(sender string, raw json.RawMessage) error {
 }
 
 func (m *Manager) announcePrivateHomeAcks(target peerSendTarget, pacer *homeControlPacer) {
+	if !m.allowPeerSend(target.identity, sendHomeRecord) {
+		return
+	}
 	policy := m.messagingPolicySnapshot()
 	if m.msgStore == nil || !m.privateHomesEnabledForPolicy(policy) {
 		return
@@ -83,7 +85,7 @@ func (m *Manager) announcePrivateHomeAcks(target peerSendTarget, pacer *homeCont
 				if encodeErr != nil || len(payload) > maxHomeAckPayload {
 					return encodeErr
 				}
-				return target.peer.ToPeer(context.Background(), payload, target.identityPK, 5000)
+				return m.sendApplication(target.identity, sendHomeRecord, target.peer, target.identityPK, payload)
 			})
 			if err != nil {
 				return err

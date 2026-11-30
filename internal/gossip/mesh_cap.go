@@ -41,6 +41,9 @@ func (m *Manager) meshCapExemptLocked(peer *MeshPeer, bondSats int) bool {
 	if peer.seed {
 		return true
 	}
+	if m.isClassPeer(peerIdentity(peer)) {
+		return true
+	}
 	if m.allowlist.enabled() {
 		return true
 	}

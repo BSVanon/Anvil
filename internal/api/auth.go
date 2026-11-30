@@ -126,7 +126,7 @@ func (s *Server) latestVisibleEnvelope(topic string, isAuthed bool) *envelope.En
 		}
 		return nil
 	}
-	envs, _ := s.envelopeStore.QueryPublicExactTopic(topic, 1, 0)
+	envs, _ := s.queryPublicEnvelopes(topic, 1, 0)
 	if len(envs) > 0 {
 		return envs[0]
 	}

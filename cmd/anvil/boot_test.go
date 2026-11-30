@@ -69,6 +69,9 @@ type bootNode struct {
 	meshListen string
 	apiListen  string
 	configPath string
+	dataDir    string
+	identity   string
+	wif        string
 	output     lockedBuffer
 	cmd        *exec.Cmd
 	done       chan struct{}
@@ -81,6 +84,10 @@ func newBootNode(t *testing.T, name, seed string) *bootNode {
 	t.Helper()
 	meshListen := freeLoopbackAddress(t)
 	apiListen := freeLoopbackAddress(t)
+	key, err := ec.NewPrivateKey()
+	if err != nil {
+		t.Fatalf("generate identity: %v", err)
+	}
 	dataDir := filepath.Join(t.TempDir(), name)
 	for _, subdir := range []string{"headers", "envelopes", "overlay", "wallet", "invoices", "proofs", "mesh"} {
 		if err := os.MkdirAll(filepath.Join(dataDir, subdir), 0755); err != nil {
@@ -105,18 +112,18 @@ func newBootNode(t *testing.T, name, seed string) *bootNode {
 	if err := os.WriteFile(configPath, []byte(config), 0600); err != nil {
 		t.Fatalf("write config: %v", err)
 	}
-	return &bootNode{meshListen: meshListen, apiListen: apiListen, configPath: configPath, done: make(chan struct{}), cmd: exec.Command(os.Args[0], "-test.run=^$"), exitErr: nil}
+	return &bootNode{
+		meshListen: meshListen, apiListen: apiListen, configPath: configPath, dataDir: dataDir,
+		identity: fmt.Sprintf("%x", key.PubKey().Compressed()), wif: key.Wif(),
+		done: make(chan struct{}), cmd: exec.Command(os.Args[0], "-test.run=^$"), exitErr: nil,
+	}
 }
 
 func (n *bootNode) start(t *testing.T) {
 	t.Helper()
 	n.cmd.Env = environmentWithout("ANVIL_TEST_RUN_MAIN", "ANVIL_TEST_CONFIG", "ANVIL_IDENTITY_WIF")
 	n.cmd.Env = append(n.cmd.Env, "ANVIL_TEST_RUN_MAIN=1", "ANVIL_TEST_CONFIG="+n.configPath)
-	key, err := ec.NewPrivateKey()
-	if err != nil {
-		t.Fatalf("generate identity: %v", err)
-	}
-	n.cmd.Env = append(n.cmd.Env, "ANVIL_IDENTITY_WIF="+key.Wif())
+	n.cmd.Env = append(n.cmd.Env, "ANVIL_IDENTITY_WIF="+n.wif)
 	n.cmd.Stdout = &n.output
 	n.cmd.Stderr = &n.output
 	if err := n.cmd.Start(); err != nil {

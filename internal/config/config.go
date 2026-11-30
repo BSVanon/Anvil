@@ -7,26 +7,26 @@ import (
 )
 
 type Config struct {
-	Node         NodeConfig         `toml:"node"`
-	Identity     IdentityConfig     `toml:"identity"`
-	Peers        PeersConfig        `toml:"peers"`
-	Mesh         MeshConfig         `toml:"mesh"`
-	Foundry      MeshConfig         `toml:"foundry"` // deprecated alias — use [mesh]
-	BSV          BSVConfig          `toml:"bsv"`
-	ARC          ARCConfig          `toml:"arc"`
-	JungleBus    JungleBusConfig    `toml:"junglebus"`
-	Overlay      OverlayConfig      `toml:"overlay"`
-	Envelopes    EnvelopeConfig     `toml:"envelopes"`
-	Messaging    MessagingConfig    `toml:"messaging"`
-	Mempool      MempoolConfig      `toml:"mempool"`
-	API          APIConfig          `toml:"api"`
-	Capabilities CapabilitiesConfig `toml:"capabilities"`
-	Gateway      GatewayConfig      `toml:"gateway"`
-	Content      ContentConfig      `toml:"content"`
-	CertGate     CertGateConfig     `toml:"certgate"`
-	Providers    ProvidersConfig    `toml:"providers"`
-	Spent        SpentConfig        `toml:"spent"`
-	Warnings     []string           `toml:"-"`
+	Node         NodeConfig           `toml:"node"`
+	Identity     IdentityConfig       `toml:"identity"`
+	Peers        PeersConfig          `toml:"peers"`
+	Mesh         MeshConfig           `toml:"mesh"`
+	Foundry      DeprecatedMeshConfig `toml:"foundry"` // deprecated seeds-only alias — use [mesh]
+	BSV          BSVConfig            `toml:"bsv"`
+	ARC          ARCConfig            `toml:"arc"`
+	JungleBus    JungleBusConfig      `toml:"junglebus"`
+	Overlay      OverlayConfig        `toml:"overlay"`
+	Envelopes    EnvelopeConfig       `toml:"envelopes"`
+	Messaging    MessagingConfig      `toml:"messaging"`
+	Mempool      MempoolConfig        `toml:"mempool"`
+	API          APIConfig            `toml:"api"`
+	Capabilities CapabilitiesConfig   `toml:"capabilities"`
+	Gateway      GatewayConfig        `toml:"gateway"`
+	Content      ContentConfig        `toml:"content"`
+	CertGate     CertGateConfig       `toml:"certgate"`
+	Providers    ProvidersConfig      `toml:"providers"`
+	Spent        SpentConfig          `toml:"spent"`
+	Warnings     []string             `toml:"-"`
 }
 
 // addWarning records a configuration advisory once, preserving first-seen

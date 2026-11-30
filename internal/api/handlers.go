@@ -166,7 +166,7 @@ func (s *Server) handleQueryData(w http.ResponseWriter, r *http.Request) {
 		// The public exact-topic index contains neither private envelopes nor
 		// subtopics. The caller's limit therefore bounds storage work without
 		// making private writes observable through count or latency.
-		envs, err = s.envelopeStore.QueryPublicExactTopic(topic, limit, since)
+		envs, err = s.queryPublicEnvelopes(topic, limit, since)
 	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, fmt.Sprintf("query error: %v", err))
@@ -254,6 +254,15 @@ func (s *Server) handleOverlayLookup(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, fmt.Sprintf("lookup error: %v", err))
 		return
+	}
+	if s.gossipMgr != nil {
+		visible := peers[:0]
+		for _, peer := range peers {
+			if s.gossipMgr.PublicIdentityAllowed(peer.IdentityPub) {
+				visible = append(visible, peer)
+			}
+		}
+		peers = visible
 	}
 
 	writeJSON(w, http.StatusOK, map[string]interface{}{

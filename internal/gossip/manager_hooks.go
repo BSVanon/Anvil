@@ -14,6 +14,23 @@ func (m *Manager) SetOnEnvelopeHook(fn func(*envelope.Envelope)) {
 	}
 }
 
+// SetPresencePurgeHook registers cache invalidation performed after a newly
+// known unlisted identity's stored presence records have been removed.
+func (m *Manager) SetPresencePurgeHook(fn func()) {
+	m.presencePurgeMu.Lock()
+	m.presencePurgeHook = fn
+	m.presencePurgeMu.Unlock()
+}
+
+func (m *Manager) notifyPresencePurged() {
+	m.presencePurgeMu.RLock()
+	hook := m.presencePurgeHook
+	m.presencePurgeMu.RUnlock()
+	if hook != nil {
+		hook()
+	}
+}
+
 // PeerCount returns the number of connected mesh peers.
 func (m *Manager) PeerCount() int {
 	m.mu.RLock()

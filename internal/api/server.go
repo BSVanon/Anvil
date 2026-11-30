@@ -203,7 +203,7 @@ func NewServer(cfg ServerConfig) *Server {
 		cfg.TrustProxy,
 		cfg.TrustProxyHops,
 	)
-	resolver := NewTopicMonetizationResolver(cfg.EnvelopeStore)
+	resolver := newTopicMonetizationResolver(cfg.EnvelopeStore, cfg.GossipMgr)
 	pg := newServerPaymentGate(cfg, resolver)
 	tg := NewTokenGate(resolver, cfg.AllowTokenGating)
 	logger := cfg.Logger
@@ -267,6 +267,9 @@ func NewServer(cfg ServerConfig) *Server {
 		s.msgStore.SetOnStoredMessage(s.NotifyMessage)
 	}
 	s.wirePrivateHomeRevocations()
+	if s.gossipMgr != nil {
+		s.gossipMgr.SetPresencePurgeHook(s.meshTopicCache.invalidate)
+	}
 	s.routes()
 	return s
 }

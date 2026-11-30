@@ -21,6 +21,7 @@ type ConnectionEvent struct {
 	ConnectedAt  string `json:"connected_at,omitempty"`
 	DurationSecs int    `json:"duration_secs,omitempty"`
 	Reason       string `json:"reason,omitempty"`
+	publicHidden bool
 }
 
 // ConnectionLog appends peer lifecycle events to a durable JSONL file and
@@ -51,6 +52,21 @@ func NewConnectionLog(path string, maxRecent int) (*ConnectionLog, error) {
 func (l *ConnectionLog) Record(event ConnectionEvent) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if !event.publicHidden && event.Identity == "" && event.Endpoint != "" {
+		for _, retained := range l.recent {
+			if retained.publicHidden && retained.Endpoint == event.Endpoint {
+				event.publicHidden = true
+				break
+			}
+		}
+	}
+	if event.publicHidden && event.Endpoint != "" {
+		for i := range l.recent {
+			if l.recent[i].Endpoint == event.Endpoint {
+				l.recent[i].publicHidden = true
+			}
+		}
+	}
 
 	if event.Timestamp == "" {
 		event.Timestamp = time.Now().UTC().Format(time.RFC3339)
@@ -67,6 +83,31 @@ func (l *ConnectionLog) Record(event ConnectionEvent) {
 	l.recent = append(l.recent, event)
 	if len(l.recent) > l.maxRecent {
 		l.recent = append([]ConnectionEvent(nil), l.recent[len(l.recent)-l.maxRecent:]...)
+	}
+}
+
+// HideIdentity permanently marks retained public history for identity and its
+// endpoint. Recent still returns the unchanged operator records.
+func (l *ConnectionLog) HideIdentity(identity string) {
+	if l == nil {
+		return
+	}
+	identity = normalizeIdentity(identity)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	hiddenEndpoints := make(map[string]struct{})
+	for i := range l.recent {
+		if normalizeIdentity(l.recent[i].Identity) == identity {
+			l.recent[i].publicHidden = true
+			if l.recent[i].Endpoint != "" {
+				hiddenEndpoints[l.recent[i].Endpoint] = struct{}{}
+			}
+		}
+	}
+	for i := range l.recent {
+		if _, hidden := hiddenEndpoints[l.recent[i].Endpoint]; hidden {
+			l.recent[i].publicHidden = true
+		}
 	}
 }
 
@@ -89,6 +130,11 @@ func (m *Manager) recordConnectionEvent(event ConnectionEvent) {
 	if m.connLog == nil || event.Event == "" {
 		return
 	}
+	m.presenceMu.RLock()
+	defer m.presenceMu.RUnlock()
+	if event.Identity != "" && m.knownUnlistedIdentity(event.Identity) {
+		event.publicHidden = true
+	}
 	m.connLog.Record(event)
 }
 
@@ -97,6 +143,26 @@ func (m *Manager) RecentConnections(limit int) []ConnectionEvent {
 		return nil
 	}
 	return m.connLog.Recent(limit)
+}
+
+// RecentPublicConnections filters privacy per event. RecentConnections keeps
+// the unfiltered operator view for the admin API.
+func (m *Manager) RecentPublicConnections(limit int) []ConnectionEvent {
+	if m == nil || m.connLog == nil || m.Unlisted() {
+		return nil
+	}
+	events := m.connLog.Recent(0)
+	public := events[:0]
+	for _, event := range events {
+		if event.publicHidden {
+			continue
+		}
+		public = append(public, event)
+	}
+	if limit > 0 && len(public) > limit {
+		public = public[len(public)-limit:]
+	}
+	return append([]ConnectionEvent(nil), public...)
 }
 
 func (m *Manager) notePeerIdentity(identity string) {

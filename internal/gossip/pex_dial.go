@@ -53,6 +53,7 @@ func (m *Manager) exchangeCandidates(now time.Time) []*peerCandidate {
 		}
 	}
 	m.mu.RUnlock()
+	unlisted := m.unlistedIdentitySnapshot()
 
 	m.pex.mu.Lock()
 	defer m.pex.mu.Unlock()
@@ -75,7 +76,8 @@ func (m *Manager) exchangeCandidates(now time.Time) []*peerCandidate {
 	}
 	eligible := make([]*peerCandidate, 0, len(m.pex.candidates))
 	for _, candidate := range m.pex.candidates {
-		if candidate.Dialing || !freshPeerAdvert(candidate.AdvertisedAt, now) || now.Before(candidate.NextTry) {
+		_, hidden := unlisted[normalizeIdentity(candidate.Identity)]
+		if candidate.Dialing || hidden || !freshPeerAdvert(candidate.AdvertisedAt, now) || now.Before(candidate.NextTry) {
 			continue
 		}
 		if candidate.Identity == m.localIdentity || !m.allowlist.allows(candidate.Identity) {
@@ -104,6 +106,9 @@ func (m *Manager) exchangeCandidates(now time.Time) []*peerCandidate {
 }
 
 func (m *Manager) dialExchangeCandidate(ctx context.Context, candidate *peerCandidate) {
+	if m.peerUnlisted(candidate.Identity) {
+		return
+	}
 	closedMode := m.allowlist != nil && m.allowlist.enabled()
 	mp, transport, _, err := m.connectPeer(ctx, candidate.URL, connectPeerOptions{
 		expectedIdentity: candidate.Identity,

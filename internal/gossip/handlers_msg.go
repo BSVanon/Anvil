@@ -163,7 +163,7 @@ func (m *Manager) ForwardMessage(msg *messaging.Message) int {
 		return 0
 	}
 
-	return m.sendPayloadToTargets(payload, m.selectedForwardPeers(msg.Recipient, ""))
+	return m.sendPayloadToTargets(payload, m.selectedForwardPeers(msg.Recipient, ""), sendMessage)
 }
 
 func (m *Manager) signedForwardPayload(msg *messaging.Message) MsgForwardPayload {

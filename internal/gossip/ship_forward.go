@@ -1,7 +1,6 @@
 package gossip
 
 import (
-	"context"
 	"strings"
 	"time"
 )
@@ -14,6 +13,9 @@ const defaultSHIPForwardWindow = 10 * time.Minute
 const maxSHIPForwarded = 10000 // matches the default cap for the other gossip dedup sets
 
 func (m *Manager) storeAndSelectSHIP(entries []SHIPPeerInfo) (int, []SHIPPeerInfo) {
+	m.presenceMu.RLock()
+	defer m.presenceMu.RUnlock()
+
 	added := 0
 	forward := make([]SHIPPeerInfo, 0, len(entries))
 	now := time.Now()
@@ -21,10 +23,15 @@ func (m *Manager) storeAndSelectSHIP(entries []SHIPPeerInfo) (int, []SHIPPeerInf
 		if entry.IdentityPub == "" || entry.Domain == "" || entry.Topic == "" {
 			continue
 		}
+		canonical, ok := canonicalIdentity(entry.IdentityPub)
+		if !ok || m.peerUnlisted(canonical) {
+			continue
+		}
+		entry.IdentityPub = canonical
 		// The directory refresh happens for every valid arrival, even when the
 		// forwarding window suppresses that entry on this pass.
 		if err := m.overlayDir.AddSHIPPeerFromGossip(
-			entry.IdentityPub, entry.Domain, entry.NodeName, entry.Version, entry.Topic,
+			canonical, entry.Domain, entry.NodeName, entry.Version, entry.Topic,
 		); err == nil {
 			added++
 			if m.markSHIPForwarded(entry, now) {
@@ -33,7 +40,7 @@ func (m *Manager) storeAndSelectSHIP(entries []SHIPPeerInfo) (int, []SHIPPeerInf
 		}
 		if entry.Version != "" {
 			m.mu.Lock()
-			if peer, ok := m.peers[entry.IdentityPub]; ok {
+			if peer, ok := m.peers[canonical]; ok {
 				peer.Version = entry.Version
 			}
 			m.mu.Unlock()
@@ -44,12 +51,35 @@ func (m *Manager) storeAndSelectSHIP(entries []SHIPPeerInfo) (int, []SHIPPeerInf
 
 // forwardSHIPToAll forwards SHIP sync to all peers except the sender.
 func (m *Manager) forwardSHIPToAll(senderPK string, payload SHIPSyncPayload) {
+	m.presenceMu.RLock()
+	defer m.presenceMu.RUnlock()
+
+	canonical := make([]SHIPPeerInfo, 0, len(payload.Peers))
+	for _, entry := range payload.Peers {
+		identity, ok := canonicalIdentity(entry.IdentityPub)
+		if !ok || m.peerUnlisted(identity) {
+			continue
+		}
+		entry.IdentityPub = identity
+		canonical = append(canonical, entry)
+	}
+	if len(canonical) == 0 {
+		return
+	}
+	payload.Peers = canonical
 	encoded, err := Encode(MsgSHIPSync, payload)
 	if err != nil {
 		return
 	}
-	for _, peer := range m.admittedPeers(senderPK) {
-		_ = peer.peer.ToPeer(context.Background(), encoded, peer.identityPK, 5000)
+	targets := m.admittedPeers(senderPK)
+	if m.unlisted {
+		targets = m.memberSendPeers(senderPK)
+	}
+	for _, peer := range targets {
+		if !m.allowPeerSend(peer.identity, sendSHIP) {
+			continue
+		}
+		_ = m.sendApplication(peer.identity, sendSHIP, peer.peer, peer.identityPK, encoded)
 	}
 }
 

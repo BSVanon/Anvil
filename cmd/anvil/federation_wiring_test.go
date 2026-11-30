@@ -153,6 +153,25 @@ func TestWireV3Federation_NamedPeersWithPublicURLStillNoAdvertiser(t *testing.T)
 	}
 }
 
+func TestWireV3Federation_UnlistedNeverCreatesCanonicalAdvertiser(t *testing.T) {
+	eng := newSyncConfigTestEngine([]string{"tm_ship", "tm_slap", "tm_uhrp"}, nil, nil)
+	cfg := &config.Config{}
+	cfg.Overlay.EnableGASPSync = true
+	cfg.Overlay.SHIPTrackers = []string{"http://127.0.0.1:1"}
+	cfg.Overlay.SLAPTrackers = []string{"http://127.0.0.1:1"}
+	cfg.Node.PublicURL = "https://node.invalid"
+	cfg.Mesh.Unlisted = true
+
+	t.Cleanup(wireV3Federation(cfg, eng, nil, nil, nil, nil, nil, newFederationTestLogger()))
+
+	if eng.Advertiser != nil {
+		t.Fatalf("Advertiser = %v, want nil for an unlisted node", eng.Advertiser)
+	}
+	if eng.LookupResolver == nil || len(eng.SyncConfiguration) != 3 {
+		t.Fatal("unlisted mode disabled inbound federation or GASP sync")
+	}
+}
+
 // TestWireV3Federation_NamedPeersSanitizesBlankEntries is the mutation check
 // for named_peers: blank/whitespace-only entries must not count as
 // "named_peers is set", mirroring allowed_peers' own sanitization

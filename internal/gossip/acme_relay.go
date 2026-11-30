@@ -11,7 +11,6 @@ package gossip
 // contract.
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"sync"
@@ -109,8 +108,9 @@ func (m *Manager) onACMEChallenge(senderPKHex string, raw json.RawMessage) error
 // *MeshPeer it needs, copied out while m.mu is held, so the send loop
 // below never touches m.peers or needs the lock again.
 type acmeChallengeEligiblePeer struct {
-	conn *auth.Peer
-	id   *ec.PublicKey
+	conn     *auth.Peer
+	id       *ec.PublicKey
+	identity string
 }
 
 // BroadcastACMEChallenge sends one ACME challenge cache entry to every
@@ -173,10 +173,10 @@ func (m *Manager) BroadcastACMEChallenge(key string, value []byte, expires time.
 			continue
 		}
 		identityHex := fmt.Sprintf("%x", peer.IdentityPK.Compressed())
-		if !m.allowlist.allows(identityHex) {
+		if !m.allowlist.allows(identityHex) || !m.allowPeerSend(identityHex, sendACME) {
 			continue
 		}
-		eligible = append(eligible, acmeChallengeEligiblePeer{conn: peer.Peer, id: peer.IdentityPK})
+		eligible = append(eligible, acmeChallengeEligiblePeer{conn: peer.Peer, id: peer.IdentityPK, identity: identityHex})
 	}
 	m.mu.RUnlock()
 
@@ -186,7 +186,10 @@ func (m *Manager) BroadcastACMEChallenge(key string, value []byte, expires time.
 	for _, p := range eligible {
 		go func(p acmeChallengeEligiblePeer) {
 			defer wg.Done()
-			if err := p.conn.ToPeer(context.Background(), payload, p.id, 5000); err == nil {
+			if !m.allowPeerSend(p.identity, sendACME) {
+				return
+			}
+			if err := m.sendApplication(p.identity, sendACME, p.conn, p.id, payload); err == nil {
 				sent.Add(1)
 			}
 		}(p)

@@ -1,7 +1,6 @@
 package gossip
 
 import (
-	"context"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -40,7 +39,7 @@ func (m *Manager) snapshotAllowedPeers(source string, identities map[string]stru
 		if !admittedPrimaryLocked(identity, peer) || identity == source || identity == own {
 			continue
 		}
-		if m.allowlist == nil || !m.allowlist.allows(identity) || requireCapability && peer.privateHomeVersion < privateHomeProtocolVersion {
+		if m.allowlist == nil || !m.allowlist.isMember(identity) || requireCapability && peer.privateHomeVersion < privateHomeProtocolVersion {
 			continue
 		}
 		if identities != nil {
@@ -106,10 +105,13 @@ func (m *Manager) forEachTargetConcurrent(targets []peerSendTarget, fn func(peer
 	wait.Wait()
 }
 
-func (m *Manager) sendPayloadToTargets(payload []byte, targets []peerSendTarget) int {
+func (m *Manager) sendPayloadToTargets(payload []byte, targets []peerSendTarget, path sendPath) int {
 	var sent atomic.Int64
 	m.forEachTargetConcurrent(targets, func(target peerSendTarget) {
-		if target.peer.ToPeer(context.Background(), payload, target.identityPK, 5000) == nil {
+		if !m.allowPeerSend(target.identity, path) {
+			return
+		}
+		if m.sendApplication(target.identity, path, target.peer, target.identityPK, payload) == nil {
 			sent.Add(1)
 		}
 	})
@@ -117,7 +119,7 @@ func (m *Manager) sendPayloadToTargets(payload []byte, targets []peerSendTarget)
 }
 
 func (m *Manager) sendToAllowedPeers(payload []byte, source string, identities map[string]struct{}) int {
-	return m.sendPayloadToTargets(payload, m.snapshotAllowedPeers(source, identities, false))
+	return m.sendPayloadToTargets(payload, m.snapshotAllowedPeers(source, identities, false), sendHomeRecord)
 }
 
 // CanApplyPrivateHomeClaim rejects a local claim when one of its currently
@@ -170,13 +172,13 @@ func (m *Manager) selectedForwardPeers(recipient, source string) []peerSendTarge
 			continue
 		}
 		if claimVersion > 0 {
-			if m.allowlist == nil || !m.allowlist.enabled() || !m.allowlist.allows(identity) {
+			if m.allowlist == nil || !m.allowlist.enabled() || !m.allowlist.isMember(identity) {
 				continue
 			}
 			if peer.privateHomeVersion < privateHomeProtocolVersion || peer.appliedHomeClaims[recipient] < claimVersion {
 				continue
 			}
-		} else if m.allowlist != nil && !m.allowlist.allows(identity) {
+		} else if m.allowlist != nil && m.allowlist.enabled() && !m.allowlist.isMember(identity) {
 			continue
 		}
 		if containsHome(homes, identity) {

@@ -10,15 +10,25 @@ import (
 // by examining the latest envelope. This is how the payment gate becomes
 // topic-aware without coupling to the full envelope store.
 type TopicMonetizationResolver struct {
-	store *envelope.Store
+	store      *envelope.Store
+	visibility publicEnvelopeVisibility
+}
+
+type publicEnvelopeVisibility interface {
+	HeartbeatFilteringActive() bool
+	PublicEnvelopeAllowed(*envelope.Envelope) bool
 }
 
 // NewTopicMonetizationResolver creates a resolver backed by the envelope store.
 func NewTopicMonetizationResolver(store *envelope.Store) *TopicMonetizationResolver {
+	return newTopicMonetizationResolver(store, nil)
+}
+
+func newTopicMonetizationResolver(store *envelope.Store, visibility publicEnvelopeVisibility) *TopicMonetizationResolver {
 	if store == nil {
 		return nil
 	}
-	return &TopicMonetizationResolver{store: store}
+	return &TopicMonetizationResolver{store: store, visibility: visibility}
 }
 
 // Resolve returns the monetization metadata for a topic, or nil if none.
@@ -40,8 +50,9 @@ func (r *TopicMonetizationResolver) Resolve(topic string) *envelope.Monetization
 	if err != nil {
 		return nil
 	}
+	filterHeartbeat := topic == heartbeatTopic && r.visibility != nil && r.visibility.HeartbeatFilteringActive()
 	for _, env := range envs {
-		if env.Private {
+		if env.Private || filterHeartbeat && !r.visibility.PublicEnvelopeAllowed(env) {
 			continue
 		}
 		return env.Monetization

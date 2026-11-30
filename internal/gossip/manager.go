@@ -87,6 +87,16 @@ type Manager struct {
 	// allowlist enforces [mesh] allowed_peers (nil/empty set = no
 	// restriction, today's behaviour)
 	allowlist *peerAllowlist
+	classes   *classPolicy
+	unlisted  bool
+
+	knownUnlistedMu    sync.Mutex
+	knownUnlisted      map[string]time.Time
+	knownUnlistedOrder []knownUnlistedEntry
+	knownUnlistedNow   func() time.Time
+	presenceMu         sync.RWMutex
+	presencePurgeMu    sync.RWMutex
+	presencePurgeHook  func()
 
 	// per-peer gossip rate limiting (loose defaults: 30/s burst 100)
 	peerRates  map[string]*peerRate
@@ -109,7 +119,8 @@ type Manager struct {
 
 	// topics to request catch-up for on peer connect
 	catchUpTopics []string
-	catchUpRounds map[string]int // tracks pagination rounds per "peer:topic" key
+	catchUpRounds map[string]int // tracks pagination rounds per peer/topic key
+	classCatchUp  map[string]struct{}
 
 	// local pubkeys used for SHIP re-announce filtering
 	localPubkeys map[string]struct{}
@@ -222,6 +233,7 @@ type MeshPeer struct {
 	exchange         bool         // opened by the peer-exchange dial loop
 	seed             bool         // opened from a configured [mesh] seeds entry
 	expectedIdentity string       // identity advertised for an exchange dial
+	unlisted         bool         // remote interest announcement requested privacy
 	lastFrameAt      atomic.Int64 // Unix nanoseconds; updated by the receive loop
 
 	// bondChecked and admitted are guarded by Manager.mu. admitted is the
@@ -277,6 +289,10 @@ type ManagerConfig struct {
 	// 64 when <= 0). Configured seeds, allow-listed peers, and peers with a
 	// verified bond are exempt and not counted — see mesh_cap.go.
 	MaxPeers int
+	// Classes are receive-only peer groups. Unlisted suppresses public mesh
+	// discovery while retaining explicit member connectivity.
+	Classes  []PeerClass
+	Unlisted bool
 }
 
 // NewManager creates a gossip manager backed by go-sdk auth.Peer.
@@ -304,7 +320,8 @@ func NewManager(cfg ManagerConfig) *Manager {
 		shipForwardWindow:  defaultSHIPForwardWindow,
 		shipForwarded:      make(map[string]time.Time),
 		bondChecker:        cfg.BondChecker,
-		allowlist:          newPeerAllowlist(cfg.AllowedPeers),
+		classes:            newClassPolicy(cfg.Classes),
+		unlisted:           cfg.Unlisted,
 		peerRates:          make(map[string]*peerRate),
 		homeRates:          make(map[string]*homeControlRate),
 		shipRates:          make(map[string]*shipSyncRate),
@@ -320,9 +337,11 @@ func NewManager(cfg ManagerConfig) *Manager {
 		identityRemovalAge: newIdentityRemovalOrder(),
 		maxPeers:           cfgMaxPeers(cfg.MaxPeers),
 	}
+	m.allowlist = newPeerAllowlist(cfg.AllowedPeers, m.classes)
 	m.startedAt = time.Now()
 	m.catchUpTopics = cfg.CatchUpTopics
 	m.catchUpRounds = make(map[string]int)
+	m.classCatchUp = make(map[string]struct{})
 	m.identityKey = cfg.IdentityKey
 	if cfg.IdentityKey != nil {
 		m.localIdentity = fmt.Sprintf("%x", cfg.IdentityKey.PubKey().Compressed())
@@ -355,6 +374,10 @@ func (m *Manager) ConnectPeer(ctx context.Context, endpoint string) error {
 // BroadcastEnvelope sends an envelope to all interested peers.
 // Called by the API layer when a new envelope is submitted via HTTP.
 func (m *Manager) BroadcastEnvelope(env *envelope.Envelope) {
+	m.broadcastEnvelopeTo(env, false, sendEnvelope)
+}
+
+func (m *Manager) broadcastEnvelopeTo(env *envelope.Envelope, membersOnly bool, path sendPath) {
 	// Respect no_gossip / private flags — neither is pushed to peers.
 	// (private additionally blocks the pull + unauthenticated read paths.)
 	if env.NoGossip || env.Private {
@@ -370,5 +393,5 @@ func (m *Manager) BroadcastEnvelope(env *envelope.Envelope) {
 	if err != nil {
 		return
 	}
-	m.forwardToInterested("", env.Topic, raw)
+	m.forwardToInterestedSet("", env.Topic, raw, membersOnly, path)
 }

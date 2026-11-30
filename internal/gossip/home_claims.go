@@ -88,6 +88,9 @@ func (m *Manager) announcePrivateHomes(peer *auth.Peer) {
 }
 
 func (m *Manager) announcePrivateHomesToTarget(target peerSendTarget) {
+	if !m.allowPeerSend(target.identity, sendHomeRecord) {
+		return
+	}
 	policy := m.messagingPolicySnapshot()
 	if !m.privateHomesEnabledForPolicy(policy) {
 		return
@@ -113,7 +116,7 @@ func (m *Manager) announcePrivateHomesToTarget(target peerSendTarget) {
 		if encodeErr != nil || len(payload) > maxHomeClaimPayload {
 			return encodeErr
 		}
-		if err := target.peer.ToPeer(context.Background(), payload, target.identityPK, 5000); err != nil {
+		if err := m.sendApplication(target.identity, sendHomeRecord, target.peer, target.identityPK, payload); err != nil {
 			return err
 		}
 		applied := make([]HomeApplied, 0, len(signed))
@@ -141,7 +144,7 @@ func (m *Manager) announcePrivateHomesToTarget(target peerSendTarget) {
 			if encodeErr != nil {
 				return encodeErr
 			}
-			if err := target.peer.ToPeer(context.Background(), payload, target.identityPK, 5000); err != nil {
+			if err := m.sendApplication(target.identity, sendHomeRecord, target.peer, target.identityPK, payload); err != nil {
 				return err
 			}
 		}
@@ -160,16 +163,19 @@ func (m *Manager) ResyncPrivateHomes() {
 }
 
 func (m *Manager) sendHomeStatus(target peerSendTarget, applied []HomeApplied) error {
+	if !m.allowPeerSend(target.identity, sendHomeRecord) {
+		return nil
+	}
 	payload, err := Encode(MsgHomeStatus, HomeStatusPayload{Version: privateHomeProtocolVersion, Applied: applied})
 	if err != nil {
 		return err
 	}
-	return target.peer.ToPeer(context.Background(), payload, target.identityPK, 5000)
+	return m.sendApplication(target.identity, sendHomeRecord, target.peer, target.identityPK, payload)
 }
 
 func (m *Manager) onHomeStatus(sender string, raw json.RawMessage) error {
 	policy := m.messagingPolicySnapshot()
-	if !m.privateHomesEnabledForPolicy(policy) || !m.allowlist.allows(sender) || len(raw) > maxHomeStatusPayload {
+	if !m.privateHomesEnabledForPolicy(policy) || !m.allowlist.isMember(sender) || len(raw) > maxHomeStatusPayload {
 		return nil
 	}
 	var status HomeStatusPayload
@@ -243,7 +249,7 @@ func (m *Manager) broadcastHomeRecords(records []messaging.PrivateHomeRecord, so
 
 func (m *Manager) onHomeClaim(sender string, raw json.RawMessage) error {
 	policy := m.messagingPolicySnapshot()
-	if !m.privateHomesEnabledForPolicy(policy) || !m.allowlist.allows(sender) || len(raw) > maxHomeClaimPayload {
+	if !m.privateHomesEnabledForPolicy(policy) || !m.allowlist.isMember(sender) || len(raw) > maxHomeClaimPayload {
 		return nil
 	}
 	var payload HomeClaimPayload
@@ -332,7 +338,7 @@ func (m *Manager) onPrivateHomeRecordChanged(member string, issuedAt int64) {
 
 func (m *Manager) onHomeRevoke(sender string, raw json.RawMessage) error {
 	policy := m.messagingPolicySnapshot()
-	if !m.privateHomesEnabledForPolicy(policy) || !m.allowlist.allows(sender) || len(raw) > 1024 || !m.allowHomeControl(sender, 1) {
+	if !m.privateHomesEnabledForPolicy(policy) || !m.allowlist.isMember(sender) || len(raw) > 1024 || !m.allowHomeControl(sender, 1) {
 		return nil
 	}
 	var revoke HomeRevokePayload

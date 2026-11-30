@@ -187,8 +187,8 @@ func wireV3Federation(
 
 	ctx, cancel := context.WithCancel(context.Background())
 
-	if closedNetwork {
-		log.Printf("v3 federation: named_peers set, SHIP/SLAP advertiser disabled (closed network — no on-chain ads)")
+	if closedNetwork || cfg.Mesh.Unlisted {
+		log.Printf("v3 federation: SHIP/SLAP advertiser disabled")
 	} else {
 		adv := federation.NewAdvertiser(nodeWallet.Wallet(), cfg.Node.PublicURL, shipStore, slapStore, anvilStore)
 		v3Eng.Advertiser = adv

@@ -15,6 +15,7 @@ api_listen = "0.0.0.0:9333"      # REST API — HTTPS when TLS configured
 # wif = ""                       # Set via ANVIL_IDENTITY_WIF env var, not here
 
 [mesh]
+unlisted = false                    # true: keep this node out of public peer lists
 seeds = [
   # "wss://peer1.example.com:8333",
 ]
@@ -38,6 +39,15 @@ max_peers = 64                     # cap on authenticated mesh peers; seeds/allo
 # authenticated identity public key is not listed here is refused right
 # after the handshake, before any of its messages are processed. Leave
 # unset (the default) to accept any peer, as today.
+# Receive-only peer classes admit named identities in addition to allowed_peers.
+# Only matching inbound envelope topics are accepted; no application data is
+# ever sent to a class peer. A dial URL, when present, must use wss://.
+# [[mesh.classes]]
+# name = "feed"
+# peers = ["0231600bb272175e990e1639cba5c8f0a8e8c820c7c1b446d2301b0950957f9f66@wss://peer.example.com/mesh"]
+# receive_topics = ["tm_", "anvil:catalog"]
+# rate_per_sec = 5
+# rate_burst = 50
 # Closed mode never derives advertise_url from public_url. It advertises only
 # an explicit URL and dials learned records only for allowed identities.
 # Learned, seed, and inbound sockets all pass the same identity, duplicate,

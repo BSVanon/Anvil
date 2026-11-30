@@ -15,10 +15,11 @@ const (
 
 // slashRecord tracks one bounded warning window against a peer.
 type slashRecord struct {
-	Warnings  []SlashWarningPayload
-	FirstWarn time.Time
-	reporters map[string]struct{}
-	order     *list.Element
+	Warnings        []SlashWarningPayload
+	FirstWarn       time.Time
+	reporters       map[string]struct{}
+	hiddenReporters map[string]struct{}
+	order           *list.Element
 }
 
 // slashTracker accumulates a bounded number of direct warnings per target.
@@ -38,10 +39,18 @@ func newSlashTracker() *slashTracker {
 // addWarning records at most one warning from a reporter in each target's
 // 48-hour window. It returns true once one reason has three direct reporters.
 func (st *slashTracker) addWarning(w SlashWarningPayload) bool {
-	return st.addWarningAt(w, time.Now())
+	return st.addWarningAtVisibility(w, time.Now(), false)
 }
 
 func (st *slashTracker) addWarningAt(w SlashWarningPayload, now time.Time) bool {
+	return st.addWarningAtVisibility(w, now, false)
+}
+
+func (st *slashTracker) addWarningHidden(w SlashWarningPayload) bool {
+	return st.addWarningAtVisibility(w, time.Now(), true)
+}
+
+func (st *slashTracker) addWarningAtVisibility(w SlashWarningPayload, now time.Time, publicHidden bool) bool {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 
@@ -49,6 +58,7 @@ func (st *slashTracker) addWarningAt(w SlashWarningPayload, now time.Time) bool 
 	if rec != nil && now.Sub(rec.FirstWarn) >= slashGracePeriod {
 		rec.Warnings = nil
 		rec.reporters = make(map[string]struct{})
+		rec.hiddenReporters = make(map[string]struct{})
 		rec.FirstWarn = now
 		st.oldest.MoveToBack(rec.order)
 	}
@@ -57,8 +67,9 @@ func (st *slashTracker) addWarningAt(w SlashWarningPayload, now time.Time) bool 
 			st.evictOldestLocked()
 		}
 		rec = &slashRecord{
-			FirstWarn: now,
-			reporters: make(map[string]struct{}),
+			FirstWarn:       now,
+			reporters:       make(map[string]struct{}),
+			hiddenReporters: make(map[string]struct{}),
 		}
 		rec.order = st.oldest.PushBack(w.Target)
 		st.records[w.Target] = rec
@@ -71,8 +82,24 @@ func (st *slashTracker) addWarningAt(w SlashWarningPayload, now time.Time) bool 
 	}
 	rec.reporters[w.Reporter] = struct{}{}
 	rec.Warnings = append(rec.Warnings, w)
+	if publicHidden {
+		rec.hiddenReporters[normalizeIdentity(w.Reporter)] = struct{}{}
+	}
 	count, reporters := st.countByReason(rec, w.Reason)
 	return count >= slashSpamThreshold && reporters >= slashSpamThreshold
+}
+
+func (st *slashTracker) hideIdentity(identity string) {
+	identity = normalizeIdentity(identity)
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	for target, rec := range st.records {
+		for _, warning := range rec.Warnings {
+			if normalizeIdentity(target) == identity || normalizeIdentity(warning.Reporter) == identity {
+				rec.hiddenReporters[normalizeIdentity(warning.Reporter)] = struct{}{}
+			}
+		}
+	}
 }
 
 func (st *slashTracker) evictOldestLocked() {
@@ -130,6 +157,26 @@ func (st *slashTracker) allActive() map[string][]SlashWarningPayload {
 		}
 		if len(rec.Warnings) > 0 {
 			result[target] = append([]SlashWarningPayload(nil), rec.Warnings...)
+		}
+	}
+	return result
+}
+
+func (st *slashTracker) allActivePublic() map[string][]SlashWarningPayload {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+
+	now := time.Now()
+	result := make(map[string][]SlashWarningPayload)
+	for target, rec := range st.records {
+		if now.Sub(rec.FirstWarn) >= slashGracePeriod {
+			st.deleteLocked(target, rec)
+			continue
+		}
+		for _, warning := range rec.Warnings {
+			if _, hidden := rec.hiddenReporters[normalizeIdentity(warning.Reporter)]; !hidden {
+				result[target] = append(result[target], warning)
+			}
 		}
 	}
 	return result

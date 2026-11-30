@@ -44,11 +44,19 @@ func (m *Manager) onSlashWarning(senderPK string, raw json.RawMessage) error {
 		return nil
 	}
 
+	m.presenceMu.RLock()
+	if m.knownUnlistedIdentity(w.Reporter) || m.knownUnlistedIdentity(w.Target) {
+		m.presenceMu.RUnlock()
+		m.slashWarningsDropped.Add(1)
+		return nil
+	}
+
 	// Dedup: use seen map to prevent gossip loops. Hash the warning payload.
 	warnHash := fmt.Sprintf("slash:%s:%s:%s:%d", w.Target, w.Reporter, w.Reason, w.Timestamp)
 	m.seenMu.Lock()
 	if _, seen := m.seen[warnHash]; seen {
 		m.seenMu.Unlock()
+		m.presenceMu.RUnlock()
 		m.IncrDuplicateArrival()
 		return nil
 	}
@@ -63,6 +71,7 @@ func (m *Manager) onSlashWarning(senderPK string, raw json.RawMessage) error {
 		"evidence", w.Evidence)
 
 	shouldDeregister := m.slashTracker.addWarning(w)
+	m.presenceMu.RUnlock()
 
 	if shouldDeregister {
 		m.logger.Warn("SLASH: peer deregistered after threshold exceeded",
@@ -97,16 +106,37 @@ func (m *Manager) broadcastSlashWarning(target string, reason SlashReason, evide
 		Reporter:  selfPK,
 	}
 
-	// Track locally too
-	shouldDeregister := m.slashTracker.addWarning(w)
+	// Select recipients while presence state is stable, then release the lock
+	// before network I/O. A selection made while listed may complete later;
+	// the transition deliberately does not hold a lock across sends.
+	m.presenceMu.RLock()
+	protected := m.knownUnlistedIdentity(w.Reporter) || m.knownUnlistedIdentity(w.Target)
+	shouldDeregister := false
+	if protected || m.Unlisted() {
+		shouldDeregister = m.slashTracker.addWarningHidden(w)
+	} else {
+		shouldDeregister = m.slashTracker.addWarning(w)
+	}
+	var recipients []admittedSendPeer
+	if !protected {
+		if m.Unlisted() {
+			recipients = m.memberSendPeers("")
+		} else {
+			recipients = m.admittedPeers("")
+		}
+	}
+	m.presenceMu.RUnlock()
 
 	payload, err := Encode(MsgSlashWarning, w)
 	if err != nil {
 		return
 	}
 
-	for _, peer := range m.admittedPeers("") {
-		_ = peer.peer.ToPeer(context.Background(), payload, peer.identityPK, 5000)
+	for _, peer := range recipients {
+		if !m.allowPeerSend(peer.identity, sendSlash) {
+			continue
+		}
+		_ = m.sendApplication(peer.identity, sendSlash, peer.peer, peer.identityPK, payload)
 	}
 
 	if shouldDeregister {
@@ -139,6 +169,14 @@ func (m *Manager) selfIdentity() string {
 // SlashWarnings returns active warnings for /stats exposure.
 func (m *Manager) SlashWarnings() map[string][]SlashWarningPayload {
 	return m.slashTracker.allActive()
+}
+
+// PublicSlashWarnings returns the warnings safe for public status routes.
+func (m *Manager) PublicSlashWarnings() map[string][]SlashWarningPayload {
+	if m == nil || m.Unlisted() {
+		return map[string][]SlashWarningPayload{}
+	}
+	return m.slashTracker.allActivePublic()
 }
 
 // SlashWarningsDropped returns warnings rejected because their reporter did

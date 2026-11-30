@@ -38,7 +38,7 @@ func (s *Server) handleListTopics(w http.ResponseWriter, r *http.Request) {
 		topicCounts = s.envelopeStore.Topics()
 		latestTimes = s.envelopeStore.LatestByTopic()
 	} else {
-		topicCounts, latestTimes = s.envelopeStore.PublicTopicSummary()
+		topicCounts, latestTimes = s.publicTopicSummary()
 	}
 
 	var topics []TopicInfo
@@ -92,10 +92,10 @@ func (s *Server) handleGetTopic(w http.ResponseWriter, r *http.Request) {
 			lastUpdated = envs[0].Timestamp
 		}
 	} else {
-		counts, latest := s.envelopeStore.PublicTopicSummary()
+		counts, latest := s.publicTopicSummary()
 		count = counts[topic]
 		lastUpdated = latest[topic]
-		envs, _ = s.envelopeStore.QueryPublicExactTopic(topic, 1, 0)
+		envs, _ = s.queryPublicEnvelopes(topic, 1, 0)
 	}
 	if count == 0 {
 		writeError(w, http.StatusNotFound, "topic not found")
@@ -171,7 +171,6 @@ func (s *Server) handleGetIdentity(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "pubkey must be 66-char compressed hex")
 		return
 	}
-
 	// A private identity: envelope is hidden from unauthenticated callers
 	// (returns the same 404 as no identity).
 	env := s.latestVisibleEnvelope("identity:"+pubkey, s.isAuthed(r))

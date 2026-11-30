@@ -4,7 +4,6 @@ package gossip
 // Split from manager.go for file size discipline.
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"sort"
@@ -27,7 +26,7 @@ var errPeerInterestsLimit = errors.New("peer interests exceed limits")
 // the new entry replaces any existing entry for that domain+topic.
 // This ensures restarts and reconnects fully refresh the directory.
 func (m *Manager) onSHIPSync(senderPK string, raw json.RawMessage) error {
-	if m.overlayDir == nil {
+	if m.overlayDir == nil || m.isClassPeer(senderPK) {
 		return nil
 	}
 	if !m.allowPeerSHIPSync(senderPK) {
@@ -61,16 +60,23 @@ func (m *Manager) handleMessage(senderPKHex string, senderPK *ec.PublicKey, payl
 		m.logger.Warn("invalid mesh message", "error", err)
 		return nil
 	}
+	if m.isClassPeer(senderPKHex) && classApplicationMessage(msg.Type) && !m.takeClassApplicationFrame(senderPKHex) {
+		return nil
+	}
+	if !m.allowClassReceive(senderPKHex, msg.Type) {
+		return nil
+	}
 
 	switch msg.Type {
 	case MsgData:
-		return m.onData(senderPKHex, msg.Data)
+		_, err := m.onDataAfterClassRate(senderPKHex, msg.Data, true)
+		return err
 	case MsgTopics:
 		return m.onTopics(senderPKHex, msg.Data)
 	case MsgDataRequest:
 		return m.onDataRequest(senderPKHex, senderPK, msg.Data)
 	case MsgDataResponse:
-		return m.onDataResponse(senderPKHex, senderPK, msg.Data)
+		return m.onDataResponseAfterClassRate(senderPKHex, senderPK, msg.Data)
 	case MsgSHIPSync:
 		return m.onSHIPSync(senderPKHex, msg.Data)
 	case MsgSlashWarning:
@@ -99,15 +105,39 @@ func (m *Manager) handleMessage(senderPKHex string, senderPK *ec.PublicKey, payl
 
 // onData handles an incoming data envelope from a peer.
 func (m *Manager) onData(senderPK string, raw json.RawMessage) error {
-	// Gossip rate limit — loose (30/s burst 100). Drop silently, don't slash.
-	if !m.allowPeerMessage(senderPK) {
-		m.logger.Debug("peer rate-limited, dropping envelope", "peer", truncate(senderPK))
+	if m.isClassPeer(senderPK) && !m.takeClassApplicationFrame(senderPK) {
 		return nil
+	}
+	_, err := m.onDataAfterClassRate(senderPK, raw, true)
+	return err
+}
+
+type dataDisposition uint8
+
+const (
+	dataRejected dataDisposition = iota
+	dataAccepted
+	dataOffTopic
+)
+
+func (m *Manager) onDataAfterClassRate(senderPK string, raw json.RawMessage, countClass bool) (dataDisposition, error) {
+	// Gossip rate limit — loose (30/s burst 100). Drop silently, don't slash.
+	classPeer := m.isClassPeer(senderPK)
+	if !classPeer && !m.allowPeerMessage(senderPK) {
+		m.logger.Debug("peer rate-limited, dropping envelope", "peer", truncate(senderPK))
+		return dataRejected, nil
 	}
 
 	env, err := envelope.UnmarshalEnvelope(raw)
 	if err != nil {
-		return nil
+		return dataRejected, nil
+	}
+	if classPeer && !m.classTopicAllowed(senderPK, env.Topic) {
+		if countClass {
+			m.recordClassOffTopic(senderPK)
+		}
+		m.logger.Debug("class envelope dropped", "peer", truncate(senderPK), "topic", env.Topic)
+		return dataOffTopic, nil
 	}
 
 	pubkey := strings.ToLower(env.Pubkey)
@@ -117,7 +147,7 @@ func (m *Manager) onData(senderPK string, raw json.RawMessage) error {
 	if _, seen := m.seen[hash]; seen {
 		m.seenMu.Unlock()
 		m.IncrDuplicateArrival()
-		return nil
+		return dataRejected, nil
 	}
 	m.seen[hash] = struct{}{}
 	m.evictSeenLocked()
@@ -125,7 +155,18 @@ func (m *Manager) onData(senderPK string, raw json.RawMessage) error {
 
 	if err := env.Validate(); err != nil {
 		m.logger.Debug("envelope signature invalid", "topic", env.Topic, "error", err)
-		return nil
+		return dataRejected, nil
+	}
+	presenceLocked := env.Topic == "mesh:heartbeat"
+	if presenceLocked {
+		m.presenceMu.RLock()
+		if m.refusesPresenceEnvelope(env) {
+			m.presenceMu.RUnlock()
+			return dataRejected, nil
+		}
+	}
+	if classPeer && countClass {
+		m.recordClassAccepted(senderPK)
 	}
 	m.observePeerAdvert(env)
 
@@ -143,12 +184,15 @@ func (m *Manager) onData(senderPK string, raw json.RawMessage) error {
 	if m.onEnvelope != nil {
 		m.onEnvelope(env)
 	}
+	if presenceLocked {
+		m.presenceMu.RUnlock()
+	}
 
 	if !env.NoGossip && !env.Private {
 		m.forwardToInterested(senderPK, env.Topic, raw)
 	}
 
-	return nil
+	return dataAccepted, nil
 }
 
 // evictSeenLocked trims m.seen back to maxSeen/2 once it has reached
@@ -194,6 +238,7 @@ func (m *Manager) onTopics(senderPK string, raw json.RawMessage) error {
 	m.mu.Lock()
 	m.interests[senderPK] = tp.Prefixes
 	m.mu.Unlock()
+	m.setPeerUnlisted(senderPK, tp.Unlisted)
 	m.logger.Debug("peer interests updated", "peer", truncate(senderPK), "prefixes", tp.Prefixes)
 	return nil
 }
@@ -272,7 +317,7 @@ func (m *Manager) onDataRequest(senderPKHex string, senderPK *ec.PublicKey, raw 
 		// compound cursor below, which is required to cross equal timestamps.
 		after = envelope.PageCursor{Timestamp: req.Since, ID: strings.Repeat("f", 32)}
 	}
-	results, _ := m.store.QueryPublicTopicPrefix(req.Topic, limit+1, after)
+	results := m.queryCatchUpEnvelopes(req.Topic, limit, after, senderPKHex)
 	hasMore := len(results) > limit
 	if hasMore {
 		results = results[:limit]
@@ -293,103 +338,8 @@ func (m *Manager) onDataRequest(senderPKHex string, senderPK *ec.PublicKey, raw 
 		return err
 	}
 
-	if peer, ok := m.admittedPeer(senderPKHex); ok {
-		return peer.peer.ToPeer(context.Background(), resp, senderPK, 5000)
+	if peer, ok := m.admittedPeer(senderPKHex); ok && m.allowPeerSend(senderPKHex, sendCatchUpResponse) {
+		return m.sendApplication(senderPKHex, sendCatchUpResponse, peer.peer, senderPK, resp)
 	}
 	return nil
-}
-
-// onDataResponse handles catch-up response. Stores locally without re-gossiping
-// and follows the last valid envelope's compound cursor when more data exists.
-func (m *Manager) onDataResponse(senderPKHex string, senderPK *ec.PublicKey, raw json.RawMessage) error {
-	var resp DataResponsePayload
-	if err := json.Unmarshal(raw, &resp); err != nil {
-		return nil
-	}
-
-	var lastValid *envelope.Envelope
-	for _, env := range resp.Envelopes {
-		if err := env.Validate(); err != nil {
-			continue
-		}
-		m.observePeerAdvert(env)
-		lastValid = env
-		if m.store != nil {
-			if err := m.store.Ingest(env); err == nil && env.Topic == "anvil:catalog" && env.Durable {
-				m.store.DeduplicateDurable(env)
-			}
-		}
-	}
-
-	// Follow up if the responder has more data and we haven't exceeded the
-	// catch-up round limit (5 rounds = max 500 envelopes per topic per peer).
-	if resp.HasMore && lastValid != nil {
-		roundKey := senderPKHex + ":" + resp.Topic
-		m.mu.RLock()
-		rounds := m.catchUpRounds[roundKey]
-		m.mu.RUnlock()
-		if rounds < maxCatchUpRounds {
-			m.mu.Lock()
-			if m.catchUpRounds == nil {
-				m.catchUpRounds = make(map[string]int)
-			}
-			m.catchUpRounds[roundKey] = rounds + 1
-			m.mu.Unlock()
-
-			cursorValue := envelope.CursorFor(lastValid)
-			payload, err := Encode(MsgDataRequest, DataRequestPayload{
-				Topic:  resp.Topic,
-				Since:  cursorValue.Timestamp,
-				Limit:  100,
-				Cursor: &cursorValue,
-			})
-			if err == nil {
-				if peer, ok := m.admittedPeer(senderPKHex); ok {
-					_ = peer.peer.ToPeer(context.Background(), payload, senderPK, 5000)
-				}
-			}
-		} else {
-			// The peer still has more to send, but this peer+topic has already
-			// used its maxCatchUpRounds budget — the catch-up stops here.
-			m.IncrCatchupTruncated()
-		}
-	}
-	return nil
-}
-
-// forwardToInterested sends an envelope to peers whose declared interests match the topic.
-func (m *Manager) forwardToInterested(senderPK string, topic string, rawEnvelope json.RawMessage) {
-	encoded, err := Encode(MsgData, rawEnvelope)
-	if err != nil {
-		return
-	}
-
-	m.mu.RLock()
-	peers := make([]admittedSendPeer, 0, len(m.peers))
-	for pkHex, peer := range m.peers {
-		if pkHex == senderPK {
-			continue
-		}
-		if !admittedPrimaryLocked(pkHex, peer) {
-			continue
-		}
-		prefixes := m.interests[pkHex]
-		for _, prefix := range prefixes {
-			if strings.HasPrefix(topic, prefix) {
-				peers = append(peers, admittedSendPeer{
-					identity: pkHex, peer: peer.Peer, identityPK: peer.IdentityPK, transport: peer.transport,
-				})
-				break
-			}
-		}
-	}
-	m.mu.RUnlock()
-	for _, peer := range peers {
-		if peer.transport != nil && peer.transport.Backlogged() {
-			m.IncrSendDropped()
-			continue
-		}
-		_ = peer.peer.ToPeer(context.Background(), encoded, peer.identityPK, 5000)
-		m.IncrSent()
-	}
 }

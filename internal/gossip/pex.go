@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
-	"strings"
 	"sync"
 	"time"
 
@@ -107,7 +106,7 @@ func validateAdvertiseURL(raw string) error {
 // observePeerAdvert is called only after the envelope signature validates.
 // Its local payload shape intentionally avoids a dependency on internal/feeds.
 func (m *Manager) observePeerAdvert(env *envelope.Envelope) {
-	if m.pex == nil || !m.pex.enabled || env.Topic != "mesh:heartbeat" {
+	if m.pex == nil || !m.pex.enabled || env.Topic != "mesh:heartbeat" || m.peerUnlisted(env.Pubkey) {
 		return
 	}
 	var heartbeat struct {
@@ -116,7 +115,7 @@ func (m *Manager) observePeerAdvert(env *envelope.Envelope) {
 	if json.Unmarshal([]byte(env.Payload), &heartbeat) != nil || heartbeat.MeshURL == "" {
 		return
 	}
-	identity := strings.ToLower(env.Pubkey)
+	identity := normalizeIdentity(env.Pubkey)
 	if identity == "" || identity == m.localIdentity || validateAdvertiseURL(heartbeat.MeshURL) != nil {
 		return
 	}
@@ -185,7 +184,7 @@ func (m *Manager) PeerExchangeStatus() PeerExchangeStatus {
 }
 
 func (m *Manager) PeerExchangeAdvertisedURL() string {
-	if m.pex == nil {
+	if m.pex == nil || m.unlisted {
 		return ""
 	}
 	m.pex.mu.Lock()
