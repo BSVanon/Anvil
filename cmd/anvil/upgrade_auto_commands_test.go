@@ -274,9 +274,13 @@ func TestDeployAutoUpdateFlagAndDryRunChoice(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(source), `fs.Bool("auto-update"`) ||
-		!strings.Contains(string(source), "enableDeployAutoUpdate(*autoUpdate, true)") ||
-		!strings.Contains(string(source), "enableDeployAutoUpdate(*autoUpdate, false)") {
+	optionsSource, err := os.ReadFile("deploy_options.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(optionsSource), `fs.BoolVar(&options.autoUpdate, "auto-update"`) ||
+		!strings.Contains(string(source), "enableDeployAutoUpdate(options.autoUpdate, true)") ||
+		!strings.Contains(string(source), "enableDeployAutoUpdate(options.autoUpdate, false)") {
 		t.Fatal("deploy does not wire --auto-update through dry-run and successful paths")
 	}
 }

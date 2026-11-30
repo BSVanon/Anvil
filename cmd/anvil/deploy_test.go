@@ -5,50 +5,27 @@ import (
 	"testing"
 )
 
-func TestIsValidPublicIPv4(t *testing.T) {
+func TestStatusURLForListenPreservesHostAndMapsWildcards(t *testing.T) {
 	tests := []struct {
-		input string
-		want  bool
+		input, want string
 	}{
-		// Valid public IPv4
-		{"89.144.47.58", true},
-		{"212.56.43.191", true},
-		{"1.2.3.4", true},
-		{"8.8.8.8", true},
-
-		// IPv6 — must reject
-		{"2a0f:85c1:b73:5dd::a", false},
-		{"::1", false},
-		{"fe80::1%eth0", false},
-
-		// Empty / garbage
-		{"", false},
-		{"not-an-ip", false},
-		{"<html>error</html>", false},
-
-		// Loopback — reject
-		{"127.0.0.1", false},
-		{"127.0.0.2", false},
-
-		// Private ranges — reject
-		{"10.0.0.1", false},
-		{"172.16.0.1", false},
-		{"192.168.1.1", false},
-
-		// Link-local — reject
-		{"169.254.1.1", false},
-
-		// Unspecified — reject
-		{"0.0.0.0", false},
-
-		// IPv4-mapped IPv6 — contains colon, rejected
-		{"::ffff:89.144.47.58", false},
+		{"0.0.0.0:9333", "http://127.0.0.1:9333/status"},
+		{"[::]:9444", "http://127.0.0.1:9444/status"},
+		{"127.0.0.2:9555", "http://127.0.0.2:9555/status"},
+		{"[2001:db8::2]:9666", "http://[2001:db8::2]:9666/status"},
 	}
 	for _, tt := range tests {
-		got := isValidPublicIPv4(tt.input)
-		if got != tt.want {
-			t.Errorf("isValidPublicIPv4(%q) = %v, want %v", tt.input, got, tt.want)
+		got, err := statusURLForListen(tt.input)
+		if err != nil || got != tt.want {
+			t.Errorf("statusURLForListen(%q) = %q, %v; want %q", tt.input, got, err, tt.want)
 		}
+	}
+}
+
+func TestRenderConfigWithoutPublicURLDoesNotInventOne(t *testing.T) {
+	rendered := renderConfig("a", "/var/lib/anvil", "", "node", "", "/etc/anvil")
+	if strings.Contains(rendered, "public_url =") {
+		t.Fatalf("deploy invented a public URL:\n%s", rendered)
 	}
 }
 

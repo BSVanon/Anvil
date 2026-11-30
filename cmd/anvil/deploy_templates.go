@@ -91,15 +91,11 @@ func renderConfig(node, dataDir, seedPeer, nodeName, publicURL, configDir string
 		seeds = fmt.Sprintf(`seeds = ["%s"]`, tomlEscapeString(seedPeer))
 	}
 
-	// Public URL — use provided value, or auto-detect public IP
+	// Public URL is set only when the operator provided one. Deployment never
+	// contacts an outside service to infer host networking.
 	publicURLLine := ""
 	if publicURL != "" {
 		publicURLLine = fmt.Sprintf("public_url = \"%s\"\n", tomlEscapeString(publicURL))
-	} else {
-		if ip := detectPublicIP(); ip != "" {
-			publicURLLine = fmt.Sprintf("public_url = \"http://%s:%s\"\n", ip, apiPort)
-			fmt.Printf("  detected public IP: %s\n", ip)
-		}
 	}
 
 	return fmt.Sprintf(`# Anvil Node %s

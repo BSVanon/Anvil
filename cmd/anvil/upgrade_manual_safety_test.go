@@ -74,11 +74,11 @@ func TestDeployLocksBeforeMutationAndRejectsUnsafeFlags(t *testing.T) {
 	}
 	text := string(source)
 	lockAt := strings.Index(text, "deployAcquireUpgradeLock(productionAutoUpdatePaths.lockPath)")
-	mutationAt := strings.Index(text, `ensureUser("anvil"`)
+	mutationAt := strings.Index(text, `deployHost.ensureUser("anvil"`)
 	if lockAt < 0 || mutationAt < 0 || lockAt > mutationAt || !strings.Contains(text, "defer unlock()") {
 		t.Fatal("deploy does not hold the shared lock across mutation")
 	}
-	if !strings.Contains(text, `if *autoUpdate && *skipHealth`) ||
+	if !strings.Contains(text, `if options.autoUpdate && options.skipHealth`) ||
 		!strings.Contains(text, "automatic updates were left off because %d node(s) were unhealthy") {
 		t.Fatal("deploy does not reject skip-health or fence unhealthy automatic enablement")
 	}

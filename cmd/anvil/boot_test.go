@@ -19,6 +19,10 @@ import (
 )
 
 func TestMain(m *testing.M) {
+	if os.Getenv("ANVIL_TEST_GUIDED_PROCESS") == "1" {
+		runGuidedSubprocessMain()
+		os.Exit(0)
+	}
 	if os.Getenv("ANVIL_TEST_RUN_MAIN") == "1" {
 		os.Args = []string{os.Args[0], "-config", os.Getenv("ANVIL_TEST_CONFIG")}
 		main()

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"flag"
 	"fmt"
 	"os"
 	"os/user"
@@ -11,6 +10,11 @@ import (
 )
 
 type deploySetValues []string
+
+type deployResult struct {
+	failedRequiredSteps int
+	unhealthyNodes      int
+}
 
 func (values *deploySetValues) String() string { return strings.Join(*values, "\n") }
 func (values *deploySetValues) Set(value string) error {
@@ -24,60 +28,27 @@ func (values *deploySetValues) Set(value string) error {
 // Deploy: installs binary, systemd units, config files.
 // Post-flight: starts services, waits for health, verifies mesh peering.
 func cmdDeploy(args []string) {
-	fs := flag.NewFlagSet("deploy", flag.ExitOnError)
-	configDir := fs.String("config-dir", "/etc/anvil", "directory for node config files")
-	dataBase := fs.String("data-dir", "/var/lib", "base directory for node data (creates anvil/ and anvil-b/ under this)")
-	installDir := fs.String("install-dir", "/opt/anvil", "directory for the anvil binary")
-	nodes := fs.String("nodes", "a", "which nodes to deploy: a, b, or ab (both)")
-	seedPeer := fs.String("seed", "", "mesh seed peer URL")
-	nodeName := fs.String("name", "", "node display name (default: hostname)")
-	publicURL := fs.String("public-url", "", "public HTTPS URL for this node (e.g. https://my-node.com)")
-	mode := fs.String("mode", "standard", "node type: standard or gateway")
-	apiHost := fs.String("api-host", "", "gateway api_host (gateway mode only)")
-	gatewayPeersFlag := fs.String("gateway-peers", "", "comma-separated pubkey@mesh-url@overlay-url peers (gateway mode only)")
-	acmeAcceptTOS := fs.Bool("acme-accept-tos", false, "accept ACME terms for a new gateway config (gateway mode only)")
-	acmeEmail := fs.String("acme-email", "", "ACME account contact email for a new gateway config (gateway mode only)")
-	dryRun := fs.Bool("dry-run", false, "validate and show what would happen without changing anything")
-	skipHealth := fs.Bool("skip-health", false, "skip post-deploy health check")
-	autoUpdate := fs.Bool("auto-update", false, "enable signed automatic updates after deployment")
-	var setFlags deploySetValues
-	fs.Var(&setFlags, "set", "set any config key (repeatable section.key=value)")
-	_ = fs.Parse(args)
-	setAssignments := deployAssignments(os.Getenv("ANVIL_SET"), setFlags)
-	if *autoUpdate && *skipHealth {
-		fatal("--auto-update cannot be used with --skip-health")
-	}
-	acmeAcceptTOSSet := false
-	acmeEmailSet := false
-	fs.Visit(func(f *flag.Flag) {
-		switch f.Name {
-		case "acme-accept-tos":
-			acmeAcceptTOSSet = true
-		case "acme-email":
-			acmeEmailSet = true
-		}
-	})
-
-	nodeList := parseNodeList(*nodes)
-	if len(nodeList) == 0 {
-		fatal("--nodes must be a, b, or ab")
-	}
-	gatewayArgs := resolveGatewayDeployArgs(*mode, *apiHost, *gatewayPeersFlag, *acmeAcceptTOS, *acmeEmail, acmeAcceptTOSSet, acmeEmailSet)
-	plans := make([]deployPlan, 0, len(nodeList))
-	for _, n := range nodeList {
-		plan, err := resolveDeployPlan(*mode, n, *configDir, nodeDataDir(*dataBase, n), *installDir, *seedPeer, *nodeName, *publicURL, *apiHost, gatewayArgs, setAssignments)
-		if err != nil {
-			fatal("--set: " + err.Error())
-		}
-		plans = append(plans, plan)
-	}
-	plans = pendingDeployPlans(plans, *configDir)
-	if len(plans) == 0 {
+	options := parseDeployOptions(args)
+	if options.guided {
+		cmdDeployGuided(options)
 		return
 	}
+	deployWithOptions(options)
+}
 
-	if !*dryRun {
-		assertRoot()
+func deployWithOptions(options deployOptions) (result deployResult) {
+	if options.autoUpdate && options.skipHealth {
+		fatal("--auto-update cannot be used with --skip-health")
+	}
+	nodeList, allPlans := resolveDeployOptions(options)
+	plans := allPlans
+	plans = pendingDeployPlans(plans, options.configDir)
+	if len(plans) == 0 {
+		return result
+	}
+
+	if !options.dryRun {
+		deployHost.assertRoot()
 		unlock, acquired, err := deployAcquireUpgradeLock(productionAutoUpdatePaths.lockPath)
 		if err != nil {
 			fatal("take upgrade lock: " + err.Error())
@@ -90,62 +61,64 @@ func cmdDeploy(args []string) {
 
 	fmt.Println("=== Anvil Deploy ===")
 	fmt.Printf("  nodes:       %v\n", nodeList)
-	if *mode == "gateway" {
-		fmt.Printf("  mode:        %s\n", *mode)
+	if options.mode == "gateway" {
+		fmt.Printf("  mode:        %s\n", options.mode)
 	}
-	fmt.Printf("  config-dir:  %s\n", *configDir)
-	fmt.Printf("  data-dir:    %s\n", *dataBase)
-	fmt.Printf("  install-dir: %s\n", *installDir)
-	fmt.Printf("  dry-run:     %v\n", *dryRun)
+	fmt.Printf("  config-dir:  %s\n", options.configDir)
+	fmt.Printf("  data-dir:    %s\n", options.dataBase)
+	fmt.Printf("  install-dir: %s\n", options.installDir)
+	fmt.Printf("  dry-run:     %v\n", options.dryRun)
 	fmt.Println()
 
 	// ── Pre-flight ──
 	step("Pre-flight: checking environment")
 
-	ensureUser("anvil", *dryRun)
+	deployHost.ensureUser("anvil", options.dryRun)
 
-	preflightDeployPlans(plans, *configDir, *dryRun)
+	preflightDeployPlans(plans, options.configDir, options.dryRun)
 
 	ok("Pre-flight passed")
 
 	// ── Install binary ──
 	step("Installing binary")
 	selfBin, _ := os.Executable()
-	destBin := filepath.Join(*installDir, "anvil")
+	destBin := filepath.Join(options.installDir, "anvil")
 
-	if *dryRun {
+	if options.dryRun {
 		fmt.Printf("  [dry-run] would copy %s → %s\n", selfBin, destBin)
 	} else {
-		if err := os.MkdirAll(*installDir, 0755); err != nil {
+		if err := os.MkdirAll(options.installDir, 0755); err != nil {
 			fatal("create install dir: " + err.Error())
 		}
-		stopServices(nodeList)
-		copyFile(selfBin, destBin, 0755)
-		// Symlink to PATH so 'anvil' works everywhere
-		_ = os.Remove("/usr/local/bin/anvil")
-		_ = os.Symlink(destBin, "/usr/local/bin/anvil")
+		deployHost.installBinary(selfBin, destBin, nodeList)
 		ok("Binary installed: " + destBin)
 	}
 
 	// ── Deploy config + systemd units ──
 	for _, plan := range plans {
 		step(fmt.Sprintf("Deploying Node %s", strings.ToUpper(plan.node)))
-		deployResolvedPlan(plan, *configDir, *dryRun)
+		deployResolvedPlan(plan, options.configDir, options.dryRun)
 	}
 
-	if *dryRun {
-		enableDeployAutoUpdate(*autoUpdate, true)
+	if options.dryRun {
+		enableDeployAutoUpdate(options.autoUpdate, true)
 		fmt.Println("\n=== Dry run complete — no changes made ===")
-		return
+		return result
 	}
 
 	// ── Start services ──
 	step("Starting services")
+	requiredStep := func(args ...string) {
+		if err := deployHost.run("systemctl", args...); err != nil {
+			fmt.Printf("  warning: %s %v: %v\n", "systemctl", args, err)
+			result.failedRequiredSteps++
+		}
+	}
 	for _, n := range nodeList {
 		svc := serviceName(n)
-		run("systemctl", "daemon-reload")
-		run("systemctl", "enable", svc)
-		run("systemctl", "start", svc)
+		requiredStep("daemon-reload")
+		requiredStep("enable", svc)
+		requiredStep("start", svc)
 		fmt.Printf("  started %s\n", svc)
 		if n == "a" && contains(nodeList, "b") {
 			time.Sleep(3 * time.Second) // let A start before B connects
@@ -153,21 +126,20 @@ func cmdDeploy(args []string) {
 	}
 
 	// ── Post-flight health check ──
-	if *skipHealth {
-		enableDeployAutoUpdate(*autoUpdate, false)
+	if options.skipHealth {
+		enableDeployAutoUpdate(options.autoUpdate, false)
 		fmt.Println("\n=== Deploy complete (health check skipped) ===")
-		return
+		return result
 	}
 
 	step("Post-flight health check")
-	time.Sleep(5 * time.Second) // allow header sync to start
 	unhealthy := 0
-	for _, n := range nodeList {
-		port := apiPort(n)
-		if !healthCheck(port) {
+	for _, plan := range allPlans {
+		if !healthCheck(plan.statusURL, deployHealthDeadline) {
 			unhealthy++
 		}
 	}
+	result.unhealthyNodes = unhealthy
 
 	if unhealthy > 0 {
 		fmt.Println("\n⚠ Some nodes did not pass health check. Run: anvil doctor -config /etc/anvil/node-a.toml")
@@ -175,14 +147,16 @@ func cmdDeploy(args []string) {
 		ok("All nodes healthy")
 	}
 
-	if *autoUpdate && unhealthy > 0 {
+	if options.autoUpdate && unhealthy > 0 {
 		fmt.Printf("deploy finished, but automatic updates were left off because %d node(s) were unhealthy; fix them, then run sudo anvil upgrade auto on\n", unhealthy)
-		os.Exit(1)
+		commandExit(1)
+		return result
 	}
-	enableDeployAutoUpdate(*autoUpdate, false)
+	enableDeployAutoUpdate(options.autoUpdate, false)
 	fmt.Println("\n=== Deploy complete ===")
 	fmt.Println("Monitor: journalctl -u anvil-a -f")
 	fmt.Println("Doctor:  anvil doctor -config /etc/anvil/node-a.toml")
+	return result
 }
 
 // ── Pre-flight checks ──
@@ -201,7 +175,7 @@ func preflight(node, configDir, dataDir string, dryRun bool) {
 		if err := os.MkdirAll(dir, 0755); err != nil {
 			fatal("create data dir " + dir + ": " + err.Error())
 		}
-		chownRecursive(dir, "anvil")
+		deployHost.chownRecursive(dir, "anvil")
 	}
 
 	// Ensure env file exists (with WIF)
@@ -218,7 +192,7 @@ func preflight(node, configDir, dataDir string, dryRun bool) {
 			if err := os.WriteFile(envFile, []byte(content), 0600); err != nil {
 				fatal("write env file: " + err.Error())
 			}
-			chown(envFile, "anvil")
+			deployHost.chown(envFile, "anvil")
 			ok(fmt.Sprintf("Identity generated: %s...%s", pubkey[:16], pubkey[len(pubkey)-8:]))
 			fmt.Printf("  env file: %s\n", envFile)
 		}
@@ -233,6 +207,9 @@ func ensureUser(username string, dryRun bool) {
 		fmt.Printf("  [dry-run] would create user %s\n", username)
 		return
 	}
-	run("useradd", "--system", "--no-create-home", "--shell", "/usr/sbin/nologin", username)
+	args := []string{"--system", "--no-create-home", "--shell", "/usr/sbin/nologin", username}
+	if err := run("useradd", args...); err != nil {
+		fmt.Printf("  warning: %s %v: %v\n", "useradd", args, err)
+	}
 	fmt.Printf("  created system user: %s\n", username)
 }

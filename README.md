@@ -23,7 +23,7 @@
 curl -fsSL https://raw.githubusercontent.com/BSVanon/Anvil/v3.7.0/scripts/install.sh | sudo bash
 ```
 
-The script detects whether you have an existing install. **Fresh installs** get the guided 6-screen tour — download binary, verify SHA256, generate identity, sync headers, show funding address. **Existing installs** get the upgrade flow — atomic SHA256-verified binary swap, auto-migrate v2→v3 LevelDB data, post-install doctor self-heal. Takes about 3 minutes either way.
+The script is a small bootstrapper: it downloads the release binary and `checksums.txt`, verifies SHA-256, then starts `anvil deploy --guided`. **Fresh installs** get the guided tour — node type, identity backup, funding address, and header sync. **Existing installs** run the installed `sudo anvil upgrade`, whose signed-release verifier preserves the existing identity and configuration.
 
 The install script is served from GitHub (not a VPS) and is immutable at tagged commits. See [RELEASING.md](RELEASING.md) for supply chain details.
 
@@ -59,6 +59,8 @@ must be answered by its environment variable instead:
 | `ANVIL_MODE` | always | `standard` or `gateway` |
 | `ANVIL_API_HOST` | gateway only | the domain or IP this gateway is reached at |
 | `ANVIL_SEED`, `ANVIL_NAME`, `ANVIL_GATEWAY_PEERS`, `ANVIL_ACME_ACCEPT_TOS`, `ANVIL_ACME_EMAIL` | no | same defaults as an interactive install |
+| `ANVIL_SET` | no | newline-separated `section.key=value` settings, applied before the first config is written |
+| `ANVIL_AUTO_UPDATE=1` | no | enables the existing signed automatic-update timer after a healthy deployment |
 
 A missing required variable exits immediately, naming it — the script never
 hangs waiting for a prompt that can't be answered, and never guesses. If no
@@ -82,6 +84,10 @@ curl -fsSL https://raw.githubusercontent.com/BSVanon/Anvil/v3.7.0/scripts/instal
 Gateway mode also skips the funding screen in both interactive and
 unattended installs — a gateway never spends from the node wallet on its
 own, so there's nothing to fund. See [the gateway guide](docs/operator/gateway.md#install).
+
+`--set` may be repeated after the installer command, and `--auto-update` is
+the command-line equivalent of `ANVIL_AUTO_UPDATE=1`. Both are passed through
+to `anvil deploy --guided`.
 
 ## Upgrade
 

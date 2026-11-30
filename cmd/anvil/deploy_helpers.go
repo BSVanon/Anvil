@@ -16,19 +16,88 @@ import (
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 )
 
-func healthCheck(port string) bool {
-	url := fmt.Sprintf("http://127.0.0.1:%s/status", port)
-	for attempt := 0; attempt < 6; attempt++ {
-		resp, err := http.Get(url)
-		if err == nil && resp.StatusCode == 200 {
-			_ = resp.Body.Close()
-			fmt.Printf("  ✓ :%s responding\n", port)
-			return true
+const deployHealthDeadline = 12 * time.Second
+
+func healthCheck(statusURL string, overall time.Duration) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), overall)
+	defer cancel()
+	deadline, _ := ctx.Deadline()
+	for {
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			break
 		}
-		time.Sleep(2 * time.Second)
+		requestTimeout := minDuration(3*time.Second, remaining)
+		client := http.Client{Timeout: requestTimeout}
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, statusURL, nil)
+		if err == nil {
+			resp, getErr := client.Do(req)
+			if getErr == nil {
+				_ = resp.Body.Close()
+				if resp.StatusCode == http.StatusOK {
+					fmt.Printf("  ✓ %s responding\n", statusURL)
+					return true
+				}
+			}
+		}
+		pause := minDuration(2*time.Second, time.Until(deadline))
+		if pause <= 0 {
+			break
+		}
+		timer := time.NewTimer(pause)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+		case <-timer.C:
+		}
 	}
-	fmt.Printf("  ✗ :%s not responding after 12s\n", port)
+	fmt.Printf("  ✗ %s not responding before the %s health deadline\n", statusURL, overall)
 	return false
+}
+
+func minDuration(a, b time.Duration) time.Duration {
+	if a < b {
+		return a
+	}
+	return b
+}
+
+func statusURLForListen(address string) (string, error) {
+	host, port, err := net.SplitHostPort(address)
+	if err != nil {
+		return "", err
+	}
+	if host == "" || host == "0.0.0.0" || host == "::" {
+		host = "127.0.0.1"
+	}
+	return "http://" + net.JoinHostPort(host, port) + "/status", nil
+}
+
+type deployHostOperations struct {
+	assertRoot     func()
+	ensureUser     func(string, bool)
+	installBinary  func(string, string, []string)
+	unitPath       func(string) string
+	chownRecursive func(string, string)
+	chown          func(string, string)
+	run            func(string, ...string) error
+}
+
+var deployHost = deployHostOperations{
+	assertRoot: assertRoot,
+	ensureUser: ensureUser,
+	installBinary: func(src, dst string, nodes []string) {
+		stopServices(nodes)
+		copyFile(src, dst, 0755)
+		_ = os.Remove("/usr/local/bin/anvil")
+		_ = os.Symlink(dst, "/usr/local/bin/anvil")
+	},
+	unitPath: func(service string) string {
+		return filepath.Join("/etc/systemd/system", service+".service")
+	},
+	chownRecursive: chownRecursive,
+	chown:          chown,
+	run:            run,
 }
 
 // ── Helpers ──
@@ -95,13 +164,11 @@ func stopServices(nodes []string) {
 	time.Sleep(2 * time.Second) // wait for processes to exit
 }
 
-func run(name string, args ...string) {
+func run(name string, args ...string) error {
 	cmd := exec.Command(name, args...)
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
-	if err := cmd.Run(); err != nil {
-		fmt.Printf("  warning: %s %v: %v\n", name, args, err)
-	}
+	return cmd.Run()
 }
 
 // copyFile copies src to dst atomically. Writes to <dst>.new first, then
@@ -185,51 +252,4 @@ func autoNodeName(node, configDir string) string {
 		return h
 	}
 	return "anvil-node"
-}
-
-func detectPublicIP() string {
-	services := []string{
-		"https://ifconfig.me/ip",
-		"https://api.ipify.org",
-		"https://icanhazip.com",
-	}
-	// Force IPv4 — dual-stack VPSes return IPv6 by default, which breaks
-	// browser access and Explorer redirects for most users.
-	dialer := &net.Dialer{Timeout: 5 * time.Second}
-	transport := &http.Transport{
-		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-			return dialer.DialContext(ctx, "tcp4", addr)
-		},
-	}
-	client := &http.Client{Timeout: 5 * time.Second, Transport: transport}
-	for _, url := range services {
-		resp, err := client.Get(url)
-		if err != nil {
-			continue
-		}
-		body, _ := io.ReadAll(resp.Body)
-		_ = resp.Body.Close()
-		ip := strings.TrimSpace(string(body))
-		if isValidPublicIPv4(ip) {
-			return ip
-		}
-	}
-	return ""
-}
-
-// isValidPublicIPv4 checks that a string is a valid, publicly routable IPv4 address.
-// Rejects IPv6, private ranges, loopback, link-local, and garbage.
-func isValidPublicIPv4(ip string) bool {
-	if ip == "" || strings.Contains(ip, ":") || strings.Contains(ip, "<") {
-		return false
-	}
-	parsed := net.ParseIP(ip)
-	if parsed == nil || parsed.To4() == nil {
-		return false
-	}
-	// Reject non-public ranges
-	if parsed.IsLoopback() || parsed.IsPrivate() || parsed.IsLinkLocalUnicast() || parsed.IsLinkLocalMulticast() || parsed.IsUnspecified() {
-		return false
-	}
-	return true
 }

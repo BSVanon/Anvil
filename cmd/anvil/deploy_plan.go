@@ -14,6 +14,7 @@ type deployPlan struct {
 	unitPath      string
 	unitContent   string
 	configContent string
+	statusURL     string
 	gateway       bool
 }
 
@@ -33,6 +34,10 @@ func resolveDeployPlan(mode, node, configDir, dataDir, installDir, seedPeer, nod
 	if err != nil {
 		return deployPlan{}, fmt.Errorf("rendered config is invalid: %w", err)
 	}
+	statusURL, err := statusURLForListen(effective.Node.APIListen)
+	if err != nil {
+		return deployPlan{}, fmt.Errorf("rendered node.api_listen is invalid: %w", err)
+	}
 
 	var unit string
 	if gateway {
@@ -43,8 +48,8 @@ func resolveDeployPlan(mode, node, configDir, dataDir, installDir, seedPeer, nod
 	if err != nil {
 		return deployPlan{}, err
 	}
-	unitPath := fmt.Sprintf("/etc/systemd/system/%s.service", serviceName(node))
-	return deployPlan{node: node, dataDir: effective.Node.DataDir, unitPath: unitPath, unitContent: unit, configContent: rendered, gateway: gateway}, nil
+	unitPath := deployHost.unitPath(serviceName(node))
+	return deployPlan{node: node, dataDir: effective.Node.DataDir, unitPath: unitPath, unitContent: unit, configContent: rendered, statusURL: statusURL, gateway: gateway}, nil
 }
 
 func preflightDeployPlans(plans []deployPlan, configDir string, dryRun bool) {
@@ -94,7 +99,7 @@ func deployResolvedPlan(plan deployPlan, configDir string, dryRun bool) {
 	} else {
 		fmt.Printf("  wrote %s%s\n", tomlPath, suffix)
 	}
-	chownRecursive(plan.dataDir, "anvil")
+	deployHost.chownRecursive(plan.dataDir, "anvil")
 }
 
 func deployPlanInstalled(plan deployPlan, configDir string) bool {

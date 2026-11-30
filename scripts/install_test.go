@@ -1,291 +1,282 @@
-// Package scripts tests the installer at scripts/install.sh.
-//
-// It never runs the real script against the real system: every
-// externally-affecting command the fresh-install path can reach (the
-// anvil binary, curl, apt-get) is replaced with a stub on PATH, and
-// ANVIL_INSTALL_TEST_ROOT redirects the install/config paths (normally
-// /opt/anvil and /etc/anvil, both root-owned) into a per-test temp
-// directory. That same variable also skips install.sh's root check, so
-// these tests run as the current user. No test ever invokes a real
-// network call, a real systemd unit, or a real root action.
+// Package scripts tests the small bootstrap installer without network, root, or
+// system services. Guided-screen behavior is tested with injected Go I/O in
+// cmd/anvil/deploy_guided_test.go.
 package scripts
 
 import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
-	"syscall"
 	"testing"
-	"time"
 )
 
-// wifSentinel stands in for a real identity WIF. The fake "anvil deploy"
-// below writes it to the identity .env file, exactly where the real
-// deploy would write a real WIF. Every test that completes a run asserts
-// this string never appears in the captured output — proving install.sh
-// has no path that prints, logs, or otherwise echoes the identity file.
-const wifSentinel = "WIF_TEST_SENTINEL_DO_NOT_PRINT_5KQneverrealjustatestfixture"
+const installerWIF = "WIF_TEST_SENTINEL_DO_NOT_PRINT_5KQneverrealjustatestfixture"
 
-// fakeAnvilScript stands in for the real anvil binary. install.sh only
-// ever calls three subcommands on the fresh-install path: deploy, info,
-// and (on the upgrade path, not exercised here) --version.
-const fakeAnvilScript = `#!/bin/bash
-set -e
-case "$1" in
-  deploy)
-    root="${ANVIL_INSTALL_TEST_ROOT:?ANVIL_INSTALL_TEST_ROOT must be set}"
-    conf="$root/etc-anvil/node-a.toml"
-    mkdir -p "$(dirname "$conf")"
-    echo "# stub config, not a real node" > "$conf"
-    echo "ANVIL_IDENTITY_WIF=` + wifSentinel + `" > "${conf%.toml}.env"
-    exit 0
-    ;;
-  info)
-    echo '{"identity_key":"02aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","address":"1FakeTestAddrXXXXXXXXXXXXXXXXXXXX"}'
-    exit 0
-    ;;
-  --version)
-    echo "anvil version test-stub"
-    exit 0
-    ;;
-  *)
-    exit 0
-    ;;
-esac
-`
+type harness struct {
+	t                         *testing.T
+	root, bin, script, binary string
+}
 
-// fakeCurlScript intercepts the fresh-install path's two real network
-// calls (the header-sync status poll and the explorer IP lookup) so
-// tests never touch the network. Anything else (unused here, since the
-// binary/checksum download is bypassed via ANVIL_LOCAL_BINARY) fails
-// closed rather than silently reaching the real curl.
-const fakeCurlScript = `#!/bin/bash
-for arg in "$@"; do
-  case "$arg" in
-    *ifconfig.me*) echo "203.0.113.1"; exit 0 ;;
-    *127.0.0.1*) exit 1 ;;
+func newHarness(t *testing.T, binary string) *harness {
+	t.Helper()
+	root := t.TempDir()
+	bin := filepath.Join(root, "bin")
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(bin, "curl")
+	write(t, path, `#!/bin/bash
+set -eu
+url=""; out=""
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    -o) out="$2"; shift 2 ;;
+    -w) shift 2 ;;
+    http*) url="$1"; shift ;;
+    *) shift ;;
   esac
 done
-exit 1
-`
-
-// fakeAptGetScript stands in for apt-get so a missing qrencode never
-// triggers a real (if harmless) package-manager invocation during tests.
-const fakeAptGetScript = `#!/bin/bash
-exit 0
-`
-
-// fakeSystemctlScript stands in for systemctl. install.sh's own "|| true"
-// already tolerates any failure here (no unit installed yet, on a fresh
-// box with no systemd bus reachable at all), so this only needs to fail
-// fast: on a box with no D-Bus session, the real systemctl instead blocks
-// for a ~25s connection timeout per call — harmless but slow, and this
-// keeps the suite's runtime independent of that environment quirk.
-const fakeSystemctlScript = `#!/bin/bash
-exit 1
-`
-
-// harness bundles the stub PATH and environment an install.sh run under
-// test needs.
-type harness struct {
-	t          *testing.T
-	root       string
-	binDir     string
-	scriptPath string
-}
-
-func newHarness(t *testing.T) *harness {
-	t.Helper()
-	if runtime.GOOS == "windows" {
-		t.Skip("install.sh is a Linux/bash installer; not applicable on windows")
-	}
-
-	tmp := t.TempDir()
-	binDir := filepath.Join(tmp, "bin")
-	if err := os.MkdirAll(binDir, 0o755); err != nil {
-		t.Fatalf("mkdir stub bin dir: %v", err)
-	}
-	writeStub(t, filepath.Join(binDir, "anvil"), fakeAnvilScript)
-	writeStub(t, filepath.Join(binDir, "curl"), fakeCurlScript)
-	writeStub(t, filepath.Join(binDir, "apt-get"), fakeAptGetScript)
-	writeStub(t, filepath.Join(binDir, "systemctl"), fakeSystemctlScript)
-
-	scriptPath, err := filepath.Abs("install.sh")
+[ -z "${ANVIL_TEST_CURL_LOG:-}" ] || printf '%s\n' "$url" >> "$ANVIL_TEST_CURL_LOG"
+case "$url" in
+  */releases/latest) printf '%s' 'https://github.com/BSVanon/Anvil/releases/tag/v3.8.0' ;;
+  *checksums.txt) sha256sum "$ANVIL_TEST_BINARY" | sed 's|  .*|  anvil-linux-amd64|' > "$out" ;;
+  *anvil-linux-amd64) cp "$ANVIL_TEST_BINARY" "$out" ;;
+  *) exit 1 ;;
+esac
+`)
+	script, err := filepath.Abs("install.sh")
 	if err != nil {
-		t.Fatalf("resolve install.sh path: %v", err)
+		t.Fatal(err)
 	}
-
-	return &harness{
-		t:          t,
-		root:       filepath.Join(tmp, "root"),
-		binDir:     binDir,
-		scriptPath: scriptPath,
-	}
+	return &harness{t: t, root: root, bin: bin, script: script, binary: binary}
 }
 
-func writeStub(t *testing.T, path, content string) {
+func write(t *testing.T, path, body string) {
 	t.Helper()
-	if err := os.WriteFile(path, []byte(content), 0o755); err != nil {
-		t.Fatalf("write stub %s: %v", path, err)
+	if err := os.WriteFile(path, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
 	}
 }
 
-// run executes install.sh with extraEnv layered on top of the stub rig's
-// defaults, detached from any controlling terminal and with stdin from
-// /dev/null — the no-tty condition the spec asks tests to simulate via
-// setsid or a /dev/null stdin redirect. It returns combined stdout and
-// stderr, and the run's error (nil on exit 0).
-func (h *harness) run(extraEnv map[string]string) (string, error) {
+func (h *harness) run(args ...string) (string, error) {
 	h.t.Helper()
-
-	env := map[string]string{
-		"PATH":                    h.binDir + ":" + os.Getenv("PATH"),
-		"HOME":                    os.Getenv("HOME"),
-		"ANVIL_INSTALL_TEST_ROOT": h.root,
-		"ANVIL_LOCAL_BINARY":      filepath.Join(h.binDir, "anvil"),
-		"ANVIL_INSTALL_MAX_WAIT":  "0",
+	tmpDir := filepath.Join(h.root, "tmp")
+	if err := os.MkdirAll(tmpDir, 0o755); err != nil {
+		h.t.Fatal(err)
 	}
-	for k, v := range extraEnv {
-		env[k] = v
-	}
-	envList := make([]string, 0, len(env))
-	for k, v := range env {
-		envList = append(envList, k+"="+v)
-	}
+	cmd := exec.Command("bash", append([]string{h.script}, args...)...)
+	cmd.Env = append(os.Environ(), "PATH="+h.bin+":"+os.Getenv("PATH"), "TMPDIR="+tmpDir, "ANVIL_INSTALL_TEST_ROOT="+h.root, "ANVIL_INSTALL_DIR="+filepath.Join(h.root, "opt"), "ANVIL_TEST_BINARY="+h.binary)
+	b, err := cmd.CombinedOutput()
+	return string(b), err
+}
 
-	cmd := exec.Command("bash", h.scriptPath)
-	cmd.Env = envList
-
-	devNull, err := os.Open(os.DevNull)
+func TestFreshInstallExecsGuidedAndPassesSettings(t *testing.T) {
+	bin := filepath.Join(t.TempDir(), "anvil")
+	write(t, bin, "#!/bin/bash\nmkdir -p \"$ANVIL_INSTALL_TEST_ROOT/etc/anvil\"\nprintf 'ANVIL_IDENTITY_WIF="+installerWIF+"\\n' > \"$ANVIL_INSTALL_TEST_ROOT/etc/anvil/node-a.env\"\nprintf '%s\\n' \"$*\"\n")
+	h := newHarness(t, bin)
+	out, err := h.run("--set", "content.serve=scoped", "--auto-update")
 	if err != nil {
-		h.t.Fatalf("open %s: %v", os.DevNull, err)
+		t.Fatalf("fresh install: %v: %s", err, out)
 	}
-	defer devNull.Close()
-	cmd.Stdin = devNull
-
-	// Detach from any controlling terminal (equivalent to running the
-	// real script under `setsid`), so /dev/tty cannot be opened and the
-	// process is its own session/process-group leader for the timeout
-	// kill below.
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-
-	var out strings.Builder
-	cmd.Stdout = &out
-	cmd.Stderr = &out
-
-	if err := cmd.Start(); err != nil {
-		h.t.Fatalf("start install.sh: %v", err)
+	for _, want := range []string{"deploy --guided --set content.serve=scoped --auto-update", "SHA256 verified"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output missing %q: %s", want, out)
+		}
 	}
-
-	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
-
-	select {
-	case waitErr := <-done:
-		return out.String(), waitErr
-	case <-time.After(60 * time.Second):
-		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-		h.t.Fatalf("install.sh timed out after 60s; output so far:\n%s", out.String())
-		return out.String(), nil
+	if strings.Contains(out, installerWIF) {
+		t.Fatal("installer printed WIF sentinel")
 	}
 }
 
-// Proves: unattended mode with every variable set runs past the screens
-// with no tty — and, in the same gateway run, that gateway mode skips
-// the funding screen, replaces it with the one-line notice, never
-// prints the identity WIF, and carries the corrected ports-80-443 copy.
-func TestUnattendedGatewayRunsPastScreensNoTTY(t *testing.T) {
-	h := newHarness(t)
-	out, err := h.run(map[string]string{
-		"ANVIL_UNATTENDED": "1",
-		"ANVIL_MODE":       "gateway",
-		"ANVIL_API_HOST":   "gateway.test.invalid",
-	})
+func TestExistingInstallCallsInstalledUpgrade(t *testing.T) {
+	h := newHarness(t, filepath.Join(t.TempDir(), "unused"))
+	installed := filepath.Join(h.root, "opt", "anvil")
+	if err := os.MkdirAll(filepath.Dir(installed), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write(t, installed, "#!/bin/bash\nprintf 'installed:%s\\n' \"$*\"\n")
+	config := filepath.Join(h.root, "etc", "anvil", "node-a.toml")
+	if err := os.MkdirAll(filepath.Dir(config), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write(t, config, "# installed\n")
+	out, err := h.run()
+	if err != nil || !strings.Contains(out, "installed:upgrade") {
+		t.Fatalf("existing install did not run installed upgrade: %v: %s", err, out)
+	}
+}
+
+func TestExistingInstallWithoutSHA256SumCallsInstalledUpgrade(t *testing.T) {
+	h := newHarness(t, filepath.Join(t.TempDir(), "unused"))
+	installed := filepath.Join(h.root, "opt", "anvil")
+	if err := os.MkdirAll(filepath.Dir(installed), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write(t, installed, "#!/bin/bash\nprintf 'installed:%s\\n' \"$*\"\n")
+	config := filepath.Join(h.root, "etc", "anvil", "node-a.toml")
+	if err := os.MkdirAll(filepath.Dir(config), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write(t, config, "# installed\n")
+
+	cmd := exec.Command("bash", h.script)
+	cmd.Env = []string{"PATH=" + h.bin, "ANVIL_INSTALL_TEST_ROOT=" + h.root, "ANVIL_INSTALL_DIR=" + filepath.Join(h.root, "opt")}
+	out, err := cmd.CombinedOutput()
+	if err != nil || !strings.Contains(string(out), "installed:upgrade") {
+		t.Fatalf("existing install required fresh-install tools: %v: %s", err, out)
+	}
+}
+
+func TestExistingConfigWithoutBinaryFailsWithRecovery(t *testing.T) {
+	h := newHarness(t, filepath.Join(t.TempDir(), "unused"))
+	config := filepath.Join(h.root, "etc", "anvil", "node-a.toml")
+	if err := os.MkdirAll(filepath.Dir(config), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write(t, config, "# installed\n")
+	out, err := h.run()
+	if err == nil || !strings.Contains(out, "Restore the installed binary") || !strings.Contains(out, config) {
+		t.Fatalf("config without binary did not fail safely: %v: %s", err, out)
+	}
+}
+
+func TestBinaryWithoutConfigTakesFreshInstallPath(t *testing.T) {
+	fresh := filepath.Join(t.TempDir(), "fresh")
+	write(t, fresh, "#!/bin/bash\necho fresh:$*\n")
+	h := newHarness(t, fresh)
+	installed := filepath.Join(h.root, "opt", "anvil")
+	if err := os.MkdirAll(filepath.Dir(installed), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write(t, installed, "#!/bin/bash\necho installed:$*\n")
+	out, err := h.run()
+	if err != nil || !strings.Contains(out, "fresh:deploy --guided") || strings.Contains(out, "installed:upgrade") {
+		t.Fatalf("binary without config was not a fresh install: %v: %s", err, out)
+	}
+}
+
+func TestSHAMismatchAborts(t *testing.T) {
+	t.Setenv("ANVIL_VERSION", "v3.8.0")
+	bin := filepath.Join(t.TempDir(), "anvil")
+	write(t, bin, "#!/bin/bash\nexit 0\n")
+	h := newHarness(t, bin)
+	write(t, filepath.Join(h.bin, "curl"), `#!/bin/bash
+out="$4"
+case "$2" in *checksums.txt) echo '0000  anvil-linux-amd64' > "$out";; *) cp "$ANVIL_TEST_BINARY" "$out";; esac
+`)
+	out, err := h.run()
+	if err == nil || !strings.Contains(out, "SHA-256 mismatch") {
+		t.Fatalf("mismatch did not abort: %v: %s", err, out)
+	}
+}
+
+func TestChecksumRequiresExactAssetFilename(t *testing.T) {
+	t.Setenv("ANVIL_VERSION", "v3.8.0")
+	bin := filepath.Join(t.TempDir(), "anvil")
+	write(t, bin, "#!/bin/bash\necho deploy-must-not-run\n")
+	h := newHarness(t, bin)
+	write(t, filepath.Join(h.bin, "curl"), `#!/bin/bash
+out=""
+while [ "$#" -gt 0 ]; do
+  case "$1" in -o) out="$2"; shift 2;; *) url="$1"; shift;; esac
+done
+case "$url" in
+  *checksums.txt) sha256sum "$ANVIL_TEST_BINARY" | sed 's|  .*|  anvil-linux-amd64.backup|' > "$out" ;;
+  *) cp "$ANVIL_TEST_BINARY" "$out" ;;
+esac
+`)
+	out, err := h.run()
+	if err == nil || !strings.Contains(out, "no checksum for anvil-linux-amd64") || strings.Contains(out, "deploy-must-not-run") {
+		t.Fatalf("near-match checksum filename was accepted: %v: %s", err, out)
+	}
+}
+
+func TestDeployFailureIsVisible(t *testing.T) {
+	bin := filepath.Join(t.TempDir(), "anvil")
+	write(t, bin, "#!/bin/bash\necho 'deploy exploded' >&2\nexit 42\n")
+	out, err := newHarness(t, bin).run()
+	exitErr, ok := err.(*exec.ExitError)
+	if err == nil || !ok || exitErr.ExitCode() != 42 || !strings.Contains(out, "deploy exploded") {
+		t.Fatalf("deploy error was hidden: %v: %s", err, out)
+	}
+}
+
+func TestFreshInstallCleansBothTemporaryDownloads(t *testing.T) {
+	bin := filepath.Join(t.TempDir(), "anvil")
+	write(t, bin, "#!/bin/bash\nexit 0\n")
+	h := newHarness(t, bin)
+	if out, err := h.run(); err != nil {
+		t.Fatalf("fresh install: %v: %s", err, out)
+	}
+	entries, err := os.ReadDir(filepath.Join(h.root, "tmp"))
 	if err != nil {
-		t.Fatalf("expected a clean exit, got %v\n--- output ---\n%s", err, out)
+		t.Fatal(err)
 	}
-	if !strings.Contains(out, "YOUR NODE IS LIVE") {
-		t.Errorf("run did not reach the final screen\n--- output ---\n%s", out)
-	}
-	if strings.Contains(out, "STEP 3 of 4: Fund Your Node") {
-		t.Errorf("gateway mode must skip the funding screen\n--- output ---\n%s", out)
-	}
-	if !strings.Contains(out, "no funding needed") {
-		t.Errorf("expected the gateway one-line funding notice\n--- output ---\n%s", out)
-	}
-	if strings.Contains(out, wifSentinel) {
-		t.Errorf("the identity WIF must never be printed\n--- output ---\n%s", out)
-	}
-	if strings.Contains(out, "are not used yet") {
-		t.Errorf("stale ports-80/443 copy is still present\n--- output ---\n%s", out)
-	}
-	if !strings.Contains(out, "must be open to the internet") {
-		t.Errorf("expected the corrected ports-80/443 copy\n--- output ---\n%s", out)
+	if len(entries) != 0 {
+		t.Fatalf("temporary downloads were not cleaned: %v", entries)
 	}
 }
 
-// Contrast case for the above: standard mode must keep showing the
-// funding screen (item 1 only changes gateway mode), and must likewise
-// never print the identity WIF.
-func TestUnattendedStandardShowsFundingScreen(t *testing.T) {
-	h := newHarness(t)
-	out, err := h.run(map[string]string{
-		"ANVIL_UNATTENDED": "1",
-		"ANVIL_MODE":       "standard",
-	})
+func TestLatestResolvesOnceAndPinsBothAssets(t *testing.T) {
+	bin := filepath.Join(t.TempDir(), "anvil")
+	write(t, bin, "#!/bin/bash\nexit 0\n")
+	h := newHarness(t, bin)
+	logPath := filepath.Join(t.TempDir(), "curl.log")
+	t.Setenv("ANVIL_TEST_CURL_LOG", logPath)
+	if out, err := h.run(); err != nil {
+		t.Fatalf("latest install: %v: %s", err, out)
+	}
+	b, err := os.ReadFile(logPath)
 	if err != nil {
-		t.Fatalf("expected a clean exit, got %v\n--- output ---\n%s", err, out)
+		t.Fatal(err)
 	}
-	if !strings.Contains(out, "STEP 3 of 4: Fund Your Node") {
-		t.Errorf("standard mode must still show the funding screen\n--- output ---\n%s", out)
+	log := string(b)
+	if strings.Count(log, "/releases/latest") != 1 {
+		t.Fatalf("latest resolved %d times:\n%s", strings.Count(log, "/releases/latest"), log)
 	}
-	if strings.Contains(out, wifSentinel) {
-		t.Errorf("the identity WIF must never be printed\n--- output ---\n%s", out)
-	}
-}
-
-// Proves: a missing required variable exits non-zero, naming it —
-// ANVIL_MODE is required as soon as ANVIL_UNATTENDED=1.
-func TestUnattendedMissingModeExitsNonZero(t *testing.T) {
-	h := newHarness(t)
-	out, err := h.run(map[string]string{
-		"ANVIL_UNATTENDED": "1",
-	})
-	if err == nil {
-		t.Fatalf("expected a non-zero exit\n--- output ---\n%s", out)
-	}
-	if !strings.Contains(out, "ANVIL_MODE") {
-		t.Errorf("expected the error to name ANVIL_MODE\n--- output ---\n%s", out)
+	for _, asset := range []string{"/releases/download/v3.8.0/anvil-linux-amd64", "/releases/download/v3.8.0/checksums.txt"} {
+		if !strings.Contains(log, asset) {
+			t.Errorf("asset was not pinned to resolved tag: %s\n%s", asset, log)
+		}
 	}
 }
 
-// Same proof, for the gateway-only required variable.
-func TestUnattendedMissingAPIHostExitsNonZero(t *testing.T) {
-	h := newHarness(t)
-	out, err := h.run(map[string]string{
-		"ANVIL_UNATTENDED": "1",
-		"ANVIL_MODE":       "gateway",
-	})
-	if err == nil {
-		t.Fatalf("expected a non-zero exit\n--- output ---\n%s", out)
-	}
-	if !strings.Contains(out, "ANVIL_API_HOST") {
-		t.Errorf("expected the error to name ANVIL_API_HOST\n--- output ---\n%s", out)
+func TestLatestResolutionFailureAbortsBeforeDownload(t *testing.T) {
+	bin := filepath.Join(t.TempDir(), "anvil")
+	write(t, bin, "#!/bin/bash\nexit 0\n")
+	h := newHarness(t, bin)
+	write(t, filepath.Join(h.bin, "curl"), "#!/bin/bash\nexit 7\n")
+	out, err := h.run()
+	if err == nil || !strings.Contains(out, "could not resolve the latest") {
+		t.Fatalf("unresolved latest did not abort: %v: %s", err, out)
 	}
 }
 
-// Proves: with no controlling terminal and ANVIL_UNATTENDED not set, the
-// script exits non-zero with a message pointing at the fix, instead of
-// hanging on a /dev/tty read or dying with a raw `set -e` failure.
-func TestNoTTYWithoutUnattendedGivesClearMessage(t *testing.T) {
-	h := newHarness(t)
-	out, err := h.run(map[string]string{})
-	if err == nil {
-		t.Fatalf("expected a non-zero exit\n--- output ---\n%s", out)
+func TestInstallerStaysSmall(t *testing.T) {
+	b, err := os.ReadFile("install.sh")
+	if err != nil {
+		t.Fatal(err)
 	}
-	if !strings.Contains(out, "ANVIL_UNATTENDED=1") {
-		t.Errorf("expected the error to point at ANVIL_UNATTENDED=1\n--- output ---\n%s", out)
+	if lines := strings.Count(string(b), "\n"); lines > 150 {
+		t.Fatalf("install.sh has %d lines; cap is 150", lines)
+	}
+}
+
+func TestInstallDirectoryOverrideIsTestRootOnly(t *testing.T) {
+	b, err := os.ReadFile("install.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := string(b)
+	fixed := strings.Index(source, "INSTALL_DIR=/opt/anvil")
+	testBranch := strings.Index(source, `if [ -n "${ANVIL_INSTALL_TEST_ROOT:-}" ]`)
+	override := strings.Index(source, `INSTALL_DIR="${ANVIL_INSTALL_DIR:-$ANVIL_INSTALL_TEST_ROOT/opt/anvil}"`)
+	if fixed < 0 || testBranch < 0 || override < 0 {
+		t.Fatal("install directory assignments are missing")
+	}
+	branchEnd := strings.Index(source[testBranch:], "\nfi") + testBranch
+	if testBranch < fixed || override < testBranch || branchEnd < override {
+		t.Fatal("production install directory is not fixed outside the explicit test-root branch")
 	}
 }

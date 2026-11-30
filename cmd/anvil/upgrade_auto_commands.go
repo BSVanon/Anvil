@@ -288,8 +288,10 @@ func step(msg string) { fmt.Printf("\n[→] %s\n", msg) }
 func ok(msg string)   { fmt.Printf("  ✓ %s\n", msg) }
 func fatal(msg string) {
 	_, _ = fmt.Fprintf(os.Stderr, "FATAL: %s\n", msg)
-	os.Exit(1)
+	commandExit(1)
 }
+
+var commandExit = os.Exit
 
 var deployAcquireUpgradeLock = acquireUpgradeLock
 
