@@ -1,0 +1,216 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"log"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/BSVanon/Anvil/internal/bond"
+	"github.com/BSVanon/Anvil/internal/diagnostics"
+	"github.com/BSVanon/Anvil/internal/envelope"
+	"github.com/BSVanon/Anvil/internal/feeds"
+	anvilgossip "github.com/BSVanon/Anvil/internal/gossip"
+	anvilversion "github.com/BSVanon/Anvil/internal/version"
+	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
+	"github.com/libsv/go-p2p/wire"
+)
+
+func (rt *nodeRuntime) wireMesh() {
+	cfg, logger, headerStore, broadcaster := rt.cfg, rt.logger, rt.headerStore, rt.broadcaster
+	v3Eng, overlayDir, msgStore, nodeWallet := rt.v3Eng, rt.overlayDir, rt.msgStore, rt.nodeWallet
+	identityPubHex, identityPrivKey, bondCheck := rt.identityPubHex, rt.identityPrivKey, rt.bondCheck
+	envStore, mempool := rt.envStore, rt.mempool
+	certGate := rt.certGate
+	messagingPolicy, gossipMgr := buildStartupMessagingPolicy(cfg, v3Eng, overlayDir, msgStore, certGate, logger), (*anvilgossip.Manager)(nil)
+	meshURLFn := func() string { return "" }
+	meshWanted := len(cfg.Mesh.Seeds) > 0 || cfg.Node.Listen != ""
+	if meshWanted && nodeWallet == nil {
+		log.Printf("mesh disabled: identity.wif required for authenticated peering (seeds=%d listen=%q)",
+			len(cfg.Mesh.Seeds), cfg.Node.Listen)
+	}
+	if meshWanted && nodeWallet != nil {
+		if cfg.Mesh.MinBondSats > 0 {
+			bondCheck = bond.NewChecker(cfg.Mesh.MinBondSats, cfg.Mesh.BondCheckURL)
+			log.Printf("bond required: %d sats minimum for mesh peering", cfg.Mesh.MinBondSats)
+		}
+		localPKSet := make(map[string]struct{}) // local pubkeys exempt from double-publish
+		var localPKs []string
+		if identityPubHex != "" {
+			localPKSet[identityPubHex] = struct{}{}
+			localPKs = append(localPKs, identityPubHex)
+		}
+		for _, pk := range cfg.Mesh.LocalPubkeys {
+			pk = strings.ToLower(strings.TrimSpace(pk))
+			if pk == "" {
+				continue
+			}
+			if _, exists := localPKSet[pk]; exists {
+				continue
+			}
+			localPKSet[pk] = struct{}{}
+			localPKs = append(localPKs, pk)
+		}
+		var connLog *anvilgossip.ConnectionLog
+		connLogPath := filepath.Join(cfg.Node.DataDir, "mesh", "connections.jsonl")
+		if cl, err := anvilgossip.NewConnectionLog(connLogPath, 50); err != nil {
+			log.Printf("mesh connection log disabled: %v", err)
+		} else {
+			connLog = cl
+			log.Printf("mesh connection log: %s", connLogPath)
+		}
+		gossipMgr = anvilgossip.NewManager(anvilgossip.ManagerConfig{
+			Wallet:           nodeWallet.Wallet(),
+			Store:            envStore,
+			Logger:           logger,
+			LocalInterests:   []string{""}, // match all topics — relay everything we store
+			MaxSeen:          10000,
+			OverlayDir:       overlayDir,
+			BondChecker:      bondCheck,
+			AllowedPeers:     cfg.Mesh.AllowedPeers,
+			LocalPubkeys:     localPKs,
+			ConnectionLog:    connLog,
+			IdentityKey:      identityPrivKey,
+			RatePerSec:       cfg.Mesh.RatePerSec,
+			RateBurst:        cfg.Mesh.RateBurst,
+			TxMempool:        anvilgossip.NewTxRelayMempool(mempool),
+			CatchUpTopics:    []string{"anvil:catalog", "mesh:heartbeat"},
+			PeerExchange:     cfg.Mesh.PeerExchange,
+			MaxExchangePeers: cfg.Mesh.MaxExchangePeers,
+			SeedURLs:         cfg.Mesh.Seeds,
+			MaxPeers:         cfg.Mesh.MaxPeers,
+			OnEnvelope: func() func(*envelope.Envelope) {
+				var firstData sync.Once
+				return func(env *envelope.Envelope) {
+					firstData.Do(func() {
+						log.Printf("mesh: receiving live data from peers (first: %s)", env.Topic)
+					})
+					logger.Debug("mesh envelope received", "topic", env.Topic, "from", env.Pubkey[:16])
+
+					// Merge demand from peer heartbeats.
+					if env.Topic == "mesh:heartbeat" {
+						var hb feeds.HeartbeatPayload
+						if err := json.Unmarshal([]byte(env.Payload), &hb); err == nil && len(hb.Demand) > 0 {
+							gossipMgr.MergeDemand(hb.Demand)
+						}
+					}
+				}
+			}(),
+		})
+		messagingPolicy = applyGossipMessagingPolicy(gossipMgr, cfg, messagingPolicy, msgStore)
+		rt.addCleanup(gossipMgr.Stop)
+		meshURLFn = startMeshNetworking(context.Background(), cfg, gossipMgr)
+
+		// TX mesh relay deprecated (post-Teranode: no mempool to relay).
+		// Keeping code but not wiring announcers.
+
+	}
+
+	// SHIP re-announce at half the TTL so entries survive on remote directories
+	if gossipMgr != nil {
+		go func() {
+			ticker := time.NewTicker(45 * time.Minute)
+			defer ticker.Stop()
+			for range ticker.C {
+				gossipMgr.ReannounceToAll()
+			}
+		}()
+	}
+
+	// Built-in feeds: heartbeat (60s) + block tip (10s poll)
+	if cfg.Identity.WIF != "" && gossipMgr != nil {
+		feedKey, err := ec.PrivateKeyFromWif(cfg.Identity.WIF)
+		if err == nil {
+			pub := feeds.NewPublisher(feedKey, envStore, gossipMgr.BroadcastEnvelope, cfg.Node.Name, anvilversion.Version, logger)
+
+			feedCtx, feedCancel := context.WithCancel(context.Background())
+			rt.addCleanup(feedCancel)
+
+			// Compute header sync lag (tip time → now) on each heartbeat tick
+			// so consumers can see whether our local headers are current.
+			headerLagFn := func() int {
+				tip := headerStore.Tip()
+				raw, err := headerStore.HeaderAtHeight(tip)
+				if err != nil {
+					return 0
+				}
+				var hdr wire.BlockHeader
+				if err := hdr.Deserialize(bytes.NewReader(raw)); err != nil {
+					return 0
+				}
+				lag := int(time.Since(hdr.Timestamp).Seconds())
+				if lag < 0 {
+					return 0
+				}
+				return lag
+			}
+
+			// serviceHealthFn observes this node's own systemd service state
+			// and an orphan-process scan to decide whether the anvil service
+			// itself is operationally healthy. Consumers use this alongside
+			// Broadcast (upstream) health to distinguish an ARC outage from
+			// a local service meltdown — different remediations.
+			serviceHealthFn := func() string {
+				svcs, err := diagnostics.EnumerateAnvilServices()
+				if err != nil {
+					return "" // can't observe; omit field
+				}
+				// Choose the service that owns our API port (crude but works)
+				// to avoid reporting our sibling's state.
+				orphans, _ := diagnostics.FindOrphans()
+				if len(orphans) > 0 {
+					return "broken"
+				}
+				worst := "healthy"
+				for _, s := range svcs {
+					switch s.ActiveState {
+					case "active":
+						if s.NRestarts > 0 && worst == "healthy" {
+							worst = "degraded"
+						}
+					case "activating":
+						if worst != "broken" {
+							worst = "degraded"
+						}
+					case "failed", "inactive":
+						if diagnostics.IsCrashLooping(s) {
+							worst = "broken"
+						} else if worst == "healthy" {
+							worst = "degraded"
+						}
+					}
+				}
+				return worst
+			}
+
+			upstreamFn := func() *feeds.UpstreamStatus {
+				status := &feeds.UpstreamStatus{
+					Broadcast:          broadcaster.UpstreamStatus(),
+					HeadersSyncLagSecs: headerLagFn(),
+					ServiceHealth:      serviceHealthFn(),
+				}
+				return status
+			}
+
+			go pub.RunHeartbeat(feedCtx, 60*time.Second, feeds.HeartbeatSources{
+				HeightFn:            headerStore.Tip,
+				PeersFn:             gossipMgr.PeerCount,
+				TopicsFn:            heartbeatTopicsFn(envStore),
+				DemandFn:            gossipMgr.DemandMap,
+				PrivateOnlyTopicsFn: heartbeatPrivateOnlyTopicsFn(envStore),
+				UpstreamFn:          upstreamFn,
+				MeshURLFn:           meshURLFn,
+			})
+
+			log.Printf("feeds: heartbeat (60s) publisher started")
+		}
+	}
+
+	rt.bondCheck = bondCheck
+	rt.gossipMgr = gossipMgr
+	rt.messagingPolicy = messagingPolicy
+}

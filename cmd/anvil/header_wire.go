@@ -1,0 +1,141 @@
+package main
+
+import (
+	"bytes"
+	"flag"
+	"log"
+	"path/filepath"
+	"time"
+
+	"github.com/BSVanon/Anvil/internal/config"
+	"github.com/BSVanon/Anvil/internal/headers"
+	"github.com/BSVanon/Anvil/internal/migrationmarker"
+	"github.com/BSVanon/Anvil/internal/netguard"
+	anvilversion "github.com/BSVanon/Anvil/internal/version"
+	"github.com/libsv/go-p2p/wire"
+)
+
+func (rt *nodeRuntime) wireHeader() {
+
+	// see internal/netguard. CLI subcommands return above and never install it.
+	netguard.Install()
+
+	configPath := flag.String("config", "anvil.toml", "path to config file")
+	flag.Parse()
+
+	cfg, err := config.Load(*configPath)
+	if err != nil {
+		log.Fatalf("config: %v", err)
+	}
+	config.WarnRemovedProofSchemeSettings(cfg) // once, here only — not on every Load (anvil doctor prints its own advisory line)
+	migrationStarted := migrationmarker.Recorder(cfg.Node.DataDir, anvilversion.Version)
+
+	logger := installEngineLog()
+
+	log.Printf("anvil node %q v%s starting", cfg.Node.Name, anvilversion.Version)
+	log.Printf("  data_dir:   %s", cfg.Node.DataDir)
+	log.Printf("  mesh:       %s", cfg.Node.Listen)
+	log.Printf("  api:        %s", cfg.Node.APIListen)
+	log.Printf("  bsv nodes:  %v", cfg.BSV.Nodes)
+	log.Printf("  arc:        enabled=%v", cfg.ARC.Enabled)
+	log.Printf("  overlay:    enabled=%v topics=%v gasp_sync=%v",
+		cfg.Overlay.Enabled, cfg.Overlay.Topics, cfg.Overlay.EnableGASPSync)
+	if cfg.API.AuthToken != "" {
+		log.Printf("  auth:       configured (run 'anvil token' to display)")
+	}
+	configureAdmission(cfg) // logs the memory limit with the lines above
+	go checkForUpdate(logger)
+
+	headerDir := filepath.Join(cfg.Node.DataDir, "headers")
+	headerStore, err := headers.NewStore(headerDir)
+	if err != nil {
+		log.Fatalf("header store: %v", err)
+	}
+	rt.addCleanup(func() { _ = headerStore.Close() })
+	log.Printf("header store opened at height %d", headerStore.Tip())
+	applyHeaderRules(headerStore, cfg.BSV) // header_rules.go
+
+	syncer := headers.NewSyncer(headerStore, wire.MainNet, logger)
+	// Header sync runs entirely in the background so the API binds immediately.
+	// A from-genesis resync (e.g. after a doctor header rebuild) must never block
+	// boot — blocking made the node return 502 for the whole catch-up and made
+	// doctor's own rebuild look like it had failed. Every failure is logged
+	// loudly: the old periodic loop swallowed errors with a bare `continue`,
+	// which is exactly how a stalled sync stayed invisible for days.
+	//
+	// Validate the header-fallback peers up front. This feature omits DAA
+	// validation, so an insecure (plaintext, non-loopback) peer would be a MITM
+	// header-authority risk — reject those loudly and trust only https URLs.
+	validHeaderPeers, rejectedHeaderPeers := config.FilterTrustedHeaderPeers(cfg.BSV.HeaderFallbackPeers)
+	for _, r := range rejectedHeaderPeers {
+		log.Printf("WARNING: ignoring header_fallback_peer %q — must be an https:// URL (or http://localhost for dev)", r)
+	}
+	if len(validHeaderPeers) > 0 {
+		log.Printf("header self-heal: %d trusted fallback peer(s) available (used when BSV P2P is down or the stored tip is stale)", len(validHeaderPeers))
+	}
+	go func() {
+		syncOnce := func() {
+			before := headerStore.Tip()
+			p2pOK := false
+			for _, node := range cfg.BSV.Nodes {
+				tip, err := syncer.SyncFrom(node)
+				if err != nil {
+					log.Printf("header sync from %s failed: %v", node, err)
+					continue
+				}
+				p2pOK = true
+				if tip > before {
+					logger.Info("header sync", "from", before, "to", tip, "new", tip-before)
+				}
+				break
+			}
+			// Mesh header self-heal: consult a trusted HTTPS header peer when every
+			// configured BSV P2P peer errored this round, or when a connected peer left
+			// the stored tip stale. A healthy, advancing tip never calls the fallback,
+			// so the baked-in peer does not become a fleet-wide polling endpoint.
+			// SyncFromHTTPPeers tries each in order, skips a not-ahead or erroring peer
+			// (non-terminal), and stops at the first that advances us.
+			// Headers still pass PoW + most-work validation on apply; peers are
+			// https-only and trusted to the same degree as [bsv] nodes (see config docs).
+			tipStale := false
+			if p2pOK && len(validHeaderPeers) > 0 {
+				tipHeight := headerStore.Tip()
+				raw, err := headerStore.HeaderAtHeight(tipHeight)
+				if err != nil {
+					log.Printf("header self-heal: read stored tip %d: %v", tipHeight, err)
+				} else {
+					var tipHeader wire.BlockHeader
+					if err := tipHeader.Deserialize(bytes.NewReader(raw)); err != nil {
+						log.Printf("header self-heal: decode stored tip %d: %v", tipHeight, err)
+					} else {
+						tipStale = tipIsStale(tipHeader.Timestamp.Unix(), time.Now().Unix(), cfg.BSV.HeaderStaleAfterSecs)
+					}
+				}
+			}
+			if (!p2pOK || tipStale) && len(validHeaderPeers) > 0 {
+				if tip, advanced := syncer.SyncFromHTTPPeers(validHeaderPeers); advanced {
+					logger.Info("header self-heal via fallback peer", "from", before, "to", tip, "new", tip-before)
+				}
+			}
+		}
+		syncOnce() // immediate first sync (non-blocking — we are in a goroutine)
+		// Poll cadence bounds how far the tip can trail canonical (and how fast an
+		// orphan reorgs out). Default 30s keeps headers within ~½-minute of the
+		// chain; operators can tune via [bsv] header_sync_interval_secs.
+		interval := time.Duration(cfg.BSV.HeaderSyncIntervalSecs) * time.Second
+		if interval <= 0 {
+			interval = 30 * time.Second
+		}
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for range ticker.C {
+			syncOnce()
+		}
+	}()
+
+	rt.cfg = cfg
+	rt.logger = logger
+	rt.migrationStarted = migrationStarted
+	rt.headerStore = headerStore
+	rt.syncer = syncer
+}

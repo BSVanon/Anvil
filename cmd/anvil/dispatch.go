@@ -1,0 +1,54 @@
+package main
+
+import (
+	"fmt"
+
+	anvilversion "github.com/BSVanon/Anvil/internal/version"
+)
+
+func dispatch(args []string) bool {
+	if len(args) == 0 {
+		return false
+	}
+	switch args[0] {
+	case "deploy":
+		cmdDeploy(args[1:])
+		return true
+	case "doctor":
+		cmdDoctor(args[1:])
+		return true
+	case "token":
+		cmdToken(args[1:])
+		return true
+	case "info":
+		cmdInfo(args[1:])
+		return true
+	case "upgrade":
+		cmdUpgrade(args[1:])
+		return true
+	case "release":
+		cmdRelease(args[1:])
+		return true
+	case "overlay-migrate":
+		cmdOverlayMigrate(args[1:])
+		return true
+	case "prune-ads":
+		cmdPruneAds(args[1:])
+		return true
+	case "gateway":
+		cmdGateway(args[1:])
+		return true
+	case "identity":
+		cmdIdentity(args[1:])
+		return true
+	case "version", "--version", "-v":
+		// Minimal output so diagnostics.BinaryVersion() can parse the
+		// on-disk binary's version without starting the full node.
+		fmt.Println("anvil v" + anvilversion.Version)
+		return true
+	case "help", "--help", "-h":
+		cmdHelp(args[1:])
+		return true
+	}
+	return false
+}

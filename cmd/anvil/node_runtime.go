@@ -1,0 +1,77 @@
+package main
+
+import (
+	"log/slog"
+
+	"github.com/BSVanon/Anvil/internal/api"
+	"github.com/BSVanon/Anvil/internal/bond"
+	"github.com/BSVanon/Anvil/internal/certgate"
+	"github.com/BSVanon/Anvil/internal/config"
+	"github.com/BSVanon/Anvil/internal/envelope"
+	anvilgossip "github.com/BSVanon/Anvil/internal/gossip"
+	"github.com/BSVanon/Anvil/internal/headers"
+	"github.com/BSVanon/Anvil/internal/messaging"
+	"github.com/BSVanon/Anvil/internal/overlay"
+	"github.com/BSVanon/Anvil/internal/overlay/federation"
+	"github.com/BSVanon/Anvil/internal/overlay/gaspstatus"
+	"github.com/BSVanon/Anvil/internal/overlay/legacyshim"
+	"github.com/BSVanon/Anvil/internal/overlay/storage"
+	"github.com/BSVanon/Anvil/internal/overlay/v3engine"
+	"github.com/BSVanon/Anvil/internal/p2p"
+	"github.com/BSVanon/Anvil/internal/spendwatch"
+	"github.com/BSVanon/Anvil/internal/spv"
+	"github.com/BSVanon/Anvil/internal/txrelay"
+	"github.com/BSVanon/Anvil/internal/txsource"
+	"github.com/BSVanon/Anvil/internal/wallet"
+	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
+	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
+	sdkWallet "github.com/bsv-blockchain/go-sdk/wallet"
+)
+
+type nodeRuntime struct {
+	cfg              *config.Config
+	logger           *slog.Logger
+	migrationStarted func(string) error
+	headerStore      *headers.Store
+	syncer           *headers.Syncer
+	proofStore       *spv.ProofStore
+	mempool          *txrelay.Mempool
+	arcClient        *txrelay.ARCClient
+	broadcaster      *txrelay.Broadcaster
+	envStore         *envelope.Store
+	msgStore         *messaging.Store
+	mpool            *mempoolComponents
+	overlayDir       *overlay.Directory
+	v3Eng            *engine.Engine
+	v3Handlers       *v3engine.Handlers
+	legacyShim       *legacyshim.Shim
+	gaspTracker      *gaspstatus.Tracker
+	shipStore        *federation.SHIPStorage
+	slapStore        *federation.SLAPStorage
+	anvilStore       *storage.Storage
+	identityPubHex   string
+	identityPrivKey  *ec.PrivateKey
+	bondCheck        *bond.Checker
+	nodeWallet       *wallet.NodeWallet
+	proofFetcher     *spv.ProofFetcher
+	txFolder         *txsource.FolderSource
+	providers        *txsource.Providers
+	spends           *spendVerification
+	gossipMgr        *anvilgossip.Manager
+	messagingPolicy  api.MessagingPolicy
+	certGate         *certgate.Gate
+	certWatch        *spendwatch.Watcher
+	verifierWallet   sdkWallet.Interface
+	p2pTxFetcher     *p2p.TxFetcher
+	p2pBlockFetcher  *p2p.BlockTxFetcher
+	srv              *api.Server
+	cleanups         []func()
+}
+
+func (rt *nodeRuntime) addCleanup(cleanup func()) { rt.cleanups = append(rt.cleanups, cleanup) }
+
+func (rt *nodeRuntime) close() {
+	for i := len(rt.cleanups) - 1; i >= 0; i-- {
+		rt.cleanups[i]()
+	}
+}

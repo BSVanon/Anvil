@@ -17,7 +17,7 @@ type releaseRouteClass struct {
 func registeredReleaseRoutes(t *testing.T) map[string]struct{} {
 	t.Helper()
 	files := []string{
-		"server.go", "brc31_messagebox.go", "certgate.go",
+		"server.go", "routes.go", "brc31_messagebox.go", "certgate.go",
 		"../overlay/v3engine/handlers.go", "../overlay/legacyshim/routes.go",
 	}
 	routes := make(map[string]struct{})

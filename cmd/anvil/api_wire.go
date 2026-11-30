@@ -1,0 +1,210 @@
+package main
+
+import (
+	"log"
+	"time"
+
+	"github.com/BSVanon/Anvil/internal/api"
+	"github.com/BSVanon/Anvil/internal/diagnostics"
+	mempoolpkg "github.com/BSVanon/Anvil/internal/mempool"
+	"github.com/BSVanon/Anvil/internal/p2p"
+	"github.com/BSVanon/Anvil/internal/spv"
+)
+
+func (rt *nodeRuntime) wireAPI() {
+	cfg, logger, headerStore, proofStore, envStore := rt.cfg, rt.logger, rt.headerStore, rt.proofStore, rt.envStore
+	overlayDir, broadcaster, gossipMgr, arcClient := rt.overlayDir, rt.broadcaster, rt.gossipMgr, rt.arcClient
+	nodeWallet, identityPubHex, identityPrivKey, bondCheck := rt.nodeWallet, rt.identityPubHex, rt.identityPrivKey, rt.bondCheck
+	syncer, mpool, v3Handlers, legacyShim := rt.syncer, rt.mpool, rt.v3Handlers, rt.legacyShim
+	proofFetcher, txFolder, providers, msgStore := rt.proofFetcher, rt.txFolder, rt.providers, rt.msgStore
+	messagingPolicy, spends := rt.messagingPolicy, rt.spends
+	certGate, certWatch, verifierWallet := rt.certGate, rt.certWatch, rt.verifierWallet
+	paymentSatoshis, payeeScriptHex, err := wireX402Payment(cfg.API, cfg.Identity.WIF, nodeWallet)
+	if err != nil {
+		log.Fatal(err)
+	}
+	var p2pTxFetcher *p2p.TxFetcher
+	var p2pBlockFetcher *p2p.BlockTxFetcher
+	if len(cfg.BSV.Nodes) > 0 {
+		p2pTxFetcher = p2p.NewTxFetcher(cfg.BSV.Nodes, logger)
+		p2pBlockFetcher = p2p.NewBlockTxFetcher(cfg.BSV.Nodes, logger)
+		rt.addCleanup(p2pTxFetcher.Close)
+	}
+	validator := spv.NewValidator(headerStore)
+
+	certificateAPI := wireAPICertificateGate(cfg, certGate, logger)
+	srv := api.NewServer(api.ServerConfig{
+		HeaderStore:          headerStore,
+		ProofStore:           proofStore,
+		EnvelopeStore:        envStore,
+		OverlayDir:           overlayDir,
+		Validator:            validator,
+		Broadcaster:          broadcaster,
+		GossipMgr:            gossipMgr,
+		AuthToken:            cfg.API.AuthToken,
+		RateLimit:            cfg.API.RateLimit,
+		TrustProxy:           cfg.API.TrustProxy,
+		TrustProxyHops:       cfg.API.TrustProxyHops,
+		MessageboxRateLimit:  cfg.API.MessageboxRateLimit,
+		MessageboxRateBurst:  cfg.API.MessageboxRateBurst,
+		PaymentSatoshis:      paymentSatoshis,
+		PayeeScriptHex:       payeeScriptHex,
+		AllowPassthrough:     cfg.API.AppPayments.AllowPassthrough,
+		AllowSplit:           cfg.API.AppPayments.AllowSplit,
+		AllowTokenGating:     cfg.API.AppPayments.AllowTokenGating,
+		MaxAppPriceSats:      cfg.API.AppPayments.MaxAppPriceSats,
+		EndpointPrices:       cfg.API.EndpointPrices,
+		ARCClient:            arcClient,
+		HeaderStaleAfterSecs: cfg.BSV.HeaderStaleAfterSecs,
+		Logger:               logger,
+		NodeName:             cfg.Node.Name,
+		IdentityPub:          identityPubHex,
+		BondChecker:          bondCheck,
+		ExplorerOrigin:       cfg.API.ExplorerOrigin,
+		PublicURL:            cfg.Node.PublicURL,
+		HeaderSyncStatus:     syncer.Stats,
+		ServiceHealthFn: func() string {
+			orphans, _ := diagnostics.FindOrphans()
+			if len(orphans) > 0 {
+				return "broken"
+			}
+			svcs, err := diagnostics.EnumerateAnvilServices()
+			if err != nil {
+				return ""
+			}
+			worst := "healthy"
+			for _, s := range svcs {
+				switch s.ActiveState {
+				case "active":
+					if s.NRestarts > 0 && worst == "healthy" {
+						worst = "degraded"
+					}
+				case "activating":
+					if worst != "broken" {
+						worst = "degraded"
+					}
+				case "failed", "inactive":
+					if diagnostics.IsCrashLooping(s) {
+						worst = "broken"
+					} else if worst == "healthy" {
+						worst = "degraded"
+					}
+				}
+			}
+			return worst
+		},
+		SPVProofSource: func() string {
+			if cfg.ARC.Enabled {
+				return "arc+woc-fallback"
+			}
+			return "woc"
+		}(),
+		Watcher: func() *mempoolpkg.Watcher {
+			if mpool != nil {
+				return mpool.watcher
+			}
+			return nil
+		}(),
+		ProofFetcher:    proofFetcher,
+		TxFolder:        txFolder,
+		Providers:       providers,
+		P2PTxSource:     p2pTxFetcher,
+		P2PBlockSource:  p2pBlockFetcher,
+		MsgStore:        msgStore,
+		MessagingPolicy: messagingPolicy, // see its doc comment
+		CertificateGate: certificateAPI,
+		SigningKey:      identityPrivKey,
+		Wallet:          verifierWallet,
+		HeaderLookup: func(height int) string {
+			if height < 0 {
+				return ""
+			}
+			hash, err := headerStore.HashAtHeight(uint32(height)) // #nosec G115 // guarded by < 0 check above
+			if err != nil || hash == nil {
+				return ""
+			}
+			return hash.String()
+		},
+		CustomCapabilities: cfg.Capabilities.Custom,
+		DataDir:            cfg.Node.DataDir,
+	})
+	attachSpendVerification(srv, spends, certWatch)
+	if nodeWallet != nil {
+		nodeWallet.RegisterRoutes(srv.Mux(), srv.RequireAuth)
+	}
+
+	if gossipMgr != nil { // SSE notifications from mesh
+		gossipMgr.SetOnEnvelopeHook(srv.NotifyEnvelope)
+
+		// Periodic demand decay (halve counters every 5 min)
+		go func() {
+			ticker := time.NewTicker(5 * time.Minute)
+			defer ticker.Stop()
+			for range ticker.C {
+				gossipMgr.DecayDemand()
+			}
+		}()
+	}
+
+	// The canonical v3 engine and legacy /overlay/* compatibility shim
+	// own all overlay-protocol HTTP routes. Mesh routes
+	// (/overlay/lookup, /overlay/register, /overlay/deregister) stay
+	// registered by internal/api/server.go and are unaffected.
+	//
+	// CorsWrap is REQUIRED for both registrations so browser callers
+	// (browser callers and future SDK consumers) get the
+	// canonical Access-Control-* headers — including the canonical
+	// x-includes-off-chain-values + x-aggregation custom headers
+	// required custom headers.
+	if v3Handlers != nil {
+		v3Handlers.Register(srv.Mux(), srv.CorsWrap)
+	}
+	if legacyShim != nil {
+		legacyShim.Register(srv.Mux(), srv.CorsWrap)
+	}
+
+	// Subsystem health checks — surfaced in /status warnings
+	if nodeWallet != nil {
+		srv.RegisterHealthCheck("wallet", func() string {
+			if nodeWallet.SpendableOutputCount() == 0 {
+				return "wallet has zero spendable outputs — run POST /wallet/scan or fund the identity address"
+			}
+			return ""
+		})
+	} else if cfg.Identity.WIF != "" {
+		srv.RegisterHealthCheck("wallet", func() string {
+			return "wallet failed to initialize — check logs, CGO may be disabled"
+		})
+	}
+	if mpool != nil && mpool.monitor != nil {
+		srv.RegisterHealthCheck("mempool_monitor", func() string {
+			stats := mpool.monitor.Stats()
+			if !stats.Connected {
+				return "mempool monitor disconnected from BSV peer (auto-reconnect active)"
+			}
+			return ""
+		})
+	}
+
+	go func() {
+		gatewayProofFetcher := newGatewayProofFetcher(arcClient, logger, txFolder, providers, headerStore)
+		handler := wireGateway(cfg, srv, logger, trackingDeps{headerStore, proofStore, gatewayProofFetcher, broadcaster, gossipMgr, envStore, identityPrivKey, providers, spends.verify})
+		if cfg.API.TLSCert != "" && cfg.API.TLSKey != "" {
+			log.Printf("REST API listening on %s (TLS)", cfg.Node.APIListen)
+			tlsSrv := newTLSAPIServer(cfg.Node.APIListen, handler)
+			if err := tlsSrv.ListenAndServeTLS(cfg.API.TLSCert, cfg.API.TLSKey); err != nil {
+				log.Fatalf("api server: %v", err)
+			}
+		} else {
+			log.Printf("REST API listening on %s (no TLS — use reverse proxy for production)", cfg.Node.APIListen)
+			apiSrv := newAPIServer(cfg.Node.APIListen, handler)
+			if err := apiSrv.ListenAndServe(); err != nil {
+				log.Fatalf("api server: %v", err)
+			}
+		}
+	}()
+
+	rt.p2pTxFetcher = p2pTxFetcher
+	rt.p2pBlockFetcher = p2pBlockFetcher
+	rt.srv = srv
+}

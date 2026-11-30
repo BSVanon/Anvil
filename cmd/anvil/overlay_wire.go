@@ -1,0 +1,191 @@
+package main
+
+import (
+	"fmt"
+	"log"
+	"path/filepath"
+	"time"
+
+	anviloverlay "github.com/BSVanon/Anvil/internal/overlay"
+	"github.com/BSVanon/Anvil/internal/overlay/federation"
+	"github.com/BSVanon/Anvil/internal/overlay/gaspstatus"
+	"github.com/BSVanon/Anvil/internal/overlay/legacyshim"
+	anvilstorage "github.com/BSVanon/Anvil/internal/overlay/storage"
+	"github.com/BSVanon/Anvil/internal/overlay/v3engine"
+	"github.com/BSVanon/Anvil/internal/txrelay"
+	anvilversion "github.com/BSVanon/Anvil/internal/version"
+	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
+	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
+)
+
+func (rt *nodeRuntime) wireOverlay() {
+	cfg, logger, migrationStarted, headerStore, broadcaster := rt.cfg, rt.logger, rt.migrationStarted, rt.headerStore, rt.broadcaster
+
+	// Anvil's overlay subsystem. The legacy in-process engine (legacy
+	// internal/overlay.Engine) was removed; the
+	// canonical v3 engine + legacy compat shim wired below replace it.
+	// overlayDir survives because it owns the LevelDB shared with the
+	// v3 engine + federation storage AND the Anvil-Mesh internal peer
+	// directory (Bootstrap, ForEachSHIP, AddSHIPPeerFromGossip, etc.) —
+	// these are NOT BRC-88 federation, they are Anvil's internal mesh
+	// peer discovery for anvil-a/anvil-b coordination.
+	// Canonical federation retired the BRC-88-equivalent paths (on-chain SHIP publish,
+	// JungleBus SHIP/SLAP discovery) because those duplicate what
+	// canonical federation now does; Anvil-Mesh internal discovery
+	// stays.
+	var overlayDir *anviloverlay.Directory
+	var v3Eng *engine.Engine
+	var v3Handlers *v3engine.Handlers
+	var legacyShim *legacyshim.Shim
+	var gaspTracker *gaspstatus.Tracker
+	var shipStore *federation.SHIPStorage
+	var slapStore *federation.SLAPStorage
+	var anvilStore *anvilstorage.Storage
+	if cfg.Overlay.Enabled {
+		ovDir := filepath.Join(cfg.Node.DataDir, "overlay")
+		var err error
+		overlayDir, err = anviloverlay.NewDirectory(ovDir)
+		if err != nil {
+			log.Fatalf("overlay directory: %v", err)
+		}
+		rt.addCleanup(func() { _ = overlayDir.Close() })
+		log.Printf("overlay directory opened (topics=%v)", cfg.Overlay.Topics)
+
+		// v3.0.2: auto-migrate legacy v2 overlay data in-process on first boot from
+		// a v2.x.x install. v2.x.x stored admitted outputs under the `ovl:` LevelDB
+		// key family; the v3 canonical engine uses `ovl3:` instead. If we detect
+		// legacy keys with no matching v3 records, we run the same migration as the
+		// standalone `anvil overlay-migrate` subcommand BEFORE the v3 engine wires
+		// up — the daemon serves traffic post-migration, not pre-migration.
+		//
+		// This breaks the v2→v3 upgrade chicken-and-egg: v2's upgrade.go
+		// can't run the migrate hook (it predates v3), but the v3
+		// daemon running afterwards CAN detect the state and self-heal.
+		// Zero manual operator steps required for the v2→v3 transition.
+		//
+		// Fresh installs have neither family populated and boot
+		// cleanly (early-return on legacyCount == 0). Already-migrated
+		// nodes are skipped via the count-based comparison.
+		if err := autoMigrateLegacyOverlayKeys(overlayDir.DB(), logger, migrationStarted); err != nil {
+			log.Fatalf("auto-migrate legacy overlay data: %v", err)
+		}
+
+		// Wire the v3 canonical engine and legacy compatibility
+		// shim against the same LevelDB. headerStore is reused as the
+		// chaintracker.ChainTracker (headers.Store satisfies the
+		// interface directly).
+		//
+		// The federation surface (Advertiser, LookupResolver, GASP
+		// SyncConfiguration, SHIP/SLAP trackers, Broadcaster) is wired
+		// AFTER nodeWallet construction below — it needs the wallet
+		// for admin-token PushDrop signing. The engine boots without
+		// the federation fields populated and is upgraded in place
+		// once nodeWallet is ready. Until then, outbound advertising
+		// is dormant but inbound GASP routes are served normally.
+		anvilStore = anvilstorage.New(overlayDir.DB())
+		shipStore = federation.NewSHIPStorage(overlayDir.DB())
+		slapStore = federation.NewSLAPStorage(overlayDir.DB())
+		v3Eng, err = v3engine.New(&v3engine.Config{
+			Storage:      anvilStore,
+			HeadersStore: headerStore,
+			LookupDB:     overlayDir.DB(),
+			HostingURL:   cfg.Node.PublicURL,
+			SHIPStorage:  shipStore,
+			SLAPStorage:  slapStore,
+			// Structured admission diagnostics — canonical topic managers
+			// narrate per-output skip reasons (Debug) + no-op admits
+			// (Warn) so a bounced token is diagnosable operator-side.
+			Logger: logger,
+			// Wrap Anvil's broadcaster in the canonical SDK adapter so
+			// the v3 engine's Submit pipeline propagates SHIP/SLAP
+			// advertisement transactions through to ARC. Without this,
+			// the engine admits ads locally but they never reach the
+			// chain; canonical federation peers would never see our
+			// advertisements via SLAP discovery.
+			Broadcaster: txrelay.NewSDKBroadcaster(broadcaster),
+		})
+		if err != nil {
+			log.Fatalf("v3 canonical engine: %v", err)
+		}
+		v3Handlers = v3engine.NewHandlers(v3Eng)
+		gaspInterval := cfg.Overlay.GASPSyncIntervalSecs
+		if gaspInterval <= 0 {
+			gaspInterval = 1800
+		}
+		gaspTracker = gaspstatus.New(gaspInterval)
+		// Canonical POST /lookup carries the same GASP readiness headers as the
+		// legacy /overlay/query, so a caller can judge how settled this node's
+		// synced view is when weighing a lookup answer.
+		v3Handlers.SyncStatus = gaspTracker.Snapshot
+		legacyShim = &legacyshim.Shim{
+			Engine:        v3Eng,
+			Parsers:       legacyshim.DefaultParsers(),
+			ServiceTopics: legacyshim.DefaultServiceTopics(),
+			// /overlay/query readiness headers: report how current+complete this
+			// node's federation-synced view is, so callers can tell "ready +
+			// genuinely absent" from "not yet synced". gaspTracker is flipped to
+			// enabled + stamped by runGASPSync once the sync loop launches.
+			SyncStatus: func() legacyshim.OverlaySyncStatus {
+				s := gaspTracker.Snapshot()
+				return legacyshim.OverlaySyncStatus{
+					GASPEnabled:      s.Enabled,
+					GASPInitialDone:  s.InitialSyncDone,
+					GASPLastSyncUnix: s.LastSyncUnix,
+					GASPIntervalSecs: s.IntervalSecs,
+				}
+			},
+		}
+		log.Printf("v3 canonical engine wired (%d topics, %d lookup services)",
+			len(v3Eng.ListTopicManagers()), len(v3Eng.ListLookupServiceProviders()))
+
+		if cfg.Identity.WIF != "" { // local SHIP bootstrap
+			identityKey, err := ec.PrivateKeyFromWif(cfg.Identity.WIF)
+			if err != nil {
+				log.Printf("overlay bootstrap: invalid WIF: %v", err)
+			} else {
+				domain := cfg.Node.PublicURL
+				if domain == "" {
+					domain = cfg.Node.Listen
+				}
+				identityHex := fmt.Sprintf("%x", identityKey.PubKey().Compressed())
+
+				localDomains := map[string]string{domain: identityHex}
+				if cleaned := overlayDir.CleanupOnBoot(localDomains, logger); cleaned > 0 {
+					log.Printf("overlay: cleaned %d stale SHIP entries on boot", cleaned)
+				}
+
+				_ = anviloverlay.Bootstrap(overlayDir, identityKey, domain, cfg.Node.Name, anvilversion.Version, cfg.Overlay.Topics, logger)
+			}
+		}
+
+		go func() { // SHIP TTL sweep
+			ticker := time.NewTicker(5 * time.Minute)
+			defer ticker.Stop()
+			for range ticker.C {
+				if n := overlayDir.SweepExpired(); n > 0 {
+					logger.Info("overlay: swept expired SHIP entries", "count", n)
+				}
+			}
+		}()
+
+		// The JungleBus subscription block is retired. The bespoke
+		// path used JungleBus to discover other anvil-mesh nodes' SHIP
+		// admin tokens on-chain; canonical BRC-88 SLAP discovery via
+		// go-sdk's LookupResolver (with DEFAULT_SLAP_TRACKERS or
+		// operator-configured SHIP/SLAP trackers) now does the same
+		// thing using the canonical primitive. cfg.JungleBus is still
+		// loaded for backwards compat but no longer wired to SHIP/SLAP
+		// — operators with a JungleBus.Enabled=true config see no
+		// side effect from the leftover setting; a future config
+		// audit can decide whether to deprecate the section entirely.
+	}
+
+	rt.overlayDir = overlayDir
+	rt.v3Eng = v3Eng
+	rt.v3Handlers = v3Handlers
+	rt.legacyShim = legacyShim
+	rt.gaspTracker = gaspTracker
+	rt.shipStore = shipStore
+	rt.slapStore = slapStore
+	rt.anvilStore = anvilStore
+}

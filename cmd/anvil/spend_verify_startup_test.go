@@ -2,7 +2,6 @@ package main
 
 import (
 	"errors"
-	"os"
 	"strings"
 	"testing"
 
@@ -144,11 +143,7 @@ func TestSpendVerifierUsesTheContentFetchOnceTheAPIServerExists(t *testing.T) {
 // attached once the API server exists. Each call is made once, and main
 // installs no spend verifier itself.
 func TestMainBuildsTheSpendVerifierBeforeTheFirstReconcile(t *testing.T) {
-	source, err := os.ReadFile("main.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	text := string(source)
+	text := daemonStartupSource(t)
 	at := -1
 	for _, call := range []string{
 		"buildTxSources(cfg, arcClient, headerStore, logger)",

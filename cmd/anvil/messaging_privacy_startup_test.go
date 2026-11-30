@@ -7,11 +7,7 @@ import (
 )
 
 func TestPrivateHomePolicyIsInstalledBeforeMeshStarts(t *testing.T) {
-	source, err := os.ReadFile("main.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	text := string(source)
+	text := daemonStartupSource(t)
 	reconcile := strings.Index(text, "buildStartupMessagingPolicy(cfg")
 	install := strings.Index(text, "applyGossipMessagingPolicy(gossipMgr")
 	startMesh := strings.Index(text, "startMeshNetworking(context.Background()")
