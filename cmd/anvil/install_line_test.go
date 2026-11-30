@@ -1,11 +1,14 @@
 package main
 
 import (
+	"encoding/hex"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
+
+	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 
 	"github.com/BSVanon/Anvil/internal/config"
 )
@@ -25,6 +28,18 @@ func TestDocumentedUnattendedGatewayAssignmentsReachGuidedDeploy(t *testing.T) {
 	if installLine == "" {
 		t.Fatal("documented unattended gateway line not found")
 	}
+	// The documented line carries a placeholder; an operator substitutes
+	// their own identity key, so the test substitutes a fresh one.
+	const placeholder = "<your-identity-key>"
+	if !strings.Contains(installLine, placeholder) {
+		t.Fatalf("documented line does not use the %s placeholder: %s", placeholder, installLine)
+	}
+	key, err := ec.NewPrivateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	operatorKey := hex.EncodeToString(key.PubKey().Compressed())
+	installLine = strings.ReplaceAll(installLine, placeholder, operatorKey)
 	matches := regexp.MustCompile(`--set (?:'([^']+)'|([^ ]+))`).FindAllStringSubmatch(installLine, -1)
 	if len(matches) != 2 {
 		t.Fatalf("documented assignments = %v, want operator_keys and tx_folder", matches)
@@ -48,7 +63,7 @@ func TestDocumentedUnattendedGatewayAssignmentsReachGuidedDeploy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(cfg.API.OperatorKeys) != 1 || cfg.API.OperatorKeys[0] != "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798" {
+	if len(cfg.API.OperatorKeys) != 1 || cfg.API.OperatorKeys[0] != operatorKey {
 		t.Fatalf("operator keys = %v", cfg.API.OperatorKeys)
 	}
 	if cfg.Content.TxFolder != "/var/lib/anvil/tx" {
