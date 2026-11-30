@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/BSVanon/Anvil/internal/config/settings"
 	"github.com/BurntSushi/toml"
 )
 
@@ -98,6 +99,37 @@ func Load(path string) (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
+	baseConfig := cfg
+	overlayPath := filepath.Join(cfg.Node.DataDir, settings.OverlayFileName)
+	overlay, overlayErr := os.ReadFile(overlayPath)
+	overlayApplied := false
+	if overlayErr == nil {
+		merged, mergeErr := settings.MergeText(data, overlay, Config{})
+		if mergeErr == nil {
+			if _, mergeErr = Parse(merged); mergeErr == nil {
+				var mergedConfig *Config
+				mergedConfig, mergeErr = parse(merged, path, false)
+				if mergeErr == nil {
+					cfg = mergedConfig
+					overlayApplied = true
+				}
+			}
+		}
+		if mergeErr != nil {
+			cfg.addWarning(invalidOverlayWarning(overlay, mergeErr))
+		}
+	} else if !os.IsNotExist(overlayErr) {
+		cfg.addWarning(fmt.Sprintf("settings: ignored unreadable %s: %v", settings.OverlayFileName, overlayErr))
+	}
+	cfg, err = finalizeLoadedConfig(cfg)
+	if err != nil && overlayApplied {
+		baseConfig.addWarning(invalidOverlayWarning(overlay, err))
+		return finalizeLoadedConfig(baseConfig)
+	}
+	return cfg, err
+}
+
+func finalizeLoadedConfig(cfg *Config) (*Config, error) {
 	if err := validateGatewaySitesOverlap(cfg); err != nil {
 		return nil, err
 	}
@@ -119,6 +151,14 @@ func Load(path string) (*Config, error) {
 		cfg.API.AuthToken = deriveAuthToken(cfg.Identity.WIF)
 	}
 	return cfg, nil
+}
+
+func invalidOverlayWarning(overlay []byte, err error) string {
+	keys := settings.DocumentKeys(overlay, Config{})
+	if len(keys) == 0 {
+		return fmt.Sprintf("settings: ignored invalid %s: %v", settings.OverlayFileName, err)
+	}
+	return fmt.Sprintf("settings: ignored invalid %s; bad key(s): %s: %v", settings.OverlayFileName, strings.Join(keys, ", "), err)
 }
 
 func defaultConfig() *Config {

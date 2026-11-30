@@ -14,6 +14,9 @@ func dispatch(args []string) bool {
 	case "deploy":
 		cmdDeploy(args[1:])
 		return true
+	case "config":
+		cmdConfig(args[1:])
+		return true
 	case "doctor":
 		cmdDoctor(args[1:])
 		return true

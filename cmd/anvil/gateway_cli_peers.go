@@ -10,7 +10,7 @@ import (
 	"strings"
 
 	"github.com/BSVanon/Anvil/internal/config"
-	"github.com/BSVanon/Anvil/internal/sitesfile"
+	"github.com/BSVanon/Anvil/internal/config/settings"
 )
 
 // cmdGatewayPeer handles `anvil gateway peer add|remove|list`.
@@ -143,6 +143,10 @@ func readGatewayPeersBlock(configPath string) ([]gatewayPeer, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read config: %w", err)
 	}
+	return parseGatewayPeersBlock(data)
+}
+
+func parseGatewayPeersBlock(data []byte) ([]gatewayPeer, error) {
 	var peers []gatewayPeer
 	inBlock := false
 	scanner := bufio.NewScanner(bytes.NewReader(data))
@@ -173,7 +177,7 @@ func readGatewayPeersBlock(configPath string) ([]gatewayPeer, error) {
 // api settings, ...) survives byte-for-byte because this never
 // re-renders the file from a template, only patches the lines it owns.
 //
-// The read, transform and write all run inside one sitesfile.WithLock
+// The read, transform and write all run inside one settings-store lock
 // critical section, so two concurrent calls — two concurrent `peer add`s,
 // say — can't each read the same starting list and then overwrite one
 // another: the second call's transform always sees the first call's
@@ -186,25 +190,20 @@ func readGatewayPeersBlock(configPath string) ([]gatewayPeer, error) {
 // empty arrays and an empty block) — a gateway config not produced by
 // `anvil deploy` is out of scope for v1.
 func applyGatewayPeers(configPath string, transform func([]gatewayPeer) []gatewayPeer) error {
-	return sitesfile.WithLock(configPath, func() error {
-		current, err := readGatewayPeersBlock(configPath)
+	store := settings.NewStore(configPath, config.Config{}, func(data []byte) (any, error) {
+		return config.Parse(data)
+	})
+	keys := []string{"mesh.seeds", "mesh.allowed_peers", "overlay.named_peers", "bsv.header_fallback_peers"}
+	return store.UpdateBase(keys, func(text string) (string, error) {
+		current, err := parseGatewayPeersBlock([]byte(text))
 		if err != nil {
-			return err
+			return "", err
 		}
 		peers := transform(current)
 		if peersEqual(current, peers) {
-			return nil
+			return text, nil
 		}
-
-		info, err := os.Stat(configPath)
-		if err != nil {
-			return fmt.Errorf("stat config: %w", err)
-		}
-		data, err := os.ReadFile(configPath)
-		if err != nil {
-			return fmt.Errorf("read config: %w", err)
-		}
-		lines := strings.Split(string(data), "\n")
+		lines := strings.Split(text, "\n")
 
 		out := make([]string, 0, len(lines))
 		section := ""
@@ -236,14 +235,7 @@ func applyGatewayPeers(configPath string, transform func([]gatewayPeer) []gatewa
 		if !blockWritten {
 			out = append(out, "", strings.TrimRight(renderGatewayPeersBlock(peers), "\n"))
 		}
-		// A restart follows this write immediately (gatewayPeerAdd/Remove), so
-		// a partial write here would break it: the same unique-temp-file,
-		// fsync, rename, directory-fsync pattern the sites file uses, and the
-		// existing file's own mode kept rather than a hardcoded one. newUID
-		// and newGID are -1, -1 (unused): this file always already exists by
-		// this point, so AtomicWriteFile's existing-file ownership copy is the
-		// branch that applies, not these.
-		return sitesfile.AtomicWriteFile(configPath, []byte(strings.Join(out, "\n")), info.Mode().Perm(), -1, -1)
+		return strings.Join(out, "\n"), nil
 	})
 }
 

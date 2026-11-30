@@ -1,0 +1,82 @@
+# Settings
+
+Anvil has one settings mechanism for installation, local administration, and
+the authenticated administration API. Every setting name comes from the TOML
+tags on the node configuration, so a misspelled or removed key is rejected.
+
+## Layers and precedence
+
+The root-owned node TOML is the base. The optional `settings.toml` in that
+node's `node.data_dir` is the overlay. An overlay value wins over the base;
+arrays replace base arrays rather than being appended.
+
+The overlay is written atomically with mode `0640`; its `settings.lock` is
+mode `0660`. Root writers give both files the data directory's owner and group.
+Overlay writes take only that data-directory lock. Base edits take the base
+file lock first and, when the data directory exists, the data-directory lock
+second. Before either file is changed, the complete merged result must pass
+configuration validation.
+
+An invalid overlay does not cause a restart loop. Startup ignores it, uses the
+base, and records a warning naming the invalid key. `anvil doctor` displays the
+same warning.
+
+## CLI
+
+The commands accept `-config PATH`; otherwise they use the normal node config.
+Output is JSON so the same values can be compared with the administration API.
+
+```text
+anvil config show
+anvil config get content.serve
+sudo anvil config set content.serve=scoped
+sudo anvil config set 'peers.seeds=["wss://peer.example.invalid"]'
+sudo anvil config unset content.serve
+```
+
+`show` includes the effective value, its source (`default`, `base`, or
+`overlay`), whether the key is root-only, and when it applies. Secret values,
+including WIFs, tokens, TLS private keys, and provider API keys, are emitted as
+`"<set>"`. Secret-like names are redacted at any depth, including fields in
+custom maps and arrays of tables.
+
+Changes normally apply after restart. `api.operator_keys` reports `"now"`;
+the administration API performs that live key swap. The settings layer does
+not otherwise reload running services.
+
+### Base edits
+
+Pass `--base` to edit the root-owned TOML:
+
+```text
+sudo anvil config set --base node.name=relay-1
+sudo anvil config unset --base node.contact
+```
+
+Base edits require root. If the overlay already sets that key, the edit is
+refused with `set in the overlay; unset it there first` so the requested change
+cannot be hidden by precedence.
+
+Filesystem paths, listen addresses, TLS material, `node.mode`,
+`node.data_dir`, and identity settings are root-only and cannot be placed in
+the overlay, including through a containing inline table or array of tables.
+Edit root-only settings with `--base` or by hand, except `node.data_dir`: it is
+tied to the service unit and can only be chosen at installation with
+`anvil deploy --set node.data_dir=...`.
+
+For unusual TOML formatting, edit by hand. The text editor intentionally
+refuses multi-line values and existing `[[array-of-tables]]` sections. Ordinary
+single-line edits retain surrounding comments.
+
+## Installation
+
+`anvil deploy --set section.key=value` may be repeated. The settings are
+applied to the rendered base before preflight and service-unit rendering, and
+the result is validated before it is written. An assigned `node.data_dir`
+therefore controls directory preparation and the unit's `ReadWritePaths`.
+`ANVIL_SET` provides the same assignments separated by newlines; explicit
+`--set` flags are applied afterward.
+
+Deployment never overwrites an installed node config. When it finds one, it
+prints `already installed; use sudo anvil config set` and leaves that config
+unchanged.

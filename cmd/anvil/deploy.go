@@ -10,6 +10,14 @@ import (
 	"time"
 )
 
+type deploySetValues []string
+
+func (values *deploySetValues) String() string { return strings.Join(*values, "\n") }
+func (values *deploySetValues) Set(value string) error {
+	*values = append(*values, value)
+	return nil
+}
+
 // cmdDeploy handles `anvil deploy` — installs or updates the Anvil mesh on this host.
 //
 // Pre-flight: validates config, creates dirs, ensures anvil user exists.
@@ -32,7 +40,10 @@ func cmdDeploy(args []string) {
 	dryRun := fs.Bool("dry-run", false, "validate and show what would happen without changing anything")
 	skipHealth := fs.Bool("skip-health", false, "skip post-deploy health check")
 	autoUpdate := fs.Bool("auto-update", false, "enable signed automatic updates after deployment")
+	var setFlags deploySetValues
+	fs.Var(&setFlags, "set", "set any config key (repeatable section.key=value)")
 	_ = fs.Parse(args)
+	setAssignments := deployAssignments(os.Getenv("ANVIL_SET"), setFlags)
 	if *autoUpdate && *skipHealth {
 		fatal("--auto-update cannot be used with --skip-health")
 	}
@@ -52,6 +63,18 @@ func cmdDeploy(args []string) {
 		fatal("--nodes must be a, b, or ab")
 	}
 	gatewayArgs := resolveGatewayDeployArgs(*mode, *apiHost, *gatewayPeersFlag, *acmeAcceptTOS, *acmeEmail, acmeAcceptTOSSet, acmeEmailSet)
+	plans := make([]deployPlan, 0, len(nodeList))
+	for _, n := range nodeList {
+		plan, err := resolveDeployPlan(*mode, n, *configDir, nodeDataDir(*dataBase, n), *installDir, *seedPeer, *nodeName, *publicURL, *apiHost, gatewayArgs, setAssignments)
+		if err != nil {
+			fatal("--set: " + err.Error())
+		}
+		plans = append(plans, plan)
+	}
+	plans = pendingDeployPlans(plans, *configDir)
+	if len(plans) == 0 {
+		return
+	}
 
 	if !*dryRun {
 		assertRoot()
@@ -81,10 +104,7 @@ func cmdDeploy(args []string) {
 
 	ensureUser("anvil", *dryRun)
 
-	for _, n := range nodeList {
-		dataDir := nodeDataDir(*dataBase, n)
-		preflight(n, *configDir, dataDir, *dryRun)
-	}
+	preflightDeployPlans(plans, *configDir, *dryRun)
 
 	ok("Pre-flight passed")
 
@@ -108,10 +128,9 @@ func cmdDeploy(args []string) {
 	}
 
 	// ── Deploy config + systemd units ──
-	for _, n := range nodeList {
-		dataDir := nodeDataDir(*dataBase, n)
-		step(fmt.Sprintf("Deploying Node %s", strings.ToUpper(n)))
-		deployAnyNode(*mode, n, *configDir, dataDir, *installDir, *seedPeer, *nodeName, *publicURL, *apiHost, gatewayArgs, *dryRun)
+	for _, plan := range plans {
+		step(fmt.Sprintf("Deploying Node %s", strings.ToUpper(plan.node)))
+		deployResolvedPlan(plan, *configDir, *dryRun)
 	}
 
 	if *dryRun {
@@ -217,39 +236,3 @@ func ensureUser(username string, dryRun bool) {
 	run("useradd", "--system", "--no-create-home", "--shell", "/usr/sbin/nologin", username)
 	fmt.Printf("  created system user: %s\n", username)
 }
-
-// ── Deploy a single node ──
-
-func deployNode(node, configDir, dataDir, installDir, seedPeer, nodeName, publicURL string, dryRun bool) {
-	// Systemd unit
-	unitContent := renderUnit(node, configDir, dataDir, installDir)
-	unitPath := fmt.Sprintf("/etc/systemd/system/%s.service", serviceName(node))
-	if dryRun {
-		fmt.Printf("  [dry-run] would write %s\n", unitPath)
-	} else {
-		if err := os.WriteFile(unitPath, []byte(unitContent), 0644); err != nil {
-			fatal("write systemd unit: " + err.Error())
-		}
-		fmt.Printf("  wrote %s\n", unitPath)
-	}
-
-	// Config file (only if not already present — never overwrite existing config)
-	tomlPath := filepath.Join(configDir, fmt.Sprintf("node-%s.toml", node))
-	if _, err := os.Stat(tomlPath); os.IsNotExist(err) {
-		tomlContent := renderConfig(node, dataDir, seedPeer, nodeName, publicURL, configDir)
-		if dryRun {
-			fmt.Printf("  [dry-run] would write %s\n", tomlPath)
-		} else {
-			if err := os.WriteFile(tomlPath, []byte(tomlContent), 0644); err != nil {
-				fatal("write config file: " + err.Error())
-			}
-			fmt.Printf("  wrote %s\n", tomlPath)
-		}
-	} else {
-		fmt.Printf("  %s exists — not overwriting\n", tomlPath)
-	}
-
-	chownRecursive(dataDir, "anvil")
-}
-
-// ── Templates ──

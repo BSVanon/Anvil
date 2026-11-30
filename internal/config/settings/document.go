@@ -1,0 +1,249 @@
+package settings
+
+import (
+	"bytes"
+	"fmt"
+	"reflect"
+	"sort"
+	"strings"
+
+	"github.com/BurntSushi/toml"
+)
+
+// MergeText deep-merges an overlay over a base. Arrays replace rather than
+// append. Overlay keys are checked against schema and root-only policy.
+func MergeText(base, overlay []byte, schema any) ([]byte, error) {
+	var baseMap, overlayMap map[string]any
+	if _, err := toml.Decode(string(base), &baseMap); err != nil {
+		return nil, fmt.Errorf("parse base config: %w", err)
+	}
+	if _, err := toml.Decode(string(overlay), &overlayMap); err != nil {
+		return nil, fmt.Errorf("parse settings overlay: %w", err)
+	}
+	if _, err := documentKeys(overlay, schema, true, true); err != nil {
+		return nil, err
+	}
+	merged := mergeMaps(baseMap, overlayMap)
+	var out bytes.Buffer
+	if err := toml.NewEncoder(&out).Encode(merged); err != nil {
+		return nil, fmt.Errorf("encode merged config: %w", err)
+	}
+	return out.Bytes(), nil
+}
+
+func mergeMaps(base, overlay map[string]any) map[string]any {
+	out := make(map[string]any, len(base)+len(overlay))
+	for key, value := range base {
+		out[key] = value
+	}
+	for key, value := range overlay {
+		if child, ok := value.(map[string]any); ok {
+			if baseChild, ok := out[key].(map[string]any); ok {
+				out[key] = mergeMaps(baseChild, child)
+				continue
+			}
+		}
+		out[key] = value
+	}
+	return out
+}
+
+// DocumentKeys returns recognized leaf keys, with a best-effort lexical
+// fallback so startup warnings can still name a syntactically broken key.
+func DocumentKeys(data []byte, schema any) []string {
+	keys, err := documentKeys(data, schema, false, false)
+	if err == nil {
+		return keys
+	}
+	return lexicalKeys(data)
+}
+
+func documentKeys(data []byte, schema any, strict, rejectRoot bool) ([]string, error) {
+	var document map[string]any
+	if _, err := toml.Decode(string(data), &document); err != nil {
+		return nil, fmt.Errorf("parse settings overlay: %w", err)
+	}
+	specs := keySpecs(schema)
+	var keys []string
+	if err := walkDocument(document, "", specs, strict, rejectRoot, &keys); err != nil {
+		return nil, err
+	}
+	sort.Strings(keys)
+	return keys, nil
+}
+
+func walkDocument(document map[string]any, prefix string, specs map[string]keySpec, strict, rejectRoot bool, keys *[]string) error {
+	for name, value := range document {
+		path := name
+		if prefix != "" {
+			path = prefix + "." + name
+		}
+		if spec, ok := specs[path]; ok {
+			if rejectRoot && isRootOnlySpec(specs, path) {
+				return fmt.Errorf("%s is root-only and cannot be set in the overlay", path)
+			}
+			if spec.assignable {
+				*keys = append(*keys, path)
+			}
+			if hasKeyPrefix(specs, path+".") {
+				if err := walkDocumentValue(value, path, specs, strict, rejectRoot, keys); err != nil {
+					return err
+				}
+			}
+			continue
+		}
+		if hasKeyPrefix(specs, path+".") {
+			child, ok := value.(map[string]any)
+			if !ok {
+				return fmt.Errorf("unknown config key %q", path)
+			}
+			if err := walkDocument(child, path, specs, strict, rejectRoot, keys); err != nil {
+				return err
+			}
+			continue
+		}
+		if strict {
+			return fmt.Errorf("unknown config key %q", path)
+		}
+	}
+	return nil
+}
+
+func walkDocumentValue(value any, path string, specs map[string]keySpec, strict, rejectRoot bool, keys *[]string) error {
+	switch child := value.(type) {
+	case map[string]any:
+		return walkDocument(child, path, specs, strict, rejectRoot, keys)
+	case []map[string]any:
+		for _, element := range child {
+			if err := walkDocument(element, path, specs, strict, rejectRoot, keys); err != nil {
+				return err
+			}
+		}
+	case []any:
+		for _, element := range child {
+			if err := walkDocumentValue(element, path, specs, strict, rejectRoot, keys); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func hasKeyPrefix(specs map[string]keySpec, prefix string) bool {
+	for key := range specs {
+		if strings.HasPrefix(key, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+func lexicalKeys(data []byte) []string {
+	section := ""
+	seen := make(map[string]struct{})
+	for _, line := range strings.Split(string(data), "\n") {
+		if name, _, ok := tableHeader(line); ok {
+			section = name
+			continue
+		}
+		name := assignmentName(line)
+		if name == "" {
+			continue
+		}
+		if section != "" {
+			name = section + "." + name
+		}
+		seen[name] = struct{}{}
+	}
+	keys := make([]string, 0, len(seen))
+	for key := range seen {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+func reflectedValue(root any, key string) (reflect.Value, error) {
+	value := reflect.ValueOf(root)
+	for value.IsValid() && value.Kind() == reflect.Pointer {
+		if value.IsNil() {
+			return reflect.Value{}, fmt.Errorf("%s has no value", key)
+		}
+		value = value.Elem()
+	}
+	for _, part := range strings.Split(key, ".") {
+		if value.Kind() != reflect.Struct {
+			return reflect.Value{}, fmt.Errorf("cannot read config key %s", key)
+		}
+		found := false
+		for i := 0; i < value.NumField(); i++ {
+			field := value.Type().Field(i)
+			if strings.Split(field.Tag.Get("toml"), ",")[0] == part {
+				value = value.Field(i)
+				for value.Kind() == reflect.Pointer && !value.IsNil() {
+					value = value.Elem()
+				}
+				found = true
+				break
+			}
+		}
+		if !found {
+			return reflect.Value{}, fmt.Errorf("cannot read config key %s", key)
+		}
+	}
+	return value, nil
+}
+
+func renderValue(value reflect.Value, path string) any {
+	for value.IsValid() && (value.Kind() == reflect.Interface || value.Kind() == reflect.Pointer) {
+		if value.IsNil() {
+			return nil
+		}
+		value = value.Elem()
+	}
+	if isSecretKey(path) {
+		if value.IsValid() && !value.IsZero() {
+			return "<set>"
+		}
+		return ""
+	}
+	if !value.IsValid() {
+		return nil
+	}
+	switch value.Kind() {
+	case reflect.Struct:
+		out := make(map[string]any)
+		for i := 0; i < value.NumField(); i++ {
+			field := value.Type().Field(i)
+			tag := strings.Split(field.Tag.Get("toml"), ",")[0]
+			if tag != "" && tag != "-" && field.PkgPath == "" {
+				out[tag] = renderValue(value.Field(i), path+"."+tag)
+			}
+		}
+		return out
+	case reflect.Slice, reflect.Array:
+		out := make([]any, value.Len())
+		for i := 0; i < value.Len(); i++ {
+			out[i] = renderValue(value.Index(i), path)
+		}
+		return out
+	case reflect.Map:
+		out := make(map[string]any, value.Len())
+		iter := value.MapRange()
+		for iter.Next() {
+			key := fmt.Sprint(iter.Key().Interface())
+			out[key] = renderValue(iter.Value(), path+"."+key)
+		}
+		return out
+	default:
+		return value.Interface()
+	}
+}
+
+func stringSet(values []string) map[string]struct{} {
+	out := make(map[string]struct{}, len(values))
+	for _, value := range values {
+		out[value] = struct{}{}
+	}
+	return out
+}

@@ -7,6 +7,7 @@ import (
 	"text/template"
 
 	"github.com/BSVanon/Anvil/internal/config"
+	"github.com/BSVanon/Anvil/internal/config/settings"
 )
 
 var unitTmpl = template.Must(template.New("unit").Parse(`[Unit]
@@ -87,13 +88,13 @@ func renderConfig(node, dataDir, seedPeer, nodeName, publicURL, configDir string
 
 	// Override seeds if --seed was provided
 	if seedPeer != "" {
-		seeds = fmt.Sprintf(`seeds = ["%s"]`, seedPeer)
+		seeds = fmt.Sprintf(`seeds = ["%s"]`, tomlEscapeString(seedPeer))
 	}
 
 	// Public URL — use provided value, or auto-detect public IP
 	publicURLLine := ""
 	if publicURL != "" {
-		publicURLLine = fmt.Sprintf("public_url = \"%s\"\n", publicURL)
+		publicURLLine = fmt.Sprintf("public_url = \"%s\"\n", tomlEscapeString(publicURL))
 	} else {
 		if ip := detectPublicIP(); ip != "" {
 			publicURLLine = fmt.Sprintf("public_url = \"http://%s:%s\"\n", ip, apiPort)
@@ -151,5 +152,33 @@ allow_passthrough = true
 allow_split = true
 allow_token_gating = true
 max_app_price_sats = 10000
-`, strings.ToUpper(node), name, dataDir, meshPort, apiPort, publicURLLine, seeds, config.DefaultExplorerOrigin, paymentSats)
+`, strings.ToUpper(node), tomlEscapeString(name), dataDir, meshPort, apiPort, publicURLLine, seeds, config.DefaultExplorerOrigin, paymentSats)
+}
+
+func deployAssignments(environment string, flags []string) []string {
+	assignments := make([]string, 0, len(flags)+1)
+	for _, line := range strings.Split(environment, "\n") {
+		if line = strings.TrimSpace(line); line != "" {
+			assignments = append(assignments, line)
+		}
+	}
+	return append(assignments, flags...)
+}
+
+func applyDeployAssignments(rendered string, assignments []string) (string, error) {
+	var err error
+	for _, text := range assignments {
+		assignment, parseErr := settings.ParseAssignment(config.Config{}, text)
+		if parseErr != nil {
+			return "", parseErr
+		}
+		rendered, err = settings.ApplyText(rendered, assignment)
+		if err != nil {
+			return "", err
+		}
+	}
+	if _, err := config.Parse([]byte(rendered)); err != nil {
+		return "", fmt.Errorf("rendered config is invalid: %w", err)
+	}
+	return rendered, nil
 }

@@ -72,9 +72,20 @@ func contains(list []string, s string) bool {
 }
 
 func assertRoot() {
-	if os.Geteuid() != 0 {
-		fatal("anvil deploy requires root (use sudo)")
+	assertRootFor("anvil deploy")
+}
+
+func assertRootFor(command string) {
+	if err := requireRoot(command, os.Geteuid()); err != nil {
+		fatal(err.Error())
 	}
+}
+
+func requireRoot(command string, euid int) error {
+	if euid == 0 {
+		return nil
+	}
+	return fmt.Errorf("%s requires root (use sudo)", command)
 }
 
 func stopServices(nodes []string) {
