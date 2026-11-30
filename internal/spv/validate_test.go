@@ -101,6 +101,9 @@ func TestValidateBEEFInvalidBytes(t *testing.T) {
 	if result.Confidence != ConfidenceInvalid {
 		t.Fatalf("expected confidence=invalid, got %s", result.Confidence)
 	}
+	if result.Message != "refused BEEF: expected BEEF; a raw transaction cannot be verified" {
+		t.Fatalf("unexpected fixed refusal message: %q", result.Message)
+	}
 }
 
 func TestValidateBEEFEmptyInput(t *testing.T) {

@@ -15,15 +15,20 @@ type responseHelper struct {
 }
 
 type scanCatalog struct {
-	responseHelpers map[string][]*responseHelper
-	taintedReturns  map[string]map[int]bool
+	responseHelpers      map[string][]*responseHelper
+	taintedReturns       map[string]map[int]bool
+	packageConstants     map[string]map[string]bool
+	packageNameConstants map[string]map[string]bool
 }
 
 func buildScanCatalog(sources []scannedSource) *scanCatalog {
 	catalog := &scanCatalog{
-		responseHelpers: make(map[string][]*responseHelper),
-		taintedReturns:  make(map[string]map[int]bool),
+		responseHelpers:      make(map[string][]*responseHelper),
+		taintedReturns:       make(map[string]map[int]bool),
+		packageConstants:     make(map[string]map[string]bool),
+		packageNameConstants: make(map[string]map[string]bool),
 	}
+	collectPackageConstants(sources, catalog)
 	var funcs []*ast.FuncDecl
 	for _, source := range sources {
 		for _, decl := range source.file.Decls {
@@ -191,6 +196,7 @@ func taintedReturnPositions(fn *ast.FuncDecl, catalog *scanCatalog) map[int]bool
 func parameterReachesResponse(fn *ast.FuncDecl, name string, catalog *scanCatalog) bool {
 	tainted := map[string]bool{name: true}
 	writers := responseWriterNames(fn)
+	encoders := make(map[string]bool)
 	reaches := false
 	ast.Inspect(fn.Body, func(node ast.Node) bool {
 		if reaches {
@@ -199,6 +205,7 @@ func parameterReachesResponse(fn *ast.FuncDecl, name string, catalog *scanCatalo
 		switch n := node.(type) {
 		case *ast.AssignStmt:
 			assignTaint(n.Lhs, n.Rhs, tainted, catalog)
+			trackResponseEncoders(n.Lhs, n.Rhs, writers, encoders)
 		case *ast.DeclStmt:
 			decl, ok := n.Decl.(*ast.GenDecl)
 			if !ok {
@@ -214,9 +221,10 @@ func parameterReachesResponse(fn *ast.FuncDecl, name string, catalog *scanCatalo
 					lhs[i] = valueName
 				}
 				assignTaint(lhs, value.Values, tainted, catalog)
+				trackResponseEncoders(lhs, value.Values, writers, encoders)
 			}
 		case *ast.CallExpr:
-			for _, message := range responseMessages(n, writers, catalog) {
+			for _, message := range responseMessages(n, writers, encoders, catalog) {
 				if errorBodyExpr(message, tainted, catalog) {
 					reaches = true
 					return false
@@ -231,6 +239,8 @@ func parameterReachesResponse(fn *ast.FuncDecl, name string, catalog *scanCatalo
 func unsafePublicMessageSites(pkg string, fn *ast.FuncDecl, catalog *scanCatalog) []ast.Expr {
 	tainted := functionParameterTaint(fn)
 	writers := responseWriterNames(fn)
+	encoders := make(map[string]bool)
+	localConstants := functionConstants(pkg, fn, catalog)
 	seen := map[token.Pos]bool{}
 	var sites []ast.Expr
 	add := func(expr ast.Expr) {
@@ -242,7 +252,11 @@ func unsafePublicMessageSites(pkg string, fn *ast.FuncDecl, catalog *scanCatalog
 	ast.Inspect(fn.Body, func(node ast.Node) bool {
 		switch n := node.(type) {
 		case *ast.AssignStmt:
+			for _, value := range storedAssignmentValues(n.Lhs, n.Rhs, tainted, catalog) {
+				add(value)
+			}
 			assignTaint(n.Lhs, n.Rhs, tainted, catalog)
+			trackResponseEncoders(n.Lhs, n.Rhs, writers, encoders)
 		case *ast.DeclStmt:
 			decl, ok := n.Decl.(*ast.GenDecl)
 			if !ok {
@@ -258,17 +272,27 @@ func unsafePublicMessageSites(pkg string, fn *ast.FuncDecl, catalog *scanCatalog
 					lhs[i] = name
 				}
 				assignTaint(lhs, value.Values, tainted, catalog)
+				trackResponseEncoders(lhs, value.Values, writers, encoders)
 			}
 		case *ast.CallExpr:
-			for _, message := range responseMessages(n, writers, catalog) {
+			for _, message := range responseMessages(n, writers, encoders, catalog) {
 				if errorBodyExpr(message, tainted, catalog) {
 					add(message)
 				}
+			}
+			if invalidPublicErrNew(pkg, n, localConstants, catalog) {
+				add(n.Args[0])
+			}
+			for _, value := range appendedErrorValues(n, tainted, catalog) {
+				add(value)
 			}
 			if message, ok := constructorMessage(pkg, n); ok && errorBodyExpr(message, tainted, catalog) {
 				add(message)
 			}
 		case *ast.CompositeLit:
+			for _, value := range storedCompositeValues(n, tainted, catalog) {
+				add(value)
+			}
 			if message, ok := refusalLiteralMessage(pkg, n); ok && errorBodyExpr(message, tainted, catalog) {
 				add(message)
 			}

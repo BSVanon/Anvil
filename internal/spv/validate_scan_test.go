@@ -40,7 +40,7 @@ func TestValidateBEEFRefusesTooComplexBeforeParsing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Valid || res.Confidence != ConfidenceInvalid || !strings.HasPrefix(res.Message, beefscan.Code+": ") {
+	if res.Valid || res.Confidence != ConfidenceInvalid || res.Message != beefscan.Code+": BEEF too complex" {
 		t.Fatalf("over the cap: %+v, want invalid with %s", res, beefscan.Code)
 	}
 	if got := v.Stats().FailureByReason["too_complex"]; got != 1 {
@@ -66,7 +66,7 @@ func TestValidateBEEFRecoversParserPanics(t *testing.T) {
 
 	parseBEEF = func([]byte) (*beefnorm.BEEF, error) { panic("parse bug") }
 	res, err := v.ValidateBEEF(context.Background(), body)
-	if err != nil || res.Valid || res.Confidence != ConfidenceInvalid || !strings.Contains(res.Message, "BEEF parse panicked: parse bug") {
+	if err != nil || res.Valid || res.Confidence != ConfidenceInvalid || res.Message != "parse BEEF: invalid BEEF" {
 		t.Fatalf("the parse panicking: %+v, %v", res, err)
 	}
 }

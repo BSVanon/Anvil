@@ -7,7 +7,7 @@ import (
 	"strings"
 )
 
-func responseMessages(call *ast.CallExpr, writers map[string]bool, catalog *scanCatalog) []ast.Expr {
+func responseMessages(call *ast.CallExpr, writers, encoders map[string]bool, catalog *scanCatalog) []ast.Expr {
 	name, packageName := callName(call.Fun)
 	if name == "Error" && packageName == "http" && len(call.Args) > 1 && isWriter(call.Args[0], writers) {
 		return []ast.Expr{call.Args[1]}
@@ -29,7 +29,7 @@ func responseMessages(call *ast.CallExpr, writers map[string]bool, catalog *scan
 		}
 		return call.Args[1:]
 	}
-	if name == "Encode" && len(call.Args) > 0 && encoderUsesWriter(call.Fun, writers) {
+	if name == "Encode" && len(call.Args) > 0 && encoderUsesWriter(call.Fun, writers, encoders) {
 		return call.Args
 	}
 	if websocketPayload := websocketMessage(call); websocketPayload != nil {
@@ -62,10 +62,13 @@ func helperWriterMatches(args []ast.Expr, helper *responseHelper, writers map[st
 	return true
 }
 
-func encoderUsesWriter(fun ast.Expr, writers map[string]bool) bool {
+func encoderUsesWriter(fun ast.Expr, writers, encoders map[string]bool) bool {
 	selector, ok := fun.(*ast.SelectorExpr)
 	if !ok {
 		return false
+	}
+	if encoder, ok := selector.X.(*ast.Ident); ok && encoders[encoder.Name] {
+		return true
 	}
 	constructor, ok := selector.X.(*ast.CallExpr)
 	if !ok || len(constructor.Args) != 1 || !isWriter(constructor.Args[0], writers) {
@@ -169,13 +172,11 @@ func errorBodyExpr(expr ast.Expr, tainted map[string]bool, catalog *scanCatalog)
 	case *ast.ParenExpr:
 		return errorBodyExpr(expr.X, tainted, catalog)
 	case *ast.BinaryExpr:
-		return errorBodyExpr(expr.X, tainted, catalog) || errorBodyExpr(expr.Y, tainted, catalog)
+		return expr.Op == token.ADD &&
+			(errorBodyExpr(expr.X, tainted, catalog) || errorBodyExpr(expr.Y, tainted, catalog))
 	case *ast.UnaryExpr:
 		return errorBodyExpr(expr.X, tainted, catalog)
 	case *ast.SelectorExpr:
-		if errorLikeName(expr.Sel.Name) {
-			return true
-		}
 		if base, ok := expr.X.(*ast.Ident); ok {
 			return tainted[base.Name+"."+expr.Sel.Name]
 		}
@@ -193,12 +194,12 @@ func errorBodyExpr(expr ast.Expr, tainted map[string]bool, catalog *scanCatalog)
 	case *ast.CallExpr:
 		name, pkg := callName(expr.Fun)
 		if name == "Error" && len(expr.Args) == 0 {
-			if selector, ok := expr.Fun.(*ast.SelectorExpr); ok && rootedInUntaintedParameter(selector.X, tainted) {
-				return false
-			}
 			return true
 		}
 		if pkg == "publicerr" && name == "Message" {
+			return false
+		}
+		if name == "publicErrorText" || (pkg == "headers" && name == "PublicErrorText") {
 			return false
 		}
 		if returns := catalog.taintedReturns[name]; len(returns) != 0 {
@@ -220,22 +221,6 @@ func errorBodyExpr(expr ast.Expr, tainted map[string]bool, catalog *scanCatalog)
 		}
 	}
 	return false
-}
-
-func rootedInUntaintedParameter(expr ast.Expr, tainted map[string]bool) bool {
-	for {
-		switch value := expr.(type) {
-		case *ast.Ident:
-			taint, known := tainted[value.Name]
-			return known && !taint
-		case *ast.SelectorExpr:
-			expr = value.X
-		case *ast.IndexExpr:
-			expr = value.X
-		default:
-			return false
-		}
-	}
 }
 
 func isTypeConversion(fun ast.Expr) bool {

@@ -23,8 +23,8 @@ func TestRecordAndSnapshot(t *testing.T) {
 	if kv.Total != 2 || kv.Recent1h != 2 {
 		t.Fatalf("kvstore want 2/2, got %d/%d", kv.Total, kv.Recent1h)
 	}
-	if kv.LastError != "parse beef: boom2" {
-		t.Fatalf("want last error boom2, got %q", kv.LastError)
+	if kv.LastError != "lookup indexing failed" {
+		t.Fatalf("want fixed last error, got %q", kv.LastError)
 	}
 	if s.ByTopic["tm_uhrp"].Total != 1 {
 		t.Fatalf("uhrp want 1, got %d", s.ByTopic["tm_uhrp"].Total)

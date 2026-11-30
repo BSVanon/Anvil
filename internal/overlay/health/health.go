@@ -6,6 +6,7 @@
 package health
 
 import (
+	"log/slog"
 	"sync"
 	"time"
 )
@@ -40,6 +41,7 @@ func (r *Registry) RecordLookupError(topic string, err error) {
 	if r == nil || err == nil {
 		return
 	}
+	slog.Warn("overlay lookup indexing failed", "topic", topic, "error", err)
 	now := time.Now()
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -49,7 +51,7 @@ func (r *Registry) RecordLookupError(topic string, err error) {
 		r.topics[topic] = st
 	}
 	st.total++
-	st.lastErr = err.Error()
+	st.lastErr = "lookup indexing failed"
 	st.lastErrAt = now.Unix()
 	st.recent = append(pruneOld(st.recent, now), now.UnixNano())
 }

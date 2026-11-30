@@ -10,23 +10,52 @@ import (
 	"testing"
 )
 
-// errorBodyAllowlist contains the remaining detail-bearing response sites.
-// Every one is protected by requireAuth, so only an operator can receive it.
+// errorBodyAllowlist contains the remaining function-level detail sites. Each
+// reason states why no anonymous public route serializes that detail.
 var errorBodyAllowlist = map[string]string{
-	"api/handlers.go:handleNodePublish":         "POST /node/publish is operator-only",
-	"api/handlers.go:handleDeleteData":          "DELETE /data is operator-only",
-	"api/handlers.go:handleOverlayRegister":     "POST /overlay/register is operator-only",
-	"api/handlers.go:handleOverlayDeregister":   "POST /overlay/deregister is operator-only",
-	"api/handlers_mempool.go:handleAddWatch":    "POST /mempool/watch is operator-only",
-	"api/handlers_mempool.go:handleRemoveWatch": "DELETE /mempool/watch is operator-only",
-	"wallet/wallet.go:handleInvoice":            "POST /wallet/invoice is wrapped with requireAuth in NodeWallet.RegisterRoutes",
-	"wallet/wallet.go:handleGetInvoice":         "GET /wallet/invoice/{id} is wrapped with requireAuth in NodeWallet.RegisterRoutes",
-	"wallet/wallet.go:handleSend":               "POST /wallet/send is wrapped with requireAuth in NodeWallet.RegisterRoutes",
-	"wallet/wallet.go:handleInternalize":        "POST /wallet/internalize is wrapped with requireAuth in NodeWallet.RegisterRoutes",
-	"wallet/wallet.go:handleListOutputs":        "GET /wallet/outputs is wrapped with requireAuth in NodeWallet.RegisterRoutes",
-	"wallet/wallet.go:handleScan":               "POST /wallet/scan is wrapped with requireAuth in NodeWallet.RegisterRoutes",
-	"wallet/wallet.go:handleCreateAction":       "POST /wallet/create-action is wrapped with requireAuth in NodeWallet.RegisterRoutes",
-	"wallet/wallet.go:handleSignAction":         "POST /wallet/sign-action is wrapped with requireAuth in NodeWallet.RegisterRoutes",
+	"api/handlers.go:handleNodePublish":                                                   "POST /node/publish is operator-only",
+	"api/handlers.go:handleDeleteData":                                                    "DELETE /data is operator-only",
+	"api/handlers.go:handleOverlayRegister":                                               "POST /overlay/register is operator-only",
+	"api/handlers.go:handleOverlayDeregister":                                             "POST /overlay/deregister is operator-only",
+	"api/handlers_mempool.go:handleAddWatch":                                              "POST /mempool/watch is operator-only",
+	"api/handlers_mempool.go:handleRemoveWatch":                                           "DELETE /mempool/watch is operator-only",
+	"wallet/wallet.go:handleInvoice":                                                      "POST /wallet/invoice is wrapped with requireAuth in NodeWallet.RegisterRoutes",
+	"wallet/wallet.go:handleGetInvoice":                                                   "GET /wallet/invoice/{id} is wrapped with requireAuth in NodeWallet.RegisterRoutes",
+	"wallet/wallet.go:handleSend":                                                         "POST /wallet/send is wrapped with requireAuth in NodeWallet.RegisterRoutes",
+	"wallet/wallet.go:handleInternalize":                                                  "POST /wallet/internalize is wrapped with requireAuth in NodeWallet.RegisterRoutes",
+	"wallet/wallet.go:handleListOutputs":                                                  "GET /wallet/outputs is wrapped with requireAuth in NodeWallet.RegisterRoutes",
+	"wallet/wallet.go:handleScan":                                                         "POST /wallet/scan is wrapped with requireAuth in NodeWallet.RegisterRoutes",
+	"wallet/wallet.go:handleCreateAction":                                                 "POST /wallet/create-action is wrapped with requireAuth in NodeWallet.RegisterRoutes",
+	"wallet/wallet.go:handleSignAction":                                                   "POST /wallet/sign-action is wrapped with requireAuth in NodeWallet.RegisterRoutes",
+	"wallet/send_response.go:writeActionError":                                            "wallet action errors are written only by operator-authenticated wallet handlers; no public route calls this helper",
+	"api/brc121.go:startBRC121":                                                           "setup detail is shown only in the operator-authenticated BRC-121 stats view; no public route serializes it",
+	"api/brc121_verify.go:verifyProofs":                                                   "cause and detail stay on the refusal for logs; public responses use its fixed PublicMessage",
+	"api/private_home_reconcile.go:ReconcilePrivateHomeAdmissions":                        "startup reconciliation errors are returned to the daemon logger; no public route serializes them",
+	"headers/health.go:groupViolations":                                                   "the full violation text is log-only; public header health serializes the separately mapped fixed text",
+	"headers/window.go:loadRuleWindow":                                                    "the internal storeDamage error is mapped by recordDamage before public status serialization",
+	"headers/sync.go:recordFailure":                                                       "raw sync detail is internal state; public status maps a copy through headers.PublicErrorText before serialization",
+	"messaging/privatehome_store.go:ApplyBatch":                                           "per-record errors are consumed by gossip admission and no public route serializes them",
+	"netguard/guard.go:Read":                                                              "the sticky read error is internal transport state and no public route serializes it",
+	"overlay/interop/dispatchers/brc31_handshake.go:Run":                                  "conformance diagnostics are CLI output from anvil-conformance, not public HTTP state",
+	"overlay/interop/dispatchers/brc31_handshake.go:runPhase1HTTP":                        "conformance diagnostics are CLI output from anvil-conformance, not public HTTP state",
+	"overlay/interop/dispatchers/brc31_handshake.go:runSchema_PubKeyHex":                  "conformance diagnostics are CLI output from anvil-conformance, not public HTTP state",
+	"overlay/interop/dispatchers/brc31_handshake.go:runSchema_RequestIDLength":            "conformance diagnostics are CLI output from anvil-conformance, not public HTTP state",
+	"overlay/interop/dispatchers/brc31_handshake.go:runStructural_BadSignature":           "conformance diagnostics are CLI output from anvil-conformance, not public HTTP state",
+	"overlay/interop/dispatchers/brc31_handshake.go:runStructural_CertificateTimeout":     "conformance diagnostics are CLI output from anvil-conformance, not public HTTP state",
+	"overlay/interop/dispatchers/brc31_handshake.go:runStructural_MissingSignature":       "conformance diagnostics are CLI output from anvil-conformance, not public HTTP state",
+	"overlay/interop/dispatchers/brc31_handshake.go:runStructural_ReplayPrevention":       "conformance diagnostics are CLI output from anvil-conformance, not public HTTP state",
+	"overlay/interop/dispatchers/brc31_handshake.go:runStructural_ResponseSigningFailure": "conformance diagnostics are CLI output from anvil-conformance, not public HTTP state",
+	"overlay/interop/dispatchers/overlay_submit.go:Run":                                   "conformance diagnostics are CLI output from anvil-conformance, not public HTTP state",
+	"overlay/interop/dispatchers/topicmanagement.go:Run":                                  "conformance diagnostics are CLI output from anvil-conformance, not public HTTP state",
+	"overlay/legacyshim/guarded.go:runSubmit":                                             "the internal submit error is mapped to fixed wording before the public route writes a response",
+	"spendwatch/providers.go:ask":                                                         "provider errors stay in the verifier's private reply state and no public route serializes them",
+	"spendwatch/providers.go:verify":                                                      "the goroutine result is internal verifier coordination and no public route serializes it",
+	"txrelay/arc_kind.go:doRequest":                                                       "transport errors stay in relay attempt state and public handlers map them to fixed wording",
+	"txrelay/arc_kind.go:submitARC":                                                       "ARC parse errors stay in relay attempt state and public handlers map them to fixed wording",
+	"txrelay/sdk_adapter.go:BroadcastCtx":                                                 "SDK broadcast failures are returned to internal wallet code and no public route serializes them",
+	"txrelay/submit_input.go:makeSubmitInput":                                             "transaction parse errors stay in relay input state and public handlers map them to fixed wording",
+	"txsource/proof_each.go:fetchProofEach":                                               "provider proof reasons are combined into an internal fetch error and no public route serializes the slice",
+	"wallet/scanner.go:ScanAddress":                                                       "scan detail is returned only by operator-authenticated /wallet/scan; no public route serializes it",
 }
 
 type scannedSource struct {
@@ -48,6 +77,9 @@ func TestPublicErrorBodiesDoNotUseErrorDetails(t *testing.T) {
 	catalog := buildScanCatalog(sources)
 	seenAllowlist := make(map[string]bool, len(errorBodyAllowlist))
 	for _, source := range sources {
+		for _, site := range unsafePackagePublicErrNewSites(source, catalog) {
+			t.Errorf("%s:%d package scope calls publicerr.New with a non-constant message", source.rel, fset.Position(site.Pos()).Line)
+		}
 		for _, decl := range source.file.Decls {
 			fn, ok := decl.(*ast.FuncDecl)
 			if !ok || fn.Body == nil {

@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sync"
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/beefnorm"
 	"github.com/BSVanon/Anvil/internal/beefscan"
+	"github.com/BSVanon/Anvil/internal/publicerr"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 	"github.com/bsv-blockchain/go-sdk/transaction/chaintracker"
 )
@@ -112,6 +114,7 @@ func (v *Validator) ValidateBEEF(ctx context.Context, beef []byte) (*Result, err
 
 	n, err := safeParse(beef)
 	if err != nil {
+		slog.Debug("SPV BEEF parse failed", "error", err)
 		result := &Result{Valid: false, Confidence: ConfidenceInvalid}
 		reason := "parse_beef"
 		switch {
@@ -119,14 +122,14 @@ func (v *Validator) ValidateBEEF(ctx context.Context, beef []byte) (*Result, err
 			// Priced before go-sdk parses it: its parse, Verify and
 			// serializations are superlinear in some shapes and take no
 			// context.
-			result.Message, reason = fmt.Sprintf("%s: %v", beefscan.Code, err), "too_complex"
+			result.Message, reason = beefscan.Code+": "+publicerr.Message(err, "invalid BEEF"), "too_complex"
 		case errors.Is(err, beefnorm.ErrRefused):
-			result.Message, reason = fmt.Sprintf("refused BEEF: %v", err), "refused"
+			result.Message, reason = "refused BEEF: "+publicerr.Message(err, "invalid BEEF"), "refused"
 			result.Refused = true
 		case errors.Is(err, beefnorm.ErrNoSubject):
-			result.Message, reason = fmt.Sprintf("parse transaction from BEEF: %v", err), "parse_transaction"
+			result.Message, reason = "parse transaction from BEEF: "+publicerr.Message(err, "invalid transaction"), "parse_transaction"
 		default:
-			result.Message = fmt.Sprintf("parse BEEF: %v", err)
+			result.Message = "parse BEEF: " + publicerr.Message(err, "invalid BEEF")
 		}
 		v.recordResult(result, reason)
 		return result, nil
@@ -134,20 +137,22 @@ func (v *Validator) ValidateBEEF(ctx context.Context, beef []byte) (*Result, err
 	// Callers store and relay only V1 and Atomic BEEFs. Apply the same
 	// post-parse format rule as the tip-update credential.
 	if err := beefnorm.ValidateRelayFormat(n); err != nil {
+		slog.Debug("SPV BEEF transaction parse failed", "error", err)
 		result := &Result{
 			Valid:      false,
 			Confidence: ConfidenceInvalid,
-			Message:    fmt.Sprintf("parse transaction from BEEF: %v", err),
+			Message:    "parse transaction from BEEF: " + publicerr.Message(err, "invalid transaction"),
 		}
 		v.recordResult(result, "parse_transaction")
 		return result, nil
 	}
 	normalized, err := n.Bytes()
 	if err != nil {
+		slog.Warn("SPV BEEF serialization failed", "error", err)
 		result := &Result{
 			Valid:      false,
 			Confidence: ConfidenceInvalid,
-			Message:    fmt.Sprintf("serialize BEEF: %v", err),
+			Message:    "serialize BEEF: " + publicerr.Message(err, "BEEF could not be serialized"),
 		}
 		v.recordResult(result, "parse_beef")
 		return result, nil
@@ -172,11 +177,12 @@ func (v *Validator) ValidateBEEF(ctx context.Context, beef []byte) (*Result, err
 	// path walking.
 	valid, err := n.Beef.Verify(ctx, v.tracker, false)
 	if err != nil {
+		slog.Warn("SPV BEEF verification failed", "error", err)
 		result := &Result{
 			Valid:      false,
 			TxID:       txid,
 			Confidence: ConfidenceInvalid,
-			Message:    fmt.Sprintf("BEEF verification: %v", err),
+			Message:    "BEEF verification: " + publicerr.Message(err, "BEEF did not verify"),
 		}
 		v.recordResult(result, "verify_error")
 		return result, nil
