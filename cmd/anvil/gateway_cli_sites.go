@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"os"
@@ -24,6 +25,7 @@ func cmdGatewaySite(args []string) {
 	sub, rest := args[0], args[1:]
 	fs := flag.NewFlagSet("gateway site "+sub, flag.ExitOnError)
 	configPath := fs.String("config", defaultConfigPath(), "path to config file")
+	asJSON := fs.Bool("json", false, "print machine-readable site entries")
 	_ = fs.Parse(rest)
 	posArgs := fs.Args()
 
@@ -31,25 +33,55 @@ func cmdGatewaySite(args []string) {
 
 	switch sub {
 	case "list":
-		gatewaySiteList(cfg.Gateway.SitesFile, gateway.RegistrationFile(cfg.Node.DataDir))
+		if *asJSON {
+			gatewaySiteListJSON(cfg.Gateway.SitesFile, gateway.RegistrationFile(cfg.Node.DataDir), gateway.OperatorSitesFile(cfg.Node.DataDir))
+		} else {
+			gatewaySiteList(cfg.Gateway.SitesFile, gateway.RegistrationFile(cfg.Node.DataDir), gateway.OperatorSitesFile(cfg.Node.DataDir))
+		}
 	case "add":
 		assertRoot()
 		gatewaySiteAdd(cfg.Gateway.SitesFile, cfg.Gateway.APIHost, posArgs)
 	case "remove":
 		assertRoot()
-		gatewaySiteRemove(cfg.Gateway.SitesFile, gateway.RegistrationFile(cfg.Node.DataDir), posArgs)
+		gatewaySiteRemove(cfg.Gateway.SitesFile, gateway.RegistrationFile(cfg.Node.DataDir), posArgs, gateway.OperatorSitesFile(cfg.Node.DataDir))
 	default:
 		printGatewayUsage()
 		os.Exit(1)
 	}
 }
 
+func gatewaySiteListJSON(path, registrationPath string, operatorPaths ...string) {
+	entries, err := gatewaySiteEntries(path, registrationPath, operatorPaths...)
+	if err != nil {
+		fatal("sites file: " + err.Error())
+	}
+	type site struct {
+		Kind   string `json:"kind"`
+		Value  string `json:"value"`
+		Source string `json:"source"`
+	}
+	result := make([]site, 0, len(entries))
+	for _, entry := range entries {
+		source := "operator"
+		if entry.operator {
+			source = "overlay"
+		} else if entry.registered {
+			source = "registration"
+		}
+		result = append(result, site{Kind: entry.Kind, Value: entry.Value, Source: source})
+	}
+	encoder := json.NewEncoder(os.Stdout)
+	encoder.SetIndent("", "  ")
+	_ = encoder.Encode(result)
+}
+
 type gatewaySiteEntry struct {
 	sitesfile.Entry
 	registered bool
+	operator   bool
 }
 
-func gatewaySiteEntries(path, registrationPath string) ([]gatewaySiteEntry, error) {
+func gatewaySiteEntries(path, registrationPath string, operatorPaths ...string) ([]gatewaySiteEntry, error) {
 	operator, err := sitesfile.Read(path)
 	if err != nil {
 		return nil, err
@@ -58,9 +90,19 @@ func gatewaySiteEntries(path, registrationPath string) ([]gatewaySiteEntry, erro
 	if err != nil {
 		return nil, err
 	}
-	entries := make([]gatewaySiteEntry, 0, len(operator)+len(registered))
+	var overlay []sitesfile.Entry
+	if len(operatorPaths) > 0 {
+		overlay, err = sitesfile.Read(operatorPaths[0])
+		if err != nil {
+			return nil, err
+		}
+	}
+	entries := make([]gatewaySiteEntry, 0, len(operator)+len(overlay)+len(registered))
 	for _, entry := range operator {
 		entries = append(entries, gatewaySiteEntry{Entry: entry})
+	}
+	for _, entry := range overlay {
+		entries = append(entries, gatewaySiteEntry{Entry: entry, operator: true})
 	}
 	for _, entry := range registered {
 		entries = append(entries, gatewaySiteEntry{Entry: entry, registered: true})
@@ -68,8 +110,8 @@ func gatewaySiteEntries(path, registrationPath string) ([]gatewaySiteEntry, erro
 	return entries, nil
 }
 
-func gatewaySiteList(path, registrationPath string) {
-	entries, err := gatewaySiteEntries(path, registrationPath)
+func gatewaySiteList(path, registrationPath string, operatorPaths ...string) {
+	entries, err := gatewaySiteEntries(path, registrationPath, operatorPaths...)
 	if err != nil {
 		fatal("sites file: " + err.Error())
 	}
@@ -83,11 +125,17 @@ func gatewaySiteList(path, registrationPath string) {
 		if e.Kind == "domain" {
 			if e.registered {
 				fmt.Printf("domain %s  (registered; %s)\n", e.Value, liveTXTStatus(ctx, e.Value))
+			} else if e.operator {
+				fmt.Printf("domain %s  (operator overlay; %s)\n", e.Value, liveTXTStatus(ctx, e.Value))
 			} else {
 				fmt.Printf("domain %s  (%s)\n", e.Value, liveTXTStatus(ctx, e.Value))
 			}
 		} else {
-			fmt.Printf("origin %s\n", e.Value)
+			if e.operator {
+				fmt.Printf("origin %s  (operator overlay)\n", e.Value)
+			} else {
+				fmt.Printf("origin %s\n", e.Value)
+			}
 		}
 	}
 }
@@ -133,7 +181,7 @@ func gatewaySiteAdd(path, apiHost string, posArgs []string) {
 	fmt.Println("no restart needed — the gateway hot-reloads the sites file")
 }
 
-func gatewaySiteRemoveEntry(path, registrationPath string, posArgs []string) (sitesfile.Entry, bool, error) {
+func gatewaySiteRemoveEntry(path, registrationPath string, posArgs []string, operatorPaths ...string) (sitesfile.Entry, bool, error) {
 	if len(posArgs) != 1 {
 		return sitesfile.Entry{}, false, fmt.Errorf("usage: anvil gateway site remove <domain|origin>")
 	}
@@ -145,15 +193,22 @@ func gatewaySiteRemoveEntry(path, registrationPath string, posArgs []string) (si
 	if err != nil {
 		return sitesfile.Entry{}, false, err
 	}
+	overlayRemoved := false
+	if len(operatorPaths) > 0 {
+		overlayRemoved, err = sitesfile.Remove(operatorPaths[0], entry)
+		if err != nil {
+			return sitesfile.Entry{}, false, err
+		}
+	}
 	registeredRemoved, err := sitesfile.Remove(registrationPath, entry)
 	if err != nil {
 		return sitesfile.Entry{}, false, err
 	}
-	return entry, operatorRemoved || registeredRemoved, nil
+	return entry, operatorRemoved || overlayRemoved || registeredRemoved, nil
 }
 
-func gatewaySiteRemove(path, registrationPath string, posArgs []string) {
-	entry, removed, err := gatewaySiteRemoveEntry(path, registrationPath, posArgs)
+func gatewaySiteRemove(path, registrationPath string, posArgs []string, operatorPaths ...string) {
+	entry, removed, err := gatewaySiteRemoveEntry(path, registrationPath, posArgs, operatorPaths...)
 	if err != nil {
 		fatal(err.Error())
 	}

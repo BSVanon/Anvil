@@ -50,6 +50,7 @@ func isSecretKey(path string) bool {
 	return leaf == "api_key" || leaf == "auth_token" || leaf == "token" ||
 		leaf == "secret" || leaf == "password" || leaf == "wif" ||
 		leaf == "private_key" || leaf == "tls_key" ||
+		strings.HasSuffix(leaf, "_wif") || strings.HasSuffix(leaf, "_tls_key") ||
 		strings.HasSuffix(leaf, "_api_key") || strings.HasSuffix(leaf, "_auth_token") ||
 		strings.HasSuffix(leaf, "_token") || strings.HasSuffix(leaf, "_secret") ||
 		strings.HasSuffix(leaf, "_password") || strings.HasSuffix(leaf, "_private_key")

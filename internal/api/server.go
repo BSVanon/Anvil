@@ -107,6 +107,8 @@ type Server struct {
 	spentChecker      spentChecker
 	spentLimiter      *spentRouteLimiter
 	spentTimeout      time.Duration
+	admin             *adminState
+	adminMux          *http.ServeMux
 }
 
 // HealthCheck is a named subsystem health probe; an empty result is healthy.
@@ -180,6 +182,7 @@ type ServerConfig struct {
 	CertificateGate    CertificateAdmission
 	SpentChecker       spentChecker
 	SpentRatePerMin    int
+	Admin              AdminConfig
 }
 
 // NewServer creates a new REST API server.
@@ -250,7 +253,9 @@ func NewServer(cfg ServerConfig) *Server {
 		certificateGate:   cfg.CertificateGate,
 		spentChecker:      cfg.SpentChecker,
 		spentTimeout:      defaultSpentHandlerTimeout,
+		admin:             newAdminState(cfg.Admin),
 	}
+	s.adminMux = s.buildAdminMux()
 	if cfg.SpentChecker != nil {
 		s.spentLimiter = newSpentRouteLimiter(cfg.SpentRatePerMin, cfg.TrustProxy, cfg.TrustProxyHops)
 	}

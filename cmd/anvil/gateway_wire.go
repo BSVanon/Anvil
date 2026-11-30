@@ -60,13 +60,15 @@ func gatewayHandler(ctx context.Context, cfg *config.Config, srv *api.Server, lo
 	// so both must increment the same instance.
 	counters := &gateway.Counters{}
 
-	allow := gateway.NewAllowlistWithRegistrations(
+	allow := gateway.NewAllowlistWithSources(
 		cfg.Gateway.SitesFile,
+		gateway.OperatorSitesFile(cfg.Node.DataDir),
 		gateway.RegistrationFile(cfg.Node.DataDir),
 		cfg.Gateway.APIHost,
 		logger,
 	)
 	srv.SetGatewayRegistrationReload(allow.Reload)
+	srv.SetAdminSiteReload(allow.Reload)
 	resolver := gateway.NewResolver(gateway.ResolverConfig{
 		PositiveTTL: time.Duration(cfg.Gateway.TXTCacheTTL) * time.Second,
 		StaleGrace:  time.Duration(cfg.Gateway.TXTStaleGrace) * time.Second,

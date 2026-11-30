@@ -1,0 +1,35 @@
+package main
+
+import (
+	"path/filepath"
+
+	"github.com/BSVanon/Anvil/internal/api"
+	"github.com/BSVanon/Anvil/internal/config"
+	"github.com/BSVanon/Anvil/internal/config/settings"
+	"github.com/BSVanon/Anvil/internal/gateway"
+)
+
+func (rt *nodeRuntime) adminConfig() api.AdminConfig {
+	mode := rt.cfg.Node.Mode
+	if mode == "" {
+		mode = "standard"
+	}
+	store := settings.NewStore(rt.configPath, config.Config{}, func(data []byte) (any, error) {
+		return config.Parse(data)
+	})
+	return api.AdminConfig{
+		Settings:              store,
+		SettingsOverlayFile:   filepath.Join(rt.cfg.Node.DataDir, settings.OverlayFileName),
+		Mode:                  mode,
+		Warnings:              rt.cfg.Warnings,
+		OperatorKeys:          rt.cfg.API.OperatorKeys,
+		RootSitesFile:         rt.cfg.Gateway.SitesFile,
+		OperatorSitesFile:     gateway.OperatorSitesFile(rt.cfg.Node.DataDir),
+		RegistrationSitesFile: gateway.RegistrationFile(rt.cfg.Node.DataDir),
+		GatewayAPIHost:        rt.cfg.Gateway.APIHost,
+		UpgradeStatus: func() (any, error) {
+			return automaticUpdateStatus(productionAutoUpdateDeps())
+		},
+		Restart: rt.requestRestart,
+	}
+}

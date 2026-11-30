@@ -66,9 +66,21 @@ type nodeRuntime struct {
 	p2pBlockFetcher  *p2p.BlockTxFetcher
 	srv              *api.Server
 	cleanups         []func()
+	configPath       string
+	restartCh        chan struct{}
 }
 
 func (rt *nodeRuntime) addCleanup(cleanup func()) { rt.cleanups = append(rt.cleanups, cleanup) }
+
+func (rt *nodeRuntime) requestRestart() {
+	if rt.restartCh == nil {
+		rt.restartCh = make(chan struct{}, 1)
+	}
+	select {
+	case rt.restartCh <- struct{}{}:
+	default:
+	}
+}
 
 func (rt *nodeRuntime) close() {
 	for i := len(rt.cleanups) - 1; i >= 0; i-- {

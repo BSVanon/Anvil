@@ -16,6 +16,7 @@ type PeerInfo struct {
 	Version     string `json:"version,omitempty"`
 	ConnectedAt string `json:"connected_at,omitempty"`
 	UptimeSecs  int    `json:"uptime_secs,omitempty"`
+	Unlisted    bool   `json:"unlisted,omitempty"`
 }
 
 // PeerList returns information about all connected mesh peers.
@@ -26,23 +27,37 @@ func (m *Manager) PeerList() []PeerInfo {
 	return m.peerListLocked(hidden, time.Now())
 }
 
+// OperatorPeerList returns every connected peer, including identities hidden
+// from public mesh surfaces, and marks those hidden entries. Take the hidden
+// identity snapshot before m.mu: unlistedIdentitySnapshot uses presenceMu and
+// this ordering must never be inverted or re-enter m.mu's RLock.
+func (m *Manager) OperatorPeerList() []PeerInfo {
+	hidden := m.unlistedIdentitySnapshot()
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.peerListViewLocked(hidden, time.Now(), true)
+}
+
 // peerListLocked builds the public snapshot without acquiring m.mu. Keeping
 // the hidden-identity lookup in the caller prevents an RWMutex read re-entry
 // from deadlocking behind a queued writer.
 func (m *Manager) peerListLocked(hidden map[string]struct{}, now time.Time) []PeerInfo {
+	return m.peerListViewLocked(hidden, now, false)
+}
+
+func (m *Manager) peerListViewLocked(hidden map[string]struct{}, now time.Time, operator bool) []PeerInfo {
 	list := make([]PeerInfo, 0, len(m.peers))
 	for _, p := range m.peers {
 		identity := ""
 		if p.IdentityPK != nil {
 			identity = fmt.Sprintf("%x", p.IdentityPK.Compressed())
 		}
-		if p.unlisted {
+		_, identityUnlisted := hidden[normalizeIdentity(identity)]
+		unlisted := p.unlisted || identityUnlisted
+		if unlisted && !operator {
 			continue
 		}
-		if _, unlisted := hidden[normalizeIdentity(identity)]; unlisted {
-			continue
-		}
-		info := PeerInfo{Endpoint: p.Endpoint, BondSats: p.BondSats, Version: p.Version}
+		info := PeerInfo{Endpoint: p.Endpoint, BondSats: p.BondSats, Version: p.Version, Unlisted: unlisted}
 		info.Identity = identity
 		if !p.ConnectedAt.IsZero() {
 			info.ConnectedAt = p.ConnectedAt.UTC().Format(time.RFC3339)

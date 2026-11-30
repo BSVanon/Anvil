@@ -189,6 +189,17 @@ func (s *Store) UpdateBase(keys []string, edit func(string) (string, error)) err
 			if candidate == string(base) {
 				return nil
 			}
+			candidateParsed, err := s.parse([]byte(candidate))
+			if err != nil {
+				return fmt.Errorf("candidate config is invalid: %w", err)
+			}
+			candidateDataDir, err := reflectedValue(candidateParsed, "node.data_dir")
+			if err != nil {
+				return err
+			}
+			if value, ok := candidateDataDir.Interface().(string); !ok || value != dataDir {
+				return fmt.Errorf("node.data_dir is tied to the service unit; set it at install with `anvil deploy --set`")
+			}
 			if err := s.validate([]byte(candidate), overlay); err != nil {
 				return err
 			}
@@ -198,35 +209,6 @@ func (s *Store) UpdateBase(keys []string, edit func(string) (string, error)) err
 			}
 			return atomicWrite(s.basePath, []byte(candidate), info.Mode().Perm(), s.basePath)
 		})
-	})
-}
-
-func (s *Store) updateOverlay(edit func(string) (string, error)) error {
-	base, _, dataDir, err := s.readBase()
-	if err != nil {
-		return err
-	}
-	return withLock(dataDir, func() error {
-		base, err = os.ReadFile(s.basePath)
-		if err != nil {
-			return fmt.Errorf("read config: %w", err)
-		}
-		path := filepath.Join(dataDir, OverlayFileName)
-		current, err := readOptional(path)
-		if err != nil {
-			return err
-		}
-		candidate, err := edit(string(current))
-		if err != nil {
-			return err
-		}
-		if candidate == string(current) {
-			return nil
-		}
-		if err := s.validate(base, []byte(candidate)); err != nil {
-			return err
-		}
-		return atomicWrite(path, []byte(candidate), 0640, dataDir)
 	})
 }
 

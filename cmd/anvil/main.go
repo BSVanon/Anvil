@@ -2,14 +2,18 @@ package main
 
 import "os"
 
+const daemonRestartExitCode = 75
+
 func main() {
 	if dispatch(os.Args[1:]) {
 		return
 	}
-	runNode()
+	if code := runNode(); code != 0 {
+		os.Exit(code)
+	}
 }
 
-func runNode() {
+func runNode() int {
 	rt := &nodeRuntime{}
 	defer rt.close()
 	rt.wireHeader()
@@ -18,7 +22,10 @@ func runNode() {
 	rt.wireWallet()
 	rt.wireMesh()
 	rt.wireAPI()
-	rt.waitForShutdown()
+	if rt.waitForShutdown() {
+		return daemonRestartExitCode
+	}
+	return 0
 }
 
 func tipIsStale(tipUnix, nowUnix int64, thresholdSecs int) bool {

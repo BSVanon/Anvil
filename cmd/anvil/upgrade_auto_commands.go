@@ -21,11 +21,13 @@ const (
 
 var serviceDelayPattern = regexp.MustCompile(`(?m)^ExecStart=/usr/local/bin/anvil upgrade auto run --delay ([^\s]+)$`)
 
+var autoUpdateDepsProvider = productionAutoUpdateDeps
+
 func cmdUpgradeAuto(args []string) {
 	if len(args) == 0 {
 		fatal("usage: anvil upgrade auto on|off|status|run")
 	}
-	deps := productionAutoUpdateDeps()
+	deps := autoUpdateDepsProvider()
 	switch args[0] {
 	case "on":
 		fs := flag.NewFlagSet("upgrade auto on", flag.ExitOnError)

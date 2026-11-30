@@ -350,6 +350,7 @@ warn_at_percent = 80
 # auth_token is auto-derived from identity.wif — you don't need to set it.
 # If you want a custom token, set it here (overrides the derived one).
 # auth_token = ""
+operator_keys = []                # compressed BRC-31 identity keys allowed on /admin/
 tls_cert = ""                     # path to TLS cert (or use reverse proxy)
 tls_key = ""                      # path to TLS key
 rate_limit = 100                  # requests/second per IP for open reads

@@ -1,0 +1,162 @@
+package api
+
+import (
+	"encoding/hex"
+	"net/http"
+	"sort"
+	"strings"
+	"sync"
+	"sync/atomic"
+
+	"github.com/BSVanon/Anvil/internal/config/settings"
+	"github.com/bsv-blockchain/go-bsv-middleware/pkg/middleware"
+)
+
+// AdminConfig supplies read-only runtime state and the shared settings/site
+// writers used by the operator API. Its zero value still exposes token-only
+// node status, but mutations that lack a provider return unavailable.
+type AdminConfig struct {
+	Settings              *settings.Store
+	SettingsOverlayFile   string
+	Mode                  string
+	Warnings              []string
+	OperatorKeys          []string
+	RootSitesFile         string
+	OperatorSitesFile     string
+	RegistrationSitesFile string
+	GatewayAPIHost        string
+	UpgradeStatus         func() (any, error)
+	Restart               func()
+}
+
+type operatorKeySnapshot struct {
+	set  map[string]struct{}
+	keys []string
+}
+
+type adminState struct {
+	cfg             AdminConfig
+	operatorKeys    atomic.Pointer[operatorKeySnapshot]
+	restartPending  atomic.Bool
+	adminMu         sync.Mutex
+	warningsMu      sync.RWMutex
+	configWarnings  []string
+	runtimeWarnings []string
+	overlayWarning  string
+	overlayState    adminOverlayState
+	overlayKnown    bool
+	beforeAdminMu   func(*http.Request)
+	reloadMu        sync.RWMutex
+	siteReload      func()
+}
+
+func newAdminState(cfg AdminConfig) *adminState {
+	cfg.Warnings = append([]string(nil), cfg.Warnings...)
+	a := &adminState{cfg: cfg, configWarnings: append([]string(nil), cfg.Warnings...)}
+	a.replaceOperatorKeys(cfg.OperatorKeys)
+	return a
+}
+
+func (a *adminState) replaceOperatorKeys(keys []string) {
+	snapshot := &operatorKeySnapshot{set: make(map[string]struct{}, len(keys)), keys: make([]string, 0, len(keys))}
+	for _, raw := range keys {
+		key := strings.ToLower(strings.TrimSpace(raw))
+		if key == "" {
+			continue
+		}
+		if _, duplicate := snapshot.set[key]; duplicate {
+			continue
+		}
+		snapshot.set[key] = struct{}{}
+		snapshot.keys = append(snapshot.keys, key)
+	}
+	sort.Strings(snapshot.keys)
+	a.operatorKeys.Store(snapshot)
+}
+
+func (a *adminState) keys() []string {
+	snapshot := a.operatorKeys.Load()
+	if snapshot == nil {
+		return nil
+	}
+	return append([]string{}, snapshot.keys...)
+}
+
+func (a *adminState) hasKey(key string) bool {
+	snapshot := a.operatorKeys.Load()
+	if snapshot == nil {
+		return false
+	}
+	_, ok := snapshot.set[strings.ToLower(key)]
+	return ok
+}
+
+// requireOperator accepts either the existing shared operator token or a
+// BRC-31 identity in the current atomic key snapshot. Authentication failures
+// reveal no node state: absent credentials are 401 and a valid but unlisted
+// BRC-31 identity is 403.
+func (s *Server) requireOperator(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.operatorAuthorized(r) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		identity, err := middleware.ShouldGetAuthenticatedIdentity(r.Context())
+		if err == nil && identity != nil {
+			if s.admin.hasKey(hex.EncodeToString(identity.Compressed())) {
+				next.ServeHTTP(w, r)
+				return
+			}
+			writeError(w, http.StatusForbidden, "forbidden")
+			return
+		}
+		writeError(w, http.StatusUnauthorized, "authentication required")
+	})
+}
+
+func (s *Server) operatorAuthorized(r *http.Request) bool {
+	if s.operatorTokenValid(r) {
+		return true
+	}
+	identity, err := middleware.ShouldGetAuthenticatedIdentity(r.Context())
+	return err == nil && identity != nil && s.admin.hasKey(hex.EncodeToString(identity.Compressed()))
+}
+
+// lockAdminMutation is the linearization gate for every mutating admin
+// request. Callers must read request bodies before entering it and must unlock
+// before writing a response or calling a runtime provider.
+func (s *Server) lockAdminMutation(w http.ResponseWriter, r *http.Request) bool {
+	if hook := s.admin.beforeAdminMu; hook != nil {
+		hook(r)
+	}
+	s.admin.adminMu.Lock()
+	if s.operatorAuthorized(r) {
+		return true
+	}
+	s.admin.adminMu.Unlock()
+	writeError(w, http.StatusForbidden, "forbidden")
+	return false
+}
+
+func (s *Server) registerAdminLegacy() {
+	handler := brc31CORS(s.requireOperator(s.adminMux))
+	s.mux.Handle("/admin", handler)
+	s.mux.Handle("/admin/", handler)
+}
+
+// SetAdminSiteReload connects successful operator site writes to the live
+// gateway allowlist. It is safe to call after the API starts.
+func (s *Server) SetAdminSiteReload(reload func()) {
+	s.admin.reloadMu.Lock()
+	s.admin.siteReload = reload
+	s.admin.reloadMu.Unlock()
+}
+
+func (s *Server) reloadAdminSites() {
+	s.admin.reloadMu.RLock()
+	reload := s.admin.siteReload
+	s.admin.reloadMu.RUnlock()
+	if reload != nil {
+		reload()
+	}
+}

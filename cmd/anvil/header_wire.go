@@ -35,6 +35,8 @@ func (rt *nodeRuntime) wireHeader() {
 	if err != nil {
 		log.Fatalf("config: %v", err)
 	}
+	rt.configPath = *configPath
+	rt.restartCh = make(chan struct{}, 1)
 	config.WarnRemovedProofSchemeSettings(cfg) // once, here only — not on every Load (anvil doctor prints its own advisory line)
 	logConfigWarnings(cfg)
 	migrationStarted := migrationmarker.Recorder(cfg.Node.DataDir, anvilversion.Version)

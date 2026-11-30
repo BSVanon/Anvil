@@ -174,15 +174,16 @@ type EnvelopeConfig struct {
 }
 
 type APIConfig struct {
-	AuthToken           string `toml:"auth_token"`
-	TLSCert             string `toml:"tls_cert"`
-	TLSKey              string `toml:"tls_key"`
-	RateLimit           int    `toml:"rate_limit"`
-	TrustProxy          bool   `toml:"trust_proxy"`
-	TrustProxyHops      int    `toml:"trust_proxy_hops"`
-	MessageboxRateLimit int    `toml:"messagebox_rate_limit"`
-	MessageboxRateBurst int    `toml:"messagebox_rate_burst"`
-	PaymentSatoshis     int    `toml:"payment_satoshis"` // default per-request price; 0 = free
+	AuthToken           string   `toml:"auth_token"`
+	OperatorKeys        []string `toml:"operator_keys"`
+	TLSCert             string   `toml:"tls_cert"`
+	TLSKey              string   `toml:"tls_key"`
+	RateLimit           int      `toml:"rate_limit"`
+	TrustProxy          bool     `toml:"trust_proxy"`
+	TrustProxyHops      int      `toml:"trust_proxy_hops"`
+	MessageboxRateLimit int      `toml:"messagebox_rate_limit"`
+	MessageboxRateBurst int      `toml:"messagebox_rate_burst"`
+	PaymentSatoshis     int      `toml:"payment_satoshis"` // default per-request price; 0 = free
 	// RequireMempool, X402ProofScheme, X402MintBurst, X402MintsPerMinute and
 	// NoncePoolSize named the deprecated X402-Proof scheme, removed in
 	// v3.7.0. They are still parsed so an old anvil.toml keeps loading, but

@@ -122,6 +122,7 @@ func (s *Server) routes() {
 		s.registerMessageboxBRC31()
 	} else {
 		s.registerMessageboxLegacy()
+		s.registerAdminLegacy()
 	}
 }
 

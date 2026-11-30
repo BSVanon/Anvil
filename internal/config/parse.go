@@ -36,6 +36,9 @@ func parse(data []byte, configPath string, finalizeARC bool) (*Config, error) {
 	// one, not just at daemon start. See WarnRemovedProofSchemeSettings
 	// (proofoff_warnings.go), which the daemon-start path calls once instead.
 	applyScalarDefaults(cfg)
+	if err := normalizeOperatorKeys(&cfg.API); err != nil {
+		return nil, err
+	}
 	if err := normalizeMessagingPrivacy(cfg); err != nil {
 		return nil, fmt.Errorf("messaging privacy config: %w", err)
 	}

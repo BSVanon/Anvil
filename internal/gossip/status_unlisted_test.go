@@ -49,3 +49,17 @@ func TestPeerListSnapshotDoesNotRetakeMutexBehindWriter(t *testing.T) {
 		t.Fatal("queued writer did not acquire m.mu after the snapshot released it")
 	}
 }
+
+func TestOperatorPeerListIncludesAndMarksUnlistedPeer(t *testing.T) {
+	key, _ := ec.NewPrivateKey()
+	identity := fmt.Sprintf("%x", key.PubKey().Compressed())
+	manager := NewManager(ManagerConfig{})
+	manager.peers[identity] = &MeshPeer{IdentityPK: key.PubKey(), admitted: true, unlisted: true}
+	if public := manager.PeerList(); len(public) != 0 {
+		t.Fatalf("public peer list exposed unlisted peer: %+v", public)
+	}
+	operator := manager.OperatorPeerList()
+	if len(operator) != 1 || operator[0].Identity != identity || !operator[0].Unlisted {
+		t.Fatalf("operator peer list = %+v, want marked unlisted peer", operator)
+	}
+}

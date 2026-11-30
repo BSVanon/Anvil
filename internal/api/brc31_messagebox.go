@@ -104,6 +104,8 @@ func (s *Server) registerMessageboxBRC31() {
 	sub.HandleFunc("POST /listMessages", s.handleListMessages)
 	sub.HandleFunc("POST /acknowledgeMessage", s.handleAcknowledgeMessage)
 	sub.HandleFunc("POST /messages/session", s.handleMessageSession)
+	sub.Handle("/admin", s.requireOperator(s.adminMux))
+	sub.Handle("/admin/", s.requireOperator(s.adminMux))
 	if s.messagingPolicy.PrivateHomes != nil {
 		sub.HandleFunc("POST /messages/home", s.handlePrivateHome)
 		sub.HandleFunc("GET /messages/home", s.handlePrivateHome)
@@ -120,6 +122,8 @@ func (s *Server) registerMessageboxBRC31() {
 	s.mux.Handle("/listMessages", wrapped)
 	s.mux.Handle("/acknowledgeMessage", wrapped)
 	s.mux.Handle("/messages/session", wrapped)
+	s.mux.Handle("/admin", wrapped)
+	s.mux.Handle("/admin/", wrapped)
 	if s.messagingPolicy.PrivateHomes != nil {
 		s.mux.Handle("/messages/home", wrapped)
 	}
@@ -228,9 +232,10 @@ func brc31CORS(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("Access-Control-Allow-Origin", "*")
-		h.Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-		h.Set("Access-Control-Allow-Headers", "*")
-		h.Set("Access-Control-Expose-Headers", "*")
+		h.Set("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS")
+		const authHeaders = "Content-Type, Authorization, X-Anvil-Auth, X-BSV-Auth-Version, X-BSV-Auth-Message-Type, X-BSV-Auth-Identity-Key, X-BSV-Auth-Nonce, X-BSV-Auth-Your-Nonce, X-BSV-Auth-Signature, X-BSV-Auth-Request-ID, X-BSV-Auth-Requested-Certificates"
+		h.Set("Access-Control-Allow-Headers", authHeaders)
+		h.Set("Access-Control-Expose-Headers", authHeaders)
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
 			return
@@ -357,14 +362,5 @@ func (s *Server) resolveSSECaller(w http.ResponseWriter, r *http.Request) (ident
 // operatorTokenValid reports whether the request carries the node operator's
 // shared auth token (X-Anvil-Auth or Authorization: Bearer). Mirrors requireAuth.
 func (s *Server) operatorTokenValid(r *http.Request) bool {
-	if s.authToken == "" {
-		return false
-	}
-	tok := r.Header.Get("X-Anvil-Auth")
-	if tok == "" {
-		if a := r.Header.Get("Authorization"); len(a) > 7 && a[:7] == "Bearer " {
-			tok = a[7:]
-		}
-	}
-	return tok != "" && tok == s.authToken
+	return s.isOperatorToken(r)
 }

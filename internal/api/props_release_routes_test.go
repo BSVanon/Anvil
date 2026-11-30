@@ -100,7 +100,8 @@ func releaseRouteClasses() map[string]releaseRouteClass {
 	add(privateRead, "GET /stats", "GET /data", "GET /data/subscribe", "GET /topics",
 		"GET /topics/{topic...}", "GET /identity/{pubkey}")
 	add(operator, "DELETE /data", "POST /bootstrap/block/{blockHash}", "POST /mempool/watch",
-		"DELETE /mempool/watch", "POST /overlay/register", "POST /overlay/deregister", "POST /node/publish")
+		"DELETE /mempool/watch", "POST /overlay/register", "POST /overlay/deregister", "POST /node/publish",
+		"/admin", "/admin/")
 	add(operatorOrPayment, "POST /broadcast", "POST /data")
 
 	add(identity, "/.well-known/auth", "/sendMessage", "/listMessages", "/acknowledgeMessage",

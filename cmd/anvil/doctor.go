@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"flag"
 	"fmt"
 	"os"
@@ -18,6 +19,7 @@ func cmdDoctor(args []string) {
 	yes := fs.Bool("yes", false, "apply remediations without prompting (for scripts / automation)")
 	locksOnly := fs.Bool("locks-only", false, "only resolve orphan-lock contention; skip other checks; safe for systemd ExecStartPre")
 	noFix := fs.Bool("no-fix", false, "diagnostic-only mode (historical behavior; default is interactive fix)")
+	jsonOut := fs.Bool("json", false, "print machine-readable recorded warnings")
 
 	// Legacy aliases — silently accept for backward compat with v2.2.x scripts.
 	fixLegacy := fs.Bool("fix", false, "[alias] default behavior since v2.3.0")
@@ -32,6 +34,15 @@ func cmdDoctor(args []string) {
 
 	if *locksOnly {
 		runLocksOnly()
+		return
+	}
+	if *jsonOut {
+		loadEnvFile(*configPath)
+		cfg, err := config.Load(*configPath)
+		if err != nil {
+			fatal("config: " + err.Error())
+		}
+		_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"warnings": cfg.Warnings})
 		return
 	}
 
@@ -382,11 +393,5 @@ func cmdDoctor(args []string) {
 	} else {
 		fmt.Printf("=== %d issue(s) found ===\n", issues)
 		os.Exit(1)
-	}
-}
-
-func doctorConfigWarnings(cfg *config.Config) {
-	for _, warning := range cfg.Warnings {
-		warn("%s", warning)
 	}
 }

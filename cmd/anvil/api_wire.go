@@ -131,7 +131,22 @@ func (rt *nodeRuntime) wireAPI() {
 		},
 		CustomCapabilities: cfg.Capabilities.Custom,
 		DataDir:            cfg.Node.DataDir,
+		Admin:              rt.adminConfig(),
 	})
+	adminPollDone := make(chan struct{})
+	rt.addCleanup(func() { close(adminPollDone) })
+	go func() {
+		ticker := time.NewTicker(5 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ticker.C:
+				srv.PollAdminOperatorKeys()
+			case <-adminPollDone:
+				return
+			}
+		}
+	}()
 	attachSpendVerification(srv, spends, certWatch)
 	if nodeWallet != nil {
 		nodeWallet.RegisterRoutes(srv.Mux(), srv.RequireAuth)

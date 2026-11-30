@@ -55,6 +55,7 @@ func (s *Snapshot) HasAnyOrigin() bool {
 // zero value is not usable; construct with NewAllowlist.
 type Allowlist struct {
 	path              string
+	operatorPath      string
 	registrationsPath string
 	apiHost           string // normalised; an equal "domain" entry is ignored on reload
 	logger            *slog.Logger
@@ -91,10 +92,16 @@ func NewAllowlist(path, apiHost string, logger *slog.Logger) *Allowlist {
 // NewAllowlistWithRegistrations merges the operator file with the daemon's
 // registration file. A missing registration file is an empty registration set.
 func NewAllowlistWithRegistrations(path, registrationsPath, apiHost string, logger *slog.Logger) *Allowlist {
+	return NewAllowlistWithSources(path, "", registrationsPath, apiHost, logger)
+}
+
+// NewAllowlistWithSources merges the root-owned operator file, the daemon's
+// data-directory operator file, and member registrations.
+func NewAllowlistWithSources(path, operatorPath, registrationsPath, apiHost string, logger *slog.Logger) *Allowlist {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	a := &Allowlist{path: path, registrationsPath: registrationsPath, apiHost: normalizeHost(apiHost), logger: logger, loggedBadAt: make(map[string]time.Time)}
+	a := &Allowlist{path: path, operatorPath: operatorPath, registrationsPath: registrationsPath, apiHost: normalizeHost(apiHost), logger: logger, loggedBadAt: make(map[string]time.Time)}
 	a.current.Store(&Snapshot{})
 	a.Reload()
 	return a
@@ -124,18 +131,26 @@ func (a *Allowlist) Reload() {
 		return
 	}
 	a.seenPath = a.seenPath || operatorExists
+	operatorOverlay, overlayTime, _, err := readSitesSnapshot(a.operatorPath, true)
+	if err != nil {
+		a.logBad(a.operatorPath, overlayTime, err)
+		return
+	}
 	registered, registeredTime, _, err := readSitesSnapshot(a.registrationsPath, true)
 	if err != nil {
 		a.logBad(a.registrationsPath, registeredTime, err)
 		return
 	}
-	snap := mergeSnapshots(operator, registered)
+	snap := mergeSnapshots(operator, operatorOverlay, registered)
 	if a.apiHost != "" {
 		if _, ok := snap.domains[a.apiHost]; ok {
 			delete(snap.domains, a.apiHost)
 			mtime := operatorTime
 			if registeredTime.After(mtime) {
 				mtime = registeredTime
+			}
+			if overlayTime.After(mtime) {
+				mtime = overlayTime
 			}
 			a.logOverlap(mtime)
 		}
@@ -163,9 +178,9 @@ func readSitesSnapshot(path string, missingEmpty bool) (*Snapshot, time.Time, bo
 	return snap, info.ModTime(), true, err
 }
 
-func mergeSnapshots(left, right *Snapshot) *Snapshot {
+func mergeSnapshots(snapshots ...*Snapshot) *Snapshot {
 	merged := &Snapshot{domains: map[string]struct{}{}, origins: map[string]struct{}{}}
-	for _, snap := range []*Snapshot{left, right} {
+	for _, snap := range snapshots {
 		for domain := range snap.domains {
 			merged.domains[domain] = struct{}{}
 		}
