@@ -20,7 +20,7 @@
 ## Install
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/BSVanon/Anvil/v3.7.0/scripts/install.sh | sudo bash
+curl -fsSL https://raw.githubusercontent.com/BSVanon/Anvil/v3.8.0/scripts/install.sh | sudo bash
 ```
 
 The script is a small bootstrapper: it downloads the release binary and `checksums.txt`, verifies SHA-256, then starts `anvil deploy --guided`. **Fresh installs** get the guided tour — node type, identity backup, funding address, and header sync. **Existing installs** run the installed `sudo anvil upgrade`, whose signed-release verifier preserves the existing identity and configuration.
@@ -77,7 +77,7 @@ Example — fully unattended standard node, no terminal, downloads the
 pinned release and checks its SHA256 the same as any other install:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/BSVanon/Anvil/v3.7.0/scripts/install.sh \
+curl -fsSL https://raw.githubusercontent.com/BSVanon/Anvil/v3.8.0/scripts/install.sh \
   | sudo env ANVIL_UNATTENDED=1 ANVIL_MODE=standard bash
 ```
 
