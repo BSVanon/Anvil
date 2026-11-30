@@ -1,5 +1,10 @@
 # Anvil v3.8.0 release notes
 
+## Fixed
+
+Requests to authenticated routes have their bodies bounded and admitted before
+signature verification.
+
 ## Broadcast contract notice
 
 `POST /broadcast?arc=true` and wallet broadcasts now resolve ambiguous or

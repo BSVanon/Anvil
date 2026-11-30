@@ -18,6 +18,7 @@ import (
 	"github.com/BSVanon/Anvil/internal/mempool"
 	"github.com/BSVanon/Anvil/internal/messaging"
 	"github.com/BSVanon/Anvil/internal/overlay"
+	"github.com/BSVanon/Anvil/internal/overlay/routeguard"
 	"github.com/BSVanon/Anvil/internal/spv"
 	"github.com/BSVanon/Anvil/internal/txrelay"
 	"github.com/BSVanon/Anvil/internal/txsource"
@@ -99,6 +100,8 @@ type Server struct {
 	nodeWallet        sdk.Interface           // go-sdk wallet for canonical BRC-31 messagebox auth (nil if mesh/wallet disabled)
 	msgSessions       *sessionTokenStore      // 2a: per-identity SSE session tokens minted from a BRC-31 handshake
 	messageboxBRC31   bool                    // true when messagebox routes are served behind canonical BRC-31 mutual auth
+	brc31BodyGuard    *routeguard.Guard       // nil uses routeguard.Default; tests may inject a smaller guard
+	brc31BodyPatterns map[string]struct{}     // method patterns recorded while building the authenticated sub-mux
 	gatewayStatsFn    func() map[string]int64 // optional: merged into GET /stats under "gateway" — see SetGatewayStats
 	messagingPolicy   MessagingPolicy         // see MessagingPolicy's doc comment
 	certificateGate   CertificateAdmission

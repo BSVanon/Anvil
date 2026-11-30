@@ -32,10 +32,22 @@ func registeredReleaseRoutes(t *testing.T) map[string]struct{} {
 				return true
 			}
 			sel, ok := call.Fun.(*ast.SelectorExpr)
-			if !ok || (sel.Sel.Name != "Handle" && sel.Sel.Name != "HandleFunc") {
+			if !ok {
 				return true
 			}
-			lit, ok := call.Args[0].(*ast.BasicLit)
+			patternArg := 0
+			switch sel.Sel.Name {
+			case "Handle", "HandleFunc":
+			case "registerBRC31Route":
+				// registerBRC31Route(mux, pattern, handler) registers on mux.
+				if len(call.Args) < 2 {
+					return true
+				}
+				patternArg = 1
+			default:
+				return true
+			}
+			lit, ok := call.Args[patternArg].(*ast.BasicLit)
 			if !ok || lit.Kind != token.STRING {
 				return true
 			}
@@ -105,7 +117,7 @@ func releaseRouteClasses() map[string]releaseRouteClass {
 	add(operatorOrPayment, "POST /broadcast", "POST /data")
 
 	add(identity, "/.well-known/auth", "/sendMessage", "/listMessages", "/acknowledgeMessage",
-		"/messages/session", "/messages/home", "POST /sendMessage", "POST /listMessages", "POST /acknowledgeMessage",
+		"/messages/session", "/messages/home", "POST /.well-known/auth", "POST /sendMessage", "POST /listMessages", "POST /acknowledgeMessage",
 		"POST /messages/session", "GET /messages/subscribe", "GET /messages/home", "POST /messages/home")
 	add(identity, "/gateway/sites", "/gateway/sites/", "POST /gateway/sites", "DELETE /gateway/sites/{domain}")
 

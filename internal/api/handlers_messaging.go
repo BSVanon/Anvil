@@ -10,6 +10,11 @@ import (
 	"github.com/BSVanon/Anvil/internal/messaging"
 )
 
+const (
+	maxSendMessageBody    = 6*messaging.MaxMessageBodyBytes + (64 << 10)
+	maxMessageboxJSONBody = 1 << 20
+)
+
 // handleSendMessage handles POST /sendMessage — send a message to a recipient.
 // The sender is the BRC-31-authenticated caller identity (canonical messagebox
 // model); under the operator-token fallback the sender is the node identity.
@@ -32,7 +37,7 @@ func (s *Server) handleSendMessage(w http.ResponseWriter, r *http.Request) {
 	// JSON escaping can make a valid 1 MiB decoded body substantially larger on
 	// the wire. Bound the request at the worst-case escape expansion, then apply
 	// the exact decoded-body limit in messaging.Store.
-	body, err := io.ReadAll(io.LimitReader(r.Body, 6*messaging.MaxMessageBodyBytes+(64<<10)))
+	body, err := io.ReadAll(io.LimitReader(r.Body, maxSendMessageBody))
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "failed to read body")
 		return
@@ -196,7 +201,7 @@ func (s *Server) handleListMessages(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	body, err := io.ReadAll(io.LimitReader(r.Body, maxMessageboxJSONBody))
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "failed to read body")
 		return
@@ -263,7 +268,7 @@ func (s *Server) handleAcknowledgeMessage(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	body, err := io.ReadAll(io.LimitReader(r.Body, maxMessageboxJSONBody))
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "failed to read body")
 		return

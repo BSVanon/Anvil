@@ -2,24 +2,30 @@ package api
 
 import "net/http"
 
+type routeRegistrar func(string, http.Handler)
+
+func (s *Server) registerAdminRoutes(register routeRegistrar) {
+	register("GET /admin/node", http.HandlerFunc(s.handleAdminNode))
+	register("GET /admin/settings", http.HandlerFunc(s.handleAdminSettings))
+	register("PATCH /admin/settings", http.HandlerFunc(s.handleAdminSettingsPatch))
+	register("POST /admin/restart", http.HandlerFunc(s.handleAdminRestart))
+	register("GET /admin/sites", http.HandlerFunc(s.handleAdminSites))
+	register("POST /admin/sites", http.HandlerFunc(s.handleAdminSitesAdd))
+	register("DELETE /admin/sites/{entry}", http.HandlerFunc(s.handleAdminSitesRemove))
+	register("GET /admin/peers", http.HandlerFunc(s.handleAdminPeers))
+	register("POST /admin/peers", http.HandlerFunc(s.handleAdminPeersAdd))
+	register("DELETE /admin/peers", http.HandlerFunc(s.handleAdminPeersRemove))
+	register("DELETE /admin/peers/{identity}", http.HandlerFunc(s.handleAdminPeersRemove))
+	register("GET /admin/upgrade", http.HandlerFunc(s.handleAdminUpgrade))
+	register("GET /admin/doctor", http.HandlerFunc(s.handleAdminDoctor))
+	register("PUT /admin/tx/{txid}", http.HandlerFunc(s.handleAdminTxPut))
+	register("POST /admin/tx", http.HandlerFunc(s.handleAdminTxPost))
+	register("GET /admin/tx/{txid}", http.HandlerFunc(s.handleAdminTxCheck))
+	register("GET /admin/tx", http.HandlerFunc(s.handleAdminTxList))
+}
+
 func (s *Server) buildAdminMux() *http.ServeMux {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /admin/node", s.handleAdminNode)
-	mux.HandleFunc("GET /admin/settings", s.handleAdminSettings)
-	mux.HandleFunc("PATCH /admin/settings", s.handleAdminSettingsPatch)
-	mux.HandleFunc("POST /admin/restart", s.handleAdminRestart)
-	mux.HandleFunc("GET /admin/sites", s.handleAdminSites)
-	mux.HandleFunc("POST /admin/sites", s.handleAdminSitesAdd)
-	mux.HandleFunc("DELETE /admin/sites/{entry}", s.handleAdminSitesRemove)
-	mux.HandleFunc("GET /admin/peers", s.handleAdminPeers)
-	mux.HandleFunc("POST /admin/peers", s.handleAdminPeersAdd)
-	mux.HandleFunc("DELETE /admin/peers", s.handleAdminPeersRemove)
-	mux.HandleFunc("DELETE /admin/peers/{identity}", s.handleAdminPeersRemove)
-	mux.HandleFunc("GET /admin/upgrade", s.handleAdminUpgrade)
-	mux.HandleFunc("GET /admin/doctor", s.handleAdminDoctor)
-	mux.HandleFunc("PUT /admin/tx/{txid}", s.handleAdminTxPut)
-	mux.HandleFunc("POST /admin/tx", s.handleAdminTxPost)
-	mux.HandleFunc("GET /admin/tx/{txid}", s.handleAdminTxCheck)
-	mux.HandleFunc("GET /admin/tx", s.handleAdminTxList)
+	s.registerAdminRoutes(mux.Handle)
 	return mux
 }

@@ -1,0 +1,154 @@
+package api
+
+import (
+	"bytes"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+
+	"github.com/BSVanon/Anvil/internal/gateway"
+	"github.com/BSVanon/Anvil/internal/overlay/routeguard"
+)
+
+const (
+	maxBRC31DefaultBody   int64 = 64 << 10
+	maxBRC31HandshakeBody int64 = 1 << 20
+	maxAdminBRC31TxBody   int64 = 32 << 20
+
+	// brc31BodyExpansion covers the live request-body copies held by the
+	// bounding wrapper, go-bsv-middleware and the transaction handler. The
+	// calibration test measured 59,138,048 to 59,146,240 bytes of peak
+	// heap-in-use growth for an 8,388,608-byte BRC-31 body (7.05x at the high
+	// end); eight bytes of reservation per body byte rounds up.
+	brc31BodyExpansion int64 = 8
+)
+
+type brc31BodyRoute struct {
+	route routeguard.Route
+	json  bool
+}
+
+func brc31JSONRoute(max int64) brc31BodyRoute {
+	return brc31BodyRoute{
+		route: routeguard.Route{MaxBody: max, Expansion: brc31BodyExpansion, ReadTimeout: routeguard.JSONReadTimeout},
+		json:  true,
+	}
+}
+
+func brc31TxRoute(jsonBody bool) brc31BodyRoute {
+	return brc31BodyRoute{
+		route: routeguard.Route{MaxBody: maxAdminBRC31TxBody, Expansion: brc31BodyExpansion, ReadTimeout: routeguard.BEEFReadTimeout},
+		json:  jsonBody,
+	}
+}
+
+// brc31BodyRoutes is deliberately explicit. The completeness test compares it
+// with every method pattern recorded while building the authenticated sub-mux,
+// so a new authenticated route cannot silently inherit the fallback cap.
+var brc31BodyRoutes = map[string]brc31BodyRoute{
+	"POST /.well-known/auth":         brc31JSONRoute(maxBRC31HandshakeBody),
+	"POST /sendMessage":              brc31JSONRoute(maxSendMessageBody),
+	"POST /listMessages":             brc31JSONRoute(maxMessageboxJSONBody),
+	"POST /acknowledgeMessage":       brc31JSONRoute(maxMessageboxJSONBody),
+	"POST /messages/session":         brc31JSONRoute(maxBRC31DefaultBody),
+	"POST /messages/home":            brc31JSONRoute(maxPrivateHomeBody),
+	"GET /messages/home":             brc31JSONRoute(maxBRC31DefaultBody),
+	"POST /gateway/sites":            brc31JSONRoute(gateway.MaxRegistrationBody),
+	"DELETE /gateway/sites/{domain}": brc31JSONRoute(maxBRC31DefaultBody),
+	"GET /admin/node":                brc31JSONRoute(maxBRC31DefaultBody),
+	"GET /admin/settings":            brc31JSONRoute(maxBRC31DefaultBody),
+	"PATCH /admin/settings":          brc31JSONRoute(maxAdminJSONBody),
+	"POST /admin/restart":            brc31JSONRoute(maxAdminJSONBody),
+	"GET /admin/sites":               brc31JSONRoute(maxBRC31DefaultBody),
+	"POST /admin/sites":              brc31JSONRoute(maxAdminJSONBody),
+	"DELETE /admin/sites/{entry}":    brc31JSONRoute(maxAdminJSONBody),
+	"GET /admin/peers":               brc31JSONRoute(maxBRC31DefaultBody),
+	"POST /admin/peers":              brc31JSONRoute(maxAdminJSONBody),
+	"DELETE /admin/peers":            brc31JSONRoute(maxAdminJSONBody),
+	"DELETE /admin/peers/{identity}": brc31JSONRoute(maxAdminJSONBody),
+	"GET /admin/upgrade":             brc31JSONRoute(maxBRC31DefaultBody),
+	"GET /admin/doctor":              brc31JSONRoute(maxBRC31DefaultBody),
+	"PUT /admin/tx/{txid}":           brc31TxRoute(false),
+	"POST /admin/tx":                 brc31TxRoute(true),
+	"GET /admin/tx/{txid}":           brc31JSONRoute(maxBRC31DefaultBody),
+	"GET /admin/tx":                  brc31JSONRoute(maxBRC31DefaultBody),
+}
+
+func brc31RouteFor(mux *http.ServeMux, r *http.Request) brc31BodyRoute {
+	_, pattern := mux.Handler(r)
+	if route, ok := brc31BodyRoutes[pattern]; ok {
+		return route
+	}
+	return brc31JSONRoute(maxBRC31DefaultBody)
+}
+
+// boundBRC31Body admits and buffers only requests the auth middleware will
+// read: general BRC-31 messages and the handshake. Token-only requests pass
+// through with their original body untouched.
+func (s *Server) boundBRC31Body(mux *http.ServeMux, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/.well-known/auth" && r.Header.Get("X-BSV-Auth-Version") == "" {
+			next.ServeHTTP(w, r)
+			return
+		}
+		// AuthFetch reconstructs a signed request from its payload with a real
+		// Body but ContentLength zero. Treat that representation as undeclared;
+		// otherwise routeguard correctly assumes the body is empty and the auth
+		// middleware verifies different bytes from the client.
+		if r.ContentLength == 0 && r.Body != nil && r.Body != http.NoBody {
+			r.ContentLength = -1
+		}
+
+		spec := brc31RouteFor(mux, r)
+		if r.ContentLength > spec.route.MaxBody {
+			routeguard.Refuse(w, r)
+			s.writeBRC31BodyError(w, &http.MaxBytesError{Limit: spec.route.MaxBody})
+			return
+		}
+		ticket, err := routeguard.Or(s.brc31BodyGuard).Begin(w, r, spec.json)
+		if err != nil {
+			routeguard.Refuse(w, r)
+			s.writeBRC31BodyError(w, err)
+			return
+		}
+		defer ticket.Close()
+
+		original := r.Body
+		body, err := ticket.ReadBody(w, r, spec.route)
+		if original != nil {
+			_ = original.Close()
+		}
+		if err != nil {
+			s.writeBRC31BodyError(w, err)
+			return
+		}
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		r.ContentLength = int64(len(body))
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) writeBRC31BodyError(w http.ResponseWriter, err error) {
+	var tooLarge *http.MaxBytesError
+	status := http.StatusBadRequest
+	message := "invalid request body"
+	switch {
+	case errors.As(err, &tooLarge):
+		status = http.StatusRequestEntityTooLarge
+		message = "request body too large"
+	case errors.Is(err, routeguard.ErrBusy):
+		routeguard.SetRetryAfter(w)
+		status = http.StatusServiceUnavailable
+		message = "server busy"
+	case errors.Is(err, routeguard.ErrReadTimeout):
+		status = http.StatusRequestTimeout
+		message = "request body timed out"
+	}
+	logger := s.logger
+	if logger == nil {
+		logger = slog.Default()
+	}
+	logger.Warn("BRC-31 request body refused", "status", status, "error", err)
+	writeError(w, status, message)
+}

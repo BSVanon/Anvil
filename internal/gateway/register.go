@@ -21,7 +21,9 @@ import (
 const (
 	maxDomainsPerIdentity = 10
 	maxRegisteredDomains  = 1000
-	maxRegistrationBody   = 4096
+	// MaxRegistrationBody is the request-body cap of Registrar's POST route.
+	MaxRegistrationBody = 4096
+	maxRegistrationBody = MaxRegistrationBody
 )
 
 // Registrar handles certificate-gated changes to the daemon registration file.
@@ -88,8 +90,8 @@ func (r *Registrar) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 }
 
 func (r *Registrar) add(w http.ResponseWriter, req *http.Request, identity string) {
-	body, err := io.ReadAll(io.LimitReader(req.Body, maxRegistrationBody+1))
-	if err != nil || len(body) > maxRegistrationBody {
+	body, err := io.ReadAll(io.LimitReader(req.Body, MaxRegistrationBody+1))
+	if err != nil || len(body) > MaxRegistrationBody {
 		writeRegistrationError(w, http.StatusBadRequest, "ERR_INVALID_DOMAIN", "Invalid domain request.")
 		return
 	}

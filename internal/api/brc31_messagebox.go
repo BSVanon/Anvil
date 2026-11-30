@@ -100,19 +100,22 @@ func (s *Server) registerMessageboxBRC31() {
 	authMW := middleware.NewAuth(s.nodeWallet, s.certificateAuthOptions()...)
 
 	sub := http.NewServeMux()
-	sub.HandleFunc("POST /sendMessage", s.handleSendMessage)
-	sub.HandleFunc("POST /listMessages", s.handleListMessages)
-	sub.HandleFunc("POST /acknowledgeMessage", s.handleAcknowledgeMessage)
-	sub.HandleFunc("POST /messages/session", s.handleMessageSession)
-	sub.Handle("/admin", s.requireOperator(s.adminMux))
-	sub.Handle("/admin/", s.requireOperator(s.adminMux))
+	s.registerBRC31Route(sub, "POST /.well-known/auth", http.NotFoundHandler())
+	s.registerBRC31Route(sub, "POST /sendMessage", http.HandlerFunc(s.handleSendMessage))
+	s.registerBRC31Route(sub, "POST /listMessages", http.HandlerFunc(s.handleListMessages))
+	s.registerBRC31Route(sub, "POST /acknowledgeMessage", http.HandlerFunc(s.handleAcknowledgeMessage))
+	s.registerBRC31Route(sub, "POST /messages/session", http.HandlerFunc(s.handleMessageSession))
+	s.registerAdminRoutes(func(pattern string, handler http.Handler) {
+		s.registerBRC31Route(sub, pattern, s.requireOperator(handler))
+	})
 	if s.messagingPolicy.PrivateHomes != nil {
-		sub.HandleFunc("POST /messages/home", s.handlePrivateHome)
-		sub.HandleFunc("GET /messages/home", s.handlePrivateHome)
+		s.registerBRC31Route(sub, "POST /messages/home", http.HandlerFunc(s.handlePrivateHome))
+		s.registerBRC31Route(sub, "GET /messages/home", http.HandlerFunc(s.handlePrivateHome))
 	}
 
 	authHandler := brc31ReplayNonceStatus(authMW.HTTPHandler(sub))
-	wrapped := brc31CORS(messageboxRateLimit(s.messageboxLimiter, authHandler))
+	bounded := s.boundBRC31Body(sub, authHandler)
+	wrapped := brc31CORS(messageboxRateLimit(s.messageboxLimiter, bounded))
 
 	// Path-only patterns: preflight OPTIONS and the handshake/write POSTs all
 	// reach the wrapper. The auth middleware handles /.well-known/auth
@@ -132,6 +135,14 @@ func (s *Server) registerMessageboxBRC31() {
 	// SSE stays a direct route (EventSource can't do the handshake); it is
 	// gated by the per-identity session token minted at /messages/session.
 	s.mux.Handle("GET /messages/subscribe", brc31CORS(messageboxRateLimit(s.messageboxLimiter, http.HandlerFunc(s.handleMessageSubscribe))))
+}
+
+func (s *Server) registerBRC31Route(mux *http.ServeMux, pattern string, handler http.Handler) {
+	mux.Handle(pattern, handler)
+	if s.brc31BodyPatterns == nil {
+		s.brc31BodyPatterns = make(map[string]struct{})
+	}
+	s.brc31BodyPatterns[pattern] = struct{}{}
 }
 
 // registerMessageboxLegacy mounts the messagebox routes behind the operator
@@ -232,7 +243,7 @@ func brc31CORS(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("Access-Control-Allow-Origin", "*")
-		h.Set("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS")
+		h.Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
 		const authHeaders = "Content-Type, Authorization, X-Anvil-Auth, X-BSV-Auth-Version, X-BSV-Auth-Message-Type, X-BSV-Auth-Identity-Key, X-BSV-Auth-Nonce, X-BSV-Auth-Your-Nonce, X-BSV-Auth-Signature, X-BSV-Auth-Request-ID, X-BSV-Auth-Requested-Certificates"
 		h.Set("Access-Control-Allow-Headers", authHeaders)
 		h.Set("Access-Control-Expose-Headers", authHeaders)

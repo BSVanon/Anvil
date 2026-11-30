@@ -49,8 +49,8 @@ func (s *Server) registerCertificateRoutes(sub *http.ServeMux, wrapped http.Hand
 	if s.certificateGate.Registration == nil {
 		return
 	}
-	sub.Handle("POST /gateway/sites", s.certificateGate.Registration)
-	sub.Handle("DELETE /gateway/sites/{domain}", s.certificateGate.Registration)
+	s.registerBRC31Route(sub, "POST /gateway/sites", s.certificateGate.Registration)
+	s.registerBRC31Route(sub, "DELETE /gateway/sites/{domain}", s.certificateGate.Registration)
 	s.mux.Handle("/gateway/sites", wrapped)
 	s.mux.Handle("/gateway/sites/", wrapped)
 }

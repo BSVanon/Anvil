@@ -50,6 +50,11 @@ One POST can therefore hold about 320 MiB at its peak, when it carries a single
 64 MiB transaction. Send large transactions with PUT, and size the node's memory
 for the largest write you expect.
 
+Over BRC-31, `PUT /admin/tx/{txid}` and `POST /admin/tx` accept request bodies
+up to 32 MiB. Signed bodies are retained in several copies during verification,
+so larger transactions or batches must use the operator token or
+`anvil txfolder add`.
+
 POST and `anvil txfolder add` derive transaction IDs from the raw bytes and can
 return `written`, `exists`, `repaired`, `invalid`, `too_large`, or `no_space`.
 An oversize input has an empty `txid`. PUT accepts an explicit transaction ID
