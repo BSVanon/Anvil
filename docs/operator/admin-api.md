@@ -65,6 +65,11 @@ observed by the daemon within five seconds. The API refuses an empty
 `api.operator_keys` list; the CLI can clear it. Other settings report that they
 apply on restart.
 
+The five-second operator-key poll identifies an overlay by its bounded
+contents, so a same-size, same-time rewrite takes effect on the next poll. An
+overlay over 1 MiB keeps the last good keys and reports one runtime warning
+until the file is corrected.
+
 For automation, these CLI reads have stable machine output:
 
 - `anvil gateway site list --json`

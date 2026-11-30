@@ -275,8 +275,8 @@ separate per-client token bucket: 20 requests/second with a burst of 40. A
 limited request includes `Retry-After: 1`. Live SSE streams are additionally
 limited to 64 per client key, 16 per authenticated identity, and 10,000 across
 the node. The BRC-31 handshake body is limited to 64 KiB; message request
-bodies retain their separate 1 MiB limit. IPv6 clients share a client key by
-`/64`.
+bodies retain their separate 1 MiB limit. A declared handshake body over 64 KiB
+is refused with 413. IPv6 clients share a client key by `/64`.
 
 ## Proof and Content Endpoints
 

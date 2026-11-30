@@ -163,25 +163,44 @@ verify it. A transport,
 server or response failure after submission is ambiguous: ARC may already
 have accepted the transaction. It answers 503 with
 `ERR_PAYMENT_SUBMIT_UNCERTAIN`, no new payment offer, and tells the client to
-retry the same transaction.
+retry the same transaction. The node keeps the uncertain direct payment's
+request binding and payees. Only a retry of that same request can use that
+recovery record; if acceptance is then established, it is served once.
 
 **One transaction pays for one request.** The node remembers the txid of every
-direct payment it accepts for 24 hours and up to 100,000 txids. It
-refuses a reused transaction with 402 and code `ERR_PAYMENT_REPLAYED`. When
-the set is full,
+direct payment it accepts in a durable, fixed-record replay file under
+`data_dir` (`direct-payment-replays/records`), up to 100,000 txids. It refuses
+a reused transaction with 402 and code `ERR_PAYMENT_REPLAYED`. When the set is
+full,
 it evicts nothing: a new payment is refused with 503
 `ERR_PAYMENT_REPLAY_FULL` and no new offer until an entry expires. It also
 refuses with code `ERR_PAYMENT_TOO_OLD` a payment mined more than 144 blocks
 below the node's header tip.
 
-Known limits of the txid memory: the direct-payment replay set lives only in
-memory. It forgets a txid after 24 hours and on a restart. An unconfirmed
-direct payment, or one mined no more than 144 blocks below the current tip, can
-therefore pay for one more request after restart. The capacity rule does not
-make an accepted transaction replayable to admit a new one. BRC-121 has
-restart protection: the node checks the wallet's durable record, and writes an
-ambiguous accepted payment to the journal under `data_dir` before contacting
-ARC.
+**A payment buys one attempt; node fees are not refunded.** The node marks a
+payment used when it accepts it, before the paid request runs. If the request
+then fails, or the node crashes or restarts, or the connection drops, the fee
+is spent and is not refunded; present a new payment to try again. Retrying the
+same transaction is answered `ERR_PAYMENT_REPLAYED`
+(`ERR_BRC121_REPLAYED` for BRC-121), except in the recovery cases documented
+below, where a same-request retry is served once (the uncertain direct payment
+and the BRC-121 journal). Refusals made before acceptance say to retry the same
+transaction rather than pay again.
+
+Known limits of the direct-payment replay record: it is retained for at least
+24 hours and until the node's known tip is 290 blocks past its acceptance tip,
+or until it reaches the 14-day ceiling. The fixed-record file is bounded and
+is rewritten regularly. The capacity rule does not make an accepted transaction
+replayable to admit a new one. While the record cannot be written, new direct
+payments are refused before broadcast with 503 `ERR_PAYMENT_REPLAY_FULL`,
+`Retry-After: 60`, and the instruction to retry the same transaction later;
+recovery is retried every minute. A damaged header is repaired while keeping
+every intact record, but a txid whose record was destroyed can pay once more.
+A record written by a newer release is never overwritten; direct payments stay
+refused until a release that can read it runs. A payment that stays unmined
+for more than 145 blocks after acceptance can pay once more once its record
+is forgotten, which can be as soon as 290 blocks after acceptance.
+BRC-121 is unchanged: its durable records are the node wallet and its journal.
 
 Known limit: a direct payment is not bound to the request it pays for, so
 it pays for whoever presents it first. Someone who sees a payer's
@@ -270,9 +289,11 @@ shows that the payment is valid and pays this node.
    `ERR_BRC121_UNVERIFIABLE`.
 6. The transaction has not paid before. The node checks its replay memory,
    then durably journals the payment, then checks the node wallet's own
-   record, which survives restarts. An already-used payment gets
-   `ERR_BRC121_REPLAYED`. The journal has a 64-entry live cap per client,
-   held under one-way client hashes rather than addresses.
+   record, which survives restarts. A current journal entry records the
+   request binding and price, so only the same request can recover it at that
+   price; a different request gets `ERR_BRC121_REPLAYED`. The journal has a
+   64-entry live cap per client, held under one-way client hashes rather than
+   addresses.
 7. ARC accepts it, under the same rules as a direct payment: unconfirmed
    ancestors are submitted in dependency order before the payment, under
    one 20-second bound and one of the 16 shared slots. The payment must reach
@@ -319,6 +340,10 @@ timeouts, unreachable or still-processing answers, non-final statuses,
 depth failures, wallet-record reads and wallet-record writes all leave it
 kept. The journal is under `data_dir` (`brc121-journal`), holds at most 4096
 payments and keeps each for at most 7 days.
+
+For an entry written by the previous release, which has no request binding or
+price snapshot, recovery uses the current price. If the node wallet already
+holds that payment, it is refused as replayed.
 
 Every 2 minutes, each payment kept for at least a minute is sent to ARC
 again:

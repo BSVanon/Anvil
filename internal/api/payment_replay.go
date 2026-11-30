@@ -20,8 +20,9 @@ import (
 // is forgotten after 24 hours only once the node tip has advanced 290 blocks
 // from its acceptance tip. An unknown-tip entry, or one held while headers
 // stall, remains until the 14-day hard ceiling (the node's default mempool
-// expiry). The fenced residue is a payment still unmined more than 145 blocks
-// after acceptance and still accepted by ARC after that ceiling.
+// expiry). The fenced residue is a payment that stays unmined for more than
+// 145 blocks after acceptance: once its entry is forgotten, which can be at
+// the 290-block point, it is not yet 144 blocks deep and can pay once more.
 // Measured full (TestDirectPaymentReplaySetMemory): 11.6 MB (11.1 MiB) of heap;
 // the fixed capacity keeps this bounded even though each entry includes a tip.
 // Direct-payment entries are also kept in one fixed-record file under the node
