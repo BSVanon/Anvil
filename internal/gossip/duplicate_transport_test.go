@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -94,6 +95,9 @@ func TestLiveSameDirectionConnectionRejectsReplacement(t *testing.T) {
 		return peerForIdentity(hub, remoteIdentity) != nil && identitySupportsExactRemoval(hub, remoteIdentity)
 	})
 	oldPrimary := peerForIdentity(hub, remoteIdentity)
+	// The keepalives below reach the hub only once old has the hub's
+	// interests; under load that can take longer than the first tick.
+	waitForMesh(t, time.Second, func() bool { return len(old.Interests()[hubIdentity]) > 0 })
 
 	stopFrames := make(chan struct{})
 	var sequence atomic.Int32
@@ -109,7 +113,9 @@ func TestLiveSameDirectionConnectionRejectsReplacement(t *testing.T) {
 			}
 		}
 	}()
-	waitForPayloadValue(t, hubReceived, "keepalive-1")
+	// Any keepalive proves the old connection is live; a backlogged
+	// queue may skip an ordinary data frame, so don't insist on the first.
+	waitForPayloadPrefix(t, hubReceived, "keepalive-")
 	err := replacement.ConnectPeer(t.Context(), endpoint)
 	close(stopFrames)
 	if err != nil && !errors.Is(err, errDuplicateConnection) {
@@ -223,6 +229,22 @@ func waitForPayloadValue(t *testing.T, received <-chan string, want string) {
 			}
 		case <-timer.C:
 			t.Fatalf("timed out waiting for %q", want)
+		}
+	}
+}
+
+func waitForPayloadPrefix(t *testing.T, received <-chan string, prefix string) {
+	t.Helper()
+	timer := time.NewTimer(5 * time.Second)
+	defer timer.Stop()
+	for {
+		select {
+		case got := <-received:
+			if strings.HasPrefix(got, prefix) {
+				return
+			}
+		case <-timer.C:
+			t.Fatalf("timed out waiting for a payload starting %q", prefix)
 		}
 	}
 }
