@@ -2,6 +2,13 @@
 
 ## Fixed
 
+- The content caches now have a memory budget (`content.cache_max_bytes`, default
+  256 MiB, each): parsed content and the raw transactions kept from blocks fetched
+  over P2P; items over one sixteenth of it are served without being cached, and a
+  block over half of it is not kept. A block fetched over P2P is used only when
+  its header hash matches the requested block and its transactions match the
+  header's merkle root.
+
 Requests to authenticated routes have their bodies bounded and admitted before
 signature verification.
 

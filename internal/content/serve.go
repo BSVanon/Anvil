@@ -6,6 +6,7 @@
 package content
 
 import (
+	"container/list"
 	"encoding/binary"
 	"encoding/hex"
 	"fmt"
@@ -51,13 +52,20 @@ type BlockTxSource interface {
 	LookupCachedTx(txid string) (string, bool)
 }
 
-// Server serves inscription content with a TTL cache (oldest-eviction when full).
+type blockCacheStatusSource interface {
+	BlockCached(blockHashHex string) bool
+}
+
+// Server serves inscription content with a bounded TTL cache.
 type Server struct {
 	wocURL              string
 	p2pSource           TxSource                // individual tx fetch via P2P
 	blockSource         BlockTxSource           // block-based tx fetch via P2P (fallback for large txs)
 	headerLookup        func(height int) string // returns block hash for height
-	cache               map[string]*inscription
+	cache               map[string]*cacheEntry
+	cacheOrder          *list.List
+	cacheBytes          int64
+	cacheMaxBytes       int64
 	mu                  sync.RWMutex
 	maxAge              time.Duration
 	client              *http.Client
@@ -96,7 +104,9 @@ func NewServer(wocURL string, p2pSource TxSource, blockSource BlockTxSource, hea
 		p2pSource:           p2pSource,
 		blockSource:         blockSource,
 		headerLookup:        headerLookup,
-		cache:               make(map[string]*inscription),
+		cache:               make(map[string]*cacheEntry),
+		cacheOrder:          list.New(),
+		cacheMaxBytes:       DefaultCacheMaxBytes,
 		maxAge:              24 * time.Hour,
 		client:              &http.Client{Timeout: 15 * time.Second},
 		txidMismatchLimiter: newTxidMismatchLimiter(),
@@ -118,16 +128,24 @@ func (s *Server) BootstrapBlock(w http.ResponseWriter, r *http.Request) {
 
 	// Use a dummy txid — FetchTxFromBlock downloads the whole block and caches all txs
 	_, err := s.blockSource.FetchTxFromBlock("0000000000000000000000000000000000000000000000000000000000000000", blockHash)
-	// Error is expected (dummy txid won't be found) — but the block is now cached
-	if err != nil && !strings.Contains(err.Error(), "not found in block") {
+	// Error is expected (dummy txid won't be found) — but the block may now be cached.
+	if err != nil && !strings.Contains(err.Error(), "not found in block") && !strings.Contains(err.Error(), "not found in cached block") {
 		slog.Warn("content block fetch failed", "error", err)
 		http.Error(w, "block fetch failed", http.StatusBadGateway)
 		return
 	}
 
+	cached := true
+	if source, ok := s.blockSource.(blockCacheStatusSource); ok {
+		cached = source.BlockCached(blockHash)
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Access-Control-Allow-Origin", "*")
-	fmt.Fprintf(w, `{"status":"ok","block":"%s","message":"block cached, inscriptions now serveable"}`, blockHash)
+	if cached {
+		fmt.Fprintf(w, `{"status":"ok","block":"%s","cached":true,"message":"block cached, inscriptions now serveable"}`, blockHash)
+		return
+	}
+	fmt.Fprintf(w, `{"status":"ok","block":"%s","cached":false,"message":"block fetched but not cached: over the content cache budget"}`, blockHash)
 }
 
 // ServeContent handles GET /content/{origin} where origin is txid_vout. A
@@ -183,7 +201,7 @@ func (s *Server) ServeContent(w http.ResponseWriter, r *http.Request) {
 	cached, ok := s.cache[cacheKey]
 	s.mu.RUnlock()
 	if ok && time.Since(cached.FetchedAt) < s.maxAge {
-		serveInscription(w, cached)
+		serveInscription(w, cached.inscription)
 		return
 	}
 

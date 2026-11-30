@@ -196,7 +196,7 @@ func (s *Server) inscriptionAt(ctx context.Context, txid, vout string) (*inscrip
 	cached, ok := s.cache[key]
 	s.mu.RUnlock()
 	if ok && time.Since(cached.FetchedAt) < s.maxAge {
-		return cached, http.StatusOK, nil
+		return cached.inscription, http.StatusOK, nil
 	}
 	rawHex, err := s.fetchRawTx(ctx, txid)
 	if err != nil {

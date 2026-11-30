@@ -52,6 +52,7 @@ they apply after restart.
 | Key | Default | Applies | Notes |
 |---|---|---|---|
 | `api.operator_keys` | empty list | now | BRC-31 compressed public keys accepted for the admin API. Values are normalized and duplicate keys are removed. |
+| `content.cache_max_bytes` | `268435456` (256 MiB) | restart | Budget for each in-memory cache: parsed content and raw transactions retained from P2P blocks. `0` disables caching; an item over one sixteenth of the budget is served but not cached, and a block over half is fetched but not kept. Entries are served from the parsed-content cache for at most 24 hours; expired entries are reclaimed as new items arrive. |
 | `content.tx_folder_min_free_bytes` | `1073741824` (1 GiB) | restart | Free space that must remain before a transaction-folder write. |
 | `node.contact` | empty | restart | Optional public contact in `/.well-known/x402` and `/.well-known/anvil`; an empty value omits it. |
 | `mesh.unlisted` | `false` | restart | Keeps this node out of public mesh-discovery views. |

@@ -15,29 +15,6 @@ import (
 // this header without copying the string.
 const ImmutableCacheControl = "public, max-age=86400, immutable"
 
-// storeInscription caches insc under cacheKey, evicting the oldest entry
-// if the cache has grown past its bound. Shared by ServeContent and
-// Inscription so there is exactly one eviction policy for this cache.
-func (s *Server) storeInscription(cacheKey string, insc *inscription) {
-	s.mu.Lock()
-	s.cache[cacheKey] = insc
-	// Evict old entries if cache grows too large
-	if len(s.cache) > 10000 {
-		oldest := ""
-		oldestTime := time.Now()
-		for k, v := range s.cache {
-			if v.FetchedAt.Before(oldestTime) {
-				oldest = k
-				oldestTime = v.FetchedAt
-			}
-		}
-		if oldest != "" {
-			delete(s.cache, oldest)
-		}
-	}
-	s.mu.Unlock()
-}
-
 // Inscription returns the parsed on-chain content at txid_vout — its bytes
 // and declared content type — fetching and caching exactly as ServeContent
 // does: the same txid check, the same fetchRawTx, the same cache (so a hit

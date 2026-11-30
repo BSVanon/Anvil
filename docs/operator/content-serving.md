@@ -16,7 +16,22 @@ origin. To install a private server, pass `--set content.serve=scoped`.
 [content]
 serve = "scoped"                   # "all" (the default), "scoped" or "off"
 allow_origins = ["<txid>_0"]       # used only when serve = "scoped"
+cache_max_bytes = 268435456         # in-memory cache budget (256 MiB)
 ```
+
+## In-memory cache
+
+`content.cache_max_bytes` limits the bytes held by each in-memory content cache.
+It defaults to `268435456` (256 MiB); set it to `0` to serve content without
+caching it. Entries are served from the parsed-content cache for at most 24
+hours; expired entries are reclaimed as new items arrive. An item larger than
+one sixteenth of the configured budget is served normally but is not cached, so
+a single large item cannot consume a disproportionate share of the cache. The
+same limit independently bounds raw transactions retained from blocks fetched
+over the BSV P2P network; each cache stays within its budget, and a block over
+half the limit is fetched but not kept. A block fetched over P2P is used only
+when its header hash matches the requested block and its transactions match the
+header's merkle root; otherwise the next peer is tried.
 
 ## The three modes
 

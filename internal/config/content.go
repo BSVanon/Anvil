@@ -55,6 +55,11 @@ type ContentConfig struct {
 	// transaction file. 0 or unset is 1 GiB.
 	TxFolderMinFreeBytes int64 `toml:"tx_folder_min_free_bytes"`
 
+	// CacheMaxBytes caps the in-memory content cache. 0 disables caching;
+	// unset uses 256 MiB.
+	CacheMaxBytes    int64 `toml:"cache_max_bytes"`
+	cacheMaxBytesSet bool
+
 	// Serve is which on-chain content the API's /content routes answer
 	// with: "all" (the default: any), "scoped" (only transactions in
 	// TxFolder and the content scope of an allowed origin) or "off" (none).
@@ -69,12 +74,13 @@ type ContentConfig struct {
 }
 
 const (
-	defaultContentMaxTrackedOrigins   = 1000
-	defaultContentMaxWatchedOutpoints = 10000
-	defaultContentSpendPollInterval   = 600   // 10m
-	defaultContentTipPendingTimeout   = 86400 // 24h
-	defaultTxFolderMaxBytes           = 100_000_000
-	defaultTxFolderMinFreeBytes       = 1_073_741_824
+	defaultContentMaxTrackedOrigins         = 1000
+	defaultContentMaxWatchedOutpoints       = 10000
+	defaultContentSpendPollInterval         = 600   // 10m
+	defaultContentTipPendingTimeout         = 86400 // 24h
+	defaultTxFolderMaxBytes                 = 100_000_000
+	defaultTxFolderMinFreeBytes             = 1_073_741_824
+	defaultContentCacheMaxBytes       int64 = 268_435_456
 )
 
 // finalizeContent applies [content]'s defaults and checks its origins.
@@ -107,6 +113,9 @@ func finalizeContent(cfg *Config) error {
 	}
 	if c.TxFolderMinFreeBytes <= 0 {
 		c.TxFolderMinFreeBytes = defaultTxFolderMinFreeBytes
+	}
+	if !c.cacheMaxBytesSet {
+		c.CacheMaxBytes = defaultContentCacheMaxBytes
 	}
 	if c.TxFolder != "" && !filepath.IsAbs(c.TxFolder) {
 		return fmt.Errorf("content.tx_folder must be an absolute path, got %q", c.TxFolder)

@@ -322,6 +322,7 @@ warn_at_percent = 80
 # tx_folder = ""
 # tx_folder_max_bytes = 100000000  # refuse to read a file over this size (100 MB, the miners' published tx limit)
 # tx_folder_min_free_bytes = 1073741824 # require this much free space before a folder write (1 GiB)
+# cache_max_bytes = 268435456      # in-memory cache budget (256 MiB); 0 disables it, items over one sixteenth are served without caching
 #
 # serve picks which on-chain content the API's /content routes answer:
 # "all" (the default: any), "scoped" (only transactions in tx_folder and the

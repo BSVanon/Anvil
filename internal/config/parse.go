@@ -22,6 +22,7 @@ func parse(data []byte, configPath string, finalizeARC bool) (*Config, error) {
 	if err != nil {
 		return nil, fmt.Errorf("parse config: %w", err)
 	}
+	cfg.Content.cacheMaxBytesSet = md.IsDefined("content", "cache_max_bytes")
 	if keys := undecodedContentKeys(md); len(keys) > 0 {
 		cfg.addWarning("content: unknown [content] key(s), check for a typo: " + strings.Join(keys, ", "))
 	}

@@ -65,8 +65,12 @@ func TestAdminSettingsPatchUsesOverlayAndReportsApplies(t *testing.T) {
 	if recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), `"applies":"restart"`) {
 		t.Fatalf("settings patch = %d %s", recorder.Code, recorder.Body.String())
 	}
+	cacheBudget := tokenAdminRequest(srv, http.MethodPatch, "/admin/settings", "token", `{"set":{"content.cache_max_bytes":131072}}`)
+	if cacheBudget.Code != http.StatusOK || !strings.Contains(cacheBudget.Body.String(), `"applies":"restart"`) {
+		t.Fatalf("cache budget patch = %d %s", cacheBudget.Code, cacheBudget.Body.String())
+	}
 	overlay, err := os.ReadFile(filepath.Join(dataDir, settings.OverlayFileName))
-	if err != nil || !bytes.Contains(overlay, []byte("serve = \"off\"")) {
+	if err != nil || !bytes.Contains(overlay, []byte("serve = \"off\"")) || !bytes.Contains(overlay, []byte("cache_max_bytes = 131072")) {
 		t.Fatalf("overlay = %q, err %v", overlay, err)
 	}
 	rootOnly := tokenAdminRequest(srv, http.MethodPatch, "/admin/settings", "token", "{\"set\":{\"identity.wif\":\"secret\"}}")

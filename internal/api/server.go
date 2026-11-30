@@ -155,12 +155,13 @@ type ServerConfig struct {
 	// folder and outside provider list (internal/txsource); nil (the
 	// default) keeps content's original block-cache/P2P/WhatsOnChain-only
 	// behavior exactly as it was before these fields existed.
-	TxFolder         *txsource.FolderSource
-	Providers        *txsource.Providers
-	ExplorerOrigin   string // fallback content_origin for /explorer when catalog is empty
-	Contact          string // optional public contact for discovery documents
-	PublicURL        string // HTTPS public URL for /app/ redirects (e.g. "https://anvil.sendbsv.com")
-	HeaderSyncStatus func() headers.SyncStats
+	TxFolder             *txsource.FolderSource
+	Providers            *txsource.Providers
+	ContentCacheMaxBytes *int64
+	ExplorerOrigin       string // fallback content_origin for /explorer when catalog is empty
+	Contact              string // optional public contact for discovery documents
+	PublicURL            string // HTTPS public URL for /app/ redirects (e.g. "https://anvil.sendbsv.com")
+	HeaderSyncStatus     func() headers.SyncStats
 	// ServiceHealthFn returns this node's own service-process health as
 	// "healthy" | "degraded" | "broken" | "" (unknown). Wired from main.go
 	// using the diagnostics package. Used to surface service_health on
@@ -216,6 +217,10 @@ func NewServer(cfg ServerConfig) *Server {
 	if logger == nil {
 		logger = slog.Default()
 	}
+	contentServer := content.NewServer("", cfg.P2PTxSource, cfg.P2PBlockSource, cfg.HeaderLookup)
+	if cfg.ContentCacheMaxBytes != nil {
+		contentServer.SetCacheMaxBytes(*cfg.ContentCacheMaxBytes)
+	}
 	s := &Server{
 		headerStore:       cfg.HeaderStore,
 		proofStore:        cfg.ProofStore,
@@ -234,7 +239,7 @@ func NewServer(cfg ServerConfig) *Server {
 		nodeName:          cfg.NodeName,
 		identityPub:       cfg.IdentityPub,
 		bondChecker:       cfg.BondChecker,
-		contentServer:     content.NewServer("", cfg.P2PTxSource, cfg.P2PBlockSource, cfg.HeaderLookup),
+		contentServer:     contentServer,
 		explorerOrigin:    cfg.ExplorerOrigin,
 		contact:           cfg.Contact,
 		publicURL:         strings.TrimRight(cfg.PublicURL, "/"),

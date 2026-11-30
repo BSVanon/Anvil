@@ -29,11 +29,13 @@ func (rt *nodeRuntime) wireAPI() {
 	if len(cfg.BSV.Nodes) > 0 {
 		p2pTxFetcher = p2p.NewTxFetcher(cfg.BSV.Nodes, logger)
 		p2pBlockFetcher = p2p.NewBlockTxFetcher(cfg.BSV.Nodes, logger)
+		p2pBlockFetcher.SetCacheMaxBytes(cfg.Content.CacheMaxBytes)
 		rt.addCleanup(p2pTxFetcher.Close)
 	}
 	validator := spv.NewValidator(headerStore)
 
 	certificateAPI := wireAPICertificateGate(cfg, certGate, logger)
+	contentCacheMaxBytes := cfg.Content.CacheMaxBytes
 	srv := api.NewServer(api.ServerConfig{
 		HeaderStore:          headerStore,
 		ProofStore:           proofStore,
@@ -107,18 +109,19 @@ func (rt *nodeRuntime) wireAPI() {
 			}
 			return nil
 		}(),
-		ProofFetcher:    proofFetcher,
-		TxFolder:        txFolder,
-		Providers:       providers,
-		P2PTxSource:     p2pTxFetcher,
-		P2PBlockSource:  p2pBlockFetcher,
-		MsgStore:        msgStore,
-		MessagingPolicy: messagingPolicy, // see its doc comment
-		CertificateGate: certificateAPI,
-		SpentChecker:    spentRoute.checker,
-		SpentRatePerMin: spentRoute.ratePerMin,
-		SigningKey:      identityPrivKey,
-		Wallet:          verifierWallet,
+		ProofFetcher:         proofFetcher,
+		TxFolder:             txFolder,
+		Providers:            providers,
+		ContentCacheMaxBytes: &contentCacheMaxBytes,
+		P2PTxSource:          p2pTxFetcher,
+		P2PBlockSource:       p2pBlockFetcher,
+		MsgStore:             msgStore,
+		MessagingPolicy:      messagingPolicy, // see its doc comment
+		CertificateGate:      certificateAPI,
+		SpentChecker:         spentRoute.checker,
+		SpentRatePerMin:      spentRoute.ratePerMin,
+		SigningKey:           identityPrivKey,
+		Wallet:               verifierWallet,
 		HeaderLookup: func(height int) string {
 			if height < 0 {
 				return ""

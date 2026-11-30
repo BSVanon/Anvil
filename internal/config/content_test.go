@@ -26,6 +26,9 @@ func TestLoadContentDefaults(t *testing.T) {
 	if c.TxFolderMinFreeBytes != 1_073_741_824 {
 		t.Fatalf("expected default tx_folder_min_free_bytes=1073741824, got %d", c.TxFolderMinFreeBytes)
 	}
+	if c.CacheMaxBytes != 268_435_456 {
+		t.Fatalf("expected default cache_max_bytes=268435456, got %d", c.CacheMaxBytes)
+	}
 }
 
 // TestLoadContentTxFolderMustBeAbsolute: a relative tx_folder is a config
@@ -125,6 +128,7 @@ max_tracked_origins = 5
 max_watched_outpoints = 50
 spend_poll_interval = 120
 tip_pending_timeout = 3600
+cache_max_bytes = 123456
 `))
 	if err != nil {
 		t.Fatal(err)
@@ -134,7 +138,7 @@ tip_pending_timeout = 3600
 	if len(c.TrackOrigins) != 2 || c.TrackOrigins[0] != want[0] || c.TrackOrigins[1] != want[1] {
 		t.Fatalf("track_origins = %q, want %q", c.TrackOrigins, want)
 	}
-	if c.MaxTrackedOrigins != 5 || c.MaxWatchedOutpoints != 50 || c.SpendPollInterval != 120 || c.TipPendingTimeout != 3600 {
+	if c.MaxTrackedOrigins != 5 || c.MaxWatchedOutpoints != 50 || c.SpendPollInterval != 120 || c.TipPendingTimeout != 3600 || c.CacheMaxBytes != 123456 {
 		t.Fatalf("values = %+v", c)
 	}
 }
@@ -153,9 +157,20 @@ func TestLoadContentNegativeValuesFailClosed(t *testing.T) {
 		"max_tracked_origins":      "[content]\nmax_tracked_origins = -1\n",
 		"spend_poll_interval":      "[content]\nspend_poll_interval = -5\n",
 		"tx_folder_min_free_bytes": "[content]\ntx_folder_min_free_bytes = -1\n",
+		"cache_max_bytes":          "[content]\ncache_max_bytes = -1\n",
 	} {
 		if _, err := Load(writeTestConfig(t, t.TempDir(), body)); err == nil || !strings.Contains(err.Error(), key) {
 			t.Fatalf("%s: error = %v", key, err)
 		}
+	}
+}
+
+func TestLoadContentCacheMaxBytesZeroDisablesCaching(t *testing.T) {
+	cfg, err := Load(writeTestConfig(t, t.TempDir(), "[content]\ncache_max_bytes = 0\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Content.CacheMaxBytes != 0 {
+		t.Fatalf("cache_max_bytes = %d, want 0", cfg.Content.CacheMaxBytes)
 	}
 }

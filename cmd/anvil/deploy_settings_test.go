@@ -11,7 +11,7 @@ import (
 
 func TestDeployAssignmentsApplyInOrderAndValidate(t *testing.T) {
 	rendered := renderConfig("a", t.TempDir(), "", "node", "https://node.example.invalid", t.TempDir())
-	assignments := deployAssignments("content.serve=off\napi.rate_limit=25\n", []string{"content.serve=all"})
+	assignments := deployAssignments("content.serve=off\napi.rate_limit=25\n", []string{"content.serve=all", "content.cache_max_bytes=131072"})
 	got, err := applyDeployAssignments(rendered, assignments)
 	if err != nil {
 		t.Fatal(err)
@@ -20,8 +20,8 @@ func TestDeployAssignmentsApplyInOrderAndValidate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("rendered config does not parse: %v\n%s", err, got)
 	}
-	if cfg.Content.Serve != "all" || cfg.API.RateLimit != 25 {
-		t.Fatalf("settings not applied: serve=%q rate_limit=%d", cfg.Content.Serve, cfg.API.RateLimit)
+	if cfg.Content.Serve != "all" || cfg.API.RateLimit != 25 || cfg.Content.CacheMaxBytes != 131072 {
+		t.Fatalf("settings not applied: serve=%q rate_limit=%d cache_max_bytes=%d", cfg.Content.Serve, cfg.API.RateLimit, cfg.Content.CacheMaxBytes)
 	}
 }
 

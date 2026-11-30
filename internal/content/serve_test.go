@@ -105,10 +105,11 @@ func (f *fakeTxSource) FetchRawTx(string) (string, error) {
 
 // fakeBlockSource is a minimal BlockTxSource.
 type fakeBlockSource struct {
-	cachedHex string
-	cachedOK  bool
-	blockHex  string
-	blockErr  error
+	cachedHex   string
+	cachedOK    bool
+	blockHex    string
+	blockErr    error
+	blockCached bool
 }
 
 func (f *fakeBlockSource) LookupCachedTx(string) (string, bool) {
@@ -120,6 +121,37 @@ func (f *fakeBlockSource) FetchTxFromBlock(string, string) (string, error) {
 		return "", f.blockErr
 	}
 	return f.blockHex, nil
+}
+
+func (f *fakeBlockSource) BlockCached(string) bool { return f.blockCached }
+
+func TestBootstrapBlockReportsCacheStatus(t *testing.T) {
+	blockHash := strings.Repeat("a", 64)
+	for _, test := range []struct {
+		name   string
+		cached bool
+		want   string
+	}{
+		{name: "cached", cached: true, want: `"cached":true`},
+		{name: "over budget", cached: false, want: `"cached":false`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			s := NewServer("", nil, &fakeBlockSource{blockCached: test.cached}, nil)
+			req := httptest.NewRequest(http.MethodPost, "/bootstrap/block/"+blockHash, nil)
+			req.SetPathValue("blockHash", blockHash)
+			w := httptest.NewRecorder()
+			s.BootstrapBlock(w, req)
+			if w.Code != http.StatusOK {
+				t.Fatalf("status = %d, want 200", w.Code)
+			}
+			if !strings.Contains(w.Body.String(), test.want) {
+				t.Fatalf("response = %s, want %s", w.Body.String(), test.want)
+			}
+			if !test.cached && !strings.Contains(w.Body.String(), "block fetched but not cached: over the content cache budget") {
+				t.Fatalf("response = %s, missing uncached message", w.Body.String())
+			}
+		})
+	}
 }
 
 // TestFetchRawTx_SkipsMismatchedSourceForNextOne drives fetchRawTx's

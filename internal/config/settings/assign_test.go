@@ -14,6 +14,7 @@ func TestParseAssignmentLiteralsAndBareStrings(t *testing.T) {
 		wantLiteral string
 	}{
 		{"content.serve=all", `"all"`},
+		{"content.cache_max_bytes=131072", `131072`},
 		{"peers.seeds=[\"ws://one\", \"ws://two\"]", `["ws://one", "ws://two"]`},
 		{"capabilities.custom=[{type=\"archive\", enabled=true}]", `[{type="archive", enabled=true}]`},
 	}
@@ -42,20 +43,26 @@ func TestReflectedPolicyTablesCoverConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	keys := settings.KnownKeys(config.Config{})
-	found := false
+	foundServe, foundCacheBudget := false, false
 	for _, key := range keys {
 		if key.Name == "content.serve" {
-			found = true
+			foundServe = true
+		}
+		if key.Name == "content.cache_max_bytes" {
+			foundCacheBudget = true
 		}
 	}
-	if !found {
-		t.Fatal("reflected keys do not include content.serve")
+	if !foundServe || !foundCacheBudget {
+		t.Fatal("reflected keys do not include content cache settings")
 	}
 	if got := settings.Applies("api.operator_keys"); got != settings.AppliesNow {
 		t.Fatalf("operator key applies = %q, want now", got)
 	}
 	if got := settings.Applies("content.serve"); got != settings.AppliesRestart {
 		t.Fatalf("content.serve applies = %q, want restart", got)
+	}
+	if got := settings.Applies("content.cache_max_bytes"); got != settings.AppliesRestart {
+		t.Fatalf("content.cache_max_bytes applies = %q, want restart", got)
 	}
 	if strings.Contains(strings.Join(keyNames(keys), ","), "Warnings") {
 		t.Fatal("untagged warning field was reflected")

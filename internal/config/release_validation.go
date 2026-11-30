@@ -35,6 +35,9 @@ func validateChangedSectionValues(cfg *Config) error {
 	if cfg.Content.TxFolderMinFreeBytes < 0 {
 		return fmt.Errorf("content.tx_folder_min_free_bytes must not be negative, got %d", cfg.Content.TxFolderMinFreeBytes)
 	}
+	if cfg.Content.CacheMaxBytes < 0 {
+		return fmt.Errorf("content.cache_max_bytes must not be negative, got %d", cfg.Content.CacheMaxBytes)
+	}
 	// x402_mint_burst, x402_mints_per_minute and nonce_pool_size belonged to
 	// the removed X402-Proof scheme and do nothing now, whatever value they
 	// hold: a negative one must not stop startup. WarnRemovedProofSchemeSettings
