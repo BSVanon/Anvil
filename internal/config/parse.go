@@ -95,6 +95,13 @@ func Load(path string) (*Config, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read config: %w", err)
 	}
+	return LoadBytes(data, path)
+}
+
+// LoadBytes applies Load's path-dependent checks to already-read root
+// configuration. Callers that must lower privileges before inspecting an
+// operator-owned data directory can read the root configuration first.
+func LoadBytes(data []byte, path string) (*Config, error) {
 	cfg, err := parse(data, path, false)
 	if err != nil {
 		return nil, err

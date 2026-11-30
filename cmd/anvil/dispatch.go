@@ -44,6 +44,9 @@ func dispatch(args []string) bool {
 	case "identity":
 		cmdIdentity(args[1:])
 		return true
+	case "txfolder":
+		cmdTxFolder(args[1:])
+		return true
 	case "version", "--version", "-v":
 		// Minimal output so diagnostics.BinaryVersion() can parse the
 		// on-disk binary's version without starting the full node.

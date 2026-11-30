@@ -23,6 +23,9 @@ func TestLoadContentDefaults(t *testing.T) {
 	if c.TxFolderMaxBytes != 100_000_000 {
 		t.Fatalf("expected default tx_folder_max_bytes=100000000, got %d", c.TxFolderMaxBytes)
 	}
+	if c.TxFolderMinFreeBytes != 1_073_741_824 {
+		t.Fatalf("expected default tx_folder_min_free_bytes=1073741824, got %d", c.TxFolderMinFreeBytes)
+	}
 }
 
 // TestLoadContentTxFolderMustBeAbsolute: a relative tx_folder is a config
@@ -42,7 +45,7 @@ func TestLoadContentTxFolderExplicitValues(t *testing.T) {
 	if err := os.Mkdir(folder, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := Load(writeTestConfig(t, dir, "[content]\ntx_folder = \""+folder+"\"\ntx_folder_max_bytes = 5000\n"))
+	cfg, err := Load(writeTestConfig(t, dir, "[content]\ntx_folder = \""+folder+"\"\ntx_folder_max_bytes = 5000\ntx_folder_min_free_bytes = 1234\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,6 +54,9 @@ func TestLoadContentTxFolderExplicitValues(t *testing.T) {
 	}
 	if cfg.Content.TxFolderMaxBytes != 5000 {
 		t.Fatalf("got tx_folder_max_bytes=%d, want 5000", cfg.Content.TxFolderMaxBytes)
+	}
+	if cfg.Content.TxFolderMinFreeBytes != 1234 {
+		t.Fatalf("got tx_folder_min_free_bytes=%d, want 1234", cfg.Content.TxFolderMinFreeBytes)
 	}
 }
 
@@ -144,8 +150,9 @@ func TestLoadContentRefusesABadOrigin(t *testing.T) {
 
 func TestLoadContentNegativeValuesFailClosed(t *testing.T) {
 	for key, body := range map[string]string{
-		"max_tracked_origins": "[content]\nmax_tracked_origins = -1\n",
-		"spend_poll_interval": "[content]\nspend_poll_interval = -5\n",
+		"max_tracked_origins":      "[content]\nmax_tracked_origins = -1\n",
+		"spend_poll_interval":      "[content]\nspend_poll_interval = -5\n",
+		"tx_folder_min_free_bytes": "[content]\ntx_folder_min_free_bytes = -1\n",
 	} {
 		if _, err := Load(writeTestConfig(t, t.TempDir(), body)); err == nil || !strings.Contains(err.Error(), key) {
 			t.Fatalf("%s: error = %v", key, err)

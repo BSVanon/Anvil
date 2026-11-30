@@ -106,3 +106,28 @@ func TestFolderStampsAreBounded(t *testing.T) {
 		t.Fatal("no folder admitted a txid")
 	}
 }
+
+// A failed folder check creates no stamp. Consequently a transaction written
+// afterwards is admitted on the immediately following scoped request.
+func TestScopedFolderAdmissionSeesWriterAfterMiss(t *testing.T) {
+	_, _, raw := gateTxs(t)
+	txid := realTxid(raw)
+	dir := t.TempDir()
+	n := newGateNode(t)
+	n.s.SetTxFolder(txsource.NewFolderSource(dir, 1<<20, nil))
+	n.s.SetServePolicy(ServeScoped, &gateIndex{})
+	if rec := n.get("/content/" + txid + "_0"); rec.Code != http.StatusNotFound {
+		t.Fatalf("initial miss: %d", rec.Code)
+	}
+	if stamps := n.s.policy.Load().folder.stamps; len(stamps) != 0 {
+		t.Fatalf("miss cached as stamps: %v", stamps)
+	}
+	w := txsource.NewFolderWriter(dir, 1<<20, 0)
+	result, err := w.Put(txid, raw)
+	if err != nil || result.Status != txsource.StatusWritten {
+		t.Fatalf("writer Put = %#v, %v", result, err)
+	}
+	if rec := n.get("/content/" + txid + "_0"); rec.Code != http.StatusOK || rec.Body.String() != "c" {
+		t.Fatalf("written folder file: %d %q", rec.Code, rec.Body.String())
+	}
+}

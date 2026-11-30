@@ -58,12 +58,17 @@ func ValidTxid(s string) bool {
 // than a hex string, since this package's two sources — a binary file, an
 // HTTP body already hex-decoded — both already hold raw bytes.
 func verifyBytes(raw []byte, txid string) error {
-	got := chainhash.DoubleHashH(raw).String()
+	got := TxID(raw)
 	if !strings.EqualFold(got, txid) {
 		return fmt.Errorf("%w: got %s want %s", ErrMismatch, got, txid)
 	}
 	return nil
 }
+
+// TxID returns raw's canonical transaction identifier. It is shared by the
+// folder CLI and writer so a file's name is always checked the same way as a
+// reader checks its bytes.
+func TxID(raw []byte) string { return chainhash.DoubleHashH(raw).String() }
 
 // onceLimiter logs at most one warning per key per interval — the same
 // per-key rate-limited-warning shape internal/content's txidMismatchLimiter

@@ -321,6 +321,7 @@ warn_at_percent = 80
 # docs/operator/content-sources.md.
 # tx_folder = ""
 # tx_folder_max_bytes = 100000000  # refuse to read a file over this size (100 MB, the miners' published tx limit)
+# tx_folder_min_free_bytes = 1073741824 # require this much free space before a folder write (1 GiB)
 #
 # serve picks which on-chain content the API's /content routes answer:
 # "all" (the default: any), "scoped" (only transactions in tx_folder and the

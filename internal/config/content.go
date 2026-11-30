@@ -51,6 +51,10 @@ type ContentConfig struct {
 	// 100000000 (100 MB, the miners' published transaction size limit).
 	TxFolderMaxBytes int64 `toml:"tx_folder_max_bytes"`
 
+	// TxFolderMinFreeBytes is the free space required before the node writes a
+	// transaction file. 0 or unset is 1 GiB.
+	TxFolderMinFreeBytes int64 `toml:"tx_folder_min_free_bytes"`
+
 	// Serve is which on-chain content the API's /content routes answer
 	// with: "all" (the default: any), "scoped" (only transactions in
 	// TxFolder and the content scope of an allowed origin) or "off" (none).
@@ -70,6 +74,7 @@ const (
 	defaultContentSpendPollInterval   = 600   // 10m
 	defaultContentTipPendingTimeout   = 86400 // 24h
 	defaultTxFolderMaxBytes           = 100_000_000
+	defaultTxFolderMinFreeBytes       = 1_073_741_824
 )
 
 // finalizeContent applies [content]'s defaults and checks its origins.
@@ -99,6 +104,9 @@ func finalizeContent(cfg *Config) error {
 	}
 	if c.TxFolderMaxBytes <= 0 {
 		c.TxFolderMaxBytes = defaultTxFolderMaxBytes
+	}
+	if c.TxFolderMinFreeBytes <= 0 {
+		c.TxFolderMinFreeBytes = defaultTxFolderMinFreeBytes
 	}
 	if c.TxFolder != "" && !filepath.IsAbs(c.TxFolder) {
 		return fmt.Errorf("content.tx_folder must be an absolute path, got %q", c.TxFolder)

@@ -15,13 +15,16 @@ provider is ever asked.
 [content]
 tx_folder = "/absolute/path/to/your/tx/folder"
 tx_folder_max_bytes = 100000000
+tx_folder_min_free_bytes = 1073741824
 ```
 
-- `tx_folder` is empty (off) by default. When set, it must be an absolute path. The node
-  does not need the folder to exist at startup. It logs one warning if the path is missing,
-  inaccessible or not a directory, and treats every read as a miss until it is usable.
+- `tx_folder` is empty (off) by default. When set, it must be an absolute path. If it is
+  inside the data directory, the daemon creates a missing folder at startup. Otherwise it
+  logs one warning if the path is missing, inaccessible or not a directory, and treats every
+  read as a miss until it is usable.
 - `tx_folder_max_bytes` caps how large a single file may be before the node refuses to read
   it; the default, 100,000,000 bytes, matches the miners' published per-transaction limit.
+- `tx_folder_min_free_bytes` requires 1 GiB free space before a folder write by default.
 - **File format:** one file per transaction, named `<txid>.tx` — exactly 64 lowercase hex
   characters followed by `.tx`. The contents are the raw transaction, in binary, not hex.
   Any other filename is never read.
@@ -29,8 +32,13 @@ tx_folder_max_bytes = 100000000
   first and then rename it into place as `<txid>.tx`, so the node never sees a partially
   written file. The node only ever opens the exact final name — it never looks inside a
   temporary file.
-- **Permissions.** The account the node runs as needs read access to this directory and
-  its files. It never writes to this folder itself.
+- **Permissions and writes.** The account the node runs as needs read access to this directory and
+  its files. The node writes here only through the operator's `anvil txfolder` command or
+  the forthcoming operator admin API, only when the folder is inside its data directory, and always by
+  writing a temporary file and then atomically renaming it. When `anvil txfolder` is started as root,
+  it drops to the non-root owner of `node.data_dir` before opening input files or doing any folder work;
+  those input files therefore must be readable by that service account. A root-owned data directory is
+  refused.
 - Only regular files are read. A FIFO, device or other special file is a miss, including a
   link that opens a special file. A file that doesn't match the name pattern, is missing,
   is larger than the configured cap, or whose contents don't actually hash to the name

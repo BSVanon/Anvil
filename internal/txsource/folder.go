@@ -122,7 +122,11 @@ func (s *FolderSource) FetchRawTx(txid string) ([]byte, error) {
 
 // path is txid's file. Callers validate txid with ValidTxid first, so no
 // other string ever reaches the filesystem.
-func (s *FolderSource) path(txid string) string { return filepath.Join(s.dir, txid+".tx") }
+func (s *FolderSource) path(txid string) string { return folderPath(s.dir, txid) }
+
+// folderPath is the only filename rule shared by the folder reader and
+// writer. Callers validate txid with ValidTxid before using it.
+func folderPath(dir, txid string) string { return filepath.Join(dir, txid+".tx") }
 
 // Stat describes txid's file under FetchRawTx's name rule and size cap,
 // without opening or reading it, and refuses anything but a regular file.

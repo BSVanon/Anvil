@@ -12,12 +12,24 @@ import (
 	"github.com/BSVanon/Anvil/internal/gateway"
 	"github.com/BSVanon/Anvil/internal/ordtrack"
 	"github.com/BSVanon/Anvil/internal/sitesfile"
+	"github.com/BSVanon/Anvil/internal/txsource"
 )
 
 // wireContentServe keeps the daemon's content wiring in one shared API
 // implementation, which also lets API contract tests exercise that path.
 func wireContentServe(ctx context.Context, cfg *config.Config, srv *api.Server, logger *slog.Logger, tracker *ordtrack.Tracker) *gateway.ScopeIndex {
+	ensureContentFolder(cfg, logger)
 	return srv.WireContentServe(ctx, cfg, logger, tracker)
+}
+
+// ensureContentFolder creates only the configured folder that is within the
+// daemon's data directory. A failed setup leaves the reader harmlessly empty.
+func ensureContentFolder(cfg *config.Config, logger *slog.Logger) {
+	if cfg.Content.TxFolder != "" && cfg.Node.DataDir != "" {
+		if err := txsource.EnsureFolder(cfg.Content.TxFolder, cfg.Node.DataDir); err != nil {
+			logger.Error("content transaction folder setup failed", "error", err)
+		}
+	}
 }
 
 // contentScopeAnyWarning reports the precedence a [gateway] content_scope =
