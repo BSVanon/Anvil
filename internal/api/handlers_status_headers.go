@@ -1,10 +1,62 @@
 package api
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
+	"time"
 
 	"github.com/BSVanon/Anvil/internal/headers"
+	"github.com/libsv/go-p2p/wire"
 )
+
+func (s *Server) buildHeaderStatus() (map[string]interface{}, []string) {
+	tip := s.headerStore.Tip()
+	work := s.headerStore.Work()
+	info := map[string]interface{}{
+		"height": tip,
+		"work":   work.String(),
+	}
+	var warnings []string
+
+	if hash, err := s.headerStore.HashAtHeight(tip); err == nil && hash != nil {
+		info["hash"] = hash.String()
+	}
+	if raw, err := s.headerStore.HeaderAtHeight(tip); err == nil {
+		var header wire.BlockHeader
+		if err := header.Deserialize(bytes.NewReader(raw)); err == nil {
+			tipTime := header.Timestamp.UTC()
+			lag := int(time.Since(header.Timestamp).Seconds())
+			if lag < 0 {
+				lag = 0
+			}
+			info["tip_time"] = tipTime.Format(time.RFC3339)
+			info["sync_lag_secs"] = lag
+			if lag > 1800 {
+				warnings = append(warnings, fmt.Sprintf("headers are stale (sync lag %ds)", lag))
+			}
+		}
+	}
+	if s.headerSyncStatus != nil {
+		sync := s.headerSyncStatus()
+		if sync.LastError != "" {
+			sync.LastError = headers.PublicErrorText(errors.New(sync.LastError))
+		}
+		info["sync"] = sync
+		if sync.LastError != "" {
+			warnings = append(warnings, "latest header sync failed: "+sync.LastError)
+		}
+	}
+	// Observe-only: headers whose bits differ from the exact difficulty
+	// algorithm are counted here and kept, so this never adds a warning.
+	if dc, ok := s.headerStore.(interface {
+		DifficultyCheck() headers.DifficultyCheckStats
+	}); ok {
+		info["difficulty_check"] = dc.DifficultyCheck()
+	}
+	warnings = append(warnings, s.headerIntegrity(info)...)
+	return info, warnings
+}
 
 // headerIntegrity adds what the header store reports about its own chain to
 // the headers object of /status and /stats, and returns the warnings it

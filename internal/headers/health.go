@@ -72,6 +72,12 @@ func publicErrorText(err error) string {
 	return textStorageError
 }
 
+// PublicErrorText returns the fixed vocabulary suitable for public status
+// responses. The original error remains for operator logs.
+func PublicErrorText(err error) string {
+	return publicErrorText(err)
+}
+
 // Checkpoint states, as CheckpointStatus.State reports them.
 const (
 	CheckpointMatch      = "match"

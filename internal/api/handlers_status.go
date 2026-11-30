@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/BSVanon/Anvil/internal/headers"
 	"github.com/BSVanon/Anvil/internal/overlay/health"
@@ -337,51 +336,6 @@ func (s *Server) handleTxStatus(w http.ResponseWriter, r *http.Request) {
 		resp["confirmations"] = 0
 	}
 	writeJSON(w, http.StatusOK, resp)
-}
-
-func (s *Server) buildHeaderStatus() (map[string]interface{}, []string) {
-	tip := s.headerStore.Tip()
-	work := s.headerStore.Work()
-	info := map[string]interface{}{
-		"height": tip,
-		"work":   work.String(),
-	}
-	var warnings []string
-
-	if hash, err := s.headerStore.HashAtHeight(tip); err == nil && hash != nil {
-		info["hash"] = hash.String()
-	}
-	if raw, err := s.headerStore.HeaderAtHeight(tip); err == nil {
-		var header wire.BlockHeader
-		if err := header.Deserialize(bytes.NewReader(raw)); err == nil {
-			tipTime := header.Timestamp.UTC()
-			lag := int(time.Since(header.Timestamp).Seconds())
-			if lag < 0 {
-				lag = 0
-			}
-			info["tip_time"] = tipTime.Format(time.RFC3339)
-			info["sync_lag_secs"] = lag
-			if lag > 1800 {
-				warnings = append(warnings, fmt.Sprintf("headers are stale (sync lag %ds)", lag))
-			}
-		}
-	}
-	if s.headerSyncStatus != nil {
-		sync := s.headerSyncStatus()
-		info["sync"] = sync
-		if sync.LastError != "" {
-			warnings = append(warnings, "latest header sync failed: "+sync.LastError)
-		}
-	}
-	// Observe-only: headers whose bits differ from the exact difficulty
-	// algorithm are counted here and kept, so this never adds a warning.
-	if dc, ok := s.headerStore.(interface {
-		DifficultyCheck() headers.DifficultyCheckStats
-	}); ok {
-		info["difficulty_check"] = dc.DifficultyCheck()
-	}
-	warnings = append(warnings, s.headerIntegrity(info)...) // handlers_status_headers.go
-	return info, warnings
 }
 
 func (s *Server) buildSPVStatus() (map[string]interface{}, []string) {

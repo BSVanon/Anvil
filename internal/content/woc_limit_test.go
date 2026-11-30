@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -22,10 +23,9 @@ func realTxid(raw []byte) string {
 	return chainhash.DoubleHashH(raw).String()
 }
 
-// newWoCStub serves hexBody (or 404 when hexBody is nil) on /tx/{txid}/hex and
-// jsonBody (or 404 when it is nil) on the /tx/{txid} JSON fallback, and
-// returns a Server pointed at it.
-func newWoCStub(t *testing.T, hexBody, jsonBody []byte) *Server {
+// newWoCStub serves hexBody (or 404 when hexBody is nil) on /tx/{txid}/hex
+// and returns a Server pointed at it.
+func newWoCStub(t *testing.T, hexBody, _ []byte) *Server {
 	t.Helper()
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /tx/{txid}/hex", func(w http.ResponseWriter, r *http.Request) {
@@ -35,18 +35,19 @@ func newWoCStub(t *testing.T, hexBody, jsonBody []byte) *Server {
 		}
 		_, _ = w.Write(hexBody)
 	})
-	mux.HandleFunc("GET /tx/{txid}", func(w http.ResponseWriter, r *http.Request) {
-		if jsonBody == nil {
-			http.NotFound(w, r)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write(jsonBody)
-	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	return NewServer(srv.URL, nil, nil, nil)
 }
+
+type cancelingWoCBody struct{ cancel context.CancelFunc }
+
+func (b cancelingWoCBody) Read([]byte) (int, error) {
+	b.cancel()
+	return 0, errors.New("read interrupted")
+}
+
+func (cancelingWoCBody) Close() error { return nil }
 
 // assertTooLarge fails unless err is the WoC size-cap error.
 func assertTooLarge(t *testing.T, err error) {
@@ -67,16 +68,29 @@ func TestFetchRawTxFromWoC_HexPathCapped(t *testing.T) {
 	assertTooLarge(t, err)
 }
 
-// TestFetchRawTxFromWoC_JSONFallbackCapped: when /hex fails, the JSON
-// fallback is held to the same cap.
-func TestFetchRawTxFromWoC_JSONFallbackCapped(t *testing.T) {
-	var body bytes.Buffer
-	body.WriteString(`{"hex":"`)
-	body.Write(bytes.Repeat([]byte("a"), maxWoCTxHexBytes))
-	body.WriteString(`"}`)
-	s := newWoCStub(t, nil, body.Bytes())
+// TestFetchRawTxFromWoC_NonOKReportsHexReply confirms the raw endpoint is
+// the only request and that an error identifies the reply actually received.
+func TestFetchRawTxFromWoC_NonOKReportsHexReply(t *testing.T) {
+	var paths []string
+	s := NewServer("http://woc.invalid", nil, nil, nil)
+	s.client = &http.Client{Transport: rawTxContextTransport(func(r *http.Request) (*http.Response, error) {
+		paths = append(paths, r.URL.Path)
+		return &http.Response{
+			StatusCode: http.StatusTeapot,
+			Status:     "418 I'm a teapot",
+			Header:     make(http.Header),
+			Body:       io.NopCloser(strings.NewReader("")),
+		}, nil
+	})}
+
 	_, err := s.fetchRawTxFromWoC(context.Background(), testWoCTxid)
-	assertTooLarge(t, err)
+	if err == nil || !strings.Contains(err.Error(), "418 I'm a teapot") || !strings.Contains(err.Error(), "/hex") {
+		t.Fatalf("expected error naming the /hex 418 reply, got %v", err)
+	}
+	wantPath := "/tx/" + testWoCTxid + "/hex"
+	if len(paths) != 1 || paths[0] != wantPath {
+		t.Fatalf("requests = %v, want only %q", paths, wantPath)
+	}
 }
 
 // TestFetchRawTxFromWoC_AtCapAccepted: a reply of exactly maxWoCTxHexBytes is
@@ -101,33 +115,23 @@ func TestFetchRawTxFromWoC_AtCapAccepted(t *testing.T) {
 	}
 }
 
-// TestFetchRawTxFromWoC_SmallRepliesUnchanged: ordinary replies on both paths
-// decode as before the cap (the /hex body is trimmed, the JSON hex
-// returned), given each body's real matching txid.
-func TestFetchRawTxFromWoC_SmallRepliesUnchanged(t *testing.T) {
+// TestFetchRawTxFromWoC_SmallHexReplyUnchanged confirms the raw endpoint's
+// ordinary, trimmed reply is served unchanged.
+func TestFetchRawTxFromWoC_SmallHexReplyUnchanged(t *testing.T) {
 	hexRaw := []byte{0x01, 0x00, 0xbe, 0xef}
 	got, err := newWoCStub(t, []byte(" 0100beef\n"), nil).fetchRawTxFromWoC(context.Background(), realTxid(hexRaw))
 	if err != nil || got != "0100beef" {
 		t.Fatalf("hex path: got %q, %v; want \"0100beef\"", got, err)
 	}
-
-	jsonRaw := []byte{0x02, 0x00, 0xbe, 0xef}
-	got, err = newWoCStub(t, nil, []byte(`{"txid":"x","hex":"0200beef"}`)).fetchRawTxFromWoC(context.Background(), realTxid(jsonRaw))
-	if err != nil || got != "0200beef" {
-		t.Fatalf("JSON fallback: got %q, %v; want \"0200beef\"", got, err)
-	}
 }
 
-// TestFetchRawTxFromWoC_HexMismatchRejected: a fake WhatsOnChain that
-// returns a different tx's bytes — on both the hex endpoint and its JSON
-// fallback — must never have those bytes served, and the final error must
-// say so. (TestFetchRawTxFromWoC_JSONFallbackOnHexMismatch below covers the
-// case where the JSON endpoint redeems a bad hex reply with correct bytes.)
-func TestFetchRawTxFromWoC_HexMismatchRejected(t *testing.T) {
+// TestFetchRawTxFromWoC_RawHexMismatchRejected: a fake WhatsOnChain that
+// returns a different tx's bytes must never have those bytes served.
+func TestFetchRawTxFromWoC_RawHexMismatchRejected(t *testing.T) {
 	wrongRaw := []byte{0xde, 0xad, 0xbe, 0xef}
 	requestedTxid := realTxid([]byte{0x00, 0x01, 0x02, 0x03}) // a different, real txid
 
-	s := newWoCStub(t, []byte(hex.EncodeToString(wrongRaw)), []byte(`{"hex":"deadbeef"}`))
+	s := newWoCStub(t, []byte(hex.EncodeToString(wrongRaw)), nil)
 	got, err := s.fetchRawTxFromWoC(context.Background(), requestedTxid)
 	if got != "" {
 		t.Fatalf("mismatched bytes must never be returned, got %q", got)
@@ -137,22 +141,68 @@ func TestFetchRawTxFromWoC_HexMismatchRejected(t *testing.T) {
 	}
 }
 
-// TestFetchRawTxFromWoC_JSONFallbackOnHexMismatch: when the hex endpoint's
-// bytes don't match the requested txid, fetchRawTxFromWoC must fall through
-// to the JSON endpoint — a mismatch is "that source failed", not a final
-// answer — and return the JSON endpoint's (correct) bytes.
-func TestFetchRawTxFromWoC_JSONFallbackOnHexMismatch(t *testing.T) {
+// TestFetchRawTxFromWoC_HexMismatchDoesNotRequestJSON confirms a mismatched
+// raw reply is final for this source and cannot trigger a JSON request.
+func TestFetchRawTxFromWoC_HexMismatchDoesNotRequestJSON(t *testing.T) {
 	wrongRaw := []byte{0xde, 0xad, 0xbe, 0xef}
-	correctRaw := []byte{0x02, 0x00, 0xbe, 0xef}
-	txid := realTxid(correctRaw)
+	var paths []string
+	s := NewServer("http://woc.invalid", nil, nil, nil)
+	s.client = &http.Client{Transport: rawTxContextTransport(func(r *http.Request) (*http.Response, error) {
+		paths = append(paths, r.URL.Path)
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Status:     "200 OK",
+			Header:     make(http.Header),
+			Body:       io.NopCloser(strings.NewReader(hex.EncodeToString(wrongRaw))),
+		}, nil
+	})}
 
-	s := newWoCStub(t, []byte(hex.EncodeToString(wrongRaw)), []byte(`{"hex":"0200beef"}`))
-	got, err := s.fetchRawTxFromWoC(context.Background(), txid)
-	if err != nil {
-		t.Fatalf("expected the JSON fallback to succeed after the hex mismatch, got: %v", err)
+	txid := realTxid([]byte{0x02, 0x00, 0xbe, 0xef})
+	_, err := s.fetchRawTxFromWoC(context.Background(), txid)
+	if !errors.Is(err, errTxidMismatch) {
+		t.Fatalf("expected errTxidMismatch, got %v", err)
 	}
-	if got != "0200beef" {
-		t.Fatalf("expected the JSON fallback's bytes, got %q", got)
+	wantPath := "/tx/" + txid + "/hex"
+	if len(paths) != 1 || paths[0] != wantPath {
+		t.Fatalf("requests = %v, want only %q", paths, wantPath)
+	}
+}
+
+func TestFetchRawTxFromWoC_CanceledContextSkipsRequest(t *testing.T) {
+	var calls int
+	s := NewServer("http://woc.invalid", nil, nil, nil)
+	s.client = &http.Client{Transport: rawTxContextTransport(func(*http.Request) (*http.Response, error) {
+		calls++
+		return nil, errors.New("request should not be sent")
+	})}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := s.fetchRawTxFromWoC(ctx, testWoCTxid)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context canceled, got %v", err)
+	}
+	if calls != 0 {
+		t.Fatalf("raw endpoint called %d times with canceled context", calls)
+	}
+}
+
+func TestFetchRawTxFromWoC_CancellationWhileReading(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	s := NewServer("http://woc.invalid", nil, nil, nil)
+	s.client = &http.Client{Transport: rawTxContextTransport(func(*http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Status:     "200 OK",
+			Header:     make(http.Header),
+			Body:       cancelingWoCBody{cancel: cancel},
+		}, nil
+	})}
+
+	_, err := s.fetchRawTxFromWoC(ctx, testWoCTxid)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context canceled while reading, got %v", err)
 	}
 }
 

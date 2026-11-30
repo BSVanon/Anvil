@@ -222,14 +222,14 @@ func (s *Server) fetchRawTxFromProviders(ctx context.Context, txid string) (stri
 	return hex.EncodeToString(raw), nil
 }
 
-// fetchRawTxFromWoC gets the raw transaction hex from WhatsOnChain API,
-// verified against txid. The dedicated hex endpoint is tried first; a
-// non-200 status, or a 200 reply whose bytes don't hash to txid, falls
-// through to the JSON endpoint's embedded hex field, which is verified the
-// same way before being returned. This is the original, pre-[providers]
-// single-source path — kept exactly as it was, reachable whenever no
-// provider list has been wired via SetProviders.
+// fetchRawTxFromWoC gets raw transaction hex from WhatsOnChain's dedicated
+// hex endpoint and verifies it against txid. This is the original,
+// pre-[providers] single-source path, reachable whenever no provider list
+// has been wired via SetProviders.
 func (s *Server) fetchRawTxFromWoC(ctx context.Context, txid string) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	url := fmt.Sprintf("%s/tx/%s/hex", s.wocURL, txid)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
@@ -237,45 +237,26 @@ func (s *Server) fetchRawTxFromWoC(ctx context.Context, txid string) (string, er
 	}
 	resp, err := s.client.Do(req)
 	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return "", ctxErr
+		}
 		return "", err
 	}
 	defer resp.Body.Close()
 
-	if resp.StatusCode == http.StatusOK {
-		body, err := readWoCBody(resp.Body)
-		if err != nil {
-			return "", err
-		}
-		rawHex := strings.TrimSpace(string(body))
-		verr := verifyTxidMatch(rawHex, txid)
-		if verr == nil {
-			return rawHex, nil
-		}
-		s.txidMismatchLimiter.logTxidMismatch("whatsonchain_hex", txid, verr)
-		// Bytes didn't hash to txid — fall through to the JSON endpoint
-		// below, same as a non-200 status would.
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("WoC /tx/%s/hex returned %s", txid, resp.Status)
 	}
-
-	// Try JSON endpoint as fallback
-	url2 := fmt.Sprintf("%s/tx/%s", s.wocURL, txid)
-	req2, err := http.NewRequestWithContext(ctx, http.MethodGet, url2, nil)
+	body, err := readWoCBody(resp.Body)
 	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return "", ctxErr
+		}
 		return "", err
 	}
-	resp2, err := s.client.Do(req2)
-	if err != nil {
-		return "", fmt.Errorf("WoC returned %d", resp.StatusCode)
-	}
-	defer resp2.Body.Close()
-	var txData struct {
-		Hex string `json:"hex"`
-	}
-	if err := decodeWoCJSON(resp2.Body, &txData); err != nil {
-		return "", fmt.Errorf("decode tx: %w", err)
-	}
-	rawHex := strings.TrimSpace(txData.Hex)
+	rawHex := strings.TrimSpace(string(body))
 	if verr := verifyTxidMatch(rawHex, txid); verr != nil {
-		s.txidMismatchLimiter.logTxidMismatch("whatsonchain_json", txid, verr)
+		s.txidMismatchLimiter.logTxidMismatch("whatsonchain_hex", txid, verr)
 		return "", verr
 	}
 	return rawHex, nil
