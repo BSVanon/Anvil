@@ -59,6 +59,7 @@ type ARCClient struct {
 	logger     *slog.Logger
 	redactor   *strings.Replacer
 	statusInfo StatusInfoFetcher
+	probes     *statusProbeCoordinator
 
 	cooldownMu sync.Mutex
 	cooldowns  map[int]time.Time
@@ -89,6 +90,7 @@ func NewARCClientFromBroadcasters(endpoints []BroadcasterEndpoint) *ARCClient {
 		},
 		logger:    slog.Default(),
 		cooldowns: make(map[int]time.Time),
+		probes:    newStatusProbeCoordinator(),
 	}
 }
 
@@ -136,9 +138,10 @@ func (c *ARCClient) submitContext(ctx context.Context, raw []byte, options Submi
 	}
 
 	var failures []walkFailure
+	var bestBound *ARCResponse
 	for position, index := range indices {
 		if err := ctx.Err(); err != nil {
-			return nil, joinWalkContext(failures, err)
+			return boundWalkAnswer(bestBound, joinWalkContext(failures, err))
 		}
 
 		endpoint := c.endpoints[index]
@@ -146,14 +149,17 @@ func (c *ARCClient) submitContext(ctx context.Context, raw []byte, options Submi
 		attemptCtx, attemptCancel := c.attemptContext(ctx, indices, position)
 		result := c.submitEndpoint(attemptCtx, endpoint, input)
 		attemptCancel()
+		if result.boundResponse != nil && (bestBound == nil || laterARCStatus(result.boundResponse.Status, bestBound.Status)) {
+			bestBound = result.boundResponse
+		}
 		if result.response != nil {
 			if options.ResolveDuplicates {
 				if result.response.Status == "MINED" {
 					result.response.AlreadyKnown = true
 				}
 				if shouldProbeResponse(result.response) {
-					if known := c.resolveDuplicate(ctx, input.txid); known != nil {
-						return known, nil
+					if resolved := resolvedBroadcastResponse(result.response, c.resolveDuplicate(ctx, input.txid)); resolved != nil {
+						return resolved, nil
 					}
 				}
 			}
@@ -177,28 +183,37 @@ func (c *ARCClient) submitContext(ctx context.Context, raw []byte, options Submi
 		failures = append(failures, walkFailure{
 			host: endpointHost(endpoint), reason: result.reason, err: result.err,
 		})
+		if result.duplicate {
+			original := joinWalkFailures(failures)
+			if options.ResolveDuplicates {
+				if resolved := resolvedBroadcastResponse(bestBound, c.resolveDuplicate(ctx, input.txid)); resolved != nil {
+					return resolved, nil
+				}
+			}
+			return boundWalkAnswer(bestBound, original)
+		}
 		var httpErr *ARCHTTPError
 		if (endpoint.Kind == BroadcasterARC || endpoint.Kind == BroadcasterBSVBroadcaster) &&
 			errors.As(result.err, &httpErr) && httpErr.Refused() {
 			original := joinWalkFailures(failures)
 			if options.ResolveDuplicates {
-				if known := c.resolveDuplicate(ctx, input.txid); known != nil {
-					return known, nil
+				if resolved := resolvedBroadcastResponse(bestBound, c.resolveDuplicate(ctx, input.txid)); resolved != nil {
+					return resolved, nil
 				}
 			}
-			return nil, original
+			return boundWalkAnswer(bestBound, original)
 		}
 		if ctx.Err() != nil {
-			return nil, joinWalkContext(failures, ctx.Err())
+			return boundWalkAnswer(bestBound, joinWalkContext(failures, ctx.Err()))
 		}
 	}
 	original := joinWalkFailures(failures)
 	if options.ResolveDuplicates {
-		if known := c.resolveDuplicate(ctx, input.txid); known != nil {
-			return known, nil
+		if resolved := resolvedBroadcastResponse(bestBound, c.resolveDuplicate(ctx, input.txid)); resolved != nil {
+			return resolved, nil
 		}
 	}
-	return nil, original
+	return boundWalkAnswer(bestBound, original)
 }
 
 // QueryStatus walks only lifecycle-capable endpoints. The first HTTP 200 with
@@ -326,55 +341,4 @@ func endpointHost(endpoint BroadcasterEndpoint) string {
 		return "invalid-host"
 	}
 	return u.Host
-}
-
-type attemptResult struct {
-	response       *ARCResponse
-	err            error
-	reason         string
-	cooldownReason string
-}
-
-func failedAttempt(err error, reason string) attemptResult {
-	return attemptResult{err: err, reason: reason}
-}
-
-type walkFailure struct {
-	host   string
-	reason string
-	err    error
-}
-
-func joinWalkFailures(failures []walkFailure) error {
-	if len(failures) == 0 {
-		return errors.New("broadcaster walk ended before an endpoint was attempted")
-	}
-	last := failures[len(failures)-1]
-	if len(failures) == 1 {
-		return fmt.Errorf("broadcaster %s failed: %w", last.host, last.err)
-	}
-	earlier := make([]string, 0, len(failures)-1)
-	for _, failure := range failures[:len(failures)-1] {
-		reason := failure.reason
-		if reason == "" {
-			reason = "failed"
-		}
-		earlier = append(earlier, failure.host+": "+reason)
-	}
-	return fmt.Errorf("broadcasters failed (%s); last %s: %w", strings.Join(earlier, "; "), last.host, last.err)
-}
-
-func joinWalkContext(failures []walkFailure, cause error) error {
-	if len(failures) == 0 {
-		return fmt.Errorf("broadcaster walk ended: %w", cause)
-	}
-	summaries := make([]string, 0, len(failures))
-	for _, failure := range failures {
-		reason := failure.reason
-		if reason == "" {
-			reason = "failed"
-		}
-		summaries = append(summaries, failure.host+": "+reason)
-	}
-	return fmt.Errorf("broadcasters failed (%s); walk ended: %w", strings.Join(summaries, "; "), cause)
 }

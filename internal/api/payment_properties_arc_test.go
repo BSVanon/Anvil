@@ -145,6 +145,9 @@ func TestPaymentPropertyMinedAnswerIsBoundToLocalHeaders(t *testing.T) {
 func TestPaymentPropertyDirectUnknownParentIsClearlyRefused(t *testing.T) {
 	var submitted []byte
 	arc := usePaymentTransport(t, func(r *http.Request) (*http.Response, error) {
+		if r.Method == http.MethodGet {
+			return &http.Response{StatusCode: http.StatusNotFound, Body: io.NopCloser(strings.NewReader("not found")), Header: make(http.Header)}, nil
+		}
 		var err error
 		submitted, err = io.ReadAll(r.Body)
 		if err != nil {

@@ -42,15 +42,17 @@ var (
 
 // brc121Payment is a BRC-121 payment once its headers and BEEF are read.
 type brc121Payment struct {
-	sender *ec.PublicKey
-	nonce  string // the derivation prefix, canonical base64
-	time   string // the millisecond timestamp, as sent; its base64 is the suffix
-	vout   uint32
-	tx     *transaction.Transaction // the subject, its inputs linked to the BEEF's
-	txid   chainhash.Hash
-	atomic []byte // the subject and its kept ancestry, as an Atomic BEEF
-	sats   uint64 // what output vout pays
-	client [32]byte
+	sender  *ec.PublicKey
+	nonce   string // the derivation prefix, canonical base64
+	time    string // the millisecond timestamp, as sent; its base64 is the suffix
+	vout    uint32
+	tx      *transaction.Transaction // the subject, its inputs linked to the BEEF's
+	txid    chainhash.Hash
+	atomic  []byte // the subject and its kept ancestry, as an Atomic BEEF
+	sats    uint64 // what output vout pays
+	price   int    // price checked when this payment was first journaled
+	client  [32]byte
+	binding string // request fields and payees this payment was kept for
 }
 
 func refuseMalformed(format string, a ...interface{}) error {
@@ -135,6 +137,13 @@ func unsignedSafe(s string) (uint64, bool) {
 // subject may have at most maxDirectPaymentInputs inputs, each backed by its
 // source transaction, and output vout must pay at least price.
 func (p *brc121Payment) readBRC121BEEF(beef string, price int) error {
+	if err := p.decodeBRC121BEEF(beef); err != nil {
+		return err
+	}
+	return p.checkBRC121Price(price)
+}
+
+func (p *brc121Payment) decodeBRC121BEEF(beef string) error {
 	raw, err := base64.StdEncoding.DecodeString(beef)
 	if err != nil {
 		return refuseMalformed("%s is not base64", headerBRC121Beef)
@@ -159,14 +168,19 @@ func (p *brc121Payment) readBRC121BEEF(beef string, price int) error {
 	if int64(p.vout) >= int64(len(n.Tx.Outputs)) {
 		return brc121Refuse(codeBRC121Underpaid, fmt.Sprintf("the payment has no output %d", p.vout))
 	}
-	if out := n.Tx.Outputs[p.vout]; out.Satoshis < uint64(price) {
-		return brc121Refuse(codeBRC121Underpaid, fmt.Sprintf("output %d pays %d sats; the price is %d", p.vout, out.Satoshis, price))
-	}
 	atomic, err := n.Atomic()
 	if err != nil {
 		return brc121Refuse(codeBRC121BadBEEF, "the payment's BEEF could not be serialized", err)
 	}
 	p.tx, p.txid, p.atomic, p.sats = n.Tx, *n.Subject, atomic, n.Tx.Outputs[p.vout].Satoshis
+	return nil
+}
+
+func (p *brc121Payment) checkBRC121Price(price int) error {
+	if p.sats < uint64(price) {
+		return brc121Refuse(codeBRC121Underpaid, fmt.Sprintf("output %d pays %d sats; the price is %d", p.vout, p.sats, price))
+	}
+	p.price = price
 	return nil
 }
 

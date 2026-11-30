@@ -41,6 +41,7 @@ type X402Receipt struct {
 	Timestamp    int64             `json:"timestamp"`
 	outputs      map[string]uint64 // what the payment paid, never sent (paid_outputs_context.go)
 	nodeCoverage uint64            // what a BRC-121 payment paid the node, never sent (brc121.go)
+	journalTxID  string            // BRC-121 entry dropped only after the paid handler returns
 }
 
 // --- PaymentGate ---
@@ -69,6 +70,7 @@ type PaymentGate struct {
 	headerAtHeight func(uint32) ([]byte, error)
 	headersFresh   func(time.Time) bool
 	replays        *paymentReplaySet // accepted payments, on either path (payment_replay.go)
+	recoveries     *directPaymentRecoverySet
 	logger         *slog.Logger
 }
 
@@ -117,6 +119,7 @@ func NewPaymentGate(cfg PaymentGateConfig) *PaymentGate {
 		headerAtHeight:   cfg.HeaderAtHeight,
 		headersFresh:     cfg.HeadersFresh,
 		replays:          newPaymentReplaySet(directPaymentReplayWindow, directPaymentReplayCapacity, time.Now),
+		recoveries:       newDirectPaymentRecoverySet(directPaymentReplayWindow, time.Now),
 		logger:           logger,
 	}
 }
@@ -182,7 +185,7 @@ func (pg *PaymentGate) Middleware(next http.HandlerFunc) http.HandlerFunc {
 		// X-Bsv-Payment: an Extended Format tx that pays the payees
 		// directly, with no challenge (verifyDirectPayment).
 		if bsvPayment != "" && proofHeader == "" {
-			receipt, err := pg.verifyDirectPayment(r.Context(), bsvPayment, payees)
+			receipt, err := pg.verifyDirectPaymentBound(r.Context(), bsvPayment, payees, paymentRequestBinding(r))
 			if err != nil {
 				pg.writePaymentRejection(w, r, err)
 				return

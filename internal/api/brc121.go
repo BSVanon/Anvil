@@ -71,21 +71,23 @@ type brc121AcceptanceRecorder interface {
 
 // brc121Gate is what the payment gate holds once it takes BRC-121 payments.
 type brc121Gate struct {
-	wallet         brc121Wallet
-	validator      *spv.Validator
-	server         string           // the node wallet's identity key: x-bsv-server
-	now            func() time.Time // the clock x-bsv-time is checked against
-	journal        *brc121Journal
-	shares         *brc121Shares
-	live           brc121LiveCounts
-	counts         brc121Counts
-	logger         *slog.Logger
-	stopOnce       sync.Once
-	stop           chan struct{}
-	done           chan struct{}
-	beforeRecord   func() error
-	recordAccepted func(string)
-	submit         func(context.Context, *brc121Payment, bool) (*txrelay.ARCResponse, error)
+	wallet             brc121Wallet
+	validator          *spv.Validator
+	server             string           // the node wallet's identity key: x-bsv-server
+	now                func() time.Time // the clock x-bsv-time is checked against
+	journal            *brc121Journal
+	shares             *brc121Shares
+	live               brc121LiveCounts
+	counts             brc121Counts
+	logger             *slog.Logger
+	stopOnce           sync.Once
+	stop               chan struct{}
+	done               chan struct{}
+	beforeRecord       func() error
+	afterClaim         func()
+	recordAccepted     func(string)
+	submit             func(context.Context, *brc121Payment, bool) (*txrelay.ARCResponse, error)
+	removeJournalEntry func(string) (bool, error)
 }
 
 // enableBRC121 lets pg offer and take BRC-121 payments with the node wallet,
@@ -236,7 +238,8 @@ func (pg *PaymentGate) serveBRC121(w http.ResponseWriter, r *http.Request, next 
 		return
 	}
 	defer leave()
-	receipt, err := pg.acceptBRC121(r.Context(), r.Header, pg.nodePayee(r.URL.Path).AmountSats, sha256.Sum256([]byte(clientKey)))
+	receipt, err := pg.acceptBRC121(r.Context(), r.Header, pg.nodePayee(r.URL.Path).AmountSats,
+		sha256.Sum256([]byte(clientKey)), paymentRequestBinding(r))
 	if err != nil {
 		b.writeBRC121Refusal(w, r, offer, err)
 		return
@@ -246,17 +249,20 @@ func (pg *PaymentGate) serveBRC121(w http.ResponseWriter, r *http.Request, next 
 	w.Header().Set(HeaderX402Receipt, base64Url(receiptJSON))
 	// Paid, never authenticated (withPayment, paid_outputs_context.go).
 	next(w, r.WithContext(pg.withPayment(r.Context(), receipt)))
+	if receipt.journalTxID != "" {
+		b.drop(receipt.journalTxID)
+	}
 }
 
 // brc121Counts counts BRC-121 payments since the node started: offers made,
 // payments accepted, refusals by code, journal entries recorded, claimed by
 // the sweep, dropped (refused by ARC after they were kept, or expired) and
-// refused because the journal was full.
+// refused because the journal was full, and failed synced journal deletions.
 type brc121Counts struct {
-	mu                                                   sync.Mutex
-	offered, accepted, journaled, claimed, dropped, full uint64
-	refusals                                             map[string]uint64
-	fullLogged                                           time.Time
+	mu                                                                   sync.Mutex
+	offered, accepted, journaled, claimed, dropped, full, deleteFailures uint64
+	refusals                                                             map[string]uint64
+	fullLogged, deleteFailureLogged                                      time.Time
 }
 
 func (c *brc121Counts) add(n *uint64) {
@@ -294,8 +300,9 @@ func (pg *PaymentGate) brc121Status() map[string]interface{} {
 	return map[string]interface{}{
 		"offered": true, "offers": b.counts.offered, "accepted": b.counts.accepted, "refused": refusals,
 		"journaled": b.counts.journaled, "claimed": b.counts.claimed, "dropped": b.counts.dropped,
-		"journal_full_refusals": b.counts.full,
-		"journal":               map[string]interface{}{"entries": n, "cap": maxBRC121JournalEntries, "oldest_age_secs": int64(oldest.Seconds())},
+		"journal_full_refusals":   b.counts.full,
+		"journal_delete_failures": b.counts.deleteFailures,
+		"journal":                 map[string]interface{}{"entries": n, "cap": maxBRC121JournalEntries, "oldest_age_secs": int64(oldest.Seconds())},
 	}
 }
 

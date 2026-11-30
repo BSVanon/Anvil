@@ -41,10 +41,9 @@ var errDirectPaymentSubmitsBusy = &paymentRefusal{
 	retryAfter: directPaymentBusyRetry,
 }
 
-// takePaymentSubmitSlot takes shared admission for payment verification and
-// ARC submission. A direct payment (verifyDirectPayment, its only caller
-// now that the removed X402-Proof scheme's own proof-path submit is gone
-// too) takes it before decoding its header.
+// takePaymentSubmitSlot takes shared admission for decoding, input verification
+// and ARC submission. It is taken before any attacker-controlled payment bytes
+// are decoded, so every direct-payment verification shares the process bound.
 func takePaymentSubmitSlot() (func(), error) {
 	slots := directPaymentSubmitSlots
 	select {

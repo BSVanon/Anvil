@@ -22,7 +22,7 @@ func TestBananaBlocksNativeContract(t *testing.T) {
 		{"accepted seen", 200, `{"txid":"` + txid + `","txStatus":"SEEN_ON_NETWORK","accepted":true}`, "SEEN_ON_NETWORK", false},
 		{"accepted mined", 200, `{"txid":"` + txid + `","txStatus":"MINED","accepted":true}`, "MINED", false},
 		{"queued", 200, `{"txid":"` + txid + `","txStatus":"QUEUED","accepted":false}`, "", true},
-		{"queued despite accepted", 200, `{"txid":"` + txid + `","txStatus":"QUEUED","accepted":true}`, "", true},
+		{"queued despite accepted", 200, `{"txid":"` + txid + `","txStatus":"QUEUED","accepted":true}`, "QUEUED", false},
 		{"accepted false", 200, `{"txid":"` + txid + `","txStatus":"SEEN_ON_NETWORK","accepted":false}`, "", true},
 		{"unbound acceptance", 200, `{"txid":"` + strings.Repeat("0", 64) + `","txStatus":"SEEN_ON_NETWORK","accepted":true}`, "", true},
 		{"provider refusal", 200, `{"txid":"` + txid + `","txStatus":"REJECTED","accepted":false}`, "REJECTED", false},
@@ -85,10 +85,16 @@ func TestWhatsOnChainAlreadyKnownIsBoundAcceptance(t *testing.T) {
 				return fixResponse(http.StatusBadRequest, body), nil
 			})
 			response, err := client.Submit(ef)
-			if err != nil || response == nil || response.TxID != txid || response.Status != "SEEN_ON_NETWORK" {
-				t.Fatalf("Submit = %+v, %v", response, err)
+			if err == nil || response != nil || !IsDuplicateSubmit(response, err) {
+				t.Fatalf("txid-less duplicate Submit = %+v, %v", response, err)
 			}
 		})
+	}
+	bound := fixClient(BroadcasterEndpoint{Kind: BroadcasterWhatsOnChain, URL: "https://woc.invalid"}, func(*http.Request) (*http.Response, error) {
+		return fixResponse(http.StatusBadRequest, `{"txid":"`+txid+`","description":"already in mempool"}`), nil
+	})
+	if response, err := bound.Submit(ef); err != nil || response == nil || response.TxID != txid || response.Status != "SEEN_ON_NETWORK" {
+		t.Fatalf("bound duplicate Submit = %+v, %v", response, err)
 	}
 	client := fixClient(BroadcasterEndpoint{Kind: BroadcasterWhatsOnChain, URL: "https://woc.invalid"}, func(*http.Request) (*http.Response, error) {
 		return fixResponse(http.StatusBadRequest, "txn-mempool-conflict"), nil
@@ -104,7 +110,7 @@ func TestBitailsAlreadyKnownContract(t *testing.T) {
 		name, body string
 		wantError  bool
 	}{
-		{"number", `{"error":{"code":-27,"message":"already known"}}`, false},
+		{"number", `{"error":{"code":-27,"message":"already known"}}`, true},
 		{"string", `{"txid":"` + strings.ToUpper(txid) + `","error":{"code":"-27"}}`, false},
 		{"minus 26", `{"txid":"` + txid + `","error":{"code":-26}}`, true},
 		{"mismatch", `{"txid":"` + strings.Repeat("0", 64) + `","error":{"code":-27}}`, true},
@@ -144,7 +150,7 @@ func TestWalkAcceptsWhatsOnChainAlreadyKnownAfterAmbiguous(t *testing.T) {
 		return fixResponse(http.StatusBadRequest, "already in the mempool"), nil
 	})
 	response, err := client.Submit(ef)
-	if err != nil || response == nil || response.TxID != txid || response.Status != "SEEN_ON_NETWORK" {
+	if err != nil || response == nil || response.TxID != txid || response.Status != "QUEUED" {
 		t.Fatalf("walk = %+v, %v", response, err)
 	}
 }

@@ -1,0 +1,150 @@
+package api
+
+import (
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
+	"errors"
+	"hash"
+	"net/http"
+	"sync"
+	"time"
+
+	"github.com/bsv-blockchain/go-sdk/chainhash"
+)
+
+// directPaymentRecoveries reserves room before a submit and retains only
+// payments that this node answered with ERR_PAYMENT_SUBMIT_UNCERTAIN. The
+// extra submit-slot allowance means every admitted submit can retain its
+// record even when all earlier records are live.
+const directPaymentRecoveryCapacity = directPaymentReplayCapacity + maxDirectPaymentSubmits
+
+type directPaymentRecovery struct {
+	binding    string
+	payees     []Payee
+	code       string
+	message    string
+	retryAfter time.Duration
+	at         time.Time
+}
+
+type directPaymentRecoverySet struct {
+	mu       sync.Mutex
+	now      func() time.Time
+	window   time.Duration
+	capacity int
+	entries  map[chainhash.Hash]directPaymentRecovery
+}
+
+func newDirectPaymentRecoverySet(window time.Duration, now func() time.Time) *directPaymentRecoverySet {
+	return &directPaymentRecoverySet{
+		now: now, window: window, capacity: directPaymentRecoveryCapacity,
+		entries: make(map[chainhash.Hash]directPaymentRecovery),
+	}
+}
+
+// lookup reads an unexpired recovery without reserving capacity. This lets a
+// first use retain the original payee-validation order while a retry selects
+// the payees recorded when the node first told its payer to retry.
+func (s *directPaymentRecoverySet) lookup(txid chainhash.Hash, binding string) (refusal *paymentRefusal, recordedPayees []Payee, mismatch, found bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	entry, ok := s.entries[txid]
+	if !ok {
+		return nil, nil, false, false
+	}
+	if s.now().Sub(entry.at) >= s.window {
+		delete(s.entries, txid)
+		return nil, nil, false, false
+	}
+	if entry.binding != binding {
+		return nil, nil, true, true
+	}
+	if entry.message != "" {
+		refusal = &paymentRefusal{code: entry.code, msg: entry.message, retryAfter: entry.retryAfter}
+	}
+	return refusal, clonePayees(entry.payees), false, true
+}
+
+// begin reserves a bounded record. A non-nil refusal is the exact uncertain
+// instruction previously returned for this transaction and request binding.
+func (s *directPaymentRecoverySet) begin(txid chainhash.Hash, binding string, payees []Payee) (refusal *paymentRefusal, recordedPayees []Payee, mismatch, full bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := s.now()
+	if entry, ok := s.entries[txid]; ok {
+		if now.Sub(entry.at) >= s.window {
+			delete(s.entries, txid)
+		} else if entry.binding != binding {
+			return nil, nil, true, false
+		} else if entry.message != "" {
+			return &paymentRefusal{code: entry.code, msg: entry.message, retryAfter: entry.retryAfter}, clonePayees(entry.payees), false, false
+		} else {
+			return nil, clonePayees(entry.payees), false, false
+		}
+	}
+	if len(s.entries) >= s.capacity {
+		for id, entry := range s.entries {
+			if now.Sub(entry.at) >= s.window {
+				delete(s.entries, id)
+			}
+		}
+		if len(s.entries) >= s.capacity {
+			return nil, nil, false, true
+		}
+	}
+	recordedPayees = clonePayees(payees)
+	s.entries[txid] = directPaymentRecovery{binding: binding, payees: recordedPayees, at: now}
+	return nil, clonePayees(recordedPayees), false, false
+}
+
+func clonePayees(payees []Payee) []Payee {
+	return append([]Payee(nil), payees...)
+}
+
+// finish removes a reservation after a final answer and retains every
+// retryable coded answer so the same request binding can try again.
+func (s *directPaymentRecoverySet) finish(txid chainhash.Hash, answer *paymentRefusal) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	entry, ok := s.entries[txid]
+	if !ok {
+		return
+	}
+	if answer == nil || answer.retryAfter <= 0 {
+		delete(s.entries, txid)
+		return
+	}
+	entry.code = answer.code
+	entry.message = answer.msg
+	entry.retryAfter = answer.retryAfter
+	entry.at = s.now()
+	s.entries[txid] = entry
+}
+
+func retryablePaymentRefusal(err error) *paymentRefusal {
+	var refusal *paymentRefusal
+	if errors.As(err, &refusal) && refusal.retryAfter > 0 {
+		return refusal
+	}
+	return nil
+}
+
+// paymentRequestBinding binds recovery to immutable request fields. The payees
+// checked on first use are stored separately, so a later price change cannot
+// strand a payment that this node told its payer to retry.
+func paymentRequestBinding(r *http.Request) string {
+	h := sha256.New()
+	writePaymentBindingPart(h, r.Method)
+	writePaymentBindingPart(h, r.Host)
+	writePaymentBindingPart(h, r.URL.EscapedPath())
+	writePaymentBindingPart(h, r.URL.RawQuery)
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+func writePaymentBindingPart(h hash.Hash, value string) {
+	var size [8]byte
+	binary.BigEndian.PutUint64(size[:], uint64(len(value)))
+	_, _ = h.Write(size[:])
+	_, _ = h.Write([]byte(value))
+}

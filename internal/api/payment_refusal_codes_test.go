@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+
+	"github.com/bsv-blockchain/go-sdk/transaction"
 )
 
 // TestDirectPaymentRefusalsCarryStableCodes: each way a direct payment is
@@ -71,5 +73,21 @@ func TestDirectPaymentRefusalsCarryStableCodes(t *testing.T) {
 	}
 	if w := serveDirectPayment(withARC, "/stats", ef); w.Code != http.StatusOK {
 		t.Fatalf("the same transaction, once the network accepts it: got %d %s, want 200", w.Code, w.Body.String())
+	}
+	w = serveDirectPayment(withARC, "/stats", ef)
+	requirePaymentCode(t, w, codePaymentReplayed)
+	var replayBody codedError
+	_ = json.Unmarshal(w.Body.Bytes(), &replayBody)
+	raw, err := hex.DecodeString(ef)
+	if err != nil {
+		t.Fatal(err)
+	}
+	accepted, err := transaction.NewTransactionFromBytes(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantReplay := "direct payment rejected: payment transaction " + accepted.TxID().String() + " was already used: one transaction pays for one request"
+	if replayBody.Description != wantReplay {
+		t.Fatalf("replay description %q, want exactly %q", replayBody.Description, wantReplay)
 	}
 }

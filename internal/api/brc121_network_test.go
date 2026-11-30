@@ -34,12 +34,13 @@ func TestBRC121ARCRefusalNotJournaled(t *testing.T) {
 	for _, a := range []struct {
 		status string
 		code   int
-	}{{"REJECTED", 0}, {"", 465}, {"", 462}} {
+		want   string
+	}{{"REJECTED", 0, codeBRC121NotAccepted}, {"", 465, codeBRC121NotAccepted}, {"", 462, codeBRC121NotAccepted}} {
 		f := newBRC121Fix(t, 100)
 		f.arc.answer(a.status, a.code)
 		w := f.serve(brc121Path, "10.0.0.1:1", f.payment(t, 100, brc121Pay{}))
-		if w.Code != http.StatusPaymentRequired || codeOf(t, w) != codeBRC121NotAccepted {
-			t.Fatalf("%+v: want 402 %s, got %d %s", a, codeBRC121NotAccepted, w.Code, w.Body.String())
+		if w.Code != http.StatusPaymentRequired || codeOf(t, w) != a.want {
+			t.Fatalf("%+v: want 402 %s, got %d %s", a, a.want, w.Code, w.Body.String())
 		}
 		if internalizes, _ := f.wallet.recorded(); internalizes != 0 || f.journaled() != 0 {
 			t.Fatalf("%+v: a refused payment was recorded (%d) or kept (%d)", a, internalizes, f.journaled())
@@ -336,7 +337,7 @@ func TestBRC121JournalSurvivesReopen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e := &brc121Entry{TxID: "ab", Vout: 1, Nonce: "AAECAwQFBgc=", Time: "1", Sender: "02aa", Satoshis: 100, BEEF: []byte{1, 2}, Kept: 7}
+	e := &brc121Entry{TxID: "ab", Vout: 1, Nonce: "AAECAwQFBgc=", Time: "1", Sender: "02aa", Satoshis: 100, BEEF: []byte{1, 2}, Kept: 7, Binding: "request-binding"}
 	if _, err := j.add(e); err != nil {
 		t.Fatal(err)
 	}
@@ -347,7 +348,7 @@ func TestBRC121JournalSurvivesReopen(t *testing.T) {
 	}
 	defer j.close()
 	got, err := j.get("ab")
-	if err != nil || !j.has("ab") || got.Satoshis != 100 || got.Nonce != e.Nonce || got.Kept != 7 {
+	if err != nil || !j.has("ab") || got.Satoshis != 100 || got.Nonce != e.Nonce || got.Kept != 7 || got.Binding != e.Binding {
 		t.Fatalf("want the entry back after reopening, got %+v (%v)", got, err)
 	}
 }

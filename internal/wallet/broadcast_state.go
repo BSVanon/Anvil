@@ -3,6 +3,7 @@ package wallet
 import (
 	"sync"
 
+	"github.com/BSVanon/Anvil/internal/txrelay"
 	"github.com/bsv-blockchain/go-wallet-toolbox/pkg/wdk"
 )
 
@@ -104,6 +105,13 @@ func newWalletBroadcastCoordinator() *walletBroadcastCoordinator {
 	}
 }
 
+func (c *walletBroadcastCoordinator) recordBoundAccepted(txid string, answer *txrelay.BroadcastResult) {
+	if !walletBroadcastAccepted(txid, answer) {
+		return
+	}
+	c.recordAccepted(txid)
+}
+
 func (c *walletBroadcastCoordinator) recordAccepted(txid string) {
 	c.mu.Lock()
 	c.accepted.add(txid)
@@ -138,8 +146,12 @@ func (c *walletBroadcastCoordinator) do(txid string, post func() wdk.PostedTxID)
 		} else if result.TxID == "" {
 			result = walletAmbiguousResult(txid, "wallet broadcast returned no result")
 		} else if result.Result == wdk.PostedTxIDResultSuccess {
-			c.accepted.add(txid)
-			c.refusals.delete(txid)
+			if result.TxID == txid {
+				c.accepted.add(txid)
+				c.refusals.delete(txid)
+			} else {
+				result = walletAmbiguousResult(txid, "wallet broadcast returned success for another transaction")
+			}
 		} else if c.accepted.contains(txid) {
 			result = walletAcceptedResult(txid)
 		} else if result.Error == nil {

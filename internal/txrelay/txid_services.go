@@ -79,11 +79,8 @@ func (c *ARCClient) submitTxIDService(ctx context.Context, endpoint BroadcasterE
 	}
 
 	if endpoint.Kind == BroadcasterWhatsOnChain && httpResult.status != http.StatusOK &&
-		(whatsOnChainAlreadyKnown(httpResult.body) ||
-			(input.resolveDuplicates && widenedAlreadyKnown(httpResult.body))) {
-		return attemptResult{response: &ARCResponse{
-			TxID: input.txid, Status: "SEEN_ON_NETWORK", AlreadyKnown: input.resolveDuplicates,
-		}}
+		(whatsOnChainAlreadyKnown(httpResult.body) || widenedAlreadyKnown(httpResult.body)) {
+		return duplicateServiceResult(endpoint.Kind, input, duplicateResponseTxID(httpResult.body))
 	}
 
 	if endpoint.Kind == BroadcasterBananaBlocks {
@@ -120,7 +117,11 @@ func (c *ARCClient) submitBananaBlocks(input submitInput, result httpAttempt) at
 		(response.TxStatus == "SEEN_ON_NETWORK" || response.TxStatus == "MINED") {
 		return attemptResult{response: &ARCResponse{TxID: input.txid, Status: response.TxStatus}}
 	}
-	return txIDServiceFailure(c, BroadcasterBananaBlocks, result.status, result.body, "broadcast was not accepted")
+	failure := txIDServiceFailure(c, BroadcasterBananaBlocks, result.status, result.body, "broadcast was not accepted")
+	if response.Accepted != nil && *response.Accepted && bound && response.TxStatus != "" {
+		failure.boundResponse = &ARCResponse{TxID: input.txid, Status: response.TxStatus}
+	}
+	return failure
 }
 
 func (c *ARCClient) submitBitails(input submitInput, result httpAttempt) attemptResult {
@@ -135,9 +136,7 @@ func (c *ARCClient) submitBitails(input submitInput, result httpAttempt) attempt
 		if response.TxID != "" && !strings.EqualFold(response.TxID, input.txid) {
 			return txIDServiceFailure(c, BroadcasterBitails, result.status, result.body, "response txid does not match submitted transaction")
 		}
-		return attemptResult{response: &ARCResponse{
-			TxID: input.txid, Status: "SEEN_ON_NETWORK", AlreadyKnown: input.resolveDuplicates,
-		}}
+		return duplicateServiceResult(BroadcasterBitails, input, response.TxID)
 	}
 	if len(response.Error) != 0 && string(response.Error) != "null" {
 		return txIDServiceFailure(c, BroadcasterBitails, result.status, result.body, "broadcast was not accepted")
@@ -149,6 +148,32 @@ func (c *ARCClient) submitBitails(input submitInput, result httpAttempt) attempt
 		return txIDServiceFailure(c, BroadcasterBitails, result.status, result.body, "response txid does not match submitted transaction")
 	}
 	return attemptResult{response: &ARCResponse{TxID: input.txid, Status: "SEEN_ON_NETWORK"}}
+}
+
+func duplicateServiceResult(kind string, input submitInput, returnedTxID string) attemptResult {
+	bound := false
+	if canonical, err := normalizeTxID(returnedTxID); err == nil {
+		bound = canonical == input.txid
+	}
+	if bound {
+		return attemptResult{response: &ARCResponse{
+			TxID: input.txid, Status: "SEEN_ON_NETWORK", AlreadyKnown: true,
+		}}
+	}
+	return attemptResult{
+		err: &duplicateSubmitError{kind: kind}, reason: "already known without acceptance",
+		duplicate: true,
+	}
+}
+
+func duplicateResponseTxID(body []byte) string {
+	var response struct {
+		TxID string `json:"txid"`
+	}
+	if json.Unmarshal(body, &response) != nil {
+		return ""
+	}
+	return response.TxID
 }
 
 func bitailsErrorCode(raw json.RawMessage) string {

@@ -37,13 +37,24 @@ const brc121RecordTimeout = 30 * time.Second
 // is shown to pay this node's own derivation. A payment that passes the
 // checks but is not recorded is kept in the journal (brc121_journal.go)
 // unless ARC refused it outright: its payer has already broadcast it.
-func (pg *PaymentGate) acceptBRC121(ctx context.Context, h http.Header, price int, client [32]byte) (*X402Receipt, error) {
+func (pg *PaymentGate) acceptBRC121(ctx context.Context, h http.Header, price int, client [32]byte, binding string) (*X402Receipt, error) {
 	b := pg.brc121
 	p, beef, err := readBRC121Headers(h, b.now())
 	if err != nil {
 		return nil, err
 	}
-	if err := p.readBRC121BEEF(beef, price); err != nil {
+	if err := p.decodeBRC121BEEF(beef); err != nil {
+		return nil, err
+	}
+	p.client = client
+	p.binding = binding
+	kept, wasKept, journalErr := b.journal.lookup(p.txid.String())
+	checkedPrice := price
+	matchingKept := wasKept && journalErr == nil && kept.Binding != "" && kept.Binding == binding
+	if matchingKept && kept.Price > 0 {
+		checkedPrice = kept.Price
+	}
+	if err := p.checkBRC121Price(checkedPrice); err != nil {
 		return nil, err
 	}
 	if err := b.checkDerivation(ctx, p); err != nil {
@@ -55,17 +66,18 @@ func (pg *PaymentGate) acceptBRC121(ctx context.Context, h http.Header, price in
 	if err := b.verifyProofs(ctx, p.atomic); err != nil {
 		return nil, err
 	}
-	p.client = client
-
+	if journalErr != nil {
+		return nil, errBRC121Kept(p.txid.String(), "the payment journal could not read its record", journalErr)
+	}
+	if wasKept && !kept.recoversRequest(binding) {
+		return nil, brc121ReplayRefusal(p.txid.String())
+	}
 	// One transaction pays for one request, on every payment path
 	// (payment_replay.go); the claim is kept only for a recorded payment.
 	switch pg.replays.claim(p.txid) {
 	case replayAccepted:
-		return nil, brc121Refuse(codeBRC121Replayed, "payment "+p.txid.String()+" was already used: one transaction pays for one request")
+		return nil, brc121ReplayRefusal(p.txid.String())
 	case replayInFlight:
-		if err := b.keep(p); err != nil {
-			return nil, errBRC121Unrecorded(p.txid.String(), "the payment journal could not reserve it", err)
-		}
 		return nil, errBRC121Kept(p.txid.String(), "another request is still checking it")
 	case replayFull:
 		return nil, &brc121Refusal{status: http.StatusServiceUnavailable, code: codeBRC121Busy,
@@ -74,7 +86,13 @@ func (pg *PaymentGate) acceptBRC121(ctx context.Context, h http.Header, price in
 	}
 	recorded := false
 	defer func() { pg.replays.end(p.txid, recorded) }()
+	if b.afterClaim != nil {
+		b.afterClaim()
+	}
 	if err := b.keep(p); err != nil {
+		if errors.Is(err, errBRC121BindingMismatch) {
+			return nil, brc121ReplayRefusal(p.txid.String())
+		}
 		return nil, errBRC121Unrecorded(p.txid.String(), "the payment journal could not reserve it", err)
 	}
 	held, err := b.walletHolds(ctx, p.txid.String())
@@ -82,12 +100,20 @@ func (pg *PaymentGate) acceptBRC121(ctx context.Context, h http.Header, price in
 		return nil, errBRC121Kept(p.txid.String(), "the node wallet could not read its records", err)
 	}
 	if held {
+		if wasKept && kept.Binding != "" && kept.Binding == binding {
+			recorded = true
+			return brc121Receipt(p, b.now()), nil
+		}
 		b.drop(p.txid.String())
 		return nil, brc121Refuse(codeBRC121Replayed, fmt.Sprintf("payment %s is already in the node wallet", p.txid))
 	}
 
-	final, err := pg.brc121Network(ctx, p)
+	final, err := pg.brc121Network(ctx, p, wasKept)
 	if err != nil {
+		if errors.Is(err, errPaymentDuplicateWithoutRecovery) {
+			b.drop(p.txid.String())
+			return nil, brc121ReplayRefusal(p.txid.String())
+		}
 		if final {
 			b.drop(p.txid.String())
 			return nil, brc121Refuse(codeBRC121NotAccepted, "the network refused payment "+p.txid.String(), err)
@@ -108,13 +134,21 @@ func (pg *PaymentGate) acceptBRC121(ctx context.Context, h http.Header, price in
 		return nil, errBRC121Kept(p.txid.String(), "the node wallet did not record it", err)
 	}
 	recorded = true
-	b.drop(p.txid.String())
+	return brc121Receipt(p, b.now()), nil
+}
+
+func brc121Receipt(p *brc121Payment, now time.Time) *X402Receipt {
 	return &X402Receipt{
 		TxID:         p.txid.String(),
 		Satoshis:     int(p.sats),
-		Timestamp:    b.now().Unix(),
+		Timestamp:    now.Unix(),
 		nodeCoverage: p.sats,
-	}, nil
+		journalTxID:  p.txid.String(),
+	}
+}
+
+func brc121ReplayRefusal(txid string) error {
+	return brc121Refuse(codeBRC121Replayed, "payment "+txid+" was already used: one transaction pays for one request")
 }
 
 // verifyProofs refuses a BEEF whose proofs do not verify against this node's
@@ -157,10 +191,58 @@ func (b *brc121Gate) walletHolds(ctx context.Context, txid string) (bool, error)
 // with its unconfirmed ancestors through one submit cap and time bound. The
 // boolean reports a conclusive refusal; every other error leaves the payment
 // for the sweep.
-func (pg *PaymentGate) brc121Network(ctx context.Context, p *brc121Payment) (bool, error) {
-	resp, err := pg.brc121.submitPayment(ctx, pg.arcClient, p, false)
+var (
+	errPaymentDuplicateWithoutRecovery = errors.New("duplicate payment has no kept recovery record")
+	errPaymentDuplicateUnconfirmed     = errors.New("duplicate payment was not confirmed by a status probe")
+)
+
+func (pg *PaymentGate) brc121Network(ctx context.Context, p *brc121Payment, recoverKept bool) (bool, error) {
+	return pg.brc121NetworkSubmit(ctx, p, recoverKept, false)
+}
+
+func (pg *PaymentGate) brc121NetworkSubmit(ctx context.Context, p *brc121Payment, recoverKept, sweep bool) (bool, error) {
+	resp, err := pg.brc121.submitPayment(ctx, pg.arcClient, p, sweep)
 	if errors.Is(err, errDirectPaymentSubmitsBusy) {
+		if sweep {
+			return false, err
+		}
 		return false, errBRC121SubmitsBusy
+	}
+	if txrelay.IsMissingInputsSubmit(err) {
+		verdict := pg.arcClient.ProbeStatusContext(ctx, p.txid.String())
+		if verdict == nil {
+			if recoverKept {
+				return false, err
+			}
+			return true, err
+		}
+		if verdict.Status == "REJECTED" {
+			return true, paymentNotAccepted("an exact-txid status probe reports the payment rejected")
+		}
+		if !recoverKept {
+			return true, errPaymentDuplicateWithoutRecovery
+		}
+		resp, err = verdict, nil
+	} else if txrelay.IsDuplicateSubmit(resp, err) {
+		if !recoverKept {
+			return true, errPaymentDuplicateWithoutRecovery
+		}
+		verdict := pg.arcClient.ProbeStatusContext(ctx, p.txid.String())
+		if verdict == nil {
+			if err == nil {
+				err = errPaymentDuplicateUnconfirmed
+			}
+			return false, err
+		}
+		if verdict.Status == "REJECTED" {
+			return true, paymentNotAccepted("an exact-txid status probe reports the payment rejected")
+		}
+		resp = verdict
+	}
+	if recoverKept && txrelay.IsDoubleSpendAttempt(resp) {
+		if verdict := pg.arcClient.ProbeStatusContext(ctx, p.txid.String()); verdict != nil && verdict.Status == "REJECTED" {
+			return true, paymentNotAccepted("an exact-txid status probe reports the payment rejected")
+		}
 	}
 	if err != nil {
 		return arcRefusedOutright(resp, err), err

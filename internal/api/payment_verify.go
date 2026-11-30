@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/txrelay"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 )
 
@@ -17,6 +18,10 @@ import (
 // direct payment (errDirectPaymentUnavailable, payment_refusal.go). ctx is the
 // request's context, which bounds the ARC submit (payment_submit.go).
 func (pg *PaymentGate) verifyDirectPayment(ctx context.Context, paymentHeader string, payees []Payee) (*X402Receipt, error) {
+	return pg.verifyDirectPaymentBound(ctx, paymentHeader, payees, "")
+}
+
+func (pg *PaymentGate) verifyDirectPaymentBound(ctx context.Context, paymentHeader string, payees []Payee, binding string) (receipt *X402Receipt, retErr error) {
 	if pg.arcClient == nil {
 		return nil, errDirectPaymentUnavailable
 	}
@@ -51,20 +56,50 @@ func (pg *PaymentGate) verifyDirectPayment(ctx context.Context, paymentHeader st
 		return nil, errPaymentMalformed("invalid transaction in payment header", err)
 	}
 
-	// Verify every payee has its own output.
-	totalPaid, err := matchPayees(tx, payees)
+	txHash := tx.TxID()
+	txid := txHash.String()
+	previous, recordedPayees, mismatch, found := pg.recoveries.lookup(*txHash, binding)
+	if mismatch {
+		return nil, errPaymentReplayed(txid)
+	}
+	if !found {
+		// With no recovery, the current payees apply before recovery capacity,
+		// exactly as they did before recovery records existed.
+		if _, err := matchPayees(tx, payees); err != nil {
+			return nil, err
+		}
+		var full bool
+		previous, recordedPayees, mismatch, full = pg.recoveries.begin(*txHash, binding, payees)
+		if mismatch {
+			return nil, errPaymentReplayed(txid)
+		}
+		if full {
+			switch pg.replays.claim(*txHash) {
+			case replayAccepted, replayInFlight:
+				return nil, errPaymentReplayed(txid)
+			case replayClaimed:
+				pg.replays.end(*txHash, false)
+			}
+			return nil, errPaymentReplayFull
+		}
+	}
+	defer func() { pg.recoveries.finish(*txHash, retryablePaymentRefusal(retErr)) }()
+
+	// A retry is checked against the payees recorded when this node first told
+	// the payer to retry. A first use still checks the current payees.
+	totalPaid, err := matchPayees(tx, recordedPayees)
 	if err != nil {
 		return nil, err
 	}
 
 	// One transaction pays for one request, on either payment path
-	// (payment_replay.go). The claim is released on every return, and kept
-	// only for an accepted payment.
-	txHash := tx.TxID()
-	txid := txHash.String()
+	// (payment_replay.go). A same-binding collision is retryable while its
+	// winner is still deciding whether the transaction paid.
 	switch pg.replays.claim(*txHash) {
-	case replayAccepted, replayInFlight:
+	case replayAccepted:
 		return nil, errPaymentReplayed(txid)
+	case replayInFlight:
+		return nil, paymentOutcomeUncertain("another request is still checking this payment")
 	case replayFull:
 		return nil, errPaymentReplayFull
 	}
@@ -84,8 +119,46 @@ func (pg *PaymentGate) verifyDirectPayment(ctx context.Context, paymentHeader st
 	// unspent. The submit is bounded in time and in number
 	// (payment_submit.go).
 	arcResp, err := submitPaymentWithSlot(ctx, pg.arcClient, txBytes)
-	if err != nil {
+	switch {
+	case txrelay.IsMissingInputsSubmit(err):
+		verdict := pg.arcClient.ProbeStatusContext(ctx, txid)
+		if verdict == nil {
+			if previous != nil {
+				return nil, previous
+			}
+			return nil, err
+		}
+		if verdict.Status == "REJECTED" {
+			return nil, paymentNotAccepted("an exact-txid status probe reports the payment rejected")
+		}
+		if previous == nil {
+			return nil, errPaymentReplayed(txid)
+		}
+		arcResp = verdict
+	case txrelay.IsDuplicateSubmit(arcResp, err):
+		if previous == nil {
+			return nil, errPaymentReplayed(txid)
+		}
+		arcResp = pg.arcClient.ProbeStatusContext(ctx, txid)
+		if arcResp == nil {
+			return nil, previous
+		}
+		if arcResp.Status == "REJECTED" {
+			return nil, paymentNotAccepted("an exact-txid status probe reports the payment rejected")
+		}
+	case err != nil:
+		if previous != nil && !paymentSubmitIsAmbiguous(err) {
+			return nil, paymentNotAccepted("ARC conclusively refused a recovered payment transaction")
+		}
 		return nil, ambiguousPaymentSubmit(err)
+	}
+	if previous != nil && txrelay.IsDoubleSpendAttempt(arcResp) {
+		if verdict := pg.arcClient.ProbeStatusContext(ctx, txid); verdict != nil && verdict.Status == "REJECTED" {
+			return nil, paymentNotAccepted("an exact-txid status probe reports the payment rejected")
+		}
+	}
+	if arcResp.Status == "REJECTED" {
+		return nil, paymentNotAccepted("an exact-txid status probe reports the payment rejected")
 	}
 	if err := checkARCAcceptance(arcResp, txHash); err != nil {
 		return nil, err

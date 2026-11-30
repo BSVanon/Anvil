@@ -128,7 +128,7 @@ func (s *AnvilServices) postWalletTransaction(ctx context.Context, txid string, 
 	cancel()
 
 	if walletBroadcastAccepted(txid, answer) {
-		s.broadcasts.recordAccepted(txid)
+		s.broadcasts.recordBoundAccepted(txid, answer)
 		if _, err := s.broadcaster.BroadcastRaw(tx.Bytes()); err != nil {
 			return s.ambiguousResult(ctx, txid, fmt.Sprintf("local admission failed: %v", err))
 		}

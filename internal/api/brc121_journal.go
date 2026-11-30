@@ -34,6 +34,7 @@ const (
 )
 
 var errBRC121JournalFull = errors.New("the unclaimed-payment journal is full")
+var errBRC121BindingMismatch = errors.New("the kept payment belongs to a different request")
 
 // brc121Entry is one kept payment: what recording it needs, and when it was
 // kept.
@@ -44,8 +45,21 @@ type brc121Entry struct {
 	Time     string `json:"time"`
 	Sender   string `json:"sender"`
 	Satoshis uint64 `json:"satoshis"`
+	Price    int    `json:"price,omitempty"`
 	BEEF     []byte `json:"beef"` // the subject's closure, as an Atomic BEEF
 	Kept     int64  `json:"kept"` // unix seconds, the node's clock
+	Binding  string `json:"binding,omitempty"`
+}
+
+// releasedFormat reports the journal shape written by released v3.7.0. Those
+// entries predate request bindings and price snapshots, so retries use the
+// current price and receive no binding check, as they did in that release.
+func (e *brc121Entry) releasedFormat() bool {
+	return e.Binding == "" && e.Price == 0
+}
+
+func (e *brc121Entry) recoversRequest(binding string) bool {
+	return e.releasedFormat() || (e.Binding != "" && e.Binding == binding)
 }
 
 // brc121Journal is the journal's LevelDB, with every entry's txid and keep
@@ -124,21 +138,22 @@ func (j *brc121Journal) get(txid string) (*brc121Entry, error) {
 	return &e, nil
 }
 
-// remove drops txid's entry, if one is kept.
-func (j *brc121Journal) remove(txid string) bool {
+// remove drops txid's entry, if one is kept, and preserves the write error so
+// callers can surface journal durability failures operationally.
+func (j *brc121Journal) remove(txid string) (bool, error) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	if _, ok := j.kept[txid]; !ok {
-		return false
+		return false, nil
 	}
 	batch := new(leveldb.Batch)
 	batch.Delete(append(append([]byte{}, brc121EntryPrefix...), txid...))
 	batch.Delete(append(append([]byte{}, brc121KeptPrefix...), txid...))
-	if err := j.db.Write(batch, brc121Sync); err == nil {
-		delete(j.kept, txid)
-		return true
+	if err := j.db.Write(batch, brc121Sync); err != nil {
+		return false, err
 	}
-	return false
+	delete(j.kept, txid)
+	return true, nil
 }
 
 // has reports whether txid is kept.
@@ -147,6 +162,20 @@ func (j *brc121Journal) has(txid string) bool {
 	defer j.mu.Unlock()
 	_, ok := j.kept[txid]
 	return ok
+}
+
+func (j *brc121Journal) lookup(txid string) (*brc121Entry, bool, error) {
+	j.mu.Lock()
+	_, ok := j.kept[txid]
+	j.mu.Unlock()
+	if !ok {
+		return nil, false, nil
+	}
+	e, err := j.get(txid)
+	if err != nil {
+		return nil, true, err
+	}
+	return e, true, nil
 }
 
 // stats is the number of entries and the age of the oldest at now.
@@ -187,7 +216,12 @@ func (j *brc121Journal) due(cutoff time.Time) []string {
 // keep records p in the journal. A full journal refuses it: that is counted,
 // and logged at most once a minute.
 func (b *brc121Gate) keep(p *brc121Payment) error {
-	if b.journal.has(p.txid.String()) {
+	if kept, ok, err := b.journal.lookup(p.txid.String()); err != nil {
+		return err
+	} else if ok {
+		if !kept.recoversRequest(p.binding) {
+			return errBRC121BindingMismatch
+		}
 		return nil
 	}
 	if err := b.live.reserve(p.client); err != nil {
@@ -195,10 +229,19 @@ func (b *brc121Gate) keep(p *brc121Payment) error {
 	}
 	added, err := b.journal.add(&brc121Entry{
 		TxID: p.txid.String(), Vout: p.vout, Nonce: p.nonce, Time: p.time,
-		Sender: p.sender.ToDERHex(), Satoshis: p.sats, BEEF: p.atomic, Kept: b.now().Unix(),
+		Sender: p.sender.ToDERHex(), Satoshis: p.sats, Price: p.price, BEEF: p.atomic, Kept: b.now().Unix(), Binding: p.binding,
 	})
 	if !added {
 		b.live.cancel(p.client)
+		if err == nil {
+			kept, ok, lookupErr := b.journal.lookup(p.txid.String())
+			switch {
+			case lookupErr != nil:
+				err = lookupErr
+			case !ok || !kept.recoversRequest(p.binding):
+				err = errBRC121BindingMismatch
+			}
+		}
 	}
 	switch {
 	case err == nil:
@@ -216,8 +259,35 @@ func (b *brc121Gate) keep(p *brc121Payment) error {
 }
 
 func (b *brc121Gate) drop(txid string) {
-	if b.journal.remove(txid) {
+	remove := b.journal.remove
+	if b.removeJournalEntry != nil {
+		remove = b.removeJournalEntry
+	}
+	removed, err := remove(txid)
+	if err != nil {
+		b.logDeleteFailureOnce(txid, err)
+		return
+	}
+	if removed {
 		b.live.release(txid)
+	}
+}
+
+// logDeleteFailureOnce counts every failed synced deletion and warns at most
+// once a minute. It logs only the txid and the storage error, never payment
+// headers or transaction bytes.
+func (b *brc121Gate) logDeleteFailureOnce(txid string, err error) {
+	b.counts.mu.Lock()
+	b.counts.deleteFailures++
+	now := b.now()
+	due := now.Sub(b.counts.deleteFailureLogged) >= time.Minute
+	if due {
+		b.counts.deleteFailureLogged = now
+	}
+	failures := b.counts.deleteFailures
+	b.counts.mu.Unlock()
+	if due {
+		b.logger.Warn("BRC-121 journal delete failed", "txid", txid, "failures_so_far", failures, "error", err)
 	}
 }
 

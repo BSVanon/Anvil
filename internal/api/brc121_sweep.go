@@ -15,8 +15,8 @@ const (
 	// brc121SweepEvery is how often the sweep runs.
 	brc121SweepEvery = 2 * time.Minute
 	// brc121SweepMinAge is how long an entry waits before the sweep tries
-	// it. It is past the payment's own 30-second window, so the sweep never
-	// races its payer retrying the same payment.
+	// it. It must remain greater than brc121Window, so the sweep never races
+	// a payer that can still validly retry the same payment.
 	brc121SweepMinAge = time.Minute
 )
 
@@ -85,20 +85,16 @@ func (pg *PaymentGate) sweepEntry(ctx context.Context, e *brc121Entry) (busy boo
 	}
 	recorded := false
 	defer func() { pg.replays.end(p.txid, recorded) }()
-	resp, err := b.submitPayment(ctx, pg.arcClient, p, true)
+	final, err := pg.brc121NetworkSubmit(ctx, p, true, true)
 	if errors.Is(err, errDirectPaymentSubmitsBusy) {
 		return true
 	}
 	if err != nil {
-		if arcRefusedOutright(resp, err) {
+		if final {
 			b.drop(e.TxID)
 			b.counts.add(&b.counts.dropped)
 			b.logger.Info("BRC-121 kept payment refused by the network, dropped", "txid", e.TxID)
 		}
-		return false
-	}
-	if err := pg.checkPaymentDepth(resp, &p.txid); err != nil {
-		b.logger.Warn("BRC-121 kept payment finality not yet verified", "txid", e.TxID, "error", err)
 		return false
 	}
 	rctx, cancel := context.WithTimeout(ctx, brc121RecordTimeout)
@@ -133,6 +129,6 @@ func (e *brc121Entry) payment() (*brc121Payment, error) {
 	}
 	return &brc121Payment{
 		sender: sender, nonce: e.Nonce, time: e.Time, vout: e.Vout,
-		tx: tx, txid: chainhash.Hash(*subject), atomic: e.BEEF, sats: e.Satoshis,
+		tx: tx, txid: chainhash.Hash(*subject), atomic: e.BEEF, sats: e.Satoshis, price: e.Price, binding: e.Binding,
 	}, nil
 }
