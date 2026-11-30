@@ -270,6 +270,13 @@ func TestMeshHandler_InvalidHandshakesReleaseUnauthenticatedSlots(t *testing.T) 
 			t.Fatalf("invalid handshake %d unexpectedly exhausted admission slots", i)
 		}
 	}
+	// The websocket library closes a rejected connection before the outer
+	// handler's deferred release runs, so the client can see the close a
+	// moment before the slot is returned. Wait briefly for it.
+	deadline := time.Now().Add(2 * time.Second)
+	for m.unauthConns.Load() != 0 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
 	if got := m.unauthConns.Load(); got != 0 {
 		t.Fatalf("invalid handshakes retained %d unauthenticated slots, want 0", got)
 	}
