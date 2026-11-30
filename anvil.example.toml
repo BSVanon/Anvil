@@ -329,6 +329,12 @@ warn_at_percent = 80
 # bananablocks_url = ""
 # bitails_url = ""
 
+# Public verified spent-status route. An unspent answer requires two
+# independent providers and is cached only for this interval.
+# [spent]
+# unspent_ttl = "30s"
+# rate_per_min = 30               # per client IP
+
 [api]
 # auth_token is auto-derived from identity.wif — you don't need to set it.
 # If you want a custom token, set it here (overrides the derived one).

@@ -138,7 +138,7 @@ func TestRestoreWithExpiredContextTreatsCachedUnspentAsCheckError(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	watch := spendwatch.New(spendwatch.Config{RequestGap: time.Millisecond, Verifier: func(context.Context, string, string) error { return nil }, Providers: p})
+	watch := spendwatch.New(spendwatch.Config{RequestGap: time.Millisecond, Verifier: func(context.Context, string, string) (int, error) { return 0, nil }, Providers: p})
 	f := newCertFixture(t)
 	outpoint := f.outpoint.String()
 	if spent, _, err := watch.Check(context.Background(), outpoint); err != nil || spent {

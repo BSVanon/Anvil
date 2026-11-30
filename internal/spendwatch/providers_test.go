@@ -17,7 +17,19 @@ import (
 
 // alwaysVerified is a stub Verifier for tests (in watch_test.go) whose
 // focus is caching or poll-dispatch mechanics, not verification semantics.
-func alwaysVerified(context.Context, string, string) error { return nil }
+func alwaysVerified(context.Context, string, string) (int, error) { return 0, nil }
+
+// resolveForDetailedCheck exercises the provider-settlement mode used after
+// CheckDetailed has verified the source output. It keeps the route's mandatory
+// agreement tests separate from Check's legacy certgate/poll contract.
+func resolveForDetailedCheck(ctx context.Context, w *Watcher, outpoint string) (bool, string, error) {
+	key, txid, vout, ok := normalize(outpoint)
+	if !ok {
+		return false, "", errors.New("invalid test outpoint")
+	}
+	ans, err := w.resolve(ctx, key, txid, vout, true)
+	return ans.spent, ans.txid, err
+}
 
 // resolveTxSource is a minimal TransactionSource over a fixed map.
 type resolveTxSource struct {
@@ -210,6 +222,32 @@ func TestResolveSecondOpinionSkippedForPacingIsCounted(t *testing.T) {
 	}
 }
 
+// TestDetailedSecondOpinionSkippedForPacingFailsClosed: a second opinion its
+// provider's own gate refuses (never asked) is counted.
+func TestDetailedSecondOpinionSkippedForPacingFailsClosed(t *testing.T) {
+	setSecondOpinionTimeout(t, 50*time.Millisecond)
+	source, _, src := genuineSpend()
+	stub := newProviderStub(t).set(txsource.Bitails, answerUnspent).set(txsource.BananaBlocks, answerStatus(http.StatusTooManyRequests))
+	providers := stub.providers(t, txsource.Bitails, txsource.BananaBlocks)
+	// A 429 from some earlier, unrelated call puts BananaBlocks' shared gate
+	// into its cool-down.
+	if _, _, _, err := providers.SpentStatus(context.Background(), txsource.BananaBlocks, strings.Repeat("1", 64), 0); err == nil {
+		t.Fatal("expected the priming call to fail")
+	}
+	w := New(Config{RequestGap: time.Millisecond, Verifier: ScriptVerifier(src), Providers: providers})
+
+	spent, _, err := resolveForDetailedCheck(context.Background(), w, source.TxID().String()+"_0")
+	if !errors.Is(err, errNoUsableAnswer) || spent {
+		t.Fatalf("got spent=%v err=%v, want mandatory confirmation to fail closed", spent, err)
+	}
+	if got := w.SecondOpinionsSkipped(); got != 1 {
+		t.Fatalf("SecondOpinionsSkipped = %d, want 1", got)
+	}
+	if n := stub.count(txsource.BananaBlocks); n != 1 {
+		t.Fatalf("a gated second opinion must be refused before any request: %d calls", n)
+	}
+}
+
 // TestSecondOpinionCountsOnlyGateRefusals: a second opinion that was asked
 // and answered with an error (a 429 reply included) is not counted as
 // skipped; only a gate refusal is.
@@ -221,6 +259,28 @@ func TestSecondOpinionCountsOnlyGateRefusals(t *testing.T) {
 			spent, _, err := w.Check(context.Background(), fakeOutpoint(code))
 			if err != nil || spent {
 				t.Fatalf("got spent=%v err=%v, want the first answer to stand", spent, err)
+			}
+			if n := stub.count(txsource.BananaBlocks); n != 1 {
+				t.Fatalf("the second opinion was asked %d times, want 1", n)
+			}
+			if got := w.SecondOpinionsSkipped(); got != 0 {
+				t.Fatalf("SecondOpinionsSkipped = %d after an answered second opinion, want 0", got)
+			}
+		})
+	}
+}
+
+// TestDetailedSecondOpinionCountsOnlyGateRefusals: a second opinion that was asked
+// and answered with an error (a 429 reply included) is not counted as
+// skipped; only a gate refusal is.
+func TestDetailedSecondOpinionCountsOnlyGateRefusals(t *testing.T) {
+	for _, code := range []int{http.StatusTooManyRequests, http.StatusInternalServerError} {
+		t.Run(strconv.Itoa(code), func(t *testing.T) {
+			stub := newProviderStub(t).set(txsource.Bitails, answerUnspent).set(txsource.BananaBlocks, answerStatus(code))
+			w := New(Config{RequestGap: time.Millisecond, Verifier: alwaysVerified, Providers: stub.providers(t, txsource.Bitails, txsource.BananaBlocks)})
+			spent, _, err := resolveForDetailedCheck(context.Background(), w, fakeOutpoint(code))
+			if !errors.Is(err, errNoUsableAnswer) || spent {
+				t.Fatalf("got spent=%v err=%v, want mandatory confirmation to fail closed", spent, err)
 			}
 			if n := stub.count(txsource.BananaBlocks); n != 1 {
 				t.Fatalf("the second opinion was asked %d times, want 1", n)
@@ -265,6 +325,57 @@ func TestSecondOpinionOnlyFromAProviderThatCanNameASpend(t *testing.T) {
 			t.Fatalf("WhatsOnChain was asked %d times, want 1", n)
 		}
 	})
+}
+
+// TestSecondOpinionUsesEveryIndependentProvider proves an unspent-only
+// provider counts and the mandatory walk stops after its second agreement.
+func TestSecondOpinionUsesEveryIndependentProvider(t *testing.T) {
+	t.Run("unspent-only provider confirms", func(t *testing.T) {
+		stub := newProviderStub(t).set(txsource.BananaBlocks, answerUnspent).
+			set(txsource.Bitails, answerUnspent).set(txsource.WhatsOnChain, answerUnspent)
+		w := New(Config{RequestGap: time.Millisecond, Verifier: alwaysVerified,
+			Providers: stub.providers(t, txsource.BananaBlocks, txsource.Bitails, txsource.WhatsOnChain)})
+		if spent, _, err := resolveForDetailedCheck(context.Background(), w, fakeOutpoint(1)); err != nil || spent {
+			t.Fatalf("got spent=%v err=%v, want unspent", spent, err)
+		}
+		if n := stub.count(txsource.Bitails); n != 1 {
+			t.Fatalf("unspent-only provider was asked %d times, want 1", n)
+		}
+		if n := stub.count(txsource.WhatsOnChain); n != 0 {
+			t.Fatalf("provider after two agreements was asked %d times", n)
+		}
+	})
+	t.Run("unspent-only provider confirms at end", func(t *testing.T) {
+		stub := newProviderStub(t).set(txsource.WhatsOnChain, answerUnspent).set(txsource.Bitails, answerUnspent)
+		w := New(Config{RequestGap: time.Millisecond, Verifier: alwaysVerified,
+			Providers: stub.providers(t, txsource.WhatsOnChain, txsource.Bitails)})
+		if spent, _, err := resolveForDetailedCheck(context.Background(), w, fakeOutpoint(2)); err != nil || spent {
+			t.Fatalf("got spent=%v err=%v, want unspent", spent, err)
+		}
+		if n := stub.count(txsource.Bitails); n != 1 {
+			t.Fatalf("unspent-only provider was asked %d times, want 1", n)
+		}
+		if n := stub.count(txsource.WhatsOnChain); n != 1 {
+			t.Fatalf("WhatsOnChain was asked %d times, want 1", n)
+		}
+	})
+}
+
+func TestSecondOpinionWrapsProviderOrder(t *testing.T) {
+	stub := newProviderStub(t).set(txsource.WhatsOnChain, answerUnspent).
+		set(txsource.Bitails, answerUnspent).set(txsource.BananaBlocks, answerStatus(http.StatusInternalServerError))
+	providers := stub.providers(t, txsource.WhatsOnChain, txsource.Bitails, txsource.BananaBlocks)
+	if _, _, _, err := providers.SpentStatus(context.Background(), txsource.WhatsOnChain, fakeOutpoint(2)[:64], 0); err != nil {
+		t.Fatal(err)
+	}
+	w := New(Config{RequestGap: time.Millisecond, Verifier: alwaysVerified,
+		Providers: providers})
+	if spent, _, err := resolveForDetailedCheck(context.Background(), w, fakeOutpoint(3)); err != nil || spent {
+		t.Fatalf("spent=%v err=%v, want wrapped agreement", spent, err)
+	}
+	if got := stub.count(txsource.WhatsOnChain); got != 2 {
+		t.Fatalf("first provider calls=%d, want prime plus wrapped confirmation", got)
+	}
 }
 
 // TestResolveFailsClosedOnTheProvidersPathWithNoVerifier: with Providers

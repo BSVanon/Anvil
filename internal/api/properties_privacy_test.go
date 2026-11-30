@@ -52,7 +52,7 @@ func TestCertificatePrivacyAndStats(t *testing.T) {
 	if err := revokedGate.Verify(t.Context(), revoked.subject.PubKey(), revoked.certificate(t, revoked.subject.PubKey(), revoked.outpoint)); err != nil {
 		t.Fatal(err)
 	}
-	revokedGate.SetSpendVerifier(func(_ context.Context, _, _ string) error { return nil })
+	revokedGate.SetSpendVerifier(func(_ context.Context, _, _ string) (int, error) { return 0, nil })
 	revoked.watcher.callback(revoked.outpoint.String(), strings.Repeat("a", 64))
 	deadline := time.Now().Add(time.Second)
 	for revokedGate.Stats()["certgate_revoked"] == 0 && time.Now().Before(deadline) {

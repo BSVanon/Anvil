@@ -63,6 +63,52 @@ func TestSecondOpinionDeadlineLeavesTheFirstAnswerStanding(t *testing.T) {
 	}
 }
 
+// TestDetailedSecondOpinionUsesAllRemainingContext: a short parent deadline
+// still attempts the route's mandatory confirmation and returns its timeout.
+func TestDetailedSecondOpinionUsesAllRemainingContext(t *testing.T) {
+	stub := newProviderStub(t).set(txsource.Bitails, answerUnspent).
+		set(txsource.BananaBlocks, answerUnspent).delay(txsource.BananaBlocks, 3*time.Second)
+	w := New(Config{RequestGap: time.Millisecond, Verifier: alwaysVerified, Providers: stub.providers(t, txsource.Bitails, txsource.BananaBlocks)})
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	spent, _, err := resolveForDetailedCheck(ctx, w, fakeOutpoint(1))
+	if !errors.Is(err, context.DeadlineExceeded) || spent {
+		t.Fatalf("spent=%v err=%v, want the mandatory confirmation bounded by ctx", spent, err)
+	}
+	if took := time.Since(start); took > 500*time.Millisecond {
+		t.Fatalf("returned %v after a 200ms deadline", took)
+	}
+	if n := stub.count(txsource.BananaBlocks); n != 1 {
+		t.Fatalf("mandatory confirmation was asked %d times, want 1", n)
+	}
+}
+
+// TestDetailedSecondOpinionDeadlineFailsClosed: a mandatory confirmation that
+// outlasts its own deadline cannot turn one report into an unspent answer.
+func TestDetailedSecondOpinionDeadlineFailsClosed(t *testing.T) {
+	setSecondOpinionTimeout(t, 100*time.Millisecond)
+	stub := newProviderStub(t).set(txsource.Bitails, answerUnspent).
+		set(txsource.BananaBlocks, answerUnspent).delay(txsource.BananaBlocks, 3*time.Second)
+	w := New(Config{RequestGap: time.Millisecond, Verifier: alwaysVerified, Providers: stub.providers(t, txsource.Bitails, txsource.BananaBlocks)})
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	start := time.Now()
+	spent, _, err := resolveForDetailedCheck(ctx, w, fakeOutpoint(2))
+	if !errors.Is(err, errNoUsableAnswer) || spent {
+		t.Fatalf("spent=%v err=%v, want mandatory confirmation to fail closed", spent, err)
+	}
+	if took := time.Since(start); took < 90*time.Millisecond || took > 2*time.Second {
+		t.Fatalf("returned after %v, want about the 100ms second-opinion deadline", took)
+	}
+	if n := stub.count(txsource.BananaBlocks); n != 1 {
+		t.Fatalf("the second opinion was asked %d times, want 1", n)
+	}
+	if n := w.SecondOpinionsSkipped(); n != 0 {
+		t.Fatalf("SecondOpinionsSkipped = %d; a second opinion that was asked is not skipped", n)
+	}
+}
+
 // TestCtxEndingDuringTheSecondOpinionIsCtxsError: the lookup's own ctx
 // ending while its second opinion is outstanding gives ctx's error, not
 // the first answer, and nothing is cached.
@@ -163,7 +209,7 @@ func TestVerifierPanicFailsTheClaim(t *testing.T) {
 	stub := newProviderStub(t).set(txsource.BananaBlocks, answerSpentBy(txC))
 	w := New(Config{
 		RequestGap: time.Millisecond, Providers: stub.providers(t, txsource.BananaBlocks),
-		Verifier: func(context.Context, string, string) error { panic("verifier bug") },
+		Verifier: func(context.Context, string, string) (int, error) { panic("verifier bug") },
 	})
 	spent, _, err := w.Check(context.Background(), fakeOutpoint(4))
 	if spent || !errors.Is(err, errNoUsableAnswer) {

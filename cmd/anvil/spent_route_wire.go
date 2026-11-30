@@ -1,0 +1,26 @@
+package main
+
+import (
+	"log/slog"
+
+	"github.com/BSVanon/Anvil/internal/config"
+	"github.com/BSVanon/Anvil/internal/spendwatch"
+)
+
+type spentRouteWiring struct {
+	checker    *spendwatch.Watcher
+	ratePerMin int
+}
+
+// newSpentRouteWiring builds the route-only watcher and carries the route's
+// rate setting with it. The watcher deliberately has no Run loop and shares
+// the process-wide provider gates and verifier.
+func newSpentRouteWiring(cfg config.SpentConfig, spends *spendVerification, logger *slog.Logger) spentRouteWiring {
+	watchCfg := spendwatch.Config{UnspentTTL: cfg.UnspentTTLDuration(), Logger: logger}
+	if spends != nil {
+		watchCfg.Verifier = spends.verify
+		watchCfg.Providers = spends.providers
+		watchCfg.Source = spends.checkSource
+	}
+	return spentRouteWiring{checker: spendwatch.New(watchCfg), ratePerMin: cfg.RatePerMin}
+}

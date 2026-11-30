@@ -36,7 +36,7 @@ func TestConfirmedSpendRemovesPinnedAdmissionBeforeHooks(t *testing.T) {
 		}
 		hookCalled <- struct{}{}
 	})
-	gate.SetSpendVerifier(func(context.Context, string, string) error { return nil })
+	gate.SetSpendVerifier(func(context.Context, string, string) (int, error) { return 0, nil })
 	w.callback(outpoint, strings.Repeat("d", 64))
 	select {
 	case <-hookCalled:

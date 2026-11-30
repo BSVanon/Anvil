@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"strconv"
 	"sync"
 	"time"
 
@@ -34,7 +33,12 @@ var errRateLimited = errors.New("WhatsOnChain rate limit (429)")
 type answer struct {
 	spent     bool
 	txid      string
+	vin       int
 	confirmed bool
+	provider  string
+	agreeing  int
+	source    SourceStatus
+	checkedAt time.Time
 }
 
 // limiter spaces every lookup a Watcher starts, polls and one-shot checks
@@ -134,7 +138,7 @@ func (c *wocClient) spent(ctx context.Context, txid string, vout uint32) (answer
 		c.lim.succeeded()
 		return answer{}, nil
 	case http.StatusTooManyRequests:
-		c.lim.rateLimited(retryAfter(resp.Header.Get("Retry-After")))
+		c.lim.rateLimited(txsource.RetryAfter(resp.Header.Get("Retry-After")))
 		return answer{}, errRateLimited
 	default:
 		return answer{}, fmt.Errorf("spent lookup: HTTP %d", resp.StatusCode)
@@ -148,18 +152,6 @@ func (c *wocClient) spent(ctx context.Context, txid string, vout uint32) (answer
 	}
 	c.lim.succeeded()
 	return answer{spent: true, txid: spender, confirmed: confirmed}, nil
-}
-
-// retryAfter reads a Retry-After header given in seconds.
-func retryAfter(v string) time.Duration {
-	n, err := strconv.Atoi(v)
-	if err != nil || n <= 0 {
-		return 0
-	}
-	if n > 3600 {
-		n = 3600
-	}
-	return time.Duration(n) * time.Second
 }
 
 // isTxid reports whether s is 64 lowercase or uppercase hex characters:

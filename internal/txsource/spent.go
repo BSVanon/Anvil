@@ -26,18 +26,6 @@ import (
 // WhatsOnChain reports as mined (see ParseWhatsOnChainSpent); a
 // BananaBlocks spend is never reported confirmed (see bananaBlocksSpend).
 func (p *Providers) SpentStatus(ctx context.Context, name, txid string, vout uint32) (spent bool, spendingTxid string, confirmed bool, err error) {
-	return p.spentStatus(ctx, name, txid, vout, false)
-}
-
-// WaitSpentStatus is SpentStatus, except that a gate pacing the call (its
-// gap, or a 429 cool-down) is waited for, bounded by ctx, instead of
-// refused. A daily cap is never waited on: that refusal comes back at
-// once, as from SpentStatus.
-func (p *Providers) WaitSpentStatus(ctx context.Context, name, txid string, vout uint32) (spent bool, spendingTxid string, confirmed bool, err error) {
-	return p.spentStatus(ctx, name, txid, vout, true)
-}
-
-func (p *Providers) spentStatus(ctx context.Context, name, txid string, vout uint32, wait bool) (bool, string, bool, error) {
 	if p == nil {
 		return false, "", false, ErrMiss
 	}
@@ -46,7 +34,7 @@ func (p *Providers) spentStatus(ctx context.Context, name, txid string, vout uin
 	}
 	for _, c := range p.clients {
 		if c.name == name && c.spentPath != nil {
-			return c.spentStatus(ctx, txid, vout, wait)
+			return c.spentStatus(ctx, txid, vout)
 		}
 	}
 	return false, "", false, fmt.Errorf("%w: provider %q is not configured", ErrMiss, name)
@@ -61,14 +49,12 @@ func CanNameSpend(name string) bool {
 	return ok && ep.namesSpend
 }
 
-// spentStatus gets and parses txid:vout's spent status from this
-// provider, through c.gate like fetchRaw and fetchProof; with wait, a
-// paced gate is waited for (gate.wait) rather than refused.
-func (c *client) spentStatus(ctx context.Context, txid string, vout uint32, wait bool) (bool, string, bool, error) {
-	var err error
-	if wait {
-		err = c.gate.wait(ctx, c.name)
-	} else if err = ctx.Err(); err == nil {
+// spentStatus gets and parses txid:vout's spent status through the same gate
+// as raw transaction and proof fetches. A paced gate is refused immediately;
+// callers coordinate any bounded re-probe with WaitForPacedProviders.
+func (c *client) spentStatus(ctx context.Context, txid string, vout uint32) (bool, string, bool, error) {
+	err := ctx.Err()
+	if err == nil {
 		err = c.gate.refusal(c.name)
 	}
 	if err != nil {

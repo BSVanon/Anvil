@@ -152,7 +152,7 @@ func TestCertificateRevocationRemovesPrivateHomeClaim(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	gate.SetSpendVerifier(func(context.Context, string, string) error { return nil })
+	gate.SetSpendVerifier(func(context.Context, string, string) (int, error) { return 0, nil })
 	serial := base64.StdEncoding.EncodeToString(make([]byte, 32))
 	certificate := &certificates.Certificate{
 		Type: wallet.StringBase64(typeBase64), SerialNumber: wallet.StringBase64(serial), Subject: *member.PubKey(),

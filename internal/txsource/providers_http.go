@@ -223,7 +223,7 @@ func (c *client) statusOK(resp *http.Response) error {
 	case http.StatusNotFound:
 		return errProviderNotFound
 	case http.StatusTooManyRequests:
-		c.gate.rateLimited(retryAfter(resp.Header.Get("Retry-After")))
+		c.gate.rateLimited(RetryAfter(resp.Header.Get("Retry-After")))
 		return ErrMiss
 	default:
 		return fmt.Errorf("provider returned HTTP %d", resp.StatusCode)
@@ -247,9 +247,9 @@ func drainAndClose(body io.ReadCloser) {
 	_ = body.Close()
 }
 
-// retryAfter reads a Retry-After header given as seconds or an HTTP date,
+// RetryAfter reads a Retry-After header given as seconds or an HTTP date,
 // including the provider gate's one-hour cap.
-func retryAfter(v string) time.Duration {
+func RetryAfter(v string) time.Duration {
 	n, err := strconv.ParseInt(v, 10, 64)
 	var hold time.Duration
 	if err == nil && n > int64(time.Hour/time.Second) {

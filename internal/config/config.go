@@ -25,6 +25,7 @@ type Config struct {
 	Content      ContentConfig      `toml:"content"`
 	CertGate     CertGateConfig     `toml:"certgate"`
 	Providers    ProvidersConfig    `toml:"providers"`
+	Spent        SpentConfig        `toml:"spent"`
 	Warnings     []string           `toml:"-"`
 }
 

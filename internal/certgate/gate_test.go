@@ -296,13 +296,13 @@ func TestCandidateSpendMustVerifyBeforeRevocation(t *testing.T) {
 	revokedToo := make(chan string, 1)
 	gate.OnRevoke("test", func(id string) { revoked <- id })
 	gate.OnRevoke("test-too", func(id string) { revokedToo <- id })
-	gate.SetSpendVerifier(func(context.Context, string, string) error { return errors.New("forged") })
+	gate.SetSpendVerifier(func(context.Context, string, string) (int, error) { return -1, errors.New("forged") })
 	w.callback(f.outpoint.String(), strings.Repeat("a", 64))
 	time.Sleep(10 * time.Millisecond)
 	if !gate.Admitted(t.Context(), identity) {
 		t.Fatal("forged spend hint revoked admission")
 	}
-	gate.SetSpendVerifier(func(context.Context, string, string) error { return nil })
+	gate.SetSpendVerifier(func(context.Context, string, string) (int, error) { return 0, nil })
 	w.callback(f.outpoint.String(), strings.Repeat("b", 64))
 	select {
 	case got := <-revoked:

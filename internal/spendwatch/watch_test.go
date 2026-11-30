@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/txsource"
 	"github.com/bsv-blockchain/go-sdk/chainhash"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 )
@@ -178,8 +179,8 @@ func TestCheckCachesAnswers(t *testing.T) {
 		t.Error("a confirmed spend must be cached for good")
 	}
 	c := w.cache[txA+"_0"]
-	if c.expires.IsZero() || c.expires.After(time.Now().Add(unspentTTL)) {
-		t.Errorf("unspent answer expiry %v, want within %v", c.expires, unspentTTL)
+	if c.expires.IsZero() || c.expires.After(time.Now().Add(defaultUnspentTTL)) {
+		t.Errorf("unspent answer expiry %v, want within %v", c.expires, defaultUnspentTTL)
 	}
 	c.expires = time.Now().Add(-time.Second)
 	w.cache[txA+"_0"] = c
@@ -280,7 +281,7 @@ func TestPoll429BacksOff(t *testing.T) {
 	if _, errs := w.Stats(); errs < 1 {
 		t.Fatal("a 429 must count as a poll error")
 	}
-	if retryAfter("7") != 7*time.Second || retryAfter("soon") != 0 {
+	if txsource.RetryAfter("7") != 7*time.Second || txsource.RetryAfter("soon") != 0 {
 		t.Fatal("Retry-After seconds misread")
 	}
 }

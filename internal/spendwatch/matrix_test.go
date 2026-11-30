@@ -2,6 +2,7 @@ package spendwatch
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -55,6 +56,51 @@ func TestCheckVerifiesEveryClaimOnTheProvidersPath(t *testing.T) {
 				}
 				if err != nil || spent || by != "" {
 					t.Fatalf("got spent=%v by=%q err=%v, want the next provider's unspent and never a spend", spent, by, err)
+				}
+				if a, b := stub.count(claimer), stub.count(other); a != 1 || b != 1 {
+					t.Fatalf("claimant asked %d times, next provider %d times; want 1 and 1", a, b)
+				}
+				if n := w.UnverifiableSpentClaims(); n != 1 {
+					t.Fatalf("UnverifiableSpentClaims = %d, want 1", n)
+				}
+				if n := w.StatusCounters()["unverifiable_spent_claims_"+claimer]; n != 1 {
+					t.Fatalf("unverifiable_spent_claims_%s = %d, want 1", claimer, n)
+				}
+			})
+		}
+	}
+}
+
+// TestDetailedResolveVerifiesEveryClaimOnTheProvidersPath runs the whole
+// spendMatrix through the route's provider settlement, with each provider
+// that can name a spend as the claimant: only the genuine spend is reported.
+// Every hostile claim is counted and ignored as proof of a spend. One later
+// unspent report is not enough to prove unspent, so the result is unknown.
+// resolve caches nothing; the detailed path's cache lifetimes are pinned by
+// TestDetailedCacheLifetimes, and provider-aware caching by the Check test above.
+func TestDetailedResolveVerifiesEveryClaimOnTheProvidersPath(t *testing.T) {
+	for _, pair := range spendClaimers {
+		claimer, other := pair[0], pair[1]
+		for _, c := range spendMatrix() {
+			t.Run(claimer+"/"+c.name, func(t *testing.T) {
+				stub := newProviderStub(t).set(claimer, answerSpentBy(c.spender)).set(other, answerUnspent)
+				w := New(Config{RequestGap: time.Millisecond, Verifier: ScriptVerifier(c.src), Providers: stub.providers(t, claimer, other)})
+
+				spent, by, err := resolveForDetailedCheck(context.Background(), w, c.outpoint)
+				if c.genuine {
+					if err != nil || !spent || by != c.spender {
+						t.Fatalf("got spent=%v by=%q err=%v, want the genuine spend by %s", spent, by, err, c.spender)
+					}
+					if n := stub.count(other); n != 0 {
+						t.Fatalf("a verified spend needs no second opinion: %s asked %d times", other, n)
+					}
+					if n := w.UnverifiableSpentClaims(); n != 0 {
+						t.Fatalf("UnverifiableSpentClaims = %d for a genuine spend", n)
+					}
+					return
+				}
+				if !errors.Is(err, errProvidersDisagree) || spent || by != "" {
+					t.Fatalf("got spent=%v by=%q err=%v, want provider disagreement and never a spend", spent, by, err)
 				}
 				if a, b := stub.count(claimer), stub.count(other); a != 1 || b != 1 {
 					t.Fatalf("claimant asked %d times, next provider %d times; want 1 and 1", a, b)

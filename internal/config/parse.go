@@ -27,6 +27,9 @@ func parse(data []byte, configPath string, finalizeARC bool) (*Config, error) {
 	if err := finalizeCertGate(data, cfg); err != nil {
 		return nil, err
 	}
+	if err := finalizeSpent(&cfg.Spent); err != nil {
+		return nil, err
+	}
 	// Removed-scheme settings are no longer warned about here: every CLI
 	// subcommand calls Load, and warning on each of them would print on every
 	// one, not just at daemon start. See WarnRemovedProofSchemeSettings

@@ -1,0 +1,201 @@
+package spendwatch
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/bsv-blockchain/go-sdk/transaction"
+)
+
+const (
+	StatusSpent   = "spent"
+	StatusUnspent = "unspent"
+	StatusUnknown = "unknown"
+
+	ReasonRateLimited        = "rate_limited"
+	ReasonTimeout            = "timeout"
+	ReasonSourceNotFound     = "source_not_found"
+	ReasonNotEnoughProviders = "not_enough_providers"
+	ReasonProvidersDisagree  = "providers_disagree"
+)
+
+var ErrNoSuchOutput = errors.New("no such output")
+
+const sharedDetailedCheckTimeout = 8 * time.Second
+
+// Verifier returns the input index that spends outpoint after validating the
+// candidate transaction and executing its script.
+type Verifier func(ctx context.Context, outpoint, spendingTxid string) (int, error)
+
+type SourceStatus string
+
+const (
+	SourceMempool SourceStatus = "mempool"
+	SourceMined   SourceStatus = "mined"
+)
+
+// SourceChecker fetches and hash-checks a source transaction and reports its
+// accepted network state. An error or another state cannot prove unspent.
+type SourceChecker func(context.Context, string) (*transaction.Transaction, SourceStatus, error)
+
+type SpentBy struct {
+	TxID      string
+	Vin       int
+	Confirmed bool
+}
+
+type DetailedResult struct {
+	Status            string
+	SpentBy           *SpentBy
+	Source            SourceStatus
+	ProvidersAgreeing int
+	Reason            string
+	CheckedAt         time.Time
+	Cached            bool
+}
+
+// Check retains the watcher contract used by certificate and version tracking.
+// A cache hit is returned only if ctx is still live after waiting for the lock.
+func (w *Watcher) Check(ctx context.Context, outpoint string) (spent bool, spendingTxid string, err error) {
+	if err := ctx.Err(); err != nil {
+		return false, "", err
+	}
+	key, txid, vout, ok := normalize(outpoint)
+	if !ok {
+		return false, "", errors.New("invalid outpoint")
+	}
+	if c, hit, err := w.cached(ctx, key); err != nil {
+		return false, "", err
+	} else if hit {
+		return c.ans.spent, c.ans.txid, nil
+	}
+	ans, err := w.resolve(ctx, outpoint, txid, vout, false)
+	if err == nil {
+		err = ctx.Err()
+	}
+	if err != nil {
+		return false, "", err
+	}
+	ans.checkedAt = time.Now().UTC()
+	w.remember(key, ans)
+	return ans.spent, ans.txid, nil
+}
+
+// CheckDetailed resolves the public spent-status contract. Concurrent checks
+// for one outpoint share the same source verification and provider walk.
+func (w *Watcher) CheckDetailed(ctx context.Context, outpoint string) (DetailedResult, error) {
+	key, txid, vout, ok := normalize(outpoint)
+	if !ok {
+		return DetailedResult{}, errors.New("invalid outpoint")
+	}
+	if c, hit, err := w.cached(ctx, key); err != nil {
+		return unknownResult(ReasonTimeout), nil
+	} else if hit && detailedCacheHit(c) {
+		return detailedAnswer(c.ans, true), nil
+	}
+
+	result := w.flight.DoChan(key, func() (interface{}, error) {
+		sharedCtx, cancel := context.WithTimeout(context.Background(), sharedDetailedCheckTimeout)
+		defer cancel()
+		if c, hit, err := w.cached(sharedCtx, key); err != nil {
+			return nil, err
+		} else if hit && detailedCacheHit(c) {
+			return detailedAnswer(c.ans, true), nil
+		}
+		return w.checkDetailed(sharedCtx, key, txid, vout)
+	})
+	select {
+	case <-ctx.Done():
+		return unknownResult(ReasonTimeout), nil
+	case r := <-result:
+		if r.Err != nil {
+			if errors.Is(r.Err, ErrNoSuchOutput) {
+				return DetailedResult{}, ErrNoSuchOutput
+			}
+			return unknownFromError(r.Err), nil
+		}
+		return r.Val.(DetailedResult), nil
+	}
+}
+
+func (w *Watcher) checkDetailed(ctx context.Context, key, txid string, vout uint32) (DetailedResult, error) {
+	if w.source == nil {
+		return unknownResult(ReasonSourceNotFound), nil
+	}
+	sourceTx, sourceStatus, err := w.source(ctx, txid)
+	if err != nil {
+		if ctx.Err() != nil {
+			return DetailedResult{}, ctx.Err()
+		}
+		return unknownResult(ReasonSourceNotFound), nil
+	}
+	if sourceTx == nil || sourceTx.TxID().String() != txid {
+		return unknownResult(ReasonSourceNotFound), nil
+	}
+	if uint64(vout) >= uint64(len(sourceTx.Outputs)) {
+		return DetailedResult{}, ErrNoSuchOutput
+	}
+
+	ans, err := w.resolve(ctx, key, txid, vout, true)
+	if err != nil {
+		return unknownFromError(err), nil
+	}
+	if !ans.spent {
+		if ans.agreeing < 2 {
+			return unknownResult(ReasonNotEnoughProviders), nil
+		}
+		if sourceStatus != SourceMempool && sourceStatus != SourceMined {
+			return unknownResult(ReasonSourceNotFound), nil
+		}
+		ans.source = sourceStatus
+	}
+	ans.checkedAt = time.Now().UTC()
+	w.remember(key, ans)
+	return detailedAnswer(ans, false), nil
+}
+
+func (w *Watcher) cached(ctx context.Context, key string) (cached, bool, error) {
+	w.mu.Lock()
+	c, hit := w.cache[key]
+	w.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return cached{}, false, err
+	}
+	return c, hit && (c.expires.IsZero() || time.Now().Before(c.expires)), nil
+}
+
+func detailedCacheHit(c cached) bool {
+	if c.ans.spent {
+		return true
+	}
+	return c.ans.agreeing >= 2 && (c.ans.source == SourceMempool || c.ans.source == SourceMined)
+}
+
+func detailedAnswer(ans answer, cached bool) DetailedResult {
+	result := DetailedResult{CheckedAt: ans.checkedAt, Cached: cached}
+	if ans.spent {
+		result.Status = StatusSpent
+		result.SpentBy = &SpentBy{TxID: ans.txid, Vin: ans.vin, Confirmed: ans.confirmed}
+		return result
+	}
+	result.Status = StatusUnspent
+	result.Source = ans.source
+	result.ProvidersAgreeing = ans.agreeing
+	return result
+}
+
+func unknownFromError(err error) DetailedResult {
+	switch {
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		return unknownResult(ReasonTimeout)
+	case errors.Is(err, errProvidersDisagree):
+		return unknownResult(ReasonProvidersDisagree)
+	default:
+		return unknownResult(ReasonNotEnoughProviders)
+	}
+}
+
+func unknownResult(reason string) DetailedResult {
+	return DetailedResult{Status: StatusUnknown, Reason: reason, CheckedAt: time.Now().UTC()}
+}

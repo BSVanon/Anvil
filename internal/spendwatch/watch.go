@@ -14,6 +14,7 @@ import (
 
 	"github.com/BSVanon/Anvil/internal/txsource"
 	"github.com/bsv-blockchain/go-sdk/transaction"
+	"golang.org/x/sync/singleflight"
 )
 
 // Defaults and fixed bounds.
@@ -24,10 +25,8 @@ const (
 	defaultBackoffBase  = 5 * time.Second
 	defaultBackoffMax   = 5 * time.Minute
 	pollJitter          = 0.2
-	// unspentTTL is how long Check trusts an unspent answer, or a spend
-	// WhatsOnChain does not yet report as confirmed. A confirmed spend is
-	// kept for good.
-	unspentTTL = 5 * time.Minute
+	defaultUnspentTTL   = 30 * time.Second
+	unconfirmedSpendTTL = 60 * time.Second
 	// maxCached bounds Check's cache. Past it the oldest answer is dropped;
 	// a dropped answer is only looked up again.
 	maxCached = 50000
@@ -57,7 +56,12 @@ type Config struct {
 	// Verifier gates every provider's "spent" claim (ScriptVerifier, in
 	// this package). Nil (the default): fail closed, so no lookup ever
 	// reports a spend.
-	Verifier func(ctx context.Context, outpoint, spendingTxid string) error
+	Verifier Verifier
+	// Source verifies the named source transaction and reports the accepted
+	// network state used by CheckDetailed. Poll-only watchers may leave it nil.
+	Source SourceChecker
+	// UnspentTTL controls how long a verified unspent answer is cached.
+	UnspentTTL time.Duration
 
 	// Providers, when set, are asked in their configured order (Names) for
 	// a spent status instead of the built-in WhatsOnChain client above,
@@ -79,9 +83,12 @@ type Watcher struct {
 	jitter   func() float64 // in [0, 1)
 
 	// Fixed at New: what resolve verifies with and asks, in order.
-	verifier  func(ctx context.Context, outpoint, spendingTxid string) error
-	providers *txsource.Providers // nil: the built-in client alone
-	names     []string
+	verifier   Verifier
+	providers  *txsource.Providers // nil: the built-in client alone
+	names      []string
+	source     SourceChecker
+	unspentTTL time.Duration
+	flight     singleflight.Group
 
 	mu        sync.Mutex
 	watched   map[string]*watch
@@ -133,26 +140,31 @@ func New(cfg Config) *Watcher {
 	if cfg.Logger == nil {
 		cfg.Logger = slog.Default()
 	}
+	if cfg.UnspentTTL <= 0 {
+		cfg.UnspentTTL = defaultUnspentTTL
+	}
 	lim := &limiter{gap: cfg.RequestGap, backoffBase: cfg.BackoffBase, backoffMax: cfg.BackoffMax}
 	names := cfg.Providers.Names()
 	if cfg.Providers == nil || len(names) == 0 {
 		cfg.Providers, names = nil, []string{builtinProvider}
 	}
 	return &Watcher{
-		interval:  cfg.PollInterval,
-		max:       cfg.MaxWatched,
-		lim:       lim,
-		woc:       &wocClient{base: strings.TrimRight(cfg.WoCBase, "/"), client: cfg.HTTPClient, lim: lim},
-		logger:    cfg.Logger,
-		jitter:    rand.Float64,
-		verifier:  cfg.Verifier,
-		providers: cfg.Providers,
-		names:     names,
-		watched:   make(map[string]*watch),
-		callbacks: make(map[string]func(string, string)),
-		cache:     make(map[string]cached),
-		wake:      make(chan struct{}, 1),
-		counters:  newCounters(names),
+		interval:   cfg.PollInterval,
+		max:        cfg.MaxWatched,
+		lim:        lim,
+		woc:        &wocClient{base: strings.TrimRight(cfg.WoCBase, "/"), client: cfg.HTTPClient, lim: lim},
+		logger:     cfg.Logger,
+		jitter:     rand.Float64,
+		verifier:   cfg.Verifier,
+		providers:  cfg.Providers,
+		names:      names,
+		source:     cfg.Source,
+		unspentTTL: cfg.UnspentTTL,
+		watched:    make(map[string]*watch),
+		callbacks:  make(map[string]func(string, string)),
+		cache:      make(map[string]cached),
+		wake:       make(chan struct{}, 1),
+		counters:   newCounters(names),
 	}
 }
 
@@ -250,37 +262,6 @@ func (w *Watcher) Hint(outpoint, spendingTxid string) {
 	w.dispatch(key, strings.ToLower(spendingTxid))
 }
 
-// Check asks whether outpoint is spent, now, resolving it (see resolve, in
-// providers.go) the same way the poll loop does. An unspent answer is
-// cached for 5 minutes, a verified spend WhatsOnChain reports confirmed for
-// good, any other verified spend for 5 minutes; see Verifier and Providers
-// on Config for what "spent" requires here. When ctx ends first, Check
-// returns ctx's error and caches nothing.
-func (w *Watcher) Check(ctx context.Context, outpoint string) (spent bool, spendingTxid string, err error) {
-	if err := ctx.Err(); err != nil {
-		return false, "", err
-	}
-	key, txid, vout, ok := normalize(outpoint)
-	if !ok {
-		return false, "", errors.New("invalid outpoint")
-	}
-	w.mu.Lock()
-	c, hit := w.cache[key]
-	w.mu.Unlock()
-	if hit && (c.expires.IsZero() || time.Now().Before(c.expires)) {
-		return c.ans.spent, c.ans.txid, nil
-	}
-	ans, err := w.resolve(ctx, outpoint, txid, vout)
-	if err == nil {
-		err = ctx.Err() // never remember an answer once ctx has ended
-	}
-	if err != nil {
-		return false, "", err
-	}
-	w.remember(key, ans)
-	return ans.spent, ans.txid, nil
-}
-
 // Stats returns how many polls ran and how many of them failed.
 func (w *Watcher) Stats() (polls, pollErrors int64) {
 	return w.polls.Load(), w.pollErrors.Load()
@@ -302,7 +283,7 @@ func (w *Watcher) Run(ctx context.Context) {
 			}
 			continue
 		}
-		ans, err := w.resolve(ctx, key, txid, vout)
+		ans, err := w.resolve(ctx, key, txid, vout, false)
 		if ctx.Err() != nil {
 			return
 		}
@@ -368,8 +349,10 @@ func (w *Watcher) dispatch(key, spendingTxid string) {
 // remember caches a lookup's answer within the cache's bound.
 func (w *Watcher) remember(key string, ans answer) {
 	c := cached{ans: ans}
-	if !ans.spent || !ans.confirmed {
-		c.expires = time.Now().Add(unspentTTL)
+	if !ans.spent {
+		c.expires = time.Now().Add(w.unspentTTL)
+	} else if !ans.confirmed || ans.provider != txsource.WhatsOnChain {
+		c.expires = time.Now().Add(unconfirmedSpendTTL)
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()

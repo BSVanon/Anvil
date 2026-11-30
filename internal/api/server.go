@@ -104,6 +104,9 @@ type Server struct {
 	certificateGate   CertificateAdmission
 	tracking          trackingSlot     // POST /broadcast's tip credential; see SetTipCredential
 	spendWatch        spendWatchStatus // GET /status's spend_watch; see SetSpendWatchStatus
+	spentChecker      spentChecker
+	spentLimiter      *spentRouteLimiter
+	spentTimeout      time.Duration
 }
 
 // HealthCheck is a named subsystem health probe; an empty result is healthy.
@@ -175,6 +178,8 @@ type ServerConfig struct {
 	CustomCapabilities []map[string]interface{}
 	MessagingPolicy    MessagingPolicy // see its doc comment
 	CertificateGate    CertificateAdmission
+	SpentChecker       spentChecker
+	SpentRatePerMin    int
 }
 
 // NewServer creates a new REST API server.
@@ -243,6 +248,11 @@ func NewServer(cfg ServerConfig) *Server {
 		nodeWallet:        cfg.Wallet,
 		messagingPolicy:   cfg.MessagingPolicy,
 		certificateGate:   cfg.CertificateGate,
+		spentChecker:      cfg.SpentChecker,
+		spentTimeout:      defaultSpentHandlerTimeout,
+	}
+	if cfg.SpentChecker != nil {
+		s.spentLimiter = newSpentRouteLimiter(cfg.SpentRatePerMin, cfg.TrustProxy, cfg.TrustProxyHops)
 	}
 	if s.nodeName == "" {
 		s.nodeName = "anvil"

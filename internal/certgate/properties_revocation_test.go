@@ -11,7 +11,7 @@ import (
 	"github.com/bsv-blockchain/go-sdk/transaction"
 )
 
-func assertRejectedHintKeepsAdmission(t *testing.T, admissionOutpoint, hintOutpoint, spendingTxid string, verify func(context.Context, string, string) error) {
+func assertRejectedHintKeepsAdmission(t *testing.T, admissionOutpoint, hintOutpoint, spendingTxid string, verify func(context.Context, string, string) (int, error)) {
 	t.Helper()
 	f := newCertFixture(t)
 	op, err := transaction.OutpointFromString(admissionOutpoint)
@@ -24,7 +24,7 @@ func assertRejectedHintKeepsAdmission(t *testing.T, admissionOutpoint, hintOutpo
 		t.Fatal(err)
 	}
 	done := make(chan struct{})
-	gate.SetSpendVerifier(func(ctx context.Context, outpoint, txid string) error {
+	gate.SetSpendVerifier(func(ctx context.Context, outpoint, txid string) (int, error) {
 		defer close(done)
 		return verify(ctx, outpoint, txid)
 	})
@@ -69,7 +69,7 @@ func TestSpendHintRevokesOnlyAfterScriptVerification(t *testing.T) {
 	outpoint := (&transaction.Outpoint{Txid: *source.TxID(), Index: 0}).String()
 	txs := map[string]*transaction.Transaction{source.TxID().String(): source, spend.TxID().String(): spend}
 	verify := SpendVerifier(propertyTransactionSource{txs: txs})
-	if err := verify(t.Context(), outpoint, spend.TxID().String()); err != nil {
+	if _, err := verify(t.Context(), outpoint, spend.TxID().String()); err != nil {
 		t.Fatalf("verified spend was refused: %v", err)
 	}
 
@@ -80,7 +80,7 @@ func TestSpendHintRevokesOnlyAfterScriptVerification(t *testing.T) {
 			otherSpend.TxID().String(): otherSpend,
 		}
 		unrelated := SpendVerifier(propertyTransactionSource{txs: all})
-		if unrelated(t.Context(), outpoint, otherSpend.TxID().String()) == nil {
+		if _, err := unrelated(t.Context(), outpoint, otherSpend.TxID().String()); err == nil {
 			t.Fatal("unrelated spend hint verified")
 		}
 		assertRejectedHintKeepsAdmission(t, outpoint, outpoint, otherSpend.TxID().String(), unrelated)
@@ -91,7 +91,7 @@ func TestSpendHintRevokesOnlyAfterScriptVerification(t *testing.T) {
 		lockedOutpoint := (&transaction.Outpoint{Txid: *locked.TxID(), Index: 0}).String()
 		all := map[string]*transaction.Transaction{locked.TxID().String(): locked, invalidSpend.TxID().String(): invalidSpend}
 		invalidScript := SpendVerifier(propertyTransactionSource{txs: all})
-		if invalidScript(t.Context(), lockedOutpoint, invalidSpend.TxID().String()) == nil {
+		if _, err := invalidScript(t.Context(), lockedOutpoint, invalidSpend.TxID().String()); err == nil {
 			t.Fatal("invalid input script verified")
 		}
 		assertRejectedHintKeepsAdmission(t, lockedOutpoint, lockedOutpoint, invalidSpend.TxID().String(), invalidScript)
@@ -99,7 +99,7 @@ func TestSpendHintRevokesOnlyAfterScriptVerification(t *testing.T) {
 
 	t.Run("hint names different outpoint", func(t *testing.T) {
 		different := (&transaction.Outpoint{Txid: *source.TxID(), Index: 1}).String()
-		if verify(t.Context(), different, spend.TxID().String()) == nil {
+		if _, err := verify(t.Context(), different, spend.TxID().String()); err == nil {
 			t.Fatal("different outpoint hint verified")
 		}
 		assertRejectedHintKeepsAdmission(t, outpoint, different, spend.TxID().String(), verify)
@@ -120,7 +120,7 @@ func TestSpendHintRevokesOnlyAfterScriptVerification(t *testing.T) {
 
 	t.Run("transaction cannot be fetched", func(t *testing.T) {
 		unavailable := SpendVerifier(propertyTransactionSource{err: errors.New("unavailable")})
-		if unavailable(t.Context(), outpoint, spend.TxID().String()) == nil {
+		if _, err := unavailable(t.Context(), outpoint, spend.TxID().String()); err == nil {
 			t.Fatal("unfetched transaction verified")
 		}
 		assertRejectedHintKeepsAdmission(t, outpoint, outpoint, spend.TxID().String(), unavailable)

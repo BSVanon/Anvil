@@ -19,6 +19,7 @@ func (rt *nodeRuntime) wireAPI() {
 	proofFetcher, txFolder, providers, msgStore := rt.proofFetcher, rt.txFolder, rt.providers, rt.msgStore
 	messagingPolicy, spends := rt.messagingPolicy, rt.spends
 	certGate, certWatch, verifierWallet := rt.certGate, rt.certWatch, rt.verifierWallet
+	spentRoute := newSpentRouteWiring(cfg.Spent, spends, logger)
 	paymentSatoshis, payeeScriptHex, err := wireX402Payment(cfg.API, cfg.Identity.WIF, nodeWallet)
 	if err != nil {
 		log.Fatal(err)
@@ -114,6 +115,8 @@ func (rt *nodeRuntime) wireAPI() {
 		MsgStore:        msgStore,
 		MessagingPolicy: messagingPolicy, // see its doc comment
 		CertificateGate: certificateAPI,
+		SpentChecker:    spentRoute.checker,
+		SpentRatePerMin: spentRoute.ratePerMin,
 		SigningKey:      identityPrivKey,
 		Wallet:          verifierWallet,
 		HeaderLookup: func(height int) string {

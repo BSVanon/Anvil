@@ -79,7 +79,7 @@ func TestRegistrationRefusesRevocationDuringBodyRead(t *testing.T) {
 	identity := hex.EncodeToString(subject.PubKey().Compressed())
 	revoked := make(chan struct{})
 	gate.OnRevoke("test", func(string) { close(revoked) })
-	gate.SetSpendVerifier(func(context.Context, string, string) error { return nil })
+	gate.SetSpendVerifier(func(context.Context, string, string) (int, error) { return 0, nil })
 	body := &revokingRegistrationBody{
 		reader: bytes.NewReader([]byte(`{"domain":"racing.example"}`)),
 		onFirst: func() error {

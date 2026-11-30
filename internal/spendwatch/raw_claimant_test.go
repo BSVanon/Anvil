@@ -136,7 +136,7 @@ func TestScriptVerifierMissingOutputReturnsError(t *testing.T) {
 	})
 	txs := exactRegressionSource{source.TxID().String(): source, spend.TxID().String(): spend}
 	outpoint := (&transaction.Outpoint{Txid: *source.TxID(), Index: 1}).String()
-	err := ScriptVerifier(txs)(context.Background(), outpoint, spend.TxID().String())
+	_, err := ScriptVerifier(txs)(context.Background(), outpoint, spend.TxID().String())
 	if err == nil || !strings.Contains(err.Error(), "revocation output is missing") {
 		t.Fatalf("got %v, want missing-output error", err)
 	}

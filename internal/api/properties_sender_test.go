@@ -120,7 +120,7 @@ func TestSenderGateRequiresCurrentAdmission(t *testing.T) {
 		if err := gate.Verify(t.Context(), f.subject.PubKey(), f.certificate(t, f.subject.PubKey(), f.outpoint)); err != nil {
 			t.Fatal(err)
 		}
-		gate.SetSpendVerifier(func(context.Context, string, string) error { return nil })
+		gate.SetSpendVerifier(func(context.Context, string, string) (int, error) { return 0, nil })
 		f.watcher.callback(f.outpoint.String(), hex.EncodeToString(make([]byte, 32)))
 		identity := hex.EncodeToString(f.subject.PubKey().Compressed())
 		deadline := time.Now().Add(time.Second)

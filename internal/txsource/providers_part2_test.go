@@ -226,7 +226,7 @@ func TestWhatsOnChainRawFailureOrMismatchUsesNextProvider(t *testing.T) {
 
 func TestRetryAfterHTTPDate(t *testing.T) {
 	header := time.Now().Add(2 * time.Minute).UTC().Format(http.TimeFormat)
-	got := retryAfter(header)
+	got := RetryAfter(header)
 	if got < 118*time.Second || got > 2*time.Minute {
 		t.Fatalf("retryAfter(%q) = %v, want about two minutes", header, got)
 	}
@@ -234,7 +234,7 @@ func TestRetryAfterHTTPDate(t *testing.T) {
 
 func TestRetryAfterCapsHugeSeconds(t *testing.T) {
 	for _, value := range []string{"9223372036854775807", strings.Repeat("9", 40)} {
-		if got := retryAfter(value); got != time.Hour {
+		if got := RetryAfter(value); got != time.Hour {
 			t.Fatalf("retryAfter(%q) = %v, want one-hour cap", value, got)
 		}
 	}

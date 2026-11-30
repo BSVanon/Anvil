@@ -74,8 +74,7 @@ func TestSpentStatus_SharesFetchRawTxsGate(t *testing.T) {
 
 // TestSpentStatus_BitailsDailyCap: Bitails' daily cap counts spent-status
 // calls, and once it is spent SpentStatus is refused with a daily-cap
-// *GateRefusal and no request — as is WaitSpentStatus, which never waits
-// on a cap.
+// *GateRefusal and no request.
 func TestSpentStatus_BitailsDailyCap(t *testing.T) {
 	url, calls := countingSpentServer(t, readFixture(t, "bitails_status_unspent.json"))
 	p, err := NewProviders([]string{Bitails}, URLOverrides{Bitails: url}, nil)
@@ -94,20 +93,16 @@ func TestSpentStatus_BitailsDailyCap(t *testing.T) {
 	_, _, _, err = p.SpentStatus(ctx, Bitails, spentFixtureUnspentTxid, 0)
 	assertGateRefusal(t, err, true)
 
-	start := time.Now()
-	_, _, _, err = p.WaitSpentStatus(ctx, Bitails, spentFixtureUnspentTxid, 0)
+	_, _, _, err = p.SpentStatus(ctx, Bitails, spentFixtureUnspentTxid, 0)
 	assertGateRefusal(t, err, true)
-	if waited := time.Since(start); waited > time.Second {
-		t.Fatalf("WaitSpentStatus waited %v on a daily cap; it must refuse at once", waited)
-	}
 	if n := calls.Load(); n != 2 {
 		t.Fatalf("got %d requests, want exactly the 2 the cap allowed", n)
 	}
 }
 
-// TestWaitSpentStatus_WaitsOutPacing: where SpentStatus is refused by the
-// gate's gap, WaitSpentStatus waits for it, then asks.
-func TestWaitSpentStatus_WaitsOutPacing(t *testing.T) {
+// TestSpentStatusRefusesPacingWithoutWaiting proves callers receive the gate
+// refusal and can coordinate a shared re-probe instead of blocking here.
+func TestSpentStatusRefusesPacingWithoutWaiting(t *testing.T) {
 	url, calls := countingSpentServer(t, readFixture(t, "bananablocks_spend_unspent.json"))
 	p, err := NewProviders([]string{BananaBlocks}, URLOverrides{BananaBlocks: url}, nil)
 	if err != nil {
@@ -118,25 +113,20 @@ func TestWaitSpentStatus_WaitsOutPacing(t *testing.T) {
 	if _, _, _, err := p.SpentStatus(ctx, BananaBlocks, spentFixtureUnspentTxid, 0); err != nil {
 		t.Fatal(err)
 	}
+	start := time.Now()
 	_, _, _, err = p.SpentStatus(ctx, BananaBlocks, spentFixtureUnspentTxid, 0)
 	assertGateRefusal(t, err, false)
-
-	start := time.Now()
-	spent, _, _, err := p.WaitSpentStatus(ctx, BananaBlocks, spentFixtureUnspentTxid, 0)
-	if err != nil || spent {
-		t.Fatalf("spent=%v err=%v, want unspent after waiting", spent, err)
+	if waited := time.Since(start); waited > 100*time.Millisecond {
+		t.Fatalf("pacing refusal took %v; SpentStatus must not wait", waited)
 	}
-	if waited := time.Since(start); waited < 100*time.Millisecond {
-		t.Fatalf("returned after %v; it should have waited out the gap", waited)
-	}
-	if n := calls.Load(); n != 2 {
-		t.Fatalf("got %d requests, want 2", n)
+	if n := calls.Load(); n != 1 {
+		t.Fatalf("got %d requests, want only the first allowed call", n)
 	}
 }
 
-// TestWaitSpentStatus_HonoursCtx: a wait for a cool-down ends with ctx's
-// error when ctx ends first, without a request.
-func TestWaitSpentStatus_HonoursCtx(t *testing.T) {
+// TestSpentStatusPacingRefusalPrecedesDeadline proves a cool-down returns its
+// refusal immediately without consuming the caller's deadline or a request.
+func TestSpentStatusPacingRefusalPrecedesDeadline(t *testing.T) {
 	url, calls := countingSpentServer(t, readFixture(t, "bananablocks_spend_unspent.json"))
 	p, err := NewProviders([]string{BananaBlocks}, URLOverrides{BananaBlocks: url}, nil)
 	if err != nil {
@@ -146,12 +136,10 @@ func TestWaitSpentStatus_HonoursCtx(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
 	start := time.Now()
-	_, _, _, err = p.WaitSpentStatus(ctx, BananaBlocks, spentFixtureUnspentTxid, 0)
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("got %v, want ctx's deadline error", err)
-	}
-	if waited := time.Since(start); waited > 2*time.Second {
-		t.Fatalf("returned after %v; ctx ended at 100ms", waited)
+	_, _, _, err = p.SpentStatus(ctx, BananaBlocks, spentFixtureUnspentTxid, 0)
+	assertGateRefusal(t, err, false)
+	if waited := time.Since(start); waited >= 100*time.Millisecond {
+		t.Fatalf("returned after %v; pacing must not wait for ctx", waited)
 	}
 	if n := calls.Load(); n != 0 {
 		t.Fatalf("got %d requests, want none", n)

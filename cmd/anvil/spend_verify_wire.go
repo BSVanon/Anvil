@@ -7,6 +7,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"strings"
 	"sync/atomic"
@@ -17,6 +18,7 @@ import (
 	"github.com/BSVanon/Anvil/internal/spv"
 	"github.com/BSVanon/Anvil/internal/txrelay"
 	"github.com/BSVanon/Anvil/internal/txsource"
+	"github.com/bsv-blockchain/go-sdk/transaction"
 	"github.com/bsv-blockchain/go-sdk/transaction/chaintracker"
 )
 
@@ -82,8 +84,9 @@ type rawTxFunc = func(ctx context.Context, txid string) ([]byte, error)
 // then the providers. Each is the same size-capped, hash-checked fetch the
 // content server itself makes.
 type spendVerification struct {
-	verify    func(ctx context.Context, outpoint, spendingTxid string) error
+	verify    spendwatch.Verifier
 	providers *txsource.Providers
+	source    *trackSource
 
 	folder  *txsource.FolderSource
 	content atomic.Pointer[rawTxFunc]
@@ -91,8 +94,37 @@ type spendVerification struct {
 
 func newSpendVerification(proofs proofReader, fetcher proofFetcher, headers chaintracker.ChainTracker, folder *txsource.FolderSource, providers *txsource.Providers) *spendVerification {
 	v := &spendVerification{providers: providers, folder: folder}
-	v.verify = spendwatch.ScriptVerifier(&trackSource{proofs: proofs, fetcher: fetcher, rawTx: v.rawTx, headers: headers})
+	v.source = &trackSource{proofs: proofs, fetcher: fetcher, rawTx: v.rawTx, headers: headers}
+	v.verify = spendwatch.ScriptVerifier(v.source)
 	return v
+}
+
+func (v *spendVerification) checkSource(ctx context.Context, txid string) (*transaction.Transaction, spendwatch.SourceStatus, error) {
+	if v == nil || v.source == nil {
+		return nil, "", errors.New("transaction source is unavailable")
+	}
+	tx, err := v.source.Tx(ctx, txid)
+	if err != nil || tx == nil || tx.TxID().String() != txid {
+		return nil, "", errors.New("source transaction is unavailable")
+	}
+	status, err := v.source.txStatus(ctx, txid)
+	if err != nil {
+		if ctx.Err() != nil {
+			return tx, "", ctx.Err()
+		}
+		return tx, "", nil
+	}
+	if status == nil || !status.Found {
+		return tx, "", nil
+	}
+	switch {
+	case status.Status == "MINED" && status.Mined:
+		return tx, spendwatch.SourceMined, nil
+	case status.Status == "SEEN_ON_NETWORK":
+		return tx, spendwatch.SourceMempool, nil
+	default:
+		return tx, "", nil
+	}
 }
 
 // rawTx is the verifier's raw-transaction fetch, resolved at each call.

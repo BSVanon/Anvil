@@ -305,7 +305,7 @@ func (g *Gate) OnRevoke(use string, hook func(identity string)) {
 }
 
 // SetSpendVerifier supplies the candidate-spend verifier used by the watcher.
-func (g *Gate) SetSpendVerifier(fn func(context.Context, string, string) error) {
+func (g *Gate) SetSpendVerifier(fn func(context.Context, string, string) (int, error)) {
 	g.mu.Lock()
 	g.verifySpend = fn
 	g.mu.Unlock()
@@ -321,7 +321,7 @@ func (g *Gate) onCandidateSpend(outpoint, spendingTxid string) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		if verify(ctx, outpoint, spendingTxid) == nil {
+		if _, err := verify(ctx, outpoint, spendingTxid); err == nil {
 			g.revokeOutpoint(outpoint)
 		}
 	}()

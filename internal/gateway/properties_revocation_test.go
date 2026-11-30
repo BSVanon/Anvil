@@ -64,7 +64,7 @@ func TestVerifiedRevocationRemovesRegistrations(t *testing.T) {
 	if _, _, err := r.register(identity, "revoked.example"); err != nil {
 		t.Fatal(err)
 	}
-	gate.SetSpendVerifier(func(context.Context, string, string) error { return nil })
+	gate.SetSpendVerifier(func(context.Context, string, string) (int, error) { return 0, nil })
 	watcher.callback(outpoint.String(), strings.Repeat("a", 64))
 
 	deadline := time.Now().Add(time.Second)

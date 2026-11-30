@@ -42,7 +42,7 @@ type trackingDeps struct {
 	providers   *txsource.Providers // nil: the spend watch's built-in WhatsOnChain client is used instead
 	// verifier is the process's one spend verifier (spendVerification);
 	// nil: one built over the tracker's own transaction source.
-	verifier func(ctx context.Context, outpoint, spendingTxid string) error
+	verifier spendwatch.Verifier
 }
 
 // wireTracking starts BRC-159 version tracking when [content] track_origins

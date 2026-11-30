@@ -497,6 +497,38 @@ failed, mismatched, invalid, or slow refresh leaves the cached copy untouched
 and serves that copy; if the refresh takes more than three seconds, it may
 finish and populate the cache after the current response has returned.
 
+## Verified spent status (v3.8.0+)
+
+`GET /tx/{txid}/{vout}/spent` is a public, CORS-enabled check that returns
+`spent`, `unspent`, or `unknown`. A spent answer includes the verified spending
+transaction ID, its matching input index, and whether that spend was reported
+confirmed. An unknown answer contains only one stable reason:
+`rate_limited`, `timeout`, `source_not_found`, `not_enough_providers`, or
+`providers_disagree`; upstream errors are never returned.
+
+An `unspent` answer means the output exists and two independent providers saw
+no spend at `checked_at`. No one can prove an absence, so apps should recheck
+before final settlement.
+
+```json
+{
+  "txid": "abc123...",
+  "vout": 0,
+  "status": "spent|unspent|unknown",
+  "spent_by": { "txid": "def456...", "vin": 1, "confirmed": true },
+  "source": "mempool|mined",
+  "providers_agreeing": 2,
+  "reason": "not_enough_providers",
+  "checked_at": "2026-11-29T12:00:00Z",
+  "cached": false
+}
+```
+
+Fields that do not apply are omitted. A malformed txid or vout returns 400. A
+verified source transaction whose requested output does not exist returns 404
+with `no such output`. The route has an eight-second deadline and a separate
+per-IP limit; a limited request returns 429 with `Retry-After`.
+
 ## Mesh status response shape (v2.1.0+)
 
 `GET /mesh/status` is the recommended wallet failover-decision endpoint

@@ -41,21 +41,20 @@
 //
 // # Second opinion
 //
-// A usable "unspent" gets one second opinion, from the next provider after
-// it in the configured order (never wrapping around) that can name a spend
-// (txsource.CanNameSpend), and only when that provider's gate allows it
-// right now. It has its own deadline of at most three seconds, never past
-// the lookup's ctx, and is skipped when the lookup's ctx has less time left
-// than that. Only a verified spend overrides the first answer; anything
-// else, the second opinion's deadline included, leaves it standing.
+// A usable "unspent" requires a second independent provider to agree. The
+// provider walk wraps around the configured order and includes an
+// unspent-only provider. A paced provider may be retried within the second
+// opinion's deadline of at most three seconds, never past the lookup's ctx.
+// A verified spend overrides an unspent report; without two agreeing
+// unspent reports the lookup fails closed.
 //
 // # Remaining risk
 //
 // Verification proves a claimed spend; nothing can prove an absence. A
-// provider that wrongly answers "unspent" (hostile, buggy or behind the
-// chain) is believed, past the one second opinion above when one is taken,
-// until a later check: up to five minutes from Check's cache, or the next
-// poll. Likewise a genuine spend whose claim cannot be verified right now
-// (its transactions not yet fetchable) is missed until a later poll or
-// recheck. Either way a spend can be noticed late; none is ever invented.
+// pair of providers that wrongly answers "unspent" (hostile, buggy or behind
+// the chain) is believed until a later check: by default up to 30 seconds
+// from Check's cache, or the next poll. Likewise a genuine spend whose claim
+// cannot be verified right now (its transactions not yet fetchable) is
+// missed until a later poll or recheck. Either way a spend can be noticed
+// late; none is ever invented.
 package spendwatch

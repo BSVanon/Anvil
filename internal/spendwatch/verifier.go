@@ -36,18 +36,18 @@ type TransactionSource interface {
 // outpoint, a script that does not execute, or the claimed spend simply
 // being unfetchable — is treated exactly like that provider being
 // unreachable (see resolve, in providers.go).
-func ScriptVerifier(source TransactionSource) func(context.Context, string, string) error {
-	return func(ctx context.Context, outpoint, spendingTxid string) error {
+func ScriptVerifier(source TransactionSource) Verifier {
+	return func(ctx context.Context, outpoint, spendingTxid string) (int, error) {
 		if source == nil {
-			return fmt.Errorf("transaction source is unavailable")
+			return -1, fmt.Errorf("transaction source is unavailable")
 		}
 		op, err := transaction.OutpointFromString(outpoint)
 		if err != nil {
-			return fmt.Errorf("invalid revocation outpoint")
+			return -1, fmt.Errorf("invalid revocation outpoint")
 		}
 		spend, err := source.Tx(ctx, spendingTxid)
 		if err != nil || spend == nil || spend.TxID().String() != spendingTxid {
-			return fmt.Errorf("fetch candidate spend: %w", err)
+			return -1, fmt.Errorf("fetch candidate spend: %w", err)
 		}
 		inputIndex := -1
 		for i, input := range spend.Inputs {
@@ -57,14 +57,14 @@ func ScriptVerifier(source TransactionSource) func(context.Context, string, stri
 			}
 		}
 		if inputIndex < 0 {
-			return fmt.Errorf("candidate does not spend revocation outpoint")
+			return -1, fmt.Errorf("candidate does not spend revocation outpoint")
 		}
 		sourceTx, err := source.Tx(ctx, op.Txid.String())
 		if err != nil || sourceTx == nil || sourceTx.TxID().String() != op.Txid.String() {
-			return fmt.Errorf("fetch revocation transaction: %w", err)
+			return -1, fmt.Errorf("fetch revocation transaction: %w", err)
 		}
 		if int(op.Index) >= len(sourceTx.Outputs) || sourceTx.Outputs[op.Index].LockingScript == nil {
-			return fmt.Errorf("revocation output is missing")
+			return -1, fmt.Errorf("revocation output is missing")
 		}
 		vctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 		defer cancel()
@@ -73,8 +73,8 @@ func ScriptVerifier(source TransactionSource) func(context.Context, string, stri
 			interpreter.WithFlags(scriptflag.MainNetActivationHeights.BlockValidationFlags(math.MaxUint32, math.MaxUint32)),
 			interpreter.WithContext(vctx),
 		); err != nil {
-			return fmt.Errorf("candidate spend script failed: %w", err)
+			return -1, fmt.Errorf("candidate spend script failed: %w", err)
 		}
-		return nil
+		return inputIndex, nil
 	}
 }

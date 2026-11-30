@@ -223,7 +223,7 @@ func TestPinnedAdmissionSurvivesCachePressureUntilSpendRevokesIt(t *testing.T) {
 		gate.UnpinAdmission(got)
 		revoked <- struct{}{}
 	})
-	gate.SetSpendVerifier(func(context.Context, string, string) error { return nil })
+	gate.SetSpendVerifier(func(context.Context, string, string) (int, error) { return 0, nil })
 	w.callback(f.outpoint.String(), strings.Repeat("c", 64))
 	select {
 	case <-revoked:

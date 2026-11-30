@@ -84,7 +84,7 @@ type Gate struct {
 	byOutpoint  map[string]map[cacheKey]struct{}
 	pinned      map[string]string
 	hooks       map[string]func(string)
-	verifySpend func(context.Context, string, string) error
+	verifySpend func(context.Context, string, string) (int, error)
 	verifyCert  func(context.Context, *certificates.Certificate) error
 
 	verified   atomic.Int64
