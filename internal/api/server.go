@@ -177,7 +177,7 @@ type ServerConfig struct {
 	// shared operator secret in public clients. Nil (mesh/wallet disabled)
 	// keeps the legacy operator-token gate.
 	Wallet  sdk.Interface
-	DataDir string // the node's data_dir; holds the BRC-121 payment journal
+	DataDir string // the node's data_dir; holds payment journals and direct-payment replay records
 	// CustomCapabilities are operator entries merged into the manifest.
 	// They allow custom capability declarations without code changes.
 	CustomCapabilities []map[string]interface{}

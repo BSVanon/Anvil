@@ -23,7 +23,7 @@ func TestAmbiguousOutcomePropertyHandlerPaths(t *testing.T) {
 					return arcJSONResponse(t, r, "SEEN_ON_NETWORK"), nil
 				})
 			}
-			srv, f, brc, direct := replayPropertyServer(t)
+			srv, f, brc, direct, _ := replayPropertyServer(t)
 			if kind == "brc121" {
 				f.pg.brc121.submit = func(_ context.Context, p *brc121Payment, _ bool) (*txrelay.ARCResponse, error) {
 					if calls.Add(1) == 1 {

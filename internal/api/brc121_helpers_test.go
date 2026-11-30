@@ -279,12 +279,13 @@ func (p *brc121Payer) pay(t *testing.T, server *ec.PublicKey, sats uint64, now t
 // brc121Fix is a payment gate that charges price and takes BRC-121, with a
 // fake node wallet, a mock ARC, its own header store and a fixed clock.
 type brc121Fix struct {
-	pg     *PaymentGate
-	wallet *fakeBRC121Wallet
-	arc    *brc121ARC
-	payer  *brc121Payer
-	now    time.Time
-	dir    string
+	pg        *PaymentGate
+	wallet    *fakeBRC121Wallet
+	arc       *brc121ARC
+	payer     *brc121Payer
+	validator *spv.Validator
+	now       time.Time
+	dir       string
 }
 
 func newBRC121Fix(t *testing.T, price int) *brc121Fix {
@@ -292,18 +293,39 @@ func newBRC121Fix(t *testing.T, price int) *brc121Fix {
 	payer := newBRC121Payer()
 	hs := brc121HeaderStore(t, payer.source)
 	arc, client := newBRC121Stub()
+	dir := t.TempDir()
+	validator := spv.NewValidator(hs)
 	pg := NewPaymentGate(PaymentGateConfig{PriceSats: price, PayeeScriptHex: testPayeeScript(t),
-		ARCClient: client, HeaderTip: hs.Tip})
-	f := &brc121Fix{pg: pg, wallet: newFakeBRC121Wallet(), arc: arc, payer: payer, now: time.Now(), dir: t.TempDir()}
-	if err := pg.startBRC121(f.wallet, spv.NewValidator(hs), f.dir, slog.Default()); err != nil {
+		ARCClient: client, HeaderTip: hs.Tip, DataDir: dir})
+	f := &brc121Fix{pg: pg, wallet: newFakeBRC121Wallet(), arc: arc, payer: payer, validator: validator, now: time.Now(), dir: dir}
+	if err := pg.startBRC121(f.wallet, validator, f.dir, slog.Default()); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(pg.closeBRC121)
+	t.Cleanup(pg.close)
 	pg.brc121.now = func() time.Time { return f.now }
 	pg.brc121.submit = func(ctx context.Context, p *brc121Payment, sweep bool) (*txrelay.ARCResponse, error) {
 		return submitBRC121With(ctx, p, sweep, arc.send)
 	}
 	return f
+}
+
+func (f *brc121Fix) reopen(t *testing.T) {
+	t.Helper()
+	old := f.pg
+	old.close()
+	pg := NewPaymentGate(PaymentGateConfig{
+		PriceSats: old.priceSats, PayeeScriptHex: old.payeeScriptHex, ARCClient: old.arcClient,
+		HeaderTip: old.headerTip, DataDir: f.dir,
+	})
+	if err := pg.startBRC121(f.wallet, f.validator, f.dir, slog.Default()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pg.close)
+	pg.brc121.now = func() time.Time { return f.now }
+	pg.brc121.submit = func(ctx context.Context, p *brc121Payment, sweep bool) (*txrelay.ARCResponse, error) {
+		return submitBRC121With(ctx, p, sweep, f.arc.send)
+	}
+	f.pg = pg
 }
 
 func (f *brc121Fix) server() *ec.PublicKey { return f.wallet.root.PubKey() }

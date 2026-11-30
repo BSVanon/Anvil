@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/txrelay"
@@ -66,12 +67,37 @@ type PaymentGate struct {
 	// this map, its price overrides priceSats for that endpoint.
 	endpointPrices map[string]int
 
-	headerTip      func() uint32 // the node's header tip (checkPaymentDepth, payment_arc.go)
-	headerAtHeight func(uint32) ([]byte, error)
-	headersFresh   func(time.Time) bool
-	replays        *paymentReplaySet // accepted payments, on either path (payment_replay.go)
-	recoveries     *directPaymentRecoverySet
-	logger         *slog.Logger
+	headerTip         func() uint32 // the node's header tip (checkPaymentDepth, payment_arc.go)
+	headerAtHeight    func(uint32) ([]byte, error)
+	headersFresh      func(time.Time) bool
+	replays           *paymentReplaySet // accepted payments, on either path (payment_replay.go)
+	recoveries        *directPaymentRecoverySet
+	logger            *slog.Logger
+	replayStore       *directPaymentReplayStore
+	replayFileOps     *directPaymentReplayFileOps
+	replayTicks       <-chan time.Time
+	replayDataDir     string
+	replayMemoryOnly  bool
+	replayCounts      paymentReplayCounts
+	replayStateMu     sync.Mutex
+	replayState       paymentReplayState
+	directClaims      int
+	directClaimsDone  chan struct{}
+	replayLastCleanup time.Time
+	replayStop        chan struct{}
+	replayDone        chan struct{}
+	replayStopOnce    sync.Once
+	replayNewerWarned bool
+}
+
+type paymentReplayCounts struct {
+	mu                 sync.Mutex
+	writeFailures      uint64
+	writeFailureLogged time.Time
+	malformedRecords   uint64
+	damagedHeaders     uint64
+	cleanupFailures    uint64
+	cleanupLogged      time.Time
 }
 
 // PaymentGateConfig configures the 402 payment gate.
@@ -88,6 +114,9 @@ type PaymentGateConfig struct {
 	HeaderAtHeight   func(uint32) ([]byte, error)
 	HeadersFresh     func(time.Time) bool
 	Logger           *slog.Logger
+	DataDir          string
+	replayFileOps    *directPaymentReplayFileOps
+	replayTicks      <-chan time.Time
 }
 
 // NewPaymentGate creates a spec-compliant x402 payment gate.
@@ -106,7 +135,7 @@ func NewPaymentGate(cfg PaymentGateConfig) *PaymentGate {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &PaymentGate{
+	pg := &PaymentGate{
 		priceSats:        cfg.PriceSats,
 		payeeScriptHex:   cfg.PayeeScriptHex,
 		arcClient:        cfg.ARCClient,
@@ -118,10 +147,19 @@ func NewPaymentGate(cfg PaymentGateConfig) *PaymentGate {
 		headerTip:        cfg.HeaderTip,
 		headerAtHeight:   cfg.HeaderAtHeight,
 		headersFresh:     cfg.HeadersFresh,
-		replays:          newPaymentReplaySet(directPaymentReplayWindow, directPaymentReplayCapacity, time.Now),
+		replays:          newPaymentReplaySet(directPaymentReplayWindow, directPaymentReplayCapacity, time.Now, cfg.HeaderTip),
 		recoveries:       newDirectPaymentRecoverySet(directPaymentReplayWindow, time.Now),
 		logger:           logger,
+		replayFileOps:    cfg.replayFileOps,
+		replayTicks:      cfg.replayTicks,
 	}
+	pg.openPaymentReplayStore(cfg.DataDir)
+	return pg
+}
+
+func (pg *PaymentGate) close() {
+	pg.closePaymentReplayStore()
+	pg.closeBRC121()
 }
 
 // priceForPath returns the per-endpoint price if configured, else the default.

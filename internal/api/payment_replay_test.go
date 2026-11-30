@@ -48,19 +48,72 @@ func TestPaymentReplaySetRefusesAcceptedAndInFlightTxids(t *testing.T) {
 	s.end(b, false)
 }
 
-func TestPaymentReplaySetForgetsAfterWindow(t *testing.T) {
+func TestPaymentReplaySetRetentionNeedsTimeAndTipAdvance(t *testing.T) {
 	now := time.Unix(1_700_000_000, 0)
-	s := newPaymentReplaySet(24*time.Hour, 10, func() time.Time { return now })
+	tip := uint32(800_000)
+	s := newPaymentReplaySet(directPaymentReplayWindow, 10, func() time.Time { return now }, func() uint32 { return tip })
 	a := replayTxID(1)
 	s.begin(a)
 	s.end(a, true)
-	now = now.Add(24*time.Hour - time.Second)
+	now = now.Add(directPaymentReplayWindow + time.Second)
+	tip += directPaymentReplayBlocks - 1
 	if s.begin(a) {
-		t.Fatal("a txid accepted less than the window ago must be refused")
+		t.Fatal("a payment must survive 24 hours when the tip advanced fewer than 290 blocks")
+	}
+	tip++
+	if !s.begin(a) {
+		t.Fatal("a payment older than 24 hours must expire after a 290-block tip advance")
+	}
+	s.end(a, false)
+}
+
+func TestPaymentReplaySetUnknownTipSurvivesUntilHardCeiling(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0)
+	tip := uint32(0)
+	s := newPaymentReplaySet(directPaymentReplayWindow, 10, func() time.Time { return now }, func() uint32 { return tip })
+	a := replayTxID(2)
+	s.begin(a)
+	s.end(a, true)
+	now = now.Add(directPaymentReplayCeiling - time.Second)
+	tip = 900_000
+	if s.begin(a) {
+		t.Fatal("an entry recorded with an unknown tip must survive until the hard ceiling")
 	}
 	now = now.Add(time.Second)
 	if !s.begin(a) {
-		t.Fatal("a txid accepted the window ago must be forgotten")
+		t.Fatal("an unknown-tip entry must expire at the hard ceiling")
+	}
+	s.end(a, false)
+}
+
+func TestPaymentReplaySetSlowHeadersExpireAtHardCeiling(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0)
+	tip := uint32(800_000)
+	s := newPaymentReplaySet(directPaymentReplayWindow, 10, func() time.Time { return now }, func() uint32 { return tip })
+	a := replayTxID(3)
+	s.begin(a)
+	s.end(a, true)
+	now = now.Add(directPaymentReplayCeiling)
+	if !s.begin(a) {
+		t.Fatal("a known-tip entry must expire at the 14-day ceiling even when headers stall")
+	}
+	s.end(a, false)
+}
+
+func TestPaymentReplayRestoreDropsExpiredBeforeApplyingCapacity(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0)
+	tip := uint32(800_000)
+	s := newPaymentReplaySet(directPaymentReplayWindow, 1, func() time.Time { return now }, func() uint32 { return tip })
+	old, current := replayTxID(10), replayTxID(11)
+	s.restore([]persistedPaymentReplay{
+		{txid: old, acceptedAt: now.Add(-directPaymentReplayCeiling), headerTip: tip},
+		{txid: current, acceptedAt: now, headerTip: tip},
+	})
+	if got := s.claim(current); got != replayAccepted {
+		t.Fatalf("current record restored as claim %d, want accepted", got)
+	}
+	if _, exists := s.accepted[old]; exists || s.size != 1 {
+		t.Fatalf("expired record consumed capacity: exists=%v size=%d", exists, s.size)
 	}
 }
 

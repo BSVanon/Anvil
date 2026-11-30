@@ -22,6 +22,9 @@ func (pg *PaymentGate) verifyDirectPayment(ctx context.Context, paymentHeader st
 }
 
 func (pg *PaymentGate) verifyDirectPaymentBound(ctx context.Context, paymentHeader string, payees []Payee, binding string) (receipt *X402Receipt, retErr error) {
+	if !pg.directPaymentReplayAvailable() {
+		return nil, errPaymentReplayUnavailable
+	}
 	if pg.arcClient == nil {
 		return nil, errDirectPaymentUnavailable
 	}
@@ -58,6 +61,15 @@ func (pg *PaymentGate) verifyDirectPaymentBound(ctx context.Context, paymentHead
 
 	txHash := tx.TxID()
 	txid := txHash.String()
+	if pg.brc121 != nil {
+		held, err := pg.brc121.walletHolds(ctx, txid)
+		if err != nil {
+			return nil, paymentOutcomeUncertain("the node wallet could not check whether this payment was already used")
+		}
+		if held {
+			return nil, errPaymentReplayed(txid)
+		}
+	}
 	previous, recordedPayees, mismatch, found := pg.recoveries.lookup(*txHash, binding)
 	if mismatch {
 		return nil, errPaymentReplayed(txid)
@@ -74,11 +86,13 @@ func (pg *PaymentGate) verifyDirectPaymentBound(ctx context.Context, paymentHead
 			return nil, errPaymentReplayed(txid)
 		}
 		if full {
-			switch pg.replays.claim(*txHash) {
+			switch pg.claimDirectReplay(*txHash) {
 			case replayAccepted, replayInFlight:
 				return nil, errPaymentReplayed(txid)
 			case replayClaimed:
-				pg.replays.end(*txHash, false)
+				pg.finishDirectReplay(*txHash, false)
+			case replayUnavailable:
+				return nil, errPaymentReplayUnavailable
 			}
 			return nil, errPaymentReplayFull
 		}
@@ -95,16 +109,18 @@ func (pg *PaymentGate) verifyDirectPaymentBound(ctx context.Context, paymentHead
 	// One transaction pays for one request, on either payment path
 	// (payment_replay.go). A same-binding collision is retryable while its
 	// winner is still deciding whether the transaction paid.
-	switch pg.replays.claim(*txHash) {
+	switch pg.claimDirectReplay(*txHash) {
 	case replayAccepted:
 		return nil, errPaymentReplayed(txid)
 	case replayInFlight:
 		return nil, paymentOutcomeUncertain("another request is still checking this payment")
 	case replayFull:
 		return nil, errPaymentReplayFull
+	case replayUnavailable:
+		return nil, errPaymentReplayUnavailable
 	}
 	accepted := false
-	defer func() { pg.replays.end(*txHash, accepted) }()
+	defer func() { pg.finishDirectReplay(*txHash, accepted) }()
 
 	// Verify every input's script and signature against the source output the
 	// client supplied (payment_direct_verify.go), before ARC is asked. The

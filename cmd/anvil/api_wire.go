@@ -133,6 +133,7 @@ func (rt *nodeRuntime) wireAPI() {
 		DataDir:            cfg.Node.DataDir,
 		Admin:              rt.adminConfig(),
 	})
+	rt.addCleanup(srv.Close)
 	adminPollDone := make(chan struct{})
 	rt.addCleanup(func() { close(adminPollDone) })
 	go func() {

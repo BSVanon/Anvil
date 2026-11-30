@@ -53,6 +53,7 @@ func newServerPaymentGate(cfg ServerConfig, resolver *TopicMonetizationResolver)
 		},
 		HeadersFresh: fresh,
 		Logger:       cfg.Logger,
+		DataDir:      cfg.DataDir,
 	})
 	if pg != nil { // nil when the node takes no payment
 		pg.clientKey = func(r *http.Request) string {

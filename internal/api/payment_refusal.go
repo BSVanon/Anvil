@@ -36,8 +36,10 @@ const (
 	// codePaymentReplayed: the payment's transaction already paid for a
 	// request, on either payment path (paymentReplaySet, payment_replay.go).
 	codePaymentReplayed = "ERR_PAYMENT_REPLAYED"
-	// codePaymentReplayFull (503): replay protection is full, so accepting a
-	// new transaction could make an accepted one replayable.
+	// codePaymentReplayFull (503): durable replay protection is full,
+	// unavailable, or closing, so accepting a new direct-payment transaction
+	// could make an accepted one replayable after a restart. BRC-121 uses the
+	// node wallet as its durable record and is not refused for store state.
 	codePaymentReplayFull = "ERR_PAYMENT_REPLAY_FULL"
 	// codePaymentTooOld: ARC reports the direct payment mined deeper than this
 	// node accepts, or at a depth it cannot work out (checkPaymentDepth,

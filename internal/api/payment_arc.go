@@ -59,8 +59,8 @@ func paymentNotAccepted(reason string) error {
 }
 
 // maxDirectPaymentDepth is the deepest a mined payment may be below this
-// node's header tip: 144 blocks, about the replay window at ten minutes per
-// block.
+// node's header tip. Replay retention waits for twice this 145-block
+// eligibility span after its acceptance tip (payment_replay.go).
 const maxDirectPaymentDepth = 144
 
 // maxPaymentMerklePathHex bounds ARC's BRC-74 proof before parsing it.

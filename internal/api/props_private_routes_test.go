@@ -130,7 +130,7 @@ func TestPrivateEnvelopePropertySSECredentialMatrix(t *testing.T) {
 				})
 				var brc map[string]string
 				var direct string
-				srv, _, brc, direct = replayPropertyServer(t)
+				srv, _, brc, direct, _ = replayPropertyServer(t)
 				switch kind {
 				case "direct":
 					headers[HeaderBSVPayment] = direct
