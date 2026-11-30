@@ -13,6 +13,7 @@ import (
 
 	"github.com/BSVanon/Anvil/internal/config"
 	"github.com/BSVanon/Anvil/internal/config/settings"
+	"github.com/BSVanon/Anvil/internal/txsource"
 	authhttp "github.com/bsv-blockchain/go-sdk/auth/clients/authhttp"
 	sdkwallet "github.com/bsv-blockchain/go-sdk/wallet"
 )
@@ -120,6 +121,65 @@ func TestRevokedMutationWaitingAtAdminLockCannotRestoreItself(t *testing.T) {
 	}
 	if contentServe.Value != "all" {
 		t.Fatalf("revoked caller changed content.serve: %#v", contentServe.Value)
+	}
+}
+
+func TestRevokedTxPutAfterBodyReadWritesNothing(t *testing.T) {
+	_, nodeHex, nodeWallet := newKeyWallet(t)
+	_, oldHex, oldWallet := newKeyWallet(t)
+	_, newHex, _ := newKeyWallet(t)
+	store, _, dataDir := newAdminSettingsStore(t, []string{oldHex}, "", "")
+	folder := filepath.Join(dataDir, "transactions")
+	if err := os.Mkdir(folder, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	srv := NewServer(ServerConfig{Wallet: nodeWallet, IdentityPub: nodeHex, AuthToken: "rotation-token", Admin: AdminConfig{
+		Settings: store, OperatorKeys: []string{oldHex},
+		TxFolder: folder, DataDir: dataDir, TxFolderMaxBytes: 1024,
+	}})
+	raw := adminTxTestRaw(23)
+	txid := txsource.TxID(raw)
+	reached, release := make(chan struct{}), make(chan struct{})
+	srv.admin.beforeTxReauth = func(request *http.Request) {
+		if request.URL.Path != "/admin/tx/"+txid {
+			return
+		}
+		close(reached)
+		<-release
+	}
+	type mutationResult struct {
+		status int
+		err    error
+	}
+	result := make(chan mutationResult, 1)
+	oldClient := directAdminClient(oldWallet, srv)
+	go func() {
+		response, err := oldClient.Fetch(context.Background(), "http://admin.invalid/admin/tx/"+txid, &authhttp.SimplifiedFetchRequestOptions{
+			Method: http.MethodPut, Headers: map[string]string{"Content-Type": "application/octet-stream"}, Body: raw,
+		})
+		if err != nil {
+			result <- mutationResult{err: err}
+			return
+		}
+		defer response.Body.Close()
+		_, _ = io.Copy(io.Discard, response.Body)
+		result <- mutationResult{status: response.StatusCode}
+	}()
+	<-reached
+	rotated := tokenAdminRequest(srv, http.MethodPatch, "/admin/settings", "rotation-token", `{"set":{"api.operator_keys":["`+newHex+`"]}}`)
+	if rotated.Code != http.StatusOK {
+		t.Fatalf("rotation = %d %s", rotated.Code, rotated.Body.String())
+	}
+	close(release)
+	got := <-result
+	if got.err != nil {
+		t.Fatal(got.err)
+	}
+	if got.status != http.StatusForbidden {
+		t.Fatalf("revoked PUT after body read = %d, want 403", got.status)
+	}
+	if _, err := os.Stat(filepath.Join(folder, txid+".tx")); !os.IsNotExist(err) {
+		t.Fatalf("revoked PUT wrote a transaction: %v", err)
 	}
 }
 

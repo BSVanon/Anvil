@@ -101,7 +101,7 @@ func releaseRouteClasses() map[string]releaseRouteClass {
 		"GET /topics/{topic...}", "GET /identity/{pubkey}")
 	add(operator, "DELETE /data", "POST /bootstrap/block/{blockHash}", "POST /mempool/watch",
 		"DELETE /mempool/watch", "POST /overlay/register", "POST /overlay/deregister", "POST /node/publish",
-		"/admin", "/admin/")
+		"/admin", "/admin/") // includes the complete /admin/ route set, including transaction-folder routes.
 	add(operatorOrPayment, "POST /broadcast", "POST /data")
 
 	add(identity, "/.well-known/auth", "/sendMessage", "/listMessages", "/acknowledgeMessage",

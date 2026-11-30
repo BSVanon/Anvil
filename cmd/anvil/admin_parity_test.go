@@ -15,6 +15,7 @@ import (
 	"github.com/BSVanon/Anvil/internal/config"
 	"github.com/BSVanon/Anvil/internal/config/settings"
 	"github.com/BSVanon/Anvil/internal/gateway"
+	"github.com/BSVanon/Anvil/internal/txsource"
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 )
 
@@ -147,4 +148,109 @@ func TestAdminRoutesMatchRealCLICommandPaths(t *testing.T) {
 			t.Fatalf("route runtime warnings = %#v, want empty daemon-only superset", route["runtime_warnings"])
 		}
 	})
+	t.Run("tx folder", func(t *testing.T) {
+		raw := cliTestTx(101)
+		for _, tc := range []struct {
+			name  string
+			max   int64
+			min   int64
+			raw   []byte
+			want  txsource.ResultStatus
+			setup func(t *testing.T, folder, txid string, raw []byte)
+		}{
+			{name: "written", max: 1024, raw: raw, want: txsource.StatusWritten},
+			{name: "exists", max: 1024, raw: raw, want: txsource.StatusExists, setup: putTxFolderParityFile},
+			{name: "repaired", max: 1024, raw: raw, want: txsource.StatusRepaired, setup: corruptTxFolderParityFile},
+			{name: "invalid", max: 1024, raw: []byte("not a transaction"), want: txsource.StatusInvalid},
+			{name: "too_large", max: 3, raw: raw, want: txsource.StatusTooLarge},
+			{name: "no_space", max: 1024, min: 1 << 62, raw: raw, want: txsource.StatusNoSpace},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				dataDir := t.TempDir()
+				routeFolder := filepath.Join(dataDir, "route")
+				cliFolder := filepath.Join(dataDir, "cli")
+				txid := txsource.TxID(tc.raw)
+				for _, folder := range []string{routeFolder, cliFolder} {
+					if err := os.Mkdir(folder, 0o750); err != nil {
+						t.Fatal(err)
+					}
+					if tc.setup != nil {
+						tc.setup(t, folder, txid, tc.raw)
+					}
+				}
+				route := api.NewServer(api.ServerConfig{AuthToken: "token", Admin: api.AdminConfig{
+					TxFolder: routeFolder, DataDir: dataDir, TxFolderMaxBytes: tc.max, TxFolderMinFreeBytes: tc.min,
+				}})
+				body := `{"txs":["` + hex.EncodeToString(tc.raw) + `"]}`
+				request := httptest.NewRequest(http.MethodPost, "/admin/tx", strings.NewReader(body))
+				request.Header.Set("X-Anvil-Auth", "token")
+				response := httptest.NewRecorder()
+				route.Handler().ServeHTTP(response, request)
+				if response.Code != http.StatusOK {
+					t.Fatalf("route add = %d %s", response.Code, response.Body.String())
+				}
+				var routeResults []txsource.PutResult
+				if err := json.Unmarshal(response.Body.Bytes(), &routeResults); err != nil || len(routeResults) != 1 {
+					t.Fatalf("decode route batch = %v: %s", err, response.Body.String())
+				}
+
+				input := filepath.Join(dataDir, "input.tx")
+				if err := os.WriteFile(input, tc.raw, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				value, err := runTxFolder([]string{"add", "-config", writeTxFolderCLIConfigWithMin(t, dataDir, cliFolder, tc.max, tc.min), input})
+				if err != nil {
+					t.Fatal(err)
+				}
+				cliResult := value.([]txsource.PutResult)
+				if len(cliResult) != 1 || !reflect.DeepEqual(routeResults[0], cliResult[0]) {
+					t.Fatalf("route add = %#v, CLI add = %#v", routeResults, cliResult)
+				}
+				if routeResults[0].Status != tc.want {
+					t.Fatalf("route and CLI status = %q, want %q", routeResults[0].Status, tc.want)
+				}
+				if tc.name == "too_large" && (routeResults[0].TxID != "" || cliResult[0].TxID != "") {
+					t.Fatalf("oversize txids = route %q, CLI %q; want empty", routeResults[0].TxID, cliResult[0].TxID)
+				}
+			})
+		}
+
+		dataDir := t.TempDir()
+		folder := filepath.Join(dataDir, "transactions")
+		if err := os.Mkdir(folder, 0o750); err != nil {
+			t.Fatal(err)
+		}
+		checkRaw := cliTestTx(103)
+		checkID := txsource.TxID(checkRaw)
+		if _, err := txsource.NewFolderWriter(folder, 1024, 0).Put(checkID, checkRaw); err != nil {
+			t.Fatal(err)
+		}
+		route := api.NewServer(api.ServerConfig{AuthToken: "token", Admin: api.AdminConfig{TxFolder: folder, DataDir: dataDir, TxFolderMaxBytes: 1024}})
+		configPath := writeTxFolderCLIConfig(t, dataDir, folder, 1024)
+		for _, tc := range []struct {
+			routePath string
+			cliArgs   []string
+		}{
+			{"/admin/tx/" + checkID, []string{"check", "-config", configPath, checkID}},
+			{"/admin/tx", []string{"list", "-config", configPath}},
+		} {
+			if got, want := adminRouteValue(t, route, "token", tc.routePath), cliJSONValue(t, func() { cmdTxFolder(tc.cliArgs) }); !reflect.DeepEqual(got, want) {
+				t.Fatalf("route %s = %#v, CLI = %#v", tc.routePath, got, want)
+			}
+		}
+	})
+}
+
+func putTxFolderParityFile(t *testing.T, folder, txid string, raw []byte) {
+	t.Helper()
+	if result, err := txsource.NewFolderWriter(folder, 1024, 0).Put(txid, raw); err != nil || result.Status != txsource.StatusWritten {
+		t.Fatalf("setup Put = %#v, %v", result, err)
+	}
+}
+
+func corruptTxFolderParityFile(t *testing.T, folder, txid string, _ []byte) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(folder, txid+".tx"), []byte("corrupt"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 }

@@ -11,8 +11,9 @@ import (
 )
 
 // PutBatch stores valid items and synchronizes its directory once after all
-// changes. Invalid items never create a temporary file.
-func (w *FolderWriter) PutBatch(items []PutItem) (results []PutResult, retErr error) {
+// changes. Invalid items never create a temporary file. If stop returns true
+// between items, results contains only the items already processed.
+func (w *FolderWriter) PutBatch(items []PutItem, stop func() bool) (results []PutResult, retErr error) {
 	if w == nil || w.dir == "" {
 		return nil, errors.New("txsource: folder writer is not configured")
 	}
@@ -27,28 +28,6 @@ func (w *FolderWriter) PutBatch(items []PutItem) (results []PutResult, retErr er
 		}
 	}
 
-	prepared := make([]PutResult, len(items))
-	valid := make([]bool, len(items))
-	for i, item := range items {
-		prepared[i] = PutResult{TxID: item.TxID}
-		switch {
-		case !ValidTxid(item.TxID):
-			prepared[i].Status = StatusInvalid
-		default:
-			err := verifyFolderWriteBytes(item.Raw, item.TxID, w.maxBytes)
-			switch {
-			case err == nil:
-				valid[i] = true
-			case errors.Is(err, errFolderWriteTooLarge):
-				prepared[i].Status = StatusTooLarge
-			case errors.Is(err, ErrMismatch):
-				prepared[i].Status = StatusMismatch
-			default:
-				prepared[i].Status = StatusInvalid
-			}
-		}
-	}
-
 	changed := false
 	defer func() {
 		if changed {
@@ -58,16 +37,37 @@ func (w *FolderWriter) PutBatch(items []PutItem) (results []PutResult, retErr er
 		}
 	}()
 	for i, item := range items {
-		if !valid[i] {
-			results = append(results, prepared[i])
+		if i > 0 && stop != nil && stop() {
+			return results, ErrBatchStopped
+		}
+		result := PutResult{TxID: item.TxID}
+		switch {
+		case int64(len(item.Raw)) > w.maxBytes:
+			result.Status = StatusTooLarge
+		case !ValidTxid(item.TxID):
+			result.Status = StatusInvalid
+		default:
+			err := verifyFolderWriteBytes(item.Raw, item.TxID, w.maxBytes)
+			switch {
+			case err == nil:
+			case errors.Is(err, errFolderWriteTooLarge):
+				result.Status = StatusTooLarge
+			case errors.Is(err, ErrMismatch):
+				result.Status = StatusMismatch
+			default:
+				result.Status = StatusInvalid
+			}
+		}
+		if result.Status != "" {
+			results = append(results, result)
 			continue
 		}
 		status, didChange, err := w.putVerified(item)
 		if err != nil {
 			return results, err
 		}
-		prepared[i].Status = status
-		results = append(results, prepared[i])
+		result.Status = status
+		results = append(results, result)
 		changed = changed || didChange
 	}
 	return results, nil

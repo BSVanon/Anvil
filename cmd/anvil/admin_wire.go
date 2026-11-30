@@ -30,6 +30,10 @@ func (rt *nodeRuntime) adminConfig() api.AdminConfig {
 		UpgradeStatus: func() (any, error) {
 			return automaticUpdateStatus(productionAutoUpdateDeps())
 		},
-		Restart: rt.requestRestart,
+		Restart:              rt.requestRestart,
+		TxFolder:             rt.cfg.Content.TxFolder,
+		DataDir:              rt.cfg.Node.DataDir,
+		TxFolderMaxBytes:     rt.cfg.Content.TxFolderMaxBytes,
+		TxFolderMinFreeBytes: rt.cfg.Content.TxFolderMinFreeBytes,
 	}
 }

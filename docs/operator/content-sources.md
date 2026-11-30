@@ -34,7 +34,7 @@ tx_folder_min_free_bytes = 1073741824
   temporary file.
 - **Permissions and writes.** The account the node runs as needs read access to this directory and
   its files. The node writes here only through the operator's `anvil txfolder` command or
-  the forthcoming operator admin API, only when the folder is inside its data directory, and always by
+  `PUT /admin/tx/{txid}` and `POST /admin/tx`, only when the folder is inside its data directory, and always by
   writing a temporary file and then atomically renaming it. When `anvil txfolder` is started as root,
   it drops to the non-root owner of `node.data_dir` before opening input files or doing any folder work;
   those input files therefore must be readable by that service account. A root-owned data directory is

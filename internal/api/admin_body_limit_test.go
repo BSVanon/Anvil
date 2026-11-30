@@ -1,17 +1,34 @@
 package api
 
 import (
+	"io"
 	"net/http"
+	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
 
+type repeatedAdminBody byte
+
+func (b repeatedAdminBody) Read(p []byte) (int, error) {
+	for i := range p {
+		p[i] = byte(b)
+	}
+	return len(p), nil
+}
+
 func TestEveryAdminBodyRouteRejectsOversizeBody(t *testing.T) {
 	store, _, dataDir := newAdminSettingsStore(t, nil, "", "")
+	folder := filepath.Join(dataDir, "transactions")
+	if err := os.Mkdir(folder, 0o750); err != nil {
+		t.Fatal(err)
+	}
 	srv := NewServer(ServerConfig{AuthToken: "token", Admin: AdminConfig{
 		Settings: store, RootSitesFile: filepath.Join(dataDir, "root.conf"),
 		OperatorSitesFile: filepath.Join(dataDir, "operator.conf"), RegistrationSitesFile: filepath.Join(dataDir, "registrations.conf"),
+		TxFolder: folder, DataDir: dataDir, TxFolderMaxBytes: 64,
 	}})
 	oversize := `"` + strings.Repeat("x", maxAdminJSONBody+1)
 	for _, test := range []struct {
@@ -26,9 +43,18 @@ func TestEveryAdminBodyRouteRejectsOversizeBody(t *testing.T) {
 		{"peer remove", http.MethodDelete, "/admin/peers"},
 		{"peer remove by identity", http.MethodDelete, "/admin/peers/" + strings.Repeat("0", 66)},
 		{"restart", http.MethodPost, "/admin/restart"},
+		{"transaction put", http.MethodPut, "/admin/tx/" + strings.Repeat("0", 64)},
+		{"transaction batch", http.MethodPost, "/admin/tx"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			response := tokenAdminRequest(srv, test.method, test.path, "token", oversize)
+			body := io.Reader(strings.NewReader(oversize))
+			if test.name == "transaction batch" {
+				body = io.MultiReader(strings.NewReader(`{"txs":["`), io.LimitReader(repeatedAdminBody('0'), maxAdminTxBatchBody+1))
+			}
+			request := httptest.NewRequest(test.method, test.path, body)
+			request.Header.Set("X-Anvil-Auth", "token")
+			response := httptest.NewRecorder()
+			srv.Handler().ServeHTTP(response, request)
 			if response.Code != http.StatusRequestEntityTooLarge {
 				t.Fatalf("status = %d, want 413: %s", response.Code, response.Body.String())
 			}

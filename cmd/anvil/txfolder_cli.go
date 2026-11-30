@@ -66,7 +66,7 @@ func runTxFolder(args []string) (any, error) {
 		if refusals != nil {
 			return refusals, nil
 		}
-		return w.PutBatch(items)
+		return w.PutBatch(items, nil)
 	case "check":
 		if *after != "" || *limit != 0 || len(fs.Args()) != 1 {
 			return nil, errors.New("usage: anvil txfolder check [-config path] TXID")

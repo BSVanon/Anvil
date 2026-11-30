@@ -56,6 +56,10 @@ custom = [{type="remote", provider_api_key="provider-secret-sentinel", client_tl
 	for _, path := range []string{"/admin/node", "/admin/settings", "/admin/sites", "/admin/peers", "/admin/upgrade", "/admin/doctor"} {
 		tokenCall("GET "+path, http.MethodGet, path, "", http.StatusOK)
 	}
+	tokenCall("GET tx list unconfigured", http.MethodGet, "/admin/tx", "", http.StatusConflict)
+	tokenCall("GET tx check unconfigured", http.MethodGet, "/admin/tx/"+strings.Repeat("0", 64), "", http.StatusConflict)
+	tokenCall("PUT tx unconfigured", http.MethodPut, "/admin/tx/"+strings.Repeat("0", 64), "", http.StatusConflict)
+	tokenCall("POST tx unconfigured", http.MethodPost, "/admin/tx", `{"txs":[]}`, http.StatusConflict)
 	tokenCall("PATCH settings", http.MethodPatch, "/admin/settings", `{"set":{"content.serve":"off"}}`, http.StatusOK)
 	tokenCall("POST restart", http.MethodPost, "/admin/restart", "", http.StatusAccepted)
 	tokenCall("POST site", http.MethodPost, "/admin/sites", `{"entry":"added.invalid"}`, http.StatusCreated)
@@ -76,6 +80,10 @@ custom = [{type="remote", provider_api_key="provider-secret-sentinel", client_tl
 	tokenCall("404", http.MethodDelete, "/admin/sites/missing.invalid", "", http.StatusNotFound)
 	tokenCall("409", http.MethodDelete, "/admin/sites/root.invalid", "", http.StatusConflict)
 	tokenCall("413", http.MethodPost, "/admin/restart", strings.Repeat("x", maxAdminJSONBody+1), http.StatusRequestEntityTooLarge)
+	tokenCall("400 tx", http.MethodPost, "/admin/tx", `{"txs":["bad"]}`, http.StatusBadRequest)
+	limited, _ := newAdminTxServer(t, tokenSentinel, 1)
+	limitedResponse := tokenAdminRequest(limited, http.MethodPut, "/admin/tx/"+strings.Repeat("0", 64), tokenSentinel, "xx")
+	check("413 tx", limitedResponse.Code, limitedResponse.Body.String(), limitedResponse.Header(), http.StatusRequestEntityTooLarge)
 
 	failing := NewServer(ServerConfig{AuthToken: tokenSentinel, Admin: AdminConfig{
 		UpgradeStatus: func() (any, error) { return nil, fmt.Errorf("provider failed: %s", providerSentinel) },

@@ -17,5 +17,9 @@ func (s *Server) buildAdminMux() *http.ServeMux {
 	mux.HandleFunc("DELETE /admin/peers/{identity}", s.handleAdminPeersRemove)
 	mux.HandleFunc("GET /admin/upgrade", s.handleAdminUpgrade)
 	mux.HandleFunc("GET /admin/doctor", s.handleAdminDoctor)
+	mux.HandleFunc("PUT /admin/tx/{txid}", s.handleAdminTxPut)
+	mux.HandleFunc("POST /admin/tx", s.handleAdminTxPost)
+	mux.HandleFunc("GET /admin/tx/{txid}", s.handleAdminTxCheck)
+	mux.HandleFunc("GET /admin/tx", s.handleAdminTxList)
 	return mux
 }

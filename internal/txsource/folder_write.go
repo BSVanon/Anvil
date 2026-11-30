@@ -32,6 +32,7 @@ const (
 
 var (
 	ErrBatchTooLarge        = errors.New("txsource: folder batch exceeds its limit")
+	ErrBatchStopped         = errors.New("txsource: folder batch stopped")
 	ErrInvalidTxID          = errors.New("txsource: invalid txid")
 	ErrFolderOutsideDataDir = errors.New("tx_folder not writable by the node")
 )
@@ -75,10 +76,23 @@ type FolderWriter struct {
 	beforeExistingOpen func() error
 }
 
+// FolderWriterOption replaces a writer filesystem boundary when embedding the
+// writer in a host with its own filesystem implementation.
+type FolderWriterOption func(*FolderWriter)
+
+// WithDirectorySync replaces the directory synchronization operation.
+func WithDirectorySync(syncDir func(string) error) FolderWriterOption {
+	return func(w *FolderWriter) {
+		if syncDir != nil {
+			w.syncDir = syncDir
+		}
+	}
+}
+
 // NewFolderWriter builds a writer that uses the folder reader's filename,
 // size, and byte-verification rules. minFree is the required available space.
-func NewFolderWriter(dir string, maxBytes int64, minFree uint64) *FolderWriter {
-	return &FolderWriter{
+func NewFolderWriter(dir string, maxBytes int64, minFree uint64, options ...FolderWriterOption) *FolderWriter {
+	w := &FolderWriter{
 		dir:       dir,
 		maxBytes:  maxBytes,
 		minFree:   minFree,
@@ -86,12 +100,16 @@ func NewFolderWriter(dir string, maxBytes int64, minFree uint64) *FolderWriter {
 		freeBytes: availableBytes,
 		syncDir:   fsutil.SyncDir,
 	}
+	for _, option := range options {
+		option(w)
+	}
+	return w
 }
 
 // Put stores one verified transaction and synchronizes the directory once if
 // it changes. It has the same result as a one-item PutBatch.
 func (w *FolderWriter) Put(txid string, raw []byte) (PutResult, error) {
-	results, err := w.PutBatch([]PutItem{{TxID: txid, Raw: raw}})
+	results, err := w.PutBatch([]PutItem{{TxID: txid, Raw: raw}}, nil)
 	if len(results) == 0 {
 		return PutResult{TxID: txid}, err
 	}

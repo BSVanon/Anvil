@@ -86,7 +86,7 @@ func TestFolderWriterBatchSyncsOnce(t *testing.T) {
 		{TxID: wrongID, Raw: writerTestTx(7)},
 		{TxID: "invalid", Raw: first},
 		{TxID: corruptID, Raw: corrupt},
-	})
+	}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,7 +126,7 @@ func TestFolderWriterBatchStatusesAndLimits(t *testing.T) {
 		{TxID: realTxid(writerTestTx(11)), Raw: writerTestTx(12)},
 		{TxID: realTxid([]byte("oversize")), Raw: []byte("oversize transaction body")},
 		{TxID: realTxid(noSpace), Raw: noSpace},
-	})
+	}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,10 +142,10 @@ func TestFolderWriterBatchStatusesAndLimits(t *testing.T) {
 			t.Fatalf("result %d status = %q, want %q", i, got[i].Status, status)
 		}
 	}
-	if _, err := w.PutBatch(make([]PutItem, BatchMaxItems+1)); !errors.Is(err, ErrBatchTooLarge) {
+	if _, err := w.PutBatch(make([]PutItem, BatchMaxItems+1), nil); !errors.Is(err, ErrBatchTooLarge) {
 		t.Fatalf("item cap error = %v, want %v", err, ErrBatchTooLarge)
 	}
-	if _, err := w.PutBatch([]PutItem{{Raw: make([]byte, BatchMaxBytes+1)}}); !errors.Is(err, ErrBatchTooLarge) {
+	if _, err := w.PutBatch([]PutItem{{Raw: make([]byte, BatchMaxBytes+1)}}, nil); !errors.Is(err, ErrBatchTooLarge) {
 		t.Fatalf("byte cap error = %v, want %v", err, ErrBatchTooLarge)
 	}
 }
@@ -166,7 +166,7 @@ func TestFolderWriterSyncsPartialBatchAndChecksExistingBeforeSpace(t *testing.T)
 		got, err := w.PutBatch([]PutItem{
 			{TxID: realTxid(first), Raw: first},
 			{TxID: realTxid(second), Raw: second},
-		})
+		}, nil)
 		if err == nil {
 			t.Fatal("PutBatch succeeded after free-space error")
 		}

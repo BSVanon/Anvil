@@ -27,6 +27,10 @@ type AdminConfig struct {
 	GatewayAPIHost        string
 	UpgradeStatus         func() (any, error)
 	Restart               func()
+	TxFolder              string
+	DataDir               string
+	TxFolderMaxBytes      int64
+	TxFolderMinFreeBytes  int64
 }
 
 type operatorKeySnapshot struct {
@@ -46,13 +50,20 @@ type adminState struct {
 	overlayState    adminOverlayState
 	overlayKnown    bool
 	beforeAdminMu   func(*http.Request)
+	txWriteSlot     chan struct{}
+	beforeTxReauth  func(*http.Request)
+	beforeTxStop    func(*http.Request)
+	txSyncDir       func(string) error
 	reloadMu        sync.RWMutex
 	siteReload      func()
 }
 
 func newAdminState(cfg AdminConfig) *adminState {
 	cfg.Warnings = append([]string(nil), cfg.Warnings...)
-	a := &adminState{cfg: cfg, configWarnings: append([]string(nil), cfg.Warnings...)}
+	a := &adminState{
+		cfg: cfg, configWarnings: append([]string(nil), cfg.Warnings...),
+		txWriteSlot: make(chan struct{}, 1),
+	}
 	a.replaceOperatorKeys(cfg.OperatorKeys)
 	return a
 }
