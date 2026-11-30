@@ -100,6 +100,10 @@ func (w certificateClientWallet) ProveCertificate(ctx context.Context, args wall
 }
 
 func certificateTestServer(t *testing.T) (*Server, wallet.Interface, string) {
+	return certificateTestServerWithCertificates(t, 1)
+}
+
+func certificateTestServerWithCertificates(t *testing.T, certificateCount int) (*Server, wallet.Interface, string) {
 	t.Helper()
 	certifier, err := ec.NewPrivateKey()
 	if err != nil {
@@ -120,7 +124,9 @@ func certificateTestServer(t *testing.T) (*Server, wallet.Interface, string) {
 	}
 	certificateWallet := wallet.NewTestWallet(t, clientKey)
 	manager := testcertificates.NewManager(t, certificateWallet)
-	manager.CertificateForTest().WithType("anvil membership").WithFieldValue("role", "member").IssueWithCertifier(certifier)
+	for range certificateCount {
+		manager.CertificateForTest().WithType("anvil membership").WithFieldValue("role", "member").IssueWithCertifier(certifier)
+	}
 	clientWallet := certificateClientWallet{Interface: baseWallet, certificates: certificateWallet}
 	registrationPath := filepath.Join(t.TempDir(), "gateway-registrations.conf")
 	srv, _ := buildTestServerBRC31(t, func(nodeWallet wallet.Interface) CertificateAdmission {

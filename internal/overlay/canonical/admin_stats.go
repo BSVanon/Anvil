@@ -1,6 +1,8 @@
 package canonical
 
 import (
+	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/json"
 	"net/http"
 	"strings"
@@ -18,6 +20,10 @@ type AdminStatsData struct {
 	Network        string   `json:"network"`
 	TopicManagers  []string `json:"topicManagers"`
 	LookupServices []string `json:"lookupServices"`
+}
+
+func bearerTokenDigest(token string) [sha256.Size]byte {
+	return sha256.Sum256([]byte(token))
 }
 
 func registerAdminStats(mux *http.ServeMux, cfg Config) {
@@ -62,7 +68,9 @@ func bearerAuthOK(r *http.Request, wantToken string) bool {
 	if !strings.HasPrefix(auth, prefix) {
 		return false
 	}
-	return auth[len(prefix):] == wantToken
+	candidateDigest := bearerTokenDigest(auth[len(prefix):])
+	wantDigest := bearerTokenDigest(wantToken)
+	return subtle.ConstantTimeCompare(candidateDigest[:], wantDigest[:]) == 1
 }
 
 // writeStructuredError is the canonical error envelope shape used by

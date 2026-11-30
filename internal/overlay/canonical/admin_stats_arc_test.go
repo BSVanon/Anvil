@@ -2,6 +2,7 @@ package canonical
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -9,6 +10,21 @@ import (
 	"strings"
 	"testing"
 )
+
+func TestAdminStatsBearerComparisonHashesDifferentLengths(t *testing.T) {
+	configured := "canonical-admin-token"
+	wantDigest := sha256.Sum256([]byte(configured))
+	if got := bearerTokenDigest(configured); got != wantDigest {
+		t.Fatalf("bearer token digest = %x, want SHA-256 %x", got, wantDigest)
+	}
+	for _, candidate := range []string{"x", configured + "x"} {
+		req := httptest.NewRequest(http.MethodGet, "/admin/stats", nil)
+		req.Header.Set("Authorization", "Bearer "+candidate)
+		if bearerAuthOK(req, configured) {
+			t.Fatalf("different-length bearer %q authenticated", candidate)
+		}
+	}
+}
 
 func TestAdminStats_NoAuth_401(t *testing.T) {
 	h := New(Config{

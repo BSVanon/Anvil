@@ -121,7 +121,9 @@ func (g *Guard) TrustProxy(trust bool, hops int) {
 // keyOf is the key of r's client, or false when r's chosen address is the
 // TCP peer address itself (not one trust_proxy took from X-Forwarded-For)
 // and that address may stand for many clients (clientkey.Shared), whose
-// requests only the node's own limits count. A key trust_proxy took from
+// requests only the node's own limits count. This is only an on-host or
+// on-LAN caller with no trusted X-Forwarded-For; the handshake body cap bounds
+// the reservation it can hold. A key trust_proxy took from
 // X-Forwarded-For never falls back this way, forged private or loopback or
 // not: it is the client's own word, and lifting the cap on it would let any
 // direct client escape by claiming one. Either

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"crypto/sha256"
 	"crypto/subtle"
 	"net/http"
 	"sync"
@@ -10,16 +11,20 @@ import (
 	"github.com/BSVanon/Anvil/internal/envelope"
 )
 
-// matchesOperatorToken does an exact, constant-time comparison of candidate
-// against this node's configured operator token. Returns false immediately
-// (no ConstantTimeCompare call at all) when candidate is empty or no token
-// is configured — only a WRONG-but-present candidate needs the comparison
-// itself to run in constant time, so an absent header costs nothing extra.
+func operatorTokenDigest(token string) [sha256.Size]byte {
+	return sha256.Sum256([]byte(token))
+}
+
+// matchesOperatorToken does an exact, constant-time comparison of SHA-256
+// digests, so a wrong length is no faster than a wrong byte. Returns false
+// immediately when candidate is empty or no token is configured.
 func (s *Server) matchesOperatorToken(candidate string) bool {
 	if s.authToken == "" || candidate == "" {
 		return false
 	}
-	return subtle.ConstantTimeCompare([]byte(candidate), []byte(s.authToken)) == 1
+	candidateDigest := operatorTokenDigest(candidate)
+	configuredDigest := operatorTokenDigest(s.authToken)
+	return subtle.ConstantTimeCompare(candidateDigest[:], configuredDigest[:]) == 1
 }
 
 // isOperatorToken reports whether r carries this node's operator token via

@@ -13,7 +13,7 @@ import (
 
 const (
 	maxBRC31DefaultBody   int64 = 64 << 10
-	maxBRC31HandshakeBody int64 = 1 << 20
+	maxBRC31HandshakeBody int64 = 64 << 10
 	maxAdminBRC31TxBody   int64 = 32 << 20
 
 	// brc31BodyExpansion covers the live request-body copies held by the

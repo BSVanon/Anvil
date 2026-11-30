@@ -1,10 +1,25 @@
 package api
 
 import (
+	"crypto/sha256"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 )
+
+func TestOperatorTokenComparisonHashesDifferentLengths(t *testing.T) {
+	configured := "configured-operator-token"
+	wantDigest := sha256.Sum256([]byte(configured))
+	if got := operatorTokenDigest(configured); got != wantDigest {
+		t.Fatalf("operator token digest = %x, want SHA-256 %x", got, wantDigest)
+	}
+	s := &Server{authToken: configured}
+	for _, candidate := range []string{"x", configured + "x"} {
+		if s.matchesOperatorToken(candidate) {
+			t.Fatalf("different-length token %q authenticated", candidate)
+		}
+	}
+}
 
 // TestEitherOperatorHeaderAuthenticates: a request authenticates if EITHER
 // X-Anvil-Auth or Authorization: Bearer carries the right token — not just

@@ -1,39 +1,55 @@
 package api
 
 import (
+	"crypto/sha256"
+	"errors"
+	"io"
+	"log/slog"
 	"os"
-	"time"
 )
+
+const maxAdminOverlayBytes int64 = 1 << 20
+
+var errAdminOverlayTooLarge = errors.New("settings overlay is too large")
 
 type adminOverlayState struct {
 	exists bool
-	size   int64
-	mtime  time.Time
+	hash   [sha256.Size]byte
 }
 
-func statAdminOverlay(path string) (adminOverlayState, error) {
-	info, err := os.Stat(path)
+// readAdminOverlayState identifies a generation by its bytes, not filesystem
+// metadata: a CLI may replace an equal-size file inside a coarse mtime tick.
+func readAdminOverlayState(path string) (adminOverlayState, error) {
+	file, err := os.Open(path)
 	if os.IsNotExist(err) {
 		return adminOverlayState{}, nil
 	}
 	if err != nil {
 		return adminOverlayState{}, err
 	}
-	return adminOverlayState{exists: true, size: info.Size(), mtime: info.ModTime()}, nil
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, maxAdminOverlayBytes+1))
+	if err != nil {
+		return adminOverlayState{}, err
+	}
+	if int64(len(data)) > maxAdminOverlayBytes {
+		return adminOverlayState{}, errAdminOverlayTooLarge
+	}
+	return adminOverlayState{exists: true, hash: sha256.Sum256(data)}, nil
 }
 
 // PollAdminOperatorKeys performs the daemon's five-second overlay check. The
-// common path only stats the file; parsing and snapshot publication happen
-// only after mtime or size changes. A bad generation never replaces the last
-// good authorization snapshot.
+// common path hashes the bounded file; parsing and snapshot publication happen
+// only after content changes. A bad generation never replaces the last good
+// authorization snapshot.
 func (s *Server) PollAdminOperatorKeys() {
 	a := s.admin
 	if a.cfg.Settings == nil || a.cfg.SettingsOverlayFile == "" {
 		return
 	}
-	observed, err := statAdminOverlay(a.cfg.SettingsOverlayFile)
+	observed, err := readAdminOverlayState(a.cfg.SettingsOverlayFile)
 	if err != nil {
-		a.setOverlayWarning("settings: cannot inspect settings.toml; live operator keys unchanged")
+		s.noteAdminOverlayReadWarning(err)
 		return
 	}
 
@@ -42,12 +58,12 @@ func (s *Server) PollAdminOperatorKeys() {
 		a.adminMu.Unlock()
 		return
 	}
-	// Restat after taking adminMu so a concurrent API patch cannot let an
+	// Re-read after taking adminMu so a concurrent API patch cannot let an
 	// older parsed generation publish after its new key snapshot.
-	observed, err = statAdminOverlay(a.cfg.SettingsOverlayFile)
+	observed, err = readAdminOverlayState(a.cfg.SettingsOverlayFile)
 	if err != nil {
 		a.adminMu.Unlock()
-		a.setOverlayWarning("settings: cannot inspect settings.toml; live operator keys unchanged")
+		s.noteAdminOverlayReadWarning(err)
 		return
 	}
 	if a.overlayKnown && observed == a.overlayState && !a.hasOverlayWarning() {
@@ -73,6 +89,21 @@ func (s *Server) PollAdminOperatorKeys() {
 	a.adminMu.Unlock()
 }
 
+func (s *Server) noteAdminOverlayReadWarning(err error) {
+	warning := "settings: cannot inspect settings.toml; live operator keys unchanged"
+	if errors.Is(err, errAdminOverlayTooLarge) {
+		warning = "settings: settings.toml is too large; live operator keys unchanged"
+	}
+	if !s.admin.setOverlayWarning(warning) {
+		return
+	}
+	logger := s.logger
+	if logger == nil {
+		logger = slog.Default()
+	}
+	logger.Warn("operator key overlay reload refused", "reason", warning)
+}
+
 func (a *adminState) recordWarning(warning string) {
 	a.warningsMu.Lock()
 	defer a.warningsMu.Unlock()
@@ -84,10 +115,12 @@ func (a *adminState) recordWarning(warning string) {
 	a.runtimeWarnings = append(a.runtimeWarnings, warning)
 }
 
-func (a *adminState) setOverlayWarning(warning string) {
+func (a *adminState) setOverlayWarning(warning string) bool {
 	a.warningsMu.Lock()
+	changed := a.overlayWarning != warning
 	a.overlayWarning = warning
 	a.warningsMu.Unlock()
+	return changed
 }
 
 func (a *adminState) clearOverlayWarning() {
