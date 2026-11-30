@@ -62,7 +62,7 @@ func (h *Handlers) submitBEEF(w http.ResponseWriter, r *http.Request, topics []s
 	}
 	beefBytes, offChain, err := splitOffChainValues(body, r.Header.Get("x-includes-off-chain-values"))
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid off-chain values prefix: "+err.Error())
+		writePublicError(w, http.StatusBadRequest, "invalid off-chain values prefix", err)
 		return
 	}
 	deadline := time.Now().Add(h.submitTimeout())
@@ -84,7 +84,7 @@ func (h *Handlers) submitBEEF(w http.ResponseWriter, r *http.Request, topics []s
 	steak, err := h.Engine.SubmitParsedBeef(ctx, sub.Beef, sub.Txid, topics, sub.Atomic, offChain, engine.SubmitModeCurrent, sub.OnSteakReady(nil))
 	sub.Done()
 	if err != nil {
-		writeError(w, submitErrorStatus(err), "submit failed: "+err.Error())
+		writePublicError(w, submitErrorStatus(err), "submit failed", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, canonicalSteak(steak))
@@ -131,30 +131,40 @@ func writeGuardError(w http.ResponseWriter, r *http.Request, err error, prefix s
 	switch {
 	case errors.Is(err, routeguard.ErrTooComplex):
 		refusallog.Log(r, http.StatusBadRequest, refusallog.ReasonTooComplex)
-		writeJSON(w, http.StatusBadRequest, errorEnvelope{Status: "error", Code: beefscan.Code, Message: prefix + err.Error()})
+		logPublicError(http.StatusBadRequest, err)
+		writeJSON(w, http.StatusBadRequest, errorEnvelope{Status: "error", Code: beefscan.Code, Message: prefix + publicErrorMessage(err, "BEEF too complex")})
 	case errors.Is(err, routeguard.ErrMalformedScript):
 		refusallog.Log(r, http.StatusBadRequest, refusallog.ReasonMalformedScript)
-		writeJSON(w, http.StatusBadRequest, errorEnvelope{Status: "error", Code: routeguard.MalformedScriptCode, Message: prefix + err.Error()})
+		logPublicError(http.StatusBadRequest, err)
+		writeJSON(w, http.StatusBadRequest, errorEnvelope{Status: "error", Code: routeguard.MalformedScriptCode, Message: prefix + publicErrorMessage(err, "malformed script")})
+	case errors.Is(err, routeguard.ErrExpectedBEEF):
+		refusallog.Log(r, http.StatusBadRequest, refusallog.ReasonRefusedBEEF)
+		writePublicError(w, http.StatusBadRequest, prefix+"expected BEEF; a raw transaction cannot be verified", err)
+	case errors.Is(err, routeguard.ErrUnbacked):
+		refusallog.Log(r, http.StatusBadRequest, refusallog.ReasonRefusedBEEF)
+		writePublicError(w, http.StatusBadRequest, prefix+"BEEF input ancestry is missing; extended format alone is not accepted", err)
 	case errors.Is(err, routeguard.ErrMalformed):
 		refusallog.Log(r, http.StatusBadRequest, refusallog.ReasonRefusedBEEF)
-		writeError(w, http.StatusBadRequest, prefix+err.Error())
+		writePublicError(w, http.StatusBadRequest, prefix+"invalid BEEF", err)
 	case errors.Is(err, routeguard.ErrValidationBudget):
 		refusallog.Log(r, http.StatusUnprocessableEntity, refusallog.ReasonValidationBudget)
-		writeJSON(w, http.StatusUnprocessableEntity, errorEnvelope{Status: "error", Code: routeguard.ValidationBudgetCode, Message: prefix + err.Error()})
+		logPublicError(http.StatusUnprocessableEntity, err)
+		writeJSON(w, http.StatusUnprocessableEntity, errorEnvelope{Status: "error", Code: routeguard.ValidationBudgetCode, Message: prefix + publicErrorMessage(err, "validation timed out")})
 	case errors.Is(err, routeguard.ErrBusy):
 		refusallog.Log(r, http.StatusServiceUnavailable, refusallog.ReasonBusy)
 		routeguard.SetRetryAfter(w)
-		writeError(w, http.StatusServiceUnavailable, err.Error())
+		writePublicError(w, http.StatusServiceUnavailable, publicErrorMessage(err, "node busy"), err)
 	case errors.Is(err, routeguard.ErrReadTimeout):
 		refusallog.Log(r, http.StatusRequestTimeout, refusallog.ReasonSlowBody)
-		writeError(w, http.StatusRequestTimeout, err.Error())
+		writePublicError(w, http.StatusRequestTimeout, publicErrorMessage(err, "request body timed out"), err)
 	case errors.Is(err, context.DeadlineExceeded):
-		writeError(w, submitErrorStatus(err), prefix+err.Error())
+		writePublicError(w, submitErrorStatus(err), prefix+"submit timed out", err)
 	case errors.Is(err, engine.ErrUnknownTopic):
 		refusallog.Log(r, http.StatusBadRequest, refusallog.ReasonOtherGuardError)
-		writeError(w, http.StatusBadRequest, prefix+err.Error())
+		writePublicError(w, http.StatusBadRequest, prefix+"unknown topic", err)
 	default:
 		refusallog.Log(r, http.StatusBadRequest, refusallog.ReasonInvalidTransaction)
-		writeJSON(w, http.StatusBadRequest, errorEnvelope{Status: "error", Code: invalidTransactionCode, Message: prefix + err.Error()})
+		logPublicError(http.StatusBadRequest, err)
+		writeJSON(w, http.StatusBadRequest, errorEnvelope{Status: "error", Code: invalidTransactionCode, Message: prefix + "invalid transaction"})
 	}
 }

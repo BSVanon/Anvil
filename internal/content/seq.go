@@ -5,10 +5,13 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/BSVanon/Anvil/internal/publicerr"
 )
 
 // The mirror headers a versioned response carries: the origin asked for
@@ -26,10 +29,10 @@ const (
 var (
 	// ErrNotTracked is a VersionResolver's answer for an origin this node
 	// does not track.
-	ErrNotTracked = errors.New("origin not tracked by this node")
+	ErrNotTracked = publicerr.New("origin not tracked by this node")
 	// ErrNoVersion is its answer for a version number the origin does not
 	// have (yet).
-	ErrNoVersion = errors.New("no such version of this origin")
+	ErrNoVersion = publicerr.New("no such version of this origin")
 )
 
 // VersionResolver resolves a tracked origin's spend locations: seq 0 is the
@@ -89,7 +92,7 @@ func (s *Server) serveVersion(w http.ResponseWriter, r *http.Request, rawLocator
 	}
 	h := s.versions.Load()
 	if h == nil {
-		http.Error(w, ErrNotTracked.Error(), http.StatusNotFound)
+		http.Error(w, publicerr.Message(ErrNotTracked, "origin not tracked"), http.StatusNotFound)
 		return
 	}
 	resolved, err := h.r.ResolveVersionAt(locator, seq)
@@ -99,9 +102,11 @@ func (s *Server) serveVersion(w http.ResponseWriter, r *http.Request, rawLocator
 	}
 	switch {
 	case errors.Is(err, ErrNotTracked), errors.Is(err, ErrNoVersion):
-		http.Error(w, err.Error(), http.StatusNotFound)
+		slog.Debug("content version not found", "error", err)
+		http.Error(w, publicerr.Message(err, "version not found"), http.StatusNotFound)
 		return
 	case err != nil:
+		slog.Warn("content version lookup failed", "error", err)
 		http.Error(w, "version lookup failed", http.StatusBadGateway)
 		return
 	}
@@ -112,7 +117,18 @@ func (s *Server) serveVersion(w http.ResponseWriter, r *http.Request, rawLocator
 	txid, vout, _ := strings.Cut(resolved.ContentOutpoint, "_")
 	insc, status, err := s.inscriptionAt(r.Context(), txid, vout)
 	if err != nil {
-		http.Error(w, err.Error(), status)
+		fallback := "inscription not found"
+		if status >= http.StatusInternalServerError {
+			fallback = "fetch failed"
+			slog.Warn("content version fetch failed", "error", err)
+		} else {
+			slog.Debug("content version inscription not found", "error", err)
+		}
+		if status == http.StatusNotFound {
+			writeContentNotFound(w, status, vout)
+		} else {
+			http.Error(w, publicerr.Message(err, fallback), status)
+		}
 		return
 	}
 	w.Header().Set("Content-Type", defaultContentType(insc.ContentType))

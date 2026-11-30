@@ -10,6 +10,7 @@ import (
 
 	"github.com/BSVanon/Anvil/internal/beefnorm"
 	"github.com/BSVanon/Anvil/internal/beefscan"
+	"github.com/BSVanon/Anvil/internal/publicerr"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
 	"github.com/bsv-blockchain/go-sdk/chainhash"
 	"github.com/bsv-blockchain/go-sdk/overlay"
@@ -36,10 +37,15 @@ var (
 	// disagree, or an input whose spent output only the extended format
 	// supplies. The route answers 400.
 	ErrMalformed = beefnorm.ErrRefused
+	// ErrExpectedBEEF identifies bytes that parsed as a raw transaction rather
+	// than a BEEF envelope. ErrUnbacked identifies an input backed only by
+	// Extended Format metadata. Both errors also wrap ErrMalformed.
+	ErrExpectedBEEF = beefnorm.ErrExpectedBEEF
+	ErrUnbacked     = beefnorm.ErrUnbacked
 
 	// ErrValidationBudget means the scripts did not verify within
 	// VerifyBudget.
-	ErrValidationBudget = errors.New("transaction scripts did not verify within the validation budget")
+	ErrValidationBudget = publicerr.New("transaction scripts did not verify within the validation budget")
 )
 
 // Submit is one BEEF submit the guard has parsed, normalized and verified,

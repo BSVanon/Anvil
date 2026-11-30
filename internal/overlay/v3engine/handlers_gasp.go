@@ -66,7 +66,7 @@ func (h *Handlers) RequestSyncResponse(w http.ResponseWriter, r *http.Request) {
 	defer t.Close()
 	var req gasp.InitialRequest
 	if err := json.Unmarshal(body, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
+		writePublicError(w, http.StatusBadRequest, "invalid JSON", err)
 		return
 	}
 	if req.Limit == 0 || req.Limit > maxGASPSyncOutputs {
@@ -77,7 +77,7 @@ func (h *Handlers) RequestSyncResponse(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	resp, err := h.Engine.ProvideForeignSyncResponse(ctx, &req, topic)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		writePublicError(w, http.StatusInternalServerError, "sync response failed", err)
 		return
 	}
 	// Canonical: gasp.InitialResponse has UTXOList []*gasp.Output and
@@ -93,7 +93,7 @@ func (h *Handlers) RequestSyncResponse(w http.ResponseWriter, r *http.Request) {
 	}
 	encoded, err := json.Marshal(resp)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "encode sync response: "+err.Error())
+		writePublicError(w, http.StatusInternalServerError, "encode sync response failed", err)
 		return
 	}
 	if len(encoded) > maxGASPSyncResponseBytes {
@@ -132,7 +132,7 @@ func (h *Handlers) RequestForeignGASPNode(w http.ResponseWriter, r *http.Request
 	defer t.Close()
 	var req gasp.NodeRequest
 	if err := json.Unmarshal(body, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
+		writePublicError(w, http.StatusBadRequest, "invalid JSON", err)
 		return
 	}
 	if req.GraphID == nil {
@@ -160,7 +160,7 @@ func (h *Handlers) RequestForeignGASPNode(w http.ResponseWriter, r *http.Request
 			writeError(w, http.StatusNotFound, "node not found")
 			return
 		}
-		writeError(w, http.StatusInternalServerError, err.Error())
+		writePublicError(w, http.StatusInternalServerError, "node lookup failed", err)
 		return
 	}
 	if node == nil {

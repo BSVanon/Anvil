@@ -50,7 +50,7 @@ func (pg *PaymentGate) acceptBRC121(ctx context.Context, h http.Header, price in
 		return nil, err
 	}
 	if err := verifyDirectPaymentInputs(p.tx); err != nil {
-		return nil, brc121Refuse(codeBRC121Unverifiable, err.Error())
+		return nil, brc121Refuse(codeBRC121Unverifiable, "the payment inputs could not be verified", err)
 	}
 	if err := b.verifyProofs(ctx, p.atomic); err != nil {
 		return nil, err
@@ -61,24 +61,25 @@ func (pg *PaymentGate) acceptBRC121(ctx context.Context, h http.Header, price in
 	// (payment_replay.go); the claim is kept only for a recorded payment.
 	switch pg.replays.claim(p.txid) {
 	case replayAccepted:
-		return nil, brc121Refuse(codeBRC121Replayed, errPaymentReplayed(p.txid.String()).Error())
+		return nil, brc121Refuse(codeBRC121Replayed, "payment "+p.txid.String()+" was already used: one transaction pays for one request")
 	case replayInFlight:
 		if err := b.keep(p); err != nil {
-			return nil, errBRC121Unrecorded(p.txid.String(), err.Error())
+			return nil, errBRC121Unrecorded(p.txid.String(), "the payment journal could not reserve it", err)
 		}
 		return nil, errBRC121Kept(p.txid.String(), "another request is still checking it")
 	case replayFull:
 		return nil, &brc121Refusal{status: http.StatusServiceUnavailable, code: codeBRC121Busy,
-			msg: errPaymentReplayFull.Error(), retryAfter: errPaymentReplayFull.retryAfter}
+			msg: "payment replay protection is full; retry the same transaction after capacity expires", retryAfter: errPaymentReplayFull.retryAfter,
+			cause: errPaymentReplayFull}
 	}
 	recorded := false
 	defer func() { pg.replays.end(p.txid, recorded) }()
 	if err := b.keep(p); err != nil {
-		return nil, errBRC121Unrecorded(p.txid.String(), err.Error())
+		return nil, errBRC121Unrecorded(p.txid.String(), "the payment journal could not reserve it", err)
 	}
 	held, err := b.walletHolds(ctx, p.txid.String())
 	if err != nil {
-		return nil, errBRC121Kept(p.txid.String(), fmt.Sprintf("the node wallet could not read its records: %v", err))
+		return nil, errBRC121Kept(p.txid.String(), "the node wallet could not read its records", err)
 	}
 	if held {
 		b.drop(p.txid.String())
@@ -89,22 +90,22 @@ func (pg *PaymentGate) acceptBRC121(ctx context.Context, h http.Header, price in
 	if err != nil {
 		if final {
 			b.drop(p.txid.String())
-			return nil, brc121Refuse(codeBRC121NotAccepted, fmt.Sprintf("the network refused payment %s: %v", p.txid, err))
+			return nil, brc121Refuse(codeBRC121NotAccepted, "the network refused payment "+p.txid.String(), err)
 		}
-		return nil, errBRC121Kept(p.txid.String(), fmt.Sprintf("the network outcome is not final: %v", err))
+		return nil, errBRC121Kept(p.txid.String(), "the network outcome is not final", err)
 	}
 	if b.recordAccepted != nil {
 		b.recordAccepted(p.txid.String())
 	}
 	if b.beforeRecord != nil {
 		if err := b.beforeRecord(); err != nil {
-			return nil, errBRC121Kept(p.txid.String(), err.Error())
+			return nil, errBRC121Kept(p.txid.String(), "the payment could not yet be recorded", err)
 		}
 	}
 	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), brc121RecordTimeout)
 	defer cancel()
 	if err := b.record(rctx, p); err != nil {
-		return nil, errBRC121Kept(p.txid.String(), fmt.Sprintf("the node wallet did not record it: %v", err))
+		return nil, errBRC121Kept(p.txid.String(), "the node wallet did not record it", err)
 	}
 	recorded = true
 	b.drop(p.txid.String())
@@ -127,13 +128,14 @@ func (pg *PaymentGate) acceptBRC121(ctx context.Context, h http.Header, price in
 func (b *brc121Gate) verifyProofs(ctx context.Context, atomic []byte) error {
 	res, err := b.validator.ValidateBEEF(ctx, atomic)
 	if err != nil || res == nil || !res.Valid || res.Confidence == spv.ConfidenceInvalid || res.Confidence == spv.ConfidenceUnconfirmed {
-		msg := "no result"
+		detail := "no result"
 		if err != nil {
-			msg = err.Error()
+			detail = err.Error()
 		} else if res != nil {
-			msg = res.Message
+			detail = res.Message
 		}
-		return brc121Refuse(codeBRC121Unverifiable, "the payment's BEEF does not verify against this node's headers: "+msg)
+		return &brc121Refusal{status: http.StatusPaymentRequired, code: codeBRC121Unverifiable,
+			msg: "the payment's BEEF does not verify against this node's headers", cause: err, detail: detail}
 	}
 	return nil
 }

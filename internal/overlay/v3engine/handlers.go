@@ -96,12 +96,12 @@ func (h *Handlers) Submit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := requireOctetStream(r.Header.Get("Content-Type")); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writePublicError(w, http.StatusBadRequest, "invalid Content-Type header", err)
 		return
 	}
 	topics, err := parseTopicsHeader(r.Header.Get("x-topics"))
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid x-topics: "+err.Error())
+		writePublicError(w, http.StatusBadRequest, "invalid x-topics header", err)
 		return
 	}
 	if len(topics) == 0 {
@@ -198,7 +198,7 @@ func (h *Handlers) Lookup(w http.ResponseWriter, r *http.Request) {
 		Query   json.RawMessage `json:"query"`
 	}
 	if err := json.Unmarshal(body, &raw); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid lookup question: "+err.Error())
+		writePublicError(w, http.StatusBadRequest, "invalid lookup question", err)
 		return
 	}
 	if raw.Service == "" {
@@ -211,7 +211,7 @@ func (h *Handlers) Lookup(w http.ResponseWriter, r *http.Request) {
 	}
 	cursor, err := lookupguard.ParseCursor(r)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writePublicError(w, http.StatusBadRequest, "invalid cursor", err)
 		return
 	}
 	result, err := boundedLookupForWire(r, h.Engine, &lookup.LookupQuestion{
@@ -223,13 +223,13 @@ func (h *Handlers) Lookup(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "unknown lookup service: "+raw.Service)
 			return
 		}
-		writeError(w, http.StatusBadRequest, "lookup failed: "+err.Error())
+		writePublicError(w, http.StatusBadRequest, "lookup failed", err)
 		return
 	}
 	if r.Header.Get("x-aggregation") == "yes" {
 		result, err = capAggregatedAnswer(result, cursor)
 		if err != nil {
-			writeError(w, http.StatusInternalServerError, "aggregate: "+err.Error())
+			writePublicError(w, http.StatusInternalServerError, "aggregate failed", err)
 			return
 		}
 	}
@@ -238,13 +238,13 @@ func (h *Handlers) Lookup(w http.ResponseWriter, r *http.Request) {
 	if r.Header.Get("x-aggregation") == "yes" {
 		t.Close()
 		if err := writeAggregatedAnswer(w, answer); err != nil {
-			writeError(w, http.StatusInternalServerError, "aggregate: "+err.Error())
+			writePublicError(w, http.StatusInternalServerError, "aggregate failed", err)
 		}
 		return
 	}
 	encoded, err := json.Marshal(answer)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "encode answer: "+err.Error())
+		writePublicError(w, http.StatusInternalServerError, "encode answer failed", err)
 		return
 	}
 	// The answer is fully serialized now: only the network write is left,

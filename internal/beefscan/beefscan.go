@@ -41,8 +41,9 @@
 package beefscan
 
 import (
-	"errors"
 	"fmt"
+
+	"github.com/BSVanon/Anvil/internal/publicerr"
 )
 
 // Code is the error code routes return, with status 400, when Check refuses a
@@ -50,7 +51,7 @@ import (
 const Code = "ERR_BEEF_TOO_COMPLEX"
 
 // ErrTooComplex is wrapped by every refusal from Check.
-var ErrTooComplex = errors.New("BEEF too complex")
+var ErrTooComplex = publicerr.New("BEEF too complex")
 
 // Shape is what Scan found. Counts cover only the bytes actually present: a
 // walk stops at the first byte the layout cannot account for, never before

@@ -44,15 +44,17 @@ func checkARCAcceptance(resp *txrelay.ARCResponse, expected *chainhash.Hash) err
 func paymentOutcomeUncertain(reason string) error {
 	return &paymentRefusal{
 		code:       codePaymentSubmitUncertain,
-		msg:        reason + "; ARC may still accept this transaction, so retry the same transaction rather than paying again",
+		msg:        "ARC acceptance is uncertain; ARC may still accept this transaction, so retry the same transaction rather than paying again",
 		retryAfter: directPaymentBusyRetry,
+		detail:     reason,
 	}
 }
 
 func paymentNotAccepted(reason string) error {
 	return &paymentRefusal{
-		code: codePaymentNotAccepted,
-		msg:  reason + "; retry the same transaction shortly, as the network may still accept it, rather than paying with a new one",
+		code:   codePaymentNotAccepted,
+		msg:    "ARC did not report the payment as accepted by the network; retry the same transaction shortly, as the network may still accept it, rather than paying with a new one",
+		detail: reason,
 	}
 }
 
@@ -119,8 +121,9 @@ func (pg *PaymentGate) checkPaymentFinality(resp *txrelay.ARCResponse, txid *cha
 func paymentNotFinal(reason string) error {
 	return &paymentRefusal{
 		code:       codePaymentHeadersBehind,
-		msg:        reason + "; retry the same transaction once this node can verify it",
+		msg:        "this node cannot verify the payment is final; retry the same transaction once this node can verify it",
 		retryAfter: directPaymentBusyRetry,
+		detail:     reason,
 	}
 }
 

@@ -10,6 +10,7 @@ import (
 
 	"github.com/BSVanon/Anvil/internal/beefnorm"
 	"github.com/BSVanon/Anvil/internal/beefnorm/beefnormtest"
+	"github.com/BSVanon/Anvil/internal/overlay/overlaytest"
 	"github.com/bsv-blockchain/go-sdk/chainhash"
 	"github.com/bsv-blockchain/go-sdk/script"
 	"github.com/bsv-blockchain/go-sdk/script/interpreter/scriptflag"
@@ -122,8 +123,41 @@ func TestPreVerify_HandsTheEngineOnlyTheSubjectsGraph(t *testing.T) {
 // scripts are priced or run, however few they are.
 func TestPreVerify_RefusesSpendsOnlyTheExtendedFormatBacks(t *testing.T) {
 	_, err := verified(t, efBEEF(t, script.Script{script.OpTRUE}), beefnormtest.Tracker{})
-	if !errors.Is(err, ErrMalformed) {
-		t.Fatalf("got %v, want ErrMalformed", err)
+	if !errors.Is(err, ErrMalformed) || !errors.Is(err, ErrUnbacked) {
+		t.Fatalf("got %v, want ErrMalformed and ErrUnbacked", err)
+	}
+}
+
+func TestPreVerify_ResourceAndEnvelopeClassifications(t *testing.T) {
+	oversized := []byte{0x01, 0x00, 0xBE, 0xEF, 0x01, 0x00, 0x01, 0xFF, 0x00, 0x00, 0x00, 0x00, 0x10, 0x00, 0x00, 0x00}
+	if _, err := beefnorm.Parse(oversized); !errors.Is(err, ErrMalformed) || !errors.Is(err, ErrExpectedBEEF) {
+		t.Fatalf("oversized wire count: %v, want ErrMalformed and ErrExpectedBEEF", err)
+	}
+	if _, err := beefnorm.Parse(overlaytest.FundingTx().Bytes()); !errors.Is(err, ErrMalformed) || !errors.Is(err, ErrExpectedBEEF) {
+		t.Fatalf("raw transaction: %v, want ErrMalformed and ErrExpectedBEEF", err)
+	}
+
+	lock := []byte{script.Op1}
+	for range 28 {
+		lock = append(lock, script.OpDUP, script.OpCAT)
+	}
+	for range 24 {
+		lock = append(lock, script.OpDUP, script.Op1, script.OpCAT)
+	}
+	bomb := script.Script(lock)
+	parent := overlaytest.SpendingTx(t, &transaction.TransactionOutput{LockingScript: &bomb, Satoshis: 1})
+	spend := transaction.NewTransaction()
+	spend.AddInputFromTx(parent, 0, nil)
+	spend.Inputs[0].UnlockingScript = &script.Script{}
+	spend.AddOutput(&transaction.TransactionOutput{LockingScript: &script.Script{script.OpTRUE}, Satoshis: 0})
+	beef, err := spend.BEEF()
+	if err != nil {
+		t.Fatal(err)
+	}
+	funding := parent.Inputs[0].SourceTransaction
+	tracker := beefnormtest.Tracker{funding.MerklePath.BlockHeight: funding.TxID()}
+	if _, err := verified(t, beef, tracker); err == nil || errors.Is(err, ErrTooComplex) || errors.Is(err, ErrMalformed) {
+		t.Fatalf("stack-memory limit: %v, want a plain script failure", err)
 	}
 }
 

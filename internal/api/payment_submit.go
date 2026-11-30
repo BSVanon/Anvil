@@ -76,7 +76,7 @@ func ambiguousPaymentSubmit(err error) error {
 	}
 	return &paymentRefusal{
 		code:       codePaymentSubmitUncertain,
-		msg:        err.Error() + "; ARC may have accepted this transaction, so retry the same transaction rather than paying again",
+		msg:        "ARC submission outcome is uncertain; ARC may have accepted this transaction, so retry the same transaction rather than paying again",
 		retryAfter: directPaymentBusyRetry,
 		cause:      err,
 	}

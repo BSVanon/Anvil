@@ -57,6 +57,12 @@ var (
 	// canonical, and, from Unbacked, an input whose spent output only the
 	// extended format supplies. Routes answer 400.
 	ErrRefused = errors.New("BEEF refused")
+	// ErrExpectedBEEF is also wrapped with ErrRefused when bytes contain a raw
+	// transaction rather than a BEEF envelope.
+	ErrExpectedBEEF = errors.New("expected BEEF; a raw transaction cannot be verified")
+	// ErrUnbacked is also wrapped with ErrRefused when an input depends only on
+	// the spent output carried in Extended Format metadata.
+	ErrUnbacked = errors.New("BEEF input ancestry is missing; extended format alone is not accepted")
 
 	// ErrNoSubject means the BEEF carries no subject transaction: none is
 	// named, the one named is missing, or it is held as a bare txid.
@@ -107,7 +113,7 @@ func Parse(b []byte) (n *BEEF, err error) {
 	}
 	raw, err := transaction.NewBeefFromBytes(inner)
 	if err != nil {
-		return nil, fmt.Errorf("%w: expected BEEF; a raw transaction cannot be verified (%v)", ErrRefused, err)
+		return nil, fmt.Errorf("%w: %w (%v)", ErrRefused, ErrExpectedBEEF, err)
 	}
 	// Parsing keeps one entry per txid, the last; inputs read before it are
 	// linked to the earlier one. Which copy is verified and which is stored

@@ -1,7 +1,6 @@
 package api
 
 import (
-	"fmt"
 	"net/http"
 	"strings"
 
@@ -69,13 +68,15 @@ func deriveBroadcastStatus(confidence string, arc *ARCStatus) string {
 func (s *Server) handleBroadcast(w http.ResponseWriter, r *http.Request) {
 	beefBytes, err := readBEEF(r)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		s.logger.Debug("invalid broadcast BEEF", "error", err)
+		writeError(w, http.StatusBadRequest, "invalid BEEF request")
 		return
 	}
 
 	result, err := s.validator.ValidateBEEF(r.Context(), beefBytes)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, fmt.Sprintf("validation error: %v", err))
+		s.logger.Debug("broadcast BEEF validation failed", "error", err)
+		writeError(w, http.StatusInternalServerError, "BEEF validation failed")
 		return
 	}
 
@@ -130,14 +131,16 @@ func (s *Server) handleBroadcast(w http.ResponseWriter, r *http.Request) {
 			// 0-conf parent). The BEEF validated above, so this parse is safe.
 			tx, perr := safeParseBEEF(beefBytes)
 			if perr != nil {
-				arcStatus.Error = fmt.Sprintf("parse tx for ARC: %v", perr)
+				s.logger.Debug("parse broadcast BEEF for ARC failed", "error", perr)
+				arcStatus.Error = "transaction could not be submitted to ARC"
 			} else {
 				arcResult, aerr := s.broadcaster.BroadcastToARCTxContextWithOptions(r.Context(), tx, txrelay.SubmitOptions{
 					ResolveDuplicates: true,
 				})
 				if aerr != nil {
 					// Configuration error (e.g. ARC not wired). Submitted stays false.
-					arcStatus.Error = aerr.Error()
+					s.logger.Debug("ARC broadcast failed", "error", aerr)
+					arcStatus.Error = "transaction could not be submitted to ARC"
 				} else if arcResult.Status == "error" {
 					// Transport failure — BroadcastToARCTx swallows the HTTP error
 					// into a result with Status="error". We don't know whether the tx
@@ -145,7 +148,8 @@ func (s *Server) handleBroadcast(w http.ResponseWriter, r *http.Request) {
 					// deriveBroadcastStatus lands on "validated-only" (wallet should
 					// retry via a different upstream).
 					arcStatus.Submitted = false
-					arcStatus.Error = arcResult.Message
+					s.logger.Debug("ARC broadcast returned an error", "message", arcResult.Message)
+					arcStatus.Error = "transaction could not be submitted to ARC"
 				} else {
 					arcStatus.Submitted = true
 					arcStatus.AlreadyKnown = arcResult.AlreadyKnown

@@ -119,6 +119,6 @@ failing the request can take roughly a minute plus ARC time. A client disconnect
 cancel a BEEF fetch, but these provider deadlines keep its pacing waits bounded.
 
 When providers return proofs but none checks out against this node's headers, the route
-returns `404` with text beginning `no BEEF available: no provider proof checked out for tx`
+returns `404` with the body `no BEEF available`
 and does not cache anything. That is different from the `unconfirmed` text used only when
 an upstream record positively identifies this transaction as unconfirmed.

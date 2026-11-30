@@ -10,6 +10,7 @@ import (
 
 	"github.com/BSVanon/Anvil/internal/beefscan"
 	"github.com/BSVanon/Anvil/internal/overlay/routeguard"
+	"github.com/BSVanon/Anvil/internal/publicerr"
 	"github.com/BSVanon/Anvil/internal/refusallog"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
 	"github.com/bsv-blockchain/go-sdk/overlay"
@@ -80,7 +81,7 @@ func (s *Shim) preVerify(r *http.Request, deadline time.Time, t *routeguard.Tick
 }
 
 // errSubmitPanicked is the outcome of an engine submit that panicked.
-var errSubmitPanicked = errors.New("internal error while submitting")
+var errSubmitPanicked = publicerr.New("internal error while submitting")
 
 // runSubmit runs the engine's submit on the detached goroutine and returns
 // its outcome. A guarded submit hands the engine the normalized BEEF, and its
@@ -155,33 +156,47 @@ func writeLegacyGuardError(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, routeguard.ErrBusy):
 		refusallog.Log(r, http.StatusServiceUnavailable, refusallog.ReasonBusy)
 		routeguard.SetRetryAfter(w)
-		writeLegacyError(w, http.StatusServiceUnavailable, err.Error())
+		writeLegacyPublicError(w, http.StatusServiceUnavailable, legacyPublicErrorMessage(err, "node busy"), err)
 	case errors.Is(err, routeguard.ErrReadTimeout):
 		refusallog.Log(r, http.StatusRequestTimeout, refusallog.ReasonSlowBody)
-		writeLegacyError(w, http.StatusRequestTimeout, err.Error())
+		writeLegacyPublicError(w, http.StatusRequestTimeout, legacyPublicErrorMessage(err, "request body timed out"), err)
 	case errors.Is(err, routeguard.ErrTooComplex):
 		refusallog.Log(r, http.StatusBadRequest, refusallog.ReasonTooComplex)
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error(), "code": beefscan.Code})
+		logLegacyPublicError(http.StatusBadRequest, err)
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": legacyPublicErrorMessage(err, "BEEF too complex"), "code": beefscan.Code})
 	case errors.Is(err, routeguard.ErrMalformedScript):
 		refusallog.Log(r, http.StatusBadRequest, refusallog.ReasonMalformedScript)
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error(), "code": routeguard.MalformedScriptCode})
+		logLegacyPublicError(http.StatusBadRequest, err)
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": legacyPublicErrorMessage(err, "malformed script"), "code": routeguard.MalformedScriptCode})
+	case errors.Is(err, routeguard.ErrExpectedBEEF):
+		refusallog.Log(r, http.StatusBadRequest, refusallog.ReasonRefusedBEEF)
+		writeLegacyPublicError(w, http.StatusBadRequest, "expected BEEF; a raw transaction cannot be verified", err)
+	case errors.Is(err, routeguard.ErrUnbacked):
+		refusallog.Log(r, http.StatusBadRequest, refusallog.ReasonRefusedBEEF)
+		writeLegacyPublicError(w, http.StatusBadRequest, "BEEF input ancestry is missing; extended format alone is not accepted", err)
 	case errors.Is(err, routeguard.ErrMalformed):
 		refusallog.Log(r, http.StatusBadRequest, refusallog.ReasonRefusedBEEF)
-		writeLegacyError(w, http.StatusBadRequest, err.Error())
+		writeLegacyPublicError(w, http.StatusBadRequest, "invalid BEEF", err)
 	case errors.Is(err, routeguard.ErrValidationBudget):
 		refusallog.Log(r, http.StatusUnprocessableEntity, refusallog.ReasonValidationBudget)
-		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": err.Error(), "code": routeguard.ValidationBudgetCode})
+		logLegacyPublicError(http.StatusUnprocessableEntity, err)
+		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": legacyPublicErrorMessage(err, "validation timed out"), "code": routeguard.ValidationBudgetCode})
 	case errors.Is(err, context.DeadlineExceeded):
-		writeLegacyError(w, statusForSubmitError(err), err.Error())
+		writeLegacyPublicError(w, statusForSubmitError(err), "submit timed out", err)
 	default:
 		status := statusForSubmitError(err)
 		if status == http.StatusInternalServerError {
 			refusallog.Log(r, http.StatusBadRequest, refusallog.ReasonInvalidTransaction)
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error(), "code": invalidTransactionCode})
+			logLegacyPublicError(http.StatusBadRequest, err)
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid transaction", "code": invalidTransactionCode})
 			return
 		}
 		refusallog.Log(r, status, invalidTransactionReason(err))
-		writeLegacyError(w, status, err.Error())
+		message := "invalid transaction"
+		if errors.Is(err, engine.ErrUnknownTopic) {
+			message = "unknown topic"
+		}
+		writeLegacyPublicError(w, status, message, err)
 	}
 }
 

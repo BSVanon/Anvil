@@ -246,7 +246,8 @@ func (s *Server) handleHeadersRange(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "header read failed: "+err.Error())
+		s.logger.Debug("header range read failed", "error", err)
+		writeError(w, http.StatusInternalServerError, "header read failed")
 		return
 	}
 

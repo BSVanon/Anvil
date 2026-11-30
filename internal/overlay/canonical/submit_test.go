@@ -209,6 +209,12 @@ func TestSubmit_CallbackError_500(t *testing.T) {
 	if got["status"] != "error" {
 		t.Errorf("body.status = %v", got["status"])
 	}
+	if got["code"] != "ERR_SUBMIT_FAILED" {
+		t.Errorf("body.code = %v", got["code"])
+	}
+	if got["message"] != "submit failed" {
+		t.Errorf("body.message = %v, want fixed submit failure", got["message"])
+	}
 }
 
 func TestSubmit_CallbackNotInvokedOnBadRequest(t *testing.T) {

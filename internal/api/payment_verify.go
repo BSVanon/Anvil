@@ -48,7 +48,7 @@ func (pg *PaymentGate) verifyDirectPayment(ctx context.Context, paymentHeader st
 
 	tx, err := transaction.NewTransactionFromBytes(txBytes)
 	if err != nil {
-		return nil, errPaymentMalformed("invalid transaction in payment header: " + err.Error())
+		return nil, errPaymentMalformed("invalid transaction in payment header", err)
 	}
 
 	// Verify every payee has its own output.

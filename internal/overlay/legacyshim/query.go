@@ -23,7 +23,8 @@ func (s *Shim) Query(w http.ResponseWriter, r *http.Request) {
 	defer t.Close()
 	var q legacyLookupQuestion
 	if err := json.Unmarshal(body, &q); err != nil {
-		writeLegacyError(w, http.StatusBadRequest, "invalid query: "+err.Error())
+		logLegacyErrorDetail(http.StatusBadRequest, "legacy overlay query JSON is invalid", err)
+		writeLegacyError(w, http.StatusBadRequest, "invalid query")
 		return
 	}
 	if q.Service == "" {
@@ -32,14 +33,16 @@ func (s *Shim) Query(w http.ResponseWriter, r *http.Request) {
 	}
 	cursor, err := lookupguard.ParseCursor(r)
 	if err != nil {
-		writeLegacyError(w, http.StatusBadRequest, err.Error())
+		logLegacyErrorDetail(http.StatusBadRequest, "legacy overlay query cursor is invalid", err)
+		writeLegacyError(w, http.StatusBadRequest, "invalid cursor")
 		return
 	}
 
 	question := &lookup.LookupQuestion{Service: q.Service, Query: q.Query}
 	result, err := s.lookup(r, question, cursor)
 	if err != nil {
-		writeLegacyError(w, http.StatusBadRequest, err.Error())
+		logLegacyErrorDetail(http.StatusBadRequest, "legacy overlay lookup failed", err)
+		writeLegacyError(w, http.StatusBadRequest, "lookup failed")
 		return
 	}
 	if r.Context().Err() != nil {
@@ -47,12 +50,14 @@ func (s *Shim) Query(w http.ResponseWriter, r *http.Request) {
 	}
 	legacy, err := s.canonicalToLegacyAnswer(r.Context(), q.Service, result.Answer)
 	if err != nil {
-		writeLegacyError(w, http.StatusInternalServerError, err.Error())
+		logLegacyErrorDetail(http.StatusInternalServerError, "legacy overlay answer conversion failed", err)
+		writeLegacyError(w, http.StatusInternalServerError, "lookup failed")
 		return
 	}
 	encoded, err := capLegacyAnswer(legacy, &result, cursor)
 	if err != nil {
-		writeLegacyError(w, http.StatusInternalServerError, err.Error())
+		logLegacyErrorDetail(http.StatusInternalServerError, "legacy overlay answer encoding failed", err)
+		writeLegacyError(w, http.StatusInternalServerError, "lookup failed")
 		return
 	}
 	lookupguard.WriteHeaders(w, result)

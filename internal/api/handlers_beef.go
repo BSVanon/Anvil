@@ -37,7 +37,7 @@ func (s *Server) handleGetBEEF(w http.ResponseWriter, r *http.Request) {
 		fetched, fetchedSource, fetchErr := s.proofFetcher.FetchBEEF(txid)
 		if fetchErr != nil {
 			s.logger.Debug("BEEF fetch failed", "txid", txid, "error", fetchErr)
-			writeError(w, http.StatusNotFound, "no BEEF available: "+fetchErr.Error())
+			writeError(w, http.StatusNotFound, "no BEEF available")
 			return
 		}
 		if !beefSubjectMatches(fetched, txid) {
@@ -49,6 +49,7 @@ func (s *Server) handleGetBEEF(w http.ResponseWriter, r *http.Request) {
 		// and served is the BEEF validated, normalized.
 		fetched, validationErr := s.fetchedBEEFVerified(r.Context(), fetched)
 		if validationErr != nil {
+			s.logger.Debug("fetched BEEF validation failed", "txid", txid, "error", validationErr)
 			writeError(w, http.StatusNotFound, beefValidationErrorMessage(validationErr))
 			return
 		}

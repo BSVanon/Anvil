@@ -102,8 +102,8 @@ func TestSubmit_RefusesAnOpcodeOverItsCost(t *testing.T) {
 		code, resp := postSubmit(t, url, body)
 		took := time.Since(start)
 		t.Logf("%s: %d bytes -> %d in %v", c.name, len(body), code, took)
-		if code != http.StatusBadRequest || !strings.Contains(string(resp), beefscan.Code) || !strings.Contains(string(resp), c.opcode) {
-			t.Errorf("%s: %d %.300s, want 400 %s naming %s", c.name, code, resp, beefscan.Code, c.opcode)
+		if code != http.StatusBadRequest || !strings.Contains(string(resp), beefscan.Code) || !strings.Contains(string(resp), "BEEF too complex") {
+			t.Errorf("%s: %d %.300s, want 400 %s with fixed BEEF wording", c.name, code, resp, beefscan.Code)
 		}
 		if took > 3*time.Second {
 			t.Errorf("%s: refused after %v", c.name, took)

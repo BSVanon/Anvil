@@ -9,6 +9,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -18,6 +19,19 @@ import (
 
 	"github.com/BSVanon/Anvil/internal/txsource"
 )
+
+func notFoundBody(vout int) string {
+	return fmt.Sprintf("parse inscription: no inscription found in output %d", vout)
+}
+
+func writeContentNotFound(w http.ResponseWriter, status int, vout string) {
+	n, err := strconv.Atoi(vout)
+	if err != nil {
+		http.Error(w, "parse inscription: invalid vout", status)
+		return
+	}
+	http.Error(w, notFoundBody(n), status)
+}
 
 // inscription holds parsed inscription data.
 type inscription struct {
@@ -106,7 +120,8 @@ func (s *Server) BootstrapBlock(w http.ResponseWriter, r *http.Request) {
 	_, err := s.blockSource.FetchTxFromBlock("0000000000000000000000000000000000000000000000000000000000000000", blockHash)
 	// Error is expected (dummy txid won't be found) — but the block is now cached
 	if err != nil && !strings.Contains(err.Error(), "not found in block") {
-		http.Error(w, fmt.Sprintf("block fetch failed: %v", err), http.StatusBadGateway)
+		slog.Warn("content block fetch failed", "error", err)
+		http.Error(w, "block fetch failed", http.StatusBadGateway)
 		return
 	}
 
@@ -161,7 +176,6 @@ func (s *Server) ServeContent(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-
 	cacheKey := txid + "_" + vout
 
 	// Check cache
@@ -176,14 +190,16 @@ func (s *Server) ServeContent(w http.ResponseWriter, r *http.Request) {
 	// Fetch raw tx from WoC
 	rawHex, err := s.fetchRawTx(r.Context(), txid)
 	if err != nil {
-		http.Error(w, fmt.Sprintf("fetch tx: %v", err), http.StatusBadGateway)
+		slog.Warn("content transaction fetch failed", "error", err)
+		http.Error(w, "fetch failed", http.StatusBadGateway)
 		return
 	}
 
 	// Parse inscription from the specified output
 	insc, err := parseInscription(rawHex, vout)
 	if err != nil {
-		http.Error(w, fmt.Sprintf("parse inscription: %v", err), http.StatusNotFound)
+		slog.Debug("content inscription parse failed", "error", err)
+		writeContentNotFound(w, http.StatusNotFound, vout)
 		return
 	}
 

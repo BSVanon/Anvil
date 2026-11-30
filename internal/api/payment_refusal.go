@@ -2,11 +2,13 @@ package api
 
 import (
 	"errors"
+	"log/slog"
 	"math"
 	"net/http"
 	"strconv"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/publicerr"
 	"github.com/BSVanon/Anvil/internal/refusallog"
 )
 
@@ -63,10 +65,12 @@ type paymentRefusal struct {
 	msg        string
 	retryAfter time.Duration
 	cause      error
+	detail     string
 }
 
-func (e *paymentRefusal) Error() string { return e.msg }
-func (e *paymentRefusal) Unwrap() error { return e.cause }
+func (e *paymentRefusal) Error() string         { return e.msg }
+func (e *paymentRefusal) Unwrap() error         { return e.cause }
+func (e *paymentRefusal) PublicMessage() string { return e.msg }
 
 // errDirectPaymentUnavailable refuses every X-Bsv-Payment on a node with no
 // ARC client. A direct payment carries its inputs' source outputs as the
@@ -82,28 +86,47 @@ var errDirectPaymentUnavailable = &paymentRefusal{
 // errPaymentMalformed refuses a payment header that does not hold a
 // transaction: not hex or base64, or bytes that do not parse as one, such as
 // Atomic BEEF, which is not parsed.
-func errPaymentMalformed(msg string) error {
-	return &paymentRefusal{code: codePaymentMalformed, msg: msg}
+func errPaymentMalformed(msg string, cause ...error) error {
+	refusal := &paymentRefusal{code: codePaymentMalformed, msg: msg}
+	if len(cause) > 0 {
+		refusal.cause = cause[0]
+	}
+	return refusal
 }
 
 // writePaymentRejection answers a refused payment: 431 for a payment header
 // refused by its size (paymentRejectionStatus, payment_bounds.go), a coded
 // 503 for a busy paymentRefusal, a coded 402 for any other paymentRefusal,
-// and a plain 402 for any other payment failure. prefix names the payment
-// path in the message.
-func writePaymentRejection(w http.ResponseWriter, r *http.Request, prefix string, err error) {
+// and a plain 402 for any other payment failure. The public description is
+// fixed; details can contain wallet or upstream text and are logged only.
+func (pg *PaymentGate) writePaymentRejection(w http.ResponseWriter, r *http.Request, err error) {
+	logger := pg.logger
+	if logger == nil {
+		logger = slog.Default()
+	}
 	status := paymentRejectionStatus(r, err)
 	var refusal *paymentRefusal
-	if status == http.StatusPaymentRequired && errors.As(err, &refusal) {
+	isRefusal := errors.As(err, &refusal)
+	if isRefusal {
+		logger.Debug("direct payment rejected", "error", err, "cause", refusal.cause, "detail", refusal.detail)
+	} else {
+		logger.Debug("direct payment rejected", "error", err)
+	}
+	if status == http.StatusPaymentRequired && isRefusal {
+		message := "direct payment rejected: " + publicerr.Message(err, "payment refused")
 		if refusal.retryAfter > 0 {
 			refusallog.Log(r, http.StatusServiceUnavailable, refusallog.ReasonBusy)
-			writeCodedUnavailable(w, refusal.retryAfter, refusal.code, prefix+err.Error())
+			writeCodedUnavailable(w, refusal.retryAfter, refusal.code, message)
 			return
 		}
-		writeCodedError(w, status, refusal.code, prefix+err.Error())
+		writeCodedError(w, status, refusal.code, message)
 		return
 	}
-	writeError(w, status, prefix+err.Error())
+	message := publicerr.Message(err, "")
+	if message != "" {
+		message = ": " + message
+	}
+	writeError(w, status, "direct payment rejected"+message)
 }
 
 // writeCodedUnavailable answers 503 with a stable code and a Retry-After of

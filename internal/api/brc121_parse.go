@@ -73,7 +73,7 @@ func readBRC121Headers(h http.Header, now time.Time) (*brc121Payment, string, er
 		return nil, "", refuseMalformed("a payment header is longer than BRC-121 allows")
 	}
 	if err := checkPaymentHeaderSize(headerBRC121Beef, beef); err != nil {
-		return nil, "", refuseMalformed("%v", err)
+		return nil, "", brc121Refuse(codeBRC121Malformed, headerBRC121Beef+" is too large", err)
 	}
 	if !canonicalBase64(beef) {
 		return nil, "", refuseMalformed("%s is not canonical base64", headerBRC121Beef)
@@ -141,7 +141,7 @@ func (p *brc121Payment) readBRC121BEEF(beef string, price int) error {
 	}
 	n, err := parseBRC121BEEF(raw)
 	if err != nil {
-		return brc121Refuse(codeBRC121BadBEEF, fmt.Sprintf("%s is not a BEEF this node reads: %v", headerBRC121Beef, err))
+		return brc121Refuse(codeBRC121BadBEEF, headerBRC121Beef+" is not a BEEF this node reads", err)
 	}
 	if used := beefscan.Consumed(raw); used != len(raw) {
 		return brc121Refuse(codeBRC121BadBEEF, fmt.Sprintf("%s has %d trailing bytes", headerBRC121Beef, len(raw)-used))
@@ -150,7 +150,7 @@ func (p *brc121Payment) readBRC121BEEF(beef string, price int) error {
 		return brc121Refuse(codeBRC121BadBEEF, headerBRC121Beef+" must be an Atomic BEEF (BRC-95)")
 	}
 	if err := n.Unbacked(); err != nil {
-		return brc121Refuse(codeBRC121BadBEEF, err.Error())
+		return brc121Refuse(codeBRC121BadBEEF, headerBRC121Beef+" has unsupported transaction ancestry", err)
 	}
 	if len(n.Tx.Inputs) == 0 || len(n.Tx.Inputs) > maxDirectPaymentInputs {
 		return brc121Refuse(codeBRC121BadBEEF, fmt.Sprintf("the payment has %d inputs; a payment needs 1 to %d",
@@ -164,7 +164,7 @@ func (p *brc121Payment) readBRC121BEEF(beef string, price int) error {
 	}
 	atomic, err := n.Atomic()
 	if err != nil {
-		return brc121Refuse(codeBRC121BadBEEF, fmt.Sprintf("serialize the payment's BEEF: %v", err))
+		return brc121Refuse(codeBRC121BadBEEF, "the payment's BEEF could not be serialized", err)
 	}
 	p.tx, p.txid, p.atomic, p.sats = n.Tx, *n.Subject, atomic, n.Tx.Outputs[p.vout].Satoshis
 	return nil
@@ -204,15 +204,15 @@ func (b *brc121Gate) checkDerivation(ctx context.Context, p *brc121Payment) erro
 		ForSelf: &forSelf,
 	}, brc121Originator)
 	if err != nil || res == nil || res.PublicKey == nil {
-		return errBRC121Wallet(fmt.Sprintf("the node wallet could not derive the payment key: %v", err))
+		return errBRC121Wallet("the node wallet could not derive the payment key", err)
 	}
 	addr, err := bsvscript.NewAddressFromPublicKey(res.PublicKey, true)
 	if err != nil {
-		return errBRC121Wallet(fmt.Sprintf("the node wallet derived a key it cannot pay to: %v", err))
+		return errBRC121Wallet("the node wallet derived a key it cannot pay to", err)
 	}
 	want, err := p2pkh.Lock(addr)
 	if err != nil {
-		return errBRC121Wallet(fmt.Sprintf("build the payment's locking script: %v", err))
+		return errBRC121Wallet("the node could not build the payment's locking script", err)
 	}
 	got := p.tx.Outputs[p.vout].LockingScript
 	if got == nil || !bytes.Equal(*got, *want) {

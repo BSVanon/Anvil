@@ -151,7 +151,7 @@ func TestDirectPaymentSubmitEndsWithItsRequest(t *testing.T) {
 	cancel()
 	select {
 	case <-done:
-		if w.Code == http.StatusOK || !strings.Contains(w.Body.String(), context.Canceled.Error()) {
+		if w.Code == http.StatusOK || !strings.Contains(w.Body.String(), "ARC submission outcome is uncertain") {
 			t.Fatalf("a request that ended during its submit: got %d %s, want a refusal for the ended request", w.Code, w.Body.String())
 		}
 	case <-time.After(5 * time.Second):

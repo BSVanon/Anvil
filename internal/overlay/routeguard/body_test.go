@@ -22,6 +22,28 @@ type bodyResult struct {
 	held    int64 // the ticket's reservation once the body was read
 }
 
+func TestBodyStatusKeepsSentinelsAndHidesReadDetail(t *testing.T) {
+	tests := []struct {
+		name   string
+		err    error
+		prefix string
+		status int
+		body   string
+	}{
+		{"busy", fmt.Errorf("private detail: %w", ErrBusy), "", http.StatusServiceUnavailable, "node busy: try again shortly"},
+		{"timeout", fmt.Errorf("private detail: %w", ErrReadTimeout), "", http.StatusRequestTimeout, "request body not received in time"},
+		{"read failure", errors.New("open /private/path: denied"), "read signed envelope: ", http.StatusBadRequest, "read signed envelope: request body could not be read"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			status, body := BodyStatus(test.err, test.prefix)
+			if status != test.status || body != test.body {
+				t.Fatalf("BodyStatus() = (%d, %q), want (%d, %q)", status, body, test.status, test.body)
+			}
+		})
+	}
+}
+
 // bodyServer serves POST /read through ReadBody for route on g, answering a
 // refusal with BodyStatus's status and reporting each result on the returned
 // channel after lingering for linger, and GET /stream, which writes a line

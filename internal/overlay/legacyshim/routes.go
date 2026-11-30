@@ -3,16 +3,14 @@ package legacyshim
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
-	"strconv"
 	"time"
 
-	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
 	"github.com/bsv-blockchain/go-sdk/overlay"
 
 	"github.com/BSVanon/Anvil/internal/overlay/overlayctx"
 	"github.com/BSVanon/Anvil/internal/overlay/routeguard"
+	"github.com/BSVanon/Anvil/internal/publicerr"
 )
 
 // --- legacy wire types (kept structurally identical to the existing
@@ -177,7 +175,8 @@ func (s *Shim) Submit(w http.ResponseWriter, r *http.Request) {
 	} else {
 		var tagged legacyTaggedBEEF
 		if err := json.Unmarshal(body, &tagged); err != nil {
-			writeLegacyError(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
+			logLegacyErrorDetail(http.StatusBadRequest, "legacy overlay submit JSON is invalid", err)
+			writeLegacyError(w, http.StatusBadRequest, "invalid JSON")
 			return
 		}
 		beefBytes = tagged.BEEF
@@ -194,7 +193,8 @@ func (s *Shim) Submit(w http.ResponseWriter, r *http.Request) {
 	}
 	distinctTopics, err := dedupTopics(topicList)
 	if err != nil {
-		writeLegacyError(w, http.StatusBadRequest, err.Error())
+		logLegacyErrorDetail(http.StatusBadRequest, "legacy overlay submit topics are invalid", err)
+		writeLegacyError(w, http.StatusBadRequest, tooManyTopicsMessage)
 		return
 	}
 	topicList = distinctTopics
@@ -271,7 +271,18 @@ func (s *Shim) Submit(w http.ResponseWriter, r *http.Request) {
 
 	respond := func(out submitOutcome) {
 		if out.err != nil {
-			writeLegacyError(w, statusForSubmitError(out.err), out.err.Error())
+			status := statusForSubmitError(out.err)
+			fallback := "submit failed"
+			switch status {
+			case http.StatusBadRequest:
+				fallback = "unknown topic"
+			case http.StatusUnprocessableEntity:
+				fallback = "invalid transaction"
+			case http.StatusGatewayTimeout:
+				fallback = "submit timed out"
+			}
+			logLegacyErrorDetail(status, "legacy overlay submit failed", out.err)
+			writeLegacyError(w, status, publicerr.Message(out.err, fallback))
 			return
 		}
 		writeJSON(w, http.StatusOK, canonicalToLegacySteak(out.steak))
@@ -362,154 +373,4 @@ func cloneSteak(s overlay.Steak) overlay.Steak {
 		out[topic] = &cp
 	}
 	return out
-}
-
-// statusForSubmitError maps an engine.Submit error to the right HTTP status.
-// Bad client input (unknown topic, malformed tx) is a 4xx — not a node fault —
-// so callers get an actionable signal instead of an opaque 500. (Before this,
-// every Submit error became a 500, which made a simple topic-name mismatch look
-// like a node outage.)
-func statusForSubmitError(err error) int {
-	switch {
-	case errors.Is(err, engine.ErrUnknownTopic):
-		return http.StatusBadRequest // 400: caller submitted to a topic this node doesn't host
-	case errors.Is(err, engine.ErrInvalidBeef), errors.Is(err, engine.ErrInvalidTransaction):
-		return http.StatusUnprocessableEntity // 422: malformed / invalid transaction
-	case errors.Is(err, context.DeadlineExceeded):
-		return http.StatusGatewayTimeout // 504: admission outlasted the cap (pathological — admission is local)
-	default:
-		return http.StatusInternalServerError
-	}
-}
-
-// canonicalToLegacySteak narrows the canonical overlay.Steak (uint32 +
-// AncillaryTxids) into the legacy shape (int, no AncillaryTxids).
-func canonicalToLegacySteak(s overlay.Steak) legacySteak {
-	if s == nil {
-		return nil
-	}
-	out := make(legacySteak, len(s))
-	for topic, inst := range s {
-		if inst == nil {
-			out[topic] = nil
-			continue
-		}
-		out[topic] = &legacyAdmittanceInstructions{
-			OutputsToAdmit: uint32SliceToInt(inst.OutputsToAdmit),
-			CoinsToRetain:  uint32SliceToInt(inst.CoinsToRetain),
-			CoinsRemoved:   uint32SliceToInt(inst.CoinsRemoved),
-		}
-	}
-	return out
-}
-
-func uint32SliceToInt(in []uint32) []int {
-	if len(in) == 0 {
-		return nil
-	}
-	out := make([]int, len(in))
-	for i, v := range in {
-		out[i] = int(v)
-	}
-	return out
-}
-
-// --- POST /overlay/query -------------------------------------------------
-
-// writeSyncHeaders emits the X-Overlay-* readiness headers describing this
-// node's federation-sync state, so a caller can tell a settled "genuinely
-// absent" answer from an incomplete one (cold start / mid-sync / sync
-// disabled). No-op when SyncStatus is unwired. Must be called before the
-// response status line is written. The X-Overlay-* set is added to
-// Access-Control-Expose-Headers by the CORS wrapper so browser callers can
-// read them.
-func (s *Shim) writeSyncHeaders(w http.ResponseWriter) {
-	if s.SyncStatus == nil {
-		return
-	}
-	st := s.SyncStatus()
-	h := w.Header()
-	h.Set("X-Overlay-Gasp-Enabled", strconv.FormatBool(st.GASPEnabled))
-	h.Set("X-Overlay-Gasp-Initial-Sync-Done", strconv.FormatBool(st.GASPInitialDone))
-	h.Set("X-Overlay-Gasp-Interval-Secs", strconv.Itoa(st.GASPIntervalSecs))
-	if st.GASPLastSyncUnix > 0 {
-		h.Set("X-Overlay-Gasp-Last-Sync-Unix", strconv.FormatInt(st.GASPLastSyncUnix, 10))
-	}
-}
-
-// --- GET /overlay/topics + /overlay/services -----------------------------
-
-// ListTopics translates engine.ListTopicManagers() into the legacy
-// {name: {documentation, metadata}} JSON shape that
-// internal/overlay/handlers.go:116-128 served.
-func (s *Shim) ListTopics(w http.ResponseWriter, r *http.Request) {
-	managers := s.Engine.ListTopicManagers()
-	out := make(map[string]legacyListEntry, len(managers))
-	for name, meta := range managers {
-		out[name] = canonicalMetadataToLegacyEntry(meta)
-	}
-	writeJSON(w, http.StatusOK, out)
-}
-
-// ListServices is the mirror endpoint for lookup services. Each entry
-// also carries a `topics` array of topic names the service indexes —
-// populated from Shim.ServiceTopics. Legacy clients require that field.
-func (s *Shim) ListServices(w http.ResponseWriter, r *http.Request) {
-	services := s.Engine.ListLookupServiceProviders()
-	out := make(map[string]legacyListEntry, len(services))
-	for name, meta := range services {
-		entry := canonicalMetadataToLegacyEntry(meta)
-		if topicList, ok := s.ServiceTopics[name]; ok {
-			entry.Topics = topicList
-		}
-		out[name] = entry
-	}
-	writeJSON(w, http.StatusOK, out)
-}
-
-// canonicalMetadataToLegacyEntry serialises canonical *overlay.MetaData
-// into the legacy shape. The canonical struct's fields go into the
-// `metadata` map; the legacy `documentation` field comes from
-// MetaData.Description (which is what Anvil's old handlers populated
-// it with in practice).
-func canonicalMetadataToLegacyEntry(meta *overlay.MetaData) legacyListEntry {
-	if meta == nil {
-		return legacyListEntry{}
-	}
-	entry := legacyListEntry{
-		Documentation: meta.Description,
-		Metadata:      make(map[string]any),
-	}
-	if meta.Name != "" {
-		entry.Metadata["name"] = meta.Name
-	}
-	if meta.Description != "" {
-		entry.Metadata["description"] = meta.Description
-	}
-	if meta.Icon != "" {
-		entry.Metadata["iconURL"] = meta.Icon
-	}
-	if meta.Version != "" {
-		entry.Metadata["version"] = meta.Version
-	}
-	return entry
-}
-
-// --- helpers --------------------------------------------------------------
-
-// writeJSON mirrors internal/overlay/handlers.go:146-150 — same
-// Content-Type + status semantics so legacy callers see identical
-// response framing.
-func writeJSON(w http.ResponseWriter, status int, body interface{}) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(body)
-}
-
-// writeLegacyError writes the LEGACY error envelope `{"error": msg}` —
-// NOT the canonical `{status, message}` shape. Legacy callers parse
-// the `error` field directly; switching them to canonical would break legacy
-// clients.
-func writeLegacyError(w http.ResponseWriter, status int, msg string) {
-	writeJSON(w, status, map[string]string{"error": msg})
 }

@@ -77,7 +77,7 @@ func TestSubmit_DeadlineBeforeTheCommitLeavesNoState(t *testing.T) {
 		if status != http.StatusGatewayTimeout {
 			t.Fatalf("expected 504 at the deadline, got %d: %s", status, raw)
 		}
-		assertCanonicalErrorEnvelope(t, bytes.NewReader(raw), "context deadline exceeded")
+		assertCanonicalErrorEnvelope(t, bytes.NewReader(raw), "submit failed")
 		if elapsed > verifyDeadline+3*time.Second {
 			t.Errorf("the reply took %v, more than the %v deadline plus 3 s", elapsed, verifyDeadline)
 		}

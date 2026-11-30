@@ -29,12 +29,14 @@ func (s *Server) handlePostData(w http.ResponseWriter, r *http.Request) {
 
 	env, err := envelope.UnmarshalEnvelope(body)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, fmt.Sprintf("invalid envelope JSON: %v", err))
+		s.logger.Debug("invalid envelope JSON", "error", err)
+		writeError(w, http.StatusBadRequest, "invalid envelope JSON")
 		return
 	}
 
 	if err := s.envelopeStore.Ingest(env); err != nil {
-		writeError(w, http.StatusUnprocessableEntity, fmt.Sprintf("rejected: %v", err))
+		s.logger.Debug("envelope rejected", "error", err)
+		writeError(w, http.StatusUnprocessableEntity, "envelope rejected")
 		return
 	}
 
@@ -169,7 +171,8 @@ func (s *Server) handleQueryData(w http.ResponseWriter, r *http.Request) {
 		envs, err = s.queryPublicEnvelopes(topic, limit, since)
 	}
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, fmt.Sprintf("query error: %v", err))
+		s.logger.Debug("envelope query failed", "error", err)
+		writeError(w, http.StatusInternalServerError, "envelope query failed")
 		return
 	}
 
@@ -252,7 +255,8 @@ func (s *Server) handleOverlayLookup(w http.ResponseWriter, r *http.Request) {
 
 	peers, err := s.overlayDir.LookupSHIPByTopic(topic)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, fmt.Sprintf("lookup error: %v", err))
+		s.logger.Debug("overlay lookup failed", "error", err)
+		writeError(w, http.StatusInternalServerError, "overlay lookup failed")
 		return
 	}
 	if s.gossipMgr != nil {

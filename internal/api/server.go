@@ -211,7 +211,7 @@ func NewServer(cfg ServerConfig) *Server {
 	)
 	resolver := newTopicMonetizationResolver(cfg.EnvelopeStore, cfg.GossipMgr)
 	pg := newServerPaymentGate(cfg, resolver)
-	tg := NewTokenGate(resolver, cfg.AllowTokenGating)
+	tg := NewTokenGate(resolver, cfg.AllowTokenGating, cfg.Logger)
 	logger := cfg.Logger
 	if logger == nil {
 		logger = slog.Default()

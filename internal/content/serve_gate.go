@@ -1,10 +1,11 @@
 package content
 
 import (
-	"fmt"
 	"net/http"
 	"strings"
 	"sync/atomic"
+
+	"github.com/BSVanon/Anvil/internal/publicerr"
 )
 
 // ServeMode is [content] serve: which on-chain content the node's API
@@ -160,7 +161,7 @@ func (p *servePolicy) gatePlain(w http.ResponseWriter, txid, vout string) (strin
 	normTxid, normVout, _ := strings.Cut(outpoint, "_")
 	if !p.allows(outpoint) {
 		p.refused.Add(1)
-		http.Error(w, fmt.Sprintf("parse inscription: %v", errNoInscription(normVout)), http.StatusNotFound)
+		writeContentNotFound(w, http.StatusNotFound, normVout)
 		return "", "", false
 	}
 	return normTxid, normVout, true
@@ -170,5 +171,5 @@ func (p *servePolicy) gatePlain(w http.ResponseWriter, txid, vout string) (strin
 // answers an origin this node does not track.
 func (p *servePolicy) refuseVersion(w http.ResponseWriter) {
 	p.refused.Add(1)
-	http.Error(w, ErrNotTracked.Error(), http.StatusNotFound)
+	http.Error(w, publicerr.Message(ErrNotTracked, "origin not tracked"), http.StatusNotFound)
 }

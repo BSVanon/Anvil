@@ -3,6 +3,7 @@ package canonical
 import (
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
 )
 
@@ -126,7 +127,8 @@ func handleSubmit(w http.ResponseWriter, r *http.Request, cfg Config) {
 	if cfg.Submit != nil {
 		s, err := cfg.Submit(req)
 		if err != nil {
-			writeSubmitError(w, http.StatusInternalServerError, "ERR_SUBMIT_FAILED", err.Error())
+			slog.Warn("canonical overlay submit failed", "error", err)
+			writeSubmitError(w, http.StatusInternalServerError, "ERR_SUBMIT_FAILED", "submit failed")
 			return
 		}
 		steak = s

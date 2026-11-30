@@ -7,6 +7,7 @@ import (
 	"math"
 
 	"github.com/BSVanon/Anvil/internal/beefnorm"
+	"github.com/BSVanon/Anvil/internal/publicerr"
 	"github.com/BSVanon/Anvil/internal/scriptcost"
 	"github.com/BSVanon/Anvil/internal/scriptguard"
 	"github.com/bsv-blockchain/go-sdk/chainhash"
@@ -44,7 +45,7 @@ const MalformedScriptCode = "ERR_MALFORMED_SCRIPT"
 // is unexported, so EndsMalformed is scriptcost's own equivalent decode,
 // built from go-sdk's public opcode constants and checked byte for byte
 // against go-sdk's own decoder in scriptcost's tests.
-var ErrMalformedScript = errors.New("unlocking script ends in an undecodable instruction")
+var ErrMalformedScript = publicerr.New("unlocking script ends in an undecodable instruction")
 
 // scanMalformedScripts refuses the first input among g.Unmined whose
 // unlocking script's node-exact parse (scriptcost.EndsMalformed) ends in an

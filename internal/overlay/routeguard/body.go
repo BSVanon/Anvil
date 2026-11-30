@@ -3,10 +3,12 @@ package routeguard
 import (
 	"bytes"
 	"errors"
-	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"time"
+
+	"github.com/BSVanon/Anvil/internal/publicerr"
 )
 
 // Route is what the guard knows about one route's body.
@@ -40,7 +42,7 @@ func (r Route) Reservation(n int64) (total, headroom int64) {
 
 // ErrReadTimeout means the body did not arrive within the route's read
 // timeout. The route answers 408.
-var ErrReadTimeout = errors.New("request body not received in time")
+var ErrReadTimeout = publicerr.New("request body not received in time")
 
 // ReadBody reads r's body for route under the ticket, in this order. The
 // ticket is already bound to r's client and holds its and the guard's read
@@ -219,10 +221,13 @@ func closeAfter(w http.ResponseWriter) {
 func BodyStatus(err error, prefix string) (int, string) {
 	switch {
 	case errors.Is(err, ErrBusy):
-		return http.StatusServiceUnavailable, err.Error()
+		slog.Warn("request body admission failed", "error", err)
+		return http.StatusServiceUnavailable, publicerr.Message(err, "node busy")
 	case errors.Is(err, ErrReadTimeout):
-		return http.StatusRequestTimeout, err.Error()
+		slog.Debug("request body read timed out", "error", err)
+		return http.StatusRequestTimeout, publicerr.Message(err, "request body not received in time")
 	default:
-		return http.StatusBadRequest, fmt.Sprintf("%s%v", prefix, err)
+		slog.Debug("request body read failed", "error", err)
+		return http.StatusBadRequest, prefix + "request body could not be read"
 	}
 }

@@ -63,6 +63,32 @@ func TestServeInvalidTxid(t *testing.T) {
 	}
 }
 
+func TestServeUnfetchableTxidBeforeInvalidVout(t *testing.T) {
+	s := NewServer("http://woc.invalid", nil, nil, nil)
+	s.client = &http.Client{Transport: rawTxContextTransport(func(r *http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusNotFound,
+			Status:     "404 Not Found",
+			Header:     make(http.Header),
+			Body:       http.NoBody,
+			Request:    r,
+		}, nil
+	})}
+	origin := testWoCTxid + "_x"
+	req := httptest.NewRequest("GET", "/content/"+origin, nil)
+	req.SetPathValue("origin", origin)
+	w := httptest.NewRecorder()
+
+	s.ServeContent(w, req)
+
+	if w.Code != http.StatusBadGateway {
+		t.Fatalf("expected fetch-first 502, got %d: %s", w.Code, w.Body.String())
+	}
+	if w.Body.String() != "fetch failed\n" {
+		t.Fatalf("body = %q, want %q", w.Body.String(), "fetch failed\n")
+	}
+}
+
 // fakeTxSource is a minimal TxSource for driving fetchRawTx's source-by-
 // source fallthrough directly, without a real P2P connection.
 type fakeTxSource struct {

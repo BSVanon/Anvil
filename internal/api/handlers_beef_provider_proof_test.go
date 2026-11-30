@@ -196,7 +196,7 @@ func TestGetBEEF_ProviderProofServedOnlyWhenHeadersConfirmIt(t *testing.T) {
 		anyRoot  bool
 		wantBody string
 	}{
-		{"the fetcher's check refuses a wrong-block proof", false, "no provider proof checked out"},
+		{"the fetcher's check refuses a wrong-block proof", false, "no BEEF available"},
 		{"with that check accepting any root, the handler's validation refuses it", true, "fetched proof failed local header verification"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

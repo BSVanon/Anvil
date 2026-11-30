@@ -72,7 +72,6 @@ package routeguard
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"runtime"
 	"strconv"
@@ -80,6 +79,7 @@ import (
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/netguard/bodyread"
+	"github.com/BSVanon/Anvil/internal/publicerr"
 	"golang.org/x/sync/semaphore"
 )
 
@@ -137,7 +137,7 @@ var CPUSlots = int64(max(1, runtime.GOMAXPROCS(0)/2))
 
 // ErrBusy means the guard could not admit the request within Wait. The route
 // answers 503 with Retry-After.
-var ErrBusy = errors.New("node busy: try again shortly")
+var ErrBusy = publicerr.New("node busy: try again shortly")
 
 // Guard holds the process-wide budgets. The zero value is not usable; use New
 // or Default.

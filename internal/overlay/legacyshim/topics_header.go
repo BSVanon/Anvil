@@ -11,6 +11,10 @@ import "fmt"
 // one. 64 is generous slack over today's topic count.
 const maxDistinctTopics = 64
 
+// tooManyTopicsMessage is the public refusal for a submit naming more than
+// maxDistinctTopics distinct topics.
+var tooManyTopicsMessage = fmt.Sprintf("more than %d distinct topics", maxDistinctTopics)
+
 // dedupTopics returns topics with exact duplicates removed, keeping each
 // name's first position, and an error if more than maxDistinctTopics
 // distinct names remain.

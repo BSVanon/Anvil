@@ -34,9 +34,9 @@ func TestLegacySubmit_UnknownTopic_Returns400(t *testing.T) {
 	if resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("unknown topic must be 400, got %d: %s", resp.StatusCode, raw)
 	}
-	// The body should carry the engine's "unknown-topic" reason, not an opaque 500.
-	if !bytes.Contains(raw, []byte("unknown-topic")) {
-		t.Errorf("expected unknown-topic reason in body, got: %s", raw)
+	// The body should carry the fixed unknown-topic reason, not an opaque 500.
+	if !bytes.Contains(raw, []byte("unknown topic")) {
+		t.Errorf("expected unknown topic reason in body, got: %s", raw)
 	}
 }
 

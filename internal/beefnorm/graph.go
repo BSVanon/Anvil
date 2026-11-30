@@ -74,7 +74,7 @@ func (n *BEEF) Unbacked() error {
 	for _, tx := range n.Graph().Unmined {
 		for vin, in := range tx.Inputs {
 			if in.SourceTransaction == nil && in.SourceTxOutput() != nil {
-				return fmt.Errorf("%w: input %d of %s spends an output the BEEF supplies only in extended format", ErrRefused, vin, tx.TxID())
+				return fmt.Errorf("%w: %w: input %d of %s spends an output the BEEF supplies only in extended format", ErrRefused, ErrUnbacked, vin, tx.TxID())
 			}
 		}
 	}

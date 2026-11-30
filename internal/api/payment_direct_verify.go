@@ -3,6 +3,7 @@ package api
 import (
 	"fmt"
 
+	"github.com/BSVanon/Anvil/internal/publicerr"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 )
 
@@ -17,14 +18,21 @@ import (
 // several thousand minimal inputs in one transaction.
 const maxDirectPaymentInputs = 10
 
-// errDirectPaymentUnverifiable marks a direct-payment transaction (or one of
-// its inputs) that verifyDirectPaymentInputs refuses to accept without
-// running the interpreter against it. It carries a stable code
-// (codeDirectPaymentUnverifiable, payment_refusal.go), which every refusal
-// wrapping it is answered with.
+// errDirectPaymentUnverifiable marks a direct-payment transaction that cannot
+// reach its input-script checks. It carries the stable code used for malformed
+// input envelopes; script shape and execution failures remain uncoded.
 var errDirectPaymentUnverifiable = &paymentRefusal{
 	code: codeDirectPaymentUnverifiable,
 	msg:  "direct payment cannot be verified",
+}
+
+var (
+	errDirectPaymentScriptShape  = publicerr.New("input script is not a P2PKH spend")
+	errDirectPaymentScriptVerify = publicerr.New("input script did not verify")
+)
+
+func directPaymentUnverifiable(msg string) error {
+	return &paymentRefusal{code: codeDirectPaymentUnverifiable, msg: msg, cause: errDirectPaymentUnverifiable}
 }
 
 // verifyDirectPaymentInputs checks that every input of tx is a genuine,
@@ -49,29 +57,28 @@ var errDirectPaymentUnverifiable = &paymentRefusal{
 // node's CPU and memory. P2PKH's fixed shape leaves no such room.
 func verifyDirectPaymentInputs(tx *transaction.Transaction) error {
 	if len(tx.Inputs) == 0 {
-		return fmt.Errorf("%w: no inputs", errDirectPaymentUnverifiable)
+		return directPaymentUnverifiable("direct payment cannot be verified: no inputs")
 	}
 	if len(tx.Inputs) > maxDirectPaymentInputs {
-		return fmt.Errorf("%w: %d inputs, the most a direct payment verifies is %d",
-			errDirectPaymentUnverifiable, len(tx.Inputs), maxDirectPaymentInputs)
+		return directPaymentUnverifiable(fmt.Sprintf("direct payment cannot be verified: %d inputs, the most a direct payment verifies is %d",
+			len(tx.Inputs), maxDirectPaymentInputs))
 	}
 	for i, input := range tx.Inputs {
 		out := input.SourceTxOutput()
 		if out == nil {
-			return fmt.Errorf("%w: input %d does not carry the output it spends (send the transaction in Extended Format, BRC-30)",
-				errDirectPaymentUnverifiable, i)
+			return directPaymentUnverifiable(fmt.Sprintf("direct payment cannot be verified: input %d does not carry the output it spends (send the transaction in Extended Format, BRC-30)", i))
 		}
 		if out.LockingScript == nil {
-			return fmt.Errorf("%w: input %d's source output has no locking script", errDirectPaymentUnverifiable, i)
+			return directPaymentUnverifiable(fmt.Sprintf("direct payment cannot be verified: input %d's source output has no locking script", i))
 		}
 		if input.UnlockingScript == nil || len(*input.UnlockingScript) == 0 {
-			return fmt.Errorf("%w: input %d has no unlocking script", errDirectPaymentUnverifiable, i)
+			return directPaymentUnverifiable(fmt.Sprintf("direct payment cannot be verified: input %d has no unlocking script", i))
 		}
 		if err := checkNonceUnlockingScript(out.LockingScript, input.UnlockingScript); err != nil {
-			return fmt.Errorf("input %d: %w", i, err)
+			return fmt.Errorf("%w: %v", errDirectPaymentScriptShape, err)
 		}
 		if err := runNonceScripts(tx, i, out); err != nil {
-			return fmt.Errorf("input %d script execution failed: %w", i, err)
+			return fmt.Errorf("%w: %v", errDirectPaymentScriptVerify, err)
 		}
 	}
 	return nil

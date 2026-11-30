@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"encoding/json"
 	"io"
 	"net/http"
 	"strings"
@@ -86,7 +87,7 @@ func TestSubmitHandler_OversizedBEEFCountRejected(t *testing.T) {
 	if status != http.StatusBadRequest {
 		t.Fatalf("expected 400 for an oversized merkle-path leaf count, got %d: %s", status, raw)
 	}
-	assertCanonicalErrorEnvelope(t, bytes.NewReader(raw), "merkle path leaves count 68719476736 exceeds capacity")
+	assertCanonicalErrorEnvelope(t, bytes.NewReader(raw), "expected BEEF; a raw transaction cannot be verified")
 }
 
 // TestSubmitHandler_StackMemoryBombRejected: an unmined output whose locking
@@ -125,7 +126,16 @@ func TestSubmitHandler_StackMemoryBombRejected(t *testing.T) {
 	if status != http.StatusBadRequest {
 		t.Fatalf("expected 400 for a stack-memory bomb, got %d: %s", status, raw)
 	}
-	assertCanonicalErrorEnvelope(t, bytes.NewReader(raw), "over the limit of 100000000")
+	assertCanonicalErrorEnvelope(t, bytes.NewReader(raw), "invalid transaction")
+	var envelope struct {
+		Code string `json:"code"`
+	}
+	if err := json.Unmarshal(raw, &envelope); err != nil {
+		t.Fatalf("decode stack-memory rejection: %v", err)
+	}
+	if envelope.Code != invalidTransactionCode {
+		t.Fatalf("stack-memory rejection code = %q, want %q", envelope.Code, invalidTransactionCode)
+	}
 }
 
 // diamondChainBEEFV1 returns a V1 BEEF of overlaytest's funding tx (with its

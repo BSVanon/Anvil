@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"github.com/BSVanon/Anvil/internal/content"
+	"github.com/BSVanon/Anvil/internal/publicerr"
 )
 
 // scopeMaxVersionRoots bounds how many of an origin's earlier versions,
@@ -58,17 +59,18 @@ func (sh *SiteHandler) serveVersion(w http.ResponseWriter, r *http.Request, loca
 	resolver, ok := sh.versions.(content.VersionResolver)
 	if !ok {
 		sh.counters.NotFound.Add(1)
-		http.Error(w, content.ErrNotTracked.Error(), http.StatusNotFound)
+		http.Error(w, publicerr.Message(content.ErrNotTracked, "origin not tracked"), http.StatusNotFound)
 		return
 	}
 	resolved, err := resolver.ResolveVersionAt(locator, seq)
 	switch {
 	case errors.Is(err, content.ErrNotTracked), errors.Is(err, content.ErrNoVersion):
 		sh.counters.NotFound.Add(1)
-		http.Error(w, err.Error(), http.StatusNotFound)
+		sh.logger.Debug("gateway version not found", "error", err)
+		http.Error(w, publicerr.Message(err, "version not found"), http.StatusNotFound)
 		return
 	case err != nil:
-		sh.logger.Warn("gateway version lookup failed", "origin", locator)
+		sh.logger.Warn("gateway version lookup failed", "origin", locator, "error", err)
 		http.Error(w, "version lookup failed", http.StatusBadGateway)
 		return
 	}

@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -29,18 +30,24 @@ type TokenGate struct {
 	resolver       *TopicMonetizationResolver
 	enabled        bool
 	validityWindow time.Duration
+	logger         *slog.Logger
 }
 
 // NewTokenGate creates a token gating middleware.
 // Returns nil if token gating is disabled or no resolver is available.
-func NewTokenGate(resolver *TopicMonetizationResolver, enabled bool) *TokenGate {
+func NewTokenGate(resolver *TopicMonetizationResolver, enabled bool, loggers ...*slog.Logger) *TokenGate {
 	if !enabled || resolver == nil {
 		return nil
+	}
+	logger := slog.Default()
+	if len(loggers) > 0 && loggers[0] != nil {
+		logger = loggers[0]
 	}
 	return &TokenGate{
 		resolver:       resolver,
 		enabled:        true,
 		validityWindow: 5 * time.Minute,
+		logger:         logger,
 	}
 }
 
@@ -79,7 +86,8 @@ func (tg *TokenGate) Middleware(next http.HandlerFunc) http.HandlerFunc {
 		}
 
 		if err := tg.verifyToken(tokenHeader, topic, mon.AuthPubkey); err != nil {
-			writeError(w, http.StatusForbidden, fmt.Sprintf("invalid token: %v", err))
+			tg.logger.Debug("invalid app token", "error", err)
+			writeError(w, http.StatusForbidden, "invalid token")
 			return
 		}
 

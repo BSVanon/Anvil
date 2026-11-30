@@ -2,7 +2,6 @@ package api
 
 import (
 	"encoding/json"
-	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -49,7 +48,8 @@ func (s *Server) handleSendMessage(w http.ResponseWriter, r *http.Request) {
 		Body       string `json:"body"`
 	}
 	if err := json.Unmarshal(body, &req); err != nil {
-		writeError(w, http.StatusBadRequest, fmt.Sprintf("invalid JSON: %v", err))
+		s.logger.Debug("invalid send message JSON", "error", err)
+		writeError(w, http.StatusBadRequest, "invalid JSON")
 		return
 	}
 
@@ -213,7 +213,8 @@ func (s *Server) handleListMessages(w http.ResponseWriter, r *http.Request) {
 		Limit      json.RawMessage `json:"limit"`
 	}
 	if err := json.Unmarshal(body, &req); err != nil {
-		writeError(w, http.StatusBadRequest, fmt.Sprintf("invalid JSON: %v", err))
+		s.logger.Debug("invalid list messages JSON", "error", err)
+		writeError(w, http.StatusBadRequest, "invalid JSON")
 		return
 	}
 	if req.MessageBox == "" {
@@ -279,7 +280,8 @@ func (s *Server) handleAcknowledgeMessage(w http.ResponseWriter, r *http.Request
 		MessageIDs json.RawMessage `json:"messageIds"`
 	}
 	if err := json.Unmarshal(body, &req); err != nil {
-		writeError(w, http.StatusBadRequest, fmt.Sprintf("invalid JSON: %v", err))
+		s.logger.Debug("invalid acknowledge message JSON", "error", err)
+		writeError(w, http.StatusBadRequest, "invalid JSON")
 		return
 	}
 	if len(req.MessageIDs) == 0 {

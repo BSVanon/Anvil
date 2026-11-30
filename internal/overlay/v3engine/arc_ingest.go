@@ -51,7 +51,7 @@ func (h *Handlers) ArcIngest(w http.ResponseWriter, r *http.Request) {
 	defer t.Close()
 	var req arcIngestRequest
 	if err := json.Unmarshal(body, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid arc-ingest body: "+err.Error())
+		writePublicError(w, http.StatusBadRequest, "invalid arc-ingest body", err)
 		return
 	}
 	if req.Txid == "" {
@@ -64,12 +64,12 @@ func (h *Handlers) ArcIngest(w http.ResponseWriter, r *http.Request) {
 	}
 	txid, err := chainhash.NewHashFromHex(req.Txid)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid txid: "+err.Error())
+		writePublicError(w, http.StatusBadRequest, "invalid txid", err)
 		return
 	}
 	proof, err := transaction.NewMerklePathFromHex(req.MerklePath)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid merklePath: "+err.Error())
+		writePublicError(w, http.StatusBadRequest, "invalid merklePath", err)
 		return
 	}
 	// Cross-check the redundant blockHeight in the body matches the
@@ -81,7 +81,7 @@ func (h *Handlers) ArcIngest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if proof, err = fullHeight(proof, txid); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid merklePath: "+err.Error())
+		writePublicError(w, http.StatusBadRequest, "invalid merklePath", err)
 		return
 	}
 	if err := h.Engine.HandleNewMerkleProof(r.Context(), txid, proof); err != nil {
@@ -89,7 +89,7 @@ func (h *Handlers) ArcIngest(w http.ResponseWriter, r *http.Request) {
 		// overlay (engine.go:1517), so any non-nil err here is a real
 		// validation or storage failure — return 400 with the
 		// canonical envelope.
-		writeError(w, http.StatusBadRequest, "arc-ingest failed: "+err.Error())
+		writePublicError(w, http.StatusBadRequest, "arc-ingest failed", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, arcIngestSuccess{Status: "success"})

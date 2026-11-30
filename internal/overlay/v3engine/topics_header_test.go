@@ -167,7 +167,7 @@ func TestSubmitHandler_TooManyTopicsRejected(t *testing.T) {
 	if resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("expected 400 for %d distinct topics, got %d", maxDistinctTopics+1, resp.StatusCode)
 	}
-	assertCanonicalErrorEnvelope(t, resp.Body, "distinct topics")
+	assertCanonicalErrorEnvelope(t, resp.Body, "invalid x-topics header")
 }
 
 // postSubmitWithTopics POSTs body to /submit with the given raw x-topics

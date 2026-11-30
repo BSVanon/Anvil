@@ -5,6 +5,12 @@
 Requests to authenticated routes have their bodies bounded and admitted before
 signature verification.
 
+Public HTTP errors now use fixed client-facing wording while detailed causes
+remain in operator logs. Payment refusals keep their per-code retry, replace,
+or do-not-pay-again instructions. Overlay error wording deliberately differs
+from the canonical TypeScript server, which echoes `error.message`; statuses,
+error codes and response headers remain unchanged for client interoperability.
+
 ## Broadcast contract notice
 
 `POST /broadcast?arc=true` and wallet broadcasts now resolve ambiguous or

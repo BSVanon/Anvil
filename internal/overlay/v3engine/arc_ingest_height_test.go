@@ -94,7 +94,7 @@ func TestArcIngestHandler_NormalizesProofsFirst(t *testing.T) {
 	if resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("want 400, got %d", resp.StatusCode)
 	}
-	assertCanonicalErrorEnvelope(t, resp.Body, "invalid merklePath: ")
+	assertCanonicalErrorEnvelope(t, resp.Body, "invalid merklePath")
 }
 
 // combinePanics combines other into mp, reporting what it panicked with, or

@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -68,6 +69,7 @@ type PaymentGate struct {
 	headerAtHeight func(uint32) ([]byte, error)
 	headersFresh   func(time.Time) bool
 	replays        *paymentReplaySet // accepted payments, on either path (payment_replay.go)
+	logger         *slog.Logger
 }
 
 // PaymentGateConfig configures the 402 payment gate.
@@ -83,6 +85,7 @@ type PaymentGateConfig struct {
 	HeaderTip        func() uint32  // the node's header tip, nil if it has none
 	HeaderAtHeight   func(uint32) ([]byte, error)
 	HeadersFresh     func(time.Time) bool
+	Logger           *slog.Logger
 }
 
 // NewPaymentGate creates a spec-compliant x402 payment gate.
@@ -97,6 +100,10 @@ func NewPaymentGate(cfg PaymentGateConfig) *PaymentGate {
 	if nodeCharges && cfg.PayeeScriptHex == "" {
 		return nil
 	}
+	logger := cfg.Logger
+	if logger == nil {
+		logger = slog.Default()
+	}
 	return &PaymentGate{
 		priceSats:        cfg.PriceSats,
 		payeeScriptHex:   cfg.PayeeScriptHex,
@@ -110,6 +117,7 @@ func NewPaymentGate(cfg PaymentGateConfig) *PaymentGate {
 		headerAtHeight:   cfg.HeaderAtHeight,
 		headersFresh:     cfg.HeadersFresh,
 		replays:          newPaymentReplaySet(directPaymentReplayWindow, directPaymentReplayCapacity, time.Now),
+		logger:           logger,
 	}
 }
 
@@ -176,7 +184,7 @@ func (pg *PaymentGate) Middleware(next http.HandlerFunc) http.HandlerFunc {
 		if bsvPayment != "" && proofHeader == "" {
 			receipt, err := pg.verifyDirectPayment(r.Context(), bsvPayment, payees)
 			if err != nil {
-				writePaymentRejection(w, r, "direct payment rejected: ", err)
+				pg.writePaymentRejection(w, r, err)
 				return
 			}
 			receiptJSON, _ := json.Marshal(receipt)
