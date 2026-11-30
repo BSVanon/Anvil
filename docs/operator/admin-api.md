@@ -1,17 +1,69 @@
 # Admin API
 
 The admin API mirrors operations that the unprivileged node process can safely
-perform. Authenticate with BRC-31 using an identity listed in
-`api.operator_keys`, or with the node's operator token. Missing authentication
-returns 401; an authenticated BRC-31 identity that is not listed returns 403.
+perform. When the node has a wallet, `/admin/` routes accept either BRC-31
+mutual authentication with an identity in `api.operator_keys`, or the node
+operator token. A node without a wallet accepts only the operator token.
 
-The API provides node and doctor status, effective settings, restart requests,
-gateway sites, gateway peer settings, and read-only automatic-update status
-under `/admin/`. `PATCH /admin/settings` writes only the data-directory overlay.
-Operator identities changed through the API apply immediately. Changes made by
-`anvil config set` or `anvil config unset` apply within five seconds without a
-restart. An empty operator identity list can only be set from the CLI. Other
-settings report that they apply on restart.
+Use either exact token form:
+
+```text
+X-Anvil-Auth: <token>
+Authorization: Bearer <token>
+```
+
+Missing credentials return 401. A valid BRC-31 identity not in
+`api.operator_keys` returns 403. `OPTIONS` answers the browser preflight for
+every admin method, as the other BRC-31 routes do.
+
+For example, read node status with a token printed by `anvil token`:
+
+```sh
+curl -H "X-Anvil-Auth: $ANVIL_TOKEN" http://127.0.0.1:9333/admin/node
+```
+
+The route responses never include private keys, the operator token, or provider
+API keys.
+
+## Routes
+
+All routes can also return 401 or 403 as described above. `—` means the
+handler does not read a request body; `ignored` means the handler reads and
+discards it. JSON bodies other than transaction
+writes are limited to 1 MiB. The `CLI equivalent` column names the matching
+operation; it is not a request syntax.
+
+| Method and path | Request body | Success status and response fields | Error statuses | CLI equivalent |
+|---|---|---|---|---|
+| `GET /admin/node` | — | 200: `version`, `mode`, `name`, `operator_keys`, `restart_pending`, `peers`, `recent_connections`, `peer_classes`, `operator_auth`, `warnings`; `identity_key` when available | — | `anvil info --json` (the API also has `identity_key`) |
+| `GET /admin/settings` | — | 200: setting entries with `key`, redacted `value`, `source`, `root_only`, `applies` | 500, 503 | `anvil config show` |
+| `PATCH /admin/settings` | `{"set":{"key":value},"unset":["key"]}` | 200: changed setting entries | 400, 413, 503 | `anvil config set` / `anvil config unset` |
+| `POST /admin/restart` | ignored, at most 1 MiB | 202: `status`, `restart_pending` | 400, 413 | restart the service |
+| `GET /admin/sites` | — | 200: entries with `kind`, `value`, `source` | 500 | `anvil gateway site list --json` |
+| `POST /admin/sites` | `{"entry":"domain-or-origin"}`, `{"kind":"domain","value":"..."}` or `{"kind":"origin","value":"..."}`; 1 MiB | 201: `kind`, `value`, `source` | 400, 409, 413, 503 | `anvil gateway site add` |
+| `DELETE /admin/sites/{entry}` | ignored, at most 1 MiB | 200: `removed` | 400, 404, 409, 413, 500 | `anvil gateway site remove` |
+| `GET /admin/peers` | — | 200: `mode`, `seeds`, `allowed_peers`, `named_peers`, `header_fallback_peers`, `applies` | 503 | `anvil gateway peer list --json` |
+| `POST /admin/peers` | `{"pubkey":"...","mesh_url":"wss://...","overlay_url":"https://..."}`; 1 MiB | 200: the peer response fields above | 400, 409, 413, 503 | `anvil gateway peer add` |
+| `DELETE /admin/peers` | `{"pubkey":"..."}`; 1 MiB | 200: the peer response fields above | 400, 404, 409, 413, 503 | `anvil gateway peer remove` |
+| `DELETE /admin/peers/{identity}` | ignored, at most 1 MiB | 200: the peer response fields above | 400, 404, 409, 413, 503 | `anvil gateway peer remove` |
+| `GET /admin/upgrade` | — | 200: automatic-update status | 503 | `anvil upgrade auto status --json` |
+| `GET /admin/doctor` | — | 200: `healthy`, `checks`, `config_warnings`, `runtime_warnings` | — | `anvil doctor --no-fix --json` |
+| `PUT /admin/tx/{txid}` | raw transaction bytes; `content.tx_folder_max_bytes` (100 MB by default), and 32 MiB over BRC-31 | 200: `txid`, `status` | 400, 409, 413, 429, 503 | `anvil txfolder add FILE` |
+| `POST /admin/tx` | `{"txs":["hex",...]}`; 128 MiB + 64 KiB JSON body, 1,000 items and 64 MiB decoded total; 32 MiB over BRC-31 | 200: array of `txid`, `status`; 403 after revocation also includes processed `results` | 400, 409, 413, 429, 503 | `anvil txfolder add FILE...` |
+| `GET /admin/tx/{txid}` | — | 200: `exists`, `size`, `verified` | 400, 409, 503 | `anvil txfolder check TXID` |
+| `GET /admin/tx?after=TXID&limit=N` | — | 200: ordered array of `txid`, `exists`, `size`, `verified` | 400, 409, 503 | `anvil txfolder list` |
+
+For transaction reads, `limit` is 0 through 1,000 (0 selects 1,000). `after`
+must be a transaction ID. A transaction folder that is unset or not writable by
+the node returns 409 without disclosing its path.
+
+## Settings and timing
+
+`PATCH /admin/settings` writes only the data-directory overlay. The API swaps
+`api.operator_keys` at once. `anvil config set` and `anvil config unset` are
+observed by the daemon within five seconds. The API refuses an empty
+`api.operator_keys` list; the CLI can clear it. Other settings report that they
+apply on restart.
 
 For automation, these CLI reads have stable machine output:
 
@@ -29,15 +81,10 @@ reports a rejected settings generation, and a restart brings the two back in lin
 `runtime_warnings` holds daemon-only findings. The route also includes `healthy`
 and `checks`.
 
-When `[content] tx_folder` is configured inside `node.data_dir`, the transaction
-folder routes use the same validation and result statuses as `anvil txfolder`:
+## Transaction folder writes
 
-- `PUT /admin/tx/{txid}` writes a binary transaction body.
-- `POST /admin/tx` writes `{"txs":["hex",...]}` (up to 1,000 transactions and
-  64 MiB decoded).
-- `GET /admin/tx/{txid}` reports `exists`, `size`, and `verified`.
-- `GET /admin/tx?after=<txid>&limit=N` lists checked files in name order (up to
-  1,000 entries).
+When `[content] tx_folder` is configured inside `node.data_dir`, the transaction
+folder routes use the same validation and result statuses as `anvil txfolder`.
 
 Only one PUT or POST is admitted node-wide. Another write receives 429
 `tx write in progress` with `Retry-After: 5`. For a request authenticated with
@@ -51,8 +98,8 @@ One POST can therefore hold about 320 MiB at its peak, when it carries a single
 for the largest write you expect.
 
 Over BRC-31, `PUT /admin/tx/{txid}` and `POST /admin/tx` accept request bodies
-up to 32 MiB. Signed bodies are retained in several copies during verification,
-so larger transactions or batches must use the operator token or
+up to 32 MiB. Signed bodies are held in several copies during verification, so
+larger transactions or batches must use the operator token or
 `anvil txfolder add`.
 
 POST and `anvil txfolder add` derive transaction IDs from the raw bytes and can
@@ -60,12 +107,12 @@ return `written`, `exists`, `repaired`, `invalid`, `too_large`, or `no_space`.
 An oversize input has an empty `txid`. PUT accepts an explicit transaction ID
 and can return `written`, `exists`, `repaired`, `invalid`, `mismatch`, or
 `no_space`; `mismatch` and an invalid path transaction ID are PUT-only results.
-An unset folder, or a folder outside the data directory, returns 409 without
-disclosing its path.
 
 Write authorization is checked again after the body and between batch items. A
 revoked caller receives 403 with the already processed `results`; at most the
 item already in progress completes after the revocation snapshot is published.
+
+## CLI-only operations
 
 These root-owned operations remain CLI-only:
 

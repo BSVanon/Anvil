@@ -44,6 +44,29 @@ Changes normally apply after restart. `api.operator_keys` reports `"now"`;
 the administration API performs that live key swap. The settings layer does
 not otherwise reload running services.
 
+## v3.8.0 keys
+
+These keys are parsed with the defaults below. Except for `api.operator_keys`,
+they apply after restart.
+
+| Key | Default | Applies | Notes |
+|---|---|---|---|
+| `api.operator_keys` | empty list | now | BRC-31 compressed public keys accepted for the admin API. Values are normalized and duplicate keys are removed. |
+| `content.tx_folder_min_free_bytes` | `1073741824` (1 GiB) | restart | Free space that must remain before a transaction-folder write. |
+| `node.contact` | empty | restart | Optional public contact in `/.well-known/x402` and `/.well-known/anvil`; an empty value omits it. |
+| `mesh.unlisted` | `false` | restart | Keeps this node out of public mesh-discovery views. |
+| `[[mesh.classes]].name` | no default; required | restart | Unique, non-empty class name. |
+| `[[mesh.classes]].peers` | no default; required | restart | One or more compressed public keys, optionally followed by an `@wss://` dial URL. A peer cannot also be in `mesh.allowed_peers` or another class. |
+| `[[mesh.classes]].receive_topics` | no default; required | restart | One or more non-empty topics accepted from this class. |
+| `[[mesh.classes]].rate_per_sec` | `5` when zero or omitted | restart | Receive rate for the class; it must be finite and non-negative. |
+| `[[mesh.classes]].rate_burst` | `50` when zero or omitted | restart | Receive burst for the class; it must be non-negative. |
+| `spent.unspent_ttl` | `30s` | restart | Positive duration for cached unspent answers. |
+| `spent.rate_per_min` | `30` | restart | Per-client limit for the verified spent-status route. |
+
+`[[mesh.classes]]` has no default entries. Unknown fields in a class are
+rejected. A zero `rate_per_sec` or `rate_burst` selects its default; negative
+values are invalid.
+
 ### Base edits
 
 Pass `--base` to edit the root-owned TOML:

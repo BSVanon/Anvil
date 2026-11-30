@@ -171,6 +171,7 @@ const health  = await anvil.health();
 
 | Guide | What it covers |
 |-------|---------------|
+| [Building on Anvil](docs/BUILDING_ON_ANVIL.md) | The nine primitive families, "want X, use Y", what operators set, the privacy boundary |
 | [Publish](docs/PUBLISH.md) | Data envelopes, signing, topics, mesh gossip |
 | [Earn](docs/EARN.md) | Payment models, x402 flow, monetization |
 | [Discover](docs/DISCOVER.md) | Topic discovery, metadata, identity, demand, AI agents |
@@ -179,8 +180,12 @@ const health  = await anvil.health();
 | [App Integration](docs/APP_INTEGRATION.md) | Step-by-step guide for connecting your app |
 | [Mesh Peering](docs/MESH_PEERING.md) | Bonds, node names, overlay discovery, connection logging |
 | [API Reference](docs/API_REFERENCE.md) | All endpoints, SSE, messaging, discovery, auth |
+| [Admin API](docs/operator/admin-api.md) | Authenticated node administration, transaction-folder writes, and CLI parity |
+| [Settings](docs/operator/settings.md) | Configuration layers, live operator keys, and v3.8.0 settings |
+| [Install](docs/operator/install.md) | Install and configure a node service |
 | [Payment Policy](docs/NON_CUSTODIAL_PAYMENT_POLICY.md) | Non-custodial design constraints |
 | [Capabilities](docs/ANVIL_CAPABILITIES.md) | Machine-readable reference for AI agents |
+| [Peer Classes](docs/operator/mesh-classes.md) | Receive-only peer classes: take in chosen topics, send nothing |
 | [Onion Service](docs/operator/onion.md) | Serving the API over Tor: setup, adverts, limits |
 
 ## Live network

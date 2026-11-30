@@ -13,9 +13,10 @@ first configuration is written, and `--auto-update` enables the existing
 signed automatic-upgrade timer after a healthy deployment.
 
 ```bash
-curl -fsSL <install-url> | sudo ANVIL_UNATTENDED=1 ANVIL_MODE=gateway ANVIL_API_HOST=… bash -s -- --set 'api.operator_keys=["0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"]' --set content.tx_folder=/var/lib/anvil/tx --auto-update
+curl -fsSL <install-url> | sudo ANVIL_UNATTENDED=1 ANVIL_MODE=gateway ANVIL_API_HOST=… bash -s -- --set 'api.operator_keys=["<your-identity-key>"]' --set content.tx_folder=/var/lib/anvil/tx --auto-update
 ```
 
-The identity WIF is never printed. Back up the `.env` file path reported by
+Replace `<your-identity-key>` with your own compressed identity public key (66
+hex characters). The identity WIF is never printed. Back up the `.env` file path reported by
 the guided flow. Gateway mode skips funding because it does not spend from its
 node wallet.

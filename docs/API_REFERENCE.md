@@ -31,6 +31,10 @@ private key.
 | `/.well-known/identity` | GET | No | Node identity public key |
 | `/.well-known/anvil` | GET | No | Node metadata and capabilities |
 
+Both `/.well-known/x402` and `/.well-known/anvil` include an optional top-level
+`contact` field from `[node] contact`. When that setting is empty, the field is
+omitted.
+
 ## Messaging Endpoints (BRC-33)
 
 Point-to-point messaging between compressed secp256k1 identities. BRC-31
@@ -311,7 +315,10 @@ hashed before use. A transaction whose computed txid does not match the
 requested txid is rejected.
 
 A node's `[content] serve` setting can narrow what every `/content` form serves
-(`"scoped"`) or close them (`"off"`). A refused request gets the route's own
+(`"scoped"`) or close them (`"off"`). In scoped mode, a route serves a
+transaction-folder transaction or an outpoint in the content scope of
+`content.allow_origins` or `content.track_origins`. A scoped node also adds a
+valid `api.explorer_origin` to that scope. A refused request gets the route's own
 not-found answer: `404` "parse inscription: no inscription found in output N"
 for the plain form, `404` "origin not tracked by this node" for the sequence
 forms. `/status` and `/stats` then carry a `content` field. See
@@ -398,6 +405,23 @@ All wallet endpoints require the `Authorization: Bearer <token>` header.
 | `/wallet/internalize` | POST | Import a BEEF transaction |
 | `/wallet/create-action` | POST | Low-level BRC-101 action creation |
 | `/wallet/sign-action` | POST | Low-level BRC-101 action signing |
+
+## Operator admin API (v3.8.0+)
+
+`/admin/` is for node administration. It accepts an operator token or BRC-31
+identity listed in `api.operator_keys`.
+
+| Routes | Methods |
+|---|---|
+| `/admin/node`, `/admin/settings`, `/admin/sites`, `/admin/peers`, `/admin/upgrade`, `/admin/doctor` | GET |
+| `/admin/settings` | PATCH |
+| `/admin/restart`, `/admin/sites`, `/admin/peers`, `/admin/tx` | POST |
+| `/admin/sites/{entry}`, `/admin/peers`, `/admin/peers/{identity}` | DELETE |
+| `/admin/tx/{txid}` | GET, PUT |
+| `/admin/tx` | GET, POST |
+
+See [Admin API](operator/admin-api.md) for authentication, request bodies,
+responses, limits, transaction-folder semantics, and CLI parity.
 
 ## Other
 
@@ -606,6 +630,14 @@ heartbeat, overlay) and then name. Each node contains at most 100 topics. The
 self node's topics are sorted by name; heartbeat topics keep their heartbeat
 order. When a node's topics are capped, its optional `topics_total` gives the
 number before that cap.
+
+**Unlisted nodes (v3.8.0+).** A peer that announces itself unlisted is left out
+of `/mesh/nodes`, of the peer lists and connection history in `/mesh/status`,
+`/stats` and `/status`, of peer-exchange candidates, and of SHIP forwarding. On
+a node that is itself unlisted, those routes show counts instead of peer lists,
+peer identities or connection history; `/status` and `/mesh/status` still show
+the node's own identity. Nodes before v3.8.0 ignore the flag. See
+[Unlisted nodes](MESH_PEERING.md#unlisted-nodes).
 
 ## Header status fields
 
