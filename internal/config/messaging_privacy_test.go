@@ -1,8 +1,6 @@
 package config
 
 import (
-	"bytes"
-	"log"
 	"os"
 	"strings"
 	"testing"
@@ -142,25 +140,21 @@ func TestMessagingPrivacy_NegativeForwardCopyTTLIsConfigError(t *testing.T) {
 	}
 }
 
-// TestMessagingPrivacy_ClampLogsAWarning: the forward_copy_ttl>=
-// ttl_seconds clamp now logs a warning line when it actually fires,
+// TestMessagingPrivacy_ClampRecordsAWarning: the forward_copy_ttl>=
+// ttl_seconds clamp now records a warning when it actually fires,
 // instead of silently reinterpreting the operator's intent (the
 // previously-unannounced path to an accidental relay-only node).
-func TestMessagingPrivacy_ClampLogsAWarning(t *testing.T) {
-	var buf bytes.Buffer
-	orig := log.Writer()
-	log.SetOutput(&buf)
-	defer log.SetOutput(orig)
-
+func TestMessagingPrivacy_ClampRecordsAWarning(t *testing.T) {
 	f, _ := os.CreateTemp("", "anvil-cfg-msgpriv-clamplog-*.toml")
 	f.WriteString("[messaging]\nttl_seconds = 50\nforward_copy_ttl = 100\n")
 	f.Close()
 	defer os.Remove(f.Name())
-	if _, err := Load(f.Name()); err != nil {
+	cfg, err := Load(f.Name())
+	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(buf.String(), "forward_copy_ttl") {
-		t.Fatalf("expected a warning line naming forward_copy_ttl when the clamp fires, got log output: %q", buf.String())
+	if got := strings.Join(cfg.Warnings, "\n"); !strings.Contains(got, "forward_copy_ttl") {
+		t.Fatalf("expected a warning naming forward_copy_ttl when the clamp fires, got warnings: %q", got)
 	}
 }
 

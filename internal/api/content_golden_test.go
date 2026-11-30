@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -14,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/config"
 	"github.com/BSVanon/Anvil/internal/content"
 	"github.com/BSVanon/Anvil/internal/envelope"
 	"github.com/BSVanon/Anvil/internal/headers"
@@ -234,7 +236,7 @@ func contentGoldenCases(a, b string) []contentGoldenCase {
 	return cases
 }
 
-func contentGoldenRun(t *testing.T) []contentGoldenReply {
+func contentGoldenRun(t *testing.T, wire func(*Server)) []contentGoldenReply {
 	t.Helper()
 	a, b, raw := contentGoldenSet()
 	var out []contentGoldenReply
@@ -243,6 +245,9 @@ func contentGoldenRun(t *testing.T) []contentGoldenReply {
 		versions, tokenGate bool
 	}{{"plain", false, false}, {"versions", true, false}, {"token gate", false, true}, {"versions and token gate", true, true}} {
 		srv := contentGoldenNode(t, raw, node.tokenGate)
+		if wire != nil {
+			wire(srv)
+		}
 		if node.versions {
 			srv.ContentServer().SetVersions(goldenVersions{
 				origin:   a + "_0",
@@ -267,7 +272,23 @@ func contentGoldenRun(t *testing.T) []contentGoldenReply {
 
 // TestContentAllGolden: every /content form answers exactly as recorded.
 func TestContentAllGolden(t *testing.T) {
-	got := contentGoldenRun(t)
+	assertContentAllGolden(t, contentGoldenRun(t, nil))
+}
+
+// TestContentExplicitAllGolden exercises the production content-serving wire
+// path after TOML explicitly selects the public all mode.
+func TestContentExplicitAllGolden(t *testing.T) {
+	cfg, err := config.Parse([]byte("[content]\nserve = \"all\"\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertContentAllGolden(t, contentGoldenRun(t, func(srv *Server) {
+		srv.WireContentServe(context.Background(), cfg, quietLog, nil)
+	}))
+}
+
+func assertContentAllGolden(t *testing.T, got []contentGoldenReply) {
+	t.Helper()
 	if os.Getenv("ANVIL_UPDATE_CONTENT_GOLDEN") == "1" {
 		// One reply per line, so a change to any one reply is one line.
 		lines := make([]string, 0, len(got))

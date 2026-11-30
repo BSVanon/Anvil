@@ -61,6 +61,7 @@ func (rt *nodeRuntime) wireAPI() {
 		IdentityPub:          identityPubHex,
 		BondChecker:          bondCheck,
 		ExplorerOrigin:       cfg.API.ExplorerOrigin,
+		Contact:              cfg.Node.Contact,
 		PublicURL:            cfg.Node.PublicURL,
 		HeaderSyncStatus:     syncer.Stats,
 		ServiceHealthFn: func() string {

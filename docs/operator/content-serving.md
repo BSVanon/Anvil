@@ -5,6 +5,13 @@ routes. By default a node serves any inscription anyone asks for. A node that sh
 only its own app, or a gateway that should serve only its own sites, can narrow that, or
 close the routes altogether.
 
+## Public or private node
+
+A public node uses `all` (the default) and serves every public app and site from anywhere.
+A private node uses `scoped` and serves only its own scope. That scope fills from its local
+transaction folder, hosted sites, registrations, `allow_origins`, and the configured explorer
+origin. To install a private server, pass `--set content.serve=scoped`.
+
 ```toml
 [content]
 serve = "scoped"                   # "all" (the default), "scoped" or "off"
@@ -28,7 +35,8 @@ The switch covers every form of the API's content route: `/content/<txid>`,
 `/content/<txid>_<vout>`, `/content/<origin>?seq=N` (including `?seq=-1`) and the
 `/content/<outpoint>:N` path form. `/app/{name}` and `/explorer` only redirect to
 `/content/<origin>`, so they work in `"scoped"` mode when that origin is allowed: list the
-app's origin (for `/explorer`, your `[api] explorer_origin`) in `allow_origins`. The switch
+app's origin in `allow_origins`; the configured `[api] explorer_origin` is included automatically.
+The switch
 does not change what a gateway's site hosts serve (see [Gateway sites](#gateway-sites)). It
 also does not narrow `/tx/{txid}/beef` or the tip data `/data` and `/data/subscribe`
 can carry — see
@@ -91,6 +99,7 @@ In `"scoped"` mode the allowed origins are, in this order:
 2. `[content] track_origins`;
 3. on a gateway, every origin its sites file allows: each `origin` entry, and the origin
    each `domain` entry's TXT record names.
+4. the configured `[api] explorer_origin`.
 
 An origin's **scope** is exactly what a gateway site is served by:
 

@@ -143,7 +143,7 @@ func ensureFallbackSeeds(nodes []string) []string {
 // fallback is consulted only when every P2P peer failed a sync round (see
 // cmd/anvil/main.go), so a healthy node never calls these.
 var defaultHeaderFallbackPeers = []string{
-	"https://anvil.sendbsv.com",
+	DefaultHeaderFallbackPeer,
 }
 
 // ensureHeaderFallbackPeers returns the operator-configured header peers with the

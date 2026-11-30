@@ -25,6 +25,18 @@ type Config struct {
 	Content      ContentConfig      `toml:"content"`
 	CertGate     CertGateConfig     `toml:"certgate"`
 	Providers    ProvidersConfig    `toml:"providers"`
+	Warnings     []string           `toml:"-"`
+}
+
+// addWarning records a configuration advisory once, preserving first-seen
+// order so daemon logs and doctor output remain stable.
+func (c *Config) addWarning(msg string) {
+	for _, warning := range c.Warnings {
+		if warning == msg {
+			return
+		}
+	}
+	c.Warnings = append(c.Warnings, msg)
 }
 
 // CapabilitiesConfig holds custom entries surfaced in /.well-known/anvil.
@@ -44,6 +56,7 @@ type NodeConfig struct {
 	Listen    string `toml:"listen"`
 	APIListen string `toml:"api_listen"`
 	PublicURL string `toml:"public_url"` // public-facing API URL for overlay registration (e.g. "https://anvil.sendbsv.com")
+	Contact   string `toml:"contact"`
 
 	// Mode is "standard" (default) or "gateway" — only changes installer
 	// defaults (internal/gateway); nothing here branches on it at runtime.

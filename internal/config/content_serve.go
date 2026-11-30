@@ -2,7 +2,6 @@ package config
 
 import (
 	"fmt"
-	"log"
 	"os"
 	"sort"
 	"strings"
@@ -19,8 +18,9 @@ const (
 
 // finalizeContentServe defaults serve to "all", refuses any other value
 // than the three, and normalizes allow_origins as track_origins is. A list
-// set while serve is not "scoped" does nothing, so it is logged.
-func finalizeContentServe(c *ContentConfig) error {
+// set while serve is not "scoped" does nothing, so it is recorded as a warning.
+func finalizeContentServe(cfg *Config) error {
+	c := &cfg.Content
 	switch c.Serve {
 	case "":
 		c.Serve = ContentServeAll
@@ -36,7 +36,7 @@ func finalizeContentServe(c *ContentConfig) error {
 		c.AllowOrigins[i] = n
 	}
 	if len(c.AllowOrigins) > 0 && c.Serve != ContentServeScoped {
-		log.Printf("content: allow_origins is set but serve is %q; the list is used only when serve = %q", c.Serve, ContentServeScoped)
+		cfg.addWarning(fmt.Sprintf("content: allow_origins is set but serve is %q; the list is used only when serve = %q", c.Serve, ContentServeScoped))
 	}
 	return nil
 }

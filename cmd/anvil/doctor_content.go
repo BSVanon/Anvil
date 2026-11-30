@@ -13,7 +13,7 @@ package main
 // scan on its own, and a refused origin is retried once one is dropped or
 // it gets a new version (see docs/operator/content-serving.md), the same
 // way an unissued certificate is a warning here, not a failure.
-func doctorContentChecks(statusResp map[string]interface{}, apiAvailable bool) int {
+func doctorContentChecks(statusResp map[string]interface{}, apiAvailable, hasTxFolder bool) int {
 	if !apiAvailable {
 		skip("content serving: API not answering")
 		return 0
@@ -40,6 +40,9 @@ func doctorContentChecks(statusResp map[string]interface{}, apiAvailable bool) i
 
 	pass("content serving: scoped, index %s — %d/%d origin(s) scanned, %d outpoint(s) (cap %d), %d request(s) refused",
 		index, int(scanned), int(origins), int(outpoints), int(outpointsCap), int(refused))
+	if origins == 0 && !hasTxFolder {
+		warn("scoped with nothing in scope: /content serves nothing")
+	}
 	if incomplete > 0 {
 		warn("content index: %d origin(s) could not be fully scanned (fetch error or timeout) — retried automatically", int(incomplete))
 	}

@@ -1,25 +1,15 @@
 package config
 
 import (
+	"bytes"
 	"log"
-	"os"
 	"strings"
 	"testing"
 
 	"github.com/BurntSushi/toml"
 )
 
-// captureStdLog collects the standard logger's output until the test ends.
-func captureStdLog(t *testing.T) *strings.Builder {
-	t.Helper()
-	var logged strings.Builder
-	log.SetOutput(&logged)
-	t.Cleanup(func() { log.SetOutput(os.Stderr) })
-	return &logged
-}
-
 func TestLoadContentServeDefaultsToAll(t *testing.T) {
-	logged := captureStdLog(t)
 	cfg, err := Load(writeTestConfig(t, t.TempDir(), "[node]\nname = \"test\"\n"))
 	if err != nil {
 		t.Fatal(err)
@@ -27,8 +17,8 @@ func TestLoadContentServeDefaultsToAll(t *testing.T) {
 	if cfg.Content.Serve != ContentServeAll || len(cfg.Content.AllowOrigins) != 0 {
 		t.Fatalf("serve %q, allow_origins %q", cfg.Content.Serve, cfg.Content.AllowOrigins)
 	}
-	if strings.Contains(logged.String(), "allow_origins") {
-		t.Fatalf("unexpected warning: %s", logged.String())
+	if len(cfg.Warnings) != 0 {
+		t.Fatalf("unexpected warnings: %v", cfg.Warnings)
 	}
 }
 
@@ -37,7 +27,6 @@ func TestLoadContentServeDefaultsToAll(t *testing.T) {
 func TestLoadContentServeValues(t *testing.T) {
 	upper := strings.Repeat("AB", 32)
 	for _, mode := range []string{ContentServeAll, ContentServeScoped, ContentServeOff} {
-		logged := captureStdLog(t)
 		cfg, err := Load(writeTestConfig(t, t.TempDir(), `
 [content]
 serve = "`+mode+`"
@@ -50,9 +39,9 @@ allow_origins = ["`+upper+`.2", " `+strings.Repeat("0", 64)+`_01 "]
 		if c := cfg.Content; c.Serve != mode || len(c.AllowOrigins) != 2 || c.AllowOrigins[0] != want[0] || c.AllowOrigins[1] != want[1] {
 			t.Fatalf("%s: serve %q, allow_origins %q", mode, c.Serve, c.AllowOrigins)
 		}
-		warned := strings.Contains(logged.String(), "allow_origins is set but serve is")
+		warned := strings.Contains(strings.Join(cfg.Warnings, "\n"), "allow_origins is set but serve is")
 		if warned != (mode != ContentServeScoped) {
-			t.Fatalf("%s: warning %v, log %q", mode, warned, logged.String())
+			t.Fatalf("%s: warning %v, warnings %q", mode, warned, cfg.Warnings)
 		}
 	}
 }
@@ -78,10 +67,9 @@ func TestLoadContentAllowOriginsRefusesNonOutpoints(t *testing.T) {
 // A misspelled [content] key is otherwise silent: TOML accepts it (an
 // unknown key is not a parse error), and no ContentConfig field claims it,
 // so serve quietly keeps its default. Load must warn about this, by name,
-// through the standard logger — the same channel the allow_origins/serve
-// mismatch above already warns on.
+// through Config.Warnings — the same channel the allow_origins/serve
+// mismatch above already uses.
 func TestLoadWarnsOnUnknownContentKey(t *testing.T) {
-	logged := captureStdLog(t)
 	cfg, err := Load(writeTestConfig(t, t.TempDir(), "[content]\nserv = \"off\"\n"))
 	if err != nil {
 		t.Fatal(err)
@@ -89,8 +77,25 @@ func TestLoadWarnsOnUnknownContentKey(t *testing.T) {
 	if cfg.Content.Serve != ContentServeAll {
 		t.Fatalf("serve = %q, want the default to still apply", cfg.Content.Serve)
 	}
-	if !strings.Contains(logged.String(), "content: unknown [content] key(s)") || !strings.Contains(logged.String(), "content.serv") {
-		t.Fatalf("expected a warning naming content.serv, got: %s", logged.String())
+	if got := strings.Join(cfg.Warnings, "\n"); !strings.Contains(got, "content: unknown [content] key(s)") || !strings.Contains(got, "content.serv") {
+		t.Fatalf("expected a warning naming content.serv, got: %s", got)
+	}
+}
+
+func TestLoadRecordsWarningsWithoutPrinting(t *testing.T) {
+	var printed bytes.Buffer
+	original := log.Writer()
+	log.SetOutput(&printed)
+	t.Cleanup(func() { log.SetOutput(original) })
+	cfg, err := Load(writeTestConfig(t, t.TempDir(), "[content]\nserv = \"off\"\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Warnings) != 1 || !strings.Contains(cfg.Warnings[0], "content.serv") {
+		t.Fatalf("warnings = %v", cfg.Warnings)
+	}
+	if got := printed.String(); got != "" {
+		t.Fatalf("Load printed warning: %q", got)
 	}
 }
 
@@ -103,13 +108,40 @@ func TestLoadNoUnknownContentKeyWarningWhenNotApplicable(t *testing.T) {
 		"[node]\nnam = \"test\"\n",
 	}
 	for _, body := range cases {
-		logged := captureStdLog(t)
-		if _, err := Load(writeTestConfig(t, t.TempDir(), body)); err != nil {
+		cfg, err := Load(writeTestConfig(t, t.TempDir(), body))
+		if err != nil {
 			t.Fatalf("%q: %v", body, err)
 		}
-		if strings.Contains(logged.String(), "unknown [content] key") {
-			t.Fatalf("%q: unexpected warning: %s", body, logged.String())
+		if strings.Contains(strings.Join(cfg.Warnings, "\n"), "unknown [content] key") {
+			t.Fatalf("%q: unexpected warnings: %s", body, cfg.Warnings)
 		}
+	}
+}
+
+func TestLoadScopedContentAddsValidExplorerOrigin(t *testing.T) {
+	origin := strings.Repeat("AB", 32) + ".2"
+	cfg, err := Load(writeTestConfig(t, t.TempDir(), "[api]\nexplorer_origin = \""+origin+"\"\n[content]\nserve = \"scoped\"\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := cfg.Content.AllowOrigins, []string{strings.ToLower(strings.Repeat("AB", 32)) + "_2"}; len(got) != 1 || got[0] != want[0] {
+		t.Fatalf("allow_origins = %v, want %v", got, want)
+	}
+	if len(cfg.Warnings) != 0 {
+		t.Fatalf("unexpected warnings: %v", cfg.Warnings)
+	}
+}
+
+func TestLoadScopedContentWarnsForInvalidExplorerOrigin(t *testing.T) {
+	cfg, err := Load(writeTestConfig(t, t.TempDir(), "[api]\nexplorer_origin = \"invalid\"\n[content]\nserve = \"scoped\"\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Content.AllowOrigins) != 0 {
+		t.Fatalf("allow_origins = %v, want none", cfg.Content.AllowOrigins)
+	}
+	if got := strings.Join(cfg.Warnings, "\n"); !strings.Contains(got, "explorer_origin") || !strings.Contains(got, "invalid") {
+		t.Fatalf("warnings = %q, want invalid explorer_origin warning", got)
 	}
 }
 

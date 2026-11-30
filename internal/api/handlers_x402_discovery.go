@@ -91,7 +91,7 @@ func (s *Server) handleX402Discovery(w http.ResponseWriter, r *http.Request) {
 		models = append(models, "token")
 	}
 
-	writeJSON(w, http.StatusOK, map[string]interface{}{
+	result := map[string]interface{}{
 		"version":         "0.1",
 		"network":         "bsv-mainnet",
 		"node":            s.nodeName,
@@ -100,8 +100,11 @@ func (s *Server) handleX402Discovery(w http.ResponseWriter, r *http.Request) {
 		"endpoints":       gatedEndpoints,
 		"payment_models":  models,
 		"payment_methods": s.paymentMethods(),
-		"contact":         "https://x.com/SendBSV",
-	})
+	}
+	if s.contact != "" {
+		result["contact"] = s.contact
+	}
+	writeJSON(w, http.StatusOK, result)
 }
 
 // handleIdentity serves /.well-known/identity — node's public identity + bond status.

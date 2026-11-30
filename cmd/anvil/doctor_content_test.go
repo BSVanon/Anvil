@@ -7,7 +7,7 @@ import (
 
 func TestDoctorContentChecks_APINotAvailableSkips(t *testing.T) {
 	var issues int
-	out := captureStdout(t, func() { issues = doctorContentChecks(map[string]interface{}{}, false) })
+	out := captureStdout(t, func() { issues = doctorContentChecks(map[string]interface{}{}, false, false) })
 	if issues != 0 {
 		t.Errorf("issues = %d, want 0", issues)
 	}
@@ -22,7 +22,7 @@ func TestDoctorContentChecks_APINotAvailableSkips(t *testing.T) {
 // as a missing/broken field.
 func TestDoctorContentChecks_NoContentFieldReportsAllDefault(t *testing.T) {
 	var issues int
-	out := captureStdout(t, func() { issues = doctorContentChecks(map[string]interface{}{}, true) })
+	out := captureStdout(t, func() { issues = doctorContentChecks(map[string]interface{}{}, true, false) })
 	if issues != 0 {
 		t.Errorf("issues = %d, want 0", issues)
 	}
@@ -39,7 +39,7 @@ func TestDoctorContentChecks_OffReportsRefusedCount(t *testing.T) {
 		},
 	}
 	var issues int
-	out := captureStdout(t, func() { issues = doctorContentChecks(statusResp, true) })
+	out := captureStdout(t, func() { issues = doctorContentChecks(statusResp, true, true) })
 	if issues != 0 {
 		t.Errorf("issues = %d, want 0", issues)
 	}
@@ -65,7 +65,7 @@ func TestDoctorContentChecks_ScopedHealthyReportsIndexProgressNoWarnings(t *test
 		},
 	}
 	var issues int
-	out := captureStdout(t, func() { issues = doctorContentChecks(statusResp, true) })
+	out := captureStdout(t, func() { issues = doctorContentChecks(statusResp, true, true) })
 	if issues != 0 {
 		t.Errorf("issues = %d, want 0", issues)
 	}
@@ -76,6 +76,23 @@ func TestDoctorContentChecks_ScopedHealthyReportsIndexProgressNoWarnings(t *test
 	}
 	if bytes.Contains([]byte(out), []byte("⚠")) {
 		t.Errorf("expected no warnings for a fully scanned, nothing-refused index, got:\n%s", out)
+	}
+}
+
+func TestDoctorContentChecks_ScopedWithoutOriginsOrFolderWarns(t *testing.T) {
+	statusResp := map[string]interface{}{
+		"content": map[string]interface{}{
+			"serve": "scoped",
+			"index": "ready",
+		},
+	}
+	var issues int
+	out := captureStdout(t, func() { issues = doctorContentChecks(statusResp, true, false) })
+	if issues != 0 {
+		t.Errorf("issues = %d, want 0", issues)
+	}
+	if !bytes.Contains([]byte(out), []byte("scoped with nothing in scope: /content serves nothing")) {
+		t.Errorf("expected empty-scope advisory, got:\n%s", out)
 	}
 }
 
@@ -90,7 +107,7 @@ func TestDoctorContentChecks_ScopedIncompleteScanWarnsButIsNotAnIssue(t *testing
 		},
 	}
 	var issues int
-	out := captureStdout(t, func() { issues = doctorContentChecks(statusResp, true) })
+	out := captureStdout(t, func() { issues = doctorContentChecks(statusResp, true, true) })
 	if issues != 0 {
 		t.Errorf("issues = %d, want 0 — an incomplete scan retries on its own", issues)
 	}
@@ -108,7 +125,7 @@ func TestDoctorContentChecks_ScopedCapRefusedOriginWarnsButIsNotAnIssue(t *testi
 		},
 	}
 	var issues int
-	out := captureStdout(t, func() { issues = doctorContentChecks(statusResp, true) })
+	out := captureStdout(t, func() { issues = doctorContentChecks(statusResp, true, true) })
 	if issues != 0 {
 		t.Errorf("issues = %d, want 0 — a cap-refused origin is retried once one is dropped or a cap is raised", issues)
 	}

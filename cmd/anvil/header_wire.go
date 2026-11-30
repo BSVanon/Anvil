@@ -15,6 +15,14 @@ import (
 	"github.com/libsv/go-p2p/wire"
 )
 
+var configWarningLogf = log.Printf
+
+func logConfigWarnings(cfg *config.Config) {
+	for _, warning := range cfg.Warnings {
+		configWarningLogf("WARNING: %s", warning)
+	}
+}
+
 func (rt *nodeRuntime) wireHeader() {
 
 	// see internal/netguard. CLI subcommands return above and never install it.
@@ -28,6 +36,7 @@ func (rt *nodeRuntime) wireHeader() {
 		log.Fatalf("config: %v", err)
 	}
 	config.WarnRemovedProofSchemeSettings(cfg) // once, here only — not on every Load (anvil doctor prints its own advisory line)
+	logConfigWarnings(cfg)
 	migrationStarted := migrationmarker.Recorder(cfg.Node.DataDir, anvilversion.Version)
 
 	logger := installEngineLog()

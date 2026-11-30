@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 	"text/template"
+
+	"github.com/BSVanon/Anvil/internal/config"
 )
 
 var unitTmpl = template.Must(template.New("unit").Parse(`[Unit]
@@ -139,7 +141,7 @@ max_ephemeral_ttl = 3600
 max_durable_size = 65536
 
 [api]
-explorer_origin = "ce15872085966376ffe4479ecf32d88fc6be026aed0246054bf7bfaab2ea756a_0"
+explorer_origin = "%s"
 rate_limit = 100
 payment_satoshis = %s
 trust_proxy = false
@@ -149,5 +151,5 @@ allow_passthrough = true
 allow_split = true
 allow_token_gating = true
 max_app_price_sats = 10000
-`, strings.ToUpper(node), name, dataDir, meshPort, apiPort, publicURLLine, seeds, paymentSats)
+`, strings.ToUpper(node), name, dataDir, meshPort, apiPort, publicURLLine, seeds, config.DefaultExplorerOrigin, paymentSats)
 }

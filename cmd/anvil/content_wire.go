@@ -9,51 +9,15 @@ import (
 
 	"github.com/BSVanon/Anvil/internal/api"
 	"github.com/BSVanon/Anvil/internal/config"
-	"github.com/BSVanon/Anvil/internal/content"
 	"github.com/BSVanon/Anvil/internal/gateway"
 	"github.com/BSVanon/Anvil/internal/ordtrack"
 	"github.com/BSVanon/Anvil/internal/sitesfile"
 )
 
-// wireContentServe installs [content] serve on srv's content server. It
-// runs before the API's listeners start, so no request is ever answered
-// under another mode.
-//
-//   - "all", or "" (a config built without config.Load): nothing is
-//     installed or started, and /content answers exactly as before.
-//   - "off": every API /content request is refused.
-//   - "scoped": the content index starts, until ctx ends, over [content]
-//     allow_origins then track_origins, with versions from tracker when the
-//     node tracks versions; a gateway's policyFollower adds its sites'
-//     origins (followSet). The index is returned for that.
-//   - anything else, which config.Load refuses: logged, and treated as
-//     "off".
+// wireContentServe keeps the daemon's content wiring in one shared API
+// implementation, which also lets API contract tests exercise that path.
 func wireContentServe(ctx context.Context, cfg *config.Config, srv *api.Server, logger *slog.Logger, tracker *ordtrack.Tracker) *gateway.ScopeIndex {
-	cs := srv.ContentServer()
-	switch cfg.Content.Serve {
-	case "", config.ContentServeAll:
-		return nil
-	case config.ContentServeScoped:
-	case config.ContentServeOff:
-		cs.SetServePolicy(content.ServeOff, nil)
-		logger.Info("content serving off: the API's /content routes serve nothing")
-		return nil
-	default:
-		cs.SetServePolicy(content.ServeOff, nil)
-		logger.Error("unknown [content] serve value: serving no content", "serve", cfg.Content.Serve)
-		return nil
-	}
-	var versions gateway.Versions = gateway.DefaultVersions{}
-	if tracker != nil { // never a typed nil in the interface
-		versions = tracker
-	}
-	index := gateway.NewScopeIndex(gateway.ScopeIndexConfig{Content: cs, Versions: versions, Logger: logger})
-	index.SetOrigins(append(slices.Clone(cfg.Content.AllowOrigins), cfg.Content.TrackOrigins...))
-	cs.SetServePolicy(content.ServeScoped, index)
-	go index.Run(ctx)
-	logger.Info("content serving scoped", "allow_origins", len(cfg.Content.AllowOrigins),
-		"track_origins", len(cfg.Content.TrackOrigins), "tx_folder", cfg.Content.TxFolder != "", "gateway", cfg.Gateway.Enabled)
-	return index
+	return srv.WireContentServe(ctx, cfg, logger, tracker)
 }
 
 // contentScopeAnyWarning reports the precedence a [gateway] content_scope =

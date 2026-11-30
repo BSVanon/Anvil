@@ -62,7 +62,7 @@ func (s *Server) handleAnvilManifest(w http.ResponseWriter, r *http.Request) {
 		meshInfo["known_nodes"] = s.overlayDir.CountSHIP()
 	}
 
-	writeJSON(w, http.StatusOK, map[string]interface{}{
+	result := map[string]interface{}{
 		"name":         s.nodeName,
 		"protocol":     "anvil-mesh",
 		"version":      version.Version,
@@ -75,10 +75,13 @@ func (s *Server) handleAnvilManifest(w http.ResponseWriter, r *http.Request) {
 			"methods":       s.paymentMethods(),
 			"discovery":     "/.well-known/x402",
 		},
-		"mesh":    meshInfo,
-		"contact": "https://x.com/SendBSV",
-		"source":  "https://github.com/BSVanon/Anvil",
-	})
+		"mesh":   meshInfo,
+		"source": "https://github.com/BSVanon/Anvil",
+	}
+	if s.contact != "" {
+		result["contact"] = s.contact
+	}
+	writeJSON(w, http.StatusOK, result)
 }
 
 // authOrPay allows bearer auth, x402 payment, OR a valid signed envelope to

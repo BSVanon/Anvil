@@ -236,7 +236,7 @@ api_host = "%s"
 sites_file = "%s"
 %s
 [api]
-explorer_origin = "ce15872085966376ffe4479ecf32d88fc6be026aed0246054bf7bfaab2ea756a_0"
+explorer_origin = "%s"
 rate_limit = 100
 payment_satoshis = 0
 trust_proxy = false
@@ -251,7 +251,7 @@ max_app_price_sats = 10000
 `, strings.ToUpper(node), tomlEscapeString(name), tomlEscapeString(dataDir), meshPort, apiPort,
 		tomlStringArray(peerMeshURLs(args.Peers)), tomlStringArray(peerPubKeys(args.Peers)),
 		tomlStringArray(peerOverlayURLs(args.Peers)), tomlStringArray(peerOverlayURLs(args.Peers)),
-		tomlEscapeString(apiHost), tomlEscapeString(sitesFile), acmeConfig, renderGatewayPeersBlock(args.Peers))
+		tomlEscapeString(apiHost), tomlEscapeString(sitesFile), acmeConfig, config.DefaultExplorerOrigin, renderGatewayPeersBlock(args.Peers))
 }
 
 // deployAnyNode dispatches to deployNode or deployGatewayNode by mode, so

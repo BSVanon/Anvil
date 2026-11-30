@@ -21,7 +21,7 @@ func cmdDeploy(args []string) {
 	dataBase := fs.String("data-dir", "/var/lib", "base directory for node data (creates anvil/ and anvil-b/ under this)")
 	installDir := fs.String("install-dir", "/opt/anvil", "directory for the anvil binary")
 	nodes := fs.String("nodes", "a", "which nodes to deploy: a, b, or ab (both)")
-	seedPeer := fs.String("seed", "", "mesh seed peer URL (e.g. wss://anvil.sendbsv.com:8333)")
+	seedPeer := fs.String("seed", "", "mesh seed peer URL")
 	nodeName := fs.String("name", "", "node display name (default: hostname)")
 	publicURL := fs.String("public-url", "", "public HTTPS URL for this node (e.g. https://my-node.com)")
 	mode := fs.String("mode", "standard", "node type: standard or gateway")

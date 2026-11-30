@@ -26,6 +26,10 @@ import (
 )
 
 func testServer(t *testing.T) *Server {
+	return testServerWithConfig(t, nil)
+}
+
+func testServerWithConfig(t *testing.T, configure func(*ServerConfig)) *Server {
 	t.Helper()
 
 	hdir, _ := os.MkdirTemp("", "anvil-api-headers-*")
@@ -53,10 +57,14 @@ func testServer(t *testing.T) *Server {
 	es, _ := envelope.NewStore(edir, 3600, 65536)
 	t.Cleanup(func() { es.Close() })
 
-	return NewServer(ServerConfig{
+	cfg := ServerConfig{
 		HeaderStore: hs, ProofStore: ps, EnvelopeStore: es,
 		Validator: validator, Broadcaster: broadcaster, AuthToken: "test-token", Logger: logger,
-	})
+	}
+	if configure != nil {
+		configure(&cfg)
+	}
+	return NewServer(cfg)
 }
 
 // testServerNoAuth creates a server with no auth token configured.

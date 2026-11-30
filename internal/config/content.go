@@ -2,7 +2,6 @@ package config
 
 import (
 	"fmt"
-	"log"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -74,7 +73,8 @@ const (
 )
 
 // finalizeContent applies [content]'s defaults and checks its origins.
-func finalizeContent(c *ContentConfig) error {
+func finalizeContent(cfg *Config) error {
+	c := &cfg.Content
 	if c.MaxTrackedOrigins <= 0 {
 		c.MaxTrackedOrigins = defaultContentMaxTrackedOrigins
 	}
@@ -94,7 +94,7 @@ func finalizeContent(c *ContentConfig) error {
 		}
 		c.TrackOrigins[i] = n
 	}
-	if err := finalizeContentServe(c); err != nil {
+	if err := finalizeContentServe(cfg); err != nil {
 		return err
 	}
 	if c.TxFolderMaxBytes <= 0 {
@@ -106,18 +106,19 @@ func finalizeContent(c *ContentConfig) error {
 	return nil
 }
 
-func warnContentFolder(c *ContentConfig) {
+func warnContentFolder(cfg *Config) {
+	c := &cfg.Content
 	if c.TxFolder == "" {
 		return
 	}
 	info, err := os.Stat(c.TxFolder)
 	switch {
 	case err != nil && os.IsNotExist(err):
-		log.Printf("content: tx_folder %q does not exist yet; reads will miss until it is created", c.TxFolder)
+		cfg.addWarning(fmt.Sprintf("content: tx_folder %q does not exist yet; reads will miss until it is created", c.TxFolder))
 	case err != nil:
-		log.Printf("content: tx_folder %q cannot be inspected (%v); reads will miss until it is accessible", c.TxFolder, err)
+		cfg.addWarning(fmt.Sprintf("content: tx_folder %q cannot be inspected (%v); reads will miss until it is accessible", c.TxFolder, err))
 	case !info.IsDir():
-		log.Printf("content: tx_folder %q is not a directory; reads will miss until it names a directory", c.TxFolder)
+		cfg.addWarning(fmt.Sprintf("content: tx_folder %q is not a directory; reads will miss until it names a directory", c.TxFolder))
 	}
 }
 

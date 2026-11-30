@@ -79,6 +79,7 @@ type Server struct {
 	bondChecker       *bond.Checker
 	contentServer     *content.Server
 	explorerOrigin    string
+	contact           string
 	publicURL         string // HTTPS public URL — used for /app/ redirects so wallet connections work
 	meshTopicCache    *topicCache
 	headerSyncStatus  func() headers.SyncStats
@@ -149,6 +150,7 @@ type ServerConfig struct {
 	TxFolder         *txsource.FolderSource
 	Providers        *txsource.Providers
 	ExplorerOrigin   string // fallback content_origin for /explorer when catalog is empty
+	Contact          string // optional public contact for discovery documents
 	PublicURL        string // HTTPS public URL for /app/ redirects (e.g. "https://anvil.sendbsv.com")
 	HeaderSyncStatus func() headers.SyncStats
 	// ServiceHealthFn returns this node's own service-process health as
@@ -223,6 +225,7 @@ func NewServer(cfg ServerConfig) *Server {
 		bondChecker:       cfg.BondChecker,
 		contentServer:     content.NewServer("", cfg.P2PTxSource, cfg.P2PBlockSource, cfg.HeaderLookup),
 		explorerOrigin:    cfg.ExplorerOrigin,
+		contact:           cfg.Contact,
 		publicURL:         strings.TrimRight(cfg.PublicURL, "/"),
 		meshTopicCache:    newTopicCache(10 * time.Second),
 		headerSyncStatus:  cfg.HeaderSyncStatus,

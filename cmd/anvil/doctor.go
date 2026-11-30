@@ -64,10 +64,7 @@ func cmdDoctor(args []string) {
 	}
 	pass("config loaded from %s", *configPath)
 	doctorRemovedProofSchemeCheck(cfg)
-
-	if keys := config.UnknownContentKeys(*configPath); len(keys) > 0 {
-		warn("unknown [content] key(s), check for a typo: %s", strings.Join(keys, ", "))
-	}
+	doctorConfigWarnings(cfg)
 
 	if cfg.Identity.WIF == "" {
 		// Check if the env file exists but wasn't loaded (e.g. permissions)
@@ -252,7 +249,7 @@ func cmdDoctor(args []string) {
 
 	// ── Content Serving ──
 	section("Content Serving")
-	issues += doctorContentChecks(statusResp, apiAvailable)
+	issues += doctorContentChecks(statusResp, apiAvailable, cfg.Content.TxFolder != "")
 
 	// ── 5. External connectivity ──
 	section("External Connectivity")
@@ -385,5 +382,11 @@ func cmdDoctor(args []string) {
 	} else {
 		fmt.Printf("=== %d issue(s) found ===\n", issues)
 		os.Exit(1)
+	}
+}
+
+func doctorConfigWarnings(cfg *config.Config) {
+	for _, warning := range cfg.Warnings {
+		warn("%s", warning)
 	}
 }

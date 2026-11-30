@@ -20,7 +20,6 @@ package config
 import (
 	"encoding/hex"
 	"fmt"
-	"log"
 
 	"github.com/BSVanon/Anvil/internal/spendwatch"
 )
@@ -90,10 +89,11 @@ const defaultForwardCopyTTLSeconds = int64(24 * 60 * 60)
 //     making the allow-list quietly useless instead of visibly wrong.
 //
 // The ttl_seconds clamp below stays a clamp, not an error (matching
-// every other [messaging] key's style), but now logs when it actually
-// fires — previously a small ttl_seconds override could turn a
-// node relay-only with no line in the log saying so.
-func normalizeMessagingPrivacy(cfg *MessagingConfig) error {
+// every other [messaging] key's style), but now records a warning when it
+// fires — previously a small ttl_seconds override could turn a node relay-only
+// with no indication why.
+func normalizeMessagingPrivacy(c *Config) error {
+	cfg := &c.Messaging
 	if cfg.PrivateHomeMaxMembers < 1 || cfg.PrivateHomeMaxMembers > 1_000_000 {
 		return fmt.Errorf("messaging.private_home_max_members must be in 1..1000000, got %d", cfg.PrivateHomeMaxMembers)
 	}
@@ -112,8 +112,8 @@ func normalizeMessagingPrivacy(cfg *MessagingConfig) error {
 		if clamped < 0 {
 			clamped = 0
 		}
-		log.Printf("config: messaging.forward_copy_ttl (%d) must be below ttl_seconds (%d); clamped to %d",
-			*cfg.ForwardCopyTTLSeconds, cfg.TTLSeconds, clamped)
+		c.addWarning(fmt.Sprintf("config: messaging.forward_copy_ttl (%d) must be below ttl_seconds (%d); clamped to %d",
+			*cfg.ForwardCopyTTLSeconds, cfg.TTLSeconds, clamped))
 		cfg.ForwardCopyTTLSeconds = &clamped
 	}
 	if cfg.OperatorReadsAllBoxes == nil {

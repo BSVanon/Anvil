@@ -2,7 +2,6 @@ package config
 
 import (
 	"fmt"
-	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -23,7 +22,7 @@ func parse(data []byte, configPath string, finalizeARC bool) (*Config, error) {
 		return nil, fmt.Errorf("parse config: %w", err)
 	}
 	if keys := undecodedContentKeys(md); len(keys) > 0 {
-		log.Printf("content: unknown [content] key(s), check for a typo: %s", strings.Join(keys, ", "))
+		cfg.addWarning("content: unknown [content] key(s), check for a typo: " + strings.Join(keys, ", "))
 	}
 	if err := finalizeCertGate(data, cfg); err != nil {
 		return nil, err
@@ -33,7 +32,7 @@ func parse(data []byte, configPath string, finalizeARC bool) (*Config, error) {
 	// one, not just at daemon start. See WarnRemovedProofSchemeSettings
 	// (proofoff_warnings.go), which the daemon-start path calls once instead.
 	applyScalarDefaults(cfg)
-	if err := normalizeMessagingPrivacy(&cfg.Messaging); err != nil {
+	if err := normalizeMessagingPrivacy(cfg); err != nil {
 		return nil, fmt.Errorf("messaging privacy config: %w", err)
 	}
 	if err := validatePrivateHomeNetwork(&cfg.Messaging, &cfg.Mesh); err != nil {
@@ -45,8 +44,16 @@ func parse(data []byte, configPath string, finalizeARC bool) (*Config, error) {
 	if err := finalizeGateway(cfg, configPath); err != nil {
 		return nil, err
 	}
-	if err := finalizeContent(&cfg.Content); err != nil {
+	if err := finalizeContent(cfg); err != nil {
 		return nil, err
+	}
+	if cfg.Content.Serve == ContentServeScoped && strings.TrimSpace(cfg.API.ExplorerOrigin) != "" {
+		origin, ok := normalizeOutpoint(strings.TrimSpace(cfg.API.ExplorerOrigin))
+		if !ok {
+			cfg.addWarning(fmt.Sprintf("api: explorer_origin %q is not a valid outpoint; omitted from scoped content", cfg.API.ExplorerOrigin))
+		} else {
+			cfg.Content.AllowOrigins = append(cfg.Content.AllowOrigins, origin)
+		}
 	}
 	if err := finalizeProviders(&cfg.Providers); err != nil {
 		return nil, err
@@ -91,7 +98,7 @@ func Load(path string) (*Config, error) {
 	if err := validateGatewaySitesOverlap(cfg); err != nil {
 		return nil, err
 	}
-	warnContentFolder(&cfg.Content)
+	warnContentFolder(cfg)
 	if v := os.Getenv("ANVIL_IDENTITY_WIF"); v != "" {
 		cfg.Identity.WIF = v
 	}

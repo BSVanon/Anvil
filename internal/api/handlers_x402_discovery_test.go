@@ -6,6 +6,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/BSVanon/Anvil/internal/config"
 )
 
 // TestX402DiscoveryAdvertisesBroadcast verifies /broadcast is advertised in
@@ -41,6 +43,66 @@ func TestX402DiscoveryAdvertisesBroadcast(t *testing.T) {
 	}
 	if !found {
 		t.Error("POST /broadcast missing from /.well-known/x402 endpoints — machine consumers cannot discover the x402-paid broadcast path")
+	}
+}
+
+func TestDiscoveryContactIsOptional(t *testing.T) {
+	srv := testServer(t)
+	for _, path := range []string{"/.well-known/x402", "/.well-known/anvil"} {
+		w := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+		var result map[string]interface{}
+		if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := result["contact"]; ok {
+			t.Fatalf("%s includes an empty contact", path)
+		}
+	}
+
+	srv.contact = "mailto:node@example.test"
+	for _, path := range []string{"/.well-known/x402", "/.well-known/anvil"} {
+		w := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+		var result map[string]interface{}
+		if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil {
+			t.Fatal(err)
+		}
+		if got := result["contact"]; got != "mailto:node@example.test" {
+			t.Fatalf("%s contact = %v", path, got)
+		}
+	}
+}
+
+func TestDiscoveryContactFromTOML(t *testing.T) {
+	for name, tomlText := range map[string]string{
+		"configured": "[node]\ncontact = \"https://example.org/contact\"\n",
+		"absent":     "[node]\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg, err := config.Parse([]byte(tomlText))
+			if err != nil {
+				t.Fatal(err)
+			}
+			srv := testServerWithConfig(t, func(serverCfg *ServerConfig) {
+				serverCfg.Contact = cfg.Node.Contact // same option cmd/anvil passes to NewServer
+			})
+			for _, path := range []string{"/.well-known/x402", "/.well-known/anvil"} {
+				w := httptest.NewRecorder()
+				srv.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+				var result map[string]interface{}
+				if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil {
+					t.Fatal(err)
+				}
+				contact, present := result["contact"]
+				if cfg.Node.Contact == "" && present {
+					t.Fatalf("%s includes empty contact %v", path, contact)
+				}
+				if cfg.Node.Contact != "" && (!present || contact != cfg.Node.Contact) {
+					t.Fatalf("%s contact = %v, present=%v", path, contact, present)
+				}
+			}
+		})
 	}
 }
 
