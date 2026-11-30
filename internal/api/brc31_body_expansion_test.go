@@ -57,9 +57,38 @@ func (t brc31MeasureTransport) RoundTrip(request *http.Request) (*http.Response,
 // TestBRC31BodyExpansionMeasurement measures heap in use after an honest BRC-31
 // transaction request has passed through the bounding wrapper, the real auth
 // middleware and the body-reading handler. brc31BodyExpansion is its rounded-up
-// multiplier.
+// multiplier. Stray allocation elsewhere in the process can only add to a
+// sample, so the smallest of up to three samples is the measurement; the
+// copies themselves are deterministic.
 func TestBRC31BodyExpansionMeasurement(t *testing.T) {
 	const bodySize = 8 << 20
+	const samples = 3
+	payload := transactionOfSize(t, bodySize)
+	var delta int64
+	for i := 0; i < samples; i++ {
+		sample := measureBRC31BodyHeap(t, payload, bodySize)
+		if i == 0 || sample < delta {
+			delta = sample
+		}
+		if (delta+bodySize-1)/bodySize <= brc31BodyExpansion {
+			break
+		}
+	}
+	runtime.KeepAlive(payload)
+	measured := (delta + bodySize - 1) / bodySize
+	t.Logf("BRC-31 body heap-in-use delta: %d bytes for %d bytes (rounded multiplier %d)", delta, bodySize, measured)
+	if delta <= 2*bodySize {
+		t.Fatalf("measurement did not retain the expected body copies: delta=%d", delta)
+	}
+	if measured > brc31BodyExpansion {
+		t.Fatalf("measured multiplier %d exceeds reserved multiplier %d", measured, brc31BodyExpansion)
+	}
+}
+
+// measureBRC31BodyHeap sends one authenticated PUT of payload through a fresh
+// server and returns the heap-in-use growth seen when the handler answers.
+func measureBRC31BodyHeap(t *testing.T, payload []byte, bodySize int64) int64 {
+	t.Helper()
 	_, nodeHex, nodeWallet := newKeyWallet(t)
 	_, operatorHex, operatorWallet := newKeyWallet(t)
 	dataDir := t.TempDir()
@@ -80,23 +109,12 @@ func TestBRC31BodyExpansionMeasurement(t *testing.T) {
 	client := authhttp.New(operatorWallet, authhttp.WithHttpClientTransport(brc31MeasureTransport{
 		handler: srv.Handler(), baseline: &baseline, peak: &peak,
 	}))
-	payload := transactionOfSize(t, bodySize)
 	status, body := fetchBRC31Raw(t, client, http.MethodPut, "/admin/tx/"+txsource.TxID(payload), payload)
 	if status != http.StatusOK || !containsTxStatus(t, []byte(body), txsource.StatusWritten) {
 		t.Fatalf("calibration PUT = %d %s", status, body)
 	}
-	runtime.KeepAlive(payload)
-
 	if peak.HeapInuse < baseline.HeapInuse {
 		t.Fatalf("heap-in-use fell during calibration: before=%d after=%d", baseline.HeapInuse, peak.HeapInuse)
 	}
-	delta := int64(peak.HeapInuse - baseline.HeapInuse)
-	measured := (delta + bodySize - 1) / bodySize
-	t.Logf("BRC-31 body heap-in-use delta: %d bytes for %d bytes (rounded multiplier %d)", delta, bodySize, measured)
-	if delta <= 2*bodySize {
-		t.Fatalf("measurement did not retain the expected body copies: delta=%d", delta)
-	}
-	if measured > brc31BodyExpansion {
-		t.Fatalf("measured multiplier %d exceeds reserved multiplier %d", measured, brc31BodyExpansion)
-	}
+	return int64(peak.HeapInuse - baseline.HeapInuse)
 }

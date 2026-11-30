@@ -68,9 +68,14 @@ func TestScopedContentPicksUpAnInPlaceSiteUpdate(t *testing.T) {
 	t.Logf("scoped site update pickup delay: %s", time.Since(pickupStarted))
 }
 
+// contentScopePickupDeadline covers the scope index's 30-second version poll
+// (docs/operator/content-serving.md) twice, plus scan time under a loaded race
+// run. A single poll plus five seconds timed out under load.
+const contentScopePickupDeadline = 75 * time.Second
+
 func waitForContentScope(t *testing.T, what string, cond func() bool) {
 	t.Helper()
-	for deadline := time.Now().Add(35 * time.Second); !cond(); time.Sleep(5 * time.Millisecond) {
+	for deadline := time.Now().Add(contentScopePickupDeadline); !cond(); time.Sleep(5 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatalf("timed out waiting for %s", what)
 		}
