@@ -10,8 +10,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/bsv-blockchain/go-sdk/transaction"
 )
 
 const (
@@ -32,11 +30,12 @@ type BroadcasterEndpoint struct {
 
 // ARCResponse is the common answer presented to existing Anvil callers.
 type ARCResponse struct {
-	TxID        string `json:"txid"`
-	Status      string `json:"txStatus"`
-	BlockHash   string `json:"blockHash,omitempty"`
-	BlockHeight uint32 `json:"blockHeight,omitempty"`
-	MerklePath  string `json:"merklePath,omitempty"`
+	TxID         string `json:"txid"`
+	Status       string `json:"txStatus"`
+	BlockHash    string `json:"blockHash,omitempty"`
+	BlockHeight  uint32 `json:"blockHeight,omitempty"`
+	MerklePath   string `json:"merklePath,omitempty"`
+	AlreadyKnown bool   `json:"alreadyKnown,omitempty"`
 }
 
 // Durations are variables so focused tests can shorten waits and cooldowns.
@@ -55,10 +54,11 @@ var (
 // ARCClient walks an ordered list of transaction broadcasters. Cooldowns are
 // shared by submissions and status queries and protected for concurrent use.
 type ARCClient struct {
-	endpoints []BroadcasterEndpoint
-	client    *http.Client
-	logger    *slog.Logger
-	redactor  *strings.Replacer
+	endpoints  []BroadcasterEndpoint
+	client     *http.Client
+	logger     *slog.Logger
+	redactor   *strings.Replacer
+	statusInfo StatusInfoFetcher
 
 	cooldownMu sync.Mutex
 	cooldowns  map[int]time.Time
@@ -118,10 +118,15 @@ func (c *ARCClient) Submit(raw []byte) (*ARCResponse, error) {
 // ARC refusal, or the caller's context. A context without a deadline is
 // bounded across the whole walk at broadcasterWalkTimeout.
 func (c *ARCClient) SubmitContext(ctx context.Context, raw []byte) (*ARCResponse, error) {
+	return c.submitContext(ctx, raw, SubmitOptions{})
+}
+
+func (c *ARCClient) submitContext(ctx context.Context, raw []byte, options SubmitOptions) (*ARCResponse, error) {
 	ctx, cancel := boundWalk(ctx)
 	defer cancel()
 
 	input := makeSubmitInput(raw)
+	input.resolveDuplicates = options.ResolveDuplicates
 	if input.parseErr != nil {
 		return nil, fmt.Errorf("broadcaster submit rejected locally: %w", input.parseErr)
 	}
@@ -142,6 +147,16 @@ func (c *ARCClient) SubmitContext(ctx context.Context, raw []byte) (*ARCResponse
 		result := c.submitEndpoint(attemptCtx, endpoint, input)
 		attemptCancel()
 		if result.response != nil {
+			if options.ResolveDuplicates {
+				if result.response.Status == "MINED" {
+					result.response.AlreadyKnown = true
+				}
+				if shouldProbeResponse(result.response) {
+					if known := c.resolveDuplicate(ctx, input.txid); known != nil {
+						return known, nil
+					}
+				}
+			}
 			return result.response, nil
 		}
 		if result.err == nil {
@@ -165,13 +180,25 @@ func (c *ARCClient) SubmitContext(ctx context.Context, raw []byte) (*ARCResponse
 		var httpErr *ARCHTTPError
 		if (endpoint.Kind == BroadcasterARC || endpoint.Kind == BroadcasterBSVBroadcaster) &&
 			errors.As(result.err, &httpErr) && httpErr.Refused() {
-			return nil, joinWalkFailures(failures)
+			original := joinWalkFailures(failures)
+			if options.ResolveDuplicates {
+				if known := c.resolveDuplicate(ctx, input.txid); known != nil {
+					return known, nil
+				}
+			}
+			return nil, original
 		}
 		if ctx.Err() != nil {
 			return nil, joinWalkContext(failures, ctx.Err())
 		}
 	}
-	return nil, joinWalkFailures(failures)
+	original := joinWalkFailures(failures)
+	if options.ResolveDuplicates {
+		if known := c.resolveDuplicate(ctx, input.txid); known != nil {
+			return known, nil
+		}
+	}
+	return nil, original
 }
 
 // QueryStatus walks only lifecycle-capable endpoints. The first HTTP 200 with
@@ -299,25 +326,6 @@ func endpointHost(endpoint BroadcasterEndpoint) string {
 		return "invalid-host"
 	}
 	return u.Host
-}
-
-type submitInput struct {
-	original []byte
-	standard []byte
-	txid     string
-	parseErr error
-}
-
-func makeSubmitInput(raw []byte) submitInput {
-	in := submitInput{original: raw}
-	tx, err := transaction.NewTransactionFromBytes(raw)
-	if err != nil {
-		in.parseErr = fmt.Errorf("parse transaction: %w", err)
-		return in
-	}
-	in.standard = tx.Bytes()
-	in.txid = tx.TxID().String()
-	return in
 }
 
 type attemptResult struct {

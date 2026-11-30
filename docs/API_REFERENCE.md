@@ -419,7 +419,7 @@ the individual ARC state bits for telemetry.
   "confidence": "spv_verified" | "partially_verified" | "unconfirmed" | "invalid",
   "stored": true,
   "mempool": true,
-  "arc": { "submitted": true, "tx_status": "SEEN_ON_NETWORK" },
+  "arc": { "submitted": true, "already_known": true, "tx_status": "SEEN_ON_NETWORK" },
   "message": "..."
 }
 ```
@@ -429,9 +429,9 @@ Status derivation:
 | Condition | status |
 |---|---|
 | `confidence == "invalid"` | `"rejected"` |
-| `arc.submitted && tx_status ∈ {REJECTED, DOUBLE_SPEND_ATTEMPTED}` | `"rejected"` |
+| `arc.submitted && tx_status == REJECTED` | `"rejected"` |
 | `arc.submitted && tx_status ∈ {SEEN_ON_NETWORK, MINED}` | `"propagated"` |
-| `arc.submitted && intermediate ARC state` (RECEIVED, STORED, ANNOUNCED, etc.) | `"queued"` |
+| `arc.submitted && non-final ARC state` (RECEIVED, STORED, DOUBLE_SPEND_ATTEMPTED, etc.) | `"queued"` |
 | No ARC attempt OR ARC HTTP failure (`submitted=false`) | `"validated-only"` |
 
 The request body is a BEEF (raw bytes, or `{"beef":"<hex>"}` with a JSON
@@ -442,6 +442,14 @@ doesn't draw a "460 Missing input scripts". ARC transport failures set
 `arc.submitted = false` and surface the error in `arc.error`; consumers
 should retry via another upstream (status will be `"validated-only"`, not
 `"queued"`).
+
+With `?arc=true`, a refused or ambiguous resubmission is checked against
+independent transaction-status sources. A txid-bound network or mined answer
+returns `arc.submitted=true`, the network's `tx_status`, and
+`arc.already_known=true`. This resolution is not used by payment submission
+paths. As of v3.8.0, `DOUBLE_SPEND_ATTEMPTED` without a mined confirmation is
+non-final and derives to `"queued"`; consumers that treated it as `"rejected"`
+must update that branch.
 
 When inscription tracking is enabled, a verified spend of a currently tracked
 tip can authorize its own broadcast without a bearer token or payment. The node

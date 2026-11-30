@@ -35,7 +35,7 @@ func (c *ARCClient) submitBSVBroadcaster(ctx context.Context, endpoint Broadcast
 	if endpoint.APIKey != "" {
 		headers["Authorization"] = "Bearer " + endpoint.APIKey
 	}
-	httpResult := c.doRequest(ctx, endpoint, http.MethodPost, "/tx", input.original, "application/octet-stream", headers)
+	httpResult := c.doRequest(ctx, endpoint, http.MethodPost, "/tx", input.wire, "application/octet-stream", headers)
 	if httpResult.err != nil {
 		return attemptResult{err: httpResult.err, reason: httpResult.reason, cooldownReason: httpResult.cooldownReason}
 	}

@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -240,6 +241,51 @@ func TestBroadcastARCTransportFailureReportsValidatedOnly(t *testing.T) {
 	}
 }
 
+func TestBroadcastResubmissionReportsBoundMinedStatus(t *testing.T) {
+	originalTransport := http.DefaultTransport
+	http.DefaultTransport = paymentRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if r.Method == http.MethodPost {
+			return &http.Response{
+				StatusCode: 462,
+				Header:     make(http.Header),
+				Body:       http.NoBody,
+			}, nil
+		}
+		txid := strings.TrimPrefix(r.URL.Path, "/v1/tx/")
+		body, _ := json.Marshal(txrelay.ARCResponse{
+			TxID: txid, Status: "MINED", BlockHeight: 10,
+		})
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     make(http.Header),
+			Body:       io.NopCloser(bytes.NewReader(body)),
+		}, nil
+	})
+	t.Cleanup(func() { http.DefaultTransport = originalTransport })
+
+	srv := testServerWithARC(t, "http://broadcast-status.test")
+	beef := buildValidBEEF(t)
+	subject, err := transaction.NewTransactionFromBEEF(beef)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/broadcast?arc=true", bytes.NewReader(beef))
+	req.Header.Set("Authorization", "Bearer test-token")
+	req.Header.Set("Content-Type", "application/octet-stream")
+	w := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(w, req)
+
+	var response BroadcastResponse
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &response) != nil {
+		t.Fatalf("broadcast = %d %s", w.Code, w.Body.String())
+	}
+	if response.TxID != subject.TxID().String() || response.Status != BroadcastStatusPropagated ||
+		response.ARC == nil || !response.ARC.Submitted || !response.ARC.AlreadyKnown ||
+		response.ARC.TxStatus != "MINED" {
+		t.Fatalf("broadcast response = %+v", response)
+	}
+}
+
 // TestDeriveBroadcastStatus covers the status derivation table from
 // ANVIL_NODE_HANDOFF.md. Wallet consumers rely on this single field for
 // failover decisions, so every branch needs to be pinned with a test.
@@ -269,10 +315,10 @@ func TestDeriveBroadcastStatus(t *testing.T) {
 			want:       BroadcastStatusRejected,
 		},
 		{
-			name:       "ARC DOUBLE_SPEND_ATTEMPTED maps to rejected",
+			name:       "ARC DOUBLE_SPEND_ATTEMPTED maps to queued",
 			confidence: spv.ConfidenceSPVVerified,
 			arc:        &ARCStatus{Submitted: true, TxStatus: "DOUBLE_SPEND_ATTEMPTED"},
-			want:       BroadcastStatusRejected,
+			want:       BroadcastStatusQueued,
 		},
 		{
 			name:       "ARC SEEN_ON_NETWORK maps to propagated",

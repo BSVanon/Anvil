@@ -22,12 +22,13 @@ const (
 
 // BroadcastResult holds the outcome of a transaction broadcast.
 type BroadcastResult struct {
-	TxID      string `json:"txid"`
-	Accepted  bool   `json:"accepted"`
-	PeerCount int    `json:"peer_count,omitempty"` // peers that accepted the tx
-	ARC       bool   `json:"arc,omitempty"`        // submitted to ARC
-	Status    string `json:"status,omitempty"`     // ARC txStatus if applicable
-	Message   string `json:"message,omitempty"`
+	TxID         string `json:"txid"`
+	Accepted     bool   `json:"accepted"`
+	AlreadyKnown bool   `json:"already_known,omitempty"`
+	PeerCount    int    `json:"peer_count,omitempty"` // peers that accepted the tx
+	ARC          bool   `json:"arc,omitempty"`        // submitted to ARC
+	Status       string `json:"status,omitempty"`     // ARC txStatus if applicable
+	Message      string `json:"message,omitempty"`
 }
 
 // MeshAnnouncer is called when a new transaction should be announced to the mesh.
@@ -174,6 +175,11 @@ func (b *Broadcaster) BroadcastToARCTx(tx *transaction.Transaction) (*BroadcastR
 
 // BroadcastToARCTxContext is BroadcastToARCTx with caller cancellation.
 func (b *Broadcaster) BroadcastToARCTxContext(ctx context.Context, tx *transaction.Transaction) (*BroadcastResult, error) {
+	return b.BroadcastToARCTxContextWithOptions(ctx, tx, SubmitOptions{})
+}
+
+// BroadcastToARCTxContextWithOptions opts into optional walk behavior.
+func (b *Broadcaster) BroadcastToARCTxContextWithOptions(ctx context.Context, tx *transaction.Transaction, options SubmitOptions) (*BroadcastResult, error) {
 	if b.arc == nil {
 		return nil, fmt.Errorf("ARC is not configured")
 	}
@@ -190,7 +196,7 @@ func (b *Broadcaster) BroadcastToARCTxContext(ctx context.Context, tx *transacti
 			"txid", txid, "error", efErr)
 	}
 
-	resp, err := b.arc.SubmitContext(ctx, wire)
+	resp, err := b.arc.SubmitContextWithOptions(ctx, wire, options)
 	return b.arcBroadcastResult(txid, resp, err), nil
 }
 
@@ -216,11 +222,12 @@ func (b *Broadcaster) arcBroadcastResult(txid string, resp *ARCResponse, err err
 
 	accepted := resp.Status == "SEEN_ON_NETWORK" || resp.Status == "MINED"
 	return &BroadcastResult{
-		TxID:     txid,
-		Accepted: accepted,
-		ARC:      true,
-		Status:   resp.Status,
-		Message:  fmt.Sprintf("ARC status: %s", resp.Status),
+		TxID:         txid,
+		Accepted:     accepted,
+		AlreadyKnown: resp.AlreadyKnown,
+		ARC:          true,
+		Status:       resp.Status,
+		Message:      fmt.Sprintf("ARC status: %s", resp.Status),
 	}
 }
 

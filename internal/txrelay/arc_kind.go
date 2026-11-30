@@ -94,7 +94,7 @@ func (c *ARCClient) submitARC(ctx context.Context, endpoint BroadcasterEndpoint,
 	if endpoint.APIKey != "" {
 		headers["Authorization"] = "Bearer " + endpoint.APIKey
 	}
-	httpResult := c.doRequest(ctx, endpoint, http.MethodPost, "/v1/tx", input.original, "application/octet-stream", headers)
+	httpResult := c.doRequest(ctx, endpoint, http.MethodPost, "/v1/tx", input.wire, "application/octet-stream", headers)
 	if httpResult.err != nil {
 		return attemptResult{err: httpResult.err, reason: httpResult.reason, cooldownReason: httpResult.cooldownReason}
 	}

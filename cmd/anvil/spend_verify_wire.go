@@ -41,6 +41,11 @@ func buildTxSources(cfg *config.Config, arcClient *txrelay.ARCClient, headerLook
 	if err != nil {
 		return nil, nil, nil, err
 	}
+	if arcClient != nil {
+		arcClient.SetStatusInfoFetcher(func(ctx context.Context, txid string) ([]byte, error) {
+			return providers.FetchWhatsOnChainTxInfo(ctx, txid, "")
+		})
+	}
 	fetcher := spv.NewProofFetcher(arcClient, logger)
 	fetcher.SetTxFolder(folder)
 	fetcher.SetProviders(providers)

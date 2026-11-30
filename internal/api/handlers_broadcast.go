@@ -8,6 +8,7 @@ import (
 	"github.com/BSVanon/Anvil/internal/beefscan"
 	"github.com/BSVanon/Anvil/internal/refusallog"
 	"github.com/BSVanon/Anvil/internal/spv"
+	"github.com/BSVanon/Anvil/internal/txrelay"
 )
 
 // --- Broadcast ---
@@ -35,20 +36,22 @@ type BroadcastResponse struct {
 
 // ARCStatus is the structured ARC submission result.
 type ARCStatus struct {
-	Submitted bool   `json:"submitted"`
-	TxStatus  string `json:"tx_status,omitempty"`
-	Error     string `json:"error,omitempty"`
+	Submitted    bool   `json:"submitted"`
+	AlreadyKnown bool   `json:"already_known,omitempty"`
+	TxStatus     string `json:"tx_status,omitempty"`
+	Error        string `json:"error,omitempty"`
 }
 
 // deriveBroadcastStatus maps the full response state to the consumer-facing
-// status summary. See ANVIL_NODE_HANDOFF.md for the derivation table.
+// status summary. DOUBLE_SPEND_ATTEMPTED is non-final and queues unless the
+// duplicate probe has already replaced it with MINED.
 func deriveBroadcastStatus(confidence string, arc *ARCStatus) string {
 	if confidence == spv.ConfidenceInvalid {
 		return BroadcastStatusRejected
 	}
 	if arc != nil && arc.Submitted {
 		switch arc.TxStatus {
-		case "REJECTED", "DOUBLE_SPEND_ATTEMPTED":
+		case "REJECTED":
 			return BroadcastStatusRejected
 		case "SEEN_ON_NETWORK", "MINED":
 			return BroadcastStatusPropagated
@@ -129,7 +132,9 @@ func (s *Server) handleBroadcast(w http.ResponseWriter, r *http.Request) {
 			if perr != nil {
 				arcStatus.Error = fmt.Sprintf("parse tx for ARC: %v", perr)
 			} else {
-				arcResult, aerr := s.broadcaster.BroadcastToARCTxContext(r.Context(), tx)
+				arcResult, aerr := s.broadcaster.BroadcastToARCTxContextWithOptions(r.Context(), tx, txrelay.SubmitOptions{
+					ResolveDuplicates: true,
+				})
 				if aerr != nil {
 					// Configuration error (e.g. ARC not wired). Submitted stays false.
 					arcStatus.Error = aerr.Error()
@@ -143,6 +148,7 @@ func (s *Server) handleBroadcast(w http.ResponseWriter, r *http.Request) {
 					arcStatus.Error = arcResult.Message
 				} else {
 					arcStatus.Submitted = true
+					arcStatus.AlreadyKnown = arcResult.AlreadyKnown
 					arcStatus.TxStatus = arcResult.Status
 				}
 			}

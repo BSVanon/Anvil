@@ -122,7 +122,9 @@ func (s *AnvilServices) postWalletTransaction(ctx context.Context, txid string, 
 	}
 
 	submitCtx, cancel := context.WithTimeout(ctx, walletBroadcastDeadline)
-	answer, submitErr := s.broadcaster.BroadcastToARCTxContext(submitCtx, tx)
+	answer, submitErr := s.broadcaster.BroadcastToARCTxContextWithOptions(submitCtx, tx, txrelay.SubmitOptions{
+		ResolveDuplicates: true,
+	})
 	cancel()
 
 	if walletBroadcastAccepted(txid, answer) {

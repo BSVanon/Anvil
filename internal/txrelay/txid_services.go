@@ -78,8 +78,12 @@ func (c *ARCClient) submitTxIDService(ctx context.Context, endpoint BroadcasterE
 		return attemptResult{err: httpResult.err, reason: httpResult.reason, cooldownReason: httpResult.cooldownReason}
 	}
 
-	if endpoint.Kind == BroadcasterWhatsOnChain && httpResult.status != http.StatusOK && whatsOnChainAlreadyKnown(httpResult.body) {
-		return attemptResult{response: &ARCResponse{TxID: input.txid, Status: "SEEN_ON_NETWORK"}}
+	if endpoint.Kind == BroadcasterWhatsOnChain && httpResult.status != http.StatusOK &&
+		(whatsOnChainAlreadyKnown(httpResult.body) ||
+			(input.resolveDuplicates && widenedAlreadyKnown(httpResult.body))) {
+		return attemptResult{response: &ARCResponse{
+			TxID: input.txid, Status: "SEEN_ON_NETWORK", AlreadyKnown: input.resolveDuplicates,
+		}}
 	}
 
 	if endpoint.Kind == BroadcasterBananaBlocks {
@@ -131,7 +135,9 @@ func (c *ARCClient) submitBitails(input submitInput, result httpAttempt) attempt
 		if response.TxID != "" && !strings.EqualFold(response.TxID, input.txid) {
 			return txIDServiceFailure(c, BroadcasterBitails, result.status, result.body, "response txid does not match submitted transaction")
 		}
-		return attemptResult{response: &ARCResponse{TxID: input.txid, Status: "SEEN_ON_NETWORK"}}
+		return attemptResult{response: &ARCResponse{
+			TxID: input.txid, Status: "SEEN_ON_NETWORK", AlreadyKnown: input.resolveDuplicates,
+		}}
 	}
 	if len(response.Error) != 0 && string(response.Error) != "null" {
 		return txIDServiceFailure(c, BroadcasterBitails, result.status, result.body, "broadcast was not accepted")
@@ -168,6 +174,24 @@ func whatsOnChainAlreadyKnown(body []byte) bool {
 	return strings.Contains(text, "already in mempool") ||
 		strings.Contains(text, "already in the mempool") ||
 		strings.Contains(text, "txn-already-known")
+}
+
+func widenedAlreadyKnown(body []byte) bool {
+	text := strings.ToLower(string(body))
+	if strings.Contains(text, "missing inputs") || strings.Contains(text, "missing-inputs") ||
+		strings.Contains(text, "mempool conflict") || strings.Contains(text, "mempool-conflict") {
+		return false
+	}
+	if strings.Contains(text, "txn-already-in-mempool") {
+		return true
+	}
+	var response struct {
+		Code json.RawMessage `json:"code"`
+	}
+	if json.Unmarshal(body, &response) != nil {
+		return false
+	}
+	return string(response.Code) == "257" || string(response.Code) == `"257"`
 }
 
 func txIDServiceFailure(c *ARCClient, kind string, status int, body []byte, detail string) attemptResult {
