@@ -6,8 +6,10 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/beefnorm"
 	"github.com/BSVanon/Anvil/internal/beefscan"
 	"github.com/BSVanon/Anvil/internal/overlay/routeguard"
+	"github.com/BSVanon/Anvil/internal/publicerr"
 	"github.com/BSVanon/Anvil/internal/refusallog"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
 )
@@ -132,11 +134,11 @@ func writeGuardError(w http.ResponseWriter, r *http.Request, err error, prefix s
 	case errors.Is(err, routeguard.ErrTooComplex):
 		refusallog.Log(r, http.StatusBadRequest, refusallog.ReasonTooComplex)
 		logPublicError(http.StatusBadRequest, err)
-		writeJSON(w, http.StatusBadRequest, errorEnvelope{Status: "error", Code: beefscan.Code, Message: prefix + publicErrorMessage(err, "BEEF too complex")})
+		writeJSON(w, http.StatusBadRequest, errorEnvelope{Status: "error", Code: beefscan.Code, Message: prefix + publicerr.Message(err, "BEEF too complex")})
 	case errors.Is(err, routeguard.ErrMalformedScript):
 		refusallog.Log(r, http.StatusBadRequest, refusallog.ReasonMalformedScript)
 		logPublicError(http.StatusBadRequest, err)
-		writeJSON(w, http.StatusBadRequest, errorEnvelope{Status: "error", Code: routeguard.MalformedScriptCode, Message: prefix + publicErrorMessage(err, "malformed script")})
+		writeJSON(w, http.StatusBadRequest, errorEnvelope{Status: "error", Code: routeguard.MalformedScriptCode, Message: prefix + publicerr.Message(err, "malformed script")})
 	case errors.Is(err, routeguard.ErrExpectedBEEF):
 		refusallog.Log(r, http.StatusBadRequest, refusallog.ReasonRefusedBEEF)
 		writePublicError(w, http.StatusBadRequest, prefix+"expected BEEF; a raw transaction cannot be verified", err)
@@ -149,14 +151,18 @@ func writeGuardError(w http.ResponseWriter, r *http.Request, err error, prefix s
 	case errors.Is(err, routeguard.ErrValidationBudget):
 		refusallog.Log(r, http.StatusUnprocessableEntity, refusallog.ReasonValidationBudget)
 		logPublicError(http.StatusUnprocessableEntity, err)
-		writeJSON(w, http.StatusUnprocessableEntity, errorEnvelope{Status: "error", Code: routeguard.ValidationBudgetCode, Message: prefix + publicErrorMessage(err, "validation timed out")})
+		writeJSON(w, http.StatusUnprocessableEntity, errorEnvelope{Status: "error", Code: routeguard.ValidationBudgetCode, Message: prefix + publicerr.Message(err, "validation timed out")})
+	case errors.Is(err, beefnorm.ErrNoSubject), errors.Is(err, beefnorm.ErrAtomicTooShort), errors.Is(err, beefnorm.ErrNestedAtomic):
+		refusallog.Log(r, http.StatusBadRequest, refusallog.ReasonInvalidTransaction)
+		logPublicError(http.StatusBadRequest, err)
+		writeJSON(w, http.StatusBadRequest, errorEnvelope{Status: "error", Code: invalidTransactionCode, Message: prefix + publicerr.Message(err, "invalid transaction")})
 	case errors.Is(err, routeguard.ErrBusy):
 		refusallog.Log(r, http.StatusServiceUnavailable, refusallog.ReasonBusy)
 		routeguard.SetRetryAfter(w)
-		writePublicError(w, http.StatusServiceUnavailable, publicErrorMessage(err, "node busy"), err)
+		writePublicError(w, http.StatusServiceUnavailable, publicerr.Message(err, "node busy"), err)
 	case errors.Is(err, routeguard.ErrReadTimeout):
 		refusallog.Log(r, http.StatusRequestTimeout, refusallog.ReasonSlowBody)
-		writePublicError(w, http.StatusRequestTimeout, publicErrorMessage(err, "request body timed out"), err)
+		writePublicError(w, http.StatusRequestTimeout, publicerr.Message(err, "request body timed out"), err)
 	case errors.Is(err, context.DeadlineExceeded):
 		writePublicError(w, submitErrorStatus(err), prefix+"submit timed out", err)
 	case errors.Is(err, engine.ErrUnknownTopic):

@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/publicerr"
 	"github.com/libsv/go-p2p/chaincfg/chainhash"
 	"github.com/syndtr/goleveldb/leveldb"
 )
@@ -192,7 +193,7 @@ func newHealthMonitor() *healthMonitor {
 func (m *healthMonitor) recordDamage(d storeDamage) {
 	key := fmt.Sprintf("%d/%s", d.height, d.kind)
 	m.mu.Lock()
-	m.damage = &StoreDamage{Height: d.height, Kind: d.kind, Error: publicErrorText(d.err), At: m.now().UTC().Format(time.RFC3339)}
+	m.damage = &StoreDamage{Height: d.height, Kind: d.kind, Error: publicerr.Message(d.err, publicErrorText(d.err)), At: m.now().UTC().Format(time.RFC3339)}
 	logIt := !m.damageLogged[key] && len(m.damageLogged) < maxLoggedDamage
 	if logIt {
 		m.damageLogged[key] = true
@@ -228,7 +229,7 @@ func groupViolations(vs []ruleViolation) []violatingHeader {
 			out = append(out, violatingHeader{height: v.height, hash: v.hash})
 		}
 		out[i].rules = append(out[i].rules, v.rule)
-		out[i].public = append(out[i].public, publicErrorText(v.err))
+		out[i].public = append(out[i].public, publicerr.Message(v.err, publicErrorText(v.err)))
 		out[i].full = append(out[i].full, v.err.Error())
 	}
 	return out
@@ -353,7 +354,7 @@ func (s *Store) CheckpointStatus() CheckpointStatus {
 	switch {
 	case !reached:
 	case err != nil:
-		st.State, st.Error = CheckpointUnreadable, publicErrorText(err)
+		st.State, st.Error = CheckpointUnreadable, publicerr.Message(err, publicErrorText(err))
 	case stored == cp.hash:
 		ok := true
 		st.OK, st.State = &ok, CheckpointMatch

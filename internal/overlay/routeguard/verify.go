@@ -104,9 +104,6 @@ type Submit struct {
 // engine returns. On error the ticket is the caller's to close.
 func (t *Ticket) PreVerify(ctx context.Context, tracker chaintracker.ChainTracker, known func(string) bool, beefBytes []byte, topics []string) (*Submit, error) {
 	n, err := beefnorm.Parse(beefBytes)
-	if errors.Is(err, beefnorm.ErrNoSubject) {
-		return nil, engine.ErrInvalidBeef
-	}
 	if err != nil {
 		return nil, err
 	}

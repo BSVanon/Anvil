@@ -40,6 +40,7 @@ func (c countingLookup) OutputAdmittedByTopic(ctx context.Context, payload *engi
 	err := c.LookupService.OutputAdmittedByTopic(ctx, payload)
 	if err != nil && payload != nil {
 		c.reg.RecordLookupError(payload.Topic, err)
+		return health.MarkLoggedLookupError(err)
 	}
 	return err
 }

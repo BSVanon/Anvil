@@ -42,7 +42,6 @@ package beefnorm
 
 import (
 	"encoding/binary"
-	"errors"
 	"fmt"
 
 	"github.com/BSVanon/Anvil/internal/beefscan"
@@ -67,7 +66,11 @@ var (
 
 	// ErrNoSubject means the BEEF carries no subject transaction: none is
 	// named, the one named is missing, or it is held as a bare txid.
-	ErrNoSubject = errors.New("BEEF carries no subject transaction")
+	ErrNoSubject = publicerr.New("BEEF carries no subject transaction")
+	// ErrAtomicTooShort identifies an incomplete Atomic BEEF header.
+	ErrAtomicTooShort = publicerr.New("atomic BEEF is too short")
+	// ErrNestedAtomic identifies an Atomic BEEF wrapped in another Atomic BEEF.
+	ErrNestedAtomic = publicerr.New("an atomic BEEF wraps another atomic BEEF")
 )
 
 // BEEF is an untrusted BEEF after Parse.
@@ -174,11 +177,11 @@ func split(b []byte) (format uint32, inner []byte, subject *chainhash.Hash, err 
 		return format, b, nil, nil
 	}
 	if len(b) < 36 {
-		return 0, nil, nil, fmt.Errorf("provided atomic BEEF length (%d) is too short", len(b))
+		return 0, nil, nil, ErrAtomicTooShort
 	}
 	inner = b[36:]
 	if len(inner) >= 4 && binary.LittleEndian.Uint32(inner) == transaction.ATOMIC_BEEF {
-		return 0, nil, nil, fmt.Errorf("an atomic BEEF wraps another atomic BEEF")
+		return 0, nil, nil, ErrNestedAtomic
 	}
 	id := chainhash.Hash(b[4:36])
 	return transaction.ATOMIC_BEEF, inner, &id, nil

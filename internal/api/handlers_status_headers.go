@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/headers"
+	"github.com/BSVanon/Anvil/internal/publicerr"
 	"github.com/libsv/go-p2p/wire"
 )
 
@@ -40,7 +41,8 @@ func (s *Server) buildHeaderStatus() (map[string]interface{}, []string) {
 	if s.headerSyncStatus != nil {
 		sync := s.headerSyncStatus()
 		if sync.LastError != "" {
-			sync.LastError = headers.PublicErrorText(errors.New(sync.LastError))
+			syncErr := errors.New(sync.LastError)
+			sync.LastError = publicerr.Message(syncErr, headers.PublicErrorText(syncErr))
 		}
 		info["sync"] = sync
 		if sync.LastError != "" {

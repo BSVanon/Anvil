@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/BSVanon/Anvil/internal/publicerr"
 	"github.com/BSVanon/Anvil/internal/spv"
 )
 
@@ -50,7 +51,7 @@ func (s *Server) handleGetBEEF(w http.ResponseWriter, r *http.Request) {
 		fetched, validationErr := s.fetchedBEEFVerified(r.Context(), fetched)
 		if validationErr != nil {
 			s.logger.Debug("fetched BEEF validation failed", "txid", txid, "error", validationErr)
-			writeError(w, http.StatusNotFound, beefValidationErrorMessage(validationErr))
+			writeError(w, http.StatusNotFound, publicerr.Message(validationErr, beefValidationErrorMessage(validationErr)))
 			return
 		}
 

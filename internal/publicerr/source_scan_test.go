@@ -6,6 +6,7 @@ import (
 	"go/token"
 	"io/fs"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -52,16 +53,27 @@ var errorBodyAllowlist = map[string]string{
 	"spendwatch/providers.go:verify":                                                      "the goroutine result is internal verifier coordination and no public route serializes it",
 	"txrelay/arc_kind.go:doRequest":                                                       "transport errors stay in relay attempt state and public handlers map them to fixed wording",
 	"txrelay/arc_kind.go:submitARC":                                                       "ARC parse errors stay in relay attempt state and public handlers map them to fixed wording",
-	"txrelay/sdk_adapter.go:BroadcastCtx":                                                 "SDK broadcast failures are returned to internal wallet code and no public route serializes them",
+	"txrelay/broadcast.go:arcBroadcastResult":                                             "the ARC failure detail is internal relay result state: /broadcast answers fixed wording (api/handlers_broadcast.go), overlay propagation only logs it (txrelay/sdk_propagation.go), and the node wallet's operator-only answer bounds it (wallet/services.go)",
+	"txrelay/sdk_adapter.go:BroadcastCtx":                                                 "installed in the overlay engine by cmd/anvil/overlay_wire.go; public handlers map broadcast failures to fixed wording",
 	"txrelay/submit_input.go:makeSubmitInput":                                             "transaction parse errors stay in relay input state and public handlers map them to fixed wording",
 	"txsource/proof_each.go:fetchProofEach":                                               "provider proof reasons are combined into an internal fetch error and no public route serializes the slice",
 	"wallet/scanner.go:ScanAddress":                                                       "scan detail is returned only by operator-authenticated /wallet/scan; no public route serializes it",
 }
 
 type scannedSource struct {
-	rel  string
-	pkg  string
-	file *ast.File
+	rel          string
+	pkg          string
+	file         *ast.File
+	imports      map[string]string
+	dotPublicErr bool
+}
+
+var scannedImports = map[string]string{
+	"github.com/BSVanon/Anvil/internal/publicerr": "publicerr",
+	"fmt":           "fmt",
+	"errors":        "errors",
+	"net/http":      "http",
+	"encoding/json": "json",
 }
 
 // TestPublicErrorBodiesDoNotUseErrorDetails walks every non-test Go file below
@@ -77,6 +89,10 @@ func TestPublicErrorBodiesDoNotUseErrorDetails(t *testing.T) {
 	catalog := buildScanCatalog(sources)
 	seenAllowlist := make(map[string]bool, len(errorBodyAllowlist))
 	for _, source := range sources {
+		catalog.imports = source.imports
+		if source.dotPublicErr {
+			t.Errorf("%s dot-imports publicerr; use a named import so public calls remain auditable", source.rel)
+		}
 		for _, site := range unsafePackagePublicErrNewSites(source, catalog) {
 			t.Errorf("%s:%d package scope calls publicerr.New with a non-constant message", source.rel, fset.Position(site.Pos()).Line)
 		}
@@ -128,11 +144,29 @@ func parseInternalSources(fset *token.FileSet) ([]scannedSource, error) {
 			return err
 		}
 		rel = filepath.ToSlash(rel)
-		sources = append(sources, scannedSource{
-			rel:  rel,
-			pkg:  filepath.ToSlash(filepath.Dir(rel)),
-			file: file,
-		})
+		source := scannedSource{rel: rel, pkg: filepath.ToSlash(filepath.Dir(rel)), file: file, imports: make(map[string]string)}
+		for _, spec := range file.Imports {
+			importPath, err := strconv.Unquote(spec.Path.Value)
+			if err != nil {
+				return err
+			}
+			canonical, monitored := scannedImports[importPath]
+			if !monitored {
+				continue
+			}
+			name := canonical
+			if spec.Name != nil {
+				name = spec.Name.Name
+			}
+			if name == "." && canonical == "publicerr" {
+				source.dotPublicErr = true
+				continue
+			}
+			if name != "_" {
+				source.imports[name] = canonical
+			}
+		}
+		sources = append(sources, source)
 		return nil
 	})
 	return sources, err

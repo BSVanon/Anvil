@@ -1,11 +1,17 @@
 package v3engine
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/BSVanon/Anvil/internal/overlay/health"
+	"github.com/BSVanon/Anvil/internal/overlay/topics"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
 )
 
@@ -43,5 +49,35 @@ func TestCountingLookupRecordsErrors(t *testing.T) {
 	}
 	if s := reg.Snapshot(); s.Total != 1 {
 		t.Fatalf("a successful notify must record nothing; total should stay 1, got %d", s.Total)
+	}
+}
+
+func TestSubmitLookupFailureLogsRawDetailOnce(t *testing.T) {
+	eng, lookupDB := newTestEngine(t)
+	if err := lookupDB.Close(); err != nil {
+		t.Fatal(err)
+	}
+	health.Default.Reset()
+	t.Cleanup(health.Default.Reset)
+
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	tagged := buildUHRPTaggedBEEF(t, strings.Repeat("a", 64), "https://example.test/log", "text/plain", true)
+	req := httptest.NewRequest(http.MethodPost, "/submit", bytes.NewReader(tagged.Beef))
+	req.Header.Set("Content-Type", "application/octet-stream")
+	req.Header.Set("x-topics", topics.UHRPTopicName)
+	response := httptest.NewRecorder()
+	NewHandlers(eng).Submit(response, req)
+	if response.Code != http.StatusBadRequest {
+		t.Fatalf("submit = %d %s", response.Code, response.Body.String())
+	}
+	if got := strings.Count(logs.String(), "overlay lookup indexing failed"); got != 1 {
+		t.Fatalf("lookup warn records = %d, want 1: %s", got, logs.String())
+	}
+	if strings.Count(logs.String(), "leveldb: closed") != 1 {
+		t.Fatalf("raw lookup detail was not logged exactly once: %s", logs.String())
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"runtime/debug"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/beefnorm"
 	"github.com/BSVanon/Anvil/internal/beefscan"
 	"github.com/BSVanon/Anvil/internal/overlay/routeguard"
 	"github.com/BSVanon/Anvil/internal/publicerr"
@@ -156,18 +157,18 @@ func writeLegacyGuardError(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, routeguard.ErrBusy):
 		refusallog.Log(r, http.StatusServiceUnavailable, refusallog.ReasonBusy)
 		routeguard.SetRetryAfter(w)
-		writeLegacyPublicError(w, http.StatusServiceUnavailable, legacyPublicErrorMessage(err, "node busy"), err)
+		writeLegacyPublicError(w, http.StatusServiceUnavailable, publicerr.Message(err, "node busy"), err)
 	case errors.Is(err, routeguard.ErrReadTimeout):
 		refusallog.Log(r, http.StatusRequestTimeout, refusallog.ReasonSlowBody)
-		writeLegacyPublicError(w, http.StatusRequestTimeout, legacyPublicErrorMessage(err, "request body timed out"), err)
+		writeLegacyPublicError(w, http.StatusRequestTimeout, publicerr.Message(err, "request body timed out"), err)
 	case errors.Is(err, routeguard.ErrTooComplex):
 		refusallog.Log(r, http.StatusBadRequest, refusallog.ReasonTooComplex)
 		logLegacyPublicError(http.StatusBadRequest, err)
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": legacyPublicErrorMessage(err, "BEEF too complex"), "code": beefscan.Code})
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": publicerr.Message(err, "BEEF too complex"), "code": beefscan.Code})
 	case errors.Is(err, routeguard.ErrMalformedScript):
 		refusallog.Log(r, http.StatusBadRequest, refusallog.ReasonMalformedScript)
 		logLegacyPublicError(http.StatusBadRequest, err)
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": legacyPublicErrorMessage(err, "malformed script"), "code": routeguard.MalformedScriptCode})
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": publicerr.Message(err, "malformed script"), "code": routeguard.MalformedScriptCode})
 	case errors.Is(err, routeguard.ErrExpectedBEEF):
 		refusallog.Log(r, http.StatusBadRequest, refusallog.ReasonRefusedBEEF)
 		writeLegacyPublicError(w, http.StatusBadRequest, "expected BEEF; a raw transaction cannot be verified", err)
@@ -180,7 +181,11 @@ func writeLegacyGuardError(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, routeguard.ErrValidationBudget):
 		refusallog.Log(r, http.StatusUnprocessableEntity, refusallog.ReasonValidationBudget)
 		logLegacyPublicError(http.StatusUnprocessableEntity, err)
-		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": legacyPublicErrorMessage(err, "validation timed out"), "code": routeguard.ValidationBudgetCode})
+		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": publicerr.Message(err, "validation timed out"), "code": routeguard.ValidationBudgetCode})
+	case errors.Is(err, beefnorm.ErrNoSubject), errors.Is(err, beefnorm.ErrAtomicTooShort), errors.Is(err, beefnorm.ErrNestedAtomic):
+		refusallog.Log(r, http.StatusBadRequest, refusallog.ReasonInvalidTransaction)
+		logLegacyPublicError(http.StatusBadRequest, err)
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": publicerr.Message(err, "invalid transaction"), "code": invalidTransactionCode})
 	case errors.Is(err, context.DeadlineExceeded):
 		writeLegacyPublicError(w, statusForSubmitError(err), "submit timed out", err)
 	default:

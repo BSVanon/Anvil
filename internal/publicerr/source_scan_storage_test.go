@@ -15,6 +15,7 @@ type constantDefinition struct {
 func collectPackageConstants(sources []scannedSource, catalog *scanCatalog) {
 	var definitions []constantDefinition
 	for _, source := range sources {
+		catalog.imports = source.imports
 		for _, decl := range source.file.Decls {
 			gen, ok := decl.(*ast.GenDecl)
 			if !ok || gen.Tok != token.CONST {
@@ -117,7 +118,7 @@ func constantStringExpr(expr ast.Expr, pkg string, local map[string]bool, catalo
 }
 
 func invalidPublicErrNew(pkg string, call *ast.CallExpr, local map[string]bool, catalog *scanCatalog) bool {
-	name, packageName := callName(call.Fun)
+	name, packageName := callName(call.Fun, catalog)
 	return name == "New" && packageName == "publicerr" && len(call.Args) == 1 &&
 		!constantStringExpr(call.Args[0], pkg, local, catalog)
 }
@@ -140,13 +141,13 @@ func unsafePackagePublicErrNewSites(source scannedSource, catalog *scanCatalog) 
 	return sites
 }
 
-func trackResponseEncoders(lhs, rhs []ast.Expr, writers, encoders map[string]bool) {
+func trackResponseEncoders(lhs, rhs []ast.Expr, writers, encoders map[string]bool, catalog *scanCatalog) {
 	for i, target := range lhs {
 		name, ok := target.(*ast.Ident)
 		if !ok || i >= len(rhs) {
 			continue
 		}
-		if isResponseEncoderConstructor(rhs[i], writers) {
+		if isResponseEncoderConstructor(rhs[i], writers, catalog) {
 			encoders[name.Name] = true
 		} else {
 			delete(encoders, name.Name)
@@ -154,12 +155,12 @@ func trackResponseEncoders(lhs, rhs []ast.Expr, writers, encoders map[string]boo
 	}
 }
 
-func isResponseEncoderConstructor(expr ast.Expr, writers map[string]bool) bool {
+func isResponseEncoderConstructor(expr ast.Expr, writers map[string]bool, catalog *scanCatalog) bool {
 	call, ok := expr.(*ast.CallExpr)
 	if !ok || len(call.Args) != 1 || !isWriter(call.Args[0], writers) {
 		return false
 	}
-	name, pkg := callName(call.Fun)
+	name, pkg := callName(call.Fun, catalog)
 	return name == "NewEncoder" && pkg == "json"
 }
 
@@ -198,7 +199,7 @@ func storedCompositeValues(literal *ast.CompositeLit, tainted map[string]bool, c
 }
 
 func appendedErrorValues(call *ast.CallExpr, tainted map[string]bool, catalog *scanCatalog) []ast.Expr {
-	name, _ := callName(call.Fun)
+	name, _ := callName(call.Fun, catalog)
 	if name != "append" {
 		return nil
 	}

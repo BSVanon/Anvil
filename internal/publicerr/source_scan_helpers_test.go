@@ -12,6 +12,7 @@ type responseHelper struct {
 	paramNames  map[int]string
 	messageArgs map[int]bool
 	fn          *ast.FuncDecl
+	imports     map[string]string
 }
 
 type scanCatalog struct {
@@ -19,6 +20,7 @@ type scanCatalog struct {
 	taintedReturns       map[string]map[int]bool
 	packageConstants     map[string]map[string]bool
 	packageNameConstants map[string]map[string]bool
+	imports              map[string]string
 }
 
 func buildScanCatalog(sources []scannedSource) *scanCatalog {
@@ -29,28 +31,35 @@ func buildScanCatalog(sources []scannedSource) *scanCatalog {
 		packageNameConstants: make(map[string]map[string]bool),
 	}
 	collectPackageConstants(sources, catalog)
-	var funcs []*ast.FuncDecl
+	type sourcedFunction struct {
+		fn      *ast.FuncDecl
+		imports map[string]string
+	}
+	var funcs []sourcedFunction
 	for _, source := range sources {
+		catalog.imports = source.imports
 		for _, decl := range source.file.Decls {
 			fn, ok := decl.(*ast.FuncDecl)
 			if !ok || fn.Body == nil {
 				continue
 			}
-			funcs = append(funcs, fn)
-			if helper, ok := responseHelperFor(fn); ok {
+			funcs = append(funcs, sourcedFunction{fn: fn, imports: source.imports})
+			if helper, ok := responseHelperFor(fn, catalog); ok {
+				helper.imports = source.imports
 				catalog.responseHelpers[fn.Name.Name] = append(catalog.responseHelpers[fn.Name.Name], helper)
 			}
 		}
 	}
 	for changed := true; changed; {
 		changed = false
-		for _, fn := range funcs {
-			for index := range taintedReturnPositions(fn, catalog) {
-				if catalog.taintedReturns[fn.Name.Name] == nil {
-					catalog.taintedReturns[fn.Name.Name] = make(map[int]bool)
+		for _, sourced := range funcs {
+			catalog.imports = sourced.imports
+			for index := range taintedReturnPositions(sourced.fn, catalog) {
+				if catalog.taintedReturns[sourced.fn.Name.Name] == nil {
+					catalog.taintedReturns[sourced.fn.Name.Name] = make(map[int]bool)
 				}
-				if !catalog.taintedReturns[fn.Name.Name][index] {
-					catalog.taintedReturns[fn.Name.Name][index] = true
+				if !catalog.taintedReturns[sourced.fn.Name.Name][index] {
+					catalog.taintedReturns[sourced.fn.Name.Name][index] = true
 					changed = true
 				}
 			}
@@ -60,6 +69,7 @@ func buildScanCatalog(sources []scannedSource) *scanCatalog {
 		changed = false
 		for _, helpers := range catalog.responseHelpers {
 			for _, helper := range helpers {
+				catalog.imports = helper.imports
 				for index, name := range helper.paramNames {
 					if helper.writerArgs[index] || name == "" || helper.messageArgs[index] {
 						continue
@@ -75,7 +85,7 @@ func buildScanCatalog(sources []scannedSource) *scanCatalog {
 	return catalog
 }
 
-func responseHelperFor(fn *ast.FuncDecl) (*responseHelper, bool) {
+func responseHelperFor(fn *ast.FuncDecl, catalog *scanCatalog) (*responseHelper, bool) {
 	helper := &responseHelper{
 		writerArgs:  make(map[int]bool),
 		paramNames:  make(map[int]string),
@@ -94,7 +104,7 @@ func responseHelperFor(fn *ast.FuncDecl) (*responseHelper, bool) {
 			if len(field.Names) != 0 {
 				helper.paramNames[helper.argCount] = field.Names[i].Name
 			}
-			if isResponseWriterType(field.Type) {
+			if isResponseWriterType(field.Type, catalog) {
 				helper.writerArgs[helper.argCount] = true
 			}
 			helper.argCount++
@@ -103,22 +113,22 @@ func responseHelperFor(fn *ast.FuncDecl) (*responseHelper, bool) {
 	return helper, len(helper.writerArgs) != 0
 }
 
-func isResponseWriterType(expr ast.Expr) bool {
+func isResponseWriterType(expr ast.Expr, catalog *scanCatalog) bool {
 	selector, ok := expr.(*ast.SelectorExpr)
 	if !ok || selector.Sel.Name != "ResponseWriter" {
 		return false
 	}
 	pkg, ok := selector.X.(*ast.Ident)
-	return ok && pkg.Name == "http"
+	return ok && catalog.imports[pkg.Name] == "http"
 }
 
-func responseWriterNames(fn *ast.FuncDecl) map[string]bool {
+func responseWriterNames(fn *ast.FuncDecl, catalog *scanCatalog) map[string]bool {
 	names := make(map[string]bool)
 	if fn.Type.Params == nil {
 		return names
 	}
 	for _, field := range fn.Type.Params.List {
-		if !isResponseWriterType(field.Type) {
+		if !isResponseWriterType(field.Type, catalog) {
 			continue
 		}
 		for _, name := range field.Names {
@@ -195,7 +205,7 @@ func taintedReturnPositions(fn *ast.FuncDecl, catalog *scanCatalog) map[int]bool
 
 func parameterReachesResponse(fn *ast.FuncDecl, name string, catalog *scanCatalog) bool {
 	tainted := map[string]bool{name: true}
-	writers := responseWriterNames(fn)
+	writers := responseWriterNames(fn, catalog)
 	encoders := make(map[string]bool)
 	reaches := false
 	ast.Inspect(fn.Body, func(node ast.Node) bool {
@@ -205,7 +215,7 @@ func parameterReachesResponse(fn *ast.FuncDecl, name string, catalog *scanCatalo
 		switch n := node.(type) {
 		case *ast.AssignStmt:
 			assignTaint(n.Lhs, n.Rhs, tainted, catalog)
-			trackResponseEncoders(n.Lhs, n.Rhs, writers, encoders)
+			trackResponseEncoders(n.Lhs, n.Rhs, writers, encoders, catalog)
 		case *ast.DeclStmt:
 			decl, ok := n.Decl.(*ast.GenDecl)
 			if !ok {
@@ -221,7 +231,7 @@ func parameterReachesResponse(fn *ast.FuncDecl, name string, catalog *scanCatalo
 					lhs[i] = valueName
 				}
 				assignTaint(lhs, value.Values, tainted, catalog)
-				trackResponseEncoders(lhs, value.Values, writers, encoders)
+				trackResponseEncoders(lhs, value.Values, writers, encoders, catalog)
 			}
 		case *ast.CallExpr:
 			for _, message := range responseMessages(n, writers, encoders, catalog) {
@@ -238,7 +248,7 @@ func parameterReachesResponse(fn *ast.FuncDecl, name string, catalog *scanCatalo
 
 func unsafePublicMessageSites(pkg string, fn *ast.FuncDecl, catalog *scanCatalog) []ast.Expr {
 	tainted := functionParameterTaint(fn)
-	writers := responseWriterNames(fn)
+	writers := responseWriterNames(fn, catalog)
 	encoders := make(map[string]bool)
 	localConstants := functionConstants(pkg, fn, catalog)
 	seen := map[token.Pos]bool{}
@@ -256,7 +266,7 @@ func unsafePublicMessageSites(pkg string, fn *ast.FuncDecl, catalog *scanCatalog
 				add(value)
 			}
 			assignTaint(n.Lhs, n.Rhs, tainted, catalog)
-			trackResponseEncoders(n.Lhs, n.Rhs, writers, encoders)
+			trackResponseEncoders(n.Lhs, n.Rhs, writers, encoders, catalog)
 		case *ast.DeclStmt:
 			decl, ok := n.Decl.(*ast.GenDecl)
 			if !ok {
@@ -272,7 +282,7 @@ func unsafePublicMessageSites(pkg string, fn *ast.FuncDecl, catalog *scanCatalog
 					lhs[i] = name
 				}
 				assignTaint(lhs, value.Values, tainted, catalog)
-				trackResponseEncoders(lhs, value.Values, writers, encoders)
+				trackResponseEncoders(lhs, value.Values, writers, encoders, catalog)
 			}
 		case *ast.CallExpr:
 			for _, message := range responseMessages(n, writers, encoders, catalog) {
@@ -318,7 +328,7 @@ func functionParameterTaint(fn *ast.FuncDecl) map[string]bool {
 func assignTaint(lhs, rhs []ast.Expr, tainted map[string]bool, catalog *scanCatalog) {
 	if len(rhs) == 1 && len(lhs) > 1 {
 		if call, ok := rhs[0].(*ast.CallExpr); ok {
-			name, _ := callName(call.Fun)
+			name, _ := callName(call.Fun, catalog)
 			for i, target := range lhs {
 				setTainted(target, catalog.taintedReturns[name][i], tainted)
 			}

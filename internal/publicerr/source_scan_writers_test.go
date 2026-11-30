@@ -8,7 +8,7 @@ import (
 )
 
 func responseMessages(call *ast.CallExpr, writers, encoders map[string]bool, catalog *scanCatalog) []ast.Expr {
-	name, packageName := callName(call.Fun)
+	name, packageName := callName(call.Fun, catalog)
 	if name == "Error" && packageName == "http" && len(call.Args) > 1 && isWriter(call.Args[0], writers) {
 		return []ast.Expr{call.Args[1]}
 	}
@@ -74,12 +74,12 @@ func encoderUsesWriter(fun ast.Expr, writers, encoders map[string]bool) bool {
 	if !ok || len(constructor.Args) != 1 || !isWriter(constructor.Args[0], writers) {
 		return false
 	}
-	name, pkg := callName(constructor.Fun)
+	name, pkg := callName(constructor.Fun, nil)
 	return name == "NewEncoder" && pkg == "json"
 }
 
 func websocketMessage(call *ast.CallExpr) ast.Expr {
-	name, _ := callName(call.Fun)
+	name, _ := callName(call.Fun, nil)
 	switch name {
 	case "WriteMessage", "WriteControl":
 		if len(call.Args) > 1 {
@@ -110,7 +110,7 @@ func constructorMessage(pkg string, call *ast.CallExpr) (ast.Expr, bool) {
 	if pkg != "api" {
 		return nil, false
 	}
-	name, _ := callName(call.Fun)
+	name, _ := callName(call.Fun, nil)
 	messageArg, known := map[string]int{
 		"errPaymentMalformed":       0,
 		"directPaymentUnverifiable": 0,
@@ -146,18 +146,39 @@ func refusalLiteralMessage(pkg string, literal *ast.CompositeLit) (ast.Expr, boo
 	return nil, false
 }
 
-func callName(fun ast.Expr) (name, packageName string) {
+func callName(fun ast.Expr, catalog *scanCatalog) (name, packageName string) {
 	switch fun := fun.(type) {
 	case *ast.Ident:
 		return fun.Name, ""
 	case *ast.SelectorExpr:
 		if pkg, ok := fun.X.(*ast.Ident); ok {
+			if catalog != nil && catalog.imports[pkg.Name] != "" {
+				return fun.Sel.Name, catalog.imports[pkg.Name]
+			}
 			return fun.Sel.Name, pkg.Name
 		}
 		return fun.Sel.Name, ""
 	default:
 		return "", ""
 	}
+}
+
+// errorTextFreeCalls are calls whose result cannot carry error text. Every
+// other call propagates error taint through both receiver and arguments.
+var errorTextFreeCalls = map[string]string{
+	"publicerr.Message": "returns a declared public message or fixed fallback",
+	"errors.Is":         "returns only whether an error matches a target",
+	"errors.As":         "returns only whether an error matches a target",
+	"len":               "returns only a collection length",
+}
+
+func callCannotCarryErrorText(name, pkg string) bool {
+	key := name
+	if pkg != "" {
+		key = pkg + "." + name
+	}
+	_, ok := errorTextFreeCalls[key]
+	return ok
 }
 
 func errorBodyExpr(expr ast.Expr, tainted map[string]bool, catalog *scanCatalog) bool {
@@ -192,35 +213,34 @@ func errorBodyExpr(expr ast.Expr, tainted map[string]bool, catalog *scanCatalog)
 			}
 		}
 	case *ast.CallExpr:
-		name, pkg := callName(expr.Fun)
+		name, pkg := callName(expr.Fun, catalog)
 		if name == "Error" && len(expr.Args) == 0 {
 			return true
 		}
-		if pkg == "publicerr" && name == "Message" {
-			return false
-		}
-		if name == "publicErrorText" || (pkg == "headers" && name == "PublicErrorText") {
+		if callCannotCarryErrorText(name, pkg) {
 			return false
 		}
 		if returns := catalog.taintedReturns[name]; len(returns) != 0 {
 			return true
 		}
-		if name == "append" || isTypeConversion(expr.Fun) {
-			for _, arg := range expr.Args {
-				if errorBodyExpr(arg, tainted, catalog) {
-					return true
-				}
-			}
+		if selector, ok := expr.Fun.(*ast.SelectorExpr); ok && errorCallInput(selector.X, tainted, catalog) {
+			return true
 		}
-		if pkg == "fmt" && (name == "Sprintf" || name == "Errorf") && len(expr.Args) > 1 && formatUsesErrorVerb(expr.Args[0]) {
-			for _, arg := range expr.Args[1:] {
-				if errorBodyExpr(arg, tainted, catalog) {
-					return true
-				}
+		for _, arg := range expr.Args {
+			if errorCallInput(arg, tainted, catalog) {
+				return true
 			}
 		}
 	}
 	return false
+}
+
+func errorCallInput(expr ast.Expr, tainted map[string]bool, catalog *scanCatalog) bool {
+	if errorBodyExpr(expr, tainted, catalog) {
+		return true
+	}
+	ident, ok := expr.(*ast.Ident)
+	return ok && errorLikeName(ident.Name)
 }
 
 func isTypeConversion(fun ast.Expr) bool {

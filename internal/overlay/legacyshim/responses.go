@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strconv"
 
+	"github.com/BSVanon/Anvil/internal/overlay/health"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
 	"github.com/bsv-blockchain/go-sdk/overlay"
 )
@@ -130,6 +131,9 @@ func writeJSON(w http.ResponseWriter, status int, body interface{}) {
 }
 
 func logLegacyErrorDetail(status int, message string, err error) {
+	if health.IsLoggedLookupError(err) {
+		return
+	}
 	if status >= http.StatusInternalServerError {
 		slog.Warn(message, "error", err)
 		return

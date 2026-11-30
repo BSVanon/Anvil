@@ -6,10 +6,26 @@
 package health
 
 import (
+	"errors"
 	"log/slog"
 	"sync"
 	"time"
 )
+
+type loggedLookupError struct{ cause error }
+
+func (e loggedLookupError) Error() string { return "lookup indexing failed" }
+func (e loggedLookupError) Unwrap() error { return e.cause }
+
+// MarkLoggedLookupError records that RecordLookupError already emitted the
+// raw diagnostic, so an HTTP boundary does not log it again.
+func MarkLoggedLookupError(err error) error { return loggedLookupError{cause: err} }
+
+// IsLoggedLookupError reports whether a lookup failure was already warned.
+func IsLoggedLookupError(err error) bool {
+	var logged loggedLookupError
+	return errors.As(err, &logged)
+}
 
 // rollingWindow is the "recent" horizon reported alongside since-start totals.
 const rollingWindow = time.Hour
