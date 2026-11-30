@@ -276,3 +276,7 @@ func (s *switchSource) Tx(ctx context.Context, txid string) (*transaction.Transa
 	}
 	return s.inner.Tx(ctx, txid)
 }
+
+func (s *switchSource) TransactionHeight(ctx context.Context, txid string, tx *transaction.Transaction) (uint32, error) {
+	return s.inner.TransactionHeight(ctx, txid, tx)
+}

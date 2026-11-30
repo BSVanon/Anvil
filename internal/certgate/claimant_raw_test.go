@@ -42,6 +42,10 @@ func (s gateProviderSource) Tx(ctx context.Context, txid string) (*transaction.T
 	return transaction.NewTransactionFromBytes(raw)
 }
 
+func (gateProviderSource) TransactionHeight(context.Context, string, *transaction.Transaction) (uint32, error) {
+	return spendwatch.UnminedTransactionHeight, nil
+}
+
 func newClaimantRawGate(t *testing.T, mode string) (*Gate, certFixture, string, string, *atomic.Int64) {
 	t.Helper()
 	lock := script.Script{script.OpTRUE}

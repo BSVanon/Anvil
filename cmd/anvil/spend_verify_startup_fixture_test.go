@@ -74,6 +74,7 @@ type startupStub struct {
 	claimers map[string]bool
 	claims   map[string]string
 	raw      map[string]string
+	known    map[string]bool
 
 	mu         sync.Mutex
 	spentCalls int
@@ -81,7 +82,12 @@ type startupStub struct {
 
 func newStartupStub(t *testing.T, c startupCase) *startupStub {
 	t.Helper()
-	s := &startupStub{claimers: map[string]bool{txsource.WhatsOnChain: true}, claims: map[string]string{c.txid(): c.spender}, raw: c.raw}
+	s := &startupStub{
+		claimers: map[string]bool{txsource.WhatsOnChain: true},
+		claims:   map[string]string{c.txid(): c.spender},
+		raw:      c.raw,
+		known:    map[string]bool{c.txid(): true, c.spender: true},
+	}
 	if c.genuine { // every honest provider sees a real spend
 		s.claimers[txsource.BananaBlocks], s.claimers[txsource.Bitails] = true, true
 	}
@@ -98,6 +104,15 @@ func (s *startupStub) spent() int {
 
 func (s *startupStub) serve(w http.ResponseWriter, r *http.Request) {
 	parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
+	if len(parts) == 3 && parts[0] == txsource.WhatsOnChain && parts[1] == "tx" {
+		if !s.known[parts[2]] {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"blockheight":0}`))
+		return
+	}
 	if len(parts) >= 4 && parts[len(parts)-1] == "hex" {
 		raw, ok := s.raw[parts[len(parts)-2]]
 		if !ok {

@@ -125,6 +125,10 @@ func (s homeTxSource) Tx(_ context.Context, txid string) (*transaction.Transacti
 	return nil, errors.New("transaction not found")
 }
 
+func (homeTxSource) TransactionHeight(context.Context, string, *transaction.Transaction) (uint32, error) {
+	return spendwatch.UnminedTransactionHeight, nil
+}
+
 // homeFixture is a private home registry of members, each admitted with its
 // own revocation outpoint, output 0 of a transaction in txs locked by
 // "OP_1 OP_EQUAL". Members are in the order ReconcilePrivateHomeAdmissions

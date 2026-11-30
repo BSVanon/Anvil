@@ -45,7 +45,16 @@ func (f *chainFetcher) TxStatus(txid string) (*spv.TxStatusResult, error) {
 		return nil, f.err
 	}
 	known, mined, height := f.store.Mined(txid)
-	return &spv.TxStatusResult{Found: known, Mined: mined, BlockHeight: height}, nil
+	// Like spv.ProofFetcher, a found answer always names its status: WoC's
+	// synthetic MINED or SEEN_ON_NETWORK.
+	status := ""
+	if known {
+		status = "SEEN_ON_NETWORK"
+		if mined {
+			status = "MINED"
+		}
+	}
+	return &spv.TxStatusResult{Found: known, Mined: mined, BlockHeight: height, Status: status}, nil
 }
 
 func (f *chainFetcher) FetchBEEF(txid string) ([]byte, string, error) {

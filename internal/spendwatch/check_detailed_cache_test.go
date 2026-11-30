@@ -17,12 +17,12 @@ func minedSource(source *transaction.Transaction, calls *atomic.Int64) SourceChe
 	}
 }
 
-func TestCheckDetailedRejectsLegacyUnspentCache(t *testing.T) {
+func TestCheckDetailedRejectsCheckUnspentCacheWithoutSourceProof(t *testing.T) {
 	source, _, transactions := detailedTransactions()
 	txid := source.TxID().String()
 	outpoint := txid + "_0"
 
-	t.Run("fresh agreement replaces legacy answer", func(t *testing.T) {
+	t.Run("fresh source proof replaces Check answer", func(t *testing.T) {
 		var providerCalls, sourceCalls atomic.Int64
 		providers := detailedProviders(t, txid, map[string]stubAnswer{
 			txsource.WhatsOnChain: answerUnspent,
@@ -34,14 +34,14 @@ func TestCheckDetailedRejectsLegacyUnspentCache(t *testing.T) {
 		})
 
 		if spent, by, err := w.Check(t.Context(), outpoint); err != nil || spent || by != "" {
-			t.Fatalf("legacy check = spent %v by %q err %v", spent, by, err)
+			t.Fatalf("Check = spent %v by %q err %v", spent, by, err)
 		}
 		got, err := w.CheckDetailed(t.Context(), outpoint)
 		if err != nil || got.Status != StatusUnspent || got.Source != SourceMined || got.ProvidersAgreeing != 2 || got.Cached {
 			t.Fatalf("detailed result = %+v err=%v, want fresh verified agreement", got, err)
 		}
-		if providerCalls.Load() != 3 || sourceCalls.Load() != 1 {
-			t.Fatalf("provider calls=%d source calls=%d, want legacy 1 plus fresh detailed 2 and one source check", providerCalls.Load(), sourceCalls.Load())
+		if providerCalls.Load() != 4 || sourceCalls.Load() != 1 {
+			t.Fatalf("provider calls=%d source calls=%d, want Check 2 plus fresh detailed 2 and one source check", providerCalls.Load(), sourceCalls.Load())
 		}
 	})
 
@@ -55,8 +55,8 @@ func TestCheckDetailedRejectsLegacyUnspentCache(t *testing.T) {
 			Source: minedSource(source, &sourceCalls),
 		})
 
-		if _, _, err := w.Check(t.Context(), outpoint); err != nil {
-			t.Fatal(err)
+		if spent, by, err := w.Check(t.Context(), outpoint); err != nil || spent || by != "" {
+			t.Fatalf("Check = spent %v by %q err %v, want one provider's unspent answer", spent, by, err)
 		}
 		got, err := w.CheckDetailed(t.Context(), outpoint)
 		if err != nil || got.Status != StatusUnknown || got.Reason != ReasonNotEnoughProviders || got.Cached {
@@ -106,8 +106,8 @@ func TestCheckDetailedRejectsPollUnspentCache(t *testing.T) {
 	if err != nil || got.Status != StatusUnspent || got.Source != SourceMined || got.ProvidersAgreeing != 2 || got.Cached {
 		t.Fatalf("detailed result = %+v err=%v, want fresh verified agreement", got, err)
 	}
-	if providerCalls.Load() != 3 || sourceCalls.Load() != 1 {
-		t.Fatalf("provider calls=%d source calls=%d, want poll 1 plus fresh detailed 2 and one source check", providerCalls.Load(), sourceCalls.Load())
+	if providerCalls.Load() != 4 || sourceCalls.Load() != 1 {
+		t.Fatalf("provider calls=%d source calls=%d, want poll 2 plus fresh detailed 2 and one source check", providerCalls.Load(), sourceCalls.Load())
 	}
 }
 
@@ -138,7 +138,7 @@ func TestCheckDetailedReusesDetailedUnspentCache(t *testing.T) {
 	}
 }
 
-func TestCheckDetailedReusesLegacyVerifiedSpendCache(t *testing.T) {
+func TestCheckDetailedReusesCheckVerifiedSpendCache(t *testing.T) {
 	source, spend, transactions := detailedTransactions()
 	txid := source.TxID().String()
 	var providerCalls atomic.Int64
@@ -147,13 +147,13 @@ func TestCheckDetailedReusesLegacyVerifiedSpendCache(t *testing.T) {
 	}, &providerCalls, txsource.WhatsOnChain)
 	w := New(Config{RequestGap: time.Nanosecond, Providers: providers, Verifier: ScriptVerifier(transactions)})
 	if spent, by, err := w.Check(t.Context(), txid+"_0"); err != nil || !spent || by != spend.TxID().String() {
-		t.Fatalf("legacy check = spent %v by %q err %v", spent, by, err)
+		t.Fatalf("Check = spent %v by %q err %v", spent, by, err)
 	}
 	got, err := w.CheckDetailed(t.Context(), txid+"_0")
 	if err != nil || got.Status != StatusSpent || !got.Cached || got.SpentBy == nil || got.SpentBy.TxID != spend.TxID().String() || got.SpentBy.Vin != 0 || !got.SpentBy.Confirmed {
 		t.Fatalf("detailed result = %+v err=%v, want cached verified spend", got, err)
 	}
 	if providerCalls.Load() != 1 {
-		t.Fatalf("provider calls=%d, want only the legacy lookup", providerCalls.Load())
+		t.Fatalf("provider calls=%d, want only the Check lookup", providerCalls.Load())
 	}
 }

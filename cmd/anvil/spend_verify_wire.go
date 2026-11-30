@@ -84,9 +84,10 @@ type rawTxFunc = func(ctx context.Context, txid string) ([]byte, error)
 // then the providers. Each is the same size-capped, hash-checked fetch the
 // content server itself makes.
 type spendVerification struct {
-	verify    spendwatch.Verifier
-	providers *txsource.Providers
-	source    *trackSource
+	verify       spendwatch.Verifier
+	providers    *txsource.Providers
+	source       *trackSource
+	transactions *spendwatch.CachedTransactionSource
 
 	folder  *txsource.FolderSource
 	content atomic.Pointer[rawTxFunc]
@@ -95,7 +96,8 @@ type spendVerification struct {
 func newSpendVerification(proofs proofReader, fetcher proofFetcher, headers chaintracker.ChainTracker, folder *txsource.FolderSource, providers *txsource.Providers) *spendVerification {
 	v := &spendVerification{providers: providers, folder: folder}
 	v.source = &trackSource{proofs: proofs, fetcher: fetcher, rawTx: v.rawTx, headers: headers}
-	v.verify = spendwatch.ScriptVerifier(v.source)
+	v.transactions = spendwatch.NewCachedTransactionSource(v.source)
+	v.verify = spendwatch.ScriptVerifier(v.transactions, headers)
 	return v
 }
 
@@ -103,7 +105,11 @@ func (v *spendVerification) checkSource(ctx context.Context, txid string) (*tran
 	if v == nil || v.source == nil {
 		return nil, "", errors.New("transaction source is unavailable")
 	}
-	tx, err := v.source.Tx(ctx, txid)
+	var source spendwatch.TransactionSource = v.source
+	if v.transactions != nil {
+		source = v.transactions
+	}
+	tx, err := source.Tx(ctx, txid)
 	if err != nil || tx == nil || tx.TxID().String() != txid {
 		return nil, "", errors.New("source transaction is unavailable")
 	}

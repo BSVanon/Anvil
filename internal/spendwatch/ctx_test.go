@@ -9,17 +9,9 @@ import (
 	"github.com/BSVanon/Anvil/internal/txsource"
 )
 
-// setSecondOpinionTimeout shortens secondOpinionTimeout for one test.
-func setSecondOpinionTimeout(t *testing.T, d time.Duration) {
-	old := secondOpinionTimeout
-	secondOpinionTimeout = d
-	t.Cleanup(func() { secondOpinionTimeout = old })
-}
-
-// TestSecondOpinionSkippedWhenCtxHasTooLittleTime: a lookup whose ctx has
-// less time left than a second opinion may take returns the first answer
-// at once, well inside its deadline, without asking for one.
-func TestSecondOpinionSkippedWhenCtxHasTooLittleTime(t *testing.T) {
+// TestCheckWalkUsesAllRemainingContext proves Check requires its second
+// unspent answer and lets the caller deadline bound that exhaustive walk.
+func TestCheckWalkUsesAllRemainingContext(t *testing.T) {
 	stub := newProviderStub(t).set(txsource.Bitails, answerUnspent).
 		set(txsource.BananaBlocks, answerUnspent).delay(txsource.BananaBlocks, 3*time.Second)
 	w := New(Config{RequestGap: time.Millisecond, Verifier: alwaysVerified, Providers: stub.providers(t, txsource.Bitails, txsource.BananaBlocks)})
@@ -27,33 +19,32 @@ func TestSecondOpinionSkippedWhenCtxHasTooLittleTime(t *testing.T) {
 	defer cancel()
 	start := time.Now()
 	spent, _, err := w.Check(ctx, fakeOutpoint(1))
-	if err != nil || spent {
-		t.Fatalf("spent=%v err=%v, want the first provider's unspent", spent, err)
+	if !errors.Is(err, context.DeadlineExceeded) || spent {
+		t.Fatalf("spent=%v err=%v, want the mandatory confirmation bounded by ctx", spent, err)
 	}
-	if took := time.Since(start); took >= 200*time.Millisecond {
-		t.Fatalf("returned after %v, at or past its 200ms deadline", took)
+	if took := time.Since(start); took > 500*time.Millisecond {
+		t.Fatalf("returned %v after a 200ms deadline", took)
 	}
-	if n := stub.count(txsource.BananaBlocks); n != 0 {
-		t.Fatalf("a second opinion was asked %d times with too little time left", n)
+	if n := stub.count(txsource.BananaBlocks); n != 1 {
+		t.Fatalf("mandatory confirmation was asked %d times, want 1", n)
 	}
 }
 
-// TestSecondOpinionDeadlineLeavesTheFirstAnswerStanding: a second opinion
-// that outlasts its own deadline leaves the first answer standing.
-func TestSecondOpinionDeadlineLeavesTheFirstAnswerStanding(t *testing.T) {
-	setSecondOpinionTimeout(t, 100*time.Millisecond)
+// TestCheckWalkHasNoLegacySubdeadline proves Check uses the same exhaustive
+// provider walk as CheckDetailed, bounded only by its caller deadline.
+func TestCheckWalkHasNoLegacySubdeadline(t *testing.T) {
 	stub := newProviderStub(t).set(txsource.Bitails, answerUnspent).
-		set(txsource.BananaBlocks, answerUnspent).delay(txsource.BananaBlocks, 3*time.Second)
+		set(txsource.BananaBlocks, answerUnspent).delay(txsource.BananaBlocks, 300*time.Millisecond)
 	w := New(Config{RequestGap: time.Millisecond, Verifier: alwaysVerified, Providers: stub.providers(t, txsource.Bitails, txsource.BananaBlocks)})
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	start := time.Now()
 	spent, _, err := w.Check(ctx, fakeOutpoint(2))
 	if err != nil || spent {
-		t.Fatalf("spent=%v err=%v, want the first provider's unspent", spent, err)
+		t.Fatalf("spent=%v err=%v, want the delayed provider's unspent confirmation", spent, err)
 	}
-	if took := time.Since(start); took < 90*time.Millisecond || took > 2*time.Second {
-		t.Fatalf("returned after %v, want about the 100ms second-opinion deadline", took)
+	if took := time.Since(start); took < 250*time.Millisecond || took > time.Second {
+		t.Fatalf("returned after %v, want the provider's roughly 300ms response time", took)
 	}
 	if n := stub.count(txsource.BananaBlocks); n != 1 {
 		t.Fatalf("the second opinion was asked %d times, want 1", n)
@@ -84,10 +75,9 @@ func TestDetailedSecondOpinionUsesAllRemainingContext(t *testing.T) {
 	}
 }
 
-// TestDetailedSecondOpinionDeadlineFailsClosed: a mandatory confirmation that
-// outlasts its own deadline cannot turn one report into an unspent answer.
-func TestDetailedSecondOpinionDeadlineFailsClosed(t *testing.T) {
-	setSecondOpinionTimeout(t, 100*time.Millisecond)
+// TestDetailedWalkUsesParentDeadline proves the public route's provider walk
+// is bounded only by its parent deadline.
+func TestDetailedWalkUsesParentDeadline(t *testing.T) {
 	stub := newProviderStub(t).set(txsource.Bitails, answerUnspent).
 		set(txsource.BananaBlocks, answerUnspent).delay(txsource.BananaBlocks, 3*time.Second)
 	w := New(Config{RequestGap: time.Millisecond, Verifier: alwaysVerified, Providers: stub.providers(t, txsource.Bitails, txsource.BananaBlocks)})
@@ -95,11 +85,11 @@ func TestDetailedSecondOpinionDeadlineFailsClosed(t *testing.T) {
 	defer cancel()
 	start := time.Now()
 	spent, _, err := resolveForDetailedCheck(ctx, w, fakeOutpoint(2))
-	if !errors.Is(err, errNoUsableAnswer) || spent {
-		t.Fatalf("spent=%v err=%v, want mandatory confirmation to fail closed", spent, err)
+	if err != nil || spent {
+		t.Fatalf("spent=%v err=%v, want the delayed provider's unspent confirmation", spent, err)
 	}
-	if took := time.Since(start); took < 90*time.Millisecond || took > 2*time.Second {
-		t.Fatalf("returned after %v, want about the 100ms second-opinion deadline", took)
+	if took := time.Since(start); took < 2500*time.Millisecond || took > 5*time.Second {
+		t.Fatalf("returned after %v, want the provider's roughly 3s response time", took)
 	}
 	if n := stub.count(txsource.BananaBlocks); n != 1 {
 		t.Fatalf("the second opinion was asked %d times, want 1", n)
@@ -217,5 +207,29 @@ func TestVerifierPanicFailsTheClaim(t *testing.T) {
 	}
 	if n := w.UnverifiableSpentClaims(); n != 1 {
 		t.Fatalf("UnverifiableSpentClaims = %d, want 1", n)
+	}
+}
+
+func TestCheckAddsDeadlineWhenCallerHasNone(t *testing.T) {
+	stub := newProviderStub(t).set(txsource.BananaBlocks, answerSpentBy(txC))
+	var remaining time.Duration
+	w := New(Config{
+		RequestGap: time.Millisecond, Providers: stub.providers(t, txsource.BananaBlocks),
+		Verifier: func(ctx context.Context, _, _ string) (int, error) {
+			deadline, ok := ctx.Deadline()
+			if !ok {
+				return -1, errors.New("verification context has no deadline")
+			}
+			remaining = time.Until(deadline)
+			return 0, nil
+		},
+	})
+
+	spent, _, err := w.Check(context.Background(), fakeOutpoint(5))
+	if err != nil || !spent {
+		t.Fatalf("spent=%v err=%v, want a verified spend", spent, err)
+	}
+	if remaining <= 0 || remaining > checkWithoutDeadlineTimeout {
+		t.Fatalf("verification deadline remaining=%v, want within %v", remaining, checkWithoutDeadlineTimeout)
 	}
 }

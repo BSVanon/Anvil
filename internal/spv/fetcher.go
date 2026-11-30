@@ -181,11 +181,12 @@ func (f *ProofFetcher) FetchBEEF(txid string) ([]byte, string, error) {
 // source). This is a lightweight status probe — it does NOT build or verify a
 // merkle proof (use FetchBEEF for that).
 type TxStatusResult struct {
-	Found       bool   // tx is known to an upstream (mempool or mined)
-	Mined       bool   // tx has a confirmed block height
-	BlockHeight uint32 // block height if mined, else 0
-	Status      string // canonical ARC txStatus (e.g. MINED, SEEN_ON_NETWORK)
-	Source      string // upstream that answered: BEEFSourceARC | BEEFSourceWoC
+	Found         bool   // tx is known to an upstream (mempool or mined)
+	Mined         bool   // tx has a confirmed block height
+	BlockHeight   uint32 // block height if mined, else 0
+	BlockEvidence bool   `json:"-"` // upstream supplied a block hash, confirmations, or an unusable positive height
+	Status        string // canonical ARC txStatus (e.g. MINED, SEEN_ON_NETWORK)
+	Source        string // upstream that answered: BEEFSourceARC | BEEFSourceWoC
 }
 
 // syntheticStatus maps a block-height-only signal (WhatsOnChain has no status
@@ -241,8 +242,11 @@ func (f *ProofFetcher) TxStatusContext(ctx context.Context, txid string) (*TxSta
 				Found:       true,
 				Mined:       mined,
 				BlockHeight: blockHeight,
-				Status:      status,
-				Source:      BEEFSourceARC,
+				// A block hash or height on any status names a block, even
+				// when the status itself is not an active-chain MINED.
+				BlockEvidence: arcResp.BlockHash != "" || arcResp.BlockHeight > 0,
+				Status:        status,
+				Source:        BEEFSourceARC,
 			}, nil
 		}
 	}
@@ -278,16 +282,19 @@ func (f *ProofFetcher) txStatusFromWoC(ctx context.Context, txid string) (*TxSta
 	}
 
 	var info struct {
-		BlockHeight int64 `json:"blockheight"`
+		BlockHeight   int64  `json:"blockheight"`
+		BlockHash     string `json:"blockhash"`
+		Confirmations int64  `json:"confirmations"`
 	}
 	if err := json.Unmarshal(body, &info); err != nil {
 		return nil, fmt.Errorf("parse WoC tx info: %w", err)
 	}
+	blockEvidence := info.BlockHash != "" || info.Confirmations > 0 || info.BlockHeight > int64(^uint32(0))
 	// Present in WoC but blockheight <= 0 (or out of uint32 range) = mempool/unconfirmed.
 	if info.BlockHeight <= 0 || info.BlockHeight > int64(^uint32(0)) {
-		return &TxStatusResult{Found: true, Mined: false, Status: syntheticStatus(false), Source: BEEFSourceWoC}, nil
+		return &TxStatusResult{Found: true, Mined: false, BlockEvidence: blockEvidence, Status: syntheticStatus(false), Source: BEEFSourceWoC}, nil
 	}
-	return &TxStatusResult{Found: true, Mined: true, BlockHeight: uint32(info.BlockHeight), Status: syntheticStatus(true), Source: BEEFSourceWoC}, nil
+	return &TxStatusResult{Found: true, Mined: true, BlockHeight: uint32(info.BlockHeight), BlockEvidence: blockEvidence, Status: syntheticStatus(true), Source: BEEFSourceWoC}, nil
 }
 
 // fetchBlockHeight determines the confirmed block height for a txid.

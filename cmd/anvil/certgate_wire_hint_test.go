@@ -34,6 +34,10 @@ func (s hintWireSource) Tx(_ context.Context, txid string) (*transaction.Transac
 	return nil, errors.New("missing")
 }
 
+func (hintWireSource) TransactionHeight(context.Context, string, *transaction.Transaction) (uint32, error) {
+	return spendwatch.UnminedTransactionHeight, nil
+}
+
 func TestWireCertificateGateGenuineHintRevokes(t *testing.T) {
 	lock := script.Script{script.OpTRUE}
 	source := transaction.NewTransaction()

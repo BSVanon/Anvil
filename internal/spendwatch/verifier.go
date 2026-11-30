@@ -9,7 +9,23 @@ import (
 	"github.com/bsv-blockchain/go-sdk/script/interpreter"
 	"github.com/bsv-blockchain/go-sdk/script/interpreter/scriptflag"
 	"github.com/bsv-blockchain/go-sdk/transaction"
+	"github.com/bsv-blockchain/go-sdk/transaction/chaintracker"
 )
+
+const (
+	maxConcurrentSpendVerifications = 4
+	spendVerificationOverallTimeout = 30 * time.Second
+
+	// UnminedTransactionHeight selects every currently active script rule.
+	// An unmined transaction can only be mined under the current rules.
+	UnminedTransactionHeight = math.MaxUint32
+)
+
+var spendVerificationTimeout = spendVerificationOverallTimeout
+
+var spendVerificationSlots = make(chan struct{}, maxConcurrentSpendVerifications)
+
+type spendVerificationDeadlineKey struct{}
 
 // TransactionSource fetches a transaction by txid, so a candidate spend can
 // be verified against the output it claims to spend. internal/certgate's
@@ -36,8 +52,26 @@ type TransactionSource interface {
 // outpoint, a script that does not execute, or the claimed spend simply
 // being unfetchable — is treated exactly like that provider being
 // unreachable (see resolve, in providers.go).
-func ScriptVerifier(source TransactionSource) Verifier {
+func ScriptVerifier(source TransactionSource, chains ...chaintracker.ChainTracker) Verifier {
+	var chain chaintracker.ChainTracker
+	if len(chains) > 0 {
+		chain = chains[0]
+	}
 	return func(ctx context.Context, outpoint, spendingTxid string) (int, error) {
+		if spendVerificationWork.abandonedAtLimit() {
+			spendVerificationWork.noteRefusal()
+			return -1, errSpendVerificationWorkLimit
+		}
+		overallDeadline := time.Now().Add(spendVerificationTimeout)
+		ctx = context.WithValue(ctx, spendVerificationDeadlineKey{}, overallDeadline)
+		ctx, cancel := context.WithDeadline(ctx, overallDeadline)
+		defer cancel()
+		select {
+		case spendVerificationSlots <- struct{}{}:
+			defer func() { <-spendVerificationSlots }()
+		case <-ctx.Done():
+			return -1, ctx.Err()
+		}
 		if source == nil {
 			return -1, fmt.Errorf("transaction source is unavailable")
 		}
@@ -45,7 +79,7 @@ func ScriptVerifier(source TransactionSource) Verifier {
 		if err != nil {
 			return -1, fmt.Errorf("invalid revocation outpoint")
 		}
-		spend, err := source.Tx(ctx, spendingTxid)
+		spend, err := fetchVerificationTransaction(ctx, source, spendingTxid)
 		if err != nil || spend == nil || spend.TxID().String() != spendingTxid {
 			return -1, fmt.Errorf("fetch candidate spend: %w", err)
 		}
@@ -59,22 +93,148 @@ func ScriptVerifier(source TransactionSource) Verifier {
 		if inputIndex < 0 {
 			return -1, fmt.Errorf("candidate does not spend revocation outpoint")
 		}
-		sourceTx, err := source.Tx(ctx, op.Txid.String())
+		sourceTx, err := fetchVerificationTransaction(ctx, source, op.Txid.String())
 		if err != nil || sourceTx == nil || sourceTx.TxID().String() != op.Txid.String() {
 			return -1, fmt.Errorf("fetch revocation transaction: %w", err)
 		}
 		if int(op.Index) >= len(sourceTx.Outputs) || sourceTx.Outputs[op.Index].LockingScript == nil {
 			return -1, fmt.Errorf("revocation output is missing")
 		}
-		vctx, cancel := context.WithTimeout(ctx, 20*time.Second)
-		defer cancel()
+		sourceHeight, err := scriptHeight(ctx, source, chain, op.Txid.String(), sourceTx)
+		if err != nil {
+			return -1, fmt.Errorf("establish revocation output height: %w", err)
+		}
+		spendHeight, err := scriptHeight(ctx, source, chain, spendingTxid, spend)
+		if err != nil {
+			return -1, fmt.Errorf("establish candidate spend height: %w", err)
+		}
 		if err := interpreter.NewEngine().Execute(
 			interpreter.WithTx(spend, inputIndex, sourceTx.Outputs[op.Index]),
-			interpreter.WithFlags(scriptflag.MainNetActivationHeights.BlockValidationFlags(math.MaxUint32, math.MaxUint32)),
-			interpreter.WithContext(vctx),
+			interpreter.WithFlags(scriptflag.MainNetActivationHeights.BlockValidationFlags(sourceHeight, spendHeight)),
+			interpreter.WithContext(ctx),
 		); err != nil {
 			return -1, fmt.Errorf("candidate spend script failed: %w", err)
 		}
 		return inputIndex, nil
+	}
+}
+
+func scriptHeight(ctx context.Context, source TransactionSource, chain chaintracker.ChainTracker, txid string, tx *transaction.Transaction) (uint32, error) {
+	if heights, ok := source.(TransactionHeightSource); ok {
+		return fetchVerificationHeight(ctx, heights, txid, tx)
+	}
+	if tx.MerklePath != nil {
+		if chain == nil {
+			return 0, fmt.Errorf("chain tracker is unavailable")
+		}
+		ok, err := tx.MerklePath.Verify(ctx, tx.TxID(), chain)
+		if err != nil || !ok {
+			return 0, fmt.Errorf("transaction merkle path is not proven by this node")
+		}
+		return tx.MerklePath.BlockHeight, nil
+	}
+	return 0, fmt.Errorf("transaction height is unknown")
+}
+
+type verificationTransactionResult struct {
+	tx  *transaction.Transaction
+	err error
+}
+
+func fetchVerificationTransaction(ctx context.Context, source TransactionSource, txid string) (*transaction.Transaction, error) {
+	work, ok := spendVerificationWork.tryStart()
+	if !ok {
+		return nil, errSpendVerificationWorkLimit
+	}
+	done := make(chan verificationTransactionResult, 1)
+	go func() {
+		result := verificationTransactionResult{}
+		defer func() {
+			if p := recover(); p != nil {
+				result.err = fmt.Errorf("transaction source panicked: %v", p)
+			}
+			work.complete()
+			done <- result
+		}()
+		result.tx, result.err = source.Tx(ctx, txid)
+	}()
+	select {
+	case result := <-done:
+		return result.tx, result.err
+	case <-ctx.Done():
+		if work.abandon() {
+			return nil, ctx.Err()
+		}
+		result := <-done
+		return result.tx, result.err
+	}
+}
+
+type verificationHeightResult struct {
+	height uint32
+	err    error
+}
+
+type verificationTransactionHeightResult struct {
+	tx     *transaction.Transaction
+	height uint32
+	err    error
+}
+
+func fetchVerificationTransactionWithHeight(ctx context.Context, source TransactionWithHeightSource, txid string) (*transaction.Transaction, uint32, error) {
+	work, ok := spendVerificationWork.tryStart()
+	if !ok {
+		return nil, 0, errSpendVerificationWorkLimit
+	}
+	done := make(chan verificationTransactionHeightResult, 1)
+	go func() {
+		result := verificationTransactionHeightResult{}
+		defer func() {
+			if p := recover(); p != nil {
+				result.err = fmt.Errorf("transaction source panicked: %v", p)
+			}
+			work.complete()
+			done <- result
+		}()
+		result.tx, result.height, result.err = source.TransactionWithHeight(ctx, txid)
+	}()
+	select {
+	case result := <-done:
+		return result.tx, result.height, result.err
+	case <-ctx.Done():
+		if work.abandon() {
+			return nil, 0, ctx.Err()
+		}
+		result := <-done
+		return result.tx, result.height, result.err
+	}
+}
+
+func fetchVerificationHeight(ctx context.Context, source TransactionHeightSource, txid string, tx *transaction.Transaction) (uint32, error) {
+	work, ok := spendVerificationWork.tryStart()
+	if !ok {
+		return 0, errSpendVerificationWorkLimit
+	}
+	done := make(chan verificationHeightResult, 1)
+	go func() {
+		result := verificationHeightResult{}
+		defer func() {
+			if p := recover(); p != nil {
+				result.err = fmt.Errorf("transaction height source panicked: %v", p)
+			}
+			work.complete()
+			done <- result
+		}()
+		result.height, result.err = source.TransactionHeight(ctx, txid, tx)
+	}()
+	select {
+	case result := <-done:
+		return result.height, result.err
+	case <-ctx.Done():
+		if work.abandon() {
+			return 0, ctx.Err()
+		}
+		result := <-done
+		return result.height, result.err
 	}
 }

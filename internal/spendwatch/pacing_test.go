@@ -3,11 +3,31 @@ package spendwatch
 import (
 	"context"
 	"errors"
+	"log/slog"
+	"net/http"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/txsource"
 )
+
+type pollFailureHandler struct {
+	failed chan struct{}
+	once   sync.Once
+}
+
+func (h *pollFailureHandler) Enabled(context.Context, slog.Level) bool { return true }
+
+func (h *pollFailureHandler) Handle(_ context.Context, record slog.Record) error {
+	if record.Message == "spend poll failed" {
+		h.once.Do(func() { close(h.failed) })
+	}
+	return nil
+}
+
+func (h *pollFailureHandler) WithAttrs([]slog.Attr) slog.Handler { return h }
+func (h *pollFailureHandler) WithGroup(string) slog.Handler      { return h }
 
 // productionOrder is the provider order a node is configured with by
 // default: every provider, each with its real gate.
@@ -138,5 +158,55 @@ func TestCheckWaitingOnBusyGatesHonoursCtx(t *testing.T) {
 	}
 	if asked() == before {
 		t.Fatal("the next check did not look the outpoint up again")
+	}
+}
+
+func TestPollProviderWalkGetsDefaultDeadline(t *testing.T) {
+	oldTimeout := resolveWithoutDeadlineTimeout
+	resolveWithoutDeadlineTimeout = 75 * time.Millisecond
+	t.Cleanup(func() { resolveWithoutDeadlineTimeout = oldTimeout })
+
+	providers := regressionProviders(t, func(*http.Request) (*http.Response, error) {
+		return regressionResponse(http.StatusTooManyRequests, `{"error":"paced"}`), nil
+	}, txsource.BananaBlocks)
+	if _, _, _, err := providers.SpentStatus(t.Context(), txsource.BananaBlocks, fakeOutpoint(599)[:64], 0); err == nil {
+		t.Fatal("429 did not pace the provider gate")
+	}
+	handler := &pollFailureHandler{failed: make(chan struct{})}
+	w := New(Config{
+		PollInterval: time.Hour, RequestGap: time.Nanosecond, Logger: slog.New(handler),
+		Verifier: alwaysVerified, Providers: providers,
+	})
+	outpoint := fakeOutpoint(600)
+	if err := w.Watch(outpoint, "deadline"); err != nil {
+		t.Fatal(err)
+	}
+	w.mu.Lock()
+	w.watched[outpoint].due = time.Now()
+	w.mu.Unlock()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	start := time.Now()
+	go func() {
+		w.Run(ctx)
+		close(done)
+	}()
+	select {
+	case <-handler.failed:
+	case <-time.After(time.Second):
+		cancel()
+		<-done
+		t.Fatal("poll did not end its paced provider walk at the default deadline")
+	}
+	if elapsed := time.Since(start); elapsed < resolveWithoutDeadlineTimeout/2 || elapsed > time.Second {
+		cancel()
+		<-done
+		t.Fatalf("poll walk ended after %v, want the %v default bound", elapsed, resolveWithoutDeadlineTimeout)
+	}
+	cancel()
+	<-done
+	if polls, failed := w.Stats(); polls != 1 || failed != 1 {
+		t.Fatalf("polls/errors=%d/%d, want 1/1", polls, failed)
 	}
 }

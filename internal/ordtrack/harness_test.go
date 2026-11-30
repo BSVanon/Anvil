@@ -170,7 +170,7 @@ func (h *harness) open() {
 	h.watch = spendwatch.New(spendwatch.Config{
 		WoCBase: "http://woc.test", HTTPClient: h.woc.client(), RequestGap: time.Microsecond,
 		BackoffBase: time.Millisecond, BackoffMax: time.Millisecond, Logger: discard,
-		Verifier: spendwatch.ScriptVerifier(h.src),
+		Verifier: spendwatch.ScriptVerifier(h.src, h.chain),
 	})
 	tr, err := New(Config{
 		Path: filepath.Join(h.dir, "ordtrack"), Source: h.src, Chain: h.chain, Watcher: h.watch,

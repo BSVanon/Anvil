@@ -532,9 +532,22 @@ confirmed. An unknown answer contains only one stable reason:
 `rate_limited`, `timeout`, `source_not_found`, `not_enough_providers`, or
 `providers_disagree`; upstream errors are never returned.
 
+A `spent` answer means Anvil fetched and hash-checked the spending transaction,
+found the input naming this output, and verified that input's unlocking script
+against the output under the output's script era. Anvil does not validate the
+spender's other inputs, fees, ancestry, or finality, and `confirmed:false` is
+not a finality guarantee. Apps that need full transaction validation should
+validate the spender themselves under BRC-67/BRC-62.
+
 An `unspent` answer means the output exists and two independent providers saw
 no spend at `checked_at`. No one can prove an absence, so apps should recheck
 before final settlement.
+
+A spend that Anvil cannot verify counts as no answer. This includes a spender it
+cannot fetch, an input that fails verification, and an output whose script era
+it cannot establish, such as a source transaction whose status it does not
+recognise. If other providers then report no spend, the answer can be
+`unspent` even though one provider named a spender.
 
 ```json
 {

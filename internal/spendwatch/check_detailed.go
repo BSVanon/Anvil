@@ -22,7 +22,12 @@ const (
 
 var ErrNoSuchOutput = errors.New("no such output")
 
-const sharedDetailedCheckTimeout = 8 * time.Second
+const (
+	sharedDetailedCheckTimeout  = 8 * time.Second
+	checkWithoutDeadlineTimeout = 30 * time.Second
+)
+
+var resolveWithoutDeadlineTimeout = checkWithoutDeadlineTimeout
 
 // Verifier returns the input index that spends outpoint after validating the
 // candidate transaction and executing its script.
@@ -70,7 +75,7 @@ func (w *Watcher) Check(ctx context.Context, outpoint string) (spent bool, spend
 	} else if hit {
 		return c.ans.spent, c.ans.txid, nil
 	}
-	ans, err := w.resolve(ctx, outpoint, txid, vout, false)
+	ans, err := w.resolve(ctx, outpoint, txid, vout, 1)
 	if err == nil {
 		err = ctx.Err()
 	}
@@ -137,7 +142,7 @@ func (w *Watcher) checkDetailed(ctx context.Context, key, txid string, vout uint
 		return DetailedResult{}, ErrNoSuchOutput
 	}
 
-	ans, err := w.resolve(ctx, key, txid, vout, true)
+	ans, err := w.resolve(ctx, key, txid, vout, 2)
 	if err != nil {
 		return unknownFromError(err), nil
 	}

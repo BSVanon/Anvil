@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"time"
 
 	"github.com/BSVanon/Anvil/internal/txsource"
 )
@@ -26,10 +25,6 @@ var errNoVerifier = errors.New("spendwatch: no spend verifier is configured")
 // configured: this package's own WhatsOnChain client (woc.go).
 const builtinProvider = txsource.WhatsOnChain
 
-// secondOpinionTimeout is the most time a second opinion may take. A lookup
-// whose ctx has less than this left skips it. A var so tests can shorten it.
-var secondOpinionTimeout = 3 * time.Second
-
 // reply is one provider's part in a lookup.
 type reply struct {
 	ans          answer
@@ -39,20 +34,25 @@ type reply struct {
 	err          error                 // why it is not usable
 }
 
-// resolve answers outpoint's spent status. Check and the poll loop preserve
-// their legacy second-opinion contract; CheckDetailed requires two independent
-// unspent reports. It first waits on the Watcher's limiter, bounded by ctx,
-// then asks the providers (w.names, fixed at New) in order without waiting,
-// skipping one whose gate refuses right now. If none gave a usable answer and
-// one or more were skipped only for pacing (never for a daily cap), it waits,
-// bounded by ctx, for whichever of those frees first and asks it, then the next.
+// resolve answers outpoint's spent status and exhausts the providers available
+// within ctx, so a later verified spend always wins. Check and polling require
+// one unspent answer; CheckDetailed requires two. It first waits on the
+// Watcher's limiter, bounded by ctx, then asks the providers (w.names, fixed at
+// New) in order without waiting, skipping one whose gate refuses right now. If
+// none gave a usable answer and one or more were skipped only for pacing (never
+// for a daily cap), it waits, bounded by ctx, for whichever frees first.
 //
 // A claimed spend counts only once the Verifier accepts it. One that does
 // not verify counts exactly like no answer from that provider, so the next
-// one is asked: a hostile provider can delay an answer, never make one. A
-// Once ctx has ended, resolve returns ctx's error, never an answer; with no
+// one is asked: a hostile provider can delay an answer, never make one. Once
+// ctx has ended, resolve returns ctx's error, never an answer; with no
 // usable answer from any provider it returns errNoUsableAnswer.
-func (w *Watcher) resolve(ctx context.Context, outpoint, txid string, vout uint32, requireAgreement bool) (answer, error) {
+func (w *Watcher) resolve(ctx context.Context, outpoint, txid string, vout uint32, unspentAnswers int) (answer, error) {
+	if _, ok := ctx.Deadline(); !ok {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, resolveWithoutDeadlineTimeout)
+		defer cancel()
+	}
 	if err := ctx.Err(); err != nil {
 		return answer{}, err // before taking a limiter slot
 	}
@@ -69,7 +69,7 @@ func (w *Watcher) resolve(ctx context.Context, outpoint, txid string, vout uint3
 		}
 		seen[i] = r
 		if r.usable {
-			return w.settle(ctx, i, r.ans, outpoint, txid, vout, seen, requireAgreement)
+			return w.settle(ctx, i, r.ans, outpoint, txid, vout, seen, unspentAnswers)
 		}
 		last = r.err
 		if r.refusal != nil && !r.refusal.DailyCap {
@@ -84,7 +84,7 @@ func (w *Watcher) resolve(ctx context.Context, outpoint, txid string, vout uint3
 		}
 		seen[i] = r
 		if r.usable {
-			settled, err = w.settle(ctx, i, r.ans, outpoint, txid, vout, seen, requireAgreement)
+			settled, err = w.settle(ctx, i, r.ans, outpoint, txid, vout, seen, unspentAnswers)
 			return err == nil, nil, err
 		}
 		last = r.err
@@ -107,63 +107,23 @@ func (w *Watcher) resolve(ctx context.Context, outpoint, txid string, vout uint3
 
 // settle returns names[i]'s usable answer: a verified spend as it is, an
 // "unspent" after its second opinion.
-func (w *Watcher) settle(ctx context.Context, i int, ans answer, outpoint, txid string, vout uint32, seen map[int]reply, requireAgreement bool) (answer, error) {
+func (w *Watcher) settle(ctx context.Context, i int, ans answer, outpoint, txid string, vout uint32, seen map[int]reply, unspentAnswers int) (answer, error) {
 	if ans.spent {
 		return ans, nil
 	}
-	if !requireAgreement {
-		return w.withLegacySecondOpinion(ctx, i, ans, outpoint, txid, vout)
-	}
-	return w.withSecondOpinion(ctx, i, ans, outpoint, txid, vout, seen)
+	return w.withSecondOpinion(ctx, i, ans, outpoint, txid, vout, seen, unspentAnswers)
 }
 
-// withLegacySecondOpinion preserves Check and the poll loop's pre-route
-// contract: ask the next provider capable of naming a spend, when there is
-// one, but let the first unspent answer stand unless that provider supplies a
-// verified spend. In particular, a spend claim that fails verification is no
-// answer from that provider, not a failed revocation check.
-func (w *Watcher) withLegacySecondOpinion(ctx context.Context, i int, first answer, outpoint, txid string, vout uint32) (answer, error) {
-	j := i + 1
-	for j < len(w.names) && !txsource.CanNameSpend(w.names[j]) {
-		j++
-	}
-	if j >= len(w.names) {
-		return first, nil
-	}
-	if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) < secondOpinionTimeout {
-		return first, nil
-	}
-	sub, cancel := context.WithTimeout(ctx, secondOpinionTimeout)
-	defer cancel()
-	second, err := w.ask(sub, j, outpoint, txid, vout)
-	if ctxErr := ctx.Err(); ctxErr != nil {
-		return answer{}, ctxErr
-	}
-	switch {
-	case err != nil:
-	case second.refusal != nil:
-		w.counters.secondOpinionSkipped.Add(1)
-	case second.usable && second.ans.spent:
-		return second.ans, nil
-	}
-	return first, nil
-}
-
-// withSecondOpinion requires another independent unspent report. It walks
-// every other configured provider in order, wrapping at the end, and accepts
-// an unspent-only provider as a confirmer. A verified spend wins. A raw spend
-// claim that does not verify is ignored as proof, logged by ask, and prevents
-// a lone unspent report from being presented as agreement.
-func (w *Watcher) withSecondOpinion(ctx context.Context, i int, first answer, outpoint, txid string, vout uint32, seen map[int]reply) (answer, error) {
-	if len(w.names) < 2 {
-		first.agreeing = 1
-		return first, nil
-	}
-	sub, cancel := context.WithTimeout(ctx, secondOpinionTimeout)
-	defer cancel()
+// withSecondOpinion walks every other configured provider in order, wrapping
+// at the end, and accepts an unspent-only provider as another answer. Reaching
+// the caller's unspent threshold does not stop the walk: every provider
+// available within ctx is asked, and any verified spend wins. A raw spend
+// claim that does not verify is ignored as proof and logged by ask.
+func (w *Watcher) withSecondOpinion(ctx context.Context, i int, first answer, outpoint, txid string, vout uint32, seen map[int]reply, unspentAnswers int) (answer, error) {
 	first.agreeing = 1
 	disagreed := false
 	countedRefusal := make(map[int]bool)
+	countedAnswer := map[int]bool{i: true}
 	var waitFor []txsource.PacedProvider
 	var settled answer
 
@@ -180,16 +140,25 @@ func (w *Watcher) withSecondOpinion(ctx context.Context, i int, first answer, ou
 		if !r.usable {
 			return false
 		}
+		if countedAnswer[j] {
+			return false
+		}
+		countedAnswer[j] = true
 		if r.ans.spent {
 			settled = r.ans
 			return true
 		}
 		first.agreeing++
-		if first.agreeing >= 2 {
-			settled = first
-			return true
-		}
 		return false
+	}
+	queuePaced := func(j int, r reply) {
+		if r.refusal == nil || r.refusal.DailyCap || r.refusal.Cooldown {
+			return
+		}
+		if deadline, ok := ctx.Deadline(); ok && !r.refusal.Until.Before(deadline) {
+			return
+		}
+		waitFor = append(waitFor, txsource.PacedProvider{Index: j, Until: r.refusal.Until})
 	}
 
 	for offset := 1; offset < len(w.names); offset++ {
@@ -198,33 +167,32 @@ func (w *Watcher) withSecondOpinion(ctx context.Context, i int, first answer, ou
 			if consider(j, prior) {
 				return settled, nil
 			}
-			if prior.refusal != nil && !prior.refusal.DailyCap {
-				waitFor = append(waitFor, txsource.PacedProvider{Index: j, Until: prior.refusal.Until})
-			}
+			queuePaced(j, prior)
 			continue
 		}
-		r, err := w.ask(sub, j, outpoint, txid, vout)
+		r, err := w.ask(ctx, j, outpoint, txid, vout)
 		if err != nil {
-			if ctxErr := ctx.Err(); ctxErr != nil {
-				return answer{}, ctxErr
-			}
-			break
+			return answer{}, err
 		}
 		if consider(j, r) {
 			return settled, nil
 		}
-		if r.refusal != nil && !r.refusal.DailyCap {
-			waitFor = append(waitFor, txsource.PacedProvider{Index: j, Until: r.refusal.Until})
-		}
+		queuePaced(j, r)
 	}
 
-	done, err := txsource.WaitForPacedProviders(sub, waitFor, func(j int) (bool, *txsource.GateRefusal, error) {
-		r, err := w.ask(sub, j, outpoint, txid, vout)
+	done, err := txsource.WaitForPacedProviders(ctx, waitFor, func(j int) (bool, *txsource.GateRefusal, error) {
+		r, err := w.ask(ctx, j, outpoint, txid, vout)
 		if err != nil {
 			return false, nil, err
 		}
 		if consider(j, r) {
 			return true, nil, nil
+		}
+		if r.refusal == nil || r.refusal.DailyCap || r.refusal.Cooldown {
+			return false, nil, nil
+		}
+		if deadline, ok := ctx.Deadline(); ok && !r.refusal.Until.Before(deadline) {
+			return false, nil, nil
 		}
 		return false, r.refusal, nil
 	})
@@ -236,6 +204,9 @@ func (w *Watcher) withSecondOpinion(ctx context.Context, i int, first answer, ou
 	}
 	if err != nil && !errors.Is(err, context.DeadlineExceeded) {
 		return answer{}, err
+	}
+	if first.agreeing >= unspentAnswers {
+		return first, nil
 	}
 	if disagreed {
 		return answer{}, fmt.Errorf("%w: %w", errNoUsableAnswer, errProvidersDisagree)

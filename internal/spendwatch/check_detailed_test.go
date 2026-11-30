@@ -231,7 +231,7 @@ func TestCheckDetailedInitiatorCancellationDoesNotCancelJoinedCaller(t *testing.
 	}
 }
 
-func TestCheckLegacyTreatsAnUnverifiableClaimAsNoProviderAnswer(t *testing.T) {
+func TestCheckTreatsAnUnverifiableClaimAsNoProviderAnswer(t *testing.T) {
 	source, _, transactions := detailedTransactions()
 	txid := source.TxID().String()
 	var calls atomic.Int64
@@ -242,7 +242,7 @@ func TestCheckLegacyTreatsAnUnverifiableClaimAsNoProviderAnswer(t *testing.T) {
 	w := New(Config{RequestGap: time.Nanosecond, Providers: providers, Verifier: ScriptVerifier(transactions)})
 	spent, by, err := w.Check(t.Context(), txid+"_0")
 	if err != nil || spent || by != "" {
-		t.Fatalf("legacy check = spent %v by %q err %v, want the later unspent answer", spent, by, err)
+		t.Fatalf("Check = spent %v by %q err %v, want the later unspent answer", spent, by, err)
 	}
 	if calls.Load() != 2 {
 		t.Fatalf("provider calls = %d, want rejected claim skipped and next provider asked", calls.Load())

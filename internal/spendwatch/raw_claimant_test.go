@@ -54,6 +54,10 @@ func (s claimantRawSource) Tx(ctx context.Context, txid string) (*transaction.Tr
 	return transaction.NewTransactionFromBytes(raw)
 }
 
+func (claimantRawSource) TransactionHeight(context.Context, string, *transaction.Transaction) (uint32, error) {
+	return UnminedTransactionHeight, nil
+}
+
 func claimantFixture(t *testing.T) (*Watcher, string, string, *atomic.Int64) {
 	t.Helper()
 	lock := script.Script{script.OpTRUE}

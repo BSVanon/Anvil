@@ -19,15 +19,14 @@ import (
 // focus is caching or poll-dispatch mechanics, not verification semantics.
 func alwaysVerified(context.Context, string, string) (int, error) { return 0, nil }
 
-// resolveForDetailedCheck exercises the provider-settlement mode used after
-// CheckDetailed has verified the source output. It keeps the route's mandatory
-// agreement tests separate from Check's legacy certgate/poll contract.
+// resolveForDetailedCheck exercises the provider-settlement walk without the
+// source-output checks and result shaping that CheckDetailed adds around it.
 func resolveForDetailedCheck(ctx context.Context, w *Watcher, outpoint string) (bool, string, error) {
 	key, txid, vout, ok := normalize(outpoint)
 	if !ok {
 		return false, "", errors.New("invalid test outpoint")
 	}
-	ans, err := w.resolve(ctx, key, txid, vout, true)
+	ans, err := w.resolve(ctx, key, txid, vout, 2)
 	return ans.spent, ans.txid, err
 }
 
@@ -41,6 +40,10 @@ func (s resolveTxSource) Tx(_ context.Context, txid string) (*transaction.Transa
 		return tx, nil
 	}
 	return nil, errors.New("not found")
+}
+
+func (resolveTxSource) TransactionHeight(context.Context, string, *transaction.Transaction) (uint32, error) {
+	return UnminedTransactionHeight, nil
 }
 
 // genuineSpend returns an OP_TRUE-locked source output and a transaction
@@ -212,7 +215,7 @@ func TestResolveSecondOpinionSkippedForPacingIsCounted(t *testing.T) {
 
 	spent, _, err := w.Check(context.Background(), source.TxID().String()+"_0")
 	if err != nil || spent {
-		t.Fatalf("got spent=%v err=%v, want the first provider's unspent answer to stand", spent, err)
+		t.Fatalf("got spent=%v err=%v, want the available provider's unspent answer to stand", spent, err)
 	}
 	if got := w.SecondOpinionsSkipped(); got != 1 {
 		t.Fatalf("SecondOpinionsSkipped = %d, want 1", got)
@@ -225,7 +228,6 @@ func TestResolveSecondOpinionSkippedForPacingIsCounted(t *testing.T) {
 // TestDetailedSecondOpinionSkippedForPacingFailsClosed: a second opinion its
 // provider's own gate refuses (never asked) is counted.
 func TestDetailedSecondOpinionSkippedForPacingFailsClosed(t *testing.T) {
-	setSecondOpinionTimeout(t, 50*time.Millisecond)
 	source, _, src := genuineSpend()
 	stub := newProviderStub(t).set(txsource.Bitails, answerUnspent).set(txsource.BananaBlocks, answerStatus(http.StatusTooManyRequests))
 	providers := stub.providers(t, txsource.Bitails, txsource.BananaBlocks)
@@ -292,11 +294,10 @@ func TestDetailedSecondOpinionCountsOnlyGateRefusals(t *testing.T) {
 	}
 }
 
-// TestSecondOpinionOnlyFromAProviderThatCanNameASpend: Bitails, which can
-// never name a spender, is never asked for a second opinion; the next
-// provider after it that can name one is, and none before the answer's.
-func TestSecondOpinionOnlyFromAProviderThatCanNameASpend(t *testing.T) {
-	t.Run("skips Bitails for the next that can name a spend", func(t *testing.T) {
+// TestCheckWalkUsesEveryIndependentProvider: an unspent-only provider still
+// contributes to the quorum and cannot hide a later verified spend.
+func TestCheckWalkUsesEveryIndependentProvider(t *testing.T) {
+	t.Run("asks Bitails and the provider after it", func(t *testing.T) {
 		stub := newProviderStub(t).set(txsource.BananaBlocks, answerUnspent).
 			set(txsource.Bitails, answerUnspent).set(txsource.WhatsOnChain, answerUnspent)
 		w := New(Config{RequestGap: time.Millisecond, Verifier: alwaysVerified,
@@ -304,22 +305,22 @@ func TestSecondOpinionOnlyFromAProviderThatCanNameASpend(t *testing.T) {
 		if spent, _, err := w.Check(context.Background(), fakeOutpoint(1)); err != nil || spent {
 			t.Fatalf("got spent=%v err=%v, want unspent", spent, err)
 		}
-		if n := stub.count(txsource.Bitails); n != 0 {
-			t.Fatalf("Bitails was asked %d times for a second opinion", n)
+		if n := stub.count(txsource.Bitails); n != 1 {
+			t.Fatalf("Bitails was asked %d times, want 1", n)
 		}
 		if n := stub.count(txsource.WhatsOnChain); n != 1 {
 			t.Fatalf("WhatsOnChain was asked %d times, want 1 second opinion", n)
 		}
 	})
-	t.Run("no wrap-around and no Bitails", func(t *testing.T) {
+	t.Run("asks unspent-only provider at end", func(t *testing.T) {
 		stub := newProviderStub(t).set(txsource.WhatsOnChain, answerUnspent).set(txsource.Bitails, answerUnspent)
 		w := New(Config{RequestGap: time.Millisecond, Verifier: alwaysVerified,
 			Providers: stub.providers(t, txsource.WhatsOnChain, txsource.Bitails)})
 		if spent, _, err := w.Check(context.Background(), fakeOutpoint(2)); err != nil || spent {
 			t.Fatalf("got spent=%v err=%v, want unspent", spent, err)
 		}
-		if n := stub.count(txsource.Bitails); n != 0 {
-			t.Fatalf("Bitails was asked %d times; it cannot name a spend", n)
+		if n := stub.count(txsource.Bitails); n != 1 {
+			t.Fatalf("Bitails was asked %d times, want 1", n)
 		}
 		if n := stub.count(txsource.WhatsOnChain); n != 1 {
 			t.Fatalf("WhatsOnChain was asked %d times, want 1", n)
@@ -328,7 +329,7 @@ func TestSecondOpinionOnlyFromAProviderThatCanNameASpend(t *testing.T) {
 }
 
 // TestSecondOpinionUsesEveryIndependentProvider proves an unspent-only
-// provider counts and the mandatory walk stops after its second agreement.
+// provider counts and the mandatory walk continues after its second agreement.
 func TestSecondOpinionUsesEveryIndependentProvider(t *testing.T) {
 	t.Run("unspent-only provider confirms", func(t *testing.T) {
 		stub := newProviderStub(t).set(txsource.BananaBlocks, answerUnspent).
@@ -341,8 +342,8 @@ func TestSecondOpinionUsesEveryIndependentProvider(t *testing.T) {
 		if n := stub.count(txsource.Bitails); n != 1 {
 			t.Fatalf("unspent-only provider was asked %d times, want 1", n)
 		}
-		if n := stub.count(txsource.WhatsOnChain); n != 0 {
-			t.Fatalf("provider after two agreements was asked %d times", n)
+		if n := stub.count(txsource.WhatsOnChain); n != 1 {
+			t.Fatalf("provider after two agreements was asked %d times, want 1", n)
 		}
 	})
 	t.Run("unspent-only provider confirms at end", func(t *testing.T) {

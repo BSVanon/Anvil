@@ -1,15 +1,21 @@
 package spv
 
 import (
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/BSVanon/Anvil/internal/txrelay"
 )
 
 const statusTestTxID = "1111111111111111111111111111111111111111111111111111111111111111"
+
+type statusRoundTripper func(*http.Request) (*http.Response, error)
+
+func (f statusRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
 
 // wocOnly builds a ProofFetcher with no ARC client (WoC-only) pointed at a mock.
 func wocOnly(t *testing.T, handler http.HandlerFunc) *ProofFetcher {
@@ -52,6 +58,34 @@ func TestTxStatusMempoolUnconfirmed(t *testing.T) {
 	}
 	if st.Status != "SEEN_ON_NETWORK" || st.Source != BEEFSourceWoC {
 		t.Fatalf("got status=%q source=%q, want SEEN_ON_NETWORK/woc", st.Status, st.Source)
+	}
+}
+
+func TestTxStatusWoCBlockEvidence(t *testing.T) {
+	for _, test := range []struct {
+		name, response string
+	}{
+		{name: "block hash", response: `{"blockheight":0,"blockhash":"0000000000000001"}`},
+		{name: "confirmations", response: `{"blockheight":0,"confirmations":3}`},
+		{name: "out-of-range height", response: `{"blockheight":4294967296}`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			f := NewProofFetcher(nil, slog.Default())
+			f.SetBaseURL("https://woc.invalid")
+			f.httpClient = &http.Client{Transport: statusRoundTripper(func(*http.Request) (*http.Response, error) {
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Body:       io.NopCloser(strings.NewReader(test.response)),
+				}, nil
+			})}
+			status, err := f.TxStatus(statusTestTxID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !status.Found || status.Mined || status.BlockHeight != 0 || !status.BlockEvidence || status.Status != "SEEN_ON_NETWORK" || status.Source != BEEFSourceWoC {
+				t.Fatalf("WoC %s response lost block evidence: %+v", test.name, status)
+			}
+		})
 	}
 }
 
@@ -232,5 +266,31 @@ func TestTxStatusLifecycleHeightWithoutStatusFallsBack(t *testing.T) {
 	}
 	if st.Found || st.Mined || st.BlockHeight != 0 {
 		t.Fatalf("status-less lifecycle height became found/mined: %+v", st)
+	}
+}
+
+// An ARC answer naming a block on an otherwise unmined status keeps that
+// evidence for the spend verifier, without changing the public fields.
+func TestTxStatusARCBlockEvidence(t *testing.T) {
+	for name, body := range map[string]string{
+		"hash":   `{"txid":"` + statusTestTxID + `","txStatus":"SEEN_ON_NETWORK","blockHash":"00000000000000000000000000000000000000000000000000000000000000aa"}`,
+		"height": `{"txid":"` + statusTestTxID + `","txStatus":"SEEN_ON_NETWORK","blockHeight":600000}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := fetcherWithARC(t,
+				func(w http.ResponseWriter, r *http.Request) {
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = w.Write([]byte(body))
+				},
+				func(w http.ResponseWriter, r *http.Request) { t.Error("WoC must not be called when ARC answers") },
+			)
+			st, err := f.TxStatus(statusTestTxID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !st.BlockEvidence || !st.Found || st.Mined || st.BlockHeight != 0 || st.Status != "SEEN_ON_NETWORK" || st.Source != BEEFSourceARC {
+				t.Fatalf("got %+v, want block evidence with the public fields unmined", st)
+			}
+		})
 	}
 }

@@ -283,7 +283,7 @@ func (w *Watcher) Run(ctx context.Context) {
 			}
 			continue
 		}
-		ans, err := w.resolve(ctx, key, txid, vout, false)
+		ans, err := w.resolve(ctx, key, txid, vout, 1)
 		if ctx.Err() != nil {
 			return
 		}

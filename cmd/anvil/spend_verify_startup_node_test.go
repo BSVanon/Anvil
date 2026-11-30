@@ -175,6 +175,9 @@ func (n *startupNode) wire(t *testing.T) startupWiring {
 	if w.folder, w.providers, w.fetcher, err = buildTxSources(n.cfg, nil, n.headers, quietLogger); err != nil {
 		t.Fatal(err)
 	}
+	// The daemon always has a status path. Point this fixture's path at the
+	// same local stub that reports its synthetic transactions known/unmined.
+	w.fetcher.SetBaseURL(n.stub.srv.URL + "/" + txsource.WhatsOnChain)
 	w.spends = newSpendVerification(n.proofs, w.fetcher, n.headers, w.folder, w.providers)
 	var stop func()
 	w.gate, w.watch, stop = wireCertificateGate(n.cfg, nil, w.spends, quietLogger)

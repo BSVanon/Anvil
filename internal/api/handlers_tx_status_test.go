@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"testing"
 	"time"
 
@@ -110,6 +111,35 @@ func TestTxStatusMempoolReturnsZeroConfirmations(t *testing.T) {
 	}
 	if _, present := body["blockHeight"]; present {
 		t.Fatalf("blockHeight must be omitted for an unmined tx, got %v", body["blockHeight"])
+	}
+}
+
+func TestTxStatusWoCBlockHashDoesNotChangeRouteJSON(t *testing.T) {
+	mock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"blockheight":0,"blockhash":"0000000000000001"}`))
+	}))
+	t.Cleanup(mock.Close)
+	fetcher := spv.NewProofFetcher(nil, slog.Default())
+	fetcher.SetBaseURL(mock.URL)
+	status, err := fetcher.TxStatus(statusTxID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !status.BlockEvidence {
+		t.Fatal("WoC block hash was not retained as internal block evidence")
+	}
+
+	code, body := getStatus(t, testServerWithFetcher(t, fetcher), statusTxID)
+	want := map[string]interface{}{
+		"confirmations": float64(0),
+		"currentHeight": float64(0),
+		"source":        "woc",
+		"txStatus":      "SEEN_ON_NETWORK",
+		"txid":          statusTxID,
+	}
+	if code != http.StatusOK || !reflect.DeepEqual(body, want) {
+		t.Fatalf("status route got code=%d body=%v, want code=200 body=%v", code, body, want)
 	}
 }
 

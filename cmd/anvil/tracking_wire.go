@@ -84,7 +84,7 @@ func startTracking(ctx context.Context, cfg *config.Config, srv *api.Server, log
 	// caller in the process shares — see internal/spendwatch's doc.
 	watchCfg.Verifier = d.verifier
 	if watchCfg.Verifier == nil {
-		watchCfg.Verifier = spendwatch.ScriptVerifier(src)
+		watchCfg.Verifier = spendwatch.ScriptVerifier(spendwatch.NewCachedTransactionSource(src), d.headers)
 	}
 	watchCfg.Providers = d.providers
 	watch := spendwatch.New(watchCfg)

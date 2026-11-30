@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/spendwatch"
 	"github.com/bsv-blockchain/go-sdk/script"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 )
@@ -45,11 +46,24 @@ type propertyTransactionSource struct {
 	err error
 }
 
+type unknownEraTransactionSource map[string]*transaction.Transaction
+
+func (s unknownEraTransactionSource) Tx(_ context.Context, txid string) (*transaction.Transaction, error) {
+	if tx := s[txid]; tx != nil {
+		return tx, nil
+	}
+	return nil, errors.New("transaction not found")
+}
+
 func (s propertyTransactionSource) Tx(_ context.Context, txid string) (*transaction.Transaction, error) {
 	if s.err != nil {
 		return nil, s.err
 	}
 	return s.txs[txid], nil
+}
+
+func (propertyTransactionSource) TransactionHeight(context.Context, string, *transaction.Transaction) (uint32, error) {
+	return spendwatch.UnminedTransactionHeight, nil
 }
 
 func propertySpend(lock script.Script) (*transaction.Transaction, *transaction.Transaction) {
@@ -62,6 +76,18 @@ func propertySpend(lock script.Script) (*transaction.Transaction, *transaction.T
 	})
 	spend.AddOutput(&transaction.TransactionOutput{Satoshis: 1, LockingScript: &script.Script{script.OpTRUE}})
 	return source, spend
+}
+
+func TestSpendVerifierUnknownEraDoesNotRevoke(t *testing.T) {
+	source, spend := propertySpend(script.Script{script.OpRETURN})
+	outpoint := (&transaction.Outpoint{Txid: *source.TxID(), Index: 0}).String()
+	verify := SpendVerifier(unknownEraTransactionSource{
+		source.TxID().String(): source, spend.TxID().String(): spend,
+	})
+	if _, err := verify(t.Context(), outpoint, spend.TxID().String()); err == nil {
+		t.Fatal("a path-less source with no known-unmined status verified")
+	}
+	assertRejectedHintKeepsAdmission(t, outpoint, outpoint, spend.TxID().String(), verify)
 }
 
 func TestSpendHintRevokesOnlyAfterScriptVerification(t *testing.T) {
