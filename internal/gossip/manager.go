@@ -72,7 +72,8 @@ type Manager struct {
 	seenOwners map[string]*forwardSeenOwner
 
 	// callback for new envelopes from the mesh
-	onEnvelope func(*envelope.Envelope)
+	onEnvelope    func(*envelope.Envelope)
+	establishHook func(*MeshPeer) // test-only synchronization point after authentication
 
 	// overlay directory for SHIP gossip (nil = SHIP sync disabled)
 	overlayDir        OverlayDirectory
@@ -103,7 +104,8 @@ type Manager struct {
 	rateBurst     int
 
 	// slash tracking
-	slashTracker *slashTracker
+	slashTracker         *slashTracker
+	slashWarningsDropped atomic.Int64
 
 	// topics to request catch-up for on peer connect
 	catchUpTopics []string
@@ -177,7 +179,8 @@ type Manager struct {
 	// scoped to the current live connections makes rolling upgrades safe even
 	// if a node later rolls back while retaining its identity key.
 	duplicateSafePeers map[string]struct{}
-	identityRemovalSeq map[string]uint64
+	identityRemovalSeq map[string]identityRemoval
+	identityRemovalAge *identityRemovalOrder
 	// disableDuplicateConvergence emulates a peer predating capability
 	// negotiation in real-transport compatibility coverage.
 	disableDuplicateConvergence bool
@@ -205,20 +208,21 @@ type OverlayDirectory interface {
 
 // MeshPeer represents a single authenticated mesh connection.
 type MeshPeer struct {
-	Peer         *auth.Peer
-	IdentityPK   *ec.PublicKey
-	Endpoint     string
-	Direction    string
-	BondSats     int          // verified bond amount in satoshis (0 = not checked)
-	Version      string       // remote node version (from SHIP sync)
-	ConnectedAt  time.Time    // when this peer connected
-	origKey      string       // process-unique connection key (stable across identity re-keying)
-	connectionID uint64       // process-unique creation sequence for identity-removal barriers
-	closeFunc    func() error // closes the underlying transport connection
-	transport    *ServerWSTransport
-	exchange     bool         // opened by the peer-exchange dial loop
-	seed         bool         // opened from a configured [mesh] seeds entry
-	lastFrameAt  atomic.Int64 // Unix nanoseconds; updated by the receive loop
+	Peer             *auth.Peer
+	IdentityPK       *ec.PublicKey
+	Endpoint         string
+	Direction        string
+	BondSats         int          // verified bond amount in satoshis (0 = not checked)
+	Version          string       // remote node version (from SHIP sync)
+	ConnectedAt      time.Time    // when this peer connected
+	origKey          string       // process-unique connection key (stable across identity re-keying)
+	connectionID     uint64       // process-unique creation sequence for identity-removal barriers
+	closeFunc        func() error // closes the underlying transport connection
+	transport        *ServerWSTransport
+	exchange         bool         // opened by the peer-exchange dial loop
+	seed             bool         // opened from a configured [mesh] seeds entry
+	expectedIdentity string       // identity advertised for an exchange dial
+	lastFrameAt      atomic.Int64 // Unix nanoseconds; updated by the receive loop
 
 	// bondChecked and admitted are guarded by Manager.mu. admitted is the
 	// application gate: identity binding, duplicate selection, allowlist, and
@@ -312,7 +316,8 @@ func NewManager(cfg ManagerConfig) *Manager {
 		txMempool:          cfg.TxMempool,
 		onTxCallback:       cfg.OnTx,
 		duplicateSafePeers: make(map[string]struct{}),
-		identityRemovalSeq: make(map[string]uint64),
+		identityRemovalSeq: make(map[string]identityRemoval),
+		identityRemovalAge: newIdentityRemovalOrder(),
 		maxPeers:           cfgMaxPeers(cfg.MaxPeers),
 	}
 	m.startedAt = time.Now()

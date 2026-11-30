@@ -1,5 +1,7 @@
 package gossip
 
+import "time"
+
 // removePeer removes either one exact socket (when passed its process-unique
 // key) or every live socket for an authenticated identity. Selection and
 // detachment happen in one critical section with duplicate binding.
@@ -38,7 +40,7 @@ func (m *Manager) removePeerWithReason(origKey, reason string) {
 	// Record the current creation sequence before detaching: any socket that
 	// already existed but was still authenticating is rejected when it later
 	// attempts to bind this identity.
-	m.identityRemovalSeq[origKey] = m.connSeq.Load()
+	m.recordIdentityRemovalLocked(origKey, m.connSeq.Load(), time.Now())
 	unique := make(map[*MeshPeer]struct{})
 	for key, peer := range m.peers {
 		if key == origKey || peerIdentity(peer) == origKey {

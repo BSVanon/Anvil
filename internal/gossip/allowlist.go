@@ -119,23 +119,26 @@ func (m *Manager) checkAllowedPeer(pkHex, direction, endpoint string) bool {
 //
 // mp is the exact connection registered under a unique temporary key. On
 // success bindPeerIdentity applies the duplicate rule and re-keys that exact
-// connection to the authenticated identity. expectedIdentity is non-empty for
-// learned peer records and is checked before any local state is sent.
+// connection to the authenticated identity. mp.expectedIdentity is non-empty
+// for learned peer records and is checked before any local state is sent.
 //
 // Returns the peer's identity hex and a nil error when the caller may
 // proceed. Identity mismatch, self-connection, duplicate, and allowlist errors
 // have already closed or detached this exact transport; the caller owns cleanup
 // for a plain handshake error.
-func (m *Manager) establishAndAuthorizePeer(ctx context.Context, peer *auth.Peer, mp *MeshPeer, expectedIdentity, endpoint string, maxWaitMs int) (pkHex string, err error) {
+func (m *Manager) establishAndAuthorizePeer(ctx context.Context, peer *auth.Peer, mp *MeshPeer, endpoint string, maxWaitMs int) (pkHex string, err error) {
 	session, err := peer.GetAuthenticatedSession(ctx, nil, maxWaitMs)
 	if err != nil {
 		return "", fmt.Errorf("handshake: %w", err)
 	}
+	if m.establishHook != nil {
+		m.establishHook(mp)
+	}
 	senderPK := session.PeerIdentityKey
 	pkHex = fmt.Sprintf("%x", senderPK.Compressed())
-	if expectedIdentity != "" && pkHex != expectedIdentity {
+	if mp.expectedIdentity != "" && pkHex != mp.expectedIdentity {
 		m.logger.Debug("mesh peer identity did not match advertisement",
-			"endpoint", endpoint, "expected", truncate(expectedIdentity), "received", truncate(pkHex))
+			"endpoint", endpoint, "expected", truncate(mp.expectedIdentity), "received", truncate(pkHex))
 		m.removeMeshPeerWithReason(mp, "identity_mismatch")
 		return pkHex, errIdentityMismatch
 	}

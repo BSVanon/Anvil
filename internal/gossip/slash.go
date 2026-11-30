@@ -8,105 +8,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"sync"
+	"strings"
 	"time"
 
 	sdk "github.com/bsv-blockchain/go-sdk/wallet"
 )
-
-const (
-	slashGracePeriod   = 48 * time.Hour
-	slashSpamThreshold = 3 // warnings within grace period before deregister
-)
-
-// slashRecord tracks warnings against a single peer.
-type slashRecord struct {
-	Warnings  []SlashWarningPayload
-	FirstWarn time.Time
-}
-
-// slashTracker accumulates warnings per peer and triggers deregistration.
-type slashTracker struct {
-	mu      sync.Mutex
-	records map[string]*slashRecord // target pubkey hex → record
-}
-
-func newSlashTracker() *slashTracker {
-	return &slashTracker{records: make(map[string]*slashRecord)}
-}
-
-// addWarning records a warning. Returns true if the peer should be deregistered.
-// Requires warnings from multiple unique reporters to prevent single-node attacks.
-func (st *slashTracker) addWarning(w SlashWarningPayload) (shouldDeregister bool) {
-	st.mu.Lock()
-	defer st.mu.Unlock()
-
-	rec, ok := st.records[w.Target]
-	if !ok {
-		rec = &slashRecord{FirstWarn: time.Now()}
-		st.records[w.Target] = rec
-	}
-
-	// Expire old warnings outside grace period
-	if time.Since(rec.FirstWarn) > slashGracePeriod {
-		rec.Warnings = nil
-		rec.FirstWarn = time.Now()
-	}
-
-	rec.Warnings = append(rec.Warnings, w)
-
-	// Require 3+ same-reason warnings from 2+ unique reporters before deregistering.
-	// This prevents single-node false positives from triggering mesh-wide action.
-	count, reporters := st.countByReason(rec, w.Reason)
-	return count >= slashSpamThreshold && reporters >= 2
-}
-
-// countByReason counts warnings and unique reporters for a specific reason.
-func (st *slashTracker) countByReason(rec *slashRecord, reason SlashReason) (count, reporters int) {
-	seen := make(map[string]struct{})
-	for _, w := range rec.Warnings {
-		if w.Reason == reason {
-			count++
-			seen[w.Reporter] = struct{}{}
-		}
-	}
-	return count, len(seen)
-}
-
-// activeWarnings returns all unexpired warnings for a peer.
-func (st *slashTracker) activeWarnings(target string) []SlashWarningPayload {
-	st.mu.Lock()
-	defer st.mu.Unlock()
-
-	rec, ok := st.records[target]
-	if !ok {
-		return nil
-	}
-	if time.Since(rec.FirstWarn) > slashGracePeriod {
-		delete(st.records, target)
-		return nil
-	}
-	return rec.Warnings
-}
-
-// allActive returns warnings for all peers (for /stats exposure).
-func (st *slashTracker) allActive() map[string][]SlashWarningPayload {
-	st.mu.Lock()
-	defer st.mu.Unlock()
-
-	now := time.Now()
-	result := make(map[string][]SlashWarningPayload)
-	for target, rec := range st.records {
-		if now.Sub(rec.FirstWarn) > slashGracePeriod {
-			delete(st.records, target)
-			continue
-		}
-		if len(rec.Warnings) > 0 {
-			result[target] = rec.Warnings
-		}
-	}
-	return result
-}
 
 // --- Manager methods for slash handling ---
 
@@ -117,8 +23,17 @@ func (m *Manager) onSlashWarning(senderPK string, raw json.RawMessage) error {
 		return nil
 	}
 
-	// Ignore warnings from unknown peers or self-reports
-	if w.Target == "" || w.Reporter == "" || w.Target == senderPK {
+	// A warning is direct evidence only: relays and forged reporter fields do
+	// not authenticate as the reporter named in the payload.
+	if w.Reporter != senderPK {
+		m.slashWarningsDropped.Add(1)
+		return nil
+	}
+	if !isCompressedKeyHex(w.Target) || !isCompressedKeyHex(w.Reporter) {
+		return nil
+	}
+	w.Target = strings.ToLower(w.Target)
+	if w.Target == senderPK {
 		return nil
 	}
 
@@ -164,26 +79,13 @@ func (m *Manager) onSlashWarning(senderPK string, raw json.RawMessage) error {
 		}
 	}
 
-	// Forward to all peers (so the whole mesh knows)
-	m.forwardSlashWarning(senderPK, raw)
 	return nil
-}
-
-// forwardSlashWarning relays a slash warning to all peers except sender.
-func (m *Manager) forwardSlashWarning(senderPK string, rawPayload json.RawMessage) {
-	encoded, err := Encode(MsgSlashWarning, json.RawMessage(rawPayload))
-	if err != nil {
-		return
-	}
-	for _, peer := range m.admittedPeers(senderPK) {
-		_ = peer.peer.ToPeer(context.Background(), encoded, peer.identityPK, 5000)
-	}
 }
 
 // broadcastSlashWarning sends a slash warning from this node to all peers.
 func (m *Manager) broadcastSlashWarning(target string, reason SlashReason, evidence string) {
 	selfPK := m.selfIdentity()
-	if selfPK == "" {
+	if !isCompressedKeyHex(target) || !isCompressedKeyHex(selfPK) {
 		return
 	}
 
@@ -237,4 +139,10 @@ func (m *Manager) selfIdentity() string {
 // SlashWarnings returns active warnings for /stats exposure.
 func (m *Manager) SlashWarnings() map[string][]SlashWarningPayload {
 	return m.slashTracker.allActive()
+}
+
+// SlashWarningsDropped returns warnings rejected because their reporter did
+// not match the authenticated sender.
+func (m *Manager) SlashWarningsDropped() int64 {
+	return m.slashWarningsDropped.Load()
 }

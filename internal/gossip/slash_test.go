@@ -2,6 +2,7 @@ package gossip
 
 import (
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"testing"
 	"time"
@@ -22,23 +23,33 @@ func TestSlashTrackerGracePeriod(t *testing.T) {
 		t.Fatal("should not deregister after 1 warning")
 	}
 
-	// Second warning same reporter — still only 1 unique reporter
+	// Repeats from one reporter are ignored within the same window.
 	w.Timestamp++
 	if st.addWarning(w) {
-		t.Fatal("should not deregister with only 1 unique reporter")
+		t.Fatal("should not deregister with a repeated reporter")
 	}
 
-	// Third warning same reporter — 3 warnings but only 1 reporter
+	// A third replay is ignored too.
 	w.Timestamp++
 	if st.addWarning(w) {
-		t.Fatal("should not deregister: 3 warnings but only 1 unique reporter")
+		t.Fatal("should not deregister with a repeated reporter")
 	}
 
-	// Fourth warning from second reporter — now 2 unique reporters + threshold met
+	// Two distinct reporters remain below the threshold.
 	w.Reporter = "reporter-2"
 	w.Timestamp++
+	if st.addWarning(w) {
+		t.Fatal("should not deregister after 2 distinct reporters")
+	}
+
+	// A third distinct reporter reaches the threshold.
+	w.Reporter = "reporter-3"
+	w.Timestamp++
 	if !st.addWarning(w) {
-		t.Fatal("should deregister: 4 warnings from 2 unique reporters")
+		t.Fatal("should deregister after 3 distinct reporters")
+	}
+	if got := len(st.activeWarnings(w.Target)); got != 3 {
+		t.Fatalf("active warnings = %d, want one from each of 3 reporters", got)
 	}
 }
 
@@ -69,16 +80,16 @@ func TestSlashMixedReasonsDoNotCrossContaminate(t *testing.T) {
 		t.Fatal("mixed reasons should not cross-contaminate: 1 spam + 1 bad_proof should not trigger deregistration")
 	}
 
-	// Second bad_proof from reporter-1 — now 2 bad_proof but only 1 unique reporter
+	// Second bad_proof from another reporter.
 	bp2 := SlashWarningPayload{
 		Target:    "peer-mixed",
 		Reason:    SlashBadProof,
-		Reporter:  "reporter-1",
+		Reporter:  "reporter-4",
 		Evidence:  "another invalid proof",
 		Timestamp: time.Now().Unix() + 1,
 	}
 	if st.addWarning(bp2) {
-		t.Fatal("2 bad_proof from 1 reporter should not deregister")
+		t.Fatal("2 bad_proof warnings should not deregister")
 	}
 
 	// Third bad_proof from reporter-3 — now 3 bad_proof from 2 unique reporters
@@ -162,16 +173,16 @@ func TestSlashWarningSeenStaysBounded(t *testing.T) {
 
 	for i := 0; i < maxSeen*5; i++ {
 		w := SlashWarningPayload{
-			Target:    "target-peer",
+			Target:    fmt.Sprintf("02%064x", 1),
 			Reason:    SlashGossipSpam,
-			Reporter:  "reporter-1",
+			Reporter:  fmt.Sprintf("02%064x", 2),
 			Timestamp: int64(i), // distinct per iteration, so each is a distinct warnHash
 		}
 		raw, err := json.Marshal(w)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := mgr.onSlashWarning("sender-peer", raw); err != nil {
+		if err := mgr.onSlashWarning(w.Reporter, raw); err != nil {
 			t.Fatal(err)
 		}
 

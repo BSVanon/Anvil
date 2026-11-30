@@ -68,7 +68,7 @@ func (m *Manager) bindPeerIdentity(candidate *MeshPeer, identityPK *ec.PublicKey
 		m.mu.Unlock()
 		return false, errConnectionClosed
 	}
-	if candidate.connectionID != 0 && candidate.connectionID <= m.identityRemovalSeq[identity] {
+	if m.identityRemovedBeforeLocked(identity, candidate.connectionID, time.Now()) {
 		m.deletePeerPointerLocked(candidate, "")
 		candidate.closed = true
 		candidate.closeReason = "identity_removed"

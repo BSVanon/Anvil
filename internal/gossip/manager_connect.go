@@ -34,16 +34,17 @@ func (m *Manager) connectPeer(ctx context.Context, endpoint string, opts connect
 	connKey, connectionID := m.nextConnection("outbound")
 	connectedAt := time.Now()
 	mp := &MeshPeer{
-		Peer:         peer,
-		Endpoint:     endpoint,
-		Direction:    "outbound",
-		ConnectedAt:  connectedAt,
-		origKey:      connKey,
-		connectionID: connectionID,
-		closeFunc:    transport.Close,
-		transport:    transport,
-		exchange:     opts.exchange,
-		seed:         opts.seed,
+		Peer:             peer,
+		Endpoint:         endpoint,
+		Direction:        "outbound",
+		ConnectedAt:      connectedAt,
+		origKey:          connKey,
+		connectionID:     connectionID,
+		closeFunc:        transport.Close,
+		transport:        transport,
+		exchange:         opts.exchange,
+		seed:             opts.seed,
+		expectedIdentity: strings.ToLower(opts.expectedIdentity),
 	}
 	transport.setOnFrame(func() { mp.lastFrameAt.Store(time.Now().UnixNano()) })
 	peer.ListenForGeneralMessages(func(callbackCtx context.Context, senderPK *ec.PublicKey, payload []byte) error {
@@ -65,7 +66,7 @@ func (m *Manager) connectPeer(ctx context.Context, endpoint string, opts connect
 	m.logLiveDataReady(peerCount)
 	go transport.StartReceive()
 
-	identity, err := m.establishAndAuthorizePeer(ctx, peer, mp, strings.ToLower(opts.expectedIdentity), endpoint, 10000)
+	identity, err := m.establishAndAuthorizePeer(ctx, peer, mp, endpoint, 10000)
 	if err != nil {
 		if !errors.Is(err, errDuplicateConnection) && !errors.Is(err, errSelfConnection) && !errors.Is(err, errPeerRefused) && !errors.Is(err, errIdentityMismatch) && !errors.Is(err, errBondRejected) && !errors.Is(err, errIdentityRemoved) && !errors.Is(err, errConnectionClosed) && !errors.Is(err, errMeshFull) {
 			m.removeMeshPeerWithReason(mp, "handshake_failed")
@@ -99,8 +100,15 @@ func (m *Manager) connectPeer(ctx context.Context, endpoint string, opts connect
 // bond decisions have completed for this exact socket.
 func (m *Manager) handlePeerMessage(ctx context.Context, mp *MeshPeer, transport *ServerWSTransport, senderPK *ec.PublicKey, payload []byte) error {
 	identity := fmt.Sprintf("%x", senderPK.Compressed())
-	m.noteDuplicateCapability(identity, payload)
 	mp.admissionMu.Lock()
+	if mp.expectedIdentity != "" && identity != mp.expectedIdentity {
+		m.logger.Debug("mesh peer identity did not match advertisement",
+			"endpoint", mp.Endpoint, "expected", truncate(mp.expectedIdentity), "received", truncate(identity))
+		m.removeMeshPeerWithReason(mp, "identity_mismatch")
+		mp.admissionMu.Unlock()
+		return errIdentityMismatch
+	}
+	m.noteDuplicateCapability(identity, payload)
 	m.mu.RLock()
 	current := m.peerMappedLocked(mp)
 	needsAdmission := current && !mp.admitted

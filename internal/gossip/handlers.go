@@ -6,6 +6,7 @@ package gossip
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"sort"
 	"strings"
 
@@ -13,6 +14,13 @@ import (
 
 	"github.com/BSVanon/Anvil/internal/envelope"
 )
+
+const (
+	maxPeerInterestPrefixes    = 256
+	maxPeerInterestPrefixBytes = 128
+)
+
+var errPeerInterestsLimit = errors.New("peer interests exceed limits")
 
 // onSHIPSync handles SHIP registrations received from a peer.
 // Uses full-replace semantics: for each domain in the incoming sync,
@@ -174,6 +182,14 @@ func (m *Manager) onTopics(senderPK string, raw json.RawMessage) error {
 	var tp TopicsPayload
 	if err := json.Unmarshal(raw, &tp); err != nil {
 		return nil
+	}
+	if len(tp.Prefixes) > maxPeerInterestPrefixes {
+		return errPeerInterestsLimit
+	}
+	for _, prefix := range tp.Prefixes {
+		if len(prefix) > maxPeerInterestPrefixBytes {
+			return errPeerInterestsLimit
+		}
 	}
 	m.mu.Lock()
 	m.interests[senderPK] = tp.Prefixes
