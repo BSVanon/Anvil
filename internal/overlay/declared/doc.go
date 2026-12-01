@@ -215,56 +215,57 @@
 //
 // # Lookup indexes
 //
-// record lists stored captures. An absent capture remains absent. An absent indexed capture writes
-// no entry. Index modes are exact, lower, and multi. normalize defaults to the capture
-// normalization. lower requires a value whose capture encoding is a defined string and explicitly
-// names ascii_lower or unicode_lower. A protocol tuple is a JSON array, not a string. multi
-// requires a JSON array at admission; a non-array or any object/array element refuses the output.
-// null, bool, number, and string elements are scalar. Because a JSON array declaration cannot prove
-// every element is a string, multi indexes allow neither lower normalization nor unicode_equal_fold
-// matching. One output may yield at most 64 elements from one multi capture and at most 256 entries
-// over all indexes; exceeding either refuses that output.
+// record lists stored captures; an absent capture remains absent and writes no index entry. Modes are
+// exact, lower, and multi. normalize defaults to the capture normalization; lower needs a defined
+// string and names ascii_lower or unicode_lower. A protocol tuple is a JSON array, not a string.
+// multi requires a JSON array at admission; a non-array or object/array element refuses the output.
+// Scalars are null, bool, number, and string. A multi number is a fractionless, exponentless int64
+// JSON integer; -0 is 0 and K is n:<shortest decimal>. Other numbers refuse the output and are
+// invalid_query in selectors. multi permits neither lower normalization nor unicode_equal_fold.
+// One output may yield at most 64 elements per multi capture and 256 entries total; excess refuses it.
 //
 // The canonical value key K is ASCII tag plus payload: b:<lowercase raw hex> for bytes/pubkey;
 // s:<UTF-8> for textual/hex/address values; n:<shortest base-10 integer> for numeric values;
 // j:<canonical JSON> for JSON-like values; and, for multi-only bool/null, t:true, t:false, or
 // z:null. Admission applies the index normalization to textual values before K. exact stores K.
-// lower stores K after its named lowercase operation. multi stores one such K per element. Index
-// traversal orders K byte-lexically, then the primary key byte-lexically. The primary key is
-// <lowercase txid display hex>:<vout shortest decimal>.
+// lower stores K after its named lowercase operation; multi stores one K per element. Traversal
+// orders K byte-lexically, then the primary key byte-lexically. The primary key is <lowercase txid
+// display hex>:<vout shortest decimal>.
+// K is at most 65536 bytes; a longer K refuses the output and is invalid_query for a selector.
 //
 // # Query policy
 //
-// At the lookup-service contract, an empty body or JSON null is the empty query object. Any other
-// body is one JSON object of at most 16 KiB with optional surrounding whitespace. Another top-level
-// kind, malformed JSON anywhere (unknown members included), a trailing value, or any limit below is
-// invalid_query. A route may reject null before calling the service. Members are read by the JSON
-// member rule.
+// At the lookup-service contract, an empty body or JSON null is the empty query object; a route may
+// reject null first. Otherwise the body is one JSON object of at most 16 KiB with optional surrounding
+// whitespace.
+// Another top-level kind, malformed JSON anywhere, a trailing value, or a limit below is invalid_query.
+// This includes malformed JSON in unknown members. Members use the JSON member rule.
 //
-// Every named query member has a type. A selector declares type: string for textual, bytes, pubkey,
-// address, and outpoint selectors; integer for numeric; json for JSON-like; array for multi.
-// ignored_fields lists at most 8 {"field","type"} members of any of those types, accepted without
-// effect. The list_all field, order_field, and multi_mode_field are strings; paging fields are
-// integers. A string member takes a JSON string; an integer member takes a JSON number with no
-// fraction or exponent within int64, where -0 is 0; a json member takes the JSON value its capture
-// type allows; an array member takes a JSON array. A member of another kind is invalid_query. null
-// leaves a string or integer member as it was and resets a json or array member to unset.
+// Every named query member has a type. A selector uses string for textual, bytes, pubkey, address,
+// and outpoint; integer for numeric; json for JSON-like; array for multi. ignored_fields accepts
+// without effect at most 8 {"field","type"} members of those types. The list_all field, order_field,
+// and multi_mode_field are strings; paging fields are integers. A string member takes a JSON string;
+// integer takes a fractionless, exponentless int64 JSON number, with -0 equal to 0; json takes the
+// value its capture type allows; array takes a JSON array. Another kind is invalid_query. null leaves
+// string/integer as it was and resets json/array to unset.
 // unknown_fields defaults refuse; ignore accepts unknown members of any kind without effect.
 //
-// A selector is present when its member is set. presence defaults present. nonempty also treats the
-// empty string as absent. trim defaults none; unicode_space is exactly strings.TrimSpace, including
-// exactly the Unicode whitespace it recognizes, and is applied only to strings before presence.
-// Thus trim=unicode_space plus presence=nonempty treats a whitespace-only string as absent.
-// normalize uses the four capture modes and is applied next; it must equal the index mode. match
-// defaults exact. unicode_equal_fold is Unicode simple case folding, exactly strings.EqualFold, is
-// valid only when every operand is a defined string, and scans candidate records rather than
-// probing an index.
+// A selector is present when its member is set. presence defaults present; nonempty also treats the
+// empty string as absent. trim defaults none; unicode_space is exactly strings.TrimSpace and applies
+// only to strings before presence, so with presence=nonempty whitespace-only is absent. normalize
+// uses the four capture modes, applies next, and must equal the index mode. match defaults exact.
+// unicode_equal_fold is exactly strings.EqualFold Unicode simple folding, needs every operand to be
+// a defined string, and scans candidate records instead of probing an index.
 //
-// Byte/pubkey selectors accept lowercase hex strings. A multi selector accepts an array of scalar
-// values of its capture's kind. Each array has at most 64 values and the whole query at most 256
-// selector values. multi_mode_field accepts only all or any; another value is invalid_query. An
-// address value is decoded as version-0 20-byte Base58Check and re-encoded canonically after
-// declared trimming. Invalid version, payload, or checksum is invalid_query.
+// Except for outpoints below, a selector converts its display JSON by its capture type's admission
+// rules except declared or built-in limits on retained source bytes, which bind admitted sources only.
+// Bytes, pubkey, and hex take lowercase hex text; then selector normalization and K apply. Conversion
+// refusal is invalid_query, including uppercase or odd-length hex, an invalid compressed pubkey, a bad address
+// checksum, a disallowed JSON kind or size, or a negative unsigned value. Numeric members are int64,
+// so a larger unsigned capture is unselectable. A multi selector takes scalar values of its capture's
+// kind, at most 64 per array and 256 per query. multi_mode_field accepts all or any; else invalid_query.
+// An address is version-0 20-byte Base58Check, canonically re-encoded after declared trimming; an
+// invalid version, payload, or checksum is invalid_query.
 //
 // An outpoint selector has a required, nonempty outpoint_forms list containing unique underscore
 // and/or dot. With underscore it compares the query with <txid>_<vout>; with dot, <txid>.<vout>.
@@ -336,28 +337,25 @@
 //
 // Static overflow is cap_exceeded and names the cap:
 //
-//	file 64 KiB; JSON depth 12; rules 8; template parts 64; template literal
-//	bytes 8 KiB; one part len_max 64 KiB; variable bytes per template 256 KiB;
-//	captures 32/rule and 64/declaration; checks 16/rule and 32/declaration;
-//	crypto checks 4/declaration; JSON-decoding captures 8/declaration;
-//	json_path 8/path and 128 total steps; in.values 64; fields 64;
-//	record 16; indexes 8; selectors 12; ignored fields 8; exclusive groups 8
-//	with 8 members; typed_record fields 16; nested-template chain 2;
-//	delimited marker 64 bytes and max_scan 64 KiB;
-//	legacy fields 32; paging.max 1000.
+//	file 64 KiB; JSON depth 12; rules 8; template parts 64; template literal bytes 8 KiB;
+//	one part len_max 64 KiB; variable bytes per template 256 KiB; captures 32/rule and
+//	64/declaration; checks 16/rule and 32/declaration; crypto checks 4/declaration;
+//	JSON-decoding captures 8/declaration; json_path 8/path and 128 total steps;
+//	in.values 64; fields 64; record 16; indexes 8; selectors 12; ignored fields 8;
+//	exclusive groups 8 with 8 members; typed_record fields 16; nested-template chain 2;
+//	delimited marker 64 bytes and max_scan 64 KiB; legacy fields 32; paging.max 1000.
 //
 // These structural caps bound the parsed result; decode work is bounded by the 64-KiB file cap.
 //
 // At runtime, a locking script over 4 MiB is not evaluated or admitted. Per submitted transaction
 // and declared topic, at most 64 crypto checks start. Outputs and rules are evaluated in
 // vout/declaration order; once exhausted, remaining outputs are not admitted for that topic. These
-// limits, the multi limits, query limits, and candidate limit cannot be raised.
+// limits, the 65536-byte K cap, multi limits, query limits, and candidate limit cannot be raised.
 //
 // # Intended bounds
 //
-// A declaration that replaces a compiled service answers exactly as that service does, except under
-// the entries below. Each names its input, the compiled answer, and the declared answer; a
-// differential vector's bound member is one of these names.
+// A declaration replacing a compiled service answers exactly as it does except below. Each entry
+// names its input and both answers; a differential vector's bound member is one of these names.
 //   - query object over 16 KiB. A query body over 16 KiB: compiled services decode and answer it;
 //     declared answers invalid_query.
 //   - more than 100000 candidate records. A query that must fetch more than 100000 stored records

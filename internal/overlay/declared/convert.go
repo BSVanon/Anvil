@@ -26,14 +26,36 @@ type ConvertedValue struct {
 	Uint  *uint64
 	Int   *int64
 	JSON  json.RawMessage
+	Bool  *bool
+	Null  bool
 }
 
 // ConvertCaptureValue applies the same conversion used by admission to source.
 // capture supplies the declared type and all conversion parameters. memberMatch
 // is used by typed_record conversion; its zero value means exact.
 func ConvertCaptureValue(capture Capture, memberMatch MemberMatch, source []byte) (ConvertedValue, error) {
-	if err := checkConvertedLength(capture, source); err != nil {
-		return ConvertedValue{}, err
+	return convertCaptureValue(capture, memberMatch, source, admissionConversion)
+}
+
+type conversionPurpose uint8
+
+const (
+	admissionConversion conversionPurpose = iota
+	selectorConversion
+)
+
+func convertCaptureValue(capture Capture, memberMatch MemberMatch, source []byte, purpose conversionPurpose) (ConvertedValue, error) {
+	// Retained-source size limits live behind this purpose switch so new
+	// source-size checks are admission-only by default.
+	switch purpose {
+	case admissionConversion:
+		if err := checkRetainedSourceSize(capture, source); err != nil {
+			return ConvertedValue{}, err
+		}
+	case selectorConversion:
+		// Selector display values still apply every non-size conversion rule.
+	default:
+		return ConvertedValue{}, fail(CodeInvalid, "conversion purpose is invalid")
 	}
 	if memberMatch == "" {
 		memberMatch = MemberMatchExact
@@ -103,7 +125,7 @@ func ConvertCaptureValue(capture Capture, memberMatch MemberMatch, source []byte
 		}
 		converted.JSON = canonical
 	case "https_url":
-		if len(source) > 4096 || !utf8.Valid(source) {
+		if !utf8.Valid(source) {
 			return ConvertedValue{}, conversionFailure(capture.Type)
 		}
 		parsed, err := url.Parse(string(source))
@@ -138,8 +160,29 @@ func ConvertCaptureValue(capture Capture, memberMatch MemberMatch, source []byte
 	return converted, nil
 }
 
+func checkRetainedSourceSize(capture Capture, source []byte) error {
+	if err := checkConvertedLength(capture, source); err != nil {
+		return err
+	}
+	switch capture.Type {
+	case "json", "json_any":
+		if len(source) > maxCaptureJSON {
+			return fail(CodeCapExceeded, "capture JSON cap is 16384 bytes")
+		}
+	case "typed_record":
+		if len(source) > maxCaptureJSON {
+			return conversionFailure(capture.Type)
+		}
+	case "https_url":
+		if len(source) > 4096 {
+			return conversionFailure(capture.Type)
+		}
+	}
+	return nil
+}
+
 func conversionFailure(typ string) error {
-	return fail(CodeInvalid, "value does not convert to capture type %q", typ)
+	return fail(CodeInvalid, "value does not convert to capture type")
 }
 
 func checkConvertedLength(capture Capture, source []byte) error {
@@ -248,9 +291,6 @@ func convertUnsignedText(capture Capture, source []byte) (uint64, error) {
 }
 
 func convertJSON(source []byte, objectOrArray bool) (json.RawMessage, error) {
-	if len(source) > maxCaptureJSON {
-		return nil, fail(CodeCapExceeded, "capture JSON cap is %d bytes", maxCaptureJSON)
-	}
 	if !utf8.Valid(source) {
 		return nil, conversionFailure("json")
 	}

@@ -66,14 +66,14 @@ func validateFieldBounds(ctx validationContext, minimum, maximum int) error {
 		return ctx.at("fields_min").fail(CodeInvalid, "fields_min and fields_max must satisfy 0 <= min <= max")
 	}
 	if maximum > maxFields {
-		return ctx.at("fields_max").fail(CodeCapExceeded, "field count cap is %d", maxFields)
+		return ctx.at("fields_max").fail(CodeCapExceeded, "field count cap is value")
 	}
 	return nil
 }
 
 func validateTemplate(ctx validationContext, template TemplateScript, nested bool) (scriptInfo, error) {
 	if len(template.Parts) > maxTemplateParts {
-		return scriptInfo{}, ctx.at("parts").fail(CodeCapExceeded, "parts per template cap is %d", maxTemplateParts)
+		return scriptInfo{}, ctx.at("parts").fail(CodeCapExceeded, "parts per template cap is value")
 	}
 	if len(template.Parts) == 0 {
 		return scriptInfo{}, ctx.at("parts").fail(CodeInvalid, "template.parts must not be empty")
@@ -101,19 +101,19 @@ func validateTemplate(ctx validationContext, template TemplateScript, nested boo
 			kinds++
 		}
 		if kinds != 1 {
-			return scriptInfo{}, partCtx.fail(CodeInvalid, "template part %d must select exactly one form", i)
+			return scriptInfo{}, partCtx.fail(CodeInvalid, "template part value must select exactly one form")
 		}
 		if part.Hex != nil {
 			if part.Len != nil || part.LenMin != nil || part.LenMax != nil || part.Encoding != "" {
-				return scriptInfo{}, partCtx.at("hex").fail(CodeInvalid, "template hex part %d cannot have length or encoding fields", i)
+				return scriptInfo{}, partCtx.at("hex").fail(CodeInvalid, "template hex part value cannot have length or encoding fields")
 			}
 			decoded, err := decodeLowerHex(*part.Hex)
 			if err != nil || len(decoded) == 0 {
-				return scriptInfo{}, partCtx.at("hex").fail(CodeInvalid, "template hex part %d must be non-empty lowercase hex", i)
+				return scriptInfo{}, partCtx.at("hex").fail(CodeInvalid, "template hex part value must be non-empty lowercase hex")
 			}
 			literalBytes += len(decoded)
 			if literalBytes > maxTemplateLiteral {
-				return scriptInfo{}, partCtx.at("hex").fail(CodeCapExceeded, "literal bytes per template cap is %d", maxTemplateLiteral)
+				return scriptInfo{}, partCtx.at("hex").fail(CodeCapExceeded, "literal bytes per template cap is value")
 			}
 			continue
 		}
@@ -122,10 +122,10 @@ func validateTemplate(ctx validationContext, template TemplateScript, nested boo
 				part.Encoding = "minimal"
 			}
 			if part.Encoding != "minimal" && part.Encoding != "any" {
-				return scriptInfo{}, partCtx.at("encoding").fail(CodeInvalid, "template push part %d encoding must be minimal or any", i)
+				return scriptInfo{}, partCtx.at("encoding").fail(CodeInvalid, "template push part value encoding must be minimal or any")
 			}
 		} else if part.Encoding != "" {
-			return scriptInfo{}, partCtx.at("encoding").fail(CodeInvalid, "template part %d encoding is only valid for push", i)
+			return scriptInfo{}, partCtx.at("encoding").fail(CodeInvalid, "template part value encoding is only valid for push")
 		}
 		if part.VarintPush != nil && !nested {
 			return scriptInfo{}, partCtx.at("varint_push").fail(CodeInvalid, "varint_push is only valid in a nested_template")
@@ -139,17 +139,17 @@ func validateTemplate(ctx validationContext, template TemplateScript, nested boo
 			slot = part.VarintPush
 		}
 		if !captureNameRE.MatchString(*slot) {
-			return scriptInfo{}, partCtx.fail(CodeInvalid, "template slot %q is invalid", *slot)
+			return scriptInfo{}, partCtx.fail(CodeInvalid, "template slot value is invalid")
 		}
 		if _, duplicate := info.slots[*slot]; duplicate {
-			return scriptInfo{}, partCtx.fail(CodeInvalid, "template slot %q is duplicated", *slot)
+			return scriptInfo{}, partCtx.fail(CodeInvalid, "template slot value is duplicated")
 		}
 		length, err := validatePartLength(partCtx, *part, part.Raw != nil, part.VarintPush != nil)
 		if err != nil {
 			return scriptInfo{}, err
 		}
 		if length.max > maxTemplateVariable-variableBytes {
-			return scriptInfo{}, partCtx.fail(CodeCapExceeded, "variable bytes per template cap is %d", maxTemplateVariable)
+			return scriptInfo{}, partCtx.fail(CodeCapExceeded, "variable bytes per template cap is value")
 		}
 		variableBytes += length.max
 		info.slots[*slot] = length
@@ -163,7 +163,7 @@ func validatePartLength(ctx validationContext, part TemplatePart, raw, maxOnly b
 			return lengthRange{}, ctx.at("len").fail(CodeInvalid, "len cannot be combined with len_min or len_max")
 		}
 		if *part.Len > maxPartLength {
-			return lengthRange{}, ctx.at("len").fail(CodeCapExceeded, "push/raw len_max cap is %d", maxPartLength)
+			return lengthRange{}, ctx.at("len").fail(CodeCapExceeded, "push/raw len_max cap is value")
 		}
 		if raw && *part.Len == 0 {
 			return lengthRange{}, ctx.at("len").fail(CodeInvalid, "raw len must be positive")
@@ -184,7 +184,7 @@ func validatePartLength(ctx validationContext, part TemplatePart, raw, maxOnly b
 		return lengthRange{}, ctx.at("len_min").fail(CodeInvalid, "len_min exceeds len_max")
 	}
 	if *part.LenMax > maxPartLength {
-		return lengthRange{}, ctx.at("len_max").fail(CodeCapExceeded, "push/raw len_max cap is %d", maxPartLength)
+		return lengthRange{}, ctx.at("len_max").fail(CodeCapExceeded, "push/raw len_max cap is value")
 	}
 	return lengthRange{known: true, min: minimum, max: *part.LenMax}, nil
 }
@@ -208,13 +208,13 @@ func validateCombinedTemplateCaps(ctx validationContext, rule *Rule) error {
 		templateCtx := contexts[templateIndex]
 		parts += len(template.Parts)
 		if parts > maxTemplateParts {
-			return templateCtx.at("parts").fail(CodeCapExceeded, "parts across outer and nested templates cap is %d", maxTemplateParts)
+			return templateCtx.at("parts").fail(CodeCapExceeded, "parts across outer and nested templates cap is value")
 		}
 		for i, part := range template.Parts {
 			if part.Hex != nil {
 				literals += len(*part.Hex) / 2
 				if literals > maxTemplateLiteral {
-					return templateCtx.at("parts", i, "hex").fail(CodeCapExceeded, "literal bytes across outer and nested templates cap is %d", maxTemplateLiteral)
+					return templateCtx.at("parts", i, "hex").fail(CodeCapExceeded, "literal bytes across outer and nested templates cap is value")
 				}
 				continue
 			}
@@ -225,7 +225,7 @@ func validateCombinedTemplateCaps(ctx validationContext, rule *Rule) error {
 				maximum = *part.LenMax
 			}
 			if maximum > maxTemplateVariable-variable {
-				return templateCtx.at("parts", i).fail(CodeCapExceeded, "variable bytes across outer and nested templates cap is %d", maxTemplateVariable)
+				return templateCtx.at("parts", i).fail(CodeCapExceeded, "variable bytes across outer and nested templates cap is value")
 			}
 			variable += maximum
 		}
@@ -249,6 +249,6 @@ func validateAdmit(ctx validationContext, admit Admit) error {
 		}
 		return nil
 	default:
-		return ctx.at("output").fail(CodeInvalid, "admit.output %q is invalid", admit.Output)
+		return ctx.at("output").fail(CodeInvalid, "admit.output value is invalid")
 	}
 }

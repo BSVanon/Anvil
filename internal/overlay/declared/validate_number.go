@@ -7,7 +7,7 @@ import (
 
 func validateNumericBounds(ctx validationContext, minimum, maximum *json.Number, typ, op string) error {
 	if minimum == nil && maximum == nil {
-		return ctx.fail(CodeInvalid, "%s requires min or max", op)
+		return ctx.fail(CodeInvalid, "value requires min or max")
 	}
 	var minInt, maxInt *big.Int
 	var err error
@@ -24,7 +24,7 @@ func validateNumericBounds(ctx validationContext, minimum, maximum *json.Number,
 		}
 	}
 	if minInt != nil && maxInt != nil && minInt.Cmp(maxInt) > 0 {
-		return ctx.at("min").fail(CodeInvalid, "%s.min exceeds %s.max", op, op)
+		return ctx.at("min").fail(CodeInvalid, "value.min exceeds value.max")
 	}
 	return nil
 }

@@ -53,6 +53,9 @@ func TestNestedValidationLocations(t *testing.T) {
 		{"record element", "tm_test_tagged.json", func(d *Declaration) { d.Lookup.Record[0] = "missing" }, "lookup.record[0]"},
 		{"index member", "tm_test_template.json", func(d *Declaration) { d.Lookup.Indexes[0].Mode = "bogus" }, "lookup.indexes[0].mode"},
 		{"selector member", "tm_test_template.json", func(d *Declaration) { d.Lookup.Selectors[0].Presence = "bogus" }, "lookup.selectors[0].presence"},
+		{"ignored field type", "tm_test_tagged.json", func(d *Declaration) {
+			d.Lookup.IgnoredFields = []QueryMember{{Field: "ignored", Type: "bogus"}}
+		}, "lookup.ignored_fields[0].type"},
 		{"list all member", "tm_test_tagged.json", func(d *Declaration) { d.Lookup.ListAll.Mode = "bogus" }, "lookup.list_all.mode"},
 		{"paging member", "tm_test_tagged.json", func(d *Declaration) {
 			d.Lookup.Paging = &Paging{LimitField: "limit", OffsetField: "offset", Default: 1, Max: 2, Coerce: "bogus"}

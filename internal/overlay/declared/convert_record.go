@@ -15,7 +15,7 @@ type recordValue struct {
 }
 
 func convertTypedRecord(capture Capture, memberMatch MemberMatch, source []byte) (json.RawMessage, error) {
-	if len(source) > maxCaptureJSON || !utf8.Valid(source) {
+	if !utf8.Valid(source) {
 		return nil, conversionFailure("typed_record")
 	}
 	trimmed := bytes.TrimSpace(source)
@@ -94,7 +94,7 @@ func applyRecordMember(value *recordValue, typ string, raw json.RawMessage) erro
 		} else if err := decodeStrict(raw, &number); err != nil {
 			return conversionFailure("typed_record")
 		}
-		if _, err := strconv.ParseFloat(number.String(), 64); err != nil || !json.Valid([]byte(number.String())) {
+		if len(number.String()) > maxCaptureJSON || !validJSONNumberLiteral(number.String()) {
 			return conversionFailure("typed_record")
 		}
 		value.number = &number
@@ -104,6 +104,52 @@ func applyRecordMember(value *recordValue, typ string, raw json.RawMessage) erro
 		return conversionFailure("typed_record")
 	}
 	return nil
+}
+
+func validJSONNumberLiteral(value string) bool {
+	if value == "" {
+		return false
+	}
+	i := 0
+	if value[i] == '-' {
+		i++
+		if i == len(value) {
+			return false
+		}
+	}
+	if value[i] == '0' {
+		i++
+	} else if value[i] >= '1' && value[i] <= '9' {
+		for i < len(value) && value[i] >= '0' && value[i] <= '9' {
+			i++
+		}
+	} else {
+		return false
+	}
+	if i < len(value) && value[i] == '.' {
+		i++
+		start := i
+		for i < len(value) && value[i] >= '0' && value[i] <= '9' {
+			i++
+		}
+		if i == start {
+			return false
+		}
+	}
+	if i < len(value) && (value[i] == 'e' || value[i] == 'E') {
+		i++
+		if i < len(value) && (value[i] == '+' || value[i] == '-') {
+			i++
+		}
+		start := i
+		for i < len(value) && value[i] >= '0' && value[i] <= '9' {
+			i++
+		}
+		if i == start {
+			return false
+		}
+	}
+	return i == len(value)
 }
 
 func marshalTypedRecord(fields []TypedRecordField, values []recordValue) (json.RawMessage, error) {

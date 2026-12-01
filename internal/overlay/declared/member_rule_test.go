@@ -192,7 +192,7 @@ func TestSelectorsDeclareTheirJSONType(t *testing.T) {
 		}
 	}
 	runMemberEdits(t, []memberEdit{
-		{"missing", selector(func(s map[string]any) { delete(s, "type") }), `has invalid type ""`},
+		{"missing", selector(func(s map[string]any) { delete(s, "type") }), "query field has invalid type"},
 		{"integer for text", selector(func(s map[string]any) { s["type"] = "integer" }), "selector type must be string"},
 		{"array for scalar", selector(func(s map[string]any) { s["type"] = "array" }), "selector type must be string"},
 		{"integer for numeric", numeric("integer"), ""},

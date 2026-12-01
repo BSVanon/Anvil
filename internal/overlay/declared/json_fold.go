@@ -87,19 +87,19 @@ type queryMembers map[string]string
 
 func (members queryMembers) add(name, typ string) error {
 	if name == "" || len(name) > maxJSONKeyBytes {
-		return fail(CodeInvalid, "query field names must be 1..%d bytes", maxJSONKeyBytes)
+		return fail(CodeInvalid, "query field names must be 1..value bytes")
 	}
 	switch typ {
 	case "string", "integer", "json", "array":
 	default:
-		return fail(CodeInvalid, "query field %q has invalid type %q", name, typ)
+		return fail(CodeInvalid, "query field has invalid type")
 	}
 	folded := jsonFold(name)
 	if previous, duplicate := members[folded]; duplicate {
 		if previous == name {
-			return fail(CodeInvalid, "query field %q is duplicated", name)
+			return fail(CodeInvalid, "query field value is duplicated")
 		}
-		return fail(CodeInvalid, "query field %q duplicates %q under case folding", name, previous)
+		return fail(CodeInvalid, "query field value duplicates value under case folding")
 	}
 	members[folded] = name
 	return nil

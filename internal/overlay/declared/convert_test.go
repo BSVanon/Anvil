@@ -56,6 +56,19 @@ func TestConvertCaptureValueEveryType(t *testing.T) {
 	}
 }
 
+func TestTypedRecordNumberKeepsOutOfRangeLiteral(t *testing.T) {
+	capture := Capture{Type: "typed_record", Fields: []TypedRecordField{{Name: "n", Type: "number"}}}
+	for _, source := range [][]byte{[]byte(`{"n":1e999}`), []byte(`{"n":"1e999"}`)} {
+		converted, err := ConvertCaptureValue(capture, MemberMatchExact, source)
+		if err != nil {
+			t.Fatalf("ConvertCaptureValue(%s): %v", source, err)
+		}
+		if got, want := string(converted.JSON), `{"n":1e999}`; got != want {
+			t.Fatalf("converted JSON = %s, want %s", got, want)
+		}
+	}
+}
+
 func validCertificateJSON(t *testing.T, encodedKey []byte) []byte {
 	t.Helper()
 	key, err := ec.ParsePubKey(encodedKey)

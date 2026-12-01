@@ -13,19 +13,19 @@ func validateCaptures(ctx validationContext, set CaptureSet, script scriptInfo, 
 		named := &set[i]
 		captureCtx := ctx.at(i)
 		if !captureNameRE.MatchString(named.Name) {
-			return nil, captureCtx.fail(CodeInvalid, "capture name %q is invalid", named.Name)
+			return nil, captureCtx.fail(CodeInvalid, "capture name value is invalid")
 		}
 		if _, duplicate := captures[named.Name]; duplicate {
-			return nil, captureCtx.fail(CodeInvalid, "capture name %q is duplicated", named.Name)
+			return nil, captureCtx.fail(CodeInvalid, "capture name value is duplicated")
 		}
 		if _, valid := captureTypes[named.Capture.Type]; !valid {
-			return nil, captureCtx.at("type").fail(CodeInvalid, "capture %q has unknown type %q", named.Name, named.Capture.Type)
+			return nil, captureCtx.at("type").fail(CodeInvalid, "capture value has unknown type value")
 		}
 		if named.Capture.Normalize == "" {
 			named.Capture.Normalize = "none"
 		}
 		if !validNormalize(named.Capture.Normalize) || (named.Capture.Normalize != "none" && named.Capture.Type != "utf8") {
-			return nil, captureCtx.at("normalize").fail(CodeInvalid, "capture %q normalize requires utf8 and a supported mode", named.Name)
+			return nil, captureCtx.at("normalize").fail(CodeInvalid, "capture value normalize requires utf8 and a supported mode")
 		}
 		if err := validateTypedRecordFields(captureCtx, named.Name, named.Capture); err != nil {
 			return nil, err
@@ -35,7 +35,7 @@ func validateCaptures(ctx validationContext, set CaptureSet, script scriptInfo, 
 		}
 		if named.Capture.Default != nil {
 			if !named.Capture.Optional {
-				return nil, captureCtx.at("default").fail(CodeInvalid, "capture %q default requires optional=true", named.Name)
+				return nil, captureCtx.at("default").fail(CodeInvalid, "capture value default requires optional=true")
 			}
 			if err := validateTypedLiteral(captureCtx.at("default"), *named.Capture.Default, named.Capture.Type, "capture default"); err != nil {
 				return nil, err
@@ -57,7 +57,7 @@ func validateCaptures(ctx validationContext, set CaptureSet, script scriptInfo, 
 		}
 		if named.Capture.From.Literal != nil && named.Capture.From.Literal.Number != nil {
 			if err := validateNumberForType(captureCtx.at("from", "literal"), *named.Capture.From.Literal.Number, named.Capture.Type); err != nil {
-				return nil, captureCtx.at("from", "literal").fail(errorCode(err), "capture %q literal: %v", named.Name, messageOf(err))
+				return nil, captureCtx.at("from", "literal").fail(errorCode(err), "capture value literal: value")
 			}
 		}
 		nestedDepth := 0
@@ -66,7 +66,7 @@ func validateCaptures(ctx validationContext, set CaptureSet, script scriptInfo, 
 			if named.Capture.From.NestedTemplate != nil {
 				nestedDepth++
 				if nestedDepth > maxNestedTemplateChain {
-					return nil, captureCtx.at("from", "nested_template").fail(CodeCapExceeded, "nested_template chain cap is %d", maxNestedTemplateChain)
+					return nil, captureCtx.at("from", "nested_template").fail(CodeCapExceeded, "nested_template chain cap is value")
 				}
 			}
 		}
@@ -108,57 +108,57 @@ func validateCaptureSource(ctx validationContext, name string, source CaptureSou
 		forms++
 	}
 	if forms != 1 {
-		return lengthRange{}, false, "", ctx.fail(CodeInvalid, "capture %q source must select exactly one form", name)
+		return lengthRange{}, false, "", ctx.fail(CodeInvalid, "capture value source must select exactly one form")
 	}
 	if source.Field != nil {
 		if source.Range != nil || source.JSONPath != nil || source.NestedTemplate != nil || source.Delimited != nil {
-			return lengthRange{}, false, "", ctx.at("field").fail(CodeInvalid, "capture %q field source has extra fields", name)
+			return lengthRange{}, false, "", ctx.at("field").fail(CodeInvalid, "capture value field source has extra fields")
 		}
 		if *source.Field < -maxFields || *source.Field >= maxFields {
-			return lengthRange{}, false, "", ctx.at("field").fail(CodeCapExceeded, "field index cap is %d", maxFields)
+			return lengthRange{}, false, "", ctx.at("field").fail(CodeCapExceeded, "field index cap is value")
 		}
 		if !script.hasFields || !fieldGuaranteed(*source.Field, script.fieldsMin) {
-			return lengthRange{}, false, "", ctx.at("field").fail(CodeInvalid, "capture %q references unavailable field %d", name, *source.Field)
+			return lengthRange{}, false, "", ctx.at("field").fail(CodeInvalid, "capture value references unavailable field value")
 		}
 		return lengthRange{}, true, "bytes", nil
 	}
 	if source.Slot != nil {
 		if source.Range != nil || source.JSONPath != nil || source.NestedTemplate != nil || source.Delimited != nil {
-			return lengthRange{}, false, "", ctx.at("slot").fail(CodeInvalid, "capture %q slot source has extra fields", name)
+			return lengthRange{}, false, "", ctx.at("slot").fail(CodeInvalid, "capture value slot source has extra fields")
 		}
 		length, exists := script.slots[*source.Slot]
 		if !exists {
-			return lengthRange{}, false, "", ctx.at("slot").fail(CodeInvalid, "capture %q references unknown slot %q", name, *source.Slot)
+			return lengthRange{}, false, "", ctx.at("slot").fail(CodeInvalid, "capture value references unknown slot value")
 		}
 		return length, true, "bytes", nil
 	}
 	if source.LockingKey != nil {
 		if !*source.LockingKey || source.Range != nil || source.JSONPath != nil || source.NestedTemplate != nil || source.Delimited != nil || !script.locking {
-			return lengthRange{}, false, "", ctx.at("locking_key").fail(CodeInvalid, "capture %q locking_key is unavailable", name)
+			return lengthRange{}, false, "", ctx.at("locking_key").fail(CodeInvalid, "capture value locking_key is unavailable")
 		}
 		return lengthRange{known: true, min: 33, max: 33}, true, "bytes", nil
 	}
 	if source.Satoshis != nil {
 		if !*source.Satoshis || source.Range != nil || source.JSONPath != nil || source.NestedTemplate != nil || source.Delimited != nil {
-			return lengthRange{}, false, "", ctx.at("satoshis").fail(CodeInvalid, "capture %q has invalid satoshis source", name)
+			return lengthRange{}, false, "", ctx.at("satoshis").fail(CodeInvalid, "capture value has invalid satoshis source")
 		}
 		return lengthRange{}, false, "number", nil
 	}
 	if source.Script != nil {
 		if !*source.Script || source.Range != nil || source.JSONPath != nil || source.NestedTemplate != nil || source.Delimited != nil {
-			return lengthRange{}, false, "", ctx.at("script").fail(CodeInvalid, "capture %q has invalid script source", name)
+			return lengthRange{}, false, "", ctx.at("script").fail(CodeInvalid, "capture value has invalid script source")
 		}
 		return lengthRange{}, true, "bytes", nil
 	}
 	if source.AdmitIndex != nil {
 		if !*source.AdmitIndex || source.Range != nil || source.JSONPath != nil || source.NestedTemplate != nil || source.Delimited != nil || (admit.Output != "self" && admit.Output != "offset") {
-			return lengthRange{}, false, "", ctx.at("admit_index").fail(CodeInvalid, "capture %q has invalid admit_index source", name)
+			return lengthRange{}, false, "", ctx.at("admit_index").fail(CodeInvalid, "capture value has invalid admit_index source")
 		}
 		return lengthRange{}, false, "number", nil
 	}
 	if source.Literal != nil {
 		if source.Range != nil || source.JSONPath != nil || source.NestedTemplate != nil || source.Delimited != nil {
-			return lengthRange{}, false, "", ctx.at("literal").fail(CodeInvalid, "capture %q literal source has extra fields", name)
+			return lengthRange{}, false, "", ctx.at("literal").fail(CodeInvalid, "capture value literal source has extra fields")
 		}
 		if source.Literal.String != nil && source.Literal.Number == nil {
 			length := uint64(len(*source.Literal.String))
@@ -167,33 +167,33 @@ func validateCaptureSource(ctx validationContext, name string, source CaptureSou
 		if source.Literal.Number != nil && source.Literal.String == nil {
 			return lengthRange{}, false, "number", nil
 		}
-		return lengthRange{}, false, "", ctx.at("literal").fail(CodeInvalid, "capture %q literal must be one string or number", name)
+		return lengthRange{}, false, "", ctx.at("literal").fail(CodeInvalid, "capture value literal must be one string or number")
 	}
 
 	previous, exists := earlier[*source.Capture]
 	if !exists {
-		return lengthRange{}, false, "", ctx.at("capture").fail(CodeInvalid, "capture %q references non-earlier capture %q", name, *source.Capture)
+		return lengthRange{}, false, "", ctx.at("capture").fail(CodeInvalid, "capture value references non-earlier capture value")
 	}
 	if count(source.Range != nil, source.JSONPath != nil, source.NestedTemplate != nil, source.Delimited != nil) != 1 {
-		return lengthRange{}, false, "", ctx.at("capture").fail(CodeInvalid, "capture %q requires exactly one of range, json_path, nested_template, or delimited", name)
+		return lengthRange{}, false, "", ctx.at("capture").fail(CodeInvalid, "capture value requires exactly one of range, json_path, nested_template, or delimited")
 	}
 	if source.Range != nil {
 		if !bytesLike(previous.typ) {
-			return lengthRange{}, false, "", ctx.at("range").fail(CodeInvalid, "capture %q range source %q is not bytes-like", name, *source.Capture)
+			return lengthRange{}, false, "", ctx.at("range").fail(CodeInvalid, "capture value range source value is not bytes-like")
 		}
 		rangeValue := *source.Range
 		if len(rangeValue) != 2 || rangeValue[0] < 0 || rangeValue[1] < rangeValue[0] {
-			return lengthRange{}, false, "", ctx.at("range").fail(CodeInvalid, "capture %q range must be [start,end] with 0 <= start <= end", name)
+			return lengthRange{}, false, "", ctx.at("range").fail(CodeInvalid, "capture value range must be [start,end] with 0 <= start <= end")
 		}
 		if previous.length.known && uint64(rangeValue[1]) > previous.length.min {
-			return lengthRange{}, false, "", ctx.at("range").fail(CodeInvalid, "capture %q range is not available for every source value", name)
+			return lengthRange{}, false, "", ctx.at("range").fail(CodeInvalid, "capture value range is not available for every source value")
 		}
 		length := uint64(rangeValue[1] - rangeValue[0])
 		return lengthRange{known: true, min: length, max: length}, true, "bytes", nil
 	}
 	if source.NestedTemplate != nil {
 		if !bytesLike(previous.typ) {
-			return lengthRange{}, false, "", ctx.at("nested_template").fail(CodeInvalid, "capture %q nested_template source %q is not bytes-like", name, *source.Capture)
+			return lengthRange{}, false, "", ctx.at("nested_template").fail(CodeInvalid, "capture value nested_template source value is not bytes-like")
 		}
 		if source.NestedTemplate.Trailing == "" {
 			source.NestedTemplate.Trailing = "none"
@@ -207,42 +207,42 @@ func validateCaptureSource(ctx validationContext, name string, source CaptureSou
 		}
 		length, exists := nested.slots[name]
 		if !exists {
-			return lengthRange{}, false, "", ctx.at("nested_template", "parts").fail(CodeInvalid, "nested_template must bind slot %q", name)
+			return lengthRange{}, false, "", ctx.at("nested_template", "parts").fail(CodeInvalid, "nested_template must bind slot value")
 		}
 		return length, true, "bytes", nil
 	}
 	if source.Delimited != nil {
 		if !bytesLike(previous.typ) {
-			return lengthRange{}, false, "", ctx.at("delimited").fail(CodeInvalid, "capture %q delimited source %q is not bytes-like", name, *source.Capture)
+			return lengthRange{}, false, "", ctx.at("delimited").fail(CodeInvalid, "capture value delimited source value is not bytes-like")
 		}
 		start, startErr := decodeLowerHex(source.Delimited.StartHex)
 		end, endErr := decodeLowerHex(source.Delimited.EndHex)
 		if startErr != nil || endErr != nil || len(start) == 0 || len(end) == 0 {
-			return lengthRange{}, false, "", ctx.at("delimited", "start_hex").fail(CodeInvalid, "capture %q delimited markers must be non-empty lowercase hex", name)
+			return lengthRange{}, false, "", ctx.at("delimited", "start_hex").fail(CodeInvalid, "capture value delimited markers must be non-empty lowercase hex")
 		}
 		if len(start) > maxDelimiterBytes || len(end) > maxDelimiterBytes {
-			return lengthRange{}, false, "", ctx.at("delimited", "start_hex").fail(CodeCapExceeded, "delimited marker bytes cap is %d", maxDelimiterBytes)
+			return lengthRange{}, false, "", ctx.at("delimited", "start_hex").fail(CodeCapExceeded, "delimited marker bytes cap is value")
 		}
 		if source.Delimited.MaxScan == 0 || source.Delimited.MaxScan > maxPartLength {
-			return lengthRange{}, false, "", ctx.at("delimited", "max_scan").fail(CodeCapExceeded, "delimited max_scan cap is %d", maxPartLength)
+			return lengthRange{}, false, "", ctx.at("delimited", "max_scan").fail(CodeCapExceeded, "delimited max_scan cap is value")
 		}
 		if source.Delimited.Search != "bytes" && source.Delimited.Search != "hex_text" {
-			return lengthRange{}, false, "", ctx.at("delimited", "search").fail(CodeInvalid, "capture %q delimited search must be bytes or hex_text", name)
+			return lengthRange{}, false, "", ctx.at("delimited", "search").fail(CodeInvalid, "capture value delimited search must be bytes or hex_text")
 		}
 		return lengthRange{known: true, max: source.Delimited.MaxScan}, true, "bytes", nil
 	}
 	if previous.typ != "json" && previous.typ != "json_any" && previous.typ != "typed_record" {
-		return lengthRange{}, false, "", ctx.at("json_path").fail(CodeInvalid, "capture %q json_path source %q is not json", name, *source.Capture)
+		return lengthRange{}, false, "", ctx.at("json_path").fail(CodeInvalid, "capture value json_path source value is not json")
 	}
 	if len(*source.JSONPath) > maxJSONPathDepth {
-		return lengthRange{}, false, "", ctx.at("json_path").fail(CodeCapExceeded, "json_path depth cap is %d", maxJSONPathDepth)
+		return lengthRange{}, false, "", ctx.at("json_path").fail(CodeCapExceeded, "json_path depth cap is value")
 	}
 	if len(*source.JSONPath) == 0 {
-		return lengthRange{}, false, "", ctx.at("json_path").fail(CodeInvalid, "capture %q json_path must not be empty", name)
+		return lengthRange{}, false, "", ctx.at("json_path").fail(CodeInvalid, "capture value json_path must not be empty")
 	}
 	for i, element := range *source.JSONPath {
 		if element.Index != nil && *element.Index < 0 {
-			return lengthRange{}, false, "", ctx.at("json_path", i).fail(CodeInvalid, "capture %q json_path indexes must be non-negative", name)
+			return lengthRange{}, false, "", ctx.at("json_path", i).fail(CodeInvalid, "capture value json_path indexes must be non-negative")
 		}
 	}
 	return lengthRange{}, false, "json_value", nil
@@ -250,10 +250,10 @@ func validateCaptureSource(ctx validationContext, name string, source CaptureSou
 
 func applyCaptureLength(ctx validationContext, name string, capture Capture, source lengthRange, byteSource bool) (lengthRange, error) {
 	if capture.Len != nil && (capture.LenMin != nil || capture.LenMax != nil) {
-		return lengthRange{}, ctx.at("len").fail(CodeInvalid, "capture %q len cannot be combined with len_min or len_max", name)
+		return lengthRange{}, ctx.at("len").fail(CodeInvalid, "capture value len cannot be combined with len_min or len_max")
 	}
 	if (capture.Len != nil || capture.LenMin != nil || capture.LenMax != nil) && !byteSource {
-		return lengthRange{}, ctx.at("len").fail(CodeInvalid, "capture %q length modifiers require a byte source", name)
+		return lengthRange{}, ctx.at("len").fail(CodeInvalid, "capture value length modifiers require a byte source")
 	}
 	if capture.Len != nil {
 		return intersectLength(ctx.at("len"), name, source, *capture.Len, *capture.Len)
@@ -270,7 +270,7 @@ func applyCaptureLength(ctx validationContext, name string, capture Capture, sou
 		maximum = *capture.LenMax
 	}
 	if minimum > maximum {
-		return lengthRange{}, ctx.at("len_min").fail(CodeInvalid, "capture %q len_min exceeds len_max", name)
+		return lengthRange{}, ctx.at("len_min").fail(CodeInvalid, "capture value len_min exceeds len_max")
 	}
 	return intersectLength(ctx.at("len_min"), name, source, minimum, maximum)
 }
@@ -285,26 +285,26 @@ func intersectLength(ctx validationContext, name string, source lengthRange, min
 		}
 	}
 	if minimum > maximum {
-		return lengthRange{}, ctx.fail(CodeInvalid, "capture %q length constraint cannot match its source", name)
+		return lengthRange{}, ctx.fail(CodeInvalid, "capture value length constraint cannot match its source")
 	}
 	return lengthRange{known: true, min: minimum, max: maximum}, nil
 }
 
 func validateCaptureType(ctx validationContext, name, typ, sourceKind string, length lengthRange) error {
 	if sourceKind == "number" && !numericType(typ) {
-		return ctx.fail(CodeInvalid, "capture %q satoshis source requires a numeric type", name)
+		return ctx.fail(CodeInvalid, "capture value satoshis source requires a numeric type")
 	}
 	if sourceKind == "json_value" && typ == "typed_record" {
-		return ctx.fail(CodeInvalid, "capture %q typed_record cannot read a json_path value", name)
+		return ctx.fail(CodeInvalid, "capture value typed_record cannot read a json_path value")
 	}
 	if typ == "uint_le" && length.known && (length.min < 1 || length.max > 8) {
-		return ctx.fail(CodeInvalid, "capture %q uint_le source must be 1..8 bytes", name)
+		return ctx.fail(CodeInvalid, "capture value uint_le source must be 1..8 bytes")
 	}
 	if typ == "pubkey" && length.known && (length.min > 33 || length.max < 33) {
-		return ctx.fail(CodeInvalid, "capture %q pubkey source cannot be 33 bytes", name)
+		return ctx.fail(CodeInvalid, "capture value pubkey source cannot be 33 bytes")
 	}
 	if typ == "p2pkh_address" && (!length.known || length.min != 20 || length.max != 20) {
-		return ctx.fail(CodeInvalid, "capture %q p2pkh_address source must be exactly 20 bytes", name)
+		return ctx.fail(CodeInvalid, "capture value p2pkh_address source must be exactly 20 bytes")
 	}
 	return nil
 }

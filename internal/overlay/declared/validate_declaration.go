@@ -44,25 +44,25 @@ func validateDeclaration(ctx validationContext, d *Declaration) error {
 		return ctx.at("member_match").fail(CodeInvalid, "member_match must be exact or case_fold")
 	}
 	if !managerNameRE.MatchString(d.Manager) || len(d.Manager) > 50 {
-		return ctx.at("manager").fail(CodeBadName, "manager %q does not follow BRC-87", d.Manager)
+		return ctx.at("manager").fail(CodeBadName, "manager value does not follow BRC-87")
 	}
 	if !serviceNameRE.MatchString(d.Service) || len(d.Service) > 50 {
-		return ctx.at("service").fail(CodeBadName, "service %q does not follow BRC-87", d.Service)
+		return ctx.at("service").fail(CodeBadName, "service value does not follow BRC-87")
 	}
 	if d.Version == "" || len(d.Version) > maxMetadataString {
-		return ctx.at("version").fail(CodeInvalid, "version must be 1..%d bytes", maxMetadataString)
+		return ctx.at("version").fail(CodeInvalid, "version must be 1..value bytes")
 	}
 	if d.Documentation == "" {
 		return ctx.at("documentation").fail(CodeInvalid, "documentation is required")
 	}
 	if len(d.Documentation) > maxDocumentation {
-		return ctx.at("documentation").fail(CodeCapExceeded, "documentation cap is %d bytes", maxDocumentation)
+		return ctx.at("documentation").fail(CodeCapExceeded, "documentation cap is value bytes")
 	}
 	if err := validateMetadata(ctx.at("metadata"), d.Metadata); err != nil {
 		return err
 	}
 	if len(d.Admission.Rules) > maxRules {
-		return ctx.at("admission", "rules").fail(CodeCapExceeded, "rules cap is %d", maxRules)
+		return ctx.at("admission", "rules").fail(CodeCapExceeded, "rules cap is value")
 	}
 	if len(d.Admission.Rules) == 0 {
 		return ctx.at("admission", "rules").fail(CodeInvalid, "admission.rules must not be empty")
@@ -82,23 +82,23 @@ func validateDeclaration(ctx validationContext, d *Declaration) error {
 		rule := &d.Admission.Rules[i]
 		totalCaptures += len(rule.Captures)
 		if totalCaptures > maxTotalCaptures {
-			return ctx.at("admission", "rules", i, "captures").fail(CodeCapExceeded, "captures across all rules cap is %d", maxTotalCaptures)
+			return ctx.at("admission", "rules", i, "captures").fail(CodeCapExceeded, "captures across all rules cap is value")
 		}
 		totalChecks += len(rule.Checks)
 		if totalChecks > maxTotalChecks {
-			return ctx.at("admission", "rules", i, "checks").fail(CodeCapExceeded, "checks across all rules cap is %d", maxTotalChecks)
+			return ctx.at("admission", "rules", i, "checks").fail(CodeCapExceeded, "checks across all rules cap is value")
 		}
 		for _, named := range rule.Captures {
 			if named.Capture.Type == "json" || named.Capture.Type == "json_any" || named.Capture.Type == "typed_record" {
 				jsonCaptures++
 				if jsonCaptures > maxJSONCaptures {
-					return ctx.at("admission", "rules", i, "captures").fail(CodeCapExceeded, "json-decoding captures across all rules cap is %d", maxJSONCaptures)
+					return ctx.at("admission", "rules", i, "captures").fail(CodeCapExceeded, "json-decoding captures across all rules cap is value")
 				}
 			}
 			if named.Capture.From.JSONPath != nil {
 				jsonPathSteps += len(*named.Capture.From.JSONPath)
 				if jsonPathSteps > maxJSONPathSteps {
-					return ctx.at("admission", "rules", i, "captures").fail(CodeCapExceeded, "json_path steps across all captures cap is %d", maxJSONPathSteps)
+					return ctx.at("admission", "rules", i, "captures").fail(CodeCapExceeded, "json_path steps across all captures cap is value")
 				}
 			}
 		}
@@ -106,15 +106,15 @@ func validateDeclaration(ctx validationContext, d *Declaration) error {
 			if check.Op == "brc42_signature" || check.Op == "brc52_certificate" {
 				cryptoChecks++
 				if cryptoChecks > maxCryptoChecks {
-					return ctx.at("admission", "rules", i, "checks").fail(CodeCapExceeded, "crypto checks across all rules cap is %d", maxCryptoChecks)
+					return ctx.at("admission", "rules", i, "checks").fail(CodeCapExceeded, "crypto checks across all rules cap is value")
 				}
 			}
 		}
 		if !ruleNameRE.MatchString(rule.Name) {
-			return ctx.at("admission", "rules", i, "name").fail(CodeInvalid, "rule %d name must match [a-z0-9_]{1,32}", i)
+			return ctx.at("admission", "rules", i, "name").fail(CodeInvalid, "rule value name must match [a-z0-9_]{1,32}")
 		}
 		if _, exists := ruleNames[rule.Name]; exists {
-			return ctx.at("admission", "rules", i, "name").fail(CodeInvalid, "rule name %q is duplicated", rule.Name)
+			return ctx.at("admission", "rules", i, "name").fail(CodeInvalid, "rule name value is duplicated")
 		}
 		ruleNames[rule.Name] = struct{}{}
 		captures, err := validateRule(ctx.at("admission", "rules", i), rule, d.MemberMatch)
@@ -123,7 +123,7 @@ func validateDeclaration(ctx validationContext, d *Declaration) error {
 		}
 		for name, info := range captures {
 			if previous, exists := allCaptures[name]; exists && (previous.typ != info.typ || previous.normalize != info.normalize) {
-				return ctx.at("admission", "rules", i, "captures").fail(CodeInvalid, "capture %q has inconsistent type or normalization across rules", name)
+				return ctx.at("admission", "rules", i, "captures").fail(CodeInvalid, "capture value has inconsistent type or normalization across rules")
 			}
 			allCaptures[name] = info
 		}
@@ -154,10 +154,10 @@ func validateMetadata(ctx validationContext, m Metadata) error {
 	}
 	for _, item := range stringsToCheck {
 		if (item.required || item.name == "version") && item.value == "" {
-			return ctx.at(item.name).fail(CodeInvalid, "metadata.%s is required", item.name)
+			return ctx.at(item.name).fail(CodeInvalid, "metadata.value is required")
 		}
 		if len(item.value) > maxMetadataString {
-			return ctx.at(item.name).fail(CodeCapExceeded, "metadata string cap is %d bytes (%s)", maxMetadataString, item.name)
+			return ctx.at(item.name).fail(CodeCapExceeded, "metadata string cap is value bytes (value)")
 		}
 	}
 	for _, item := range []struct {
@@ -168,11 +168,11 @@ func validateMetadata(ctx validationContext, m Metadata) error {
 			continue
 		}
 		if len(*item.value) > maxMetadataURL {
-			return ctx.at(item.name).fail(CodeCapExceeded, "metadata URL cap is %d bytes (%s)", maxMetadataURL, item.name)
+			return ctx.at(item.name).fail(CodeCapExceeded, "metadata URL cap is value bytes (value)")
 		}
 		parsed, err := url.Parse(*item.value)
 		if err != nil || parsed.Scheme != "https" || parsed.Host == "" {
-			return ctx.at(item.name).fail(CodeInvalid, "metadata.%s must be an absolute https URL", item.name)
+			return ctx.at(item.name).fail(CodeInvalid, "metadata.value must be an absolute https URL")
 		}
 	}
 	return nil
@@ -189,7 +189,7 @@ func validateRule(ctx validationContext, rule *Rule, memberMatch MemberMatch) (m
 		}
 	}
 	if len(rule.Captures) > maxCaptures {
-		return nil, ctx.at("captures").fail(CodeCapExceeded, "captures per rule cap is %d", maxCaptures)
+		return nil, ctx.at("captures").fail(CodeCapExceeded, "captures per rule cap is value")
 	}
 	if rule.Captures == nil {
 		return nil, ctx.at("captures").fail(CodeInvalid, "captures is required (use an empty object when none are needed)")
@@ -202,7 +202,7 @@ func validateRule(ctx validationContext, rule *Rule, memberMatch MemberMatch) (m
 		return nil, err
 	}
 	if len(rule.Checks) > maxChecks {
-		return nil, ctx.at("checks").fail(CodeCapExceeded, "checks per rule cap is %d", maxChecks)
+		return nil, ctx.at("checks").fail(CodeCapExceeded, "checks per rule cap is value")
 	}
 	if rule.Checks == nil {
 		return nil, ctx.at("checks").fail(CodeInvalid, "checks is required (use an empty array when none are needed)")

@@ -31,8 +31,8 @@ type Error struct {
 
 func (e *Error) Error() string { return fmt.Sprintf("%s: %s", e.Code, e.Message) }
 
-func fail(code Code, format string, args ...any) error {
-	return &Error{Code: code, Message: fmt.Sprintf(format, args...)}
+func fail(code Code, message string) error {
+	return &Error{Code: code, Message: message}
 }
 
 const maxErrorLocationBytes = 256
@@ -50,8 +50,8 @@ func (c validationContext) at(segments ...any) validationContext {
 	return next
 }
 
-func (c validationContext) fail(code Code, format string, args ...any) error {
-	return atLocation(fail(code, format, args...), c.segments...)
+func (c validationContext) fail(code Code, message string) error {
+	return atLocation(fail(code, message), c.segments...)
 }
 
 func (c validationContext) wrap(err error) error {

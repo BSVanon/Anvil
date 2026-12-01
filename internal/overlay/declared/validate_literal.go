@@ -10,26 +10,26 @@ import (
 func validateTypedLiteral(ctx validationContext, literal TypedLiteral, typ, context string) error {
 	forms := count(literal.Hex != nil, literal.Str != nil, literal.Num != nil, len(literal.JSON) != 0)
 	if forms != 1 {
-		return ctx.fail(CodeInvalid, "%s must select exactly one of hex, str, num, or json", context)
+		return ctx.fail(CodeInvalid, "value must select exactly one of hex, str, num, or json")
 	}
 	if literal.Hex != nil {
 		if typ != "" && !typedLiteralHexType(typ) {
-			return ctx.at("hex").fail(CodeInvalid, "%s hex does not match capture type %q", context, typ)
+			return ctx.at("hex").fail(CodeInvalid, "value hex does not match capture type value")
 		}
 		if _, err := decodeLowerHex(*literal.Hex); err != nil {
-			return ctx.at("hex").fail(CodeInvalid, "%s hex must be lowercase hex", context)
+			return ctx.at("hex").fail(CodeInvalid, "value hex must be lowercase hex")
 		}
 		return nil
 	}
 	if literal.Str != nil {
 		if typ != "" && !stringType(typ) && typ != "uint_string" {
-			return ctx.at("str").fail(CodeInvalid, "%s str does not match capture type %q", context, typ)
+			return ctx.at("str").fail(CodeInvalid, "value str does not match capture type value")
 		}
 		return nil
 	}
 	if literal.Num != nil {
 		if typ != "" && !numericType(typ) && typ != "uint_text" {
-			return ctx.at("num").fail(CodeInvalid, "%s num does not match capture type %q", context, typ)
+			return ctx.at("num").fail(CodeInvalid, "value num does not match capture type value")
 		}
 		numberType := typ
 		if numberType == "" {
@@ -38,10 +38,10 @@ func validateTypedLiteral(ctx validationContext, literal TypedLiteral, typ, cont
 		return validateNumberForType(ctx.at("num"), *literal.Num, numberType)
 	}
 	if typ != "" && typ != "json" && typ != "json_any" && typ != "certificate" && typ != "wallet_protocol" {
-		return ctx.at("json").fail(CodeInvalid, "%s json does not match capture type %q", context, typ)
+		return ctx.at("json").fail(CodeInvalid, "value json does not match capture type value")
 	}
 	if len(literal.JSON) > maxCaptureJSON {
-		return ctx.at("json").fail(CodeCapExceeded, "json literal cap is %d bytes", maxCaptureJSON)
+		return ctx.at("json").fail(CodeCapExceeded, "json literal cap is value bytes")
 	}
 	if _, err := scanJSONFragment(literal.JSON, maxCaptureJSONDepth); err != nil {
 		return ctx.at("json").wrap(err)
@@ -49,12 +49,12 @@ func validateTypedLiteral(ctx validationContext, literal TypedLiteral, typ, cont
 	if typ == "json" {
 		trimmed := bytes.TrimSpace(literal.JSON)
 		if len(trimmed) == 0 || (trimmed[0] != '{' && trimmed[0] != '[') {
-			return ctx.at("json").fail(CodeInvalid, "%s json must be an object or array", context)
+			return ctx.at("json").fail(CodeInvalid, "value json must be an object or array")
 		}
 	}
 	var value any
 	if err := json.Unmarshal(literal.JSON, &value); err != nil {
-		return ctx.at("json").fail(CodeInvalid, "%s has invalid json", context)
+		return ctx.at("json").fail(CodeInvalid, "value has invalid json")
 	}
 	return nil
 }

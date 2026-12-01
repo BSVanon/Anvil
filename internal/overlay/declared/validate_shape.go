@@ -31,21 +31,21 @@ func validateASCIIShape(ctx validationContext, check *Check, captures map[string
 		return ctx.at("segments").fail(CodeInvalid, "ascii_shape segments must not be empty")
 	}
 	if len(segments) > maxShapeSegments {
-		return ctx.at("segments").fail(CodeCapExceeded, "ascii_shape segments cap is %d", maxShapeSegments)
+		return ctx.at("segments").fail(CodeCapExceeded, "ascii_shape segments cap is value")
 	}
 	for i, segment := range segments {
 		segmentCtx := ctx.at("segments", i)
 		if (segment.Class == nil) == (segment.Literal == nil) {
-			return segmentCtx.fail(CodeInvalid, "ascii_shape segment %d must select class or literal", i)
+			return segmentCtx.fail(CodeInvalid, "ascii_shape segment value must select class or literal")
 		}
 		if segment.Literal != nil {
 			if segment.LenMin != nil || segment.LenMax != nil || *segment.Literal == "" || !asciiString(*segment.Literal) {
-				return segmentCtx.at("literal").fail(CodeInvalid, "ascii_shape segment %d literal must be non-empty ASCII without lengths", i)
+				return segmentCtx.at("literal").fail(CodeInvalid, "ascii_shape segment value literal must be non-empty ASCII without lengths")
 			}
 			continue
 		}
 		if segment.LenMin == nil || segment.LenMax == nil {
-			return segmentCtx.at("class").fail(CodeInvalid, "ascii_shape segment %d class requires lengths", i)
+			return segmentCtx.at("class").fail(CodeInvalid, "ascii_shape segment value class requires lengths")
 		}
 		if err := validateShapeClass(segmentCtx, *segment.Class, *segment.LenMin, *segment.LenMax); err != nil {
 			return err
@@ -61,13 +61,13 @@ func validateShapeClass(ctx validationContext, class string, minimum, maximum ui
 	switch class {
 	case "hex", "decimal", "upper_alnum", "alnum":
 	default:
-		return ctx.at("class").fail(CodeInvalid, "ascii_shape class %q is invalid", class)
+		return ctx.at("class").fail(CodeInvalid, "ascii_shape class value is invalid")
 	}
 	if minimum > maximum {
 		return ctx.at("len_min").fail(CodeInvalid, "ascii_shape len_min exceeds len_max")
 	}
 	if maximum > maxPartLength {
-		return ctx.at("len_max").fail(CodeCapExceeded, "ascii_shape len_max cap is %d", maxPartLength)
+		return ctx.at("len_max").fail(CodeCapExceeded, "ascii_shape len_max cap is value")
 	}
 	return nil
 }

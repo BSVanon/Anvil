@@ -5,7 +5,7 @@ func validateLookup(ctx validationContext, lookup *Lookup, captures map[string]c
 		return ctx.fail(CodeInvalid, "lookup record, indexes, selectors, and exclusive are required")
 	}
 	if len(lookup.Record) > maxRecord {
-		return ctx.at("record").fail(CodeCapExceeded, "lookup.record cap is %d", maxRecord)
+		return ctx.at("record").fail(CodeCapExceeded, "lookup.record cap is value")
 	}
 	if err := validateCaptureNames(ctx.at("record"), "lookup.record", lookup.Record, captures); err != nil {
 		return err
@@ -15,7 +15,7 @@ func validateLookup(ctx validationContext, lookup *Lookup, captures map[string]c
 		return err
 	}
 	if len(lookup.Selectors) > maxSelectors {
-		return ctx.at("selectors").fail(CodeCapExceeded, "lookup.selectors cap is %d", maxSelectors)
+		return ctx.at("selectors").fail(CodeCapExceeded, "lookup.selectors cap is value")
 	}
 	queryFields := make(queryMembers)
 	firstGroups := make(map[string]int)
@@ -27,7 +27,7 @@ func validateLookup(ctx validationContext, lookup *Lookup, captures map[string]c
 		}
 		if selector.FirstGroup != nil {
 			if !captureNameRE.MatchString(*selector.FirstGroup) {
-				return selectorCtx.at("first_group").fail(CodeInvalid, "selector %q has invalid first_group", selector.Field)
+				return selectorCtx.at("first_group").fail(CodeInvalid, "selector value has invalid first_group")
 			}
 			firstGroups[*selector.FirstGroup]++
 		}
@@ -43,9 +43,9 @@ func validateLookup(ctx validationContext, lookup *Lookup, captures map[string]c
 	if lookup.Combine != "first" && lookup.Combine != "and" {
 		return ctx.at("combine").fail(CodeInvalid, "lookup.combine must be first or and")
 	}
-	for name, members := range firstGroups {
+	for _, members := range firstGroups {
 		if lookup.Combine != "and" || members < 2 {
-			return ctx.at("combine").fail(CodeInvalid, "first_group %q requires combine=and and at least two selectors", name)
+			return ctx.at("combine").fail(CodeInvalid, "first_group value requires combine=and and at least two selectors")
 		}
 	}
 	if lookup.RequireSelector == nil {
@@ -59,7 +59,7 @@ func validateLookup(ctx validationContext, lookup *Lookup, captures map[string]c
 
 func validateIndexes(ctx validationContext, values []Index, captures map[string]captureInfo) (map[string]Index, error) {
 	if len(values) > maxIndexes {
-		return nil, ctx.fail(CodeCapExceeded, "lookup.indexes cap is %d", maxIndexes)
+		return nil, ctx.fail(CodeCapExceeded, "lookup.indexes cap is value")
 	}
 	indexes := make(map[string]Index, len(values))
 	for i := range values {
@@ -73,26 +73,26 @@ func validateIndexes(ctx validationContext, values []Index, captures map[string]
 		}
 		capture, exists := captures[index.Capture]
 		if !exists {
-			return nil, indexCtx.at("capture").fail(CodeInvalid, "lookup index %q references unknown capture %q", index.Name, index.Capture)
+			return nil, indexCtx.at("capture").fail(CodeInvalid, "lookup index value references unknown capture value")
 		}
 		if index.Normalize == "" {
 			index.Normalize = capture.normalize
 		}
 		if !validNormalize(index.Normalize) || (index.Normalize != "none" && !stringType(capture.typ)) {
-			return nil, indexCtx.at("normalize").fail(CodeInvalid, "lookup index %q has invalid normalization", index.Name)
+			return nil, indexCtx.at("normalize").fail(CodeInvalid, "lookup index value has invalid normalization")
 		}
 		switch index.Mode {
 		case "exact":
 		case "lower":
 			if index.Normalize != "ascii_lower" && index.Normalize != "unicode_lower" {
-				return nil, indexCtx.at("normalize").fail(CodeInvalid, "lower index %q must name ascii_lower or unicode_lower", index.Name)
+				return nil, indexCtx.at("normalize").fail(CodeInvalid, "lower index value must name ascii_lower or unicode_lower")
 			}
 		case "multi":
 			if capture.typ != "json" && capture.typ != "json_any" {
-				return nil, indexCtx.at("mode").fail(CodeInvalid, "multi index %q requires a json or json_any capture", index.Name)
+				return nil, indexCtx.at("mode").fail(CodeInvalid, "multi index value requires a json or json_any capture")
 			}
 		default:
-			return nil, indexCtx.at("mode").fail(CodeInvalid, "lookup index %q has invalid mode %q", index.Name, index.Mode)
+			return nil, indexCtx.at("mode").fail(CodeInvalid, "lookup index value has invalid mode value")
 		}
 		indexes[index.Name] = *index
 	}
@@ -137,10 +137,10 @@ func validateSelector(ctx validationContext, selector *Selector, indexes map[str
 		seen := make(map[string]struct{}, len(selector.OutpointForms))
 		for i, form := range selector.OutpointForms {
 			if form != "underscore" && form != "dot" {
-				return ctx.at("outpoint_forms", i).fail(CodeInvalid, "outpoint form %q must be underscore or dot", form)
+				return ctx.at("outpoint_forms", i).fail(CodeInvalid, "outpoint form value must be underscore or dot")
 			}
 			if _, duplicate := seen[form]; duplicate {
-				return ctx.at("outpoint_forms", i).fail(CodeInvalid, "outpoint form %q is duplicated", form)
+				return ctx.at("outpoint_forms", i).fail(CodeInvalid, "outpoint form value is duplicated")
 			}
 			seen[form] = struct{}{}
 		}
@@ -154,7 +154,7 @@ func validateSelector(ctx validationContext, selector *Selector, indexes map[str
 	}
 	index, exists := indexes[*selector.Index]
 	if !exists {
-		return ctx.at("index").fail(CodeInvalid, "references unknown index %q", *selector.Index)
+		return ctx.at("index").fail(CodeInvalid, "references unknown index value")
 	}
 	if selector.Normalize != index.Normalize {
 		return ctx.at("normalize").fail(CodeInvalid, "selector normalize must equal its index normalize")
@@ -179,7 +179,16 @@ func validateSelector(ctx validationContext, selector *Selector, indexes map[str
 		return nil
 	}
 	if want := selectorJSONType(capture.typ); selector.Type != want {
-		return ctx.at("type").fail(CodeInvalid, "selector type must be %s for a %s capture", want, capture.typ)
+		switch want {
+		case "string":
+			return ctx.at("type").fail(CodeInvalid, "selector type must be string")
+		case "integer":
+			return ctx.at("type").fail(CodeInvalid, "selector type must be integer")
+		case "json":
+			return ctx.at("type").fail(CodeInvalid, "selector type must be json")
+		default:
+			return ctx.at("type").fail(CodeInvalid, "selector type is invalid")
+		}
 	}
 	if selector.MultiModeField != nil || index.Mode == "multi" {
 		return ctx.at("multi").fail(CodeInvalid, "scalar selector cannot use multi fields or a multi index")
@@ -191,10 +200,10 @@ func validateCaptureNames(ctx validationContext, field string, names []string, c
 	seen := make(map[string]struct{}, len(names))
 	for i, name := range names {
 		if _, exists := captures[name]; !exists {
-			return ctx.at(i).fail(CodeInvalid, "%s references unknown capture %q", field, name)
+			return ctx.at(i).fail(CodeInvalid, "value references unknown capture value")
 		}
 		if _, duplicate := seen[name]; duplicate {
-			return ctx.at(i).fail(CodeInvalid, "%s repeats capture %q", field, name)
+			return ctx.at(i).fail(CodeInvalid, "value repeats capture value")
 		}
 		seen[name] = struct{}{}
 	}

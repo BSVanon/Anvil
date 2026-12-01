@@ -69,7 +69,7 @@ func validateCheck(ctx validationContext, check *Check, captures map[string]capt
 			return ctx.at("values").fail(CodeInvalid, "in.values must not be empty")
 		}
 		if len(*check.Values) > maxInValues {
-			return ctx.at("values").fail(CodeCapExceeded, "in.values cap is %d", maxInValues)
+			return ctx.at("values").fail(CodeCapExceeded, "in.values cap is value")
 		}
 		for i, value := range *check.Values {
 			if value.Number != nil {
@@ -111,7 +111,7 @@ func validateCheck(ctx validationContext, check *Check, captures map[string]capt
 			return err
 		}
 		if check.Of == nil || len(*check.Of) == 0 {
-			return ctx.at("of").fail(CodeInvalid, "%s.of must not be empty", check.Op)
+			return ctx.at("of").fail(CodeInvalid, "value.of must not be empty")
 		}
 		if check.Op == "exactly_one_present" && len(*check.Of) < 2 {
 			return ctx.at("of").fail(CodeInvalid, "exactly_one_present.of requires at least two captures")
@@ -120,13 +120,13 @@ func validateCheck(ctx validationContext, check *Check, captures map[string]capt
 		for i, name := range *check.Of {
 			info, exists := captures[name]
 			if !exists {
-				return ctx.at("of", i).fail(CodeInvalid, "%s references unknown capture %q", check.Op, name)
+				return ctx.at("of", i).fail(CodeInvalid, "value references unknown capture value")
 			}
 			if !info.optional {
-				return ctx.at("of", i).fail(CodeInvalid, "%s capture %q is not optional", check.Op, name)
+				return ctx.at("of", i).fail(CodeInvalid, "value capture value is not optional")
 			}
 			if _, duplicate := seen[name]; duplicate {
-				return ctx.at("of", i).fail(CodeInvalid, "%s repeats capture %q", check.Op, name)
+				return ctx.at("of", i).fail(CodeInvalid, "value repeats capture value")
 			}
 			seen[name] = struct{}{}
 		}
@@ -165,7 +165,7 @@ func validateCheck(ctx validationContext, check *Check, captures map[string]capt
 	case "ascii_shape":
 		return validateASCIIShape(ctx, check, captures)
 	default:
-		return ctx.at("op").fail(CodeInvalid, "unknown check op %q", check.Op)
+		return ctx.at("op").fail(CodeInvalid, "unknown check op value")
 	}
 }
 
@@ -239,7 +239,7 @@ func validateStringRef(ctx validationContext, ref StringRef, captures map[string
 
 func allowedCheckFields(ctx validationContext, check *Check, allowed checkFields) error {
 	if presentCheckFields(check)&^allowed != 0 {
-		return ctx.fail(CodeInvalid, "%s has fields that do not belong to that op", check.Op)
+		return ctx.fail(CodeInvalid, "value has fields that do not belong to that op")
 	}
 	return nil
 }
@@ -260,11 +260,11 @@ func presentCheckFields(c *Check) checkFields {
 
 func requireCapture(ctx validationContext, name *string, field string, captures map[string]captureInfo) (captureInfo, error) {
 	if name == nil || *name == "" {
-		return captureInfo{}, ctx.fail(CodeInvalid, "%s is required", field)
+		return captureInfo{}, ctx.fail(CodeInvalid, "value is required")
 	}
 	info, exists := captures[*name]
 	if !exists {
-		return captureInfo{}, ctx.fail(CodeInvalid, "%s references unknown capture %q", field, *name)
+		return captureInfo{}, ctx.fail(CodeInvalid, "value references unknown capture value")
 	}
 	return info, nil
 }

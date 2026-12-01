@@ -10,9 +10,17 @@ func validateQueryPolicy(ctx validationContext, lookup *Lookup, queryFields quer
 		return ctx.at("unknown_fields").fail(CodeInvalid, "lookup.unknown_fields must be refuse or ignore")
 	}
 	if len(lookup.IgnoredFields) > maxIgnoredFields {
-		return ctx.at("ignored_fields").fail(CodeCapExceeded, "lookup.ignored_fields cap is %d", maxIgnoredFields)
+		return ctx.at("ignored_fields").fail(CodeCapExceeded, "lookup.ignored_fields cap is value")
 	}
 	for i, field := range lookup.IgnoredFields {
+		if field.Field == "" || len(field.Field) > maxJSONKeyBytes {
+			return ctx.at("ignored_fields", i, "field").fail(CodeInvalid, "query field names must be 1..value bytes")
+		}
+		switch field.Type {
+		case "string", "integer", "json", "array":
+		default:
+			return ctx.at("ignored_fields", i, "type").fail(CodeInvalid, "query field value has invalid type value")
+		}
 		if err := queryFields.add(field.Field, field.Type); err != nil {
 			return ctx.at("ignored_fields", i, "field").wrap(err)
 		}
@@ -56,7 +64,7 @@ func validatePaging(ctx validationContext, paging *Paging, queryFields queryMemb
 		return ctx.at("offset_field").fail(CodeInvalid, "paging requires distinct limit_field and offset_field")
 	}
 	if paging.Max == 0 || paging.Max > maxPaging {
-		return ctx.at("max").fail(CodeCapExceeded, "paging.max cap is %d", maxPaging)
+		return ctx.at("max").fail(CodeCapExceeded, "paging.max cap is value")
 	}
 	if paging.Default > paging.Max {
 		return ctx.at("default").fail(CodeInvalid, "paging.default exceeds paging.max")
@@ -81,22 +89,22 @@ func validatePaging(ctx validationContext, paging *Paging, queryFields queryMemb
 
 func validateExclusive(ctx validationContext, groups [][]string, queryFields queryMembers) error {
 	if len(groups) > maxExclusiveGroups {
-		return ctx.fail(CodeCapExceeded, "lookup.exclusive groups cap is %d", maxExclusiveGroups)
+		return ctx.fail(CodeCapExceeded, "lookup.exclusive groups cap is value")
 	}
 	for i, group := range groups {
 		if len(group) < 2 {
-			return ctx.at(i).fail(CodeInvalid, "lookup.exclusive group %d requires at least two fields", i)
+			return ctx.at(i).fail(CodeInvalid, "lookup.exclusive group value requires at least two fields")
 		}
 		if len(group) > maxExclusiveMembers {
-			return ctx.at(i).fail(CodeCapExceeded, "lookup.exclusive group members cap is %d", maxExclusiveMembers)
+			return ctx.at(i).fail(CodeCapExceeded, "lookup.exclusive group members cap is value")
 		}
 		seen := make(map[string]struct{}, len(group))
 		for j, field := range group {
 			if !queryFields.has(field) {
-				return ctx.at(i, j).fail(CodeInvalid, "lookup.exclusive references unknown query field %q", field)
+				return ctx.at(i, j).fail(CodeInvalid, "lookup.exclusive references unknown query field value")
 			}
 			if _, duplicate := seen[field]; duplicate {
-				return ctx.at(i, j).fail(CodeInvalid, "lookup.exclusive repeats query field %q", field)
+				return ctx.at(i, j).fail(CodeInvalid, "lookup.exclusive repeats query field value")
 			}
 			seen[field] = struct{}{}
 		}
@@ -188,29 +196,29 @@ func validateLegacy(ctx validationContext, legacy *Legacy, captures map[string]c
 		return ctx.at("metadata").fail(CodeInvalid, "legacy.metadata must be omit or fields")
 	}
 	if len(legacy.Fields) > maxLegacyFields {
-		return ctx.at("fields").fail(CodeCapExceeded, "legacy.fields cap is %d", maxLegacyFields)
+		return ctx.at("fields").fail(CodeCapExceeded, "legacy.fields cap is value")
 	}
 	seen := make(map[string]struct{}, len(legacy.Fields))
 	for i, field := range legacy.Fields {
 		fieldCtx := ctx.at("fields", i)
 		if len(field.Name) > maxJSONKeyBytes {
-			return fieldCtx.at("name").fail(CodeCapExceeded, "legacy field name cap is %d bytes", maxJSONKeyBytes)
+			return fieldCtx.at("name").fail(CodeCapExceeded, "legacy field name cap is value bytes")
 		}
 		if _, duplicate := seen[field.Name]; duplicate {
-			return fieldCtx.at("name").fail(CodeInvalid, "legacy field name %q is duplicated", field.Name)
+			return fieldCtx.at("name").fail(CodeInvalid, "legacy field name value is duplicated")
 		}
 		seen[field.Name] = struct{}{}
 		if (field.Capture == nil) == (field.Literal == nil) {
-			return fieldCtx.fail(CodeInvalid, "legacy field %d must select capture or literal", i)
+			return fieldCtx.fail(CodeInvalid, "legacy field value must select capture or literal")
 		}
 		if field.Capture != nil {
 			if _, exists := captures[*field.Capture]; !exists {
-				return fieldCtx.at("capture").fail(CodeInvalid, "legacy field %q references unknown capture %q", field.Name, *field.Capture)
+				return fieldCtx.at("capture").fail(CodeInvalid, "legacy field value references unknown capture value")
 			}
 			continue
 		}
 		if field.OmitIfAbsent {
-			return fieldCtx.at("omit_if_absent").fail(CodeInvalid, "legacy literal field %q cannot omit_if_absent", field.Name)
+			return fieldCtx.at("omit_if_absent").fail(CodeInvalid, "legacy literal field value cannot omit_if_absent")
 		}
 		if err := validateTypedLiteral(fieldCtx.at("literal"), *field.Literal, "", "legacy literal"); err != nil {
 			return err

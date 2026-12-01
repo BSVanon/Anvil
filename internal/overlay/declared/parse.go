@@ -51,7 +51,7 @@ const maxDelimiterBytes = 64
 // Parse strictly decodes and statically validates one declaration.
 func Parse(data []byte) (*Declaration, error) {
 	if len(data) > maxFileBytes {
-		return nil, fail(CodeCapExceeded, "file cap is %d bytes", maxFileBytes)
+		return nil, fail(CodeCapExceeded, "file cap is value bytes")
 	}
 	if !utf8.Valid(data) {
 		return nil, fail(CodeInvalid, "JSON is not valid UTF-8")
@@ -67,13 +67,13 @@ func Parse(data []byte) (*Declaration, error) {
 		AnvilTopic *int `json:"anvil_topic"`
 	}
 	if err := json.Unmarshal(data, &envelope); err != nil {
-		return nil, fail(CodeInvalid, "decode version: %v", err)
+		return nil, fail(CodeInvalid, "decode version: value")
 	}
 	if envelope.AnvilTopic == nil {
 		return nil, fail(CodeUnsupportedVersion, "anvil_topic is required")
 	}
 	if *envelope.AnvilTopic != 1 {
-		return nil, fail(CodeUnsupportedVersion, "anvil_topic %d is not supported", *envelope.AnvilTopic)
+		return nil, fail(CodeUnsupportedVersion, "anvil_topic value is not supported")
 	}
 
 	var declaration Declaration
@@ -126,7 +126,7 @@ func scanJSON(data []byte) error {
 		return fail(CodeInvalid, "declaration must be a JSON object")
 	}
 	if err := expectEOF(dec); err != nil {
-		return fail(CodeInvalid, "%v", err)
+		return fail(CodeInvalid, "value")
 	}
 	return nil
 }
@@ -134,14 +134,14 @@ func scanJSON(data []byte) error {
 func scanJSONValue(dec *json.Decoder, depth, maximum int) (bool, error) {
 	token, err := dec.Token()
 	if err != nil {
-		return false, fail(CodeInvalid, "invalid JSON: %v", err)
+		return false, fail(CodeInvalid, "invalid JSON: value")
 	}
 	delim, container := token.(json.Delim)
 	if !container {
 		return false, nil
 	}
 	if depth > maximum {
-		return false, fail(CodeCapExceeded, "JSON depth cap is %d", maximum)
+		return false, fail(CodeCapExceeded, "JSON depth cap is value")
 	}
 	switch delim {
 	case '{':
@@ -149,14 +149,14 @@ func scanJSONValue(dec *json.Decoder, depth, maximum int) (bool, error) {
 		for dec.More() {
 			keyToken, err := dec.Token()
 			if err != nil {
-				return false, fail(CodeInvalid, "invalid JSON object: %v", err)
+				return false, fail(CodeInvalid, "invalid JSON object: value")
 			}
 			key, ok := keyToken.(string)
 			if !ok {
 				return false, fail(CodeInvalid, "JSON object key is not a string")
 			}
 			if _, exists := seen[key]; exists {
-				return false, fail(CodeInvalid, "duplicate JSON key %q at depth %d", key, depth)
+				return false, fail(CodeInvalid, "duplicate JSON key value at depth value")
 			}
 			seen[key] = struct{}{}
 			if _, err := scanJSONValue(dec, depth+1, maximum); err != nil {
@@ -178,7 +178,7 @@ func scanJSONValue(dec *json.Decoder, depth, maximum int) (bool, error) {
 		}
 		return false, nil
 	default:
-		return false, fail(CodeInvalid, "unexpected JSON delimiter %q", delim)
+		return false, fail(CodeInvalid, "unexpected JSON delimiter value")
 	}
 }
 
@@ -190,7 +190,7 @@ func scanJSONFragment(data []byte, maximum int) (bool, error) {
 		return false, err
 	}
 	if err := expectEOF(dec); err != nil {
-		return false, fail(CodeInvalid, "invalid JSON literal: %v", err)
+		return false, fail(CodeInvalid, "invalid JSON literal: value")
 	}
 	return isObject, nil
 }
