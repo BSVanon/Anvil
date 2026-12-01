@@ -2,6 +2,7 @@
 
 Each file holds the vectors for one pair: a compiled overlay service and the declaration that replaces it.
 The files are `offer.json`, `listing.json` and `vault.json`.
+Their declared answers assume `member_match: "case_fold"`; new declarations default to exact member matching.
 
 A case records two answers:
 - `compiled`: the answer the compiled service gave;
@@ -77,6 +78,14 @@ The input depends on the kind:
 Numbers compare by their spelling.
 
 ## Seeding
+
+### Declared-side seeding
+
+A query case's records are seeded on the declared side by running declared admission over each record's
+`outputs` and taking the admitted output at `vout`, with the record's `admitted_at`. If declared admission does
+not admit that output, the case is broken and its test fails.
+
+### Compiled-side seeding
 
 **Records.** A query case seeds a fresh store through the compiled lookup service's backfill path. The metadata
 is what compiled admission produced for the record's output. Where the stored entry carries its own outpoint and

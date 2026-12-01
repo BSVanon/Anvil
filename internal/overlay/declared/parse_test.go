@@ -68,6 +68,30 @@ func TestParseRefusalCodes(t *testing.T) {
 	}{
 		{"bad_name.json", CodeBadName},
 		{"invalid.json", CodeInvalid},
+		{"member_case_top.json", CodeInvalid},
+		{"member_case_metadata.json", CodeInvalid},
+		{"member_case_rule.json", CodeInvalid},
+		{"member_case_custom.json", CodeInvalid},
+		{"member_match_empty.json", CodeInvalid},
+		{"member_match_null.json", CodeInvalid},
+		{"default_bytes_length.json", CodeInvalid},
+		{"default_utf8_invalid.json", CodeInvalid},
+		{"default_hex_length.json", CodeInvalid},
+		{"default_pubkey_short.json", CodeInvalid},
+		{"default_pubkey_off_curve.json", CodeInvalid},
+		{"default_uint_le_width.json", CodeInvalid},
+		{"default_varint_truncated.json", CodeInvalid},
+		{"default_uint_string_nondigit.json", CodeInvalid},
+		{"default_uint_text_leading_zeros.json", CodeInvalid},
+		{"default_uint_text_nondigit.json", CodeInvalid},
+		{"default_int_overflow.json", CodeInvalid},
+		{"default_json_scalar.json", CodeInvalid},
+		{"default_json_any_form.json", CodeInvalid},
+		{"default_typed_record.json", CodeInvalid},
+		{"default_https_url_scheme.json", CodeInvalid},
+		{"default_p2pkh_length.json", CodeInvalid},
+		{"default_wallet_protocol.json", CodeInvalid},
+		{"default_certificate.json", CodeInvalid},
 		{"cap_exceeded.json", CodeCapExceeded},
 		{"unsupported_version.json", CodeUnsupportedVersion},
 	}
@@ -107,6 +131,24 @@ func TestParseRejectsUnknownAndTrailingData(t *testing.T) {
 			_, err := Parse(input)
 			if err == nil || errorCode(err) != CodeInvalid {
 				t.Fatalf("Parse error = %v, want invalid", err)
+			}
+		})
+	}
+}
+
+func TestFixedGrammarMembersAreExact(t *testing.T) {
+	base := string(readFixture(t, "valid", "tm_test_tagged.json"))
+	tests := map[string]string{
+		"top":       strings.Replace(base, `"version"`, `"VERSION"`, 1),
+		"metadata":  strings.Replace(base, `"shortDescription"`, `"ShortDescription"`, 1),
+		"rule":      strings.Replace(base, `"rules"`, `"RULES"`, 1),
+		"custom":    strings.Replace(base, `"fields_min"`, `"FIELDS_MIN"`, 1),
+		"fold_pair": strings.Replace(base, `"version": "1.0.0",`, `"version": "1.0.0", "VERSION": "2",`, 1),
+	}
+	for name, input := range tests {
+		t.Run(name, func(t *testing.T) {
+			if _, err := Parse([]byte(input)); err == nil || errorCode(err) != CodeInvalid {
+				t.Fatalf("Parse error=%v, want invalid", err)
 			}
 		})
 	}

@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -209,6 +210,33 @@ func TestLoadDirInvalidLookupHasSafeMessage(t *testing.T) {
 	}
 }
 
+func TestLoadDirCopiesGrammarLocationWithoutDeclarationContent(t *testing.T) {
+	dir := t.TempDir()
+	declaration, err := Parse([]byte(memberBase))
+	if err != nil {
+		t.Fatal(err)
+	}
+	distinctive := "ftp://distinctive-bad-value.invalid"
+	capture := &declaration.Admission.Rules[0].Captures[2].Capture
+	capture.Type = "https_url"
+	capture.Optional = true
+	capture.Default = &TypedLiteral{Str: &distinctive}
+	data, err := json.Marshal(declaration)
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := declaration.Manager + ".json"
+	writeFile(t, dir, name, data)
+	_, refused := LoadDir(dir, nil)
+	item, found := refusalByFile(refused, name)
+	if !found || item.Location != "admission.rules[0].captures[2].default.str" {
+		t.Fatalf("refusal=%#v found=%v", item, found)
+	}
+	if strings.Contains(item.Location, distinctive) || strings.Contains(item.Message, distinctive) {
+		t.Fatalf("refusal leaks declaration content: %#v", item)
+	}
+}
+
 func TestLoadDirReadFailureHasConstantPathlessMessage(t *testing.T) {
 	dir := t.TempDir()
 	name := "tm_test_tagged.json"
@@ -226,8 +254,8 @@ func TestLoadDirReadFailureHasConstantPathlessMessage(t *testing.T) {
 func TestLoadDirTooManyFiles(t *testing.T) {
 	dir := t.TempDir()
 	base := fixtureDeclaration(t, "tm_test_tagged.json")
-	allNames := make([]string, 0, maxDeclarationFiles+2)
-	for i := 0; i < maxDeclarationFiles+2; i++ {
+	allNames := make([]string, 0, maxNamedDirectoryFiles+2)
+	for i := 0; i < maxNamedDirectoryFiles+2; i++ {
 		suffix := alphaSuffix(i)
 		copy := *base
 		copy.Manager = "tm_test_many_" + suffix
@@ -242,7 +270,7 @@ func TestLoadDirTooManyFiles(t *testing.T) {
 	}
 	sort.Strings(allNames)
 	loaded, refused := LoadDir(dir, nil)
-	if len(loaded) != maxDeclarationFiles || len(refused) != 1 || refused[0].Code != CodeTooManyFiles {
+	if len(loaded) != maxDeclarationFiles || len(refused) != maxNamedDirectoryFiles-maxDeclarationFiles+1 {
 		t.Fatalf("loaded=%d refused=%v", len(loaded), refused)
 	}
 	for i, item := range loaded {
@@ -250,8 +278,42 @@ func TestLoadDirTooManyFiles(t *testing.T) {
 			t.Fatalf("loaded[%d]=%q, want lexical %q", i, item.File, allNames[i])
 		}
 	}
-	if refused[0].File != allNames[maxDeclarationFiles] {
-		t.Fatalf("too_many_files representative=%q, want %q", refused[0].File, allNames[maxDeclarationFiles])
+	for i := maxDeclarationFiles; i < maxNamedDirectoryFiles; i++ {
+		item := refused[i-maxDeclarationFiles]
+		if item.Code != CodeTooManyFiles || item.File != allNames[i] {
+			t.Fatalf("refused[%d]=%#v, want %q", i-maxDeclarationFiles, item, allNames[i])
+		}
+	}
+	omitted := refused[len(refused)-1]
+	if omitted.Code != CodeTooManyFiles || omitted.File != "" || omitted.Omitted != 2 {
+		t.Fatalf("aggregate refusal=%#v, want two omitted", omitted)
+	}
+}
+
+func TestLoadDirRefusesDirectoryPastEntryCap(t *testing.T) {
+	loaded, refused := loadDir("unused", nil, loadHooks{directoryNames: func(string, int) ([]string, int, error) {
+		return nil, maxDirectoryEntries + 1, errTooManyDirectoryEntries
+	}})
+	if len(loaded) != 0 || len(refused) != 1 || refused[0].Code != CodeTooManyEntries || refused[0].File != "" {
+		t.Fatalf("loaded=%v refused=%v", loaded, refused)
+	}
+}
+
+func TestDirectoryScannerStopsAtEntryCap(t *testing.T) {
+	next := 0
+	names, total, err := scanDirectoryNames(func(batch int) ([]string, error) {
+		if batch < 1 || next+batch > maxDirectoryEntries+1 {
+			t.Fatalf("read requested batch=%d after %d entries", batch, next)
+		}
+		out := make([]string, batch)
+		for i := range out {
+			out[i] = fmt.Sprintf("entry_%04d", next+i)
+		}
+		next += batch
+		return out, nil
+	}, maxNamedDirectoryFiles+1)
+	if !errors.Is(err, errTooManyDirectoryEntries) || names != nil || total != maxDirectoryEntries+1 || next != maxDirectoryEntries+1 {
+		t.Fatalf("names=%v total=%d next=%d err=%v", names, total, next, err)
 	}
 }
 
@@ -271,7 +333,18 @@ func TestInvalidFixtureInventory(t *testing.T) {
 		"bad_name.json", "name_mismatch.json", "reserved_name.json",
 		"duplicate_name_a.json", "duplicate_name_b.json", "invalid.json",
 		"cap_exceeded.json", "unsafe_file.json", "unsupported_version.json",
-		"too_many_files.json",
+		"too_many_files.json", "member_case_top.json", "member_case_metadata.json",
+		"member_case_rule.json", "member_case_custom.json",
+		"member_match_empty.json", "member_match_null.json",
+		"default_bytes_length.json", "default_utf8_invalid.json",
+		"default_hex_length.json", "default_pubkey_short.json",
+		"default_pubkey_off_curve.json", "default_uint_le_width.json",
+		"default_varint_truncated.json", "default_uint_string_nondigit.json",
+		"default_uint_text_leading_zeros.json", "default_uint_text_nondigit.json",
+		"default_int_overflow.json", "default_json_scalar.json",
+		"default_json_any_form.json", "default_typed_record.json",
+		"default_https_url_scheme.json", "default_p2pkh_length.json",
+		"default_wallet_protocol.json", "default_certificate.json",
 	}
 	for _, name := range want {
 		if _, err := os.Stat(filepath.Join("testdata", "invalid", name)); err != nil {

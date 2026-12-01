@@ -1,11 +1,9 @@
 package declared
 
 import (
-	"bytes"
 	"container/heap"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"io"
 	"os"
@@ -16,11 +14,18 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-const maxDeclarationFiles = 64
+const (
+	maxDeclarationFiles    = 64
+	maxNamedDirectoryFiles = 128
+	maxDirectoryEntries    = 4096
+)
+
+var errTooManyDirectoryEntries = errors.New("too many directory entries")
 
 const (
 	refusalUnsafeDirectory    = "declaration directory cannot be read"
-	refusalTooManyFiles       = "declaration directory contains more than 64 entries; later lexical names were not inspected"
+	refusalTooManyEntries     = "declaration directory contains too many entries"
+	refusalTooManyFiles       = "declaration directory contains more than 64 entries"
 	refusalUnsafeFile         = "declaration file cannot be read safely"
 	refusalBadName            = "file name must be a BRC-87 manager name plus .json"
 	refusalInvalid            = "declaration is invalid"
@@ -45,6 +50,7 @@ type Refused struct {
 	Code        Code
 	Message     string
 	Location    string
+	Omitted     int
 }
 
 type loadCandidate struct {
@@ -54,8 +60,9 @@ type loadCandidate struct {
 }
 
 type loadHooks struct {
-	afterFstat func(string)
-	read       func(io.Reader) ([]byte, error)
+	afterFstat     func(string)
+	read           func(io.Reader) ([]byte, error)
+	directoryNames func(string, int) ([]string, int, error)
 }
 
 // LoadDir safely loads every independently valid declaration directly in dir.
@@ -64,15 +71,31 @@ func LoadDir(dir string, reserved []string) (loaded []Loaded, refused []Refused)
 }
 
 func loadDir(dir string, reserved []string, hooks loadHooks) (loaded []Loaded, refused []Refused) {
-	names, err := smallestDirectoryNames(dir, maxDeclarationFiles+1)
+	scanNames := smallestDirectoryNames
+	if hooks.directoryNames != nil {
+		scanNames = hooks.directoryNames
+	}
+	names, total, err := scanNames(dir, maxNamedDirectoryFiles+1)
 	if err != nil {
+		if errors.Is(err, errTooManyDirectoryEntries) {
+			return nil, []Refused{{Code: CodeTooManyEntries, Message: refusalTooManyEntries}}
+		}
 		return nil, []Refused{{Code: CodeUnsafeFile, Message: refusalUnsafeDirectory}}
 	}
-	if len(names) > maxDeclarationFiles {
+	lastNamed := min(total, maxNamedDirectoryFiles)
+	for i := maxDeclarationFiles; i < lastNamed; i++ {
 		refused = append(refused, Refused{
-			File: names[maxDeclarationFiles], Code: CodeTooManyFiles,
+			File: names[i], Code: CodeTooManyFiles,
 			Message: refusalTooManyFiles,
 		})
+	}
+	if total > maxNamedDirectoryFiles {
+		refused = append(refused, Refused{
+			Code: CodeTooManyFiles, Message: refusalTooManyFiles,
+			Omitted: total - maxNamedDirectoryFiles,
+		})
+	}
+	if len(names) > maxDeclarationFiles {
 		names = names[:maxDeclarationFiles]
 	}
 	reservedSet := make(map[string]struct{}, len(reserved))
@@ -94,11 +117,11 @@ func loadDir(dir string, reserved []string, hooks loadHooks) (loaded []Loaded, r
 			})
 			continue
 		}
-		declaration, code, parsed := parseDeclarationForLoad(data)
+		declaration, code, location, parsed := parseDeclarationForLoad(data)
 		if !parsed {
 			refused = append(refused, Refused{
 				File: name, Fingerprint: fingerprint, Code: code,
-				Message: refusalMessage(code), Location: declarationLocation(data),
+				Message: refusalMessage(code), Location: location,
 			})
 			continue
 		}
@@ -137,16 +160,28 @@ func loadDir(dir string, reserved []string, hooks loadHooks) (loaded []Loaded, r
 		loaded = append(loaded, Loaded{File: candidate.file, Fingerprint: candidate.fingerprint, Decl: candidate.declaration})
 	}
 	sort.Slice(loaded, func(i, j int) bool { return loaded[i].File < loaded[j].File })
-	sort.Slice(refused, func(i, j int) bool { return refused[i].File < refused[j].File })
+	sort.SliceStable(refused, func(i, j int) bool {
+		if refused[i].File == "" {
+			return false
+		}
+		if refused[j].File == "" {
+			return true
+		}
+		return refused[i].File < refused[j].File
+	})
 	return loaded, refused
 }
 
-func parseDeclarationForLoad(data []byte) (*Declaration, Code, bool) {
+func parseDeclarationForLoad(data []byte) (*Declaration, Code, string, bool) {
 	declaration, err := Parse(data)
 	if err != nil {
-		return nil, errorCode(err), false
+		location := ""
+		if typed, ok := err.(*Error); ok {
+			location = typed.Location
+		}
+		return nil, errorCode(err), location, false
 	}
-	return declaration, "", true
+	return declaration, "", "", true
 }
 
 func refusalMessage(code Code) string {
@@ -160,30 +195,34 @@ func refusalMessage(code Code) string {
 	}
 }
 
-func declarationLocation(data []byte) string {
-	var members map[string]json.RawMessage
-	if json.Unmarshal(data, &members) != nil {
-		return ""
-	}
-	raw, found := members["lookup"]
-	if !found || bytes.HasPrefix(bytes.TrimSpace(raw), []byte{'{'}) {
-		return ""
-	}
-	return "lookup"
-}
-
-func smallestDirectoryNames(dir string, limit int) ([]string, error) {
+func smallestDirectoryNames(dir string, limit int) ([]string, int, error) {
 	directory, err := os.Open(dir)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer directory.Close()
+	return scanDirectoryNames(func(batch int) ([]string, error) {
+		entries, readErr := directory.ReadDir(batch)
+		names := make([]string, len(entries))
+		for i := range entries {
+			names[i] = entries[i].Name()
+		}
+		return names, readErr
+	}, limit)
+}
+
+func scanDirectoryNames(read func(int) ([]string, error), limit int) ([]string, int, error) {
 	selected := &maxNameHeap{}
 	heap.Init(selected)
+	total := 0
 	for {
-		entries, readErr := directory.ReadDir(maxDeclarationFiles)
-		for _, entry := range entries {
-			name := entry.Name()
+		batch := min(maxDeclarationFiles, maxDirectoryEntries+1-total)
+		entries, readErr := read(batch)
+		total += len(entries)
+		if total > maxDirectoryEntries {
+			return nil, total, errTooManyDirectoryEntries
+		}
+		for _, name := range entries {
 			if selected.Len() < limit {
 				heap.Push(selected, name)
 			} else if name < (*selected)[0] {
@@ -195,12 +234,12 @@ func smallestDirectoryNames(dir string, limit int) ([]string, error) {
 			break
 		}
 		if readErr != nil {
-			return nil, readErr
+			return nil, total, readErr
 		}
 	}
 	names := append([]string(nil), (*selected)...)
 	sort.Strings(names)
-	return names, nil
+	return names, total, nil
 }
 
 type maxNameHeap []string

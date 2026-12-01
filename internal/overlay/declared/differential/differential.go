@@ -196,6 +196,9 @@ func Load(dir string) (map[string]*File, error) {
 		if err != nil {
 			return nil, err
 		}
+		if err := validateVectorJSON(data); err != nil {
+			return nil, fmt.Errorf("%s: %w", filepath.Base(path), err)
+		}
 		var file File
 		dec := json.NewDecoder(bytes.NewReader(data))
 		dec.DisallowUnknownFields()

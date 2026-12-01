@@ -81,3 +81,39 @@ func TestQueryMembersHas(t *testing.T) {
 		t.Fatal("a name that folds onto a declared name must be refused")
 	}
 }
+
+func TestMemberMatchModes(t *testing.T) {
+	tests := []struct {
+		name, member, declared string
+		exact, folded          bool
+	}{
+		{"ASCII case", "OWNER", "owner", false, true},
+		{"Kelvin sign", "Kind", "kind", false, true},
+		{"long s", "ſtatus", "status", false, true},
+		{"exact equality", "owner", "owner", true, true},
+		{"invalid UTF-8", "A\xffB", "a�b", false, true},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := MemberMatchExact.Matches(test.member, test.declared); got != test.exact {
+				t.Fatalf("exact=%v, want %v", got, test.exact)
+			}
+			if got := MemberMatchCaseFold.Matches(test.member, test.declared); got != test.folded {
+				t.Fatalf("case_fold=%v, want %v", got, test.folded)
+			}
+		})
+	}
+}
+
+func TestMemberMatchParsing(t *testing.T) {
+	declaration, err := parseMemberEdit(t, nil)
+	if err != nil || declaration.MemberMatch != MemberMatchExact {
+		t.Fatalf("absent member_match: declaration=%#v err=%v", declaration, err)
+	}
+	for _, bad := range []any{"fold", "", nil, true} {
+		_, err := parseMemberEdit(t, func(root map[string]any) { root["member_match"] = bad })
+		if err == nil || errorCode(err) != CodeInvalid {
+			t.Fatalf("member_match=%#v error=%v, want invalid", bad, err)
+		}
+	}
+}

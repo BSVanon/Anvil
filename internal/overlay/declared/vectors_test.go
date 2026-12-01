@@ -209,6 +209,9 @@ func TestDifferentialVectorsAreConsistent(t *testing.T) {
 		ids := map[string]bool{}
 		for _, test := range file.Cases {
 			where := name + "/" + test.ID
+			if test.Unrunnable != nil {
+				t.Fatalf("%s: unrunnable differential cases are forbidden", where)
+			}
 			if test.ID == "" || ids[test.ID] {
 				t.Fatalf("%s: case id is empty or repeated", where)
 			}

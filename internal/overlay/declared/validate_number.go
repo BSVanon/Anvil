@@ -5,33 +5,33 @@ import (
 	"math/big"
 )
 
-func validateNumericBounds(minimum, maximum *json.Number, typ, op string) error {
+func validateNumericBounds(ctx validationContext, minimum, maximum *json.Number, typ, op string) error {
 	if minimum == nil && maximum == nil {
-		return fail(CodeInvalid, "%s requires min or max", op)
+		return ctx.fail(CodeInvalid, "%s requires min or max", op)
 	}
 	var minInt, maxInt *big.Int
 	var err error
 	if minimum != nil {
 		minInt, err = parseInteger(*minimum, typ)
 		if err != nil {
-			return err
+			return ctx.at("min").wrap(err)
 		}
 	}
 	if maximum != nil {
 		maxInt, err = parseInteger(*maximum, typ)
 		if err != nil {
-			return err
+			return ctx.at("max").wrap(err)
 		}
 	}
 	if minInt != nil && maxInt != nil && minInt.Cmp(maxInt) > 0 {
-		return fail(CodeInvalid, "%s.min exceeds %s.max", op, op)
+		return ctx.at("min").fail(CodeInvalid, "%s.min exceeds %s.max", op, op)
 	}
 	return nil
 }
 
-func validateNumberForType(number json.Number, typ string) error {
+func validateNumberForType(ctx validationContext, number json.Number, typ string) error {
 	_, err := parseInteger(number, typ)
-	return err
+	return ctx.wrap(err)
 }
 
 func parseInteger(number json.Number, typ string) (*big.Int, error) {

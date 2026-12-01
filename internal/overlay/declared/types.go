@@ -4,14 +4,15 @@ import "encoding/json"
 
 // Declaration is one complete topic-manager and lookup-service pair.
 type Declaration struct {
-	AnvilTopic    int       `json:"anvil_topic"`
-	Manager       string    `json:"manager"`
-	Service       string    `json:"service"`
-	Version       string    `json:"version"`
-	Documentation string    `json:"documentation"`
-	Metadata      Metadata  `json:"metadata"`
-	Admission     Admission `json:"admission"`
-	Lookup        Lookup    `json:"lookup"`
+	AnvilTopic    int         `json:"anvil_topic"`
+	MemberMatch   MemberMatch `json:"member_match,omitempty"`
+	Manager       string      `json:"manager"`
+	Service       string      `json:"service"`
+	Version       string      `json:"version"`
+	Documentation string      `json:"documentation"`
+	Metadata      Metadata    `json:"metadata"`
+	Admission     Admission   `json:"admission"`
+	Lookup        Lookup      `json:"lookup"`
 }
 
 // Metadata is the canonical overlay metadata returned to clients.

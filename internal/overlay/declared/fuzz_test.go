@@ -9,7 +9,11 @@ import (
 )
 
 func FuzzParse(f *testing.F) {
-	files, _ := filepath.Glob(filepath.Join("testdata", "*", "*.json"))
+	var files []string
+	for _, directory := range []string{"valid", "invalid"} {
+		matches, _ := filepath.Glob(filepath.Join("testdata", directory, "*.json"))
+		files = append(files, matches...)
+	}
 	for _, file := range files {
 		if data, err := os.ReadFile(file); err == nil {
 			f.Add(data)
@@ -20,7 +24,7 @@ func FuzzParse(f *testing.F) {
 		if err != nil {
 			return
 		}
-		if err := validateDeclaration(declaration); err != nil {
+		if err := validateDeclaration(validationRoot(), declaration); err != nil {
 			t.Fatalf("Parse accepted declaration rejected by validator: %v", err)
 		}
 		encoded, err := json.Marshal(declaration)

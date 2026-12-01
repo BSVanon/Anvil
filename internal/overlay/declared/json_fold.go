@@ -1,9 +1,51 @@
 package declared
 
 import (
+	"bytes"
+	"encoding/json"
 	"unicode"
 	"unicode/utf8"
 )
+
+// MemberMatch selects how decoded JSON object member names match declared names.
+type MemberMatch string
+
+const (
+	MemberMatchExact     MemberMatch = "exact"
+	MemberMatchCaseFold  MemberMatch = "case_fold"
+	memberMatchNull      MemberMatch = "\x00null"
+	memberMatchNonString MemberMatch = "\x00non_string"
+	memberMatchEmpty     MemberMatch = "\x00empty"
+)
+
+// UnmarshalJSON preserves the distinction between an absent member_match and
+// every explicit JSON value. The zero value is therefore reserved for absence.
+func (m *MemberMatch) UnmarshalJSON(data []byte) error {
+	data = bytes.TrimSpace(data)
+	if bytes.Equal(data, []byte("null")) {
+		*m = memberMatchNull
+		return nil
+	}
+	var value string
+	if err := json.Unmarshal(data, &value); err != nil {
+		*m = memberMatchNonString
+		return nil
+	}
+	if value == "" {
+		*m = memberMatchEmpty
+		return nil
+	}
+	*m = MemberMatch(value)
+	return nil
+}
+
+// Matches reports whether member supplies name under this matching mode.
+func (m MemberMatch) Matches(member, name string) bool {
+	if member == name {
+		return m == MemberMatchExact || m == MemberMatchCaseFold
+	}
+	return m == MemberMatchCaseFold && jsonFold(member) == jsonFold(name)
+}
 
 // jsonFold returns the key encoding/json uses for its case-insensitive
 // struct-field match: ASCII a-z become A-Z, and every other rune becomes the

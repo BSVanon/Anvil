@@ -5,10 +5,11 @@
 // # File and identity
 //
 // A declaration is one UTF-8 JSON object, at most 64 KiB, with no duplicate key, unknown
-// declaration member, trailing value, or container depth over 12:
+// declaration member, trailing value, or container depth over 12. An unpaired-surrogate escape
+// decodes to U+FFFD:
 //
 //	{
-//	  "anvil_topic":1, "manager":"tm_example", "service":"ls_example",
+//	  "anvil_topic":1, "member_match":"exact", "manager":"tm_example", "service":"ls_example",
 //	  "version":"1.0.0", "documentation":"text",
 //	  "metadata":{"name":"name","shortDescription":"description"},
 //	  "admission":{"scan":"all_outputs","rules":[],"spent_inputs":"remove"},
@@ -173,18 +174,15 @@
 //
 // # JSON member rule
 //
-// One rule decides which JSON object member supplies a declared name: in the query object, in a
-// typed_record, and at every json_path name step, including steps inside a raw field. It is
-// encoding/json's struct-field matching in the Go release go.mod pins:
-//   - Member names and strings decode first. Each byte that is not part of a valid UTF-8 sequence
-//     becomes U+FFFD, one byte at a time, so a decoded string is always valid UTF-8.
-//   - A member matches a declared name whose name it equals, and otherwise one whose folded form
-//     its folded form equals. Folding maps ASCII a-z to A-Z and every other rune to the smallest
-//     rune of its unicode.SimpleFold orbit, so the Kelvin sign (U+212A) folds like K and the long s
-//     (U+017F) like S.
+// member_match decides which JSON object member supplies a declared name in the query object, a
+// typed_record, and every json_path name step, including inside a raw field. It defaults to exact.
+// Member names and strings decode first. Each invalid UTF-8 byte becomes U+FFFD, one byte at a
+// time. Under exact, a member matches only a byte-equal decoded declared name. Under case_fold, a
+// member first matches an equal name, otherwise encoding/json's struct-field folding in the Go
+// release go.mod pins: ASCII a-z maps to A-Z and every other rune maps to the smallest rune of its
+// unicode.SimpleFold orbit. Thus the Kelvin sign folds like K and the long s like S.
 //   - Declared names in one object are distinct under folding, so each member matches at most one
-//     name, and an exact-name member does not shadow a folded one. Members matching no name are
-//     unknown.
+//     name in either mode. An exact member does not shadow a folded one. Unmatched members are unknown.
 //   - Every matching member is applied in object order, and the last applied value wins.
 //   - A matching member of the wrong kind, other than null, makes the whole object malformed, even
 //     when a later member is valid.
@@ -348,6 +346,8 @@
 //	delimited marker 64 bytes and max_scan 64 KiB;
 //	legacy fields 32; paging.max 1000.
 //
+// These structural caps bound the parsed result; decode work is bounded by the 64-KiB file cap.
+//
 // At runtime, a locking script over 4 MiB is not evaluated or admitted. Per submitted transaction
 // and declared topic, at most 64 crypto checks start. Outputs and rules are evaluated in
 // vout/declaration order; once exhausted, remaining outputs are not admitted for that topic. These
@@ -385,12 +385,13 @@
 //
 // # Directory loading
 //
-// LoadDir streams ReadDir batches and retains only the 65 lexically smallest names in bounded
-// memory. It applies file rules to the first 64 and emits one too_many_files refusal named by the
-// 65th when more exist. Files are direct, not recursive; each is lstat'ed, opened
-// O_NOFOLLOW|O_NONBLOCK, fstat'ed, and read through a 64-KiB bound. Symlinks, directories, FIFOs,
-// sockets, devices, open races, and files that grow over the bound are unsafe_file. Safely read
-// bytes receive their exact lowercase SHA-256 fingerprint.
+// LoadDir stops after 4096 directory entries and refuses that whole directory as too_many_entries.
+// Otherwise it retains the 129 lexically smallest names in bounded memory. It applies file rules
+// to the first 64, names entries 65 through 128 as too_many_files, and if more remain adds one
+// unnamed too_many_files refusal with the omitted count. Files are direct, not recursive; each is
+// lstat'ed, opened O_NOFOLLOW|O_NONBLOCK, fstat'ed, and read through a 64-KiB bound. Symlinks,
+// directories, FIFOs, sockets, devices, open races, and files that grow over the bound are
+// unsafe_file. Safely read bytes receive their exact lowercase SHA-256 fingerprint.
 //
 // The filename is <manager>.json and must agree with manager. Caller-reserved names cover manager
 // and service. Every otherwise-valid participant in a duplicate manager/service claim is

@@ -2,97 +2,101 @@ package declared
 
 // validateQueryPolicy checks the query members other than selectors: unknown
 // and ignored members, list_all, order, paging, expiry, and exclusive groups.
-func validateQueryPolicy(lookup *Lookup, queryFields queryMembers, indexes map[string]Index, captures map[string]captureInfo) error {
+func validateQueryPolicy(ctx validationContext, lookup *Lookup, queryFields queryMembers, indexes map[string]Index, captures map[string]captureInfo) error {
 	if lookup.UnknownFields == "" {
 		lookup.UnknownFields = "refuse"
 	}
 	if lookup.UnknownFields != "refuse" && lookup.UnknownFields != "ignore" {
-		return fail(CodeInvalid, "lookup.unknown_fields must be refuse or ignore")
+		return ctx.at("unknown_fields").fail(CodeInvalid, "lookup.unknown_fields must be refuse or ignore")
 	}
 	if len(lookup.IgnoredFields) > maxIgnoredFields {
-		return fail(CodeCapExceeded, "lookup.ignored_fields cap is %d", maxIgnoredFields)
+		return ctx.at("ignored_fields").fail(CodeCapExceeded, "lookup.ignored_fields cap is %d", maxIgnoredFields)
 	}
-	for _, field := range lookup.IgnoredFields {
+	for i, field := range lookup.IgnoredFields {
 		if err := queryFields.add(field.Field, field.Type); err != nil {
-			return err
+			return ctx.at("ignored_fields", i, "field").wrap(err)
 		}
 	}
 	if lookup.ListAll != nil {
 		if lookup.ListAll.Value == "" {
-			return fail(CodeInvalid, "lookup.list_all value is required")
+			return ctx.at("list_all", "value").fail(CodeInvalid, "lookup.list_all value is required")
 		}
 		if lookup.ListAll.Mode == "" {
 			lookup.ListAll.Mode = "bypass"
 		}
 		if lookup.ListAll.Mode != "bypass" && lookup.ListAll.Mode != "ignore" {
-			return fail(CodeInvalid, "lookup.list_all mode must be bypass or ignore")
+			return ctx.at("list_all", "mode").fail(CodeInvalid, "lookup.list_all mode must be bypass or ignore")
 		}
 		if err := queryFields.add(lookup.ListAll.Field, "string"); err != nil {
-			return err
+			return ctx.at("list_all", "field").wrap(err)
 		}
 	}
-	if err := validateOrder(lookup, queryFields, indexes); err != nil {
+	if err := validateOrder(ctx, lookup, queryFields, indexes); err != nil {
 		return err
 	}
 	if lookup.Paging != nil {
-		if err := validatePaging(lookup.Paging, queryFields); err != nil {
+		if err := validatePaging(ctx.at("paging"), lookup.Paging, queryFields); err != nil {
 			return err
 		}
 	}
 	if lookup.HideExpired != nil {
 		capture, exists := captures[lookup.HideExpired.Capture]
 		if !exists || !numericType(capture.typ) {
-			return fail(CodeInvalid, "hide_expired requires a numeric capture")
+			return ctx.at("hide_expired", "capture").fail(CodeInvalid, "hide_expired requires a numeric capture")
 		}
 		if lookup.HideExpired.Unit != "unix_seconds" {
-			return fail(CodeInvalid, "hide_expired.unit must be unix_seconds")
+			return ctx.at("hide_expired", "unit").fail(CodeInvalid, "hide_expired.unit must be unix_seconds")
 		}
 	}
-	return validateExclusive(lookup.Exclusive, queryFields)
+	return validateExclusive(ctx.at("exclusive"), lookup.Exclusive, queryFields)
 }
 
-func validatePaging(paging *Paging, queryFields queryMembers) error {
+func validatePaging(ctx validationContext, paging *Paging, queryFields queryMembers) error {
 	if paging.LimitField == paging.OffsetField {
-		return fail(CodeInvalid, "paging requires distinct limit_field and offset_field")
+		return ctx.at("offset_field").fail(CodeInvalid, "paging requires distinct limit_field and offset_field")
 	}
 	if paging.Max == 0 || paging.Max > maxPaging {
-		return fail(CodeCapExceeded, "paging.max cap is %d", maxPaging)
+		return ctx.at("max").fail(CodeCapExceeded, "paging.max cap is %d", maxPaging)
 	}
 	if paging.Default > paging.Max {
-		return fail(CodeInvalid, "paging.default exceeds paging.max")
+		return ctx.at("default").fail(CodeInvalid, "paging.default exceeds paging.max")
 	}
 	if paging.Coerce == "" {
 		paging.Coerce = "refuse"
 	}
 	if paging.Coerce != "refuse" && paging.Coerce != "clamp" {
-		return fail(CodeInvalid, "paging.coerce must be refuse or clamp")
+		return ctx.at("coerce").fail(CodeInvalid, "paging.coerce must be refuse or clamp")
 	}
-	for _, field := range []string{paging.LimitField, paging.OffsetField} {
+	for i, field := range []string{paging.LimitField, paging.OffsetField} {
 		if err := queryFields.add(field, "integer"); err != nil {
-			return err
+			member := "limit_field"
+			if i == 1 {
+				member = "offset_field"
+			}
+			return ctx.at(member).wrap(err)
 		}
 	}
 	return nil
 }
 
-func validateExclusive(groups [][]string, queryFields queryMembers) error {
+func validateExclusive(ctx validationContext, groups [][]string, queryFields queryMembers) error {
 	if len(groups) > maxExclusiveGroups {
-		return fail(CodeCapExceeded, "lookup.exclusive groups cap is %d", maxExclusiveGroups)
+		return ctx.fail(CodeCapExceeded, "lookup.exclusive groups cap is %d", maxExclusiveGroups)
 	}
 	for i, group := range groups {
 		if len(group) < 2 {
-			return fail(CodeInvalid, "lookup.exclusive group %d requires at least two fields", i)
+			return ctx.at(i).fail(CodeInvalid, "lookup.exclusive group %d requires at least two fields", i)
 		}
 		if len(group) > maxExclusiveMembers {
-			return fail(CodeCapExceeded, "lookup.exclusive group members cap is %d", maxExclusiveMembers)
+			return ctx.at(i).fail(CodeCapExceeded, "lookup.exclusive group members cap is %d", maxExclusiveMembers)
 		}
 		seen := make(map[string]struct{}, len(group))
-		for _, field := range group {
+		for j, field := range group {
 			if !queryFields.has(field) {
-				return fail(CodeInvalid, "lookup.exclusive references unknown query field %q", field)
+				return ctx.at(i, j).fail(CodeInvalid, "lookup.exclusive references unknown query field %q", field)
 			}
 			if _, duplicate := seen[field]; duplicate {
-				return fail(CodeInvalid, "lookup.exclusive repeats query field %q", field)
+				return ctx.at(i, j).fail(CodeInvalid, "lookup.exclusive repeats query field %q", field)
 			}
 			seen[field] = struct{}{}
 		}
@@ -109,23 +113,23 @@ func validOrderMode(mode string) bool {
 	}
 }
 
-func validateOrder(lookup *Lookup, queryFields queryMembers, indexes map[string]Index) error {
+func validateOrder(ctx validationContext, lookup *Lookup, queryFields queryMembers, indexes map[string]Index) error {
 	order := &lookup.Order
 	if !validOrderMode(order.Mode) {
-		return fail(CodeInvalid, "lookup.order.mode is invalid")
+		return ctx.at("order", "mode").fail(CodeInvalid, "lookup.order.mode is invalid")
 	}
 	usesIndex := order.Mode == "index"
 	usesTie := order.Mode != "primary_key"
 	if lookup.OrderField != nil {
 		if len(lookup.OrderField.Values) == 0 {
-			return fail(CodeInvalid, "order_field requires values")
+			return ctx.at("order_field", "values").fail(CodeInvalid, "order_field requires values")
 		}
 		if err := queryFields.add(lookup.OrderField.Field, "string"); err != nil {
-			return err
+			return ctx.at("order_field", "field").wrap(err)
 		}
 		for value, mode := range lookup.OrderField.Values {
 			if value == "" || !validOrderMode(mode) {
-				return fail(CodeInvalid, "order_field has invalid mapping")
+				return ctx.at("order_field", "values").fail(CodeInvalid, "order_field has invalid mapping")
 			}
 			usesIndex = usesIndex || mode == "index"
 			usesTie = usesTie || mode != "primary_key"
@@ -133,18 +137,18 @@ func validateOrder(lookup *Lookup, queryFields queryMembers, indexes map[string]
 	}
 	if usesIndex {
 		if order.Index == nil {
-			return fail(CodeInvalid, "index order requires lookup.order.index")
+			return ctx.at("order", "index").fail(CodeInvalid, "index order requires lookup.order.index")
 		}
 		index, exists := indexes[*order.Index]
 		if !exists || index.Mode == "multi" {
-			return fail(CodeInvalid, "lookup.order.index must name a declared non-multi index")
+			return ctx.at("order", "index").fail(CodeInvalid, "lookup.order.index must name a declared non-multi index")
 		}
 	} else if order.Index != nil {
-		return fail(CodeInvalid, "lookup.order.index requires index order")
+		return ctx.at("order", "index").fail(CodeInvalid, "lookup.order.index requires index order")
 	}
 	if !usesTie {
 		if order.Tie != "" {
-			return fail(CodeInvalid, "primary_key order has no tie")
+			return ctx.at("order", "tie").fail(CodeInvalid, "primary_key order has no tie")
 		}
 		return nil
 	}
@@ -152,7 +156,7 @@ func validateOrder(lookup *Lookup, queryFields queryMembers, indexes map[string]
 		order.Tie = "outpoint_display"
 	}
 	if order.Tie != "outpoint_display" && order.Tie != "primary_key_lex" {
-		return fail(CodeInvalid, "lookup.order.tie is invalid")
+		return ctx.at("order", "tie").fail(CodeInvalid, "lookup.order.tie is invalid")
 	}
 	return nil
 }
@@ -169,45 +173,46 @@ func selectorJSONType(typ string) string {
 	}
 }
 
-func validateLegacy(legacy *Legacy, captures map[string]captureInfo) error {
+func validateLegacy(ctx validationContext, legacy *Legacy, captures map[string]captureInfo) error {
 	switch legacy.Metadata {
 	case "omit":
 		if len(legacy.Fields) != 0 {
-			return fail(CodeInvalid, "legacy metadata omit cannot declare fields")
+			return ctx.at("fields").fail(CodeInvalid, "legacy metadata omit cannot declare fields")
 		}
 		return nil
 	case "fields":
 		if legacy.Fields == nil {
-			return fail(CodeInvalid, "legacy metadata fields requires a fields array")
+			return ctx.at("fields").fail(CodeInvalid, "legacy metadata fields requires a fields array")
 		}
 	default:
-		return fail(CodeInvalid, "legacy.metadata must be omit or fields")
+		return ctx.at("metadata").fail(CodeInvalid, "legacy.metadata must be omit or fields")
 	}
 	if len(legacy.Fields) > maxLegacyFields {
-		return fail(CodeCapExceeded, "legacy.fields cap is %d", maxLegacyFields)
+		return ctx.at("fields").fail(CodeCapExceeded, "legacy.fields cap is %d", maxLegacyFields)
 	}
 	seen := make(map[string]struct{}, len(legacy.Fields))
 	for i, field := range legacy.Fields {
+		fieldCtx := ctx.at("fields", i)
 		if len(field.Name) > maxJSONKeyBytes {
-			return fail(CodeCapExceeded, "legacy field name cap is %d bytes", maxJSONKeyBytes)
+			return fieldCtx.at("name").fail(CodeCapExceeded, "legacy field name cap is %d bytes", maxJSONKeyBytes)
 		}
 		if _, duplicate := seen[field.Name]; duplicate {
-			return fail(CodeInvalid, "legacy field name %q is duplicated", field.Name)
+			return fieldCtx.at("name").fail(CodeInvalid, "legacy field name %q is duplicated", field.Name)
 		}
 		seen[field.Name] = struct{}{}
 		if (field.Capture == nil) == (field.Literal == nil) {
-			return fail(CodeInvalid, "legacy field %d must select capture or literal", i)
+			return fieldCtx.fail(CodeInvalid, "legacy field %d must select capture or literal", i)
 		}
 		if field.Capture != nil {
 			if _, exists := captures[*field.Capture]; !exists {
-				return fail(CodeInvalid, "legacy field %q references unknown capture %q", field.Name, *field.Capture)
+				return fieldCtx.at("capture").fail(CodeInvalid, "legacy field %q references unknown capture %q", field.Name, *field.Capture)
 			}
 			continue
 		}
 		if field.OmitIfAbsent {
-			return fail(CodeInvalid, "legacy literal field %q cannot omit_if_absent", field.Name)
+			return fieldCtx.at("omit_if_absent").fail(CodeInvalid, "legacy literal field %q cannot omit_if_absent", field.Name)
 		}
-		if err := validateTypedLiteral(*field.Literal, "", "legacy literal"); err != nil {
+		if err := validateTypedLiteral(fieldCtx.at("literal"), *field.Literal, "", "legacy literal"); err != nil {
 			return err
 		}
 	}

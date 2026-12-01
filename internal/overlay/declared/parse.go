@@ -59,6 +59,9 @@ func Parse(data []byte) (*Declaration, error) {
 	if err := scanJSON(data); err != nil {
 		return nil, err
 	}
+	if err := validateExactJSONMembers(data, (*Declaration)(nil)); err != nil {
+		return nil, err
+	}
 
 	var envelope struct {
 		AnvilTopic *int `json:"anvil_topic"`
@@ -75,15 +78,22 @@ func Parse(data []byte) (*Declaration, error) {
 
 	var declaration Declaration
 	if err := decodeStrict(data, &declaration); err != nil {
-		return nil, fail(CodeInvalid, "decode declaration: %v", err)
+		var typed *Error
+		if errors.As(err, &typed) {
+			return nil, typed
+		}
+		return nil, fail(CodeInvalid, "declaration cannot be decoded")
 	}
-	if err := validateDeclaration(&declaration); err != nil {
+	if err := validateDeclaration(validationRoot(), &declaration); err != nil {
 		return nil, err
 	}
 	return &declaration, nil
 }
 
 func decodeStrict(data []byte, value any) error {
+	if err := validateExactJSONMembers(data, value); err != nil {
+		return err
+	}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.UseNumber()
 	dec.DisallowUnknownFields()
