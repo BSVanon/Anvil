@@ -22,7 +22,7 @@ For every route and field, see the [API Reference](API_REFERENCE.md).
 | 5 | **Content serving** | Raw output content and tracked inscription locations, from public sources or the operator's own transaction folder | `GET /content/{txid}_{vout}`, `GET /content/{origin}?seq=N` |
 | 6 | **Payment for node services** | x402 and BRC-121, so a node can charge for its own routes | `/.well-known/x402`, [Payments](PAYMENTS.md) |
 | 7 | **Auth** | BRC-31 mutual authentication, the operator token, operator identity keys, app tokens | `/.well-known/auth`, [Payments](PAYMENTS.md) |
-| 8 | **Mesh** | Peering, open or closed networks, allowed and bonded peers, receive-only peer classes, unlisted nodes | [Mesh Peering](MESH_PEERING.md) |
+| 8 | **Mesh** | Peering, open or closed networks, allowed and bonded peers, peer classes with envelope topic policy, unlisted nodes | [Mesh Peering](MESH_PEERING.md) |
 | 9 | **Operations** | Install, signed upgrades, doctor and health, settings, an operator admin API | `GET /status`, [operator docs](operator/) |
 
 Families 1 to 5 are what your app calls. Families 6 to 9 are mostly set by the
@@ -46,7 +46,7 @@ menu or a node missing from a public list.
 | Serve inscription or output bytes | `GET /content/...` |
 | Describe your topic to other builders | A durable `meta:<topic>` envelope ([Topic Metadata Convention](API_REFERENCE.md#topic-metadata-convention)) |
 | Run a private network of nodes | Operator config: closed mesh, `allowed_peers`, and `unlisted` ([Mesh Peering](MESH_PEERING.md)) |
-| Take in another network's data without sending it yours | Operator config: a receive-only peer class ([Peer classes](operator/mesh-classes.md)) |
+| Take in another network's data without sending it yours | Operator config: a peer class with `send_topics` omitted ([Peer classes](operator/mesh-classes.md)) |
 | Change a node setting without editing files | `anvil config set`, or the operator admin API |
 
 ## What operators set and what apps build

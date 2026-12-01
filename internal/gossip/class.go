@@ -142,6 +142,18 @@ func classMaySendTopic(class *classRuntime, topic string) bool {
 	return class != nil && topicMatchesPrefixes(class.sendTopics, topic) && !topicMatchesPrefixes(class.sendDenyTopics, topic)
 }
 
+func classMaySendTopicPrefix(class *classRuntime, requested string) bool {
+	if class == nil || topicMatchesPrefixes(class.sendDenyTopics, requested) {
+		return false
+	}
+	for _, allowed := range class.sendTopics {
+		if strings.HasPrefix(requested, allowed) || strings.HasPrefix(allowed, requested) {
+			return true
+		}
+	}
+	return false
+}
+
 // takeFrame debits a class peer's bucket before its application payload is
 // parsed. Non-class peers do not have class state and always pass.
 func (p *classPolicy) takeFrame(identity string) bool {

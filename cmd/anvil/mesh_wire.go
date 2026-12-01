@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"log"
 	"path/filepath"
 	"strings"
@@ -95,13 +94,7 @@ func (rt *nodeRuntime) wireMesh() {
 					})
 					logger.Debug("mesh envelope received", "topic", env.Topic, "from", env.Pubkey[:16])
 
-					// Merge demand from peer heartbeats.
-					if env.Topic == "mesh:heartbeat" {
-						var hb feeds.HeartbeatPayload
-						if err := json.Unmarshal([]byte(env.Payload), &hb); err == nil && len(hb.Demand) > 0 {
-							gossipMgr.MergeDemand(hb.Demand)
-						}
-					}
+					mergePublicHeartbeatDemand(envStore, gossipMgr, env)
 				}
 			}(),
 		})
@@ -201,13 +194,13 @@ func (rt *nodeRuntime) wireMesh() {
 			}
 
 			go pub.RunHeartbeat(feedCtx, 60*time.Second, feeds.HeartbeatSources{
-				HeightFn:            headerStore.Tip,
-				PeersFn:             gossipMgr.PeerCount,
-				TopicsFn:            heartbeatTopicsFn(envStore),
-				DemandFn:            gossipMgr.DemandMap,
-				PrivateOnlyTopicsFn: heartbeatPrivateOnlyTopicsFn(envStore),
-				UpstreamFn:          upstreamFn,
-				MeshURLFn:           meshURLFn,
+				HeightFn:         headerStore.Tip,
+				PeersFn:          gossipMgr.PeerCount,
+				TopicsFn:         heartbeatTopicsFn(envStore),
+				DemandFn:         gossipMgr.DemandMap,
+				WithheldTopicsFn: heartbeatWithheldTopicsFn(envStore),
+				UpstreamFn:       upstreamFn,
+				MeshURLFn:        meshURLFn,
 			})
 
 			log.Printf("feeds: heartbeat (60s) publisher started")

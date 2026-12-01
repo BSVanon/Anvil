@@ -118,9 +118,10 @@ type Manager struct {
 	slashWarningsDropped atomic.Int64
 
 	// topics to request catch-up for on peer connect
-	catchUpTopics []string
-	catchUpRounds map[string]int // tracks pagination rounds per peer/topic key
-	classCatchUp  map[string]struct{}
+	catchUpTopics    []string
+	catchUpRounds    map[string]int // tracks pagination rounds per peer/topic key
+	classCatchUp     map[string]struct{}
+	catchUpCursorKey [32]byte
 
 	// local pubkeys used for SHIP re-announce filtering
 	localPubkeys map[string]struct{}
@@ -342,6 +343,7 @@ func NewManager(cfg ManagerConfig) *Manager {
 	m.catchUpTopics = cfg.CatchUpTopics
 	m.catchUpRounds = make(map[string]int)
 	m.classCatchUp = make(map[string]struct{})
+	m.catchUpCursorKey = newCatchUpCursorKey()
 	m.identityKey = cfg.IdentityKey
 	if cfg.IdentityKey != nil {
 		m.localIdentity = fmt.Sprintf("%x", cfg.IdentityKey.PubKey().Compressed())
@@ -369,29 +371,4 @@ func NewManager(cfg ManagerConfig) *Manager {
 func (m *Manager) ConnectPeer(ctx context.Context, endpoint string) error {
 	_, _, _, err := m.connectPeer(ctx, endpoint, connectPeerOptions{})
 	return err
-}
-
-// BroadcastEnvelope sends an envelope to all interested peers.
-// Called by the API layer when a new envelope is submitted via HTTP.
-func (m *Manager) BroadcastEnvelope(env *envelope.Envelope) {
-	m.broadcastEnvelopeTo(env, false, sendEnvelope)
-}
-
-func (m *Manager) broadcastEnvelopeTo(env *envelope.Envelope, membersOnly bool, path sendPath) {
-	// Respect no_gossip / private flags — neither is pushed to peers.
-	// (private additionally blocks the pull + unauthenticated read paths.)
-	if env.NoGossip || env.Private {
-		return
-	}
-
-	hash := envelope.HashEnvelope(env.Topic, env.Pubkey, env.Payload, env.Timestamp)
-	m.seenMu.Lock()
-	m.seen[hash] = struct{}{}
-	m.seenMu.Unlock()
-
-	raw, err := env.Marshal()
-	if err != nil {
-		return
-	}
-	m.forwardToInterestedSet("", env.Topic, raw, membersOnly, path)
 }

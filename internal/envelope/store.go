@@ -23,15 +23,20 @@ var (
 type Store struct {
 	db                      *leveldb.DB
 	ephemeral               map[string]*Envelope // key → envelope
+	ephemeralOrigins        map[string]Origin
 	ephemeralByTopic        map[string][]*Envelope
 	ephemeralPublicByTopic  map[string][]*Envelope
 	ephemeralPublicByPrefix map[string][]*Envelope
+	ephemeralGossipPublic   map[string][]*Envelope
+	ephemeralNoHeartbeat    map[string][]*Envelope
+	ephemeralPublicNoHB     map[string][]*Envelope
 	mu                      sync.RWMutex
 
 	publicMu            sync.RWMutex
 	publicDurableCounts map[string]int
 	publicDurableLatest map[string]int64
 	durableTopicCounts  map[string]int
+	gossipDurableCounts map[string]int
 
 	maxEphemeralTTL  int         // max TTL seconds for ephemeral envelopes
 	maxDurableSize   int         // max payload size in bytes for durable envelopes
@@ -49,12 +54,17 @@ func NewStore(path string, maxEphemeralTTL, maxDurableSize int, migrationStarted
 	s := &Store{
 		db:                      db,
 		ephemeral:               make(map[string]*Envelope),
+		ephemeralOrigins:        make(map[string]Origin),
 		ephemeralByTopic:        make(map[string][]*Envelope),
 		ephemeralPublicByTopic:  make(map[string][]*Envelope),
 		ephemeralPublicByPrefix: make(map[string][]*Envelope),
+		ephemeralGossipPublic:   make(map[string][]*Envelope),
+		ephemeralNoHeartbeat:    make(map[string][]*Envelope),
+		ephemeralPublicNoHB:     make(map[string][]*Envelope),
 		publicDurableCounts:     make(map[string]int),
 		publicDurableLatest:     make(map[string]int64),
 		durableTopicCounts:      make(map[string]int),
+		gossipDurableCounts:     make(map[string]int),
 		maxEphemeralTTL:         maxEphemeralTTL,
 		maxDurableSize:          maxDurableSize,
 	}
@@ -65,6 +75,10 @@ func NewStore(path string, maxEphemeralTTL, maxDurableSize int, migrationStarted
 	if err := s.initializeDurableIndexes(started); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("initialize envelope indexes: %w", err)
+	}
+	if err := s.initializeDurableOrigins(started, nil); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("initialize envelope origins: %w", err)
 	}
 	return s, nil
 }
@@ -103,6 +117,12 @@ func (s *Store) Close() error {
 
 // Ingest validates and stores an envelope. Rejects unsigned or invalid envelopes.
 func (s *Store) Ingest(env *Envelope) error {
+	return s.IngestFrom(env, LocalOrigin())
+}
+
+// IngestFrom stores an envelope with a local-only snapshot of its first
+// accepted ingress. Exact duplicates retain the origin already stored.
+func (s *Store) IngestFrom(env *Envelope, origin Origin) error {
 	if err := env.Validate(); err != nil {
 		return fmt.Errorf("invalid envelope: %w", err)
 	}
@@ -117,12 +137,12 @@ func (s *Store) Ingest(env *Envelope) error {
 	}
 
 	if env.Durable {
-		return s.storeDurable(env)
+		return s.storeDurable(env, origin)
 	}
-	return s.storeEphemeral(env)
+	return s.storeEphemeral(env, origin)
 }
 
-func (s *Store) storeDurable(env *Envelope) error {
+func (s *Store) storeDurable(env *Envelope, origin Origin) error {
 	if s.durableFull.Load() {
 		return fmt.Errorf("durable store full: max capacity reached, rejecting new writes")
 	}
@@ -135,17 +155,17 @@ func (s *Store) storeDurable(env *Envelope) error {
 		return fmt.Errorf("marshal envelope: %w", err)
 	}
 
-	return s.writeDurable(env, data)
+	return s.writeDurable(env, data, origin)
 }
 
-func (s *Store) storeEphemeral(env *Envelope) error {
+func (s *Store) storeEphemeral(env *Envelope, origin Origin) error {
 	if env.TTL > s.maxEphemeralTTL {
 		return fmt.Errorf("TTL %d exceeds max %d", env.TTL, s.maxEphemeralTTL)
 	}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.putEphemeralLocked(env)
+	s.putEphemeralLocked(env, origin)
 	return nil
 }
 
@@ -234,7 +254,7 @@ func (s *Store) DeduplicateDurable(env *Envelope) int {
 func (s *Store) StoreEphemeralDirect(env *Envelope) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.putEphemeralLocked(env)
+	s.putEphemeralLocked(env, LocalOrigin())
 }
 
 // QueryByTopic returns envelopes matching the given topic.

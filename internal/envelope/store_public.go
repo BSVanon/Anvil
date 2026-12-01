@@ -43,6 +43,29 @@ func (s *Store) PublicTopics() map[string]int {
 	return counts
 }
 
+// PublicGossipTopics returns topic counts for envelopes that may be named in
+// a heartbeat sent to any peer. Unlike PublicTopics, this additionally
+// requires a public-ok origin floor; HTTP routes deliberately keep using the
+// private-flag-only accessors.
+func (s *Store) PublicGossipTopics() map[string]int {
+	s.publicMu.RLock()
+	counts := make(map[string]int, len(s.gossipDurableCounts))
+	for topic, count := range s.gossipDurableCounts {
+		counts[topic] = count
+	}
+	s.publicMu.RUnlock()
+
+	s.mu.RLock()
+	for key, env := range s.ephemeral {
+		if env.Private || env.IsExpired() || normalizeOrigin(s.ephemeralOrigins[key]).Floor != EgressPublicOK {
+			continue
+		}
+		counts[env.Topic]++
+	}
+	s.mu.RUnlock()
+	return counts
+}
+
 // PrivateOnlyTopics returns the set of topic names that have at least one
 // envelope stored on this node but no PUBLIC envelope at all. These are the
 // only topic names that must never reach a peer or an unauthenticated

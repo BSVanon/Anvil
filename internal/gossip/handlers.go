@@ -139,6 +139,7 @@ func (m *Manager) onDataAfterClassRate(senderPK string, raw json.RawMessage, cou
 		m.logger.Debug("class envelope dropped", "peer", truncate(senderPK), "topic", env.Topic)
 		return dataOffTopic, nil
 	}
+	origin := m.originForPeer(senderPK)
 
 	pubkey := strings.ToLower(env.Pubkey)
 	hash := envelope.HashEnvelope(env.Topic, pubkey, env.Payload, env.Timestamp)
@@ -170,12 +171,16 @@ func (m *Manager) onDataAfterClassRate(senderPK string, raw json.RawMessage, cou
 	}
 	m.observePeerAdvert(env)
 
+	effectiveOrigin := origin
 	if m.store != nil {
-		if err := m.store.Ingest(env); err != nil {
+		if err := m.store.IngestFrom(env, origin); err != nil {
 			m.logger.Warn("envelope store error", "error", err)
-		} else if env.Topic == "anvil:catalog" && env.Durable {
-			// Catalog dedup: one entry per publisher, latest wins.
-			m.store.DeduplicateDurable(env)
+		} else {
+			effectiveOrigin = m.store.OriginFor(env)
+			if env.Topic == "anvil:catalog" && env.Durable {
+				// Catalog dedup: one entry per publisher, latest wins.
+				m.store.DeduplicateDurable(env)
+			}
 		}
 	}
 
@@ -189,7 +194,7 @@ func (m *Manager) onDataAfterClassRate(senderPK string, raw json.RawMessage, cou
 	}
 
 	if !env.NoGossip && !env.Private {
-		m.forwardToInterested(senderPK, env.Topic, raw)
+		m.forwardToInterested(senderPK, env.Topic, raw, effectiveOrigin.Floor)
 	}
 
 	return dataAccepted, nil
@@ -317,7 +322,10 @@ func (m *Manager) onDataRequest(senderPKHex string, senderPK *ec.PublicKey, raw 
 		// compound cursor below, which is required to cross equal timestamps.
 		after = envelope.PageCursor{Timestamp: req.Since, ID: strings.Repeat("f", 32)}
 	}
-	results := m.queryCatchUpEnvelopes(req.Topic, limit, after, senderPKHex)
+	if class, ok := m.classForIdentity(senderPKHex); ok && !classMaySendTopicPrefix(class, req.Topic) {
+		return nil
+	}
+	results, continuation := m.queryCatchUpPage(req.Topic, limit, after, senderPKHex)
 	hasMore := len(results) > limit
 	if hasMore {
 		results = results[:limit]
@@ -326,6 +334,10 @@ func (m *Manager) onDataRequest(senderPKHex string, senderPK *ec.PublicKey, raw 
 	if hasMore && len(results) > 0 {
 		cursor := envelope.CursorFor(results[len(results)-1])
 		nextCursor = &cursor
+	}
+	if continuation != nil {
+		hasMore = true
+		nextCursor = continuation
 	}
 
 	resp, err := Encode(MsgDataResponse, DataResponsePayload{

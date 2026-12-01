@@ -28,6 +28,7 @@ func (m *Manager) onDataResponseAfterClassRate(senderPKHex string, senderPK *ec.
 
 	var lastValid *envelope.Envelope
 	offTopic := false
+	origin := m.originForPeer(senderPKHex)
 	for _, env := range resp.Envelopes {
 		if m.isClassPeer(senderPKHex) {
 			rawEnvelope, marshalErr := env.Marshal()
@@ -55,7 +56,7 @@ func (m *Manager) onDataResponseAfterClassRate(senderPKHex string, senderPK *ec.
 		m.observePeerAdvert(env)
 		lastValid = env
 		if m.store != nil {
-			if err := m.store.Ingest(env); err == nil && env.Topic == "anvil:catalog" && env.Durable {
+			if err := m.store.IngestFrom(env, origin); err == nil && env.Topic == "anvil:catalog" && env.Durable {
 				m.store.DeduplicateDurable(env)
 			}
 		}
@@ -71,13 +72,20 @@ func (m *Manager) onDataResponseAfterClassRate(senderPKHex string, senderPK *ec.
 		}
 	}
 
-	if resp.HasMore && lastValid != nil {
-		m.continueCatchUp(senderPKHex, senderPK, resp.Topic, lastValid)
+	if resp.HasMore {
+		next := resp.NextCursor
+		if next == nil && lastValid != nil {
+			cursor := envelope.CursorFor(lastValid)
+			next = &cursor
+		}
+		if next != nil {
+			m.continueCatchUp(senderPKHex, senderPK, resp.Topic, *next)
+		}
 	}
 	return nil
 }
 
-func (m *Manager) continueCatchUp(senderPKHex string, senderPK *ec.PublicKey, topic string, lastValid *envelope.Envelope) {
+func (m *Manager) continueCatchUp(senderPKHex string, senderPK *ec.PublicKey, topic string, cursorValue envelope.PageCursor) {
 	roundKey := m.catchUpRoundKey(senderPKHex, topic)
 	m.mu.RLock()
 	rounds := m.catchUpRounds[roundKey]
@@ -93,7 +101,6 @@ func (m *Manager) continueCatchUp(senderPKHex string, senderPK *ec.PublicKey, to
 	m.catchUpRounds[roundKey] = rounds + 1
 	m.mu.Unlock()
 
-	cursorValue := envelope.CursorFor(lastValid)
 	request := dataRequestControl{
 		Topic: topic, Since: cursorValue.Timestamp, Limit: 100, Cursor: &cursorValue,
 	}

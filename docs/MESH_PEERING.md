@@ -91,12 +91,14 @@ operator responsibilities:
   application data that needs a separate identity must be signed with an
   application key.
 
-## Receive-only peer classes
+## Peer classes
 
 A peer class admits a named group of peers whose envelopes your node accepts on
-chosen topic prefixes, at a per-peer rate, while it sends that group no data of
-its own. Class peers are exempt from the connection cap. See
-[Receive-only peer classes](operator/mesh-classes.md).
+chosen topic prefixes, at a per-peer rate. Optional send prefixes permit
+selected envelopes and catch-up responses back to the class; exposure protects
+data first received through a closed mesh or private class from public egress.
+Class peers are exempt from the connection cap. See
+[Peer classes](operator/mesh-classes.md).
 
 ## Connection cap
 

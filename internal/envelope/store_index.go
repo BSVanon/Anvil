@@ -174,17 +174,21 @@ func (s *Store) initializeDurableIndexes(migrationStarted func(string) error) er
 	return nil
 }
 
-func (s *Store) writeDurable(env *Envelope, data []byte) error {
+func (s *Store) writeDurable(env *Envelope, data []byte, origin Origin) error {
 	s.durableMu.Lock()
 	defer s.durableMu.Unlock()
-	return s.writeDurableLocked(env, data)
+	return s.writeDurableLocked(env, data, origin)
 }
 
-func (s *Store) writeDurableLocked(env *Envelope, data []byte) error {
+func (s *Store) writeDurableLocked(env *Envelope, data []byte, origin Origin) error {
 	primary := durablePrimaryKey(env.Topic, env.Key())
 	var old *Envelope
-	if prior, err := s.db.Get(primary, nil); err == nil {
+	var prior []byte
+	oldOrigin := MemberOrigin()
+	if stored, err := s.db.Get(primary, nil); err == nil {
+		prior = stored
 		old, _ = UnmarshalEnvelope(prior)
+		oldOrigin = s.durableOrigin(primary, prior)
 	} else if !errors.Is(err, leveldb.ErrNotFound) {
 		return err
 	}
@@ -200,12 +204,17 @@ func (s *Store) writeDurableLocked(env *Envelope, data []byte) error {
 
 	batch := new(leveldb.Batch)
 	s.addIndexDeletes(batch, old)
+	s.addOriginIndexDeletes(batch, old)
 	batch.Put(primary, data)
 	s.addIndexPuts(batch, primary, env)
+	effectiveOrigin := s.existingDurableOrigin(primary, prior, old, env, origin)
+	batch.Put(originSideKey(primary), encodeOriginRecord(effectiveOrigin, data))
+	s.addOriginIndexPuts(batch, primary, env, effectiveOrigin)
 	if err := s.db.Write(batch, nil); err != nil {
 		return err
 	}
 	s.replaceDurableSummary(old, env)
+	s.replaceDurableGossipSummary(old, oldOrigin, env, effectiveOrigin)
 	return nil
 }
 
@@ -226,14 +235,33 @@ func (s *Store) deleteDurable(primary []byte, env *Envelope) error {
 }
 
 func (s *Store) deleteDurableLocked(primary []byte, env *Envelope) error {
+	stored, _ := s.db.Get(primary, nil)
+	origin := s.durableOrigin(primary, stored)
 	batch := new(leveldb.Batch)
 	batch.Delete(primary)
+	batch.Delete(originSideKey(primary))
 	s.addIndexDeletes(batch, env)
+	s.addOriginIndexDeletes(batch, env)
 	if err := s.db.Write(batch, nil); err != nil {
 		return err
 	}
 	s.replaceDurableSummary(env, nil)
+	s.replaceDurableGossipSummary(env, origin, nil, MemberOrigin())
 	return nil
+}
+
+func (s *Store) replaceDurableGossipSummary(old *Envelope, oldOrigin Origin, next *Envelope, nextOrigin Origin) {
+	s.publicMu.Lock()
+	defer s.publicMu.Unlock()
+	if old != nil && !old.Private && normalizeOrigin(oldOrigin).Floor == EgressPublicOK {
+		s.gossipDurableCounts[old.Topic]--
+		if s.gossipDurableCounts[old.Topic] <= 0 {
+			delete(s.gossipDurableCounts, old.Topic)
+		}
+	}
+	if next != nil && !next.Private && normalizeOrigin(nextOrigin).Floor == EgressPublicOK {
+		s.gossipDurableCounts[next.Topic]++
+	}
 }
 
 func (s *Store) replaceDurableSummary(old, next *Envelope) {
@@ -273,23 +301,37 @@ func (s *Store) latestPublicDurableTimestamp(topic string) int64 {
 	return results[0].Timestamp
 }
 
-func (s *Store) putEphemeralLocked(env *Envelope) {
+func (s *Store) putEphemeralLocked(env *Envelope, origin Origin) {
 	key := env.Key()
 	if old, ok := s.ephemeral[key]; ok {
+		if envelopeOrderID(old) == envelopeOrderID(env) {
+			origin = s.ephemeralOrigins[key]
+		}
 		s.removeEphemeralLocked(key, old)
 	}
 	s.ephemeral[key] = env
+	s.ephemeralOrigins[key] = normalizeOrigin(origin)
 	s.ephemeralByTopic[env.Topic] = insertEnvelope(s.ephemeralByTopic[env.Topic], env)
 	if !env.Private {
 		s.ephemeralPublicByTopic[env.Topic] = insertEnvelope(s.ephemeralPublicByTopic[env.Topic], env)
 		for _, prefix := range topicPrefixes(env.Topic) {
 			s.ephemeralPublicByPrefix[prefix] = insertEnvelope(s.ephemeralPublicByPrefix[prefix], env)
+			if normalizeOrigin(origin).Floor == EgressPublicOK {
+				s.ephemeralGossipPublic[prefix] = insertEnvelope(s.ephemeralGossipPublic[prefix], env)
+			}
+			if env.Topic != "mesh:heartbeat" {
+				s.ephemeralNoHeartbeat[prefix] = insertEnvelope(s.ephemeralNoHeartbeat[prefix], env)
+				if normalizeOrigin(origin).Floor == EgressPublicOK {
+					s.ephemeralPublicNoHB[prefix] = insertEnvelope(s.ephemeralPublicNoHB[prefix], env)
+				}
+			}
 		}
 	}
 }
 
 func (s *Store) removeEphemeralLocked(key string, env *Envelope) {
 	delete(s.ephemeral, key)
+	delete(s.ephemeralOrigins, key)
 	s.ephemeralByTopic[env.Topic] = removeEnvelope(s.ephemeralByTopic[env.Topic], env)
 	if len(s.ephemeralByTopic[env.Topic]) == 0 {
 		delete(s.ephemeralByTopic, env.Topic)
@@ -305,6 +347,12 @@ func (s *Store) removeEphemeralLocked(key string, env *Envelope) {
 		s.ephemeralPublicByPrefix[prefix] = removeEnvelope(s.ephemeralPublicByPrefix[prefix], env)
 		if len(s.ephemeralPublicByPrefix[prefix]) == 0 {
 			delete(s.ephemeralPublicByPrefix, prefix)
+		}
+		for _, index := range []map[string][]*Envelope{s.ephemeralGossipPublic, s.ephemeralNoHeartbeat, s.ephemeralPublicNoHB} {
+			index[prefix] = removeEnvelope(index[prefix], env)
+			if len(index[prefix]) == 0 {
+				delete(index, prefix)
+			}
 		}
 	}
 }

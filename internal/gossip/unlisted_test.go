@@ -242,7 +242,7 @@ func TestKnownUnlistedHeartbeatIsRefusedAtForwardChokePoint(t *testing.T) {
 	}
 	heartbeat.Sign(unlistedKey)
 	raw, _ := heartbeat.Marshal()
-	manager.forwardToInterested("relay", heartbeat.Topic, raw)
+	manager.forwardToInterested("relay", heartbeat.Topic, raw, envelope.EgressPublicOK)
 	select {
 	case payload := <-received:
 		t.Fatalf("forward choke point sent known-unlisted heartbeat: %x", payload)

@@ -94,9 +94,11 @@ upgrade discovery run. The others apply after restart.
 
 `[[mesh.classes]]` has no default entries. Unknown fields in a class are
 rejected. A zero `rate_per_sec` or `rate_burst` selects its default; negative
-values are invalid. Send keys are read and validated in this release, but
-exposure changes nothing yet: data ingested from any class still reaches open
-peers as in v3.8.0.
+values are invalid. A class without `send_topics` receives no application
+frame. Data first received from a private class is available to members and
+private classes but is not pushed or served in catch-up to open peers or public
+classes. Set `exposure = "public"` when a class carries a public feed that may
+continue to public mesh destinations.
 
 ### Base edits
 

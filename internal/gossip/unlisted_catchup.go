@@ -2,38 +2,55 @@ package gossip
 
 import "github.com/BSVanon/Anvil/internal/envelope"
 
-// queryCatchUpEnvelopes preserves the ordinary single bounded store query
-// unless local unlisted routing must remove heartbeats for an open peer. In
-// that active case it refills from successive bounded pages so non-heartbeat
-// traffic keeps the requested page capacity.
-func (m *Manager) queryCatchUpEnvelopes(topic string, limit int, after envelope.PageCursor, requester string) []*envelope.Envelope {
-	queryLimit := limit + 1
-	if !m.Unlisted() || m.allowlist.isMember(requester) {
-		results, _ := m.store.QueryPublicTopicPrefix(topic, queryLimit, after)
-		return results
-	}
+// At most 64 bounded index pages are examined for a response. With the wire
+// limit of 100, each store query inspects at most 133 durable and 133 in-memory
+// entries, so one request performs no more than 17,024 candidate visits.
+// Origin and unlisted filtering use dedicated indexes; the refill is needed
+// only for class topic denies within an otherwise allowed request prefix.
+const maxCatchUpCandidatePages = 64
+const catchUpCandidatePageSize = 101
 
+func (m *Manager) queryCatchUpEnvelopes(topic string, limit int, after envelope.PageCursor, requester string) []*envelope.Envelope {
+	results, _ := m.queryCatchUpPage(topic, limit, after, requester)
+	return results
+}
+
+func (m *Manager) queryCatchUpPage(topic string, limit int, after envelope.PageCursor, requester string) ([]*envelope.Envelope, *envelope.PageCursor) {
+	resolved, ok := m.resolveCatchUpCursor(requester, topic, after)
+	if !ok {
+		return nil, nil
+	}
+	queryLimit := limit + 1
+	destination, class := m.destinationForPeer(requester)
+	allowMembersOnly := destination == destinationMember || destination == destinationPrivateClass
+	includeHeartbeat := !m.Unlisted() || m.allowlist.isMember(requester)
 	results := make([]*envelope.Envelope, 0, queryLimit)
-	cursor := after
-	for len(results) < queryLimit {
-		remaining := queryLimit - len(results)
-		batch, _ := m.store.QueryPublicTopicPrefix(topic, remaining, cursor)
+	cursor := resolved
+	for page := 0; page < maxCatchUpCandidatePages && len(results) < queryLimit; page++ {
+		batch, _ := m.store.QueryGossipTopicPrefix(topic, catchUpCandidatePageSize, cursor, allowMembersOnly, includeHeartbeat)
 		if len(batch) == 0 {
-			break
+			return results, nil
 		}
 		for _, env := range batch {
-			if env.Topic != "mesh:heartbeat" {
+			floor := m.store.OriginFor(env).Floor
+			if allowEnvelopeEgress(floor, destination, class, env.Topic) {
 				results = append(results, env)
+				if len(results) == queryLimit {
+					break
+				}
 			}
 		}
-		if len(batch) < remaining {
-			break
+		if len(batch) < catchUpCandidatePageSize {
+			return results, nil
 		}
 		next := envelope.CursorFor(batch[len(batch)-1])
 		if next == cursor {
-			break
+			return results, nil
 		}
 		cursor = next
 	}
-	return results
+	if len(results) < queryLimit {
+		return results, m.newCatchUpContinuation(requester, topic, cursor)
+	}
+	return results, nil
 }

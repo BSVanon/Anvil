@@ -53,6 +53,12 @@ func TestClassMaySendTopic(t *testing.T) {
 	if !ok || classMaySendTopic(class, "app:public:item") {
 		t.Fatal("class without send_topics may send")
 	}
+	if !classMaySendTopicPrefix(policy.byPeer["class-peer"], "app") {
+		t.Fatal("allowed child prefix did not make parent catch-up request eligible")
+	}
+	if classMaySendTopicPrefix(policy.byPeer["class-peer"], "app:private:item") {
+		t.Fatal("denied catch-up request was eligible")
+	}
 }
 
 func TestClassIDAndAccessors(t *testing.T) {
@@ -87,12 +93,12 @@ func TestClassIDAndAccessors(t *testing.T) {
 
 func TestClassReceivePolicyAllowsOnlyEnvelopeAndControlInput(t *testing.T) {
 	manager := classTestManager("class-peer", 5, 50)
-	for _, messageType := range []MessageType{MsgData, MsgDataResponse, MsgTopics} {
+	for _, messageType := range []MessageType{MsgData, MsgDataResponse, MsgTopics, MsgDataRequest} {
 		if !manager.allowClassReceive("class-peer", messageType) {
 			t.Fatalf("class receive refused %s", messageType)
 		}
 	}
-	for _, messageType := range []MessageType{MsgDataRequest, MsgSHIPSync, MsgSlashWarning, MsgForward, MsgACMEChallenge, MsgHomeClaim, MsgHomeAck} {
+	for _, messageType := range []MessageType{MsgSHIPSync, MsgSlashWarning, MsgForward, MsgACMEChallenge, MsgHomeClaim, MsgHomeAck} {
 		if manager.allowClassReceive("class-peer", messageType) {
 			t.Fatalf("class receive accepted %s", messageType)
 		}

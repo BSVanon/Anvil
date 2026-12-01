@@ -53,8 +53,60 @@ func (m *Manager) isClassPeer(identity string) bool {
 	return ok
 }
 
-func (m *Manager) allowPeerSend(identity string, _ sendPath) bool {
-	return !m.isClassPeer(identity)
+func (m *Manager) allowPeerSend(identity string, path sendPath) bool {
+	return !m.isClassPeer(identity) || allowClassEnvelopePath(path)
+}
+
+func allowClassEnvelopePath(path sendPath) bool {
+	return path == sendEnvelope || path == sendHeartbeat || path == sendCatchUpResponse
+}
+
+type envelopeDestination uint8
+
+const (
+	destinationMember envelopeDestination = iota
+	destinationPrivateClass
+	destinationPublicClass
+	destinationOpen
+)
+
+// allowEnvelopeEgress is the complete envelope decision: the stored floor,
+// destination category, current destination class policy, and envelope topic.
+func allowEnvelopeEgress(floor envelope.EgressFloor, destination envelopeDestination, class *classRuntime, topic string) bool {
+	if class != nil && !classMaySendTopic(class, topic) {
+		return false
+	}
+	if floor == envelope.EgressPublicOK {
+		return true
+	}
+	return destination == destinationMember || destination == destinationPrivateClass
+}
+
+func (m *Manager) originForPeer(identity string) envelope.Origin {
+	// In a closed mesh every admitted ingress is protected, including a class
+	// peer. This deliberately precedes the class exposure snapshot.
+	if m.allowlist != nil && (m.allowlist.enabled() || m.allowlist.isMember(identity)) {
+		return envelope.MemberOrigin()
+	}
+	if class, ok := m.classForIdentity(identity); ok {
+		return envelope.ClassOrigin(class.classID(), class.isPublic())
+	}
+	return envelope.OpenOrigin()
+}
+
+func (m *Manager) destinationForPeer(identity string) (envelopeDestination, *classRuntime) {
+	// A public class remains a public egress even when admitted alongside a
+	// closed mesh; otherwise protected data could leave through that class.
+	if class, ok := m.classForIdentity(identity); ok {
+		if class.isPublic() {
+			return destinationPublicClass, class
+		}
+		return destinationPrivateClass, class
+	}
+	if m.allowlist != nil && (m.allowlist.enabled() || m.allowlist.isMember(identity)) {
+		return destinationMember, nil
+	}
+	return destinationOpen, nil
 }
 
 // sendApplication is the sole network write for application frames.
@@ -127,7 +179,7 @@ func (m *Manager) allowClassReceive(identity string, messageType MessageType) bo
 		return true
 	}
 	switch messageType {
-	case MsgData, MsgDataResponse, MsgTopics:
+	case MsgData, MsgDataResponse, MsgTopics, MsgDataRequest:
 		return true
 	default:
 		return false
@@ -191,11 +243,11 @@ func (m *Manager) clearClassPeerState(identity string) {
 
 // forwardToInterested sends an envelope to peers whose declared interests
 // match the topic, subject to the class send policy.
-func (m *Manager) forwardToInterested(senderPK string, topic string, rawEnvelope json.RawMessage) {
-	m.forwardToInterestedSet(senderPK, topic, rawEnvelope, false, sendEnvelope)
+func (m *Manager) forwardToInterested(senderPK string, topic string, rawEnvelope json.RawMessage, floor envelope.EgressFloor) {
+	m.forwardToInterestedSet(senderPK, topic, rawEnvelope, floor, false, sendEnvelope)
 }
 
-func (m *Manager) forwardToInterestedSet(senderPK string, topic string, rawEnvelope json.RawMessage, membersOnly bool, path sendPath) {
+func (m *Manager) forwardToInterestedSet(senderPK string, topic string, rawEnvelope json.RawMessage, floor envelope.EgressFloor, membersOnly bool, path sendPath) {
 	if path == sendEnvelope && topic == "mesh:heartbeat" {
 		if m.Unlisted() {
 			membersOnly = true
@@ -216,6 +268,10 @@ func (m *Manager) forwardToInterestedSet(senderPK string, topic string, rawEnvel
 	peers := make([]admittedSendPeer, 0, len(m.peers))
 	for identity, peer := range m.peers {
 		if identity == senderPK || !admittedPrimaryLocked(identity, peer) || membersOnly && !m.allowlist.isMember(identity) {
+			continue
+		}
+		destination, class := m.destinationForPeer(identity)
+		if !allowEnvelopeEgress(floor, destination, class, topic) {
 			continue
 		}
 		for _, prefix := range m.interests[identity] {

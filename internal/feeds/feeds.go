@@ -106,18 +106,13 @@ type HeartbeatSources struct {
 	// gossiped onward.
 	TopicsFn func() map[string]int
 	DemandFn func() map[string]int // optional
-	// PrivateOnlyTopicsFn, when set, MUST return the set of topic names that
-	// have at least one envelope on this node but no public one at all
-	// (e.g. envelope.Store.PrivateOnlyTopics). publishHeartbeat uses it to
-	// drop exactly those entries from DemandFn's result before broadcasting
-	// demand — never anything else. A topic merely absent from the current
-	// TopicsFn snapshot (expired ephemeral, or known only via a peer's
-	// MergeDemand) is NOT private-only and must keep passing through
-	// unchanged; only PrivateOnlyTopicsFn's membership decides a drop. Nil
-	// means nothing is dropped here at all.
-	PrivateOnlyTopicsFn func() map[string]struct{}
-	UpstreamFn          func() *UpstreamStatus // optional
-	MeshURLFn           func() string          // optional, verified/configured mesh address
+	// WithheldTopicsFn returns topics held only as private or protected data.
+	// Demand for those topics must not enter a heartbeat. A topic absent from
+	// local storage, including public demand merged from another peer, is not
+	// withheld merely because it is absent from TopicsFn.
+	WithheldTopicsFn func() map[string]struct{}
+	UpstreamFn       func() *UpstreamStatus // optional
+	MeshURLFn        func() string          // optional, verified/configured mesh address
 }
 
 // RunHeartbeat publishes a mesh:heartbeat envelope every interval.
@@ -153,20 +148,14 @@ func (p *Publisher) publishHeartbeat(ttl int, sources HeartbeatSources) {
 
 	var demand map[string]int
 	if sources.DemandFn != nil {
-		// Drop demand only for topics that are private-only on this node —
-		// everything else (including a topic merely absent from topicMap
-		// right now, such as an expired ephemeral topic or demand merged in
-		// from a peer's own heartbeat) passes through unchanged. A topic
-		// that has ONLY private envelopes must never have its name or
-		// demand leaked to mesh peers via the heartbeat.
-		var privateOnly map[string]struct{}
-		if sources.PrivateOnlyTopicsFn != nil {
-			privateOnly = sources.PrivateOnlyTopicsFn()
+		var withheld map[string]struct{}
+		if sources.WithheldTopicsFn != nil {
+			withheld = sources.WithheldTopicsFn()
 		}
 		raw := sources.DemandFn()
 		demand = make(map[string]int, len(raw))
 		for topic, count := range raw {
-			if _, isPrivateOnly := privateOnly[topic]; isPrivateOnly {
+			if _, isWithheld := withheld[topic]; isWithheld {
 				continue
 			}
 			demand[topic] = count

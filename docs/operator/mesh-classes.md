@@ -1,12 +1,12 @@
-# Receive-only peer classes
+# Peer classes
 
-A peer class lets your node **take in** data from a group of peers on topics you
-choose, while sending that group **nothing** of yours. Use it to follow another
-network's public feeds without joining that network or exposing your own
-traffic to it.
+A peer class lets your node take in envelope data from a group of peers on
+selected topics and, when configured, send selected envelope topics back.
+Exposure controls whether data first received from the class may later leave
+through a public mesh destination.
 
-With no classes configured, the node behaves exactly as before, in both open
-and closed mode.
+With no classes configured, no class topic policy applies. The origin floor
+still protects data received through a closed mesh.
 
 ## Configuration
 
@@ -14,7 +14,7 @@ and closed mode.
 [[mesh.classes]]
 name = "feed"                                        # your label, unique per node
 peers = ["<66-hex identity>@wss://host/mesh", "<66-hex identity>"]
-receive_topics = ["tm_", "anvil:catalog"]            # topic prefixes accepted from these peers
+receive_topics = ["feed:", "anvil:catalog"]          # topic prefixes accepted from these peers
 send_topics = ["app:"]                                # topic prefixes permitted to this class
 send_deny_topics = ["app:private:"]                   # deny prefixes win
 exposure = "private"                                  # must be explicitly set when send_topics is non-empty
@@ -47,39 +47,73 @@ admin API. A class change applies on restart.
 `allowed_peers` plus every class peer. Class peers don't count against the
 connection cap.
 
-**What it sends them:** only the control frames a connection needs:
+**What it sends them:** the control frames a connection needs:
 - the handshake;
 - an interest announcement equal to that class's `receive_topics`;
 - catch-up requests for those topics;
-- keepalives.
+- keepalives;
+- pushed envelopes and catch-up responses whose topics match `send_topics`
+  and do not match `send_deny_topics`, subject to the exposure rules below.
 
 **What it never sends them:**
-- envelopes and catch-up responses;
 - SHIP records;
-- heartbeats;
 - slash warnings;
 - messages;
 - home records;
 - ACME traffic.
 
-`send_topics`, `send_deny_topics`, and `exposure` are read and validated in
-this release, but exposure changes nothing yet: data ingested from any class
-still reaches open peers as in v3.8.0.
+Heartbeats are envelopes and follow the same class topic policy and existing
+unlisted-member restriction. A class with no `send_topics` receives no
+application frame.
 
 **What it accepts from them:**
 - An envelope whose topic matches one of the class's `receive_topics` prefixes
   is ingested, within the class's per-peer rate.
 - Anything else is dropped and counted against the class.
-- Once ingested, an envelope is ordinary data on your node. It reaches your
-  members and open peers under the normal mesh rules.
+
+## Exposure and envelope egress
+
+The node records an envelope's source when it first accepts it. The first copy
+wins, and the recorded egress floor does not change if a class is later
+renamed, removed, or switched between private and public.
+
+| First accepted from | May go to members | May go to a private class | May go to an open peer or public class |
+|---|---:|---:|---:|
+| This node's API or the node itself | yes | yes, by topic policy | yes, by existing gates and topic policy |
+| An ordinary open peer | yes | yes, by topic policy | yes, by existing gates and topic policy |
+| A public class | yes | yes, by topic policy | yes, by existing gates and topic policy |
+| An allowed peer or any peer in a closed mesh | yes | yes, by topic policy | no |
+| A private class | yes | yes, by topic policy | no |
+
+The `private` and `no_gossip` envelope flags, unlisted routing, admission,
+class rate limits, and every other existing send gate still apply. Catch-up is
+filtered before its page and cursor are computed, so a public requester is not
+given a cursor for protected data.
+
+This floor is enforced on mesh egress: push, heartbeat metadata, and catch-up.
+Public HTTP read routes still serve every non-`private` envelope regardless of
+origin; the `private` flag remains the HTTP read gate.
+
+Envelopes stored before this upgrade have no trustworthy source record and are
+treated as protected. They remain available to members and private classes,
+but are not pushed or served in catch-up to open peers or public classes.
+Immediately after the upgrade, heartbeats list only topics holding data that
+may go public, so they may list fewer topics until new public data arrives.
+
+If you relay another network's public feed through a class and intend that
+feed to continue to public peers, set `exposure = "public"`. The default is
+private, so omitting it protects data first received through that class.
+
+This release applies class sending and exposure only to gossip envelopes.
+SHIP, messagebox, mesh transactions, PEX, and GASP/SLAP are not covered yet.
+
+Origin tags are local metadata and never cross the wire. During a rolling
+upgrade, a v3.8.0 node can still relay protected data under its old rules.
+For a closed mesh or private class, upgrade or remove public bridges first.
 
 ## Things to know
 
-- **A class is receive-only.** Nothing of yours, including data your node
-  learned elsewhere, is sent to a class peer. A future release may add a send
-  policy for classes; until then, a peer you want to exchange data with in both
-  directions belongs in `allowed_peers` or open peering.
-- **Choose prefixes narrowly.** A prefix such as `tm_` admits every topic that
+- **Choose prefixes narrowly.** A prefix such as `feed:` admits every topic that
   starts with it. List the topics you actually want.
 - **The rate limit is per peer.** Several peers in one class each get their own
   `rate_per_sec` and `rate_burst`.

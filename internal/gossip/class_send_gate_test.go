@@ -150,10 +150,17 @@ func TestClassSendPolicyCoversEveryApplicationPath(t *testing.T) {
 				t.Run(test.name, func(t *testing.T) {
 					fixture := newClassSendFixture(t, shape.class)
 					test.call(t, fixture)
+					wantFrame := shape.name == "all send topics public" &&
+						(test.path == sendEnvelope || test.path == sendHeartbeat || test.path == sendCatchUpResponse)
 					select {
 					case payload := <-fixture.received:
-						t.Fatalf("class connection received application payload on %s: %x", test.path, payload)
+						if !wantFrame {
+							t.Fatalf("class connection received application payload on %s: %x", test.path, payload)
+						}
 					default:
+						if wantFrame {
+							t.Fatalf("class connection did not receive envelope payload on %s", test.path)
+						}
 					}
 					covered[test.path] = true
 				})
@@ -164,5 +171,60 @@ func TestClassSendPolicyCoversEveryApplicationPath(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestClassEnvelopeWriterEnforcesStoredFloor(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		exposure string
+		want     bool
+	}{
+		{"private class receives protected envelope", "private", true},
+		{"public class does not receive protected envelope", "public", false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			fixture := newClassSendFixture(t, PeerClass{
+				Name: "feed", ReceiveTopics: []string{"topic:"}, SendTopics: []string{"topic:"},
+				Exposure: test.exposure, RatePerSec: 5, RateBurst: 50,
+			})
+			env := fixture.signedEnvelope(t, "topic:item")
+			if err := fixture.manager.store.IngestFrom(env, envelope.MemberOrigin()); err != nil {
+				t.Fatal(err)
+			}
+			fixture.manager.BroadcastEnvelope(env)
+			select {
+			case <-fixture.received:
+				if !test.want {
+					t.Fatal("central writer sent protected envelope to public class")
+				}
+			default:
+				if test.want {
+					t.Fatal("central writer withheld protected envelope from private class")
+				}
+			}
+		})
+	}
+}
+
+func TestClassEnvelopeWriterUsesFirstStoredDuplicateOrigin(t *testing.T) {
+	fixture := newClassSendFixture(t, PeerClass{
+		Name: "feed", ReceiveTopics: []string{"topic:"}, SendTopics: []string{"topic:"},
+		Exposure: "public", RatePerSec: 5, RateBurst: 50,
+	})
+	env := fixture.signedEnvelope(t, "topic:item")
+	if err := fixture.manager.store.IngestFrom(env, envelope.OpenOrigin()); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := env.Marshal()
+	duplicate, _ := envelope.UnmarshalEnvelope(raw)
+	if err := fixture.manager.store.IngestFrom(duplicate, envelope.MemberOrigin()); err != nil {
+		t.Fatal(err)
+	}
+	fixture.manager.BroadcastEnvelope(duplicate)
+	select {
+	case <-fixture.received:
+	default:
+		t.Fatal("later protected duplicate retracted public first-seen origin")
 	}
 }
