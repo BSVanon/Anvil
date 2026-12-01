@@ -59,7 +59,7 @@ func (scope RootScope) WriteDesired(dataDir string, desired Desired, uid, _ int,
 	if rootWriteLockedHook != nil {
 		rootWriteLockedHook()
 	}
-	cleanupDesiredTemps(dir)
+	cleanupDesiredTempsOwnedBy(dir, scope.UID)
 	return atomicWriteAt(dir, DesiredFileName, ".updates-", raw, 0644, scope.UID, -1)
 }
 
@@ -96,7 +96,7 @@ func UpdateDesired(dataDir string, enabled *bool, delay *int64, now time.Time) (
 	if err != nil {
 		return updated, err
 	}
-	cleanupDesiredTemps(dir)
+	cleanupDesiredTempsOwnedBy(dir, os.Geteuid())
 	if err := atomicWriteAt(dir, DesiredFileName, ".updates-", raw, 0600, -1, -1); err != nil {
 		return updated, err
 	}

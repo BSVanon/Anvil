@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -19,12 +20,14 @@ const (
 	nodeReasonUnitFile       = "unit_file"
 	nodeReasonUnitFileValues = "unit_file_values"
 	nodeReasonFiles          = "DropInPaths"
+	nodeReasonRecheck        = "unit_check_changed"
 )
 
 var nodeReasonMessages = map[string]string{
 	nodeReasonUnitFile:       "the unit file is not a regular root-owned file that only root can change",
 	nodeReasonUnitFileValues: "the unit file does not name exactly one usable user and data directory, at most one group, and only plain commands",
 	nodeReasonFiles:          "a file systemd reports for the unit cannot be read",
+	nodeReasonRecheck:        "systemd could not confirm that the unit stayed unchanged during the check",
 	"LoadState":              "systemd has not loaded the unit",
 	"FragmentPath":           "systemd loads the unit from a different file",
 	"NeedDaemonReload":       "the unit changed on disk since systemd loaded it; run 'sudo systemctl daemon-reload'",
@@ -64,7 +67,15 @@ func judgeNodeUnits(deps autoUpdateDeps) ([]nodeJudgment, error) {
 		}
 		info, queryErr := deps.unitInfo(name)
 		if queryErr != nil {
-			return nil, errors.New("systemd could not report a node unit")
+			var incomplete *incompleteUnitPropertyError
+			if !errors.As(queryErr, &incomplete) {
+				return nil, errors.New("systemd could not report a node unit")
+			}
+			judgment := judgeNodeUnit(deps, strings.TrimSuffix(name, ".service"), info)
+			judgment.Reason = incomplete.property
+			recordNodeJudgment(deps, judgment)
+			judgments = append(judgments, judgment)
+			continue
 		}
 		judgment := judgeNodeUnit(deps, strings.TrimSuffix(name, ".service"), info)
 		recordNodeJudgment(deps, judgment)
@@ -114,10 +125,39 @@ func judgeNodeUnit(deps autoUpdateDeps, service string, info effectiveUnit) node
 	if judgment.Reason == "" && !filesOK {
 		judgment.Reason = nodeReasonFiles
 	}
+	if judgment.Reason == "" && !dropInPathsMatchSnapshot(judgment.DropIns, judgment.dirs) {
+		judgment.Reason = nodeReasonFiles
+	}
+	if judgment.Reason == "" {
+		after, err := deps.unitInfo(name)
+		if err != nil {
+			var incomplete *incompleteUnitPropertyError
+			if errors.As(err, &incomplete) {
+				judgment.Reason = incomplete.property
+			} else {
+				judgment.Reason = nodeReasonRecheck
+			}
+		} else if after.NeedDaemonReload != "no" {
+			judgment.Reason = "NeedDaemonReload"
+		}
+	}
 	if judgment.Reason == "" {
 		judgment.Target = file.target
 	}
 	return judgment
+}
+
+func dropInPathsMatchSnapshot(reported []string, dirs []updatepolicy.UnitDropInDir) bool {
+	actual := append([]string(nil), reported...)
+	sort.Strings(actual)
+	var snapshot []string
+	for _, dir := range dirs {
+		for _, entry := range dir.Entries {
+			snapshot = append(snapshot, filepath.Join(dir.Path, entry))
+		}
+	}
+	sort.Strings(snapshot)
+	return slices.Equal(actual, snapshot)
 }
 
 // nodeUnitFile is what the trusted unit file says: the node, its group, and
@@ -163,6 +203,10 @@ func nodeValuesDiffer(expected string, file nodeUnitFile, info effectiveUnit) st
 		return "User"
 	case strings.TrimSpace(info.Group) != file.group:
 		return "Group"
+	case strings.TrimSpace(info.DynamicUser) != "no":
+		return "DynamicUser"
+	case strings.TrimSpace(info.SupplementaryGroups) != "":
+		return "SupplementaryGroups"
 	case !execEntriesMatch(info.ExecStart, info.ExecStartEx, file.commands):
 		return "ExecStart"
 	case !sameDataDir(info.ReadWritePaths, file.target.DataDir):
@@ -207,18 +251,18 @@ func parseExecCommand(value string) (execCommand, bool) {
 	return execCommand{path: fields[0], argv: strings.Join(fields, " ")}, true
 }
 
-// execEntriesMatch compares systemd's ExecStart entries, and its ExecStartEx
-// entries when this systemd prints them, with the file's commands: the same
+// execEntriesMatch compares systemd's ExecStart and ExecStartEx entries with
+// the file's commands: the same
 // program and arguments, errors not ignored, and no prefix flags.
 func execEntriesMatch(entries, exEntries []string, commands []execCommand) bool {
-	if len(entries) != len(commands) || (len(exEntries) != 0 && len(exEntries) != len(commands)) {
+	if len(entries) != len(commands) || len(exEntries) != len(commands) {
 		return false
 	}
 	for index, command := range commands {
 		if !execEntryIs(entries[index], command, "ignore_errors=no") {
 			return false
 		}
-		if len(exEntries) != 0 && !execEntryIs(exEntries[index], command, "flags=") {
+		if !execEntryIs(exEntries[index], command, "flags=") {
 			return false
 		}
 	}

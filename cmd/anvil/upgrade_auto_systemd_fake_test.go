@@ -79,7 +79,7 @@ func (fake *fakeSystemd) dropIns(unit string) []string {
 }
 
 func (fake *fakeSystemd) show(_ context.Context, args ...string) ([]byte, error) {
-	if len(args) < 3 || args[0] != "show" || args[2] != "--no-pager" {
+	if len(args) < 4 || args[0] != "show" || args[2] != "--no-pager" || args[3] != "--all" {
 		return nil, errors.New("unexpected systemctl request")
 	}
 	unit := args[1]
@@ -87,7 +87,7 @@ func (fake *fakeSystemd) show(_ context.Context, args ...string) ([]byte, error)
 		return nil, errors.New("systemctl failed")
 	}
 	merged := fakeUnitValues{single: map[string]string{}, lists: map[string][]string{}}
-	single := map[string]string{"LoadState": "not-found", "NeedDaemonReload": "no"}
+	single := map[string]string{"LoadState": "not-found", "NeedDaemonReload": "no", "DynamicUser": "no"}
 	lists := map[string][]string{}
 	dropIns := fake.dropIns(unit)
 	path := filepath.Join(fake.dir, unit)
@@ -121,12 +121,16 @@ func (fake *fakeSystemd) show(_ context.Context, args ...string) ([]byte, error)
 		single[key] = value
 	}
 	var out strings.Builder
-	for _, arg := range args[3:] {
+	for _, arg := range args[4:] {
 		property, ok := strings.CutPrefix(arg, "--property=")
 		if !ok {
 			return nil, errors.New("unexpected systemctl argument")
 		}
 		if containsProperty(repeatableUnitProperties, property) {
+			if len(lists[property]) == 0 {
+				out.WriteString(property + "=\n")
+				continue
+			}
 			for _, entry := range lists[property] {
 				out.WriteString(property + "=" + entry + "\n")
 			}
@@ -161,6 +165,10 @@ func (fake *fakeSystemd) render(unit string, merged fakeUnitValues, single map[s
 		return
 	}
 	single["User"], single["Group"] = merged.single["User"], merged.single["Group"]
+	if value := merged.single["DynamicUser"]; value != "" {
+		single["DynamicUser"] = value
+	}
+	single["SupplementaryGroups"] = merged.single["SupplementaryGroups"]
 	single["RootDirectory"], single["RootImage"] = merged.single["RootDirectory"], merged.single["RootImage"]
 	for _, key := range []string{"ReadWritePaths", "BindPaths", "BindReadOnlyPaths", "TemporaryFileSystem", "MountImages"} {
 		single[key] = strings.Join(merged.lists[key], " ")

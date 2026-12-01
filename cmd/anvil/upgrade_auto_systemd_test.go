@@ -18,14 +18,15 @@ func TestEffectiveUnitQueryUsesFixedBoundedRequest(t *testing.T) {
 		gotArgs = append([]string(nil), args...)
 		return []byte("FragmentPath=/etc/systemd/system/anvil-a.service\n" +
 			"DropInPaths=\nUser=daemon\nReadWritePaths=/data\nNeedDaemonReload=no\n" +
-			"UnitFileState=enabled\nLoadState=loaded\nGroup=\nBindPaths=\nBindReadOnlyPaths=\n" +
-			"RootDirectory=\nRootImage=\nTemporaryFileSystem=\n"), nil
+			"UnitFileState=enabled\nLoadState=loaded\nGroup=\nDynamicUser=no\nSupplementaryGroups=\n" +
+			"ExecStart=\nExecStartEx=\nBindPaths=\nBindReadOnlyPaths=\nRootDirectory=\nRootImage=\n" +
+			"TemporaryFileSystem=\nMountImages=\n"), nil
 	}
 	info, err := queryEffectiveUnit("anvil-a.service", runner)
 	if err != nil || info.FragmentPath != "/etc/systemd/system/anvil-a.service" || info.User != "daemon" || info.ReadWritePaths != "/data" {
 		t.Fatalf("info=%+v err=%v", info, err)
 	}
-	wantArgs := []string{"show", "anvil-a.service", "--no-pager"}
+	wantArgs := []string{"show", "anvil-a.service", "--no-pager", "--all"}
 	for _, property := range effectiveServiceProperties {
 		wantArgs = append(wantArgs, "--property="+property)
 	}
@@ -37,7 +38,8 @@ func TestEffectiveUnitQueryUsesFixedBoundedRequest(t *testing.T) {
 	timerReply := func(_ context.Context, args ...string) ([]byte, error) {
 		gotArgs = append([]string(nil), args...)
 		return []byte("LoadState=loaded\nFragmentPath=/etc/systemd/system/anvil_upgrade.timer\n" +
-			"DropInPaths=\nNeedDaemonReload=no\nUnitFileState=enabled\nUnit=anvil_upgrade.service\n"), nil
+			"DropInPaths=\nNeedDaemonReload=no\nUnitFileState=enabled\nUnit=anvil_upgrade.service\n" +
+			"TimersCalendar=\nTimersMonotonic=\n"), nil
 	}
 	if info, err := queryEffectiveUnit("anvil_upgrade.timer", timerReply); err != nil || info.UnitFileState != "enabled" {
 		t.Fatalf("timer info=%+v err=%v", info, err)
@@ -64,6 +66,7 @@ func TestEffectiveUnitParsesObservedSystemdOutput(t *testing.T) {
 	}
 	timer := "Unit=anvil_upgrade.service\n" +
 		"TimersCalendar={ OnCalendar=*-*-* *:00:00 ; next_elapse=(null) }\n" +
+		"TimersMonotonic=\n" +
 		"LoadState=loaded\nFragmentPath=/etc/systemd/system/anvil_upgrade.timer\nDropInPaths=\n" +
 		"UnitFileState=enabled\nNeedDaemonReload=no\n"
 	info, err := queryEffectiveUnit(autoTimerName, reply(timer))
@@ -92,7 +95,8 @@ func TestEffectiveUnitParsesObservedSystemdOutput(t *testing.T) {
 	if info, err := queryEffectiveUnit(autoServiceName, reply(privileged)); err != nil || schedulerValuesDiffer(autoServiceName, []byte(renderAutoService()), info) != "ExecStart" {
 		t.Fatalf("privileged service info=%+v err=%v", info, err)
 	}
-	notFound := "Unit=\nLoadState=not-found\nFragmentPath=\nDropInPaths=\nUnitFileState=\nNeedDaemonReload=no\n"
+	notFound := "Unit=\nLoadState=not-found\nFragmentPath=\nDropInPaths=\nUnitFileState=\nNeedDaemonReload=no\n" +
+		"TimersCalendar=\nTimersMonotonic=\n"
 	if info, err := queryEffectiveUnit(autoTimerName, reply(notFound)); err != nil || info.LoadState != "not-found" {
 		t.Fatalf("not-found timer info=%+v err=%v", info, err)
 	}

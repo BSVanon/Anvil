@@ -30,6 +30,14 @@ type inspectedUnit struct {
 
 var errAutomaticUnitQuery = errors.New("systemd could not report the automatic-update units")
 
+func automaticUnitQueryError(err error) error {
+	var incomplete *incompleteUnitPropertyError
+	if errors.As(err, &incomplete) {
+		return fmt.Errorf("%w: missing %s", errAutomaticUnitQuery, incomplete.property)
+	}
+	return errAutomaticUnitQuery
+}
+
 func inspectEffectiveUnit(deps autoUpdateDeps, name string) (inspectedUnit, error) {
 	info, err := deps.unitInfo(name)
 	if err != nil {
@@ -41,8 +49,10 @@ func inspectEffectiveUnit(deps autoUpdateDeps, name string) (inspectedUnit, erro
 	if os.IsNotExist(statErr) {
 		notLoaded := info.FragmentPath == "" && info.LoadState == "not-found"
 		removedSinceLoad := info.FragmentPath == expected && info.NeedDaemonReload == "yes"
-		if notLoaded || removedSinceLoad {
+		if notLoaded {
 			unit.state = effectiveUnitMissing
+		} else if removedSinceLoad {
+			unit.state = effectiveUnitStale
 		}
 		return unit, nil
 	}
@@ -142,11 +152,11 @@ const automaticUnitsNotInstalledMessage = "automatic-update timer is not install
 func inspectAutomaticUnits(deps autoUpdateDeps) (inspectedUnit, inspectedUnit, error) {
 	service, err := inspectEffectiveUnit(deps, autoServiceName)
 	if err != nil {
-		return service, inspectedUnit{}, errAutomaticUnitQuery
+		return service, inspectedUnit{}, automaticUnitQueryError(err)
 	}
 	timer, err := inspectEffectiveUnit(deps, autoTimerName)
 	if err != nil {
-		return service, timer, errAutomaticUnitQuery
+		return service, timer, automaticUnitQueryError(err)
 	}
 	return service, timer, nil
 }
@@ -178,6 +188,10 @@ func automaticUnitsHealthy(deps autoUpdateDeps) (bool, error) {
 
 func automaticUnitTrustMessage(name string, unit inspectedUnit) string {
 	switch unit.state {
+	case effectiveUnitStale:
+		if unit.info.NeedDaemonReload == "yes" {
+			return fmt.Sprintf("%s: the unit changed on disk since systemd loaded it; run 'sudo systemctl daemon-reload'", name)
+		}
 	case effectiveUnitDiffers:
 		return automaticUnitDiffersMessage(name, unit)
 	case effectiveUnitUntrusted:

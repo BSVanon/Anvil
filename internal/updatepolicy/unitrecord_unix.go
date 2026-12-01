@@ -19,9 +19,8 @@ const unitRecordLockWait = 100 * time.Millisecond
 
 // WriteUnitRecord stores root's judgment of a node unit in that node's data
 // directory with the same anchored, root-owned write as the desired state
-// (0644, one link, confirmed after the rename). When the write fails after
-// the directory is open, any earlier record is removed, so the node's API
-// reports the unit unchecked rather than repeating an outdated judgment.
+// (0644, one link, confirmed after the rename). A failed invocation removes
+// only an object that same invocation created; a busy lock changes nothing.
 func (scope RootScope) WriteUnitRecord(dataDir string, ownerUID int, record UnitRecord) error {
 	if err := ValidateUnitRecord(record); err != nil {
 		return err
@@ -36,13 +35,11 @@ func (scope RootScope) WriteUnitRecord(dataDir string, ownerUID int, record Unit
 	}
 	defer dir.Close()
 	if err := lockDataDirUntil(dir, time.Now().Add(unitRecordLockWait)); err != nil {
-		_ = unix.Unlinkat(int(dir.Fd()), UnitRecordFileName, 0)
 		return err
 	}
 	defer unlockDataDir(dir)
-	cleanupDesiredTemps(dir)
+	cleanupDesiredTempsOwnedBy(dir, scope.UID)
 	if err := atomicWriteAt(dir, UnitRecordFileName, ".updates-", raw, 0644, scope.UID, -1); err != nil {
-		_ = unix.Unlinkat(int(dir.Fd()), UnitRecordFileName, 0)
 		return err
 	}
 	return nil

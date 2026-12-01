@@ -207,12 +207,16 @@ func atomicWriteAt(dir *os.File, name, prefix string, raw []byte, mode os.FileMo
 	var created unix.Stat_t
 	if err := unix.Fstat(fd, &created); err != nil {
 		_ = tmp.Close()
-		_ = unix.Unlinkat(int(dir.Fd()), tmpName, 0)
 		return err
 	}
+	var written unix.Stat_t
+	renamed := false
 	defer func() {
 		_ = tmp.Close()
 		unlinkEntryIfSame(dir, tmpName, uint64(created.Dev), uint64(created.Ino))
+		if err != nil && renamed {
+			unlinkEntryIfSame(dir, name, uint64(written.Dev), uint64(written.Ino))
+		}
 	}()
 	if _, err := tmp.Write(raw); err != nil {
 		return err
@@ -238,13 +242,13 @@ func atomicWriteAt(dir *os.File, name, prefix string, raw []byte, mode os.FileMo
 	if expectedUID < 0 {
 		expectedUID = os.Geteuid()
 	}
-	var written unix.Stat_t
 	if !tempEntryReady(dir, tmpName, fd, expectedUID, mode, &written) {
 		return errors.New("temporary file entry changed during write")
 	}
 	if err := unix.Renameat(int(dir.Fd()), tmpName, int(dir.Fd()), name); err != nil {
 		return err
 	}
+	renamed = true
 	if err := unix.Fsync(int(dir.Fd())); err != nil {
 		return err
 	}
@@ -311,6 +315,10 @@ func createTempAt(dir *os.File, prefix string) (string, int, error) {
 }
 
 func cleanupDesiredTemps(dir *os.File) {
+	cleanupDesiredTempsOwnedBy(dir, os.Geteuid())
+}
+
+func cleanupDesiredTempsOwnedBy(dir *os.File, expectedUID int) {
 	dupFD, err := unix.Dup(int(dir.Fd()))
 	if err != nil {
 		return
@@ -325,9 +333,16 @@ func cleanupDesiredTemps(dir *os.File) {
 	}
 	for _, name := range names {
 		if validDesiredTempName(name) {
-			_ = unix.Unlinkat(int(dir.Fd()), name, 0)
+			var stat unix.Stat_t
+			if unix.Fstatat(int(dir.Fd()), name, &stat, unix.AT_SYMLINK_NOFOLLOW) == nil && tempEntryRemovable(&stat, uint32(expectedUID)) {
+				unlinkEntryIfSame(dir, name, uint64(stat.Dev), uint64(stat.Ino))
+			}
 		}
 	}
+}
+
+func tempEntryRemovable(stat *unix.Stat_t, expectedUID uint32) bool {
+	return stat.Mode&unix.S_IFMT == unix.S_IFREG && stat.Nlink == 1 && stat.Uid == expectedUID
 }
 
 func validDesiredTempName(name string) bool {

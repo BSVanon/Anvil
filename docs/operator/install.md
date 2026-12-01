@@ -42,6 +42,9 @@ Automatic updates recognize a unit by the values systemd actually runs it
 with, not by whether it has drop-ins. Root asks `systemctl show` for a fixed
 list of properties and compares them with the unit file it manages:
 
+Recognition covers the values Anvil relies on—user, groups, command, data and
+config paths, and loaded state—not every unit setting.
+
 - a node unit loads from that file with no pending `daemon-reload`, runs as
   the user and group the file names with the file's commands, may write only
   the data directory the file names, and has no bind mounts, root directory or

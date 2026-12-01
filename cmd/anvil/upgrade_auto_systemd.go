@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os/exec"
 	"strings"
 	"time"
@@ -17,9 +18,8 @@ const (
 )
 
 // The relied-on properties, named here and nowhere else. Root asks for one
-// list per unit kind and judges a unit only by these values; systemctl
-// prints nothing for a property the unit type lacks (a timer has no User or
-// ExecStart), so each kind is asked only for what it has.
+// list per unit kind and judges a unit only by these values; each kind is
+// asked only for the properties it has.
 //   - Every unit: how systemd loaded it and from which files.
 //   - A node service: who runs it, the command (which names the config
 //     file), the data directory it may write, and every property that would
@@ -30,14 +30,13 @@ var (
 	effectiveUnitProperties      = []string{"LoadState", "FragmentPath", "DropInPaths", "NeedDaemonReload", "UnitFileState"}
 	effectiveNodeMountProperties = []string{"BindPaths", "BindReadOnlyPaths", "RootDirectory", "RootImage", "TemporaryFileSystem", "MountImages"}
 	effectiveServiceProperties   = append(append(append([]string{}, effectiveUnitProperties...),
-		"User", "Group", "ExecStart", "ExecStartEx", "ReadWritePaths"), effectiveNodeMountProperties...)
+		"User", "Group", "DynamicUser", "SupplementaryGroups", "ExecStart", "ExecStartEx", "ReadWritePaths"), effectiveNodeMountProperties...)
 	effectiveSchedulerProperties = append(append([]string{}, effectiveUnitProperties...), "User", "Group", "ExecStart", "ExecStartEx")
 	effectiveTimerProperties     = append(append([]string{}, effectiveUnitProperties...), "Unit", "TimersCalendar", "TimersMonotonic")
 
-	// Repeatable properties print one line per entry and none when empty.
-	// Optional ones are absent on older systemd and then count as empty.
+	// Repeatable properties print one line per entry. With --all, an empty
+	// property prints one empty line, which proves that systemd returned it.
 	repeatableUnitProperties = []string{"ExecStart", "ExecStartEx", "TimersCalendar", "TimersMonotonic"}
-	optionalUnitProperties   = []string{"MountImages"}
 )
 
 func effectivePropertiesFor(unit string) []string {
@@ -53,20 +52,22 @@ func effectivePropertiesFor(unit string) []string {
 type systemdShowRunner func(context.Context, ...string) ([]byte, error)
 
 type effectiveUnit struct {
-	LoadState        string
-	FragmentPath     string
-	DropInPaths      string
-	NeedDaemonReload string
-	UnitFileState    string
-	User             string
-	Group            string
-	ReadWritePaths   string
-	Unit             string
-	ExecStart        []string
-	ExecStartEx      []string
-	TimersCalendar   []string
-	TimersMonotonic  []string
-	Mounts           map[string]string
+	LoadState           string
+	FragmentPath        string
+	DropInPaths         string
+	NeedDaemonReload    string
+	UnitFileState       string
+	User                string
+	Group               string
+	DynamicUser         string
+	SupplementaryGroups string
+	ReadWritePaths      string
+	Unit                string
+	ExecStart           []string
+	ExecStartEx         []string
+	TimersCalendar      []string
+	TimersMonotonic     []string
+	Mounts              map[string]string
 }
 
 var (
@@ -76,8 +77,18 @@ var (
 	errUnitQueryIncomplete = errors.New("systemd unit query output is incomplete")
 )
 
+type incompleteUnitPropertyError struct {
+	property string
+}
+
+func (err *incompleteUnitPropertyError) Error() string {
+	return fmt.Sprintf("%s: %s", errUnitQueryIncomplete, err.property)
+}
+
+func (err *incompleteUnitPropertyError) Unwrap() error { return errUnitQueryIncomplete }
+
 func effectiveUnitQueryArgs(unit string) []string {
-	args := []string{"show", unit, "--no-pager"}
+	args := []string{"show", unit, "--no-pager", "--all"}
 	for _, property := range effectivePropertiesFor(unit) {
 		args = append(args, "--property="+property)
 	}
@@ -102,6 +113,7 @@ func queryEffectiveUnit(unit string, runner systemdShowRunner) (effectiveUnit, e
 func parseEffectiveUnit(raw []byte, properties []string) (effectiveUnit, error) {
 	values := make(map[string]string, len(properties))
 	lists := make(map[string][]string)
+	seen := make(map[string]bool, len(properties))
 	for _, line := range strings.Split(string(raw), "\n") {
 		if line == "" {
 			continue
@@ -111,24 +123,23 @@ func parseEffectiveUnit(raw []byte, properties []string) (effectiveUnit, error) 
 			return effectiveUnit{}, errUnitQueryInvalid
 		}
 		if containsProperty(repeatableUnitProperties, key) {
-			lists[key] = append(lists[key], value)
+			seen[key] = true
+			if value != "" {
+				lists[key] = append(lists[key], value)
+			}
 			continue
 		}
-		if _, duplicate := values[key]; duplicate {
+		if seen[key] {
 			return effectiveUnit{}, errUnitQueryInvalid
 		}
+		seen[key] = true
 		values[key] = value
-	}
-	for _, property := range properties {
-		_, ok := values[property]
-		if !ok && !containsProperty(repeatableUnitProperties, property) && !containsProperty(optionalUnitProperties, property) {
-			return effectiveUnit{}, errUnitQueryIncomplete
-		}
 	}
 	unit := effectiveUnit{
 		LoadState: values["LoadState"], FragmentPath: values["FragmentPath"], DropInPaths: values["DropInPaths"],
 		NeedDaemonReload: values["NeedDaemonReload"], UnitFileState: values["UnitFileState"],
-		User: values["User"], Group: values["Group"], ReadWritePaths: values["ReadWritePaths"], Unit: values["Unit"],
+		User: values["User"], Group: values["Group"], DynamicUser: values["DynamicUser"],
+		SupplementaryGroups: values["SupplementaryGroups"], ReadWritePaths: values["ReadWritePaths"], Unit: values["Unit"],
 		ExecStart: lists["ExecStart"], ExecStartEx: lists["ExecStartEx"],
 		TimersCalendar: lists["TimersCalendar"], TimersMonotonic: lists["TimersMonotonic"],
 		Mounts: make(map[string]string),
@@ -136,6 +147,11 @@ func parseEffectiveUnit(raw []byte, properties []string) (effectiveUnit, error) 
 	for _, property := range effectiveNodeMountProperties {
 		if value, ok := values[property]; ok {
 			unit.Mounts[property] = value
+		}
+	}
+	for _, property := range properties {
+		if !seen[property] {
+			return unit, &incompleteUnitPropertyError{property: property}
 		}
 	}
 	return unit, nil

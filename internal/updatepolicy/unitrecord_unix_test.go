@@ -59,9 +59,8 @@ func TestUnitRecordRoundTripIsRootOwnedSingleLink(t *testing.T) {
 	}
 }
 
-// A record write that fails once the directory is open removes the earlier
-// record, so the node's API reports unit_unchecked instead of an old answer.
-func TestUnitRecordWriteFailureRemovesEarlierRecord(t *testing.T) {
+// A busy record writer never removes a name it did not create.
+func TestReviewBusyRecordWriteDoesNotDeleteCurrentEntry(t *testing.T) {
 	root := t.TempDir()
 	if err := os.Chmod(root, 0700); err != nil {
 		t.Fatal(err)
@@ -86,10 +85,18 @@ func TestUnitRecordWriteFailureRemovesEarlierRecord(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer unlockDataDir(dir)
+	recordPath := filepath.Join(dataDir, UnitRecordFileName)
+	if err := os.Rename(recordPath, filepath.Join(dataDir, "earlier-record")); err != nil {
+		t.Fatal(err)
+	}
+	const replacement = "replacement"
+	if err := os.WriteFile(recordPath, []byte(replacement), 0600); err != nil {
+		t.Fatal(err)
+	}
 	if err := scope.WriteUnitRecord(dataDir, os.Geteuid(), validUnitRecord()); err == nil {
 		t.Fatal("write succeeded behind a held lock")
 	}
-	if _, err := os.Lstat(filepath.Join(dataDir, UnitRecordFileName)); !os.IsNotExist(err) {
-		t.Fatalf("earlier record kept: %v", err)
+	if raw, err := os.ReadFile(recordPath); err != nil || string(raw) != replacement {
+		t.Fatalf("replacement=%q err=%v", raw, err)
 	}
 }

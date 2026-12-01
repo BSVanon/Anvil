@@ -81,7 +81,7 @@ func migrateAutomaticUpdatesReport(deps autoUpdateDeps, legacyDelay *time.Durati
 		if err := installAutomaticUpdateUnits(deps); err != nil {
 			return report, err
 		}
-	case unitsAbsent && haveEffective && len(candidates) == len(writable):
+	case unitsAbsent && haveEffective && len(candidates) == len(targets):
 		off := updatepolicy.Desired{DelaySeconds: effective.Desired.DelaySeconds, Generation: nextGeneration, UpdatedAt: newerThan(newest, now)}
 		if err := writeMigrationPolicy(deps, writable, reasons, off, true, now, &report); err != nil {
 			return report, err
