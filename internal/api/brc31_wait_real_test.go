@@ -95,6 +95,16 @@ func brc31MassCertificatePeer(t *testing.T, srv *Server, certifier *ec.PrivateKe
 func TestBRC31CertificateWaitsDoNotHoldSharedRouteCapacity(t *testing.T) {
 	const pendingClients = 64
 	srv, certifier := brc31MassCertificateServer(t)
+	// The signed requests may have an undeclared length, for which routeguard
+	// reserves the route maximum. Leave room for every resumed list request and
+	// its concurrent certificate-response handshake, so admission is independent
+	// of how quickly the machine drains the resumed requests.
+	srv.brc31BodyGuard = routeguard.New(
+		int64(pendingClients)*(maxMessageboxJSONBody+maxBRC31HandshakeBody)*brc31BodyExpansion,
+		16,
+		routeguard.JSONSlots,
+		time.Second,
+	)
 
 	honestPeer, _ := brc31MassCertificatePeer(t, srv, certifier, "203.0.113.250:1234", nil)
 	warm := fetchWithCertificatePeer(t, honestPeer, "/listMessages", `{"messageBox":"inbox"}`)
