@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/gateway"
@@ -22,32 +24,64 @@ func cmdGatewaySite(args []string) {
 		printGatewayUsage()
 		os.Exit(1)
 	}
-	sub, rest := args[0], args[1:]
-	fs := flag.NewFlagSet("gateway site "+sub, flag.ExitOnError)
-	configPath := fs.String("config", defaultConfigPath(), "path to config file")
-	asJSON := fs.Bool("json", false, "print machine-readable site entries")
-	_ = fs.Parse(rest)
-	posArgs := fs.Args()
+	sub := args[0]
+	opts, err := parseGatewaySiteFlags(sub, args[1:])
+	if err != nil {
+		printGatewayUsage()
+		os.Exit(1)
+	}
 
-	cfg := loadGatewayConfigOrFatal(*configPath)
+	cfg := loadGatewayConfigOrFatal(opts.configPath)
 
 	switch sub {
 	case "list":
-		if *asJSON {
+		if opts.asJSON {
 			gatewaySiteListJSON(cfg.Gateway.SitesFile, gateway.RegistrationFile(cfg.Node.DataDir), gateway.OperatorSitesFile(cfg.Node.DataDir))
 		} else {
 			gatewaySiteList(cfg.Gateway.SitesFile, gateway.RegistrationFile(cfg.Node.DataDir), gateway.OperatorSitesFile(cfg.Node.DataDir))
 		}
 	case "add":
 		assertRoot()
-		gatewaySiteAdd(cfg.Gateway.SitesFile, cfg.Gateway.APIHost, posArgs)
+		gatewaySiteAdd(cfg.Gateway.SitesFile, cfg.Gateway.APIHost, opts.posArgs)
 	case "remove":
 		assertRoot()
-		gatewaySiteRemove(cfg.Gateway.SitesFile, gateway.RegistrationFile(cfg.Node.DataDir), posArgs, gateway.OperatorSitesFile(cfg.Node.DataDir))
+		gatewaySiteRemove(cfg.Gateway.SitesFile, gateway.RegistrationFile(cfg.Node.DataDir), opts.posArgs, gateway.OperatorSitesFile(cfg.Node.DataDir))
+	case "pin":
+		assertRoot()
+		gatewaySitePin(cfg.Gateway.SitesFile, gateway.RegistrationFile(cfg.Node.DataDir), gateway.OperatorSitesFile(cfg.Node.DataDir), opts.posArgs, opts.seq, opts.outpoint)
+	case "unpin":
+		assertRoot()
+		gatewaySiteUnpin(cfg.Gateway.SitesFile, gateway.RegistrationFile(cfg.Node.DataDir), gateway.OperatorSitesFile(cfg.Node.DataDir), opts.posArgs)
 	default:
 		printGatewayUsage()
 		os.Exit(1)
 	}
+}
+
+type gatewaySiteFlags struct {
+	configPath string
+	asJSON     bool
+	seq        int
+	outpoint   string
+	posArgs    []string
+}
+
+func parseGatewaySiteFlags(sub string, args []string) (gatewaySiteFlags, error) {
+	// flag.FlagSet stops at its first positional. The documented pin syntax
+	// puts ENTRY first, so move that one entry behind its selector flags.
+	if sub == "pin" && len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		args = append(append([]string(nil), args[1:]...), args[0])
+	}
+	fs := flag.NewFlagSet("gateway site "+sub, flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	configPath := fs.String("config", defaultConfigPath(), "path to config file")
+	asJSON := fs.Bool("json", false, "print machine-readable site entries")
+	seq := fs.Int("seq", -1, "pin to a tracked spend sequence")
+	outpoint := fs.String("outpoint", "", "pin to a tracked outpoint")
+	if err := fs.Parse(args); err != nil {
+		return gatewaySiteFlags{}, err
+	}
+	return gatewaySiteFlags{configPath: *configPath, asJSON: *asJSON, seq: *seq, outpoint: *outpoint, posArgs: fs.Args()}, nil
 }
 
 func gatewaySiteListJSON(path, registrationPath string, operatorPaths ...string) {
@@ -56,9 +90,12 @@ func gatewaySiteListJSON(path, registrationPath string, operatorPaths ...string)
 		fatal("sites file: " + err.Error())
 	}
 	type site struct {
-		Kind   string `json:"kind"`
-		Value  string `json:"value"`
-		Source string `json:"source"`
+		Kind             string `json:"kind"`
+		Value            string `json:"value"`
+		Source           string `json:"source"`
+		Pin              string `json:"pin"`
+		ResolvedOutpoint string `json:"resolved_outpoint"`
+		ResolutionStatus string `json:"resolution_status"`
 	}
 	result := make([]site, 0, len(entries))
 	for _, entry := range entries {
@@ -68,7 +105,11 @@ func gatewaySiteListJSON(path, registrationPath string, operatorPaths ...string)
 		} else if entry.registered {
 			source = "registration"
 		}
-		result = append(result, site{Kind: entry.Kind, Value: entry.Value, Source: source})
+		status := "none"
+		if entry.Pin.Kind != "" {
+			status = "unresolved"
+		}
+		result = append(result, site{Kind: entry.Kind, Value: entry.Value, Source: source, Pin: entry.Pin.String(), ResolutionStatus: status})
 	}
 	encoder := json.NewEncoder(os.Stdout)
 	encoder.SetIndent("", "  ")
@@ -122,22 +163,85 @@ func gatewaySiteList(path, registrationPath string, operatorPaths ...string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	for _, e := range entries {
+		pin := e.Pin.String()
+		if pin != "" {
+			pin = "  (" + pin + ")"
+		}
 		if e.Kind == "domain" {
 			if e.registered {
-				fmt.Printf("domain %s  (registered; %s)\n", e.Value, liveTXTStatus(ctx, e.Value))
+				fmt.Printf("domain %s  (registered; %s)%s\n", e.Value, liveTXTStatus(ctx, e.Value), pin)
 			} else if e.operator {
-				fmt.Printf("domain %s  (operator overlay; %s)\n", e.Value, liveTXTStatus(ctx, e.Value))
+				fmt.Printf("domain %s  (operator overlay; %s)%s\n", e.Value, liveTXTStatus(ctx, e.Value), pin)
 			} else {
-				fmt.Printf("domain %s  (%s)\n", e.Value, liveTXTStatus(ctx, e.Value))
+				fmt.Printf("domain %s  (%s)%s\n", e.Value, liveTXTStatus(ctx, e.Value), pin)
 			}
 		} else {
 			if e.operator {
-				fmt.Printf("origin %s  (operator overlay)\n", e.Value)
+				fmt.Printf("origin %s  (operator overlay)%s\n", e.Value, pin)
 			} else {
-				fmt.Printf("origin %s\n", e.Value)
+				fmt.Printf("origin %s%s\n", e.Value, pin)
 			}
 		}
 	}
+}
+
+func gatewaySitePin(path, registrationPath, overlayPath string, posArgs []string, seq int, outpoint string) {
+	if len(posArgs) != 1 || (seq >= 0) == (outpoint != "") {
+		fatal("usage: anvil gateway site pin <domain|origin> (--seq N | --outpoint TXID_VOUT)")
+	}
+	entry, err := sitesfile.ParseEntry(posArgs[0])
+	if err != nil {
+		fatal("invalid site entry")
+	}
+	entries, err := gatewaySiteEntries(path, registrationPath, overlayPath)
+	if err != nil {
+		fatal("sites unavailable")
+	}
+	found := false
+	for _, existing := range entries {
+		if existing.Kind == entry.Kind && existing.Value == entry.Value {
+			found = true
+			break
+		}
+	}
+	if !found {
+		fatal("site not configured")
+	}
+	pin, err := sitesfile.ParsePin("pin-seq", fmt.Sprint(seq))
+	if outpoint != "" {
+		pin, err = sitesfile.ParsePin("pin-outpoint", outpoint)
+	}
+	if err != nil {
+		fatal("invalid pin")
+	}
+	if err := sitesfile.SetPin(overlayPath, entry, pin); err != nil {
+		fatal("pin unavailable")
+	}
+	fmt.Println("no restart needed — the gateway hot-reloads the sites file")
+}
+
+func gatewaySiteUnpin(path, registrationPath, overlayPath string, posArgs []string) {
+	if len(posArgs) != 1 {
+		fatal("usage: anvil gateway site unpin <domain|origin>")
+	}
+	entry, err := sitesfile.ParseEntry(posArgs[0])
+	if err != nil {
+		fatal("invalid site entry")
+	}
+	entries, err := gatewaySiteEntries(path, registrationPath, overlayPath)
+	if err != nil {
+		fatal("sites unavailable")
+	}
+	for _, existing := range entries {
+		if existing.Kind == entry.Kind && existing.Value == entry.Value {
+			if sitesfile.SetPin(overlayPath, entry, sitesfile.Pin{}) != nil {
+				fatal("pin unavailable")
+			}
+			fmt.Println("no restart needed — the gateway hot-reloads the sites file")
+			return
+		}
+	}
+	fatal("site not configured")
 }
 
 // gatewaySiteAddEntry is gatewaySiteAdd's error-returning core: parses

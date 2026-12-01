@@ -16,6 +16,7 @@ import (
 	anvilgossip "github.com/BSVanon/Anvil/internal/gossip"
 	"github.com/BSVanon/Anvil/internal/migrationmarker"
 	"github.com/BSVanon/Anvil/internal/ordtrack"
+	"github.com/BSVanon/Anvil/internal/sitesfile"
 	"github.com/BSVanon/Anvil/internal/spendwatch"
 	"github.com/BSVanon/Anvil/internal/spv"
 	"github.com/BSVanon/Anvil/internal/txrelay"
@@ -172,12 +173,69 @@ func tipPublisher(srv *api.Server, d trackingDeps, logger *slog.Logger) func(*en
 type policyFollower struct {
 	set        func(origins []string)
 	allow      *gateway.Allowlist
-	policy     *gateway.Policy
+	policy     followedPolicy
+	pins       func(map[string]sitesfile.Pin)
+	versions   *gateway.PinnedVersionView
 	configured []string
 	max        int
 
-	last *gateway.Snapshot
-	next time.Time
+	applyMu      sync.Mutex
+	appliedGen   uint64
+	domainOrigin map[string]string
+	last         *gateway.Snapshot
+	next         time.Time
+	kick         chan struct{}
+	now          func() time.Time
+}
+
+type followedPolicy interface {
+	PinnedTrackedOriginsFor(context.Context, *gateway.Snapshot, int) ([]string, map[string]sitesfile.Pin, map[string]string)
+	PinPolicyFor(context.Context, *gateway.Snapshot, map[string]string) map[string]sitesfile.Pin
+}
+
+func (f *policyFollower) apply(snap *gateway.Snapshot, origins []string, pins map[string]sitesfile.Pin, domainOrigins map[string]string) {
+	f.applyMu.Lock()
+	defer f.applyMu.Unlock()
+	if snap.Generation() < f.appliedGen {
+		return
+	}
+	f.appliedGen = snap.Generation()
+	f.domainOrigin = domainOrigins
+	if f.versions != nil {
+		f.versions.SetPins(pins)
+	}
+	if f.pins != nil {
+		f.pins(pins)
+	}
+	f.set(append(slices.Clone(f.configured), origins...))
+}
+
+// reload changes only pin policy before Allowlist publishes snap. The live
+// follower remains the sole owner of changes to the tracked origin set.
+func (f *policyFollower) reload(snap *gateway.Snapshot) {
+	f.applyMu.Lock()
+	if snap.Generation() >= f.appliedGen {
+		pins := f.policy.PinPolicyFor(context.Background(), snap, f.domainOrigin)
+		f.appliedGen = snap.Generation()
+		if f.versions != nil {
+			f.versions.SetPins(pins)
+		}
+		if f.pins != nil {
+			f.pins(pins)
+		}
+	}
+	f.applyMu.Unlock()
+	f.wake()
+}
+
+func (f *policyFollower) wake() {
+	if f.kick == nil {
+		return
+	}
+	select {
+	case f.kick <- struct{}{}:
+	default:
+	}
 }
 
 // step reads the policy's origins again when they may have changed, and
@@ -188,7 +246,8 @@ func (f *policyFollower) step(ctx context.Context, now time.Time) bool {
 		return false
 	}
 	f.last, f.next = snap, now.Add(trackedRefreshEvery)
-	f.set(append(slices.Clone(f.configured), f.policy.TrackedOrigins(ctx, f.max)...))
+	origins, pins, domainOrigins := f.policy.PinnedTrackedOriginsFor(ctx, snap, f.max)
+	f.apply(snap, origins, pins, domainOrigins)
 	return true
 }
 
@@ -196,12 +255,17 @@ func (f *policyFollower) step(ctx context.Context, now time.Time) bool {
 func (f *policyFollower) run(ctx context.Context, interval time.Duration) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
+	now := f.now
+	if now == nil {
+		now = time.Now
+	}
 	for {
-		f.step(ctx, time.Now())
+		f.step(ctx, now())
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+		case <-f.kick:
 		}
 	}
 }

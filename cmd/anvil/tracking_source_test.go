@@ -13,6 +13,7 @@ import (
 	"github.com/BSVanon/Anvil/internal/gateway"
 	"github.com/BSVanon/Anvil/internal/ordtrack"
 	"github.com/BSVanon/Anvil/internal/ordtrack/ordtracktest"
+	"github.com/BSVanon/Anvil/internal/sitesfile"
 	"github.com/BSVanon/Anvil/internal/spv"
 )
 
@@ -144,6 +145,85 @@ func TestPolicyFollowerReadsThePolicyAgain(t *testing.T) {
 	}
 	if len(f.configured) != 1 {
 		t.Fatal("the configured origins were changed")
+	}
+}
+
+func TestPolicyFollowerReloadKeepsTrackedSetWithExpiredDomainCache(t *testing.T) {
+	origin := fmt.Sprintf("%064x_0", 41)
+	path := filepath.Join(t.TempDir(), "sites.conf")
+	if err := os.WriteFile(path, []byte("domain site.example\n"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	allow := gateway.NewAllowlist(path, "", slog.Default())
+	var got [][]string
+	var gotPins []map[string]sitesfile.Pin
+	f := &policyFollower{
+		set: func(origins []string) { got = append(got, origins) }, allow: allow,
+		policy: gateway.NewPolicy(allow, gateway.NewResolver(gateway.ResolverConfig{})), max: 10,
+		pins: func(pins map[string]sitesfile.Pin) { gotPins = append(gotPins, pins) },
+	}
+	// The follower installed this mapping earlier; the new resolver's empty
+	// cache represents its positive entry having expired before Reload.
+	f.domainOrigin = map[string]string{"site.example": origin}
+	f.set([]string{origin})
+	allow.SetReloadHook(f.reload)
+	if initial := got[0]; fmt.Sprint(initial) != fmt.Sprint([]string{origin}) {
+		t.Fatalf("initial origins = %v", initial)
+	}
+	allow.Reload()
+	if len(got) != 1 {
+		t.Fatalf("Reload changed tracked origins: %v", got)
+	}
+	if len(gotPins) != 1 || len(gotPins[0]) != 0 {
+		t.Fatalf("Reload pin policy = %#v", gotPins)
+	}
+}
+
+type followerPolicyStub struct {
+	origins []string
+	pins    map[string]sitesfile.Pin
+	domains map[string]string
+}
+
+func (p *followerPolicyStub) PinnedTrackedOriginsFor(context.Context, *gateway.Snapshot, int) ([]string, map[string]sitesfile.Pin, map[string]string) {
+	return p.origins, p.pins, p.domains
+}
+
+func (p *followerPolicyStub) PinPolicyFor(context.Context, *gateway.Snapshot, map[string]string) map[string]sitesfile.Pin {
+	return p.pins
+}
+
+func TestPolicyFollowerDNSMoveTransfersPinInLiveStep(t *testing.T) {
+	oldOrigin, oldLatest := fmt.Sprintf("%064x_0", 51), fmt.Sprintf("%064x_0", 52)
+	newOrigin, newLatest := fmt.Sprintf("%064x_0", 53), fmt.Sprintf("%064x_0", 54)
+	allow := gateway.NewAllowlist(filepath.Join(t.TempDir(), "sites.conf"), "", slog.Default())
+	policy := &followerPolicyStub{
+		origins: []string{oldOrigin, newOrigin},
+		pins:    map[string]sitesfile.Pin{oldOrigin: {Kind: "pin-seq", Sequence: 0}},
+		domains: map[string]string{"moving.example": oldOrigin},
+	}
+	versions := &pinFixVersions{chains: map[string][]string{
+		oldOrigin: {oldOrigin, oldLatest}, newOrigin: {newOrigin, newLatest},
+	}}
+	view := gateway.NewPinnedVersionView(versions)
+	f := &policyFollower{set: func([]string) {}, allow: allow, policy: policy, versions: view, max: 10}
+	start := time.Now()
+	if !f.step(context.Background(), start) {
+		t.Fatal("initial live step did not run")
+	}
+	policy.pins = map[string]sitesfile.Pin{newOrigin: {Kind: "pin-seq", Sequence: 0}}
+	policy.domains = map[string]string{"moving.example": newOrigin}
+	if !f.step(context.Background(), start.Add(trackedRefreshEvery)) {
+		t.Fatal("DNS refresh live step did not run")
+	}
+	if got, err := view.Latest(oldOrigin); err != nil || got != oldLatest {
+		t.Fatalf("old origin after move = %q, %v", got, err)
+	}
+	if got, err := view.Latest(newOrigin); err != nil || got != newOrigin {
+		t.Fatalf("new origin after move = %q, %v", got, err)
+	}
+	if f.domainOrigin["moving.example"] != newOrigin {
+		t.Fatalf("last-applied domains = %#v", f.domainOrigin)
 	}
 }
 

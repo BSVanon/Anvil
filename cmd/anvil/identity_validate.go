@@ -160,8 +160,13 @@ func validateIdentitySites(data []byte) error {
 			continue
 		}
 		fields := strings.Fields(line)
-		if len(fields) != 2 && !(len(fields) == 5 && fields[2] == "#" && fields[3] == "registered-by" && fields[4] != "") {
+		if len(fields) != 2 && len(fields) != 4 && !(len(fields) == 5 && fields[2] == "#" && fields[3] == "registered-by" && fields[4] != "") {
 			return fmt.Errorf("gateway sites file line %d is invalid", lineNo)
+		}
+		if len(fields) == 4 {
+			if _, err := sitesfile.ParsePin(fields[2], fields[3]); err != nil {
+				return fmt.Errorf("gateway sites file line %d is invalid", lineNo)
+			}
 		}
 		var ok bool
 		switch strings.ToLower(fields[0]) {

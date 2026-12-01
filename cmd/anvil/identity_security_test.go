@@ -215,6 +215,29 @@ func TestIdentitySitesModeAndContentValidation(t *testing.T) {
 	}
 }
 
+func TestValidateIdentitySitesAcceptsPinnedEntries(t *testing.T) {
+	origin := strings.Repeat("a", 64) + "_0"
+	owner := "02" + strings.Repeat("1", 64)
+	for _, body := range []string{
+		"domain site.example pin-seq 0\n",
+		"origin " + origin + " pin-outpoint " + origin + "\n",
+		"domain registered.example # registered-by " + owner + "\n",
+	} {
+		if err := validateIdentitySites([]byte(body)); err != nil {
+			t.Fatalf("valid entry %q: %v", body, err)
+		}
+	}
+	for _, body := range []string{
+		"domain site.example pin-seq -1\n",
+		"domain site.example pin-outpoint nope\n",
+		"domain site.example pin-seq 0 trailing\n",
+	} {
+		if err := validateIdentitySites([]byte(body)); err == nil {
+			t.Fatalf("invalid entry accepted: %q", body)
+		}
+	}
+}
+
 func TestIdentityImportUsesPolicyModes(t *testing.T) {
 	installIdentityTestSeams(t)
 	base := t.TempDir()

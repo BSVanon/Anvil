@@ -39,6 +39,8 @@ func TestEveryAdminBodyRouteRejectsOversizeBody(t *testing.T) {
 		{"settings patch", http.MethodPatch, "/admin/settings"},
 		{"site add", http.MethodPost, "/admin/sites"},
 		{"site remove", http.MethodDelete, "/admin/sites/oversize.invalid"},
+		{"site pin", http.MethodPut, "/admin/sites/oversize.invalid/pin"},
+		{"site unpin", http.MethodDelete, "/admin/sites/oversize.invalid/pin"},
 		{"peer add", http.MethodPost, "/admin/peers"},
 		{"peer remove", http.MethodDelete, "/admin/peers"},
 		{"peer remove by identity", http.MethodDelete, "/admin/peers/" + strings.Repeat("0", 66)},

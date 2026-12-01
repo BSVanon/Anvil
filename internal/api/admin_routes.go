@@ -12,6 +12,8 @@ func (s *Server) registerAdminRoutes(register routeRegistrar) {
 	register("GET /admin/sites", http.HandlerFunc(s.handleAdminSites))
 	register("POST /admin/sites", http.HandlerFunc(s.handleAdminSitesAdd))
 	register("DELETE /admin/sites/{entry}", http.HandlerFunc(s.handleAdminSitesRemove))
+	register("PUT /admin/sites/{entry}/pin", http.HandlerFunc(s.handleAdminSitesPin))
+	register("DELETE /admin/sites/{entry}/pin", http.HandlerFunc(s.handleAdminSitesUnpin))
 	register("GET /admin/peers", http.HandlerFunc(s.handleAdminPeers))
 	register("POST /admin/peers", http.HandlerFunc(s.handleAdminPeersAdd))
 	register("DELETE /admin/peers", http.HandlerFunc(s.handleAdminPeersRemove))

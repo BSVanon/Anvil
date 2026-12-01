@@ -33,6 +33,9 @@ var (
 	// ErrNoVersion is its answer for a version number the origin does not
 	// have (yet).
 	ErrNoVersion = publicerr.New("no such version of this origin")
+	// ErrCurrentVersionUnavailable means a local serving policy selected a
+	// current version that cannot presently be proven. It is a fail-closed 503.
+	ErrCurrentVersionUnavailable = publicerr.New("pinned version unavailable")
 )
 
 // VersionResolver resolves a tracked origin's spend locations: seq 0 is the
@@ -96,6 +99,10 @@ func (s *Server) serveVersion(w http.ResponseWriter, r *http.Request, rawLocator
 		return
 	}
 	resolved, err := h.r.ResolveVersionAt(locator, seq)
+	if errors.Is(err, ErrCurrentVersionUnavailable) {
+		http.Error(w, publicerr.Message(err, "pinned version unavailable"), http.StatusServiceUnavailable)
+		return
+	}
 	if err != nil && p != nil && !p.admitsLocator(locator) {
 		p.refuseVersion(w)
 		return

@@ -71,16 +71,30 @@ func gatewayHandler(ctx context.Context, cfg *config.Config, srv *api.Server, lo
 	srv.SetAdminSiteReload(allow.Reload)
 	resolver := gateway.NewResolver(gatewayResolverOptions(cfg.Gateway, counters))
 	policy := gateway.NewPolicy(allow, resolver)
-
-	// Sites serve their versions from the tracker, which tracks every
-	// origin the policy allows, as the content index of a scoped node
-	// covers them.
 	var versions gateway.Versions
 	if tracker != nil {
 		versions = tracker
 	}
+	srv.SetAdminSitePinStatus(gatewayPinStatus(policy, resolver, versions))
+
+	// The API host's current-version route shares the live pin view used to
+	// withdraw and rebuild scoped publication. Explicit sequences remain raw.
+	var versionView *gateway.PinnedVersionView
+	if tracker != nil {
+		versionView = gateway.NewPinnedVersionView(tracker)
+		srv.ContentServer().SetVersions(versionView, time.Duration(cfg.Gateway.RootMaxAge)*time.Second)
+	}
+
+	// Sites serve their versions from the tracker, which tracks every
+	// origin the policy allows, as the content index of a scoped node
+	// covers them.
 	if tracker != nil || index != nil {
-		f := &policyFollower{set: followSet(tracker, index, cfg.Content.AllowOrigins), allow: allow, policy: policy, configured: cfg.Content.TrackOrigins, max: cfg.Content.MaxTrackedOrigins}
+		f := &policyFollower{set: followSet(tracker, index, cfg.Content.AllowOrigins), allow: allow, policy: policy, versions: versionView, configured: cfg.Content.TrackOrigins, max: cfg.Content.MaxTrackedOrigins, kick: make(chan struct{}, 1)}
+		if index != nil {
+			f.pins = index.SetPins
+		}
+		f.reload(allow.Snapshot())
+		allow.SetReloadHook(f.reload)
 		go f.run(ctx, gatewayReloadInterval)
 	}
 
@@ -121,6 +135,35 @@ func gatewayHandler(ctx context.Context, cfg *config.Config, srv *api.Server, lo
 	router := &gateway.Router{API: srv.Handler(), Sites: sites, APIHost: cfg.Gateway.APIHost}
 	startGatewayTLS(cfg, policy, router, counters, gossipMgr, logger)
 	return router
+}
+
+func gatewayPinStatus(policy *gateway.Policy, resolver *gateway.Resolver, versions gateway.Versions) func(context.Context, sitesfile.Entry) (string, string) {
+	return func(ctx context.Context, entry sitesfile.Entry) (string, string) {
+		if entry.Pin.Kind == "" {
+			return "", "unresolved"
+		}
+		ctx, cancel := context.WithTimeout(ctx, 250*time.Millisecond)
+		defer cancel()
+		if policy.PinConflict(ctx, entry) {
+			return "", "conflict"
+		}
+		if versions == nil {
+			return "", "unresolved"
+		}
+		origin := entry.Value
+		if entry.Kind == "domain" {
+			var ok bool
+			origin, ok = resolver.LookupCached(ctx, entry.Value)
+			if !ok {
+				return "", "unresolved"
+			}
+		}
+		resolved, err := gateway.NewPinnedVersions(versions, origin, entry.Pin).ResolveVersionAt(origin, -1)
+		if err != nil {
+			return "", "unavailable"
+		}
+		return resolved.Outpoint, "resolved"
+	}
 }
 
 func gatewayResolverOptions(cfg config.GatewayConfig, counters *gateway.Counters) gateway.ResolverConfig {

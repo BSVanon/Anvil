@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -115,7 +116,7 @@ func (sh *SiteHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	sh.counters.Requests.Add(1)
 
 	host := normalizeHost(r.Host)
-	origin, ok := sh.policy.Allowed(r.Context(), host)
+	origin, pin, ok := sh.policy.AllowedWithPin(r.Context(), host)
 	if !ok {
 		sh.counters.NotFound.Add(1)
 		http.NotFound(w, r)
@@ -137,9 +138,9 @@ func (sh *SiteHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		sh.counters.NotFound.Add(1)
 		http.NotFound(w, r)
 	case r.URL.Path == "/":
-		sh.serveRoot(w, r, origin)
+		sh.serveRoot(w, r, origin, NewPinnedVersions(sh.versions, origin, pin))
 	case strings.HasPrefix(r.URL.Path, "/content/"):
-		sh.serveContentPath(w, r, origin)
+		sh.serveContentPath(w, r, origin, NewPinnedVersions(sh.versions, origin, pin))
 	default:
 		sh.counters.NotFound.Add(1)
 		http.NotFound(w, r)
@@ -148,9 +149,13 @@ func (sh *SiteHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 // serveRoot implements "/": the latest version, with a
 // short max-age, an ETag honouring If-None-Match, and the mirror headers.
-func (sh *SiteHandler) serveRoot(w http.ResponseWriter, r *http.Request, origin string) {
-	outpoint, err := sh.versions.Latest(origin)
+func (sh *SiteHandler) serveRoot(w http.ResponseWriter, r *http.Request, origin string, versions Versions) {
+	outpoint, err := versions.Latest(origin)
 	if err != nil {
+		if errors.Is(err, ErrPinnedUnavailable) {
+			http.Error(w, "pinned version unavailable", http.StatusServiceUnavailable)
+			return
+		}
 		sh.logger.Warn("gateway latest version lookup failed", "origin", origin)
 		http.Error(w, "latest version unavailable", http.StatusBadGateway)
 		return
@@ -188,7 +193,7 @@ func (sh *SiteHandler) serveRoot(w http.ResponseWriter, r *http.Request, origin 
 //
 // With ?seq, the outpoint is an origin, and the version of it that seq
 // names is served instead.
-func (sh *SiteHandler) serveContentPath(w http.ResponseWriter, r *http.Request, origin string) {
+func (sh *SiteHandler) serveContentPath(w http.ResponseWriter, r *http.Request, origin string, versions Versions) {
 	target := strings.TrimPrefix(r.URL.Path, "/content/")
 	locator, pathSeq, hasPathSeq, pathErr := content.SplitVersionLocator(target)
 	if pathErr != nil || (hasPathSeq && r.URL.Query().Has("seq")) {
@@ -213,20 +218,27 @@ func (sh *SiteHandler) serveContentPath(w http.ResponseWriter, r *http.Request, 
 	}
 
 	if !sh.scopeAny {
-		latest, err := sh.versions.Latest(origin)
+		latest, err := versions.Latest(origin)
 		if err != nil {
+			if errors.Is(err, ErrPinnedUnavailable) {
+				http.Error(w, "pinned version unavailable", http.StatusServiceUnavailable)
+				return
+			}
 			sh.logger.Warn("gateway latest version lookup failed", "origin", origin)
 			http.Error(w, "latest version unavailable", http.StatusBadGateway)
 			return
 		}
-		if !sh.scope.InScope(r.Context(), origin, latest, outpoint) {
+		// The site's own origin is always part of its scope, even when a
+		// scanner has not fetched it yet. This also lets ?seq=-1 resolve via
+		// the same pinned Versions wrapper as root serving.
+		if outpoint != origin && !sh.scope.InScope(r.Context(), origin, latest, outpoint) {
 			sh.counters.ScopeRefused.Add(1)
 			http.NotFound(w, r)
 			return
 		}
 	}
 	if versioned {
-		sh.serveVersion(w, r, outpoint, seq)
+		sh.serveVersionWithVersions(w, r, outpoint, seq, versions)
 		return
 	}
 

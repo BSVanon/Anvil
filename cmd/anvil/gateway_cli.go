@@ -41,6 +41,8 @@ commands:
   site add <domain|origin>                     allow an operator site to be served
   site remove <domain|origin>                  stop serving an operator or registered site
   site list                                    list operator and registered sites
+  site pin <entry> (--seq N|--outpoint X)      hold a site at one tracked version
+  site unpin <entry>                           resume the latest tracked version
   peer add <pubkey> <mesh-url> <overlay-url>   add or update a federated gateway peer
   peer remove <pubkey>                         remove a federated gateway peer
   peer list                                    list federated gateway peers

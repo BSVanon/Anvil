@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/content"
+	"github.com/BSVanon/Anvil/internal/sitesfile"
 )
 
 // Content index bounds and cadence. docs/operator/content-serving.md
@@ -83,6 +84,7 @@ type ScopeIndex struct {
 	want    []string // allowed origins: valid, unique, in order, at most maxOrigins
 	cut     int      // origins listed past maxOrigins
 	entries map[string]*indexEntry
+	pins    map[string]sitesfile.Pin
 	stored  int       // outpoints held across entries (fit)
 	dirty   bool      // the view is out of date
 	warned  time.Time // when a latest-version failure was last logged
@@ -150,12 +152,62 @@ func NewScopeIndex(cfg ScopeIndexConfig) *ScopeIndex {
 		scope: newScopeCacheWithOptions(cfg.Content, cfg.ScopeScanTimeout, cfg.ScopeRetryTTL), versions: cfg.Versions, logger: cfg.Logger, now: time.Now, cfg: cfg,
 		kick: make(chan struct{}, 1), jobs: make(chan indexJob, cfg.maxOrigins), entries: make(map[string]*indexEntry),
 		dirty: true, // Run's first round publishes a view even for no origins
+		pins:  make(map[string]sitesfile.Pin),
 	}
 	if h, ok := cfg.Versions.(versionHistory); ok {
 		x.scope.history = h.History
 	}
 	x.view.Store(&indexView{status: content.IndexStatus{OutpointsCap: cfg.maxOutpoints}}) // warming: nothing built yet
 	return x
+}
+
+// SetPins replaces the selectors used for site-scope publication. A changed
+// selector immediately drops the old published scope and rebuilds from the
+// pinned version, so content introduced after a hold cannot remain reachable.
+func (x *ScopeIndex) SetPins(pins map[string]sitesfile.Pin) {
+	next := make(map[string]sitesfile.Pin, len(pins))
+	for origin, pin := range pins {
+		if pin.Kind != "" {
+			next[origin] = pin
+		}
+	}
+	x.mu.Lock()
+	changedOrigins := make(map[string]struct{})
+	for origin, pin := range x.pins {
+		if next[origin] != pin {
+			changedOrigins[origin] = struct{}{}
+		}
+	}
+	for origin, pin := range next {
+		if x.pins[origin] != pin {
+			changedOrigins[origin] = struct{}{}
+		}
+	}
+	changed := len(changedOrigins) != 0
+	if changed {
+		x.pins = next
+		for origin := range changedOrigins {
+			entry := x.entries[origin]
+			if entry == nil {
+				continue
+			}
+			x.stored -= entry.held
+			delete(x.entries, origin)
+			x.scope.forget(origin)
+		}
+		x.dirty = true
+		x.publish()
+	}
+	x.mu.Unlock()
+	if changed {
+		x.wake()
+	}
+}
+
+func (x *ScopeIndex) pinFor(origin string) sitesfile.Pin {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	return x.pins[origin]
 }
 
 func setDefault[T int | time.Duration](v *T, def T) {

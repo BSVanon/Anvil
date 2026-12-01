@@ -100,6 +100,18 @@ registrations. `anvil gateway sites list` marks registered entries, and
 `anvil gateway sites remove <domain>` can remove either kind. The singular
 `site` command remains accepted for compatibility.
 
+### Gateway site pins
+
+An operator may hold an explicit gateway site at a tracked sequence or
+outpoint with `PUT /admin/sites/{entry}/pin`, supplying exactly one of
+`{"seq":N}` or `{"outpoint":"TXID_VOUT"}`. `DELETE /admin/sites/{entry}/pin`
+clears that local selector without removing the site. Both routes are
+operator-only and update the data-directory sites overlay. `GET /admin/sites`
+includes `pin`, `resolved_outpoint`, `resolution_status`, and `source` for each
+entry. A pin that cannot be proven in the tracked history returns 503 when the
+site is served; the gateway never substitutes the latest version. DNS TXT
+records only discover origins and cannot set a pin.
+
 ### POST /sendMessage
 
 ```json

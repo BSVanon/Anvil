@@ -1,6 +1,10 @@
 package gateway
 
-import "context"
+import (
+	"context"
+
+	"github.com/BSVanon/Anvil/internal/sitesfile"
+)
 
 // Policy is the allow rule: whether a host may be served and the origin its
 // TXT record names. It decides what to serve, gates certificate issuance, and
@@ -38,22 +42,30 @@ func NewPolicy(sites *Allowlist, txt *Resolver) *Policy {
 // "domain" one) still decides WHICH lookups the guard applies to; Lookup
 // just decides WHEN, relative to its cache.
 func (p *Policy) Allowed(ctx context.Context, host string) (origin string, ok bool) {
+	origin, _, ok = p.AllowedWithPin(ctx, host)
+	return origin, ok
+}
+
+// AllowedWithPin returns the selected site's local pin alongside the origin.
+// A domain entry always owns its own policy; an origin entry is considered
+// only for a host discovered through TXT.
+func (p *Policy) AllowedWithPin(ctx context.Context, host string) (origin string, pin sitesfile.Pin, ok bool) {
 	host = normalizeHost(host)
 	snap := p.sites.Snapshot()
 	hasDomain := snap.HasDomain(host)
 	if !hasDomain && !snap.HasAnyOrigin() {
-		return "", false
+		return "", sitesfile.Pin{}, false
 	}
 
 	origin, ok = p.txt.Lookup(ctx, host, !hasDomain)
 	if !ok {
-		return "", false
+		return "", sitesfile.Pin{}, false
 	}
 	if hasDomain {
-		return origin, true
+		return origin, snap.DomainPin(host), true
 	}
 	if snap.HasOrigin(origin) {
-		return origin, true
+		return origin, snap.OriginPin(origin), true
 	}
-	return "", false
+	return "", sitesfile.Pin{}, false
 }

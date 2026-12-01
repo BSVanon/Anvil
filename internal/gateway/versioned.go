@@ -56,7 +56,11 @@ func (c *scopeCache) versionRoots(origin, latestOutpoint string) (versions []str
 // the site's content scope. The response carries the same mirror headers as
 // the rest of the site. Pending and shallow mappings use the root max-age.
 func (sh *SiteHandler) serveVersion(w http.ResponseWriter, r *http.Request, locator string, seq int) {
-	resolver, ok := sh.versions.(content.VersionResolver)
+	sh.serveVersionWithVersions(w, r, locator, seq, sh.versions)
+}
+
+func (sh *SiteHandler) serveVersionWithVersions(w http.ResponseWriter, r *http.Request, locator string, seq int, versions Versions) {
+	resolver, ok := versions.(content.VersionResolver)
 	if !ok {
 		sh.counters.NotFound.Add(1)
 		http.Error(w, publicerr.Message(content.ErrNotTracked, "origin not tracked"), http.StatusNotFound)
@@ -64,6 +68,9 @@ func (sh *SiteHandler) serveVersion(w http.ResponseWriter, r *http.Request, loca
 	}
 	resolved, err := resolver.ResolveVersionAt(locator, seq)
 	switch {
+	case errors.Is(err, ErrPinnedUnavailable):
+		http.Error(w, "pinned version unavailable", http.StatusServiceUnavailable)
+		return
 	case errors.Is(err, content.ErrNotTracked), errors.Is(err, content.ErrNoVersion):
 		sh.counters.NotFound.Add(1)
 		sh.logger.Debug("gateway version not found", "error", err)

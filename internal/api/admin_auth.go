@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/hex"
 	"net/http"
 	"sort"
@@ -9,6 +10,7 @@ import (
 	"sync/atomic"
 
 	"github.com/BSVanon/Anvil/internal/config/settings"
+	"github.com/BSVanon/Anvil/internal/sitesfile"
 	"github.com/bsv-blockchain/go-bsv-middleware/pkg/middleware"
 )
 
@@ -57,6 +59,7 @@ type adminState struct {
 	txSyncDir       func(string) error
 	reloadMu        sync.RWMutex
 	siteReload      func()
+	pinStatus       func(context.Context, sitesfile.Entry) (string, string)
 }
 
 func newAdminState(cfg AdminConfig) *adminState {
@@ -171,4 +174,11 @@ func (s *Server) reloadAdminSites() {
 	if reload != nil {
 		reload()
 	}
+}
+
+// SetAdminSitePinStatus connects the gateway tracker to site-list reporting.
+func (s *Server) SetAdminSitePinStatus(fn func(context.Context, sitesfile.Entry) (string, string)) {
+	s.admin.reloadMu.Lock()
+	s.admin.pinStatus = fn
+	s.admin.reloadMu.Unlock()
 }

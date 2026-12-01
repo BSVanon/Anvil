@@ -71,6 +71,8 @@ func cmdHelp(args []string) {
 	fmt.Printf("  %sGATEWAY MODE%s\n", bold, nc)
 	fmt.Println()
 	fmt.Printf("    %ssudo anvil gateway site add <domain|origin>%s    Allow a site\n", cyan, nc)
+	fmt.Printf("    %ssudo anvil gateway site pin <entry> (--seq N|--outpoint X)%s    Hold a site version\n", cyan, nc)
+	fmt.Printf("    %ssudo anvil gateway site unpin <entry>%s    Resume latest\n", cyan, nc)
 	fmt.Printf("    %ssudo anvil gateway site list%s                   List sites + TXT status\n", cyan, nc)
 	fmt.Printf("    %ssudo anvil gateway peer add <key> <mesh> <url>%s Add a federated peer\n", cyan, nc)
 	fmt.Printf("    %ssudo anvil gateway info%s                        This node's identity + URLs\n", cyan, nc)

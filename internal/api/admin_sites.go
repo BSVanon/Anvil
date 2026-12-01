@@ -1,19 +1,24 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"net/http"
+	"strconv"
 
 	"github.com/BSVanon/Anvil/internal/sitesfile"
 )
 
 type adminSiteEntry struct {
-	Kind   string `json:"kind"`
-	Value  string `json:"value"`
-	Source string `json:"source"`
+	Kind             string `json:"kind"`
+	Value            string `json:"value"`
+	Source           string `json:"source"`
+	Pin              string `json:"pin"`
+	ResolvedOutpoint string `json:"resolved_outpoint"`
+	ResolutionStatus string `json:"resolution_status"`
 }
 
-func (s *Server) adminSiteEntries() ([]adminSiteEntry, error) {
+func (s *Server) adminSiteEntries(ctx context.Context) ([]adminSiteEntry, error) {
 	sources := []struct {
 		path   string
 		source string
@@ -32,14 +37,132 @@ func (s *Server) adminSiteEntries() ([]adminSiteEntry, error) {
 			return nil, err
 		}
 		for _, entry := range entries {
-			result = append(result, adminSiteEntry{Kind: entry.Kind, Value: entry.Value, Source: source.source})
+			status := "none"
+			resolved := ""
+			if entry.Pin.Kind != "" {
+				status = "unresolved"
+				s.admin.reloadMu.RLock()
+				resolve := s.admin.pinStatus
+				s.admin.reloadMu.RUnlock()
+				if resolve != nil {
+					resolved, status = resolve(ctx, entry)
+				}
+			}
+			result = append(result, adminSiteEntry{Kind: entry.Kind, Value: entry.Value, Source: source.source, Pin: entry.Pin.String(), ResolvedOutpoint: resolved, ResolutionStatus: status})
 		}
 	}
 	return result, nil
 }
 
-func (s *Server) handleAdminSites(w http.ResponseWriter, _ *http.Request) {
-	entries, err := s.adminSiteEntries()
+type adminSitePinChange struct {
+	Seq      *int   `json:"seq"`
+	Outpoint string `json:"outpoint"`
+}
+
+func (c adminSitePinChange) parse() (sitesfile.Pin, error) {
+	if (c.Seq != nil) == (c.Outpoint != "") {
+		return sitesfile.Pin{}, errors.New("invalid pin selector")
+	}
+	if c.Seq != nil {
+		return sitesfile.ParsePin("pin-seq", strconv.Itoa(*c.Seq))
+	}
+	return sitesfile.ParsePin("pin-outpoint", c.Outpoint)
+}
+
+func (s *Server) handleAdminSitesPin(w http.ResponseWriter, r *http.Request) {
+	if s.admin.cfg.OperatorSitesFile == "" {
+		writeError(w, http.StatusServiceUnavailable, "sites unavailable")
+		return
+	}
+	entry, err := sitesfile.ParseEntry(r.PathValue("entry"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid site entry")
+		return
+	}
+	var change adminSitePinChange
+	if err := decodeAdminJSON(w, r, &change); err != nil {
+		writeAdminDecodeError(w, err, "invalid pin selector")
+		return
+	}
+	pin, err := change.parse()
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid pin selector")
+		return
+	}
+	if !s.lockAdminMutation(w, r) {
+		return
+	}
+	entries, err := s.adminSiteEntries(r.Context())
+	if err != nil {
+		s.admin.adminMu.Unlock()
+		writeError(w, http.StatusServiceUnavailable, "sites unavailable")
+		return
+	}
+	found := false
+	for _, current := range entries {
+		if current.Kind == entry.Kind && current.Value == entry.Value {
+			found = true
+			break
+		}
+	}
+	if !found {
+		s.admin.adminMu.Unlock()
+		writeError(w, http.StatusNotFound, "site not configured")
+		return
+	}
+	err = sitesfile.SetPin(s.admin.cfg.OperatorSitesFile, entry, pin)
+	s.admin.adminMu.Unlock()
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, "pin unavailable")
+		return
+	}
+	s.reloadAdminSites()
+	writeJSON(w, http.StatusOK, adminSiteEntry{Kind: entry.Kind, Value: entry.Value, Source: "overlay", Pin: pin.String(), ResolutionStatus: "unresolved"})
+}
+
+func (s *Server) handleAdminSitesUnpin(w http.ResponseWriter, r *http.Request) {
+	if err := drainAdminBody(w, r); err != nil {
+		writeAdminDecodeError(w, err, "invalid pin selector")
+		return
+	}
+	entry, err := sitesfile.ParseEntry(r.PathValue("entry"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid site entry")
+		return
+	}
+	if !s.lockAdminMutation(w, r) {
+		return
+	}
+	entries, err := s.adminSiteEntries(r.Context())
+	if err != nil {
+		s.admin.adminMu.Unlock()
+		writeError(w, http.StatusServiceUnavailable, "sites unavailable")
+		return
+	}
+	found := false
+	for _, current := range entries {
+		if current.Kind == entry.Kind && current.Value == entry.Value {
+			found = true
+			break
+		}
+	}
+	if !found {
+		s.admin.adminMu.Unlock()
+		writeError(w, http.StatusNotFound, "site not configured")
+		return
+	}
+	err = sitesfile.SetPin(s.admin.cfg.OperatorSitesFile, entry, sitesfile.Pin{})
+	s.admin.adminMu.Unlock()
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, "pin unavailable")
+		return
+	}
+	s.reloadAdminSites()
+	writeJSON(w, http.StatusOK, map[string]bool{"unpinned": true})
+}
+
+func (s *Server) handleAdminSites(w http.ResponseWriter, r *http.Request) {
+	entries, err := s.adminSiteEntries(r.Context())
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "sites unavailable")
 		return

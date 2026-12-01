@@ -25,6 +25,8 @@ func TestAdminPreflightAllowsEveryAdminMethod(t *testing.T) {
 		{http.MethodDelete, "/admin/peers"},
 		{http.MethodPut, txPath},
 		{http.MethodPost, "/admin/tx"},
+		{http.MethodPut, "/admin/sites/site.example/pin"},
+		{http.MethodDelete, "/admin/sites/site.example/pin"},
 	}
 	for name, srv := range servers {
 		for _, tc := range cases {

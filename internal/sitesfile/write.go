@@ -57,10 +57,54 @@ func Add(path string, entry Entry, reservedHost string) error {
 		if text != "" && !strings.HasSuffix(text, "\n") {
 			text += "\n"
 		}
-		text += fmt.Sprintf("%s %s\n", entry.Kind, entry.Value)
+		text += formatEntry(entry) + "\n"
 		uid, gid := newSiteFileOwner()
 		return AtomicWriteFile(path, []byte(text), 0640, uid, gid)
 	})
+}
+
+// SetPin records a selector in the data-directory overlay. It preserves the
+// entry when clearing a pin and creates an overlay entry for a root-owned site.
+func SetPin(path string, entry Entry, pin Pin) error {
+	return WithLock(path, func() error {
+		raw, err := os.ReadFile(path)
+		if err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("read sites file: %w", err)
+		}
+		var lines []string
+		found := false
+		scanner := bufio.NewScanner(bytes.NewReader(raw))
+		for scanner.Scan() {
+			line := scanner.Text()
+			if matchesEntry(strings.TrimSpace(line), entry) {
+				if !found {
+					lines = append(lines, formatEntry(Entry{Kind: entry.Kind, Value: entry.Value, Pin: pin}))
+					found = true
+				}
+				continue
+			}
+			lines = append(lines, line)
+		}
+		if err := scanner.Err(); err != nil {
+			return err
+		}
+		if !found {
+			lines = append(lines, formatEntry(Entry{Kind: entry.Kind, Value: entry.Value, Pin: pin}))
+		}
+		text := strings.Join(lines, "\n")
+		if len(lines) > 0 {
+			text += "\n"
+		}
+		uid, gid := newSiteFileOwner()
+		return AtomicWriteFile(path, []byte(text), 0640, uid, gid)
+	})
+}
+
+func formatEntry(entry Entry) string {
+	if pin := entry.Pin.String(); pin != "" {
+		return fmt.Sprintf("%s %s %s", entry.Kind, entry.Value, pin)
+	}
+	return fmt.Sprintf("%s %s", entry.Kind, entry.Value)
 }
 
 // Remove drops every line matching entry from path's sites file,

@@ -5,6 +5,28 @@ own domain, how `api_host` is resolved and validated, and the fixed rate limits 
 applies. It does not cover the sites file's format or the CLI that manages it — see the
 `anvil gateway sites --help` command for those operations.
 
+## Holding a site version
+
+An operator can locally hold one explicitly configured site at a tracked version:
+`anvil gateway site pin ENTRY --seq N` or `anvil gateway site pin ENTRY --outpoint TXID_VOUT`.
+Use `anvil gateway site unpin ENTRY` to resume the latest version. Pins are written to the
+data-directory sites overlay and take effect through hot reload; they do not remove the site.
+
+The gateway returns `503 pinned version unavailable` when the selected version is unknown,
+pending, reorged away, or cannot be proven in that origin's tracked history. It never serves
+the latest version instead. Root requests and `?seq=-1` use the pin, while an explicit sequence
+still requests that history entry. A DNS TXT record only identifies an origin: TXT cannot set a
+pin. Add a TXT-discovered domain explicitly before pinning it.
+
+A pin governs what this node serves from the moment the node loads it. A shared cache may still
+serve the previous root response until that response's `max-age` expires. Content already fetched
+by outpoint is immutable and stays cached wherever it was cached; a local pin cannot recall an
+answer that another cache already holds.
+
+For a domain entry, the site host follows the domain's current DNS answer immediately, including
+its pin and any stale-grace fallback. Node-wide current-version reads and scoped content move to
+the new mapping on the follower's next live refresh.
+
 ## Install
 
 For a new gateway install, pass the API host, ACME account email, and explicit

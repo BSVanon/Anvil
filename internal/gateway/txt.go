@@ -220,6 +220,19 @@ func (r *Resolver) Lookup(ctx context.Context, host string, speculative bool) (o
 	return "", false
 }
 
+// LookupCached returns a still-valid cached TXT result without starting a DNS
+// lookup. Administrative reads use it so inspecting site state cannot cause
+// network traffic or wait on the resolver.
+func (r *Resolver) LookupCached(ctx context.Context, host string) (origin string, ok bool) {
+	if ctx.Err() != nil {
+		return "", false
+	}
+	if e := r.cacheGet(host, r.now()); e != nil {
+		return e.origin, e.ok
+	}
+	return "", false
+}
+
 func (r *Resolver) cacheGet(host string, now time.Time) *txtCacheEntry {
 	r.mu.Lock()
 	defer r.mu.Unlock()

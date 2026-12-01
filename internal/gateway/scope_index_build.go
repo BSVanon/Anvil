@@ -80,13 +80,24 @@ func (x *ScopeIndex) sync(now time.Time) []pollJob {
 // poll reads p's latest version and, only when it changed (or the history
 // did not reach it last time), the versions before it. It never scans.
 func (x *ScopeIndex) poll(p pollJob, now time.Time) {
-	got, err := x.versions.Latest(p.origin)
+	pin := x.pinFor(p.origin)
+	got, err := NewPinnedVersions(x.versions, p.origin, pin).Latest(p.origin)
 	latest, ok := parseOutpoint(got)
 	if err != nil || !ok {
 		x.mu.Lock()
 		defer x.mu.Unlock()
 		if e := x.entries[p.origin]; e != nil {
 			e.nextPoll = now.Add(x.cfg.tick)
+			if pin.Kind != "" {
+				// A reorged-away or otherwise unprovable pin is a fail-closed
+				// condition. Do not leave a formerly valid pinned scope public.
+				x.stored -= e.held
+				e.held, e.latest, e.roots, e.result = 0, "", nil, nil
+				e.scannedFor, e.resultRoots = "", nil
+				x.scope.forget(p.origin)
+				x.dirty = true
+				x.publish()
+			}
 		}
 		if now.Sub(x.warned) >= time.Minute {
 			x.warned = now

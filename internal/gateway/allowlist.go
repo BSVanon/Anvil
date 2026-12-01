@@ -14,14 +14,44 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/BSVanon/Anvil/internal/sitesfile"
 )
 
 // Snapshot is one parsed, immutable version of the sites file: the set of
 // allowed domains and the set of allowed origins. The zero value is empty —
 // nothing allowed.
 type Snapshot struct {
-	domains map[string]struct{}
-	origins map[string]struct{}
+	domains    map[string]struct{}
+	origins    map[string]struct{}
+	domainPins map[string]sitesfile.Pin
+	originPins map[string]sitesfile.Pin
+	generation uint64
+}
+
+// Generation orders successfully loaded snapshots. It lets synchronous reload
+// work win over an older policy refresh that was already in flight.
+func (s *Snapshot) Generation() uint64 {
+	if s == nil {
+		return 0
+	}
+	return s.generation
+}
+
+// DomainPin returns the local selector for an explicit domain entry.
+func (s *Snapshot) DomainPin(host string) sitesfile.Pin {
+	if s == nil {
+		return sitesfile.Pin{}
+	}
+	return s.domainPins[strings.ToLower(host)]
+}
+
+// OriginPin returns the local selector for an explicit origin entry.
+func (s *Snapshot) OriginPin(origin string) sitesfile.Pin {
+	if s == nil {
+		return sitesfile.Pin{}
+	}
+	return s.originPins[origin]
 }
 
 // HasDomain reports whether host (already Host-header-normalised by the
@@ -66,6 +96,7 @@ type Allowlist struct {
 	seenPath        bool
 	loggedBadAt     map[string]time.Time
 	loggedOverlapAt time.Time
+	reloadHook      func(*Snapshot)
 }
 
 // NewAllowlist loads path once and returns an Allowlist reflecting it. A
@@ -155,11 +186,25 @@ func (a *Allowlist) Reload() {
 			a.logOverlap(mtime)
 		}
 	}
+	previous := a.current.Load()
+	snap.generation = previous.Generation() + 1
+	if previous != snap && a.reloadHook != nil {
+		a.reloadHook(snap)
+	}
 	a.current.Store(snap)
 }
 
+// SetReloadHook registers work to run immediately before a successful snapshot
+// swap. The hook must use only local/cached inputs and return promptly; Reload
+// may be called from an HTTP handler.
+func (a *Allowlist) SetReloadHook(hook func(*Snapshot)) {
+	a.reloadMu.Lock()
+	a.reloadHook = hook
+	a.reloadMu.Unlock()
+}
+
 func readSitesSnapshot(path string, missingEmpty bool) (*Snapshot, time.Time, bool, error) {
-	empty := &Snapshot{domains: map[string]struct{}{}, origins: map[string]struct{}{}}
+	empty := &Snapshot{domains: map[string]struct{}{}, origins: map[string]struct{}{}, domainPins: map[string]sitesfile.Pin{}, originPins: map[string]sitesfile.Pin{}}
 	if path == "" {
 		return empty, time.Time{}, false, nil
 	}
@@ -179,13 +224,31 @@ func readSitesSnapshot(path string, missingEmpty bool) (*Snapshot, time.Time, bo
 }
 
 func mergeSnapshots(snapshots ...*Snapshot) *Snapshot {
-	merged := &Snapshot{domains: map[string]struct{}{}, origins: map[string]struct{}{}}
-	for _, snap := range snapshots {
+	merged := &Snapshot{domains: map[string]struct{}{}, origins: map[string]struct{}{}, domainPins: map[string]sitesfile.Pin{}, originPins: map[string]sitesfile.Pin{}}
+	for i, snap := range snapshots {
 		for domain := range snap.domains {
 			merged.domains[domain] = struct{}{}
+			// The data-directory overlay is an operator policy layer. Its
+			// unpinned entry deliberately clears a selector from the root file.
+			if i == 1 {
+				delete(merged.domainPins, domain)
+			}
 		}
 		for origin := range snap.origins {
 			merged.origins[origin] = struct{}{}
+			if i == 1 {
+				delete(merged.originPins, origin)
+			}
+		}
+		for domain, pin := range snap.domainPins {
+			if i < 2 && pin.Kind != "" {
+				merged.domainPins[domain] = pin
+			}
+		}
+		for origin, pin := range snap.originPins {
+			if i < 2 && pin.Kind != "" {
+				merged.originPins[origin] = pin
+			}
 		}
 	}
 	return merged
@@ -218,7 +281,7 @@ func (a *Allowlist) logOverlap(mtime time.Time) {
 // previous Snapshot — an atomic swap means a half-good edit
 // never silently drops the other, still-valid entries.
 func parseSitesFile(data []byte) (*Snapshot, error) {
-	snap := &Snapshot{domains: map[string]struct{}{}, origins: map[string]struct{}{}}
+	snap := &Snapshot{domains: map[string]struct{}{}, origins: map[string]struct{}{}, domainPins: map[string]sitesfile.Pin{}, originPins: map[string]sitesfile.Pin{}}
 	scanner := bufio.NewScanner(bytes.NewReader(data))
 	lineNo := 0
 	for scanner.Scan() {
@@ -228,30 +291,44 @@ func parseSitesFile(data []byte) (*Snapshot, error) {
 			continue
 		}
 		fields := strings.Fields(line)
-		if len(fields) != 2 && !(len(fields) == 5 && fields[2] == "#" && fields[3] == "registered-by") {
-			return nil, fmt.Errorf(`line %d: expected "domain <name>" or "origin <txid>_<vout>", got %q`, lineNo, line)
+		if len(fields) != 2 && len(fields) != 4 && !(len(fields) == 5 && fields[2] == "#" && fields[3] == "registered-by") {
+			return nil, fmt.Errorf("ERR_GATEWAY_SITE_INVALID")
+		}
+		var pin sitesfile.Pin
+		if len(fields) == 4 {
+			var err error
+			pin, err = sitesfile.ParsePin(fields[2], fields[3])
+			if err != nil {
+				return nil, fmt.Errorf("ERR_GATEWAY_SITE_INVALID")
+			}
 		}
 		if len(fields) == 5 {
 			owner, err := hex.DecodeString(fields[4])
 			if err != nil || len(owner) != 33 {
-				return nil, fmt.Errorf("line %d: invalid registration owner", lineNo)
+				return nil, fmt.Errorf("ERR_GATEWAY_SITE_INVALID")
 			}
 		}
 		switch strings.ToLower(fields[0]) {
 		case "domain":
 			d, ok := validateDomain(fields[1])
 			if !ok {
-				return nil, fmt.Errorf("line %d: invalid domain %q", lineNo, fields[1])
+				return nil, fmt.Errorf("ERR_GATEWAY_SITE_INVALID")
 			}
 			snap.domains[d] = struct{}{}
+			if pin.Kind != "" {
+				snap.domainPins[d] = pin
+			}
 		case "origin":
 			o, ok := parseOutpoint(fields[1])
 			if !ok {
-				return nil, fmt.Errorf("line %d: invalid origin %q", lineNo, fields[1])
+				return nil, fmt.Errorf("ERR_GATEWAY_SITE_INVALID")
 			}
 			snap.origins[o] = struct{}{}
+			if pin.Kind != "" {
+				snap.originPins[o] = pin
+			}
 		default:
-			return nil, fmt.Errorf("line %d: unknown entry kind %q", lineNo, fields[0])
+			return nil, fmt.Errorf("ERR_GATEWAY_SITE_INVALID")
 		}
 	}
 	if err := scanner.Err(); err != nil {

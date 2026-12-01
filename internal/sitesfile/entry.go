@@ -25,6 +25,26 @@ import (
 type Entry struct {
 	Kind  string // "domain" or "origin"
 	Value string // normalised: lowercased domain, or lowercased-hex "<txid>_<vout>"
+	Pin   Pin
+}
+
+// Pin is the optional local version selector attached to a site entry.
+// Exactly one selector is set when Kind is non-empty.
+type Pin struct {
+	Kind     string
+	Sequence int
+	Outpoint string
+}
+
+func (p Pin) String() string {
+	switch p.Kind {
+	case "pin-seq":
+		return "pin-seq " + strconv.Itoa(p.Sequence)
+	case "pin-outpoint":
+		return "pin-outpoint " + p.Outpoint
+	default:
+		return ""
+	}
 }
 
 var outpointShape = regexp.MustCompile(`^[0-9a-fA-F]{64}_[0-9]+$`)
@@ -90,6 +110,26 @@ func ParseEntry(raw string) (Entry, error) {
 	return Entry{Kind: "domain", Value: v}, nil
 }
 
+// ParsePin validates one of the two supported local pin selectors.
+func ParsePin(kind, value string) (Pin, error) {
+	switch kind {
+	case "pin-seq":
+		n, err := strconv.Atoi(value)
+		if err != nil || n < 0 {
+			return Pin{}, fmt.Errorf("invalid pin sequence")
+		}
+		return Pin{Kind: kind, Sequence: n}, nil
+	case "pin-outpoint":
+		o, ok := ValidateOrigin(value)
+		if !ok {
+			return Pin{}, fmt.Errorf("invalid pin outpoint")
+		}
+		return Pin{Kind: kind, Outpoint: o}, nil
+	default:
+		return Pin{}, fmt.Errorf("invalid pin selector")
+	}
+}
+
 // Read parses path's valid "domain "/"origin " lines, skipping comments,
 // blanks and malformed lines, in file order. A missing file returns an
 // empty slice, not an error — matching internal/gateway.NewAllowlist's
@@ -114,17 +154,25 @@ func Read(path string) ([]Entry, error) {
 			continue
 		}
 		fields := strings.Fields(line)
-		if len(fields) != 2 && !(len(fields) == 5 && fields[2] == "#" && fields[3] == "registered-by") {
+		if len(fields) != 2 && len(fields) != 4 && !(len(fields) == 5 && fields[2] == "#" && fields[3] == "registered-by") {
 			continue
+		}
+		var pin Pin
+		if len(fields) == 4 {
+			var err error
+			pin, err = ParsePin(fields[2], fields[3])
+			if err != nil {
+				continue
+			}
 		}
 		switch strings.ToLower(fields[0]) {
 		case "domain":
 			if v, ok := ValidateDomain(fields[1]); ok {
-				entries = append(entries, Entry{Kind: "domain", Value: v})
+				entries = append(entries, Entry{Kind: "domain", Value: v, Pin: pin})
 			}
 		case "origin":
 			if v, ok := ValidateOrigin(fields[1]); ok {
-				entries = append(entries, Entry{Kind: "origin", Value: v})
+				entries = append(entries, Entry{Kind: "origin", Value: v, Pin: pin})
 			}
 		}
 	}
@@ -139,7 +187,7 @@ func matchesEntry(trimmed string, entry Entry) bool {
 		return false
 	}
 	fields := strings.Fields(trimmed)
-	plain := len(fields) == 2
+	plain := len(fields) == 2 || len(fields) == 4
 	registered := len(fields) == 5 && fields[2] == "#" && fields[3] == "registered-by"
 	if (!plain && !registered) || !strings.EqualFold(fields[0], entry.Kind) {
 		return false

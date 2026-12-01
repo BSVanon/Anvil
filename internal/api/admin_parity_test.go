@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"os"
@@ -38,7 +39,7 @@ func TestAdminReadRoutesMatchTheirCLIDataProviders(t *testing.T) {
 		UpgradePatch:  func(*bool, *int64) (any, error) { return upgrade, nil },
 	}})
 	settingsData, _ := store.Show()
-	sitesData, _ := srv.adminSiteEntries()
+	sitesData, _ := srv.adminSiteEntries(context.Background())
 	peersData, _ := srv.readAdminPeers()
 	tests := []struct {
 		path string

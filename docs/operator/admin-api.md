@@ -39,9 +39,11 @@ operation; it is not a request syntax.
 | `GET /admin/settings` | — | 200: setting entries with `key`, redacted `value`, `source`, `root_only`, `applies` | 500, 503 | `anvil config show` |
 | `PATCH /admin/settings` | `{"set":{"key":value},"unset":["key"]}` | 200: changed setting entries | 400, 413, 503 | `anvil config set` / `anvil config unset` |
 | `POST /admin/restart` | ignored, at most 1 MiB | 202: `status`, `restart_pending` | 400, 413 | restart the service |
-| `GET /admin/sites` | — | 200: entries with `kind`, `value`, `source` | 500 | `anvil gateway site list --json` |
+| `GET /admin/sites` | — | 200: entries with `kind`, `value`, `source`, `pin`, `resolved_outpoint`, `resolution_status` | 500 | `anvil gateway site list --json` |
 | `POST /admin/sites` | `{"entry":"domain-or-origin"}`, `{"kind":"domain","value":"..."}` or `{"kind":"origin","value":"..."}`; 1 MiB | 201: `kind`, `value`, `source` | 400, 409, 413, 503 | `anvil gateway site add` |
 | `DELETE /admin/sites/{entry}` | ignored, at most 1 MiB | 200: `removed` | 400, 404, 409, 413, 500 | `anvil gateway site remove` |
+| `PUT /admin/sites/{entry}/pin` | exactly one of `{"seq":N}` or `{"outpoint":"TXID_VOUT"}` | 200: pin entry | 400, 404, 413, 503 | `anvil gateway site pin` |
+| `DELETE /admin/sites/{entry}/pin` | ignored, at most 1 MiB | 200: `unpinned` | 400, 413, 503 | `anvil gateway site unpin` |
 | `GET /admin/peers` | — | 200: `mode`, `seeds`, `allowed_peers`, `named_peers`, `header_fallback_peers`, `applies` | 503 | `anvil gateway peer list --json` |
 | `POST /admin/peers` | `{"pubkey":"...","mesh_url":"wss://...","overlay_url":"https://..."}`; 1 MiB | 200: the peer response fields above | 400, 409, 413, 503 | `anvil gateway peer add` |
 | `DELETE /admin/peers` | `{"pubkey":"..."}`; 1 MiB | 200: the peer response fields above | 400, 404, 409, 413, 503 | `anvil gateway peer remove` |
