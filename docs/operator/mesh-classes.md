@@ -15,6 +15,9 @@ and closed mode.
 name = "feed"                                        # your label, unique per node
 peers = ["<66-hex identity>@wss://host/mesh", "<66-hex identity>"]
 receive_topics = ["tm_", "anvil:catalog"]            # topic prefixes accepted from these peers
+send_topics = ["app:"]                                # topic prefixes permitted to this class
+send_deny_topics = ["app:private:"]                   # deny prefixes win
+exposure = "private"                                  # must be explicitly set when send_topics is non-empty
 rate_per_sec = 5                                     # per peer; 0 or omitted means 5
 rate_burst = 50                                      # per peer; 0 or omitted means 50
 ```
@@ -22,6 +25,10 @@ rate_burst = 50                                      # per peer; 0 or omitted me
 You can declare more than one class. The rules, checked at start-up:
 - `name`, `peers` and `receive_topics` are required. Names are unique, and an
   empty topic prefix is refused.
+- `send_topics` and `send_deny_topics` are optional non-empty, whitespace-free
+  prefix lists; deny prefixes win. A class with `send_topics` must explicitly
+  choose `exposure = "private"` or `exposure = "public"`; otherwise omitted
+  exposure defaults to `private`.
 - Each entry in `peers` is a compressed identity public key in hex, optionally
   followed by `@` and a `wss://` dial URL. A peer with a URL is dialed like a
   seed. A peer without one is accepted when it connects to you.
@@ -54,6 +61,10 @@ connection cap.
 - messages;
 - home records;
 - ACME traffic.
+
+`send_topics`, `send_deny_topics`, and `exposure` are read and validated in
+this release, but exposure changes nothing yet: data ingested from any class
+still reaches open peers as in v3.8.0.
 
 **What it accepts from them:**
 - An envelope whose topic matches one of the class's `receive_topics` prefixes

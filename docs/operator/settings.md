@@ -63,6 +63,9 @@ they apply after restart.
 | `[[mesh.classes]].name` | no default; required | restart | Unique, non-empty class name. |
 | `[[mesh.classes]].peers` | no default; required | restart | One or more compressed public keys, optionally followed by an `@wss://` dial URL. A peer cannot also be in `mesh.allowed_peers` or another class. |
 | `[[mesh.classes]].receive_topics` | no default; required | restart | One or more non-empty topics accepted from this class. |
+| `[[mesh.classes]].send_topics` | empty | restart | Whitespace-free topic prefixes that permit sending to this class; empty sends nothing. It requires an explicit `exposure`. |
+| `[[mesh.classes]].send_deny_topics` | empty | restart | Whitespace-free topic prefixes denied even when `send_topics` matches. |
+| `[[mesh.classes]].exposure` | `private` when omitted without `send_topics` | restart | `private` or `public`; an explicit empty value is invalid, and a class with `send_topics` must choose one. |
 | `[[mesh.classes]].rate_per_sec` | `5` when zero or omitted | restart | Receive rate for the class; it must be finite and non-negative. |
 | `[[mesh.classes]].rate_burst` | `50` when zero or omitted | restart | Receive burst for the class; it must be non-negative. |
 | `spent.unspent_ttl` | `30s` | restart | Positive duration for cached unspent answers. |
@@ -88,7 +91,9 @@ they apply after restart.
 
 `[[mesh.classes]]` has no default entries. Unknown fields in a class are
 rejected. A zero `rate_per_sec` or `rate_burst` selects its default; negative
-values are invalid.
+values are invalid. Send keys are read and validated in this release, but
+exposure changes nothing yet: data ingested from any class still reaches open
+peers as in v3.8.0.
 
 ### Base edits
 

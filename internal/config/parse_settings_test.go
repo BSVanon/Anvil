@@ -38,6 +38,22 @@ func TestLoadSettingsOverlayWinsAndReplacesArrays(t *testing.T) {
 	}
 }
 
+func TestLoadSettingsOverlayReplacesMeshClassesWithSendPolicy(t *testing.T) {
+	base := "\n[mesh]\nmax_peers = 64\n[[mesh.classes]]\nname = \"base\"\npeers = [\"" + classTestPeer + "\"]\nreceive_topics = [\"app:base:\"]\n"
+	overlay := "[[mesh.classes]]\nname = \"policy\"\npeers = [\"" + classTestPeer + "\"]\nreceive_topics = [\"app:receive:\"]\nsend_topics = [\"app:\"]\nsend_deny_topics = [\"app:private:\"]\nexposure = \"public\"\n"
+	cfg, err := Load(writeSettingsFixture(t, base, overlay))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Mesh.Classes) != 1 {
+		t.Fatalf("classes = %d, want 1", len(cfg.Mesh.Classes))
+	}
+	class := cfg.Mesh.Classes[0]
+	if class.Name != "policy" || class.Exposure != "public" || len(class.SendTopics) != 1 || class.SendTopics[0] != "app:" || len(class.SendDenyTopics) != 1 || class.SendDenyTopics[0] != "app:private:" {
+		t.Fatalf("overlay class = %+v", class)
+	}
+}
+
 func TestLoadInvalidSettingsOverlayBootsBaseWithNamedWarning(t *testing.T) {
 	path := writeSettingsFixture(t, "\n[content]\nserve = \"off\"\n", "[content]\nserve = \"not-a-mode\"\n")
 	cfg, err := Load(path)

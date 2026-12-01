@@ -32,6 +32,26 @@ func TestDeployAssignmentsRejectInvalidRenderedConfig(t *testing.T) {
 	}
 }
 
+func TestDeployAssignmentReceiveOnlyMeshClassOmitsExposureAndReloadsPrivate(t *testing.T) {
+	rendered := renderConfig("a", t.TempDir(), "", "node", "https://node.example.invalid", t.TempDir())
+	peer := "0231600bb272175e990e1639cba5c8f0a8e8c820c7c1b446d2301b0950957f9f66"
+	assignment := `mesh.classes=[{name="receive", peers=["` + peer + `"], receive_topics=["app:"]}]`
+	got, err := applyDeployAssignments(rendered, []string{assignment})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(got, "exposure = \"\"") {
+		t.Fatalf("install rendering includes empty exposure: %s", got)
+	}
+	cfg, err := config.Parse([]byte(got))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.Mesh.Classes[0].Exposure; got != "private" {
+		t.Fatalf("reloaded exposure = %q, want private", got)
+	}
+}
+
 func TestRenderConfigEscapesStandardTemplateInputs(t *testing.T) {
 	wantName := `node "quoted"`
 	wantSeed := `wss://seed.example.invalid/path/"quoted"`

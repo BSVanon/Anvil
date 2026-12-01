@@ -109,6 +109,30 @@ func TestAdminSettingsMayUnsetOverlayOperatorKeysWhenBaseRemainsNonEmpty(t *test
 	}
 }
 
+func TestAdminSettingsPatchReceiveOnlyMeshClassOmitsExposureAndReloadsPrivate(t *testing.T) {
+	store, path, dataDir := newAdminSettingsStore(t, nil, "", "")
+	srv := NewServer(ServerConfig{AuthToken: "token", Admin: AdminConfig{Settings: store}})
+	peer := "0231600bb272175e990e1639cba5c8f0a8e8c820c7c1b446d2301b0950957f9f66"
+	body := `{"set":{"mesh.classes":[{"name":"receive","peers":["` + peer + `"],"receive_topics":["app:"]}]}}`
+	if recorder := tokenAdminRequest(srv, http.MethodPatch, "/admin/settings", "token", body); recorder.Code != http.StatusOK {
+		t.Fatalf("settings patch = %d %s", recorder.Code, recorder.Body.String())
+	}
+	overlay, err := os.ReadFile(filepath.Join(dataDir, settings.OverlayFileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(overlay), "exposure") {
+		t.Fatalf("overlay renders omitted exposure: %s", overlay)
+	}
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.Mesh.Classes[0].Exposure; got != "private" {
+		t.Fatalf("reloaded exposure = %q, want private", got)
+	}
+}
+
 func TestAdminOperatorKeyRotationRevokesImmediately(t *testing.T) {
 	_, nodeHex, nodeWallet := newKeyWallet(t)
 	_, oldHex, oldWallet := newKeyWallet(t)

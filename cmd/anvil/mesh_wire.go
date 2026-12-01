@@ -35,18 +35,7 @@ func (rt *nodeRuntime) wireMesh() {
 			len(cfg.Mesh.Seeds), cfg.Node.Listen)
 	}
 	if meshWanted && nodeWallet != nil {
-		peerClasses := make([]anvilgossip.PeerClass, 0, len(cfg.Mesh.Classes))
-		for _, class := range cfg.Mesh.Classes {
-			peers := make([]string, 0, len(class.Peers))
-			for _, configuredPeer := range class.Peers {
-				identity, _, _ := config.ParseMeshClassPeer(configuredPeer)
-				peers = append(peers, identity)
-			}
-			peerClasses = append(peerClasses, anvilgossip.PeerClass{
-				Name: class.Name, Peers: peers, ReceiveTopics: class.ReceiveTopics,
-				RatePerSec: class.RatePerSec, RateBurst: class.RateBurst,
-			})
-		}
+		peerClasses := configuredPeerClasses(cfg.Mesh.Classes)
 		if cfg.Mesh.MinBondSats > 0 {
 			bondCheck = configuredBondChecker(cfg.Mesh)
 			log.Printf("bond required: %d sats minimum for mesh peering", cfg.Mesh.MinBondSats)
@@ -228,6 +217,28 @@ func (rt *nodeRuntime) wireMesh() {
 	rt.bondCheck = bondCheck
 	rt.gossipMgr = gossipMgr
 	rt.messagingPolicy = messagingPolicy
+}
+
+func configuredPeerClasses(classes []config.MeshClassConfig) []anvilgossip.PeerClass {
+	peerClasses := make([]anvilgossip.PeerClass, 0, len(classes))
+	for _, class := range classes {
+		peers := make([]string, 0, len(class.Peers))
+		for _, configuredPeer := range class.Peers {
+			identity, _, _ := config.ParseMeshClassPeer(configuredPeer)
+			peers = append(peers, identity)
+		}
+		peerClasses = append(peerClasses, anvilgossip.PeerClass{
+			Name:           class.Name,
+			Peers:          peers,
+			ReceiveTopics:  append([]string(nil), class.ReceiveTopics...),
+			SendTopics:     append([]string(nil), class.SendTopics...),
+			SendDenyTopics: append([]string(nil), class.SendDenyTopics...),
+			Exposure:       class.Exposure,
+			RatePerSec:     class.RatePerSec,
+			RateBurst:      class.RateBurst,
+		})
+	}
+	return peerClasses
 }
 
 type bondOptions struct {

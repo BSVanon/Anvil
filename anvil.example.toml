@@ -39,13 +39,18 @@ max_peers = 64                     # cap on authenticated mesh peers; seeds/allo
 # authenticated identity public key is not listed here is refused right
 # after the handshake, before any of its messages are processed. Leave
 # unset (the default) to accept any peer, as today.
-# Receive-only peer classes admit named identities in addition to allowed_peers.
-# Only matching inbound envelope topics are accepted; no application data is
-# ever sent to a class peer. A dial URL, when present, must use wss://.
+# Peer classes admit named identities in addition to allowed_peers. Only matching
+# inbound envelope topics are accepted; no application data is ever sent to a
+# class peer. A class with send_topics must choose exposure explicitly. A dial
+# URL, when present, must use wss://. Exposure changes nothing yet: data from
+# any class still reaches open peers as in v3.8.0.
 # [[mesh.classes]]
 # name = "feed"
 # peers = ["0231600bb272175e990e1639cba5c8f0a8e8c820c7c1b446d2301b0950957f9f66@wss://peer.example.com/mesh"]
 # receive_topics = ["tm_", "anvil:catalog"]
+# send_topics = ["app:"]
+# send_deny_topics = ["app:private:"]
+# exposure = "private"
 # rate_per_sec = 5
 # rate_burst = 50
 # Closed mode never derives advertise_url from public_url. It advertises only

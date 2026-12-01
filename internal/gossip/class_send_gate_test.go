@@ -37,12 +37,17 @@ type classSendFixture struct {
 	directory *classSendDirectory
 }
 
-func newClassSendFixture(t *testing.T) *classSendFixture {
+func newClassSendFixture(t *testing.T, configured ...PeerClass) *classSendFixture {
 	t.Helper()
+	class := PeerClass{Name: "feed", ReceiveTopics: []string{"allowed:"}, RatePerSec: 5, RateBurst: 50}
+	if len(configured) > 0 {
+		class = configured[0]
+	}
 	localKey, _ := ec.NewPrivateKey()
 	classKey, _ := ec.NewPrivateKey()
 	localID := fmt.Sprintf("%x", localKey.PubKey().Compressed())
 	classID := fmt.Sprintf("%x", classKey.PubKey().Compressed())
+	class.Peers = []string{classID}
 	left, right := newMemoryHomeTransportPair()
 	localPeer := auth.NewPeer(&auth.PeerOptions{Wallet: sdkwallet.NewTestWallet(t, localKey), Transport: left})
 	classPeer := auth.NewPeer(&auth.PeerOptions{Wallet: sdkwallet.NewTestWallet(t, classKey), Transport: right})
@@ -72,7 +77,7 @@ func newClassSendFixture(t *testing.T) *classSendFixture {
 	manager := NewManager(ManagerConfig{
 		Wallet: sdkwallet.NewTestWallet(t, localKey), Store: store, IdentityKey: localKey,
 		OverlayDir: directory, LocalPubkeys: []string{localID}, LocalInterests: []string{""},
-		Classes: []PeerClass{{Name: "feed", Peers: []string{classID}, ReceiveTopics: []string{"allowed:"}, RatePerSec: 5, RateBurst: 50}},
+		Classes: []PeerClass{class},
 	})
 	manager.peers[classID] = &MeshPeer{Peer: localPeer, IdentityPK: classKey.PubKey(), admitted: true}
 	manager.interests[classID] = []string{""}
@@ -95,6 +100,13 @@ func (f *classSendFixture) signedEnvelope(t *testing.T, topic string) *envelope.
 }
 
 func TestClassSendPolicyCoversEveryApplicationPath(t *testing.T) {
+	classShapes := []struct {
+		name  string
+		class PeerClass
+	}{
+		{"no send keys", PeerClass{Name: "feed", ReceiveTopics: []string{"allowed:"}, RatePerSec: 5, RateBurst: 50}},
+		{"all send topics public", PeerClass{Name: "feed", ReceiveTopics: []string{"allowed:"}, SendTopics: []string{""}, Exposure: "public", RatePerSec: 5, RateBurst: 50}},
+	}
 	tests := []struct {
 		name string
 		path sendPath
@@ -131,22 +143,26 @@ func TestClassSendPolicyCoversEveryApplicationPath(t *testing.T) {
 		}},
 		{"transaction", sendTransaction, func(_ *testing.T, f *classSendFixture) { f.manager.AnnounceTx("txid", 1, "") }},
 	}
-	covered := make(map[sendPath]bool)
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			fixture := newClassSendFixture(t)
-			test.call(t, fixture)
-			select {
-			case payload := <-fixture.received:
-				t.Fatalf("class connection received application payload on %s: %x", test.path, payload)
-			default:
+	for _, shape := range classShapes {
+		t.Run(shape.name, func(t *testing.T) {
+			covered := make(map[sendPath]bool)
+			for _, test := range tests {
+				t.Run(test.name, func(t *testing.T) {
+					fixture := newClassSendFixture(t, shape.class)
+					test.call(t, fixture)
+					select {
+					case payload := <-fixture.received:
+						t.Fatalf("class connection received application payload on %s: %x", test.path, payload)
+					default:
+					}
+					covered[test.path] = true
+				})
 			}
-			covered[test.path] = true
+			for _, path := range allApplicationSendPaths {
+				if !covered[path] {
+					t.Errorf("real-caller table does not cover %s", path)
+				}
+			}
 		})
-	}
-	for _, path := range allApplicationSendPaths {
-		if !covered[path] {
-			t.Errorf("real-caller table does not cover %s", path)
-		}
 	}
 }

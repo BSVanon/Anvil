@@ -1,6 +1,8 @@
 package gossip
 
 import (
+	"crypto/sha256"
+	"encoding/binary"
 	"encoding/json"
 	"testing"
 
@@ -18,6 +20,69 @@ func classTestManager(identity string, rate float64, burst int) *Manager {
 			RatePerSec: rate, RateBurst: burst,
 		}},
 	})
+}
+
+func TestClassMaySendTopic(t *testing.T) {
+	policy := newClassPolicy([]PeerClass{{
+		Name: "policy", Peers: []string{"class-peer"},
+		SendTopics: []string{"app:", "other:"}, SendDenyTopics: []string{"app:private:"},
+	}})
+	class, ok := policy.classFor("class-peer")
+	if !ok {
+		t.Fatal("class missing")
+	}
+	for _, test := range []struct {
+		name  string
+		topic string
+		want  bool
+	}{
+		{"allow", "app:public:item", true},
+		{"deny wins", "app:private:item", false},
+		{"prefix", "other:item", true},
+		{"non-prefix", "different:item", false},
+		{"empty topic", "", false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if got := classMaySendTopic(class, test.topic); got != test.want {
+				t.Fatalf("classMaySendTopic(%q) = %t, want %t", test.topic, got, test.want)
+			}
+		})
+	}
+	noSend := newClassPolicy([]PeerClass{{Name: "none", Peers: []string{"none"}}})
+	class, ok = noSend.classFor("none")
+	if !ok || classMaySendTopic(class, "app:public:item") {
+		t.Fatal("class without send_topics may send")
+	}
+}
+
+func TestClassIDAndAccessors(t *testing.T) {
+	first := newClassPolicy([]PeerClass{{Name: "fixed", Peers: []string{"one"}, Exposure: "public"}})
+	second := newClassPolicy([]PeerClass{{Name: "fixed", Peers: []string{"two"}}})
+	different := newClassPolicy([]PeerClass{{Name: "other", Peers: []string{"three"}}})
+	firstClass, ok := first.classFor("one")
+	if !ok {
+		t.Fatal("first class missing")
+	}
+	secondClass, _ := second.classFor("two")
+	differentClass, _ := different.classFor("three")
+	if secondClass.classExposure() != "private" || secondClass.isPublic() {
+		t.Fatalf("runtime exposure fallback = %q, public = %t", secondClass.classExposure(), secondClass.isPublic())
+	}
+	if firstClass.classID() != secondClass.classID() {
+		t.Fatalf("same-name ids differ: %x != %x", firstClass.classID(), secondClass.classID())
+	}
+	if firstClass.classID() == differentClass.classID() {
+		t.Fatalf("different-name ids match: %x", firstClass.classID())
+	}
+	sum := sha256.Sum256(append([]byte("anvil mesh class v1\x00"), "fixed"...))
+	if want := binary.BigEndian.Uint64(sum[:8]); firstClass.classID() != want {
+		t.Fatalf("id = %x, want %x", firstClass.classID(), want)
+	}
+	manager := NewManager(ManagerConfig{Classes: []PeerClass{{Name: "fixed", Peers: []string{"one"}, Exposure: "public"}}})
+	class, ok := manager.classForIdentity("ONE")
+	if !ok || class.classExposure() != "public" || !class.isPublic() {
+		t.Fatalf("class accessors = %#v, found = %t", class, ok)
+	}
 }
 
 func TestClassReceivePolicyAllowsOnlyEnvelopeAndControlInput(t *testing.T) {

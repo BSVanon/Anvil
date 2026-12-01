@@ -171,3 +171,25 @@ taal_api_key = "secret-taal-key"
 		t.Fatalf("show redacted %d populated secrets, want at least 5: %s", got, encoded)
 	}
 }
+
+func TestOverlayReceiveOnlyMeshClassOmitsExposureAndReloadsPrivate(t *testing.T) {
+	store, basePath, dir := newStore(t, "")
+	assignment := `mesh.classes=[{name="receive", peers=["0231600bb272175e990e1639cba5c8f0a8e8c820c7c1b446d2301b0950957f9f66"], receive_topics=["app:"]}]`
+	if _, err := store.SetAssignment(assignment, settings.OverlayLayer); err != nil {
+		t.Fatal(err)
+	}
+	overlay, err := os.ReadFile(filepath.Join(dir, settings.OverlayFileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(overlay), "exposure") {
+		t.Fatalf("overlay renders omitted exposure: %s", overlay)
+	}
+	cfg, err := config.Load(basePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.Mesh.Classes[0].Exposure; got != "private" {
+		t.Fatalf("reloaded exposure = %q, want private", got)
+	}
+}

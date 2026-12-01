@@ -1,6 +1,8 @@
 package config
 
 import (
+	"crypto/sha256"
+	"encoding/binary"
 	"fmt"
 	"math"
 	"strings"
@@ -9,15 +11,19 @@ import (
 const (
 	defaultClassRatePerSec = 5
 	defaultClassRateBurst  = 50
+	meshClassIDLabel       = "anvil mesh class v1\x00"
 )
 
-// MeshClassConfig groups receive-only peers under one operator-defined label.
+// MeshClassConfig groups peers under one operator-defined label.
 type MeshClassConfig struct {
-	Name          string   `toml:"name"`
-	Peers         []string `toml:"peers"`
-	ReceiveTopics []string `toml:"receive_topics"`
-	RatePerSec    float64  `toml:"rate_per_sec"`
-	RateBurst     int      `toml:"rate_burst"`
+	Name           string   `toml:"name"`
+	Peers          []string `toml:"peers"`
+	ReceiveTopics  []string `toml:"receive_topics"`
+	SendTopics     []string `toml:"send_topics"`
+	SendDenyTopics []string `toml:"send_deny_topics"`
+	Exposure       string   `toml:"exposure,omitempty" json:",omitempty"`
+	RatePerSec     float64  `toml:"rate_per_sec"`
+	RateBurst      int      `toml:"rate_burst"`
 }
 
 // UnmarshalTOML makes class tables strict even though the legacy top-level
@@ -29,7 +35,7 @@ func (c *MeshClassConfig) UnmarshalTOML(data interface{}) error {
 	}
 	for key := range table {
 		switch key {
-		case "name", "peers", "receive_topics", "rate_per_sec", "rate_burst":
+		case "name", "peers", "receive_topics", "send_topics", "send_deny_topics", "exposure", "rate_per_sec", "rate_burst":
 		default:
 			return fmt.Errorf("mesh.classes: unknown key %q", key)
 		}
@@ -43,6 +49,20 @@ func (c *MeshClassConfig) UnmarshalTOML(data interface{}) error {
 	}
 	if c.ReceiveTopics, err = classStrings(table, "receive_topics"); err != nil {
 		return err
+	}
+	if c.SendTopics, err = classStrings(table, "send_topics"); err != nil {
+		return err
+	}
+	if c.SendDenyTopics, err = classStrings(table, "send_deny_topics"); err != nil {
+		return err
+	}
+	c.Exposure = ""
+	if value, exists := table["exposure"]; exists {
+		exposure, ok := value.(string)
+		if !ok || strings.TrimSpace(exposure) == "" {
+			return fmt.Errorf("mesh.classes: exposure must be \"private\" or \"public\"")
+		}
+		c.Exposure = exposure
 	}
 	if c.RatePerSec, err = classFloat(table, "rate_per_sec"); err != nil {
 		return err
@@ -137,11 +157,16 @@ func ParseMeshClassPeer(value string) (identity, endpoint string, err error) {
 }
 
 func finalizeMeshClasses(mesh *MeshConfig) error {
+	return finalizeMeshClassesWithID(mesh, derivedMeshClassID)
+}
+
+func finalizeMeshClassesWithID(mesh *MeshConfig, idForName func(string) uint64) error {
 	allowed := make(map[string]struct{}, len(mesh.AllowedPeers))
 	for _, peer := range mesh.AllowedPeers {
 		allowed[strings.ToLower(strings.TrimSpace(peer))] = struct{}{}
 	}
 	seenNames := make(map[string]struct{}, len(mesh.Classes))
+	seenIDs := make(map[uint64]string, len(mesh.Classes))
 	seenPeers := make(map[string]string)
 	for i := range mesh.Classes {
 		class := &mesh.Classes[i]
@@ -153,6 +178,11 @@ func finalizeMeshClasses(mesh *MeshConfig) error {
 			return fmt.Errorf("mesh.classes: duplicate name %q", class.Name)
 		}
 		seenNames[class.Name] = struct{}{}
+		id := idForName(class.Name)
+		if prior, exists := seenIDs[id]; exists {
+			return fmt.Errorf("mesh.classes[%d].name derives the same id as %q", i, prior)
+		}
+		seenIDs[id] = class.Name
 		if len(class.Peers) == 0 {
 			return fmt.Errorf("mesh.classes[%d].peers must not be empty", i)
 		}
@@ -163,6 +193,30 @@ func finalizeMeshClasses(mesh *MeshConfig) error {
 			if strings.TrimSpace(topic) == "" {
 				return fmt.Errorf("mesh.classes[%d].receive_topics[%d] must not be empty", i, topicIndex)
 			}
+		}
+		for topicIndex, topic := range class.SendTopics {
+			if strings.TrimSpace(topic) == "" {
+				return fmt.Errorf("mesh.classes[%d].send_topics[%d] must not be empty", i, topicIndex)
+			}
+			if topic != strings.TrimSpace(topic) {
+				return fmt.Errorf("mesh.classes[%d].send_topics[%d] must not have leading or trailing whitespace", i, topicIndex)
+			}
+		}
+		for topicIndex, topic := range class.SendDenyTopics {
+			if strings.TrimSpace(topic) == "" {
+				return fmt.Errorf("mesh.classes[%d].send_deny_topics[%d] must not be empty", i, topicIndex)
+			}
+			if topic != strings.TrimSpace(topic) {
+				return fmt.Errorf("mesh.classes[%d].send_deny_topics[%d] must not have leading or trailing whitespace", i, topicIndex)
+			}
+		}
+		if class.Exposure == "" {
+			if len(class.SendTopics) > 0 {
+				return fmt.Errorf("mesh.classes[%d].exposure must be explicitly set to \"private\" or \"public\" when send_topics is set; choose one", i)
+			}
+			class.Exposure = "private"
+		} else if class.Exposure != "private" && class.Exposure != "public" {
+			return fmt.Errorf("mesh.classes[%d].exposure must be \"private\" or \"public\"", i)
 		}
 		for _, value := range class.Peers {
 			identity, _, err := ParseMeshClassPeer(value)
@@ -194,4 +248,9 @@ func finalizeMeshClasses(mesh *MeshConfig) error {
 		}
 	}
 	return nil
+}
+
+func derivedMeshClassID(name string) uint64 {
+	sum := sha256.Sum256(append([]byte(meshClassIDLabel), name...))
+	return binary.BigEndian.Uint64(sum[:8])
 }

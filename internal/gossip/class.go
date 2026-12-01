@@ -1,6 +1,8 @@
 package gossip
 
 import (
+	"crypto/sha256"
+	"encoding/binary"
 	"sort"
 	"strings"
 	"sync"
@@ -11,25 +13,33 @@ import (
 const (
 	defaultPeerClassRate  = 5.0
 	defaultPeerClassBurst = 50
+	classIDLabel          = "anvil mesh class v1\x00"
 )
 
-// PeerClass configures a named set of receive-only authenticated identities.
+// PeerClass configures a named set of authenticated identities.
 type PeerClass struct {
-	Name          string
-	Peers         []string
-	ReceiveTopics []string
-	RatePerSec    float64
-	RateBurst     int
+	Name           string
+	Peers          []string
+	ReceiveTopics  []string
+	SendTopics     []string
+	SendDenyTopics []string
+	Exposure       string
+	RatePerSec     float64
+	RateBurst      int
 }
 
 type classRuntime struct {
-	name          string
-	receiveTopics []string
-	ratePerSec    float64
-	rateBurst     int
-	accepted      atomic.Int64
-	offTopic      atomic.Int64
-	throttled     atomic.Int64
+	name           string
+	id             uint64
+	receiveTopics  []string
+	sendTopics     []string
+	sendDenyTopics []string
+	exposure       string
+	ratePerSec     float64
+	rateBurst      int
+	accepted       atomic.Int64
+	offTopic       atomic.Int64
+	throttled      atomic.Int64
 }
 
 type classPeerRate struct {
@@ -59,8 +69,14 @@ func newClassPolicy(classes []PeerClass) *classPolicy {
 			burst = defaultPeerClassBurst
 		}
 		runtime := &classRuntime{
-			name: configured.Name, receiveTopics: append([]string(nil), configured.ReceiveTopics...),
-			ratePerSec: rate, rateBurst: burst,
+			name: configured.Name, id: deriveClassID(configured.Name),
+			receiveTopics:  append([]string(nil), configured.ReceiveTopics...),
+			sendTopics:     append([]string(nil), configured.SendTopics...),
+			sendDenyTopics: append([]string(nil), configured.SendDenyTopics...),
+			exposure:       configured.Exposure, ratePerSec: rate, rateBurst: burst,
+		}
+		if runtime.exposure != "public" {
+			runtime.exposure = "private"
 		}
 		policy.byName[configured.Name] = runtime
 		for _, identity := range configured.Peers {
@@ -70,12 +86,30 @@ func newClassPolicy(classes []PeerClass) *classPolicy {
 	return policy
 }
 
+func deriveClassID(name string) uint64 {
+	sum := sha256.Sum256(append([]byte(classIDLabel), name...))
+	return binary.BigEndian.Uint64(sum[:8])
+}
+
+func (c *classRuntime) classID() uint64 { return c.id }
+
+func (c *classRuntime) classExposure() string { return c.exposure }
+
+func (c *classRuntime) isPublic() bool { return c.exposure == "public" }
+
 func (p *classPolicy) classFor(identity string) (*classRuntime, bool) {
 	if p == nil {
 		return nil, false
 	}
 	class, ok := p.byPeer[strings.ToLower(identity)]
 	return class, ok
+}
+
+func (m *Manager) classForIdentity(identity string) (*classRuntime, bool) {
+	if m == nil || m.classes == nil {
+		return nil, false
+	}
+	return m.classes.classFor(identity)
 }
 
 func (p *classPolicy) receiveTopics(identity string) []string {
@@ -91,12 +125,21 @@ func (p *classPolicy) topicAllowed(identity, topic string) bool {
 	if !ok {
 		return true
 	}
-	for _, prefix := range class.receiveTopics {
+	return topicMatchesPrefixes(class.receiveTopics, topic)
+}
+
+func topicMatchesPrefixes(prefixes []string, topic string) bool {
+	for _, prefix := range prefixes {
 		if strings.HasPrefix(topic, prefix) {
 			return true
 		}
 	}
 	return false
+}
+
+// classMaySendTopic is policy only. Application send paths remain class-gated.
+func classMaySendTopic(class *classRuntime, topic string) bool {
+	return class != nil && topicMatchesPrefixes(class.sendTopics, topic) && !topicMatchesPrefixes(class.sendDenyTopics, topic)
 }
 
 // takeFrame debits a class peer's bucket before its application payload is

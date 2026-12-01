@@ -215,8 +215,19 @@ func renderValue(value reflect.Value, path string) any {
 		out := make(map[string]any)
 		for i := 0; i < value.NumField(); i++ {
 			field := value.Type().Field(i)
-			tag := strings.Split(field.Tag.Get("toml"), ",")[0]
+			tagParts := strings.Split(field.Tag.Get("toml"), ",")
+			tag := tagParts[0]
 			if tag != "" && tag != "-" && field.PkgPath == "" {
+				omitEmpty := false
+				for _, option := range tagParts[1:] {
+					if option == "omitempty" {
+						omitEmpty = true
+						break
+					}
+				}
+				if omitEmpty && value.Field(i).IsZero() {
+					continue
+				}
 				out[tag] = renderValue(value.Field(i), path+"."+tag)
 			}
 		}
