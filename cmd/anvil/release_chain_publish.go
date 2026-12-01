@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/config"
 	anvilrelease "github.com/BSVanon/Anvil/internal/release"
 	"github.com/BSVanon/Anvil/internal/releasechain"
 	"github.com/BSVanon/Anvil/internal/txrelay"
@@ -22,10 +23,10 @@ import (
 )
 
 type publishOptions struct {
-	tag, dir, keyPath, fundingTxid, changeAddress, work, configPath string
-	rate                                                            uint64
-	partSize                                                        int
-	partSizeSet                                                     bool
+	tag, dir, keyPath, fundingTxid, changeAddress, discoveryAddress, work, configPath string
+	rate                                                                              uint64
+	partSize                                                                          int
+	partSizeSet                                                                       bool
 }
 type publishDeps struct {
 	input        io.Reader
@@ -58,11 +59,12 @@ func parsePublishOptions(args []string) (publishOptions, error) {
 	fs.StringVar(&opts.fundingTxid, "funding-tx", "", "funding transaction id")
 	fs.Uint64Var(&opts.rate, "sat-per-kb", 0, "fee rate")
 	fs.StringVar(&opts.changeAddress, "change-address", "", "change P2PKH address")
+	fs.StringVar(&opts.discoveryAddress, "discovery-address", config.DefaultReleaseDiscoveryAddress, "release discovery P2PKH address")
 	fs.StringVar(&opts.work, "work", "", "work directory")
 	fs.StringVar(&opts.configPath, "config", "", "node TOML")
 	fs.IntVar(&opts.partSize, "part-size", defaultPublishPartSize, "compressed bytes per part")
 	if err := fs.Parse(args); err != nil || fs.NArg() != 0 || opts.tag == "" || opts.keyPath == "" {
-		return publishOptions{}, errors.New("usage: anvil release publish --tag vX.Y.Z --funding-key FILE [--dir DIR] [--funding-tx TXID] [--sat-per-kb N] [--part-size N] [--change-address ADDRESS] [--work DIR] [--config FILE]")
+		return publishOptions{}, errors.New("usage: anvil release publish --tag vX.Y.Z --funding-key FILE [--dir DIR] [--funding-tx TXID] [--sat-per-kb N] [--part-size N] [--change-address ADDRESS] [--discovery-address ADDRESS] [--work DIR] [--config FILE]")
 	}
 	if err := validReleaseCLITag(opts.tag); err != nil {
 		return publishOptions{}, err
@@ -152,7 +154,7 @@ func runReleasePublish(ctx context.Context, opts publishOptions, out io.Writer, 
 		if opts.fundingTxid == "" {
 			return errors.New("existing publish journal requires the original --funding-tx")
 		}
-		if journal.Tag != opts.tag || journal.FundingTxid != opts.fundingTxid || journal.FundingAddress != address.AddressString || journal.ChangeAddress != opts.changeAddress || journal.ReleaseDir != opts.dir || journal.ConfigPath != opts.configPath || (opts.rate != 0 && opts.rate != journal.Rate) || (opts.partSizeSet && partSize != journal.PartSize) {
+		if journal.Tag != opts.tag || journal.FundingTxid != opts.fundingTxid || journal.FundingAddress != address.AddressString || journal.ChangeAddress != opts.changeAddress || journal.DiscoveryAddress != opts.discoveryAddress || journal.ReleaseDir != opts.dir || journal.ConfigPath != opts.configPath || (opts.rate != 0 && opts.rate != journal.Rate) || (opts.partSizeSet && partSize != journal.PartSize) {
 			return errors.New("publish flags conflict with the existing journal")
 		}
 		if err := ensurePrivatePublishDirectory(sidecarDir, store.syncParent); err != nil {
@@ -181,13 +183,13 @@ func runReleasePublish(ctx context.Context, opts publishOptions, out io.Writer, 
 		return err
 	}
 	rate, source := choosePublishRate(ctx, opts.rate, endpoints, deps.policyClient)
-	plan, err := releasechain.PlanPrepared(manifest, prepared, partSize, lock, rate)
+	plan, err := releasechain.PlanPrepared(manifest, prepared, partSize, lock, opts.discoveryAddress, rate)
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(out, "fee rate: %d sat/kB (%s)\npart size: %d bytes\ntransactions: %d\nmaximum signed bytes: %d\nfan-out fee: %d sat\npart fees: %d sat\nmanifest fee: %d sat\nexact funding needed: %d sat\nfunding address: %s\n", rate, source, partSize, plan.TransactionCount, plan.TotalBytes, plan.FanoutFee, sumU64(plan.PartFees), plan.ManifestFee, plan.Required, address.AddressString)
+	fmt.Fprintf(out, "fee rate: %d sat/kB (%s)\npart size: %d bytes\ntransactions: %d\nmaximum signed bytes: %d\nfan-out fee: %d sat\npart fees: %d sat\nmanifest fee: %d sat\ndiscovery marker: %d sat\nexact funding needed: %d sat\nfunding address: %s\ndiscovery address: %s\n", rate, source, partSize, plan.TransactionCount, plan.TotalBytes, plan.FanoutFee, sumU64(plan.PartFees), plan.ManifestFee, plan.DiscoverySatoshis, plan.Required, address.AddressString, opts.discoveryAddress)
 	if opts.fundingTxid == "" {
-		fmt.Fprintf(out, "next: anvil release publish --tag %s --dir %s --funding-key %s --funding-tx <txid> --part-size %d --work %s\n", opts.tag, opts.dir, opts.keyPath, partSize, opts.work)
+		fmt.Fprintf(out, "next: anvil release publish --tag %s --dir %s --funding-key %s --funding-tx <txid> --part-size %d --discovery-address %s --work %s\n", opts.tag, opts.dir, opts.keyPath, partSize, opts.discoveryAddress, opts.work)
 		return nil
 	}
 	if !txsource.ValidTxid(opts.fundingTxid) {
@@ -210,11 +212,11 @@ func runReleasePublish(ctx context.Context, opts publishOptions, out io.Writer, 
 	if fundingTx.TxID().String() != opts.fundingTxid {
 		return errors.New("fetched funding transaction bytes do not hash to --funding-tx")
 	}
-	built, err := releasechain.BuildRelease(fundingTx, key, opts.changeAddress, rate, manifest, prepared, partSize)
+	built, err := releasechain.BuildRelease(fundingTx, key, opts.changeAddress, opts.discoveryAddress, rate, manifest, prepared, partSize)
 	if err != nil {
 		return err
 	}
-	journal, err := journalFromBuild(opts.tag, rate, partSize, opts.fundingTxid, address.AddressString, opts.changeAddress, opts.dir, opts.configPath, built)
+	journal, err := journalFromBuild(opts.tag, rate, partSize, opts.fundingTxid, address.AddressString, opts.changeAddress, opts.discoveryAddress, opts.dir, opts.configPath, built)
 	if err != nil {
 		return err
 	}
@@ -234,7 +236,7 @@ func runReleasePublish(ctx context.Context, opts publishOptions, out io.Writer, 
 	if err := store.writeJournal(journalPath, &journal, macKey); err != nil {
 		return err
 	}
-	fmt.Fprintf(out, "built %d transactions costing %d satoshis\nmanifest txid: %s\n", len(journal.Transactions), built.TotalFee, built.ManifestTxid)
+	fmt.Fprintf(out, "built %d transactions costing %d satoshis\nmanifest txid: %s\n", len(journal.Transactions), built.TotalFee+releasechain.DiscoveryMarkerSatoshis, built.ManifestTxid)
 	return confirmAndBroadcast(ctx, journalPath, sidecarDir, &journal, macKey, store, out, deps, opts.configPath)
 }
 
@@ -354,6 +356,9 @@ func journalFee(j *publishJournal) (n uint64) {
 	for _, tx := range j.Transactions {
 		if tx.State != "accepted" {
 			n += tx.Fee
+			if tx.Kind == "manifest" {
+				n += releasechain.DiscoveryMarkerSatoshis
+			}
 		}
 	}
 	return

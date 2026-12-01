@@ -1,0 +1,249 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"sort"
+	"time"
+
+	"github.com/BSVanon/Anvil/internal/config"
+	"github.com/BSVanon/Anvil/internal/config/settings"
+	"github.com/BSVanon/Anvil/internal/publicerr"
+	anvilrelease "github.com/BSVanon/Anvil/internal/release"
+	"github.com/BSVanon/Anvil/internal/releasechain"
+	"github.com/BSVanon/Anvil/internal/txrelay"
+	"github.com/BSVanon/Anvil/internal/txsource"
+	"github.com/BSVanon/Anvil/internal/updatepolicy"
+)
+
+const chainDiscoveryTimeout = 5 * time.Minute
+const maxRootSettingsOverlayBytes int64 = 1 << 20
+
+const (
+	upgradeDiscoveryConfigValid            = "valid"
+	upgradeDiscoveryConfigInvalidDefaulted = "invalid_defaulted"
+)
+
+var (
+	errChainDiscoveryConflict = publicerr.New("chain discovery found conflicting signed manifests for its highest version")
+	errChainDiscoveryEmpty    = publicerr.New("chain discovery found no valid signed release")
+)
+
+type latestDiscoveryDeps struct {
+	hosted func() (autoLatestRelease, error)
+	chain  func() (autoLatestRelease, error)
+}
+
+func resolveByDiscovery(mode string, deps latestDiscoveryDeps) (autoLatestRelease, error) {
+	switch mode {
+	case config.UpgradeDiscoveryHosted:
+		return deps.hosted()
+	case config.UpgradeDiscoveryChain:
+		return deps.chain()
+	case config.UpgradeDiscoveryHostedThenChain:
+		release, err := deps.hosted()
+		if err == nil {
+			return release, nil
+		}
+		return deps.chain()
+	default:
+		return autoLatestRelease{}, errors.New("invalid upgrade discovery mode")
+	}
+}
+
+func loadUpgradeConfiguration(path string) (*config.Config, error) {
+	if path == "" {
+		return config.Parse(nil)
+	}
+	return config.Load(path)
+}
+
+// loadRootUpgradeConfiguration treats a node configuration as untrusted. A
+// malformed daemon-writable file cannot feed its raw parse error into root's
+// status and cannot prevent the compiled defaults from being used.
+func loadRootUpgradeConfiguration(target autoServiceTarget, scope updatepolicy.RootScope) (*config.Config, string, error) {
+	if target.ConfigPath == "" {
+		cfg, err := config.Parse(nil)
+		return cfg, upgradeDiscoveryConfigValid, err
+	}
+	expectedOverlay := filepath.Join(target.DataDir, settings.OverlayFileName)
+	cfg, overlayValid, err := config.LoadWithOverlayReader(target.ConfigPath, func(path string) ([]byte, error) {
+		if filepath.Clean(path) != expectedOverlay {
+			return nil, updatepolicy.ErrUnsafeDataDirectory
+		}
+		return scope.ReadDaemonFile(target.DataDir, settings.OverlayFileName, target.UID, maxRootSettingsOverlayBytes)
+	})
+	if err == nil {
+		status := upgradeDiscoveryConfigValid
+		if !overlayValid {
+			status = upgradeDiscoveryConfigInvalidDefaulted
+		}
+		return cfg, status, nil
+	}
+	defaults, defaultErr := config.Parse(nil)
+	if defaultErr != nil {
+		return nil, "", errors.New("default upgrade discovery configuration is invalid")
+	}
+	return defaults, upgradeDiscoveryConfigInvalidDefaulted, nil
+}
+
+func resolveLatestAutoReleaseFromConfig(target autoServiceTarget, current string, scope updatepolicy.RootScope) (autoLatestRelease, error) {
+	cfg, configStatus, err := loadRootUpgradeConfiguration(target, scope)
+	if err != nil {
+		return autoLatestRelease{}, err
+	}
+	artifacts := productionUpgradeArtifactDeps()
+	hosted := func() (autoLatestRelease, error) { return resolveLatestAutoRelease() }
+	if cfg.Upgrade.Discovery == config.UpgradeDiscoveryHosted {
+		release, hostedErr := hosted()
+		release.DiscoveryConfigStatus = configStatus
+		return release, hostedErr
+	}
+	release, discoveryErr := resolveByDiscovery(cfg.Upgrade.Discovery, latestDiscoveryDeps{
+		hosted: func() (autoLatestRelease, error) {
+			release, hostedErr := hosted()
+			if hostedErr != nil {
+				return autoLatestRelease{}, hostedErr
+			}
+			if _, hostedErr = inspectReleaseSignature(release.Target, artifacts); hostedErr != nil {
+				return autoLatestRelease{}, hostedErr
+			}
+			return release, nil
+		},
+		chain: func() (autoLatestRelease, error) {
+			return resolveChainLatest(cfg, current, true)
+		},
+	})
+	release.DiscoveryConfigStatus = configStatus
+	return release, discoveryErr
+}
+
+func resolveLatestManualRelease(path, current string) (autoLatestRelease, error) {
+	cfg, err := loadUpgradeConfiguration(path)
+	if err != nil {
+		return autoLatestRelease{}, err
+	}
+	artifacts := productionUpgradeArtifactDeps()
+	hosted := func() (autoLatestRelease, error) {
+		target, hostedErr := resolveReleaseAt("latest", binaryName(), githubAPI, githubDL, artifacts.metadataHTTPClient())
+		return autoLatestRelease{Target: target, Source: "hosted"}, hostedErr
+	}
+	if cfg.Upgrade.Discovery == config.UpgradeDiscoveryHosted {
+		return hosted()
+	}
+	return resolveByDiscovery(cfg.Upgrade.Discovery, latestDiscoveryDeps{
+		hosted: func() (autoLatestRelease, error) {
+			release, hostedErr := hosted()
+			if hostedErr != nil {
+				return autoLatestRelease{}, hostedErr
+			}
+			if _, hostedErr = inspectReleaseSignature(release.Target, artifacts); hostedErr != nil {
+				return autoLatestRelease{}, hostedErr
+			}
+			return release, nil
+		},
+		chain: func() (autoLatestRelease, error) {
+			return resolveChainLatest(cfg, current, false)
+		},
+	})
+}
+
+func resolveChainLatest(cfg *config.Config, current string, automatic bool) (autoLatestRelease, error) {
+	providers, err := upgradeDiscoveryProviders(cfg)
+	if err != nil {
+		return autoLatestRelease{}, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), chainDiscoveryTimeout)
+	defer cancel()
+	report, err := releasechain.DiscoverRelease(ctx, cfg.Upgrade.DiscoveryAddress, normalizedCurrentVersion(current), providers, providers, anvilrelease.Verify)
+	if err != nil {
+		return autoLatestRelease{}, err
+	}
+	if automatic {
+		printChainDiscovery(report)
+	}
+	switch report.Status {
+	case releasechain.DiscoveryStatusConflict:
+		return autoLatestRelease{Source: "chain", Discovery: report}, errChainDiscoveryConflict
+	case releasechain.DiscoveryStatusSelected, releasechain.DiscoveryStatusNoUpdate:
+	case releasechain.DiscoveryStatusNotFound:
+		return autoLatestRelease{Source: "chain", Discovery: report}, errChainDiscoveryEmpty
+	default:
+		return autoLatestRelease{}, errors.New("chain discovery returned an invalid status")
+	}
+	target := releaseTarget{tag: report.Version, binaryName: binaryName(), manifestTxid: report.ManifestTxid,
+		chainVerifyDeps: chainVerifyDeps{fetcher: providers, verify: anvilrelease.Verify}}
+	release := autoLatestRelease{Target: target, Source: "chain", Discovery: report}
+	if !automatic {
+		return release, nil
+	}
+	publishedAt, err := chainManifestTime(ctx, providers, report.ManifestTxid)
+	if err != nil {
+		return autoLatestRelease{}, err
+	}
+	release.PublishedAt = publishedAt.UTC().Format(time.RFC3339)
+	release.ServerDate = report.ServerDate
+	return release, nil
+}
+
+func normalizedCurrentVersion(current string) string {
+	if len(current) > 0 && current[0] != 'v' {
+		return "v" + current
+	}
+	return current
+}
+
+func upgradeDiscoveryProviders(cfg *config.Config) (*txsource.Providers, error) {
+	overrides := txsource.URLOverrides{
+		WhatsOnChain: cfg.Providers.WhatsOnChainURL,
+		BananaBlocks: cfg.Providers.BananaBlocksURL,
+		Bitails:      cfg.Providers.BitailsURL,
+	}
+	for _, endpoint := range cfg.ARC.Broadcasters {
+		if endpoint.Kind == txrelay.BroadcasterWhatsOnChain {
+			overrides.WhatsOnChain, overrides.WhatsOnChainAPIKey = endpoint.URL, endpoint.APIKey
+			break
+		}
+	}
+	policies := txsource.Policies{
+		txsource.WhatsOnChain: providerPolicy(cfg.ContentSources.WhatsOnChain),
+		txsource.BananaBlocks: providerPolicy(cfg.ContentSources.BananaBlocks),
+		txsource.Bitails:      providerPolicy(cfg.ContentSources.Bitails),
+	}
+	return txsource.NewProvidersWithPolicies(cfg.Providers.Order, overrides, slog.Default(), policies)
+}
+
+func providerPolicy(c config.ContentSourceConfig) txsource.SourcePolicy {
+	return txsource.SourcePolicy{RatePerSec: c.RatePerSec, Burst: c.Burst, RequestTimeout: c.RequestTimeoutDuration(), CooldownMin: c.CooldownMinDuration(), CooldownMax: c.CooldownMaxDuration()}
+}
+
+func chainManifestTime(ctx context.Context, providers *txsource.Providers, txid string) (time.Time, error) {
+	body, err := providers.FetchWhatsOnChainTxInfo(ctx, txid, "")
+	if err != nil {
+		return time.Time{}, fmt.Errorf("read selected manifest confirmation: %w", err)
+	}
+	var reply struct {
+		BlockTime int64 `json:"blocktime"`
+	}
+	if json.Unmarshal(body, &reply) != nil || reply.BlockTime <= 0 {
+		return time.Time{}, errors.New("selected manifest confirmation time is unavailable")
+	}
+	return time.Unix(reply.BlockTime, 0), nil
+}
+
+func printChainDiscovery(report releasechain.DiscoveryResult) {
+	fmt.Fprintf(os.Stdout, "  discovery source: %s\n  discovery status: %s\n  manifest: %s %s\n  scan: %d entries, oldest height %d, indexer tip %d, incomplete=%t\n", report.Source, report.Status, report.Version, report.ManifestTxid, report.EntryCount, report.OldestHeight, report.IndexerTip, report.Incomplete)
+	keys := make([]string, 0, len(report.SkipCounts))
+	for code := range report.SkipCounts {
+		keys = append(keys, code)
+	}
+	sort.Strings(keys)
+	for _, code := range keys {
+		fmt.Fprintf(os.Stdout, "  skipped %s: %d\n", code, report.SkipCounts[code])
+	}
+}

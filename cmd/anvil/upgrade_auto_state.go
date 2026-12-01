@@ -14,11 +14,12 @@ import (
 const autoStateVersion = 1
 
 type autoLastRun struct {
-	At         string  `json:"at"`
-	Result     string  `json:"result"`
-	Release    string  `json:"release"`
-	EligibleAt *string `json:"eligible_at"`
-	Message    string  `json:"message"`
+	At                    string  `json:"at"`
+	Result                string  `json:"result"`
+	Release               string  `json:"release"`
+	EligibleAt            *string `json:"eligible_at"`
+	Message               string  `json:"message"`
+	DiscoveryConfigStatus string  `json:"discovery_config_status,omitempty"`
 }
 
 type autoLastInstalled struct {

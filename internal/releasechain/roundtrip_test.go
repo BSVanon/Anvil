@@ -75,12 +75,12 @@ func TestPublishVerifyRoundTripAndFees(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	plan, err := PlanPrepared(base, []PreparedBinary{prepared}, 80, lock, 1000)
+	plan, err := PlanPrepared(base, []PreparedBinary{prepared}, 80, lock, testDiscoveryAddress, 1000)
 	if err != nil {
 		t.Fatal(err)
 	}
 	funding := fundingTransaction(lock, plan.Required+500)
-	built, err := BuildRelease(funding, fundingKey, "", 1000, base, []PreparedBinary{prepared}, 80)
+	built, err := BuildRelease(funding, fundingKey, "", testDiscoveryAddress, 1000, base, []PreparedBinary{prepared}, 80)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,11 +127,15 @@ func TestPublishVerifyRoundTripAndFees(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i, child := range built.Transactions[1:] {
-		if fanout.Outputs[i].Satoshis != child.Fee {
-			t.Fatalf("fanout output %d=%d, want child fee %d", i, fanout.Outputs[i].Satoshis, child.Fee)
+		want := child.Fee
+		if child.Kind == "manifest" {
+			want += DiscoveryMarkerSatoshis
+		}
+		if fanout.Outputs[i].Satoshis != want {
+			t.Fatalf("fanout output %d=%d, want child funding %d", i, fanout.Outputs[i].Satoshis, want)
 		}
 	}
-	wantChange := plan.Required + 500 - built.TotalFee
+	wantChange := plan.Required + 500 - built.TotalFee - DiscoveryMarkerSatoshis
 	if built.Change != wantChange {
 		t.Fatalf("change=%d, want %d", built.Change, wantChange)
 	}

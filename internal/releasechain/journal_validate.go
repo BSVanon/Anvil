@@ -32,13 +32,13 @@ type JournalGraphTransaction struct {
 }
 
 type JournalGraph struct {
-	Tag, FundingTxid, ManifestTxid string
-	ChangeAddress                  string
-	FundingLock                    *script.Script
-	Funding                        []FundingOutpoint
-	Transactions                   []JournalGraphTransaction
-	SidecarDir                     string
-	Verify                         func(string, []byte, []byte) (*ec.PublicKey, error)
+	Tag, FundingTxid, ManifestTxid  string
+	ChangeAddress, DiscoveryAddress string
+	FundingLock                     *script.Script
+	Funding                         []FundingOutpoint
+	Transactions                    []JournalGraphTransaction
+	SidecarDir                      string
+	Verify                          func(string, []byte, []byte) (*ec.PublicKey, error)
 }
 
 // ValidatePublishJournal proves that canonical EF sidecars match the
@@ -49,6 +49,9 @@ type JournalGraph struct {
 func ValidatePublishJournal(graph JournalGraph) error {
 	if graph.FundingLock == nil || !txidPattern.MatchString(graph.FundingTxid) || !txidPattern.MatchString(graph.ManifestTxid) {
 		return errors.New("publish journal graph metadata is invalid")
+	}
+	if _, err := mainnetP2PKHLock(graph.DiscoveryAddress); err != nil {
+		return errors.New("publish journal discovery address is invalid")
 	}
 	entries := graph.Transactions
 	if len(entries) < 3 || len(entries) > MaxPublishJournalTransactions {
@@ -77,7 +80,7 @@ func ValidatePublishJournal(graph JournalGraph) error {
 	if err := validateActualFee(manifestTx, manifestEntry); err != nil {
 		return err
 	}
-	manifestRecord, err := journalBRecord(manifestTx, ManifestMediaType, ManifestEncoding)
+	manifestRecord, err := journalBRecord(manifestTx, ManifestMediaType, ManifestEncoding, graph.DiscoveryAddress)
 	if err != nil {
 		return fmt.Errorf("manifest transaction: %w", err)
 	}
@@ -144,7 +147,7 @@ func ValidatePublishJournal(graph JournalGraph) error {
 			if scriptErr := validateInputScripts(tx, entry); scriptErr != nil {
 				return scriptErr
 			}
-			record, childErr := validateChild(tx, fanout, entryIndex-1, entry, PartMediaType, PartEncoding, wantName, spent)
+			record, childErr := validateChild(tx, fanout, entryIndex-1, entry, PartMediaType, PartEncoding, wantName, "", spent)
 			if childErr != nil {
 				return childErr
 			}
@@ -162,7 +165,7 @@ func ValidatePublishJournal(graph JournalGraph) error {
 			return fmt.Errorf("assembled parts for %s do not match compressed size and SHA-256", BoundedQuote(binary.Name))
 		}
 	}
-	if _, err := validateChild(manifestTx, fanout, entryIndex-1, manifestEntry, ManifestMediaType, ManifestEncoding, manifestName, spent); err != nil {
+	if _, err := validateChild(manifestTx, fanout, entryIndex-1, manifestEntry, ManifestMediaType, ManifestEncoding, manifestName, graph.DiscoveryAddress, spent); err != nil {
 		return err
 	}
 	if err := validateInputScripts(manifestTx, manifestEntry); err != nil {
@@ -265,7 +268,11 @@ func validateFanout(graph JournalGraph, tx *transaction.Transaction) error {
 	}
 	for i, child := range children {
 		output := tx.Outputs[i]
-		if output.Satoshis != child.Fee || output.LockingScript == nil || !bytes.Equal(output.LockingScript.Bytes(), graph.FundingLock.Bytes()) {
+		want := child.Fee
+		if child.Kind == "manifest" {
+			want += DiscoveryMarkerSatoshis
+		}
+		if output.Satoshis != want || output.LockingScript == nil || !bytes.Equal(output.LockingScript.Bytes(), graph.FundingLock.Bytes()) {
 			return fmt.Errorf("fan-out output %d does not fund its child exactly", i)
 		}
 	}
@@ -283,8 +290,8 @@ func validateFanout(graph JournalGraph, tx *transaction.Transaction) error {
 	return validateActualFee(tx, graph.Transactions[0])
 }
 
-func validateChild(tx, fanout *transaction.Transaction, vout int, entry JournalGraphTransaction, media, encoding, filename string, spent map[uint32]bool) (BRecord, error) {
-	if len(tx.Inputs) != 1 || len(tx.Outputs) != 1 || tx.Inputs[0].SourceTXID == nil || tx.Inputs[0].SourceTXID.String() != fanout.TxID().String() || tx.Inputs[0].SourceTxOutIndex != uint32(vout) {
+func validateChild(tx, fanout *transaction.Transaction, vout int, entry JournalGraphTransaction, media, encoding, filename, discoveryAddress string, spent map[uint32]bool) (BRecord, error) {
+	if len(tx.Inputs) != 1 || tx.Inputs[0].SourceTXID == nil || tx.Inputs[0].SourceTXID.String() != fanout.TxID().String() || tx.Inputs[0].SourceTxOutIndex != uint32(vout) {
 		return BRecord{}, fmt.Errorf("transaction %s does not spend its own fan-out output", BoundedQuote(entry.Txid))
 	}
 	if spent[uint32(vout)] {
@@ -296,7 +303,7 @@ func validateChild(tx, fanout *transaction.Transaction, vout int, entry JournalG
 	if source == nil || source.Satoshis != wantSource.Satoshis || source.LockingScript == nil || !bytes.Equal(source.LockingScript.Bytes(), wantSource.LockingScript.Bytes()) {
 		return BRecord{}, fmt.Errorf("transaction %s EF source does not match the fan-out", BoundedQuote(entry.Txid))
 	}
-	record, err := journalBRecord(tx, media, encoding)
+	record, err := journalBRecord(tx, media, encoding, discoveryAddress)
 	if err != nil {
 		return BRecord{}, err
 	}
@@ -309,9 +316,20 @@ func validateChild(tx, fanout *transaction.Transaction, vout int, entry JournalG
 	return record, nil
 }
 
-func journalBRecord(tx *transaction.Transaction, media, encoding string) (BRecord, error) {
-	if len(tx.Inputs) != 1 || len(tx.Outputs) != 1 || tx.Outputs[0].Satoshis != 0 {
-		return BRecord{}, errors.New("data transaction must have one input and one zero-satoshi output")
+func journalBRecord(tx *transaction.Transaction, media, encoding, discoveryAddress string) (BRecord, error) {
+	wantOutputs := 1
+	if discoveryAddress != "" {
+		wantOutputs = 2
+	}
+	if len(tx.Inputs) != 1 || len(tx.Outputs) != wantOutputs || tx.Outputs[0].Satoshis != 0 {
+		return BRecord{}, errors.New("data transaction has unexpected inputs or outputs")
+	}
+	if discoveryAddress != "" {
+		lock, err := mainnetP2PKHLock(discoveryAddress)
+		marker := tx.Outputs[1]
+		if err != nil || marker.Satoshis != DiscoveryMarkerSatoshis || marker.LockingScript == nil || !bytes.Equal(marker.LockingScript.Bytes(), lock.Bytes()) {
+			return BRecord{}, errors.New("manifest discovery output is invalid")
+		}
 	}
 	record, err := FindSingleB(tx.Bytes(), media, encoding)
 	if err != nil {

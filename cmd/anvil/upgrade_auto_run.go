@@ -1,15 +1,16 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
 	"os"
-	"strconv"
 	"strings"
 	"time"
 
 	anvilrelease "github.com/BSVanon/Anvil/internal/release"
+	"github.com/BSVanon/Anvil/internal/releasechain"
 	"github.com/BSVanon/Anvil/internal/updatepolicy"
 	anvilversion "github.com/BSVanon/Anvil/internal/version"
 )
@@ -35,11 +36,14 @@ var productionAutoUpdatePaths = autoUpdatePaths{
 }
 
 type autoLatestRelease struct {
-	Target      releaseTarget
-	PublishedAt string
-	Prerelease  bool
-	Draft       bool
-	ServerDate  time.Time
+	Target                releaseTarget
+	Source                string
+	Discovery             releasechain.DiscoveryResult
+	DiscoveryConfigStatus string
+	PublishedAt           string
+	Prerelease            bool
+	Draft                 bool
+	ServerDate            time.Time
 }
 
 type autoUpdateDeps struct {
@@ -48,6 +52,7 @@ type autoUpdateDeps struct {
 	now              func() time.Time
 	current          string
 	resolve          func() (autoLatestRelease, error)
+	resolveConfig    func(autoServiceTarget) (autoLatestRelease, error)
 	inspect          func(releaseTarget) error
 	preflight        func() error
 	upgrade          func(releaseTarget, bool, func() error, func(string)) (upgradeApplyResult, error)
@@ -58,13 +63,15 @@ type autoUpdateDeps struct {
 	owner            func(string) error
 	writeState       func(string, autoUpdateState, updatepolicy.RootScope) error
 	mutationBoundary func(string)
+	discoveryStatus  string
 }
 
 type autoRunResult struct {
-	Result     string
-	Release    string
-	EligibleAt *time.Time
-	Message    string
+	Result                string
+	Release               string
+	EligibleAt            *time.Time
+	Message               string
+	DiscoveryConfigStatus string
 }
 
 func productionAutoUpdateDeps() autoUpdateDeps {
@@ -74,8 +81,19 @@ func productionAutoUpdateDeps() autoUpdateDeps {
 		scope:   updatepolicy.SystemRootScope,
 		now:     time.Now,
 		current: anvilversion.Version,
-		resolve: resolveLatestAutoRelease,
+		resolve: func() (autoLatestRelease, error) {
+			return resolveLatestAutoReleaseFromConfig(autoServiceTarget{}, anvilversion.Version, updatepolicy.SystemRootScope)
+		},
+		resolveConfig: func(target autoServiceTarget) (autoLatestRelease, error) {
+			return resolveLatestAutoReleaseFromConfig(target, anvilversion.Version, updatepolicy.SystemRootScope)
+		},
 		inspect: func(target releaseTarget) error {
+			if target.manifestTxid != "" {
+				ctx, cancel := context.WithTimeout(context.Background(), metadataRequestLimit)
+				defer cancel()
+				_, _, err := fetchVerifiedManifest(ctx, target.manifestTxid, target.chainVerifyDeps)
+				return err
+			}
 			_, err := inspectReleaseSignature(target, artifactDeps)
 			return err
 		},
@@ -83,6 +101,9 @@ func productionAutoUpdateDeps() autoUpdateDeps {
 			return automaticUpgradePreflight("/etc/systemd/system", strictRunningAnvilServices)
 		},
 		upgrade: func(target releaseTarget, allowUnsigned bool, beforeApply func() error, boundary func(string)) (upgradeApplyResult, error) {
+			if target.manifestTxid != "" {
+				return installAutomaticChainRelease(target, beforeApply, boundary)
+			}
 			step("Downloading and verifying release")
 			var applied upgradeApplyResult
 			_, err := verifyReleaseThen(target, "", allowUnsigned, artifactDeps, func(verified verifiedRelease) error {
@@ -124,7 +145,7 @@ func productionAutoUpdateDeps() autoUpdateDeps {
 }
 
 func resolveLatestAutoRelease() (autoLatestRelease, error) {
-	return resolveLatestAutoReleaseAt(githubAPI, githubDL, binaryName(), &http.Client{})
+	return resolveLatestAutoReleaseAt(githubAPI, githubDL, binaryName(), newUpgradeMetadataHTTPClient())
 }
 
 func resolveLatestAutoReleaseAt(apiURL, downloadBase, binary string, client *http.Client) (autoLatestRelease, error) {
@@ -142,7 +163,7 @@ func resolveLatestAutoReleaseAt(apiURL, downloadBase, binary string, client *htt
 	}
 	return autoLatestRelease{
 		Target: releaseTargetForTag(tag, binary, downloadBase), PublishedAt: *metadata.PublishedAt,
-		Prerelease: *metadata.Prerelease, Draft: *metadata.Draft, ServerDate: metadata.ServerDate,
+		Prerelease: *metadata.Prerelease, Draft: *metadata.Draft, ServerDate: metadata.ServerDate, Source: "hosted",
 	}, nil
 }
 
@@ -176,6 +197,7 @@ func runAutomaticUpdate(delay time.Duration, deps autoUpdateDeps) autoRunResult 
 	}
 
 	release, err := deps.resolve()
+	deps.discoveryStatus = release.DiscoveryConfigStatus
 	if err != nil {
 		return finishAutoRun(&state, autoRunResult{Result: "failed", Release: release.Target.tag, Message: "resolve latest release: " + err.Error()}, deps.now().UTC(), deps, false)
 	}
@@ -185,14 +207,14 @@ func runAutomaticUpdate(delay time.Duration, deps autoUpdateDeps) autoRunResult 
 		return failAutoRun(&state, safeTag, "latest release tag "+safeTag+" is invalid: "+err.Error(), deps)
 	}
 	if release.ServerDate.IsZero() {
-		return failAutoRun(&state, tag, "GitHub response is missing a valid Date header", deps)
+		return failAutoRun(&state, tag, "discovery response is missing a valid Date header", deps)
 	}
 	clockDifference := decisionAt.Sub(release.ServerDate.UTC())
 	if clockDifference < 0 {
 		clockDifference = -clockDifference
 	}
 	if clockDifference > time.Hour {
-		return failAutoRun(&state, tag, fmt.Sprintf("this server's clock differs from GitHub's by %s; fix the clock", clockDifference.Round(time.Second)), deps)
+		return failAutoRun(&state, tag, fmt.Sprintf("this server's clock differs from the discovery source by %s; fix the clock", clockDifference.Round(time.Second)), deps)
 	}
 	if state.Failure != nil && state.Failure.Release != tag {
 		if comparison, compareErr := semverCompare(tag, state.Failure.Release); compareErr == nil && comparison > 0 {
@@ -318,18 +340,21 @@ func failAutoRun(state *autoUpdateState, release, message string, deps autoUpdat
 }
 
 func finishAutoRun(state *autoUpdateState, result autoRunResult, eventAt time.Time, deps autoUpdateDeps, installationStarted bool) autoRunResult {
+	if result.DiscoveryConfigStatus == "" {
+		result.DiscoveryConfigStatus = deps.discoveryStatus
+	}
 	var eligible *string
 	if result.EligibleAt != nil {
 		formatted := formatAutoTime(*result.EligibleAt)
 		eligible = &formatted
 	}
-	state.LastRun = &autoLastRun{At: formatAutoTime(eventAt), Result: result.Result, Release: result.Release, EligibleAt: eligible, Message: result.Message}
+	state.LastRun = &autoLastRun{At: formatAutoTime(eventAt), Result: result.Result, Release: result.Release, EligibleAt: eligible, Message: result.Message, DiscoveryConfigStatus: result.DiscoveryConfigStatus}
 	if err := writeAutoState(deps, *state); err != nil {
 		message := result.Message + "; persist automatic-update outcome: " + err.Error()
 		if installationStarted {
-			return autoRunResult{Result: "needs_attention", Release: result.Release, Message: message}
+			return autoRunResult{Result: "needs_attention", Release: result.Release, Message: message, DiscoveryConfigStatus: result.DiscoveryConfigStatus}
 		}
-		return autoRunResult{Result: "failed", Release: result.Release, Message: message}
+		return autoRunResult{Result: "failed", Release: result.Release, Message: message, DiscoveryConfigStatus: result.DiscoveryConfigStatus}
 	}
 	return result
 }
@@ -340,43 +365,4 @@ func writeAutoState(deps autoUpdateDeps, state autoUpdateState) error {
 		writer = writeAutoUpdateState
 	}
 	return writer(deps.paths.statePath, state, deps.scope)
-}
-
-func semverCompare(a, b string) (int, error) {
-	ap, err := parseSemverParts(a)
-	if err != nil {
-		return 0, fmt.Errorf("parse %q: %w", a, err)
-	}
-	bp, err := parseSemverParts(b)
-	if err != nil {
-		return 0, fmt.Errorf("parse %q: %w", b, err)
-	}
-	for i := 0; i < 3; i++ {
-		if ap[i] < bp[i] {
-			return -1, nil
-		}
-		if ap[i] > bp[i] {
-			return 1, nil
-		}
-	}
-	return 0, nil
-}
-
-func parseSemverParts(version string) ([3]uint64, error) {
-	var parsed [3]uint64
-	parts := strings.Split(strings.TrimPrefix(version, "v"), ".")
-	if len(parts) != 3 {
-		return parsed, errors.New("version must contain exactly three numeric components")
-	}
-	for i, part := range parts {
-		if part == "" {
-			return parsed, fmt.Errorf("component %d is empty", i+1)
-		}
-		value, err := strconv.ParseUint(part, 10, 64)
-		if err != nil {
-			return parsed, fmt.Errorf("component %d: %w", i+1, err)
-		}
-		parsed[i] = value
-	}
-	return parsed, nil
 }

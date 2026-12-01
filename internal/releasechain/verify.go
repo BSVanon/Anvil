@@ -38,22 +38,33 @@ func FetchManifest(ctx context.Context, fetcher Fetcher, txid string) (*Manifest
 	if err != nil {
 		return nil, fmt.Errorf("fetch manifest transaction: %w", err)
 	}
+	manifest, _, err := ParseManifestTransaction(raw, txid)
+	return manifest, err
+}
+
+// ParseManifestTransaction binds raw bytes to txid, finds the single manifest
+// B record, and returns both the validated manifest and its exact encoded
+// bytes. Discovery uses the latter to distinguish a replay from a conflict.
+func ParseManifestTransaction(raw []byte, txid string) (*Manifest, []byte, error) {
+	if !txidPattern.MatchString(txid) {
+		return nil, nil, errors.New("manifest txid must be 64 lowercase hex characters")
+	}
 	if err := bindRawTransaction(raw, txid); err != nil {
-		return nil, fmt.Errorf("manifest transaction: %w", err)
+		return nil, nil, fmt.Errorf("manifest transaction: %w", err)
 	}
 	record, err := FindSingleB(raw, ManifestMediaType, ManifestEncoding)
 	if err != nil {
-		return nil, fmt.Errorf("manifest transaction: %w", err)
+		return nil, nil, fmt.Errorf("manifest transaction: %w", err)
 	}
 	manifest, err := DecodeManifest(record.Data)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	want := "anvil-" + manifest.Tag + "-manifest.json"
 	if string(record.Filename) != want {
-		return nil, fmt.Errorf("manifest filename is %s; want %s", BoundedQuote(string(record.Filename)), BoundedQuote(want))
+		return nil, nil, fmt.Errorf("manifest filename is %s; want %s", BoundedQuote(string(record.Filename)), BoundedQuote(want))
 	}
-	return manifest, nil
+	return manifest, append([]byte(nil), record.Data...), nil
 }
 
 func VerifyBinaryParts(ctx context.Context, fetcher Fetcher, binary ManifestBinary, tempRoot string) (*VerifiedBinary, error) {

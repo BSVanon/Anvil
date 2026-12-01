@@ -26,6 +26,7 @@ func cmdUpgrade(args []string) {
 	fs := flag.NewFlagSet("upgrade", flag.ExitOnError)
 	installDir := fs.String("install-dir", "/opt/anvil", "directory containing the anvil binary")
 	version := fs.String("version", "latest", "version to install (e.g. v0.5.0, or 'latest')")
+	configPath := fs.String("config", "", "node TOML whose upgrade discovery settings are used")
 	check := fs.Bool("check", false, "check for updates without installing")
 	force := fs.Bool("force", false, "install even if already on the latest version")
 	allowUnsigned := fs.Bool("allow-unsigned", false, "bypass release signature verification (unsafe)")
@@ -54,7 +55,30 @@ func cmdUpgrade(args []string) {
 	}
 
 	current := anvilversion.Version
-	target := resolveRelease(*version)
+	var target releaseTarget
+	if *version == "latest" {
+		discovered, err := resolveLatestManualRelease(*configPath, current)
+		if err != nil {
+			if discovered.Source == "chain" {
+				printChainDiscovery(discovered.Discovery)
+			}
+			fatal(err.Error())
+		}
+		target = discovered.Target
+		if discovered.Source == "chain" {
+			if *allowUnsigned {
+				fatal("--allow-unsigned cannot be used with chain discovery")
+			}
+			printChainDiscovery(discovered.Discovery)
+			if err := upgradeFromChainWithDeps(target.manifestTxid, chainUpgradeOptions{installDir: *installDir, check: *check, force: *force, healthTimeout: *healthTimeout}, target.chainVerifyDeps); err != nil {
+				fatal(err.Error())
+			}
+			return
+		}
+		fmt.Println("  discovery source: hosted")
+	} else {
+		target = resolveRelease(*version)
+	}
 	latest := target.tag
 	if *check {
 		printVersionCheck(current, latest)

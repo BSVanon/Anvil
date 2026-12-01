@@ -59,7 +59,8 @@ func automaticTestDeps(t *testing.T) (autoUpdateDeps, *autoLatestRelease, *time.
 	if err := os.MkdirAll(deps.paths.systemdDir, 0755); err != nil {
 		t.Fatal(err)
 	}
-	unit := fmt.Sprintf("[Service]\nUser=%s\nReadWritePaths=%s\n", account.Username, dataDir)
+	configPath := filepath.Join(root, "node.toml")
+	unit := fmt.Sprintf("[Service]\nUser=%s\nReadWritePaths=%s\nExecStart=/opt/anvil/anvil -config %s\n", account.Username, dataDir, configPath)
 	if err := os.WriteFile(filepath.Join(deps.paths.systemdDir, "anvil-a.service"), []byte(unit), 0644); err != nil {
 		t.Fatal(err)
 	}

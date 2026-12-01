@@ -7,4 +7,8 @@ const (
 	DefaultHeaderFallbackPeer = "https://anvil.sendbsv.com"
 	// DefaultExplorerOrigin is the release fallback origin for the explorer route.
 	DefaultExplorerOrigin = "ce15872085966376ffe4479ecf32d88fc6be026aed0246054bf7bfaab2ea756a_0"
+	// DefaultReleaseDiscoveryAddress is the mainnet P2PKH address of the first
+	// compiled release-signing key. Published manifest transactions mark this
+	// address so a node can discover signed releases without a hosted index.
+	DefaultReleaseDiscoveryAddress = "19NDXHQTLft4rvwqEQ3jv4Bi8NVrXGxct"
 )

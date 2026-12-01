@@ -16,25 +16,27 @@ import (
 )
 
 const (
-	publishJournalVersion = 2
-	journalMACDomain      = "anvil release publish journal v2"
-	maxPublishJournalData = releasechain.MaxPublishJournalTransactions*512 + 256<<10
+	publishJournalVersion       = 2
+	journalMACDomain            = "anvil release publish journal v2"
+	maxPublishJournalData       = releasechain.MaxPublishJournalTransactions*512 + 256<<10
+	legacyPublishJournalMessage = "publish journal predates release discovery; start a new publish"
 )
 
 type publishJournal struct {
-	Version        int                            `json:"version"`
-	Tag            string                         `json:"tag"`
-	Rate           uint64                         `json:"sat_per_kb"`
-	PartSize       int                            `json:"part_size"`
-	FundingTxid    string                         `json:"funding_txid"`
-	FundingAddress string                         `json:"funding_address"`
-	ChangeAddress  string                         `json:"change_address"`
-	ReleaseDir     string                         `json:"release_dir"`
-	ConfigPath     string                         `json:"config_path"`
-	Funding        []releasechain.FundingOutpoint `json:"funding_outpoints"`
-	Transactions   []journalTransaction           `json:"transactions"`
-	ManifestTxid   string                         `json:"manifest_txid"`
-	MAC            string                         `json:"mac"`
+	Version          int                            `json:"version"`
+	Tag              string                         `json:"tag"`
+	Rate             uint64                         `json:"sat_per_kb"`
+	PartSize         int                            `json:"part_size"`
+	FundingTxid      string                         `json:"funding_txid"`
+	FundingAddress   string                         `json:"funding_address"`
+	ChangeAddress    string                         `json:"change_address"`
+	DiscoveryAddress string                         `json:"discovery_address,omitempty"`
+	ReleaseDir       string                         `json:"release_dir"`
+	ConfigPath       string                         `json:"config_path"`
+	Funding          []releasechain.FundingOutpoint `json:"funding_outpoints"`
+	Transactions     []journalTransaction           `json:"transactions"`
+	ManifestTxid     string                         `json:"manifest_txid"`
+	MAC              string                         `json:"mac"`
 }
 
 type journalTransaction struct {
@@ -47,8 +49,8 @@ type journalTransaction struct {
 	SidecarSize   int64  `json:"sidecar_size"`
 }
 
-func journalFromBuild(tag string, rate uint64, partSize int, fundingTxid, fundingAddress, changeAddress, releaseDir, configPath string, built *releasechain.BuildResult) (publishJournal, error) {
-	j := publishJournal{Version: publishJournalVersion, Tag: tag, Rate: rate, PartSize: partSize, FundingTxid: fundingTxid, FundingAddress: fundingAddress, ChangeAddress: changeAddress, ReleaseDir: releaseDir, ConfigPath: configPath, Funding: built.Funding, ManifestTxid: built.ManifestTxid}
+func journalFromBuild(tag string, rate uint64, partSize int, fundingTxid, fundingAddress, changeAddress, discoveryAddress, releaseDir, configPath string, built *releasechain.BuildResult) (publishJournal, error) {
+	j := publishJournal{Version: publishJournalVersion, Tag: tag, Rate: rate, PartSize: partSize, FundingTxid: fundingTxid, FundingAddress: fundingAddress, ChangeAddress: changeAddress, DiscoveryAddress: discoveryAddress, ReleaseDir: releaseDir, ConfigPath: configPath, Funding: built.Funding, ManifestTxid: built.ManifestTxid}
 	for _, tx := range built.Transactions {
 		ef, err := hex.DecodeString(tx.EFHex)
 		if err != nil {
@@ -126,6 +128,9 @@ func loadJournal(path string, macKey []byte) (*publishJournal, error) {
 	if journal.Version != publishJournalVersion {
 		return nil, fmt.Errorf("unsupported publish journal version %d; want %d", journal.Version, publishJournalVersion)
 	}
+	if journal.DiscoveryAddress == "" {
+		return nil, errors.New(legacyPublishJournalMessage)
+	}
 	provided, err := hex.DecodeString(journal.MAC)
 	if err != nil || len(provided) != sha256.Size {
 		return nil, errors.New("publish journal MAC is invalid")
@@ -152,7 +157,7 @@ func loadJournal(path string, macKey []byte) (*publishJournal, error) {
 }
 
 func journalGraph(journal *publishJournal, sidecarDir string, fundingLock *script.Script, verify releaseVerifier) releasechain.JournalGraph {
-	graph := releasechain.JournalGraph{Tag: journal.Tag, FundingTxid: journal.FundingTxid, ManifestTxid: journal.ManifestTxid, ChangeAddress: journal.ChangeAddress, FundingLock: fundingLock, Funding: journal.Funding, SidecarDir: sidecarDir, Verify: verify}
+	graph := releasechain.JournalGraph{Tag: journal.Tag, FundingTxid: journal.FundingTxid, ManifestTxid: journal.ManifestTxid, ChangeAddress: journal.ChangeAddress, DiscoveryAddress: journal.DiscoveryAddress, FundingLock: fundingLock, Funding: journal.Funding, SidecarDir: sidecarDir, Verify: verify}
 	for _, tx := range journal.Transactions {
 		graph.Transactions = append(graph.Transactions, releasechain.JournalGraphTransaction{Kind: tx.Kind, Name: tx.Name, Txid: tx.Txid, Fee: tx.Fee, SidecarSHA256: tx.SidecarSHA256, SidecarSize: tx.SidecarSize})
 	}

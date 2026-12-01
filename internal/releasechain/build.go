@@ -54,7 +54,7 @@ func FundingAddress(key *ec.PrivateKey) (*script.Address, *script.Script, error)
 	return address, lock, err
 }
 
-func BuildRelease(fundingTx *transaction.Transaction, key *ec.PrivateKey, changeAddress string, rate uint64, base Manifest, prepared []PreparedBinary, partSize int) (*BuildResult, error) {
+func BuildRelease(fundingTx *transaction.Transaction, key *ec.PrivateKey, changeAddress, discoveryAddress string, rate uint64, base Manifest, prepared []PreparedBinary, partSize int) (*BuildResult, error) {
 	if fundingTx == nil || key == nil || rate == 0 {
 		return nil, errors.New("build dependencies are incomplete")
 	}
@@ -72,6 +72,10 @@ func BuildRelease(fundingTx *transaction.Transaction, key *ec.PrivateKey, change
 	changeLock, err := p2pkh.Lock(change)
 	if err != nil {
 		return nil, err
+	}
+	discoveryLock, err := mainnetP2PKHLock(discoveryAddress)
+	if err != nil {
+		return nil, fmt.Errorf("invalid discovery address: %w", err)
 	}
 	unlock, err := p2pkh.Unlock(key, nil)
 	if err != nil {
@@ -103,11 +107,11 @@ func BuildRelease(fundingTx *transaction.Transaction, key *ec.PrivateKey, change
 	if err != nil {
 		return nil, err
 	}
-	manifestFee, err := dataSpendFee(placeholder, ManifestMediaType, ManifestEncoding, "anvil-"+base.Tag+"-manifest.json", model)
+	manifestFee, _, err := dataSpendMetricsWithMarker(placeholder, ManifestMediaType, ManifestEncoding, "anvil-"+base.Tag+"-manifest.json", discoveryLock, model)
 	if err != nil {
 		return nil, err
 	}
-	childFees += manifestFee
+	childFees += manifestFee + DiscoveryMarkerSatoshis
 
 	fanout := transaction.NewTransaction()
 	var fundingTotal uint64
@@ -126,7 +130,7 @@ func BuildRelease(fundingTx *transaction.Transaction, key *ec.PrivateKey, change
 	for _, spec := range specs {
 		fanout.AddOutput(&transaction.TransactionOutput{Satoshis: spec.fee, LockingScript: fundingLock})
 	}
-	fanout.AddOutput(&transaction.TransactionOutput{Satoshis: manifestFee, LockingScript: fundingLock})
+	fanout.AddOutput(&transaction.TransactionOutput{Satoshis: manifestFee + DiscoveryMarkerSatoshis, LockingScript: fundingLock})
 	feeNoChange, err := maximumFee(fanout, model)
 	if err != nil {
 		return nil, err
@@ -165,7 +169,7 @@ func BuildRelease(fundingTx *transaction.Transaction, key *ec.PrivateKey, change
 			return nil, readErr
 		}
 		name := fmt.Sprintf("%s.zst.%03d", preparedBinary.Name, spec.number+1)
-		part, buildErr := buildDataSpend(fanout, uint32(index), key, data, PartMediaType, PartEncoding, name)
+		part, buildErr := buildDataSpend(fanout, uint32(index), key, data, PartMediaType, PartEncoding, name, nil)
 		if buildErr != nil {
 			return nil, buildErr
 		}
@@ -180,7 +184,7 @@ func BuildRelease(fundingTx *transaction.Transaction, key *ec.PrivateKey, change
 		return nil, err
 	}
 	manifestName := "anvil-" + base.Tag + "-manifest.json"
-	manifestTx, err := buildDataSpend(fanout, uint32(len(specs)), key, manifestData, ManifestMediaType, ManifestEncoding, manifestName)
+	manifestTx, err := buildDataSpend(fanout, uint32(len(specs)), key, manifestData, ManifestMediaType, ManifestEncoding, manifestName, discoveryLock)
 	if err != nil {
 		return nil, err
 	}
@@ -214,7 +218,7 @@ func maximumFee(tx *transaction.Transaction, model transaction.FeeModel) (uint64
 	return model.ComputeFee(copy)
 }
 
-func buildDataSpend(source *transaction.Transaction, vout uint32, key *ec.PrivateKey, data []byte, media, encoding, name string) (*transaction.Transaction, error) {
+func buildDataSpend(source *transaction.Transaction, vout uint32, key *ec.PrivateKey, data []byte, media, encoding, name string, discoveryLock *script.Script) (*transaction.Transaction, error) {
 	locking, err := EncodeB(BRecord{data, []byte(media), []byte(encoding), []byte(name)})
 	if err != nil {
 		return nil, err
@@ -226,6 +230,9 @@ func buildDataSpend(source *transaction.Transaction, vout uint32, key *ec.Privat
 	tx := transaction.NewTransaction()
 	tx.AddInputFromTx(source, vout, unlock)
 	tx.AddOutput(&transaction.TransactionOutput{LockingScript: locking})
+	if discoveryLock != nil {
+		tx.AddOutput(&transaction.TransactionOutput{Satoshis: DiscoveryMarkerSatoshis, LockingScript: discoveryLock})
+	}
 	if err := tx.Sign(); err != nil {
 		return nil, err
 	}
@@ -263,111 +270,4 @@ func readPart(path string, offset int64, length int) ([]byte, error) {
 		return nil, err
 	}
 	return b, nil
-}
-
-func EstimateFunding(partFees []uint64, manifestFee uint64, outputScript *script.Script, rate uint64) (uint64, error) {
-	if outputScript == nil || rate == 0 {
-		return 0, errors.New("invalid funding estimate")
-	}
-	tx := transaction.NewTransaction()
-	dummy := script.Script(make([]byte, maxP2PKHUnlockingScript))
-	zero := chainhash.Hash{}
-	tx.AddInput(&transaction.TransactionInput{SourceTXID: &zero, UnlockingScript: &dummy})
-	for _, fee := range append(append([]uint64(nil), partFees...), manifestFee) {
-		tx.AddOutput(&transaction.TransactionOutput{Satoshis: fee, LockingScript: outputScript})
-	}
-	model := &feemodel.SatoshisPerKilobyte{Satoshis: rate}
-	fanoutFee, err := model.ComputeFee(tx)
-	if err != nil {
-		return 0, err
-	}
-	if fanoutFee > ^uint64(0)-sum(partFees)-manifestFee {
-		return 0, errors.New("fee total overflow")
-	}
-	return fanoutFee + sum(partFees) + manifestFee, nil
-}
-
-func sum(values []uint64) (total uint64) {
-	for _, value := range values {
-		total += value
-	}
-	return
-}
-
-type PublishPlan struct {
-	TransactionCount int
-	TotalBytes       int64
-	FanoutFee        uint64
-	PartFees         []uint64
-	ManifestFee      uint64
-	Required         uint64
-}
-
-// PlanPrepared computes maximum signed sizes with one funding input. The
-// publish build recomputes the fan-out for every matching funding output.
-func PlanPrepared(base Manifest, prepared []PreparedBinary, partSize int, outputScript *script.Script, rate uint64) (PublishPlan, error) {
-	if outputScript == nil || rate == 0 {
-		return PublishPlan{}, errors.New("invalid publish plan inputs")
-	}
-	model := &feemodel.SatoshisPerKilobyte{Satoshis: rate}
-	base.Binaries = make([]ManifestBinary, len(prepared))
-	plan := PublishPlan{TransactionCount: 2}
-	for bi, binary := range prepared {
-		base.Binaries[bi] = binary.ManifestBinary
-		for pi := range binary.Parts {
-			offset := int64(pi * partSize)
-			length := partSize
-			if remain := binary.CompressedSize - offset; remain < int64(length) {
-				length = int(remain)
-			}
-			name := fmt.Sprintf("%s.zst.%03d", binary.Name, pi+1)
-			fee, size, err := dataSpendMetrics(make([]byte, length), PartMediaType, PartEncoding, name, model)
-			if err != nil {
-				return PublishPlan{}, err
-			}
-			plan.PartFees = append(plan.PartFees, fee)
-			plan.TotalBytes += int64(size)
-			plan.TransactionCount++
-			base.Binaries[bi].Parts[pi] = fmt.Sprintf("%064x", len(plan.PartFees))
-		}
-	}
-	manifestData, err := EncodeManifest(base)
-	if err != nil {
-		return PublishPlan{}, err
-	}
-	var manifestSize int
-	plan.ManifestFee, manifestSize, err = dataSpendMetrics(manifestData, ManifestMediaType, ManifestEncoding, "anvil-"+base.Tag+"-manifest.json", model)
-	if err != nil {
-		return PublishPlan{}, err
-	}
-	plan.TotalBytes += int64(manifestSize)
-	fanout := transaction.NewTransaction()
-	dummy := script.Script(make([]byte, maxP2PKHUnlockingScript))
-	zero := chainhash.Hash{}
-	fanout.AddInput(&transaction.TransactionInput{SourceTXID: &zero, UnlockingScript: &dummy})
-	for _, fee := range plan.PartFees {
-		fanout.AddOutput(&transaction.TransactionOutput{Satoshis: fee, LockingScript: outputScript})
-	}
-	fanout.AddOutput(&transaction.TransactionOutput{Satoshis: plan.ManifestFee, LockingScript: outputScript})
-	plan.FanoutFee, err = model.ComputeFee(fanout)
-	if err != nil {
-		return PublishPlan{}, err
-	}
-	plan.TotalBytes += int64(len(fanout.Bytes()))
-	plan.Required = sum(plan.PartFees) + plan.ManifestFee + plan.FanoutFee
-	return plan, nil
-}
-
-func dataSpendMetrics(data []byte, media, encoding, name string, model transaction.FeeModel) (uint64, int, error) {
-	locking, err := EncodeB(BRecord{data, []byte(media), []byte(encoding), []byte(name)})
-	if err != nil {
-		return 0, 0, err
-	}
-	tx := transaction.NewTransaction()
-	dummy := script.Script(make([]byte, maxP2PKHUnlockingScript))
-	zero := chainhash.Hash{}
-	tx.AddInput(&transaction.TransactionInput{SourceTXID: &zero, UnlockingScript: &dummy})
-	tx.AddOutput(&transaction.TransactionOutput{LockingScript: locking})
-	fee, err := model.ComputeFee(tx)
-	return fee, len(tx.Bytes()), err
 }

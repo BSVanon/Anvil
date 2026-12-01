@@ -130,6 +130,11 @@ func automaticPolicyRun(legacyDelay *time.Duration, deps autoUpdateDeps) autoRun
 	}
 	inner := deps
 	inner.lock = func(string) (func(), bool, error) { return func() {}, true, nil }
+	if inner.resolveConfig != nil {
+		inner.resolve = func() (autoLatestRelease, error) {
+			return inner.resolveConfig(effective.Target)
+		}
+	}
 	result := runAutomaticUpdate(time.Duration(effective.Desired.DelaySeconds)*time.Second, inner)
 	return recordAutomaticObservation(deps, effective, reasons, observedOutcome(result), result)
 }

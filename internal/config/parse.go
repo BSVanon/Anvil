@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -72,6 +73,9 @@ func parse(data []byte, configPath string, finalizeARC bool) (*Config, error) {
 	if err := finalizeProviders(&cfg.Providers); err != nil {
 		return nil, err
 	}
+	if err := finalizeUpgrade(&cfg.Upgrade); err != nil {
+		return nil, err
+	}
 	if err := finalizeMeshConfig(&cfg.Mesh, cfg.Foundry); err != nil {
 		return nil, err
 	}
@@ -103,25 +107,42 @@ func parse(data []byte, configPath string, finalizeARC bool) (*Config, error) {
 // Load retains the daemon's path-dependent checks, environment overrides, and
 // derived authentication token after the byte-only parse.
 func Load(path string) (*Config, error) {
+	cfg, _, err := LoadWithOverlayReader(path, os.ReadFile)
+	return cfg, err
+}
+
+// LoadWithOverlayReader retains Load's base-config behavior while allowing a
+// privileged caller to supply a safe reader for the daemon-writable overlay.
+// overlayValid is false when a present overlay was unreadable or invalid.
+func LoadWithOverlayReader(path string, readOverlay func(string) ([]byte, error)) (*Config, bool, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return nil, fmt.Errorf("read config: %w", err)
+		return nil, false, fmt.Errorf("read config: %w", err)
 	}
-	return LoadBytes(data, path)
+	return loadBytesWithOverlayReader(data, path, readOverlay)
 }
 
 // LoadBytes applies Load's path-dependent checks to already-read root
 // configuration. Callers that must lower privileges before inspecting an
 // operator-owned data directory can read the root configuration first.
 func LoadBytes(data []byte, path string) (*Config, error) {
+	cfg, _, err := loadBytesWithOverlayReader(data, path, os.ReadFile)
+	return cfg, err
+}
+
+func loadBytesWithOverlayReader(data []byte, path string, readOverlay func(string) ([]byte, error)) (*Config, bool, error) {
+	if readOverlay == nil {
+		return nil, false, errors.New("settings overlay reader is missing")
+	}
 	cfg, err := parse(data, path, false)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	baseConfig := cfg
 	overlayPath := filepath.Join(cfg.Node.DataDir, settings.OverlayFileName)
-	overlay, overlayErr := os.ReadFile(overlayPath)
+	overlay, overlayErr := readOverlay(overlayPath)
 	overlayApplied := false
+	overlayValid := true
 	if overlayErr == nil {
 		merged, mergeErr := settings.MergeText(data, overlay, Config{})
 		if mergeErr == nil {
@@ -135,17 +156,20 @@ func LoadBytes(data []byte, path string) (*Config, error) {
 			}
 		}
 		if mergeErr != nil {
+			overlayValid = false
 			cfg.addWarning(invalidOverlayWarning(overlay, mergeErr))
 		}
 	} else if !os.IsNotExist(overlayErr) {
+		overlayValid = false
 		cfg.addWarning(fmt.Sprintf("settings: ignored unreadable %s: %v", settings.OverlayFileName, overlayErr))
 	}
 	cfg, err = finalizeLoadedConfig(cfg)
 	if err != nil && overlayApplied {
+		overlayValid = false
 		baseConfig.addWarning(invalidOverlayWarning(overlay, err))
-		return finalizeLoadedConfig(baseConfig)
+		cfg, err = finalizeLoadedConfig(baseConfig)
 	}
-	return cfg, err
+	return cfg, overlayValid, err
 }
 
 func finalizeLoadedConfig(cfg *Config) (*Config, error) {
@@ -206,6 +230,8 @@ func defaultConfig() *Config {
 		Content:   ContentConfig{CacheTTL: "24h", FetchTimeout: "15s", TrackInterval: "30s", TrackRetryMax: "30m", CredentialCacheTTL: "10m"},
 		Spent:     SpentConfig{RequestGap: "1s", BackoffMax: "5m", RequestTimeout: "15s", UnconfirmedTTL: "60s"},
 		Broadcast: BroadcastConfig{RequestTimeout: "30s", WalkTimeout: "60s", Cooldown: "60s"},
+		Upgrade: UpgradeConfig{Discovery: UpgradeDiscoveryHostedThenChain,
+			DiscoveryAddress: DefaultReleaseDiscoveryAddress},
 		ContentSources: ContentSourcesConfig{
 			WhatsOnChain: ContentSourceConfig{RatePerSec: 3, Burst: 1, RequestTimeout: "20s", CooldownMin: "1m", CooldownMax: "1h"},
 			BananaBlocks: ContentSourceConfig{RatePerSec: 4, Burst: 1, RequestTimeout: "20s", CooldownMin: "1m", CooldownMax: "1h"},

@@ -188,6 +188,11 @@ func parseNodeUnitFile(service string, raw []byte) (nodeUnitFile, bool) {
 		}
 		file.commands = append(file.commands, command)
 	}
+	configPath, ok := nodeConfigPath(file.commands)
+	if !ok {
+		return nodeUnitFile{}, false
+	}
+	file.target.ConfigPath = configPath
 	return file, true
 }
 
@@ -249,6 +254,27 @@ func parseExecCommand(value string) (execCommand, bool) {
 		return execCommand{}, false
 	}
 	return execCommand{path: fields[0], argv: strings.Join(fields, " ")}, true
+}
+
+func nodeConfigPath(commands []execCommand) (string, bool) {
+	configPath := ""
+	for _, command := range commands {
+		fields := strings.Fields(command.argv)
+		for index := 1; index < len(fields); index++ {
+			if fields[index] != "-config" && fields[index] != "--config" {
+				continue
+			}
+			if configPath != "" || index+1 >= len(fields) {
+				return "", false
+			}
+			configPath = fields[index+1]
+			if !filepath.IsAbs(configPath) || filepath.Clean(configPath) != configPath {
+				return "", false
+			}
+			index++
+		}
+	}
+	return configPath, configPath != ""
 }
 
 // execEntriesMatch compares systemd's ExecStart and ExecStartEx entries with

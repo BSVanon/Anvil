@@ -43,7 +43,26 @@ func newBinaryHTTPClient() *http.Client {
 	}).DialContext
 	transport.TLSHandshakeTimeout = 30 * time.Second
 	transport.ResponseHeaderTimeout = 60 * time.Second
-	return &http.Client{Transport: transport}
+	return &http.Client{Transport: transport, CheckRedirect: httpsRedirectOnly}
+}
+
+func newUpgradeMetadataHTTPClient() *http.Client {
+	return &http.Client{CheckRedirect: httpsRedirectOnly}
+}
+
+func httpsRedirectOnly(req *http.Request, via []*http.Request) error {
+	if req.URL.Scheme != "https" {
+		return http.ErrUseLastResponse
+	}
+	for _, previous := range via {
+		if previous.URL.Scheme != "https" {
+			return http.ErrUseLastResponse
+		}
+	}
+	if len(via) >= 10 {
+		return errors.New("stopped after 10 redirects")
+	}
+	return nil
 }
 
 func downloadBytes(client *http.Client, url, resource string, limit int64, timeout time.Duration) ([]byte, error) {

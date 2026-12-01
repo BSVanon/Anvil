@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -19,6 +18,7 @@ import (
 	anvilrelease "github.com/BSVanon/Anvil/internal/release"
 	"github.com/BSVanon/Anvil/internal/releasechain"
 	"github.com/BSVanon/Anvil/internal/txrelay"
+	"github.com/BSVanon/Anvil/internal/txsource"
 	"github.com/bsv-blockchain/go-sdk/chainhash"
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 	"github.com/bsv-blockchain/go-sdk/script"
@@ -26,6 +26,12 @@ import (
 )
 
 type chainMemorySource struct{ txs map[string][]byte }
+
+type singleHistory struct{ txid string }
+
+func (h singleHistory) ConfirmedHistory(context.Context, string, string, int) (txsource.ConfirmedHistoryPage, error) {
+	return txsource.ConfirmedHistoryPage{Entries: []txsource.ConfirmedHistoryEntry{{Txid: h.txid, Height: 900_000}}, Tip: 900_001}, nil
+}
 
 func (s *chainMemorySource) FetchRawTx(_ context.Context, txid string) ([]byte, string, error) {
 	raw, ok := s.txs[txid]
@@ -85,7 +91,7 @@ func newPublishFixture(t *testing.T, fundingSats uint64) *publishFixture {
 	}
 	funding := chainFundingTx(lock, fundingSats)
 	source := &chainMemorySource{txs: map[string][]byte{funding.TxID().String(): funding.Bytes()}}
-	f := &publishFixture{opts: publishOptions{tag: "v3.7.0", dir: dist, keyPath: keyPath, fundingTxid: funding.TxID().String(), work: filepath.Join(root, "work"), rate: 1000}, source: source, releaseKey: releaseKey, fundingKey: fundingKey, binary: binary}
+	f := &publishFixture{opts: publishOptions{tag: "v3.7.0", dir: dist, keyPath: keyPath, fundingTxid: funding.TxID().String(), discoveryAddress: config.DefaultReleaseDiscoveryAddress, work: filepath.Join(root, "work"), rate: 1000}, source: source, releaseKey: releaseKey, fundingKey: fundingKey, binary: binary}
 	f.deps = publishDeps{input: strings.NewReader("PUBLISH\n"), verify: func(tag string, checksums, sig []byte) (*ec.PublicKey, error) {
 		return anvilrelease.VerifyWithKeys(tag, checksums, sig, []*ec.PublicKey{releaseKey.PubKey()})
 	}, partSize: 64, fetcher: source, trustedKeys: func() ([]*ec.PublicKey, error) { return []*ec.PublicKey{releaseKey.PubKey()}, nil }}
@@ -337,28 +343,6 @@ func TestPublishRefusals(t *testing.T) {
 			t.Fatal("broadcast despite insufficient funds")
 		}
 	})
-}
-
-type roundTripFunc func(*http.Request) (*http.Response, error)
-
-func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
-
-func TestPublishMiningFeePolicy(t *testing.T) {
-	client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
-		if r.URL.Path != "/v1/policy" {
-			t.Fatalf("path=%s", r.URL.Path)
-		}
-		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"policy":{"miningFee":{"satoshis":7,"bytes":250}}}`)), Header: make(http.Header)}, nil
-	})}
-	endpoints := []config.BroadcasterConfig{{Kind: txrelay.BroadcasterARC, URL: "https://arc.invalid"}}
-	rate, source := choosePublishRate(context.Background(), 0, endpoints, client)
-	if rate != 28 || !strings.Contains(source, "policy") {
-		t.Fatalf("rate=%d source=%q", rate, source)
-	}
-	rate, source = choosePublishRate(context.Background(), 0, []config.BroadcasterConfig{{Kind: txrelay.BroadcasterWhatsOnChain, URL: "https://woc.invalid"}}, client)
-	if rate != fallbackPublishRate || !strings.Contains(source, "fallback") {
-		t.Fatalf("fallback rate=%d source=%q", rate, source)
-	}
 }
 
 func chainFundingTx(lock *script.Script, sats uint64) *transaction.Transaction {

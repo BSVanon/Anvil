@@ -46,8 +46,9 @@ not otherwise reload running services.
 
 ## v3.8.0 keys
 
-These keys are parsed with the defaults below. Except for `api.operator_keys`,
-they apply after restart.
+These keys are parsed with the defaults below. `api.operator_keys` applies
+live; `upgrade.discovery` and `upgrade.discovery_address` apply to the next
+upgrade discovery run. The others apply after restart.
 
 | Key | Default | Applies | Notes |
 |---|---|---|---|
@@ -86,6 +87,8 @@ they apply after restart.
 | `api.sse_heartbeat`, `api.proof_refresh_interval` | `25s`, `1m` | restart | Bounds respectively: 5s–5m, 10s–1h. |
 | `content_sources.<source>.rate_per_sec`, `burst`, `request_timeout`, `cooldown_min`, `cooldown_max` | source-specific | restart | Bounds: 0.1–1000, 1–10000, 1s–2m, 1s–1h, and cooldown_max from cooldown_min through 24h. Every source defaults to burst 1. |
 | `content_sources` | built-in provider defaults | restart | Table of per-source policies. |
+| `upgrade.discovery` | `hosted_then_chain` | now | `hosted_then_chain` uses the hosted signed release first and scans the chain only when that answer fails; `hosted` disables the fallback; `chain` scans only the chain. |
+| `upgrade.discovery_address` | compiled release-key address | now | Mainnet P2PKH address whose confirmed history carries one-satoshi release markers. Changing it changes only where discovery looks; every candidate still requires a compiled-key signature. |
 | `api.endpoint_prices`, `api.explorer_origin`, `api.nonce_pool_size`, `api.payment_satoshis` | existing defaults | restart | Existing API route policy settings. |
 | `api.require_mempool`, `api.x402_mint_burst`, `api.x402_mints_per_minute`, `api.x402_proof_scheme` | legacy | restart | Accepted for backward compatibility. |
 

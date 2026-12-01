@@ -53,6 +53,13 @@ func upgradeFromChain(txid string, opts chainUpgradeOptions) error {
 	if err != nil {
 		return err
 	}
+	return upgradeFromChainWithDeps(txid, opts, verifyDeps)
+}
+
+func upgradeFromChainWithDeps(txid string, opts chainUpgradeOptions, verifyDeps chainVerifyDeps) error {
+	if !txsource.ValidTxid(txid) {
+		return errors.New("manifest txid must be 64 lowercase hex characters")
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), binaryRequestLimit)
 	defer cancel()
 	return runUpgradeFromChain(ctx, txid, opts, chainUpgradeDeps{chainVerifyDeps: verifyDeps, current: anvilversion.Version, binaryName: binaryName, beforeInstall: assertRoot, identity: installedBinaryIdentity, lock: acquireUpgradeLock, chmod: os.Chmod, apply: applyVerifiedUpgrade})
@@ -78,15 +85,9 @@ func runUpgradeFromChain(ctx context.Context, txid string, opts chainUpgradeOpti
 		return err
 	}
 	name := deps.binaryName()
-	var selected *releasechain.ManifestBinary
-	for i := range manifest.Binaries {
-		if manifest.Binaries[i].Name == name {
-			selected = &manifest.Binaries[i]
-			break
-		}
-	}
-	if selected == nil {
-		return fmt.Errorf("manifest has no binary for this platform (%s)", name)
+	selected, err := selectManifestBinary(manifest, name)
+	if err != nil {
+		return err
 	}
 	// The manifest's signature already vouches for its tag, so an install
 	// settles the version, root and lock, as the GitHub path does, before it
@@ -138,4 +139,50 @@ func runUpgradeFromChain(ctx context.Context, txid string, opts chainUpgradeOpti
 		fmt.Printf("\n  Upgrade partial: binary is %s but some issues need manual follow-up\n\n", manifest.Tag)
 	}
 	return nil
+}
+
+func selectManifestBinary(manifest *releasechain.Manifest, name string) (*releasechain.ManifestBinary, error) {
+	if manifest != nil {
+		for index := range manifest.Binaries {
+			if manifest.Binaries[index].Name == name {
+				return &manifest.Binaries[index], nil
+			}
+		}
+	}
+	return nil, fmt.Errorf("manifest has no binary for this platform (%s)", name)
+}
+
+// installAutomaticChainRelease uses the same manifest, signature, part and
+// checksum verifier as --from-chain, then joins the existing automatic
+// install boundary only after all bytes have verified.
+func installAutomaticChainRelease(target releaseTarget, beforeApply func() error, boundary func(string)) (upgradeApplyResult, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), binaryRequestLimit)
+	defer cancel()
+	manifest, signer, err := fetchVerifiedManifest(ctx, target.manifestTxid, target.chainVerifyDeps)
+	if err != nil {
+		return upgradeApplyResult{}, err
+	}
+	selected, err := selectManifestBinary(manifest, target.binaryName)
+	if err != nil {
+		return upgradeApplyResult{}, err
+	}
+	verified, err := releasechain.VerifyBinaryParts(ctx, target.chainVerifyDeps.fetcher, *selected, "")
+	if err != nil {
+		return upgradeApplyResult{}, err
+	}
+	defer verified.Cleanup()
+	if err := os.Chmod(verified.Path, 0755); err != nil {
+		return upgradeApplyResult{}, fmt.Errorf("make verified binary executable: %w", err)
+	}
+	fmt.Printf("  tag: %s\n  signer: %s\n  binary: %s (%d bytes, %s)\n", manifest.Tag, publicKeyHex(signer), selected.Name, verified.Size, verified.SHA256)
+	if err := beforeApply(); err != nil {
+		return upgradeApplyResult{}, err
+	}
+	var applied upgradeApplyResult
+	err = applyVerifiedUpgrade(verified.Path, upgradeApplyOptions{
+		current: anvilversion.Version, target: manifest.Tag, installDir: "/opt/anvil", healthTimeout: 300 * time.Second,
+		automatic: true, systemdDir: "/etc/systemd/system", runningServices: strictRunningAnvilServices,
+		result: &applied, mutationBoundary: boundary,
+	})
+	return applied, err
 }

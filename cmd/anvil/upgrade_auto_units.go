@@ -14,11 +14,12 @@ import (
 )
 
 type autoServiceTarget struct {
-	Service string
-	DataDir string
-	User    string
-	UID     int
-	GID     int
+	Service    string
+	DataDir    string
+	ConfigPath string
+	User       string
+	UID        int
+	GID        int
 }
 
 func autoServiceTargetFromValues(service, userValue, dataDirValue string) (autoServiceTarget, bool) {

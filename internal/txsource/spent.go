@@ -60,7 +60,7 @@ func (c *client) spentStatus(ctx context.Context, txid string, vout uint32) (boo
 	if err != nil {
 		return false, "", false, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.spentPath(c.base, txid, vout), nil)
+	req, err := c.newRequest(ctx, c.spentPath(c.base, txid, vout))
 	if err != nil {
 		return false, "", false, err
 	}

@@ -147,6 +147,19 @@ Every signed release can also be retrieved by its on-chain manifest transaction 
 
 The on-chain path applies the same compiled-in release-key signature check and signed SHA-256 checks as the GitHub path. Transactions are fetched through Anvil's default transaction sources, so an operator can upgrade by manifest txid when GitHub is unavailable.
 
+`anvil release publish` makes each manifest discoverable by adding output 1,
+a one-satoshi P2PKH marker to the release discovery address; output 0 remains
+the zero-satoshi manifest data record. The default address is derived from the
+first compiled release key. `--discovery-address ADDRESS` overrides it for one
+publish. The printed fee plan names the address and includes both the marker
+output's bytes and its one satoshi in the exact funding requirement.
+
+With the default discovery setting, `anvil upgrade` uses the hosted signed
+release first and scans confirmed marker history only when that source fails.
+Both sources must pass the same compiled-key signature verification, and the
+selected manifest transaction enters the same part and checksum verifier as
+`--from-chain`.
+
 ## anvil-mesh SDK
 
 ```bash

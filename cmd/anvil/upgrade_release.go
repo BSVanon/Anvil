@@ -19,7 +19,7 @@ import (
 // resolveRelease resolves a moving release name once, then pins every artifact
 // URL to that tag.
 func resolveRelease(version string) releaseTarget {
-	client := &http.Client{}
+	client := newUpgradeMetadataHTTPClient()
 	target, err := resolveReleaseAt(version, binaryName(), githubAPI, githubDL, client)
 	if err != nil {
 		fatal(err.Error())

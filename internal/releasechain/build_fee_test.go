@@ -11,6 +11,8 @@ import (
 	"github.com/bsv-blockchain/go-sdk/transaction"
 )
 
+const testDiscoveryAddress = "1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa"
+
 func TestFanoutFeeBoundariesAreExact(t *testing.T) {
 	dir := t.TempDir()
 	compressedPath := filepath.Join(dir, "binary.zst")
@@ -27,11 +29,11 @@ func TestFanoutFeeBoundariesAreExact(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	plan, err := PlanPrepared(base, []PreparedBinary{prepared}, 1, lock, 1000)
+	plan, err := PlanPrepared(base, []PreparedBinary{prepared}, 1, lock, testDiscoveryAddress, 1000)
 	if err != nil {
 		t.Fatal(err)
 	}
-	withChange, err := BuildRelease(fundingTransaction(lock, plan.Required+1000), key, "", 1000, base, []PreparedBinary{prepared}, 1)
+	withChange, err := BuildRelease(fundingTransaction(lock, plan.Required+1000), key, "", testDiscoveryAddress, 1000, base, []PreparedBinary{prepared}, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,7 +49,7 @@ func TestFanoutFeeBoundariesAreExact(t *testing.T) {
 		{"first-change", delta + 1, 1},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			built, err := BuildRelease(fundingTransaction(lock, plan.Required+test.surplus), key, "", 1000, base, []PreparedBinary{prepared}, 1)
+			built, err := BuildRelease(fundingTransaction(lock, plan.Required+test.surplus), key, "", testDiscoveryAddress, 1000, base, []PreparedBinary{prepared}, 1)
 			if err != nil {
 				t.Fatal(err)
 			}

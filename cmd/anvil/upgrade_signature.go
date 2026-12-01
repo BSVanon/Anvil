@@ -16,11 +16,13 @@ import (
 )
 
 type releaseTarget struct {
-	tag          string
-	binaryName   string
-	binaryURL    string
-	checksumsURL string
-	signatureURL string
+	tag             string
+	binaryName      string
+	binaryURL       string
+	checksumsURL    string
+	signatureURL    string
+	manifestTxid    string
+	chainVerifyDeps chainVerifyDeps
 }
 
 type verifiedRelease struct {
@@ -46,7 +48,7 @@ type upgradeArtifactDeps struct {
 
 func productionUpgradeArtifactDeps() upgradeArtifactDeps {
 	return upgradeArtifactDeps{
-		metadataClient: &http.Client{},
+		metadataClient: newUpgradeMetadataHTTPClient(),
 		binaryClient:   newBinaryHTTPClient(),
 		verify:         anvilrelease.Verify,
 	}
@@ -203,7 +205,14 @@ func inspectReleaseSignature(target releaseTarget, deps upgradeArtifactDeps) (*e
 	if err != nil {
 		return nil, err
 	}
-	return deps.verify(target.tag, checksums, sig)
+	signer, err := deps.verify(target.tag, checksums, sig)
+	if err != nil {
+		return signer, err
+	}
+	if _, err := checksumForBinary(checksums, target.binaryName); err != nil {
+		return signer, err
+	}
+	return signer, nil
 }
 
 func printReleaseSignatureCheck(target releaseTarget) {

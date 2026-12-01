@@ -29,7 +29,10 @@ const maxProviderMetadataBytes = 1 << 20
 // errProviderNotFound is this package's internal "this provider doesn't
 // have it" signal; FetchRawTx/FetchProof convert it (and every other
 // per-provider failure) into "try the next one".
-var errProviderNotFound = errors.New("txsource: provider returned 404")
+var (
+	errProviderNotFound = errors.New("txsource: provider returned 404")
+	ErrResponseTooLarge = errors.New("txsource: provider response is too large")
+)
 
 // tscProof is the TSC-ish merkle-proof shape WhatsOnChain, BananaBlocks
 // and Bitails all answer with — the same four fields (index, txOrId,
@@ -53,13 +56,17 @@ type tscProof struct {
 // fetchRaw gets and decodes txid's raw transaction hex from this provider,
 // paced by its gate.
 func (c *client) fetchRaw(ctx context.Context, txid string) ([]byte, error) {
+	return c.fetchRawLimited(ctx, txid, maxProviderTxHexBytes, -1)
+}
+
+func (c *client) fetchRawLimited(ctx context.Context, txid string, maxHexBytes, maxRawBytes int64) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	if err := c.gate.refusal(c.name); err != nil {
 		return nil, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.rawPath(c.base, txid), nil)
+	req, err := c.newRequest(ctx, c.rawPath(c.base, txid))
 	if err != nil {
 		return nil, err
 	}
@@ -67,18 +74,31 @@ func (c *client) fetchRaw(ctx context.Context, txid string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer drainAndClose(resp.Body)
+	drain := true
+	defer func() {
+		if drain {
+			drainAndClose(resp.Body)
+		} else {
+			_ = resp.Body.Close()
+		}
+	}()
 
 	if err := c.statusOK(resp); err != nil {
 		return nil, err
 	}
-	body, err := readLimited(resp.Body, maxProviderTxHexBytes)
+	body, err := readLimited(resp.Body, maxHexBytes)
 	if err != nil {
+		if errors.Is(err, ErrResponseTooLarge) {
+			drain = false
+		}
 		return nil, err
 	}
 	raw, err := hex.DecodeString(strings.TrimSpace(string(body)))
 	if err != nil {
 		return nil, fmt.Errorf("decode hex: %w", err)
+	}
+	if maxRawBytes >= 0 && int64(len(raw)) > maxRawBytes {
+		return nil, ErrResponseTooLarge
 	}
 	return raw, nil
 }
@@ -94,7 +114,7 @@ func (c *client) fetchProof(ctx context.Context, txid string) ([]Proof, error) {
 	if err := c.gate.refusal(c.name); err != nil {
 		return nil, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.proofPath(c.base, txid), nil)
+	req, err := c.newRequest(ctx, c.proofPath(c.base, txid))
 	if err != nil {
 		return nil, err
 	}
@@ -196,7 +216,7 @@ func (c *client) fetchTxInfo(ctx context.Context, base, txid string) ([]byte, er
 	if base == "" {
 		base = c.base
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(base, "/")+"/tx/"+txid, nil)
+	req, err := c.newRequest(ctx, strings.TrimRight(base, "/")+"/tx/"+txid)
 	if err != nil {
 		return nil, err
 	}
@@ -209,6 +229,16 @@ func (c *client) fetchTxInfo(ctx context.Context, base, txid string) ([]byte, er
 		return nil, err
 	}
 	return readLimited(resp.Body, maxProviderMetadataBytes)
+}
+
+func (c *client) newRequest(ctx context.Context, target string) (*http.Request, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+	if err == nil && c.name == WhatsOnChain && c.apiKey != "" {
+		// WhatsOnChain's existing broadcaster contract uses the configured key
+		// verbatim in Authorization (it is not a Bearer token).
+		req.Header.Set("Authorization", c.apiKey)
+	}
+	return req, err
 }
 
 // statusOK maps an HTTP response's status to this package's own control
@@ -237,7 +267,7 @@ func readLimited(r io.Reader, max int64) ([]byte, error) {
 		return nil, fmt.Errorf("read response body: %w", err)
 	}
 	if int64(len(b)) > max {
-		return nil, fmt.Errorf("response exceeds %d bytes", max)
+		return nil, fmt.Errorf("%w: limit is %d bytes", ErrResponseTooLarge, max)
 	}
 	return b, nil
 }

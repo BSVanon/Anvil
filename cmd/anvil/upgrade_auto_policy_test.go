@@ -93,7 +93,8 @@ func addAutoTestUnit(t *testing.T, systemdDir, service, dataDir string) {
 	if err := os.MkdirAll(dataDir, 0755); err != nil {
 		t.Fatal(err)
 	}
-	unit := fmt.Sprintf("[Service]\nUser=%s\nReadWritePaths=%s\n", account.Username, dataDir)
+	configPath := filepath.Join(filepath.Dir(systemdDir), service+".toml")
+	unit := fmt.Sprintf("[Service]\nUser=%s\nReadWritePaths=%s\nExecStart=/opt/anvil/anvil -config %s\n", account.Username, dataDir, configPath)
 	if err := os.WriteFile(filepath.Join(systemdDir, service+".service"), []byte(unit), 0644); err != nil {
 		t.Fatal(err)
 	}

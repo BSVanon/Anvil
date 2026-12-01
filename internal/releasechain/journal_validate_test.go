@@ -46,7 +46,7 @@ func journalGraphFixture(t *testing.T) JournalGraph {
 		t.Fatal(err)
 	}
 	funding := fundingTransaction(lock, 2_000_000)
-	built, err := BuildRelease(funding, fundingKey, "", 1000, base, []PreparedBinary{prepared}, 400)
+	built, err := BuildRelease(funding, fundingKey, "", testDiscoveryAddress, 1000, base, []PreparedBinary{prepared}, 400)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,7 +54,7 @@ func journalGraphFixture(t *testing.T) JournalGraph {
 	if err := os.Mkdir(sidecars, 0700); err != nil {
 		t.Fatal(err)
 	}
-	graph := JournalGraph{Tag: base.Tag, FundingTxid: funding.TxID().String(), ManifestTxid: built.ManifestTxid, ChangeAddress: address.AddressString, FundingLock: lock, Funding: built.Funding, SidecarDir: sidecars, Verify: func(tag string, checksums, signature []byte) (*ec.PublicKey, error) {
+	graph := JournalGraph{Tag: base.Tag, FundingTxid: funding.TxID().String(), ManifestTxid: built.ManifestTxid, ChangeAddress: address.AddressString, DiscoveryAddress: testDiscoveryAddress, FundingLock: lock, Funding: built.Funding, SidecarDir: sidecars, Verify: func(tag string, checksums, signature []byte) (*ec.PublicKey, error) {
 		return release.VerifyWithKeys(tag, checksums, signature, []*ec.PublicKey{releaseKey.PubKey()})
 	}}
 	for _, signed := range built.Transactions {
@@ -165,13 +165,13 @@ func TestJournalChildSpendUniquenessAndFee(t *testing.T) {
 		t.Fatal(err)
 	}
 	spent := make(map[uint32]bool)
-	if _, err := validateChild(child, fanout, 0, entry, PartMediaType, PartEncoding, entry.Name, spent); err != nil {
+	if _, err := validateChild(child, fanout, 0, entry, PartMediaType, PartEncoding, entry.Name, "", spent); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := validateChild(child, fanout, 0, entry, PartMediaType, PartEncoding, entry.Name, spent); err == nil || !strings.Contains(err.Error(), "spent twice") {
+	if _, err := validateChild(child, fanout, 0, entry, PartMediaType, PartEncoding, entry.Name, "", spent); err == nil || !strings.Contains(err.Error(), "spent twice") {
 		t.Fatalf("duplicate spend error=%v", err)
 	}
-	if _, err := validateChild(child, fanout, 1, entry, PartMediaType, PartEncoding, entry.Name, make(map[uint32]bool)); err == nil || !strings.Contains(err.Error(), "own fan-out output") {
+	if _, err := validateChild(child, fanout, 1, entry, PartMediaType, PartEncoding, entry.Name, "", make(map[uint32]bool)); err == nil || !strings.Contains(err.Error(), "own fan-out output") {
 		t.Fatalf("wrong output error=%v", err)
 	}
 	entry.Fee++
@@ -188,7 +188,7 @@ func rewriteGraphManifest(t *testing.T, graph *JournalGraph, mutate func(*Manife
 	if err != nil {
 		t.Fatal(err)
 	}
-	record, err := journalBRecord(tx, ManifestMediaType, ManifestEncoding)
+	record, err := journalBRecord(tx, ManifestMediaType, ManifestEncoding, graph.DiscoveryAddress)
 	if err != nil {
 		t.Fatal(err)
 	}

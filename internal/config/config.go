@@ -29,6 +29,7 @@ type Config struct {
 	Spent          SpentConfig          `toml:"spent"`
 	Broadcast      BroadcastConfig      `toml:"broadcast"`
 	ContentSources ContentSourcesConfig `toml:"content_sources"`
+	Upgrade        UpgradeConfig        `toml:"upgrade"`
 	Warnings       []string             `toml:"-"`
 }
 

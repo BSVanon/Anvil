@@ -24,6 +24,33 @@ node wallet.
 
 ## Automatic updates
 
+The unit must start the node with `-config <absolute path>`, as the generated unit does.
+
+Release discovery defaults to `upgrade.discovery = "hosted_then_chain"`.
+The hosted signed release is used when it answers successfully; a network
+failure, non-success response, malformed answer, or failed compiled-key
+signature check starts a bounded confirmed-history scan at
+`upgrade.discovery_address`. An answer that is valid but already current does
+not start the fallback. Set the value to `hosted` for the hosted source only,
+or `chain` for the chain scan only. Manual `anvil upgrade` follows the same
+choice when installing `latest`; pass `-config PATH` when selecting a
+particular node configuration.
+
+For an automatic root run, an invalid node configuration falls back to the
+compiled discovery defaults. The last-run status records
+`discovery_config_status = "invalid_defaulted"`; it never copies the malformed
+value into status text. Manual config loading remains strict.
+
+The scan reports its entry count, oldest height, claimed tip, fixed skip
+counts, and `incomplete`. `incomplete` means a fixed page, entry, candidate,
+or byte bound stopped the scan; any selected release is still the highest
+valid stable version in the portion actually scanned. `conflict` means the
+highest version has two different manifests with valid compiled-key
+signatures. In that case nothing is selected or installed, and discovery does
+not fall back to a lower version. A conflict below the selected version is
+reported but does not block it. The index can omit or delay a release, but it
+cannot make an unsigned release installable.
+
 Use `sudo anvil upgrade auto on [--delay D]` or `off` to set one policy for all
 nodes on a host. The default delay is 24 hours and the allowed range is zero
 through 720 hours. The commands leave the root scheduler installed. Operators

@@ -169,7 +169,7 @@ func TestPublishJournalRejectsSidecarAndKeyTampering(t *testing.T) {
 func TestPublishJournalMaximumEntryCountLoads(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "publish-journal.json")
-	journal := &publishJournal{Version: publishJournalVersion, Tag: "v3.7.0", Rate: 1, PartSize: 1, FundingTxid: strings.Repeat("a", 64), FundingAddress: "address", ChangeAddress: "change", ManifestTxid: strings.Repeat("b", 64)}
+	journal := &publishJournal{Version: publishJournalVersion, Tag: "v3.7.0", Rate: 1, PartSize: 1, FundingTxid: strings.Repeat("a", 64), FundingAddress: "address", ChangeAddress: "change", DiscoveryAddress: "discovery", ManifestTxid: strings.Repeat("b", 64)}
 	for i := 0; i < releasechain.MaxPublishJournalTransactions; i++ {
 		journal.Transactions = append(journal.Transactions, journalTransaction{Kind: "part", Name: "part", Txid: strings.Repeat("c", 64), State: "pending"})
 	}
@@ -223,4 +223,32 @@ func TestPublishConfirmationNamesExactRemainingSpend(t *testing.T) {
 			t.Fatalf("confirmation %q does not contain %q", text, want)
 		}
 	}
+}
+
+func TestPublishJournalDiscoveryCompatibilityAndResumeMatch(t *testing.T) {
+	t.Run("old journal is refused with migration instruction", func(t *testing.T) {
+		dir := t.TempDir()
+		path := filepath.Join(dir, "publish-journal.json")
+		journal := &publishJournal{
+			Version: publishJournalVersion, Tag: "v3.7.0", Rate: 1, PartSize: 1,
+			ManifestTxid: strings.Repeat("b", 64),
+			Transactions: []journalTransaction{{Txid: strings.Repeat("c", 64), State: "pending"}},
+		}
+		key := []byte("legacy journal test key")
+		if err := newJournalStorage().writeJournal(path, journal, key); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := loadJournal(path, key); err == nil || err.Error() != legacyPublishJournalMessage {
+			t.Fatalf("error=%v", err)
+		}
+	})
+	t.Run("resume address must match", func(t *testing.T) {
+		fixture, _, _, key := pendingJournalFixture(t)
+		defer wipeJournalBytes(key)
+		fixture.opts.discoveryAddress = "1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa"
+		err := assertPublishRefusedBeforePrompt(t, fixture)
+		if err == nil || !strings.Contains(err.Error(), "flags conflict") {
+			t.Fatalf("error=%v", err)
+		}
+	})
 }

@@ -28,9 +28,10 @@ var DefaultOrder = []string{WhatsOnChain, BananaBlocks, Bitails}
 // tests, and for an operator self-hosting a compatible mirror. An empty
 // field keeps that provider's public default.
 type URLOverrides struct {
-	WhatsOnChain string
-	BananaBlocks string
-	Bitails      string
+	WhatsOnChain       string
+	WhatsOnChainAPIKey string
+	BananaBlocks       string
+	Bitails            string
 }
 
 // endpoint is one provider's fixed shape: its default base URL and how to
@@ -154,16 +155,17 @@ func policyGate(name string, p SourcePolicy) *gate {
 // spentStatus.
 type client struct {
 	endpoint
-	base string
-	gate *gate
-	http *http.Client
+	base   string
+	apiKey string
+	gate   *gate
+	http   *http.Client
 }
 
-func newClient(ep endpoint, base string, g *gate, httpClient *http.Client) *client {
+func newClient(ep endpoint, base, apiKey string, g *gate, httpClient *http.Client) *client {
 	if base == "" {
 		base = ep.defaultBase
 	}
-	return &client{endpoint: ep, base: strings.TrimRight(base, "/"), gate: g, http: httpClient}
+	return &client{endpoint: ep, base: strings.TrimRight(base, "/"), apiKey: apiKey, gate: g, http: httpClient}
 }
 
 func providerHTTPClient() *http.Client {
@@ -176,7 +178,10 @@ func providerHTTPClientWithTimeout(timeout time.Duration) *http.Client {
 	return &http.Client{
 		Timeout: timeout,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if len(via) > 0 && !strings.EqualFold(req.URL.Host, via[0].URL.Host) {
+			if len(via) >= 10 {
+				return errors.New("stopped after 10 redirects")
+			}
+			if len(via) > 0 && (via[0].URL.Scheme != "https" || req.URL.Scheme != "https" || !strings.EqualFold(req.URL.Host, via[0].URL.Host)) {
 				return http.ErrUseLastResponse
 			}
 			return nil
@@ -233,7 +238,11 @@ func NewProvidersWithPolicies(order []string, overrides URLOverrides, logger *sl
 		if policy.RequestTimeout <= 0 {
 			policy.RequestTimeout = d.RequestTimeout
 		}
-		c := newClient(ep, baseOverride(name, overrides), policyGate(name, policy), providerHTTPClientWithTimeout(policy.RequestTimeout))
+		apiKey := ""
+		if name == WhatsOnChain {
+			apiKey = overrides.WhatsOnChainAPIKey
+		}
+		c := newClient(ep, baseOverride(name, overrides), apiKey, policyGate(name, policy), providerHTTPClientWithTimeout(policy.RequestTimeout))
 		clients = append(clients, c)
 		if name == WhatsOnChain {
 			woc = c
@@ -245,7 +254,7 @@ func NewProvidersWithPolicies(order []string, overrides URLOverrides, logger *sl
 		if policy.RequestTimeout <= 0 {
 			policy.RequestTimeout = d.RequestTimeout
 		}
-		woc = newClient(endpoints[WhatsOnChain], overrides.WhatsOnChain, policyGate(WhatsOnChain, policy), providerHTTPClientWithTimeout(policy.RequestTimeout))
+		woc = newClient(endpoints[WhatsOnChain], overrides.WhatsOnChain, overrides.WhatsOnChainAPIKey, policyGate(WhatsOnChain, policy), providerHTTPClientWithTimeout(policy.RequestTimeout))
 	}
 	return &Providers{clients: clients, woc: woc, logger: logger, mismatch: newOnceLimiter(time.Minute)}, nil
 }
@@ -273,80 +282,6 @@ func baseOverride(name string, o URLOverrides) string {
 	default:
 		return ""
 	}
-}
-
-// FetchRawTx tries each configured provider in order without waiting. If no
-// provider answers and one or more were skipped only for their request gap,
-// it waits, bounded by ctx, until the earliest may be ready and re-probes the
-// whole queued set. Daily caps and 429 cool-downs remain skips. Provider
-// errors, oversize replies, and bytes that do not hash to txid fall through.
-func (p *Providers) FetchRawTx(ctx context.Context, txid string) ([]byte, string, error) {
-	if p == nil {
-		return nil, "", ErrMiss
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, "", err
-	}
-	if !ValidTxid(txid) {
-		return nil, "", fmt.Errorf("%w: txid is not 64 lowercase hex characters", ErrMiss)
-	}
-	var raw []byte
-	var source string
-	var try func(int) (bool, *GateRefusal, error)
-	try = func(i int) (bool, *GateRefusal, error) {
-		c := p.clients[i]
-		candidate, err := c.fetchRaw(ctx, txid)
-		if err != nil {
-			if ctxErr := ctx.Err(); ctxErr != nil {
-				return false, nil, ctxErr
-			}
-			var refusal *GateRefusal
-			if errors.As(err, &refusal) {
-				return false, refusal, nil
-			}
-			return false, nil, nil
-		}
-		if err := ctx.Err(); err != nil {
-			return false, nil, err
-		}
-		if verr := verifyBytes(candidate, txid); verr != nil {
-			if p.mismatch.allow(c.name) {
-				p.logger.Warn("txsource: provider's raw tx bytes did not hash to the requested txid",
-					"provider", c.name, "txid", txid, "err", verr)
-			}
-			return false, nil, nil
-		}
-		raw, source = candidate, c.name
-		return true, nil, nil
-	}
-
-	queued := make([]PacedProvider, 0, len(p.clients))
-	for i := range p.clients {
-		done, refusal, err := try(i)
-		if err != nil {
-			return nil, "", err
-		}
-		if done {
-			return raw, source, nil
-		}
-		if refusal != nil && !refusal.DailyCap && !refusal.Cooldown {
-			queued = append(queued, PacedProvider{Index: i, Until: refusal.Until})
-		}
-	}
-	done, err := WaitForPacedProviders(ctx, queued, func(i int) (bool, *GateRefusal, error) {
-		done, refusal, err := try(i)
-		if refusal != nil && (refusal.DailyCap || refusal.Cooldown) {
-			refusal = nil
-		}
-		return done, refusal, err
-	})
-	if err != nil {
-		return nil, "", err
-	}
-	if done {
-		return raw, source, nil
-	}
-	return nil, "", fmt.Errorf("%w: no configured provider had it", ErrMiss)
 }
 
 // Proof is one provider's merkle-proof reply, normalized to the TSC-ish
