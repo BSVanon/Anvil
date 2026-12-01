@@ -17,20 +17,20 @@ import (
 // the trusted unit file says; otherwise the unit is refused with a fixed
 // reason naming the first value that differs.
 const (
-	nodeReasonUnitFile       = "unit_file"
-	nodeReasonUnitFileValues = "unit_file_values"
-	nodeReasonFiles          = "DropInPaths"
-	nodeReasonRecheck        = "unit_check_changed"
+	nodeReasonUnitFile       = updatepolicy.UnitReasonUnitFile
+	nodeReasonUnitFileValues = updatepolicy.UnitReasonUnitFileValues
+	nodeReasonFiles          = updatepolicy.UnitReasonDropInPaths
+	nodeReasonRecheck        = updatepolicy.UnitReasonUnitCheckChanged
 )
 
 var nodeReasonMessages = map[string]string{
-	nodeReasonUnitFile:       "the unit file is not a regular root-owned file that only root can change",
-	nodeReasonUnitFileValues: "the unit file does not name exactly one usable user and data directory, at most one group, and only plain commands",
-	nodeReasonFiles:          "a file systemd reports for the unit cannot be read",
-	nodeReasonRecheck:        "systemd could not confirm that the unit stayed unchanged during the check",
-	"LoadState":              "systemd has not loaded the unit",
-	"FragmentPath":           "systemd loads the unit from a different file",
-	"NeedDaemonReload":       "the unit changed on disk since systemd loaded it; run 'sudo systemctl daemon-reload'",
+	nodeReasonUnitFile:                      "the unit file is not a regular root-owned file that only root can change",
+	nodeReasonUnitFileValues:                "the unit file does not name exactly one usable user and data directory, at most one group, and only plain commands",
+	nodeReasonFiles:                         "a file systemd reports for the unit cannot be read",
+	nodeReasonRecheck:                       "systemd could not confirm that the unit stayed unchanged during the check",
+	updatepolicy.UnitReasonLoadState:        "systemd has not loaded the unit",
+	updatepolicy.UnitReasonFragmentPath:     "systemd loads the unit from a different file",
+	updatepolicy.UnitReasonNeedDaemonReload: "the unit changed on disk since systemd loaded it; run 'sudo systemctl daemon-reload'",
 }
 
 // nodeReasonMessage is the fixed doctor text for a reason.
@@ -138,7 +138,7 @@ func judgeNodeUnit(deps autoUpdateDeps, service string, info effectiveUnit) node
 				judgment.Reason = nodeReasonRecheck
 			}
 		} else if after.NeedDaemonReload != "no" {
-			judgment.Reason = "NeedDaemonReload"
+			judgment.Reason = updatepolicy.UnitReasonNeedDaemonReload
 		}
 	}
 	if judgment.Reason == "" {
@@ -194,23 +194,23 @@ func parseNodeUnitFile(service string, raw []byte) (nodeUnitFile, bool) {
 func nodeValuesDiffer(expected string, file nodeUnitFile, info effectiveUnit) string {
 	switch {
 	case info.LoadState != "loaded":
-		return "LoadState"
+		return updatepolicy.UnitReasonLoadState
 	case info.FragmentPath != expected:
-		return "FragmentPath"
+		return updatepolicy.UnitReasonFragmentPath
 	case info.NeedDaemonReload != "no":
-		return "NeedDaemonReload"
+		return updatepolicy.UnitReasonNeedDaemonReload
 	case strings.TrimSpace(info.User) != file.target.User:
-		return "User"
+		return updatepolicy.UnitReasonUser
 	case strings.TrimSpace(info.Group) != file.group:
-		return "Group"
+		return updatepolicy.UnitReasonGroup
 	case strings.TrimSpace(info.DynamicUser) != "no":
-		return "DynamicUser"
+		return updatepolicy.UnitReasonDynamicUser
 	case strings.TrimSpace(info.SupplementaryGroups) != "":
-		return "SupplementaryGroups"
+		return updatepolicy.UnitReasonSupplementaryGroups
 	case !execEntriesMatch(info.ExecStart, info.ExecStartEx, file.commands):
-		return "ExecStart"
+		return updatepolicy.UnitReasonExecStart
 	case !sameDataDir(info.ReadWritePaths, file.target.DataDir):
-		return "ReadWritePaths"
+		return updatepolicy.UnitReasonReadWritePaths
 	}
 	for _, property := range effectiveNodeMountProperties {
 		if strings.TrimSpace(info.Mounts[property]) != "" {

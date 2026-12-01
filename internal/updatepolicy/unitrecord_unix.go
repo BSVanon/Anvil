@@ -22,7 +22,7 @@ const unitRecordLockWait = 100 * time.Millisecond
 // (0644, one link, confirmed after the rename). A failed invocation removes
 // only an object that same invocation created; a busy lock changes nothing.
 func (scope RootScope) WriteUnitRecord(dataDir string, ownerUID int, record UnitRecord) error {
-	if err := ValidateUnitRecord(record); err != nil {
+	if err := validateRootUnitRecord(record); err != nil {
 		return err
 	}
 	raw, err := json.Marshal(record)

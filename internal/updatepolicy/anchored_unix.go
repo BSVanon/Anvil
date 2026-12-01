@@ -289,6 +289,9 @@ func finalEntryMatches(dir *os.File, name string, written *unix.Stat_t) bool {
 		os.FileMode(stat.Mode).Perm() == os.FileMode(written.Mode).Perm()
 }
 
+// A replacement can appear between stat and unlink; Linux has no unlink-by-inode.
+// Root unlinks one fixed single-component name relative to its directory fd; unlinkat never follows a link.
+// The daemon can swap it only if it can already remove names there, so root removing it gives nothing it lacked.
 func unlinkEntryIfSame(dir *os.File, name string, device uint64, inode uint64) {
 	var stat unix.Stat_t
 	if unix.Fstatat(int(dir.Fd()), name, &stat, unix.AT_SYMLINK_NOFOLLOW) == nil && uint64(stat.Dev) == device && uint64(stat.Ino) == inode {

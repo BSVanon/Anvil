@@ -124,7 +124,7 @@ func daemonNodeTarget(deps autoUpdateDeps, dataDir string) (autoServiceTarget, *
 		return autoServiceTarget{}, &daemonUnitRefusal{code: updatepolicy.ReasonUnitChanged}
 	}
 	if record.Outcome != updatepolicy.UnitRecognized {
-		return autoServiceTarget{}, &daemonUnitRefusal{code: updatepolicy.ReasonUnitUnrecognized, reason: record.Reason}
+		return autoServiceTarget{}, &daemonUnitRefusal{code: updatepolicy.ReasonUnitUnrecognized, reason: updatepolicy.UnitRecognitionReason(record.Reason)}
 	}
 	return autoServiceTarget{Service: record.Service, DataDir: dataDir, UID: os.Geteuid(), GID: os.Getegid()}, nil
 }

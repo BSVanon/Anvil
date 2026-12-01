@@ -6,6 +6,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/BSVanon/Anvil/internal/updatepolicy"
 )
 
 func TestAdminUpgradeGetPatchRoundTrip(t *testing.T) {
@@ -96,12 +98,12 @@ func TestAdminUpgradePatchReportsUnrecognizedUnitWithoutWriting(t *testing.T) {
 
 func TestAdminUpgradePatchNamesEachUnitRefusalCause(t *testing.T) {
 	tests := []struct {
-		err          error
-		code, reason string
+		err                   error
+		code, message, reason string
 	}{
-		{&UpgradeUnitError{Cause: ErrUpgradeUnitUnrecognized, Reason: "User"}, "unit_unrecognized", "User"},
-		{ErrUpgradeUnitChanged, "unit_changed", ""},
-		{ErrUpgradeUnitUnchecked, "unit_unchecked", ""},
+		{&UpgradeUnitError{Cause: ErrUpgradeUnitUnrecognized, Reason: updatepolicy.UnitReasonUser}, "unit_unrecognized", "root did not recognize this node's unit; run 'sudo anvil doctor' to see why", updatepolicy.UnitReasonUser},
+		{ErrUpgradeUnitChanged, "unit_changed", "this node's unit changed since root last checked it; run 'sudo anvil doctor'", ""},
+		{ErrUpgradeUnitUnchecked, "unit_unchecked", "root has not checked this node's unit; run 'sudo anvil doctor'", ""},
 	}
 	for _, test := range tests {
 		srv := NewServer(ServerConfig{AuthToken: "token", Admin: AdminConfig{
@@ -112,11 +114,44 @@ func TestAdminUpgradePatchNamesEachUnitRefusalCause(t *testing.T) {
 		if response.Code != http.StatusConflict || json.Unmarshal(response.Body.Bytes(), &body) != nil {
 			t.Fatalf("%s: status=%d body=%s", test.code, response.Code, response.Body.String())
 		}
-		if body["error"] != test.code || body["reason"] != test.reason || !strings.Contains(body["message"], "sudo anvil doctor") {
+		if body["error"] != test.code || body["message"] != test.message || body["reason"] != test.reason {
 			t.Fatalf("%s: body=%v", test.code, body)
 		}
 		if _, ok := body["reason"]; ok != (test.reason != "") {
 			t.Fatalf("%s: reason present=%v", test.code, ok)
+		}
+	}
+}
+
+func TestAdminUpgradePatchEchoesOnlyFixedUnitReasons(t *testing.T) {
+	for reason := range updatepolicy.UnitRecognitionReasons {
+		t.Run(reason, func(t *testing.T) {
+			srv := NewServer(ServerConfig{AuthToken: "token", Admin: AdminConfig{
+				UpgradePatch: func(*bool, *int64) (any, error) {
+					return nil, &UpgradeUnitError{Cause: ErrUpgradeUnitUnrecognized, Reason: reason}
+				},
+			}})
+			response := tokenAdminRequest(srv, http.MethodPatch, "/admin/upgrade", "token", `{"enabled":true}`)
+			var body map[string]string
+			if response.Code != http.StatusConflict || json.Unmarshal(response.Body.Bytes(), &body) != nil || body["reason"] != reason {
+				t.Fatalf("status=%d body=%s", response.Code, response.Body.String())
+			}
+		})
+	}
+}
+
+func TestAdminUpgradePatchNormalizesUntrustedUnitReasons(t *testing.T) {
+	for _, reason := range []string{"<script>", strings.Repeat("x", 4096)} {
+		srv := NewServer(ServerConfig{AuthToken: "token", Admin: AdminConfig{
+			UpgradePatch: func(*bool, *int64) (any, error) {
+				return nil, &UpgradeUnitError{Cause: ErrUpgradeUnitUnrecognized, Reason: reason}
+			},
+		}})
+		response := tokenAdminRequest(srv, http.MethodPatch, "/admin/upgrade", "token", `{"enabled":true}`)
+		var body map[string]string
+		if response.Code != http.StatusConflict || json.Unmarshal(response.Body.Bytes(), &body) != nil ||
+			body["reason"] != updatepolicy.UnitReasonUnrecognized || strings.Contains(response.Body.String(), reason) {
+			t.Fatalf("reason=%q status=%d body=%s", reason, response.Code, response.Body.String())
 		}
 	}
 }

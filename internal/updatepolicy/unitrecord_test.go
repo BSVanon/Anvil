@@ -57,6 +57,17 @@ func TestUnitRecordParseAcceptsOnlyFixedTokensAndCleanPaths(t *testing.T) {
 	if err := ValidateUnitRecord(unrecognized); err != nil {
 		t.Fatalf("unrecognized record: %v", err)
 	}
+	if err := validateRootUnitRecord(unrecognized); err != nil {
+		t.Fatalf("root unrecognized record: %v", err)
+	}
+	unknown := unrecognized
+	unknown.Reason = "not_a_root_reason"
+	if err := ValidateUnitRecord(unknown); err != nil {
+		t.Fatalf("daemon-readable replacement: %v", err)
+	}
+	if err := validateRootUnitRecord(unknown); err == nil {
+		t.Fatal("root accepted an unknown unit reason")
+	}
 	for name, body := range map[string]string{
 		"unknown field": strings.Replace(string(raw), `"version"`, `"extra":1,"version"`, 1),
 		"trailing data": string(raw) + "{}",

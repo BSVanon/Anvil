@@ -26,11 +26,76 @@ const (
 	ReasonUnitChanged   = "unit_changed"
 	ReasonUnitUnchecked = "unit_unchecked"
 
+	UnitReasonUnrecognized        = "unrecognized"
+	UnitReasonUnitFile            = "unit_file"
+	UnitReasonUnitFileValues      = "unit_file_values"
+	UnitReasonDropInPaths         = "DropInPaths"
+	UnitReasonUnitCheckChanged    = "unit_check_changed"
+	UnitReasonLoadState           = "LoadState"
+	UnitReasonFragmentPath        = "FragmentPath"
+	UnitReasonNeedDaemonReload    = "NeedDaemonReload"
+	UnitReasonUnitFileState       = "UnitFileState"
+	UnitReasonUser                = "User"
+	UnitReasonGroup               = "Group"
+	UnitReasonDynamicUser         = "DynamicUser"
+	UnitReasonSupplementaryGroups = "SupplementaryGroups"
+	UnitReasonExecStart           = "ExecStart"
+	UnitReasonExecStartEx         = "ExecStartEx"
+	UnitReasonReadWritePaths      = "ReadWritePaths"
+	UnitReasonBindPaths           = "BindPaths"
+	UnitReasonBindReadOnlyPaths   = "BindReadOnlyPaths"
+	UnitReasonRootDirectory       = "RootDirectory"
+	UnitReasonRootImage           = "RootImage"
+	UnitReasonTemporaryFileSystem = "TemporaryFileSystem"
+	UnitReasonMountImages         = "MountImages"
+
 	maxUnitRecordFiles   = 64
 	maxUnitRecordDirs    = 256
 	maxUnitRecordEntries = 64
 	maxUnitReasonLength  = 64
 )
+
+// UnitRecognitionReasons is the complete fixed vocabulary root may put in a
+// unit record. The daemon may read a replaced record, so it normalizes any
+// other value before reporting it.
+var UnitRecognitionReasons = map[string]struct{}{
+	UnitReasonUnrecognized:        {},
+	UnitReasonUnitFile:            {},
+	UnitReasonUnitFileValues:      {},
+	UnitReasonDropInPaths:         {},
+	UnitReasonUnitCheckChanged:    {},
+	UnitReasonLoadState:           {},
+	UnitReasonFragmentPath:        {},
+	UnitReasonNeedDaemonReload:    {},
+	UnitReasonUnitFileState:       {},
+	UnitReasonUser:                {},
+	UnitReasonGroup:               {},
+	UnitReasonDynamicUser:         {},
+	UnitReasonSupplementaryGroups: {},
+	UnitReasonExecStart:           {},
+	UnitReasonExecStartEx:         {},
+	UnitReasonReadWritePaths:      {},
+	UnitReasonBindPaths:           {},
+	UnitReasonBindReadOnlyPaths:   {},
+	UnitReasonRootDirectory:       {},
+	UnitReasonRootImage:           {},
+	UnitReasonTemporaryFileSystem: {},
+	UnitReasonMountImages:         {},
+}
+
+func IsUnitRecognitionReason(reason string) bool {
+	_, ok := UnitRecognitionReasons[reason]
+	return ok
+}
+
+// UnitRecognitionReason returns a fixed safe reason for a value from a
+// record that the daemon user may have replaced.
+func UnitRecognitionReason(reason string) string {
+	if IsUnitRecognitionReason(reason) {
+		return reason
+	}
+	return UnitReasonUnrecognized
+}
 
 type UnitRecord struct {
 	Version    int                   `json:"version"`
@@ -98,6 +163,16 @@ func ValidateUnitRecord(record UnitRecord) error {
 				return errInvalidUnitRecord
 			}
 		}
+	}
+	return nil
+}
+
+func validateRootUnitRecord(record UnitRecord) error {
+	if err := ValidateUnitRecord(record); err != nil {
+		return err
+	}
+	if record.Outcome == UnitUnrecognized && !IsUnitRecognitionReason(record.Reason) {
+		return errInvalidUnitRecord
 	}
 	return nil
 }

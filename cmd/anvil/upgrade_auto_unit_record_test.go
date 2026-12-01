@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -146,6 +147,50 @@ func TestMissingRecordReportsUnitUnchecked(t *testing.T) {
 	}
 	if !errors.Is(patchErr, api.ErrUpgradeUnitUnchecked) {
 		t.Fatalf("patch err=%v", patchErr)
+	}
+}
+
+func TestDaemonNormalizesUnrecognizedRecordReason(t *testing.T) {
+	deps, _, _ := automaticTestDeps(t)
+	root := deps.scope.Path
+	deps = rootedSystemdDeps(t, deps)
+	if _, err := judgeNodeUnits(deps); err != nil {
+		t.Fatal(err)
+	}
+	dataDir := filepath.Join(root, "data")
+	record, err := deps.scope.ReadUnitRecord(dataDir, os.Geteuid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	record.Outcome, record.Reason = updatepolicy.UnitUnrecognized, "not_a_root_reason"
+	raw, err := json.Marshal(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dataDir, updatepolicy.UnitRecordFileName), raw, 0644); err != nil {
+		t.Fatal(err)
+	}
+	status, patchErr := daemonView(t, deps, dataDir)
+	if status.UnitReason != updatepolicy.UnitReasonUnrecognized {
+		t.Fatalf("daemon status=%+v", status)
+	}
+	var unitErr *api.UpgradeUnitError
+	if !errors.As(patchErr, &unitErr) || unitErr.Reason != updatepolicy.UnitReasonUnrecognized {
+		t.Fatalf("patch err=%v", patchErr)
+	}
+}
+
+func TestNodeJudgmentReasonsAreFixed(t *testing.T) {
+	reasons := append([]string{
+		nodeReasonUnitFile,
+		nodeReasonUnitFileValues,
+		nodeReasonFiles,
+		nodeReasonRecheck,
+	}, effectiveServiceProperties...)
+	for _, reason := range reasons {
+		if !updatepolicy.IsUnitRecognitionReason(reason) {
+			t.Errorf("root can write a reason outside the fixed set: %q", reason)
+		}
 	}
 }
 

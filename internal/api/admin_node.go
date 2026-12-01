@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/updatepolicy"
 	"github.com/BSVanon/Anvil/internal/version"
 )
 
@@ -36,6 +37,12 @@ var upgradeUnitMessages = map[error]string{
 	ErrUpgradeUnitUnchecked:    "root has not checked this node's unit; run 'sudo anvil doctor'",
 }
 
+var upgradeUnitCodes = map[error]string{
+	ErrUpgradeUnitUnrecognized: "unit_unrecognized",
+	ErrUpgradeUnitChanged:      "unit_changed",
+	ErrUpgradeUnitUnchecked:    "unit_unchecked",
+}
+
 // writeUpgradeUnitRefusal answers 409 with the cause and a fixed message. It
 // reports false when err is not a unit refusal.
 func writeUpgradeUnitRefusal(w http.ResponseWriter, err error) bool {
@@ -43,10 +50,10 @@ func writeUpgradeUnitRefusal(w http.ResponseWriter, err error) bool {
 		if !errors.Is(err, cause) {
 			continue
 		}
-		body := map[string]string{"error": cause.Error(), "message": upgradeUnitMessages[cause]}
+		body := map[string]string{"error": upgradeUnitCodes[cause], "message": upgradeUnitMessages[cause]}
 		var unitErr *UpgradeUnitError
 		if cause == ErrUpgradeUnitUnrecognized && errors.As(err, &unitErr) && unitErr.Reason != "" {
-			body["reason"] = unitErr.Reason
+			body["reason"] = updatepolicy.UnitRecognitionReason(unitErr.Reason)
 		}
 		writeJSON(w, http.StatusConflict, body)
 		return true
