@@ -18,6 +18,10 @@ the latest version instead. Root requests and `?seq=-1` use the pin, while an ex
 still requests that history entry. A DNS TXT record only identifies an origin: TXT cannot set a
 pin. Add a TXT-discovered domain explicitly before pinning it.
 
+A sites file or overlay with a malformed line, including a malformed pin, is refused as a whole
+with `ERR_GATEWAY_SITE_INVALID` in the node's log, and the gateway keeps serving its last good
+sites list.
+
 A pin governs what this node serves from the moment the node loads it. A shared cache may still
 serve the previous root response until that response's `max-age` expires. Content already fetched
 by outpoint is immutable and stays cached wherever it was cached; a local pin cannot recall an
