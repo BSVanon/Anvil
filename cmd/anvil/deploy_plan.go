@@ -99,7 +99,12 @@ func deployResolvedPlan(plan deployPlan, configDir string, dryRun bool) {
 	} else {
 		fmt.Printf("  wrote %s%s\n", tomlPath, suffix)
 	}
-	deployHost.chownRecursive(plan.dataDir, "anvil")
+	if dryRun {
+		return
+	}
+	if err := deployHost.chownRecursive(plan.dataDir, "anvil"); err != nil {
+		fatal(err.Error())
+	}
 }
 
 func deployPlanInstalled(plan deployPlan, configDir string) bool {

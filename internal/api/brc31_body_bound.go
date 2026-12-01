@@ -68,6 +68,7 @@ var brc31BodyRoutes = map[string]brc31BodyRoute{
 	"DELETE /admin/peers":            brc31JSONRoute(maxAdminJSONBody),
 	"DELETE /admin/peers/{identity}": brc31JSONRoute(maxAdminJSONBody),
 	"GET /admin/upgrade":             brc31JSONRoute(maxBRC31DefaultBody),
+	"PATCH /admin/upgrade":           brc31JSONRoute(maxAdminJSONBody),
 	"GET /admin/doctor":              brc31JSONRoute(maxBRC31DefaultBody),
 	"PUT /admin/tx/{txid}":           brc31TxRoute(false),
 	"POST /admin/tx":                 brc31TxRoute(true),

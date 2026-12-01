@@ -1,3 +1,5 @@
+//go:build !windows
+
 package main
 
 import (
@@ -51,7 +53,7 @@ func walkTxFolderDataDir(dataDir string) (txFolderDirIdentity, error) {
 	if !filepath.IsAbs(dataDir) {
 		return txFolderDirIdentity{}, errors.New("refusing to work as root: node.data_dir must be an absolute path")
 	}
-	fd, err := unix.Open("/", unix.O_PATH|unix.O_NOFOLLOW|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	fd, err := unix.Open("/", txFolderPathOpenFlag|unix.O_NOFOLLOW|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return txFolderDirIdentity{}, fmt.Errorf("open node.data_dir root without following symlinks: %w", err)
 	}
@@ -96,11 +98,11 @@ func validateTxFolderAncestor(path string, stat *unix.Stat_t) error {
 }
 
 func openTxFolderDirComponent(parent int, name string) (int, error) {
-	return unix.Openat(parent, name, unix.O_PATH|unix.O_NOFOLLOW|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	return unix.Openat(parent, name, txFolderPathOpenFlag|unix.O_NOFOLLOW|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 }
 
 func verifyTxFolderDataDirIdentity(dataDir string, want txFolderDirIdentity) error {
-	fd, err := unix.Open(dataDir, unix.O_PATH|unix.O_NOFOLLOW|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	fd, err := unix.Open(dataDir, txFolderPathOpenFlag|unix.O_NOFOLLOW|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return fmt.Errorf("re-open node.data_dir after dropping privileges: %w", err)
 	}

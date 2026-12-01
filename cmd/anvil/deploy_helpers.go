@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -78,7 +79,7 @@ type deployHostOperations struct {
 	ensureUser     func(string, bool)
 	installBinary  func(string, string, []string)
 	unitPath       func(string) string
-	chownRecursive func(string, string)
+	chownRecursive func(string, string) error
 	chown          func(string, string)
 	run            func(string, ...string) error
 }
@@ -213,8 +214,17 @@ func atomicCopyFile(src, dst string, perm os.FileMode) error {
 	return nil
 }
 
-func chownRecursive(path, username string) {
-	_ = exec.Command("chown", "-R", username+":"+username, path).Run()
+func chownRecursive(path, username string) error {
+	return chownRecursiveWithRunner(path, username, func(name string, args ...string) error {
+		return exec.Command(name, args...).Run()
+	})
+}
+
+func chownRecursiveWithRunner(path, username string, runner func(string, ...string) error) error {
+	if err := runner("chown", "-R", username+":"+username, path); err != nil {
+		return errors.New("set data directory ownership")
+	}
+	return nil
 }
 
 func chown(path, username string) {

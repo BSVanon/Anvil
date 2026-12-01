@@ -102,6 +102,7 @@ func TestDeploySettingsExistingInstallIsWriteOnce(t *testing.T) {
 }
 
 func TestDeployGatewayRealWriteKeepsGatewaySuffix(t *testing.T) {
+	stubDeployOwnership(t, nil)
 	root := t.TempDir()
 	configDir := filepath.Join(root, "config")
 	if err := os.MkdirAll(configDir, 0755); err != nil {
@@ -122,6 +123,7 @@ func TestDeployGatewayRealWriteKeepsGatewaySuffix(t *testing.T) {
 }
 
 func TestDeployDataDirectoryAssignmentDrivesUnitAndPreflight(t *testing.T) {
+	stubDeployOwnership(t, nil)
 	root := t.TempDir()
 	configDir := filepath.Join(root, "config")
 	if err := os.MkdirAll(configDir, 0755); err != nil {

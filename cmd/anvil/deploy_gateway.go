@@ -328,7 +328,12 @@ func deployGatewayNode(node, configDir, dataDir, installDir, apiHost string, arg
 	tomlPath := filepath.Join(configDir, fmt.Sprintf("node-%s.toml", node))
 	writeGatewayConfigIfMissing(tomlPath, node, dataDir, configDir, apiHost, nodeName, args, dryRun)
 
-	chownRecursive(dataDir, "anvil")
+	if dryRun {
+		return
+	}
+	if err := deployHost.chownRecursive(dataDir, "anvil"); err != nil {
+		fatal(err.Error())
+	}
 }
 
 // writeGatewayConfigIfMissing is deployGatewayNode's config-writing step,

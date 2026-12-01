@@ -3,12 +3,16 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"flag"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/BSVanon/Anvil/internal/updatepolicy"
 )
 
 func TestAutomaticUnitFilesGolden(t *testing.T) {
@@ -19,7 +23,7 @@ After=network-online.target time-sync.target
 
 [Service]
 Type=oneshot
-ExecStart=/usr/local/bin/anvil upgrade auto run --delay 24h
+ExecStart=/usr/local/bin/anvil upgrade auto run --policy=desired
 TimeoutStartSec=infinity
 `
 	wantTimer := `[Timer]
@@ -31,7 +35,7 @@ Persistent=true
 [Install]
 WantedBy=timers.target
 `
-	if got := renderAutoService(24 * time.Hour); got != wantService {
+	if got := renderAutoService(); got != wantService {
 		t.Fatalf("service unit:\n%s\nwant:\n%s", got, wantService)
 	}
 	if got := renderAutoTimer(); got != wantTimer {
@@ -41,6 +45,63 @@ WantedBy=timers.target
 		if strings.Contains(wantService, forbidden) {
 			t.Fatalf("service contains forbidden %q", forbidden)
 		}
+	}
+}
+
+func TestRenderedPolicyMarkerFailsClosedWithLegacyRunFlags(t *testing.T) {
+	service := renderAutoService()
+	wantLine := "ExecStart=/usr/local/bin/anvil upgrade auto run --policy=desired"
+	var execLine string
+	for _, line := range strings.Split(service, "\n") {
+		if strings.HasPrefix(line, "ExecStart=") {
+			execLine = line
+		}
+	}
+	if execLine != wantLine {
+		t.Fatalf("ExecStart=%q want=%q", execLine, wantLine)
+	}
+	legacy := flag.NewFlagSet("upgrade auto run", flag.ContinueOnError)
+	legacy.SetOutput(io.Discard)
+	legacy.Duration("delay", 24*time.Hour, "")
+	fields := strings.Fields(strings.TrimPrefix(execLine, "ExecStart="))
+	if len(fields) < 5 {
+		t.Fatalf("rendered ExecStart fields=%v", fields)
+	}
+	if err := legacy.Parse(fields[4:]); err == nil {
+		t.Fatal("legacy run flags accepted the desired-policy marker")
+	}
+}
+
+func TestRunPolicyMarkerAcceptsOnlyDesired(t *testing.T) {
+	for _, test := range []struct {
+		value   string
+		present bool
+		valid   bool
+	}{
+		{"", false, true},
+		{"desired", true, true},
+		{"", true, false},
+		{"legacy", true, false},
+	} {
+		err := validateAutoPolicyMarker(test.value, test.present)
+		if (err == nil) != test.valid {
+			t.Fatalf("value=%q present=%v err=%v", test.value, test.present, err)
+		}
+	}
+}
+
+func TestAutomaticRunReturnsFailureExitCodeWhenObservationFails(t *testing.T) {
+	deps, _, now := automaticTestDeps(t)
+	targets, _, _ := scanRootAutoServiceTargets(deps)
+	writeTargetDesired(t, targets[0], updatepolicy.Desired{DelaySeconds: 1, Generation: 1, UpdatedAt: now.Unix()})
+	blocker := filepath.Join(deps.scope.Path, "observed-parent-is-file")
+	if err := os.WriteFile(blocker, []byte("block"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	deps.paths.observedPath = filepath.Join(blocker, "observed.json")
+	result := automaticPolicyRun(nil, deps)
+	if got := automaticRunExitCode(result); result.Result != "failed" || result.Message != "write observed state" || got != 1 {
+		t.Fatalf("result=%+v exit code=%d", result, got)
 	}
 }
 
@@ -57,12 +118,8 @@ func TestAutomaticDelayBounds(t *testing.T) {
 	}
 }
 
-func TestAutoOnUpdatesDelayClearsAttentionAndIsIdempotent(t *testing.T) {
+func TestAutoOnUpdatesDesiredStateAndKeepsUnitsEnabled(t *testing.T) {
 	deps, _, now := automaticTestDeps(t)
-	state := autoUpdateState{Version: autoStateVersion, NeedsAttention: &autoNeedsAttention{Reason: "repair me", At: formatAutoTime(*now)}}
-	if err := writeAutoUpdateState(deps.paths.statePath, state, nil); err != nil {
-		t.Fatal(err)
-	}
 	var calls []string
 	deps.systemctl = func(args ...string) (string, error) {
 		calls = append(calls, strings.Join(args, " "))
@@ -74,16 +131,14 @@ func TestAutoOnUpdatesDelayClearsAttentionAndIsIdempotent(t *testing.T) {
 	if _, err := enableAutomaticUpdates(48*time.Hour, deps); err != nil {
 		t.Fatal(err)
 	}
+	candidates, _ := readAutomaticPolicies(deps)
+	effective, ok := effectiveAutomaticPolicy(candidates)
+	if !ok || !effective.Desired.Enabled || effective.Desired.DelaySeconds != int64(48*time.Hour/time.Second) || effective.Desired.Generation != 2 || effective.Desired.UpdatedAt != now.Unix() {
+		t.Fatalf("effective=%+v ok=%v", effective, ok)
+	}
 	raw, err := os.ReadFile(filepath.Join(deps.paths.systemdDir, autoServiceName))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(raw), "--delay 48h") {
-		t.Fatalf("updated service = %s", raw)
-	}
-	gotState, err := readAutoUpdateState(deps.paths.statePath)
-	if err != nil || gotState.NeedsAttention != nil {
-		t.Fatalf("state=%+v err=%v", gotState, err)
+	if err != nil || strings.Contains(string(raw), "--delay") {
+		t.Fatalf("service=%q err=%v", raw, err)
 	}
 	wantCalls := []string{
 		"daemon-reload", "enable --now anvil_upgrade.timer",
@@ -94,18 +149,18 @@ func TestAutoOnUpdatesDelayClearsAttentionAndIsIdempotent(t *testing.T) {
 	}
 }
 
-func TestAutoOnRefusesWithoutCompiledKeys(t *testing.T) {
+func TestAutoOnRecordsPolicyWithoutCompiledKeys(t *testing.T) {
 	deps, _, _ := automaticTestDeps(t)
 	deps.hasKeys = func() error { return errors.New("no trusted release keys") }
-	if _, err := enableAutomaticUpdates(defaultAutoUpdateDelay, deps); err == nil || !strings.Contains(err.Error(), "compiled-in") {
-		t.Fatalf("error=%v", err)
+	if _, err := enableAutomaticUpdates(defaultAutoUpdateDelay, deps); err != nil {
+		t.Fatal(err)
 	}
-	if _, err := os.Stat(filepath.Join(deps.paths.systemdDir, autoServiceName)); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("unit unexpectedly written: %v", err)
+	if candidates, _ := readAutomaticPolicies(deps); len(candidates) != 1 || !candidates[0].Desired.Enabled {
+		t.Fatalf("candidates=%+v", candidates)
 	}
 }
 
-func TestAutoOffRemovesUnitsAndReportsRunningService(t *testing.T) {
+func TestAutoOffWritesDisabledPolicyAndLeavesUnitsEnabled(t *testing.T) {
 	deps, _, _ := automaticTestDeps(t)
 	if _, err := enableAutomaticUpdates(defaultAutoUpdateDelay, deps); err != nil {
 		t.Fatal(err)
@@ -113,62 +168,74 @@ func TestAutoOffRemovesUnitsAndReportsRunningService(t *testing.T) {
 	var calls []string
 	deps.systemctl = func(args ...string) (string, error) {
 		calls = append(calls, strings.Join(args, " "))
-		if len(args) > 1 && args[0] == "is-active" && args[1] == autoServiceName {
-			return "activating", nil
-		}
-		if len(args) > 0 && args[0] == "is-active" {
-			return "inactive", errors.New("inactive")
-		}
-		if len(args) > 0 && args[0] == "is-enabled" {
-			return "disabled", errors.New("disabled")
-		}
 		return "", nil
 	}
 	running, err := disableAutomaticUpdates(deps)
-	if err != nil || !running {
+	if err != nil || running {
 		t.Fatalf("running=%v err=%v", running, err)
 	}
 	for _, name := range []string{autoServiceName, autoTimerName} {
-		if _, err := os.Stat(filepath.Join(deps.paths.systemdDir, name)); !errors.Is(err, os.ErrNotExist) {
-			t.Fatalf("%s remains: %v", name, err)
+		if _, err := os.Stat(filepath.Join(deps.paths.systemdDir, name)); err != nil {
+			t.Fatalf("%s missing: %v", name, err)
 		}
 	}
-	want := []string{"is-active anvil_upgrade.service", "disable --now anvil_upgrade.timer", "daemon-reload", "is-active anvil_upgrade.timer", "is-enabled anvil_upgrade.timer"}
+	candidates, _ := readAutomaticPolicies(deps)
+	if len(candidates) != 1 || candidates[0].Desired.Enabled {
+		t.Fatalf("candidates=%+v", candidates)
+	}
+	want := []string{"daemon-reload", "enable --now anvil_upgrade.timer"}
 	if !reflect.DeepEqual(calls, want) {
 		t.Fatalf("calls=%v want=%v", calls, want)
 	}
 }
 
-func TestAutomaticStatusReadsUnitsStateAndSystemd(t *testing.T) {
+func TestRootPolicyGenerationSaturatesAtExactJSONLimit(t *testing.T) {
+	deps, _, now := automaticTestDeps(t)
+	targets, _, _ := scanRootAutoServiceTargets(deps)
+	writeTargetDesired(t, targets[0], updatepolicy.Desired{Enabled: true, DelaySeconds: 1, Generation: updatepolicy.MaxGeneration, UpdatedAt: now.Unix()})
+	got, err := writePolicyToTargets(targets, false, time.Second, now.UTC(), deps.scope)
+	if err != nil || got.Generation != updatepolicy.MaxGeneration || got.Enabled {
+		t.Fatalf("desired=%+v err=%v", got, err)
+	}
+}
+
+func TestAutomaticStatusReadsDesiredObservedAndTimerPresence(t *testing.T) {
 	deps, _, now := automaticTestDeps(t)
 	if err := os.MkdirAll(deps.paths.systemdDir, 0755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(deps.paths.systemdDir, autoServiceName), []byte(renderAutoService(36*time.Hour)), 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(deps.paths.systemdDir, autoServiceName), []byte(renderAutoService()), 0644); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(deps.paths.systemdDir, autoTimerName), []byte(renderAutoTimer()), 0644); err != nil {
 		t.Fatal(err)
 	}
-	state := autoUpdateState{Version: autoStateVersion, LastRun: &autoLastRun{At: formatAutoTime(*now), Result: "waiting", Release: "v3.7.1", Message: "delay"}}
-	if err := writeAutoUpdateState(deps.paths.statePath, state, nil); err != nil {
+	// The timer counts as installed only when enabled, as `systemctl
+	// enable` leaves it: linked from timers.target.wants.
+	wants := filepath.Join(deps.paths.systemdDir, "timers.target.wants")
+	if err := os.Mkdir(wants, 0755); err != nil {
 		t.Fatal(err)
 	}
-	deps.systemctl = func(args ...string) (string, error) {
-		joined := strings.Join(args, " ")
-		if strings.Contains(joined, "UnitFileState") {
-			return "enabled", nil
-		}
-		if strings.Contains(joined, "NextElapseUSecRealtime") {
-			return "2026-12-01T14:00:00Z", nil
-		}
-		return "", nil
+	if err := os.Symlink(filepath.Join(deps.paths.systemdDir, autoTimerName), filepath.Join(wants, autoTimerName)); err != nil {
+		t.Fatal(err)
+	}
+	targets, _, err := scanRootAutoServiceTargets(deps)
+	if err != nil || len(targets) != 1 {
+		t.Fatalf("targets=%v err=%v", targets, err)
+	}
+	desired := updatepolicy.Desired{Enabled: true, DelaySeconds: 36 * 3600, Generation: 3, UpdatedAt: now.Unix()}
+	if err := deps.scope.WriteDesired(targets[0].DataDir, desired, targets[0].UID, targets[0].GID, deps.now()); err != nil {
+		t.Fatal(err)
+	}
+	observed := updatepolicy.Observed{CheckedAt: now.Unix(), Effective: updatepolicy.Effective{Enabled: true, DelaySeconds: 36 * 3600, Generation: 3, SourceService: "anvil-a"}, PerService: map[string]string{"anvil-a": updatepolicy.ReasonValid}, Outcome: "waiting_delay", RunningVersion: deps.current, LatestVersion: "v3.7.1"}
+	if err := deps.scope.WriteObserved(deps.paths.observedPath, observed); err != nil {
+		t.Fatal(err)
 	}
 	status, err := automaticUpdateStatus(deps)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if status.Enabled == nil || !*status.Enabled || status.DelaySeconds != 36*3600 || status.NextRun == nil || *status.NextRun != "2026-12-01T14:00:00Z" {
+	if status.Desired == nil || !status.Desired.Enabled || status.Desired.DelaySeconds != 36*3600 || status.Observed == nil || status.Observed.Outcome != "waiting_delay" || !status.TimerInstalled || !status.EffectiveFromThisNode {
 		t.Fatalf("status=%+v", status)
 	}
 }
@@ -187,7 +254,7 @@ func TestAutomaticStatusJSONContractAndNulls(t *testing.T) {
 	if err := json.Unmarshal(raw, &fields); err != nil {
 		t.Fatal(err)
 	}
-	wantNames := []string{"enabled", "delay_seconds", "current_version", "next_run", "last_run", "last_installed", "skipped_releases", "needs_attention", "installing", "state_error", "timer_error"}
+	wantNames := []string{"desired", "desired_reason", "observed", "observed_reason", "effective_from_this_node", "timer_installed"}
 	if len(fields) != len(wantNames) {
 		t.Fatalf("JSON fields=%v", fields)
 	}
@@ -196,23 +263,22 @@ func TestAutomaticStatusJSONContractAndNulls(t *testing.T) {
 			t.Fatalf("missing JSON field %q", name)
 		}
 	}
-	for _, name := range []string{"next_run", "last_run", "last_installed", "needs_attention", "installing", "state_error", "timer_error"} {
-		if fields[name] != nil {
-			t.Fatalf("%s=%v want null", name, fields[name])
-		}
-	}
-	if skipped, ok := fields["skipped_releases"].([]any); !ok || len(skipped) != 0 {
-		t.Fatalf("skipped_releases=%T %v", fields["skipped_releases"], fields["skipped_releases"])
+	if fields["desired"] != nil || fields["observed"] != nil {
+		t.Fatalf("status fields=%v", fields)
 	}
 }
 
 func TestAutomaticStateAtomicPermissionsUnknownFieldsAndSkipLimit(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "nested", "state.json")
+	root := t.TempDir()
+	if err := os.Chmod(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, "nested", "state.json")
 	state := autoUpdateState{Version: autoStateVersion}
 	for i := 0; i < 25; i++ {
 		rememberSkipped(&state, "v3.7."+time.Unix(int64(i), 0).Format("05"), "test", time.Unix(int64(i), 0))
 	}
-	if err := writeAutoUpdateState(path, state, nil); err != nil {
+	if err := writeAutoUpdateState(path, state, updatepolicy.RootScope{Path: root, UID: os.Geteuid()}); err != nil {
 		t.Fatal(err)
 	}
 	info, err := os.Stat(path)
@@ -257,18 +323,20 @@ func TestAutomaticUnitNameIsOutsideEveryNodeUnitFilter(t *testing.T) {
 }
 
 func TestDeployAutoUpdateFlagAndDryRunChoice(t *testing.T) {
-	original := deployAutoUpdateEnableLocked
-	t.Cleanup(func() { deployAutoUpdateEnableLocked = original })
+	original := deployAutoUpdateConfigureLocked
+	t.Cleanup(func() { deployAutoUpdateConfigureLocked = original })
 	calls := 0
-	deployAutoUpdateEnableLocked = func() error { calls++; return nil }
-	enableDeployAutoUpdate(false, false)
-	enableDeployAutoUpdate(true, true)
+	var choices []bool
+	deployAutoUpdateConfigureLocked = func(_ []deployPlan, enabled bool) error { calls++; choices = append(choices, enabled); return nil }
+	configureDeployAutomaticUpdates(nil, false, true)
+	configureDeployAutomaticUpdates(nil, true, true)
 	if calls != 0 {
-		t.Fatalf("default-off/dry-run calls=%d", calls)
+		t.Fatalf("dry-run calls=%d", calls)
 	}
-	enableDeployAutoUpdate(true, false)
-	if calls != 1 {
-		t.Fatalf("enabled deploy calls=%d", calls)
+	configureDeployAutomaticUpdates(nil, false, false)
+	configureDeployAutomaticUpdates(nil, true, false)
+	if calls != 2 || !reflect.DeepEqual(choices, []bool{false, true}) {
+		t.Fatalf("deploy calls=%d choices=%v", calls, choices)
 	}
 	source, err := os.ReadFile("deploy.go")
 	if err != nil {
@@ -279,9 +347,9 @@ func TestDeployAutoUpdateFlagAndDryRunChoice(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !strings.Contains(string(optionsSource), `fs.BoolVar(&options.autoUpdate, "auto-update"`) ||
-		!strings.Contains(string(source), "enableDeployAutoUpdate(options.autoUpdate, true)") ||
-		!strings.Contains(string(source), "enableDeployAutoUpdate(options.autoUpdate, false)") {
-		t.Fatal("deploy does not wire --auto-update through dry-run and successful paths")
+		!strings.Contains(string(source), "configureDeployAutomaticUpdates(allPlans, options.autoUpdate, true)") ||
+		!strings.Contains(string(source), "configureDeployAutomaticUpdates(allPlans, options.autoUpdate, false)") {
+		t.Fatal("deploy does not configure the always-installed timer in both modes")
 	}
 }
 

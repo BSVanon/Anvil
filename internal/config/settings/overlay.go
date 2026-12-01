@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 
 	"github.com/BSVanon/Anvil/internal/sitesfile"
 )
@@ -256,15 +255,10 @@ func readOptional(path string) ([]byte, error) {
 
 func withLock(dataDir string, fn func() error) error {
 	path := filepath.Join(dataDir, lockFileName)
-	fd, err := syscall.Open(path, syscall.O_CREAT|syscall.O_EXCL|syscall.O_RDWR|syscall.O_CLOEXEC|syscall.O_NOFOLLOW, 0640)
-	created := err == nil
-	if err == syscall.EEXIST {
-		fd, err = syscall.Open(path, syscall.O_RDWR|syscall.O_CLOEXEC|syscall.O_NOFOLLOW, 0)
-	}
+	file, created, err := openSettingsLock(path)
 	if err != nil {
 		return fmt.Errorf("open settings lock: %w", err)
 	}
-	file := os.NewFile(uintptr(fd), path)
 	defer file.Close()
 	info, err := file.Stat()
 	if err != nil || !info.Mode().IsRegular() {
@@ -275,10 +269,10 @@ func withLock(dataDir string, fn func() error) error {
 			return fmt.Errorf("prepare settings lock: %w", err)
 		}
 	}
-	if err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX); err != nil {
+	if err := lockSettingsFile(file); err != nil {
 		return fmt.Errorf("lock settings: %w", err)
 	}
-	defer syscall.Flock(int(file.Fd()), syscall.LOCK_UN) //nolint:errcheck
+	defer unlockSettingsFile(file)
 	return fn()
 }
 
@@ -350,16 +344,4 @@ func setFileModeAndOwner(file metadataFile, ownerPath string, mode os.FileMode, 
 		return fmt.Errorf("set settings ownership: %w", err)
 	}
 	return nil
-}
-
-func fileOwner(path string) (int, int, error) {
-	info, err := os.Stat(path)
-	if err != nil {
-		return 0, 0, err
-	}
-	stat, ok := info.Sys().(*syscall.Stat_t)
-	if !ok {
-		return 0, 0, fmt.Errorf("unsupported file ownership metadata")
-	}
-	return int(stat.Uid), int(stat.Gid), nil
 }

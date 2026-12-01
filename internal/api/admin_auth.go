@@ -26,6 +26,7 @@ type AdminConfig struct {
 	RegistrationSitesFile string
 	GatewayAPIHost        string
 	UpgradeStatus         func() (any, error)
+	UpgradePatch          func(*bool, *int64) (any, error)
 	Restart               func()
 	TxFolder              string
 	DataDir               string

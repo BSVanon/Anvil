@@ -1,0 +1,176 @@
+package main
+
+import (
+	"os"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/BSVanon/Anvil/internal/updatepolicy"
+)
+
+// doctorAutoCheck is one doctor line. A Notice is printed as a warning and
+// is not counted as an issue.
+type doctorAutoCheck struct {
+	Name    string
+	Healthy bool
+	Notice  bool
+	Message string
+}
+
+func doctorAutomaticUpdateChecks(deps autoUpdateDeps, remediate bool) []doctorAutoCheck {
+	checks := make([]doctorAutoCheck, 0, 7)
+	if remediate {
+		if os.Geteuid() != 0 {
+			checks = append(checks, doctorAutoCheck{Name: "automatic-update remediation", Message: "root is required"})
+		} else {
+			checks = append(checks, doctorAutomaticUpdateRemediation(deps)...)
+		}
+	}
+	return append(checks, doctorAutomaticUpdateReport(deps)...)
+}
+
+// recordedOffMessage names what a migration did when it found desired state
+// but no scheduler units.
+const recordedOffMessage = "scheduler units were absent while desired state was present (an older release removes them on 'auto off'); " +
+	"automatic updates were recorded off; run 'sudo anvil upgrade auto on' to re-enable them"
+
+// doctorAutomaticUpdateRemediation runs the migration and names each node
+// that had no desired state, and an off choice it recorded.
+func doctorAutomaticUpdateRemediation(deps autoUpdateDeps) []doctorAutoCheck {
+	report, err := migrateAutomaticUpdatesReport(deps, nil)
+	var checks []doctorAutoCheck
+	if report.RecordedOff {
+		checks = append(checks, doctorAutoCheck{Name: "automatic-update remediation", Notice: true, Message: recordedOffMessage})
+	}
+	if len(report.Missing) > 0 {
+		checks = append(checks, doctorAutoCheck{Name: "automatic-update remediation", Notice: true, Message: missingDesiredMessage(report.Missing)})
+	}
+	if err != nil {
+		checks = append(checks, doctorAutoCheck{Name: "automatic-update remediation", Message: "unit migration failed"})
+	}
+	return checks
+}
+
+func doctorAutomaticUpdateReport(deps autoUpdateDeps) []doctorAutoCheck {
+	checks := make([]doctorAutoCheck, 0, 6)
+	unitsOK, unitsMessage, _ := automaticUnitsCondition(deps)
+	checks = append(checks, doctorAutoCheck{Name: "automatic-update units", Healthy: unitsOK, Message: unhealthyMessage(unitsOK, unitsMessage)})
+
+	judgments, judgeErr := judgeNodeUnits(deps)
+	candidates, reasons := policiesFromJudgments(deps, judgments, judgeErr)
+	desiredOK := len(reasons) > 0
+	for _, reason := range reasons {
+		if reason != updatepolicy.ReasonValid {
+			desiredOK = false
+		}
+	}
+	checks = append(checks, doctorAutoCheck{Name: "automatic-update desired state", Healthy: desiredOK, Message: desiredStateHealthMessage(desiredOK, reasons, judgments)})
+
+	observed, observedReason, _ := deps.scope.ReadObserved(deps.paths.observedPath)
+	now := deps.now().UTC()
+	observedOK := observedReason == "" && observed.CheckedAt <= now.Unix()+300 && now.Unix()-observed.CheckedAt < int64(2*time.Hour/time.Second)
+	checks = append(checks, doctorAutoCheck{Name: "automatic-update observation", Healthy: observedOK, Message: unhealthyMessage(observedOK, "root observation is missing, invalid, or stale")})
+
+	keyOK := deps.hasKeys() == nil
+	checks = append(checks, doctorAutoCheck{Name: "automatic-update trusted key", Healthy: keyOK, Message: unhealthyMessage(keyOK, "compiled trusted release key is missing")})
+
+	effective, haveEffective := effectiveAutomaticPolicy(candidates)
+	caughtUp := haveEffective && observedReason == ""
+	if caughtUp && (observed.Effective.Generation != effective.Desired.Generation || observed.Effective.SourceService != effective.Target.Service) {
+		caughtUp = now.Unix()-effective.Desired.UpdatedAt < int64(2*time.Hour/time.Second)
+	}
+	checks = append(checks, doctorAutoCheck{Name: "automatic-update generation", Healthy: caughtUp, Message: unhealthyMessage(caughtUp, "root observation has not caught up within two hours")})
+
+	agree := policiesAgree(candidates)
+	checks = append(checks, doctorAutoCheck{Name: "automatic-update node agreement", Healthy: agree, Message: unhealthyMessage(agree, "node desired-state files disagree")})
+	if message := automaticDropInsMessage(deps, judgments); message != "" {
+		checks = append(checks, doctorAutoCheck{Name: "automatic-update drop-ins", Notice: true, Message: message})
+	}
+	return checks
+}
+
+// automaticDropInsMessage names, as information, every drop-in systemd
+// reports for the scheduler units and the node units. A drop-in is accepted
+// whenever the values root relies on still match.
+func automaticDropInsMessage(deps autoUpdateDeps, judgments []nodeJudgment) string {
+	var parts []string
+	service, timer, err := inspectAutomaticUnits(deps)
+	if err == nil {
+		for _, unit := range []struct {
+			name string
+			info effectiveUnit
+		}{{autoServiceName, service.info}, {autoTimerName, timer.info}} {
+			if dropIns := strings.Fields(unit.info.DropInPaths); len(dropIns) != 0 {
+				parts = append(parts, unit.name+": "+strings.Join(dropIns, ", "))
+			}
+		}
+	}
+	for _, judgment := range judgments {
+		if len(judgment.DropIns) != 0 {
+			parts = append(parts, judgment.Service+".service: "+strings.Join(judgment.DropIns, ", "))
+		}
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return "systemd applies these drop-ins: " + strings.Join(parts, "; ")
+}
+
+func desiredStateHealthMessage(healthy bool, reasons map[string]string, judgments []nodeJudgment) string {
+	if healthy {
+		return ""
+	}
+	unitReasons := make(map[string]string, len(judgments))
+	for _, judgment := range judgments {
+		unitReasons[judgment.Service] = judgment.Reason
+	}
+	var nodes []string
+	for service, reason := range reasons {
+		if reason == updatepolicy.ReasonUnitUnrecognized && unitReasons[service] != "" {
+			nodes = append(nodes, service+" ("+reason+": "+nodeReasonMessage(unitReasons[service])+")")
+		} else if reason != updatepolicy.ReasonValid {
+			nodes = append(nodes, service+" ("+reason+")")
+		}
+	}
+	sort.Strings(nodes)
+	if len(nodes) == 0 {
+		return "node desired state is missing, unsafe, invalid, or unrecognized"
+	}
+	return "node desired state is missing, unsafe, invalid, or unrecognized: " + strings.Join(nodes, ", ")
+}
+
+func unhealthyMessage(healthy bool, message string) string {
+	if healthy {
+		return ""
+	}
+	return message
+}
+
+func policiesAgree(candidates []autoPolicyCandidate) bool {
+	if len(candidates) < 2 {
+		return true
+	}
+	first := candidates[0].Desired
+	for _, candidate := range candidates[1:] {
+		if candidate.Desired != first {
+			return false
+		}
+	}
+	return true
+}
+
+func printDoctorAutomaticUpdateChecks(deps autoUpdateDeps, remediate bool) int {
+	issues := 0
+	for _, check := range doctorAutomaticUpdateChecks(deps, remediate) {
+		if check.Healthy {
+			pass("%s", check.Name)
+		} else if check.Notice {
+			warn("%s: %s", check.Name, check.Message)
+		} else {
+			fail("%s: %s", check.Name, check.Message)
+			issues++
+		}
+	}
+	return issues
+}

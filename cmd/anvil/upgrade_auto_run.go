@@ -10,6 +10,7 @@ import (
 	"time"
 
 	anvilrelease "github.com/BSVanon/Anvil/internal/release"
+	"github.com/BSVanon/Anvil/internal/updatepolicy"
 	anvilversion "github.com/BSVanon/Anvil/internal/version"
 )
 
@@ -19,15 +20,18 @@ const (
 )
 
 type autoUpdatePaths struct {
-	systemdDir string
-	statePath  string
-	lockPath   string
+	systemdDir   string
+	statePath    string
+	lockPath     string
+	observedPath string
+	nodeDataDir  string
 }
 
 var productionAutoUpdatePaths = autoUpdatePaths{
-	systemdDir: "/etc/systemd/system",
-	statePath:  "/var/lib/anvil_upgrade/state.json",
-	lockPath:   "/run/anvil_upgrade.lock",
+	systemdDir:   "/etc/systemd/system",
+	statePath:    "/var/lib/anvil_upgrade/state.json",
+	lockPath:     "/run/anvil_upgrade.lock",
+	observedPath: "/run/anvil_upgrade/observed.json",
 }
 
 type autoLatestRelease struct {
@@ -40,6 +44,7 @@ type autoLatestRelease struct {
 
 type autoUpdateDeps struct {
 	paths            autoUpdatePaths
+	scope            updatepolicy.RootScope
 	now              func() time.Time
 	current          string
 	resolve          func() (autoLatestRelease, error)
@@ -48,9 +53,10 @@ type autoUpdateDeps struct {
 	upgrade          func(releaseTarget, bool, func() error, func(string)) (upgradeApplyResult, error)
 	lock             func(string) (func(), bool, error)
 	systemctl        func(...string) (string, error)
+	unitInfo         func(string) (effectiveUnit, error)
 	hasKeys          func() error
 	owner            func(string) error
-	writeState       func(string, autoUpdateState, func(string) error) error
+	writeState       func(string, autoUpdateState, updatepolicy.RootScope) error
 	mutationBoundary func(string)
 }
 
@@ -65,6 +71,7 @@ func productionAutoUpdateDeps() autoUpdateDeps {
 	artifactDeps := productionUpgradeArtifactDeps()
 	return autoUpdateDeps{
 		paths:   productionAutoUpdatePaths,
+		scope:   updatepolicy.SystemRootScope,
 		now:     time.Now,
 		current: anvilversion.Version,
 		resolve: resolveLatestAutoRelease,
@@ -97,6 +104,9 @@ func productionAutoUpdateDeps() autoUpdateDeps {
 		systemctl: func(args ...string) (string, error) {
 			out, err := execSystemctl(args...)
 			return strings.TrimSpace(string(out)), err
+		},
+		unitInfo: func(unit string) (effectiveUnit, error) {
+			return queryEffectiveUnit(unit, runSystemdShow)
 		},
 		hasKeys: func() error {
 			keys, err := anvilrelease.TrustedKeys()
@@ -329,7 +339,7 @@ func writeAutoState(deps autoUpdateDeps, state autoUpdateState) error {
 	if writer == nil {
 		writer = writeAutoUpdateState
 	}
-	return writer(deps.paths.statePath, state, deps.owner)
+	return writer(deps.paths.statePath, state, deps.scope)
 }
 
 func semverCompare(a, b string) (int, error) {

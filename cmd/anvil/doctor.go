@@ -384,6 +384,9 @@ func cmdDoctor(args []string) {
 	// ── 8. Self-healing checks (orphans, crash loops, version skew) ──
 	section("Self-Healing Checks")
 	issues += runSelfHealingChecksWithAPI(cfg.Node.DataDir, apiURL, fix, *yes, apiAvailable)
+	// After self-healing, so root's unit record covers any drop-in it just wrote.
+	section("Automatic Updates")
+	issues += printDoctorAutomaticUpdateChecks(productionAutoUpdateDeps(), *yes)
 
 	// ── Summary ──
 	fmt.Println()

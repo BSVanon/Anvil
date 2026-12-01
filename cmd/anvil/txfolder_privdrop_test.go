@@ -1,3 +1,5 @@
+//go:build !windows
+
 package main
 
 import (
@@ -87,7 +89,7 @@ func TestOpenTxFolderDirComponentRefusesSymlink(t *testing.T) {
 	if err := os.Symlink(filepath.Join(dir, "missing"), filepath.Join(dir, "link")); err != nil {
 		t.Fatal(err)
 	}
-	parent, err := unix.Open(dir, unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	parent, err := unix.Open(dir, txFolderPathOpenFlag|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

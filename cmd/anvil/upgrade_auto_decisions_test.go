@@ -9,12 +9,14 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/BSVanon/Anvil/internal/updatepolicy"
 )
 
 func TestAutoOnUsesLockAndClearsInstalling(t *testing.T) {
 	deps, _, now := automaticTestDeps(t)
 	marker := &autoInstalling{Release: "v3.7.1", From: "3.7.0", StartedAt: formatAutoTime(*now)}
-	if err := writeAutoUpdateState(deps.paths.statePath, autoUpdateState{Installing: marker}, nil); err != nil {
+	if err := writeAutoUpdateState(deps.paths.statePath, autoUpdateState{Installing: marker}, deps.scope); err != nil {
 		t.Fatal(err)
 	}
 	deps.lock = func(string) (func(), bool, error) { return func() {}, false, nil }
@@ -56,119 +58,26 @@ func TestAutoOnQuarantinesCorruptState(t *testing.T) {
 	}
 }
 
-func TestAutoOffPropagatesAndConfirmsSystemctlState(t *testing.T) {
-	makeUnits := func(t *testing.T, deps autoUpdateDeps) {
-		t.Helper()
-		if err := os.MkdirAll(deps.paths.systemdDir, 0755); err != nil {
-			t.Fatal(err)
-		}
-		for _, name := range []string{autoServiceName, autoTimerName} {
-			if err := os.WriteFile(filepath.Join(deps.paths.systemdDir, name), []byte("unit"), 0644); err != nil {
-				t.Fatal(err)
-			}
+func TestAutoOffKeepsAndEnablesUnits(t *testing.T) {
+	deps, _, _ := automaticTestDeps(t)
+	if _, err := enableAutomaticUpdates(defaultAutoUpdateDelay, deps); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := disableAutomaticUpdates(deps); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{autoServiceName, autoTimerName} {
+		if _, err := os.Stat(filepath.Join(deps.paths.systemdDir, name)); err != nil {
+			t.Fatalf("always-installed unit %s: %v", name, err)
 		}
 	}
-	t.Run("disable failure", func(t *testing.T) {
-		deps, _, _ := automaticTestDeps(t)
-		makeUnits(t, deps)
-		deps.systemctl = func(args ...string) (string, error) {
-			if args[0] == "disable" {
-				return "permission denied", errors.New("exit 1")
-			}
-			return "inactive", nil
-		}
-		if _, err := disableAutomaticUpdates(deps); err == nil || !strings.Contains(err.Error(), "permission denied") {
-			t.Fatalf("disable error=%v", err)
-		}
-	})
-	t.Run("confirmation failure", func(t *testing.T) {
-		deps, _, _ := automaticTestDeps(t)
-		makeUnits(t, deps)
-		deps.systemctl = func(args ...string) (string, error) {
-			if args[0] == "is-active" && args[1] == autoTimerName {
-				return "active", nil
-			}
-			return "", nil
-		}
-		if _, err := disableAutomaticUpdates(deps); err == nil || !strings.Contains(err.Error(), "still active") {
-			t.Fatalf("confirmation error=%v", err)
-		}
-	})
-	t.Run("missing unit is idempotent", func(t *testing.T) {
-		deps, _, _ := automaticTestDeps(t)
-		deps.systemctl = func(args ...string) (string, error) {
-			switch args[0] {
-			case "disable":
-				return "Unit anvil_upgrade.timer not loaded", errors.New("exit 1")
-			case "is-active":
-				return "inactive", errors.New("exit 3")
-			case "is-enabled":
-				return "not-found", errors.New("exit 1")
-			default:
-				return "", nil
-			}
-		}
-		if _, err := disableAutomaticUpdates(deps); err != nil {
-			t.Fatal(err)
-		}
-	})
-	t.Run("removed units on older systemd", func(t *testing.T) {
-		deps, _, _ := automaticTestDeps(t)
-		makeUnits(t, deps)
-		deps.systemctl = func(args ...string) (string, error) {
-			switch args[0] {
-			case "is-active":
-				return "inactive", errors.New("exit 3")
-			case "is-enabled":
-				return "Failed to get unit file state for anvil_upgrade.timer: No such file or directory", errors.New("exit 1")
-			default:
-				return "", nil
-			}
-		}
-		if _, err := disableAutomaticUpdates(deps); err != nil {
-			t.Fatal(err)
-		}
-	})
-	t.Run("a manager failure is not a missing unit", func(t *testing.T) {
-		busFailure := "Failed to connect to bus: No such file or directory"
-		for _, failing := range []string{"disable", "confirm"} {
-			deps, _, _ := automaticTestDeps(t)
-			makeUnits(t, deps)
-			deps.systemctl = func(args ...string) (string, error) {
-				switch {
-				case args[0] == "disable" && failing == "disable":
-					return busFailure, errors.New("exit 1")
-				case args[0] == "disable":
-					return "Failed to get unit file state for anvil_upgrade.timer: No such file or directory", errors.New("exit 1")
-				case args[0] == "daemon-reload", strings.Join(args, " ") == "is-active "+autoServiceName:
-					return "", nil
-				default:
-					return busFailure, errors.New("exit 1")
-				}
-			}
-			if _, err := disableAutomaticUpdates(deps); err == nil {
-				t.Fatalf("%s: auto off reported success without confirming the timer", failing)
-			}
-		}
-	})
-	t.Run("partial removal names remaining files", func(t *testing.T) {
-		deps, _, _ := automaticTestDeps(t)
-		servicePath := filepath.Join(deps.paths.systemdDir, autoServiceName)
-		if err := os.MkdirAll(filepath.Join(servicePath, "keeps-directory-nonempty"), 0755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(deps.paths.systemdDir, autoTimerName), []byte("unit"), 0644); err != nil {
-			t.Fatal(err)
-		}
-		deps.systemctl = func(...string) (string, error) { return "", nil }
-		_, err := disableAutomaticUpdates(deps)
-		if err == nil || !strings.Contains(err.Error(), autoServiceName) || !strings.Contains(err.Error(), "running this command again is safe") {
-			t.Fatalf("partial removal error=%v", err)
-		}
-	})
+	candidates, _ := readAutomaticPolicies(deps)
+	if len(candidates) != 1 || candidates[0].Desired.Enabled {
+		t.Fatalf("disabled candidates=%+v", candidates)
+	}
 }
 
-func TestStatusReportsStateAndTimerErrors(t *testing.T) {
+func TestStatusDoesNotCallSystemdOrReadLegacyState(t *testing.T) {
 	deps, _, _ := automaticTestDeps(t)
 	if err := os.MkdirAll(filepath.Dir(deps.paths.statePath), 0755); err != nil {
 		t.Fatal(err)
@@ -176,13 +85,14 @@ func TestStatusReportsStateAndTimerErrors(t *testing.T) {
 	if err := os.WriteFile(deps.paths.statePath, []byte("not json"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	deps.systemctl = func(...string) (string, error) { return "manager unavailable", errors.New("exit 1") }
+	calls := 0
+	deps.systemctl = func(...string) (string, error) { calls++; return "manager unavailable", errors.New("exit 1") }
 	status, err := automaticUpdateStatus(deps)
-	if err != nil || status.StateError == nil || !strings.Contains(*status.StateError, deps.paths.statePath) {
+	if err != nil || status.Desired != nil || status.DesiredReason != updatepolicy.ReasonMissing {
 		t.Fatalf("status=%+v err=%v", status, err)
 	}
-	if status.TimerError == nil || status.Enabled != nil || status.NextRun != nil {
-		t.Fatalf("timer status=%+v", status)
+	if calls != 0 {
+		t.Fatalf("status called systemd %d times", calls)
 	}
 }
 
@@ -200,11 +110,9 @@ func TestStatusParsesDefaultSystemdTimestampWithoutUnixOption(t *testing.T) {
 	}
 }
 
-func TestStatusTextIncludesReleaseAndEligibility(t *testing.T) {
-	eligible := "2026-11-29T12:00:00Z"
-	status := autoStatus{LastRun: &autoLastRun{
-		At: "2026-11-28T12:00:00Z", Result: "waiting", Release: "v3.7.1", EligibleAt: &eligible, Message: "delay",
-	}}
+func TestStatusTextIncludesGenerationAndOutcome(t *testing.T) {
+	status := updatepolicy.Status{Desired: &updatepolicy.Desired{Enabled: true, DelaySeconds: 86400, Generation: 4}, TimerInstalled: true,
+		Observed: &updatepolicy.Observed{CheckedAt: 1795867200, Outcome: "waiting_delay", RunningVersion: "3.7.0", PerService: map[string]string{}}}
 	readEnd, writeEnd, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
@@ -219,7 +127,7 @@ func TestStatusTextIncludesReleaseAndEligibility(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(output), "release v3.7.1") || !strings.Contains(string(output), "eligible at "+eligible) {
+	if !strings.Contains(string(output), "Generation: 4") || !strings.Contains(string(output), "waiting_delay") {
 		t.Fatalf("status output=%q", output)
 	}
 }
@@ -256,7 +164,7 @@ func TestInvalidMetadataTagIsQuotedEverywhere(t *testing.T) {
 func TestResolverFailurePreservesReleaseFailureState(t *testing.T) {
 	deps, _, now := automaticTestDeps(t)
 	want := &autoFailureState{Release: "v3.7.1", Count: 4, NextTryAt: formatAutoTime(now.Add(time.Hour))}
-	if err := writeAutoUpdateState(deps.paths.statePath, autoUpdateState{Failure: want}, nil); err != nil {
+	if err := writeAutoUpdateState(deps.paths.statePath, autoUpdateState{Failure: want}, deps.scope); err != nil {
 		t.Fatal(err)
 	}
 	deps.resolve = func() (autoLatestRelease, error) { return autoLatestRelease{}, errors.New("API offline") }
@@ -292,7 +200,7 @@ func TestSuccessfulOutcomesClearFailureState(t *testing.T) {
 			deps, release, now := automaticTestDeps(t)
 			deps = test.prepare(deps, release)
 			failure := &autoFailureState{Release: release.Target.tag, Count: 3, NextTryAt: formatAutoTime(now.Add(-time.Minute))}
-			if err := writeAutoUpdateState(deps.paths.statePath, autoUpdateState{Failure: failure}, nil); err != nil {
+			if err := writeAutoUpdateState(deps.paths.statePath, autoUpdateState{Failure: failure}, deps.scope); err != nil {
 				t.Fatal(err)
 			}
 			if got := runAutomaticUpdate(defaultAutoUpdateDelay, deps); got.Result != test.result {

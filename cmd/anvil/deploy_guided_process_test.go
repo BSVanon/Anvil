@@ -11,7 +11,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -49,7 +48,7 @@ func installGuidedTestHost(root string) {
 			appendGuidedTestLog(root, "binary", dst)
 		},
 		unitPath:       func(service string) string { return filepath.Join(systemdDir, service+".service") },
-		chownRecursive: func(string, string) {},
+		chownRecursive: func(string, string) error { return nil },
 		chown:          func(string, string) {},
 		run: func(name string, args ...string) error {
 			appendGuidedTestLog(root, "commands", strings.Join(append([]string{name}, args...), " "))
@@ -62,8 +61,8 @@ func installGuidedTestHost(root string) {
 		},
 	}
 	deployAcquireUpgradeLock = func(string) (func(), bool, error) { return func() {}, true, nil }
-	deployAutoUpdateEnableLocked = func() error {
-		appendGuidedTestLog(root, "auto-update", "enabled")
+	deployAutoUpdateConfigureLocked = func(_ []deployPlan, enabled bool) error {
+		appendGuidedTestLog(root, "auto-update", map[bool]string{true: "enabled", false: "disabled"}[enabled])
 		return nil
 	}
 }
@@ -114,7 +113,7 @@ func runGuidedProcess(t *testing.T, root string, environment map[string]string, 
 		cmd.Env = append(cmd.Env, key+"="+value)
 	}
 	if setsid {
-		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+		cmd.SysProcAttr = guidedProcessGroup()
 	}
 	out, runErr := cmd.CombinedOutput()
 	if ctx.Err() == context.DeadlineExceeded {
@@ -219,8 +218,9 @@ func TestGuidedAutoUpdateStaysOffWhenResolvedHealthFails(t *testing.T) {
 	if err == nil || !strings.Contains(out, "automatic updates were left off because 1 node(s) were unhealthy") {
 		t.Fatalf("unhealthy guided deploy did not fail closed: %v\n%s", err, out)
 	}
-	if _, markerErr := os.Stat(filepath.Join(root, "auto-update.log")); !os.IsNotExist(markerErr) {
-		t.Fatalf("automatic updates were enabled after failed health: %v", markerErr)
+	marker, markerErr := os.ReadFile(filepath.Join(root, "auto-update.log"))
+	if markerErr != nil || string(marker) != "disabled\n" {
+		t.Fatalf("automatic updates were not recorded disabled after failed health: marker=%q err=%v", marker, markerErr)
 	}
 }
 

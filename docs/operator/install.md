@@ -9,8 +9,9 @@ use that command for every later rollout.
 
 For a host with no terminal, put every guided answer in the environment and
 pass normal deployment settings after `--`. The `--set` flags apply before the
-first configuration is written, and `--auto-update` enables the existing
-signed automatic-upgrade timer after a healthy deployment.
+first configuration is written. The signed automatic-upgrade timer is always
+installed and enabled; `--auto-update` sets the initial desired policy to on
+after a healthy deployment. Without the flag, the initial policy is off.
 
 ```bash
 curl -fsSL <install-url> | sudo ANVIL_UNATTENDED=1 ANVIL_MODE=gateway ANVIL_API_HOST=… bash -s -- --set 'api.operator_keys=["<your-identity-key>"]' --set content.tx_folder=/var/lib/anvil/tx --auto-update
@@ -20,3 +21,75 @@ Replace `<your-identity-key>` with your own compressed identity public key (66
 hex characters). The identity WIF is never printed. Back up the `.env` file path reported by
 the guided flow. Gateway mode skips funding because it does not spend from its
 node wallet.
+
+## Automatic updates
+
+Use `sudo anvil upgrade auto on [--delay D]` or `off` to set one policy for all
+nodes on a host. The default delay is 24 hours and the allowed range is zero
+through 720 hours. The commands leave the root scheduler installed. Operators
+can make the same policy change for one node with `PATCH /admin/upgrade`, and
+can compare desired policy with the latest root observation through
+`GET /admin/upgrade` or `anvil upgrade auto status --json`.
+
+The newest valid desired file on the host wins, including its release delay.
+That policy can only enable or delay the signed-release upgrade path; a node
+cannot choose a command, download location, signing key, or binary. Deploying
+or redeploying a node records an off policy for that node unless
+`--auto-update` is given, and that newest file therefore becomes the host
+policy.
+
+Automatic updates recognize a unit by the values systemd actually runs it
+with, not by whether it has drop-ins. Root asks `systemctl show` for a fixed
+list of properties and compares them with the unit file it manages:
+
+- a node unit loads from that file with no pending `daemon-reload`, runs as
+  the user and group the file names with the file's commands, may write only
+  the data directory the file names, and has no bind mounts, root directory or
+  image, or temporary file systems;
+- the scheduler service runs the exact rendered command, as root, with no
+  command prefix;
+- the scheduler timer starts the scheduler service hourly and on no other
+  schedule.
+
+A drop-in is accepted when these values still match, wherever systemd finds
+it: per unit, by name prefix, or type-wide (`service.d`, `timer.d`), in any
+systemd unit directory, including runtime ones and those that `systemctl edit`
+or `systemctl set-property` create. The `private-tmp.conf` drop-in that
+`anvil doctor` writes is one such drop-in. `anvil doctor` lists every drop-in
+systemd applies to these units, as information. When a value differs, doctor
+names it. For a node unit, the root scheduler then ignores that node's policy,
+`auto on`, `auto off` and the migration write no policy for that node (and
+fail when no node is recognized), deploy reports the node, and its browser
+switch answers `unit_unrecognized`. For the scheduler service or timer,
+`auto on`, `auto off` and the migration fail (`auto off` still records the off
+policy first), deploy starts the nodes and then fails at its automatic-update
+step, and `sudo anvil upgrade` installs the new release but reports the
+refusal as a follow-up. A type-wide `service.d` drop-in also applies to the
+scheduler service, so one that sets `User` or changes `ExecStart` stops
+automatic updates.
+
+After rolling back to an older release, the newer scheduler unit fails
+harmlessly because the older binary does not recognize its policy marker. Run
+`sudo anvil upgrade auto on` or `sudo anvil upgrade auto off` with the older
+binary to restore that release's scheduler format. An older release's `off`
+removes the scheduler units, while this release's `auto off` keeps them. So
+when every node has a valid policy but neither form of the scheduler units is
+present, the next `sudo anvil upgrade` (or `sudo anvil doctor --yes`) treats that
+as an off choice: it records every node off, dated after every existing
+policy, restores the scheduler units, and doctor says what it did. Run
+`sudo anvil upgrade auto on` to turn updates back on. Deploy installs or
+confirms the scheduler units before it writes an on policy, so a deploy that
+fails partway cannot leave an on policy without its units. When only some
+nodes have a policy, as after an `auto on` that failed partway, each node
+without one is written off without overriding the others.
+
+Immediately after a self-upgrade, an observation's `running_version` is the
+version that started the upgrade. The next scheduled check records the newly
+running version.
+
+If a deployment requested automatic updates but a node fails its health check,
+deployment records the policy as off. `anvil doctor` checks scheduler
+installation, policy safety and agreement, observation freshness, trusted-key
+availability, and whether the observed generation has caught up. When it
+repairs a node with no desired policy, it writes that node off without
+overriding a valid policy on another node, and names each such node.

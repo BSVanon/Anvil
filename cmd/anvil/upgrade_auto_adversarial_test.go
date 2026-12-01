@@ -8,18 +8,19 @@ import (
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/release"
+	"github.com/BSVanon/Anvil/internal/updatepolicy"
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 )
 
 func TestPostInstallStateWriteFailureNeedsAttentionAndKeepsMarker(t *testing.T) {
 	deps, _, _ := automaticTestDeps(t)
 	writes := 0
-	deps.writeState = func(path string, state autoUpdateState, owner func(string) error) error {
+	deps.writeState = func(path string, state autoUpdateState, scope updatepolicy.RootScope) error {
 		writes++
 		if writes == 2 {
 			return errors.New("state filesystem became read-only")
 		}
-		return writeAutoUpdateState(path, state, owner)
+		return writeAutoUpdateState(path, state, scope)
 	}
 	deps.upgrade = func(_ releaseTarget, _ bool, before func() error, _ func(string)) (upgradeApplyResult, error) {
 		if err := before(); err != nil {
@@ -54,12 +55,12 @@ func TestTerminalWriteFailureNeedsAttentionForEveryPostApplyOutcome(t *testing.T
 		t.Run(test.name, func(t *testing.T) {
 			deps, _, _ := automaticTestDeps(t)
 			writes := 0
-			deps.writeState = func(path string, state autoUpdateState, owner func(string) error) error {
+			deps.writeState = func(path string, state autoUpdateState, scope updatepolicy.RootScope) error {
 				writes++
 				if writes == 2 {
 					return errors.New("terminal write failed")
 				}
-				return writeAutoUpdateState(path, state, owner)
+				return writeAutoUpdateState(path, state, scope)
 			}
 			deps.upgrade = func(_ releaseTarget, _ bool, before func() error, _ func(string)) (upgradeApplyResult, error) {
 				if err := before(); err != nil {
@@ -81,7 +82,7 @@ func TestTerminalWriteFailureNeedsAttentionForEveryPostApplyOutcome(t *testing.T
 
 func TestInstallingMarkerWriteFailurePreventsMutation(t *testing.T) {
 	deps, _, _ := automaticTestDeps(t)
-	deps.writeState = func(string, autoUpdateState, func(string) error) error { return errors.New("disk full") }
+	deps.writeState = func(string, autoUpdateState, updatepolicy.RootScope) error { return errors.New("disk full") }
 	mutated := false
 	deps.upgrade = func(_ releaseTarget, _ bool, before func() error, _ func(string)) (upgradeApplyResult, error) {
 		if err := before(); err != nil {
@@ -103,7 +104,7 @@ func TestBusyRunDoesNotReadOrWriteState(t *testing.T) {
 	}
 	deps.lock = func(string) (func(), bool, error) { return func() {}, false, nil }
 	writes := 0
-	deps.writeState = func(string, autoUpdateState, func(string) error) error { writes++; return nil }
+	deps.writeState = func(string, autoUpdateState, updatepolicy.RootScope) error { writes++; return nil }
 	got := runAutomaticUpdate(defaultAutoUpdateDelay, deps)
 	if got.Result != "busy" || writes != 0 {
 		t.Fatalf("outcome=%+v writes=%d", got, writes)

@@ -7,6 +7,7 @@ import (
 	"github.com/BSVanon/Anvil/internal/config"
 	"github.com/BSVanon/Anvil/internal/config/settings"
 	"github.com/BSVanon/Anvil/internal/gateway"
+	"github.com/BSVanon/Anvil/internal/updatepolicy"
 )
 
 func (rt *nodeRuntime) adminConfig() api.AdminConfig {
@@ -28,7 +29,20 @@ func (rt *nodeRuntime) adminConfig() api.AdminConfig {
 		RegistrationSitesFile: gateway.RegistrationFile(rt.cfg.Node.DataDir),
 		GatewayAPIHost:        rt.cfg.Gateway.APIHost,
 		UpgradeStatus: func() (any, error) {
-			return automaticUpdateStatus(productionAutoUpdateDeps())
+			deps := autoUpdateDepsProvider()
+			deps.paths.nodeDataDir = rt.cfg.Node.DataDir
+			return automaticUpdateStatus(deps)
+		},
+		UpgradePatch: func(enabled *bool, delay *int64) (any, error) {
+			deps := autoUpdateDepsProvider()
+			if _, err := automaticUpdateTarget(deps, rt.cfg.Node.DataDir); err != nil {
+				return nil, err
+			}
+			if _, err := updatepolicy.UpdateDesired(rt.cfg.Node.DataDir, enabled, delay, deps.now().UTC()); err != nil {
+				return nil, err
+			}
+			deps.paths.nodeDataDir = rt.cfg.Node.DataDir
+			return automaticUpdateStatus(deps)
 		},
 		Restart:              rt.requestRestart,
 		TxFolder:             rt.cfg.Content.TxFolder,

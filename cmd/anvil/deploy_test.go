@@ -1,9 +1,19 @@
 package main
 
 import (
+	"errors"
 	"strings"
 	"testing"
 )
+
+func TestRecursiveOwnershipFailureIsReported(t *testing.T) {
+	err := chownRecursiveWithRunner("/data", "daemon", func(string, ...string) error {
+		return errors.New("injected")
+	})
+	if err == nil || err.Error() != "set data directory ownership" {
+		t.Fatalf("err=%v", err)
+	}
+}
 
 func TestStatusURLForListenPreservesHostAndMapsWildcards(t *testing.T) {
 	tests := []struct {

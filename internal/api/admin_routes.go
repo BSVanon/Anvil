@@ -17,6 +17,7 @@ func (s *Server) registerAdminRoutes(register routeRegistrar) {
 	register("DELETE /admin/peers", http.HandlerFunc(s.handleAdminPeersRemove))
 	register("DELETE /admin/peers/{identity}", http.HandlerFunc(s.handleAdminPeersRemove))
 	register("GET /admin/upgrade", http.HandlerFunc(s.handleAdminUpgrade))
+	register("PATCH /admin/upgrade", http.HandlerFunc(s.handleAdminUpgradePatch))
 	register("GET /admin/doctor", http.HandlerFunc(s.handleAdminDoctor))
 	register("PUT /admin/tx/{txid}", http.HandlerFunc(s.handleAdminTxPut))
 	register("POST /admin/tx", http.HandlerFunc(s.handleAdminTxPost))

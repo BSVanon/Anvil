@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"strconv"
-	"strings"
 	"time"
 )
 
@@ -64,7 +63,7 @@ func cmdUpgradeAuto(args []string) {
 		fs := flag.NewFlagSet("upgrade auto status", flag.ExitOnError)
 		asJSON := fs.Bool("json", false, "print machine-readable status")
 		_ = fs.Parse(args[1:])
-		status, err := automaticUpdateStatus(deps)
+		status, err := automaticRootUpdateStatus(deps)
 		if err != nil {
 			fatal(err.Error())
 		}
@@ -72,24 +71,50 @@ func cmdUpgradeAuto(args []string) {
 	case "run":
 		fs := flag.NewFlagSet("upgrade auto run", flag.ExitOnError)
 		delay := fs.Duration("delay", defaultAutoUpdateDelay, "minimum release age before installation")
+		policy := fs.String("policy", "", "root policy source marker")
 		_ = fs.Parse(args[1:])
 		if err := validateAutoDelay(*delay); err != nil {
 			fatal(err.Error())
 		}
+		policySet := false
+		fs.Visit(func(current *flag.Flag) { policySet = policySet || current.Name == "policy" })
+		if err := validateAutoPolicyMarker(*policy, policySet); err != nil {
+			fatal(err.Error())
+		}
 		assertRoot()
-		result := runAutomaticUpdate(*delay, deps)
+		var legacyDelay *time.Duration
+		fs.Visit(func(current *flag.Flag) {
+			if current.Name == "delay" {
+				legacyDelay = delay
+			}
+		})
+		result := automaticPolicyRun(legacyDelay, deps)
 		fmt.Println(autoRunSummary(result))
-		if result.Result == "failed" || result.Result == "needs_attention" {
-			os.Exit(1)
+		if code := automaticRunExitCode(result); code != 0 {
+			commandExit(code)
 		}
 	default:
 		fatal("usage: anvil upgrade auto on|off|status|run")
 	}
 }
 
+func automaticRunExitCode(result autoRunResult) int {
+	if result.Result == "failed" || result.Result == "needs_attention" {
+		return 1
+	}
+	return 0
+}
+
 func validateAutoDelay(delay time.Duration) error {
 	if delay < 0 || delay > maxAutoUpdateDelay {
 		return fmt.Errorf("--delay must be between 0 and %s", formatAutoDelay(maxAutoUpdateDelay))
+	}
+	return nil
+}
+
+func validateAutoPolicyMarker(value string, present bool) error {
+	if present && value != "desired" {
+		return errors.New("--policy must be desired")
 	}
 	return nil
 }
@@ -101,14 +126,14 @@ func formatAutoDelay(delay time.Duration) string {
 	return delay.String()
 }
 
-func renderAutoService(delay time.Duration) string {
+func renderAutoService() string {
 	return "[Unit]\n" +
 		"Description=Anvil automatic update\n" +
 		"Wants=network-online.target time-sync.target\n" +
 		"After=network-online.target time-sync.target\n\n" +
 		"[Service]\n" +
 		"Type=oneshot\n" +
-		"ExecStart=/usr/local/bin/anvil upgrade auto run --delay " + formatAutoDelay(delay) + "\n" +
+		"ExecStart=/usr/local/bin/anvil upgrade auto run --policy=desired\n" +
 		"TimeoutStartSec=infinity\n"
 }
 
@@ -144,8 +169,8 @@ func enableAutomaticUpdatesLocked(delay time.Duration, deps autoUpdateDeps) (aut
 	if err := validateAutoDelay(delay); err != nil {
 		return result, err
 	}
-	if err := deps.hasKeys(); err != nil {
-		return result, fmt.Errorf("automatic updates require a compiled-in trusted release key: %w", err)
+	if err := ensureAutomaticUnitsReplaceable(deps); err != nil {
+		return result, err
 	}
 	state, err := readAutoUpdateState(deps.paths.statePath)
 	if err != nil {
@@ -164,91 +189,45 @@ func enableAutomaticUpdatesLocked(delay time.Duration, deps autoUpdateDeps) (aut
 	if err := writeAutoState(deps, state); err != nil {
 		return result, err
 	}
-	if err := writeAutoUnit(filepath.Join(deps.paths.systemdDir, autoServiceName), renderAutoService(delay), deps.owner); err != nil {
+	targets, _, err := scanRootAutoServiceTargets(deps)
+	if err != nil {
+		return result, fmt.Errorf("scan node units: %w", err)
+	}
+	if _, err := writePolicyToTargets(targets, true, delay, deps.now().UTC(), deps.scope); err != nil {
 		return result, err
 	}
-	if err := writeAutoUnit(filepath.Join(deps.paths.systemdDir, autoTimerName), renderAutoTimer(), deps.owner); err != nil {
+	if err := installAutomaticUpdateUnits(deps); err != nil {
 		return result, err
-	}
-	if _, err := deps.systemctl("daemon-reload"); err != nil {
-		return result, fmt.Errorf("systemctl daemon-reload: %w", err)
-	}
-	if _, err := deps.systemctl("enable", "--now", autoTimerName); err != nil {
-		return result, fmt.Errorf("enable automatic-update timer: %w", err)
 	}
 	return result, nil
 }
 
 func disableAutomaticUpdates(deps autoUpdateDeps) (bool, error) {
-	active, _ := deps.systemctl("is-active", autoServiceName)
-	disableOutput, disableErr := deps.systemctl("disable", "--now", autoTimerName)
-	if disableErr != nil && !isMissingSystemdUnit(disableOutput, autoTimerName) {
-		return false, fmt.Errorf("disable automatic-update timer: %s: %w", strings.TrimSpace(disableOutput), disableErr)
+	unlock, acquired, err := deps.lock(deps.paths.lockPath)
+	if err != nil {
+		return false, fmt.Errorf("take upgrade lock: %w", err)
 	}
-	var removeFailures []string
-	for _, name := range []string{autoServiceName, autoTimerName} {
-		if err := os.Remove(filepath.Join(deps.paths.systemdDir, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
-			removeFailures = append(removeFailures, fmt.Sprintf("%s: %v", name, err))
-		}
+	if !acquired {
+		return true, errors.New("an upgrade is running; run this again when it finishes")
 	}
-	if _, err := deps.systemctl("daemon-reload"); err != nil {
-		return false, fmt.Errorf("systemctl daemon-reload: %w", err)
+	defer unlock()
+	// Off is written even when the scheduler units are refused: the policy
+	// stops updates, and the refusal is still reported as a failure.
+	targets, _, err := scanRootAutoServiceTargets(deps)
+	if err != nil {
+		return false, fmt.Errorf("scan node units: %w", err)
 	}
-	if len(removeFailures) > 0 {
-		return false, partialAutoRemovalError(deps, strings.Join(removeFailures, "; "))
+	delay := defaultAutoUpdateDelay
+	if effective, ok := effectiveAutomaticPolicyFromTargets(targets, deps); ok {
+		delay = time.Duration(effective.Desired.DelaySeconds) * time.Second
 	}
-	timerActive, activeErr := deps.systemctl("is-active", autoTimerName)
-	if activeErr == nil && strings.TrimSpace(timerActive) != "inactive" {
-		return false, fmt.Errorf("automatic-update timer is still active (%s)", strings.TrimSpace(timerActive))
+	if _, err := writePolicyToTargets(targets, false, delay, deps.now().UTC(), deps.scope); err != nil {
+		return false, err
 	}
-	if activeErr != nil && !isInactiveSystemdUnit(timerActive, autoTimerName) {
-		return false, fmt.Errorf("confirm automatic-update timer is inactive: %s: %w", strings.TrimSpace(timerActive), activeErr)
+	if err := installAutomaticUpdateUnits(deps); err != nil {
+		return false, fmt.Errorf("desired policy is off, but scheduler reconciliation failed: %w", err)
 	}
-	timerEnabled, enabledErr := deps.systemctl("is-enabled", autoTimerName)
-	if enabledErr == nil && strings.TrimSpace(timerEnabled) != "disabled" {
-		return false, fmt.Errorf("automatic-update timer is still enabled (%s)", strings.TrimSpace(timerEnabled))
-	}
-	if enabledErr != nil && !isDisabledSystemdUnit(timerEnabled, autoTimerName) {
-		return false, fmt.Errorf("confirm automatic-update timer is disabled: %s: %w", strings.TrimSpace(timerEnabled), enabledErr)
-	}
-	return strings.TrimSpace(active) == "active" || strings.TrimSpace(active) == "activating", nil
-}
-
-// isMissingSystemdUnit recognizes each systemd's answer for a unit that does
-// not exist: newer versions print "not-found", while older ones (before about
-// 254) fail with "Failed to get unit file state for <unit>: No such file or
-// directory". A phrase counts only when the answer names the unit, so a manager
-// failure such as "Failed to connect to bus: No such file or directory" is never
-// taken for a missing unit.
-func isMissingSystemdUnit(output, unit string) bool {
-	lower := strings.ToLower(strings.TrimSpace(output))
-	if lower == "not-found" {
-		return true
-	}
-	if !strings.Contains(lower, strings.ToLower(unit)) {
-		return false
-	}
-	return strings.Contains(lower, "not found") || strings.Contains(lower, "not-found") || strings.Contains(lower, "not loaded") || strings.Contains(lower, "does not exist") || strings.Contains(lower, "no such file or directory")
-}
-
-func isInactiveSystemdUnit(output, unit string) bool {
-	lower := strings.ToLower(strings.TrimSpace(output))
-	return lower == "inactive" || lower == "unknown" || isMissingSystemdUnit(output, unit)
-}
-
-func isDisabledSystemdUnit(output, unit string) bool {
-	lower := strings.ToLower(strings.TrimSpace(output))
-	return lower == "disabled" || lower == "static" || isMissingSystemdUnit(output, unit)
-}
-
-func partialAutoRemovalError(deps autoUpdateDeps, detail string) error {
-	var remaining []string
-	for _, name := range []string{autoServiceName, autoTimerName} {
-		if _, err := os.Stat(filepath.Join(deps.paths.systemdDir, name)); err == nil {
-			remaining = append(remaining, name)
-		}
-	}
-	return fmt.Errorf("automatic-update unit removal was partial (%s); files remaining: %s; running this command again is safe", detail, strings.Join(remaining, ", "))
+	return false, nil
 }
 
 func writeAutoUnit(path, contents string, owner func(string) error) error {
@@ -296,16 +275,3 @@ func fatal(msg string) {
 var commandExit = os.Exit
 
 var deployAcquireUpgradeLock = acquireUpgradeLock
-
-var deployAutoUpdateEnableLocked = func() error {
-	_, err := enableAutomaticUpdatesLocked(defaultAutoUpdateDelay, productionAutoUpdateDeps())
-	return err
-}
-
-func enableDeployAutoUpdate(enabled, dryRun bool) {
-	if enabled && !dryRun {
-		if err := deployAutoUpdateEnableLocked(); err != nil {
-			fatal("enable automatic updates: " + err.Error())
-		}
-	}
-}

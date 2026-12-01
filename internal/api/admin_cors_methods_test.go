@@ -20,6 +20,7 @@ func TestAdminPreflightAllowsEveryAdminMethod(t *testing.T) {
 	cases := []struct{ method, path string }{
 		{http.MethodGet, "/admin/node"},
 		{http.MethodPatch, "/admin/settings"},
+		{http.MethodPatch, "/admin/upgrade"},
 		{http.MethodPost, "/admin/restart"},
 		{http.MethodDelete, "/admin/peers"},
 		{http.MethodPut, txPath},

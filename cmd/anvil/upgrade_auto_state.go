@@ -5,11 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"sort"
 	"time"
 
-	"github.com/BSVanon/Anvil/internal/fsutil"
+	"github.com/BSVanon/Anvil/internal/updatepolicy"
 )
 
 const autoStateVersion = 1
@@ -60,20 +59,6 @@ type autoUpdateState struct {
 	Failure         *autoFailureState    `json:"failure,omitempty"`
 }
 
-type autoStatus struct {
-	Enabled         *bool                `json:"enabled"`
-	DelaySeconds    int64                `json:"delay_seconds"`
-	CurrentVersion  string               `json:"current_version"`
-	NextRun         *string              `json:"next_run"`
-	LastRun         *autoLastRun         `json:"last_run"`
-	LastInstalled   *autoLastInstalled   `json:"last_installed"`
-	SkippedReleases []autoSkippedRelease `json:"skipped_releases"`
-	NeedsAttention  *autoNeedsAttention  `json:"needs_attention"`
-	Installing      *autoInstalling      `json:"installing"`
-	StateError      *string              `json:"state_error"`
-	TimerError      *string              `json:"timer_error"`
-}
-
 func readAutoUpdateState(path string) (autoUpdateState, error) {
 	state := autoUpdateState{Version: autoStateVersion, SkippedReleases: []autoSkippedRelease{}}
 	raw, err := os.ReadFile(path)
@@ -93,26 +78,14 @@ func readAutoUpdateState(path string) (autoUpdateState, error) {
 	return state, nil
 }
 
-func writeAutoUpdateState(path string, state autoUpdateState, owner func(string) error) error {
-	if err := writeAutoUpdateStateFile(path, state, owner); err != nil {
+func writeAutoUpdateState(path string, state autoUpdateState, scope updatepolicy.RootScope) error {
+	if err := writeAutoUpdateStateFile(path, state, scope); err != nil {
 		return fmt.Errorf("write automatic-update state %s: %w", path, err)
 	}
 	return nil
 }
 
-func writeAutoUpdateStateFile(path string, state autoUpdateState, owner func(string) error) error {
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		return fmt.Errorf("create state directory: %w", err)
-	}
-	if err := os.Chmod(dir, 0755); err != nil {
-		return err
-	}
-	if owner != nil {
-		if err := owner(dir); err != nil {
-			return fmt.Errorf("set state directory owner: %w", err)
-		}
-	}
+func writeAutoUpdateStateFile(path string, state autoUpdateState, scope updatepolicy.RootScope) error {
 	state.Version = autoStateVersion
 	if len(state.SkippedReleases) > 20 {
 		state.SkippedReleases = state.SkippedReleases[len(state.SkippedReleases)-20:]
@@ -122,46 +95,7 @@ func writeAutoUpdateStateFile(path string, state autoUpdateState, owner func(str
 		return err
 	}
 	raw = append(raw, '\n')
-	tmp, err := os.CreateTemp(dir, ".state-*")
-	if err != nil {
-		return err
-	}
-	tmpPath := tmp.Name()
-	remove := true
-	defer func() {
-		_ = tmp.Close()
-		if remove {
-			_ = os.Remove(tmpPath)
-		}
-	}()
-	if err := tmp.Chmod(0644); err != nil {
-		return err
-	}
-	if _, err := tmp.Write(raw); err != nil {
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if owner != nil {
-		if err := owner(tmpPath); err != nil {
-			return fmt.Errorf("set state file owner: %w", err)
-		}
-	}
-	if err := os.Rename(tmpPath, path); err != nil {
-		return err
-	}
-	remove = false
-	if err := fsutil.SyncDir(dir); err != nil {
-		if pathErr, ok := err.(*os.PathError); ok && pathErr.Op == "open" {
-			return fmt.Errorf("open state directory for sync: %w", err)
-		}
-		return fmt.Errorf("sync state directory: %w", err)
-	}
-	return nil
+	return scope.WriteRootFile(path, raw, 0644)
 }
 
 func rememberSkipped(state *autoUpdateState, release, reason string, now time.Time) {

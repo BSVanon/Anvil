@@ -2,11 +2,15 @@ package main
 
 import (
 	"errors"
+	"fmt"
+	"os"
+	"os/user"
 	"path/filepath"
 	"testing"
 	"time"
 
 	anvilrelease "github.com/BSVanon/Anvil/internal/release"
+	"github.com/BSVanon/Anvil/internal/updatepolicy"
 )
 
 func automaticTestDeps(t *testing.T) (autoUpdateDeps, *autoLatestRelease, *time.Time) {
@@ -18,12 +22,17 @@ func automaticTestDeps(t *testing.T) (autoUpdateDeps, *autoLatestRelease, *time.
 		ServerDate:  now,
 	}
 	root := t.TempDir()
+	if err := os.Chmod(root, 0700); err != nil {
+		t.Fatal(err)
+	}
 	deps := autoUpdateDeps{
 		paths: autoUpdatePaths{
-			systemdDir: filepath.Join(root, "systemd"),
-			statePath:  filepath.Join(root, "state", "state.json"),
-			lockPath:   filepath.Join(root, "upgrade.lock"),
+			systemdDir:   filepath.Join(root, "systemd"),
+			statePath:    filepath.Join(root, "state", "state.json"),
+			lockPath:     filepath.Join(root, "upgrade.lock"),
+			observedPath: filepath.Join(root, "run", "observed.json"),
 		},
+		scope:   updatepolicy.RootScope{Path: root, UID: os.Geteuid()},
 		now:     func() time.Time { return now },
 		current: "3.7.0",
 		resolve: func() (autoLatestRelease, error) {
@@ -39,6 +48,22 @@ func automaticTestDeps(t *testing.T) (autoUpdateDeps, *autoLatestRelease, *time.
 		hasKeys:   func() error { return nil },
 		owner:     nil,
 	}
+	account, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dataDir := filepath.Join(root, "data")
+	if err := os.MkdirAll(dataDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(deps.paths.systemdDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	unit := fmt.Sprintf("[Service]\nUser=%s\nReadWritePaths=%s\n", account.Username, dataDir)
+	if err := os.WriteFile(filepath.Join(deps.paths.systemdDir, "anvil-a.service"), []byte(unit), 0644); err != nil {
+		t.Fatal(err)
+	}
+	deps.unitInfo = newFakeSystemd(deps.paths.systemdDir).unitInfo
 	return deps, release, &now
 }
 
@@ -167,7 +192,7 @@ func TestAutomaticLockHeldIsBusy(t *testing.T) {
 func TestAutomaticSkipListPersistsUntilNewerLatest(t *testing.T) {
 	deps, release, now := automaticTestDeps(t)
 	state := autoUpdateState{Version: autoStateVersion, SkippedReleases: []autoSkippedRelease{{Release: release.Target.tag, Reason: "clean rollback", At: formatAutoTime(*now)}}}
-	if err := writeAutoUpdateState(deps.paths.statePath, state, nil); err != nil {
+	if err := writeAutoUpdateState(deps.paths.statePath, state, deps.scope); err != nil {
 		t.Fatal(err)
 	}
 	called := 0

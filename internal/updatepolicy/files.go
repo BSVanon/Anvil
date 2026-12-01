@@ -1,0 +1,146 @@
+//go:build linux || darwin
+
+package updatepolicy
+
+import (
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"time"
+)
+
+var (
+	ErrDataDirectoryBusy   = errors.New("node data directory busy")
+	ErrUnsafeDataDirectory = errors.New("node data directory is unsafe")
+	ErrUnsafeStatusDir     = errors.New("root status directory is unsafe")
+)
+
+// RootScope names the immutable, root-owned tree within which privileged
+// update-policy file operations are allowed. Production uses SystemRootScope;
+// tests use an isolated tree owned by the test process.
+type RootScope struct {
+	Path string
+	UID  int
+}
+
+var SystemRootScope = RootScope{Path: string(filepath.Separator), UID: 0}
+
+var rootWriteLockedHook func()
+
+func (scope RootScope) ReadDesired(dataDir string, ownerUID int, now time.Time) (Desired, string, error) {
+	dir, err := openScopedDir(scope, dataDir, ownerUID, false)
+	if err != nil {
+		return Desired{}, ReasonUnsafe, ErrUnsafeDataDirectory
+	}
+	defer dir.Close()
+	return readDesiredAt(dir, ownerUID, scope.UID, now)
+}
+
+// WriteDesired is the root-side writer. It uses one anchored directory
+// descriptor for locking, cleanup, creation, rename, and directory sync.
+func (scope RootScope) WriteDesired(dataDir string, desired Desired, uid, _ int, now time.Time) error {
+	if err := ValidateDesired(desired, now); err != nil {
+		return err
+	}
+	raw, err := json.Marshal(desired)
+	if err != nil {
+		return err
+	}
+	dir, err := openScopedDir(scope, dataDir, uid, false)
+	if err != nil {
+		return ErrUnsafeDataDirectory
+	}
+	defer dir.Close()
+	if err := lockDataDirUntil(dir, time.Now().Add(5*time.Second)); err != nil {
+		return err
+	}
+	defer unlockDataDir(dir)
+	if rootWriteLockedHook != nil {
+		rootWriteLockedHook()
+	}
+	cleanupDesiredTemps(dir)
+	return atomicWriteAt(dir, DesiredFileName, ".updates-", raw, 0644, scope.UID, -1)
+}
+
+// UpdateDesired is the daemon-side read/modify/write path. It keeps the
+// daemon's blocking advisory lock while anchoring all entry operations.
+func UpdateDesired(dataDir string, enabled *bool, delay *int64, now time.Time) (Desired, error) {
+	var updated Desired
+	dir, err := openDaemonDataDir(dataDir, os.Geteuid())
+	if err != nil {
+		return updated, ErrUnsafeDataDirectory
+	}
+	defer dir.Close()
+	if err := lockDataDir(dir); err != nil {
+		return updated, err
+	}
+	defer unlockDataDir(dir)
+
+	current, reason, _ := readDesiredAt(dir, os.Geteuid(), SystemRootScope.UID, now)
+	if reason != ReasonValid {
+		current = Desired{DelaySeconds: int64(24 * time.Hour / time.Second)}
+	}
+	if enabled != nil {
+		current.Enabled = *enabled
+	}
+	if delay != nil {
+		current.DelaySeconds = *delay
+	}
+	current.Generation = nextGeneration(current.Generation)
+	current.UpdatedAt = now.Unix()
+	if err := ValidateDesired(current, now); err != nil {
+		return updated, err
+	}
+	raw, err := json.Marshal(current)
+	if err != nil {
+		return updated, err
+	}
+	cleanupDesiredTemps(dir)
+	if err := atomicWriteAt(dir, DesiredFileName, ".updates-", raw, 0600, -1, -1); err != nil {
+		return updated, err
+	}
+	return current, nil
+}
+
+func nextGeneration(current uint64) uint64 {
+	if current >= MaxGeneration {
+		return MaxGeneration
+	}
+	return current + 1
+}
+
+func (scope RootScope) ReadObserved(path string) (Observed, string, error) {
+	raw, err := readRootFile(scope, path, 64<<10)
+	if errors.Is(err, os.ErrNotExist) {
+		return Observed{}, "observed_missing", nil
+	}
+	if err != nil {
+		return Observed{}, "observed_invalid", errors.New("observed state is unreadable")
+	}
+	observed, err := ParseObserved(raw)
+	if err != nil {
+		return Observed{}, "observed_invalid", err
+	}
+	return observed, "", nil
+}
+
+func (scope RootScope) WriteObserved(path string, observed Observed) error {
+	if _, ok := allowedOutcomes[observed.Outcome]; !ok {
+		return errors.New("invalid observed outcome")
+	}
+	raw, err := json.Marshal(observed)
+	if err != nil {
+		return err
+	}
+	return scope.WriteRootFile(path, raw, 0644)
+}
+
+func (scope RootScope) WriteRootFile(path string, raw []byte, mode os.FileMode) error {
+	dir, name, err := openRootFileParent(scope, path, true)
+	if err != nil {
+		return ErrUnsafeStatusDir
+	}
+	defer dir.Close()
+	return atomicWriteAt(dir, name, ".status-", raw, mode, scope.UID, -1)
+}

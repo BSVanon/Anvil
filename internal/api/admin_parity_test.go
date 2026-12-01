@@ -35,6 +35,7 @@ func TestAdminReadRoutesMatchTheirCLIDataProviders(t *testing.T) {
 		Settings: store, Mode: "gateway", Warnings: []string{"warning"},
 		RootSitesFile: root, OperatorSitesFile: operator, RegistrationSitesFile: registrations,
 		UpgradeStatus: func() (any, error) { return upgrade, nil },
+		UpgradePatch:  func(*bool, *int64) (any, error) { return upgrade, nil },
 	}})
 	settingsData, _ := store.Show()
 	sitesData, _ := srv.adminSiteEntries()
@@ -67,6 +68,15 @@ func TestAdminReadRoutesMatchTheirCLIDataProviders(t *testing.T) {
 			}
 		})
 	}
+	patch := tokenAdminRequest(srv, http.MethodPatch, "/admin/upgrade", "token", `{"enabled":true}`)
+	if patch.Code != http.StatusOK {
+		t.Fatalf("upgrade PATCH parity status=%d body=%s", patch.Code, patch.Body.String())
+	}
+	var patched any
+	if err := json.Unmarshal(patch.Body.Bytes(), &patched); err != nil || !reflect.DeepEqual(patched, jsonShape(t, upgrade)) {
+		t.Fatalf("upgrade PATCH data=%#v err=%v", patched, err)
+	}
+
 	node := tokenAdminRequest(srv, http.MethodGet, "/admin/node", "token", "")
 	var nodeData map[string]any
 	_ = json.Unmarshal(node.Body.Bytes(), &nodeData)

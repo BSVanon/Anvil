@@ -101,7 +101,7 @@ func deployWithOptions(options deployOptions) (result deployResult) {
 	}
 
 	if options.dryRun {
-		enableDeployAutoUpdate(options.autoUpdate, true)
+		configureDeployAutomaticUpdates(allPlans, options.autoUpdate, true)
 		fmt.Println("\n=== Dry run complete — no changes made ===")
 		return result
 	}
@@ -127,7 +127,7 @@ func deployWithOptions(options deployOptions) (result deployResult) {
 
 	// ── Post-flight health check ──
 	if options.skipHealth {
-		enableDeployAutoUpdate(options.autoUpdate, false)
+		configureDeployAutomaticUpdates(allPlans, options.autoUpdate, false)
 		fmt.Println("\n=== Deploy complete (health check skipped) ===")
 		return result
 	}
@@ -148,11 +148,12 @@ func deployWithOptions(options deployOptions) (result deployResult) {
 	}
 
 	if options.autoUpdate && unhealthy > 0 {
+		configureDeployAutomaticUpdates(allPlans, false, false)
 		fmt.Printf("deploy finished, but automatic updates were left off because %d node(s) were unhealthy; fix them, then run sudo anvil upgrade auto on\n", unhealthy)
 		commandExit(1)
 		return result
 	}
-	enableDeployAutoUpdate(options.autoUpdate, false)
+	configureDeployAutomaticUpdates(allPlans, options.autoUpdate, false)
 	fmt.Println("\n=== Deploy complete ===")
 	fmt.Println("Monitor: journalctl -u anvil-a -f")
 	fmt.Println("Doctor:  anvil doctor -config /etc/anvil/node-a.toml")
@@ -175,7 +176,9 @@ func preflight(node, configDir, dataDir string, dryRun bool) {
 		if err := os.MkdirAll(dir, 0755); err != nil {
 			fatal("create data dir " + dir + ": " + err.Error())
 		}
-		deployHost.chownRecursive(dir, "anvil")
+		if err := deployHost.chownRecursive(dir, "anvil"); err != nil {
+			fatal(err.Error())
+		}
 	}
 
 	// Ensure env file exists (with WIF)

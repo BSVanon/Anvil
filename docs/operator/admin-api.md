@@ -46,7 +46,8 @@ operation; it is not a request syntax.
 | `POST /admin/peers` | `{"pubkey":"...","mesh_url":"wss://...","overlay_url":"https://..."}`; 1 MiB | 200: the peer response fields above | 400, 409, 413, 503 | `anvil gateway peer add` |
 | `DELETE /admin/peers` | `{"pubkey":"..."}`; 1 MiB | 200: the peer response fields above | 400, 404, 409, 413, 503 | `anvil gateway peer remove` |
 | `DELETE /admin/peers/{identity}` | ignored, at most 1 MiB | 200: the peer response fields above | 400, 404, 409, 413, 503 | `anvil gateway peer remove` |
-| `GET /admin/upgrade` | — | 200: automatic-update status | 503 | `anvil upgrade auto status --json` |
+| `GET /admin/upgrade` | — | 200: `desired`, `desired_reason`, `observed`, `observed_reason`, `effective_from_this_node`, `timer_installed`, and `unit_reason` with `unit_unrecognized` | 503 | `anvil upgrade auto status --json` |
+| `PATCH /admin/upgrade` | `{"enabled"?:bool,"delay_seconds"?:int}`; at least one field, delay 0 through 2,592,000 | 200: the same document as GET | 400; 409 `{"error","message","reason"?}` with `unit_unrecognized`, `unit_changed` or `unit_unchecked`; 413; 503 | `anvil upgrade auto on|off` |
 | `GET /admin/doctor` | — | 200: `healthy`, `checks`, `config_warnings`, `runtime_warnings` | — | `anvil doctor --no-fix --json` |
 | `PUT /admin/tx/{txid}` | raw transaction bytes; `content.tx_folder_max_bytes` (100 MB by default), and 32 MiB over BRC-31 | 200: `txid`, `status` | 400, 409, 413, 429, 503 | `anvil txfolder add FILE` |
 | `POST /admin/tx` | `{"txs":["hex",...]}`; 128 MiB + 64 KiB JSON body, 1,000 items and 64 MiB decoded total; 32 MiB over BRC-31 | 200: array of `txid`, `status`; 403 after revocation also includes processed `results` | 400, 409, 413, 429, 503 | `anvil txfolder add FILE...` |
@@ -86,6 +87,49 @@ reports a rejected settings generation, and a restart brings the two back in lin
 `runtime_warnings` holds daemon-only findings. The route also includes `healthy`
 and `checks`.
 
+## Automatic updates
+
+The automatic-update scheduler stays installed whether the desired policy is
+enabled or disabled. `PATCH /admin/upgrade` changes only this node's desired
+policy. On a host with several nodes, the root scheduler uses the valid policy
+with the newest `updated_at`; a timestamp tie is resolved by service name.
+Root CLI `on` and `off` write one matching policy to every node on the host.
+
+The browser switch never judges unit files itself; it reports root's
+judgment. Every root command that checks units (deploy, `anvil upgrade` and
+its migration, `anvil doctor`, `auto on`, `auto off`, and each scheduled run)
+judges each node unit by the values systemd actually runs it with, as the
+[install guide](install.md) describes, so a drop-in that changes nothing
+relied on is accepted. Root records that judgment in the node's data
+directory as a root-owned `updates.unit.json`: the outcome and a fixed reason,
+the time, a fingerprint of the unit file and of each drop-in systemd reported,
+and the drop-in directories it considered. The node checks that record and
+that no unit file or drop-in has changed since. Otherwise `PATCH` answers 409
+and writes nothing, and `GET` reports the same code in `desired_reason`:
+
+- `unit_unrecognized`: root does not recognize the unit. `reason` (and
+  `unit_reason` in `GET`) names the value that differs, such as `User`, and
+  `anvil doctor` explains it. The root scheduler ignores that node's policy.
+- `unit_changed`: a unit file or drop-in changed after root's last check. Run
+  `sudo anvil doctor` so root checks the unit again.
+- `unit_unchecked`: root has no recorded check for this node. Run
+  `sudo anvil doctor`.
+
+The record shapes only these answers. Root never reads it back: each root
+command judges the unit from systemd again, so a changed record can affect
+nothing but this node's own API answers.
+
+`timer_installed` is the same in `GET` and in `anvil upgrade auto status
+--json`: both scheduler unit files are this release's and the timer is
+enabled. `anvil doctor` also checks what systemd reports for them.
+
+`desired` is null with a fixed `desired_reason` when this node's policy is
+missing, unsafe, or invalid. `observed` is null with an
+`observed_reason` when no readable root observation exists. Otherwise the
+observation reports the effective policy and source service, a fixed outcome,
+the running version, and the latest version when known. Error details remain
+in the root service journal.
+
 ## Transaction folder writes
 
 When `[content] tx_folder` is configured inside `node.data_dir`, the transaction
@@ -121,7 +165,7 @@ item already in progress completes after the revocation snapshot is published.
 
 These root-owned operations remain CLI-only:
 
-- `anvil upgrade` and `anvil upgrade auto on|off|run`
+- `anvil upgrade` and `anvil upgrade auto run`
 - `anvil identity export|import`
 - `anvil deploy`
 - `anvil overlay-migrate` and `anvil prune-ads` while the daemon is stopped

@@ -8,52 +8,96 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/BSVanon/Anvil/internal/updatepolicy"
 )
 
-func automaticUpdateStatus(deps autoUpdateDeps) (autoStatus, error) {
-	state, err := readAutoUpdateState(deps.paths.statePath)
-	var stateError *string
+// automaticUpdateStatus is the node's own view, for GET /admin/upgrade. It
+// never parses unit files: root's recorded judgment of this node's unit,
+// re-checked against the files, decides whether the node is recognized, and
+// a refusal is reported by its own cause (unit_unrecognized with root's
+// reason, unit_changed or unit_unchecked), never as desired_missing. With no
+// node data directory there is no node of its own to report, and the answer
+// is root's view.
+func automaticUpdateStatus(deps autoUpdateDeps) (updatepolicy.Status, error) {
+	if deps.paths.nodeDataDir == "" {
+		return automaticRootUpdateStatus(deps)
+	}
+	status := updatepolicy.Status{}
+	target, refusal := daemonNodeTarget(deps, deps.paths.nodeDataDir)
+	if refusal != nil {
+		status.DesiredReason, status.UnitReason = refusal.code, refusal.reason
+		finishAutomaticStatus(deps, &status, nil)
+		return status, nil
+	}
+	finishAutomaticStatus(deps, &status, &target)
+	return status, nil
+}
+
+// automaticRootUpdateStatus is root's view, for `anvil upgrade auto status`:
+// root judges every node unit from systemd, as each root path does.
+func automaticRootUpdateStatus(deps autoUpdateDeps) (updatepolicy.Status, error) {
+	status := updatepolicy.Status{}
+	targets, _, err := scanRootAutoServiceTargets(deps)
 	if err != nil {
-		message := err.Error()
-		stateError = &message
-		state = autoUpdateState{Version: autoStateVersion, SkippedReleases: []autoSkippedRelease{}}
+		return status, fmt.Errorf("scan node units: %w", err)
 	}
-	serviceRaw, serviceErr := os.ReadFile(filepath.Join(deps.paths.systemdDir, autoServiceName))
-	_, timerErr := os.Stat(filepath.Join(deps.paths.systemdDir, autoTimerName))
-	delay := int64(0)
-	if serviceErr == nil {
-		match := serviceDelayPattern.FindSubmatch(serviceRaw)
-		if len(match) == 2 {
-			if parsed, parseErr := time.ParseDuration(string(match[1])); parseErr == nil {
-				delay = int64(parsed / time.Second)
-			}
-		}
+	var selected *autoServiceTarget
+	if effective, ok := effectiveAutomaticPolicyFromTargets(targets, deps); ok {
+		selected = &effective.Target
+	} else if len(targets) > 0 {
+		selected = &targets[0]
 	}
-	unitState, unitErr := deps.systemctl("show", autoTimerName, "--property=UnitFileState", "--value")
-	nextValue, nextErr := deps.systemctl("show", autoTimerName, "--property=NextElapseUSecRealtime", "--value")
-	var enabled *bool
-	var next *string
-	var timerError *string
-	if unitErr != nil || nextErr != nil {
-		message := ""
-		if unitErr != nil {
-			message = fmt.Sprintf("query timer enablement: %v", unitErr)
+	if selected == nil {
+		status.DesiredReason = updatepolicy.ReasonUnitUnrecognized
+	}
+	finishAutomaticStatus(deps, &status, selected)
+	return status, nil
+}
+
+func finishAutomaticStatus(deps autoUpdateDeps, status *updatepolicy.Status, selected *autoServiceTarget) {
+	if selected != nil {
+		desired, reason, _ := deps.scope.ReadDesired(selected.DataDir, selected.UID, deps.now().UTC())
+		if reason == updatepolicy.ReasonValid {
+			status.Desired = &desired
 		} else {
-			message = fmt.Sprintf("query timer next run: %v", nextErr)
+			status.DesiredReason = reason
 		}
-		timerError = &message
-	} else {
-		value := serviceErr == nil && timerErr == nil && strings.TrimSpace(unitState) == "enabled"
-		enabled = &value
-		next = parseSystemdNextRun(nextValue)
 	}
-	return autoStatus{
-		Enabled:      enabled,
-		DelaySeconds: delay, CurrentVersion: deps.current, NextRun: next,
-		LastRun: state.LastRun, LastInstalled: state.LastInstalled,
-		SkippedReleases: newestSkippedFirst(state.SkippedReleases), NeedsAttention: state.NeedsAttention, Installing: state.Installing,
-		StateError: stateError, TimerError: timerError,
-	}, nil
+	observed, reason, _ := deps.scope.ReadObserved(deps.paths.observedPath)
+	if reason == "" {
+		status.Observed = &observed
+	} else {
+		status.ObservedReason = reason
+	}
+	if selected != nil && status.Observed != nil {
+		status.EffectiveFromThisNode = observed.Effective.SourceService == selected.Service
+	}
+	status.TimerInstalled = automaticTimerInstalled(deps.paths.systemdDir, deps.scope.UID)
+}
+
+// automaticTimerInstalled is the one timer_installed predicate for root's
+// status and the node's API: both scheduler files are this release's
+// renders, root-owned and writable by no one else, and the timer is enabled
+// (its timers.target.wants link points at the file). It reads files only,
+// so the node daemon evaluates it exactly as root does. Doctor's unit check
+// adds what only systemd can report.
+func automaticTimerInstalled(systemdDir string, rootUID int) bool {
+	timerPath := filepath.Join(systemdDir, autoTimerName)
+	service, serviceOK := readTrustedUnit(filepath.Join(systemdDir, autoServiceName), rootUID)
+	timer, timerOK := readTrustedUnit(timerPath, rootUID)
+	if !serviceOK || !timerOK || string(service) != renderAutoService() || string(timer) != renderAutoTimer() {
+		return false
+	}
+	link := filepath.Join(systemdDir, "timers.target.wants", autoTimerName)
+	target, err := os.Readlink(link)
+	if err != nil {
+		return false
+	}
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(filepath.Dir(link), target)
+	}
+	return filepath.Clean(target) == timerPath
 }
 
 func parseSystemdNextRun(value string) *string {
@@ -78,48 +122,25 @@ func parseSystemdNextRun(value string) *string {
 	return nil
 }
 
-func printAutomaticUpdateStatus(status autoStatus, asJSON bool) {
+func printAutomaticUpdateStatus(status updatepolicy.Status, asJSON bool) {
 	if asJSON {
 		raw, _ := json.MarshalIndent(status, "", "  ")
 		fmt.Println(string(raw))
 		return
 	}
-	if status.Enabled == nil {
-		fmt.Println("Automatic updates: unknown")
+	if status.Desired == nil {
+		fmt.Printf("Desired policy: unavailable (%s)\n", status.DesiredReason)
 	} else {
-		fmt.Printf("Automatic updates: %v\n", *status.Enabled)
+		fmt.Printf("Automatic updates: %v\n", status.Desired.Enabled)
+		fmt.Printf("Delay: %s\n", time.Duration(status.Desired.DelaySeconds)*time.Second)
+		fmt.Printf("Generation: %d\n", status.Desired.Generation)
 	}
-	fmt.Printf("Delay: %s\n", time.Duration(status.DelaySeconds)*time.Second)
-	fmt.Printf("Current version: %s\n", status.CurrentVersion)
-	if status.NextRun == nil {
-		fmt.Println("Next run: not scheduled")
+	fmt.Printf("Timer installed: %v\n", status.TimerInstalled)
+	if status.Observed == nil {
+		fmt.Printf("Observed policy: unavailable (%s)\n", status.ObservedReason)
 	} else {
-		fmt.Println("Next run: " + *status.NextRun)
-	}
-	if status.LastRun != nil {
-		eligible := "not applicable"
-		if status.LastRun.EligibleAt != nil {
-			eligible = *status.LastRun.EligibleAt
-		}
-		fmt.Printf("Last run: %s (%s), release %s, eligible at %s: %s\n", status.LastRun.At, status.LastRun.Result, status.LastRun.Release, eligible, status.LastRun.Message)
-	}
-	if status.LastInstalled != nil {
-		fmt.Printf("Last installed: %s at %s\n", status.LastInstalled.Release, status.LastInstalled.At)
-	}
-	for _, skipped := range status.SkippedReleases {
-		fmt.Printf("Skipped: %s at %s: %s\n", skipped.Release, skipped.At, skipped.Reason)
-	}
-	if status.NeedsAttention != nil {
-		fmt.Printf("Needs attention: %s at %s\nRun: sudo anvil upgrade auto on\n", status.NeedsAttention.Reason, status.NeedsAttention.At)
-	}
-	if status.Installing != nil {
-		fmt.Printf("Installing marker: %s from %s at %s\nRun anvil doctor, then: sudo anvil upgrade auto on\n", status.Installing.Release, status.Installing.From, status.Installing.StartedAt)
-	}
-	if status.StateError != nil {
-		fmt.Println("State error: " + *status.StateError)
-	}
-	if status.TimerError != nil {
-		fmt.Println("Timer error: " + *status.TimerError)
+		fmt.Printf("Last root check: %s (%s)\n", time.Unix(status.Observed.CheckedAt, 0).UTC().Format(time.RFC3339), status.Observed.Outcome)
+		fmt.Printf("Running version: %s\n", status.Observed.RunningVersion)
 	}
 }
 
