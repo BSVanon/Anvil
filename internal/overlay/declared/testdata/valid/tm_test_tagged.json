@@ -1,0 +1,32 @@
+{
+  "anvil_topic": 1,
+  "manager": "tm_test_tagged",
+  "service": "ls_test_tagged",
+  "version": "1.0.0",
+  "documentation": "Neutral tagged-neighbour records.",
+  "metadata": {"name": "Tagged test records", "shortDescription": "Neutral neighbour tags"},
+  "admission": {
+    "scan": "first_match",
+    "rules": [{
+      "name": "tagged_neighbour",
+      "script": {"op_return": {"safe": true, "fields_min": 1, "fields_max": 1}},
+      "captures": {"tag": {"from": {"field": 0}, "type": "utf8"}},
+      "checks": [{"op": "eq", "a": "tag", "str": "test_tag"}],
+      "admit": {"output": "offset", "offset": -1, "target_not_op_return": true}
+    }],
+    "spent_inputs": "remove"
+  },
+  "lookup": {
+    "record": ["tag"],
+    "indexes": [],
+    "selectors": [],
+    "combine": "and",
+    "require_selector": false,
+    "list_all": {"field": "list", "value": "all"},
+    "exclusive": [],
+    "order": {"mode": "admitted_asc"},
+    "legacy": {"metadata": "fields", "fields": [
+      {"name": "tag", "capture": "tag"}
+    ]}
+  }
+}

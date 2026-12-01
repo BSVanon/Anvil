@@ -1,0 +1,35 @@
+{
+  "anvil_topic": 1,
+  "manager": "tm_test_certificate",
+  "service": "ls_test_certificate",
+  "version": "1.0.0",
+  "documentation": "Neutral certificate records.",
+  "metadata": {"name": "Certificate test records", "shortDescription": "Neutral certificates"},
+  "admission": {
+    "scan": "all_outputs",
+    "rules": [{
+      "name": "verified_certificate",
+      "script": {"pushdrop": {"fields_min": 2, "fields_max": 2}},
+      "captures": {
+        "certificate": {"from": {"field": 0}, "type": "certificate"},
+        "signature": {"from": {"field": 1}, "type": "bytes"}
+      },
+      "checks": [{"op": "brc52_certificate", "a": "certificate"}],
+      "admit": {"output": "self"}
+    }],
+    "spent_inputs": "remove"
+  },
+  "lookup": {
+    "record": ["certificate"],
+    "indexes": [],
+    "selectors": [],
+    "combine": "and",
+    "require_selector": false,
+    "list_all": {"field": "list", "value": "all"},
+    "exclusive": [],
+    "order": {"mode": "admitted_desc"},
+    "legacy": {"metadata": "fields", "fields": [
+      {"name": "certificate", "capture": "certificate"}
+    ]}
+  }
+}

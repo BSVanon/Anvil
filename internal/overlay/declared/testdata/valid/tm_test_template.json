@@ -1,0 +1,39 @@
+{
+  "anvil_topic": 1,
+  "manager": "tm_test_template",
+  "service": "ls_test_template",
+  "version": "1.0.0",
+  "documentation": "Neutral deterministic template records.",
+  "metadata": {"name": "Template test records", "shortDescription": "Neutral template records"},
+  "admission": {
+    "scan": "all_outputs",
+    "rules": [{
+      "name": "hash_relation",
+      "script": {"template": {"parts": [
+        {"hex": "51"},
+        {"push": "public_key", "len": 33},
+        {"push": "public_key_hash", "len": 20}
+      ], "trailing": "none"}},
+      "captures": {
+        "public_key": {"from": {"slot": "public_key"}, "type": "pubkey"},
+        "public_key_hash": {"from": {"slot": "public_key_hash"}, "type": "bytes"},
+        "address": {"from": {"slot": "public_key_hash"}, "type": "p2pkh_address"}
+      },
+      "checks": [{"op": "hash160_eq", "a": "public_key", "b": "public_key_hash"}],
+      "admit": {"output": "self"}
+    }],
+    "spent_inputs": "remove"
+  },
+  "lookup": {
+    "record": ["public_key", "public_key_hash", "address"],
+    "indexes": [{"name": "by_address", "capture": "address", "mode": "exact"}],
+    "selectors": [{"field": "address", "type": "string", "index": "by_address", "match": "exact"}],
+    "combine": "and",
+    "require_selector": true,
+    "exclusive": [],
+    "order": {"mode": "index", "index": "by_address"},
+    "legacy": {"metadata": "fields", "fields": [
+      {"name": "address", "capture": "address"}
+    ]}
+  }
+}

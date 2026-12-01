@@ -1,0 +1,44 @@
+{
+  "anvil_topic": 1,
+  "manager": "tm_test_signed",
+  "service": "ls_test_signed",
+  "version": "1.0.0",
+  "documentation": "Neutral signed PushDrop records.",
+  "metadata": {"name": "Signed test records", "shortDescription": "Neutral signed records"},
+  "admission": {
+    "scan": "all_outputs",
+    "rules": [{
+      "name": "signed_record",
+      "script": {"pushdrop": {"fields_min": 3, "fields_max": 3}},
+      "captures": {
+        "identity": {"from": {"field": 0}, "type": "pubkey", "len": 33},
+        "payload": {"from": {"field": 1}, "type": "bytes"},
+        "signature": {"from": {"field": -1}, "type": "bytes"}
+      },
+      "checks": [{
+        "op": "brc42_signature",
+        "protocol": {"literal": [2, "test signed records"]},
+        "key_id": {"str": "1"},
+        "counterparty": {"capture": "identity"},
+        "data": {"fields": [0, -1]},
+        "signature": "signature",
+        "derived_key_equals_locking_key": true
+      }],
+      "admit": {"output": "self"}
+    }],
+    "spent_inputs": "remove"
+  },
+  "lookup": {
+    "record": ["identity", "payload"],
+    "indexes": [{"name": "by_identity", "capture": "identity", "mode": "exact"}],
+    "selectors": [{"field": "identity", "type": "string", "index": "by_identity", "match": "exact"}],
+    "combine": "and",
+    "require_selector": true,
+    "exclusive": [],
+    "order": {"mode": "admitted_desc"},
+    "legacy": {"metadata": "fields", "fields": [
+      {"name": "identity", "capture": "identity"},
+      {"name": "payload", "capture": "payload"}
+    ]}
+  }
+}

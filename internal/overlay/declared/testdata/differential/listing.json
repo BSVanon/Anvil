@@ -1,0 +1,2842 @@
+{
+ "schema": 1,
+ "pair": "listing",
+ "admission_fields": [
+  "protocol",
+  "tokenId",
+  "tick",
+  "amount",
+  "priceSats",
+  "payAddress",
+  "cancelPkhHex"
+ ],
+ "records": [
+  {
+   "id": "L1",
+   "txid": "1111111111111111111111111111111111111111111111111111111111111111",
+   "vout": 0,
+   "admitted_at": "2026-03-01T00:00:03Z",
+   "outputs": [
+    {
+     "script": [
+      "0063036f726451126170706c69636174696f6e2f6273762d3230004c757b2270223a226273762d3230222c226f70223a227472616e73666572222c22616d74223a2231303030222c226964223a22616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161615f30227d682097dfd76851bf465e8f715593b217714858bbe9570ff3bd5e33840a34e20ff0262102ba79df5f8ae7604a9830f03c7933028186aede0675a16f025dc4f8be8eec0382201008ce7480da41702918d1ec8e6849ba32b4d65b1e40dc669c31a1e6306b266c000014111111111111111111111111111111111111111122e8030000000000001976a91428672b084a32711ee267c1e61f49771784620e9f88ac615179547a75537a537a537a0079537a75527a527a7575615579008763567901c161517957795779210ac407f0e4bd44bfc207355a778b046225a7068fc59ee7eda43ad905aadbffc800206c266b30e6a1319c66dc401e5bd6b432ba49688eecd118297041da8074ce081059795679615679aa0079610079517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01007e81517a75615779567956795679567961537956795479577995939521414136d08c5ed2bf3ba048afe6dcaebafeffffffffffffffffffffffffffffff00517951796151795179970079009f63007952799367007968517a75517a75517a7561527a75517a517951795296a0630079527994527a75517a6853798277527982775379012080517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01205279947f7754537993527993013051797e527e54797e58797e527e53797e52797e57797e0079517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a756100795779ac517a75517a75517a75517a75517a75517a75517a75517a75517a7561517a75517a756169587951797e58797eaa577961007982775179517958947f7551790128947f77517a75517a75618777777777777777777767557951876351795779a9876957795779ac777777777777777767006868"
+     ],
+     "satoshis": 1
+    }
+   ]
+  },
+  {
+   "id": "L2",
+   "txid": "2222222222222222222222222222222222222222222222222222222222222222",
+   "vout": 0,
+   "admitted_at": "2026-03-01T00:00:02Z",
+   "outputs": [
+    {
+     "script": [
+      "0063036f726451126170706c69636174696f6e2f6273762d3230004c757b2270223a226273762d3230222c226f70223a227472616e73666572222c22616d74223a2231303030222c226964223a22626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262625f31227d682097dfd76851bf465e8f715593b217714858bbe9570ff3bd5e33840a34e20ff0262102ba79df5f8ae7604a9830f03c7933028186aede0675a16f025dc4f8be8eec0382201008ce7480da41702918d1ec8e6849ba32b4d65b1e40dc669c31a1e6306b266c000014222222222222222222222222222222222222222222e8030000000000001976a91428672b084a32711ee267c1e61f49771784620e9f88ac615179547a75537a537a537a0079537a75527a527a7575615579008763567901c161517957795779210ac407f0e4bd44bfc207355a778b046225a7068fc59ee7eda43ad905aadbffc800206c266b30e6a1319c66dc401e5bd6b432ba49688eecd118297041da8074ce081059795679615679aa0079610079517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01007e81517a75615779567956795679567961537956795479577995939521414136d08c5ed2bf3ba048afe6dcaebafeffffffffffffffffffffffffffffff00517951796151795179970079009f63007952799367007968517a75517a75517a7561527a75517a517951795296a0630079527994527a75517a6853798277527982775379012080517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01205279947f7754537993527993013051797e527e54797e58797e527e53797e52797e57797e0079517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a756100795779ac517a75517a75517a75517a75517a75517a75517a75517a75517a7561517a75517a756169587951797e58797eaa577961007982775179517958947f7551790128947f77517a75517a75618777777777777777777767557951876351795779a9876957795779ac777777777777777767006868"
+     ],
+     "satoshis": 1
+    }
+   ]
+  },
+  {
+   "id": "L3",
+   "txid": "3333333333333333333333333333333333333333333333333333333333333333",
+   "vout": 0,
+   "admitted_at": "2026-03-01T00:00:01Z",
+   "outputs": [
+    {
+     "script": [
+      "0063036f726451126170706c69636174696f6e2f6273762d323000387b2270223a226273762d3230222c226f70223a227472616e73666572222c22616d74223a2231303030222c227469636b223a22616263227d682097dfd76851bf465e8f715593b217714858bbe9570ff3bd5e33840a34e20ff0262102ba79df5f8ae7604a9830f03c7933028186aede0675a16f025dc4f8be8eec0382201008ce7480da41702918d1ec8e6849ba32b4d65b1e40dc669c31a1e6306b266c000014111111111111111111111111111111111111111122e8030000000000001976a91428672b084a32711ee267c1e61f49771784620e9f88ac615179547a75537a537a537a0079537a75527a527a7575615579008763567901c161517957795779210ac407f0e4bd44bfc207355a778b046225a7068fc59ee7eda43ad905aadbffc800206c266b30e6a1319c66dc401e5bd6b432ba49688eecd118297041da8074ce081059795679615679aa0079610079517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01007e81517a75615779567956795679567961537956795479577995939521414136d08c5ed2bf3ba048afe6dcaebafeffffffffffffffffffffffffffffff00517951796151795179970079009f63007952799367007968517a75517a75517a7561527a75517a517951795296a0630079527994527a75517a6853798277527982775379012080517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01205279947f7754537993527993013051797e527e54797e58797e527e53797e52797e57797e0079517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a756100795779ac517a75517a75517a75517a75517a75517a75517a75517a75517a7561517a75517a756169587951797e58797eaa577961007982775179517958947f7551790128947f77517a75517a75618777777777777777777767557951876351795779a9876957795779ac777777777777777767006868"
+     ],
+     "satoshis": 1
+    }
+   ]
+  },
+  {
+   "id": "L4",
+   "txid": "4444444444444444444444444444444444444444444444444444444444444444",
+   "vout": 0,
+   "admitted_at": "2026-03-01T00:00:00Z",
+   "outputs": [
+    {
+     "script": [
+      "0063036f726451126170706c69636174696f6e2f6273762d323000377b2270223a226273762d3230222c226f70223a227472616e73666572222c22616d74223a2231303030222c227469636b223a22c5bf227d682097dfd76851bf465e8f715593b217714858bbe9570ff3bd5e33840a34e20ff0262102ba79df5f8ae7604a9830f03c7933028186aede0675a16f025dc4f8be8eec0382201008ce7480da41702918d1ec8e6849ba32b4d65b1e40dc669c31a1e6306b266c000014111111111111111111111111111111111111111122e8030000000000001976a91428672b084a32711ee267c1e61f49771784620e9f88ac615179547a75537a537a537a0079537a75527a527a7575615579008763567901c161517957795779210ac407f0e4bd44bfc207355a778b046225a7068fc59ee7eda43ad905aadbffc800206c266b30e6a1319c66dc401e5bd6b432ba49688eecd118297041da8074ce081059795679615679aa0079610079517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01007e81517a75615779567956795679567961537956795479577995939521414136d08c5ed2bf3ba048afe6dcaebafeffffffffffffffffffffffffffffff00517951796151795179970079009f63007952799367007968517a75517a75517a7561527a75517a517951795296a0630079527994527a75517a6853798277527982775379012080517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01205279947f7754537993527993013051797e527e54797e58797e527e53797e52797e57797e0079517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a756100795779ac517a75517a75517a75517a75517a75517a75517a75517a75517a7561517a75517a756169587951797e58797eaa577961007982775179517958947f7551790128947f77517a75517a75618777777777777777777767557951876351795779a9876957795779ac777777777777777767006868"
+     ],
+     "satoshis": 1
+    }
+   ]
+  },
+  {
+   "id": "L5",
+   "txid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "vout": 0,
+   "admitted_at": "2026-03-01T00:00:05Z",
+   "outputs": [
+    {
+     "script": [
+      "0063036f726451126170706c69636174696f6e2f6273762d323000387b2270223a226273762d3230222c226f70223a227472616e73666572222c22616d74223a2231303030222c227469636b223a2258595a227d682097dfd76851bf465e8f715593b217714858bbe9570ff3bd5e33840a34e20ff0262102ba79df5f8ae7604a9830f03c7933028186aede0675a16f025dc4f8be8eec0382201008ce7480da41702918d1ec8e6849ba32b4d65b1e40dc669c31a1e6306b266c000014111111111111111111111111111111111111111122e8030000000000001976a91428672b084a32711ee267c1e61f49771784620e9f88ac615179547a75537a537a537a0079537a75527a527a7575615579008763567901c161517957795779210ac407f0e4bd44bfc207355a778b046225a7068fc59ee7eda43ad905aadbffc800206c266b30e6a1319c66dc401e5bd6b432ba49688eecd118297041da8074ce081059795679615679aa0079610079517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01007e81517a75615779567956795679567961537956795479577995939521414136d08c5ed2bf3ba048afe6dcaebafeffffffffffffffffffffffffffffff00517951796151795179970079009f63007952799367007968517a75517a75517a7561527a75517a517951795296a0630079527994527a75517a6853798277527982775379012080517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01205279947f7754537993527993013051797e527e54797e58797e527e53797e52797e57797e0079517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a756100795779ac517a75517a75517a75517a75517a75517a75517a75517a75517a7561517a75517a756169587951797e58797eaa577961007982775179517958947f7551790128947f77517a75517a75618777777777777777777767557951876351795779a9876957795779ac777777777777777767006868"
+     ],
+     "satoshis": 1
+    }
+   ]
+  },
+  {
+   "id": "L6",
+   "txid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "vout": 0,
+   "admitted_at": "2026-03-01T00:00:05Z",
+   "outputs": [
+    {
+     "script": [
+      "0063036f726451126170706c69636174696f6e2f6273762d323000387b2270223a226273762d3230222c226f70223a227472616e73666572222c22616d74223a2231303030222c227469636b223a2258595a227d682097dfd76851bf465e8f715593b217714858bbe9570ff3bd5e33840a34e20ff0262102ba79df5f8ae7604a9830f03c7933028186aede0675a16f025dc4f8be8eec0382201008ce7480da41702918d1ec8e6849ba32b4d65b1e40dc669c31a1e6306b266c000014111111111111111111111111111111111111111122e8030000000000001976a91428672b084a32711ee267c1e61f49771784620e9f88ac615179547a75537a537a537a0079537a75527a527a7575615579008763567901c161517957795779210ac407f0e4bd44bfc207355a778b046225a7068fc59ee7eda43ad905aadbffc800206c266b30e6a1319c66dc401e5bd6b432ba49688eecd118297041da8074ce081059795679615679aa0079610079517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01007e81517a75615779567956795679567961537956795479577995939521414136d08c5ed2bf3ba048afe6dcaebafeffffffffffffffffffffffffffffff00517951796151795179970079009f63007952799367007968517a75517a75517a7561527a75517a517951795296a0630079527994527a75517a6853798277527982775379012080517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01205279947f7754537993527993013051797e527e54797e58797e527e53797e52797e57797e0079517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a756100795779ac517a75517a75517a75517a75517a75517a75517a75517a75517a7561517a75517a756169587951797e58797eaa577961007982775179517958947f7551790128947f77517a75517a75618777777777777777777767557951876351795779a9876957795779ac777777777777777767006868"
+     ],
+     "satoshis": 1
+    }
+   ]
+  },
+  {
+   "id": "L7",
+   "txid": "7777777777777777777777777777777777777777777777777777777777777777",
+   "vout": 0,
+   "admitted_at": "",
+   "outputs": [
+    {
+     "script": [
+      "0063036f726451126170706c69636174696f6e2f6273762d323000387b2270223a226273762d3230222c226f70223a227472616e73666572222c22616d74223a2231303030222c227469636b223a22414243227d682097dfd76851bf465e8f715593b217714858bbe9570ff3bd5e33840a34e20ff0262102ba79df5f8ae7604a9830f03c7933028186aede0675a16f025dc4f8be8eec0382201008ce7480da41702918d1ec8e6849ba32b4d65b1e40dc669c31a1e6306b266c000014111111111111111111111111111111111111111122e8030000000000001976a91428672b084a32711ee267c1e61f49771784620e9f88ac615179547a75537a537a537a0079537a75527a527a7575615579008763567901c161517957795779210ac407f0e4bd44bfc207355a778b046225a7068fc59ee7eda43ad905aadbffc800206c266b30e6a1319c66dc401e5bd6b432ba49688eecd118297041da8074ce081059795679615679aa0079610079517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01007e81517a75615779567956795679567961537956795479577995939521414136d08c5ed2bf3ba048afe6dcaebafeffffffffffffffffffffffffffffff00517951796151795179970079009f63007952799367007968517a75517a75517a7561527a75517a517951795296a0630079527994527a75517a6853798277527982775379012080517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01205279947f7754537993527993013051797e527e54797e58797e527e53797e52797e57797e0079517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a756100795779ac517a75517a75517a75517a75517a75517a75517a75517a75517a7561517a75517a756169587951797e58797eaa577961007982775179517958947f7551790128947f77517a75517a75618777777777777777777767557951876351795779a9876957795779ac777777777777777767006868"
+     ],
+     "satoshis": 1
+    }
+   ]
+  }
+ ],
+ "cases": [
+  {
+   "id": "a-folded-tokenid-key",
+   "kind": "query",
+   "seed": [
+    "L1",
+    "L2",
+    "L3"
+   ],
+   "query": "{\"TokenId\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa_0\"}",
+   "compiled": {
+    "records": [
+     "L1"
+    ]
+   },
+   "declared": {
+    "records": [
+     "L1"
+    ]
+   }
+  },
+  {
+   "id": "a-duplicate-tokenid",
+   "kind": "query",
+   "seed": [
+    "L1",
+    "L2",
+    "L3"
+   ],
+   "query": "{\"tokenId\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb_1\",\"tokenId\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa_0\"}",
+   "compiled": {
+    "records": [
+     "L1"
+    ]
+   },
+   "declared": {
+    "records": [
+     "L1"
+    ]
+   }
+  },
+  {
+   "id": "a-folded-duplicate-tokenid",
+   "kind": "query",
+   "seed": [
+    "L1",
+    "L2",
+    "L3"
+   ],
+   "query": "{\"tokenId\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa_0\",\"TOKENID\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb_1\"}",
+   "compiled": {
+    "records": [
+     "L2"
+    ]
+   },
+   "declared": {
+    "records": [
+     "L2"
+    ]
+   }
+  },
+  {
+   "id": "a-kelvin-tick-key",
+   "kind": "query",
+   "seed": [
+    "L1",
+    "L2",
+    "L3"
+   ],
+   "query": "{\"ticK\":\"abc\"}",
+   "compiled": {
+    "records": [
+     "L3"
+    ]
+   },
+   "declared": {
+    "records": [
+     "L3"
+    ]
+   }
+  },
+  {
+   "id": "a-list-number",
+   "kind": "query",
+   "seed": [
+    "L1",
+    "L2",
+    "L3"
+   ],
+   "query": "{\"list\":5}",
+   "compiled": {
+    "refused": true
+   },
+   "declared": {
+    "refused": true
+   }
+  },
+  {
+   "id": "a-limit-null",
+   "kind": "query",
+   "seed": [
+    "L1",
+    "L2",
+    "L3"
+   ],
+   "query": "{\"limit\":null}",
+   "compiled": {
+    "records": [
+     "L1",
+     "L2",
+     "L3"
+    ]
+   },
+   "declared": {
+    "records": [
+     "L1",
+     "L2",
+     "L3"
+    ]
+   }
+  },
+  {
+   "id": "a-limit-fraction",
+   "kind": "query",
+   "seed": [
+    "L1",
+    "L2",
+    "L3"
+   ],
+   "query": "{\"limit\":5.0}",
+   "compiled": {
+    "refused": true
+   },
+   "declared": {
+    "refused": true
+   }
+  },
+  {
+   "id": "a-limit-exponent",
+   "kind": "query",
+   "seed": [
+    "L1",
+    "L2",
+    "L3"
+   ],
+   "query": "{\"limit\":1e2}",
+   "compiled": {
+    "refused": true
+   },
+   "declared": {
+    "refused": true
+   }
+  },
+  {
+   "id": "body-absent",
+   "kind": "query",
+   "seed": [
+    "L6",
+    "L5",
+    "L1",
+    "L2",
+    "L3",
+    "L4",
+    "L7"
+   ],
+   "query": "",
+   "compiled": {
+    "records": [
+     "L5",
+     "L6",
+     "L1",
+     "L2",
+     "L3",
+     "L4",
+     "L7"
+    ]
+   },
+   "declared": {
+    "records": [
+     "L5",
+     "L6",
+     "L1",
+     "L2",
+     "L3",
+     "L4",
+     "L7"
+    ]
+   }
+  },
+  {
+   "id": "body-null",
+   "kind": "query",
+   "seed": [
+    "L6",
+    "L5",
+    "L1",
+    "L2",
+    "L3",
+    "L4",
+    "L7"
+   ],
+   "query": "null",
+   "compiled": {
+    "records": [
+     "L5",
+     "L6",
+     "L1",
+     "L2",
+     "L3",
+     "L4",
+     "L7"
+    ]
+   },
+   "declared": {
+    "records": [
+     "L5",
+     "L6",
+     "L1",
+     "L2",
+     "L3",
+     "L4",
+     "L7"
+    ]
+   }
+  },
+  {
+   "id": "body-array",
+   "kind": "query",
+   "seed": [
+    "L6",
+    "L5",
+    "L1",
+    "L2",
+    "L3",
+    "L4",
+    "L7"
+   ],
+   "query": "[]",
+   "compiled": {
+    "refused": true
+   },
+   "declared": {
+    "refused": true
+   }
+  },
+  {
+   "id": "body-trailing-value",
+   "kind": "query",
+   "seed": [
+    "L6",
+    "L5",
+    "L1",
+    "L2",
+    "L3",
+    "L4",
+    "L7"
+   ],
+   "query": "{}{}",
+   "compiled": {
+    "refused": true
+   },
+   "declared": {
+    "refused": true
+   }
+  },
+  {
+   "id": "order-default",
+   "kind": "query",
+   "note": "admission time descending, ties by primary key, empty time last",
+   "seed": [
+    "L6",
+    "L5",
+    "L1",
+    "L2",
+    "L3",
+    "L4",
+    "L7"
+   ],
+   "query": "{}",
+   "compiled": {
+    "records": [
+     "L5",
+     "L6",
+     "L1",
+     "L2",
+     "L3",
+     "L4",
+     "L7"
+    ]
+   },
+   "declared": {
+    "records": [
+     "L5",
+     "L6",
+     "L1",
+     "L2",
+     "L3",
+     "L4",
+     "L7"
+    ]
+   }
+  },
+  {
+   "id": "order-same-second",
+   "kind": "query",
+   "seed": [
+    "L6",
+    "L5",
+    "L1",
+    "L2",
+    "L3",
+    "L4",
+    "L7"
+   ],
+   "query": "{\"tick\":\"XYZ\"}",
+   "compiled": {
+    "records": [
+     "L5",
+     "L6"
+    ]
+   },
+   "declared": {
+    "records": [
+     "L5",
+     "L6"
+    ]
+   }
+  },
+  {
+   "id": "order-same-second-offset",
+   "kind": "query",
+   "seed": [
+    "L6",
+    "L5",
+    "L1",
+    "L2",
+    "L3",
+    "L4",
+    "L7"
+   ],
+   "query": "{\"tick\":\"XYZ\",\"offset\":1}",
+   "compiled": {
+    "records": [
+     "L6"
+    ]
+   },
+   "declared": {
+    "records": [
+     "L6"
+    ]
+   }
+  },
+  {
+   "id": "order-same-second-limit",
+   "kind": "query",
+   "seed": [
+    "L6",
+    "L5",
+    "L1",
+    "L2",
+    "L3",
+    "L4",
+    "L7"
+   ],
+   "query": "{\"tick\":\"XYZ\",\"limit\":1}",
+   "compiled": {
+    "records": [
+     "L5"
+    ]
+   },
+   "declared": {
+    "records": [
+     "L5"
+    ]
+   }
+  },
+  {
+   "id": "limit-string",
+   "kind": "query",
+   "seed": [
+    "L6",
+    "L5",
+    "L1",
+    "L2",
+    "L3",
+    "L4",
+    "L7"
+   ],
+   "query": "{\"limit\":\"5\"}",
+   "compiled": {
+    "refused": true
+   },
+   "declared": {
+    "refused": true
+   }
+  },
+  {
+   "id": "limit-bool",
+   "kind": "query",
+   "seed": [
+    "L6",
+    "L5",
+    "L1",
+    "L2",
+    "L3",
+    "L4",
+    "L7"
+   ],
+   "query": "{\"limit\":true}",
+   "compiled": {
+    "refused": true
+   },
+   "declared": {
+    "refused": true
+   }
+  },
+  {
+   "id": "limit-negative",
+   "kind": "query",
+   "seed": [
+    "L6",
+    "L5",
+    "L1",
+    "L2",
+    "L3",
+    "L4",
+    "L7"
+   ],
+   "query": "{\"limit\":-1}",
+   "compiled": {
+    "records": [
+     "L5",
+     "L6",
+     "L1",
+     "L2",
+     "L3",
+     "L4",
+     "L7"
+    ]
+   },
+   "declared": {
+    "records": [
+     "L5",
+     "L6",
+     "L1",
+     "L2",
+     "L3",
+     "L4",
+     "L7"
+    ]
+   }
+  },
+  {
+   "id": "limit-negative-zero",
+   "kind": "query",
+   "seed": [
+    "L6",
+    "L5",
+    "L1",
+    "L2",
+    "L3",
+    "L4",
+    "L7"
+   ],
+   "query": "{\"limit\":-0}",
+   "compiled": {
+    "records": [
+     "L5",
+     "L6",
+     "L1",
+     "L2",
+     "L3",
+     "L4",
+     "L7"
+    ]
+   },
+   "declared": {
+    "records": [
+     "L5",
+     "L6",
+     "L1",
+     "L2",
+     "L3",
+     "L4",
+     "L7"
+    ]
+   }
+  },
+  {
+   "id": "limit-zero",
+   "kind": "query",
+   "seed": [
+    "L6",
+    "L5",
+    "L1",
+    "L2",
+    "L3",
+    "L4",
+    "L7"
+   ],
+   "query": "{\"limit\":0}",
+   "compiled": {
+    "records": [
+     "L5",
+     "L6",
+     "L1",
+     "L2",
+     "L3",
+     "L4",
+     "L7"
+    ]
+   },
+   "declared": {
+    "records": [
+     "L5",
+     "L6",
+     "L1",
+     "L2",
+     "L3",
+     "L4",
+     "L7"
+    ]
+   }
+  },
+  {
+   "id": "limit-two",
+   "kind": "query",
+   "seed": [
+    "L6",
+    "L5",
+    "L1",
+    "L2",
+    "L3",
+    "L4",
+    "L7"
+   ],
+   "query": "{\"limit\":2}",
+   "compiled": {
+    "records": [
+     "L5",
+     "L6"
+    ]
+   },
+   "declared": {
+    "records": [
+     "L5",
+     "L6"
+    ]
+   }
+  },
+  {
+   "id": "limit-folded-key",
+   "kind": "query",
+   "seed": [
+    "L6",
+    "L5",
+    "L1",
+    "L2",
+    "L3",
+    "L4",
+    "L7"
+   ],
+   "query": "{\"Limit\":2}",
+   "compiled": {
+    "records": [
+     "L5",
+     "L6"
+    ]
+   },
+   "declared": {
+    "records": [
+     "L5",
+     "L6"
+    ]
+   }
+  },
+  {
+   "id": "limit-duplicate",
+   "kind": "query",
+   "seed": [
+    "L6",
+    "L5",
+    "L1",
+    "L2",
+    "L3",
+    "L4",
+    "L7"
+   ],
+   "query": "{\"limit\":2,\"limit\":3}",
+   "compiled": {
+    "records": [
+     "L5",
+     "L6",
+     "L1"
+    ]
+   },
+   "declared": {
+    "records": [
+     "L5",
+     "L6",
+     "L1"
+    ]
+   }
+  },
+  {
+   "id": "limit-overflow",
+   "kind": "query",
+   "seed": [
+    "L6",
+    "L5",
+    "L1",
+    "L2",
+    "L3",
+    "L4",
+    "L7"
+   ],
+   "query": "{\"limit\":9223372036854775808}",
+   "compiled": {
+    "refused": true
+   },
+   "declared": {
+    "refused": true
+   }
+  },
+  {
+   "id": "limit-max-int64",
+   "kind": "query",
+   "seed": [
+    "L6",
+    "L5",
+    "L1",
+    "L2",
+    "L3",
+    "L4",
+    "L7"
+   ],
+   "query": "{\"limit\":9223372036854775807}",
+   "compiled": {
+    "records": [
+     "L5",
+     "L6",
+     "L1",
+     "L2",
+     "L3",
+     "L4",
+     "L7"
+    ]
+   },
+   "declared": {
+    "records": [
+     "L5",
+     "L6",
+     "L1",
+     "L2",
+     "L3",
+     "L4",
+     "L7"
+    ]
+   }
+  },
+  {
+   "id": "limit-over-max",
+   "kind": "query",
+   "seed": [
+    "L6",
+    "L5",
+    "L1",
+    "L2",
+    "L3",
+    "L4",
+    "L7"
+   ],
+   "query": "{\"limit\":501}",
+   "compiled": {
+    "records": [
+     "L5",
+     "L6",
+     "L1",
+     "L2",
+     "L3",
+     "L4",
+     "L7"
+    ]
+   },
+   "declared": {
+    "records": [
+     "L5",
+     "L6",
+     "L1",
+     "L2",
+     "L3",
+     "L4",
+     "L7"
+    ]
+   }
+  },
+  {
+   "id": "offset-negative",
+   "kind": "query",
+   "seed": [
+    "L6",
+    "L5",
+    "L1",
+    "L2",
+    "L3",
+    "L4",
+    "L7"
+   ],
+   "query": "{\"offset\":-5}",
+   "compiled": {
+    "records": [
+     "L5",
+     "L6",
+     "L1",
+     "L2",
+     "L3",
+     "L4",
+     "L7"
+    ]
+   },
+   "declared": {
+    "records": [
+     "L5",
+     "L6",
+     "L1",
+     "L2",
+     "L3",
+     "L4",
+     "L7"
+    ]
+   }
+  },
+  {
+   "id": "offset-two-limit-two",
+   "kind": "query",
+   "seed": [
+    "L6",
+    "L5",
+    "L1",
+    "L2",
+    "L3",
+    "L4",
+    "L7"
+   ],
+   "query": "{\"offset\":2,\"limit\":2}",
+   "compiled": {
+    "records": [
+     "L1",
+     "L2"
+    ]
+   },
+   "declared": {
+    "records": [
+     "L1",
+     "L2"
+    ]
+   }
+  },
+  {
+   "id": "offset-last",
+   "kind": "query",
+   "seed": [
+    "L6",
+    "L5",
+    "L1",
+    "L2",
+    "L3",
+    "L4",
+    "L7"
+   ],
+   "query": "{\"offset\":6}",
+   "compiled": {
+    "records": [
+     "L7"
+    ]
+   },
+   "declared": {
+    "records": [
+     "L7"
+    ]
+   }
+  },
+  {
+   "id": "offset-at-end",
+   "kind": "query",
+   "seed": [
+    "L6",
+    "L5",
+    "L1",
+    "L2",
+    "L3",
+    "L4",
+    "L7"
+   ],
+   "query": "{\"offset\":7}",
+   "compiled": {
+    "records": []
+   },
+   "declared": {
+    "records": []
+   }
+  },
+  {
+   "id": "offset-past-10000",
+   "kind": "query",
+   "note": "offset past the end answers an empty page",
+   "seed": [
+    "L6",
+    "L5",
+    "L1",
+    "L2",
+    "L3",
+    "L4",
+    "L7"
+   ],
+   "query": "{\"offset\":10001}",
+   "compiled": {
+    "records": []
+   },
+   "declared": {
+    "records": []
+   }
+  },
+  {
+   "id": "offset-huge-exponent",
+   "kind": "query",
+   "seed": [
+    "L6",
+    "L5",
+    "L1",
+    "L2",
+    "L3",
+    "L4",
+    "L7"
+   ],
+   "query": "{\"offset\":1e400}",
+   "compiled": {
+    "refused": true
+   },
+   "declared": {
+    "refused": true
+   }
+  },
+  {
+   "id": "offset-null",
+   "kind": "query",
+   "seed": [
+    "L6",
+    "L5",
+    "L1",
+    "L2",
+    "L3",
+    "L4",
+    "L7"
+   ],
+   "query": "{\"offset\":null,\"limit\":1}",
+   "compiled": {
+    "records": [
+     "L5"
+    ]
+   },
+   "declared": {
+    "records": [
+     "L5"
+    ]
+   }
+  },
+  {
+   "id": "list-all-ignored",
+   "kind": "query",
+   "seed": [
+    "L6",
+    "L5",
+    "L1",
+    "L2",
+    "L3",
+    "L4",
+    "L7"
+   ],
+   "query": "{\"list\":\"all\",\"tokenId\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa_0\"}",
+   "compiled": {
+    "records": [
+     "L1"
+    ]
+   },
+   "declared": {
+    "records": [
+     "L1"
+    ]
+   }
+  },
+  {
+   "id": "list-null",
+   "kind": "query",
+   "seed": [
+    "L6",
+    "L5",
+    "L1",
+    "L2",
+    "L3",
+    "L4",
+    "L7"
+   ],
+   "query": "{\"list\":null}",
+   "compiled": {
+    "records": [
+     "L5",
+     "L6",
+     "L1",
+     "L2",
+     "L3",
+     "L4",
+     "L7"
+    ]
+   },
+   "declared": {
+    "records": [
+     "L5",
+     "L6",
+     "L1",
+     "L2",
+     "L3",
+     "L4",
+     "L7"
+    ]
+   }
+  },
+  {
+   "id": "empty-tokenid-uses-tick",
+   "kind": "query",
+   "seed": [
+    "L6",
+    "L5",
+    "L1",
+    "L2",
+    "L3",
+    "L4",
+    "L7"
+   ],
+   "query": "{\"tokenId\":\"\",\"tick\":\"ABC\"}",
+   "compiled": {
+    "records": [
+     "L3",
+     "L7"
+    ]
+   },
+   "declared": {
+    "records": [
+     "L3",
+     "L7"
+    ]
+   }
+  },
+  {
+   "id": "space-tokenid-wins",
+   "kind": "query",
+   "note": "tokenId is not trimmed",
+   "seed": [
+    "L6",
+    "L5",
+    "L1",
+    "L2",
+    "L3",
+    "L4",
+    "L7"
+   ],
+   "query": "{\"tokenId\":\" \",\"tick\":\"ABC\"}",
+   "compiled": {
+    "records": []
+   },
+   "declared": {
+    "records": []
+   }
+  },
+  {
+   "id": "tokenid-upper-value",
+   "kind": "query",
+   "seed": [
+    "L6",
+    "L5",
+    "L1",
+    "L2",
+    "L3",
+    "L4",
+    "L7"
+   ],
+   "query": "{\"tokenId\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA_0\"}",
+   "compiled": {
+    "records": [
+     "L1"
+    ]
+   },
+   "declared": {
+    "records": [
+     "L1"
+    ]
+   }
+  },
+  {
+   "id": "tokenid-number",
+   "kind": "query",
+   "seed": [
+    "L6",
+    "L5",
+    "L1",
+    "L2",
+    "L3",
+    "L4",
+    "L7"
+   ],
+   "query": "{\"tokenId\":5}",
+   "compiled": {
+    "refused": true
+   },
+   "declared": {
+    "refused": true
+   }
+  },
+  {
+   "id": "unknown-member",
+   "kind": "query",
+   "seed": [
+    "L6",
+    "L5",
+    "L1",
+    "L2",
+    "L3",
+    "L4",
+    "L7"
+   ],
+   "query": "{\"unknown\":[1]}",
+   "compiled": {
+    "records": [
+     "L5",
+     "L6",
+     "L1",
+     "L2",
+     "L3",
+     "L4",
+     "L7"
+    ]
+   },
+   "declared": {
+    "records": [
+     "L5",
+     "L6",
+     "L1",
+     "L2",
+     "L3",
+     "L4",
+     "L7"
+    ]
+   }
+  },
+  {
+   "id": "tick-trimmed",
+   "kind": "query",
+   "seed": [
+    "L6",
+    "L5",
+    "L1",
+    "L2",
+    "L3",
+    "L4",
+    "L7"
+   ],
+   "query": "{\"tick\":\"  abc  \"}",
+   "compiled": {
+    "records": [
+     "L3",
+     "L7"
+    ]
+   },
+   "declared": {
+    "records": [
+     "L3",
+     "L7"
+    ]
+   }
+  },
+  {
+   "id": "tick-ideographic-space",
+   "kind": "query",
+   "seed": [
+    "L6",
+    "L5",
+    "L1",
+    "L2",
+    "L3",
+    "L4",
+    "L7"
+   ],
+   "query": "{\"tick\":\"　abc\"}",
+   "compiled": {
+    "records": [
+     "L3",
+     "L7"
+    ]
+   },
+   "declared": {
+    "records": [
+     "L3",
+     "L7"
+    ]
+   }
+  },
+  {
+   "id": "tick-long-s",
+   "kind": "query",
+   "note": "strings.ToUpper maps long s to S",
+   "seed": [
+    "L6",
+    "L5",
+    "L1",
+    "L2",
+    "L3",
+    "L4",
+    "L7"
+   ],
+   "query": "{\"tick\":\"ſ\"}",
+   "compiled": {
+    "records": [
+     "L4"
+    ]
+   },
+   "declared": {
+    "records": [
+     "L4"
+    ]
+   }
+  },
+  {
+   "id": "tick-lower-s",
+   "kind": "query",
+   "seed": [
+    "L6",
+    "L5",
+    "L1",
+    "L2",
+    "L3",
+    "L4",
+    "L7"
+   ],
+   "query": "{\"tick\":\"s\"}",
+   "compiled": {
+    "records": [
+     "L4"
+    ]
+   },
+   "declared": {
+    "records": [
+     "L4"
+    ]
+   }
+  },
+  {
+   "id": "tick-kelvin",
+   "kind": "query",
+   "note": "strings.ToUpper keeps the Kelvin sign",
+   "seed": [
+    "L6",
+    "L5",
+    "L1",
+    "L2",
+    "L3",
+    "L4",
+    "L7"
+   ],
+   "query": "{\"tick\":\"K\"}",
+   "compiled": {
+    "records": []
+   },
+   "declared": {
+    "records": []
+   }
+  },
+  {
+   "id": "tick-number",
+   "kind": "query",
+   "seed": [
+    "L6",
+    "L5",
+    "L1",
+    "L2",
+    "L3",
+    "L4",
+    "L7"
+   ],
+   "query": "{\"tick\":5}",
+   "compiled": {
+    "refused": true
+   },
+   "declared": {
+    "refused": true
+   }
+  },
+  {
+   "id": "tick-wrong-type-then-valid",
+   "kind": "query",
+   "note": "a wrong-typed duplicate refuses the query even when a later duplicate is valid",
+   "seed": [
+    "L6",
+    "L5",
+    "L1",
+    "L2",
+    "L3",
+    "L4",
+    "L7"
+   ],
+   "query": "{\"tick\":5,\"tick\":\"ABC\"}",
+   "compiled": {
+    "refused": true
+   },
+   "declared": {
+    "refused": true
+   }
+  },
+  {
+   "id": "cancel-valid",
+   "kind": "query",
+   "seed": [
+    "L6",
+    "L5",
+    "L1",
+    "L2",
+    "L3",
+    "L4",
+    "L7"
+   ],
+   "query": "{\"cancelAddress\":\"147Us9aEq2PvBC5wobBJw1yEpQEbPKzssA\"}",
+   "compiled": {
+    "records": [
+     "L2"
+    ]
+   },
+   "declared": {
+    "records": [
+     "L2"
+    ]
+   }
+  },
+  {
+   "id": "cancel-padded",
+   "kind": "query",
+   "seed": [
+    "L6",
+    "L5",
+    "L1",
+    "L2",
+    "L3",
+    "L4",
+    "L7"
+   ],
+   "query": "{\"cancelAddress\":\"  147Us9aEq2PvBC5wobBJw1yEpQEbPKzssA \"}",
+   "compiled": {
+    "records": [
+     "L2"
+    ]
+   },
+   "declared": {
+    "records": [
+     "L2"
+    ]
+   }
+  },
+  {
+   "id": "cancel-long-s-key",
+   "kind": "query",
+   "seed": [
+    "L6",
+    "L5",
+    "L1",
+    "L2",
+    "L3",
+    "L4",
+    "L7"
+   ],
+   "query": "{\"cancelAddreſſ\":\"147Us9aEq2PvBC5wobBJw1yEpQEbPKzssA\"}",
+   "compiled": {
+    "records": [
+     "L2"
+    ]
+   },
+   "declared": {
+    "records": [
+     "L2"
+    ]
+   }
+  },
+  {
+   "id": "cancel-blank",
+   "kind": "query",
+   "seed": [
+    "L6",
+    "L5",
+    "L1",
+    "L2",
+    "L3",
+    "L4",
+    "L7"
+   ],
+   "query": "{\"cancelAddress\":\"   \"}",
+   "compiled": {
+    "records": [
+     "L5",
+     "L6",
+     "L1",
+     "L2",
+     "L3",
+     "L4",
+     "L7"
+    ]
+   },
+   "declared": {
+    "records": [
+     "L5",
+     "L6",
+     "L1",
+     "L2",
+     "L3",
+     "L4",
+     "L7"
+    ]
+   }
+  },
+  {
+   "id": "cancel-empty",
+   "kind": "query",
+   "seed": [
+    "L6",
+    "L5",
+    "L1",
+    "L2",
+    "L3",
+    "L4",
+    "L7"
+   ],
+   "query": "{\"cancelAddress\":\"\"}",
+   "compiled": {
+    "records": [
+     "L5",
+     "L6",
+     "L1",
+     "L2",
+     "L3",
+     "L4",
+     "L7"
+    ]
+   },
+   "declared": {
+    "records": [
+     "L5",
+     "L6",
+     "L1",
+     "L2",
+     "L3",
+     "L4",
+     "L7"
+    ]
+   }
+  },
+  {
+   "id": "cancel-null",
+   "kind": "query",
+   "seed": [
+    "L6",
+    "L5",
+    "L1",
+    "L2",
+    "L3",
+    "L4",
+    "L7"
+   ],
+   "query": "{\"cancelAddress\":null}",
+   "compiled": {
+    "records": [
+     "L5",
+     "L6",
+     "L1",
+     "L2",
+     "L3",
+     "L4",
+     "L7"
+    ]
+   },
+   "declared": {
+    "records": [
+     "L5",
+     "L6",
+     "L1",
+     "L2",
+     "L3",
+     "L4",
+     "L7"
+    ]
+   }
+  },
+  {
+   "id": "cancel-number",
+   "kind": "query",
+   "seed": [
+    "L6",
+    "L5",
+    "L1",
+    "L2",
+    "L3",
+    "L4",
+    "L7"
+   ],
+   "query": "{\"cancelAddress\":5}",
+   "compiled": {
+    "refused": true
+   },
+   "declared": {
+    "refused": true
+   }
+  },
+  {
+   "id": "cancel-not-address",
+   "kind": "query",
+   "seed": [
+    "L6",
+    "L5",
+    "L1",
+    "L2",
+    "L3",
+    "L4",
+    "L7"
+   ],
+   "query": "{\"cancelAddress\":\"notanaddress\"}",
+   "compiled": {
+    "refused": true
+   },
+   "declared": {
+    "refused": true
+   }
+  },
+  {
+   "id": "cancel-bad-checksum",
+   "kind": "query",
+   "seed": [
+    "L6",
+    "L5",
+    "L1",
+    "L2",
+    "L3",
+    "L4",
+    "L7"
+   ],
+   "query": "{\"cancelAddress\":\"147Us9aEq2PvBC5wobBJw1yEpQEbPKzss2\"}",
+   "compiled": {
+    "refused": true
+   },
+   "declared": {
+    "refused": true
+   }
+  },
+  {
+   "id": "cancel-other-version",
+   "kind": "query",
+   "seed": [
+    "L6",
+    "L5",
+    "L1",
+    "L2",
+    "L3",
+    "L4",
+    "L7"
+   ],
+   "query": "{\"cancelAddress\":\"midSACfDe3qAxJZZXA9gkwBZgPqJJUpy1w\"}",
+   "compiled": {
+    "refused": true
+   },
+   "declared": {
+    "refused": true
+   }
+  },
+  {
+   "id": "cancel-and-tick",
+   "kind": "query",
+   "seed": [
+    "L6",
+    "L5",
+    "L1",
+    "L2",
+    "L3",
+    "L4",
+    "L7"
+   ],
+   "query": "{\"cancelAddress\":\"12ZEw5Hcv1hTb6YUQJ69y1V7uhcoDz92PH\",\"tick\":\"ABC\"}",
+   "compiled": {
+    "records": [
+     "L3",
+     "L7"
+    ]
+   },
+   "declared": {
+    "records": [
+     "L3",
+     "L7"
+    ]
+   }
+  },
+  {
+   "id": "query-over-16k",
+   "kind": "query",
+   "seed": [
+    "L6",
+    "L5",
+    "L1",
+    "L2",
+    "L3",
+    "L4",
+    "L7"
+   ],
+   "query": [
+    "{\"tick\":\"ABC\",\"pad\":\"",
+    {
+     "repeat": "x",
+     "count": 17000
+    },
+    "\"}"
+   ],
+   "compiled": {
+    "records": [
+     "L3",
+     "L7"
+    ]
+   },
+   "declared": {
+    "refused": true
+   },
+   "bound": "query object over 16 KiB"
+  },
+  {
+   "id": "generated-no-selector",
+   "kind": "query",
+   "query": "{}",
+   "generate": {
+    "from": "L1",
+    "count": 100001
+   },
+   "compiled": {
+    "count": 100
+   },
+   "declared": {
+    "refused": true
+   },
+   "bound": "more than 100000 candidate records"
+  },
+  {
+   "id": "generated-folded-token",
+   "kind": "query",
+   "query": "{\"tokenId\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa_0\"}",
+   "generate": {
+    "from": "L1",
+    "count": 100001
+   },
+   "compiled": {
+    "count": 100
+   },
+   "declared": {
+    "refused": true
+   },
+   "bound": "more than 100000 candidate records"
+  },
+  {
+   "id": "generated-index-miss",
+   "kind": "query",
+   "note": "an exact index probe examines no record",
+   "query": "{\"tick\":\"NONE\"}",
+   "generate": {
+    "from": "L1",
+    "count": 100001
+   },
+   "compiled": {
+    "count": 0
+   },
+   "declared": {
+    "count": 0
+   }
+  },
+  {
+   "id": "fixture",
+   "kind": "admission",
+   "outputs": [
+    {
+     "script": [
+      "0063036f726451126170706c69636174696f6e2f6273762d3230004c767b2270223a226273762d3230222c226f70223a227472616e73666572222c22616d74223a223132303030222c226964223a22656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565655f30227d682097dfd76851bf465e8f715593b217714858bbe9570ff3bd5e33840a34e20ff0262102ba79df5f8ae7604a9830f03c7933028186aede0675a16f025dc4f8be8eec0382201008ce7480da41702918d1ec8e6849ba32b4d65b1e40dc669c31a1e6306b266c0000145e4b9e78ae774eaeadcf05bd06a0ffbe4272fd1122000e2707000000001976a91428672b084a32711ee267c1e61f49771784620e9f88ac615179547a75537a537a537a0079537a75527a527a7575615579008763567901c161517957795779210ac407f0e4bd44bfc207355a778b046225a7068fc59ee7eda43ad905aadbffc800206c266b30e6a1319c66dc401e5bd6b432ba49688eecd118297041da8074ce081059795679615679aa0079610079517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01007e81517a75615779567956795679567961537956795479577995939521414136d08c5ed2bf3ba048afe6dcaebafeffffffffffffffffffffffffffffff00517951796151795179970079009f63007952799367007968517a75517a75517a7561527a75517a517951795296a0630079527994527a75517a6853798277527982775379012080517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01205279947f7754537993527993013051797e527e54797e58797e527e53797e52797e57797e0079517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a756100795779ac517a75517a75517a75517a75517a75517a75517a75517a75517a7561517a75517a756169587951797e58797eaa577961007982775179517958947f7551790128947f77517a75517a75618777777777777777777767557951876351795779a9876957795779ac777777777777777767006868"
+     ],
+     "satoshis": 1
+    }
+   ],
+   "compiled": {
+    "admitted": [
+     0
+    ],
+    "fields": {
+     "0": {
+      "protocol": "bsv-21",
+      "tokenId": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee_0",
+      "amount": "12000",
+      "priceSats": 120000000,
+      "payAddress": "14gdcvFdXcbszV3h7Erve9Kxb9U4q8xCrd",
+      "cancelPkhHex": "5e4b9e78ae774eaeadcf05bd06a0ffbe4272fd11"
+     }
+    }
+   },
+   "declared": {
+    "admitted": [
+     0
+    ],
+    "fields": {
+     "0": {
+      "protocol": "bsv-21",
+      "tokenId": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee_0",
+      "amount": "12000",
+      "priceSats": 120000000,
+      "payAddress": "14gdcvFdXcbszV3h7Erve9Kxb9U4q8xCrd",
+      "cancelPkhHex": "5e4b9e78ae774eaeadcf05bd06a0ffbe4272fd11"
+     }
+    }
+   }
+  },
+  {
+   "id": "fixture-two-sats",
+   "kind": "admission",
+   "outputs": [
+    {
+     "script": [
+      "0063036f726451126170706c69636174696f6e2f6273762d3230004c767b2270223a226273762d3230222c226f70223a227472616e73666572222c22616d74223a223132303030222c226964223a22656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565655f30227d682097dfd76851bf465e8f715593b217714858bbe9570ff3bd5e33840a34e20ff0262102ba79df5f8ae7604a9830f03c7933028186aede0675a16f025dc4f8be8eec0382201008ce7480da41702918d1ec8e6849ba32b4d65b1e40dc669c31a1e6306b266c0000145e4b9e78ae774eaeadcf05bd06a0ffbe4272fd1122000e2707000000001976a91428672b084a32711ee267c1e61f49771784620e9f88ac615179547a75537a537a537a0079537a75527a527a7575615579008763567901c161517957795779210ac407f0e4bd44bfc207355a778b046225a7068fc59ee7eda43ad905aadbffc800206c266b30e6a1319c66dc401e5bd6b432ba49688eecd118297041da8074ce081059795679615679aa0079610079517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01007e81517a75615779567956795679567961537956795479577995939521414136d08c5ed2bf3ba048afe6dcaebafeffffffffffffffffffffffffffffff00517951796151795179970079009f63007952799367007968517a75517a75517a7561527a75517a517951795296a0630079527994527a75517a6853798277527982775379012080517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01205279947f7754537993527993013051797e527e54797e58797e527e53797e52797e57797e0079517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a756100795779ac517a75517a75517a75517a75517a75517a75517a75517a75517a7561517a75517a756169587951797e58797eaa577961007982775179517958947f7551790128947f77517a75517a75618777777777777777777767557951876351795779a9876957795779ac777777777777777767006868"
+     ],
+     "satoshis": 2
+    }
+   ],
+   "compiled": {
+    "admitted": []
+   },
+   "declared": {
+    "admitted": []
+   }
+  },
+  {
+   "id": "fixture-zero-sats",
+   "kind": "admission",
+   "outputs": [
+    {
+     "script": [
+      "0063036f726451126170706c69636174696f6e2f6273762d3230004c767b2270223a226273762d3230222c226f70223a227472616e73666572222c22616d74223a223132303030222c226964223a22656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565655f30227d682097dfd76851bf465e8f715593b217714858bbe9570ff3bd5e33840a34e20ff0262102ba79df5f8ae7604a9830f03c7933028186aede0675a16f025dc4f8be8eec0382201008ce7480da41702918d1ec8e6849ba32b4d65b1e40dc669c31a1e6306b266c0000145e4b9e78ae774eaeadcf05bd06a0ffbe4272fd1122000e2707000000001976a91428672b084a32711ee267c1e61f49771784620e9f88ac615179547a75537a537a537a0079537a75527a527a7575615579008763567901c161517957795779210ac407f0e4bd44bfc207355a778b046225a7068fc59ee7eda43ad905aadbffc800206c266b30e6a1319c66dc401e5bd6b432ba49688eecd118297041da8074ce081059795679615679aa0079610079517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01007e81517a75615779567956795679567961537956795479577995939521414136d08c5ed2bf3ba048afe6dcaebafeffffffffffffffffffffffffffffff00517951796151795179970079009f63007952799367007968517a75517a75517a7561527a75517a517951795296a0630079527994527a75517a6853798277527982775379012080517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01205279947f7754537993527993013051797e527e54797e58797e527e53797e52797e57797e0079517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a756100795779ac517a75517a75517a75517a75517a75517a75517a75517a75517a7561517a75517a756169587951797e58797eaa577961007982775179517958947f7551790128947f77517a75517a75618777777777777777777767557951876351795779a9876957795779ac777777777777777767006868"
+     ],
+     "satoshis": 0
+    }
+   ],
+   "compiled": {
+    "admitted": []
+   },
+   "declared": {
+    "admitted": []
+   }
+  },
+  {
+   "id": "tick",
+   "kind": "admission",
+   "outputs": [
+    {
+     "script": [
+      "0063036f726451126170706c69636174696f6e2f6273762d323000387b2270223a226273762d3230222c226f70223a227472616e73666572222c22616d74223a2231303030222c227469636b223a22616263227d682097dfd76851bf465e8f715593b217714858bbe9570ff3bd5e33840a34e20ff0262102ba79df5f8ae7604a9830f03c7933028186aede0675a16f025dc4f8be8eec0382201008ce7480da41702918d1ec8e6849ba32b4d65b1e40dc669c31a1e6306b266c000014111111111111111111111111111111111111111122e8030000000000001976a91428672b084a32711ee267c1e61f49771784620e9f88ac615179547a75537a537a537a0079537a75527a527a7575615579008763567901c161517957795779210ac407f0e4bd44bfc207355a778b046225a7068fc59ee7eda43ad905aadbffc800206c266b30e6a1319c66dc401e5bd6b432ba49688eecd118297041da8074ce081059795679615679aa0079610079517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01007e81517a75615779567956795679567961537956795479577995939521414136d08c5ed2bf3ba048afe6dcaebafeffffffffffffffffffffffffffffff00517951796151795179970079009f63007952799367007968517a75517a75517a7561527a75517a517951795296a0630079527994527a75517a6853798277527982775379012080517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01205279947f7754537993527993013051797e527e54797e58797e527e53797e52797e57797e0079517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a756100795779ac517a75517a75517a75517a75517a75517a75517a75517a75517a7561517a75517a756169587951797e58797eaa577961007982775179517958947f7551790128947f77517a75517a75618777777777777777777767557951876351795779a9876957795779ac777777777777777767006868"
+     ],
+     "satoshis": 1
+    }
+   ],
+   "compiled": {
+    "admitted": [
+     0
+    ],
+    "fields": {
+     "0": {
+      "protocol": "bsv-20",
+      "tick": "ABC",
+      "amount": "1000",
+      "priceSats": 1000,
+      "payAddress": "14gdcvFdXcbszV3h7Erve9Kxb9U4q8xCrd",
+      "cancelPkhHex": "1111111111111111111111111111111111111111"
+     }
+    }
+   },
+   "declared": {
+    "admitted": [
+     0
+    ],
+    "fields": {
+     "0": {
+      "protocol": "bsv-20",
+      "tick": "ABC",
+      "amount": "1000",
+      "priceSats": 1000,
+      "payAddress": "14gdcvFdXcbszV3h7Erve9Kxb9U4q8xCrd",
+      "cancelPkhHex": "1111111111111111111111111111111111111111"
+     }
+    }
+   }
+  },
+  {
+   "id": "amount-leading-zeros",
+   "kind": "admission",
+   "note": "G: listing allows leading zeros",
+   "outputs": [
+    {
+     "script": [
+      "0063036f726451126170706c69636174696f6e2f6273762d323000397b2270223a226273762d3230222c226f70223a227472616e73666572222c22616d74223a223030373030222c227469636b223a22616263227d682097dfd76851bf465e8f715593b217714858bbe9570ff3bd5e33840a34e20ff0262102ba79df5f8ae7604a9830f03c7933028186aede0675a16f025dc4f8be8eec0382201008ce7480da41702918d1ec8e6849ba32b4d65b1e40dc669c31a1e6306b266c000014111111111111111111111111111111111111111122e8030000000000001976a91428672b084a32711ee267c1e61f49771784620e9f88ac615179547a75537a537a537a0079537a75527a527a7575615579008763567901c161517957795779210ac407f0e4bd44bfc207355a778b046225a7068fc59ee7eda43ad905aadbffc800206c266b30e6a1319c66dc401e5bd6b432ba49688eecd118297041da8074ce081059795679615679aa0079610079517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01007e81517a75615779567956795679567961537956795479577995939521414136d08c5ed2bf3ba048afe6dcaebafeffffffffffffffffffffffffffffff00517951796151795179970079009f63007952799367007968517a75517a75517a7561527a75517a517951795296a0630079527994527a75517a6853798277527982775379012080517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01205279947f7754537993527993013051797e527e54797e58797e527e53797e52797e57797e0079517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a756100795779ac517a75517a75517a75517a75517a75517a75517a75517a75517a7561517a75517a756169587951797e58797eaa577961007982775179517958947f7551790128947f77517a75517a75618777777777777777777767557951876351795779a9876957795779ac777777777777777767006868"
+     ],
+     "satoshis": 1
+    }
+   ],
+   "compiled": {
+    "admitted": [
+     0
+    ],
+    "fields": {
+     "0": {
+      "protocol": "bsv-20",
+      "tick": "ABC",
+      "amount": "00700",
+      "priceSats": 1000,
+      "payAddress": "14gdcvFdXcbszV3h7Erve9Kxb9U4q8xCrd",
+      "cancelPkhHex": "1111111111111111111111111111111111111111"
+     }
+    }
+   },
+   "declared": {
+    "admitted": [
+     0
+    ],
+    "fields": {
+     "0": {
+      "protocol": "bsv-20",
+      "tick": "ABC",
+      "amount": "00700",
+      "priceSats": 1000,
+      "payAddress": "14gdcvFdXcbszV3h7Erve9Kxb9U4q8xCrd",
+      "cancelPkhHex": "1111111111111111111111111111111111111111"
+     }
+    }
+   }
+  },
+  {
+   "id": "amount-number",
+   "kind": "admission",
+   "outputs": [
+    {
+     "script": [
+      "0063036f726451126170706c69636174696f6e2f6273762d323000357b2270223a226273762d3230222c226f70223a227472616e73666572222c22616d74223a3730302c227469636b223a22616263227d682097dfd76851bf465e8f715593b217714858bbe9570ff3bd5e33840a34e20ff0262102ba79df5f8ae7604a9830f03c7933028186aede0675a16f025dc4f8be8eec0382201008ce7480da41702918d1ec8e6849ba32b4d65b1e40dc669c31a1e6306b266c000014111111111111111111111111111111111111111122e8030000000000001976a91428672b084a32711ee267c1e61f49771784620e9f88ac615179547a75537a537a537a0079537a75527a527a7575615579008763567901c161517957795779210ac407f0e4bd44bfc207355a778b046225a7068fc59ee7eda43ad905aadbffc800206c266b30e6a1319c66dc401e5bd6b432ba49688eecd118297041da8074ce081059795679615679aa0079610079517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01007e81517a75615779567956795679567961537956795479577995939521414136d08c5ed2bf3ba048afe6dcaebafeffffffffffffffffffffffffffffff00517951796151795179970079009f63007952799367007968517a75517a75517a7561527a75517a517951795296a0630079527994527a75517a6853798277527982775379012080517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01205279947f7754537993527993013051797e527e54797e58797e527e53797e52797e57797e0079517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a756100795779ac517a75517a75517a75517a75517a75517a75517a75517a75517a7561517a75517a756169587951797e58797eaa577961007982775179517958947f7551790128947f77517a75517a75618777777777777777777767557951876351795779a9876957795779ac777777777777777767006868"
+     ],
+     "satoshis": 1
+    }
+   ],
+   "compiled": {
+    "admitted": []
+   },
+   "declared": {
+    "admitted": []
+   }
+  },
+  {
+   "id": "amount-zero",
+   "kind": "admission",
+   "outputs": [
+    {
+     "script": [
+      "0063036f726451126170706c69636174696f6e2f6273762d323000357b2270223a226273762d3230222c226f70223a227472616e73666572222c22616d74223a2230222c227469636b223a22616263227d682097dfd76851bf465e8f715593b217714858bbe9570ff3bd5e33840a34e20ff0262102ba79df5f8ae7604a9830f03c7933028186aede0675a16f025dc4f8be8eec0382201008ce7480da41702918d1ec8e6849ba32b4d65b1e40dc669c31a1e6306b266c000014111111111111111111111111111111111111111122e8030000000000001976a91428672b084a32711ee267c1e61f49771784620e9f88ac615179547a75537a537a537a0079537a75527a527a7575615579008763567901c161517957795779210ac407f0e4bd44bfc207355a778b046225a7068fc59ee7eda43ad905aadbffc800206c266b30e6a1319c66dc401e5bd6b432ba49688eecd118297041da8074ce081059795679615679aa0079610079517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01007e81517a75615779567956795679567961537956795479577995939521414136d08c5ed2bf3ba048afe6dcaebafeffffffffffffffffffffffffffffff00517951796151795179970079009f63007952799367007968517a75517a75517a7561527a75517a517951795296a0630079527994527a75517a6853798277527982775379012080517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01205279947f7754537993527993013051797e527e54797e58797e527e53797e52797e57797e0079517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a756100795779ac517a75517a75517a75517a75517a75517a75517a75517a75517a7561517a75517a756169587951797e58797eaa577961007982775179517958947f7551790128947f77517a75517a75618777777777777777777767557951876351795779a9876957795779ac777777777777777767006868"
+     ],
+     "satoshis": 1
+    }
+   ],
+   "compiled": {
+    "admitted": []
+   },
+   "declared": {
+    "admitted": []
+   }
+  },
+  {
+   "id": "amount-plus",
+   "kind": "admission",
+   "outputs": [
+    {
+     "script": [
+      "0063036f726451126170706c69636174696f6e2f6273762d323000367b2270223a226273762d3230222c226f70223a227472616e73666572222c22616d74223a222b37222c227469636b223a22616263227d682097dfd76851bf465e8f715593b217714858bbe9570ff3bd5e33840a34e20ff0262102ba79df5f8ae7604a9830f03c7933028186aede0675a16f025dc4f8be8eec0382201008ce7480da41702918d1ec8e6849ba32b4d65b1e40dc669c31a1e6306b266c000014111111111111111111111111111111111111111122e8030000000000001976a91428672b084a32711ee267c1e61f49771784620e9f88ac615179547a75537a537a537a0079537a75527a527a7575615579008763567901c161517957795779210ac407f0e4bd44bfc207355a778b046225a7068fc59ee7eda43ad905aadbffc800206c266b30e6a1319c66dc401e5bd6b432ba49688eecd118297041da8074ce081059795679615679aa0079610079517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01007e81517a75615779567956795679567961537956795479577995939521414136d08c5ed2bf3ba048afe6dcaebafeffffffffffffffffffffffffffffff00517951796151795179970079009f63007952799367007968517a75517a75517a7561527a75517a517951795296a0630079527994527a75517a6853798277527982775379012080517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01205279947f7754537993527993013051797e527e54797e58797e527e53797e52797e57797e0079517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a756100795779ac517a75517a75517a75517a75517a75517a75517a75517a75517a7561517a75517a756169587951797e58797eaa577961007982775179517958947f7551790128947f77517a75517a75618777777777777777777767557951876351795779a9876957795779ac777777777777777767006868"
+     ],
+     "satoshis": 1
+    }
+   ],
+   "compiled": {
+    "admitted": []
+   },
+   "declared": {
+    "admitted": []
+   }
+  },
+  {
+   "id": "amount-space",
+   "kind": "admission",
+   "outputs": [
+    {
+     "script": [
+      "0063036f726451126170706c69636174696f6e2f6273762d323000367b2270223a226273762d3230222c226f70223a227472616e73666572222c22616d74223a222037222c227469636b223a22616263227d682097dfd76851bf465e8f715593b217714858bbe9570ff3bd5e33840a34e20ff0262102ba79df5f8ae7604a9830f03c7933028186aede0675a16f025dc4f8be8eec0382201008ce7480da41702918d1ec8e6849ba32b4d65b1e40dc669c31a1e6306b266c000014111111111111111111111111111111111111111122e8030000000000001976a91428672b084a32711ee267c1e61f49771784620e9f88ac615179547a75537a537a537a0079537a75527a527a7575615579008763567901c161517957795779210ac407f0e4bd44bfc207355a778b046225a7068fc59ee7eda43ad905aadbffc800206c266b30e6a1319c66dc401e5bd6b432ba49688eecd118297041da8074ce081059795679615679aa0079610079517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01007e81517a75615779567956795679567961537956795479577995939521414136d08c5ed2bf3ba048afe6dcaebafeffffffffffffffffffffffffffffff00517951796151795179970079009f63007952799367007968517a75517a75517a7561527a75517a517951795296a0630079527994527a75517a6853798277527982775379012080517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01205279947f7754537993527993013051797e527e54797e58797e527e53797e52797e57797e0079517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a756100795779ac517a75517a75517a75517a75517a75517a75517a75517a75517a7561517a75517a756169587951797e58797eaa577961007982775179517958947f7551790128947f77517a75517a75618777777777777777777767557951876351795779a9876957795779ac777777777777777767006868"
+     ],
+     "satoshis": 1
+    }
+   ],
+   "compiled": {
+    "admitted": []
+   },
+   "declared": {
+    "admitted": []
+   }
+  },
+  {
+   "id": "amount-empty",
+   "kind": "admission",
+   "outputs": [
+    {
+     "script": [
+      "0063036f726451126170706c69636174696f6e2f6273762d323000347b2270223a226273762d3230222c226f70223a227472616e73666572222c22616d74223a22222c227469636b223a22616263227d682097dfd76851bf465e8f715593b217714858bbe9570ff3bd5e33840a34e20ff0262102ba79df5f8ae7604a9830f03c7933028186aede0675a16f025dc4f8be8eec0382201008ce7480da41702918d1ec8e6849ba32b4d65b1e40dc669c31a1e6306b266c000014111111111111111111111111111111111111111122e8030000000000001976a91428672b084a32711ee267c1e61f49771784620e9f88ac615179547a75537a537a537a0079537a75527a527a7575615579008763567901c161517957795779210ac407f0e4bd44bfc207355a778b046225a7068fc59ee7eda43ad905aadbffc800206c266b30e6a1319c66dc401e5bd6b432ba49688eecd118297041da8074ce081059795679615679aa0079610079517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01007e81517a75615779567956795679567961537956795479577995939521414136d08c5ed2bf3ba048afe6dcaebafeffffffffffffffffffffffffffffff00517951796151795179970079009f63007952799367007968517a75517a75517a7561527a75517a517951795296a0630079527994527a75517a6853798277527982775379012080517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01205279947f7754537993527993013051797e527e54797e58797e527e53797e52797e57797e0079517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a756100795779ac517a75517a75517a75517a75517a75517a75517a75517a75517a7561517a75517a756169587951797e58797eaa577961007982775179517958947f7551790128947f77517a75517a75618777777777777777777767557951876351795779a9876957795779ac777777777777777767006868"
+     ],
+     "satoshis": 1
+    }
+   ],
+   "compiled": {
+    "admitted": []
+   },
+   "declared": {
+    "admitted": []
+   }
+  },
+  {
+   "id": "amount-max",
+   "kind": "admission",
+   "outputs": [
+    {
+     "script": [
+      "0063036f726451126170706c69636174696f6e2f6273762d323000487b2270223a226273762d3230222c226f70223a227472616e73666572222c22616d74223a223138343436373434303733373039353531363135222c227469636b223a22616263227d682097dfd76851bf465e8f715593b217714858bbe9570ff3bd5e33840a34e20ff0262102ba79df5f8ae7604a9830f03c7933028186aede0675a16f025dc4f8be8eec0382201008ce7480da41702918d1ec8e6849ba32b4d65b1e40dc669c31a1e6306b266c000014111111111111111111111111111111111111111122e8030000000000001976a91428672b084a32711ee267c1e61f49771784620e9f88ac615179547a75537a537a537a0079537a75527a527a7575615579008763567901c161517957795779210ac407f0e4bd44bfc207355a778b046225a7068fc59ee7eda43ad905aadbffc800206c266b30e6a1319c66dc401e5bd6b432ba49688eecd118297041da8074ce081059795679615679aa0079610079517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01007e81517a75615779567956795679567961537956795479577995939521414136d08c5ed2bf3ba048afe6dcaebafeffffffffffffffffffffffffffffff00517951796151795179970079009f63007952799367007968517a75517a75517a7561527a75517a517951795296a0630079527994527a75517a6853798277527982775379012080517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01205279947f7754537993527993013051797e527e54797e58797e527e53797e52797e57797e0079517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a756100795779ac517a75517a75517a75517a75517a75517a75517a75517a75517a7561517a75517a756169587951797e58797eaa577961007982775179517958947f7551790128947f77517a75517a75618777777777777777777767557951876351795779a9876957795779ac777777777777777767006868"
+     ],
+     "satoshis": 1
+    }
+   ],
+   "compiled": {
+    "admitted": [
+     0
+    ],
+    "fields": {
+     "0": {
+      "protocol": "bsv-20",
+      "tick": "ABC",
+      "amount": "18446744073709551615",
+      "priceSats": 1000,
+      "payAddress": "14gdcvFdXcbszV3h7Erve9Kxb9U4q8xCrd",
+      "cancelPkhHex": "1111111111111111111111111111111111111111"
+     }
+    }
+   },
+   "declared": {
+    "admitted": [
+     0
+    ],
+    "fields": {
+     "0": {
+      "protocol": "bsv-20",
+      "tick": "ABC",
+      "amount": "18446744073709551615",
+      "priceSats": 1000,
+      "payAddress": "14gdcvFdXcbszV3h7Erve9Kxb9U4q8xCrd",
+      "cancelPkhHex": "1111111111111111111111111111111111111111"
+     }
+    }
+   }
+  },
+  {
+   "id": "amount-overflow",
+   "kind": "admission",
+   "outputs": [
+    {
+     "script": [
+      "0063036f726451126170706c69636174696f6e2f6273762d323000487b2270223a226273762d3230222c226f70223a227472616e73666572222c22616d74223a223138343436373434303733373039353531363136222c227469636b223a22616263227d682097dfd76851bf465e8f715593b217714858bbe9570ff3bd5e33840a34e20ff0262102ba79df5f8ae7604a9830f03c7933028186aede0675a16f025dc4f8be8eec0382201008ce7480da41702918d1ec8e6849ba32b4d65b1e40dc669c31a1e6306b266c000014111111111111111111111111111111111111111122e8030000000000001976a91428672b084a32711ee267c1e61f49771784620e9f88ac615179547a75537a537a537a0079537a75527a527a7575615579008763567901c161517957795779210ac407f0e4bd44bfc207355a778b046225a7068fc59ee7eda43ad905aadbffc800206c266b30e6a1319c66dc401e5bd6b432ba49688eecd118297041da8074ce081059795679615679aa0079610079517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01007e81517a75615779567956795679567961537956795479577995939521414136d08c5ed2bf3ba048afe6dcaebafeffffffffffffffffffffffffffffff00517951796151795179970079009f63007952799367007968517a75517a75517a7561527a75517a517951795296a0630079527994527a75517a6853798277527982775379012080517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01205279947f7754537993527993013051797e527e54797e58797e527e53797e52797e57797e0079517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a756100795779ac517a75517a75517a75517a75517a75517a75517a75517a75517a7561517a75517a756169587951797e58797eaa577961007982775179517958947f7551790128947f77517a75517a75618777777777777777777767557951876351795779a9876957795779ac777777777777777767006868"
+     ],
+     "satoshis": 1
+    }
+   ],
+   "compiled": {
+    "admitted": []
+   },
+   "declared": {
+    "admitted": []
+   }
+  },
+  {
+   "id": "admit-tick-long-s",
+   "kind": "admission",
+   "outputs": [
+    {
+     "script": [
+      "0063036f726451126170706c69636174696f6e2f6273762d323000377b2270223a226273762d3230222c226f70223a227472616e73666572222c22616d74223a2231303030222c227469636b223a22c5bf227d682097dfd76851bf465e8f715593b217714858bbe9570ff3bd5e33840a34e20ff0262102ba79df5f8ae7604a9830f03c7933028186aede0675a16f025dc4f8be8eec0382201008ce7480da41702918d1ec8e6849ba32b4d65b1e40dc669c31a1e6306b266c000014111111111111111111111111111111111111111122e8030000000000001976a91428672b084a32711ee267c1e61f49771784620e9f88ac615179547a75537a537a537a0079537a75527a527a7575615579008763567901c161517957795779210ac407f0e4bd44bfc207355a778b046225a7068fc59ee7eda43ad905aadbffc800206c266b30e6a1319c66dc401e5bd6b432ba49688eecd118297041da8074ce081059795679615679aa0079610079517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01007e81517a75615779567956795679567961537956795479577995939521414136d08c5ed2bf3ba048afe6dcaebafeffffffffffffffffffffffffffffff00517951796151795179970079009f63007952799367007968517a75517a75517a7561527a75517a517951795296a0630079527994527a75517a6853798277527982775379012080517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01205279947f7754537993527993013051797e527e54797e58797e527e53797e52797e57797e0079517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a756100795779ac517a75517a75517a75517a75517a75517a75517a75517a75517a7561517a75517a756169587951797e58797eaa577961007982775179517958947f7551790128947f77517a75517a75618777777777777777777767557951876351795779a9876957795779ac777777777777777767006868"
+     ],
+     "satoshis": 1
+    }
+   ],
+   "compiled": {
+    "admitted": [
+     0
+    ],
+    "fields": {
+     "0": {
+      "protocol": "bsv-20",
+      "tick": "S",
+      "amount": "1000",
+      "priceSats": 1000,
+      "payAddress": "14gdcvFdXcbszV3h7Erve9Kxb9U4q8xCrd",
+      "cancelPkhHex": "1111111111111111111111111111111111111111"
+     }
+    }
+   },
+   "declared": {
+    "admitted": [
+     0
+    ],
+    "fields": {
+     "0": {
+      "protocol": "bsv-20",
+      "tick": "S",
+      "amount": "1000",
+      "priceSats": 1000,
+      "payAddress": "14gdcvFdXcbszV3h7Erve9Kxb9U4q8xCrd",
+      "cancelPkhHex": "1111111111111111111111111111111111111111"
+     }
+    }
+   }
+  },
+  {
+   "id": "admit-tick-kelvin",
+   "kind": "admission",
+   "outputs": [
+    {
+     "script": [
+      "0063036f726451126170706c69636174696f6e2f6273762d323000387b2270223a226273762d3230222c226f70223a227472616e73666572222c22616d74223a2231303030222c227469636b223a22e284aa227d682097dfd76851bf465e8f715593b217714858bbe9570ff3bd5e33840a34e20ff0262102ba79df5f8ae7604a9830f03c7933028186aede0675a16f025dc4f8be8eec0382201008ce7480da41702918d1ec8e6849ba32b4d65b1e40dc669c31a1e6306b266c000014111111111111111111111111111111111111111122e8030000000000001976a91428672b084a32711ee267c1e61f49771784620e9f88ac615179547a75537a537a537a0079537a75527a527a7575615579008763567901c161517957795779210ac407f0e4bd44bfc207355a778b046225a7068fc59ee7eda43ad905aadbffc800206c266b30e6a1319c66dc401e5bd6b432ba49688eecd118297041da8074ce081059795679615679aa0079610079517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01007e81517a75615779567956795679567961537956795479577995939521414136d08c5ed2bf3ba048afe6dcaebafeffffffffffffffffffffffffffffff00517951796151795179970079009f63007952799367007968517a75517a75517a7561527a75517a517951795296a0630079527994527a75517a6853798277527982775379012080517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01205279947f7754537993527993013051797e527e54797e58797e527e53797e52797e57797e0079517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a756100795779ac517a75517a75517a75517a75517a75517a75517a75517a75517a7561517a75517a756169587951797e58797eaa577961007982775179517958947f7551790128947f77517a75517a75618777777777777777777767557951876351795779a9876957795779ac777777777777777767006868"
+     ],
+     "satoshis": 1
+    }
+   ],
+   "compiled": {
+    "admitted": []
+   },
+   "declared": {
+    "admitted": []
+   }
+  },
+  {
+   "id": "tick-five",
+   "kind": "admission",
+   "outputs": [
+    {
+     "script": [
+      "0063036f726451126170706c69636174696f6e2f6273762d3230003a7b2270223a226273762d3230222c226f70223a227472616e73666572222c22616d74223a2231303030222c227469636b223a226162636465227d682097dfd76851bf465e8f715593b217714858bbe9570ff3bd5e33840a34e20ff0262102ba79df5f8ae7604a9830f03c7933028186aede0675a16f025dc4f8be8eec0382201008ce7480da41702918d1ec8e6849ba32b4d65b1e40dc669c31a1e6306b266c000014111111111111111111111111111111111111111122e8030000000000001976a91428672b084a32711ee267c1e61f49771784620e9f88ac615179547a75537a537a537a0079537a75527a527a7575615579008763567901c161517957795779210ac407f0e4bd44bfc207355a778b046225a7068fc59ee7eda43ad905aadbffc800206c266b30e6a1319c66dc401e5bd6b432ba49688eecd118297041da8074ce081059795679615679aa0079610079517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01007e81517a75615779567956795679567961537956795479577995939521414136d08c5ed2bf3ba048afe6dcaebafeffffffffffffffffffffffffffffff00517951796151795179970079009f63007952799367007968517a75517a75517a7561527a75517a517951795296a0630079527994527a75517a6853798277527982775379012080517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01205279947f7754537993527993013051797e527e54797e58797e527e53797e52797e57797e0079517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a756100795779ac517a75517a75517a75517a75517a75517a75517a75517a75517a7561517a75517a756169587951797e58797eaa577961007982775179517958947f7551790128947f77517a75517a75618777777777777777777767557951876351795779a9876957795779ac777777777777777767006868"
+     ],
+     "satoshis": 1
+    }
+   ],
+   "compiled": {
+    "admitted": []
+   },
+   "declared": {
+    "admitted": []
+   }
+  },
+  {
+   "id": "tick-invalid-utf8",
+   "kind": "admission",
+   "note": "N2",
+   "outputs": [
+    {
+     "script": [
+      "0063036f726451126170706c69636174696f6e2f6273762d323000347b2270223a226273762d3230222c226f70223a227472616e73666572222c22616d74223a2231222c227469636b223a2241ff227d682097dfd76851bf465e8f715593b217714858bbe9570ff3bd5e33840a34e20ff0262102ba79df5f8ae7604a9830f03c7933028186aede0675a16f025dc4f8be8eec0382201008ce7480da41702918d1ec8e6849ba32b4d65b1e40dc669c31a1e6306b266c000014111111111111111111111111111111111111111122e8030000000000001976a91428672b084a32711ee267c1e61f49771784620e9f88ac615179547a75537a537a537a0079537a75527a527a7575615579008763567901c161517957795779210ac407f0e4bd44bfc207355a778b046225a7068fc59ee7eda43ad905aadbffc800206c266b30e6a1319c66dc401e5bd6b432ba49688eecd118297041da8074ce081059795679615679aa0079610079517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01007e81517a75615779567956795679567961537956795479577995939521414136d08c5ed2bf3ba048afe6dcaebafeffffffffffffffffffffffffffffff00517951796151795179970079009f63007952799367007968517a75517a75517a7561527a75517a517951795296a0630079527994527a75517a6853798277527982775379012080517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01205279947f7754537993527993013051797e527e54797e58797e527e53797e52797e57797e0079517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a756100795779ac517a75517a75517a75517a75517a75517a75517a75517a75517a7561517a75517a756169587951797e58797eaa577961007982775179517958947f7551790128947f77517a75517a75618777777777777777777767557951876351795779a9876957795779ac777777777777777767006868"
+     ],
+     "satoshis": 1
+    }
+   ],
+   "compiled": {
+    "admitted": []
+   },
+   "declared": {
+    "admitted": []
+   }
+  },
+  {
+   "id": "tick-kelvin-key",
+   "kind": "admission",
+   "outputs": [
+    {
+     "script": [
+      "0063036f726451126170706c69636174696f6e2f6273762d323000377b2270223a226273762d3230222c226f70223a227472616e73666572222c22616d74223a2235222c22746963e284aa223a22616263227d682097dfd76851bf465e8f715593b217714858bbe9570ff3bd5e33840a34e20ff0262102ba79df5f8ae7604a9830f03c7933028186aede0675a16f025dc4f8be8eec0382201008ce7480da41702918d1ec8e6849ba32b4d65b1e40dc669c31a1e6306b266c000014111111111111111111111111111111111111111122e8030000000000001976a91428672b084a32711ee267c1e61f49771784620e9f88ac615179547a75537a537a537a0079537a75527a527a7575615579008763567901c161517957795779210ac407f0e4bd44bfc207355a778b046225a7068fc59ee7eda43ad905aadbffc800206c266b30e6a1319c66dc401e5bd6b432ba49688eecd118297041da8074ce081059795679615679aa0079610079517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01007e81517a75615779567956795679567961537956795479577995939521414136d08c5ed2bf3ba048afe6dcaebafeffffffffffffffffffffffffffffff00517951796151795179970079009f63007952799367007968517a75517a75517a7561527a75517a517951795296a0630079527994527a75517a6853798277527982775379012080517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01205279947f7754537993527993013051797e527e54797e58797e527e53797e52797e57797e0079517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a756100795779ac517a75517a75517a75517a75517a75517a75517a75517a75517a7561517a75517a756169587951797e58797eaa577961007982775179517958947f7551790128947f77517a75517a75618777777777777777777767557951876351795779a9876957795779ac777777777777777767006868"
+     ],
+     "satoshis": 1
+    }
+   ],
+   "compiled": {
+    "admitted": [
+     0
+    ],
+    "fields": {
+     "0": {
+      "protocol": "bsv-20",
+      "tick": "ABC",
+      "amount": "5",
+      "priceSats": 1000,
+      "payAddress": "14gdcvFdXcbszV3h7Erve9Kxb9U4q8xCrd",
+      "cancelPkhHex": "1111111111111111111111111111111111111111"
+     }
+    }
+   },
+   "declared": {
+    "admitted": [
+     0
+    ],
+    "fields": {
+     "0": {
+      "protocol": "bsv-20",
+      "tick": "ABC",
+      "amount": "5",
+      "priceSats": 1000,
+      "payAddress": "14gdcvFdXcbszV3h7Erve9Kxb9U4q8xCrd",
+      "cancelPkhHex": "1111111111111111111111111111111111111111"
+     }
+    }
+   }
+  },
+  {
+   "id": "tick-duplicate",
+   "kind": "admission",
+   "outputs": [
+    {
+     "script": [
+      "0063036f726451126170706c69636174696f6e2f6273762d323000437b2270223a226273762d3230222c226f70223a227472616e73666572222c22616d74223a2235222c227469636b223a2262616421222c227469636b223a22616263227d682097dfd76851bf465e8f715593b217714858bbe9570ff3bd5e33840a34e20ff0262102ba79df5f8ae7604a9830f03c7933028186aede0675a16f025dc4f8be8eec0382201008ce7480da41702918d1ec8e6849ba32b4d65b1e40dc669c31a1e6306b266c000014111111111111111111111111111111111111111122e8030000000000001976a91428672b084a32711ee267c1e61f49771784620e9f88ac615179547a75537a537a537a0079537a75527a527a7575615579008763567901c161517957795779210ac407f0e4bd44bfc207355a778b046225a7068fc59ee7eda43ad905aadbffc800206c266b30e6a1319c66dc401e5bd6b432ba49688eecd118297041da8074ce081059795679615679aa0079610079517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01007e81517a75615779567956795679567961537956795479577995939521414136d08c5ed2bf3ba048afe6dcaebafeffffffffffffffffffffffffffffff00517951796151795179970079009f63007952799367007968517a75517a75517a7561527a75517a517951795296a0630079527994527a75517a6853798277527982775379012080517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01205279947f7754537993527993013051797e527e54797e58797e527e53797e52797e57797e0079517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a756100795779ac517a75517a75517a75517a75517a75517a75517a75517a75517a7561517a75517a756169587951797e58797eaa577961007982775179517958947f7551790128947f77517a75517a75618777777777777777777767557951876351795779a9876957795779ac777777777777777767006868"
+     ],
+     "satoshis": 1
+    }
+   ],
+   "compiled": {
+    "admitted": [
+     0
+    ],
+    "fields": {
+     "0": {
+      "protocol": "bsv-20",
+      "tick": "ABC",
+      "amount": "5",
+      "priceSats": 1000,
+      "payAddress": "14gdcvFdXcbszV3h7Erve9Kxb9U4q8xCrd",
+      "cancelPkhHex": "1111111111111111111111111111111111111111"
+     }
+    }
+   },
+   "declared": {
+    "admitted": [
+     0
+    ],
+    "fields": {
+     "0": {
+      "protocol": "bsv-20",
+      "tick": "ABC",
+      "amount": "5",
+      "priceSats": 1000,
+      "payAddress": "14gdcvFdXcbszV3h7Erve9Kxb9U4q8xCrd",
+      "cancelPkhHex": "1111111111111111111111111111111111111111"
+     }
+    }
+   }
+  },
+  {
+   "id": "protocol-folded-key",
+   "kind": "admission",
+   "outputs": [
+    {
+     "script": [
+      "0063036f726451126170706c69636174696f6e2f6273762d323000357b2250223a226273762d3230222c226f70223a227472616e73666572222c22616d74223a2235222c227469636b223a22616263227d682097dfd76851bf465e8f715593b217714858bbe9570ff3bd5e33840a34e20ff0262102ba79df5f8ae7604a9830f03c7933028186aede0675a16f025dc4f8be8eec0382201008ce7480da41702918d1ec8e6849ba32b4d65b1e40dc669c31a1e6306b266c000014111111111111111111111111111111111111111122e8030000000000001976a91428672b084a32711ee267c1e61f49771784620e9f88ac615179547a75537a537a537a0079537a75527a527a7575615579008763567901c161517957795779210ac407f0e4bd44bfc207355a778b046225a7068fc59ee7eda43ad905aadbffc800206c266b30e6a1319c66dc401e5bd6b432ba49688eecd118297041da8074ce081059795679615679aa0079610079517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01007e81517a75615779567956795679567961537956795479577995939521414136d08c5ed2bf3ba048afe6dcaebafeffffffffffffffffffffffffffffff00517951796151795179970079009f63007952799367007968517a75517a75517a7561527a75517a517951795296a0630079527994527a75517a6853798277527982775379012080517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01205279947f7754537993527993013051797e527e54797e58797e527e53797e52797e57797e0079517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a756100795779ac517a75517a75517a75517a75517a75517a75517a75517a75517a7561517a75517a756169587951797e58797eaa577961007982775179517958947f7551790128947f77517a75517a75618777777777777777777767557951876351795779a9876957795779ac777777777777777767006868"
+     ],
+     "satoshis": 1
+    }
+   ],
+   "compiled": {
+    "admitted": [
+     0
+    ],
+    "fields": {
+     "0": {
+      "protocol": "bsv-20",
+      "tick": "ABC",
+      "amount": "5",
+      "priceSats": 1000,
+      "payAddress": "14gdcvFdXcbszV3h7Erve9Kxb9U4q8xCrd",
+      "cancelPkhHex": "1111111111111111111111111111111111111111"
+     }
+    }
+   },
+   "declared": {
+    "admitted": [
+     0
+    ],
+    "fields": {
+     "0": {
+      "protocol": "bsv-20",
+      "tick": "ABC",
+      "amount": "5",
+      "priceSats": 1000,
+      "payAddress": "14gdcvFdXcbszV3h7Erve9Kxb9U4q8xCrd",
+      "cancelPkhHex": "1111111111111111111111111111111111111111"
+     }
+    }
+   }
+  },
+  {
+   "id": "protocol-upper-value",
+   "kind": "admission",
+   "outputs": [
+    {
+     "script": [
+      "0063036f726451126170706c69636174696f6e2f6273762d323000357b2270223a224253562d3230222c226f70223a227472616e73666572222c22616d74223a2235222c227469636b223a22616263227d682097dfd76851bf465e8f715593b217714858bbe9570ff3bd5e33840a34e20ff0262102ba79df5f8ae7604a9830f03c7933028186aede0675a16f025dc4f8be8eec0382201008ce7480da41702918d1ec8e6849ba32b4d65b1e40dc669c31a1e6306b266c000014111111111111111111111111111111111111111122e8030000000000001976a91428672b084a32711ee267c1e61f49771784620e9f88ac615179547a75537a537a537a0079537a75527a527a7575615579008763567901c161517957795779210ac407f0e4bd44bfc207355a778b046225a7068fc59ee7eda43ad905aadbffc800206c266b30e6a1319c66dc401e5bd6b432ba49688eecd118297041da8074ce081059795679615679aa0079610079517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01007e81517a75615779567956795679567961537956795479577995939521414136d08c5ed2bf3ba048afe6dcaebafeffffffffffffffffffffffffffffff00517951796151795179970079009f63007952799367007968517a75517a75517a7561527a75517a517951795296a0630079527994527a75517a6853798277527982775379012080517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01205279947f7754537993527993013051797e527e54797e58797e527e53797e52797e57797e0079517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a756100795779ac517a75517a75517a75517a75517a75517a75517a75517a75517a7561517a75517a756169587951797e58797eaa577961007982775179517958947f7551790128947f77517a75517a75618777777777777777777767557951876351795779a9876957795779ac777777777777777767006868"
+     ],
+     "satoshis": 1
+    }
+   ],
+   "compiled": {
+    "admitted": []
+   },
+   "declared": {
+    "admitted": []
+   }
+  },
+  {
+   "id": "id-before-tick",
+   "kind": "admission",
+   "outputs": [
+    {
+     "script": [
+      "0063036f726451126170706c69636174696f6e2f6273762d3230004c7f7b2270223a226273762d3230222c226f70223a227472616e73666572222c22616d74223a2235222c226964223a22616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161615f30222c227469636b223a22616263227d682097dfd76851bf465e8f715593b217714858bbe9570ff3bd5e33840a34e20ff0262102ba79df5f8ae7604a9830f03c7933028186aede0675a16f025dc4f8be8eec0382201008ce7480da41702918d1ec8e6849ba32b4d65b1e40dc669c31a1e6306b266c000014111111111111111111111111111111111111111122e8030000000000001976a91428672b084a32711ee267c1e61f49771784620e9f88ac615179547a75537a537a537a0079537a75527a527a7575615579008763567901c161517957795779210ac407f0e4bd44bfc207355a778b046225a7068fc59ee7eda43ad905aadbffc800206c266b30e6a1319c66dc401e5bd6b432ba49688eecd118297041da8074ce081059795679615679aa0079610079517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01007e81517a75615779567956795679567961537956795479577995939521414136d08c5ed2bf3ba048afe6dcaebafeffffffffffffffffffffffffffffff00517951796151795179970079009f63007952799367007968517a75517a75517a7561527a75517a517951795296a0630079527994527a75517a6853798277527982775379012080517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01205279947f7754537993527993013051797e527e54797e58797e527e53797e52797e57797e0079517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a756100795779ac517a75517a75517a75517a75517a75517a75517a75517a75517a7561517a75517a756169587951797e58797eaa577961007982775179517958947f7551790128947f77517a75517a75618777777777777777777767557951876351795779a9876957795779ac777777777777777767006868"
+     ],
+     "satoshis": 1
+    }
+   ],
+   "compiled": {
+    "admitted": [
+     0
+    ],
+    "fields": {
+     "0": {
+      "protocol": "bsv-21",
+      "tokenId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa_0",
+      "amount": "5",
+      "priceSats": 1000,
+      "payAddress": "14gdcvFdXcbszV3h7Erve9Kxb9U4q8xCrd",
+      "cancelPkhHex": "1111111111111111111111111111111111111111"
+     }
+    }
+   },
+   "declared": {
+    "admitted": [
+     0
+    ],
+    "fields": {
+     "0": {
+      "protocol": "bsv-21",
+      "tokenId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa_0",
+      "amount": "5",
+      "priceSats": 1000,
+      "payAddress": "14gdcvFdXcbszV3h7Erve9Kxb9U4q8xCrd",
+      "cancelPkhHex": "1111111111111111111111111111111111111111"
+     }
+    }
+   }
+  },
+  {
+   "id": "id-upper-hex",
+   "kind": "admission",
+   "outputs": [
+    {
+     "script": [
+      "0063036f726451126170706c69636174696f6e2f6273762d3230004c757b2270223a226273762d3230222c226f70223a227472616e73666572222c22616d74223a2231303030222c226964223a22414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141415f30227d682097dfd76851bf465e8f715593b217714858bbe9570ff3bd5e33840a34e20ff0262102ba79df5f8ae7604a9830f03c7933028186aede0675a16f025dc4f8be8eec0382201008ce7480da41702918d1ec8e6849ba32b4d65b1e40dc669c31a1e6306b266c000014111111111111111111111111111111111111111122e8030000000000001976a91428672b084a32711ee267c1e61f49771784620e9f88ac615179547a75537a537a537a0079537a75527a527a7575615579008763567901c161517957795779210ac407f0e4bd44bfc207355a778b046225a7068fc59ee7eda43ad905aadbffc800206c266b30e6a1319c66dc401e5bd6b432ba49688eecd118297041da8074ce081059795679615679aa0079610079517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01007e81517a75615779567956795679567961537956795479577995939521414136d08c5ed2bf3ba048afe6dcaebafeffffffffffffffffffffffffffffff00517951796151795179970079009f63007952799367007968517a75517a75517a7561527a75517a517951795296a0630079527994527a75517a6853798277527982775379012080517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01205279947f7754537993527993013051797e527e54797e58797e527e53797e52797e57797e0079517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a756100795779ac517a75517a75517a75517a75517a75517a75517a75517a75517a7561517a75517a756169587951797e58797eaa577961007982775179517958947f7551790128947f77517a75517a75618777777777777777777767557951876351795779a9876957795779ac777777777777777767006868"
+     ],
+     "satoshis": 1
+    }
+   ],
+   "compiled": {
+    "admitted": [
+     0
+    ],
+    "fields": {
+     "0": {
+      "protocol": "bsv-21",
+      "tokenId": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA_0",
+      "amount": "1000",
+      "priceSats": 1000,
+      "payAddress": "14gdcvFdXcbszV3h7Erve9Kxb9U4q8xCrd",
+      "cancelPkhHex": "1111111111111111111111111111111111111111"
+     }
+    }
+   },
+   "declared": {
+    "admitted": [
+     0
+    ],
+    "fields": {
+     "0": {
+      "protocol": "bsv-21",
+      "tokenId": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA_0",
+      "amount": "1000",
+      "priceSats": 1000,
+      "payAddress": "14gdcvFdXcbszV3h7Erve9Kxb9U4q8xCrd",
+      "cancelPkhHex": "1111111111111111111111111111111111111111"
+     }
+    }
+   }
+  },
+  {
+   "id": "id-leading-zero-vout",
+   "kind": "admission",
+   "outputs": [
+    {
+     "script": [
+      "0063036f726451126170706c69636174696f6e2f6273762d3230004c767b2270223a226273762d3230222c226f70223a227472616e73666572222c22616d74223a2231303030222c226964223a22616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161615f3031227d682097dfd76851bf465e8f715593b217714858bbe9570ff3bd5e33840a34e20ff0262102ba79df5f8ae7604a9830f03c7933028186aede0675a16f025dc4f8be8eec0382201008ce7480da41702918d1ec8e6849ba32b4d65b1e40dc669c31a1e6306b266c000014111111111111111111111111111111111111111122e8030000000000001976a91428672b084a32711ee267c1e61f49771784620e9f88ac615179547a75537a537a537a0079537a75527a527a7575615579008763567901c161517957795779210ac407f0e4bd44bfc207355a778b046225a7068fc59ee7eda43ad905aadbffc800206c266b30e6a1319c66dc401e5bd6b432ba49688eecd118297041da8074ce081059795679615679aa0079610079517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01007e81517a75615779567956795679567961537956795479577995939521414136d08c5ed2bf3ba048afe6dcaebafeffffffffffffffffffffffffffffff00517951796151795179970079009f63007952799367007968517a75517a75517a7561527a75517a517951795296a0630079527994527a75517a6853798277527982775379012080517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01205279947f7754537993527993013051797e527e54797e58797e527e53797e52797e57797e0079517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a756100795779ac517a75517a75517a75517a75517a75517a75517a75517a75517a7561517a75517a756169587951797e58797eaa577961007982775179517958947f7551790128947f77517a75517a75618777777777777777777767557951876351795779a9876957795779ac777777777777777767006868"
+     ],
+     "satoshis": 1
+    }
+   ],
+   "compiled": {
+    "admitted": [
+     0
+    ],
+    "fields": {
+     "0": {
+      "protocol": "bsv-21",
+      "tokenId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa_01",
+      "amount": "1000",
+      "priceSats": 1000,
+      "payAddress": "14gdcvFdXcbszV3h7Erve9Kxb9U4q8xCrd",
+      "cancelPkhHex": "1111111111111111111111111111111111111111"
+     }
+    }
+   },
+   "declared": {
+    "admitted": [
+     0
+    ],
+    "fields": {
+     "0": {
+      "protocol": "bsv-21",
+      "tokenId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa_01",
+      "amount": "1000",
+      "priceSats": 1000,
+      "payAddress": "14gdcvFdXcbszV3h7Erve9Kxb9U4q8xCrd",
+      "cancelPkhHex": "1111111111111111111111111111111111111111"
+     }
+    }
+   }
+  },
+  {
+   "id": "id-invalid-no-tick",
+   "kind": "admission",
+   "outputs": [
+    {
+     "script": [
+      "0063036f726451126170706c69636174696f6e2f6273762d3230004c747b2270223a226273762d3230222c226f70223a227472616e73666572222c22616d74223a2231303030222c226964223a226161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161615f30227d682097dfd76851bf465e8f715593b217714858bbe9570ff3bd5e33840a34e20ff0262102ba79df5f8ae7604a9830f03c7933028186aede0675a16f025dc4f8be8eec0382201008ce7480da41702918d1ec8e6849ba32b4d65b1e40dc669c31a1e6306b266c000014111111111111111111111111111111111111111122e8030000000000001976a91428672b084a32711ee267c1e61f49771784620e9f88ac615179547a75537a537a537a0079537a75527a527a7575615579008763567901c161517957795779210ac407f0e4bd44bfc207355a778b046225a7068fc59ee7eda43ad905aadbffc800206c266b30e6a1319c66dc401e5bd6b432ba49688eecd118297041da8074ce081059795679615679aa0079610079517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01007e81517a75615779567956795679567961537956795479577995939521414136d08c5ed2bf3ba048afe6dcaebafeffffffffffffffffffffffffffffff00517951796151795179970079009f63007952799367007968517a75517a75517a7561527a75517a517951795296a0630079527994527a75517a6853798277527982775379012080517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01205279947f7754537993527993013051797e527e54797e58797e527e53797e52797e57797e0079517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a756100795779ac517a75517a75517a75517a75517a75517a75517a75517a75517a7561517a75517a756169587951797e58797eaa577961007982775179517958947f7551790128947f77517a75517a75618777777777777777777767557951876351795779a9876957795779ac777777777777777767006868"
+     ],
+     "satoshis": 1
+    }
+   ],
+   "compiled": {
+    "admitted": []
+   },
+   "declared": {
+    "admitted": []
+   }
+  },
+  {
+   "id": "inscription-pushdata1",
+   "kind": "admission",
+   "outputs": [
+    {
+     "script": [
+      "0063036f726451126170706c69636174696f6e2f6273762d3230004c387b2270223a226273762d3230222c226f70223a227472616e73666572222c22616d74223a2231303030222c227469636b223a22616263227d682097dfd76851bf465e8f715593b217714858bbe9570ff3bd5e33840a34e20ff0262102ba79df5f8ae7604a9830f03c7933028186aede0675a16f025dc4f8be8eec0382201008ce7480da41702918d1ec8e6849ba32b4d65b1e40dc669c31a1e6306b266c000014111111111111111111111111111111111111111122e8030000000000001976a91428672b084a32711ee267c1e61f49771784620e9f88ac615179547a75537a537a537a0079537a75527a527a7575615579008763567901c161517957795779210ac407f0e4bd44bfc207355a778b046225a7068fc59ee7eda43ad905aadbffc800206c266b30e6a1319c66dc401e5bd6b432ba49688eecd118297041da8074ce081059795679615679aa0079610079517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01007e81517a75615779567956795679567961537956795479577995939521414136d08c5ed2bf3ba048afe6dcaebafeffffffffffffffffffffffffffffff00517951796151795179970079009f63007952799367007968517a75517a75517a7561527a75517a517951795296a0630079527994527a75517a6853798277527982775379012080517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01205279947f7754537993527993013051797e527e54797e58797e527e53797e52797e57797e0079517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a756100795779ac517a75517a75517a75517a75517a75517a75517a75517a75517a7561517a75517a756169587951797e58797eaa577961007982775179517958947f7551790128947f77517a75517a75618777777777777777777767557951876351795779a9876957795779ac777777777777777767006868"
+     ],
+     "satoshis": 1
+    }
+   ],
+   "compiled": {
+    "admitted": [
+     0
+    ],
+    "fields": {
+     "0": {
+      "protocol": "bsv-20",
+      "tick": "ABC",
+      "amount": "1000",
+      "priceSats": 1000,
+      "payAddress": "14gdcvFdXcbszV3h7Erve9Kxb9U4q8xCrd",
+      "cancelPkhHex": "1111111111111111111111111111111111111111"
+     }
+    }
+   },
+   "declared": {
+    "admitted": [
+     0
+    ],
+    "fields": {
+     "0": {
+      "protocol": "bsv-20",
+      "tick": "ABC",
+      "amount": "1000",
+      "priceSats": 1000,
+      "payAddress": "14gdcvFdXcbszV3h7Erve9Kxb9U4q8xCrd",
+      "cancelPkhHex": "1111111111111111111111111111111111111111"
+     }
+    }
+   }
+  },
+  {
+   "id": "inscription-pushdata4",
+   "kind": "admission",
+   "outputs": [
+    {
+     "script": [
+      "0063036f726451126170706c69636174696f6e2f6273762d3230004e380000007b2270223a226273762d3230222c226f70223a227472616e73666572222c22616d74223a2231303030222c227469636b223a22616263227d682097dfd76851bf465e8f715593b217714858bbe9570ff3bd5e33840a34e20ff0262102ba79df5f8ae7604a9830f03c7933028186aede0675a16f025dc4f8be8eec0382201008ce7480da41702918d1ec8e6849ba32b4d65b1e40dc669c31a1e6306b266c000014111111111111111111111111111111111111111122e8030000000000001976a91428672b084a32711ee267c1e61f49771784620e9f88ac615179547a75537a537a537a0079537a75527a527a7575615579008763567901c161517957795779210ac407f0e4bd44bfc207355a778b046225a7068fc59ee7eda43ad905aadbffc800206c266b30e6a1319c66dc401e5bd6b432ba49688eecd118297041da8074ce081059795679615679aa0079610079517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01007e81517a75615779567956795679567961537956795479577995939521414136d08c5ed2bf3ba048afe6dcaebafeffffffffffffffffffffffffffffff00517951796151795179970079009f63007952799367007968517a75517a75517a7561527a75517a517951795296a0630079527994527a75517a6853798277527982775379012080517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01205279947f7754537993527993013051797e527e54797e58797e527e53797e52797e57797e0079517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a756100795779ac517a75517a75517a75517a75517a75517a75517a75517a75517a7561517a75517a756169587951797e58797eaa577961007982775179517958947f7551790128947f77517a75517a75618777777777777777777767557951876351795779a9876957795779ac777777777777777767006868"
+     ],
+     "satoshis": 1
+    }
+   ],
+   "compiled": {
+    "admitted": [
+     0
+    ],
+    "fields": {
+     "0": {
+      "protocol": "bsv-20",
+      "tick": "ABC",
+      "amount": "1000",
+      "priceSats": 1000,
+      "payAddress": "14gdcvFdXcbszV3h7Erve9Kxb9U4q8xCrd",
+      "cancelPkhHex": "1111111111111111111111111111111111111111"
+     }
+    }
+   },
+   "declared": {
+    "admitted": [
+     0
+    ],
+    "fields": {
+     "0": {
+      "protocol": "bsv-20",
+      "tick": "ABC",
+      "amount": "1000",
+      "priceSats": 1000,
+      "payAddress": "14gdcvFdXcbszV3h7Erve9Kxb9U4q8xCrd",
+      "cancelPkhHex": "1111111111111111111111111111111111111111"
+     }
+    }
+   }
+  },
+  {
+   "id": "inscription-op0",
+   "kind": "admission",
+   "outputs": [
+    {
+     "script": [
+      "0063036f726451126170706c69636174696f6e2f6273762d32300000682097dfd76851bf465e8f715593b217714858bbe9570ff3bd5e33840a34e20ff0262102ba79df5f8ae7604a9830f03c7933028186aede0675a16f025dc4f8be8eec0382201008ce7480da41702918d1ec8e6849ba32b4d65b1e40dc669c31a1e6306b266c000014111111111111111111111111111111111111111122e8030000000000001976a91428672b084a32711ee267c1e61f49771784620e9f88ac615179547a75537a537a537a0079537a75527a527a7575615579008763567901c161517957795779210ac407f0e4bd44bfc207355a778b046225a7068fc59ee7eda43ad905aadbffc800206c266b30e6a1319c66dc401e5bd6b432ba49688eecd118297041da8074ce081059795679615679aa0079610079517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01007e81517a75615779567956795679567961537956795479577995939521414136d08c5ed2bf3ba048afe6dcaebafeffffffffffffffffffffffffffffff00517951796151795179970079009f63007952799367007968517a75517a75517a7561527a75517a517951795296a0630079527994527a75517a6853798277527982775379012080517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01205279947f7754537993527993013051797e527e54797e58797e527e53797e52797e57797e0079517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a756100795779ac517a75517a75517a75517a75517a75517a75517a75517a75517a7561517a75517a756169587951797e58797eaa577961007982775179517958947f7551790128947f77517a75517a75618777777777777777777767557951876351795779a9876957795779ac777777777777777767006868"
+     ],
+     "satoshis": 1
+    }
+   ],
+   "compiled": {
+    "admitted": []
+   },
+   "declared": {
+    "admitted": []
+   }
+  },
+  {
+   "id": "cancel-21-bytes",
+   "kind": "admission",
+   "outputs": [
+    {
+     "script": [
+      "0063036f726451126170706c69636174696f6e2f6273762d323000387b2270223a226273762d3230222c226f70223a227472616e73666572222c22616d74223a2231303030222c227469636b223a22616263227d682097dfd76851bf465e8f715593b217714858bbe9570ff3bd5e33840a34e20ff0262102ba79df5f8ae7604a9830f03c7933028186aede0675a16f025dc4f8be8eec0382201008ce7480da41702918d1ec8e6849ba32b4d65b1e40dc669c31a1e6306b266c00001511111111111111111111111111111111111111111122e8030000000000001976a91428672b084a32711ee267c1e61f49771784620e9f88ac615179547a75537a537a537a0079537a75527a527a7575615579008763567901c161517957795779210ac407f0e4bd44bfc207355a778b046225a7068fc59ee7eda43ad905aadbffc800206c266b30e6a1319c66dc401e5bd6b432ba49688eecd118297041da8074ce081059795679615679aa0079610079517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01007e81517a75615779567956795679567961537956795479577995939521414136d08c5ed2bf3ba048afe6dcaebafeffffffffffffffffffffffffffffff00517951796151795179970079009f63007952799367007968517a75517a75517a7561527a75517a517951795296a0630079527994527a75517a6853798277527982775379012080517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01205279947f7754537993527993013051797e527e54797e58797e527e53797e52797e57797e0079517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a756100795779ac517a75517a75517a75517a75517a75517a75517a75517a75517a7561517a75517a756169587951797e58797eaa577961007982775179517958947f7551790128947f77517a75517a75618777777777777777777767557951876351795779a9876957795779ac777777777777777767006868"
+     ],
+     "satoshis": 1
+    }
+   ],
+   "compiled": {
+    "admitted": []
+   },
+   "declared": {
+    "admitted": []
+   }
+  },
+  {
+   "id": "price-zero",
+   "kind": "admission",
+   "outputs": [
+    {
+     "script": [
+      "0063036f726451126170706c69636174696f6e2f6273762d323000387b2270223a226273762d3230222c226f70223a227472616e73666572222c22616d74223a2231303030222c227469636b223a22616263227d682097dfd76851bf465e8f715593b217714858bbe9570ff3bd5e33840a34e20ff0262102ba79df5f8ae7604a9830f03c7933028186aede0675a16f025dc4f8be8eec0382201008ce7480da41702918d1ec8e6849ba32b4d65b1e40dc669c31a1e6306b266c00001411111111111111111111111111111111111111112200000000000000001976a91428672b084a32711ee267c1e61f49771784620e9f88ac615179547a75537a537a537a0079537a75527a527a7575615579008763567901c161517957795779210ac407f0e4bd44bfc207355a778b046225a7068fc59ee7eda43ad905aadbffc800206c266b30e6a1319c66dc401e5bd6b432ba49688eecd118297041da8074ce081059795679615679aa0079610079517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01007e81517a75615779567956795679567961537956795479577995939521414136d08c5ed2bf3ba048afe6dcaebafeffffffffffffffffffffffffffffff00517951796151795179970079009f63007952799367007968517a75517a75517a7561527a75517a517951795296a0630079527994527a75517a6853798277527982775379012080517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01205279947f7754537993527993013051797e527e54797e58797e527e53797e52797e57797e0079517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a756100795779ac517a75517a75517a75517a75517a75517a75517a75517a75517a7561517a75517a756169587951797e58797eaa577961007982775179517958947f7551790128947f77517a75517a75618777777777777777777767557951876351795779a9876957795779ac777777777777777767006868"
+     ],
+     "satoshis": 1
+    }
+   ],
+   "compiled": {
+    "admitted": []
+   },
+   "declared": {
+    "admitted": []
+   }
+  },
+  {
+   "id": "price-cap",
+   "kind": "admission",
+   "outputs": [
+    {
+     "script": [
+      "0063036f726451126170706c69636174696f6e2f6273762d323000387b2270223a226273762d3230222c226f70223a227472616e73666572222c22616d74223a2231303030222c227469636b223a22616263227d682097dfd76851bf465e8f715593b217714858bbe9570ff3bd5e33840a34e20ff0262102ba79df5f8ae7604a9830f03c7933028186aede0675a16f025dc4f8be8eec0382201008ce7480da41702918d1ec8e6849ba32b4d65b1e40dc669c31a1e6306b266c00001411111111111111111111111111111111111111112200000000000000401976a91428672b084a32711ee267c1e61f49771784620e9f88ac615179547a75537a537a537a0079537a75527a527a7575615579008763567901c161517957795779210ac407f0e4bd44bfc207355a778b046225a7068fc59ee7eda43ad905aadbffc800206c266b30e6a1319c66dc401e5bd6b432ba49688eecd118297041da8074ce081059795679615679aa0079610079517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01007e81517a75615779567956795679567961537956795479577995939521414136d08c5ed2bf3ba048afe6dcaebafeffffffffffffffffffffffffffffff00517951796151795179970079009f63007952799367007968517a75517a75517a7561527a75517a517951795296a0630079527994527a75517a6853798277527982775379012080517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01205279947f7754537993527993013051797e527e54797e58797e527e53797e52797e57797e0079517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a756100795779ac517a75517a75517a75517a75517a75517a75517a75517a75517a7561517a75517a756169587951797e58797eaa577961007982775179517958947f7551790128947f77517a75517a75618777777777777777777767557951876351795779a9876957795779ac777777777777777767006868"
+     ],
+     "satoshis": 1
+    }
+   ],
+   "compiled": {
+    "admitted": [
+     0
+    ],
+    "fields": {
+     "0": {
+      "protocol": "bsv-20",
+      "tick": "ABC",
+      "amount": "1000",
+      "priceSats": 4611686018427387904,
+      "payAddress": "14gdcvFdXcbszV3h7Erve9Kxb9U4q8xCrd",
+      "cancelPkhHex": "1111111111111111111111111111111111111111"
+     }
+    }
+   },
+   "declared": {
+    "admitted": [
+     0
+    ],
+    "fields": {
+     "0": {
+      "protocol": "bsv-20",
+      "tick": "ABC",
+      "amount": "1000",
+      "priceSats": 4611686018427387904,
+      "payAddress": "14gdcvFdXcbszV3h7Erve9Kxb9U4q8xCrd",
+      "cancelPkhHex": "1111111111111111111111111111111111111111"
+     }
+    }
+   }
+  },
+  {
+   "id": "price-over-cap",
+   "kind": "admission",
+   "outputs": [
+    {
+     "script": [
+      "0063036f726451126170706c69636174696f6e2f6273762d323000387b2270223a226273762d3230222c226f70223a227472616e73666572222c22616d74223a2231303030222c227469636b223a22616263227d682097dfd76851bf465e8f715593b217714858bbe9570ff3bd5e33840a34e20ff0262102ba79df5f8ae7604a9830f03c7933028186aede0675a16f025dc4f8be8eec0382201008ce7480da41702918d1ec8e6849ba32b4d65b1e40dc669c31a1e6306b266c00001411111111111111111111111111111111111111112201000000000000401976a91428672b084a32711ee267c1e61f49771784620e9f88ac615179547a75537a537a537a0079537a75527a527a7575615579008763567901c161517957795779210ac407f0e4bd44bfc207355a778b046225a7068fc59ee7eda43ad905aadbffc800206c266b30e6a1319c66dc401e5bd6b432ba49688eecd118297041da8074ce081059795679615679aa0079610079517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01007e81517a75615779567956795679567961537956795479577995939521414136d08c5ed2bf3ba048afe6dcaebafeffffffffffffffffffffffffffffff00517951796151795179970079009f63007952799367007968517a75517a75517a7561527a75517a517951795296a0630079527994527a75517a6853798277527982775379012080517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01205279947f7754537993527993013051797e527e54797e58797e527e53797e52797e57797e0079517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a756100795779ac517a75517a75517a75517a75517a75517a75517a75517a75517a7561517a75517a756169587951797e58797eaa577961007982775179517958947f7551790128947f77517a75517a75618777777777777777777767557951876351795779a9876957795779ac777777777777777767006868"
+     ],
+     "satoshis": 1
+    }
+   ],
+   "compiled": {
+    "admitted": []
+   },
+   "declared": {
+    "admitted": []
+   }
+  },
+  {
+   "id": "payout-fd-varint",
+   "kind": "admission",
+   "outputs": [
+    {
+     "script": [
+      "0063036f726451126170706c69636174696f6e2f6273762d323000387b2270223a226273762d3230222c226f70223a227472616e73666572222c22616d74223a2231303030222c227469636b223a22616263227d682097dfd76851bf465e8f715593b217714858bbe9570ff3bd5e33840a34e20ff0262102ba79df5f8ae7604a9830f03c7933028186aede0675a16f025dc4f8be8eec0382201008ce7480da41702918d1ec8e6849ba32b4d65b1e40dc669c31a1e6306b266c000014111111111111111111111111111111111111111124e803000000000000fd190076a91428672b084a32711ee267c1e61f49771784620e9f88ac615179547a75537a537a537a0079537a75527a527a7575615579008763567901c161517957795779210ac407f0e4bd44bfc207355a778b046225a7068fc59ee7eda43ad905aadbffc800206c266b30e6a1319c66dc401e5bd6b432ba49688eecd118297041da8074ce081059795679615679aa0079610079517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01007e81517a75615779567956795679567961537956795479577995939521414136d08c5ed2bf3ba048afe6dcaebafeffffffffffffffffffffffffffffff00517951796151795179970079009f63007952799367007968517a75517a75517a7561527a75517a517951795296a0630079527994527a75517a6853798277527982775379012080517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01205279947f7754537993527993013051797e527e54797e58797e527e53797e52797e57797e0079517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a756100795779ac517a75517a75517a75517a75517a75517a75517a75517a75517a7561517a75517a756169587951797e58797eaa577961007982775179517958947f7551790128947f77517a75517a75618777777777777777777767557951876351795779a9876957795779ac777777777777777767006868"
+     ],
+     "satoshis": 1
+    }
+   ],
+   "compiled": {
+    "admitted": [
+     0
+    ],
+    "fields": {
+     "0": {
+      "protocol": "bsv-20",
+      "tick": "ABC",
+      "amount": "1000",
+      "priceSats": 1000,
+      "payAddress": "14gdcvFdXcbszV3h7Erve9Kxb9U4q8xCrd",
+      "cancelPkhHex": "1111111111111111111111111111111111111111"
+     }
+    }
+   },
+   "declared": {
+    "admitted": [
+     0
+    ],
+    "fields": {
+     "0": {
+      "protocol": "bsv-20",
+      "tick": "ABC",
+      "amount": "1000",
+      "priceSats": 1000,
+      "payAddress": "14gdcvFdXcbszV3h7Erve9Kxb9U4q8xCrd",
+      "cancelPkhHex": "1111111111111111111111111111111111111111"
+     }
+    }
+   }
+  },
+  {
+   "id": "payout-not-p2pkh",
+   "kind": "admission",
+   "outputs": [
+    {
+     "script": [
+      "0063036f726451126170706c69636174696f6e2f6273762d323000387b2270223a226273762d3230222c226f70223a227472616e73666572222c22616d74223a2231303030222c227469636b223a22616263227d682097dfd76851bf465e8f715593b217714858bbe9570ff3bd5e33840a34e20ff0262102ba79df5f8ae7604a9830f03c7933028186aede0675a16f025dc4f8be8eec0382201008ce7480da41702918d1ec8e6849ba32b4d65b1e40dc669c31a1e6306b266c000014111111111111111111111111111111111111111120e80300000000000017a91428672b084a32711ee267c1e61f49771784620e9f87615179547a75537a537a537a0079537a75527a527a7575615579008763567901c161517957795779210ac407f0e4bd44bfc207355a778b046225a7068fc59ee7eda43ad905aadbffc800206c266b30e6a1319c66dc401e5bd6b432ba49688eecd118297041da8074ce081059795679615679aa0079610079517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01007e81517a75615779567956795679567961537956795479577995939521414136d08c5ed2bf3ba048afe6dcaebafeffffffffffffffffffffffffffffff00517951796151795179970079009f63007952799367007968517a75517a75517a7561527a75517a517951795296a0630079527994527a75517a6853798277527982775379012080517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01205279947f7754537993527993013051797e527e54797e58797e527e53797e52797e57797e0079517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a756100795779ac517a75517a75517a75517a75517a75517a75517a75517a75517a7561517a75517a756169587951797e58797eaa577961007982775179517958947f7551790128947f77517a75517a75618777777777777777777767557951876351795779a9876957795779ac777777777777777767006868"
+     ],
+     "satoshis": 1
+    }
+   ],
+   "compiled": {
+    "admitted": []
+   },
+   "declared": {
+    "admitted": []
+   }
+  },
+  {
+   "id": "payout-trailing",
+   "kind": "admission",
+   "outputs": [
+    {
+     "script": [
+      "0063036f726451126170706c69636174696f6e2f6273762d323000387b2270223a226273762d3230222c226f70223a227472616e73666572222c22616d74223a2231303030222c227469636b223a22616263227d682097dfd76851bf465e8f715593b217714858bbe9570ff3bd5e33840a34e20ff0262102ba79df5f8ae7604a9830f03c7933028186aede0675a16f025dc4f8be8eec0382201008ce7480da41702918d1ec8e6849ba32b4d65b1e40dc669c31a1e6306b266c000014111111111111111111111111111111111111111123e8030000000000001976a91428672b084a32711ee267c1e61f49771784620e9f88ac00615179547a75537a537a537a0079537a75527a527a7575615579008763567901c161517957795779210ac407f0e4bd44bfc207355a778b046225a7068fc59ee7eda43ad905aadbffc800206c266b30e6a1319c66dc401e5bd6b432ba49688eecd118297041da8074ce081059795679615679aa0079610079517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01007e81517a75615779567956795679567961537956795479577995939521414136d08c5ed2bf3ba048afe6dcaebafeffffffffffffffffffffffffffffff00517951796151795179970079009f63007952799367007968517a75517a75517a7561527a75517a517951795296a0630079527994527a75517a6853798277527982775379012080517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01205279947f7754537993527993013051797e527e54797e58797e527e53797e52797e57797e0079517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a756100795779ac517a75517a75517a75517a75517a75517a75517a75517a75517a7561517a75517a756169587951797e58797eaa577961007982775179517958947f7551790128947f77517a75517a75618777777777777777777767557951876351795779a9876957795779ac777777777777777767006868"
+     ],
+     "satoshis": 1
+    }
+   ],
+   "compiled": {
+    "admitted": []
+   },
+   "declared": {
+    "admitted": []
+   }
+  },
+  {
+   "id": "two-listings",
+   "kind": "admission",
+   "outputs": [
+    {
+     "script": [
+      "0063036f726451126170706c69636174696f6e2f6273762d323000387b2270223a226273762d3230222c226f70223a227472616e73666572222c22616d74223a2231303030222c227469636b223a22616263227d682097dfd76851bf465e8f715593b217714858bbe9570ff3bd5e33840a34e20ff0262102ba79df5f8ae7604a9830f03c7933028186aede0675a16f025dc4f8be8eec0382201008ce7480da41702918d1ec8e6849ba32b4d65b1e40dc669c31a1e6306b266c000014111111111111111111111111111111111111111122e8030000000000001976a91428672b084a32711ee267c1e61f49771784620e9f88ac615179547a75537a537a537a0079537a75527a527a7575615579008763567901c161517957795779210ac407f0e4bd44bfc207355a778b046225a7068fc59ee7eda43ad905aadbffc800206c266b30e6a1319c66dc401e5bd6b432ba49688eecd118297041da8074ce081059795679615679aa0079610079517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01007e81517a75615779567956795679567961537956795479577995939521414136d08c5ed2bf3ba048afe6dcaebafeffffffffffffffffffffffffffffff00517951796151795179970079009f63007952799367007968517a75517a75517a7561527a75517a517951795296a0630079527994527a75517a6853798277527982775379012080517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01205279947f7754537993527993013051797e527e54797e58797e527e53797e52797e57797e0079517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a756100795779ac517a75517a75517a75517a75517a75517a75517a75517a75517a7561517a75517a756169587951797e58797eaa577961007982775179517958947f7551790128947f77517a75517a75618777777777777777777767557951876351795779a9876957795779ac777777777777777767006868"
+     ],
+     "satoshis": 1
+    },
+    {
+     "script": [
+      "0063036f726451126170706c69636174696f6e2f6273762d3230004c767b2270223a226273762d3230222c226f70223a227472616e73666572222c22616d74223a223132303030222c226964223a22656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565655f30227d682097dfd76851bf465e8f715593b217714858bbe9570ff3bd5e33840a34e20ff0262102ba79df5f8ae7604a9830f03c7933028186aede0675a16f025dc4f8be8eec0382201008ce7480da41702918d1ec8e6849ba32b4d65b1e40dc669c31a1e6306b266c0000145e4b9e78ae774eaeadcf05bd06a0ffbe4272fd1122000e2707000000001976a91428672b084a32711ee267c1e61f49771784620e9f88ac615179547a75537a537a537a0079537a75527a527a7575615579008763567901c161517957795779210ac407f0e4bd44bfc207355a778b046225a7068fc59ee7eda43ad905aadbffc800206c266b30e6a1319c66dc401e5bd6b432ba49688eecd118297041da8074ce081059795679615679aa0079610079517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01007e81517a75615779567956795679567961537956795479577995939521414136d08c5ed2bf3ba048afe6dcaebafeffffffffffffffffffffffffffffff00517951796151795179970079009f63007952799367007968517a75517a75517a7561527a75517a517951795296a0630079527994527a75517a6853798277527982775379012080517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01205279947f7754537993527993013051797e527e54797e58797e527e53797e52797e57797e0079517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a756100795779ac517a75517a75517a75517a75517a75517a75517a75517a75517a7561517a75517a756169587951797e58797eaa577961007982775179517958947f7551790128947f77517a75517a75618777777777777777777767557951876351795779a9876957795779ac777777777777777767006868"
+     ],
+     "satoshis": 1
+    }
+   ],
+   "compiled": {
+    "admitted": [
+     0,
+     1
+    ],
+    "fields": {
+     "0": {
+      "protocol": "bsv-20",
+      "tick": "ABC",
+      "amount": "1000",
+      "priceSats": 1000,
+      "payAddress": "14gdcvFdXcbszV3h7Erve9Kxb9U4q8xCrd",
+      "cancelPkhHex": "1111111111111111111111111111111111111111"
+     },
+     "1": {
+      "protocol": "bsv-21",
+      "tokenId": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee_0",
+      "amount": "12000",
+      "priceSats": 120000000,
+      "payAddress": "14gdcvFdXcbszV3h7Erve9Kxb9U4q8xCrd",
+      "cancelPkhHex": "5e4b9e78ae774eaeadcf05bd06a0ffbe4272fd11"
+     }
+    }
+   },
+   "declared": {
+    "admitted": [
+     0,
+     1
+    ],
+    "fields": {
+     "0": {
+      "protocol": "bsv-20",
+      "tick": "ABC",
+      "amount": "1000",
+      "priceSats": 1000,
+      "payAddress": "14gdcvFdXcbszV3h7Erve9Kxb9U4q8xCrd",
+      "cancelPkhHex": "1111111111111111111111111111111111111111"
+     },
+     "1": {
+      "protocol": "bsv-21",
+      "tokenId": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee_0",
+      "amount": "12000",
+      "priceSats": 120000000,
+      "payAddress": "14gdcvFdXcbszV3h7Erve9Kxb9U4q8xCrd",
+      "cancelPkhHex": "5e4b9e78ae774eaeadcf05bd06a0ffbe4272fd11"
+     }
+    }
+   }
+  },
+  {
+   "id": "p2pkh-then-listing",
+   "kind": "admission",
+   "outputs": [
+    {
+     "script": [
+      "76a914424242424242424242424242424242424242424288ac"
+     ],
+     "satoshis": 1
+    },
+    {
+     "script": [
+      "0063036f726451126170706c69636174696f6e2f6273762d323000387b2270223a226273762d3230222c226f70223a227472616e73666572222c22616d74223a2231303030222c227469636b223a22616263227d682097dfd76851bf465e8f715593b217714858bbe9570ff3bd5e33840a34e20ff0262102ba79df5f8ae7604a9830f03c7933028186aede0675a16f025dc4f8be8eec0382201008ce7480da41702918d1ec8e6849ba32b4d65b1e40dc669c31a1e6306b266c000014111111111111111111111111111111111111111122e8030000000000001976a91428672b084a32711ee267c1e61f49771784620e9f88ac615179547a75537a537a537a0079537a75527a527a7575615579008763567901c161517957795779210ac407f0e4bd44bfc207355a778b046225a7068fc59ee7eda43ad905aadbffc800206c266b30e6a1319c66dc401e5bd6b432ba49688eecd118297041da8074ce081059795679615679aa0079610079517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01007e81517a75615779567956795679567961537956795479577995939521414136d08c5ed2bf3ba048afe6dcaebafeffffffffffffffffffffffffffffff00517951796151795179970079009f63007952799367007968517a75517a75517a7561527a75517a517951795296a0630079527994527a75517a6853798277527982775379012080517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01205279947f7754537993527993013051797e527e54797e58797e527e53797e52797e57797e0079517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a756100795779ac517a75517a75517a75517a75517a75517a75517a75517a75517a7561517a75517a756169587951797e58797eaa577961007982775179517958947f7551790128947f77517a75517a75618777777777777777777767557951876351795779a9876957795779ac777777777777777767006868"
+     ],
+     "satoshis": 1
+    }
+   ],
+   "compiled": {
+    "admitted": [
+     1
+    ],
+    "fields": {
+     "1": {
+      "protocol": "bsv-20",
+      "tick": "ABC",
+      "amount": "1000",
+      "priceSats": 1000,
+      "payAddress": "14gdcvFdXcbszV3h7Erve9Kxb9U4q8xCrd",
+      "cancelPkhHex": "1111111111111111111111111111111111111111"
+     }
+    }
+   },
+   "declared": {
+    "admitted": [
+     1
+    ],
+    "fields": {
+     "1": {
+      "protocol": "bsv-20",
+      "tick": "ABC",
+      "amount": "1000",
+      "priceSats": 1000,
+      "payAddress": "14gdcvFdXcbszV3h7Erve9Kxb9U4q8xCrd",
+      "cancelPkhHex": "1111111111111111111111111111111111111111"
+     }
+    }
+   }
+  },
+  {
+   "id": "inscription-over-16k",
+   "kind": "admission",
+   "outputs": [
+    {
+     "script": [
+      "0063036f726451126170706c69636174696f6e2f6273762d3230004da6427b2270223a226273762d3230222c226f70223a227472616e73666572222c22616d74223a2231222c227469636b223a22616263222c22706164223a227878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878227d682097dfd76851bf465e8f715593b217714858bbe9570ff3bd5e33840a34e20ff0262102ba79df5f8ae7604a9830f03c7933028186aede0675a16f025dc4f8be8eec0382201008ce7480da41702918d1ec8e6849ba32b4d65b1e40dc669c31a1e6306b266c000014111111111111111111111111111111111111111122e8030000000000001976a91428672b084a32711ee267c1e61f49771784620e9f88ac615179547a75537a537a537a0079537a75527a527a7575615579008763567901c161517957795779210ac407f0e4bd44bfc207355a778b046225a7068fc59ee7eda43ad905aadbffc800206c266b30e6a1319c66dc401e5bd6b432ba49688eecd118297041da8074ce081059795679615679aa0079610079517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01007e81517a75615779567956795679567961537956795479577995939521414136d08c5ed2bf3ba048afe6dcaebafeffffffffffffffffffffffffffffff00517951796151795179970079009f63007952799367007968517a75517a75517a7561527a75517a517951795296a0630079527994527a75517a6853798277527982775379012080517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01205279947f7754537993527993013051797e527e54797e58797e527e53797e52797e57797e0079517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a756100795779ac517a75517a75517a75517a75517a75517a75517a75517a75517a7561517a75517a756169587951797e58797eaa577961007982775179517958947f7551790128947f77517a75517a75618777777777777777777767557951876351795779a9876957795779ac777777777777777767006868"
+     ],
+     "satoshis": 1
+    }
+   ],
+   "compiled": {
+    "admitted": [
+     0
+    ],
+    "fields": {
+     "0": {
+      "protocol": "bsv-20",
+      "tick": "ABC",
+      "amount": "1",
+      "priceSats": 1000,
+      "payAddress": "14gdcvFdXcbszV3h7Erve9Kxb9U4q8xCrd",
+      "cancelPkhHex": "1111111111111111111111111111111111111111"
+     }
+    }
+   },
+   "declared": {
+    "admitted": []
+   },
+   "bound": "typed_record source over 16 KiB"
+  },
+  {
+   "id": "compat-fixture",
+   "kind": "compat",
+   "script": [
+    "0063036f726451126170706c69636174696f6e2f6273762d3230004c767b2270223a226273762d3230222c226f70223a227472616e73666572222c22616d74223a223132303030222c226964223a22656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565655f30227d682097dfd76851bf465e8f715593b217714858bbe9570ff3bd5e33840a34e20ff0262102ba79df5f8ae7604a9830f03c7933028186aede0675a16f025dc4f8be8eec0382201008ce7480da41702918d1ec8e6849ba32b4d65b1e40dc669c31a1e6306b266c0000145e4b9e78ae774eaeadcf05bd06a0ffbe4272fd1122000e2707000000001976a91428672b084a32711ee267c1e61f49771784620e9f88ac615179547a75537a537a537a0079537a75527a527a7575615579008763567901c161517957795779210ac407f0e4bd44bfc207355a778b046225a7068fc59ee7eda43ad905aadbffc800206c266b30e6a1319c66dc401e5bd6b432ba49688eecd118297041da8074ce081059795679615679aa0079610079517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01007e81517a75615779567956795679567961537956795479577995939521414136d08c5ed2bf3ba048afe6dcaebafeffffffffffffffffffffffffffffff00517951796151795179970079009f63007952799367007968517a75517a75517a7561527a75517a517951795296a0630079527994527a75517a6853798277527982775379012080517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01205279947f7754537993527993013051797e527e54797e58797e527e53797e52797e57797e0079517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a756100795779ac517a75517a75517a75517a75517a75517a75517a75517a75517a7561517a75517a756169587951797e58797eaa577961007982775179517958947f7551790128947f77517a75517a75618777777777777777777767557951876351795779a9876957795779ac777777777777777767006868"
+   ],
+   "compiled": "{\"outpoint\":\"\",\"protocol\":\"bsv-21\",\"tokenId\":\"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee_0\",\"amount\":\"12000\",\"priceSats\":120000000,\"payAddress\":\"14gdcvFdXcbszV3h7Erve9Kxb9U4q8xCrd\",\"cancelPkhHex\":\"5e4b9e78ae774eaeadcf05bd06a0ffbe4272fd11\",\"scriptHex\":\"0063036f726451126170706c69636174696f6e2f6273762d3230004c767b2270223a226273762d3230222c226f70223a227472616e73666572222c22616d74223a223132303030222c226964223a22656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565655f30227d682097dfd76851bf465e8f715593b217714858bbe9570ff3bd5e33840a34e20ff0262102ba79df5f8ae7604a9830f03c7933028186aede0675a16f025dc4f8be8eec0382201008ce7480da41702918d1ec8e6849ba32b4d65b1e40dc669c31a1e6306b266c0000145e4b9e78ae774eaeadcf05bd06a0ffbe4272fd1122000e2707000000001976a91428672b084a32711ee267c1e61f49771784620e9f88ac615179547a75537a537a537a0079537a75527a527a7575615579008763567901c161517957795779210ac407f0e4bd44bfc207355a778b046225a7068fc59ee7eda43ad905aadbffc800206c266b30e6a1319c66dc401e5bd6b432ba49688eecd118297041da8074ce081059795679615679aa0079610079517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01007e81517a75615779567956795679567961537956795479577995939521414136d08c5ed2bf3ba048afe6dcaebafeffffffffffffffffffffffffffffff00517951796151795179970079009f63007952799367007968517a75517a75517a7561527a75517a517951795296a0630079527994527a75517a6853798277527982775379012080517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01205279947f7754537993527993013051797e527e54797e58797e527e53797e52797e57797e0079517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a756100795779ac517a75517a75517a75517a75517a75517a75517a75517a75517a7561517a75517a756169587951797e58797eaa577961007982775179517958947f7551790128947f77517a75517a75618777777777777777777767557951876351795779a9876957795779ac777777777777777767006868\",\"admittedAt\":\"\"}",
+   "declared": "{\"outpoint\":\"\",\"protocol\":\"bsv-21\",\"tokenId\":\"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee_0\",\"amount\":\"12000\",\"priceSats\":120000000,\"payAddress\":\"14gdcvFdXcbszV3h7Erve9Kxb9U4q8xCrd\",\"cancelPkhHex\":\"5e4b9e78ae774eaeadcf05bd06a0ffbe4272fd11\",\"scriptHex\":\"0063036f726451126170706c69636174696f6e2f6273762d3230004c767b2270223a226273762d3230222c226f70223a227472616e73666572222c22616d74223a223132303030222c226964223a22656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565655f30227d682097dfd76851bf465e8f715593b217714858bbe9570ff3bd5e33840a34e20ff0262102ba79df5f8ae7604a9830f03c7933028186aede0675a16f025dc4f8be8eec0382201008ce7480da41702918d1ec8e6849ba32b4d65b1e40dc669c31a1e6306b266c0000145e4b9e78ae774eaeadcf05bd06a0ffbe4272fd1122000e2707000000001976a91428672b084a32711ee267c1e61f49771784620e9f88ac615179547a75537a537a537a0079537a75527a527a7575615579008763567901c161517957795779210ac407f0e4bd44bfc207355a778b046225a7068fc59ee7eda43ad905aadbffc800206c266b30e6a1319c66dc401e5bd6b432ba49688eecd118297041da8074ce081059795679615679aa0079610079517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01007e81517a75615779567956795679567961537956795479577995939521414136d08c5ed2bf3ba048afe6dcaebafeffffffffffffffffffffffffffffff00517951796151795179970079009f63007952799367007968517a75517a75517a7561527a75517a517951795296a0630079527994527a75517a6853798277527982775379012080517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01205279947f7754537993527993013051797e527e54797e58797e527e53797e52797e57797e0079517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a756100795779ac517a75517a75517a75517a75517a75517a75517a75517a75517a7561517a75517a756169587951797e58797eaa577961007982775179517958947f7551790128947f77517a75517a75618777777777777777777767557951876351795779a9876957795779ac777777777777777767006868\",\"admittedAt\":\"\"}"
+  },
+  {
+   "id": "compat-tick",
+   "kind": "compat",
+   "script": [
+    "0063036f726451126170706c69636174696f6e2f6273762d323000387b2270223a226273762d3230222c226f70223a227472616e73666572222c22616d74223a2231303030222c227469636b223a22616263227d682097dfd76851bf465e8f715593b217714858bbe9570ff3bd5e33840a34e20ff0262102ba79df5f8ae7604a9830f03c7933028186aede0675a16f025dc4f8be8eec0382201008ce7480da41702918d1ec8e6849ba32b4d65b1e40dc669c31a1e6306b266c000014111111111111111111111111111111111111111122e8030000000000001976a91428672b084a32711ee267c1e61f49771784620e9f88ac615179547a75537a537a537a0079537a75527a527a7575615579008763567901c161517957795779210ac407f0e4bd44bfc207355a778b046225a7068fc59ee7eda43ad905aadbffc800206c266b30e6a1319c66dc401e5bd6b432ba49688eecd118297041da8074ce081059795679615679aa0079610079517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01007e81517a75615779567956795679567961537956795479577995939521414136d08c5ed2bf3ba048afe6dcaebafeffffffffffffffffffffffffffffff00517951796151795179970079009f63007952799367007968517a75517a75517a7561527a75517a517951795296a0630079527994527a75517a6853798277527982775379012080517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01205279947f7754537993527993013051797e527e54797e58797e527e53797e52797e57797e0079517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a756100795779ac517a75517a75517a75517a75517a75517a75517a75517a75517a7561517a75517a756169587951797e58797eaa577961007982775179517958947f7551790128947f77517a75517a75618777777777777777777767557951876351795779a9876957795779ac777777777777777767006868"
+   ],
+   "compiled": "{\"outpoint\":\"\",\"protocol\":\"bsv-20\",\"tick\":\"ABC\",\"amount\":\"1000\",\"priceSats\":1000,\"payAddress\":\"14gdcvFdXcbszV3h7Erve9Kxb9U4q8xCrd\",\"cancelPkhHex\":\"1111111111111111111111111111111111111111\",\"scriptHex\":\"0063036f726451126170706c69636174696f6e2f6273762d323000387b2270223a226273762d3230222c226f70223a227472616e73666572222c22616d74223a2231303030222c227469636b223a22616263227d682097dfd76851bf465e8f715593b217714858bbe9570ff3bd5e33840a34e20ff0262102ba79df5f8ae7604a9830f03c7933028186aede0675a16f025dc4f8be8eec0382201008ce7480da41702918d1ec8e6849ba32b4d65b1e40dc669c31a1e6306b266c000014111111111111111111111111111111111111111122e8030000000000001976a91428672b084a32711ee267c1e61f49771784620e9f88ac615179547a75537a537a537a0079537a75527a527a7575615579008763567901c161517957795779210ac407f0e4bd44bfc207355a778b046225a7068fc59ee7eda43ad905aadbffc800206c266b30e6a1319c66dc401e5bd6b432ba49688eecd118297041da8074ce081059795679615679aa0079610079517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01007e81517a75615779567956795679567961537956795479577995939521414136d08c5ed2bf3ba048afe6dcaebafeffffffffffffffffffffffffffffff00517951796151795179970079009f63007952799367007968517a75517a75517a7561527a75517a517951795296a0630079527994527a75517a6853798277527982775379012080517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01205279947f7754537993527993013051797e527e54797e58797e527e53797e52797e57797e0079517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a756100795779ac517a75517a75517a75517a75517a75517a75517a75517a75517a7561517a75517a756169587951797e58797eaa577961007982775179517958947f7551790128947f77517a75517a75618777777777777777777767557951876351795779a9876957795779ac777777777777777767006868\",\"admittedAt\":\"\"}",
+   "declared": "{\"outpoint\":\"\",\"protocol\":\"bsv-20\",\"tick\":\"ABC\",\"amount\":\"1000\",\"priceSats\":1000,\"payAddress\":\"14gdcvFdXcbszV3h7Erve9Kxb9U4q8xCrd\",\"cancelPkhHex\":\"1111111111111111111111111111111111111111\",\"scriptHex\":\"0063036f726451126170706c69636174696f6e2f6273762d323000387b2270223a226273762d3230222c226f70223a227472616e73666572222c22616d74223a2231303030222c227469636b223a22616263227d682097dfd76851bf465e8f715593b217714858bbe9570ff3bd5e33840a34e20ff0262102ba79df5f8ae7604a9830f03c7933028186aede0675a16f025dc4f8be8eec0382201008ce7480da41702918d1ec8e6849ba32b4d65b1e40dc669c31a1e6306b266c000014111111111111111111111111111111111111111122e8030000000000001976a91428672b084a32711ee267c1e61f49771784620e9f88ac615179547a75537a537a537a0079537a75527a527a7575615579008763567901c161517957795779210ac407f0e4bd44bfc207355a778b046225a7068fc59ee7eda43ad905aadbffc800206c266b30e6a1319c66dc401e5bd6b432ba49688eecd118297041da8074ce081059795679615679aa0079610079517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01007e81517a75615779567956795679567961537956795479577995939521414136d08c5ed2bf3ba048afe6dcaebafeffffffffffffffffffffffffffffff00517951796151795179970079009f63007952799367007968517a75517a75517a7561527a75517a517951795296a0630079527994527a75517a6853798277527982775379012080517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f517f7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e7c7e01205279947f7754537993527993013051797e527e54797e58797e527e53797e52797e57797e0079517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a75517a756100795779ac517a75517a75517a75517a75517a75517a75517a75517a75517a7561517a75517a756169587951797e58797eaa577961007982775179517958947f7551790128947f77517a75517a75618777777777777777777767557951876351795779a9876957795779ac777777777777777767006868\",\"admittedAt\":\"\"}"
+  },
+  {
+   "id": "compat-p2pkh",
+   "kind": "compat",
+   "script": [
+    "76a914424242424242424242424242424242424242424288ac"
+   ],
+   "compiled": null,
+   "declared": null
+  }
+ ]
+}

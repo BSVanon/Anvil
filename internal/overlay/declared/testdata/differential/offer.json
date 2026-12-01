@@ -1,0 +1,3030 @@
+{
+ "schema": 1,
+ "pair": "offer",
+ "admission_fields": [
+  "maker",
+  "refundHeight",
+  "offerVout"
+ ],
+ "records": [
+  {
+   "id": "R1",
+   "txid": "1111111111111111111111111111111111111111111111111111111111111111",
+   "vout": 0,
+   "admitted_at": "",
+   "outputs": [
+    {
+     "script": [
+      "76a914424242424242424242424242424242424242424288ac"
+     ],
+     "satoshis": 1
+    },
+    {
+     "script": [
+      "006a0e6465782e737761702e6f6666657201014c697b226d616b6572223a22616c696365222c226f66666572696e67223a7b22746f6b656e223a7b2274786964223a22616263227d7d2c2272657175657374696e67223a7b22746f6b656e223a7b2274786964223a22646566227d7d2c226f66666572566f7574223a307d"
+     ],
+     "satoshis": 0
+    }
+   ]
+  },
+  {
+   "id": "R2",
+   "txid": "2222222222222222222222222222222222222222222222222222222222222222",
+   "vout": 0,
+   "admitted_at": "",
+   "outputs": [
+    {
+     "script": [
+      "76a914424242424242424242424242424242424242424288ac"
+     ],
+     "satoshis": 1
+    },
+    {
+     "script": [
+      "006a0e6465782e737761702e6f6666657201014c537b226d616b6572223a22416c696365222c226f66666572696e67223a7b22546f6b656e223a7b2254584944223a22414243227d7d2c2272657175657374696e67223a7b7d2c226f66666572566f7574223a307d"
+     ],
+     "satoshis": 0
+    }
+   ]
+  },
+  {
+   "id": "R3",
+   "txid": "3333333333333333333333333333333333333333333333333333333333333333",
+   "vout": 0,
+   "admitted_at": "",
+   "outputs": [
+    {
+     "script": [
+      "76a914424242424242424242424242424242424242424288ac"
+     ],
+     "satoshis": 1
+    },
+    {
+     "script": [
+      "006a0e6465782e737761702e6f6666657201014c817b226d616b6572223a226361726f6c222c226f66666572696e67223a7b22746f6b656e223a7b2274786964223a227a7a7a222c2254584944223a22616263227d7d2c2272657175657374696e67223a7b22746f6b656e223a7b2274786964223a22646566227d2c22746f6b656e223a7b7d7d2c226f66666572566f7574223a307d"
+     ],
+     "satoshis": 0
+    }
+   ]
+  },
+  {
+   "id": "R4",
+   "txid": "4444444444444444444444444444444444444444444444444444444444444444",
+   "vout": 0,
+   "admitted_at": "",
+   "outputs": [
+    {
+     "script": [
+      "76a914424242424242424242424242424242424242424288ac"
+     ],
+     "satoshis": 1
+    },
+    {
+     "script": [
+      "006a0e6465782e737761702e6f666665720101457b226d616b6572223a2264617665222c226f66666572696e67223a7b22746f6b656e223a357d2c2272657175657374696e67223a7b7d2c226f66666572566f7574223a307d"
+     ],
+     "satoshis": 0
+    }
+   ]
+  },
+  {
+   "id": "R5",
+   "txid": "5555555555555555555555555555555555555555555555555555555555555555",
+   "vout": 0,
+   "admitted_at": "",
+   "outputs": [
+    {
+     "script": [
+      "76a914424242424242424242424242424242424242424288ac"
+     ],
+     "satoshis": 1
+    },
+    {
+     "script": [
+      "006a0e6465782e737761702e6f6666657201014c5f7b226d616b6572223a226572696e222c226f66666572696e67223a7b22746f6b656e223a7b2274786964223a22616263227d2c22746f6b656e223a6e756c6c7d2c2272657175657374696e67223a7b7d2c226f66666572566f7574223a307d"
+     ],
+     "satoshis": 0
+    }
+   ]
+  },
+  {
+   "id": "R6",
+   "txid": "6666666666666666666666666666666666666666666666666666666666666666",
+   "vout": 0,
+   "admitted_at": "",
+   "outputs": [
+    {
+     "script": [
+      "76a914424242424242424242424242424242424242424288ac"
+     ],
+     "satoshis": 1
+    },
+    {
+     "script": [
+      "006a0e6465782e737761702e6f6666657201013b7b226d616b6572223a2261ff62222c226f66666572696e67223a7b7d2c2272657175657374696e67223a7b7d2c226f66666572566f7574223a307d"
+     ],
+     "satoshis": 0
+    }
+   ]
+  },
+  {
+   "id": "R7",
+   "txid": "7777777777777777777777777777777777777777777777777777777777777777",
+   "vout": 0,
+   "admitted_at": "",
+   "outputs": [
+    {
+     "script": [
+      "76a914424242424242424242424242424242424242424288ac"
+     ],
+     "satoshis": 1
+    },
+    {
+     "script": [
+      "006a0e6465782e737761702e6f6666657201014c667b226d616b6572223a226672616e6b222c226f66666572696e67223a7b22746f6b656e223a7b2274786964223a22616263227d2c22746f6b656e223a7b2274786964223a357d7d2c2272657175657374696e67223a7b7d2c226f66666572566f7574223a307d"
+     ],
+     "satoshis": 0
+    }
+   ]
+  },
+  {
+   "id": "R8",
+   "txid": "8888888888888888888888888888888888888888888888888888888888888888",
+   "vout": 0,
+   "admitted_at": "",
+   "outputs": [
+    {
+     "script": [
+      "76a914424242424242424242424242424242424242424288ac"
+     ],
+     "satoshis": 1
+    },
+    {
+     "script": [
+      "006a0e6465782e737761702e6f6666657201014c657b226d616b6572223a2267696e61222c226f66666572696e67223a7b22746f6b656e223a7b2274786964223a357d2c22746f6b656e223a7b2274786964223a22616263227d7d2c2272657175657374696e67223a7b7d2c226f66666572566f7574223a307d"
+     ],
+     "satoshis": 0
+    }
+   ]
+  },
+  {
+   "id": "R9",
+   "txid": "9999999999999999999999999999999999999999999999999999999999999999",
+   "vout": 0,
+   "admitted_at": "",
+   "outputs": [
+    {
+     "script": [
+      "76a914424242424242424242424242424242424242424288ac"
+     ],
+     "satoshis": 1
+    },
+    {
+     "script": [
+      "006a0e6465782e737761702e6f6666657201014c687b226d616b6572223a2268616e6b222c226f66666572696e67223a7b22746f6b656e223a7b2274786964223a22616263227d2c22746f6b656e223a7b2274786964223a6e756c6c7d7d2c2272657175657374696e67223a7b7d2c226f66666572566f7574223a307d"
+     ],
+     "satoshis": 0
+    }
+   ]
+  },
+  {
+   "id": "R10",
+   "txid": "a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0",
+   "vout": 0,
+   "admitted_at": "",
+   "outputs": [
+    {
+     "script": [
+      "76a914424242424242424242424242424242424242424288ac"
+     ],
+     "satoshis": 1
+    },
+    {
+     "script": [
+      "006a0e6465782e737761702e6f6666657201014c627b226d616b6572223a226976616e222c226f66666572696e67223a7b22746f6b656e223a7b2274786964223a22616263227d7d2c226f66666572696e67223a6e756c6c2c2272657175657374696e67223a7b7d2c226f66666572566f7574223a307d"
+     ],
+     "satoshis": 0
+    }
+   ]
+  },
+  {
+   "id": "R11",
+   "txid": "b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0",
+   "vout": 0,
+   "admitted_at": "",
+   "outputs": [
+    {
+     "script": [
+      "76a914424242424242424242424242424242424242424288ac"
+     ],
+     "satoshis": 1
+    },
+    {
+     "script": [
+      "006a0e6465782e737761702e6f6666657201014c627b226d616b6572223a226a616e65222c226f66666572696e67223a6e756c6c2c226f66666572696e67223a7b22746f6b656e223a7b2274786964223a22616263227d7d2c2272657175657374696e67223a7b7d2c226f66666572566f7574223a307d"
+     ],
+     "satoshis": 0
+    }
+   ]
+  }
+ ],
+ "cases": [
+  {
+   "id": "body-absent",
+   "kind": "query",
+   "note": "absent body is the empty query",
+   "seed": [
+    "R1",
+    "R2",
+    "R3",
+    "R4",
+    "R5",
+    "R6",
+    "R7",
+    "R8",
+    "R9"
+   ],
+   "query": "",
+   "compiled": {
+    "records": [
+     "R1",
+     "R2",
+     "R3",
+     "R4",
+     "R5",
+     "R6",
+     "R7",
+     "R8",
+     "R9"
+    ]
+   },
+   "declared": {
+    "records": [
+     "R1",
+     "R2",
+     "R3",
+     "R4",
+     "R5",
+     "R6",
+     "R7",
+     "R8",
+     "R9"
+    ]
+   }
+  },
+  {
+   "id": "body-null",
+   "kind": "query",
+   "seed": [
+    "R1",
+    "R2",
+    "R3",
+    "R4",
+    "R5",
+    "R6",
+    "R7",
+    "R8",
+    "R9"
+   ],
+   "query": "null",
+   "compiled": {
+    "records": [
+     "R1",
+     "R2",
+     "R3",
+     "R4",
+     "R5",
+     "R6",
+     "R7",
+     "R8",
+     "R9"
+    ]
+   },
+   "declared": {
+    "records": [
+     "R1",
+     "R2",
+     "R3",
+     "R4",
+     "R5",
+     "R6",
+     "R7",
+     "R8",
+     "R9"
+    ]
+   }
+  },
+  {
+   "id": "body-empty-object",
+   "kind": "query",
+   "seed": [
+    "R1",
+    "R2",
+    "R3",
+    "R4",
+    "R5",
+    "R6",
+    "R7",
+    "R8",
+    "R9"
+   ],
+   "query": "{}",
+   "compiled": {
+    "records": [
+     "R1",
+     "R2",
+     "R3",
+     "R4",
+     "R5",
+     "R6",
+     "R7",
+     "R8",
+     "R9"
+    ]
+   },
+   "declared": {
+    "records": [
+     "R1",
+     "R2",
+     "R3",
+     "R4",
+     "R5",
+     "R6",
+     "R7",
+     "R8",
+     "R9"
+    ]
+   }
+  },
+  {
+   "id": "body-spaced-object",
+   "kind": "query",
+   "seed": [
+    "R1",
+    "R2",
+    "R3",
+    "R4",
+    "R5",
+    "R6",
+    "R7",
+    "R8",
+    "R9"
+   ],
+   "query": " \n{}\t",
+   "compiled": {
+    "records": [
+     "R1",
+     "R2",
+     "R3",
+     "R4",
+     "R5",
+     "R6",
+     "R7",
+     "R8",
+     "R9"
+    ]
+   },
+   "declared": {
+    "records": [
+     "R1",
+     "R2",
+     "R3",
+     "R4",
+     "R5",
+     "R6",
+     "R7",
+     "R8",
+     "R9"
+    ]
+   }
+  },
+  {
+   "id": "body-array",
+   "kind": "query",
+   "seed": [
+    "R1",
+    "R2",
+    "R3",
+    "R4",
+    "R5",
+    "R6",
+    "R7",
+    "R8",
+    "R9"
+   ],
+   "query": "[]",
+   "compiled": {
+    "refused": true
+   },
+   "declared": {
+    "refused": true
+   }
+  },
+  {
+   "id": "body-string",
+   "kind": "query",
+   "seed": [
+    "R1",
+    "R2",
+    "R3",
+    "R4",
+    "R5",
+    "R6",
+    "R7",
+    "R8",
+    "R9"
+   ],
+   "query": "\"x\"",
+   "compiled": {
+    "refused": true
+   },
+   "declared": {
+    "refused": true
+   }
+  },
+  {
+   "id": "body-number",
+   "kind": "query",
+   "seed": [
+    "R1",
+    "R2",
+    "R3",
+    "R4",
+    "R5",
+    "R6",
+    "R7",
+    "R8",
+    "R9"
+   ],
+   "query": "5",
+   "compiled": {
+    "refused": true
+   },
+   "declared": {
+    "refused": true
+   }
+  },
+  {
+   "id": "body-truncated",
+   "kind": "query",
+   "seed": [
+    "R1",
+    "R2",
+    "R3",
+    "R4",
+    "R5",
+    "R6",
+    "R7",
+    "R8",
+    "R9"
+   ],
+   "query": "{",
+   "compiled": {
+    "refused": true
+   },
+   "declared": {
+    "refused": true
+   }
+  },
+  {
+   "id": "body-trailing-value",
+   "kind": "query",
+   "seed": [
+    "R1",
+    "R2",
+    "R3",
+    "R4",
+    "R5",
+    "R6",
+    "R7",
+    "R8",
+    "R9"
+   ],
+   "query": "{} {}",
+   "compiled": {
+    "refused": true
+   },
+   "declared": {
+    "refused": true
+   }
+  },
+  {
+   "id": "list-all-bypass",
+   "kind": "query",
+   "seed": [
+    "R1",
+    "R2",
+    "R3",
+    "R4",
+    "R5",
+    "R6",
+    "R7",
+    "R8",
+    "R9"
+   ],
+   "query": "{\"list\":\"all\",\"maker\":\"carol\"}",
+   "compiled": {
+    "records": [
+     "R1",
+     "R2",
+     "R3",
+     "R4",
+     "R5",
+     "R6",
+     "R7",
+     "R8",
+     "R9"
+    ]
+   },
+   "declared": {
+    "records": [
+     "R1",
+     "R2",
+     "R3",
+     "R4",
+     "R5",
+     "R6",
+     "R7",
+     "R8",
+     "R9"
+    ]
+   }
+  },
+  {
+   "id": "list-uppercase-value",
+   "kind": "query",
+   "seed": [
+    "R1",
+    "R2",
+    "R3",
+    "R4",
+    "R5",
+    "R6",
+    "R7",
+    "R8",
+    "R9"
+   ],
+   "query": "{\"list\":\"ALL\",\"maker\":\"carol\"}",
+   "compiled": {
+    "records": [
+     "R3"
+    ]
+   },
+   "declared": {
+    "records": [
+     "R3"
+    ]
+   }
+  },
+  {
+   "id": "list-folded-key",
+   "kind": "query",
+   "seed": [
+    "R1",
+    "R2",
+    "R3",
+    "R4",
+    "R5",
+    "R6",
+    "R7",
+    "R8",
+    "R9"
+   ],
+   "query": "{\"LIST\":\"all\",\"maker\":\"carol\"}",
+   "compiled": {
+    "records": [
+     "R1",
+     "R2",
+     "R3",
+     "R4",
+     "R5",
+     "R6",
+     "R7",
+     "R8",
+     "R9"
+    ]
+   },
+   "declared": {
+    "records": [
+     "R1",
+     "R2",
+     "R3",
+     "R4",
+     "R5",
+     "R6",
+     "R7",
+     "R8",
+     "R9"
+    ]
+   }
+  },
+  {
+   "id": "list-long-s-key",
+   "kind": "query",
+   "note": "long s folds like S",
+   "seed": [
+    "R1",
+    "R2",
+    "R3",
+    "R4",
+    "R5",
+    "R6",
+    "R7",
+    "R8",
+    "R9"
+   ],
+   "query": "{\"liſt\":\"all\",\"maker\":\"carol\"}",
+   "compiled": {
+    "records": [
+     "R1",
+     "R2",
+     "R3",
+     "R4",
+     "R5",
+     "R6",
+     "R7",
+     "R8",
+     "R9"
+    ]
+   },
+   "declared": {
+    "records": [
+     "R1",
+     "R2",
+     "R3",
+     "R4",
+     "R5",
+     "R6",
+     "R7",
+     "R8",
+     "R9"
+    ]
+   }
+  },
+  {
+   "id": "list-number",
+   "kind": "query",
+   "seed": [
+    "R1",
+    "R2",
+    "R3",
+    "R4",
+    "R5",
+    "R6",
+    "R7",
+    "R8",
+    "R9"
+   ],
+   "query": "{\"list\":5}",
+   "compiled": {
+    "refused": true
+   },
+   "declared": {
+    "refused": true
+   }
+  },
+  {
+   "id": "list-null",
+   "kind": "query",
+   "seed": [
+    "R1",
+    "R2",
+    "R3",
+    "R4",
+    "R5",
+    "R6",
+    "R7",
+    "R8",
+    "R9"
+   ],
+   "query": "{\"list\":null,\"maker\":\"carol\"}",
+   "compiled": {
+    "records": [
+     "R3"
+    ]
+   },
+   "declared": {
+    "records": [
+     "R3"
+    ]
+   }
+  },
+  {
+   "id": "list-duplicate-last-wins",
+   "kind": "query",
+   "seed": [
+    "R1",
+    "R2",
+    "R3",
+    "R4",
+    "R5",
+    "R6",
+    "R7",
+    "R8",
+    "R9"
+   ],
+   "query": "{\"list\":\"all\",\"list\":\"none\",\"maker\":\"carol\"}",
+   "compiled": {
+    "records": [
+     "R3"
+    ]
+   },
+   "declared": {
+    "records": [
+     "R3"
+    ]
+   }
+  },
+  {
+   "id": "maker-fold-order",
+   "kind": "query",
+   "note": "primary-key order under a folded selector",
+   "seed": [
+    "R1",
+    "R2",
+    "R3",
+    "R4",
+    "R5",
+    "R6",
+    "R7",
+    "R8",
+    "R9"
+   ],
+   "query": "{\"maker\":\"alice\"}",
+   "compiled": {
+    "records": [
+     "R1",
+     "R2"
+    ]
+   },
+   "declared": {
+    "records": [
+     "R1",
+     "R2"
+    ]
+   }
+  },
+  {
+   "id": "maker-upper-value",
+   "kind": "query",
+   "seed": [
+    "R1",
+    "R2",
+    "R3",
+    "R4",
+    "R5",
+    "R6",
+    "R7",
+    "R8",
+    "R9"
+   ],
+   "query": "{\"maker\":\"ALICE\"}",
+   "compiled": {
+    "records": [
+     "R1",
+     "R2"
+    ]
+   },
+   "declared": {
+    "records": [
+     "R1",
+     "R2"
+    ]
+   }
+  },
+  {
+   "id": "maker-folded-key",
+   "kind": "query",
+   "seed": [
+    "R1",
+    "R2",
+    "R3",
+    "R4",
+    "R5",
+    "R6",
+    "R7",
+    "R8",
+    "R9"
+   ],
+   "query": "{\"Maker\":\"carol\"}",
+   "compiled": {
+    "records": [
+     "R3"
+    ]
+   },
+   "declared": {
+    "records": [
+     "R3"
+    ]
+   }
+  },
+  {
+   "id": "maker-kelvin-key",
+   "kind": "query",
+   "note": "Kelvin sign folds like K",
+   "seed": [
+    "R1",
+    "R2",
+    "R3",
+    "R4",
+    "R5",
+    "R6",
+    "R7",
+    "R8",
+    "R9"
+   ],
+   "query": "{\"maKer\":\"carol\"}",
+   "compiled": {
+    "records": [
+     "R3"
+    ]
+   },
+   "declared": {
+    "records": [
+     "R3"
+    ]
+   }
+  },
+  {
+   "id": "maker-duplicate-last-wins",
+   "kind": "query",
+   "seed": [
+    "R1",
+    "R2",
+    "R3",
+    "R4",
+    "R5",
+    "R6",
+    "R7",
+    "R8",
+    "R9"
+   ],
+   "query": "{\"maker\":\"carol\",\"maker\":\"alice\"}",
+   "compiled": {
+    "records": [
+     "R1",
+     "R2"
+    ]
+   },
+   "declared": {
+    "records": [
+     "R1",
+     "R2"
+    ]
+   }
+  },
+  {
+   "id": "maker-duplicate-null-keeps",
+   "kind": "query",
+   "seed": [
+    "R1",
+    "R2",
+    "R3",
+    "R4",
+    "R5",
+    "R6",
+    "R7",
+    "R8",
+    "R9"
+   ],
+   "query": "{\"maker\":\"carol\",\"maker\":null}",
+   "compiled": {
+    "records": [
+     "R3"
+    ]
+   },
+   "declared": {
+    "records": [
+     "R3"
+    ]
+   }
+  },
+  {
+   "id": "maker-number",
+   "kind": "query",
+   "seed": [
+    "R1",
+    "R2",
+    "R3",
+    "R4",
+    "R5",
+    "R6",
+    "R7",
+    "R8",
+    "R9"
+   ],
+   "query": "{\"maker\":5}",
+   "compiled": {
+    "refused": true
+   },
+   "declared": {
+    "refused": true
+   }
+  },
+  {
+   "id": "maker-object",
+   "kind": "query",
+   "seed": [
+    "R1",
+    "R2",
+    "R3",
+    "R4",
+    "R5",
+    "R6",
+    "R7",
+    "R8",
+    "R9"
+   ],
+   "query": "{\"maker\":{}}",
+   "compiled": {
+    "refused": true
+   },
+   "declared": {
+    "refused": true
+   }
+  },
+  {
+   "id": "maker-wrong-type-then-valid",
+   "kind": "query",
+   "note": "a wrong-typed duplicate refuses the query even when a later duplicate is valid",
+   "seed": [
+    "R1",
+    "R2",
+    "R3",
+    "R4",
+    "R5",
+    "R6",
+    "R7",
+    "R8",
+    "R9"
+   ],
+   "query": "{\"maker\":5,\"maker\":\"carol\"}",
+   "compiled": {
+    "refused": true
+   },
+   "declared": {
+    "refused": true
+   }
+  },
+  {
+   "id": "maker-empty",
+   "kind": "query",
+   "seed": [
+    "R1",
+    "R2",
+    "R3",
+    "R4",
+    "R5",
+    "R6",
+    "R7",
+    "R8",
+    "R9"
+   ],
+   "query": "{\"maker\":\"\"}",
+   "compiled": {
+    "records": [
+     "R1",
+     "R2",
+     "R3",
+     "R4",
+     "R5",
+     "R6",
+     "R7",
+     "R8",
+     "R9"
+    ]
+   },
+   "declared": {
+    "records": [
+     "R1",
+     "R2",
+     "R3",
+     "R4",
+     "R5",
+     "R6",
+     "R7",
+     "R8",
+     "R9"
+    ]
+   }
+  },
+  {
+   "id": "maker-untrimmed",
+   "kind": "query",
+   "seed": [
+    "R1",
+    "R2",
+    "R3",
+    "R4",
+    "R5",
+    "R6",
+    "R7",
+    "R8",
+    "R9"
+   ],
+   "query": "{\"maker\":\" alice\"}",
+   "compiled": {
+    "records": []
+   },
+   "declared": {
+    "records": []
+   }
+  },
+  {
+   "id": "maker-replacement-escape",
+   "kind": "query",
+   "seed": [
+    "R1",
+    "R2",
+    "R3",
+    "R4",
+    "R5",
+    "R6",
+    "R7",
+    "R8",
+    "R9"
+   ],
+   "query": "{\"maker\":\"a�b\"}",
+   "compiled": {
+    "records": [
+     "R6"
+    ]
+   },
+   "declared": {
+    "records": [
+     "R6"
+    ]
+   }
+  },
+  {
+   "id": "maker-invalid-utf8",
+   "kind": "query",
+   "note": "invalid UTF-8 decodes to U+FFFD",
+   "seed": [
+    "R1",
+    "R2",
+    "R3",
+    "R4",
+    "R5",
+    "R6",
+    "R7",
+    "R8",
+    "R9"
+   ],
+   "query": [
+    "{\"maker\":\"a",
+    {
+     "hex": "ff"
+    },
+    "b\"}"
+   ],
+   "compiled": {
+    "records": [
+     "R6"
+    ]
+   },
+   "declared": {
+    "records": [
+     "R6"
+    ]
+   }
+  },
+  {
+   "id": "unknown-member",
+   "kind": "query",
+   "seed": [
+    "R1",
+    "R2",
+    "R3",
+    "R4",
+    "R5",
+    "R6",
+    "R7",
+    "R8",
+    "R9"
+   ],
+   "query": "{\"unknown\":{\"x\":[1,2]}}",
+   "compiled": {
+    "records": [
+     "R1",
+     "R2",
+     "R3",
+     "R4",
+     "R5",
+     "R6",
+     "R7",
+     "R8",
+     "R9"
+    ]
+   },
+   "declared": {
+    "records": [
+     "R1",
+     "R2",
+     "R3",
+     "R4",
+     "R5",
+     "R6",
+     "R7",
+     "R8",
+     "R9"
+    ]
+   }
+  },
+  {
+   "id": "offering-fold-keys",
+   "kind": "query",
+   "seed": [
+    "R1",
+    "R2",
+    "R3",
+    "R4",
+    "R5",
+    "R6",
+    "R7",
+    "R8",
+    "R9"
+   ],
+   "query": "{\"offering_token_txid\":\"abc\"}",
+   "compiled": {
+    "records": [
+     "R1",
+     "R2",
+     "R3",
+     "R9"
+    ]
+   },
+   "declared": {
+    "records": [
+     "R1",
+     "R2",
+     "R3",
+     "R9"
+    ]
+   }
+  },
+  {
+   "id": "offering-upper-value",
+   "kind": "query",
+   "seed": [
+    "R1",
+    "R2",
+    "R3",
+    "R4",
+    "R5",
+    "R6",
+    "R7",
+    "R8",
+    "R9"
+   ],
+   "query": "{\"offering_token_txid\":\"ABC\"}",
+   "compiled": {
+    "records": [
+     "R1",
+     "R2",
+     "R3",
+     "R9"
+    ]
+   },
+   "declared": {
+    "records": [
+     "R1",
+     "R2",
+     "R3",
+     "R9"
+    ]
+   }
+  },
+  {
+   "id": "offering-shadowed-value",
+   "kind": "query",
+   "seed": [
+    "R1",
+    "R2",
+    "R3",
+    "R4",
+    "R5",
+    "R6",
+    "R7",
+    "R8",
+    "R9"
+   ],
+   "query": "{\"offering_token_txid\":\"zzz\"}",
+   "compiled": {
+    "records": []
+   },
+   "declared": {
+    "records": []
+   }
+  },
+  {
+   "id": "offering-folded-query-key",
+   "kind": "query",
+   "seed": [
+    "R1",
+    "R2",
+    "R3",
+    "R4",
+    "R5",
+    "R6",
+    "R7",
+    "R8",
+    "R9"
+   ],
+   "query": "{\"OFFERING_TOKEN_TXID\":\"abc\"}",
+   "compiled": {
+    "records": [
+     "R1",
+     "R2",
+     "R3",
+     "R9"
+    ]
+   },
+   "declared": {
+    "records": [
+     "R1",
+     "R2",
+     "R3",
+     "R9"
+    ]
+   }
+  },
+  {
+   "id": "offering-number",
+   "kind": "query",
+   "seed": [
+    "R1",
+    "R2",
+    "R3",
+    "R4",
+    "R5",
+    "R6",
+    "R7",
+    "R8",
+    "R9"
+   ],
+   "query": "{\"offering_token_txid\":5}",
+   "compiled": {
+    "refused": true
+   },
+   "declared": {
+    "refused": true
+   }
+  },
+  {
+   "id": "offering-null",
+   "kind": "query",
+   "seed": [
+    "R1",
+    "R2",
+    "R3",
+    "R4",
+    "R5",
+    "R6",
+    "R7",
+    "R8",
+    "R9"
+   ],
+   "query": "{\"offering_token_txid\":null}",
+   "compiled": {
+    "records": [
+     "R1",
+     "R2",
+     "R3",
+     "R4",
+     "R5",
+     "R6",
+     "R7",
+     "R8",
+     "R9"
+    ]
+   },
+   "declared": {
+    "records": [
+     "R1",
+     "R2",
+     "R3",
+     "R4",
+     "R5",
+     "R6",
+     "R7",
+     "R8",
+     "R9"
+    ]
+   }
+  },
+  {
+   "id": "offering-raw-null-replaces",
+   "kind": "query",
+   "note": "a later null replaces an earlier raw value",
+   "seed": [
+    "R1",
+    "R10"
+   ],
+   "query": "{\"offering_token_txid\":\"abc\"}",
+   "compiled": {
+    "records": [
+     "R1"
+    ]
+   },
+   "declared": {
+    "records": [
+     "R1"
+    ]
+   }
+  },
+  {
+   "id": "offering-raw-last-wins",
+   "kind": "query",
+   "seed": [
+    "R10",
+    "R11"
+   ],
+   "query": "{\"offering_token_txid\":\"abc\"}",
+   "compiled": {
+    "records": [
+     "R11"
+    ]
+   },
+   "declared": {
+    "records": [
+     "R11"
+    ]
+   }
+  },
+  {
+   "id": "requesting-merged-object",
+   "kind": "query",
+   "seed": [
+    "R1",
+    "R2",
+    "R3",
+    "R4",
+    "R5",
+    "R6",
+    "R7",
+    "R8",
+    "R9"
+   ],
+   "query": "{\"requesting_token_txid\":\"def\"}",
+   "compiled": {
+    "records": [
+     "R1",
+     "R3"
+    ]
+   },
+   "declared": {
+    "records": [
+     "R1",
+     "R3"
+    ]
+   }
+  },
+  {
+   "id": "offering-and-requesting",
+   "kind": "query",
+   "seed": [
+    "R1",
+    "R2",
+    "R3",
+    "R4",
+    "R5",
+    "R6",
+    "R7",
+    "R8",
+    "R9"
+   ],
+   "query": "{\"offering_token_txid\":\"abc\",\"requesting_token_txid\":\"def\"}",
+   "compiled": {
+    "records": [
+     "R1",
+     "R3"
+    ]
+   },
+   "declared": {
+    "records": [
+     "R1",
+     "R3"
+    ]
+   }
+  },
+  {
+   "id": "offering-and-maker",
+   "kind": "query",
+   "seed": [
+    "R1",
+    "R2",
+    "R3",
+    "R4",
+    "R5",
+    "R6",
+    "R7",
+    "R8",
+    "R9"
+   ],
+   "query": "{\"offering_token_txid\":\"abc\",\"maker\":\"alice\"}",
+   "compiled": {
+    "records": [
+     "R1",
+     "R2"
+    ]
+   },
+   "declared": {
+    "records": [
+     "R1",
+     "R2"
+    ]
+   }
+  },
+  {
+   "id": "query-over-16k",
+   "kind": "query",
+   "seed": [
+    "R1",
+    "R2",
+    "R3",
+    "R4",
+    "R5",
+    "R6",
+    "R7",
+    "R8",
+    "R9"
+   ],
+   "query": [
+    "{\"maker\":\"alice\",\"pad\":\"",
+    {
+     "repeat": "x",
+     "count": 17000
+    },
+    "\"}"
+   ],
+   "compiled": {
+    "records": [
+     "R1",
+     "R2"
+    ]
+   },
+   "declared": {
+    "refused": true
+   },
+   "bound": "query object over 16 KiB"
+  },
+  {
+   "id": "generated-list-all",
+   "kind": "query",
+   "note": "primary-key order stops at the 10000-output answer cap",
+   "query": "{\"list\":\"all\"}",
+   "generate": {
+    "from": "R1",
+    "count": 100001
+   },
+   "compiled": {
+    "count": 10000
+   },
+   "declared": {
+    "count": 10000
+   }
+  },
+  {
+   "id": "generated-no-selector",
+   "kind": "query",
+   "query": "{}",
+   "generate": {
+    "from": "R1",
+    "count": 100001
+   },
+   "compiled": {
+    "count": 10000
+   },
+   "declared": {
+    "count": 10000
+   }
+  },
+  {
+   "id": "generated-folded-miss",
+   "kind": "query",
+   "query": "{\"maker\":\"nobody\"}",
+   "generate": {
+    "from": "R1",
+    "count": 100001
+   },
+   "compiled": {
+    "count": 0
+   },
+   "declared": {
+    "refused": true
+   },
+   "bound": "more than 100000 candidate records"
+  },
+  {
+   "id": "terms-null",
+   "kind": "admission",
+   "outputs": [
+    {
+     "script": [
+      "76a914424242424242424242424242424242424242424288ac"
+     ],
+     "satoshis": 1
+    },
+    {
+     "script": [
+      "006a0e6465782e737761702e6f666665720101046e756c6c"
+     ],
+     "satoshis": 0
+    }
+   ],
+   "compiled": {
+    "admitted": [
+     0
+    ],
+    "fields": {
+     "0": {
+      "maker": "",
+      "refundHeight": 0,
+      "offerVout": 0
+     }
+    }
+   },
+   "declared": {
+    "admitted": [
+     0
+    ],
+    "fields": {
+     "0": {
+      "maker": "",
+      "refundHeight": 0,
+      "offerVout": 0
+     }
+    }
+   }
+  },
+  {
+   "id": "terms-array",
+   "kind": "admission",
+   "outputs": [
+    {
+     "script": [
+      "76a914424242424242424242424242424242424242424288ac"
+     ],
+     "satoshis": 1
+    },
+    {
+     "script": [
+      "006a0e6465782e737761702e6f666665720101025b5d"
+     ],
+     "satoshis": 0
+    }
+   ],
+   "compiled": {
+    "admitted": []
+   },
+   "declared": {
+    "admitted": []
+   }
+  },
+  {
+   "id": "terms-string",
+   "kind": "admission",
+   "outputs": [
+    {
+     "script": [
+      "76a914424242424242424242424242424242424242424288ac"
+     ],
+     "satoshis": 1
+    },
+    {
+     "script": [
+      "006a0e6465782e737761702e6f666665720101072276616c756522"
+     ],
+     "satoshis": 0
+    }
+   ],
+   "compiled": {
+    "admitted": []
+   },
+   "declared": {
+    "admitted": []
+   }
+  },
+  {
+   "id": "terms-number",
+   "kind": "admission",
+   "outputs": [
+    {
+     "script": [
+      "76a914424242424242424242424242424242424242424288ac"
+     ],
+     "satoshis": 1
+    },
+    {
+     "script": [
+      "006a0e6465782e737761702e6f6666657201010131"
+     ],
+     "satoshis": 0
+    }
+   ],
+   "compiled": {
+    "admitted": []
+   },
+   "declared": {
+    "admitted": []
+   }
+  },
+  {
+   "id": "terms-maker-number",
+   "kind": "admission",
+   "outputs": [
+    {
+     "script": [
+      "76a914424242424242424242424242424242424242424288ac"
+     ],
+     "satoshis": 1
+    },
+    {
+     "script": [
+      "006a0e6465782e737761702e6f6666657201010b7b226d616b6572223a317d"
+     ],
+     "satoshis": 0
+    }
+   ],
+   "compiled": {
+    "admitted": []
+   },
+   "declared": {
+    "admitted": []
+   }
+  },
+  {
+   "id": "terms-null-members",
+   "kind": "admission",
+   "outputs": [
+    {
+     "script": [
+      "76a914424242424242424242424242424242424242424288ac"
+     ],
+     "satoshis": 1
+    },
+    {
+     "script": [
+      "006a0e6465782e737761702e6f666665720101327b226d616b6572223a6e756c6c2c22726566756e64486569676874223a6e756c6c2c226f66666572696e67223a6e756c6c7d"
+     ],
+     "satoshis": 0
+    }
+   ],
+   "compiled": {
+    "admitted": [
+     0
+    ],
+    "fields": {
+     "0": {
+      "maker": "",
+      "refundHeight": 0,
+      "offerVout": 0
+     }
+    }
+   },
+   "declared": {
+    "admitted": [
+     0
+    ],
+    "fields": {
+     "0": {
+      "maker": "",
+      "refundHeight": 0,
+      "offerVout": 0
+     }
+    }
+   }
+  },
+  {
+   "id": "terms-fraction",
+   "kind": "admission",
+   "outputs": [
+    {
+     "script": [
+      "76a914424242424242424242424242424242424242424288ac"
+     ],
+     "satoshis": 1
+    },
+    {
+     "script": [
+      "006a0e6465782e737761702e6f666665720101147b22726566756e64486569676874223a312e357d"
+     ],
+     "satoshis": 0
+    }
+   ],
+   "compiled": {
+    "admitted": []
+   },
+   "declared": {
+    "admitted": []
+   }
+  },
+  {
+   "id": "terms-exponent",
+   "kind": "admission",
+   "outputs": [
+    {
+     "script": [
+      "76a914424242424242424242424242424242424242424288ac"
+     ],
+     "satoshis": 1
+    },
+    {
+     "script": [
+      "006a0e6465782e737761702e6f666665720101147b22726566756e64486569676874223a3165307d"
+     ],
+     "satoshis": 0
+    }
+   ],
+   "compiled": {
+    "admitted": []
+   },
+   "declared": {
+    "admitted": []
+   }
+  },
+  {
+   "id": "terms-overflow",
+   "kind": "admission",
+   "outputs": [
+    {
+     "script": [
+      "76a914424242424242424242424242424242424242424288ac"
+     ],
+     "satoshis": 1
+    },
+    {
+     "script": [
+      "006a0e6465782e737761702e6f666665720101247b22726566756e64486569676874223a393232333337323033363835343737353830387d"
+     ],
+     "satoshis": 0
+    }
+   ],
+   "compiled": {
+    "admitted": []
+   },
+   "declared": {
+    "admitted": []
+   }
+  },
+  {
+   "id": "terms-folded-key",
+   "kind": "admission",
+   "outputs": [
+    {
+     "script": [
+      "76a914424242424242424242424242424242424242424288ac"
+     ],
+     "satoshis": 1
+    },
+    {
+     "script": [
+      "006a0e6465782e737761702e6f666665720101117b224d414b4552223a227570706572227d"
+     ],
+     "satoshis": 0
+    }
+   ],
+   "compiled": {
+    "admitted": [
+     0
+    ],
+    "fields": {
+     "0": {
+      "maker": "upper",
+      "refundHeight": 0,
+      "offerVout": 0
+     }
+    }
+   },
+   "declared": {
+    "admitted": [
+     0
+    ],
+    "fields": {
+     "0": {
+      "maker": "upper",
+      "refundHeight": 0,
+      "offerVout": 0
+     }
+    }
+   }
+  },
+  {
+   "id": "terms-duplicate",
+   "kind": "admission",
+   "outputs": [
+    {
+     "script": [
+      "76a914424242424242424242424242424242424242424288ac"
+     ],
+     "satoshis": 1
+    },
+    {
+     "script": [
+      "006a0e6465782e737761702e6f666665720101207b226d616b6572223a226669727374222c226d616b6572223a226c617374227d"
+     ],
+     "satoshis": 0
+    }
+   ],
+   "compiled": {
+    "admitted": [
+     0
+    ],
+    "fields": {
+     "0": {
+      "maker": "last",
+      "refundHeight": 0,
+      "offerVout": 0
+     }
+    }
+   },
+   "declared": {
+    "admitted": [
+     0
+    ],
+    "fields": {
+     "0": {
+      "maker": "last",
+      "refundHeight": 0,
+      "offerVout": 0
+     }
+    }
+   }
+  },
+  {
+   "id": "terms-unknown",
+   "kind": "admission",
+   "outputs": [
+    {
+     "script": [
+      "76a914424242424242424242424242424242424242424288ac"
+     ],
+     "satoshis": 1
+    },
+    {
+     "script": [
+      "006a0e6465782e737761702e6f666665720101107b22756e6b6e6f776e223a747275657d"
+     ],
+     "satoshis": 0
+    }
+   ],
+   "compiled": {
+    "admitted": [
+     0
+    ],
+    "fields": {
+     "0": {
+      "maker": "",
+      "refundHeight": 0,
+      "offerVout": 0
+     }
+    }
+   },
+   "declared": {
+    "admitted": [
+     0
+    ],
+    "fields": {
+     "0": {
+      "maker": "",
+      "refundHeight": 0,
+      "offerVout": 0
+     }
+    }
+   }
+  },
+  {
+   "id": "terms-trailing-value",
+   "kind": "admission",
+   "outputs": [
+    {
+     "script": [
+      "76a914424242424242424242424242424242424242424288ac"
+     ],
+     "satoshis": 1
+    },
+    {
+     "script": [
+      "006a0e6465782e737761702e6f666665720101057b7d207b7d"
+     ],
+     "satoshis": 0
+    }
+   ],
+   "compiled": {
+    "admitted": []
+   },
+   "declared": {
+    "admitted": []
+   }
+  },
+  {
+   "id": "terms-whitespace",
+   "kind": "admission",
+   "outputs": [
+    {
+     "script": [
+      "76a914424242424242424242424242424242424242424288ac"
+     ],
+     "satoshis": 1
+    },
+    {
+     "script": [
+      "006a0e6465782e737761702e6f6666657201011620097b226d616b6572223a22737061636564227d0a20"
+     ],
+     "satoshis": 0
+    }
+   ],
+   "compiled": {
+    "admitted": [
+     0
+    ],
+    "fields": {
+     "0": {
+      "maker": "spaced",
+      "refundHeight": 0,
+      "offerVout": 0
+     }
+    }
+   },
+   "declared": {
+    "admitted": [
+     0
+    ],
+    "fields": {
+     "0": {
+      "maker": "spaced",
+      "refundHeight": 0,
+      "offerVout": 0
+     }
+    }
+   }
+  },
+  {
+   "id": "terms-valid",
+   "kind": "admission",
+   "outputs": [
+    {
+     "script": [
+      "76a914424242424242424242424242424242424242424288ac"
+     ],
+     "satoshis": 1
+    },
+    {
+     "script": [
+      "006a0e6465782e737761702e6f666665720101317b226d616b6572223a226d222c22726566756e64486569676874223a3835303030302c226f66666572566f7574223a307d"
+     ],
+     "satoshis": 0
+    }
+   ],
+   "compiled": {
+    "admitted": [
+     0
+    ],
+    "fields": {
+     "0": {
+      "maker": "m",
+      "refundHeight": 850000,
+      "offerVout": 0
+     }
+    }
+   },
+   "declared": {
+    "admitted": [
+     0
+    ],
+    "fields": {
+     "0": {
+      "maker": "m",
+      "refundHeight": 850000,
+      "offerVout": 0
+     }
+    }
+   }
+  },
+  {
+   "id": "terms-kelvin-key",
+   "kind": "admission",
+   "outputs": [
+    {
+     "script": [
+      "76a914424242424242424242424242424242424242424288ac"
+     ],
+     "satoshis": 1
+    },
+    {
+     "script": [
+      "006a0e6465782e737761702e6f6666657201010f7b226d61e284aa6572223a226b227d"
+     ],
+     "satoshis": 0
+    }
+   ],
+   "compiled": {
+    "admitted": [
+     0
+    ],
+    "fields": {
+     "0": {
+      "maker": "k",
+      "refundHeight": 0,
+      "offerVout": 0
+     }
+    }
+   },
+   "declared": {
+    "admitted": [
+     0
+    ],
+    "fields": {
+     "0": {
+      "maker": "k",
+      "refundHeight": 0,
+      "offerVout": 0
+     }
+    }
+   }
+  },
+  {
+   "id": "terms-offervout-duplicate",
+   "kind": "admission",
+   "outputs": [
+    {
+     "script": [
+      "76a914424242424242424242424242424242424242424288ac"
+     ],
+     "satoshis": 1
+    },
+    {
+     "script": [
+      "006a0e6465782e737761702e6f6666657201011d7b226f66666572566f7574223a352c226f66666572566f7574223a307d"
+     ],
+     "satoshis": 0
+    }
+   ],
+   "compiled": {
+    "admitted": [
+     0
+    ],
+    "fields": {
+     "0": {
+      "maker": "",
+      "refundHeight": 0,
+      "offerVout": 0
+     }
+    }
+   },
+   "declared": {
+    "admitted": [
+     0
+    ],
+    "fields": {
+     "0": {
+      "maker": "",
+      "refundHeight": 0,
+      "offerVout": 0
+     }
+    }
+   }
+  },
+  {
+   "id": "terms-invalid-utf8",
+   "kind": "admission",
+   "note": "N2",
+   "outputs": [
+    {
+     "script": [
+      "76a914424242424242424242424242424242424242424288ac"
+     ],
+     "satoshis": 1
+    },
+    {
+     "script": [
+      "006a0e6465782e737761702e6f6666657201010f7b226d616b6572223a2261ff62227d"
+     ],
+     "satoshis": 0
+    }
+   ],
+   "compiled": {
+    "admitted": [
+     0
+    ],
+    "fields": {
+     "0": {
+      "maker": "a�b",
+      "refundHeight": 0,
+      "offerVout": 0
+     }
+    }
+   },
+   "declared": {
+    "admitted": [
+     0
+    ],
+    "fields": {
+     "0": {
+      "maker": "a�b",
+      "refundHeight": 0,
+      "offerVout": 0
+     }
+    }
+   }
+  },
+  {
+   "id": "terms-unpaired-surrogate",
+   "kind": "admission",
+   "note": "N2",
+   "outputs": [
+    {
+     "script": [
+      "76a914424242424242424242424242424242424242424288ac"
+     ],
+     "satoshis": 1
+    },
+    {
+     "script": [
+      "006a0e6465782e737761702e6f666665720101127b226d616b6572223a225c7564383030227d"
+     ],
+     "satoshis": 0
+    }
+   ],
+   "compiled": {
+    "admitted": [
+     0
+    ],
+    "fields": {
+     "0": {
+      "maker": "�",
+      "refundHeight": 0,
+      "offerVout": 0
+     }
+    }
+   },
+   "declared": {
+    "admitted": [
+     0
+    ],
+    "fields": {
+     "0": {
+      "maker": "�",
+      "refundHeight": 0,
+      "offerVout": 0
+     }
+    }
+   }
+  },
+  {
+   "id": "target-empty",
+   "kind": "admission",
+   "outputs": [
+    {
+     "script": [
+      ""
+     ],
+     "satoshis": 1
+    },
+    {
+     "script": [
+      "006a0e6465782e737761702e6f666665720101027b7d"
+     ],
+     "satoshis": 0
+    }
+   ],
+   "compiled": {
+    "admitted": []
+   },
+   "declared": {
+    "admitted": []
+   }
+  },
+  {
+   "id": "target-bare-return",
+   "kind": "admission",
+   "outputs": [
+    {
+     "script": [
+      "6a"
+     ],
+     "satoshis": 1
+    },
+    {
+     "script": [
+      "006a0e6465782e737761702e6f666665720101027b7d"
+     ],
+     "satoshis": 0
+    }
+   ],
+   "compiled": {
+    "admitted": []
+   },
+   "declared": {
+    "admitted": []
+   }
+  },
+  {
+   "id": "target-safe-return",
+   "kind": "admission",
+   "outputs": [
+    {
+     "script": [
+      "006a"
+     ],
+     "satoshis": 1
+    },
+    {
+     "script": [
+      "006a0e6465782e737761702e6f666665720101027b7d"
+     ],
+     "satoshis": 0
+    }
+   ],
+   "compiled": {
+    "admitted": []
+   },
+   "declared": {
+    "admitted": []
+   }
+  },
+  {
+   "id": "target-op-false",
+   "kind": "admission",
+   "outputs": [
+    {
+     "script": [
+      "00"
+     ],
+     "satoshis": 1
+    },
+    {
+     "script": [
+      "006a0e6465782e737761702e6f666665720101027b7d"
+     ],
+     "satoshis": 0
+    }
+   ],
+   "compiled": {
+    "admitted": [
+     0
+    ],
+    "fields": {
+     "0": {
+      "maker": "",
+      "refundHeight": 0,
+      "offerVout": 0
+     }
+    }
+   },
+   "declared": {
+    "admitted": [
+     0
+    ],
+    "fields": {
+     "0": {
+      "maker": "",
+      "refundHeight": 0,
+      "offerVout": 0
+     }
+    }
+   }
+  },
+  {
+   "id": "target-op-true",
+   "kind": "admission",
+   "outputs": [
+    {
+     "script": [
+      "51"
+     ],
+     "satoshis": 1
+    },
+    {
+     "script": [
+      "006a0e6465782e737761702e6f666665720101027b7d"
+     ],
+     "satoshis": 0
+    }
+   ],
+   "compiled": {
+    "admitted": [
+     0
+    ],
+    "fields": {
+     "0": {
+      "maker": "",
+      "refundHeight": 0,
+      "offerVout": 0
+     }
+    }
+   },
+   "declared": {
+    "admitted": [
+     0
+    ],
+    "fields": {
+     "0": {
+      "maker": "",
+      "refundHeight": 0,
+      "offerVout": 0
+     }
+    }
+   }
+  },
+  {
+   "id": "push-observed-nonminimal",
+   "kind": "admission",
+   "outputs": [
+    {
+     "script": [
+      "76a914424242424242424242424242424242424242424288ac"
+     ],
+     "satoshis": 1
+    },
+    {
+     "script": [
+      "006a4c0e6465782e737761702e6f666665724d0100014c027b7d004f4e51"
+     ],
+     "satoshis": 0
+    }
+   ],
+   "compiled": {
+    "admitted": [
+     0
+    ],
+    "fields": {
+     "0": {
+      "maker": "",
+      "refundHeight": 0,
+      "offerVout": 0
+     }
+    }
+   },
+   "declared": {
+    "admitted": [
+     0
+    ],
+    "fields": {
+     "0": {
+      "maker": "",
+      "refundHeight": 0,
+      "offerVout": 0
+     }
+    }
+   }
+  },
+  {
+   "id": "push-pushdata4-first",
+   "kind": "admission",
+   "outputs": [
+    {
+     "script": [
+      "76a914424242424242424242424242424242424242424288ac"
+     ],
+     "satoshis": 1
+    },
+    {
+     "script": [
+      "006a4e0e0000006465782e737761702e6f666665720101027b7d"
+     ],
+     "satoshis": 0
+    }
+   ],
+   "compiled": {
+    "admitted": []
+   },
+   "declared": {
+    "admitted": []
+   }
+  },
+  {
+   "id": "push-1negate-second",
+   "kind": "admission",
+   "outputs": [
+    {
+     "script": [
+      "76a914424242424242424242424242424242424242424288ac"
+     ],
+     "satoshis": 1
+    },
+    {
+     "script": [
+      "006a0e6465782e737761702e6f666665724f027b7d"
+     ],
+     "satoshis": 0
+    }
+   ],
+   "compiled": {
+    "admitted": []
+   },
+   "declared": {
+    "admitted": []
+   }
+  },
+  {
+   "id": "push-op1-version",
+   "kind": "admission",
+   "outputs": [
+    {
+     "script": [
+      "76a914424242424242424242424242424242424242424288ac"
+     ],
+     "satoshis": 1
+    },
+    {
+     "script": [
+      "006a0e6465782e737761702e6f6666657251027b7d"
+     ],
+     "satoshis": 0
+    }
+   ],
+   "compiled": {
+    "admitted": []
+   },
+   "declared": {
+    "admitted": []
+   }
+  },
+  {
+   "id": "push-op16-third",
+   "kind": "admission",
+   "outputs": [
+    {
+     "script": [
+      "76a914424242424242424242424242424242424242424288ac"
+     ],
+     "satoshis": 1
+    },
+    {
+     "script": [
+      "006a0e6465782e737761702e6f66666572010160"
+     ],
+     "satoshis": 0
+    }
+   ],
+   "compiled": {
+    "admitted": []
+   },
+   "declared": {
+    "admitted": []
+   }
+  },
+  {
+   "id": "push-nonpush-after-three",
+   "kind": "admission",
+   "outputs": [
+    {
+     "script": [
+      "76a914424242424242424242424242424242424242424288ac"
+     ],
+     "satoshis": 1
+    },
+    {
+     "script": [
+      "006a0e6465782e737761702e6f666665720101027b7d4e514fff"
+     ],
+     "satoshis": 0
+    }
+   ],
+   "compiled": {
+    "admitted": [
+     0
+    ],
+    "fields": {
+     "0": {
+      "maker": "",
+      "refundHeight": 0,
+      "offerVout": 0
+     }
+    }
+   },
+   "declared": {
+    "admitted": [
+     0
+    ],
+    "fields": {
+     "0": {
+      "maker": "",
+      "refundHeight": 0,
+      "offerVout": 0
+     }
+    }
+   }
+  },
+  {
+   "id": "push-truncated-after-three",
+   "kind": "admission",
+   "outputs": [
+    {
+     "script": [
+      "76a914424242424242424242424242424242424242424288ac"
+     ],
+     "satoshis": 1
+    },
+    {
+     "script": [
+      "006a0e6465782e737761702e6f666665720101027b7d0501"
+     ],
+     "satoshis": 0
+    }
+   ],
+   "compiled": {
+    "admitted": [
+     0
+    ],
+    "fields": {
+     "0": {
+      "maker": "",
+      "refundHeight": 0,
+      "offerVout": 0
+     }
+    }
+   },
+   "declared": {
+    "admitted": [
+     0
+    ],
+    "fields": {
+     "0": {
+      "maker": "",
+      "refundHeight": 0,
+      "offerVout": 0
+     }
+    }
+   }
+  },
+  {
+   "id": "push-truncated-third",
+   "kind": "admission",
+   "outputs": [
+    {
+     "script": [
+      "76a914424242424242424242424242424242424242424288ac"
+     ],
+     "satoshis": 1
+    },
+    {
+     "script": [
+      "006a0e6465782e737761702e6f666665720101057b7d"
+     ],
+     "satoshis": 0
+    }
+   ],
+   "compiled": {
+    "admitted": []
+   },
+   "declared": {
+    "admitted": []
+   }
+  },
+  {
+   "id": "push-extra-fields",
+   "kind": "admission",
+   "outputs": [
+    {
+     "script": [
+      "76a914424242424242424242424242424242424242424288ac"
+     ],
+     "satoshis": 1
+    },
+    {
+     "script": [
+      "006a0e6465782e737761702e6f666665720101027b7d016101620163"
+     ],
+     "satoshis": 0
+    }
+   ],
+   "compiled": {
+    "admitted": [
+     0
+    ],
+    "fields": {
+     "0": {
+      "maker": "",
+      "refundHeight": 0,
+      "offerVout": 0
+     }
+    }
+   },
+   "declared": {
+    "admitted": [
+     0
+    ],
+    "fields": {
+     "0": {
+      "maker": "",
+      "refundHeight": 0,
+      "offerVout": 0
+     }
+    }
+   }
+  },
+  {
+   "id": "push-op0-terms",
+   "kind": "admission",
+   "outputs": [
+    {
+     "script": [
+      "76a914424242424242424242424242424242424242424288ac"
+     ],
+     "satoshis": 1
+    },
+    {
+     "script": [
+      "006a0e6465782e737761702e6f66666572010100"
+     ],
+     "satoshis": 0
+    }
+   ],
+   "compiled": {
+    "admitted": []
+   },
+   "declared": {
+    "admitted": []
+   }
+  },
+  {
+   "id": "push-pushdata2-terms",
+   "kind": "admission",
+   "outputs": [
+    {
+     "script": [
+      "76a914424242424242424242424242424242424242424288ac"
+     ],
+     "satoshis": 1
+    },
+    {
+     "script": [
+      "006a0e6465782e737761702e6f6666657201014d02007b7d"
+     ],
+     "satoshis": 0
+    }
+   ],
+   "compiled": {
+    "admitted": [
+     0
+    ],
+    "fields": {
+     "0": {
+      "maker": "",
+      "refundHeight": 0,
+      "offerVout": 0
+     }
+    }
+   },
+   "declared": {
+    "admitted": [
+     0
+    ],
+    "fields": {
+     "0": {
+      "maker": "",
+      "refundHeight": 0,
+      "offerVout": 0
+     }
+    }
+   }
+  },
+  {
+   "id": "version-two-bytes",
+   "kind": "admission",
+   "outputs": [
+    {
+     "script": [
+      "76a914424242424242424242424242424242424242424288ac"
+     ],
+     "satoshis": 1
+    },
+    {
+     "script": [
+      "006a0e6465782e737761702e6f66666572020100027b7d"
+     ],
+     "satoshis": 0
+    }
+   ],
+   "compiled": {
+    "admitted": []
+   },
+   "declared": {
+    "admitted": []
+   }
+  },
+  {
+   "id": "version-two",
+   "kind": "admission",
+   "outputs": [
+    {
+     "script": [
+      "76a914424242424242424242424242424242424242424288ac"
+     ],
+     "satoshis": 1
+    },
+    {
+     "script": [
+      "006a0e6465782e737761702e6f666665720102027b7d"
+     ],
+     "satoshis": 0
+    }
+   ],
+   "compiled": {
+    "admitted": []
+   },
+   "declared": {
+    "admitted": []
+   }
+  },
+  {
+   "id": "tag-case",
+   "kind": "admission",
+   "outputs": [
+    {
+     "script": [
+      "76a914424242424242424242424242424242424242424288ac"
+     ],
+     "satoshis": 1
+    },
+    {
+     "script": [
+      "006a0e4445582e737761702e6f666665720101027b7d"
+     ],
+     "satoshis": 0
+    }
+   ],
+   "compiled": {
+    "admitted": []
+   },
+   "declared": {
+    "admitted": []
+   }
+  },
+  {
+   "id": "bare-return-metadata",
+   "kind": "admission",
+   "outputs": [
+    {
+     "script": [
+      "76a914424242424242424242424242424242424242424288ac"
+     ],
+     "satoshis": 1
+    },
+    {
+     "script": [
+      "6a0e6465782e737761702e6f666665720101027b7d"
+     ],
+     "satoshis": 0
+    }
+   ],
+   "compiled": {
+    "admitted": []
+   },
+   "declared": {
+    "admitted": []
+   }
+  },
+  {
+   "id": "offervout-mismatch",
+   "kind": "admission",
+   "outputs": [
+    {
+     "script": [
+      "76a914424242424242424242424242424242424242424288ac"
+     ],
+     "satoshis": 1
+    },
+    {
+     "script": [
+      "006a0e6465782e737761702e6f6666657201010f7b226f66666572566f7574223a317d"
+     ],
+     "satoshis": 0
+    }
+   ],
+   "compiled": {
+    "admitted": []
+   },
+   "declared": {
+    "admitted": []
+   }
+  },
+  {
+   "id": "offervout-negative-first",
+   "kind": "admission",
+   "outputs": [
+    {
+     "script": [
+      "006a0e6465782e737761702e6f666665720101107b226f66666572566f7574223a2d317d"
+     ],
+     "satoshis": 0
+    },
+    {
+     "script": [
+      "76a914424242424242424242424242424242424242424288ac"
+     ],
+     "satoshis": 1
+    }
+   ],
+   "compiled": {
+    "admitted": []
+   },
+   "declared": {
+    "admitted": []
+   }
+  },
+  {
+   "id": "two-metadata-first-wins",
+   "kind": "admission",
+   "outputs": [
+    {
+     "script": [
+      "76a914424242424242424242424242424242424242424288ac"
+     ],
+     "satoshis": 1
+    },
+    {
+     "script": [
+      "006a0e6465782e737761702e6f6666657201010d7b226d616b6572223a2261227d"
+     ],
+     "satoshis": 0
+    },
+    {
+     "script": [
+      "76a914424242424242424242424242424242424242424288ac"
+     ],
+     "satoshis": 1
+    },
+    {
+     "script": [
+      "006a0e6465782e737761702e6f6666657201011b7b226d616b6572223a2262222c226f66666572566f7574223a327d"
+     ],
+     "satoshis": 0
+    }
+   ],
+   "compiled": {
+    "admitted": [
+     0
+    ],
+    "fields": {
+     "0": {
+      "maker": "a",
+      "refundHeight": 0,
+      "offerVout": 0
+     }
+    }
+   },
+   "declared": {
+    "admitted": [
+     0
+    ],
+    "fields": {
+     "0": {
+      "maker": "a",
+      "refundHeight": 0,
+      "offerVout": 0
+     }
+    }
+   }
+  },
+  {
+   "id": "invalid-then-valid",
+   "kind": "admission",
+   "outputs": [
+    {
+     "script": [
+      ""
+     ],
+     "satoshis": 1
+    },
+    {
+     "script": [
+      "006a0e6465782e737761702e6f6666657201010d7b226d616b6572223a2261227d"
+     ],
+     "satoshis": 0
+    },
+    {
+     "script": [
+      "76a914424242424242424242424242424242424242424288ac"
+     ],
+     "satoshis": 1
+    },
+    {
+     "script": [
+      "006a0e6465782e737761702e6f6666657201011b7b226d616b6572223a2262222c226f66666572566f7574223a327d"
+     ],
+     "satoshis": 0
+    }
+   ],
+   "compiled": {
+    "admitted": [
+     2
+    ],
+    "fields": {
+     "2": {
+      "maker": "b",
+      "refundHeight": 0,
+      "offerVout": 2
+     }
+    }
+   },
+   "declared": {
+    "admitted": [
+     2
+    ],
+    "fields": {
+     "2": {
+      "maker": "b",
+      "refundHeight": 0,
+      "offerVout": 2
+     }
+    }
+   }
+  },
+  {
+   "id": "terms-over-16k",
+   "kind": "admission",
+   "outputs": [
+    {
+     "script": [
+      "76a914424242424242424242424242424242424242424288ac"
+     ],
+     "satoshis": 1
+    },
+    {
+     "script": [
+      "006a0e6465782e737761702e6f6666657201014d74427b226d616b6572223a226d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d227d"
+     ],
+     "satoshis": 0
+    }
+   ],
+   "compiled": {
+    "admitted": [
+     0
+    ],
+    "fields": {
+     "0": {
+      "maker": {
+       "sha256": "01ce15789ed4f8d9be77e8b7dee21d05e3088e56515fefed84411267de8def03",
+       "length": 17000
+      },
+      "refundHeight": 0,
+      "offerVout": 0
+     }
+    }
+   },
+   "declared": {
+    "admitted": []
+   },
+   "bound": "typed_record source over 16 KiB"
+  },
+  {
+   "id": "target-over-4mib",
+   "kind": "admission",
+   "outputs": [
+    {
+     "script": [
+      {
+       "repeat": "51",
+       "count": 4194305
+      }
+     ],
+     "satoshis": 1
+    },
+    {
+     "script": [
+      "006a0e6465782e737761702e6f666665720101027b7d"
+     ],
+     "satoshis": 0
+    }
+   ],
+   "compiled": {
+    "admitted": [
+     0
+    ],
+    "fields": {
+     "0": {
+      "maker": "",
+      "refundHeight": 0,
+      "offerVout": 0
+     }
+    }
+   },
+   "declared": {
+    "admitted": []
+   },
+   "bound": "locking script over 4 MiB"
+  },
+  {
+   "id": "compat-p2pkh-offer",
+   "kind": "compat",
+   "script": [
+    "76a914424242424242424242424242424242424242424288ac"
+   ],
+   "compiled": null,
+   "declared": null
+  },
+  {
+   "id": "compat-op-false-offer",
+   "kind": "compat",
+   "script": [
+    "00"
+   ],
+   "compiled": null,
+   "declared": null
+  }
+ ]
+}
