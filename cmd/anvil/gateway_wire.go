@@ -69,11 +69,7 @@ func gatewayHandler(ctx context.Context, cfg *config.Config, srv *api.Server, lo
 	)
 	srv.SetGatewayRegistrationReload(allow.Reload)
 	srv.SetAdminSiteReload(allow.Reload)
-	resolver := gateway.NewResolver(gateway.ResolverConfig{
-		PositiveTTL: time.Duration(cfg.Gateway.TXTCacheTTL) * time.Second,
-		StaleGrace:  time.Duration(cfg.Gateway.TXTStaleGrace) * time.Second,
-		Stats:       counters,
-	})
+	resolver := gateway.NewResolver(gatewayResolverOptions(cfg.Gateway, counters))
 	policy := gateway.NewPolicy(allow, resolver)
 
 	// Sites serve their versions from the tracker, which tracks every
@@ -98,15 +94,19 @@ func gatewayHandler(ctx context.Context, cfg *config.Config, srv *api.Server, lo
 	}
 
 	sites := gateway.NewSiteHandler(gateway.SiteHandlerConfig{
-		Policy:         policy,
-		Content:        srv.ContentServer(),
-		Versions:       versions,
-		RootMaxAge:     time.Duration(cfg.Gateway.RootMaxAge) * time.Second,
-		ContentScope:   cfg.Gateway.ContentScope,
-		TrustProxy:     cfg.API.TrustProxy,
-		TrustProxyHops: cfg.API.TrustProxyHops,
-		Counters:       counters,
-		Logger:         logger,
+		Policy:           policy,
+		Content:          srv.ContentServer(),
+		Versions:         versions,
+		RootMaxAge:       time.Duration(cfg.Gateway.RootMaxAge) * time.Second,
+		ContentScope:     cfg.Gateway.ContentScope,
+		TrustProxy:       cfg.API.TrustProxy,
+		TrustProxyHops:   cfg.API.TrustProxyHops,
+		Counters:         counters,
+		Logger:           logger,
+		RatePerSec:       cfg.Gateway.SiteRatePerSec,
+		RateBurst:        cfg.Gateway.SiteRateBurst,
+		ScopeScanTimeout: cfg.Gateway.ScopeScanTimeoutDuration(),
+		ScopeRetryTTL:    cfg.Gateway.ScopeRetryTTLDuration(),
 	})
 	srv.SetGatewayStats(sites.Stats)
 
@@ -121,4 +121,12 @@ func gatewayHandler(ctx context.Context, cfg *config.Config, srv *api.Server, lo
 	router := &gateway.Router{API: srv.Handler(), Sites: sites, APIHost: cfg.Gateway.APIHost}
 	startGatewayTLS(cfg, policy, router, counters, gossipMgr, logger)
 	return router
+}
+
+func gatewayResolverOptions(cfg config.GatewayConfig, counters *gateway.Counters) gateway.ResolverConfig {
+	return gateway.ResolverConfig{
+		PositiveTTL: time.Duration(cfg.TXTCacheTTL) * time.Second, NegativeTTL: cfg.TXTNegativeTTLDuration(),
+		StaleGrace: time.Duration(cfg.TXTStaleGrace) * time.Second, LookupTimeout: cfg.TXTLookupTimeoutDuration(),
+		CacheEntries: cfg.TXTCacheEntries, RatePerSec: cfg.TXTRatePerSec, RateBurst: cfg.TXTRateBurst, Stats: counters,
+	}
 }

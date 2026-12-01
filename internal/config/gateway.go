@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // GatewayConfig configures gateway mode: serving a publisher's own domain
@@ -84,7 +85,33 @@ type GatewayConfig struct {
 	// Manager.Prompt" error on every attempt, and doctor reports a
 	// gateway that needs it. There is no implicit agreement to a CA's
 	// terms of service.
-	AcceptTOS bool `toml:"acme_accept_tos"`
+	AcceptTOS               bool    `toml:"acme_accept_tos"`
+	TXTRatePerSec           float64 `toml:"txt_rate_per_sec"`
+	TXTRateBurst            int     `toml:"txt_rate_burst"`
+	SiteRatePerSec          float64 `toml:"site_rate_per_sec"`
+	SiteRateBurst           int     `toml:"site_rate_burst"`
+	TXTLookupTimeout        string  `toml:"txt_lookup_timeout"`
+	TXTNegativeTTL          string  `toml:"txt_negative_ttl"`
+	TXTCacheEntries         int     `toml:"txt_cache_entries"`
+	ScopeScanTimeout        string  `toml:"scope_scan_timeout"`
+	ScopeRetryTTL           string  `toml:"scope_retry_ttl"`
+	IndexMaxOrigins         int     `toml:"index_max_origins"`
+	IndexMaxOutpoints       int     `toml:"index_max_outpoints"`
+	IndexPollInterval       string  `toml:"index_poll_interval"`
+	RegistrationPerIdentity int     `toml:"registration_per_identity"`
+	RegistrationTotal       int     `toml:"registration_total"`
+}
+
+func (c GatewayConfig) TXTLookupTimeoutDuration() time.Duration {
+	return durationValue(c.TXTLookupTimeout)
+}
+func (c GatewayConfig) TXTNegativeTTLDuration() time.Duration { return durationValue(c.TXTNegativeTTL) }
+func (c GatewayConfig) ScopeScanTimeoutDuration() time.Duration {
+	return durationValue(c.ScopeScanTimeout)
+}
+func (c GatewayConfig) ScopeRetryTTLDuration() time.Duration { return durationValue(c.ScopeRetryTTL) }
+func (c GatewayConfig) IndexPollIntervalDuration() time.Duration {
+	return durationValue(c.IndexPollInterval)
 }
 
 const (

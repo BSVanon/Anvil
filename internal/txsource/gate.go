@@ -14,8 +14,14 @@ import (
 // and proof fetches. Spent-status resolution may wait out a cool-down after
 // every other provider has failed, but it never waits on a daily cap.
 type gate struct {
-	gap      time.Duration // minimum spacing between requests
-	dailyCap int           // 0 = no daily cap (WhatsOnChain, BananaBlocks)
+	gap         time.Duration // minimum spacing between requests
+	dailyCap    int           // 0 = no daily cap (WhatsOnChain, BananaBlocks)
+	rate        float64
+	burst       int
+	tokens      float64
+	tokenAt     time.Time
+	cooldownMin time.Duration
+	cooldownMax time.Duration
 
 	mu           sync.Mutex
 	last         time.Time // start time of the most recently allowed request
@@ -25,7 +31,28 @@ type gate struct {
 }
 
 func newGate(gap time.Duration, dailyCap int) *gate {
-	return &gate{gap: gap, dailyCap: dailyCap}
+	return newGateWithPolicy(gap, dailyCap, time.Minute, time.Hour)
+}
+func newGateWithPolicy(gap time.Duration, dailyCap int, cooldownMin, cooldownMax time.Duration) *gate {
+	if cooldownMin <= 0 {
+		cooldownMin = time.Minute
+	}
+	if cooldownMax < cooldownMin {
+		cooldownMax = time.Hour
+	}
+	return &gate{gap: gap, dailyCap: dailyCap, rate: float64(time.Second) / float64(gap), burst: 1, cooldownMin: cooldownMin, cooldownMax: cooldownMax}
+}
+
+func newBurstGate(rate float64, burst, dailyCap int, cooldownMin, cooldownMax time.Duration) *gate {
+	if rate <= 0 {
+		rate = 1
+	}
+	if burst <= 0 {
+		burst = 1
+	}
+	g := newGateWithPolicy(time.Duration(float64(time.Second)/rate), dailyCap, cooldownMin, cooldownMax)
+	g.rate, g.burst = rate, burst
+	return g
 }
 
 // GateRefusal is the error a provider's gate gives when it refuses a call
@@ -84,9 +111,29 @@ func (g *gate) try(now time.Time) (ok bool, until time.Time, capped, cooldown bo
 	if now.Before(g.blockedUntil) {
 		return false, g.blockedUntil, false, true
 	}
-	if !g.last.IsZero() && now.Sub(g.last) < g.gap {
-		return false, g.last.Add(g.gap), false, false
+	// A single-request burst is the legacy pacing mode. Keep it separate from
+	// the token bucket: callers can change gap after construction and the old
+	// gate read that field on every attempt.
+	if g.burst == 1 {
+		if !g.last.IsZero() && now.Sub(g.last) < g.gap {
+			return false, g.last.Add(g.gap), false, false
+		}
+		g.last = now
+		if g.dailyCap > 0 {
+			g.dayCount++
+		}
+		return true, time.Time{}, false, false
 	}
+	if g.tokenAt.IsZero() {
+		g.tokens, g.tokenAt = float64(g.burst), now
+	} else {
+		g.tokens = min(float64(g.burst), g.tokens+now.Sub(g.tokenAt).Seconds()*g.rate)
+		g.tokenAt = now
+	}
+	if g.tokens < 1 {
+		return false, now.Add(time.Duration((1 - g.tokens) / g.rate * float64(time.Second))), false, false
+	}
+	g.tokens--
 	g.last = now
 	if g.dailyCap > 0 {
 		g.dayCount++
@@ -139,10 +186,10 @@ func (g *gate) wait(ctx context.Context, provider string) error {
 func (g *gate) rateLimited(retryAfter time.Duration) {
 	hold := retryAfter
 	if hold <= 0 {
-		hold = 60 * time.Second
+		hold = g.cooldownMin
 	}
-	if hold > time.Hour {
-		hold = time.Hour
+	if hold > g.cooldownMax {
+		hold = g.cooldownMax
 	}
 	until := time.Now().Add(hold)
 	g.mu.Lock()

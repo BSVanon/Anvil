@@ -51,6 +51,16 @@ func NewRegistrar(operatorPath, path, apiHost string, gate *certgate.Gate, logge
 	return r
 }
 
+// SetLimits changes the two operator-configured registration capacities.
+func (r *Registrar) SetLimits(perIdentity, total int) {
+	if perIdentity > 0 {
+		r.maxOwn = perIdentity
+	}
+	if total > 0 {
+		r.maxTotal = total
+	}
+}
+
 // SetReload installs the gateway allowlist reload called after file changes.
 func (r *Registrar) SetReload(reload func()) {
 	r.reloadMu.Lock()

@@ -30,14 +30,18 @@ type SiteHandlerConfig struct {
 	// Content must be the node's existing content server
 	// (srv.ContentServer(), internal/api's hook) so sites are served from
 	// the same warm cache /content/ already uses.
-	Content        contentFetcher
-	Versions       Versions // nil defaults to DefaultVersions{}
-	RootMaxAge     time.Duration
-	ContentScope   string // "site" (default) or "any"
-	TrustProxy     bool
-	TrustProxyHops int
-	Counters       *Counters // default a fresh, unshared Counters
-	Logger         *slog.Logger
+	Content          contentFetcher
+	Versions         Versions // nil defaults to DefaultVersions{}
+	RootMaxAge       time.Duration
+	ContentScope     string // "site" (default) or "any"
+	TrustProxy       bool
+	TrustProxyHops   int
+	Counters         *Counters // default a fresh, unshared Counters
+	Logger           *slog.Logger
+	RatePerSec       float64
+	RateBurst        int
+	ScopeScanTimeout time.Duration
+	ScopeRetryTTL    time.Duration
 }
 
 // SiteHandler serves a publisher's own domain: "/" (the
@@ -75,12 +79,18 @@ func NewSiteHandler(cfg SiteHandlerConfig) *SiteHandler {
 	if cfg.Logger == nil {
 		cfg.Logger = slog.Default()
 	}
+	if cfg.RatePerSec <= 0 {
+		cfg.RatePerSec = siteTrafficRate
+	}
+	if cfg.RateBurst <= 0 {
+		cfg.RateBurst = siteTrafficBurst
+	}
 	sh := &SiteHandler{
 		policy:     cfg.Policy,
 		content:    cfg.Content,
 		versions:   versions,
-		scope:      newScopeCache(cfg.Content),
-		limiter:    newLimiter(siteTrafficRate, siteTrafficBurst),
+		scope:      newScopeCacheWithOptions(cfg.Content, cfg.ScopeScanTimeout, cfg.ScopeRetryTTL),
+		limiter:    newLimiter(cfg.RatePerSec, cfg.RateBurst),
 		counters:   cfg.Counters,
 		logger:     cfg.Logger,
 		rootMaxAge: cfg.RootMaxAge,

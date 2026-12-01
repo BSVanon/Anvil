@@ -67,6 +67,24 @@ they apply after restart.
 | `[[mesh.classes]].rate_burst` | `50` when zero or omitted | restart | Receive burst for the class; it must be non-negative. |
 | `spent.unspent_ttl` | `30s` | restart | Positive duration for cached unspent answers. |
 | `spent.rate_per_min` | `30` | restart | Per-client limit for the verified spent-status route. |
+| `bsv.default_seeds` | `true` | restart | Appends the default header peers; false requires `bsv.nodes`. |
+| `bsv.dial_timeout`, `bsv.read_timeout`, `bsv.large_tx_read_timeout`, `bsv.write_timeout` | `10s`, `30s`, `120s`, `10s` | restart | Bounds respectively: 1s–60s, 5s–10m, 10s–30m, 1s–2m. |
+| `bsv.header_peer_timeout` | `15s` | restart | Bounds: 1s–2m. |
+| `gateway.txt_rate_per_sec`, `gateway.txt_rate_burst`, `gateway.site_rate_per_sec`, `gateway.site_rate_burst` | `5`, `20`, `50`, `200` | restart | Bounds respectively: 0.1–1000, 1–10000, 0.1–10000, 1–100000. |
+| `gateway.txt_lookup_timeout`, `gateway.txt_negative_ttl`, `gateway.txt_cache_entries` | `3s`, `1m`, `10000` | restart | Bounds respectively: 500ms–30s, 1s–24h, 100–1000000. |
+| `gateway.scope_scan_timeout`, `gateway.scope_retry_ttl` | `2m`, `1m` | restart | Bounds respectively: 5s–10m, 5s–1h. |
+| `gateway.index_max_origins`, `gateway.index_max_outpoints`, `gateway.index_poll_interval` | `1000`, `200000`, `30s` | restart | Bounds respectively: 1–100000, 1000–10000000, 5s–1h. |
+| `gateway.registration_per_identity`, `gateway.registration_total` | `10`, `1000` | restart | Bounds respectively: 1–1000, 1–1000000. |
+| `content.cache_ttl`, `content.fetch_timeout` | `24h`, `15s` | restart | Bounds respectively: 1m–720h, 1s–2m. |
+| `content.track_interval`, `content.track_retry_max`, `content.credential_cache_ttl` | `30s`, `30m`, `10m` | restart | Bounds respectively: 5s–1h, 1m–24h, 1m–24h. |
+| `mesh.bond_cache_ttl`, `mesh.bond_request_timeout` | `1h`, `10s` | restart | Bounds respectively: 1m–24h, 1s–60s. |
+| `spent.request_gap`, `spent.backoff_max`, `spent.request_timeout`, `spent.unconfirmed_ttl` | `1s`, `5m`, `15s`, `60s` | restart | Bounds respectively: 100ms–60s, 5s–1h, 1s–2m, 5s–1h. |
+| `broadcast.request_timeout`, `broadcast.walk_timeout`, `broadcast.cooldown` | `30s`, `60s`, `60s` | restart | Bounds respectively: 1s–5m, 5s–10m (and at least request), 0–1h; zero cooldown means no cooldown. |
+| `api.sse_heartbeat`, `api.proof_refresh_interval` | `25s`, `1m` | restart | Bounds respectively: 5s–5m, 10s–1h. |
+| `content_sources.<source>.rate_per_sec`, `burst`, `request_timeout`, `cooldown_min`, `cooldown_max` | source-specific | restart | Bounds: 0.1–1000, 1–10000, 1s–2m, 1s–1h, and cooldown_max from cooldown_min through 24h. Every source defaults to burst 1. |
+| `content_sources` | built-in provider defaults | restart | Table of per-source policies. |
+| `api.endpoint_prices`, `api.explorer_origin`, `api.nonce_pool_size`, `api.payment_satoshis` | existing defaults | restart | Existing API route policy settings. |
+| `api.require_mempool`, `api.x402_mint_burst`, `api.x402_mints_per_minute`, `api.x402_proof_scheme` | legacy | restart | Accepted for backward compatibility. |
 
 `[[mesh.classes]]` has no default entries. Unknown fields in a class are
 rejected. A zero `rate_per_sec` or `rate_burst` selects its default; negative

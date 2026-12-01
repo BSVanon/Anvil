@@ -371,3 +371,12 @@ func TestDetailedCacheLifetimes(t *testing.T) {
 		t.Fatal("WhatsOnChain confirmed spend must remain until bounded-cache eviction")
 	}
 }
+
+func TestConfiguredUnconfirmedCacheLifetime(t *testing.T) {
+	w := New(Config{UnconfirmedTTL: 5 * time.Second})
+	now := time.Now()
+	w.remember("unconfirmed", answer{spent: true})
+	if got := w.cache["unconfirmed"].expires.Sub(now); got < 4*time.Second || got > 6*time.Second {
+		t.Fatalf("unconfirmed spend TTL = %v, want 5s", got)
+	}
+}

@@ -28,6 +28,26 @@ type BroadcasterEndpoint struct {
 	APIKey string `toml:"api_key"`
 }
 
+// Options is the restart-time broadcaster policy. Zero fields use the
+// historical values so direct callers retain their prior behavior.
+type Options struct {
+	RequestTimeout, WalkTimeout, Cooldown time.Duration
+	CooldownSet                           bool
+}
+
+func (o Options) normalized() Options {
+	if o.RequestTimeout <= 0 {
+		o.RequestTimeout = 30 * time.Second
+	}
+	if o.WalkTimeout <= 0 {
+		o.WalkTimeout = 60 * time.Second
+	}
+	if !o.CooldownSet || o.Cooldown < 0 {
+		o.Cooldown = 60 * time.Second
+	}
+	return o
+}
+
 // ARCResponse is the common answer presented to existing Anvil callers.
 type ARCResponse struct {
 	TxID         string `json:"txid"`
@@ -40,12 +60,9 @@ type ARCResponse struct {
 
 // Durations are variables so focused tests can shorten waits and cooldowns.
 var (
-	arcRequestTimeout        = 30 * time.Second
-	broadcasterWalkTimeout   = 60 * time.Second
 	broadcasterAttemptFloor  = 2 * time.Second
 	broadcasterARCReserve    = 6 * time.Second
 	broadcasterSubmitReserve = 2 * time.Second
-	broadcasterCooldown      = 60 * time.Second
 	broadcasterContextGrace  = 5 * time.Second
 	bsvPollInterval          = 500 * time.Millisecond
 	bsvPollWindow            = 5 * time.Second
@@ -60,6 +77,7 @@ type ARCClient struct {
 	redactor   *strings.Replacer
 	statusInfo StatusInfoFetcher
 	probes     *statusProbeCoordinator
+	opts       Options
 
 	cooldownMu sync.Mutex
 	cooldowns  map[int]time.Time
@@ -75,6 +93,10 @@ func NewARCClient(baseURL, apiKey string) *ARCClient {
 // NewARCClientFromBroadcasters constructs a client from the effective config
 // list. The slice is copied so callers cannot change a live walk.
 func NewARCClientFromBroadcasters(endpoints []BroadcasterEndpoint) *ARCClient {
+	return NewARCClientFromBroadcastersWithOptions(endpoints, Options{})
+}
+func NewARCClientFromBroadcastersWithOptions(endpoints []BroadcasterEndpoint, opts Options) *ARCClient {
+	opts = opts.normalized()
 	copyOf := append([]BroadcasterEndpoint(nil), endpoints...)
 	for i := range copyOf {
 		copyOf[i].URL = strings.TrimRight(copyOf[i].URL, "/")
@@ -83,7 +105,7 @@ func NewARCClientFromBroadcasters(endpoints []BroadcasterEndpoint) *ARCClient {
 		endpoints: copyOf,
 		redactor:  newRemoteTextRedactor(copyOf),
 		client: &http.Client{
-			Timeout: arcRequestTimeout,
+			Timeout: opts.RequestTimeout,
 			CheckRedirect: func(*http.Request, []*http.Request) error {
 				return http.ErrUseLastResponse
 			},
@@ -91,6 +113,7 @@ func NewARCClientFromBroadcasters(endpoints []BroadcasterEndpoint) *ARCClient {
 		logger:    slog.Default(),
 		cooldowns: make(map[int]time.Time),
 		probes:    newStatusProbeCoordinator(),
+		opts:      opts,
 	}
 }
 
@@ -118,13 +141,13 @@ func (c *ARCClient) Submit(raw []byte) (*ARCResponse, error) {
 
 // SubmitContext walks endpoints in order and stops on an answer, a conclusive
 // ARC refusal, or the caller's context. A context without a deadline is
-// bounded across the whole walk at broadcasterWalkTimeout.
+// bounded across the whole walk at its configured timeout.
 func (c *ARCClient) SubmitContext(ctx context.Context, raw []byte) (*ARCResponse, error) {
 	return c.submitContext(ctx, raw, SubmitOptions{})
 }
 
 func (c *ARCClient) submitContext(ctx context.Context, raw []byte, options SubmitOptions) (*ARCResponse, error) {
-	ctx, cancel := boundWalk(ctx)
+	ctx, cancel := c.boundWalk(ctx)
 	defer cancel()
 
 	input := makeSubmitInput(raw)
@@ -223,13 +246,13 @@ func (c *ARCClient) QueryStatus(txid string) (*ARCResponse, error) {
 }
 
 // QueryStatusContext walks lifecycle-capable endpoints while honoring ctx.
-// A context without a deadline is bounded by broadcasterWalkTimeout.
+// A context without a deadline is bounded by its configured timeout.
 func (c *ARCClient) QueryStatusContext(ctx context.Context, txid string) (*ARCResponse, error) {
 	canonicalTxID, err := normalizeTxID(txid)
 	if err != nil {
 		return nil, fmt.Errorf("invalid status query txid: %w", err)
 	}
-	ctx, cancel := boundWalk(ctx)
+	ctx, cancel := c.boundWalk(ctx)
 	defer cancel()
 
 	indices := c.walkIndices(true)
@@ -318,21 +341,21 @@ func (c *ARCClient) startCooldown(index int, endpoint BroadcasterEndpoint, reaso
 	now := time.Now()
 	c.cooldownMu.Lock()
 	alreadyCooling := c.cooldowns[index].After(now)
-	c.cooldowns[index] = now.Add(broadcasterCooldown)
+	c.cooldowns[index] = now.Add(c.opts.Cooldown)
 	c.cooldownMu.Unlock()
 	if !alreadyCooling {
 		c.logger.Warn("broadcaster cooling down", "host", endpointHost(endpoint), "reason", reason)
 	}
 }
 
-func boundWalk(ctx context.Context) (context.Context, context.CancelFunc) {
+func (c *ARCClient) boundWalk(ctx context.Context) (context.Context, context.CancelFunc) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	if _, ok := ctx.Deadline(); ok {
 		return context.WithCancel(ctx)
 	}
-	return context.WithTimeout(ctx, broadcasterWalkTimeout)
+	return context.WithTimeout(ctx, c.opts.WalkTimeout)
 }
 
 func endpointHost(endpoint BroadcasterEndpoint) string {

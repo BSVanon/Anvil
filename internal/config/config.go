@@ -4,29 +4,32 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
+	"time"
 )
 
 type Config struct {
-	Node         NodeConfig           `toml:"node"`
-	Identity     IdentityConfig       `toml:"identity"`
-	Peers        PeersConfig          `toml:"peers"`
-	Mesh         MeshConfig           `toml:"mesh"`
-	Foundry      DeprecatedMeshConfig `toml:"foundry"` // deprecated seeds-only alias — use [mesh]
-	BSV          BSVConfig            `toml:"bsv"`
-	ARC          ARCConfig            `toml:"arc"`
-	JungleBus    JungleBusConfig      `toml:"junglebus"`
-	Overlay      OverlayConfig        `toml:"overlay"`
-	Envelopes    EnvelopeConfig       `toml:"envelopes"`
-	Messaging    MessagingConfig      `toml:"messaging"`
-	Mempool      MempoolConfig        `toml:"mempool"`
-	API          APIConfig            `toml:"api"`
-	Capabilities CapabilitiesConfig   `toml:"capabilities"`
-	Gateway      GatewayConfig        `toml:"gateway"`
-	Content      ContentConfig        `toml:"content"`
-	CertGate     CertGateConfig       `toml:"certgate"`
-	Providers    ProvidersConfig      `toml:"providers"`
-	Spent        SpentConfig          `toml:"spent"`
-	Warnings     []string             `toml:"-"`
+	Node           NodeConfig           `toml:"node"`
+	Identity       IdentityConfig       `toml:"identity"`
+	Peers          PeersConfig          `toml:"peers"`
+	Mesh           MeshConfig           `toml:"mesh"`
+	Foundry        DeprecatedMeshConfig `toml:"foundry"` // deprecated seeds-only alias — use [mesh]
+	BSV            BSVConfig            `toml:"bsv"`
+	ARC            ARCConfig            `toml:"arc"`
+	JungleBus      JungleBusConfig      `toml:"junglebus"`
+	Overlay        OverlayConfig        `toml:"overlay"`
+	Envelopes      EnvelopeConfig       `toml:"envelopes"`
+	Messaging      MessagingConfig      `toml:"messaging"`
+	Mempool        MempoolConfig        `toml:"mempool"`
+	API            APIConfig            `toml:"api"`
+	Capabilities   CapabilitiesConfig   `toml:"capabilities"`
+	Gateway        GatewayConfig        `toml:"gateway"`
+	Content        ContentConfig        `toml:"content"`
+	CertGate       CertGateConfig       `toml:"certgate"`
+	Providers      ProvidersConfig      `toml:"providers"`
+	Spent          SpentConfig          `toml:"spent"`
+	Broadcast      BroadcastConfig      `toml:"broadcast"`
+	ContentSources ContentSourcesConfig `toml:"content_sources"`
+	Warnings       []string             `toml:"-"`
 }
 
 // addWarning records a configuration advisory once, preserving first-seen
@@ -194,14 +197,21 @@ type APIConfig struct {
 	// none of them does anything now. Load itself stays silent: daemon
 	// startup warns once per key set to a non-default value, and anvil
 	// doctor reports the same keys.
-	RequireMempool     bool             `toml:"require_mempool"`
-	EndpointPrices     map[string]int   `toml:"endpoint_prices"` // per-endpoint price overrides (path → sats)
-	X402ProofScheme    bool             `toml:"x402_proof_scheme"`
-	X402MintBurst      int              `toml:"x402_mint_burst"`
-	X402MintsPerMinute int              `toml:"x402_mints_per_minute"`
-	AppPayments        AppPaymentConfig `toml:"app_payments"`
-	ExplorerOrigin     string           `toml:"explorer_origin"` // fallback content_origin for /explorer (survives catalog expiry)
-	NoncePoolSize      int              `toml:"nonce_pool_size"` // 0 defaults to 100; see the comment above RequireMempool
+	RequireMempool       bool             `toml:"require_mempool"`
+	EndpointPrices       map[string]int   `toml:"endpoint_prices"` // per-endpoint price overrides (path → sats)
+	X402ProofScheme      bool             `toml:"x402_proof_scheme"`
+	X402MintBurst        int              `toml:"x402_mint_burst"`
+	X402MintsPerMinute   int              `toml:"x402_mints_per_minute"`
+	AppPayments          AppPaymentConfig `toml:"app_payments"`
+	ExplorerOrigin       string           `toml:"explorer_origin"` // fallback content_origin for /explorer (survives catalog expiry)
+	NoncePoolSize        int              `toml:"nonce_pool_size"` // 0 defaults to 100; see the comment above RequireMempool
+	SSEHeartbeat         string           `toml:"sse_heartbeat"`
+	ProofRefreshInterval string           `toml:"proof_refresh_interval"`
+}
+
+func (c APIConfig) SSEHeartbeatDuration() time.Duration { return durationValue(c.SSEHeartbeat) }
+func (c APIConfig) ProofRefreshIntervalDuration() time.Duration {
+	return durationValue(c.ProofRefreshInterval)
 }
 
 // AppPaymentConfig controls which non-custodial payment models apps can use.

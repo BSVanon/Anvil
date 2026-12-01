@@ -42,10 +42,16 @@ type HTTPHeaderSource struct {
 // NewHTTPHeaderSource builds a source for the given Anvil HTTP base URL
 // (e.g. https://anvil.sendbsv.com).
 func NewHTTPHeaderSource(baseURL string) *HTTPHeaderSource {
+	return NewHTTPHeaderSourceWithTimeout(baseURL, 0)
+}
+func NewHTTPHeaderSourceWithTimeout(baseURL string, timeout time.Duration) *HTTPHeaderSource {
+	if timeout <= 0 {
+		timeout = 15 * time.Second
+	}
 	return &HTTPHeaderSource{
 		baseURL: strings.TrimRight(baseURL, "/"),
 		client: &http.Client{
-			Timeout: 15 * time.Second,
+			Timeout: timeout,
 			CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
 				return fmt.Errorf("header peer redirects are not allowed")
 			},

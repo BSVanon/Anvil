@@ -35,6 +35,9 @@ func parse(data []byte, configPath string, finalizeARC bool) (*Config, error) {
 	if err := finalizeAPI(&cfg.API); err != nil {
 		return nil, err
 	}
+	if err := finalizeOperational(cfg); err != nil {
+		return nil, err
+	}
 	// Removed-scheme settings are no longer warned about here: every CLI
 	// subcommand calls Load, and warning on each of them would print on every
 	// one, not just at daemon start. See WarnRemovedProofSchemeSettings
@@ -83,7 +86,9 @@ func parse(data []byte, configPath string, finalizeARC bool) (*Config, error) {
 	// has nothing to rotate to and headers go stale. Appending the defaults here
 	// repairs those configs at runtime — the fix takes effect on `anvil upgrade`
 	// with no config edit required.
-	cfg.BSV.Nodes = ensureFallbackSeeds(cfg.BSV.Nodes)
+	if cfg.BSV.DefaultSeeds {
+		cfg.BSV.Nodes = ensureFallbackSeeds(cfg.BSV.Nodes)
+	}
 	// Bake the canonical header-fallback peer into every config (unless the
 	// operator disabled it), minus this node's own public URL. This makes the
 	// mesh header self-heal automatic on `anvil upgrade` — no per-node config edit
@@ -179,7 +184,7 @@ func defaultConfig() *Config {
 	return &Config{
 		Node: NodeConfig{Name: "anvil", DataDir: "/var/lib/anvil", Listen: "0.0.0.0:8333", APIListen: "0.0.0.0:9333"},
 		Mesh: defaultMeshConfig(),
-		BSV:  BSVConfig{Nodes: append([]string(nil), defaultBSVSeeds...), HeaderSyncIntervalSecs: 30, HeaderStaleAfterSecs: defaultHeaderStaleAfterSecs, HeaderRulesEnforce: true},
+		BSV:  BSVConfig{DefaultSeeds: true, DialTimeout: "10s", ReadTimeout: "30s", LargeTxReadTimeout: "120s", WriteTimeout: "10s", HeaderPeerTimeout: "15s", HeaderSyncIntervalSecs: 30, HeaderStaleAfterSecs: defaultHeaderStaleAfterSecs, HeaderRulesEnforce: true},
 		ARC:  ARCConfig{Enabled: true, URL: defaultARCURL, TAALURL: defaultTAALURL},
 		// JungleBus is backwards-compatibility-only as of v3.0.0. The bespoke
 		// SHIP/SLAP discovery + on-chain publish paths it powered have been
@@ -195,8 +200,17 @@ func defaultConfig() *Config {
 		API: APIConfig{RateLimit: 100, TrustProxyHops: 1, MessageboxRateLimit: 20, MessageboxRateBurst: 40,
 			BRC31CertificateWait:   defaultBRC31CertificateWait.String(),
 			BRC31PendingSessionTTL: defaultBRC31PendingSessionTTL.String(), BRC31MaxSessions: defaultBRC31MaxSessions,
-			NoncePoolSize: 100,
-			AppPayments:   AppPaymentConfig{AllowPassthrough: true, AllowSplit: true, AllowTokenGating: true, MaxAppPriceSats: 10000}},
+			NoncePoolSize: 100, SSEHeartbeat: "25s", ProofRefreshInterval: "1m",
+			AppPayments: AppPaymentConfig{AllowPassthrough: true, AllowSplit: true, AllowTokenGating: true, MaxAppPriceSats: 10000}},
+		Gateway:   GatewayConfig{TXTRatePerSec: 5, TXTRateBurst: 20, SiteRatePerSec: 50, SiteRateBurst: 200, TXTLookupTimeout: "3s", TXTNegativeTTL: "1m", TXTCacheEntries: 10000, ScopeScanTimeout: "2m", ScopeRetryTTL: "1m", IndexMaxOrigins: 1000, IndexMaxOutpoints: 200000, IndexPollInterval: "30s", RegistrationPerIdentity: 10, RegistrationTotal: 1000},
+		Content:   ContentConfig{CacheTTL: "24h", FetchTimeout: "15s", TrackInterval: "30s", TrackRetryMax: "30m", CredentialCacheTTL: "10m"},
+		Spent:     SpentConfig{RequestGap: "1s", BackoffMax: "5m", RequestTimeout: "15s", UnconfirmedTTL: "60s"},
+		Broadcast: BroadcastConfig{RequestTimeout: "30s", WalkTimeout: "60s", Cooldown: "60s"},
+		ContentSources: ContentSourcesConfig{
+			WhatsOnChain: ContentSourceConfig{RatePerSec: 3, Burst: 1, RequestTimeout: "20s", CooldownMin: "1m", CooldownMax: "1h"},
+			BananaBlocks: ContentSourceConfig{RatePerSec: 4, Burst: 1, RequestTimeout: "20s", CooldownMin: "1m", CooldownMax: "1h"},
+			Bitails:      ContentSourceConfig{RatePerSec: 10, Burst: 1, RequestTimeout: "20s", CooldownMin: "1m", CooldownMax: "1h"},
+		},
 	}
 }
 

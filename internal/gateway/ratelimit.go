@@ -48,9 +48,9 @@ type bucket struct {
 	lastSeen time.Time
 }
 
-func newLimiter(rate, burst int) *limiter {
+func newLimiter(rate float64, burst int) *limiter {
 	return &limiter{
-		rate:    float64(rate),
+		rate:    rate,
 		burst:   float64(burst),
 		buckets: make(map[string]*bucket),
 		now:     time.Now,

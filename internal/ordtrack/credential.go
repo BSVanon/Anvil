@@ -204,6 +204,7 @@ type beefCache struct {
 	byTxid map[string]cachedBEEF
 	order  []string // oldest first
 	bytes  int
+	ttl    time.Duration
 }
 
 type cachedBEEF struct {
@@ -212,7 +213,13 @@ type cachedBEEF struct {
 	at  time.Time
 }
 
-func newBeefCache() *beefCache { return &beefCache{byTxid: make(map[string]cachedBEEF)} }
+func newBeefCache() *beefCache { return newBeefCacheWithTTL(beefCacheTTL) }
+func newBeefCacheWithTTL(ttl time.Duration) *beefCache {
+	if ttl <= 0 {
+		ttl = beefCacheTTL
+	}
+	return &beefCache{byTxid: make(map[string]cachedBEEF), ttl: ttl}
+}
 
 func (c *beefCache) put(txid string, n *beefnorm.BEEF, raw []byte, now time.Time) {
 	if len(raw) > beefCacheEntry {
@@ -235,7 +242,7 @@ func (c *beefCache) take(txid string, now time.Time) (*beefnorm.BEEF, []byte) {
 		return nil, nil
 	}
 	c.remove(txid)
-	if now.Sub(e.at) > beefCacheTTL {
+	if now.Sub(e.at) > c.ttl {
 		return nil, nil
 	}
 	return e.n, e.raw

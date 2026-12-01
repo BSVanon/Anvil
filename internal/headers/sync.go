@@ -26,9 +26,11 @@ type HeaderPeer interface {
 
 // Syncer synchronizes block headers from a Bitcoin P2P peer into the store.
 type Syncer struct {
-	store   *Store
-	network wire.BitcoinNet
-	logger  *slog.Logger
+	store       *Store
+	network     wire.BitcoinNet
+	logger      *slog.Logger
+	p2pOptions  p2p.Options
+	httpTimeout time.Duration
 
 	mu    sync.RWMutex
 	stats SyncStats
@@ -45,10 +47,18 @@ type SyncStats struct {
 
 // NewSyncer creates a header syncer.
 func NewSyncer(store *Store, network wire.BitcoinNet, logger *slog.Logger) *Syncer {
+	return NewSyncerWithOptions(store, network, logger, p2p.Options{}, 0)
+}
+func NewSyncerWithOptions(store *Store, network wire.BitcoinNet, logger *slog.Logger, p2pOptions p2p.Options, httpTimeout time.Duration) *Syncer {
+	if httpTimeout <= 0 {
+		httpTimeout = 15 * time.Second
+	}
 	return &Syncer{
-		store:   store,
-		network: network,
-		logger:  logger,
+		store:       store,
+		network:     network,
+		logger:      logger,
+		p2pOptions:  p2pOptions,
+		httpTimeout: httpTimeout,
 	}
 }
 
@@ -56,7 +66,7 @@ func NewSyncer(store *Store, network wire.BitcoinNet, logger *slog.Logger) *Sync
 // Returns the final height reached.
 func (s *Syncer) SyncFrom(address string) (uint32, error) {
 	s.recordAttempt(address)
-	peer, err := p2p.Connect(address, s.network, s.logger)
+	peer, err := p2p.ConnectWithOptions(address, s.network, s.logger, s.p2pOptions)
 	if err != nil {
 		s.recordFailure(address, err)
 		return 0, err
@@ -158,7 +168,7 @@ func (s *Syncer) SyncWith(peer HeaderPeer) (uint32, error) {
 func (s *Syncer) SyncFromHTTPPeer(baseURL string) (uint32, error) {
 	label := "mesh:" + baseURL
 
-	src := NewHTTPHeaderSource(baseURL)
+	src := NewHTTPHeaderSourceWithTimeout(baseURL, s.httpTimeout)
 	peerTip, err := src.Tip()
 	if err != nil {
 		// Tip probe failed. Surface to the caller (which logs) but do NOT record a

@@ -32,7 +32,9 @@ func (s *Server) WireContentServe(ctx context.Context, cfg *config.Config, logge
 	if tracker != nil { // never a typed nil in the interface
 		versions = tracker
 	}
-	index := gateway.NewScopeIndex(gateway.ScopeIndexConfig{Content: cs, Versions: versions, Logger: logger})
+	index := gateway.NewScopeIndex(gateway.ScopeIndexConfig{Content: cs, Versions: versions, Logger: logger,
+		MaxOrigins: cfg.Gateway.IndexMaxOrigins, MaxOutpoints: cfg.Gateway.IndexMaxOutpoints, PollInterval: cfg.Gateway.IndexPollIntervalDuration(),
+		ScopeScanTimeout: cfg.Gateway.ScopeScanTimeoutDuration(), ScopeRetryTTL: cfg.Gateway.ScopeRetryTTLDuration()})
 	index.SetOrigins(append(slices.Clone(cfg.Content.AllowOrigins), cfg.Content.TrackOrigins...))
 	cs.SetServePolicy(content.ServeScoped, index)
 	go index.Run(ctx)

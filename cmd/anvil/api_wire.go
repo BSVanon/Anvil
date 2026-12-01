@@ -36,6 +36,7 @@ func (rt *nodeRuntime) wireAPI() {
 
 	certificateAPI := wireAPICertificateGate(cfg, certGate, logger)
 	contentCacheMaxBytes := cfg.Content.CacheMaxBytes
+	contentCacheTTL, contentFetchTimeout := contentOperationalOptions(cfg.Content)
 	srv := api.NewServer(api.ServerConfig{
 		HeaderStore:            headerStore,
 		ProofStore:             proofStore,
@@ -117,6 +118,10 @@ func (rt *nodeRuntime) wireAPI() {
 		TxFolder:             txFolder,
 		Providers:            providers,
 		ContentCacheMaxBytes: &contentCacheMaxBytes,
+		ContentCacheTTL:      contentCacheTTL,
+		ContentFetchTimeout:  contentFetchTimeout,
+		SSEHeartbeat:         cfg.API.SSEHeartbeatDuration(),
+		ProofRefreshInterval: cfg.API.ProofRefreshIntervalDuration(),
 		P2PTxSource:          p2pTxFetcher,
 		P2PBlockSource:       p2pBlockFetcher,
 		MsgStore:             msgStore,

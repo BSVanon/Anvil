@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // ContentConfig configures version tracking for /content: the BRC-159
@@ -70,7 +71,20 @@ type ContentConfig struct {
 	// AllowOrigins lists, for Serve = "scoped", origin outpoints whose
 	// content scope is served besides TrackOrigins' (and a gateway's
 	// sites'). Load normalizes each as it does TrackOrigins.
-	AllowOrigins []string `toml:"allow_origins"`
+	AllowOrigins       []string `toml:"allow_origins"`
+	CacheTTL           string   `toml:"cache_ttl"`
+	FetchTimeout       string   `toml:"fetch_timeout"`
+	TrackInterval      string   `toml:"track_interval"`
+	TrackRetryMax      string   `toml:"track_retry_max"`
+	CredentialCacheTTL string   `toml:"credential_cache_ttl"`
+}
+
+func (c ContentConfig) CacheTTLDuration() time.Duration      { return durationValue(c.CacheTTL) }
+func (c ContentConfig) FetchTimeoutDuration() time.Duration  { return durationValue(c.FetchTimeout) }
+func (c ContentConfig) TrackIntervalDuration() time.Duration { return durationValue(c.TrackInterval) }
+func (c ContentConfig) TrackRetryMaxDuration() time.Duration { return durationValue(c.TrackRetryMax) }
+func (c ContentConfig) CredentialCacheTTLDuration() time.Duration {
+	return durationValue(c.CredentialCacheTTL)
 }
 
 const (

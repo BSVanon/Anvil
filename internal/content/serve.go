@@ -113,6 +113,16 @@ func NewServer(wocURL string, p2pSource TxSource, blockSource BlockTxSource, hea
 	}
 }
 
+// SetOperationalPolicy applies the restart-time cache and upstream timeout policy.
+func (s *Server) SetOperationalPolicy(cacheTTL, fetchTimeout time.Duration) {
+	if cacheTTL > 0 {
+		s.maxAge = cacheTTL
+	}
+	if fetchTimeout > 0 {
+		s.client.Timeout = fetchTimeout
+	}
+}
+
 // BootstrapBlock pre-fetches an entire block by hash via P2P, caching all transactions.
 // GET /content/block/{blockHash} — call once to bootstrap inscriptions from a known block.
 func (s *Server) BootstrapBlock(w http.ResponseWriter, r *http.Request) {

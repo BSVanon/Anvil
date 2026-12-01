@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestSanitizeRemoteTextRedactsOverlappingAndMarkerKeys(t *testing.T) {
@@ -67,8 +68,9 @@ func TestSDKPropagationLogsOnlyRejectedResultsAsRejected(t *testing.T) {
 			var logs bytes.Buffer
 			logger := slog.New(slog.NewTextHandler(&logs, nil))
 			client := fixClient(BroadcasterEndpoint{Kind: BroadcasterARC, URL: "https://arc.invalid"}, tc.transport)
+			client.opts = Options{WalkTimeout: time.Minute}.normalized()
 			adapter := NewSDKBroadcasterWithLogger(NewBroadcaster(NewMempool(), client, logger), logger)
-			sdkPropagationJob{adapter: adapter, wire: ef, txid: txid, bound: broadcasterWalkTimeout}.run()
+			sdkPropagationJob{adapter: adapter, wire: ef, txid: txid, bound: client.opts.WalkTimeout}.run()
 			got := logs.String()
 			if !strings.Contains(got, tc.wantMessage) {
 				t.Fatalf("log = %q, want %q", got, tc.wantMessage)

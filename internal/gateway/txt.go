@@ -77,21 +77,27 @@ type lastGoodEntry struct {
 // ResolverConfig configures NewResolver. Zero values use the default
 // defaults.
 type ResolverConfig struct {
-	PositiveTTL time.Duration // default 5m
-	NegativeTTL time.Duration // default 1m — also the resolver-error retry interval; see Lookup
-	StaleGrace  time.Duration // default 24h
-	Stats       *Counters     // default a fresh, unshared Counters
+	PositiveTTL   time.Duration // default 5m
+	NegativeTTL   time.Duration // default 1m — also the resolver-error retry interval; see Lookup
+	StaleGrace    time.Duration // default 24h
+	Stats         *Counters     // default a fresh, unshared Counters
+	LookupTimeout time.Duration
+	CacheEntries  int
+	RatePerSec    float64
+	RateBurst     int
 }
 
 // Resolver performs cached, singleflighted TXT lookup:
 // flood-guarded _ordfs.<host> resolver. Construct with NewResolver.
 type Resolver struct {
-	lookup      txtLookuper
-	positiveTTL time.Duration
-	negativeTTL time.Duration
-	staleGrace  time.Duration
-	now         func() time.Time
-	stats       *Counters
+	lookup        txtLookuper
+	positiveTTL   time.Duration
+	negativeTTL   time.Duration
+	staleGrace    time.Duration
+	now           func() time.Time
+	stats         *Counters
+	lookupTimeout time.Duration
+	cacheEntries  int
 
 	mu    sync.Mutex
 	cache map[string]*txtCacheEntry
@@ -117,16 +123,30 @@ func NewResolver(cfg ResolverConfig) *Resolver {
 	if cfg.Stats == nil {
 		cfg.Stats = &Counters{}
 	}
+	if cfg.LookupTimeout <= 0 {
+		cfg.LookupTimeout = txtLookupTimeout
+	}
+	if cfg.CacheEntries <= 0 {
+		cfg.CacheEntries = 10000
+	}
+	if cfg.RatePerSec <= 0 {
+		cfg.RatePerSec = floodGuardRate
+	}
+	if cfg.RateBurst <= 0 {
+		cfg.RateBurst = floodGuardBurst
+	}
 	return &Resolver{
-		lookup:      net.DefaultResolver,
-		positiveTTL: cfg.PositiveTTL,
-		negativeTTL: cfg.NegativeTTL,
-		staleGrace:  cfg.StaleGrace,
-		now:         time.Now,
-		stats:       cfg.Stats,
-		cache:       make(map[string]*txtCacheEntry),
-		lastGood:    make(map[string]lastGoodEntry),
-		flood:       newLimiter(floodGuardRate, floodGuardBurst),
+		lookup:        net.DefaultResolver,
+		positiveTTL:   cfg.PositiveTTL,
+		negativeTTL:   cfg.NegativeTTL,
+		staleGrace:    cfg.StaleGrace,
+		now:           time.Now,
+		stats:         cfg.Stats,
+		lookupTimeout: cfg.LookupTimeout,
+		cacheEntries:  cfg.CacheEntries,
+		cache:         make(map[string]*txtCacheEntry),
+		lastGood:      make(map[string]lastGoodEntry),
+		flood:         newLimiter(cfg.RatePerSec, cfg.RateBurst),
 	}
 }
 
@@ -166,7 +186,7 @@ func (r *Resolver) Lookup(ctx context.Context, host string, speculative bool) (o
 
 	r.stats.TXTLookups.Add(1)
 	v, err, _ := r.sf.Do(host, func() (interface{}, error) {
-		lookupCtx, cancel := context.WithTimeout(context.Background(), txtLookupTimeout)
+		lookupCtx, cancel := context.WithTimeout(context.Background(), r.lookupTimeout)
 		defer cancel()
 		return r.lookup.LookupTXT(lookupCtx, "_ordfs."+host)
 	})
@@ -215,13 +235,10 @@ func (r *Resolver) cacheSet(host, origin string, ok bool, ttl time.Duration, now
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.cache[host] = &txtCacheEntry{origin: origin, ok: ok, expires: now.Add(ttl), accessed: now}
-	if len(r.cache) > txtCacheBound {
+	if len(r.cache) > r.cacheEntries {
 		r.evictOldest()
 	}
 }
-
-// txtCacheBound is the LRU bound of 10,000 hosts.
-const txtCacheBound = 10000
 
 // evictOldest removes the least-recently-accessed cache entry. Called
 // with mu held. O(n) over the bound — mirrors internal/content's cache,
@@ -253,7 +270,7 @@ func (r *Resolver) setLastGood(host, origin string, at time.Time) {
 	r.lastGoodMu.Lock()
 	defer r.lastGoodMu.Unlock()
 	r.lastGood[host] = lastGoodEntry{origin: origin, at: at}
-	if len(r.lastGood) > txtCacheBound {
+	if len(r.lastGood) > r.cacheEntries {
 		var oldestHost string
 		var oldestAt time.Time
 		first := true

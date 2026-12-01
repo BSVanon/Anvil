@@ -107,6 +107,47 @@ func gateFor(name string) *gate {
 	}
 }
 
+// SourcePolicy is the restart-time policy for one source. Zero values retain
+// the historical source policy for callers that do not load configuration.
+type SourcePolicy struct {
+	RatePerSec                               float64
+	Burst                                    int
+	RequestTimeout, CooldownMin, CooldownMax time.Duration
+}
+type Policies map[string]SourcePolicy
+
+func defaultPolicy(name string) SourcePolicy {
+	switch name {
+	case WhatsOnChain:
+		return SourcePolicy{3, 1, 20 * time.Second, time.Minute, time.Hour}
+	case BananaBlocks:
+		return SourcePolicy{4, 1, 20 * time.Second, time.Minute, time.Hour}
+	case Bitails:
+		return SourcePolicy{10, 1, 20 * time.Second, time.Minute, time.Hour}
+	}
+	return SourcePolicy{1, 1, 20 * time.Second, time.Minute, time.Hour}
+}
+func policyGate(name string, p SourcePolicy) *gate {
+	d := defaultPolicy(name)
+	if p.RatePerSec <= 0 {
+		p.RatePerSec = d.RatePerSec
+	}
+	if p.Burst <= 0 {
+		p.Burst = d.Burst
+	}
+	if p.CooldownMin <= 0 {
+		p.CooldownMin = d.CooldownMin
+	}
+	if p.CooldownMax <= 0 {
+		p.CooldownMax = d.CooldownMax
+	}
+	dailyCap := 0
+	if name == Bitails {
+		dailyCap = 1000
+	}
+	return newBurstGate(p.RatePerSec, p.Burst, dailyCap, p.CooldownMin, p.CooldownMax)
+}
+
 // client is one configured provider: its fixed endpoint shape, its
 // resolved base URL, its own pacing gate, and the HTTP client it fetches
 // with. See providers_http.go for fetchRaw/fetchProof, and spent.go for
@@ -126,8 +167,14 @@ func newClient(ep endpoint, base string, g *gate, httpClient *http.Client) *clie
 }
 
 func providerHTTPClient() *http.Client {
+	return providerHTTPClientWithTimeout(0)
+}
+func providerHTTPClientWithTimeout(timeout time.Duration) *http.Client {
+	if timeout <= 0 {
+		timeout = 20 * time.Second
+	}
 	return &http.Client{
-		Timeout: 20 * time.Second,
+		Timeout: timeout,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) > 0 && !strings.EqualFold(req.URL.Host, via[0].URL.Host) {
 				return http.ErrUseLastResponse
@@ -157,6 +204,12 @@ type Providers struct {
 // future caller — gets a clear error instead of an out-of-range panic
 // later. Pass DefaultOrder to get this package's default order.
 func NewProviders(order []string, overrides URLOverrides, logger *slog.Logger) (*Providers, error) {
+	return NewProvidersWithPolicies(order, overrides, logger, nil)
+}
+
+// NewProvidersWithPolicies applies per-source policy while preserving the
+// legacy constructor's defaults for existing callers.
+func NewProvidersWithPolicies(order []string, overrides URLOverrides, logger *slog.Logger, policies Policies) (*Providers, error) {
 	if logger == nil {
 		logger = slog.Default()
 	}
@@ -175,14 +228,24 @@ func NewProviders(order []string, overrides URLOverrides, logger *slog.Logger) (
 			return nil, fmt.Errorf("txsource: provider %q listed more than once", name)
 		}
 		seen[name] = true
-		c := newClient(ep, baseOverride(name, overrides), gateFor(name), providerHTTPClient())
+		policy := policies[name]
+		d := defaultPolicy(name)
+		if policy.RequestTimeout <= 0 {
+			policy.RequestTimeout = d.RequestTimeout
+		}
+		c := newClient(ep, baseOverride(name, overrides), policyGate(name, policy), providerHTTPClientWithTimeout(policy.RequestTimeout))
 		clients = append(clients, c)
 		if name == WhatsOnChain {
 			woc = c
 		}
 	}
 	if woc == nil {
-		woc = newClient(endpoints[WhatsOnChain], overrides.WhatsOnChain, gateFor(WhatsOnChain), providerHTTPClient())
+		policy := policies[WhatsOnChain]
+		d := defaultPolicy(WhatsOnChain)
+		if policy.RequestTimeout <= 0 {
+			policy.RequestTimeout = d.RequestTimeout
+		}
+		woc = newClient(endpoints[WhatsOnChain], overrides.WhatsOnChain, policyGate(WhatsOnChain, policy), providerHTTPClientWithTimeout(policy.RequestTimeout))
 	}
 	return &Providers{clients: clients, woc: woc, logger: logger, mismatch: newOnceLimiter(time.Minute)}, nil
 }

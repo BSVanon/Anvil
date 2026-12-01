@@ -10,7 +10,7 @@ import (
 func (c *ARCClient) attemptContext(ctx context.Context, indices []int, position int) (context.Context, context.CancelFunc) {
 	deadline, ok := ctx.Deadline()
 	if !ok {
-		return context.WithTimeout(ctx, arcRequestTimeout)
+		return context.WithTimeout(ctx, c.opts.RequestTimeout)
 	}
 	left := time.Until(deadline)
 	if left <= 0 {
@@ -32,8 +32,8 @@ func (c *ARCClient) attemptContext(ctx context.Context, indices []int, position 
 	if budget < floor {
 		budget = floor
 	}
-	if budget > arcRequestTimeout {
-		budget = arcRequestTimeout
+	if budget > c.opts.RequestTimeout {
+		budget = c.opts.RequestTimeout
 	}
 	if budget > left {
 		budget = left

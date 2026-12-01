@@ -11,6 +11,7 @@ import (
 	"github.com/BSVanon/Anvil/internal/headers"
 	"github.com/BSVanon/Anvil/internal/migrationmarker"
 	"github.com/BSVanon/Anvil/internal/netguard"
+	"github.com/BSVanon/Anvil/internal/p2p"
 	anvilversion "github.com/BSVanon/Anvil/internal/version"
 	"github.com/libsv/go-p2p/wire"
 )
@@ -66,7 +67,7 @@ func (rt *nodeRuntime) wireHeader() {
 	log.Printf("header store opened at height %d", headerStore.Tip())
 	applyHeaderRules(headerStore, cfg.BSV) // header_rules.go
 
-	syncer := headers.NewSyncer(headerStore, wire.MainNet, logger)
+	syncer := headers.NewSyncerWithOptions(headerStore, wire.MainNet, logger, p2p.Options{DialTimeout: cfg.BSV.DialTimeoutDuration(), ReadTimeout: cfg.BSV.ReadTimeoutDuration(), LargeTxReadTimeout: cfg.BSV.LargeTxReadTimeoutDuration(), WriteTimeout: cfg.BSV.WriteTimeoutDuration()}, cfg.BSV.HeaderPeerTimeoutDuration())
 	// Header sync runs entirely in the background so the API binds immediately.
 	// A from-genesis resync (e.g. after a doctor header rebuild) must never block
 	// boot — blocking made the node return 502 for the whole catch-up and made

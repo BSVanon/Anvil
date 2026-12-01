@@ -44,8 +44,13 @@ type ScopeIndexConfig struct {
 	// Versions is the node's version tracker, or nil (DefaultVersions{}):
 	// an origin's scope is rooted at its latest version and, when Versions
 	// keeps a history, at its earlier ones.
-	Versions Versions
-	Logger   *slog.Logger
+	Versions         Versions
+	Logger           *slog.Logger
+	MaxOrigins       int
+	MaxOutpoints     int
+	PollInterval     time.Duration
+	ScopeScanTimeout time.Duration
+	ScopeRetryTTL    time.Duration
 
 	// Zero values below are the defaults above; tests shrink them.
 	maxOrigins, maxOutpoints, workers int
@@ -126,6 +131,15 @@ func NewScopeIndex(cfg ScopeIndexConfig) *ScopeIndex {
 	if cfg.Logger == nil {
 		cfg.Logger = slog.Default()
 	}
+	if cfg.MaxOrigins > 0 {
+		cfg.maxOrigins = cfg.MaxOrigins
+	}
+	if cfg.MaxOutpoints > 0 {
+		cfg.maxOutpoints = cfg.MaxOutpoints
+	}
+	if cfg.PollInterval > 0 {
+		cfg.versionPoll = cfg.PollInterval
+	}
 	setDefault(&cfg.maxOrigins, indexMaxOrigins)
 	setDefault(&cfg.maxOutpoints, indexMaxOutpoints)
 	setDefault(&cfg.workers, indexWorkers)
@@ -133,7 +147,7 @@ func NewScopeIndex(cfg ScopeIndexConfig) *ScopeIndex {
 	setDefault(&cfg.versionPoll, indexVersionPoll)
 	setDefault(&cfg.wakeGap, indexWakeGap)
 	x := &ScopeIndex{
-		scope: newScopeCache(cfg.Content), versions: cfg.Versions, logger: cfg.Logger, now: time.Now, cfg: cfg,
+		scope: newScopeCacheWithOptions(cfg.Content, cfg.ScopeScanTimeout, cfg.ScopeRetryTTL), versions: cfg.Versions, logger: cfg.Logger, now: time.Now, cfg: cfg,
 		kick: make(chan struct{}, 1), jobs: make(chan indexJob, cfg.maxOrigins), entries: make(map[string]*indexEntry),
 		dirty: true, // Run's first round publishes a view even for no origins
 	}

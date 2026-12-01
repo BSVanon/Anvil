@@ -49,13 +49,15 @@ func wireCertificateGate(cfg *config.Config, verifierWallet wallet.Interface, sp
 func wireAPICertificateGate(cfg *config.Config, gate *certgate.Gate, logger *slog.Logger) api.CertificateAdmission {
 	admission := api.CertificateAdmission{Gate: gate, RequireSender: cfg.CertGate.SenderRequired}
 	if gate != nil && cfg.CertGate.RegistrationAllowed {
-		admission.Registration = gateway.NewRegistrar(
+		registration := gateway.NewRegistrar(
 			cfg.Gateway.SitesFile,
 			gateway.RegistrationFile(cfg.Node.DataDir),
 			cfg.Gateway.APIHost,
 			gate,
 			logger,
 		)
+		registration.SetLimits(cfg.Gateway.RegistrationPerIdentity, cfg.Gateway.RegistrationTotal)
+		admission.Registration = registration
 	}
 	return admission
 }

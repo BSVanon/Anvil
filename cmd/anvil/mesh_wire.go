@@ -48,7 +48,7 @@ func (rt *nodeRuntime) wireMesh() {
 			})
 		}
 		if cfg.Mesh.MinBondSats > 0 {
-			bondCheck = bond.NewChecker(cfg.Mesh.MinBondSats, cfg.Mesh.BondCheckURL)
+			bondCheck = configuredBondChecker(cfg.Mesh)
 			log.Printf("bond required: %d sats minimum for mesh peering", cfg.Mesh.MinBondSats)
 		}
 		localPKSet := make(map[string]struct{}) // local pubkeys exempt from double-publish
@@ -228,4 +228,17 @@ func (rt *nodeRuntime) wireMesh() {
 	rt.bondCheck = bondCheck
 	rt.gossipMgr = gossipMgr
 	rt.messagingPolicy = messagingPolicy
+}
+
+type bondOptions struct {
+	cacheTTL, requestTimeout time.Duration
+}
+
+func configuredBondOptions(cfg config.MeshConfig) bondOptions {
+	return bondOptions{cacheTTL: cfg.BondCacheTTLDuration(), requestTimeout: cfg.BondRequestTimeoutDuration()}
+}
+
+func configuredBondChecker(cfg config.MeshConfig) *bond.Checker {
+	opts := configuredBondOptions(cfg)
+	return bond.NewCheckerWithPolicy(cfg.MinBondSats, cfg.BondCheckURL, opts.cacheTTL, opts.requestTimeout)
 }

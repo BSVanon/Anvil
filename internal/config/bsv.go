@@ -3,12 +3,19 @@ package config
 import (
 	"net/url"
 	"strings"
+	"time"
 )
 
 const defaultHeaderStaleAfterSecs = 1800
 
 type BSVConfig struct {
-	Nodes []string `toml:"nodes"`
+	Nodes              []string `toml:"nodes"`
+	DefaultSeeds       bool     `toml:"default_seeds"`
+	DialTimeout        string   `toml:"dial_timeout"`
+	ReadTimeout        string   `toml:"read_timeout"`
+	LargeTxReadTimeout string   `toml:"large_tx_read_timeout"`
+	WriteTimeout       string   `toml:"write_timeout"`
+	HeaderPeerTimeout  string   `toml:"header_peer_timeout"`
 	// HeaderSyncIntervalSecs is how often the node polls its BSV peers for new
 	// block headers. Lower = tighter tip tracking (headers agree with canonical
 	// sooner and orphans reorg out faster) at the cost of more frequent P2P
@@ -54,6 +61,16 @@ type BSVConfig struct {
 	// whose sync stops on a rule while the cause is found, not a setting to
 	// leave on.
 	HeaderRulesEnforce bool `toml:"header_rules_enforce"`
+}
+
+func (c BSVConfig) DialTimeoutDuration() time.Duration { return durationValue(c.DialTimeout) }
+func (c BSVConfig) ReadTimeoutDuration() time.Duration { return durationValue(c.ReadTimeout) }
+func (c BSVConfig) LargeTxReadTimeoutDuration() time.Duration {
+	return durationValue(c.LargeTxReadTimeout)
+}
+func (c BSVConfig) WriteTimeoutDuration() time.Duration { return durationValue(c.WriteTimeout) }
+func (c BSVConfig) HeaderPeerTimeoutDuration() time.Duration {
+	return durationValue(c.HeaderPeerTimeout)
 }
 
 // defaultBSVSeeds is the canonical set of BSV P2P peers the header syncer pulls

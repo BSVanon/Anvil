@@ -80,6 +80,20 @@ enabled = false                    # default
 # acme_directory = "https://acme-v02.api.letsencrypt.org/directory"
 # acme_email = ""                   # no contact by default
 # acme_accept_tos = false           # explicit opt-in required before certificate issuance
+# txt_rate_per_sec = 5              # bounds: 0.1–1000
+# txt_rate_burst = 20               # bounds: 1–10000
+# site_rate_per_sec = 50            # bounds: 0.1–10000
+# site_rate_burst = 200             # bounds: 1–100000
+# txt_lookup_timeout = "3s"        # bounds: 500ms–30s
+# txt_negative_ttl = "1m"          # bounds: 1s–24h
+# txt_cache_entries = 10000         # bounds: 100–1000000
+# scope_scan_timeout = "2m"        # bounds: 5s–10m
+# scope_retry_ttl = "1m"           # bounds: 5s–1h
+# index_max_origins = 1000          # bounds: 1–100000
+# index_max_outpoints = 200000      # bounds: 1000–10000000
+# index_poll_interval = "30s"      # bounds: 5s–1h
+# registration_per_identity = 10    # bounds: 1–1000
+# registration_total = 1000         # bounds: 1–1000000
 # allow_registration = false       # certificate-gated domain registration API
 # With allow_registration or messaging.require_sender_certificate on, this
 # node asks every BRC-31 client for a certificate during the shared handshake.
@@ -89,6 +103,12 @@ enabled = false                    # default
 
 [bsv]
 nodes = ["seed.bitcoinsv.io:8333"]
+# default_seeds = true              # false uses only nodes above
+# dial_timeout = "10s"           # bounds: 1s–60s
+# read_timeout = "30s"           # bounds: 5s–10m
+# large_tx_read_timeout = "120s" # bounds: 10s–30m
+# write_timeout = "10s"          # bounds: 1s–2m
+# header_peer_timeout = "15s"    # bounds: 1s–2m
 # header_sync_interval_secs = 30   # how often to poll BSV peers for new headers (default 30)
 # header_stale_after_secs = 1800
 # Default 1800s; a node behind by more than this consults the trusted fallback even if a P2P peer is still connected.
@@ -323,6 +343,11 @@ warn_at_percent = 80
 # tx_folder_max_bytes = 100000000  # refuse to read a file over this size (100 MB, the miners' published tx limit)
 # tx_folder_min_free_bytes = 1073741824 # require this much free space before a folder write (1 GiB)
 # cache_max_bytes = 268435456      # in-memory cache budget (256 MiB); 0 disables it, items over one sixteenth are served without caching
+# cache_ttl = "24h"               # bounds: 1m–720h
+# fetch_timeout = "15s"           # bounds: 1s–2m
+# track_interval = "30s"          # bounds: 5s–1h
+# track_retry_max = "30m"         # bounds: 1m–24h
+# credential_cache_ttl = "10m"    # bounds: 1m–24h
 #
 # serve picks which on-chain content the API's /content routes answer:
 # "all" (the default: any), "scoped" (only transactions in tx_folder and the
@@ -341,11 +366,36 @@ warn_at_percent = 80
 # bananablocks_url = ""
 # bitails_url = ""
 
+# Per-provider policy uses the same provider names as [providers].
+# [content_sources.whatsonchain]
+# rate_per_sec = 3                 # bounds: 0.1–1000
+# burst = 1                        # bounds: 1–10000
+# request_timeout = "20s"         # bounds: 1s–2m
+# cooldown_min = "1m"             # bounds: 1s–1h
+# cooldown_max = "1h"             # bounds: cooldown_min–24h
+# [content_sources.bananablocks]
+# rate_per_sec = 4                 # bounds: 0.1–1000
+# burst = 1                        # bounds: 1–10000
+# request_timeout = "20s"         # bounds: 1s–2m
+# cooldown_min = "1m"             # bounds: 1s–1h
+# cooldown_max = "1h"             # bounds: cooldown_min–24h
+# [content_sources.bitails]
+# rate_per_sec = 10                # bounds: 0.1–1000
+# burst = 1                        # bounds: 1–10000
+# request_timeout = "20s"         # bounds: 1s–2m
+# cooldown_min = "1m"             # bounds: 1s–1h
+# cooldown_max = "1h"             # bounds: cooldown_min–24h
+# [content_sources]
+
 # Public verified spent-status route. An unspent answer requires two
 # independent providers and is cached only for this interval.
 # [spent]
 # unspent_ttl = "30s"
 # rate_per_min = 30               # per client IP
+# request_gap = "1s"              # bounds: 100ms–60s
+# backoff_max = "5m"              # bounds: 5s–1h
+# request_timeout = "15s"         # bounds: 1s–2m
+# unconfirmed_ttl = "60s"         # bounds: 5s–1h
 
 [api]
 # auth_token is auto-derived from identity.wif — you don't need to set it.
@@ -367,6 +417,25 @@ trust_proxy = false               # set true behind nginx/caddy
 # right: 1 for one proxy (the default). Behind a CDN plus a local proxy, set
 # trust_proxy = true and trust_proxy_hops = 2.
 # trust_proxy_hops = 1
+# endpoint_prices = {}
+# explorer_origin = ""
+# nonce_pool_size = 100
+# payment_satoshis = 0
+# require_mempool = false
+# x402_mint_burst = 0
+# x402_mints_per_minute = 0
+# x402_proof_scheme = false
+# sse_heartbeat = "25s"           # bounds: 5s–5m
+# proof_refresh_interval = "1m"   # bounds: 10s–1h
+
+# [mesh]
+# bond_cache_ttl = "1h"           # bounds: 1m–24h
+# bond_request_timeout = "10s"    # bounds: 1s–60s
+
+# [broadcast]
+# request_timeout = "30s"         # bounds: 1s–5m
+# walk_timeout = "60s"            # bounds: 5s–10m; must be at least request_timeout
+# cooldown = "60s"                # bounds: 0–1h; zero means no cooldown
 payment_satoshis = 0              # x402 price per request (0 = free, experimental)
 # require_mempool = false          # removed in v3.7.0 with the X402-Proof scheme; now ignored
 # endpoint_prices = { "/broadcast" = 0 } # per-route overrides, in satoshis

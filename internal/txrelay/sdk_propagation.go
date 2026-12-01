@@ -37,11 +37,15 @@ func startSDKPropagationWorkers() {
 
 func (a *SDKBroadcaster) enqueuePropagation(wire []byte, txid string) {
 	startSDKPropagationWorkers()
+	bound := (Options{}).normalized().WalkTimeout
+	if a != nil && a.inner != nil && a.inner.arc != nil {
+		bound = a.inner.arc.opts.WalkTimeout
+	}
 	job := sdkPropagationJob{
 		adapter: a,
 		wire:    append([]byte(nil), wire...),
 		txid:    txid,
-		bound:   broadcasterWalkTimeout,
+		bound:   bound,
 	}
 	select {
 	case sdkPropagationQueue <- job:

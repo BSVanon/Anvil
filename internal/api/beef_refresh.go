@@ -34,12 +34,12 @@ func (s *Server) reserveProofRefresh(txid string) bool {
 	now := time.Now()
 	s.proofRefreshMu.Lock()
 	defer s.proofRefreshMu.Unlock()
-	if last, ok := s.proofRefreshes[txid]; ok && now.Sub(last) < proofRefreshInterval {
+	if last, ok := s.proofRefreshes[txid]; ok && now.Sub(last) < s.proofRefreshInterval {
 		return false
 	}
 	if len(s.proofRefreshes) >= maxProofRefreshes {
 		for id, attempted := range s.proofRefreshes {
-			if attempted.Before(now.Add(-proofRefreshInterval)) {
+			if attempted.Before(now.Add(-s.proofRefreshInterval)) {
 				delete(s.proofRefreshes, id)
 			}
 		}

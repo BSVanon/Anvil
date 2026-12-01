@@ -28,9 +28,10 @@ const defaultWoCURL = "https://api.whatsonchain.com/v1/bsv/main"
 
 // Checker verifies bond UTXOs for peer identity keys.
 type Checker struct {
-	minSats int
-	apiURL  string
-	client  *http.Client
+	minSats  int
+	apiURL   string
+	client   *http.Client
+	cacheTTL time.Duration
 
 	cacheMu sync.RWMutex
 	cache   map[string]cacheEntry // pubkey hex → cached result
@@ -38,14 +39,26 @@ type Checker struct {
 
 // NewChecker creates a bond checker. If minSats is 0, all peers are accepted.
 func NewChecker(minSats int, apiURL string) *Checker {
+	return NewCheckerWithPolicy(minSats, apiURL, bondCacheTTL, 10*time.Second)
+}
+
+// NewCheckerWithPolicy builds a checker with bounded, restart-time policy.
+func NewCheckerWithPolicy(minSats int, apiURL string, cacheTTL, requestTimeout time.Duration) *Checker {
 	if apiURL == "" {
 		apiURL = defaultWoCURL
 	}
+	if cacheTTL <= 0 {
+		cacheTTL = bondCacheTTL
+	}
+	if requestTimeout <= 0 {
+		requestTimeout = 10 * time.Second
+	}
 	return &Checker{
-		minSats: minSats,
-		apiURL:  apiURL,
-		client:  &http.Client{Timeout: 10 * time.Second},
-		cache:   make(map[string]cacheEntry),
+		minSats:  minSats,
+		apiURL:   apiURL,
+		client:   &http.Client{Timeout: requestTimeout},
+		cacheTTL: cacheTTL,
+		cache:    make(map[string]cacheEntry),
 	}
 }
 
@@ -96,7 +109,7 @@ func (c *Checker) VerifyBond(identityPub *ec.PublicKey) (int, error) {
 		c.cacheMu.Lock()
 		c.cache[cacheKey] = cacheEntry{
 			balance:   balance,
-			expiresAt: time.Now().Add(bondCacheTTL),
+			expiresAt: time.Now().Add(c.cacheTTL),
 		}
 		c.cacheMu.Unlock()
 	}

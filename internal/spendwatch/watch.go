@@ -62,6 +62,8 @@ type Config struct {
 	Source SourceChecker
 	// UnspentTTL controls how long a verified unspent answer is cached.
 	UnspentTTL time.Duration
+	// UnconfirmedTTL controls how long an unconfirmed spent answer is cached.
+	UnconfirmedTTL time.Duration
 
 	// Providers, when set, are asked in their configured order (Names) for
 	// a spent status instead of the built-in WhatsOnChain client above,
@@ -83,12 +85,13 @@ type Watcher struct {
 	jitter   func() float64 // in [0, 1)
 
 	// Fixed at New: what resolve verifies with and asks, in order.
-	verifier   Verifier
-	providers  *txsource.Providers // nil: the built-in client alone
-	names      []string
-	source     SourceChecker
-	unspentTTL time.Duration
-	flight     singleflight.Group
+	verifier       Verifier
+	providers      *txsource.Providers // nil: the built-in client alone
+	names          []string
+	source         SourceChecker
+	unspentTTL     time.Duration
+	unconfirmedTTL time.Duration
+	flight         singleflight.Group
 
 	mu        sync.Mutex
 	watched   map[string]*watch
@@ -143,28 +146,32 @@ func New(cfg Config) *Watcher {
 	if cfg.UnspentTTL <= 0 {
 		cfg.UnspentTTL = defaultUnspentTTL
 	}
+	if cfg.UnconfirmedTTL <= 0 {
+		cfg.UnconfirmedTTL = unconfirmedSpendTTL
+	}
 	lim := &limiter{gap: cfg.RequestGap, backoffBase: cfg.BackoffBase, backoffMax: cfg.BackoffMax}
 	names := cfg.Providers.Names()
 	if cfg.Providers == nil || len(names) == 0 {
 		cfg.Providers, names = nil, []string{builtinProvider}
 	}
 	return &Watcher{
-		interval:   cfg.PollInterval,
-		max:        cfg.MaxWatched,
-		lim:        lim,
-		woc:        &wocClient{base: strings.TrimRight(cfg.WoCBase, "/"), client: cfg.HTTPClient, lim: lim},
-		logger:     cfg.Logger,
-		jitter:     rand.Float64,
-		verifier:   cfg.Verifier,
-		providers:  cfg.Providers,
-		names:      names,
-		source:     cfg.Source,
-		unspentTTL: cfg.UnspentTTL,
-		watched:    make(map[string]*watch),
-		callbacks:  make(map[string]func(string, string)),
-		cache:      make(map[string]cached),
-		wake:       make(chan struct{}, 1),
-		counters:   newCounters(names),
+		interval:       cfg.PollInterval,
+		max:            cfg.MaxWatched,
+		lim:            lim,
+		woc:            &wocClient{base: strings.TrimRight(cfg.WoCBase, "/"), client: cfg.HTTPClient, lim: lim},
+		logger:         cfg.Logger,
+		jitter:         rand.Float64,
+		verifier:       cfg.Verifier,
+		providers:      cfg.Providers,
+		names:          names,
+		source:         cfg.Source,
+		unspentTTL:     cfg.UnspentTTL,
+		unconfirmedTTL: cfg.UnconfirmedTTL,
+		watched:        make(map[string]*watch),
+		callbacks:      make(map[string]func(string, string)),
+		cache:          make(map[string]cached),
+		wake:           make(chan struct{}, 1),
+		counters:       newCounters(names),
 	}
 }
 
@@ -352,7 +359,7 @@ func (w *Watcher) remember(key string, ans answer) {
 	if !ans.spent {
 		c.expires = time.Now().Add(w.unspentTTL)
 	} else if !ans.confirmed || ans.provider != txsource.WhatsOnChain {
-		c.expires = time.Now().Add(unconfirmedSpendTTL)
+		c.expires = time.Now().Add(w.unconfirmedTTL)
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()

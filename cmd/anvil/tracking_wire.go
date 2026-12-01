@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"log/slog"
+	"net/http"
 	"path/filepath"
 	"slices"
 	"sync"
@@ -77,6 +78,10 @@ func startTracking(ctx context.Context, cfg *config.Config, srv *api.Server, log
 	src := &trackSource{proofs: d.proofs, fetcher: d.fetcher, rawTx: srv.ContentServer().RawTx, headers: d.headers}
 	watchCfg.PollInterval = time.Duration(cfg.Content.SpendPollInterval) * time.Second
 	watchCfg.MaxWatched = cfg.Content.MaxWatchedOutpoints
+	watchCfg.RequestGap = cfg.Spent.RequestGapDuration()
+	watchCfg.BackoffMax = cfg.Spent.BackoffMaxDuration()
+	watchCfg.UnconfirmedTTL = cfg.Spent.UnconfirmedTTLDuration()
+	watchCfg.HTTPClient = &http.Client{Timeout: cfg.Spent.RequestTimeoutDuration()}
 	watchCfg.Logger = logger
 	// A verified decision: Check and the poll loop require script
 	// verification before ever reporting a spend, through the same
@@ -89,17 +94,20 @@ func startTracking(ctx context.Context, cfg *config.Config, srv *api.Server, log
 	watchCfg.Providers = d.providers
 	watch := spendwatch.New(watchCfg)
 	tracker, err := ordtrack.New(ordtrack.Config{
-		Path:             filepath.Join(cfg.Node.DataDir, "ordtrack"),
-		Source:           src,
-		Chain:            d.headers,
-		Watcher:          watch,
-		PendingTimeout:   time.Duration(cfg.Content.TipPendingTimeout) * time.Second,
-		MaxOrigins:       cfg.Content.MaxTrackedOrigins,
-		Publish:          tipPublisher(srv, d, logger),
-		SigningKey:       d.key,
-		MaxGossipPayload: cfg.Envelopes.MaxDurableSize,
-		Logger:           logger,
-		MigrationStarted: migrationmarker.Recorder(cfg.Node.DataDir, anvilversion.Version),
+		Path:                filepath.Join(cfg.Node.DataDir, "ordtrack"),
+		Source:              src,
+		Chain:               d.headers,
+		Watcher:             watch,
+		PendingTimeout:      time.Duration(cfg.Content.TipPendingTimeout) * time.Second,
+		MaxOrigins:          cfg.Content.MaxTrackedOrigins,
+		Publish:             tipPublisher(srv, d, logger),
+		SigningKey:          d.key,
+		MaxGossipPayload:    cfg.Envelopes.MaxDurableSize,
+		Logger:              logger,
+		MigrationStarted:    migrationmarker.Recorder(cfg.Node.DataDir, anvilversion.Version),
+		MaintenanceInterval: cfg.Content.TrackIntervalDuration(),
+		AddRetryMax:         cfg.Content.TrackRetryMaxDuration(),
+		CredentialCacheTTL:  cfg.Content.CredentialCacheTTLDuration(),
 	})
 	if err != nil {
 		logger.Error("version tracking not started", "error", err)

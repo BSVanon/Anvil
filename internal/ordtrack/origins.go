@@ -148,7 +148,7 @@ func (t *Tracker) addWanted(ctx context.Context) {
 		default:
 			w.attempts++
 			backoff := addRetryBase << min(w.attempts, 5)
-			w.nextTry = now.Add(min(backoff, addRetryMax))
+			w.nextTry = now.Add(min(backoff, t.cfg.AddRetryMax))
 			t.log.Debug("tracked origin not confirmed yet", "origin", o, "error", err)
 		}
 		t.mu.Unlock()

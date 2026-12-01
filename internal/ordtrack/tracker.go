@@ -9,12 +9,10 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/BSVanon/Anvil/internal/content"
 	"github.com/BSVanon/Anvil/internal/envelope"
 	"github.com/BSVanon/Anvil/internal/spendwatch"
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 	"github.com/bsv-blockchain/go-sdk/transaction/chaintracker"
-	"github.com/syndtr/goleveldb/leveldb"
 )
 
 // watchOwner is the tracker's owner name in the spend watch.
@@ -47,9 +45,12 @@ type Config struct {
 	Publish    func(*envelope.Envelope)
 	SigningKey *ec.PrivateKey
 	// MaxGossipPayload caps a published envelope's payload.
-	MaxGossipPayload int
-	Logger           *slog.Logger
-	MigrationStarted func(string) error
+	MaxGossipPayload    int
+	Logger              *slog.Logger
+	MigrationStarted    func(string) error
+	MaintenanceInterval time.Duration
+	AddRetryMax         time.Duration
+	CredentialCacheTTL  time.Duration
 }
 
 // Tracker follows tracked origins' chains and serves their versions. Its
@@ -100,6 +101,15 @@ func New(cfg Config) (*Tracker, error) {
 	if cfg.MaxGossipPayload <= 0 {
 		cfg.MaxGossipPayload = defaultGossipPayload
 	}
+	if cfg.MaintenanceInterval <= 0 {
+		cfg.MaintenanceInterval = 30 * time.Second
+	}
+	if cfg.AddRetryMax <= 0 {
+		cfg.AddRetryMax = 30 * time.Minute
+	}
+	if cfg.CredentialCacheTTL <= 0 {
+		cfg.CredentialCacheTTL = 10 * time.Minute
+	}
 	if cfg.Logger == nil {
 		cfg.Logger = slog.Default()
 	}
@@ -118,7 +128,7 @@ func New(cfg Config) (*Tracker, error) {
 		tips:     make(map[string]string),
 		reserved: make(map[string]string),
 		wanted:   make(map[string]*want),
-		beefs:    newBeefCache(),
+		beefs:    newBeefCacheWithTTL(cfg.CredentialCacheTTL),
 		hinted:   make(map[string]struct{}),
 		behind:   make(map[string]bool),
 
@@ -194,7 +204,7 @@ func (t *Tracker) Close() error { return t.db.close() }
 // time: verifying reported spends, confirming newly tracked origins and
 // following them forward, and checking unmined links.
 func (t *Tracker) Run(ctx context.Context) {
-	tick := time.NewTicker(maintainEvery)
+	tick := time.NewTicker(t.cfg.MaintenanceInterval)
 	defer tick.Stop()
 	t.maintain(ctx)
 	for {
@@ -279,130 +289,4 @@ func (t *Tracker) process(ctx context.Context, c candidate) bool {
 		t.log.Debug("candidate spend not recorded", "origin", c.origin, "txid", c.txid, "error", err)
 	}
 	return false
-}
-
-// Latest returns origin's effective content at its current location. An
-// origin this node does not track serves as its own latest content.
-func (t *Tracker) Latest(origin string) (string, error) {
-	_, contentAt, _, err := t.ResolveVersion(origin, -1)
-	if errors.Is(err, content.ErrNotTracked) {
-		return origin, nil
-	}
-	return contentAt, err
-}
-
-// At returns origin's version seq, 0 being the origin.
-func (t *Tracker) At(origin string, seq int) (string, error) {
-	outpoint, _, _, err := t.ResolveVersion(origin, seq)
-	if errors.Is(err, content.ErrNotTracked) && seq == 0 {
-		return origin, nil
-	}
-	return outpoint, err
-}
-
-// ResolveVersion returns the location named by spend sequence seq, the most
-// recent inscription at or before that location, and whether the location is
-// still unmined. Sequence -1 names the current location.
-func (t *Tracker) ResolveVersion(origin string, seq int) (outpoint, contentOutpoint string, pending bool, err error) {
-	resolved, err := t.ResolveVersionAt(origin, seq)
-	if err != nil {
-		return "", "", false, err
-	}
-	return resolved.Outpoint, resolved.ContentOutpoint, resolved.Pending, nil
-}
-
-// ResolveVersionAt resolves relativeSeq from locator. locator may be an
-// origin or any recorded location in its chain. The returned Seq is always
-// counted from the origin.
-func (t *Tracker) ResolveVersionAt(locator string, relativeSeq int) (content.VersionLocation, error) {
-	ref, err := t.db.location(locator)
-	if err != nil {
-		if errors.Is(err, leveldb.ErrNotFound) {
-			return content.VersionLocation{}, content.ErrNotTracked
-		}
-		return content.VersionLocation{}, fmt.Errorf("read version locator %s: %w", locator, err)
-	}
-	if err := t.reconcileMined(context.Background(), ref.Origin); err != nil {
-		return content.VersionLocation{}, fmt.Errorf("check best-chain anchors: %w", err)
-	}
-	t.mu.Lock()
-	ch := t.chains[ref.Origin]
-	if ch == nil || !ch.tracked {
-		t.mu.Unlock()
-		return content.VersionLocation{}, content.ErrNotTracked
-	}
-	latest, versions := ch.latest, ch.m.Versions
-	t.mu.Unlock()
-	absoluteSeq := relativeSeq
-	switch {
-	case relativeSeq == -1:
-		absoluteSeq = latest.Seq
-	case relativeSeq < -1 || relativeSeq > maxLinks || ref.Seq > maxLinks-relativeSeq:
-		return content.VersionLocation{}, content.ErrNoVersion
-	default:
-		absoluteSeq = ref.Seq + relativeSeq
-	}
-	if absoluteSeq < ref.Seq || absoluteSeq >= versions {
-		return content.VersionLocation{}, content.ErrNoVersion
-	}
-	l := latest
-	if absoluteSeq != latest.Seq {
-		l, err = t.db.version(ref.Origin, absoluteSeq)
-		if err != nil {
-			return content.VersionLocation{}, fmt.Errorf("read version %d of %s: %w", absoluteSeq, ref.Origin, err)
-		}
-	}
-	stable := false
-	if l.Status == statusMined {
-		if best, heightErr := t.cfg.Chain.CurrentHeight(context.Background()); heightErr == nil && best >= l.Height {
-			stable = best-l.Height+1 >= immutableConfirmations
-		}
-	}
-	return content.VersionLocation{
-		Origin: ref.Origin, Outpoint: l.Outpoint, ContentOutpoint: l.Content,
-		Seq: absoluteSeq, Pending: l.Status == statusPending, Immutable: stable,
-	}, nil
-}
-
-// History returns every version outpoint of a tracked origin, in order.
-func (t *Tracker) History(origin string) []string {
-	if err := t.reconcileMined(context.Background(), origin); err != nil {
-		t.log.Warn("check version history anchors failed", "origin", origin, "error", err)
-		return nil
-	}
-	t.mu.Lock()
-	ch := t.chains[origin]
-	tracked := ch != nil && ch.tracked
-	t.mu.Unlock()
-	if !tracked {
-		return nil
-	}
-	out, err := t.db.versionOutpoints(origin, maxLinks)
-	if err != nil {
-		t.log.Warn("read version history failed", "origin", origin, "error", err)
-	}
-	return out
-}
-
-// Stats returns the tracker's and its spend watch's counters.
-func (t *Tracker) Stats() map[string]int64 {
-	t.mu.Lock()
-	var origins, pending int64
-	for _, ch := range t.chains {
-		if ch.tracked {
-			origins++
-			pending += int64(len(ch.pending))
-		}
-	}
-	t.mu.Unlock()
-	polls, pollErrors := t.watch.Stats()
-	return map[string]int64{
-		"ordtrack_origins":       origins,
-		"ordtrack_pending":       pending,
-		"ordtrack_rollbacks":     t.rollbacks.Load(),
-		"spendwatch_polls":       polls,
-		"spendwatch_poll_errors": pollErrors,
-		"ordtip_gossip_applied":  t.gossipApplied.Load(),
-		"ordtip_gossip_rejected": t.gossipRejected.Load(),
-	}
 }

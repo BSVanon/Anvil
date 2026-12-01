@@ -148,7 +148,7 @@ func (s *Server) handleChaintracksV2TipStream(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	ping := time.NewTicker(sseHeartbeatInterval)
+	ping := time.NewTicker(s.sseHeartbeat)
 	defer ping.Stop()
 
 	ctx := r.Context()
@@ -261,7 +261,7 @@ func (s *Server) handleChaintracksV2ReorgStream(w http.ResponseWriter, r *http.R
 		return
 	}
 
-	ping := time.NewTicker(sseHeartbeatInterval)
+	ping := time.NewTicker(s.sseHeartbeat)
 	defer ping.Stop()
 
 	ctx := r.Context()

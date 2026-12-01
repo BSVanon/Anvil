@@ -145,12 +145,9 @@ func successCode(kind string) int {
 }
 
 func TestAttemptReservesReachEveryLaterDefaultEndpoint(t *testing.T) {
-	oldRequest, oldWalk := arcRequestTimeout, broadcasterWalkTimeout
 	oldFloor, oldARCReserve, oldSubmitReserve := broadcasterAttemptFloor, broadcasterARCReserve, broadcasterSubmitReserve
-	arcRequestTimeout, broadcasterWalkTimeout = 40*time.Millisecond, 120*time.Millisecond
 	broadcasterAttemptFloor, broadcasterARCReserve, broadcasterSubmitReserve = 5*time.Millisecond, 20*time.Millisecond, 10*time.Millisecond
 	t.Cleanup(func() {
-		arcRequestTimeout, broadcasterWalkTimeout = oldRequest, oldWalk
 		broadcasterAttemptFloor, broadcasterARCReserve, broadcasterSubmitReserve = oldFloor, oldARCReserve, oldSubmitReserve
 	})
 
@@ -173,7 +170,10 @@ func TestAttemptReservesReachEveryLaterDefaultEndpoint(t *testing.T) {
 				{Kind: BroadcasterBitails, URL: "https://four.invalid"},
 				{Kind: BroadcasterBananaBlocks, URL: "https://five.invalid"},
 			}
-			c := NewARCClientFromBroadcasters(endpoints)
+			c := NewARCClientFromBroadcastersWithOptions(endpoints, Options{
+				RequestTimeout: 40 * time.Millisecond,
+				WalkTimeout:    120 * time.Millisecond,
+			})
 			c.client.Transport = fixTransport(func(r *http.Request) (*http.Response, error) {
 				index := map[string]int{"one.invalid": 0, "two.invalid": 1, "three.invalid": 2, "four.invalid": 3, "five.invalid": 4}[r.URL.Host]
 				hits[index].Add(1)

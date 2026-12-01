@@ -224,7 +224,7 @@ func (s *Server) handleMessageSubscribe(w http.ResponseWriter, r *http.Request) 
 	defer unsub()
 
 	// Heartbeat so the stream never sits idle long enough for a proxy to cut it.
-	ping := time.NewTicker(sseHeartbeatInterval)
+	ping := time.NewTicker(s.sseHeartbeat)
 	defer ping.Stop()
 
 	ctx := r.Context()

@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/BSVanon/Anvil/internal/api"
 	"github.com/BSVanon/Anvil/internal/config"
@@ -20,6 +21,10 @@ import (
 func wireContentServe(ctx context.Context, cfg *config.Config, srv *api.Server, logger *slog.Logger, tracker *ordtrack.Tracker) *gateway.ScopeIndex {
 	ensureContentFolder(cfg, logger)
 	return srv.WireContentServe(ctx, cfg, logger, tracker)
+}
+
+func contentOperationalOptions(cfg config.ContentConfig) (cacheTTL, fetchTimeout time.Duration) {
+	return cfg.CacheTTLDuration(), cfg.FetchTimeoutDuration()
 }
 
 // ensureContentFolder creates only the configured folder that is within the

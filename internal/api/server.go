@@ -61,63 +61,65 @@ type contextualTxStatusFetcher interface {
 
 // Server is the Anvil REST API server.
 type Server struct {
-	headerStore       headerStore
-	proofStore        *spv.ProofStore
-	envelopeStore     *envelope.Store
-	overlayDir        *overlay.Directory
-	validator         *spv.Validator
-	broadcaster       *txrelay.Broadcaster
-	gossipMgr         *gossip.Manager
-	rateLimiter       *RateLimiter
-	messageboxLimiter *RateLimiter
-	paymentGate       *PaymentGate
-	tokenGate         *TokenGate
-	logger            *slog.Logger
-	mux               *http.ServeMux
-	authToken         string
-	nodeName          string
-	identityPub       string
-	bondChecker       *bond.Checker
-	contentServer     *content.Server
-	explorerOrigin    string
-	contact           string
-	publicURL         string // HTTPS public URL — used for /app/ redirects so wallet connections work
-	meshTopicCache    *topicCache
-	headerSyncStatus  func() headers.SyncStats
-	serviceHealthFn   func() string
-	spvProofSource    string
-	sseHub            *envelopeHub
-	msgHub            *messageHub
-	watcher           *mempool.Watcher
-	proofFetcher      beefFetcher
-	proofRefreshMu    sync.Mutex
-	proofRefreshes    map[string]time.Time
-	proofRefreshSlots chan struct{}
-	msgStore          *messaging.Store
-	signingKey        *ec.PrivateKey // node identity key for signing envelopes
-	healthChecks      []HealthCheck  // registered subsystem health checks
-	customCaps        []map[string]interface{}
-	nodeWallet        sdk.Interface           // go-sdk wallet for canonical BRC-31 messagebox auth (nil if mesh/wallet disabled)
-	msgSessions       *sessionTokenStore      // 2a: per-identity SSE session tokens minted from a BRC-31 handshake
-	messageboxBRC31   bool                    // true when messagebox routes are served behind canonical BRC-31 mutual auth
-	brc31BodyGuard    *routeguard.Guard       // nil uses routeguard.Default; tests may inject a smaller guard
-	brc31BodyPatterns map[string]struct{}     // method patterns recorded while building the authenticated sub-mux
-	brc31Sessions     *brc31SessionManager    // shared middleware sessions used to identify certificate-pending requests
-	brc31Waits        *brc31WaitAdmission     // dedicated admission for certificate-pending requests
-	brc31WaitTimeout  time.Duration           // bounded middleware certificate-exchange wait
-	brc31PendingTTL   time.Duration           // lifetime of a certificate-pending session
-	brc31MaxSessions  int                     // total BRC-31 session bound
-	brc31MaxPerSource int                     // BRC-31 session bound for one initial request source
-	gatewayStatsFn    func() map[string]int64 // optional: merged into GET /stats under "gateway" — see SetGatewayStats
-	messagingPolicy   MessagingPolicy         // see MessagingPolicy's doc comment
-	certificateGate   CertificateAdmission
-	tracking          trackingSlot     // POST /broadcast's tip credential; see SetTipCredential
-	spendWatch        spendWatchStatus // GET /status's spend_watch; see SetSpendWatchStatus
-	spentChecker      spentChecker
-	spentLimiter      *spentRouteLimiter
-	spentTimeout      time.Duration
-	admin             *adminState
-	adminMux          *http.ServeMux
+	headerStore          headerStore
+	proofStore           *spv.ProofStore
+	envelopeStore        *envelope.Store
+	overlayDir           *overlay.Directory
+	validator            *spv.Validator
+	broadcaster          *txrelay.Broadcaster
+	gossipMgr            *gossip.Manager
+	rateLimiter          *RateLimiter
+	messageboxLimiter    *RateLimiter
+	paymentGate          *PaymentGate
+	tokenGate            *TokenGate
+	logger               *slog.Logger
+	mux                  *http.ServeMux
+	authToken            string
+	nodeName             string
+	identityPub          string
+	bondChecker          *bond.Checker
+	contentServer        *content.Server
+	explorerOrigin       string
+	contact              string
+	publicURL            string // HTTPS public URL — used for /app/ redirects so wallet connections work
+	meshTopicCache       *topicCache
+	headerSyncStatus     func() headers.SyncStats
+	serviceHealthFn      func() string
+	spvProofSource       string
+	sseHub               *envelopeHub
+	msgHub               *messageHub
+	watcher              *mempool.Watcher
+	proofFetcher         beefFetcher
+	proofRefreshMu       sync.Mutex
+	proofRefreshes       map[string]time.Time
+	proofRefreshSlots    chan struct{}
+	msgStore             *messaging.Store
+	signingKey           *ec.PrivateKey // node identity key for signing envelopes
+	healthChecks         []HealthCheck  // registered subsystem health checks
+	customCaps           []map[string]interface{}
+	nodeWallet           sdk.Interface           // go-sdk wallet for canonical BRC-31 messagebox auth (nil if mesh/wallet disabled)
+	msgSessions          *sessionTokenStore      // 2a: per-identity SSE session tokens minted from a BRC-31 handshake
+	messageboxBRC31      bool                    // true when messagebox routes are served behind canonical BRC-31 mutual auth
+	brc31BodyGuard       *routeguard.Guard       // nil uses routeguard.Default; tests may inject a smaller guard
+	brc31BodyPatterns    map[string]struct{}     // method patterns recorded while building the authenticated sub-mux
+	brc31Sessions        *brc31SessionManager    // shared middleware sessions used to identify certificate-pending requests
+	brc31Waits           *brc31WaitAdmission     // dedicated admission for certificate-pending requests
+	brc31WaitTimeout     time.Duration           // bounded middleware certificate-exchange wait
+	brc31PendingTTL      time.Duration           // lifetime of a certificate-pending session
+	brc31MaxSessions     int                     // total BRC-31 session bound
+	brc31MaxPerSource    int                     // BRC-31 session bound for one initial request source
+	gatewayStatsFn       func() map[string]int64 // optional: merged into GET /stats under "gateway" — see SetGatewayStats
+	messagingPolicy      MessagingPolicy         // see MessagingPolicy's doc comment
+	certificateGate      CertificateAdmission
+	tracking             trackingSlot     // POST /broadcast's tip credential; see SetTipCredential
+	spendWatch           spendWatchStatus // GET /status's spend_watch; see SetSpendWatchStatus
+	spentChecker         spentChecker
+	spentLimiter         *spentRouteLimiter
+	spentTimeout         time.Duration
+	sseHeartbeat         time.Duration
+	proofRefreshInterval time.Duration
+	admin                *adminState
+	adminMux             *http.ServeMux
 }
 
 // HealthCheck is a named subsystem health probe; an empty result is healthy.
@@ -168,6 +170,10 @@ type ServerConfig struct {
 	TxFolder             *txsource.FolderSource
 	Providers            *txsource.Providers
 	ContentCacheMaxBytes *int64
+	ContentCacheTTL      time.Duration
+	ContentFetchTimeout  time.Duration
+	SSEHeartbeat         time.Duration
+	ProofRefreshInterval time.Duration
 	ExplorerOrigin       string // fallback content_origin for /explorer when catalog is empty
 	Contact              string // optional public contact for discovery documents
 	PublicURL            string // HTTPS public URL for /app/ redirects (e.g. "https://anvil.sendbsv.com")
@@ -250,52 +256,63 @@ func NewServer(cfg ServerConfig) *Server {
 	if cfg.ContentCacheMaxBytes != nil {
 		contentServer.SetCacheMaxBytes(*cfg.ContentCacheMaxBytes)
 	}
+	contentServer.SetOperationalPolicy(cfg.ContentCacheTTL, cfg.ContentFetchTimeout)
+	sseHeartbeat := cfg.SSEHeartbeat
+	if sseHeartbeat <= 0 {
+		sseHeartbeat = sseHeartbeatInterval
+	}
+	proofRefresh := cfg.ProofRefreshInterval
+	if proofRefresh <= 0 {
+		proofRefresh = proofRefreshInterval
+	}
 	s := &Server{
-		headerStore:       cfg.HeaderStore,
-		proofStore:        cfg.ProofStore,
-		envelopeStore:     cfg.EnvelopeStore,
-		overlayDir:        cfg.OverlayDir,
-		validator:         cfg.Validator,
-		broadcaster:       cfg.Broadcaster,
-		gossipMgr:         cfg.GossipMgr,
-		rateLimiter:       rl,
-		messageboxLimiter: messageboxLimiter,
-		brc31Waits:        newBRC31WaitAdmission(cfg.TrustProxy, cfg.TrustProxyHops),
-		brc31WaitTimeout:  certificateWait,
-		brc31PendingTTL:   pendingSessionTTL,
-		brc31MaxSessions:  maxSessions,
-		brc31MaxPerSource: maxSessionsPerSource,
-		paymentGate:       pg,
-		tokenGate:         tg,
-		logger:            logger,
-		mux:               http.NewServeMux(),
-		authToken:         cfg.AuthToken,
-		nodeName:          cfg.NodeName,
-		identityPub:       cfg.IdentityPub,
-		bondChecker:       cfg.BondChecker,
-		contentServer:     contentServer,
-		explorerOrigin:    cfg.ExplorerOrigin,
-		contact:           cfg.Contact,
-		publicURL:         strings.TrimRight(cfg.PublicURL, "/"),
-		meshTopicCache:    newTopicCache(10 * time.Second),
-		headerSyncStatus:  cfg.HeaderSyncStatus,
-		serviceHealthFn:   cfg.ServiceHealthFn,
-		spvProofSource:    cfg.SPVProofSource,
-		sseHub:            newEnvelopeHub(),
-		msgHub:            newMessageHub(),
-		watcher:           cfg.Watcher,
-		proofFetcher:      cfg.ProofFetcher,
-		proofRefreshes:    make(map[string]time.Time),
-		proofRefreshSlots: make(chan struct{}, 32),
-		msgStore:          cfg.MsgStore,
-		signingKey:        cfg.SigningKey,
-		customCaps:        cfg.CustomCapabilities,
-		nodeWallet:        cfg.Wallet,
-		messagingPolicy:   cfg.MessagingPolicy,
-		certificateGate:   cfg.CertificateGate,
-		spentChecker:      cfg.SpentChecker,
-		spentTimeout:      defaultSpentHandlerTimeout,
-		admin:             newAdminState(cfg.Admin),
+		headerStore:          cfg.HeaderStore,
+		proofStore:           cfg.ProofStore,
+		envelopeStore:        cfg.EnvelopeStore,
+		overlayDir:           cfg.OverlayDir,
+		validator:            cfg.Validator,
+		broadcaster:          cfg.Broadcaster,
+		gossipMgr:            cfg.GossipMgr,
+		rateLimiter:          rl,
+		messageboxLimiter:    messageboxLimiter,
+		brc31Waits:           newBRC31WaitAdmission(cfg.TrustProxy, cfg.TrustProxyHops),
+		brc31WaitTimeout:     certificateWait,
+		brc31PendingTTL:      pendingSessionTTL,
+		brc31MaxSessions:     maxSessions,
+		brc31MaxPerSource:    maxSessionsPerSource,
+		paymentGate:          pg,
+		tokenGate:            tg,
+		logger:               logger,
+		mux:                  http.NewServeMux(),
+		authToken:            cfg.AuthToken,
+		nodeName:             cfg.NodeName,
+		identityPub:          cfg.IdentityPub,
+		bondChecker:          cfg.BondChecker,
+		contentServer:        contentServer,
+		explorerOrigin:       cfg.ExplorerOrigin,
+		contact:              cfg.Contact,
+		publicURL:            strings.TrimRight(cfg.PublicURL, "/"),
+		meshTopicCache:       newTopicCache(10 * time.Second),
+		headerSyncStatus:     cfg.HeaderSyncStatus,
+		serviceHealthFn:      cfg.ServiceHealthFn,
+		spvProofSource:       cfg.SPVProofSource,
+		sseHub:               newEnvelopeHub(),
+		msgHub:               newMessageHub(),
+		watcher:              cfg.Watcher,
+		proofFetcher:         cfg.ProofFetcher,
+		proofRefreshes:       make(map[string]time.Time),
+		proofRefreshSlots:    make(chan struct{}, 32),
+		msgStore:             cfg.MsgStore,
+		signingKey:           cfg.SigningKey,
+		customCaps:           cfg.CustomCapabilities,
+		nodeWallet:           cfg.Wallet,
+		messagingPolicy:      cfg.MessagingPolicy,
+		certificateGate:      cfg.CertificateGate,
+		spentChecker:         cfg.SpentChecker,
+		spentTimeout:         defaultSpentHandlerTimeout,
+		sseHeartbeat:         sseHeartbeat,
+		proofRefreshInterval: proofRefresh,
+		admin:                newAdminState(cfg.Admin),
 	}
 	s.adminMux = s.buildAdminMux()
 	if cfg.SpentChecker != nil {

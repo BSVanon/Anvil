@@ -35,11 +35,16 @@ func buildTxSources(cfg *config.Config, arcClient *txrelay.ARCClient, headerLook
 	if cfg.Content.TxFolder != "" {
 		folder = txsource.NewFolderSource(cfg.Content.TxFolder, cfg.Content.TxFolderMaxBytes, logger)
 	}
-	providers, err := txsource.NewProviders(cfg.Providers.Order, txsource.URLOverrides{
+	policies := txsource.Policies{
+		txsource.WhatsOnChain: {RatePerSec: cfg.ContentSources.WhatsOnChain.RatePerSec, Burst: cfg.ContentSources.WhatsOnChain.Burst, RequestTimeout: cfg.ContentSources.WhatsOnChain.RequestTimeoutDuration(), CooldownMin: cfg.ContentSources.WhatsOnChain.CooldownMinDuration(), CooldownMax: cfg.ContentSources.WhatsOnChain.CooldownMaxDuration()},
+		txsource.BananaBlocks: {RatePerSec: cfg.ContentSources.BananaBlocks.RatePerSec, Burst: cfg.ContentSources.BananaBlocks.Burst, RequestTimeout: cfg.ContentSources.BananaBlocks.RequestTimeoutDuration(), CooldownMin: cfg.ContentSources.BananaBlocks.CooldownMinDuration(), CooldownMax: cfg.ContentSources.BananaBlocks.CooldownMaxDuration()},
+		txsource.Bitails:      {RatePerSec: cfg.ContentSources.Bitails.RatePerSec, Burst: cfg.ContentSources.Bitails.Burst, RequestTimeout: cfg.ContentSources.Bitails.RequestTimeoutDuration(), CooldownMin: cfg.ContentSources.Bitails.CooldownMinDuration(), CooldownMax: cfg.ContentSources.Bitails.CooldownMaxDuration()},
+	}
+	providers, err := txsource.NewProvidersWithPolicies(cfg.Providers.Order, txsource.URLOverrides{
 		WhatsOnChain: cfg.Providers.WhatsOnChainURL,
 		BananaBlocks: cfg.Providers.BananaBlocksURL,
 		Bitails:      cfg.Providers.BitailsURL,
-	}, logger)
+	}, logger, policies)
 	if err != nil {
 		return nil, nil, nil, err
 	}

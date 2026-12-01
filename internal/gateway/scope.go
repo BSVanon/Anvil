@@ -124,13 +124,25 @@ type scopeCache struct {
 	// history, when set, lists an origin's versions; see versionRoots.
 	history func(origin string) []string
 
-	mu    sync.Mutex
-	byKey map[string]*scopeResult
-	keyOf map[string]string // origin -> its one cached key
+	mu          sync.Mutex
+	byKey       map[string]*scopeResult
+	keyOf       map[string]string // origin -> its one cached key
+	scanTimeout time.Duration
+	retryTTL    time.Duration
 }
 
 func newScopeCache(content contentFetcher) *scopeCache {
-	sc := &scopeCache{byKey: make(map[string]*scopeResult), keyOf: make(map[string]string), now: time.Now}
+	return newScopeCacheWithOptions(content, 0, 0)
+}
+
+func newScopeCacheWithOptions(content contentFetcher, scanTimeout, retryTTL time.Duration) *scopeCache {
+	if scanTimeout <= 0 {
+		scanTimeout = scopeScanTimeout
+	}
+	if retryTTL <= 0 {
+		retryTTL = scopeIncompleteCacheTTL
+	}
+	sc := &scopeCache{byKey: make(map[string]*scopeResult), keyOf: make(map[string]string), now: time.Now, scanTimeout: scanTimeout, retryTTL: retryTTL}
 	sc.content = &negativeCachingFetcher{
 		inner:  content,
 		now:    func() time.Time { return sc.now() },
@@ -176,12 +188,12 @@ func (c *scopeCache) scope(ctx context.Context, origin, latestOutpoint string) *
 			return cached, nil
 		}
 
-		scanCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), scopeScanTimeout)
+		scanCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), c.scanTimeout)
 		defer cancel()
 		versions, rooted := c.versionRoots(origin, latestOutpoint)
 		result := scanScope(scanCtx, c.content, origin, latestOutpoint, versions...)
 		if !result.complete || !rooted {
-			result.expires = c.now().Add(scopeIncompleteCacheTTL)
+			result.expires = c.now().Add(c.retryTTL)
 		}
 
 		// One result per origin: a new latest version replaces the last.

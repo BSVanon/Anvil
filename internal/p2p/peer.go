@@ -20,6 +20,31 @@ const (
 	writeTimeout       = 10 * time.Second
 )
 
+// Options is the restart-time connection policy. Zero values preserve the
+// historical constants for direct callers and tests.
+type Options struct{ DialTimeout, ReadTimeout, LargeTxReadTimeout, WriteTimeout time.Duration }
+
+func (o Options) normalized() Options {
+	if o.DialTimeout <= 0 {
+		o.DialTimeout = 10 * time.Second
+	}
+	if o.ReadTimeout <= 0 {
+		o.ReadTimeout = readTimeout
+	}
+	if o.LargeTxReadTimeout <= 0 {
+		o.LargeTxReadTimeout = readTimeoutLargeTx
+	}
+	if o.WriteTimeout <= 0 {
+		o.WriteTimeout = writeTimeout
+	}
+	return o
+}
+
+func (o Options) dialTimeout() time.Duration        { return o.normalized().DialTimeout }
+func (o Options) readTimeout() time.Duration        { return o.normalized().ReadTimeout }
+func (o Options) largeTxReadTimeout() time.Duration { return o.normalized().LargeTxReadTimeout }
+func (o Options) writeTimeout() time.Duration       { return o.normalized().WriteTimeout }
+
 // Peer is a raw Bitcoin P2P connection that handles the wire protocol
 // for header synchronization. We use go-p2p/wire for message serialization
 // but manage the TCP connection directly because go-p2p's PeerHandlerI
@@ -29,12 +54,17 @@ type Peer struct {
 	network wire.BitcoinNet
 	addr    string
 	logger  *slog.Logger
+	opts    Options
 	mu      sync.Mutex
 }
 
 // Connect opens a TCP connection and performs the Bitcoin P2P handshake.
 func Connect(address string, network wire.BitcoinNet, logger *slog.Logger) (*Peer, error) {
-	conn, err := net.DialTimeout("tcp", address, 10*time.Second)
+	return ConnectWithOptions(address, network, logger, Options{})
+}
+func ConnectWithOptions(address string, network wire.BitcoinNet, logger *slog.Logger, opts Options) (*Peer, error) {
+	opts = opts.normalized()
+	conn, err := net.DialTimeout("tcp", address, opts.dialTimeout())
 	if err != nil {
 		return nil, fmt.Errorf("dial %s: %w", address, err)
 	}
@@ -44,6 +74,7 @@ func Connect(address string, network wire.BitcoinNet, logger *slog.Logger) (*Pee
 		network: network,
 		addr:    address,
 		logger:  logger,
+		opts:    opts,
 	}
 
 	if err := p.handshake(); err != nil {
@@ -182,16 +213,16 @@ func (p *Peer) Close() error {
 func (p *Peer) writeMsg(msg wire.Message) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	_ = p.conn.SetWriteDeadline(time.Now().Add(writeTimeout))
+	_ = p.conn.SetWriteDeadline(time.Now().Add(p.opts.writeTimeout()))
 	return wire.WriteMessage(p.conn, msg, protocolVersion, p.network)
 }
 
 func (p *Peer) readMsg() (wire.Message, error) {
-	return p.readMsgTimeout(readTimeout)
+	return p.readMsgTimeout(p.opts.readTimeout())
 }
 
 func (p *Peer) readMsgLarge() (wire.Message, error) {
-	return p.readMsgTimeout(readTimeoutLargeTx)
+	return p.readMsgTimeout(p.opts.largeTxReadTimeout())
 }
 
 func (p *Peer) readMsgTimeout(timeout time.Duration) (wire.Message, error) {

@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"net/url"
+	"time"
 )
 
 // MeshConfig defines Anvil mesh peering via go-sdk auth.Peer + WebSocket.
@@ -38,7 +39,14 @@ type MeshConfig struct {
 	// mode), and peers with a verified bond are exempt and not counted.
 	// Sized for small operator boxes that need to stay up as the mesh
 	// scales past 50 nodes: see docs/MESH_PEERING.md.
-	MaxPeers int `toml:"max_peers"`
+	MaxPeers           int    `toml:"max_peers"`
+	BondCacheTTL       string `toml:"bond_cache_ttl"`
+	BondRequestTimeout string `toml:"bond_request_timeout"`
+}
+
+func (c MeshConfig) BondCacheTTLDuration() time.Duration { return durationValue(c.BondCacheTTL) }
+func (c MeshConfig) BondRequestTimeoutDuration() time.Duration {
+	return durationValue(c.BondRequestTimeout)
 }
 
 // DeprecatedMeshConfig retains the complete main-era [foundry] field shape so
@@ -59,7 +67,7 @@ type DeprecatedMeshConfig struct {
 }
 
 func defaultMeshConfig() MeshConfig {
-	return MeshConfig{PeerExchange: true, MaxExchangePeers: 8, MaxPeers: 64}
+	return MeshConfig{PeerExchange: true, MaxExchangePeers: 8, MaxPeers: 64, BondCacheTTL: "1h", BondRequestTimeout: "10s"}
 }
 
 func finalizeMeshConfig(mesh *MeshConfig, deprecated DeprecatedMeshConfig) error {

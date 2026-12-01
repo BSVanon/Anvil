@@ -12,11 +12,20 @@ const (
 
 // SpentConfig controls the public verified spent-status route.
 type SpentConfig struct {
-	UnspentTTL string `toml:"unspent_ttl"`
-	RatePerMin int    `toml:"rate_per_min"`
+	UnspentTTL     string `toml:"unspent_ttl"`
+	RatePerMin     int    `toml:"rate_per_min"`
+	RequestGap     string `toml:"request_gap"`
+	BackoffMax     string `toml:"backoff_max"`
+	RequestTimeout string `toml:"request_timeout"`
+	UnconfirmedTTL string `toml:"unconfirmed_ttl"`
 
 	unspentDuration time.Duration
 }
+
+func (c SpentConfig) RequestGapDuration() time.Duration     { return durationValue(c.RequestGap) }
+func (c SpentConfig) BackoffMaxDuration() time.Duration     { return durationValue(c.BackoffMax) }
+func (c SpentConfig) RequestTimeoutDuration() time.Duration { return durationValue(c.RequestTimeout) }
+func (c SpentConfig) UnconfirmedTTLDuration() time.Duration { return durationValue(c.UnconfirmedTTL) }
 
 func (c SpentConfig) UnspentTTLDuration() time.Duration {
 	if c.unspentDuration > 0 {

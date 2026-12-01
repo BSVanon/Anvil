@@ -113,7 +113,7 @@ func (s *Server) handleAdminSettingsPatch(w http.ResponseWriter, r *http.Request
 		if errors.Is(err, errOperatorKeysEmpty) {
 			writeError(w, http.StatusBadRequest, "api.operator_keys cannot be empty; use the CLI to clear it")
 		} else {
-			writeError(w, http.StatusBadRequest, "settings change refused")
+			writeError(w, http.StatusBadRequest, "settings change refused: "+strings.Join(keys, ", "))
 		}
 		return
 	}
