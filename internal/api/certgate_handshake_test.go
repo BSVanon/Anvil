@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
@@ -150,57 +149,14 @@ func certificateTestServerWithCertificates(t *testing.T, certificateCount int) (
 	return srv, clientWallet, registrationPath
 }
 
-// certificateHTTPTransport treats a successful certificate-response POST as
-// complete. This keeps the test focused on server behavior despite go-sdk
-// v1.7.7 rejecting the empty success body in
-// auth/transports/simplified_http_transport.go:143-148.
-type certificateHTTPTransport struct {
-	baseURL string
-	client  *http.Client
-	inner   *transports.SimplifiedHTTPTransport
-}
-
-func newCertificateHTTPTransport(t *testing.T, client *http.Client) *certificateHTTPTransport {
+func newCertificateHTTPTransport(t *testing.T, client *http.Client) *transports.SimplifiedHTTPTransport {
 	t.Helper()
 	const baseURL = "http://anvil.test"
-	inner, err := transports.NewSimplifiedHTTPTransport(&transports.SimplifiedHTTPTransportOptions{BaseURL: baseURL, Client: client})
+	transport, err := transports.NewSimplifiedHTTPTransport(&transports.SimplifiedHTTPTransportOptions{BaseURL: baseURL, Client: client})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &certificateHTTPTransport{baseURL: baseURL, client: client, inner: inner}
-}
-
-func (t *certificateHTTPTransport) OnData(callback func(context.Context, *auth.AuthMessage) error) error {
-	return t.inner.OnData(callback)
-}
-
-func (t *certificateHTTPTransport) GetRegisteredOnData() (func(context.Context, *auth.AuthMessage) error, error) {
-	return t.inner.GetRegisteredOnData()
-}
-
-func (t *certificateHTTPTransport) Send(ctx context.Context, message *auth.AuthMessage) error {
-	if message.MessageType != auth.MessageTypeCertificateResponse {
-		return t.inner.Send(ctx, message)
-	}
-	body, err := json.Marshal(message)
-	if err != nil {
-		return err
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, t.baseURL+"/.well-known/auth", bytes.NewReader(body))
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	response, err := t.client.Do(req)
-	if err != nil {
-		return err
-	}
-	defer response.Body.Close()
-	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		raw, _ := io.ReadAll(response.Body)
-		return fmt.Errorf("certificate response status %d: %s", response.StatusCode, raw)
-	}
-	return nil
+	return transport
 }
 
 func requestWithCertificatePeer(ctx context.Context, peer *auth.Peer, path, body string) (*http.Response, error) {

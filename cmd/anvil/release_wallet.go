@@ -197,6 +197,13 @@ func walletHostAllowed(host string) bool {
 }
 
 func canonicalWalletBody(path string, body []byte) ([]byte, error) {
+	duplicate, err := duplicateJSONMember(body)
+	if err != nil {
+		return nil, errors.New("wallet request has invalid JSON")
+	}
+	if duplicate {
+		return nil, errors.New("wallet request has a duplicate JSON member")
+	}
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(body, &fields); err != nil {
 		return nil, errors.New("wallet request has invalid JSON")
@@ -258,35 +265,20 @@ func identityWalletRequest(fields map[string]json.RawMessage) bool {
 }
 
 func releaseWalletProtocol(raw json.RawMessage) bool {
-	if string(raw) == `[2,"anvil release signing"]` {
-		return true
-	}
-	var value struct {
-		SecurityLevel int
-		Protocol      string
-	}
-	return json.Unmarshal(raw, &value) == nil && value.SecurityLevel == 2 && value.Protocol == "anvil release signing"
+	return string(raw) == `[2,"anvil release signing"]` ||
+		string(raw) == `{"SecurityLevel":2,"Protocol":"anvil release signing"}`
 }
 
 func emptyWalletProtocol(raw json.RawMessage) bool {
-	var value struct {
-		SecurityLevel int
-		Protocol      string
-	}
-	return json.Unmarshal(raw, &value) == nil && value.SecurityLevel == 0 && value.Protocol == ""
+	return string(raw) == `[0,""]` || string(raw) == `{"SecurityLevel":0,"Protocol":""}`
 }
 
 func releaseWalletCounterparty(raw json.RawMessage) bool {
-	if string(raw) == `"self"` {
-		return true
-	}
-	var value struct{ Type int }
-	return json.Unmarshal(raw, &value) == nil && value.Type == 2
+	return string(raw) == `"self"` || string(raw) == `{"Type":2,"Counterparty":null}`
 }
 
 func emptyWalletCounterparty(raw json.RawMessage) bool {
-	var value struct{ Type int }
-	return json.Unmarshal(raw, &value) == nil && value.Type == 0
+	return string(raw) == `null` || string(raw) == `{"Type":0,"Counterparty":null}`
 }
 
 func jsonFieldEquals(fields map[string]json.RawMessage, name string, want any) bool {

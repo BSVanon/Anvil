@@ -7,13 +7,13 @@ require (
 	github.com/bsv-blockchain/go-bsv-middleware v0.16.5
 	github.com/bsv-blockchain/go-overlay-discovery-services v0.3.4
 	github.com/bsv-blockchain/go-overlay-services v1.3.1
-	github.com/bsv-blockchain/go-sdk v1.7.8
+	github.com/bsv-blockchain/go-sdk v1.7.9
 	github.com/bsv-blockchain/go-wallet-toolbox v0.192.1
 	github.com/klauspost/compress v1.20.3
 	github.com/libsv/go-p2p v0.3.3
 	github.com/syndtr/goleveldb v1.0.0
 	golang.org/x/crypto v0.59.0
-	golang.org/x/net v0.62.0
+	golang.org/x/net v0.63.0
 	golang.org/x/sync v0.25.0
 	golang.org/x/sys v0.50.0
 	golang.org/x/tools v0.52.0
@@ -45,7 +45,7 @@ require (
 	github.com/mattn/go-isatty v0.0.24 // indirect
 	github.com/mattn/go-sqlite3 v1.14.53 // indirect
 	github.com/montanaflynn/stats v0.9.0 // indirect
-	github.com/mrz1836/go-whatsonchain v1.3.1 // indirect
+	github.com/mrz1836/go-whatsonchain v1.4.0 // indirect
 	github.com/pkg/errors v0.9.1 // indirect
 	github.com/stretchr/testify v1.12.1 // indirect
 	github.com/xdg-go/pbkdf2 v1.0.0 // indirect
