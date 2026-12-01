@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -179,6 +180,46 @@ func TestLoadDirMixedFilesLoadsEveryValidFile(t *testing.T) {
 	loaded, refused := LoadDir(dir, nil)
 	if len(loaded) != 2 || len(refused) != 1 || refused[0].Code != CodeInvalid {
 		t.Fatalf("loaded=%v refused=%v, want two valid and one invalid", loaded, refused)
+	}
+}
+
+func TestLoadDirInvalidLookupHasSafeMessage(t *testing.T) {
+	dir := t.TempDir()
+	name := "tm_test_tagged.json"
+	var declaration map[string]any
+	if err := json.Unmarshal(readFixture(t, "valid", name), &declaration); err != nil {
+		t.Fatal(err)
+	}
+	declaration["lookup"] = "not an object"
+	data, err := json.Marshal(declaration)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, dir, name, data)
+
+	_, refused := LoadDir(dir, nil)
+	item, found := refusalByFile(refused, name)
+	if !found || item.Code != CodeInvalid || item.Location != "lookup" {
+		t.Fatalf("refusal = %#v, found=%v", item, found)
+	}
+	for _, detail := range []string{"json:", "Go struct", "declared."} {
+		if strings.Contains(item.Message, detail) {
+			t.Fatalf("message = %q, contains decoder detail %q", item.Message, detail)
+		}
+	}
+}
+
+func TestLoadDirReadFailureHasConstantPathlessMessage(t *testing.T) {
+	dir := t.TempDir()
+	name := "tm_test_tagged.json"
+	writeFile(t, dir, name, readFixture(t, "valid", name))
+
+	_, refused := loadDir(dir, nil, loadHooks{read: func(io.Reader) ([]byte, error) {
+		return nil, fmt.Errorf("read %s: simulated failure", filepath.Join(dir, name))
+	}})
+	item, found := refusalByFile(refused, name)
+	if !found || item.Code != CodeUnsafeFile || item.Message != refusalUnsafeFile || strings.Contains(item.Message, dir) {
+		t.Fatalf("refusal = %#v, found=%v", item, found)
 	}
 }
 
