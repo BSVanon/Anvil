@@ -358,6 +358,10 @@ rate_limit = 100                  # requests/second per IP for open reads
 trust_proxy = false               # set true behind nginx/caddy
 # messagebox_rate_limit = 20       # BRC-31 messagebox requests/second per client
 # messagebox_rate_burst = 40       # BRC-31 messagebox burst allowance
+# brc31_certificate_wait = "10s"    # in-flight certificate wait; 1s through 30s
+# brc31_pending_session_ttl = "5m"  # incomplete certificate session lifetime; 1m through 1h
+# brc31_max_sessions = 100000        # retained BRC-31 sessions; 1000 through 1000000
+# brc31_max_sessions_per_source = 10000 # sessions one client may hold; 100 through brc31_max_sessions (default: the lower of 10000 and brc31_max_sessions)
 # trust_proxy reads only X-Forwarded-For (not X-Real-IP or Forwarded); the
 # proxy must send that header. trust_proxy_hops counts entries from the
 # right: 1 for one proxy (the default). Behind a CDN plus a local proxy, set
@@ -368,7 +372,6 @@ payment_satoshis = 0              # x402 price per request (0 = free, experiment
 # endpoint_prices = { "/broadcast" = 0 } # per-route overrides, in satoshis
 # explorer_origin = ""             # fallback origin used when the explorer catalog is empty
 # nonce_pool_size = 100            # removed in v3.7.0 with the X402-Proof scheme; now ignored
-
 # X402-Proof was removed in v3.7.0: no challenge coin is minted, on any
 # node. An unpaid request gets ERR_PAYMENT_REQUIRED; a request that still
 # sends X402-Proof gets ERR_PROOF_PAYMENT_UNAVAILABLE instead of

@@ -21,6 +21,7 @@ func TestAdminTxRoutesRejectBRC31NonOperator(t *testing.T) {
 	srv := NewServer(ServerConfig{Wallet: nodeWallet, IdentityPub: nodeHex, Admin: AdminConfig{
 		TxFolder: folder, DataDir: dataDir, TxFolderMaxBytes: 1024,
 	}})
+	t.Cleanup(srv.Close)
 	client := directAdminClient(nonOperatorWallet, srv)
 	for _, test := range []struct {
 		method string

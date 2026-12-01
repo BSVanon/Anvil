@@ -102,6 +102,12 @@ type Server struct {
 	messageboxBRC31   bool                    // true when messagebox routes are served behind canonical BRC-31 mutual auth
 	brc31BodyGuard    *routeguard.Guard       // nil uses routeguard.Default; tests may inject a smaller guard
 	brc31BodyPatterns map[string]struct{}     // method patterns recorded while building the authenticated sub-mux
+	brc31Sessions     *brc31SessionManager    // shared middleware sessions used to identify certificate-pending requests
+	brc31Waits        *brc31WaitAdmission     // dedicated admission for certificate-pending requests
+	brc31WaitTimeout  time.Duration           // bounded middleware certificate-exchange wait
+	brc31PendingTTL   time.Duration           // lifetime of a certificate-pending session
+	brc31MaxSessions  int                     // total BRC-31 session bound
+	brc31MaxPerSource int                     // BRC-31 session bound for one initial request source
 	gatewayStatsFn    func() map[string]int64 // optional: merged into GET /stats under "gateway" — see SetGatewayStats
 	messagingPolicy   MessagingPolicy         // see MessagingPolicy's doc comment
 	certificateGate   CertificateAdmission
@@ -122,35 +128,39 @@ type HealthCheck struct {
 
 // ServerConfig holds all parameters for NewServer.
 type ServerConfig struct {
-	HeaderStore          headerStore
-	ProofStore           *spv.ProofStore
-	EnvelopeStore        *envelope.Store
-	OverlayDir           *overlay.Directory
-	Validator            *spv.Validator
-	Broadcaster          *txrelay.Broadcaster
-	GossipMgr            *gossip.Manager
-	AuthToken            string
-	RateLimit            int
-	TrustProxy           bool
-	TrustProxyHops       int
-	MessageboxRateLimit  int
-	MessageboxRateBurst  int
-	PaymentSatoshis      int
-	PayeeScriptHex       string
-	AllowPassthrough     bool
-	AllowSplit           bool
-	AllowTokenGating     bool
-	MaxAppPriceSats      int
-	EndpointPrices       map[string]int // per-endpoint price overrides
-	ARCClient            *txrelay.ARCClient
-	HeaderStaleAfterSecs int
-	Logger               *slog.Logger
-	NodeName             string
-	IdentityPub          string
-	BondChecker          *bond.Checker
-	P2PTxSource          content.TxSource
-	P2PBlockSource       content.BlockTxSource
-	HeaderLookup         func(int) string
+	HeaderStore            headerStore
+	ProofStore             *spv.ProofStore
+	EnvelopeStore          *envelope.Store
+	OverlayDir             *overlay.Directory
+	Validator              *spv.Validator
+	Broadcaster            *txrelay.Broadcaster
+	GossipMgr              *gossip.Manager
+	AuthToken              string
+	RateLimit              int
+	TrustProxy             bool
+	TrustProxyHops         int
+	MessageboxRateLimit    int
+	MessageboxRateBurst    int
+	BRC31CertificateWait   time.Duration
+	BRC31PendingSessionTTL time.Duration
+	BRC31MaxSessions       int
+	BRC31MaxPerSource      int
+	PaymentSatoshis        int
+	PayeeScriptHex         string
+	AllowPassthrough       bool
+	AllowSplit             bool
+	AllowTokenGating       bool
+	MaxAppPriceSats        int
+	EndpointPrices         map[string]int // per-endpoint price overrides
+	ARCClient              *txrelay.ARCClient
+	HeaderStaleAfterSecs   int
+	Logger                 *slog.Logger
+	NodeName               string
+	IdentityPub            string
+	BondChecker            *bond.Checker
+	P2PTxSource            content.TxSource
+	P2PBlockSource         content.BlockTxSource
+	HeaderLookup           func(int) string
 	// TxFolder and Providers wire the content server's local transaction
 	// folder and outside provider list (internal/txsource); nil (the
 	// default) keeps content's original block-cache/P2P/WhatsOnChain-only
@@ -210,6 +220,25 @@ func NewServer(cfg ServerConfig) *Server {
 		cfg.TrustProxy,
 		cfg.TrustProxyHops,
 	)
+	certificateWait := cfg.BRC31CertificateWait
+	if certificateWait <= 0 {
+		certificateWait = 10 * time.Second
+	}
+	pendingSessionTTL := cfg.BRC31PendingSessionTTL
+	if pendingSessionTTL <= 0 {
+		pendingSessionTTL = defaultBRC31PendingSessionTTL
+	}
+	maxSessions := cfg.BRC31MaxSessions
+	if maxSessions <= 0 {
+		maxSessions = defaultBRC31MaxSessions
+	}
+	maxSessionsPerSource := cfg.BRC31MaxPerSource
+	if maxSessionsPerSource <= 0 {
+		maxSessionsPerSource = defaultBRC31MaxSessionsPerSource
+	}
+	if maxSessionsPerSource > maxSessions {
+		maxSessionsPerSource = maxSessions
+	}
 	resolver := newTopicMonetizationResolver(cfg.EnvelopeStore, cfg.GossipMgr)
 	pg := newServerPaymentGate(cfg, resolver)
 	tg := NewTokenGate(resolver, cfg.AllowTokenGating, cfg.Logger)
@@ -231,6 +260,11 @@ func NewServer(cfg ServerConfig) *Server {
 		gossipMgr:         cfg.GossipMgr,
 		rateLimiter:       rl,
 		messageboxLimiter: messageboxLimiter,
+		brc31Waits:        newBRC31WaitAdmission(cfg.TrustProxy, cfg.TrustProxyHops),
+		brc31WaitTimeout:  certificateWait,
+		brc31PendingTTL:   pendingSessionTTL,
+		brc31MaxSessions:  maxSessions,
+		brc31MaxPerSource: maxSessionsPerSource,
 		paymentGate:       pg,
 		tokenGate:         tg,
 		logger:            logger,

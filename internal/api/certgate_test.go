@@ -115,6 +115,20 @@ func TestEitherHTTPGateRequestsCertificates(t *testing.T) {
 	}
 }
 
+func TestCertificateWaitTimeoutOption(t *testing.T) {
+	gate := apiCertificateGate(t, mustPrivateKey(t))
+	var cfg middleware.AuthMiddlewareConfig
+	for _, option := range (&Server{
+		certificateGate:  CertificateAdmission{Gate: gate, RequireSender: true},
+		brc31WaitTimeout: 2750 * time.Millisecond,
+	}).certificateAuthOptions() {
+		option(&cfg)
+	}
+	if cfg.CertificateWaitTimeout != 2750*time.Millisecond {
+		t.Fatalf("certificate wait = %v, want 2.75s", cfg.CertificateWaitTimeout)
+	}
+}
+
 func mustPrivateKey(t *testing.T) *ec.PrivateKey {
 	t.Helper()
 	key, err := ec.NewPrivateKey()

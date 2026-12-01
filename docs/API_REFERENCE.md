@@ -843,6 +843,70 @@ configured value on upgrade.
 
 See [Authentication and payment](PAYMENTS.md) for bearer authentication, x402, BRC-121, direct payments, limits, and refusal handling.
 
+BRC-31 authentication failures use the canonical `{status, code, description}` or
+`{status, code, message}` JSON body. `CERTIFICATE_TIMEOUT` and `UNAUTHORIZED`
+use `message`; the other stable BRC-31 authentication codes use `description`.
+
+A signed general request, certificate request, or certificate response must
+carry the same normalized identity key as the session named by `yourNonce`,
+as the canonical client library requires, and an initial response may not
+change the identity of a session that already has one. A session with no
+identity accepts no general request, certificate request or certificate
+response.
+
+- A general request's identity is its `X-BSV-Auth-Identity-Key` header, read
+  as the authentication middleware reads it. A mismatch is refused before
+  certificate waiting and before the request body is read.
+- A handshake message (`POST /.well-known/auth`) is checked after its bounded
+  body is read and before the SDK processes it, so before its signature is
+  verified. The node decodes the body with the middleware's own decoding call:
+  the first JSON value, as the SDK's `AuthMessage`, where a repeated
+  `identityKey` takes its last value and a `null` one changes nothing. The
+  identity it compares is therefore always the identity the SDK verifies and
+  stores. The body's `identityKey` is a handshake message's only identity:
+  the `X-BSV-Auth-Identity-Key` header plays no part. A body that cannot be
+  decoded that way is passed on unchanged, and the middleware refuses it with
+  its own answer before any session is created or changed.
+
+A mismatch receives HTTP `401`, `X-Content-Type-Options: nosniff`, and exactly
+`{"status":"error","code":"ERR_AUTH_FAILED","description":"Authentication failed"}`
+as `application/json`; `Accept: text/plain` receives `Authentication failed`
+as `text/plain`, matching the authentication middleware. A client that follows
+the protocol always sends the identity that opened its session, so it never
+meets this refusal.
+
+A client whose BRC-31 session was removed must start a new handshake. Reusing
+the dropped session receives HTTP `401`, `Content-Type: application/json`,
+`X-Content-Type-Options: nosniff`, and exactly
+`{"status":"error","code":"UNAUTHORIZED","message":"Session not found"}`.
+A go-sdk `AuthFetch` caller sees an authentication error with no response
+object and does not automatically start a new handshake.
+
+`api.brc31_max_sessions_per_source` caps the sessions one source holds. It
+defaults to `10000`, or to `api.brc31_max_sessions` when that is set lower,
+and may be set from `100` through `api.brc31_max_sessions`. A session's source
+is the client of the initial handshake request that created it, found as route
+admission finds it, including `api.trust_proxy` and `api.trust_proxy_hops`
+(IPv6 clients by their /64). At its cap, a source's new session removes that
+source's own oldest pending session, or otherwise its own least recently used
+session, never another source's. An initial request from a loopback, private
+or shared address with no trusted forwarded client cannot be told apart from
+other local clients, so its session counts against one shared unattributed
+source under the same cap. At `api.brc31_max_sessions` the node then removes
+the oldest pending session first, then the least recently used session, from
+any source, so another source's sessions can be removed there.
+
+Behind a proxy that is not on this host's loopback, set `api.trust_proxy`
+(and `api.trust_proxy_hops` when there is more than one proxy). Without it the
+node cannot tell the proxy's clients apart: when the proxy has a private or
+shared address, such as a load balancer in a private network or a container
+port proxy, every session is unattributed; when it has a public address, every
+session counts against that address. Either way all of the proxy's clients
+share one `api.brc31_max_sessions_per_source` cap (`10000` sessions by
+default), and one client opening sessions can remove the others'.
+A proxy on loopback is followed without `api.trust_proxy`, but only when it
+sends `X-Forwarded-For`.
+
 Routes that use the node's common CORS policy answer a preflight for the methods they serve with `204`, `Access-Control-Allow-Origin: *`, and the node's allow-list. This applies only when the path is already clean, has no ServeMux redirect, and the method named by `Access-Control-Request-Method` has a route. A browser app on another origin can therefore send the operator token, an app token, a payment header, or a binary body to them. A path-normalization or trailing-slash redirect keeps its redirect response, and a route that owns `OPTIONS` keeps its own response and CORS policy.
 
 ## Private envelopes
@@ -983,8 +1047,9 @@ clients may receive the following stable codes:
   `ERR_MISSING_TOPICS`, `ERR_UNKNOWN_TOPIC`, `ERR_SUBMIT_FAILED`,
   `ERR_ARC_INGEST_FAILED`.
 - Authentication and certificates: `ERR_AUTH_FAILED`, `ERR_BRC31_REQUIRED`,
-  `ERR_CERTIFICATE_REQUIRED`, `ERR_RESPONSE_SIGNING_FAILED`.
+  `ERR_CERTIFICATE_REQUIRED`, `ERR_RESPONSE_SIGNING_FAILED`,
+  `CERTIFICATE_TIMEOUT` (408), `ERR_AUTH_CAPACITY` (503).
 - Gateway registration: `ERR_INVALID_DOMAIN`, `ERR_DOMAIN_LIMIT`,
   `ERR_DOMAIN_REGISTERED`, `ERR_NOT_REGISTRATION_OWNER`,
   `ERR_REGISTRATION_NOT_FOUND`, `ERR_REGISTRATION_WRITE`, `ERR_SITE_LIMIT`.
-- Payment state: `ERR_PAYMENT_HEADERS_BEHIND`, `ERR_REPLAYED_NONCE`.
+- Payment state: `ERR_PAYMENT_HEADERS_BEHIND`.

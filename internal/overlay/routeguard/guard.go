@@ -76,6 +76,7 @@ import (
 	"runtime"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/netguard/bodyread"
@@ -144,6 +145,7 @@ var ErrBusy = publicerr.New("node busy: try again shortly")
 type Guard struct {
 	mem  *semaphore.Weighted
 	pool int64 // mem's size
+	used atomic.Int64
 	big  *semaphore.Weighted
 	exec *semaphore.Weighted
 	cpu  *semaphore.Weighted
@@ -279,6 +281,7 @@ func (t *Ticket) Reserve(ctx context.Context, n int64) error {
 		return ErrBusy
 	}
 	t.mem += n
+	t.g.used.Add(n)
 	if own != nil {
 		t.clMem += max(share, 0)
 		t.settle()
@@ -296,6 +299,7 @@ func (t *Ticket) Unreserve(n int64) {
 	}
 	t.mem -= n
 	t.headroom = min(t.headroom, t.mem)
+	t.g.used.Add(-n)
 	t.g.mem.Release(n)
 	t.settle()
 }
@@ -307,6 +311,9 @@ func (t *Ticket) Reserved() int64 {
 	return t.mem
 }
 
+// Reserved reports the bytes currently held from this guard's heap budget.
+func (g *Guard) Reserved() int64 { return g.used.Load() }
+
 // Close returns everything the ticket holds, the guard's before its
 // client's.
 func (t *Ticket) Close() {
@@ -317,6 +324,7 @@ func (t *Ticket) Close() {
 	}
 	t.closed = true
 	if t.mem > 0 {
+		t.g.used.Add(-t.mem)
 		t.g.mem.Release(t.mem)
 		t.mem, t.headroom = 0, 0
 	}

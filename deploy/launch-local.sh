@@ -5,7 +5,7 @@
 # Usage: ./launch-local.sh
 #
 # Prerequisites:
-#   - Anvil binary built: go build -o anvil ./cmd/anvil
+#   - Anvil binary built: go build -tags nobdk -o anvil ./cmd/anvil
 #   - Two WIF keys (generated below if not set)
 
 set -euo pipefail
@@ -16,7 +16,7 @@ BINARY="$PROJECT_DIR/anvil"
 
 if [ ! -f "$BINARY" ]; then
     echo "Building anvil..."
-    (cd "$PROJECT_DIR" && go build -o anvil ./cmd/anvil)
+    (cd "$PROJECT_DIR" && go build -tags nobdk -o anvil ./cmd/anvil)
 fi
 
 # Create temp data dirs

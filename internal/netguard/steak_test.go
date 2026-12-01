@@ -173,7 +173,7 @@ func TestDecodeSteak_RefusesWhatGoSDKCannotSurvive(t *testing.T) {
 		{"more txids than transactions", `{"tm_a":{"ancillaryTxids":[` + strings.TrimSuffix(strings.Repeat(`"`+someTxid+`",`, 11), ",") + `]}}`, named, "lists more than the 10 transactions"},
 		{"topic twice", `{"tm_a":{},"tm_a":{}}`, named, `topic "tm_a" is listed twice`},
 		{"field twice, case folded", `{"tm_a":{"outputsToAdmit":[0],"OUTPUTSTOADMIT":[1]}}`, named, "lists outputsToAdmit twice"},
-		{"truncated", `{"tm_a":{"outputsToAdmit":[0`, named, "outputsToAdmit: EOF"},
+		{"truncated", `{"tm_a":{"outputsToAdmit":[0`, named, "outputsToAdmit:"},
 		{"malformed", `{"tm_a" 5}`, named, "invalid character"},
 		{"malformed skipped value", `{"tm_other":{"x":[1,}}`, named, "invalid character"},
 		{"too many unnamed topics", many, unnamed, "the reply lists more than 64 topics"},

@@ -50,6 +50,7 @@ func TestAdminTypeScriptAuthFetchInterop(t *testing.T) {
 		Wallet: nodeWallet, IdentityPub: nodeHex,
 		Admin: AdminConfig{OperatorKeys: []string{operatorHex}},
 	})
+	t.Cleanup(srv.Close)
 	server := httptest.NewServer(srv.Handler())
 	defer server.Close()
 

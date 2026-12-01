@@ -82,6 +82,7 @@ func TestAdminTxBRC31PutAccepts32MiBAndRejectsOneByteMore(t *testing.T) {
 			TxFolder:     folder, DataDir: dataDir, TxFolderMaxBytes: maxAdminBRC31TxBody,
 		},
 	})
+	t.Cleanup(srv.Close)
 	transport := &capturingAdminTransport{inner: adminHandlerTransport{handler: srv.Handler()}}
 	client := authhttp.New(operatorWallet, authhttp.WithHttpClientTransport(transport))
 	raw := transactionOfSize(t, int(maxAdminBRC31TxBody))

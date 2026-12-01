@@ -11,7 +11,6 @@ import (
 
 	"github.com/BSVanon/Anvil/internal/certgate"
 	"github.com/bsv-blockchain/go-bsv-middleware/pkg/middleware"
-	"github.com/bsv-blockchain/go-sdk/auth"
 )
 
 // This file wires Anvil's BRC-33 messagebox routes behind canonical BRC-31
@@ -96,8 +95,10 @@ func (s *sessionTokenStore) resolve(tok string, now time.Time) (string, bool) {
 func (s *Server) registerMessageboxBRC31() {
 	s.msgSessions = newSessionTokenStore(messageSessionTTL)
 	s.messageboxBRC31 = true
+	s.brc31Sessions = newBRC31SessionManager(s.brc31PendingTTL, s.brc31MaxSessions, s.brc31MaxPerSource)
 
-	authMW := middleware.NewAuth(s.nodeWallet, s.certificateAuthOptions()...)
+	authOptions := append(s.certificateAuthOptions(), middleware.WithAuthSessionManager(s.brc31Sessions))
+	authMW := middleware.NewAuth(s.nodeWallet, authOptions...)
 
 	sub := http.NewServeMux()
 	s.registerBRC31Route(sub, "POST /.well-known/auth", http.NotFoundHandler())
@@ -113,7 +114,7 @@ func (s *Server) registerMessageboxBRC31() {
 		s.registerBRC31Route(sub, "GET /messages/home", http.HandlerFunc(s.handlePrivateHome))
 	}
 
-	authHandler := brc31ReplayNonceStatus(authMW.HTTPHandler(sub))
+	authHandler := brc31CertificateWatchStatus(authMW.HTTPHandler(sub))
 	bounded := s.boundBRC31Body(sub, authHandler)
 	wrapped := brc31CORS(messageboxRateLimit(s.messageboxLimiter, bounded))
 
@@ -155,60 +156,33 @@ func (s *Server) registerMessageboxLegacy() {
 	s.mux.Handle("GET /messages/subscribe", messageboxRateLimit(s.messageboxLimiter, s.requireAuthSSE(s.handleMessageSubscribe)))
 }
 
-// replayedNonceMarker is go-sdk's own text for a replayed BRC-103 message
-// nonce (auth.ErrReplayedNonce, go-sdk v1.7.7 auth/errors.go:44), read from
-// the sentinel itself rather than retyped, so brc31ReplayNonceStatus keeps
-// matching it even if the wording ever changes upstream.
-var replayedNonceMarker = []byte(auth.ErrReplayedNonce.Error())
 var certificateWatchUnavailableMarker = []byte(certgate.ErrWatchUnavailable.Error())
 
-// brc31ReplayNonceStatus wraps the BRC-31 auth handler so a replayed nonce
-// answers 401 instead of go-bsv-middleware's default 500. It also gives a
-// private-home POST a coded 503 when certificate admission cannot retain its
-// revocation watch.
-//
-// go-bsv-middleware v0.13.3 maps errors to HTTP statuses once, in
-// authentication.(*Middleware).toHTTPError (pkg/internal/authentication/
-// middleware.go:236-292). That switch has a case for go-sdk's
-// auth.ErrInvalidNonce (400) but none for auth.ErrReplayedNonce, so a
-// replayed nonce falls through to the default branch and answers 500. There
-// is no exported way to add a case or install a different error handler:
-// authentication.Config (what pkg/middleware.AuthMiddlewareConfig aliases)
-// has no error-handler field, and authentication.NewMiddleware always sets
-// the middleware's handler to DefaultErrorHandler directly — so this wraps
-// the HTTP response instead of the Go error.
-//
-// 401 is what the canonical TypeScript auth middleware answers for the same
-// case (@bsv/auth-express-middleware v2.0.5, src/index.ts:665-677): when an
-// authenticated general message's callback rejects with an error whose text
-// matches /nonce|signature|session|auth version/i, it responds 401 with
-// code ERR_AUTH_FAILED rather than 500.
-//
-// Buffering the whole response is safe here because every route this wraps
-// (registerMessageboxBRC31's POST routes) answers with one small, unstreamed
-// body; the SSE route is wired separately and never passes through this
-// wrapper.
-func brc31ReplayNonceStatus(next http.Handler) http.Handler {
+// brc31CertificateWatchStatus gives a private-home POST a coded 503 when
+// certificate admission cannot retain its revocation watch. Buffering is safe
+// because every route it wraps has a small, unstreamed response; SSE is wired
+// separately.
+func brc31CertificateWatchStatus(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		rec := &replayStatusBuffer{ResponseWriter: w}
+		rec := &brc31StatusBuffer{ResponseWriter: w}
 		next.ServeHTTP(rec, r)
 		rec.flush(r)
 	})
 }
 
-type replayStatusBuffer struct {
+type brc31StatusBuffer struct {
 	http.ResponseWriter
 	status int
 	wrote  bool
 	body   bytes.Buffer
 }
 
-func (r *replayStatusBuffer) WriteHeader(status int) {
+func (r *brc31StatusBuffer) WriteHeader(status int) {
 	r.status = status
 	r.wrote = true
 }
 
-func (r *replayStatusBuffer) Write(b []byte) (int, error) {
+func (r *brc31StatusBuffer) Write(b []byte) (int, error) {
 	if !r.wrote {
 		r.status = http.StatusOK
 		r.wrote = true
@@ -216,11 +190,7 @@ func (r *replayStatusBuffer) Write(b []byte) (int, error) {
 	return r.body.Write(b)
 }
 
-func (r *replayStatusBuffer) flush(request *http.Request) {
-	if r.status == http.StatusInternalServerError && bytes.Contains(r.body.Bytes(), replayedNonceMarker) {
-		writeCodedError(r.ResponseWriter, http.StatusUnauthorized, "ERR_REPLAYED_NONCE", "This request's nonce has already been used.")
-		return
-	}
+func (r *brc31StatusBuffer) flush(request *http.Request) {
 	if r.status == http.StatusInternalServerError && request.Method == http.MethodPost &&
 		request.URL.Path == "/messages/home" && bytes.Contains(r.body.Bytes(), certificateWatchUnavailableMarker) {
 		writeCodedError(r.ResponseWriter, http.StatusServiceUnavailable, "ERR_CERTIFICATE_WATCH_UNAVAILABLE", "The certificate revocation watch is unavailable.")

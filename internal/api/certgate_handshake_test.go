@@ -22,6 +22,7 @@ import (
 	"github.com/bsv-blockchain/go-sdk/auth"
 	"github.com/bsv-blockchain/go-sdk/auth/authpayload"
 	"github.com/bsv-blockchain/go-sdk/auth/transports"
+	"github.com/bsv-blockchain/go-sdk/auth/utils"
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 	"github.com/bsv-blockchain/go-sdk/wallet"
 	"github.com/bsv-blockchain/go-sdk/wallet/testcertificates"
@@ -283,5 +284,71 @@ func TestAdmittedCertificateClientCanListMessagesAndRegister(t *testing.T) {
 	raw, err := os.ReadFile(registrationPath)
 	if err != nil || !bytes.Contains(raw, []byte("domain registered.example  # registered-by "+identity)) {
 		t.Fatalf("registration file = %q, %v", raw, err)
+	}
+}
+
+func TestPipelinedCertificateClientSucceedsWithinWait(t *testing.T) {
+	srv, clientWallet, _ := certificateTestServer(t)
+	transport := newCertificateHTTPTransport(t, newPipeHTTPClient(t, srv.Handler()))
+	peer := auth.NewPeer(&auth.PeerOptions{Wallet: clientWallet, Transport: transport})
+	type certificateRequest struct {
+		server    *ec.PublicKey
+		requested utils.RequestedCertificateSet
+	}
+	certificateRequested := make(chan certificateRequest, 1)
+	peer.ListenForCertificatesRequested(func(_ context.Context, server *ec.PublicKey, requested utils.RequestedCertificateSet) error {
+		certificateRequested <- certificateRequest{server: server, requested: requested}
+		return nil
+	})
+
+	type result struct {
+		response *http.Response
+		err      error
+	}
+	done := make(chan result, 1)
+	go func() {
+		response, err := requestWithCertificatePeer(t.Context(), peer, "/listMessages", `{"messageBox":"inbox"}`)
+		done <- result{response: response, err: err}
+	}()
+
+	var request certificateRequest
+	select {
+	case request = <-certificateRequested:
+	case <-time.After(time.Second):
+		t.Fatal("client did not prepare its certificate response")
+	}
+	select {
+	case early := <-done:
+		if early.response != nil {
+			early.response.Body.Close()
+		}
+		t.Fatalf("general request completed before the certificate response was released: %v", early.err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	if got := srv.brc31Waits.inUse(); got != 1 {
+		t.Fatalf("parked certificate waits = %d, want 1", got)
+	}
+
+	certs, err := utils.GetVerifiableCertificates(t.Context(), &utils.GetVerifiableCertificatesOptions{
+		Wallet: clientWallet, RequestedCertificates: &request.requested, VerifierIdentityKey: request.server,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := peer.SendCertificateResponse(t.Context(), request.server, certs); err != nil {
+		t.Fatalf("send certificate response: %v", err)
+	}
+	select {
+	case got := <-done:
+		if got.err != nil {
+			t.Fatal(got.err)
+		}
+		defer got.response.Body.Close()
+		if got.response.StatusCode != http.StatusOK {
+			body, _ := io.ReadAll(got.response.Body)
+			t.Fatalf("pipelined request status = %d, body %s", got.response.StatusCode, body)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("pipelined request did not resume after certificate approval")
 	}
 }

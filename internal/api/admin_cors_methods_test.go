@@ -15,6 +15,7 @@ func TestAdminPreflightAllowsEveryAdminMethod(t *testing.T) {
 		"brc31":      NewServer(ServerConfig{Wallet: wallet}),
 		"token-only": NewServer(ServerConfig{AuthToken: "token"}),
 	}
+	t.Cleanup(servers["brc31"].Close)
 	txPath := "/admin/tx/" + strings.Repeat("0", 64)
 	cases := []struct{ method, path string }{
 		{http.MethodGet, "/admin/node"},

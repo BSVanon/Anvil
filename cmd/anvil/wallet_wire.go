@@ -35,7 +35,7 @@ func (rt *nodeRuntime) wireWallet() {
 		if err != nil {
 			if strings.Contains(err.Error(), "CGO_ENABLED") || strings.Contains(err.Error(), "cgo to work") {
 				log.Fatalf("FATAL: binary was built with CGO_ENABLED=0 but the wallet requires CGO.\n"+
-					"  Rebuild with: CGO_ENABLED=1 go build ./cmd/anvil\n"+
+					"  Rebuild with: CGO_ENABLED=1 go build -tags nobdk ./cmd/anvil\n"+
 					"  Or use: make build\n"+
 					"  Error: %v", err)
 			}

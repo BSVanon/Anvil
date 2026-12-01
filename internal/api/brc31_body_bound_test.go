@@ -116,6 +116,7 @@ func TestBRC31FullChainPreAuthBodiesAreBounded(t *testing.T) {
 	const attackSize = int64(256 << 20)
 	_, _, nodeWallet := newKeyWallet(t)
 	srv := NewServer(ServerConfig{Wallet: nodeWallet})
+	t.Cleanup(srv.Close)
 	for _, pattern := range []string{"POST /sendMessage", "PATCH /admin/settings"} {
 		pattern := pattern
 		t.Run(strings.ReplaceAll(pattern, " ", "_"), func(t *testing.T) {

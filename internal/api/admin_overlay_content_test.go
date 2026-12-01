@@ -27,6 +27,7 @@ func TestOverlayPollRevokesKeyAfterSameSizeSameMtimeRewrite(t *testing.T) {
 	srv := NewServer(ServerConfig{Wallet: nodeWallet, IdentityPub: nodeHex, Admin: AdminConfig{
 		Settings: store, SettingsOverlayFile: overlayPath, OperatorKeys: []string{oldHex, spareHex},
 	}})
+	t.Cleanup(srv.Close)
 	srv.PollAdminOperatorKeys()
 	info, err := os.Stat(overlayPath)
 	if err != nil {
@@ -64,6 +65,7 @@ func TestOverlayPollOversizeKeepsLastGoodKeys(t *testing.T) {
 	srv := NewServer(ServerConfig{Wallet: nodeWallet, IdentityPub: nodeHex, Admin: AdminConfig{
 		Settings: store, SettingsOverlayFile: overlayPath, OperatorKeys: []string{oldHex},
 	}})
+	t.Cleanup(srv.Close)
 	if err := os.WriteFile(overlayPath, make([]byte, maxAdminOverlayBytes+1), 0o640); err != nil {
 		t.Fatal(err)
 	}

@@ -1,0 +1,87 @@
+package api
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"net/http"
+
+	"github.com/bsv-blockchain/go-sdk/auth"
+)
+
+// isBRC31Handshake reports whether the auth middleware treats r as a
+// handshake (non-general) message: POST to /.well-known/auth. Any other
+// request carrying BRC-104 headers is a general message, whatever its path.
+func isBRC31Handshake(r *http.Request) bool {
+	return r.Method == http.MethodPost && r.URL.Path == "/.well-known/auth"
+}
+
+// decodeBRC31Handshake decodes body with the call the auth middleware uses
+// for a handshake message (go-bsv-middleware v0.16.5 auth_message.go
+// extractNonGeneralAuthMessage): json.NewDecoder(body).Decode into an
+// auth.AuthMessage, whose own UnmarshalJSON (go-sdk auth/types.go) reads
+// identityKey as a string, the last duplicate winning and a null leaving it
+// unchanged, then parses it. The same bytes therefore give the gate and the
+// middleware the same identity and nonces, or both an error. A decode that
+// succeeds always yields an identity, so the middleware's identity-header
+// fallback never runs and the header plays no part here. The SDK's decoder
+// dereferences nil on a JSON null body; that panic is returned here as an
+// error, and the same body panics in the middleware's decode before the SDK
+// processes any message.
+func decodeBRC31Handshake(body []byte) (message auth.AuthMessage, err error) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			err = fmt.Errorf("decode handshake message: %v", recovered)
+		}
+	}()
+	err = json.NewDecoder(bytes.NewReader(body)).Decode(&message)
+	return message, err
+}
+
+// acceptBRC31Handshake inspects only the bounded bytes the route wrapper has
+// already read and will pass on to the middleware unchanged. It decodes them
+// as the middleware does (decodeBRC31Handshake), so the identity it checks is
+// the one the SDK verifies and stores, and applies the canonical client
+// library's session-identity rule before the SDK sees the message: a
+// certificate request or response naming an existing session must carry the
+// identity stored in it, and an initial response may not replace a session's
+// identity. An initial request from an attributed client binds the session it
+// creates to that client's source. A body that cannot be decoded is passed on,
+// and the middleware refuses it before any session is touched; a message of
+// another auth version, or naming no existing session, also passes unchanged.
+// done, valid when ok is true, must run when the request ends.
+func (s *Server) acceptBRC31Handshake(w http.ResponseWriter, r *http.Request, body []byte) (done func(), ok bool) {
+	done = func() {}
+	if s.brc31Sessions == nil || !isBRC31Handshake(r) {
+		return done, true
+	}
+	message, err := decodeBRC31Handshake(body)
+	if err != nil || message.Version != auth.AUTH_VERSION {
+		return done, true
+	}
+	switch message.MessageType {
+	case auth.MessageTypeInitialRequest:
+		// The SDK refuses an initial request with no initial nonce before it
+		// creates a session, so there is nothing to bind.
+		if message.InitialNonce == "" || s.brc31Waits == nil {
+			return done, true
+		}
+		if source, attributed := s.brc31Waits.sessionSourceKey(r); attributed {
+			binding := s.brc31Sessions.bindInitialSource(message.IdentityKey, message.InitialNonce, source)
+			return func() { s.brc31Sessions.unbindInitialSource(binding) }, true
+		}
+	case auth.MessageTypeInitialResponse:
+		lookup := s.brc31Sessions.sessionForWait(message.YourNonce)
+		if lookup.state != brc31SessionMissing && lookup.identity != "" && !sameBRC31Identity(message.IdentityKey, lookup.identity) {
+			writeBRC31AuthenticationFailed(w, r)
+			return nil, false
+		}
+	case auth.MessageTypeCertificateRequest, auth.MessageTypeCertificateResponse:
+		lookup := s.brc31Sessions.sessionForWait(message.YourNonce)
+		if lookup.state != brc31SessionMissing && !sameBRC31Identity(message.IdentityKey, lookup.identity) {
+			writeBRC31AuthenticationFailed(w, r)
+			return nil, false
+		}
+	}
+	return done, true
+}

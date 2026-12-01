@@ -20,7 +20,10 @@ type CertificateAdmission struct {
 }
 
 func (s *Server) certificateAuthOptions() []func(*middleware.AuthMiddlewareConfig) {
-	opts := []func(*middleware.AuthMiddlewareConfig){middleware.WithAuthAllowUnauthenticated()}
+	opts := []func(*middleware.AuthMiddlewareConfig){
+		middleware.WithAuthAllowUnauthenticated(),
+		middleware.WithAuthCertificateWaitTimeout(s.brc31WaitTimeout),
+	}
 	if s.certificateGate.Gate == nil || (!s.certificateGate.RequireSender && s.certificateGate.Registration == nil && s.messagingPolicy.PrivateHomes == nil) {
 		return opts
 	}

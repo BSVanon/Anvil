@@ -104,6 +104,7 @@ func measureBRC31BodyHeap(t *testing.T, payload []byte, bodySize int64) int64 {
 			TxFolder:     folder, DataDir: dataDir, TxFolderMaxBytes: bodySize,
 		},
 	})
+	t.Cleanup(srv.Close)
 
 	var baseline, peak runtime.MemStats
 	client := authhttp.New(operatorWallet, authhttp.WithHttpClientTransport(brc31MeasureTransport{

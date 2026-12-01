@@ -1,8 +1,15 @@
 package api
 
-// Close stops payment maintenance and closes payment-owned durable stores.
+// Close stops BRC-31 session and payment maintenance and closes payment-owned
+// durable stores.
 func (s *Server) Close() {
-	if s != nil && s.paymentGate != nil {
+	if s == nil {
+		return
+	}
+	if s.brc31Sessions != nil {
+		s.brc31Sessions.Close()
+	}
+	if s.paymentGate != nil {
 		s.paymentGate.close()
 	}
 }

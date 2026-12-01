@@ -16,7 +16,7 @@ This is SPV (Simplified Payment Verification) as described in the Bitcoin whitep
 ```bash
 git clone https://github.com/BSVanon/Anvil.git
 cd Anvil
-go build -o anvil ./cmd/anvil
+go build -tags nobdk -o anvil ./cmd/anvil
 ```
 
 ## Configure

@@ -24,30 +24,29 @@ type capturedBRC31Request struct {
 }
 
 // TestBRC31ReplayedNonceGets401 proves a verbatim replay of an authenticated
-// messagebox request answers 401, not go-bsv-middleware's default 500 — see
-// brc31ReplayNonceStatus's doc comment (brc31_messagebox.go) for the status
-// and its citation. The first, honest request must still succeed normally.
+// messagebox request answers the canonical 401 ERR_AUTH_FAILED. The first,
+// honest request must still succeed normally.
 func TestBRC31ReplayedNonceGets401(t *testing.T) {
-	srv, _, _ := testServerBRC31(t)
+	srv, _ := buildTestServerBRC31(t, nil)
 
 	// A capturing proxy sits in front of the real handler so the exact
 	// signed request (headers and body) can be captured and replayed
 	// verbatim.
 	var mu sync.Mutex
 	var captured []capturedBRC31Request
-	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	proxy := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
 		r.Body = io.NopCloser(bytes.NewReader(b))
 		mu.Lock()
 		captured = append(captured, capturedBRC31Request{r.Method, r.URL.RequestURI(), r.Header.Clone(), b})
 		mu.Unlock()
 		srv.Handler().ServeHTTP(w, r)
-	}))
-	defer proxy.Close()
+	})
+	httpClient := newPipeHTTPClient(t, proxy)
 
 	_, _, callerWallet := newKeyWallet(t)
-	client := authhttp.New(callerWallet)
-	first, err := client.Fetch(context.Background(), proxy.URL+"/listMessages", &authhttp.SimplifiedFetchRequestOptions{
+	client := authhttp.New(callerWallet, authhttp.WithHttpClient(httpClient))
+	first, err := client.Fetch(context.Background(), "http://anvil.test/listMessages", &authhttp.SimplifiedFetchRequestOptions{
 		Method:  "POST",
 		Headers: map[string]string{"Content-Type": "application/json"},
 		Body:    []byte(`{"messageBox":"inbox"}`),
@@ -72,14 +71,14 @@ func TestBRC31ReplayedNonceGets401(t *testing.T) {
 		t.Fatal("no captured /listMessages request to replay")
 	}
 
-	replay, err := http.NewRequest(gen.method, proxy.URL+gen.path, bytes.NewReader(gen.body))
+	replay, err := http.NewRequest(gen.method, "http://anvil.test"+gen.path, bytes.NewReader(gen.body))
 	if err != nil {
 		t.Fatal(err)
 	}
 	for k, v := range gen.hdr {
 		replay.Header[k] = v
 	}
-	resp, err := http.DefaultClient.Do(replay)
+	resp, err := httpClient.Do(replay)
 	if err != nil {
 		t.Fatalf("replay: %v", err)
 	}
@@ -96,8 +95,8 @@ func TestBRC31ReplayedNonceGets401(t *testing.T) {
 	if err := json.Unmarshal(raw, &out); err != nil {
 		t.Fatalf("replay body not JSON: %v (%s)", err, raw)
 	}
-	if out["code"] != "ERR_REPLAYED_NONCE" {
-		t.Errorf("replay body code = %v, want ERR_REPLAYED_NONCE (%s)", out["code"], raw)
+	if out["code"] != "ERR_AUTH_FAILED" {
+		t.Errorf("replay body code = %v, want ERR_AUTH_FAILED (%s)", out["code"], raw)
 	}
 }
 
@@ -108,7 +107,7 @@ func TestPrivateHomeWatchCapacityGetsCodedResponse(t *testing.T) {
 	})
 	recorder := httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodPost, "/messages/home", nil)
-	brc31ReplayNonceStatus(next).ServeHTTP(recorder, request)
+	brc31CertificateWatchStatus(next).ServeHTTP(recorder, request)
 	if recorder.Code != http.StatusServiceUnavailable {
 		t.Fatalf("status = %d, body %s", recorder.Code, recorder.Body.String())
 	}

@@ -9,20 +9,20 @@ LDFLAGS := -s -w
 .PHONY: build check-release-keys release-amd64 release-arm64 release checksums test vet clean
 
 build:
-	CGO_ENABLED=1 go build -ldflags="$(LDFLAGS)" -o anvil ./cmd/anvil
+	CGO_ENABLED=1 go build -tags nobdk -ldflags="$(LDFLAGS)" -o anvil ./cmd/anvil
 
 check-release-keys:
-	@go run ./cmd/anvil release keys >/dev/null || { \
+	@go run -tags nobdk ./cmd/anvil release keys >/dev/null || { \
 		echo "ERROR: release build has no valid trusted release keys"; exit 1; \
 	}
 
 release-amd64: check-release-keys
 	CGO_ENABLED=1 CC=x86_64-linux-gnu-gcc GOOS=linux GOARCH=amd64 \
-		go build -ldflags="$(LDFLAGS)" -o dist/anvil-linux-amd64 ./cmd/anvil
+		go build -tags nobdk -ldflags="$(LDFLAGS)" -o dist/anvil-linux-amd64 ./cmd/anvil
 
 release-arm64: check-release-keys
 	CGO_ENABLED=1 CC=aarch64-linux-gnu-gcc GOOS=linux GOARCH=arm64 \
-		go build -ldflags="$(LDFLAGS)" -o dist/anvil-linux-arm64 ./cmd/anvil
+		go build -tags nobdk -ldflags="$(LDFLAGS)" -o dist/anvil-linux-arm64 ./cmd/anvil
 
 # Generate SHA256 checksums for release binaries.
 # Upload dist/checksums.txt alongside binaries in GitHub Releases.
@@ -38,10 +38,10 @@ release: check-release-keys release-amd64 release-arm64 checksums
 	@echo "Built v$(VERSION): dist/anvil-linux-amd64 dist/anvil-linux-arm64 dist/checksums.txt"
 
 test:
-	go test -count=1 -timeout 120s ./...
+	go test -tags nobdk -count=1 -timeout 120s ./...
 
 vet:
-	go vet ./...
+	go vet -tags nobdk ./...
 
 clean:
 	rm -f anvil dist/anvil-linux-* dist/checksums.txt

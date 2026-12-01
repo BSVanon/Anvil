@@ -118,6 +118,7 @@ func TestAdminOperatorKeyRotationRevokesImmediately(t *testing.T) {
 		Wallet: nodeWallet, IdentityPub: nodeHex,
 		Admin: AdminConfig{Settings: store, OperatorKeys: []string{oldHex}},
 	})
+	t.Cleanup(srv.Close)
 	server := httptest.NewServer(srv.Handler())
 	defer server.Close()
 	status := authAdminRequest(t, oldWallet, http.MethodPatch, server.URL+"/admin/settings", map[string]any{

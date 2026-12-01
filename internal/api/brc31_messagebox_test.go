@@ -104,6 +104,7 @@ func buildTestServerBRC31(t *testing.T, certificateAdmission func(sdkwallet.Inte
 	if !srv.messageboxBRC31 {
 		t.Fatal("expected messageboxBRC31 to be enabled when Wallet is set")
 	}
+	t.Cleanup(srv.Close)
 	return srv, nodeHex
 }
 

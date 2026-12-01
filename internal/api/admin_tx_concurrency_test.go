@@ -37,6 +37,7 @@ func TestAdminTxRevocationStopsBatchAtNextItem(t *testing.T) {
 	srv := NewServer(ServerConfig{Wallet: nodeWallet, IdentityPub: nodeHex, Admin: AdminConfig{
 		OperatorKeys: []string{oldHex}, TxFolder: folder, DataDir: dataDir, TxFolderMaxBytes: 1024,
 	}})
+	t.Cleanup(srv.Close)
 	boundary, release := make(chan struct{}), make(chan struct{})
 	var once sync.Once
 	srv.admin.beforeTxStop = func(*http.Request) {

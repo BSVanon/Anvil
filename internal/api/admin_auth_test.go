@@ -31,6 +31,7 @@ func TestAdminOperatorAuthenticationInterop(t *testing.T) {
 		Wallet: nodeWallet, IdentityPub: nodeHex, AuthToken: "operator-token",
 		Admin: AdminConfig{OperatorKeys: []string{operatorHex}, Mode: "standard"},
 	})
+	t.Cleanup(srv.Close)
 	server := httptest.NewServer(srv.Handler())
 	defer server.Close()
 
@@ -63,6 +64,7 @@ func TestAdminOperatorAuthenticationInterop(t *testing.T) {
 func TestAdminPreflightExposesBRC31Headers(t *testing.T) {
 	_, _, wallet := newKeyWallet(t)
 	srv := NewServer(ServerConfig{Wallet: wallet})
+	t.Cleanup(srv.Close)
 	request := httptest.NewRequest(http.MethodOptions, "/admin/settings", nil)
 	request.Header.Set("Origin", "https://client.invalid")
 	request.Header.Set("Access-Control-Request-Method", http.MethodPatch)

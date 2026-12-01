@@ -69,6 +69,7 @@ func TestRevokedMutationWaitingAtAdminLockCannotRestoreItself(t *testing.T) {
 		Wallet: nodeWallet, IdentityPub: nodeHex, AuthToken: "rotation-token",
 		Admin: AdminConfig{Settings: store, OperatorKeys: []string{oldHex}},
 	})
+	t.Cleanup(srv.Close)
 	reached, release := make(chan struct{}), make(chan struct{})
 	srv.admin.beforeAdminMu = func(request *http.Request) {
 		if !srv.operatorTokenValid(request) {
@@ -137,6 +138,7 @@ func TestRevokedTxPutAfterBodyReadWritesNothing(t *testing.T) {
 		Settings: store, OperatorKeys: []string{oldHex},
 		TxFolder: folder, DataDir: dataDir, TxFolderMaxBytes: 1024,
 	}})
+	t.Cleanup(srv.Close)
 	raw := adminTxTestRaw(23)
 	txid := txsource.TxID(raw)
 	reached, release := make(chan struct{}), make(chan struct{})
@@ -193,6 +195,7 @@ func TestCLIOverlayPollRevokesOperatorWithoutRestart(t *testing.T) {
 	srv := NewServer(ServerConfig{Wallet: nodeWallet, IdentityPub: nodeHex, Admin: AdminConfig{
 		Settings: store, SettingsOverlayFile: overlayPath, OperatorKeys: []string{oldHex},
 	}})
+	t.Cleanup(srv.Close)
 	oldClient, newClient := directAdminClient(oldWallet, srv), directAdminClient(newWallet, srv)
 	if status, _ := directAdminFetch(t, oldClient, http.MethodGet, "/admin/node", nil, nil); status != http.StatusOK {
 		t.Fatalf("old key before CLI write = %d", status)
@@ -275,6 +278,7 @@ func TestFirstOverlayPollReloadsGenerationChangedBeforeServerConstruction(t *tes
 	srv := NewServer(ServerConfig{Wallet: nodeWallet, IdentityPub: nodeHex, Admin: AdminConfig{
 		Settings: store, SettingsOverlayFile: filepath.Join(dataDir, settings.OverlayFileName), OperatorKeys: loaded.API.OperatorKeys,
 	}})
+	t.Cleanup(srv.Close)
 	oldClient, newClient := directAdminClient(oldWallet, srv), directAdminClient(newWallet, srv)
 	if status, _ := directAdminFetch(t, oldClient, http.MethodGet, "/admin/node", nil, nil); status != http.StatusOK {
 		t.Fatalf("stale loaded key before first poll = %d, want 200", status)

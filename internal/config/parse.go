@@ -32,6 +32,9 @@ func parse(data []byte, configPath string, finalizeARC bool) (*Config, error) {
 	if err := finalizeSpent(&cfg.Spent); err != nil {
 		return nil, err
 	}
+	if err := finalizeAPI(&cfg.API); err != nil {
+		return nil, err
+	}
 	// Removed-scheme settings are no longer warned about here: every CLI
 	// subcommand calls Load, and warning on each of them would print on every
 	// one, not just at daemon start. See WarnRemovedProofSchemeSettings
@@ -189,8 +192,11 @@ func defaultConfig() *Config {
 		Mempool:   MempoolConfig{MaxTxSize: 1 << 20, TTLSeconds: 3600},
 		Envelopes: EnvelopeConfig{MaxEphemeralTTL: 3600, MaxDurableSize: 65536, MaxDurableStoreMB: 10240, WarnAtPercent: 80},
 		Messaging: defaultMessagingConfig(),
-		API: APIConfig{RateLimit: 100, TrustProxyHops: 1, MessageboxRateLimit: 20, MessageboxRateBurst: 40, NoncePoolSize: 100,
-			AppPayments: AppPaymentConfig{AllowPassthrough: true, AllowSplit: true, AllowTokenGating: true, MaxAppPriceSats: 10000}},
+		API: APIConfig{RateLimit: 100, TrustProxyHops: 1, MessageboxRateLimit: 20, MessageboxRateBurst: 40,
+			BRC31CertificateWait:   defaultBRC31CertificateWait.String(),
+			BRC31PendingSessionTTL: defaultBRC31PendingSessionTTL.String(), BRC31MaxSessions: defaultBRC31MaxSessions,
+			NoncePoolSize: 100,
+			AppPayments:   AppPaymentConfig{AllowPassthrough: true, AllowSplit: true, AllowTokenGating: true, MaxAppPriceSats: 10000}},
 	}
 }
 

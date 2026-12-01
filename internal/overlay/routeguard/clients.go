@@ -118,6 +118,18 @@ func (g *Guard) TrustProxy(trust bool, hops int) {
 	g.clients.proxy.Store(&proxyTrust{trust: trust, hops: hops})
 }
 
+// ClientKey returns the key of r's client as route admission computes it,
+// with the given trust_proxy settings, or false when r's chosen address is
+// the TCP peer address itself and may stand for many clients
+// (clientkey.Shared). It is the rule keyOf applies, without its warnings.
+func ClientKey(r *http.Request, trustProxy bool, trustHops int) (string, bool) {
+	ip := clientkey.IP(r, trustProxy, trustHops)
+	if ip == clientkey.Peer(r) && clientkey.Shared(ip) {
+		return "", false
+	}
+	return clientkey.Key(ip), true
+}
+
 // keyOf is the key of r's client, or false when r's chosen address is the
 // TCP peer address itself (not one trust_proxy took from X-Forwarded-For)
 // and that address may stand for many clients (clientkey.Shared), whose
@@ -134,7 +146,8 @@ func (s *clientSet) keyOf(r *http.Request) (string, bool) {
 		trust, hops = p.trust, p.hops
 	}
 	ip := clientkey.IP(r, trust, hops)
-	if ip == clientkey.Peer(r) && clientkey.Shared(ip) {
+	key, bounded := ClientKey(r, trust, hops)
+	if !bounded {
 		if s.warnings.allow("shared") {
 			s.warn("overlay routes: per-client limits do not apply to requests from this address, a loopback, private or shared one that may stand for many clients; only the node's own limits count them. "+
 				"Expected for local tools. If a proxy sends the node its traffic, have it name each client in X-Forwarded-For, with api.trust_proxy and api.trust_proxy_hops set unless it runs on this host. Logged at most once an hour.",
@@ -153,7 +166,7 @@ func (s *clientSet) keyOf(r *http.Request) (string, bool) {
 				"address", ip, "trust_proxy", trust)
 		}
 	}
-	return clientkey.Key(ip), true
+	return key, true
 }
 
 // ref returns r's client with a reference taken, or nil when r's address may

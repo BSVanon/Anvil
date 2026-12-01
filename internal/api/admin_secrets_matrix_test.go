@@ -34,6 +34,7 @@ custom = [{type="remote", provider_api_key="provider-secret-sentinel", client_tl
 		OperatorSitesFile: filepath.Join(dataDir, "operator.conf"), RegistrationSitesFile: filepath.Join(dataDir, "registrations.conf"),
 		UpgradeStatus: func() (any, error) { return map[string]any{"enabled": false}, nil }, Restart: func() {},
 	}})
+	t.Cleanup(srv.Close)
 
 	check := func(name string, status int, body string, headers http.Header, want int) {
 		t.Helper()

@@ -106,6 +106,9 @@ func (s *Server) boundBRC31Body(mux *http.ServeMux, next http.Handler) http.Hand
 			s.writeBRC31BodyError(w, &http.MaxBytesError{Limit: spec.route.MaxBody})
 			return
 		}
+		if !s.waitForBRC31Certificate(w, r) {
+			return
+		}
 		ticket, err := routeguard.Or(s.brc31BodyGuard).Begin(w, r, spec.json)
 		if err != nil {
 			routeguard.Refuse(w, r)
@@ -125,6 +128,11 @@ func (s *Server) boundBRC31Body(mux *http.ServeMux, next http.Handler) http.Hand
 		}
 		r.Body = io.NopCloser(bytes.NewReader(body))
 		r.ContentLength = int64(len(body))
+		done, ok := s.acceptBRC31Handshake(w, r, body)
+		if !ok {
+			return
+		}
+		defer done()
 		next.ServeHTTP(w, r)
 	})
 }
