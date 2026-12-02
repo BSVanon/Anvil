@@ -1,0 +1,1141 @@
+{
+  "anvil_topic": 1,
+  "member_match": "case_fold",
+  "manager": "tm_ordlock_buy_vaults",
+  "service": "ls_ordlock_buy_vaults",
+  "version": "1.0.0",
+  "documentation": "Tracks fixed-template buy vaults.",
+  "metadata": {
+    "name": "Buy vaults",
+    "shortDescription": "Buy vaults"
+  },
+  "admission": {
+    "scan": "all_outputs",
+    "rules": [
+      {
+        "name": "buy_vault_id",
+        "script": {
+          "template": {
+            "parts": [
+              {
+                "hex": "76009c63755279ab547a210279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798ad69"
+              },
+              {
+                "push": "price",
+                "encoding": "any",
+                "len": 8
+              },
+              {
+                "push": "prefix_one",
+                "encoding": "any",
+                "len": 4
+              },
+              {
+                "hex": "7e7b"
+              },
+              {
+                "push": "suffix_one",
+                "encoding": "any",
+                "len": 2
+              },
+              {
+                "hex": "7e7e"
+              },
+              {
+                "push": "expected_output",
+                "encoding": "any",
+                "len_min": 1,
+                "len_max": 65536
+              },
+              {
+                "hex": "7c7e7c7eaa7c820128947f7701207f758767519d5279ab557a210279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798ad69537a"
+              },
+              {
+                "push": "buyer_key",
+                "encoding": "any",
+                "len": 33
+              },
+              {
+                "hex": "ad7c"
+              },
+              {
+                "push": "prefix_two",
+                "encoding": "any",
+                "len": 4
+              },
+              {
+                "hex": "7e"
+              },
+              {
+                "push": "cancel_pkh",
+                "encoding": "any",
+                "len": 20
+              },
+              {
+                "push": "suffix_two",
+                "encoding": "any",
+                "len": 2
+              },
+              {
+                "hex": "7e7e7c7eaa7c820128947f7701207f758768"
+              }
+            ],
+            "trailing": "none"
+          }
+        },
+        "captures": {
+          "price_sats": {
+            "from": {
+              "slot": "price"
+            },
+            "type": "uint_le",
+            "normalize": "none"
+          },
+          "prefix_one": {
+            "from": {
+              "slot": "prefix_one"
+            },
+            "type": "bytes",
+            "normalize": "none"
+          },
+          "suffix_one": {
+            "from": {
+              "slot": "suffix_one"
+            },
+            "type": "bytes",
+            "normalize": "none"
+          },
+          "expected_output": {
+            "from": {
+              "slot": "expected_output"
+            },
+            "type": "bytes",
+            "normalize": "none"
+          },
+          "expected_output_hex": {
+            "from": {
+              "slot": "expected_output"
+            },
+            "type": "hex",
+            "normalize": "none"
+          },
+          "buyer_key": {
+            "from": {
+              "slot": "buyer_key"
+            },
+            "type": "bytes",
+            "len": 33
+          },
+          "buyer_key_hex": {
+            "from": {
+              "slot": "buyer_key"
+            },
+            "type": "hex",
+            "normalize": "none"
+          },
+          "prefix_two": {
+            "from": {
+              "slot": "prefix_two"
+            },
+            "type": "bytes",
+            "normalize": "none"
+          },
+          "cancel_pkh": {
+            "from": {
+              "slot": "cancel_pkh"
+            },
+            "type": "bytes",
+            "normalize": "none"
+          },
+          "cancel_hex": {
+            "from": {
+              "slot": "cancel_pkh"
+            },
+            "type": "hex",
+            "normalize": "none"
+          },
+          "cancel_address": {
+            "from": {
+              "slot": "cancel_pkh"
+            },
+            "type": "p2pkh_address",
+            "normalize": "none"
+          },
+          "suffix_two": {
+            "from": {
+              "slot": "suffix_two"
+            },
+            "type": "bytes",
+            "normalize": "none"
+          },
+          "vault_sats": {
+            "from": {
+              "satoshis": true
+            },
+            "type": "uint_le",
+            "normalize": "none"
+          },
+          "script_hex": {
+            "from": {
+              "script": true
+            },
+            "type": "hex",
+            "normalize": "none"
+          },
+          "locking_script": {
+            "from": {
+              "capture": "expected_output",
+              "nested_template": {
+                "parts": [
+                  {
+                    "raw": "output_sats",
+                    "len": 8
+                  },
+                  {
+                    "varint_push": "locking_script",
+                    "len_max": 65536
+                  }
+                ],
+                "trailing": "any"
+              }
+            },
+            "type": "bytes",
+            "optional": true
+          },
+          "inscription": {
+            "from": {
+              "capture": "locking_script",
+              "delimited": {
+                "start_hex": "7b22",
+                "end_hex": "227d",
+                "max_scan": 65536,
+                "search": "hex_text"
+              }
+            },
+            "type": "typed_record",
+            "fields": [
+              {
+                "name": "p",
+                "type": "string"
+              },
+              {
+                "name": "op",
+                "type": "string"
+              },
+              {
+                "name": "amt",
+                "type": "number"
+              },
+              {
+                "name": "id",
+                "type": "string"
+              },
+              {
+                "name": "tick",
+                "type": "string"
+              }
+            ],
+            "optional": true
+          },
+          "protocol_tag": {
+            "from": {
+              "capture": "inscription",
+              "json_path": [
+                "p"
+              ]
+            },
+            "type": "utf8",
+            "optional": true
+          },
+          "operation": {
+            "from": {
+              "capture": "inscription",
+              "json_path": [
+                "op"
+              ]
+            },
+            "type": "utf8",
+            "optional": true
+          },
+          "requested_amount": {
+            "from": {
+              "capture": "inscription",
+              "json_path": [
+                "amt"
+              ]
+            },
+            "type": "uint_text",
+            "optional": true,
+            "leading_zeros": "refuse"
+          },
+          "amount_value": {
+            "from": {
+              "capture": "inscription",
+              "json_path": [
+                "amt"
+              ]
+            },
+            "type": "uint_string",
+            "optional": true,
+            "leading_zeros": "refuse"
+          },
+          "token_id": {
+            "from": {
+              "capture": "inscription",
+              "json_path": [
+                "id"
+              ]
+            },
+            "type": "utf8",
+            "optional": true,
+            "normalize": "none"
+          },
+          "protocol": {
+            "from": {
+              "literal": "bsv-21"
+            },
+            "type": "utf8"
+          },
+          "tick": {
+            "from": {
+              "capture": "inscription",
+              "json_path": [
+                "tick"
+              ]
+            },
+            "type": "utf8",
+            "optional": true,
+            "normalize": "unicode_upper"
+          }
+        },
+        "checks": [
+          {
+            "op": "eq",
+            "a": "prefix_one",
+            "hex": "1976a914"
+          },
+          {
+            "op": "eq",
+            "a": "suffix_one",
+            "hex": "88ac"
+          },
+          {
+            "op": "eq",
+            "a": "prefix_two",
+            "hex": "1976a914"
+          },
+          {
+            "op": "eq",
+            "a": "suffix_two",
+            "hex": "88ac"
+          },
+          {
+            "op": "range",
+            "a": "price_sats",
+            "min": 1,
+            "max": 4611686018427387904
+          },
+          {
+            "op": "hash160_eq",
+            "a": "buyer_key",
+            "b": "cancel_pkh"
+          },
+          {
+            "op": "eq",
+            "a": "protocol_tag",
+            "str": "bsv-20"
+          },
+          {
+            "op": "eq",
+            "a": "operation",
+            "str": "transfer"
+          },
+          {
+            "op": "range",
+            "a": "amount_value",
+            "min": 1
+          },
+          {
+            "op": "ascii_shape",
+            "a": "token_id",
+            "segments": [
+              {
+                "class": "hex",
+                "len_min": 64,
+                "len_max": 64
+              },
+              {
+                "literal": "_"
+              },
+              {
+                "class": "decimal",
+                "len_min": 1,
+                "len_max": 16384
+              }
+            ]
+          }
+        ],
+        "admit": {
+          "output": "self"
+        }
+      },
+      {
+        "name": "buy_vault_tick",
+        "script": {
+          "template": {
+            "parts": [
+              {
+                "hex": "76009c63755279ab547a210279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798ad69"
+              },
+              {
+                "push": "price",
+                "encoding": "any",
+                "len": 8
+              },
+              {
+                "push": "prefix_one",
+                "encoding": "any",
+                "len": 4
+              },
+              {
+                "hex": "7e7b"
+              },
+              {
+                "push": "suffix_one",
+                "encoding": "any",
+                "len": 2
+              },
+              {
+                "hex": "7e7e"
+              },
+              {
+                "push": "expected_output",
+                "encoding": "any",
+                "len_min": 1,
+                "len_max": 65536
+              },
+              {
+                "hex": "7c7e7c7eaa7c820128947f7701207f758767519d5279ab557a210279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798ad69537a"
+              },
+              {
+                "push": "buyer_key",
+                "encoding": "any",
+                "len": 33
+              },
+              {
+                "hex": "ad7c"
+              },
+              {
+                "push": "prefix_two",
+                "encoding": "any",
+                "len": 4
+              },
+              {
+                "hex": "7e"
+              },
+              {
+                "push": "cancel_pkh",
+                "encoding": "any",
+                "len": 20
+              },
+              {
+                "push": "suffix_two",
+                "encoding": "any",
+                "len": 2
+              },
+              {
+                "hex": "7e7e7c7eaa7c820128947f7701207f758768"
+              }
+            ],
+            "trailing": "none"
+          }
+        },
+        "captures": {
+          "price_sats": {
+            "from": {
+              "slot": "price"
+            },
+            "type": "uint_le",
+            "normalize": "none"
+          },
+          "prefix_one": {
+            "from": {
+              "slot": "prefix_one"
+            },
+            "type": "bytes",
+            "normalize": "none"
+          },
+          "suffix_one": {
+            "from": {
+              "slot": "suffix_one"
+            },
+            "type": "bytes",
+            "normalize": "none"
+          },
+          "expected_output": {
+            "from": {
+              "slot": "expected_output"
+            },
+            "type": "bytes",
+            "normalize": "none"
+          },
+          "expected_output_hex": {
+            "from": {
+              "slot": "expected_output"
+            },
+            "type": "hex",
+            "normalize": "none"
+          },
+          "buyer_key": {
+            "from": {
+              "slot": "buyer_key"
+            },
+            "type": "bytes",
+            "len": 33
+          },
+          "buyer_key_hex": {
+            "from": {
+              "slot": "buyer_key"
+            },
+            "type": "hex",
+            "normalize": "none"
+          },
+          "prefix_two": {
+            "from": {
+              "slot": "prefix_two"
+            },
+            "type": "bytes",
+            "normalize": "none"
+          },
+          "cancel_pkh": {
+            "from": {
+              "slot": "cancel_pkh"
+            },
+            "type": "bytes",
+            "normalize": "none"
+          },
+          "cancel_hex": {
+            "from": {
+              "slot": "cancel_pkh"
+            },
+            "type": "hex",
+            "normalize": "none"
+          },
+          "cancel_address": {
+            "from": {
+              "slot": "cancel_pkh"
+            },
+            "type": "p2pkh_address",
+            "normalize": "none"
+          },
+          "suffix_two": {
+            "from": {
+              "slot": "suffix_two"
+            },
+            "type": "bytes",
+            "normalize": "none"
+          },
+          "vault_sats": {
+            "from": {
+              "satoshis": true
+            },
+            "type": "uint_le",
+            "normalize": "none"
+          },
+          "script_hex": {
+            "from": {
+              "script": true
+            },
+            "type": "hex",
+            "normalize": "none"
+          },
+          "locking_script": {
+            "from": {
+              "capture": "expected_output",
+              "nested_template": {
+                "parts": [
+                  {
+                    "raw": "output_sats",
+                    "len": 8
+                  },
+                  {
+                    "varint_push": "locking_script",
+                    "len_max": 65536
+                  }
+                ],
+                "trailing": "any"
+              }
+            },
+            "type": "bytes",
+            "optional": true
+          },
+          "inscription": {
+            "from": {
+              "capture": "locking_script",
+              "delimited": {
+                "start_hex": "7b22",
+                "end_hex": "227d",
+                "max_scan": 65536,
+                "search": "hex_text"
+              }
+            },
+            "type": "typed_record",
+            "fields": [
+              {
+                "name": "p",
+                "type": "string"
+              },
+              {
+                "name": "op",
+                "type": "string"
+              },
+              {
+                "name": "amt",
+                "type": "number"
+              },
+              {
+                "name": "id",
+                "type": "string"
+              },
+              {
+                "name": "tick",
+                "type": "string"
+              }
+            ],
+            "optional": true
+          },
+          "protocol_tag": {
+            "from": {
+              "capture": "inscription",
+              "json_path": [
+                "p"
+              ]
+            },
+            "type": "utf8",
+            "optional": true
+          },
+          "operation": {
+            "from": {
+              "capture": "inscription",
+              "json_path": [
+                "op"
+              ]
+            },
+            "type": "utf8",
+            "optional": true
+          },
+          "requested_amount": {
+            "from": {
+              "capture": "inscription",
+              "json_path": [
+                "amt"
+              ]
+            },
+            "type": "uint_text",
+            "optional": true,
+            "leading_zeros": "refuse"
+          },
+          "amount_value": {
+            "from": {
+              "capture": "inscription",
+              "json_path": [
+                "amt"
+              ]
+            },
+            "type": "uint_string",
+            "optional": true,
+            "leading_zeros": "refuse"
+          },
+          "tick": {
+            "from": {
+              "capture": "inscription",
+              "json_path": [
+                "tick"
+              ]
+            },
+            "type": "utf8",
+            "optional": true,
+            "normalize": "unicode_upper"
+          },
+          "protocol": {
+            "from": {
+              "literal": "bsv-20"
+            },
+            "type": "utf8"
+          },
+          "token_id": {
+            "from": {
+              "capture": "inscription",
+              "json_path": [
+                "id"
+              ]
+            },
+            "type": "utf8",
+            "optional": true,
+            "normalize": "none"
+          }
+        },
+        "checks": [
+          {
+            "op": "eq",
+            "a": "prefix_one",
+            "hex": "1976a914"
+          },
+          {
+            "op": "eq",
+            "a": "suffix_one",
+            "hex": "88ac"
+          },
+          {
+            "op": "eq",
+            "a": "prefix_two",
+            "hex": "1976a914"
+          },
+          {
+            "op": "eq",
+            "a": "suffix_two",
+            "hex": "88ac"
+          },
+          {
+            "op": "range",
+            "a": "price_sats",
+            "min": 1,
+            "max": 4611686018427387904
+          },
+          {
+            "op": "hash160_eq",
+            "a": "buyer_key",
+            "b": "cancel_pkh"
+          },
+          {
+            "op": "eq",
+            "a": "protocol_tag",
+            "str": "bsv-20"
+          },
+          {
+            "op": "eq",
+            "a": "operation",
+            "str": "transfer"
+          },
+          {
+            "op": "range",
+            "a": "amount_value",
+            "min": 1
+          },
+          {
+            "op": "ascii_shape",
+            "a": "tick",
+            "class": "upper_alnum",
+            "len_min": 1,
+            "len_max": 4
+          }
+        ],
+        "admit": {
+          "output": "self"
+        }
+      },
+      {
+        "name": "buy_vault_fallback",
+        "script": {
+          "template": {
+            "parts": [
+              {
+                "hex": "76009c63755279ab547a210279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798ad69"
+              },
+              {
+                "push": "price",
+                "encoding": "any",
+                "len": 8
+              },
+              {
+                "push": "prefix_one",
+                "encoding": "any",
+                "len": 4
+              },
+              {
+                "hex": "7e7b"
+              },
+              {
+                "push": "suffix_one",
+                "encoding": "any",
+                "len": 2
+              },
+              {
+                "hex": "7e7e"
+              },
+              {
+                "push": "expected_output",
+                "encoding": "any",
+                "len_min": 1,
+                "len_max": 65536
+              },
+              {
+                "hex": "7c7e7c7eaa7c820128947f7701207f758767519d5279ab557a210279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798ad69537a"
+              },
+              {
+                "push": "buyer_key",
+                "encoding": "any",
+                "len": 33
+              },
+              {
+                "hex": "ad7c"
+              },
+              {
+                "push": "prefix_two",
+                "encoding": "any",
+                "len": 4
+              },
+              {
+                "hex": "7e"
+              },
+              {
+                "push": "cancel_pkh",
+                "encoding": "any",
+                "len": 20
+              },
+              {
+                "push": "suffix_two",
+                "encoding": "any",
+                "len": 2
+              },
+              {
+                "hex": "7e7e7c7eaa7c820128947f7701207f758768"
+              }
+            ],
+            "trailing": "none"
+          }
+        },
+        "captures": {
+          "price_sats": {
+            "from": {
+              "slot": "price"
+            },
+            "type": "uint_le",
+            "normalize": "none"
+          },
+          "prefix_one": {
+            "from": {
+              "slot": "prefix_one"
+            },
+            "type": "bytes",
+            "normalize": "none"
+          },
+          "suffix_one": {
+            "from": {
+              "slot": "suffix_one"
+            },
+            "type": "bytes",
+            "normalize": "none"
+          },
+          "expected_output": {
+            "from": {
+              "slot": "expected_output"
+            },
+            "type": "bytes",
+            "normalize": "none"
+          },
+          "expected_output_hex": {
+            "from": {
+              "slot": "expected_output"
+            },
+            "type": "hex",
+            "normalize": "none"
+          },
+          "buyer_key": {
+            "from": {
+              "slot": "buyer_key"
+            },
+            "type": "bytes",
+            "len": 33
+          },
+          "buyer_key_hex": {
+            "from": {
+              "slot": "buyer_key"
+            },
+            "type": "hex",
+            "normalize": "none"
+          },
+          "prefix_two": {
+            "from": {
+              "slot": "prefix_two"
+            },
+            "type": "bytes",
+            "normalize": "none"
+          },
+          "cancel_pkh": {
+            "from": {
+              "slot": "cancel_pkh"
+            },
+            "type": "bytes",
+            "normalize": "none"
+          },
+          "cancel_hex": {
+            "from": {
+              "slot": "cancel_pkh"
+            },
+            "type": "hex",
+            "normalize": "none"
+          },
+          "cancel_address": {
+            "from": {
+              "slot": "cancel_pkh"
+            },
+            "type": "p2pkh_address",
+            "normalize": "none"
+          },
+          "suffix_two": {
+            "from": {
+              "slot": "suffix_two"
+            },
+            "type": "bytes",
+            "normalize": "none"
+          },
+          "vault_sats": {
+            "from": {
+              "satoshis": true
+            },
+            "type": "uint_le",
+            "normalize": "none"
+          },
+          "script_hex": {
+            "from": {
+              "script": true
+            },
+            "type": "hex",
+            "normalize": "none"
+          },
+          "empty_fields": {
+            "from": {
+              "literal": "{}"
+            },
+            "type": "typed_record",
+            "fields": [
+              {
+                "name": "missing",
+                "type": "raw"
+              }
+            ]
+          },
+          "token_id": {
+            "from": {
+              "capture": "empty_fields",
+              "json_path": [
+                "missing"
+              ]
+            },
+            "type": "utf8",
+            "optional": true,
+            "normalize": "none"
+          },
+          "tick": {
+            "from": {
+              "capture": "empty_fields",
+              "json_path": [
+                "missing"
+              ]
+            },
+            "type": "utf8",
+            "optional": true,
+            "normalize": "unicode_upper"
+          }
+        },
+        "checks": [
+          {
+            "op": "eq",
+            "a": "prefix_one",
+            "hex": "1976a914"
+          },
+          {
+            "op": "eq",
+            "a": "suffix_one",
+            "hex": "88ac"
+          },
+          {
+            "op": "eq",
+            "a": "prefix_two",
+            "hex": "1976a914"
+          },
+          {
+            "op": "eq",
+            "a": "suffix_two",
+            "hex": "88ac"
+          },
+          {
+            "op": "range",
+            "a": "price_sats",
+            "min": 1,
+            "max": 4611686018427387904
+          },
+          {
+            "op": "hash160_eq",
+            "a": "buyer_key",
+            "b": "cancel_pkh"
+          }
+        ],
+        "admit": {
+          "output": "self"
+        }
+      }
+    ],
+    "spent_inputs": "remove"
+  },
+  "lookup": {
+    "record": [
+      "vault_sats",
+      "price_sats",
+      "cancel_hex",
+      "cancel_address",
+      "buyer_key_hex",
+      "expected_output_hex",
+      "script_hex",
+      "protocol",
+      "token_id",
+      "tick",
+      "requested_amount"
+    ],
+    "indexes": [
+      {
+        "name": "by_cancel",
+        "capture": "cancel_address",
+        "mode": "exact",
+        "normalize": "none"
+      },
+      {
+        "name": "by_token",
+        "capture": "token_id",
+        "mode": "lower",
+        "normalize": "ascii_lower"
+      },
+      {
+        "name": "by_tick",
+        "capture": "tick",
+        "mode": "exact",
+        "normalize": "unicode_upper"
+      }
+    ],
+    "selectors": [
+      {
+        "field": "tokenId",
+        "type": "string",
+        "index": "by_token",
+        "match": "exact",
+        "first_group": "asset",
+        "presence": "nonempty",
+        "normalize": "ascii_lower"
+      },
+      {
+        "field": "tick",
+        "type": "string",
+        "index": "by_tick",
+        "match": "exact",
+        "first_group": "asset",
+        "presence": "nonempty",
+        "trim": "unicode_space",
+        "normalize": "unicode_upper"
+      },
+      {
+        "field": "outpoint",
+        "type": "string",
+        "match": "exact",
+        "outpoint": true,
+        "outpoint_forms": [
+          "underscore"
+        ],
+        "presence": "nonempty",
+        "trim": "unicode_space",
+        "normalize": "none"
+      },
+      {
+        "field": "cancelAddress",
+        "type": "string",
+        "index": "by_cancel",
+        "match": "exact",
+        "presence": "nonempty",
+        "trim": "unicode_space",
+        "normalize": "none"
+      }
+    ],
+    "combine": "and",
+    "require_selector": false,
+    "unknown_fields": "ignore",
+    "ignored_fields": [
+      {
+        "field": "list",
+        "type": "string"
+      }
+    ],
+    "exclusive": [],
+    "order": {
+      "mode": "admitted_desc",
+      "tie": "primary_key_lex"
+    },
+    "paging": {
+      "limit_field": "limit",
+      "offset_field": "offset",
+      "default": 100,
+      "max": 500,
+      "coerce": "clamp"
+    },
+    "legacy": {
+      "metadata": "fields",
+      "fields": [
+        {
+          "name": "outpoint",
+          "literal": {
+            "str": ""
+          }
+        },
+        {
+          "name": "vaultSats",
+          "capture": "vault_sats"
+        },
+        {
+          "name": "protocol",
+          "capture": "protocol",
+          "omit_if_absent": true
+        },
+        {
+          "name": "tokenId",
+          "capture": "token_id",
+          "omit_if_absent": true
+        },
+        {
+          "name": "tick",
+          "capture": "tick",
+          "omit_if_absent": true
+        },
+        {
+          "name": "requestedAmount",
+          "capture": "requested_amount",
+          "omit_if_absent": true
+        },
+        {
+          "name": "priceSats",
+          "capture": "price_sats"
+        },
+        {
+          "name": "cancelPkhHex",
+          "capture": "cancel_hex"
+        },
+        {
+          "name": "buyerPubKeyHex",
+          "capture": "buyer_key_hex"
+        },
+        {
+          "name": "expectedOutput0Hex",
+          "capture": "expected_output_hex"
+        },
+        {
+          "name": "scriptHex",
+          "capture": "script_hex"
+        },
+        {
+          "name": "admittedAt",
+          "literal": {
+            "str": ""
+          }
+        }
+      ]
+    }
+  }
+}

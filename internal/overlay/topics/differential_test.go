@@ -38,7 +38,7 @@ func compiledPairs() map[string]compiledPair {
 	}
 }
 
-func loadDifferentialFiles(t *testing.T) map[string]*differential.File {
+func loadDifferentialFiles(t testing.TB) map[string]*differential.File {
 	t.Helper()
 	files, err := differential.Load(differentialDir)
 	if err != nil {

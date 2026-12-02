@@ -1,0 +1,803 @@
+{
+  "anvil_topic": 1,
+  "member_match": "case_fold",
+  "manager": "tm_dex_swap",
+  "service": "ls_dex_swap",
+  "version": "1.0.0",
+  "documentation": "Tracks active peer-to-peer token exchange offers.",
+  "metadata": {
+    "name": "DEX swap offers",
+    "shortDescription": "Active peer-to-peer token exchange offers"
+  },
+  "admission": {
+    "scan": "first_match",
+    "spent_inputs": "remove",
+    "rules": [
+      {
+        "name": "null_terms",
+        "script": {
+          "op_return": {
+            "safe": true,
+            "fields_min": 3,
+            "fields_max": 3,
+            "extra_fields": "ignore"
+          }
+        },
+        "captures": {
+          "protocol": {
+            "from": {
+              "field": 0
+            },
+            "type": "utf8"
+          },
+          "format_version": {
+            "from": {
+              "field": 1
+            },
+            "type": "bytes",
+            "len": 1
+          },
+          "terms_null": {
+            "from": {
+              "field": 2
+            },
+            "type": "utf8"
+          },
+          "maker": {
+            "from": {
+              "literal": ""
+            },
+            "type": "utf8"
+          },
+          "empty_fields": {
+            "from": {
+              "literal": "{}"
+            },
+            "type": "typed_record",
+            "fields": [
+              {
+                "name": "missing",
+                "type": "raw"
+              }
+            ]
+          },
+          "offering_token_txid": {
+            "from": {
+              "capture": "empty_fields",
+              "json_path": [
+                "missing"
+              ]
+            },
+            "type": "utf8",
+            "optional": true
+          },
+          "requesting_token_txid": {
+            "from": {
+              "capture": "empty_fields",
+              "json_path": [
+                "missing"
+              ]
+            },
+            "type": "utf8",
+            "optional": true
+          },
+          "refund_height": {
+            "from": {
+              "literal": 0
+            },
+            "type": "int"
+          },
+          "offer_vout": {
+            "from": {
+              "literal": 0
+            },
+            "type": "int"
+          },
+          "admit_vout": {
+            "from": {
+              "admit_index": true
+            },
+            "type": "int"
+          }
+        },
+        "checks": [
+          {
+            "op": "eq",
+            "a": "protocol",
+            "str": "dex.swap.offer"
+          },
+          {
+            "op": "eq",
+            "a": "format_version",
+            "hex": "01"
+          },
+          {
+            "op": "eq",
+            "a": "terms_null",
+            "str": "null"
+          },
+          {
+            "op": "eq",
+            "a": "offer_vout",
+            "b": "admit_vout"
+          }
+        ],
+        "admit": {
+          "output": "offset",
+          "offset": -1,
+          "target_spendable": true
+        }
+      },
+      {
+        "name": "offer",
+        "script": {
+          "op_return": {
+            "safe": true,
+            "fields_min": 3,
+            "fields_max": 3,
+            "extra_fields": "ignore"
+          }
+        },
+        "captures": {
+          "protocol": {
+            "from": {
+              "field": 0
+            },
+            "type": "utf8"
+          },
+          "format_version": {
+            "from": {
+              "field": 1
+            },
+            "type": "bytes",
+            "len": 1
+          },
+          "terms": {
+            "from": {
+              "field": 2
+            },
+            "type": "typed_record",
+            "fields": [
+              {
+                "name": "maker",
+                "type": "string"
+              },
+              {
+                "name": "offering",
+                "type": "raw"
+              },
+              {
+                "name": "requesting",
+                "type": "raw"
+              },
+              {
+                "name": "refundHeight",
+                "type": "int64"
+              },
+              {
+                "name": "offerVout",
+                "type": "int64"
+              }
+            ]
+          },
+          "maker": {
+            "from": {
+              "capture": "terms",
+              "json_path": [
+                "maker"
+              ]
+            },
+            "type": "utf8",
+            "optional": true,
+            "default": {
+              "str": ""
+            }
+          },
+          "offering_token_txid": {
+            "from": {
+              "capture": "terms",
+              "json_path": [
+                "offering",
+                "token",
+                "txid"
+              ]
+            },
+            "type": "utf8",
+            "optional": true
+          },
+          "requesting_token_txid": {
+            "from": {
+              "capture": "terms",
+              "json_path": [
+                "requesting",
+                "token",
+                "txid"
+              ]
+            },
+            "type": "utf8",
+            "optional": true
+          },
+          "refund_height": {
+            "from": {
+              "capture": "terms",
+              "json_path": [
+                "refundHeight"
+              ]
+            },
+            "type": "int",
+            "optional": true,
+            "default": {
+              "num": 0
+            }
+          },
+          "offer_vout": {
+            "from": {
+              "capture": "terms",
+              "json_path": [
+                "offerVout"
+              ]
+            },
+            "type": "int",
+            "optional": true,
+            "default": {
+              "num": 0
+            }
+          },
+          "admit_vout": {
+            "from": {
+              "admit_index": true
+            },
+            "type": "int"
+          }
+        },
+        "checks": [
+          {
+            "op": "eq",
+            "a": "protocol",
+            "str": "dex.swap.offer"
+          },
+          {
+            "op": "eq",
+            "a": "format_version",
+            "hex": "01"
+          },
+          {
+            "op": "eq",
+            "a": "offer_vout",
+            "b": "admit_vout"
+          }
+        ],
+        "admit": {
+          "output": "offset",
+          "offset": -1,
+          "target_spendable": true
+        }
+      },
+      {
+        "name": "offer_without_offering",
+        "script": {
+          "op_return": {
+            "safe": true,
+            "fields_min": 3,
+            "fields_max": 3,
+            "extra_fields": "ignore"
+          }
+        },
+        "captures": {
+          "protocol": {
+            "from": {
+              "field": 0
+            },
+            "type": "utf8"
+          },
+          "format_version": {
+            "from": {
+              "field": 1
+            },
+            "type": "bytes",
+            "len": 1
+          },
+          "terms": {
+            "from": {
+              "field": 2
+            },
+            "type": "typed_record",
+            "fields": [
+              {
+                "name": "maker",
+                "type": "string"
+              },
+              {
+                "name": "offering",
+                "type": "raw"
+              },
+              {
+                "name": "requesting",
+                "type": "raw"
+              },
+              {
+                "name": "refundHeight",
+                "type": "int64"
+              },
+              {
+                "name": "offerVout",
+                "type": "int64"
+              }
+            ]
+          },
+          "maker": {
+            "from": {
+              "capture": "terms",
+              "json_path": [
+                "maker"
+              ]
+            },
+            "type": "utf8",
+            "optional": true,
+            "default": {
+              "str": ""
+            }
+          },
+          "empty_fields": {
+            "from": {
+              "literal": "{}"
+            },
+            "type": "typed_record",
+            "fields": [
+              {
+                "name": "missing",
+                "type": "raw"
+              }
+            ]
+          },
+          "offering_token_txid": {
+            "from": {
+              "capture": "empty_fields",
+              "json_path": [
+                "missing"
+              ]
+            },
+            "type": "utf8",
+            "optional": true
+          },
+          "requesting_token_txid": {
+            "from": {
+              "capture": "terms",
+              "json_path": [
+                "requesting",
+                "token",
+                "txid"
+              ]
+            },
+            "type": "utf8",
+            "optional": true
+          },
+          "refund_height": {
+            "from": {
+              "capture": "terms",
+              "json_path": [
+                "refundHeight"
+              ]
+            },
+            "type": "int",
+            "optional": true,
+            "default": {
+              "num": 0
+            }
+          },
+          "offer_vout": {
+            "from": {
+              "capture": "terms",
+              "json_path": [
+                "offerVout"
+              ]
+            },
+            "type": "int",
+            "optional": true,
+            "default": {
+              "num": 0
+            }
+          },
+          "admit_vout": {
+            "from": {
+              "admit_index": true
+            },
+            "type": "int"
+          }
+        },
+        "checks": [
+          {
+            "op": "eq",
+            "a": "protocol",
+            "str": "dex.swap.offer"
+          },
+          {
+            "op": "eq",
+            "a": "format_version",
+            "hex": "01"
+          },
+          {
+            "op": "eq",
+            "a": "offer_vout",
+            "b": "admit_vout"
+          }
+        ],
+        "admit": {
+          "output": "offset",
+          "offset": -1,
+          "target_spendable": true
+        }
+      },
+      {
+        "name": "offer_without_requesting",
+        "script": {
+          "op_return": {
+            "safe": true,
+            "fields_min": 3,
+            "fields_max": 3,
+            "extra_fields": "ignore"
+          }
+        },
+        "captures": {
+          "protocol": {
+            "from": {
+              "field": 0
+            },
+            "type": "utf8"
+          },
+          "format_version": {
+            "from": {
+              "field": 1
+            },
+            "type": "bytes",
+            "len": 1
+          },
+          "terms": {
+            "from": {
+              "field": 2
+            },
+            "type": "typed_record",
+            "fields": [
+              {
+                "name": "maker",
+                "type": "string"
+              },
+              {
+                "name": "offering",
+                "type": "raw"
+              },
+              {
+                "name": "requesting",
+                "type": "raw"
+              },
+              {
+                "name": "refundHeight",
+                "type": "int64"
+              },
+              {
+                "name": "offerVout",
+                "type": "int64"
+              }
+            ]
+          },
+          "maker": {
+            "from": {
+              "capture": "terms",
+              "json_path": [
+                "maker"
+              ]
+            },
+            "type": "utf8",
+            "optional": true,
+            "default": {
+              "str": ""
+            }
+          },
+          "empty_fields": {
+            "from": {
+              "literal": "{}"
+            },
+            "type": "typed_record",
+            "fields": [
+              {
+                "name": "missing",
+                "type": "raw"
+              }
+            ]
+          },
+          "offering_token_txid": {
+            "from": {
+              "capture": "terms",
+              "json_path": [
+                "offering",
+                "token",
+                "txid"
+              ]
+            },
+            "type": "utf8",
+            "optional": true
+          },
+          "requesting_token_txid": {
+            "from": {
+              "capture": "empty_fields",
+              "json_path": [
+                "missing"
+              ]
+            },
+            "type": "utf8",
+            "optional": true
+          },
+          "refund_height": {
+            "from": {
+              "capture": "terms",
+              "json_path": [
+                "refundHeight"
+              ]
+            },
+            "type": "int",
+            "optional": true,
+            "default": {
+              "num": 0
+            }
+          },
+          "offer_vout": {
+            "from": {
+              "capture": "terms",
+              "json_path": [
+                "offerVout"
+              ]
+            },
+            "type": "int",
+            "optional": true,
+            "default": {
+              "num": 0
+            }
+          },
+          "admit_vout": {
+            "from": {
+              "admit_index": true
+            },
+            "type": "int"
+          }
+        },
+        "checks": [
+          {
+            "op": "eq",
+            "a": "protocol",
+            "str": "dex.swap.offer"
+          },
+          {
+            "op": "eq",
+            "a": "format_version",
+            "hex": "01"
+          },
+          {
+            "op": "eq",
+            "a": "offer_vout",
+            "b": "admit_vout"
+          }
+        ],
+        "admit": {
+          "output": "offset",
+          "offset": -1,
+          "target_spendable": true
+        }
+      },
+      {
+        "name": "offer_without_tokens",
+        "script": {
+          "op_return": {
+            "safe": true,
+            "fields_min": 3,
+            "fields_max": 3,
+            "extra_fields": "ignore"
+          }
+        },
+        "captures": {
+          "protocol": {
+            "from": {
+              "field": 0
+            },
+            "type": "utf8"
+          },
+          "format_version": {
+            "from": {
+              "field": 1
+            },
+            "type": "bytes",
+            "len": 1
+          },
+          "terms": {
+            "from": {
+              "field": 2
+            },
+            "type": "typed_record",
+            "fields": [
+              {
+                "name": "maker",
+                "type": "string"
+              },
+              {
+                "name": "offering",
+                "type": "raw"
+              },
+              {
+                "name": "requesting",
+                "type": "raw"
+              },
+              {
+                "name": "refundHeight",
+                "type": "int64"
+              },
+              {
+                "name": "offerVout",
+                "type": "int64"
+              }
+            ]
+          },
+          "maker": {
+            "from": {
+              "capture": "terms",
+              "json_path": [
+                "maker"
+              ]
+            },
+            "type": "utf8",
+            "optional": true,
+            "default": {
+              "str": ""
+            }
+          },
+          "empty_fields": {
+            "from": {
+              "literal": "{}"
+            },
+            "type": "typed_record",
+            "fields": [
+              {
+                "name": "missing",
+                "type": "raw"
+              }
+            ]
+          },
+          "offering_token_txid": {
+            "from": {
+              "capture": "empty_fields",
+              "json_path": [
+                "missing"
+              ]
+            },
+            "type": "utf8",
+            "optional": true
+          },
+          "requesting_token_txid": {
+            "from": {
+              "capture": "empty_fields",
+              "json_path": [
+                "missing"
+              ]
+            },
+            "type": "utf8",
+            "optional": true
+          },
+          "refund_height": {
+            "from": {
+              "capture": "terms",
+              "json_path": [
+                "refundHeight"
+              ]
+            },
+            "type": "int",
+            "optional": true,
+            "default": {
+              "num": 0
+            }
+          },
+          "offer_vout": {
+            "from": {
+              "capture": "terms",
+              "json_path": [
+                "offerVout"
+              ]
+            },
+            "type": "int",
+            "optional": true,
+            "default": {
+              "num": 0
+            }
+          },
+          "admit_vout": {
+            "from": {
+              "admit_index": true
+            },
+            "type": "int"
+          }
+        },
+        "checks": [
+          {
+            "op": "eq",
+            "a": "protocol",
+            "str": "dex.swap.offer"
+          },
+          {
+            "op": "eq",
+            "a": "format_version",
+            "hex": "01"
+          },
+          {
+            "op": "eq",
+            "a": "offer_vout",
+            "b": "admit_vout"
+          }
+        ],
+        "admit": {
+          "output": "offset",
+          "offset": -1,
+          "target_spendable": true
+        }
+      }
+    ]
+  },
+  "lookup": {
+    "record": [
+      "maker",
+      "offering_token_txid",
+      "requesting_token_txid"
+    ],
+    "indexes": [
+      {
+        "name": "by_maker",
+        "capture": "maker",
+        "mode": "exact"
+      },
+      {
+        "name": "by_offering",
+        "capture": "offering_token_txid",
+        "mode": "exact"
+      },
+      {
+        "name": "by_requesting",
+        "capture": "requesting_token_txid",
+        "mode": "exact"
+      }
+    ],
+    "selectors": [
+      {
+        "field": "maker",
+        "type": "string",
+        "index": "by_maker",
+        "match": "unicode_equal_fold",
+        "presence": "nonempty"
+      },
+      {
+        "field": "offering_token_txid",
+        "type": "string",
+        "index": "by_offering",
+        "match": "unicode_equal_fold",
+        "presence": "nonempty"
+      },
+      {
+        "field": "requesting_token_txid",
+        "type": "string",
+        "index": "by_requesting",
+        "match": "unicode_equal_fold",
+        "presence": "nonempty"
+      }
+    ],
+    "combine": "and",
+    "require_selector": false,
+    "unknown_fields": "ignore",
+    "list_all": {
+      "field": "list",
+      "value": "all",
+      "mode": "bypass"
+    },
+    "exclusive": [],
+    "order": {
+      "mode": "primary_key"
+    },
+    "legacy": {
+      "metadata": "omit"
+    }
+  }
+}

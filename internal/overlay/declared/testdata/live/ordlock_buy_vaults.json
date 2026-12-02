@@ -1,0 +1,10 @@
+{
+ "fetched": "2026-12-02",
+ "source": "ls_ordlock_buy_vaults /lookup {\"limit\":500} on this project's own public node",
+  "items": [],
+  "compiled": {
+    "admission": {"items": 0, "admitted_outputs": 0},
+    "queries": {"cases":4,"count_each":0,"answer_encoding":"sha256(JSON ordered outpoint strings)","sha256":"4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"},
+    "lifecycle": {"restart_matches": "initial"}
+  }
+}
