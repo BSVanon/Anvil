@@ -231,7 +231,10 @@ func (n *bootNode) meshPeers() int {
 	return status.Mesh.Peers
 }
 
-var bootHTTPClient = &http.Client{Timeout: time.Second}
+// bootHTTPClient opens a new connection per request. Boot tests stop and start
+// real node processes, and a pooled keep-alive connection to a stopped process
+// can be handed to a later node's request and fail with EOF.
+var bootHTTPClient = &http.Client{Timeout: time.Second, Transport: &http.Transport{DisableKeepAlives: true}}
 
 func (n *bootNode) exited() bool {
 	select {
