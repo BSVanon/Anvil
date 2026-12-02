@@ -8,6 +8,7 @@ import (
 
 	"github.com/BSVanon/Anvil/internal/beefnorm"
 	"github.com/BSVanon/Anvil/internal/beefscan"
+	"github.com/BSVanon/Anvil/internal/overlay/provenance"
 	"github.com/BSVanon/Anvil/internal/overlay/routeguard"
 	"github.com/BSVanon/Anvil/internal/publicerr"
 	"github.com/BSVanon/Anvil/internal/refusallog"
@@ -83,6 +84,7 @@ func (h *Handlers) submitBEEF(w http.ResponseWriter, r *http.Request, topics []s
 	}
 	ctx, cancel := h.submitContext(r, deadline)
 	defer cancel()
+	ctx = provenance.WithIngress(ctx, provenance.IngressPublic)
 	steak, err := h.Engine.SubmitParsedBeef(ctx, sub.Beef, sub.Txid, topics, sub.Atomic, offChain, engine.SubmitModeCurrent, sub.OnSteakReady(nil))
 	sub.Done()
 	if err != nil {

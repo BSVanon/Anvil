@@ -33,6 +33,9 @@ import (
 //	cons3:<topic>:<txid-hex>:<vout>:<ctxid-hex>:<cvout>         empty sentinel
 //	appl3:<topic>:<txid-hex>                                    empty sentinel
 //	peer3:<host>:<topic>                                        8-byte BE float64
+//	prot3:<topic>:<txid-hex>:<vout>                             protected sentinel
+//	pub3:<topic>:<score-hex16>:<txid-hex>:<vout>                public unspent sentinel
+//	opv3:<name>                                                  provenance boot state
 //
 // The "3" suffix distinguishes from the legacy v2 "ovl:" family used by
 // internal/overlay/engine.go so both can share a single LevelDB during
@@ -48,6 +51,9 @@ const (
 	prefixConsumer    = "cons3:"
 	prefixApplied     = "appl3:"
 	prefixPeer        = "peer3:"
+	prefixProtected   = "prot3:"
+	prefixPublicScore = "pub3:"
+	prefixProvState   = "opv3:"
 )
 
 // KeyPrefixes returns every storage key family sharing the overlay database.
@@ -56,8 +62,15 @@ func KeyPrefixes() []string {
 		prefixOutput, prefixTxidIndex, prefixTopicIndex, prefixMerkleIndex,
 		prefixBEEF, prefixAncillary, prefixTxConsumed, prefixConsumer,
 		prefixApplied, prefixPeer,
+		prefixProtected, prefixPublicScore, prefixProvState,
 	}
 }
+
+var (
+	provenanceStateKey      = []byte(prefixProvState + "state")
+	provenanceMigrationKey  = []byte(prefixProvState + "migration-progress")
+	provenanceActivationKey = []byte(prefixProvState + "activation-progress")
+)
 
 // outputKey returns the primary record key for a given (topic, outpoint).
 func outputKey(topic string, op *transaction.Outpoint) []byte {
@@ -118,16 +131,44 @@ func topicIndexUpperBound(topic string) []byte {
 	return []byte(prefixTopicIndex + topic + ";")
 }
 
+func protectedKey(topic string, op *transaction.Outpoint) []byte {
+	return []byte(prefixProtected + topic + ":" + op.Txid.String() + ":" + strconv.FormatUint(uint64(op.Index), 10))
+}
+
+func protectedTopicPrefix(topic string) []byte {
+	return []byte(prefixProtected + topic + ":")
+}
+
+func publicScoreKey(topic string, score float64, op *transaction.Outpoint) []byte {
+	return []byte(prefixPublicScore + topic + ":" + encodeScore(score) + ":" + op.Txid.String() + ":" + strconv.FormatUint(uint64(op.Index), 10))
+}
+
+func publicScoreLowerBound(topic string, since float64) []byte {
+	return []byte(prefixPublicScore + topic + ":" + encodeScore(since))
+}
+
+func publicScoreUpperBound(topic string) []byte {
+	return []byte(prefixPublicScore + topic + ";")
+}
+
 // parseTopicIndexKey decodes a topi3 sentinel key into (txid, vout). Used by
 // FindUTXOsForTopic to recover the outpoint without parsing the score back.
 func parseTopicIndexKey(key []byte) (txid string, vout uint32, ok bool) {
+	return parseScoreIndexKey(key, prefixTopicIndex)
+}
+
+func parsePublicScoreKey(key []byte) (txid string, vout uint32, ok bool) {
+	return parseScoreIndexKey(key, prefixPublicScore)
+}
+
+func parseScoreIndexKey(key []byte, family string) (txid string, vout uint32, ok bool) {
 	s := string(key)
-	if !strings.HasPrefix(s, prefixTopicIndex) {
+	if !strings.HasPrefix(s, family) {
 		return "", 0, false
 	}
 	// trim the prefix and split from the right: txid is fixed 64 chars, vout
 	// follows after a ':'.
-	rest := s[len(prefixTopicIndex):]
+	rest := s[len(family):]
 	vIdx := strings.LastIndexByte(rest, ':')
 	if vIdx <= 64 {
 		return "", 0, false

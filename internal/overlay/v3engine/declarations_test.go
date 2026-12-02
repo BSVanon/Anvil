@@ -41,6 +41,23 @@ func TestDeclaredNamespaceDoesNotOverlapLookupFamilies(t *testing.T) {
 	}
 }
 
+func TestOverlayStoragePrefixesArePairwiseDisjoint(t *testing.T) {
+	prefixes := anvilstorage.KeyPrefixes()
+	prefixes = append(prefixes,
+		"ovl:", "ship:", "slap:", "so2:",
+		"lk_uhrp:", "lk_dexswap:", "lk_ordlock:", "lk_ordlockbuy:",
+		"lk_users:", "lk_identity:", "lk_kvstore:", "lk_messagebox:",
+		"lk_ship:", "lk_slap:", declaredNamespacePrefix,
+	)
+	for i, left := range prefixes {
+		for _, right := range prefixes[i+1:] {
+			if strings.HasPrefix(left, right) || strings.HasPrefix(right, left) {
+				t.Fatalf("overlay database prefixes overlap: %q and %q", left, right)
+			}
+		}
+	}
+}
+
 func TestDeclaredNamespacesSeparateManagersAndFingerprints(t *testing.T) {
 	managers := []string{"tm_a", "tm_alpha", "tm_alpha_beta", "tm_z"}
 	for i, left := range managers {

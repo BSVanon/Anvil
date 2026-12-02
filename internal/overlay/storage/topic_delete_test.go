@@ -80,10 +80,19 @@ func TestDeleteTopicRerunSweepsInterruptedPruneOrphans(t *testing.T) {
 	if err := db.Delete(txidIndexKey(txid, topicA, 0), nil); err != nil {
 		t.Fatal(err)
 	}
+	if err := db.Put(protectedKey(topicA, outpoint), nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Put(publicScoreKey(topicA, 1, outpoint), nil, nil); err != nil {
+		t.Fatal(err)
+	}
 	if err := store.DeleteTopic(context.Background(), topicA); err != nil {
 		t.Fatal(err)
 	}
-	for _, prefix := range []string{prefixConsumer, prefixApplied, prefixTopicIndex, prefixMerkleIndex} {
+	for _, prefix := range []string{
+		prefixConsumer, prefixApplied, prefixTopicIndex, prefixMerkleIndex,
+		prefixProtected, prefixPublicScore,
+	} {
 		assertNoTopicPrefix(t, db, []byte(prefix+topicA+":"))
 	}
 	exists, err := store.DoesAppliedTransactionExist(context.Background(), &overlay.AppliedTransaction{Topic: topicA, Txid: txid})

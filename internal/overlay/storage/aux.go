@@ -345,6 +345,13 @@ func (s *Storage) LoadAncillaryBeef(ctx context.Context, out *engine.Output) err
 	if out == nil {
 		return errors.New("storage: nil output")
 	}
+	hidden, err := s.hiddenFrom(ctx, out.Topic, &out.Outpoint)
+	if err != nil {
+		return err
+	}
+	if hidden {
+		return engine.ErrNotFound
+	}
 	if out.Beef == nil {
 		blob, err := s.db.Get(beefKey(&out.Outpoint.Txid), nil)
 		if err != nil {

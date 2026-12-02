@@ -1,0 +1,192 @@
+package storage
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/BSVanon/Anvil/internal/overlay/provenance"
+	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
+	"github.com/bsv-blockchain/go-sdk/chainhash"
+	"github.com/bsv-blockchain/go-sdk/transaction"
+	"github.com/syndtr/goleveldb/leveldb"
+)
+
+// InsertOutputs atomically writes each first-seen output, its ordinary
+// indexes, and any provenance/index sentinel required by the node's mode.
+func (s *Storage) InsertOutputs(
+	ctx context.Context,
+	topic string,
+	txid *chainhash.Hash,
+	outputs []uint32,
+	outpointsConsumed []*transaction.Outpoint,
+	beef *transaction.Beef,
+	ancillaryTxids []*chainhash.Hash,
+) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if txid == nil {
+		return errors.New("storage: nil txid")
+	}
+
+	ingress, ok := provenance.IngressFrom(ctx)
+	if !ok {
+		s.provenanceMu.RLock()
+		ingress = s.inboundDefault
+		s.provenanceMu.RUnlock()
+	}
+	protected := ingress == provenance.IngressMember
+	active := s.provenanceActive()
+
+	newVouts := make([]uint32, 0, len(outputs))
+	seen := make(map[uint32]struct{}, len(outputs))
+	for _, vout := range outputs {
+		if _, duplicate := seen[vout]; duplicate {
+			continue
+		}
+		seen[vout] = struct{}{}
+		op := &transaction.Outpoint{Txid: *txid, Index: vout}
+		exists, err := s.db.Has(outputKey(topic, op), nil)
+		if err != nil {
+			return fmt.Errorf("storage: check existing output: %w", err)
+		}
+		if !exists {
+			newVouts = append(newVouts, vout)
+		}
+	}
+	// A re-arrival cannot rewrite shared transaction data or change the
+	// first-seen output provenance.
+	if len(outputs) > 0 && len(newVouts) == 0 {
+		return nil
+	}
+
+	batch := new(leveldb.Batch)
+	if beef != nil {
+		bb, err := storableBeefBytes(beef)
+		if err != nil {
+			return fmt.Errorf("storage: serialise beef: %w", err)
+		}
+		batch.Put(beefKey(txid), bb)
+	}
+	if len(outpointsConsumed) > 0 {
+		buf := make([]byte, 0, 36*len(outpointsConsumed))
+		for _, op := range outpointsConsumed {
+			if op == nil {
+				return errors.New("storage: nil outpoint in outpointsConsumed")
+			}
+			buf = append(buf, op.Bytes()...)
+		}
+		batch.Put(txConsumedKey(txid), buf)
+	}
+	if len(ancillaryTxids) > 0 {
+		buf := make([]byte, 0, 32*len(ancillaryTxids))
+		for _, hash := range ancillaryTxids {
+			if hash == nil {
+				return errors.New("storage: nil hash in ancillaryTxids")
+			}
+			buf = append(buf, hash.CloneBytes()...)
+		}
+		batch.Put(ancillaryKey(txid), buf)
+	}
+
+	score := float64(s.now().Unix())
+	for _, vout := range newVouts {
+		op := &transaction.Outpoint{Txid: *txid, Index: vout}
+		rec := &record{
+			TxidHex: txid.String(), Index: vout, Topic: topic, Score: score,
+			MerkleState: uint8(engine.MerkleStateUnmined),
+		}
+		body, err := encodeRecord(rec)
+		if err != nil {
+			return fmt.Errorf("storage: encode record: %w", err)
+		}
+		batch.Put(outputKey(topic, op), body)
+		batch.Put(txidIndexKey(txid, topic, vout), nil)
+		batch.Put(topicIndexKey(topic, score, op), nil)
+		batch.Put(merkleIndexKey(topic, uint8(engine.MerkleStateUnmined), op), nil)
+		switch {
+		case protected:
+			batch.Put(protectedKey(topic, op), nil)
+		case active:
+			batch.Put(publicScoreKey(topic, score, op), nil)
+		}
+	}
+	if batch.Len() == 0 {
+		return nil
+	}
+	if err := s.db.Write(batch, nil); err != nil {
+		return fmt.Errorf("storage: write batch: %w", err)
+	}
+	if protected && len(newVouts) > 0 {
+		s.noteProtectedTopic(topic)
+	}
+	return nil
+}
+
+// DeleteOutput removes a record and all per-output provenance/index entries.
+func (s *Storage) DeleteOutput(ctx context.Context, outpoint *transaction.Outpoint, topic string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if outpoint == nil {
+		return errors.New("storage: nil outpoint")
+	}
+	rec, err := s.loadRecord(outpoint, &topic)
+	if err != nil {
+		if errors.Is(err, engine.ErrNotFound) {
+			return nil
+		}
+		return err
+	}
+	batch := new(leveldb.Batch)
+	batch.Delete(outputKey(topic, outpoint))
+	batch.Delete(txidIndexKey(&outpoint.Txid, topic, outpoint.Index))
+	if !rec.Spent {
+		batch.Delete(topicIndexKey(topic, rec.Score, outpoint))
+	}
+	batch.Delete(publicScoreKey(topic, rec.Score, outpoint))
+	batch.Delete(protectedKey(topic, outpoint))
+	batch.Delete(merkleIndexKey(topic, rec.MerkleState, outpoint))
+	if err := s.db.Write(batch, nil); err != nil {
+		return fmt.Errorf("storage: delete batch: %w", err)
+	}
+	return s.clearConsumers(topic, outpoint)
+}
+
+// MarkUTXOsAsSpent atomically updates each record and removes both unspent
+// score entries. Protected markers remain for the lifetime of the record.
+func (s *Storage) MarkUTXOsAsSpent(ctx context.Context, outpoints []*transaction.Outpoint, topic string, spendTxid *chainhash.Hash) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	for _, op := range outpoints {
+		if op == nil {
+			continue
+		}
+		rec, err := s.loadRecord(op, &topic)
+		if err != nil {
+			if errors.Is(err, engine.ErrNotFound) {
+				continue
+			}
+			return err
+		}
+		if rec.Spent {
+			continue
+		}
+		rec.Spent = true
+		rec.SpendingTxid = spendTxid
+		body, err := encodeRecord(rec)
+		if err != nil {
+			return fmt.Errorf("storage: encode record: %w", err)
+		}
+		batch := new(leveldb.Batch)
+		batch.Put(outputKey(topic, op), body)
+		batch.Delete(topicIndexKey(topic, rec.Score, op))
+		batch.Delete(publicScoreKey(topic, rec.Score, op))
+		if err := s.db.Write(batch, nil); err != nil {
+			return fmt.Errorf("storage: mark spent: %w", err)
+		}
+	}
+	return nil
+}

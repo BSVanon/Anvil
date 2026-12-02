@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -91,6 +92,10 @@ func (rt *nodeRuntime) wireOverlay() {
 		// once nodeWallet is ready. Until then, outbound advertising
 		// is dormant but inbound GASP routes are served normally.
 		anvilStore = anvilstorage.New(overlayDir.DB())
+		closedOverlay := len(sanitizeNamedPeers(cfg.Overlay.NamedPeers)) > 0
+		if err := anvilStore.InitializeProvenance(context.Background(), closedOverlay); err != nil {
+			log.Fatalf("initialize overlay provenance: %v", err)
+		}
 		shipStore = federation.NewSHIPStorage(overlayDir.DB())
 		slapStore = federation.NewSLAPStorage(overlayDir.DB())
 		v3Eng, err = v3engine.New(&v3engine.Config{

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/overlay/provenance"
 	"github.com/BSVanon/Anvil/internal/overlay/routeguard"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/gasp"
@@ -73,7 +74,8 @@ func (h *Handlers) RequestSyncResponse(w http.ResponseWriter, r *http.Request) {
 		req.Limit = maxGASPSyncOutputs
 	}
 	deadline := time.Now().Add(routeguard.JSONReadTimeout)
-	ctx, cancel := context.WithDeadline(readOnly(r), deadline)
+	publicCtx := provenance.WithRequester(readOnly(r), provenance.RequesterPublic)
+	ctx, cancel := context.WithDeadline(publicCtx, deadline)
 	defer cancel()
 	resp, err := h.Engine.ProvideForeignSyncResponse(ctx, &req, topic)
 	if err != nil {
@@ -144,7 +146,8 @@ func (h *Handlers) RequestForeignGASPNode(w http.ResponseWriter, r *http.Request
 		return
 	}
 	outpoint := &transaction.Outpoint{Txid: *req.Txid, Index: req.OutputIndex}
-	node, err := h.Engine.ProvideForeignGASPNode(readOnly(r), req.GraphID, outpoint, topic)
+	publicCtx := provenance.WithRequester(readOnly(r), provenance.RequesterPublic)
+	node, err := h.Engine.ProvideForeignGASPNode(publicCtx, req.GraphID, outpoint, topic)
 	if err != nil {
 		// Canonical contract: missing-output / not-found is a 404, not
 		// a 500. Two upstream sentinels can surface here:

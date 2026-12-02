@@ -67,7 +67,10 @@ func (s *Storage) deleteTopic(ctx context.Context, topic string, write func(*lev
 			return errDeleteTopicNoProgress
 		}
 	}
-	for _, family := range []string{prefixConsumer, prefixTopicIndex, prefixMerkleIndex, prefixApplied} {
+	for _, family := range []string{
+		prefixConsumer, prefixTopicIndex, prefixMerkleIndex, prefixApplied,
+		prefixProtected, prefixPublicScore,
+	} {
 		if err := s.deleteTopicPrefix(ctx, []byte(family+topic+":"), write); err != nil {
 			return fmt.Errorf("storage: sweep topic family: %w", err)
 		}

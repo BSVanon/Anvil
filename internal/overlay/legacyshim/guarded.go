@@ -10,6 +10,7 @@ import (
 
 	"github.com/BSVanon/Anvil/internal/beefnorm"
 	"github.com/BSVanon/Anvil/internal/beefscan"
+	"github.com/BSVanon/Anvil/internal/overlay/provenance"
 	"github.com/BSVanon/Anvil/internal/overlay/routeguard"
 	"github.com/BSVanon/Anvil/internal/publicerr"
 	"github.com/BSVanon/Anvil/internal/refusallog"
@@ -92,6 +93,7 @@ var errSubmitPanicked = publicerr.New("internal error while submitting")
 // not the end of the process. Once the engine returns, everything the submit
 // held from the guard is returned.
 func (s *Shim) runSubmit(ctx context.Context, g *guardedSubmit, beefBytes []byte, topics []string, onSteakReady engine.OnSteakReady) (out submitOutcome) {
+	ctx = provenance.WithIngress(ctx, provenance.IngressPublic)
 	defer func() {
 		if p := recover(); p != nil {
 			slog.Error("legacyshim: overlay engine panicked during /overlay/submit", "panic", p, "stack", string(debug.Stack()))
