@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 
+	"github.com/BSVanon/Anvil/internal/envelope"
 	"github.com/BSVanon/Anvil/internal/messaging"
 )
 
@@ -64,7 +65,7 @@ func (m *Manager) onHomeAck(sender string, raw json.RawMessage) error {
 }
 
 func (m *Manager) announcePrivateHomeAcks(target peerSendTarget, pacer *homeControlPacer) {
-	if !m.allowPeerSend(target.identity, sendHomeRecord) {
+	if !m.allowNonEnvelopePeerSend(target.identity, sendHomeRecord, envelope.EgressPublicOK) {
 		return
 	}
 	policy := m.messagingPolicySnapshot()

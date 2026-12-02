@@ -82,6 +82,19 @@ func allowEnvelopeEgress(floor envelope.EgressFloor, destination envelopeDestina
 	return destination == destinationMember || destination == destinationPrivateClass
 }
 
+// allowNonEnvelopeEgress is the complete provenance decision for application
+// families that remain unavailable to class peers. Existing per-path gates are
+// applied separately; this function only answers whether the item's stored
+// floor is compatible with the destination.
+func allowNonEnvelopeEgress(floor envelope.EgressFloor, destination envelopeDestination) bool {
+	return floor == envelope.EgressPublicOK || destination == destinationMember
+}
+
+func (m *Manager) allowNonEnvelopePeerSend(identity string, path sendPath, floor envelope.EgressFloor) bool {
+	destination, _ := m.destinationForPeer(identity)
+	return m.allowPeerSend(identity, path) && allowNonEnvelopeEgress(floor, destination)
+}
+
 func (m *Manager) originForPeer(identity string) envelope.Origin {
 	// In a closed mesh every admitted ingress is protected, including a class
 	// peer. This deliberately precedes the class exposure snapshot.
@@ -113,6 +126,9 @@ func (m *Manager) destinationForPeer(identity string) (envelopeDestination, *cla
 func (m *Manager) sendApplication(identity string, path sendPath, peer *auth.Peer, identityPK *ec.PublicKey, payload []byte) error {
 	if !m.allowPeerSend(identity, path) {
 		return errClassPeerReceiveOnly
+	}
+	if m.applicationWriteHook != nil {
+		m.applicationWriteHook(identity, path, payload)
 	}
 	return peer.ToPeer(context.Background(), payload, identityPK, 5000)
 }

@@ -131,7 +131,12 @@ func TestOnACMEChallengeRejectsMalformedPayload(t *testing.T) {
 // reaches a connected peer's onACMEChallenge/hook, and that an
 // unreachable (zero-peer) manager returns 0 rather than erroring.
 func TestBroadcastACMEChallengeReachesConnectedPeer(t *testing.T) {
-	mgrB := NewManager(ManagerConfig{Wallet: wallet.NewTestWalletForRandomKey(t)})
+	memberKey, err := ec.NewPrivateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	memberIdentity := hex.EncodeToString(memberKey.PubKey().Compressed())
+	mgrB := NewManager(ManagerConfig{Wallet: wallet.NewTestWallet(t, memberKey)})
 	defer mgrB.Stop()
 
 	received := make(chan ACMEChallengePayload, 1)
@@ -143,7 +148,7 @@ func TestBroadcastACMEChallengeReachesConnectedPeer(t *testing.T) {
 	defer ts.Close()
 	wsURL := "ws" + ts.URL[len("http"):]
 
-	mgrA := NewManager(ManagerConfig{Wallet: wallet.NewTestWalletForRandomKey(t)})
+	mgrA := NewManager(ManagerConfig{Wallet: wallet.NewTestWalletForRandomKey(t), AllowedPeers: []string{memberIdentity}})
 	defer mgrA.Stop()
 
 	if sent := mgrA.BroadcastACMEChallenge("nobody+http-01", []byte("x"), time.Now().Add(time.Minute)); sent != 0 {

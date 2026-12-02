@@ -3,6 +3,8 @@ package gossip
 import (
 	"sync"
 	"time"
+
+	"github.com/BSVanon/Anvil/internal/envelope"
 )
 
 const (
@@ -61,7 +63,7 @@ func (m *Manager) allowUnstoredRelay() bool {
 // policy-compatible targets ForwardMessage uses. Called only for forwards onMsgForward (handlers_msg.go)
 // decided to relay, per the "Forward received" table; this function does not
 // itself re-check Home or any budget.
-func (m *Manager) relayMessageForward(senderPKHex string, fwd MsgForwardPayload) {
+func (m *Manager) relayMessageForward(senderPKHex string, fwd MsgForwardPayload, floors ...envelope.EgressFloor) {
 	if relayForwardTestHook != nil {
 		relayForwardTestHook(m, senderPKHex, fwd)
 		return
@@ -70,5 +72,9 @@ func (m *Manager) relayMessageForward(senderPKHex string, fwd MsgForwardPayload)
 	if err != nil {
 		return
 	}
-	m.sendPayloadToTargets(payload, m.selectedForwardPeers(fwd.Message.Recipient, senderPKHex), sendMessage)
+	floor := envelope.EgressPublicOK
+	if len(floors) > 0 {
+		floor = floors[0]
+	}
+	m.sendPayloadToTargetsWithFloor(payload, m.selectedForwardPeers(fwd.Message.Recipient, senderPKHex), sendMessage, floor)
 }

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/envelope"
 	sdk "github.com/bsv-blockchain/go-sdk/wallet"
 )
 
@@ -133,7 +134,7 @@ func (m *Manager) broadcastSlashWarning(target string, reason SlashReason, evide
 	}
 
 	for _, peer := range recipients {
-		if !m.allowPeerSend(peer.identity, sendSlash) {
+		if !m.allowNonEnvelopePeerSend(peer.identity, sendSlash, envelope.EgressPublicOK) {
 			continue
 		}
 		_ = m.sendApplication(peer.identity, sendSlash, peer.peer, peer.identityPK, payload)

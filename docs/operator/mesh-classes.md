@@ -104,8 +104,19 @@ If you relay another network's public feed through a class and intend that
 feed to continue to public peers, set `exposure = "public"`. The default is
 private, so omitting it protects data first received through that class.
 
-This release applies class sending and exposure only to gossip envelopes.
-SHIP, messagebox, mesh transactions, PEX, and GASP/SLAP are not covered yet.
+This release enforces the closed-data floor for gossip envelopes, SHIP
+directory sync and forwarding, messagebox forwarding and relay, dormant mesh
+transactions, and peer-exchange candidates; ACME challenges, slash warnings,
+and private-home records retain their existing member-only or non-relaying
+boundaries. GASP/SLAP is not covered yet.
+
+An untagged pre-upgrade SHIP entry is withheld from open peers until its first
+post-upgrade arrival records a floor, normally within the 45-minute
+re-announcement interval; entries never re-announced are pruned after six
+hours. For the same SHIP identity and domain, a public arrival promotes a
+protected entry, while a protected arrival never downgrades a public entry.
+A message received from a member is not forwarded or relayed to an open
+peer, even when that peer is advertised as the recipient's home.
 
 Origin tags are local metadata and never cross the wire. During a rolling
 upgrade, a v3.8.0 node can still relay protected data under its old rules.

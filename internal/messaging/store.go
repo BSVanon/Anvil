@@ -1,7 +1,6 @@
 package messaging
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -9,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/envelope"
 	"github.com/BSVanon/Anvil/internal/store"
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 	"github.com/syndtr/goleveldb/leveldb"
@@ -57,6 +57,8 @@ type StoredMessage struct {
 	// means "use ReceivedAt", which is both every older record's
 	// real value and the default for a record stored at ttl_seconds.
 	ExpiryBase int64 `json:"-"`
+	// EgressFloor is local storage metadata and must never enter Message.
+	EgressFloor envelope.EgressFloor `json:"-"`
 }
 
 type diskRecord struct {
@@ -68,6 +70,8 @@ type diskRecord struct {
 	// read/write sites treat that as "equals ReceivedAt" uniformly, so
 	// old records keep their original expiry with no migration.
 	ExpiryBase int64 `json:"expiryBase,omitempty"`
+	// Absent on pre-upgrade records; decoding maps zero to members_only.
+	EgressFloor envelope.EgressFloor `json:"egressFloor,omitempty"`
 }
 
 type Options struct {
@@ -156,11 +160,14 @@ func (s *Store) prepareSend(msg *Message, originNode string) (string, *StoredMes
 		return "", nil, err
 	}
 	msg.MessageID = id
-	record := &StoredMessage{Message: *msg, AttestedBy: "local", ReceivedAt: s.now().Unix()}
+	record := &StoredMessage{
+		Message: *msg, AttestedBy: "local", ReceivedAt: s.now().Unix(),
+		EgressFloor: envelope.EgressPublicOK,
+	}
 	return id, record, nil
 }
 
-func (s *Store) Deliver(msg *Message, attestedBy string) (bool, error) {
+func (s *Store) Deliver(msg *Message, attestedBy string, floors ...envelope.EgressFloor) (bool, error) {
 	if err := ValidateForwardMessage(msg); err != nil {
 		return false, err
 	}
@@ -169,6 +176,7 @@ func (s *Store) Deliver(msg *Message, attestedBy string) (bool, error) {
 	stored.Recipient = strings.ToLower(stored.Recipient)
 	record := &StoredMessage{
 		Message: stored, AttestedBy: strings.ToLower(attestedBy), ReceivedAt: s.now().Unix(),
+		EgressFloor: deliveredFloor(floors),
 	}
 	return s.insertAndNotify(record)
 }
@@ -372,22 +380,4 @@ func parseCompressedKey(value string) (*ec.PublicKey, error) {
 		return nil, ErrInvalidRecipient
 	}
 	return ec.PublicKeyFromBytes(b)
-}
-
-func encodeRecord(record *StoredMessage) ([]byte, error) {
-	return json.Marshal(diskRecord{
-		Message: record.Message, AttestedBy: record.AttestedBy,
-		ReceivedAt: record.ReceivedAt, ExpiryBase: record.ExpiryBase,
-	})
-}
-
-func decodeRecord(data []byte) (*StoredMessage, error) {
-	var record diskRecord
-	if err := json.Unmarshal(data, &record); err != nil {
-		return nil, err
-	}
-	return &StoredMessage{
-		Message: record.Message, AttestedBy: record.AttestedBy,
-		ReceivedAt: record.ReceivedAt, ExpiryBase: record.ExpiryBase,
-	}, nil
 }

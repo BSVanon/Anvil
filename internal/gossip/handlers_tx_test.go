@@ -6,16 +6,23 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/BSVanon/Anvil/internal/envelope"
 )
 
 // mockMempool implements the gossip.Mempool interface for testing.
 type mockMempool struct {
 	mu  sync.RWMutex
-	txs map[string][]byte
+	txs map[string]mockTxEntry
+}
+
+type mockTxEntry struct {
+	raw   []byte
+	floor envelope.EgressFloor
 }
 
 func newMockMempool() *mockMempool {
-	return &mockMempool{txs: make(map[string][]byte)}
+	return &mockMempool{txs: make(map[string]mockTxEntry)}
 }
 
 func (m *mockMempool) Has(txid string) bool {
@@ -28,16 +35,30 @@ func (m *mockMempool) Has(txid string) bool {
 func (m *mockMempool) Get(txid string) []byte {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	return m.txs[txid]
+	return m.txs[txid].raw
 }
 
 func (m *mockMempool) Add(txid string, raw []byte) bool {
+	return m.AddWithFloor(txid, raw, envelope.EgressPublicOK)
+}
+
+func (m *mockMempool) GetWithFloor(txid string) ([]byte, envelope.EgressFloor, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	entry, ok := m.txs[txid]
+	if !ok {
+		return nil, envelope.EgressMembersOnly, false
+	}
+	return entry.raw, entry.floor, true
+}
+
+func (m *mockMempool) AddWithFloor(txid string, raw []byte, floor envelope.EgressFloor) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if _, exists := m.txs[txid]; exists {
 		return false
 	}
-	m.txs[txid] = raw
+	m.txs[txid] = mockTxEntry{raw: raw, floor: floor}
 	return true
 }
 

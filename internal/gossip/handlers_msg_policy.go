@@ -22,6 +22,7 @@ import (
 	"errors"
 	"strings"
 
+	"github.com/BSVanon/Anvil/internal/envelope"
 	"github.com/BSVanon/Anvil/internal/messaging"
 )
 
@@ -150,10 +151,14 @@ type forwardDeliveryOutcome struct {
 // reproduces the exact original behaviour for that case, without
 // consulting the Home resolver at all (the original code had no such
 // concept).
-func (m *Manager) deliverForward(msg *messaging.Message, attestedBy string) forwardDeliveryOutcome {
+func (m *Manager) deliverForward(msg *messaging.Message, attestedBy string, floors ...envelope.EgressFloor) forwardDeliveryOutcome {
+	floor := envelope.EgressPublicOK
+	if len(floors) > 0 {
+		floor = floors[0]
+	}
 	policy := m.messagingPolicySnapshot()
 	if policy.ForwardCopyTTLSeconds == nil {
-		return m.deliverLegacyForward(msg, attestedBy)
+		return m.deliverLegacyForward(msg, attestedBy, floor)
 	}
 	res, err := homeResolverOrDefault(policy).Resolve(msg.Recipient)
 	if err != nil {
@@ -161,17 +166,17 @@ func (m *Manager) deliverForward(msg *messaging.Message, attestedBy string) forw
 		res = messaging.Resolution{State: messaging.Unadvertised}
 	}
 	if res.State == messaging.Home {
-		return m.deliverHomeForward(msg, attestedBy, res.HasOtherHost)
+		return m.deliverHomeForward(msg, attestedBy, res.HasOtherHost, floor)
 	}
-	return m.deliverNonHomeForward(msg, attestedBy, *policy.ForwardCopyTTLSeconds)
+	return m.deliverNonHomeForward(msg, attestedBy, *policy.ForwardCopyTTLSeconds, floor)
 }
 
 // deliverLegacyForward is the original (no Home-policy) contract: store
 // unconditionally via Deliver (ttl_seconds) and relay unconditionally on
 // success, falling back to the bounded relay on a quota rejection. Only
 // reachable when messaging privacy was never wired (see deliverForward).
-func (m *Manager) deliverLegacyForward(msg *messaging.Message, attestedBy string) forwardDeliveryOutcome {
-	ok, err := m.msgStore.Deliver(msg, attestedBy)
+func (m *Manager) deliverLegacyForward(msg *messaging.Message, attestedBy string, floor envelope.EgressFloor) forwardDeliveryOutcome {
+	ok, err := m.msgStore.Deliver(msg, attestedBy, floor)
 	if err != nil {
 		if isQuotaErr(err) {
 			m.logMessageQuotaDrop(err)
@@ -204,8 +209,8 @@ func (m *Manager) deliverLegacyForward(msg *messaging.Message, attestedBy string
 //     on every such retry — unbounded, and bypassing allowUnstoredRelay
 //     entirely, contradicting this file's own header and the relay
 //     bound above.
-func (m *Manager) deliverHomeForward(msg *messaging.Message, attestedBy string, hasOtherHost bool) forwardDeliveryOutcome {
-	ok, err := m.msgStore.Deliver(msg, attestedBy)
+func (m *Manager) deliverHomeForward(msg *messaging.Message, attestedBy string, hasOtherHost bool, floor envelope.EgressFloor) forwardDeliveryOutcome {
+	ok, err := m.msgStore.Deliver(msg, attestedBy, floor)
 	if err != nil {
 		if isQuotaErr(err) {
 			m.logMessageQuotaDrop(err)
@@ -226,11 +231,11 @@ func (m *Manager) deliverHomeForward(msg *messaging.Message, attestedBy string, 
 // relay either way — bounded by allowUnstoredRelay whenever this node
 // holds no local copy to fall back on. ttl is the caller's already
 // resolved (non-nil) forward_copy_ttl.
-func (m *Manager) deliverNonHomeForward(msg *messaging.Message, attestedBy string, ttl int64) forwardDeliveryOutcome {
+func (m *Manager) deliverNonHomeForward(msg *messaging.Message, attestedBy string, ttl int64, floor envelope.EgressFloor) forwardDeliveryOutcome {
 	if ttl <= 0 {
 		return forwardDeliveryOutcome{relay: m.allowUnstoredRelay()}
 	}
-	ok, err := m.msgStore.DeliverCopy(msg, attestedBy, ttl)
+	ok, err := m.msgStore.DeliverCopy(msg, attestedBy, ttl, floor)
 	if err != nil {
 		if isQuotaErr(err) {
 			m.logMessageQuotaDrop(err)

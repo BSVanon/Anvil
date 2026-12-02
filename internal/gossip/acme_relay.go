@@ -17,6 +17,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/envelope"
 	"github.com/bsv-blockchain/go-sdk/auth"
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 )
@@ -173,7 +174,7 @@ func (m *Manager) BroadcastACMEChallenge(key string, value []byte, expires time.
 			continue
 		}
 		identityHex := fmt.Sprintf("%x", peer.IdentityPK.Compressed())
-		if !m.allowlist.allows(identityHex) || !m.allowPeerSend(identityHex, sendACME) {
+		if !m.allowlist.isMember(identityHex) || !m.allowNonEnvelopePeerSend(identityHex, sendACME, envelope.EgressPublicOK) {
 			continue
 		}
 		eligible = append(eligible, acmeChallengeEligiblePeer{conn: peer.Peer, id: peer.IdentityPK, identity: identityHex})
@@ -186,7 +187,7 @@ func (m *Manager) BroadcastACMEChallenge(key string, value []byte, expires time.
 	for _, p := range eligible {
 		go func(p acmeChallengeEligiblePeer) {
 			defer wg.Done()
-			if !m.allowPeerSend(p.identity, sendACME) {
+			if !m.allowNonEnvelopePeerSend(p.identity, sendACME, envelope.EgressPublicOK) {
 				return
 			}
 			if err := m.sendApplication(p.identity, sendACME, p.conn, p.id, payload); err == nil {

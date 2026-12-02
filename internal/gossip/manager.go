@@ -72,8 +72,9 @@ type Manager struct {
 	seenOwners map[string]*forwardSeenOwner
 
 	// callback for new envelopes from the mesh
-	onEnvelope    func(*envelope.Envelope)
-	establishHook func(*MeshPeer) // test-only synchronization point after authentication
+	onEnvelope           func(*envelope.Envelope)
+	establishHook        func(*MeshPeer)                                      // test-only synchronization point after authentication
+	applicationWriteHook func(identity string, path sendPath, payload []byte) // test-only observation at the central writer
 
 	// overlay directory for SHIP gossip (nil = SHIP sync disabled)
 	overlayDir        OverlayDirectory

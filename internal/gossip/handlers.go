@@ -37,7 +37,7 @@ func (m *Manager) onSHIPSync(senderPK string, raw json.RawMessage) error {
 		return nil
 	}
 	m.shipReceived.Add(1)
-	added, forward := m.storeAndSelectSHIP(sp.Peers)
+	added, forward := m.storeAndSelectSHIP(sp.Peers, m.originForPeer(senderPK))
 	if added > 0 {
 		m.logger.Info("SHIP sync received", "from", truncate(senderPK), "added", added)
 	}
@@ -169,8 +169,6 @@ func (m *Manager) onDataAfterClassRate(senderPK string, raw json.RawMessage, cou
 	if classPeer && countClass {
 		m.recordClassAccepted(senderPK)
 	}
-	m.observePeerAdvert(env)
-
 	effectiveOrigin := origin
 	if m.store != nil {
 		if err := m.store.IngestFrom(env, origin); err != nil {
@@ -183,6 +181,7 @@ func (m *Manager) onDataAfterClassRate(senderPK string, raw json.RawMessage, cou
 			}
 		}
 	}
+	m.observePeerAdvert(env, effectiveOrigin.Floor)
 
 	m.IncrReceived()
 

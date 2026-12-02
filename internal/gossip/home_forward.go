@@ -5,6 +5,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/BSVanon/Anvil/internal/envelope"
 	"github.com/BSVanon/Anvil/internal/messaging"
 	"github.com/bsv-blockchain/go-sdk/auth"
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
@@ -106,9 +107,13 @@ func (m *Manager) forEachTargetConcurrent(targets []peerSendTarget, fn func(peer
 }
 
 func (m *Manager) sendPayloadToTargets(payload []byte, targets []peerSendTarget, path sendPath) int {
+	return m.sendPayloadToTargetsWithFloor(payload, targets, path, envelope.EgressPublicOK)
+}
+
+func (m *Manager) sendPayloadToTargetsWithFloor(payload []byte, targets []peerSendTarget, path sendPath, floor envelope.EgressFloor) int {
 	var sent atomic.Int64
 	m.forEachTargetConcurrent(targets, func(target peerSendTarget) {
-		if !m.allowPeerSend(target.identity, path) {
+		if !m.allowNonEnvelopePeerSend(target.identity, path, floor) {
 			return
 		}
 		if m.sendApplication(target.identity, path, target.peer, target.identityPK, payload) == nil {

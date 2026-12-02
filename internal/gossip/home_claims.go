@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/envelope"
 	"github.com/bsv-blockchain/go-sdk/auth"
 
 	"github.com/BSVanon/Anvil/internal/messaging"
@@ -88,7 +89,7 @@ func (m *Manager) announcePrivateHomes(peer *auth.Peer) {
 }
 
 func (m *Manager) announcePrivateHomesToTarget(target peerSendTarget) {
-	if !m.allowPeerSend(target.identity, sendHomeRecord) {
+	if !m.allowNonEnvelopePeerSend(target.identity, sendHomeRecord, envelope.EgressPublicOK) {
 		return
 	}
 	policy := m.messagingPolicySnapshot()
@@ -163,7 +164,7 @@ func (m *Manager) ResyncPrivateHomes() {
 }
 
 func (m *Manager) sendHomeStatus(target peerSendTarget, applied []HomeApplied) error {
-	if !m.allowPeerSend(target.identity, sendHomeRecord) {
+	if !m.allowNonEnvelopePeerSend(target.identity, sendHomeRecord, envelope.EgressPublicOK) {
 		return nil
 	}
 	payload, err := Encode(MsgHomeStatus, HomeStatusPayload{Version: privateHomeProtocolVersion, Applied: applied})

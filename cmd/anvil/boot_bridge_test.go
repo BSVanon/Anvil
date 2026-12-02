@@ -32,15 +32,31 @@ func TestBridgePeerClassProcesses(t *testing.T) {
 	b := newBootNode(t, "member-b", "")
 	g := newBootNode(t, "gateway", "")
 	p := newBootNode(t, "public", "")
+	gatewayHTTPSListen := freeLoopbackAddress(t)
+	gatewayHTTPListen := freeLoopbackAddress(t)
+	memberSourceKey, _ := ec.NewPrivateKey()
+	memberSourceIdentity := fmt.Sprintf("%x", memberSourceKey.PubKey().Compressed())
 	hostileKey, _ := ec.NewPrivateKey()
 	hostileIdentity := fmt.Sprintf("%x", hostileKey.PubKey().Compressed())
 
-	a.rewriteConfig(t, func(config string) string { return insertMeshValues(t, config, []string{allowedPeersLine(g.identity)}) })
-	b.rewriteConfig(t, func(config string) string { return insertMeshValues(t, config, []string{allowedPeersLine(g.identity)}) })
+	a.rewriteConfig(t, func(config string) string {
+		config = insertMeshValues(t, config, []string{allowedPeersLine(g.identity)})
+		return setOrInsertConfigValue(t, config, "messaging", "private_homes", "true")
+	})
+	b.rewriteConfig(t, func(config string) string {
+		config = insertMeshValues(t, config, []string{allowedPeersLine(g.identity)})
+		return setOrInsertConfigValue(t, config, "messaging", "private_homes", "true")
+	})
 	g.rewriteConfig(t, func(config string) string {
 		config = replaceConfigValue(t, config, "mesh", "unlisted", "true")
 		config = replaceMeshSeedList(t, config, "ws://"+a.meshListen, "ws://"+b.meshListen)
-		config = insertMeshValues(t, config, []string{allowedPeersLine(a.identity, b.identity)})
+		config = insertMeshValues(t, config, []string{allowedPeersLine(a.identity, b.identity, g.identity, memberSourceIdentity)})
+		config = setOrInsertConfigValue(t, config, "messaging", "private_homes", "true")
+		config = replaceConfigValue(t, config, "gateway", "enabled", "true")
+		config = setOrInsertConfigValue(t, config, "gateway", "api_host", `"gateway.test"`)
+		config = setOrInsertConfigValue(t, config, "gateway", "https_listen", fmt.Sprintf("%q", gatewayHTTPSListen))
+		config = setOrInsertConfigValue(t, config, "gateway", "http_listen", fmt.Sprintf("%q", gatewayHTTPListen))
+		config = setOrInsertConfigValue(t, config, "gateway", "acme_accept_tos", "false")
 		return config + fmt.Sprintf(`
 
 [[mesh.classes]]
@@ -81,13 +97,23 @@ rate_burst = 50
 		t.Fatalf("gateway ingested %d off-topic class envelopes", count)
 	}
 
-	assertPublicNodeReceivedNothing(t, p, a.identity, b.identity, g.identity)
+	memberSource := connectBridgeMember(t, g, memberSourceKey)
+	memberSource.sendApplicationState(t, a.identity, g.identity)
+	memberSource.sendEnvelope(t, "bridge:on:state-barrier", `{"kind":"closed-state-created"}`)
+	waitForBridge(t, 15*time.Second, func() bool {
+		return nodeTopicCount(b, "bridge:on:state-barrier") == 1 &&
+			strings.Contains(g.output.String(), "slash warning received") && bridgeACMEStateExists(g)
+	}, a, b, g, p)
+
+	assertPublicNodeReceivedNothing(t, p, a.identity, b.identity, g.identity, memberSourceIdentity)
 	assertNodeDoesNotListIdentity(t, p, "/mesh/nodes", g.identity)
 	assertNodeDoesNotListIdentity(t, p, "/mesh/status", g.identity)
 	assertCountsOnly(t, g, "/mesh/nodes", "nodes")
 	assertCountsOnly(t, g, "/mesh/status", "peer_list")
 	assertCountsOnly(t, g, "/stats", "peer_list")
 	assertCountsOnly(t, g, "/status", "recent_connections")
+	b.stop(t)
+	assertClosedApplicationStateCreated(t, b)
 	assertPublicApplicationStateEmpty(t, p)
 }
 

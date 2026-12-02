@@ -12,6 +12,7 @@ import (
 
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 
+	"github.com/BSVanon/Anvil/internal/envelope"
 	"github.com/BSVanon/Anvil/internal/messaging"
 )
 
@@ -163,7 +164,7 @@ func (m *Manager) ForwardMessage(msg *messaging.Message) int {
 		return 0
 	}
 
-	return m.sendPayloadToTargets(payload, m.selectedForwardPeers(msg.Recipient, ""), sendMessage)
+	return m.sendPayloadToTargetsWithFloor(payload, m.selectedForwardPeers(msg.Recipient, ""), sendMessage, envelope.EgressPublicOK)
 }
 
 func (m *Manager) signedForwardPayload(msg *messaging.Message) MsgForwardPayload {
@@ -279,6 +280,7 @@ func (m *Manager) onMsgForward(senderPKHex string, raw json.RawMessage) error {
 	// this branch is unreachable there — this closes it regardless. A
 	// node WITH a store applies the "Forward received" table via
 	// deliverForward (handlers_msg_policy.go).
+	floor := m.originForPeer(senderPKHex).Floor
 	relay := m.msgStore == nil && m.allowUnstoredRelay()
 	clearSeen := false
 	if m.msgStore != nil {
@@ -286,14 +288,14 @@ func (m *Manager) onMsgForward(senderPKHex string, raw json.RawMessage) error {
 		if fwd.OriginNode != "" {
 			attestedBy = strings.ToLower(fwd.OriginNode)
 		}
-		outcome := m.deliverForward(msg, attestedBy)
+		outcome := m.deliverForward(msg, attestedBy, floor)
 		relay = outcome.relay
 		clearSeen = outcome.clearSeen
 	}
 	m.finishForwardSeen(dedup, seenOwner, clearSeen)
 
 	if relay {
-		m.relayMessageForward(senderPKHex, fwd)
+		m.relayMessageForward(senderPKHex, fwd, floor)
 	}
 
 	return nil

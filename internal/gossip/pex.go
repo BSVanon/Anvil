@@ -105,7 +105,7 @@ func validateAdvertiseURL(raw string) error {
 
 // observePeerAdvert is called only after the envelope signature validates.
 // Its local payload shape intentionally avoids a dependency on internal/feeds.
-func (m *Manager) observePeerAdvert(env *envelope.Envelope) {
+func (m *Manager) observePeerAdvert(env *envelope.Envelope, floors ...envelope.EgressFloor) {
 	if m.pex == nil || !m.pex.enabled || env.Topic != "mesh:heartbeat" || m.peerUnlisted(env.Pubkey) {
 		return
 	}
@@ -117,6 +117,14 @@ func (m *Manager) observePeerAdvert(env *envelope.Envelope) {
 	}
 	identity := normalizeIdentity(env.Pubkey)
 	if identity == "" || identity == m.localIdentity || validateAdvertiseURL(heartbeat.MeshURL) != nil {
+		return
+	}
+	floor := envelope.EgressPublicOK
+	if len(floors) > 0 {
+		floor = floors[0]
+	}
+	destination, _ := m.destinationForPeer(identity)
+	if !allowNonEnvelopeEgress(floor, destination) {
 		return
 	}
 	advertisedAt := time.Unix(env.Timestamp, 0)

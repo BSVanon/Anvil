@@ -1,6 +1,9 @@
 package gossip
 
-import "github.com/bsv-blockchain/go-sdk/auth"
+import (
+	"github.com/BSVanon/Anvil/internal/envelope"
+	"github.com/bsv-blockchain/go-sdk/auth"
+)
 
 // requestCatchUp asks a peer for recent envelopes on topics this node cares about.
 func (m *Manager) requestCatchUp(peer *auth.Peer, identity string) {
@@ -43,7 +46,7 @@ func (m *Manager) announceInterests(peer *auth.Peer, identity string) error {
 	if err := m.sendControl(peer, nil, interestControl(topics)); err != nil {
 		return err
 	}
-	if m.allowPeerSend(identity, sendHomeRecord) {
+	if m.allowNonEnvelopePeerSend(identity, sendHomeRecord, envelope.EgressPublicOK) {
 		go m.announcePrivateHomes(peer)
 	}
 	return nil
@@ -63,20 +66,10 @@ func (m *Manager) interestAnnouncement(identity string) TopicsPayload {
 
 // announceSHIP sends all local SHIP registrations to one admitted peer.
 func (m *Manager) announceSHIP(peer *auth.Peer, identity string) {
-	if m.overlayDir == nil || !m.allowPeerSend(identity, sendSHIP) || m.unlisted && !m.allowlist.isMember(identity) {
+	if m.overlayDir == nil || !m.allowNonEnvelopePeerSend(identity, sendSHIP, envelope.EgressPublicOK) || m.unlisted && !m.allowlist.isMember(identity) {
 		return
 	}
-	var peers []SHIPPeerInfo
-	m.overlayDir.ForEachSHIP(func(identity, domain, nodeName, version, topic string) bool {
-		canonical, ok := canonicalIdentity(identity)
-		if !ok || m.PeerIsUnlisted(canonical) {
-			return true
-		}
-		peers = append(peers, SHIPPeerInfo{
-			IdentityPub: canonical, Domain: domain, NodeName: nodeName, Version: version, Topic: topic,
-		})
-		return true
-	})
+	peers := m.selectSHIPForDestination(m.allSHIPEgressEntries(false), identity)
 	if len(peers) == 0 {
 		return
 	}
@@ -92,24 +85,8 @@ func (m *Manager) ReannounceToAll() {
 	if m.overlayDir == nil {
 		return
 	}
-	var peers []SHIPPeerInfo
-	m.overlayDir.ForEachSHIP(func(identity, domain, nodeName, version, topic string) bool {
-		canonical, ok := canonicalIdentity(identity)
-		if !ok {
-			return true
-		}
-		if _, isLocal := m.localPubkeys[canonical]; isLocal {
-			peers = append(peers, SHIPPeerInfo{
-				IdentityPub: canonical, Domain: domain, NodeName: nodeName, Version: version, Topic: topic,
-			})
-		}
-		return true
-	})
-	if len(peers) == 0 {
-		return
-	}
-	payload, err := Encode(MsgSHIPSync, SHIPSyncPayload{Peers: peers})
-	if err != nil {
+	entries := m.allSHIPEgressEntries(true)
+	if len(entries) == 0 {
 		return
 	}
 	targets := m.admittedPeers("")
@@ -117,7 +94,12 @@ func (m *Manager) ReannounceToAll() {
 		targets = m.memberSendPeers("")
 	}
 	for _, peer := range targets {
-		if !m.allowPeerSend(peer.identity, sendSHIP) {
+		peers := m.selectSHIPForDestination(entries, peer.identity)
+		if len(peers) == 0 {
+			continue
+		}
+		payload, err := Encode(MsgSHIPSync, SHIPSyncPayload{Peers: peers})
+		if err != nil {
 			continue
 		}
 		_ = m.sendApplication(peer.identity, sendSHIP, peer.peer, peer.identityPK, payload)

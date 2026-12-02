@@ -3,6 +3,8 @@ package gossip
 import (
 	"strings"
 	"time"
+
+	"github.com/BSVanon/Anvil/internal/envelope"
 )
 
 // defaultSHIPForwardWindow bounds how often this node relays one SHIP entry.
@@ -12,9 +14,13 @@ const defaultSHIPForwardWindow = 10 * time.Minute
 
 const maxSHIPForwarded = 10000 // matches the default cap for the other gossip dedup sets
 
-func (m *Manager) storeAndSelectSHIP(entries []SHIPPeerInfo) (int, []SHIPPeerInfo) {
+func (m *Manager) storeAndSelectSHIP(entries []SHIPPeerInfo, origins ...envelope.Origin) (int, []SHIPPeerInfo) {
 	m.presenceMu.RLock()
 	defer m.presenceMu.RUnlock()
+	origin := envelope.MemberOrigin()
+	if len(origins) > 0 {
+		origin = origins[0]
+	}
 
 	added := 0
 	forward := make([]SHIPPeerInfo, 0, len(entries))
@@ -30,9 +36,13 @@ func (m *Manager) storeAndSelectSHIP(entries []SHIPPeerInfo) (int, []SHIPPeerInf
 		entry.IdentityPub = canonical
 		// The directory refresh happens for every valid arrival, even when the
 		// forwarding window suppresses that entry on this pass.
-		if err := m.overlayDir.AddSHIPPeerFromGossip(
-			canonical, entry.Domain, entry.NodeName, entry.Version, entry.Topic,
-		); err == nil {
+		var err error
+		if directory, ok := m.overlayDir.(shipOriginDirectory); ok {
+			err = directory.AddSHIPPeerFromGossipOrigin(canonical, entry.Domain, entry.NodeName, entry.Version, entry.Topic, origin)
+		} else {
+			err = m.overlayDir.AddSHIPPeerFromGossip(canonical, entry.Domain, entry.NodeName, entry.Version, entry.Topic)
+		}
+		if err == nil {
 			added++
 			if m.markSHIPForwarded(entry, now) {
 				forward = append(forward, entry)
@@ -54,21 +64,8 @@ func (m *Manager) forwardSHIPToAll(senderPK string, payload SHIPSyncPayload) {
 	m.presenceMu.RLock()
 	defer m.presenceMu.RUnlock()
 
-	canonical := make([]SHIPPeerInfo, 0, len(payload.Peers))
-	for _, entry := range payload.Peers {
-		identity, ok := canonicalIdentity(entry.IdentityPub)
-		if !ok || m.peerUnlisted(identity) {
-			continue
-		}
-		entry.IdentityPub = identity
-		canonical = append(canonical, entry)
-	}
-	if len(canonical) == 0 {
-		return
-	}
-	payload.Peers = canonical
-	encoded, err := Encode(MsgSHIPSync, payload)
-	if err != nil {
+	entries := m.forwardedSHIPEgressEntries(payload.Peers)
+	if len(entries) == 0 {
 		return
 	}
 	targets := m.admittedPeers(senderPK)
@@ -76,7 +73,12 @@ func (m *Manager) forwardSHIPToAll(senderPK string, payload SHIPSyncPayload) {
 		targets = m.memberSendPeers(senderPK)
 	}
 	for _, peer := range targets {
-		if !m.allowPeerSend(peer.identity, sendSHIP) {
+		selected := m.selectSHIPForDestination(entries, peer.identity)
+		if len(selected) == 0 {
+			continue
+		}
+		encoded, err := Encode(MsgSHIPSync, SHIPSyncPayload{Peers: selected})
+		if err != nil {
 			continue
 		}
 		_ = m.sendApplication(peer.identity, sendSHIP, peer.peer, peer.identityPK, encoded)

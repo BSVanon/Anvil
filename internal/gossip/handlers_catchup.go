@@ -53,13 +53,17 @@ func (m *Manager) onDataResponseAfterClassRate(senderPKHex string, senderPK *ec.
 				continue
 			}
 		}
-		m.observePeerAdvert(env)
 		lastValid = env
+		effectiveOrigin := origin
 		if m.store != nil {
-			if err := m.store.IngestFrom(env, origin); err == nil && env.Topic == "anvil:catalog" && env.Durable {
-				m.store.DeduplicateDurable(env)
+			if err := m.store.IngestFrom(env, origin); err == nil {
+				effectiveOrigin = m.store.OriginFor(env)
+				if env.Topic == "anvil:catalog" && env.Durable {
+					m.store.DeduplicateDurable(env)
+				}
 			}
 		}
+		m.observePeerAdvert(env, effectiveOrigin.Floor)
 		if presenceLocked {
 			m.presenceMu.RUnlock()
 		}

@@ -11,6 +11,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 
+	"github.com/BSVanon/Anvil/internal/envelope"
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 )
 
@@ -46,7 +47,7 @@ func (m *Manager) onTxAnnounce(senderPKHex string, senderPK *ec.PublicKey, raw j
 		return nil
 	}
 
-	if peer, ok := m.admittedPeer(senderPKHex); ok && m.allowPeerSend(senderPKHex, sendTransaction) {
+	if peer, ok := m.admittedPeer(senderPKHex); ok && m.allowNonEnvelopePeerSend(senderPKHex, sendTransaction, m.originForPeer(senderPKHex).Floor) {
 		_ = m.sendApplication(senderPKHex, sendTransaction, peer.peer, senderPK, payload)
 	}
 
@@ -68,7 +69,7 @@ func (m *Manager) onTxRequest(senderPKHex string, senderPK *ec.PublicKey, raw js
 	if m.txMempool == nil {
 		return nil
 	}
-	rawTx := m.txMempool.Get(req.TxID)
+	rawTx, floor, _ := m.txMempool.GetWithFloor(req.TxID)
 	if rawTx == nil {
 		return nil // don't have it
 	}
@@ -82,7 +83,7 @@ func (m *Manager) onTxRequest(senderPKHex string, senderPK *ec.PublicKey, raw js
 		return nil
 	}
 
-	if peer, ok := m.admittedPeer(senderPKHex); ok && m.allowPeerSend(senderPKHex, sendTransaction) {
+	if peer, ok := m.admittedPeer(senderPKHex); ok && m.allowNonEnvelopePeerSend(senderPKHex, sendTransaction, floor) {
 		_ = m.sendApplication(senderPKHex, sendTransaction, peer.peer, senderPK, payload)
 	}
 
@@ -107,7 +108,7 @@ func (m *Manager) onTxResponse(senderPKHex string, raw json.RawMessage) error {
 
 	// Store in local mempool
 	if m.txMempool != nil {
-		if !m.txMempool.Add(resp.TxID, rawTx) {
+		if !m.txMempool.AddWithFloor(resp.TxID, rawTx, m.originForPeer(senderPKHex).Floor) {
 			return nil // already had it
 		}
 	}
@@ -120,14 +121,14 @@ func (m *Manager) onTxResponse(senderPKHex string, raw json.RawMessage) error {
 	}
 
 	// Re-announce to other peers (flood-fill)
-	m.AnnounceTx(resp.TxID, len(rawTx), senderPKHex)
+	m.AnnounceTx(resp.TxID, len(rawTx), senderPKHex, m.originForPeer(senderPKHex).Floor)
 
 	return nil
 }
 
 // AnnounceTx announces a txid to all mesh peers, excluding the source.
 // Called when a tx is received via API, mempool monitor, or another peer.
-func (m *Manager) AnnounceTx(txid string, size int, excludePK string) {
+func (m *Manager) AnnounceTx(txid string, size int, excludePK string, floors ...envelope.EgressFloor) {
 	// Mark as seen so we don't re-process our own announcement
 	seenKey := "tx:" + txid
 	m.seenMu.Lock()
@@ -141,9 +142,17 @@ func (m *Manager) AnnounceTx(txid string, size int, excludePK string) {
 	if err != nil {
 		return
 	}
+	floor := envelope.EgressPublicOK
+	if len(floors) > 0 {
+		floor = floors[0]
+	} else if m.txMempool != nil {
+		if _, storedFloor, ok := m.txMempool.GetWithFloor(txid); ok {
+			floor = storedFloor
+		}
+	}
 
 	for _, peer := range m.admittedPeers(excludePK) {
-		if !m.allowPeerSend(peer.identity, sendTransaction) {
+		if !m.allowNonEnvelopePeerSend(peer.identity, sendTransaction, floor) {
 			continue
 		}
 		_ = m.sendApplication(peer.identity, sendTransaction, peer.peer, peer.identityPK, payload)
@@ -165,7 +174,8 @@ func (m *Manager) TxRelayStats() map[string]interface{} {
 type Mempool interface {
 	Has(txid string) bool
 	Get(txid string) []byte
-	Add(txid string, raw []byte) bool
+	GetWithFloor(txid string) ([]byte, envelope.EgressFloor, bool)
+	AddWithFloor(txid string, raw []byte, floor envelope.EgressFloor) bool
 	Count() int
 }
 
@@ -178,6 +188,8 @@ type TxRelayMempool struct {
 		Has(string) bool
 		Get(string) ([]byte, bool)
 		Add(string, []byte) error
+		GetWithFloor(string) ([]byte, envelope.EgressFloor, bool)
+		AddFrom(string, []byte, envelope.EgressFloor) error
 		Count() int
 	}
 }
@@ -187,6 +199,8 @@ func NewTxRelayMempool(m interface {
 	Has(string) bool
 	Get(string) ([]byte, bool)
 	Add(string, []byte) error
+	GetWithFloor(string) ([]byte, envelope.EgressFloor, bool)
+	AddFrom(string, []byte, envelope.EgressFloor) error
 	Count() int
 }) *TxRelayMempool {
 	return &TxRelayMempool{inner: m}
@@ -197,7 +211,10 @@ func (a *TxRelayMempool) Get(txid string) []byte {
 	raw, _ := a.inner.Get(txid)
 	return raw
 }
-func (a *TxRelayMempool) Add(txid string, raw []byte) bool {
-	return a.inner.Add(txid, raw) == nil // true = new, false = duplicate
+func (a *TxRelayMempool) GetWithFloor(txid string) ([]byte, envelope.EgressFloor, bool) {
+	return a.inner.GetWithFloor(txid)
+}
+func (a *TxRelayMempool) AddWithFloor(txid string, raw []byte, floor envelope.EgressFloor) bool {
+	return a.inner.AddFrom(txid, raw, floor) == nil // true = new, false = duplicate
 }
 func (a *TxRelayMempool) Count() int { return a.inner.Count() }

@@ -25,6 +25,8 @@ package messaging
 import (
 	"errors"
 	"strings"
+
+	"github.com/BSVanon/Anvil/internal/envelope"
 )
 
 // expiryBaseFor computes the "ex:" index timestamp for a record received
@@ -78,7 +80,7 @@ func (s *Store) SendElsewhere(msg *Message, originNode string, ttlSeconds int64,
 // validating exactly as Deliver does. ttlSeconds is normally the node's
 // configured forward_copy_ttl. Deliver itself remains the Home row's
 // path, since a Home delivery always keeps the full ttl_seconds.
-func (s *Store) DeliverCopy(msg *Message, attestedBy string, ttlSeconds int64) (bool, error) {
+func (s *Store) DeliverCopy(msg *Message, attestedBy string, ttlSeconds int64, floors ...envelope.EgressFloor) (bool, error) {
 	if err := ValidateForwardMessage(msg); err != nil {
 		return false, err
 	}
@@ -87,10 +89,11 @@ func (s *Store) DeliverCopy(msg *Message, attestedBy string, ttlSeconds int64) (
 	stored.Recipient = strings.ToLower(stored.Recipient)
 	receivedAt := s.now().Unix()
 	record := &StoredMessage{
-		Message:    stored,
-		AttestedBy: strings.ToLower(attestedBy),
-		ReceivedAt: receivedAt,
-		ExpiryBase: expiryBaseFor(receivedAt, ttlSeconds, s.opts.TTLSeconds),
+		Message:     stored,
+		AttestedBy:  strings.ToLower(attestedBy),
+		ReceivedAt:  receivedAt,
+		ExpiryBase:  expiryBaseFor(receivedAt, ttlSeconds, s.opts.TTLSeconds),
+		EgressFloor: deliveredFloor(floors),
 	}
 	return s.insertAndNotify(record)
 }
