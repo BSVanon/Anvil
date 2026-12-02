@@ -120,12 +120,7 @@ type Server struct {
 	proofRefreshInterval time.Duration
 	admin                *adminState
 	adminMux             *http.ServeMux
-}
-
-// HealthCheck is a named subsystem health probe; an empty result is healthy.
-type HealthCheck struct {
-	Name  string
-	Check func() string
+	memberGASP           MemberGASPConfig
 }
 
 // ServerConfig holds all parameters for NewServer.
@@ -202,6 +197,7 @@ type ServerConfig struct {
 	CertificateGate    CertificateAdmission
 	SpentChecker       spentChecker
 	SpentRatePerMin    int
+	MemberGASP         MemberGASPConfig
 	Admin              AdminConfig
 }
 
@@ -312,6 +308,7 @@ func NewServer(cfg ServerConfig) *Server {
 		spentTimeout:         defaultSpentHandlerTimeout,
 		sseHeartbeat:         sseHeartbeat,
 		proofRefreshInterval: proofRefresh,
+		memberGASP:           cfg.MemberGASP.normalized(),
 		admin:                newAdminState(cfg.Admin),
 	}
 	s.adminMux = s.buildAdminMux()
@@ -375,13 +372,6 @@ func (s *Server) Mux() *http.ServeMux { return s.mux }
 
 func (s *Server) RequireAuth(next http.HandlerFunc) http.HandlerFunc {
 	return s.requireAuth(next)
-}
-
-// RegisterHealthCheck adds a subsystem health probe that is evaluated on
-// every /status request. The check function returns a warning string if
-// the subsystem is degraded, or "" if healthy.
-func (s *Server) RegisterHealthCheck(name string, check func() string) {
-	s.healthChecks = append(s.healthChecks, HealthCheck{Name: name, Check: check})
 }
 
 // CorsWrap adds CORS headers to a handler. Exported for use by overlay engine.

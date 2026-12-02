@@ -45,6 +45,8 @@ type brc31SessionLookup struct {
 // at most maxSessionsPerSource sessions and the node at most maxSessions.
 type brc31SessionManager struct {
 	inner                *auth.DefaultSessionManager
+	memberAllowed        map[string]struct{}
+	memberProofs         map[string]string
 	pendingTTL           time.Duration
 	maxSessions          int
 	maxSessionsPerSource int
@@ -60,6 +62,23 @@ type brc31SessionManager struct {
 	stop           chan struct{}
 	done           chan struct{}
 	stopped        sync.Once
+}
+
+func (m *brc31SessionManager) managedSessionCopy(session *auth.PeerSession) *auth.PeerSession {
+	if session == nil {
+		return nil
+	}
+	managed := *session
+	return &managed
+}
+
+func (m *brc31SessionManager) setAllowedMembers(allowed []string) {
+	m.memberAllowed = make(map[string]struct{}, len(allowed))
+	for _, raw := range allowed {
+		if key := normalizedMemberKey(raw); key != "" {
+			m.memberAllowed[key] = struct{}{}
+		}
+	}
 }
 
 func newBRC31SessionManager(pendingTTL time.Duration, maxSessions int, perSource ...int) *brc31SessionManager {
@@ -82,6 +101,8 @@ func newBRC31SessionManager(pendingTTL time.Duration, maxSessions int, perSource
 		maxSessions:          maxSessions,
 		maxSessionsPerSource: maxPerSource,
 		sessions:             make(map[string]*brc31SessionEntry),
+		memberAllowed:        make(map[string]struct{}),
+		memberProofs:         make(map[string]string),
 		sources:              make(map[string]*brc31SourceSessions),
 		bindings:             make(map[string]*brc31SourceBinding),
 		stop:                 make(chan struct{}),
@@ -102,17 +123,18 @@ func (m *brc31SessionManager) AddSession(session *auth.PeerSession) error {
 	if session == nil || session.SessionNonce == "" {
 		return errors.New("invalid session: sessionNonce is required to add a session")
 	}
+	managed := m.managedSessionCopy(session)
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if current := m.sessions[session.SessionNonce]; current != nil {
+	if current := m.sessions[managed.SessionNonce]; current != nil {
 		m.removeLocked(current)
 	}
-	source := m.takeSourceBindingLocked(session.PeerIdentityKey, session.PeerNonce, time.Now())
+	source := m.takeSourceBindingLocked(managed.PeerIdentityKey, managed.PeerNonce, time.Now())
 	m.makeRoomLocked(source)
-	if err := m.inner.AddSession(session); err != nil {
+	if err := m.inner.AddSession(managed); err != nil {
 		return err
 	}
-	m.addLocked(session, source)
+	m.addLocked(managed, source)
 	return nil
 }
 
@@ -120,29 +142,40 @@ func (m *brc31SessionManager) UpdateSession(session *auth.PeerSession) {
 	if session == nil || session.SessionNonce == "" {
 		return
 	}
+	managed := m.managedSessionCopy(session)
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	entry := m.sessions[session.SessionNonce]
+	m.updateLocked(managed)
+}
+
+func (m *brc31SessionManager) updateLocked(managed *auth.PeerSession) {
+	entry := m.sessions[managed.SessionNonce]
 	if entry == nil {
 		return
 	}
-	m.inner.UpdateSession(session)
-	entry.session = session
+	m.inner.UpdateSession(managed)
+	entry.session = managed
 	// The SDK writes the session's identity before it calls UpdateSession, on
 	// this goroutine; keep the copy readers compare under mu.
-	entry.identity = brc31IdentityOf(session)
+	entry.identity = brc31IdentityOf(managed)
 	m.recent.MoveToFront(entry.recent)
 	entry.sourceIndex.recent.MoveToFront(entry.sourceRecent)
 	switch {
-	case session.IsAuthenticated && entry.pending:
+	case managed.IsAuthenticated && entry.pending:
 		m.deletePendingLocked(entry)
-	case !session.IsAuthenticated && !entry.pending:
+	case !managed.IsAuthenticated && !entry.pending:
 		m.addPendingLocked(entry)
 	}
 }
 
 func (m *brc31SessionManager) GetSession(identifier string) (*auth.PeerSession, error) {
-	return m.inner.GetSession(identifier)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	session, err := m.inner.GetSession(identifier)
+	if err != nil {
+		return nil, err
+	}
+	return m.managedSessionCopy(session), nil
 }
 
 func (m *brc31SessionManager) RemoveSession(session *auth.PeerSession) {
@@ -211,6 +244,7 @@ func (m *brc31SessionManager) removeLocked(entry *brc31SessionEntry) {
 	}
 	m.inner.RemoveSession(entry.session)
 	delete(m.sessions, entry.nonce)
+	delete(m.memberProofs, entry.nonce)
 	if entry.pending {
 		m.deletePendingLocked(entry)
 	}

@@ -47,38 +47,40 @@ func brc31TxRoute(jsonBody bool) brc31BodyRoute {
 // with every method pattern recorded while building the authenticated sub-mux,
 // so a new authenticated route cannot silently inherit the fallback cap.
 var brc31BodyRoutes = map[string]brc31BodyRoute{
-	"POST /.well-known/auth":          brc31JSONRoute(maxBRC31HandshakeBody),
-	"POST /sendMessage":               brc31JSONRoute(maxSendMessageBody),
-	"POST /listMessages":              brc31JSONRoute(maxMessageboxJSONBody),
-	"POST /acknowledgeMessage":        brc31JSONRoute(maxMessageboxJSONBody),
-	"POST /messages/session":          brc31JSONRoute(maxBRC31DefaultBody),
-	"POST /messages/home":             brc31JSONRoute(maxPrivateHomeBody),
-	"GET /messages/home":              brc31JSONRoute(maxBRC31DefaultBody),
-	"POST /gateway/sites":             brc31JSONRoute(gateway.MaxRegistrationBody),
-	"DELETE /gateway/sites/{domain}":  brc31JSONRoute(maxBRC31DefaultBody),
-	"GET /admin/node":                 brc31JSONRoute(maxBRC31DefaultBody),
-	"GET /admin/settings":             brc31JSONRoute(maxBRC31DefaultBody),
-	"PATCH /admin/settings":           brc31JSONRoute(maxAdminJSONBody),
-	"POST /admin/restart":             brc31JSONRoute(maxAdminJSONBody),
-	"GET /admin/sites":                brc31JSONRoute(maxBRC31DefaultBody),
-	"POST /admin/sites":               brc31JSONRoute(maxAdminJSONBody),
-	"DELETE /admin/sites/{entry}":     brc31JSONRoute(maxAdminJSONBody),
-	"PUT /admin/sites/{entry}/pin":    brc31JSONRoute(maxAdminJSONBody),
-	"DELETE /admin/sites/{entry}/pin": brc31JSONRoute(maxAdminJSONBody),
-	"GET /admin/peers":                brc31JSONRoute(maxBRC31DefaultBody),
-	"POST /admin/peers":               brc31JSONRoute(maxAdminJSONBody),
-	"DELETE /admin/peers":             brc31JSONRoute(maxAdminJSONBody),
-	"DELETE /admin/peers/{identity}":  brc31JSONRoute(maxAdminJSONBody),
-	"GET /admin/upgrade":              brc31JSONRoute(maxBRC31DefaultBody),
-	"PATCH /admin/upgrade":            brc31JSONRoute(maxAdminJSONBody),
-	"GET /admin/doctor":               brc31JSONRoute(maxBRC31DefaultBody),
-	"GET /admin/topics":               brc31JSONRoute(maxBRC31DefaultBody),
-	"PUT /admin/topics/{manager}":     brc31JSONRoute(maxBRC31DefaultBody),
-	"DELETE /admin/topics/{manager}":  brc31JSONRoute(maxBRC31DefaultBody),
-	"PUT /admin/tx/{txid}":            brc31TxRoute(false),
-	"POST /admin/tx":                  brc31TxRoute(true),
-	"GET /admin/tx/{txid}":            brc31JSONRoute(maxBRC31DefaultBody),
-	"GET /admin/tx":                   brc31JSONRoute(maxBRC31DefaultBody),
+	"POST /.well-known/auth":              brc31JSONRoute(maxBRC31HandshakeBody),
+	"POST /sendMessage":                   brc31JSONRoute(maxSendMessageBody),
+	"POST /listMessages":                  brc31JSONRoute(maxMessageboxJSONBody),
+	"POST /acknowledgeMessage":            brc31JSONRoute(maxMessageboxJSONBody),
+	"POST /messages/session":              brc31JSONRoute(maxBRC31DefaultBody),
+	"POST /member/requestSyncResponse":    brc31JSONRoute(routeguard.GASPRoute.MaxBody),
+	"POST /member/requestForeignGASPNode": brc31JSONRoute(routeguard.GASPRoute.MaxBody),
+	"POST /messages/home":                 brc31JSONRoute(maxPrivateHomeBody),
+	"GET /messages/home":                  brc31JSONRoute(maxBRC31DefaultBody),
+	"POST /gateway/sites":                 brc31JSONRoute(gateway.MaxRegistrationBody),
+	"DELETE /gateway/sites/{domain}":      brc31JSONRoute(maxBRC31DefaultBody),
+	"GET /admin/node":                     brc31JSONRoute(maxBRC31DefaultBody),
+	"GET /admin/settings":                 brc31JSONRoute(maxBRC31DefaultBody),
+	"PATCH /admin/settings":               brc31JSONRoute(maxAdminJSONBody),
+	"POST /admin/restart":                 brc31JSONRoute(maxAdminJSONBody),
+	"GET /admin/sites":                    brc31JSONRoute(maxBRC31DefaultBody),
+	"POST /admin/sites":                   brc31JSONRoute(maxAdminJSONBody),
+	"DELETE /admin/sites/{entry}":         brc31JSONRoute(maxAdminJSONBody),
+	"PUT /admin/sites/{entry}/pin":        brc31JSONRoute(maxAdminJSONBody),
+	"DELETE /admin/sites/{entry}/pin":     brc31JSONRoute(maxAdminJSONBody),
+	"GET /admin/peers":                    brc31JSONRoute(maxBRC31DefaultBody),
+	"POST /admin/peers":                   brc31JSONRoute(maxAdminJSONBody),
+	"DELETE /admin/peers":                 brc31JSONRoute(maxAdminJSONBody),
+	"DELETE /admin/peers/{identity}":      brc31JSONRoute(maxAdminJSONBody),
+	"GET /admin/upgrade":                  brc31JSONRoute(maxBRC31DefaultBody),
+	"PATCH /admin/upgrade":                brc31JSONRoute(maxAdminJSONBody),
+	"GET /admin/doctor":                   brc31JSONRoute(maxBRC31DefaultBody),
+	"GET /admin/topics":                   brc31JSONRoute(maxBRC31DefaultBody),
+	"PUT /admin/topics/{manager}":         brc31JSONRoute(maxBRC31DefaultBody),
+	"DELETE /admin/topics/{manager}":      brc31JSONRoute(maxBRC31DefaultBody),
+	"PUT /admin/tx/{txid}":                brc31TxRoute(false),
+	"POST /admin/tx":                      brc31TxRoute(true),
+	"GET /admin/tx/{txid}":                brc31JSONRoute(maxBRC31DefaultBody),
+	"GET /admin/tx":                       brc31JSONRoute(maxBRC31DefaultBody),
 }
 
 func brc31RouteFor(mux *http.ServeMux, r *http.Request) brc31BodyRoute {
@@ -139,8 +141,44 @@ func (s *Server) boundBRC31Body(mux *http.ServeMux, next http.Handler) http.Hand
 			return
 		}
 		defer done()
+		proof, candidate := emptyMemberCertificateProof(r, body)
+		if candidate {
+			body = s.normalizeEmptyCertificateResponseForSDK(r, body)
+			r.Body = io.NopCloser(bytes.NewReader(body))
+			r.ContentLength = int64(len(body))
+			observed := &brc31ResponseStatus{ResponseWriter: w}
+			next.ServeHTTP(observed, r)
+			if observed.successful() && s.brc31Sessions != nil {
+				s.brc31Sessions.proveAllowedMember(proof.sessionNonce, proof.identity)
+			}
+			return
+		}
+		r = r.WithContext(routeguard.WithResponseTicket(r.Context(), ticket))
 		next.ServeHTTP(w, r)
 	})
+}
+
+type brc31ResponseStatus struct {
+	http.ResponseWriter
+	status int
+}
+
+func (w *brc31ResponseStatus) WriteHeader(status int) {
+	if w.status == 0 {
+		w.status = status
+	}
+	w.ResponseWriter.WriteHeader(status)
+}
+
+func (w *brc31ResponseStatus) Write(body []byte) (int, error) {
+	if w.status == 0 {
+		w.status = http.StatusOK
+	}
+	return w.ResponseWriter.Write(body)
+}
+
+func (w *brc31ResponseStatus) successful() bool {
+	return w.status >= http.StatusOK && w.status < http.StatusMultipleChoices
 }
 
 func (s *Server) writeBRC31BodyError(w http.ResponseWriter, err error) {

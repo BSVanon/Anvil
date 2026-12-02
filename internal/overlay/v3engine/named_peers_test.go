@@ -42,12 +42,9 @@ func (s *namedPeerServer) hitCount() int {
 	return len(s.paths)
 }
 
-// namedPeersSyncConfiguration mirrors the named_peers branch of
-// buildSyncConfiguration in cmd/anvil/federation_loops.go: every topic the
-// engine hosts gets SyncConfigurationPeers seeded with namedPeers instead of
-// SHIP-lookup discovery. Reproduced here rather than imported -- cmd/anvil
-// is package main -- so this test drives the real engine.StartGASPSync
-// behaviour for that exact shape.
+// namedPeersSyncConfiguration builds the upstream engine shape Anvil must
+// avoid in named-peer mode. If these peers reach StartGASPSync, the engine
+// contacts them directly without BRC-31 authentication.
 func namedPeersSyncConfiguration(eng *engine.Engine, namedPeers []string) map[string]engine.SyncConfiguration {
 	out := map[string]engine.SyncConfiguration{}
 	for name := range eng.ListTopicManagers() {
@@ -56,19 +53,16 @@ func namedPeersSyncConfiguration(eng *engine.Engine, namedPeers []string) map[st
 	return out
 }
 
-// TestNamedPeers_GASPSyncTargetsOnlyNamedPeers proves that once
-// SyncConfiguration is shaped the way [overlay] named_peers requires (every
-// topic forced to SyncConfigurationPeers; see buildSyncConfiguration),
-// engine.StartGASPSync's peer catch-up (syncWithPeer ->
+// TestNamedPeers_GASPSyncTargetsOnlyNamedPeers proves that when
+// SyncConfiguration contains named peers, engine.StartGASPSync's peer catch-up (syncWithPeer ->
 // NewOverlayGASPRemote, go-overlay-services v1.3.1 engine.go:1117-1139)
-// contacts every named peer -- and, because no topic is
+// contacts every one -- and, because no topic is
 // SyncConfigurationSHIP, never runs discoverSHIPPeers (engine.go:
 // 1016-1066, the only caller of LookupResolver.Query) at all.
 // LookupResolver is deliberately left nil: discoverSHIPPeers would panic on
 // a nil resolver if that code path were still reachable, so StartGASPSync
-// returning cleanly is itself part of the proof that lookup federation
-// (the same SHIP-lookup mechanism) is architecturally unreachable in this
-// mode, not merely unused on this run.
+// returning cleanly proves the engine would own these direct syncs if Anvil
+// did not deliberately give it peerless SyncConfigurationPeers entries.
 func TestNamedPeers_GASPSyncTargetsOnlyNamedPeers(t *testing.T) {
 	peerA := newNamedPeerServer(t)
 	peerB := newNamedPeerServer(t)

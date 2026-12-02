@@ -30,6 +30,11 @@ type Storage struct {
 	// provenanceBatchHook is test-only and runs after a durable migration or
 	// activation batch. Returning an error simulates a crash between batches.
 	provenanceBatchHook func(phase string, processed int) error
+
+	// These node-size backfill seams are test-only. Production uses the bounded
+	// default batch size and has no hook.
+	nodeSizeBackfillRecordsPerBatch int
+	nodeSizeBackfillBatchHook       func(processed int) error
 }
 
 // New constructs a Storage around db. InitializeProvenance is deliberately a

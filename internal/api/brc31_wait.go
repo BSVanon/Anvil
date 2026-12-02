@@ -120,6 +120,9 @@ func (s *Server) waitForBRC31Certificate(w http.ResponseWriter, r *http.Request)
 		writeBRC31AuthenticationFailed(w, r)
 		return false
 	}
+	if isMemberGASPRoute(r.URL.Path) && s.brc31Sessions.isProvenMember(r.Header.Get(brc104.HeaderYourNonce), identity.ToDERHex()) {
+		return true
+	}
 	if lookup.state == brc31SessionAuthenticated {
 		return true
 	}

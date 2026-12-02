@@ -258,6 +258,23 @@ does not publish its own SHIP/SLAP advertisements. The built-in header-fallback
 peer is also suppressed; explicitly configured `[bsv] header_fallback_peers`
 still apply.
 
+Named-peer GASP sync authenticates with the node wallet and calls the peer's
+`/member/requestSyncResponse` and `/member/requestForeignGASPNode` routes. The
+peer admits that identity only when it appears in the peer's
+`[mesh] allowed_peers`. A peer that does not implement the member routes may
+return 404, in which case that run retries the canonical GASP routes for rolling
+upgrade compatibility. Authentication and membership refusals never fall back:
+401 is recorded as `ERR_GASP_MEMBER_UNAUTHORIZED` and 403 as
+`ERR_GASP_MEMBER_FORBIDDEN`. `anvil doctor` reports the peer URL and stable code
+through its authenticated operator probe; public `/status` does not expose
+per-peer URLs or refusal details.
+
+Configure both lists together. A non-empty `named_peers` with an empty
+`allowed_peers` is accepted for rolling configuration changes, but startup and
+`anvil doctor` and the authenticated admin API warn that named peers cannot
+receive protected outputs. Public `/status` does not reveal this membership
+configuration.
+
 `allowed_peers` bounds which identities can be reached, but it does not narrow
 message forwarding among those admitted peers. Use `[messaging] forward_peers`
 for that additional filter. When `[messaging] private_homes = true`, routing is

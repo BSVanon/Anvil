@@ -68,31 +68,6 @@ func (s *Storage) UpdateConsumedBy(
 	return nil
 }
 
-// UpdateTransactionBEEF overwrites the BEEF blob stored for a txid.
-func (s *Storage) UpdateTransactionBEEF(
-	ctx context.Context,
-	txid *chainhash.Hash,
-	beef *transaction.Beef,
-) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if txid == nil {
-		return errors.New("storage: nil txid")
-	}
-	if beef == nil {
-		return s.db.Delete(beefKey(txid), nil)
-	}
-	body, err := storableBeefBytes(beef)
-	if err != nil {
-		return fmt.Errorf("storage: serialise beef: %w", err)
-	}
-	if err := s.db.Put(beefKey(txid), body, nil); err != nil {
-		return fmt.Errorf("storage: put beef: %w", err)
-	}
-	return nil
-}
-
 // UpdateOutputBlockHeight stamps the block height/index onto an output's
 // record. Does not change MerkleState — that transitions via
 // ReconcileMerkleRoot which knows whether the merkle root matched.

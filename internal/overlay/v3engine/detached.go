@@ -2,6 +2,7 @@ package v3engine
 
 import (
 	"context"
+	"errors"
 
 	"github.com/BSVanon/Anvil/internal/overlay/overlayctx"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
@@ -147,6 +148,14 @@ func (s detachedStorage) ReconcileMerkleRoot(ctx context.Context, topic string, 
 // LoadAncillaryBeef implements engine.Storage as a read (see reading).
 func (s detachedStorage) LoadAncillaryBeef(ctx context.Context, output *engine.Output) error {
 	return s.inner.LoadAncillaryBeef(reading(ctx), output)
+}
+
+func (s detachedStorage) GASPNodeSize(ctx context.Context, txid *chainhash.Hash) (int64, int64, error) {
+	sizer, ok := s.inner.(gaspNodeSizer)
+	if !ok {
+		return 0, 0, errors.New("GASP node size metadata unavailable")
+	}
+	return sizer.GASPNodeSize(reading(ctx), txid)
 }
 
 // detachedLookup passes the five notification callbacks to inner with the

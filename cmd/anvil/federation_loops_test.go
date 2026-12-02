@@ -222,14 +222,9 @@ func newSyncConfigTestEngine(topicNames []string, shipTrackers, slapTrackers []s
 	})
 }
 
-// TestBuildSyncConfiguration_NamedPeersForcesEveryTopicToPeers is the
-// mutation check for [overlay] named_peers' GASP-sync requirement: when
-// namedPeers is non-empty, EVERY topic the engine hosts -- including
-// tm_ship and tm_slap, not just arbitrary data topics -- gets
-// SyncConfigurationPeers seeded with exactly namedPeers, never the
-// bootstrap SHIPTrackers/SLAPTrackers and never go-sdk's
-// DEFAULT_SLAP_TRACKERS fallback.
-func TestBuildSyncConfiguration_NamedPeersForcesEveryTopicToPeers(t *testing.T) {
+// TestBuildSyncConfiguration_NamedPeersLeavesEnginePeerless proves the engine
+// cannot double-sync the peers owned by Anvil's authenticated loop.
+func TestBuildSyncConfiguration_NamedPeersLeavesEnginePeerless(t *testing.T) {
 	eng := newSyncConfigTestEngine(
 		[]string{"tm_ship", "tm_slap", "tm_uhrp"},
 		[]string{"https://bootstrap-ship.example"},
@@ -250,8 +245,8 @@ func TestBuildSyncConfiguration_NamedPeersForcesEveryTopicToPeers(t *testing.T) 
 		if cfg.Type != engine.SyncConfigurationPeers {
 			t.Errorf("topic %q: Type = %v, want SyncConfigurationPeers", name, cfg.Type)
 		}
-		if !reflect.DeepEqual(cfg.Peers, namedPeers) {
-			t.Errorf("topic %q: Peers = %v, want %v (bootstrap trackers must not be merged in)", name, cfg.Peers, namedPeers)
+		if len(cfg.Peers) != 0 {
+			t.Errorf("topic %q: Peers = %v, want none (named peers are owned by Anvil's member loop)", name, cfg.Peers)
 		}
 	}
 }

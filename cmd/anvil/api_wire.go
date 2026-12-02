@@ -2,6 +2,7 @@ package main
 
 import (
 	"log"
+	"net/http"
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/api"
@@ -18,7 +19,7 @@ func (rt *nodeRuntime) wireAPI() {
 	syncer, mpool, v3Handlers, legacyShim := rt.syncer, rt.mpool, rt.v3Handlers, rt.legacyShim
 	proofFetcher, txFolder, providers, msgStore := rt.proofFetcher, rt.txFolder, rt.providers, rt.msgStore
 	messagingPolicy, spends := rt.messagingPolicy, rt.spends
-	certGate, certWatch, verifierWallet := rt.certGate, rt.certWatch, rt.verifierWallet
+	certGate, certWatch, verifierWallet, gaspTracker := rt.certGate, rt.certWatch, rt.verifierWallet, rt.gaspTracker
 	spentRoute := newSpentRouteWiring(cfg.Spent, spends, logger)
 	paymentSatoshis, payeeScriptHex, err := wireX402Payment(cfg.API, cfg.Identity.WIF, nodeWallet)
 	if err != nil {
@@ -37,6 +38,14 @@ func (rt *nodeRuntime) wireAPI() {
 	certificateAPI := wireAPICertificateGate(cfg, certGate, logger)
 	contentCacheMaxBytes := cfg.Content.CacheMaxBytes
 	contentCacheTTL, contentFetchTimeout := contentOperationalOptions(cfg.Content)
+	memberGASP := api.MemberGASPConfig{}
+	if v3Handlers != nil {
+		memberGASP = api.MemberGASPConfig{
+			SyncResponse: http.HandlerFunc(v3Handlers.MemberRequestSyncResponse),
+			ForeignNode:  http.HandlerFunc(v3Handlers.MemberRequestForeignGASPNode),
+			AllowedPeers: cfg.Mesh.AllowedPeers,
+		}
+	}
 	srv := api.NewServer(api.ServerConfig{
 		HeaderStore:            headerStore,
 		ProofStore:             proofStore,
@@ -129,6 +138,7 @@ func (rt *nodeRuntime) wireAPI() {
 		CertificateGate:      certificateAPI,
 		SpentChecker:         spentRoute.checker,
 		SpentRatePerMin:      spentRoute.ratePerMin,
+		MemberGASP:           memberGASP,
 		SigningKey:           identityPrivKey,
 		Wallet:               verifierWallet,
 		HeaderLookup: func(height int) string {
@@ -216,6 +226,14 @@ func (rt *nodeRuntime) wireAPI() {
 			}
 			return ""
 		})
+	}
+	if namedPeers := sanitizeNamedPeers(cfg.Overlay.NamedPeers); len(namedPeers) > 0 {
+		srv.RegisterOperatorHealthCheck("overlay_member_sync", func() string {
+			return memberGASPHealthWarning(namedPeers, cfg.Mesh.AllowedPeers, nil)
+		})
+		if gaspTracker != nil {
+			srv.RegisterOperatorHealthCheck("overlay_member_peer", gaspTracker.PeerRefusalWarning)
+		}
 	}
 
 	go func() {

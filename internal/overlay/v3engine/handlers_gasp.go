@@ -51,6 +51,16 @@ const (
 // Returns 400 on malformed body, 400 on missing topic, 500 on engine
 // errors.
 func (h *Handlers) RequestSyncResponse(w http.ResponseWriter, r *http.Request) {
+	h.requestSyncResponse(w, r, provenance.RequesterPublic)
+}
+
+// MemberRequestSyncResponse serves the canonical GASP response body to a
+// caller whose BRC-31 identity has already passed the API server's member gate.
+func (h *Handlers) MemberRequestSyncResponse(w http.ResponseWriter, r *http.Request) {
+	h.memberRequestSyncResponse(w, r)
+}
+
+func (h *Handlers) requestSyncResponse(w http.ResponseWriter, r *http.Request, requester provenance.Requester) {
 	if r.Method != http.MethodPost {
 		writeError(w, http.StatusMethodNotAllowed, "POST required")
 		return
@@ -74,8 +84,8 @@ func (h *Handlers) RequestSyncResponse(w http.ResponseWriter, r *http.Request) {
 		req.Limit = maxGASPSyncOutputs
 	}
 	deadline := time.Now().Add(routeguard.JSONReadTimeout)
-	publicCtx := provenance.WithRequester(readOnly(r), provenance.RequesterPublic)
-	ctx, cancel := context.WithDeadline(publicCtx, deadline)
+	requesterCtx := provenance.WithRequester(readOnly(r), requester)
+	ctx, cancel := context.WithDeadline(requesterCtx, deadline)
 	defer cancel()
 	resp, err := h.Engine.ProvideForeignSyncResponse(ctx, &req, topic)
 	if err != nil {
@@ -118,6 +128,16 @@ func (h *Handlers) RequestSyncResponse(w http.ResponseWriter, r *http.Request) {
 // output (engine.ErrMissingOutput | engine.ErrNotFound), 500 on other
 // engine errors.
 func (h *Handlers) RequestForeignGASPNode(w http.ResponseWriter, r *http.Request) {
+	h.requestForeignGASPNode(w, r, provenance.RequesterPublic)
+}
+
+// MemberRequestForeignGASPNode serves a canonical GASP node to a caller whose
+// BRC-31 identity has already passed the API server's member gate.
+func (h *Handlers) MemberRequestForeignGASPNode(w http.ResponseWriter, r *http.Request) {
+	h.requestForeignGASPNode(w, r, provenance.RequesterMember)
+}
+
+func (h *Handlers) requestForeignGASPNode(w http.ResponseWriter, r *http.Request, requester provenance.Requester) {
 	if r.Method != http.MethodPost {
 		writeError(w, http.StatusMethodNotAllowed, "POST required")
 		return
@@ -146,8 +166,16 @@ func (h *Handlers) RequestForeignGASPNode(w http.ResponseWriter, r *http.Request
 		return
 	}
 	outpoint := &transaction.Outpoint{Txid: *req.Txid, Index: req.OutputIndex}
-	publicCtx := provenance.WithRequester(readOnly(r), provenance.RequesterPublic)
-	node, err := h.Engine.ProvideForeignGASPNode(publicCtx, req.GraphID, outpoint, topic)
+	requesterCtx := provenance.WithRequester(readOnly(r), requester)
+	memberReservation := int64(0)
+	if requester == provenance.RequesterMember {
+		var reserved bool
+		memberReservation, reserved = h.reserveSignedMemberGASPNode(w, r, h.Engine.Storage, req.Txid)
+		if !reserved {
+			return
+		}
+	}
+	node, err := h.Engine.ProvideForeignGASPNode(requesterCtx, req.GraphID, outpoint, topic)
 	if err != nil {
 		// Canonical contract: missing-output / not-found is a 404, not
 		// a 500. Two upstream sentinels can surface here:
@@ -168,6 +196,9 @@ func (h *Handlers) RequestForeignGASPNode(w http.ResponseWriter, r *http.Request
 	}
 	if node == nil {
 		writeError(w, http.StatusNotFound, "node not found")
+		return
+	}
+	if requester == provenance.RequesterMember && writeSignedMemberGASPNode(w, r, node, memberReservation) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")

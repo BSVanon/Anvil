@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/BSVanon/Anvil/internal/config/settings"
 	"github.com/BurntSushi/toml"
+	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 )
 
 // Parse decodes configuration bytes, applies defaults, and performs every
@@ -93,6 +95,7 @@ func parse(data []byte, configPath string, finalizeARC bool) (*Config, error) {
 	if cfg.BSV.DefaultSeeds {
 		cfg.BSV.Nodes = ensureFallbackSeeds(cfg.BSV.Nodes)
 	}
+	warnInvalidAllowedPeerPoints(cfg)
 	// Bake the canonical header-fallback peer into every config (unless the
 	// operator disabled it), minus this node's own public URL. This makes the
 	// mesh header self-heal automatic on `anvil upgrade` — no per-node config edit
@@ -177,6 +180,7 @@ func finalizeLoadedConfig(cfg *Config) (*Config, error) {
 		return nil, err
 	}
 	warnContentFolder(cfg)
+	warnNamedPeersWithoutMembers(cfg)
 	if v := os.Getenv("ANVIL_IDENTITY_WIF"); v != "" {
 		cfg.Identity.WIF = v
 	}
@@ -194,6 +198,30 @@ func finalizeLoadedConfig(cfg *Config) (*Config, error) {
 		cfg.API.AuthToken = deriveAuthToken(cfg.Identity.WIF)
 	}
 	return cfg, nil
+}
+
+func warnInvalidAllowedPeerPoints(cfg *Config) {
+	for _, peer := range cfg.Mesh.AllowedPeers {
+		encoded, err := hex.DecodeString(peer)
+		if err != nil {
+			continue
+		}
+		if _, err = ec.ParsePubKey(encoded); err != nil {
+			cfg.addWarning(fmt.Sprintf("mesh.allowed_peers: %q has compressed-key shape but is not a secp256k1 curve point", peer))
+		}
+	}
+}
+
+func warnNamedPeersWithoutMembers(cfg *Config) {
+	if len(cfg.Mesh.AllowedPeers) != 0 {
+		return
+	}
+	for _, peer := range cfg.Overlay.NamedPeers {
+		if strings.TrimSpace(peer) != "" {
+			cfg.addWarning("overlay.named_peers is set but mesh.allowed_peers is empty; named peers cannot receive protected outputs")
+			return
+		}
+	}
 }
 
 func invalidOverlayWarning(overlay []byte, err error) string {

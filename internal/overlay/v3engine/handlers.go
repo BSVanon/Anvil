@@ -4,10 +4,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"mime"
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/overlay/gaspstatus"
@@ -30,6 +32,9 @@ import (
 type Handlers struct {
 	Engine       *engine.Engine
 	MaxBodyBytes int64
+	Logger       *slog.Logger
+
+	missingNodeSizeWarning sync.Once
 
 	// Guard bounds the heap, verification CPU and connection time the
 	// routes may take. Nil uses routeguard.Default, which every overlay
@@ -52,7 +57,7 @@ type Handlers struct {
 
 // NewHandlers wraps an engine with default settings.
 func NewHandlers(eng *engine.Engine) *Handlers {
-	return &Handlers{Engine: eng}
+	return &Handlers{Engine: eng, Logger: slog.Default()}
 }
 
 // writeSyncHeaders stamps the GASP federation-sync readiness headers on a

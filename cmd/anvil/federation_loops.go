@@ -4,6 +4,7 @@ import (
 	"context"
 	"log"
 	"log/slog"
+	"net/url"
 	"strings"
 	"time"
 
@@ -13,10 +14,10 @@ import (
 	"github.com/BSVanon/Anvil/internal/overlay/gaspstatus"
 	"github.com/BSVanon/Anvil/internal/overlay/peerhygiene"
 	anvilstorage "github.com/BSVanon/Anvil/internal/overlay/storage"
-	anvilwallet "github.com/BSVanon/Anvil/internal/wallet"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
 	goSdkOverlay "github.com/bsv-blockchain/go-sdk/overlay"
 	"github.com/bsv-blockchain/go-sdk/overlay/lookup"
+	sdkwallet "github.com/bsv-blockchain/go-sdk/wallet"
 )
 
 // overlayNetworkFromBSV returns the canonical overlay network identifier
@@ -37,13 +38,9 @@ func overlayNetworkFromBSV(_ *config.Config) goSdkOverlay.Network {
 // so the post-construction upgrade path lands the same shape.
 //
 // When namedPeers is non-empty ([overlay] named_peers, closed-network
-// mode), every topic — not just tm_ship/tm_slap — uses
-// SyncConfigurationPeers seeded with namedPeers instead. StartGASPSync
-// only runs SHIP-lookup peer discovery for SyncConfigurationSHIP entries
-// (engine.go's discoverSHIPPeers), so this skips that discovery
-// entirely: GASP catch-up runs straight against the named peers for
-// every topic, and no SHIP lookup ever reaches a public or default
-// tracker.
+// mode), Anvil owns the authenticated sync loop. The engine retains one
+// empty SyncConfigurationPeers entry per topic so it cannot also contact a
+// named peer or perform public SHIP discovery.
 //
 // ListTopicManagers returns map[topicName]*MetaData; we iterate over
 // the keys to enumerate registered topic names.
@@ -52,7 +49,7 @@ func buildSyncConfiguration(eng *engine.Engine, namedPeers []string) map[string]
 	for name := range eng.ListTopicManagers() {
 		switch {
 		case len(namedPeers) > 0:
-			out[name] = engine.SyncConfiguration{Type: engine.SyncConfigurationPeers, Peers: namedPeers}
+			out[name] = engine.SyncConfiguration{Type: engine.SyncConfigurationPeers}
 		case name == "tm_ship":
 			out[name] = engine.SyncConfiguration{Type: engine.SyncConfigurationPeers, Peers: eng.SHIPTrackers}
 		case name == "tm_slap":
@@ -89,18 +86,32 @@ func resolveFederationTrackers(cfg *config.Config, namedPeers []string) (shipTra
 	return shipTrackers, slapTrackers
 }
 
-// sanitizeNamedPeers trims whitespace and drops blank entries from
+// sanitizeNamedPeers trims whitespace, canonicalizes URL scheme and host,
+// drops trailing slashes and blanks, and returns each peer once.
 // [overlay] named_peers, mirroring how [mesh] allowed_peers is sanitized
 // (internal/gossip/allowlist.go's newPeerAllowlist) — so a stray blank
 // string in the TOML list is never treated as "named_peers is set" and
 // never reaches an HTTP call as a literal peer URL.
 func sanitizeNamedPeers(raw []string) []string {
 	out := make([]string, 0, len(raw))
+	seen := make(map[string]struct{}, len(raw))
 	for _, p := range raw {
 		p = strings.TrimSpace(p)
 		if p == "" {
 			continue
 		}
+		if parsed, err := url.Parse(p); err == nil && parsed.Scheme != "" && parsed.Host != "" {
+			parsed.Scheme = strings.ToLower(parsed.Scheme)
+			parsed.Host = strings.ToLower(parsed.Host)
+			parsed.Path = strings.TrimRight(parsed.Path, "/")
+			p = parsed.String()
+		} else {
+			p = strings.TrimRight(p, "/")
+		}
+		if _, duplicate := seen[p]; duplicate {
+			continue
+		}
+		seen[p] = struct{}{}
 		out = append(out, p)
 	}
 	return out
@@ -155,7 +166,7 @@ func wireV3Federation(
 	shipStore *federation.SHIPStorage,
 	slapStore *federation.SLAPStorage,
 	anvilStore *anvilstorage.Storage,
-	nodeWallet *anvilwallet.NodeWallet,
+	nodeWallet sdkwallet.Interface,
 	logger *slog.Logger,
 ) func() {
 	noop := func() {}
@@ -190,7 +201,7 @@ func wireV3Federation(
 	if closedNetwork || cfg.Mesh.Unlisted {
 		log.Printf("v3 federation: SHIP/SLAP advertiser disabled")
 	} else {
-		adv := federation.NewAdvertiser(nodeWallet.Wallet(), cfg.Node.PublicURL, shipStore, slapStore, anvilStore)
+		adv := federation.NewAdvertiser(nodeWallet, cfg.Node.PublicURL, shipStore, slapStore, anvilStore)
 		v3Eng.Advertiser = adv
 		go runSyncAdvertisements(ctx, v3Eng, logger, cfg.Overlay.AdvertiseIntervalSecs)
 	}
@@ -201,7 +212,15 @@ func wireV3Federation(
 	if gaspTracker != nil {
 		gaspTracker.MarkEnabled()
 	}
-	go runGASPSyncWithTimeout(ctx, v3Eng, logger, cfg.Overlay.GASPSyncIntervalSecs, cfg.Overlay.GASPSyncRunTimeoutSecs, gaspTracker)
+	if closedNetwork {
+		if nodeWallet == nil {
+			logger.Error("named-peer GASP sync requires the node identity wallet")
+			return cancel
+		}
+		go runNamedPeerGASPSyncWithTimeout(ctx, v3Eng, namedPeers, nodeWallet, logger, cfg.Overlay.GASPSyncIntervalSecs, cfg.Overlay.GASPSyncRunTimeoutSecs, gaspTracker)
+	} else {
+		go runGASPSyncWithTimeout(ctx, v3Eng, logger, cfg.Overlay.GASPSyncIntervalSecs, cfg.Overlay.GASPSyncRunTimeoutSecs, gaspTracker)
+	}
 	return cancel
 }
 

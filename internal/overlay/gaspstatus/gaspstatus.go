@@ -13,9 +13,14 @@
 package gaspstatus
 
 import (
+	"fmt"
+	"sort"
+	"strings"
 	"sync"
 	"time"
 )
+
+const maxOversizeSamples = 16
 
 // Snapshot is an immutable view of GASP sync state at a point in time.
 type Snapshot struct {
@@ -28,9 +33,14 @@ type Snapshot struct {
 // Tracker is a concurrency-safe holder of GASP sync state: the sync loop records
 // outcomes, readers take Snapshots. Safe for concurrent use.
 type Tracker struct {
-	mu   sync.RWMutex
-	snap Snapshot
-	now  func() time.Time
+	mu             sync.RWMutex
+	snap           Snapshot
+	now            func() time.Time
+	refusals       map[string]string
+	oversize       map[string]string
+	oversizeOrder  []string
+	oversizeCount  uint64
+	fallbackStalls map[string]struct{}
 }
 
 // New returns a tracker for a node whose sync cadence is intervalSecs. It starts
@@ -42,7 +52,10 @@ func New(intervalSecs int) *Tracker {
 }
 
 func newWithClock(intervalSecs int, now func() time.Time) *Tracker {
-	return &Tracker{snap: Snapshot{IntervalSecs: intervalSecs}, now: now}
+	return &Tracker{
+		snap: Snapshot{IntervalSecs: intervalSecs}, now: now,
+		refusals: make(map[string]string), oversize: make(map[string]string),
+	}
 }
 
 // MarkEnabled records that the GASP sync loop is running on this node.
@@ -70,4 +83,106 @@ func (t *Tracker) Snapshot() Snapshot {
 	t.mu.RLock()
 	defer t.mu.RUnlock()
 	return t.snap
+}
+
+// RecordPeerRefusal retains the stable refusal code for an authenticated named
+// peer until a later run reaches that peer without the refusal.
+func (t *Tracker) RecordPeerRefusal(peer, code string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.refusals[peer] = code
+}
+
+// ClearPeerRefusal clears a previously retained named-peer refusal.
+func (t *Tracker) ClearPeerRefusal(peer string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	delete(t.refusals, peer)
+}
+
+// PeerRefusalWarning returns a stable, sorted operator warning without any
+// response body or internal error detail.
+func (t *Tracker) PeerRefusalWarning() string {
+	t.mu.RLock()
+	items := make([]string, 0, len(t.refusals))
+	for peer, code := range t.refusals {
+		items = append(items, fmt.Sprintf("%s (%s)", peer, code))
+	}
+	t.mu.RUnlock()
+	if len(items) == 0 {
+		return ""
+	}
+	sort.Strings(items)
+	return "named peer member sync refused: " + strings.Join(items, ", ")
+}
+
+func (t *Tracker) RecordOversizeSkip(peer, topic, outpoint string) {
+	if t == nil {
+		return
+	}
+	key := peer + "\x00" + topic + "\x00" + outpoint
+	t.mu.Lock()
+	t.oversizeCount++
+	if _, exists := t.oversize[key]; exists {
+		for i, ordered := range t.oversizeOrder {
+			if ordered == key {
+				t.oversizeOrder = append(t.oversizeOrder[:i], t.oversizeOrder[i+1:]...)
+				break
+			}
+		}
+	} else if len(t.oversizeOrder) == maxOversizeSamples {
+		delete(t.oversize, t.oversizeOrder[0])
+		t.oversizeOrder = t.oversizeOrder[1:]
+	}
+	t.oversize[key] = fmt.Sprintf("%s %s %s", peer, topic, outpoint)
+	t.oversizeOrder = append(t.oversizeOrder, key)
+	t.mu.Unlock()
+}
+
+// RecordFallbackStall records a canonical fallback stall and reports whether
+// this is the first stall for the peer/topic pair. Callers use the result to
+// keep the operator warning one-time while still failing every stalled run.
+func (t *Tracker) RecordFallbackStall(peer, topic string) bool {
+	if t == nil {
+		return true
+	}
+	key := peer + "\x00" + topic
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.fallbackStalls == nil {
+		t.fallbackStalls = make(map[string]struct{})
+	}
+	if _, exists := t.fallbackStalls[key]; exists {
+		return false
+	}
+	t.fallbackStalls[key] = struct{}{}
+	return true
+}
+
+func (t *Tracker) HasOversizeSkip(peer, topic, outpoint string) bool {
+	if t == nil {
+		return false
+	}
+	key := peer + "\x00" + topic + "\x00" + outpoint
+	t.mu.RLock()
+	_, ok := t.oversize[key]
+	t.mu.RUnlock()
+	return ok
+}
+
+func (t *Tracker) OversizeSkipWarning() string {
+	if t == nil {
+		return ""
+	}
+	t.mu.RLock()
+	items := make([]string, 0, len(t.oversizeOrder))
+	for _, key := range t.oversizeOrder {
+		items = append(items, t.oversize[key])
+	}
+	count := t.oversizeCount
+	t.mu.RUnlock()
+	if len(items) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("named peer member sync skipped %d oversize outputs; recent samples: %s", count, strings.Join(items, ", "))
 }

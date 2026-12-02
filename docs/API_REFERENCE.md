@@ -19,6 +19,16 @@
 the same value returned as `identity` by `GET /mesh/status`; neither field is a
 private key.
 
+Closed-network overlay federation uses the BRC-31-authenticated
+`POST /member/requestSyncResponse` and
+`POST /member/requestForeignGASPNode` routes. They accept the same request
+bodies and limits as their canonical GASP counterparts, but admit only
+identities in `[mesh] allowed_peers`. Missing authentication returns 401;
+an authenticated identity outside the allowlist returns 403. A named-peer
+sync records those refusals as `ERR_GASP_MEMBER_UNAUTHORIZED` or
+`ERR_GASP_MEMBER_FORBIDDEN` in operator-only diagnostics. Peer URLs and these
+per-peer results are not exposed by public status responses.
+
 ## Discovery Endpoints
 
 | Endpoint | Method | Auth | Description |

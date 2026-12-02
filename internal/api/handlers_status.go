@@ -50,6 +50,9 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	// Run all registered subsystem health checks
 	for _, hc := range s.healthChecks {
+		if hc.OperatorOnly {
+			continue
+		}
 		if msg := hc.Check(); msg != "" {
 			warnings = append(warnings, msg)
 		}

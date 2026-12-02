@@ -96,9 +96,12 @@ func (s *Server) registerMessageboxBRC31() {
 	s.msgSessions = newSessionTokenStore(messageSessionTTL)
 	s.messageboxBRC31 = true
 	s.brc31Sessions = newBRC31SessionManager(s.brc31PendingTTL, s.brc31MaxSessions, s.brc31MaxPerSource)
+	s.brc31Sessions.setAllowedMembers(s.memberGASP.AllowedPeers)
 
 	authOptions := append(s.certificateAuthOptions(), middleware.WithAuthSessionManager(s.brc31Sessions))
 	authMW := middleware.NewAuth(s.nodeWallet, authOptions...)
+	memberAuthOptions := append(s.certificateAuthOptions(), middleware.WithAuthSessionManager(brc31MemberSessionManager{sessions: s.brc31Sessions}))
+	memberAuthMW := middleware.NewAuth(s.nodeWallet, memberAuthOptions...)
 
 	sub := http.NewServeMux()
 	s.registerBRC31Route(sub, "POST /.well-known/auth", http.NotFoundHandler())
@@ -106,6 +109,7 @@ func (s *Server) registerMessageboxBRC31() {
 	s.registerBRC31Route(sub, "POST /listMessages", http.HandlerFunc(s.handleListMessages))
 	s.registerBRC31Route(sub, "POST /acknowledgeMessage", http.HandlerFunc(s.handleAcknowledgeMessage))
 	s.registerBRC31Route(sub, "POST /messages/session", http.HandlerFunc(s.handleMessageSession))
+	s.registerMemberGASPRoutes(sub)
 	s.registerAdminRoutes(func(pattern string, handler http.Handler) {
 		s.registerBRC31Route(sub, pattern, s.requireOperator(handler))
 	})
@@ -115,8 +119,11 @@ func (s *Server) registerMessageboxBRC31() {
 	}
 
 	authHandler := brc31CertificateWatchStatus(authMW.HTTPHandler(sub))
+	memberAuthHandler := brc31CertificateWatchStatus(memberAuthMW.HTTPHandler(sub))
 	bounded := s.boundBRC31Body(sub, authHandler)
+	memberBounded := s.boundBRC31Body(sub, memberAuthHandler)
 	wrapped := brc31CORS(messageboxRateLimit(s.messageboxLimiter, bounded))
+	memberWrapped := brc31CORS(memberBounded)
 
 	// Path-only patterns: preflight OPTIONS and the handshake/write POSTs all
 	// reach the wrapper. The auth middleware handles /.well-known/auth
@@ -126,6 +133,7 @@ func (s *Server) registerMessageboxBRC31() {
 	s.mux.Handle("/listMessages", wrapped)
 	s.mux.Handle("/acknowledgeMessage", wrapped)
 	s.mux.Handle("/messages/session", wrapped)
+	s.mountMemberGASPRoutes(memberWrapped)
 	s.mux.Handle("/admin", wrapped)
 	s.mux.Handle("/admin/", wrapped)
 	if s.messagingPolicy.PrivateHomes != nil {

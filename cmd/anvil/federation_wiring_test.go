@@ -10,6 +10,8 @@ import (
 
 	"github.com/BSVanon/Anvil/internal/config"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
+	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
+	sdkwallet "github.com/bsv-blockchain/go-sdk/wallet"
 )
 
 // wireV3Federation itself.
@@ -46,6 +48,19 @@ import (
 // already cover the log-content cases).
 func newFederationTestLogger() *slog.Logger {
 	return slog.New(slog.NewTextHandler(io.Discard, nil))
+}
+
+func newFederationTestWallet(t *testing.T) sdkwallet.Interface {
+	t.Helper()
+	key, err := ec.NewPrivateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	wallet, err := sdkwallet.NewCompletedProtoWallet(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return wallet
 }
 
 // TestWireV3Federation_BothUnsetMatchesOriginalBehavior is the mutation
@@ -112,8 +127,8 @@ func TestWireV3Federation_NamedPeersWithoutPublicURL(t *testing.T) {
 	}
 	for _, name := range []string{"tm_ship", "tm_slap", "tm_uhrp"} {
 		got := eng.SyncConfiguration[name]
-		if got.Type != engine.SyncConfigurationPeers || !reflect.DeepEqual(got.Peers, wantPeers) {
-			t.Errorf("topic %q = %+v, want {SyncConfigurationPeers, %v}", name, got, wantPeers)
+		if got.Type != engine.SyncConfigurationPeers || len(got.Peers) != 0 {
+			t.Errorf("topic %q = %+v, want peerless SyncConfigurationPeers", name, got)
 		}
 	}
 }
@@ -144,11 +159,10 @@ func TestWireV3Federation_NamedPeersWithPublicURLStillNoAdvertiser(t *testing.T)
 	if eng.LookupResolver == nil {
 		t.Error("LookupResolver = nil, want wired")
 	}
-	wantPeers := cfg.Overlay.NamedPeers
 	for _, name := range []string{"tm_ship", "tm_slap", "tm_uhrp"} {
 		got := eng.SyncConfiguration[name]
-		if got.Type != engine.SyncConfigurationPeers || !reflect.DeepEqual(got.Peers, wantPeers) {
-			t.Errorf("topic %q = %+v, want {SyncConfigurationPeers, %v}", name, got, wantPeers)
+		if got.Type != engine.SyncConfigurationPeers || len(got.Peers) != 0 {
+			t.Errorf("topic %q = %+v, want peerless SyncConfigurationPeers", name, got)
 		}
 	}
 }
@@ -228,7 +242,7 @@ func TestWireV3Federation_CancelStopsBackgroundLoops(t *testing.T) {
 
 	before := settledGoroutineCount(t, 3*time.Second)
 
-	cancel := wireV3Federation(cfg, eng, nil, nil, nil, nil, nil, newFederationTestLogger())
+	cancel := wireV3Federation(cfg, eng, nil, nil, nil, nil, newFederationTestWallet(t), newFederationTestLogger())
 
 	goroutineCountExceeds(t, before, 5, 2*time.Second)
 

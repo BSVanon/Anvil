@@ -65,6 +65,7 @@ func (s *Storage) InsertOutputs(
 			return fmt.Errorf("storage: serialise beef: %w", err)
 		}
 		batch.Put(beefKey(txid), bb)
+		putGASPNodeSizes(batch, beef)
 	}
 	if len(outpointsConsumed) > 0 {
 		buf := make([]byte, 0, 36*len(outpointsConsumed))

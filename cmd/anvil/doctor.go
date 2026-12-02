@@ -203,15 +203,9 @@ func cmdDoctor(args []string) {
 	}
 
 	if apiAvailable {
-		if corsOK(apiURL + "/status") {
-			pass("CORS headers present")
-		} else {
-			warn("no CORS headers on /status — Explorer won't work")
-		}
-		issues += doctorX402DiscoveryCheck(cfg, apiURL)
+		issues += doctorAvailableAPIExtras(cfg, apiURL)
 	} else {
-		skip("CORS headers: API not answering")
-		skip("x402 discovery: API not answering")
+		doctorUnavailableAPIExtras()
 	}
 
 	// ── Overlay Health ──

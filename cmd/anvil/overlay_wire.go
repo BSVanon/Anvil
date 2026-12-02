@@ -100,6 +100,11 @@ func (rt *nodeRuntime) wireOverlay() {
 		// once nodeWallet is ready. Until then, outbound advertising
 		// is dormant but inbound GASP routes are served normally.
 		anvilStore = anvilstorage.New(overlayDir.DB())
+		if err := anvilStore.BackfillGASPNodeSizes(context.Background(), func(processed int) {
+			logger.Info("overlay GASP node-size backfill progress", "beef_records", processed)
+		}); err != nil {
+			log.Fatalf("backfill overlay GASP node sizes: %v", err)
+		}
 		if err := anvilStore.InitializeProvenance(context.Background(), closedOverlay); err != nil {
 			log.Fatalf("initialize overlay provenance: %v", err)
 		}
@@ -148,6 +153,7 @@ func (rt *nodeRuntime) wireOverlay() {
 			log.Fatalf("v3 canonical engine: %v", err)
 		}
 		v3Handlers = v3engine.NewHandlers(v3Eng)
+		v3Handlers.Logger = logger
 		gaspInterval := cfg.Overlay.GASPSyncIntervalSecs
 		if gaspInterval <= 0 {
 			gaspInterval = 1800

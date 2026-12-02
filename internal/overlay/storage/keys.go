@@ -28,11 +28,13 @@ import (
 //	topi3:<topic>:<score-hex16>:<txid-hex>:<vout>               empty sentinel (unspent only)
 //	mst3:<topic>:<state>:<txid-hex>:<vout>                      empty sentinel
 //	beef3:<txid-hex>                                            BEEF bytes
+//	gnsz3:<txid-hex>                                            raw-tx/proof byte lengths
 //	anci3:<txid-hex>                                            concatenated 32-byte ancillary hashes
 //	txco3:<txid-hex>                                            concatenated 36-byte consumed outpoints
 //	cons3:<topic>:<txid-hex>:<vout>:<ctxid-hex>:<cvout>         empty sentinel
 //	appl3:<topic>:<txid-hex>                                    empty sentinel
 //	peer3:<host>:<topic>                                        8-byte BE float64
+//	mcur3:<host>:<topic>                                        score plus optional outpoint
 //	prot3:<topic>:<txid-hex>:<vout>                             protected sentinel
 //	pub3:<topic>:<score-hex16>:<txid-hex>:<vout>                public unspent sentinel
 //	opv3:<name>                                                  provenance boot state
@@ -41,35 +43,38 @@ import (
 // internal/overlay/engine.go so both can share a single LevelDB during
 // migration. Migration will copy v2 → v3 then remove v2.
 const (
-	prefixOutput      = "ovl3:"
-	prefixTxidIndex   = "txi3:"
-	prefixTopicIndex  = "topi3:"
-	prefixMerkleIndex = "mst3:"
-	prefixBEEF        = "beef3:"
-	prefixAncillary   = "anci3:"
-	prefixTxConsumed  = "txco3:"
-	prefixConsumer    = "cons3:"
-	prefixApplied     = "appl3:"
-	prefixPeer        = "peer3:"
-	prefixProtected   = "prot3:"
-	prefixPublicScore = "pub3:"
-	prefixProvState   = "opv3:"
+	prefixOutput       = "ovl3:"
+	prefixTxidIndex    = "txi3:"
+	prefixTopicIndex   = "topi3:"
+	prefixMerkleIndex  = "mst3:"
+	prefixBEEF         = "beef3:"
+	prefixGASPNodeSize = "gnsz3:"
+	prefixAncillary    = "anci3:"
+	prefixTxConsumed   = "txco3:"
+	prefixConsumer     = "cons3:"
+	prefixApplied      = "appl3:"
+	prefixPeer         = "peer3:"
+	prefixMemberCursor = "mcur3:"
+	prefixProtected    = "prot3:"
+	prefixPublicScore  = "pub3:"
+	prefixProvState    = "opv3:"
 )
 
 // KeyPrefixes returns every storage key family sharing the overlay database.
 func KeyPrefixes() []string {
 	return []string{
 		prefixOutput, prefixTxidIndex, prefixTopicIndex, prefixMerkleIndex,
-		prefixBEEF, prefixAncillary, prefixTxConsumed, prefixConsumer,
-		prefixApplied, prefixPeer,
+		prefixBEEF, prefixGASPNodeSize, prefixAncillary, prefixTxConsumed, prefixConsumer,
+		prefixApplied, prefixPeer, prefixMemberCursor,
 		prefixProtected, prefixPublicScore, prefixProvState,
 	}
 }
 
 var (
-	provenanceStateKey      = []byte(prefixProvState + "state")
-	provenanceMigrationKey  = []byte(prefixProvState + "migration-progress")
-	provenanceActivationKey = []byte(prefixProvState + "activation-progress")
+	provenanceStateKey          = []byte(prefixProvState + "state")
+	provenanceMigrationKey      = []byte(prefixProvState + "migration-progress")
+	provenanceActivationKey     = []byte(prefixProvState + "activation-progress")
+	gaspNodeSizeBackfillDoneKey = []byte(prefixProvState + "gasp-node-size-backfill-done")
 )
 
 // outputKey returns the primary record key for a given (topic, outpoint).
@@ -219,6 +224,10 @@ func beefKey(txid *chainhash.Hash) []byte {
 	return []byte(prefixBEEF + txid.String())
 }
 
+func gaspNodeSizeKey(txid *chainhash.Hash) []byte {
+	return []byte(prefixGASPNodeSize + txid.String())
+}
+
 // ancillaryKey returns the ancillary-txids key for a transaction.
 func ancillaryKey(txid *chainhash.Hash) []byte {
 	return []byte(prefixAncillary + txid.String())
@@ -269,6 +278,10 @@ func appliedKey(topic string, txid *chainhash.Hash) []byte {
 // peerKey returns the peer interaction key.
 func peerKey(host, topic string) []byte {
 	return []byte(prefixPeer + host + ":" + topic)
+}
+
+func memberCursorKey(host, topic string) []byte {
+	return []byte(prefixMemberCursor + host + ":" + topic)
 }
 
 // encodeScore renders a float64 as 16-char hex of its IEEE-754 big-endian
