@@ -1,0 +1,160 @@
+package lookup
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"strings"
+	"time"
+
+	"github.com/BSVanon/Anvil/internal/overlay/declared"
+	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
+	"github.com/bsv-blockchain/go-sdk/chainhash"
+	"github.com/bsv-blockchain/go-sdk/overlay"
+	sdklookup "github.com/bsv-blockchain/go-sdk/overlay/lookup"
+	"github.com/bsv-blockchain/go-sdk/transaction"
+	"github.com/syndtr/goleveldb/leveldb"
+	"github.com/syndtr/goleveldb/leveldb/util"
+)
+
+var _ engine.LookupService = (*LookupService)(nil)
+
+// NewLookupService constructs a service from a declaration already validated
+// by declared.Parse. Namespace is node-owned and must be nonempty and NUL-free.
+func NewLookupService(declaration *declared.Declaration, db *leveldb.DB, extractor Extractor, options Options) (*LookupService, error) {
+	if declaration == nil || db == nil || extractor == nil {
+		return nil, errBadEvent
+	}
+	if options.Namespace == "" || strings.IndexByte(options.Namespace, 0) >= 0 {
+		return nil, errBadNamespace
+	}
+	now := options.Now
+	if now == nil {
+		now = time.Now
+	}
+	namespace := append([]byte(options.Namespace), 0)
+	s := &LookupService{
+		declaration: declaration,
+		db:          db,
+		extractor:   extractor,
+		namespace:   namespace,
+		primary:     append(bytes.Clone(namespace), 'p', ':'),
+		index:       append(bytes.Clone(namespace), 'i', ':'),
+		quota:       options.TopicMaxBytes,
+		now:         now,
+	}
+	iter := db.NewIterator(util.BytesPrefix(namespace), nil)
+	for iter.Next() {
+		s.used += int64(len(iter.Key()) + len(iter.Value()))
+	}
+	err := iter.Error()
+	iter.Release()
+	if err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
+// New is a short constructor alias.
+func New(declaration *declared.Declaration, db *leveldb.DB, extractor Extractor, options Options) (*LookupService, error) {
+	return NewLookupService(declaration, db, extractor, options)
+}
+
+func (s *LookupService) OutputAdmittedByTopic(ctx context.Context, payload *engine.OutputAdmittedByTopic) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if payload == nil || payload.Topic != s.declaration.Manager {
+		return nil
+	}
+	_, tx, txid, err := transaction.ParseBeef(payload.AtomicBEEF)
+	if err != nil || tx == nil || txid == nil || int(payload.OutputIndex) >= len(tx.Outputs) {
+		return errBadEvent
+	}
+	captures, ok, err := s.extractor.Extract(ctx, tx, payload.OutputIndex)
+	if err != nil || !ok {
+		return err
+	}
+	seconds := s.now().UTC().Unix()
+	return s.storeCaptures(txid, payload.OutputIndex, captures, &seconds)
+}
+
+func (s *LookupService) OutputSpent(ctx context.Context, payload *engine.OutputSpent) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if payload == nil || payload.Topic != s.declaration.Manager || payload.Outpoint == nil {
+		return nil
+	}
+	if s.declaration.Admission.SpentInputs == "retain" {
+		return nil
+	}
+	return s.remove(payload.Outpoint)
+}
+
+func (s *LookupService) OutputNoLongerRetainedInHistory(ctx context.Context, outpoint *transaction.Outpoint, topic string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if outpoint == nil || topic != s.declaration.Manager {
+		return nil
+	}
+	return s.remove(outpoint)
+}
+
+func (s *LookupService) OutputEvicted(ctx context.Context, outpoint *transaction.Outpoint) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if outpoint == nil {
+		return nil
+	}
+	return s.remove(outpoint)
+}
+
+func (s *LookupService) OutputBlockHeightUpdated(context.Context, *chainhash.Hash, uint32, uint64) error {
+	return nil
+}
+
+func (s *LookupService) Lookup(ctx context.Context, question *sdklookup.LookupQuestion) (*sdklookup.LookupAnswer, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if question == nil || question.Service != s.declaration.Service {
+		return nil, errBadService
+	}
+	query, err := s.parseQuery(question.Query)
+	if err != nil {
+		return nil, err
+	}
+	selectors, probing, err := s.resolveSelectors(query)
+	if err != nil {
+		return nil, err
+	}
+	records, err := s.findRecords(ctx, query, selectors, probing)
+	if err != nil {
+		return nil, err
+	}
+	return s.answer(query, records), nil
+}
+
+func (s *LookupService) GetDocumentation() string { return s.declaration.Documentation }
+
+func (s *LookupService) GetMetaData() *overlay.MetaData {
+	meta := s.declaration.Metadata
+	result := &overlay.MetaData{Name: meta.Name, Description: meta.ShortDescription}
+	if meta.IconURL != nil {
+		result.Icon = *meta.IconURL
+	}
+	if meta.Version != nil {
+		result.Version = *meta.Version
+	} else {
+		result.Version = s.declaration.Version
+	}
+	if meta.InformationURL != nil {
+		result.InfoUrl = *meta.InformationURL
+	}
+	return result
+}
+
+func isNotFound(err error) bool { return errors.Is(err, leveldb.ErrNotFound) }

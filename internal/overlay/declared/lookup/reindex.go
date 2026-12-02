@@ -1,0 +1,95 @@
+package lookup
+
+import (
+	"context"
+
+	"github.com/bsv-blockchain/go-sdk/transaction"
+	"github.com/syndtr/goleveldb/leveldb"
+	"github.com/syndtr/goleveldb/leveldb/util"
+)
+
+// ReindexItem is one stored output to reconstruct. AdmissionTime is already in
+// whole UTC Unix seconds; nil preserves an absent time.
+type ReindexItem struct {
+	Transaction   *transaction.Transaction
+	Vout          uint32
+	AdmissionTime *int64
+}
+
+// ReindexIterator streams stored outputs without requiring the service to
+// retain the source corpus in memory.
+type ReindexIterator interface {
+	Next(ctx context.Context) (item ReindexItem, ok bool, err error)
+}
+
+// Reindex clears this namespace and rebuilds it through the same capture and
+// record path used by live admission. Given admission times are never changed.
+func (s *LookupService) Reindex(ctx context.Context, source ReindexIterator) error {
+	if source == nil {
+		return errBadEvent
+	}
+	if err := s.clear(ctx); err != nil {
+		return err
+	}
+	for {
+		item, ok, err := source.Next(ctx)
+		if err != nil || !ok {
+			return err
+		}
+		if item.Transaction == nil || int(item.Vout) >= len(item.Transaction.Outputs) {
+			return errBadEvent
+		}
+		captures, admitted, err := s.extractor.Extract(ctx, item.Transaction, item.Vout)
+		if err != nil {
+			return err
+		}
+		if !admitted {
+			continue
+		}
+		if err := s.storeCaptures(item.Transaction.TxID(), item.Vout, captures, item.AdmissionTime); err != nil {
+			return err
+		}
+	}
+}
+
+func (s *LookupService) clear(ctx context.Context) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	iter := s.db.NewIterator(util.BytesPrefix(s.namespace), nil)
+	batch := new(leveldb.Batch)
+	for iter.Next() {
+		if err := ctx.Err(); err != nil {
+			iter.Release()
+			return err
+		}
+		batch.Delete(append([]byte(nil), iter.Key()...))
+	}
+	err := iter.Error()
+	iter.Release()
+	if err != nil {
+		return err
+	}
+	if err := s.db.Write(batch, nil); err != nil {
+		return err
+	}
+	s.used = 0
+	return nil
+}
+
+// SliceIterator adapts a slice for tests, migrations, and small offline jobs.
+type SliceIterator struct {
+	Items []ReindexItem
+	next  int
+}
+
+func (s *SliceIterator) Next(ctx context.Context) (ReindexItem, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return ReindexItem{}, false, err
+	}
+	if s == nil || s.next >= len(s.Items) {
+		return ReindexItem{}, false, nil
+	}
+	item := s.Items[s.next]
+	s.next++
+	return item, true, nil
+}

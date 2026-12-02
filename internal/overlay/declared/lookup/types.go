@@ -1,0 +1,138 @@
+// Package lookup implements the canonical lookup service for a validated
+// declared overlay topic.
+package lookup
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/BSVanon/Anvil/internal/overlay/declared"
+	"github.com/bsv-blockchain/go-sdk/transaction"
+	"github.com/syndtr/goleveldb/leveldb"
+)
+
+const (
+	maxQueryBytes  = 16 << 10
+	maxCandidates  = 100_000
+	maxQueryValues = 256
+)
+
+// Extractor returns the captures belonging to the declaration match that
+// admitted vout. The lowest declaration-order rule wins.
+type Extractor interface {
+	Extract(ctx context.Context, tx *transaction.Transaction, vout uint32) (captures declared.Captures, ok bool, err error)
+}
+
+// Options supplies node policy that declarations cannot choose.
+type Options struct {
+	Namespace     string
+	TopicMaxBytes int64
+	Now           func() time.Time
+}
+
+// Code is a stable query-refusal category.
+type Code string
+
+const (
+	CodeInvalidQuery  Code = "invalid_query"
+	CodeQueryTooBroad Code = "query_too_broad"
+)
+
+// Error is a fixed-text query refusal. Its message never contains declaration,
+// query, or transaction data.
+type Error struct {
+	Code    Code
+	Message string
+}
+
+func (e *Error) Error() string { return string(e.Code) + ": " + e.Message }
+
+func invalidQuery() error {
+	return &Error{Code: CodeInvalidQuery, Message: "query is invalid"}
+}
+
+func queryTooBroad() error {
+	return &Error{Code: CodeQueryTooBroad, Message: "query exceeds the candidate limit"}
+}
+
+var (
+	// ErrQuotaExceeded is returned when an admission would cross TopicMaxBytes.
+	ErrQuotaExceeded = errors.New("declared lookup topic quota exceeded")
+	errBadService    = errors.New("declared lookup service does not match")
+	errBadEvent      = errors.New("declared lookup event is invalid")
+	errBadStore      = errors.New("declared lookup storage record is invalid")
+	errBadNamespace  = errors.New("declared lookup namespace is invalid")
+)
+
+// LookupService is a canonical engine lookup service backed by LevelDB.
+type LookupService struct {
+	declaration *declared.Declaration
+	db          *leveldb.DB
+	extractor   Extractor
+	namespace   []byte
+	primary     []byte
+	index       []byte
+	quota       int64
+	now         func() time.Time
+
+	mu       sync.Mutex
+	used     int64
+	refusals atomic.Uint64
+
+	// testCandidateFetched observes distinct candidates as probes fetch them.
+	// It is nil outside tests.
+	testCandidateFetched func()
+}
+
+type storedRecord struct {
+	AdmittedAt *int64          `json:"admitted_at,omitempty"`
+	Captures   []storedCapture `json:"captures"`
+	Indexes    []storedIndex   `json:"indexes"`
+}
+
+type storedCapture struct {
+	Name    string                  `json:"name"`
+	Present bool                    `json:"present"`
+	Value   declared.ConvertedValue `json:"value"`
+}
+
+type storedIndex struct {
+	Name string `json:"name"`
+	Key  []byte `json:"key"`
+}
+
+type queryValue struct {
+	set bool
+	raw json.RawMessage
+}
+
+type parsedQuery struct {
+	values map[string]queryValue
+	limit  uint64
+	offset uint64
+	order  string
+}
+
+type resolvedSelector struct {
+	selector declared.Selector
+	index    *declared.Index
+	keys     [][]byte
+	outpoint []byte
+	foldKey  []byte
+	multi    string
+}
+
+// QuotaRefusals returns admissions refused by this process for disk quota.
+func (s *LookupService) QuotaRefusals() uint64 { return s.refusals.Load() }
+
+// StoredBytes returns the current quota count: the length of every key and
+// value stored under this service's namespace.
+func (s *LookupService) StoredBytes() int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.used
+}

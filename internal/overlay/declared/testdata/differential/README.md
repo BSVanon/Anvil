@@ -81,9 +81,18 @@ Numbers compare by their spelling.
 
 ### Declared-side seeding
 
-A query case's records are seeded on the declared side by running declared admission over each record's
-`outputs` and taking the admitted output at `vout`, with the record's `admitted_at`. If declared admission does
-not admit that output, the case is broken and its test fails.
+T4 owns full declared-side seeding. It writes the three migration declarations, runs declared admission over
+every record's `outputs`, passes each admitted output and its unchanged `admitted_at` to the declared lookup
+service, and runs the golden parity harness.
+
+T2's capture-level harness calls `BuildCaptures` without interpreting a locking script. It covers only these
+synthetic lookup-policy tests in `declared/lookup`: `TestQueryPrecedence`,
+`TestOrderingTiesPagingAndExpiry`, `TestMemberRuleAndPagingPolicies`,
+`TestUnicodeFoldAndMultiAnyAll`, `TestEveryOrderModeAndTie`,
+`TestSparseIndexProbeAndCandidateCap`, and `TestCandidateBudgetCountsAcrossExactProbes`.
+
+Every golden admission, query, and compatibility case in `offer.json`, `listing.json`, and `vault.json` remains
+unexecuted on the declared side until T4. The capture-level tests claim no golden parity.
 
 ### Compiled-side seeding
 
