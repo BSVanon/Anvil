@@ -10,6 +10,7 @@ import (
 
 	"github.com/BSVanon/Anvil/internal/updatepolicy"
 	"github.com/BSVanon/Anvil/internal/version"
+	"github.com/BSVanon/Anvil/internal/withheld"
 )
 
 // The node's unit, as root last judged it, is the reason a PATCH is refused.
@@ -75,7 +76,8 @@ func (s *Server) handleAdminNode(w http.ResponseWriter, _ *http.Request) {
 			"brc31_available": s.nodeWallet != nil,
 			"token_available": s.authToken != "",
 		},
-		"warnings": s.admin.recordedWarnings(),
+		"warnings":       s.admin.recordedWarnings(),
+		"withheld_sends": withheld.Snapshot(),
 	}
 	if s.identityPub != "" {
 		response["identity_key"] = s.identityPub

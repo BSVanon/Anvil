@@ -446,6 +446,11 @@ identity listed in `api.operator_keys`.
 
 See [Admin API](operator/admin-api.md) for authentication, request bodies,
 responses, limits, transaction-folder semantics, and CLI parity.
+Public GASP listing uses the public-origin index and does not scan protected
+records.
+The `withheld_sends` counters count per-item privacy refusals only; items that a
+public index never contains, and family-level refusals before items are loaded,
+are not counted.
 
 ## Other
 

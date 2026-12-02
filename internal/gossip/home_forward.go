@@ -113,7 +113,7 @@ func (m *Manager) sendPayloadToTargets(payload []byte, targets []peerSendTarget,
 func (m *Manager) sendPayloadToTargetsWithFloor(payload []byte, targets []peerSendTarget, path sendPath, floor envelope.EgressFloor) int {
 	var sent atomic.Int64
 	m.forEachTargetConcurrent(targets, func(target peerSendTarget) {
-		if !m.allowNonEnvelopePeerSend(target.identity, path, floor) {
+		if !m.allowNonEnvelopeItemSend(target.identity, path, floor) {
 			return
 		}
 		if m.sendApplication(target.identity, path, target.peer, target.identityPK, payload) == nil {

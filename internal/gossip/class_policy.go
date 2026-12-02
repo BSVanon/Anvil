@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/BSVanon/Anvil/internal/envelope"
+	"github.com/BSVanon/Anvil/internal/withheld"
 	"github.com/bsv-blockchain/go-sdk/auth"
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 )
@@ -93,6 +94,27 @@ func allowNonEnvelopeEgress(floor envelope.EgressFloor, destination envelopeDest
 func (m *Manager) allowNonEnvelopePeerSend(identity string, path sendPath, floor envelope.EgressFloor) bool {
 	destination, _ := m.destinationForPeer(identity)
 	return m.allowPeerSend(identity, path) && allowNonEnvelopeEgress(floor, destination)
+}
+
+func (m *Manager) allowNonEnvelopeItemSend(identity string, path sendPath, floor envelope.EgressFloor) bool {
+	allowed := m.allowNonEnvelopePeerSend(identity, path, floor)
+	if !allowed {
+		recordNonEnvelopeWithheld(path)
+	}
+	return allowed
+}
+
+func recordNonEnvelopeWithheld(path sendPath) {
+	switch path {
+	case sendSHIP:
+		withheld.Increment(withheld.SHIP)
+	case sendMessage:
+		withheld.Increment(withheld.Messagebox)
+	case sendTransaction:
+		withheld.Increment(withheld.TxRelay)
+	case sendACME:
+		withheld.Increment(withheld.ACME)
+	}
 }
 
 func (m *Manager) originForPeer(identity string) envelope.Origin {
@@ -286,16 +308,22 @@ func (m *Manager) forwardToInterestedSet(senderPK string, topic string, rawEnvel
 		if identity == senderPK || !admittedPrimaryLocked(identity, peer) || membersOnly && !m.allowlist.isMember(identity) {
 			continue
 		}
-		destination, class := m.destinationForPeer(identity)
-		if !allowEnvelopeEgress(floor, destination, class, topic) {
-			continue
-		}
+		interested := false
 		for _, prefix := range m.interests[identity] {
 			if strings.HasPrefix(topic, prefix) {
-				peers = append(peers, admittedSendPeer{identity: identity, peer: peer.Peer, identityPK: peer.IdentityPK, transport: peer.transport})
+				interested = true
 				break
 			}
 		}
+		if !interested {
+			continue
+		}
+		destination, class := m.destinationForPeer(identity)
+		if !allowEnvelopeEgress(floor, destination, class, topic) {
+			withheld.Increment(withheld.EnvelopePush)
+			continue
+		}
+		peers = append(peers, admittedSendPeer{identity: identity, peer: peer.Peer, identityPK: peer.IdentityPK, transport: peer.transport})
 	}
 	m.mu.RUnlock()
 	for _, peer := range peers {

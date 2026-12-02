@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/BSVanon/Anvil/internal/overlay/provenance"
+	"github.com/BSVanon/Anvil/internal/withheld"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 	"github.com/syndtr/goleveldb/leveldb"
 	"github.com/syndtr/goleveldb/leveldb/util"
@@ -240,6 +241,9 @@ func (s *Storage) hiddenFrom(ctx context.Context, topic string, op *transaction.
 	protected, err := s.db.Has(protectedKey(topic, op), nil)
 	if err != nil {
 		return false, fmt.Errorf("storage: check protected output: %w", err)
+	}
+	if protected {
+		withheld.Increment(withheld.GASPPublic)
 	}
 	return protected, nil
 }

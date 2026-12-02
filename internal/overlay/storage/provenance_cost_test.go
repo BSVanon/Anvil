@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/BSVanon/Anvil/internal/overlay/provenance"
 	"github.com/bsv-blockchain/go-sdk/transaction"
@@ -122,5 +123,48 @@ func TestInactiveNodeDayToDayCost(t *testing.T) {
 	}
 	if reads := counter.provenanceDataReads(); reads != 1 {
 		t.Fatalf("second boot provenance data reads=%d want one bounded protected seek", reads)
+	}
+}
+
+func TestPublicListingLoadsOnlyThePublicRecordAtTenThousandProtected(t *testing.T) {
+	_, db := newStore(t)
+	counter := &countingDatabase{database: db}
+	store := newStorage(counter)
+	if err := store.InitializeProvenance(context.Background(), true); err != nil {
+		t.Fatal(err)
+	}
+	store.SetClock(func() time.Time { return time.Unix(1, 0) })
+	outputs := make([]uint32, 10_000)
+	for i := range outputs {
+		outputs[i] = uint32(i)
+	}
+	if err := store.InsertOutputs(ingress(provenance.IngressMember), topicA, makeHash(0x82), outputs, nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	store.SetClock(func() time.Time { return time.Unix(2, 0) })
+	publicTx := makeHash(0x83)
+	if err := store.InsertOutputs(ingress(provenance.IngressPublic), topicA, publicTx, []uint32{0}, nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	counter.reset()
+	page, err := store.FindUTXOsForTopic(publicRequest(), topicA, 0, 1, false)
+	if err != nil || len(page) != 1 || page[0].Outpoint.Txid != *publicTx {
+		t.Fatalf("public page=%v err=%v", outpointStrings(page), err)
+	}
+	outputLoads := 0
+	for _, key := range counter.gets {
+		if strings.HasPrefix(key, prefixOutput) {
+			outputLoads++
+		}
+	}
+	protectedChecks := 0
+	for _, key := range counter.has {
+		if strings.HasPrefix(key, prefixProtected) {
+			protectedChecks++
+		}
+	}
+	if outputLoads != 1 || protectedChecks != 0 {
+		t.Fatalf("public limit=1 loaded %d output records and made %d protected-key checks; want 1 and 0", outputLoads, protectedChecks)
 	}
 }

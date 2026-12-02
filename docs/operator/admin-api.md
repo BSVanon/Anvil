@@ -35,7 +35,7 @@ operation; it is not a request syntax.
 
 | Method and path | Request body | Success status and response fields | Error statuses | CLI equivalent |
 |---|---|---|---|---|
-| `GET /admin/node` | — | 200: `version`, `mode`, `name`, `operator_keys`, `restart_pending`, `peers`, `recent_connections`, `peer_classes`, `operator_auth`, `warnings`; `identity_key` when available | — | `anvil info --json` (the API also has `identity_key`) |
+| `GET /admin/node` | — | 200: `version`, `mode`, `name`, `operator_keys`, `restart_pending`, `peers`, `recent_connections`, `peer_classes`, `operator_auth`, `warnings`, aggregate `withheld_sends`; `identity_key` when available | — | `anvil info --json` (the API also has `identity_key`) |
 | `GET /admin/settings` | — | 200: setting entries with `key`, redacted `value`, `source`, `root_only`, `applies` | 500, 503 | `anvil config show` |
 | `PATCH /admin/settings` | `{"set":{"key":value},"unset":["key"]}` | 200: changed setting entries | 400, 413, 503 | `anvil config set` / `anvil config unset` |
 | `POST /admin/restart` | ignored, at most 1 MiB | 202: `status`, `restart_pending` | 400, 413 | restart the service |
@@ -79,8 +79,10 @@ For automation, these CLI reads have stable machine output:
 - `anvil gateway peer list --json`
 - `anvil doctor --no-fix --json`
 
-`GET /admin/node` is a superset of `anvil info --json`; `identity_key` is the
-parity field. `GET /admin/doctor` is a superset of
+`GET /admin/node` is a superset of `anvil info --json`; `identity_key` and the
+live daemon's aggregate `withheld_sends` snapshot are parity fields. If the
+daemon is offline, `anvil info` still prints its file-derived identity fields
+and omits the runtime snapshot. `GET /admin/doctor` is a superset of
 `anvil doctor --no-fix --json`. The route's `config_warnings` are the warnings
 of the configuration the daemon loaded when it started; the CLI's `warnings` are
 those of the configuration on disk now. They match exactly while the configuration
@@ -88,6 +90,12 @@ is unchanged since the daemon started. After a live edit, `runtime_warnings`
 reports a rejected settings generation, and a restart brings the two back in line.
 `runtime_warnings` holds daemon-only findings. The route also includes `healthy`
 and `checks`.
+
+Public GASP listing uses the public-origin index and does not scan protected
+records.
+`withheld_sends` counts per-item privacy refusals only. It does not count items
+that a public index never contains or family-level refusals made before items
+are loaded.
 
 ## Automatic updates
 

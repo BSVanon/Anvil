@@ -47,7 +47,7 @@ func (m *Manager) onTxAnnounce(senderPKHex string, senderPK *ec.PublicKey, raw j
 		return nil
 	}
 
-	if peer, ok := m.admittedPeer(senderPKHex); ok && m.allowNonEnvelopePeerSend(senderPKHex, sendTransaction, m.originForPeer(senderPKHex).Floor) {
+	if peer, ok := m.admittedPeer(senderPKHex); ok && m.allowNonEnvelopeItemSend(senderPKHex, sendTransaction, m.originForPeer(senderPKHex).Floor) {
 		_ = m.sendApplication(senderPKHex, sendTransaction, peer.peer, senderPK, payload)
 	}
 
@@ -83,7 +83,7 @@ func (m *Manager) onTxRequest(senderPKHex string, senderPK *ec.PublicKey, raw js
 		return nil
 	}
 
-	if peer, ok := m.admittedPeer(senderPKHex); ok && m.allowNonEnvelopePeerSend(senderPKHex, sendTransaction, floor) {
+	if peer, ok := m.admittedPeer(senderPKHex); ok && m.allowNonEnvelopeItemSend(senderPKHex, sendTransaction, floor) {
 		_ = m.sendApplication(senderPKHex, sendTransaction, peer.peer, senderPK, payload)
 	}
 
@@ -152,7 +152,7 @@ func (m *Manager) AnnounceTx(txid string, size int, excludePK string, floors ...
 	}
 
 	for _, peer := range m.admittedPeers(excludePK) {
-		if !m.allowNonEnvelopePeerSend(peer.identity, sendTransaction, floor) {
+		if !m.allowNonEnvelopeItemSend(peer.identity, sendTransaction, floor) {
 			continue
 		}
 		_ = m.sendApplication(peer.identity, sendTransaction, peer.peer, peer.identityPK, payload)

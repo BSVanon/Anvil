@@ -1,6 +1,9 @@
 package gossip
 
-import "github.com/BSVanon/Anvil/internal/envelope"
+import (
+	"github.com/BSVanon/Anvil/internal/envelope"
+	"github.com/BSVanon/Anvil/internal/withheld"
+)
 
 // At most 64 bounded index pages are examined for a response. With the wire
 // limit of 100, each store query inspects at most 133 durable and 133 in-memory
@@ -38,6 +41,8 @@ func (m *Manager) queryCatchUpPage(topic string, limit int, after envelope.PageC
 				if len(results) == queryLimit {
 					break
 				}
+			} else {
+				withheld.Increment(withheld.EnvelopePull)
 			}
 		}
 		if len(batch) < catchUpCandidatePageSize {

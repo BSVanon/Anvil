@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/envelope"
+	"github.com/BSVanon/Anvil/internal/withheld"
 	"github.com/bsv-blockchain/go-sdk/auth"
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 )
@@ -174,7 +175,11 @@ func (m *Manager) BroadcastACMEChallenge(key string, value []byte, expires time.
 			continue
 		}
 		identityHex := fmt.Sprintf("%x", peer.IdentityPK.Compressed())
-		if !m.allowlist.isMember(identityHex) || !m.allowNonEnvelopePeerSend(identityHex, sendACME, envelope.EgressPublicOK) {
+		if !m.allowlist.isMember(identityHex) {
+			withheld.Increment(withheld.ACME)
+			continue
+		}
+		if !m.allowNonEnvelopeItemSend(identityHex, sendACME, envelope.EgressPublicOK) {
 			continue
 		}
 		eligible = append(eligible, acmeChallengeEligiblePeer{conn: peer.Peer, id: peer.IdentityPK, identity: identityHex})

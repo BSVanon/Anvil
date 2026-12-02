@@ -100,6 +100,15 @@ data first received through a closed mesh or private class from public egress.
 Class peers are exempt from the connection cap. See
 [Peer classes](operator/mesh-classes.md).
 
+For a rolling v3.9.0 upgrade in a privacy-bounded topology, upgrade the public
+bridges before the private side. A v3.8.0 node does not retain the new ingress
+provenance and continues to relay under its older rules, so leaving an old
+bridge at the public boundary can defeat the intended floor. This ordering
+applies to envelope push and catch-up pull, SHIP selection, messagebox relay,
+transaction relay, peer exchange, ACME proof replication, and canonical public
+GASP serving. Complete the private-side upgrade only after every public bridge
+that can receive those families is on v3.9.0 or later.
+
 ## Connection cap
 
 ```toml

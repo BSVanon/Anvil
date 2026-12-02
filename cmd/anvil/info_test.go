@@ -4,9 +4,15 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+
+	"github.com/BSVanon/Anvil/internal/config"
 )
 
 func TestInfoRedactsTokenUnlessShowSecrets(t *testing.T) {
@@ -41,6 +47,52 @@ func TestInfoPrintsNoneForEmptyToken(t *testing.T) {
 		if !bytes.Contains(out.Bytes(), []byte("(none)")) {
 			t.Fatalf("empty token output = %q, want (none)", out.String())
 		}
+	}
+}
+
+func TestInfoShowsTheAdminWithheldSnapshot(t *testing.T) {
+	counters := &infoWithheldSends{EnvelopePush: 1, EnvelopePull: 2, SHIP: 3, Messagebox: 4, TxRelay: 5, PEX: 6, ACME: 7, GASPPublic: 8}
+	var out bytes.Buffer
+	writeInfoWithRuntime(&out, "identity", "address", "token", true, false, counters)
+	var got map[string]any
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if encoded, ok := got["withheld_sends"].(map[string]any); !ok || len(encoded) != 8 || encoded["gasp_public"] != float64(8) {
+		t.Fatalf("CLI withheld_sends = %#v", got["withheld_sends"])
+	}
+}
+
+func TestRuntimeWithheldSendsReadsAuthenticatedAdminSnapshot(t *testing.T) {
+	prior := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = prior })
+	http.DefaultTransport = upgradeRoundTripFunc(func(request *http.Request) (*http.Response, error) {
+		if request.URL.Path != "/admin/node" || request.Header.Get("Authorization") != "Bearer token" {
+			t.Fatalf("admin request = %s auth=%q", request.URL.Path, request.Header.Get("Authorization"))
+		}
+		body := `{"withheld_sends":{"envelope_push":1,"envelope_pull":2,"ship":3,"messagebox":4,"tx_relay":5,"pex":6,"acme":7,"gasp_public":8}}`
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
+	})
+	cfg := &config.Config{Node: config.NodeConfig{APIListen: ":9333"}, API: config.APIConfig{AuthToken: "token"}}
+	got := runtimeWithheldSends(cfg)
+	if got == nil || got.TxRelay != 5 {
+		t.Fatalf("runtime snapshot = %#v", got)
+	}
+}
+
+func TestRuntimeWithheldSendsPreservesUint64Precision(t *testing.T) {
+	prior := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = prior })
+	http.DefaultTransport = upgradeRoundTripFunc(func(*http.Request) (*http.Response, error) {
+		body := `{"withheld_sends":{"envelope_push":9007199254740993,"envelope_pull":2,"ship":3,"messagebox":4,"tx_relay":5,"pex":6,"acme":7,"gasp_public":8}}`
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
+	})
+	cfg := &config.Config{Node: config.NodeConfig{APIListen: ":9333"}, API: config.APIConfig{AuthToken: "token"}}
+	counters := runtimeWithheldSends(cfg)
+	var out bytes.Buffer
+	writeInfoWithRuntime(&out, "identity", "address", "token", true, false, counters)
+	if !strings.Contains(out.String(), `"envelope_push": 9007199254740993`) {
+		t.Fatalf("CLI output lost uint64 precision: %s", out.String())
 	}
 }
 

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/envelope"
+	"github.com/BSVanon/Anvil/internal/withheld"
 )
 
 const maxPeerExchangeCandidates = 1000
@@ -125,6 +126,7 @@ func (m *Manager) observePeerAdvert(env *envelope.Envelope, floors ...envelope.E
 	}
 	destination, _ := m.destinationForPeer(identity)
 	if !allowNonEnvelopeEgress(floor, destination) {
+		withheld.Increment(withheld.PEX)
 		return
 	}
 	advertisedAt := time.Unix(env.Timestamp, 0)

@@ -7,11 +7,14 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/BSVanon/Anvil/internal/config"
+	"github.com/BSVanon/Anvil/internal/withheld"
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 	bsvscript "github.com/bsv-blockchain/go-sdk/script"
 )
@@ -57,16 +60,57 @@ func cmdInfo(args []string) {
 		os.Exit(1)
 	}
 
-	writeInfo(os.Stdout, identityHex, addr.AddressString, cfg.API.AuthToken, *jsonOut, *showSecrets)
+	writeInfoWithRuntime(os.Stdout, identityHex, addr.AddressString, cfg.API.AuthToken, *jsonOut, *showSecrets, runtimeWithheldSends(cfg))
 }
 
 func writeInfo(w io.Writer, identity, address, authToken string, jsonOut, showSecrets bool) {
+	writeInfoWithRuntime(w, identity, address, authToken, jsonOut, showSecrets, nil)
+}
+
+type infoWithheldSends struct {
+	EnvelopePush uint64 `json:"envelope_push"`
+	EnvelopePull uint64 `json:"envelope_pull"`
+	SHIP         uint64 `json:"ship"`
+	Messagebox   uint64 `json:"messagebox"`
+	TxRelay      uint64 `json:"tx_relay"`
+	PEX          uint64 `json:"pex"`
+	ACME         uint64 `json:"acme"`
+	GASPPublic   uint64 `json:"gasp_public"`
+}
+
+func (c *infoWithheldSends) value(name string) uint64 {
+	switch name {
+	case "envelope_push":
+		return c.EnvelopePush
+	case "envelope_pull":
+		return c.EnvelopePull
+	case "ship":
+		return c.SHIP
+	case "messagebox":
+		return c.Messagebox
+	case "tx_relay":
+		return c.TxRelay
+	case "pex":
+		return c.PEX
+	case "acme":
+		return c.ACME
+	case "gasp_public":
+		return c.GASPPublic
+	default:
+		return 0
+	}
+}
+
+func writeInfoWithRuntime(w io.Writer, identity, address, authToken string, jsonOut, showSecrets bool, counters *infoWithheldSends) {
 	token := redactedSecret(authToken, showSecrets)
 	if jsonOut {
-		out := map[string]string{
+		out := map[string]any{
 			"identity_key": identity,
 			"address":      address,
 			"auth_token":   token,
+		}
+		if counters != nil {
+			out["withheld_sends"] = counters
 		}
 		enc := json.NewEncoder(w)
 		enc.SetIndent("", "  ")
@@ -74,7 +118,41 @@ func writeInfo(w io.Writer, identity, address, authToken string, jsonOut, showSe
 		_ = enc.Encode(out)
 	} else {
 		_, _ = fmt.Fprintf(w, "Identity:  %s\nAddress:   %s\nToken:     %s\n", identity, address, token)
+		if counters != nil {
+			_, _ = fmt.Fprintln(w, "Withheld sends:")
+			for _, name := range withheld.Names() {
+				_, _ = fmt.Fprintf(w, "  %s: %d\n", name, counters.value(name))
+			}
+		}
 	}
+}
+
+func runtimeWithheldSends(cfg *config.Config) *infoWithheldSends {
+	if cfg.API.AuthToken == "" {
+		return nil
+	}
+	apiURL := fmt.Sprintf("http://127.0.0.1%s", normalizePort(cfg.Node.APIListen))
+	client := &http.Client{Timeout: 5 * time.Second}
+	request, err := http.NewRequest(http.MethodGet, apiURL+"/admin/node", nil)
+	if err != nil {
+		return nil
+	}
+	request.Header.Set("Authorization", "Bearer "+cfg.API.AuthToken)
+	response, err := client.Do(request)
+	if err != nil {
+		return nil
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return nil
+	}
+	var node struct {
+		WithheldSends *infoWithheldSends `json:"withheld_sends"`
+	}
+	if json.NewDecoder(response.Body).Decode(&node) != nil {
+		return nil
+	}
+	return node.WithheldSends
 }
 
 func redactedSecret(secret string, show bool) string {

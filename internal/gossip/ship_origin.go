@@ -71,7 +71,7 @@ func (m *Manager) forwardedSHIPEgressEntries(entries []SHIPPeerInfo) []shipEgres
 func (m *Manager) selectSHIPForDestination(entries []shipEgressEntry, identity string) []SHIPPeerInfo {
 	selected := make([]SHIPPeerInfo, 0, len(entries))
 	for _, entry := range entries {
-		if m.allowNonEnvelopePeerSend(identity, sendSHIP, entry.floor) {
+		if m.allowNonEnvelopeItemSend(identity, sendSHIP, entry.floor) {
 			selected = append(selected, entry.info)
 		}
 	}
