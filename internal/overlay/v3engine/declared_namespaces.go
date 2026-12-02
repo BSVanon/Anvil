@@ -1,6 +1,7 @@
 package v3engine
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 
@@ -24,7 +25,8 @@ func DeclaredManagerNamespace(manager string) string {
 }
 
 func declaredNamespaceHasKeys(db *leveldb.DB, namespace string) (bool, error) {
-	iter := db.NewIterator(util.BytesPrefix(append([]byte(namespace), 0)), nil)
+	records := append(append([]byte(namespace), 0), 'p', ':')
+	iter := db.NewIterator(util.BytesPrefix(records), nil)
 	found := iter.First()
 	err := iter.Error()
 	iter.Release()
@@ -52,6 +54,14 @@ func DeleteDeclaredNamespaces(ctx context.Context, db *leveldb.DB, manager, keep
 		batch.Reset()
 		return nil
 	}
+	queueDelete := func(key []byte) error {
+		batch.Delete(append([]byte(nil), key...))
+		if batch.Len() == declaredDeleteBatch {
+			return flush()
+		}
+		return nil
+	}
+	var currentUsageKey []byte
 	for iter.Next() {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -60,11 +70,20 @@ func DeleteDeclaredNamespaces(ctx context.Context, db *leveldb.DB, manager, keep
 		if len(keep) != 0 && len(key) >= len(keep) && string(key[:len(keep)]) == string(keep) {
 			continue
 		}
-		batch.Delete(append([]byte(nil), key...))
-		if batch.Len() == declaredDeleteBatch {
-			if err := flush(); err != nil {
-				return fmt.Errorf("delete declared namespace: %w", err)
+		if separator := bytes.IndexByte(key, 0); separator >= 0 {
+			usageKey := append(append([]byte(nil), key[:separator+1]...), 'u')
+			if !bytes.Equal(usageKey, currentUsageKey) {
+				if err := queueDelete(usageKey); err != nil {
+					return fmt.Errorf("delete declared namespace: %w", err)
+				}
+				currentUsageKey = usageKey
 			}
+			if bytes.Equal(key, currentUsageKey) {
+				continue
+			}
+		}
+		if err := queueDelete(key); err != nil {
+			return fmt.Errorf("delete declared namespace: %w", err)
 		}
 	}
 	if err := iter.Error(); err != nil {

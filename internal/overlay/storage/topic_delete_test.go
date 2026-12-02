@@ -2,7 +2,9 @@ package storage
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
@@ -104,6 +106,69 @@ func TestDeleteTopicPagesAllPrimaryRecords(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertNoTopicPrefix(t, db, []byte(prefixOutput+topicA+":"))
+}
+
+func TestDeleteTopicUsesOutpointFromKey(t *testing.T) {
+	store, db := newStore(t)
+	txidA := makeHash(0x61)
+	txidB := makeHash(0x62)
+	if err := store.InsertOutputs(context.Background(), topicA, txidA, []uint32{0}, nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.InsertOutputs(context.Background(), topicA, txidB, []uint32{0}, nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	outpointA := &transaction.Outpoint{Txid: *txidA, Index: 0}
+	outpointB := &transaction.Outpoint{Txid: *txidB, Index: 0}
+	valueB, err := db.Get(outputKey(topicA, outpointB), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.DeleteOutput(context.Background(), outpointB, topicA); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Put(outputKey(topicA, outpointA), valueB, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.DeleteTopic(context.Background(), topicA); err != nil {
+		t.Fatalf("delete mismatched record: %v", err)
+	}
+	assertNoTopicPrefix(t, db, []byte(prefixOutput+topicA+":"))
+}
+
+func TestDeleteTopicUndecodableRecordTerminates(t *testing.T) {
+	store, db := newStore(t)
+	outpoint := makeOutpoint(0x71, 0)
+	if err := db.Put(outputKey(topicA, outpoint), []byte("{"), nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.DeleteTopic(context.Background(), topicA); err == nil {
+		t.Fatal("delete undecodable record succeeded, want fixed failure")
+	}
+}
+
+func TestDeleteTopicPageWithoutProgressReturnsFixedError(t *testing.T) {
+	store, db := newStore(t)
+	txid := makeHash(0xab)
+	outpoint := &transaction.Outpoint{Txid: *txid, Index: 0}
+	if err := store.InsertOutputs(context.Background(), topicA, txid, []uint32{0}, nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	canonical := outputKey(topicA, outpoint)
+	value, err := db.Get(canonical, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Delete(canonical, nil); err != nil {
+		t.Fatal(err)
+	}
+	nonCanonical := []byte(prefixOutput + topicA + ":" + strings.ToUpper(txid.String()) + ":0")
+	if err := db.Put(nonCanonical, value, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.DeleteTopic(context.Background(), topicA); !errors.Is(err, errDeleteTopicNoProgress) {
+		t.Fatalf("delete error=%v, want fixed no-progress error", err)
+	}
 }
 
 func assertNoTopicPrefix(t *testing.T, db *leveldb.DB, prefix []byte) {

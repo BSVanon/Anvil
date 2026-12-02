@@ -44,7 +44,7 @@ func (e *RefusalError) Error() string { return e.Code + ": " + e.Message }
 
 func List(dir string, reserved []string) State {
 	state := State{Loaded: make([]Entry, 0), Refused: make([]Refusal, 0)}
-	if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Lstat(dir); errors.Is(err, os.ErrNotExist) {
 		return state
 	}
 	loaded, refused := declared.LoadDir(dir, reserved)
@@ -66,6 +66,10 @@ func Check(data []byte, dir string, reserved []string) (*declared.Declaration, s
 	}
 	sum := sha256.Sum256(data)
 	fingerprint := hex.EncodeToString(sum[:])
+	candidateFile := declaration.Manager + ".json"
+	if err := declared.CheckDirAfterWrite(dir, candidateFile); err != nil {
+		return nil, "", refusal(err)
+	}
 	state := List(dir, reserved)
 	for _, item := range state.Refused {
 		if item.File == "" && item.Code != string(declared.CodeTooManyFiles) {
@@ -80,7 +84,6 @@ func Check(data []byte, dir string, reserved []string) (*declared.Declaration, s
 			return nil, "", &RefusalError{Code: string(declared.CodeDuplicateName), Message: "manager or service name is already installed; remove it first"}
 		}
 	}
-	candidateFile := declaration.Manager + ".json"
 	for _, entry := range state.Refused {
 		if entry.File == "" || entry.File == candidateFile || entry.Fingerprint == "" {
 			continue

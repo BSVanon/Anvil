@@ -108,6 +108,35 @@ func TestAdminTopicsPutRejectsDirectoryWideRefusal(t *testing.T) {
 	}
 }
 
+func TestAdminTopicsPutRejectsSixtyFifthDeclaration(t *testing.T) {
+	for _, candidate := range []struct{ manager, service string }{
+		{manager: "tm_zzzz", service: "ls_zzzz"},
+		{manager: "tm_aaaa", service: "ls_aaaa"},
+	} {
+		t.Run(candidate.manager, func(t *testing.T) {
+			dir := filepath.Join(t.TempDir(), "topics")
+			if err := os.Mkdir(dir, 0o750); err != nil {
+				t.Fatal(err)
+			}
+			for i := 0; i < 64; i++ {
+				suffix := string([]byte{byte('a' + i/26), byte('a' + i%26)})
+				manager := "tm_middle_" + suffix
+				data := adminNamedDeclaration(manager, "ls_middle_"+suffix)
+				if err := os.WriteFile(filepath.Join(dir, manager+".json"), []byte(data), 0o640); err != nil {
+					t.Fatal(err)
+				}
+			}
+			srv := NewServer(ServerConfig{AuthToken: "token", Admin: AdminConfig{TopicDir: dir, TopicsEnabled: true}})
+			defer srv.Close()
+			response := tokenAdminRequest(srv, http.MethodPut, "/admin/topics/"+candidate.manager, "token", adminNamedDeclaration(candidate.manager, candidate.service))
+			if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), `"code":"too_many_files"`) ||
+				!strings.Contains(response.Body.String(), "declaration directory contains more than 64 entries") {
+				t.Fatalf("65th PUT = %d %s", response.Code, response.Body.String())
+			}
+		})
+	}
+}
+
 func TestAdminTopicsUnchangedRefusalAndDisabledOverlayDoNotRequireRestart(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "topics")
 	if err := os.Mkdir(dir, 0o750); err != nil {

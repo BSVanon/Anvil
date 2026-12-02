@@ -70,6 +70,35 @@ func LoadDir(dir string, reserved []string) (loaded []Loaded, refused []Refused)
 	return loadDir(dir, reserved, loadHooks{})
 }
 
+// CheckDirAfterWrite validates the declaration directory as it would exist
+// after candidateFile is written. An existing candidate is a replacement and
+// therefore does not increase the loader's entry count.
+func CheckDirAfterWrite(dir, candidateFile string) error {
+	info, err := os.Lstat(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil || !info.IsDir() {
+		return fail(CodeUnsafeFile, "declaration directory cannot be read")
+	}
+	_, total, err := smallestDirectoryNames(dir, maxDeclarationFiles+1)
+	if err != nil {
+		if errors.Is(err, errTooManyDirectoryEntries) {
+			return fail(CodeTooManyEntries, "declaration directory contains too many entries")
+		}
+		return fail(CodeUnsafeFile, "declaration directory cannot be read")
+	}
+	if _, err := os.Lstat(filepath.Join(dir, candidateFile)); errors.Is(err, os.ErrNotExist) {
+		total++
+	} else if err != nil {
+		return fail(CodeUnsafeFile, "declaration directory cannot be read")
+	}
+	if total > maxDeclarationFiles {
+		return fail(CodeTooManyFiles, "declaration directory contains more than 64 entries")
+	}
+	return nil
+}
+
 func loadDir(dir string, reserved []string, hooks loadHooks) (loaded []Loaded, refused []Refused) {
 	scanNames := smallestDirectoryNames
 	if hooks.directoryNames != nil {
@@ -196,6 +225,13 @@ func refusalMessage(code Code) string {
 }
 
 func smallestDirectoryNames(dir string, limit int) ([]string, int, error) {
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return nil, 0, err
+	}
+	if !info.IsDir() {
+		return nil, 0, errors.New("declaration path is not a directory")
+	}
 	directory, err := os.Open(dir)
 	if err != nil {
 		return nil, 0, err

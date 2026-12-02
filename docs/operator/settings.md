@@ -102,6 +102,8 @@ private classes but is not pushed or served in catch-up to open peers or public
 classes. Set `exposure = "public"` when a class carries a public feed that may
 continue to public mesh destinations.
 
+If `anvil topic prune` is interrupted, run it again before adding the topic back.
+
 ### Base edits
 
 Pass `--base` to edit the root-owned TOML:

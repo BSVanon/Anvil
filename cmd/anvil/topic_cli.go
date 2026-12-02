@@ -94,4 +94,5 @@ func readTopicFile(path string) ([]byte, error) {
 
 func printTopicUsage() {
 	fmt.Fprintln(os.Stderr, "usage: anvil topic list [--json] | check FILE | add FILE | remove MANAGER | reindex MANAGER | prune MANAGER")
+	fmt.Fprintln(os.Stderr, "If prune is interrupted, run it again before adding the topic back.")
 }

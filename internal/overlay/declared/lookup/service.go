@@ -54,20 +54,32 @@ func NewLookupService(declaration *declared.Declaration, db *leveldb.DB, extract
 func (s *LookupService) loadUsage() error {
 	stored, err := s.db.Get(s.usageKey, nil)
 	if err == nil && len(stored) == 8 {
-		s.used = int64(binary.BigEndian.Uint64(stored))
-		return nil
+		iter := s.db.NewIterator(util.BytesPrefix(s.primary), nil)
+		hasRecord := iter.First()
+		iterErr := iter.Error()
+		iter.Release()
+		if iterErr != nil {
+			return iterErr
+		}
+		if hasRecord {
+			s.used = int64(binary.BigEndian.Uint64(stored))
+			return nil
+		}
 	}
 	if err != nil && !isNotFound(err) {
 		return err
 	}
+	hadUsageKey := err == nil
 	used, err := s.scanUsage()
 	if err != nil {
 		return err
 	}
 	s.used = used
 	if used == 0 {
-		if err := s.db.Delete(s.usageKey, nil); err != nil && !isNotFound(err) {
-			return err
+		if hadUsageKey {
+			if err := s.db.Delete(s.usageKey, nil); err != nil && !isNotFound(err) {
+				return err
+			}
 		}
 		return nil
 	}

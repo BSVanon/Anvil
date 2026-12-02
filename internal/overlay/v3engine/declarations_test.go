@@ -3,15 +3,19 @@ package v3engine
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/BSVanon/Anvil/internal/overlay/declared"
+	declaredadmission "github.com/BSVanon/Anvil/internal/overlay/declared/admission"
 	declaredlookup "github.com/BSVanon/Anvil/internal/overlay/declared/lookup"
 	anvilstorage "github.com/BSVanon/Anvil/internal/overlay/storage"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
@@ -56,6 +60,29 @@ func TestDeclaredNamespacesSeparateManagersAndFingerprints(t *testing.T) {
 	}
 }
 
+func TestDeclaredNamespaceHasKeysRequiresPrimaryRecord(t *testing.T) {
+	db, err := leveldb.OpenFile(t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	namespace := DeclaredNamespace("tm_alpha", strings.Repeat("a", 64))
+	for _, key := range []string{namespace + "\x00u", namespace + "\x00i:orphan"} {
+		if err := db.Put([]byte(key), []byte("value"), nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if found, err := declaredNamespaceHasKeys(db, namespace); err != nil || found {
+		t.Fatalf("usage and orphan index found=%t error=%v, want empty", found, err)
+	}
+	if err := db.Put([]byte(namespace+"\x00p:record"), []byte("value"), nil); err != nil {
+		t.Fatal(err)
+	}
+	if found, err := declaredNamespaceHasKeys(db, namespace); err != nil || !found {
+		t.Fatalf("primary record found=%t error=%v, want nonempty", found, err)
+	}
+}
+
 func TestDeleteDeclaredNamespacesIsBoundedAndPreservesOtherFamilies(t *testing.T) {
 	db, err := leveldb.OpenFile(t.TempDir(), nil)
 	if err != nil {
@@ -90,6 +117,54 @@ func TestDeleteDeclaredNamespacesIsBoundedAndPreservesOtherFamilies(t *testing.T
 		if err != nil || !bytes.Equal(got, want) {
 			t.Fatalf("preserved key %q = %x, %v; want %x", key, got, err, want)
 		}
+	}
+}
+
+func TestInterruptedDeleteRemovesUsageBeforeRecords(t *testing.T) {
+	db, err := leveldb.OpenFile(t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	namespace := DeclaredNamespace("tm_alpha", "old")
+	batch := new(leveldb.Batch)
+	for i := 0; i < declaredDeleteBatch+11; i++ {
+		batch.Put([]byte(fmt.Sprintf("%s\x00p:%04d", namespace, i)), []byte("record"))
+	}
+	usageKey := []byte(namespace + "\x00u")
+	var stale [8]byte
+	binary.BigEndian.PutUint64(stale[:], 1<<30)
+	batch.Put(usageKey, stale[:])
+	if err := db.Write(batch, nil); err != nil {
+		t.Fatal(err)
+	}
+	ctx := &cancelAfterChecks{after: declaredDeleteBatch - 1}
+	if err := DeleteDeclaredNamespaces(ctx, db, "tm_alpha", ""); !errors.Is(err, context.Canceled) {
+		t.Fatalf("delete error=%v, want cancellation", err)
+	}
+	if _, err := db.Get(usageKey, nil); !errors.Is(err, leveldb.ErrNotFound) {
+		t.Fatalf("usage key error=%v, want absent after first batch", err)
+	}
+	var remaining int64
+	iter := db.NewIterator(util.BytesPrefix([]byte(namespace+"\x00p:")), nil)
+	for iter.Next() {
+		remaining += int64(len(iter.Key()) + len(iter.Value()))
+	}
+	if err := iter.Error(); err != nil {
+		iter.Release()
+		t.Fatal(err)
+	}
+	iter.Release()
+	declaration, err := declared.Parse(declarationBytes("tm_alpha", "ls_alpha"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	service, err := declaredlookup.New(declaration, db, declaredadmission.NewTopicManager(declaration, nilLogger()), declaredlookup.Options{Namespace: namespace})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if service.StoredBytes() != remaining {
+		t.Fatalf("reopened bytes=%d, want remaining records=%d", service.StoredBytes(), remaining)
 	}
 }
 
@@ -159,12 +234,89 @@ func TestEmptyFingerprintNamespaceWithStoredOutputsSuggestsReindex(t *testing.T)
 	}
 }
 
+func TestUsageKeyWithoutPrimaryRecordsSuggestsReindex(t *testing.T) {
+	for _, test := range []struct {
+		name  string
+		value []byte
+	}{
+		{name: "malformed", value: []byte{1, 2, 3}},
+		{name: "stale eight byte", value: func() []byte {
+			var value [8]byte
+			binary.BigEndian.PutUint64(value[:], 1<<30)
+			return value[:]
+		}()},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			dir := t.TempDir()
+			writeDeclaration(t, dir, "tm_alpha", "ls_alpha")
+			loaded, refused := declared.LoadDir(dir, nil)
+			if len(loaded) != 1 || len(refused) != 0 {
+				t.Fatalf("loaded=%v refused=%v", loaded, refused)
+			}
+			db, err := leveldb.OpenFile(filepath.Join(t.TempDir(), "db"), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			store := anvilstorage.New(db)
+			var txid chainhash.Hash
+			txid[0] = 1
+			if err := store.InsertOutputs(context.Background(), "tm_alpha", &txid, []uint32{0}, nil, nil, nil); err != nil {
+				t.Fatal(err)
+			}
+			namespace := DeclaredNamespace("tm_alpha", loaded[0].Fingerprint)
+			usageKey := []byte(namespace + "\x00u")
+			if err := db.Put(usageKey, test.value, nil); err != nil {
+				t.Fatal(err)
+			}
+			var logs bytes.Buffer
+			var suggested map[string]bool
+			cfg := &Config{
+				Storage: store, LookupDB: db, DeclaredDir: dir, BuiltinTopics: []string{},
+				OnDeclaredLoad: func(_ []declared.Loaded, _ []declared.Refused, _ map[string]*declaredlookup.LookupService, got map[string]bool) {
+					suggested = got
+				},
+			}
+			logger := slog.New(slog.NewTextHandler(&logs, nil))
+			if err := addConfiguredTopics(cfg, logger, make(map[string]engine.TopicManager), make(map[string]engine.LookupService)); err != nil {
+				t.Fatal(err)
+			}
+			if !suggested["tm_alpha"] || !strings.Contains(logs.String(), "declared topic index is empty") {
+				t.Fatalf("suggestions=%v logs=%q", suggested, logs.String())
+			}
+			if _, err := db.Get(usageKey, nil); !errors.Is(err, leveldb.ErrNotFound) {
+				t.Fatalf("usage key error=%v, want recovered deletion", err)
+			}
+		})
+	}
+}
+
 func writeDeclaration(t *testing.T, dir, manager, service string) {
 	t.Helper()
-	data := `{"anvil_topic":1,"member_match":"exact","manager":"` + manager + `","service":"` + service + `","version":"1","documentation":"neutral","metadata":{"name":"neutral","shortDescription":"neutral"},"admission":{"scan":"all_outputs","rules":[{"name":"neutral","script":{"template":{"parts":[{"hex":"51"}]}},"captures":{},"checks":[],"admit":{"output":"self"}}],"spent_inputs":"remove"},"lookup":{"record":[],"indexes":[],"selectors":[],"combine":"and","require_selector":false,"exclusive":[],"order":{"mode":"primary_key"},"legacy":{"metadata":"omit"}}}`
-	if err := os.WriteFile(filepath.Join(dir, manager+".json"), []byte(data), 0o640); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, manager+".json"), declarationBytes(manager, service), 0o640); err != nil {
 		t.Fatal(err)
 	}
 }
 
+func declarationBytes(manager, service string) []byte {
+	data := `{"anvil_topic":1,"member_match":"exact","manager":"` + manager + `","service":"` + service + `","version":"1","documentation":"neutral","metadata":{"name":"neutral","shortDescription":"neutral"},"admission":{"scan":"all_outputs","rules":[{"name":"neutral","script":{"template":{"parts":[{"hex":"51"}]}},"captures":{},"checks":[],"admit":{"output":"self"}}],"spent_inputs":"remove"},"lookup":{"record":[],"indexes":[],"selectors":[],"combine":"and","require_selector":false,"exclusive":[],"order":{"mode":"primary_key"},"legacy":{"metadata":"omit"}}}`
+	return []byte(data)
+}
+
 func nilLogger() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
+
+type cancelAfterChecks struct {
+	calls int
+	after int
+}
+
+func (c *cancelAfterChecks) Deadline() (time.Time, bool) { return time.Time{}, false }
+func (c *cancelAfterChecks) Done() <-chan struct{}       { return nil }
+func (c *cancelAfterChecks) Err() error {
+	c.calls++
+	if c.calls > c.after {
+		return context.Canceled
+	}
+	return nil
+}
+func (*cancelAfterChecks) Value(any) any { return nil }

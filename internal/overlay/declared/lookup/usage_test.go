@@ -113,6 +113,31 @@ func TestUsageKeyRecoversBadValue(t *testing.T) {
 	assertUsageState(t, db, recovered)
 }
 
+func TestUsageKeyWithoutPrimaryRecordsIsRemoved(t *testing.T) {
+	for _, test := range []struct {
+		name  string
+		value []byte
+	}{
+		{name: "malformed", value: []byte{1, 2, 3}},
+		{name: "stale eight byte", value: usageValue(1 << 20)},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			db, _ := fixtureDB(t)
+			service := fixtureService(t, db, fixtureDeclaration(), Options{Namespace: "usage-no-records"})
+			if err := db.Put(service.usageKey, test.value, nil); err != nil {
+				t.Fatal(err)
+			}
+			recovered := fixtureService(t, db, fixtureDeclaration(), Options{Namespace: "usage-no-records"})
+			if recovered.StoredBytes() != 0 {
+				t.Fatalf("stored bytes=%d, want zero", recovered.StoredBytes())
+			}
+			if _, err := db.Get(recovered.usageKey, nil); !errors.Is(err, leveldb.ErrNotFound) {
+				t.Fatalf("usage key error=%v, want absent", err)
+			}
+		})
+	}
+}
+
 func TestInterruptedClearRemovesUsageAndFencesWrites(t *testing.T) {
 	db, _ := fixtureDB(t)
 	service := fixtureService(t, db, fixtureDeclaration(), Options{Namespace: "usage-clear"})
