@@ -1,0 +1,6 @@
+[
+  {"declaration":"tm_test_signed.json","builder":"signed","good":[0],"bad":[]},
+  {"declaration":"tm_test_template.json","builder":"template","good":[0],"bad":[]},
+  {"declaration":"tm_test_tagged.json","builder":"tagged","good":[0],"bad":[]},
+  {"declaration":"tm_test_certificate.json","builder":"certificate","good":[0],"bad":[]}
+]

@@ -137,6 +137,30 @@ func TestCapturesAbsenceOrderAndImmutability(t *testing.T) {
 	}
 }
 
+func TestPreparedCaptureInputBuildsTheSameImmutableSnapshot(t *testing.T) {
+	rule := Rule{Captures: CaptureSet{{Name: "value", Capture: Capture{Type: "bytes"}}}}
+	source := []byte{1, 2, 3}
+	prepared, borrowed, present, err := PrepareCaptureInput(
+		&rule.Captures[0].Capture,
+		CaptureInput{Present: true, Raw: source},
+	)
+	if err != nil || !present {
+		t.Fatalf("PrepareCaptureInput present = %v, err = %v", present, err)
+	}
+	if &borrowed.Bytes[0] != &source[0] {
+		t.Fatal("prepared bytes do not borrow the read-only source")
+	}
+	captures, err := BuildCaptures(rule, []CaptureInput{prepared})
+	if err != nil {
+		t.Fatal(err)
+	}
+	source[0] = 9
+	value, ok := captures.Get("value")
+	if !ok || !bytes.Equal(value.Bytes, []byte{1, 2, 3}) {
+		t.Fatalf("prepared snapshot = %v, present = %v", value.Bytes, ok)
+	}
+}
+
 func equalStrings(left, right []string) bool {
 	if len(left) != len(right) {
 		return false

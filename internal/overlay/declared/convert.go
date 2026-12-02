@@ -42,13 +42,14 @@ type conversionPurpose uint8
 const (
 	admissionConversion conversionPurpose = iota
 	selectorConversion
+	borrowedAdmissionConversion
 )
 
 func convertCaptureValue(capture Capture, memberMatch MemberMatch, source []byte, purpose conversionPurpose) (ConvertedValue, error) {
 	// Retained-source size limits live behind this purpose switch so new
 	// source-size checks are admission-only by default.
 	switch purpose {
-	case admissionConversion:
+	case admissionConversion, borrowedAdmissionConversion:
 		if err := checkRetainedSourceSize(capture, source); err != nil {
 			return ConvertedValue{}, err
 		}
@@ -63,14 +64,14 @@ func convertCaptureValue(capture Capture, memberMatch MemberMatch, source []byte
 	converted := ConvertedValue{Type: capture.Type}
 	switch capture.Type {
 	case "bytes":
-		converted.Bytes = bytes.Clone(source)
+		converted.Bytes = convertedBytes(source, purpose)
 	case "utf8":
 		if !utf8.Valid(source) {
 			return ConvertedValue{}, conversionFailure(capture.Type)
 		}
 		converted.Text = normalizeText(string(source), capture.Normalize)
 	case "hex":
-		converted.Bytes = bytes.Clone(source)
+		converted.Bytes = convertedBytes(source, purpose)
 		converted.Text = hex.EncodeToString(source)
 	case "pubkey":
 		if len(source) != 33 {
@@ -80,7 +81,7 @@ func convertCaptureValue(capture Capture, memberMatch MemberMatch, source []byte
 		if err != nil || !bytes.Equal(key.Compressed(), source) {
 			return ConvertedValue{}, conversionFailure(capture.Type)
 		}
-		converted.Bytes = bytes.Clone(source)
+		converted.Bytes = convertedBytes(source, purpose)
 	case "uint_le":
 		value, ok := littleEndianUint(source)
 		if !ok {
@@ -158,6 +159,13 @@ func convertCaptureValue(capture Capture, memberMatch MemberMatch, source []byte
 		return ConvertedValue{}, conversionFailure(capture.Type)
 	}
 	return converted, nil
+}
+
+func convertedBytes(source []byte, purpose conversionPurpose) []byte {
+	if purpose == borrowedAdmissionConversion {
+		return source
+	}
+	return bytes.Clone(source)
 }
 
 func checkRetainedSourceSize(capture Capture, source []byte) error {

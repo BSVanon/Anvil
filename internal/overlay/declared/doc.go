@@ -347,8 +347,9 @@
 //
 // These structural caps bound the parsed result; decode work is bounded by the 64-KiB file cap.
 //
-// At runtime, a locking script over 4 MiB is not evaluated or admitted. Per submitted transaction
-// and declared topic, at most 64 crypto checks start. Outputs and rules are evaluated in
+// At runtime, a locking script over 4 MiB is not evaluated or admitted. Transaction size is bounded
+// by the node's submit and sync transport limits, and evaluation work grows linearly with its bytes.
+// At most 64 crypto checks start per transaction and topic. Outputs and rules are evaluated in
 // vout/declaration order; once exhausted, remaining outputs are not admitted for that topic. These
 // limits, the 65536-byte K cap, multi limits, query limits, and candidate limit cannot be raised.
 //
