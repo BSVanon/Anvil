@@ -67,8 +67,13 @@ type legacyAdmittedOutput struct {
 //
 // The backfill prevents upgraded nodes from reporting zero results for
 // legitimately admitted legacy UTXOs solely because lk_* was empty.
+//
+// Closed applies the same inbound default as an unmarked arrival on a node
+// with named peers. Open migrations add unspent records to the public score
+// index only when the durable provenance state is already active.
 type MigrateOptions struct {
 	DryRun           bool
+	Closed           bool
 	Logger           func(format string, args ...any)
 	Clock            func() time.Time
 	LookupBackfiller func(topic string, outpoint *transaction.Outpoint, metadata json.RawMessage) error
@@ -136,6 +141,11 @@ func Migrate(ctx context.Context, db *leveldb.DB, opts MigrateOptions) (MigrateS
 
 	var stats MigrateStats
 	migrationScore := float64(clock().Unix())
+	state, err := newStorage(db).readProvenanceState()
+	if err != nil {
+		return stats, fmt.Errorf("storage: migrate: read provenance state: %w", err)
+	}
+	provenanceActive := state&provenanceStateActive != 0
 
 	iter := db.NewIterator(util.BytesPrefix([]byte(legacyOutputPrefix)), nil)
 	defer iter.Release()
@@ -211,6 +221,12 @@ func Migrate(ctx context.Context, db *leveldb.DB, opts MigrateOptions) (MigrateS
 				batch.Put(topicIndexKey(topic, migrationScore, op), nil)
 			}
 			batch.Put(merkleIndexKey(topic, uint8(engine.MerkleStateUnmined), op), nil)
+			switch {
+			case opts.Closed:
+				batch.Put(protectedKey(topic, op), nil)
+			case provenanceActive && !legacy.Spent:
+				batch.Put(publicScoreKey(topic, migrationScore, op), nil)
+			}
 
 			if err := db.Write(batch, nil); err != nil {
 				return stats, fmt.Errorf("storage: migrate: write batch for %s.%d: %w", txid.String(), vout, err)

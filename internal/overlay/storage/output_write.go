@@ -39,6 +39,9 @@ func (s *Storage) InsertOutputs(
 	protected := ingress == provenance.IngressMember
 	active := s.provenanceActive()
 
+	s.insertMu.Lock()
+	defer s.insertMu.Unlock()
+
 	newVouts := make([]uint32, 0, len(outputs))
 	seen := make(map[uint32]struct{}, len(outputs))
 	for _, vout := range outputs {
@@ -55,12 +58,6 @@ func (s *Storage) InsertOutputs(
 			newVouts = append(newVouts, vout)
 		}
 	}
-	// A re-arrival cannot rewrite shared transaction data or change the
-	// first-seen output provenance.
-	if len(outputs) > 0 && len(newVouts) == 0 {
-		return nil
-	}
-
 	batch := new(leveldb.Batch)
 	if beef != nil {
 		bb, err := storableBeefBytes(beef)
@@ -115,6 +112,9 @@ func (s *Storage) InsertOutputs(
 	if batch.Len() == 0 {
 		return nil
 	}
+	if s.beforeInsertWriteHook != nil {
+		s.beforeInsertWriteHook()
+	}
 	if err := s.db.Write(batch, nil); err != nil {
 		return fmt.Errorf("storage: write batch: %w", err)
 	}
@@ -132,6 +132,10 @@ func (s *Storage) DeleteOutput(ctx context.Context, outpoint *transaction.Outpoi
 	if outpoint == nil {
 		return errors.New("storage: nil outpoint")
 	}
+	// insertMu orders this delete with publication and first-seen inserts, so
+	// no writer can put a public score key from a record read before it.
+	s.insertMu.Lock()
+	defer s.insertMu.Unlock()
 	rec, err := s.loadRecord(outpoint, &topic)
 	if err != nil {
 		if errors.Is(err, engine.ErrNotFound) {
@@ -164,29 +168,41 @@ func (s *Storage) MarkUTXOsAsSpent(ctx context.Context, outpoints []*transaction
 		if op == nil {
 			continue
 		}
-		rec, err := s.loadRecord(op, &topic)
+		s.insertMu.Lock()
+		err := s.markSpent(op, topic, spendTxid)
+		s.insertMu.Unlock()
 		if err != nil {
-			if errors.Is(err, engine.ErrNotFound) {
-				continue
-			}
 			return err
 		}
-		if rec.Spent {
-			continue
+	}
+	return nil
+}
+
+// markSpent runs with insertMu held, so publication cannot repair a public
+// score key from a record read before this spend.
+func (s *Storage) markSpent(op *transaction.Outpoint, topic string, spendTxid *chainhash.Hash) error {
+	rec, err := s.loadRecord(op, &topic)
+	if err != nil {
+		if errors.Is(err, engine.ErrNotFound) {
+			return nil
 		}
-		rec.Spent = true
-		rec.SpendingTxid = spendTxid
-		body, err := encodeRecord(rec)
-		if err != nil {
-			return fmt.Errorf("storage: encode record: %w", err)
-		}
-		batch := new(leveldb.Batch)
-		batch.Put(outputKey(topic, op), body)
-		batch.Delete(topicIndexKey(topic, rec.Score, op))
-		batch.Delete(publicScoreKey(topic, rec.Score, op))
-		if err := s.db.Write(batch, nil); err != nil {
-			return fmt.Errorf("storage: mark spent: %w", err)
-		}
+		return err
+	}
+	if rec.Spent {
+		return nil
+	}
+	rec.Spent = true
+	rec.SpendingTxid = spendTxid
+	body, err := encodeRecord(rec)
+	if err != nil {
+		return fmt.Errorf("storage: encode record: %w", err)
+	}
+	batch := new(leveldb.Batch)
+	batch.Put(outputKey(topic, op), body)
+	batch.Delete(topicIndexKey(topic, rec.Score, op))
+	batch.Delete(publicScoreKey(topic, rec.Score, op))
+	if err := s.db.Write(batch, nil); err != nil {
+		return fmt.Errorf("storage: mark spent: %w", err)
 	}
 	return nil
 }

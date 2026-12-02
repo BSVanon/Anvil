@@ -60,6 +60,7 @@ func cmdOverlayMigrate(args []string) {
 
 	opts := storage.MigrateOptions{
 		DryRun:           *dryRun,
+		Closed:           len(sanitizeNamedPeers(cfg.Overlay.NamedPeers)) > 0,
 		LookupBackfiller: makeLookupBackfiller(dir.DB(), *dryRun),
 	}
 	if *verbose {

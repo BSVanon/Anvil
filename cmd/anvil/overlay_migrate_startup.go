@@ -14,7 +14,7 @@ const legacyOverlayMigration = "legacy-overlay-v2-to-v3"
 
 // autoMigrateLegacyOverlayKeys upgrades legacy overlay records before the v3
 // engine starts. Fresh and already-migrated stores are left untouched.
-func autoMigrateLegacyOverlayKeys(db *leveldb.DB, logger *slog.Logger, started ...func(string) error) error {
+func autoMigrateLegacyOverlayKeys(db *leveldb.DB, logger *slog.Logger, closed bool, started ...func(string) error) error {
 	legacyCount := countKeysWithPrefix(db, "ovl:")
 	if legacyCount == 0 {
 		return nil
@@ -37,6 +37,7 @@ func autoMigrateLegacyOverlayKeys(db *leveldb.DB, logger *slog.Logger, started .
 
 	opts := anvilstorage.MigrateOptions{
 		LookupBackfiller: makeLookupBackfiller(db, false),
+		Closed:           closed,
 	}
 	if logger != nil {
 		opts.Logger = func(format string, a ...any) {

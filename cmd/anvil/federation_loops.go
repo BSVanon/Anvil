@@ -12,7 +12,6 @@ import (
 	"github.com/BSVanon/Anvil/internal/overlay/federation"
 	"github.com/BSVanon/Anvil/internal/overlay/gaspstatus"
 	"github.com/BSVanon/Anvil/internal/overlay/peerhygiene"
-	"github.com/BSVanon/Anvil/internal/overlay/provenance"
 	anvilstorage "github.com/BSVanon/Anvil/internal/overlay/storage"
 	anvilwallet "github.com/BSVanon/Anvil/internal/wallet"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
@@ -221,8 +220,7 @@ func runSyncAdvertisements(ctx context.Context, eng *engine.Engine, logger *slog
 		intervalSecs = 1800
 	}
 	run := func() error {
-		publicCtx := provenance.WithIngress(ctx, provenance.IngressPublic)
-		return netguard.Contain(logger, "SyncAdvertisements", func() error { return eng.SyncAdvertisements(publicCtx) })
+		return syncAdvertisementsOnce(ctx, eng, logger)
 	}
 	if err := run(); err != nil {
 		logger.Error("initial SyncAdvertisements failed", "error", err)

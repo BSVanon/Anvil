@@ -75,7 +75,8 @@ func (rt *nodeRuntime) wireOverlay() {
 		// Fresh installs have neither family populated and boot
 		// cleanly (early-return on legacyCount == 0). Already-migrated
 		// nodes are skipped via the count-based comparison.
-		if err := autoMigrateLegacyOverlayKeys(overlayDir.DB(), logger, migrationStarted); err != nil {
+		closedOverlay := len(sanitizeNamedPeers(cfg.Overlay.NamedPeers)) > 0
+		if err := autoMigrateLegacyOverlayKeys(overlayDir.DB(), logger, closedOverlay, migrationStarted); err != nil {
 			log.Fatalf("auto-migrate legacy overlay data: %v", err)
 		}
 
@@ -92,7 +93,6 @@ func (rt *nodeRuntime) wireOverlay() {
 		// once nodeWallet is ready. Until then, outbound advertising
 		// is dormant but inbound GASP routes are served normally.
 		anvilStore = anvilstorage.New(overlayDir.DB())
-		closedOverlay := len(sanitizeNamedPeers(cfg.Overlay.NamedPeers)) > 0
 		if err := anvilStore.InitializeProvenance(context.Background(), closedOverlay); err != nil {
 			log.Fatalf("initialize overlay provenance: %v", err)
 		}

@@ -17,10 +17,15 @@ type Storage struct {
 
 	clock func() time.Time
 
+	insertMu       sync.Mutex
 	provenanceMu   sync.RWMutex
 	inboundDefault provenance.Ingress
 	active         bool
 	protectedTopic map[string]struct{}
+
+	// beforeInsertWriteHook is test-only and runs with insertMu held after
+	// first-seen checks and before the resulting batch is written.
+	beforeInsertWriteHook func()
 
 	// provenanceBatchHook is test-only and runs after a durable migration or
 	// activation batch. Returning an error simulates a crash between batches.

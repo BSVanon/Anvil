@@ -19,7 +19,7 @@ func TestAutoMigrateLegacyOverlayKeys_NoLegacyData(t *testing.T) {
 	defer db.Close()
 
 	starts := 0
-	if err := autoMigrateLegacyOverlayKeys(db, nil, func(string) error { starts++; return nil }); err != nil {
+	if err := autoMigrateLegacyOverlayKeys(db, nil, false, func(string) error { starts++; return nil }); err != nil {
 		t.Fatalf("expected nil error on fresh install, got: %v", err)
 	}
 	if starts != 0 {
@@ -54,7 +54,7 @@ func TestAutoMigrateLegacyOverlayKeys_AlreadyMigrated(t *testing.T) {
 	}
 
 	starts := 0
-	if err := autoMigrateLegacyOverlayKeys(db, nil, func(string) error { starts++; return nil }); err != nil {
+	if err := autoMigrateLegacyOverlayKeys(db, nil, false, func(string) error { starts++; return nil }); err != nil {
 		t.Fatalf("expected nil error on already-migrated, got: %v", err)
 	}
 	if starts != 0 {
@@ -83,7 +83,7 @@ func TestAutoMigrateLegacyOverlayKeys_UnparseableLegacyFailsBoot(t *testing.T) {
 	}
 
 	var migrations []string
-	err = autoMigrateLegacyOverlayKeys(db, nil, func(name string) error {
+	err = autoMigrateLegacyOverlayKeys(db, nil, false, func(name string) error {
 		migrations = append(migrations, name)
 		return nil
 	})

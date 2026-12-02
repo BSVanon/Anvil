@@ -3,7 +3,6 @@ package storage
 import (
 	"context"
 	"errors"
-	"math"
 	"math/rand"
 	"reflect"
 	"strings"
@@ -147,15 +146,19 @@ func populateRandomProvenance(t *testing.T, store *Storage, seed int64) {
 	t.Helper()
 	rng := rand.New(rand.NewSource(seed))
 	topics := []string{topicA, topicB, "tm_gamma"}
-	for i := 0; i < 120; i++ {
-		score := int64(1000 + i)
-		store.SetClock(func() time.Time { return time.Unix(score, 0) })
-		kind := provenance.IngressPublic
-		if rng.Intn(3) == 0 {
-			kind = provenance.IngressMember
-		}
-		if err := store.InsertOutputs(ingress(kind), topics[rng.Intn(len(topics))], makeHash(byte(i+1)), []uint32{uint32(i)}, nil, nil, nil); err != nil {
-			t.Fatal(err)
+	seedByte := byte(1)
+	for _, topic := range topics {
+		for i := 0; i < 40; i++ {
+			score := int64(1000 + i/3)
+			store.SetClock(func() time.Time { return time.Unix(score, 0) })
+			kind := provenance.IngressPublic
+			if i >= 9 && rng.Intn(3) == 0 {
+				kind = provenance.IngressMember
+			}
+			if err := store.InsertOutputs(ingress(kind), topic, makeHash(seedByte), []uint32{uint32(i)}, nil, nil, nil); err != nil {
+				t.Fatal(err)
+			}
+			seedByte++
 		}
 	}
 }
@@ -179,7 +182,9 @@ func checkRandomPublicPages(t *testing.T, store *Storage, seed int64) {
 			}
 		}
 		var concatenated []*engine.Output
+		seen := make(map[string]struct{})
 		since := float64(0)
+		crossedEqualScore := false
 		for {
 			page, err := store.FindUTXOsForTopic(publicRequest(), topic, since, 7, false)
 			if err != nil {
@@ -188,8 +193,35 @@ func checkRandomPublicPages(t *testing.T, store *Storage, seed int64) {
 			if len(page) == 0 {
 				break
 			}
-			concatenated = append(concatenated, page...)
-			since = math.Nextafter(page[len(page)-1].Score, math.Inf(1))
+			maxScore := page[len(page)-1].Score
+			pageAtMax, allAtMax := 0, 0
+			newOnPage := 0
+			for _, item := range page {
+				if item.Score == maxScore {
+					pageAtMax++
+				}
+				key := item.Outpoint.String()
+				if _, ok := seen[key]; !ok {
+					seen[key] = struct{}{}
+					concatenated = append(concatenated, item)
+					newOnPage++
+				}
+			}
+			for _, item := range expected {
+				if item.Score == maxScore {
+					allAtMax++
+				}
+			}
+			if pageAtMax < allAtMax {
+				crossedEqualScore = true
+			}
+			if newOnPage == 0 {
+				break
+			}
+			since = maxScore
+		}
+		if !crossedEqualScore {
+			t.Fatal("test data did not carry an equal-score group across a page boundary")
 		}
 		if !reflect.DeepEqual(outpointStrings(concatenated), outpointStrings(expected)) {
 			t.Fatalf("concatenated=%v want=%v", outpointStrings(concatenated), outpointStrings(expected))
