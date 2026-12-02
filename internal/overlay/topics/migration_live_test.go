@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"slices"
 	"testing"
 
 	"github.com/BSVanon/Anvil/internal/overlay"
@@ -24,19 +23,40 @@ type liveListingCorpus struct {
 		Txid     string `json:"txid"`
 		RawTxHex string `json:"raw_tx_hex"`
 	} `json:"items"`
+	Compiled struct {
+		Admission struct {
+			Transactions    int `json:"transactions"`
+			AdmittedOutputs int `json:"admitted_outputs"`
+		} `json:"admission"`
+	} `json:"compiled"`
 }
 
 type liveOfferCorpus struct {
 	Items []struct {
 		BEEF string `json:"beef"`
 	} `json:"items"`
+	Compiled struct {
+		Admission struct {
+			Items           int `json:"items"`
+			AdmittedOutputs int `json:"admitted_outputs"`
+		} `json:"admission"`
+	} `json:"compiled"`
 }
 
-func TestMigrationDeclarationsMatchLiveCorpusAdmission(t *testing.T) {
+type liveVaultCorpus struct {
+	Items    []json.RawMessage `json:"items"`
+	Compiled struct {
+		Admission struct {
+			Items           int `json:"items"`
+			AdmittedOutputs int `json:"admitted_outputs"`
+		} `json:"admission"`
+	} `json:"compiled"`
+}
+
+func TestMigrationDeclarationsMatchRecordedLiveAdmission(t *testing.T) {
 	t.Run("listings", func(t *testing.T) {
 		var corpus liveListingCorpus
 		loadLiveCorpus(t, "ordlock_listings.json", &corpus)
-		compiled := topics.NewOrdLockTopicManager()
 		declaration := liveDeclaration(t, "tm_ordlock_listings.json")
 		if declaration.Admission.SpentInputs != "remove" {
 			t.Fatal("listing declaration does not remove spent inputs")
@@ -52,27 +72,24 @@ func TestMigrationDeclarationsMatchLiveCorpusAdmission(t *testing.T) {
 			if tx.TxID().String() != item.Txid {
 				t.Fatalf("txid=%s, want %s", tx.TxID(), item.Txid)
 			}
-			want := compiledAdmission(t, compiled, raw)
 			got := declaredAdmission(t, declaredManager, tx)
-			if !slices.Equal(got, want) {
-				t.Fatalf("%s declared=%v compiled=%v", item.Txid, got, want)
-			}
 			admitted += len(got)
 		}
-		if len(corpus.Items) != 22 || admitted != 95 {
-			t.Fatalf("transactions=%d admitted=%d, want 22 and 95", len(corpus.Items), admitted)
+		want := corpus.Compiled.Admission
+		if len(corpus.Items) != want.Transactions || admitted != want.AdmittedOutputs {
+			t.Fatalf("transactions=%d admitted=%d, recorded %d and %d", len(corpus.Items), admitted, want.Transactions, want.AdmittedOutputs)
 		}
 	})
 
 	t.Run("offers", func(t *testing.T) {
 		var corpus liveOfferCorpus
 		loadLiveCorpus(t, "dex_swap.json", &corpus)
-		compiled := topics.NewDEXSwapTopicManager()
 		declaration := liveDeclaration(t, "tm_dex_swap.json")
 		if declaration.Admission.SpentInputs != "remove" {
 			t.Fatal("offer declaration does not remove spent inputs")
 		}
 		declaredManager := admission.NewTopicManager(declaration)
+		admitted := 0
 		for _, item := range corpus.Items {
 			blob, err := base64.StdEncoding.DecodeString(item.BEEF)
 			if err != nil {
@@ -86,14 +103,60 @@ func TestMigrationDeclarationsMatchLiveCorpusAdmission(t *testing.T) {
 			if tx == nil {
 				t.Fatal("atomic BEEF has no focus transaction")
 			}
-			want := compiledAdmission(t, compiled, tx.Bytes())
 			got := declaredAdmission(t, declaredManager, tx)
-			if !slices.Equal(got, want) {
-				t.Fatalf("declared=%v compiled=%v", got, want)
-			}
+			admitted += len(got)
 		}
-		if len(corpus.Items) != 1 {
-			t.Fatalf("offers=%d, want 1", len(corpus.Items))
+		want := corpus.Compiled.Admission
+		if len(corpus.Items) != want.Items || admitted != want.AdmittedOutputs {
+			t.Fatalf("items=%d admitted=%d, recorded %d and %d", len(corpus.Items), admitted, want.Items, want.AdmittedOutputs)
+		}
+	})
+
+	t.Run("empty-vaults", func(t *testing.T) {
+		var corpus liveVaultCorpus
+		loadLiveCorpus(t, "ordlock_buy_vaults.json", &corpus)
+		want := corpus.Compiled.Admission
+		if len(corpus.Items) != want.Items || want.AdmittedOutputs != 0 {
+			t.Fatalf("items=%d recorded admission=%+v", len(corpus.Items), want)
+		}
+	})
+}
+
+func TestCompiledMigrationLiveAdmissionMatchesRecordedConstants_DELETE_WITH_COMPILED(t *testing.T) {
+	t.Run("listings", func(t *testing.T) {
+		var corpus liveListingCorpus
+		loadLiveCorpus(t, "ordlock_listings.json", &corpus)
+		manager := topics.NewOrdLockTopicManager()
+		admitted := 0
+		for _, item := range corpus.Items {
+			admitted += len(compiledAdmission(t, manager, decodeLiveHex(t, item.RawTxHex)))
+		}
+		want := corpus.Compiled.Admission
+		if len(corpus.Items) != want.Transactions || admitted != want.AdmittedOutputs {
+			t.Fatalf("transactions=%d admitted=%d, recorded %d and %d", len(corpus.Items), admitted, want.Transactions, want.AdmittedOutputs)
+		}
+	})
+
+	t.Run("offers", func(t *testing.T) {
+		var corpus liveOfferCorpus
+		loadLiveCorpus(t, "dex_swap.json", &corpus)
+		manager := topics.NewDEXSwapTopicManager()
+		admitted := 0
+		for _, item := range corpus.Items {
+			blob, err := base64.StdEncoding.DecodeString(item.BEEF)
+			if err != nil {
+				t.Fatal(err)
+			}
+			beef, txid, err := transaction.NewBeefFromAtomicBytes(blob)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tx := beef.FindTransactionByHash(txid)
+			admitted += len(compiledAdmission(t, manager, tx.Bytes()))
+		}
+		want := corpus.Compiled.Admission
+		if len(corpus.Items) != want.Items || admitted != want.AdmittedOutputs {
+			t.Fatalf("items=%d admitted=%d, recorded %d and %d", len(corpus.Items), admitted, want.Items, want.AdmittedOutputs)
 		}
 	})
 }

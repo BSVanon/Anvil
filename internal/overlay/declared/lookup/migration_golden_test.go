@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
 	"path/filepath"
 	"strconv"
 	"testing"
@@ -26,8 +25,6 @@ type migrationPair struct {
 	fields     map[string]string
 	compatSats uint64
 }
-
-const migrationCompatibilityAdmissionTime int64 = 1_764_633_600
 
 var migrationPairs = map[string]migrationPair{
 	"offer": {file: "tm_dex_swap.json", fields: map[string]string{
@@ -110,7 +107,7 @@ func TestMigrationDeclarationsRunEveryGoldenCompatibilityCase(t *testing.T) {
 					t.Fatal("compiled and declared compatibility columns are not parity inputs")
 				}
 				observed := runMigrationCompatibility(t, pair, test)
-				assertMigrationAnswer(t, observed, migrationCompatibilityExpected(t, test.Compiled))
+				assertMigrationAnswer(t, observed, test.Compiled)
 			})
 		}
 	}
@@ -288,9 +285,27 @@ func runMigrationCompatibility(t *testing.T, pair migrationPair, test differenti
 	if err != nil {
 		t.Fatal(err)
 	}
-	outpoint := migrationCompatibilityOutpoint(t)
-	admittedAt := migrationCompatibilityAdmissionTime
-	if err := service.storeCaptures(&outpoint.Txid, outpoint.Index, captures, &admittedAt); err != nil {
+	var recorded string
+	if err := json.Unmarshal(test.Compiled, &recorded); err != nil {
+		t.Fatal(err)
+	}
+	var runtime struct {
+		AdmittedAt string `json:"admittedAt"`
+	}
+	if err := json.Unmarshal([]byte(recorded), &runtime); err != nil {
+		t.Fatal(err)
+	}
+	var admittedAt *int64
+	if runtime.AdmittedAt != "" {
+		stamp, err := time.Parse(time.RFC3339, runtime.AdmittedAt)
+		if err != nil {
+			t.Fatalf("recorded compiled admittedAt=%q: %v", runtime.AdmittedAt, err)
+		}
+		seconds := stamp.Unix()
+		admittedAt = &seconds
+	}
+	outpoint := &transaction.Outpoint{Txid: *tx.TxID(), Index: 0}
+	if err := service.storeCaptures(&outpoint.Txid, outpoint.Index, captures, admittedAt); err != nil {
 		t.Fatal(err)
 	}
 	metadata, present, err := service.CompatibilityMetadata(outpoint)
@@ -305,39 +320,6 @@ func runMigrationCompatibility(t *testing.T, pair migrationPair, test differenti
 		t.Fatal(err)
 	}
 	return encoded
-}
-
-func migrationCompatibilityExpected(t testing.TB, compiled json.RawMessage) []byte {
-	t.Helper()
-	if bytes.Equal(compiled, []byte("null")) {
-		return compiled
-	}
-	var metadata string
-	if err := json.Unmarshal(compiled, &metadata); err != nil {
-		t.Fatal(err)
-	}
-	outpointJSON, _ := json.Marshal(migrationCompatibilityOutpoint(t).Txid.String() + "_0")
-	admittedJSON, _ := json.Marshal(time.Unix(migrationCompatibilityAdmissionTime, 0).UTC().Format(time.RFC3339))
-	outpointEmpty, admittedEmpty := []byte(`"outpoint":""`), []byte(`"admittedAt":""`)
-	if !bytes.Contains([]byte(metadata), outpointEmpty) || !bytes.Contains([]byte(metadata), admittedEmpty) {
-		t.Fatalf("compiled compatibility metadata lacks runtime placeholders: %s", metadata)
-	}
-	metadataBytes := bytes.Replace([]byte(metadata), outpointEmpty, []byte(`"outpoint":`+string(outpointJSON)), 1)
-	metadataBytes = bytes.Replace(metadataBytes, admittedEmpty, []byte(`"admittedAt":`+string(admittedJSON)), 1)
-	if bytes.Contains(metadataBytes, outpointEmpty) || bytes.Contains(metadataBytes, admittedEmpty) {
-		t.Fatalf("compatibility metadata retained an empty runtime literal: %s", metadataBytes)
-	}
-	encoded, err := json.Marshal(string(metadataBytes))
-	if err != nil {
-		t.Fatal(err)
-	}
-	return encoded
-}
-
-func migrationCompatibilityOutpoint(t testing.TB) *transaction.Outpoint {
-	t.Helper()
-	txid := migrationHash(t, fmt.Sprintf("%064x", 1))
-	return &transaction.Outpoint{Txid: *txid, Index: 0}
 }
 
 func generatedMigrationCases(file *differential.File) []differential.Case {

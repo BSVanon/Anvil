@@ -1,0 +1,17 @@
+{
+ "schema": 1,
+ "records": 100001,
+ "matching_records": 3,
+ "compiled": {
+  "listing": {
+   "id": "token",
+   "count": 3,
+   "sha256": "fca447180bbc7562b72dba1493e2ed43ac73d10a451fb228bd334b1d58b577cd"
+  },
+  "vault": {
+   "id": "token",
+   "count": 3,
+   "sha256": "fca447180bbc7562b72dba1493e2ed43ac73d10a451fb228bd334b1d58b577cd"
+  }
+ }
+}

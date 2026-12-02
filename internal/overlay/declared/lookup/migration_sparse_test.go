@@ -2,8 +2,12 @@ package lookup
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -16,6 +20,7 @@ import (
 
 func TestMigrationTokenSelectorsProbeSparseIndexes(t *testing.T) {
 	vectors := loadMigrationVectors(t)
+	recorded := loadMigrationSparseRecorded(t)
 	for _, pairName := range []string{"listing", "vault"} {
 		pairName := pairName
 		pair := migrationPairs[pairName]
@@ -34,9 +39,9 @@ func TestMigrationTokenSelectorsProbeSparseIndexes(t *testing.T) {
 				t.Fatal(err)
 			}
 			batch := new(leveldb.Batch)
-			for i := 0; i < 100001; i++ {
+			for i := 0; i < recorded.Records; i++ {
 				captures := nonmatching
-				if i < 3 {
+				if i < recorded.MatchingRecords {
 					captures = matching
 				}
 				appendGeneratedRecord(t, batch, service, i, captures)
@@ -50,12 +55,56 @@ func TestMigrationTokenSelectorsProbeSparseIndexes(t *testing.T) {
 				if err != nil {
 					t.Fatalf("token %q: %v", value, err)
 				}
-				if len(answer.Formulas) != 3 {
-					t.Fatalf("token %q returned %d records, want 3", value, len(answer.Formulas))
+				ordered := make([]string, 0, len(answer.Formulas))
+				for _, formula := range answer.Formulas {
+					ordered = append(ordered, formula.Outpoint.Txid.String()+":"+strconv.FormatUint(uint64(formula.Outpoint.Index), 10))
+				}
+				encoded, _ := json.Marshal(ordered)
+				digest := sha256.Sum256(encoded)
+				want := recorded.Compiled.Listing
+				if pairName == "vault" {
+					want = recorded.Compiled.Vault
+				}
+				if len(ordered) != want.Count || hex.EncodeToString(digest[:]) != want.SHA256 {
+					t.Fatalf("token %q count/hash=%d/%x, compiled record=%d/%s", value, len(ordered), digest, want.Count, want.SHA256)
 				}
 			}
 		})
 	}
+}
+
+type migrationSparseAnswer struct {
+	ID     string `json:"id"`
+	Count  int    `json:"count"`
+	SHA256 string `json:"sha256"`
+}
+
+type migrationSparseRecord struct {
+	Schema          int `json:"schema"`
+	Records         int `json:"records"`
+	MatchingRecords int `json:"matching_records"`
+	Compiled        struct {
+		Listing migrationSparseAnswer `json:"listing"`
+		Vault   migrationSparseAnswer `json:"vault"`
+	} `json:"compiled"`
+}
+
+func loadMigrationSparseRecorded(t testing.TB) migrationSparseRecord {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("..", "testdata", "live", "sparse_token_selectors.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var recorded migrationSparseRecord
+	decoder := json.NewDecoder(strings.NewReader(string(data)))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&recorded); err != nil {
+		t.Fatal(err)
+	}
+	if recorded.Schema != 1 || recorded.Records != 100001 || recorded.MatchingRecords != 3 {
+		t.Fatalf("unexpected sparse record: %+v", recorded)
+	}
+	return recorded
 }
 
 func distinctMigrationTokenCaptures(t testing.TB, declaration *declared.Declaration, manager *admission.TopicManager, records []differential.Record) (declared.Captures, declared.Captures, string) {

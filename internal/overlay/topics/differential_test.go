@@ -1,6 +1,8 @@
 package topics_test
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"regexp"
 	"strconv"
@@ -8,11 +10,16 @@ import (
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/overlay"
+	"github.com/BSVanon/Anvil/internal/overlay/declared"
+	"github.com/BSVanon/Anvil/internal/overlay/declared/admission"
 	"github.com/BSVanon/Anvil/internal/overlay/declared/differential"
+	declaredlookup "github.com/BSVanon/Anvil/internal/overlay/declared/lookup"
+	"github.com/BSVanon/Anvil/internal/overlay/declared/migration"
 	"github.com/BSVanon/Anvil/internal/overlay/legacyshim"
 	"github.com/BSVanon/Anvil/internal/overlay/topics"
 	"github.com/bsv-blockchain/go-sdk/script"
 	"github.com/bsv-blockchain/go-sdk/transaction"
+	"github.com/syndtr/goleveldb/leveldb"
 )
 
 // differentialDir holds the golden differential vector files. This verifier
@@ -26,15 +33,18 @@ type compiledAdmitter interface {
 }
 
 type compiledPair struct {
-	manager compiledAdmitter
-	service string
+	manager     compiledAdmitter
+	service     string
+	declaration string
+	compatSats  uint64
+	runtime     bool
 }
 
 func compiledPairs() map[string]compiledPair {
 	return map[string]compiledPair{
-		"offer":   {topics.NewDEXSwapTopicManager(), topics.DEXSwapLookupServiceName},
-		"listing": {topics.NewOrdLockTopicManager(), topics.OrdLockLookupServiceName},
-		"vault":   {topics.NewOrdLockBuyTopicManager(), topics.OrdLockBuyLookupServiceName},
+		"offer":   {topics.NewDEXSwapTopicManager(), topics.DEXSwapLookupServiceName, "tm_dex_swap.json", 0, false},
+		"listing": {topics.NewOrdLockTopicManager(), topics.OrdLockLookupServiceName, "tm_ordlock_listings.json", 1, true},
+		"vault":   {topics.NewOrdLockBuyTopicManager(), topics.OrdLockBuyLookupServiceName, "tm_ordlock_buy_vaults.json", 0, true},
 	}
 }
 
@@ -78,6 +88,11 @@ func TestCompiledDifferentialAdmissionAndCompat(t *testing.T) {
 				case differential.KindCompat:
 					if c.Script == nil {
 						t.Fatal("compat case has no script")
+					}
+					if pair.runtime && !bytes.Equal(c.Compiled, []byte("null")) {
+						observed = observedRuntimeCompat(t, pair, *c.Script)
+						assertRecordedRuntimeCompat(t, observed, c.Compiled)
+						return
 					}
 					observed = observedCompat(t, pair.service, *c.Script)
 				default:
@@ -140,6 +155,88 @@ func observedCompat(t *testing.T, service string, scriptBytes []byte) []byte {
 		return []byte("null")
 	}
 	return differential.Marshal(string(raw))
+}
+
+// observedRuntimeCompat admits through the compiled manager so both runtime
+// fields are values compiled code emitted. The declared lookup receives the
+// same emitted admission second and must reproduce the bytes exactly.
+func observedRuntimeCompat(t *testing.T, pair compiledPair, scriptBytes []byte) []byte {
+	t.Helper()
+	locking := script.Script(scriptBytes)
+	tx := transaction.NewTransaction()
+	tx.AddOutput(&transaction.TransactionOutput{Satoshis: pair.compatSats, LockingScript: &locking})
+	instructions, err := pair.manager.Admit(tx.Bytes(), nil)
+	if err != nil || instructions == nil || len(instructions.OutputsToAdmit) != 1 {
+		t.Fatalf("compiled runtime admission=%+v err=%v", instructions, err)
+	}
+	raw := instructions.OutputMetadata[instructions.OutputsToAdmit[0]]
+	var runtime struct {
+		AdmittedAt string `json:"admittedAt"`
+	}
+	if err := json.Unmarshal(raw, &runtime); err != nil {
+		t.Fatal(err)
+	}
+	stamp, err := time.Parse(time.RFC3339, runtime.AdmittedAt)
+	if err != nil || runtime.AdmittedAt == "" {
+		t.Fatalf("compiled admittedAt=%q: %v", runtime.AdmittedAt, err)
+	}
+	data, err := migration.FS.ReadFile(pair.declaration)
+	if err != nil {
+		t.Fatal(err)
+	}
+	declaration, err := declared.Parse(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := leveldb.OpenFile(t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	declarative, err := declaredlookup.New(declaration, db, admission.NewTopicManager(declaration), declaredlookup.Options{Namespace: "compiled-runtime"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	seconds := stamp.Unix()
+	if err := declarative.Reindex(context.Background(), &declaredlookup.SliceIterator{Items: []declaredlookup.ReindexItem{{Transaction: tx, Vout: 0, AdmissionTime: &seconds}}}); err != nil {
+		t.Fatal(err)
+	}
+	outpoint := &transaction.Outpoint{Txid: *tx.TxID(), Index: 0}
+	got, present, err := declarative.CompatibilityMetadata(outpoint)
+	if err != nil || !present {
+		t.Fatalf("declared compatibility present=%v err=%v", present, err)
+	}
+	if !bytes.Equal(got, raw) {
+		t.Fatalf("declared metadata=%s\ncompiled metadata=%s", got, raw)
+	}
+	return differential.Marshal(string(raw))
+}
+
+func assertRecordedRuntimeCompat(t testing.TB, observed, recorded json.RawMessage) {
+	t.Helper()
+	var observedText, recordedText string
+	if err := json.Unmarshal(observed, &observedText); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(recorded, &recordedText); err != nil {
+		t.Fatal(err)
+	}
+	var observedMembers, recordedMembers map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(observedText), &observedMembers); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal([]byte(recordedText), &recordedMembers); err != nil {
+		t.Fatal(err)
+	}
+	for _, members := range []map[string]json.RawMessage{observedMembers, recordedMembers} {
+		var admittedAt string
+		if err := json.Unmarshal(members["admittedAt"], &admittedAt); err != nil || admittedAt == "" {
+			t.Fatalf("recorded runtime metadata has invalid admittedAt: %s", members["admittedAt"])
+		}
+		delete(members, "admittedAt")
+	}
+	if !differential.Equal(differential.Marshal(observedMembers), differential.Marshal(recordedMembers)) {
+		t.Fatalf("compiled runtime metadata=%s\nrecorded metadata=%s", observed, recorded)
+	}
 }
 
 // TestCompiledAdmittedAtIsWholeUTCSeconds observes the admission time the

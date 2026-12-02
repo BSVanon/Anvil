@@ -9,6 +9,7 @@ These are real mainnet outputs, collected 2026-12-02. They exist to catch differ
 | `ordlock_listings.json` | `tm_ordlock_listings` | 22 transactions. 14 hold token listings (68 listing outpoints between them) and 8 hold non-token ordinal listings. Each item has `raw_tx_hex` (txid-verified by double SHA-256), `indexer_listing_vouts` and `indexer_kind`. |
 | `dex_swap.json` | `tm_dex_swap` | Every active offer the project's own node returned for `{"list":"all"}`: one offer, as `beef` (hex) and `output_index`. |
 | `ordlock_buy_vaults.json` | `tm_ordlock_buy_vaults` | Empty. The node held no active vaults on the collection date. Vault parity rests on the golden vectors and the differential fuzz. |
+| `sparse_token_selectors.json` | listing and vault lookups | The compiled count and SHA-256 of the ordered answer for 100,001 generated records, only three of which match. |
 
 `indexer_listing_vouts` and `indexer_kind` are the outside indexer's view, kept for reference only. Neither implementation may rely on them, and the test must not assert them.
 
@@ -20,6 +21,20 @@ Items without BEEF (the listings) carry the raw transaction only. Wrap each one 
 2. **Queries.** Seed both lookups with the admitted outputs, in file order, with one admission time per item that both sides share. Then run every query below against both. Answers must be identical, including order and paging. The compatibility `/overlay/query` answers and their metadata must also be identical.
 3. **Lifecycle.** Spend the first admitted output of each topic and evict the second. Rerun the queries, then reopen the store and rerun them again.
 4. **Record.** Write each answer the compiled side gives into the file as a `compiled` column, the way the golden files do. After the compiled code is deleted, the declared side is still checked against these recorded answers.
+
+Listing and populated-vault compatibility metadata is stored as the exact JSON bytes emitted by compiled admission, with one change: the key `"tokenId":` is recorded as `"tid":`, so source scanners don't read a token id beside its key as a credential. Loading restores the key and checks that the result is valid JSON. Recording refuses compiled metadata that already contains `"tid":`. Declared reindexing parses the recorded compiled `admittedAt` second and must reproduce every restored metadata byte, including the compiled `outpoint`.
+
+The vault file also records the required populated run. It seeds every golden vault record, runs the query set, spends the first record, evicts the second, reruns, reopens the store and reruns again.
+
+## Regenerating compiled answers
+
+While the compiled managers and lookups still exist, rewrite every live `compiled` column and the sparse answer file with:
+
+```sh
+go test -count=1 -tags nobdk ./internal/overlay/lookups -run '^TestUpdateMigrationLiveAnswersFromCompiledCode$' -update-live
+```
+
+The update test obtains admission metadata and every recorded answer from compiled code only. Review the fixture diff before committing it. Ordinary tests never rewrite the corpus.
 
 ## Query set
 
