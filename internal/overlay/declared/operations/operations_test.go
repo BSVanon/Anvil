@@ -114,6 +114,21 @@ func TestListMissingDirectoryUsesJSONArrays(t *testing.T) {
 	}
 }
 
+func TestListCopiesNestedCaptureLocationWithoutDirectoryPath(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "topics")
+	if err := os.Mkdir(dir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	data := strings.Replace(string(neutralDeclaration("remove")), `"captures":{}`, `"captures":{"bad":{"from":{"literal":"x"},"type":"bogus"}}`, 1)
+	if err := os.WriteFile(filepath.Join(dir, "tm_neutral.json"), []byte(data), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	state := List(dir, nil)
+	if len(state.Refused) != 1 || state.Refused[0].Location != "admission.rules[0].captures[0].type" || strings.Contains(state.Refused[0].Location, dir) {
+		t.Fatalf("refused state = %+v", state)
+	}
+}
+
 func TestCheckAndAddRejectDirectoryWideRefusal(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "topics")
 	if err := os.Mkdir(dir, 0o750); err != nil {

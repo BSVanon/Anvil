@@ -152,6 +152,18 @@ func TestTopicAcceptanceCLIAdminParity(t *testing.T) {
 	}
 }
 
+func TestTopicCheckRefusalPrintsGrammarLocation(t *testing.T) {
+	_, configPath := acceptanceConfig(t)
+	source := filepath.Join(t.TempDir(), "invalid.json")
+	if err := os.WriteFile(source, []byte(invalidNestedCaptureDeclaration()), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	code, stderr := runDeployStep(t, func() { cmdTopic([]string{"check", "-config", configPath, source}) })
+	if code != 1 || !strings.Contains(stderr, "invalid:") || !strings.Contains(stderr, "at admission.rules[0].captures[0].type") {
+		t.Fatalf("topic check exit=%d stderr=%q", code, stderr)
+	}
+}
+
 func TestTopicAcceptanceNonOperatorAdminRoutes(t *testing.T) {
 	nodeKey, _ := ec.NewPrivateKey()
 	nonOperatorKey, _ := ec.NewPrivateKey()

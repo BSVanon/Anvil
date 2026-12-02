@@ -264,14 +264,15 @@ silent even though peer exchange defaults on. In a closed gateway mesh,
 explicitly if it is needed, and only allowlisted heartbeat identities will be
 dialed. Configured seeds continue to be maintained independently.
 
-## Fixed rates
+## Gateway rates
 
-Two rate limits are part of gateway mode's own traffic shaping, both fixed, built-in constants
-for this release — not `[gateway]` config keys:
+Two rate limits are part of gateway mode's traffic shaping. Configure them with
+the restart-only settings `gateway.txt_rate_per_sec`, `gateway.txt_rate_burst`,
+`gateway.site_rate_per_sec`, and `gateway.site_rate_burst`; their defaults are
+5/s with burst 20 and 50/s with burst 200. See [Settings](settings.md) for
+bounds and the other gateway cache, timeout, index, and registration limits.
 
 | Limit | Rate | Burst | Applies to |
 |---|---|---|---|
 | TXT flood guard | 5/s | 20 | `_ordfs` TXT lookups for a Host with no `domain` entry in the sites file (it can only possibly match through an `origin` entry) — bounds how fast an arbitrary Host header can drive new DNS lookups. Only ever consulted on a genuine resolver cache miss; a cached answer is never throttled, however busy this guard's global bucket is. |
 | Site traffic limiter | 50 req/s | 200 | Per-client requests to a site's own content (`/` and `/content/...`), independent of the TXT flood guard above. Respects `trust_proxy` the same way the node's own API rate limiter does. |
-
-Making these configurable is tracked for a later release, not this one.

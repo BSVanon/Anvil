@@ -1,118 +1,104 @@
 # Building on Anvil
 
-An Anvil-Mesh node is **transport** for BSV apps. It moves, stores, verifies and
-serves what apps send it. Everything that depends on what your data means
-belongs in your app: business rules, user interface, encryption, who sees what.
+Anvil is transport for BSV applications. A node moves, stores, verifies, and
+serves what an application sends. Meaning, business rules, user interfaces,
+encryption, and user policy stay in the application.
 
-Anyone can run a node, so a node never gets one app's features. It offers generic primitives that any app can combine.
-This page maps those primitives, says which ones operators control, and shows
-where the privacy line sits.
+For every route shape and response field, see [API Reference](API_REFERENCE.md).
+Operators set the documented configuration; applications use the public routes.
 
-For a first working publish, start with [Add Your App To The Mesh](ADD_YOUR_APP.md).
-For every route and field, see the [API Reference](API_REFERENCE.md).
+## Chain access — want chain facts or broadcast → use chain routes
 
-## The nine primitive families
-
-| # | Family | What a node gives you | Start here |
-|---|---|---|---|
-| 1 | **Chain access** | Broadcast that is safe to repeat, BEEF proofs, transaction status with confirmations, verified spent status, block headers in chaintracks-compatible form | `POST /broadcast`, `GET /tx/{txid}/beef`, `GET /tx/{txid}/status`, `GET /tx/{txid}/{vout}/spent`, `/chaintracks/v2`, `/headers/range` |
-| 2 | **Overlay hosting** | SHIP/SLAP discovery, topic admission and lookup, GASP sync between nodes | `POST /submit`, `POST /lookup`, `GET /listTopicManagers` |
-| 3 | **Messaging** | BRC-33 message boxes between identities, with live delivery | `/sendMessage`, `/listMessages`, `/acknowledgeMessage`, `/messages/subscribe` |
-| 4 | **Data gossip** | Signed envelopes by topic, with a TTL, relayed across the mesh, plus a `private` read gate | `POST /data`, `GET /data`, `GET /data/subscribe` |
-| 5 | **Content serving** | Raw output content and tracked inscription locations, from public sources or the operator's own transaction folder | `GET /content/{txid}_{vout}`, `GET /content/{origin}?seq=N` |
-| 6 | **Payment for node services** | x402 and BRC-121, so a node can charge for its own routes | `/.well-known/x402`, [Payments](PAYMENTS.md) |
-| 7 | **Auth** | BRC-31 mutual authentication, the operator token, operator identity keys, app tokens | `/.well-known/auth`, [Payments](PAYMENTS.md) |
-| 8 | **Mesh** | Peering, open or closed networks, allowed and bonded peers, peer classes with envelope topic policy, unlisted nodes | [Mesh Peering](MESH_PEERING.md) |
-| 9 | **Operations** | Install, signed upgrades, doctor and health, settings, an operator admin API | `GET /status`, [operator docs](operator/) |
-
-Families 1 to 5 are what your app calls. Families 6 to 9 are mostly set by the
-node's operator. Your app reads their effect, for example a price in the x402
-menu or a node missing from a public list.
-
-## Want X? Use Y
-
-| You want to… | Use |
+| Want | Use |
 |---|---|
-| Broadcast a transaction and learn whether the network has it | `POST /broadcast?arc=true` with BEEF, then read `status`. Resubmitting the same transaction is safe: an already-accepted one comes back with `arc.already_known=true`. Treat `queued` as "check again", not as a rejection. |
-| Know whether a transaction is mined, and how deep | `GET /tx/{txid}/status` |
-| Hand a counterparty an SPV proof | `GET /tx/{txid}/beef`, with headers from `/chaintracks/v2` or `/headers/range` to check merkle roots |
-| Point a BRC-100 wallet or SDK at a header source | The chaintracks-compatible routes (`/getPresentHeight`, `/findHeaderHexForHeight`, `/chaintracks/v2/...`) |
-| Know whether an output is spent | `GET /tx/{txid}/{vout}/spent`. A `spent` answer is script-verified. An `unspent` answer means two providers agreed at `checked_at`; nobody can prove an absence, so recheck before final settlement. |
-| Keep on-chain app state that others can find | An overlay topic: `POST /submit` to admit, `POST /lookup` to query |
-| Share signed off-chain data by topic | A data envelope: `POST /data`, read with `GET /data?topic=` |
-| Push live updates to clients | `GET /data/subscribe?topic=` (SSE) |
-| Message a specific identity | The BRC-33 message box, authenticated with BRC-31. Encrypt the body yourself. |
-| Keep an envelope readable only by the node's operator | The `private` envelope flag. Encrypt it too if the operator shouldn't read it. |
-| Serve inscription or output bytes | `GET /content/...` |
-| Describe your topic to other builders | A durable `meta:<topic>` envelope ([Topic Metadata Convention](API_REFERENCE.md#topic-metadata-convention)) |
-| Run a private network of nodes | Operator config: closed mesh, `allowed_peers`, and `unlisted` ([Mesh Peering](MESH_PEERING.md)) |
-| Take in another network's data without sending it yours | Operator config: a peer class with `send_topics` omitted ([Peer classes](operator/mesh-classes.md)) |
-| Change a node setting without editing files | `anvil config set`, or the operator admin API |
+| Broadcast, safely retrying the same transaction | `POST /broadcast?arc=true`; repeat submission is idempotent. |
+| A BEEF proof and its transaction | `GET /tx/{txid}/beef`. |
+| Headers for proof verification | `/chaintracks/v2` or `/headers/range`. |
+| Confirmation state | `GET /tx/{txid}/status`. |
+| Verified spent state | `GET /tx/{txid}/{vout}/spent`; control cache and rate with `spent.unspent_ttl` and `spent.rate_per_min`. |
 
-## What operators set and what apps build
+## Overlay hosting — want a node to host app state → use a topic
 
-| The operator sets (config, one node at a time) | Your app builds (on top of any node) |
-|---|---|
-| Whether content serving is `all`, `scoped` or `off` | What content to publish, and where |
-| Prices for the node's own routes (x402, BRC-121) | Payment for your app's goods and services, built with chain access |
-| Open or closed mesh, allowed peers, bonds, peer classes, unlisted | Which nodes your app talks to, and failover between them |
-| The operator token and operator identity keys | Your users' identities and your app's sign-in |
-| Which upstream providers the node uses | How your app reacts to `queued`, `unknown` and retry answers |
-| Message box quotas and rate limits | Message formats, encryption, and who your users can reach |
+Submit and query through `POST /submit`, `POST /lookup`,
+`GET /listTopicManagers`, and the compatibility `/overlay/query` route.
+SHIP and SLAP discovery and GASP synchronization are node work.
 
-**Don't assume a feature is on.** Read `GET /status` and `GET /.well-known/anvil`
-for what a node offers, and `GET /.well-known/x402` for what it charges. Two
-nodes on the same release can be configured differently.
+A new topic is a declaration in the node data directory, not compiled code. See
+[Declaring a topic](DECLARING_A_TOPIC.md). Operators manage it with
+`anvil topic list|check|add|remove|reindex|prune` or
+`GET /admin/topics`; `PUT|DELETE /admin/topics/{manager}`. `overlay.builtin_topics` selects the five
+built-in topics; `overlay.topic_max_bytes` sets the declared-index quota.
 
-## The privacy boundary
+## Messaging — want identity-to-identity messages → use messagebox
 
-BSV is a public ledger. Privacy on it depends on what your users reveal and how
-your app handles keys and coins. The node can't decide that for you, so its
-privacy job is exactly three things:
+Use `/sendMessage`, `/listMessages`, `/acknowledgeMessage`, and
+`/messages/subscribe`, authenticated with BRC-31. Encrypt message content in
+the application. Operators configure message retention and relay policy under
+`[messaging]`; the node does not interpret a message's meaning.
 
-1. **It leaks nothing extra.**
-   - It carries your data without reading it.
-   - It keeps only the metadata the protocol needs.
-   - It doesn't publish internal paths, raw errors, or peer and member lists the operator hasn't published.
-   - Its defaults are the safe setting.
-2. **It gives operators access-control knobs:**
-   - the `private` read gate;
-   - closed mesh and allowed peers;
-   - the unlisted flag;
-   - scoped content;
-   - peer classes;
-   - operator-only routes.
-3. **It enforces one transport rule:** data that entered through a closed
-   network or a private peer class never leaves to a public peer.
+## Data gossip — want signed off-chain records → use envelopes
 
-Everything else is your app's:
-- **End-to-end encryption.** The node carries ciphertext.
-- **What your users reveal, and to whom.**
-- **Member-list policy** for any group your app runs.
-- **Wallet hygiene**, such as address reuse and linking coins.
-- **Anything that needs the meaning of the data.**
+Use `POST /data`, `GET /data?topic=`, and
+`GET /data/subscribe?topic=`. Set an envelope's `private` flag to keep it
+off public HTTP reads; encrypt application data when the node operator must not
+read it. The node gossips signed envelopes by topic and TTL. It does not decide
+what an envelope means.
 
-## Asking for a change to the node
+## Content serving — want output bytes or tracked content → use content routes
 
-A change lands in the node only when it is a missing **generic primitive**:
-- any app on any node could want it;
-- apps can't build it from the existing primitives;
-- it fits a generic route, setting or mechanism, not one app's shape.
+Use `GET /content/{txid}_{vout}` or `GET /content/{origin}?seq=N`.
+Operators choose `content.serve = "all"|"scoped"|"off"` (default
+`all`) and may configure `content.tx_folder`. A gateway's site content has
+its own configured scope.
 
-Every request gets one of four answers:
-- **build it**, as the general mechanism;
-- **it's already possible**, with the exact config or call;
-- **build it in your app**, with the primitive to build on;
-- **no**, with a one-line reason: out of scope, unsafe, or against the BRC standards.
+## Payment for node services — want to charge for a node route → use x402 or BRC-121
 
-Requests that name a particular app or network, encode business rules, or need
-the node to understand your data are app work.
+Read `GET /.well-known/x402` and use the documented x402/BRC-121 payment
+flow. `api.endpoint_prices`, `api.payment_satoshis`, and related operator
+settings price the node's own services only. Build payment for application
+goods with chain access instead.
 
-## Where to go next
+## Auth — want authenticated node access → use BRC-31 and app tokens
 
-- [Add Your App To The Mesh](ADD_YOUR_APP.md): the shortest path to a first publish.
-- [App Integration Guide](APP_INTEGRATION.md): the envelope protocol in full.
-- [API Reference](API_REFERENCE.md): every route, response shape and error code.
-- [Payments](PAYMENTS.md): bearer auth, x402, BRC-121 and app tokens.
-- [Verify](VERIFY.md): checking what a node tells you.
-- [Mesh Peering](MESH_PEERING.md): how nodes connect, for operators and the curious.
+Use `GET /.well-known/auth` and BRC-31 mutual authentication. Operators set
+`api.operator_keys` for administration. Applications use app tokens for
+their own topic access. A node identity key and operator token never appear in
+a public response.
+
+## Mesh — want nodes to exchange transport data → use mesh configuration
+
+Operators configure `mesh.seeds`, `mesh.allowed_peers`,
+`overlay.named_peers`, `mesh.unlisted`, and `[[mesh.classes]]`. Peer
+classes use `receive_topics`, `send_topics`, `send_deny_topics`, and
+`exposure`; configure these with `anvil config set` or
+`PATCH /admin/settings`, then restart. See [Mesh Peering](MESH_PEERING.md)
+and [Peer classes](operator/mesh-classes.md).
+
+Gateway peers may use `wss://<api_host>/mesh`; after both peers run v3.9.0,
+an operator may set `node.listen = ""` and restart to turn off plaintext
+mesh listening.
+
+## Operations — want to operate a node → use operator tools
+
+Install and update with `anvil deploy` and `sudo anvil upgrade`.
+`anvil doctor`, `GET /status`, `GET /admin/node`, and
+`GET /admin/doctor` report health. Use `anvil config show|get|set|unset`
+or `GET|PATCH /admin/settings` for settings. Auto-update policy is
+`anvil upgrade auto on|off|status` or `GET|PATCH /admin/upgrade`.
+`upgrade.discovery` selects `hosted_then_chain` (default), `hosted`, or
+`chain`; chain results still need the compiled release-key signature.
+
+## Deciding where work belongs
+
+A node transports application data; an application gives that data meaning.
+When asking for a change, expect one of four practical answers:
+
+- It is already possible: use the named route or setting.
+- Build it in the application: combine the existing transport primitives.
+- It is a missing generic primitive: it may belong in the node as a route,
+  setting, or mechanism that every application could use.
+- It is out of scope: it is unsafe, conflicts with the standards, or asks the
+  node to carry one application's policy or business rules.
+
+A request tied to a particular application's data model, privacy policy, or
+interface normally belongs in that application.

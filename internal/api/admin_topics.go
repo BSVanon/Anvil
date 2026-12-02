@@ -15,6 +15,12 @@ type adminTopicsResponse struct {
 	RestartRequired bool                 `json:"restart_required"`
 }
 
+type topicRefusalResponse struct {
+	Code     string `json:"code"`
+	Message  string `json:"message"`
+	Location string `json:"location,omitempty"`
+}
+
 func (s *Server) adminTopics() adminTopicsResponse {
 	onDisk := operations.List(s.admin.cfg.TopicDir, s.admin.cfg.TopicReserved)
 	active := append(make([]operations.Entry, 0, len(s.admin.cfg.TopicBoot.Loaded)), s.admin.cfg.TopicBoot.Loaded...)
@@ -35,7 +41,7 @@ func sameTopicState(boot, disk operations.State) bool {
 	}
 	for i := range boot.Refused {
 		if boot.Refused[i].File != disk.Refused[i].File || boot.Refused[i].Fingerprint != disk.Refused[i].Fingerprint ||
-			boot.Refused[i].Code != disk.Refused[i].Code {
+			boot.Refused[i].Code != disk.Refused[i].Code || boot.Refused[i].Location != disk.Refused[i].Location {
 			return false
 		}
 	}
@@ -113,7 +119,7 @@ func (s *Server) handleAdminTopicsDelete(w http.ResponseWriter, r *http.Request)
 func writeTopicRefusal(w http.ResponseWriter, err error) {
 	var refusal *operations.RefusalError
 	if errors.As(err, &refusal) {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"code": refusal.Code, "message": refusal.Message})
+		writeJSON(w, http.StatusBadRequest, topicRefusalResponse{Code: refusal.Code, Message: refusal.Message, Location: refusal.Location})
 		return
 	}
 	writeError(w, http.StatusServiceUnavailable, "topics unavailable")

@@ -87,21 +87,26 @@ func TestTopicAcceptanceBadAndGoodFilesBootSurfacesRefusalAndServesGood(t *testi
 	if err := os.WriteFile(filepath.Join(dir, "bad.json"), []byte("{"), 0o640); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(dir, "tm_broken.json"), []byte(invalidNestedCaptureDeclaration()), 0o640); err != nil {
+		t.Fatal(err)
+	}
 	seedAcceptanceFunding(t, node)
 	node.start(t)
 	node.waitForReady(t)
 	admin := acceptanceGET(t, node, "/admin/topics", "topic-token")
-	if !strings.Contains(admin, `"file":"bad.json"`) || !strings.Contains(admin, `"code":"bad_name"`) {
+	if !strings.Contains(admin, `"file":"bad.json"`) || !strings.Contains(admin, `"code":"bad_name"`) ||
+		!strings.Contains(admin, `"file":"tm_broken.json"`) || !strings.Contains(admin, `"code":"invalid"`) ||
+		!strings.Contains(admin, `"location":"admission.rules[0].captures[0].type"`) || strings.Contains(admin, dir) {
 		t.Fatalf("admin did not surface refusal: %s", admin)
 	}
 	listed := captureStdout(t, func() { cmdTopic([]string{"list", "-json", "-config", node.configPath}) })
-	if !strings.Contains(listed, `"file":"bad.json"`) || !strings.Contains(listed, `"manager":"tm_neutral"`) {
+	if !strings.Contains(listed, `"file":"bad.json"`) || !strings.Contains(listed, `"file":"tm_broken.json"`) || !strings.Contains(listed, `"manager":"tm_neutral"`) {
 		t.Fatalf("CLI list did not show good and bad files: %s", listed)
 	}
 	doctor := captureStdout(t, func() {
 		cfg := mustAcceptanceConfig(t, node.configPath)
-		if doctorDeclaredTopicCheck(cfg) != 1 {
-			t.Fatal("doctor did not count the refused declaration")
+		if doctorDeclaredTopicCheck(cfg) != 2 {
+			t.Fatal("doctor did not count both refused declarations")
 		}
 	})
 	if !strings.Contains(doctor, "bad.json") || !strings.Contains(doctor, "bad_name") {
@@ -194,6 +199,11 @@ func writeAcceptanceDeclaration(t *testing.T, opcode string) string {
 
 func acceptanceDeclaration(opcode string) string {
 	return `{"anvil_topic":1,"member_match":"exact","manager":"tm_neutral","service":"ls_neutral","version":"1","documentation":"neutral","metadata":{"name":"neutral","shortDescription":"neutral"},"admission":{"scan":"all_outputs","rules":[{"name":"neutral","script":{"template":{"parts":[{"hex":"` + opcode + `"}]}},"captures":{},"checks":[],"admit":{"output":"self"}}],"spent_inputs":"remove"},"lookup":{"record":[],"indexes":[],"selectors":[],"combine":"and","require_selector":false,"exclusive":[],"order":{"mode":"primary_key"},"legacy":{"metadata":"omit"}}}`
+}
+
+func invalidNestedCaptureDeclaration() string {
+	declaration := strings.NewReplacer(`"manager":"tm_neutral"`, `"manager":"tm_broken"`, `"service":"ls_neutral"`, `"service":"ls_broken"`).Replace(acceptanceDeclaration("51"))
+	return strings.Replace(declaration, `"captures":{}`, `"captures":{"bad":{"from":{"literal":"x"},"type":"bogus"}}`, 1)
 }
 
 func submitAcceptanceOutput(t *testing.T, node *bootNode) ([]byte, *transaction.Transaction) {

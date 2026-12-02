@@ -437,15 +437,19 @@ identity listed in `api.operator_keys`.
 
 | Routes | Methods |
 |---|---|
-| `/admin/node`, `/admin/settings`, `/admin/sites`, `/admin/peers`, `/admin/upgrade`, `/admin/doctor` | GET |
+| `/admin/node`, `/admin/settings`, `/admin/topics`, `/admin/sites`, `/admin/peers`, `/admin/upgrade`, `/admin/doctor` | GET |
 | `/admin/settings` | PATCH |
 | `/admin/restart`, `/admin/sites`, `/admin/peers`, `/admin/tx` | POST |
-| `/admin/sites/{entry}`, `/admin/peers`, `/admin/peers/{identity}` | DELETE |
+| `/admin/topics/{manager}`, `/admin/sites/{entry}`, `/admin/peers`, `/admin/peers/{identity}` | DELETE |
+| `/admin/topics/{manager}` | PUT |
 | `/admin/tx/{txid}` | GET, PUT |
 | `/admin/tx` | GET, POST |
 
 See [Admin API](operator/admin-api.md) for authentication, request bodies,
 responses, limits, transaction-folder semantics, and CLI parity.
+`PUT /admin/topics/{manager}` refusals have `code` and `message`; a grammar
+refusal also has `location`, a bounded grammar path such as
+`admission.rules[0].captures[0].type`, never a file path or declaration value.
 Public GASP listing uses the public-origin index and does not scan protected
 records.
 The `withheld_sends` counters count per-item privacy refusals only; items that a

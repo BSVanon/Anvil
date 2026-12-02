@@ -39,6 +39,9 @@ operation; it is not a request syntax.
 | `GET /admin/settings` | — | 200: setting entries with `key`, redacted `value`, `source`, `root_only`, `applies` | 500, 503 | `anvil config show` |
 | `PATCH /admin/settings` | `{"set":{"key":value},"unset":["key"]}` | 200: changed setting entries | 400, 413, 503 | `anvil config set` / `anvil config unset` |
 | `POST /admin/restart` | ignored, at most 1 MiB | 202: `status`, `restart_pending` | 400, 413 | restart the service |
+| `GET /admin/topics` | — | 200: `active`, `boot_refused`, `on_disk`, `restart_required`; entries include `file`, `manager`, `service`, and exact-byte SHA-256 `fingerprint` | 503 | `anvil topic list --json` |
+| `PUT /admin/topics/{manager}` | raw declaration JSON; 64 KiB | 200: `fingerprint`, `restart_required` | 400 with stable `code`, fixed `message`, and grammar-only `location` when available; 413, 503 | `sudo anvil topic add FILE` |
+| `DELETE /admin/topics/{manager}` | ignored, at most 1 MiB | 200: `restart_required` | 400, 413, 503 | `sudo anvil topic remove MANAGER` |
 | `GET /admin/sites` | — | 200: entries with `kind`, `value`, `source`, `pin`, `resolved_outpoint`, `resolution_status` | 500 | `anvil gateway site list --json` |
 | `POST /admin/sites` | `{"entry":"domain-or-origin"}`, `{"kind":"domain","value":"..."}` or `{"kind":"origin","value":"..."}`; 1 MiB | 201: `kind`, `value`, `source` | 400, 409, 413, 503 | `anvil gateway site add` |
 | `DELETE /admin/sites/{entry}` | ignored, at most 1 MiB | 200: `removed` | 400, 404, 409, 413, 500 | `anvil gateway site remove` |

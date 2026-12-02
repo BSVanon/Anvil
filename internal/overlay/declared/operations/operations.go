@@ -28,6 +28,7 @@ type Refusal struct {
 	Fingerprint string `json:"fingerprint,omitempty"`
 	Code        string `json:"code"`
 	Message     string `json:"message"`
+	Location    string `json:"location,omitempty"`
 }
 
 type State struct {
@@ -36,8 +37,9 @@ type State struct {
 }
 
 type RefusalError struct {
-	Code    string
-	Message string
+	Code     string
+	Message  string
+	Location string `json:"location,omitempty"`
 }
 
 func (e *RefusalError) Error() string { return e.Code + ": " + e.Message }
@@ -54,7 +56,7 @@ func List(dir string, reserved []string) State {
 		state.Loaded = append(state.Loaded, Entry{File: item.File, Manager: item.Decl.Manager, Service: item.Decl.Service, Fingerprint: item.Fingerprint})
 	}
 	for _, item := range refused {
-		state.Refused = append(state.Refused, Refusal{File: item.File, Fingerprint: item.Fingerprint, Code: string(item.Code), Message: item.Message})
+		state.Refused = append(state.Refused, Refusal{File: item.File, Fingerprint: item.Fingerprint, Code: string(item.Code), Message: item.Message, Location: item.Location})
 	}
 	return state
 }
@@ -161,7 +163,7 @@ func IsManagerName(manager string) bool {
 func refusal(err error) error {
 	var typed *declared.Error
 	if errors.As(err, &typed) {
-		return &RefusalError{Code: string(typed.Code), Message: typed.Message}
+		return &RefusalError{Code: string(typed.Code), Message: typed.Message, Location: typed.Location}
 	}
 	return &RefusalError{Code: string(declared.CodeInvalid), Message: "declaration is invalid"}
 }

@@ -108,6 +108,17 @@ func TestAdminTopicsPutRejectsDirectoryWideRefusal(t *testing.T) {
 	}
 }
 
+func TestAdminTopicsPutReturnsGrammarLocation(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "topics")
+	srv := NewServer(ServerConfig{AuthToken: "token", Admin: AdminConfig{TopicDir: dir, TopicsEnabled: true}})
+	defer srv.Close()
+	response := tokenAdminRequest(srv, http.MethodPut, "/admin/topics/tm_neutral", "token", adminInvalidNestedCaptureDeclaration())
+	if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), `"code":"invalid"`) ||
+		!strings.Contains(response.Body.String(), `"location":"admission.rules[0].captures[0].type"`) || strings.Contains(response.Body.String(), dir) {
+		t.Fatalf("nested capture PUT = %d %s", response.Code, response.Body.String())
+	}
+}
+
 func TestAdminTopicsPutRejectsSixtyFifthDeclaration(t *testing.T) {
 	for _, candidate := range []struct{ manager, service string }{
 		{manager: "tm_zzzz", service: "ls_zzzz"},
@@ -212,4 +223,8 @@ func adminNeutralDeclaration() string {
 func adminNamedDeclaration(manager, service string) string {
 	data := strings.ReplaceAll(adminNeutralDeclaration(), "tm_neutral", manager)
 	return strings.ReplaceAll(data, "ls_neutral", service)
+}
+
+func adminInvalidNestedCaptureDeclaration() string {
+	return strings.Replace(adminNeutralDeclaration(), `"captures":{}`, `"captures":{"bad":{"from":{"literal":"x"},"type":"bogus"}}`, 1)
 }

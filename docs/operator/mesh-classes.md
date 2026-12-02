@@ -106,9 +106,12 @@ private, so omitting it protects data first received through that class.
 
 This release enforces the closed-data floor for gossip envelopes, SHIP
 directory sync and forwarding, messagebox forwarding and relay, dormant mesh
-transactions, and peer-exchange candidates; ACME challenges, slash warnings,
-and private-home records retain their existing member-only or non-relaying
-boundaries. GASP/SLAP is not covered yet.
+transactions, peer-exchange candidates, and public GASP/SLAP replies. Named
+peers synchronize protected GASP/SLAP outputs through the authenticated member
+routes; a peer that lacks those routes receives public outputs through the
+canonical routes until it upgrades. ACME challenges, slash warnings, and
+private-home records retain their existing member-only or non-relaying
+boundaries.
 
 An untagged pre-upgrade SHIP entry is withheld from open peers until its first
 post-upgrade arrival records a floor, normally within the 45-minute

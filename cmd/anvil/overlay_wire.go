@@ -138,7 +138,7 @@ func (rt *nodeRuntime) wireOverlay() {
 				}
 				declaredBoot.Refused = make([]operations.Refusal, 0, len(refused))
 				for _, item := range refused {
-					declaredBoot.Refused = append(declaredBoot.Refused, operations.Refusal{File: item.File, Fingerprint: item.Fingerprint, Code: string(item.Code), Message: item.Message})
+					declaredBoot.Refused = append(declaredBoot.Refused, operations.Refusal{File: item.File, Fingerprint: item.Fingerprint, Code: string(item.Code), Message: item.Message, Location: item.Location})
 				}
 			},
 			// Wrap Anvil's broadcaster in the canonical SDK adapter so

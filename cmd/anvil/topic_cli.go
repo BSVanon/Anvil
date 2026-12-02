@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -38,7 +39,7 @@ func cmdTopic(args []string) {
 			fmt.Printf("%s %s %s\n", item.Manager, item.Fingerprint, item.File)
 		}
 		for _, item := range state.Refused {
-			fmt.Printf("refused %s %s %s: %s\n", item.File, item.Code, item.Fingerprint, item.Message)
+			fmt.Printf("refused %s %s %s: %s\n", item.File, item.Code, item.Fingerprint, formatTopicLocation(item.Message, item.Location))
 		}
 	case "check", "add":
 		if len(fs.Args()) != 1 {
@@ -51,7 +52,7 @@ func cmdTopic(args []string) {
 		if args[0] == "check" {
 			decl, fingerprint, err := operations.Check(data, dir, v3engine.ReservedTopicNames())
 			if err != nil {
-				fatal(err.Error())
+				fatal(formatTopicRefusal(err))
 			}
 			fmt.Printf("%s %s\n", decl.Manager, fingerprint)
 			return
@@ -59,7 +60,7 @@ func cmdTopic(args []string) {
 		assertRootFor("anvil topic " + args[0])
 		decl, fingerprint, err := operations.Add(data, dir, v3engine.ReservedTopicNames())
 		if err != nil {
-			fatal(err.Error())
+			fatal(formatTopicRefusal(err))
 		}
 		fmt.Printf("%s %s\n", decl.Manager, fingerprint)
 	case "remove":
@@ -81,6 +82,21 @@ func cmdTopic(args []string) {
 	default:
 		printTopicUsage()
 	}
+}
+
+func formatTopicRefusal(err error) string {
+	var refusal *operations.RefusalError
+	if errors.As(err, &refusal) {
+		return refusal.Code + ": " + formatTopicLocation(refusal.Message, refusal.Location)
+	}
+	return err.Error()
+}
+
+func formatTopicLocation(message, location string) string {
+	if location == "" {
+		return message
+	}
+	return message + " at " + location
 }
 
 func readTopicFile(path string) ([]byte, error) {
