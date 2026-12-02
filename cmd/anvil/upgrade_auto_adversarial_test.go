@@ -99,6 +99,9 @@ func TestInstallingMarkerWriteFailurePreventsMutation(t *testing.T) {
 
 func TestBusyRunDoesNotReadOrWriteState(t *testing.T) {
 	deps, _, _ := automaticTestDeps(t)
+	if err := os.Remove(deps.paths.statePath); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.MkdirAll(deps.paths.statePath, 0755); err != nil {
 		t.Fatal(err)
 	}

@@ -39,12 +39,14 @@ type Effective struct {
 }
 
 type Observed struct {
-	CheckedAt      int64             `json:"checked_at"`
-	Effective      Effective         `json:"effective"`
-	PerService     map[string]string `json:"per_service"`
-	Outcome        string            `json:"outcome"`
-	RunningVersion string            `json:"running_version"`
-	LatestVersion  string            `json:"latest_version,omitempty"`
+	CheckedAt           int64             `json:"checked_at"`
+	Effective           Effective         `json:"effective"`
+	PerService          map[string]string `json:"per_service"`
+	Outcome             string            `json:"outcome"`
+	RunningVersion      string            `json:"running_version"`
+	LatestVersion       string            `json:"latest_version,omitempty"`
+	DiscoveryIncomplete bool              `json:"discovery_incomplete,omitempty"`
+	DiscoveryBound      string            `json:"discovery_bound,omitempty"`
 }
 
 type Status struct {

@@ -64,6 +64,8 @@ type autoUpdateDeps struct {
 	writeState       func(string, autoUpdateState, updatepolicy.RootScope) error
 	mutationBoundary func(string)
 	discoveryStatus  string
+	discoveryPartial bool
+	discoveryBound   string
 }
 
 type autoRunResult struct {
@@ -72,6 +74,8 @@ type autoRunResult struct {
 	EligibleAt            *time.Time
 	Message               string
 	DiscoveryConfigStatus string
+	DiscoveryIncomplete   bool
+	DiscoveryBound        string
 }
 
 func productionAutoUpdateDeps() autoUpdateDeps {
@@ -181,6 +185,7 @@ func runAutomaticUpdate(delay time.Duration, deps autoUpdateDeps) autoRunResult 
 		return autoRunResult{Result: "needs_attention", Message: err.Error() + "; the state may hide an interrupted upgrade"}
 	}
 	decisionAt := deps.now().UTC()
+	pruneAutoFirstSeen(&state, deps.current, decisionAt)
 
 	if state.Installing != nil {
 		return autoRunResult{
@@ -197,7 +202,10 @@ func runAutomaticUpdate(delay time.Duration, deps autoUpdateDeps) autoRunResult 
 	}
 
 	release, err := deps.resolve()
+	decisionAt = deps.now().UTC()
 	deps.discoveryStatus = release.DiscoveryConfigStatus
+	deps.discoveryPartial = release.Discovery.Incomplete
+	deps.discoveryBound = release.Discovery.IncompleteBound
 	if err != nil {
 		return finishAutoRun(&state, autoRunResult{Result: "failed", Release: release.Target.tag, Message: "resolve latest release: " + err.Error()}, deps.now().UTC(), deps, false)
 	}
@@ -232,11 +240,6 @@ func runAutomaticUpdate(delay time.Duration, deps autoUpdateDeps) autoRunResult 
 	if release.Draft {
 		return failAutoRun(&state, tag, "latest release is marked draft", deps)
 	}
-	publishedAt, err := time.Parse(time.RFC3339, release.PublishedAt)
-	if err != nil {
-		return failAutoRun(&state, tag, "latest release has missing or invalid published_at", deps)
-	}
-
 	comparison, err := semverCompare(tag, deps.current)
 	if err != nil {
 		return failAutoRun(&state, tag, "compare release versions: "+err.Error(), deps)
@@ -249,6 +252,14 @@ func runAutomaticUpdate(delay time.Duration, deps autoUpdateDeps) autoRunResult 
 	if err != nil {
 		return failAutoRun(&state, tag, "parse latest version: "+err.Error(), deps)
 	}
+	var firstSeen time.Time
+	if comparison > 0 {
+		firstSeen = firstSeenForRelease(&state, deps.current, tag, decisionAt)
+	}
+	publishedAt, err := time.Parse(time.RFC3339, release.PublishedAt)
+	if err != nil {
+		return failAutoRun(&state, tag, "latest release has missing or invalid published_at", deps)
+	}
 	if latestParts[0] > currentParts[0] {
 		return finishAutoRun(&state, autoRunResult{Result: "held_major", Release: tag, Message: "new major versions require a manual upgrade"}, deps.now().UTC(), deps, false)
 	}
@@ -257,6 +268,12 @@ func runAutomaticUpdate(delay time.Duration, deps autoUpdateDeps) autoRunResult 
 		return finishAutoRun(&state, autoRunResult{Result: "up_to_date", Release: tag, Message: "running version is equal to or newer than latest"}, deps.now().UTC(), deps, false)
 	}
 
+	if delay > 0 && publishedAt.After(decisionAt) {
+		publishedAt = decisionAt
+	}
+	if firstSeen.After(publishedAt) {
+		publishedAt = firstSeen
+	}
 	eligibleAt := publishedAt.Add(delay).UTC()
 	if decisionAt.Before(eligibleAt) {
 		return finishAutoRun(&state, autoRunResult{Result: "waiting", Release: tag, EligibleAt: &eligibleAt, Message: "release delay has not elapsed"}, deps.now().UTC(), deps, false)
@@ -343,18 +360,30 @@ func finishAutoRun(state *autoUpdateState, result autoRunResult, eventAt time.Ti
 	if result.DiscoveryConfigStatus == "" {
 		result.DiscoveryConfigStatus = deps.discoveryStatus
 	}
+	if !result.DiscoveryIncomplete {
+		result.DiscoveryIncomplete = deps.discoveryPartial
+		result.DiscoveryBound = deps.discoveryBound
+	}
+	if result.DiscoveryIncomplete {
+		bound := result.DiscoveryBound
+		if bound == "" {
+			bound = "unknown_bound"
+		}
+		result.DiscoveryBound = bound
+		result.Message += "; chain discovery scan incomplete at " + bound
+	}
 	var eligible *string
 	if result.EligibleAt != nil {
 		formatted := formatAutoTime(*result.EligibleAt)
 		eligible = &formatted
 	}
-	state.LastRun = &autoLastRun{At: formatAutoTime(eventAt), Result: result.Result, Release: result.Release, EligibleAt: eligible, Message: result.Message, DiscoveryConfigStatus: result.DiscoveryConfigStatus}
+	state.LastRun = &autoLastRun{At: formatAutoTime(eventAt), Result: result.Result, Release: result.Release, EligibleAt: eligible, Message: result.Message, DiscoveryConfigStatus: result.DiscoveryConfigStatus, DiscoveryIncomplete: result.DiscoveryIncomplete, DiscoveryBound: result.DiscoveryBound}
 	if err := writeAutoState(deps, *state); err != nil {
 		message := result.Message + "; persist automatic-update outcome: " + err.Error()
 		if installationStarted {
-			return autoRunResult{Result: "needs_attention", Release: result.Release, Message: message, DiscoveryConfigStatus: result.DiscoveryConfigStatus}
+			return autoRunResult{Result: "needs_attention", Release: result.Release, Message: message, DiscoveryConfigStatus: result.DiscoveryConfigStatus, DiscoveryIncomplete: result.DiscoveryIncomplete, DiscoveryBound: result.DiscoveryBound}
 		}
-		return autoRunResult{Result: "failed", Release: result.Release, Message: message, DiscoveryConfigStatus: result.DiscoveryConfigStatus}
+		return autoRunResult{Result: "failed", Release: result.Release, Message: message, DiscoveryConfigStatus: result.DiscoveryConfigStatus, DiscoveryIncomplete: result.DiscoveryIncomplete, DiscoveryBound: result.DiscoveryBound}
 	}
 	return result
 }

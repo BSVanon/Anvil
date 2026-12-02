@@ -182,12 +182,16 @@ func resolveChainLatest(cfg *config.Config, current string, automatic bool) (aut
 	if !automatic {
 		return release, nil
 	}
-	publishedAt, err := chainManifestTime(ctx, providers, report.ManifestTxid)
+	return resolveAutomaticChainTime(ctx, providers, release)
+}
+
+func resolveAutomaticChainTime(ctx context.Context, providers *txsource.Providers, release autoLatestRelease) (autoLatestRelease, error) {
+	publishedAt, err := chainManifestTime(ctx, providers, release.Target.manifestTxid)
 	if err != nil {
-		return autoLatestRelease{}, err
+		return release, err
 	}
 	release.PublishedAt = publishedAt.UTC().Format(time.RFC3339)
-	release.ServerDate = report.ServerDate
+	release.ServerDate = release.Discovery.ServerDate
 	return release, nil
 }
 
@@ -237,7 +241,13 @@ func chainManifestTime(ctx context.Context, providers *txsource.Providers, txid 
 }
 
 func printChainDiscovery(report releasechain.DiscoveryResult) {
-	fmt.Fprintf(os.Stdout, "  discovery source: %s\n  discovery status: %s\n  manifest: %s %s\n  scan: %d entries, oldest height %d, indexer tip %d, incomplete=%t\n", report.Source, report.Status, report.Version, report.ManifestTxid, report.EntryCount, report.OldestHeight, report.IndexerTip, report.Incomplete)
+	bound := report.IncompleteBound
+	if !report.Incomplete {
+		bound = "none"
+	} else if bound == "" {
+		bound = "unknown_bound"
+	}
+	fmt.Fprintf(os.Stdout, "  discovery source: %s\n  discovery status: %s\n  manifest: %s %s\n  scan: %d entries, oldest height %d, indexer tip %d, incomplete=%t, incomplete_bound=%s\n", report.Source, report.Status, report.Version, report.ManifestTxid, report.EntryCount, report.OldestHeight, report.IndexerTip, report.Incomplete, bound)
 	keys := make([]string, 0, len(report.SkipCounts))
 	for code := range report.SkipCounts {
 		keys = append(keys, code)

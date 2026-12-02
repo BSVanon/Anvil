@@ -48,6 +48,11 @@ func automaticTestDeps(t *testing.T) (autoUpdateDeps, *autoLatestRelease, *time.
 		hasKeys:   func() error { return nil },
 		owner:     nil,
 	}
+	if err := writeAutoUpdateState(deps.paths.statePath, autoUpdateState{
+		FirstSeen: autoFirstSeen{release.Target.tag: release.PublishedAt},
+	}, deps.scope); err != nil {
+		t.Fatal(err)
+	}
 	account, err := user.Current()
 	if err != nil {
 		t.Fatal(err)
@@ -192,7 +197,11 @@ func TestAutomaticLockHeldIsBusy(t *testing.T) {
 
 func TestAutomaticSkipListPersistsUntilNewerLatest(t *testing.T) {
 	deps, release, now := automaticTestDeps(t)
-	state := autoUpdateState{Version: autoStateVersion, SkippedReleases: []autoSkippedRelease{{Release: release.Target.tag, Reason: "clean rollback", At: formatAutoTime(*now)}}}
+	state := autoUpdateState{
+		Version:         autoStateVersion,
+		SkippedReleases: []autoSkippedRelease{{Release: release.Target.tag, Reason: "clean rollback", At: formatAutoTime(*now)}},
+		FirstSeen:       autoFirstSeen{"v3.7.1": release.PublishedAt, "v3.7.2": release.PublishedAt},
+	}
 	if err := writeAutoUpdateState(deps.paths.statePath, state, deps.scope); err != nil {
 		t.Fatal(err)
 	}
@@ -294,6 +303,7 @@ func TestNeedsAttentionBlocksUntilAutoOn(t *testing.T) {
 	deps.upgrade = func(_ releaseTarget, _ bool, before func() error, _ func(string)) (upgradeApplyResult, error) {
 		return upgradeApplyResult{}, before()
 	}
+	seedAutoFirstSeen(t, deps, "v3.7.2", deps.now().Add(-25*time.Hour))
 	if _, err := enableAutomaticUpdates(defaultAutoUpdateDelay, deps); err != nil {
 		t.Fatal(err)
 	}
@@ -334,12 +344,28 @@ func TestAutomaticFailureBackoffTimingsAndNewReleaseReset(t *testing.T) {
 	deps.upgrade = func(_ releaseTarget, _ bool, before func() error, _ func(string)) (upgradeApplyResult, error) {
 		return upgradeApplyResult{}, before()
 	}
+	seedAutoFirstSeen(t, deps, release.Target.tag, deps.now().Add(-25*time.Hour))
 	if got := runAutomaticUpdate(defaultAutoUpdateDelay, deps); got.Result != "installed" {
 		t.Fatalf("new release=%+v", got)
 	}
 	state, _ := readAutoUpdateState(deps.paths.statePath)
 	if state.Failure != nil {
 		t.Fatalf("failure not reset: %+v", state.Failure)
+	}
+}
+
+func seedAutoFirstSeen(t *testing.T, deps autoUpdateDeps, tag string, at time.Time) {
+	t.Helper()
+	state, err := readAutoUpdateState(deps.paths.statePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.FirstSeen == nil {
+		state.FirstSeen = autoFirstSeen{}
+	}
+	state.FirstSeen[tag] = formatAutoTime(at)
+	if err := writeAutoUpdateState(deps.paths.statePath, state, deps.scope); err != nil {
+		t.Fatal(err)
 	}
 }
 

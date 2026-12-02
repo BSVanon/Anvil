@@ -141,16 +141,27 @@ func printAutomaticUpdateStatus(status updatepolicy.Status, asJSON bool) {
 	} else {
 		fmt.Printf("Last root check: %s (%s)\n", time.Unix(status.Observed.CheckedAt, 0).UTC().Format(time.RFC3339), status.Observed.Outcome)
 		fmt.Printf("Running version: %s\n", status.Observed.RunningVersion)
+		if status.Observed.DiscoveryIncomplete {
+			fmt.Printf("Discovery scan: incomplete (%s)\n", status.Observed.DiscoveryBound)
+		}
 	}
 }
 
 func autoRunSummary(result autoRunResult) string {
 	if result.Result == "waiting" && result.EligibleAt != nil {
-		return fmt.Sprintf("automatic update: waiting: %s can be installed after %s", result.Release, formatAutoTime(*result.EligibleAt))
+		summary := fmt.Sprintf("automatic update: waiting: %s can be installed after %s", result.Release, formatAutoTime(*result.EligibleAt))
+		if result.DiscoveryIncomplete {
+			summary += fmt.Sprintf("; chain discovery scan incomplete at %s", result.DiscoveryBound)
+		}
+		return summary
 	}
 	release := ""
 	if result.Release != "" {
 		release = result.Release + ": "
 	}
-	return fmt.Sprintf("automatic update: %s: %s%s", result.Result, release, result.Message)
+	summary := fmt.Sprintf("automatic update: %s: %s%s", result.Result, release, result.Message)
+	if result.DiscoveryIncomplete && !strings.Contains(summary, "discovery scan incomplete") {
+		summary += fmt.Sprintf("; chain discovery scan incomplete at %s", result.DiscoveryBound)
+	}
+	return summary
 }

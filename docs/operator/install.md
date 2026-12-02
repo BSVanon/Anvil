@@ -41,15 +41,31 @@ compiled discovery defaults. The last-run status records
 `discovery_config_status = "invalid_defaulted"`; it never copies the malformed
 value into status text. Manual config loading remains strict.
 
+The chain scan has one five-minute overall budget. Within it, discovery reads
+at most 10 history pages, asks for at most 1,000 entries per page, and examines
+at most 8,000 entries in total. Each history response is capped at 1 MiB and
+each cursor at 16 KiB. It fetches at most 256 candidate transactions. Each
+candidate is capped at 128 KiB of decoded bytes; the corresponding encoded
+response read is capped at 262,146 bytes.
+
 The scan reports its entry count, oldest height, claimed tip, fixed skip
-counts, and `incomplete`. `incomplete` means a fixed page, entry, candidate,
-or byte bound stopped the scan; any selected release is still the highest
-valid stable version in the portion actually scanned. `conflict` means the
-highest version has two different manifests with valid compiled-key
-signatures. In that case nothing is selected or installed, and discovery does
-not fall back to a lower version. A conflict below the selected version is
-reported but does not block it. The index can omit or delay a release, but it
-cannot make an unsigned release installable.
+counts, `incomplete`, and `incomplete_bound`. An incomplete page, entry, or
+candidate-bound scan names `page_bound`, `entry_bound`, or `candidate_bound`;
+any selected release is still the highest valid stable version in the portion
+actually scanned. Unrelated transactions sent to the discovery address can use
+all 256 candidate fetches and hide a newer release. They can never cause an
+installation: only a manifest with a valid compiled-key signature enters
+selection. When that traffic exhausts the budget, output reports an incomplete
+`candidate_bound` scan instead of presenting a bare `none_found`. If a named
+manifest is outside the visible scan, use
+`sudo anvil upgrade --from-chain <txid>` to install that manifest transaction
+directly through the same signature and content verification.
+
+`conflict` means the highest version has two different manifests with valid
+compiled-key signatures. In that case nothing is selected or installed, and
+discovery does not fall back to a lower version. A conflict below the selected
+version is reported but does not block it. The index can omit or delay a
+release, but it cannot make an unsigned release installable.
 
 Use `sudo anvil upgrade auto on [--delay D]` or `off` to set one policy for all
 nodes on a host. The default delay is 24 hours and the allowed range is zero
@@ -64,6 +80,14 @@ cannot choose a command, download location, signing key, or binary. Deploying
 or redeploying a node records an off policy for that node unless
 `--auto-update` is given, and that newest file therefore becomes the host
 policy.
+
+For every release newer than the running version, the root timer records when
+this host first saw its tag. Eligibility is
+`max(published_at, first_seen) + delay`; a provider time later than the current
+decision is treated as the decision time. Thus a provider time can delay an
+upgrade but cannot shorten the locally observed delay. Missing or malformed
+first-sight state starts the delay again, while a zero delay remains immediate.
+The state keeps at most 16 newer tags and evicts the oldest first.
 
 Automatic updates recognize a unit by the values systemd actually runs it
 with, not by whether it has drop-ins. Root asks `systemctl show` for a fixed

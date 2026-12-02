@@ -39,6 +39,11 @@ const (
 	SkipReplay         = "replay"
 	SkipConflict       = "conflict"
 	SkipCandidateBound = "candidate_bound"
+
+	DiscoveryPageBound      = "page_bound"
+	DiscoveryEntryBound     = "entry_bound"
+	DiscoveryCandidateBound = SkipCandidateBound
+	DiscoveryCursorCycle    = "cursor_cycle"
 )
 
 type DiscoveryVerifier func(string, []byte, []byte) (*ec.PublicKey, error)
@@ -57,6 +62,7 @@ type DiscoveryResult struct {
 	EntryCount       int            `json:"entry_count"`
 	IndexerTip       uint64         `json:"indexer_tip,omitempty"`
 	Incomplete       bool           `json:"incomplete"`
+	IncompleteBound  string         `json:"incomplete_bound,omitempty"`
 	SkipCounts       map[string]int `json:"skip_counts"`
 	ConflictVersions []string       `json:"conflict_versions,omitempty"`
 	ServerDate       time.Time      `json:"-"`
@@ -84,11 +90,13 @@ func DiscoverRelease(ctx context.Context, address, current string, history txsou
 	for pageNumber := 0; ; pageNumber++ {
 		if pageNumber >= DiscoveryMaxPages {
 			result.Incomplete = true
+			result.IncompleteBound = DiscoveryPageBound
 			break
 		}
 		remaining := DiscoveryMaxHistoryEntries - result.EntryCount
 		if remaining <= 0 {
 			result.Incomplete = true
+			result.IncompleteBound = DiscoveryEntryBound
 			break
 		}
 		limit := DiscoveryHistoryPageSize
@@ -106,6 +114,7 @@ func DiscoverRelease(ctx context.Context, address, current string, history txsou
 		for index, entry := range page.Entries {
 			if result.EntryCount >= DiscoveryMaxHistoryEntries {
 				result.Incomplete = true
+				result.IncompleteBound = DiscoveryEntryBound
 				break
 			}
 			result.EntryCount++
@@ -119,6 +128,7 @@ func DiscoverRelease(ctx context.Context, address, current string, history txsou
 			if candidates >= DiscoveryMaxCandidates {
 				result.SkipCounts[SkipCandidateBound]++
 				result.Incomplete = true
+				result.IncompleteBound = DiscoveryCandidateBound
 				_ = index
 				break
 			}
@@ -188,6 +198,7 @@ func DiscoverRelease(ctx context.Context, address, current string, history txsou
 		}
 		if page.NextCursor == cursor || seenCursors[page.NextCursor] {
 			result.Incomplete = true
+			result.IncompleteBound = DiscoveryCursorCycle
 			break
 		}
 		seenCursors[page.NextCursor] = true

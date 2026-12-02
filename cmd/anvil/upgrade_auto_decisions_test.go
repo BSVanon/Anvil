@@ -200,7 +200,10 @@ func TestSuccessfulOutcomesClearFailureState(t *testing.T) {
 			deps, release, now := automaticTestDeps(t)
 			deps = test.prepare(deps, release)
 			failure := &autoFailureState{Release: release.Target.tag, Count: 3, NextTryAt: formatAutoTime(now.Add(-time.Minute))}
-			if err := writeAutoUpdateState(deps.paths.statePath, autoUpdateState{Failure: failure}, deps.scope); err != nil {
+			if err := writeAutoUpdateState(deps.paths.statePath, autoUpdateState{
+				Failure:   failure,
+				FirstSeen: autoFirstSeen{release.Target.tag: release.PublishedAt},
+			}, deps.scope); err != nil {
 				t.Fatal(err)
 			}
 			if got := runAutomaticUpdate(defaultAutoUpdateDelay, deps); got.Result != test.result {

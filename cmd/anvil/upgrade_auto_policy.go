@@ -186,6 +186,7 @@ func writeAutomaticObservation(deps autoUpdateDeps, policy autoPolicyCandidate, 
 	observed := updatepolicy.Observed{
 		CheckedAt: deps.now().UTC().Unix(), PerService: reasons, Outcome: outcome,
 		RunningVersion: deps.current, LatestVersion: latest,
+		DiscoveryIncomplete: result.DiscoveryIncomplete, DiscoveryBound: result.DiscoveryBound,
 		Effective: updatepolicy.Effective{
 			Enabled: policy.Desired.Enabled, DelaySeconds: policy.Desired.DelaySeconds,
 			Generation: policy.Desired.Generation, SourceService: policy.Target.Service,
@@ -198,7 +199,7 @@ func recordAutomaticObservation(deps autoUpdateDeps, policy autoPolicyCandidate,
 	if err := writeAutomaticObservation(deps, policy, reasons, outcome, result); err != nil {
 		fmt.Fprintf(os.Stderr, "automatic update: write observed state: %v\n", err)
 		if result.Result != "installed" && result.Result != "installed_with_warnings" {
-			return autoRunResult{Result: "failed", Release: result.Release, Message: "write observed state"}
+			return autoRunResult{Result: "failed", Release: result.Release, Message: "write observed state", DiscoveryIncomplete: result.DiscoveryIncomplete, DiscoveryBound: result.DiscoveryBound}
 		}
 	}
 	return result

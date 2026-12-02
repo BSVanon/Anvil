@@ -8,10 +8,14 @@ import (
 	"sort"
 	"time"
 
+	anvilrelease "github.com/BSVanon/Anvil/internal/release"
 	"github.com/BSVanon/Anvil/internal/updatepolicy"
 )
 
-const autoStateVersion = 1
+const (
+	autoStateVersion     = 2
+	maxAutoFirstSeenTags = 16
+)
 
 type autoLastRun struct {
 	At                    string  `json:"at"`
@@ -20,6 +24,8 @@ type autoLastRun struct {
 	EligibleAt            *string `json:"eligible_at"`
 	Message               string  `json:"message"`
 	DiscoveryConfigStatus string  `json:"discovery_config_status,omitempty"`
+	DiscoveryIncomplete   bool    `json:"discovery_incomplete,omitempty"`
+	DiscoveryBound        string  `json:"discovery_bound,omitempty"`
 }
 
 type autoLastInstalled struct {
@@ -50,6 +56,25 @@ type autoFailureState struct {
 	NextTryAt string `json:"next_try_at"`
 }
 
+type autoFirstSeen map[string]string
+
+func (seen *autoFirstSeen) UnmarshalJSON(raw []byte) error {
+	var values map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &values); err != nil {
+		*seen = autoFirstSeen{}
+		return nil
+	}
+	result := make(autoFirstSeen, len(values))
+	for tag, value := range values {
+		var at string
+		if json.Unmarshal(value, &at) == nil {
+			result[tag] = at
+		}
+	}
+	*seen = result
+	return nil
+}
+
 type autoUpdateState struct {
 	Version         int                  `json:"version"`
 	LastRun         *autoLastRun         `json:"last_run"`
@@ -58,10 +83,11 @@ type autoUpdateState struct {
 	NeedsAttention  *autoNeedsAttention  `json:"needs_attention"`
 	Installing      *autoInstalling      `json:"installing"`
 	Failure         *autoFailureState    `json:"failure,omitempty"`
+	FirstSeen       autoFirstSeen        `json:"first_seen"`
 }
 
 func readAutoUpdateState(path string) (autoUpdateState, error) {
-	state := autoUpdateState{Version: autoStateVersion, SkippedReleases: []autoSkippedRelease{}}
+	state := autoUpdateState{Version: autoStateVersion, SkippedReleases: []autoSkippedRelease{}, FirstSeen: autoFirstSeen{}}
 	raw, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return state, nil
@@ -75,6 +101,7 @@ func readAutoUpdateState(path string) (autoUpdateState, error) {
 	if state.SkippedReleases == nil {
 		state.SkippedReleases = []autoSkippedRelease{}
 	}
+	state.FirstSeen = boundAutoFirstSeen(state.FirstSeen)
 	state.Version = autoStateVersion
 	return state, nil
 }
@@ -91,6 +118,7 @@ func writeAutoUpdateStateFile(path string, state autoUpdateState, scope updatepo
 	if len(state.SkippedReleases) > 20 {
 		state.SkippedReleases = state.SkippedReleases[len(state.SkippedReleases)-20:]
 	}
+	state.FirstSeen = boundAutoFirstSeen(state.FirstSeen)
 	raw, err := json.MarshalIndent(state, "", "  ")
 	if err != nil {
 		return err
@@ -127,6 +155,61 @@ func newestSkippedFirst(skipped []autoSkippedRelease) []autoSkippedRelease {
 	copy(out, skipped)
 	sort.SliceStable(out, func(i, j int) bool { return out[i].At > out[j].At })
 	return out
+}
+
+type autoFirstSeenEntry struct {
+	tag  string
+	at   string
+	time time.Time
+}
+
+func boundAutoFirstSeen(seen autoFirstSeen) autoFirstSeen {
+	entries := make([]autoFirstSeenEntry, 0, len(seen))
+	for tag, at := range seen {
+		when, err := time.Parse(time.RFC3339, at)
+		if err != nil || anvilrelease.ValidTag(tag) != nil {
+			continue
+		}
+		entries = append(entries, autoFirstSeenEntry{tag: tag, at: formatAutoTime(when), time: when})
+	}
+	sort.Slice(entries, func(i, j int) bool {
+		if entries[i].time.Equal(entries[j].time) {
+			return entries[i].tag < entries[j].tag
+		}
+		return entries[i].time.Before(entries[j].time)
+	})
+	if len(entries) > maxAutoFirstSeenTags {
+		entries = entries[len(entries)-maxAutoFirstSeenTags:]
+	}
+	result := make(autoFirstSeen, len(entries))
+	for _, entry := range entries {
+		result[entry.tag] = entry.at
+	}
+	return result
+}
+
+func pruneAutoFirstSeen(state *autoUpdateState, current string, now time.Time) {
+	seen := boundAutoFirstSeen(state.FirstSeen)
+	for tag, at := range seen {
+		when, _ := time.Parse(time.RFC3339, at)
+		comparison, err := semverCompare(tag, current)
+		if err != nil || comparison <= 0 || when.After(now) {
+			delete(seen, tag)
+		}
+	}
+	state.FirstSeen = seen
+}
+
+func firstSeenForRelease(state *autoUpdateState, current, tag string, now time.Time) time.Time {
+	now = now.UTC()
+	pruneAutoFirstSeen(state, current, now)
+	if at, ok := state.FirstSeen[tag]; ok {
+		when, _ := time.Parse(time.RFC3339, at)
+		return when
+	}
+	state.FirstSeen[tag] = formatAutoTime(now)
+	state.FirstSeen = boundAutoFirstSeen(state.FirstSeen)
+	return now
 }
 
 func formatAutoTime(t time.Time) string { return t.UTC().Format(time.RFC3339) }

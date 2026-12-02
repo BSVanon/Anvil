@@ -18,6 +18,11 @@
 
 ## Changed
 
+- Automatic release delays now count from the later of publication and the
+  time this host first saw the release, so a provider time cannot shorten the
+  configured delay.
+- Chain discovery now reports an incomplete scan and the page, entry, or
+  candidate bound that stopped it, including in automatic-update status.
 - Declared-topic refusal reports now include a bounded grammar location through
   topic checks, installs, and the admin API, without filesystem paths.
 - The three previously compiled-in trading topics now run from declarations.

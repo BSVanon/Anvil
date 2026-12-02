@@ -55,7 +55,7 @@ func TestDiscoveryFixedBoundsCutScanHonestly(t *testing.T) {
 	history := &fakeHistory{pages: pages}
 	key, _ := ec.NewPrivateKey()
 	result, err := DiscoverRelease(t.Context(), testDiscoveryAddress, "v3.8.0", history, memoryFetcher{}, discoveryVerifier(key))
-	if err != nil || !result.Incomplete || history.calls != DiscoveryMaxPages || result.EntryCount != DiscoveryMaxPages {
+	if err != nil || !result.Incomplete || result.IncompleteBound != DiscoveryPageBound || history.calls != DiscoveryMaxPages || result.EntryCount != DiscoveryMaxPages {
 		t.Fatalf("bounded result=%+v calls=%d err=%v", result, history.calls, err)
 	}
 }
@@ -64,7 +64,7 @@ func TestDiscoveryHistoryEntryBound(t *testing.T) {
 	key, _ := ec.NewPrivateKey()
 	history := &fullHistory{}
 	result, err := DiscoverRelease(t.Context(), testDiscoveryAddress, "v3.8.0", history, memoryFetcher{}, discoveryVerifier(key))
-	if err != nil || !result.Incomplete || result.EntryCount != DiscoveryMaxHistoryEntries || history.calls >= DiscoveryMaxPages {
+	if err != nil || !result.Incomplete || result.IncompleteBound != DiscoveryEntryBound || result.EntryCount != DiscoveryMaxHistoryEntries || history.calls >= DiscoveryMaxPages {
 		t.Fatalf("entry bound result=%+v calls=%d err=%v", result, history.calls, err)
 	}
 }
@@ -160,7 +160,7 @@ func TestDiscoveryCandidateBound(t *testing.T) {
 	}
 	history := &fakeHistory{pages: map[string]txsource.ConfirmedHistoryPage{"": {Entries: entries, Tip: 100}}}
 	result, err := DiscoverRelease(t.Context(), testDiscoveryAddress, "v3.8.0", history, memoryFetcher{}, discoveryVerifier(key))
-	if err != nil || !result.Incomplete || result.SkipCounts[SkipFetchFailed] != DiscoveryMaxCandidates || result.SkipCounts[SkipCandidateBound] != 1 {
+	if err != nil || !result.Incomplete || result.IncompleteBound != DiscoveryCandidateBound || result.SkipCounts[SkipFetchFailed] != DiscoveryMaxCandidates || result.SkipCounts[SkipCandidateBound] != 1 {
 		t.Fatalf("candidate bound result=%+v err=%v", result, err)
 	}
 }
