@@ -13,8 +13,11 @@ func (s *LookupService) parseQuery(body json.RawMessage) (parsedQuery, error) {
 		return query, invalidQuery()
 	}
 	trimmed := bytes.TrimSpace(body)
-	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+	if len(body) == 0 || bytes.Equal(trimmed, []byte("null")) {
 		return s.finishQuery(query)
+	}
+	if len(trimmed) == 0 {
+		return query, invalidQuery()
 	}
 	dec := json.NewDecoder(bytes.NewReader(trimmed))
 	token, err := dec.Token()

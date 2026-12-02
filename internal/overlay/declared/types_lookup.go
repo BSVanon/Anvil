@@ -89,10 +89,16 @@ type Legacy struct {
 	Fields   []LegacyField `json:"fields,omitempty"`
 }
 
+const (
+	LegacyRuntimeOutpoint      = "outpoint"
+	LegacyRuntimeAdmissionTime = "admission_time"
+)
+
 // LegacyField emits one ordered compatibility metadata member.
 type LegacyField struct {
 	Name         string        `json:"name"`
 	Capture      *string       `json:"capture,omitempty"`
 	Literal      *TypedLiteral `json:"literal,omitempty"`
+	Runtime      *string       `json:"runtime,omitempty"`
 	OmitIfAbsent bool          `json:"omit_if_absent,omitempty"`
 }

@@ -66,7 +66,7 @@ func FuzzMigrationAdmissionDifferential(f *testing.F) {
 func parityAdmissionCases(file *differential.File) []differential.Case {
 	result := make([]differential.Case, 0)
 	for _, test := range file.Cases {
-		if test.Kind == differential.KindAdmission && test.ID != "terms-invalid-utf8" && test.Unrunnable == nil && differential.Equal(test.Compiled, test.Declared) && len(test.Outputs) != 0 {
+		if test.Kind == differential.KindAdmission && test.Unrunnable == nil && differential.Equal(test.Compiled, test.Declared) && len(test.Outputs) != 0 {
 			result = append(result, test)
 		}
 	}

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"strconv"
-	"unicode/utf8"
 )
 
 type recordValue struct {
@@ -15,9 +14,6 @@ type recordValue struct {
 }
 
 func convertTypedRecord(capture Capture, memberMatch MemberMatch, source []byte) (json.RawMessage, error) {
-	if !utf8.Valid(source) {
-		return nil, conversionFailure("typed_record")
-	}
 	trimmed := bytes.TrimSpace(source)
 	values := make([]recordValue, len(capture.Fields))
 	if bytes.Equal(trimmed, []byte("null")) {

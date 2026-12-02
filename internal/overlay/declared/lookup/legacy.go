@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/BSVanon/Anvil/internal/overlay/declared"
 	"github.com/bsv-blockchain/go-sdk/transaction"
@@ -32,7 +33,7 @@ func (s *LookupService) CompatibilityMetadata(outpoint *transaction.Outpoint) (m
 	result.WriteByte('{')
 	written := false
 	for _, field := range s.declaration.Lookup.Legacy.Fields {
-		value, present := s.legacyField(record, field)
+		value, present := s.legacyField(outpoint, record, field)
 		if !present && field.OmitIfAbsent {
 			continue
 		}
@@ -58,9 +59,24 @@ func (s *LookupService) LegacyMetadata(outpoint *transaction.Outpoint) (json.Raw
 	return s.CompatibilityMetadata(outpoint)
 }
 
-func (s *LookupService) legacyField(record storedRecord, field declared.LegacyField) ([]byte, bool) {
+func (s *LookupService) legacyField(outpoint *transaction.Outpoint, record storedRecord, field declared.LegacyField) ([]byte, bool) {
 	if field.Literal != nil {
 		return encodeLiteral(*field.Literal), true
+	}
+	if field.Runtime != nil {
+		switch *field.Runtime {
+		case declared.LegacyRuntimeOutpoint:
+			value := outpoint.Txid.String() + "_" + strconv.FormatUint(uint64(outpoint.Index), 10)
+			encoded, _ := json.Marshal(value)
+			return encoded, true
+		case declared.LegacyRuntimeAdmissionTime:
+			if record.AdmittedAt == nil {
+				return nil, false
+			}
+			value := time.Unix(*record.AdmittedAt, 0).UTC().Format(time.RFC3339)
+			encoded, _ := json.Marshal(value)
+			return encoded, true
+		}
 	}
 	value, present := captureValue(record, *field.Capture)
 	if !present {

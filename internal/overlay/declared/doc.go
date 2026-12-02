@@ -326,8 +326,10 @@
 // # Compatibility metadata
 //
 // legacy is {"metadata":"omit"} or metadata=fields with at most 32 ordered fields. A name is any
-// unique JSON key of at most 64 UTF-8 bytes. Each field has exactly one capture or typed literal.
-// Keys are emitted in declaration order. An absent capture emits null unless omit_if_absent=true,
+// unique JSON key of at most 64 UTF-8 bytes. Each field has exactly one capture, typed literal, or
+// runtime source. runtime=outpoint emits "<lowercase display txid>_<vout shortest decimal>".
+// runtime=admission_time emits UTC whole-second text using time.Unix(seconds,0).UTC().Format(time.RFC3339); a record with no admission time is absent.
+// Keys are emitted in declaration order. An absent capture or runtime source emits null unless omit_if_absent=true,
 // which omits the key. bytes/pubkey emit lowercase hex strings; hex/utf8/URL/address/uint_text emit
 // strings; numeric types emit JSON integers; json/json_any and typed_record emit canonical JSON;
 // protocol emits its canonical array and certificate its canonical object. metadata=omit emits no

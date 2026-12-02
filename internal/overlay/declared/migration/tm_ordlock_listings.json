@@ -1088,9 +1088,7 @@
       "fields": [
         {
           "name": "outpoint",
-          "literal": {
-            "str": ""
-          }
+          "runtime": "outpoint"
         },
         {
           "name": "protocol",
@@ -1128,9 +1126,7 @@
         },
         {
           "name": "admittedAt",
-          "literal": {
-            "str": ""
-          }
+          "runtime": "admission_time"
         }
       ]
     }

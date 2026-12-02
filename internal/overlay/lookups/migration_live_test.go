@@ -1,6 +1,7 @@
 package lookups
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/hex"
@@ -60,6 +61,7 @@ func testMigrationLiveListings(t *testing.T) {
 	declaredService := newMigrationLiveDeclared(t, declaration, manager, declaredDB)
 	items := make([]declaredlookup.ReindexItem, 0, 95)
 	var outpoints []*transaction.Outpoint
+	var compatibility []json.RawMessage
 	base := time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC)
 	for i, item := range corpus.Items {
 		raw := migrationLiveHex(t, item.RawTxHex)
@@ -79,16 +81,20 @@ func testMigrationLiveListings(t *testing.T) {
 		seconds := stamp.Unix()
 		for _, vout := range instructions.OutputsToAdmit {
 			op := &transaction.Outpoint{Txid: *tx.TxID(), Index: uint32(vout)}
-			metadata := restamp(t, instructions.OutputMetadata[vout], op.Txid.String()+"_"+migrationLiveUint(op.Index), &stampText, 0)
+			metadata := migrationLiveListingMetadata(t, instructions.OutputMetadata[vout], op, stampText)
 			if err := compiled.BackfillFromLegacyMetadata(op, metadata); err != nil {
 				t.Fatal(err)
 			}
 			items = append(items, declaredlookup.ReindexItem{Transaction: tx, Vout: uint32(vout), AdmissionTime: &seconds})
 			outpoints = append(outpoints, op)
+			compatibility = append(compatibility, metadata)
 		}
 	}
 	if err := declaredService.Reindex(context.Background(), &declaredlookup.SliceIterator{Items: items}); err != nil {
 		t.Fatal(err)
+	}
+	for i, outpoint := range outpoints {
+		assertMigrationLiveCompatibility(t, declaredService, outpoint, compatibility[i])
 	}
 	queries := []string{
 		`{}`, `{"limit":500}`, `{"limit":5}`, `{"limit":5,"offset":5}`, `{"limit":5,"offset":10000}`,
@@ -212,6 +218,35 @@ func newMigrationLiveDeclared(t testing.TB, declaration *declared.Declaration, m
 		t.Fatal(err)
 	}
 	return service
+}
+
+func migrationLiveListingMetadata(t testing.TB, metadata json.RawMessage, outpoint *transaction.Outpoint, admittedAt string) json.RawMessage {
+	t.Helper()
+	var entry topics.OrdLockEntry
+	if err := json.Unmarshal(metadata, &entry); err != nil {
+		t.Fatal(err)
+	}
+	entry.Outpoint = outpoint.Txid.String() + "_" + migrationLiveUint(outpoint.Index)
+	entry.AdmittedAt = admittedAt
+	encoded, err := json.Marshal(entry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return encoded
+}
+
+func assertMigrationLiveCompatibility(t testing.TB, service *declaredlookup.LookupService, outpoint *transaction.Outpoint, want json.RawMessage) {
+	t.Helper()
+	got, present, err := service.CompatibilityMetadata(outpoint)
+	if err != nil || !present {
+		t.Fatalf("compatibility metadata present=%v err=%v", present, err)
+	}
+	if bytes.Contains(want, []byte(`"outpoint":""`)) || bytes.Contains(want, []byte(`"admittedAt":""`)) {
+		t.Fatalf("compiled compatibility metadata has empty runtime fields: %s", want)
+	}
+	if !bytes.Equal(got, want) {
+		t.Fatalf("declared compatibility metadata=%s compiled=%s", got, want)
+	}
 }
 
 func compareMigrationLiveQueries(t testing.TB, compiled, declaredService engine.LookupService, service string, queries []string) {

@@ -63,7 +63,7 @@ func distinctMigrationTokenCaptures(t testing.TB, declaration *declared.Declarat
 	var matching, nonmatching declared.Captures
 	var token string
 	for _, record := range records {
-		captures := extractMigrationRecord(t, declaration, manager, record)
+		captures := extractMigrationRecord(t, manager, record)
 		value, present := captures.Get("token_id")
 		if !present {
 			continue

@@ -1081,9 +1081,7 @@
       "fields": [
         {
           "name": "outpoint",
-          "literal": {
-            "str": ""
-          }
+          "runtime": "outpoint"
         },
         {
           "name": "vaultSats",
@@ -1131,9 +1129,7 @@
         },
         {
           "name": "admittedAt",
-          "literal": {
-            "str": ""
-          }
+          "runtime": "admission_time"
         }
       ]
     }

@@ -27,6 +27,8 @@ type migrationPair struct {
 	compatSats uint64
 }
 
+const migrationCompatibilityAdmissionTime int64 = 1_764_633_600
+
 var migrationPairs = map[string]migrationPair{
 	"offer": {file: "tm_dex_swap.json", fields: map[string]string{
 		"maker": "maker", "refundHeight": "refund_height", "offerVout": "offer_vout",
@@ -67,10 +69,6 @@ func TestMigrationDeclarationsRunEveryGoldenAdmission(t *testing.T) {
 					fields[strconv.Itoa(vout)] = migrationProjection(t, captures, pair.fields, vectors[pairName].AdmissionFields)
 				}
 				observed := differential.Marshal(differential.AdmissionAnswer(admitted, fields))
-				if pairName == "offer" && test.ID == "terms-invalid-utf8" {
-					assertMigrationAnswer(t, observed, []byte(`{"admitted":[]}`))
-					return
-				}
 				assertMigrationAnswer(t, observed, test.Declared)
 			})
 		}
@@ -108,8 +106,11 @@ func TestMigrationDeclarationsRunEveryGoldenCompatibilityCase(t *testing.T) {
 				continue
 			}
 			t.Run(pairName+"/"+test.ID, func(t *testing.T) {
+				if !differential.Equal(test.Compiled, test.Declared) {
+					t.Fatal("compiled and declared compatibility columns are not parity inputs")
+				}
 				observed := runMigrationCompatibility(t, pair, test)
-				assertMigrationAnswer(t, observed, test.Declared)
+				assertMigrationAnswer(t, observed, migrationCompatibilityExpected(t, test.Compiled))
 			})
 		}
 	}
@@ -189,7 +190,7 @@ func runMigrationQuery(t *testing.T, pair migrationPair, file *differential.File
 	idByOutpoint := make(map[string]string)
 	for _, id := range test.Seed {
 		record := records[id]
-		captures := extractMigrationRecord(t, declaration, manager, record)
+		captures := extractMigrationRecord(t, manager, record)
 		txid := migrationHash(t, record.Txid)
 		var admittedAt *int64
 		if record.AdmittedAt != "" {
@@ -237,7 +238,7 @@ func runMigrationGeneratedQueries(t *testing.T, pair migrationPair, file *differ
 	}
 	seed := cases[0].Generate
 	record := file.RecordByID()[seed.From]
-	captures := extractMigrationRecord(t, declaration, manager, record)
+	captures := extractMigrationRecord(t, manager, record)
 	batch := new(leveldb.Batch)
 	for i := 0; i < seed.Count; i++ {
 		appendGeneratedRecord(t, batch, service, i, captures)
@@ -258,35 +259,11 @@ func runMigrationGeneratedQueries(t *testing.T, pair migrationPair, file *differ
 	}
 }
 
-func extractMigrationRecord(t testing.TB, declaration *declared.Declaration, manager *admission.TopicManager, record differential.Record) declared.Captures {
+func extractMigrationRecord(t testing.TB, manager *admission.TopicManager, record differential.Record) declared.Captures {
 	t.Helper()
 	captures, ok, err := manager.Extract(context.Background(), migrationTransaction(record.Outputs), record.Vout)
-	if !ok && record.ID == "R6" {
-		return invalidUTF8OfferCaptures(t, declaration)
-	}
 	if err != nil || !ok {
 		t.Fatalf("record %s extraction ok=%v err=%v", record.ID, ok, err)
-	}
-	return captures
-}
-
-func invalidUTF8OfferCaptures(t testing.TB, declaration *declared.Declaration) declared.Captures {
-	t.Helper()
-	rule := declaration.Admission.Rules[1]
-	inputs := make([]declared.CaptureInput, len(rule.Captures))
-	values := map[string][]byte{
-		"protocol": []byte("dex.swap.offer"), "format_version": {1},
-		"terms": []byte(`{"maker":"a�b","offering":{},"requesting":{},"offerVout":0}`),
-		"maker": []byte("a�b"), "refund_height": []byte("0"), "offer_vout": []byte("0"), "admit_vout": []byte("0"),
-	}
-	for i, capture := range rule.Captures {
-		if raw, ok := values[capture.Name]; ok {
-			inputs[i] = declared.CaptureInput{Present: true, Raw: raw}
-		}
-	}
-	captures, err := declared.BuildCaptures(rule, inputs, declaration.MemberMatch)
-	if err != nil {
-		t.Fatal(err)
 	}
 	return captures
 }
@@ -311,11 +288,12 @@ func runMigrationCompatibility(t *testing.T, pair migrationPair, test differenti
 	if err != nil {
 		t.Fatal(err)
 	}
-	txid := migrationHash(t, fmt.Sprintf("%064x", 1))
-	if err := service.storeCaptures(txid, 0, captures, nil); err != nil {
+	outpoint := migrationCompatibilityOutpoint(t)
+	admittedAt := migrationCompatibilityAdmissionTime
+	if err := service.storeCaptures(&outpoint.Txid, outpoint.Index, captures, &admittedAt); err != nil {
 		t.Fatal(err)
 	}
-	metadata, present, err := service.CompatibilityMetadata(&transaction.Outpoint{Txid: *txid, Index: 0})
+	metadata, present, err := service.CompatibilityMetadata(outpoint)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -327,6 +305,39 @@ func runMigrationCompatibility(t *testing.T, pair migrationPair, test differenti
 		t.Fatal(err)
 	}
 	return encoded
+}
+
+func migrationCompatibilityExpected(t testing.TB, compiled json.RawMessage) []byte {
+	t.Helper()
+	if bytes.Equal(compiled, []byte("null")) {
+		return compiled
+	}
+	var metadata string
+	if err := json.Unmarshal(compiled, &metadata); err != nil {
+		t.Fatal(err)
+	}
+	outpointJSON, _ := json.Marshal(migrationCompatibilityOutpoint(t).Txid.String() + "_0")
+	admittedJSON, _ := json.Marshal(time.Unix(migrationCompatibilityAdmissionTime, 0).UTC().Format(time.RFC3339))
+	outpointEmpty, admittedEmpty := []byte(`"outpoint":""`), []byte(`"admittedAt":""`)
+	if !bytes.Contains([]byte(metadata), outpointEmpty) || !bytes.Contains([]byte(metadata), admittedEmpty) {
+		t.Fatalf("compiled compatibility metadata lacks runtime placeholders: %s", metadata)
+	}
+	metadataBytes := bytes.Replace([]byte(metadata), outpointEmpty, []byte(`"outpoint":`+string(outpointJSON)), 1)
+	metadataBytes = bytes.Replace(metadataBytes, admittedEmpty, []byte(`"admittedAt":`+string(admittedJSON)), 1)
+	if bytes.Contains(metadataBytes, outpointEmpty) || bytes.Contains(metadataBytes, admittedEmpty) {
+		t.Fatalf("compatibility metadata retained an empty runtime literal: %s", metadataBytes)
+	}
+	encoded, err := json.Marshal(string(metadataBytes))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return encoded
+}
+
+func migrationCompatibilityOutpoint(t testing.TB) *transaction.Outpoint {
+	t.Helper()
+	txid := migrationHash(t, fmt.Sprintf("%064x", 1))
+	return &transaction.Outpoint{Txid: *txid, Index: 0}
 }
 
 func generatedMigrationCases(file *differential.File) []differential.Case {

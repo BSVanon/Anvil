@@ -208,14 +208,22 @@ func validateLegacy(ctx validationContext, legacy *Legacy, captures map[string]c
 			return fieldCtx.at("name").fail(CodeInvalid, "legacy field name value is duplicated")
 		}
 		seen[field.Name] = struct{}{}
-		if (field.Capture == nil) == (field.Literal == nil) {
-			return fieldCtx.fail(CodeInvalid, "legacy field value must select capture or literal")
+		if count(field.Capture != nil, field.Literal != nil, field.Runtime != nil) != 1 {
+			return fieldCtx.fail(CodeInvalid, "legacy field value must select capture, literal, or runtime source")
 		}
 		if field.Capture != nil {
 			if _, exists := captures[*field.Capture]; !exists {
 				return fieldCtx.at("capture").fail(CodeInvalid, "legacy field value references unknown capture value")
 			}
 			continue
+		}
+		if field.Runtime != nil {
+			switch *field.Runtime {
+			case LegacyRuntimeOutpoint, LegacyRuntimeAdmissionTime:
+				continue
+			default:
+				return fieldCtx.at("runtime").fail(CodeInvalid, "legacy field value has unknown runtime source")
+			}
 		}
 		if field.OmitIfAbsent {
 			return fieldCtx.at("omit_if_absent").fail(CodeInvalid, "legacy literal field value cannot omit_if_absent")

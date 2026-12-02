@@ -1,7 +1,6 @@
 package lookups
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"slices"
@@ -30,9 +29,6 @@ func FuzzMigrationQueryDifferential(f *testing.F) {
 		}
 	}
 	f.Fuzz(func(t *testing.T, pairByte uint8, queryBytes []byte) {
-		if len(queryBytes) != 0 && len(bytes.TrimSpace(queryBytes)) == 0 {
-			return // Known declared-parser gap: compiled lookups reject whitespace-only JSON.
-		}
 		name := names[int(pairByte)%len(names)]
 		file, pair := files[name], queryPairs()[name]
 		metadata := recordMetadata(t, pair, file)
@@ -40,9 +36,6 @@ func FuzzMigrationQueryDifferential(f *testing.F) {
 		compiledService := pair.open(compiledDB)
 		items := make([]declaredlookup.ReindexItem, 0, len(file.Records))
 		for _, record := range file.Records {
-			if name == "offer" && record.ID == "R6" { // Known typed-record invalid UTF-8 conversion defect.
-				continue
-			}
 			tx := transaction.NewTransaction()
 			for _, output := range record.Outputs {
 				locking := script.Script(output.Script)
