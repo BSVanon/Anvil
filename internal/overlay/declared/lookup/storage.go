@@ -89,6 +89,9 @@ func (s *LookupService) storedCaptureNames() []string {
 func (s *LookupService) replace(primary, encoded []byte, record storedRecord) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.failed {
+		return errClearIncomplete
+	}
 	var old storedRecord
 	oldEncoded, err := s.db.Get(primary, nil)
 	oldBytes := int64(0)
@@ -113,11 +116,20 @@ func (s *LookupService) replace(primary, encoded []byte, record storedRecord) er
 	for _, index := range record.Indexes {
 		batch.Put(s.secondaryKey(index.Name, index.Key, primary), primary)
 	}
+	s.setUsageBatch(batch, s.used-oldBytes+newBytes)
 	if err := s.db.Write(batch, nil); err != nil {
 		return err
 	}
 	s.used += newBytes - oldBytes
 	return nil
+}
+
+func (s *LookupService) setUsageBatch(batch *leveldb.Batch, used int64) {
+	if used == 0 {
+		batch.Delete(s.usageKey)
+		return
+	}
+	batch.Put(s.usageKey, usageValue(used))
 }
 
 func (s *LookupService) recordBytes(primary, encoded []byte, record storedRecord) int64 {
@@ -140,6 +152,9 @@ func (s *LookupService) remove(outpoint *transaction.Outpoint) error {
 	primary := s.primaryKey(outpoint.Txid, outpoint.Index)
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.failed {
+		return errClearIncomplete
+	}
 	encoded, err := s.db.Get(primary, nil)
 	if isNotFound(err) {
 		return nil
@@ -153,10 +168,12 @@ func (s *LookupService) remove(outpoint *transaction.Outpoint) error {
 	}
 	batch := new(leveldb.Batch)
 	s.deleteRecordBatch(batch, primary, record)
+	used := s.used - s.recordBytes(primary, encoded, record)
+	s.setUsageBatch(batch, used)
 	if err := s.db.Write(batch, nil); err != nil {
 		return err
 	}
-	s.used -= s.recordBytes(primary, encoded, record)
+	s.used = used
 	return nil
 }
 

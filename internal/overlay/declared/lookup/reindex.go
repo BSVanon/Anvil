@@ -55,6 +55,16 @@ func (s *LookupService) Reindex(ctx context.Context, source ReindexIterator) err
 func (s *LookupService) clear(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.failed {
+		return errClearIncomplete
+	}
+	if err := s.db.Delete(s.usageKey, nil); err != nil {
+		return err
+	}
+	fail := func(err error) error {
+		s.failed = true
+		return err
+	}
 	iter := s.db.NewIterator(util.BytesPrefix(s.namespace), nil)
 	batch := new(leveldb.Batch)
 	flush := func() error {
@@ -70,23 +80,23 @@ func (s *LookupService) clear(ctx context.Context) error {
 	for iter.Next() {
 		if err := ctx.Err(); err != nil {
 			iter.Release()
-			return err
+			return fail(err)
 		}
 		batch.Delete(append([]byte(nil), iter.Key()...))
 		if batch.Len() == 4096 {
 			if err := flush(); err != nil {
 				iter.Release()
-				return err
+				return fail(err)
 			}
 		}
 	}
 	err := iter.Error()
 	iter.Release()
 	if err != nil {
-		return err
+		return fail(err)
 	}
 	if err := flush(); err != nil {
-		return err
+		return fail(err)
 	}
 	s.used = 0
 	return nil

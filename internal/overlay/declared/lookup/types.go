@@ -61,11 +61,12 @@ func queryTooBroad() error {
 
 var (
 	// ErrQuotaExceeded is returned when an admission would cross TopicMaxBytes.
-	ErrQuotaExceeded = errors.New("declared lookup topic quota exceeded")
-	errBadService    = errors.New("declared lookup service does not match")
-	errBadEvent      = errors.New("declared lookup event is invalid")
-	errBadStore      = errors.New("declared lookup storage record is invalid")
-	errBadNamespace  = errors.New("declared lookup namespace is invalid")
+	ErrQuotaExceeded   = errors.New("declared lookup topic quota exceeded")
+	errBadService      = errors.New("declared lookup service does not match")
+	errBadEvent        = errors.New("declared lookup event is invalid")
+	errBadStore        = errors.New("declared lookup storage record is invalid")
+	errBadNamespace    = errors.New("declared lookup namespace is invalid")
+	errClearIncomplete = errors.New("declared lookup clear did not finish")
 )
 
 // LookupService is a canonical engine lookup service backed by LevelDB.
@@ -76,11 +77,13 @@ type LookupService struct {
 	namespace   []byte
 	primary     []byte
 	index       []byte
+	usageKey    []byte
 	quota       int64
 	now         func() time.Time
 
 	mu       sync.Mutex
 	used     int64
+	failed   bool
 	refusals atomic.Uint64
 
 	// testCandidateFetched observes distinct candidates as probes fetch them.
@@ -129,8 +132,8 @@ type resolvedSelector struct {
 // QuotaRefusals returns admissions refused by this process for disk quota.
 func (s *LookupService) QuotaRefusals() uint64 { return s.refusals.Load() }
 
-// StoredBytes returns the current quota count: the length of every key and
-// value stored under this service's namespace.
+// StoredBytes returns the current quota count: every record's keys and values,
+// excluding the persisted usage key.
 func (s *LookupService) StoredBytes() int64 {
 	s.mu.Lock()
 	defer s.mu.Unlock()

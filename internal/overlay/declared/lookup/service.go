@@ -3,6 +3,7 @@ package lookup
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
 	"strings"
 	"time"
@@ -40,19 +41,59 @@ func NewLookupService(declaration *declared.Declaration, db *leveldb.DB, extract
 		namespace:   namespace,
 		primary:     append(bytes.Clone(namespace), 'p', ':'),
 		index:       append(bytes.Clone(namespace), 'i', ':'),
+		usageKey:    append(bytes.Clone(namespace), 'u'),
 		quota:       options.TopicMaxBytes,
 		now:         now,
 	}
-	iter := db.NewIterator(util.BytesPrefix(namespace), nil)
-	for iter.Next() {
-		s.used += int64(len(iter.Key()) + len(iter.Value()))
-	}
-	err := iter.Error()
-	iter.Release()
-	if err != nil {
+	if err := s.loadUsage(); err != nil {
 		return nil, err
 	}
 	return s, nil
+}
+
+func (s *LookupService) loadUsage() error {
+	stored, err := s.db.Get(s.usageKey, nil)
+	if err == nil && len(stored) == 8 {
+		s.used = int64(binary.BigEndian.Uint64(stored))
+		return nil
+	}
+	if err != nil && !isNotFound(err) {
+		return err
+	}
+	used, err := s.scanUsage()
+	if err != nil {
+		return err
+	}
+	s.used = used
+	if used == 0 {
+		if err := s.db.Delete(s.usageKey, nil); err != nil && !isNotFound(err) {
+			return err
+		}
+		return nil
+	}
+	return s.db.Put(s.usageKey, usageValue(used), nil)
+}
+
+func (s *LookupService) scanUsage() (int64, error) {
+	var used int64
+	for _, prefix := range [][]byte{s.primary, s.index} {
+		iter := s.db.NewIterator(util.BytesPrefix(prefix), nil)
+		for iter.Next() {
+			used += int64(len(iter.Key()) + len(iter.Value()))
+		}
+		err := iter.Error()
+		iter.Release()
+		if err != nil {
+			return 0, err
+		}
+	}
+	return used, nil
+}
+
+func usageValue(used int64) []byte {
+	var value [8]byte
+	binary.BigEndian.PutUint64(value[:], uint64(used))
+	return value[:]
 }
 
 // New is a short constructor alias.
