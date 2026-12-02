@@ -41,9 +41,10 @@ func wireGateway(cfg *config.Config, srv *api.Server, logger *slog.Logger, deps 
 // content cache and API, wires the gateway counters into the existing
 // GET /stats, starts the sites file's hot-reload ticker, starts the
 // TLS/plain listeners (gossipMgr may be nil — see startGatewayTLS), and
-// returns a Router that sends api_host to the API and every allowed site
-// to the SiteHandler; the same Router instance also serves the new 443
-// and 80 listeners, so all three listeners agree on what to serve. A
+// returns a Router that sends api_host requests to the API and every allowed
+// site to the SiteHandler. startGatewayTLS makes a shallow copy for 443 and
+// adds api_host's exact /mesh path there; the plain API listener never gains
+// that route. A
 // non-nil tracker serves the sites' versions and, until ctx ends, tracks
 // every origin the policy allows; a non-nil index (a scoped node's, from
 // wireContentServe) covers them too, so the API host serves their scope.

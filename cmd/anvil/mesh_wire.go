@@ -28,7 +28,7 @@ func (rt *nodeRuntime) wireMesh() {
 	certGate := rt.certGate
 	messagingPolicy, gossipMgr := buildStartupMessagingPolicy(cfg, v3Eng, overlayDir, msgStore, certGate, logger), (*anvilgossip.Manager)(nil)
 	meshURLFn := func() string { return "" }
-	meshWanted := len(cfg.Mesh.Seeds) > 0 || len(cfg.Mesh.Classes) > 0 || cfg.Node.Listen != ""
+	meshWanted := meshRuntimeWanted(cfg)
 	if meshWanted && nodeWallet == nil {
 		log.Printf("mesh disabled: identity.wif required for authenticated peering (seeds=%d listen=%q)",
 			len(cfg.Mesh.Seeds), cfg.Node.Listen)
@@ -210,6 +210,10 @@ func (rt *nodeRuntime) wireMesh() {
 	rt.bondCheck = bondCheck
 	rt.gossipMgr = gossipMgr
 	rt.messagingPolicy = messagingPolicy
+}
+
+func meshRuntimeWanted(cfg *config.Config) bool {
+	return cfg.Gateway.Enabled || len(cfg.Mesh.Seeds) > 0 || len(cfg.Mesh.Classes) > 0 || cfg.Node.Listen != ""
 }
 
 func configuredPeerClasses(classes []config.MeshClassConfig) []anvilgossip.PeerClass {

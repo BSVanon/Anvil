@@ -16,6 +16,7 @@ import (
 	"github.com/BSVanon/Anvil/internal/api"
 	"github.com/BSVanon/Anvil/internal/config"
 	"github.com/BSVanon/Anvil/internal/gateway"
+	anvilgossip "github.com/BSVanon/Anvil/internal/gossip"
 	"github.com/BSVanon/Anvil/internal/headers"
 )
 
@@ -96,7 +97,9 @@ func TestWireGateway_EnabledBuildsRouterAndWiresStats(t *testing.T) {
 	srv := newTestAPIServer(t)
 	logger := slog.Default()
 
-	h := wireGateway(cfg, srv, logger, trackingDeps{})
+	gossipMgr := anvilgossip.NewManager(anvilgossip.ManagerConfig{})
+	t.Cleanup(gossipMgr.Stop)
+	h := wireGateway(cfg, srv, logger, trackingDeps{gossip: gossipMgr})
 	rt, ok := h.(*gateway.Router)
 	if !ok {
 		t.Fatalf("expected wireGateway to return a *gateway.Router when enabled, got %T", h)
@@ -106,6 +109,12 @@ func TestWireGateway_EnabledBuildsRouterAndWiresStats(t *testing.T) {
 	}
 	if rt.Sites == nil {
 		t.Fatal("expected a non-nil Sites handler")
+	}
+	if rt.Mesh != nil {
+		t.Fatal("plain API listener unexpectedly received the TLS-only mesh route")
+	}
+	if gatewayTLSRouter(cfg, rt, gossipMgr).Mesh == nil {
+		t.Fatal("expected the shared mesh handler on the gateway TLS router")
 	}
 
 	// api_host still reaches /stats — now carrying the gateway

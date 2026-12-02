@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"net"
+	"net/url"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	"github.com/BSVanon/Anvil/internal/config"
 	"github.com/BSVanon/Anvil/internal/gateway"
 	"github.com/BSVanon/Anvil/internal/sitesfile"
+	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 )
 
 // doctorGatewayChecks runs the gateway checks (the mode, whether the
@@ -77,6 +79,7 @@ func doctorGatewayChecksWithAPI(cfg *config.Config, apiURL string, txtStatus fun
 	}
 
 	issues += doctorGatewayTLSChecksWithAPI(cfg, apiURL, entries, portBound, apiAvailable)
+	doctorGatewayMeshChecks(cfg)
 
 	if cfg.Node.PublicURL != "" {
 		warn("[node] public_url is set on a gateway node — this registers a public address; a closed gateway should leave it empty")
@@ -94,6 +97,47 @@ func doctorGatewayChecksWithAPI(cfg *config.Config, apiURL string, txtStatus fun
 		}
 	}
 	return issues
+}
+
+func doctorGatewayMeshChecks(cfg *config.Config) {
+	meshURL := "wss://" + cfg.Gateway.APIHost + "/mesh"
+	identityUsable := false
+	if cfg.Identity.WIF != "" {
+		_, err := ec.PrivateKeyFromWif(cfg.Identity.WIF)
+		identityUsable = err == nil
+	}
+	if cfg.Gateway.HTTPSListen == "" {
+		// No HTTPS listener means the TLS mesh was never offered: nothing to warn about.
+		pass("gateway TLS mesh not offered (gateway.https_listen is empty)")
+	} else if !gatewayTLSMeshServed(cfg, identityUsable) {
+		warn("gateway TLS mesh unavailable: identity is not usable")
+	} else if normalizePort(cfg.Gateway.HTTPSListen) == ":443" {
+		pass("gateway /mesh is served on 443: %s", meshURL)
+	} else {
+		warn("gateway /mesh is served on %s, not 443: %s", cfg.Gateway.HTTPSListen, meshURL)
+	}
+	if cfg.Node.Listen == "" {
+		pass("plaintext mesh listener disabled (node.listen is empty)")
+	} else {
+		pass("plaintext mesh fallback enabled on %s", cfg.Node.Listen)
+	}
+	for _, seed := range cfg.Mesh.Seeds {
+		if replacement, ok := gatewayTLSMeshURL(seed); ok {
+			warn("gateway peer still uses plaintext %s — switch to %s after both gateways are upgraded", seed, replacement)
+		}
+	}
+}
+
+func gatewayTLSMeshURL(raw string) (string, bool) {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "ws" || u.Hostname() == "" {
+		return "", false
+	}
+	host := u.Hostname()
+	if strings.Contains(host, ":") {
+		host = "[" + host + "]"
+	}
+	return (&url.URL{Scheme: "wss", Host: host, Path: "/mesh"}).String(), true
 }
 
 // doctorGatewayTLSChecks covers this brick's own four checks: whether

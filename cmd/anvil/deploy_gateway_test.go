@@ -295,12 +295,12 @@ func TestParseGatewayPeers(t *testing.T) {
 	})
 
 	t.Run("one peer", func(t *testing.T) {
-		raw := validA + "@wss://a.example:8333@https://a.example"
+		raw := validA + "@wss://a.example/mesh@https://a.example"
 		peers, err := parseGatewayPeers(raw)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
-		if len(peers) != 1 || peers[0].PubKey != validA || peers[0].MeshURL != "wss://a.example:8333" || peers[0].OverlayURL != "https://a.example" {
+		if len(peers) != 1 || peers[0].PubKey != validA || peers[0].MeshURL != "wss://a.example/mesh" || peers[0].OverlayURL != "https://a.example" {
 			t.Fatalf("unexpected peers: %+v", peers)
 		}
 	})

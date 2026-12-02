@@ -2,6 +2,7 @@ package gossip
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -29,6 +30,12 @@ import (
 // smaller one.
 const preAuthMaxFrameBytes = 64 << 10 // 64 KiB
 
+// preAuthHandshakeTimeout is the absolute lifetime of an upgraded connection
+// before it completes BRC-31 authentication and local admission. Ten seconds
+// matches the established outbound handshake wait and leaves ample time for a
+// slow honest peer while bounding silent and trickling clients.
+const preAuthHandshakeTimeout = 10 * time.Second
+
 // --- Outbound (client-side) transport ---
 
 // NewWSTransportAdapter dials a WebSocket endpoint and returns a
@@ -42,6 +49,13 @@ func NewWSTransportAdapter(endpoint string) (*ServerWSTransport, error) {
 var allowLoopbackExchangeDial atomic.Bool
 
 func newWSTransportAdapter(endpoint string, timeout time.Duration, guardPrivate bool) (*ServerWSTransport, error) {
+	return newWSTransportAdapterWithTLS(endpoint, timeout, guardPrivate, nil, "")
+}
+
+// newWSTransportAdapterWithTLS is the common dial path. tlsConfig and
+// dialAddress stay empty in production; tests use them to trust and reach an
+// in-process certificate without calling an ACME directory or DNS.
+func newWSTransportAdapterWithTLS(endpoint string, timeout time.Duration, guardPrivate bool, tlsConfig *tls.Config, dialAddress string) (*ServerWSTransport, error) {
 	if timeout <= 0 {
 		timeout = 10 * time.Second
 	}
@@ -54,13 +68,61 @@ func newWSTransportAdapter(endpoint string, timeout time.Duration, guardPrivate 
 		dialer.Control = exchangeDialControl
 	}
 	config.Dialer = dialer
+	config.TlsConfig = tlsConfig
 	dialCtx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	conn, err := config.DialContext(dialCtx)
+	conn, err := dialWebsocketConfig(dialCtx, config, dialer, dialAddress)
 	if err != nil {
 		return nil, fmt.Errorf("websocket dial %s: %w", endpoint, err)
 	}
 	return NewServerWSTransport(conn), nil
+}
+
+// dialWebsocketConfig preserves config.Location for TLS SNI and the HTTP Host
+// while tests connect that name to an in-process loopback listener. Production
+// callers always leave dialAddress empty and use the library dial path.
+func dialWebsocketConfig(ctx context.Context, config *websocket.Config, dialer *net.Dialer, dialAddress string) (*websocket.Conn, error) {
+	if dialAddress == "" {
+		return config.DialContext(ctx)
+	}
+	conn, err := dialer.DialContext(ctx, "tcp", dialAddress)
+	if err != nil {
+		return nil, err
+	}
+	connected := false
+	defer func() {
+		if !connected {
+			_ = conn.Close()
+		}
+	}()
+	if config.Location.Scheme == "wss" {
+		tlsConfig := config.TlsConfig
+		if tlsConfig == nil {
+			tlsConfig = &tls.Config{MinVersion: tls.VersionTLS12}
+		} else {
+			tlsConfig = tlsConfig.Clone()
+		}
+		if tlsConfig.ServerName == "" {
+			tlsConfig.ServerName = config.Location.Hostname()
+		}
+		tlsConn := tls.Client(conn, tlsConfig)
+		if err := tlsConn.HandshakeContext(ctx); err != nil {
+			return nil, err
+		}
+		conn = tlsConn
+	} else if config.Location.Scheme != "ws" {
+		return nil, fmt.Errorf("unsupported websocket scheme %q", config.Location.Scheme)
+	}
+	if deadline, ok := ctx.Deadline(); ok {
+		_ = conn.SetDeadline(deadline)
+	}
+	ws, err := websocket.NewClient(config, conn)
+	_ = conn.SetDeadline(time.Time{})
+	if err != nil {
+		return nil, err
+	}
+	connected = true
+	return ws, nil
 }
 
 func exchangeDialControl(_, address string, _ syscall.RawConn) error {
@@ -129,6 +191,12 @@ type ServerWSTransport struct {
 // is called.
 func NewServerWSTransport(conn *websocket.Conn) *ServerWSTransport {
 	if conn != nil {
+		// net/http's WriteTimeout becomes an absolute connection deadline before
+		// a handler hijacks the socket. The mesh owns the connection after the
+		// upgrade: its writer installs a fresh bounded deadline for every frame,
+		// while this absolute read deadline bounds authentication.
+		_ = conn.SetWriteDeadline(time.Time{})
+		_ = conn.SetReadDeadline(time.Now().Add(preAuthHandshakeTimeout))
 		conn.MaxPayloadBytes = preAuthMaxFrameBytes
 	}
 	s := &ServerWSTransport{
@@ -159,14 +227,19 @@ func NewServerWSTransport(conn *websocket.Conn) *ServerWSTransport {
 func (s *ServerWSTransport) Done() <-chan struct{} { return s.done }
 
 // MarkAuthorized signals that this connection's remote peer has completed
-// BRC-31 authentication and passed this node's own allowed_peers/bond
-// checks. Idempotent and safe to call from any goroutine. Its one
-// deferred effect — raising the per-frame size cap back to the library
-// default — happens inside StartReceive's own loop (see there), which is
-// the only code that ever touches conn.MaxPayloadBytes after
-// construction, so that write is never concurrent with this call.
+// BRC-31 authentication and passed this node's own allowed_peers/bond checks.
+// It clears the pre-auth read deadline immediately. Its deferred effect —
+// raising the per-frame size cap back to the library default — happens inside
+// StartReceive's own loop (see there), which is the only code that touches
+// conn.MaxPayloadBytes after construction. Idempotent and safe from any
+// goroutine.
 func (s *ServerWSTransport) MarkAuthorized() {
-	s.authOnce.Do(func() { close(s.authorized) })
+	s.authOnce.Do(func() {
+		if s.conn != nil {
+			_ = s.conn.SetReadDeadline(time.Time{})
+		}
+		close(s.authorized)
+	})
 }
 
 // Authorized returns a channel that is closed once MarkAuthorized has

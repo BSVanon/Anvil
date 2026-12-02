@@ -60,14 +60,18 @@ for the full variable list.
 
 Every request to a gateway-enabled listener is dispatched by its Host header, normalised
 first (lower-cased, any `:port` stripped, one trailing dot stripped — so `Admin.Example.ORG`,
-`admin.example.org:9333` and `admin.example.org.` all compare equal):
+`admin.example.org:9333` and `admin.example.org.` all compare equal). The HTTPS listener
+has one additional first route:
 
-1. **The Host equals `api_host`, or is a loopback name** — `localhost`, an IPv4 literal
+1. **On the HTTPS listener only, the Host equals `api_host` and the path is exactly
+   `/mesh`** — the request reaches the authenticated mesh handler. Site hosts, loopback
+   hosts and the plain operator/API listener do not get this special route.
+2. **The Host equals `api_host`, or is a loopback name** — `localhost`, an IPv4 literal
    anywhere in `127.0.0.0/8`, or `::1` (bracketed or not, with or without a port) — the
    request reaches this node's own API.
-2. **Otherwise, if the Host is an allowed site** (an entry in the sites file, or an origin the
+3. **Otherwise, if the Host is an allowed site** (an entry in the sites file, or an origin the
    Host's `_ordfs` TXT record names), the request reaches that site's content.
-3. **Anything else** gets a plain 404.
+4. **Anything else** gets a plain 404.
 
 The loopback rule exists so the local CLI and `anvil doctor` keep working on a gateway node —
 they reach the API at `http://127.0.0.1:9333` and `http://localhost:9333` regardless of what
@@ -235,6 +239,23 @@ allowed peer is connected for challenge replication.
 When its local API is unavailable, it reports that failure once and skips only the checks that require the API.
 
 ## Mesh peer exchange
+
+The preferred gateway-to-gateway address is `wss://<api_host>/mesh`. Run
+`anvil gateway info` for the exact `anvil gateway peer add` command; it prints
+this TLS form first and, while `[node] listen` is enabled, the direct
+`ws://<api_host>:8333` form as a compatibility fallback. All peer configuration
+surfaces preserve either form exactly as entered.
+
+A v3.8.0 gateway only answers the direct `ws://` form. During a rolling upgrade,
+leave both listeners available and switch a configured peer to `wss://` only
+after both gateways are upgraded. Once every peer uses TLS, set
+`[node] listen = ""`, restart the node, and close inbound port 8333. The mesh
+manager continues to run and accept authenticated peers through the 443 route.
+
+The first TLS handshake to `api_host` triggers certificate issuance if no
+certificate is cached yet. A peer dial may fail during that bootstrap; its seed
+loop retries until issuance completes. Port 80 must remain reachable for the
+configured ACME challenge flow.
 
 Gateway mode does not itself publish a mesh address. A gateway with no
 `[node] public_url` and no explicit `[mesh] advertise_url` therefore remains

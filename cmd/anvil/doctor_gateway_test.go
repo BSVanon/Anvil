@@ -269,3 +269,68 @@ func TestDoctorGatewayChecks_ClosedPostureWarnings(t *testing.T) {
 		}
 	})
 }
+
+func TestDoctorGatewayMeshChecks(t *testing.T) {
+	t.Run("no HTTPS listener: the TLS route is not offered and nothing warns", func(t *testing.T) {
+		for _, wif := range []string{"", paymentTestWIF} {
+			cfg := &config.Config{}
+			cfg.Gateway.Enabled = true
+			cfg.Gateway.APIHost = "api.example.org"
+			cfg.Identity.WIF = wif
+			out := captureStdout(t, func() { doctorGatewayMeshChecks(cfg) })
+			if strings.Contains(out, "⚠") || strings.Contains(out, "gateway /mesh is served") {
+				t.Fatalf("identity set=%v: doctor warned or claimed a route that was never offered:\n%s", wif != "", out)
+			}
+			if !strings.Contains(out, "gateway TLS mesh not offered") {
+				t.Fatalf("identity set=%v: doctor did not say the TLS route is not offered:\n%s", wif != "", out)
+			}
+		}
+	})
+
+	t.Run("does not report the TLS route without a usable identity", func(t *testing.T) {
+		cfg := &config.Config{}
+		cfg.Gateway.Enabled = true
+		cfg.Gateway.APIHost = "api.example.org"
+		cfg.Gateway.HTTPSListen = ":443"
+		out := captureStdout(t, func() { doctorGatewayMeshChecks(cfg) })
+		if strings.Contains(out, "gateway /mesh is served") {
+			t.Fatalf("doctor reported an unserved TLS mesh route as served:\n%s", out)
+		}
+		if !strings.Contains(out, "identity") {
+			t.Fatalf("doctor did not explain that the identity is unavailable:\n%s", out)
+		}
+	})
+
+	t.Run("reports 443 route and plaintext peer replacement", func(t *testing.T) {
+		cfg := &config.Config{}
+		cfg.Gateway.APIHost = "api.example.org"
+		cfg.Gateway.HTTPSListen = ":443"
+		cfg.Identity.WIF = paymentTestWIF
+		cfg.Node.Listen = "0.0.0.0:8333"
+		cfg.Mesh.Seeds = []string{"ws://peer.example.org:8333", "wss://current.example.org/mesh"}
+		out := captureStdout(t, func() { doctorGatewayMeshChecks(cfg) })
+		for _, want := range []string{
+			"gateway /mesh is served on 443: wss://api.example.org/mesh",
+			"switch to wss://peer.example.org/mesh",
+			"plaintext mesh fallback enabled on 0.0.0.0:8333",
+		} {
+			if !strings.Contains(out, want) {
+				t.Errorf("doctor output missing %q:\n%s", want, out)
+			}
+		}
+		if strings.Contains(out, "current.example.org") {
+			t.Errorf("doctor should not advise replacing an existing wss peer:\n%s", out)
+		}
+	})
+
+	t.Run("disabled plaintext listener does not advise opening 8333", func(t *testing.T) {
+		cfg := &config.Config{}
+		cfg.Gateway.APIHost = "api.example.org"
+		cfg.Gateway.HTTPSListen = ":443"
+		cfg.Identity.WIF = paymentTestWIF
+		out := captureStdout(t, func() { doctorGatewayMeshChecks(cfg) })
+		if !strings.Contains(out, "plaintext mesh listener disabled") || strings.Contains(out, "8333") {
+			t.Fatalf("doctor should confirm the disabled listener without port-opening advice:\n%s", out)
+		}
+	})
+}

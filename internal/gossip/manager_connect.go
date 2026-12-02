@@ -2,6 +2,7 @@ package gossip
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"strings"
@@ -17,6 +18,8 @@ type connectPeerOptions struct {
 	seed             bool
 	guardPrivate     bool
 	dialTimeout      time.Duration
+	tlsConfig        *tls.Config // in-process TLS test seam; production leaves nil
+	dialAddress      string      // in-process TLS test seam; production leaves empty
 }
 
 // connectPeer is the single outbound connection path. expectedIdentity is
@@ -25,7 +28,7 @@ func (m *Manager) connectPeer(ctx context.Context, endpoint string, opts connect
 	if m.wallet == nil {
 		return nil, nil, "", fmt.Errorf("cannot connect to peer: no wallet configured (identity.wif required)")
 	}
-	transport, err := newWSTransportAdapter(endpoint, opts.dialTimeout, opts.guardPrivate)
+	transport, err := newWSTransportAdapterWithTLS(endpoint, opts.dialTimeout, opts.guardPrivate, opts.tlsConfig, opts.dialAddress)
 	if err != nil {
 		return nil, nil, "", fmt.Errorf("websocket transport: %w", err)
 	}

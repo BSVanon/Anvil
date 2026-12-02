@@ -61,7 +61,7 @@ func startGatewayTLS(cfg *config.Config, policy *gateway.Policy, router *gateway
 		Counters:  counters,
 	})
 
-	httpsSrv := gateway.NewHTTPSServer(cfg.Gateway.HTTPSListen, router, manager, counters)
+	httpsSrv := gateway.NewHTTPSServer(cfg.Gateway.HTTPSListen, gatewayTLSRouter(cfg, router, gossipMgr), manager, counters)
 	go func() {
 		log.Printf("gateway TLS listening on %s", cfg.Gateway.HTTPSListen)
 		if err := httpsSrv.ListenAndServeTLS("", ""); err != nil && err != http.ErrServerClosed {
@@ -76,6 +76,18 @@ func startGatewayTLS(cfg *config.Config, policy *gateway.Policy, router *gateway
 			logger.Error("gateway HTTP listener stopped", "addr", cfg.Gateway.HTTPListen, "error", err)
 		}
 	}()
+}
+
+func gatewayTLSRouter(cfg *config.Config, base *gateway.Router, gossipMgr *anvilgossip.Manager) *gateway.Router {
+	httpsRouter := *base
+	if gatewayTLSMeshServed(cfg, gossipMgr != nil) {
+		httpsRouter.Mesh = gossipMgr.MeshHandler()
+	}
+	return &httpsRouter
+}
+
+func gatewayTLSMeshServed(cfg *config.Config, identityUsable bool) bool {
+	return cfg != nil && cfg.Gateway.HTTPSListen != "" && identityUsable
 }
 
 // warnIfAcmeDirUnwritable logs one clear, non-fatal error naming the fix

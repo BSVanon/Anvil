@@ -103,7 +103,7 @@ func cmdDoctor(args []string) {
 	} else {
 		pass("%d mesh seed(s) configured", len(cfg.Mesh.Seeds))
 		for _, seed := range cfg.Mesh.Seeds {
-			if !strings.HasPrefix(seed, "wss://") {
+			if !cfg.Gateway.Enabled && !strings.HasPrefix(seed, "wss://") {
 				warn("mesh seed is not wss:// — %s", seed)
 			}
 		}

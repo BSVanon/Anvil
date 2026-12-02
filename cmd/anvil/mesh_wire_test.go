@@ -26,3 +26,12 @@ func TestConfiguredPeerClassesCopiesSendPolicy(t *testing.T) {
 		t.Fatalf("runtime class aliases config: %+v", class)
 	}
 }
+
+func TestMeshRuntimeWantedForGatewayWithoutPlaintextListener(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.Node.Listen = ""
+	cfg.Gateway.Enabled = true
+	if !meshRuntimeWanted(cfg) {
+		t.Fatal("gateway TLS mesh route must keep the mesh manager running when node.listen is empty")
+	}
+}

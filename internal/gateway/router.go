@@ -55,6 +55,7 @@ import (
 // means gateway mode is off (no Router constructed at all).
 type Router struct {
 	API     http.Handler
+	Mesh    http.Handler
 	Sites   *SiteHandler
 	APIHost string
 }
@@ -63,6 +64,22 @@ type Router struct {
 func (rt *Router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	host := normalizeHost(r.Host)
 	apiHost := normalizeHost(rt.APIHost)
+	tlsServerName := ""
+	if r.TLS != nil {
+		tlsServerName = normalizeHost(r.TLS.ServerName)
+	}
+	if apiHost != "" && host == apiHost && tlsServerName == apiHost && r.URL.Path == "/mesh" {
+		if r.ProtoMajor != 1 {
+			http.Error(w, http.StatusText(http.StatusHTTPVersionNotSupported), http.StatusHTTPVersionNotSupported)
+			return
+		}
+		if rt.Mesh == nil {
+			http.NotFound(w, r)
+			return
+		}
+		rt.Mesh.ServeHTTP(w, r)
+		return
+	}
 	if (apiHost != "" && host == apiHost) || isLoopbackHost(host) {
 		rt.API.ServeHTTP(w, r)
 		return

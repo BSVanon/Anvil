@@ -84,11 +84,8 @@ func loadGatewayConfigOrFatal(configPath string) *config.Config {
 // URLs another gateway operator needs, plus the exact `peer add` command
 // to run on their own gateway to federate with this one.
 //
-// The mesh URL is printed as ws:// (Anvil's mesh listener has no TLS of
-// its own yet) and the overlay URL as https://api_host — matching
-// ANVIL_GATEWAY_PEERS's own "overlay-https-url" labelling, on the
-// assumption that whatever makes api_host reachable also terminates TLS
-// for it; Anvil does not need to know how.
+// The TLS mesh URL is the primary form. When node.listen is enabled, the
+// direct plaintext listener is also printed for a peer still on v3.8.0.
 func cmdGatewayInfo(args []string) {
 	fs := flag.NewFlagSet("gateway info", flag.ExitOnError)
 	configPath := fs.String("config", defaultConfigPath(), "path to config file")
@@ -106,7 +103,7 @@ func cmdGatewayInfo(args []string) {
 		fatal("[gateway] api_host is empty")
 	}
 	identityHex := fmt.Sprintf("%x", privKey.PubKey().Compressed())
-	meshURL := fmt.Sprintf("ws://%s%s", cfg.Gateway.APIHost, normalizePort(cfg.Node.Listen))
+	meshURL := fmt.Sprintf("wss://%s/mesh", cfg.Gateway.APIHost)
 	overlayURL := "https://" + cfg.Gateway.APIHost
 
 	fmt.Printf("Identity:     %s\n", identityHex)
@@ -116,4 +113,10 @@ func cmdGatewayInfo(args []string) {
 	fmt.Println()
 	fmt.Println("On the other gateway, run:")
 	fmt.Printf("  sudo anvil gateway peer add %s %s %s\n", identityHex, meshURL, overlayURL)
+	if cfg.Node.Listen != "" {
+		plaintextURL := fmt.Sprintf("ws://%s%s", cfg.Gateway.APIHost, normalizePort(cfg.Node.Listen))
+		fmt.Println()
+		fmt.Printf("Plaintext fallback (for a v3.8.0 peer): %s\n", plaintextURL)
+		fmt.Printf("  sudo anvil gateway peer add %s %s %s\n", identityHex, plaintextURL, overlayURL)
+	}
 }

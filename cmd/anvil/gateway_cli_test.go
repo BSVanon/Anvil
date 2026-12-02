@@ -88,15 +88,40 @@ func TestCmdGatewayInfo(t *testing.T) {
 	if !strings.Contains(out, "API host:     gateway-a.example.org") {
 		t.Errorf("expected api_host in output:\n%s", out)
 	}
-	if !strings.Contains(out, "Mesh URL:     ws://gateway-a.example.org:8333") {
-		t.Errorf("expected a ws:// mesh URL on the mesh listen port, got:\n%s", out)
+	if !strings.Contains(out, "Mesh URL:     wss://gateway-a.example.org/mesh") {
+		t.Errorf("expected the TLS mesh URL on the API host, got:\n%s", out)
 	}
 	if !strings.Contains(out, "Overlay URL:  https://gateway-a.example.org") {
 		t.Errorf("expected an https:// overlay URL, got:\n%s", out)
 	}
-	wantPeerAddLine := fmt.Sprintf("sudo anvil gateway peer add %s ws://gateway-a.example.org:8333 https://gateway-a.example.org", wantIdentity)
-	if !strings.Contains(out, wantPeerAddLine) {
-		t.Errorf("expected the suggested peer add line %q in output:\n%s", wantPeerAddLine, out)
+	primaryLine := fmt.Sprintf("sudo anvil gateway peer add %s wss://gateway-a.example.org/mesh https://gateway-a.example.org", wantIdentity)
+	fallbackLine := fmt.Sprintf("sudo anvil gateway peer add %s ws://gateway-a.example.org:8333 https://gateway-a.example.org", wantIdentity)
+	if !strings.Contains(out, primaryLine) || !strings.Contains(out, fallbackLine) {
+		t.Errorf("expected TLS and plaintext peer-add lines in output:\n%s", out)
+	}
+	if strings.Index(out, primaryLine) > strings.Index(out, fallbackLine) {
+		t.Errorf("TLS form must be printed before the plaintext fallback:\n%s", out)
+	}
+}
+
+func TestCmdGatewayInfoOmitsDisabledPlaintextFallback(t *testing.T) {
+	dir := t.TempDir()
+	key, err := ec.NewPrivateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := writeGatewayTestConfig(t, dir, "gateway-a.example.org", key.Wif())
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw = []byte(strings.Replace(string(raw), `listen = "0.0.0.0:8333"`, `listen = ""`, 1))
+	if err := os.WriteFile(path, raw, 0644); err != nil {
+		t.Fatal(err)
+	}
+	out := captureStdout(t, func() { cmdGatewayInfo([]string{"-config", path}) })
+	if !strings.Contains(out, "wss://gateway-a.example.org/mesh") || strings.Contains(out, "Plaintext fallback") {
+		t.Fatalf("gateway info should print only the live TLS form when node.listen is empty:\n%s", out)
 	}
 }
 

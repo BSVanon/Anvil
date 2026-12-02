@@ -288,3 +288,28 @@ func TestMeshHandler_InvalidHandshakesReleaseUnauthenticatedSlots(t *testing.T) 
 	}
 	_ = conn.Close()
 }
+
+func TestPreAuthDeadlineIsAbsoluteAcrossNonAuthFrames(t *testing.T) {
+	serverTransport, client, _ := serverTransportPair(t, false)
+	stop := make(chan struct{})
+	defer close(stop)
+	go func() {
+		ticker := time.NewTicker(250 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ticker.C:
+				if err := websocket.Message.Send(client, []byte(`{"not":"auth"}`)); err != nil {
+					return
+				}
+			case <-stop:
+				return
+			}
+		}
+	}()
+	select {
+	case <-serverTransport.Done():
+	case <-time.After(preAuthHandshakeTimeout + time.Second):
+		t.Fatal("non-auth frames renewed the absolute pre-authentication deadline")
+	}
+}
