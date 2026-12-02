@@ -12,7 +12,6 @@ import (
 	anvilversion "github.com/BSVanon/Anvil/internal/version"
 )
 
-// cmdDoctor diagnoses node health and offers applicable remediations.
 func cmdDoctor(args []string) {
 	fs := flag.NewFlagSet("doctor", flag.ExitOnError)
 	configPath := fs.String("config", defaultConfigPath(), "path to config file")
@@ -76,6 +75,7 @@ func cmdDoctor(args []string) {
 	pass("config loaded from %s", *configPath)
 	doctorRemovedProofSchemeCheck(cfg)
 	doctorConfigWarnings(cfg)
+	issues += doctorDeclaredTopicCheck(cfg)
 
 	if cfg.Identity.WIF == "" {
 		// Check if the env file exists but wasn't loaded (e.g. permissions)

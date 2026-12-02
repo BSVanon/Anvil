@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 
 	"github.com/BSVanon/Anvil/internal/config/settings"
+	"github.com/BSVanon/Anvil/internal/overlay/declared/operations"
 	"github.com/BSVanon/Anvil/internal/sitesfile"
 	"github.com/bsv-blockchain/go-bsv-middleware/pkg/middleware"
 )
@@ -34,6 +35,10 @@ type AdminConfig struct {
 	DataDir               string
 	TxFolderMaxBytes      int64
 	TxFolderMinFreeBytes  int64
+	TopicDir              string
+	TopicReserved         []string
+	TopicBoot             operations.State
+	TopicsEnabled         bool
 }
 
 type operatorKeySnapshot struct {

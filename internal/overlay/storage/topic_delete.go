@@ -1,0 +1,99 @@
+package storage
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/bsv-blockchain/go-sdk/transaction"
+	"github.com/syndtr/goleveldb/leveldb"
+	"github.com/syndtr/goleveldb/leveldb/util"
+)
+
+const (
+	deleteTopicPageSize = 256
+	deleteTopicBatchMax = 4096
+)
+
+// DeleteTopic removes every stored output belonging to topic through the same
+// deletion primitive used by the engine. Records of other topics sharing a
+// transaction remain intact.
+func (s *Storage) DeleteTopic(ctx context.Context, topic string) error {
+	return s.deleteTopic(ctx, topic, func(batch *leveldb.Batch) error {
+		return s.db.Write(batch, nil)
+	})
+}
+
+func (s *Storage) deleteTopic(ctx context.Context, topic string, write func(*leveldb.Batch) error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	prefix := []byte(prefixOutput + topic + ":")
+	for {
+		outputs, err := s.topicOutputPage(ctx, prefix)
+		if err != nil {
+			return err
+		}
+		if len(outputs) == 0 {
+			break
+		}
+		for _, output := range outputs {
+			if err := s.deleteTopicPrefix(ctx, consumerPrefix(topic, output), write); err != nil {
+				return fmt.Errorf("storage: delete topic consumers: %w", err)
+			}
+			if err := s.DeleteOutput(ctx, output, topic); err != nil {
+				return err
+			}
+		}
+	}
+	for _, family := range []string{prefixConsumer, prefixTopicIndex, prefixMerkleIndex, prefixApplied} {
+		if err := s.deleteTopicPrefix(ctx, []byte(family+topic+":"), write); err != nil {
+			return fmt.Errorf("storage: sweep topic family: %w", err)
+		}
+	}
+	return nil
+}
+
+func (s *Storage) topicOutputPage(ctx context.Context, prefix []byte) ([]*transaction.Outpoint, error) {
+	iter := s.db.NewIterator(util.BytesPrefix(prefix), nil)
+	defer iter.Release()
+	outputs := make([]*transaction.Outpoint, 0, deleteTopicPageSize)
+	for valid := iter.First(); valid && len(outputs) < deleteTopicPageSize; valid = iter.Next() {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		record, err := decodeRecord(iter.Value())
+		if err != nil {
+			return nil, fmt.Errorf("storage: decode topic record: %w", err)
+		}
+		outputs = append(outputs, record.outpoint())
+	}
+	if err := iter.Error(); err != nil {
+		return nil, fmt.Errorf("storage: iterate topic: %w", err)
+	}
+	return outputs, nil
+}
+
+func (s *Storage) deleteTopicPrefix(ctx context.Context, prefix []byte, write func(*leveldb.Batch) error) error {
+	for {
+		iter := s.db.NewIterator(util.BytesPrefix(prefix), nil)
+		batch := new(leveldb.Batch)
+		for valid := iter.First(); valid && batch.Len() < deleteTopicBatchMax; valid = iter.Next() {
+			if err := ctx.Err(); err != nil {
+				iter.Release()
+				return err
+			}
+			batch.Delete(append([]byte(nil), iter.Key()...))
+		}
+		err := iter.Error()
+		iter.Release()
+		if err != nil {
+			return err
+		}
+		if batch.Len() == 0 {
+			return nil
+		}
+		if err := write(batch); err != nil {
+			return err
+		}
+	}
+}

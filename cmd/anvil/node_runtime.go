@@ -12,6 +12,7 @@ import (
 	"github.com/BSVanon/Anvil/internal/headers"
 	"github.com/BSVanon/Anvil/internal/messaging"
 	"github.com/BSVanon/Anvil/internal/overlay"
+	"github.com/BSVanon/Anvil/internal/overlay/declared/operations"
 	"github.com/BSVanon/Anvil/internal/overlay/federation"
 	"github.com/BSVanon/Anvil/internal/overlay/gaspstatus"
 	"github.com/BSVanon/Anvil/internal/overlay/legacyshim"
@@ -45,6 +46,7 @@ type nodeRuntime struct {
 	v3Eng            *engine.Engine
 	v3Handlers       *v3engine.Handlers
 	legacyShim       *legacyshim.Shim
+	declaredBoot     operations.State
 	gaspTracker      *gaspstatus.Tracker
 	shipStore        *federation.SHIPStorage
 	slapStore        *federation.SLAPStorage

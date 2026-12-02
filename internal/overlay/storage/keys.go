@@ -50,6 +50,15 @@ const (
 	prefixPeer        = "peer3:"
 )
 
+// KeyPrefixes returns every storage key family sharing the overlay database.
+func KeyPrefixes() []string {
+	return []string{
+		prefixOutput, prefixTxidIndex, prefixTopicIndex, prefixMerkleIndex,
+		prefixBEEF, prefixAncillary, prefixTxConsumed, prefixConsumer,
+		prefixApplied, prefixPeer,
+	}
+}
+
 // outputKey returns the primary record key for a given (topic, outpoint).
 func outputKey(topic string, op *transaction.Outpoint) []byte {
 	return []byte(prefixOutput + topic + ":" + op.Txid.String() + ":" + strconv.FormatUint(uint64(op.Index), 10))

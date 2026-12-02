@@ -14,6 +14,8 @@ import (
 	"log/slog"
 
 	"github.com/BSVanon/Anvil/internal/headers"
+	"github.com/BSVanon/Anvil/internal/overlay/declared"
+	declaredlookup "github.com/BSVanon/Anvil/internal/overlay/declared/lookup"
 	"github.com/BSVanon/Anvil/internal/overlay/federation"
 	"github.com/BSVanon/Anvil/internal/overlay/health"
 	"github.com/BSVanon/Anvil/internal/overlay/lookups"
@@ -84,6 +86,13 @@ type Config struct {
 	HeadersStore *headers.Store
 	LookupDB     *leveldb.DB
 	HostingURL   string
+
+	// DeclaredDir holds app-provided declaration files. It is optional for
+	// library callers; the daemon supplies <data_dir>/topics.
+	DeclaredDir    string
+	BuiltinTopics  []string
+	TopicMaxBytes  int64
+	OnDeclaredLoad func([]declared.Loaded, []declared.Refused, map[string]*declaredlookup.LookupService, map[string]bool)
 
 	// Logger receives structured admission diagnostics from the canonical
 	// topic managers (per-output skip reasons at Debug, no-op admits at
@@ -176,41 +185,18 @@ func New(cfg *Config) (*engine.Engine, error) {
 	}
 
 	managers := map[string]engine.TopicManager{
-		topics.UHRPTopicName:       topics.UHRPCanonical(lg),
 		topics.DEXSwapTopicName:    topics.DEXSwapCanonical(),
 		topics.OrdLockTopicName:    topics.OrdLockCanonical(),
 		topics.OrdLockBuyTopicName: topics.OrdLockBuyCanonical(),
-		// Canonical-upstream primitives (UMP, Identity) are hosted in Anvil
-		// as a pragmatic transitional placement —
-		// destined for go-overlay-discovery-services once that repo
-		// gains a topic-impl partition. See topics/ump.go +
-		// topics/identity.go headers for port provenance.
-		topics.UMPTopicName:      topics.UMPCanonical(lg),
-		topics.IdentityTopicName: topics.IdentityCanonical(lg),
-		// v3.1.0: canonical BRC-35 KVStore — Go port of the canonical
-		// ts-stack KVStoreTopicManager. Hosted in Anvil as the same
-		// transitional placement as UMP/Identity. Wallets publish encrypted
-		// cross-device settings under this topic.
-		// See topics/kvstore.go header for port provenance.
-		topics.KVStoreTopicName: topics.KVStoreCanonical(lg),
-		// Canonical BRC-33 MessageBox host advertisement — Go port of
-		// the canonical overlay-express-examples MessageBoxTopicManager.
-		// Same transitional placement as UMP/Identity/KVStore. Backs
-		// messaging.HomeResolver (the Home Rule): a recipient's home host
-		// is whichever node its current tm_messagebox advert names. See
-		// topics/messagebox.go header for port provenance.
-		topics.MessageBoxTopicName: topics.MessageBoxCanonical(lg),
 	}
 
 	lookupServices := map[string]engine.LookupService{
-		topics.UHRPLookupServiceName:       lookups.NewUHRPLookupService(cfg.LookupDB),
 		topics.DEXSwapLookupServiceName:    lookups.NewDEXSwapLookupService(cfg.LookupDB),
 		topics.OrdLockLookupServiceName:    lookups.NewOrdLockLookupService(cfg.LookupDB),
 		topics.OrdLockBuyLookupServiceName: lookups.NewOrdLockBuyLookupService(cfg.LookupDB),
-		topics.UMPLookupServiceName:        lookups.NewUMPLookupService(cfg.LookupDB),
-		topics.IdentityLookupServiceName:   lookups.NewIdentityLookupService(cfg.LookupDB),
-		topics.KVStoreLookupServiceName:    lookups.NewKVStoreLookupService(cfg.LookupDB),
-		topics.MessageBoxLookupServiceName: lookups.NewMessageBoxLookupService(cfg.LookupDB),
+	}
+	if err := addConfiguredTopics(cfg, lg, managers, lookupServices); err != nil {
+		return nil, err
 	}
 
 	// Canonical BRC-88 SHIP/SLAP topic managers + lookup services from

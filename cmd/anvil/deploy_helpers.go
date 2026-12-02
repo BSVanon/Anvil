@@ -146,10 +146,12 @@ func assertRoot() {
 }
 
 func assertRootFor(command string) {
-	if err := requireRoot(command, os.Geteuid()); err != nil {
+	if err := requireRoot(command, effectiveUID()); err != nil {
 		fatal(err.Error())
 	}
 }
+
+var effectiveUID = os.Geteuid
 
 func requireRoot(command string, euid int) error {
 	if euid == 0 {

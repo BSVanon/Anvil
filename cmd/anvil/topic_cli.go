@@ -1,0 +1,97 @@
+package main
+
+import (
+	"encoding/json"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+
+	"github.com/BSVanon/Anvil/internal/config"
+	"github.com/BSVanon/Anvil/internal/overlay/declared/operations"
+	"github.com/BSVanon/Anvil/internal/overlay/v3engine"
+)
+
+func cmdTopic(args []string) {
+	if len(args) == 0 {
+		printTopicUsage()
+		return
+	}
+	fs := flag.NewFlagSet("topic "+args[0], flag.ExitOnError)
+	configPath := fs.String("config", defaultConfigPath(), "path to config file")
+	asJSON := fs.Bool("json", false, "print JSON")
+	_ = fs.Parse(args[1:])
+	cfg, err := config.Load(*configPath)
+	if err != nil {
+		fatal("config: " + err.Error())
+	}
+	dir := filepath.Join(cfg.Node.DataDir, "topics")
+	switch args[0] {
+	case "list":
+		state := operations.List(dir, v3engine.ReservedTopicNames())
+		if *asJSON {
+			_ = json.NewEncoder(os.Stdout).Encode(state)
+			return
+		}
+		for _, item := range state.Loaded {
+			fmt.Printf("%s %s %s\n", item.Manager, item.Fingerprint, item.File)
+		}
+		for _, item := range state.Refused {
+			fmt.Printf("refused %s %s %s: %s\n", item.File, item.Code, item.Fingerprint, item.Message)
+		}
+	case "check", "add":
+		if len(fs.Args()) != 1 {
+			fatal("topic " + args[0] + " requires FILE")
+		}
+		data, err := readTopicFile(fs.Args()[0])
+		if err != nil {
+			fatal("read declaration: " + err.Error())
+		}
+		if args[0] == "check" {
+			decl, fingerprint, err := operations.Check(data, dir, v3engine.ReservedTopicNames())
+			if err != nil {
+				fatal(err.Error())
+			}
+			fmt.Printf("%s %s\n", decl.Manager, fingerprint)
+			return
+		}
+		assertRootFor("anvil topic " + args[0])
+		decl, fingerprint, err := operations.Add(data, dir, v3engine.ReservedTopicNames())
+		if err != nil {
+			fatal(err.Error())
+		}
+		fmt.Printf("%s %s\n", decl.Manager, fingerprint)
+	case "remove":
+		if len(fs.Args()) != 1 {
+			fatal("topic remove requires MANAGER")
+		}
+		assertRootFor("anvil topic " + args[0])
+		if err := operations.Remove(fs.Args()[0], dir); err != nil {
+			fatal(err.Error())
+		}
+	case "reindex", "prune":
+		if len(fs.Args()) != 1 {
+			fatal("topic " + args[0] + " requires MANAGER")
+		}
+		assertRootFor("anvil topic " + args[0])
+		if err := runTopicOffline(args[0], fs.Args()[0], cfg, dir); err != nil {
+			fatal(err.Error())
+		}
+	default:
+		printTopicUsage()
+	}
+}
+
+func readTopicFile(path string) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return io.ReadAll(io.LimitReader(f, 64<<10+1))
+}
+
+func printTopicUsage() {
+	fmt.Fprintln(os.Stderr, "usage: anvil topic list [--json] | check FILE | add FILE | remove MANAGER | reindex MANAGER | prune MANAGER")
+}

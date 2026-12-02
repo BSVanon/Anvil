@@ -72,6 +72,17 @@ func validateFloat(key string, value, min, max float64) error {
 }
 
 func finalizeOperational(cfg *Config) error {
+	if err := validateInt64("overlay.topic_max_bytes", cfg.Overlay.TopicMaxBytes, 16<<20, 1<<40); err != nil {
+		return err
+	}
+	builtin := map[string]bool{"tm_uhrp": true, "tm_users": true, "tm_identity": true, "tm_kvstore": true, "tm_messagebox": true}
+	seenBuiltin := make(map[string]bool, len(cfg.Overlay.BuiltinTopics))
+	for _, name := range cfg.Overlay.BuiltinTopics {
+		if !builtin[name] || seenBuiltin[name] {
+			return fmt.Errorf("overlay.builtin_topics contains invalid name %q", name)
+		}
+		seenBuiltin[name] = true
+	}
 	b := cfg.BSV
 	for _, item := range []struct {
 		key, raw string
@@ -201,6 +212,13 @@ func finalizeOperational(cfg *Config) error {
 		if err := validateDuration(prefix+"cooldown_max", source.CooldownMax, source.CooldownMinDuration(), 24*time.Hour); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+func validateInt64(key string, value, min, max int64) error {
+	if value < min || value > max {
+		return fmt.Errorf("%s must be between %d and %d", key, min, max)
 	}
 	return nil
 }

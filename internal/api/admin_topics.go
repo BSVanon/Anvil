@@ -1,0 +1,120 @@
+package api
+
+import (
+	"errors"
+	"io"
+	"net/http"
+
+	"github.com/BSVanon/Anvil/internal/overlay/declared/operations"
+)
+
+type adminTopicsResponse struct {
+	Active          []operations.Entry   `json:"active"`
+	BootRefused     []operations.Refusal `json:"boot_refused"`
+	OnDisk          operations.State     `json:"on_disk"`
+	RestartRequired bool                 `json:"restart_required"`
+}
+
+func (s *Server) adminTopics() adminTopicsResponse {
+	onDisk := operations.List(s.admin.cfg.TopicDir, s.admin.cfg.TopicReserved)
+	active := append(make([]operations.Entry, 0, len(s.admin.cfg.TopicBoot.Loaded)), s.admin.cfg.TopicBoot.Loaded...)
+	bootRefused := append(make([]operations.Refusal, 0, len(s.admin.cfg.TopicBoot.Refused)), s.admin.cfg.TopicBoot.Refused...)
+	restartRequired := s.admin.cfg.TopicsEnabled && !sameTopicState(s.admin.cfg.TopicBoot, onDisk)
+	return adminTopicsResponse{Active: active, BootRefused: bootRefused, OnDisk: onDisk, RestartRequired: restartRequired}
+}
+
+func sameTopicState(boot, disk operations.State) bool {
+	if len(boot.Loaded) != len(disk.Loaded) || len(boot.Refused) != len(disk.Refused) {
+		return false
+	}
+	for i := range boot.Loaded {
+		if boot.Loaded[i].File != disk.Loaded[i].File || boot.Loaded[i].Manager != disk.Loaded[i].Manager ||
+			boot.Loaded[i].Service != disk.Loaded[i].Service || boot.Loaded[i].Fingerprint != disk.Loaded[i].Fingerprint {
+			return false
+		}
+	}
+	for i := range boot.Refused {
+		if boot.Refused[i].File != disk.Refused[i].File || boot.Refused[i].Fingerprint != disk.Refused[i].Fingerprint ||
+			boot.Refused[i].Code != disk.Refused[i].Code {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *Server) handleAdminTopics(w http.ResponseWriter, _ *http.Request) {
+	if s.admin.cfg.TopicDir == "" {
+		writeError(w, http.StatusServiceUnavailable, "topics unavailable")
+		return
+	}
+	writeJSON(w, http.StatusOK, s.adminTopics())
+}
+
+func (s *Server) handleAdminTopicsPut(w http.ResponseWriter, r *http.Request) {
+	if s.admin.cfg.TopicDir == "" {
+		writeError(w, http.StatusServiceUnavailable, "topics unavailable")
+		return
+	}
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<10))
+	if err != nil {
+		writeError(w, http.StatusRequestEntityTooLarge, "declaration exceeds a limit")
+		return
+	}
+	declaration, _, err := operations.Check(body, s.admin.cfg.TopicDir, s.admin.cfg.TopicReserved)
+	if err != nil {
+		writeTopicRefusal(w, err)
+		return
+	}
+	if declaration.Manager != r.PathValue("manager") {
+		writeError(w, http.StatusBadRequest, "manager does not match declaration")
+		return
+	}
+	if !s.lockAdminMutation(w, r) {
+		return
+	}
+	_, fingerprint, err := operations.Add(body, s.admin.cfg.TopicDir, s.admin.cfg.TopicReserved)
+	restartRequired := false
+	if err == nil {
+		restartRequired = s.adminTopics().RestartRequired
+	}
+	s.admin.adminMu.Unlock()
+	if err != nil {
+		writeTopicRefusal(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"fingerprint": fingerprint, "restart_required": restartRequired})
+}
+
+func (s *Server) handleAdminTopicsDelete(w http.ResponseWriter, r *http.Request) {
+	if s.admin.cfg.TopicDir == "" {
+		writeError(w, http.StatusServiceUnavailable, "topics unavailable")
+		return
+	}
+	if err := drainAdminBody(w, r); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid declaration request")
+		return
+	}
+	if !s.lockAdminMutation(w, r) {
+		return
+	}
+	err := operations.Remove(r.PathValue("manager"), s.admin.cfg.TopicDir)
+	restartRequired := false
+	if err == nil {
+		restartRequired = s.adminTopics().RestartRequired
+	}
+	s.admin.adminMu.Unlock()
+	if err != nil {
+		writeTopicRefusal(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"restart_required": restartRequired})
+}
+
+func writeTopicRefusal(w http.ResponseWriter, err error) {
+	var refusal *operations.RefusalError
+	if errors.As(err, &refusal) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"code": refusal.Code, "message": refusal.Message})
+		return
+	}
+	writeError(w, http.StatusServiceUnavailable, "topics unavailable")
+}

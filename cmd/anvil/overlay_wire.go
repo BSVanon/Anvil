@@ -1,12 +1,16 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"log"
 	"path/filepath"
 	"time"
 
 	anviloverlay "github.com/BSVanon/Anvil/internal/overlay"
+	"github.com/BSVanon/Anvil/internal/overlay/declared"
+	declaredlookup "github.com/BSVanon/Anvil/internal/overlay/declared/lookup"
+	"github.com/BSVanon/Anvil/internal/overlay/declared/operations"
 	"github.com/BSVanon/Anvil/internal/overlay/federation"
 	"github.com/BSVanon/Anvil/internal/overlay/gaspstatus"
 	"github.com/BSVanon/Anvil/internal/overlay/legacyshim"
@@ -16,6 +20,7 @@ import (
 	anvilversion "github.com/BSVanon/Anvil/internal/version"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
+	"github.com/bsv-blockchain/go-sdk/transaction"
 )
 
 func (rt *nodeRuntime) wireOverlay() {
@@ -41,6 +46,9 @@ func (rt *nodeRuntime) wireOverlay() {
 	var shipStore *federation.SHIPStorage
 	var slapStore *federation.SLAPStorage
 	var anvilStore *anvilstorage.Storage
+	var declaredLoaded []declared.Loaded
+	var declaredServices map[string]*declaredlookup.LookupService
+	declaredBoot := operations.State{Loaded: make([]operations.Entry, 0), Refused: make([]operations.Refusal, 0)}
 	if cfg.Overlay.Enabled {
 		ovDir := filepath.Join(cfg.Node.DataDir, "overlay")
 		var err error
@@ -95,7 +103,21 @@ func (rt *nodeRuntime) wireOverlay() {
 			// Structured admission diagnostics — canonical topic managers
 			// narrate per-output skip reasons (Debug) + no-op admits
 			// (Warn) so a bounced token is diagnosable operator-side.
-			Logger: logger,
+			Logger:        logger,
+			DeclaredDir:   filepath.Join(cfg.Node.DataDir, "topics"),
+			BuiltinTopics: cfg.Overlay.BuiltinTopics,
+			TopicMaxBytes: cfg.Overlay.TopicMaxBytes,
+			OnDeclaredLoad: func(loaded []declared.Loaded, refused []declared.Refused, services map[string]*declaredlookup.LookupService, suggested map[string]bool) {
+				declaredLoaded, declaredServices = loaded, services
+				declaredBoot.Loaded = make([]operations.Entry, 0, len(loaded))
+				for _, item := range loaded {
+					declaredBoot.Loaded = append(declaredBoot.Loaded, operations.Entry{File: item.File, Manager: item.Decl.Manager, Service: item.Decl.Service, Fingerprint: item.Fingerprint, ReindexSuggested: suggested[item.Decl.Manager]})
+				}
+				declaredBoot.Refused = make([]operations.Refusal, 0, len(refused))
+				for _, item := range refused {
+					declaredBoot.Refused = append(declaredBoot.Refused, operations.Refusal{File: item.File, Fingerprint: item.Fingerprint, Code: string(item.Code), Message: item.Message})
+				}
+			},
 			// Wrap Anvil's broadcaster in the canonical SDK adapter so
 			// the v3 engine's Submit pipeline propagates SHIP/SLAP
 			// advertisement transactions through to ARC. Without this,
@@ -117,10 +139,24 @@ func (rt *nodeRuntime) wireOverlay() {
 		// legacy /overlay/query, so a caller can judge how settled this node's
 		// synced view is when weighing a lookup answer.
 		v3Handlers.SyncStatus = gaspTracker.Snapshot
+		parsers := legacyshim.DefaultParsers()
+		metadata := make(map[string]func(*transaction.Outpoint) (json.RawMessage, bool, error))
+		serviceTopics := legacyshim.DefaultServiceTopics()
+		for _, loaded := range declaredLoaded {
+			service := declaredServices[loaded.Decl.Service]
+			if service == nil {
+				continue
+			}
+			serviceTopics[loaded.Decl.Service] = []string{loaded.Decl.Manager}
+			metadata[loaded.Decl.Service] = func(outpoint *transaction.Outpoint) (json.RawMessage, bool, error) {
+				return service.CompatibilityMetadata(outpoint)
+			}
+		}
 		legacyShim = &legacyshim.Shim{
 			Engine:        v3Eng,
-			Parsers:       legacyshim.DefaultParsers(),
-			ServiceTopics: legacyshim.DefaultServiceTopics(),
+			Parsers:       parsers,
+			Metadata:      metadata,
+			ServiceTopics: serviceTopics,
 			// /overlay/query readiness headers: report how current+complete this
 			// node's federation-synced view is, so callers can tell "ready +
 			// genuinely absent" from "not yet synced". gaspTracker is flipped to
@@ -184,6 +220,7 @@ func (rt *nodeRuntime) wireOverlay() {
 	rt.v3Eng = v3Eng
 	rt.v3Handlers = v3Handlers
 	rt.legacyShim = legacyShim
+	rt.declaredBoot = declaredBoot
 	rt.gaspTracker = gaspTracker
 	rt.shipStore = shipStore
 	rt.slapStore = slapStore

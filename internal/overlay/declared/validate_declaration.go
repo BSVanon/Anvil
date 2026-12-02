@@ -15,6 +15,12 @@ var (
 	captureNameRE = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
 )
 
+// IsManagerName reports whether name follows the declaration grammar's
+// manager-name rule, including its byte limit.
+func IsManagerName(name string) bool {
+	return managerNameRE.MatchString(name) && len(name) <= 50
+}
+
 type lengthRange struct {
 	known    bool
 	min, max uint64
@@ -43,7 +49,7 @@ func validateDeclaration(ctx validationContext, d *Declaration) error {
 	if d.MemberMatch != MemberMatchExact && d.MemberMatch != MemberMatchCaseFold {
 		return ctx.at("member_match").fail(CodeInvalid, "member_match must be exact or case_fold")
 	}
-	if !managerNameRE.MatchString(d.Manager) || len(d.Manager) > 50 {
+	if !IsManagerName(d.Manager) {
 		return ctx.at("manager").fail(CodeBadName, "manager value does not follow BRC-87")
 	}
 	if !serviceNameRE.MatchString(d.Service) || len(d.Service) > 50 {

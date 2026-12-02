@@ -72,6 +72,8 @@ upgrade discovery run. The others apply after restart.
 | `spent.unspent_ttl` | `30s` | restart | Positive duration for cached unspent answers. |
 | `spent.rate_per_min` | `30` | restart | Per-client limit for the verified spent-status route. |
 | `bsv.default_seeds` | `true` | restart | Appends the default header peers; false requires `bsv.nodes`. |
+| `overlay.builtin_topics` | all five canonical built-ins | restart | Names from `tm_uhrp`, `tm_users`, `tm_identity`, `tm_kvstore`, and `tm_messagebox`; an empty list is allowed. Omitted built-ins are not hosted, but their names remain reserved for declarations. |
+| `overlay.topic_max_bytes` | `268435456` (256 MiB) | restart | Per-declared-topic index quota. Valid range: 16 MiB through 1 TiB. |
 | `bsv.dial_timeout`, `bsv.read_timeout`, `bsv.large_tx_read_timeout`, `bsv.write_timeout` | `10s`, `30s`, `120s`, `10s` | restart | Bounds respectively: 1s–60s, 5s–10m, 10s–30m, 1s–2m. |
 | `bsv.header_peer_timeout` | `15s` | restart | Bounds: 1s–2m. |
 | `gateway.txt_rate_per_sec`, `gateway.txt_rate_burst`, `gateway.site_rate_per_sec`, `gateway.site_rate_burst` | `5`, `20`, `50`, `200` | restart | Bounds respectively: 0.1–1000, 1–10000, 0.1–10000, 1–100000. |

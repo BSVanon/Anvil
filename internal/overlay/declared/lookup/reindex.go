@@ -57,19 +57,35 @@ func (s *LookupService) clear(ctx context.Context) error {
 	defer s.mu.Unlock()
 	iter := s.db.NewIterator(util.BytesPrefix(s.namespace), nil)
 	batch := new(leveldb.Batch)
+	flush := func() error {
+		if batch.Len() == 0 {
+			return nil
+		}
+		if err := s.db.Write(batch, nil); err != nil {
+			return err
+		}
+		batch.Reset()
+		return nil
+	}
 	for iter.Next() {
 		if err := ctx.Err(); err != nil {
 			iter.Release()
 			return err
 		}
 		batch.Delete(append([]byte(nil), iter.Key()...))
+		if batch.Len() == 4096 {
+			if err := flush(); err != nil {
+				iter.Release()
+				return err
+			}
+		}
 	}
 	err := iter.Error()
 	iter.Release()
 	if err != nil {
 		return err
 	}
-	if err := s.db.Write(batch, nil); err != nil {
+	if err := flush(); err != nil {
 		return err
 	}
 	s.used = 0

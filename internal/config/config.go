@@ -92,6 +92,12 @@ type OverlayConfig struct {
 	Enabled bool     `toml:"enabled"`
 	Topics  []string `toml:"topics"`
 
+	// BuiltinTopics selects the canonical built-ins this node hosts.  The
+	// declaration loader still reserves all five names, including omitted ones.
+	BuiltinTopics []string `toml:"builtin_topics"`
+	// TopicMaxBytes is the maximum declared-index space for one topic.
+	TopicMaxBytes int64 `toml:"topic_max_bytes"`
+
 	// EnableGASPSync controls participation in canonical BRC-88
 	// SHIP/SLAP federation. When true (default), the v3 engine
 	// advertises this node's hosted topics on-chain via the canonical

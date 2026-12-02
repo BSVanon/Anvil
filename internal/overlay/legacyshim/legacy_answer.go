@@ -88,15 +88,23 @@ func (s *Shim) reconstructLegacyOutput(
 		scriptBytes = out.LockingScript.Bytes()
 	}
 
+	topic := serviceToTopic(service)
+	if topics := s.ServiceTopics[service]; len(topics) == 1 {
+		topic = topics[0]
+	}
 	legacy := legacyAdmittedOutput{
 		Txid:         tx.TxID().String(),
 		Vout:         int(item.OutputIndex),
-		Topic:        serviceToTopic(service),
+		Topic:        topic,
 		OutputScript: scriptBytes,
 		Satoshis:     out.Satoshis,
 	}
 
-	if parser != nil {
+	if metadata := s.Metadata[service]; metadata != nil {
+		if meta, ok, err := metadata(&transaction.Outpoint{Txid: *tx.TxID(), Index: item.OutputIndex}); err == nil && ok {
+			legacy.Metadata = meta
+		}
+	} else if parser != nil {
 		if meta, err := parser(scriptBytes); err == nil && meta != nil {
 			legacy.Metadata = meta
 		}

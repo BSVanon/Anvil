@@ -24,6 +24,7 @@ import (
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
 	"github.com/bsv-blockchain/go-sdk/overlay"
 	"github.com/bsv-blockchain/go-sdk/overlay/lookup"
+	"github.com/bsv-blockchain/go-sdk/transaction"
 )
 
 // overlayEngine is the subset of *engine.Engine the shim depends on. It is an
@@ -51,6 +52,10 @@ type Shim struct {
 	// LookupAnswer.Outputs[i].Metadata. The defaults from the topics
 	// package are wired in by DefaultParsers().
 	Parsers map[string]ScriptParser
+
+	// Metadata supplies stored declaration metadata, whose values cannot be
+	// reconstructed from a locking script alone.
+	Metadata map[string]func(*transaction.Outpoint) (json.RawMessage, bool, error)
 
 	// ServiceTopics maps lookup-service name → list of topic names that
 	// service indexes. Surfaced on GET /overlay/services per the legacy
