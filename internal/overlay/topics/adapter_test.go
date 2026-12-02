@@ -279,9 +279,10 @@ func TestAllCanonicalConstructors_ImplementInterface(t *testing.T) {
 		want string
 	}{
 		{"UHRP", func() engine.TopicManager { return UHRPCanonical(nil) }, UHRPTopicName},
-		{"DEXSwap", DEXSwapCanonical, DEXSwapTopicName},
-		{"OrdLock", OrdLockCanonical, OrdLockTopicName},
-		{"OrdLockBuy", OrdLockBuyCanonical, OrdLockBuyTopicName},
+		{"UMP", func() engine.TopicManager { return UMPCanonical(nil) }, UMPTopicName},
+		{"Identity", func() engine.TopicManager { return IdentityCanonical(nil) }, IdentityTopicName},
+		{"KVStore", func() engine.TopicManager { return KVStoreCanonical(nil) }, KVStoreTopicName},
+		{"MessageBox", func() engine.TopicManager { return MessageBoxCanonical(nil) }, MessageBoxTopicName},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

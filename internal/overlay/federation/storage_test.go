@@ -65,7 +65,7 @@ func TestSHIPStorage_StoreAndFindRecord(t *testing.T) {
 	if err := s.StoreSHIPRecord(ctx, "txB", 0, "key2", "https://anvil-b.test", "tm_uhrp"); err != nil {
 		t.Fatalf("store B: %v", err)
 	}
-	if err := s.StoreSHIPRecord(ctx, "txC", 1, "key1", "https://anvil-a.test", "tm_dex_swap"); err != nil {
+	if err := s.StoreSHIPRecord(ctx, "txC", 1, "key1", "https://anvil-a.test", "tm_neutral"); err != nil {
 		t.Fatalf("store C: %v", err)
 	}
 
@@ -90,13 +90,13 @@ func TestSHIPStorage_StoreAndFindRecord(t *testing.T) {
 	// Combined filter.
 	hits, err = s.FindRecord(ctx, types.SHIPQuery{
 		Domain: ptrString("https://anvil-a.test"),
-		Topics: []string{"tm_dex_swap"},
+		Topics: []string{"tm_neutral"},
 	})
 	if err != nil {
 		t.Fatalf("find by domain+topic: %v", err)
 	}
 	if len(hits) != 1 || hits[0].Txid != "txC" {
-		t.Fatalf("expected single tm_dex_swap hit, got %+v", hits)
+		t.Fatalf("expected single tm_neutral hit, got %+v", hits)
 	}
 }
 

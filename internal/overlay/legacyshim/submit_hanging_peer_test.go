@@ -81,15 +81,15 @@ func admit(vout uint32) *overlay.AdmittanceInstructions {
 // without waiting for propagation.
 func TestSubmit_HangingPeer_RespondsAfterCommit(t *testing.T) {
 	eng := &scriptedEngine{
-		steak:        overlay.Steak{"tm_dex_swap": admit(0)},
-		commitTopics: []string{"tm_dex_swap"},
+		steak:        overlay.Steak{"tm_neutral": admit(0)},
+		commitTopics: []string{"tm_neutral"},
 		release:      make(chan struct{}),
 		propagating:  make(chan struct{}, 1),
 	}
 	defer close(eng.release)
-	shim := &Shim{Engine: eng, Parsers: DefaultParsers(), ServiceTopics: DefaultServiceTopics()}
+	shim := &Shim{Engine: eng, Parsers: BuiltinParsers(), ServiceTopics: BuiltinServiceTopics()}
 
-	req, w := submitReq("tm_dex_swap")
+	req, w := submitReq("tm_neutral")
 	start := time.Now()
 	shim.Submit(w, req)
 	elapsed := time.Since(start)
@@ -104,7 +104,7 @@ func TestSubmit_HangingPeer_RespondsAfterCommit(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
 		t.Fatalf("decode steak: %v (%s)", err, w.Body.String())
 	}
-	if inst, ok := got["tm_dex_swap"]; !ok || len(inst["outputsToAdmit"]) != 1 {
+	if inst, ok := got["tm_neutral"]; !ok || len(inst["outputsToAdmit"]) != 1 {
 		t.Fatalf("response must carry the admission steak, got: %s", w.Body.String())
 	}
 	select {
@@ -119,13 +119,13 @@ func TestSubmit_HangingPeer_RespondsAfterCommit(t *testing.T) {
 // an error), /overlay/submit must surface the error — NOT a premature 200.
 func TestSubmit_CommitFailure_DoesNotAckSuccess(t *testing.T) {
 	eng := &scriptedEngine{
-		steak:        overlay.Steak{"tm_dex_swap": admit(0)},
+		steak:        overlay.Steak{"tm_neutral": admit(0)},
 		commitTopics: nil, // commit did not complete → notifier never fires
 		submitErr:    errors.New("storage: insert outputs failed"),
 	}
-	shim := &Shim{Engine: eng, Parsers: DefaultParsers(), ServiceTopics: DefaultServiceTopics()}
+	shim := &Shim{Engine: eng, Parsers: BuiltinParsers(), ServiceTopics: BuiltinServiceTopics()}
 
-	req, w := submitReq("tm_dex_swap")
+	req, w := submitReq("tm_neutral")
 	shim.Submit(w, req)
 
 	if w.Code == http.StatusOK {
@@ -147,7 +147,7 @@ func TestSubmit_MultiTopic_PartialCommit_DoesNotAck(t *testing.T) {
 		commitTopics: []string{"tm_a"}, // tm_a durably commits; tm_b never does
 		submitErr:    errors.New("storage: insert outputs failed for tm_b"),
 	}
-	shim := &Shim{Engine: eng, Parsers: DefaultParsers(), ServiceTopics: DefaultServiceTopics()}
+	shim := &Shim{Engine: eng, Parsers: BuiltinParsers(), ServiceTopics: BuiltinServiceTopics()}
 
 	req, w := submitReq("tm_a", "tm_b")
 	shim.Submit(w, req)
@@ -171,7 +171,7 @@ func TestSubmit_MultiTopic_AllCommit_RespondsAfterAll(t *testing.T) {
 		propagating:  make(chan struct{}, 1),
 	}
 	defer close(eng.release)
-	shim := &Shim{Engine: eng, Parsers: DefaultParsers(), ServiceTopics: DefaultServiceTopics()}
+	shim := &Shim{Engine: eng, Parsers: BuiltinParsers(), ServiceTopics: BuiltinServiceTopics()}
 
 	req, w := submitReq("tm_a", "tm_b")
 	start := time.Now()

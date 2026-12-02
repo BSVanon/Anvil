@@ -26,15 +26,9 @@ Listing and populated-vault compatibility metadata is stored as the exact JSON b
 
 The vault file also records the required populated run. It seeds every golden vault record, runs the query set, spends the first record, evicts the second, reruns, reopens the store and reruns again.
 
-## Regenerating compiled answers
+## Frozen compiled answers
 
-While the compiled managers and lookups still exist, rewrite every live `compiled` column and the sparse answer file with:
-
-```sh
-go test -count=1 -tags nobdk ./internal/overlay/lookups -run '^TestUpdateMigrationLiveAnswersFromCompiledCode$' -update-live
-```
-
-The update test obtains admission metadata and every recorded answer from compiled code only. Review the fixture diff before committing it. Ordinary tests never rewrite the corpus.
+The recorded answers are frozen. Regenerating them requires a checkout of `3489232`, the last commit with the compiled managers and lookups, and that checkout's `-update-live` test flag.
 
 ## Query set
 

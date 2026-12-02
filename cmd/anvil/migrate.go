@@ -112,10 +112,10 @@ func cmdOverlayMigrate(args []string) {
 
 // makeLookupBackfiller returns the storage.MigrateOptions.LookupBackfiller
 // callback that dispatches each migrated record to the appropriate
-// canonical lookup service. The four canonical lookup services are
+// canonical lookup service. The canonical UHRP lookup service is
 // constructed against the SAME LevelDB the storage adapter uses — they
 // share the underlying database via different key-family prefixes
-// (lk_uhrp:, lk_dexswap:, lk_ordlock:, lk_ordlockbuy:).
+// (lk_uhrp:).
 //
 // dryRun=true short-circuits the callback so a sizing pass doesn't
 // write lookup-side state either.
@@ -124,19 +124,10 @@ func makeLookupBackfiller(db *leveldb.DB, dryRun bool) func(string, *transaction
 		return func(string, *transaction.Outpoint, json.RawMessage) error { return nil }
 	}
 	uhrp := lookups.NewUHRPLookupService(db)
-	dex := lookups.NewDEXSwapLookupService(db)
-	ordlock := lookups.NewOrdLockLookupService(db)
-	ordlockBuy := lookups.NewOrdLockBuyLookupService(db)
 	return func(topic string, op *transaction.Outpoint, metadata json.RawMessage) error {
 		switch topic {
 		case topics.UHRPTopicName:
 			return uhrp.BackfillFromLegacyMetadata(op, metadata)
-		case topics.DEXSwapTopicName:
-			return dex.BackfillFromLegacyMetadata(op, metadata)
-		case topics.OrdLockTopicName:
-			return ordlock.BackfillFromLegacyMetadata(op, metadata)
-		case topics.OrdLockBuyTopicName:
-			return ordlockBuy.BackfillFromLegacyMetadata(op, metadata)
 		default:
 			// Unknown topic in legacy data → no canonical lookup to
 			// backfill. Storage record was still written; operator

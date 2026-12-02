@@ -27,6 +27,7 @@ import (
 const (
 	liveListedID        = "429bf19906897c0444a53bdf236473b1b3965a95a03f20863de640f49241d929_0"
 	liveMissingOutpoint = "abababababababababababababababababababababababababababababababab_0"
+	differentialDir     = "../declared/testdata/differential"
 )
 
 type migrationLiveRecordedAnswer struct {

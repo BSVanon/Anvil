@@ -218,9 +218,10 @@ func TestEngine_ListsRegisteredServices(t *testing.T) {
 
 	wantTopics := []string{
 		topics.UHRPTopicName,
-		topics.DEXSwapTopicName,
-		topics.OrdLockTopicName,
-		topics.OrdLockBuyTopicName,
+		topics.UMPTopicName,
+		topics.IdentityTopicName,
+		topics.KVStoreTopicName,
+		topics.MessageBoxTopicName,
 	}
 	tms := eng.ListTopicManagers()
 	for _, name := range wantTopics {
@@ -235,9 +236,10 @@ func TestEngine_ListsRegisteredServices(t *testing.T) {
 
 	wantServices := []string{
 		topics.UHRPLookupServiceName,
-		topics.DEXSwapLookupServiceName,
-		topics.OrdLockLookupServiceName,
-		topics.OrdLockBuyLookupServiceName,
+		topics.UMPLookupServiceName,
+		topics.IdentityLookupServiceName,
+		topics.KVStoreLookupServiceName,
+		topics.MessageBoxLookupServiceName,
 	}
 	lss := eng.ListLookupServiceProviders()
 	for _, name := range wantServices {

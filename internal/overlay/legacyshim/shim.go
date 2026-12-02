@@ -50,7 +50,7 @@ type Shim struct {
 	// Parsers maps lookup-service name → ScriptParser that recovers the
 	// per-output metadata Anvil legacy callers expect on
 	// LookupAnswer.Outputs[i].Metadata. The defaults from the topics
-	// package are wired in by DefaultParsers().
+	// package are wired in by BuiltinParsers().
 	Parsers map[string]ScriptParser
 
 	// Metadata supplies stored declaration metadata, whose values cannot be
@@ -61,7 +61,7 @@ type Shim struct {
 	// service indexes. Surfaced on GET /overlay/services per the legacy
 	// contract (internal/overlay/handlers.go:135-143) and the TS SDK
 	// public type, which both include a required `topics` array. Wired
-	// by DefaultServiceTopics() for the four Anvil canonical services;
+	// by BuiltinServiceTopics() for Anvil's canonical built-in services;
 	// boot code may override for custom deployments.
 	ServiceTopics map[string][]string
 

@@ -65,8 +65,8 @@ func newWiredShim(t *testing.T) *legacyshim.Shim {
 
 	return &legacyshim.Shim{
 		Engine:        eng,
-		Parsers:       legacyshim.DefaultParsers(),
-		ServiceTopics: legacyshim.DefaultServiceTopics(),
+		Parsers:       legacyshim.BuiltinParsers(),
+		ServiceTopics: legacyshim.BuiltinServiceTopics(),
 	}
 }
 
@@ -273,97 +273,6 @@ func TestLegacyQuery_MissingService(t *testing.T) {
 	}
 }
 
-// --- /overlay/topics + /overlay/services --------------------------------
-
-func TestLegacyListTopicsAndServices(t *testing.T) {
-	url := newShimServer(t)
-
-	resp, err := http.Get(url + "/overlay/topics")
-	if err != nil {
-		t.Fatalf("GET topics: %v", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("topics status %d", resp.StatusCode)
-	}
-	var topicsMap map[string]map[string]any
-	if err := json.NewDecoder(resp.Body).Decode(&topicsMap); err != nil {
-		t.Fatalf("decode topics: %v", err)
-	}
-	for _, want := range []string{
-		topics.UHRPTopicName,
-		topics.DEXSwapTopicName,
-		topics.OrdLockTopicName,
-		topics.OrdLockBuyTopicName,
-	} {
-		if _, ok := topicsMap[want]; !ok {
-			t.Fatalf("missing topic %q in legacy /overlay/topics response", want)
-		}
-	}
-
-	resp2, err := http.Get(url + "/overlay/services")
-	if err != nil {
-		t.Fatalf("GET services: %v", err)
-	}
-	defer resp2.Body.Close()
-	if resp2.StatusCode != http.StatusOK {
-		t.Fatalf("services status %d", resp2.StatusCode)
-	}
-	var svcMap map[string]map[string]any
-	if err := json.NewDecoder(resp2.Body).Decode(&svcMap); err != nil {
-		t.Fatalf("decode services: %v", err)
-	}
-	for _, want := range []string{
-		topics.UHRPLookupServiceName,
-		topics.DEXSwapLookupServiceName,
-		topics.OrdLockLookupServiceName,
-		topics.OrdLockBuyLookupServiceName,
-	} {
-		if _, ok := svcMap[want]; !ok {
-			t.Fatalf("missing service %q in legacy /overlay/services response", want)
-		}
-	}
-}
-
-// TestLegacyListServices_TopicsFieldPresent asserts the per-service
-// `topics` array surfaces in GET /overlay/services exactly the way
-// internal/overlay/handlers.go:135-143 returned it pre-shim. Legacy clients
-// treat this field as required.
-func TestLegacyListServices_TopicsFieldPresent(t *testing.T) {
-	url := newShimServer(t)
-	resp, err := http.Get(url + "/overlay/services")
-	if err != nil {
-		t.Fatalf("GET: %v", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("status %d", resp.StatusCode)
-	}
-	var services map[string]struct {
-		Documentation string         `json:"documentation"`
-		Metadata      map[string]any `json:"metadata"`
-		Topics        []string       `json:"topics"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&services); err != nil {
-		t.Fatalf("decode: %v", err)
-	}
-	wantTopics := map[string]string{
-		topics.UHRPLookupServiceName:       topics.UHRPTopicName,
-		topics.DEXSwapLookupServiceName:    topics.DEXSwapTopicName,
-		topics.OrdLockLookupServiceName:    topics.OrdLockTopicName,
-		topics.OrdLockBuyLookupServiceName: topics.OrdLockBuyTopicName,
-	}
-	for svc, wantTopic := range wantTopics {
-		entry, ok := services[svc]
-		if !ok {
-			t.Fatalf("service %q missing from /overlay/services", svc)
-		}
-		if len(entry.Topics) != 1 || entry.Topics[0] != wantTopic {
-			t.Fatalf("service %q topics = %v, want [%s]", svc, entry.Topics, wantTopic)
-		}
-	}
-}
-
 // TestShim_RegisterWithCORSMiddleware verifies the boot path: the
 // Middleware wrap is applied to every legacy route so browser callers
 // see the same Access-Control-* headers they received before the shim.
@@ -432,41 +341,6 @@ func TestShim_RegisterWithNilMiddleware(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("nil-middleware path failed: status %d", resp.StatusCode)
-	}
-}
-
-// --- direct package-level smoke ------------------------------------------
-
-func TestDefaultServiceTopics_MapsAllFourServices(t *testing.T) {
-	m := legacyshim.DefaultServiceTopics()
-	wants := map[string]string{
-		topics.UHRPLookupServiceName:       topics.UHRPTopicName,
-		topics.DEXSwapLookupServiceName:    topics.DEXSwapTopicName,
-		topics.OrdLockLookupServiceName:    topics.OrdLockTopicName,
-		topics.OrdLockBuyLookupServiceName: topics.OrdLockBuyTopicName,
-	}
-	for svc, wantTopic := range wants {
-		got, ok := m[svc]
-		if !ok {
-			t.Fatalf("DefaultServiceTopics missing %q", svc)
-		}
-		if len(got) != 1 || got[0] != wantTopic {
-			t.Fatalf("DefaultServiceTopics[%q] = %v, want [%s]", svc, got, wantTopic)
-		}
-	}
-}
-
-func TestDefaultParsers_CoverAllFourServices(t *testing.T) {
-	parsers := legacyshim.DefaultParsers()
-	for _, svc := range []string{
-		topics.UHRPLookupServiceName,
-		topics.DEXSwapLookupServiceName,
-		topics.OrdLockLookupServiceName,
-		topics.OrdLockBuyLookupServiceName,
-	} {
-		if _, ok := parsers[svc]; !ok {
-			t.Fatalf("DefaultParsers missing %q", svc)
-		}
 	}
 }
 

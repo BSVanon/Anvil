@@ -104,9 +104,6 @@ func ReservedTopicNames() []string {
 		topics.IdentityTopicName, topics.IdentityLookupServiceName,
 		topics.KVStoreTopicName, topics.KVStoreLookupServiceName,
 		topics.MessageBoxTopicName, topics.MessageBoxLookupServiceName,
-		topics.DEXSwapTopicName, topics.DEXSwapLookupServiceName,
-		topics.OrdLockTopicName, topics.OrdLockLookupServiceName,
-		topics.OrdLockBuyTopicName, topics.OrdLockBuyLookupServiceName,
 		"tm_ship", "ls_ship", "tm_slap", "ls_slap",
 	}
 }

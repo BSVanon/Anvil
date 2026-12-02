@@ -24,8 +24,8 @@ func queryReq() (*http.Request, *httptest.ResponseRecorder) {
 func TestQuery_EmitsSyncHeaders(t *testing.T) {
 	shim := &Shim{
 		Engine:        &scriptedEngine{},
-		Parsers:       DefaultParsers(),
-		ServiceTopics: DefaultServiceTopics(),
+		Parsers:       BuiltinParsers(),
+		ServiceTopics: BuiltinServiceTopics(),
 		SyncStatus: func() OverlaySyncStatus {
 			return OverlaySyncStatus{
 				GASPEnabled:      true,
@@ -61,8 +61,8 @@ func TestQuery_EmitsSyncHeaders(t *testing.T) {
 func TestQuery_OmitsLastSyncWhenNeverSynced(t *testing.T) {
 	shim := &Shim{
 		Engine:        &scriptedEngine{},
-		Parsers:       DefaultParsers(),
-		ServiceTopics: DefaultServiceTopics(),
+		Parsers:       BuiltinParsers(),
+		ServiceTopics: BuiltinServiceTopics(),
 		SyncStatus: func() OverlaySyncStatus {
 			return OverlaySyncStatus{GASPEnabled: true, GASPInitialDone: false, GASPIntervalSecs: 1800}
 		},
@@ -81,7 +81,7 @@ func TestQuery_OmitsLastSyncWhenNeverSynced(t *testing.T) {
 // TestQuery_NoHeadersWhenSyncStatusUnset: unchanged legacy behaviour when the
 // readiness accessor isn't wired.
 func TestQuery_NoHeadersWhenSyncStatusUnset(t *testing.T) {
-	shim := &Shim{Engine: &scriptedEngine{}, Parsers: DefaultParsers(), ServiceTopics: DefaultServiceTopics()}
+	shim := &Shim{Engine: &scriptedEngine{}, Parsers: BuiltinParsers(), ServiceTopics: BuiltinServiceTopics()}
 	req, w := queryReq()
 	shim.Query(w, req)
 	if got := w.Header().Get("X-Overlay-Gasp-Enabled"); got != "" {

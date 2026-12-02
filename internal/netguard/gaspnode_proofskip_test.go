@@ -139,7 +139,7 @@ func TestGuard_ProvenNodeSkipsScriptsEvenWithAWrongProof(t *testing.T) {
 	defer srv.Close()
 
 	ctx := context.Background()
-	remote := engine.NewOverlayGASPRemote(srv.URL, "tm_dex_swap", http.DefaultClient, 8)
+	remote := engine.NewOverlayGASPRemote(srv.URL, "tm_neutral", http.DefaultClient, 8)
 	get := func(tx *transaction.Transaction, idx uint32) *gasp.Node {
 		node, err := remote.RequestNode(ctx, rootOP, &transaction.Outpoint{Txid: *tx.TxID(), Index: idx}, true)
 		if err != nil {
@@ -149,7 +149,7 @@ func TestGuard_ProvenNodeSkipsScriptsEvenWithAWrongProof(t *testing.T) {
 	}
 	nR, nC, nX1, nF := get(R, 0), get(C, 0), get(X, 1), get(fund, 0)
 
-	storage := engine.NewOverlayGASPStorage("tm_dex_swap", &engine.Engine{ChainTracker: store}, nil)
+	storage := engine.NewOverlayGASPStorage("tm_neutral", &engine.Engine{ChainTracker: store}, nil)
 	for _, s := range []struct {
 		node *gasp.Node
 		by   *transaction.Outpoint

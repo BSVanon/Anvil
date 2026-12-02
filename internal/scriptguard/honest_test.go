@@ -5,7 +5,9 @@ import (
 	"encoding/hex"
 	"testing"
 
-	"github.com/BSVanon/Anvil/internal/overlay/topics"
+	"github.com/BSVanon/Anvil/internal/overlay/declared"
+	"github.com/BSVanon/Anvil/internal/overlay/declared/admission"
+	"github.com/BSVanon/Anvil/internal/overlay/declared/migration"
 	"github.com/bsv-blockchain/go-sdk/chainhash"
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 	crypto "github.com/bsv-blockchain/go-sdk/primitives/hash"
@@ -190,26 +192,37 @@ func mneeSpend(t testing.TB) spend {
 	return s
 }
 
-// ordLockScript builds an OrdLock listing script the way
-// topics.ParseOrdLockScript reads it: the envelope, OLOCK_PREFIX, the
-// cancel pkh, the pay output, OLOCK_SUFFIX.
+// ordLockScript builds the historical covenant shape from the frozen migration
+// declaration: the envelope, prefix, cancel pkh, pay output, and suffix.
 func ordLockScript(t testing.TB, cancel *ec.PrivateKey, pay *transaction.TransactionOutput) *script.Script {
 	t.Helper()
-	prefix, err := hex.DecodeString(topics.OLOCK_PREFIX_HEX)
+	data, err := migration.FS.ReadFile("tm_ordlock_listings.json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	suffix, err := hex.DecodeString(topics.OLOCK_SUFFIX_HEX)
+	declaration, err := declared.Parse(data)
 	if err != nil {
 		t.Fatal(err)
+	}
+	parts := declaration.Admission.Rules[0].Script.Template.Parts
+	prefix, err := hex.DecodeString(*parts[2].Hex)
+	if err != nil || len(prefix) < 2 {
+		t.Fatalf("decode covenant prefix: %v", err)
+	}
+	prefix = prefix[1:] // ordEnvelope already includes OP_ENDIF.
+	suffix, err := hex.DecodeString(*parts[5].Hex)
+	if err != nil {
+		t.Fatalf("decode covenant suffix: %v", err)
 	}
 	s := script.Script(ordEnvelope(bsv21JSON))
 	s = append(s, prefix...)
 	_ = s.AppendPushData(crypto.Hash160(cancel.PubKey().Compressed()))
 	_ = s.AppendPushData(pay.Bytes())
 	s = append(s, suffix...)
-	if topics.ParseOrdLockScript(s) == nil {
-		t.Fatal("test OrdLock script does not parse as an OrdLock listing")
+	probe := transaction.NewTransaction()
+	probe.AddOutput(&transaction.TransactionOutput{Satoshis: 1, LockingScript: &s})
+	if _, matched, matchErr := admission.NewTopicManager(declaration).Extract(context.Background(), probe, 0); matchErr != nil || !matched {
+		t.Fatalf("test OrdLock script does not match its migration declaration: matched=%v err=%v", matched, matchErr)
 	}
 	return &s
 }

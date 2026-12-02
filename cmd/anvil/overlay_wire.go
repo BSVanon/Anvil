@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"os"
 	"path/filepath"
 	"time"
 
 	anviloverlay "github.com/BSVanon/Anvil/internal/overlay"
 	"github.com/BSVanon/Anvil/internal/overlay/declared"
 	declaredlookup "github.com/BSVanon/Anvil/internal/overlay/declared/lookup"
+	declaredmigration "github.com/BSVanon/Anvil/internal/overlay/declared/migrationrun"
 	"github.com/BSVanon/Anvil/internal/overlay/declared/operations"
 	"github.com/BSVanon/Anvil/internal/overlay/federation"
 	"github.com/BSVanon/Anvil/internal/overlay/gaspstatus"
@@ -52,6 +54,11 @@ func (rt *nodeRuntime) wireOverlay() {
 	declaredBoot := operations.State{Loaded: make([]operations.Entry, 0), Refused: make([]operations.Refusal, 0)}
 	if cfg.Overlay.Enabled {
 		ovDir := filepath.Join(cfg.Node.DataDir, "overlay")
+		_, overlayStatErr := os.Stat(ovDir)
+		overlayExisted := overlayStatErr == nil
+		if overlayStatErr != nil && !os.IsNotExist(overlayStatErr) {
+			log.Fatalf("inspect overlay directory: %v", overlayStatErr)
+		}
 		var err error
 		overlayDir, err = anviloverlay.NewDirectory(ovDir)
 		if err != nil {
@@ -95,6 +102,12 @@ func (rt *nodeRuntime) wireOverlay() {
 		anvilStore = anvilstorage.New(overlayDir.DB())
 		if err := anvilStore.InitializeProvenance(context.Background(), closedOverlay); err != nil {
 			log.Fatalf("initialize overlay provenance: %v", err)
+		}
+		if _, err := declaredmigration.Seed(context.Background(), declaredmigration.SeedOptions{
+			DataDir: cfg.Node.DataDir, OverlayExisted: overlayExisted, Store: anvilStore,
+			DB: overlayDir.DB(), TopicMaxBytes: cfg.Overlay.TopicMaxBytes, Logger: logger,
+		}); err != nil {
+			log.Fatalf("seed declared topic migration: %v", err)
 		}
 		shipStore = federation.NewSHIPStorage(overlayDir.DB())
 		slapStore = federation.NewSLAPStorage(overlayDir.DB())
@@ -144,9 +157,9 @@ func (rt *nodeRuntime) wireOverlay() {
 		// legacy /overlay/query, so a caller can judge how settled this node's
 		// synced view is when weighing a lookup answer.
 		v3Handlers.SyncStatus = gaspTracker.Snapshot
-		parsers := legacyshim.DefaultParsers()
+		parsers := legacyshim.BuiltinParsers()
 		metadata := make(map[string]func(*transaction.Outpoint) (json.RawMessage, bool, error))
-		serviceTopics := legacyshim.DefaultServiceTopics()
+		serviceTopics := legacyshim.BuiltinServiceTopics()
 		for _, loaded := range declaredLoaded {
 			service := declaredServices[loaded.Decl.Service]
 			if service == nil {

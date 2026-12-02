@@ -18,9 +18,7 @@ import (
 	declaredlookup "github.com/BSVanon/Anvil/internal/overlay/declared/lookup"
 	"github.com/BSVanon/Anvil/internal/overlay/federation"
 	"github.com/BSVanon/Anvil/internal/overlay/health"
-	"github.com/BSVanon/Anvil/internal/overlay/lookups"
 	anvilstorage "github.com/BSVanon/Anvil/internal/overlay/storage"
-	"github.com/BSVanon/Anvil/internal/overlay/topics"
 	"github.com/bsv-blockchain/go-overlay-discovery-services/pkg/ship"
 	"github.com/bsv-blockchain/go-overlay-discovery-services/pkg/slap"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/advertiser"
@@ -59,7 +57,8 @@ func (c countingLookup) OutputAdmittedByTopic(ctx context.Context, payload *engi
 // + CurrentHeight), so no adapter is needed.
 //
 // LookupDB is the LevelDB handle the lookup services use for their own
-// per-service indexes (lk_uhrp:, lk_dexswap:, lk_ordlock:, lk_ordlockbuy:).
+// per-service indexes (built-in prefixes such as lk_uhrp:, and the declared
+// topics' fingerprint namespaces).
 // May be the same handle as the storage adapter's underlying database
 // or a separate one; the key-family prefixes guarantee non-collision.
 //
@@ -184,17 +183,8 @@ func New(cfg *Config) (*engine.Engine, error) {
 		lg = slog.Default()
 	}
 
-	managers := map[string]engine.TopicManager{
-		topics.DEXSwapTopicName:    topics.DEXSwapCanonical(),
-		topics.OrdLockTopicName:    topics.OrdLockCanonical(),
-		topics.OrdLockBuyTopicName: topics.OrdLockBuyCanonical(),
-	}
-
-	lookupServices := map[string]engine.LookupService{
-		topics.DEXSwapLookupServiceName:    lookups.NewDEXSwapLookupService(cfg.LookupDB),
-		topics.OrdLockLookupServiceName:    lookups.NewOrdLockLookupService(cfg.LookupDB),
-		topics.OrdLockBuyLookupServiceName: lookups.NewOrdLockBuyLookupService(cfg.LookupDB),
-	}
+	managers := make(map[string]engine.TopicManager)
+	lookupServices := make(map[string]engine.LookupService)
 	if err := addConfiguredTopics(cfg, lg, managers, lookupServices); err != nil {
 		return nil, err
 	}

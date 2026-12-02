@@ -70,7 +70,7 @@ func newSurfaceOverlayFixture(t *testing.T, headerStore *headers.Store) surfaceO
 	return surfaceOverlayFixture{
 		handlers: v3engine.NewHandlers(engine),
 		shim: &legacyshim.Shim{
-			Engine: engine, Parsers: legacyshim.DefaultParsers(), ServiceTopics: legacyshim.DefaultServiceTopics(),
+			Engine: engine, Parsers: legacyshim.BuiltinParsers(), ServiceTopics: legacyshim.BuiltinServiceTopics(),
 		},
 		tagged: tagged, contentHash: contentHash, lookupBody: lookupBody,
 		foreignBody: foreignBody, arcBody: arcBody,

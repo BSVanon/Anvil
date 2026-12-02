@@ -58,16 +58,16 @@ func (e *evaluation) checkBRC42(check declared.Check, script scriptMatch, captur
 		Data:           data,
 		Signature:      signature,
 	}, "")
-	if contextError(e.ctx) != nil {
-		return false, errCanceled
+	if contextErr := contextError(e.ctx); contextErr != nil {
+		return false, contextErr
 	}
 	if err != nil || result == nil || !result.Valid {
 		return false, nil
 	}
 	if check.DerivedKeyEqualsLocking != nil && *check.DerivedKeyEqualsLocking {
 		derived, err := e.manager.verifier.GetPublicKey(e.ctx, wallet.GetPublicKeyArgs{EncryptionArgs: encryption}, "")
-		if contextError(e.ctx) != nil {
-			return false, errCanceled
+		if contextErr := contextError(e.ctx); contextErr != nil {
+			return false, contextErr
 		}
 		if err != nil || derived == nil || derived.PublicKey == nil || !bytes.Equal(derived.PublicKey.Compressed(), script.lockingKey) {
 			return false, nil
@@ -89,8 +89,8 @@ func (e *evaluation) checkBRC52(check declared.Check, captures declared.Captures
 		return false, nil
 	}
 	if err := certificate.Verify(e.ctx); err != nil {
-		if contextError(e.ctx) != nil {
-			return false, errCanceled
+		if contextErr := contextError(e.ctx); contextErr != nil {
+			return false, contextErr
 		}
 		return false, nil
 	}

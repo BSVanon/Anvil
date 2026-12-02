@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -116,6 +117,13 @@ func newStallingEngine(t *testing.T) *stallingEngine {
 		return db
 	}
 	storageDB, lookupDB := open("storage-ldb"), open("lookup-ldb")
+	declaredDir := filepath.Join(root, "topics")
+	if err := os.MkdirAll(declaredDir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(declaredDir, commitDeclaredTopic+".json"), []byte(commitDeclaredJSON), 0o640); err != nil {
+		t.Fatal(err)
+	}
 	hdrStore, err := headers.NewTestStore(filepath.Join(root, "headers"))
 	if err != nil {
 		t.Fatalf("open headers store: %v", err)
@@ -130,6 +138,7 @@ func newStallingEngine(t *testing.T) *stallingEngine {
 		HeadersStore:    hdrStore,
 		LookupDB:        lookupDB,
 		HostingURL:      "https://anvil.test",
+		DeclaredDir:     declaredDir,
 		storageOverride: stall,
 	})
 	if err != nil {
@@ -140,13 +149,19 @@ func newStallingEngine(t *testing.T) *stallingEngine {
 
 // commitTopics are the two topics the spend is submitted to, committed by the
 // engine in this order.
-var commitTopics = []string{topics.DEXSwapTopicName, topics.UHRPTopicName}
+const (
+	commitDeclaredTopic   = "tm_neutral"
+	commitDeclaredService = "ls_neutral"
+	commitDeclaredJSON    = `{"anvil_topic":1,"member_match":"exact","manager":"tm_neutral","service":"ls_neutral","version":"1","documentation":"neutral","metadata":{"name":"neutral","shortDescription":"neutral"},"admission":{"scan":"all_outputs","rules":[{"name":"neutral","script":{"template":{"parts":[{"hex":"51"}]}},"captures":{},"checks":[],"admit":{"output":"self"}}],"spent_inputs":"remove"},"lookup":{"record":[],"indexes":[],"selectors":[],"combine":"and","require_selector":false,"exclusive":[],"order":{"mode":"primary_key"},"legacy":{"metadata":"omit"}}}`
+)
 
-// commitFixture is the history the mid-commit tests submit. offer puts a DEX
-// swap offer at vout 0. spend spends offer:0, re-offers at vout 0 and
+var commitTopics = []string{commitDeclaredTopic, topics.UHRPTopicName}
+
+// commitFixture is the history the mid-commit tests submit. offer puts a
+// neutral declared output at vout 0. spend spends offer:0, re-offers at vout 0 and
 // advertises uhrpHash at vout 2, so its submit to commitTopics marks an
 // admitted input spent and deletes it, then stores, indexes and records the
-// transaction in tm_dex_swap and then in tm_uhrp.
+// transaction in the neutral declared topic and then in tm_uhrp.
 type commitFixture struct {
 	offer, spend         *transaction.Transaction
 	offerBEEF, spendBEEF []byte
@@ -173,30 +188,15 @@ func newCommitFixture(t *testing.T) *commitFixture {
 	}
 }
 
-// offerOutputs returns a DEX swap offer worth sats, locked with OP_TRUE so the
-// next transaction spends it with an empty unlocking script, followed by the
-// dex.swap.offer metadata output that points at it. The offer must be the
-// transaction's vout 0.
+// offerOutputs returns a neutral declared output worth sats, locked with
+// OP_TRUE so the next transaction spends it with an empty unlocking script.
 func offerOutputs(t *testing.T, sats uint64) []*transaction.TransactionOutput {
 	t.Helper()
-	entry, err := json.Marshal(topics.DEXSwapEntry{
-		Maker:      "02" + strings.Repeat("11", 32),
-		Offering:   json.RawMessage(`{"sats":1000}`),
-		Requesting: json.RawMessage(`{"sats":2000}`),
-		OfferVout:  0,
-	})
-	if err != nil || len(entry) > 0xff {
-		t.Fatalf("DEX swap entry: %d bytes, %v", len(entry), err)
-	}
-	meta := []byte{0x00, 0x6a, byte(len(topics.DEXSwapProtocol))}
-	meta = append(meta, topics.DEXSwapProtocol...)
-	meta = append(meta, 1, byte(topics.DEXSwapVersion), 0x4c, byte(len(entry)))
-	meta = append(meta, entry...)
 	offerScript := script.Script{script.OpTRUE}
-	metaScript := script.Script(meta)
+	otherScript := script.Script{script.OpFALSE}
 	return []*transaction.TransactionOutput{
 		{LockingScript: &offerScript, Satoshis: sats},
-		{LockingScript: &metaScript, Satoshis: 0},
+		{LockingScript: &otherScript, Satoshis: 0},
 	}
 }
 
@@ -220,42 +220,41 @@ func uhrpOutput(t *testing.T, hashHex string) *transaction.TransactionOutput {
 	return &transaction.TransactionOutput{LockingScript: &s, Satoshis: 0}
 }
 
-// admitOffer submits fx.offer to tm_dex_swap and fails unless its vout 0 is
-// admitted.
+// admitOffer submits fx.offer to the neutral topic and fails unless vout 0 is admitted.
 func admitOffer(t *testing.T, eng *engine.Engine, fx *commitFixture) {
 	t.Helper()
 	steak, err := eng.Submit(context.Background(), overlay.TaggedBEEF{
 		Beef:   fx.offerBEEF,
-		Topics: []string{topics.DEXSwapTopicName},
+		Topics: []string{commitDeclaredTopic},
 	}, engine.SubmitModeCurrent, nil)
 	if err != nil {
 		t.Fatalf("submit the offer: %v", err)
 	}
-	if ai := steak[topics.DEXSwapTopicName]; ai == nil || len(ai.OutputsToAdmit) != 1 || ai.OutputsToAdmit[0] != 0 {
+	if ai := steak[commitDeclaredTopic]; ai == nil || len(ai.OutputsToAdmit) != 1 || ai.OutputsToAdmit[0] != 0 {
 		t.Fatalf("the offer's vout 0 was not admitted: %+v", ai)
 	}
 }
 
 // assertSpendCommitted fails unless fx.spend's submit is fully committed in
-// both topics: offer:0 gone from tm_dex_swap (it was marked spent and, as
-// tm_dex_swap keeps no spent coins, deleted), spend:0 and spend:2 stored and
+// both topics: offer:0 gone from the neutral topic (it was marked spent and
+// the declaration retains no spent coins), spend:0 and spend:2 stored and
 // unspent, the spend recorded as applied to both topics, and each lookup
 // service indexing exactly the new output.
 func assertSpendCommitted(t *testing.T, se *stallingEngine, fx *commitFixture) {
 	t.Helper()
 	ctx := context.Background()
-	dex, uhrp := topics.DEXSwapTopicName, topics.UHRPTopicName
+	neutral, uhrp := commitDeclaredTopic, topics.UHRPTopicName
 	spent := &transaction.Outpoint{Txid: *fx.offer.TxID(), Index: 0}
 	reoffer := &transaction.Outpoint{Txid: *fx.spend.TxID(), Index: 0}
 	advert := &transaction.Outpoint{Txid: *fx.spend.TxID(), Index: 2}
 
-	if out, err := se.store.FindOutput(ctx, spent, &dex, nil, false); !errors.Is(err, engine.ErrNotFound) {
+	if out, err := se.store.FindOutput(ctx, spent, &neutral, nil, false); !errors.Is(err, engine.ErrNotFound) {
 		t.Errorf("the spent offer %s is still stored: %+v, %v", spent, out, err)
 	}
 	for _, c := range []struct {
 		op    *transaction.Outpoint
 		topic string
-	}{{reoffer, dex}, {advert, uhrp}} {
+	}{{reoffer, neutral}, {advert, uhrp}} {
 		out, err := se.store.FindOutput(ctx, c.op, &c.topic, nil, false)
 		if err != nil || out == nil || out.Spent {
 			t.Errorf("%s in %s: want a stored unspent output, got %+v, %v", c.op, c.topic, out, err)
@@ -269,7 +268,7 @@ func assertSpendCommitted(t *testing.T, se *stallingEngine, fx *commitFixture) {
 	if err != nil {
 		t.Fatalf("marshal UHRP query: %v", err)
 	}
-	assertIndexes(t, se.eng, topics.DEXSwapLookupServiceName, []byte(`{"list":"all"}`), reoffer)
+	assertIndexes(t, se.eng, commitDeclaredService, []byte(`{}`), reoffer)
 	assertIndexes(t, se.eng, topics.UHRPLookupServiceName, uhrpQuery, advert)
 }
 

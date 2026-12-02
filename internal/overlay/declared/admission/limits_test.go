@@ -3,6 +3,7 @@ package admission
 import (
 	"bytes"
 	"context"
+	"errors"
 	"slices"
 	"testing"
 
@@ -108,8 +109,8 @@ func TestFixedEngineFailures(t *testing.T) {
 	manager := NewTopicManager(minimalDeclaration(declared.Rule{}))
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, _, err := manager.Extract(ctx, transactionWithScripts([]byte{0x51}), 0); err != errCanceled {
-		t.Fatalf("canceled error = %v", err)
+	if _, _, err := manager.Extract(ctx, transactionWithScripts([]byte{0x51}), 0); !errors.Is(err, errCanceled) || !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled error = %v, want both declared sentinel and context cancellation", err)
 	}
 	err := func() (err error) {
 		defer manager.recoverPanic(&err)

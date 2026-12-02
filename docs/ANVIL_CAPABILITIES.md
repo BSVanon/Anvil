@@ -86,7 +86,7 @@ Data flows through **signed envelopes** on **topics**.
 - `identity:<pubkey>` — publisher profile (name, description)
 - `mesh:heartbeat` — node liveness + demand map + upstream_status (broadcast health, headers sync lag) for federation failover decisions
 - `anvil:catalog` — app directory (one entry per publisher, latest wins)
-- `tm_dex_swap` — DEX swap offer index (BRC-22 topic; per-node opt-in)
+- On upgrade, the node seeds declarations for topics it hosted previously; operators can then manage them like any other declared topic.
 
 ---
 

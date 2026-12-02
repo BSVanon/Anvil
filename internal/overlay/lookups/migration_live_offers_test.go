@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	declaredlookup "github.com/BSVanon/Anvil/internal/overlay/declared/lookup"
-	"github.com/BSVanon/Anvil/internal/overlay/topics"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 )
 
@@ -55,17 +54,6 @@ type migrationLiveOfferRecord struct {
 	vout     uint32
 	outpoint *transaction.Outpoint
 	metadata json.RawMessage
-}
-
-func migrationLiveOfferRecordFromCompiled(t testing.TB, corpus migrationLiveOfferCorpus) migrationLiveOfferRecord {
-	t.Helper()
-	record := migrationLiveOfferRecordFromCorpus(t, corpus)
-	instructions, err := topics.NewDEXSwapTopicManager().Admit(record.tx.Bytes(), nil)
-	if err != nil || instructions == nil || len(instructions.OutputsToAdmit) != 1 || uint32(instructions.OutputsToAdmit[0]) != record.vout {
-		t.Fatalf("compiled admission=%+v err=%v", instructions, err)
-	}
-	record.metadata = instructions.OutputMetadata[int(record.vout)]
-	return record
 }
 
 func migrationLiveOfferRecordFromCorpus(t testing.TB, corpus migrationLiveOfferCorpus) migrationLiveOfferRecord {
@@ -175,31 +163,5 @@ func TestMigrationDeclaredLiveOfferAnswersMatchCompiledRecord(t *testing.T) {
 	db = openMigrationLiveDB(t, path)
 	service = newMigrationLiveDeclaredNamespace(t, declaration, db, "migration-live-offers")
 	migrationLiveAssertUniform(t, migrationLiveObserve(t, service, declaration.Service, queries), corpus.Compiled.Queries.AfterSpend)
-	db.Close()
-}
-
-func TestCompiledMigrationLiveOfferAnswersMatchRecordedConstants_DELETE_WITH_COMPILED(t *testing.T) {
-	var corpus migrationLiveOfferCorpus
-	loadMigrationLiveJSON(t, "dex_swap.json", &corpus)
-	record := migrationLiveOfferRecordFromCompiled(t, corpus)
-	path := filepath.Join(t.TempDir(), "compiled")
-	db := openMigrationLiveDB(t, path)
-	service := NewDEXSwapLookupService(db)
-	if err := service.BackfillFromLegacyMetadata(record.outpoint, record.metadata); err != nil {
-		t.Fatal(err)
-	}
-	filters := migrationLiveOfferFiltersFromMetadata(t, record.metadata)
-	if filters != corpus.Compiled.Filters {
-		t.Fatalf("compiled filters=%+v recorded=%+v", filters, corpus.Compiled.Filters)
-	}
-	queries := migrationLiveOfferQueries(corpus.Compiled.Filters)
-	migrationLiveAssertUniform(t, migrationLiveObserve(t, service, topics.DEXSwapLookupServiceName, queries), corpus.Compiled.Queries.Initial)
-	migrationLiveSpendEvict(t, service, topics.DEXSwapTopicName, []*transaction.Outpoint{record.outpoint})
-	migrationLiveAssertUniform(t, migrationLiveObserve(t, service, topics.DEXSwapLookupServiceName, queries), corpus.Compiled.Queries.AfterSpend)
-	if err := db.Close(); err != nil {
-		t.Fatal(err)
-	}
-	db = openMigrationLiveDB(t, path)
-	migrationLiveAssertUniform(t, migrationLiveObserve(t, NewDEXSwapLookupService(db), topics.DEXSwapLookupServiceName, queries), corpus.Compiled.Queries.AfterSpend)
 	db.Close()
 }

@@ -106,11 +106,11 @@ func TestSubmit_DeadlineMidCommitCompletesTheCommit(t *testing.T) {
 	}
 }
 
-// assertSpendSteak fails unless steak admits the re-offer in tm_dex_swap and
+// assertSpendSteak fails unless steak admits the re-offer in the neutral topic and
 // the advertisement in tm_uhrp.
 func assertSpendSteak(t *testing.T, steak overlay.Steak) {
 	t.Helper()
-	want := map[string]uint32{topics.DEXSwapTopicName: 0, topics.UHRPTopicName: 2}
+	want := map[string]uint32{commitDeclaredTopic: 0, topics.UHRPTopicName: 2}
 	for topic, vout := range want {
 		if ai := steak[topic]; ai == nil || !slices.Equal(ai.OutputsToAdmit, []uint32{vout}) {
 			t.Errorf("STEAK for %s: %+v, want vout %d admitted", topic, ai, vout)
@@ -188,7 +188,7 @@ func TestSubmitHandler_DeadlineMidCommitAnswers200(t *testing.T) {
 	if status != http.StatusOK {
 		t.Errorf("POST /submit answered %d after its deadline expired mid-commit: %s", status, raw)
 	} else {
-		assertWireSteak(t, raw, map[string][]uint32{topics.DEXSwapTopicName: {0}, topics.UHRPTopicName: {2}})
+		assertWireSteak(t, raw, map[string][]uint32{commitDeclaredTopic: {0}, topics.UHRPTopicName: {2}})
 	}
 	assertSpendCommitted(t, se, fx)
 	if t.Failed() {
@@ -200,7 +200,7 @@ func TestSubmitHandler_DeadlineMidCommitAnswers200(t *testing.T) {
 	if status != http.StatusOK {
 		t.Fatalf("resubmit answered %d: %s", status, raw)
 	}
-	assertWireSteak(t, raw, map[string][]uint32{topics.DEXSwapTopicName: {}, topics.UHRPTopicName: {}})
+	assertWireSteak(t, raw, map[string][]uint32{commitDeclaredTopic: {}, topics.UHRPTopicName: {}})
 	if after := stateDigest(t, se); after != before {
 		t.Errorf("the resubmit changed state:\nbefore %s\nafter  %s", before, after)
 	}

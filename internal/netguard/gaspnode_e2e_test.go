@@ -93,7 +93,7 @@ func TestGuard_GASPSyncNeverAppendsAMalformedChildToTheRealStorage(t *testing.T)
 	defer srv.Close()
 
 	ctx := context.Background()
-	remote := engine.NewOverlayGASPRemote(srv.URL, "tm_dex_swap", http.DefaultClient, 8)
+	remote := engine.NewOverlayGASPRemote(srv.URL, "tm_neutral", http.DefaultClient, 8)
 	childOP := &transaction.Outpoint{Txid: *child.TxID(), Index: 0}
 	honestOP := &transaction.Outpoint{Txid: *honest.TxID(), Index: 0}
 
@@ -114,7 +114,7 @@ func TestGuard_GASPSyncNeverAppendsAMalformedChildToTheRealStorage(t *testing.T)
 	// go-overlay-services type, not a fake) never runs spv.Verify over it
 	// either -- demonstrated here by using that real storage only for the
 	// node that did come back clean, never for the refused one.
-	storage := engine.NewOverlayGASPStorage("tm_dex_swap", &engine.Engine{ChainTracker: store}, nil)
+	storage := engine.NewOverlayGASPStorage("tm_neutral", &engine.Engine{ChainTracker: store}, nil)
 	if err := storage.AppendToGraph(ctx, honestNode, nil); err != nil {
 		t.Fatalf("appending the honest node to the real storage: %v", err)
 	}
@@ -229,7 +229,7 @@ func TestGuard_GASPBypassNeverReachesVerify(t *testing.T) {
 				_, _ = w.Write(reply)
 			}))
 			defer srv.Close()
-			remote := engine.NewOverlayGASPRemote(srv.URL, "tm_dex_swap", http.DefaultClient, 8)
+			remote := engine.NewOverlayGASPRemote(srv.URL, "tm_neutral", http.DefaultClient, 8)
 			ctx := context.Background()
 
 			var nodeChild *gasp.Node
@@ -268,7 +268,7 @@ func TestGuard_GASPBypassNeverReachesVerify(t *testing.T) {
 			if err != nil {
 				t.Fatalf("the funding tx's RequestNode: %v", err)
 			}
-			storage := engine.NewOverlayGASPStorage("tm_dex_swap", &engine.Engine{ChainTracker: store}, nil)
+			storage := engine.NewOverlayGASPStorage("tm_neutral", &engine.Engine{ChainTracker: store}, nil)
 			for _, step := range []struct {
 				node *gasp.Node
 				by   *transaction.Outpoint

@@ -43,7 +43,7 @@ func TestQuery_ClientGoneBeforeTheAnswer(t *testing.T) {
 	req, w := queryReq()
 	req = req.WithContext(ctx)
 	eng := &cancelingLookupEngine{cancel: cancel}
-	shim := &Shim{Engine: eng, Parsers: DefaultParsers(), ServiceTopics: DefaultServiceTopics()}
+	shim := &Shim{Engine: eng, Parsers: BuiltinParsers(), ServiceTopics: BuiltinServiceTopics()}
 	shim.Query(w, req)
 	if w.Body.Len() != 0 {
 		t.Fatalf("/overlay/query with the client gone before the answer wrote %d bytes (%q), want none: no hydration for nobody", w.Body.Len(), w.Body.String())
@@ -56,7 +56,7 @@ func TestQuery_ClientGoneBeforeTheAnswer(t *testing.T) {
 // the canonical /lookup's do.
 func TestQuery_LookupIsReadOnly(t *testing.T) {
 	eng := &readOnlyLookupEngine{}
-	shim := &Shim{Engine: eng, Parsers: DefaultParsers(), ServiceTopics: DefaultServiceTopics()}
+	shim := &Shim{Engine: eng, Parsers: BuiltinParsers(), ServiceTopics: BuiltinServiceTopics()}
 	req, w := queryReq()
 	shim.Query(w, req)
 	if w.Code != http.StatusOK || !eng.marked {

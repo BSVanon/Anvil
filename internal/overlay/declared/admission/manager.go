@@ -4,6 +4,7 @@ package admission
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 
 	"github.com/BSVanon/Anvil/internal/overlay/declared"
@@ -36,8 +37,13 @@ var (
 type TopicManager struct {
 	declaration *declared.Declaration
 	metadata    *overlay.MetaData
-	verifier    *wallet.ProtoWallet
+	verifier    signatureVerifier
 	logger      *slog.Logger
+}
+
+type signatureVerifier interface {
+	VerifySignature(context.Context, wallet.VerifySignatureArgs, string) (*wallet.VerifySignatureResult, error)
+	GetPublicKey(context.Context, wallet.GetPublicKeyArgs, string) (*wallet.GetPublicKeyResult, error)
 }
 
 // NewTopicManager builds a canonical topic manager from a validated
@@ -235,8 +241,8 @@ func (m *TopicManager) recoverPanic(err *error) {
 }
 
 func contextError(ctx context.Context) error {
-	if ctx.Err() != nil {
-		return errCanceled
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("%w: %w", errCanceled, err)
 	}
 	return nil
 }

@@ -113,8 +113,8 @@ func newE2EEngine(t *testing.T, db *leveldb.DB) (*v3engine.Handlers, *legacyshim
 	h := v3engine.NewHandlers(eng)
 	shim := &legacyshim.Shim{
 		Engine:        eng,
-		Parsers:       legacyshim.DefaultParsers(),
-		ServiceTopics: legacyshim.DefaultServiceTopics(),
+		Parsers:       legacyshim.BuiltinParsers(),
+		ServiceTopics: legacyshim.BuiltinServiceTopics(),
 	}
 	return h, shim
 }

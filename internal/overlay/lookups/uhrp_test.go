@@ -209,7 +209,7 @@ func TestUHRP_LookupByUhrpUrl(t *testing.T) {
 func TestUHRP_NonUHRPTopicIgnored(t *testing.T) {
 	s := newUHRPLookup(t)
 	payload := buildUHRPAdmitPayload(t, sampleHashA, "", "")
-	payload.Topic = "tm_ordlock_listings"
+	payload.Topic = "tm_other"
 
 	if err := s.OutputAdmittedByTopic(ctxBg(), payload); err != nil {
 		t.Fatalf("admit: %v", err)
@@ -325,7 +325,7 @@ func TestUHRP_OutputSpentWrongTopicIgnored(t *testing.T) {
 	// Spend notification for a different topic should be a no-op.
 	if err := s.OutputSpent(ctxBg(), &engine.OutputSpent{
 		Outpoint: op,
-		Topic:    "tm_ordlock_listings",
+		Topic:    "tm_other",
 	}); err != nil {
 		t.Fatalf("spend wrong-topic: %v", err)
 	}

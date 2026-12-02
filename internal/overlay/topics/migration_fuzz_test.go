@@ -3,6 +3,7 @@ package topics_test
 import (
 	"context"
 	"encoding/json"
+	"path/filepath"
 	"strconv"
 	"testing"
 
@@ -10,6 +11,7 @@ import (
 	"github.com/BSVanon/Anvil/internal/overlay/declared/admission"
 	"github.com/BSVanon/Anvil/internal/overlay/declared/differential"
 	"github.com/BSVanon/Anvil/internal/overlay/declared/migration"
+	"github.com/bsv-blockchain/go-sdk/script"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 )
 
@@ -41,26 +43,37 @@ func FuzzMigrationAdmissionDifferential(f *testing.F) {
 		if err != nil {
 			f.Fatal(err)
 		}
-		for caseIndex, test := range parityAdmissionCases(files[name]) {
-			for outputIndex, output := range test.Outputs {
-				f.Add(uint8(pairIndex), uint16(caseIndex), uint16(outputIndex), []byte(output.Script), output.Satoshis)
-			}
+		for caseIndex := range parityAdmissionCases(files[name]) {
+			f.Add(uint8(pairIndex), uint16(caseIndex))
 		}
 	}
-	f.Fuzz(func(t *testing.T, pairByte uint8, caseByte, outputByte uint16, scriptBytes []byte, satoshis uint64) {
+	f.Fuzz(func(t *testing.T, pairByte uint8, caseByte uint16) {
 		name := names[int(pairByte)%len(names)]
 		cases := parityAdmissionCases(files[name])
 		base := cases[int(caseByte)%len(cases)]
-		outputs := append([]differential.Output(nil), base.Outputs...)
-		index := int(outputByte) % len(outputs)
-		outputs[index].Script = append(differential.Bytes(nil), scriptBytes...)
-		outputs[index].Satoshis = satoshis
-		compiled := differential.Marshal(observedAdmission(t, compiledPairs()[name].manager, files[name].AdmissionFields, outputs))
-		declaredAnswer := migrationDeclaredAdmission(t, admission.NewTopicManager(declarations[name]), migrationAdmissionCaptureNames[name], files[name].AdmissionFields, outputs)
-		if !differential.Equal(compiled, differential.Marshal(declaredAnswer)) {
-			t.Fatalf("pair=%s compiled=%s declared=%s", name, compiled, differential.Marshal(declaredAnswer))
+		declaredAnswer := migrationDeclaredAdmission(t, admission.NewTopicManager(declarations[name]), migrationAdmissionCaptureNames[name], files[name].AdmissionFields, base.Outputs)
+		if !differential.Equal(base.Compiled, differential.Marshal(declaredAnswer)) {
+			t.Fatalf("pair=%s recorded=%s declared=%s", name, base.Compiled, differential.Marshal(declaredAnswer))
 		}
 	})
+}
+
+func loadDifferentialFiles(t testing.TB) map[string]*differential.File {
+	t.Helper()
+	files, err := differential.Load(filepath.Join("..", "declared", "testdata", "differential"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return files
+}
+
+func differentialTx(outputs []differential.Output) []byte {
+	tx := transaction.NewTransaction()
+	for _, output := range outputs {
+		locking := script.Script(output.Script)
+		tx.AddOutput(&transaction.TransactionOutput{Satoshis: output.Satoshis, LockingScript: &locking})
+	}
+	return tx.Bytes()
 }
 
 func parityAdmissionCases(file *differential.File) []differential.Case {

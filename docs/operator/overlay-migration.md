@@ -19,7 +19,7 @@ The migration is reversible up until step 5 (you can keep the snapshot and roll 
 
 v2.x.x stored admitted overlay outputs under the LevelDB key family `ovl:`. v3.0.0's canonical engine uses `ovl3:` (plus sidecar families: `txi3:`, `topi3:`, `mst3:`, `beef3:`, `anci3:`, `txco3:`, `cons3:`, `appl3:`, `peer3:`). The v3 engine does NOT auto-discover legacy keys at boot — it would not be safe to silently rewrite operator data.
 
-Instead, the v3 binary ships with a dedicated `overlay-migrate` subcommand that walks every `ovl:` entry and writes the equivalent `ovl3:` records plus the lookup-service indexes (`lk_uhrp:`, `lk_dexswap:`, `lk_ordlock:`, `lk_ordlockbuy:`). The original `ovl:` keys are NOT removed — they stay in place so a rollback to v2 still works if anything goes wrong.
+Instead, the v3 binary ships with a dedicated `overlay-migrate` subcommand that walks every `ovl:` entry, writes the equivalent `ovl3:` records, and backfills the compiled lookup index it still supports. The original `ovl:` keys are NOT removed — they stay in place so a rollback to v2 still works if anything goes wrong. On a later upgrade, the node seeds declarations for topics it hosted previously and builds their declared indexes from stored outputs.
 
 v3.0.0 also adds a boot-warning that scans for `ovl:` keys at startup and emits a loud banner if any are present without matching `ovl3:` records. Operators who skip the migrate step will see this banner on every restart until they run it.
 

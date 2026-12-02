@@ -8,7 +8,6 @@ import (
 
 	"github.com/BSVanon/Anvil/internal/overlay/declared/differential"
 	declaredlookup "github.com/BSVanon/Anvil/internal/overlay/declared/lookup"
-	"github.com/BSVanon/Anvil/internal/overlay/topics"
 	"github.com/bsv-blockchain/go-sdk/script"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 )
@@ -79,25 +78,6 @@ func migrationLiveVaultTransaction(record differential.Record) *transaction.Tran
 	return tx
 }
 
-func migrationLiveCompiledVaultMetadata(t testing.TB, file *differential.File) []json.RawMessage {
-	t.Helper()
-	manager := topics.NewOrdLockBuyTopicManager()
-	metadata := make([]json.RawMessage, 0, len(file.Records))
-	for _, record := range file.Records {
-		tx := migrationLiveVaultTransaction(record)
-		instructions, err := manager.Admit(tx.Bytes(), nil)
-		if err != nil || instructions == nil {
-			t.Fatalf("record %s compiled admission=%+v err=%v", record.ID, instructions, err)
-		}
-		item, ok := instructions.OutputMetadata[int(record.Vout)]
-		if !ok {
-			t.Fatalf("record %s output %d not admitted", record.ID, record.Vout)
-		}
-		metadata = append(metadata, item)
-	}
-	return metadata
-}
-
 func migrationLiveVaultRecords(t testing.TB, file *differential.File, metadata []json.RawMessage) []migrationLiveVaultRecord {
 	t.Helper()
 	if len(metadata) != len(file.Records) {
@@ -160,18 +140,6 @@ func migrationLiveSeedDeclaredVaults(t testing.TB, service *declaredlookup.Looku
 	return outpoints
 }
 
-func migrationLiveSeedCompiledVaults(t testing.TB, service *OrdLockBuyLookupService, records []migrationLiveVaultRecord) []*transaction.Outpoint {
-	t.Helper()
-	outpoints := make([]*transaction.Outpoint, 0, len(records))
-	for _, record := range records {
-		if err := service.BackfillFromLegacyMetadata(record.outpoint, record.metadata); err != nil {
-			t.Fatal(err)
-		}
-		outpoints = append(outpoints, record.outpoint)
-	}
-	return outpoints
-}
-
 func TestMigrationDeclaredLiveEmptyVaultAnswersMatchCompiledRecord(t *testing.T) {
 	var corpus migrationLiveVaultCorpus
 	loadMigrationLiveJSON(t, "ordlock_buy_vaults.json", &corpus)
@@ -189,21 +157,6 @@ func TestMigrationDeclaredLiveEmptyVaultAnswersMatchCompiledRecord(t *testing.T)
 	db = openMigrationLiveDB(t, path)
 	service = newMigrationLiveDeclaredNamespace(t, declaration, db, "migration-live-empty-vaults")
 	migrationLiveAssertEmpty(t, migrationLiveObserve(t, service, declaration.Service, migrationLiveEmptyVaultQueries()), corpus.Compiled.Queries)
-	db.Close()
-}
-
-func TestCompiledMigrationLiveEmptyVaultAnswersMatchRecordedConstants_DELETE_WITH_COMPILED(t *testing.T) {
-	var corpus migrationLiveVaultCorpus
-	loadMigrationLiveJSON(t, "ordlock_buy_vaults.json", &corpus)
-	path := filepath.Join(t.TempDir(), "compiled-empty")
-	db := openMigrationLiveDB(t, path)
-	service := NewOrdLockBuyLookupService(db)
-	migrationLiveAssertEmpty(t, migrationLiveObserve(t, service, topics.OrdLockBuyLookupServiceName, migrationLiveEmptyVaultQueries()), corpus.Compiled.Queries)
-	if err := db.Close(); err != nil {
-		t.Fatal(err)
-	}
-	db = openMigrationLiveDB(t, path)
-	migrationLiveAssertEmpty(t, migrationLiveObserve(t, NewOrdLockBuyLookupService(db), topics.OrdLockBuyLookupServiceName, migrationLiveEmptyVaultQueries()), corpus.Compiled.Queries)
 	db.Close()
 }
 
@@ -231,32 +184,4 @@ func TestMigrationDeclaredPopulatedVaultLifecycleMatchesCompiledRecord(t *testin
 	service = newMigrationLiveDeclaredNamespace(t, declaration, db, "migration-live-populated-vaults")
 	migrationLiveAssertAnswers(t, migrationLiveObserve(t, service, declaration.Service, queries), corpus.Compiled.Populated.Queries.AfterSpendEvict)
 	db.Close()
-}
-
-func TestCompiledMigrationPopulatedVaultLifecycleMatchesRecordedConstants_DELETE_WITH_COMPILED(t *testing.T) {
-	var corpus migrationLiveVaultCorpus
-	loadMigrationLiveJSON(t, "ordlock_buy_vaults.json", &corpus)
-	records := migrationLiveVaultRecords(t, migrationLiveVaultGolden(t), migrationLiveMetadataBytes(t, corpus.Compiled.Populated.Compatibility))
-	path := filepath.Join(t.TempDir(), "compiled")
-	db := openMigrationLiveDB(t, path)
-	service := NewOrdLockBuyLookupService(db)
-	outpoints := migrationLiveSeedCompiledVaults(t, service, records)
-	queries := migrationLiveVaultQueries(records)
-	migrationLiveAssertAnswers(t, migrationLiveObserve(t, service, topics.OrdLockBuyLookupServiceName, queries), corpus.Compiled.Populated.Queries.Initial)
-	migrationLiveSpendEvict(t, service, topics.OrdLockBuyTopicName, outpoints)
-	migrationLiveAssertAnswers(t, migrationLiveObserve(t, service, topics.OrdLockBuyLookupServiceName, queries), corpus.Compiled.Populated.Queries.AfterSpendEvict)
-	if err := db.Close(); err != nil {
-		t.Fatal(err)
-	}
-	db = openMigrationLiveDB(t, path)
-	migrationLiveAssertAnswers(t, migrationLiveObserve(t, NewOrdLockBuyLookupService(db), topics.OrdLockBuyLookupServiceName, queries), corpus.Compiled.Populated.Queries.AfterSpendEvict)
-	db.Close()
-}
-
-func TestCompiledMigrationGoldenVaultRuntimeMetadataMatchesDeclared_DELETE_WITH_COMPILED(t *testing.T) {
-	file := migrationLiveVaultGolden(t)
-	records := migrationLiveVaultRecords(t, file, migrationLiveCompiledVaultMetadata(t, file))
-	declaration := migrationLiveDeclaration(t, "tm_ordlock_buy_vaults.json")
-	service := newMigrationLiveDeclaredNamespace(t, declaration, newLookupDB(t), "migration-vault-runtime")
-	migrationLiveSeedDeclaredVaults(t, service, records)
 }

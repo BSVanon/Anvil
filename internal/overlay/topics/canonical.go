@@ -25,36 +25,6 @@ func UHRPCanonical(logger *slog.Logger) engine.TopicManager {
 	})
 }
 
-// DEXSwapCanonical returns the canonical engine.TopicManager for DEX swap
-// (tm_dex_swap).
-func DEXSwapCanonical() engine.TopicManager {
-	return NewAdapter(DEXSwapTopicName, NewDEXSwapTopicManager(), &overlay.MetaData{
-		Name:        DEXSwapTopicName,
-		Description: "BRC-79 DEX swap bid covenants",
-		Version:     canonicalVersion,
-	})
-}
-
-// OrdLockCanonical returns the canonical engine.TopicManager for OrdLock
-// listings (tm_ordlock_listings).
-func OrdLockCanonical() engine.TopicManager {
-	return NewAdapter(OrdLockTopicName, NewOrdLockTopicManager(), &overlay.MetaData{
-		Name:        OrdLockTopicName,
-		Description: "OrdLock listing covenants (Anvil v2.3.1 topic)",
-		Version:     canonicalVersion,
-	})
-}
-
-// OrdLockBuyCanonical returns the canonical engine.TopicManager for OrdLock
-// buy-side vaults (tm_ordlock_buy_vaults).
-func OrdLockBuyCanonical() engine.TopicManager {
-	return NewAdapter(OrdLockBuyTopicName, NewOrdLockBuyTopicManager(), &overlay.MetaData{
-		Name:        OrdLockBuyTopicName,
-		Description: "OrdLock buy-side vault covenants",
-		Version:     canonicalVersion,
-	})
-}
-
 // UMPCanonical returns the canonical engine.TopicManager for the User
 // Management Protocol (tm_users). Hosted in Anvil today as a pragmatic
 // transitional placement — see ump.go header for the upstream

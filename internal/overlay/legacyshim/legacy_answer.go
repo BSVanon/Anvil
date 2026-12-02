@@ -88,7 +88,7 @@ func (s *Shim) reconstructLegacyOutput(
 		scriptBytes = out.LockingScript.Bytes()
 	}
 
-	topic := serviceToTopic(service)
+	topic := service
 	if topics := s.ServiceTopics[service]; len(topics) == 1 {
 		topic = topics[0]
 	}
@@ -110,23 +110,4 @@ func (s *Shim) reconstructLegacyOutput(
 		}
 	}
 	return legacy, nil
-}
-
-// serviceToTopic maps a canonical lookup-service name to the topic it
-// indexes. Used to populate AdmittedOutput.Topic in the legacy
-// response. Falls back to the service name when there's no known
-// mapping (rare; only the 4 Anvil services are wired today).
-func serviceToTopic(service string) string {
-	switch service {
-	case "ls_uhrp":
-		return "tm_uhrp"
-	case "ls_dex_swap":
-		return "tm_dex_swap"
-	case "ls_ordlock_listings":
-		return "tm_ordlock_listings"
-	case "ls_ordlock_buy_vaults":
-		return "tm_ordlock_buy_vaults"
-	default:
-		return service
-	}
 }
