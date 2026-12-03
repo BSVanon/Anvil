@@ -106,6 +106,12 @@
 
 ## Fixed
 
+- A damaged stored record no longer stops a node from starting. Each boot pass
+  over stored data skips a record it can't read, keeps booting, and logs how
+  many it skipped (`skipped_records`). A skipped record is never served
+  publicly. Once node sizes are built, a peer that asks for such a record gets
+  a permanent refusal (HTTP 410). A syncing peer then skips it, moves on, and
+  counts the skip.
 - A named peer that supports the member route synchronizes protected outputs
   without making them public. A peer that does not support it uses the public
   route for public outputs.
