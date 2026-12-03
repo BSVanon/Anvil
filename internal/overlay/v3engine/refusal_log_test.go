@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/logaddr"
 	"github.com/BSVanon/Anvil/internal/refusallog"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
 	"github.com/bsv-blockchain/go-sdk/script"
@@ -41,6 +42,11 @@ func (b *lockedBuffer) String() string {
 func watchRefusals(t *testing.T) *lockedBuffer {
 	t.Helper()
 	b := &lockedBuffer{}
+	// The client address reaches a log line only when log.client_addresses
+	// allows it; these tests check that the refusal line carries it then.
+	prevMode := logaddr.Current()
+	logaddr.SetMode(logaddr.Full)
+	t.Cleanup(func() { logaddr.SetMode(prevMode) })
 	prev := refusallog.SetDefault(refusallog.New(time.Hour, slog.New(slog.NewTextHandler(b, nil))))
 	t.Cleanup(func() { refusallog.SetDefault(prev) })
 	return b
