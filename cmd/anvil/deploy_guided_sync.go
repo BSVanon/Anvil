@@ -13,9 +13,10 @@ type guidedSyncResult struct {
 
 func showHeaderProgress(deps guidedDeps, statusURL, displayStatus string) guidedSyncResult {
 	clearGuidedScreen(deps)
-	fmt.Fprint(deps.out, `
+	total := guidedStepTotal(deps)
+	fmt.Fprintf(deps.out, `
 
-  ━━━ STEP 4 of 4: Syncing Block Headers ━━━
+  ━━━ STEP %d of %d: Syncing Block Headers ━━━
 
 
   Your node is downloading BSV block headers (80 bytes each).
@@ -23,7 +24,7 @@ func showHeaderProgress(deps guidedDeps, statusURL, displayStatus string) guided
   verification. Usually takes 1-3 minutes.
 
 
-`)
+`, total, total)
 	now := deps.now
 	if now == nil {
 		now = time.Now
@@ -63,4 +64,13 @@ func showHeaderProgress(deps guidedDeps, statusURL, displayStatus string) guided
 	fmt.Fprintf(deps.out, "\n\n    ⏳ The 5-minute wait ran out. Still syncing (block %d). Running in background.\n", last)
 	fmt.Fprintf(deps.out, "       Check: curl -s %s\n", displayStatus)
 	return guidedSyncResult{height: last}
+}
+
+// guidedStepTotal is the number of numbered steps shown: four, or three when
+// the funding step is skipped (gateway mode).
+func guidedStepTotal(deps guidedDeps) int {
+	if deps.stepTotal > 0 {
+		return deps.stepTotal
+	}
+	return 4
 }

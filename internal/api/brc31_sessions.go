@@ -11,11 +11,10 @@ import (
 )
 
 const (
-	defaultBRC31PendingSessionTTL    = 5 * time.Minute
-	defaultBRC31MaxSessions          = 100_000
-	defaultBRC31MaxSessionsPerSource = 10_000
-	brc31SourceBindingTTL            = time.Minute
-	brc31UnattributedSource          = "\x00unattributed"
+	defaultBRC31PendingSessionTTL = 5 * time.Minute
+	defaultBRC31MaxSessions       = 100_000
+	brc31SourceBindingTTL         = time.Minute
+	brc31UnattributedSource       = "\x00unattributed"
 )
 
 type brc31SessionState uint8
@@ -42,26 +41,33 @@ type brc31SessionLookup struct {
 // Each session counts against a source: the client key of the initial
 // handshake request that created it (bindInitialSource), or the one shared
 // unattributed source when that request had no per-client key. A source holds
-// at most maxSessionsPerSource sessions and the node at most maxSessions.
+// at most maxSessionsPerSource sessions and the node at most maxSessions. An
+// identity claimed by sessions' initial requests holds at most
+// maxSessionsPerIdentity.
 type brc31SessionManager struct {
-	inner                *auth.DefaultSessionManager
-	memberAllowed        map[string]struct{}
-	memberProofs         map[string]string
-	pendingTTL           time.Duration
-	maxSessions          int
-	maxSessionsPerSource int
+	inner                  *auth.DefaultSessionManager
+	memberAllowed          map[string]struct{}
+	memberProofs           map[string]string
+	pendingTTL             time.Duration
+	maxSessions            int
+	maxSessionsPerSource   int
+	maxSessionsPerIdentity int
 
-	mu             sync.RWMutex
-	sessions       map[string]*brc31SessionEntry
-	sources        map[string]*brc31SourceSessions
-	recent         list.List
-	oldest         brc31PendingHeap
-	bindings       map[string]*brc31SourceBinding
-	oldestBinding  brc31SourceBindingHeap
-	evictionVisits int64 // entries examined to choose a session to remove
-	stop           chan struct{}
-	done           chan struct{}
-	stopped        sync.Once
+	mu              sync.RWMutex
+	sessions        map[string]*brc31SessionEntry
+	sources         map[string]*brc31SourceSessions
+	largest         brc31SourceHeap // sources by sessions held
+	unprovenSources brc31SourceHeap // sources by unproven sessions held
+	seq             uint64
+	identities      map[string]*brc31IdentitySessions
+	recent          list.List
+	oldest          brc31PendingHeap
+	bindings        map[string]*brc31SourceBinding
+	oldestBinding   brc31SourceBindingHeap
+	evictionVisits  int64 // entries examined to choose a session to remove
+	stop            chan struct{}
+	done            chan struct{}
+	stopped         sync.Once
 }
 
 func (m *brc31SessionManager) managedSessionCopy(session *auth.PeerSession) *auth.PeerSession {
@@ -81,33 +87,40 @@ func (m *brc31SessionManager) setAllowedMembers(allowed []string) {
 	}
 }
 
-func newBRC31SessionManager(pendingTTL time.Duration, maxSessions int, perSource ...int) *brc31SessionManager {
+// newBRC31SessionManager builds the manager. The optional caps are the
+// per-source and then the per-identity session caps; one not given, or not
+// positive, takes its default (brc31DefaultPerSource, brc31DefaultPerIdentity).
+func newBRC31SessionManager(pendingTTL time.Duration, maxSessions int, caps ...int) *brc31SessionManager {
 	if pendingTTL <= 0 {
 		pendingTTL = defaultBRC31PendingSessionTTL
 	}
 	if maxSessions <= 0 {
 		maxSessions = defaultBRC31MaxSessions
 	}
-	maxPerSource := defaultBRC31MaxSessionsPerSource
-	if len(perSource) > 0 && perSource[0] > 0 {
-		maxPerSource = perSource[0]
+	maxPerSource := brc31DefaultPerSource(maxSessions)
+	if len(caps) > 0 && caps[0] > 0 {
+		maxPerSource = min(caps[0], maxSessions)
 	}
-	if maxPerSource > maxSessions {
-		maxPerSource = maxSessions
+	maxPerIdentity := brc31DefaultPerIdentity(maxSessions)
+	if len(caps) > 1 && caps[1] > 0 {
+		maxPerIdentity = min(caps[1], maxSessions)
 	}
 	m := &brc31SessionManager{
-		inner:                auth.NewSessionManager(),
-		pendingTTL:           pendingTTL,
-		maxSessions:          maxSessions,
-		maxSessionsPerSource: maxPerSource,
-		sessions:             make(map[string]*brc31SessionEntry),
-		memberAllowed:        make(map[string]struct{}),
-		memberProofs:         make(map[string]string),
-		sources:              make(map[string]*brc31SourceSessions),
-		bindings:             make(map[string]*brc31SourceBinding),
-		stop:                 make(chan struct{}),
-		done:                 make(chan struct{}),
+		inner:                  auth.NewSessionManager(),
+		pendingTTL:             pendingTTL,
+		maxSessions:            maxSessions,
+		maxSessionsPerSource:   maxPerSource,
+		maxSessionsPerIdentity: maxPerIdentity,
+		sessions:               make(map[string]*brc31SessionEntry),
+		memberAllowed:          make(map[string]struct{}),
+		memberProofs:           make(map[string]string),
+		sources:                make(map[string]*brc31SourceSessions),
+		identities:             make(map[string]*brc31IdentitySessions),
+		bindings:               make(map[string]*brc31SourceBinding),
+		stop:                   make(chan struct{}),
+		done:                   make(chan struct{}),
 	}
+	m.unprovenSources, m.largest = newBRC31SourceHeaps()
 	heap.Init(&m.oldest)
 	heap.Init(&m.oldestBinding)
 	go m.expirePendingSessions()
@@ -157,9 +170,12 @@ func (m *brc31SessionManager) updateLocked(managed *auth.PeerSession) {
 	entry.session = managed
 	// The SDK writes the session's identity before it calls UpdateSession, on
 	// this goroutine; keep the copy readers compare under mu.
-	entry.identity = brc31IdentityOf(managed)
+	m.moveIdentityLocked(entry, brc31IdentityOf(managed))
 	m.recent.MoveToFront(entry.recent)
 	entry.sourceIndex.recent.MoveToFront(entry.sourceRecent)
+	m.seq++
+	entry.touched = m.seq
+	m.sourceChangedLocked(entry.sourceIndex)
 	switch {
 	case managed.IsAuthenticated && entry.pending:
 		m.deletePendingLocked(entry)
@@ -209,7 +225,7 @@ func (m *brc31SessionManager) addLocked(session *auth.PeerSession, source string
 	}
 	index := m.sources[source]
 	if index == nil {
-		index = &brc31SourceSessions{}
+		index = &brc31SourceSessions{heapIndex: -1, unprovenHeapIndex: -1}
 		m.sources[source] = index
 	}
 	entry := &brc31SessionEntry{
@@ -219,10 +235,17 @@ func (m *brc31SessionManager) addLocked(session *auth.PeerSession, source string
 		source:       source,
 		sourceIndex:  index,
 		pendingIndex: -1,
+		seq:          m.seq + 1,
+		touched:      m.seq + 1,
+
+		identityHeapIndex: -1,
 	}
+	m.seq++
 	entry.recent = m.recent.PushFront(entry)
 	entry.sourceRecent = index.recent.PushFront(entry)
 	m.sessions[entry.nonce] = entry
+	entry.unprovenElem = index.unproven.PushBack(entry)
+	m.sourceChangedLocked(index)
 	if !session.IsAuthenticated {
 		m.addPendingLocked(entry)
 	}
@@ -250,9 +273,18 @@ func (m *brc31SessionManager) removeLocked(entry *brc31SessionEntry) {
 	}
 	m.recent.Remove(entry.recent)
 	entry.sourceIndex.recent.Remove(entry.sourceRecent)
-	if entry.sourceIndex.recent.Len() == 0 {
-		delete(m.sources, entry.source)
+	if entry.unprovenElem != nil {
+		entry.sourceIndex.unproven.Remove(entry.unprovenElem)
+		entry.unprovenElem = nil
 	}
+	if entry.sourceIndex.recent.Len() == 0 {
+		m.largest.remove(entry.sourceIndex)
+		m.unprovenSources.remove(entry.sourceIndex)
+		delete(m.sources, entry.source)
+	} else {
+		m.sourceChangedLocked(entry.sourceIndex)
+	}
+	m.detachIdentityLocked(entry)
 }
 
 func (m *brc31SessionManager) deletePendingLocked(entry *brc31SessionEntry) {

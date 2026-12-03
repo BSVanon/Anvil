@@ -31,6 +31,9 @@ type guidedDeps struct {
 	now      func() time.Time
 	terminal bool
 	maxWait  time.Duration
+	// stepTotal is how many numbered steps this install shows; 0 means the
+	// standard four. Gateway installs skip the funding step and show three.
+	stepTotal int
 }
 
 type guidedAnswers struct {
@@ -43,6 +46,13 @@ type guidedLayout struct {
 	statusURL, displayStatus string
 	apiBase, explorerHost    string
 	meshPort, apiPort        string
+	// explorerURL is the full explorer address, https when the node serves TLS;
+	// empty falls back to http on the API port.
+	explorerURL string
+	// nodeName is the name in the deployed config.
+	nodeName string
+	// nameFromEnv is true when the operator chose the name (ANVIL_NAME).
+	nameFromEnv bool
 }
 
 var openGuidedTerminal = func() (io.ReadWriteCloser, error) {
@@ -74,6 +84,9 @@ func cmdDeployGuided(options deployOptions) {
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
+	}
+	if answers.mode == "gateway" {
+		deps.stepTotal = 3
 	}
 	showInstallStart(deps)
 	deployOutput, err := runGuidedDeploy(options)
@@ -247,48 +260,19 @@ func loadGuidedLayout(configDir, gatewayAPIHost string) (guidedLayout, error) {
 		return guidedLayout{}, fmt.Errorf("deployed config has an invalid node.listen at %s", configPath)
 	}
 	addrs, _ := net.InterfaceAddrs()
+	explorerHost := resolveExplorerHost(gatewayAPIHost, effective.Node.PublicURL, addrs)
 	return guidedLayout{
 		configPath:    configPath,
 		envPath:       filepath.Join(filepath.Dir(configPath), "node-a.env"),
 		statusURL:     statusURL,
 		displayStatus: statusURL,
 		apiBase:       strings.TrimSuffix(statusURL, "/status"),
-		explorerHost:  resolveExplorerHost(gatewayAPIHost, effective.Node.PublicURL, addrs),
+		explorerHost:  explorerHost,
+		explorerURL:   guidedExplorerURL(effective, explorerHost, apiPort),
+		nodeName:      effective.Node.Name,
 		meshPort:      meshPort,
 		apiPort:       apiPort,
 	}, nil
-}
-
-func resolveExplorerHost(gatewayAPIHost, publicURL string, addrs []net.Addr) string {
-	if host := hostOnly(gatewayAPIHost); host != "" {
-		return host
-	}
-	if parsed, err := url.Parse(publicURL); err == nil && parsed.Hostname() != "" {
-		return parsed.Hostname()
-	}
-	for _, addr := range addrs {
-		ip, _, err := net.ParseCIDR(addr.String())
-		if err == nil && ip.IsGlobalUnicast() {
-			return ip.String()
-		}
-	}
-	return "<your-ip>"
-}
-
-func hostOnly(value string) string {
-	value = strings.TrimSpace(value)
-	if strings.Contains(value, "://") {
-		if parsed, err := url.Parse(value); err == nil {
-			return parsed.Hostname()
-		}
-	}
-	if host, _, err := net.SplitHostPort(value); err == nil {
-		return host
-	}
-	if net.ParseIP(strings.Trim(value, "[]")) != nil {
-		return strings.Trim(value, "[]")
-	}
-	return value
 }
 
 func listenPort(address string) (string, error) {
@@ -324,6 +308,7 @@ func showGuidedAfterDeploy(deps guidedDeps, a guidedAnswers, layout guidedLayout
 	}
 	sync := showHeaderProgress(deps, layout.statusURL, layout.displayStatus)
 	deps.sleep(2 * time.Second)
+	layout.nameFromEnv = a.name != ""
 	showFinal(deps, a.mode, layout, identity, address, sync)
 	return nil
 }

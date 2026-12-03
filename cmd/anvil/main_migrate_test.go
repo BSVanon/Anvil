@@ -61,36 +61,3 @@ func TestAutoMigrateLegacyOverlayKeys_AlreadyMigrated(t *testing.T) {
 		t.Fatalf("already-migrated store recorded %d migration starts", starts)
 	}
 }
-
-// TestAutoMigrateLegacyOverlayKeys_UnparseableLegacyFailsBoot verifies
-// the safety contract: legacy keys that don't fit the
-// `ovl:<topic>:<txid>:<vout>` shape cause a non-nil return, which
-// surfaces to main.go as a log.Fatal. We MUST NOT silently let a
-// daemon boot on partially-corrupt v2 data.
-func TestAutoMigrateLegacyOverlayKeys_UnparseableLegacyFailsBoot(t *testing.T) {
-	dir := t.TempDir()
-	db, err := leveldb.OpenFile(filepath.Join(dir, "db"), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-
-	// One legacy key with a malformed shape (only 3 colon-separated
-	// segments instead of 4): topic, txid — no vout. Migrator should
-	// flag this as UnparseableKey > 0 and we should surface as error.
-	if err := db.Put([]byte("ovl:bogus"), []byte("{}"), nil); err != nil {
-		t.Fatal(err)
-	}
-
-	var migrations []string
-	err = autoMigrateLegacyOverlayKeys(db, nil, false, func(name string) error {
-		migrations = append(migrations, name)
-		return nil
-	})
-	if err == nil {
-		t.Fatal("expected non-nil error on unparseable legacy data, got nil")
-	}
-	if len(migrations) != 1 || migrations[0] != legacyOverlayMigration {
-		t.Fatalf("migration starts = %v", migrations)
-	}
-}

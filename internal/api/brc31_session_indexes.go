@@ -22,11 +22,22 @@ type brc31SessionEntry struct {
 	recent        *list.Element
 	sourceRecent  *list.Element
 	sourcePending *list.Element
+
+	seq               uint64 // creation order
+	touched           uint64 // recency, from the same counter
+	proven            bool   // a signed message from the identity has verified through it
+	unprovenElem      *list.Element
+	identityIndex     *brc31IdentitySessions
+	identityHeapIndex int
 }
 
 type brc31SourceSessions struct {
-	recent  list.List
-	pending list.List
+	recent   list.List
+	pending  list.List
+	unproven list.List // sessions no signed message has verified through, oldest first
+
+	heapIndex         int // position in the manager's largest-source heap, -1 if none
+	unprovenHeapIndex int // position in its most-unproven-source heap, -1 if none
 }
 
 func entryFromElement(element *list.Element) *brc31SessionEntry {

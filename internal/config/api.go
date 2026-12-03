@@ -6,10 +6,10 @@ import (
 )
 
 const (
-	defaultBRC31CertificateWait      = 10 * time.Second
-	defaultBRC31PendingSessionTTL    = 5 * time.Minute
-	defaultBRC31MaxSessions          = 100_000
-	defaultBRC31MaxSessionsPerSource = 10_000
+	defaultBRC31CertificateWait        = 10 * time.Second
+	defaultBRC31PendingSessionTTL      = 5 * time.Minute
+	defaultBRC31MaxSessions            = 100_000
+	defaultBRC31MaxSessionsPerIdentity = 1_000
 )
 
 // BRC31CertificateWaitDuration returns the validated certificate-exchange
@@ -37,13 +37,28 @@ func (c APIConfig) BRC31MaxSessionsLimit() int {
 	return c.BRC31MaxSessions
 }
 
+// defaultBRC31MaxSessionsPerSource is a tenth of the node's session cap, at
+// least 1.
+func defaultBRC31MaxSessionsPerSource(maxSessions int) int {
+	return max(1, maxSessions/10)
+}
+
 // BRC31MaxSessionsPerSourceLimit returns the validated per-source session
-// cap. Unset, it is 10000, or api.brc31_max_sessions when that is smaller.
+// cap. Unset, it is a tenth of api.brc31_max_sessions (at least 1).
 func (c APIConfig) BRC31MaxSessionsPerSourceLimit() int {
 	if c.BRC31MaxPerSource <= 0 {
-		return min(defaultBRC31MaxSessionsPerSource, c.BRC31MaxSessionsLimit())
+		return defaultBRC31MaxSessionsPerSource(c.BRC31MaxSessionsLimit())
 	}
 	return c.BRC31MaxPerSource
+}
+
+// BRC31MaxSessionsPerIdentityLimit returns the validated per-identity session
+// cap. Unset, it is 1000, or api.brc31_max_sessions when that is smaller.
+func (c APIConfig) BRC31MaxSessionsPerIdentityLimit() int {
+	if c.BRC31MaxPerIdentity <= 0 {
+		return min(defaultBRC31MaxSessionsPerIdentity, c.BRC31MaxSessionsLimit())
+	}
+	return c.BRC31MaxPerIdentity
 }
 
 func finalizeAPI(c *APIConfig) error {
@@ -67,13 +82,19 @@ func finalizeAPI(c *APIConfig) error {
 	if c.BRC31MaxSessions < 1_000 || c.BRC31MaxSessions > 1_000_000 {
 		return fmt.Errorf("invalid api.brc31_max_sessions %d: must be from 1000 through 1000000", c.BRC31MaxSessions)
 	}
-	// An unset per-source cap follows a global cap set below its default, so
-	// setting only api.brc31_max_sessions stays valid.
+	// An unset per-source cap is a tenth of the global cap, which is at least
+	// 100 because the global cap is at least 1000.
 	if c.BRC31MaxPerSource == 0 {
-		c.BRC31MaxPerSource = min(defaultBRC31MaxSessionsPerSource, c.BRC31MaxSessions)
+		c.BRC31MaxPerSource = defaultBRC31MaxSessionsPerSource(c.BRC31MaxSessions)
 	}
 	if c.BRC31MaxPerSource < 100 || c.BRC31MaxPerSource > c.BRC31MaxSessions {
 		return fmt.Errorf("invalid api.brc31_max_sessions_per_source %d: must be from 100 through api.brc31_max_sessions (%d)", c.BRC31MaxPerSource, c.BRC31MaxSessions)
+	}
+	if c.BRC31MaxPerIdentity == 0 {
+		c.BRC31MaxPerIdentity = min(defaultBRC31MaxSessionsPerIdentity, c.BRC31MaxSessions)
+	}
+	if c.BRC31MaxPerIdentity < 10 || c.BRC31MaxPerIdentity > c.BRC31MaxSessions {
+		return fmt.Errorf("invalid api.brc31_max_sessions_per_identity %d: must be from 10 through api.brc31_max_sessions (%d)", c.BRC31MaxPerIdentity, c.BRC31MaxSessions)
 	}
 	return nil
 }

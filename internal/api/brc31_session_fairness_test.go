@@ -43,18 +43,30 @@ func TestBRC31SessionManagerEvictionWorkIsBounded(t *testing.T) {
 		{name: "oldest pending, many sources", pending: true, source: func(i int) string { return fmt.Sprintf("source-%d", i) }},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			manager := newBRC31SessionManager(time.Hour, capacity)
+			manager := newBRC31SessionManager(time.Hour, capacity, capacity)
 			t.Cleanup(manager.Close)
 			add := func(i int) *auth.PeerSession {
+				// One identity per session keeps the per-identity cap out of
+				// this test of the node-wide order.
+				key, err := ec.NewPrivateKey()
+				if err != nil {
+					t.Fatal(err)
+				}
 				session := &auth.PeerSession{
 					SessionNonce: fmt.Sprintf("session-%d", i), PeerNonce: fmt.Sprintf("peer-%d", i),
-					PeerIdentityKey: brc31FairnessIdentity, IsAuthenticated: !test.pending,
+					PeerIdentityKey: key.PubKey(), IsAuthenticated: !test.pending,
 				}
 				if source := test.source(i); source != "" {
 					manager.bindInitialSource(session.PeerIdentityKey, session.PeerNonce, source)
 				}
 				if err := manager.AddSession(session); err != nil {
 					t.Fatal(err)
+				}
+				// Pending sessions are unproven and leave oldest first. The
+				// others are proven by a verified message, so they leave by
+				// least recent use.
+				if !test.pending {
+					manager.proveSession(session.SessionNonce, brc31IdentityOf(session))
 				}
 				return session
 			}

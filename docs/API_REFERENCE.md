@@ -1118,18 +1118,33 @@ A go-sdk `AuthFetch` caller sees an authentication error with no response
 object and does not automatically start a new handshake.
 
 `api.brc31_max_sessions_per_source` caps the sessions one source holds. It
-defaults to `10000`, or to `api.brc31_max_sessions` when that is set lower,
-and may be set from `100` through `api.brc31_max_sessions`. A session's source
-is the client of the initial handshake request that created it, found as route
-admission finds it, including `api.trust_proxy` and `api.trust_proxy_hops`
-(IPv6 clients by their /64). At its cap, a source's new session removes that
-source's own oldest pending session, or otherwise its own least recently used
-session, never another source's. An initial request from a loopback, private
-or shared address with no trusted forwarded client cannot be told apart from
-other local clients, so its session counts against one shared unattributed
-source under the same cap. At `api.brc31_max_sessions` the node then removes
-the oldest pending session first, then the least recently used session, from
-any source, so another source's sessions can be removed there.
+defaults to a tenth of `api.brc31_max_sessions` (`10000` at the default
+`100000`), and may be set from `100` through `api.brc31_max_sessions`. A
+session's source is the client of the initial handshake request that created
+it, found as route admission finds it, including `api.trust_proxy` and
+`api.trust_proxy_hops` (IPv6 clients by their /64). At its cap, a source's new
+session removes that source's own oldest pending session, or otherwise its own
+least recently used session, never another source's. An initial request from a
+loopback, private or shared address with no trusted forwarded client cannot be
+told apart from other local clients, so its session counts against one shared
+unattributed source under the same cap. At `api.brc31_max_sessions` the node
+removes the oldest unproven session of the source holding the most unproven
+sessions, and only when no unproven session exists the least recently used
+session of the largest source, so a client that fills its own source with
+unproven sessions cannot push out proven sessions or those of a smaller
+source.
+
+`api.brc31_max_sessions_per_identity` caps the proven sessions one identity key
+holds (default `1000`, or `api.brc31_max_sessions` when that is lower; range
+`10` through `api.brc31_max_sessions`; a negative value is refused at load).
+The identity in an initial handshake request is unsigned, so any client can
+claim any identity, and a claim proves nothing. A session is proven once a
+signed message from its identity has verified through it. Only proven sessions
+count toward the cap; an unproven claim never counts and never removes a
+proven session. A session proven over the cap removes that identity's oldest
+proven session (by creation), never the session just proven and never another
+identity's. An app server that holds more proven sessions on one key raises
+this key.
 
 Behind a proxy that is not on this host's loopback, set `api.trust_proxy`
 (and `api.trust_proxy_hops` when there is more than one proxy). Without it the

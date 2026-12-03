@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/config"
@@ -39,6 +40,35 @@ type latestDiscoveryDeps struct {
 	chain  func() (autoLatestRelease, error)
 }
 
+// discoverySourceFailure is one release source's failure.
+type discoverySourceFailure struct {
+	source string
+	err    error
+}
+
+// discoverySourcesFailedError is returned when every release source failed. It
+// names each source and its reason, and unwraps to each source's error, so
+// errors.Is and errors.As still see them.
+type discoverySourcesFailedError struct {
+	failures []discoverySourceFailure
+}
+
+func (e *discoverySourcesFailedError) Error() string {
+	parts := make([]string, 0, len(e.failures))
+	for _, failure := range e.failures {
+		parts = append(parts, failure.source+": "+failure.err.Error())
+	}
+	return "every release source failed (" + strings.Join(parts, "; ") + ")"
+}
+
+func (e *discoverySourcesFailedError) Unwrap() []error {
+	errs := make([]error, 0, len(e.failures))
+	for _, failure := range e.failures {
+		errs = append(errs, failure.err)
+	}
+	return errs
+}
+
 func resolveByDiscovery(mode string, deps latestDiscoveryDeps) (autoLatestRelease, error) {
 	switch mode {
 	case config.UpgradeDiscoveryHosted:
@@ -46,11 +76,20 @@ func resolveByDiscovery(mode string, deps latestDiscoveryDeps) (autoLatestReleas
 	case config.UpgradeDiscoveryChain:
 		return deps.chain()
 	case config.UpgradeDiscoveryHostedThenChain:
-		release, err := deps.hosted()
-		if err == nil {
+		release, hostedErr := deps.hosted()
+		if hostedErr == nil {
 			return release, nil
 		}
-		return deps.chain()
+		release, chainErr := deps.chain()
+		if chainErr == nil {
+			return release, nil
+		}
+		// Keep what the chain lookup returned alongside its error (a status
+		// report), but name both sources: the hosted failure must not be
+		// hidden behind the chain's.
+		return release, &discoverySourcesFailedError{failures: []discoverySourceFailure{
+			{source: "hosted", err: hostedErr}, {source: "chain", err: chainErr},
+		}}
 	default:
 		return autoLatestRelease{}, errors.New("invalid upgrade discovery mode")
 	}

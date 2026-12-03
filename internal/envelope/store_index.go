@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"errors"
+	"log/slog"
 	"sort"
 	"strings"
 
@@ -116,10 +117,12 @@ func (s *Store) initializeDurableIndexes(migrationStarted func(string) error) er
 	batch := new(leveldb.Batch)
 	pending := 0
 	migrationRecorded := false
+	skipped := 0
 	iter := s.db.NewIterator(util.BytesPrefix(prefixDurable), nil)
 	for iter.Next() {
 		env, err := UnmarshalEnvelope(iter.Value())
 		if err != nil {
+			skipped++
 			continue
 		}
 		counts[env.Topic]++
@@ -164,6 +167,10 @@ func (s *Store) initializeDurableIndexes(migrationStarted func(string) error) er
 		if err := s.db.Put(durableIndexReady, []byte{1}, nil); err != nil {
 			return err
 		}
+	}
+
+	if skipped > 0 {
+		slog.Warn("envelope index initialization skipped unreadable records", "skipped_records", skipped)
 	}
 
 	s.publicMu.Lock()

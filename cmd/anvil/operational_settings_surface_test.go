@@ -30,7 +30,7 @@ func TestOperationalSettingsSurfaces(t *testing.T) {
 		"spent.request_gap": {`"200ms"`, `"99ms"`, `"61s"`}, "spent.backoff_max": {`"6s"`, `"4s"`, `"61m"`}, "spent.request_timeout": {`"2s"`, `"999ms"`, `"121s"`}, "spent.unconfirmed_ttl": {`"6s"`, `"4s"`, `"61m"`},
 		"broadcast.request_timeout": {`"2s"`, `"999ms"`, `"301s"`}, "broadcast.walk_timeout": {`"6s"`, `"4s"`, `"11m"`}, "broadcast.cooldown": {`"0s"`, `"-1s"`, `"61m"`},
 		"api.sse_heartbeat": {`"6s"`, `"4s"`, `"301s"`}, "api.proof_refresh_interval": {`"11s"`, `"9s"`, `"61m"`},
-		"api.brc31_certificate_wait": {`"2s"`, `"999ms"`, `"31s"`}, "api.brc31_pending_session_ttl": {`"2m"`, `"59s"`, `"61m"`}, "api.brc31_max_sessions": {`2000`, `999`, `1000001`}, "api.brc31_max_sessions_per_source": {`200`, `99`, `100001`},
+		"api.brc31_certificate_wait": {`"2s"`, `"999ms"`, `"31s"`}, "api.brc31_pending_session_ttl": {`"2m"`, `"59s"`, `"61m"`}, "api.brc31_max_sessions": {`2000`, `999`, `1000001`}, "api.brc31_max_sessions_per_source": {`200`, `99`, `100001`}, "api.brc31_max_sessions_per_identity": {`20`, `9`, `100001`},
 	}
 	for _, source := range []string{"whatsonchain", "bananablocks", "bitails"} {
 		prefix := "content_sources." + source + "."

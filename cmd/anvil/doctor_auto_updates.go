@@ -93,8 +93,7 @@ func doctorAutomaticUpdateReport(deps autoUpdateDeps) []doctorAutoCheck {
 	}
 	checks = append(checks, doctorAutoCheck{Name: "automatic-update generation", Healthy: caughtUp, Message: unhealthyMessage(caughtUp, "root observation has not caught up within two hours")})
 
-	agree := policiesAgree(candidates)
-	checks = append(checks, doctorAutoCheck{Name: "automatic-update node agreement", Healthy: agree, Message: unhealthyMessage(agree, "node desired-state files disagree")})
+	checks = append(checks, nodeAgreementChecks(candidates)...)
 	if message := automaticDropInsMessage(deps, judgments); message != "" {
 		checks = append(checks, doctorAutoCheck{Name: "automatic-update drop-ins", Notice: true, Message: message})
 	}
@@ -158,17 +157,50 @@ func unhealthyMessage(healthy bool, message string) string {
 	return message
 }
 
+// policiesAgree reports whether every node's desired state says the same
+// thing: the same on/off choice and the same delay. Generation and update time
+// differ whenever one node's file was written after another's, and do not
+// change what root applies.
 func policiesAgree(candidates []autoPolicyCandidate) bool {
 	if len(candidates) < 2 {
 		return true
 	}
 	first := candidates[0].Desired
 	for _, candidate := range candidates[1:] {
-		if candidate.Desired != first {
+		if candidate.Desired.Enabled != first.Enabled || candidate.Desired.DelaySeconds != first.DelaySeconds {
 			return false
 		}
 	}
 	return true
+}
+
+// filesIdentical reports whether every node's desired-state file holds the same
+// record, generation and update time included.
+func filesIdentical(candidates []autoPolicyCandidate) bool {
+	for _, candidate := range candidates[1:] {
+		if candidate.Desired != candidates[0].Desired {
+			return false
+		}
+	}
+	return true
+}
+
+// nodeAgreementChecks reports whether the nodes' desired-state files agree. A
+// disagreement on the on/off choice or the delay is an issue. Files that agree
+// on both but differ in generation or update time are only noted, neutrally.
+// Either way the node whose file is in effect is named: the newest file wins.
+func nodeAgreementChecks(candidates []autoPolicyCandidate) []doctorAutoCheck {
+	const name = "automatic-update node agreement"
+	if policiesAgree(candidates) {
+		check := doctorAutoCheck{Name: name, Healthy: true}
+		if len(candidates) < 2 || filesIdentical(candidates) {
+			return []doctorAutoCheck{check}
+		}
+		effective, _ := effectiveAutomaticPolicy(candidates)
+		return []doctorAutoCheck{check, {Name: name, Notice: true, Message: "node desired-state files differ in generation or update time but agree on enabled and delay; the file of " + effective.Target.Service + " is in effect (the newest file wins)"}}
+	}
+	effective, _ := effectiveAutomaticPolicy(candidates)
+	return []doctorAutoCheck{{Name: name, Message: "node desired-state files disagree on enabled or delay; the file of " + effective.Target.Service + " is in effect (the newest file wins); 'sudo anvil upgrade auto on' or 'off' writes every node"}}
 }
 
 func printDoctorAutomaticUpdateChecks(deps autoUpdateDeps, remediate bool) int {

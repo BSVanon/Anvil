@@ -4,9 +4,9 @@ import "fmt"
 
 func showIdentity(deps guidedDeps, envPath, identity string, unattended bool) {
 	clearGuidedScreen(deps)
-	fmt.Fprint(deps.out, `
+	fmt.Fprintf(deps.out, `
 
-  ━━━ STEP 2 of 4: Your Node Identity ━━━
+  ━━━ STEP 2 of %d: Your Node Identity ━━━
 
 
     ╔════════════════════════════════════════════════════╗
@@ -19,7 +19,7 @@ func showIdentity(deps guidedDeps, envPath, identity string, unattended bool) {
 
   Your private key (WIF) is saved on this server in:
 
-`)
+`, guidedStepTotal(deps))
 	fmt.Fprintf(deps.out, "    %s\n\n", envPath)
 	fmt.Fprint(deps.out, `  The node reads it from there on every start. To view it and save
   a copy somewhere safe (password manager or an offline note), run:

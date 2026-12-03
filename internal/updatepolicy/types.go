@@ -84,6 +84,10 @@ func ValidateDesired(d Desired, now time.Time) error {
 	return nil
 }
 
+// errParseDesired reports text that is not parseable JSON at all, such as a
+// file cut off after its opening brace.
+var errParseDesired = errors.New("desired state is not parseable JSON (parse error)")
+
 func ParseDesired(raw []byte, now time.Time) (Desired, error) {
 	var result Desired
 	decoder := json.NewDecoder(bytes.NewReader(raw))
@@ -95,8 +99,11 @@ func ParseDesired(raw []byte, now time.Time) (Desired, error) {
 	seen := make(map[string]bool, 4)
 	for decoder.More() {
 		keyToken, err := decoder.Token()
+		if err != nil {
+			return result, errParseDesired
+		}
 		key, ok := keyToken.(string)
-		if err != nil || !ok {
+		if !ok {
 			return result, errors.New("desired state has an invalid field name")
 		}
 		if seen[key] {
@@ -104,7 +111,10 @@ func ParseDesired(raw []byte, now time.Time) (Desired, error) {
 		}
 		seen[key] = true
 		var value json.RawMessage
-		if err := decoder.Decode(&value); err != nil || bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
+		if err := decoder.Decode(&value); err != nil {
+			return result, errParseDesired
+		}
+		if bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
 			return result, errors.New("desired state has an invalid field value")
 		}
 		switch key {

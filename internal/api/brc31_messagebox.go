@@ -95,7 +95,7 @@ func (s *sessionTokenStore) resolve(tok string, now time.Time) (string, bool) {
 func (s *Server) registerMessageboxBRC31() {
 	s.msgSessions = newSessionTokenStore(messageSessionTTL)
 	s.messageboxBRC31 = true
-	s.brc31Sessions = newBRC31SessionManager(s.brc31PendingTTL, s.brc31MaxSessions, s.brc31MaxPerSource)
+	s.brc31Sessions = newBRC31SessionManager(s.brc31PendingTTL, s.brc31MaxSessions, s.brc31MaxPerSource, s.brc31MaxPerIdentity)
 	s.brc31Sessions.setAllowedMembers(s.memberGASP.AllowedPeers)
 
 	authOptions := append(s.certificateAuthOptions(), middleware.WithAuthSessionManager(s.brc31Sessions))
@@ -118,8 +118,8 @@ func (s *Server) registerMessageboxBRC31() {
 		s.registerBRC31Route(sub, "GET /messages/home", http.HandlerFunc(s.handlePrivateHome))
 	}
 
-	authHandler := brc31CertificateWatchStatus(authMW.HTTPHandler(sub))
-	memberAuthHandler := brc31CertificateWatchStatus(memberAuthMW.HTTPHandler(sub))
+	authHandler := brc31CertificateWatchStatus(authMW.HTTPHandler(s.brc31Sessions.markVerified(sub)))
+	memberAuthHandler := brc31CertificateWatchStatus(memberAuthMW.HTTPHandler(s.brc31Sessions.markVerified(sub)))
 	bounded := s.boundBRC31Body(sub, authHandler)
 	memberBounded := s.boundBRC31Body(sub, memberAuthHandler)
 	wrapped := brc31CORS(messageboxRateLimit(s.messageboxLimiter, bounded))

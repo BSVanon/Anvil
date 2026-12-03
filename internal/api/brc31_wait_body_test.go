@@ -49,7 +49,7 @@ type brc31BodyWaitResult struct {
 func TestBRC31ParkedLargeBodiesHoldNoRouteGuardReservation(t *testing.T) {
 	const bodySize = maxMessageboxJSONBody
 	guard := routeguard.New(routeguard.MemoryBudget-routeguard.ExecAllowance, routeguard.CPUSlots, routeguard.JSONSlots, 3*time.Second)
-	manager := newBRC31SessionManager(time.Hour, 1_000)
+	manager := newBRC31SessionManager(time.Hour, 1_000, 1_000)
 	t.Cleanup(manager.Close)
 	srv := &Server{
 		brc31BodyGuard:   guard,

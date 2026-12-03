@@ -200,6 +200,7 @@ type APIConfig struct {
 	BRC31PendingSessionTTL string   `toml:"brc31_pending_session_ttl"`
 	BRC31MaxSessions       int      `toml:"brc31_max_sessions"`
 	BRC31MaxPerSource      int      `toml:"brc31_max_sessions_per_source"`
+	BRC31MaxPerIdentity    int      `toml:"brc31_max_sessions_per_identity"`
 	PaymentSatoshis        int      `toml:"payment_satoshis"` // default per-request price; 0 = free
 	// RequireMempool, X402ProofScheme, X402MintBurst, X402MintsPerMinute and
 	// NoncePoolSize named the deprecated X402-Proof scheme, removed in

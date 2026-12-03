@@ -67,14 +67,14 @@ func showNodeType(deps guidedDeps) {
 
 func showInstallStart(deps guidedDeps) {
 	clearGuidedScreen(deps)
-	fmt.Fprint(deps.out, `
+	fmt.Fprintf(deps.out, `
 
-  ━━━ STEP 1 of 4: Installing Anvil ━━━
+  ━━━ STEP 1 of %d: Installing Anvil ━━━
 
 
   Generating identity and configuring services...
 
-`)
+`, guidedStepTotal(deps))
 }
 
 func showInstallComplete(deps guidedDeps, configDir string) {

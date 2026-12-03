@@ -72,6 +72,7 @@ func (rt *nodeRuntime) wireAPI() {
 		BRC31PendingSessionTTL: cfg.API.BRC31PendingSessionTTLDuration(),
 		BRC31MaxSessions:       cfg.API.BRC31MaxSessionsLimit(),
 		BRC31MaxPerSource:      cfg.API.BRC31MaxSessionsPerSourceLimit(),
+		BRC31MaxPerIdentity:    cfg.API.BRC31MaxSessionsPerIdentityLimit(),
 		PaymentSatoshis:        paymentSatoshis,
 		PayeeScriptHex:         payeeScriptHex,
 		AllowPassthrough:       cfg.API.AppPayments.AllowPassthrough,

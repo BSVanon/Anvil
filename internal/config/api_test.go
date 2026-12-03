@@ -96,8 +96,8 @@ func TestBRC31SessionsPerSourceConfig(t *testing.T) {
 		valid bool
 	}{
 		{name: "default", toml: "", want: 10_000, valid: true},
-		{name: "unset follows a smaller global cap", toml: "brc31_max_sessions = 1000", want: 1_000, valid: true},
-		{name: "unset under a larger global cap", toml: "brc31_max_sessions = 1000000", want: 10_000, valid: true},
+		{name: "unset is a tenth of a smaller global cap", toml: "brc31_max_sessions = 1000", want: 100, valid: true},
+		{name: "unset is a tenth of a larger global cap", toml: "brc31_max_sessions = 1000000", want: 100_000, valid: true},
 		{name: "minimum", toml: "brc31_max_sessions = 1000\nbrc31_max_sessions_per_source = 100", want: 100, valid: true},
 		{name: "equal to the global cap", toml: "brc31_max_sessions = 1000000\nbrc31_max_sessions_per_source = 1000000", want: 1_000_000, valid: true},
 		{name: "below minimum", toml: "brc31_max_sessions = 1000\nbrc31_max_sessions_per_source = 99"},

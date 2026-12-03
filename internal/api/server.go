@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"log/slog"
@@ -110,6 +111,7 @@ type Server struct {
 	brc31PendingTTL      time.Duration           // lifetime of a certificate-pending session
 	brc31MaxSessions     int                     // total BRC-31 session bound
 	brc31MaxPerSource    int                     // BRC-31 session bound for one initial request source
+	brc31MaxPerIdentity  int                     // BRC-31 session bound for one claimed identity
 	gatewayStatsFn       func() map[string]int64 // optional: merged into GET /stats under "gateway" — see SetGatewayStats
 	messagingPolicy      MessagingPolicy         // see MessagingPolicy's doc comment
 	certificateGate      CertificateAdmission
@@ -145,6 +147,7 @@ type ServerConfig struct {
 	BRC31PendingSessionTTL time.Duration
 	BRC31MaxSessions       int
 	BRC31MaxPerSource      int
+	BRC31MaxPerIdentity    int
 	PaymentSatoshis        int
 	PayeeScriptHex         string
 	AllowPassthrough       bool
@@ -240,11 +243,10 @@ func NewServer(cfg ServerConfig) *Server {
 	}
 	maxSessionsPerSource := cfg.BRC31MaxPerSource
 	if maxSessionsPerSource <= 0 {
-		maxSessionsPerSource = defaultBRC31MaxSessionsPerSource
+		maxSessionsPerSource = brc31DefaultPerSource(maxSessions)
 	}
-	if maxSessionsPerSource > maxSessions {
-		maxSessionsPerSource = maxSessions
-	}
+	maxSessionsPerSource = min(maxSessionsPerSource, maxSessions)
+	maxSessionsPerIdentity := min(maxSessions, cmp.Or(cfg.BRC31MaxPerIdentity, brc31DefaultPerIdentity(maxSessions)))
 	publicationPolicy, bindPublicationPolicy := serverPublicationPolicy(cfg)
 	resolver := newTopicMonetizationResolver(cfg.EnvelopeStore, publicationPolicy)
 	pg := newServerPaymentGate(cfg, resolver)
@@ -282,6 +284,7 @@ func NewServer(cfg ServerConfig) *Server {
 		brc31PendingTTL:      pendingSessionTTL,
 		brc31MaxSessions:     maxSessions,
 		brc31MaxPerSource:    maxSessionsPerSource,
+		brc31MaxPerIdentity:  maxSessionsPerIdentity,
 		paymentGate:          pg,
 		tokenGate:            tg,
 		logger:               logger,

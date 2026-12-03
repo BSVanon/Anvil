@@ -430,7 +430,8 @@ trust_proxy = false               # set true behind nginx/caddy
 # brc31_certificate_wait = "10s"    # in-flight certificate wait; 1s through 30s
 # brc31_pending_session_ttl = "5m"  # incomplete certificate session lifetime; 1m through 1h
 # brc31_max_sessions = 100000        # retained BRC-31 sessions; 1000 through 1000000
-# brc31_max_sessions_per_source = 10000 # sessions one client may hold; 100 through brc31_max_sessions (default: the lower of 10000 and brc31_max_sessions)
+# brc31_max_sessions_per_source = 10000 # sessions one client may hold; 100 through brc31_max_sessions (default: a tenth of brc31_max_sessions)
+# brc31_max_sessions_per_identity = 1000 # proven sessions one identity may hold (a verified signed message proves a session; claims do not count); 10 through brc31_max_sessions (default: the lower of 1000 and brc31_max_sessions)
 # trust_proxy reads only X-Forwarded-For (not X-Real-IP or Forwarded); the
 # proxy must send that header. trust_proxy_hops counts entries from the
 # right: 1 for one proxy (the default). Behind a CDN plus a local proxy, set

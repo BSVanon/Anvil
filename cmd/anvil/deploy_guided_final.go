@@ -27,7 +27,7 @@ func showFinal(deps guidedDeps, mode string, layout guidedLayout, identity, addr
 
 
 `)
-	if address != "" {
+	if address != "" && mode != "gateway" {
 		fmt.Fprint(deps.out, `  LAST STEP: Claim your funds
 
   If you've already sent BSV to your address and it has
@@ -85,11 +85,14 @@ func showFinal(deps guidedDeps, mode string, layout guidedLayout, identity, addr
 
   RENAME YOUR NODE
 
-  Your node was auto-named from its identity key.
-  To give it a custom name:
-
 `)
-	fmt.Fprintf(deps.out, "    sudo sed -i 's|name = \"anvil-.*\"|name = \"my-node-name\"|' %s\n", layout.configPath)
+	if layout.nameFromEnv {
+		fmt.Fprintf(deps.out, "  Your node is named %q (set by ANVIL_NAME).\n", layout.nodeName)
+	} else {
+		fmt.Fprint(deps.out, "  Your node was auto-named from its identity key.\n")
+	}
+	fmt.Fprint(deps.out, "  To give it a different name:\n\n")
+	fmt.Fprintf(deps.out, "    sudo anvil config set -config %s --base 'node.name=\"<new name>\"'\n", layout.configPath)
 	fmt.Fprint(deps.out, `    sudo systemctl restart anvil-a
 
   ─────────────────────────────────────────────────────────
@@ -121,7 +124,11 @@ func showFinal(deps guidedDeps, mode string, layout guidedLayout, identity, addr
   Visit your node's explorer in a browser:
 
 `)
-	fmt.Fprintf(deps.out, "    http://%s/explorer\n\n", net.JoinHostPort(layout.explorerHost, layout.apiPort))
+	explorerURL := layout.explorerURL
+	if explorerURL == "" {
+		explorerURL = "http://" + net.JoinHostPort(layout.explorerHost, layout.apiPort) + "/explorer"
+	}
+	fmt.Fprintf(deps.out, "    %s\n\n", explorerURL)
 	fmt.Fprint(deps.out, "  To log in and manage your wallet from the Explorer:\n\n")
 	fmt.Fprintf(deps.out, "    sudo anvil token -config %s    → copy the token → paste in Explorer → Node Login\n\n\n", layout.configPath)
 	fmt.Fprintln(deps.out, "  Welcome to the Anvil mesh. ◆")

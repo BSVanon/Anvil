@@ -93,7 +93,7 @@ func TestBRC31PendingSessionExpires(t *testing.T) {
 }
 
 func TestBRC31AuthenticatedSessionSurvivesPendingEviction(t *testing.T) {
-	manager := newBRC31SessionManager(time.Hour, 3)
+	manager := newBRC31SessionManager(time.Hour, 3, 3)
 	t.Cleanup(manager.Close)
 	authenticated := &auth.PeerSession{SessionNonce: "authenticated", IsAuthenticated: true, LastUpdate: 1}
 	if err := manager.AddSession(authenticated); err != nil {
@@ -116,7 +116,7 @@ func TestBRC31AuthenticatedSessionSurvivesPendingEviction(t *testing.T) {
 }
 
 func TestBRC31SessionManagerDeletesPendingStateAndEvictsLRU(t *testing.T) {
-	manager := newBRC31SessionManager(time.Hour, 2)
+	manager := newBRC31SessionManager(time.Hour, 2, 2)
 	t.Cleanup(manager.Close)
 	pending := &auth.PeerSession{SessionNonce: "becomes-authenticated", LastUpdate: 1}
 	if err := manager.AddSession(pending); err != nil {
