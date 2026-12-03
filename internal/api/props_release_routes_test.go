@@ -100,7 +100,8 @@ func releaseRouteClasses() map[string]releaseRouteClass {
 	add(none, "GET /{$}", "GET /.well-known/x402", "GET /.well-known/x402-info",
 		"GET /.well-known/identity", "GET /app/{name}", "GET /explorer", "POST /quote", "OPTIONS /quote", "OPTIONS /data")
 	add(public, "GET /mesh/status", "GET /mesh/nodes", "GET /findHeaderHexForHeight",
-		"GET /findHeaderHexForBlockHash", "GET /getPresentHeight", "GET /chaintracks/v2/network",
+		"GET /findHeaderHexForBlockHash", "GET /getPresentHeight", "GET /getChain", "GET /getInfo",
+		"GET /findChainTipHeaderHex", "GET /findChainTipHashHex", "GET /getHeaders", "GET /chaintracks/v2/network",
 		"GET /chaintracks/v2/tip", "GET /chaintracks/v2/tip.bin", "GET /chaintracks/v2/tip/stream",
 		"GET /chaintracks/v2/reorg/stream", "GET /chaintracks/v2/height",
 		"GET /chaintracks/v2/header/height/{height}", "GET /chaintracks/v2/header/hash/{hash}",

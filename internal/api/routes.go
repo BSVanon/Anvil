@@ -22,6 +22,11 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /findHeaderHexForHeight", s.openPublic(s.handleFindHeaderHexForHeight))
 	s.mux.HandleFunc("GET /findHeaderHexForBlockHash", s.openPublic(s.handleFindHeaderHexForBlockHash))
 	s.mux.HandleFunc("GET /getPresentHeight", s.openPublic(s.handleGetPresentHeight))
+	s.mux.HandleFunc("GET /getChain", s.openPublic(s.handleGetChain))
+	s.mux.HandleFunc("GET /getInfo", s.openPublic(s.handleGetInfo))
+	s.mux.HandleFunc("GET /findChainTipHeaderHex", s.openPublic(s.handleFindChainTipHeaderHex))
+	s.mux.HandleFunc("GET /findChainTipHashHex", s.openPublic(s.handleFindChainTipHashHex))
+	s.mux.HandleFunc("GET /getHeaders", s.openPublic(s.handleGetHeadersHex))
 	// Chaintracks v2: the embeddable go-chaintracks route set
 	// (routes/fiber/routes.go) that an Arcade installation mounts at
 	// /chaintracks/v2 — the exact path Anvil uses — answering bare values

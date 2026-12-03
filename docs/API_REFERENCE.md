@@ -310,6 +310,11 @@ is refused with 413. IPv6 clients share a client key by `/64`.
 | `/getPresentHeight` | GET | No | Chaintracks-compatible current header height |
 | `/findHeaderHexForHeight?height=N` | GET | No | Chaintracks-compatible parsed header lookup by height |
 | `/findHeaderHexForBlockHash?hash=H` | GET | No | Chaintracks-compatible parsed header lookup by display-order block hash |
+| `/getChain` | GET | No | Chaintracks v1: `{status,value:"main"}` |
+| `/getInfo` | GET | No | Chaintracks v1: `{status,value:{chain,heightBulk,heightLive,storage,bulkIngestors,liveIngestors,packages}}` |
+| `/findChainTipHeaderHex` | GET | No | Chaintracks v1: tip header object (same shape as `/findHeaderHexForHeight`) |
+| `/findChainTipHashHex` | GET | No | Chaintracks v1: tip hash, display-order hex |
+| `/getHeaders?height=N&count=M` | GET | No | Chaintracks v1: concatenated 80-byte wire headers as one hex string; truncates at the tip, `count` clamped to 2000 |
 | `/content/{txid}_{vout}` | GET | No | Raw content from a transaction output |
 | `/content/{origin}?seq=N` | GET | No | Tracked origin spend sequence (`0` origin, every later location including plain transfers, `-1` current location) |
 | `/content/{outpoint}:N` | GET | No | Tracked spend sequence relative to the outpoint in the path |
@@ -415,6 +420,21 @@ location, content hash, expiry, and size. `ls_uhrp` accepts `uhrpUrl` in the
 forms `uhrp:<base58>`, `uhrp://<base58>`, `web+uhrp:<base58>`,
 `web+uhrp://<base58>`, `//<base58>`, or bare Base58Check; scheme matching is
 case-insensitive.
+
+### Input history (BRC-64) and needed inputs
+
+A declared topic opts into BRC-64 history with `admission.spent_inputs = "retain"`:
+the spent topical inputs are returned as `coinsToRetain` and stay queryable;
+`"remove"` (the default) returns them as `coinsRemoved`. Compiled-in topics
+forward both lists from their topic logic.
+
+Divergence: `IdentifyNeededInputs` always answers an empty list, for compiled-in
+and declared topics. The canonical engines call it only while syncing a
+transaction a topic did not admit, to ask the peer for extra ancestors
+(optional in the TypeScript `TopicManager`; the stock discovery topics also
+return none). Declared rules judge one transaction at a time and cannot name
+extra ancestors, so a topic that needs ancestor transactions to admit must
+receive them in the submitted BEEF.
 
 ## Wallet Endpoints (operator only)
 
