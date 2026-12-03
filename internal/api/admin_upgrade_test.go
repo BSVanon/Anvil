@@ -35,6 +35,9 @@ func TestAdminUpgradeGetPatchRoundTrip(t *testing.T) {
 	if patched.Code != http.StatusOK {
 		t.Fatalf("PATCH status=%d body=%s", patched.Code, patched.Body.String())
 	}
+	if got := patched.Header().Get("Automatic-Update-Effect"); got != upgradePatchAcceptedEffect {
+		t.Fatalf("PATCH effect header=%q", got)
+	}
 	got := tokenAdminRequest(srv, http.MethodGet, "/admin/upgrade", "token", "")
 	if got.Code != http.StatusOK {
 		t.Fatalf("GET status=%d body=%s", got.Code, got.Body.String())

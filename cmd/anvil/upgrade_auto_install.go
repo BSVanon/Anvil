@@ -20,6 +20,8 @@ type upgradeApplyOptions struct {
 	systemdDir       string
 	runningServices  func() ([]string, error)
 	result           *upgradeApplyResult
+	beforeInstall    func() error
+	commitInstall    func(func() error) error
 	mutationBoundary func(string)
 }
 
@@ -86,11 +88,27 @@ func applyVerifiedUpgrade(verifiedPath string, opts upgradeApplyOptions) (return
 	}
 
 	step("Installing binary")
-	result.installBegan = true
-	state, err := installUpgradeBinary(verifiedPath, opts.installDir, "/usr/local/bin/anvil")
+	if opts.beforeInstall != nil {
+		if err := opts.beforeInstall(); err != nil {
+			return err
+		}
+	}
+	prepared, err := prepareUpgradeBinary(verifiedPath, opts.installDir, "/usr/local/bin/anvil")
 	if err != nil {
 		return err
 	}
+	defer prepared.cleanup()
+	result.installBegan = true
+	if opts.commitInstall != nil {
+		err = opts.commitInstall(prepared.commit)
+	} else {
+		err = prepared.commit()
+	}
+	if err != nil {
+		return err
+	}
+	prepared.finishSymlink()
+	state := prepared.state
 	noteUpgradeMutation(opts.mutationBoundary, "binary_installed")
 	destBin, backupBin, backedUp := state.destination, state.backup, state.backupAvailable
 	ok("Binary installed: " + destBin)

@@ -23,11 +23,11 @@ import (
 // drop-ins from in each system unit directory, and the directory of each
 // reported drop-in. It reports false when any reported file or directory
 // cannot be read.
-func fingerprintNodeUnit(systemdDir, name, fragment string, dropIns []string) ([]updatepolicy.UnitFileFingerprint, []updatepolicy.UnitDropInDir, bool) {
+func fingerprintNodeUnit(systemdDir, name, fragment string, dropIns []string, daemonUID, daemonGID int) ([]updatepolicy.UnitFileFingerprint, []updatepolicy.UnitDropInDir, bool) {
 	ok := true
 	files := []updatepolicy.UnitFileFingerprint{}
 	for _, path := range append([]string{fragment}, dropIns...) {
-		fingerprint, err := updatepolicy.StatUnitFile(path)
+		fingerprint, err := updatepolicy.StatUnitFileForDaemon(path, daemonUID, daemonGID)
 		if err != nil || !filepath.IsAbs(path) || filepath.Clean(path) != path {
 			ok = false
 			continue
@@ -57,7 +57,10 @@ func fingerprintNodeUnit(systemdDir, name, fragment string, dropIns []string) ([
 		}
 		dirs = append(dirs, updatepolicy.UnitDropInDir{Path: path, Entries: entries})
 	}
-	return files, dirs, ok
+	if !ok {
+		return []updatepolicy.UnitFileFingerprint{}, []updatepolicy.UnitDropInDir{}, false
+	}
+	return files, dirs, true
 }
 
 // listDropInDir returns the sorted `.conf` names systemd would read from a

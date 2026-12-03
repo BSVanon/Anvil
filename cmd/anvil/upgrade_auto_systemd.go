@@ -27,16 +27,22 @@ const (
 //   - The scheduler service: who runs it and the command.
 //   - The scheduler timer: the unit it starts and when.
 var (
-	effectiveUnitProperties      = []string{"LoadState", "FragmentPath", "DropInPaths", "NeedDaemonReload", "UnitFileState"}
-	effectiveNodeMountProperties = []string{"BindPaths", "BindReadOnlyPaths", "RootDirectory", "RootImage", "TemporaryFileSystem", "MountImages"}
-	effectiveServiceProperties   = append(append(append([]string{}, effectiveUnitProperties...),
-		"User", "Group", "DynamicUser", "SupplementaryGroups", "ExecStart", "ExecStartEx", "ReadWritePaths"), effectiveNodeMountProperties...)
-	effectiveSchedulerProperties = append(append([]string{}, effectiveUnitProperties...), "User", "Group", "ExecStart", "ExecStartEx")
+	effectiveUnitProperties            = []string{"LoadState", "FragmentPath", "DropInPaths", "NeedDaemonReload", "UnitFileState"}
+	effectiveNodeMountProperties       = []string{"BindPaths", "BindReadOnlyPaths", "RootDirectory", "RootImage", "TemporaryFileSystem", "MountImages"}
+	effectiveServiceBaselineProperties = []string{
+		"User", "Group", "DynamicUser", "SupplementaryGroups", "WorkingDirectory",
+		"ProtectSystem", "ProtectHome", "NoNewPrivileges", "PrivateTmp",
+		"AmbientCapabilities", "CapabilityBoundingSet", "ExecStart", "ExecStartEx",
+		"ExecStartPre", "ExecStartPost", "EnvironmentFiles", "StateDirectory", "ExtensionDirectories", "ReadWritePaths",
+	}
+	effectiveServiceProperties = append(append(append([]string{}, effectiveUnitProperties...),
+		effectiveServiceBaselineProperties...), effectiveNodeMountProperties...)
+	effectiveSchedulerProperties = append(append([]string{}, effectiveUnitProperties...), append(effectiveServiceBaselineProperties, effectiveNodeMountProperties...)...)
 	effectiveTimerProperties     = append(append([]string{}, effectiveUnitProperties...), "Unit", "TimersCalendar", "TimersMonotonic")
 
 	// Repeatable properties print one line per entry. With --all, an empty
 	// property prints one empty line, which proves that systemd returned it.
-	repeatableUnitProperties = []string{"ExecStart", "ExecStartEx", "TimersCalendar", "TimersMonotonic"}
+	repeatableUnitProperties = []string{"ExecStart", "ExecStartEx", "ExecStartPre", "ExecStartPost", "EnvironmentFiles", "TimersCalendar", "TimersMonotonic"}
 )
 
 func effectivePropertiesFor(unit string) []string {
@@ -52,22 +58,34 @@ func effectivePropertiesFor(unit string) []string {
 type systemdShowRunner func(context.Context, ...string) ([]byte, error)
 
 type effectiveUnit struct {
-	LoadState           string
-	FragmentPath        string
-	DropInPaths         string
-	NeedDaemonReload    string
-	UnitFileState       string
-	User                string
-	Group               string
-	DynamicUser         string
-	SupplementaryGroups string
-	ReadWritePaths      string
-	Unit                string
-	ExecStart           []string
-	ExecStartEx         []string
-	TimersCalendar      []string
-	TimersMonotonic     []string
-	Mounts              map[string]string
+	LoadState             string
+	FragmentPath          string
+	DropInPaths           string
+	NeedDaemonReload      string
+	UnitFileState         string
+	User                  string
+	Group                 string
+	DynamicUser           string
+	SupplementaryGroups   string
+	WorkingDirectory      string
+	ProtectSystem         string
+	ProtectHome           string
+	NoNewPrivileges       string
+	PrivateTmp            string
+	AmbientCapabilities   string
+	CapabilityBoundingSet string
+	ReadWritePaths        string
+	StateDirectory        string
+	ExtensionDirectories  string
+	Unit                  string
+	ExecStart             []string
+	ExecStartEx           []string
+	ExecStartPre          []string
+	ExecStartPost         []string
+	EnvironmentFiles      []string
+	TimersCalendar        []string
+	TimersMonotonic       []string
+	Mounts                map[string]string
 }
 
 var (
@@ -139,8 +157,12 @@ func parseEffectiveUnit(raw []byte, properties []string) (effectiveUnit, error) 
 		LoadState: values["LoadState"], FragmentPath: values["FragmentPath"], DropInPaths: values["DropInPaths"],
 		NeedDaemonReload: values["NeedDaemonReload"], UnitFileState: values["UnitFileState"],
 		User: values["User"], Group: values["Group"], DynamicUser: values["DynamicUser"],
-		SupplementaryGroups: values["SupplementaryGroups"], ReadWritePaths: values["ReadWritePaths"], Unit: values["Unit"],
+		SupplementaryGroups: values["SupplementaryGroups"], WorkingDirectory: values["WorkingDirectory"],
+		ProtectSystem: values["ProtectSystem"], ProtectHome: values["ProtectHome"], NoNewPrivileges: values["NoNewPrivileges"],
+		PrivateTmp: values["PrivateTmp"], AmbientCapabilities: values["AmbientCapabilities"], CapabilityBoundingSet: values["CapabilityBoundingSet"],
+		ReadWritePaths: values["ReadWritePaths"], StateDirectory: values["StateDirectory"], ExtensionDirectories: values["ExtensionDirectories"], Unit: values["Unit"],
 		ExecStart: lists["ExecStart"], ExecStartEx: lists["ExecStartEx"],
+		ExecStartPre: lists["ExecStartPre"], ExecStartPost: lists["ExecStartPost"], EnvironmentFiles: lists["EnvironmentFiles"],
 		TimersCalendar: lists["TimersCalendar"], TimersMonotonic: lists["TimersMonotonic"],
 		Mounts: make(map[string]string),
 	}

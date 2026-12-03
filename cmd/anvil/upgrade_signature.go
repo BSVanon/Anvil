@@ -271,10 +271,17 @@ type upgradeInstallState struct {
 	backupAvailable bool
 }
 
-func installUpgradeBinary(source, installDir, symlinkPath string) (upgradeInstallState, error) {
+type preparedUpgradeBinary struct {
+	state       upgradeInstallState
+	commit      func() error
+	cleanup     func()
+	symlinkPath string
+}
+
+func prepareUpgradeBinary(source, installDir, symlinkPath string) (preparedUpgradeBinary, error) {
 	destination := filepath.Join(installDir, "anvil")
 	if err := os.MkdirAll(installDir, 0755); err != nil {
-		return upgradeInstallState{}, fmt.Errorf("create install dir: %w", err)
+		return preparedUpgradeBinary{}, fmt.Errorf("create install dir: %w", err)
 	}
 	backup := destination + ".bak"
 	backedUp := false
@@ -285,23 +292,44 @@ func installUpgradeBinary(source, installDir, symlinkPath string) (upgradeInstal
 			backedUp = true
 		}
 	}
-	staging := destination + ".new"
-	if err := copyFileE(source, staging, 0755); err != nil {
-		return upgradeInstallState{}, fmt.Errorf("write staging binary failed: %w", err)
+	verified, err := os.Open(source)
+	if err != nil {
+		return preparedUpgradeBinary{}, fmt.Errorf("open verified binary: %w", err)
 	}
-	if err := os.Rename(staging, destination); err != nil {
-		_ = os.Remove(staging)
-		return upgradeInstallState{}, fmt.Errorf("atomic rename failed: %w", err)
+	commit, cleanup, err := prepareAtomicReplaceReader(destination, verified, 0755, nil)
+	closeErr := verified.Close()
+	if err != nil {
+		return preparedUpgradeBinary{}, fmt.Errorf("write staging binary failed: %w", err)
 	}
-	if symlinkPath != "" {
-		tmp := symlinkPath + ".new"
-		_ = os.Remove(tmp)
-		if err := os.Symlink(destination, tmp); err != nil {
+	if closeErr != nil {
+		cleanup()
+		return preparedUpgradeBinary{}, fmt.Errorf("close verified binary: %w", closeErr)
+	}
+	return preparedUpgradeBinary{
+		state:       upgradeInstallState{destination: destination, backup: backup, backupAvailable: backedUp},
+		commit:      commit,
+		cleanup:     cleanup,
+		symlinkPath: symlinkPath,
+	}, nil
+}
+
+func (prepared preparedUpgradeBinary) finishSymlink() {
+	if prepared.symlinkPath != "" {
+		if err := atomicReplaceSymlink(prepared.symlinkPath, prepared.state.destination); err != nil {
 			fmt.Printf("    WARNING: symlink create failed: %v\n", err)
-		} else if err := os.Rename(tmp, symlinkPath); err != nil {
-			_ = os.Remove(tmp)
-			fmt.Printf("    WARNING: symlink rename failed: %v\n", err)
 		}
 	}
-	return upgradeInstallState{destination: destination, backup: backup, backupAvailable: backedUp}, nil
+}
+
+func installUpgradeBinary(source, installDir, symlinkPath string) (upgradeInstallState, error) {
+	prepared, err := prepareUpgradeBinary(source, installDir, symlinkPath)
+	if err != nil {
+		return upgradeInstallState{}, err
+	}
+	defer prepared.cleanup()
+	if err := prepared.commit(); err != nil {
+		return upgradeInstallState{}, err
+	}
+	prepared.finishSymlink()
+	return prepared.state, nil
 }

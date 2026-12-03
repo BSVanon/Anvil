@@ -20,6 +20,8 @@ const (
 	maxAutoUpdateDelay     = 720 * time.Hour
 )
 
+var errAutomaticPolicyDisabled = errors.New("automatic-update policy is off")
+
 type autoUpdatePaths struct {
 	systemdDir   string
 	statePath    string
@@ -55,13 +57,15 @@ type autoUpdateDeps struct {
 	resolveConfig    func(autoServiceTarget) (autoLatestRelease, error)
 	inspect          func(releaseTarget) error
 	preflight        func() error
-	upgrade          func(releaseTarget, bool, func() error, func(string)) (upgradeApplyResult, error)
+	upgrade          func(releaseTarget, bool, func() error, func(func() error) error, func(string)) (upgradeApplyResult, error)
 	lock             func(string) (func(), bool, error)
 	systemctl        func(...string) (string, error)
 	unitInfo         func(string) (effectiveUnit, error)
+	lookupUser       func(string) (int, int, error)
 	hasKeys          func() error
 	owner            func(string) error
 	writeState       func(string, autoUpdateState, updatepolicy.RootScope) error
+	commitInstall    func(func() error) error
 	mutationBoundary func(string)
 	discoveryStatus  string
 	discoveryPartial bool
@@ -104,9 +108,9 @@ func productionAutoUpdateDeps() autoUpdateDeps {
 		preflight: func() error {
 			return automaticUpgradePreflight("/etc/systemd/system", strictRunningAnvilServices)
 		},
-		upgrade: func(target releaseTarget, allowUnsigned bool, beforeApply func() error, boundary func(string)) (upgradeApplyResult, error) {
+		upgrade: func(target releaseTarget, allowUnsigned bool, beforeApply func() error, commitInstall func(func() error) error, boundary func(string)) (upgradeApplyResult, error) {
 			if target.manifestTxid != "" {
-				return installAutomaticChainRelease(target, beforeApply, boundary)
+				return installAutomaticChainRelease(target, beforeApply, commitInstall, boundary)
 			}
 			step("Downloading and verifying release")
 			var applied upgradeApplyResult
@@ -114,13 +118,10 @@ func productionAutoUpdateDeps() autoUpdateDeps {
 				ok(fmt.Sprintf("Downloaded %s (%.1f MB)", target.tag, float64(verified.size)/(1024*1024)))
 				ok("Release signature verified: " + publicKeyHex(verified.signer))
 				ok("SHA256 verified: " + verified.sha256[:16] + "...")
-				if err := beforeApply(); err != nil {
-					return err
-				}
 				return applyVerifiedUpgrade(verified.tempPath, upgradeApplyOptions{
 					current: anvilversion.Version, target: target.tag, installDir: "/opt/anvil", healthTimeout: 300 * time.Second,
 					automatic: true, systemdDir: "/etc/systemd/system", runningServices: strictRunningAnvilServices,
-					result: &applied, mutationBoundary: boundary,
+					result: &applied, beforeInstall: beforeApply, commitInstall: commitInstall, mutationBoundary: boundary,
 				})
 			})
 			return applied, err
@@ -133,6 +134,7 @@ func productionAutoUpdateDeps() autoUpdateDeps {
 		unitInfo: func(unit string) (effectiveUnit, error) {
 			return queryEffectiveUnit(unit, runSystemdShow)
 		},
+		lookupUser: lookupUnitUser,
 		hasKeys: func() error {
 			keys, err := anvilrelease.TrustedKeys()
 			if err != nil {
@@ -180,7 +182,7 @@ func runAutomaticUpdate(delay time.Duration, deps autoUpdateDeps) autoRunResult 
 		return autoRunResult{Result: "busy", Message: "another anvil upgrade is running"}
 	}
 	defer unlock()
-	state, err := readAutoUpdateState(deps.paths.statePath)
+	state, err := readAutoUpdateState(deps.paths.statePath, deps.scope)
 	if err != nil {
 		return autoRunResult{Result: "needs_attention", Message: err.Error() + "; the state may hide an interrupted upgrade"}
 	}
@@ -197,7 +199,7 @@ func runAutomaticUpdate(delay time.Duration, deps autoUpdateDeps) autoRunResult 
 	if state.NeedsAttention != nil {
 		return finishAutoRun(&state, autoRunResult{
 			Result:  "needs_attention",
-			Message: state.NeedsAttention.Reason + "; run 'sudo anvil upgrade auto on' after correcting it",
+			Message: "a previous installation needs attention; run 'sudo anvil upgrade auto on' after correcting it",
 		}, deps.now().UTC(), deps, false)
 	}
 
@@ -299,7 +301,7 @@ func runAutomaticUpdate(delay time.Duration, deps autoUpdateDeps) autoRunResult 
 		installingWritten = true
 		return nil
 	}
-	applied, err := deps.upgrade(release.Target, false, beforeApply, deps.mutationBoundary)
+	applied, err := deps.upgrade(release.Target, false, beforeApply, deps.commitInstall, deps.mutationBoundary)
 	if err == nil && !installingWritten {
 		return failAutoRun(&state, tag, "installer did not record installation in progress", deps)
 	}
@@ -307,6 +309,10 @@ func runAutomaticUpdate(delay time.Duration, deps autoUpdateDeps) autoRunResult 
 		state.Installing = nil
 	}
 	if err != nil {
+		if errors.Is(err, errAutomaticPolicyDisabled) {
+			state.Failure = nil
+			return finishAutoRun(&state, autoRunResult{Result: "disabled", Message: "automatic updates were disabled before binary replacement"}, deps.now().UTC(), deps, false)
+		}
 		var binaryErr *newBinaryCheckError
 		var rollbackErr *cleanRollbackError
 		switch {
@@ -320,7 +326,7 @@ func runAutomaticUpdate(delay time.Duration, deps autoUpdateDeps) autoRunResult 
 			return finishAutoRun(&state, autoRunResult{Result: "skipped", Release: tag, Message: err.Error()}, deps.now().UTC(), deps, installingWritten)
 		case installingWritten || applied.installBegan:
 			eventAt := deps.now().UTC()
-			state.NeedsAttention = &autoNeedsAttention{Reason: err.Error(), At: formatAutoTime(eventAt)}
+			state.NeedsAttention = &autoNeedsAttention{Reason: "installation_needs_attention", At: formatAutoTime(eventAt)}
 			return finishAutoRun(&state, autoRunResult{Result: "needs_attention", Release: tag, Message: err.Error()}, eventAt, deps, true)
 		default:
 			return failAutoRun(&state, tag, err.Error(), deps)
@@ -337,61 +343,4 @@ func runAutomaticUpdate(delay time.Duration, deps autoUpdateDeps) autoRunResult 
 	eventAt := deps.now().UTC()
 	state.LastInstalled = &autoLastInstalled{Release: tag, At: formatAutoTime(eventAt)}
 	return finishAutoRun(&state, autoRunResult{Result: result, Release: tag, Message: message}, eventAt, deps, true)
-}
-
-func failAutoRun(state *autoUpdateState, release, message string, deps autoUpdateDeps) autoRunResult {
-	eventAt := deps.now().UTC()
-	count := 1
-	if state.Failure != nil && state.Failure.Release == release {
-		count = state.Failure.Count + 1
-	}
-	hours := 24
-	if count <= 5 {
-		hours = 1 << (count - 1)
-	}
-	if hours > 24 {
-		hours = 24
-	}
-	state.Failure = &autoFailureState{Release: release, Count: count, NextTryAt: formatAutoTime(eventAt.Add(time.Duration(hours) * time.Hour))}
-	return finishAutoRun(state, autoRunResult{Result: "failed", Release: release, Message: message}, eventAt, deps, false)
-}
-
-func finishAutoRun(state *autoUpdateState, result autoRunResult, eventAt time.Time, deps autoUpdateDeps, installationStarted bool) autoRunResult {
-	if result.DiscoveryConfigStatus == "" {
-		result.DiscoveryConfigStatus = deps.discoveryStatus
-	}
-	if !result.DiscoveryIncomplete {
-		result.DiscoveryIncomplete = deps.discoveryPartial
-		result.DiscoveryBound = deps.discoveryBound
-	}
-	if result.DiscoveryIncomplete {
-		bound := result.DiscoveryBound
-		if bound == "" {
-			bound = "unknown_bound"
-		}
-		result.DiscoveryBound = bound
-		result.Message += "; chain discovery scan incomplete at " + bound
-	}
-	var eligible *string
-	if result.EligibleAt != nil {
-		formatted := formatAutoTime(*result.EligibleAt)
-		eligible = &formatted
-	}
-	state.LastRun = &autoLastRun{At: formatAutoTime(eventAt), Result: result.Result, Release: result.Release, EligibleAt: eligible, Message: result.Message, DiscoveryConfigStatus: result.DiscoveryConfigStatus, DiscoveryIncomplete: result.DiscoveryIncomplete, DiscoveryBound: result.DiscoveryBound}
-	if err := writeAutoState(deps, *state); err != nil {
-		message := result.Message + "; persist automatic-update outcome: " + err.Error()
-		if installationStarted {
-			return autoRunResult{Result: "needs_attention", Release: result.Release, Message: message, DiscoveryConfigStatus: result.DiscoveryConfigStatus, DiscoveryIncomplete: result.DiscoveryIncomplete, DiscoveryBound: result.DiscoveryBound}
-		}
-		return autoRunResult{Result: "failed", Release: result.Release, Message: message, DiscoveryConfigStatus: result.DiscoveryConfigStatus, DiscoveryIncomplete: result.DiscoveryIncomplete, DiscoveryBound: result.DiscoveryBound}
-	}
-	return result
-}
-
-func writeAutoState(deps autoUpdateDeps, state autoUpdateState) error {
-	writer := deps.writeState
-	if writer == nil {
-		writer = writeAutoUpdateState
-	}
-	return writer(deps.paths.statePath, state, deps.scope)
 }

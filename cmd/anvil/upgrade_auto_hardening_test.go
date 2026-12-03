@@ -98,6 +98,40 @@ func TestReviewDropInAddedDuringRootCheckIsNotRecordedAsRecognized(t *testing.T)
 			t.Fatalf("judgments=%+v err=%v", judgments, err)
 		}
 	})
+	t.Run("complete second result changes user", func(t *testing.T) {
+		deps, _, _ := automaticTestDeps(t)
+		fake := newFakeSystemd(deps.paths.systemdDir)
+		calls := 0
+		deps.unitInfo = func(unit string) (effectiveUnit, error) {
+			calls++
+			if calls == 2 {
+				fake.running[unit] = map[string]string{"User": "root"}
+			}
+			return fake.unitInfo(unit)
+		}
+		judgments, err := judgeNodeUnits(deps)
+		if err != nil || len(judgments) != 1 || judgments[0].Reason != "User" {
+			t.Fatalf("judgments=%+v err=%v", judgments, err)
+		}
+	})
+	t.Run("drop-in snapshot repeats after second result", func(t *testing.T) {
+		deps, _, _ := automaticTestDeps(t)
+		deps = rootedSystemdDeps(t, deps)
+		fake := newFakeSystemd(deps.paths.systemdDir)
+		calls := 0
+		deps.unitInfo = func(unit string) (effectiveUnit, error) {
+			info, err := fake.unitInfo(unit)
+			calls++
+			if calls == 2 {
+				writeDropIn(t, deps.scope.Path, "etc/systemd/system/anvil-a.service.d", "after-show.conf", "[Service]\nUser=root\n")
+			}
+			return info, err
+		}
+		judgments, err := judgeNodeUnits(deps)
+		if err != nil || len(judgments) != 1 || judgments[0].Reason != nodeReasonFiles {
+			t.Fatalf("judgments=%+v err=%v", judgments, err)
+		}
+	})
 }
 
 func TestReviewInvalidSiblingDoesNotCreateRollbackEvidence(t *testing.T) {

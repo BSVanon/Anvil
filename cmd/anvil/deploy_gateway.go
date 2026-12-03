@@ -273,6 +273,7 @@ func deployAnyNode(mode, node, configDir, dataDir, installDir, seedPeer, nodeNam
 const (
 	gatewayCapabilityAmbient      = "AmbientCapabilities=CAP_NET_BIND_SERVICE"
 	gatewayCapabilityBoundingSet  = "CapabilityBoundingSet=CAP_NET_BIND_SERVICE"
+	gatewayCapabilityReset        = "CapabilityBoundingSet="
 	gatewayCapabilityInsertAnchor = "LimitNOFILE=65536"
 	// gatewayCapabilityInsertBlock is what goes right after one, exact
 	// occurrence of gatewayCapabilityInsertAnchor — see

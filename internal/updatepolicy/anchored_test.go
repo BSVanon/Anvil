@@ -44,6 +44,9 @@ func TestRootDesiredOperationsRefuseLinkedDataDirectoryOrParent(t *testing.T) {
 			if _, reason, err := scope.ReadDesired(dataDir, os.Geteuid(), now); reason != ReasonUnsafe || !errors.Is(err, ErrUnsafeDataDirectory) {
 				t.Fatalf("read reason=%s err=%v", reason, err)
 			}
+			if unlock, err := scope.LockDesired(dataDir, os.Geteuid()); unlock != nil || !errors.Is(err, ErrUnsafeDataDirectory) {
+				t.Fatalf("lock unlock=%v err=%v", unlock != nil, err)
+			}
 			if err := scope.WriteDesired(dataDir, desired, os.Geteuid(), os.Getegid(), now); !errors.Is(err, ErrUnsafeDataDirectory) {
 				t.Fatalf("root write err=%v", err)
 			}
@@ -55,6 +58,27 @@ func TestRootDesiredOperationsRefuseLinkedDataDirectoryOrParent(t *testing.T) {
 				t.Fatalf("linked target changed: %v", err)
 			}
 		})
+	}
+}
+
+func TestRootDesiredLockRefusesBusyDataDirectory(t *testing.T) {
+	root := secureTestRoot(t)
+	dataDir := filepath.Join(root, "data")
+	if err := os.Mkdir(dataDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	dir, err := os.Open(dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dir.Close()
+	if err := unix.Flock(int(dir.Fd()), unix.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+	defer unix.Flock(int(dir.Fd()), unix.LOCK_UN)
+	unlock, err := (RootScope{Path: root, UID: os.Geteuid()}).LockDesired(dataDir, os.Geteuid())
+	if unlock != nil || !errors.Is(err, ErrDataDirectoryBusy) {
+		t.Fatalf("unlock=%v err=%v", unlock != nil, err)
 	}
 }
 
@@ -79,7 +103,11 @@ func TestRootDesiredWriteRefusesWritableDataDirectoryOrAncestor(t *testing.T) {
 				t.Fatal(err)
 			}
 			now := time.Now().UTC().Truncate(time.Second)
-			err := (RootScope{Path: root, UID: os.Geteuid()}).WriteDesired(dataDir, Desired{DelaySeconds: 1, Generation: 1, UpdatedAt: now.Unix()}, os.Geteuid(), os.Getegid(), now)
+			scope := RootScope{Path: root, UID: os.Geteuid()}
+			if unlock, err := scope.LockDesired(dataDir, os.Geteuid()); unlock != nil || !errors.Is(err, ErrUnsafeDataDirectory) {
+				t.Fatalf("lock unlock=%v err=%v", unlock != nil, err)
+			}
+			err := scope.WriteDesired(dataDir, Desired{DelaySeconds: 1, Generation: 1, UpdatedAt: now.Unix()}, os.Geteuid(), os.Getegid(), now)
 			if !errors.Is(err, ErrUnsafeDataDirectory) {
 				t.Fatalf("err=%v", err)
 			}

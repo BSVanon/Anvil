@@ -5,7 +5,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"net/http"
 	"os"
@@ -194,26 +193,7 @@ func atomicCopyFile(src, dst string, perm os.FileMode) error {
 	}
 	defer in.Close()
 
-	staging := dst + ".new"
-	_ = os.Remove(staging) // clean up any prior failed attempt
-	out, err := os.OpenFile(staging, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, perm)
-	if err != nil {
-		return fmt.Errorf("create staging binary: %w", err)
-	}
-	if _, err := io.Copy(out, in); err != nil {
-		_ = out.Close()
-		_ = os.Remove(staging)
-		return fmt.Errorf("write staging binary: %w", err)
-	}
-	if err := out.Close(); err != nil {
-		_ = os.Remove(staging)
-		return fmt.Errorf("close staging binary: %w", err)
-	}
-	if err := os.Rename(staging, dst); err != nil {
-		_ = os.Remove(staging)
-		return fmt.Errorf("atomic rename staging over dst: %w", err)
-	}
-	return nil
+	return atomicReplaceReader(dst, in, perm, nil)
 }
 
 func chownRecursive(path, username string) error {

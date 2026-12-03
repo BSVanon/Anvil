@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -75,6 +76,25 @@ func inspectEffectiveUnit(deps autoUpdateDeps, name string) (inspectedUnit, erro
 	case info.LoadState == "not-found" && info.FragmentPath == "":
 		unit.state = effectiveUnitStale
 	}
+	if unit.state == effectiveUnitTrusted {
+		dropIns := strings.Fields(info.DropInPaths)
+		files, dirs, filesOK := fingerprintNodeUnit(deps.paths.systemdDir, name, expected, dropIns, deps.scope.UID, -1)
+		after, afterErr := deps.unitInfo(name)
+		if afterErr != nil {
+			unit.state, unit.differs = effectiveUnitDiffers, nodeReasonRecheck
+			return unit, nil
+		}
+		if property := effectiveUnitDifference(info, after); property != "" {
+			unit.state, unit.differs = effectiveUnitDiffers, property
+			return unit, nil
+		}
+		afterDropIns := strings.Fields(after.DropInPaths)
+		afterFiles, afterDirs, afterOK := fingerprintNodeUnit(deps.paths.systemdDir, name, expected, afterDropIns, deps.scope.UID, -1)
+		if !filesOK || !afterOK || !dropInPathsMatchSnapshot(dropIns, dirs) || !dropInPathsMatchSnapshot(afterDropIns, afterDirs) ||
+			!slices.Equal(files, afterFiles) || !dropInSnapshotsEqual(dirs, afterDirs) {
+			unit.state, unit.differs = effectiveUnitDiffers, nodeReasonRecheck
+		}
+	}
 	return unit, nil
 }
 
@@ -85,7 +105,7 @@ func inspectEffectiveUnit(deps autoUpdateDeps, name string) (inspectedUnit, erro
 func schedulerValuesDiffer(name string, raw []byte, info effectiveUnit) string {
 	switch name {
 	case autoServiceName:
-		if _, legacy := legacyServiceDelay(raw); string(raw) != renderAutoService() && !legacy {
+		if _, legacy := legacyServiceDelay(raw); !currentAutoServiceShape(raw) && !legacy {
 			return ""
 		}
 		var commands []execCommand
@@ -101,8 +121,43 @@ func schedulerValuesDiffer(name string, raw []byte, info effectiveUnit) string {
 			return "User"
 		case strings.TrimSpace(info.Group) != "":
 			return "Group"
+		case strings.TrimSpace(info.DynamicUser) != "no":
+			return "DynamicUser"
+		case strings.TrimSpace(info.SupplementaryGroups) != "":
+			return "SupplementaryGroups"
+		case strings.TrimSpace(info.WorkingDirectory) != "":
+			return "WorkingDirectory"
+		case strings.TrimSpace(info.ProtectSystem) != "no":
+			return "ProtectSystem"
+		case !schedulerTighteningAllowed(info.ProtectHome):
+			return "ProtectHome"
+		case !schedulerTighteningAllowed(info.NoNewPrivileges):
+			return "NoNewPrivileges"
+		case !schedulerTighteningAllowed(info.PrivateTmp):
+			return "PrivateTmp"
+		case strings.TrimSpace(info.AmbientCapabilities) != "":
+			return "AmbientCapabilities"
+		case strings.TrimSpace(info.CapabilityBoundingSet) != "":
+			return "CapabilityBoundingSet"
 		case !execEntriesMatch(info.ExecStart, info.ExecStartEx, commands):
 			return "ExecStart"
+		case len(info.ExecStartPre) != 0:
+			return "ExecStartPre"
+		case len(info.ExecStartPost) != 0:
+			return "ExecStartPost"
+		case len(info.EnvironmentFiles) != 0:
+			return "EnvironmentFiles"
+		case strings.TrimSpace(info.StateDirectory) != "":
+			return "StateDirectory"
+		case strings.TrimSpace(info.ExtensionDirectories) != "":
+			return "ExtensionDirectories"
+		case strings.TrimSpace(info.ReadWritePaths) != "":
+			return "ReadWritePaths"
+		}
+		for _, property := range effectiveNodeMountProperties {
+			if strings.TrimSpace(info.Mounts[property]) != "" {
+				return property
+			}
 		}
 	case autoTimerName:
 		if string(raw) != renderAutoTimer() {
@@ -119,6 +174,11 @@ func schedulerValuesDiffer(name string, raw []byte, info effectiveUnit) string {
 		}
 	}
 	return ""
+}
+
+func schedulerTighteningAllowed(value string) bool {
+	value = strings.TrimSpace(value)
+	return value == "no" || value == "yes"
 }
 
 // hourlyCalendarPrefix is how systemd prints the rendered OnCalendar=hourly.
@@ -219,7 +279,7 @@ func automaticUnitsReplaceable(service, timer inspectedUnit) error {
 	if message := automaticUnitTrustMessage(autoTimerName, timer); message != "" {
 		return errors.New(message)
 	}
-	if raw := service.fileRaw(); raw != nil && string(raw) != renderAutoService() {
+	if raw := service.fileRaw(); raw != nil && !currentAutoServiceShape(raw) {
 		if _, legacy := legacyServiceDelay(raw); !legacy {
 			return errors.New(automaticUnitForeignMessage(autoServiceName))
 		}

@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/user"
 	"path/filepath"
 	"testing"
 	"time"
@@ -40,21 +39,29 @@ func automaticTestDeps(t *testing.T) (autoUpdateDeps, *autoLatestRelease, *time.
 			return *release, nil
 		},
 		inspect: func(releaseTarget) error { return nil },
-		upgrade: func(_ releaseTarget, _ bool, before func() error, _ func(string)) (upgradeApplyResult, error) {
-			return upgradeApplyResult{}, before()
+		upgrade: func(_ releaseTarget, _ bool, before func() error, commit func(func() error) error, _ func(string)) (upgradeApplyResult, error) {
+			if err := before(); err != nil {
+				return upgradeApplyResult{}, err
+			}
+			if commit != nil {
+				return upgradeApplyResult{}, commit(func() error { return nil })
+			}
+			return upgradeApplyResult{}, nil
 		},
 		lock:      func(string) (func(), bool, error) { return func() {}, true, nil },
 		systemctl: func(...string) (string, error) { return "", nil },
 		hasKeys:   func() error { return nil },
 		owner:     nil,
+		lookupUser: func(name string) (int, int, error) {
+			if name != "anvil" {
+				return 0, 0, fmt.Errorf("unexpected unit user %q", name)
+			}
+			return os.Geteuid(), os.Getegid(), nil
+		},
 	}
 	if err := writeAutoUpdateState(deps.paths.statePath, autoUpdateState{
 		FirstSeen: autoFirstSeen{release.Target.tag: release.PublishedAt},
 	}, deps.scope); err != nil {
-		t.Fatal(err)
-	}
-	account, err := user.Current()
-	if err != nil {
 		t.Fatal(err)
 	}
 	dataDir := filepath.Join(root, "data")
@@ -64,8 +71,7 @@ func automaticTestDeps(t *testing.T) (autoUpdateDeps, *autoLatestRelease, *time.
 	if err := os.MkdirAll(deps.paths.systemdDir, 0755); err != nil {
 		t.Fatal(err)
 	}
-	configPath := filepath.Join(root, "node.toml")
-	unit := fmt.Sprintf("[Service]\nUser=%s\nReadWritePaths=%s\nExecStart=/opt/anvil/anvil -config %s\n", account.Username, dataDir, configPath)
+	unit := renderUnit("a", root, dataDir, "/opt/anvil")
 	if err := os.WriteFile(filepath.Join(deps.paths.systemdDir, "anvil-a.service"), []byte(unit), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +92,7 @@ func TestAutomaticVersionEligibility(t *testing.T) {
 			deps, release, _ := automaticTestDeps(t)
 			deps.current, release.Target.tag = tt.current, tt.latest
 			called := false
-			deps.upgrade = func(_ releaseTarget, _ bool, before func() error, _ func(string)) (upgradeApplyResult, error) {
+			deps.upgrade = func(_ releaseTarget, _ bool, before func() error, _ func(func() error) error, _ func(string)) (upgradeApplyResult, error) {
 				called = true
 				return upgradeApplyResult{}, before()
 			}
@@ -158,7 +164,7 @@ func TestAutomaticSignaturePrecheckFailuresDoNotDownloadBinary(t *testing.T) {
 			deps, _, _ := automaticTestDeps(t)
 			deps.inspect = func(releaseTarget) error { return signatureErr }
 			downloaded := false
-			deps.upgrade = func(releaseTarget, bool, func() error, func(string)) (upgradeApplyResult, error) {
+			deps.upgrade = func(releaseTarget, bool, func() error, func(func() error) error, func(string)) (upgradeApplyResult, error) {
 				downloaded = true
 				return upgradeApplyResult{}, nil
 			}
@@ -175,7 +181,7 @@ func TestAutomaticPinsExactTagAndDisallowsUnsigned(t *testing.T) {
 	var inspected, installed string
 	allowUnsigned := true
 	deps.inspect = func(target releaseTarget) error { inspected = target.tag; return nil }
-	deps.upgrade = func(target releaseTarget, allow bool, before func() error, _ func(string)) (upgradeApplyResult, error) {
+	deps.upgrade = func(target releaseTarget, allow bool, before func() error, _ func(func() error) error, _ func(string)) (upgradeApplyResult, error) {
 		installed, allowUnsigned = target.tag, allow
 		return upgradeApplyResult{}, before()
 	}
@@ -206,7 +212,7 @@ func TestAutomaticSkipListPersistsUntilNewerLatest(t *testing.T) {
 		t.Fatal(err)
 	}
 	called := 0
-	deps.upgrade = func(_ releaseTarget, _ bool, before func() error, _ func(string)) (upgradeApplyResult, error) {
+	deps.upgrade = func(_ releaseTarget, _ bool, before func() error, _ func(func() error) error, _ func(string)) (upgradeApplyResult, error) {
 		called++
 		return upgradeApplyResult{}, before()
 	}
@@ -239,7 +245,7 @@ func TestAutomaticOutcomeClasses(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			deps, _, _ := automaticTestDeps(t)
-			deps.upgrade = func(_ releaseTarget, _ bool, before func() error, _ func(string)) (upgradeApplyResult, error) {
+			deps.upgrade = func(_ releaseTarget, _ bool, before func() error, _ func(func() error) error, _ func(string)) (upgradeApplyResult, error) {
 				result, err := tt.run()
 				var binaryErr *newBinaryCheckError
 				var rollbackErr *cleanRollbackError
@@ -260,7 +266,7 @@ func TestAutomaticOutcomeClasses(t *testing.T) {
 func TestCleanRollbackReleaseIsRememberedAndNotRetried(t *testing.T) {
 	deps, _, _ := automaticTestDeps(t)
 	calls := 0
-	deps.upgrade = func(_ releaseTarget, _ bool, before func() error, _ func(string)) (upgradeApplyResult, error) {
+	deps.upgrade = func(_ releaseTarget, _ bool, before func() error, _ func(func() error) error, _ func(string)) (upgradeApplyResult, error) {
 		calls++
 		if err := before(); err != nil {
 			return upgradeApplyResult{}, err
@@ -281,7 +287,7 @@ func TestCleanRollbackReleaseIsRememberedAndNotRetried(t *testing.T) {
 
 func TestNeedsAttentionBlocksUntilAutoOn(t *testing.T) {
 	deps, _, _ := automaticTestDeps(t)
-	deps.upgrade = func(_ releaseTarget, _ bool, before func() error, _ func(string)) (upgradeApplyResult, error) {
+	deps.upgrade = func(_ releaseTarget, _ bool, before func() error, _ func(func() error) error, _ func(string)) (upgradeApplyResult, error) {
 		if err := before(); err != nil {
 			return upgradeApplyResult{}, err
 		}
@@ -300,7 +306,7 @@ func TestNeedsAttentionBlocksUntilAutoOn(t *testing.T) {
 		now := deps.now()
 		return autoLatestRelease{Target: releaseTarget{tag: "v3.7.2"}, PublishedAt: formatAutoTime(now.Add(-25 * time.Hour)), ServerDate: now}, nil
 	}
-	deps.upgrade = func(_ releaseTarget, _ bool, before func() error, _ func(string)) (upgradeApplyResult, error) {
+	deps.upgrade = func(_ releaseTarget, _ bool, before func() error, _ func(func() error) error, _ func(string)) (upgradeApplyResult, error) {
 		return upgradeApplyResult{}, before()
 	}
 	seedAutoFirstSeen(t, deps, "v3.7.2", deps.now().Add(-25*time.Hour))
@@ -315,7 +321,7 @@ func TestNeedsAttentionBlocksUntilAutoOn(t *testing.T) {
 func TestAutomaticFailureBackoffTimingsAndNewReleaseReset(t *testing.T) {
 	deps, release, now := automaticTestDeps(t)
 	deps.now = func() time.Time { return *now }
-	deps.upgrade = func(releaseTarget, bool, func() error, func(string)) (upgradeApplyResult, error) {
+	deps.upgrade = func(releaseTarget, bool, func() error, func(func() error) error, func(string)) (upgradeApplyResult, error) {
 		return upgradeApplyResult{}, errors.New("download failed")
 	}
 	wants := []time.Duration{time.Hour, 2 * time.Hour, 4 * time.Hour, 8 * time.Hour, 16 * time.Hour, 24 * time.Hour}
@@ -341,7 +347,7 @@ func TestAutomaticFailureBackoffTimingsAndNewReleaseReset(t *testing.T) {
 		*now = next
 	}
 	release.Target.tag = "v3.7.2"
-	deps.upgrade = func(_ releaseTarget, _ bool, before func() error, _ func(string)) (upgradeApplyResult, error) {
+	deps.upgrade = func(_ releaseTarget, _ bool, before func() error, _ func(func() error) error, _ func(string)) (upgradeApplyResult, error) {
 		return upgradeApplyResult{}, before()
 	}
 	seedAutoFirstSeen(t, deps, release.Target.tag, deps.now().Add(-25*time.Hour))

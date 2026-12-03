@@ -139,6 +139,63 @@ func TestFreshPartialInstallKeepsValidPolicyAndWritesMissingNodeOff(t *testing.T
 	}
 }
 
+func TestMigrationCurrentTimerWithoutServiceKeepsAPIOff(t *testing.T) {
+	deps, _, now := automaticTestDeps(t)
+	targets, _, err := scanRootAutoServiceTargets(deps)
+	if err != nil || len(targets) != 1 {
+		t.Fatalf("targets=%+v err=%v", targets, err)
+	}
+	want := updatepolicy.Desired{Enabled: false, DelaySeconds: 71, Generation: 9, UpdatedAt: now.Unix()}
+	writeTargetDesired(t, targets[0], want)
+	if err := os.WriteFile(filepath.Join(deps.paths.systemdDir, autoTimerName), []byte(renderAutoTimer()), 0644); err != nil {
+		t.Fatal(err)
+	}
+	deps.systemctl = enabledTimerSystemctl
+	if err := migrateAutomaticUpdates(deps, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := onlyDesiredPolicy(t, deps); got != want {
+		t.Fatalf("desired=%+v want=%+v", got, want)
+	}
+}
+
+func TestReupgradeAfterOlderOffAndNewNodeUsesInstallMarkerToWriteAllOff(t *testing.T) {
+	deps, _, now := automaticTestDeps(t)
+	dataB := filepath.Join(deps.scope.Path, "data-b")
+	addAutoTestUnit(t, deps.paths.systemdDir, "anvil-b", dataB)
+	targets, _, err := scanRootAutoServiceTargets(deps)
+	if err != nil || len(targets) != 2 {
+		t.Fatalf("targets=%+v err=%v", targets, err)
+	}
+	for _, target := range targets {
+		writeTargetDesired(t, target, updatepolicy.Desired{Enabled: true, DelaySeconds: 123, Generation: 7, UpdatedAt: now.Unix()})
+	}
+	if err := installAutomaticUpdateUnits(deps); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{autoServiceName, autoTimerName} {
+		if err := os.Remove(filepath.Join(deps.paths.systemdDir, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dataC := filepath.Join(deps.scope.Path, "data-c")
+	addAutoTestUnit(t, deps.paths.systemdDir, "anvil-c", dataC)
+	*now = now.Add(time.Hour)
+	report, err := migrateAutomaticUpdatesReport(deps, nil)
+	if err != nil || !report.RecordedOff {
+		t.Fatalf("report=%+v err=%v", report, err)
+	}
+	candidates, reasons := readAutomaticPolicies(deps)
+	if len(candidates) != 3 {
+		t.Fatalf("candidates=%+v reasons=%v", candidates, reasons)
+	}
+	for _, candidate := range candidates {
+		if candidate.Desired.Enabled || candidate.Desired.UpdatedAt <= now.Add(-time.Hour).Unix() {
+			t.Fatalf("%s desired=%+v", candidate.Target.Service, candidate.Desired)
+		}
+	}
+}
+
 func TestMigrationLeavesInvalidAndUnsafeDesiredFilesUnchanged(t *testing.T) {
 	for _, mode := range []os.FileMode{0600, 0666} {
 		t.Run(mode.String(), func(t *testing.T) {

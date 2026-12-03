@@ -37,6 +37,24 @@ func (scope RootScope) ReadDesired(dataDir string, ownerUID int, now time.Time) 
 	return readDesiredAt(dir, ownerUID, scope.UID, now)
 }
 
+// LockDesired takes the same per-data-directory advisory lock as
+// UpdateDesired. The directory is opened through RootScope's anchored,
+// no-follow ownership and mode checks before the lock can be acquired.
+func (scope RootScope) LockDesired(dataDir string, ownerUID int) (func(), error) {
+	dir, err := openScopedDir(scope, dataDir, ownerUID, false)
+	if err != nil {
+		return nil, ErrUnsafeDataDirectory
+	}
+	if err := lockDataDirUntil(dir, time.Now()); err != nil {
+		dir.Close()
+		return nil, err
+	}
+	return func() {
+		unlockDataDir(dir)
+		dir.Close()
+	}, nil
+}
+
 // WriteDesired is the root-side writer. It uses one anchored directory
 // descriptor for locking, cleanup, creation, rename, and directory sync.
 func (scope RootScope) WriteDesired(dataDir string, desired Desired, uid, _ int, now time.Time) error {
@@ -155,4 +173,10 @@ func (scope RootScope) WriteRootFile(path string, raw []byte, mode os.FileMode) 
 	}
 	defer dir.Close()
 	return atomicWriteAt(dir, name, ".status-", raw, mode, scope.UID, -1)
+}
+
+// ReadRootFile reads one bounded root-owned regular file without following
+// links anywhere below the configured root scope.
+func (scope RootScope) ReadRootFile(path string, limit int64) ([]byte, error) {
+	return readRootFile(scope, path, limit)
 }

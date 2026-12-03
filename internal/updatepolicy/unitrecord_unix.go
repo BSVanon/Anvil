@@ -7,7 +7,8 @@ import (
 	"errors"
 	"io"
 	"os"
-	"syscall"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -78,15 +79,83 @@ func (scope RootScope) ReadUnitRecord(dataDir string, ownerUID int) (UnitRecord,
 // StatUnitFile fingerprints a unit file as the path resolves, the way
 // systemd reads it.
 func StatUnitFile(path string) (UnitFileFingerprint, error) {
-	info, err := os.Stat(path)
+	return statUnitFileNoLinks(path, -1, -1)
+}
+
+// StatUnitFileForDaemon fingerprints a unit file only when the daemon account
+// could read the same regular file directly.
+func StatUnitFileForDaemon(path string, daemonUID, daemonGID int) (UnitFileFingerprint, error) {
+	return statUnitFileNoLinks(path, daemonUID, daemonGID)
+}
+
+func statUnitFileNoLinks(path string, daemonUID, daemonGID int) (fingerprint UnitFileFingerprint, returnErr error) {
+	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
+		return fingerprint, ErrUnsafeDataDirectory
+	}
+	fd, err := unix.Open(string(filepath.Separator), unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {
-		return UnitFileFingerprint{}, err
+		return fingerprint, err
 	}
-	stat, ok := info.Sys().(*syscall.Stat_t)
-	if !ok {
-		return UnitFileFingerprint{}, ErrUnsupportedSystem
+	defer func() {
+		if fd >= 0 {
+			_ = unix.Close(fd)
+		}
+	}()
+	if daemonUID >= 0 && !directorySearchableBy(fd, daemonUID, daemonGID) {
+		return fingerprint, ErrUnsafeDataDirectory
 	}
-	return UnitFileFingerprint{
-		Path: path, Device: uint64(stat.Dev), Inode: uint64(stat.Ino), Size: info.Size(), MtimeNs: info.ModTime().UnixNano(),
-	}, nil
+	parts := strings.Split(strings.TrimPrefix(path, string(filepath.Separator)), string(filepath.Separator))
+	for index, part := range parts {
+		flags := unix.O_RDONLY | unix.O_NOFOLLOW | unix.O_CLOEXEC
+		if index < len(parts)-1 {
+			flags |= unix.O_DIRECTORY
+		} else {
+			flags |= unix.O_NONBLOCK
+		}
+		next, openErr := unix.Openat(fd, part, flags, 0)
+		if openErr != nil {
+			return fingerprint, openErr
+		}
+		_ = unix.Close(fd)
+		fd = next
+		if index < len(parts)-1 && daemonUID >= 0 && !directorySearchableBy(fd, daemonUID, daemonGID) {
+			return fingerprint, ErrUnsafeDataDirectory
+		}
+	}
+	var stat unix.Stat_t
+	if err := unix.Fstat(fd, &stat); err != nil || stat.Mode&unix.S_IFMT != unix.S_IFREG || stat.Nlink != 1 ||
+		(daemonUID >= 0 && !permissionBitFor(uint32(stat.Uid), uint32(stat.Gid), os.FileMode(stat.Mode).Perm(), daemonUID, daemonGID, 0400, 0040, 0004)) {
+		return fingerprint, ErrUnsafeDataDirectory
+	}
+	file := os.NewFile(uintptr(fd), path)
+	info, err := file.Stat()
+	closeErr := file.Close()
+	fd = -1
+	if err != nil {
+		return fingerprint, err
+	}
+	if closeErr != nil {
+		return fingerprint, closeErr
+	}
+	return UnitFileFingerprint{Path: path, Device: uint64(stat.Dev), Inode: uint64(stat.Ino), Size: info.Size(), MtimeNs: info.ModTime().UnixNano()}, nil
+}
+
+func directorySearchableBy(fd, uid, gid int) bool {
+	if uid == 0 {
+		return true
+	}
+	var stat unix.Stat_t
+	return unix.Fstat(fd, &stat) == nil && stat.Mode&unix.S_IFMT == unix.S_IFDIR &&
+		permissionBitFor(uint32(stat.Uid), uint32(stat.Gid), os.FileMode(stat.Mode).Perm(), uid, gid, 0100, 0010, 0001)
+}
+
+func permissionBitFor(ownerUID, ownerGID uint32, mode os.FileMode, uid, gid int, owner, group, other os.FileMode) bool {
+	switch {
+	case int(ownerUID) == uid:
+		return mode&owner != 0
+	case int(ownerGID) == gid:
+		return mode&group != 0
+	default:
+		return mode&other != 0
+	}
 }

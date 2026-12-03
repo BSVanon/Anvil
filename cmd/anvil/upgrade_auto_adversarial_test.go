@@ -22,7 +22,7 @@ func TestPostInstallStateWriteFailureNeedsAttentionAndKeepsMarker(t *testing.T) 
 		}
 		return writeAutoUpdateState(path, state, scope)
 	}
-	deps.upgrade = func(_ releaseTarget, _ bool, before func() error, _ func(string)) (upgradeApplyResult, error) {
+	deps.upgrade = func(_ releaseTarget, _ bool, before func() error, _ func(func() error) error, _ func(string)) (upgradeApplyResult, error) {
 		if err := before(); err != nil {
 			return upgradeApplyResult{}, err
 		}
@@ -62,7 +62,7 @@ func TestTerminalWriteFailureNeedsAttentionForEveryPostApplyOutcome(t *testing.T
 				}
 				return writeAutoUpdateState(path, state, scope)
 			}
-			deps.upgrade = func(_ releaseTarget, _ bool, before func() error, _ func(string)) (upgradeApplyResult, error) {
+			deps.upgrade = func(_ releaseTarget, _ bool, before func() error, _ func(func() error) error, _ func(string)) (upgradeApplyResult, error) {
 				if err := before(); err != nil {
 					return upgradeApplyResult{}, err
 				}
@@ -84,7 +84,7 @@ func TestInstallingMarkerWriteFailurePreventsMutation(t *testing.T) {
 	deps, _, _ := automaticTestDeps(t)
 	deps.writeState = func(string, autoUpdateState, updatepolicy.RootScope) error { return errors.New("disk full") }
 	mutated := false
-	deps.upgrade = func(_ releaseTarget, _ bool, before func() error, _ func(string)) (upgradeApplyResult, error) {
+	deps.upgrade = func(_ releaseTarget, _ bool, before func() error, _ func(func() error) error, _ func(string)) (upgradeApplyResult, error) {
 		if err := before(); err != nil {
 			return upgradeApplyResult{}, err
 		}
@@ -141,7 +141,7 @@ func TestInterruptedMutationBoundariesLeaveMarkerForNextRun(t *testing.T) {
 					panic("simulated process death")
 				}
 			}
-			deps.upgrade = func(_ releaseTarget, _ bool, before func() error, stop func(string)) (upgradeApplyResult, error) {
+			deps.upgrade = func(_ releaseTarget, _ bool, before func() error, _ func(func() error) error, stop func(string)) (upgradeApplyResult, error) {
 				if err := before(); err != nil {
 					return upgradeApplyResult{}, err
 				}
@@ -153,7 +153,7 @@ func TestInterruptedMutationBoundariesLeaveMarkerForNextRun(t *testing.T) {
 				_ = runAutomaticUpdate(defaultAutoUpdateDelay, deps)
 			}()
 			deps.mutationBoundary = nil
-			deps.upgrade = func(releaseTarget, bool, func() error, func(string)) (upgradeApplyResult, error) {
+			deps.upgrade = func(releaseTarget, bool, func() error, func(func() error) error, func(string)) (upgradeApplyResult, error) {
 				t.Fatal("next run reached installer")
 				return upgradeApplyResult{}, nil
 			}

@@ -44,6 +44,8 @@ type fakeUnitValues struct {
 
 var fakeListKeys = map[string]bool{
 	"ExecStart": true, "ReadWritePaths": true, "BindPaths": true, "BindReadOnlyPaths": true,
+	"ExecStartPre": true, "ExecStartPost": true, "EnvironmentFile": true,
+	"StateDirectory": true, "ExtensionDirectories": true,
 	"TemporaryFileSystem": true, "MountImages": true, "OnCalendar": true,
 	"OnBootSec": true, "OnStartupSec": true, "OnActiveSec": true, "OnUnitActiveSec": true, "OnUnitInactiveSec": true,
 }
@@ -87,7 +89,10 @@ func (fake *fakeSystemd) show(_ context.Context, args ...string) ([]byte, error)
 		return nil, errors.New("systemctl failed")
 	}
 	merged := fakeUnitValues{single: map[string]string{}, lists: map[string][]string{}}
-	single := map[string]string{"LoadState": "not-found", "NeedDaemonReload": "no", "DynamicUser": "no"}
+	single := map[string]string{
+		"LoadState": "not-found", "NeedDaemonReload": "no", "DynamicUser": "no",
+		"ProtectSystem": "no", "ProtectHome": "no", "NoNewPrivileges": "no", "PrivateTmp": "no",
+	}
 	lists := map[string][]string{}
 	dropIns := fake.dropIns(unit)
 	path := filepath.Join(fake.dir, unit)
@@ -169,20 +174,44 @@ func (fake *fakeSystemd) render(unit string, merged fakeUnitValues, single map[s
 		single["DynamicUser"] = value
 	}
 	single["SupplementaryGroups"] = merged.single["SupplementaryGroups"]
+	single["WorkingDirectory"] = merged.single["WorkingDirectory"]
+	if value := merged.single["ProtectSystem"]; value != "" {
+		single["ProtectSystem"] = value
+	}
+	for _, key := range []string{"ProtectHome", "NoNewPrivileges", "PrivateTmp"} {
+		if value := merged.single[key]; value != "" {
+			single[key] = strings.NewReplacer("true", "yes", "false", "no").Replace(value)
+		}
+	}
+	single["AmbientCapabilities"] = strings.ToLower(merged.single["AmbientCapabilities"])
+	if value, present := merged.single["CapabilityBoundingSet"]; present {
+		single["CapabilityBoundingSet"] = strings.ToLower(value)
+	} else {
+		single["CapabilityBoundingSet"] = "cap_all"
+	}
+	single["StateDirectory"] = strings.Join(merged.lists["StateDirectory"], " ")
+	single["ExtensionDirectories"] = strings.Join(merged.lists["ExtensionDirectories"], " ")
 	single["RootDirectory"], single["RootImage"] = merged.single["RootDirectory"], merged.single["RootImage"]
 	for _, key := range []string{"ReadWritePaths", "BindPaths", "BindReadOnlyPaths", "TemporaryFileSystem", "MountImages"} {
 		single[key] = strings.Join(merged.lists[key], " ")
 	}
-	for _, command := range merged.lists["ExecStart"] {
-		plain, ignore, flags := fakeExecPrefix(command)
-		fields := strings.Fields(plain)
-		if len(fields) == 0 {
-			continue
+	for _, key := range []string{"ExecStart", "ExecStartPre", "ExecStartPost"} {
+		for _, command := range merged.lists[key] {
+			plain, ignore, flags := fakeExecPrefix(command)
+			fields := strings.Fields(plain)
+			if len(fields) == 0 {
+				continue
+			}
+			head := "{ path=" + fields[0] + " ; argv[]=" + strings.Join(fields, " ") + " ; "
+			tail := " ; start_time=[n/a] ; stop_time=[n/a] ; pid=0 ; code=(null) ; status=0/0 }"
+			lists[key] = append(lists[key], head+"ignore_errors="+ignore+tail)
+			if key == "ExecStart" {
+				lists["ExecStartEx"] = append(lists["ExecStartEx"], head+"flags="+flags+tail)
+			}
 		}
-		head := "{ path=" + fields[0] + " ; argv[]=" + strings.Join(fields, " ") + " ; "
-		tail := " ; start_time=[n/a] ; stop_time=[n/a] ; pid=0 ; code=(null) ; status=0/0 }"
-		lists["ExecStart"] = append(lists["ExecStart"], head+"ignore_errors="+ignore+tail)
-		lists["ExecStartEx"] = append(lists["ExecStartEx"], head+"flags="+flags+tail)
+	}
+	for _, path := range merged.lists["EnvironmentFile"] {
+		lists["EnvironmentFiles"] = append(lists["EnvironmentFiles"], path+" (ignore_errors=no)")
 	}
 }
 

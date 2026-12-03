@@ -76,7 +76,7 @@ func loadRootUpgradeConfiguration(target autoServiceTarget, scope updatepolicy.R
 		if filepath.Clean(path) != expectedOverlay {
 			return nil, updatepolicy.ErrUnsafeDataDirectory
 		}
-		return scope.ReadDaemonFile(target.DataDir, settings.OverlayFileName, target.UID, maxRootSettingsOverlayBytes)
+		return scope.ReadDaemonFile(target.DataDir, settings.OverlayFileName, target.UID, target.GID, maxRootSettingsOverlayBytes)
 	})
 	if err == nil {
 		status := upgradeDiscoveryConfigValid

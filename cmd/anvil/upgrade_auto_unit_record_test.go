@@ -235,7 +235,7 @@ func TestRootIgnoresRecordWhenJudging(t *testing.T) {
 		t.Fatal(err)
 	}
 	fragment := filepath.Join(deps.paths.systemdDir, "anvil-a.service")
-	files, dirs, ok := fingerprintNodeUnit(deps.paths.systemdDir, "anvil-a.service", fragment, strings.Fields(info.DropInPaths))
+	files, dirs, ok := fingerprintNodeUnit(deps.paths.systemdDir, "anvil-a.service", fragment, strings.Fields(info.DropInPaths), os.Geteuid(), os.Getegid())
 	forged := updatepolicy.UnitRecord{
 		Version: updatepolicy.UnitRecordVersion, Service: "anvil-a", Outcome: updatepolicy.UnitRecognized,
 		CheckedAt: deps.now().Unix(), Files: files, DropInDirs: dirs,

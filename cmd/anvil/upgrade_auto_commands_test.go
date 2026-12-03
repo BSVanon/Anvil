@@ -23,6 +23,7 @@ After=network-online.target time-sync.target
 
 [Service]
 Type=oneshot
+CapabilityBoundingSet=
 ExecStart=/usr/local/bin/anvil upgrade auto run --policy=desired
 TimeoutStartSec=infinity
 `

@@ -187,7 +187,7 @@ func TestSuccessfulOutcomesClearFailureState(t *testing.T) {
 		}},
 		{name: "installed", result: "installed", prepare: func(deps autoUpdateDeps, _ *autoLatestRelease) autoUpdateDeps { return deps }},
 		{name: "installed with warnings", result: "installed_with_warnings", prepare: func(deps autoUpdateDeps, _ *autoLatestRelease) autoUpdateDeps {
-			deps.upgrade = func(_ releaseTarget, _ bool, before func() error, _ func(string)) (upgradeApplyResult, error) {
+			deps.upgrade = func(_ releaseTarget, _ bool, before func() error, _ func(func() error) error, _ func(string)) (upgradeApplyResult, error) {
 				if err := before(); err != nil {
 					return upgradeApplyResult{}, err
 				}
@@ -243,7 +243,7 @@ func TestFailureBackoffUsesFreshEventTime(t *testing.T) {
 		return decision.Add(40 * time.Minute)
 	}
 	deps.resolve = func() (autoLatestRelease, error) { return *release, nil }
-	deps.upgrade = func(releaseTarget, bool, func() error, func(string)) (upgradeApplyResult, error) {
+	deps.upgrade = func(releaseTarget, bool, func() error, func(func() error) error, func(string)) (upgradeApplyResult, error) {
 		return upgradeApplyResult{}, errors.New("download failed")
 	}
 	if got := runAutomaticUpdate(defaultAutoUpdateDelay, deps); got.Result != "failed" {
@@ -263,7 +263,7 @@ func TestAutomaticHealthPreflightStopsBeforeBinaryDownload(t *testing.T) {
 	deps, _, _ := automaticTestDeps(t)
 	deps.preflight = func() error { return errors.New("anvil-c config unreadable") }
 	downloaded := false
-	deps.upgrade = func(releaseTarget, bool, func() error, func(string)) (upgradeApplyResult, error) {
+	deps.upgrade = func(releaseTarget, bool, func() error, func(func() error) error, func(string)) (upgradeApplyResult, error) {
 		downloaded = true
 		return upgradeApplyResult{}, nil
 	}

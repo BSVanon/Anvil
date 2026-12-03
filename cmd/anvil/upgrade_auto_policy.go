@@ -53,7 +53,8 @@ func effectiveAutomaticPolicy(candidates []autoPolicyCandidate) (autoPolicyCandi
 	effective := candidates[0]
 	for _, candidate := range candidates[1:] {
 		if candidate.Desired.UpdatedAt > effective.Desired.UpdatedAt ||
-			(candidate.Desired.UpdatedAt == effective.Desired.UpdatedAt && candidate.Target.Service < effective.Target.Service) {
+			(candidate.Desired.UpdatedAt == effective.Desired.UpdatedAt && !candidate.Desired.Enabled && effective.Desired.Enabled) ||
+			(candidate.Desired.UpdatedAt == effective.Desired.UpdatedAt && candidate.Desired.Enabled == effective.Desired.Enabled && candidate.Target.Service < effective.Target.Service) {
 			effective = candidate
 		}
 	}
@@ -130,12 +131,19 @@ func automaticPolicyRun(legacyDelay *time.Duration, deps autoUpdateDeps) autoRun
 	}
 	inner := deps
 	inner.lock = func(string) (func(), bool, error) { return func() {}, true, nil }
+	inner.commitInstall = func(commit func() error) error {
+		return commitAutomaticUpgrade(deps, commit)
+	}
 	if inner.resolveConfig != nil {
 		inner.resolve = func() (autoLatestRelease, error) {
 			return inner.resolveConfig(effective.Target)
 		}
 	}
 	result := runAutomaticUpdate(time.Duration(effective.Desired.DelaySeconds)*time.Second, inner)
+	if result.Result == "disabled" {
+		candidates, reasons = readAutomaticPolicies(deps)
+		effective, _ = effectiveAutomaticPolicy(candidates)
+	}
 	return recordAutomaticObservation(deps, effective, reasons, observedOutcome(result), result)
 }
 
@@ -168,6 +176,8 @@ func observedOutcome(result autoRunResult) string {
 		return "waiting_delay"
 	case "busy", "lock_busy":
 		return "lock_busy"
+	case "disabled":
+		return "disabled"
 	}
 	if strings.HasPrefix(result.Message, "resolve latest release:") {
 		return "resolve_failed"

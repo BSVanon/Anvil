@@ -19,7 +19,9 @@ func TestEffectiveUnitQueryUsesFixedBoundedRequest(t *testing.T) {
 		return []byte("FragmentPath=/etc/systemd/system/anvil-a.service\n" +
 			"DropInPaths=\nUser=daemon\nReadWritePaths=/data\nNeedDaemonReload=no\n" +
 			"UnitFileState=enabled\nLoadState=loaded\nGroup=\nDynamicUser=no\nSupplementaryGroups=\n" +
-			"ExecStart=\nExecStartEx=\nBindPaths=\nBindReadOnlyPaths=\nRootDirectory=\nRootImage=\n" +
+			"WorkingDirectory=/opt/anvil\nProtectSystem=strict\nProtectHome=yes\nNoNewPrivileges=yes\nPrivateTmp=yes\n" +
+			"AmbientCapabilities=\nCapabilityBoundingSet=\nExecStart=\nExecStartEx=\nExecStartPre=\nExecStartPost=\n" +
+			"EnvironmentFiles=\nStateDirectory=\nExtensionDirectories=\nBindPaths=\nBindReadOnlyPaths=\nRootDirectory=\nRootImage=\n" +
 			"TemporaryFileSystem=\nMountImages=\n"), nil
 	}
 	info, err := queryEffectiveUnit("anvil-a.service", runner)
@@ -83,9 +85,13 @@ func TestEffectiveUnitParsesObservedSystemdOutput(t *testing.T) {
 		schedulerValuesDiffer(autoTimerName, []byte(renderAutoTimer()), info) != "TimersMonotonic" {
 		t.Fatalf("monotonic timer info=%+v err=%v", info, err)
 	}
-	service := "User=\nGroup=\nLoadState=loaded\nFragmentPath=/etc/systemd/system/anvil_upgrade.service\n" +
+	service := "User=\nGroup=\nDynamicUser=no\nSupplementaryGroups=\nWorkingDirectory=\n" +
+		"ProtectSystem=no\nProtectHome=no\nNoNewPrivileges=no\nPrivateTmp=no\nAmbientCapabilities=\nCapabilityBoundingSet=\n" +
+		"ReadWritePaths=\nStateDirectory=\nExtensionDirectories=\nBindPaths=\nBindReadOnlyPaths=\nRootDirectory=\nRootImage=\nTemporaryFileSystem=\nMountImages=\n" +
+		"LoadState=loaded\nFragmentPath=/etc/systemd/system/anvil_upgrade.service\n" +
 		"ExecStart={ path=/usr/local/bin/anvil ; argv[]=/usr/local/bin/anvil upgrade auto run --policy=desired ; ignore_errors=no ; start_time=[Mon 2026-11-30 10:39:01 CST] ; stop_time=[n/a] ; pid=1315 ; code=(null) ; status=0/0 }\n" +
 		"ExecStartEx={ path=/usr/local/bin/anvil ; argv[]=/usr/local/bin/anvil upgrade auto run --policy=desired ; flags= ; start_time=[Mon 2026-11-30 10:39:01 CST] ; stop_time=[n/a] ; pid=1315 ; code=(null) ; status=0/0 }\n" +
+		"ExecStartPre=\nExecStartPost=\nEnvironmentFiles=\n" +
 		"DropInPaths=\nUnitFileState=static\nNeedDaemonReload=no\n"
 	info, err = queryEffectiveUnit(autoServiceName, reply(service))
 	if err != nil || schedulerValuesDiffer(autoServiceName, []byte(renderAutoService()), info) != "" {

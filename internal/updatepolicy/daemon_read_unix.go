@@ -15,7 +15,7 @@ import (
 // daemon data directory. The directory walk and final entry are both
 // descriptor-anchored and refuse links; non-blocking open keeps special files
 // from holding a privileged caller.
-func (scope RootScope) ReadDaemonFile(dataDir, name string, ownerUID int, limit int64) ([]byte, error) {
+func (scope RootScope) ReadDaemonFile(dataDir, name string, ownerUID, ownerGID int, limit int64) ([]byte, error) {
 	if name == "" || filepath.Base(name) != name || limit < 0 {
 		return nil, ErrUnsafeDataDirectory
 	}
@@ -38,7 +38,10 @@ func (scope RootScope) ReadDaemonFile(dataDir, name string, ownerUID int, limit 
 	var stat unix.Stat_t
 	modeOK := func() bool {
 		mode := os.FileMode(stat.Mode).Perm()
-		return (int(stat.Uid) == ownerUID || int(stat.Uid) == scope.UID) && mode&0022 == 0
+		ownerOK := int(stat.Uid) == ownerUID && mode&0400 != 0
+		groupOK := int(stat.Gid) == ownerGID && mode&0040 != 0
+		otherOK := mode&0004 != 0
+		return (int(stat.Uid) == ownerUID || int(stat.Uid) == scope.UID) && mode&0022 == 0 && (ownerOK || groupOK || otherOK)
 	}
 	if unix.Fstat(fd, &stat) != nil || stat.Mode&unix.S_IFMT != unix.S_IFREG || stat.Nlink != 1 || !modeOK() || stat.Size > limit {
 		return nil, ErrUnsafeDataDirectory

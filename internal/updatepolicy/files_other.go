@@ -28,6 +28,10 @@ func (RootScope) ReadDesired(string, int, time.Time) (Desired, string, error) {
 	return Desired{}, ReasonUnsafe, ErrUnsupportedSystem
 }
 
+func (RootScope) LockDesired(string, int) (func(), error) {
+	return nil, ErrUnsupportedSystem
+}
+
 func (RootScope) WriteDesired(string, Desired, int, int, time.Time) error {
 	return ErrUnsupportedSystem
 }
@@ -48,6 +52,10 @@ func (RootScope) WriteRootFile(string, []byte, os.FileMode) error {
 	return ErrUnsupportedSystem
 }
 
+func (RootScope) ReadRootFile(string, int64) ([]byte, error) {
+	return nil, ErrUnsupportedSystem
+}
+
 func (RootScope) WriteUnitRecord(string, int, UnitRecord) error {
 	return ErrUnsupportedSystem
 }
@@ -57,5 +65,9 @@ func (RootScope) ReadUnitRecord(string, int) (UnitRecord, error) {
 }
 
 func StatUnitFile(string) (UnitFileFingerprint, error) {
+	return UnitFileFingerprint{}, ErrUnsupportedSystem
+}
+
+func StatUnitFileForDaemon(string, int, int) (UnitFileFingerprint, error) {
 	return UnitFileFingerprint{}, ErrUnsupportedSystem
 }

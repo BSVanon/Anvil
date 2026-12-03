@@ -133,6 +133,7 @@ func renderAutoService() string {
 		"After=network-online.target time-sync.target\n\n" +
 		"[Service]\n" +
 		"Type=oneshot\n" +
+		"CapabilityBoundingSet=\n" +
 		"ExecStart=/usr/local/bin/anvil upgrade auto run --policy=desired\n" +
 		"TimeoutStartSec=infinity\n"
 }
@@ -172,7 +173,7 @@ func enableAutomaticUpdatesLocked(delay time.Duration, deps autoUpdateDeps) (aut
 	if err := ensureAutomaticUnitsReplaceable(deps); err != nil {
 		return result, err
 	}
-	state, err := readAutoUpdateState(deps.paths.statePath)
+	state, err := readAutoUpdateState(deps.paths.statePath, deps.scope)
 	if err != nil {
 		quarantine := deps.paths.statePath + ".corrupt-" + deps.now().UTC().Format("20060102T150405Z")
 		if renameErr := os.Rename(deps.paths.statePath, quarantine); renameErr != nil {
@@ -234,29 +235,7 @@ func writeAutoUnit(path, contents string, owner func(string) error) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".anvil-upgrade-unit-*")
-	if err != nil {
-		return err
-	}
-	tmpPath := tmp.Name()
-	defer func() { _ = os.Remove(tmpPath) }()
-	if err := tmp.Chmod(0644); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if _, err := tmp.WriteString(contents); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if owner != nil {
-		if err := owner(tmpPath); err != nil {
-			return err
-		}
-	}
-	return os.Rename(tmpPath, path)
+	return atomicReplaceBytes(path, []byte(contents), 0644, owner)
 }
 
 func execSystemctl(args ...string) ([]byte, error) {

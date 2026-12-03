@@ -26,28 +26,40 @@ const (
 	ReasonUnitChanged   = "unit_changed"
 	ReasonUnitUnchecked = "unit_unchecked"
 
-	UnitReasonUnrecognized        = "unrecognized"
-	UnitReasonUnitFile            = "unit_file"
-	UnitReasonUnitFileValues      = "unit_file_values"
-	UnitReasonDropInPaths         = "DropInPaths"
-	UnitReasonUnitCheckChanged    = "unit_check_changed"
-	UnitReasonLoadState           = "LoadState"
-	UnitReasonFragmentPath        = "FragmentPath"
-	UnitReasonNeedDaemonReload    = "NeedDaemonReload"
-	UnitReasonUnitFileState       = "UnitFileState"
-	UnitReasonUser                = "User"
-	UnitReasonGroup               = "Group"
-	UnitReasonDynamicUser         = "DynamicUser"
-	UnitReasonSupplementaryGroups = "SupplementaryGroups"
-	UnitReasonExecStart           = "ExecStart"
-	UnitReasonExecStartEx         = "ExecStartEx"
-	UnitReasonReadWritePaths      = "ReadWritePaths"
-	UnitReasonBindPaths           = "BindPaths"
-	UnitReasonBindReadOnlyPaths   = "BindReadOnlyPaths"
-	UnitReasonRootDirectory       = "RootDirectory"
-	UnitReasonRootImage           = "RootImage"
-	UnitReasonTemporaryFileSystem = "TemporaryFileSystem"
-	UnitReasonMountImages         = "MountImages"
+	UnitReasonUnrecognized          = "unrecognized"
+	UnitReasonUnitFile              = "unit_file"
+	UnitReasonUnitFileValues        = "unit_file_values"
+	UnitReasonDropInPaths           = "DropInPaths"
+	UnitReasonUnitCheckChanged      = "unit_check_changed"
+	UnitReasonLoadState             = "LoadState"
+	UnitReasonFragmentPath          = "FragmentPath"
+	UnitReasonNeedDaemonReload      = "NeedDaemonReload"
+	UnitReasonUnitFileState         = "UnitFileState"
+	UnitReasonUser                  = "User"
+	UnitReasonGroup                 = "Group"
+	UnitReasonDynamicUser           = "DynamicUser"
+	UnitReasonSupplementaryGroups   = "SupplementaryGroups"
+	UnitReasonExecStart             = "ExecStart"
+	UnitReasonExecStartEx           = "ExecStartEx"
+	UnitReasonReadWritePaths        = "ReadWritePaths"
+	UnitReasonWorkingDirectory      = "WorkingDirectory"
+	UnitReasonProtectSystem         = "ProtectSystem"
+	UnitReasonProtectHome           = "ProtectHome"
+	UnitReasonNoNewPrivileges       = "NoNewPrivileges"
+	UnitReasonPrivateTmp            = "PrivateTmp"
+	UnitReasonAmbientCapabilities   = "AmbientCapabilities"
+	UnitReasonCapabilityBoundingSet = "CapabilityBoundingSet"
+	UnitReasonExecStartPre          = "ExecStartPre"
+	UnitReasonExecStartPost         = "ExecStartPost"
+	UnitReasonEnvironmentFiles      = "EnvironmentFiles"
+	UnitReasonStateDirectory        = "StateDirectory"
+	UnitReasonExtensionDirectories  = "ExtensionDirectories"
+	UnitReasonBindPaths             = "BindPaths"
+	UnitReasonBindReadOnlyPaths     = "BindReadOnlyPaths"
+	UnitReasonRootDirectory         = "RootDirectory"
+	UnitReasonRootImage             = "RootImage"
+	UnitReasonTemporaryFileSystem   = "TemporaryFileSystem"
+	UnitReasonMountImages           = "MountImages"
 
 	maxUnitRecordFiles   = 64
 	maxUnitRecordDirs    = 256
@@ -59,28 +71,40 @@ const (
 // unit record. The daemon may read a replaced record, so it normalizes any
 // other value before reporting it.
 var UnitRecognitionReasons = map[string]struct{}{
-	UnitReasonUnrecognized:        {},
-	UnitReasonUnitFile:            {},
-	UnitReasonUnitFileValues:      {},
-	UnitReasonDropInPaths:         {},
-	UnitReasonUnitCheckChanged:    {},
-	UnitReasonLoadState:           {},
-	UnitReasonFragmentPath:        {},
-	UnitReasonNeedDaemonReload:    {},
-	UnitReasonUnitFileState:       {},
-	UnitReasonUser:                {},
-	UnitReasonGroup:               {},
-	UnitReasonDynamicUser:         {},
-	UnitReasonSupplementaryGroups: {},
-	UnitReasonExecStart:           {},
-	UnitReasonExecStartEx:         {},
-	UnitReasonReadWritePaths:      {},
-	UnitReasonBindPaths:           {},
-	UnitReasonBindReadOnlyPaths:   {},
-	UnitReasonRootDirectory:       {},
-	UnitReasonRootImage:           {},
-	UnitReasonTemporaryFileSystem: {},
-	UnitReasonMountImages:         {},
+	UnitReasonUnrecognized:          {},
+	UnitReasonUnitFile:              {},
+	UnitReasonUnitFileValues:        {},
+	UnitReasonDropInPaths:           {},
+	UnitReasonUnitCheckChanged:      {},
+	UnitReasonLoadState:             {},
+	UnitReasonFragmentPath:          {},
+	UnitReasonNeedDaemonReload:      {},
+	UnitReasonUnitFileState:         {},
+	UnitReasonUser:                  {},
+	UnitReasonGroup:                 {},
+	UnitReasonDynamicUser:           {},
+	UnitReasonSupplementaryGroups:   {},
+	UnitReasonExecStart:             {},
+	UnitReasonExecStartEx:           {},
+	UnitReasonReadWritePaths:        {},
+	UnitReasonWorkingDirectory:      {},
+	UnitReasonProtectSystem:         {},
+	UnitReasonProtectHome:           {},
+	UnitReasonNoNewPrivileges:       {},
+	UnitReasonPrivateTmp:            {},
+	UnitReasonAmbientCapabilities:   {},
+	UnitReasonCapabilityBoundingSet: {},
+	UnitReasonExecStartPre:          {},
+	UnitReasonExecStartPost:         {},
+	UnitReasonEnvironmentFiles:      {},
+	UnitReasonStateDirectory:        {},
+	UnitReasonExtensionDirectories:  {},
+	UnitReasonBindPaths:             {},
+	UnitReasonBindReadOnlyPaths:     {},
+	UnitReasonRootDirectory:         {},
+	UnitReasonRootImage:             {},
+	UnitReasonTemporaryFileSystem:   {},
+	UnitReasonMountImages:           {},
 }
 
 func IsUnitRecognitionReason(reason string) bool {

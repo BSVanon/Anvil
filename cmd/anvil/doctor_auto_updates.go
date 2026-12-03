@@ -38,6 +38,17 @@ const recordedOffMessage = "scheduler units were absent while desired state was 
 // doctorAutomaticUpdateRemediation runs the migration and names each node
 // that had no desired state, and an off choice it recorded.
 func doctorAutomaticUpdateRemediation(deps autoUpdateDeps) []doctorAutoCheck {
+	rewritten := ensureExecStartPreHookIn(deps.paths.systemdDir)
+	rewritten += ensurePrivateTmpIn(deps.paths.systemdDir)
+	rewritten += ensureGatewayCapabilitiesIn(deps.paths.systemdDir)
+	if rewritten > 0 {
+		if deps.systemctl == nil {
+			return []doctorAutoCheck{{Name: "automatic-update remediation", Message: "unit migration failed"}}
+		}
+		if _, err := deps.systemctl("daemon-reload"); err != nil {
+			return []doctorAutoCheck{{Name: "automatic-update remediation", Message: "unit migration failed"}}
+		}
+	}
 	report, err := migrateAutomaticUpdatesReport(deps, nil)
 	var checks []doctorAutoCheck
 	if report.RecordedOff {

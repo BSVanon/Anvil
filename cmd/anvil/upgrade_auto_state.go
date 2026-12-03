@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"sort"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 const (
 	autoStateVersion     = 2
 	maxAutoFirstSeenTags = 16
+	maxAutoStateSize     = 64 << 10
 )
 
 type autoLastRun struct {
@@ -86,9 +88,13 @@ type autoUpdateState struct {
 	FirstSeen       autoFirstSeen        `json:"first_seen"`
 }
 
-func readAutoUpdateState(path string) (autoUpdateState, error) {
+func readAutoUpdateState(path string, scopes ...updatepolicy.RootScope) (autoUpdateState, error) {
 	state := autoUpdateState{Version: autoStateVersion, SkippedReleases: []autoSkippedRelease{}, FirstSeen: autoFirstSeen{}}
-	raw, err := os.ReadFile(path)
+	scope := updatepolicy.RootScope{Path: filepath.Dir(path), UID: os.Geteuid()}
+	if len(scopes) == 1 {
+		scope = scopes[0]
+	}
+	raw, err := scope.ReadRootFile(path, maxAutoStateSize)
 	if errors.Is(err, os.ErrNotExist) {
 		return state, nil
 	}
@@ -102,6 +108,7 @@ func readAutoUpdateState(path string) (autoUpdateState, error) {
 		state.SkippedReleases = []autoSkippedRelease{}
 	}
 	state.FirstSeen = boundAutoFirstSeen(state.FirstSeen)
+	normalizeAutoStateMessages(&state)
 	state.Version = autoStateVersion
 	return state, nil
 }
@@ -114,6 +121,7 @@ func writeAutoUpdateState(path string, state autoUpdateState, scope updatepolicy
 }
 
 func writeAutoUpdateStateFile(path string, state autoUpdateState, scope updatepolicy.RootScope) error {
+	normalizeAutoStateMessages(&state)
 	state.Version = autoStateVersion
 	if len(state.SkippedReleases) > 20 {
 		state.SkippedReleases = state.SkippedReleases[len(state.SkippedReleases)-20:]
@@ -125,6 +133,27 @@ func writeAutoUpdateStateFile(path string, state autoUpdateState, scope updatepo
 	}
 	raw = append(raw, '\n')
 	return scope.WriteRootFile(path, raw, 0644)
+}
+
+func normalizeAutoStateMessages(state *autoUpdateState) {
+	if state.LastRun != nil {
+		state.LastRun.Message = storedAutoResultCode(state.LastRun.Result)
+	}
+	for index := range state.SkippedReleases {
+		state.SkippedReleases[index].Reason = "release_skipped"
+	}
+	if state.NeedsAttention != nil {
+		state.NeedsAttention.Reason = "installation_needs_attention"
+	}
+}
+
+func storedAutoResultCode(result string) string {
+	switch result {
+	case "needs_attention", "busy", "failed", "backing_off", "held_major", "up_to_date", "waiting", "skipped", "disabled", "installed", "installed_with_warnings":
+		return "run_" + result
+	default:
+		return "run_unknown"
+	}
 }
 
 func rememberSkipped(state *autoUpdateState, release, reason string, now time.Time) {

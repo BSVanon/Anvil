@@ -212,7 +212,7 @@ func TestAutomaticUpdateRefusesUnitWithoutExplicitConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	unit := strings.Replace(string(raw), " -config "+filepath.Join(deps.scope.Path, "node.toml"), "", 1) + "WorkingDirectory=/opt/anvil\n"
+	unit := strings.Replace(string(raw), " -config "+filepath.Join(deps.scope.Path, "node-a.toml"), "", 1) + "WorkingDirectory=/opt/anvil\n"
 	if err := os.WriteFile(unitPath, []byte(unit), 0644); err != nil {
 		t.Fatal(err)
 	}

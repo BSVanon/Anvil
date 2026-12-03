@@ -34,6 +34,8 @@ KillMode=control-group
 KillSignal=SIGTERM
 TimeoutStopSec=30
 FinalKillSignal=SIGKILL
+# Start with no capabilities. Gateway mode adds only bind-service below.
+CapabilityBoundingSet=
 LimitNOFILE=65536
 
 # Security hardening

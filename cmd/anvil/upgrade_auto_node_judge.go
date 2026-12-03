@@ -113,14 +113,14 @@ func judgeNodeUnit(deps autoUpdateDeps, service string, info effectiveUnit) node
 		judgment.Reason = nodeReasonUnitFile
 		return judgment
 	}
-	file, ok := parseNodeUnitFile(service, raw)
+	file, ok := parseNodeUnitFile(service, raw, deps.lookupUser)
 	if !ok {
 		judgment.Reason = nodeReasonUnitFileValues
 		return judgment
 	}
 	judgment.file = &file.target
 	var filesOK bool
-	judgment.files, judgment.dirs, filesOK = fingerprintNodeUnit(deps.paths.systemdDir, name, expected, judgment.DropIns)
+	judgment.files, judgment.dirs, filesOK = fingerprintNodeUnit(deps.paths.systemdDir, name, expected, judgment.DropIns, file.target.UID, file.target.GID)
 	judgment.Reason = nodeValuesDiffer(expected, file, info)
 	if judgment.Reason == "" && !filesOK {
 		judgment.Reason = nodeReasonFiles
@@ -137,8 +137,17 @@ func judgeNodeUnit(deps autoUpdateDeps, service string, info effectiveUnit) node
 			} else {
 				judgment.Reason = nodeReasonRecheck
 			}
-		} else if after.NeedDaemonReload != "no" {
-			judgment.Reason = updatepolicy.UnitReasonNeedDaemonReload
+		} else if property := effectiveUnitDifference(info, after); property != "" {
+			judgment.Reason = property
+		} else {
+			afterDropIns := strings.Fields(after.DropInPaths)
+			files, dirs, filesOK := fingerprintNodeUnit(deps.paths.systemdDir, name, expected, afterDropIns, file.target.UID, file.target.GID)
+			switch {
+			case !filesOK || !dropInPathsMatchSnapshot(afterDropIns, dirs):
+				judgment.Reason = nodeReasonFiles
+			case !slices.Equal(judgment.files, files) || !dropInSnapshotsEqual(judgment.dirs, dirs):
+				judgment.Reason = nodeReasonRecheck
+			}
 		}
 	}
 	if judgment.Reason == "" {
@@ -164,23 +173,20 @@ func dropInPathsMatchSnapshot(reported []string, dirs []updatepolicy.UnitDropInD
 // its commands.
 type nodeUnitFile struct {
 	target   autoServiceTarget
-	group    string
 	commands []execCommand
+	pre      []execCommand
 }
 
-func parseNodeUnitFile(service string, raw []byte) (nodeUnitFile, bool) {
+func parseNodeUnitFile(service string, raw []byte, lookup func(string) (int, int, error)) (nodeUnitFile, bool) {
 	users, dataDirs, groups := unitValues(raw, "User="), unitValues(raw, "ReadWritePaths="), unitValues(raw, "Group=")
-	if len(users) != 1 || len(dataDirs) != 1 || len(groups) > 1 {
+	if len(users) != 1 || users[0] != "anvil" || len(dataDirs) != 1 || len(groups) != 1 || groups[0] != "anvil" {
 		return nodeUnitFile{}, false
 	}
-	target, ok := autoServiceTargetFromValues(service, users[0], dataDirs[0])
+	target, ok := autoServiceTargetFromValues(service, users[0], dataDirs[0], lookup)
 	if !ok {
 		return nodeUnitFile{}, false
 	}
 	file := nodeUnitFile{target: target}
-	if len(groups) == 1 {
-		file.group = groups[0]
-	}
 	for _, value := range unitValues(raw, "ExecStart=") {
 		command, ok := parseExecCommand(value)
 		if !ok {
@@ -189,10 +195,17 @@ func parseNodeUnitFile(service string, raw []byte) (nodeUnitFile, bool) {
 		file.commands = append(file.commands, command)
 	}
 	configPath, ok := nodeConfigPath(file.commands)
-	if !ok {
+	if !ok || len(file.commands) != 1 || file.commands[0].argv != file.commands[0].path+" -config "+configPath {
 		return nodeUnitFile{}, false
 	}
 	file.target.ConfigPath = configPath
+	for _, value := range unitValues(raw, "ExecStartPre=") {
+		command, ok := parseExecCommand(value)
+		if !ok {
+			return nodeUnitFile{}, false
+		}
+		file.pre = append(file.pre, command)
+	}
 	return file, true
 }
 
@@ -204,9 +217,9 @@ func nodeValuesDiffer(expected string, file nodeUnitFile, info effectiveUnit) st
 		return updatepolicy.UnitReasonFragmentPath
 	case info.NeedDaemonReload != "no":
 		return updatepolicy.UnitReasonNeedDaemonReload
-	case strings.TrimSpace(info.User) != file.target.User:
+	case strings.TrimSpace(info.User) != "anvil":
 		return updatepolicy.UnitReasonUser
-	case strings.TrimSpace(info.Group) != file.group:
+	case strings.TrimSpace(info.Group) != "anvil":
 		return updatepolicy.UnitReasonGroup
 	case strings.TrimSpace(info.DynamicUser) != "no":
 		return updatepolicy.UnitReasonDynamicUser
@@ -214,6 +227,28 @@ func nodeValuesDiffer(expected string, file nodeUnitFile, info effectiveUnit) st
 		return updatepolicy.UnitReasonSupplementaryGroups
 	case !execEntriesMatch(info.ExecStart, info.ExecStartEx, file.commands):
 		return updatepolicy.UnitReasonExecStart
+	case len(file.pre) != 1 || file.pre[0].path != file.commands[0].path || file.pre[0].argv != file.pre[0].path+" doctor --locks-only" || !execCommandEntriesMatch(info.ExecStartPre, file.pre):
+		return updatepolicy.UnitReasonExecStartPre
+	case len(info.ExecStartPost) != 0:
+		return updatepolicy.UnitReasonExecStartPost
+	case strings.TrimSpace(info.WorkingDirectory) != filepath.Dir(file.commands[0].path):
+		return updatepolicy.UnitReasonWorkingDirectory
+	case strings.TrimSpace(info.ProtectSystem) != "strict":
+		return updatepolicy.UnitReasonProtectSystem
+	case strings.TrimSpace(info.ProtectHome) != "yes":
+		return updatepolicy.UnitReasonProtectHome
+	case strings.TrimSpace(info.NoNewPrivileges) != "yes":
+		return updatepolicy.UnitReasonNoNewPrivileges
+	case strings.TrimSpace(info.PrivateTmp) != "yes":
+		return updatepolicy.UnitReasonPrivateTmp
+	case !nodeCapabilitiesMatch(info):
+		return nodeCapabilitiesReason(info)
+	case !environmentFilesMatch(info.EnvironmentFiles, file.target.ConfigPath):
+		return updatepolicy.UnitReasonEnvironmentFiles
+	case strings.TrimSpace(info.StateDirectory) != "":
+		return updatepolicy.UnitReasonStateDirectory
+	case strings.TrimSpace(info.ExtensionDirectories) != "":
+		return updatepolicy.UnitReasonExtensionDirectories
 	case !sameDataDir(info.ReadWritePaths, file.target.DataDir):
 		return updatepolicy.UnitReasonReadWritePaths
 	}
@@ -223,6 +258,36 @@ func nodeValuesDiffer(expected string, file nodeUnitFile, info effectiveUnit) st
 		}
 	}
 	return ""
+}
+
+func execCommandEntriesMatch(entries []string, commands []execCommand) bool {
+	if len(entries) != len(commands) {
+		return false
+	}
+	for index, command := range commands {
+		if !execEntryIs(entries[index], command, "ignore_errors=no") {
+			return false
+		}
+	}
+	return true
+}
+
+func environmentFilesMatch(entries []string, configPath string) bool {
+	want := strings.TrimSuffix(configPath, filepath.Ext(configPath)) + ".env (ignore_errors=no)"
+	return len(entries) == 1 && entries[0] == want
+}
+
+func nodeCapabilitiesMatch(info effectiveUnit) bool {
+	ambient := strings.TrimSpace(info.AmbientCapabilities)
+	bounding := strings.TrimSpace(info.CapabilityBoundingSet)
+	return ambient == "" && bounding == "" || ambient == "cap_net_bind_service" && bounding == "cap_net_bind_service"
+}
+
+func nodeCapabilitiesReason(info effectiveUnit) string {
+	if strings.TrimSpace(info.AmbientCapabilities) != "" && strings.TrimSpace(info.AmbientCapabilities) != "cap_net_bind_service" {
+		return updatepolicy.UnitReasonAmbientCapabilities
+	}
+	return updatepolicy.UnitReasonCapabilityBoundingSet
 }
 
 func sameDataDir(value, dataDir string) bool {

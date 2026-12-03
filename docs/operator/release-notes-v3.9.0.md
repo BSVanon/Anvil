@@ -23,6 +23,27 @@
   configured delay.
 - Chain discovery now reports an incomplete scan and the page, entry, or
   candidate bound that stopped it, including in automatic-update status.
+- Equal-time automatic-update policies now prefer off. After an off request is
+  accepted, an automatic run stages and backs up first, then holds every node's
+  desired-state lock across its final policy read and binary rename. It stops
+  if policy is off; a request concurrent with the rename returns afterward and
+  that run finishes its restart, health-check, and rollback work.
+- Automatic-update migration records a root install marker. If an older release
+  later removes marked scheduler units, re-upgrade writes every recognized node
+  off newer than existing policy, including nodes deployed while rolled back.
+  An unmarked fresh partial install still preserves valid policy.
+- Root recognizes node and scheduler units only when their complete effective
+  identity, commands, capability set, and sandbox match a rendered release
+  shape. Unit snapshots, staging writes, and daemon-readable records now fail
+  closed across mid-check changes, links, unreadable inputs, and untrusted
+  message text.
+- The new binary's `doctor --yes` repairs historical node unit files before
+  automatic-update recognition, independent of the deploy install directory,
+  then reloads systemd. The loaded unit is recognized immediately; the running
+  node adopts the rewritten hook, `PrivateTmp`, and capability settings at its
+  next restart. Scheduler-wide vendor hardening may tighten `ProtectHome`,
+  `PrivateTmp`, and `NoNewPrivileges`, while filesystem mounts and
+  `ProtectSystem` remain exact.
 - Declared-topic refusal reports now include a bounded grammar location through
   topic checks, installs, and the admin API, without filesystem paths.
 - The three previously compiled-in trading topics now run from declarations.

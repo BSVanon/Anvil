@@ -55,20 +55,30 @@ func ensureGatewayCapabilitiesIn(systemdDir string) int {
 			continue
 		}
 		content := string(raw)
-		if !strings.Contains(content, "/opt/anvil/anvil") {
+		if _, ok := anvilExecStartProgram(content); !ok {
 			continue // not one of our units
 		}
-		hasAmbient := strings.Contains(content, gatewayCapabilityAmbient)
-		hasBoundingSet := strings.Contains(content, gatewayCapabilityBoundingSet)
-		if hasAmbient && hasBoundingSet {
-			continue // already present
+		newContent := content
+		changed := false
+		if !unitHasExactLine(newContent, gatewayCapabilityReset) {
+			withReset, ok := insertBeforeAnchorOnce(newContent, gatewayCapabilityInsertAnchor, gatewayCapabilityReset+"\n")
+			if !ok {
+				fmt.Printf("    WARNING: %s: %q anchor not found exactly once — leaving this unit untouched\n", unitPath, gatewayCapabilityInsertAnchor)
+				continue
+			}
+			newContent, changed = withReset, true
 		}
-		if !unitReferencesGatewayConfig(content) {
-			continue // the gateway is off for this node: nothing to add
+		hasAmbient := unitHasExactLine(newContent, gatewayCapabilityAmbient)
+		hasBoundingSet := unitHasExactLine(newContent, gatewayCapabilityBoundingSet)
+		if unitReferencesGatewayConfig(newContent) && (!hasAmbient || !hasBoundingSet) {
+			withCapabilities, ok := insertAfterAnchorOnce(newContent, gatewayCapabilityInsertAnchor, missingGatewayCapabilityLines(hasAmbient, hasBoundingSet))
+			if !ok {
+				fmt.Printf("    WARNING: %s: %q anchor not found exactly once — leaving this unit untouched\n", unitPath, gatewayCapabilityInsertAnchor)
+				continue
+			}
+			newContent, changed = withCapabilities, true
 		}
-		newContent, ok := insertAfterAnchorOnce(content, gatewayCapabilityInsertAnchor, missingGatewayCapabilityLines(hasAmbient, hasBoundingSet))
-		if !ok {
-			fmt.Printf("    WARNING: %s: %q anchor not found exactly once — leaving this unit untouched\n", unitPath, gatewayCapabilityInsertAnchor)
+		if !changed {
 			continue
 		}
 
@@ -76,19 +86,29 @@ func ensureGatewayCapabilitiesIn(systemdDir string) int {
 		// ensureExecStartPreHookIn uses for the same reason: systemd
 		// reads these on daemon-reload, and a partial write would be a
 		// bad state.
-		staging := unitPath + ".new"
-		if err := os.WriteFile(staging, []byte(newContent), 0644); err != nil {
-			fmt.Printf("    WARNING: write staging %s: %v\n", staging, err)
-			continue
-		}
-		if err := os.Rename(staging, unitPath); err != nil {
-			fmt.Printf("    WARNING: rename %s → %s: %v\n", staging, unitPath, err)
-			_ = os.Remove(staging)
+		if err := atomicReplaceBytes(unitPath, []byte(newContent), 0644, nil); err != nil {
+			fmt.Printf("    WARNING: replace unit %s: %v\n", unitPath, err)
 			continue
 		}
 		modified++
 	}
 	return modified
+}
+
+func unitHasExactLine(content, wanted string) bool {
+	for _, line := range strings.Split(content, "\n") {
+		if strings.TrimSpace(line) == wanted {
+			return true
+		}
+	}
+	return false
+}
+
+func insertBeforeAnchorOnce(content, anchor, insertion string) (string, bool) {
+	if strings.Count(content, anchor) != 1 {
+		return content, false
+	}
+	return strings.Replace(content, anchor, insertion+anchor, 1), true
 }
 
 // missingGatewayCapabilityLines returns the text to insert immediately

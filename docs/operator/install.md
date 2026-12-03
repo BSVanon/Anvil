@@ -75,7 +75,16 @@ can compare desired policy with the latest root observation through
 `GET /admin/upgrade` or `anvil upgrade auto status --json`.
 
 The newest valid desired file on the host wins, including its release delay.
-That policy can only enable or delay the signed-release upgrade path; a node
+When two files have the same `updated_at`, off wins; files with the same choice
+then break the tie by service name. An accepted off stops an automatic run that
+has not replaced the binary. A run that has already replaced the binary
+finishes its restart, health-check, and rollback work. Every successful
+`PATCH /admin/upgrade` reply states this boundary in its
+`Automatic-Update-Effect` header. Root stages the new binary and backs up the
+old one first, then holds the same per-node desired-state locks as the API
+across the final policy read and binary rename. A PATCH therefore returns
+either before a refusing read or after the rename. The policy can only
+enable or delay the signed-release upgrade path; a node
 cannot choose a command, download location, signing key, or binary. Deploying
 or redeploying a node records an off policy for that node unless
 `--auto-update` is given, and that newest file therefore becomes the host
@@ -93,17 +102,29 @@ Automatic updates recognize a unit by the values systemd actually runs it
 with, not by whether it has drop-ins. Root asks `systemctl show` for a fixed
 list of properties and compares them with the unit file it manages:
 
-Recognition covers the values Anvil relies on—user, groups, command, data and
-config paths, and loaded state—not every unit setting.
+Recognition covers the complete rendered identity and sandbox baseline.
 
 - a node unit loads from that file with no pending `daemon-reload`, runs as
-  the user and group the file names with the file's commands, may write only
-  the data directory the file names, and has no bind mounts, root directory or
-  image, or temporary file systems;
-- the scheduler service runs the exact rendered command, as root, with no
-  command prefix;
+  `User=anvil` and `Group=anvil`, has exactly the rendered main and lock-doctor
+  commands and environment file, and matches the rendered working directory,
+  `ProtectSystem`, `ProtectHome`, `NoNewPrivileges`, `PrivateTmp`, writable
+  data directory, capabilities, and empty dynamic-user, supplementary-group,
+  post-command, state-directory, extension-directory, mount and image fields;
+- the scheduler service runs the exact rendered command as root and has no
+  additional command, identity, environment, filesystem, mount, or capability
+  authority. Vendor hardening may set `ProtectHome`, `PrivateTmp`, and
+  `NoNewPrivileges` to either `no` or `yes`; `ProtectSystem` remains `no`;
 - the scheduler timer starts the scheduler service hourly and on no other
   schedule.
+
+During `sudo anvil upgrade`, the installed v3.8.0 process performs the rewrite
+helpers it knows and the new binary then runs `doctor --yes`. Before automatic
+units are recognized, v3.9.0 idempotently brings historical node unit files to
+the rendered hook, `PrivateTmp`, capability-reset, and gateway bind-capability
+shape and runs `daemon-reload`. These rewrites change the unit file only. The
+loaded unit is what recognition judges and what the automatic updater later
+restarts; the already running process adopts the rewritten settings only at its
+next restart.
 
 A drop-in is accepted when these values still match, wherever systemd finds
 it: per unit, by name prefix, or type-wide (`service.d`, `timer.d`), in any
@@ -127,10 +148,13 @@ harmlessly because the older binary does not recognize its policy marker. Run
 `sudo anvil upgrade auto on` or `sudo anvil upgrade auto off` with the older
 binary to restore that release's scheduler format. An older release's `off`
 removes the scheduler units, while this release's `auto off` keeps them. So
-when every node has a valid policy but neither form of the scheduler units is
-present, the next `sudo anvil upgrade` (or `sudo anvil doctor --yes`) treats that
-as an off choice: it records every node off, dated after every existing
-policy, restores the scheduler units, and doctor says what it did. Run
+when the root install marker proves this release installed the scheduler but
+neither scheduler unit remains, the next `sudo anvil upgrade` (or `sudo anvil
+doctor --yes`) treats an effective on policy as an older release's off choice:
+it records every recognized node off, dated after every existing policy,
+restores the scheduler units, and doctor says what it did. Without the marker,
+absent units are a fresh partial install: a valid policy is preserved and only
+a node without policy is written off. Run
 `sudo anvil upgrade auto on` to turn updates back on. Deploy installs or
 confirms the scheduler units before it writes an on policy, so a deploy that
 fails partway cannot leave an on policy without its units. When only some

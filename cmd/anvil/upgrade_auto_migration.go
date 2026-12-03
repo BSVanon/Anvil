@@ -1,12 +1,38 @@
 package main
 
 import (
+	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/updatepolicy"
 )
+
+const (
+	automaticInstallMarkerName     = "scheduler-installed-v390"
+	automaticInstallMarkerContents = "automatic-update-scheduler-v1\n"
+)
+
+func automaticInstallMarkerPath(deps autoUpdateDeps) string {
+	return filepath.Join(filepath.Dir(deps.paths.statePath), automaticInstallMarkerName)
+}
+
+func automaticInstallMarkerPresent(deps autoUpdateDeps) (bool, error) {
+	raw, err := deps.scope.ReadRootFile(automaticInstallMarkerPath(deps), int64(len(automaticInstallMarkerContents)))
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, errors.New("automatic-update install marker is unreadable")
+	}
+	if string(raw) != automaticInstallMarkerContents {
+		return false, errors.New("automatic-update install marker is invalid")
+	}
+	return true, nil
+}
 
 func migrateAutomaticUpdates(deps autoUpdateDeps, legacyDelay *time.Duration) error {
 	_, err := migrateAutomaticUpdatesReport(deps, legacyDelay)
@@ -28,11 +54,10 @@ type migrationReport struct {
 //     its policy is in control. It is written to the nodes first and the
 //     units are replaced after, so a crash between the two leaves the
 //     evidence in place.
-//   - No scheduler unit in either form, while every recognized node holds a
-//     valid desired file: the units were removed after the policies were
-//     written, as an older release's `auto off` does after a rollback. Every
-//     node is written off, newer than every existing policy, and then the
-//     units are restored, so a crash between the two repeats the same step.
+//   - No scheduler unit in either form, with this release's install marker:
+//     the units were removed after this release installed them, as an older
+//     release's `auto off` does after a rollback. When the effective desired
+//     state is on, every node is written off newer than every existing policy.
 //   - Otherwise (this release's units present, or a fresh or partial
 //     install): the units are installed or confirmed first, then each node
 //     without a desired file is written. Valid files are kept; on a partial
@@ -49,6 +74,10 @@ func migrateAutomaticUpdatesReport(deps autoUpdateDeps, legacyDelay *time.Durati
 	}
 	now := deps.now().UTC()
 	unitsAbsent, err := automaticUnitsAbsent(deps)
+	if err != nil {
+		return report, err
+	}
+	markerPresent, err := automaticInstallMarkerPresent(deps)
 	if err != nil {
 		return report, err
 	}
@@ -81,7 +110,7 @@ func migrateAutomaticUpdatesReport(deps autoUpdateDeps, legacyDelay *time.Durati
 		if err := installAutomaticUpdateUnits(deps); err != nil {
 			return report, err
 		}
-	case unitsAbsent && haveEffective && len(candidates) == len(targets):
+	case unitsAbsent && markerPresent && haveEffective && effective.Desired.Enabled:
 		off := updatepolicy.Desired{DelaySeconds: effective.Desired.DelaySeconds, Generation: nextGeneration, UpdatedAt: newerThan(newest, now)}
 		if err := writeMigrationPolicy(deps, writable, reasons, off, true, now, &report); err != nil {
 			return report, err
@@ -187,7 +216,7 @@ func legacyAutomaticPolicy(deps autoUpdateDeps, override *time.Duration) (bool, 
 		return false, 0, false, err
 	}
 	serviceRaw, timerRaw := service.fileRaw(), timer.fileRaw()
-	if serviceRaw != nil && string(serviceRaw) == renderAutoService() {
+	if serviceRaw != nil && currentAutoServiceShape(serviceRaw) {
 		return false, defaultAutoUpdateDelay, false, nil
 	}
 	delay, legacyService := legacyServiceDelay(serviceRaw)
@@ -196,7 +225,7 @@ func legacyAutomaticPolicy(deps autoUpdateDeps, override *time.Duration) (bool, 
 		return false, defaultAutoUpdateDelay, false, nil
 	}
 	if !legacyService {
-		delay = defaultAutoUpdateDelay
+		return false, defaultAutoUpdateDelay, false, nil
 	}
 	return legacyTimer && timer.info.UnitFileState == "enabled", delay, true, nil
 }
@@ -204,10 +233,21 @@ func legacyAutomaticPolicy(deps autoUpdateDeps, override *time.Duration) (bool, 
 func legacyServiceDelay(raw []byte) (time.Duration, bool) {
 	match := serviceDelayPattern.FindSubmatch(raw)
 	if len(match) == 2 {
-		if parsed, err := time.ParseDuration(string(match[1])); err == nil && validateAutoDelay(parsed) == nil &&
-			string(raw) == strings.Replace(renderAutoService(), "upgrade auto run --policy=desired", "upgrade auto run --delay "+formatAutoDelay(parsed), 1) {
-			return parsed, true
+		if parsed, err := time.ParseDuration(string(match[1])); err == nil && validateAutoDelay(parsed) == nil {
+			for _, rendered := range []string{renderAutoService(), previousAutoServiceShape()} {
+				if string(raw) == strings.Replace(rendered, "upgrade auto run --policy=desired", "upgrade auto run --delay "+formatAutoDelay(parsed), 1) {
+					return parsed, true
+				}
+			}
 		}
 	}
 	return defaultAutoUpdateDelay, false
+}
+
+func previousAutoServiceShape() string {
+	return strings.Replace(renderAutoService(), "CapabilityBoundingSet=\n", "", 1)
+}
+
+func currentAutoServiceShape(raw []byte) bool {
+	return string(raw) == renderAutoService() || string(raw) == previousAutoServiceShape()
 }

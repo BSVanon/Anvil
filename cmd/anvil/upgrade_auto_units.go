@@ -22,7 +22,7 @@ type autoServiceTarget struct {
 	GID        int
 }
 
-func autoServiceTargetFromValues(service, userValue, dataDirValue string) (autoServiceTarget, bool) {
+func autoServiceTargetFromValues(service, userValue, dataDirValue string, lookup func(string) (int, int, error)) (autoServiceTarget, bool) {
 	fields := strings.Fields(dataDirValue)
 	if len(fields) != 1 {
 		return autoServiceTarget{}, false
@@ -35,7 +35,10 @@ func autoServiceTargetFromValues(service, userValue, dataDirValue string) (autoS
 		return autoServiceTarget{}, false
 	}
 	userValue = strings.TrimSpace(userValue)
-	uid, gid, lookupErr := lookupUnitUser(userValue)
+	if lookup == nil {
+		lookup = lookupUnitUser
+	}
+	uid, gid, lookupErr := lookup(userValue)
 	if lookupErr != nil {
 		return autoServiceTarget{}, false
 	}
@@ -137,6 +140,9 @@ func installAutomaticUpdateUnits(deps autoUpdateDeps) error {
 	healthy, message, err := automaticUnitsCondition(deps)
 	if err != nil || !healthy {
 		return errors.New(message)
+	}
+	if err := deps.scope.WriteRootFile(automaticInstallMarkerPath(deps), []byte(automaticInstallMarkerContents), 0644); err != nil {
+		return fmt.Errorf("write automatic-update install marker: %w", err)
 	}
 	return nil
 }

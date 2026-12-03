@@ -18,7 +18,7 @@ func TestAutomaticReleaseDelayUsesLocalFirstSightHostedAndChain(t *testing.T) {
 			release.Source = source
 			release.PublishedAt = formatAutoTime(time.Unix(1, 0))
 			installed := 0
-			deps.upgrade = func(_ releaseTarget, _ bool, before func() error, _ func(string)) (upgradeApplyResult, error) {
+			deps.upgrade = func(_ releaseTarget, _ bool, before func() error, _ func(func() error) error, _ func(string)) (upgradeApplyResult, error) {
 				installed++
 				return upgradeApplyResult{}, before()
 			}

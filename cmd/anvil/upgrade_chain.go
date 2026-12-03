@@ -155,7 +155,7 @@ func selectManifestBinary(manifest *releasechain.Manifest, name string) (*releas
 // installAutomaticChainRelease uses the same manifest, signature, part and
 // checksum verifier as --from-chain, then joins the existing automatic
 // install boundary only after all bytes have verified.
-func installAutomaticChainRelease(target releaseTarget, beforeApply func() error, boundary func(string)) (upgradeApplyResult, error) {
+func installAutomaticChainRelease(target releaseTarget, beforeApply func() error, commitInstall func(func() error) error, boundary func(string)) (upgradeApplyResult, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), binaryRequestLimit)
 	defer cancel()
 	manifest, signer, err := fetchVerifiedManifest(ctx, target.manifestTxid, target.chainVerifyDeps)
@@ -175,14 +175,11 @@ func installAutomaticChainRelease(target releaseTarget, beforeApply func() error
 		return upgradeApplyResult{}, fmt.Errorf("make verified binary executable: %w", err)
 	}
 	fmt.Printf("  tag: %s\n  signer: %s\n  binary: %s (%d bytes, %s)\n", manifest.Tag, publicKeyHex(signer), selected.Name, verified.Size, verified.SHA256)
-	if err := beforeApply(); err != nil {
-		return upgradeApplyResult{}, err
-	}
 	var applied upgradeApplyResult
 	err = applyVerifiedUpgrade(verified.Path, upgradeApplyOptions{
 		current: anvilversion.Version, target: manifest.Tag, installDir: "/opt/anvil", healthTimeout: 300 * time.Second,
 		automatic: true, systemdDir: "/etc/systemd/system", runningServices: strictRunningAnvilServices,
-		result: &applied, mutationBoundary: boundary,
+		result: &applied, beforeInstall: beforeApply, commitInstall: commitInstall, mutationBoundary: boundary,
 	})
 	return applied, err
 }

@@ -130,6 +130,8 @@ type adminUpgradePatch struct {
 	DelaySeconds *int64 `json:"delay_seconds"`
 }
 
+const upgradePatchAcceptedEffect = "Automatic installs that have not replaced the binary stop; an install that already replaced the binary finishes."
+
 func (s *Server) handleAdminUpgradePatch(w http.ResponseWriter, r *http.Request) {
 	if s.admin.cfg.UpgradePatch == nil {
 		writeError(w, http.StatusServiceUnavailable, "upgrade control unavailable")
@@ -160,6 +162,7 @@ func (s *Server) handleAdminUpgradePatch(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusServiceUnavailable, "upgrade control unavailable")
 		return
 	}
+	w.Header().Set("Automatic-Update-Effect", upgradePatchAcceptedEffect)
 	writeJSON(w, http.StatusOK, status)
 }
 

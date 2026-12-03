@@ -2,7 +2,6 @@ package main
 
 import (
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -33,9 +32,6 @@ func ensureExecStartPreHook() int {
 // ensureExecStartPreHookIn is the testable core of ensureExecStartPreHook.
 // Tests pass a tempdir; production calls use /etc/systemd/system.
 func ensureExecStartPreHookIn(systemdDir string) int {
-	const hookLine = "ExecStartPre=/opt/anvil/anvil doctor --locks-only"
-	const legacyHookLine = "ExecStartPre=/opt/anvil/anvil doctor --fix-locks-only"
-
 	entries, err := os.ReadDir(systemdDir)
 	if err != nil {
 		return 0
@@ -56,12 +52,13 @@ func ensureExecStartPreHookIn(systemdDir string) int {
 			continue
 		}
 		content := string(raw)
-		// Only touch files that actually invoke our binary; don't stomp
-		// on any unrelated unit someone happened to name anvil-*.service.
-		if !strings.Contains(content, "/opt/anvil/anvil") {
+		program, ok := anvilExecStartProgram(content)
+		if !ok {
 			continue
 		}
-		if strings.Contains(content, hookLine) {
+		hookLine := "ExecStartPre=" + program + " doctor --locks-only"
+		legacyHookLine := "ExecStartPre=" + program + " doctor --fix-locks-only"
+		if unitHasExactLine(content, hookLine) {
 			continue // already hooked with canonical flag
 		}
 
@@ -71,7 +68,7 @@ func ensureExecStartPreHookIn(systemdDir string) int {
 		// If a legacy --fix-locks-only hook is present, rewrite in place
 		// to the canonical form. Otherwise insert a fresh hook line
 		// immediately before the first ExecStart= line.
-		if strings.Contains(content, legacyHookLine) {
+		if unitHasExactLine(content, legacyHookLine) {
 			for _, line := range lines {
 				if strings.TrimSpace(line) == legacyHookLine {
 					out = append(out, hookLine)
@@ -98,14 +95,8 @@ func ensureExecStartPreHookIn(systemdDir string) int {
 		// Write via a staging file + rename for atomicity (same pattern
 		// as the binary install): systemd reads these on daemon-reload
 		// and a partial write would be a bad state.
-		staging := unitPath + ".new"
-		if err := os.WriteFile(staging, []byte(newContent), 0644); err != nil {
-			fmt.Printf("    WARNING: write staging %s: %v\n", staging, err)
-			continue
-		}
-		if err := os.Rename(staging, unitPath); err != nil {
-			fmt.Printf("    WARNING: rename %s → %s: %v\n", staging, unitPath, err)
-			_ = os.Remove(staging)
+		if err := atomicReplaceBytes(unitPath, []byte(newContent), 0644, nil); err != nil {
+			fmt.Printf("    WARNING: replace unit %s: %v\n", unitPath, err)
 			continue
 		}
 		modified++
@@ -142,8 +133,8 @@ func needsV3Migrate(currentVer, newVer string) bool {
 // /etc/systemd/system). services is the list of service basenames
 // without the .service suffix.
 //
-// Units without an ExecStart= line, without /opt/anvil/anvil in the
-// ExecStart= command, or without a -config flag are silently skipped.
+// Units without one validated absolute anvil ExecStart program or without a
+// config flag are silently skipped.
 func extractServiceConfigs(systemdDir string, services []string) map[string]string {
 	result := map[string]string{}
 	for _, svc := range services {
@@ -152,23 +143,17 @@ func extractServiceConfigs(systemdDir string, services []string) map[string]stri
 		if err != nil {
 			continue
 		}
-		for _, line := range strings.Split(string(raw), "\n") {
-			trimmed := strings.TrimSpace(line)
-			if !strings.HasPrefix(trimmed, "ExecStart=") {
-				continue
-			}
-			cmd := strings.TrimPrefix(trimmed, "ExecStart=")
-			if !strings.Contains(cmd, "/opt/anvil/anvil") {
-				continue
-			}
-			fields := strings.Fields(cmd)
-			for i, f := range fields {
-				if f == "-config" && i+1 < len(fields) {
-					result[svc] = fields[i+1]
-					break
-				}
-			}
-			break
+		content := string(raw)
+		if _, ok := anvilExecStartProgram(content); !ok {
+			continue
+		}
+		value := unitValues(raw, "ExecStart=")[0]
+		command, ok := parseExecCommand(value)
+		if !ok {
+			continue
+		}
+		if configPath, ok := nodeConfigPath([]execCommand{command}); ok {
+			result[svc] = configPath
 		}
 	}
 	return result
@@ -202,19 +187,5 @@ func serviceRunAsUser(systemdDir string, services []string) string {
 // copyFileE copies src to dst with given permissions, returning any error.
 // Unlike copyFile (deploy.go), this does not call fatal — the caller decides.
 func copyFileE(src, dst string, perm os.FileMode) error {
-	in, err := os.Open(src)
-	if err != nil {
-		return fmt.Errorf("open %s: %w", src, err)
-	}
-	defer func() { _ = in.Close() }()
-	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, perm)
-	if err != nil {
-		return fmt.Errorf("create %s: %w", dst, err)
-	}
-	if _, err := io.Copy(out, in); err != nil {
-		_ = out.Close()
-		_ = os.Remove(dst)
-		return fmt.Errorf("write %s: %w", dst, err)
-	}
-	return out.Close()
+	return atomicCopyFile(src, dst, perm)
 }
