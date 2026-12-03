@@ -22,6 +22,7 @@ type ConnectionEvent struct {
 	DurationSecs int    `json:"duration_secs,omitempty"`
 	Reason       string `json:"reason,omitempty"`
 	publicHidden bool
+	connectionID uint64
 }
 
 // ConnectionLog appends peer lifecycle events to a durable JSONL file and
@@ -52,17 +53,17 @@ func NewConnectionLog(path string, maxRecent int) (*ConnectionLog, error) {
 func (l *ConnectionLog) Record(event ConnectionEvent) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if !event.publicHidden && event.Identity == "" && event.Endpoint != "" {
+	if !event.publicHidden && event.Identity == "" && event.connectionID != 0 {
 		for _, retained := range l.recent {
-			if retained.publicHidden && retained.Endpoint == event.Endpoint {
+			if retained.publicHidden && retained.connectionID == event.connectionID {
 				event.publicHidden = true
 				break
 			}
 		}
 	}
-	if event.publicHidden && event.Endpoint != "" {
+	if event.publicHidden && event.connectionID != 0 {
 		for i := range l.recent {
-			if l.recent[i].Endpoint == event.Endpoint {
+			if l.recent[i].connectionID == event.connectionID {
 				l.recent[i].publicHidden = true
 			}
 		}
@@ -95,17 +96,17 @@ func (l *ConnectionLog) HideIdentity(identity string) {
 	identity = normalizeIdentity(identity)
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	hiddenEndpoints := make(map[string]struct{})
+	hiddenConnections := make(map[uint64]struct{})
 	for i := range l.recent {
 		if normalizeIdentity(l.recent[i].Identity) == identity {
 			l.recent[i].publicHidden = true
-			if l.recent[i].Endpoint != "" {
-				hiddenEndpoints[l.recent[i].Endpoint] = struct{}{}
+			if l.recent[i].connectionID != 0 {
+				hiddenConnections[l.recent[i].connectionID] = struct{}{}
 			}
 		}
 	}
 	for i := range l.recent {
-		if _, hidden := hiddenEndpoints[l.recent[i].Endpoint]; hidden {
+		if _, hidden := hiddenConnections[l.recent[i].connectionID]; hidden {
 			l.recent[i].publicHidden = true
 		}
 	}
@@ -148,15 +149,29 @@ func (m *Manager) RecentConnections(limit int) []ConnectionEvent {
 // RecentPublicConnections filters privacy per event. RecentConnections keeps
 // the unfiltered operator view for the admin API.
 func (m *Manager) RecentPublicConnections(limit int) []ConnectionEvent {
-	if m == nil || m.connLog == nil || m.Unlisted() {
+	if m == nil || m.connLog == nil {
+		return nil
+	}
+	peerView := m.PublicPeerView()
+	if !peerView.PublishTopology {
 		return nil
 	}
 	events := m.connLog.Recent(0)
+	publishedConnections := make(map[uint64]bool)
+	for _, event := range events {
+		if event.connectionID != 0 && event.Identity != "" && !event.publicHidden && peerView.AllowsIdentity(event.Identity) {
+			publishedConnections[event.connectionID] = true
+		}
+	}
 	public := events[:0]
 	for _, event := range events {
-		if event.publicHidden {
+		if event.publicHidden || event.Identity != "" && !peerView.AllowsIdentity(event.Identity) ||
+			event.Identity == "" && !publishedConnections[event.connectionID] {
 			continue
 		}
+		// The historical count was recorded from the full operator view and
+		// cannot be reconstructed under today's publication policy.
+		event.PeerCount = 0
 		public = append(public, event)
 	}
 	if limit > 0 && len(public) > limit {
@@ -174,24 +189,26 @@ func (m *Manager) notePeerIdentity(identity string) {
 		return
 	}
 	m.recordConnectionEvent(ConnectionEvent{
-		Direction:   peer.Direction,
-		Event:       "identified",
-		Endpoint:    peer.Endpoint,
-		Identity:    identity,
-		BondSats:    peer.BondSats,
-		PeerCount:   peerCount,
-		ConnectedAt: peer.ConnectedAt.UTC().Format(time.RFC3339),
+		Direction:    peer.Direction,
+		Event:        "identified",
+		Endpoint:     peer.Endpoint,
+		Identity:     identity,
+		BondSats:     peer.BondSats,
+		PeerCount:    peerCount,
+		ConnectedAt:  peer.ConnectedAt.UTC().Format(time.RFC3339),
+		connectionID: peer.connectionID,
 	})
 	m.logLiveDataReady(peerCount)
 }
 
 func (m *Manager) disconnectEventForPeer(peer *MeshPeer, reason string, peerCount int) ConnectionEvent {
 	event := ConnectionEvent{
-		Direction: peer.Direction,
-		Event:     "disconnected",
-		Endpoint:  peer.Endpoint,
-		PeerCount: peerCount,
-		Reason:    reason,
+		Direction:    peer.Direction,
+		Event:        "disconnected",
+		Endpoint:     peer.Endpoint,
+		PeerCount:    peerCount,
+		Reason:       reason,
+		connectionID: peer.connectionID,
 	}
 	if peer.IdentityPK != nil {
 		event.Identity = fmt.Sprintf("%x", peer.IdentityPK.Compressed())

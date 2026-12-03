@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/config"
+	"github.com/BSVanon/Anvil/internal/operatorview"
 	"github.com/BSVanon/Anvil/internal/withheld"
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 	bsvscript "github.com/bsv-blockchain/go-sdk/script"
@@ -60,7 +61,12 @@ func cmdInfo(args []string) {
 		os.Exit(1)
 	}
 
-	writeInfoWithRuntime(os.Stdout, identityHex, addr.AddressString, cfg.API.AuthToken, *jsonOut, *showSecrets, runtimeWithheldSends(cfg))
+	runtime := runtimeNodeInfo(cfg)
+	var counters *infoWithheldSends
+	if runtime != nil {
+		counters = runtime.WithheldSends
+	}
+	writeInfoWithRuntime(os.Stdout, identityHex, addr.AddressString, cfg.API.AuthToken, *jsonOut, *showSecrets, counters, runtime)
 }
 
 func writeInfo(w io.Writer, identity, address, authToken string, jsonOut, showSecrets bool) {
@@ -76,6 +82,11 @@ type infoWithheldSends struct {
 	PEX          uint64 `json:"pex"`
 	ACME         uint64 `json:"acme"`
 	GASPPublic   uint64 `json:"gasp_public"`
+}
+
+type infoRuntime struct {
+	operatorview.Topology
+	WithheldSends *infoWithheldSends `json:"withheld_sends"`
 }
 
 func (c *infoWithheldSends) value(name string) uint64 {
@@ -101,8 +112,12 @@ func (c *infoWithheldSends) value(name string) uint64 {
 	}
 }
 
-func writeInfoWithRuntime(w io.Writer, identity, address, authToken string, jsonOut, showSecrets bool, counters *infoWithheldSends) {
+func writeInfoWithRuntime(w io.Writer, identity, address, authToken string, jsonOut, showSecrets bool, counters *infoWithheldSends, runtime ...*infoRuntime) {
 	token := redactedSecret(authToken, showSecrets)
+	var snapshot *infoRuntime
+	if len(runtime) > 0 {
+		snapshot = runtime[0]
+	}
 	if jsonOut {
 		out := map[string]any{
 			"identity_key": identity,
@@ -111,6 +126,9 @@ func writeInfoWithRuntime(w io.Writer, identity, address, authToken string, json
 		}
 		if counters != nil {
 			out["withheld_sends"] = counters
+		}
+		if snapshot != nil {
+			snapshot.AddJSON(out)
 		}
 		enc := json.NewEncoder(w)
 		enc.SetIndent("", "  ")
@@ -124,10 +142,21 @@ func writeInfoWithRuntime(w io.Writer, identity, address, authToken string, json
 				_, _ = fmt.Fprintf(w, "  %s: %d\n", name, counters.value(name))
 			}
 		}
+		if snapshot != nil {
+			snapshot.WriteText(w)
+		}
 	}
 }
 
 func runtimeWithheldSends(cfg *config.Config) *infoWithheldSends {
+	runtime := runtimeNodeInfo(cfg)
+	if runtime == nil {
+		return nil
+	}
+	return runtime.WithheldSends
+}
+
+func runtimeNodeInfo(cfg *config.Config) *infoRuntime {
 	if cfg.API.AuthToken == "" {
 		return nil
 	}
@@ -146,13 +175,11 @@ func runtimeWithheldSends(cfg *config.Config) *infoWithheldSends {
 	if response.StatusCode != http.StatusOK {
 		return nil
 	}
-	var node struct {
-		WithheldSends *infoWithheldSends `json:"withheld_sends"`
-	}
+	var node infoRuntime
 	if json.NewDecoder(response.Body).Decode(&node) != nil {
 		return nil
 	}
-	return node.WithheldSends
+	return &node
 }
 
 func redactedSecret(secret string, show bool) string {

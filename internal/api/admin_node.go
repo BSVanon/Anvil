@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/operatorview"
 	"github.com/BSVanon/Anvil/internal/updatepolicy"
 	"github.com/BSVanon/Anvil/internal/version"
 	"github.com/BSVanon/Anvil/internal/withheld"
@@ -83,8 +84,9 @@ func (s *Server) handleAdminNode(w http.ResponseWriter, _ *http.Request) {
 		response["identity_key"] = s.identityPub
 	}
 	if s.gossipMgr != nil {
-		response["peers"] = s.gossipMgr.OperatorPeerList()
-		response["recent_connections"] = s.gossipMgr.RecentConnections(50)
+		topology := operatorview.FromManager(s.gossipMgr, 50)
+		response["peers"] = topology.Peers
+		response["recent_connections"] = topology.RecentConnections
 		response["peer_classes"] = s.gossipMgr.ClassStats()
 	}
 	writeJSON(w, http.StatusOK, response)

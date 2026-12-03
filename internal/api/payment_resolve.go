@@ -15,8 +15,7 @@ type TopicMonetizationResolver struct {
 }
 
 type publicEnvelopeVisibility interface {
-	HeartbeatFilteringActive() bool
-	PublicEnvelopeAllowed(*envelope.Envelope) bool
+	PublicEnvelopeAllowed(*envelope.Envelope, ...envelope.Origin) bool
 }
 
 // NewTopicMonetizationResolver creates a resolver backed by the envelope store.
@@ -50,9 +49,9 @@ func (r *TopicMonetizationResolver) Resolve(topic string) *envelope.Monetization
 	if err != nil {
 		return nil
 	}
-	filterHeartbeat := topic == heartbeatTopic && r.visibility != nil && r.visibility.HeartbeatFilteringActive()
+	filterHeartbeat := topic == heartbeatTopic && r.visibility != nil
 	for _, env := range envs {
-		if env.Private || filterHeartbeat && !r.visibility.PublicEnvelopeAllowed(env) {
+		if env.Private || filterHeartbeat && !r.visibility.PublicEnvelopeAllowed(env, r.store.OriginFor(env)) {
 			continue
 		}
 		return env.Monetization

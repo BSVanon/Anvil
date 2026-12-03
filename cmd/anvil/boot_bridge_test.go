@@ -69,7 +69,8 @@ rate_burst = 50
 	})
 	p.rewriteConfig(t, func(config string) string {
 		config = replaceMeshSeedList(t, config, "ws://"+g.meshListen)
-		return insertAPIValue(t, config, `auth_token = "`+bridgeAuthToken+`"`)
+		p.authToken = bridgeAuthToken
+		return setOrInsertConfigValue(t, config, "api", "auth_token", `"`+bridgeAuthToken+`"`)
 	})
 
 	for _, node := range []*bootNode{a, b, g, p} {

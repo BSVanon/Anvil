@@ -253,22 +253,12 @@ func (s *Server) handleOverlayLookup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	peers, err := s.overlayDir.LookupSHIPByTopic(topic)
+	peers, err := s.publicSHIPPeers(topic)
 	if err != nil {
 		s.logger.Debug("overlay lookup failed", "error", err)
 		writeError(w, http.StatusInternalServerError, "overlay lookup failed")
 		return
 	}
-	if s.gossipMgr != nil {
-		visible := peers[:0]
-		for _, peer := range peers {
-			if s.gossipMgr.PublicIdentityAllowed(peer.IdentityPub) {
-				visible = append(visible, peer)
-			}
-		}
-		peers = visible
-	}
-
 	writeJSON(w, http.StatusOK, map[string]interface{}{
 		"topic": topic,
 		"count": len(peers),

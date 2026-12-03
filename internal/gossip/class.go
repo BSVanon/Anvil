@@ -105,6 +105,18 @@ func (p *classPolicy) classFor(identity string) (*classRuntime, bool) {
 	return class, ok
 }
 
+func (p *classPolicy) hasPrivateExposure() bool {
+	if p == nil {
+		return false
+	}
+	for _, class := range p.byName {
+		if !class.isPublic() {
+			return true
+		}
+	}
+	return false
+}
+
 func (m *Manager) classForIdentity(identity string) (*classRuntime, bool) {
 	if m == nil || m.classes == nil {
 		return nil, false

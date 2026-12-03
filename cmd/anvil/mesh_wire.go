@@ -195,7 +195,7 @@ func (rt *nodeRuntime) wireMesh() {
 
 			go pub.RunHeartbeat(feedCtx, 60*time.Second, feeds.HeartbeatSources{
 				HeightFn:         headerStore.Tip,
-				PeersFn:          gossipMgr.PeerCount,
+				PeersFn:          func() int { return gossipMgr.PublicPeerView().Count },
 				TopicsFn:         heartbeatTopicsFn(envStore),
 				DemandFn:         gossipMgr.DemandMap,
 				WithheldTopicsFn: heartbeatWithheldTopicsFn(envStore),

@@ -56,10 +56,10 @@ func (s *Server) handleAnvilManifest(w http.ResponseWriter, r *http.Request) {
 		"discovery": "overlay-ship",
 	}
 	if s.gossipMgr != nil {
-		meshInfo["peers"] = s.gossipMgr.PeerCount()
+		meshInfo["peers"] = s.publicationPolicy.PublicPeerView().Count
 	}
 	if s.overlayDir != nil {
-		meshInfo["known_nodes"] = s.overlayDir.CountSHIP()
+		meshInfo["known_nodes"] = s.publicSHIPCount()
 	}
 
 	result := map[string]interface{}{

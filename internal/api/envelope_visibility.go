@@ -8,16 +8,33 @@ func (s *Server) publicEnvelopeAllowed(env *envelope.Envelope) bool {
 	if env == nil {
 		return false
 	}
-	if s.gossipMgr == nil {
-		return true
+	if env.Topic == heartbeatTopic && s.envelopeStore != nil {
+		return s.publicationPolicy.PublicEnvelopeAllowed(env, s.envelopeStore.OriginFor(env))
 	}
-	return s.gossipMgr.PublicEnvelopeAllowed(env)
+	return s.publicationPolicy.PublicEnvelopeAllowed(env)
 }
 
 func (s *Server) queryPublicEnvelopes(topic string, limit int, newerThan int64) ([]*envelope.Envelope, error) {
-	if topic != heartbeatTopic || s.gossipMgr == nil || !s.gossipMgr.HeartbeatFilteringActive() {
+	if topic != heartbeatTopic {
 		return s.envelopeStore.QueryPublicExactTopic(topic, limit, newerThan)
 	}
+	if !s.publicationPolicy.HeartbeatIdentityFilteringActive() &&
+		s.envelopeStore.PublicTopicHasOnlyPublicOrigins(heartbeatTopic) {
+		envs, err := s.envelopeStore.QueryPublicExactTopic(topic, limit, newerThan)
+		if err != nil {
+			return nil, err
+		}
+		for _, env := range envs {
+			if !s.publicationPolicy.PublicEnvelopeAllowed(env, envelope.OpenOrigin()) {
+				return s.filterPublicEnvelopes(topic, limit, newerThan)
+			}
+		}
+		return envs, nil
+	}
+	return s.filterPublicEnvelopes(topic, limit, newerThan)
+}
+
+func (s *Server) filterPublicEnvelopes(topic string, limit int, newerThan int64) ([]*envelope.Envelope, error) {
 	envs, err := s.envelopeStore.QueryPublicExactTopic(topic, 0, newerThan)
 	if err != nil {
 		return nil, err
@@ -36,7 +53,11 @@ func (s *Server) queryPublicEnvelopes(topic string, limit int, newerThan int64) 
 
 func (s *Server) publicEnvelopeSummary() (map[string]int, map[string]int64, int, int) {
 	counts, latest := s.envelopeStore.PublicTopicSummary()
-	if counts[heartbeatTopic] == 0 || s.gossipMgr == nil || !s.gossipMgr.HeartbeatFilteringActive() {
+	if counts[heartbeatTopic] == 0 {
+		return counts, latest, 0, 0
+	}
+	if !s.publicationPolicy.HeartbeatIdentityFilteringActive() &&
+		s.envelopeStore.PublicTopicHasOnlyPublicOrigins(heartbeatTopic) {
 		return counts, latest, 0, 0
 	}
 	heartbeats, err := s.envelopeStore.QueryPublicExactTopic(heartbeatTopic, 0, 0)

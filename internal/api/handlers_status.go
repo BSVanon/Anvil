@@ -37,15 +37,16 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		warnings = append(warnings, spvWarnings...)
 	}
 	if s.gossipMgr != nil {
+		peerView := s.publicationPolicy.PublicPeerView()
 		mesh := map[string]interface{}{
-			"peers": s.gossipMgr.PeerCount(),
+			"peers": peerView.Count,
 		}
 		if recent := s.gossipMgr.RecentPublicConnections(5); len(recent) > 0 {
 			mesh["recent_connections"] = recent
 		}
 		resp["mesh"] = mesh
-		if s.gossipMgr.PeerCount() == 0 {
-			warnings = append(warnings, "mesh has zero connected peers")
+		if peerView.PublishTopology && peerView.Count == 0 {
+			warnings = append(warnings, "mesh has zero published peers")
 		}
 	}
 	// Run all registered subsystem health checks
@@ -112,29 +113,30 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if s.gossipMgr != nil {
+		peerView := s.publicationPolicy.PublicPeerView()
 		mesh := map[string]interface{}{
-			"peers": s.gossipMgr.PeerCount(),
+			"peers": peerView.Count,
 			// Cumulative since boot — see internal/gossip/status.go.
 			"dedup_evictions":    s.gossipMgr.DedupEvictions(),
 			"duplicate_arrivals": s.gossipMgr.DuplicateArrivals(),
 			"catchup_truncated":  s.gossipMgr.CatchupTruncated(),
 			"send_dropped":       s.gossipMgr.SendDropped(),
 		}
-		if !s.gossipMgr.Unlisted() {
-			mesh["peer_list"] = s.gossipMgr.PeerList()
+		if peerView.PublishTopology {
+			mesh["peer_list"] = peerView.Peers
 			if recent := s.gossipMgr.RecentPublicConnections(10); len(recent) > 0 {
 				mesh["recent_connections"] = recent
 			}
 		}
 		stats["mesh"] = mesh
-		if s.gossipMgr.PeerCount() == 0 {
-			warnings = append(warnings, "mesh has zero connected peers")
+		if peerView.PublishTopology && peerView.Count == 0 {
+			warnings = append(warnings, "mesh has zero published peers")
 		}
 	}
 
 	if s.overlayDir != nil {
 		stats["overlay"] = map[string]interface{}{
-			"ship_count": s.overlayDir.CountSHIP(),
+			"ship_count": s.publicSHIPCount(),
 		}
 	}
 

@@ -49,10 +49,11 @@ func (m *Manager) AcceptPeer(transport *ServerWSTransport) (peerKey string, err 
 
 	m.logger.Info("mesh peer accepted (inbound)")
 	m.recordConnectionEvent(ConnectionEvent{
-		Direction: "inbound",
-		Event:     "connected",
-		Endpoint:  transport.RemoteAddr(),
-		PeerCount: peerCount,
+		Direction:    "inbound",
+		Event:        "connected",
+		Endpoint:     transport.RemoteAddr(),
+		PeerCount:    peerCount,
+		connectionID: connectionID,
 	})
 	m.logLiveDataReady(peerCount)
 

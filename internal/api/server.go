@@ -68,6 +68,7 @@ type Server struct {
 	validator            *spv.Validator
 	broadcaster          *txrelay.Broadcaster
 	gossipMgr            *gossip.Manager
+	publicationPolicy    gossip.PublicationPolicy
 	rateLimiter          *RateLimiter
 	messageboxLimiter    *RateLimiter
 	paymentGate          *PaymentGate
@@ -132,6 +133,7 @@ type ServerConfig struct {
 	Validator              *spv.Validator
 	Broadcaster            *txrelay.Broadcaster
 	GossipMgr              *gossip.Manager
+	PublicationPolicy      gossip.PublicationPolicy
 	AuthToken              string
 	RateLimit              int
 	TrustProxy             bool
@@ -241,7 +243,8 @@ func NewServer(cfg ServerConfig) *Server {
 	if maxSessionsPerSource > maxSessions {
 		maxSessionsPerSource = maxSessions
 	}
-	resolver := newTopicMonetizationResolver(cfg.EnvelopeStore, cfg.GossipMgr)
+	publicationPolicy, bindPublicationPolicy := serverPublicationPolicy(cfg)
+	resolver := newTopicMonetizationResolver(cfg.EnvelopeStore, publicationPolicy)
 	pg := newServerPaymentGate(cfg, resolver)
 	tg := NewTokenGate(resolver, cfg.AllowTokenGating, cfg.Logger)
 	logger := cfg.Logger
@@ -269,6 +272,7 @@ func NewServer(cfg ServerConfig) *Server {
 		validator:            cfg.Validator,
 		broadcaster:          cfg.Broadcaster,
 		gossipMgr:            cfg.GossipMgr,
+		publicationPolicy:    publicationPolicy,
 		rateLimiter:          rl,
 		messageboxLimiter:    messageboxLimiter,
 		brc31Waits:           newBRC31WaitAdmission(cfg.TrustProxy, cfg.TrustProxyHops),
@@ -311,6 +315,7 @@ func NewServer(cfg ServerConfig) *Server {
 		memberGASP:           cfg.MemberGASP.normalized(),
 		admin:                newAdminState(cfg.Admin),
 	}
+	bindPublicationPolicy(s)
 	s.adminMux = s.buildAdminMux()
 	if cfg.SpentChecker != nil {
 		s.spentLimiter = newSpentRouteLimiter(cfg.SpentRatePerMin, cfg.TrustProxy, cfg.TrustProxyHops)

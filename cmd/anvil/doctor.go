@@ -197,6 +197,7 @@ func cmdDoctor(args []string) {
 				warn("node warning: %v", warning)
 			}
 		}
+		reportDoctorConnectedPeers(cfg, apiURL)
 	} else {
 		fail("API not responding at %s: %v — check: systemctl status %s", apiURL, statusErr, svcName)
 		issues++

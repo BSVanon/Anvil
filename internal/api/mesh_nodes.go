@@ -50,6 +50,7 @@ type MeshEvidence struct {
 // and switchability decisions without guessing.
 func (s *Server) handleMeshNodes(w http.ResponseWriter, r *http.Request) {
 	now := time.Now()
+	peerView := s.publicationPolicy.PublicPeerView()
 
 	// Keyed by identity pubkey
 	type builder struct {
@@ -87,13 +88,13 @@ func (s *Server) handleMeshNodes(w http.ResponseWriter, r *http.Request) {
 		selfNode.node.Topics = names
 	}
 	if s.gossipMgr != nil {
-		selfNode.node.Peers = s.gossipMgr.PeerCount()
+		selfNode.node.Peers = peerView.Count
 	}
 	nodes[s.identityPub] = selfNode
 
 	// 2. Direct peers from gossip manager
 	if s.gossipMgr != nil {
-		for _, p := range s.gossipMgr.PeerList() {
+		for _, p := range peerView.Peers {
 			if p.Identity == "" || p.Identity == s.identityPub {
 				continue
 			}
@@ -126,7 +127,7 @@ func (s *Server) handleMeshNodes(w http.ResponseWriter, r *http.Request) {
 			// Dedup: keep newest heartbeat per pubkey
 			seen := make(map[string]bool)
 			for _, env := range envs {
-				if s.gossipMgr != nil && !s.gossipMgr.PublicIdentityAllowed(env.Pubkey) {
+				if !peerView.AllowsIdentity(env.Pubkey) {
 					continue
 				}
 				if env.Private {
@@ -190,10 +191,7 @@ func (s *Server) handleMeshNodes(w http.ResponseWriter, r *http.Request) {
 
 	// 4. Overlay directory — canonical for URL/domain registration
 	if s.overlayDir != nil {
-		s.overlayDir.ForEachSHIP(func(identity, domain, nodeName, ver, topic string) bool {
-			if s.gossipMgr != nil && !s.gossipMgr.PublicIdentityAllowed(identity) {
-				return true
-			}
+		s.forEachPublicSHIP(func(identity, domain, nodeName, ver, topic string) bool {
 			if identity == s.identityPub {
 				return true // self already handled
 			}
@@ -247,8 +245,11 @@ func (s *Server) handleMeshNodes(w http.ResponseWriter, r *http.Request) {
 		"total":     total,
 		"truncated": truncated,
 	}
-	if s.gossipMgr != nil && s.gossipMgr.Unlisted() {
+	if !peerView.PublishTopology {
 		delete(response, "nodes")
+		response["count"] = 0
+		response["total"] = 0
+		response["truncated"] = false
 	}
 	writeJSON(w, http.StatusOK, response)
 }

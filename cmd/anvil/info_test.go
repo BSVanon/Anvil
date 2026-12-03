@@ -96,6 +96,35 @@ func TestRuntimeWithheldSendsPreservesUint64Precision(t *testing.T) {
 	}
 }
 
+func TestInfoRendersAuthenticatedAdminPeerSnapshot(t *testing.T) {
+	prior := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = prior })
+	http.DefaultTransport = upgradeRoundTripFunc(func(request *http.Request) (*http.Response, error) {
+		if request.URL.Path != "/admin/node" || request.Header.Get("Authorization") != "Bearer token" {
+			t.Fatalf("admin request = %s auth=%q", request.URL.Path, request.Header.Get("Authorization"))
+		}
+		body := `{"peers":[{"identity":"public","endpoint":"public.invalid"},{"identity":"private-class","endpoint":"private.invalid"},{"identity":"unlisted","endpoint":"unlisted.invalid","unlisted":true},{"identity":"closed-member","endpoint":"member.invalid"}],"recent_connections":[{"timestamp":"2026-01-02T03:04:05Z","event":"identified","identity":"closed-member"}],"withheld_sends":{}}`
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
+	})
+	cfg := &config.Config{Node: config.NodeConfig{APIListen: ":9333"}, API: config.APIConfig{AuthToken: "token"}}
+	runtime := runtimeNodeInfo(cfg)
+	if runtime == nil || len(runtime.Peers) != 4 || len(runtime.RecentConnections) != 1 {
+		t.Fatalf("authenticated admin snapshot = %#v", runtime)
+	}
+	for _, jsonOut := range []bool{false, true} {
+		var out bytes.Buffer
+		writeInfoWithRuntime(&out, "identity", "address", "token", jsonOut, false, runtime.WithheldSends, runtime)
+		for _, identity := range []string{"public", "private-class", "unlisted", "closed-member"} {
+			if !strings.Contains(out.String(), identity) {
+				t.Errorf("json=%t CLI omitted admin peer %q: %s", jsonOut, identity, out.String())
+			}
+		}
+		if !strings.Contains(out.String(), "recent_connections") && !strings.Contains(out.String(), "Recent connections:") {
+			t.Errorf("json=%t CLI omitted recent connections: %s", jsonOut, out.String())
+		}
+	}
+}
+
 func TestLoadEnvFilePathDerivation(t *testing.T) {
 	// Create a temp dir with a fake env file
 	dir := t.TempDir()

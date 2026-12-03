@@ -37,6 +37,13 @@
   `exposure`. A class that receives sent data must explicitly choose
   `private` or `public`; a class without a send policy sends no application
   data.
+- Public topology routes and advertised peer counts include only peers the
+  operator publishes: the node is open, the peer is unclassified or in a
+  public class, and neither side is unlisted. Closed nodes report zero.
+- On a closed or unlisted node, public `/status` reports `peers` 0; monitoring
+  that needs connected-peer state should use `/admin/node` or `anvil info`.
+- Public recent-connection history no longer shows unauthenticated attempts or
+  the historical peer count.
 - A local provenance floor keeps data received through a closed network or
   private class from public envelope push, catch-up, SHIP, messagebox,
   transaction relay, peer exchange, ACME proof replication, and public

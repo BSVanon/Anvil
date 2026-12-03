@@ -72,6 +72,7 @@ type bootNode struct {
 	dataDir    string
 	identity   string
 	wif        string
+	authToken  string
 	output     lockedBuffer
 	cmd        *exec.Cmd
 	done       chan struct{}
@@ -105,6 +106,8 @@ func newBootNode(t *testing.T, name, seed string) *bootNode {
 	config = replaceConfigValue(t, config, "node", "api_listen", fmt.Sprintf("%q", apiListen))
 	config = replaceConfigValue(t, config, "arc", "enabled", "false")
 	config = replaceConfigValue(t, config, "overlay", "enable_gasp_sync", "false")
+	authToken := "boot-test-" + name
+	config = setOrInsertConfigValue(t, config, "api", "auth_token", fmt.Sprintf("%q", authToken))
 	if seed != "" {
 		config = replaceMeshSeeds(t, config, seed)
 	}
@@ -114,7 +117,7 @@ func newBootNode(t *testing.T, name, seed string) *bootNode {
 	}
 	return &bootNode{
 		meshListen: meshListen, apiListen: apiListen, configPath: configPath, dataDir: dataDir,
-		identity: fmt.Sprintf("%x", key.PubKey().Compressed()), wif: key.Wif(),
+		identity: fmt.Sprintf("%x", key.PubKey().Compressed()), wif: key.Wif(), authToken: authToken,
 		done: make(chan struct{}), cmd: exec.Command(os.Args[0], "-test.run=^$"), exitErr: nil,
 	}
 }
@@ -212,7 +215,12 @@ func (n *bootNode) statusOK() bool {
 }
 
 func (n *bootNode) meshPeers() int {
-	resp, err := bootHTTPClient.Get("http://" + n.apiListen + "/status")
+	req, err := http.NewRequest(http.MethodGet, "http://"+n.apiListen+"/admin/node", nil)
+	if err != nil {
+		return -1
+	}
+	req.Header.Set("Authorization", "Bearer "+n.authToken)
+	resp, err := bootHTTPClient.Do(req)
 	if err != nil {
 		return -1
 	}
@@ -221,14 +229,12 @@ func (n *bootNode) meshPeers() int {
 		return -1
 	}
 	var status struct {
-		Mesh struct {
-			Peers int `json:"peers"`
-		} `json:"mesh"`
+		Peers []json.RawMessage `json:"peers"`
 	}
 	if json.NewDecoder(resp.Body).Decode(&status) != nil {
 		return -1
 	}
-	return status.Mesh.Peers
+	return len(status.Peers)
 }
 
 // bootHTTPClient opens a new connection per request. Boot tests stop and start

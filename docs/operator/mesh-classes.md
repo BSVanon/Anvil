@@ -91,8 +91,31 @@ filtered before its page and cursor are computed, so a public requester is not
 given a cursor for protected data.
 
 This floor is enforced on mesh egress: push, heartbeat metadata, and catch-up.
-Public HTTP read routes still serve every non-`private` envelope regardless of
-origin; the `private` flag remains the HTTP read gate.
+Canonical public GASP replies also apply the recorded arrival floor to exact
+outputs and their parents. Member GASP routes can return protected outputs only
+after authenticating an identity that the receiving node lists in
+`allowed_peers`.
+
+That transport filtering does not make the public HTTP reads private.
+`/lookup`, `/overlay/query`, and `/data` answer from what the node stores,
+regardless of how it arrived. A `private` envelope remains unavailable through
+`/data`, and an operator can separately limit what a lookup service indexes and
+therefore returns.
+
+## Public topology
+
+One publication decision covers every public topology surface. The node must
+be open and listed, and an identity must be unclassified or in a class with
+`exposure = "public"` and not unlisted. It governs `/mesh/nodes`,
+`/mesh/status`, `/status`, `/stats`, `/.well-known/anvil`, `/overlay/lookup`,
+peer-exchange candidate and SHIP counts, slash warnings, recent connections,
+and `mesh:heartbeat` reads through `/data`, `/topics`,
+`/topics/mesh:heartbeat` and `/data/subscribe`. Heartbeats learned through a
+protected path are withheld; this node's own heartbeat remains visible as
+self-advertisement. In closed or locally unlisted mode the public peer and
+directory counts are zero and no peer list is published. The authenticated
+`GET /admin/node` and `anvil info` operator views still include every connected
+peer and recent connection.
 
 Envelopes stored before this upgrade have no trustworthy source record and are
 treated as protected. They remain available to members and private classes,

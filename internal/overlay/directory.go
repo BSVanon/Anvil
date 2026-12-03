@@ -51,6 +51,9 @@ type Directory struct {
 	mu                  sync.RWMutex
 	ttl                 time.Duration
 	shipOriginWriteHook func()
+	// shipLookupHook runs inside the topic lookup's read lock, between an
+	// entry and its origin; tests use it to place a concurrent refresh there.
+	shipLookupHook func()
 }
 
 // NewDirectory opens or creates an overlay directory.

@@ -81,7 +81,10 @@ func TestTopicAcceptanceRemoveRestartRevokesRegistrationKeepsStorage(t *testing.
 
 func TestTopicAcceptanceBadAndGoodFilesBootSurfacesRefusalAndServesGood(t *testing.T) {
 	node := newAcceptanceNode(t, "declared-mixed")
-	node.rewriteConfig(t, func(config string) string { return insertAPIValue(t, config, `auth_token = "topic-token"`) })
+	node.authToken = "topic-token"
+	node.rewriteConfig(t, func(config string) string {
+		return setOrInsertConfigValue(t, config, "api", "auth_token", `"topic-token"`)
+	})
 	runTopicCLIAsRoot(t, "add", "-config", node.configPath, writeAcceptanceDeclaration(t, "51"))
 	dir := filepath.Join(node.dataDir, "topics")
 	if err := os.WriteFile(filepath.Join(dir, "bad.json"), []byte("{"), 0o640); err != nil {

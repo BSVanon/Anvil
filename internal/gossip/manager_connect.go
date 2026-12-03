@@ -65,6 +65,7 @@ func (m *Manager) connectPeer(ctx context.Context, endpoint string, opts connect
 	m.mu.Unlock()
 	m.recordConnectionEvent(ConnectionEvent{
 		Direction: "outbound", Event: "connected", Endpoint: endpoint, PeerCount: peerCount,
+		connectionID: connectionID,
 	})
 	m.logLiveDataReady(peerCount)
 	go transport.StartReceive()

@@ -75,17 +75,19 @@ func (s *Server) handleMeshStatus(w http.ResponseWriter, r *http.Request) {
 
 	// Mesh peers with connection details
 	if s.gossipMgr != nil {
-		peers := s.gossipMgr.PeerList()
+		peerView := s.publicationPolicy.PublicPeerView()
 		activity := s.gossipMgr.Activity()
+		peerCap := s.gossipMgr.PeerCapStatus()
+		peerCap.Count = peerView.PeerCapCount
 
 		mesh := map[string]interface{}{
-			"peers":       s.gossipMgr.PeerCount(),
+			"peers":       peerView.Count,
 			"started_at":  activity.StartedAt,
 			"uptime_secs": activity.UptimeSecs,
-			"peer_cap":    s.gossipMgr.PeerCapStatus(),
+			"peer_cap":    peerCap,
 		}
-		if !s.gossipMgr.Unlisted() {
-			mesh["peer_list"] = peers
+		if peerView.PublishTopology {
+			mesh["peer_list"] = peerView.Peers
 		}
 		result["mesh"] = mesh
 		if recent := s.gossipMgr.RecentPublicConnections(10); len(recent) > 0 {
@@ -97,7 +99,8 @@ func (s *Server) handleMeshStatus(w http.ResponseWriter, r *http.Request) {
 			"send_dropped":       s.gossipMgr.SendDropped(),
 			"ship_sync_dropped":  s.gossipMgr.SHIPSyncDropped(),
 		}
-		result["peer_exchange"] = s.gossipMgr.PeerExchangeStatus()
+		peerExchange := s.gossipMgr.PublicPeerExchangeStatus(peerView)
+		result["peer_exchange"] = peerExchange
 	} else {
 		result["peer_exchange"] = gossip.PeerExchangeStatus{AdvertiseState: "off"}
 	}
@@ -144,7 +147,7 @@ func (s *Server) handleMeshStatus(w http.ResponseWriter, r *http.Request) {
 	// Overlay SHIP peers
 	if s.overlayDir != nil {
 		result["overlay"] = map[string]interface{}{
-			"ship_count": s.overlayDir.CountSHIP(),
+			"ship_count": s.publicSHIPCount(),
 		}
 	}
 

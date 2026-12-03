@@ -7,6 +7,7 @@ import (
 
 	"github.com/BSVanon/Anvil/internal/api"
 	"github.com/BSVanon/Anvil/internal/diagnostics"
+	anvilgossip "github.com/BSVanon/Anvil/internal/gossip"
 	mempoolpkg "github.com/BSVanon/Anvil/internal/mempool"
 	"github.com/BSVanon/Anvil/internal/p2p"
 	"github.com/BSVanon/Anvil/internal/spv"
@@ -47,13 +48,18 @@ func (rt *nodeRuntime) wireAPI() {
 		}
 	}
 	srv := api.NewServer(api.ServerConfig{
-		HeaderStore:            headerStore,
-		ProofStore:             proofStore,
-		EnvelopeStore:          envStore,
-		OverlayDir:             overlayDir,
-		Validator:              validator,
-		Broadcaster:            broadcaster,
-		GossipMgr:              gossipMgr,
+		HeaderStore:   headerStore,
+		ProofStore:    proofStore,
+		EnvelopeStore: envStore,
+		OverlayDir:    overlayDir,
+		Validator:     validator,
+		Broadcaster:   broadcaster,
+		GossipMgr:     gossipMgr,
+		PublicationPolicy: anvilgossip.NewPublicationPolicy(anvilgossip.PublicationPolicyConfig{
+			Manager: gossipMgr, AllowedPeers: cfg.Mesh.AllowedPeers,
+			Classes: configuredPeerClasses(cfg.Mesh.Classes), Unlisted: cfg.Mesh.Unlisted,
+			LocalIdentity: identityPubHex,
+		}),
 		AuthToken:              cfg.API.AuthToken,
 		RateLimit:              cfg.API.RateLimit,
 		TrustProxy:             cfg.API.TrustProxy,

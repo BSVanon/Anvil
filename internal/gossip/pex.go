@@ -16,6 +16,7 @@ const maxPeerExchangeCandidates = 1000
 type peerCandidate struct {
 	Identity     string
 	URL          string
+	Floor        envelope.EgressFloor
 	AdvertisedAt time.Time
 	NextTry      time.Time
 	Failures     int
@@ -142,6 +143,7 @@ func (m *Manager) observePeerAdvert(env *envelope.Envelope, floors ...envelope.E
 		}
 		prior.URL = heartbeat.MeshURL
 		prior.AdvertisedAt = advertisedAt
+		prior.Floor = floor
 		return
 	}
 	if len(m.pex.candidates) >= maxPeerExchangeCandidates {
@@ -155,7 +157,7 @@ func (m *Manager) observePeerAdvert(env *envelope.Envelope, floors ...envelope.E
 		delete(m.pex.candidates, oldestIdentity)
 	}
 	m.pex.candidates[identity] = &peerCandidate{
-		Identity: identity, URL: heartbeat.MeshURL, AdvertisedAt: advertisedAt,
+		Identity: identity, URL: heartbeat.MeshURL, Floor: floor, AdvertisedAt: advertisedAt,
 	}
 }
 
@@ -190,6 +192,28 @@ func (m *Manager) PeerExchangeStatus() PeerExchangeStatus {
 		}
 	}
 	m.mu.RUnlock()
+	return status
+}
+
+// PublicPeerExchangeStatus projects the raw operator status through the same
+// publication snapshot used for public peer lists.
+func (m *Manager) PublicPeerExchangeStatus(view PublicPeerView) PeerExchangeStatus {
+	if m == nil {
+		return PeerExchangeStatus{AdvertiseState: "off"}
+	}
+	status := m.PeerExchangeStatus()
+	status.ExchangePeers = view.ExchangeCount
+	status.Candidates = 0
+	if m.pex == nil || !view.PublishTopology {
+		return status
+	}
+	m.pex.mu.Lock()
+	for identity, candidate := range m.pex.candidates {
+		if candidate.Floor == envelope.EgressPublicOK && view.AllowsIdentity(identity) {
+			status.Candidates++
+		}
+	}
+	m.pex.mu.Unlock()
 	return status
 }
 

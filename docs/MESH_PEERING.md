@@ -109,6 +109,18 @@ transaction relay, peer exchange, ACME proof replication, and canonical public
 GASP serving. Complete the private-side upgrade only after every public bridge
 that can receive those families is on v3.9.0 or later.
 
+Public topology uses the same publication decision everywhere. The node must
+be open and listed, and an identity must be unclassified or belong to a class
+with public exposure and not be unlisted. The decision covers `/mesh/nodes`,
+`/mesh/status`, `/status`, `/stats`, `/.well-known/anvil`, `/overlay/lookup`,
+peer-exchange candidate and SHIP counts, slash warnings, recent connections,
+and `mesh:heartbeat` reads on `/data`, `/topics`,
+`/topics/mesh:heartbeat` and `/data/subscribe`. A heartbeat received through a
+protected path is not public; the node's own heartbeat remains visible as
+self-advertisement. A closed or locally unlisted node publishes no peer list
+and reports public topology counts of zero. The authenticated `/admin/node`
+and `anvil info` operator views retain every peer and recent connection.
+
 ## Connection cap
 
 ```toml
@@ -277,6 +289,14 @@ upgrade compatibility. Authentication and membership refusals never fall back:
 `ERR_GASP_MEMBER_FORBIDDEN`. `anvil doctor` reports the peer URL and stable code
 through its authenticated operator probe; public `/status` does not expose
 per-peer URLs or refusal details.
+
+Canonical public GASP replies filter exact outputs and their parents according
+to the route through which the output first arrived. Member GASP returns
+protected outputs only to an authenticated identity in `allowed_peers`. This
+transport boundary does not filter the public HTTP reads `/lookup`,
+`/overlay/query`, or `/data`: they answer from what the node stores regardless
+of arrival route, unless an envelope is `private` or the operator limits what
+a lookup service indexes.
 
 Configure both lists together. A non-empty `named_peers` with an empty
 `allowed_peers` is accepted for rolling configuration changes, but startup and

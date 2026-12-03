@@ -62,7 +62,7 @@ func TestHiddenHeartbeatDoesNotSetReadPaymentChallenge(t *testing.T) {
 type cycle5EnvelopeVisibility struct{ hidden string }
 
 func (v cycle5EnvelopeVisibility) HeartbeatFilteringActive() bool { return true }
-func (v cycle5EnvelopeVisibility) PublicEnvelopeAllowed(env *envelope.Envelope) bool {
+func (v cycle5EnvelopeVisibility) PublicEnvelopeAllowed(env *envelope.Envelope, _ ...envelope.Origin) bool {
 	return env.Pubkey != v.hidden
 }
 

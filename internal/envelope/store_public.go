@@ -66,6 +66,31 @@ func (s *Store) PublicGossipTopics() map[string]int {
 	return counts
 }
 
+// PublicTopicHasOnlyPublicOrigins is the cheap proof used by public HTTP
+// reads before taking their established bounded exact-topic path. It is false
+// when any currently readable envelope on topic retained a protected origin.
+func (s *Store) PublicTopicHasOnlyPublicOrigins(topic string) bool {
+	s.publicMu.RLock()
+	durablePublic := s.publicDurableCounts[topic]
+	durableGossip := s.gossipDurableCounts[topic]
+	s.publicMu.RUnlock()
+	if durablePublic != durableGossip {
+		return false
+	}
+
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for _, env := range s.ephemeralPublicByTopic[topic] {
+		if env.IsExpired() {
+			continue
+		}
+		if normalizeOrigin(s.ephemeralOrigins[env.Key()]).Floor != EgressPublicOK {
+			return false
+		}
+	}
+	return true
+}
+
 // PrivateOnlyTopics returns the set of topic names that have at least one
 // envelope stored on this node but no PUBLIC envelope at all. These are the
 // only topic names that must never reach a peer or an unauthenticated

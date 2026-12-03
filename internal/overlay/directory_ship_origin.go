@@ -2,6 +2,7 @@ package overlay
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -22,6 +23,14 @@ type shipOriginRecord struct {
 	Version uint8                `json:"version"`
 	Domain  string               `json:"domain"`
 	Floor   envelope.EgressFloor `json:"floor"`
+}
+
+// SHIPPublicationOrigin distinguishes a retained ingress decision from a
+// v3.8.0-shaped record that predates origin tracking. Wire egress continues to
+// use SHIPFloor, whose missing-origin behavior remains fail closed.
+type SHIPPublicationOrigin struct {
+	Floor    envelope.EgressFloor
+	Retained bool
 }
 
 func shipOriginKey(primary []byte) []byte {
@@ -52,15 +61,21 @@ func decodeSHIPOrigin(record []byte, domain string) (envelope.EgressFloor, bool)
 }
 
 func (d *Directory) shipFloorLocked(primary []byte, domain string) envelope.EgressFloor {
+	return d.shipPublicationOriginLocked(primary, domain).Floor
+}
+
+func (d *Directory) shipPublicationOriginLocked(primary []byte, domain string) SHIPPublicationOrigin {
 	record, err := d.db.Get(shipOriginKey(primary), nil)
 	if err != nil {
-		return envelope.EgressMembersOnly
+		return SHIPPublicationOrigin{
+			Floor: envelope.EgressMembersOnly, Retained: !errors.Is(err, leveldb.ErrNotFound),
+		}
 	}
 	floor, ok := decodeSHIPOrigin(record, domain)
 	if !ok {
-		return envelope.EgressMembersOnly
+		return SHIPPublicationOrigin{Floor: envelope.EgressMembersOnly, Retained: true}
 	}
-	return floor
+	return SHIPPublicationOrigin{Floor: floor, Retained: true}
 }
 
 // AddSHIPPeer stores a public local/chain-discovered entry and its side record
@@ -73,10 +88,14 @@ func (d *Directory) AddSHIPPeer(entry *PeerEntry, script []byte) error {
 	return d.putSHIP(entry, envelope.EgressPublicOK)
 }
 
-// AddSHIPPeerFromGossip preserves the interface used by older callers. An
-// origin-less mesh write is protected; Manager uses the origin-aware method.
+// AddSHIPPeerFromGossip preserves the v3.8.0 origin-less storage shape used by
+// older callers. Manager uses the origin-aware method.
 func (d *Directory) AddSHIPPeerFromGossip(identity, domain, nodeName, version, topic string) error {
-	return d.AddSHIPPeerFromGossipOrigin(identity, domain, nodeName, version, topic, envelope.MemberOrigin())
+	now := time.Now()
+	return d.putSHIPLegacy(&PeerEntry{
+		IdentityPub: identity, Domain: domain, NodeName: nodeName, Version: version,
+		Topic: topic, TxID: "gossip", DiscoveredAt: now, LastSeen: now,
+	})
 }
 
 func (d *Directory) AddSHIPPeerFromGossipOrigin(identity, domain, nodeName, version, topic string, origin envelope.Origin) error {
@@ -129,9 +148,31 @@ func (d *Directory) putSHIP(entry *PeerEntry, proposed envelope.EgressFloor) err
 	return nil
 }
 
+func (d *Directory) putSHIPLegacy(entry *PeerEntry) error {
+	data, err := json.Marshal(entry)
+	if err != nil {
+		return err
+	}
+	primary := shipKey(entry.Topic, entry.IdentityPub)
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	batch := new(leveldb.Batch)
+	d.deleteStaleDomainLocked(batch, entry.Topic, entry.Domain, entry.IdentityPub)
+	batch.Put(primary, data)
+	return d.db.Write(batch, nil)
+}
+
 // ForEachSHIPWithOrigin exposes local metadata without changing PeerEntry or a
 // mesh DTO. Missing, malformed, and stale-domain records fail closed.
 func (d *Directory) ForEachSHIPWithOrigin(fn func(identity, domain, nodeName, version, topic string, floor envelope.EgressFloor) bool) {
+	d.ForEachSHIPWithPublicationOrigin(func(identity, domain, nodeName, version, topic string, origin SHIPPublicationOrigin) bool {
+		return fn(identity, domain, nodeName, version, topic, origin.Floor)
+	})
+}
+
+// ForEachSHIPWithPublicationOrigin retains the missing-origin distinction
+// needed for open-node upgrade compatibility on public HTTP reads.
+func (d *Directory) ForEachSHIPWithPublicationOrigin(fn func(identity, domain, nodeName, version, topic string, origin SHIPPublicationOrigin) bool) {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
 	iter := d.db.NewIterator(util.BytesPrefix(prefixSHIP), nil)
@@ -142,10 +183,35 @@ func (d *Directory) ForEachSHIPWithOrigin(fn func(identity, domain, nodeName, ve
 			continue
 		}
 		primary := append([]byte{}, iter.Key()...)
-		if !fn(entry.IdentityPub, entry.Domain, entry.NodeName, entry.Version, entry.Topic, d.shipFloorLocked(primary, entry.Domain)) {
+		if !fn(entry.IdentityPub, entry.Domain, entry.NodeName, entry.Version, entry.Topic, d.shipPublicationOriginLocked(primary, entry.Domain)) {
 			break
 		}
 	}
+}
+
+// LookupSHIPByTopicWithPublicationOrigin returns each entry for a topic with
+// the publication origin read under the same lock. A concurrent refresh can't
+// pair an older entry with a newer floor.
+func (d *Directory) LookupSHIPByTopicWithPublicationOrigin(topic string) ([]*PeerEntry, []SHIPPublicationOrigin, error) {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	prefix := append(append([]byte{}, prefixSHIP...), []byte(topic+":")...)
+	iter := d.db.NewIterator(util.BytesPrefix(prefix), nil)
+	defer iter.Release()
+	var entries []*PeerEntry
+	var origins []SHIPPublicationOrigin
+	for iter.Next() {
+		var entry PeerEntry
+		if json.Unmarshal(iter.Value(), &entry) != nil {
+			continue
+		}
+		entries = append(entries, &entry)
+		if d.shipLookupHook != nil {
+			d.shipLookupHook()
+		}
+		origins = append(origins, d.shipPublicationOriginLocked(append([]byte{}, iter.Key()...), entry.Domain))
+	}
+	return entries, origins, iter.Error()
 }
 
 // SHIPFloor returns the fail-closed floor for one exact entry/domain pair.
@@ -153,6 +219,14 @@ func (d *Directory) SHIPFloor(identity, domain, topic string) envelope.EgressFlo
 	d.mu.RLock()
 	defer d.mu.RUnlock()
 	return d.shipFloorLocked(shipKey(topic, identity), domain)
+}
+
+// SHIPPublicationOrigin reports both the public-read floor and whether it was
+// retained. Missing provenance is not silently converted into a public floor.
+func (d *Directory) SHIPPublicationOrigin(identity, domain, topic string) SHIPPublicationOrigin {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	return d.shipPublicationOriginLocked(shipKey(topic, identity), domain)
 }
 
 func (d *Directory) RemoveSHIPPeer(topic, identityPub string) error {

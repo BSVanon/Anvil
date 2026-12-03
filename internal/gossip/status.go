@@ -19,12 +19,89 @@ type PeerInfo struct {
 	Unlisted    bool   `json:"unlisted,omitempty"`
 }
 
-// PeerList returns information about all connected mesh peers.
+// PeerList returns connected peers after the legacy unlisted-only filter.
+// Public surfaces must use PublicPeerView so class and closed-mode policy are
+// applied too.
 func (m *Manager) PeerList() []PeerInfo {
 	hidden := m.unlistedIdentitySnapshot()
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	return m.peerListLocked(hidden, time.Now())
+}
+
+// PublicPeerView is the single policy-aware projection for public topology.
+// PublishTopology is false when the node is closed or locally unlisted, in
+// which case public routes omit their peer lists and report Count as zero.
+type PublicPeerView struct {
+	Peers           []PeerInfo
+	Count           int
+	PeerCapCount    int
+	ExchangeCount   int
+	PublishTopology bool
+
+	hidden  map[string]struct{}
+	classes *classPolicy
+}
+
+// AllowsIdentity reports whether a public topology route may name identity.
+// Unclassified peers retain their established public treatment.
+func (v PublicPeerView) AllowsIdentity(identity string) bool {
+	if !v.PublishTopology {
+		return false
+	}
+	identity = normalizeIdentity(identity)
+	if identity == "" {
+		return false
+	}
+	if _, hidden := v.hidden[identity]; hidden {
+		return false
+	}
+	class, classed := v.classes.classFor(identity)
+	return !classed || class.isPublic()
+}
+
+// PublicPeerView returns a coherent peer list and count under the operator's
+// publication policy. The hidden snapshot is taken before m.mu to preserve the
+// presenceMu -> m.mu lock order used by the unlisted path.
+func (m *Manager) PublicPeerView() PublicPeerView {
+	if m == nil {
+		return PublicPeerView{}
+	}
+	hidden := m.unlistedIdentitySnapshot()
+	view := PublicPeerView{
+		PublishTopology: !m.unlisted && (m.allowlist == nil || !m.allowlist.enabled()),
+		hidden:          hidden,
+		classes:         m.classes,
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for identity, peer := range m.peers {
+		if peer.unlisted {
+			hidden[normalizeIdentity(identity)] = struct{}{}
+		}
+	}
+	if !view.PublishTopology {
+		return view
+	}
+	now := time.Now()
+	view.Peers = make([]PeerInfo, 0, len(m.peers))
+	for peerKey, peer := range m.peers {
+		identity := statusPeerIdentity(peer)
+		if !view.AllowsIdentity(identity) {
+			continue
+		}
+		view.Peers = append(view.Peers, peerInfo(peer, identity, false, now))
+		if admittedPrimaryLocked(peerKey, peer) {
+			if peer.exchange {
+				view.ExchangeCount++
+			}
+			if !m.meshCapExemptLocked(peer, peer.BondSats) {
+				view.PeerCapCount++
+			}
+		}
+	}
+	view.Count = len(view.Peers)
+	return view
 }
 
 // OperatorPeerList returns every connected peer, including identities hidden
@@ -48,24 +125,34 @@ func (m *Manager) peerListLocked(hidden map[string]struct{}, now time.Time) []Pe
 func (m *Manager) peerListViewLocked(hidden map[string]struct{}, now time.Time, operator bool) []PeerInfo {
 	list := make([]PeerInfo, 0, len(m.peers))
 	for _, p := range m.peers {
-		identity := ""
-		if p.IdentityPK != nil {
-			identity = fmt.Sprintf("%x", p.IdentityPK.Compressed())
-		}
+		identity := statusPeerIdentity(p)
 		_, identityUnlisted := hidden[normalizeIdentity(identity)]
 		unlisted := p.unlisted || identityUnlisted
 		if unlisted && !operator {
 			continue
 		}
-		info := PeerInfo{Endpoint: p.Endpoint, BondSats: p.BondSats, Version: p.Version, Unlisted: unlisted}
-		info.Identity = identity
-		if !p.ConnectedAt.IsZero() {
-			info.ConnectedAt = p.ConnectedAt.UTC().Format(time.RFC3339)
-			info.UptimeSecs = int(now.Sub(p.ConnectedAt).Seconds())
-		}
-		list = append(list, info)
+		list = append(list, peerInfo(p, identity, unlisted, now))
 	}
 	return list
+}
+
+func statusPeerIdentity(peer *MeshPeer) string {
+	if peer.IdentityPK == nil {
+		return ""
+	}
+	return fmt.Sprintf("%x", peer.IdentityPK.Compressed())
+}
+
+func peerInfo(peer *MeshPeer, identity string, unlisted bool, now time.Time) PeerInfo {
+	info := PeerInfo{
+		Identity: identity, Endpoint: peer.Endpoint, BondSats: peer.BondSats,
+		Version: peer.Version, Unlisted: unlisted,
+	}
+	if !peer.ConnectedAt.IsZero() {
+		info.ConnectedAt = peer.ConnectedAt.UTC().Format(time.RFC3339)
+		info.UptimeSecs = int(now.Sub(peer.ConnectedAt).Seconds())
+	}
+	return info
 }
 
 // ActivityStats holds mesh-level counters for the status endpoint.

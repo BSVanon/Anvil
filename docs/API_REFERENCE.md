@@ -677,12 +677,18 @@ self node's topics are sorted by name; heartbeat topics keep their heartbeat
 order. When a node's topics are capped, its optional `topics_total` gives the
 number before that cap.
 
-**Unlisted nodes (v3.8.0+).** A peer that announces itself unlisted is left out
-of `/mesh/nodes`, of the peer lists and connection history in `/mesh/status`,
-`/stats` and `/status`, of peer-exchange candidates, and of SHIP forwarding. On
-a node that is itself unlisted, those routes show counts instead of peer lists,
-peer identities or connection history; `/status` and `/mesh/status` still show
-the node's own identity. Nodes before v3.8.0 ignore the flag. See
+**Public topology (v3.9.0+).** One publication rule covers every public peer
+name, list, description and count: the node must be open and listed, and the
+identity must be unclassified or in a public class and not unlisted. A closed
+or locally unlisted node publishes no peer list and reports zero. This applies
+to `/mesh/nodes`, `/mesh/status`, `/status`, `/stats`, `/.well-known/anvil`,
+`/overlay/lookup`, peer-exchange candidate and SHIP counts, slash warnings,
+recent connections, and `mesh:heartbeat` reads through `/data`, `/topics`,
+`/topics/mesh:heartbeat` and `/data/subscribe`. The node's own heartbeat is
+self-advertisement and remains readable; another node's heartbeat must also
+have arrived through a public path. The authenticated `/admin/node` and
+`anvil info` operator views retain every peer and recent connection. Nodes
+before v3.8.0 ignore the unlisted flag. See
 [Unlisted nodes](MESH_PEERING.md#unlisted-nodes).
 
 ## Header status fields

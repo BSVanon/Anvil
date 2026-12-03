@@ -127,6 +127,11 @@ func (m *Manager) broadcastSlashWarning(target string, reason SlashReason, evide
 		}
 	}
 	m.presenceMu.RUnlock()
+	warningFloor := envelope.EgressMembersOnly
+	view := m.PublicPeerView()
+	if view.AllowsIdentity(w.Target) && view.AllowsIdentity(w.Reporter) {
+		warningFloor = envelope.EgressPublicOK
+	}
 
 	payload, err := Encode(MsgSlashWarning, w)
 	if err != nil {
@@ -134,7 +139,7 @@ func (m *Manager) broadcastSlashWarning(target string, reason SlashReason, evide
 	}
 
 	for _, peer := range recipients {
-		if !m.allowNonEnvelopePeerSend(peer.identity, sendSlash, envelope.EgressPublicOK) {
+		if !m.allowNonEnvelopePeerSend(peer.identity, sendSlash, warningFloor) {
 			continue
 		}
 		_ = m.sendApplication(peer.identity, sendSlash, peer.peer, peer.identityPK, payload)
@@ -174,10 +179,26 @@ func (m *Manager) SlashWarnings() map[string][]SlashWarningPayload {
 
 // PublicSlashWarnings returns the warnings safe for public status routes.
 func (m *Manager) PublicSlashWarnings() map[string][]SlashWarningPayload {
-	if m == nil || m.Unlisted() {
+	if m == nil {
 		return map[string][]SlashWarningPayload{}
 	}
-	return m.slashTracker.allActivePublic()
+	view := m.PublicPeerView()
+	if !view.PublishTopology {
+		return map[string][]SlashWarningPayload{}
+	}
+	all := m.slashTracker.allActivePublic()
+	visible := make(map[string][]SlashWarningPayload)
+	for target, warnings := range all {
+		if !view.AllowsIdentity(target) {
+			continue
+		}
+		for _, warning := range warnings {
+			if view.AllowsIdentity(warning.Reporter) {
+				visible[target] = append(visible[target], warning)
+			}
+		}
+	}
+	return visible
 }
 
 // SlashWarningsDropped returns warnings rejected because their reporter did

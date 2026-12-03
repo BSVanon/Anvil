@@ -66,27 +66,36 @@ func (m *Manager) refusesPresenceEnvelope(env *envelope.Envelope) bool {
 // PublicEnvelopeAllowed is the single unauthenticated-read predicate for
 // heartbeat presence. Every other envelope topic remains ordinary relayed
 // data, regardless of its signer.
-func (m *Manager) PublicEnvelopeAllowed(env *envelope.Envelope) bool {
+func (m *Manager) PublicEnvelopeAllowed(env *envelope.Envelope, origins ...envelope.Origin) bool {
 	if env == nil {
 		return false
 	}
 	if env.Topic != "mesh:heartbeat" {
 		return true
 	}
-	if m == nil || m.Unlisted() {
-		return m == nil
+	if m == nil {
+		return true
 	}
-	return m.PublicIdentityAllowed(env.Pubkey)
+	if normalizeIdentity(env.Pubkey) == normalizeIdentity(m.localIdentity) {
+		return true
+	}
+	if len(origins) > 0 && origins[0].Floor != envelope.EgressPublicOK {
+		return false
+	}
+	return m.PublicPeerView().AllowsIdentity(env.Pubkey)
 }
 
 // HeartbeatFilteringActive is the cheap read-path gate for heartbeat presence
-// filtering. Callers retain their original bounded store query while there is
-// no local or retained unlisted state.
+// filtering. A wired store keeps the gate active because retained provenance
+// can remain protected after a class or mode changes across a restart.
 func (m *Manager) HeartbeatFilteringActive() bool {
 	if m == nil {
 		return false
 	}
-	if m.Unlisted() {
+	if m.Unlisted() || m.allowlist != nil && m.allowlist.enabled() || m.classes.hasPrivateExposure() {
+		return true
+	}
+	if m.store != nil {
 		return true
 	}
 	m.knownUnlistedMu.Lock()

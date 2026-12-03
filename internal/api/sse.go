@@ -12,9 +12,10 @@ import (
 
 // envelopeHub fans out new envelopes to SSE subscribers by topic.
 type envelopeHub struct {
-	mu    sync.RWMutex
-	subs  map[string]map[chan *envelope.Envelope]struct{} // topic → set of channels
-	seqID atomic.Int64                                    // monotonic event ID
+	mu          sync.RWMutex
+	subs        map[string]map[chan *envelope.Envelope]struct{} // topic → set of channels
+	seqID       atomic.Int64                                    // monotonic event ID
+	onSubscribe func(string)
 }
 
 func newEnvelopeHub() *envelopeHub {
@@ -30,7 +31,11 @@ func (h *envelopeHub) subscribe(topic string, ch chan *envelope.Envelope) func()
 		h.subs[topic] = make(map[chan *envelope.Envelope]struct{})
 	}
 	h.subs[topic][ch] = struct{}{}
+	hook := h.onSubscribe
 	h.mu.Unlock()
+	if hook != nil {
+		hook(topic)
+	}
 
 	return func() {
 		h.mu.Lock()
