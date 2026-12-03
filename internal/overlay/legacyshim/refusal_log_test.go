@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/logaddr"
 	"github.com/BSVanon/Anvil/internal/netguard/bodyread"
 	"github.com/BSVanon/Anvil/internal/overlay/routeguard"
 	"github.com/BSVanon/Anvil/internal/overlay/topics"
@@ -42,6 +43,11 @@ func (b *legacyLogs) String() string {
 func watchRefusals(t *testing.T) *legacyLogs {
 	t.Helper()
 	b := &legacyLogs{}
+	// The client address reaches a log line only when log.client_addresses
+	// allows it; this checks that the refusal line carries it then.
+	prevMode := logaddr.Current()
+	logaddr.SetMode(logaddr.Full)
+	t.Cleanup(func() { logaddr.SetMode(prevMode) })
 	prev := refusallog.SetDefault(refusallog.New(time.Hour, slog.New(slog.NewTextHandler(b, nil))))
 	t.Cleanup(func() { refusallog.SetDefault(prev) })
 	return b

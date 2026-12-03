@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/beefscan"
+	"github.com/BSVanon/Anvil/internal/logaddr"
 	"github.com/BSVanon/Anvil/internal/refusallog"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 )
@@ -57,6 +58,11 @@ func emptyTxsBEEF(n int) []byte {
 // logged under that reason.
 func TestBroadcast_LogsATooComplexRefusal(t *testing.T) {
 	var logs refusalBuffer
+	// The client address reaches a log line only when log.client_addresses
+	// allows it; this checks that the refusal line carries it then.
+	prevMode := logaddr.Current()
+	logaddr.SetMode(logaddr.Full)
+	t.Cleanup(func() { logaddr.SetMode(prevMode) })
 	prev := refusallog.SetDefault(refusallog.New(time.Hour, slog.New(slog.NewTextHandler(&logs, nil))))
 	t.Cleanup(func() { refusallog.SetDefault(prev) })
 	srv := testServerGullible(t)
