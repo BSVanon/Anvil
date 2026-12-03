@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 
+	declaredlookup "github.com/BSVanon/Anvil/internal/overlay/declared/lookup"
 	"github.com/syndtr/goleveldb/leveldb"
 	"github.com/syndtr/goleveldb/leveldb/util"
 )
@@ -31,6 +32,28 @@ func declaredNamespaceHasKeys(db *leveldb.DB, namespace string) (bool, error) {
 	err := iter.Error()
 	iter.Release()
 	return found, err
+}
+
+// InvalidateDeclaredNamespaceCompletions makes retained generations other
+// than keepFingerprint ineligible to report themselves as current.
+func InvalidateDeclaredNamespaceCompletions(db *leveldb.DB, manager, keepFingerprint string) error {
+	prefix := []byte(DeclaredManagerNamespace(manager))
+	keep := declaredlookup.CompletionMarkerKey(DeclaredNamespace(manager, keepFingerprint))
+	iter := db.NewIterator(util.BytesPrefix(prefix), nil)
+	defer iter.Release()
+	batch := new(leveldb.Batch)
+	for iter.Next() {
+		key := iter.Key()
+		separator := bytes.IndexByte(key, 0)
+		if separator < 0 || len(key) != separator+2 || key[separator+1] != 'c' || (keepFingerprint != "" && bytes.Equal(key, keep)) {
+			continue
+		}
+		batch.Delete(append([]byte(nil), key...))
+	}
+	if err := iter.Error(); err != nil {
+		return err
+	}
+	return db.Write(batch, nil)
 }
 
 // DeleteDeclaredNamespaces removes a manager's old index keys in bounded

@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/doctor"
+	"github.com/BSVanon/Anvil/internal/overlay/declared/operations"
+	"github.com/BSVanon/Anvil/internal/overlay/health"
 )
 
 func TestAdminDoctorMapsMemberSyncAndRootOnlyResults(t *testing.T) {
@@ -119,6 +121,44 @@ func TestAdminDoctorPreservesObservedBRC121NotOffered(t *testing.T) {
 		return
 	}
 	t.Fatal("brc121.offered result is absent")
+}
+
+func TestAdminDoctorReportsDeclaredReindexFromOverlayHealth(t *testing.T) {
+	registry := health.New()
+	registry.SuggestDeclaredReindex("tm_alpha")
+	srv := NewServer(ServerConfig{Admin: AdminConfig{
+		TopicBoot:   operations.State{Loaded: []operations.Entry{{Manager: "tm_alpha"}}},
+		TopicHealth: registry,
+	}})
+	report := doctor.Collect(context.Background(), doctor.Inputs{
+		LocalResults: srv.adminDoctorDeclaredReindexResults(),
+	})
+	result := doctorResultByID(t, report.Results, "overlay.declared_reindex")
+	if result.Status != doctor.StatusWarn || result.Fields["topic"] != "tm_alpha" {
+		t.Fatalf("declared reindex result=%#v", result)
+	}
+	if !report.Healthy {
+		t.Fatal("declared reindex warning changed the documented healthy rule")
+	}
+}
+
+func TestAdminDoctorDeclaredReindexIsClosedWhenNoTopicLoaded(t *testing.T) {
+	srv := NewServer(ServerConfig{Admin: AdminConfig{TopicHealth: health.New()}})
+	result := doctorResultByID(t, srv.adminDoctorDeclaredReindexResults(), "overlay.declared_reindex")
+	if result.Status != doctor.StatusSkipped || result.Code != doctor.CodeNotConfigured {
+		t.Fatalf("declared reindex result=%#v", result)
+	}
+}
+
+func doctorResultByID(t *testing.T, results []doctor.Result, id string) doctor.Result {
+	t.Helper()
+	for _, result := range results {
+		if result.ID == id {
+			return result
+		}
+	}
+	t.Fatalf("result %s is absent", id)
+	return doctor.Result{}
 }
 
 func assertDoctorStatus(t *testing.T, results []doctor.Result, id string, want doctor.Status) {

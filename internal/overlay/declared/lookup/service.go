@@ -35,17 +35,24 @@ func NewLookupService(declaration *declared.Declaration, db *leveldb.DB, extract
 	}
 	namespace := append([]byte(options.Namespace), 0)
 	s := &LookupService{
-		declaration: declaration,
-		db:          db,
-		extractor:   extractor,
-		namespace:   namespace,
-		primary:     append(bytes.Clone(namespace), 'p', ':'),
-		index:       append(bytes.Clone(namespace), 'i', ':'),
-		usageKey:    append(bytes.Clone(namespace), 'u'),
-		quota:       options.TopicMaxBytes,
-		now:         now,
+		declaration:   declaration,
+		db:            db,
+		extractor:     extractor,
+		namespace:     namespace,
+		primary:       append(bytes.Clone(namespace), 'p', ':'),
+		index:         append(bytes.Clone(namespace), 'i', ':'),
+		usageKey:      append(bytes.Clone(namespace), 'u'),
+		completeKey:   append(bytes.Clone(namespace), 'c'),
+		dirtyKey:      append(bytes.Clone(namespace), 'd'),
+		pending:       append(bytes.Clone(namespace), 'n', ':'),
+		quota:         options.TopicMaxBytes,
+		now:           now,
+		admissionTime: options.AdmissionTime,
 	}
 	if err := s.loadUsage(); err != nil {
+		return nil, err
+	}
+	if err := s.recoverPendingIntent(); err != nil {
 		return nil, err
 	}
 	return s, nil
@@ -128,9 +135,47 @@ func (s *LookupService) OutputAdmittedByTopic(ctx context.Context, payload *engi
 	if err != nil || !ok {
 		return err
 	}
-	seconds := s.now().UTC().Unix()
-	return s.storeCaptures(txid, payload.OutputIndex, captures, &seconds)
+	var seconds int64
+	if s.admissionTime == nil {
+		seconds = s.now().UTC().Unix()
+	} else {
+		outpoint := &transaction.Outpoint{Txid: *txid, Index: payload.OutputIndex}
+		seconds, err = s.admissionTime(ctx, payload.Topic, outpoint)
+		if err != nil {
+			return err
+		}
+	}
+	var attempt *IntentToken
+	if token, ok := IntentTokenFromContext(ctx); ok {
+		attempt = &token
+	}
+	return s.storeCapturesForAttempt(txid, payload.OutputIndex, captures, &seconds, attempt)
 }
+
+// MarkDirty records that storage committed an output whose declared index
+// notification did not complete. Only a completed rebuild clears this marker.
+func (s *LookupService) MarkDirty() error { return s.db.Put(s.dirtyKey, []byte{1}, nil) }
+
+// DeclaredManager identifies the namespace owner to the consistency wrapper.
+func (s *LookupService) DeclaredManager() string { return s.declaration.Manager }
+
+// IsComplete reports whether this namespace has a completion marker and no
+// later failed index notification.
+func (s *LookupService) IsComplete() (bool, error) {
+	dirty, err := s.IsDirty()
+	if err != nil || dirty {
+		return false, err
+	}
+	return s.db.Has(s.completeKey, nil)
+}
+
+// IsDirty reports whether a live index notification failed after storage
+// committed its output.
+func (s *LookupService) IsDirty() (bool, error) { return s.db.Has(s.dirtyKey, nil) }
+
+// MarkComplete records that an empty namespace or a finished rebuild is
+// current. It does not clear a dirty marker; rebuild removes that first.
+func (s *LookupService) MarkComplete() error { return s.db.Put(s.completeKey, []byte{1}, nil) }
 
 func (s *LookupService) OutputSpent(ctx context.Context, payload *engine.OutputSpent) error {
 	if err := ctx.Err(); err != nil {
@@ -142,7 +187,11 @@ func (s *LookupService) OutputSpent(ctx context.Context, payload *engine.OutputS
 	if s.declaration.Admission.SpentInputs == "retain" {
 		return nil
 	}
-	return s.remove(payload.Outpoint)
+	var attempt *IntentToken
+	if token, ok := IntentTokenFromContext(ctx); ok {
+		attempt = &token
+	}
+	return s.removeForAttempt(payload.Outpoint, payload.SpendingTxid, attempt)
 }
 
 func (s *LookupService) OutputNoLongerRetainedInHistory(ctx context.Context, outpoint *transaction.Outpoint, topic string) error {

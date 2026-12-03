@@ -6,11 +6,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io/fs"
 	"log/slog"
-	"os"
 	"path/filepath"
-	"syscall"
 
 	"github.com/BSVanon/Anvil/internal/overlay/declared"
 	"github.com/BSVanon/Anvil/internal/overlay/declared/admission"
@@ -19,7 +16,6 @@ import (
 	"github.com/BSVanon/Anvil/internal/overlay/declared/operations"
 	anvilstorage "github.com/BSVanon/Anvil/internal/overlay/storage"
 	"github.com/BSVanon/Anvil/internal/overlay/v3engine"
-	"github.com/BSVanon/Anvil/internal/sitesfile"
 	"github.com/syndtr/goleveldb/leveldb"
 )
 
@@ -44,7 +40,10 @@ type SeedOptions struct {
 type SeedResult struct {
 	Ran             bool
 	Upgrade         bool
+	DowngradeWrite  bool
 	ReindexFailures []string
+	Refused         []declared.Refused
+	Pending         []string
 }
 
 type embeddedDeclaration struct {
@@ -58,21 +57,57 @@ func MarkerPath(dataDir string) string { return filepath.Join(dataDir, markerNam
 // Seed installs and indexes the embedded declarations once for an upgraded
 // data directory. Fresh data directories receive only the completion marker.
 func Seed(ctx context.Context, options SeedOptions) (SeedResult, error) {
-	result := SeedResult{ReindexFailures: make([]string, 0)}
+	result := SeedResult{ReindexFailures: make([]string, 0), Refused: make([]declared.Refused, 0)}
 	if options.DataDir == "" || options.Store == nil || options.DB == nil {
 		return result, errors.New("declared migration inputs are unavailable")
-	}
-	if info, err := os.Lstat(MarkerPath(options.DataDir)); err == nil {
-		if !info.Mode().IsRegular() {
-			return result, errors.New("declared migration marker is not a regular file")
-		}
-		return result, nil
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return result, fmt.Errorf("inspect declared migration marker: %w", err)
 	}
 	items, err := embeddedDeclarations()
 	if err != nil {
 		return result, err
+	}
+	state, found, err := readMarker(options.DataDir)
+	if err != nil {
+		return result, err
+	}
+	if found {
+		markerChanged := false
+		if len(state.Pending) != 0 && !seedConflictsUnchanged(filepath.Join(options.DataDir, "topics"), state.Refused) {
+			pending := make([]embeddedDeclaration, 0, len(state.Pending))
+			for _, manager := range state.Pending {
+				for _, item := range items {
+					if item.decl.Manager == manager {
+						pending = append(pending, item)
+						break
+					}
+				}
+			}
+			result.Ran, result.Upgrade = true, true
+			if err := installAndReindex(ctx, options, pending, &result); err != nil {
+				return result, err
+			}
+			state.Refused = append([]declared.Refused(nil), result.Refused...)
+			state.Pending = append([]string(nil), result.Pending...)
+			state.Status = "complete"
+			if len(state.Refused) != 0 {
+				state.Status = "complete_with_refusals"
+			}
+			markerChanged = true
+		} else {
+			result.Refused = append(result.Refused, state.Refused...)
+			result.Pending = append(result.Pending, state.Pending...)
+		}
+		previousDigest := state.LegacyDigest
+		changed, err := refreshDowngradeFence(ctx, options.DB, items, &state)
+		if err != nil {
+			return result, fmt.Errorf("check retired lookup indexes: %w", err)
+		}
+		result.DowngradeWrite = changed
+		if changed || previousDigest != state.LegacyDigest || markerChanged {
+			if err := writeMarker(options.DataDir, state); err != nil {
+				return result, err
+			}
+		}
+		return result, nil
 	}
 	result.Ran = true
 	result.Upgrade = options.OverlayExisted
@@ -93,12 +128,20 @@ func Seed(ctx context.Context, options SeedOptions) (SeedResult, error) {
 			return result, err
 		}
 	}
+	legacy, err := digestLegacyLookups(ctx, options.DB)
+	if err != nil {
+		return result, fmt.Errorf("record retired lookup indexes: %w", err)
+	}
+	state = markerState{Status: "complete", LegacyDigest: legacy.Digest, Refused: result.Refused, Pending: result.Pending}
+	if len(result.Refused) != 0 {
+		state.Status = "complete_with_refusals"
+	}
 	if beforeMarkerWrite != nil {
 		if err := beforeMarkerWrite(); err != nil {
 			return result, err
 		}
 	}
-	if err := writeMarker(options.DataDir); err != nil {
+	if err := writeMarker(options.DataDir, state); err != nil {
 		return result, err
 	}
 	return result, nil
@@ -132,16 +175,52 @@ func embeddedDeclarations() ([]embeddedDeclaration, error) {
 
 func installAndReindex(ctx context.Context, options SeedOptions, items []embeddedDeclaration, result *SeedResult) error {
 	topicsDir := filepath.Join(options.DataDir, "topics")
+	existing := operations.List(topicsDir, v3engine.ReservedTopicNames())
+	installed := make([]embeddedDeclaration, 0, len(items))
 	for _, item := range items {
+		var conflict *operations.Entry
+		for i := range existing.Loaded {
+			candidate := &existing.Loaded[i]
+			if candidate.Manager == item.decl.Manager || candidate.Service == item.decl.Service {
+				conflict = candidate
+				break
+			}
+		}
+		if conflict != nil {
+			sum := sha256.Sum256(item.data)
+			if conflict.Manager != item.decl.Manager || conflict.Service != item.decl.Service || conflict.Fingerprint != hex.EncodeToString(sum[:]) {
+				result.Refused = append(result.Refused, declared.Refused{
+					File: conflict.File, Fingerprint: conflict.Fingerprint, Code: declared.CodeDuplicateName,
+					Message: "manager or service name is claimed by a seeded declaration",
+				})
+				result.Pending = append(result.Pending, item.decl.Manager)
+				continue
+			}
+		}
+		refusedConflicts := seedRefusedConflicts(topicsDir, existing.Refused, item)
+		if len(refusedConflicts) != 0 {
+			result.Refused = append(result.Refused, refusedConflicts...)
+			result.Pending = append(result.Pending, item.decl.Manager)
+			continue
+		}
 		if _, _, err := operations.Add(item.data, topicsDir, v3engine.ReservedTopicNames()); err != nil {
+			var refusal *operations.RefusalError
+			if errors.As(err, &refusal) {
+				result.Refused = append(result.Refused, declared.Refused{
+					File: item.decl.Manager + ".json", Code: declared.Code(refusal.Code), Message: refusal.Message, Location: refusal.Location,
+				})
+				result.Pending = append(result.Pending, item.decl.Manager)
+				continue
+			}
 			return fmt.Errorf("install migrated declaration: %w", err)
 		}
+		installed = append(installed, item)
 	}
 	logger := options.Logger
 	if logger == nil {
 		logger = slog.Default()
 	}
-	for _, item := range items {
+	for _, item := range installed {
 		manager := admission.NewTopicManager(item.decl, logger)
 		sum := sha256.Sum256(item.data)
 		fingerprint := hex.EncodeToString(sum[:])
@@ -165,17 +244,40 @@ func installAndReindex(ctx context.Context, options SeedOptions, items []embedde
 	return nil
 }
 
-func writeMarker(dataDir string) error {
-	info, err := os.Stat(dataDir)
-	if err != nil {
-		return fmt.Errorf("stat data directory: %w", err)
+func seedConflictsUnchanged(topicsDir string, refused []declared.Refused) bool {
+	state := operations.List(topicsDir, v3engine.ReservedTopicNames())
+	for _, refusal := range refused {
+		found := false
+		for _, item := range state.Loaded {
+			if item.File == refusal.File && item.Fingerprint == refusal.Fingerprint {
+				found = true
+				break
+			}
+		}
+		for _, item := range state.Refused {
+			if item.File == refusal.File && item.Fingerprint == refusal.Fingerprint {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return false
+		}
 	}
-	stat, ok := info.Sys().(*syscall.Stat_t)
-	if !ok {
-		return errors.New("stat data directory owner")
+	return len(refused) != 0
+}
+
+func seedRefusedConflicts(topicsDir string, refused []operations.Refusal, item embeddedDeclaration) []declared.Refused {
+	conflicts := make([]declared.Refused, 0)
+	for _, refusal := range refused {
+		manager, service, ok := operations.RefusedNames(topicsDir, refusal)
+		if !ok || (manager != item.decl.Manager && service != item.decl.Service) {
+			continue
+		}
+		conflicts = append(conflicts, declared.Refused{
+			File: refusal.File, Fingerprint: refusal.Fingerprint, Code: declared.Code(refusal.Code),
+			Message: refusal.Message, Location: refusal.Location,
+		})
 	}
-	if err := sitesfile.AtomicWriteFile(MarkerPath(dataDir), []byte("complete\n"), fs.FileMode(0o640), int(stat.Uid), int(stat.Gid)); err != nil {
-		return fmt.Errorf("write declared migration marker: %w", err)
-	}
-	return nil
+	return conflicts
 }

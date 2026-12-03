@@ -39,6 +39,8 @@ type TopicManager struct {
 	metadata    *overlay.MetaData
 	verifier    signatureVerifier
 	logger      *slog.Logger
+	admit       func() error
+	prepare     func(context.Context, *chainhash.Hash, []uint32, []*transaction.Outpoint) error
 }
 
 type signatureVerifier interface {
@@ -73,6 +75,16 @@ func NewTopicManager(declaration *declared.Declaration, logger ...*slog.Logger) 
 	return manager
 }
 
+// SetAdmissionCheck installs node policy that must pass after declaration
+// evaluation but before any matching output is returned to the engine.
+func (m *TopicManager) SetAdmissionCheck(check func() error) { m.admit = check }
+
+// SetTransitionIntent installs the durability fence that must complete before
+// admitted outputs or removable inputs are returned to the engine.
+func (m *TopicManager) SetTransitionIntent(prepare func(context.Context, *chainhash.Hash, []uint32, []*transaction.Outpoint) error) {
+	m.prepare = prepare
+}
+
 var _ engine.TopicManager = (*TopicManager)(nil)
 
 // IdentifyAdmissibleOutputs evaluates the transaction named by txid.
@@ -103,11 +115,33 @@ func (m *TopicManager) IdentifyAdmissibleOutputs(
 	if evalErr != nil {
 		return instructions, evalErr
 	}
+	if len(matches) != 0 && m.admit != nil {
+		if err := m.admit(); err != nil {
+			return instructions, err
+		}
+	}
 	instructions.OutputsToAdmit = matchTargets(matches)
+	var removals []*transaction.Outpoint
 	if m.declaration.Admission.SpentInputs == "retain" {
 		instructions.CoinsToRetain = append([]uint32(nil), previousCoins...)
 	} else {
 		instructions.CoinsRemoved = append([]uint32(nil), previousCoins...)
+		if m.prepare != nil {
+			removals = make([]*transaction.Outpoint, 0, len(previousCoins))
+			for _, vin := range previousCoins {
+				if int(vin) >= len(tx.Inputs) || tx.Inputs[vin].SourceTXID == nil {
+					return overlay.AdmittanceInstructions{}, errNilTransaction
+				}
+				removals = append(removals, &transaction.Outpoint{
+					Txid: *tx.Inputs[vin].SourceTXID, Index: tx.Inputs[vin].SourceTxOutIndex,
+				})
+			}
+		}
+	}
+	if m.prepare != nil && (len(instructions.OutputsToAdmit) != 0 || len(removals) != 0) {
+		if err := m.prepare(ctx, txid, instructions.OutputsToAdmit, removals); err != nil {
+			return overlay.AdmittanceInstructions{}, err
+		}
 	}
 	return instructions, nil
 }

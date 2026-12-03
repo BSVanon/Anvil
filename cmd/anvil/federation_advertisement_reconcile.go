@@ -8,6 +8,7 @@ import (
 	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/BSVanon/Anvil/internal/overlay/federation"
 	"github.com/BSVanon/Anvil/internal/overlay/provenance"
+	"github.com/BSVanon/Anvil/internal/overlay/v3engine"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/advertiser"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
 	"github.com/bsv-blockchain/go-sdk/overlay"
@@ -21,7 +22,7 @@ type publicOutputMarker interface {
 func syncAdvertisementsOnce(ctx context.Context, eng *engine.Engine, logger *slog.Logger) error {
 	publicCtx := provenance.WithIngress(ctx, provenance.IngressPublic)
 	if err := netguard.Contain(logger, "SyncAdvertisements", func() error {
-		return eng.SyncAdvertisements(publicCtx)
+		return v3engine.SyncAdvertisements(publicCtx, eng)
 	}); err != nil {
 		return err
 	}

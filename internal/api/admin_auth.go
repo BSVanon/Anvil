@@ -12,6 +12,7 @@ import (
 	"github.com/BSVanon/Anvil/internal/config/settings"
 	"github.com/BSVanon/Anvil/internal/doctor"
 	"github.com/BSVanon/Anvil/internal/overlay/declared/operations"
+	"github.com/BSVanon/Anvil/internal/overlay/health"
 	"github.com/BSVanon/Anvil/internal/sitesfile"
 	"github.com/bsv-blockchain/go-bsv-middleware/pkg/middleware"
 )
@@ -39,6 +40,7 @@ type AdminConfig struct {
 	TopicDir              string
 	TopicReserved         []string
 	TopicBoot             operations.State
+	TopicHealth           *health.Registry
 	TopicsEnabled         bool
 	Doctor                doctor.Inputs
 	DoctorLocalResults    func(context.Context) []doctor.Result

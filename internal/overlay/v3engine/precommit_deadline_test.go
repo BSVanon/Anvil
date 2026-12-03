@@ -99,7 +99,7 @@ func TestSubmit_DeadlineBeforeTheCommitLeavesNoState(t *testing.T) {
 		})
 
 		before := stateDigest(t, se)
-		_, err := se.eng.Submit(ctx, overlay.TaggedBEEF{Beef: fx.spendBEEF, Topics: commitTopics}, engine.SubmitModeCurrent, nil)
+		_, err := Submit(ctx, se.eng, overlay.TaggedBEEF{Beef: fx.spendBEEF, Topics: commitTopics}, engine.SubmitModeCurrent, nil)
 		if !heldLive {
 			t.Fatal("the pre-admission read was not held before the deadline")
 		}

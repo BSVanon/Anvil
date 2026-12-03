@@ -134,6 +134,16 @@ func parseRefusedDeclaration(dir string, entry Refusal) *declared.Declaration {
 	return declaration
 }
 
+// RefusedNames returns the validated names claimed by a refused file whose
+// fingerprint still matches the refusal snapshot.
+func RefusedNames(dir string, entry Refusal) (manager, service string, ok bool) {
+	declaration := parseRefusedDeclaration(dir, entry)
+	if declaration == nil {
+		return "", "", false
+	}
+	return declaration.Manager, declaration.Service, true
+}
+
 func Add(data []byte, dir string, reserved []string) (*declared.Declaration, string, error) {
 	declaration, fingerprint, err := Check(data, dir, reserved)
 	if err != nil {

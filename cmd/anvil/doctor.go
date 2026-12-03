@@ -203,6 +203,7 @@ func cmdDoctor(args []string) {
 	section("Overlay Health")
 	if apiAvailable {
 		if oh, ok := statusResp["overlay_health"].(map[string]interface{}); ok {
+			issues += doctorDeclaredReindexSuggestions(oh)
 			recent, _ := oh["lookup_errors_recent_1h"].(float64)
 			total, _ := oh["lookup_errors_total"].(float64)
 			switch {

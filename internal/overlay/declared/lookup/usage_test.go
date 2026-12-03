@@ -168,7 +168,7 @@ func TestUsageKeyPreservesQuotaAcrossRestart(t *testing.T) {
 	declaration := fixtureDeclaration()
 	service := fixtureService(t, db, declaration, Options{Namespace: "usage-quota"})
 	admitUsageFixture(t, service, fixtureTx(t, `{"tag":"A","group":"x","rank":1}`))
-	quota := service.StoredBytes() + 1
+	quota := service.StoredBytes()
 	service.quota = quota
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
@@ -180,10 +180,7 @@ func TestUsageKeyPreservesQuotaAcrossRestart(t *testing.T) {
 	}
 	defer db.Close()
 	restarted := fixtureService(t, db, declaration, Options{Namespace: "usage-quota", TopicMaxBytes: quota})
-	err = restarted.OutputAdmittedByTopic(context.Background(), &engine.OutputAdmittedByTopic{
-		Topic: restarted.declaration.Manager, OutputIndex: 0,
-		AtomicBEEF: fixtureBEEF(t, fixtureTx(t, `{"tag":"B","group":"y","rank":2}`)),
-	})
+	err = restarted.CheckAdmission()
 	if !errors.Is(err, ErrQuotaExceeded) || restarted.QuotaRefusals() != 1 {
 		t.Fatalf("error=%v refusals=%d", err, restarted.QuotaRefusals())
 	}

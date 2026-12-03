@@ -24,6 +24,15 @@ type topicRefusalResponse struct {
 func (s *Server) adminTopics() adminTopicsResponse {
 	onDisk := operations.List(s.admin.cfg.TopicDir, s.admin.cfg.TopicReserved)
 	active := append(make([]operations.Entry, 0, len(s.admin.cfg.TopicBoot.Loaded)), s.admin.cfg.TopicBoot.Loaded...)
+	if s.admin.cfg.TopicHealth != nil {
+		suggested := make(map[string]struct{})
+		for _, manager := range s.admin.cfg.TopicHealth.Snapshot().DeclaredReindexSuggested {
+			suggested[manager] = struct{}{}
+		}
+		for i := range active {
+			_, active[i].ReindexSuggested = suggested[active[i].Manager]
+		}
+	}
 	bootRefused := append(make([]operations.Refusal, 0, len(s.admin.cfg.TopicBoot.Refused)), s.admin.cfg.TopicBoot.Refused...)
 	restartRequired := s.admin.cfg.TopicsEnabled && !sameTopicState(s.admin.cfg.TopicBoot, onDisk)
 	return adminTopicsResponse{Active: active, BootRefused: bootRefused, OnDisk: onDisk, RestartRequired: restartRequired}

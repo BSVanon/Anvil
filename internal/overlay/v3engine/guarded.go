@@ -85,7 +85,7 @@ func (h *Handlers) submitBEEF(w http.ResponseWriter, r *http.Request, topics []s
 	ctx, cancel := h.submitContext(r, deadline)
 	defer cancel()
 	ctx = provenance.WithIngress(ctx, provenance.IngressPublic)
-	steak, err := h.Engine.SubmitParsedBeef(ctx, sub.Beef, sub.Txid, topics, sub.Atomic, offChain, engine.SubmitModeCurrent, sub.OnSteakReady(nil))
+	steak, err := SubmitParsedBeef(ctx, h.Engine, sub.Beef, sub.Txid, topics, sub.Atomic, offChain, engine.SubmitModeCurrent, sub.OnSteakReady(nil))
 	sub.Done()
 	if err != nil {
 		writePublicError(w, submitErrorStatus(err), "submit failed", err)

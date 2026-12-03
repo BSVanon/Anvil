@@ -94,6 +94,27 @@ upgrade discovery run. The others apply after restart.
 | `api.endpoint_prices`, `api.explorer_origin`, `api.nonce_pool_size`, `api.payment_satoshis` | existing defaults | restart | Existing API route policy settings. |
 | `api.require_mempool`, `api.x402_mint_burst`, `api.x402_mints_per_minute`, `api.x402_proof_scheme` | legacy | restart | Accepted for backward compatibility. |
 
+`overlay.topic_max_bytes` bounds each declared lookup index, not the stored
+outputs or their BEEF. A declared namespace is current only after a completed
+seed or `anvil topic reindex`. Each canonical submit, GASP graph commit, or
+advertisement sync is one attempt with its own token. Before storage can change,
+the node persists an intent with that token. A completed index mutation retires
+only the matching transition kind, transaction, and attempt token. An error or
+recovered panic reconciles only that attempt: a landed storage change marks the
+namespace dirty before its intent is retired, while an unapplied change retires
+cleanly. If an attempt returns with an index change unfinished, the namespace is
+marked for reindex before the record is deleted. Concurrent attempts for the
+same transaction and other transactions at the same outpoint preserve
+separately owned intents.
+
+An intent survives a process stop as a durable record; the next boot marks that
+namespace for reindex and reports `reindex_suggested`, including when the stop
+happened before storage changed.
+The warning is visible in `GET /admin/topics`, `/status`, and doctor output while
+serving and admission continue. Stop the daemon and run
+`anvil topic reindex MANAGER`; a completed rebuild clears dirty state and pending
+intents and writes the completion marker together.
+
 `[[mesh.classes]]` has no default entries. Unknown fields in a class are
 rejected. A zero `rate_per_sec` or `rate_burst` selects its default; negative
 values are invalid. A class without `send_topics` receives no application

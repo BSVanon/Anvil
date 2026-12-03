@@ -47,6 +47,7 @@ import (
 // engine, still has its context honored.
 type detachedStorage struct {
 	inner engine.Storage
+	coord *intentCoordinator
 }
 
 var _ engine.Storage = detachedStorage{}
@@ -63,18 +64,24 @@ func reading(ctx context.Context) context.Context {
 
 // InsertOutputs implements engine.Storage without cancellation.
 func (s detachedStorage) InsertOutputs(ctx context.Context, topic string, txid *chainhash.Hash, outputs []uint32, outpointsConsumed []*transaction.Outpoint, beef *transaction.Beef, ancillaryTxids []*chainhash.Hash) error {
-	return s.inner.InsertOutputs(context.WithoutCancel(ctx), topic, txid, outputs, outpointsConsumed, beef, ancillaryTxids)
+	defer s.submitPanic(ctx, txid)
+	err := s.inner.InsertOutputs(context.WithoutCancel(ctx), topic, txid, outputs, outpointsConsumed, beef, ancillaryTxids)
+	return s.submitError(ctx, err, txid)
 }
 
 // FindOutput implements engine.Storage as a read (see reading). The commit
 // calls it from deleteUTXODeep.
 func (s detachedStorage) FindOutput(ctx context.Context, outpoint *transaction.Outpoint, topic *string, spent *bool, includeBEEF bool) (*engine.Output, error) {
-	return s.inner.FindOutput(reading(ctx), outpoint, topic, spent, includeBEEF)
+	defer s.outpointPanic(ctx, outpoint)
+	output, err := s.inner.FindOutput(reading(ctx), outpoint, topic, spent, includeBEEF)
+	return output, s.outpointError(ctx, err, outpoint)
 }
 
 // FindOutputs implements engine.Storage as a read (see reading).
 func (s detachedStorage) FindOutputs(ctx context.Context, outpoints []*transaction.Outpoint, topic string, spent *bool, includeBEEF bool) ([]*engine.Output, error) {
-	return s.inner.FindOutputs(reading(ctx), outpoints, topic, spent, includeBEEF)
+	defer s.activePanic(ctx, topic, outpoints...)
+	outputs, err := s.inner.FindOutputs(reading(ctx), outpoints, topic, spent, includeBEEF)
+	return outputs, s.outpointError(ctx, err, outpoints...)
 }
 
 // FindOutputsForTransaction implements engine.Storage as a read (see
@@ -90,22 +97,30 @@ func (s detachedStorage) FindUTXOsForTopic(ctx context.Context, topic string, si
 
 // DeleteOutput implements engine.Storage without cancellation.
 func (s detachedStorage) DeleteOutput(ctx context.Context, outpoint *transaction.Outpoint, topic string) error {
-	return s.inner.DeleteOutput(context.WithoutCancel(ctx), outpoint, topic)
+	defer s.outpointPanic(ctx, outpoint)
+	err := s.inner.DeleteOutput(context.WithoutCancel(ctx), outpoint, topic)
+	return s.outpointError(ctx, err, outpoint)
 }
 
 // MarkUTXOsAsSpent implements engine.Storage without cancellation.
 func (s detachedStorage) MarkUTXOsAsSpent(ctx context.Context, outpoints []*transaction.Outpoint, topic string, spendTxid *chainhash.Hash) error {
-	return s.inner.MarkUTXOsAsSpent(context.WithoutCancel(ctx), outpoints, topic, spendTxid)
+	defer s.submitPanic(ctx, spendTxid)
+	err := s.inner.MarkUTXOsAsSpent(context.WithoutCancel(ctx), outpoints, topic, spendTxid)
+	return s.submitError(ctx, err, spendTxid)
 }
 
 // UpdateConsumedBy implements engine.Storage without cancellation.
 func (s detachedStorage) UpdateConsumedBy(ctx context.Context, outpoint *transaction.Outpoint, topic string, consumedBy []*transaction.Outpoint) error {
-	return s.inner.UpdateConsumedBy(context.WithoutCancel(ctx), outpoint, topic, consumedBy)
+	defer s.outpointPanic(ctx, outpoint)
+	err := s.inner.UpdateConsumedBy(context.WithoutCancel(ctx), outpoint, topic, consumedBy)
+	return s.outpointError(ctx, err, outpoint)
 }
 
 // UpdateTransactionBEEF implements engine.Storage without cancellation.
 func (s detachedStorage) UpdateTransactionBEEF(ctx context.Context, txid *chainhash.Hash, beef *transaction.Beef) error {
-	return s.inner.UpdateTransactionBEEF(context.WithoutCancel(ctx), txid, beef)
+	defer s.submitPanic(ctx, txid)
+	err := s.inner.UpdateTransactionBEEF(context.WithoutCancel(ctx), txid, beef)
+	return s.submitError(ctx, err, txid)
 }
 
 // UpdateOutputBlockHeight implements engine.Storage without cancellation.
@@ -115,13 +130,53 @@ func (s detachedStorage) UpdateOutputBlockHeight(ctx context.Context, outpoint *
 
 // InsertAppliedTransaction implements engine.Storage without cancellation.
 func (s detachedStorage) InsertAppliedTransaction(ctx context.Context, tx *overlay.AppliedTransaction) error {
-	return s.inner.InsertAppliedTransaction(context.WithoutCancel(ctx), tx)
+	if tx != nil {
+		defer s.submitPanic(ctx, tx.Txid)
+	}
+	err := s.inner.InsertAppliedTransaction(context.WithoutCancel(ctx), tx)
+	if tx == nil {
+		return err
+	}
+	return s.submitError(ctx, err, tx.Txid)
 }
 
 // DoesAppliedTransactionExist implements engine.Storage as a read (see
 // reading).
 func (s detachedStorage) DoesAppliedTransactionExist(ctx context.Context, tx *overlay.AppliedTransaction) (bool, error) {
-	return s.inner.DoesAppliedTransactionExist(reading(ctx), tx)
+	if tx != nil {
+		defer s.submitPanic(ctx, tx.Txid)
+	}
+	exists, err := s.inner.DoesAppliedTransactionExist(reading(ctx), tx)
+	if tx == nil {
+		return exists, err
+	}
+	return exists, s.submitError(ctx, err, tx.Txid)
+}
+
+func (s detachedStorage) submitError(ctx context.Context, err error, txids ...*chainhash.Hash) error {
+	return err
+}
+
+func (s detachedStorage) outpointError(ctx context.Context, err error, outpoints ...*transaction.Outpoint) error {
+	return err
+}
+
+func (s detachedStorage) submitPanic(ctx context.Context, txids ...*chainhash.Hash) {
+	if recovered := recover(); recovered != nil {
+		panic(recovered)
+	}
+}
+
+func (s detachedStorage) outpointPanic(ctx context.Context, outpoints ...*transaction.Outpoint) {
+	if recovered := recover(); recovered != nil {
+		panic(recovered)
+	}
+}
+
+func (s detachedStorage) activePanic(ctx context.Context, topic string, outpoints ...*transaction.Outpoint) {
+	if recovered := recover(); recovered != nil {
+		panic(recovered)
+	}
 }
 
 // UpdateLastInteraction implements engine.Storage without cancellation.

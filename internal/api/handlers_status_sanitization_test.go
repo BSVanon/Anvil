@@ -71,3 +71,23 @@ func TestStatusHidesOverlayLookupErrorPath(t *testing.T) {
 		t.Fatalf("overlay counters changed: %+v", response.Overlay)
 	}
 }
+
+func TestStatusReportsLiveDeclaredReindexSuggestion(t *testing.T) {
+	health.Default.Reset()
+	t.Cleanup(health.Default.Reset)
+	health.Default.SuggestDeclaredReindex("tm_live")
+
+	srv := testServer(t)
+	w := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/status", nil))
+	var response struct {
+		Overlay health.Snapshot `json:"overlay_health"`
+	}
+	if err := json.NewDecoder(w.Body).Decode(&response); err != nil {
+		t.Fatal(err)
+	}
+	got := response.Overlay.DeclaredReindexSuggested
+	if len(got) != 1 || got[0] != "tm_live" {
+		t.Fatalf("declared_reindex_suggested=%v", got)
+	}
+}

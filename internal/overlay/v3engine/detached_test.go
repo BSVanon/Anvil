@@ -276,7 +276,7 @@ func TestDetachedLookup_KeepsTheHealthRecord(t *testing.T) {
 	reg := health.New()
 	seen := recorder{}
 	boom := errors.New("kvstore lookup: parse beef: boom")
-	view := detachedLookup{inner: countingLookup{LookupService: recordingLookup{seen: seen, err: boom}, reg: reg}}
+	view := detachedLookup{inner: countingLookup{inner: recordingLookup{seen: seen, err: boom}, reg: reg}}
 	err := view.OutputAdmittedByTopic(cancelledCtx(), &engine.OutputAdmittedByTopic{Topic: "tm_kvstore"})
 	if !errors.Is(err, boom) {
 		t.Fatalf("the notify error did not propagate: %v", err)

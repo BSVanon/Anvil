@@ -595,6 +595,7 @@ unchanged.
 | `mesh.seed` | a mesh seed is configured | `seed:endpoint` | warn when a bounded seed probe fails |
 | `mesh.seed_scheme` | configuration is loaded | `count:integer` | warn for non-wss seeds on a standard node |
 | `mesh.seeds` | configuration is loaded | `count:integer` | warn when no seeds are configured |
+| `overlay.declared_reindex` | at least one declared topic is loaded | `topic:string` | warn for each topic that needs reindexing |
 | `overlay.lookup_notify` | overlay runtime state is available | `count:integer` | warn for recent errors; fail when sustained |
 | `overlay.member_peer` | named peers are configured | — | warn for a refused or unhealthy member peer |
 | `overlay.member_sync` | named peers are configured | — | warn when named-peer synchronization is unhealthy |

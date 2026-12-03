@@ -211,7 +211,7 @@ func syncCanonicalGASPPages(ctx context.Context, eng *engine.Engine, topic, peer
 	logPrefix := "[GASP Sync of " + topic + " with " + peer + "]"
 	pageRemote := &pageTrackingRemote{Remote: engine.NewOverlayGASPRemote(endpoint, topic, client, 8)}
 	provider := gasp.NewGASP(gasp.Params{ //nolint:contextcheck // mirrors upstream's worker lifecycle
-		Storage:         engine.NewOverlayGASPStorage(topic, eng, nil),
+		Storage:         v3engine.NewGASPStorage(topic, eng, nil),
 		Remote:          pageRemote,
 		LastInteraction: lastInteraction, LogPrefix: &logPrefix,
 		Unidirectional: true, Concurrency: concurrency, Topic: topic,

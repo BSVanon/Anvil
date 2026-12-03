@@ -54,31 +54,80 @@ func addConfiguredTopics(cfg *Config, logger *slog.Logger, managers map[string]e
 	}
 	reserved := ReservedTopicNames()
 	loaded, refused := declared.LoadDir(cfg.DeclaredDir, reserved)
+	if len(cfg.SeedRefused) != 0 {
+		accepted := loaded[:0]
+		for _, item := range loaded {
+			seedRefusal := -1
+			for i := range cfg.SeedRefused {
+				candidate := cfg.SeedRefused[i]
+				if candidate.File == item.File && candidate.Fingerprint == item.Fingerprint {
+					seedRefusal = i
+					break
+				}
+			}
+			if seedRefusal < 0 {
+				accepted = append(accepted, item)
+				continue
+			}
+			refused = append(refused, cfg.SeedRefused[seedRefusal])
+		}
+		loaded = accepted
+	}
 	accepted := make([]declared.Loaded, 0, len(loaded))
 	declaredServices := make(map[string]*declaredlookup.LookupService, len(loaded))
 	reindexSuggested := make(map[string]bool, len(loaded))
 	for _, item := range loaded {
 		manager := admission.NewTopicManager(item.Decl, logger)
 		namespace := DeclaredNamespace(item.Decl.Manager, item.Fingerprint)
+		if err := InvalidateDeclaredNamespaceCompletions(cfg.LookupDB, item.Decl.Manager, item.Fingerprint); err != nil {
+			logger.Warn("declared topic refused", "manager", item.Decl.Manager, "code", declaredLookupInitCode)
+			refused = append(refused, declared.Refused{File: item.File, Fingerprint: item.Fingerprint, Code: declared.Code(declaredLookupInitCode), Message: "declared index cannot be opened"})
+			continue
+		}
 		hasIndex, seekErr := declaredNamespaceHasKeys(cfg.LookupDB, namespace)
 		if seekErr != nil {
 			logger.Warn("declared topic refused", "manager", item.Decl.Manager, "code", declaredLookupInitCode)
 			refused = append(refused, declared.Refused{File: item.File, Fingerprint: item.Fingerprint, Code: declared.Code(declaredLookupInitCode), Message: "declared index cannot be opened"})
 			continue
 		}
-		service, err := newDeclaredLookup(item.Decl, cfg.LookupDB, manager, declaredlookup.Options{Namespace: namespace, TopicMaxBytes: cfg.TopicMaxBytes})
+		service, err := newDeclaredLookup(item.Decl, cfg.LookupDB, manager, declaredlookup.Options{
+			Namespace: namespace, TopicMaxBytes: cfg.TopicMaxBytes,
+			AdmissionTime: cfg.Storage.StoredOutputAdmissionTime,
+		})
 		if err != nil {
 			logger.Warn("declared topic refused", "manager", item.Decl.Manager, "code", declaredLookupInitCode)
 			refused = append(refused, declared.Refused{File: item.File, Fingerprint: item.Fingerprint, Code: declared.Code(declaredLookupInitCode), Message: "declared index cannot be opened"})
 			continue
 		}
-		if !hasIndex && cfg.Storage != nil {
+		manager.SetAdmissionCheck(service.CheckAdmission)
+		dirty, stateErr := service.IsDirty()
+		complete := false
+		if stateErr == nil {
+			complete, stateErr = service.IsComplete()
+		}
+		if stateErr != nil {
+			logger.Warn("declared topic reindex check failed", "manager", item.Decl.Manager)
+			reindexSuggested[item.Decl.Manager] = true
+		} else if dirty {
+			reindexSuggested[item.Decl.Manager] = true
+			logger.Warn("declared topic index is dirty; run anvil topic reindex", "manager", item.Decl.Manager, "command", "anvil topic reindex "+item.Decl.Manager)
+		} else if !complete && cfg.Storage != nil {
 			hasOutputs, storageErr := cfg.Storage.HasTopicOutputs(context.Background(), item.Decl.Manager)
 			if storageErr != nil {
 				logger.Warn("declared topic reindex check failed", "manager", item.Decl.Manager)
-			} else if hasOutputs {
 				reindexSuggested[item.Decl.Manager] = true
-				logger.Warn("declared topic index is empty; run anvil topic reindex", "manager", item.Decl.Manager, "command", "anvil topic reindex "+item.Decl.Manager)
+			} else if !hasIndex && !hasOutputs {
+				if err := service.MarkComplete(); err != nil {
+					reindexSuggested[item.Decl.Manager] = true
+					logger.Warn("declared topic completion cannot be recorded", "manager", item.Decl.Manager)
+				}
+			} else {
+				reindexSuggested[item.Decl.Manager] = true
+				message := "declared topic index needs a rebuild; run anvil topic reindex"
+				if !hasIndex {
+					message = "declared topic index is empty; run anvil topic reindex"
+				}
+				logger.Warn(message, "manager", item.Decl.Manager, "command", "anvil topic reindex "+item.Decl.Manager)
 			}
 		}
 		managers[item.Decl.Manager] = manager

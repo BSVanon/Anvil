@@ -8,14 +8,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 
 	"github.com/BSVanon/Anvil/internal/headers"
@@ -39,9 +35,31 @@ import (
 type stallingStorage struct {
 	engine.Storage
 
-	mu     sync.Mutex
-	method string
-	hold   func()
+	mu          sync.Mutex
+	method      string
+	hold        func()
+	afterMethod string
+	after       func()
+	failTopic   string
+	failInsert  bool
+}
+
+func (s *stallingStorage) failFindOutputs(topic string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.failTopic = topic
+}
+
+func (s *stallingStorage) failNextInsert() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.failInsert = true
+}
+
+func (s *stallingStorage) armAfter(method string, hold func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.afterMethod, s.after = method, hold
 }
 
 // arm makes the next call to method run hold.
@@ -49,6 +67,20 @@ func (s *stallingStorage) arm(method string, hold func()) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.method, s.hold = method, hold
+}
+
+func (s *stallingStorage) stallAfterIf(method string) {
+	s.mu.Lock()
+	hold := s.after
+	if s.afterMethod == method {
+		s.afterMethod, s.after = "", nil
+	} else {
+		hold = nil
+	}
+	s.mu.Unlock()
+	if hold != nil {
+		hold()
+	}
 }
 
 // stallIf runs the armed hold, once, if it is armed for method.
@@ -72,6 +104,19 @@ func (s *stallingStorage) DoesAppliedTransactionExist(ctx context.Context, tx *o
 	return s.Storage.DoesAppliedTransactionExist(ctx, tx)
 }
 
+func (s *stallingStorage) FindOutputs(ctx context.Context, outpoints []*transaction.Outpoint, topic string, spent *bool, includeBEEF bool) ([]*engine.Output, error) {
+	s.mu.Lock()
+	fail := s.failTopic == topic
+	if fail {
+		s.failTopic = ""
+	}
+	s.mu.Unlock()
+	if fail {
+		return nil, errors.New("injected output read failure")
+	}
+	return s.Storage.FindOutputs(ctx, outpoints, topic, spent, includeBEEF)
+}
+
 // MarkUTXOsAsSpent is the engine's first write in a submit that spends an
 // admitted output.
 func (s *stallingStorage) MarkUTXOsAsSpent(ctx context.Context, outpoints []*transaction.Outpoint, topic string, spendTxid *chainhash.Hash) error {
@@ -83,7 +128,16 @@ func (s *stallingStorage) MarkUTXOsAsSpent(ctx context.Context, outpoints []*tra
 // InsertOutputs stores one topic's admitted outputs during the commit.
 func (s *stallingStorage) InsertOutputs(ctx context.Context, topic string, txid *chainhash.Hash, outputs []uint32, outpointsConsumed []*transaction.Outpoint, beef *transaction.Beef, ancillaryTxids []*chainhash.Hash) error {
 	s.stallIf("InsertOutputs")
-	return s.Storage.InsertOutputs(ctx, topic, txid, outputs, outpointsConsumed, beef, ancillaryTxids)
+	s.mu.Lock()
+	fail := s.failInsert
+	s.failInsert = false
+	s.mu.Unlock()
+	if fail {
+		return errors.New("injected output insert failure")
+	}
+	err := s.Storage.InsertOutputs(ctx, topic, txid, outputs, outpointsConsumed, beef, ancillaryTxids)
+	s.stallAfterIf("InsertOutputs")
+	return err
 }
 
 // InsertAppliedTransaction is the last write of one topic's commit.
@@ -96,16 +150,21 @@ func (s *stallingStorage) InsertAppliedTransaction(ctx context.Context, tx *over
 // real anvilstorage.Storage. store and the two databases let a test read the
 // state a submit left without going through the engine.
 type stallingEngine struct {
-	eng       *engine.Engine
-	stall     *stallingStorage
-	store     *anvilstorage.Storage
-	storageDB *leveldb.DB
-	lookupDB  *leveldb.DB
+	eng         *engine.Engine
+	stall       *stallingStorage
+	store       *anvilstorage.Storage
+	storageDB   *leveldb.DB
+	lookupDB    *leveldb.DB
+	declaredDir string
 }
 
 // newStallingEngine wires the engine as newTestEngine does, with a
 // stallingStorage under the engine's view of storage.
 func newStallingEngine(t *testing.T) *stallingEngine {
+	return newStallingEngineWithBroadcaster(t, nil)
+}
+
+func newStallingEngineWithBroadcaster(t *testing.T, broadcaster transaction.Broadcaster) *stallingEngine {
 	t.Helper()
 	root := t.TempDir()
 	open := func(name string) *leveldb.DB {
@@ -139,12 +198,13 @@ func newStallingEngine(t *testing.T) *stallingEngine {
 		LookupDB:        lookupDB,
 		HostingURL:      "https://anvil.test",
 		DeclaredDir:     declaredDir,
+		Broadcaster:     broadcaster,
 		storageOverride: stall,
 	})
 	if err != nil {
 		t.Fatalf("v3engine.New: %v", err)
 	}
-	return &stallingEngine{eng: eng, stall: stall, store: store, storageDB: storageDB, lookupDB: lookupDB}
+	return &stallingEngine{eng: eng, stall: stall, store: store, storageDB: storageDB, lookupDB: lookupDB, declaredDir: declaredDir}
 }
 
 // commitTopics are the two topics the spend is submitted to, committed by the
@@ -223,7 +283,7 @@ func uhrpOutput(t *testing.T, hashHex string) *transaction.TransactionOutput {
 // admitOffer submits fx.offer to the neutral topic and fails unless vout 0 is admitted.
 func admitOffer(t *testing.T, eng *engine.Engine, fx *commitFixture) {
 	t.Helper()
-	steak, err := eng.Submit(context.Background(), overlay.TaggedBEEF{
+	steak, err := Submit(context.Background(), eng, overlay.TaggedBEEF{
 		Beef:   fx.offerBEEF,
 		Topics: []string{commitDeclaredTopic},
 	}, engine.SubmitModeCurrent, nil)
@@ -319,25 +379,4 @@ func dbDigest(t *testing.T, db *leveldb.DB) string {
 func stateDigest(t *testing.T, se *stallingEngine) string {
 	t.Helper()
 	return "store " + dbDigest(t, se.storageDB) + "; lookups " + dbDigest(t, se.lookupDB)
-}
-
-// countingTracker is a SLAP tracker that answers every lookup with an empty
-// output list and counts the requests it receives.
-type countingTracker struct {
-	URL  string
-	hits atomic.Int64
-}
-
-func newCountingTracker(t *testing.T) *countingTracker {
-	t.Helper()
-	ct := &countingTracker{}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ct.hits.Add(1)
-		_, _ = io.Copy(io.Discard, r.Body)
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = io.WriteString(w, `{"type":"output-list","outputs":[]}`)
-	}))
-	t.Cleanup(srv.Close)
-	ct.URL = srv.URL
-	return ct
 }

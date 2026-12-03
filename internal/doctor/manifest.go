@@ -135,6 +135,7 @@ var manifest = []Definition{
 	check("mesh", "mesh.seed", "a mesh seed is configured", "warn when a bounded seed probe fails", endpointField("seed")),
 	check("mesh", "mesh.seed_scheme", "configuration is loaded", "warn for non-wss seeds on a standard node", intField("count")),
 	check("mesh", "mesh.seeds", "configuration is loaded", "warn when no seeds are configured", intField("count")),
+	check("overlay", "overlay.declared_reindex", "at least one declared topic is loaded", "warn for each topic that needs reindexing", stringField("topic")),
 	check("overlay", "overlay.lookup_notify", "overlay runtime state is available", "warn for recent errors; fail when sustained", intField("count")),
 	check("overlay", "overlay.member_peer", "named peers are configured", "warn for a refused or unhealthy member peer"),
 	check("overlay", "overlay.member_sync", "named peers are configured", "warn when named-peer synchronization is unhealthy"),

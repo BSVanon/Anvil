@@ -9,7 +9,24 @@ import (
 	"testing"
 
 	"github.com/BSVanon/Anvil/internal/overlay/declared/operations"
+	"github.com/BSVanon/Anvil/internal/overlay/health"
 )
+
+func TestAdminTopicsReadsLiveReindexSuggestions(t *testing.T) {
+	registry := health.New()
+	boot := operations.State{Loaded: []operations.Entry{{File: "tm_alpha.json", Manager: "tm_alpha", Service: "ls_alpha", Fingerprint: "abc"}}}
+	srv := NewServer(ServerConfig{AuthToken: "token", Admin: AdminConfig{
+		TopicDir: t.TempDir(), TopicBoot: boot, TopicHealth: registry, TopicsEnabled: true,
+	}})
+	t.Cleanup(srv.Close)
+	if got := srv.adminTopics().Active[0].ReindexSuggested; got {
+		t.Fatal("boot state unexpectedly suggested reindex")
+	}
+	registry.SuggestDeclaredReindex("tm_alpha")
+	if got := srv.adminTopics().Active[0].ReindexSuggested; !got {
+		t.Fatal("live reindex suggestion was not reported")
+	}
+}
 
 func TestAdminTopicsRestartStateAndIdempotentPut(t *testing.T) {
 	dataDir := t.TempDir()

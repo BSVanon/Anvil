@@ -219,6 +219,39 @@ Configuration is separate from fixed caps.
 |---|---|---|
 | `overlay.topic_max_bytes` | 256 MiB; 16 MiB through 1 TiB | Per-topic declared-index disk quota; restart-only. |
 
+This quota bounds the declared lookup index. It does not bound stored outputs or
+their BEEF.
+
+## Index currency and recovery
+
+A declared lookup namespace is current only after a completed seed or
+`anvil topic reindex`. Each canonical submit, GASP graph commit, or
+advertisement sync is one attempt with its own token. Before that attempt can
+store an admitted output or apply a declared removal, the node persists a
+pending namespace/outpoint intent with the attempt token. A completed index
+mutation retires only the intent with the matching transition kind,
+transaction, and attempt token.
+If the attempt returns after an error or recovered panic, the node reconciles
+only that attempt against overlay storage. It marks the namespace dirty before
+retiring an intent whose storage change landed; it retires an unapplied intent
+without marking the namespace. Concurrent attempts for the same transaction,
+and a different transaction pending at the same outpoint, preserve separately
+owned intents. If an attempt returns with an index change unfinished, the
+namespace is marked for reindex before that attempt's record is deleted.
+
+A pending intent found at boot, a callback error or panic after storage, an
+interrupted rebuild, a missing completion marker, a declaration fingerprint
+switched away and later restored, or a retired v3.8 lookup-prefix change reports
+`reindex_suggested`. The live warning appears in `GET /admin/topics`, `/status`,
+and doctor output. Serving and admission continue while it is present. Stop the
+daemon and run `anvil topic reindex MANAGER` to complete a rebuild, clear dirty
+state and pending intents, and write the completion marker together.
+
+If the process stops after an attempt writes its intent, cleanup cannot run.
+The record remains durable, and boot marks the namespace for reindex even when
+the stop happened before overlay storage changed. Ordinary returned errors and
+recovered panics reconcile each attempt-owned intent before returning.
+
 ## Restart, stored data, and drift
 
 Declarations are a boot snapshot. Adding, changing, or removing a file does

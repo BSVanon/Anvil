@@ -34,7 +34,10 @@ func TestReindexSourceReproducesLiveNamespaceForRetainAndRemove(t *testing.T) {
 			now := time.Unix(1_700_000_000, 0)
 			store.SetClock(func() time.Time { return now })
 			manager := admission.NewTopicManager(declaration)
-			service, err := declaredlookup.New(declaration, db, manager, declaredlookup.Options{Namespace: "source-test", Now: func() time.Time { return now }})
+			service, err := declaredlookup.New(declaration, db, manager, declaredlookup.Options{
+				Namespace: "source-test", Now: func() time.Time { return now.Add(time.Hour) },
+				AdmissionTime: store.StoredOutputAdmissionTime,
+			})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -52,6 +55,9 @@ func TestReindexSourceReproducesLiveNamespaceForRetainAndRemove(t *testing.T) {
 				t.Fatal(err)
 			}
 			if err := service.OutputSpent(context.Background(), &engine.OutputSpent{Topic: declaration.Manager, Outpoint: op}); err != nil {
+				t.Fatal(err)
+			}
+			if err := service.MarkComplete(); err != nil {
 				t.Fatal(err)
 			}
 			want := namespaceBytes(t, db, []byte("source-test\x00"))

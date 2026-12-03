@@ -23,27 +23,107 @@ import (
 	"github.com/bsv-blockchain/go-overlay-discovery-services/pkg/slap"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/advertiser"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
+	"github.com/bsv-blockchain/go-sdk/chainhash"
+	"github.com/bsv-blockchain/go-sdk/overlay"
+	sdklookup "github.com/bsv-blockchain/go-sdk/overlay/lookup"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 	"github.com/syndtr/goleveldb/leveldb"
 )
 
-// countingLookup decorates a LookupService to record lookup-notify failures in
-// the health registry. Every method delegates to the wrapped service (embedded);
-// only OutputAdmittedByTopic is intercepted — that is the notify path whose
-// failures previously landed only in logs (the V1-BEEF indexing bug).
+// countingLookup decorates every state-changing LookupService callback. The
+// interface is implemented explicitly so an upstream callback cannot be
+// silently promoted past the consistency wrapper.
 type countingLookup struct {
-	engine.LookupService
-	reg *health.Registry
+	inner engine.LookupService
+	reg   *health.Registry
+}
+
+var _ engine.LookupService = countingLookup{}
+
+type dirtyLookup interface{ MarkDirty() error }
+type declaredLookup interface{ DeclaredManager() string }
+
+func (c countingLookup) stateChange(topic string, change func() error) (err error) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			_ = c.markDirty(topic)
+			panic(recovered)
+		}
+	}()
+	err = change()
+	if err == nil {
+		return nil
+	}
+	if markerErr := c.markDirty(topic); markerErr != nil {
+		err = errors.Join(err, markerErr)
+	}
+	if topic == "" {
+		topic = c.failureTopic()
+	}
+	c.reg.RecordLookupError(topic, err)
+	return health.MarkLoggedLookupError(err)
+}
+
+func (c countingLookup) markDirty(topic string) error {
+	marker, ok := c.inner.(dirtyLookup)
+	if !ok {
+		return nil
+	}
+	if topic == "" {
+		if declared, ok := c.inner.(declaredLookup); ok {
+			topic = declared.DeclaredManager()
+		}
+	}
+	c.reg.SuggestDeclaredReindex(topic)
+	return marker.MarkDirty()
+}
+
+func (c countingLookup) failureTopic() string {
+	if declared, ok := c.inner.(declaredLookup); ok {
+		return declared.DeclaredManager()
+	}
+	if metadata := c.inner.GetMetaData(); metadata != nil {
+		return metadata.Name
+	}
+	return "lookup"
 }
 
 func (c countingLookup) OutputAdmittedByTopic(ctx context.Context, payload *engine.OutputAdmittedByTopic) error {
-	err := c.LookupService.OutputAdmittedByTopic(ctx, payload)
-	if err != nil && payload != nil {
-		c.reg.RecordLookupError(payload.Topic, err)
-		return health.MarkLoggedLookupError(err)
+	topic := ""
+	if payload != nil {
+		topic = payload.Topic
 	}
-	return err
+	return c.stateChange(topic, func() error { return c.inner.OutputAdmittedByTopic(ctx, payload) })
 }
+
+func (c countingLookup) OutputSpent(ctx context.Context, payload *engine.OutputSpent) error {
+	topic := ""
+	if payload != nil {
+		topic = payload.Topic
+	}
+	return c.stateChange(topic, func() error { return c.inner.OutputSpent(ctx, payload) })
+}
+
+func (c countingLookup) OutputNoLongerRetainedInHistory(ctx context.Context, outpoint *transaction.Outpoint, topic string) error {
+	return c.stateChange(topic, func() error {
+		return c.inner.OutputNoLongerRetainedInHistory(ctx, outpoint, topic)
+	})
+}
+
+func (c countingLookup) OutputEvicted(ctx context.Context, outpoint *transaction.Outpoint) error {
+	return c.stateChange("", func() error { return c.inner.OutputEvicted(ctx, outpoint) })
+}
+
+func (c countingLookup) OutputBlockHeightUpdated(ctx context.Context, txid *chainhash.Hash, height uint32, index uint64) error {
+	return c.inner.OutputBlockHeightUpdated(ctx, txid, height, index)
+}
+
+func (c countingLookup) Lookup(ctx context.Context, question *sdklookup.LookupQuestion) (*sdklookup.LookupAnswer, error) {
+	return c.inner.Lookup(ctx, question)
+}
+
+func (c countingLookup) GetDocumentation() string       { return c.inner.GetDocumentation() }
+func (c countingLookup) GetMetaData() *overlay.MetaData { return c.inner.GetMetaData() }
 
 // Config holds the construction inputs for the canonical Anvil engine.
 //
@@ -91,6 +171,7 @@ type Config struct {
 	DeclaredDir    string
 	BuiltinTopics  []string
 	TopicMaxBytes  int64
+	SeedRefused    []declared.Refused
 	OnDeclaredLoad func([]declared.Loaded, []declared.Refused, map[string]*declaredlookup.LookupService, map[string]bool)
 
 	// Logger receives structured admission diagnostics from the canonical
@@ -217,6 +298,27 @@ func New(cfg *Config) (*engine.Engine, error) {
 	lookupServices[ship.Service] = shipLookup
 	lookupServices[slap.Service] = slapLookup
 
+	var store engine.Storage = cfg.Storage
+	if cfg.storageOverride != nil {
+		store = cfg.storageOverride
+	}
+	declaredServices := make(map[string]*declaredlookup.LookupService)
+	for _, service := range lookupServices {
+		if declaredService, ok := service.(*declaredlookup.LookupService); ok {
+			declaredServices[declaredService.DeclaredManager()] = declaredService
+		}
+	}
+	coord := newIntentCoordinator(cfg.Storage, declaredServices)
+	for name, manager := range managers {
+		if service := declaredServices[name]; service != nil {
+			if setter, ok := manager.(interface {
+				SetTransitionIntent(func(context.Context, *chainhash.Hash, []uint32, []*transaction.Outpoint) error)
+			}); ok {
+				setter.SetTransitionIntent(coord.prepare(service))
+			}
+		}
+	}
+
 	// Wrap every lookup service so OutputAdmittedByTopic (lookup-notify) failures
 	// are recorded in the health registry — surfaced via /status + `anvil doctor`
 	// so the node flags its own indexing errors (e.g. the V1-BEEF parse bug an
@@ -225,23 +327,18 @@ func New(cfg *Config) (*engine.Engine, error) {
 	// detachedLookup goes outside it so that no notification the engine makes
 	// can be cancelled part-way through a commit (detached.go).
 	for name, svc := range lookupServices {
-		lookupServices[name] = detachedLookup{inner: countingLookup{LookupService: svc, reg: health.Default}}
+		lookupServices[name] = detachedLookup{inner: countingLookup{inner: svc, reg: health.Default}}
 	}
 
 	// The engine sees storage through detachedStorage, so a submit deadline
 	// cannot stop a commit part-way (detached.go).
-	var store engine.Storage = cfg.Storage
-	if cfg.storageOverride != nil {
-		store = cfg.storageOverride
-	}
-
 	// headers.Store satisfies chaintracker.ChainTracker directly
 	// (IsValidRootForHeight + CurrentHeight at the expected signatures);
 	// no adapter needed.
 	eng := engine.NewEngine(&engine.Config{
 		Managers:          managers,
 		LookupServices:    lookupServices,
-		Storage:           detachedStorage{inner: store},
+		Storage:           detachedStorage{inner: store, coord: coord},
 		ChainTracker:      cfg.HeadersStore,
 		HostingURL:        cfg.HostingURL,
 		Advertiser:        cfg.Advertiser,

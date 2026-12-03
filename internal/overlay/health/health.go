@@ -8,6 +8,7 @@ package health
 import (
 	"errors"
 	"log/slog"
+	"sort"
 	"sync"
 	"time"
 )
@@ -33,8 +34,9 @@ const rollingWindow = time.Hour
 // Registry accumulates lookup-notify failures keyed by overlay topic. Safe for
 // concurrent use.
 type Registry struct {
-	mu     sync.Mutex
-	topics map[string]*topicStat
+	mu               sync.Mutex
+	topics           map[string]*topicStat
+	reindexSuggested map[string]struct{}
 }
 
 type topicStat struct {
@@ -94,9 +96,37 @@ type TopicHealth struct {
 // Snapshot is the whole-registry view. Empty (all zero, nil map) when the node
 // has had no lookup-notify errors — the healthy steady state.
 type Snapshot struct {
-	ByTopic     map[string]TopicHealth `json:"lookup_errors_by_topic,omitempty"`
-	RecentTotal int64                  `json:"lookup_errors_recent_1h"`
-	Total       int64                  `json:"lookup_errors_total"`
+	ByTopic                  map[string]TopicHealth `json:"lookup_errors_by_topic,omitempty"`
+	RecentTotal              int64                  `json:"lookup_errors_recent_1h"`
+	Total                    int64                  `json:"lookup_errors_total"`
+	DeclaredReindexSuggested []string               `json:"declared_reindex_suggested,omitempty"`
+}
+
+// SetDeclaredReindexSuggested replaces the boot-time namespace warnings.
+func (r *Registry) SetDeclaredReindexSuggested(topics []string) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.reindexSuggested = make(map[string]struct{}, len(topics))
+	for _, topic := range topics {
+		r.reindexSuggested[topic] = struct{}{}
+	}
+}
+
+// SuggestDeclaredReindex adds a live namespace warning without replacing boot
+// warnings recorded by the same registry.
+func (r *Registry) SuggestDeclaredReindex(topic string) {
+	if r == nil || topic == "" {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.reindexSuggested == nil {
+		r.reindexSuggested = make(map[string]struct{})
+	}
+	r.reindexSuggested[topic] = struct{}{}
 }
 
 // Snapshot returns the current counters, pruning the rolling window as it reads.
@@ -105,6 +135,13 @@ func (r *Registry) Snapshot() Snapshot {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	out := Snapshot{}
+	if len(r.reindexSuggested) != 0 {
+		out.DeclaredReindexSuggested = make([]string, 0, len(r.reindexSuggested))
+		for topic := range r.reindexSuggested {
+			out.DeclaredReindexSuggested = append(out.DeclaredReindexSuggested, topic)
+		}
+		sort.Strings(out.DeclaredReindexSuggested)
+	}
 	if len(r.topics) == 0 {
 		return out
 	}
@@ -129,4 +166,5 @@ func (r *Registry) Reset() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.topics = make(map[string]*topicStat)
+	r.reindexSuggested = nil
 }

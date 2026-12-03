@@ -53,8 +53,9 @@ var legacyDoctorRegistrations = buildLegacyDoctorRegistry(map[string][]legacyOut
 		r("warn", "brc121.offered"), r("fail", "brc121.offered"), r("fail", "brc121.offered"),
 		r("pass", "brc121.offered"), r("fail", "brc121.journal"), r("pass", "brc121.journal"),
 	},
-	"doctorConfigWarnings":     {r("warn", "config.warnings")},
-	"doctorDeclaredTopicCheck": {r("fail", "config.declared_topic")},
+	"doctorConfigWarnings":             {r("warn", "config.warnings")},
+	"doctorDeclaredReindexSuggestions": {r("warn", "overlay.declared_reindex")},
+	"doctorDeclaredTopicCheck":         {r("fail", "config.declared_topic"), r("fail", "config.declared_topic")},
 	"doctorContentChecks": {
 		r("skip", contentIDs...), r("pass", "content.serving"), r("pass", "content.serving"), r("pass", "content.serving"),
 		r("warn", "content.scoped_empty"), r("warn", "content.scan_incomplete"), r("warn", "content.origin_cap"),

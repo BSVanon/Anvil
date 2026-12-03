@@ -47,7 +47,7 @@ func cmdTopic(args []string) {
 		}
 		data, err := readTopicFile(fs.Args()[0])
 		if err != nil {
-			fatal("read declaration: " + err.Error())
+			fatal(formatTopicRefusal(err))
 		}
 		if args[0] == "check" {
 			decl, fingerprint, err := operations.Check(data, dir, v3engine.ReservedTopicNames())
@@ -102,10 +102,14 @@ func formatTopicLocation(message, location string) string {
 func readTopicFile(path string) ([]byte, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, err
+		return nil, &operations.RefusalError{Code: "unsafe_file", Message: "declaration file cannot be read"}
 	}
 	defer f.Close()
-	return io.ReadAll(io.LimitReader(f, 64<<10+1))
+	data, err := io.ReadAll(io.LimitReader(f, 64<<10+1))
+	if err != nil {
+		return nil, &operations.RefusalError{Code: "unsafe_file", Message: "declaration file cannot be read"}
+	}
+	return data, nil
 }
 
 func printTopicUsage() {

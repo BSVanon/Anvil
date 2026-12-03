@@ -14,6 +14,7 @@ import (
 	"github.com/BSVanon/Anvil/internal/overlay/gaspstatus"
 	"github.com/BSVanon/Anvil/internal/overlay/peerhygiene"
 	anvilstorage "github.com/BSVanon/Anvil/internal/overlay/storage"
+	"github.com/BSVanon/Anvil/internal/overlay/v3engine"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
 	goSdkOverlay "github.com/bsv-blockchain/go-sdk/overlay"
 	"github.com/bsv-blockchain/go-sdk/overlay/lookup"
@@ -295,7 +296,7 @@ func runGASPSyncWithTimeout(ctx context.Context, eng *engine.Engine, logger *slo
 	run := func() error {
 		runCtx, cancel := context.WithTimeout(ctx, time.Duration(runTimeoutSecs)*time.Second)
 		defer cancel()
-		return netguard.Contain(logger, "StartGASPSync", func() error { return eng.StartGASPSync(runCtx) })
+		return netguard.Contain(logger, "StartGASPSync", func() error { return v3engine.StartGASPSync(runCtx, eng) })
 	}
 	if err := run(); err != nil {
 		logger.Error("initial StartGASPSync failed", "error", err)

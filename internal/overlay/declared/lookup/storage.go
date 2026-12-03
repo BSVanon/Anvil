@@ -34,6 +34,10 @@ func (s *LookupService) secondaryPrefix(index string, valueKey []byte) []byte {
 }
 
 func (s *LookupService) storeCaptures(txid *chainhash.Hash, vout uint32, captures declared.Captures, admittedAt *int64) error {
+	return s.storeCapturesForAttempt(txid, vout, captures, admittedAt, nil)
+}
+
+func (s *LookupService) storeCapturesForAttempt(txid *chainhash.Hash, vout uint32, captures declared.Captures, admittedAt *int64, attempt *IntentToken) error {
 	if txid == nil {
 		return errBadEvent
 	}
@@ -60,7 +64,7 @@ func (s *LookupService) storeCaptures(txid *chainhash.Hash, vout uint32, capture
 		return errBadStore
 	}
 	primary := s.primaryKey(*txid, vout)
-	return s.replace(primary, encoded, record)
+	return s.replace(primary, encoded, record, txid, attempt)
 }
 
 func (s *LookupService) storedCaptureNames() []string {
@@ -86,7 +90,7 @@ func (s *LookupService) storedCaptureNames() []string {
 	return names
 }
 
-func (s *LookupService) replace(primary, encoded []byte, record storedRecord) error {
+func (s *LookupService) replace(primary, encoded []byte, record storedRecord, txid *chainhash.Hash, attempt *IntentToken) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.failed {
@@ -104,10 +108,6 @@ func (s *LookupService) replace(primary, encoded []byte, record storedRecord) er
 		return err
 	}
 	newBytes := s.recordBytes(primary, encoded, record)
-	if s.quota > 0 && s.used-oldBytes+newBytes > s.quota {
-		s.refusals.Add(1)
-		return ErrQuotaExceeded
-	}
 	batch := new(leveldb.Batch)
 	if oldEncoded != nil {
 		s.deleteRecordBatch(batch, primary, old)
@@ -115,6 +115,13 @@ func (s *LookupService) replace(primary, encoded []byte, record storedRecord) er
 	batch.Put(primary, encoded)
 	for _, index := range record.Indexes {
 		batch.Put(s.secondaryKey(index.Name, index.Key, primary), primary)
+	}
+	outpoint, ok := primaryOutpoint(primary[len(s.primary):])
+	if !ok {
+		return errBadStore
+	}
+	if err := s.retirePendingTransitionBatch(batch, outpoint, pendingAdmission, txid, attempt); err != nil {
+		return err
 	}
 	s.setUsageBatch(batch, s.used-oldBytes+newBytes)
 	if err := s.db.Write(batch, nil); err != nil {
@@ -149,6 +156,10 @@ func (s *LookupService) deleteRecordBatch(batch *leveldb.Batch, primary []byte, 
 }
 
 func (s *LookupService) remove(outpoint *transaction.Outpoint) error {
+	return s.removeForAttempt(outpoint, nil, nil)
+}
+
+func (s *LookupService) removeForAttempt(outpoint *transaction.Outpoint, txid *chainhash.Hash, attempt *IntentToken) error {
 	primary := s.primaryKey(outpoint.Txid, outpoint.Index)
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -157,7 +168,11 @@ func (s *LookupService) remove(outpoint *transaction.Outpoint) error {
 	}
 	encoded, err := s.db.Get(primary, nil)
 	if isNotFound(err) {
-		return nil
+		batch := new(leveldb.Batch)
+		if err := s.retirePendingTransitionBatch(batch, outpoint, pendingRemoval, txid, attempt); err != nil {
+			return err
+		}
+		return s.db.Write(batch, nil)
 	}
 	if err != nil {
 		return err
@@ -168,6 +183,9 @@ func (s *LookupService) remove(outpoint *transaction.Outpoint) error {
 	}
 	batch := new(leveldb.Batch)
 	s.deleteRecordBatch(batch, primary, record)
+	if err := s.retirePendingTransitionBatch(batch, outpoint, pendingRemoval, txid, attempt); err != nil {
+		return err
+	}
 	used := s.used - s.recordBytes(primary, encoded, record)
 	s.setUsageBatch(batch, used)
 	if err := s.db.Write(batch, nil); err != nil {

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
 	"github.com/bsv-blockchain/go-sdk/transaction"
@@ -83,10 +84,7 @@ func TestQuotaRefusesFloodWithoutPartialIndex(t *testing.T) {
 	admitFixture(t, service, fixtureTx(t, `{"tag":"A","group":"x","rank":1}`), 0)
 	service.quota = service.StoredBytes()
 	for i := 0; i < 20; i++ {
-		tx := fixtureTx(t, `{"tag":"B","group":"y","rank":2}`)
-		err := service.OutputAdmittedByTopic(context.Background(), &engine.OutputAdmittedByTopic{
-			Topic: service.declaration.Manager, OutputIndex: 0, AtomicBEEF: fixtureBEEF(t, tx),
-		})
+		err := service.CheckAdmission()
 		if !errors.Is(err, ErrQuotaExceeded) {
 			t.Fatalf("flood error=%v", err)
 		}
@@ -101,12 +99,36 @@ func TestQuotaRefusesFloodWithoutPartialIndex(t *testing.T) {
 	}
 }
 
-func TestReindexReproducesLiveBytes(t *testing.T) {
+func TestIndexWriteDoesNotRefuseAnAlreadyAdmittedOutputAtQuota(t *testing.T) {
 	db, _ := fixtureDB(t)
 	defer db.Close()
 	service := fixtureService(t, db, fixtureDeclaration(), Options{})
+	admitFixture(t, service, fixtureTx(t, `{"tag":"A","group":"x","rank":1}`), 0)
+	service.quota = service.StoredBytes()
+	if err := service.CheckAdmission(); !errors.Is(err, ErrQuotaExceeded) {
+		t.Fatalf("admission check error=%v", err)
+	}
+	admitFixture(t, service, fixtureTx(t, `{"tag":"B","group":"y","rank":2}`), 0)
+	all, err := lookupFixture(t, service, `{}`)
+	if err != nil || len(all) != 2 || service.StoredBytes() <= service.quota {
+		t.Fatalf("answers=%v bytes=%d quota=%d error=%v", all, service.StoredBytes(), service.quota, err)
+	}
+}
+
+func TestReindexReproducesLiveBytes(t *testing.T) {
+	db, _ := fixtureDB(t)
+	defer db.Close()
+	service := fixtureService(t, db, fixtureDeclaration(), Options{
+		Now: func() time.Time { panic("stored admission time must not read the wall clock") },
+		AdmissionTime: func(_ context.Context, _ string, _ *transaction.Outpoint) (int64, error) {
+			return 100, nil
+		},
+	})
 	tx := fixtureTx(t, `{"tag":"A","group":"x","rank":1}`)
 	admitFixture(t, service, tx, 0)
+	if err := service.MarkComplete(); err != nil {
+		t.Fatal(err)
+	}
 	want := namespaceDigest(t, db, service.namespace)
 	admittedAt := int64(100)
 	items := &SliceIterator{Items: []ReindexItem{{Transaction: tx, Vout: 0, AdmissionTime: &admittedAt}}}

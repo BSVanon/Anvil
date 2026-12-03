@@ -54,6 +54,21 @@
 - Declared-topic admission and lookup use bounded script, capture, index,
   query, disk, and answer budgets. `overlay.topic_max_bytes` defaults to
   256 MiB per declared topic.
+- A declared lookup namespace is current only after a completed seed or
+  reindex. Each canonical submit, GASP graph commit, or advertisement sync is
+  one attempt with a unique token. Before storage changes, the node records an
+  intent with that token. A completed index change retires only the matching
+  transition kind, transaction, and attempt; an error or recovered panic
+  reconciles only that attempt. Concurrent attempts for the same transaction
+  and other transactions at the same outpoint preserve separately owned intents.
+- If an attempt returns with an index change unfinished, the namespace is
+  marked for reindex before its record is deleted. A process stop instead leaves
+  the durable record, and boot marks its namespace and reports
+  `reindex_suggested` without stopping serving or admission. This includes a
+  stop after intent creation but before storage changed.
+  A completed `anvil topic reindex MANAGER` clears the warning and pending
+  intents. Ordinary returned errors and recovered panics retire the corresponding
+  attempt record before returning.
 - Mesh peer classes now have `send_topics`, `send_deny_topics`, and
   `exposure`. A class that receives sent data must explicitly choose
   `private` or `public`; a class without a send policy sends no application

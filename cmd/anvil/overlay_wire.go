@@ -16,6 +16,7 @@ import (
 	"github.com/BSVanon/Anvil/internal/overlay/declared/operations"
 	"github.com/BSVanon/Anvil/internal/overlay/federation"
 	"github.com/BSVanon/Anvil/internal/overlay/gaspstatus"
+	"github.com/BSVanon/Anvil/internal/overlay/health"
 	"github.com/BSVanon/Anvil/internal/overlay/legacyshim"
 	anvilstorage "github.com/BSVanon/Anvil/internal/overlay/storage"
 	"github.com/BSVanon/Anvil/internal/overlay/v3engine"
@@ -51,6 +52,7 @@ func (rt *nodeRuntime) wireOverlay() {
 	var anvilStore *anvilstorage.Storage
 	var declaredLoaded []declared.Loaded
 	var declaredServices map[string]*declaredlookup.LookupService
+	var seedRefused []declared.Refused
 	declaredBoot := operations.State{Loaded: make([]operations.Entry, 0), Refused: make([]operations.Refusal, 0)}
 	if cfg.Overlay.Enabled {
 		ovDir := filepath.Join(cfg.Node.DataDir, "overlay")
@@ -108,12 +110,14 @@ func (rt *nodeRuntime) wireOverlay() {
 		if err := anvilStore.InitializeProvenance(context.Background(), closedOverlay); err != nil {
 			log.Fatalf("initialize overlay provenance: %v", err)
 		}
-		if _, err := declaredmigration.Seed(context.Background(), declaredmigration.SeedOptions{
+		seedResult, err := declaredmigration.Seed(context.Background(), declaredmigration.SeedOptions{
 			DataDir: cfg.Node.DataDir, OverlayExisted: overlayExisted, Store: anvilStore,
 			DB: overlayDir.DB(), TopicMaxBytes: cfg.Overlay.TopicMaxBytes, Logger: logger,
-		}); err != nil {
+		})
+		if err != nil {
 			log.Fatalf("seed declared topic migration: %v", err)
 		}
+		seedRefused = seedResult.Refused
 		shipStore = federation.NewSHIPStorage(overlayDir.DB())
 		slapStore = federation.NewSLAPStorage(overlayDir.DB())
 		v3Eng, err = v3engine.New(&v3engine.Config{
@@ -130,6 +134,7 @@ func (rt *nodeRuntime) wireOverlay() {
 			DeclaredDir:   filepath.Join(cfg.Node.DataDir, "topics"),
 			BuiltinTopics: cfg.Overlay.BuiltinTopics,
 			TopicMaxBytes: cfg.Overlay.TopicMaxBytes,
+			SeedRefused:   seedRefused,
 			OnDeclaredLoad: func(loaded []declared.Loaded, refused []declared.Refused, services map[string]*declaredlookup.LookupService, suggested map[string]bool) {
 				declaredLoaded, declaredServices = loaded, services
 				declaredBoot.Loaded = make([]operations.Entry, 0, len(loaded))
@@ -140,6 +145,11 @@ func (rt *nodeRuntime) wireOverlay() {
 				for _, item := range refused {
 					declaredBoot.Refused = append(declaredBoot.Refused, operations.Refusal{File: item.File, Fingerprint: item.Fingerprint, Code: string(item.Code), Message: item.Message, Location: item.Location})
 				}
+				suggestedTopics := make([]string, 0, len(suggested))
+				for manager := range suggested {
+					suggestedTopics = append(suggestedTopics, manager)
+				}
+				health.Default.SetDeclaredReindexSuggested(suggestedTopics)
 			},
 			// Wrap Anvil's broadcaster in the canonical SDK adapter so
 			// the v3 engine's Submit pipeline propagates SHIP/SLAP

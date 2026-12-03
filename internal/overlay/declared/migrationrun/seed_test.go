@@ -33,7 +33,7 @@ type seedFixture struct {
 	store   *anvilstorage.Storage
 }
 
-func newSeedFixture(t *testing.T) *seedFixture {
+func newSeedFixture(t testing.TB) *seedFixture {
 	t.Helper()
 	dataDir := t.TempDir()
 	db, err := leveldb.OpenFile(filepath.Join(dataDir, "overlay"), nil)

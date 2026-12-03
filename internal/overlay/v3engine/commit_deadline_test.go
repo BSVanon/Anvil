@@ -74,7 +74,7 @@ func TestSubmit_DeadlineMidCommitCompletesTheCommit(t *testing.T) {
 			})
 			steakReady := false
 			tagged := overlay.TaggedBEEF{Beef: fx.spendBEEF, Topics: commitTopics}
-			steak, err := se.eng.Submit(ctx, tagged, engine.SubmitModeCurrent, func(*overlay.Steak) { steakReady = true })
+			steak, err := Submit(ctx, se.eng, tagged, engine.SubmitModeCurrent, func(*overlay.Steak) { steakReady = true })
 			t.Logf("held step began after %v; submit returned after %v (deadline %v)", heldAfter, time.Since(start), commitDeadline)
 
 			if !heldLive {
@@ -124,7 +124,7 @@ func assertSpendSteak(t *testing.T, steak overlay.Steak) {
 func assertResubmitIsADuplicate(t *testing.T, se *stallingEngine, tagged overlay.TaggedBEEF) {
 	t.Helper()
 	before := stateDigest(t, se)
-	steak, err := se.eng.Submit(context.Background(), tagged, engine.SubmitModeCurrent, nil)
+	steak, err := Submit(context.Background(), se.eng, tagged, engine.SubmitModeCurrent, nil)
 	if err != nil {
 		t.Fatalf("resubmit: %v", err)
 	}

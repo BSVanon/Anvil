@@ -32,6 +32,7 @@ type Options struct {
 	Namespace     string
 	TopicMaxBytes int64
 	Now           func() time.Time
+	AdmissionTime func(context.Context, string, *transaction.Outpoint) (int64, error)
 }
 
 // Code is a stable query-refusal category.
@@ -71,15 +72,19 @@ var (
 
 // LookupService is a canonical engine lookup service backed by LevelDB.
 type LookupService struct {
-	declaration *declared.Declaration
-	db          *leveldb.DB
-	extractor   Extractor
-	namespace   []byte
-	primary     []byte
-	index       []byte
-	usageKey    []byte
-	quota       int64
-	now         func() time.Time
+	declaration   *declared.Declaration
+	db            *leveldb.DB
+	extractor     Extractor
+	namespace     []byte
+	primary       []byte
+	index         []byte
+	usageKey      []byte
+	completeKey   []byte
+	dirtyKey      []byte
+	pending       []byte
+	quota         int64
+	now           func() time.Time
+	admissionTime func(context.Context, string, *transaction.Outpoint) (int64, error)
 
 	mu       sync.Mutex
 	used     int64
@@ -131,6 +136,21 @@ type resolvedSelector struct {
 
 // QuotaRefusals returns admissions refused by this process for disk quota.
 func (s *LookupService) QuotaRefusals() uint64 { return s.refusals.Load() }
+
+// CheckAdmission enforces the namespace quota before the engine stores an
+// output. Writes already admitted by the engine are never refused here.
+func (s *LookupService) CheckAdmission() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.quota > 0 && s.used >= s.quota {
+		s.refusals.Add(1)
+		return ErrQuotaExceeded
+	}
+	return nil
+}
+
+// CompletionMarkerKey returns the node-owned completion marker for a namespace.
+func CompletionMarkerKey(namespace string) []byte { return append(append([]byte(namespace), 0), 'c') }
 
 // StoredBytes returns the current quota count: every record's keys and values,
 // excluding the persisted usage key.

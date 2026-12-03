@@ -1,6 +1,7 @@
 package lookup
 
 import (
+	"bytes"
 	"context"
 
 	"github.com/bsv-blockchain/go-sdk/transaction"
@@ -28,13 +29,19 @@ func (s *LookupService) Reindex(ctx context.Context, source ReindexIterator) err
 	if source == nil {
 		return errBadEvent
 	}
+	if err := s.db.Delete(s.completeKey, nil); err != nil && !isNotFound(err) {
+		return err
+	}
 	if err := s.clear(ctx); err != nil {
 		return err
 	}
 	for {
 		item, ok, err := source.Next(ctx)
-		if err != nil || !ok {
+		if err != nil {
 			return err
+		}
+		if !ok {
+			return s.finishReindex()
 		}
 		if item.Transaction == nil || int(item.Vout) >= len(item.Transaction.Outputs) {
 			return errBadEvent
@@ -82,7 +89,11 @@ func (s *LookupService) clear(ctx context.Context) error {
 			iter.Release()
 			return fail(err)
 		}
-		batch.Delete(append([]byte(nil), iter.Key()...))
+		key := iter.Key()
+		if bytes.Equal(key, s.dirtyKey) || bytes.HasPrefix(key, s.pending) {
+			continue
+		}
+		batch.Delete(append([]byte(nil), key...))
 		if batch.Len() == 4096 {
 			if err := flush(); err != nil {
 				iter.Release()

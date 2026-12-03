@@ -12,6 +12,23 @@ import (
 	"github.com/syndtr/goleveldb/leveldb/util"
 )
 
+// StoredOutputAdmissionTime returns the score assigned by InsertOutputs. It
+// deliberately bypasses requester visibility because declared indexing runs
+// only after that output has been committed for the same topic.
+func (s *Storage) StoredOutputAdmissionTime(ctx context.Context, topic string, outpoint *transaction.Outpoint) (int64, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	if outpoint == nil {
+		return 0, errors.New("storage: nil outpoint")
+	}
+	rec, err := s.loadRecord(outpoint, &topic)
+	if err != nil {
+		return 0, err
+	}
+	return int64(rec.Score), nil
+}
+
 // FindOutput returns the record for one outpoint, optionally hydrated with
 // BEEF, OutputsConsumed and ConsumedBy. A nil topic finds the topic through the
 // txid index. Under a public requester marker a protected output answers

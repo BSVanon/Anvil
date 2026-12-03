@@ -160,6 +160,7 @@ func (s *Server) adminDoctorLocalResults(ctx context.Context) []doctor.Result {
 	results = append(results, s.adminDoctorHeaderResults()...)
 	results = append(results, s.adminDoctorWalletResults(ctx)...)
 	results = append(results, s.adminDoctorPaymentResults()...)
+	results = append(results, s.adminDoctorDeclaredReindexResults()...)
 	overlayHealth := health.Default.Snapshot()
 	lookupStatus := doctor.StatusOK
 	if overlayHealth.RecentTotal > 0 {
@@ -169,6 +170,33 @@ func (s *Server) adminDoctorLocalResults(ctx context.Context) []doctor.Result {
 		lookupStatus = doctor.StatusFail
 	}
 	results = append(results, doctor.Result{ID: "overlay.lookup_notify", Status: lookupStatus, Summary: "lookup notification health is available", Fields: map[string]any{"count": int(overlayHealth.RecentTotal)}})
+	return results
+}
+
+func (s *Server) adminDoctorDeclaredReindexResults() []doctor.Result {
+	if len(s.admin.cfg.TopicBoot.Loaded) == 0 {
+		return []doctor.Result{{
+			ID: "overlay.declared_reindex", Status: doctor.StatusSkipped, Code: doctor.CodeNotConfigured,
+			Summary: "no declared topic is loaded",
+		}}
+	}
+	if s.admin.cfg.TopicHealth == nil {
+		return []doctor.Result{{
+			ID: "overlay.declared_reindex", Status: doctor.StatusSkipped, Code: doctor.CodeUnavailable,
+			Summary: "declared topic health is unavailable",
+		}}
+	}
+	topics := s.admin.cfg.TopicHealth.Snapshot().DeclaredReindexSuggested
+	if len(topics) == 0 {
+		return []doctor.Result{{ID: "overlay.declared_reindex", Status: doctor.StatusOK, Summary: "declared indexes are current"}}
+	}
+	results := make([]doctor.Result, 0, len(topics))
+	for _, topic := range topics {
+		results = append(results, doctor.Result{
+			ID: "overlay.declared_reindex", Status: doctor.StatusWarn, Summary: "a declared topic needs reindexing",
+			Fields: map[string]any{"topic": topic},
+		})
+	}
 	return results
 }
 

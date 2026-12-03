@@ -33,7 +33,7 @@ func (f fakeLookup) OutputAdmittedByTopic(_ context.Context, _ *engine.OutputAdm
 func TestCountingLookupRecordsErrors(t *testing.T) {
 	reg := health.New()
 
-	failing := countingLookup{LookupService: fakeLookup{err: errors.New("kvstore lookup: parse beef: boom")}, reg: reg}
+	failing := countingLookup{inner: fakeLookup{err: errors.New("kvstore lookup: parse beef: boom")}, reg: reg}
 	err := failing.OutputAdmittedByTopic(context.Background(), &engine.OutputAdmittedByTopic{Topic: "tm_kvstore"})
 	if err == nil {
 		t.Fatal("wrapper must propagate the lookup error")
@@ -43,7 +43,7 @@ func TestCountingLookupRecordsErrors(t *testing.T) {
 		t.Fatalf("expected 1 recorded error for tm_kvstore, got %+v", s)
 	}
 
-	ok := countingLookup{LookupService: fakeLookup{err: nil}, reg: reg}
+	ok := countingLookup{inner: fakeLookup{err: nil}, reg: reg}
 	if err := ok.OutputAdmittedByTopic(context.Background(), &engine.OutputAdmittedByTopic{Topic: "tm_kvstore"}); err != nil {
 		t.Fatalf("success path should not error: %v", err)
 	}

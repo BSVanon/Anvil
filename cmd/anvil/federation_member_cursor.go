@@ -12,6 +12,7 @@ import (
 	"sync"
 
 	"github.com/BSVanon/Anvil/internal/overlay/gaspstatus"
+	"github.com/BSVanon/Anvil/internal/overlay/v3engine"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/gasp"
 	"github.com/bsv-blockchain/go-sdk/transaction"
@@ -150,7 +151,7 @@ func syncMemberGASPPages(ctx context.Context, eng *engine.Engine, topic, peer, e
 	base := engine.NewOverlayGASPRemote(endpoint, topic, client, 8)
 	cursorRemote := &memberCursorRemote{Remote: base, endpoint: endpoint, topic: topic, client: client, cursor: cursor}
 	skipping := newOversizeSkippingRemote(cursorRemote, peer, topic, tracker)
-	provider := gasp.NewGASP(gasp.Params{Storage: engine.NewOverlayGASPStorage(topic, eng, nil), Remote: skipping,
+	provider := gasp.NewGASP(gasp.Params{Storage: v3engine.NewGASPStorage(topic, eng, nil), Remote: skipping,
 		LastInteraction: cursor.Score, LogPrefix: &logPrefix, Unidirectional: true, Concurrency: concurrency, Topic: topic})
 	defer provider.Close()
 	for {

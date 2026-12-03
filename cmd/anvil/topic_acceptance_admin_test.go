@@ -164,6 +164,20 @@ func TestTopicCheckRefusalPrintsGrammarLocation(t *testing.T) {
 	}
 }
 
+func TestTopicCheckAndAddMissingFileRefusalsContainNoPath(t *testing.T) {
+	_, configPath := acceptanceConfig(t)
+	missing := filepath.Join(t.TempDir(), "private-name.json")
+	for _, command := range []string{"check", "add"} {
+		code, stderr := runDeployStep(t, func() { cmdTopic([]string{command, "-config", configPath, missing}) })
+		if code != 1 || stderr != "FATAL: unsafe_file: declaration file cannot be read\n" {
+			t.Fatalf("topic %s exit=%d stderr=%q", command, code, stderr)
+		}
+		if strings.Contains(stderr, missing) || strings.Contains(stderr, "no such file") {
+			t.Fatalf("topic %s leaked file error: %q", command, stderr)
+		}
+	}
+}
+
 func TestTopicAcceptanceNonOperatorAdminRoutes(t *testing.T) {
 	nodeKey, _ := ec.NewPrivateKey()
 	nonOperatorKey, _ := ec.NewPrivateKey()
