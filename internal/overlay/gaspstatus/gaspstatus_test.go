@@ -25,6 +25,24 @@ func TestTracker_OversizeSamplesStayBounded(t *testing.T) {
 	}
 }
 
+func TestTracker_UnavailableSkipHasIndependentCounterAndWarning(t *testing.T) {
+	tr := New(60)
+	tr.RecordUnavailableSkip("peer", "topic", "outpoint")
+	if tr.unavailableCount != 1 {
+		t.Fatalf("unavailable count = %d, want 1", tr.unavailableCount)
+	}
+	if !tr.HasUnavailableSkip("peer", "topic", "outpoint") {
+		t.Fatal("unavailable skip was not retained")
+	}
+	warning := tr.UnavailableSkipWarning()
+	if !strings.Contains(warning, "skipped 1 permanently unavailable output") || strings.Contains(warning, "oversize") {
+		t.Fatalf("unavailable warning = %q", warning)
+	}
+	if warning := tr.OversizeSkipWarning(); warning != "" {
+		t.Fatalf("unavailable skip changed oversize warning: %q", warning)
+	}
+}
+
 func TestTracker_LifecycleAndSnapshot(t *testing.T) {
 	clk := time.Unix(1700000000, 0)
 	tr := newWithClock(1800, func() time.Time { return clk })

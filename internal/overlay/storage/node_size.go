@@ -17,6 +17,11 @@ const (
 	nodeSizeBackfillRecordsPerBatch = 4096
 )
 
+// ErrGASPNodePermanentlyUnavailable means the size backfill completed without
+// producing metadata for the requested transaction, so its stored BEEF cannot
+// be served. The error also wraps leveldb.ErrNotFound for compatibility.
+var ErrGASPNodePermanentlyUnavailable = errors.New("storage: GASP node permanently unavailable")
+
 func encodedGASPNodeSize(tx *transaction.Transaction) [gaspNodeSizeRecordBytes]byte {
 	proofBytes := 0
 	if tx.MerklePath != nil {
@@ -138,6 +143,13 @@ func (s *Storage) GASPNodeSize(ctx context.Context, txid *chainhash.Hash) (rawTx
 	encoded, err := s.db.Get(gaspNodeSizeKey(txid), nil)
 	if err != nil {
 		if errors.Is(err, leveldb.ErrNotFound) {
+			done, markerErr := s.db.Has(gaspNodeSizeBackfillDoneKey, nil)
+			if markerErr != nil {
+				return 0, 0, fmt.Errorf("storage: check GASP node-size backfill marker: %w", markerErr)
+			}
+			if done {
+				return 0, 0, errors.Join(ErrGASPNodePermanentlyUnavailable, leveldb.ErrNotFound)
+			}
 			return 0, 0, leveldb.ErrNotFound
 		}
 		return 0, 0, fmt.Errorf("storage: read GASP node size: %w", err)

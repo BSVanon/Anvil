@@ -8,6 +8,7 @@ import (
 	"net/http"
 
 	"github.com/BSVanon/Anvil/internal/overlay/routeguard"
+	anvilstorage "github.com/BSVanon/Anvil/internal/overlay/storage"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/gasp"
 	"github.com/bsv-blockchain/go-sdk/chainhash"
 )
@@ -39,6 +40,10 @@ const (
 	// MemberGASPNodeSizeUnavailableStatus asks the owned member client to retry
 	// without classifying or skipping the output.
 	MemberGASPNodeSizeUnavailableStatus = http.StatusServiceUnavailable
+
+	// GASPNodePermanentlyUnavailableStatus tells a sync client that the node
+	// cannot be served and must be skipped rather than retried.
+	GASPNodePermanentlyUnavailableStatus = http.StatusGone
 )
 
 type gaspNodeSizer interface {
@@ -72,6 +77,10 @@ func (h *Handlers) reserveSignedMemberGASPNode(w http.ResponseWriter, r *http.Re
 	}
 	rawTxBytes, proofBytes, err := sizer.GASPNodeSize(r.Context(), txid)
 	if err != nil {
+		if errors.Is(err, anvilstorage.ErrGASPNodePermanentlyUnavailable) {
+			writeMemberGASPNodePermanentlyUnavailable(w, r, ticket)
+			return 0, false
+		}
 		h.writeMemberGASPNodeSizeUnavailable(w, r, ticket)
 		return 0, false
 	}
@@ -87,6 +96,15 @@ func (h *Handlers) reserveSignedMemberGASPNode(w http.ResponseWriter, r *http.Re
 		return 0, false
 	}
 	return reservation, true
+}
+
+func gaspNodePermanentlyUnavailable(ctx context.Context, storage any, txid *chainhash.Hash) bool {
+	sizer, ok := storage.(gaspNodeSizer)
+	if !ok {
+		return false
+	}
+	_, _, err := sizer.GASPNodeSize(ctx, txid)
+	return errors.Is(err, anvilstorage.ErrGASPNodePermanentlyUnavailable)
 }
 
 func (h *Handlers) writeMemberGASPNodeSizeUnavailable(w http.ResponseWriter, r *http.Request, ticket *routeguard.Ticket) {
@@ -106,6 +124,11 @@ func reserveMemberGASPRefusal(r *http.Request, ticket *routeguard.Ticket) {
 func writeMemberGASPNodeOversize(w http.ResponseWriter, r *http.Request, ticket *routeguard.Ticket, message string) {
 	reserveMemberGASPRefusal(r, ticket)
 	writeError(w, MemberGASPNodeTooLargeStatus, message)
+}
+
+func writeMemberGASPNodePermanentlyUnavailable(w http.ResponseWriter, r *http.Request, ticket *routeguard.Ticket) {
+	reserveMemberGASPRefusal(r, ticket)
+	writeError(w, GASPNodePermanentlyUnavailableStatus, "node permanently unavailable")
 }
 
 func writeSignedMemberGASPNode(w http.ResponseWriter, r *http.Request, node *gasp.Node, reservation int64) bool {

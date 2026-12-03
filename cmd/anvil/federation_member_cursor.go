@@ -150,14 +150,20 @@ func syncMemberGASPPages(ctx context.Context, eng *engine.Engine, topic, peer, e
 	}
 	base := engine.NewOverlayGASPRemote(endpoint, topic, client, 8)
 	cursorRemote := &memberCursorRemote{Remote: base, endpoint: endpoint, topic: topic, client: client, cursor: cursor}
-	skipping := newOversizeSkippingRemote(cursorRemote, peer, topic, tracker)
-	provider := gasp.NewGASP(gasp.Params{Storage: v3engine.NewGASPStorage(topic, eng, nil), Remote: skipping,
+	oversizeSkipping := newOversizeSkippingRemote(cursorRemote, peer, topic, tracker)
+	unavailableSkipping := newUnavailableSkippingRemote(oversizeSkipping, peer, topic, tracker)
+	provider := gasp.NewGASP(gasp.Params{Storage: v3engine.NewGASPStorage(topic, eng, nil), Remote: unavailableSkipping,
 		LastInteraction: cursor.Score, LogPrefix: &logPrefix, Unidirectional: true, Concurrency: concurrency, Topic: topic})
 	defer provider.Close()
 	for {
 		if err := provider.Sync(ctx, peer, engine.DefaultGASPSyncLimit); err != nil {
 			var oversize *memberGASPOversizeError
 			if errors.As(err, &oversize) && oversize.remembered {
+				provider.LastInteraction = cursor.Score
+				continue
+			}
+			var unavailable *permanentlyUnavailableError
+			if errors.As(err, &unavailable) && unavailable.remembered {
 				provider.LastInteraction = cursor.Score
 				continue
 			}
@@ -177,6 +183,7 @@ func syncMemberGASPPages(ctx context.Context, eng *engine.Engine, topic, peer, e
 		cursor = pageCursor
 		cursorRemote.Commit(cursor)
 		provider.LastInteraction = cursor.Score
-		skipping.ResetRemembered()
+		oversizeSkipping.ResetRemembered()
+		unavailableSkipping.ResetRemembered()
 	}
 }

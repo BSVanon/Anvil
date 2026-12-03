@@ -168,6 +168,10 @@ func (h *Handlers) requestForeignGASPNode(w http.ResponseWriter, r *http.Request
 	outpoint := &transaction.Outpoint{Txid: *req.Txid, Index: req.OutputIndex}
 	requesterCtx := provenance.WithRequester(readOnly(r), requester)
 	memberReservation := int64(0)
+	if requester == provenance.RequesterPublic && gaspNodePermanentlyUnavailable(r.Context(), h.Engine.Storage, req.Txid) {
+		writeError(w, GASPNodePermanentlyUnavailableStatus, "node permanently unavailable")
+		return
+	}
 	if requester == provenance.RequesterMember {
 		var reserved bool
 		memberReservation, reserved = h.reserveSignedMemberGASPNode(w, r, h.Engine.Storage, req.Txid)

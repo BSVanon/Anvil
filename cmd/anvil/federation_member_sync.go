@@ -209,10 +209,11 @@ func memberGASPRouteAbsent(ctx context.Context, peer string, client util.HTTPCli
 
 func syncCanonicalGASPPages(ctx context.Context, eng *engine.Engine, topic, peer, cursorPeer, endpoint string, concurrency int, lastInteraction float64, client util.HTTPClient, logger *slog.Logger, tracker *gaspstatus.Tracker) (float64, error) {
 	logPrefix := "[GASP Sync of " + topic + " with " + peer + "]"
-	pageRemote := &pageTrackingRemote{Remote: engine.NewOverlayGASPRemote(endpoint, topic, client, 8)}
+	base := engine.NewOverlayGASPRemote(endpoint, topic, client, 8)
+	unavailableSkipping := newUnavailableSkippingRemote(base, peer, topic, tracker)
 	provider := gasp.NewGASP(gasp.Params{ //nolint:contextcheck // mirrors upstream's worker lifecycle
 		Storage:         v3engine.NewGASPStorage(topic, eng, nil),
-		Remote:          pageRemote,
+		Remote:          unavailableSkipping,
 		LastInteraction: lastInteraction, LogPrefix: &logPrefix,
 		Unidirectional: true, Concurrency: concurrency, Topic: topic,
 	})
@@ -221,22 +222,32 @@ func syncCanonicalGASPPages(ctx context.Context, eng *engine.Engine, topic, peer
 	for {
 		previous := provider.LastInteraction
 		if err := provider.Sync(ctx, peer, engine.DefaultGASPSyncLimit); err != nil {
+			var unavailable *permanentlyUnavailableError
+			if errors.As(err, &unavailable) && unavailable.remembered {
+				provider.LastInteraction = cursor
+				continue
+			}
 			return cursor, err
 		}
+		pageMax, pageSize := unavailableSkipping.Page()
 		if provider.LastInteraction <= previous {
-			if pageRemote.PageSize() >= int(engine.DefaultGASPSyncLimit) {
+			if pageMax > previous {
+				provider.LastInteraction = pageMax
+			} else if pageSize >= int(engine.DefaultGASPSyncLimit) {
 				if tracker.RecordFallbackStall(peer, topic) {
 					logger.Warn("canonical named-peer fallback stalled on a full equal-score page", "peer", peer, "topic", topic)
 				}
 				return cursor, errMemberGASPFallbackStalled
+			} else {
+				logger.Info(logPrefix + " Sync completed")
+				return provider.LastInteraction, nil
 			}
-			logger.Info(logPrefix + " Sync completed")
-			return provider.LastInteraction, nil
 		}
 		if err := eng.Storage.UpdateLastInteraction(ctx, cursorPeer, topic, provider.LastInteraction); err != nil {
 			logger.Error("Failed to update last interaction", "topic", topic, "peer", peer, "error", err)
 		}
 		cursor = provider.LastInteraction
+		unavailableSkipping.ResetRemembered()
 	}
 }
 
@@ -264,6 +275,9 @@ func memberGASPHealthWarning(namedPeers, allowedPeers []string, tracker *gaspsta
 			warnings = append(warnings, warning)
 		}
 		if warning := tracker.OversizeSkipWarning(); warning != "" {
+			warnings = append(warnings, warning)
+		}
+		if warning := tracker.UnavailableSkipWarning(); warning != "" {
 			warnings = append(warnings, warning)
 		}
 	}
