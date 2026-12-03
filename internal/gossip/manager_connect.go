@@ -132,7 +132,7 @@ func (m *Manager) handlePeerMessage(ctx context.Context, mp *MeshPeer, transport
 		var verifyErr error
 		balance, verifyErr = m.bondChecker.VerifyBond(senderPK)
 		if verifyErr != nil {
-			m.logger.Warn("peer rejected: insufficient bond", append([]any{"peer", truncate(identity), "error", verifyErr}, peerEndpointLogArgs(mp)...)...)
+			m.logger.With(peerEndpointLogArgs(mp)...).Warn("peer rejected: insufficient bond", "peer", truncate(identity), "error", verifyErr)
 			m.removeMeshPeerWithReason(mp, "bond_rejected")
 			mp.admissionMu.Unlock()
 			return fmt.Errorf("bond required: %w", verifyErr)
