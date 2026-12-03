@@ -13,8 +13,9 @@ import (
 const topicSizeRecordBytes = 16
 
 // TopicSize is a topic's stored-output count and the BEEF bytes charged to it.
-// Each stored output is charged the size of its transaction's stored BEEF, so
-// a transaction with several outputs in one topic is charged once per output.
+// A transaction's stored BEEF is shared across the outputs it newly stores in
+// the topic, each charged the size divided by that count and rounded up, so a
+// transaction costs about one BEEF per topic however many outputs it has.
 type TopicSize struct {
 	Outputs uint64
 	Bytes   uint64

@@ -30,9 +30,10 @@ type record struct {
 	MerkleRoot   *chainhash.Hash `json:"merkleRoot,omitempty"`
 	SpendingTxid *chainhash.Hash `json:"spendingTxid,omitempty"`
 	Metadata     json.RawMessage `json:"metadata,omitempty"`
-	// Bytes is the stored-BEEF size charged to the topic's size counter when
-	// the output was first stored. Nil on records written before the counter
-	// existed; those are charged the current stored BEEF size instead.
+	// Bytes is this output's share of the stored-BEEF size, charged to the
+	// topic's size counter when the output was first stored. Nil on records
+	// written before the counter existed; the boot rebuild splits the current
+	// stored BEEF size across them and writes each share back.
 	Bytes *uint64 `json:"bytes,omitempty"`
 }
 
