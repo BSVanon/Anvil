@@ -99,11 +99,19 @@ func (pg *PaymentGate) sweepEntry(ctx context.Context, e *brc121Entry) (busy boo
 	}
 	rctx, cancel := context.WithTimeout(ctx, brc121RecordTimeout)
 	defer cancel()
+	// A payment the wallet already holds was counted when it was recorded.
+	// A wallet that cannot say is treated as holding it: an undercount after
+	// an error is allowed, a double count never.
+	alreadyHeld, holdErr := b.walletHolds(rctx, e.TxID)
+	alreadyHeld = alreadyHeld || holdErr != nil
 	if err := b.record(rctx, p); err != nil {
 		b.logger.Warn("BRC-121 kept payment not yet recorded", "txid", e.TxID, "error", err)
 		return false
 	}
 	recorded = true
+	if !alreadyHeld {
+		countBRC121Payment(p)
+	}
 	b.drop(e.TxID)
 	b.counts.add(&b.counts.claimed)
 	return false

@@ -211,7 +211,7 @@ func (s *Server) ServeContent(w http.ResponseWriter, r *http.Request) {
 	cached, ok := s.cache[cacheKey]
 	s.mu.RUnlock()
 	if ok && time.Since(cached.FetchedAt) < s.maxAge {
-		serveInscription(w, cached.inscription)
+		serveInscription(w, r, cached.inscription)
 		return
 	}
 
@@ -233,17 +233,17 @@ func (s *Server) ServeContent(w http.ResponseWriter, r *http.Request) {
 
 	s.storeInscription(cacheKey, insc)
 
-	serveInscription(w, insc)
+	serveInscription(w, r, insc)
 }
 
 // storeInscription, Inscription and defaultContentType — the gateway
 // mechanism's content seam — live in inscription_seam.go.
 
-func serveInscription(w http.ResponseWriter, insc *inscription) {
+func serveInscription(w http.ResponseWriter, r *http.Request, insc *inscription) {
 	w.Header().Set("Content-Type", defaultContentType(insc.ContentType))
 	w.Header().Set("Cache-Control", ImmutableCacheControl)
 	w.Header().Set("Access-Control-Allow-Origin", "*")
-	_, _ = w.Write(insc.Data)
+	writeCounted(w, r, insc.Data)
 }
 
 // fetchRawTx, findBlockHash, tryWoCStatus, tryWoCProof, tryWoCConfirmation

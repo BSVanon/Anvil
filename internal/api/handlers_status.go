@@ -23,7 +23,7 @@ const MaxHeadersRange = 50
 // --- Status & Headers ---
 
 func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
-	headersInfo, warnings := s.buildHeaderStatus()
+	headersInfo, warnings := s.buildHeaderStatus(s.isOperatorToken(r))
 	resp := map[string]interface{}{
 		"node":    s.nodeName,
 		"version": version.Version,
@@ -32,7 +32,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	if s.identityPub != "" {
 		resp["identity_key"] = s.identityPub
 	}
-	if spvInfo, spvWarnings := s.buildSPVStatus(); len(spvInfo) > 0 {
+	if spvInfo, spvWarnings := s.buildSPVStatus(s.isOperatorToken(r)); len(spvInfo) > 0 {
 		resp["spv"] = spvInfo
 		warnings = append(warnings, spvWarnings...)
 	}
@@ -79,7 +79,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
-	headersInfo, warnings := s.buildHeaderStatus()
+	headersInfo, warnings := s.buildHeaderStatus(s.isOperatorToken(r))
 	stats := map[string]interface{}{
 		"node":    s.nodeName,
 		"version": version.Version,
@@ -154,7 +154,7 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if spvInfo, spvWarnings := s.buildSPVStatus(); len(spvInfo) > 0 {
+	if spvInfo, spvWarnings := s.buildSPVStatus(s.isOperatorToken(r)); len(spvInfo) > 0 {
 		stats["spv"] = spvInfo
 		warnings = append(warnings, spvWarnings...)
 	}
@@ -176,6 +176,9 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 
 	if s.isAuthed(r) { // the operator's view only (brc121.go)
 		stats["brc121"] = s.paymentGate.brc121Status()
+	}
+	if t := s.publicTrafficView(); t != nil { // family totals, completed hours (traffic.go)
+		stats["traffic"] = t
 	}
 	if len(warnings) > 0 {
 		stats["warnings"] = warnings
@@ -349,21 +352,31 @@ func (s *Server) handleTxStatus(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
-func (s *Server) buildSPVStatus() (map[string]interface{}, []string) {
+// buildSPVStatus is the spv object of /status and /stats. Every number that
+// moves with traffic (the stored proof count, the validation counts and
+// their timing) is live, so only the operator view carries them; the public
+// view keeps the proof source and a fixed-text warning.
+func (s *Server) buildSPVStatus(operator bool) (map[string]interface{}, []string) {
 	info := map[string]interface{}{}
 	var warnings []string
 
 	if s.spvProofSource != "" {
 		info["proof_source"] = s.spvProofSource
 	}
-	if s.proofStore != nil {
+	if s.proofStore != nil && operator {
 		info["proofs_stored"] = s.proofStore.Count()
 	}
 	if s.validator != nil {
 		stats := s.validator.Stats()
-		info["validations"] = stats
+		if operator {
+			info["validations"] = stats
+		}
 		if stats.Invalid > 0 {
-			warnings = append(warnings, fmt.Sprintf("SPV validation failures observed (%d invalid)", stats.Invalid))
+			if operator {
+				warnings = append(warnings, fmt.Sprintf("SPV validation failures observed (%d invalid)", stats.Invalid))
+			} else {
+				warnings = append(warnings, "SPV validation failures observed")
+			}
 		}
 	}
 

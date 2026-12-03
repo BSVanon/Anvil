@@ -43,6 +43,18 @@ func paidOutputs(tx *transaction.Transaction) map[string]uint64 {
 	return outs
 }
 
+// paidTotals maps each locking script tx's outputs pay to the sum of the
+// outputs paying it: what the payment paid that script in all.
+func paidTotals(tx *transaction.Transaction) map[string]uint64 {
+	sums := make(map[string]uint64, len(tx.Outputs))
+	for _, out := range tx.Outputs {
+		if out.LockingScript != nil {
+			sums[string(*out.LockingScript)] += out.Satoshis
+		}
+	}
+	return sums
+}
+
 // withPayment returns ctx marked paid (withPaid) and carrying what receipt's
 // verified payment paid, with this gate's app-price cap.
 func (pg *PaymentGate) withPayment(ctx context.Context, receipt *X402Receipt) context.Context {

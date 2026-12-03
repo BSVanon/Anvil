@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/syndtr/goleveldb/leveldb"
+
+	"github.com/BSVanon/Anvil/internal/counters"
 )
 
 const notificationQueueCapacity = 4096
@@ -85,6 +87,7 @@ func (s *Store) insertAndNotify(record *StoredMessage) (bool, error) {
 		return false, err
 	}
 	s.enqueueNotificationLocked(record)
+	counters.Delivered.Inc()
 	return true, nil
 }
 

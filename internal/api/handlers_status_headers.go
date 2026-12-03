@@ -11,7 +11,10 @@ import (
 	"github.com/libsv/go-p2p/wire"
 )
 
-func (s *Server) buildHeaderStatus() (map[string]interface{}, []string) {
+// buildHeaderStatus is the headers object of /status and /stats. The public
+// view carries numbers and the fixed vocabulary only: sync.last_source shows
+// its kind (headers.SourceKind), where the operator view keeps the full value.
+func (s *Server) buildHeaderStatus(operator bool) (map[string]interface{}, []string) {
 	tip := s.headerStore.Tip()
 	work := s.headerStore.Work()
 	info := map[string]interface{}{
@@ -43,6 +46,9 @@ func (s *Server) buildHeaderStatus() (map[string]interface{}, []string) {
 		if sync.LastError != "" {
 			syncErr := errors.New(sync.LastError)
 			sync.LastError = publicerr.Message(syncErr, headers.PublicErrorText(syncErr))
+		}
+		if !operator {
+			sync.LastSource = headers.SourceKind(sync.LastSource)
 		}
 		info["sync"] = sync
 		if sync.LastError != "" {

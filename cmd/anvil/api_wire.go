@@ -47,7 +47,9 @@ func (rt *nodeRuntime) wireAPI() {
 			AllowedPeers: cfg.Mesh.AllowedPeers,
 		}
 	}
+	trafficConfig := rt.wireTraffic()
 	srv := api.NewServer(api.ServerConfig{
+		Traffic:       trafficConfig,
 		HeaderStore:   headerStore,
 		ProofStore:    proofStore,
 		EnvelopeStore: envStore,

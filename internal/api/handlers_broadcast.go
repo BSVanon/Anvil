@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/BSVanon/Anvil/internal/beefscan"
+	"github.com/BSVanon/Anvil/internal/counters"
 	"github.com/BSVanon/Anvil/internal/refusallog"
 	"github.com/BSVanon/Anvil/internal/spv"
 	"github.com/BSVanon/Anvil/internal/txrelay"
@@ -161,5 +162,10 @@ func (s *Server) handleBroadcast(w http.ResponseWriter, r *http.Request) {
 	}
 
 	resp.Status = deriveBroadcastStatus(resp.Confidence, resp.ARC)
+	// Counted when the broadcaster walk took it and nothing refused it: an
+	// ARC REJECTED answer or an invalid BEEF is not a broadcast accepted.
+	if resp.Mempool && resp.Status != BroadcastStatusRejected {
+		counters.Broadcasts.Inc()
+	}
 	writeJSON(w, http.StatusOK, resp)
 }

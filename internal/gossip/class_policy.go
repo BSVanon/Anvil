@@ -304,6 +304,7 @@ func (m *Manager) forwardToInterestedSet(senderPK string, topic string, rawEnvel
 	}
 	m.mu.RLock()
 	peers := make([]admittedSendPeer, 0, len(m.peers))
+	protectedPeers := map[string]bool{}
 	for identity, peer := range m.peers {
 		if identity == senderPK || !admittedPrimaryLocked(identity, peer) || membersOnly && !m.allowlist.isMember(identity) {
 			continue
@@ -324,8 +325,12 @@ func (m *Manager) forwardToInterestedSet(senderPK string, topic string, rawEnvel
 			continue
 		}
 		peers = append(peers, admittedSendPeer{identity: identity, peer: peer.Peer, identityPK: peer.IdentityPK, transport: peer.transport})
+		if destination == destinationPrivateClass || destination == destinationMember {
+			protectedPeers[identity] = true
+		}
 	}
 	m.mu.RUnlock()
+	var reachedPublic, reachedProtected bool
 	for _, peer := range peers {
 		if !m.allowPeerSend(peer.identity, path) {
 			continue
@@ -334,7 +339,15 @@ func (m *Manager) forwardToInterestedSet(senderPK string, topic string, rawEnvel
 			m.IncrSendDropped()
 			continue
 		}
-		_ = m.sendApplication(peer.identity, path, peer.peer, peer.identityPK, encoded)
+		sent := m.sendApplication(peer.identity, path, peer.peer, peer.identityPK, encoded) == nil
 		m.IncrSent()
+		if sent {
+			if protectedPeers[peer.identity] {
+				reachedProtected = true
+			} else {
+				reachedPublic = true
+			}
+		}
 	}
+	countRelayedEnvelope(path, topic, reachedPublic, reachedProtected)
 }

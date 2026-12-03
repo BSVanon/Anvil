@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/counters"
 	"github.com/BSVanon/Anvil/internal/overlay/gaspstatus"
 	"github.com/BSVanon/Anvil/internal/overlay/lookupguard"
 	"github.com/BSVanon/Anvil/internal/overlay/routeguard"
@@ -244,7 +245,9 @@ func (h *Handlers) Lookup(w http.ResponseWriter, r *http.Request) {
 		t.Close()
 		if err := writeAggregatedAnswer(w, answer); err != nil {
 			writePublicError(w, http.StatusInternalServerError, "aggregate failed", err)
+			return
 		}
+		counters.Lookups.Inc()
 		return
 	}
 	encoded, err := json.Marshal(answer)
@@ -262,6 +265,7 @@ func (h *Handlers) Lookup(w http.ResponseWriter, r *http.Request) {
 	// return before this one.
 	t.Close()
 	boundAnswerWrite(w, len(encoded))
+	counters.Lookups.Inc()
 	writeJSONBytes(w, http.StatusOK, encoded)
 }
 

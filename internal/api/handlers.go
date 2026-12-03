@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/counters"
 	"github.com/BSVanon/Anvil/internal/envelope"
 	"github.com/BSVanon/Anvil/internal/overlay"
 )
@@ -259,6 +260,7 @@ func (s *Server) handleOverlayLookup(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "overlay lookup failed")
 		return
 	}
+	counters.Lookups.Inc()
 	writeJSON(w, http.StatusOK, map[string]interface{}{
 		"topic": topic,
 		"count": len(peers),

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 
@@ -43,6 +44,21 @@ type SyncStats struct {
 	LastSuccessAt string `json:"last_success_at,omitempty"`
 	LastError     string `json:"last_error,omitempty"`
 	LastTip       uint32 `json:"last_tip,omitempty"`
+}
+
+// SourceKind reduces a sync source to its kind, which is all a public route
+// shows: "mesh" for a peer node's header route, "p2p" for the chain's own
+// network, "none" when no sync has been tried. The full value names an
+// address, so only the operator view carries it.
+func SourceKind(source string) string {
+	switch {
+	case source == "":
+		return "none"
+	case strings.HasPrefix(source, "mesh:"):
+		return "mesh"
+	default:
+		return "p2p"
+	}
 }
 
 // NewSyncer creates a header syncer.

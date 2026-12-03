@@ -10,6 +10,7 @@ import (
 
 	"github.com/BSVanon/Anvil/internal/overlay/overlayctx"
 	"github.com/BSVanon/Anvil/internal/overlay/routeguard"
+	"github.com/BSVanon/Anvil/internal/overlay/v3engine"
 	"github.com/BSVanon/Anvil/internal/publicerr"
 )
 
@@ -285,6 +286,7 @@ func (s *Shim) Submit(w http.ResponseWriter, r *http.Request) {
 			writeLegacyError(w, status, publicerr.Message(out.err, fallback))
 			return
 		}
+		v3engine.CountAdmittedSubmit(out.steak)
 		writeJSON(w, http.StatusOK, canonicalToLegacySteak(out.steak))
 	}
 
@@ -313,6 +315,7 @@ func (s *Shim) Submit(w http.ResponseWriter, r *http.Request) {
 			case out := <-done:
 				respond(out)
 			case steak := <-steakReady:
+				v3engine.CountAdmittedSubmit(steak)
 				writeJSON(w, http.StatusOK, canonicalToLegacySteak(steak))
 			}
 			return

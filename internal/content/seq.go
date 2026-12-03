@@ -156,7 +156,7 @@ func (s *Server) serveVersion(w http.ResponseWriter, r *http.Request, rawLocator
 		expose = prev + ", " + expose
 	}
 	w.Header().Set("Access-Control-Expose-Headers", expose)
-	_, _ = w.Write(insc.Data)
+	writeCounted(w, r, insc.Data)
 }
 
 // SplitVersionLocator separates the optional :seq suffix accepted beside the

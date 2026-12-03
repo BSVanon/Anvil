@@ -159,8 +159,16 @@ func TestStatusIncludesSPVAndSyncDetails(t *testing.T) {
 		t.Fatal("expected sync_lag_secs in headers")
 	}
 	syncInfo := headersInfo["sync"].(map[string]interface{})
-	if syncInfo["last_source"] != "seed.bitcoinsv.io:8333" {
-		t.Fatalf("expected last_source in sync info, got %v", syncInfo["last_source"])
+	if syncInfo["last_source"] != "p2p" {
+		t.Fatalf("the public last_source is its kind only, got %v", syncInfo["last_source"])
+	}
+	// The operator view keeps the full value.
+	opReq := httptest.NewRequest("GET", "/status", nil)
+	opReq.Header.Set("X-Anvil-Auth", "test-token")
+	opW := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(opW, opReq)
+	if !strings.Contains(opW.Body.String(), `"last_source":"seed.bitcoinsv.io:8333"`) {
+		t.Fatalf("the operator view lost the full last_source: %s", opW.Body.String())
 	}
 
 	spvInfo := resp["spv"].(map[string]interface{})

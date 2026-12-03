@@ -189,5 +189,6 @@ func (pg *PaymentGate) verifyDirectPaymentBound(ctx context.Context, paymentHead
 		Satoshis:  totalPaid,
 		Timestamp: time.Now().Unix(),
 		outputs:   paidOutputs(tx),
+		totals:    paidTotals(tx),
 	}, nil
 }

@@ -134,6 +134,7 @@ func (pg *PaymentGate) acceptBRC121(ctx context.Context, h http.Header, price in
 		return nil, errBRC121Kept(p.txid.String(), "the node wallet did not record it", err)
 	}
 	recorded = true
+	countBRC121Payment(p)
 	return brc121Receipt(p, b.now()), nil
 }
 

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 
+	"github.com/BSVanon/Anvil/internal/counters"
 	"github.com/BSVanon/Anvil/internal/overlay/lookupguard"
 	"github.com/BSVanon/Anvil/internal/overlay/overlayctx"
 	"github.com/BSVanon/Anvil/internal/overlay/routeguard"
@@ -63,6 +64,7 @@ func (s *Shim) Query(w http.ResponseWriter, r *http.Request) {
 	lookupguard.WriteHeaders(w, result)
 	t.Close()
 	boundAnswerWrite(w, len(encoded))
+	counters.Lookups.Inc()
 	writeJSONBytes(w, http.StatusOK, encoded)
 }
 

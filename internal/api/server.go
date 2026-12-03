@@ -85,6 +85,7 @@ type Server struct {
 	publicURL            string // HTTPS public URL — used for /app/ redirects so wallet connections work
 	meshTopicCache       *topicCache
 	headerSyncStatus     func() headers.SyncStats
+	traffic              TrafficConfig // traffic counters on /stats and /admin/node (traffic.go)
 	serviceHealthFn      func() string
 	spvProofSource       string
 	sseHub               *envelopeHub
@@ -192,6 +193,7 @@ type ServerConfig struct {
 	// keeps the legacy operator-token gate.
 	Wallet  sdk.Interface
 	DataDir string // the node's data_dir; holds payment journals and direct-payment replay records
+	Traffic TrafficConfig
 	// CustomCapabilities are operator entries merged into the manifest.
 	// They allow custom capability declarations without code changes.
 	CustomCapabilities []map[string]interface{}
@@ -294,6 +296,7 @@ func NewServer(cfg ServerConfig) *Server {
 		publicURL:            strings.TrimRight(cfg.PublicURL, "/"),
 		meshTopicCache:       newTopicCache(10 * time.Second),
 		headerSyncStatus:     cfg.HeaderSyncStatus,
+		traffic:              cfg.Traffic,
 		serviceHealthFn:      cfg.ServiceHealthFn,
 		spvProofSource:       cfg.SPVProofSource,
 		sseHub:               newEnvelopeHub(),

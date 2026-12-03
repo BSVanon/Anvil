@@ -31,6 +31,7 @@ type Config struct {
 	ContentSources ContentSourcesConfig `toml:"content_sources"`
 	Upgrade        UpgradeConfig        `toml:"upgrade"`
 	Log            LogConfig            `toml:"log"`
+	Stats          StatsConfig          `toml:"stats"`
 	Warnings       []string             `toml:"-"`
 }
 

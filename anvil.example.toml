@@ -476,6 +476,13 @@ allow_split = true                # Model 3: atomic dual-pay (node + app)
 allow_token_gating = true         # Model 4: credential-based access (no payment)
 max_app_price_sats = 10000        # cap on app-declared prices (0 = no cap)
 
+# What public /stats shows about this node's traffic. The counters themselves
+# are always kept (in the data dir, so a restart does not reset them); the
+# operator sees all of them, plus earnings, in `anvil info`.
+[stats]
+public_traffic = true             # add a traffic block (totals, last 24 completed hours) to /stats;
+                                  # shown only while the node is open and listed
+
 # Operator-defined entries added to /.well-known/anvil. Each table is freeform.
 # [[capabilities.custom]]
 # type = "example-service"

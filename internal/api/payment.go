@@ -41,6 +41,7 @@ type X402Receipt struct {
 	Satoshis     int               `json:"satoshis"`
 	Timestamp    int64             `json:"timestamp"`
 	outputs      map[string]uint64 // what the payment paid, never sent (paid_outputs_context.go)
+	totals       map[string]uint64 // the sum paid to each script, for earnings only, never sent
 	nodeCoverage uint64            // what a BRC-121 payment paid the node, never sent (brc121.go)
 	journalTxID  string            // BRC-121 entry dropped only after the paid handler returns
 }
@@ -230,6 +231,7 @@ func (pg *PaymentGate) Middleware(next http.HandlerFunc) http.HandlerFunc {
 			}
 			receiptJSON, _ := json.Marshal(receipt)
 			w.Header().Set(HeaderX402Receipt, base64Url(receiptJSON))
+			countPayment(r, receipt)
 			// Paid, never authenticated (withPayment, paid_outputs_context.go).
 			next(w, r.WithContext(pg.withPayment(r.Context(), receipt)))
 			return

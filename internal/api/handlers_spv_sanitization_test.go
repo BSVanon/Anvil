@@ -41,8 +41,17 @@ func TestBroadcastAndStatsHideSPVVerificationError(t *testing.T) {
 		t.Fatalf("broadcast fixed message missing: %s", broadcast.Body.String())
 	}
 
+	// The validation detail is the operator view's: the public /stats carries
+	// none of it, the operator's carries the fixed text only.
+	publicStats := httptest.NewRecorder()
+	srv.handleStats(publicStats, httptest.NewRequest(http.MethodGet, "/stats", nil))
+	if strings.Contains(publicStats.Body.String(), "last_error") {
+		t.Fatalf("public stats carries the SPV last_error: %s", publicStats.Body.String())
+	}
 	stats := httptest.NewRecorder()
-	srv.handleStats(stats, httptest.NewRequest(http.MethodGet, "/stats", nil))
+	operatorReq := httptest.NewRequest(http.MethodGet, "/stats", nil)
+	operatorReq.Header.Set("X-Anvil-Auth", "test-token")
+	srv.handleStats(stats, operatorReq)
 	if stats.Code != http.StatusOK {
 		t.Fatalf("stats = %d %s", stats.Code, stats.Body.String())
 	}

@@ -91,6 +91,7 @@ func (h *Handlers) submitBEEF(w http.ResponseWriter, r *http.Request, topics []s
 		writePublicError(w, submitErrorStatus(err), "submit failed", err)
 		return
 	}
+	CountAdmittedSubmit(steak)
 	writeJSON(w, http.StatusOK, canonicalSteak(steak))
 }
 
