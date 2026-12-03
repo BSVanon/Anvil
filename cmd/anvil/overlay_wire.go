@@ -102,13 +102,21 @@ func (rt *nodeRuntime) wireOverlay() {
 		// once nodeWallet is ready. Until then, outbound advertising
 		// is dormant but inbound GASP routes are served normally.
 		anvilStore = anvilstorage.New(overlayDir.DB())
-		if err := anvilStore.BackfillGASPNodeSizes(context.Background(), func(processed int) {
+		skippedNodeSizes, err := anvilStore.BackfillGASPNodeSizes(context.Background(), func(processed int) {
 			logger.Info("overlay GASP node-size backfill progress", "beef_records", processed)
-		}); err != nil {
+		})
+		if err != nil {
 			log.Fatalf("backfill overlay GASP node sizes: %v", err)
+		}
+		if skippedNodeSizes > 0 {
+			logger.Warn("overlay GASP node-size backfill skipped unreadable records", "skipped_records", skippedNodeSizes)
 		}
 		if err := anvilStore.InitializeProvenance(context.Background(), closedOverlay); err != nil {
 			log.Fatalf("initialize overlay provenance: %v", err)
+		}
+		migrationSkipped, activationSkipped := anvilStore.ProvenanceSkippedRecords()
+		if migrationSkipped > 0 || activationSkipped > 0 {
+			logger.Warn("overlay provenance initialization skipped unreadable records", "migration_skipped_records", migrationSkipped, "public_index_skipped_records", activationSkipped)
 		}
 		seedResult, err := declaredmigration.Seed(context.Background(), declaredmigration.SeedOptions{
 			DataDir: cfg.Node.DataDir, OverlayExisted: overlayExisted, Store: anvilStore,

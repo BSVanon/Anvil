@@ -114,6 +114,73 @@ func TestReindexSourceStreamsMoreThanOnePage(t *testing.T) {
 	}
 }
 
+func TestReindexSourceSkipsDamagedBEEFAndIndexesValidOutput(t *testing.T) {
+	declaration, err := declared.Parse(neutralDeclaration("retain"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reindex := func(withDamaged bool) ([]byte, int, int) {
+		db, err := leveldb.OpenFile(t.TempDir(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		store := anvilstorage.New(db)
+		valid, _ := reindexTransaction(t, 1)
+		valid.LockTime = 1
+		if err := store.InsertOutputs(t.Context(), declaration.Manager, valid.TxID(), []uint32{0}, nil, mustBeef(t, valid), nil); err != nil {
+			t.Fatal(err)
+		}
+		if withDamaged {
+			damaged, _ := reindexTransaction(t, 1)
+			damaged.LockTime = 2
+			if err := store.InsertOutputs(t.Context(), declaration.Manager, damaged.TxID(), []uint32{0}, nil, mustBeef(t, damaged), nil); err != nil {
+				t.Fatal(err)
+			}
+			overlaytest.DamageStoredBEEFForTransaction(t, db, damaged.TxID())
+		}
+		manager := admission.NewTopicManager(declaration)
+		service, err := declaredlookup.New(declaration, db, manager, declaredlookup.Options{Namespace: "damaged-source-test"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		source, err := NewReindexSource(store, declaration)
+		if err != nil {
+			t.Fatal(err)
+		}
+		counted := &countingReindexSource{source: source}
+		if err := service.Reindex(t.Context(), counted); err != nil {
+			t.Fatal(err)
+		}
+		return namespaceBytes(t, db, []byte("damaged-source-test\x00")), source.Skipped(), counted.yielded
+	}
+
+	want, _, _ := reindex(false)
+	got, skipped, yielded := reindex(true)
+	if skipped != 1 {
+		t.Fatalf("skipped=%d, want 1", skipped)
+	}
+	if yielded != 1 {
+		t.Fatalf("indexed valid outputs=%d, want 1", yielded)
+	}
+	if !bytes.Equal(got, want) {
+		t.Fatalf("valid reindex changed by damaged record\n got %x\nwant %x", got, want)
+	}
+}
+
+type countingReindexSource struct {
+	source  *ReindexSource
+	yielded int
+}
+
+func (s *countingReindexSource) Next(ctx context.Context) (declaredlookup.ReindexItem, bool, error) {
+	item, ok, err := s.source.Next(ctx)
+	if ok {
+		s.yielded++
+	}
+	return item, ok, err
+}
+
 func reindexTransaction(t *testing.T, outputs int) (*transaction.Transaction, []byte) {
 	t.Helper()
 	locking := script.Script{0x51}

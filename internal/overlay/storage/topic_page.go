@@ -13,12 +13,13 @@ const MaxTopicOutputPage = 256
 
 // FindTopicOutputsPage reads primary output records, including spent ones, in
 // key order. after is the opaque last key returned by the previous page.
-func (s *Storage) FindTopicOutputsPage(ctx context.Context, topic string, after []byte, limit int) ([]*engine.Output, []byte, error) {
+// Unreadable records are omitted and counted; store and context errors fail.
+func (s *Storage) FindTopicOutputsPage(ctx context.Context, topic string, after []byte, limit int) ([]*engine.Output, []byte, int, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, nil, err
+		return nil, nil, 0, err
 	}
 	if limit <= 0 || limit > MaxTopicOutputPage {
-		return nil, nil, fmt.Errorf("storage: topic page limit must be 1..%d", MaxTopicOutputPage)
+		return nil, nil, 0, fmt.Errorf("storage: topic page limit must be 1..%d", MaxTopicOutputPage)
 	}
 	prefix := []byte(prefixOutput + topic + ":")
 	iter := s.db.NewIterator(util.BytesPrefix(prefix), nil)
@@ -32,26 +33,30 @@ func (s *Storage) FindTopicOutputsPage(ctx context.Context, topic string, after 
 	}
 	outputs := make([]*engine.Output, 0, limit)
 	var cursor []byte
-	for valid && len(outputs) < limit {
+	skipped, scanned := 0, 0
+	for valid && scanned < limit {
 		if err := ctx.Err(); err != nil {
-			return nil, nil, err
+			return nil, nil, skipped, err
 		}
+		scanned++
+		cursor = append(cursor[:0], iter.Key()...)
 		record, err := decodeRecord(iter.Value())
 		if err != nil {
-			return nil, nil, fmt.Errorf("storage: decode topic record: %w", err)
+			skipped++
+			valid = iter.Next()
+			continue
 		}
 		output := record.toEngineOutput()
 		if err := s.hydrate(output, true); err != nil {
-			return nil, nil, err
+			return nil, nil, skipped, err
 		}
 		outputs = append(outputs, output)
-		cursor = append(cursor[:0], iter.Key()...)
 		valid = iter.Next()
 	}
 	if err := iter.Error(); err != nil {
-		return nil, nil, fmt.Errorf("storage: iterate topic records: %w", err)
+		return nil, nil, skipped, fmt.Errorf("storage: iterate topic records: %w", err)
 	}
-	return outputs, cursor, nil
+	return outputs, cursor, skipped, nil
 }
 
 // HasTopicOutputs checks for one primary output record with a bounded seek.

@@ -7,7 +7,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"slices"
 	"sort"
 	"testing"
 	"time"
@@ -160,7 +159,7 @@ func TestSeedInterruptedBeforeMarkerRepeatsToIdenticalState(t *testing.T) {
 	}
 }
 
-func TestSeedReindexFailureIsIsolatedAndSuggested(t *testing.T) {
+func TestSeedUnreadableOutputIsSkippedAndIndexCompletes(t *testing.T) {
 	fixture := newSeedFixture(t)
 	declaration := migrationDeclarations(t)["offer"]
 	tx := transaction.NewTransaction()
@@ -170,14 +169,14 @@ func TestSeedReindexFailureIsIsolatedAndSuggested(t *testing.T) {
 		t.Fatal(err)
 	}
 	result, err := Seed(context.Background(), fixture.options(false))
-	if err != nil || !slices.Contains(result.ReindexFailures, declaration.Manager) {
+	if err != nil || result.ReindexSkipped != 1 || len(result.ReindexFailures) != 0 {
 		t.Fatalf("result=%+v err=%v", result, err)
 	}
 	if _, err := os.Stat(MarkerPath(fixture.dataDir)); err != nil {
 		t.Fatal(err)
 	}
 	suggested := bootSuggested(t, fixture)
-	if !suggested[declaration.Manager] {
+	if suggested[declaration.Manager] {
 		t.Fatalf("reindex_suggested=%v", suggested)
 	}
 }

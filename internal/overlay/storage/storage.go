@@ -17,11 +17,13 @@ type Storage struct {
 
 	clock func() time.Time
 
-	insertMu       sync.Mutex
-	provenanceMu   sync.RWMutex
-	inboundDefault provenance.Ingress
-	active         bool
-	protectedTopic map[string]struct{}
+	insertMu                    sync.Mutex
+	provenanceMu                sync.RWMutex
+	inboundDefault              provenance.Ingress
+	active                      bool
+	protectedTopic              map[string]struct{}
+	provenanceMigrationSkipped  int
+	provenanceActivationSkipped int
 
 	// beforeInsertWriteHook is test-only and runs with insertMu held after
 	// first-seen checks and before the resulting batch is written.

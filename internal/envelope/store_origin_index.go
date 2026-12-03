@@ -3,6 +3,7 @@ package envelope
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 	"sort"
 
 	"github.com/syndtr/goleveldb/leveldb"
@@ -137,7 +138,7 @@ func (s *Store) initializeDurableOrigins(migrationStarted func(string) error, ba
 
 	batch := new(leveldb.Batch)
 	pending := 0
-	processed := 0
+	processed, skipped := 0, 0
 	recorded := false
 	publicCounts := make(map[string]int)
 	iter := s.db.NewIterator(util.BytesPrefix(prefixDurable), nil)
@@ -145,6 +146,7 @@ func (s *Store) initializeDurableOrigins(migrationStarted func(string) error, ba
 		stored := append([]byte(nil), iter.Value()...)
 		env, err := UnmarshalEnvelope(stored)
 		if err != nil {
+			skipped++
 			continue
 		}
 		if build && !recorded && migrationStarted != nil {
@@ -155,8 +157,15 @@ func (s *Store) initializeDurableOrigins(migrationStarted func(string) error, ba
 			recorded = true
 		}
 		primary := append([]byte(nil), iter.Key()...)
-		origin := s.durableOrigin(primary, stored)
-		if !hasOriginRecord(s.db, primary, stored) {
+		origin, found, valid, err := readOriginRecord(s.db, primary, stored)
+		if err != nil {
+			iter.Release()
+			return err
+		}
+		if found && !valid {
+			skipped++
+		}
+		if !valid {
 			origin = MemberOrigin()
 			batch.Put(originSideKey(primary), encodeOriginRecord(origin, stored))
 		}
@@ -196,10 +205,25 @@ func (s *Store) initializeDurableOrigins(migrationStarted func(string) error, ba
 			return err
 		}
 	}
+	if skipped > 0 {
+		slog.Warn("envelope origin initialization skipped unreadable records", "skipped_records", skipped)
+	}
 	s.publicMu.Lock()
 	s.gossipDurableCounts = publicCounts
 	s.publicMu.Unlock()
 	return nil
+}
+
+func readOriginRecord(db *leveldb.DB, primary, stored []byte) (Origin, bool, bool, error) {
+	record, err := db.Get(originSideKey(primary), nil)
+	if errors.Is(err, leveldb.ErrNotFound) {
+		return MemberOrigin(), false, false, nil
+	}
+	if err != nil {
+		return MemberOrigin(), false, false, err
+	}
+	origin, valid := decodeOriginRecord(record, stored)
+	return origin, true, valid, nil
 }
 
 // QueryGossipTopicPrefix returns a bounded mesh catch-up page selected from

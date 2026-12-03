@@ -48,13 +48,14 @@ func putGASPNodeSizes(batch *leveldb.Batch, beef *transaction.Beef) {
 // BackfillGASPNodeSizes builds fixed-size metadata for BEEF stored before the
 // size family existed. It writes bounded idempotent batches and records its done
 // marker only after the complete scan, so an interruption safely repeats it.
-func (s *Storage) BackfillGASPNodeSizes(ctx context.Context, progress func(processed int)) error {
+// Unreadable BEEF values are omitted from the metadata and returned as skipped.
+func (s *Storage) BackfillGASPNodeSizes(ctx context.Context, progress func(processed int)) (skipped int, err error) {
 	done, err := s.db.Has(gaspNodeSizeBackfillDoneKey, nil)
 	if err != nil {
-		return fmt.Errorf("storage: check GASP node-size backfill marker: %w", err)
+		return 0, fmt.Errorf("storage: check GASP node-size backfill marker: %w", err)
 	}
 	if done {
-		return nil
+		return 0, nil
 	}
 	batchLimit := s.nodeSizeBackfillRecordsPerBatch
 	if batchLimit <= 0 {
@@ -78,11 +79,16 @@ func (s *Storage) BackfillGASPNodeSizes(ctx context.Context, progress func(proce
 	}
 	for iter.Next() {
 		if err := ctx.Err(); err != nil {
-			return err
+			return skipped, err
+		}
+		processed++
+		if progress != nil && processed%10_000 == 0 {
+			progress(processed)
 		}
 		beef, err := safeNewBeefFromBytes(iter.Value())
 		if err != nil {
-			return fmt.Errorf("storage: parse BEEF during GASP node-size backfill: %w", err)
+			skipped++
+			continue
 		}
 		for txid, beefTx := range beef.Transactions {
 			if beefTx == nil || beefTx.Transaction == nil {
@@ -91,37 +97,33 @@ func (s *Storage) BackfillGASPNodeSizes(ctx context.Context, progress func(proce
 			hash := txid
 			exists, err := s.db.Has(gaspNodeSizeKey(&hash), nil)
 			if err != nil {
-				return fmt.Errorf("storage: check GASP node-size record: %w", err)
+				return skipped, fmt.Errorf("storage: check GASP node-size record: %w", err)
 			}
 			if !exists {
 				encoded := encodedGASPNodeSize(beefTx.Transaction)
 				batch.Put(gaspNodeSizeKey(&hash), encoded[:])
 			}
 		}
-		processed++
 		inBatch++
-		if progress != nil && processed%10_000 == 0 {
-			progress(processed)
-		}
 		if inBatch == batchLimit {
 			if err := writeBatch(); err != nil {
-				return err
+				return skipped, err
 			}
 			inBatch = 0
 		}
 	}
 	if err := iter.Error(); err != nil {
-		return fmt.Errorf("storage: iterate BEEF during GASP node-size backfill: %w", err)
+		return skipped, fmt.Errorf("storage: iterate BEEF during GASP node-size backfill: %w", err)
 	}
 	if inBatch > 0 {
 		if err := writeBatch(); err != nil {
-			return err
+			return skipped, err
 		}
 	}
 	if err := s.db.Put(gaspNodeSizeBackfillDoneKey, []byte{1}, nil); err != nil {
-		return fmt.Errorf("storage: write GASP node-size backfill marker: %w", err)
+		return skipped, fmt.Errorf("storage: write GASP node-size backfill marker: %w", err)
 	}
-	return nil
+	return skipped, nil
 }
 
 // GASPNodeSize returns fixed-size metadata only; it never reads or parses the

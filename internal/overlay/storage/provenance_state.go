@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
+	"strings"
 
 	"github.com/BSVanon/Anvil/internal/overlay/provenance"
 	"github.com/BSVanon/Anvil/internal/withheld"
@@ -39,13 +41,15 @@ func (s *Storage) InitializeProvenance(ctx context.Context, namedPeers bool) err
 	if err != nil {
 		return err
 	}
+	migrationSkipped, activationSkipped := 0, 0
 	if state&provenanceStateMigrationDone == 0 {
-		state, err = s.runProvenanceMigration(ctx, namedPeers, state)
+		state, migrationSkipped, err = s.runProvenanceMigration(ctx, namedPeers, state)
 		if err != nil {
 			return err
 		}
 	}
 	if state&provenanceStateActive != 0 {
+		s.setProvenanceSkipCounts(migrationSkipped, activationSkipped)
 		s.setProvenanceActive()
 		return nil
 	}
@@ -54,11 +58,14 @@ func (s *Storage) InitializeProvenance(ctx context.Context, namedPeers bool) err
 		return err
 	}
 	if !namedPeers && !hasProtected {
+		s.setProvenanceSkipCounts(migrationSkipped, activationSkipped)
 		return nil
 	}
-	if err := s.buildPublicScoreIndex(ctx, state); err != nil {
+	activationSkipped, err = s.buildPublicScoreIndex(ctx, state)
+	if err != nil {
 		return err
 	}
+	s.setProvenanceSkipCounts(migrationSkipped, activationSkipped)
 	s.setProvenanceActive()
 	return nil
 }
@@ -77,20 +84,20 @@ func (s *Storage) readProvenanceState() (byte, error) {
 	return value[0], nil
 }
 
-func (s *Storage) runProvenanceMigration(ctx context.Context, closed bool, state byte) (byte, error) {
+func (s *Storage) runProvenanceMigration(ctx context.Context, closed bool, state byte) (byte, int, error) {
 	state |= provenanceStateMigrationDone
 	if !closed {
 		batch := new(leveldb.Batch)
 		batch.Put(provenanceStateKey, []byte{state})
 		if err := s.writeProvenanceBatch(batch, "migration", 0); err != nil {
-			return 0, err
+			return 0, 0, err
 		}
-		return state, nil
+		return state, 0, nil
 	}
 
 	progress, err := s.readProgress(provenanceMigrationKey)
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	iter := s.db.NewIterator(util.BytesPrefix([]byte(prefixOutput)), nil)
 	defer iter.Release()
@@ -99,23 +106,27 @@ func (s *Storage) runProvenanceMigration(ctx context.Context, closed bool, state
 		valid = iter.Seek(keyAfter(progress))
 	}
 	batch := new(leveldb.Batch)
-	processed, inBatch := 0, 0
+	processed, inBatch, skipped := 0, 0, 0
 	var last []byte
 	for valid {
 		if err := ctx.Err(); err != nil {
-			return 0, err
+			return 0, skipped, err
 		}
 		rec, err := decodeRecord(iter.Value())
 		if err != nil {
-			return 0, fmt.Errorf("storage: decode output during provenance migration: %w", err)
-		}
-		op := rec.outpoint()
-		exists, err := s.db.Has(protectedKey(rec.Topic, op), nil)
-		if err != nil {
-			return 0, fmt.Errorf("storage: check migrated provenance: %w", err)
-		}
-		if !exists {
-			batch.Put(protectedKey(rec.Topic, op), nil)
+			skipped++
+			if topic, op, ok := outputIdentityFromKey(iter.Key()); ok {
+				batch.Put(protectedKey(topic, op), nil)
+			}
+		} else {
+			op := rec.outpoint()
+			exists, err := s.db.Has(protectedKey(rec.Topic, op), nil)
+			if err != nil {
+				return 0, skipped, fmt.Errorf("storage: check migrated provenance: %w", err)
+			}
+			if !exists {
+				batch.Put(protectedKey(rec.Topic, op), nil)
+			}
 		}
 		last = append(last[:0], iter.Key()...)
 		processed++
@@ -124,27 +135,27 @@ func (s *Storage) runProvenanceMigration(ctx context.Context, closed bool, state
 		if inBatch == provenanceRecordsPerBatch {
 			batch.Put(provenanceMigrationKey, last)
 			if err := s.writeProvenanceBatch(batch, "migration", processed); err != nil {
-				return 0, err
+				return 0, skipped, err
 			}
 			batch.Reset()
 			inBatch = 0
 		}
 	}
 	if err := iter.Error(); err != nil {
-		return 0, fmt.Errorf("storage: iterate outputs during provenance migration: %w", err)
+		return 0, skipped, fmt.Errorf("storage: iterate outputs during provenance migration: %w", err)
 	}
 	batch.Delete(provenanceMigrationKey)
 	batch.Put(provenanceStateKey, []byte{state})
 	if err := s.writeProvenanceBatch(batch, "migration", processed); err != nil {
-		return 0, err
+		return 0, skipped, err
 	}
-	return state, nil
+	return state, skipped, nil
 }
 
-func (s *Storage) buildPublicScoreIndex(ctx context.Context, state byte) error {
+func (s *Storage) buildPublicScoreIndex(ctx context.Context, state byte) (int, error) {
 	progress, err := s.readProgress(provenanceActivationKey)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	iter := s.db.NewIterator(util.BytesPrefix([]byte(prefixOutput)), nil)
 	defer iter.Release()
@@ -153,23 +164,24 @@ func (s *Storage) buildPublicScoreIndex(ctx context.Context, state byte) error {
 		valid = iter.Seek(keyAfter(progress))
 	}
 	batch := new(leveldb.Batch)
-	processed, inBatch := 0, 0
+	processed, inBatch, skipped := 0, 0, 0
 	var last []byte
 	for valid {
 		if err := ctx.Err(); err != nil {
-			return err
+			return skipped, err
 		}
 		rec, err := decodeRecord(iter.Value())
 		if err != nil {
-			return fmt.Errorf("storage: decode output during public-index build: %w", err)
-		}
-		op := rec.outpoint()
-		protected, err := s.db.Has(protectedKey(rec.Topic, op), nil)
-		if err != nil {
-			return fmt.Errorf("storage: check protected output during activation: %w", err)
-		}
-		if !rec.Spent && !protected {
-			batch.Put(publicScoreKey(rec.Topic, rec.Score, op), nil)
+			skipped++
+		} else {
+			op := rec.outpoint()
+			protected, err := s.db.Has(protectedKey(rec.Topic, op), nil)
+			if err != nil {
+				return skipped, fmt.Errorf("storage: check protected output during activation: %w", err)
+			}
+			if !rec.Spent && !protected {
+				batch.Put(publicScoreKey(rec.Topic, rec.Score, op), nil)
+			}
 		}
 		last = append(last[:0], iter.Key()...)
 		processed++
@@ -178,18 +190,18 @@ func (s *Storage) buildPublicScoreIndex(ctx context.Context, state byte) error {
 		if inBatch == provenanceRecordsPerBatch {
 			batch.Put(provenanceActivationKey, last)
 			if err := s.writeProvenanceBatch(batch, "activation", processed); err != nil {
-				return err
+				return skipped, err
 			}
 			batch.Reset()
 			inBatch = 0
 		}
 	}
 	if err := iter.Error(); err != nil {
-		return fmt.Errorf("storage: iterate outputs during public-index build: %w", err)
+		return skipped, fmt.Errorf("storage: iterate outputs during public-index build: %w", err)
 	}
 	batch.Delete(provenanceActivationKey)
 	batch.Put(provenanceStateKey, []byte{state | provenanceStateActive})
-	return s.writeProvenanceBatch(batch, "activation", processed)
+	return skipped, s.writeProvenanceBatch(batch, "activation", processed)
 }
 
 func (s *Storage) readProgress(key []byte) ([]byte, error) {
@@ -271,6 +283,39 @@ func (s *Storage) setProvenanceActive() {
 	s.provenanceMu.Lock()
 	s.active = true
 	s.provenanceMu.Unlock()
+}
+
+// ProvenanceSkippedRecords reports unreadable records omitted by the boot passes.
+func (s *Storage) ProvenanceSkippedRecords() (migration, activation int) {
+	s.provenanceMu.RLock()
+	defer s.provenanceMu.RUnlock()
+	return s.provenanceMigrationSkipped, s.provenanceActivationSkipped
+}
+
+func (s *Storage) setProvenanceSkipCounts(migration, activation int) {
+	s.provenanceMu.Lock()
+	s.provenanceMigrationSkipped = migration
+	s.provenanceActivationSkipped = activation
+	s.provenanceMu.Unlock()
+}
+
+func outputIdentityFromKey(key []byte) (string, *transaction.Outpoint, bool) {
+	value := string(key)
+	if !strings.HasPrefix(value, prefixOutput) {
+		return "", nil, false
+	}
+	rest := value[len(prefixOutput):]
+	separator := strings.LastIndexByte(rest, ':')
+	if separator <= 65 || rest[separator-65] != ':' {
+		return "", nil, false
+	}
+	vout, err := strconv.ParseUint(rest[separator+1:], 10, 32)
+	if err != nil {
+		return "", nil, false
+	}
+	topic := rest[:separator-65]
+	op, err := outpointFromHex(rest[separator-64:separator], uint32(vout))
+	return topic, op, err == nil
 }
 
 func keyAfter(key []byte) []byte { return append(append([]byte(nil), key...), 0) }

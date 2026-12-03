@@ -3,9 +3,6 @@ package envelope
 import (
 	"crypto/sha256"
 	"encoding/binary"
-	"errors"
-
-	"github.com/syndtr/goleveldb/leveldb"
 )
 
 type SourceKind uint8
@@ -196,13 +193,4 @@ func (s *Store) existingDurableOrigin(primary, stored []byte, old, next *Envelop
 		return normalizeOrigin(proposed)
 	}
 	return s.durableOrigin(primary, stored)
-}
-
-func hasOriginRecord(db *leveldb.DB, primary, stored []byte) bool {
-	record, err := db.Get(originSideKey(primary), nil)
-	if errors.Is(err, leveldb.ErrNotFound) || err != nil {
-		return false
-	}
-	_, ok := decodeOriginRecord(record, stored)
-	return ok
 }

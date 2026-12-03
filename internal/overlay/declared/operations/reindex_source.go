@@ -18,6 +18,7 @@ type ReindexSource struct {
 	cursor      []byte
 	page        []*engine.Output
 	next        int
+	skipped     int
 	done        bool
 }
 
@@ -41,11 +42,13 @@ func (s *ReindexSource) Next(ctx context.Context) (declaredlookup.ReindexItem, b
 				continue
 			}
 			if output.Beef == nil {
-				return declaredlookup.ReindexItem{}, false, errors.New("stored topic output has no transaction")
+				s.skipped++
+				continue
 			}
 			transaction := output.Beef.FindTransactionByHash(&output.Outpoint.Txid)
 			if transaction == nil {
-				return declaredlookup.ReindexItem{}, false, errors.New("stored topic output transaction is unavailable")
+				s.skipped++
+				continue
 			}
 			admissionTime := int64(output.Score)
 			return declaredlookup.ReindexItem{Transaction: transaction, Vout: output.Outpoint.Index, AdmissionTime: &admissionTime}, true, nil
@@ -53,15 +56,23 @@ func (s *ReindexSource) Next(ctx context.Context) (declaredlookup.ReindexItem, b
 		if s.done {
 			return declaredlookup.ReindexItem{}, false, nil
 		}
-		page, cursor, err := s.store.FindTopicOutputsPage(ctx, s.topic, s.cursor, anvilstorage.MaxTopicOutputPage)
+		page, cursor, skipped, err := s.store.FindTopicOutputsPage(ctx, s.topic, s.cursor, anvilstorage.MaxTopicOutputPage)
 		if err != nil {
 			return declaredlookup.ReindexItem{}, false, err
 		}
+		s.skipped += skipped
 		s.page, s.next = page, 0
 		if len(page) == 0 {
-			s.done = true
+			if len(cursor) == 0 {
+				s.done = true
+			} else {
+				s.cursor = cursor
+			}
 		} else {
 			s.cursor = cursor
 		}
 	}
 }
+
+// Skipped returns the number of unreadable stored records omitted so far.
+func (s *ReindexSource) Skipped() int { return s.skipped }

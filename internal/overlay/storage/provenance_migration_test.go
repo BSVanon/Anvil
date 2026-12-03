@@ -52,6 +52,37 @@ func TestConditionalProvenanceMigration(t *testing.T) {
 	}
 }
 
+func TestProvenanceMigrationSkipsUndecodableOutputAndFailsClosed(t *testing.T) {
+	store, db := newStore(t)
+	txid := makeHash(0x72)
+	if err := store.InsertOutputs(t.Context(), topicA, txid, []uint32{0}, nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	op := &transaction.Outpoint{Txid: *txid, Index: 0}
+	if err := db.Put(outputKey(topicA, op), []byte("{"), nil); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := store.InitializeProvenance(t.Context(), true); err != nil {
+		t.Fatalf("initialize provenance: %v", err)
+	}
+	migrationSkipped, activationSkipped := store.ProvenanceSkippedRecords()
+	if migrationSkipped != 1 || activationSkipped != 1 {
+		t.Fatalf("skipped migration/activation=%d/%d, want 1/1", migrationSkipped, activationSkipped)
+	}
+	if protected, err := db.Has(protectedKey(topicA, op), nil); err != nil || !protected {
+		t.Fatalf("damaged output protected=%t err=%v", protected, err)
+	}
+	page, err := store.FindUTXOsForTopic(publicRequest(), topicA, 0, 0, false)
+	if err != nil || len(page) != 0 {
+		t.Fatalf("public page=%v err=%v", page, err)
+	}
+	topic := topicA
+	if output, err := store.FindOutput(publicRequest(), op, &topic, nil, false); err == nil || output != nil {
+		t.Fatalf("public direct output=%v err=%v", output, err)
+	}
+}
+
 func TestClosedMigrationResumesAfterBoundedBatch(t *testing.T) {
 	store, db := newStore(t)
 	txid := makeHash(0x73)

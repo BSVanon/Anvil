@@ -5,6 +5,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/BSVanon/Anvil/internal/overlay/overlaytest"
 	"github.com/bsv-blockchain/go-sdk/script"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 	"github.com/syndtr/goleveldb/leveldb"
@@ -50,7 +51,7 @@ func TestBackfillGASPNodeSizesFillsMissingRecordsOnce(t *testing.T) {
 	}
 
 	store := New(db)
-	if err := store.BackfillGASPNodeSizes(t.Context(), nil); err != nil {
+	if _, err := store.BackfillGASPNodeSizes(t.Context(), nil); err != nil {
 		t.Fatal(err)
 	}
 	if raw, proof, err := store.GASPNodeSize(t.Context(), first.TxID()); err != nil || raw != int64(first.Size()) || proof != 0 {
@@ -66,11 +67,38 @@ func TestBackfillGASPNodeSizesFillsMissingRecordsOnce(t *testing.T) {
 	if err := db.Delete(gaspNodeSizeKey(first.TxID()), nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.BackfillGASPNodeSizes(t.Context(), nil); err != nil {
+	if _, err := store.BackfillGASPNodeSizes(t.Context(), nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.Get(gaspNodeSizeKey(first.TxID()), nil); !errors.Is(err, leveldb.ErrNotFound) {
 		t.Fatalf("marked backfill ran twice: %v", err)
+	}
+}
+
+func TestBackfillGASPNodeSizesSkipsDamagedBEEFAndCompletes(t *testing.T) {
+	db, err := leveldb.OpenFile(t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	valid := seedBackfillBEEF(t, db, 3)
+	damaged, body := backfillTestBEEF(t, 4)
+	if err := db.Put(beefKey(damaged.TxID()), overlaytest.DamagedStoredBEEF(t, body), nil); err != nil {
+		t.Fatal(err)
+	}
+
+	skipped, err := New(db).BackfillGASPNodeSizes(t.Context(), nil)
+	if err != nil || skipped != 1 {
+		t.Fatalf("backfill skipped=%d err=%v, want 1, nil", skipped, err)
+	}
+	if _, err := db.Get(gaspNodeSizeBackfillDoneKey, nil); err != nil {
+		t.Fatalf("done marker: %v", err)
+	}
+	if _, _, err := New(db).GASPNodeSize(t.Context(), valid.TxID()); err != nil {
+		t.Fatalf("valid size: %v", err)
+	}
+	if _, _, err := New(db).GASPNodeSize(t.Context(), damaged.TxID()); !errors.Is(err, leveldb.ErrNotFound) {
+		t.Fatalf("damaged size record: %v", err)
 	}
 }
 
@@ -97,17 +125,17 @@ func TestInterruptedGASPNodeSizeBackfillRepeatsToIdenticalState(t *testing.T) {
 		}
 		return nil
 	}
-	if err := store.BackfillGASPNodeSizes(t.Context(), nil); err == nil {
+	if _, err := store.BackfillGASPNodeSizes(t.Context(), nil); err == nil {
 		t.Fatal("interrupted backfill succeeded")
 	}
 	if _, err := interrupted.Get(gaspNodeSizeBackfillDoneKey, nil); !errors.Is(err, leveldb.ErrNotFound) {
 		t.Fatalf("interrupted backfill wrote marker: %v", err)
 	}
 	resumed := New(interrupted)
-	if err := resumed.BackfillGASPNodeSizes(t.Context(), nil); err != nil {
+	if _, err := resumed.BackfillGASPNodeSizes(t.Context(), nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := New(clean).BackfillGASPNodeSizes(t.Context(), nil); err != nil {
+	if _, err := New(clean).BackfillGASPNodeSizes(t.Context(), nil); err != nil {
 		t.Fatal(err)
 	}
 	for i := uint32(1); i <= 3; i++ {
@@ -133,7 +161,7 @@ func TestBackfillGASPNodeSizesReportsEachTenThousandRecords(t *testing.T) {
 		seedBackfillBEEF(t, db, i)
 	}
 	var reports []int
-	if err := New(db).BackfillGASPNodeSizes(t.Context(), func(processed int) { reports = append(reports, processed) }); err != nil {
+	if _, err := New(db).BackfillGASPNodeSizes(t.Context(), func(processed int) { reports = append(reports, processed) }); err != nil {
 		t.Fatal(err)
 	}
 	if len(reports) != 1 || reports[0] != 10_000 {
@@ -151,7 +179,7 @@ func BenchmarkBackfillGASPNodeSizes10000(b *testing.B) {
 			seedBackfillBEEF(b, db, i)
 		}
 		b.StartTimer()
-		if err := New(db).BackfillGASPNodeSizes(b.Context(), nil); err != nil {
+		if _, err := New(db).BackfillGASPNodeSizes(b.Context(), nil); err != nil {
 			b.Fatal(err)
 		}
 		b.StopTimer()

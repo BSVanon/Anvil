@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -15,7 +16,11 @@ import (
 	"github.com/BSVanon/Anvil/internal/overlay/declared"
 	migrationdata "github.com/BSVanon/Anvil/internal/overlay/declared/migration"
 	"github.com/BSVanon/Anvil/internal/overlay/declared/migrationrun"
+	"github.com/BSVanon/Anvil/internal/overlay/overlaytest"
+	anvilstorage "github.com/BSVanon/Anvil/internal/overlay/storage"
 	"github.com/BSVanon/Anvil/internal/overlay/v3engine"
+	"github.com/bsv-blockchain/go-sdk/script"
+	"github.com/bsv-blockchain/go-sdk/transaction"
 	"github.com/syndtr/goleveldb/leveldb/util"
 )
 
@@ -93,6 +98,43 @@ func TestTopicMigrationFreshBootHasNoSeededTopics(t *testing.T) {
 		if strings.Contains(services, forbidden) {
 			t.Fatalf("fresh boot registered %s: %s", forbidden, services)
 		}
+	}
+}
+
+func TestBootSkipsDamagedTradingTopicBEEF(t *testing.T) {
+	node := newAcceptanceNode(t, "damaged-trading-topic")
+	fixtures := seedPreMigrationRouteFixtures(t, node.dataDir)
+	fixture := fixtures["offer"]
+	directory, err := anviloverlay.NewDirectory(filepath.Join(node.dataDir, "overlay"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := anvilstorage.New(directory.DB())
+	tx := transaction.NewTransaction()
+	tx.LockTime = 391
+	locking := script.Script{script.OpTRUE}
+	tx.AddOutput(&transaction.TransactionOutput{Satoshis: 1, LockingScript: &locking})
+	beef, err := transaction.NewBeefFromTransaction(tx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.InsertOutputs(context.Background(), fixture.declaration.Manager, tx.TxID(), []uint32{0}, nil, beef, nil); err != nil {
+		t.Fatal(err)
+	}
+	overlaytest.DamageStoredBEEFForTransaction(t, directory.DB(), tx.TxID())
+	if err := directory.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	node.start(t)
+	node.waitForReady(t)
+	if !node.statusOK() {
+		t.Fatal("status endpoint did not return 200")
+	}
+	assertMigrationOfferRoutes(t, node, fixture)
+	logs := node.output.String()
+	if !strings.Contains(logs, "overlay GASP node-size backfill skipped unreadable records") || !strings.Contains(logs, "skipped_records=1") {
+		t.Fatalf("missing damaged-record skip count:\n%s", lastLines(logs))
 	}
 }
 

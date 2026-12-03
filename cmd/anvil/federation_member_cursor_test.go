@@ -275,7 +275,7 @@ func TestPreUpgradeBEEFBackfillServesAndSyncsSmallMemberOutput(t *testing.T) {
 	if err := directory.DB().Put([]byte("beef3:"+tx.TxID().String()), body, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := sourceStore.BackfillGASPNodeSizes(t.Context(), nil); err != nil {
+	if _, err := sourceStore.BackfillGASPNodeSizes(t.Context(), nil); err != nil {
 		t.Fatal(err)
 	}
 	headerStore, err := headers.NewTestStore(filepath.Join(t.TempDir(), "headers"))

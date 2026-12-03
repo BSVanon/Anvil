@@ -41,6 +41,7 @@ type SeedResult struct {
 	Ran             bool
 	Upgrade         bool
 	DowngradeWrite  bool
+	ReindexSkipped  int
 	ReindexFailures []string
 	Refused         []declared.Refused
 	Pending         []string
@@ -232,6 +233,10 @@ func installAndReindex(ctx context.Context, options SeedOptions, items []embedde
 			source, err = operations.NewReindexSource(options.Store, item.decl)
 			if err == nil {
 				err = service.Reindex(ctx, source)
+				result.ReindexSkipped += source.Skipped()
+				if source.Skipped() > 0 {
+					logger.Warn("declared topic migration reindex skipped unreadable records", "manager", item.decl.Manager, "skipped_records", source.Skipped())
+				}
 			}
 		}
 		if err == nil {
