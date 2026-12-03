@@ -20,6 +20,7 @@ func cmdConfig(args []string) {
 	fs := flag.NewFlagSet("config "+subcommand, flag.ExitOnError)
 	configPath := fs.String("config", defaultConfigPath(), "path to config file")
 	base := fs.Bool("base", false, "edit the root-owned base config")
+	changed := fs.Bool("changed", false, "show: list only keys that differ from the defaults")
 	_ = fs.Parse(rest)
 	positional := fs.Args()
 
@@ -36,9 +37,13 @@ func cmdConfig(args []string) {
 	switch subcommand {
 	case "show":
 		if *base || len(positional) != 0 {
-			fatal("usage: anvil config show [-config path]")
+			fatal("usage: anvil config show [-config path] [--changed]")
 		}
-		value, err = store.Show()
+		if *changed {
+			value, err = store.ShowChanged()
+		} else {
+			value, err = store.Show()
+		}
 	case "get":
 		if *base || len(positional) != 1 {
 			fatal("usage: anvil config get [-config path] section.key")
@@ -74,5 +79,5 @@ func cmdConfig(args []string) {
 }
 
 func configUsage() {
-	fmt.Fprintln(os.Stderr, "usage: anvil config show|get|set|unset [-config path] [--base] [section.key[=value]]")
+	fmt.Fprintln(os.Stderr, "usage: anvil config show|get|set|unset [-config path] [--base] [--changed] [section.key[=value]]")
 }

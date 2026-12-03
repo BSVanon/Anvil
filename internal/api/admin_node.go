@@ -79,6 +79,7 @@ func (s *Server) handleAdminNode(w http.ResponseWriter, _ *http.Request) {
 		},
 		"warnings":       s.admin.recordedWarnings(),
 		"withheld_sends": withheld.Snapshot(),
+		"features":       s.features(),
 	}
 	if s.identityPub != "" {
 		response["identity_key"] = s.identityPub

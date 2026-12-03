@@ -87,6 +87,7 @@ type infoWithheldSends struct {
 type infoRuntime struct {
 	operatorview.Topology
 	WithheldSends *infoWithheldSends `json:"withheld_sends"`
+	Features      []infoFeature      `json:"features"`
 }
 
 func (c *infoWithheldSends) value(name string) uint64 {
@@ -129,6 +130,9 @@ func writeInfoWithRuntime(w io.Writer, identity, address, authToken string, json
 		}
 		if snapshot != nil {
 			snapshot.AddJSON(out)
+			if len(snapshot.Features) > 0 {
+				out["features"] = snapshot.Features
+			}
 		}
 		enc := json.NewEncoder(w)
 		enc.SetIndent("", "  ")
@@ -144,6 +148,7 @@ func writeInfoWithRuntime(w io.Writer, identity, address, authToken string, json
 		}
 		if snapshot != nil {
 			snapshot.WriteText(w)
+			writeFeaturesText(w, snapshot.Features)
 		}
 	}
 }

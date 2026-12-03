@@ -40,19 +40,6 @@ func (s *Server) handleX402Discovery(w http.ResponseWriter, r *http.Request) {
 		},
 		{
 			"method":      "GET",
-			"path":        "/data",
-			"price":       priceFor("/data"),
-			"description": "Query signed data envelopes by topic. Use ?topic=<name>&limit=<n>",
-			"note":        "price may vary by topic monetization model",
-		},
-		{
-			"method":      "GET",
-			"path":        "/overlay/lookup",
-			"price":       priceFor("/overlay/lookup"),
-			"description": "Discover other nodes in the mesh via overlay registrations. Use ?topic=anvil:mainnet",
-		},
-		{
-			"method":      "GET",
 			"path":        "/mesh/status",
 			"price":       0,
 			"description": "Live mesh status: connected peers, active topics, data flow counters, uptime",
@@ -77,6 +64,9 @@ func (s *Server) handleX402Discovery(w http.ResponseWriter, r *http.Request) {
 			"description": "Serve on-chain inscription content directly. Decentralized CDN — no GorillaPool dependency.",
 		},
 	}
+
+	gatedEndpoints = append(gatedEndpoints, s.registeredPaidEndpoints(priceFor)...)
+	annotatePriceVariation(gatedEndpoints)
 
 	models := []string{"node_merchant"}
 	if s.paymentGate != nil {

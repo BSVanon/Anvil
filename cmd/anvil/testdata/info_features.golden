@@ -1,0 +1,21 @@
+Identity:  identity
+Address:   address
+Token:     <redacted> sha256:3c469e9d6c58
+Withheld sends:
+  envelope_push: 0
+  envelope_pull: 0
+  ship: 0
+  messagebox: 0
+  tx_relay: 0
+  pex: 0
+  acme: 0
+  gasp_public: 0
+Peers:
+Recent connections:
+Features:
+  FEATURE             ON   KEY                 SET BY
+  automatic_upgrades  on   -                   -
+  broadcast           on   arc.enabled         default
+  closed_mesh         on   mesh.allowed_peers  config file
+  content             on   content.serve       runtime override
+  unlisted            off  mesh.unlisted       default

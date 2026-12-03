@@ -68,6 +68,7 @@ func (s *Server) handleAnvilManifest(w http.ResponseWriter, r *http.Request) {
 		"version":      version.Version,
 		"network":      "bsv-mainnet",
 		"capabilities": capabilities,
+		"services":     s.publicServices(),
 		"payment": map[string]interface{}{
 			"standard":      "HTTP-402",
 			"settlement":    "BSV",
