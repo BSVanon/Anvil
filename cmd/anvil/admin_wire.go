@@ -59,7 +59,7 @@ func (rt *nodeRuntime) adminConfig() api.AdminConfig {
 		TopicsEnabled:        rt.cfg.Overlay.Enabled,
 		Doctor:               baseDoctorInputs(rt.cfg),
 		DoctorRefresh: func() []doctor.Result {
-			return doctorAutomaticResults(rt.cfg)
+			return doctorRefreshResults(rt.cfg)
 		},
 	}
 }

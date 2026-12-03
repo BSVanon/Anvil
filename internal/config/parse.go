@@ -81,6 +81,9 @@ func parse(data []byte, configPath string, finalizeARC bool) (*Config, error) {
 	if err := finalizeUpgrade(&cfg.Upgrade); err != nil {
 		return nil, err
 	}
+	if err := finalizeNet(cfg, md); err != nil {
+		return nil, err
+	}
 	if err := finalizeMeshConfig(&cfg.Mesh, cfg.Foundry); err != nil {
 		return nil, err
 	}

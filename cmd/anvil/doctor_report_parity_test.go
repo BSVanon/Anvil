@@ -104,7 +104,7 @@ func TestDoctorReportCLIAndAdminParity(t *testing.T) {
 
 			serverConfig := api.ServerConfig{AuthToken: token, DataDir: cfg.Node.DataDir, Admin: api.AdminConfig{
 				Doctor: apiInputs, DataDir: cfg.Node.DataDir, TxFolder: cfg.Content.TxFolder,
-				DoctorRefresh: func() []doctor.Result { return doctorAutomaticResults(cfg) },
+				DoctorRefresh: func() []doctor.Result { return doctorRefreshResults(cfg) },
 			}}
 			if fixture.walletPresent {
 				serverConfig.Wallet = &parityWallet{}

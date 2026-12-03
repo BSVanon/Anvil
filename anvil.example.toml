@@ -18,6 +18,10 @@ discovery_address = "19NDXHQTLft4rvwqEQ3jv4Bi8NVrXGxct" # mainnet P2PKH release 
 [log]
 client_addresses = "off"           # off (default) | prefix (IPv4 /24, IPv6 /48) | full; see docs/LOGGING_POLICY.md
 
+[net]
+proxy_mode = "off"                 # off; onion: only .onion hosts use the proxy; all: everything does, fails closed
+# proxy = "socks5h://127.0.0.1:9050" # SOCKS5 proxy; names resolve at the proxy. A .onion host needs one.
+
 [identity]
 # wif = ""                       # Set via ANVIL_IDENTITY_WIF env var, not here
 

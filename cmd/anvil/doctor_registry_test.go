@@ -54,6 +54,7 @@ var legacyDoctorRegistrations = buildLegacyDoctorRegistry(map[string][]legacyOut
 		r("pass", "brc121.offered"), r("fail", "brc121.journal"), r("pass", "brc121.journal"),
 	},
 	"doctorConfigWarnings":             {r("warn", "config.warnings")},
+	"doctorNetChecks":                  {r("pass", netIDs...), r("warn", netIDs...), r("skip", netIDs...)},
 	"doctorDeclaredReindexSuggestions": {r("warn", "overlay.declared_reindex")},
 	"doctorDeclaredTopicCheck":         {r("fail", "config.declared_topic"), r("fail", "config.declared_topic")},
 	"doctorContentChecks": {
@@ -109,6 +110,7 @@ var automaticUpdateIDs = []string{
 	"automatic_update.generation", "automatic_update.node_agreement", "automatic_update.drop_ins", "automatic_update.remediation",
 }
 
+var netIDs = []string{"net.proxy_mode", "net.proxy_answering", "net.onion_endpoints", "net.local_endpoints"}
 var contentIDs = []string{"content.serving", "content.scoped_empty", "content.scan_incomplete", "content.origin_cap"}
 var headerIntegrityIDs = []string{"headers.prev_hash_mismatch", "headers.checkpoint", "headers.rules_damage"}
 

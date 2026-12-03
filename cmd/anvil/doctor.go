@@ -244,6 +244,10 @@ func cmdDoctor(args []string) {
 	section("Content Serving")
 	issues += doctorContentChecks(statusResp, apiAvailable, cfg.Content.TxFolder != "")
 
+	// ── Outbound network ──
+	section("Outbound Network")
+	issues += doctorNetChecks(cfg) // doctor_net.go
+
 	// ── 5. External connectivity ──
 	section("External Connectivity")
 

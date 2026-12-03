@@ -32,6 +32,7 @@ type Config struct {
 	Upgrade        UpgradeConfig        `toml:"upgrade"`
 	Log            LogConfig            `toml:"log"`
 	Stats          StatsConfig          `toml:"stats"`
+	Net            NetConfig            `toml:"net"`
 	Warnings       []string             `toml:"-"`
 }
 
