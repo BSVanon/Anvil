@@ -21,6 +21,8 @@ import (
 
 	"golang.org/x/crypto/acme"
 	"golang.org/x/crypto/acme/autocert"
+
+	"github.com/BSVanon/Anvil/internal/logaddr"
 )
 
 // Timeouts (overseer amendment, 2026-11-20). The 443 write timeout is
@@ -157,6 +159,7 @@ func NewHTTPSServer(addr string, router http.Handler, manager *autocert.Manager,
 	return &http.Server{
 		Addr:              addr,
 		Handler:           router,
+		ErrorLog:          logaddr.ErrorLog(),
 		TLSConfig:         tlsConfig,
 		ReadHeaderTimeout: gatewayReadHeaderTimeout,
 		IdleTimeout:       gatewayIdleTimeout,
@@ -245,6 +248,7 @@ func recordableHost(manager *autocert.Manager, rawHost string) (string, bool) {
 func NewHTTPServer(addr string, manager *autocert.Manager, policy *Policy, apiHost string) *http.Server {
 	return &http.Server{
 		Addr:              addr,
+		ErrorLog:          logaddr.ErrorLog(),
 		Handler:           manager.HTTPHandler(httpRedirectHandler(policy, apiHost)),
 		ReadHeaderTimeout: gatewayReadHeaderTimeout,
 		IdleTimeout:       gatewayIdleTimeout,

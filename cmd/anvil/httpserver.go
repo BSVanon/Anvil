@@ -4,6 +4,8 @@ import (
 	"crypto/tls"
 	"net/http"
 	"time"
+
+	"github.com/BSVanon/Anvil/internal/logaddr"
 )
 
 // apiIdleTimeout bounds how long a kept-alive API or TLS connection may sit
@@ -21,6 +23,7 @@ func newAPIServer(addr string, handler http.Handler) *http.Server {
 	return &http.Server{
 		Addr:              addr,
 		Handler:           handler,
+		ErrorLog:          logaddr.ErrorLog(),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       apiIdleTimeout,
 	}

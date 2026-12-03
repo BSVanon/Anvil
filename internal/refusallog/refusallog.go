@@ -15,6 +15,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/BSVanon/Anvil/internal/logaddr"
 )
 
 // Reason is a short, fixed label for why a route refused a request. It is
@@ -179,9 +181,10 @@ func Log(r *http.Request, status int, reason Reason) {
 }
 
 // Log records one refusal of reason, answered at status, for r. It writes a
-// slog.Warn line — route, status, reason, r's RemoteAddr, and (labelled
+// slog.Warn line — route, status, reason, and, only when
+// log.client_addresses allows (default off), r's RemoteAddr and (labelled
 // separately, only when present) the X-Forwarded-For and X-Real-IP header
-// values — unless an earlier refusal of the same reason already wrote a line
+// values, as logaddr formats them — unless an earlier refusal of the same reason already wrote a line
 // within the last interval, in which case this call only adds to that
 // line's eventual suppressed count.
 func (l *Logger) Log(r *http.Request, status int, reason Reason) {
@@ -221,14 +224,12 @@ func (l *Logger) Log(r *http.Request, status int, reason Reason) {
 		"status", status,
 		"reason", string(reason),
 		"route", r.URL.Path,
-		"remote_addr", r.RemoteAddr,
 		"suppressed", suppressed,
 	}
-	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-		args = append(args, "x_forwarded_for", xff)
-	}
-	if xri := r.Header.Get("X-Real-IP"); xri != "" {
-		args = append(args, "x_real_ip", xri)
-	}
+	// Client addresses reach the log only through logaddr: nothing at all
+	// under the default log.client_addresses = off.
+	args = append(args, logaddr.Args("remote_addr", r.RemoteAddr)...)
+	args = append(args, logaddr.Args("x_forwarded_for", r.Header.Get("X-Forwarded-For"))...)
+	args = append(args, logaddr.Args("x_real_ip", r.Header.Get("X-Real-IP"))...)
 	logger.Warn("refused request", args...)
 }

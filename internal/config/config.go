@@ -30,6 +30,7 @@ type Config struct {
 	Broadcast      BroadcastConfig      `toml:"broadcast"`
 	ContentSources ContentSourcesConfig `toml:"content_sources"`
 	Upgrade        UpgradeConfig        `toml:"upgrade"`
+	Log            LogConfig            `toml:"log"`
 	Warnings       []string             `toml:"-"`
 }
 

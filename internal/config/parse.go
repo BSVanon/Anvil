@@ -38,6 +38,9 @@ func parse(data []byte, configPath string, finalizeARC bool) (*Config, error) {
 	if err := finalizeAPI(&cfg.API); err != nil {
 		return nil, err
 	}
+	if err := finalizeLog(&cfg.Log); err != nil {
+		return nil, err
+	}
 	if err := finalizeOperational(cfg); err != nil {
 		return nil, err
 	}

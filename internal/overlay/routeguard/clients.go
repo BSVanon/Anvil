@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/clientkey"
+	"github.com/BSVanon/Anvil/internal/logaddr"
 	"golang.org/x/sync/semaphore"
 )
 
@@ -151,7 +152,7 @@ func (s *clientSet) keyOf(r *http.Request) (string, bool) {
 		if s.warnings.allow("shared") {
 			s.warn("overlay routes: per-client limits do not apply to requests from this address, a loopback, private or shared one that may stand for many clients; only the node's own limits count them. "+
 				"Expected for local tools. If a proxy sends the node its traffic, have it name each client in X-Forwarded-For, with api.trust_proxy and api.trust_proxy_hops set unless it runs on this host. Logged at most once an hour.",
-				"address", ip, "forwarded", clientkey.Forwarded(r))
+				append(logaddr.Args("address", ip), "forwarded", clientkey.Forwarded(r))...)
 		}
 		return "", false
 	}
@@ -159,11 +160,11 @@ func (s *clientSet) keyOf(r *http.Request) (string, bool) {
 		if clientkey.HasXFF(r) {
 			s.warn("overlay routes: requests from this address name other clients in X-Forwarded-For, which the node does not use, so the per-client limits count all of them as one client. "+
 				"If it is a proxy of yours, set api.trust_proxy and api.trust_proxy_hops; if not, nothing needs doing. Logged at most once an hour.",
-				"address", ip, "trust_proxy", trust)
+				append(logaddr.Args("address", ip), "trust_proxy", trust)...)
 		} else {
 			s.warn("overlay routes: requests from this address name a client in X-Real-IP or Forwarded, which trust_proxy cannot use: it reads only X-Forwarded-For. "+
 				"If it is a proxy of yours, have it send X-Forwarded-For instead (or as well), with api.trust_proxy and api.trust_proxy_hops set; if not, nothing needs doing. Logged at most once an hour.",
-				"address", ip, "trust_proxy", trust)
+				append(logaddr.Args("address", ip), "trust_proxy", trust)...)
 		}
 	}
 	return key, true

@@ -9,6 +9,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/BSVanon/Anvil/internal/logaddr"
 )
 
 // captureHandler is a minimal slog.Handler that records every emitted record
@@ -148,6 +150,9 @@ func TestLog_TwoReasonsLogTwoLines(t *testing.T) {
 // always appears; X-Forwarded-For and X-Real-IP appear, labelled under their
 // own keys, only when the request carries them.
 func TestLog_RemoteAddrAndForwardedHeadersAppear(t *testing.T) {
+	// Addresses are logged only when the operator asks (log.client_addresses).
+	logaddr.SetMode(logaddr.Full)
+	t.Cleanup(func() { logaddr.SetMode(logaddr.Off) })
 	logger, recs := captureLogger()
 	l := New(time.Minute, logger)
 

@@ -9,6 +9,7 @@ import (
 
 	"github.com/BSVanon/Anvil/internal/config"
 	"github.com/BSVanon/Anvil/internal/headers"
+	"github.com/BSVanon/Anvil/internal/logaddr"
 	"github.com/BSVanon/Anvil/internal/migrationmarker"
 	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/BSVanon/Anvil/internal/p2p"
@@ -42,6 +43,8 @@ func (rt *nodeRuntime) wireHeader() {
 	logConfigWarnings(cfg)
 	migrationStarted := migrationmarker.Recorder(cfg.Node.DataDir, anvilversion.Version)
 
+	mode, _ := logaddr.Parse(cfg.Log.ClientAddresses) // Load already validated it; a bad value is off
+	logaddr.SetMode(mode)
 	logger := installEngineLog()
 
 	log.Printf("anvil node %q v%s starting", cfg.Node.Name, anvilversion.Version)

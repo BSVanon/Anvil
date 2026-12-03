@@ -106,8 +106,10 @@ func (m *Manager) handlePeerMessage(ctx context.Context, mp *MeshPeer, transport
 	identity := fmt.Sprintf("%x", senderPK.Compressed())
 	mp.admissionMu.Lock()
 	if mp.expectedIdentity != "" && identity != mp.expectedIdentity {
+		// Only outbound peers carry expectedIdentity (connectPeer sets it;
+		// AcceptPeer never does), but the helper keeps this safe if that changes.
 		m.logger.Debug("mesh peer identity did not match advertisement",
-			"endpoint", mp.Endpoint, "expected", truncate(mp.expectedIdentity), "received", truncate(identity))
+			append([]any{"expected", truncate(mp.expectedIdentity), "received", truncate(identity)}, peerEndpointLogArgs(mp)...)...)
 		m.removeMeshPeerWithReason(mp, "identity_mismatch")
 		mp.admissionMu.Unlock()
 		return errIdentityMismatch
@@ -130,7 +132,7 @@ func (m *Manager) handlePeerMessage(ctx context.Context, mp *MeshPeer, transport
 		var verifyErr error
 		balance, verifyErr = m.bondChecker.VerifyBond(senderPK)
 		if verifyErr != nil {
-			m.logger.Warn("peer rejected: insufficient bond", "peer", truncate(identity), "endpoint", mp.Endpoint, "error", verifyErr)
+			m.logger.Warn("peer rejected: insufficient bond", append([]any{"peer", truncate(identity), "error", verifyErr}, peerEndpointLogArgs(mp)...)...)
 			m.removeMeshPeerWithReason(mp, "bond_rejected")
 			mp.admissionMu.Unlock()
 			return fmt.Errorf("bond required: %w", verifyErr)

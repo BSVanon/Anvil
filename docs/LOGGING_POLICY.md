@@ -1,0 +1,51 @@
+# Logging policy
+
+A node logs what an operator needs to run it. It does not log who its clients are unless the operator asks.
+
+## The setting
+
+```toml
+[log]
+client_addresses = "off"   # off | prefix | full
+```
+
+| Value | A log line carries |
+|---|---|
+| `off` (default) | no client address; the field is left out |
+| `prefix` | the network only: IPv4 /24 (`203.0.113.0/24`), IPv6 /48 (`2001:db8:1234::/48`) |
+| `full` | the address as the node saw it |
+
+The setting covers the connecting address of any client or inbound mesh peer and any address a proxy header names (`X-Forwarded-For`, `X-Real-IP`, `Forwarded`). It takes effect at start. An unparsable address is dropped under `prefix` rather than logged whole. An `X-Forwarded-For` list is truncated entry by entry.
+
+## What each family logs
+
+| Family | Logs | Never logs |
+|---|---|---|
+| Chain access, overlay, content, payment, auth, admin | route, status, reason, counts, durations, txids and other public chain data | request bodies, tokens, keys; a client address unless the setting allows it |
+| Route guards and abuse limits (refusals, per-client limits) | route, status, reason, how many refusals were suppressed; the client address only as the setting allows | anything beyond that |
+| Mesh (node to node) | peer identity keys; endpoints this node dialed (configured seeds, advertised endpoints), which are operator config or published | the socket address of an inbound peer, unless the setting allows it (it goes through the same helper) |
+| Messaging, queue, feed, claim, push, relay, OHTTP | counts, sizes, durations, error classes | **a client address or a destination, whatever the setting says** |
+
+Rate-limit and abuse code may hold an address in memory to count it. The rule is about what reaches a log.
+
+## Messaging-family code
+
+Code for messaging, queues, feeds, claims, push, relay and OHTTP does not log a client address or a destination (a device endpoint, a mailbox target, a relay next hop), even under `full`. The reason: an operator who could match addresses across a login and a queue send could link a person to their traffic. Anvil carries ciphertext and does not need the link.
+
+A new package or file in one of those families complies by:
+
+- not importing `internal/logaddr` (the guard test fails if it does);
+- not passing `RemoteAddr`, the proxy headers, a destination or a value derived from one to any log call, including a wrapper such as `warn`;
+- logging a count, a size or a reason instead.
+
+## Standard library and third-party loggers
+
+Go's `net/http` writes client addresses into its own error log ("TLS handshake error from ADDR", "panic serving ADDR"), and autocert handshake failures reach the same place. Every `http.Server` the daemon builds sets `ErrorLog` to `logaddr.ErrorLog()`, which rewrites those segments through the setting (dropped under `off`) and then replaces every IPv4 and IPv6 literal anywhere in the text, on every line, because error texts embed both socket addresses (`read tcp A->B`): `<addr>` under `off`, the prefix under `prefix`. The node's own local address is scrubbed too. The guard test fails on any non-test `http.Server` literal, or `new(http.Server)`, without `ErrorLog: logaddr.ErrorLog()` (a nil or other logger is rejected). Third-party libraries the node links (the SDK, the overlay engine, the payment middleware) were searched for log calls that carry `RemoteAddr` or the proxy headers, and none were found in the versions in use. That check is a point-in-time search, not an enforced property: the guard cannot see inside a dependency.
+
+## How it is enforced
+
+All client-address logging goes through `internal/logaddr` (`Args` and `Value`). A guard test, `TestNoClientAddressReachesALogOutsideLogaddr`, scans the non-test Go code of the whole module. It fails when a value from `RemoteAddr`, `X-Forwarded-For`, `X-Real-IP`, `Forwarded`, or the `internal/clientkey` address helpers reaches a `log`, `log/slog` or logger-wrapper call without passing through `logaddr`. It also fails when messaging-family code imports `logaddr`. A fixture test plants offending lines and checks the guard rejects them.
+
+The guard is best-effort. It is a static check inside single functions, not a proof that no address can reach a log.
+
+The scan is intra-procedural: it follows values within one function. An address returned from one function and logged in another is not seen, so a helper must not hand a raw address on to a caller that logs it; log it through `logaddr` where it is read.

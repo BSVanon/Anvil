@@ -9,6 +9,7 @@ import (
 
 	"github.com/BSVanon/Anvil/internal/config"
 	"github.com/BSVanon/Anvil/internal/gossip"
+	"github.com/BSVanon/Anvil/internal/logaddr"
 )
 
 // startMeshNetworking owns the long-running socket loops and returns the
@@ -58,6 +59,7 @@ func startMeshListener(cfg *config.Config, manager *gossip.Manager) {
 		server := &http.Server{
 			Addr:              cfg.Node.Listen,
 			Handler:           handler,
+			ErrorLog:          logaddr.ErrorLog(),
 			ReadHeaderTimeout: 10 * time.Second,
 		}
 		if cfg.API.TLSCert != "" && cfg.API.TLSKey != "" {
