@@ -31,12 +31,13 @@ func cmdTopic(args []string) {
 	switch args[0] {
 	case "list":
 		state := operations.List(dir, v3engine.ReservedTopicNames())
+		storage := topicStorageFromNode(cfg)
 		if *asJSON {
-			_ = json.NewEncoder(os.Stdout).Encode(state)
+			_ = json.NewEncoder(os.Stdout).Encode(topicListJSON{State: state, Storage: storage})
 			return
 		}
 		for _, item := range state.Loaded {
-			fmt.Printf("%s %s %s\n", item.Manager, item.Fingerprint, item.File)
+			fmt.Printf("%s %s %s%s\n", item.Manager, item.Fingerprint, item.File, topicStorageSuffix(storage, item.Manager))
 		}
 		for _, item := range state.Refused {
 			fmt.Printf("refused %s %s %s: %s\n", item.File, item.Code, item.Fingerprint, formatTopicLocation(item.Message, item.Location))

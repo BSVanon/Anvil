@@ -37,6 +37,7 @@ import (
 //	mcur3:<host>:<topic>                                        score plus optional outpoint
 //	prot3:<topic>:<txid-hex>:<vout>                             protected sentinel
 //	pub3:<topic>:<score-hex16>:<txid-hex>:<vout>                public unspent sentinel
+//	tsz3:<topic>                                                16-byte BE output count + BEEF bytes
 //	opv3:<name>                                                  provenance boot state
 //
 // The "3" suffix distinguishes from the legacy v2 "ovl:" family used by
@@ -58,6 +59,7 @@ const (
 	prefixProtected    = "prot3:"
 	prefixPublicScore  = "pub3:"
 	prefixProvState    = "opv3:"
+	prefixTopicSize    = "tsz3:"
 )
 
 // KeyPrefixes returns every storage key family sharing the overlay database.
@@ -66,7 +68,7 @@ func KeyPrefixes() []string {
 		prefixOutput, prefixTxidIndex, prefixTopicIndex, prefixMerkleIndex,
 		prefixBEEF, prefixGASPNodeSize, prefixAncillary, prefixTxConsumed, prefixConsumer,
 		prefixApplied, prefixPeer, prefixMemberCursor,
-		prefixProtected, prefixPublicScore, prefixProvState,
+		prefixProtected, prefixPublicScore, prefixProvState, prefixTopicSize,
 	}
 }
 

@@ -170,6 +170,13 @@ func (rt *nodeRuntime) wireOverlay() {
 		if err != nil {
 			log.Fatalf("v3 canonical engine: %v", err)
 		}
+		health.Default.SetDeclaredQuotaSource(func() []health.TopicQuota {
+			managers := make([]string, 0, len(declaredLoaded))
+			for _, item := range declaredLoaded {
+				managers = append(managers, item.Decl.Manager)
+			}
+			return v3engine.DeclaredTopicQuotas(anvilStore, managers, cfg.Overlay.TopicMaxBytes)
+		})
 		v3Handlers = v3engine.NewHandlers(v3Eng)
 		v3Handlers.Logger = logger
 		gaspInterval := cfg.Overlay.GASPSyncIntervalSecs

@@ -17,7 +17,7 @@ func doctorReportRegisteredHealth(cfg *config.Config, inputs doctor.Inputs) []do
 	endpoint := fmt.Sprintf("http://127.0.0.1%s/admin/doctor", normalizePort(cfg.Node.APIListen))
 	response := doctorReportAdminGet(endpoint, cfg.API.AuthToken)
 	if response == nil {
-		return append(unavailableRegisteredHealth(inputs), declaredReindexFallback(cfg))
+		return append(unavailableRegisteredHealth(inputs), declaredReindexFallback(cfg), declaredQuotaFallback(cfg))
 	}
 	checks, _ := response["checks"].([]interface{})
 	results := make([]doctor.Result, 0, len(checks))
@@ -36,7 +36,7 @@ func doctorReportRegisteredHealth(cfg *config.Config, inputs doctor.Inputs) []do
 		}
 		results = append(results, result)
 	}
-	observedReindex := false
+	observedReindex, observedQuota := false, false
 	structured, _ := response["results"].([]interface{})
 	for _, raw := range structured {
 		encoded, err := json.Marshal(raw)
@@ -44,14 +44,21 @@ func doctorReportRegisteredHealth(cfg *config.Config, inputs doctor.Inputs) []do
 			continue
 		}
 		var result doctor.Result
-		if json.Unmarshal(encoded, &result) != nil || result.ID != "overlay.declared_reindex" {
+		if json.Unmarshal(encoded, &result) != nil || (result.ID != "overlay.declared_reindex" && result.ID != "overlay.declared_quota") {
 			continue
 		}
-		observedReindex = true
+		if result.ID == "overlay.declared_reindex" {
+			observedReindex = true
+		} else {
+			observedQuota = true
+		}
 		results = append(results, result)
 	}
 	if !observedReindex {
 		results = append(results, declaredReindexFallback(cfg))
+	}
+	if !observedQuota {
+		results = append(results, declaredQuotaFallback(cfg))
 	}
 	return results
 }
@@ -62,6 +69,14 @@ func declaredReindexFallback(cfg *config.Config) doctor.Result {
 		return doctor.Result{ID: "overlay.declared_reindex", Status: doctor.StatusSkipped, Code: doctor.CodeNotConfigured}
 	}
 	return doctor.Result{ID: "overlay.declared_reindex", Status: doctor.StatusSkipped, Code: doctor.CodeUnavailable}
+}
+
+func declaredQuotaFallback(cfg *config.Config) doctor.Result {
+	state := operations.List(filepath.Join(cfg.Node.DataDir, "topics"), v3engine.ReservedTopicNames())
+	if len(state.Loaded) == 0 {
+		return doctor.Result{ID: "overlay.declared_quota", Status: doctor.StatusSkipped, Code: doctor.CodeNotConfigured}
+	}
+	return doctor.Result{ID: "overlay.declared_quota", Status: doctor.StatusSkipped, Code: doctor.CodeUnavailable}
 }
 
 func unavailableRegisteredHealth(inputs doctor.Inputs) []doctor.Result {

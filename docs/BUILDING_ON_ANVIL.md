@@ -27,7 +27,7 @@ A new topic is a declaration in the node data directory, not compiled code. See
 [Declaring a topic](DECLARING_A_TOPIC.md). Operators manage it with
 `anvil topic list|check|add|remove|reindex|prune` or
 `GET /admin/topics`; `PUT|DELETE /admin/topics/{manager}`. `overlay.builtin_topics` selects the five
-built-in topics; `overlay.topic_max_bytes` sets the declared-index quota.
+built-in topics; `overlay.topic_max_bytes` caps both the declared index and the stored outputs plus their BEEF; at or over a cap the topic refuses new admissions.
 
 ## Messaging — want identity-to-identity messages → use messagebox
 

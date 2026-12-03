@@ -165,6 +165,12 @@ func newStallingEngine(t *testing.T) *stallingEngine {
 }
 
 func newStallingEngineWithBroadcaster(t *testing.T, broadcaster transaction.Broadcaster) *stallingEngine {
+	return newStallingEngineQuota(t, broadcaster, 0)
+}
+
+// newStallingEngineQuota is newStallingEngineWithBroadcaster with
+// overlay.topic_max_bytes set to quota (0 leaves it off).
+func newStallingEngineQuota(t *testing.T, broadcaster transaction.Broadcaster, quota int64) *stallingEngine {
 	t.Helper()
 	root := t.TempDir()
 	open := func(name string) *leveldb.DB {
@@ -198,6 +204,7 @@ func newStallingEngineWithBroadcaster(t *testing.T, broadcaster transaction.Broa
 		LookupDB:        lookupDB,
 		HostingURL:      "https://anvil.test",
 		DeclaredDir:     declaredDir,
+		TopicMaxBytes:   quota,
 		Broadcaster:     broadcaster,
 		storageOverride: stall,
 	})

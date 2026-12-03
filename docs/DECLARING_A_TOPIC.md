@@ -217,7 +217,7 @@ Configuration is separate from fixed caps.
 
 | Setting | Default and bounds | Effect |
 |---|---|---|
-| `overlay.topic_max_bytes` | 256 MiB; 16 MiB through 1 TiB | Per-topic declared-index disk quota; restart-only. |
+| `overlay.topic_max_bytes` | 256 MiB; 16 MiB through 1 TiB | Per-topic quota for the declared index and, separately, for stored outputs plus their BEEF; restart-only. At or over either, new admissions to the topic are refused and nothing is deleted. Concurrent submits can each overshoot by one transaction. |
 
 This quota bounds the declared lookup index. It does not bound stored outputs or
 their BEEF.

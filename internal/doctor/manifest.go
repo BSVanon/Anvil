@@ -139,6 +139,7 @@ var manifest = []Definition{
 	check("net", "net.onion_endpoints", "configuration is loaded", "warn when a .onion endpoint is configured with no proxy to reach it; unreachable counts those endpoints", intField("unreachable")),
 	check("net", "net.proxy_answering", "a proxy mode uses a configured proxy", "warn when the proxy does not answer a SOCKS5 greeting", boolField("answering")),
 	check("net", "net.proxy_mode", "configuration is loaded", "warn when onion has no proxy, or a proxy is set while the mode is off", enumField("mode", "off", "onion", "all"), boolField("proxy_set")),
+	check("overlay", "overlay.declared_quota", "at least one declared topic is loaded", "warn for each topic whose stored bytes are at or over overlay.topic_max_bytes; unavailable for a topic with no stored-size count", stringField("topic")),
 	check("overlay", "overlay.declared_reindex", "at least one declared topic is loaded", "warn for each topic that needs reindexing", stringField("topic")),
 	check("overlay", "overlay.lookup_notify", "overlay runtime state is available", "warn for recent errors; fail when sustained", intField("count")),
 	check("overlay", "overlay.member_peer", "named peers are configured", "warn for a refused or unhealthy member peer"),

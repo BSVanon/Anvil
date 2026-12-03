@@ -74,7 +74,7 @@ upgrade discovery run. The others apply after restart.
 | `spent.rate_per_min` | `30` | restart | Per-client limit for the verified spent-status route. |
 | `bsv.default_seeds` | `true` | restart | Appends the default header peers; false requires `bsv.nodes`. |
 | `overlay.builtin_topics` | all five canonical built-ins | restart | Names from `tm_uhrp`, `tm_users`, `tm_identity`, `tm_kvstore`, and `tm_messagebox`; an empty list is allowed. Omitted built-ins are not hosted, but their names remain reserved for declarations. |
-| `overlay.topic_max_bytes` | `268435456` (256 MiB) | restart | Per-declared-topic index quota. Valid range: 16 MiB through 1 TiB. |
+| `overlay.topic_max_bytes` | `268435456` (256 MiB) | restart | Per-declared-topic quota, applied to the declared index and to stored outputs plus their BEEF. Valid range: 16 MiB through 1 TiB. |
 | `bsv.dial_timeout`, `bsv.read_timeout`, `bsv.large_tx_read_timeout`, `bsv.write_timeout` | `10s`, `30s`, `120s`, `10s` | restart | Bounds respectively: 1s–60s, 5s–10m, 10s–30m, 1s–2m. |
 | `bsv.header_peer_timeout` | `15s` | restart | Bounds: 1s–2m. |
 | `gateway.txt_rate_per_sec`, `gateway.txt_rate_burst`, `gateway.site_rate_per_sec`, `gateway.site_rate_burst` | `5`, `20`, `50`, `200` | restart | Bounds respectively: 0.1–1000, 1–10000, 0.1–10000, 1–100000. |
@@ -95,8 +95,14 @@ upgrade discovery run. The others apply after restart.
 | `api.endpoint_prices`, `api.explorer_origin`, `api.nonce_pool_size`, `api.payment_satoshis` | existing defaults | restart | Existing API route policy settings. |
 | `api.require_mempool`, `api.x402_mint_burst`, `api.x402_mints_per_minute`, `api.x402_proof_scheme` | legacy | restart | Accepted for backward compatibility. |
 
-`overlay.topic_max_bytes` bounds each declared lookup index, not the stored
-outputs or their BEEF. A declared namespace is current only after a completed
+`overlay.topic_max_bytes` bounds each declared topic twice: its lookup index,
+and its stored outputs plus their BEEF. A topic's stored bytes count one BEEF
+per transaction, split across that transaction's outputs in the topic. At or
+over the cap, new admissions to the topic are refused; nothing is deleted, and
+`anvil doctor` warns. Submits that race the check can each overshoot the cap by
+one transaction, because no lock is held on the admission path. `GET
+/admin/topics` and `anvil topic list` show each declared topic's outputs, bytes
+and quota. A declared namespace is current only after a completed
 seed or `anvil topic reindex`. Each canonical submit, GASP graph commit, or
 advertisement sync is one attempt with its own token. Before storage can change,
 the node persists an intent with that token. A completed index mutation retires

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"time"
 
 	"github.com/BSVanon/Anvil/internal/overlay/declared"
 	"github.com/BSVanon/Anvil/internal/overlay/declared/admission"
@@ -99,7 +100,17 @@ func addConfiguredTopics(cfg *Config, logger *slog.Logger, managers map[string]e
 			refused = append(refused, declared.Refused{File: item.File, Fingerprint: item.Fingerprint, Code: declared.Code(declaredLookupInitCode), Message: "declared index cannot be opened"})
 			continue
 		}
-		manager.SetAdmissionCheck(service.CheckAdmission)
+		admit := service.CheckAdmission
+		if cfg.Storage != nil {
+			started := time.Now()
+			if size, err := cfg.Storage.RebuildTopicSize(context.Background(), item.Decl.Manager); err != nil {
+				logger.Warn("declared topic size cannot be counted", "manager", item.Decl.Manager)
+			} else {
+				logger.Info("declared topic size counted", "manager", item.Decl.Manager, "records", size.Outputs, "bytes", size.Bytes, "duration_ms", time.Since(started).Milliseconds())
+			}
+			admit = storedBytesAdmission(cfg.Storage, item.Decl.Manager, cfg.TopicMaxBytes, service.CheckAdmission)
+		}
+		manager.SetAdmissionCheck(admit)
 		dirty, stateErr := service.IsDirty()
 		complete := false
 		if stateErr == nil {

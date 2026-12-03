@@ -75,7 +75,7 @@ func (s *Storage) deleteTopic(ctx context.Context, topic string, write func(*lev
 			return fmt.Errorf("storage: sweep topic family: %w", err)
 		}
 	}
-	return nil
+	return s.ResetTopicSize(topic)
 }
 
 func (s *Storage) topicOutputPage(ctx context.Context, prefix []byte) ([]topicOutput, error) {

@@ -65,8 +65,12 @@ func runTopicOffline(command, manager string, cfg *config.Config, topicsDir stri
 	if err := service.Reindex(context.Background(), source); err != nil {
 		return errors.New("declared index rebuild failed")
 	}
+	_, sizeErr := store.RebuildTopicSize(context.Background(), manager)
 	if err := v3engine.DeleteDeclaredNamespaces(context.Background(), directory.DB(), manager, installed.Fingerprint); err != nil {
 		return errors.New("cannot remove obsolete declared indexes")
+	}
+	if sizeErr != nil {
+		return errors.New("declared topic size rebuild failed")
 	}
 	return nil
 }

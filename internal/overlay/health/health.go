@@ -37,6 +37,7 @@ type Registry struct {
 	mu               sync.Mutex
 	topics           map[string]*topicStat
 	reindexSuggested map[string]struct{}
+	quotaSource      func() []TopicQuota
 }
 
 type topicStat struct {
@@ -113,6 +114,49 @@ func (r *Registry) SetDeclaredReindexSuggested(topics []string) {
 	for _, topic := range topics {
 		r.reindexSuggested[topic] = struct{}{}
 	}
+}
+
+// TopicQuota is one declared topic's stored size against its quota. Counted is
+// false when the node holds no counter for the topic.
+type TopicQuota struct {
+	Topic      string `json:"topic"`
+	Counted    bool   `json:"counted"`
+	Outputs    uint64 `json:"outputs"`
+	Bytes      uint64 `json:"bytes"`
+	QuotaBytes int64  `json:"quota_bytes"`
+}
+
+// OverQuota reports whether the topic's stored bytes are at or over its quota.
+func (q TopicQuota) OverQuota() bool {
+	return q.Counted && q.QuotaBytes > 0 && q.Bytes >= uint64(q.QuotaBytes)
+}
+
+// SetDeclaredQuotaSource installs the live reader of every declared topic's
+// stored size. The operator routes and the doctor read it; /status does not.
+func (r *Registry) SetDeclaredQuotaSource(source func() []TopicQuota) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.quotaSource = source
+}
+
+// DeclaredQuotas returns the declared topics' stored sizes sorted by topic, and
+// false when no source is installed.
+func (r *Registry) DeclaredQuotas() ([]TopicQuota, bool) {
+	if r == nil {
+		return nil, false
+	}
+	r.mu.Lock()
+	source := r.quotaSource
+	r.mu.Unlock()
+	if source == nil {
+		return nil, false
+	}
+	quotas := append([]TopicQuota(nil), source()...)
+	sort.Slice(quotas, func(i, j int) bool { return quotas[i].Topic < quotas[j].Topic })
+	return quotas, true
 }
 
 // SuggestDeclaredReindex adds a live namespace warning without replacing boot

@@ -30,6 +30,10 @@ type record struct {
 	MerkleRoot   *chainhash.Hash `json:"merkleRoot,omitempty"`
 	SpendingTxid *chainhash.Hash `json:"spendingTxid,omitempty"`
 	Metadata     json.RawMessage `json:"metadata,omitempty"`
+	// Bytes is the stored-BEEF size charged to the topic's size counter when
+	// the output was first stored. Nil on records written before the counter
+	// existed; those are charged the current stored BEEF size instead.
+	Bytes *uint64 `json:"bytes,omitempty"`
 }
 
 // outpoint reconstructs a Outpoint from the record.

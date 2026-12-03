@@ -59,6 +59,7 @@ func (s *Storage) InsertOutputs(
 		}
 	}
 	batch := new(leveldb.Batch)
+	var beefBytes uint64
 	if beef != nil {
 		bb, err := storableBeefBytes(beef)
 		if err != nil {
@@ -66,6 +67,18 @@ func (s *Storage) InsertOutputs(
 		}
 		batch.Put(beefKey(txid), bb)
 		putGASPNodeSizes(batch, beef)
+		beefBytes = uint64(len(bb))
+	} else if len(newVouts) > 0 {
+		var err error
+		if beefBytes, err = s.recordCharge(&record{TxidHex: txid.String()}); err != nil {
+			return err
+		}
+	}
+	// A transaction is charged one BEEF per topic however many outputs it
+	// admits: each new output takes an equal, rounded-up share.
+	var charge uint64
+	if len(newVouts) > 0 {
+		charge = (beefBytes + uint64(len(newVouts)) - 1) / uint64(len(newVouts))
 	}
 	if len(outpointsConsumed) > 0 {
 		buf := make([]byte, 0, 36*len(outpointsConsumed))
@@ -93,7 +106,7 @@ func (s *Storage) InsertOutputs(
 		op := &transaction.Outpoint{Txid: *txid, Index: vout}
 		rec := &record{
 			TxidHex: txid.String(), Index: vout, Topic: topic, Score: score,
-			MerkleState: uint8(engine.MerkleStateUnmined),
+			MerkleState: uint8(engine.MerkleStateUnmined), Bytes: &charge,
 		}
 		body, err := encodeRecord(rec)
 		if err != nil {
@@ -112,6 +125,9 @@ func (s *Storage) InsertOutputs(
 	}
 	if batch.Len() == 0 {
 		return nil
+	}
+	if err := s.addTopicSize(batch, topic, int64(len(newVouts)), int64(charge)*int64(len(newVouts))); err != nil {
+		return err
 	}
 	if s.beforeInsertWriteHook != nil {
 		s.beforeInsertWriteHook()
@@ -153,6 +169,17 @@ func (s *Storage) DeleteOutput(ctx context.Context, outpoint *transaction.Outpoi
 	batch.Delete(publicScoreKey(topic, rec.Score, outpoint))
 	batch.Delete(protectedKey(topic, outpoint))
 	batch.Delete(merkleIndexKey(topic, rec.MerkleState, outpoint))
+	if _, counted, err := s.TopicStoredSize(topic); err != nil {
+		return err
+	} else if counted {
+		charge, err := s.recordCharge(rec)
+		if err != nil {
+			return err
+		}
+		if err := s.addTopicSize(batch, topic, -1, -int64(charge)); err != nil {
+			return err
+		}
+	}
 	if err := s.db.Write(batch, nil); err != nil {
 		return fmt.Errorf("storage: delete batch: %w", err)
 	}

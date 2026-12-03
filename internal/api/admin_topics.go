@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"github.com/BSVanon/Anvil/internal/overlay/declared/operations"
+	"github.com/BSVanon/Anvil/internal/overlay/health"
 )
 
 type adminTopicsResponse struct {
@@ -13,6 +14,9 @@ type adminTopicsResponse struct {
 	BootRefused     []operations.Refusal `json:"boot_refused"`
 	OnDisk          operations.State     `json:"on_disk"`
 	RestartRequired bool                 `json:"restart_required"`
+	// Storage is each loaded declared topic's stored outputs, BEEF bytes and
+	// quota. It is operator-only and appears on no public route.
+	Storage []health.TopicQuota `json:"storage,omitempty"`
 }
 
 type topicRefusalResponse struct {
@@ -35,7 +39,8 @@ func (s *Server) adminTopics() adminTopicsResponse {
 	}
 	bootRefused := append(make([]operations.Refusal, 0, len(s.admin.cfg.TopicBoot.Refused)), s.admin.cfg.TopicBoot.Refused...)
 	restartRequired := s.admin.cfg.TopicsEnabled && !sameTopicState(s.admin.cfg.TopicBoot, onDisk)
-	return adminTopicsResponse{Active: active, BootRefused: bootRefused, OnDisk: onDisk, RestartRequired: restartRequired}
+	quotas, _ := s.admin.cfg.TopicHealth.DeclaredQuotas()
+	return adminTopicsResponse{Active: active, BootRefused: bootRefused, OnDisk: onDisk, RestartRequired: restartRequired, Storage: quotas}
 }
 
 func sameTopicState(boot, disk operations.State) bool {

@@ -1,0 +1,53 @@
+package v3engine
+
+import (
+	"errors"
+
+	"github.com/BSVanon/Anvil/internal/overlay/health"
+	anvilstorage "github.com/BSVanon/Anvil/internal/overlay/storage"
+)
+
+// ErrDeclaredStorageFull is returned when a declared topic's stored outputs
+// already hold overlay.topic_max_bytes of BEEF. The check is `>=` and is not
+// serialized with the write, so submits racing it can each overshoot by one
+// transaction.
+var ErrDeclaredStorageFull = errors.New("declared topic stored-bytes quota exceeded")
+
+// storedBytesAdmission refuses new admissions to a declared topic once its
+// stored BEEF bytes reach quota. It also runs the declared index's own check.
+// Nothing already stored is touched. A topic whose counter is not built yet is
+// admitted, since boot builds the counter before the node serves.
+func storedBytesAdmission(store *anvilstorage.Storage, topic string, quota int64, inner func() error) func() error {
+	return func() error {
+		if err := inner(); err != nil {
+			return err
+		}
+		if quota <= 0 {
+			return nil
+		}
+		size, ok, err := store.TopicStoredSize(topic)
+		if err != nil {
+			return err
+		}
+		if ok && size.Bytes >= uint64(quota) {
+			return ErrDeclaredStorageFull
+		}
+		return nil
+	}
+}
+
+// DeclaredTopicQuotas reads each declared topic's stored size against quota. A
+// topic that cannot be read is reported as not counted.
+func DeclaredTopicQuotas(store *anvilstorage.Storage, managers []string, quota int64) []health.TopicQuota {
+	out := make([]health.TopicQuota, 0, len(managers))
+	for _, topic := range managers {
+		item := health.TopicQuota{Topic: topic, QuotaBytes: quota}
+		if store != nil {
+			if size, ok, err := store.TopicStoredSize(topic); err == nil && ok {
+				item.Counted, item.Outputs, item.Bytes = true, size.Outputs, size.Bytes
+			}
+		}
+		out = append(out, item)
+	}
+	return out
+}

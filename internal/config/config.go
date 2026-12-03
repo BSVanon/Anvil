@@ -98,7 +98,9 @@ type OverlayConfig struct {
 	// BuiltinTopics selects the canonical built-ins this node hosts.  The
 	// declaration loader still reserves all five names, including omitted ones.
 	BuiltinTopics []string `toml:"builtin_topics"`
-	// TopicMaxBytes is the maximum declared-index space for one topic.
+	// TopicMaxBytes caps one declared topic twice: its declared lookup index,
+	// and its stored outputs plus their BEEF. Past the stored-bytes cap, new
+	// admissions to that topic are refused and nothing is deleted.
 	TopicMaxBytes int64 `toml:"topic_max_bytes"`
 
 	// EnableGASPSync controls participation in canonical BRC-88
