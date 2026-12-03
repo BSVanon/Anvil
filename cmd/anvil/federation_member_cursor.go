@@ -119,30 +119,6 @@ func (r *memberCursorRemote) Commit(cursor memberSyncCursor) {
 	r.mu.Unlock()
 }
 
-type pageTrackingRemote struct {
-	gasp.Remote
-	mu       sync.Mutex
-	pageSize int
-}
-
-func (r *pageTrackingRemote) GetInitialResponse(ctx context.Context, request *gasp.InitialRequest) (*gasp.InitialResponse, error) {
-	response, err := r.Remote.GetInitialResponse(ctx, request)
-	r.mu.Lock()
-	if response == nil {
-		r.pageSize = 0
-	} else {
-		r.pageSize = len(response.UTXOList)
-	}
-	r.mu.Unlock()
-	return response, err
-}
-
-func (r *pageTrackingRemote) PageSize() int {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.pageSize
-}
-
 func syncMemberGASPPages(ctx context.Context, eng *engine.Engine, topic, peer, endpoint string, concurrency int, cursor memberSyncCursor, client util.HTTPClient, logger *slog.Logger, tracker *gaspstatus.Tracker, cursors memberSyncCursorStorage) (memberSyncCursor, error) {
 	logPrefix := "[GASP Sync of " + topic + " with " + peer + "]"
 	if tracker == nil {
