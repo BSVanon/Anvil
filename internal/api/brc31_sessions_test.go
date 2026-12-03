@@ -237,14 +237,20 @@ func TestBRC31AuthFetchAfterServerSessionRemoval(t *testing.T) {
 	}
 	srv.brc31Sessions.RemoveSession(session)
 
+	// go-sdk v1.7.10 re-handshakes once when the server drops the session, so
+	// the second request succeeds on a fresh session. The server's own refusal
+	// checked below proves the session really was gone.
 	second, secondErr := client.Fetch(context.Background(), "http://anvil.test/listMessages", options)
-	if second != nil {
-		defer second.Body.Close()
-		raw, _ := io.ReadAll(second.Body)
-		t.Fatalf("AuthFetch after server session removal unexpectedly returned status %d, error %v, body %s", second.StatusCode, secondErr, raw)
+	if secondErr != nil || second == nil {
+		t.Fatalf("AuthFetch after server session removal did not recover: response %v, error %v", second, secondErr)
 	}
-	if secondErr == nil {
-		t.Fatal("AuthFetch after server session removal returned neither a response nor an error")
+	defer second.Body.Close()
+	recovered, _ := io.ReadAll(second.Body)
+	if second.StatusCode != http.StatusOK {
+		t.Fatalf("AuthFetch after server session removal status = %d, want 200 after the re-handshake; body %s", second.StatusCode, recovered)
+	}
+	if _, err := srv.brc31Sessions.GetSession(identity); err != nil {
+		t.Fatalf("server holds no session for the client after the re-handshake: %v", err)
 	}
 	status, raw := capture.result()
 	var errorBody map[string]any
@@ -252,7 +258,6 @@ func TestBRC31AuthFetchAfterServerSessionRemoval(t *testing.T) {
 		t.Fatalf("underlying response body is not JSON: %v (%s)", err, raw)
 	}
 	if status != http.StatusUnauthorized || errorBody["code"] != "UNAUTHORIZED" {
-		t.Fatalf("underlying response = %d %#v, want 401 UNAUTHORIZED; AuthFetch error %v", status, errorBody, secondErr)
+		t.Fatalf("underlying response = %d %#v, want the server's 401 UNAUTHORIZED for the dropped session", status, errorBody)
 	}
-	t.Logf("AuthFetch after server session removal: no response; error %q; underlying response %d %s", secondErr, status, errorBody["code"])
 }
