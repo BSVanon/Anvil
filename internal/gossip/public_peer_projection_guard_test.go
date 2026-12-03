@@ -63,6 +63,38 @@ var raw = (*Manager).OperatorPeerList
 	}
 }
 
+func TestPublicPeerViewGuardAllowsOnlyDirectDoctorPeerCount(t *testing.T) {
+	const header = `package fixture
+type Manager struct{}
+func (*Manager) PeerCount() int { return 0 }
+func (*Manager) OperatorPeerList() []string { return nil }
+type Other struct{}
+func (*Other) PeerCount() int { return 0 }
+type Server struct{ manager *Manager }
+`
+	tests := []struct {
+		name, filename, body string
+		want                 int
+	}{
+		{"direct_doctor_count", "internal/api/admin_doctor.go", `func (s *Server) adminDoctorLocalResults() { _ = s.manager.PeerCount() }`, 0},
+		{"doctor_closure", "internal/api/admin_doctor.go", `func (s *Server) adminDoctorLocalResults() { _ = func() int { return s.manager.PeerCount() } }`, 1},
+		{"doctor_method_value", "internal/api/admin_doctor.go", `func (s *Server) adminDoctorLocalResults() { _ = s.manager.PeerCount }`, 1},
+		{"doctor_other_function", "internal/api/admin_doctor.go", `func (s *Server) adminDoctorOther() { _ = s.manager.PeerCount() }`, 1},
+		{"doctor_peer_list", "internal/api/admin_doctor.go", `func (s *Server) adminDoctorLocalResults() { _ = s.manager.OperatorPeerList() }`, 1},
+		{"other_file", "internal/api/status.go", `func (s *Server) adminDoctorLocalResults() { _ = s.manager.PeerCount() }`, 1},
+		{"other_receiver", "internal/api/admin_doctor.go", `func (s *Server) adminDoctorLocalResults() { var o *Other; _ = o.PeerCount() }`, 1},
+		{"shadowed_receiver", "internal/api/admin_doctor.go", `func (s *Server) adminDoctorLocalResults() { { s := &Other{}; _ = s.PeerCount() } }`, 1},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			violations := fixturePeerViewViolations(t, test.filename, header+test.body+"\n")
+			if len(violations) != test.want {
+				t.Fatalf("guard violations = %v, want %d", violations, test.want)
+			}
+		})
+	}
+}
+
 func TestPublicPeerViewGuardAllowsSharedOperatorViewCall(t *testing.T) {
 	const source = `package operatorview
 type Manager struct{}
@@ -142,6 +174,12 @@ func peerViewViolationsInFile(fset *token.FileSet, file *ast.File, info *types.I
 		if selector.Sel.Name == "PeerCount" && isConnectionEventPeerCount(info, selector) {
 			return true
 		}
+		// The operator-only doctor route reports the live peer count, a bare
+		// integer with no identities. Only a direct call there is allowed.
+		if selector.Sel.Name == "PeerCount" && isGossipManagerPeerCount(info, selector) &&
+			allowedDirectCall(fset, selector, parents, "internal/api/admin_doctor.go", "adminDoctorLocalResults") {
+			return true
+		}
 		if selector.Sel.Name == "OperatorPeerList" && allowedOperatorPeerList(fset, selector, parents) {
 			return true
 		}
@@ -193,6 +231,31 @@ func isOperatorViewFromManager(info *types.Info, selector *ast.SelectorExpr) boo
 	}
 	function, ok := info.Uses[selector.Sel].(*types.Func)
 	return ok && function.Pkg() != nil && function.Pkg().Path() == "github.com/BSVanon/Anvil/internal/operatorview"
+}
+
+// isGossipManagerPeerCount reports whether the selector resolves to the
+// method declared as gossip.(*Manager).PeerCount, so another type's PeerCount
+// can't use the doctor allowance.
+func isGossipManagerPeerCount(info *types.Info, selector *ast.SelectorExpr) bool {
+	selection := info.Selections[selector]
+	if selection == nil || selection.Kind() != types.MethodVal {
+		return false
+	}
+	method, ok := selection.Obj().(*types.Func)
+	if !ok || method.Name() != "PeerCount" {
+		return false
+	}
+	signature, ok := method.Type().(*types.Signature)
+	if !ok || signature.Recv() == nil {
+		return false
+	}
+	receiver := types.Unalias(signature.Recv().Type())
+	if pointer, ok := receiver.(*types.Pointer); ok {
+		receiver = types.Unalias(pointer.Elem())
+	}
+	named, ok := receiver.(*types.Named)
+	return ok && named.Obj().Name() == "Manager" && named.Obj().Pkg() != nil &&
+		named.Obj().Pkg().Path() == "github.com/BSVanon/Anvil/internal/gossip"
 }
 
 func isConnectionEventPeerCount(info *types.Info, selector *ast.SelectorExpr) bool {

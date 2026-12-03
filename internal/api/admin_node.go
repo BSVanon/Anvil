@@ -211,24 +211,3 @@ func decodeAdminUpgradePatch(w http.ResponseWriter, r *http.Request) (adminUpgra
 	}
 	return patch, nil
 }
-
-func (s *Server) handleAdminDoctor(w http.ResponseWriter, _ *http.Request) {
-	type check struct {
-		Name    string `json:"name"`
-		Healthy bool   `json:"healthy"`
-		Message string `json:"message,omitempty"`
-	}
-	checks := make([]check, 0, len(s.healthChecks))
-	healthy := true
-	for _, probe := range s.healthChecks {
-		message := probe.Check()
-		ok := message == ""
-		healthy = healthy && ok
-		checks = append(checks, check{Name: probe.Name, Healthy: ok, Message: message})
-	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"healthy": healthy, "checks": checks,
-		"config_warnings":  s.admin.recordedConfigWarnings(),
-		"runtime_warnings": s.admin.recordedRuntimeWarnings(),
-	})
-}

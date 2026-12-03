@@ -103,6 +103,18 @@ func UpdateDesired(dataDir string, enabled *bool, delay *int64, now time.Time) (
 	return current, nil
 }
 
+// ReadDaemonDesired observes the desired policy through the same anchored data
+// directory used by UpdateDesired, without taking the write lock or changing
+// state. It is safe for the unprivileged daemon doctor report.
+func ReadDaemonDesired(dataDir string, now time.Time) (Desired, string, error) {
+	dir, err := openDaemonDataDir(dataDir, os.Geteuid())
+	if err != nil {
+		return Desired{}, ReasonUnsafe, ErrUnsafeDataDirectory
+	}
+	defer dir.Close()
+	return readDesiredAt(dir, os.Geteuid(), SystemRootScope.UID, now)
+}
+
 func nextGeneration(current uint64) uint64 {
 	if current >= MaxGeneration {
 		return MaxGeneration

@@ -8,6 +8,7 @@ import (
 
 	"github.com/BSVanon/Anvil/internal/api"
 	"github.com/BSVanon/Anvil/internal/config"
+	"github.com/BSVanon/Anvil/internal/doctor"
 	"github.com/BSVanon/Anvil/internal/gateway"
 	anvilgossip "github.com/BSVanon/Anvil/internal/gossip"
 	"github.com/BSVanon/Anvil/internal/ordtrack"
@@ -134,7 +135,18 @@ func gatewayHandler(ctx context.Context, cfg *config.Config, srv *api.Server, lo
 	}()
 
 	router := &gateway.Router{API: srv.Handler(), Sites: sites, APIHost: cfg.Gateway.APIHost}
-	startGatewayTLS(cfg, policy, router, counters, gossipMgr, logger)
+	cache := startGatewayTLS(cfg, policy, router, counters, gossipMgr, logger)
+	srv.SetAdminDoctorSources(
+		func() []string { return allow.Snapshot().Domains() },
+		func(ctx context.Context, host string) doctor.CertificateState {
+			state := cache.SiteCertState(ctx, host)
+			return doctor.CertificateState{Present: state.Present, NotAfter: state.NotAfter, LastError: state.LastError}
+		},
+		func(ctx context.Context, host string) bool {
+			_, ok := resolver.Lookup(ctx, host, false)
+			return ok
+		},
+	)
 	return router
 }
 

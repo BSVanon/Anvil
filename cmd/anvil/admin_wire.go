@@ -6,6 +6,7 @@ import (
 	"github.com/BSVanon/Anvil/internal/api"
 	"github.com/BSVanon/Anvil/internal/config"
 	"github.com/BSVanon/Anvil/internal/config/settings"
+	"github.com/BSVanon/Anvil/internal/doctor"
 	"github.com/BSVanon/Anvil/internal/gateway"
 	"github.com/BSVanon/Anvil/internal/overlay/v3engine"
 	"github.com/BSVanon/Anvil/internal/updatepolicy"
@@ -54,5 +55,9 @@ func (rt *nodeRuntime) adminConfig() api.AdminConfig {
 		TopicReserved:        v3engine.ReservedTopicNames(),
 		TopicBoot:            rt.declaredBoot,
 		TopicsEnabled:        rt.cfg.Overlay.Enabled,
+		Doctor:               baseDoctorInputs(rt.cfg),
+		DoctorRefresh: func() []doctor.Result {
+			return doctorAutomaticResults(rt.cfg)
+		},
 	}
 }

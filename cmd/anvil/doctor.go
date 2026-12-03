@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/json"
-	"flag"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -13,31 +12,18 @@ import (
 )
 
 func cmdDoctor(args []string) {
-	fs := flag.NewFlagSet("doctor", flag.ExitOnError)
-	configPath := fs.String("config", defaultConfigPath(), "path to config file")
-	yes := fs.Bool("yes", false, "apply remediations without prompting (for scripts / automation)")
-	locksOnly := fs.Bool("locks-only", false, "only resolve orphan-lock contention; skip other checks; safe for systemd ExecStartPre")
-	noFix := fs.Bool("no-fix", false, "diagnostic-only mode (historical behavior; default is interactive fix)")
-	jsonOut := fs.Bool("json", false, "print machine-readable recorded warnings")
-
-	// Legacy aliases — silently accept for backward compat with v2.2.x scripts.
-	fixLegacy := fs.Bool("fix", false, "[alias] default behavior since v2.3.0")
-	fixLocksLegacy := fs.Bool("fix-locks-only", false, "[alias] equivalent to --locks-only since v2.3.0")
-	_ = fixLegacy // no-op; default is now fix-interactive
-	_ = fs.Parse(args)
-
-	// Collapse aliases
-	if *fixLocksLegacy {
-		*locksOnly = true
-	}
-
-	if *locksOnly {
+	options := parseDoctorOptions(args)
+	if options.locksOnly {
 		runLocksOnly()
 		return
 	}
-	if *jsonOut {
-		loadEnvFile(*configPath)
-		cfg, err := config.Load(*configPath)
+	if options.reportJSON {
+		printDoctorReportJSON(options.configPath)
+		return
+	}
+	if options.jsonOut {
+		loadEnvFile(options.configPath)
+		cfg, err := config.Load(options.configPath)
 		if err != nil {
 			fatal("config: " + err.Error())
 		}
@@ -48,15 +34,15 @@ func cmdDoctor(args []string) {
 	// Default mode since v2.3.0: fix-interactive. Operator gets y/N per
 	// finding unless they explicitly pass --no-fix OR they pass --yes
 	// (apply all).
-	fix := !*noFix
+	fix := !options.noFix
 
-	loadEnvFile(*configPath)
+	loadEnvFile(options.configPath)
 
 	fmt.Println("=== Anvil Doctor ===")
 	switch {
-	case *noFix:
+	case options.noFix:
 		fmt.Println("  mode: diagnose only")
-	case *yes:
+	case options.yes:
 		fmt.Println("  mode: diagnose + auto-fix (no prompts)")
 	default:
 		fmt.Println("  mode: diagnose + interactive fix (y/N per finding)")
@@ -65,22 +51,22 @@ func cmdDoctor(args []string) {
 
 	// ── 1. Config ──
 	section("Config")
-	cfg, err := config.Load(*configPath)
+	cfg, err := config.Load(options.configPath)
 	if err != nil {
 		fail("config load: %v", err)
 		issues++
 		fmt.Println("\nCannot proceed without valid config.")
 		os.Exit(1)
 	}
-	pass("config loaded from %s", *configPath)
+	pass("config loaded from %s", options.configPath)
 	doctorRemovedProofSchemeCheck(cfg)
 	doctorConfigWarnings(cfg)
 	issues += doctorDeclaredTopicCheck(cfg)
 
 	if cfg.Identity.WIF == "" {
 		// Check if the env file exists but wasn't loaded (e.g. permissions)
-		configDir := filepath.Dir(*configPath)
-		configBase := strings.TrimSuffix(filepath.Base(*configPath), filepath.Ext(*configPath))
+		configDir := filepath.Dir(options.configPath)
+		configBase := strings.TrimSuffix(filepath.Base(options.configPath), filepath.Ext(options.configPath))
 		envPath := filepath.Join(configDir, configBase+".env")
 		if _, err := os.Stat(envPath); err == nil {
 			fail("no identity WIF in environment, but env file exists at %s — check file permissions or run under systemd", envPath)
@@ -378,10 +364,10 @@ func cmdDoctor(args []string) {
 	}
 	// ── 8. Self-healing checks (orphans, crash loops, version skew) ──
 	section("Self-Healing Checks")
-	issues += runSelfHealingChecksWithAPI(cfg.Node.DataDir, apiURL, fix, *yes, apiAvailable)
+	issues += runSelfHealingChecksWithAPI(cfg.Node.DataDir, apiURL, fix, options.yes, apiAvailable)
 	// After self-healing, so root's unit record covers any drop-in it just wrote.
 	section("Automatic Updates")
-	issues += printDoctorAutomaticUpdateChecks(productionAutoUpdateDeps(), *yes)
+	issues += printDoctorAutomaticUpdateChecks(productionAutoUpdateDeps(), options.yes)
 
 	// ── Summary ──
 	fmt.Println()

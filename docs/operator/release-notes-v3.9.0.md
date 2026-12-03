@@ -2,7 +2,7 @@
 
 ## New
 
-- (DP1: structured /admin/doctor report, filled in when it merges)
+- The authenticated doctor route returns a typed, privacy-bounded result for every operator check with CLI parity.
 - Nodes can host declarative overlay topics from their data directory. The
   operator CLI and admin API install, list, check, remove, reindex, and prune
   declarations. A declaration has a SHA-256 fingerprint and is applied at

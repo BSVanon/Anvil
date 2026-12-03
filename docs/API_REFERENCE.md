@@ -456,6 +456,179 @@ The `withheld_sends` counters count per-item privacy refusals only; items that a
 public index never contains, and family-level refusals before items are loaded,
 are not counted.
 
+### `GET /admin/doctor` structured report (v3.9.0+)
+
+The authenticated doctor route preserves the existing `checks`,
+`config_warnings`, and `runtime_warnings` fields and adds a structured report:
+
+```json
+{
+  "healthy": true,
+  "checks": [],
+  "config_warnings": [],
+  "runtime_warnings": [],
+  "generated_at": "2026-12-02T12:00:00Z",
+  "results": [
+    {
+      "section": "gateway",
+      "id": "gateway.certificate",
+      "status": "ok",
+      "summary": "check passed",
+      "fields": {"host": "a.example", "present": true, "not_after": "2027-01-01T00:00:00Z"}
+    }
+  ]
+}
+```
+
+`healthy` is true exactly when no result is `fail` and no `warn` result mirrors
+a registered subsystem check. Other `warn`, `skipped`, and `root-only` results
+stay visible without making the report unhealthy. Results are sorted by
+`section`, `id`, and then their item field.
+Per-host and per-item checks repeat the stable ID and identify the item in
+`fields`. Fields are the closed, typed allowlist below; absent fields are not
+serialized. Structured result summaries and fields never include secrets,
+fingerprints, absolute paths, command lines, response bodies, raw errors, or
+URLs containing userinfo or a query string. The legacy `checks`,
+`config_warnings`, and `runtime_warnings` fields are unchanged from v3.8.0 and
+can include the operator's configured paths.
+
+`code` is omitted for an ordinary observation. A skipped result has exactly one
+of `not_applicable`, `not_configured`, or `unavailable`. `timeout` identifies a
+bounded observer that exhausted the report budget. If a collector supplies a
+field outside its ID's schema, the entire observation is replaced by a `warn`
+row with `code: "invalid_result"` and no fields. If a summary or field contains
+a configured secret (including its common hex, base64, URL, or SHA-256
+encoding), the entire observation is replaced the same way with
+`code: "redacted"`. Summaries are fixed strings selected from the result status;
+raw collector, response, error, and configuration text is never serialized.
+
+Field types are closed per ID. `present`, `enabled`, `accepted`, `configured`,
+`bound`, `compliant`, `matches_daemon`, and `stale` are booleans. Counts,
+heights, seconds, satoshis, byte sizes, and `omitted_count` are non-negative
+integers; `used_percent` is a non-negative JSON number. `host` is a normalized
+DNS name or address, while `seed` and `bsv.peer.host` contain only a normalized
+host and optional port (never a scheme, userinfo, path, query, or fragment).
+`a` and `aaaa` are arrays of normalized IP-address strings. `not_after` is an
+RFC 3339 UTC string. `matches_api_host` is the only nullable field. The enums
+are: `path_kind = data_dir|tx_folder`, `content.serving.mode = all|scoped|off`,
+`gateway.mode.mode = standard|gateway`, `gateway.content_scope.mode = site|any`,
+and `last_renewal_error` is the closed table below. Other string fields are
+bounded labels.
+
+Applicability is also closed: gateway-only rows (all `gateway.*` except
+`gateway.enabled` and `gateway.mode`, plus `dns.resolution`) are `not_applicable`
+on a standard node; wallet rows and the `wallet`/`invoices` directory rows are
+`not_applicable` when no wallet runs; payment rows are `not_configured` when no
+route is priced; member-sync rows are `not_applicable` without named peers;
+the three scoped-content detail rows are `not_applicable` outside `scoped`
+mode; and per-host/per-peer rows are `not_configured` when they have no item.
+An applicable observer that is absent is `unavailable`, never a manufactured
+warning or success. Root-owned rows remain `root-only` without an authenticated
+root observation.
+
+`anvil doctor --report-json` prints the same structured report model without
+running repairs. The older `anvil doctor --json` warning-only output is
+unchanged.
+
+| ID | Applicability | Fields | Status rule |
+|---|---|---|---|
+| `api.auth_token` | configuration is loaded | `present:boolean` | warn when no operator token is configured |
+| `api.cors` | the local API is running | — | warn when the status route does not answer CORS |
+| `api.reachable` | configuration is loaded | — | fail when the local API is unavailable |
+| `arc.policy` | ARC is enabled | `enabled:boolean` | warn when the enabled ARC policy is unavailable |
+| `automatic_update.desired_state` | the data directory is readable | — | fail for unsafe or invalid desired state |
+| `automatic_update.drop_ins` | a fresh authenticated root observation exists | — | root-only without a root observation |
+| `automatic_update.generation` | a fresh authenticated root observation exists | — | root-only without a root observation |
+| `automatic_update.node_agreement` | a fresh authenticated root observation exists | — | root-only without a root observation |
+| `automatic_update.observation` | a fresh authenticated root observation exists | — | root-only without a root observation |
+| `automatic_update.remediation` | a fresh authenticated root observation exists | — | root-only because it mutates root-owned state |
+| `automatic_update.trusted_key` | the running binary can load its trust anchors | — | fail when the compiled trusted key is unavailable |
+| `automatic_update.units` | a fresh authenticated root observation exists | — | root-only because systemd is outside daemon authority |
+| `binary.version_match` | a fresh authenticated root observation exists | `unit:string` | root-only because the installed binary is root-owned |
+| `brc121.journal` | BRC-121 is offered | — | fail for an unreadable, invalid, or full journal |
+| `brc121.offered` | payments are configured | `enabled:boolean` | warn when the authenticated offer cannot be checked |
+| `bsv.any_peer` | at least one BSV peer is configured | `count:integer` | fail when every configured peer is unresolved |
+| `bsv.peer` | a BSV peer is configured | `host:endpoint` | warn for an unresolved peer |
+| `config.declared_topic` | configuration is loaded | `item:string`, `code:string` | fail for each refused declaration |
+| `config.deprecated_proof_scheme` | configuration is loaded | `count:integer` | warn when removed proof settings remain |
+| `config.load` | always | — | fail when configuration cannot be loaded |
+| `config.warnings` | configuration is loaded | `count:integer` | warn when configuration has recorded warnings |
+| `content.origin_cap` | content runtime state is available | `count:integer` | warn when configured origins exceed the cap |
+| `content.scan_incomplete` | content runtime state is available | `count:integer` | warn when a content scan is incomplete |
+| `content.scoped_empty` | content serving mode is scoped | — | warn when scoped serving has no scope |
+| `content.serving` | configuration is loaded | `mode:string{all,scoped,off}` | ok for the configured serving mode |
+| `data_dir.envelopes` | configuration is loaded | `present:boolean` | fail when the directory is absent |
+| `data_dir.headers` | configuration is loaded | `present:boolean` | fail when the directory is absent |
+| `data_dir.invoices` | a wallet is configured | `present:boolean` | fail when the directory is absent |
+| `data_dir.overlay` | configuration is loaded | `present:boolean` | fail when the directory is absent |
+| `data_dir.owner` | the daemon account is available | `matches_daemon:boolean` | warn when ownership differs from the daemon user |
+| `data_dir.proofs` | configuration is loaded | `present:boolean` | fail when the directory is absent |
+| `data_dir.wallet` | a wallet is configured | `present:boolean` | fail when the directory is absent |
+| `disk.space` | the path is configured | `path_kind:string{data_dir,tx_folder}`, `total_bytes:integer`, `available_bytes:integer`, `used_percent:number` | warn when space cannot be inspected |
+| `dns.resolution` | a gateway DNS host is configured | `host:host`, `a:ip_array`, `aaaa:ip_array`, `cname:host`, `matches_api_host:boolean?`, `stale:boolean`, `omitted_count:integer` | warn on lookup failure or address mismatch |
+| `envelope.store` | the envelope store is configured | — | fail when the local envelope store does not answer |
+| `gateway.acme_dir_mode` | gateway mode is enabled and the cache exists | `compliant:boolean` | fail when the cache mode is not 0700 |
+| `gateway.acme_dir_owner` | gateway mode is enabled and the daemon account is available | `matches_daemon:boolean` | fail when the cache owner differs from the daemon user |
+| `gateway.acme_replication` | gateway mode is enabled | `count:integer` | warn when no allowed peer can replicate challenges |
+| `gateway.acme_tos` | gateway mode is enabled | `accepted:boolean` | warn until ACME terms are accepted |
+| `gateway.allowed_peers` | gateway mode is enabled | `count:integer` | warn when a gateway has no allowed peers |
+| `gateway.certificate` | gateway mode and a host are configured | `host:host`, `present:boolean`, `not_after:timestamp`, `last_renewal_error:string{authorization,configuration,connection,dns,rate_limited,storage,timeout,unknown}` | warn when absent or renewal failed; fail when expired |
+| `gateway.content_scope` | gateway mode is enabled | `mode:string{site,any}` | warn for an unrestricted gateway scope |
+| `gateway.default_header_fallback` | gateway mode is enabled | `present:boolean` | warn when a closed gateway retains the public fallback |
+| `gateway.enabled` | configuration is loaded | `enabled:boolean` | ok for the configured state |
+| `gateway.mode` | configuration is loaded | `mode:string{standard,gateway}` | ok for the configured node mode |
+| `gateway.named_peers` | gateway mode is enabled | `count:integer` | warn when a gateway has no named overlay peers |
+| `gateway.ordfs_txt` | gateway mode and a domain site are configured | `host:host` | warn when a site has no usable ORDFS TXT record |
+| `gateway.port_443` | gateway mode is enabled | `configured:boolean`, `bound:boolean` | fail when configured but unbound |
+| `gateway.port_80` | gateway mode is enabled | `configured:boolean`, `bound:boolean` | fail when configured but unbound |
+| `gateway.public_url` | gateway mode is enabled | `present:boolean` | warn when a closed gateway publishes a URL |
+| `gateway.sites_file` | gateway mode is enabled | `count:integer` | warn when the live site set is unavailable |
+| `headers.checkpoint` | the header store is configured | — | fail when checkpoint integrity is damaged |
+| `headers.height` | the header store is configured | `height:integer` | ok when the local header height is readable |
+| `headers.prev_hash_mismatch` | the header store is configured | — | fail when linkage damage is detected |
+| `headers.rules_damage` | the header store is configured | — | fail when stored headers violate enforced rules |
+| `headers.rules_enforced` | configuration is loaded | `enabled:boolean` | warn when header rules are not enforced |
+| `headers.sync_lag` | the header store is configured | `seconds:integer` | warn above 1800 seconds |
+| `identity.wif` | configuration is loaded | `present:boolean` | warn when identity material is not configured |
+| `mempool.monitor` | a mempool monitor is configured | — | warn only when the configured monitor is disconnected |
+| `mesh.live_peers` | mesh runtime state is available | `count:integer` | warn at zero when seeds are configured |
+| `mesh.seed` | a mesh seed is configured | `seed:endpoint` | warn when a bounded seed probe fails |
+| `mesh.seed_scheme` | configuration is loaded | `count:integer` | warn for non-wss seeds on a standard node |
+| `mesh.seeds` | configuration is loaded | `count:integer` | warn when no seeds are configured |
+| `overlay.lookup_notify` | overlay runtime state is available | `count:integer` | warn for recent errors; fail when sustained |
+| `overlay.member_peer` | named peers are configured | — | warn for a refused or unhealthy member peer |
+| `overlay.member_sync` | named peers are configured | — | warn when named-peer synchronization is unhealthy |
+| `payment_paths.arc_enabled` | payments are configured | `enabled:boolean` | warn when priced paths are configured without ARC |
+| `payment_paths.discovery` | payments are configured | `present:boolean` | warn when priced paths are not published |
+| `process.orphan` | a fresh authenticated root observation exists | — | root-only because process inspection and signaling are outside daemon authority |
+| `spv.invalid` | the proof validator is configured | `count:integer` | warn when invalid proofs were observed |
+| `spv.proofs_stored` | the proof store is configured | `count:integer` | ok when the proof count is readable |
+| `status.warning` | local runtime warnings are observable | `item:string` | one warn row per current warning; one ok row when none |
+| `systemd.crash_loop` | a fresh authenticated root observation exists | `unit:string` | root-only because systemd is outside daemon authority |
+| `systemd.private_tmp` | a fresh authenticated root observation exists | `unit:string` | root-only because unit inspection is outside daemon authority |
+| `systemd.service_active` | a fresh authenticated root observation exists | `unit:string` | root-only because systemd is outside daemon authority |
+| `version.latest_release` | the release observer is configured | `version:string` | warn when the cached release check fails or an update exists |
+| `version.running` | configuration is loaded | `version:string` | ok for the compiled version |
+| `wallet.balance` | a wallet is configured | `satoshis:integer` | warn at zero balance |
+| `wallet.outputs` | a wallet is configured | `count:integer` | ok when the output count is readable |
+| `wallet.responding` | a wallet is configured | — | warn when wallet state is unavailable |
+| `whatsonchain.chain_info` | the chain-info observer is configured | — | warn when the bounded chain-info probe fails |
+| `x402.discovery` | payments are configured | `enabled:boolean`, `present:boolean` | fail when enabled paid routes are absent from discovery |
+
+`gateway.certificate.last_renewal_error` is a stable code from this closed set
+(stable from v3.9.0); any unrecognized error maps to `unknown`:
+
+| Code | Meaning |
+|---|---|
+| `authorization` | The CA refused authorization or a challenge. |
+| `configuration` | Local ACME configuration prevents renewal. |
+| `connection` | The CA connection or TLS exchange failed. |
+| `dns` | Required DNS data could not be resolved. |
+| `rate_limited` | The CA applied an issuance rate limit. |
+| `storage` | Certificate state could not be read or written. |
+| `timeout` | Renewal exceeded its bounded deadline. |
+| `unknown` | An error outside the stable set occurred. |
+
 ## Other
 
 | Endpoint | Method | Auth | Description |

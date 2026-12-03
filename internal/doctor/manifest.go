@@ -1,0 +1,181 @@
+package doctor
+
+// FieldType is the JSON representation accepted for one result field.
+type FieldType string
+
+const (
+	FieldBool      FieldType = "boolean"
+	FieldInteger   FieldType = "integer"
+	FieldNumber    FieldType = "number"
+	FieldString    FieldType = "string"
+	FieldHost      FieldType = "host"
+	FieldEndpoint  FieldType = "endpoint"
+	FieldIPArray   FieldType = "ip_array"
+	FieldTimestamp FieldType = "timestamp"
+)
+
+// FieldSchema is the complete public JSON contract for one optional field.
+// Nullable is distinct from omission. Enum is empty for an unrestricted type.
+type FieldSchema struct {
+	Name     string
+	Type     FieldType
+	Nullable bool
+	Enum     []string
+}
+
+// Definition is the executable contract for one stable check family. The
+// collector uses FallbackCode when no observer supplied a result, and the
+// boundary validates Fields and ReasonCodes before serialization.
+type Definition struct {
+	Section       string
+	ID            string
+	Applicability string
+	StatusRule    string
+	RootOnly      bool
+	FallbackCode  Code
+	Fields        []FieldSchema
+	ReasonCodes   []Code
+}
+
+var standardReasonCodes = []Code{
+	CodeNotApplicable, CodeNotConfigured, CodeUnavailable,
+	CodeTimeout, CodeInvalidResult, CodeRedacted,
+}
+
+func boolField(name string) FieldSchema     { return FieldSchema{Name: name, Type: FieldBool} }
+func intField(name string) FieldSchema      { return FieldSchema{Name: name, Type: FieldInteger} }
+func numberField(name string) FieldSchema   { return FieldSchema{Name: name, Type: FieldNumber} }
+func stringField(name string) FieldSchema   { return FieldSchema{Name: name, Type: FieldString} }
+func hostField(name string) FieldSchema     { return FieldSchema{Name: name, Type: FieldHost} }
+func endpointField(name string) FieldSchema { return FieldSchema{Name: name, Type: FieldEndpoint} }
+func ipArrayField(name string) FieldSchema  { return FieldSchema{Name: name, Type: FieldIPArray} }
+func timeField(name string) FieldSchema     { return FieldSchema{Name: name, Type: FieldTimestamp} }
+func enumField(name string, values ...string) FieldSchema {
+	return FieldSchema{Name: name, Type: FieldString, Enum: values}
+}
+func nullableBoolField(name string) FieldSchema {
+	return FieldSchema{Name: name, Type: FieldBool, Nullable: true}
+}
+
+func check(section, id, applicability, rule string, fields ...FieldSchema) Definition {
+	return Definition{
+		Section: section, ID: id, Applicability: applicability, StatusRule: rule,
+		FallbackCode: CodeUnavailable, Fields: fields,
+		ReasonCodes: append([]Code(nil), standardReasonCodes...),
+	}
+}
+
+func rootCheck(section, id, rule string, fields ...FieldSchema) Definition {
+	def := check(section, id, "a fresh authenticated root observation exists", rule, fields...)
+	def.RootOnly = true
+	return def
+}
+
+var manifest = []Definition{
+	check("api", "api.auth_token", "configuration is loaded", "warn when no operator token is configured", boolField("present")),
+	check("api", "api.cors", "the local API is running", "warn when the status route does not answer CORS"),
+	check("api", "api.reachable", "configuration is loaded", "fail when the local API is unavailable"),
+	check("arc", "arc.policy", "ARC is enabled", "warn when the enabled ARC policy is unavailable", boolField("enabled")),
+	check("automatic_update", "automatic_update.desired_state", "the data directory is readable", "fail for unsafe or invalid desired state"),
+	rootCheck("automatic_update", "automatic_update.drop_ins", "root-only without a root observation"),
+	rootCheck("automatic_update", "automatic_update.generation", "root-only without a root observation"),
+	rootCheck("automatic_update", "automatic_update.node_agreement", "root-only without a root observation"),
+	rootCheck("automatic_update", "automatic_update.observation", "root-only without a root observation"),
+	rootCheck("automatic_update", "automatic_update.remediation", "root-only because it mutates root-owned state"),
+	check("automatic_update", "automatic_update.trusted_key", "the running binary can load its trust anchors", "fail when the compiled trusted key is unavailable"),
+	rootCheck("automatic_update", "automatic_update.units", "root-only because systemd is outside daemon authority"),
+	rootCheck("binary", "binary.version_match", "root-only because the installed binary is root-owned", stringField("unit")),
+	check("brc121", "brc121.journal", "BRC-121 is offered", "fail for an unreadable, invalid, or full journal"),
+	check("brc121", "brc121.offered", "payments are configured", "warn when the authenticated offer cannot be checked", boolField("enabled")),
+	check("bsv", "bsv.any_peer", "at least one BSV peer is configured", "fail when every configured peer is unresolved", intField("count")),
+	check("bsv", "bsv.peer", "a BSV peer is configured", "warn for an unresolved peer", endpointField("host")),
+	check("config", "config.declared_topic", "configuration is loaded", "fail for each refused declaration", stringField("item"), stringField("code")),
+	check("config", "config.deprecated_proof_scheme", "configuration is loaded", "warn when removed proof settings remain", intField("count")),
+	check("config", "config.load", "always", "fail when configuration cannot be loaded"),
+	check("config", "config.warnings", "configuration is loaded", "warn when configuration has recorded warnings", intField("count")),
+	check("content", "content.origin_cap", "content runtime state is available", "warn when configured origins exceed the cap", intField("count")),
+	check("content", "content.scan_incomplete", "content runtime state is available", "warn when a content scan is incomplete", intField("count")),
+	check("content", "content.scoped_empty", "content serving mode is scoped", "warn when scoped serving has no scope"),
+	check("content", "content.serving", "configuration is loaded", "ok for the configured serving mode", enumField("mode", "all", "scoped", "off")),
+	check("data_dir", "data_dir.envelopes", "configuration is loaded", "fail when the directory is absent", boolField("present")),
+	check("data_dir", "data_dir.headers", "configuration is loaded", "fail when the directory is absent", boolField("present")),
+	check("data_dir", "data_dir.invoices", "a wallet is configured", "fail when the directory is absent", boolField("present")),
+	check("data_dir", "data_dir.overlay", "configuration is loaded", "fail when the directory is absent", boolField("present")),
+	check("data_dir", "data_dir.owner", "the daemon account is available", "warn when ownership differs from the daemon user", boolField("matches_daemon")),
+	check("data_dir", "data_dir.proofs", "configuration is loaded", "fail when the directory is absent", boolField("present")),
+	check("data_dir", "data_dir.wallet", "a wallet is configured", "fail when the directory is absent", boolField("present")),
+	check("disk", "disk.space", "the path is configured", "warn when space cannot be inspected", enumField("path_kind", "data_dir", "tx_folder"), intField("total_bytes"), intField("available_bytes"), numberField("used_percent")),
+	check("dns", "dns.resolution", "a gateway DNS host is configured", "warn on lookup failure or address mismatch", hostField("host"), ipArrayField("a"), ipArrayField("aaaa"), hostField("cname"), nullableBoolField("matches_api_host"), boolField("stale"), intField("omitted_count")),
+	check("envelope", "envelope.store", "the envelope store is configured", "fail when the local envelope store does not answer"),
+	check("gateway", "gateway.acme_dir_mode", "gateway mode is enabled and the cache exists", "fail when the cache mode is not 0700", boolField("compliant")),
+	check("gateway", "gateway.acme_dir_owner", "gateway mode is enabled and the daemon account is available", "fail when the cache owner differs from the daemon user", boolField("matches_daemon")),
+	check("gateway", "gateway.acme_replication", "gateway mode is enabled", "warn when no allowed peer can replicate challenges", intField("count")),
+	check("gateway", "gateway.acme_tos", "gateway mode is enabled", "warn until ACME terms are accepted", boolField("accepted")),
+	check("gateway", "gateway.allowed_peers", "gateway mode is enabled", "warn when a gateway has no allowed peers", intField("count")),
+	check("gateway", "gateway.certificate", "gateway mode and a host are configured", "warn when absent or renewal failed; fail when expired", hostField("host"), boolField("present"), timeField("not_after"), enumField("last_renewal_error", RenewalErrorCodes...)),
+	check("gateway", "gateway.content_scope", "gateway mode is enabled", "warn for an unrestricted gateway scope", enumField("mode", "site", "any")),
+	check("gateway", "gateway.default_header_fallback", "gateway mode is enabled", "warn when a closed gateway retains the public fallback", boolField("present")),
+	check("gateway", "gateway.enabled", "configuration is loaded", "ok for the configured state", boolField("enabled")),
+	check("gateway", "gateway.mode", "configuration is loaded", "ok for the configured node mode", enumField("mode", "standard", "gateway")),
+	check("gateway", "gateway.named_peers", "gateway mode is enabled", "warn when a gateway has no named overlay peers", intField("count")),
+	check("gateway", "gateway.ordfs_txt", "gateway mode and a domain site are configured", "warn when a site has no usable ORDFS TXT record", hostField("host")),
+	check("gateway", "gateway.port_443", "gateway mode is enabled", "fail when configured but unbound", boolField("configured"), boolField("bound")),
+	check("gateway", "gateway.port_80", "gateway mode is enabled", "fail when configured but unbound", boolField("configured"), boolField("bound")),
+	check("gateway", "gateway.public_url", "gateway mode is enabled", "warn when a closed gateway publishes a URL", boolField("present")),
+	check("gateway", "gateway.sites_file", "gateway mode is enabled", "warn when the live site set is unavailable", intField("count")),
+	check("headers", "headers.checkpoint", "the header store is configured", "fail when checkpoint integrity is damaged"),
+	check("headers", "headers.height", "the header store is configured", "ok when the local header height is readable", intField("height")),
+	check("headers", "headers.prev_hash_mismatch", "the header store is configured", "fail when linkage damage is detected"),
+	check("headers", "headers.rules_damage", "the header store is configured", "fail when stored headers violate enforced rules"),
+	check("headers", "headers.rules_enforced", "configuration is loaded", "warn when header rules are not enforced", boolField("enabled")),
+	check("headers", "headers.sync_lag", "the header store is configured", "warn above 1800 seconds", intField("seconds")),
+	check("identity", "identity.wif", "configuration is loaded", "warn when identity material is not configured", boolField("present")),
+	check("mempool", "mempool.monitor", "a mempool monitor is configured", "warn only when the configured monitor is disconnected"),
+	check("mesh", "mesh.live_peers", "mesh runtime state is available", "warn at zero when seeds are configured", intField("count")),
+	check("mesh", "mesh.seed", "a mesh seed is configured", "warn when a bounded seed probe fails", endpointField("seed")),
+	check("mesh", "mesh.seed_scheme", "configuration is loaded", "warn for non-wss seeds on a standard node", intField("count")),
+	check("mesh", "mesh.seeds", "configuration is loaded", "warn when no seeds are configured", intField("count")),
+	check("overlay", "overlay.lookup_notify", "overlay runtime state is available", "warn for recent errors; fail when sustained", intField("count")),
+	check("overlay", "overlay.member_peer", "named peers are configured", "warn for a refused or unhealthy member peer"),
+	check("overlay", "overlay.member_sync", "named peers are configured", "warn when named-peer synchronization is unhealthy"),
+	check("payment_paths", "payment_paths.arc_enabled", "payments are configured", "warn when priced paths are configured without ARC", boolField("enabled")),
+	check("payment_paths", "payment_paths.discovery", "payments are configured", "warn when priced paths are not published", boolField("present")),
+	rootCheck("process", "process.orphan", "root-only because process inspection and signaling are outside daemon authority"),
+	check("spv", "spv.invalid", "the proof validator is configured", "warn when invalid proofs were observed", intField("count")),
+	check("spv", "spv.proofs_stored", "the proof store is configured", "ok when the proof count is readable", intField("count")),
+	check("status", "status.warning", "local runtime warnings are observable", "one warn row per current warning; one ok row when none", stringField("item")),
+	rootCheck("systemd", "systemd.crash_loop", "root-only because systemd is outside daemon authority", stringField("unit")),
+	rootCheck("systemd", "systemd.private_tmp", "root-only because unit inspection is outside daemon authority", stringField("unit")),
+	rootCheck("systemd", "systemd.service_active", "root-only because systemd is outside daemon authority", stringField("unit")),
+	check("version", "version.latest_release", "the release observer is configured", "warn when the cached release check fails or an update exists", stringField("version")),
+	check("version", "version.running", "configuration is loaded", "ok for the compiled version", stringField("version")),
+	check("wallet", "wallet.balance", "a wallet is configured", "warn at zero balance", intField("satoshis")),
+	check("wallet", "wallet.outputs", "a wallet is configured", "ok when the output count is readable", intField("count")),
+	check("wallet", "wallet.responding", "a wallet is configured", "warn when wallet state is unavailable"),
+	check("whatsonchain", "whatsonchain.chain_info", "the chain-info observer is configured", "warn when the bounded chain-info probe fails"),
+	check("x402", "x402.discovery", "payments are configured", "fail when enabled paid routes are absent from discovery", boolField("enabled"), boolField("present")),
+}
+
+// Manifest returns a defensive copy of the registry iterated by both report
+// surfaces.
+func Manifest() []Definition {
+	result := make([]Definition, len(manifest))
+	copy(result, manifest)
+	for i := range result {
+		result[i].Fields = append([]FieldSchema(nil), result[i].Fields...)
+		for field := range result[i].Fields {
+			result[i].Fields[field].Enum = append([]string(nil), result[i].Fields[field].Enum...)
+		}
+		result[i].ReasonCodes = append([]Code(nil), result[i].ReasonCodes...)
+	}
+	return result
+}
+
+func definition(id string) (Definition, bool) {
+	for _, item := range manifest {
+		if item.ID == id {
+			return item, true
+		}
+	}
+	return Definition{}, false
+}

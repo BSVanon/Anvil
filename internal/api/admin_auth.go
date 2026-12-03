@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 
 	"github.com/BSVanon/Anvil/internal/config/settings"
+	"github.com/BSVanon/Anvil/internal/doctor"
 	"github.com/BSVanon/Anvil/internal/overlay/declared/operations"
 	"github.com/BSVanon/Anvil/internal/sitesfile"
 	"github.com/bsv-blockchain/go-bsv-middleware/pkg/middleware"
@@ -39,6 +40,9 @@ type AdminConfig struct {
 	TopicReserved         []string
 	TopicBoot             operations.State
 	TopicsEnabled         bool
+	Doctor                doctor.Inputs
+	DoctorLocalResults    func(context.Context) []doctor.Result
+	DoctorRefresh         func() []doctor.Result
 }
 
 type operatorKeySnapshot struct {
@@ -65,10 +69,23 @@ type adminState struct {
 	reloadMu        sync.RWMutex
 	siteReload      func()
 	pinStatus       func(context.Context, sitesfile.Entry) (string, string)
+	doctorMu        sync.RWMutex
+	doctorHosts     func() []string
+	doctorCertState doctor.CertificateStateFunc
+	doctorTXTLookup func(context.Context, string) bool
 }
 
 func newAdminState(cfg AdminConfig) *adminState {
 	cfg.Warnings = append([]string(nil), cfg.Warnings...)
+	if cfg.Doctor.DNSCache == nil {
+		cfg.Doctor.DNSCache = doctor.NewDNSCache()
+	}
+	if cfg.Doctor.CertificateCache == nil {
+		cfg.Doctor.CertificateCache = doctor.NewCertificateCache()
+	}
+	if cfg.Doctor.ExternalCache == nil {
+		cfg.Doctor.ExternalCache = doctor.NewExternalCache()
+	}
 	a := &adminState{
 		cfg: cfg, configWarnings: append([]string(nil), cfg.Warnings...),
 		txWriteSlot: make(chan struct{}, 1),

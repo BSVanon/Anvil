@@ -34,7 +34,7 @@ import (
 // that case the cache is built with no outbound sender and no inbound
 // hook, which NewCache already treats the same as an empty
 // [mesh] allowed_peers: replication is simply off.
-func startGatewayTLS(cfg *config.Config, policy *gateway.Policy, router *gateway.Router, counters *gateway.Counters, gossipMgr *anvilgossip.Manager, logger *slog.Logger) {
+func startGatewayTLS(cfg *config.Config, policy *gateway.Policy, router *gateway.Router, counters *gateway.Counters, gossipMgr *anvilgossip.Manager, logger *slog.Logger) *gateway.Cache {
 	var send gateway.ACMEPeerSender
 	if gossipMgr != nil {
 		send = gossipMgr.BroadcastACMEChallenge
@@ -76,6 +76,7 @@ func startGatewayTLS(cfg *config.Config, policy *gateway.Policy, router *gateway
 			logger.Error("gateway HTTP listener stopped", "addr", cfg.Gateway.HTTPListen, "error", err)
 		}
 	}()
+	return cache
 }
 
 func gatewayTLSRouter(cfg *config.Config, base *gateway.Router, gossipMgr *anvilgossip.Manager) *gateway.Router {

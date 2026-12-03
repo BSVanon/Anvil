@@ -50,9 +50,6 @@ func TestAdminReadRoutesMatchTheirCLIDataProviders(t *testing.T) {
 		{"/admin/sites", "anvil gateway site list", sitesData},
 		{"/admin/peers", "anvil gateway peer list", peersData},
 		{"/admin/upgrade", "anvil upgrade auto status --json", upgrade},
-		{"/admin/doctor", "anvil doctor --no-fix", map[string]any{
-			"healthy": true, "checks": []any{}, "config_warnings": []any{"warning"}, "runtime_warnings": []any{},
-		}},
 	}
 	for _, test := range tests {
 		t.Run(test.cli, func(t *testing.T) {
