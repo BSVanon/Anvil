@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/BSVanon/Anvil/internal/config"
 	"github.com/BSVanon/Anvil/internal/updatepolicy"
 )
 
@@ -63,6 +64,36 @@ func TestDeployInstallsUnitsBeforeWritingPolicy(t *testing.T) {
 	}
 	if desired := onlyDesiredPolicy(t, deps); desired.Enabled {
 		t.Fatalf("desired after refused off=%+v", desired)
+	}
+}
+
+func TestFreshDeployInstallsSchedulerAndRecordsOffPolicy(t *testing.T) {
+	deps, _, _ := automaticTestDeps(t)
+	dataDir := filepath.Join(deps.scope.Path, "data")
+	plans := []deployPlan{{dataDir: dataDir, unitPath: filepath.Join(deps.paths.systemdDir, "anvil-a.service")}}
+	deps.systemctl = enabledTimerSystemctl
+	if err := configureDeployAutomaticUpdatesWith(deps, plans, false); err != nil {
+		t.Fatal(err)
+	}
+	if healthy, err := automaticUnitsHealthy(deps); err != nil || !healthy {
+		t.Fatalf("units healthy=%v err=%v", healthy, err)
+	}
+	if desired := onlyDesiredPolicy(t, deps); desired.Enabled {
+		t.Fatalf("fresh deploy desired=%+v", desired)
+	}
+	if judgments, err := judgeNodeUnits(deps); err != nil || len(judgments) != 1 || judgments[0].Reason != "" {
+		t.Fatalf("judgments=%+v err=%v", judgments, err)
+	}
+	if _, err := enableAutomaticUpdates(defaultAutoUpdateDelay, deps); err != nil {
+		t.Fatalf("auto on: %v", err)
+	}
+	previous := autoUpdateDepsProvider
+	autoUpdateDepsProvider = func() autoUpdateDeps { return deps }
+	t.Cleanup(func() { autoUpdateDepsProvider = previous })
+	runtime := &nodeRuntime{cfg: &config.Config{Node: config.NodeConfig{DataDir: dataDir}}}
+	enabled := false
+	if _, err := runtime.adminConfig().UpgradePatch(&enabled, nil); err != nil {
+		t.Fatalf("PATCH /admin/upgrade: %v", err)
 	}
 }
 

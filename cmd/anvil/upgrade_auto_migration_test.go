@@ -67,6 +67,35 @@ func TestAutomaticUpdateMigration(t *testing.T) {
 	})
 }
 
+func TestV380SchedulerServiceNeedsNoRewriteDuringUpgradeOrDoctor(t *testing.T) {
+	deps, _, _ := automaticTestDeps(t)
+	service := strings.Replace(renderAutoService(), "CapabilityBoundingSet=\n", "", 1)
+	servicePath := filepath.Join(deps.paths.systemdDir, autoServiceName)
+	if err := os.WriteFile(servicePath, []byte(service), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(deps.paths.systemdDir, autoTimerName), []byte(renderAutoTimer()), 0644); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.Stat(servicePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deps.systemctl = enabledTimerSystemctl
+	if err := migrateAutomaticUpdates(deps, nil); err != nil {
+		t.Fatalf("upgrade migration: %v", err)
+	}
+	for _, check := range doctorAutomaticUpdateRemediation(deps) {
+		if !check.Healthy && !check.Notice {
+			t.Fatalf("doctor remediation: %+v", check)
+		}
+	}
+	after, err := os.Stat(servicePath)
+	if err != nil || !os.SameFile(before, after) {
+		t.Fatalf("scheduler service was rewritten: before=%v after=%v err=%v", before, after, err)
+	}
+}
+
 func TestReupgradeUsesLegacyOnStateAfterRollback(t *testing.T) {
 	deps, _, now := automaticTestDeps(t)
 	targets, _, _ := scanRootAutoServiceTargets(deps)
@@ -277,4 +306,28 @@ func onlyDesiredPolicy(t *testing.T, deps autoUpdateDeps) updatepolicy.Desired {
 		t.Fatalf("candidates=%+v reasons=%v", candidates, reasons)
 	}
 	return candidates[0].Desired
+}
+
+// The notice for a node with no desired state names the policy written for
+// it: a v3.8.0 box whose timer was on keeps on, so it must not say off.
+func TestMigrationNoticeNamesThePolicyWritten(t *testing.T) {
+	deps, _, _ := automaticTestDeps(t)
+	writeLegacyAutomaticUnits(t, deps, 48*time.Hour)
+	deps.systemctl = enabledTimerSystemctl
+	report, err := migrateAutomaticUpdatesReport(deps, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := missingDesiredMessage(report.Missing, report.MissingPolicy), "nodes with no desired state were written as on with a 48h release delay: anvil-a"; got != want {
+		t.Fatalf("message=%q want %q", got, want)
+	}
+
+	deps, _, _ = automaticTestDeps(t)
+	report, err = migrateAutomaticUpdatesReport(deps, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := missingDesiredMessage(report.Missing, report.MissingPolicy), "nodes with no desired state were written as off: anvil-a"; got != want {
+		t.Fatalf("message=%q want %q", got, want)
+	}
 }

@@ -32,11 +32,14 @@
   later removes marked scheduler units, re-upgrade writes every recognized node
   off newer than existing policy, including nodes deployed while rolled back.
   An unmarked fresh partial install still preserves valid policy.
-- Root recognizes node and scheduler units only when their complete effective
-  identity, commands, capability set, and sandbox match a rendered release
-  shape. Unit snapshots, staging writes, and daemon-readable records now fail
-  closed across mid-check changes, links, unreadable inputs, and untrusted
-  message text.
+- Root recognizes node units only when their complete effective identity,
+  commands, capability set, and sandbox match a rendered release shape. The
+  scheduler service runs as root with root's full authority, as before v3.9.0;
+  a capability bounding set on it is not judged, since it can only remove
+  authority. An added command, identity, environment, filesystem, mount, or
+  ambient-capability authority still makes it unrecognized. Unit snapshots,
+  staging writes, and daemon-readable records now fail closed across mid-check
+  changes, links, unreadable inputs, and untrusted message text.
 - The new binary's `doctor --yes` repairs historical node unit files before
   automatic-update recognition, independent of the deploy install directory,
   then reloads systemd. The loaded unit is recognized immediately; the running

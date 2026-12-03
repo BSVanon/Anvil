@@ -37,7 +37,7 @@ func TestPartialAutoOnThenDoctorKeepsOperatorChoiceAndNamesMissingNode(t *testin
 	operatorChoice := candidates[0].Desired
 
 	checks := doctorAutomaticUpdateRemediation(deps)
-	if len(checks) != 1 || !checks[0].Notice || checks[0].Message != missingDesiredMessage([]string{"anvil-b"}) {
+	if len(checks) != 1 || !checks[0].Notice || checks[0].Message != missingDesiredMessage([]string{"anvil-b"}, updatepolicy.Desired{}) {
 		t.Fatalf("remediation checks=%+v", checks)
 	}
 	candidates, reasons = readAutomaticPolicies(deps)

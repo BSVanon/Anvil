@@ -43,8 +43,9 @@ func migrateAutomaticUpdates(deps autoUpdateDeps, legacyDelay *time.Duration) er
 // nodes that had no desired state, and whether the operator's off choice was
 // recorded because an older release had removed the scheduler units.
 type migrationReport struct {
-	Missing     []string
-	RecordedOff bool
+	Missing       []string
+	MissingPolicy updatepolicy.Desired // what was written for each node in Missing
+	RecordedOff   bool
 }
 
 // migrateAutomaticUpdatesReport brings every recognized node to a desired
@@ -159,6 +160,7 @@ func writeMigrationPolicy(deps autoUpdateDeps, targets []autoServiceTarget, reas
 		}
 		if missing {
 			report.Missing = append(report.Missing, target.Service)
+			report.MissingPolicy = desired
 		}
 	}
 	return nil
@@ -200,8 +202,14 @@ func olderThanValid(candidates []autoPolicyCandidate) (int64, bool) {
 	return oldest - 1, true
 }
 
-func missingDesiredMessage(services []string) string {
-	return "nodes with no desired state were written as off: " + strings.Join(services, ", ")
+// missingDesiredMessage names the nodes that had no desired state and the
+// policy written for them, which is on when an earlier release's on was kept.
+func missingDesiredMessage(services []string, written updatepolicy.Desired) string {
+	state := "off"
+	if written.Enabled {
+		state = "on with a " + formatAutoDelay(time.Duration(written.DelaySeconds)*time.Second) + " release delay"
+	}
+	return "nodes with no desired state were written as " + state + ": " + strings.Join(services, ", ")
 }
 
 // legacyAutomaticPolicy reports the previous release's policy and whether it
@@ -234,20 +242,14 @@ func legacyServiceDelay(raw []byte) (time.Duration, bool) {
 	match := serviceDelayPattern.FindSubmatch(raw)
 	if len(match) == 2 {
 		if parsed, err := time.ParseDuration(string(match[1])); err == nil && validateAutoDelay(parsed) == nil {
-			for _, rendered := range []string{renderAutoService(), previousAutoServiceShape()} {
-				if string(raw) == strings.Replace(rendered, "upgrade auto run --policy=desired", "upgrade auto run --delay "+formatAutoDelay(parsed), 1) {
-					return parsed, true
-				}
+			if string(raw) == strings.Replace(renderAutoService(), "upgrade auto run --policy=desired", "upgrade auto run --delay "+formatAutoDelay(parsed), 1) {
+				return parsed, true
 			}
 		}
 	}
 	return defaultAutoUpdateDelay, false
 }
 
-func previousAutoServiceShape() string {
-	return strings.Replace(renderAutoService(), "CapabilityBoundingSet=\n", "", 1)
-}
-
 func currentAutoServiceShape(raw []byte) bool {
-	return string(raw) == renderAutoService() || string(raw) == previousAutoServiceShape()
+	return string(raw) == renderAutoService()
 }

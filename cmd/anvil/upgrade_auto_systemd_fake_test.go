@@ -50,6 +50,8 @@ var fakeListKeys = map[string]bool{
 	"OnBootSec": true, "OnStartupSec": true, "OnActiveSec": true, "OnUnitActiveSec": true, "OnUnitInactiveSec": true,
 }
 
+const fakeDefaultCapabilityBoundingSet = "cap_chown cap_dac_override cap_dac_read_search cap_fowner cap_fsetid cap_kill cap_setgid cap_setuid cap_setpcap cap_linux_immutable cap_net_bind_service cap_net_broadcast cap_net_admin cap_net_raw cap_ipc_lock cap_ipc_owner cap_sys_module cap_sys_rawio cap_sys_chroot cap_sys_ptrace cap_sys_pacct cap_sys_admin cap_sys_boot cap_sys_nice cap_sys_resource cap_sys_time cap_sys_tty_config cap_mknod cap_lease cap_audit_write cap_audit_control cap_setfcap cap_mac_override cap_mac_admin cap_syslog cap_wake_alarm cap_block_suspend cap_audit_read cap_perfmon cap_bpf cap_checkpoint_restore"
+
 func (values *fakeUnitValues) apply(raw []byte) {
 	for _, line := range strings.Split(string(raw), "\n") {
 		key, value, found := strings.Cut(strings.TrimSpace(line), "=")
@@ -100,6 +102,9 @@ func (fake *fakeSystemd) show(_ context.Context, args ...string) ([]byte, error)
 	loaded := err == nil
 	if loaded {
 		single["LoadState"], single["FragmentPath"], single["UnitFileState"] = "loaded", path, "enabled"
+		if unit == autoServiceName {
+			single["UnitFileState"] = "static"
+		}
 		merged.apply(raw)
 		for _, dropIn := range dropIns {
 			if content, readErr := os.ReadFile(dropIn); readErr == nil {
@@ -125,17 +130,20 @@ func (fake *fakeSystemd) show(_ context.Context, args ...string) ([]byte, error)
 		}
 		single[key] = value
 	}
-	var out strings.Builder
+	requested := make(map[string]bool, len(args)-4)
 	for _, arg := range args[4:] {
 		property, ok := strings.CutPrefix(arg, "--property=")
 		if !ok {
 			return nil, errors.New("unexpected systemctl argument")
 		}
+		requested[property] = true
+	}
+	var out strings.Builder
+	for _, property := range fakeShowProperties(unit) {
+		if !requested[property] {
+			continue
+		}
 		if containsProperty(repeatableUnitProperties, property) {
-			if len(lists[property]) == 0 {
-				out.WriteString(property + "=\n")
-				continue
-			}
 			for _, entry := range lists[property] {
 				out.WriteString(property + "=" + entry + "\n")
 			}
@@ -144,6 +152,22 @@ func (fake *fakeSystemd) show(_ context.Context, args ...string) ([]byte, error)
 		out.WriteString(property + "=" + single[property] + "\n")
 	}
 	return []byte(out.String()), nil
+}
+
+// fakeShowProperties is the property order systemd 257 prints, rather than
+// the order of --property flags. Empty repeatable values are omitted above.
+func fakeShowProperties(unit string) []string {
+	base := []string{"LoadState", "FragmentPath", "DropInPaths", "UnitFileState", "NeedDaemonReload"}
+	if strings.HasSuffix(unit, ".timer") {
+		return append([]string{"Unit", "TimersCalendar", "TimersMonotonic"}, base...)
+	}
+	return append([]string{
+		"ExecStartPre", "ExecStart", "ExecStartEx", "ExecStartPost", "EnvironmentFiles",
+		"WorkingDirectory", "RootDirectory", "RootImage", "ExtensionDirectories", "MountImages",
+		"CapabilityBoundingSet", "AmbientCapabilities", "User", "Group", "DynamicUser", "SupplementaryGroups",
+		"ReadWritePaths", "PrivateTmp", "ProtectHome", "ProtectSystem", "NoNewPrivileges", "StateDirectory",
+		"BindPaths", "BindReadOnlyPaths", "TemporaryFileSystem",
+	}, base...)
 }
 
 // render prints the merged values as systemd does for the unit's type.
@@ -187,7 +211,7 @@ func (fake *fakeSystemd) render(unit string, merged fakeUnitValues, single map[s
 	if value, present := merged.single["CapabilityBoundingSet"]; present {
 		single["CapabilityBoundingSet"] = strings.ToLower(value)
 	} else {
-		single["CapabilityBoundingSet"] = "cap_all"
+		single["CapabilityBoundingSet"] = fakeDefaultCapabilityBoundingSet
 	}
 	single["StateDirectory"] = strings.Join(merged.lists["StateDirectory"], " ")
 	single["ExtensionDirectories"] = strings.Join(merged.lists["ExtensionDirectories"], " ")

@@ -110,10 +110,12 @@ Recognition covers the complete rendered identity and sandbox baseline.
   `ProtectSystem`, `ProtectHome`, `NoNewPrivileges`, `PrivateTmp`, writable
   data directory, capabilities, and empty dynamic-user, supplementary-group,
   post-command, state-directory, extension-directory, mount and image fields;
-- the scheduler service runs the exact rendered command as root and has no
-  additional command, identity, environment, filesystem, mount, or capability
-  authority. Vendor hardening may set `ProtectHome`, `PrivateTmp`, and
-  `NoNewPrivileges` to either `no` or `yes`; `ProtectSystem` remains `no`;
+- the scheduler service runs as root with root's full authority, as before
+  v3.9.0. A capability bounding set on it is not judged, since it can only
+  remove authority. An added command, identity, environment, filesystem,
+  mount, or ambient-capability authority still makes it unrecognized. Vendor
+  hardening may set `ProtectHome`, `PrivateTmp`, and `NoNewPrivileges` to
+  either `no` or `yes`; `ProtectSystem` remains `no`;
 - the scheduler timer starts the scheduler service hourly and on no other
   schedule.
 

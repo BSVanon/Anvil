@@ -133,7 +133,6 @@ func renderAutoService() string {
 		"After=network-online.target time-sync.target\n\n" +
 		"[Service]\n" +
 		"Type=oneshot\n" +
-		"CapabilityBoundingSet=\n" +
 		"ExecStart=/usr/local/bin/anvil upgrade auto run --policy=desired\n" +
 		"TimeoutStartSec=infinity\n"
 }

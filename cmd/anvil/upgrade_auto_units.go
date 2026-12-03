@@ -120,12 +120,16 @@ func installAutomaticUpdateUnits(deps autoUpdateDeps) error {
 		return err
 	}
 	servicePath, timerPath := filepath.Join(deps.paths.systemdDir, autoServiceName), filepath.Join(deps.paths.systemdDir, autoTimerName)
-	if err := writeAutoUnit(servicePath, renderAutoService(), deps.owner); err != nil {
-		return err
+	if string(service.fileRaw()) != renderAutoService() {
+		if err := writeAutoUnit(servicePath, renderAutoService(), deps.owner); err != nil {
+			return err
+		}
 	}
-	if err := writeAutoUnit(timerPath, renderAutoTimer(), deps.owner); err != nil {
-		restoreAutomaticUnits(deps, []string{servicePath, timerPath}, []inspectedUnit{service, timer})
-		return err
+	if string(timer.fileRaw()) != renderAutoTimer() {
+		if err := writeAutoUnit(timerPath, renderAutoTimer(), deps.owner); err != nil {
+			restoreAutomaticUnits(deps, []string{servicePath, timerPath}, []inspectedUnit{service, timer})
+			return err
+		}
 	}
 	if _, err := deps.systemctl("daemon-reload"); err != nil {
 		return fmt.Errorf("systemctl daemon-reload: %w", err)

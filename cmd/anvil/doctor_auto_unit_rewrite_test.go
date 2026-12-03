@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestV390DoctorYesRecognizesUnitsLeftByV380Upgrade(t *testing.T) {
@@ -86,6 +87,33 @@ func TestV390DoctorYesRecognizesUnitsLeftByV380Upgrade(t *testing.T) {
 				t.Errorf("gateway capabilities missing from rewritten unit")
 			}
 		})
+	}
+}
+
+func TestV390DoctorYesMigratesV380SchedulerWithRealShapedSystemd(t *testing.T) {
+	deps, _, _ := automaticTestDeps(t)
+	deps.systemctl = enabledTimerSystemctl
+	configDir := filepath.Join(deps.scope.Path, "config")
+	dataDir := filepath.Join(deps.scope.Path, "data")
+	if err := os.MkdirAll(configDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(configDir, "node-a.toml"), []byte("[gateway]\nenabled = false\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	unit := renderHistoricalUnit(historicalUnitV380, "/opt/anvil", configDir, dataDir)
+	if err := os.WriteFile(filepath.Join(deps.paths.systemdDir, "anvil-a.service"), []byte(unit), 0644); err != nil {
+		t.Fatal(err)
+	}
+	writeLegacyAutomaticUnits(t, deps, 48*time.Hour)
+	deps.unitInfo = newFakeSystemd(deps.paths.systemdDir).unitInfo
+	for _, check := range doctorAutomaticUpdateRemediation(deps) {
+		if !check.Healthy && !check.Notice {
+			t.Fatalf("remediation failed: %+v", check)
+		}
+	}
+	if judgments, err := judgeNodeUnits(deps); err != nil || len(judgments) != 1 || judgments[0].Reason != "" {
+		t.Fatalf("judgments=%+v err=%v", judgments, err)
 	}
 }
 

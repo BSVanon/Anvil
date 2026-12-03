@@ -33,7 +33,7 @@ func TestReviewUnitRecognitionChecksNodeIdentityProperties(t *testing.T) {
 }
 
 func TestReviewUnitRecognitionRejectsMissingRequestedProperty(t *testing.T) {
-	t.Run("missing property", func(t *testing.T) {
+	t.Run("missing single value", func(t *testing.T) {
 		deps, _, _ := automaticTestDeps(t)
 		fake := newFakeSystemd(deps.paths.systemdDir)
 		deps.unitInfo = func(unit string) (effectiveUnit, error) {
@@ -42,7 +42,7 @@ func TestReviewUnitRecognitionRejectsMissingRequestedProperty(t *testing.T) {
 				lines := strings.Split(string(raw), "\n")
 				kept := lines[:0]
 				for _, line := range lines {
-					if !strings.HasPrefix(line, "ExecStartEx=") {
+					if !strings.HasPrefix(line, "User=") {
 						kept = append(kept, line)
 					}
 				}
@@ -50,7 +50,28 @@ func TestReviewUnitRecognitionRejectsMissingRequestedProperty(t *testing.T) {
 			})
 		}
 		judgments, err := judgeNodeUnits(deps)
-		if err != nil || len(judgments) != 1 || judgments[0].Reason != "ExecStartEx" {
+		if err != nil || len(judgments) != 1 || judgments[0].Reason != "User" {
+			t.Fatalf("judgments=%+v err=%v", judgments, err)
+		}
+	})
+	t.Run("missing repeatable list", func(t *testing.T) {
+		deps, _, _ := automaticTestDeps(t)
+		fake := newFakeSystemd(deps.paths.systemdDir)
+		deps.unitInfo = func(unit string) (effectiveUnit, error) {
+			return queryEffectiveUnit(unit, func(ctx context.Context, args ...string) ([]byte, error) {
+				raw, err := fake.show(ctx, args...)
+				lines := strings.Split(string(raw), "\n")
+				kept := lines[:0]
+				for _, line := range lines {
+					if !strings.HasPrefix(line, "ExecStartPost=") {
+						kept = append(kept, line)
+					}
+				}
+				return []byte(strings.Join(kept, "\n")), err
+			})
+		}
+		judgments, err := judgeNodeUnits(deps)
+		if err != nil || len(judgments) != 1 || judgments[0].Reason != "" {
 			t.Fatalf("judgments=%+v err=%v", judgments, err)
 		}
 	})

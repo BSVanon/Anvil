@@ -141,6 +141,45 @@ func TestSchedulerRecognitionAcceptsTightenedBooleanSandbox(t *testing.T) {
 	}
 }
 
+func TestSchedulerRecognitionAcceptsNarrowedBoundingSet(t *testing.T) {
+	deps, _, _ := automaticTestDeps(t)
+	deps = rootedSystemdDeps(t, deps)
+	if err := os.WriteFile(filepath.Join(deps.paths.systemdDir, autoServiceName), []byte(renderAutoService()), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(deps.paths.systemdDir, autoTimerName), []byte(renderAutoTimer()), 0644); err != nil {
+		t.Fatal(err)
+	}
+	// A bounding set can only remove authority from the root scheduler.
+	writeDropIn(t, deps.scope.Path, "etc/systemd/system/"+autoServiceName+".d", "hardening.conf", "[Service]\nCapabilityBoundingSet=CAP_SYS_ADMIN\n")
+	deps.unitInfo = newFakeSystemd(deps.paths.systemdDir).unitInfo
+	service, _, err := inspectAutomaticUnits(deps)
+	if err != nil || service.state != effectiveUnitTrusted || service.differs != "" {
+		t.Fatalf("service=%+v err=%v", service, err)
+	}
+}
+
+func TestSchedulerWithoutBoundingSetRunsThroughFakeSystemd(t *testing.T) {
+	deps, _, _ := automaticTestDeps(t)
+	deps = rootedSystemdDeps(t, deps)
+	service := strings.Replace(renderAutoService(), "CapabilityBoundingSet=\n", "", 1)
+	if err := os.WriteFile(filepath.Join(deps.paths.systemdDir, autoServiceName), []byte(service), 0644); err != nil {
+		t.Fatal(err)
+	}
+	fake := newFakeSystemd(deps.paths.systemdDir)
+	deps.unitInfo = fake.unitInfo
+	if _, err := enableAutomaticUpdates(defaultAutoUpdateDelay, deps); err != nil {
+		t.Fatalf("auto on: %v", err)
+	}
+	status, err := automaticUpdateStatus(deps)
+	if err != nil || status.Desired == nil || !status.Desired.Enabled {
+		t.Fatalf("auto status=%+v err=%v", status, err)
+	}
+	if result := automaticPolicyRun(nil, deps); result.Result != "installed" {
+		t.Fatalf("scheduled run=%+v", result)
+	}
+}
+
 func TestEarlierRenderedNodeTemplatesAreUnrecognizedByFirstBaselineDifference(t *testing.T) {
 	tests := []struct {
 		name, reason string

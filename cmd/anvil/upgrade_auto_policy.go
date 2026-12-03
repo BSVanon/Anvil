@@ -105,7 +105,7 @@ func automaticPolicyRun(legacyDelay *time.Duration, deps autoUpdateDeps) autoRun
 	if len(candidates) == 0 && allDesiredFilesMissing(reasons) {
 		report, err := migrateAutomaticUpdatesReport(deps, legacyDelay)
 		if len(report.Missing) > 0 {
-			fmt.Fprintf(os.Stderr, "automatic update: %s\n", missingDesiredMessage(report.Missing))
+			fmt.Fprintf(os.Stderr, "automatic update: %s\n", missingDesiredMessage(report.Missing, report.MissingPolicy))
 		}
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "automatic update: migration: %v\n", err)

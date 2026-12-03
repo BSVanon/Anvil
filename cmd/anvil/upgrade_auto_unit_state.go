@@ -137,8 +137,7 @@ func schedulerValuesDiffer(name string, raw []byte, info effectiveUnit) string {
 			return "PrivateTmp"
 		case strings.TrimSpace(info.AmbientCapabilities) != "":
 			return "AmbientCapabilities"
-		case strings.TrimSpace(info.CapabilityBoundingSet) != "":
-			return "CapabilityBoundingSet"
+		// A bounding set only removes authority from a root service.
 		case !execEntriesMatch(info.ExecStart, info.ExecStartEx, commands):
 			return "ExecStart"
 		case len(info.ExecStartPre) != 0:

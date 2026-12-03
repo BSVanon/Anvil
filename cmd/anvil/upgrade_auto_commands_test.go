@@ -23,7 +23,6 @@ After=network-online.target time-sync.target
 
 [Service]
 Type=oneshot
-CapabilityBoundingSet=
 ExecStart=/usr/local/bin/anvil upgrade auto run --policy=desired
 TimeoutStartSec=infinity
 `
@@ -42,7 +41,7 @@ WantedBy=timers.target
 	if got := renderAutoTimer(); got != wantTimer {
 		t.Fatalf("timer unit:\n%s\nwant:\n%s", got, wantTimer)
 	}
-	for _, forbidden := range []string{"Restart=", "[Install]"} {
+	for _, forbidden := range []string{"Restart=", "[Install]", "CapabilityBoundingSet", "AmbientCapabilities", "User=", "Group="} {
 		if strings.Contains(wantService, forbidden) {
 			t.Fatalf("service contains forbidden %q", forbidden)
 		}

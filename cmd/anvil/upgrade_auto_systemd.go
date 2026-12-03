@@ -40,8 +40,8 @@ var (
 	effectiveSchedulerProperties = append(append([]string{}, effectiveUnitProperties...), append(effectiveServiceBaselineProperties, effectiveNodeMountProperties...)...)
 	effectiveTimerProperties     = append(append([]string{}, effectiveUnitProperties...), "Unit", "TimersCalendar", "TimersMonotonic")
 
-	// Repeatable properties print one line per entry. With --all, an empty
-	// property prints one empty line, which proves that systemd returned it.
+	// Repeatable properties print one line per entry. systemd omits an empty
+	// property, though older versions also printed one empty line.
 	repeatableUnitProperties = []string{"ExecStart", "ExecStartEx", "ExecStartPre", "ExecStartPost", "EnvironmentFiles", "TimersCalendar", "TimersMonotonic"}
 )
 
@@ -127,7 +127,7 @@ func queryEffectiveUnit(unit string, runner systemdShowRunner) (effectiveUnit, e
 }
 
 // parseEffectiveUnit accepts only the asked-for properties: a single-valued
-// one exactly once, a repeatable one any number of times.
+// one exactly once, a repeatable one any number of times (including none).
 func parseEffectiveUnit(raw []byte, properties []string) (effectiveUnit, error) {
 	values := make(map[string]string, len(properties))
 	lists := make(map[string][]string)
@@ -172,7 +172,7 @@ func parseEffectiveUnit(raw []byte, properties []string) (effectiveUnit, error) 
 		}
 	}
 	for _, property := range properties {
-		if !seen[property] {
+		if !containsProperty(repeatableUnitProperties, property) && !seen[property] {
 			return unit, &incompleteUnitPropertyError{property: property}
 		}
 	}

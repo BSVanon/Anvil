@@ -55,7 +55,7 @@ func doctorAutomaticUpdateRemediation(deps autoUpdateDeps) []doctorAutoCheck {
 		checks = append(checks, doctorAutoCheck{Name: "automatic-update remediation", Notice: true, Message: recordedOffMessage})
 	}
 	if len(report.Missing) > 0 {
-		checks = append(checks, doctorAutoCheck{Name: "automatic-update remediation", Notice: true, Message: missingDesiredMessage(report.Missing)})
+		checks = append(checks, doctorAutoCheck{Name: "automatic-update remediation", Notice: true, Message: missingDesiredMessage(report.Missing, report.MissingPolicy)})
 	}
 	if err != nil {
 		checks = append(checks, doctorAutoCheck{Name: "automatic-update remediation", Message: "unit migration failed"})
