@@ -63,17 +63,20 @@ func (s *Server) handleAdminStorageFiles(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, http.StatusOK, map[string]any{"status": "success", "files": files, "truncated": truncated})
 }
 
-// adminDoctorStorageResults are the doctor's two storage checks, run only
-// while storage is on: a cap the disk cannot hold, and free space at the
-// floor (every upload refused).
+// adminDoctorStorageResults are the storage prerequisite and capacity checks.
 func (s *Server) adminDoctorStorageResults() []doctor.Result {
 	store := s.storageStore()
 	if store == nil {
 		return nil
 	}
+	publicStatus := doctor.StatusOK
+	if storage.ValidatePublicURL(s.publicURL) != nil {
+		publicStatus = doctor.StatusWarn
+	}
+	results := []doctor.Result{{ID: "storage.public_url_missing", Status: publicStatus}}
 	st := store.Status()
 	if st.FreeDisk == nil {
-		return nil
+		return results
 	}
 	free := *st.FreeDisk
 	freeLeft := max(free-st.Reserved, 0) // free space less what reservations will still write
@@ -85,14 +88,14 @@ func (s *Server) adminDoctorStorageResults() []doctor.Result {
 	if st.FloorReached() {
 		floorStatus = doctor.StatusWarn
 	}
-	return []doctor.Result{
-		{ID: "storage.cap_exceeds_disk", Status: capStatus, Fields: map[string]any{
+	return append(results,
+		doctor.Result{ID: "storage.cap_exceeds_disk", Status: capStatus, Fields: map[string]any{
 			"max_bytes": st.MaxBytes, "limit_bytes": addStorageBytes(free, st.Used),
 		}},
-		{ID: "storage.floor_reached", Status: floorStatus, Fields: map[string]any{
+		doctor.Result{ID: "storage.floor_reached", Status: floorStatus, Fields: map[string]any{
 			"free_bytes": freeLeft, "floor_bytes": st.Floor,
 		}},
-	}
+	)
 }
 
 // addStorageBytes adds two non-negative byte counts, saturating.

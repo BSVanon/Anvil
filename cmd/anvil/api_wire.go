@@ -170,6 +170,7 @@ func (rt *nodeRuntime) wireAPI() {
 		CustomCapabilities: cfg.Capabilities.Custom,
 		DataDir:            cfg.Node.DataDir,
 		Admin:              rt.adminConfig(),
+		StorageSubmit:      rt.storageSubmitter(),
 	})
 	rt.addCleanup(srv.Close)
 	srv.SetQueues(queues)

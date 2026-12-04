@@ -56,12 +56,13 @@ var legacyDoctorRegistrations = buildLegacyDoctorRegistry(map[string][]legacyOut
 	"doctorNetChecks":           {r("pass", netIDs...), r("warn", netIDs...), r("skip", netIDs...)},
 	"doctorGoodNeighbourChecks": {r("skip", "good_neighbour.outbound"), r("skip", "good_neighbour.outbound")},
 	"doctorStorageChecks": {
-		r("skip", "storage.cap_exceeds_disk", "storage.floor_reached"), r("skip", "storage.cap_exceeds_disk", "storage.floor_reached"),
-		r("skip", "storage.cap_exceeds_disk", "storage.floor_reached"),
+		r("skip", "storage.cap_exceeds_disk", "storage.floor_reached", "storage.public_url_missing"), r("skip", "storage.cap_exceeds_disk", "storage.floor_reached", "storage.public_url_missing"),
+		r("skip", "storage.cap_exceeds_disk", "storage.floor_reached", "storage.public_url_missing"),
 	},
 	"printStorageDoctorResults": {
 		r("warn", "storage.cap_exceeds_disk"), r("pass", "storage.cap_exceeds_disk"), r("skip", "storage.cap_exceeds_disk"),
 		r("warn", "storage.floor_reached"), r("pass", "storage.floor_reached"), r("skip", "storage.floor_reached"),
+		r("warn", "storage.public_url_missing"), r("pass", "storage.public_url_missing"), r("skip", "storage.public_url_missing"),
 	},
 	"printGoodNeighbourResults": {
 		r("fail", "good_neighbour.outbound"), r("warn", "good_neighbour.outbound"),

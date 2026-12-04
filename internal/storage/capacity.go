@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -9,6 +10,7 @@ import (
 	"path/filepath"
 
 	"github.com/BSVanon/Anvil/internal/config"
+	"github.com/syndtr/goleveldb/leveldb/util"
 )
 
 // Status is the capacity read GET /admin/storage and `anvil storage status`
@@ -25,6 +27,7 @@ type Status struct {
 	MinRetentionMinutes int64  `json:"min_retention_minutes"`
 	MaxRetentionMinutes int64  `json:"max_retention_minutes"`
 	FileCount           int    `json:"file_count"`
+	PendingAdverts      int    `json:"pending_adverts"`
 }
 
 // Status reads the store's capacity now.
@@ -33,6 +36,14 @@ func (s *Store) Status() Status {
 	s.expireLocked(s.opts.Now())
 	status := statusFor(s.opts)
 	status.Used, status.Reserved, status.FileCount = s.used, s.reserved, s.objects
+	iter := s.db.NewIterator(util.BytesPrefix([]byte(prefixObject)), nil)
+	for iter.Next() {
+		var obj Object
+		if json.Unmarshal(iter.Value(), &obj) == nil && obj.PendingAdvertOutpoint != "" {
+			status.PendingAdverts++
+		}
+	}
+	iter.Release()
 	s.mu.Unlock()
 	return status
 }
@@ -90,24 +101,35 @@ func CheckCap(opts Options) error {
 	return nil
 }
 
-// SettingsWriteCheck is the settings-store write check for storage: a write
-// that sets or unsets storage.enabled or storage.max_bytes is refused when
-// the resulting cap fails CheckCap.
+// SettingsWriteCheck refuses settings writes that leave enabled storage
+// without its public HTTPS host or with an impossible disk cap.
 func SettingsWriteCheck(keys []string, effective any) error {
-	touched := false
+	storageTouched := false
+	capTouched := false
 	for _, key := range keys {
+		if key == "storage.enabled" || key == "node.public_url" {
+			storageTouched = true
+		}
 		if key == "storage.enabled" || key == "storage.max_bytes" {
-			touched = true
+			capTouched = true
 		}
 	}
-	if !touched {
+	if !storageTouched && !capTouched {
 		return nil
 	}
 	cfg, ok := effective.(*config.Config)
 	if !ok {
 		return errors.New("storage settings check: unexpected configuration type")
 	}
-	return CheckCap(OptionsFromConfig(cfg))
+	if storageTouched {
+		if err := CheckPublicURL(cfg); err != nil {
+			return err
+		}
+	}
+	if capTouched {
+		return CheckCap(OptionsFromConfig(cfg))
+	}
+	return nil
 }
 
 // StoredBytes is the size of every file under dir's objects directory: the

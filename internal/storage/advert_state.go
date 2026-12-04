@@ -1,0 +1,311 @@
+package storage
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"time"
+
+	"github.com/syndtr/goleveldb/leveldb/opt"
+	"github.com/syndtr/goleveldb/leveldb/util"
+)
+
+const (
+	advertRetryInitial = time.Second
+	advertRetryMaximum = time.Minute
+)
+
+var ErrAdvertisementBusy = errors.New("the object's advertisement is already being processed")
+
+// Advertisement is a finalized on-chain availability transaction.
+type Advertisement struct {
+	Outpoint string
+	BEEF     []byte
+}
+
+// SetAdvertiser installs the wallet and submit path used by startup and
+// background reconciliation. Passing nil leaves reconciliation dormant.
+func (s *Store) SetAdvertiser(advertiser *Advertiser) {
+	s.mu.Lock()
+	s.advertiser = advertiser
+	s.mu.Unlock()
+	s.wakeAdvertRetry()
+}
+
+// AdvertiseObject mints an object's first advert when needed, records the
+// finalized transaction durably, and only then submits it. keep is true once
+// the object must be kept even if this call returns an error.
+func (s *Store) AdvertiseObject(ctx context.Context, advertiser *Advertiser, id string) (keep bool, err error) {
+	obj, pending, err := s.beginAdvert(id, false)
+	if err != nil {
+		return errors.Is(err, ErrAdvertisementBusy), err
+	}
+	defer func() {
+		s.endAdvert(id)
+		if keep && err != nil {
+			s.wakeAdvertRetry()
+		}
+	}()
+	pending, _, _, err = s.recoverWalletAdvert(ctx, advertiser, obj, pending)
+	if err != nil {
+		return true, err
+	}
+	if pending.Outpoint == "" && obj.AdvertOutpoint != "" {
+		return true, nil
+	}
+	if pending.Outpoint == "" {
+		pending, keep, err = advertiser.Mint(ctx, obj)
+		if err != nil {
+			return keep, err
+		}
+		if err = s.recordPendingAdvert(id, pending, obj.Expiry, false); err != nil {
+			return true, fmt.Errorf("record pending UHRP advertisement: %w", err)
+		}
+	} else {
+		keep = true
+	}
+	if err = advertiser.Submit(ctx, pending); err != nil {
+		return true, err
+	}
+	if _, err = s.admitPendingAdvert(id, pending); err != nil {
+		return true, fmt.Errorf("record admitted UHRP advertisement: %w", err)
+	}
+	return true, nil
+}
+
+// RenewObject finalizes a transaction spending the current advert. The new
+// advert and expiry replace the spent advert as pending before submission.
+func (s *Store) RenewObject(ctx context.Context, advertiser *Advertiser, id string, expiry int64) (renewedExpiry int64, keep bool, err error) {
+	obj, pending, err := s.beginAdvert(id, true)
+	if err != nil {
+		return 0, errors.Is(err, ErrAdvertisementBusy), err
+	}
+	defer func() {
+		s.endAdvert(id)
+	}()
+	pending, renewedExpiry, _, err = s.recoverWalletAdvert(ctx, advertiser, obj, pending)
+	if err != nil {
+		return 0, true, err
+	}
+	if pending.Outpoint == "" {
+		pending, keep, err = advertiser.MintRenewal(ctx, obj, expiry)
+		if err != nil {
+			return 0, keep, err
+		}
+		renewedExpiry = expiry
+		if err = s.recordPendingAdvert(id, pending, renewedExpiry, true); err != nil {
+			return 0, true, fmt.Errorf("record pending UHRP renewal: %w", err)
+		}
+	} else {
+		keep = true
+	}
+	if err = advertiser.Submit(ctx, pending); err != nil {
+		return renewedExpiry, true, err
+	}
+	if _, err = s.admitPendingAdvert(id, pending); err != nil {
+		return renewedExpiry, true, fmt.Errorf("record admitted UHRP renewal: %w", err)
+	}
+	return renewedExpiry, true, nil
+}
+
+func (s *Store) beginAdvert(id string, renewal bool) (Object, Advertisement, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.advertising[id] {
+		return Object{}, Advertisement{}, ErrAdvertisementBusy
+	}
+	obj, ok, err := s.getObject(id)
+	if err != nil || !ok {
+		if err == nil {
+			err = os.ErrNotExist
+		}
+		return Object{}, Advertisement{}, err
+	}
+	pending := Advertisement{Outpoint: obj.PendingAdvertOutpoint, BEEF: append([]byte(nil), obj.PendingAdvertBEEF...)}
+	if renewal && pending.Outpoint == "" && (obj.AdvertOutpoint == "" || len(obj.AdvertBEEF) == 0) {
+		return Object{}, Advertisement{}, errors.New("old UHRP advertisement is unavailable")
+	}
+	s.advertising[id] = true
+	return obj, pending, nil
+}
+
+func (s *Store) endAdvert(id string) {
+	s.mu.Lock()
+	delete(s.advertising, id)
+	s.mu.Unlock()
+}
+
+// recoverWalletAdvert is the single recovery gate used before either initial
+// minting or renewal. A spendable wallet output wins over creating a new
+// action, including when reconciliation discovers an unrecorded successor.
+func (s *Store) recoverWalletAdvert(ctx context.Context, advertiser *Advertiser, obj Object, pending Advertisement) (Advertisement, int64, bool, error) {
+	if pending.Outpoint != "" {
+		return pending, obj.PendingAdvertExpiry, false, nil
+	}
+	found, ok, err := advertiser.findWalletAdvertisement(ctx, obj)
+	if err != nil {
+		return Advertisement{}, 0, false, err
+	}
+	if !ok {
+		return Advertisement{}, 0, false, nil
+	}
+	expiry := obj.Expiry
+	replacesCurrent := obj.AdvertOutpoint != ""
+	if replacesCurrent {
+		expiry = found.Expiry
+	}
+	if err := s.recordPendingAdvert(obj.ID, found.Advertisement, expiry, replacesCurrent); err != nil {
+		return Advertisement{}, 0, true, fmt.Errorf("record recovered UHRP advertisement: %w", err)
+	}
+	return found.Advertisement, expiry, true, nil
+}
+
+func (s *Store) recordPendingAdvert(id string, advert Advertisement, expiry int64, replacesCurrent bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	obj, ok, err := s.getObject(id)
+	if err != nil || !ok {
+		if err == nil {
+			err = os.ErrNotExist
+		}
+		return err
+	}
+	obj.PendingAdvertOutpoint = advert.Outpoint
+	obj.PendingAdvertBEEF = append([]byte(nil), advert.BEEF...)
+	obj.PendingAdvertExpiry = expiry
+	if replacesCurrent {
+		obj.AdvertOutpoint = ""
+		obj.AdvertBEEF = nil
+		obj.Expiry = expiry
+	}
+	return s.writeObject(obj)
+}
+
+func (s *Store) admitPendingAdvert(id string, advert Advertisement) (Object, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	obj, ok, err := s.getObject(id)
+	if err != nil || !ok {
+		if err == nil {
+			err = os.ErrNotExist
+		}
+		return Object{}, err
+	}
+	if obj.PendingAdvertOutpoint != advert.Outpoint {
+		return Object{}, errors.New("pending UHRP advertisement changed")
+	}
+	obj.AdvertOutpoint = obj.PendingAdvertOutpoint
+	obj.AdvertBEEF = append([]byte(nil), obj.PendingAdvertBEEF...)
+	if obj.PendingAdvertExpiry > 0 {
+		obj.Expiry = obj.PendingAdvertExpiry
+	}
+	obj.PendingAdvertOutpoint = ""
+	obj.PendingAdvertBEEF = nil
+	obj.PendingAdvertExpiry = 0
+	if err := s.writeObject(obj); err != nil {
+		return Object{}, err
+	}
+	return obj, nil
+}
+
+func (s *Store) writeObject(obj Object) error {
+	raw, err := json.Marshal(obj)
+	if err != nil {
+		return err
+	}
+	return s.db.Put(objectKey(obj.ID), raw, &opt.WriteOptions{Sync: true})
+}
+
+// RetryAdvertisements reconciles pending transactions and committed objects
+// that have no advert. It is exported for deterministic maintenance tests.
+func (s *Store) RetryAdvertisements(ctx context.Context, advertiser *Advertiser) (bool, error) {
+	ids, err := s.advertCandidates()
+	if err != nil {
+		return false, err
+	}
+	var firstErr error
+	for _, id := range ids {
+		_, err := s.AdvertiseObject(ctx, advertiser, id)
+		if errors.Is(err, ErrAdvertisementBusy) {
+			continue
+		}
+		if err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return len(ids) > 0, firstErr
+}
+
+func (s *Store) advertCandidates() ([]string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	iter := s.db.NewIterator(util.BytesPrefix([]byte(prefixObject)), nil)
+	defer iter.Release()
+	now := s.opts.Now()
+	var ids []string
+	for iter.Next() {
+		var obj Object
+		if err := json.Unmarshal(iter.Value(), &obj); err != nil {
+			return nil, err
+		}
+		if !obj.Expired(now) {
+			ids = append(ids, obj.ID)
+		}
+	}
+	return ids, iter.Error()
+}
+
+func (s *Store) runAdvertRetry() {
+	defer close(s.advertDone)
+	delay := time.Duration(0)
+	backoff := advertRetryInitial
+	for {
+		if delay > 0 {
+			timer := time.NewTimer(delay)
+			select {
+			case <-timer.C:
+			case <-s.advertWake:
+				if !timer.Stop() {
+					<-timer.C
+				}
+			case <-s.ctx.Done():
+				if !timer.Stop() {
+					<-timer.C
+				}
+				return
+			}
+		}
+		s.mu.Lock()
+		advertiser := s.advertiser
+		s.mu.Unlock()
+		if advertiser == nil {
+			select {
+			case <-s.advertWake:
+				continue
+			case <-s.ctx.Done():
+				return
+			}
+		}
+		_, err := s.RetryAdvertisements(s.ctx, advertiser)
+		select {
+		case <-s.advertWake:
+		default:
+		}
+		if err != nil {
+			delay = backoff
+			backoff = min(backoff*2, advertRetryMaximum)
+		} else {
+			delay = advertRetryMaximum
+			backoff = advertRetryInitial
+		}
+	}
+}
+
+func (s *Store) wakeAdvertRetry() {
+	select {
+	case s.advertWake <- struct{}{}:
+	default:
+	}
+}

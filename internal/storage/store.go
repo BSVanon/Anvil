@@ -17,6 +17,7 @@
 package storage
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -52,13 +53,18 @@ func uploaderPrefix(owner string) []byte  { return []byte(prefixUploader + owner
 // Object is one stored upload. Several objects may share one content file
 // when they hold the same bytes.
 type Object struct {
-	ID       string `json:"id"`
-	Hash     string `json:"hash"` // SHA-256 of the content, lowercase hex
-	Size     int64  `json:"size"`
-	MimeType string `json:"mime_type"`
-	Expiry   int64  `json:"expiry"` // unix seconds
-	Uploader string `json:"uploader"`
-	Created  int64  `json:"created"` // unix seconds
+	ID                    string `json:"id"`
+	Hash                  string `json:"hash"` // SHA-256 of the content, lowercase hex
+	Size                  int64  `json:"size"`
+	MimeType              string `json:"mime_type"`
+	Expiry                int64  `json:"expiry"` // unix seconds
+	Uploader              string `json:"uploader"`
+	Created               int64  `json:"created"` // unix seconds
+	AdvertOutpoint        string `json:"advert_outpoint,omitempty"`
+	AdvertBEEF            []byte `json:"advert_beef,omitempty"`
+	PendingAdvertOutpoint string `json:"pending_advert_outpoint,omitempty"`
+	PendingAdvertBEEF     []byte `json:"pending_advert_beef,omitempty"`
+	PendingAdvertExpiry   int64  `json:"pending_advert_expiry,omitempty"`
 }
 
 // Expired reports whether the object's retention ended before now.
@@ -76,6 +82,15 @@ type Store struct {
 	objects      int            // object records
 	refs         map[string]int // content hash -> object records holding it
 	reservations map[string]*reservation
+	advertising  map[string]bool
+	advertiser   *Advertiser
+	advertWake   chan struct{}
+	ctx          context.Context
+	cancel       context.CancelFunc
+	gcDone       chan struct{}
+	advertDone   chan struct{}
+	closeOnce    sync.Once
+	closeErr     error
 }
 
 // Open opens (or creates) the store in opts.Dir.
@@ -91,7 +106,11 @@ func Open(opts Options) (*Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open storage metadata: %w", err)
 	}
-	s := &Store{opts: opts, db: db, refs: make(map[string]int), reservations: make(map[string]*reservation)}
+	ctx, cancel := context.WithCancel(context.Background())
+	s := &Store{
+		opts: opts, db: db, refs: make(map[string]int), reservations: make(map[string]*reservation),
+		advertising: make(map[string]bool), advertWake: make(chan struct{}, 1), ctx: ctx, cancel: cancel,
+	}
 	if err := s.checkVersion(); err != nil {
 		_ = db.Close()
 		return nil, err
@@ -100,11 +119,30 @@ func Open(opts Options) (*Store, error) {
 		_ = db.Close()
 		return nil, err
 	}
+	if _, err := s.ExpireObjects(); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("expire stored content: %w", err)
+	}
+	if err := s.cleanObjects(); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("clean storage objects: %w", err)
+	}
+	s.gcDone, s.advertDone = make(chan struct{}), make(chan struct{})
+	go s.runGC()
+	go s.runAdvertRetry()
 	return s, nil
 }
 
 // Close closes the metadata database.
-func (s *Store) Close() error { return s.db.Close() }
+func (s *Store) Close() error {
+	s.closeOnce.Do(func() {
+		s.cancel()
+		<-s.gcDone
+		<-s.advertDone
+		s.closeErr = s.db.Close()
+	})
+	return s.closeErr
+}
 
 // Options returns the effective options.
 func (s *Store) Options() Options { return s.opts }
@@ -168,8 +206,14 @@ func (s *Store) Get(id string) (Object, bool, error) {
 // object is unknown, expired, or its content file is missing.
 func (s *Store) OpenContent(id string) (*os.File, Object, bool, error) {
 	obj, ok, err := s.Get(id)
-	if err != nil || !ok || obj.Expired(s.opts.Now()) {
+	if err != nil || !ok {
 		return nil, Object{}, false, err
+	}
+	if obj.Expired(s.opts.Now()) {
+		if err := s.Delete(obj.ID); err != nil {
+			return nil, Object{}, false, err
+		}
+		return nil, Object{}, false, nil
 	}
 	file, err := os.Open(s.objectPath(obj.Hash))
 	if errors.Is(err, os.ErrNotExist) {

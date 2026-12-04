@@ -14,21 +14,25 @@ import (
 const maxStorageListed = 10000
 
 // GET /find and GET /list are the reference storage server's BRC-31 reads,
-// unpaid. A caller sees their own uploads; the node's operator identity sees
-// every file. They exist only when the node has a wallet to authenticate
+// unpaid. A caller sees only their own uploads. They exist only when the node
+// has a wallet to authenticate
 // with, like the other BRC-31 routes.
 func (s *Server) registerStorageReadRoutes(sub *http.ServeMux) {
 	s.registerBRC31Route(sub, "GET /find", http.HandlerFunc(s.handleStorageFind))
 	s.registerBRC31Route(sub, "GET /list", http.HandlerFunc(s.handleStorageList))
+	s.registerBRC31Route(sub, "POST /upload", http.HandlerFunc(s.handleStorageUpload))
+	s.registerBRC31Route(sub, "POST /renew", http.HandlerFunc(s.handleStorageRenew))
 }
 
 func (s *Server) mountStorageReadRoutes(wrapped http.Handler) {
 	s.mux.Handle("/find", wrapped)
 	s.mux.Handle("/list", wrapped)
+	s.mux.Handle("/upload", wrapped)
+	s.mux.Handle("/renew", wrapped)
 }
 
 // storageCaller returns the store and whose files the caller may read: their
-// own identity, or "" (every file) for the operator. It writes the refusal.
+// own identity. It writes the refusal.
 func (s *Server) storageCaller(w http.ResponseWriter, r *http.Request) (*storage.Store, string, bool) {
 	store := s.storageStore()
 	if store == nil {
@@ -39,9 +43,6 @@ func (s *Server) storageCaller(w http.ResponseWriter, r *http.Request) (*storage
 	if err != nil || identity == nil {
 		writeCodedError(w, http.StatusUnauthorized, "ERR_BRC31_REQUIRED", "This route requires BRC-31 authentication.")
 		return nil, "", false
-	}
-	if s.operatorAuthorized(r) {
-		return store, "", true
 	}
 	return store, hex.EncodeToString(identity.Compressed()), true
 }
@@ -92,8 +93,7 @@ func (s *Server) handleStorageFind(w http.ResponseWriter, r *http.Request) {
 	}})
 }
 
-// handleStorageList answers GET /list: the caller's live uploads, or every
-// live file for the operator, expired files left out.
+// handleStorageList answers GET /list with the caller's live uploads.
 func (s *Server) handleStorageList(w http.ResponseWriter, r *http.Request) {
 	store, uploader, ok := s.storageCaller(w, r)
 	if !ok {

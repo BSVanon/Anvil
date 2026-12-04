@@ -40,7 +40,7 @@ func TestCLIDoctorStorageSection(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { store.Close() })
-	server := api.NewServer(api.ServerConfig{AuthToken: "token"})
+	server := api.NewServer(api.ServerConfig{AuthToken: "token", PublicURL: "https://node.invalid"})
 	t.Cleanup(server.Close)
 	server.SetStorage(store, store.Options())
 	original := doctorReportAdminGet
@@ -59,7 +59,7 @@ func TestCLIDoctorStorageSection(t *testing.T) {
 
 	var issues int
 	output := captureStdout(t, func() { issues = doctorStorageChecks(cfg, true) })
-	if issues != 0 || !strings.Contains(output, "storage cap 10.0M fits the disk") || !strings.Contains(output, "free disk 100.0G is above the storage floor 5.0G") {
+	if issues != 0 || !strings.Contains(output, "storage cap 10.0M fits the disk") || !strings.Contains(output, "free disk 100.0G is above the storage floor 5.0G") || !strings.Contains(output, "storage public HTTPS URL is configured") {
 		t.Fatalf("healthy storage: issues=%d output=%q", issues, output)
 	}
 	free.Store(1 << 20)
@@ -75,7 +75,7 @@ func TestCLIDoctorStorageSection(t *testing.T) {
 			statuses[result.ID] = result.Status
 		}
 	}
-	if statuses["storage.cap_exceeds_disk"] != doctor.StatusWarn || statuses["storage.floor_reached"] != doctor.StatusWarn {
+	if statuses["storage.cap_exceeds_disk"] != doctor.StatusWarn || statuses["storage.floor_reached"] != doctor.StatusWarn || statuses["storage.public_url_missing"] != doctor.StatusOK {
 		t.Fatalf("structured report storage results = %v", statuses)
 	}
 }

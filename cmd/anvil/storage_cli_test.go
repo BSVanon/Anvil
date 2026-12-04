@@ -66,7 +66,7 @@ func TestStorageCLIMatchesAdminRoutes(t *testing.T) {
 	printStorageResult(&text, status)
 	assertContainsAll(t, "status text", text.String(), []string{
 		"storage:   on", "cap:       10.0M (10485760 bytes)", "used:      5B (5 bytes)", "free disk: 50.0G",
-		"floor:     1.0G", "max file:  1.0M", "retention: 60 to 600 minutes", "files:     1",
+		"floor:     1.0G", "max file:  1.0M", "retention: 60 to 600 minutes", "files:     1", "pending adverts: 0",
 	})
 	files, _, err := runStorage([]string{"files", "-config", configPath})
 	if err != nil {
@@ -115,7 +115,7 @@ func TestStorageConfigSetRefusesCapOverDisk(t *testing.T) {
 		t.Fatal(err)
 	}
 	configPath := filepath.Join(root, "anvil.toml")
-	if err := os.WriteFile(configPath, []byte("[node]\ndata_dir = \""+dataDir+"\"\n"), 0o600); err != nil {
+	if err := os.WriteFile(configPath, []byte("[node]\ndata_dir = \""+dataDir+"\"\npublic_url = \"https://node.invalid\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	set := func(assignment string) bool {
@@ -151,7 +151,7 @@ func TestStorageConfigSetRefusesCapOverDisk(t *testing.T) {
 func TestDeploySetStorageCheckedAgainstDisk(t *testing.T) {
 	dir := t.TempDir()
 	resolve := func(assignments ...string) (deployPlan, error) {
-		return resolveDeployPlan("standard", "a", dir, filepath.Join(dir, "data"), dir, "", "node", "", "", gatewayDeployArgs{}, assignments)
+		return resolveDeployPlan("standard", "a", dir, filepath.Join(dir, "data"), dir, "", "node", "https://node.invalid", "", gatewayDeployArgs{}, assignments)
 	}
 	plan, err := resolve("storage.enabled=true", "storage.max_bytes=1048576", "storage.max_object_bytes=4096")
 	if err != nil {
@@ -163,5 +163,35 @@ func TestDeploySetStorageCheckedAgainstDisk(t *testing.T) {
 	}
 	if _, err := resolve("storage.enabled=true"); err == nil || !strings.Contains(err.Error(), "storage.max_bytes must be set") {
 		t.Fatalf("storage on without a cap: %v", err)
+	}
+	if _, err := resolveDeployPlan("standard", "a", dir, filepath.Join(dir, "missing-url-data"), dir, "", "node", "", "", gatewayDeployArgs{}, []string{"storage.enabled=true", "storage.max_bytes=1048576"}); err == nil || !strings.Contains(err.Error(), "node.public_url") {
+		t.Fatalf("storage on without public HTTPS URL: %v", err)
+	}
+}
+
+func TestStorageConfigSetRequiresHTTPSPublicURL(t *testing.T) {
+	root := t.TempDir()
+	dataDir := filepath.Join(root, "data")
+	if err := os.MkdirAll(dataDir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	configPath := filepath.Join(root, "anvil.toml")
+	if err := os.WriteFile(configPath, []byte("[node]\ndata_dir = \""+dataDir+"\"\n[storage]\nmax_bytes = 1048576\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	set := func(assignment string) bool {
+		return expectCommandExit(t, func() { cmdConfig([]string{"set", "-config", configPath, assignment}) })
+	}
+	if !set("storage.enabled=true") {
+		t.Fatal("storage enabled without node.public_url")
+	}
+	if set(`node.public_url="http://node.invalid"`) || !set("storage.enabled=true") {
+		t.Fatal("non-HTTPS public URL did not remain refused")
+	}
+	if set(`node.public_url="https://node.invalid"`) || set("storage.enabled=true") {
+		t.Fatal("valid HTTPS public URL did not permit storage")
+	}
+	if !set(`node.public_url=""`) {
+		t.Fatal("enabled storage allowed its public URL to be removed")
 	}
 }

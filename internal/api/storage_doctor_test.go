@@ -21,7 +21,7 @@ import (
 // storage off, and both pass the doctor manifest's field schema in a real
 // /admin/doctor report.
 func TestAdminDoctorStorageResults(t *testing.T) {
-	srv := testServer(t)
+	srv := testServerWithConfig(t, func(cfg *ServerConfig) { cfg.PublicURL = "https://node.invalid" })
 	if results := srv.adminDoctorStorageResults(); results != nil {
 		t.Fatalf("storage off: %+v, want none", results)
 	}
@@ -41,8 +41,12 @@ func TestAdminDoctorStorageResults(t *testing.T) {
 		results := srv.adminDoctorStorageResults()
 		capResult := doctorResultByID(t, results, "storage.cap_exceeds_disk")
 		floorResult := doctorResultByID(t, results, "storage.floor_reached")
+		publicResult := doctorResultByID(t, results, "storage.public_url_missing")
 		if capResult.Status != wantCap || floorResult.Status != wantFloor {
 			t.Fatalf("%s: cap %s floor %s, want %s %s", what, capResult.Status, floorResult.Status, wantCap, wantFloor)
+		}
+		if publicResult.Status != doctor.StatusOK {
+			t.Fatalf("%s: public URL result = %+v", what, publicResult)
 		}
 		for k, v := range capFields {
 			if capResult.Fields[k] != v {
@@ -61,7 +65,7 @@ func TestAdminDoctorStorageResults(t *testing.T) {
 		if err := json.Unmarshal(report.Body.Bytes(), &body); report.Code != http.StatusOK || err != nil {
 			t.Fatalf("%s: /admin/doctor = %d %v", what, report.Code, err)
 		}
-		for id, want := range map[string]doctor.Status{"storage.cap_exceeds_disk": wantCap, "storage.floor_reached": wantFloor} {
+		for id, want := range map[string]doctor.Status{"storage.cap_exceeds_disk": wantCap, "storage.floor_reached": wantFloor, "storage.public_url_missing": doctor.StatusOK} {
 			got := doctorResultByID(t, body.Results, id)
 			if got.Status != want || got.Code != "" || got.Section != "storage" {
 				t.Fatalf("%s: report %s = %+v, want status %s with valid fields", what, id, got, want)
@@ -86,6 +90,16 @@ func TestAdminDoctorStorageResults(t *testing.T) {
 	check("under the reservation", doctor.StatusWarn, doctor.StatusWarn, nil, map[string]any{"free_bytes": int64(0)})
 }
 
+func TestAdminDoctorWarnsForLegacyStorageWithoutPublicURL(t *testing.T) {
+	srv := testServer(t)
+	store, _ := newStorageTestStore(t, nil)
+	srv.SetStorage(store, store.Options())
+	result := doctorResultByID(t, srv.adminDoctorStorageResults(), "storage.public_url_missing")
+	if result.Status != doctor.StatusWarn {
+		t.Fatalf("public URL result = %+v, want warn", result)
+	}
+}
+
 // PATCH /admin/settings refuses a storage cap the data dir's disk cannot
 // hold, and takes one it can.
 func TestAdminStorageSettingsPatchRefusesCapOverDisk(t *testing.T) {
@@ -93,6 +107,16 @@ func TestAdminStorageSettingsPatchRefusesCapOverDisk(t *testing.T) {
 	store.WithWriteCheck(storage.SettingsWriteCheck)
 	srv := NewServer(ServerConfig{AuthToken: "token", Admin: AdminConfig{Settings: store}})
 	t.Cleanup(srv.Close)
+	missingURL := tokenAdminRequest(srv, http.MethodPatch, "/admin/settings", "token",
+		`{"set":{"storage.enabled":true,"storage.max_bytes":1048576}}`)
+	if missingURL.Code != http.StatusBadRequest {
+		t.Fatalf("storage without public URL = %d %s", missingURL.Code, missingURL.Body.String())
+	}
+	publicURL := tokenAdminRequest(srv, http.MethodPatch, "/admin/settings", "token",
+		`{"set":{"node.public_url":"https://node.invalid"}}`)
+	if publicURL.Code != http.StatusOK {
+		t.Fatalf("public URL = %d %s", publicURL.Code, publicURL.Body.String())
+	}
 
 	huge := tokenAdminRequest(srv, http.MethodPatch, "/admin/settings", "token",
 		`{"set":{"storage.enabled":true,"storage.max_bytes":562949953421312}}`) // 512 TiB

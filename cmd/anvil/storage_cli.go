@@ -14,7 +14,7 @@ import (
 	"github.com/BSVanon/Anvil/internal/storage"
 )
 
-const storageUsage = "usage: anvil storage status|files [-json] [-config path]"
+const storageUsage = "usage: anvil storage status|files [-json] [-config path] | put <file> --retention <minutes> [-json] [-config path]"
 
 // cmdStorage is the operator CLI for the storage host. The store is the
 // running node's open database, so the commands call the node's operator
@@ -37,6 +37,9 @@ func cmdStorage(args []string) {
 func runStorage(args []string) (map[string]any, bool, error) {
 	if len(args) == 0 {
 		return nil, false, errors.New(storageUsage)
+	}
+	if args[0] == "put" {
+		return runStoragePut(args[1:])
 	}
 	sub := args[0]
 	fs := flag.NewFlagSet("storage "+sub, flag.ContinueOnError)
@@ -68,6 +71,11 @@ func runStorage(args []string) (map[string]any, bool, error) {
 
 // printStorageResult prints a capacity read or a file list for a person.
 func printStorageResult(out io.Writer, value map[string]any) {
+	if uhrpURL, ok := value["uhrpUrl"].(string); ok {
+		fmt.Fprintf(out, "uploaded: %s\n", uhrpURL)
+		fmt.Fprintf(out, "size:     %s\n", storageSize(value["size"]))
+		return
+	}
 	if files, ok := value["files"].([]any); ok {
 		for _, raw := range files {
 			f, _ := raw.(map[string]any)
@@ -107,6 +115,7 @@ func printStorageResult(out io.Writer, value map[string]any) {
 	fmt.Fprintf(out, "max file:  %s\n", storageSize(value["max_object"]))
 	fmt.Fprintf(out, "retention: %v to %v minutes\n", value["min_retention_minutes"], value["max_retention_minutes"])
 	fmt.Fprintf(out, "files:     %v\n", value["file_count"])
+	fmt.Fprintf(out, "pending adverts: %v\n", value["pending_adverts"])
 }
 
 // storageSize prints a JSON byte count as "1.5G (1610612736 bytes)".

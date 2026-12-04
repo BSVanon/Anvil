@@ -100,7 +100,7 @@ func TestGuidedStorageAnswersReachThePlan(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	plan, err := resolveDeployPlan("standard", "a", dir, filepath.Join(dir, "data"), dir, "", "node", "", "", gatewayDeployArgs{}, got.setAssignments)
+	plan, err := resolveDeployPlan("standard", "a", dir, filepath.Join(dir, "data"), dir, "", "node", "https://node.invalid", "", gatewayDeployArgs{}, got.setAssignments)
 	if err != nil {
 		t.Fatal(err)
 	}

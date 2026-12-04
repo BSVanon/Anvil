@@ -152,12 +152,12 @@ func releaseRouteClasses() map[string]releaseRouteClass {
 	// Owner relay: a BRC-31 identity only; payment headers pass through to the
 	// destination and are never checked here.
 	add(identityOnly, "/relay/q", "POST /relay/q")
-	// Storage host: the quote and the download are public (no login, rate
-	// limited); find and list take a BRC-31 identity only (no token
-	// fallback), and an operator identity sees every file.
-	add(public, "POST /quote", "GET /cdn/{objectID}")
-	add(none, "OPTIONS /cdn/{objectID}")
-	add(identityOnly, "/find", "/list", "GET /find", "GET /list")
+	// Storage host: quote, HMAC-authorized put, and download are public and
+	// rate limited. The other canonical routes take a BRC-31 identity only.
+	add(public, "POST /quote", "PUT /put", "GET /cdn/{objectID}")
+	add(none, "OPTIONS /put", "OPTIONS /cdn/{objectID}")
+	add(identityOnly, "/find", "/list", "/upload", "/renew",
+		"GET /find", "GET /list", "POST /upload", "POST /renew")
 
 	add(none, "/submit", "/lookup", "/listTopicManagers", "/listLookupServiceProviders", "/arc-ingest",
 		"/requestSyncResponse", "/requestForeignGASPNode", "OPTIONS /submit", "OPTIONS /lookup",

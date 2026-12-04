@@ -1,0 +1,236 @@
+package storage
+
+import (
+	"bytes"
+	"context"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/bsv-blockchain/go-sdk/chainhash"
+	"github.com/bsv-blockchain/go-sdk/overlay"
+	"github.com/bsv-blockchain/go-sdk/transaction"
+	"github.com/bsv-blockchain/go-sdk/transaction/template/pushdrop"
+	"github.com/bsv-blockchain/go-sdk/util"
+	"github.com/bsv-blockchain/go-sdk/wallet"
+)
+
+const (
+	uhrpAdvertProtocolName = "uhrp advertisement"
+	uhrpAdvertKeyID        = "1"
+	uhrpTopicName          = "tm_uhrp"
+	uhrpAdvertBasket       = "uhrp advertisements"
+)
+
+var uhrpAdvertProtocol = wallet.Protocol{
+	SecurityLevel: wallet.SecurityLevelEveryAppAndCounterparty,
+	Protocol:      uhrpAdvertProtocolName,
+}
+
+// SubmitAdvert admits and publishes a node-created transaction through the
+// node's own overlay engine.
+type SubmitAdvert func(context.Context, overlay.TaggedBEEF) error
+
+// Advertiser mints and renews canonical BRC-26 UHRP PushDrop outputs.
+type Advertiser struct {
+	wallet    wallet.Interface
+	publicURL string
+	submit    SubmitAdvert
+}
+
+func NewAdvertiser(w wallet.Interface, publicURL string, submit SubmitAdvert) *Advertiser {
+	return &Advertiser{wallet: w, publicURL: strings.TrimRight(publicURL, "/"), submit: submit}
+}
+
+// Mint finalizes the first availability transaction without submitting it.
+func (a *Advertiser) Mint(ctx context.Context, obj Object) (Advertisement, bool, error) {
+	if err := a.readyToMint(); err != nil {
+		return Advertisement{}, false, err
+	}
+	lock, err := a.lock(ctx, obj, obj.Expiry)
+	if err != nil {
+		return Advertisement{}, false, err
+	}
+	noRandom := false
+	result, err := a.wallet.CreateAction(ctx, wallet.CreateActionArgs{
+		Description: "UHRP content availability advertisement",
+		Outputs: []wallet.CreateActionOutput{{
+			LockingScript: lock, Satoshis: 1, Basket: uhrpAdvertBasket,
+			OutputDescription: "UHRP advertisement token",
+			Tags:              []string{"object_identifier_" + hex.EncodeToString([]byte(obj.ID)), "expiry_time_" + fmt.Sprint(obj.Expiry)},
+		}},
+		Options: &wallet.CreateActionOptions{RandomizeOutputs: &noRandom},
+	}, "")
+	if err != nil {
+		return Advertisement{}, false, fmt.Errorf("create UHRP advertisement: %w", err)
+	}
+	if result == nil || len(result.Tx) == 0 {
+		return Advertisement{}, true, errors.New("create UHRP advertisement returned no transaction")
+	}
+	beef, tx, txid, err := atomicWalletBEEF(result.Tx)
+	if err != nil {
+		return Advertisement{}, true, err
+	}
+	index := outputIndex(tx, lock)
+	if index < 0 {
+		return Advertisement{}, true, errors.New("created UHRP advertisement output is missing")
+	}
+	return Advertisement{Outpoint: transaction.Outpoint{Txid: *txid, Index: uint32(index)}.String(), BEEF: beef}, true, nil // #nosec G115 -- index is checked non-negative and bounded by the transaction outputs.
+}
+
+// MintRenewal finalizes a transaction spending the current advert without
+// submitting it.
+func (a *Advertiser) MintRenewal(ctx context.Context, obj Object, newExpiry int64) (Advertisement, bool, error) {
+	if err := a.readyToMint(); err != nil {
+		return Advertisement{}, false, err
+	}
+	if obj.AdvertOutpoint == "" || len(obj.AdvertBEEF) == 0 {
+		return Advertisement{}, false, errors.New("old UHRP advertisement is unavailable")
+	}
+	old, err := transaction.OutpointFromString(obj.AdvertOutpoint)
+	if err != nil {
+		return Advertisement{}, false, fmt.Errorf("parse old UHRP advertisement: %w", err)
+	}
+	lock, err := a.lock(ctx, obj, newExpiry)
+	if err != nil {
+		return Advertisement{}, false, err
+	}
+	pd := pushdrop.PushDrop{Wallet: a.wallet}
+	unlocker := pd.Unlock(ctx, uhrpAdvertProtocol, uhrpAdvertKeyID,
+		wallet.Counterparty{Type: wallet.CounterpartyTypeAnyone}, wallet.SignOutputsAll, false)
+	noRandom := false
+	created, err := a.wallet.CreateAction(ctx, wallet.CreateActionArgs{
+		Description: "Renew UHRP content availability advertisement",
+		InputBEEF:   obj.AdvertBEEF,
+		Inputs: []wallet.CreateActionInput{{
+			Outpoint: *old, InputDescription: "Redeem old UHRP advertisement",
+			UnlockingScriptLength: unlocker.EstimateLength(),
+		}},
+		Outputs: []wallet.CreateActionOutput{{
+			LockingScript: lock, Satoshis: 1, Basket: uhrpAdvertBasket,
+			OutputDescription: "Renewed UHRP advertisement token",
+			Tags:              []string{"object_identifier_" + hex.EncodeToString([]byte(obj.ID)), "expiry_time_" + fmt.Sprint(newExpiry)},
+		}},
+		Options: &wallet.CreateActionOptions{RandomizeOutputs: &noRandom},
+	}, "")
+	if err != nil {
+		return Advertisement{}, false, fmt.Errorf("create UHRP renewal: %w", err)
+	}
+	if created == nil || created.SignableTransaction == nil || len(created.SignableTransaction.Tx) == 0 {
+		return Advertisement{}, true, errors.New("create UHRP renewal returned no signable transaction")
+	}
+	_, partial, _, err := transaction.ParseBeef(created.SignableTransaction.Tx)
+	if err != nil || partial == nil {
+		return Advertisement{}, true, fmt.Errorf("parse UHRP renewal: %w", err)
+	}
+	input := findAdvertInput(partial, *old)
+	if input < 0 {
+		return Advertisement{}, true, errors.New("UHRP renewal is missing the old advertisement input")
+	}
+	unlockingScript, err := unlocker.Sign(partial, input)
+	if err != nil {
+		return Advertisement{}, true, fmt.Errorf("sign UHRP renewal input: %w", err)
+	}
+	signed, err := a.wallet.SignAction(ctx, wallet.SignActionArgs{
+		Reference: created.SignableTransaction.Reference,
+		Spends: map[uint32]wallet.SignActionSpend{
+			uint32(input): {UnlockingScript: unlockingScript.Bytes()}, // #nosec G115 -- input is checked non-negative.
+		},
+	}, "")
+	if err != nil {
+		return Advertisement{}, true, fmt.Errorf("sign UHRP renewal: %w", err)
+	}
+	if signed == nil || len(signed.Tx) == 0 {
+		return Advertisement{}, true, errors.New("sign UHRP renewal returned no transaction")
+	}
+	beef, tx, txid, err := atomicWalletBEEF(signed.Tx)
+	if err != nil {
+		return Advertisement{}, true, err
+	}
+	index := outputIndex(tx, lock)
+	if index < 0 {
+		return Advertisement{}, true, errors.New("renewed UHRP advertisement output is missing")
+	}
+	return Advertisement{Outpoint: transaction.Outpoint{Txid: *txid, Index: uint32(index)}.String(), BEEF: beef}, true, nil // #nosec G115 -- index is checked and bounded.
+}
+
+// Submit sends an already-finalized transaction through the local overlay.
+// Re-submission is intentional: the overlay's duplicate path is idempotent.
+func (a *Advertiser) Submit(ctx context.Context, advert Advertisement) error {
+	if a == nil || a.submit == nil {
+		return errors.New("UHRP advertiser submitter is unavailable")
+	}
+	if len(advert.BEEF) == 0 || advert.Outpoint == "" {
+		return errors.New("UHRP advertisement is empty")
+	}
+	if err := a.submit(ctx, overlay.TaggedBEEF{Beef: advert.BEEF, Topics: []string{uhrpTopicName}}); err != nil {
+		return fmt.Errorf("submit UHRP advertisement: %w", err)
+	}
+	return nil
+}
+
+func (a *Advertiser) readyToMint() error {
+	if a == nil || a.wallet == nil {
+		return errors.New("UHRP advertiser is unavailable")
+	}
+	if a.publicURL == "" {
+		return errors.New("UHRP public URL is unavailable")
+	}
+	return nil
+}
+
+func (a *Advertiser) lock(ctx context.Context, obj Object, expiry int64) ([]byte, error) {
+	identity, err := a.wallet.GetPublicKey(ctx, wallet.GetPublicKeyArgs{IdentityKey: true}, "")
+	if err != nil || identity == nil || identity.PublicKey == nil {
+		return nil, fmt.Errorf("get UHRP host identity: %w", err)
+	}
+	hash, err := hex.DecodeString(obj.Hash)
+	if err != nil || len(hash) != 32 {
+		return nil, errors.New("stored content hash is invalid")
+	}
+	fields := [][]byte{
+		identity.PublicKey.Compressed(), hash, []byte(a.publicURL + "/cdn/" + obj.ID),
+		util.VarInt(uint64(expiry)).Bytes(), util.VarInt(uint64(obj.Size)).Bytes(), // #nosec G115 -- stored expiry and size are validated non-negative.
+	}
+	pd := pushdrop.PushDrop{Wallet: a.wallet}
+	lock, err := pd.Lock(ctx, fields, uhrpAdvertProtocol, uhrpAdvertKeyID,
+		wallet.Counterparty{Type: wallet.CounterpartyTypeAnyone}, true, true, pushdrop.LockBefore)
+	if err != nil {
+		return nil, fmt.Errorf("lock UHRP advertisement: %w", err)
+	}
+	return lock.Bytes(), nil
+}
+
+func atomicWalletBEEF(raw []byte) ([]byte, *transaction.Transaction, *chainhash.Hash, error) {
+	beef, tx, txid, err := transaction.ParseBeef(raw)
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("parse wallet BEEF: %w", err)
+	}
+	if beef == nil || tx == nil || txid == nil {
+		return nil, nil, nil, errors.New("wallet returned empty BEEF")
+	}
+	atomic, err := beef.AtomicBytes(txid)
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("encode wallet BEEF: %w", err)
+	}
+	return atomic, tx, txid, nil
+}
+
+func outputIndex(tx *transaction.Transaction, lockingScript []byte) int {
+	for i, output := range tx.Outputs {
+		if output.LockingScript != nil && bytes.Equal(output.LockingScript.Bytes(), lockingScript) {
+			return i
+		}
+	}
+	return -1
+}
+
+func findAdvertInput(tx *transaction.Transaction, outpoint transaction.Outpoint) int {
+	for i, input := range tx.Inputs {
+		if input.SourceTXID != nil && input.SourceTXID.IsEqual(&outpoint.Txid) && input.SourceTxOutIndex == outpoint.Index {
+			return i
+		}
+	}
+	return -1
+}

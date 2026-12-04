@@ -938,6 +938,7 @@ unchanged.
 | `status.warning` | local runtime warnings are observable | `item:string` | one warn row per current warning; one ok row when none |
 | `storage.cap_exceeds_disk` | storage is enabled | `max_bytes:integer`, `limit_bytes:integer` | warn when storage.max_bytes is more than free disk plus stored bytes |
 | `storage.floor_reached` | storage is enabled | `free_bytes:integer`, `floor_bytes:integer` | warn when free disk less reserved bytes is at or under storage.min_free_bytes |
+| `storage.public_url_missing` | storage is enabled | — | warn when node.public_url is not an HTTPS base URL |
 | `systemd.crash_loop` | a fresh authenticated root observation exists | `unit:string` | root-only because systemd is outside daemon authority |
 | `systemd.private_tmp` | a fresh authenticated root observation exists | `unit:string` | root-only because unit inspection is outside daemon authority |
 | `systemd.service_active` | a fresh authenticated root observation exists | `unit:string` | root-only because systemd is outside daemon authority |

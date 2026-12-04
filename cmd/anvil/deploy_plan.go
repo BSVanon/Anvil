@@ -35,6 +35,9 @@ func resolveDeployPlan(mode, node, configDir, dataDir, installDir, seedPeer, nod
 	if err != nil {
 		return deployPlan{}, fmt.Errorf("rendered config is invalid: %w", err)
 	}
+	if err := storage.CheckPublicURL(effective); err != nil {
+		return deployPlan{}, err
+	}
 	if err := storage.CheckCap(storage.OptionsFromConfig(effective)); err != nil {
 		return deployPlan{}, err
 	}

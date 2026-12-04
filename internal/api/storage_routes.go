@@ -26,6 +26,8 @@ func (s *Server) registerStorageRoutes() {
 	s.mux.HandleFunc("OPTIONS /quote", cors(func(w http.ResponseWriter, r *http.Request) {}))
 	s.mux.Handle("GET /cdn/{objectID}", storageCDNCORS(messageboxRateLimit(s.messageboxLimiter, http.HandlerFunc(s.handleStorageCDN))))
 	s.mux.Handle("OPTIONS /cdn/{objectID}", storageCDNCORS(messageboxRateLimit(s.messageboxLimiter, http.HandlerFunc(s.handleStorageCDN))))
+	s.mux.Handle("PUT /put", storagePutCORS(messageboxRateLimit(s.messageboxLimiter, http.HandlerFunc(s.handleStoragePut))))
+	s.mux.Handle("OPTIONS /put", storagePutCORS(messageboxRateLimit(s.messageboxLimiter, http.HandlerFunc(s.handleStoragePut))))
 }
 
 // handleStorageQuote is the reference storage server's POST /quote: no login,
@@ -180,6 +182,7 @@ func (s *Server) handleStorageCDN(w http.ResponseWriter, r *http.Request) {
 	}
 	h.Set("Content-Type", mimeType)
 	counted := &countingResponseWriter{ResponseWriter: w}
+	_ = http.NewResponseController(counted).SetWriteDeadline(time.Time{})
 	http.ServeContent(counted, r, "", time.Unix(obj.Created, 0), file)
 	// Only file bytes count: a 416 or a 304 body is not content served.
 	if counted.n > 0 && (counted.status == http.StatusOK || counted.status == http.StatusPartialContent) {
@@ -195,6 +198,8 @@ type countingResponseWriter struct {
 	n      int64
 	status int
 }
+
+func (c *countingResponseWriter) Unwrap() http.ResponseWriter { return c.ResponseWriter }
 
 func (c *countingResponseWriter) WriteHeader(status int) {
 	if c.status == 0 {

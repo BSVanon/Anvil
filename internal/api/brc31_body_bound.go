@@ -116,6 +116,9 @@ var brc31BodyRoutes = map[string]brc31BodyRoute{
 	"GET /list":                           brc31JSONRoute(maxBRC31DefaultBody),
 	"GET /admin/storage":                  brc31JSONRoute(maxBRC31DefaultBody),
 	"GET /admin/storage/files":            brc31JSONRoute(maxBRC31DefaultBody),
+	"POST /admin/storage/upload":          brc31JSONRoute(maxBRC31DefaultBody),
+	"POST /upload":                        brc31JSONRoute(maxBRC31DefaultBody),
+	"POST /renew":                         brc31JSONRoute(maxBRC31DefaultBody),
 }
 
 func brc31RouteFor(mux *http.ServeMux, r *http.Request) brc31BodyRoute {

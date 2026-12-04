@@ -71,8 +71,8 @@ func stockList(t *testing.T, up *sdkstorage.Uploader) map[string]int64 {
 
 // GET /find and GET /list answer exactly what the stock go-sdk storage client
 // reads, over BRC-31: find gives name, size (a string), type and expiry for
-// the caller's own file; list gives the caller's live uploads; the operator
-// identity sees every file; expired files are left out.
+// the caller's own file; list gives only the caller's live uploads, including
+// for the operator identity; expired files are left out.
 func TestFindAndListDecodeWithStockClient(t *testing.T) {
 	srv, _ := buildTestServerBRC31(t, nil)
 	store, clock := newStorageTestStore(t, nil)
@@ -89,6 +89,7 @@ func TestFindAndListDecodeWithStockClient(t *testing.T) {
 	a2 := putStorageFile(t, store, aliceHex, "image/png", picture, 120)
 	b1 := putStorageFile(t, store, bobHex, "", other, 60)
 	b2 := putStorageFile(t, store, bobHex, "text/plain", hello, 60) // same content, Bob's own copy
+	op1 := putStorageFile(t, store, opHex, "text/plain", []byte("operator file"), 120)
 
 	ctx := context.Background()
 	aliceUp, bobUp, opUp := stockUploader(t, ts.URL, alice), stockUploader(t, ts.URL, bob), stockUploader(t, ts.URL, op)
@@ -116,8 +117,8 @@ func TestFindAndListDecodeWithStockClient(t *testing.T) {
 	if got := stockList(t, bobUp); len(got) != 2 || got[storageTestURL(t, other)] != b1.Expiry {
 		t.Fatalf("Bob's list = %v", got)
 	}
-	if body, code, _ := authGet(t, op, ts.URL+"/list"); code != http.StatusOK || len(body["uploads"].([]any)) != 4 {
-		t.Fatalf("operator list = %d %v, want all four files", code, body)
+	if got := stockList(t, opUp); len(got) != 1 || got[storageTestURL(t, []byte("operator file"))] != op1.Expiry {
+		t.Fatalf("operator list = %v, want only its own file", got)
 	}
 
 	clock.Advance(61 * time.Minute)
@@ -225,7 +226,7 @@ func TestAdminStorageCapacityAndFiles(t *testing.T) {
 		t.Fatalf("storage on = %d %s", on.Code, on.Body.String())
 	}
 	wantKeys := []string{"enabled", "max_bytes", "used", "reserved", "free_disk", "floor", "max_object",
-		"min_retention_minutes", "max_retention_minutes", "file_count"}
+		"min_retention_minutes", "max_retention_minutes", "file_count", "pending_adverts"}
 	if len(keys) != len(wantKeys) {
 		t.Fatalf("capacity keys = %v, want %v", keys, wantKeys)
 	}

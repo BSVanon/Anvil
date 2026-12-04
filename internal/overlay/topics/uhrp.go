@@ -161,32 +161,14 @@ func (u *UHRPTopicManager) Admit(txData []byte, previousUTXOs []overlay.Admitted
 		}
 	}
 
-	// Canonical UHRPTopicManager.ts's
-	// identifyAdmissibleOutputs wraps its whole per-output loop in a
-	// try/catch and, when the loop admits zero outputs, THROWS ("This
-	// transaction does not publish a valid ... descriptor!") — caught by
-	// the outer catch, which returns `{coinsToRetain: [], outputsToAdmit:
-	// []}`. Only when at least one output is admitted does it return
-	// `{coinsToRetain: previousCoins, outputsToAdmit: outputs}`. So
-	// canonical's real rule is: retain every previously-admitted coin only
-	// when this tx admits at least one new output; a pure revocation
-	// (zero new outputs, e.g. a spend with no replacement advert) retains
-	// NONE of them, regardless of how many there are.
-	//
-	// The previous version of this topic always retained every previous
-	// coin, admitted or not — so a revocation's spent coin was never
-	// removed from the overlay engine's own storage (see the package doc
-	// comment: separateRetainedCoins treats "not in CoinsToRetain" as
-	// "delete"). Confirmed by direct engine-level reproduction: a
-	// revocation's STEAK showed CoinsToRetain:[0] and the storage row
-	// stayed "STILL STORED spent=true" forever under the old rule; under
-	// this rule it shows CoinsToRetain empty and the row is deleted.
+	// A renewal spends the old availability output while admitting its
+	// replacement. The old outpoint must leave tm_uhrp, just as it does for
+	// a pure revocation; otherwise ls_uhrp keeps returning both generations.
+	// This intentionally tightens the reference manager's retention result
+	// to the canonical storage route's renewal lifecycle.
 	var coinsToRetain []int
-	if len(outputsToAdmit) > 0 {
-		coinsToRetain = make([]int, len(previousUTXOs))
-		for i := range previousUTXOs {
-			coinsToRetain[i] = i
-		}
+	if len(previousUTXOs) > 0 {
+		coinsToRetain = []int{}
 	}
 
 	if len(outputsToAdmit) == 0 && len(previousUTXOs) == 0 {

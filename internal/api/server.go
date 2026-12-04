@@ -20,6 +20,7 @@ import (
 	"github.com/BSVanon/Anvil/internal/overlay"
 	"github.com/BSVanon/Anvil/internal/overlay/routeguard"
 	"github.com/BSVanon/Anvil/internal/spv"
+	"github.com/BSVanon/Anvil/internal/storage"
 	"github.com/BSVanon/Anvil/internal/txrelay"
 	"github.com/BSVanon/Anvil/internal/txsource"
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
@@ -136,6 +137,7 @@ type Server struct {
 	ohttpSharedFactor    int
 	ohttpDeadline        time.Duration
 	storage              storageSlot // storage host; see SetStorage
+	storageSubmit        storage.SubmitAdvert
 }
 
 // ServerConfig holds all parameters for NewServer.
@@ -217,6 +219,7 @@ type ServerConfig struct {
 	SpentRatePerMin    int
 	MemberGASP         MemberGASPConfig
 	Admin              AdminConfig
+	StorageSubmit      storage.SubmitAdvert
 }
 
 // NewServer creates a new REST API server.
@@ -332,6 +335,7 @@ func NewServer(cfg ServerConfig) *Server {
 		proofRefreshInterval: proofRefresh,
 		memberGASP:           cfg.MemberGASP.normalized(),
 		admin:                newAdminState(cfg.Admin),
+		storageSubmit:        cfg.StorageSubmit,
 	}
 	bindPublicationPolicy(s)
 	s.adminMux = s.buildAdminMux()
@@ -380,14 +384,12 @@ func (s *Server) Handler() http.Handler {
 	})
 }
 
-// NotifyEnvelope pushes an envelope to all SSE subscribers on its topic.
-// Called by the gossip onEnvelope callback for mesh-received envelopes.
+// NotifyEnvelope pushes a mesh-received envelope to all SSE subscribers on its topic.
 func (s *Server) NotifyEnvelope(env *envelope.Envelope) {
 	s.sseHub.notify(env)
 }
 
-// NotifyMessage pushes a message to SSE subscribers on its recipient+messageBox.
-// Called by the message store for local sends and mesh deliveries.
+// NotifyMessage pushes a local or mesh message to SSE subscribers on its recipient+messageBox.
 func (s *Server) NotifyMessage(msg *messaging.StoredMessage) {
 	s.msgHub.notifyStored(msg)
 	s.pushMessageArrival(msg)

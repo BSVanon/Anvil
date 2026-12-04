@@ -22,16 +22,24 @@ var (
 // reservation is space held for one upload until its content is committed,
 // it is released, or it expires.
 type reservation struct {
-	size    int64
-	expires time.Time
-	writing bool
+	size             int64
+	retentionMinutes int64
+	uploader         string
+	uploadExpiry     time.Time
+	expectedHash     string
+	expires          time.Time
+	writing          bool
 }
 
 // Reservation is space held for one upload.
 type Reservation struct {
-	ID      string
-	Size    int64
-	Expires time.Time
+	ID               string
+	Size             int64
+	RetentionMinutes int64
+	Uploader         string
+	UploadExpiry     time.Time
+	ExpectedHash     string
+	Expires          time.Time
 }
 
 // CheckFits reports whether a file of size bytes kept for retention minutes
@@ -51,15 +59,25 @@ func (s *Store) CheckFits(size, retentionMinutes int64) error {
 // same checks as CheckFits, under the same lock, so concurrent reservations
 // never take used plus reserved past the cap.
 func (s *Store) Reserve(size, retentionMinutes int64, ttl time.Duration) (Reservation, error) {
+	id, err := newReservationID()
+	if err != nil {
+		return Reservation{}, err
+	}
+	return s.ReserveUpload(id, size, retentionMinutes, "", time.Time{}, "", ttl)
+}
+
+// ReserveUpload reserves an object ID and binds every value later trusted by
+// /put. expectedHash is optional for the canonical uploader and required by
+// the operator CLI path.
+func (s *Store) ReserveUpload(id string, size, retentionMinutes int64, uploader string, uploadExpiry time.Time, expectedHash string, ttl time.Duration) (Reservation, error) {
 	if err := s.checkRetention(retentionMinutes); err != nil {
 		return Reservation{}, err
 	}
 	if ttl <= 0 {
 		return Reservation{}, fmt.Errorf("reservation lifetime must be positive")
 	}
-	id, err := newReservationID()
-	if err != nil {
-		return Reservation{}, err
+	if id == "" {
+		return Reservation{}, fmt.Errorf("reservation ID is empty")
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -68,10 +86,36 @@ func (s *Store) Reserve(size, retentionMinutes int64, ttl time.Duration) (Reserv
 	if err := s.checkSpaceLocked(size); err != nil {
 		return Reservation{}, err
 	}
-	res := &reservation{size: size, expires: now.Add(ttl)}
+	if _, exists := s.reservations[id]; exists {
+		return Reservation{}, fmt.Errorf("reservation %q already exists", id)
+	}
+	res := &reservation{
+		size: size, retentionMinutes: retentionMinutes, uploader: uploader,
+		uploadExpiry: uploadExpiry, expectedHash: expectedHash, expires: now.Add(ttl),
+	}
 	s.reservations[id] = res
 	s.reserved += size
-	return Reservation{ID: id, Size: size, Expires: res.expires}, nil
+	return publicReservation(id, res), nil
+}
+
+// Reservation returns a live reservation without changing it.
+func (s *Store) Reservation(id string) (Reservation, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.expireLocked(s.opts.Now())
+	res, ok := s.reservations[id]
+	if !ok {
+		return Reservation{}, false
+	}
+	return publicReservation(id, res), true
+}
+
+func publicReservation(id string, res *reservation) Reservation {
+	return Reservation{
+		ID: id, Size: res.size, RetentionMinutes: res.retentionMinutes,
+		Uploader: res.uploader, UploadExpiry: res.uploadExpiry,
+		ExpectedHash: res.expectedHash, Expires: res.expires,
+	}
 }
 
 // Release gives a reservation's space back. Releasing an unknown or already
@@ -94,7 +138,7 @@ func (s *Store) ExpireReservations() int {
 func (s *Store) expireLocked(now time.Time) int {
 	dropped := 0
 	for id, res := range s.reservations {
-		if !now.Before(res.expires) {
+		if !res.writing && !now.Before(res.expires) {
 			s.dropLocked(id)
 			dropped++
 		}
@@ -125,14 +169,20 @@ func (s *Store) beginWrite(id string) (int64, error) {
 	return res.size, nil
 }
 
-// endWrite clears the writing mark after a failed write, so the upload may
-// be retried while the reservation lasts.
-func (s *Store) endWrite(id string) {
+// endWrite clears the writing mark after a failed write while its grace lasts.
+// It drops and reports a reservation whose grace deadline has passed.
+func (s *Store) endWrite(id string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if res, ok := s.reservations[id]; ok {
+		graceEnd := res.expires.Add(time.Duration(s.opts.UploadWindowMinutes) * time.Minute)
+		if !s.opts.Now().Before(graceEnd) {
+			s.dropLocked(id)
+			return true
+		}
 		res.writing = false
 	}
+	return false
 }
 
 func (s *Store) checkRetention(minutes int64) error {
@@ -160,7 +210,7 @@ func (s *Store) checkSpaceLocked(size int64) error {
 	}
 	// Reserved bytes are not on disk yet, so they still count against the
 	// free space the floor protects.
-	if free-s.reserved-size < s.opts.MinFreeBytes {
+	if free-s.reserved-size <= s.opts.MinFreeBytes {
 		return ErrFloorReached
 	}
 	return nil

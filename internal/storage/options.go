@@ -2,6 +2,7 @@ package storage
 
 import (
 	"crypto/rand"
+	"os"
 	"path/filepath"
 	"time"
 
@@ -27,11 +28,14 @@ type Options struct {
 	MaxObjectBytes      int64
 	MinRetentionMinutes int64
 	MaxRetentionMinutes int64
+	UploadWindowMinutes int64
 	// Now is the clock (tests set it). Default time.Now.
 	Now func() time.Time
 	// FreeBytes answers the free bytes of the filesystem holding path.
 	// Default DiskFree.
 	FreeBytes func(path string) (int64, error)
+	// Remove deletes expired content. Tests replace it to exercise failures.
+	Remove func(path string) error
 }
 
 // OptionsFromConfig derives the store options from a parsed configuration.
@@ -41,15 +45,22 @@ func OptionsFromConfig(cfg *config.Config) Options {
 		Dir: filepath.Join(cfg.Node.DataDir, DirName), Enabled: c.Enabled,
 		MaxBytes: c.MaxBytes, MinFreeBytes: c.MinFreeBytes, MaxObjectBytes: c.MaxObjectBytes,
 		MinRetentionMinutes: c.MinRetentionMinutes, MaxRetentionMinutes: c.MaxRetentionMinutes,
+		UploadWindowMinutes: c.UploadWindowMinutes,
 	}
 }
 
 func (o Options) normalized() Options {
+	if o.UploadWindowMinutes <= 0 {
+		o.UploadWindowMinutes = 60
+	}
 	if o.Now == nil {
 		o.Now = time.Now
 	}
 	if o.FreeBytes == nil {
 		o.FreeBytes = DiskFree
+	}
+	if o.Remove == nil {
+		o.Remove = os.Remove
 	}
 	return o
 }
@@ -69,6 +80,9 @@ func newObjectID() (string, error) {
 	return base58.Encode(buf), nil
 }
 
+// NewObjectID returns a canonical random storage object identifier.
+func NewObjectID() (string, error) { return newObjectID() }
+
 // validObjectID reports whether id has the shape of an object ID: base58
 // that decodes to 16 bytes.
 func validObjectID(id string) bool {
@@ -78,3 +92,6 @@ func validObjectID(id string) bool {
 	raw, err := base58.Decode(id)
 	return err == nil && len(raw) == objectIDBytes && base58.Encode(raw) == id
 }
+
+// ValidObjectID reports whether id is a canonical storage object identifier.
+func ValidObjectID(id string) bool { return validObjectID(id) }

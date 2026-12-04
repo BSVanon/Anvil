@@ -175,6 +175,9 @@ func TestStorageFloorRefusesWhateverTheCap(t *testing.T) {
 	if err := s.CheckFits(4000, 60); !errors.Is(err, ErrFloorReached) {
 		t.Fatalf("check past the floor = %v, want ErrFloorReached", err)
 	}
+	if err := s.CheckFits(3000, 60); !errors.Is(err, ErrFloorReached) {
+		t.Fatalf("check exactly at the floor = %v, want ErrFloorReached", err)
+	}
 	if _, err := s.Reserve(2000, 60, time.Minute); err != nil {
 		t.Fatal(err)
 	}

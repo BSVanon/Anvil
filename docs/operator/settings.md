@@ -443,23 +443,34 @@ stored is refused while storage is on: at install, by `anvil deploy --set`, by
 uploads and never deletes a file before it expires. Stored files and open
 reservations together never pass the cap, and at or under the floor
 (`storage.min_free_bytes`) every upload is refused whatever the cap says.
+Storage also requires `node.public_url` to be a public HTTPS base URL and a
+funded node wallet. Every initial advert and every renewal spends a 1-satoshi
+output plus its mining fee. New settings writes refuse to enable storage until
+the HTTPS URL is present; a legacy enabled configuration still boots, but
+uploads stay unavailable and `anvil doctor` warns.
 
 | Key | Default | Applies | Notes |
 |---|---|---|---|
-| `storage.enabled` | `false` | restart | Serves `POST /quote`, `GET /find`, `GET /list` and `GET /cdn/{objectID}`. Off, they answer `ERR_STORAGE_DISABLED`. |
+| `storage.enabled` | `false` | restart | Serves `POST /quote`, `POST /upload`, `PUT /put`, `GET /find`, `GET /list`, `POST /renew` and `GET /cdn/{objectID}`. Off, they answer `ERR_STORAGE_DISABLED`. |
 | `storage.max_bytes` | `0` | restart | Bytes stored files and open reservations may hold together. Required (above `0`) when storage is enabled. Valid range: `0` through `1125899906842624` (1 PiB), and at most free disk plus stored bytes while enabled. |
 | `storage.min_free_bytes` | `5368709120` (5 GiB) | restart | The floor: free bytes the data dir's disk keeps. At or under it every upload is refused. Valid range: `0` through 1 PiB. |
 | `storage.max_object_bytes` | `1073741824` (1 GiB) | restart | Bytes in one file. Valid range: `1` through 1 PiB. |
 | `storage.min_retention_minutes` | `60` | restart | Shortest retention an upload may ask for. Valid range: `1` through `5256000` (ten years), and at most `storage.max_retention_minutes`. |
 | `storage.max_retention_minutes` | `525600` (one year) | restart | Longest retention an upload may ask for. Valid range: `1` through `5256000`. |
+| `storage.upload_window_minutes` | `60` | restart | Minutes an issued `/put` URL holds its in-memory space reservation. Valid range: `1` through `5256000`; reservations never survive restart. |
 
 `sudo anvil storage status` reads `GET /admin/storage`: enabled, `max_bytes`,
-used, reserved, free disk, the floor, the largest file, the retention bounds
-and the file count. `sudo anvil storage files` reads `GET /admin/storage/files`,
+used, reserved, free disk, the floor, the largest file, the retention bounds,
+the file count and pending advert count. `sudo anvil storage files` reads `GET /admin/storage/files`,
 every stored file with its uploader, size, type and expiry. `anvil doctor`
 warns with `storage.cap_exceeds_disk` when the cap is more than the disk can
 hold, and with `storage.floor_reached` when free disk less open reservations is
-at or under the floor.
+at or under the floor. It warns with `storage.public_url_missing` when enabled
+storage lacks its public HTTPS host.
+
+`sudo anvil storage put <file> --retention <minutes>` hashes the file, asks
+`POST /admin/storage/upload` for an authorized URL, and streams the bytes to
+`PUT /put`. The node refuses the upload if the streamed SHA-256 differs.
 
 Storage routes answer errors as `{"status":"error","code","description"}`:
 
@@ -477,6 +488,21 @@ Storage routes answer errors as `{"status":"error","code","description"}`:
 | 500 | `ERR_FIND` | `/find` failed inside the node |
 | 500 | `ERR_LIST` | `/list` or `/admin/storage/files` failed inside the node |
 | 500 | `ERR_INTERNAL` | `/quote` or `/cdn` failed inside the node |
+| 403 | `ERR_UPLOADS_NOT_OFFERED` | `/upload` is restricted to an authorized identity |
+| 403 | `ERR_RENEWALS_NOT_OFFERED` | `/renew` is restricted to an authorized identity |
+| 400 | `ERR_INVALID_HASH` | `/admin/storage/upload` did not receive a 32-byte SHA-256 value |
+| 400 | `ERR_INVALID_UPLOAD_METADATA` | `/put` metadata is malformed or differs from its reservation |
+| 400 | `ERR_INVALID_OBJECT_ID` | `/put` object ID is not canonical |
+| 401 | `ERR_INVALID_HMAC` | `/put` authorization does not verify |
+| 409 | `ERR_UPLOAD_IN_PROGRESS` | another request is writing this reservation |
+| 410 | `ERR_UPLOAD_EXPIRED` | the `/put` reservation is missing or past its deadline |
+| 400 | `ERR_SIZE_MISMATCH` | the upload body length differs from the reserved size |
+| 400 | `ERR_HASH_MISMATCH` | the operator upload body differs from its declared SHA-256 |
+| 400 | `ERR_MISSING_FIELDS` | `/renew` omitted `uhrpUrl` or `additionalMinutes` |
+| 400 | `ERR_INVALID_TIME` | `/renew` received an invalid extension |
+| 404 | `ERR_OLD_ADVERTISEMENT_NOT_FOUND` | `/renew` cannot find the current advert output |
+| 500 | `ERR_INTERNAL_UPLOAD` | upload URL creation failed inside the node |
+| 500 | `ERR_INTERNAL_RENEW` | renewal failed inside the node |
 
 ### Base edits
 

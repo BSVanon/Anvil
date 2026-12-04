@@ -451,12 +451,13 @@ warn_at_percent = 80
 # settings API. Lowering the cap refuses new uploads and never deletes a file
 # before it expires. See docs/operator/settings.md, "v3.9.1 storage keys".
 # [storage]
-# enabled = false                   # true serves /quote, /find, /list and /cdn/<objectID>
+# enabled = false                   # true serves /quote, /upload + /put, /find, /list, /renew and /cdn/<objectID>
 # max_bytes = 0                     # bytes stored files and open reservations may hold; required when enabled
 # min_free_bytes = 5368709120       # the floor: free disk to keep; at or under it every upload is refused (5 GiB)
 # max_object_bytes = 1073741824     # bytes in one file (1 GiB)
 # min_retention_minutes = 60        # shortest retention an upload may ask for
 # max_retention_minutes = 525600    # longest retention an upload may ask for (one year; at most ten years)
+# upload_window_minutes = 60        # minutes an issued /put URL reserves its space
 
 # Version tracking for /content: the BRC-159 token chains that start at a set
 # of origins, followed so /content/<origin>?seq=N serves an origin's spend

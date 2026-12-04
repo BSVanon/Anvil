@@ -10,8 +10,7 @@ import (
 )
 
 // doctorStorageChecks prints the Storage section from the same structured
-// results /admin/doctor returns: storage.cap_exceeds_disk and
-// storage.floor_reached. Both are warnings, so they add no failing finding.
+// results /admin/doctor returns. Storage findings are warnings.
 func doctorStorageChecks(cfg *config.Config, apiAvailable bool) int {
 	if !cfg.Storage.Enabled {
 		skip("storage: off")
@@ -28,7 +27,7 @@ func doctorStorageChecks(cfg *config.Config, apiAvailable bool) int {
 		return 0
 	}
 	structured, _ := response["results"].([]interface{})
-	results := make([]doctor.Result, 0, 2)
+	results := make([]doctor.Result, 0, 3)
 	for _, raw := range structured {
 		encoded, err := json.Marshal(raw)
 		if err != nil {
@@ -66,6 +65,15 @@ func printStorageDoctorResults(results []doctor.Result) {
 					doctorStorageBytes(result.Fields["free_bytes"]), doctorStorageBytes(result.Fields["floor_bytes"]))
 			default:
 				skip("storage floor: not checked")
+			}
+		case "storage.public_url_missing":
+			switch result.Status {
+			case doctor.StatusWarn:
+				warn("storage needs an HTTPS node.public_url before uploads can be offered")
+			case doctor.StatusOK:
+				pass("storage public HTTPS URL is configured")
+			default:
+				skip("storage public URL: not checked")
 			}
 		}
 	}

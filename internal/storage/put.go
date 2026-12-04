@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -15,6 +16,8 @@ import (
 var (
 	ErrBodyTooLarge = errors.New("the content is larger than the reserved size")
 	ErrEmptyBody    = errors.New("the content is empty")
+	ErrSizeMismatch = errors.New("the content size does not match the reservation")
+	ErrHashMismatch = errors.New("the content hash does not match the expected hash")
 )
 
 // PutMeta describes an upload being committed.
@@ -31,15 +34,45 @@ type PutMeta struct {
 // was already stored), and the reservation ends. A failed write keeps the
 // reservation, so the upload can be retried while it lasts.
 func (s *Store) Put(id string, body io.Reader, meta PutMeta) (Object, error) {
-	if err := s.checkRetention(meta.RetentionMinutes); err != nil {
-		return Object{}, err
-	}
 	limit, err := s.beginWrite(id)
 	if err != nil {
 		return Object{}, err
 	}
 	temp, hash, size, err := s.writeTemp(body, limit)
 	if err != nil {
+		if s.endWrite(id) {
+			return Object{}, ErrReservationNotFound
+		}
+		return Object{}, err
+	}
+	res, ok := s.Reservation(id)
+	if !ok {
+		_ = os.Remove(temp)
+		return Object{}, ErrReservationNotFound
+	}
+	graceEnd := res.Expires.Add(time.Duration(s.opts.UploadWindowMinutes) * time.Minute)
+	now := s.opts.Now()
+	if !now.Before(graceEnd) || (!res.UploadExpiry.IsZero() && !now.Before(res.UploadExpiry)) {
+		_ = os.Remove(temp)
+		s.Release(id)
+		return Object{}, ErrReservationNotFound
+	}
+	if size != limit {
+		_ = os.Remove(temp)
+		s.endWrite(id)
+		return Object{}, ErrSizeMismatch
+	}
+	if res.ExpectedHash != "" && !strings.EqualFold(hash, res.ExpectedHash) {
+		_ = os.Remove(temp)
+		s.Release(id)
+		return Object{}, ErrHashMismatch
+	}
+	if res.Uploader != "" || !res.UploadExpiry.IsZero() || res.ExpectedHash != "" {
+		meta.RetentionMinutes = res.RetentionMinutes
+		meta.Uploader = res.Uploader
+	}
+	if err := s.checkRetention(meta.RetentionMinutes); err != nil {
+		_ = os.Remove(temp)
 		s.endWrite(id)
 		return Object{}, err
 	}
@@ -89,15 +122,24 @@ func (s *Store) writeTemp(body io.Reader, limit int64) (string, string, int64, e
 // commit moves a written temporary file into place and records the object,
 // all under the accounting lock.
 func (s *Store) commit(id, temp, hash string, size int64, meta PutMeta) (Object, error) {
-	objectID, err := newObjectID()
-	if err != nil {
-		return Object{}, err
+	objectID := id
+	if !validObjectID(objectID) {
+		var err error
+		objectID, err = newObjectID()
+		if err != nil {
+			return Object{}, err
+		}
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.opts.Now()
 	res, ok := s.reservations[id]
-	if !ok || !now.Before(res.expires) {
+	if !ok || !res.writing {
+		return Object{}, ErrReservationNotFound
+	}
+	graceEnd := res.expires.Add(time.Duration(s.opts.UploadWindowMinutes) * time.Minute)
+	if !now.Before(graceEnd) || (!res.uploadExpiry.IsZero() && !now.Before(res.uploadExpiry)) {
+		s.dropLocked(id)
 		return Object{}, ErrReservationNotFound
 	}
 	final := s.objectPath(hash)
@@ -113,9 +155,13 @@ func (s *Store) commit(id, temp, hash string, size int64, meta PutMeta) (Object,
 	} else {
 		_ = os.Remove(temp)
 	}
+	expiry := now.Add(time.Duration(meta.RetentionMinutes) * time.Minute).Unix()
+	if !res.uploadExpiry.IsZero() {
+		expiry = res.uploadExpiry.Unix()
+	}
 	obj := Object{
 		ID: objectID, Hash: hash, Size: size, MimeType: meta.MimeType, Uploader: meta.Uploader,
-		Created: now.Unix(), Expiry: now.Add(time.Duration(meta.RetentionMinutes) * time.Minute).Unix(),
+		Created: now.Unix(), Expiry: expiry,
 	}
 	if err := s.putRecord(obj); err != nil {
 		if newFile && s.refs[hash] == 0 {

@@ -24,6 +24,9 @@ type StorageConfig struct {
 	// upload may ask for. Defaults 60 and 525600 (one year).
 	MinRetentionMinutes int64 `toml:"min_retention_minutes"`
 	MaxRetentionMinutes int64 `toml:"max_retention_minutes"`
+	// UploadWindowMinutes is how long an issued /put URL keeps its space
+	// reservation. Reservations are memory-only and never survive restart.
+	UploadWindowMinutes int64 `toml:"upload_window_minutes"`
 }
 
 // Storage bounds. maxStorageBytes is 1 PiB, far above any single disk, so
@@ -36,7 +39,7 @@ const (
 func defaultStorageConfig() StorageConfig {
 	return StorageConfig{
 		MinFreeBytes: 5 << 30, MaxObjectBytes: 1 << 30,
-		MinRetentionMinutes: 60, MaxRetentionMinutes: 525600,
+		MinRetentionMinutes: 60, MaxRetentionMinutes: 525600, UploadWindowMinutes: 60,
 	}
 }
 
@@ -51,6 +54,7 @@ func finalizeStorage(c *StorageConfig) error {
 		{"max_object_bytes", c.MaxObjectBytes, 1, maxStorageBytes},
 		{"min_retention_minutes", c.MinRetentionMinutes, 1, maxStorageRetentionMinutes},
 		{"max_retention_minutes", c.MaxRetentionMinutes, 1, maxStorageRetentionMinutes},
+		{"upload_window_minutes", c.UploadWindowMinutes, 1, maxStorageRetentionMinutes},
 	}
 	for _, check := range checks {
 		if check.value < check.min || check.value > check.max {

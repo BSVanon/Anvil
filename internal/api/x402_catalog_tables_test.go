@@ -47,6 +47,8 @@ var unclassifiedAllowed = map[string]string{
 	"pool_owner.go|\"/pools/fallback\"":                       "BRC-31 authenticated pool owner route, not payment",
 	"storage_find.go|\"/find\"":                               "BRC-31 authenticated storage read, not payment",
 	"storage_find.go|\"/list\"":                               "BRC-31 authenticated storage read, not payment",
+	"storage_find.go|\"/upload\"":                             "BRC-31 authenticated storage upload, operator only until uploads are priced",
+	"storage_find.go|\"/renew\"":                              "BRC-31 authenticated storage renewal, operator only until renewals are priced",
 	"feed_owner.go|\"/feeds/create\"":                         "BRC-31 authenticated feed owner route, not payment",
 	"feed_owner.go|\"/feeds/list\"":                           "BRC-31 authenticated feed owner route, not payment",
 	"feed_owner.go|\"/feeds/delete\"":                         "BRC-31 authenticated feed owner route, not payment",

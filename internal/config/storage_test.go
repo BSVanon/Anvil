@@ -14,7 +14,7 @@ func TestStorageDefaults(t *testing.T) {
 	}
 	want := StorageConfig{
 		Enabled: false, MaxBytes: 0, MinFreeBytes: 5 << 30, MaxObjectBytes: 1 << 30,
-		MinRetentionMinutes: 60, MaxRetentionMinutes: 525600,
+		MinRetentionMinutes: 60, MaxRetentionMinutes: 525600, UploadWindowMinutes: 60,
 	}
 	if cfg.Storage != want {
 		t.Fatalf("storage defaults = %+v, want %+v", cfg.Storage, want)
@@ -23,11 +23,11 @@ func TestStorageDefaults(t *testing.T) {
 
 func TestStorageSettingsParseAndValidate(t *testing.T) {
 	cfg, err := Parse([]byte("[storage]\nenabled = true\nmax_bytes = 1073741824\nmin_free_bytes = 0\n" +
-		"max_object_bytes = 4096\nmin_retention_minutes = 5\nmax_retention_minutes = 5\n"))
+		"max_object_bytes = 4096\nmin_retention_minutes = 5\nmax_retention_minutes = 5\nupload_window_minutes = 10\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := StorageConfig{Enabled: true, MaxBytes: 1 << 30, MinFreeBytes: 0, MaxObjectBytes: 4096, MinRetentionMinutes: 5, MaxRetentionMinutes: 5}
+	want := StorageConfig{Enabled: true, MaxBytes: 1 << 30, MinFreeBytes: 0, MaxObjectBytes: 4096, MinRetentionMinutes: 5, MaxRetentionMinutes: 5, UploadWindowMinutes: 10}
 	if cfg.Storage != want {
 		t.Fatalf("storage = %+v, want %+v", cfg.Storage, want)
 	}
@@ -41,6 +41,7 @@ func TestStorageSettingsParseAndValidate(t *testing.T) {
 		{"min_retention_minutes = 0", "storage.min_retention_minutes"},
 		{"max_retention_minutes = 0", "storage.max_retention_minutes"},
 		{"max_retention_minutes = 5256001", "storage.max_retention_minutes"},
+		{"upload_window_minutes = 0", "storage.upload_window_minutes"},
 		{"min_retention_minutes = 100\nmax_retention_minutes = 99", "must not exceed"},
 	} {
 		_, err := Parse([]byte("[storage]\n" + tc.doc + "\n"))
@@ -51,5 +52,12 @@ func TestStorageSettingsParseAndValidate(t *testing.T) {
 	// A cap with storage off is accepted: nothing is stored until it is on.
 	if _, err := Parse([]byte("[storage]\nmax_bytes = 1048576\n")); err != nil {
 		t.Fatalf("cap with storage off: %v", err)
+	}
+}
+
+func TestLegacyEnabledStorageWithoutPublicURLStillParses(t *testing.T) {
+	cfg, err := Parse([]byte("[storage]\nenabled = true\nmax_bytes = 1048576\n"))
+	if err != nil || !cfg.Storage.Enabled || cfg.Node.PublicURL != "" {
+		t.Fatalf("legacy storage config = %+v, %v", cfg, err)
 	}
 }

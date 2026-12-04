@@ -337,11 +337,10 @@ func TestUHRPAdmit_LegacyStillAdmitted(t *testing.T) {
 	}
 }
 
-// TestUHRPAdmit_RetainsPreviousCoins pins the corrected canonical
-// coinsToRetain divergence documented in Admit's comment: every previously
-// admitted coin this tx spends is retained (not removed), matching
-// UHRPTopicManager.ts's `coinsToRetain: previousCoins`.
-func TestUHRPAdmit_RetainsPreviousCoins(t *testing.T) {
+// TestUHRPAdmit_ReplacementDoesNotRetainPreviousCoins pins the storage
+// renewal lifecycle: the engine derives removal for every spent coin absent
+// from this non-nil retention list.
+func TestUHRPAdmit_ReplacementDoesNotRetainPreviousCoins(t *testing.T) {
 	contentHash := HashContent([]byte("retain test"))
 	scriptBytes, err := BuildUHRPScript(contentHash, "https://example.com/retain", "")
 	if err != nil {
@@ -356,10 +355,10 @@ func TestUHRPAdmit_RetainsPreviousCoins(t *testing.T) {
 	if inst == nil {
 		t.Fatal("expected non-nil instructions")
 	}
-	if len(inst.CoinsToRetain) != 2 {
-		t.Fatalf("expected 2 retained coins, got %d (%+v)", len(inst.CoinsToRetain), inst.CoinsToRetain)
+	if inst.CoinsToRetain == nil || len(inst.CoinsToRetain) != 0 {
+		t.Fatalf("expected a non-nil empty retention list, got %+v", inst.CoinsToRetain)
 	}
 	if len(inst.CoinsRemoved) != 0 {
-		t.Fatalf("expected 0 removed coins, got %d", len(inst.CoinsRemoved))
+		t.Fatalf("topic manager should leave derived removals to the engine, got %+v", inst.CoinsRemoved)
 	}
 }
