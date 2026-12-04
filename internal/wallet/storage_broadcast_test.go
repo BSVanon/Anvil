@@ -29,6 +29,7 @@ const (
 	storageAnswerAccepted int32 = iota
 	storageAnswerRefused
 	storageAnswerAmbiguous
+	storageAnswerCanceled
 )
 
 const storageTestFunding = uint64(100_000)
@@ -67,6 +68,8 @@ func newRestartableStorageBroadcastWallet(t *testing.T) (*NodeWallet, func() *No
 		}
 		txid := tx.TxID().String()
 		switch state.Load() {
+		case storageAnswerCanceled:
+			return nil, context.Canceled
 		case storageAnswerRefused:
 			response, _ := json.Marshal(txrelay.ARCResponse{TxID: txid, Status: "REJECTED"})
 			return httpResponse(http.StatusOK, string(response)), nil

@@ -160,6 +160,45 @@ func TestPaymentScannerRetainsAcceptedOutpointPastGrace(t *testing.T) {
 	}
 }
 
+func TestPaymentScannerFillsBondThenDefaultWithRealWallet(t *testing.T) {
+	nw, _ := newStorageBroadcastWallet(t)
+	defer nw.Close()
+	ctx := context.Background()
+	nw.SetBondSats(2000)
+	identity, err := nw.inner.GetPublicKey(ctx, sdk.GetPublicKeyArgs{IdentityKey: true}, "bond-scanner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	address, err := script.NewAddressFromPublicKey(identity.PublicKey, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	identityLock, err := p2pkh.Lock(address)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	bondCoin := newScannerPaymentFixture(t, nw, identityLock, 2000)
+	setScannerFixture(t, nw.scanner, bondCoin)
+	if result, err := nw.scanner.Scan(ctx); err != nil || result.Internalized != 1 || result.Errors != 0 {
+		t.Fatalf("bond scan result=%+v error=%v", result, err)
+	}
+
+	ordinaryCoin := newScannerPaymentFixture(t, nw, identityLock, 1500)
+	setScannerFixture(t, nw.scanner, ordinaryCoin)
+	if result, err := nw.scanner.Scan(ctx); err != nil || result.Internalized != 1 || result.Errors != 0 {
+		t.Fatalf("ordinary scan result=%+v error=%v", result, err)
+	}
+	bond, err := nw.inner.ListOutputs(ctx, sdk.ListOutputsArgs{Basket: BondBasket}, "bond-scanner")
+	if err != nil || bond.TotalOutputs != 1 || len(bond.Outputs) != 1 || bond.Outputs[0].Satoshis != 2000 {
+		t.Fatalf("bond outputs=%+v error=%v", bond, err)
+	}
+	ordinary, err := nw.inner.ListOutputs(ctx, sdk.ListOutputsArgs{Basket: "default"}, "bond-scanner")
+	if err != nil || ordinary.TotalOutputs == 0 || len(ordinary.Outputs) == 0 {
+		t.Fatalf("ordinary outputs=%+v error=%v", ordinary, err)
+	}
+}
+
 func TestPaymentScannerInternalizesDerivedAndSkipsKnownLegacyWithRealWallet(t *testing.T) {
 	nw, _ := newStorageBroadcastWallet(t)
 	defer nw.Close()

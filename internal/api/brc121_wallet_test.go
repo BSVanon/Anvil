@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"encoding/hex"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -34,6 +33,7 @@ type realBRC121Node struct {
 	server     *ec.PublicKey
 	walletDir  string
 	paymentDir string
+	directDir  string
 }
 
 func newRealBRC121Node(t *testing.T) *realBRC121Node {
@@ -134,6 +134,7 @@ func TestBRC121RealWalletRecordsSpendablePayment(t *testing.T) {
 	if err := p.readBRC121BEEF(h[headerBRC121Beef], 100); err != nil {
 		t.Fatal(err)
 	}
+	assertPaymentHasOneP2PKHOutput(t, p.tx)
 	txid := p.txid.String()
 	outs := n.spendable(t, txid)
 	if len(outs) != 1 || !outs[0].Spendable || outs[0].Satoshis != 100 || outs[0].Outpoint.Index != 0 {
@@ -203,9 +204,8 @@ func TestBRC121RealWalletRecordsSpendablePayment(t *testing.T) {
 	if err := runNonceScripts(spend, 0, p.tx.Outputs[p.vout]); err != nil {
 		t.Fatalf("withdrawal unlocking script does not verify against payment output: %v", err)
 	}
-	payerIdentity := hex.EncodeToString(n.payer.identity.PubKey().Compressed())
-	assertTreeOmits(t, n.paymentDir, payerIdentity)
-	assertTreeOmits(t, n.walletDir, payerIdentity)
+	assertTreeOmitsPublicKey(t, n.paymentDir, n.payer.identity.PubKey())
+	assertTreeOmitsPublicKey(t, n.walletDir, n.payer.identity.PubKey())
 
 	// Presented again to a fresh replay record, as after a restart, the
 	// payment is refused by the wallet's own record, before ARC.

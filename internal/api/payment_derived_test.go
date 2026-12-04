@@ -13,10 +13,11 @@ import (
 func directPrivacyGate(t *testing.T, legacy bool) (*PaymentGate, *realBRC121Node) {
 	t.Helper()
 	node := newRealBRC121Node(t)
+	node.directDir = t.TempDir()
 	pg := NewPaymentGate(PaymentGateConfig{
 		PriceSats: 100, PayeeScriptHex: testPayeeScript(t), ARCClient: mockARCServer(t),
 		Wallet: node.nw.Wallet(), PaymentScripts: node.nw.PaymentScripts(),
-		LegacyFixedPayee: legacy, DataDir: t.TempDir(),
+		LegacyFixedPayee: legacy, DataDir: node.directDir,
 	})
 	t.Cleanup(pg.close)
 	return pg, node
@@ -68,7 +69,12 @@ func TestDirectChallengesUseDifferentDerivedScriptsAndRecordOneEarning(t *testin
 			crossChallenge.Code, crossChallenge.Body.String(), wrongScript.Code, wrongScript.Body.String())
 	}
 
-	payment := signedEFPaying(t, paidOut{script: first.PayeeLockingScriptHex, sats: 100})
+	payment, payerKey := signedEFPayingWithKey(t, paidOut{script: first.PayeeLockingScriptHex, sats: 100})
+	paidTxBytes, paidTx, err := decodeDirectPaymentHeader(payment)
+	if err != nil || len(paidTxBytes) == 0 {
+		t.Fatalf("decode direct payment: bytes=%d error=%v", len(paidTxBytes), err)
+	}
+	assertPaymentHasOneP2PKHOutput(t, paidTx)
 	w := serveGate(pg, http.MethodGet, "/paid", HeaderBSVPayment, payment)
 	if w.Code != http.StatusOK {
 		t.Fatalf("payment status = %d: %s", w.Code, w.Body.String())
@@ -92,6 +98,9 @@ func TestDirectChallengesUseDifferentDerivedScriptsAndRecordOneEarning(t *testin
 	}
 	if ordinary.TotalOutputs != 0 {
 		t.Fatalf("default outputs = %d, want zero", ordinary.TotalOutputs)
+	}
+	for _, root := range []string{node.directDir, node.paymentDir, node.walletDir} {
+		assertTreeOmitsPublicKey(t, root, payerKey.PubKey())
 	}
 }
 

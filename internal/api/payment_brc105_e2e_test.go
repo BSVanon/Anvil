@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"io"
@@ -19,6 +20,8 @@ import (
 	"github.com/bsv-blockchain/go-bsv-middleware/pkg/middleware"
 	"github.com/bsv-blockchain/go-sdk/auth"
 	authhttp "github.com/bsv-blockchain/go-sdk/auth/clients/authhttp"
+	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
+	"github.com/bsv-blockchain/go-sdk/transaction"
 	"github.com/bsv-blockchain/go-sdk/wallet"
 )
 
@@ -108,7 +111,6 @@ func TestBRC105AuthFetchPaysOnceAndReplaySurvivesRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	clientIdentityHex := hex.EncodeToString(clientIdentity.PublicKey.Compressed())
 	var firstPayment *wallet.CreateActionResult
 	createCalls := 0
 	clientWallet.OnCreateAction().
@@ -162,7 +164,16 @@ func TestBRC105AuthFetchPaysOnceAndReplaySurvivesRestart(t *testing.T) {
 	if payment == "" || runs.Load() != 1 || internalized.Load() != 1 {
 		t.Fatalf("payment=%t handler=%d internalized=%d", payment != "", runs.Load(), internalized.Load())
 	}
-	assertTreeOmits(t, dataDir, clientIdentityHex)
+	paidEnvelope, err := parseBRC105Payment(payment)
+	if err != nil {
+		t.Fatal(err)
+	}
+	paidPayment, err := parseBRC121BEEF(paidEnvelope.Transaction)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertPaymentHasOneP2PKHOutput(t, paidPayment.Tx)
+	assertTreeOmitsPublicKey(t, dataDir, clientIdentity.PublicKey)
 	malformed, err := client.Fetch(ctx, server.URL+"/paid", &authhttp.SimplifiedFetchRequestOptions{
 		Method: http.MethodGet, Headers: map[string]string{HeaderBSVPayment: `{"derivationPrefix":"missing"}`},
 	})
@@ -262,8 +273,15 @@ func TestBRC105AuthFetchPaysOnceAndReplaySurvivesRestart(t *testing.T) {
 	}
 }
 
-func assertTreeOmits(t *testing.T, root, secret string) {
+func assertTreeOmitsPublicKey(t *testing.T, root string, publicKey *ec.PublicKey) {
 	t.Helper()
+	compressed, uncompressed := publicKey.Compressed(), publicKey.Uncompressed()
+	secrets := map[string][]byte{
+		"compressed bytes": compressed, "uncompressed bytes": uncompressed,
+		"compressed hex": []byte(hex.EncodeToString(compressed)), "uncompressed hex": []byte(hex.EncodeToString(uncompressed)),
+		"compressed base64":   []byte(base64.StdEncoding.EncodeToString(compressed)),
+		"uncompressed base64": []byte(base64.StdEncoding.EncodeToString(uncompressed)),
+	}
 	err := filepath.WalkDir(root, func(path string, entry os.DirEntry, walkErr error) error {
 		if walkErr != nil || entry.IsDir() {
 			return walkErr
@@ -272,13 +290,22 @@ func assertTreeOmits(t *testing.T, root, secret string) {
 		if err != nil {
 			return err
 		}
-		if bytes.Contains(raw, []byte(secret)) {
-			t.Errorf("payer identity persisted in %s", filepath.Base(path))
+		for encoding, secret := range secrets {
+			if bytes.Contains(raw, secret) {
+				t.Errorf("payer identity persisted as %s in %s", encoding, filepath.Base(path))
+			}
 		}
 		return nil
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+func assertPaymentHasOneP2PKHOutput(t *testing.T, tx *transaction.Transaction) {
+	t.Helper()
+	if tx == nil || len(tx.Outputs) != 1 || tx.Outputs[0].LockingScript == nil || !tx.Outputs[0].LockingScript.IsP2PKH() {
+		t.Fatalf("payment carries a marker, extra output, or non-P2PKH output: %+v", tx)
 	}
 }
 

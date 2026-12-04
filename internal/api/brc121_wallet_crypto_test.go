@@ -3,7 +3,6 @@ package api
 import (
 	"context"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"slices"
@@ -15,12 +14,11 @@ import (
 
 func TestBRC121JournalDoesNotPersistPayerIdentity(t *testing.T) {
 	f := newBRC121Fix(t, 100)
-	identity := hex.EncodeToString(f.payer.identity.PubKey().Compressed())
 	w := f.serve(brc121Path, "10.0.0.1:1", f.payment(t, 100, brc121Pay{}))
 	if w.Code != http.StatusOK {
 		t.Fatalf("payment status=%d body=%s", w.Code, w.Body.String())
 	}
-	assertTreeOmits(t, f.dir, identity)
+	assertTreeOmitsPublicKey(t, f.dir, f.payer.identity.PubKey())
 }
 
 func (f *fakeBRC121Wallet) Encrypt(_ context.Context, args sdk.EncryptArgs, _ string) (*sdk.EncryptResult, error) {

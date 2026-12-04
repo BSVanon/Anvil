@@ -32,6 +32,12 @@ type paidOut struct {
 // transaction that spends a synthetic parent and pays outs.
 func signedEFPaying(t *testing.T, outs ...paidOut) string {
 	t.Helper()
+	payment, _ := signedEFPayingWithKey(t, outs...)
+	return payment
+}
+
+func signedEFPayingWithKey(t *testing.T, outs ...paidOut) (string, *ec.PrivateKey) {
+	t.Helper()
 	key, _ := ec.NewPrivateKey()
 	addr, _ := bsvscript.NewAddressFromPublicKey(key.PubKey(), true)
 	lock, _ := p2pkh.Lock(addr)
@@ -56,7 +62,7 @@ func signedEFPaying(t *testing.T, outs ...paidOut) string {
 	if err != nil {
 		t.Fatalf("extended format: %v", err)
 	}
-	return ef
+	return ef, key
 }
 
 // getWithHeaders sends GET path through srv with headers set.

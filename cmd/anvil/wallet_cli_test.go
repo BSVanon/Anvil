@@ -174,8 +174,20 @@ func startSwitchableServer(t *testing.T) (*httptest.Server, func(http.Handler)) 
 }
 
 func TestWalletCLIMatchesWalletRoutes(t *testing.T) {
+	peer := bondStatusServer(t, 5000)
 	front, setHandler := startSwitchableServer(t)
 	configPath, token, key := walletTestConfig(t, front.URL)
+	raw, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rendered, err := applyDeployAssignments(string(raw), []string{`mesh.seeds=["` + peer.URL + `"]`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(configPath, []byte(rendered), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	srv := realWalletServer(t, token, key)
 	setHandler(srv.Handler())
 	stubBond(t, 12345, nil)
@@ -205,6 +217,9 @@ func TestWalletCLIMatchesWalletRoutes(t *testing.T) {
 		addr, _ := bsvscript.NewAddressFromPublicKey(key.PubKey(), true)
 		if got.Address != addr.AddressString || got.SpendableSats != 0 || got.BondSats == nil || *got.BondSats != 12345 {
 			t.Fatalf("summary = %#v", got)
+		}
+		if got.Bond.HeldSats != 0 || got.Bond.RequiredSats != 5000 || got.Bond.PeersChecked != 1 {
+			t.Fatalf("bond summary = %#v", got.Bond)
 		}
 		// The route answers the balance basket with totalOutputs and no listing.
 		route := adminRouteValue(t, srv, token, "/wallet/outputs?basket="+walletBalanceBasket).(map[string]any)

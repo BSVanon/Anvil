@@ -40,6 +40,7 @@ func TestWalletWithdrawCLIHasAdminRouteParity(t *testing.T) {
 	for _, args := range [][]string{
 		{"withdraw", "--yes"},
 		{"withdraw", "--address", address, "--public-key", publicKey, "--yes"},
+		{"withdraw", "--address", "1BoatSLRHtKNngkdXEeobR76b53LETtpyX", "--yes"},
 		{"withdraw", "--address", walletTestnetAddress(t), "--yes"},
 	} {
 		if _, _, code := runWallet(t, "", append(args, "-config", configPath)...); code != 1 {

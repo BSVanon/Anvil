@@ -33,8 +33,9 @@ func TestRelayAllowanceFallsBackToBRC105AndPaidAttemptSkipsAllowance(t *testing.
 		}).
 		ReturnSuccess(&wallet.InternalizeActionResult{Accepted: true})
 
+	dataDir := t.TempDir()
 	srv := NewServer(ServerConfig{
-		Wallet: nodeWallet, IdentityPub: serverIdentity, DataDir: t.TempDir(),
+		Wallet: nodeWallet, IdentityPub: serverIdentity, DataDir: dataDir,
 		PayeeScriptHex: testPayeeScript(t), EndpointPrices: map[string]int{"/relay/q": 7},
 	})
 	t.Cleanup(srv.Close)
@@ -46,6 +47,10 @@ func TestRelayAllowanceFallsBackToBRC105AndPaidAttemptSkipsAllowance(t *testing.
 	t.Cleanup(ts.Close)
 
 	owner := wallet.NewTestWalletForRandomKey(t)
+	ownerIdentity, err := owner.GetPublicKey(t.Context(), wallet.GetPublicKeyArgs{IdentityKey: true}, "relay-privacy")
+	if err != nil {
+		t.Fatal(err)
+	}
 	brc105PayRequestedOutput(t, owner)
 	capture := &brc105CaptureTransport{base: http.DefaultTransport}
 	client := authhttp.New(owner, authhttp.WithHttpClient(&http.Client{Transport: capture}), authhttp.WithoutLogging())
@@ -78,6 +83,16 @@ func TestRelayAllowanceFallsBackToBRC105AndPaidAttemptSkipsAllowance(t *testing.
 	if internalized.Load() != 1 || stub.count() != 2 {
 		t.Fatalf("internalized=%d destination calls=%d", internalized.Load(), stub.count())
 	}
+	paidEnvelope, err := parseBRC105Payment(capture.payment())
+	if err != nil {
+		t.Fatal(err)
+	}
+	paidPayment, err := parseBRC121BEEF(paidEnvelope.Transaction)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertPaymentHasOneP2PKHOutput(t, paidPayment.Tx)
+	assertTreeOmitsPublicKey(t, dataDir, ownerIdentity.PublicKey)
 	limited := call()
 	if limited.StatusCode != http.StatusTooManyRequests || stub.count() != 2 || internalized.Load() != 1 {
 		t.Fatalf("paid retry skipped owner rate: status=%d internalized=%d destination calls=%d", limited.StatusCode, internalized.Load(), stub.count())

@@ -18,6 +18,8 @@ func TestAutonomousCreateActionNeverSpendsEarnings(t *testing.T) {
 	nw, _ := newStorageBroadcastWallet(t)
 	defer nw.Close()
 	earningsTxID := fundEarningsWallet(t, nw)
+	secondEarningsTxID := fundEarningsWallet(t, nw)
+	bondTxID := fundStorageBasketWallet(t, nw, BondBasket)
 	defaultTxID := fundStorageWallet(t, nw)
 	lock, _ := script.NewFromHex("76a9140000000000000000000000000000000000000000ac")
 	created, err := nw.inner.CreateAction(context.Background(), sdk.CreateActionArgs{
@@ -42,6 +44,12 @@ func TestAutonomousCreateActionNeverSpendsEarnings(t *testing.T) {
 		if source == earningsTxID {
 			t.Fatalf("ordinary action spent earnings outpoint %s:%d", source, input.SourceTxOutIndex)
 		}
+		if source == secondEarningsTxID {
+			t.Fatalf("ordinary action spent second earnings outpoint %s:%d", source, input.SourceTxOutIndex)
+		}
+		if source == bondTxID {
+			t.Fatalf("ordinary action spent bond outpoint %s:%d", source, input.SourceTxOutIndex)
+		}
 		if source == defaultTxID {
 			sawDefault = true
 		}
@@ -50,8 +58,12 @@ func TestAutonomousCreateActionNeverSpendsEarnings(t *testing.T) {
 		t.Fatal("ordinary action did not spend the seeded default output")
 	}
 	remaining, err := nw.inner.ListOutputs(context.Background(), sdk.ListOutputsArgs{Basket: EarningsBasket}, "ordinary-action")
-	if err != nil || len(remaining.Outputs) != 1 {
+	if err != nil || len(remaining.Outputs) != 2 {
 		t.Fatalf("earnings pot changed: count=%d error=%v", len(remaining.Outputs), err)
+	}
+	bond, err := nw.inner.ListOutputs(context.Background(), sdk.ListOutputsArgs{Basket: BondBasket}, "ordinary-action")
+	if err != nil || len(bond.Outputs) != 1 {
+		t.Fatalf("bond pot changed: count=%d error=%v", len(bond.Outputs), err)
 	}
 }
 
@@ -59,6 +71,8 @@ func TestStorageAdvertNeverSpendsEarnings(t *testing.T) {
 	nw, _ := newStorageBroadcastWallet(t)
 	defer nw.Close()
 	earningsTxID := fundEarningsWallet(t, nw)
+	secondEarningsTxID := fundEarningsWallet(t, nw)
+	bondTxID := fundStorageBasketWallet(t, nw, BondBasket)
 	defaultTxID := fundStorageWallet(t, nw)
 	advertiser := anvilstorage.NewAdvertiser(nw.Wallet(), "https://storage.invalid", nil)
 	advert, _, err := advertiser.Mint(context.Background(), anvilstorage.Object{
@@ -79,6 +93,12 @@ func TestStorageAdvertNeverSpendsEarnings(t *testing.T) {
 		source := input.SourceTXID.String()
 		if source == earningsTxID {
 			t.Fatalf("storage advert spent earnings outpoint %s:%d", source, input.SourceTxOutIndex)
+		}
+		if source == secondEarningsTxID {
+			t.Fatalf("storage advert spent second earnings outpoint %s:%d", source, input.SourceTxOutIndex)
+		}
+		if source == bondTxID {
+			t.Fatalf("storage advert spent bond outpoint %s:%d", source, input.SourceTxOutIndex)
 		}
 		if source == defaultTxID {
 			sawDefault = true
@@ -208,8 +228,8 @@ func TestConcurrentWithdrawCannotDoubleSendOneEarning(t *testing.T) {
 }
 
 func TestWithdrawRecordSurvivesRestartAndPreventsResend(t *testing.T) {
-	nw, reopen, _ := newRestartableStorageBroadcastWallet(t)
-	fundEarningsWallet(t, nw)
+	nw, reopen, answer := newRestartableStorageBroadcastWallet(t)
+	fundingTxID := fundEarningsWallet(t, nw)
 	destinationKey, err := ec.NewPrivateKey()
 	if err != nil {
 		t.Fatal(err)
@@ -218,19 +238,39 @@ func TestWithdrawRecordSurvivesRestartAndPreventsResend(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	result, err := nw.Withdraw(context.Background(), WithdrawRequest{Address: destination.AddressString})
+	answer.Store(storageAnswerCanceled)
+	if _, err := nw.Withdraw(context.Background(), WithdrawRequest{Address: destination.AddressString}); err == nil {
+		t.Fatal("withdrawal unexpectedly survived a canceled pre-acceptance broadcast")
+	}
+	nw.Close()
+
+	restarted := reopen()
+	recorded, err := restarted.inner.ListTransactions(context.Background(), wdk.ListTransactionsArgs{Limit: 10}, withdrawOriginator)
 	if err != nil {
 		t.Fatal(err)
 	}
-	nw.Close()
-	restarted := reopen()
-	recorded, err := restarted.inner.ListTransactions(context.Background(), wdk.ListTransactionsArgs{
-		TxIDs: []string{result.TxID}, Limit: 1,
-	}, withdrawOriginator)
-	if err != nil || len(recorded.Transactions) != 1 {
-		t.Fatalf("recorded withdrawal after restart: count=%d error=%v", len(recorded.Transactions), err)
+	var withdrawalTxIDs []string
+	for _, tx := range recorded.Transactions {
+		if tx.TxID != fundingTxID {
+			withdrawalTxIDs = append(withdrawalTxIDs, tx.TxID)
+		}
 	}
-	if _, err := restarted.Withdraw(context.Background(), WithdrawRequest{Address: destination.AddressString}); err == nil ||
+	if len(withdrawalTxIDs) != 1 {
+		t.Fatalf("durable withdrawals after pre-send restart=%v, want exactly one", withdrawalTxIDs)
+	}
+
+	answer.Store(storageAnswerAccepted)
+	restarted.retryWaitingTransactions(context.Background(), 0)
+	restarted.Close()
+	restartedAfterSend := reopen()
+	restartedAfterSend.retryWaitingTransactions(context.Background(), 0)
+	recorded, err = restartedAfterSend.inner.ListTransactions(context.Background(), wdk.ListTransactionsArgs{
+		TxIDs: withdrawalTxIDs, Limit: 10,
+	}, withdrawOriginator)
+	if err != nil || len(recorded.Transactions) != 1 || recorded.Transactions[0].Status != wdk.TxUpdateStatusBroadcasted {
+		t.Fatalf("recorded withdrawal after send restart: transactions=%+v error=%v", recorded.Transactions, err)
+	}
+	if _, err := restartedAfterSend.Withdraw(context.Background(), WithdrawRequest{Address: destination.AddressString}); err == nil ||
 		!strings.Contains(err.Error(), "earnings pot is empty") {
 		t.Fatalf("restart withdrawal retry=%v, want empty pot refusal", err)
 	}
