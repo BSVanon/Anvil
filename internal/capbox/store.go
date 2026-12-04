@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/BSVanon/Anvil/internal/store"
 	"github.com/syndtr/goleveldb/leveldb"
@@ -42,18 +43,21 @@ func suspendOwnerKey(owner string) []byte { return []byte(prefixSuspendOw + owne
 
 // Store is the capability box store, one LevelDB in the node's data dir.
 type Store struct {
-	db             *leveldb.DB
-	opts           Options
-	bindingKeyPath string
-	bindingKeyMu   sync.Mutex
-	stripes        [ownerStripes]sync.Mutex
-	limiter        *rateLimiter
-	pools          poolState
-	tolls          tollState
-	sink           atomic.Pointer[sinkHolder]
-	arrival        atomic.Pointer[func(queueID, owner string)] // see SetArrivalHook
-	feeds          atomic.Pointer[feedState]                   // nil until SetFeeds (feed.go)
-	testAuthWork   func(authorizationWork)
+	db              *leveldb.DB
+	opts            Options
+	bindingKeyPath  string
+	bindingKeyMu    sync.Mutex
+	stripes         [ownerStripes]sync.Mutex
+	limiter         *rateLimiter
+	pools           poolState
+	tolls           tollState
+	tollSweepMu     sync.Mutex
+	tollSweepLast   time.Time
+	tollSweepCursor []byte
+	sink            atomic.Pointer[sinkHolder]
+	arrival         atomic.Pointer[func(queueID, owner string)] // see SetArrivalHook
+	feeds           atomic.Pointer[feedState]                   // nil until SetFeeds (feed.go)
+	testAuthWork    func(authorizationWork)
 	// testAfterFeedDeleteMark, when set, runs after a feed delete's first
 	// batch; an error stops the delete there (feed_delete.go).
 	testAfterFeedDeleteMark func() error
@@ -72,6 +76,10 @@ func Open(path string, opts Options) (*Store, error) {
 	if err := s.checkVersion(); err != nil {
 		_ = db.Close()
 		return nil, err
+	}
+	if err := s.sweepTollQuotes(true); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("sweep toll quotes: %w", err)
 	}
 	return s, nil
 }
@@ -108,6 +116,9 @@ func (s *Store) now() int64 { return s.opts.Now().Unix() }
 
 // getRecord reads a box record. ok is false when there is none.
 func (s *Store) getRecord(id string) (*record, bool, error) {
+	if err := s.sweepTollQuotes(false); err != nil {
+		return nil, false, err
+	}
 	raw, err := s.db.Get(boxKey(id), nil)
 	if errors.Is(err, leveldb.ErrNotFound) {
 		return nil, false, nil
@@ -123,13 +134,31 @@ func (s *Store) getRecord(id string) (*record, bool, error) {
 }
 
 func (s *Store) putRecord(rec *record) error {
+	batch := new(leveldb.Batch)
+	if err := putRecordBatch(batch, rec); err != nil {
+		return err
+	}
+	return s.db.Write(batch, nil)
+}
+
+func putRecordBatch(batch *leveldb.Batch, rec *record) error {
 	raw, err := json.Marshal(rec)
 	if err != nil {
 		return err
 	}
-	batch := new(leveldb.Batch)
 	batch.Put(boxKey(rec.ID), raw)
 	batch.Put(ownerKey(rec.Owner, rec.ID), nil)
+	return nil
+}
+
+func (s *Store) retireRecord(rec *record) error {
+	batch := new(leveldb.Batch)
+	if err := putRecordBatch(batch, rec); err != nil {
+		return err
+	}
+	if err := s.deleteTollQuotePrefix(batch, rec.ID); err != nil {
+		return err
+	}
 	return s.db.Write(batch, nil)
 }
 
@@ -138,6 +167,9 @@ func (s *Store) deleteRecord(rec *record) error {
 	batch.Delete(boxKey(rec.ID))
 	batch.Delete(ownerKey(rec.Owner, rec.ID))
 	batch.Delete(suspendBoxKey(rec.ID))
+	if err := s.deleteTollQuotePrefix(batch, rec.ID); err != nil {
+		return err
+	}
 	return s.db.Write(batch, nil)
 }
 

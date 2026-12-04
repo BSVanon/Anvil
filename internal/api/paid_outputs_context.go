@@ -21,11 +21,19 @@ import (
 // never unlocks a `private` envelope.
 type verifiedPayment struct {
 	outputs         map[string]uint64 // locking script bytes -> the largest single output paying it
+	indexed         []verifiedOutput  // every output, retaining its transaction index
 	maxAppPriceSats int               // the gate's max_app_price_sats, 0 when none
 	nodeCoverage    uint64            // what a BRC-121 payment paid the node: node coverage only (brc121.go)
+	nodeOutput      *int              // BRC-121's verified x-bsv-vout
 }
 
 type verifiedPaymentKey struct{}
+
+type verifiedOutput struct {
+	index    int
+	script   []byte
+	satoshis uint64
+}
 
 // paidOutputs maps each locking script tx's outputs pay to the largest single
 // output paying it.
@@ -39,6 +47,17 @@ func paidOutputs(tx *transaction.Transaction) map[string]uint64 {
 		if out.Satoshis > outs[key] {
 			outs[key] = out.Satoshis
 		}
+	}
+	return outs
+}
+
+func indexedPaidOutputs(tx *transaction.Transaction) []verifiedOutput {
+	outs := make([]verifiedOutput, 0, len(tx.Outputs))
+	for index, out := range tx.Outputs {
+		if out.LockingScript == nil {
+			continue
+		}
+		outs = append(outs, verifiedOutput{index: index, script: []byte(*out.LockingScript), satoshis: out.Satoshis})
 	}
 	return outs
 }
@@ -60,8 +79,10 @@ func paidTotals(tx *transaction.Transaction) map[string]uint64 {
 func (pg *PaymentGate) withPayment(ctx context.Context, receipt *X402Receipt) context.Context {
 	return context.WithValue(withPaid(ctx), verifiedPaymentKey{}, &verifiedPayment{
 		outputs:         receipt.outputs,
+		indexed:         receipt.indexed,
 		maxAppPriceSats: pg.maxAppPriceSats,
 		nodeCoverage:    receipt.nodeCoverage,
+		nodeOutput:      receipt.nodeOutput,
 	})
 }
 

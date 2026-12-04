@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/hex"
 	"log"
 	"path/filepath"
 	"time"
@@ -12,12 +13,13 @@ import (
 // [capbox] is enabled, or returns nil when it is off (the routes then answer
 // ERR_QUEUES_DISABLED). The store closes after the API server, which is
 // registered later and so cleaned up first.
-func (rt *nodeRuntime) openQueues() *capbox.Store {
+func (rt *nodeRuntime) openQueues(payeeScriptHex string) *capbox.Store {
 	c := rt.cfg.Capbox
 	if !c.Enabled {
 		warnFeedsWithoutCapbox(rt.cfg.Feeds.Enabled, log.Printf)
 		return nil
 	}
+	payeeScript, _ := hex.DecodeString(payeeScriptHex)
 	store, err := capbox.Open(filepath.Join(rt.cfg.Node.DataDir, "capbox"), capbox.Options{
 		RotationGrace:     time.Duration(c.RotationGraceSeconds) * time.Second,
 		MaxBoxesPerOwner:  c.MaxBoxesPerOwner,
@@ -32,6 +34,7 @@ func (rt *nodeRuntime) openQueues() *capbox.Store {
 		PoolOwnerMaxBytes: c.PoolOwnerMaxBytes, PoolMaxStoreBytes: c.PoolMaxStoreBytes,
 		TollQuoteTTL:        time.Duration(c.TollQuoteTTLSeconds) * time.Second,
 		TollQuotesPerMinute: c.TollQuotesPerQueuePerMinute, TollQuotesPerIPPerMinute: c.TollQuotesPerIPPerMinute,
+		TollForbiddenScript: payeeScript,
 	})
 	if err != nil {
 		log.Fatalf("capability box store: %v", err)

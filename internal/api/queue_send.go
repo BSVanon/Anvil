@@ -16,6 +16,7 @@ const (
 	queueSignatureHeader = "X-Anvil-Sender-Signature" // hex BRC-77, secure-on-first-use queues
 	queueTimeHeader      = "X-Anvil-Sender-Time"      // unix seconds covered by the signature
 	queueQuoteHeader     = "X-Anvil-Quote"
+	queueQuoteAuthHeader = "X-Bsv-Quote"
 
 	// queueRefusedBody is the one answer for an unknown, malformed, revoked,
 	// expired or suspended queue and for a wrong or missing secret. It is a
@@ -31,7 +32,7 @@ func queueCORS(next http.Handler) http.Handler {
 		h := w.Header()
 		h.Set("Access-Control-Allow-Origin", "*")
 		h.Set("Access-Control-Allow-Methods", "POST, OPTIONS")
-		h.Set("Access-Control-Allow-Headers", corsPaidAllowedHeaders+", "+queueSecretHeader+", "+queueSignatureHeader+", "+queueTimeHeader+", "+queueQuoteHeader)
+		h.Set("Access-Control-Allow-Headers", corsPaidAllowedHeaders+", "+queueSecretHeader+", "+queueSignatureHeader+", "+queueTimeHeader+", "+queueQuoteHeader+", "+queueQuoteAuthHeader)
 		h.Set("Access-Control-Expose-Headers", corsPaidExposedHeaders)
 		h.Set("Cache-Control", "no-store")
 		if r.Method == http.MethodOptions {
@@ -81,14 +82,15 @@ func (s *Server) handleQueueSend(w http.ResponseWriter, r *http.Request) {
 	}
 	var receipt capbox.Receipt
 	if store.QueueMode(r.PathValue("id")) == capbox.ModePaid {
-		if !nodePriceCovered(r) {
+		covered, feeOutput := nodePriceOutput(r)
+		if !covered {
 			queueSendsRefused.Inc()
 			writeCodedError(w, http.StatusPaymentRequired, "ERR_PAYMENT_REQUIRED", "The node fee has not been paid.")
 			return
 		}
 		receipt, err = store.SendPaid(capbox.PaidSendRequest{
-			ID: r.PathValue("id"), QuoteID: r.Header.Get(queueQuoteHeader), Body: body,
-			PaidOutputs: verifiedOutputs(r),
+			ID: r.PathValue("id"), QuoteID: queueQuoteID(r), Body: body,
+			PaidOutputs: verifiedOutputs(r), NodeFeeOutput: feeOutput,
 		})
 	} else {
 		receipt, err = store.Send(capbox.SendRequest{
@@ -106,6 +108,13 @@ func (s *Server) handleQueueSend(w http.ResponseWriter, r *http.Request) {
 	}
 	queueSendsAccepted.Inc()
 	writeJSON(w, http.StatusOK, map[string]any{"status": "success", "messageId": receipt.MessageID})
+}
+
+func queueQuoteID(r *http.Request) string {
+	if quote := r.Header.Get(queueQuoteHeader); quote != "" {
+		return quote
+	}
+	return r.Header.Get(queueQuoteAuthHeader)
 }
 
 func (s *Server) writeQueueSendError(w http.ResponseWriter, err error) {

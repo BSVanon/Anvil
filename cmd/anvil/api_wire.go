@@ -48,7 +48,7 @@ func (rt *nodeRuntime) wireAPI() {
 		}
 	}
 	trafficConfig := rt.wireTraffic()
-	queues := rt.openQueues()
+	queues := rt.openQueues(payeeScriptHex)
 	pushHub := rt.openPush()
 	storageStore, storageOptions := rt.openStorage()
 	ohttpGateway, err := rt.openOHTTP()

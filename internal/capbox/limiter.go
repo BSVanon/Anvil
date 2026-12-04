@@ -9,14 +9,14 @@ import (
 // rateLimiter is a token bucket per key, in memory. A key's bucket holds up
 // to its rate per minute and refills at that rate. Queue sends key it by box
 // (only boxes that passed the secret check get a bucket). Claims key it by
-// pool and by client address, and a key is created before the pool is known to
-// exist, so the set grows with the keys presented, like the messagebox
-// limiter's. Idle buckets are swept.
+// pool and by client address. Callers that accept attacker-selected keys can
+// set a hard bucket limit. Idle buckets are swept.
 type rateLimiter struct {
-	mu        sync.Mutex
-	now       func() time.Time
-	buckets   map[string]*bucket
-	lastSweep time.Time
+	mu         sync.Mutex
+	now        func() time.Time
+	buckets    map[string]*bucket
+	maxBuckets int
+	lastSweep  time.Time
 }
 
 type bucket struct {
@@ -24,8 +24,12 @@ type bucket struct {
 	last   time.Time
 }
 
-func newRateLimiter(now func() time.Time) *rateLimiter {
-	return &rateLimiter{now: now, buckets: make(map[string]*bucket)}
+func newRateLimiter(now func() time.Time, maxBuckets ...int) *rateLimiter {
+	limit := 0
+	if len(maxBuckets) > 0 {
+		limit = maxBuckets[0]
+	}
+	return &rateLimiter{now: now, buckets: make(map[string]*bucket), maxBuckets: limit}
 }
 
 // allow takes one token from id's bucket.
@@ -47,6 +51,9 @@ func (l *rateLimiter) take(id string, perMinute int) (bool, time.Duration) {
 	l.sweep(now)
 	b, ok := l.buckets[id]
 	if !ok {
+		if l.maxBuckets > 0 && len(l.buckets) >= l.maxBuckets {
+			return false, time.Minute
+		}
 		b = &bucket{tokens: capacity, last: now}
 		l.buckets[id] = b
 	}

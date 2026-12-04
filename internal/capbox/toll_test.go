@@ -19,6 +19,10 @@ func tollScript(n int) []byte {
 	return script
 }
 
+func paidTollOutput(script []byte, sats uint64) []PaidOutput {
+	return []PaidOutput{{Index: 1, Script: script, Satoshis: sats}}
+}
+
 func paidTollQueue(t *testing.T, h *harness, owner string, scripts ...[]byte) (QueueView, string) {
 	t.Helper()
 	pool := newPool(t, h.store, owner)
@@ -61,6 +65,56 @@ func TestTollPoolAcceptsOnlyStandardScriptsOnceAttached(t *testing.T) {
 		Mode: ptr(ModePaid), TollSats: ptr(uint64(1)), TollPoolID: ptr(otherPool),
 	}); !errors.Is(err, ErrInvalidOption) {
 		t.Fatalf("attach another owner's pool: %v", err)
+	}
+}
+
+func TestNodePayeeScriptIsRefusedAtAttachPublishAndQuote(t *testing.T) {
+	forbidden := tollScript(9)
+	h := newHarness(t, Options{TollForbiddenScript: forbidden})
+	owner := testOwner(t)
+
+	attachPool := newPool(t, h.store, owner)
+	if _, err := h.store.PublishItems(owner, attachPool, [][]byte{forbidden}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := h.store.Create(owner, QueueOptions{
+		Mode: ptr(ModePaid), TollSats: ptr(uint64(25)), TollPoolID: ptr(attachPool),
+	}); !errors.Is(err, ErrTollScriptInvalid) {
+		t.Fatalf("attach node payee script: %v", err)
+	}
+
+	view, pool := paidTollQueue(t, h, owner, tollScript(1))
+	if _, err := h.store.PublishItems(owner, pool, [][]byte{forbidden}); !errors.Is(err, ErrTollScriptInvalid) {
+		t.Fatalf("publish node payee script: %v", err)
+	}
+
+	// Simulate a node payee configuration change after the queue attached.
+	h.store.opts.TollForbiddenScript = tollScript(1)
+	if _, err := h.store.Quote(view.ID, "payer"); !errors.Is(err, ErrTollScriptInvalid) {
+		t.Fatalf("quote node payee script: %v", err)
+	}
+}
+
+func TestPaidSendRequiresDistinctFeeAndTollOutputs(t *testing.T) {
+	h := newHarness(t, Options{})
+	view, _ := paidTollQueue(t, h, testOwner(t), tollScript(1))
+	quote, err := h.store.Quote(view.ID, "payer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	same := PaidSendRequest{
+		ID: view.ID, QuoteID: quote.ID, Body: []byte("same output"), NodeFeeOutput: 0,
+		PaidOutputs: []PaidOutput{{Index: 0, Script: quote.Script, Satoshis: 100}},
+	}
+	if _, err := h.store.SendPaid(same); !errors.Is(err, ErrTollUnpaid) || h.sink.count() != 0 {
+		t.Fatalf("shared fee/toll output: err=%v delivered=%d", err, h.sink.count())
+	}
+	separate := same
+	separate.Body = []byte("separate outputs")
+	separate.PaidOutputs = append(separate.PaidOutputs,
+		PaidOutput{Index: 1, Script: quote.Script, Satoshis: quote.TollSats})
+	if _, err := h.store.SendPaid(separate); err != nil || h.sink.count() != 1 {
+		t.Fatalf("separate fee/toll outputs: err=%v delivered=%d", err, h.sink.count())
 	}
 }
 
@@ -134,7 +188,7 @@ func TestQuoteBindingExpiresAndStoresNoClient(t *testing.T) {
 	}
 	h.clock.Advance(5 * time.Second)
 	_, err = h.store.SendPaid(PaidSendRequest{
-		ID: view.ID, QuoteID: quote.ID, Body: []byte("late"), PaidOutputs: map[string]uint64{string(quote.Script): 25},
+		ID: view.ID, QuoteID: quote.ID, Body: []byte("late"), PaidOutputs: paidTollOutput(quote.Script, 25),
 	})
 	if !errors.Is(err, ErrQuoteExpired) || h.sink.count() != 0 {
 		t.Fatalf("expired send: err=%v delivered=%d", err, h.sink.count())
@@ -148,25 +202,25 @@ func TestPaidSendChecksExactTollScriptAndAmount(t *testing.T) {
 
 	under, _ := h.store.Quote(view.ID, "under")
 	if _, err := h.store.SendPaid(PaidSendRequest{
-		ID: view.ID, QuoteID: under.ID, Body: []byte("under"), PaidOutputs: map[string]uint64{string(under.Script): 24},
+		ID: view.ID, QuoteID: under.ID, Body: []byte("under"), PaidOutputs: paidTollOutput(under.Script, 24),
 	}); !errors.Is(err, ErrTollUnpaid) {
 		t.Fatalf("underpaid: %v", err)
 	}
 	wrong, _ := h.store.Quote(view.ID, "wrong")
 	if _, err := h.store.SendPaid(PaidSendRequest{
-		ID: view.ID, QuoteID: wrong.ID, Body: []byte("wrong"), PaidOutputs: map[string]uint64{string(tollScript(99)): 25},
+		ID: view.ID, QuoteID: wrong.ID, Body: []byte("wrong"), PaidOutputs: paidTollOutput(tollScript(99), 25),
 	}); !errors.Is(err, ErrTollUnpaid) {
 		t.Fatalf("wrong script: %v", err)
 	}
 	valid, _ := h.store.Quote(view.ID, "valid")
 	receipt, err := h.store.SendPaid(PaidSendRequest{
-		ID: view.ID, QuoteID: valid.ID, Body: []byte("paid"), PaidOutputs: map[string]uint64{string(valid.Script): 26},
+		ID: view.ID, QuoteID: valid.ID, Body: []byte("paid"), PaidOutputs: paidTollOutput(valid.Script, 26),
 	})
 	if err != nil || receipt.MessageID == "" || h.sink.count() != 1 {
 		t.Fatalf("valid send: receipt=%+v err=%v delivered=%d", receipt, err, h.sink.count())
 	}
 	if _, err := h.store.SendPaid(PaidSendRequest{
-		ID: view.ID, QuoteID: valid.ID, Body: []byte("replay"), PaidOutputs: map[string]uint64{string(valid.Script): 26},
+		ID: view.ID, QuoteID: valid.ID, Body: []byte("replay"), PaidOutputs: paidTollOutput(valid.Script, 26),
 	}); !errors.Is(err, ErrQuoteUsed) || h.sink.count() != 1 {
 		t.Fatalf("quote replay: err=%v delivered=%d", err, h.sink.count())
 	}
@@ -185,13 +239,13 @@ func TestQuoteKeepsItsQuotedAmountWhenOwnerChangesQueue(t *testing.T) {
 	}
 	if _, err := h.store.SendPaid(PaidSendRequest{
 		ID: view.ID, QuoteID: quote.ID, Body: []byte("old quote"),
-		PaidOutputs: map[string]uint64{string(quote.Script): 10},
+		PaidOutputs: paidTollOutput(quote.Script, 10),
 	}); !errors.Is(err, ErrTollUnpaid) {
 		t.Fatalf("lower current toll changed old quote: %v", err)
 	}
 	if _, err := h.store.SendPaid(PaidSendRequest{
 		ID: view.ID, QuoteID: quote.ID, Body: []byte("old quote paid"),
-		PaidOutputs: map[string]uint64{string(quote.Script): 25},
+		PaidOutputs: paidTollOutput(quote.Script, 25),
 	}); err != nil {
 		t.Fatalf("quoted amount paid: %v", err)
 	}
@@ -212,7 +266,7 @@ func TestConcurrentPaidSendsSpendQuoteOnce(t *testing.T) {
 			defer wg.Done()
 			_, err := h.store.SendPaid(PaidSendRequest{
 				ID: view.ID, QuoteID: quote.ID, Body: []byte("once"),
-				PaidOutputs: map[string]uint64{string(quote.Script): quote.TollSats},
+				PaidOutputs: paidTollOutput(quote.Script, quote.TollSats),
 			})
 			results <- err
 		}()
@@ -261,7 +315,7 @@ func TestPaidTollQueueHonorsQueueOwnerAndPoolSuspension(t *testing.T) {
 	if err := h.store.SuspendOwner(owner); err != nil {
 		t.Fatal(err)
 	}
-	req := PaidSendRequest{ID: view.ID, QuoteID: quote.ID, Body: []byte("hello"), PaidOutputs: map[string]uint64{string(quote.Script): quote.TollSats}}
+	req := PaidSendRequest{ID: view.ID, QuoteID: quote.ID, Body: []byte("hello"), PaidOutputs: paidTollOutput(quote.Script, quote.TollSats)}
 	if _, err := h.store.SendPaid(req); !errors.Is(err, ErrRefused) {
 		t.Fatalf("send while owner suspended: %v", err)
 	}

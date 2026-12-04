@@ -106,6 +106,8 @@ type poolState struct {
 	sumMu sync.Mutex
 	// writeHook, set by tests, sees every pool write and whether it is synced.
 	writeHook func(sync bool)
+	// writeError injects a failure immediately before the atomic DB write.
+	writeError func() error
 }
 
 func (s *Store) initPools() {

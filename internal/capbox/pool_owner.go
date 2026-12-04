@@ -98,7 +98,7 @@ func (s *Store) PublishItems(owner, pool string, items [][]byte) ([]string, erro
 	}
 	if usedForToll {
 		for _, item := range items {
-			if !validTollScript(item) {
+			if !s.validTollScript(item) {
 				return nil, ErrTollScriptInvalid
 			}
 		}

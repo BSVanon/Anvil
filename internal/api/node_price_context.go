@@ -78,17 +78,32 @@ func nodePriced(env *envelope.Envelope) bool {
 // least that price to the node wallet (its nodeCoverage). An output paying
 // any other script, an app's or the payer's own, never counts.
 func nodePriceCovered(r *http.Request) bool {
+	covered, _ := nodePriceOutput(r)
+	return covered
+}
+
+// nodePriceOutput reports coverage and the transaction output claimed for
+// the node fee. The index lets another obligation exclude that same output.
+func nodePriceOutput(r *http.Request) (bool, int) {
 	np, _ := r.Context().Value(nodePriceKey{}).(*nodePrice)
 	if np == nil || np.sats <= 0 {
-		return true
+		return true, -1
 	}
 	p, _ := r.Context().Value(verifiedPaymentKey{}).(*verifiedPayment)
 	if p != nil && p.nodeCoverage >= uint64(np.sats) {
-		return true
+		if p.nodeOutput != nil {
+			return true, *p.nodeOutput
+		}
+		return true, -1
 	}
 	if p == nil || len(np.script) == 0 {
-		return false
+		return false, -1
+	}
+	for _, out := range p.indexed {
+		if out.satoshis >= uint64(np.sats) && string(out.script) == string(np.script) {
+			return true, out.index
+		}
 	}
 	paid, ok := p.outputs[string(np.script)]
-	return ok && paid >= uint64(np.sats)
+	return ok && paid >= uint64(np.sats), -1
 }

@@ -112,6 +112,7 @@ type Options struct {
 	TollQuoteTTL             time.Duration
 	TollQuotesPerMinute      int // per queue
 	TollQuotesPerIPPerMinute int // per client address
+	TollForbiddenScript      []byte
 	Now                      func() time.Time
 }
 
@@ -168,6 +169,7 @@ func (o Options) normalized() Options {
 	if o.Now == nil {
 		o.Now = time.Now
 	}
+	o.TollForbiddenScript = append([]byte(nil), o.TollForbiddenScript...)
 	return o.normalizePool()
 }
 

@@ -1,17 +1,28 @@
 package api
 
 import (
+	"bytes"
 	"encoding/hex"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
+	"github.com/BSVanon/Anvil/internal/capbox"
 	"github.com/bsv-blockchain/go-bsv-middleware/pkg/middleware"
 	"github.com/bsv-blockchain/go-sdk/auth"
 	authhttp "github.com/bsv-blockchain/go-sdk/auth/clients/authhttp"
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 	"github.com/bsv-blockchain/go-sdk/wallet"
 )
+
+func verifiedOutputAmount(outputs []capbox.PaidOutput, script []byte) uint64 {
+	for _, out := range outputs {
+		if bytes.Equal(out.Script, script) {
+			return out.Satoshis
+		}
+	}
+	return 0
+}
 
 func TestBRC121PaidRouteCarriesOwnerTollOutput(t *testing.T) {
 	fixture := newBRC121Fix(t, 10)
@@ -24,7 +35,7 @@ func TestBRC121PaidRouteCarriesOwnerTollOutput(t *testing.T) {
 	}
 	w := httptest.NewRecorder()
 	fixture.pg.Middleware(func(w http.ResponseWriter, r *http.Request) {
-		if got := verifiedOutputs(r)[string(toll)]; got != 25 {
+		if got := verifiedOutputAmount(verifiedOutputs(r), toll); got != 25 {
 			t.Errorf("BRC-121 toll output = %d", got)
 		}
 		w.WriteHeader(http.StatusOK)
@@ -47,7 +58,7 @@ func TestBRC105PaidRouteCarriesOwnerTollOutput(t *testing.T) {
 		middleware.WithAuthSessionManager(auth.NewSessionManager()),
 	)
 	server := httptest.NewServer(authMW.HTTPHandler(http.HandlerFunc(gate.Middleware(func(w http.ResponseWriter, r *http.Request) {
-		if got := verifiedOutputs(r)[string(toll)]; got != 25 {
+		if got := verifiedOutputAmount(verifiedOutputs(r), toll); got != 25 {
 			t.Errorf("BRC-105 toll output = %d", got)
 		}
 		w.WriteHeader(http.StatusOK)

@@ -288,7 +288,10 @@ func (pg *PaymentGate) serveBRC105(w http.ResponseWriter, r *http.Request, next 
 }
 
 func brc105Receipt(txid string, paid int, tx *transaction.Transaction) *X402Receipt {
-	return &X402Receipt{TxID: txid, Satoshis: paid, outputs: paidOutputs(tx), totals: paidTotals(tx)}
+	nodeOutput := 0
+	return &X402Receipt{TxID: txid, Satoshis: paid, outputs: paidOutputs(tx),
+		indexed: indexedPaidOutputs(tx), totals: paidTotals(tx),
+		nodeCoverage: uint64(paid), nodeOutput: &nodeOutput}
 }
 
 type brc105ResponseCapture struct {

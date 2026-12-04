@@ -53,6 +53,15 @@ func testServerBRC31(t *testing.T) (*Server, *httptest.Server, string) {
 
 func buildTestServerBRC31(t *testing.T, certificateAdmission func(sdkwallet.Interface) CertificateAdmission, policyBuilders ...func(*messaging.Store, string) MessagingPolicy) (*Server, string) {
 	t.Helper()
+	_, nodeHex, nodeWallet := newKeyWallet(t)
+	return buildTestServerBRC31WithIdentity(t, nodeHex, nodeWallet, certificateAdmission, policyBuilders...)
+}
+
+func buildTestServerBRC31WithIdentity(t *testing.T, nodeHex string, nodeWallet sdkwallet.Interface,
+	certificateAdmission func(sdkwallet.Interface) CertificateAdmission,
+	policyBuilders ...func(*messaging.Store, string) MessagingPolicy,
+) (*Server, string) {
+	t.Helper()
 	hdir := t.TempDir()
 	hs, err := headers.NewTestStore(hdir)
 	if err != nil {
@@ -79,7 +88,6 @@ func buildTestServerBRC31(t *testing.T, certificateAdmission func(sdkwallet.Inte
 	mp := txrelay.NewMempool()
 	broadcaster := txrelay.NewBroadcaster(mp, nil, logger)
 
-	_, nodeHex, nodeWallet := newKeyWallet(t)
 	var admission CertificateAdmission
 	if certificateAdmission != nil {
 		admission = certificateAdmission(nodeWallet)

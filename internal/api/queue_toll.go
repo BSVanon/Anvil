@@ -77,10 +77,14 @@ func (s *Server) writeQueueQuoteError(w http.ResponseWriter, err error) {
 	}
 }
 
-func verifiedOutputs(r *http.Request) map[string]uint64 {
+func verifiedOutputs(r *http.Request) []capbox.PaidOutput {
 	payment, _ := r.Context().Value(verifiedPaymentKey{}).(*verifiedPayment)
 	if payment == nil {
 		return nil
 	}
-	return payment.outputs
+	outputs := make([]capbox.PaidOutput, 0, len(payment.indexed))
+	for _, out := range payment.indexed {
+		outputs = append(outputs, capbox.PaidOutput{Index: out.index, Script: out.script, Satoshis: out.satoshis})
+	}
+	return outputs
 }

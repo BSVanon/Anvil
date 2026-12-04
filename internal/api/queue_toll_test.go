@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -185,11 +186,29 @@ func TestAcceptedPaymentReceiptsExposeTransactionOutputsForTolls(t *testing.T) {
 	receipts := map[string]*X402Receipt{
 		"BRC-105": brc105Receipt("tx", 10, tx),
 		"BRC-121": brc121Receipt(&brc121Payment{tx: tx, sats: 10}, time.Unix(1, 0)),
-		"direct":  {outputs: paidOutputs(tx), totals: paidTotals(tx)},
+		"direct":  {outputs: paidOutputs(tx), indexed: indexedPaidOutputs(tx), totals: paidTotals(tx)},
 	}
 	for method, receipt := range receipts {
 		if receipt.outputs[string(toll)] != 25 || receipt.outputs[string(node)] != 10 {
 			t.Errorf("%s receipt outputs = %v", method, receipt.outputs)
 		}
+		if len(receipt.indexed) != 2 || receipt.indexed[0].index != 0 || receipt.indexed[1].index != 1 {
+			t.Errorf("%s indexed outputs = %+v", method, receipt.indexed)
+		}
+		if method == "BRC-105" && (receipt.nodeCoverage != 10 || receipt.nodeOutput == nil || *receipt.nodeOutput != 0) {
+			t.Errorf("BRC-105 node coverage = %d output=%v", receipt.nodeCoverage, receipt.nodeOutput)
+		}
+	}
+}
+
+func TestTollQuoteCapacityErrorHasRetryAfter(t *testing.T) {
+	s := &Server{}
+	w := httptest.NewRecorder()
+	s.writeQueueQuoteError(w, &capbox.QuoteLimitedError{RetryAfter: 60})
+	if w.Code != http.StatusTooManyRequests || w.Header().Get("Retry-After") != "60" {
+		t.Fatalf("response = %d Retry-After=%q body=%s", w.Code, w.Header().Get("Retry-After"), w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), `"code":"ERR_RATE_LIMITED"`) {
+		t.Fatalf("body = %s", w.Body.String())
 	}
 }

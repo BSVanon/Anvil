@@ -174,7 +174,7 @@ func (s *Store) Revoke(owner, id string) error {
 	rec.RevokedAt = s.now()
 	rec.Secrets = nil
 	rec.BoundKeyHash = ""
-	return s.putRecord(rec)
+	return s.retireRecord(rec)
 }
 
 // Update changes a live queue's options.

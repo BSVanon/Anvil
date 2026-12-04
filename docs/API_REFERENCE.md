@@ -487,6 +487,7 @@ turns every queue route off (404 `ERR_QUEUES_DISABLED`).
 | `X-Anvil-Sender-Signature` | Secure-on-first-use queues only: hex BRC-77 signature, verifiable by anyone, over the preimage below |
 | `X-Anvil-Sender-Time` | Secure-on-first-use queues only: the signed time in unix seconds, within 300 seconds of the node's clock |
 | `X-Anvil-Quote` | Paid queues only: the `quote_id` from `POST /q/{id}/quote` |
+| `X-Bsv-Quote` | The same quote ID when an authenticated BRC-105 client only permits `X-Bsv-*` extension headers |
 
 The body is the message, sent as is (any content type). A success is
 `200 {"status":"success","messageId":"..."}`.
@@ -499,11 +500,12 @@ it; it is never put back or handed out again.
 
 Send the same opaque body to `/q/{id}`, name the quote in `X-Anvil-Quote`, and
 use any offered node-payment rail (direct `X-Bsv-Payment`, BRC-121, or
-BRC-105). The payment transaction must have one output of at least `toll_sats`
+BRC-105; use `X-Bsv-Quote` for that authenticated request). The payment
+transaction must have one output of at least `toll_sats`
 whose locking script is byte-for-byte `locking_script_hex`. Paying a different
-script, splitting the amount across outputs, or underpaying is refused. The
-quote is durably marked used before the message is stored, so it cannot buy
-two sends.
+script, splitting the amount across outputs, underpaying, or reusing the node
+fee output for the toll is refused. The quote is durably marked used before
+the message is stored, so it cannot buy two sends.
 
 An unknown, malformed, revoked, expired or suspended queue, a queue whose owner
 is suspended, and a missing or wrong secret all get the same answer: `404`

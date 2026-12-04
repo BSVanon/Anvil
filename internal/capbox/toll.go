@@ -5,6 +5,7 @@ package capbox
 // never tries to internalize the owner's output.
 
 import (
+	"bytes"
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
@@ -22,8 +23,10 @@ const (
 	MaxTollSats = uint64(2_100_000_000_000_000)
 	// MaxTollScriptBytes is a defense-in-depth bound before the stricter
 	// canonical P2PKH check. A P2PKH locking script is 25 bytes.
-	MaxTollScriptBytes = 100
-	prefixTollQuote    = "tq/"
+	MaxTollScriptBytes        = 100
+	prefixTollQuote           = "tq/"
+	tollQueueLimiterCapacity  = 4096
+	tollClientLimiterCapacity = 1024
 )
 
 var (
@@ -42,7 +45,10 @@ type tollState struct {
 }
 
 func (s *Store) initTolls() {
-	s.tolls = tollState{queue: newRateLimiter(s.opts.Now), ip: newRateLimiter(s.opts.Now)}
+	s.tolls = tollState{
+		queue: newRateLimiter(s.opts.Now, tollQueueLimiterCapacity),
+		ip:    newRateLimiter(s.opts.Now, tollClientLimiterCapacity),
+	}
 }
 
 type QuoteLimitedError struct{ RetryAfter int64 }
@@ -73,9 +79,6 @@ func tollQuoteKey(queue, quote string) []byte {
 // Quote atomically takes a single-use toll script and stores its binding. A
 // paid queue without an owner toll still gets a durable one-use quote.
 func (s *Store) Quote(queue, client string) (TollQuote, error) {
-	if ok, wait := s.tolls.ip.take(client, s.opts.TollQuotesPerIPPerMinute); !ok {
-		return TollQuote{}, quoteLimited(wait)
-	}
 	pre, ok, err := s.getRecord(queue)
 	if err != nil {
 		return TollQuote{}, err
@@ -83,6 +86,9 @@ func (s *Store) Quote(queue, client string) (TollQuote, error) {
 	if !ok || pre.Kind != KindQueue || pre.Mode != ModePaid || !pre.live(s.now()) ||
 		s.has(suspendBoxKey(queue)) || s.has(suspendOwnerKey(pre.Owner)) {
 		return TollQuote{}, ErrRefused
+	}
+	if ok, wait := s.tolls.ip.take(client, s.opts.TollQuotesPerIPPerMinute); !ok {
+		return TollQuote{}, quoteLimited(wait)
 	}
 	if ok, wait := s.tolls.queue.take(queue, s.opts.TollQuotesPerMinute); !ok {
 		return TollQuote{}, quoteLimited(wait)
@@ -121,7 +127,7 @@ func (s *Store) Quote(queue, client string) (TollQuote, error) {
 		if !found {
 			return TollQuote{}, ErrTollPoolEmpty
 		}
-		if !validTollScript(item) {
+		if !s.validTollScript(item) {
 			return TollQuote{}, ErrTollScriptInvalid
 		}
 		script = item
@@ -203,15 +209,6 @@ func (s *Store) pruneTollQuotes(batch *leveldb.Batch, queue string, now int64) {
 	}
 }
 
-// PaidSendRequest is a paid queue send after the shared payment gate has
-// verified the transaction. PaidOutputs keys are raw locking-script bytes.
-type PaidSendRequest struct {
-	ID          string
-	QuoteID     string
-	Body        []byte
-	PaidOutputs map[string]uint64
-}
-
 // SendPaid consumes a quote durably before delivering. The owner lock makes
 // concurrent presentations of one quote admit at most one message.
 func (s *Store) SendPaid(req PaidSendRequest) (Receipt, error) {
@@ -261,8 +258,20 @@ func (s *Store) SendPaid(req PaidSendRequest) (Receipt, error) {
 	if s.now() >= quote.ExpiresAt {
 		return Receipt{}, ErrQuoteExpired
 	}
-	if quotedToll > 0 && (len(quote.Script) == 0 || req.PaidOutputs[string(quote.Script)] < quotedToll) {
-		return Receipt{}, ErrTollUnpaid
+	if quotedToll > 0 {
+		if req.NodeFeeOutput < 0 {
+			return Receipt{}, ErrTollUnpaid
+		}
+		paid := false
+		for _, out := range req.PaidOutputs {
+			if out.Index != req.NodeFeeOutput && out.Satoshis >= quotedToll && bytes.Equal(out.Script, quote.Script) {
+				paid = true
+				break
+			}
+		}
+		if len(quote.Script) == 0 || !paid {
+			return Receipt{}, ErrTollUnpaid
+		}
 	}
 	sink := s.currentSink()
 	if sink == nil {
@@ -340,6 +349,10 @@ func validTollScript(item []byte) bool {
 	return script.IsP2PKH()
 }
 
+func (s *Store) validTollScript(item []byte) bool {
+	return validTollScript(item) && !bytes.Equal(item, s.opts.TollForbiddenScript)
+}
+
 // validateTollPool checks pool ownership and every already-published item
 // before an owner can attach it to a paid queue. Callers hold the owner lock.
 func (s *Store) validateTollPool(rec *record) error {
@@ -353,7 +366,7 @@ func (s *Store) validateTollPool(rec *record) error {
 	iter := s.db.NewIterator(util.BytesPrefix(poolItemPrefix(pool.ID)), nil)
 	defer iter.Release()
 	for iter.Next() {
-		if !validTollScript(iter.Value()) {
+		if !s.validTollScript(iter.Value()) {
 			return ErrTollScriptInvalid
 		}
 	}
