@@ -16,8 +16,9 @@ import (
 
 func TestAutonomousCreateActionNeverSpendsEarnings(t *testing.T) {
 	nw, _ := newStorageBroadcastWallet(t)
-	defaultTxID := fundStorageWallet(t, nw)
+	defer nw.Close()
 	earningsTxID := fundEarningsWallet(t, nw)
+	defaultTxID := fundStorageWallet(t, nw)
 	lock, _ := script.NewFromHex("76a9140000000000000000000000000000000000000000ac")
 	created, err := nw.inner.CreateAction(context.Background(), sdk.CreateActionArgs{
 		Description: "ordinary autonomous action",
@@ -56,8 +57,9 @@ func TestAutonomousCreateActionNeverSpendsEarnings(t *testing.T) {
 
 func TestStorageAdvertNeverSpendsEarnings(t *testing.T) {
 	nw, _ := newStorageBroadcastWallet(t)
-	defaultTxID := fundStorageWallet(t, nw)
+	defer nw.Close()
 	earningsTxID := fundEarningsWallet(t, nw)
+	defaultTxID := fundStorageWallet(t, nw)
 	advertiser := anvilstorage.NewAdvertiser(nw.Wallet(), "https://storage.invalid", nil)
 	advert, _, err := advertiser.Mint(context.Background(), anvilstorage.Object{
 		ID: "isolated", Hash: strings.Repeat("0", 64), Size: 1, Expiry: 2_000_000_000,

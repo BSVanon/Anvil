@@ -23,8 +23,12 @@ func directPrivacyGate(t *testing.T, legacy bool) (*PaymentGate, *realBRC121Node
 }
 
 func directOffer(t *testing.T, pg *PaymentGate) directPaymentOffer {
+	return directOfferAt(t, pg, "/paid")
+}
+
+func directOfferAt(t *testing.T, pg *PaymentGate, path string) directPaymentOffer {
 	t.Helper()
-	w := serveGate(pg, http.MethodGet, "/paid", "", "")
+	w := serveGate(pg, http.MethodGet, path, "", "")
 	if w.Code != http.StatusPaymentRequired {
 		t.Fatalf("offer status = %d: %s", w.Code, w.Body.String())
 	}
@@ -39,8 +43,13 @@ func TestDirectChallengesUseDifferentDerivedScriptsAndRecordOneEarning(t *testin
 	pg, node := directPrivacyGate(t, false)
 	first := directOffer(t, pg)
 	second := directOffer(t, pg)
+	otherBinding := directOfferAt(t, pg, "/other")
 	if first.PayeeLockingScriptHex == "" || first.PayeeLockingScriptHex == second.PayeeLockingScriptHex {
 		t.Fatalf("challenge scripts = %q and %q", first.PayeeLockingScriptHex, second.PayeeLockingScriptHex)
+	}
+	if otherBinding.PayeeLockingScriptHex == first.PayeeLockingScriptHex ||
+		otherBinding.PayeeLockingScriptHex == second.PayeeLockingScriptHex {
+		t.Fatalf("different request binding reused a challenge script: %+v", otherBinding)
 	}
 	if first.PayeeLockingScriptHex == testPayeeScript(t) {
 		t.Fatal("direct challenge reused the identity script")
@@ -48,6 +57,15 @@ func TestDirectChallengesUseDifferentDerivedScriptsAndRecordOneEarning(t *testin
 	lock, err := bsvscript.NewFromHex(first.PayeeLockingScriptHex)
 	if err != nil || !lock.IsP2PKH() {
 		t.Fatalf("direct payment output carries a marker or non-P2PKH script: %q (%v)", first.PayeeLockingScriptHex, err)
+	}
+	crossChallenge := serveGate(pg, http.MethodGet, "/paid", HeaderBSVPayment,
+		signedEFPaying(t, paidOut{script: otherBinding.PayeeLockingScriptHex, sats: 100}))
+	wrongScript := serveGate(pg, http.MethodGet, "/paid", HeaderBSVPayment,
+		signedEFPaying(t, paidOut{script: "76a914000000000000000000000000000000000000000088ac", sats: 100}))
+	if crossChallenge.Code == http.StatusOK || wrongScript.Code == http.StatusOK ||
+		crossChallenge.Code != wrongScript.Code || crossChallenge.Body.String() != wrongScript.Body.String() {
+		t.Fatalf("cross-challenge and wrong-script payments must share the refusal: cross=%d %s wrong=%d %s",
+			crossChallenge.Code, crossChallenge.Body.String(), wrongScript.Code, wrongScript.Body.String())
 	}
 
 	payment := signedEFPaying(t, paidOut{script: first.PayeeLockingScriptHex, sats: 100})

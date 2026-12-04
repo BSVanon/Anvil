@@ -199,8 +199,15 @@ func TestBRC105AuthFetchPaysOnceAndReplaySurvivesRestart(t *testing.T) {
 	}
 	reusedBody, _ := io.ReadAll(reusedTx.Body)
 	_ = reusedTx.Body.Close()
+	originalPayment, originalErr := parseBRC105Payment(payment)
+	reusedPayment, reusedErr := parseBRC105Payment(capture.payment())
+	if originalErr != nil || reusedErr != nil ||
+		!bytes.Equal(originalPayment.Transaction, reusedPayment.Transaction) ||
+		originalPayment.DerivationPrefix == reusedPayment.DerivationPrefix {
+		t.Fatalf("reuse case did not present the same transaction with a fresh prefix: original=%v reused=%v", originalErr, reusedErr)
+	}
 	if (reusedTx.StatusCode != http.StatusBadRequest && reusedTx.StatusCode != http.StatusConflict) ||
-		!strings.Contains(string(reusedBody), "ERR_") || runs.Load() != 2 || internalized.Load() != 2 {
+		!strings.Contains(string(reusedBody), "ERR_PAYMENT_FAILED") || runs.Load() != 2 || internalized.Load() != 2 {
 		t.Fatalf("same tx with fresh prefix: status=%d body=%q handler=%d internalized=%d",
 			reusedTx.StatusCode, reusedBody, runs.Load(), internalized.Load())
 	}
@@ -211,7 +218,11 @@ func TestBRC105AuthFetchPaysOnceAndReplaySurvivesRestart(t *testing.T) {
 	restartedGate, restartedServer := newBRC105Harness(t, nodeWallet, dataDir, &runs)
 	defer restartedGate.close()
 	defer restartedServer.Close()
-	restartedClient := authhttp.New(clientWallet, authhttp.WithoutLogging())
+	restartedCapture := &brc105CaptureTransport{base: http.DefaultTransport}
+	restartedClient := authhttp.New(clientWallet,
+		authhttp.WithHttpClient(&http.Client{Transport: restartedCapture}),
+		authhttp.WithoutLogging(),
+	)
 	restartedReplay, err := restartedClient.Fetch(ctx, restartedServer.URL+"/paid", &authhttp.SimplifiedFetchRequestOptions{
 		Method: http.MethodGet, Headers: map[string]string{HeaderBSVPayment: payment},
 	})
@@ -239,8 +250,13 @@ func TestBRC105AuthFetchPaysOnceAndReplaySurvivesRestart(t *testing.T) {
 	}
 	restartedReuseBody, _ := io.ReadAll(restartedReuse.Body)
 	_ = restartedReuse.Body.Close()
+	restartedPayment, restartedErr := parseBRC105Payment(restartedCapture.payment())
+	if restartedErr != nil || !bytes.Equal(originalPayment.Transaction, restartedPayment.Transaction) ||
+		originalPayment.DerivationPrefix == restartedPayment.DerivationPrefix {
+		t.Fatalf("restart reuse did not present the same transaction with a fresh prefix: %v", restartedErr)
+	}
 	if (restartedReuse.StatusCode != http.StatusBadRequest && restartedReuse.StatusCode != http.StatusConflict) ||
-		!strings.Contains(string(restartedReuseBody), "ERR_") || runs.Load() != 3 || internalized.Load() != 3 {
+		!strings.Contains(string(restartedReuseBody), "ERR_PAYMENT_FAILED") || runs.Load() != 3 || internalized.Load() != 3 {
 		t.Fatalf("restart same tx with fresh prefix: status=%d body=%q handler=%d internalized=%d",
 			restartedReuse.StatusCode, restartedReuseBody, runs.Load(), internalized.Load())
 	}
