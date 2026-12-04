@@ -46,13 +46,13 @@ type forwardSeenOwner struct{}
 // trusts its federation peers' attestations. This is intentionally weaker than
 // direct BRC-31 user auth (same node) and weaker than BRC-34 overlay-routed
 // host-to-host delivery. Do NOT treat a cross-node forwarded Sender as proof of
-// cross-operator user identity. Same-node delivery (the DEX v1 single-node path)
-// has full BRC-31 user auth; authoritative cross-node sender semantics await
+// cross-operator user identity; authoritative cross-node sender semantics await
 // BRC-34 overlay-routed forwarding (tracked follow-up).
 type MsgForwardPayload struct {
-	Message    messaging.Message `json:"message"`
-	Signature  string            `json:"signature"`            // DER hex over messageForwardDigest(msg, originNode)
-	OriginNode string            `json:"originNode,omitempty"` // node that authenticated the sender + signed (empty = legacy pre-v3.2.0)
+	Message     messaging.Message    `json:"message"`
+	Signature   string               `json:"signature"`            // DER hex over messageForwardDigest(msg, originNode)
+	OriginNode  string               `json:"originNode,omitempty"` // node that authenticated the sender + signed (empty = legacy pre-v3.2.0)
+	EgressFloor envelope.EgressFloor `json:"egressFloor,omitempty"`
 	// ClientID marks a message ID the sending client chose (the canonical
 	// nested send body), not one this origin node derived. Such an ID has no
 	// derivation to check, so the v2 binding check is skipped for it. The
@@ -169,8 +169,19 @@ func (m *Manager) ForwardMessage(msg *messaging.Message) int {
 		m.logger.Warn("failed to encode message forward", "error", err)
 		return 0
 	}
-
-	return m.sendPayloadToTargetsWithFloor(payload, m.selectedForwardPeers(msg.Recipient, ""), sendMessage, envelope.EgressPublicOK)
+	var homes []string
+	if policy := m.messagingPolicySnapshot(); policy.PrivateHomes != nil {
+		if claim, ok, claimErr := policy.PrivateHomes.Current(msg.Recipient); claimErr == nil && ok && containsHome(claim.Homes, m.ownIdentity()) {
+			homes = claim.Homes
+			m.markHomeOwed(msg.Recipient, homes, fwd.EgressFloor)
+		}
+	}
+	targets := m.selectedForwardPeers(msg.Recipient, "")
+	return m.sendPayloadToTargetsWithFloorReport(payload, targets, sendMessage, fwd.EgressFloor, func(peer string) {
+		if containsHome(homes, peer) {
+			m.markHomePeerOwed(msg.Recipient, peer, fwd.EgressFloor)
+		}
+	})
 }
 
 // ForwardTargetCount is how many peers a forward of a message for recipient
@@ -195,18 +206,18 @@ func (m *Manager) signedForwardPayload(msg *messaging.Message) MsgForwardPayload
 		}
 	}
 	return MsgForwardPayload{
-		Message:    *msg,
-		Signature:  sigHex,
-		OriginNode: originNode,
-		ClientID:   originNode != "" && !messaging.VerifyMessageID(msg, originNode),
+		Message:     *msg,
+		Signature:   sigHex,
+		OriginNode:  originNode,
+		ClientID:    originNode != "" && !messaging.VerifyMessageID(msg, originNode),
+		EgressFloor: m.localHomeFloor(),
 	}
 }
 
 // onMsgForward handles an incoming forwarded message from a peer,
 // verifying its signature before accepting.
 //
-// This is the "Forward received"
-// half of the store/relay table (handlers_msg_policy.go's
+// This is the "Forward received" half of the store/relay table (handlers_msg_policy.go's
 // deliverForward): Home stores at ttl_seconds and relays only when the
 // recipient also advertises a host that isn't this node; Unadvertised or
 // Elsewhere stores a forward_copy_ttl-bounded copy (or nothing, when
@@ -294,7 +305,8 @@ func (m *Manager) onMsgForward(senderPKHex string, raw json.RawMessage) error {
 	// this branch is unreachable there — this closes it regardless. A
 	// node WITH a store applies the "Forward received" table via
 	// deliverForward (handlers_msg_policy.go).
-	floor := m.originForPeer(senderPKHex).Floor
+	floor := mergeHomeFloor(fwd.EgressFloor, m.originForPeer(senderPKHex).Floor)
+	fwd.EgressFloor = floor
 	relay := m.msgStore == nil && m.allowUnstoredRelay()
 	clearSeen := false
 	if m.msgStore != nil {

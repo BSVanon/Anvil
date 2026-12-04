@@ -130,11 +130,14 @@ func (s *Server) handleSendMessage(w http.ResponseWriter, r *http.Request) {
 // homeResolverOrDefault's documented "never wired up at all" legacy
 // fallback, exactly as three separate nil fields did before.
 type MessagingPolicy struct {
-	Home                  messaging.HomeResolver
-	ForwardCopyTTLSeconds *int64
-	OperatorReadsAllBoxes *bool
-	PrivateHomes          *messaging.PrivateHomeStore
-	PrivateHomeCompatible func([]string) bool
+	Home                       messaging.HomeResolver
+	ForwardCopyTTLSeconds      *int64
+	OperatorReadsAllBoxes      *bool
+	PrivateHomes               *messaging.PrivateHomeStore
+	PrivateHomeCompatible      func([]string) bool
+	PrivateHomeRestricted      func([]string) []string
+	PrivateHomeStatus          func([]string) map[string]string
+	BackupHomeNewOwnersPerHour int
 }
 
 // sendHomeAware applies the Home Rule's "API send" rows for msg's

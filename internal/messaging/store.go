@@ -121,9 +121,24 @@ func NewStore(path string, opts Options) (*Store, error) {
 }
 
 func (s *Store) Send(msg *Message, originNode string) (string, error) {
+	clientID := msg != nil && msg.MessageID != ""
 	id, record, err := s.prepareSend(msg, originNode)
 	if err != nil {
 		return "", err
+	}
+	if clientID {
+		inserted, existing, err := s.insertAndNotifyByMessageID(record, false)
+		if err != nil {
+			return "", err
+		}
+		if !inserted {
+			if existing != nil {
+				*msg = existing.Message
+				return id, nil
+			}
+			return "", ErrDuplicateMessage
+		}
+		return id, nil
 	}
 	inserted, err := s.insertAndNotifyChecked(record, false)
 	if err != nil {

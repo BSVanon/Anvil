@@ -72,10 +72,13 @@ func NewForwardPeerFilter(hexKeys []string) ForwardPeerFilter {
 // nil, all reproduce the exact original (no policy) behaviour: see
 // deliverForward and peerAllowedForForward.
 type MessagingPolicy struct {
-	Home                  messaging.HomeResolver
-	ForwardCopyTTLSeconds *int64
-	ForwardPeers          ForwardPeerFilter
-	PrivateHomes          *messaging.PrivateHomeStore
+	Home                       messaging.HomeResolver
+	ForwardCopyTTLSeconds      *int64
+	ForwardPeers               ForwardPeerFilter
+	PrivateHomes               *messaging.PrivateHomeStore
+	TargetedHomes              bool
+	BackupHomePeers            int
+	BackupHomeNewOwnersPerHour int
 }
 
 var zeroMessagingPolicy MessagingPolicy
@@ -107,6 +110,7 @@ func (m *Manager) SetMessagingPolicy(p MessagingPolicy) {
 	if snapshot.PrivateHomes != nil {
 		snapshot.PrivateHomes.SetOnRecordChanged(m.onPrivateHomeRecordChanged)
 	}
+	m.initializeBackupHomePeers(snapshot.PrivateHomes)
 	m.ResyncPrivateHomes()
 }
 

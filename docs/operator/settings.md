@@ -140,6 +140,27 @@ continue to public mesh destinations.
 
 If `anvil topic prune` is interrupted, run it again before adding the topic back.
 
+## v3.9.1 backup-home keys
+
+| Key | Default | Applies | Notes |
+|---|---|---|---|
+| `messaging.backup_homes` | `true` | restart | Accepts owner-signed home sets on an open mesh. Records and copies go only to the one to three named homes. |
+| `messaging.backup_home_peers` | `32` | restart | Maximum simultaneous on-demand connections used for co-home catch-up. Valid range: `1` through `1024`; ordinary mesh connections do not consume this allowance, and claims are not refused when every slot is busy. |
+| `messaging.backup_home_new_owners_per_hour` | `20` | restart | Maximum new backup-home owner identities accepted per client address in a rolling hour. Valid range: `1` through `10000`; existing owners can still renew, move, or release a claim. |
+| `messaging.private_homes` | `false` | restart | Keeps the existing closed-mesh home-set behavior and requires non-empty `mesh.allowed_peers`. |
+
+An owner advertises every home through its own `tm_messagebox` records. A
+sender tries one advertised home and moves to the next on connection or send
+failure; it does not need to send to every home. The receiving home copies the
+message to the other named homes, and reconnect anti-entropy catches up missed
+messages, acknowledgements, and revocations under the owner's normal quotas.
+
+Open-mesh home records are targeted, not gossiped: an unnamed third node gets
+neither the record nor a message copy. On a closed mesh, data that entered
+through the closed network is never copied to a public-class node, even when
+the owner names it. The claim response's `recordRoute.closedToPublic` and
+`withheldHomes` fields report that restriction.
+
 ## v3.9.1 capability box keys
 
 `[capbox]` configures capability queues (see "Capability queues" in

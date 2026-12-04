@@ -33,24 +33,30 @@ type MessagingConfig struct {
 	MaxInboxMessages int64 `toml:"max_inbox_messages"`
 	MaxInboxBytes    int64 `toml:"max_inbox_bytes"`
 	// Defaults/validation for the fields below are in this file.
-	ForwardCopyTTLSeconds *int64   `toml:"forward_copy_ttl"`
-	ForwardPeers          []string `toml:"forward_peers"`
-	OperatorReadsAllBoxes *bool    `toml:"operator_reads_all_boxes"`
-	HomeHosts             []string `toml:"home_hosts"`
-	PrivateHomes          bool     `toml:"private_homes"`
-	PrivateHomeMaxMembers int      `toml:"private_home_max_members"`
-	PrivateHomeMaxTTL     int64    `toml:"private_home_max_ttl"`
+	ForwardCopyTTLSeconds      *int64   `toml:"forward_copy_ttl"`
+	ForwardPeers               []string `toml:"forward_peers"`
+	OperatorReadsAllBoxes      *bool    `toml:"operator_reads_all_boxes"`
+	HomeHosts                  []string `toml:"home_hosts"`
+	PrivateHomes               bool     `toml:"private_homes"`
+	BackupHomes                bool     `toml:"backup_homes"`
+	BackupHomePeers            int      `toml:"backup_home_peers"`
+	BackupHomeNewOwnersPerHour int      `toml:"backup_home_new_owners_per_hour"`
+	PrivateHomeMaxMembers      int      `toml:"private_home_max_members"`
+	PrivateHomeMaxTTL          int64    `toml:"private_home_max_ttl"`
 }
 
 func defaultMessagingConfig() MessagingConfig {
 	return MessagingConfig{
-		TTLSeconds:            604800,
-		MaxPairMessages:       1000,
-		MaxPairBytes:          64 << 20,
-		MaxStoreMessages:      1000000,
-		MaxStoreBytes:         2 << 30,
-		PrivateHomeMaxMembers: 10000,
-		PrivateHomeMaxTTL:     2592000,
+		TTLSeconds:                 604800,
+		MaxPairMessages:            1000,
+		MaxPairBytes:               64 << 20,
+		MaxStoreMessages:           1000000,
+		MaxStoreBytes:              2 << 30,
+		BackupHomes:                true,
+		BackupHomePeers:            32,
+		BackupHomeNewOwnersPerHour: 20,
+		PrivateHomeMaxMembers:      10000,
+		PrivateHomeMaxTTL:          2592000,
 	}
 }
 
@@ -62,7 +68,7 @@ func validatePrivateHomeNetwork(cfg *MessagingConfig, mesh *MeshConfig) error {
 }
 
 func validatePrivateHomeWatchCapacity(cfg *MessagingConfig, certs *CertGateConfig) error {
-	if cfg.PrivateHomes && certs.Enabled() && cfg.PrivateHomeMaxMembers > spendwatch.DefaultMaxWatched {
+	if (cfg.PrivateHomes || cfg.BackupHomes) && certs.Enabled() && cfg.PrivateHomeMaxMembers > spendwatch.DefaultMaxWatched {
 		return fmt.Errorf("messaging.private_home_max_members (%d) exceeds certificate spend watch cap (%d)",
 			cfg.PrivateHomeMaxMembers, spendwatch.DefaultMaxWatched)
 	}
@@ -99,6 +105,12 @@ func normalizeMessagingPrivacy(c *Config) error {
 	}
 	if cfg.PrivateHomeMaxTTL < 3600 || cfg.PrivateHomeMaxTTL > 7_776_000 {
 		return fmt.Errorf("messaging.private_home_max_ttl must be in 3600..7776000, got %d", cfg.PrivateHomeMaxTTL)
+	}
+	if cfg.BackupHomePeers < 1 || cfg.BackupHomePeers > 1024 {
+		return fmt.Errorf("messaging.backup_home_peers must be in 1..1024, got %d", cfg.BackupHomePeers)
+	}
+	if cfg.BackupHomeNewOwnersPerHour < 1 || cfg.BackupHomeNewOwnersPerHour > 10_000 {
+		return fmt.Errorf("messaging.backup_home_new_owners_per_hour must be in 1..10000, got %d", cfg.BackupHomeNewOwnersPerHour)
 	}
 	if cfg.ForwardCopyTTLSeconds == nil {
 		ttl := defaultForwardCopyTTLSeconds

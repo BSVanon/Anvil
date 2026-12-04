@@ -336,13 +336,17 @@ warn_at_percent = 80
 # recipient then gets a 403.
 # operator_reads_all_boxes = true   # new gateway deploys write false to limit the operator token
 #
-# Private homes are an Anvil-only closed-network extension, not canonical
-# BRC-33. A member signs an off-chain home claim that is shared only with
-# [mesh] allowed_peers. Enabling this requires allowed_peers to be non-empty.
-# Upgrade every allowed gateway before posting claims: connected named homes
-# must negotiate support and acknowledge each claim version before forwarding.
-# Claims never enter mesh:heartbeat or peer-exchange records; they and message
-# forwards use only the retained, admitted primary socket for an allowed peer.
+# Backup homes let an owner sign a home set of up to three node identities.
+# On an open mesh, the record and message copies go only to those named homes;
+# a reconnecting home catches up. Clients send to one advertised home and try
+# the next on failure. The node fairly rotates a bounded number of on-demand
+# connections among co-homes that are owed catch-up work.
+# Data received through a closed mesh is never copied to a public-class node,
+# even when the signed set names it. private_homes retains the older switch for
+# closed meshes and still requires allowed_peers to be non-empty.
+# backup_homes = true
+# backup_home_peers = 32             # 1..1024 simultaneous on-demand co-home connections
+# backup_home_new_owners_per_hour = 20 # 1..10000 new owners accepted per client address/hour
 # private_homes = false
 # private_home_max_members = 10000  # 1..1000000 live or revocation-protected identities
 # private_home_max_ttl = 2592000    # seconds; 3600..7776000

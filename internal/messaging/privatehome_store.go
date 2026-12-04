@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/envelope"
 	"github.com/syndtr/goleveldb/leveldb"
 )
 
@@ -15,6 +16,8 @@ var (
 	privateHomeRecordPrefix    = []byte("ph:r:")
 	privateHomeRevokedPrefix   = []byte("ph:v:")
 	privateHomeAdmissionPrefix = []byte("ph:a:")
+	privateHomeRoutePrefix     = []byte("ph:h:")
+	privateHomeRevokeFloor     = []byte("ph:f:")
 )
 
 // PrivateHomeOptions controls the bounded private-home registry.
@@ -22,6 +25,8 @@ type PrivateHomeOptions struct {
 	MaxMembers   int
 	MaxTTL       int64
 	AllowedHomes []string
+	AllowAnyHome bool
+	OwnIdentity  string
 	Now          func() time.Time
 }
 
@@ -37,11 +42,15 @@ type PrivateHomeAdmission struct {
 // Counters and expiry heaps are rebuilt once per process, then mutations are
 // O(log n) apart from signature verification and the caller's batch size.
 type PrivateHomeStore struct {
-	messages   *Store
-	verifier   *PrivateHomeVerifier
-	maxMembers int
-	maxTTL     int64
-	now        func() time.Time
+	messages       *Store
+	verifier       *PrivateHomeVerifier
+	maxMembers     int
+	maxTTL         int64
+	now            func() time.Time
+	ownIdentity    string
+	homePeerRefs   map[string]int
+	requireOwnHome bool
+	localFloor     envelope.EgressFloor
 
 	initialized        bool
 	claims             int
@@ -65,8 +74,16 @@ func NewPrivateHomeStore(messages *Store, opts PrivateHomeOptions) *PrivateHomeS
 		opts.MaxMembers = 1
 	}
 	return &PrivateHomeStore{
-		messages: messages, verifier: newPrivateHomeVerifier(opts.MaxTTL, opts.AllowedHomes, now),
+		messages: messages, verifier: newPrivateHomeVerifierWithPolicy(opts.MaxTTL, opts.AllowedHomes, opts.AllowAnyHome, now),
 		maxMembers: opts.MaxMembers, maxTTL: opts.MaxTTL, now: now,
+		ownIdentity:  strings.ToLower(opts.OwnIdentity),
+		homePeerRefs: make(map[string]int), requireOwnHome: opts.AllowAnyHome,
+		localFloor: func() envelope.EgressFloor {
+			if opts.AllowAnyHome {
+				return envelope.EgressPublicOK
+			}
+			return envelope.EgressMembersOnly
+		}(),
 	}
 }
 
@@ -80,12 +97,14 @@ func (s *PrivateHomeStore) Validate(ctx context.Context, record PrivateHomeRecor
 
 // Apply verifies and stores a newer signed claim or release.
 func (s *PrivateHomeStore) Apply(ctx context.Context, record PrivateHomeRecord) error {
+	record.EgressFloor = normalizePrivateHomeFloor(record.EgressFloor, s.localFloor)
 	return s.applyOne(ctx, record, nil, nil)
 }
 
 // ApplyAdmitted stores a local claim with the certificate admission that
 // authorized it. A release removes any earlier binding.
 func (s *PrivateHomeStore) ApplyAdmitted(ctx context.Context, record PrivateHomeRecord, outpoint string) error {
+	record.EgressFloor = normalizePrivateHomeFloor(record.EgressFloor, s.localFloor)
 	binding := &PrivateHomeAdmission{Member: record.Member, IssuedAt: record.IssuedAt, Outpoint: outpoint}
 	return s.applyOne(ctx, record, binding, nil)
 }
@@ -94,6 +113,7 @@ func (s *PrivateHomeStore) ApplyAdmitted(ctx context.Context, record PrivateHome
 // optional certificate admission binding. A nil outpoint means certgate is off;
 // a non-nil pointer to an empty string is an unrevocable admission.
 func (s *PrivateHomeStore) ApplyLocal(ctx context.Context, record PrivateHomeRecord, outpoint *string, compatible func([]string) bool) error {
+	record.EgressFloor = normalizePrivateHomeFloor(record.EgressFloor, s.localFloor)
 	var binding *PrivateHomeAdmission
 	if outpoint != nil {
 		binding = &PrivateHomeAdmission{Member: record.Member, IssuedAt: record.IssuedAt, Outpoint: *outpoint}
@@ -107,6 +127,9 @@ func (s *PrivateHomeStore) applyOne(ctx context.Context, record PrivateHomeRecor
 	}
 	if err := s.Validate(ctx, record); err != nil {
 		return err
+	}
+	if record.Kind == PrivateHomeClaim && s.requireOwnHome && !containsPrivateHome(record.Homes, s.ownIdentity) {
+		return invalidPrivateHome("this node is not a named home")
 	}
 	if record.Kind == PrivateHomeClaim && compatible != nil && !compatible(record.Homes) {
 		return ErrPrivateHomeIncompatible
@@ -145,6 +168,8 @@ func (s *PrivateHomeStore) ApplyBatch(ctx context.Context, records []PrivateHome
 	results := make([]error, len(records))
 	latest := make(map[string]int, len(records))
 	for i, record := range records {
+		record.EgressFloor = normalizePrivateHomeFloor(record.EgressFloor, envelope.EgressMembersOnly)
+		records[i] = record
 		if err := s.Validate(ctx, record); err != nil {
 			results[i] = err
 			continue
@@ -253,6 +278,21 @@ func (s *PrivateHomeStore) applySignedLocked(record PrivateHomeRecord, binding *
 		return err
 	}
 	batch.Put(privateHomeRecordKey(record.Member), raw)
+	if record.Kind == PrivateHomeClaim {
+		prior, routeErr := s.RoutingHomesWithFloor(record.Member)
+		if routeErr != nil {
+			return routeErr
+		}
+		route, routeErr := s.boundedPrivateHomeRouteLocked(record, prior)
+		if routeErr != nil {
+			return routeErr
+		}
+		routeRaw, marshalErr := json.Marshal(route)
+		if marshalErr != nil {
+			return marshalErr
+		}
+		batch.Put(privateHomeRouteKey(record.Member), routeRaw)
+	}
 	s.accountRecordAdditionLocked(record, revoked)
 	s.pushRecordExpiry(record)
 	if record.Kind == PrivateHomeClaim && binding != nil {
@@ -308,5 +348,23 @@ func (s *PrivateHomeStore) recordLocked(member string) (PrivateHomeRecord, bool,
 	if err := json.Unmarshal(raw, &record); err != nil {
 		return PrivateHomeRecord{}, false, fmt.Errorf("decode private home record: %w", err)
 	}
+	record.EgressFloor = normalizePrivateHomeFloor(record.EgressFloor, envelope.EgressMembersOnly)
 	return record, true, nil
+}
+
+func normalizePrivateHomeFloor(floor, fallback envelope.EgressFloor) envelope.EgressFloor {
+	if floor == envelope.EgressPublicOK || floor == envelope.EgressMembersOnly {
+		return floor
+	}
+	if fallback == envelope.EgressPublicOK || fallback == envelope.EgressMembersOnly {
+		return fallback
+	}
+	return envelope.EgressMembersOnly
+}
+
+func mergePrivateHomeFloor(first, second envelope.EgressFloor) envelope.EgressFloor {
+	if first == envelope.EgressMembersOnly || second == envelope.EgressMembersOnly {
+		return envelope.EgressMembersOnly
+	}
+	return normalizePrivateHomeFloor(first, second)
 }

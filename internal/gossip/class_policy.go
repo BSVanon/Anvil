@@ -145,14 +145,24 @@ func (m *Manager) destinationForPeer(identity string) (envelopeDestination, *cla
 }
 
 // sendApplication is the sole network write for application frames.
-func (m *Manager) sendApplication(identity string, path sendPath, peer *auth.Peer, identityPK *ec.PublicKey, payload []byte) error {
+func (m *Manager) sendApplication(identity string, path sendPath, peer *auth.Peer, identityPK *ec.PublicKey, payload []byte, contexts ...context.Context) error {
 	if !m.allowPeerSend(identity, path) {
 		return errClassPeerReceiveOnly
+	}
+	ctx := context.Background()
+	if len(contexts) > 0 && contexts[0] != nil {
+		ctx = contexts[0]
+	}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	if m.applicationWriteHook != nil {
 		m.applicationWriteHook(identity, path, payload)
 	}
-	return peer.ToPeer(context.Background(), payload, identityPK, 5000)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return peer.ToPeer(ctx, payload, identityPK, 5000)
 }
 
 type controlFrame interface {

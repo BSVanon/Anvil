@@ -182,6 +182,7 @@ func (m *Manager) deletePeerPointerLocked(target *MeshPeer, keepKey string) {
 }
 
 func (m *Manager) detachPeer(target *MeshPeer, reason string) {
+	m.cancelHomeCatchUp(target)
 	m.mu.Lock()
 	if target.closed {
 		m.mu.Unlock()
@@ -233,6 +234,7 @@ func (m *Manager) clearPeerRateIfDisconnected(identity string) {
 	m.peerRateMu.Lock()
 	delete(m.peerRates, identity)
 	m.peerRateMu.Unlock()
+	m.markHomeControlDisconnected(identity)
 	m.clearClassPeerState(identity)
 }
 

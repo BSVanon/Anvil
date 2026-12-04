@@ -133,7 +133,20 @@ relay shares: 10 messages/second with a burst of 50.
 That is one allowance for the whole node, not per-sender or per-recipient; see "Known
 limits" below.
 
-## Private homes (closed networks)
+## Backup homes and private homes
+
+On an open mesh, `messaging.backup_homes = true` (the default) accepts the same
+owner-signed record as a targeted home set. Only its one to three named nodes
+receive the record and message-box copies. A sender tries the owner's advertised
+home URLs in order until one accepts the message; homes copy to one another and
+replay missed messages and acknowledgements after reconnect. Set
+`backup_home_peers` (default 32, range 1–1024) to bound simultaneous on-demand
+co-home connections; owed homes rotate fairly instead of causing claim refusal.
+`backup_home_new_owners_per_hour` (default 20, range 1–10,000) bounds new owner
+identities accepted per client address in a rolling hour. Data received through a closed network is never copied to a
+public-class node, even if the signed set names it.
+
+### Private homes (closed networks)
 
 Private homes are an **Anvil extension, not canonical BRC-33**. They replace the
 public `tm_messagebox` advert only for members of a closed Anvil mesh. The claim

@@ -163,10 +163,12 @@ func (s *Store) removeAckTombstoneLocked(primary []byte, acknowledgedAt int64) e
 	}
 	batch := new(leveldb.Batch)
 	batch.Delete(primary)
+	batch.Delete(ackHomesKey(recipient, messageID))
 	batch.Delete(ackRecipientKey(recipient, acknowledgedAt, messageID))
 	batch.Delete(ackGlobalKey(acknowledgedAt, recipient, messageID))
 	if count <= 1 {
 		batch.Delete(ackCountKey(recipient))
+		batch.Delete(ackHomesKey(recipient, ""))
 	} else {
 		putUint64(batch, ackCountKey(recipient), count-1)
 	}
@@ -201,6 +203,7 @@ func (s *Store) expireAckTombstones() {
 			continue
 		}
 		batch.Delete(primary)
+		batch.Delete(ackHomesKey(recipient, messageID))
 		batch.Delete(ackRecipientKey(recipient, acknowledgedAt, messageID))
 		batch.Delete(append([]byte(nil), iter.Key()...))
 		removedByRecipient[recipient]++

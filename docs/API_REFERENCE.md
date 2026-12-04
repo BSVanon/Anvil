@@ -356,8 +356,9 @@ divergence from the canonical server).
 
 ### GET and POST /messages/home
 
-These routes exist only when `[messaging] private_homes = true`. Private homes
-are an Anvil extension for closed networks, not canonical BRC-33. POST accepts
+These routes exist on an open mesh when `[messaging] backup_homes = true` (the
+default), or on a closed mesh when `[messaging] private_homes = true`. Home sets
+are an Anvil extension modeled on BRC-34/PHIP, not canonical BRC-33. POST accepts
 `{"claim": RECORD}` with a maximum 16 KiB body. It requires BRC-31 mutual
 authentication as the same identity named by `record.member`; the operator
 token is never accepted. GET returns only that authenticated caller's current
@@ -366,10 +367,15 @@ claim and never accepts a recipient override. In the route classification,
 identity-authenticated, messagebox-rate-limited, bounded-body routes, like the
 other BRC-31 messagebox endpoints.
 
-A claim response is
-`{"status":"success","homes":[...],"expiresAt":N}`. A release response is
+A claim response includes
+`{"status":"success","homes":[...],"expiresAt":N,"recordRoute":{"mode":"named_homes","closedToPublic":false,"withheldHomes":[]}}`.
+On a closed mesh, `closedToPublic` is true and `withheldHomes` names any
+public-class home that will not receive the record or copies. A release response is
 `{"status":"success","released":true}`. GET returns
-`{"status":"success","claim":RECORD}` or `404 ERR_NO_CLAIM`. When certgate
+`{"status":"success","claim":RECORD,"homeStatus":{"CO_HOME":"connected|waiting"}}`
+or `404 ERR_NO_CLAIM`. `homeStatus` lists only the owner's other named homes;
+`connected` means an admitted socket is ready, while `waiting` means catch-up is
+owed and the fair on-demand connector has not yet established that socket. When certgate
 is configured, POST also requires a current admission and otherwise returns
 `403 ERR_CERTIFICATE_REQUIRED`. If its revocation watch cannot be retained,
 POST stores no claim and returns `503 ERR_CERTIFICATE_WATCH_UNAVAILABLE`. A connected named gateway that has not
@@ -377,7 +383,23 @@ negotiated private-home support causes `409 ERR_HOME_INCOMPATIBLE`; disconnected
 homes are checked on reconnect and are not selected until they acknowledge the
 claim version.
 
-`private_homes` requires a non-empty `[mesh] allowed_peers`. The defaults are
+The owner signs one complete set of one to three node identity keys. On an open
+mesh the signed record, messages, acknowledgements, and reconnect catch-up go
+only to those named homes; they are never broadcast to a third node. A sender
+tries one home URL and moves to the next advertised URL on failure. Homes copy
+accepted message-box messages to one another with the same message ID, and an
+acknowledgement at any home clears the others. Copies and catch-up consume each
+home's normal sender, inbox, and node quotas.
+
+`backup_homes` defaults to `true`; `backup_home_peers` defaults to 32 and accepts
+1–1024 simultaneous on-demand co-home connections. Ordinary admitted mesh
+connections do not consume a slot. Owed co-homes rotate fairly through busy
+slots, and a claim is never rejected merely because all slots are occupied.
+`backup_home_new_owners_per_hour` defaults to 20 and accepts 1–10,000. It limits
+new owner identities per client address in a rolling hour; an over-limit request
+gets `429 ERR_BACKUP_HOME_NEW_OWNER_LIMIT` with `Retry-After`, while an existing
+owner may still renew, move, or release a claim. `private_homes` keeps its closed-mesh meaning and
+requires a non-empty `[mesh] allowed_peers`. The other defaults are
 `private_home_max_members = 10000` (valid range 1–1,000,000, or at most 10,000
 when certgate is configured) and
 `private_home_max_ttl = 2592000` seconds (valid range 3,600–7,776,000). Claims,
@@ -385,12 +407,14 @@ releases, revocations, acknowledgements, and capability status travel only over
 an allowed identity's retained, admitted primary mesh socket. Pending or
 unbound sockets, duplicate losers, and rejected sockets cannot dispatch these
 frames. Peer exchange may discover an allowed identity's address, but its
-heartbeat and candidate state never contain private-home records and do not
+heartbeat and candidate state never contain home records and do not
 bypass admission, capability negotiation, or per-claim acknowledgement. A
 relay-only send with no ready target returns `503 ERR_MESSAGE_UNDELIVERED`.
 Trusted revocation cutoffs are stored separately from live claims and are
 accepted even when the live registry is full. The cutoff store has the same
 configured member cap; while it is full, new claims are refused fail closed.
+Regardless of the signed set, a message or record whose provenance entered
+through a closed mesh is never copied to a public-class node.
 
 ### Message validation, quotas, and errors
 
@@ -428,6 +452,7 @@ Malformed JSON request bodies and authentication failures retain the simpler
 | 400 | `ERR_INVALID_CLAIM` | Private-home record shape, bounds, policy, expiry, or signature is invalid |
 | 403 | `ERR_CLAIM_MEMBER_MISMATCH` | Authenticated identity differs from `claim.member` |
 | 403 | `ERR_CLAIM_LIMIT` | The live member cap is full, or the cutoff store is full and new claims are fail-closed |
+| 429 | `ERR_BACKUP_HOME_NEW_OWNER_LIMIT` | The client address exhausted its rolling new-owner allowance; `Retry-After` gives the delay in seconds |
 | 403 | `ERR_CERTIFICATE_REQUIRED` | A private-home write lacks a current certgate admission |
 | 404 | `ERR_NO_CLAIM` | The caller has no current, unexpired private-home claim |
 | 409 | `ERR_CLAIM_STALE` | `issuedAt` is not newer than the stored claim or release |

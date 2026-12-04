@@ -51,9 +51,10 @@ func wireMessagingPrivacy(cfg *config.Config, v3Eng *engine.Engine, overlayDir *
 	ownHosts = append(ownHosts, cfg.Messaging.HomeHosts...)
 	home := anvilmsg.NewHomeResolver(ownHosts, messageBoxAdvertSource(v3Eng, overlayDir))
 	return anvilapi.MessagingPolicy{
-		Home:                  home,
-		ForwardCopyTTLSeconds: cfg.Messaging.ForwardCopyTTLSeconds,
-		OperatorReadsAllBoxes: cfg.Messaging.OperatorReadsAllBoxes,
+		Home:                       home,
+		ForwardCopyTTLSeconds:      cfg.Messaging.ForwardCopyTTLSeconds,
+		OperatorReadsAllBoxes:      cfg.Messaging.OperatorReadsAllBoxes,
+		BackupHomeNewOwnersPerHour: cfg.Messaging.BackupHomeNewOwnersPerHour,
 	}
 }
 
@@ -63,7 +64,9 @@ func wireMessagingPrivacy(cfg *config.Config, v3Eng *engine.Engine, overlayDir *
 func buildMessagingPolicy(cfg *config.Config, v3Eng *engine.Engine, overlayDir *anviloverlay.Directory, msgStore *anvilmsg.Store) anvilapi.MessagingPolicy {
 	policy := wireMessagingPrivacy(cfg, v3Eng, overlayDir)
 	var privateHomes *anvilmsg.PrivateHomeStore
-	if cfg.Messaging.PrivateHomes && msgStore != nil {
+	closedHomes := len(cfg.Mesh.AllowedPeers) > 0
+	homesEnabled := closedHomes && cfg.Messaging.PrivateHomes || !closedHomes && cfg.Messaging.BackupHomes
+	if homesEnabled && msgStore != nil {
 		ownIdentity := ""
 		if key, err := ec.PrivateKeyFromWif(cfg.Identity.WIF); err == nil {
 			ownIdentity = hex.EncodeToString(key.PubKey().Compressed())
@@ -76,6 +79,8 @@ func buildMessagingPolicy(cfg *config.Config, v3Eng *engine.Engine, overlayDir *
 			MaxMembers:   cfg.Messaging.PrivateHomeMaxMembers,
 			MaxTTL:       cfg.Messaging.PrivateHomeMaxTTL,
 			AllowedHomes: allowedHomes,
+			AllowAnyHome: !closedHomes,
+			OwnIdentity:  ownIdentity,
 		})
 		policy.PrivateHomes = privateHomes
 		policy.Home = anvilmsg.NewPrivateHomeResolver(privateHomes, ownIdentity, policy.Home)
@@ -109,12 +114,17 @@ func applyGossipMessagingPolicy(gossipMgr *anvilgossip.Manager, cfg *config.Conf
 	}
 	gossipMgr.SetMsgStore(msgStore)
 	gossipMgr.SetMessagingPolicy(anvilgossip.MessagingPolicy{
-		Home:                  policy.Home,
-		ForwardCopyTTLSeconds: policy.ForwardCopyTTLSeconds,
-		ForwardPeers:          anvilgossip.NewForwardPeerFilter(cfg.Messaging.ForwardPeers),
-		PrivateHomes:          policy.PrivateHomes,
+		Home:                       policy.Home,
+		ForwardCopyTTLSeconds:      policy.ForwardCopyTTLSeconds,
+		ForwardPeers:               anvilgossip.NewForwardPeerFilter(cfg.Messaging.ForwardPeers),
+		PrivateHomes:               policy.PrivateHomes,
+		TargetedHomes:              len(cfg.Mesh.AllowedPeers) == 0,
+		BackupHomePeers:            cfg.Messaging.BackupHomePeers,
+		BackupHomeNewOwnersPerHour: cfg.Messaging.BackupHomeNewOwnersPerHour,
 	})
 	policy.PrivateHomeCompatible = gossipMgr.CanApplyPrivateHomeClaim
+	policy.PrivateHomeRestricted = gossipMgr.RestrictedBackupHomes
+	policy.PrivateHomeStatus = gossipMgr.BackupHomeStatuses
 	return policy
 }
 

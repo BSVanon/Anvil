@@ -1,0 +1,121 @@
+package messaging
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/BSVanon/Anvil/internal/counters"
+	"github.com/BSVanon/Anvil/internal/envelope"
+	"github.com/syndtr/goleveldb/leveldb"
+	"github.com/syndtr/goleveldb/leveldb/util"
+)
+
+// HomeMessageCopy is the message-box member of the generic home-copy family.
+// AttestedBy preserves the inbox slot across homes; EgressFloor preserves the
+// provenance restriction without adding storage metadata to Message itself.
+type HomeMessageCopy struct {
+	Message
+	AttestedBy  string               `json:"senderAttestedBy"`
+	EgressFloor envelope.EgressFloor `json:"egressFloor"`
+}
+
+// ForEachHomeMessagePage streams one owner's stored messages across all boxes.
+func (s *Store) ForEachHomeMessagePage(recipient string, size int, fn func([]HomeMessageCopy) error) error {
+	recipient, err := normalizeRecipient(recipient)
+	if err != nil {
+		return err
+	}
+	if size < 1 {
+		size = 1
+	}
+	prefix := append(append([]byte(nil), prefixPrimary...), recipient...)
+	iter := s.db.NewIterator(util.BytesPrefix(prefix), nil)
+	defer iter.Release()
+	page := make([]HomeMessageCopy, 0, size)
+	for iter.Next() {
+		record, decodeErr := decodeRecord(iter.Value())
+		if decodeErr != nil || record.Recipient != recipient {
+			continue
+		}
+		page = append(page, HomeMessageCopy{
+			Message: record.Message, AttestedBy: record.AttestedBy, EgressFloor: record.EgressFloor,
+		})
+		if len(page) == size {
+			if err := fn(append([]HomeMessageCopy(nil), page...)); err != nil {
+				return err
+			}
+			page = page[:0]
+		}
+	}
+	if err := iter.Error(); err != nil {
+		return err
+	}
+	if len(page) > 0 {
+		return fn(page)
+	}
+	return nil
+}
+
+// DeliverHomeMessageCopy stores a copy with normal inbox/pair/node quotas and
+// message-ID idempotence. The caller authenticates the source home and merges
+// the ingress provenance floor before calling.
+func (s *Store) DeliverHomeMessageCopy(copy HomeMessageCopy) (bool, error) {
+	if err := ValidateForwardMessage(&copy.Message); err != nil {
+		return false, err
+	}
+	copy.Sender = strings.ToLower(copy.Sender)
+	copy.Recipient = strings.ToLower(copy.Recipient)
+	if copy.AttestedBy == "" {
+		return false, ErrInvalidOriginNode
+	}
+	record := &StoredMessage{
+		Message: copy.Message, AttestedBy: strings.ToLower(copy.AttestedBy),
+		ReceivedAt: s.now().Unix(), EgressFloor: copy.EgressFloor,
+	}
+	inserted, existing, err := s.insertAndNotifyByMessageID(record, true)
+	if err != nil {
+		return false, err
+	}
+	if !inserted && existing != nil {
+		return false, nil
+	}
+	return inserted, nil
+}
+
+func (s *Store) insertAndNotifyByMessageID(record *StoredMessage, checkAck bool) (bool, *StoredMessage, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if checkAck {
+		if acknowledged, err := s.acknowledgedCopyLocked(record); err != nil || acknowledged {
+			return false, nil, err
+		}
+	}
+	primaries, err := s.primariesForIDLocked(record.Recipient, record.MessageID)
+	if err != nil {
+		return false, nil, err
+	}
+	for _, primary := range primaries {
+		raw, readErr := s.db.Get(primary, nil)
+		if errors.Is(readErr, leveldb.ErrNotFound) {
+			continue
+		}
+		if readErr != nil {
+			return false, nil, readErr
+		}
+		existing, decodeErr := decodeRecord(raw)
+		if decodeErr != nil {
+			return false, nil, decodeErr
+		}
+		if existing.Sender == record.Sender && existing.MessageBox == record.MessageBox && existing.Body == record.Body {
+			return false, existing, nil
+		}
+		return false, nil, ErrDuplicateMessage
+	}
+	if err := s.insertLocked(record, true); err != nil {
+		return false, nil, fmt.Errorf("store home message copy: %w", err)
+	}
+	s.enqueueNotificationLocked(record)
+	counters.Delivered.Inc()
+	return true, nil, nil
+}

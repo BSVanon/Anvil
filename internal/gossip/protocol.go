@@ -52,6 +52,10 @@ const (
 	// Used for cross-node BRC-33 message delivery.
 	MsgForward MessageType = "msg_forward"
 
+	// MsgHomeCopy carries bounded, named-home anti-entropy items. Its family
+	// tag lets later item stores reuse the same transport without gossiping.
+	MsgHomeCopy MessageType = "home_copy"
+
 	// MsgACMEChallenge replicates one ACME challenge cache entry (a
 	// tls-alpn-01 token certificate or an http-01 token value) to a peer
 	// gateway, point-to-point, so either gateway can answer an ACME

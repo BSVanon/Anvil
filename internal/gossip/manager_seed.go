@@ -165,23 +165,28 @@ func waitSeedInterval(ctx context.Context, delay time.Duration) bool {
 
 // Stop gracefully disconnects all peers, closing their transport connections.
 func (m *Manager) Stop() {
-	m.mu.Lock()
-	unique := make(map[*MeshPeer]struct{}, len(m.peers))
-	peers := make([]*MeshPeer, 0, len(m.peers))
-	for _, peer := range m.peers {
-		if _, seen := unique[peer]; seen {
-			continue
+	m.stopOnce.Do(func() {
+		m.lifecycleCancel()
+		m.cancelAllHomeCatchUp()
+		m.mu.Lock()
+		unique := make(map[*MeshPeer]struct{}, len(m.peers))
+		peers := make([]*MeshPeer, 0, len(m.peers))
+		for _, peer := range m.peers {
+			if _, seen := unique[peer]; seen {
+				continue
+			}
+			unique[peer] = struct{}{}
+			peer.closed = true
+			peer.closeReason = "shutdown"
+			peers = append(peers, peer)
 		}
-		unique[peer] = struct{}{}
-		peer.closed = true
-		peer.closeReason = "shutdown"
-		peers = append(peers, peer)
-	}
-	m.peers = make(map[string]*MeshPeer)
-	m.mu.Unlock()
-	for _, peer := range peers {
-		m.closeDetachedPeer(peer, "shutdown", 0)
-	}
+		m.peers = make(map[string]*MeshPeer)
+		m.mu.Unlock()
+		for _, peer := range peers {
+			m.closeDetachedPeer(peer, "shutdown", 0)
+		}
+		m.homeWorkerWG.Wait()
+	})
 }
 
 // allowPeerMessage checks the per-identity gossip token bucket.

@@ -5,6 +5,8 @@ import (
 	"errors"
 	"math/rand"
 	"time"
+
+	"github.com/BSVanon/Anvil/internal/envelope"
 )
 
 var (
@@ -17,7 +19,7 @@ var (
 // RunPeerExchange maintains bounded connections learned from authenticated
 // heartbeat advertisements. Configured seeds are excluded from this loop.
 func (m *Manager) RunPeerExchange(ctx context.Context) {
-	if m.pex == nil || !m.pex.enabled || m.pex.maxPeers == 0 {
+	if m.pex == nil || !m.pex.enabled {
 		return
 	}
 	ticker := time.NewTicker(peerExchangeDialInterval)
@@ -35,6 +37,13 @@ func (m *Manager) RunPeerExchange(ctx context.Context) {
 }
 
 func (m *Manager) exchangeCandidates(now time.Time) []*peerCandidate {
+	if store := m.messagingPolicySnapshot().PrivateHomes; store != nil {
+		// Record-change callbacks run under the registry writer lock. Refresh here,
+		// outside that callback, so retained peers stay current without a detached
+		// goroutine that can outlive a test or a shutting-down message store.
+		m.releaseExpiredBackupHomePeers(now)
+		m.refreshBackupHomePeers()
+	}
 	connected := make(map[string]struct{})
 	liveExchange := 0
 	nonExemptAdmitted := 0
@@ -54,6 +63,7 @@ func (m *Manager) exchangeCandidates(now time.Time) []*peerCandidate {
 	}
 	m.mu.RUnlock()
 	unlisted := m.unlistedIdentitySnapshot()
+	backupHomes := m.backupHomePeerSnapshot()
 
 	m.pex.mu.Lock()
 	defer m.pex.mu.Unlock()
@@ -71,10 +81,8 @@ func (m *Manager) exchangeCandidates(now time.Time) []*peerCandidate {
 	if capRoom := m.maxPeers - nonExemptAdmitted; capRoom < available {
 		available = capRoom
 	}
-	if available <= 0 {
-		return nil
-	}
-	eligible := make([]*peerCandidate, 0, len(m.pex.candidates))
+	backupEligible := make([]*peerCandidate, 0, len(backupHomes))
+	ordinaryEligible := make([]*peerCandidate, 0, len(m.pex.candidates))
 	for _, candidate := range m.pex.candidates {
 		_, hidden := unlisted[normalizeIdentity(candidate.Identity)]
 		if candidate.Dialing || hidden || !freshPeerAdvert(candidate.AdvertisedAt, now) || now.Before(candidate.NextTry) {
@@ -92,12 +100,26 @@ func (m *Manager) exchangeCandidates(now time.Time) []*peerCandidate {
 		if _, configuredSeed := m.pex.seedIDs[candidate.Identity]; configuredSeed {
 			continue
 		}
-		eligible = append(eligible, candidate)
+		if _, retained := backupHomes[candidate.Identity]; retained &&
+			m.allowNonEnvelopePeerSend(candidate.Identity, sendHomeRecord, envelope.EgressPublicOK) {
+			backupEligible = append(backupEligible, candidate)
+		} else {
+			ordinaryEligible = append(ordinaryEligible, candidate)
+		}
 	}
-	rand.Shuffle(len(eligible), func(i, j int) { eligible[i], eligible[j] = eligible[j], eligible[i] })
-	limit := min(2, available, len(eligible))
-	selected := make([]*peerCandidate, 0, limit)
-	for _, candidate := range eligible[:limit] {
+	rand.Shuffle(len(backupEligible), func(i, j int) { backupEligible[i], backupEligible[j] = backupEligible[j], backupEligible[i] })
+	rand.Shuffle(len(ordinaryEligible), func(i, j int) { ordinaryEligible[i], ordinaryEligible[j] = ordinaryEligible[j], ordinaryEligible[i] })
+	selected := make([]*peerCandidate, 0, 2)
+	for _, candidate := range backupEligible {
+		if len(selected) == 2 {
+			break
+		}
+		candidate.Dialing = true
+		copyCandidate := *candidate
+		selected = append(selected, &copyCandidate)
+	}
+	ordinaryLimit := min(max(available, 0), 2-len(selected), len(ordinaryEligible))
+	for _, candidate := range ordinaryEligible[:ordinaryLimit] {
 		candidate.Dialing = true
 		copyCandidate := *candidate
 		selected = append(selected, &copyCandidate)
@@ -107,6 +129,7 @@ func (m *Manager) exchangeCandidates(now time.Time) []*peerCandidate {
 
 func (m *Manager) dialExchangeCandidate(ctx context.Context, candidate *peerCandidate) {
 	if m.peerUnlisted(candidate.Identity) {
+		m.noteExchangeFailure(candidate.Identity, false)
 		return
 	}
 	closedMode := m.allowlist != nil && m.allowlist.enabled()
@@ -152,14 +175,17 @@ func (m *Manager) noteExchangeSuccess(identity string) {
 func (m *Manager) noteExchangeFailure(identity string, mismatch bool) {
 	now := time.Now()
 	m.pex.mu.Lock()
-	defer m.pex.mu.Unlock()
 	candidate := m.pex.candidates[identity]
 	if candidate == nil {
+		m.pex.mu.Unlock()
+		m.refreshBackupHomePeers()
 		return
 	}
 	candidate.Dialing = false
 	if mismatch {
 		candidate.NextTry = now.Add(peerExchangeMismatchWait)
+		m.pex.mu.Unlock()
+		m.refreshBackupHomePeers()
 		return
 	}
 	candidate.Failures++
@@ -168,4 +194,6 @@ func (m *Manager) noteExchangeFailure(identity string, mismatch bool) {
 		delay = peerExchangeBackoffMax
 	}
 	candidate.NextTry = now.Add(delay)
+	m.pex.mu.Unlock()
+	m.refreshBackupHomePeers()
 }

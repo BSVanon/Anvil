@@ -21,7 +21,9 @@ func TestPrivateHomeConfigurationDefaultsAndClosedMeshRequirement(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Messaging.PrivateHomes || cfg.Messaging.PrivateHomeMaxMembers != 10000 || cfg.Messaging.PrivateHomeMaxTTL != 2592000 {
+	if cfg.Messaging.PrivateHomes || !cfg.Messaging.BackupHomes || cfg.Messaging.BackupHomePeers != 32 ||
+		cfg.Messaging.BackupHomeNewOwnersPerHour != 20 ||
+		cfg.Messaging.PrivateHomeMaxMembers != 10000 || cfg.Messaging.PrivateHomeMaxTTL != 2592000 {
 		t.Fatalf("private home defaults = %+v", cfg.Messaging)
 	}
 	_, err = loadPrivateHomeConfig(t, "[messaging]\nprivate_homes = true\n")
@@ -38,6 +40,10 @@ func TestPrivateHomeConfigurationRanges(t *testing.T) {
 		"members above range": "private_home_max_members = 1000001\n",
 		"ttl below range":     "private_home_max_ttl = 3599\n",
 		"ttl above range":     "private_home_max_ttl = 7776001\n",
+		"peers below range":   "backup_home_peers = 0\n",
+		"peers above range":   "backup_home_peers = 1025\n",
+		"owners below range":  "backup_home_new_owners_per_hour = 0\n",
+		"owners above range":  "backup_home_new_owners_per_hour = 10001\n",
 	}
 	for name, setting := range tests {
 		t.Run(name, func(t *testing.T) {

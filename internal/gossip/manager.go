@@ -100,10 +100,13 @@ type Manager struct {
 	presencePurgeHook  func()
 
 	// per-peer gossip rate limiting (loose defaults: 30/s burst 100)
-	peerRates  map[string]*peerRate
-	peerRateMu sync.Mutex
-	homeRates  map[string]*homeControlRate
-	homeRateMu sync.Mutex
+	peerRates     map[string]*peerRate
+	peerRateMu    sync.Mutex
+	homeRates     map[string]*homeControlRate
+	homeRateMu    sync.Mutex
+	homeNodeRate  homeControlBucket
+	homeNodeBytes homeControlBucket
+	homeRateNow   func() time.Time
 	// per-peer SHIP sync rate limiting — separate from peerRates, see
 	// ship_rate.go for sizing.
 	shipRates  map[string]*shipSyncRate
@@ -145,8 +148,20 @@ type Manager struct {
 	// forward_copy_ttl and forward_peers configuration
 	// (handlers_msg_policy.go). A nil pointer reproduces today's behaviour
 	// exactly.
-	messagingPolicy   atomic.Pointer[MessagingPolicy]
-	messagingPolicyMu sync.Mutex
+	messagingPolicy    atomic.Pointer[MessagingPolicy]
+	messagingPolicyMu  sync.Mutex
+	homePeerMu         sync.RWMutex
+	backupHomePeers    map[string]struct{}
+	homeOwed           map[string]map[string]time.Time
+	homeHeldUntil      map[string]time.Time
+	homePeerNow        func() time.Time
+	homeOwnerAllowance homeOwnerAllowance
+	homeWorkerMu       sync.Mutex
+	homeWorkers        map[string]*homeCatchUpWorker
+	homeWorkerWG       sync.WaitGroup
+	lifecycleCtx       context.Context
+	lifecycleCancel    context.CancelFunc
+	stopOnce           sync.Once
 
 	// Demand tracking: topic → subscriber/query count (local node).
 	// Updated by SSE hub and query handlers. Gossiped in heartbeat.
@@ -241,13 +256,15 @@ type MeshPeer struct {
 	// bondChecked and admitted are guarded by Manager.mu. admitted is the
 	// application gate: identity binding, duplicate selection, allowlist, and
 	// bond verification have all succeeded for this exact socket.
-	bondChecked        bool
-	admitted           bool
-	closed             bool
-	closeReason        string
-	privateHomeVersion int
-	appliedHomeClaims  map[string]int64
-	admissionMu        sync.Mutex
+	bondChecked               bool
+	admitted                  bool
+	closed                    bool
+	closeReason               string
+	privateHomeVersion        int
+	privateHomeCatchUpStarted bool
+	appliedHomeClaims         map[string]int64
+	appliedHomeFloors         map[string]envelope.EgressFloor
+	admissionMu               sync.Mutex
 }
 
 // ManagerConfig holds configuration for the gossip manager.
@@ -307,6 +324,7 @@ func NewManager(cfg ManagerConfig) *Manager {
 	if logger == nil {
 		logger = slog.Default()
 	}
+	lifecycleCtx, lifecycleCancel := context.WithCancel(context.Background())
 	m := &Manager{
 		wallet:             cfg.Wallet,
 		store:              cfg.Store,
@@ -335,6 +353,12 @@ func NewManager(cfg ManagerConfig) *Manager {
 		txMempool:          cfg.TxMempool,
 		onTxCallback:       cfg.OnTx,
 		duplicateSafePeers: make(map[string]struct{}),
+		backupHomePeers:    make(map[string]struct{}),
+		homeOwed:           make(map[string]map[string]time.Time),
+		homeHeldUntil:      make(map[string]time.Time),
+		homeWorkers:        make(map[string]*homeCatchUpWorker),
+		lifecycleCtx:       lifecycleCtx,
+		lifecycleCancel:    lifecycleCancel,
 		identityRemovalSeq: make(map[string]identityRemoval),
 		identityRemovalAge: newIdentityRemovalOrder(),
 		maxPeers:           cfgMaxPeers(cfg.MaxPeers),

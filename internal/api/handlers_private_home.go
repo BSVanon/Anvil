@@ -6,6 +6,8 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strconv"
+	"time"
 
 	"github.com/BSVanon/Anvil/internal/messaging"
 	"github.com/bsv-blockchain/go-bsv-middleware/pkg/middleware"
@@ -51,6 +53,32 @@ func (s *Server) handlePrivateHome(w http.ResponseWriter, r *http.Request) {
 		writeCodedError(w, http.StatusForbidden, "ERR_CLAIM_MEMBER_MISMATCH", "The claim member must match the authenticated identity.")
 		return
 	}
+	if err := s.messagingPolicy.PrivateHomes.Validate(r.Context(), input.Claim); err != nil {
+		writeCodedError(w, http.StatusBadRequest, "ERR_INVALID_CLAIM", "Invalid private home claim.")
+		return
+	}
+	knownOwner, err := s.messagingPolicy.PrivateHomes.KnownOwner(identity)
+	if err != nil {
+		writeCodedError(w, http.StatusInternalServerError, "ERR_CLAIM_STORE", "The private home claim could not be read.")
+		return
+	}
+	var allowanceClient string
+	var allowanceReserved, stored bool
+	if !knownOwner && s.backupHomeOwners != nil {
+		var retry time.Duration
+		allowanceClient, allowanceReserved, retry = s.backupHomeOwners.reserve(r, identity)
+		if retry > 0 {
+			seconds := max(int64((retry+time.Second-1)/time.Second), 1)
+			w.Header().Set("Retry-After", strconv.FormatInt(seconds, 10))
+			writeCodedError(w, http.StatusTooManyRequests, "ERR_BACKUP_HOME_NEW_OWNER_LIMIT", "Too many new backup-home owners. Please retry later.")
+			return
+		}
+		defer func() {
+			if allowanceReserved && !stored {
+				s.backupHomeOwners.rollback(allowanceClient, identity)
+			}
+		}()
+	}
 	var priorAdmission messaging.PrivateHomeAdmission
 	var hadPriorAdmission, pinned bool
 	if s.certificateGate.Gate != nil && input.Claim.Kind == messaging.PrivateHomeClaim {
@@ -80,6 +108,7 @@ func (s *Server) handlePrivateHome(w http.ResponseWriter, r *http.Request) {
 		admissionBinding = &admissionOutpoint
 	}
 	err = s.messagingPolicy.PrivateHomes.ApplyLocal(r.Context(), input.Claim, admissionBinding, s.messagingPolicy.PrivateHomeCompatible)
+	stored = err == nil
 	if err != nil {
 		restorePin()
 	}
@@ -122,8 +151,15 @@ func (s *Server) handlePrivateHome(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]interface{}{"status": "success", "released": true})
 		return
 	}
+	restricted := make([]string, 0)
+	if s.messagingPolicy.PrivateHomeRestricted != nil {
+		restricted = s.messagingPolicy.PrivateHomeRestricted(input.Claim.Homes)
+	}
 	writeJSON(w, http.StatusOK, map[string]interface{}{
 		"status": "success", "homes": input.Claim.Homes, "expiresAt": input.Claim.ExpiresAt,
+		"recordRoute": map[string]interface{}{
+			"mode": "named_homes", "closedToPublic": len(restricted) > 0, "withheldHomes": restricted,
+		},
 	})
 }
 
@@ -165,5 +201,9 @@ func (s *Server) getPrivateHome(w http.ResponseWriter, identity string) {
 		writeCodedError(w, http.StatusNotFound, "ERR_NO_CLAIM", "No current private home claim exists.")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]interface{}{"status": "success", "claim": claim})
+	response := map[string]interface{}{"status": "success", "claim": claim}
+	if s.messagingPolicy.PrivateHomeStatus != nil {
+		response["homeStatus"] = s.messagingPolicy.PrivateHomeStatus(claim.Homes)
+	}
+	writeJSON(w, http.StatusOK, response)
 }

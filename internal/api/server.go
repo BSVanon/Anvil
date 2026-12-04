@@ -74,6 +74,7 @@ type Server struct {
 	rateLimiter          *RateLimiter
 	messageboxLimiter    *RateLimiter
 	messageCopyLimiter   *RateLimiter
+	backupHomeOwners     *backupHomeOwnerAllowance
 	paymentGate          *PaymentGate
 	tokenGate            *TokenGate
 	logger               *slog.Logger
@@ -338,6 +339,7 @@ func NewServer(cfg ServerConfig) *Server {
 		admin:                newAdminState(cfg.Admin),
 		storageSubmit:        cfg.StorageSubmit,
 	}
+	s.bindBackupHomeOwnerAllowance(cfg)
 	bindPublicationPolicy(s)
 	s.adminMux = s.buildAdminMux()
 	if cfg.SpentChecker != nil {
@@ -386,15 +388,4 @@ func (s *Server) Handler() http.Handler {
 		r.Header.Del("X-Anvil-Authed")
 		serveAndAbandonUnread(routes, w, r)
 	})
-}
-
-// NotifyEnvelope pushes a mesh-received envelope to all SSE subscribers on its topic.
-func (s *Server) NotifyEnvelope(env *envelope.Envelope) {
-	s.sseHub.notify(env)
-}
-
-// NotifyMessage pushes a local or mesh message to SSE subscribers on its recipient+messageBox.
-func (s *Server) NotifyMessage(msg *messaging.StoredMessage) {
-	s.msgHub.notifyStored(msg)
-	s.pushMessageArrival(msg)
 }

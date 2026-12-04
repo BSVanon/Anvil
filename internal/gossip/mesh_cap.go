@@ -47,6 +47,9 @@ func (m *Manager) meshCapExemptLocked(peer *MeshPeer, bondSats int) bool {
 	if m.allowlist.enabled() {
 		return true
 	}
+	if m.isBackupHomePeer(peerIdentity(peer)) {
+		return true
+	}
 	if m.bondChecker != nil && m.bondChecker.Required() && bondSats > 0 {
 		return true
 	}

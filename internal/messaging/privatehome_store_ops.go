@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 
+	"github.com/BSVanon/Anvil/internal/envelope"
 	"github.com/syndtr/goleveldb/leveldb"
 	"github.com/syndtr/goleveldb/leveldb/util"
 )
@@ -14,6 +15,27 @@ import (
 type PrivateHomeRevocation struct {
 	Member         string
 	BeforeIssuedAt int64
+	EgressFloor    envelope.EgressFloor
+}
+
+// KnownOwner reports whether any live claim, signed release, or protected
+// trusted revocation is already stored for member.
+func (s *PrivateHomeStore) KnownOwner(member string) (bool, error) {
+	if s == nil || s.messages == nil || len(member) != 66 {
+		return false, nil
+	}
+	member = strings.ToLower(member)
+	s.messages.writeMu.Lock()
+	defer s.messages.writeMu.Unlock()
+	if err := s.prepareLocked(); err != nil {
+		return false, err
+	}
+	_, recordExists, err := s.recordLocked(member)
+	if err != nil || recordExists {
+		return recordExists, err
+	}
+	_, revoked, err := s.revocationLocked(member)
+	return revoked, err
 }
 
 // CurrentClaims reads a bounded set of claim versions under one writer lock.
@@ -60,7 +82,8 @@ func (s *PrivateHomeStore) RevokeMember(member string) (int64, bool, error) {
 	if err != nil || !ok || record.Kind != PrivateHomeClaim {
 		return 0, false, err
 	}
-	changed, err := s.applyRevocationLocked(member, record.IssuedAt)
+	floor := mergePrivateHomeFloor(record.EgressFloor, s.localFloor)
+	changed, err := s.applyRevocationLocked(member, record.IssuedAt, floor)
 	return record.IssuedAt, changed, err
 }
 
@@ -68,6 +91,14 @@ func (s *PrivateHomeStore) RevokeMember(member string) (int64, bool, error) {
 // cutoffs occupy the member's registry slot until every covered claim must be
 // expired and are never evicted by signed release pressure.
 func (s *PrivateHomeStore) ApplyRevocation(member string, beforeIssuedAt int64) (bool, error) {
+	if s == nil {
+		return false, errors.New("private home store unavailable")
+	}
+	return s.ApplyRevocationWithFloor(member, beforeIssuedAt, s.localFloor)
+}
+
+// ApplyRevocationWithFloor persists a cutoff with its merged path provenance.
+func (s *PrivateHomeStore) ApplyRevocationWithFloor(member string, beforeIssuedAt int64, floor envelope.EgressFloor) (bool, error) {
 	if s == nil || s.messages == nil {
 		return false, errors.New("private home store unavailable")
 	}
@@ -81,10 +112,10 @@ func (s *PrivateHomeStore) ApplyRevocation(member string, beforeIssuedAt int64) 
 	if err := s.prepareLocked(); err != nil {
 		return false, err
 	}
-	return s.applyRevocationLocked(member, beforeIssuedAt)
+	return s.applyRevocationLocked(member, beforeIssuedAt, normalizePrivateHomeFloor(floor, envelope.EgressMembersOnly))
 }
 
-func (s *PrivateHomeStore) applyRevocationLocked(member string, cutoff int64) (bool, error) {
+func (s *PrivateHomeStore) applyRevocationLocked(member string, cutoff int64, floor envelope.EgressFloor) (bool, error) {
 	prior, hadPrior, err := s.revocationLocked(member)
 	if err != nil {
 		return false, err
@@ -100,9 +131,16 @@ func (s *PrivateHomeStore) applyRevocationLocked(member string, cutoff int64) (b
 	if !hadPrior && s.revocations >= s.maxMembers {
 		return false, ErrPrivateHomeLimit
 	}
+	if exists {
+		floor = mergePrivateHomeFloor(floor, old.EgressFloor)
+	}
+	if hadPrior {
+		floor = mergePrivateHomeFloor(floor, s.revocationFloorLocked(member))
+	}
 
 	batch := new(leveldb.Batch)
 	batch.Put(privateHomeRevocationKey(member), encodePrivateHomeCutoff(cutoff))
+	batch.Put(privateHomeRevocationFloorKey(member), []byte{byte(floor)})
 	heapEntry := privateHomeExpiry{at: cutoff/1000 + s.maxTTL, member: member, kind: privateHomeExpiryRevocation}
 	pushPrivateHomeExpiry(&s.expirations, heapEntry)
 	if !hadPrior {
@@ -115,6 +153,7 @@ func (s *PrivateHomeStore) applyRevocationLocked(member string, cutoff int64) (b
 		s.accountRecordRemovalLocked(old, true, true)
 		tombstone := PrivateHomeRecord{
 			Kind: PrivateHomeRelease, Member: member, Homes: []string{}, IssuedAt: cutoff,
+			EgressFloor: floor,
 		}
 		raw, marshalErr := json.Marshal(tombstone)
 		if marshalErr != nil {
@@ -215,6 +254,7 @@ func (s *PrivateHomeStore) ForEachRevocationPage(size int, fn func([]PrivateHome
 		}
 		page = append(page, PrivateHomeRevocation{
 			Member: string(iter.Key()[len(privateHomeRevokedPrefix):]), BeforeIssuedAt: cutoff,
+			EgressFloor: s.revocationFloorLocked(string(iter.Key()[len(privateHomeRevokedPrefix):])),
 		})
 		if len(page) == size {
 			if err := fn(append([]PrivateHomeRevocation(nil), page...)); err != nil {

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/envelope"
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 	"github.com/bsv-blockchain/go-sdk/wallet"
 )
@@ -32,12 +33,13 @@ var (
 
 // PrivateHomeRecord is an Anvil-only off-chain home claim or release.
 type PrivateHomeRecord struct {
-	Kind      string   `json:"kind"`
-	Member    string   `json:"member"`
-	Homes     []string `json:"homes"`
-	IssuedAt  int64    `json:"issuedAt"`
-	ExpiresAt int64    `json:"expiresAt"`
-	Signature string   `json:"signature"`
+	Kind        string               `json:"kind"`
+	Member      string               `json:"member"`
+	Homes       []string             `json:"homes"`
+	IssuedAt    int64                `json:"issuedAt"`
+	ExpiresAt   int64                `json:"expiresAt"`
+	Signature   string               `json:"signature"`
+	EgressFloor envelope.EgressFloor `json:"egressFloor,omitempty"`
 }
 
 var privateHomeProtocol = wallet.Protocol{SecurityLevel: wallet.SecurityLevelEveryApp, Protocol: privateHomeProtocolName}
@@ -53,11 +55,16 @@ func PrivateHomeCanonicalBytes(record PrivateHomeRecord) []byte {
 type PrivateHomeVerifier struct {
 	maxTTL       int64
 	allowedHomes map[string]struct{}
+	allowAnyHome bool
 	now          func() time.Time
 	anyoneWallet *wallet.ProtoWallet
 }
 
 func newPrivateHomeVerifier(maxTTL int64, allowedHomes []string, now func() time.Time) *PrivateHomeVerifier {
+	return newPrivateHomeVerifierWithPolicy(maxTTL, allowedHomes, false, now)
+}
+
+func newPrivateHomeVerifierWithPolicy(maxTTL int64, allowedHomes []string, allowAnyHome bool, now func() time.Time) *PrivateHomeVerifier {
 	allowed := make(map[string]struct{}, len(allowedHomes))
 	for _, home := range allowedHomes {
 		allowed[strings.ToLower(home)] = struct{}{}
@@ -66,7 +73,7 @@ func newPrivateHomeVerifier(maxTTL int64, allowedHomes []string, now func() time
 		now = time.Now
 	}
 	anyone, _ := wallet.NewProtoWallet(wallet.ProtoWalletArgs{Type: wallet.ProtoWalletArgsTypeAnyone})
-	return &PrivateHomeVerifier{maxTTL: maxTTL, allowedHomes: allowed, now: now, anyoneWallet: anyone}
+	return &PrivateHomeVerifier{maxTTL: maxTTL, allowedHomes: allowed, allowAnyHome: allowAnyHome, now: now, anyoneWallet: anyone}
 }
 
 // Validate verifies a signed record. It checks bounded string shapes before
@@ -99,7 +106,7 @@ func (v *PrivateHomeVerifier) Validate(ctx context.Context, record PrivateHomeRe
 			if i > 0 && record.Homes[i-1] >= home {
 				return invalidPrivateHome("homes must be strictly ascending")
 			}
-			if _, ok := v.allowedHomes[home]; !ok {
+			if _, ok := v.allowedHomes[home]; !ok && !v.allowAnyHome {
 				return invalidPrivateHome("home is not an allowed peer")
 			}
 		}

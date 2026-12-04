@@ -32,18 +32,22 @@ type HomeClaimPayload struct {
 }
 
 type HomeRevokePayload struct {
-	Member         string `json:"member"`
-	BeforeIssuedAt int64  `json:"beforeIssuedAt"`
+	Member         string               `json:"member"`
+	BeforeIssuedAt int64                `json:"beforeIssuedAt"`
+	EgressFloor    envelope.EgressFloor `json:"egressFloor,omitempty"`
 }
 
 type HomeAckPayload struct {
-	Recipient  string   `json:"recipient"`
-	MessageIDs []string `json:"messageIds"`
+	Recipient   string               `json:"recipient"`
+	MessageIDs  []string             `json:"messageIds"`
+	Homes       []string             `json:"homes,omitempty"`
+	EgressFloor envelope.EgressFloor `json:"egressFloor,omitempty"`
 }
 
 type HomeApplied struct {
-	Member   string `json:"member"`
-	IssuedAt int64  `json:"issuedAt"`
+	Member      string               `json:"member"`
+	IssuedAt    int64                `json:"issuedAt"`
+	EgressFloor envelope.EgressFloor `json:"egressFloor,omitempty"`
 }
 
 type HomeStatusPayload struct {
@@ -66,7 +70,7 @@ func (m *Manager) privateHomesEnabled() bool {
 }
 
 func (m *Manager) privateHomesEnabledForPolicy(policy *MessagingPolicy) bool {
-	return policy.PrivateHomes != nil && m.allowlist != nil && m.allowlist.enabled()
+	return policy.PrivateHomes != nil
 }
 
 func (m *Manager) ownIdentity() string {
@@ -78,105 +82,111 @@ func (m *Manager) ownIdentity() string {
 
 // BroadcastHomeRecord shares one newly accepted local record with allowed peers.
 func (m *Manager) BroadcastHomeRecord(record messaging.PrivateHomeRecord) {
+	record.EgressFloor = mergeHomeFloor(record.EgressFloor, m.localHomeFloor())
 	m.broadcastHomeRecords([]messaging.PrivateHomeRecord{record}, "")
 }
 
 func (m *Manager) announcePrivateHomes(peer *auth.Peer) {
 	target, ok := m.targetForPeer(peer)
 	if ok {
-		m.announcePrivateHomesToTarget(target)
+		m.startHomeCatchUp(target)
 	}
 }
 
 func (m *Manager) announcePrivateHomesToTarget(target peerSendTarget) {
-	if !m.allowNonEnvelopePeerSend(target.identity, sendHomeRecord, envelope.EgressPublicOK) {
-		return
+	_ = m.announcePrivateHomesToTargetContext(m.lifecycleCtx, target)
+}
+
+func (m *Manager) announcePrivateHomesToTargetContext(ctx context.Context, target peerSendTarget) bool {
+	target.ctx = ctx
+	if !m.allowPeerSend(target.identity, sendHomeRecord) {
+		return false
 	}
 	policy := m.messagingPolicySnapshot()
 	if !m.privateHomesEnabledForPolicy(policy) {
-		return
+		return false
 	}
 	if m.sendHomeStatus(target, nil) != nil {
-		return
+		return false
 	}
-	pacer := newHomeControlPacer()
-	pacer.wait(1)
+	pacer := newHomeControlPacer(ctx)
+	if !pacer.wait(1) {
+		return false
+	}
 	registry := policy.PrivateHomes
 	err := registry.ForEachRecordPage(maxHomeRecords, func(records []messaging.PrivateHomeRecord) error {
-		signed := records[:0]
 		for _, record := range records {
-			if record.Signature != "" {
-				signed = append(signed, record)
+			if record.Signature == "" || !m.homeRecordRoutesToTarget(policy, record, target.identity) {
+				continue
 			}
-		}
-		if len(signed) == 0 {
-			return nil
-		}
-		pacer.wait(len(signed))
-		payload, encodeErr := Encode(MsgHomeClaim, HomeClaimPayload{Records: signed})
-		if encodeErr != nil || len(payload) > maxHomeClaimPayload {
-			return encodeErr
-		}
-		if err := m.sendApplication(target.identity, sendHomeRecord, target.peer, target.identityPK, payload); err != nil {
-			return err
-		}
-		applied := make([]HomeApplied, 0, len(signed))
-		for _, record := range signed {
+			if !m.allowNonEnvelopeItemSend(target.identity, sendHomeRecord, record.EgressFloor) {
+				if record.Kind == messaging.PrivateHomeClaim {
+					_ = m.sendHomeStatus(target, []HomeApplied{{
+						Member: record.Member, IssuedAt: record.IssuedAt, EgressFloor: record.EgressFloor,
+					}})
+				}
+				continue
+			}
+			if !pacer.wait(1) {
+				return ctx.Err()
+			}
+			payload, encodeErr := Encode(MsgHomeClaim, HomeClaimPayload{Records: []messaging.PrivateHomeRecord{record}})
+			if encodeErr != nil || len(payload) > maxHomeClaimPayload {
+				return encodeErr
+			}
+			if err := m.sendApplication(target.identity, sendHomeRecord, target.peer, target.identityPK, payload, ctx); err != nil {
+				return err
+			}
 			if record.Kind == messaging.PrivateHomeClaim {
-				applied = append(applied, HomeApplied{Member: record.Member, IssuedAt: record.IssuedAt})
+				if !pacer.wait(2) {
+					return ctx.Err()
+				}
+				if err := m.sendHomeStatus(target, []HomeApplied{{
+					Member: record.Member, IssuedAt: record.IssuedAt, EgressFloor: record.EgressFloor,
+				}}); err != nil {
+					return err
+				}
 			}
-		}
-		if len(applied) > 0 {
-			pacer.wait(1 + len(applied))
-			return m.sendHomeStatus(target, applied)
 		}
 		return nil
 	})
 	if err != nil {
 		m.logger.Debug("private home sync interrupted", "peer", truncate(target.identity), "error", err)
-		return
+		return false
 	}
-	_ = registry.ForEachRevocationPage(maxHomeRecords, func(revocations []messaging.PrivateHomeRevocation) error {
+	err = registry.ForEachRevocationPage(maxHomeRecords, func(revocations []messaging.PrivateHomeRevocation) error {
 		for _, revocation := range revocations {
-			pacer.wait(1)
+			if !m.homeMemberRoutesToTarget(policy, revocation.Member, target.identity) ||
+				!m.allowNonEnvelopeItemSend(target.identity, sendHomeRecord, revocation.EgressFloor) {
+				continue
+			}
+			if !pacer.wait(1) {
+				return ctx.Err()
+			}
 			payload, encodeErr := Encode(MsgHomeRevoke, HomeRevokePayload{
-				Member: revocation.Member, BeforeIssuedAt: revocation.BeforeIssuedAt,
+				Member: revocation.Member, BeforeIssuedAt: revocation.BeforeIssuedAt, EgressFloor: revocation.EgressFloor,
 			})
 			if encodeErr != nil {
 				return encodeErr
 			}
-			if err := m.sendApplication(target.identity, sendHomeRecord, target.peer, target.identityPK, payload); err != nil {
+			if err := m.sendApplication(target.identity, sendHomeRecord, target.peer, target.identityPK, payload, ctx); err != nil {
 				return err
 			}
 		}
 		return nil
 	})
-	m.announcePrivateHomeAcks(target, pacer)
-}
-
-// ResyncPrivateHomes is idempotent anti-entropy for already-admitted peers.
-func (m *Manager) ResyncPrivateHomes() {
-	if !m.privateHomesEnabled() {
-		return
-	}
-	targets := m.snapshotAllowedPeers("", nil, false)
-	m.forEachTargetConcurrent(targets, m.announcePrivateHomesToTarget)
-}
-
-func (m *Manager) sendHomeStatus(target peerSendTarget, applied []HomeApplied) error {
-	if !m.allowNonEnvelopePeerSend(target.identity, sendHomeRecord, envelope.EgressPublicOK) {
-		return nil
-	}
-	payload, err := Encode(MsgHomeStatus, HomeStatusPayload{Version: privateHomeProtocolVersion, Applied: applied})
 	if err != nil {
-		return err
+		return false
 	}
-	return m.sendApplication(target.identity, sendHomeRecord, target.peer, target.identityPK, payload)
+	if m.announcePrivateHomeAcks(target, pacer) != nil || m.announcePrivateHomeCopies(target, pacer) != nil {
+		return false
+	}
+	return ctx.Err() == nil
 }
 
 func (m *Manager) onHomeStatus(sender string, raw json.RawMessage) error {
 	policy := m.messagingPolicySnapshot()
-	if !m.privateHomesEnabledForPolicy(policy) || !m.allowlist.isMember(sender) || len(raw) > maxHomeStatusPayload {
+	if !m.privateHomesEnabledForPolicy(policy) || !m.homeControlSenderAllowed(policy, sender) || len(raw) > maxHomeStatusPayload {
 		return nil
 	}
 	var status HomeStatusPayload
@@ -187,11 +197,19 @@ func (m *Manager) onHomeStatus(sender string, raw json.RawMessage) error {
 		m.logHomeDrop(sender, "private home control rate limited")
 		return nil
 	}
+	ingressFloor := m.originForPeer(sender).Floor
+	for i := range status.Applied {
+		if status.Applied[i].EgressFloor != 0 && status.Applied[i].EgressFloor != envelope.EgressPublicOK &&
+			status.Applied[i].EgressFloor != envelope.EgressMembersOnly {
+			return nil
+		}
+		status.Applied[i].EgressFloor = mergeHomeFloor(status.Applied[i].EgressFloor, ingressFloor)
+	}
 	sender = strings.ToLower(sender)
 	m.mu.Lock()
 	peer, ok := m.peers[sender]
 	admitted := ok && admittedPrimaryLocked(sender, peer)
-	firstStatus := admitted && peer.privateHomeVersion == 0
+	firstStatus := admitted && peer.privateHomeVersion == 0 && !peer.privateHomeCatchUpStarted
 	if admitted {
 		if status.Version > peer.privateHomeVersion {
 			peer.privateHomeVersion = status.Version
@@ -214,23 +232,29 @@ func (m *Manager) onHomeStatus(sender string, raw json.RawMessage) error {
 		m.mu.Lock()
 		if current, currentOK := m.peers[sender]; currentOK && current == peer && admittedPrimaryLocked(sender, current) {
 			kept := make(map[string]int64, len(currentClaims))
+			keptFloors := make(map[string]envelope.EgressFloor, len(currentClaims))
 			for member, issuedAt := range peer.appliedHomeClaims {
-				if claim, live := currentClaims[member]; live && claim.IssuedAt == issuedAt {
+				if claim, live := currentClaims[member]; live && claim.IssuedAt == issuedAt &&
+					(!policy.TargetedHomes || containsHome(claim.Homes, sender)) {
 					kept[member] = issuedAt
+					keptFloors[member] = mergeHomeFloor(peer.appliedHomeFloors[member], claim.EgressFloor)
 				}
 			}
 			for _, applied := range status.Applied {
-				if claim, live := currentClaims[applied.Member]; live && claim.IssuedAt == applied.IssuedAt {
+				if claim, live := currentClaims[applied.Member]; live && claim.IssuedAt == applied.IssuedAt &&
+					(!policy.TargetedHomes || containsHome(claim.Homes, sender)) {
 					kept[applied.Member] = applied.IssuedAt
+					keptFloors[applied.Member] = mergeHomeFloor(applied.EgressFloor, claim.EgressFloor)
 				}
 			}
 			peer.appliedHomeClaims = kept
+			peer.appliedHomeFloors = keptFloors
 		}
 		m.mu.Unlock()
 	}
 	if firstStatus {
 		if target, found := m.targetForIdentity(sender); found {
-			go m.announcePrivateHomesToTarget(target)
+			m.startHomeCatchUp(target)
 		}
 	}
 	return nil
@@ -240,70 +264,26 @@ func (m *Manager) broadcastHomeRecords(records []messaging.PrivateHomeRecord, so
 	if !m.privateHomesEnabled() || len(records) == 0 || len(records) > maxHomeRecords {
 		return
 	}
-	m.pruneAppliedHomeRecords(records)
-	payload, err := Encode(MsgHomeClaim, HomeClaimPayload{Records: records})
-	if err != nil || len(payload) > maxHomeClaimPayload {
-		return
-	}
-	m.sendToAllowedPeers(payload, source, nil)
-}
-
-func (m *Manager) onHomeClaim(sender string, raw json.RawMessage) error {
 	policy := m.messagingPolicySnapshot()
-	if !m.privateHomesEnabledForPolicy(policy) || !m.allowlist.isMember(sender) || len(raw) > maxHomeClaimPayload {
-		return nil
-	}
-	var payload HomeClaimPayload
-	if json.Unmarshal(raw, &payload) != nil || len(payload.Records) == 0 || len(payload.Records) > maxHomeRecords {
-		m.logHomeDrop(sender, "invalid home_claim payload")
-		return nil
-	}
-	if !m.allowHomeControl(sender, len(payload.Records)) {
-		m.logHomeDrop(sender, "private home control rate limited")
-		return nil
-	}
-	results := policy.PrivateHomes.ApplyBatch(context.Background(), payload.Records)
-	accepted := make([]messaging.PrivateHomeRecord, 0, len(payload.Records))
-	applied := make([]HomeApplied, 0, len(payload.Records))
-	members := make([]string, 0, len(payload.Records))
-	for i, record := range payload.Records {
-		if results[i] == nil {
-			accepted = append(accepted, record)
-		} else {
-			m.logHomeDrop(sender, "private home record refused")
+	m.pruneAppliedHomeRecords(records)
+	for _, record := range records {
+		var targets map[string]struct{}
+		homes := record.Homes
+		if record.Kind != messaging.PrivateHomeClaim {
+			homes, _ = policy.PrivateHomes.RoutingHomes(record.Member)
 		}
-		if record.Kind == messaging.PrivateHomeClaim {
-			members = append(members, record.Member)
+		if containsHome(homes, m.ownIdentity()) {
+			m.markHomeOwed(record.Member, homes, record.EgressFloor)
 		}
-	}
-	currentClaims, _ := policy.PrivateHomes.CurrentClaims(members)
-	for _, record := range payload.Records {
-		if current, ok := currentClaims[record.Member]; ok && current.IssuedAt >= record.IssuedAt {
-			applied = append(applied, HomeApplied{Member: record.Member, IssuedAt: current.IssuedAt})
+		if policy.TargetedHomes {
+			targets = m.homeRecordTargetIdentities(policy, record, source)
 		}
-	}
-	if len(accepted) > 0 {
-		m.broadcastHomeRecords(accepted, sender)
-	}
-	if target, ok := m.targetForIdentity(sender); ok {
-		_ = m.sendHomeStatus(target, applied)
-	}
-	return nil
-}
-
-// BroadcastHomeRevoke shares a certificate revocation cutoff.
-func (m *Manager) BroadcastHomeRevoke(member string, beforeIssuedAt int64) {
-	m.broadcastHomeRevoke(HomeRevokePayload{Member: member, BeforeIssuedAt: beforeIssuedAt}, "")
-}
-
-func (m *Manager) broadcastHomeRevoke(revoke HomeRevokePayload, source string) {
-	if !m.privateHomesEnabled() {
-		return
-	}
-	m.dropAppliedHomeClaim(revoke.Member)
-	payload, err := Encode(MsgHomeRevoke, revoke)
-	if err == nil {
-		m.sendToAllowedPeers(payload, source, nil)
+		payload, err := Encode(MsgHomeClaim, HomeClaimPayload{Records: []messaging.PrivateHomeRecord{record}})
+		if err == nil && len(payload) <= maxHomeClaimPayload {
+			m.sendHomeControlToAllowedPeers(payload, source, targets, record.EgressFloor, func(peer string) {
+				m.markHomePeerOwed(record.Member, peer, record.EgressFloor)
+			})
+		}
 	}
 }
 
@@ -314,6 +294,7 @@ func (m *Manager) pruneAppliedHomeRecords(records []messaging.PrivateHomeRecord)
 		for _, peer := range m.peers {
 			if record.Kind != messaging.PrivateHomeClaim || peer.appliedHomeClaims[record.Member] != record.IssuedAt {
 				delete(peer.appliedHomeClaims, record.Member)
+				delete(peer.appliedHomeFloors, record.Member)
 			}
 		}
 	}
@@ -324,37 +305,25 @@ func (m *Manager) dropAppliedHomeClaim(member string) {
 	defer m.mu.Unlock()
 	for _, peer := range m.peers {
 		delete(peer.appliedHomeClaims, member)
+		delete(peer.appliedHomeFloors, member)
 	}
 }
 
 func (m *Manager) onPrivateHomeRecordChanged(member string, issuedAt int64) {
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	for _, peer := range m.peers {
 		if issuedAt == 0 || peer.appliedHomeClaims[member] != issuedAt {
 			delete(peer.appliedHomeClaims, member)
+			delete(peer.appliedHomeFloors, member)
 		}
 	}
-}
-
-func (m *Manager) onHomeRevoke(sender string, raw json.RawMessage) error {
+	m.mu.Unlock()
 	policy := m.messagingPolicySnapshot()
-	if !m.privateHomesEnabledForPolicy(policy) || !m.allowlist.isMember(sender) || len(raw) > 1024 || !m.allowHomeControl(sender, 1) {
-		return nil
+	if policy.PrivateHomes != nil {
+		if route, err := policy.PrivateHomes.RoutingHomesWithFloor(member); err == nil && containsHome(route.Homes, m.ownIdentity()) {
+			m.markHomeOwed(member, route.Homes, route.EgressFloor)
+		}
 	}
-	var revoke HomeRevokePayload
-	if json.Unmarshal(raw, &revoke) != nil {
-		return nil
-	}
-	changed, err := policy.PrivateHomes.ApplyRevocation(revoke.Member, revoke.BeforeIssuedAt)
-	if err != nil {
-		m.logHomeDrop(sender, "private home revocation refused")
-		return nil
-	}
-	if changed {
-		m.broadcastHomeRevoke(revoke, sender)
-	}
-	return nil
 }
 
 func (m *Manager) logHomeDrop(sender, reason string) {

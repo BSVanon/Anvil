@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/BSVanon/Anvil/internal/envelope"
 	"github.com/syndtr/goleveldb/leveldb"
 	"github.com/syndtr/goleveldb/leveldb/util"
 )
@@ -66,6 +67,7 @@ func (s *PrivateHomeStore) rebuildIndexesLocked() error {
 	}
 	s.claims, s.ordinaryTombstones, s.activeIdentities = 0, 0, 0
 	s.primaryRecords, s.revocations = 0, 0
+	s.homePeerRefs = make(map[string]int)
 	s.expirations, s.ordinaryExpiries = nil, nil
 	batch := new(leveldb.Batch)
 	changed := false
@@ -111,6 +113,7 @@ func (s *PrivateHomeStore) rebuildIndexesLocked() error {
 			s.revocations++
 			s.activeIdentities++
 			batch.Put(privateHomeRevocationKey(record.Member), encodePrivateHomeCutoff(record.IssuedAt))
+			batch.Put(privateHomeRevocationFloorKey(record.Member), []byte{byte(normalizePrivateHomeFloor(record.EgressFloor, envelope.EgressMembersOnly))})
 			heap.Push(&s.expirations, privateHomeExpiry{
 				at: record.IssuedAt/1000 + s.maxTTL, member: record.Member, kind: privateHomeExpiryRevocation,
 			})
@@ -166,6 +169,7 @@ func (s *PrivateHomeStore) expireLocked() error {
 			s.primaryRecords--
 			batch.Delete(privateHomeRecordKey(entry.member))
 			batch.Delete(privateHomeAdmissionKey(entry.member))
+			batch.Delete(privateHomeRouteKey(entry.member))
 			deletedRecords[entry.member] = struct{}{}
 			changed = true
 		case privateHomeExpiryRevocation:
@@ -189,6 +193,7 @@ func (s *PrivateHomeStore) expireLocked() error {
 			}
 			s.revocations--
 			batch.Delete(privateHomeRevocationKey(entry.member))
+			batch.Delete(privateHomeRevocationFloorKey(entry.member))
 			deletedRevocations[entry.member] = struct{}{}
 			changed = true
 		}
@@ -212,6 +217,7 @@ func (s *PrivateHomeStore) accountRecordRemovalLocked(record PrivateHomeRecord, 
 		return
 	}
 	if record.Kind == PrivateHomeClaim {
+		s.removeHomePeerRefs(record)
 		s.claims--
 		if !revoked {
 			s.activeIdentities--
@@ -223,6 +229,7 @@ func (s *PrivateHomeStore) accountRecordRemovalLocked(record PrivateHomeRecord, 
 
 func (s *PrivateHomeStore) accountRecordAdditionLocked(record PrivateHomeRecord, revoked bool) {
 	if record.Kind == PrivateHomeClaim {
+		s.addHomePeerRefs(record)
 		s.claims++
 		if !revoked {
 			s.activeIdentities++
@@ -359,6 +366,18 @@ func privateHomeRecordKey(member string) []byte {
 
 func privateHomeRevocationKey(member string) []byte {
 	return append(append([]byte(nil), privateHomeRevokedPrefix...), member...)
+}
+
+func privateHomeRevocationFloorKey(member string) []byte {
+	return append(append([]byte(nil), privateHomeRevokeFloor...), member...)
+}
+
+func (s *PrivateHomeStore) revocationFloorLocked(member string) envelope.EgressFloor {
+	raw, err := s.messages.db.Get(privateHomeRevocationFloorKey(member), nil)
+	if err != nil || len(raw) != 1 {
+		return envelope.EgressMembersOnly
+	}
+	return normalizePrivateHomeFloor(envelope.EgressFloor(raw[0]), envelope.EgressMembersOnly)
 }
 
 func privateHomeAdmissionKey(member string) []byte {

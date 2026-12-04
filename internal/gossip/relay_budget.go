@@ -64,6 +64,14 @@ func (m *Manager) allowUnstoredRelay() bool {
 // decided to relay, per the "Forward received" table; this function does not
 // itself re-check Home or any budget.
 func (m *Manager) relayMessageForward(senderPKHex string, fwd MsgForwardPayload, floors ...envelope.EgressFloor) {
+	floor := fwd.EgressFloor
+	if floor != envelope.EgressMembersOnly && floor != envelope.EgressPublicOK {
+		floor = envelope.EgressPublicOK
+	}
+	if len(floors) > 0 {
+		floor = mergeHomeFloor(floor, floors[0])
+	}
+	fwd.EgressFloor = floor
 	if relayForwardTestHook != nil {
 		relayForwardTestHook(m, senderPKHex, fwd)
 		return
@@ -72,9 +80,17 @@ func (m *Manager) relayMessageForward(senderPKHex string, fwd MsgForwardPayload,
 	if err != nil {
 		return
 	}
-	floor := envelope.EgressPublicOK
-	if len(floors) > 0 {
-		floor = floors[0]
+	var homes []string
+	if policy := m.messagingPolicySnapshot(); policy.PrivateHomes != nil {
+		if claim, ok, claimErr := policy.PrivateHomes.Current(fwd.Message.Recipient); claimErr == nil && ok && containsHome(claim.Homes, m.ownIdentity()) {
+			homes = claim.Homes
+			m.markHomeOwed(fwd.Message.Recipient, homes, floor)
+		}
 	}
-	m.sendPayloadToTargetsWithFloor(payload, m.selectedForwardPeers(fwd.Message.Recipient, senderPKHex), sendMessage, floor)
+	targets := m.selectedForwardPeers(fwd.Message.Recipient, senderPKHex)
+	m.sendPayloadToTargetsWithFloorReport(payload, targets, sendMessage, floor, func(peer string) {
+		if containsHome(homes, peer) {
+			m.markHomePeerOwed(fwd.Message.Recipient, peer, floor)
+		}
+	})
 }

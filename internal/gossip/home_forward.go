@@ -1,6 +1,7 @@
 package gossip
 
 import (
+	"context"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -21,6 +22,7 @@ type peerSendTarget struct {
 	peer       *auth.Peer
 	identityPK *ec.PublicKey
 	identity   string
+	ctx        context.Context
 }
 
 func containsHome(homes []string, identity string) bool {
@@ -41,7 +43,7 @@ func (m *Manager) snapshotAllowedPeers(source string, identities map[string]stru
 		if !admittedPrimaryLocked(identity, peer) || identity == source || identity == own {
 			continue
 		}
-		if m.allowlist == nil || !m.allowlist.isMember(identity) || requireCapability && peer.privateHomeVersion < privateHomeProtocolVersion {
+		if m.allowlist != nil && m.allowlist.enabled() && !m.allowlist.isMember(identity) || requireCapability && peer.privateHomeVersion < privateHomeProtocolVersion {
 			continue
 		}
 		if identities != nil {
@@ -112,6 +114,12 @@ func (m *Manager) sendPayloadToTargets(payload []byte, targets []peerSendTarget,
 }
 
 func (m *Manager) sendPayloadToTargetsWithFloor(payload []byte, targets []peerSendTarget, path sendPath, floor envelope.EgressFloor) int {
+	return m.sendPayloadToTargetsWithFloorReport(payload, targets, path, floor, nil)
+}
+
+func (m *Manager) sendPayloadToTargetsWithFloorReport(
+	payload []byte, targets []peerSendTarget, path sendPath, floor envelope.EgressFloor, onFailure func(string),
+) int {
 	var sent atomic.Int64
 	m.forEachTargetConcurrent(targets, func(target peerSendTarget) {
 		if !m.allowNonEnvelopeItemSend(target.identity, path, floor) {
@@ -122,6 +130,8 @@ func (m *Manager) sendPayloadToTargetsWithFloor(payload []byte, targets []peerSe
 			if path == sendMessage {
 				counters.Forwarded.Inc()
 			}
+		} else if onFailure != nil {
+			onFailure(target.identity)
 		}
 	})
 	return int(sent.Load())
@@ -129,6 +139,18 @@ func (m *Manager) sendPayloadToTargetsWithFloor(payload []byte, targets []peerSe
 
 func (m *Manager) sendToAllowedPeers(payload []byte, source string, identities map[string]struct{}) int {
 	return m.sendPayloadToTargets(payload, m.snapshotAllowedPeers(source, identities, false), sendHomeRecord)
+}
+
+func (m *Manager) sendHomeControlToAllowedPeers(
+	payload []byte, source string, identities map[string]struct{}, floor envelope.EgressFloor, onFailure ...func(string),
+) int {
+	var report func(string)
+	if len(onFailure) > 0 {
+		report = onFailure[0]
+	}
+	return m.sendPayloadToTargetsWithFloorReport(
+		payload, m.snapshotAllowedPeers(source, identities, false), sendHomeRecord, floor, report,
+	)
 }
 
 // CanApplyPrivateHomeClaim rejects a local claim when one of its currently
@@ -147,7 +169,9 @@ func (m *Manager) CanApplyPrivateHomeClaim(homes []string) bool {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	for identity, peer := range m.peers {
-		if _, named := wanted[identity]; named && admittedPrimaryLocked(identity, peer) && peer.privateHomeVersion < privateHomeProtocolVersion {
+		if _, named := wanted[identity]; named && admittedPrimaryLocked(identity, peer) &&
+			m.allowNonEnvelopePeerSend(identity, sendHomeRecord, envelope.EgressPublicOK) &&
+			peer.privateHomeVersion < privateHomeProtocolVersion {
 			return false
 		}
 	}
@@ -181,7 +205,10 @@ func (m *Manager) selectedForwardPeers(recipient, source string) []peerSendTarge
 			continue
 		}
 		if claimVersion > 0 {
-			if m.allowlist == nil || !m.allowlist.enabled() || !m.allowlist.isMember(identity) {
+			if m.allowlist != nil && m.allowlist.enabled() && !m.allowlist.isMember(identity) {
+				continue
+			}
+			if policy.TargetedHomes && !containsHome(homes, identity) {
 				continue
 			}
 			if peer.privateHomeVersion < privateHomeProtocolVersion || peer.appliedHomeClaims[recipient] < claimVersion {
@@ -196,6 +223,9 @@ func (m *Manager) selectedForwardPeers(recipient, source string) []peerSendTarge
 		ready = append(ready, peerSendTarget{peer: peer.Peer, identityPK: peer.IdentityPK, identity: identity})
 	}
 	m.mu.RUnlock()
+	if policy.TargetedHomes && claimVersion > 0 {
+		return ready
+	}
 	if !namedConnected || claimVersion == 0 {
 		return ready
 	}
