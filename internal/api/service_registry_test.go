@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/BSVanon/Anvil/internal/capbox"
 	"github.com/BSVanon/Anvil/internal/config"
 	"github.com/BSVanon/Anvil/internal/config/settings"
 	"github.com/BSVanon/Anvil/internal/content"
@@ -69,6 +70,13 @@ var serviceToggles = map[string]func(t *testing.T, s *Server, on bool){
 		s.paymentGate = nil
 		if on {
 			s.paymentGate = NewPaymentGate(PaymentGateConfig{PriceSats: 5, PayeeScriptHex: testPayeeScript(t)})
+		}
+	},
+	"queues": func(t *testing.T, s *Server, on bool) {
+		s.SetQueues(nil)
+		if on {
+			s.msgStore = newQueueTestMsgStore(t)
+			s.SetQueues(newQueueTestStore(t, capbox.Options{}))
 		}
 	},
 }

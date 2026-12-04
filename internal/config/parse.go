@@ -41,6 +41,9 @@ func parse(data []byte, configPath string, finalizeARC bool) (*Config, error) {
 	if err := finalizeLog(&cfg.Log); err != nil {
 		return nil, err
 	}
+	if err := finalizeCapbox(&cfg.Capbox); err != nil {
+		return nil, err
+	}
 	if err := finalizeOperational(cfg); err != nil {
 		return nil, err
 	}
@@ -295,6 +298,7 @@ func defaultConfig() *Config {
 		Spent:     SpentConfig{RequestGap: "1s", BackoffMax: "5m", RequestTimeout: "15s", UnconfirmedTTL: "60s"},
 		Broadcast: BroadcastConfig{RequestTimeout: "30s", WalkTimeout: "60s", Cooldown: "60s"},
 		Stats:     StatsConfig{PublicTraffic: true},
+		Capbox:    defaultCapboxConfig(),
 		Upgrade: UpgradeConfig{Discovery: UpgradeDiscoveryHostedThenChain,
 			DiscoveryAddress: DefaultReleaseDiscoveryAddress},
 		ContentSources: ContentSourcesConfig{

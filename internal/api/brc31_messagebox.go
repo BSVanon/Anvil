@@ -111,6 +111,7 @@ func (s *Server) registerMessageboxBRC31() {
 	s.registerBRC31Route(sub, "POST /messages/session", http.HandlerFunc(s.handleMessageSession))
 	s.registerBRC31Route(sub, "GET /permissions/quote", http.HandlerFunc(s.handleMessageQuote))
 	s.registerMemberGASPRoutes(sub)
+	s.registerQueueOwnerRoutes(sub)
 	s.registerAdminRoutes(func(pattern string, handler http.Handler) {
 		s.registerBRC31Route(sub, pattern, s.requireOperator(handler))
 	})
@@ -136,6 +137,7 @@ func (s *Server) registerMessageboxBRC31() {
 	s.mux.Handle("/messages/session", wrapped)
 	s.mux.Handle("/permissions/quote", wrapped)
 	s.mountMemberGASPRoutes(memberWrapped)
+	s.mountQueueOwnerRoutes(wrapped)
 	s.mux.Handle("/admin", wrapped)
 	s.mux.Handle("/admin/", wrapped)
 	if s.messagingPolicy.PrivateHomes != nil {

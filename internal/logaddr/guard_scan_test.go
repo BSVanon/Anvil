@@ -38,7 +38,7 @@ var addressHeaders = map[string]bool{
 // (files in a mixed package) of code that never logs a client address or
 // destination, whatever log.client_addresses says. It may not use logaddr.
 var messagingFamilies = []string{
-	"messaging", "messagebox", "queue", "feed", "feeds", "claim", "push", "relay", "ohttp",
+	"messaging", "messagebox", "queue", "capbox", "feed", "feeds", "claim", "push", "relay", "ohttp",
 }
 
 type finding struct {

@@ -449,6 +449,159 @@ the node. The BRC-31 handshake body is limited to 64 KiB; message request
 bodies retain their separate 1 MiB limit. A declared handshake body over 64 KiB
 is refused with 413. IPv6 clients share a client key by `/64`.
 
+## Capability queues (v3.9.1+)
+
+A capability queue lets anyone who holds its secret send to an identity
+without logging in. The owner, a BRC-31 identity, creates the queue on a node
+that homes its messagebox and gets a secret once. A sender POSTs to `/q/{id}`
+with the secret in a header. Each accepted send lands in the owner's messagebox
+on that node through the messagebox store, so `/listMessages`,
+`/acknowledgeMessage`, `/messages/subscribe` and the messagebox TTL apply.
+
+The node keeps no sender identity: not in its database, its logs, its counters
+or the message. Every queue message has the sender `queue:<id>`, which only the
+owner can map to a queue. A queue send is never forwarded or gossiped to a mesh
+peer. The body is opaque UTF-8 text of at most 1 MiB; the node checks only its
+size and encoding. Anything that must stay private from the node should be
+encrypted by the sender, for example with BRC-78. `[capbox] enabled = false`
+turns every queue route off (404 `ERR_QUEUES_DISABLED`).
+
+| Endpoint | Method | Auth | Description |
+|----------|--------|------|-------------|
+| `/q/{id}` | POST | the queue secret in `X-Anvil-Capability` | Send one message to the queue |
+| `/q/{id}` | OPTIONS | none | CORS preflight; allows the three `X-Anvil-*` request headers below |
+| `/queues/create` | POST | BRC-31 only | Create a queue; the answer holds its secret, once |
+| `/queues/rotate` | POST | BRC-31 only | Issue a new secret; the old one works for `capbox.rotation_grace_seconds` |
+| `/queues/revoke` | POST | BRC-31 only | End a queue at once |
+| `/queues/list` | POST | BRC-31 only | The caller's queues |
+| `/queues/options` | POST | BRC-31 only | Change a live queue's options |
+| `/admin/boxes`, `/admin/boxes/suspend`, `/admin/boxes/resume` | GET, POST | operator | Operator suspend; see [Admin API](operator/admin-api.md) |
+
+### POST /q/{id}
+
+| Request header | Meaning |
+|---|---|
+| `X-Anvil-Capability` | The queue secret (64 hex characters) |
+| `X-Anvil-Sender-Signature` | Secure-on-first-use queues only: hex BRC-77 signature, verifiable by anyone, over the preimage below |
+| `X-Anvil-Sender-Time` | Secure-on-first-use queues only: the signed time in unix seconds, within 300 seconds of the node's clock |
+
+The body is the message, sent as is (any content type). A success is
+`200 {"status":"success","messageId":"..."}`.
+
+An unknown, malformed, revoked, expired or suspended queue, a queue whose owner
+is suspended, and a missing or wrong secret all get the same answer: `404`
+with these exact bytes and the same headers.
+
+```json
+{"status":"error","code":"ERR_QUEUE_REFUSED","description":"The queue refused the message.","error":"The queue refused the message."}
+```
+
+The node does the same number of record decodes and exactly four constant-time
+secret comparisons, padded with dummy hashes, on each of those paths. A known
+ID still makes a LevelDB hit while an unknown ID makes a miss; IDs are 128
+random bits, so existence cannot be probed without the ID. State, sender
+signature, rate and quota checks happen only after the comparisons. A replaced
+secret keeps working until `previous_secret_valid_until` and is refused from
+that second on.
+
+Secure-on-first-use (`secure_first_use: true`) makes a queue accept only signed
+sends. The first valid signed send binds its signing key, and every later send
+must be signed by the same key. Prefer a dedicated per-queue child key derived
+with BRC-42, using an application-defined BRC-43 protocol ID and a
+queue-specific key ID; never sign with an identity key. The node stores only an
+HMAC-SHA-256 binding digest under a node-local key kept outside the capability
+database and never shows it; the owner sees only `sender_bound`. Turning the
+option off forgets the binding. The signed text is UTF-8, with `\n` line
+separators and no trailing newline:
+
+```text
+anvil-queue-send/v1
+<queue id>
+<X-Anvil-Sender-Time value>
+<lowercase hex SHA-256 of the body>
+```
+
+With `@bsv/sdk`, `SignedMessage.sign(Utils.toArray(preimage, 'utf8'), senderKey)`
+(no verifier, so anyone can verify) produces the signature; send its hex form. The go-sdk
+equivalent is `message.Sign(preimage, senderKey, nil)`.
+
+### Owner routes
+
+All owner routes take a JSON body of at most 16 KiB, refuse unknown fields with
+`400 ERR_INVALID_QUEUE_OPTION`, and answer for the authenticated identity only.
+They have no operator-token fallback. Another identity's queue, an unknown
+queue, and a revoked or expired queue all get `404 ERR_QUEUE_NOT_FOUND`.
+
+`POST /queues/create` takes these optional fields; omitted ones take the node
+defaults, and a number may not exceed the node's `[capbox]` ceiling:
+
+| Field | Meaning |
+|---|---|
+| `mode` | `capability` (the default). `paid` is reserved and refused with `400 ERR_MODE_UNAVAILABLE`. |
+| `message_box` | The owner's message box sends land in; default `capbox.default_message_box` (`queue`). The messagebox name rules apply. |
+| `expires_at` | Unix seconds after which the queue refuses sends; `0` or absent means never |
+| `rate_per_minute` | Sends per minute, 1 through `capbox.box_rate_per_minute` |
+| `max_messages`, `max_bytes` | Messages and body bytes the queue may hold, 1 through `capbox.box_max_messages` and `capbox.box_max_bytes` |
+| `secure_first_use` | `true` turns on secure-on-first-use; refused on a paid queue with `400 ERR_SECURE_FIRST_USE_PAID` |
+
+The answer is `{"status":"success","queue":{...},"secret":"..."}`. The node
+stores only the secret's SHA-256, so the secret can't be shown again; rotate to
+get a new one. The `queue` object has `id`, `kind` (`queue`), `mode`, `sender`
+(`queue:<id>`), `message_box`, `created_at`, `expires_at`, `revoked_at`,
+`expired`, `suspended`, `rate_per_minute`, `max_messages`, `max_bytes`,
+`secure_first_use`, `sender_bound`, `previous_secret_valid_until`,
+`stored_messages` and `stored_bytes`. It never holds a secret, a secret hash or
+a bound key.
+
+Create needs a messagebox homed here: an owner whose current `tm_messagebox`
+advertisements all name another host gets `409 ERR_OWNER_NOT_HOMED`. Where
+`[messaging] require_sender_certificate` is on, create needs the same
+certificate admission as `/sendMessage` (`403 ERR_SENDER_CERTIFICATE_REQUIRED`).
+An owner at `capbox.max_boxes_per_owner` gets `429 ERR_QUEUE_LIMIT`; a revoked or
+expired queue counts until its stored messages are acknowledged or expire.
+
+| Route | Body | Answer |
+|---|---|---|
+| `/queues/rotate` | `{"id":"..."}` | `{"status":"success","secret":"...","previous_secret_valid_until":N}` |
+| `/queues/revoke` | `{"id":"..."}` | `{"status":"success","revoked":true}`; every secret stops at once |
+| `/queues/list` | empty or `{}` | `{"status":"success","queues":[...]}` |
+| `/queues/options` | `{"id":"...", ...}` with any create field except `mode` | `{"status":"success","queue":{...}}` |
+
+At most four secrets can be live for one queue. If another rotation would end a
+still-promised grace period early, it is refused with
+`429 ERR_QUEUE_ROTATION_LIMIT`; `Retry-After` gives the seconds until the next
+rotation is allowed.
+
+Stored queue messages stay in the owner's messagebox after a revoke, an expiry
+or a suspension, until the owner acknowledges them or their TTL ends.
+
+### Queue errors
+
+The messagebox codes `ERR_RATE_LIMITED`, `ERR_INVALID_MESSAGE_BODY`,
+`ERR_MESSAGE_BODY_TOO_LARGE`, `ERR_INTERNAL`, `ERR_BRC31_REQUIRED` and
+`ERR_SENDER_CERTIFICATE_REQUIRED` keep their meanings. The queue routes add:
+
+| HTTP | Code | Meaning |
+|------|------|---------|
+| 404 | `ERR_QUEUE_REFUSED` | The one send refusal described above |
+| 429 | `ERR_QUEUE_FULL` | The queue, the owner's byte quota or the messagebox quota is full until the owner acknowledges messages |
+| 429 | `ERR_RATE_LIMITED` | The queue's per-minute rate is spent (`Retry-After: 1`) |
+| 403 | `ERR_SENDER_SIGNATURE_REQUIRED` | A secure-on-first-use queue got no valid signature, a stale time, or a key other than the bound one |
+| 404 | `ERR_QUEUES_DISABLED` | `[capbox] enabled` is off on this node |
+| 409 | `ERR_OWNER_NOT_HOMED` | The owner's messagebox is homed on another node |
+| 429 | `ERR_QUEUE_LIMIT` | The owner holds `capbox.max_boxes_per_owner` queues |
+| 429 | `ERR_QUEUE_ROTATION_LIMIT` | Four secrets are still live; `Retry-After` gives the seconds until the next rotation is allowed |
+| 400 | `ERR_MODE_UNAVAILABLE` | `mode: "paid"` is not available |
+| 400 | `ERR_SECURE_FIRST_USE_PAID` | Secure-on-first-use was asked for on a paid queue |
+| 400 | `ERR_INVALID_QUEUE_OPTION` | The body is malformed, has an unknown field, or an option is out of range |
+| 404 | `ERR_QUEUE_NOT_FOUND` | No live queue with that ID belongs to the caller (or, on an admin route, no box has that ID) |
+| 403 | `ERR_OWNER_SUSPENDED` | The operator has suspended the caller's queues, so it can't create one |
+
+`/q/{id}` shares the messagebox per-client token bucket (20 requests/second,
+burst 40). The public `/stats` traffic block counts accepted sends as
+`queue_sends_accepted`; refused sends (`queue_sends_refused`) are in the
+operator view only. Both are totals with no queue, owner or sender.
+
 ## Proof and Content Endpoints
 
 | Endpoint | Method | Auth | Description |
@@ -606,9 +759,9 @@ identity listed in `api.operator_keys`.
 
 | Routes | Methods |
 |---|---|
-| `/admin/node`, `/admin/settings`, `/admin/topics`, `/admin/sites`, `/admin/peers`, `/admin/upgrade`, `/admin/doctor` | GET |
+| `/admin/node`, `/admin/settings`, `/admin/topics`, `/admin/sites`, `/admin/peers`, `/admin/upgrade`, `/admin/doctor`, `/admin/boxes` | GET |
 | `/admin/settings` | PATCH |
-| `/admin/restart`, `/admin/sites`, `/admin/peers`, `/admin/tx` | POST |
+| `/admin/restart`, `/admin/sites`, `/admin/peers`, `/admin/tx`, `/admin/boxes/suspend`, `/admin/boxes/resume` | POST |
 | `/admin/topics/{manager}`, `/admin/sites/{entry}`, `/admin/peers`, `/admin/peers/{identity}` | DELETE |
 | `/admin/topics/{manager}` | PUT |
 | `/admin/tx/{txid}` | GET, PUT |
@@ -1429,6 +1582,7 @@ sudo anvil info             # identity and funding address; operator token is re
 sudo anvil info -show-secrets # include the full operator token
 sudo anvil doctor           # validate config, connectivity, mesh health
 sudo anvil token            # print the full operator token directly
+sudo anvil box list         # capability boxes; box suspend|resume -box ID or -owner KEY
 curl -s localhost:9333/status   # node status
 sudo journalctl -u anvil-a -f  # live logs
 sudo systemctl restart anvil-a  # restart

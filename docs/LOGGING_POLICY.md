@@ -32,6 +32,8 @@ Rate-limit and abuse code may hold an address in memory to count it. The rule is
 
 Code for messaging, queues, feeds, claims, push, relay and OHTTP does not log a client address or a destination (a device endpoint, a mailbox target, a relay next hop), even under `full`. The reason: an operator who could match addresses across a login and a queue send could link a person to their traffic. Anvil carries ciphertext and does not need the link.
 
+The capability box store (`internal/capbox`) and the `queue_*` API files are in the queue family.
+
 A new package or file in one of those families complies by:
 
 - not importing `internal/logaddr` (the guard test fails if it does);

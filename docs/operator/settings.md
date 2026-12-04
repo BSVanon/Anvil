@@ -132,6 +132,26 @@ continue to public mesh destinations.
 
 If `anvil topic prune` is interrupted, run it again before adding the topic back.
 
+## v3.9.1 capability box keys
+
+`[capbox]` configures capability queues (see "Capability queues" in
+`docs/API_REFERENCE.md`). All keys apply after restart. The per-queue values are
+the defaults a new queue gets and the ceilings an owner may lower them to.
+
+| Key | Default | Applies | Notes |
+|---|---|---|---|
+| `capbox.enabled` | `true` | restart | Serves `POST /q/{id}`, the `/queues/*` owner routes and `/admin/boxes`. Off, they answer 404 `ERR_QUEUES_DISABLED`. |
+| `capbox.rotation_grace_seconds` | `600` | restart | How long a secret replaced by a rotation keeps working. `0` selects the default. Valid range: `1` through `604800`. |
+| `capbox.max_boxes_per_owner` | `32` | restart | Queues one owner may hold. Revoked or expired queues still holding messages count until those messages are acknowledged or expire. Valid range: `1` through `10000`. |
+| `capbox.owner_max_bytes` | `67108864` (64 MiB) | restart | Body bytes all of one owner's queues may hold together. Valid range: 1 MiB through 1 TiB. |
+| `capbox.box_rate_per_minute` | `60` | restart | Sends per minute one queue accepts. Valid range: `1` through `6000`. |
+| `capbox.box_max_messages` | `1000` | restart | Messages one queue may hold. The messagebox pair quota (`messaging.max_pair_messages`) also applies. Valid range: `1` through `1000000`. |
+| `capbox.box_max_bytes` | `16777216` (16 MiB) | restart | Body bytes one queue may hold. The messagebox pair quota (`messaging.max_pair_bytes`) also applies. Valid range: 1 MiB through 1 TiB. |
+| `capbox.default_message_box` | `queue` | restart | The message box a queue delivers to unless its owner picks another. At most 128 bytes of UTF-8 with no control characters. |
+
+Queue sends are stored in the messagebox store, so `messaging.ttl_seconds` and
+the node-wide messagebox quotas apply to them as well.
+
 ### Base edits
 
 Pass `--base` to edit the root-owned TOML:

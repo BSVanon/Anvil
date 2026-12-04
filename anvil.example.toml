@@ -337,6 +337,23 @@ warn_at_percent = 80
 # attestation is the peer's vouch for the sender; receivers do not repeat the
 # sender's certificate check.
 
+# Capability queues. An identity whose messagebox is homed here creates a
+# queue over BRC-31 and gets a secret; anyone holding the secret can POST to
+# /q/<id> without logging in, and the send lands in the owner's messagebox
+# with the sender "queue:<id>". The node stores no sender identity and never
+# forwards a queue send to the mesh. Boxes live in <data_dir>/capbox. The
+# owner may lower a queue's rate and caps; these values are the defaults and
+# the ceilings. See docs/API_REFERENCE.md, "Capability queues".
+# [capbox]
+# enabled = true                    # false answers ERR_QUEUES_DISABLED on every queue route
+# rotation_grace_seconds = 600      # a rotated-out secret keeps working this long (1..604800)
+# max_boxes_per_owner = 32          # revoked or expired queues still holding messages count
+# owner_max_bytes = 67108864        # body bytes all of one owner's queues may hold (64 MiB)
+# box_rate_per_minute = 60          # sends per minute to one queue (1..6000)
+# box_max_messages = 1000           # messages one queue may hold
+# box_max_bytes = 16777216          # body bytes one queue may hold (16 MiB)
+# default_message_box = "queue"     # message box a queue delivers to unless the owner picks one
+
 # Version tracking for /content: the BRC-159 token chains that start at a set
 # of origins, followed so /content/<origin>?seq=N serves an origin's spend
 # sequence (0 is the origin, N counts every later location including plain

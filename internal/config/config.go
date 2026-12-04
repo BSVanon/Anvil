@@ -33,6 +33,7 @@ type Config struct {
 	Log            LogConfig            `toml:"log"`
 	Stats          StatsConfig          `toml:"stats"`
 	Net            NetConfig            `toml:"net"`
+	Capbox         CapboxConfig         `toml:"capbox"`
 	Warnings       []string             `toml:"-"`
 }
 

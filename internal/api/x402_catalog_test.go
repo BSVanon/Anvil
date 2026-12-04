@@ -50,6 +50,11 @@ var unclassifiedAllowed = map[string]string{
 	"brc31_messagebox.go|\"/admin/\"":                         "operator routes behind BRC-31 or operator auth",
 	"brc31_messagebox.go|\"/messages/home\"":                  "BRC-31 authenticated messagebox",
 	"brc31_messagebox.go|pattern":                             "helper that mounts an already-chosen pattern on the BRC-31 sub-mux",
+	"queue_owner.go|\"/queues/create\"":                       "BRC-31 authenticated queue owner route, not payment",
+	"queue_owner.go|\"/queues/rotate\"":                       "BRC-31 authenticated queue owner route, not payment",
+	"queue_owner.go|\"/queues/revoke\"":                       "BRC-31 authenticated queue owner route, not payment",
+	"queue_owner.go|\"/queues/list\"":                         "BRC-31 authenticated queue owner route, not payment",
+	"queue_owner.go|\"/queues/options\"":                      "BRC-31 authenticated queue owner route, not payment",
 	"cors_preflight.go|pattern":                               "test probe that checks a pattern's CORS preflight, serves nothing",
 }
 

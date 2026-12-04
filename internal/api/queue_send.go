@@ -1,0 +1,124 @@
+package api
+
+import (
+	"encoding/hex"
+	"errors"
+	"io"
+	"net/http"
+
+	"github.com/BSVanon/Anvil/internal/capbox"
+)
+
+// The public queue send: POST /q/{id}, no login. The secret travels in a
+// header so it never lands in an access log's request line.
+const (
+	queueSecretHeader    = "X-Anvil-Capability"
+	queueSignatureHeader = "X-Anvil-Sender-Signature" // hex BRC-77, secure-on-first-use queues
+	queueTimeHeader      = "X-Anvil-Sender-Time"      // unix seconds covered by the signature
+
+	// queueRefusedBody is the one answer for an unknown, malformed, revoked,
+	// expired or suspended queue and for a wrong or missing secret. It is a
+	// fixed byte string so every refusal is byte-identical.
+	queueRefusedBody = `{"status":"error","code":"ERR_QUEUE_REFUSED","description":"The queue refused the message.","error":"The queue refused the message."}`
+)
+
+// queueCORS answers the preflight for the queue send route. It allows the
+// queue headers the shared cors() helper does not list. The route never uses
+// cookie credentials.
+func queueCORS(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("Access-Control-Allow-Origin", "*")
+		h.Set("Access-Control-Allow-Methods", "POST, OPTIONS")
+		h.Set("Access-Control-Allow-Headers", "Content-Type, "+queueSecretHeader+", "+queueSignatureHeader+", "+queueTimeHeader)
+		h.Set("Cache-Control", "no-store")
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// The route scans (x402 catalog, release props) read the wrapper calls in
+// each Handle call, so both patterns spell them out. They share one limiter.
+func (s *Server) registerQueueSendRoutes() {
+	s.mux.Handle("POST /q/{id}", queueCORS(messageboxRateLimit(s.messageboxLimiter, http.HandlerFunc(s.handleQueueSend))))
+	s.mux.Handle("OPTIONS /q/{id}", queueCORS(messageboxRateLimit(s.messageboxLimiter, http.HandlerFunc(s.handleQueueSend))))
+}
+
+// handleQueueSend stores the body in the queue owner's messagebox. The body
+// is opaque text and is never read beyond its size and UTF-8 check. Nothing
+// about the request (address, headers, secret, body) is logged or stored; the
+// stored sender is the queue reference "queue:<id>".
+func (s *Server) handleQueueSend(w http.ResponseWriter, r *http.Request) {
+	store := s.queueStore()
+	if store == nil {
+		writeCodedError(w, http.StatusNotFound, "ERR_QUEUES_DISABLED", "Capability queues are not enabled on this node.")
+		return
+	}
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, capbox.MaxBodyBytes+1))
+	if err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			queueSendsRefused.Inc()
+			writeCodedError(w, http.StatusRequestEntityTooLarge, "ERR_MESSAGE_BODY_TOO_LARGE", "The message body exceeds 1 MiB.")
+			return
+		}
+		queueSendsRefused.Inc()
+		writeCodedError(w, http.StatusBadRequest, "ERR_INVALID_MESSAGE_BODY", "The message body could not be read.")
+		return
+	}
+	var signature []byte
+	if raw := r.Header.Get(queueSignatureHeader); raw != "" {
+		if decoded, decodeErr := hex.DecodeString(raw); decodeErr == nil {
+			signature = decoded
+		}
+	}
+	receipt, err := store.Send(capbox.SendRequest{
+		ID:        r.PathValue("id"),
+		Secret:    r.Header.Get(queueSecretHeader),
+		Body:      body,
+		Signature: signature,
+		Time:      r.Header.Get(queueTimeHeader),
+	})
+	if err != nil {
+		queueSendsRefused.Inc()
+		s.writeQueueSendError(w, err)
+		return
+	}
+	queueSendsAccepted.Inc()
+	writeJSON(w, http.StatusOK, map[string]any{"status": "success", "messageId": receipt.MessageID})
+}
+
+func (s *Server) writeQueueSendError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, capbox.ErrRefused):
+		writeQueueRefused(w)
+	case errors.Is(err, capbox.ErrRateLimited):
+		w.Header().Set("Retry-After", "1")
+		writeCodedError(w, http.StatusTooManyRequests, "ERR_RATE_LIMITED", "Too many sends to this queue. Please retry later.")
+	case errors.Is(err, capbox.ErrQueueFull):
+		writeCodedError(w, http.StatusTooManyRequests, "ERR_QUEUE_FULL", "The queue is full until its owner acknowledges messages.")
+	case errors.Is(err, capbox.ErrSenderSignature):
+		writeCodedError(w, http.StatusForbidden, "ERR_SENDER_SIGNATURE_REQUIRED", "This queue needs a valid sender signature from its bound key.")
+	case errors.Is(err, capbox.ErrBodyInvalid):
+		writeCodedError(w, http.StatusBadRequest, "ERR_INVALID_MESSAGE_BODY", "The message body must be non-empty UTF-8 text.")
+	case errors.Is(err, capbox.ErrBodyTooLarge):
+		writeCodedError(w, http.StatusRequestEntityTooLarge, "ERR_MESSAGE_BODY_TOO_LARGE", "The message body exceeds 1 MiB.")
+	case errors.Is(err, capbox.ErrUnavailable):
+		writeCodedError(w, http.StatusNotFound, "ERR_QUEUES_DISABLED", "Capability queues are not enabled on this node.")
+	default:
+		// The error only: never the queue, secret, body or client address.
+		s.logger.Error("queue send failed", "error", err)
+		writeCodedError(w, http.StatusInternalServerError, "ERR_INTERNAL", "The message could not be stored.")
+	}
+}
+
+// writeQueueRefused writes the one refusal. The headers set before it
+// (CORS, Cache-Control) are the same for every send.
+func writeQueueRefused(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusNotFound)
+	_, _ = w.Write([]byte(queueRefusedBody))
+}

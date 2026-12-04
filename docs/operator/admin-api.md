@@ -58,10 +58,21 @@ operation; it is not a request syntax.
 | `POST /admin/tx` | `{"txs":["hex",...]}`; 128 MiB + 64 KiB JSON body, 1,000 items and 64 MiB decoded total; 32 MiB over BRC-31 | 200: array of `txid`, `status`; 403 after revocation also includes processed `results` | 400, 409, 413, 429, 503 | `anvil txfolder add FILE...` |
 | `GET /admin/tx/{txid}` | — | 200: `exists`, `size`, `verified` | 400, 409, 503 | `anvil txfolder check TXID` |
 | `GET /admin/tx?after=TXID&limit=N` | — | 200: ordered array of `txid`, `exists`, `size`, `verified` | 400, 409, 503 | `anvil txfolder list` |
+| `GET /admin/boxes` | — | 200: `boxes` (each `id`, `kind`, `owner`, `mode`, `created_at`, `expires_at`, `revoked`, `expired`, `suspended`, `owner_suspended`) and `suspended_owners` | 404 `ERR_QUEUES_DISABLED`, 500 | `anvil box list --json` |
+| `POST /admin/boxes/suspend` | exactly one of `{"box":"ID"}` or `{"owner":"KEY"}`; 1 MiB | 200: `status`, `box`, `owner`, `suspended` | 400, 404 `ERR_QUEUE_NOT_FOUND` or `ERR_QUEUES_DISABLED`, 413, 500 | `anvil box suspend -box ID` / `-owner KEY` |
+| `POST /admin/boxes/resume` | exactly one of `{"box":"ID"}` or `{"owner":"KEY"}`; 1 MiB | 200: `status`, `box`, `owner`, `suspended` | 400, 404 `ERR_QUEUE_NOT_FOUND` or `ERR_QUEUES_DISABLED`, 413, 500 | `anvil box resume -box ID` / `-owner KEY` |
 
 For transaction reads, `limit` is 0 through 1,000 (0 selects 1,000). `after`
 must be a transaction ID. A transaction folder that is unset or not writable by
 the node returns 409 without disclosing its path.
+
+The box routes read box metadata only, never a message. Suspending a box or an
+owner refuses new sends with the same answer as an unknown box; stored messages
+stay until their TTL and the owner can still list and acknowledge them. A
+suspended owner can't create queues. Suspending an owner needs no existing box,
+so an operator can suspend an identity before it creates one. `anvil box` calls
+these routes on the local node with the operator token, so the daemon must be
+running.
 
 ## Settings and timing
 

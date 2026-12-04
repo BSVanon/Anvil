@@ -82,6 +82,14 @@ var brc31BodyRoutes = map[string]brc31BodyRoute{
 	"POST /admin/tx":                      brc31TxRoute(true),
 	"GET /admin/tx/{txid}":                brc31JSONRoute(maxBRC31DefaultBody),
 	"GET /admin/tx":                       brc31JSONRoute(maxBRC31DefaultBody),
+	"GET /admin/boxes":                    brc31JSONRoute(maxBRC31DefaultBody),
+	"POST /admin/boxes/suspend":           brc31JSONRoute(maxAdminJSONBody),
+	"POST /admin/boxes/resume":            brc31JSONRoute(maxAdminJSONBody),
+	"POST /queues/create":                 brc31JSONRoute(maxQueueOwnerBody),
+	"POST /queues/rotate":                 brc31JSONRoute(maxQueueOwnerBody),
+	"POST /queues/revoke":                 brc31JSONRoute(maxQueueOwnerBody),
+	"POST /queues/list":                   brc31JSONRoute(maxQueueOwnerBody),
+	"POST /queues/options":                brc31JSONRoute(maxQueueOwnerBody),
 }
 
 func brc31RouteFor(mux *http.ServeMux, r *http.Request) brc31BodyRoute {

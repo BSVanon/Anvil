@@ -3,7 +3,6 @@ package api
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"log/slog"
 	"math/big"
 	"net/http"
@@ -127,6 +126,7 @@ type Server struct {
 	admin                *adminState
 	adminMux             *http.ServeMux
 	memberGASP           MemberGASPConfig
+	queues               queueSlot // capability queues; see SetQueues
 }
 
 // ServerConfig holds all parameters for NewServer.
@@ -391,14 +391,4 @@ func (s *Server) RequireAuth(next http.HandlerFunc) http.HandlerFunc {
 // CorsWrap adds CORS headers to a handler. Exported for use by overlay engine.
 func (s *Server) CorsWrap(next http.HandlerFunc) http.HandlerFunc {
 	return cors(next)
-}
-
-func writeJSON(w http.ResponseWriter, status int, v interface{}) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(v)
-}
-
-func writeError(w http.ResponseWriter, status int, msg string) {
-	writeJSON(w, status, map[string]string{"error": msg})
 }

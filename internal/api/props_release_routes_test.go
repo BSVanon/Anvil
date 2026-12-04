@@ -17,7 +17,7 @@ type releaseRouteClass struct {
 func registeredReleaseRoutes(t *testing.T) map[string]struct{} {
 	t.Helper()
 	files := []string{
-		"server.go", "routes.go", "brc31_messagebox.go", "certgate.go",
+		"server.go", "routes.go", "brc31_messagebox.go", "certgate.go", "queue_send.go", "queue_owner.go",
 		"../overlay/v3engine/handlers.go", "../overlay/legacyshim/routes.go",
 	}
 	routes := make(map[string]struct{})
@@ -121,6 +121,14 @@ func releaseRouteClasses() map[string]releaseRouteClass {
 		"/messages/session", "/messages/home", "POST /.well-known/auth", "POST /sendMessage", "POST /listMessages", "POST /acknowledgeMessage",
 		"POST /messages/session", "GET /messages/subscribe", "GET /messages/home", "POST /messages/home")
 	add(identity, "/gateway/sites", "/gateway/sites/", "POST /gateway/sites", "DELETE /gateway/sites/{domain}")
+	// Capability queues: the send is public (the queue secret is the
+	// credential, checked in the handler); the owner routes take a BRC-31
+	// identity only, with no operator-token fallback.
+	identityOnly := releaseRouteClass{identity: true, rateLimited: true, bodyBounded: true}
+	add(public, "POST /q/{id}")
+	add(none, "OPTIONS /q/{id}")
+	add(identityOnly, "/queues/create", "/queues/rotate", "/queues/revoke", "/queues/list", "/queues/options",
+		"POST /queues/create", "POST /queues/rotate", "POST /queues/revoke", "POST /queues/list", "POST /queues/options")
 
 	add(none, "/submit", "/lookup", "/listTopicManagers", "/listLookupServiceProviders", "/arc-ingest",
 		"/requestSyncResponse", "/requestForeignGASPNode", "OPTIONS /submit", "OPTIONS /lookup",

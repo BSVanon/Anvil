@@ -129,6 +129,8 @@ func (s *Server) routes() {
 		s.registerMessageboxLegacy()
 		s.registerAdminLegacy()
 	}
+	// Capability queue sends: public, the secret in a header (queue_send.go).
+	s.registerQueueSendRoutes()
 }
 
 // openRead wraps a handler with CORS, rate limiting, token gating, and x402
