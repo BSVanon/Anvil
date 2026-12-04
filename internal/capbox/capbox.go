@@ -37,8 +37,7 @@ const (
 
 	// ModeCapability is the default: the secret is the only credential.
 	ModeCapability = "capability"
-	// ModePaid is a schema value only in this release: create refuses it
-	// with ErrModeUnavailable.
+	// ModePaid admits a sender that paid the node and presents a one-use quote.
 	ModePaid = "paid"
 )
 
@@ -73,7 +72,6 @@ var (
 	ErrNotFound          = errors.New("capbox: not found")
 	ErrBoxLimit          = errors.New("capbox: box limit reached")
 	ErrRotationLimit     = errors.New("capbox: live-secret limit reached")
-	ErrModeUnavailable   = errors.New("capbox: paid mode is not available")
 	ErrInvalidOption     = errors.New("capbox: invalid option")
 	ErrSecureFirstUsePay = errors.New("capbox: secure-on-first-use is refused on paid queues")
 	ErrOwnerSuspended    = errors.New("capbox: owner suspended")
@@ -111,6 +109,9 @@ type Options struct {
 	PoolClaimsPerIPPerMinute int
 	PoolOwnerMaxBytes        int64 // one owner's stored pool bytes
 	PoolMaxStoreBytes        int64 // the node's stored pool bytes
+	TollQuoteTTL             time.Duration
+	TollQuotesPerMinute      int // per queue
+	TollQuotesPerIPPerMinute int // per client address
 	Now                      func() time.Time
 }
 
@@ -124,6 +125,9 @@ const (
 	DefaultBoxMaxBytes       = 16 << 20
 	DefaultMessageBox        = "queue"
 	DefaultSignatureWindow   = 300 * time.Second
+	DefaultTollQuoteTTL      = 300 * time.Second
+	DefaultTollQuotesPerMin  = 60
+	DefaultTollQuotesPerIP   = 20
 	defaultLimiterIdleExpiry = 10 * time.Minute
 )
 
@@ -151,6 +155,15 @@ func (o Options) normalized() Options {
 	}
 	if o.SignatureWindow <= 0 {
 		o.SignatureWindow = DefaultSignatureWindow
+	}
+	if o.TollQuoteTTL <= 0 {
+		o.TollQuoteTTL = DefaultTollQuoteTTL
+	}
+	if o.TollQuotesPerMinute <= 0 {
+		o.TollQuotesPerMinute = DefaultTollQuotesPerMin
+	}
+	if o.TollQuotesPerIPPerMinute <= 0 {
+		o.TollQuotesPerIPPerMinute = DefaultTollQuotesPerIP
 	}
 	if o.Now == nil {
 		o.Now = time.Now
@@ -203,6 +216,8 @@ type record struct {
 	// BoundKeyHash retains its round-one JSON name so an existing binding is
 	// never mistaken for an unbound queue. New values are HMAC-SHA-256 digests.
 	BoundKeyHash string `json:"bound_key_hash,omitempty"`
+	TollSats     uint64 `json:"toll_sats,omitempty"`
+	TollPoolID   string `json:"toll_pool_id,omitempty"`
 	// Feed holds the feed-kind fields (feed.go); nil on a queue.
 	Feed *feedMeta `json:"feed,omitempty"`
 }

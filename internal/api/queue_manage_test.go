@@ -130,16 +130,18 @@ func TestQueueSecureFirstUseEndToEnd(t *testing.T) {
 }
 
 func TestQueueCreateRules(t *testing.T) {
-	t.Run("paid refused", func(t *testing.T) {
+	t.Run("paid enabled and secure-first-use refused", func(t *testing.T) {
 		q := newQueueRig(t, capbox.Options{}, nil)
 		_, _, owner := newKeyWallet(t)
-		for _, opts := range []map[string]any{{"mode": "paid"}, {"mode": "paid", "secure_first_use": true}} {
-			out, code := authPost(t, owner, q.ts.URL+"/queues/create", opts)
-			if code != http.StatusBadRequest || out["code"] != "ERR_MODE_UNAVAILABLE" {
-				t.Fatalf("create %v = %d %v", opts, code, out)
-			}
+		out, code := authPost(t, owner, q.ts.URL+"/queues/create", map[string]any{"mode": "paid"})
+		if code != http.StatusOK || out["secret"] != nil || out["queue"].(map[string]any)["mode"] != "paid" {
+			t.Fatalf("paid create = %d %v", code, out)
 		}
-		out, code := authPost(t, owner, q.ts.URL+"/queues/create", map[string]any{"rate_per_minute": 1_000_000})
+		out, code = authPost(t, owner, q.ts.URL+"/queues/create", map[string]any{"mode": "paid", "secure_first_use": true})
+		if code != http.StatusBadRequest || out["code"] != "ERR_SECURE_FIRST_USE_PAID" {
+			t.Fatalf("secure paid create = %d %v", code, out)
+		}
+		out, code = authPost(t, owner, q.ts.URL+"/queues/create", map[string]any{"rate_per_minute": 1_000_000})
 		if code != http.StatusBadRequest || out["code"] != "ERR_INVALID_QUEUE_OPTION" {
 			t.Fatalf("over-ceiling option = %d %v", code, out)
 		}

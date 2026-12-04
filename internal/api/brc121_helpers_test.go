@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -197,6 +198,7 @@ type brc121Pay struct {
 	wrongSig  bool          // sign with a key the spent outputs do not name
 	plain     bool          // send a V2 BEEF, not an Atomic BEEF
 	unrelated bool          // add a transaction outside the payment's ancestry
+	extra     []paidOut     // additional outputs, such as an owner toll
 }
 
 // pay returns the five headers of a payment of sats to server at now.
@@ -229,6 +231,14 @@ func (p *brc121Payer) pay(t *testing.T, server *ec.PublicKey, sats uint64, now t
 		p.next++
 	}
 	tx.AddOutput(&transaction.TransactionOutput{Satoshis: sats, LockingScript: lock})
+	for _, output := range o.extra {
+		raw, err := hex.DecodeString(output.script)
+		if err != nil {
+			t.Fatal(err)
+		}
+		extraLock := bsvscript.Script(raw)
+		tx.AddOutput(&transaction.TransactionOutput{Satoshis: output.sats, LockingScript: &extraLock})
+	}
 	signer := p.funding
 	if o.wrongSig {
 		signer, _ = ec.NewPrivateKey()

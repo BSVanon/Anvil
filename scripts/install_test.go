@@ -75,11 +75,14 @@ func TestFreshInstallExecsGuidedAndPassesSettings(t *testing.T) {
 	bin := filepath.Join(t.TempDir(), "anvil")
 	write(t, bin, "#!/bin/bash\nmkdir -p \"$ANVIL_INSTALL_TEST_ROOT/etc/anvil\"\nprintf 'ANVIL_IDENTITY_WIF="+installerWIF+"\\n' > \"$ANVIL_INSTALL_TEST_ROOT/etc/anvil/node-a.env\"\nprintf '%s\\n' \"$*\"\n")
 	h := newHarness(t, bin)
-	out, err := h.run("--set", "content.serve=scoped", "--auto-update")
+	out, err := h.run("--set", "content.serve=scoped", "--set", "capbox.toll_quote_ttl_seconds=120", "--auto-update")
 	if err != nil {
 		t.Fatalf("fresh install: %v: %s", err, out)
 	}
-	for _, want := range []string{"deploy --guided --set content.serve=scoped --auto-update", "SHA256 verified"} {
+	for _, want := range []string{
+		"deploy --guided --set content.serve=scoped --set capbox.toll_quote_ttl_seconds=120 --auto-update",
+		"SHA256 verified",
+	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output missing %q: %s", want, out)
 		}

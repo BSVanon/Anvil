@@ -130,6 +130,8 @@ func releaseRouteClasses() map[string]releaseRouteClass {
 	identityOnly := releaseRouteClass{identity: true, rateLimited: true, bodyBounded: true}
 	add(public, "POST /q/{id}")
 	add(none, "OPTIONS /q/{id}")
+	add(public, "POST /q/{id}/quote")
+	add(none, "OPTIONS /q/{id}/quote")
 	add(identityOnly, "/queues/create", "/queues/rotate", "/queues/revoke", "/queues/list", "/queues/options",
 		"POST /queues/create", "POST /queues/rotate", "POST /queues/revoke", "POST /queues/list", "POST /queues/options")
 	// Claim pools: the claim is public (a queue capability, when sent, is

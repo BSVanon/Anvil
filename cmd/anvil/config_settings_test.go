@@ -70,6 +70,20 @@ func TestConfigCLISetGoodNeighbourRefusalPercent(t *testing.T) {
 	}
 }
 
+func TestConfigCLISetTollQuoteTTL(t *testing.T) {
+	path := configCLIBase(t, "")
+	output := captureStdout(t, func() {
+		cmdConfig([]string{"set", "-config", path, "capbox.toll_quote_ttl_seconds=120"})
+	})
+	if !strings.Contains(output, `"key": "capbox.toll_quote_ttl_seconds"`) {
+		t.Fatalf("set output=%q", output)
+	}
+	cfg, err := config.Load(path)
+	if err != nil || cfg.Capbox.TollQuoteTTLSeconds != 120 {
+		t.Fatalf("effective toll quote TTL=%d err=%v", cfg.Capbox.TollQuoteTTLSeconds, err)
+	}
+}
+
 func TestConfigShowMasksMonitorURLAfterHost(t *testing.T) {
 	path := configCLIBase(t, "\n[monitor]\nping_url = \"https://url-user-sentinel@example.test/path-sentinel?query-sentinel=yes\"\n")
 	output := captureStdout(t, func() { cmdConfig([]string{"show", "-config", path}) })

@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"io"
 	"log/slog"
@@ -107,6 +108,7 @@ type brc105BuildingWallet struct {
 	wallet.Interface
 	payer *brc121Payer
 	mode  brc105BuiltOutputMode
+	extra []paidOut
 }
 
 func (w *brc105BuildingWallet) CreateAction(_ context.Context, args wallet.CreateActionArgs, _ string) (*wallet.CreateActionResult, error) {
@@ -136,6 +138,14 @@ func (w *brc105BuildingWallet) CreateAction(_ context.Context, args wallet.Creat
 		tx.AddOutput(&transaction.TransactionOutput{Satoshis: requested.Satoshis, LockingScript: &locking})
 	} else {
 		tx.AddOutput(&transaction.TransactionOutput{Satoshis: sats, LockingScript: &locking})
+	}
+	for _, output := range w.extra {
+		raw, err := hex.DecodeString(output.script)
+		if err != nil {
+			return nil, err
+		}
+		extraLock := bsvscript.Script(raw)
+		tx.AddOutput(&transaction.TransactionOutput{Satoshis: output.sats, LockingScript: &extraLock})
 	}
 	unlock, _ := p2pkh.Unlock(w.payer.funding, nil)
 	tx.Inputs[0].UnlockingScriptTemplate = unlock

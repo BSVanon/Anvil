@@ -377,6 +377,12 @@ warn_at_percent = 80
 # pool_claims_per_ip_per_minute = 30 # claims per minute one client address may make (1..6000)
 # pool_owner_max_bytes = 67108864   # bytes one owner's pools hold, items and fallbacks together (1048576..2^40)
 # pool_max_store_bytes = 1073741824 # bytes all pools on this node hold (1048576..2^42)
+# Paid-queue quotes consume one single-use toll script and bind it for a short
+# time. Both limits apply before an item is taken; client addresses stay only
+# in memory and follow api.trust_proxy and IPv6 /64 grouping.
+# toll_quote_ttl_seconds = 300       # quote lifetime; expired scripts are burned (1..3600)
+# toll_quotes_per_queue_per_minute = 60 # quotes one paid queue may issue (1..6000)
+# toll_quotes_per_ip_per_minute = 20 # quotes one client may request across queues (1..6000)
 
 # Feeds. Feeds need [capbox] enabled = true: with capbox off, feeds stay off
 # whatever [feeds] says, and the node logs one warning at boot. An identity

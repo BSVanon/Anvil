@@ -49,6 +49,7 @@ type Store struct {
 	stripes        [ownerStripes]sync.Mutex
 	limiter        *rateLimiter
 	pools          poolState
+	tolls          tollState
 	sink           atomic.Pointer[sinkHolder]
 	arrival        atomic.Pointer[func(queueID, owner string)] // see SetArrivalHook
 	feeds          atomic.Pointer[feedState]                   // nil until SetFeeds (feed.go)
@@ -67,6 +68,7 @@ func Open(path string, opts Options) (*Store, error) {
 	s := &Store{db: db, opts: opts.normalized(), bindingKeyPath: path + bindingKeyFileSuffix}
 	s.limiter = newRateLimiter(s.opts.Now)
 	s.initPools()
+	s.initTolls()
 	if err := s.checkVersion(); err != nil {
 		_ = db.Close()
 		return nil, err

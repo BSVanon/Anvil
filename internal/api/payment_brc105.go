@@ -282,22 +282,13 @@ func (pg *PaymentGate) serveBRC105(w http.ResponseWriter, r *http.Request, next 
 	replayFinished = true
 	paidInt := int(paid)
 	w.Header().Set(headerBRC105Paid, strconv.Itoa(paidInt))
-	receipt := brc105Receipt(txid.String(), paidInt, payees)
+	receipt := brc105Receipt(txid.String(), paidInt, parsed.Tx)
 	countBRC105Payment(paidInt)
 	next(w, r.WithContext(pg.withPayment(r.Context(), receipt)))
 }
 
-func brc105Receipt(txid string, paid int, payees []Payee) *X402Receipt {
-	receipt := &X402Receipt{TxID: txid, Satoshis: paid, outputs: make(map[string]uint64), totals: make(map[string]uint64)}
-	for _, payee := range payees {
-		script, err := hex.DecodeString(payee.LockingScriptHex)
-		if err != nil {
-			continue
-		}
-		receipt.outputs[string(script)] = uint64(paid)
-		receipt.totals[string(script)] = uint64(paid)
-	}
-	return receipt
+func brc105Receipt(txid string, paid int, tx *transaction.Transaction) *X402Receipt {
+	return &X402Receipt{TxID: txid, Satoshis: paid, outputs: paidOutputs(tx), totals: paidTotals(tx)}
 }
 
 type brc105ResponseCapture struct {

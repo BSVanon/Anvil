@@ -96,6 +96,20 @@ func TestAdminSettingsPatchUsesOverlayAndReportsApplies(t *testing.T) {
 	}
 }
 
+func TestAdminSettingsPatchSetsTollQuoteLimit(t *testing.T) {
+	store, _, dataDir := newAdminSettingsStore(t, nil, "", "")
+	srv := NewServer(ServerConfig{AuthToken: "token", Admin: AdminConfig{Settings: store}})
+	recorder := tokenAdminRequest(srv, http.MethodPatch, "/admin/settings", "token",
+		`{"set":{"capbox.toll_quotes_per_ip_per_minute":7}}`)
+	if recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), `"applies":"restart"`) {
+		t.Fatalf("settings patch = %d %s", recorder.Code, recorder.Body.String())
+	}
+	overlay, err := os.ReadFile(filepath.Join(dataDir, settings.OverlayFileName))
+	if err != nil || !bytes.Contains(overlay, []byte("toll_quotes_per_ip_per_minute = 7")) {
+		t.Fatalf("overlay = %q, err %v", overlay, err)
+	}
+}
+
 func TestAdminSettingsMayUnsetOverlayOperatorKeysWhenBaseRemainsNonEmpty(t *testing.T) {
 	key := "03" + strings.Repeat("22", 32)
 	store, _, _ := newAdminSettingsStore(t, []string{key}, "", "")

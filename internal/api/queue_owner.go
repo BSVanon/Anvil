@@ -103,7 +103,11 @@ func (s *Server) handleQueueCreate(w http.ResponseWriter, r *http.Request) {
 		s.writeQueueOwnerError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"status": "success", "queue": view, "secret": secret})
+	answer := map[string]any{"status": "success", "queue": view}
+	if secret != "" {
+		answer["secret"] = secret
+	}
+	writeJSON(w, http.StatusOK, answer)
 }
 
 type queueIDRequest struct {
@@ -197,10 +201,10 @@ func (s *Server) writeQueueOwnerError(w http.ResponseWriter, err error) {
 		w.Header().Set("Retry-After", strconv.FormatInt(seconds, 10))
 		writeCodedError(w, http.StatusTooManyRequests, "ERR_QUEUE_ROTATION_LIMIT",
 			fmt.Sprintf("Too many secrets are still within their promised grace; retry in %d seconds.", seconds))
-	case errors.Is(err, capbox.ErrModeUnavailable):
-		writeCodedError(w, http.StatusBadRequest, "ERR_MODE_UNAVAILABLE", "The paid mode is not available.")
 	case errors.Is(err, capbox.ErrSecureFirstUsePay):
 		writeCodedError(w, http.StatusBadRequest, "ERR_SECURE_FIRST_USE_PAID", "Secure-on-first-use is refused on paid queues.")
+	case errors.Is(err, capbox.ErrTollScriptInvalid):
+		writeCodedError(w, http.StatusBadRequest, "ERR_TOLL_SCRIPT_INVALID", "A toll pool item is not a standard P2PKH locking script.")
 	case errors.Is(err, capbox.ErrInvalidOption), errors.Is(err, capbox.ErrInvalidOwner):
 		writeCodedError(w, http.StatusBadRequest, "ERR_INVALID_QUEUE_OPTION", "A queue option is invalid or out of range.")
 	case errors.Is(err, capbox.ErrOwnerSuspended):

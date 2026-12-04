@@ -143,6 +143,8 @@ func brc121Receipt(p *brc121Payment, now time.Time) *X402Receipt {
 		TxID:         p.txid.String(),
 		Satoshis:     int(p.sats),
 		Timestamp:    now.Unix(),
+		outputs:      paidOutputs(p.tx),
+		totals:       paidTotals(p.tx),
 		nodeCoverage: p.sats,
 		journalTxID:  p.txid.String(),
 	}

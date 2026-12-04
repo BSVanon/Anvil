@@ -235,6 +235,8 @@ func (s *Server) writePoolOwnerError(w http.ResponseWriter, err error) {
 		writeCodedError(w, http.StatusTooManyRequests, "ERR_POOL_STORE_FULL", "Node pool store is full.")
 	case errors.Is(err, capbox.ErrItemInvalid), errors.Is(err, capbox.ErrItemTooLarge):
 		writeCodedError(w, http.StatusBadRequest, "ERR_INVALID_POOL_ITEM", "An item must be non-empty base64 within the item size limit.")
+	case errors.Is(err, capbox.ErrTollScriptInvalid):
+		writeCodedError(w, http.StatusBadRequest, "ERR_TOLL_SCRIPT_INVALID", "An active toll pool accepts only standard P2PKH locking scripts.")
 	case errors.Is(err, capbox.ErrOwnerSuspended):
 		writeCodedError(w, http.StatusForbidden, "ERR_OWNER_SUSPENDED", "The node operator has suspended this identity's pools.")
 	case errors.Is(err, capbox.ErrInvalidOwner):

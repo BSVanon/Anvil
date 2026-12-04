@@ -33,6 +33,7 @@ var paidBRC31Patterns = []string{
 	"GET /data", "GET /data/subscribe", "POST /data", "POST /broadcast", "GET /overlay/lookup",
 	"GET /topics", "GET /topics/{topic...}", "GET /identity/{pubkey}", "GET /mempool/watch",
 	"GET /mempool/watch/history", "GET /mempool/watch/subscribe", "POST /relay/q",
+	"POST /q/{id}",
 }
 
 func isPaidBRC31Pattern(pattern string) bool {

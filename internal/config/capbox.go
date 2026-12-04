@@ -44,12 +44,18 @@ type CapboxConfig struct {
 	// PoolMaxStoreBytes bounds the bytes all pools on the node hold.
 	// Default 1 GiB.
 	PoolMaxStoreBytes int64 `toml:"pool_max_store_bytes"`
+	// Paid queue quotes are short lived and rate limited both by queue and
+	// by client address so a public caller cannot drain a toll pool quickly.
+	TollQuoteTTLSeconds         int `toml:"toll_quote_ttl_seconds"`
+	TollQuotesPerQueuePerMinute int `toml:"toll_quotes_per_queue_per_minute"`
+	TollQuotesPerIPPerMinute    int `toml:"toll_quotes_per_ip_per_minute"`
 }
 
 func defaultCapboxConfig() CapboxConfig {
 	c := CapboxConfig{
 		Enabled: true, RotationGraceSeconds: 600, MaxBoxesPerOwner: 32, OwnerMaxBytes: 64 << 20,
 		BoxRatePerMinute: 60, BoxMaxMessages: 1000, BoxMaxBytes: 16 << 20, DefaultMessageBox: "queue",
+		TollQuoteTTLSeconds: 300, TollQuotesPerQueuePerMinute: 60, TollQuotesPerIPPerMinute: 20,
 	}
 	defaultCapboxPool(&c)
 	return c
@@ -74,6 +80,9 @@ func finalizeCapbox(c *CapboxConfig) error {
 		{"box_rate_per_minute", int64(c.BoxRatePerMinute), 1, 6000},
 		{"box_max_messages", int64(c.BoxMaxMessages), 1, 1000000},
 		{"box_max_bytes", c.BoxMaxBytes, 1 << 20, 1 << 40},
+		{"toll_quote_ttl_seconds", int64(c.TollQuoteTTLSeconds), 1, 3600},
+		{"toll_quotes_per_queue_per_minute", int64(c.TollQuotesPerQueuePerMinute), 1, 6000},
+		{"toll_quotes_per_ip_per_minute", int64(c.TollQuotesPerIPPerMinute), 1, 6000},
 	}
 	checks = append(checks, capboxPoolChecks(c)...)
 	for _, check := range checks {
