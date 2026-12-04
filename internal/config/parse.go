@@ -44,6 +44,9 @@ func parse(data []byte, configPath string, finalizeARC bool) (*Config, error) {
 	if err := finalizeFeeds(&cfg.Feeds); err != nil {
 		return nil, err
 	}
+	if err := finalizePush(&cfg.Push); err != nil {
+		return nil, err
+	}
 	if err := finalizeGoodNeighbour(cfg); err != nil {
 		return nil, err
 	}
@@ -310,6 +313,7 @@ func defaultConfig() *Config {
 		Monitor:       MonitorConfig{PingInterval: "10m", DiskFloorBytes: 1 << 30},
 		Capbox:        defaultCapboxConfig(),
 		Feeds:         defaultFeedsConfig(),
+		Push:          defaultPushConfig(),
 		Upgrade: UpgradeConfig{Discovery: UpgradeDiscoveryHostedThenChain,
 			DiscoveryAddress: DefaultReleaseDiscoveryAddress},
 		ContentSources: ContentSourcesConfig{

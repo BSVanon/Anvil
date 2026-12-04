@@ -127,6 +127,7 @@ type Server struct {
 	adminMux             *http.ServeMux
 	memberGASP           MemberGASPConfig
 	queues               queueSlot // capability queues; see SetQueues
+	push                 pushSlot  // web push; see SetPush
 }
 
 // ServerConfig holds all parameters for NewServer.
@@ -381,6 +382,7 @@ func (s *Server) NotifyEnvelope(env *envelope.Envelope) {
 // Called by the message store for local sends and mesh deliveries.
 func (s *Server) NotifyMessage(msg *messaging.StoredMessage) {
 	s.msgHub.notifyStored(msg)
+	s.pushMessageArrival(msg)
 }
 func (s *Server) Mux() *http.ServeMux { return s.mux }
 

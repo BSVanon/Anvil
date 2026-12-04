@@ -106,6 +106,9 @@ var brc31BodyRoutes = map[string]brc31BodyRoute{
 	"POST /feeds/post":                    brc31JSONRoute(maxFeedPostBody),
 	"POST /feeds/posts":                   brc31JSONRoute(maxFeedOwnerBody),
 	"POST /feeds/unpost":                  brc31JSONRoute(maxFeedOwnerBody),
+	"POST /registerDevice":                brc31JSONRoute(maxPushOwnerBody),
+	"POST /unregisterDevice":              brc31JSONRoute(maxPushOwnerBody),
+	"GET /devices":                        brc31JSONRoute(maxBRC31DefaultBody),
 }
 
 func brc31RouteFor(mux *http.ServeMux, r *http.Request) brc31BodyRoute {

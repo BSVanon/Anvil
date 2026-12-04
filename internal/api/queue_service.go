@@ -45,6 +45,7 @@ func (s *Server) SetQueues(store *capbox.Store) {
 	}
 	store.SetSink(messageboxSink{store: s.msgStore, origin: s.identityPub})
 	s.queues.p.Store(store)
+	s.wirePushQueueHook()
 }
 
 func (s *Server) queueStore() *capbox.Store { return s.queues.p.Load() }

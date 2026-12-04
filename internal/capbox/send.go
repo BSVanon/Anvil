@@ -34,6 +34,10 @@ const (
 // wiring, before the API serves.
 func (s *Store) SetSink(sink Sink) { s.sink.Store(&sinkHolder{sink: sink}) }
 
+// SetArrivalHook installs fn, called with the queue ID and its owner after a
+// send is stored. It must not block: a send waits for it. Web push uses it.
+func (s *Store) SetArrivalHook(fn func(queueID, owner string)) { s.arrival.Store(&fn) }
+
 func (s *Store) currentSink() Sink {
 	if holder := s.sink.Load(); holder != nil {
 		return holder.sink
@@ -148,6 +152,9 @@ func (s *Store) Send(req SendRequest) (Receipt, error) {
 	}
 	if err != nil {
 		return Receipt{}, err
+	}
+	if hook := s.arrival.Load(); hook != nil && *hook != nil {
+		(*hook)(rec.ID, rec.Owner)
 	}
 	return Receipt{MessageID: id}, nil
 }

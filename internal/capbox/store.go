@@ -50,7 +50,8 @@ type Store struct {
 	limiter        *rateLimiter
 	pools          poolState
 	sink           atomic.Pointer[sinkHolder]
-	feeds          atomic.Pointer[feedState] // nil until SetFeeds (feed.go)
+	arrival        atomic.Pointer[func(queueID, owner string)] // see SetArrivalHook
+	feeds          atomic.Pointer[feedState]                   // nil until SetFeeds (feed.go)
 	testAuthWork   func(authorizationWork)
 	// testAfterFeedDeleteMark, when set, runs after a feed delete's first
 	// batch; an error stops the delete there (feed_delete.go).

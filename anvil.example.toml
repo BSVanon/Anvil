@@ -398,6 +398,20 @@ warn_at_percent = 80
 # max_bytes_per_feed = 8388608      # ciphertext bytes a feed keeps (1 MiB..64 GiB, at least max_post_bytes)
 # max_store_bytes = 1073741824      # ciphertext bytes all feeds on the node hold (1 MiB..16 TiB); a post past it is refused with ERR_FEED_STORE_FULL
 
+# Web push. An identity whose messagebox is homed here registers a standard
+# PushSubscription over BRC-31 (POST /registerDevice) for one message box or
+# one of its capability queues, and gets a contentless push when a message
+# arrives: no sender, size, scope or content. One push per device per
+# coalescing window. Endpoints must be public https URLs. The node's VAPID key
+# and the subscriptions live in <data_dir>/push (mode 0700, files 0600) and
+# never cross the mesh. An owner may hand the node its own P-256 VAPID key
+# pair per subscription so several nodes can wake the same device.
+# [push]
+# enabled = true                    # false answers ERR_PUSH_DISABLED on the device routes and sends nothing
+# coalesce_seconds = 30             # one push per device per window (1..86400)
+# max_devices_per_owner = 10        # subscriptions one identity holds (1..1000)
+# max_subscriptions = 10000         # subscriptions on the whole node (1..10000000)
+
 # Version tracking for /content: the BRC-159 token chains that start at a set
 # of origins, followed so /content/<origin>?seq=N serves an origin's spend
 # sequence (0 is the origin, N counts every later location including plain

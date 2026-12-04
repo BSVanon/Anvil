@@ -49,6 +49,7 @@ func (rt *nodeRuntime) wireAPI() {
 	}
 	trafficConfig := rt.wireTraffic()
 	queues := rt.openQueues()
+	pushHub := rt.openPush()
 	srv := api.NewServer(api.ServerConfig{
 		Traffic:       trafficConfig,
 		HeaderStore:   headerStore,
@@ -167,6 +168,7 @@ func (rt *nodeRuntime) wireAPI() {
 	})
 	rt.addCleanup(srv.Close)
 	srv.SetQueues(queues)
+	srv.SetPush(pushHub)
 	adminPollDone := make(chan struct{})
 	rt.addCleanup(func() { close(adminPollDone) })
 	go func() {

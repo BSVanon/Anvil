@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/BSVanon/Anvil/internal/capbox"
 	"github.com/BSVanon/Anvil/internal/config"
@@ -17,6 +18,7 @@ import (
 	"github.com/BSVanon/Anvil/internal/envelope"
 	"github.com/BSVanon/Anvil/internal/mempool"
 	"github.com/BSVanon/Anvil/internal/messaging"
+	"github.com/BSVanon/Anvil/internal/push"
 	"github.com/BSVanon/Anvil/internal/txrelay"
 )
 
@@ -70,6 +72,21 @@ var serviceToggles = map[string]func(t *testing.T, s *Server, on bool){
 		s.paymentGate = nil
 		if on {
 			s.paymentGate = NewPaymentGate(PaymentGateConfig{PriceSats: 5, PayeeScriptHex: testPayeeScript(t)})
+		}
+	},
+	"web_push": func(t *testing.T, s *Server, on bool) {
+		s.SetPush(nil)
+		if on {
+			if s.msgStore == nil {
+				s.msgStore = newQueueTestMsgStore(t)
+			}
+			store, err := push.Open(t.TempDir(), push.Limits{MaxPerOwner: 10, MaxTotal: 100})
+			if err != nil {
+				t.Fatal(err)
+			}
+			hub := push.NewHub(store, push.Options{Window: time.Hour})
+			t.Cleanup(func() { _ = hub.Close() })
+			s.SetPush(hub)
 		}
 	},
 	"queues": func(t *testing.T, s *Server, on bool) {

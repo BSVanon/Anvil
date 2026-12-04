@@ -18,7 +18,7 @@ func registeredReleaseRoutes(t *testing.T) map[string]struct{} {
 	t.Helper()
 	files := []string{
 		"server.go", "routes.go", "brc31_messagebox.go", "certgate.go", "queue_send.go", "queue_owner.go", "pool_claim.go", "pool_owner.go",
-		"feed_read.go", "feed_owner.go",
+		"feed_read.go", "feed_owner.go", "push_owner.go",
 		"../overlay/v3engine/handlers.go", "../overlay/legacyshim/routes.go",
 	}
 	routes := make(map[string]struct{})
@@ -143,6 +143,10 @@ func releaseRouteClasses() map[string]releaseRouteClass {
 	for _, p := range []string{"create", "list", "delete", "issue", "revoke", "rotate", "members", "post", "posts", "unpost"} {
 		add(identityOnly, "/feeds/"+p, "POST /feeds/"+p)
 	}
+
+	// Web push: device routes take a BRC-31 identity only.
+	add(identityOnly, "/registerDevice", "/unregisterDevice", "/devices",
+		"POST /registerDevice", "POST /unregisterDevice", "GET /devices")
 
 	add(none, "/submit", "/lookup", "/listTopicManagers", "/listLookupServiceProviders", "/arc-ingest",
 		"/requestSyncResponse", "/requestForeignGASPNode", "OPTIONS /submit", "OPTIONS /lookup",

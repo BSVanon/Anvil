@@ -226,6 +226,96 @@ revoked or expired secret, an unknown feed and a suspended feed all get the same
 | 429 | `ERR_FEED_ROTATION_LIMIT` | too many rotated-out secrets are still in grace; see `Retry-After` |
 | 429 | `ERR_FEED_STREAMS_BUSY` | too many streams are open; see `Retry-After` |
 
+## v3.9.1 push keys
+
+`[push]` configures Web Push: a device of a messagebox owner registers a standard
+PushSubscription and is woken with a contentless push when a message arrives. A
+push is an empty-body POST (RFC 8030) signed with VAPID (RFC 8292). It carries no
+sender, size, scope or content, so there is no payload encryption. All keys apply
+after restart.
+
+The owner routes follow the reference message-box server's `POST /registerDevice`
+and `GET /devices` (same paths and answer shapes), with two divergences. A web
+device sends `platform: "web"` and a `subscription` object (the standard
+PushSubscription JSON: `endpoint`, `keys.p256dh`, `keys.auth`) in place of
+`fcmToken`, plus exactly one scope: `messageBox` (a box name) or `queue` (the ID
+of one of the owner's live capability queues). Any other platform answers
+`ERR_PLATFORM_UNSUPPORTED`, with or without an `fcmToken`, since the node holds no
+FCM credentials; `platform: "web"` with no `subscription` answers
+`ERR_INVALID_DEVICE`. And `POST /unregisterDevice {deviceId}` is added, the owner's
+way to delete a subscription and its key. Registering a `deviceId` again
+replaces it.
+
+The answer shapes differ from the reference server in two places: `deviceId` is
+a string, and `createdAt` and `lastUsed` in `GET /devices` are Unix seconds
+(integers), not ISO strings.
+
+The node has a VAPID key of its own, in `<data_dir>/push/vapid.key`, and shows
+its public half as `vapid_public_key` under `web_push` in `/.well-known/anvil`. A
+browser binds a subscription to the VAPID public key it was made with, so a
+subscription made with the node's key can be woken only by this node. To let
+several nodes wake one device, the app generates a P-256 key pair, subscribes with
+its public key as the `applicationServerKey`, and registers the pair with each
+node as `vapid: {privateKey, publicKey}` (raw keys, base64url). The node checks
+that the public key derives from the private key and refuses a mismatch. It can't
+check the pair against the subscription itself: the PushSubscription JSON doesn't
+carry the `applicationServerKey`. The node then signs that subscription's pushes
+with the pair. The node stores the keys in the canonical unpadded base64url
+form of the parsed bytes, whatever the client sent (a padded or space-wrapped
+key is accepted and stored canonical), so `k=` is always canonical. The JWT
+`aud` is the endpoint's origin (RFC 6454: lower-case scheme and host, the default
+port 443 dropped). `sub` is `mailto:<contact>` when `node.contact` is a bare
+email, `node.contact` itself when it is already a `mailto:` or `https:` URI, else
+`node.public_url` when that is `https`, else it is left out. Some push services
+refuse a push that carries no `sub` (Apple's, for one), so set `node.contact` to
+an email address. The private key is stored with the subscription (file mode
+0600) and deleted with it. Registering again rotates it. It is never logged,
+returned or listed.
+
+`GET /devices` lists the owner's devices: `deviceId`, `platform`, `scope`,
+`createdAt`, `lastUsed` and the endpoint's origin. Never the full endpoint, the
+subscription keys or a VAPID key. The node does not keep `keys.p256dh` and
+`keys.auth`, which a contentless push does not use.
+
+Endpoints must be public `https` URLs: a private, loopback or reserved address,
+any scheme but `https` (`http`, `wss` and the rest) or a URL with credentials is
+refused at registration, and the send dials only addresses the guard accepts (in
+direct and onion modes a name that resolves to a private address is refused at
+the dial; in proxy-all mode the proxy resolves the name, not the node). Redirects
+are not followed. A 404 or 410 from the push service deletes the subscription and
+its key; any other failure keeps it.
+
+Push never takes the node down: if the push store or `vapid.key` cannot be
+opened or created at start, the node logs one line and runs with push off (the
+routes answer `ERR_PUSH_DISABLED`). At start the node deletes `.tmp-*` files left
+in `<data_dir>/push/` by a crash, since they can hold an owner key, and skips
+(and counts, operator-only) subscription files it cannot parse. At shutdown the
+hub stops within 3 seconds: queued pushes not yet started are dropped, in-flight
+ones are cancelled, and last-used times not yet written are lost. The push
+counters (`push_sent`, `push_failed`, `push_subscriptions_dropped`, `push_shed`,
+`push_subscriptions_unreadable`) are operator-only.
+
+| Key | Default | Applies | Notes |
+|---|---|---|---|
+| `push.enabled` | `true` | restart | Serves `POST /registerDevice`, `POST /unregisterDevice` and `GET /devices`, and sends pushes. Off, the routes answer 404 `ERR_PUSH_DISABLED`. |
+| `push.coalesce_seconds` | `30` | restart | A device gets at most one push in any window. The first arrival after a quiet window pushes at once; arrivals after that push share one more push, sent when the window ends, so a device that fetched on the first push still learns of them. A device has at most one push queued or in flight. Valid range: `1` through `86400`. |
+| `push.max_devices_per_owner` | `10` | restart | Subscriptions one identity holds. Valid range: `1` through `1000`. |
+| `push.max_subscriptions` | `10000` | restart | Subscriptions on the whole node. Valid range: `1` through `10000000`. |
+
+| Status | Code | Meaning |
+|---|---|---|
+| 404 | `ERR_PUSH_DISABLED` | `[push] enabled` is off on this node |
+| 400 | `ERR_PLATFORM_UNSUPPORTED` | the platform is not `web` |
+| 400 | `ERR_INVALID_DEVICE` | malformed registration: body, device ID, scope or subscription |
+| 400 | `ERR_PUSH_ENDPOINT_REFUSED` | the endpoint is not a public https URL |
+| 400 | `ERR_VAPID_KEY_MISMATCH` | the VAPID public key does not derive from the private key |
+| 404 | `ERR_DEVICE_NOT_FOUND` | unregister: no such device for this identity |
+| 429 | `ERR_DEVICE_LIMIT` | the identity reached `push.max_devices_per_owner` |
+| 429 | `ERR_PUSH_STORE_FULL` | the node reached `push.max_subscriptions` |
+
+Registering also answers `ERR_QUEUES_DISABLED`, `ERR_QUEUE_NOT_FOUND`,
+`ERR_OWNER_NOT_HOMED` and `ERR_SENDER_CERTIFICATE_REQUIRED` as for queues.
+
 ### Base edits
 
 Pass `--base` to edit the root-owned TOML:

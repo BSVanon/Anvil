@@ -37,6 +37,7 @@ type Config struct {
 	Net            NetConfig            `toml:"net"`
 	Capbox         CapboxConfig         `toml:"capbox"`
 	Feeds          FeedsConfig          `toml:"feeds"`
+	Push           PushConfig           `toml:"push"`
 	Warnings       []string             `toml:"-"`
 }
 
