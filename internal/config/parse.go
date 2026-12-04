@@ -220,6 +220,8 @@ func finalizeLoadedConfig(cfg *Config) (*Config, error) {
 	}
 	warnContentFolder(cfg)
 	warnNamedPeersWithoutMembers(cfg)
+	warnUnhostedPublishTopics(cfg)
+	warnPendingPublicationDelivery(cfg)
 	if v := os.Getenv("ANVIL_IDENTITY_WIF"); v != "" {
 		cfg.Identity.WIF = v
 	}

@@ -77,3 +77,16 @@ func TestDoctorConfigWarningsAreAdvisories(t *testing.T) {
 		t.Fatalf("warnings were not rendered as advisories: %q", out)
 	}
 }
+
+func TestDoctorShowsUnhostedPublishedTopicWarning(t *testing.T) {
+	dir := t.TempDir()
+	raw := []byte("[node]\ndata_dir = \"" + dir + "\"\npublic_url = \"https://node.invalid\"\n[overlay]\nbuiltin_topics = []\npublish_topics = [\"tm_later\"]\n")
+	cfg, err := config.LoadBytes(raw, filepath.Join(dir, "anvil.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := captureStdout(t, func() { doctorConfigWarnings(cfg) })
+	if !strings.Contains(out, "overlay.publish_topics") || !strings.Contains(out, "tm_later") {
+		t.Fatalf("doctor output lacks unhosted published-topic warning: %q", out)
+	}
+}

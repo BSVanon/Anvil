@@ -13,6 +13,7 @@ import (
 	"github.com/BSVanon/Anvil/internal/overlay/federation"
 	"github.com/BSVanon/Anvil/internal/overlay/gaspstatus"
 	"github.com/BSVanon/Anvil/internal/overlay/peerhygiene"
+	"github.com/BSVanon/Anvil/internal/overlay/publication"
 	anvilstorage "github.com/BSVanon/Anvil/internal/overlay/storage"
 	"github.com/BSVanon/Anvil/internal/overlay/v3engine"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
@@ -186,6 +187,7 @@ func wireV3Federation(
 	}
 
 	shipTrackers, slapTrackers := resolveFederationTrackers(cfg, namedPeers)
+	publicationTrackers := publicationDeliveryTrackers(cfg)
 
 	// peerhygiene.NewResolver mirrors engine.NewLookupResolverWithNetwork
 	// but routes every per-host lookup through a hygiene Facilitator, so
@@ -199,7 +201,25 @@ func wireV3Federation(
 
 	ctx, cancel := context.WithCancel(context.Background())
 
-	if closedNetwork || cfg.Mesh.Unlisted {
+	if len(cfg.Overlay.PublishTopics) > 0 {
+		adv := federation.NewAdvertiser(nodeWallet, cfg.Node.PublicURL, shipStore, slapStore, anvilStore)
+		if !closedNetwork && !cfg.Mesh.Unlisted {
+			// Upstream uses Advertiser as the gate for ordinary submit
+			// propagation and for parsing SHIP peer-discovery records.
+			v3Eng.Advertiser = adv
+		}
+		plan, missing := planPublishedTopics(v3Eng, cfg.Overlay.PublishTopics)
+		for _, name := range missing {
+			logger.Warn("published topic is not hosted and will not be advertised", "name", name)
+		}
+		logger.Info("selected topics will be published on-chain under the node identity key", "topics", cfg.Overlay.PublishTopics, "public_url", cfg.Node.PublicURL)
+		ledger, err := publication.Open(cfg.Node.DataDir, logger, time.Now)
+		if err != nil {
+			logger.Error("selected advertisement delivery ledger unavailable", "error", err)
+		} else {
+			go runChosenSyncAdvertisements(ctx, v3Eng, adv, plan, publicationTrackers, ledger, logger, cfg.Overlay.AdvertiseIntervalSecs)
+		}
+	} else if closedNetwork || cfg.Mesh.Unlisted {
 		log.Printf("v3 federation: SHIP/SLAP advertiser disabled")
 	} else {
 		adv := federation.NewAdvertiser(nodeWallet, cfg.Node.PublicURL, shipStore, slapStore, anvilStore)

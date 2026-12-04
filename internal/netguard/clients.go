@@ -291,6 +291,9 @@ type publicTransport struct {
 }
 
 func (t *publicTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if rt := testRoundTripper.Load(); rt != nil {
+		return (*rt).RoundTrip(req)
+	}
 	if err := CheckPublicURL(req.URL); err != nil {
 		if req.Body != nil {
 			_ = req.Body.Close()

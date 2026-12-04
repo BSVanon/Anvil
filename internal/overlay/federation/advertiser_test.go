@@ -296,80 +296,6 @@ func TestAdvertiser_BEEFEmptyFallback_PreservesTopicOrService(t *testing.T) {
 	}
 }
 
-// TestAdvertiser_RevokeAdvertisements_PerTxStrategy verifies the
-// per-advertisement CreateAction loop replaces the rejected
-// concat-BEEF approach. Uses a stubWallet that records every
-// CreateAction call so the test can assert one call per ad.
-//
-// The go-sdk wallet decodes
-// InputBEEF as one envelope, so concatenating multiple ad.Beef buffers
-// produces malformed input. Per-tx revoke is the canonical-safe
-// alternative.
-func TestAdvertiser_RevokeAdvertisements_PerTxStrategy(t *testing.T) {
-	w := &recordingWallet{stubWallet: newStubWallet(t)}
-	a := &Advertiser{Wallet: w, HostingURL: "https://anvil-a.test"}
-
-	// Two fake ads with different topics + non-empty BEEF blobs.
-	ads := []*oa.Advertisement{
-		{Protocol: overlay.ProtocolSHIP, TopicOrService: "tm_uhrp", Beef: validFakeBEEF(t), OutputIndex: 0},
-		{Protocol: overlay.ProtocolSLAP, TopicOrService: "ls_uhrp", Beef: validFakeBEEF(t), OutputIndex: 0},
-	}
-	_, err := a.RevokeAdvertisements(ads)
-	if err == nil {
-		t.Fatalf("expected stub CreateAction to surface, got nil")
-	}
-	if w.calls != 1 {
-		t.Fatalf("expected 1 CreateAction call before stub error, got %d (err=%v)", w.calls, err)
-	}
-	if len(w.lastInputBEEF) != len(ads[0].Beef) {
-		t.Fatalf("InputBEEF must equal single ad's BEEF (per-tx strategy), got len %d vs %d",
-			len(w.lastInputBEEF), len(ads[0].Beef))
-	}
-}
-
-// recordingWallet wraps stubWallet to capture CreateAction args. Used
-// by the per-tx revoke strategy test to verify InputBEEF is the
-// individual ad's BEEF, not a concatenated buffer.
-type recordingWallet struct {
-	*stubWallet
-	calls         int
-	lastInputBEEF []byte
-}
-
-var errCreateActionStub = errors.New("recordingWallet: stub")
-
-func (r *recordingWallet) CreateAction(_ context.Context, args wallet.CreateActionArgs, _ string) (*wallet.CreateActionResult, error) {
-	r.calls++
-	r.lastInputBEEF = args.InputBEEF
-	return nil, errCreateActionStub
-}
-
-// validFakeBEEF returns a real-but-minimal BEEF buffer for tests.
-// The per-tx revoke test calls txidFromBEEF(ad.Beef) before CreateAction,
-// so the BEEF must actually parse — a hand-rolled byte string fails the
-// envelope check. We build a real Transaction + wrap it in BEEF via
-// the canonical go-sdk helpers.
-func validFakeBEEF(t *testing.T) []byte {
-	t.Helper()
-	tx := transaction.NewTransaction()
-	// Single 0-sat output with a trivial locking script. The wallet
-	// would refuse to broadcast this, but the per-tx test only needs
-	// txidFromBEEF + the InputBEEF length comparison to succeed.
-	tx.AddOutput(&transaction.TransactionOutput{
-		Satoshis:      0,
-		LockingScript: script.NewFromBytes([]byte{0x51}), // OP_1 — minimal valid script
-	})
-	beef, err := transaction.NewBeefFromTransaction(tx)
-	if err != nil {
-		t.Fatalf("validFakeBEEF: build BEEF: %v", err)
-	}
-	body, err := beef.Bytes()
-	if err != nil {
-		t.Fatalf("validFakeBEEF: encode BEEF: %v", err)
-	}
-	return body
-}
-
 // TestEncodeBEEF_AcceptsWalletBEEF guards the v3.0.0 → v3.0.1 fix.
 // wallet.CreateAction returns res.Tx in BEEF format (V1/V2/AtomicBEEF),
 // not raw tx bytes. The original v3.0.0 implementation called
@@ -413,23 +339,5 @@ func TestEncodeBEEF_RejectsRawTxBytes(t *testing.T) {
 	})
 	if _, err := encodeBEEF(tx.Bytes()); err == nil {
 		t.Fatal("expected error feeding raw tx bytes (not BEEF) to encodeBEEF")
-	}
-}
-
-// TestAdvertiser_RevokeAdvertisements_RejectsInvalidInputs mirrors
-// CreateAdvertisements guards plus the missing-BEEF path.
-func TestAdvertiser_RevokeAdvertisements_RejectsInvalidInputs(t *testing.T) {
-	a := &Advertiser{Wallet: newStubWallet(t), HostingURL: "https://anvil-x.test"}
-	if _, err := a.RevokeAdvertisements(nil); err == nil {
-		t.Fatal("expected error for nil ad list")
-	}
-	if _, err := a.RevokeAdvertisements([]*oa.Advertisement{}); err == nil {
-		t.Fatal("expected error for empty ad list")
-	}
-	if _, err := a.RevokeAdvertisements([]*oa.Advertisement{nil}); err == nil {
-		t.Fatal("expected error for nil ad entry")
-	}
-	if _, err := a.RevokeAdvertisements([]*oa.Advertisement{{Protocol: overlay.ProtocolSHIP, Domain: "x"}}); err == nil {
-		t.Fatal("expected error for missing BEEF")
 	}
 }

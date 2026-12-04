@@ -95,6 +95,9 @@ type JungleBusConfig struct {
 type OverlayConfig struct {
 	Enabled bool     `toml:"enabled"`
 	Topics  []string `toml:"topics"`
+	// PublishTopics limits on-chain SHIP/SLAP advertisements to these hosted
+	// manager or lookup-service names. Empty preserves normal advertising.
+	PublishTopics []string `toml:"publish_topics"`
 
 	// BuiltinTopics selects the canonical built-ins this node hosts.  The
 	// declaration loader still reserves all five names, including omitted ones.

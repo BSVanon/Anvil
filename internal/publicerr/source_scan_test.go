@@ -48,6 +48,7 @@ var errorBodyAllowlist = map[string]string{
 	"overlay/interop/dispatchers/brc31_handshake.go:runStructural_ResponseSigningFailure": "conformance diagnostics are CLI output from anvil-conformance, not public HTTP state",
 	"overlay/interop/dispatchers/overlay_submit.go:Run":                                   "conformance diagnostics are CLI output from anvil-conformance, not public HTTP state",
 	"overlay/interop/dispatchers/topicmanagement.go:Run":                                  "conformance diagnostics are CLI output from anvil-conformance, not public HTTP state",
+	"overlay/publication/ledger.go:Retry":                                                 "the joined retry error is returned only to the delivery loop, which logs it (cmd/anvil/federation_publication_delivery.go); no public route serializes it",
 	"overlay/legacyshim/guarded.go:runSubmit":                                             "the internal submit error is mapped to fixed wording before the public route writes a response",
 	"spendwatch/providers.go:ask":                                                         "provider errors stay in the verifier's private reply state and no public route serializes them",
 	"spendwatch/providers.go:verify":                                                      "the goroutine result is internal verifier coordination and no public route serializes it",

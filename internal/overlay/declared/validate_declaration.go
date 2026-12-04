@@ -21,6 +21,12 @@ func IsManagerName(name string) bool {
 	return managerNameRE.MatchString(name) && len(name) <= 50
 }
 
+// IsServiceName reports whether name follows the declaration grammar's
+// lookup-service-name rule, including its byte limit.
+func IsServiceName(name string) bool {
+	return serviceNameRE.MatchString(name) && len(name) <= 50
+}
+
 type lengthRange struct {
 	known    bool
 	min, max uint64

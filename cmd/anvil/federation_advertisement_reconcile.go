@@ -32,8 +32,15 @@ func syncAdvertisementsOnce(ctx context.Context, eng *engine.Engine, logger *slo
 }
 
 func reconcilePublicAdvertisements(ctx context.Context, eng *engine.Engine) error {
-	marker, ok := eng.Storage.(publicOutputMarker)
-	if !ok || eng.Advertiser == nil {
+	if eng == nil {
+		return nil
+	}
+	return reconcilePublicAdvertisementOutputs(ctx, eng.Storage, eng.Advertiser)
+}
+
+func reconcilePublicAdvertisementOutputs(ctx context.Context, storage any, adv advertiser.Advertiser) error {
+	marker, ok := storage.(publicOutputMarker)
+	if !ok || adv == nil {
 		return nil
 	}
 	type resolved struct {
@@ -51,7 +58,7 @@ func reconcilePublicAdvertisements(ctx context.Context, eng *engine.Engine) erro
 		{protocol: overlay.ProtocolSHIP, topic: "tm_ship"},
 		{protocol: overlay.ProtocolSLAP, topic: "tm_slap"},
 	} {
-		outputs, err := currentAdvertisementOutputs(eng.Advertiser, item.protocol, item.topic)
+		outputs, err := currentAdvertisementOutputs(adv, item.protocol, item.topic)
 		if err != nil {
 			return err
 		}
@@ -67,9 +74,7 @@ func reconcilePublicAdvertisements(ctx context.Context, eng *engine.Engine) erro
 
 // currentAdvertisementOutputs returns this node's own advertisement outputs in
 // the storage topic. Only an advertiser that names its outputs by this node's
-// identity is used; the canonical FindAllAdvertisements matches by domain
-// alone, which another identity can claim, so any other advertiser makes no
-// output public.
+// identity is used, so any other advertiser makes no output public.
 func currentAdvertisementOutputs(adv advertiser.Advertiser, protocol overlay.Protocol, topic string) ([]*transaction.Outpoint, error) {
 	finder, ok := adv.(federation.AdvertisementOutputFinder)
 	if !ok {

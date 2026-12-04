@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+
+	"github.com/BSVanon/Anvil/internal/overlay/declared"
 )
 
 // validateChangedSectionValues rejects explicit values that the release's
@@ -71,6 +73,17 @@ func validateChangedSectionValues(cfg *Config) error {
 		u, err := url.ParseRequestURI(peer)
 		if err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") || u.RawQuery != "" || u.Fragment != "" {
 			return fmt.Errorf("overlay.named_peers: %q is not a valid HTTP(S) base URL", peer)
+		}
+	}
+	if len(cfg.Overlay.PublishTopics) > 0 {
+		publicURL, err := url.ParseRequestURI(cfg.Node.PublicURL)
+		if err != nil || publicURL.Host == "" || publicURL.Scheme != "https" {
+			return fmt.Errorf("overlay.publish_topics requires node.public_url to be a non-empty HTTPS base URL")
+		}
+		for _, name := range cfg.Overlay.PublishTopics {
+			if !declared.IsManagerName(name) && !declared.IsServiceName(name) {
+				return fmt.Errorf("overlay.publish_topics: %q is not a valid tm_* or ls_* name", name)
+			}
 		}
 	}
 	return nil

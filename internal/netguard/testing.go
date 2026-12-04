@@ -7,7 +7,7 @@ import (
 
 // A test of a package that makes outbound calls usually answers them with a
 // stub instead of a server. SetRoundTripperForTest routes every request of a
-// Trusted or Loopback client built by this package to that stub for the
+// Trusted, Public or Loopback client built by this package to that stub for the
 // life of the test, in place of the old habit of replacing
 // http.DefaultTransport (which no node client uses now). It never changes
 // what a dial does, and the call-graph guard refuses it in non-test code.
