@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -32,18 +31,27 @@ type WithdrawRequest struct {
 }
 
 type WithdrawResult struct {
-	TxID        string `json:"txid"`
-	Satoshis    uint64 `json:"satoshis"`
-	FeeSatoshis uint64 `json:"fee_satoshis"`
-	Destination string `json:"destination"`
-	Source      string `json:"source"`
+	TxID                  string                           `json:"txid"`
+	Satoshis              uint64                           `json:"satoshis"`
+	FeeSatoshis           uint64                           `json:"fee_satoshis"`
+	Destination           string                           `json:"destination"`
+	DestinationDerivation *WithdrawalDestinationDerivation `json:"destination_derivation,omitempty"`
+	Source                string                           `json:"source"`
+}
+
+// WithdrawalDestinationDerivation is the public BRC-42 information the
+// operator needs to derive the private key for a public-key withdrawal.
+type WithdrawalDestinationDerivation struct {
+	Protocol          sdk.Protocol `json:"protocol"`
+	KeyID             string       `json:"key_id"`
+	SenderIdentityKey string       `json:"sender_identity_key"`
 }
 
 // Withdraw spends exactly one earnings output into one destination output.
 func (nw *NodeWallet) Withdraw(ctx context.Context, request WithdrawRequest) (*WithdrawResult, error) {
 	nw.withdrawMu.Lock()
 	defer nw.withdrawMu.Unlock()
-	lockingScript, destination, err := nw.withdrawDestination(ctx, request)
+	lockingScript, destination, destinationDerivation, err := nw.withdrawDestination(ctx, request)
 	if err != nil {
 		return nil, err
 	}
@@ -63,8 +71,8 @@ func (nw *NodeWallet) Withdraw(ctx context.Context, request WithdrawRequest) (*W
 	if len(source.LockingScript) == 0 || source.CustomInstructions == "" {
 		return nil, errors.New("the earnings output has no signing instructions")
 	}
-	var derivation EarningsDerivation
-	if err := json.Unmarshal([]byte(source.CustomInstructions), &derivation); err != nil {
+	derivation, err := DecryptEarningsDerivation(ctx, nw.inner, source.CustomInstructions, withdrawOriginator)
+	if err != nil {
 		return nil, errors.New("the earnings output has invalid signing instructions")
 	}
 	fee, err := withdrawalFee(source, lockingScript)
@@ -133,7 +141,8 @@ func (nw *NodeWallet) Withdraw(ctx context.Context, request WithdrawRequest) (*W
 	}
 	return &WithdrawResult{
 		TxID: txid, Satoshis: amount, FeeSatoshis: fee, Destination: destination,
-		Source: fmt.Sprintf("%s:%d", source.Outpoint.Txid.String(), source.Outpoint.Index),
+		DestinationDerivation: destinationDerivation,
+		Source:                fmt.Sprintf("%s:%d", source.Outpoint.Txid.String(), source.Outpoint.Index),
 	}, nil
 }
 
@@ -221,25 +230,25 @@ func earningsCounterparty(value string) (sdk.Counterparty, error) {
 	return sdk.Counterparty{Type: sdk.CounterpartyTypeOther, Counterparty: publicKey}, nil
 }
 
-func (nw *NodeWallet) withdrawDestination(ctx context.Context, request WithdrawRequest) ([]byte, string, error) {
+func (nw *NodeWallet) withdrawDestination(ctx context.Context, request WithdrawRequest) ([]byte, string, *WithdrawalDestinationDerivation, error) {
 	if (request.Address == "") == (request.PublicKey == "") {
-		return nil, "", errors.New("provide exactly one destination address or public key")
+		return nil, "", nil, errors.New("provide exactly one destination address or public key")
 	}
 	if request.Address != "" {
 		address, err := addrcheck.ParseMainnetP2PKHAddress(request.Address)
 		if err != nil {
-			return nil, "", fmt.Errorf("invalid destination address: %w", err)
+			return nil, "", nil, fmt.Errorf("invalid destination address: %w", err)
 		}
 		locking, err := p2pkh.Lock(address)
-		return []byte(*locking), request.Address, err
+		return []byte(*locking), request.Address, nil, err
 	}
 	operator, err := ec.PublicKeyFromString(request.PublicKey)
 	if err != nil {
-		return nil, "", errors.New("invalid destination public key")
+		return nil, "", nil, errors.New("invalid destination public key")
 	}
 	var nonce [24]byte
 	if _, err := rand.Read(nonce[:]); err != nil {
-		return nil, "", err
+		return nil, "", nil, err
 	}
 	keyID := base64.RawURLEncoding.EncodeToString(nonce[:]) + " withdrawal"
 	forSelf := false
@@ -248,12 +257,18 @@ func (nw *NodeWallet) withdrawDestination(ctx context.Context, request WithdrawR
 		Counterparty: sdk.Counterparty{Type: sdk.CounterpartyTypeOther, Counterparty: operator},
 	}, ForSelf: &forSelf}, withdrawOriginator)
 	if err != nil || derived == nil || derived.PublicKey == nil {
-		return nil, "", errors.New("the wallet could not derive the withdrawal destination")
+		return nil, "", nil, errors.New("the wallet could not derive the withdrawal destination")
+	}
+	identity, err := nw.inner.GetPublicKey(ctx, sdk.GetPublicKeyArgs{IdentityKey: true}, withdrawOriginator)
+	if err != nil || identity == nil || identity.PublicKey == nil {
+		return nil, "", nil, errors.New("the wallet identity key is unavailable")
 	}
 	address, err := script.NewAddressFromPublicKey(derived.PublicKey, true)
 	if err != nil {
-		return nil, "", err
+		return nil, "", nil, err
 	}
 	locking, err := p2pkh.Lock(address)
-	return []byte(*locking), address.AddressString, err
+	return []byte(*locking), address.AddressString, &WithdrawalDestinationDerivation{
+		Protocol: withdrawalDestinationProtocol, KeyID: keyID, SenderIdentityKey: identity.PublicKey.ToDERHex(),
+	}, err
 }

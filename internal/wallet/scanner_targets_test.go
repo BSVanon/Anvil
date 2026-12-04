@@ -20,7 +20,8 @@ func TestScanTargetRoutesOnlyIssuedPaymentsToEarnings(t *testing.T) {
 	}{
 		{name: "derived issued script", target: scanTarget{payment: &pendingRecord}, want: EarningsBasket},
 		{name: "accepted legacy outpoint", target: scanTarget{identity: true, pending: pending}, utxo: wocUTXO{TxHash: "payment", TxPos: 2}, want: EarningsBasket},
-		{name: "identity fills bond", target: scanTarget{identity: true, bondHeld: &held, bondSats: 100}, want: BondBasket},
+		{name: "identity fills bond", target: scanTarget{identity: true, bondHeld: &held, bondSats: 100}, utxo: wocUTXO{Value: 1}, want: BondBasket},
+		{name: "identity does not overshoot bond", target: scanTarget{identity: true, bondHeld: &held, bondSats: 100}, utxo: wocUTXO{Value: 2}, want: "default"},
 		{name: "identity excess is ordinary", target: scanTarget{identity: true, bondHeld: &held, bondSats: 99}, want: "default"},
 		{name: "unissued address is ordinary", target: scanTarget{}, want: "default"},
 	}

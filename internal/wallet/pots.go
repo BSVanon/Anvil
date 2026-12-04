@@ -2,6 +2,8 @@ package wallet
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 
@@ -24,7 +26,24 @@ type EarningsDerivation struct {
 }
 
 type earningsInternalizer interface {
+	Encrypt(context.Context, sdk.EncryptArgs, string) (*sdk.EncryptResult, error)
 	InternalizeAction(context.Context, sdk.InternalizeActionArgs, string) (*sdk.InternalizeActionResult, error)
+}
+
+// EarningsDecryptor is the wallet capability used to recover encrypted
+// earnings signing instructions.
+type EarningsDecryptor interface {
+	Decrypt(context.Context, sdk.DecryptArgs, string) (*sdk.DecryptResult, error)
+}
+
+type encryptedEarningsDerivation struct {
+	KeyID      string `json:"keyID"`
+	Ciphertext string `json:"ciphertext"`
+}
+
+var earningsInstructionsProtocol = sdk.Protocol{
+	SecurityLevel: sdk.SecurityLevelEveryAppAndCounterparty,
+	Protocol:      "earnings instructions",
 }
 
 // InternalizeEarnings inserts one received output into the isolated earnings
@@ -39,11 +58,64 @@ func InternalizeEarnings(
 	labels []string,
 	originator string,
 ) error {
-	custom, err := json.Marshal(derivation)
+	plain, err := json.Marshal(derivation)
+	if err != nil {
+		return err
+	}
+	var nonce [24]byte
+	if _, err := rand.Read(nonce[:]); err != nil {
+		return err
+	}
+	keyID := base64.RawURLEncoding.EncodeToString(nonce[:])
+	encrypted, err := w.Encrypt(ctx, sdk.EncryptArgs{
+		EncryptionArgs: earningsInstructionsEncryption(keyID), Plaintext: sdk.BytesList(plain),
+	}, originator)
+	if err != nil || encrypted == nil || len(encrypted.Ciphertext) == 0 {
+		return errors.New("the wallet could not encrypt earnings signing instructions")
+	}
+	custom, err := json.Marshal(encryptedEarningsDerivation{
+		KeyID: keyID, Ciphertext: base64.RawStdEncoding.EncodeToString(encrypted.Ciphertext),
+	})
 	if err != nil {
 		return err
 	}
 	return internalizeBasketOutput(ctx, w, beef, outputIndex, EarningsBasket, string(custom), description, labels, originator)
+}
+
+// DecryptEarningsDerivation recovers the signing tuple stored by
+// InternalizeEarnings. Plain records remain readable for upgrade compatibility.
+func DecryptEarningsDerivation(ctx context.Context, w EarningsDecryptor, custom, originator string) (EarningsDerivation, error) {
+	var envelope encryptedEarningsDerivation
+	if err := json.Unmarshal([]byte(custom), &envelope); err == nil && envelope.KeyID != "" && envelope.Ciphertext != "" {
+		ciphertext, err := base64.RawStdEncoding.DecodeString(envelope.Ciphertext)
+		if err != nil {
+			return EarningsDerivation{}, err
+		}
+		decrypted, err := w.Decrypt(ctx, sdk.DecryptArgs{
+			EncryptionArgs: earningsInstructionsEncryption(envelope.KeyID), Ciphertext: sdk.BytesList(ciphertext),
+		}, originator)
+		if err != nil || decrypted == nil || len(decrypted.Plaintext) == 0 {
+			return EarningsDerivation{}, errors.New("the wallet could not decrypt earnings signing instructions")
+		}
+		var derivation EarningsDerivation
+		if err := json.Unmarshal(decrypted.Plaintext, &derivation); err != nil {
+			return EarningsDerivation{}, err
+		}
+		return derivation, nil
+	}
+	// Compatibility with earnings outputs inserted before instructions were encrypted.
+	var derivation EarningsDerivation
+	if err := json.Unmarshal([]byte(custom), &derivation); err != nil {
+		return EarningsDerivation{}, err
+	}
+	return derivation, nil
+}
+
+func earningsInstructionsEncryption(keyID string) sdk.EncryptionArgs {
+	return sdk.EncryptionArgs{
+		ProtocolID: earningsInstructionsProtocol, KeyID: keyID,
+		Counterparty: sdk.Counterparty{Type: sdk.CounterpartyTypeSelf},
+	}
 }
 
 func internalizeBasketOutput(

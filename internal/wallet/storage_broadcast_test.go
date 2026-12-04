@@ -49,6 +49,12 @@ func (s *notifyingWaitingSender) SendWaitingTransactions(ctx context.Context, ag
 
 func newStorageBroadcastWallet(t *testing.T) (*NodeWallet, *atomic.Int32) {
 	t.Helper()
+	nw, _, state := newRestartableStorageBroadcastWallet(t)
+	return nw, state
+}
+
+func newRestartableStorageBroadcastWallet(t *testing.T) (*NodeWallet, func() *NodeWallet, *atomic.Int32) {
+	t.Helper()
 	state := &atomic.Int32{}
 	useWalletTestTransport(t, func(request *http.Request) (*http.Response, error) {
 		body, err := io.ReadAll(request.Body)
@@ -73,15 +79,18 @@ func newStorageBroadcastWallet(t *testing.T) (*NodeWallet, *atomic.Int32) {
 		}
 	})
 
-	infra := newTestInfra(t)
-	arc := txrelay.NewARCClient("http://wallet-storage-broadcaster.test", "")
-	broadcaster := txrelay.NewBroadcaster(txrelay.NewMempool(), arc, slog.Default())
-	nw, err := New(testWIF, t.TempDir(), infra.hs, infra.ps, broadcaster, arc, slog.Default())
-	if err != nil {
-		t.Fatal(err)
+	infra, dataDir := newTestInfra(t), t.TempDir()
+	open := func() *NodeWallet {
+		arc := txrelay.NewARCClient("http://wallet-storage-broadcaster.test", "")
+		broadcaster := txrelay.NewBroadcaster(txrelay.NewMempool(), arc, slog.Default())
+		nw, err := New(testWIF, dataDir, infra.hs, infra.ps, broadcaster, arc, slog.Default())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(nw.Close)
+		return nw
 	}
-	t.Cleanup(nw.Close)
-	return nw, state
+	return open(), open, state
 }
 
 func fundStorageWallet(t *testing.T, nw *NodeWallet) string {

@@ -1,11 +1,15 @@
 package api
 
 import (
+	"bytes"
 	"context"
+	"encoding/hex"
 	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -100,6 +104,13 @@ func TestBRC105AuthFetchPaysOnceAndReplaySurvivesRestart(t *testing.T) {
 		ReturnSuccess(&wallet.InternalizeActionResult{Accepted: true})
 
 	clientWallet := wallet.NewTestWalletForRandomKey(t)
+	clientIdentity, err := clientWallet.GetPublicKey(t.Context(), wallet.GetPublicKeyArgs{IdentityKey: true}, "privacy-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	clientIdentityHex := hex.EncodeToString(clientIdentity.PublicKey.Compressed())
+	var firstPayment *wallet.CreateActionResult
+	createCalls := 0
 	clientWallet.OnCreateAction().
 		Expect(func(_ context.Context, args wallet.CreateActionArgs, originator string) {
 			if originator != "auth-payment" || len(args.Outputs) != 1 || args.Outputs[0].Satoshis != 10 {
@@ -107,7 +118,15 @@ func TestBRC105AuthFetchPaysOnceAndReplaySurvivesRestart(t *testing.T) {
 			}
 		}).
 		Do(func(_ context.Context, args wallet.CreateActionArgs, _ string) (*wallet.CreateActionResult, error) {
-			return brc105RequestedPayment(t, args), nil
+			createCalls++
+			if createCalls == 3 || createCalls == 5 {
+				return &wallet.CreateActionResult{Tx: append([]byte(nil), firstPayment.Tx...)}, nil
+			}
+			created := brc105RequestedPayment(t, args)
+			if firstPayment == nil {
+				firstPayment = &wallet.CreateActionResult{Tx: append([]byte(nil), created.Tx...)}
+			}
+			return created, nil
 		})
 
 	dataDir := t.TempDir()
@@ -143,6 +162,7 @@ func TestBRC105AuthFetchPaysOnceAndReplaySurvivesRestart(t *testing.T) {
 	if payment == "" || runs.Load() != 1 || internalized.Load() != 1 {
 		t.Fatalf("payment=%t handler=%d internalized=%d", payment != "", runs.Load(), internalized.Load())
 	}
+	assertTreeOmits(t, dataDir, clientIdentityHex)
 	malformed, err := client.Fetch(ctx, server.URL+"/paid", &authhttp.SimplifiedFetchRequestOptions{
 		Method: http.MethodGet, Headers: map[string]string{HeaderBSVPayment: `{"derivationPrefix":"missing"}`},
 	})
@@ -173,6 +193,17 @@ func TestBRC105AuthFetchPaysOnceAndReplaySurvivesRestart(t *testing.T) {
 	if txReplay.StatusCode != http.StatusOK || runs.Load() != 2 || internalized.Load() != 2 {
 		t.Fatalf("fresh-prefix payment: status=%d handler=%d internalized=%d", txReplay.StatusCode, runs.Load(), internalized.Load())
 	}
+	reusedTx, err := client.Fetch(ctx, server.URL+"/paid", &authhttp.SimplifiedFetchRequestOptions{Method: http.MethodGet})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reusedBody, _ := io.ReadAll(reusedTx.Body)
+	_ = reusedTx.Body.Close()
+	if (reusedTx.StatusCode != http.StatusBadRequest && reusedTx.StatusCode != http.StatusConflict) ||
+		!strings.Contains(string(reusedBody), "ERR_") || runs.Load() != 2 || internalized.Load() != 2 {
+		t.Fatalf("same tx with fresh prefix: status=%d body=%q handler=%d internalized=%d",
+			reusedTx.StatusCode, reusedBody, runs.Load(), internalized.Load())
+	}
 
 	server.Close()
 	gate.brc121 = nil
@@ -201,6 +232,37 @@ func TestBRC105AuthFetchPaysOnceAndReplaySurvivesRestart(t *testing.T) {
 	_ = restartedTxReplay.Body.Close()
 	if restartedTxReplay.StatusCode != http.StatusOK || runs.Load() != 3 || internalized.Load() != 3 {
 		t.Fatalf("restart fresh-prefix payment: status=%d handler=%d internalized=%d", restartedTxReplay.StatusCode, runs.Load(), internalized.Load())
+	}
+	restartedReuse, err := restartedClient.Fetch(ctx, restartedServer.URL+"/paid", &authhttp.SimplifiedFetchRequestOptions{Method: http.MethodGet})
+	if err != nil {
+		t.Fatal(err)
+	}
+	restartedReuseBody, _ := io.ReadAll(restartedReuse.Body)
+	_ = restartedReuse.Body.Close()
+	if (restartedReuse.StatusCode != http.StatusBadRequest && restartedReuse.StatusCode != http.StatusConflict) ||
+		!strings.Contains(string(restartedReuseBody), "ERR_") || runs.Load() != 3 || internalized.Load() != 3 {
+		t.Fatalf("restart same tx with fresh prefix: status=%d body=%q handler=%d internalized=%d",
+			restartedReuse.StatusCode, restartedReuseBody, runs.Load(), internalized.Load())
+	}
+}
+
+func assertTreeOmits(t *testing.T, root, secret string) {
+	t.Helper()
+	err := filepath.WalkDir(root, func(path string, entry os.DirEntry, walkErr error) error {
+		if walkErr != nil || entry.IsDir() {
+			return walkErr
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if bytes.Contains(raw, []byte(secret)) {
+			t.Errorf("payer identity persisted in %s", filepath.Base(path))
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }
 

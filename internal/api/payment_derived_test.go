@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	bsvscript "github.com/bsv-blockchain/go-sdk/script"
 	sdk "github.com/bsv-blockchain/go-sdk/wallet"
 )
 
@@ -44,6 +45,10 @@ func TestDirectChallengesUseDifferentDerivedScriptsAndRecordOneEarning(t *testin
 	if first.PayeeLockingScriptHex == testPayeeScript(t) {
 		t.Fatal("direct challenge reused the identity script")
 	}
+	lock, err := bsvscript.NewFromHex(first.PayeeLockingScriptHex)
+	if err != nil || !lock.IsP2PKH() {
+		t.Fatalf("direct payment output carries a marker or non-P2PKH script: %q (%v)", first.PayeeLockingScriptHex, err)
+	}
 
 	payment := signedEFPaying(t, paidOut{script: first.PayeeLockingScriptHex, sats: 100})
 	w := serveGate(pg, http.MethodGet, "/paid", HeaderBSVPayment, payment)
@@ -78,6 +83,12 @@ func TestLegacyFixedPayeeSettingControlsAcceptance(t *testing.T) {
 	refused := serveGate(pg, http.MethodGet, "/paid", HeaderBSVPayment, legacyPayment)
 	if refused.Code == http.StatusOK {
 		t.Fatal("legacy fixed-payee payment was accepted while disabled")
+	}
+	wrongPayee := serveGate(pg, http.MethodGet, "/paid", HeaderBSVPayment,
+		signedEFPaying(t, paidOut{script: "76a914000000000000000000000000000000000000000088ac", sats: 100}))
+	if refused.Code != wrongPayee.Code || refused.Body.String() != wrongPayee.Body.String() {
+		t.Fatalf("disabled legacy answer differs from wrong payee: legacy=%d %s wrong=%d %s",
+			refused.Code, refused.Body.String(), wrongPayee.Code, wrongPayee.Body.String())
 	}
 
 	legacyGate, node := directPrivacyGate(t, true)

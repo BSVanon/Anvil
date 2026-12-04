@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -16,6 +17,7 @@ import (
 	anvilwallet "github.com/BSVanon/Anvil/internal/wallet"
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 	bsvscript "github.com/bsv-blockchain/go-sdk/script"
+	"github.com/bsv-blockchain/go-sdk/transaction"
 	"github.com/bsv-blockchain/go-sdk/transaction/template/p2pkh"
 	sdk "github.com/bsv-blockchain/go-sdk/wallet"
 	"github.com/bsv-blockchain/go-wallet-toolbox/pkg/wdk"
@@ -25,11 +27,13 @@ import (
 // built as the node builds it (wallet.New in a data directory, its header
 // store, proof store and broadcaster), with a mock ARC behind both.
 type realBRC121Node struct {
-	pg     *PaymentGate
-	nw     *anvilwallet.NodeWallet
-	arc    *brc121ARC
-	payer  *brc121Payer
-	server *ec.PublicKey
+	pg         *PaymentGate
+	nw         *anvilwallet.NodeWallet
+	arc        *brc121ARC
+	payer      *brc121Payer
+	server     *ec.PublicKey
+	walletDir  string
+	paymentDir string
 }
 
 func newRealBRC121Node(t *testing.T) *realBRC121Node {
@@ -63,14 +67,15 @@ func newRealBRC121Node(t *testing.T) *realBRC121Node {
 	})
 	broadcaster := txrelay.NewBroadcaster(txrelay.NewMempool(), client, slog.Default())
 	key, _ := ec.NewPrivateKey()
-	nw, err := anvilwallet.New(key.Wif(), t.TempDir(), hs, ps, broadcaster, client, slog.Default())
+	walletDir, paymentDir := t.TempDir(), t.TempDir()
+	nw, err := anvilwallet.New(key.Wif(), walletDir, hs, ps, broadcaster, client, slog.Default())
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(nw.Close)
 	pg := NewPaymentGate(PaymentGateConfig{PriceSats: 100, PayeeScriptHex: testPayeeScript(t),
 		ARCClient: client, HeaderTip: hs.Tip})
-	if err := pg.enableBRC121(nw.Wallet(), spv.NewValidator(hs), t.TempDir(), slog.Default()); err != nil {
+	if err := pg.enableBRC121(nw.Wallet(), spv.NewValidator(hs), paymentDir, slog.Default()); err != nil {
 		t.Fatal(err)
 	}
 	pg.brc121.submit = func(ctx context.Context, p *brc121Payment, sweep bool) (*txrelay.ARCResponse, error) {
@@ -81,7 +86,10 @@ func newRealBRC121Node(t *testing.T) *realBRC121Node {
 	if err != nil || !server.IsEqual(key.PubKey()) {
 		t.Fatalf("x-bsv-server must be the node wallet's identity key, got %q (%v)", pg.brc121.server, err)
 	}
-	return &realBRC121Node{pg: pg, nw: nw, arc: arc, payer: payer, server: server}
+	return &realBRC121Node{
+		pg: pg, nw: nw, arc: arc, payer: payer, server: server,
+		walletDir: walletDir, paymentDir: paymentDir,
+	}
 }
 
 func (n *realBRC121Node) serve(h map[string]string) *httptest.ResponseRecorder {
@@ -167,6 +175,37 @@ func TestBRC121RealWalletRecordsSpendablePayment(t *testing.T) {
 	if err == nil {
 		t.Fatal("ordinary action spent an isolated earnings payment")
 	}
+
+	// Explicit withdrawal spends that one earnings output, and its unlocking
+	// script verifies against the exact payment output.
+	withdrawn, err := n.nw.Withdraw(context.Background(), anvilwallet.WithdrawRequest{Address: addr.AddressString})
+	if err != nil {
+		t.Fatalf("withdraw isolated earnings payment: %v", err)
+	}
+	n.arc.mu.Lock()
+	bodies := append([][]byte(nil), n.arc.bodies...)
+	n.arc.mu.Unlock()
+	var spend *transaction.Transaction
+	for _, raw := range bodies {
+		candidate, parseErr := transaction.NewTransactionFromBytes(raw)
+		if parseErr == nil && candidate.TxID().String() == withdrawn.TxID {
+			spend = candidate
+			break
+		}
+	}
+	if spend == nil || len(spend.Inputs) != 1 || spend.Inputs[0].SourceTXID == nil ||
+		spend.Inputs[0].SourceTXID.String() != txid || spend.Inputs[0].SourceTxOutIndex != p.vout {
+		t.Fatalf("withdrawal does not take only payment %s:%d", txid, p.vout)
+	}
+	if len(spend.Outputs) != 1 || spend.Outputs[0].LockingScript == nil || !spend.Outputs[0].LockingScript.IsP2PKH() {
+		t.Fatalf("withdrawal carries change, a marker, or a non-P2PKH output: %+v", spend.Outputs)
+	}
+	if err := runNonceScripts(spend, 0, p.tx.Outputs[p.vout]); err != nil {
+		t.Fatalf("withdrawal unlocking script does not verify against payment output: %v", err)
+	}
+	payerIdentity := hex.EncodeToString(n.payer.identity.PubKey().Compressed())
+	assertTreeOmits(t, n.paymentDir, payerIdentity)
+	assertTreeOmits(t, n.walletDir, payerIdentity)
 
 	// Presented again to a fresh replay record, as after a restart, the
 	// payment is refused by the wallet's own record, before ARC.

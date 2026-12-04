@@ -7,6 +7,7 @@ import (
 	"net/http"
 
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
+	sdk "github.com/bsv-blockchain/go-sdk/wallet"
 )
 
 func walletWithdraw(args []string) error {
@@ -65,14 +66,26 @@ func walletWithdraw(args []string) error {
 		return printRaw(data)
 	}
 	var result struct {
-		TxID        string `json:"txid"`
-		Satoshis    uint64 `json:"satoshis"`
-		FeeSatoshis uint64 `json:"fee_satoshis"`
-		Destination string `json:"destination"`
+		TxID                  string `json:"txid"`
+		Satoshis              uint64 `json:"satoshis"`
+		FeeSatoshis           uint64 `json:"fee_satoshis"`
+		Destination           string `json:"destination"`
+		DestinationDerivation *struct {
+			Protocol          sdk.Protocol `json:"protocol"`
+			KeyID             string       `json:"key_id"`
+			SenderIdentityKey string       `json:"sender_identity_key"`
+		} `json:"destination_derivation"`
 	}
 	if err := json.Unmarshal(data, &result); err != nil {
 		return fmt.Errorf("the node's withdrawal answer is not JSON; outcome unknown")
 	}
 	fmt.Printf("Withdrew %d sats to %s (fee %d sats), txid %s\n", result.Satoshis, result.Destination, result.FeeSatoshis, result.TxID)
+	if result.DestinationDerivation != nil {
+		fmt.Printf("Recipient derivation: protocol %d %q, key ID %q, sender identity %s\n",
+			result.DestinationDerivation.Protocol.SecurityLevel,
+			result.DestinationDerivation.Protocol.Protocol,
+			result.DestinationDerivation.KeyID,
+			result.DestinationDerivation.SenderIdentityKey)
+	}
 	return nil
 }

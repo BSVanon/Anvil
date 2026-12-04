@@ -17,7 +17,7 @@ func TestStatusPublishesConfiguredBondMinimumOnlyWhenPositive(t *testing.T) {
 		{name: "positive published", minimum: 25000, want: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			srv := testServerWithConfig(t, func(cfg *ServerConfig) { cfg.BondMinSats = test.minimum })
+			srv := testServerWithConfig(t, func(cfg *ServerConfig) { cfg.Earnings.BondMinSats = test.minimum })
 			answer := httptest.NewRecorder()
 			srv.Handler().ServeHTTP(answer, httptest.NewRequest(http.MethodGet, "/status", nil))
 			var body map[string]json.RawMessage

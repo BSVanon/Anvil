@@ -11,7 +11,6 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -73,7 +72,7 @@ func (f *fakeBRC121Wallet) GetPublicKey(ctx context.Context, args sdk.GetPublicK
 	return &sdk.GetPublicKeyResult{PublicKey: pub}, nil
 }
 
-func (f *fakeBRC121Wallet) InternalizeAction(_ context.Context, args sdk.InternalizeActionArgs, _ string) (*sdk.InternalizeActionResult, error) {
+func (f *fakeBRC121Wallet) InternalizeAction(ctx context.Context, args sdk.InternalizeActionArgs, originator string) (*sdk.InternalizeActionResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.internalizes++
@@ -99,8 +98,8 @@ func (f *fakeBRC121Wallet) InternalizeAction(_ context.Context, args sdk.Interna
 			if o.InsertionRemittance == nil || o.InsertionRemittance.Basket != anvilwallet.EarningsBasket {
 				return nil, errors.New("payment was not inserted into earnings")
 			}
-			var derivation anvilwallet.EarningsDerivation
-			if err := json.Unmarshal([]byte(o.InsertionRemittance.CustomInstructions), &derivation); err != nil {
+			derivation, err := f.decryptEarningsInstructions(ctx, o.InsertionRemittance.CustomInstructions, originator)
+			if err != nil {
 				return nil, err
 			}
 			publicKey, err := ec.PublicKeyFromString(derivation.Counterparty)
@@ -146,24 +145,6 @@ func (f *fakeBRC121Wallet) recorded() (internalizes, held int) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.internalizes, len(f.held)
-}
-
-// brc121ARC is a mock ARC that counts its submits and answers each with
-// status (HTTP 200), or with httpCode when set, or not at all until hold is
-// closed.
-type brc121ARC struct {
-	calls    atomic.Int32
-	mu       sync.Mutex
-	status   string
-	httpCode int
-	hold     chan struct{}
-	bodies   [][]byte
-}
-
-func (a *brc121ARC) answer(status string, httpCode int) {
-	a.mu.Lock()
-	a.status, a.httpCode = status, httpCode
-	a.mu.Unlock()
 }
 
 // brc121HeaderStore is a header store whose height 1 is the one-transaction

@@ -88,7 +88,7 @@ func (pg *PaymentGate) acceptBRC121(ctx context.Context, h http.Header, price in
 	if b.afterClaim != nil {
 		b.afterClaim()
 	}
-	if err := b.keep(p); err != nil {
+	if err := b.keep(ctx, p); err != nil {
 		if errors.Is(err, errBRC121BindingMismatch) {
 			return nil, brc121ReplayRefusal(p.txid.String())
 		}

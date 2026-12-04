@@ -25,6 +25,9 @@ func basketSatoshis(answer walletOutputsAnswer) uint64 {
 func configuredBondAPIs(cfg *config.Config) []string {
 	raw := make([]string, 0, len(cfg.Mesh.Seeds)+len(cfg.Peers.Seeds)+len(cfg.Overlay.NamedPeers))
 	raw = append(raw, cfg.Mesh.Seeds...)
+	for _, class := range cfg.Mesh.Classes {
+		raw = append(raw, class.Peers...)
+	}
 	raw = append(raw, cfg.Peers.Seeds...)
 	raw = append(raw, cfg.Overlay.NamedPeers...)
 	seen := make(map[string]struct{}, len(raw))

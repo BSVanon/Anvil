@@ -6,10 +6,12 @@ import (
 	"sync"
 	"testing"
 
+	anvilstorage "github.com/BSVanon/Anvil/internal/storage"
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 	"github.com/bsv-blockchain/go-sdk/script"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 	sdk "github.com/bsv-blockchain/go-sdk/wallet"
+	"github.com/bsv-blockchain/go-wallet-toolbox/pkg/wdk"
 )
 
 func TestAutonomousCreateActionNeverSpendsEarnings(t *testing.T) {
@@ -49,6 +51,39 @@ func TestAutonomousCreateActionNeverSpendsEarnings(t *testing.T) {
 	remaining, err := nw.inner.ListOutputs(context.Background(), sdk.ListOutputsArgs{Basket: EarningsBasket}, "ordinary-action")
 	if err != nil || len(remaining.Outputs) != 1 {
 		t.Fatalf("earnings pot changed: count=%d error=%v", len(remaining.Outputs), err)
+	}
+}
+
+func TestStorageAdvertNeverSpendsEarnings(t *testing.T) {
+	nw, _ := newStorageBroadcastWallet(t)
+	defaultTxID := fundStorageWallet(t, nw)
+	earningsTxID := fundEarningsWallet(t, nw)
+	advertiser := anvilstorage.NewAdvertiser(nw.Wallet(), "https://storage.invalid", nil)
+	advert, _, err := advertiser.Mint(context.Background(), anvilstorage.Object{
+		ID: "isolated", Hash: strings.Repeat("0", 64), Size: 1, Expiry: 2_000_000_000,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx, err := transaction.NewTransactionFromBEEF(advert.BEEF)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sawDefault := false
+	for _, input := range tx.Inputs {
+		if input.SourceTXID == nil {
+			continue
+		}
+		source := input.SourceTXID.String()
+		if source == earningsTxID {
+			t.Fatalf("storage advert spent earnings outpoint %s:%d", source, input.SourceTxOutIndex)
+		}
+		if source == defaultTxID {
+			sawDefault = true
+		}
+	}
+	if !sawDefault {
+		t.Fatal("storage advert did not spend the seeded default output")
 	}
 }
 
@@ -113,6 +148,27 @@ func TestWithdrawDerivesFreshDestinationForOperatorKey(t *testing.T) {
 	if first.Destination == second.Destination {
 		t.Fatalf("operator-key withdrawals reused destination %q", first.Destination)
 	}
+	for _, result := range []*WithdrawResult{first, second} {
+		if result.DestinationDerivation == nil {
+			t.Fatal("operator-key withdrawal omitted its public derivation data")
+		}
+		sender, err := ec.PublicKeyFromString(result.DestinationDerivation.SenderIdentityKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		derived, err := sdk.NewKeyDeriver(operatorKey).DerivePublicKey(
+			result.DestinationDerivation.Protocol,
+			result.DestinationDerivation.KeyID,
+			sdk.Counterparty{Type: sdk.CounterpartyTypeOther, Counterparty: sender}, true,
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		address, err := script.NewAddressFromPublicKey(derived, true)
+		if err != nil || address.AddressString != result.Destination {
+			t.Fatalf("operator derivation address=%v error=%v, want %s", address, err, result.Destination)
+		}
+	}
 }
 
 func TestConcurrentWithdrawCannotDoubleSendOneEarning(t *testing.T) {
@@ -146,6 +202,35 @@ func TestConcurrentWithdrawCannotDoubleSendOneEarning(t *testing.T) {
 	}
 	if succeeded != 1 {
 		t.Fatalf("successful withdrawals=%d, want exactly one", succeeded)
+	}
+}
+
+func TestWithdrawRecordSurvivesRestartAndPreventsResend(t *testing.T) {
+	nw, reopen, _ := newRestartableStorageBroadcastWallet(t)
+	fundEarningsWallet(t, nw)
+	destinationKey, err := ec.NewPrivateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	destination, err := script.NewAddressFromPublicKey(destinationKey.PubKey(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := nw.Withdraw(context.Background(), WithdrawRequest{Address: destination.AddressString})
+	if err != nil {
+		t.Fatal(err)
+	}
+	nw.Close()
+	restarted := reopen()
+	recorded, err := restarted.inner.ListTransactions(context.Background(), wdk.ListTransactionsArgs{
+		TxIDs: []string{result.TxID}, Limit: 1,
+	}, withdrawOriginator)
+	if err != nil || len(recorded.Transactions) != 1 {
+		t.Fatalf("recorded withdrawal after restart: count=%d error=%v", len(recorded.Transactions), err)
+	}
+	if _, err := restarted.Withdraw(context.Background(), WithdrawRequest{Address: destination.AddressString}); err == nil ||
+		!strings.Contains(err.Error(), "earnings pot is empty") {
+		t.Fatalf("restart withdrawal retry=%v, want empty pot refusal", err)
 	}
 }
 

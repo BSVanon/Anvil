@@ -29,7 +29,7 @@ func (s *Server) handleAdminWalletWithdraw(w http.ResponseWriter, r *http.Reques
 		Address: request.Address, PublicKey: request.PublicKey,
 	})
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeError(w, http.StatusBadRequest, "withdrawal could not be completed")
 		return
 	}
 	writeJSON(w, http.StatusOK, result)

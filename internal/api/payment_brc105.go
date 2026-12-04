@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -15,6 +16,7 @@ import (
 	"github.com/BSVanon/Anvil/internal/beefscan"
 	anvilwallet "github.com/BSVanon/Anvil/internal/wallet"
 	"github.com/bsv-blockchain/go-bsv-middleware/pkg/middleware"
+	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 	bsvscript "github.com/bsv-blockchain/go-sdk/script"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 	"github.com/bsv-blockchain/go-sdk/transaction/template/p2pkh"
@@ -148,7 +150,11 @@ func (pg *PaymentGate) addBRC105Offer(w http.ResponseWriter, r *http.Request) (b
 	if prefix == "" {
 		return false, nil
 	}
-	if err := pg.brc105.prefixes.issue(prefix, hex.EncodeToString(identity.Compressed())); err != nil {
+	identityTag, err := pg.brc105IdentityTag(r.Context(), identity)
+	if err != nil {
+		return false, err
+	}
+	if err := pg.brc105.prefixes.issue(prefix, identityTag); err != nil {
 		if errors.Is(err, errBRC105PrefixUnavailable) {
 			return false, err
 		}
@@ -205,6 +211,11 @@ func (pg *PaymentGate) serveBRC105(w http.ResponseWriter, r *http.Request, next 
 		return
 	}
 	identityHex := hex.EncodeToString(identity.Compressed())
+	identityTag, err := pg.brc105IdentityTag(r.Context(), identity)
+	if err != nil {
+		writeCodedError(w, http.StatusServiceUnavailable, "ERR_PAYMENT_RECORDING", "The payment identity binding could not be checked.")
+		return
+	}
 	forSelf := true
 	derived, err := pg.brc105.wallet.GetPublicKey(r.Context(), wallet.GetPublicKeyArgs{
 		EncryptionArgs: wallet.EncryptionArgs{
@@ -231,7 +242,7 @@ func (pg *PaymentGate) serveBRC105(w http.ResponseWriter, r *http.Request, next 
 		writeCodedError(w, http.StatusBadRequest, "ERR_PAYMENT_FAILED", "The BRC-105 payment does not pay the issued key.")
 		return
 	}
-	if err := pg.brc105.prefixes.claim(payment.DerivationPrefix, identityHex, txid.String()); err != nil {
+	if err := pg.brc105.prefixes.claim(payment.DerivationPrefix, identityTag, txid.String()); err != nil {
 		if errors.Is(err, errBRC105PrefixUnavailable) {
 			writeCodedError(w, http.StatusServiceUnavailable, "ERR_PAYMENT_RECORDING", "The payment claim could not be recorded.")
 			return
@@ -311,6 +322,20 @@ func (pg *PaymentGate) serveBRC105(w http.ResponseWriter, r *http.Request, next 
 	receipt := brc105Receipt(txid.String(), paidInt, payees)
 	countBRC105Payment(paidInt)
 	next(w, r.WithContext(pg.withPayment(r.Context(), receipt)))
+}
+
+func (pg *PaymentGate) brc105IdentityTag(ctx context.Context, identity *ec.PublicKey) (string, error) {
+	result, err := pg.brc105.wallet.CreateHMAC(ctx, wallet.CreateHMACArgs{
+		EncryptionArgs: wallet.EncryptionArgs{
+			ProtocolID: wallet.Protocol{SecurityLevel: wallet.SecurityLevelEveryAppAndCounterparty, Protocol: "payment identity binding"},
+			KeyID:      "1", Counterparty: wallet.Counterparty{Type: wallet.CounterpartyTypeSelf},
+		},
+		Data: wallet.BytesList(identity.Compressed()),
+	}, "paymentMiddleware")
+	if err != nil || result == nil {
+		return "", errors.New("wallet could not bind the payment identity")
+	}
+	return hex.EncodeToString(result.HMAC[:]), nil
 }
 
 func brc105Receipt(txid string, paid int, payees []Payee) *X402Receipt {

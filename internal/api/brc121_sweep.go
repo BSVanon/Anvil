@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"time"
@@ -9,6 +10,7 @@ import (
 	"github.com/bsv-blockchain/go-sdk/chainhash"
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 	"github.com/bsv-blockchain/go-sdk/transaction"
+	sdk "github.com/bsv-blockchain/go-sdk/wallet"
 )
 
 const (
@@ -73,7 +75,7 @@ func (pg *PaymentGate) sweepBRC121(ctx context.Context) {
 // full.
 func (pg *PaymentGate) sweepEntry(ctx context.Context, e *brc121Entry) (busy bool) {
 	b := pg.brc121
-	p, err := e.payment()
+	p, err := b.payment(ctx, e)
 	if err != nil {
 		b.drop(e.TxID)
 		b.counts.add(&b.counts.dropped)
@@ -118,7 +120,7 @@ func (pg *PaymentGate) sweepEntry(ctx context.Context, e *brc121Entry) (busy boo
 }
 
 // payment rebuilds the payment an entry kept.
-func (e *brc121Entry) payment() (*brc121Payment, error) {
+func (b *brc121Gate) payment(ctx context.Context, e *brc121Entry) (*brc121Payment, error) {
 	beef, subject, err := transaction.NewBeefFromAtomicBytes(e.BEEF)
 	if err != nil {
 		return nil, err
@@ -127,9 +129,25 @@ func (e *brc121Entry) payment() (*brc121Payment, error) {
 	if tx == nil || subject.String() != e.TxID {
 		return nil, errors.New("the kept BEEF does not hold its payment")
 	}
-	raw, err := hex.DecodeString(e.Sender)
-	if err != nil {
-		return nil, err
+	var raw []byte
+	if e.SenderCiphertext != "" {
+		ciphertext, err := base64.RawStdEncoding.DecodeString(e.SenderCiphertext)
+		if err != nil {
+			return nil, err
+		}
+		decrypted, err := b.wallet.Decrypt(ctx, sdk.DecryptArgs{
+			EncryptionArgs: brc121JournalEncryption(e.TxID), Ciphertext: sdk.BytesList(ciphertext),
+		}, brc121Originator)
+		if err != nil || decrypted == nil || len(decrypted.Plaintext) == 0 {
+			return nil, errors.New("decrypt payment journal sender")
+		}
+		raw = decrypted.Plaintext
+	} else {
+		var err error
+		raw, err = hex.DecodeString(e.Sender)
+		if err != nil {
+			return nil, err
+		}
 	}
 	sender, err := ec.PublicKeyFromBytes(raw)
 	if err != nil {
@@ -139,4 +157,11 @@ func (e *brc121Entry) payment() (*brc121Payment, error) {
 		sender: sender, nonce: e.Nonce, time: e.Time, vout: e.Vout,
 		tx: tx, txid: chainhash.Hash(*subject), atomic: e.BEEF, sats: e.Satoshis, price: e.Price, binding: e.Binding,
 	}, nil
+}
+
+func brc121JournalEncryption(txid string) sdk.EncryptionArgs {
+	return sdk.EncryptionArgs{
+		ProtocolID: sdk.Protocol{SecurityLevel: sdk.SecurityLevelEveryAppAndCounterparty, Protocol: "payment journal"},
+		KeyID:      txid, Counterparty: sdk.Counterparty{Type: sdk.CounterpartyTypeSelf},
+	}
 }

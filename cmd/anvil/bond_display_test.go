@@ -25,14 +25,16 @@ func bondStatusServer(t *testing.T, minimum int) *httptest.Server {
 
 func TestPeerBondRequirementUsesLargestConfiguredSeedOrPeer(t *testing.T) {
 	low := bondStatusServer(t, 1000)
+	middle := bondStatusServer(t, 3000)
 	high := bondStatusServer(t, 5000)
 	cfg := &config.Config{}
 	cfg.Mesh.Seeds = []string{low.URL + "/mesh"}
+	cfg.Mesh.Classes = []config.MeshClassConfig{{Name: "configured", Peers: []string{middle.URL + "/mesh"}}}
 	cfg.Peers.Seeds = []string{low.URL}
 	cfg.Overlay.NamedPeers = []string{high.URL + "/overlay"}
 
 	largest, checked, unreached := peerBondRequirement(cfg)
-	if largest != 5000 || checked != 2 || unreached != 0 {
+	if largest != 5000 || checked != 3 || unreached != 0 {
 		t.Fatalf("requirement=%d checked=%d unreached=%d", largest, checked, unreached)
 	}
 }

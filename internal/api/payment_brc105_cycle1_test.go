@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"context"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -184,8 +183,9 @@ func TestBRC105ClaimIsDurableBeforeWallet(t *testing.T) {
 	var synced atomic.Int32
 	node := &brc105ScriptedWallet{Interface: base, settle: func(_ int, args wallet.InternalizeActionArgs) (*wallet.InternalizeActionResult, error) {
 		if len(args.Outputs) == 1 && args.Outputs[0].InsertionRemittance != nil {
-			var derivation anvilwallet.EarningsDerivation
-			if err := json.Unmarshal([]byte(args.Outputs[0].InsertionRemittance.CustomInstructions), &derivation); err != nil {
+			derivation, err := anvilwallet.DecryptEarningsDerivation(t.Context(), base,
+				args.Outputs[0].InsertionRemittance.CustomInstructions, "paymentMiddleware")
+			if err != nil {
 				t.Fatal(err)
 			}
 			prefix := strings.Fields(derivation.KeyID)[0]

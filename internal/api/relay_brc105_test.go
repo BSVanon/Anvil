@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/relay"
+	anvilwallet "github.com/BSVanon/Anvil/internal/wallet"
 	authhttp "github.com/bsv-blockchain/go-sdk/auth/clients/authhttp"
 	"github.com/bsv-blockchain/go-sdk/wallet"
 )
@@ -23,7 +24,13 @@ func TestRelayAllowanceFallsBackToBRC105AndPaidAttemptSkipsAllowance(t *testing.
 	nodeWallet := wallet.NewTestWallet(t, serverKey)
 	var internalized atomic.Int32
 	nodeWallet.OnInternalizeAction().
-		Expect(func(_ context.Context, _ wallet.InternalizeActionArgs, _ string) { internalized.Add(1) }).
+		Expect(func(_ context.Context, args wallet.InternalizeActionArgs, _ string) {
+			internalized.Add(1)
+			if len(args.Outputs) != 1 || args.Outputs[0].Protocol != wallet.InternalizeProtocolBasketInsertion ||
+				args.Outputs[0].InsertionRemittance == nil || args.Outputs[0].InsertionRemittance.Basket != anvilwallet.EarningsBasket {
+				t.Errorf("relay payment was not inserted into earnings: %+v", args.Outputs)
+			}
+		}).
 		ReturnSuccess(&wallet.InternalizeActionResult{Accepted: true})
 
 	srv := NewServer(ServerConfig{

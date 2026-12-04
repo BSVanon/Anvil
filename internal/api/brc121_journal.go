@@ -1,6 +1,8 @@
 package api
 
 import (
+	"context"
+	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -10,6 +12,7 @@ import (
 	"time"
 
 	anvilstore "github.com/BSVanon/Anvil/internal/store"
+	sdk "github.com/bsv-blockchain/go-sdk/wallet"
 	"github.com/syndtr/goleveldb/leveldb"
 	"github.com/syndtr/goleveldb/leveldb/opt"
 	"github.com/syndtr/goleveldb/leveldb/util"
@@ -39,16 +42,17 @@ var errBRC121BindingMismatch = errors.New("the kept payment belongs to a differe
 // brc121Entry is one kept payment: what recording it needs, and when it was
 // kept.
 type brc121Entry struct {
-	TxID     string `json:"txid"`
-	Vout     uint32 `json:"vout"`
-	Nonce    string `json:"nonce"`
-	Time     string `json:"time"`
-	Sender   string `json:"sender"`
-	Satoshis uint64 `json:"satoshis"`
-	Price    int    `json:"price,omitempty"`
-	BEEF     []byte `json:"beef"` // the subject's closure, as an Atomic BEEF
-	Kept     int64  `json:"kept"` // unix seconds, the node's clock
-	Binding  string `json:"binding,omitempty"`
+	TxID             string `json:"txid"`
+	Vout             uint32 `json:"vout"`
+	Nonce            string `json:"nonce"`
+	Time             string `json:"time"`
+	Sender           string `json:"sender,omitempty"` // legacy plaintext records only
+	SenderCiphertext string `json:"sender_ciphertext,omitempty"`
+	Satoshis         uint64 `json:"satoshis"`
+	Price            int    `json:"price,omitempty"`
+	BEEF             []byte `json:"beef"` // the subject's closure, as an Atomic BEEF
+	Kept             int64  `json:"kept"` // unix seconds, the node's clock
+	Binding          string `json:"binding,omitempty"`
 }
 
 // releasedFormat reports the journal shape written by released v3.7.0. Those
@@ -215,7 +219,7 @@ func (j *brc121Journal) due(cutoff time.Time) []string {
 
 // keep records p in the journal. A full journal refuses it: that is counted,
 // and logged at most once a minute.
-func (b *brc121Gate) keep(p *brc121Payment) error {
+func (b *brc121Gate) keep(ctx context.Context, p *brc121Payment) error {
 	if kept, ok, err := b.journal.lookup(p.txid.String()); err != nil {
 		return err
 	} else if ok {
@@ -227,9 +231,18 @@ func (b *brc121Gate) keep(p *brc121Payment) error {
 	if err := b.live.reserve(p.client); err != nil {
 		return err
 	}
+	encrypted, err := b.wallet.Encrypt(ctx, sdk.EncryptArgs{
+		EncryptionArgs: brc121JournalEncryption(p.txid.String()),
+		Plaintext:      sdk.BytesList(p.sender.Compressed()),
+	}, brc121Originator)
+	if err != nil || encrypted == nil || len(encrypted.Ciphertext) == 0 {
+		b.live.cancel(p.client)
+		return errors.New("encrypt payment journal sender")
+	}
 	added, err := b.journal.add(&brc121Entry{
 		TxID: p.txid.String(), Vout: p.vout, Nonce: p.nonce, Time: p.time,
-		Sender: p.sender.ToDERHex(), Satoshis: p.sats, Price: p.price, BEEF: p.atomic, Kept: b.now().Unix(), Binding: p.binding,
+		SenderCiphertext: base64.RawStdEncoding.EncodeToString(encrypted.Ciphertext),
+		Satoshis:         p.sats, Price: p.price, BEEF: p.atomic, Kept: b.now().Unix(), Binding: p.binding,
 	})
 	if !added {
 		b.live.cancel(p.client)

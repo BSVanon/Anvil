@@ -59,8 +59,8 @@ func newServerPaymentGateWithIssueLimiter(cfg ServerConfig, resolver *TopicMonet
 		Logger:           cfg.Logger,
 		DataDir:          cfg.DataDir,
 		Wallet:           cfg.Wallet,
-		PaymentScripts:   cfg.PaymentScripts,
-		LegacyFixedPayee: cfg.PaymentLegacyFixedPayee,
+		PaymentScripts:   cfg.Earnings.PaymentScripts,
+		LegacyFixedPayee: cfg.Earnings.LegacyFixedPayee,
 		issueLimiter:     issueLimiter,
 	})
 	if pg != nil { // nil when the node takes no payment

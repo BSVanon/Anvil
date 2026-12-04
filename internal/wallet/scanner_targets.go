@@ -32,7 +32,7 @@ func (t scanTarget) destination(utxo wocUTXO) (PaymentScript, string) {
 	if record, ok := t.paymentRecord(utxo); ok {
 		return record, EarningsBasket
 	}
-	if t.identity && t.bondHeld != nil && *t.bondHeld < t.bondSats {
+	if t.identity && t.bondHeld != nil && *t.bondHeld < t.bondSats && utxo.Value <= t.bondSats-*t.bondHeld {
 		return PaymentScript{}, BondBasket
 	}
 	return PaymentScript{}, "default"

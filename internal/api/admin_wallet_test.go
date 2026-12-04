@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -13,11 +14,15 @@ import (
 type fakeEarningsWithdrawer struct {
 	called  bool
 	request anvilwallet.WithdrawRequest
+	err     error
 }
 
 func (f *fakeEarningsWithdrawer) Withdraw(_ context.Context, request anvilwallet.WithdrawRequest) (*anvilwallet.WithdrawResult, error) {
 	f.called = true
 	f.request = request
+	if f.err != nil {
+		return nil, f.err
+	}
 	return &anvilwallet.WithdrawResult{
 		TxID: "withdrawal-tx", Satoshis: 980, FeeSatoshis: 20,
 		Destination: request.Address, Source: strings.Repeat("1", 64) + ":0",
@@ -31,8 +36,8 @@ func TestAdminWalletWithdrawRequiresOperatorAndReturnsNoKey(t *testing.T) {
 	withdrawer := &fakeEarningsWithdrawer{}
 	srv := NewServer(ServerConfig{
 		Wallet: nodeWallet, IdentityPub: nodeHex, AuthToken: "operator-token",
-		EarningsWithdrawer: withdrawer,
-		Admin:              AdminConfig{OperatorKeys: []string{operatorHex}},
+		Earnings: EarningsServerConfig{Withdrawer: withdrawer},
+		Admin:    AdminConfig{OperatorKeys: []string{operatorHex}},
 	})
 	t.Cleanup(srv.Close)
 
@@ -58,5 +63,12 @@ func TestAdminWalletWithdrawRequiresOperatorAndReturnsNoKey(t *testing.T) {
 	}
 	if strings.Contains(strings.ToLower(answer.Body.String()), "private") || strings.Contains(answer.Body.String(), "operator-token") {
 		t.Fatalf("withdraw response exposed secret material: %s", answer.Body.String())
+	}
+
+	withdrawer.err = errors.New("private signing failure")
+	failed := tokenAdminRequest(srv, http.MethodPost, "/admin/wallet/withdraw", "operator-token",
+		`{"address":"1BoatSLRHtKNngkdXEeobR76b53LETtpyT"}`)
+	if failed.Code != http.StatusBadRequest || strings.Contains(failed.Body.String(), withdrawer.err.Error()) {
+		t.Fatalf("withdraw error leaked internal text: status=%d body=%s", failed.Code, failed.Body.String())
 	}
 }
