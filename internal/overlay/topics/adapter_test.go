@@ -190,6 +190,40 @@ func TestAdapter_PositionOutOfRangeDropped(t *testing.T) {
 	}
 }
 
+func TestAdapter_PureRevocationMarksEmptyRetention(t *testing.T) {
+	a := NewAdapter("tm_test", &mockAnvilTopic{
+		admit: func(_ []byte, _ []anvilov.AdmittedOutput) (*anvilov.AdmittanceInstructions, error) {
+			return &anvilov.AdmittanceInstructions{}, nil
+		},
+	}, &overlay.MetaData{Name: "tm_test"})
+
+	tx, beef := buildTxWithOpReturn(t, []byte("x"))
+	got, err := a.IdentifyAdmissibleOutputs(context.Background(), beef, tx.TxID(), []uint32{4})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if got.CoinsToRetain == nil || len(got.CoinsToRetain) != 0 {
+		t.Fatalf("pure revocation must return a non-nil empty CoinsToRetain, got %#v", got.CoinsToRetain)
+	}
+}
+
+func TestAdapter_NoopKeepsRetentionNil(t *testing.T) {
+	a := NewAdapter("tm_test", &mockAnvilTopic{
+		admit: func(_ []byte, _ []anvilov.AdmittedOutput) (*anvilov.AdmittanceInstructions, error) {
+			return &anvilov.AdmittanceInstructions{}, nil
+		},
+	}, &overlay.MetaData{Name: "tm_test"})
+
+	tx, beef := buildTxWithOpReturn(t, []byte("x"))
+	got, err := a.IdentifyAdmissibleOutputs(context.Background(), beef, tx.TxID(), nil)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if got.CoinsToRetain != nil {
+		t.Fatalf("topic no-op must keep CoinsToRetain nil, got %#v", got.CoinsToRetain)
+	}
+}
+
 func TestAdapter_InnerError(t *testing.T) {
 	innerErr := errors.New("topic-specific failure")
 	a := NewAdapter("tm_test", &mockAnvilTopic{

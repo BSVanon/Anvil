@@ -200,18 +200,6 @@ func (u *UHRPTopicManager) Admit(txData []byte, previousUTXOs []overlay.Admitted
 		return nil, nil
 	}
 
-	// Divergence (flagged, not fixed in this brick): go-overlay-services'
-	// SHIP/SLAP propagation gate (engine.go:697) only checks
-	// OutputsToAdmit and CoinsToRetain, never CoinsRemoved — so a pure
-	// revocation (both empty here) is never re-broadcast by this node to
-	// the rest of the mesh, even though the engine does still correctly
-	// delete the local storage row. The canonical TS engine's own gate
-	// (Engine.ts's propagateSubmission, ~line 1040) additionally checks
-	// `coinsRemoved?.length !== 0`, so canonical DOES re-propagate a pure
-	// revocation. Anvil-side propagation is out of scope for this brick;
-	// each node's own BRC-26 expiry check (uhrp_filter.go's uhrpExpired)
-	// is the practical backstop — an un-propagated revocation still stops
-	// resolving everywhere once its advertised expiry passes.
 	return &overlay.AdmittanceInstructions{
 		OutputsToAdmit: outputsToAdmit,
 		CoinsToRetain:  coinsToRetain,

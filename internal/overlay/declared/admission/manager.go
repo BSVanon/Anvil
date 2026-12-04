@@ -126,6 +126,12 @@ func (m *TopicManager) IdentifyAdmissibleOutputs(
 		instructions.CoinsToRetain = append([]uint32(nil), previousCoins...)
 	} else {
 		instructions.CoinsRemoved = append([]uint32(nil), previousCoins...)
+		if len(previousCoins) != 0 && len(instructions.OutputsToAdmit) == 0 {
+			// The upstream propagation gate distinguishes an empty retention
+			// list from nil. This marks a pure removal as relevant while a
+			// no-op remains nil.
+			instructions.CoinsToRetain = []uint32{}
+		}
 		if m.prepare != nil {
 			removals = make([]*transaction.Outpoint, 0, len(previousCoins))
 			for _, vin := range previousCoins {

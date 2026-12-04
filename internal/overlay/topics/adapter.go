@@ -104,9 +104,17 @@ func (a *Adapter) IdentifyAdmissibleOutputs(
 		return overlay.AdmittanceInstructions{}, nil
 	}
 
+	outputsToAdmit := intsToUint32(inst.OutputsToAdmit, len(tx.Outputs))
+	coinsToRetain := remapPositionsToVins(inst.CoinsToRetain, previousCoins)
+	if len(previousCoins) != 0 && len(outputsToAdmit) == 0 && len(coinsToRetain) == 0 {
+		// A non-nil empty slice is significant to go-overlay-services: its
+		// propagation gate distinguishes it from a nil "nothing happened"
+		// result. The engine records the removed vins during commit.
+		coinsToRetain = []uint32{}
+	}
 	out := overlay.AdmittanceInstructions{
-		OutputsToAdmit: intsToUint32(inst.OutputsToAdmit, len(tx.Outputs)),
-		CoinsToRetain:  remapPositionsToVins(inst.CoinsToRetain, previousCoins),
+		OutputsToAdmit: outputsToAdmit,
+		CoinsToRetain:  coinsToRetain,
 		CoinsRemoved:   remapPositionsToVins(inst.CoinsRemoved, previousCoins),
 	}
 	return out, nil

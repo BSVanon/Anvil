@@ -237,8 +237,11 @@ func TestUHRPEngine_PureRevocationDeletesStorageRow(t *testing.T) {
 	if !ok || revInst == nil || len(revInst.OutputsToAdmit) != 0 {
 		t.Fatalf("expected the revocation to admit no new output, got %+v", revInst)
 	}
-	if len(revInst.CoinsToRetain) != 0 {
-		t.Fatalf("expected a pure revocation to retain zero coins, got CoinsToRetain=%v (pre-fix bug: always retained every previous coin)", revInst.CoinsToRetain)
+	if revInst.CoinsToRetain == nil || len(revInst.CoinsToRetain) != 0 {
+		t.Fatalf("expected a pure revocation to retain a non-nil empty coin list, got CoinsToRetain=%#v", revInst.CoinsToRetain)
+	}
+	if len(revInst.CoinsRemoved) != 1 || revInst.CoinsRemoved[0] != 0 {
+		t.Fatalf("expected the spent vin in CoinsRemoved, got %v", revInst.CoinsRemoved)
 	}
 
 	after, err := eng.Lookup(ctx, &lookup.LookupQuestion{Service: topics.UHRPLookupServiceName, Query: q})

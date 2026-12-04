@@ -88,6 +88,26 @@ func TestTopicManagerMetadataAndSpentInputs(t *testing.T) {
 	}
 }
 
+func TestTopicManager_PureRemovalMarksEmptyRetention(t *testing.T) {
+	declaration := loadDeclaration(t, "tm_test_tagged.json")
+	manager := NewTopicManager(declaration)
+	_, bad := taggedTransactions(t)
+	beef := beefFor(t, bad)
+	instructions, err := manager.IdentifyAdmissibleOutputs(context.Background(), beef, bad.TxID(), []uint32{3, 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(instructions.OutputsToAdmit) != 0 {
+		t.Fatalf("expected pure removal, got admitted outputs %v", instructions.OutputsToAdmit)
+	}
+	if instructions.CoinsToRetain == nil || len(instructions.CoinsToRetain) != 0 {
+		t.Fatalf("expected non-nil empty CoinsToRetain, got %#v", instructions.CoinsToRetain)
+	}
+	if !reflect.DeepEqual(instructions.CoinsRemoved, []uint32{3, 1}) {
+		t.Fatalf("expected removed vins [3 1], got %v", instructions.CoinsRemoved)
+	}
+}
+
 func loadDeclaration(t testing.TB, name string) *declared.Declaration {
 	t.Helper()
 	data, err := os.ReadFile(filepath.Join("..", "testdata", "valid", name))
