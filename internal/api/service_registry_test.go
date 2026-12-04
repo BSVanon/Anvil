@@ -19,6 +19,7 @@ import (
 	"github.com/BSVanon/Anvil/internal/mempool"
 	"github.com/BSVanon/Anvil/internal/messaging"
 	"github.com/BSVanon/Anvil/internal/push"
+	"github.com/BSVanon/Anvil/internal/relay"
 	"github.com/BSVanon/Anvil/internal/txrelay"
 )
 
@@ -87,6 +88,14 @@ var serviceToggles = map[string]func(t *testing.T, s *Server, on bool){
 			hub := push.NewHub(store, push.Options{Window: time.Hour})
 			t.Cleanup(func() { _ = hub.Close() })
 			s.SetPush(hub)
+		}
+	},
+	"owner_relay": func(t *testing.T, s *Server, on bool) {
+		// The route is mounted only with the node wallet's BRC-31 routes.
+		s.SetRelay(nil)
+		s.messageboxBRC31 = on
+		if on {
+			s.SetRelay(relay.New(relay.Options{MaxBodyBytes: 1 << 20, PerOwnerPerMinute: 60}))
 		}
 	},
 	"queues": func(t *testing.T, s *Server, on bool) {

@@ -109,6 +109,7 @@ var brc31BodyRoutes = map[string]brc31BodyRoute{
 	"POST /registerDevice":                brc31JSONRoute(maxPushOwnerBody),
 	"POST /unregisterDevice":              brc31JSONRoute(maxPushOwnerBody),
 	"GET /devices":                        brc31JSONRoute(maxBRC31DefaultBody),
+	"POST /relay/q":                       {route: routeguard.Route{MaxBody: maxRelayBRC31Body, Expansion: brc31BodyExpansion, ReadTimeout: routeguard.JSONReadTimeout}},
 }
 
 func brc31RouteFor(mux *http.ServeMux, r *http.Request) brc31BodyRoute {
@@ -136,7 +137,7 @@ func (s *Server) boundBRC31Body(mux *http.ServeMux, next http.Handler) http.Hand
 			r.ContentLength = -1
 		}
 
-		spec := brc31RouteFor(mux, r)
+		spec := s.relayRouteBound(mux, r, brc31RouteFor(mux, r))
 		if r.ContentLength > spec.route.MaxBody {
 			routeguard.Refuse(w, r)
 			s.writeBRC31BodyError(w, &http.MaxBytesError{Limit: spec.route.MaxBody})

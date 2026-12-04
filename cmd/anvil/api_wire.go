@@ -169,6 +169,7 @@ func (rt *nodeRuntime) wireAPI() {
 	rt.addCleanup(srv.Close)
 	srv.SetQueues(queues)
 	srv.SetPush(pushHub)
+	srv.SetRelay(newOwnerRelay(rt.cfg.Relay))
 	adminPollDone := make(chan struct{})
 	rt.addCleanup(func() { close(adminPollDone) })
 	go func() {

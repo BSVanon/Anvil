@@ -49,6 +49,9 @@ type Options struct {
 	// Timeout is the http.Client's whole-request timeout. Transports and
 	// Dialers ignore it.
 	Timeout time.Duration
+	// MaxResponseHeaderBytes bounds the response headers a transport reads.
+	// Zero keeps net/http's default. Dialers ignore it.
+	MaxResponseHeaderBytes int64
 	// TLSConfig is cloned for TLS connections. Nil uses Go's defaults with
 	// TLS 1.2 as the minimum.
 	TLSConfig *tls.Config

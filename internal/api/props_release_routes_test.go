@@ -18,7 +18,7 @@ func registeredReleaseRoutes(t *testing.T) map[string]struct{} {
 	t.Helper()
 	files := []string{
 		"server.go", "routes.go", "brc31_messagebox.go", "certgate.go", "queue_send.go", "queue_owner.go", "pool_claim.go", "pool_owner.go",
-		"feed_read.go", "feed_owner.go", "push_owner.go",
+		"feed_read.go", "feed_owner.go", "push_owner.go", "relay_owner.go",
 		"../overlay/v3engine/handlers.go", "../overlay/legacyshim/routes.go",
 	}
 	routes := make(map[string]struct{})
@@ -147,6 +147,9 @@ func releaseRouteClasses() map[string]releaseRouteClass {
 	// Web push: device routes take a BRC-31 identity only.
 	add(identityOnly, "/registerDevice", "/unregisterDevice", "/devices",
 		"POST /registerDevice", "POST /unregisterDevice", "GET /devices")
+	// Owner relay: a BRC-31 identity only; payment headers pass through to the
+	// destination and are never checked here.
+	add(identityOnly, "/relay/q", "POST /relay/q")
 
 	add(none, "/submit", "/lookup", "/listTopicManagers", "/listLookupServiceProviders", "/arc-ingest",
 		"/requestSyncResponse", "/requestForeignGASPNode", "OPTIONS /submit", "OPTIONS /lookup",

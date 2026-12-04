@@ -36,6 +36,7 @@ type Config struct {
 	Stats          StatsConfig          `toml:"stats"`
 	Net            NetConfig            `toml:"net"`
 	Capbox         CapboxConfig         `toml:"capbox"`
+	Relay          RelayConfig          `toml:"relay"`
 	Feeds          FeedsConfig          `toml:"feeds"`
 	Push           PushConfig           `toml:"push"`
 	Warnings       []string             `toml:"-"`

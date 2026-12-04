@@ -53,6 +53,9 @@ func parse(data []byte, configPath string, finalizeARC bool) (*Config, error) {
 	if err := finalizeCapbox(&cfg.Capbox); err != nil {
 		return nil, err
 	}
+	if err := finalizeRelay(&cfg.Relay); err != nil {
+		return nil, err
+	}
 	if err := finalizeOperational(cfg); err != nil {
 		return nil, err
 	}
@@ -314,6 +317,7 @@ func defaultConfig() *Config {
 		Capbox:        defaultCapboxConfig(),
 		Feeds:         defaultFeedsConfig(),
 		Push:          defaultPushConfig(),
+		Relay:         defaultRelayConfig(),
 		Upgrade: UpgradeConfig{Discovery: UpgradeDiscoveryHostedThenChain,
 			DiscoveryAddress: DefaultReleaseDiscoveryAddress},
 		ContentSources: ContentSourcesConfig{

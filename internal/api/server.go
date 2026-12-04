@@ -128,6 +128,7 @@ type Server struct {
 	memberGASP           MemberGASPConfig
 	queues               queueSlot // capability queues; see SetQueues
 	push                 pushSlot  // web push; see SetPush
+	relay                relaySlot // owner relay; see SetRelay
 }
 
 // ServerConfig holds all parameters for NewServer.

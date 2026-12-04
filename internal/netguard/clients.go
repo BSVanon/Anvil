@@ -210,6 +210,8 @@ func newTransport(d *Dialer) *http.Transport {
 		TLSHandshakeTimeout:   d.opts.tlsHandshakeTimeout(),
 		ResponseHeaderTimeout: d.opts.responseHeaderTimeout(),
 		ExpectContinueTimeout: time.Second,
+		// Zero keeps net/http's default.
+		MaxResponseHeaderBytes: d.opts.MaxResponseHeaderBytes,
 	}
 	if d.opts.TLSConfig != nil {
 		t.TLSClientConfig = d.opts.TLSConfig.Clone()
