@@ -39,6 +39,7 @@ type Config struct {
 	Relay          RelayConfig          `toml:"relay"`
 	Feeds          FeedsConfig          `toml:"feeds"`
 	Push           PushConfig           `toml:"push"`
+	Storage        StorageConfig        `toml:"storage"`
 	Warnings       []string             `toml:"-"`
 }
 

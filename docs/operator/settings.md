@@ -367,6 +367,59 @@ A request refused before the rate token is taken (every 400, 401, 404, 409,
 homed here, the whole request (`to`, `contentType`, `headers`, size), an
 in-flight slot, the rate token, then the call.
 
+## v3.9.1 storage keys
+
+`[storage]` rents out disk to hold files for anyone who uploads them. Each file
+is kept until its retention ends, then deleted. Files are stored by content
+under `<data_dir>/storage/`, served at `/cdn/{objectID}` by a random object ID,
+and nothing about them crosses the mesh. All keys apply after restart.
+
+The guided install asks "Rent out storage on this server? Files are kept until
+they expire, then deleted." and, on yes, "How much disk may storage use? This
+server has <free> free. Suggested: <half>." An unattended install, or one whose
+`--set` names a storage key, asks nothing.
+
+A `storage.max_bytes` over the data dir's free disk plus the bytes already
+stored is refused while storage is on: at install, by `anvil deploy --set`, by
+`anvil config set` and by `PATCH /admin/settings`. Lowering the cap refuses new
+uploads and never deletes a file before it expires. Stored files and open
+reservations together never pass the cap, and at or under the floor
+(`storage.min_free_bytes`) every upload is refused whatever the cap says.
+
+| Key | Default | Applies | Notes |
+|---|---|---|---|
+| `storage.enabled` | `false` | restart | Serves `POST /quote`, `GET /find`, `GET /list` and `GET /cdn/{objectID}`. Off, they answer `ERR_STORAGE_DISABLED`. |
+| `storage.max_bytes` | `0` | restart | Bytes stored files and open reservations may hold together. Required (above `0`) when storage is enabled. Valid range: `0` through `1125899906842624` (1 PiB), and at most free disk plus stored bytes while enabled. |
+| `storage.min_free_bytes` | `5368709120` (5 GiB) | restart | The floor: free bytes the data dir's disk keeps. At or under it every upload is refused. Valid range: `0` through 1 PiB. |
+| `storage.max_object_bytes` | `1073741824` (1 GiB) | restart | Bytes in one file. Valid range: `1` through 1 PiB. |
+| `storage.min_retention_minutes` | `60` | restart | Shortest retention an upload may ask for. Valid range: `1` through `5256000` (ten years), and at most `storage.max_retention_minutes`. |
+| `storage.max_retention_minutes` | `525600` (one year) | restart | Longest retention an upload may ask for. Valid range: `1` through `5256000`. |
+
+`sudo anvil storage status` reads `GET /admin/storage`: enabled, `max_bytes`,
+used, reserved, free disk, the floor, the largest file, the retention bounds
+and the file count. `sudo anvil storage files` reads `GET /admin/storage/files`,
+every stored file with its uploader, size, type and expiry. `anvil doctor`
+warns with `storage.cap_exceeds_disk` when the cap is more than the disk can
+hold, and with `storage.floor_reached` when free disk less open reservations is
+at or under the floor.
+
+Storage routes answer errors as `{"status":"error","code","description"}`:
+
+| Status | Code | Meaning |
+|---|---|---|
+| 200 (`/quote`), 404 (other routes) | `ERR_STORAGE_DISABLED` | `[storage] enabled` is off on this node |
+| 400 | `ERR_NO_SIZE` | `/quote`: no `fileSize` |
+| 400 | `ERR_NO_RETENTION_PERIOD` | `/quote`: no `retentionPeriod` |
+| 400 | `ERR_INVALID_SIZE` | `/quote`: `fileSize` is not a positive whole number, or is over `storage.max_object_bytes` |
+| 400 | `ERR_INVALID_RETENTION_PERIOD` | `/quote`: `retentionPeriod` is outside the retention bounds |
+| 507 | `ERR_STORAGE_FULL` | `/quote`: the file does not fit under the cap or above the floor now |
+| 401 | `ERR_BRC31_REQUIRED` | `/find` and `/list` need BRC-31 authentication |
+| 400 | `ERR_NO_UHRP_URL` | `/find`: no `uhrpUrl` |
+| 404 | `ERR_NOT_FOUND` | `/find`: no live file with that UHRP URL for this caller; `/cdn`: no such object |
+| 500 | `ERR_FIND` | `/find` failed inside the node |
+| 500 | `ERR_LIST` | `/list` or `/admin/storage/files` failed inside the node |
+| 500 | `ERR_INTERNAL` | `/quote` or `/cdn` failed inside the node |
+
 ### Base edits
 
 Pass `--base` to edit the root-owned TOML:

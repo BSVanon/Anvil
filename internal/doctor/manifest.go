@@ -156,6 +156,8 @@ var manifest = []Definition{
 	check("spv", "spv.invalid", "the proof validator is configured", "warn when invalid proofs were observed", intField("count")),
 	check("spv", "spv.proofs_stored", "the proof store is configured", "ok when the proof count is readable", intField("count")),
 	check("status", "status.warning", "local runtime warnings are observable", "one warn row per current warning; one ok row when none", stringField("item")),
+	check("storage", "storage.cap_exceeds_disk", "storage is enabled", "warn when storage.max_bytes is more than free disk plus stored bytes", intField("max_bytes"), intField("limit_bytes")),
+	check("storage", "storage.floor_reached", "storage is enabled", "warn when free disk less reserved bytes is at or under storage.min_free_bytes", intField("free_bytes"), intField("floor_bytes")),
 	rootCheck("systemd", "systemd.crash_loop", "root-only because systemd is outside daemon authority", stringField("unit")),
 	rootCheck("systemd", "systemd.private_tmp", "root-only because unit inspection is outside daemon authority", stringField("unit")),
 	rootCheck("systemd", "systemd.service_active", "root-only because systemd is outside daemon authority", stringField("unit")),

@@ -126,9 +126,10 @@ type Server struct {
 	admin                *adminState
 	adminMux             *http.ServeMux
 	memberGASP           MemberGASPConfig
-	queues               queueSlot // capability queues; see SetQueues
-	push                 pushSlot  // web push; see SetPush
-	relay                relaySlot // owner relay; see SetRelay
+	queues               queueSlot   // capability queues; see SetQueues
+	push                 pushSlot    // web push; see SetPush
+	relay                relaySlot   // owner relay; see SetRelay
+	storage              storageSlot // storage host; see SetStorage
 }
 
 // ServerConfig holds all parameters for NewServer.

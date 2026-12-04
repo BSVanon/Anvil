@@ -69,6 +69,8 @@ func cmdHelp(args []string) {
 	fmt.Printf("    %ssudo anvil identity import FILE%s               Replace identity + settings\n", cyan, nc)
 	fmt.Printf("    %ssudo anvil box list [-json]%s                   List capability boxes\n", cyan, nc)
 	fmt.Printf("    %ssudo anvil box suspend|resume -box ID|-owner KEY|-pool ID%s  Suspend or resume sends\n", cyan, nc)
+	fmt.Printf("    %ssudo anvil storage status [-json]%s             Storage capacity and use\n", cyan, nc)
+	fmt.Printf("    %ssudo anvil storage files [-json]%s              List stored files\n", cyan, nc)
 	fmt.Println()
 	fmt.Printf("  %s─────────────────────────────────────────────────────%s\n", dim, nc)
 	fmt.Println()

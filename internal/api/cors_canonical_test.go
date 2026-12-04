@@ -119,27 +119,19 @@ func TestCors_AllowsGASPPreflight(t *testing.T) {
 	}
 }
 
-// TestStorageQuoteStub_HandlesCorsAndCanonicalErrorShape pins the
-// v3.0.6 fix that registers POST /quote with the cors middleware so
-// browser preflight from wallet.sendbsv.com succeeds, AND verifies
-// the response body is the canonical-shaped error that
-// @bsv/sdk's StorageUploader.getQuote() interprets as "host
-// unavailable" (StorageUploader.ts:152 — `if (data.status === 'error'
-// || typeof data.quote !== 'number') return null`).
-//
-// Without this stub the wallet's v14 storage-sync push spammed the
-// console with "Resiliency threshold of 1 could not be met: only 0
-// of 1 providers responded with quotes" — observed in production QA
-// 2026-05-26.
-func TestStorageQuoteStub_HandlesCorsAndCanonicalErrorShape(t *testing.T) {
-	srv := &Server{}
-	wrapped := cors(srv.handleStorageQuoteStub)
-	httpsrv := httptest.NewServer(wrapped)
+// TestStorageQuoteDisabled_HandlesCorsAndCanonicalErrorShape replaces the
+// v3.0.6 stub test on purpose: POST /quote is now the storage host's route
+// (storage_routes.go). With storage off it keeps what the stub pinned (the
+// preflight is answered with CORS, and POST answers 200 with a CORS-headed
+// canonical error body, which a client probing several hosts reads as "no
+// quote here"), and the body now carries the code ERR_STORAGE_DISABLED.
+func TestStorageQuoteDisabled_HandlesCorsAndCanonicalErrorShape(t *testing.T) {
+	srv := testServer(t)
+	httpsrv := httptest.NewServer(srv.Handler())
 	t.Cleanup(httpsrv.Close)
 
-	// 1. OPTIONS preflight from wallet.sendbsv.com — must return CORS headers
 	req, _ := http.NewRequest(http.MethodOptions, httpsrv.URL+"/quote", nil)
-	req.Header.Set("Origin", "https://wallet.sendbsv.com")
+	req.Header.Set("Origin", "https://wallet.example")
 	req.Header.Set("Access-Control-Request-Method", "POST")
 	req.Header.Set("Access-Control-Request-Headers", "Content-Type")
 	resp, err := http.DefaultClient.Do(req)
@@ -151,11 +143,10 @@ func TestStorageQuoteStub_HandlesCorsAndCanonicalErrorShape(t *testing.T) {
 	}
 	_ = resp.Body.Close()
 
-	// 2. POST /quote — must return 200 + canonical error JSON
 	postReq, _ := http.NewRequest(http.MethodPost, httpsrv.URL+"/quote",
 		strings.NewReader(`{"fileSize":1024,"retentionPeriod":86400}`))
 	postReq.Header.Set("Content-Type", "application/json")
-	postReq.Header.Set("Origin", "https://wallet.sendbsv.com")
+	postReq.Header.Set("Origin", "https://wallet.example")
 	postResp, err := http.DefaultClient.Do(postReq)
 	if err != nil {
 		t.Fatalf("POST /quote: %v", err)
@@ -169,8 +160,8 @@ func TestStorageQuoteStub_HandlesCorsAndCanonicalErrorShape(t *testing.T) {
 	}
 	body, _ := io.ReadAll(postResp.Body)
 	got := string(body)
-	if !strings.Contains(got, `"status":"error"`) {
-		t.Errorf("POST /quote body should contain canonical error status; got: %s", got)
+	if !strings.Contains(got, `"status":"error"`) || !strings.Contains(got, `"code":"ERR_STORAGE_DISABLED"`) {
+		t.Errorf("POST /quote body should be the canonical error with ERR_STORAGE_DISABLED; got: %s", got)
 	}
 }
 

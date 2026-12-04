@@ -98,21 +98,8 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /data", s.authOrPay(s.handlePostData))
 	s.mux.HandleFunc("OPTIONS /data", cors(func(w http.ResponseWriter, r *http.Request) {}))
 
-	// StorageUploader calls `${host}/quote`
-	// on each configured host to discover storage pricing. Anvil isn't a
-	// canonical storage host yet (no /upload, no retention semantics, no
-	// x402 quote pricing) — but unregistered routes return 404 without
-	// CORS headers, which spams the wallet console with red errors and
-	// leaves StorageUploader's resilience check unable to even reach a
-	// clean "host unavailable" verdict. Returning a CORS-headered
-	// `{status:"error"}` lets StorageUploader.getQuote() return null
-	// cleanly (per StorageUploader.ts:152) and continue with other
-	// hosts.
-	//
-	// Full canonical /quote + /upload support is not implemented; this is a
-	// CORS-clean stub.
-	s.mux.HandleFunc("POST /quote", cors(s.handleStorageQuoteStub))
-	s.mux.HandleFunc("OPTIONS /quote", cors(func(w http.ResponseWriter, r *http.Request) {}))
+	// Storage host: POST /quote and GET /cdn/{objectID}, public (storage_routes.go).
+	s.registerStorageRoutes()
 	s.mux.HandleFunc("POST /overlay/register", s.requireAuth(s.handleOverlayRegister))
 	s.mux.HandleFunc("POST /overlay/deregister", s.requireAuth(s.handleOverlayDeregister))
 

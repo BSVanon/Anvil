@@ -159,6 +159,7 @@ func (s *Server) adminDoctorLocalResults(ctx context.Context) []doctor.Result {
 	}
 	results = append(results, s.adminDoctorHeaderResults()...)
 	results = append(results, s.adminDoctorGoodNeighbourResults()...)
+	results = append(results, s.adminDoctorStorageResults()...)
 	results = append(results, s.adminDoctorWalletResults(ctx)...)
 	results = append(results, s.adminDoctorPaymentResults()...)
 	results = append(results, s.adminDoctorDeclaredReindexResults()...)

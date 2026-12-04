@@ -6,10 +6,6 @@ import (
 	"path/filepath"
 )
 
-func (s *Store) updateOverlay(edit func(string) (string, error)) error {
-	return s.updateOverlayChecked(edit, nil)
-}
-
 func (s *Store) updateOverlayChecked(edit func(string) (string, error), check func(any) error) error {
 	base, _, dataDir, err := s.readBase()
 	if err != nil {

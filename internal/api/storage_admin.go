@@ -1,0 +1,104 @@
+package api
+
+import (
+	"net/http"
+
+	"github.com/BSVanon/Anvil/internal/doctor"
+	"github.com/BSVanon/Anvil/internal/storage"
+)
+
+// storageAdminFile is one GET /admin/storage/files entry: every stored file,
+// expired ones flagged, with the uploader's identity key.
+type storageAdminFile struct {
+	ObjectID   string `json:"object_id"`
+	UhrpURL    string `json:"uhrpUrl"`
+	Size       int64  `json:"size"`
+	MimeType   string `json:"mime_type"`
+	ExpiryTime int64  `json:"expiryTime"`
+	Expired    bool   `json:"expired"`
+	Uploader   string `json:"uploader"`
+	Created    int64  `json:"created"`
+}
+
+// handleAdminStorage answers GET /admin/storage, the capacity read `anvil
+// storage status` prints: the settings, the bytes used and reserved, the
+// free disk and the file count. With storage off it reports the settings and
+// the free disk.
+func (s *Server) handleAdminStorage(w http.ResponseWriter, r *http.Request) {
+	state := s.storageInstalled()
+	if state.store == nil {
+		writeJSON(w, http.StatusOK, storage.StatusWithoutStore(state.opts))
+		return
+	}
+	writeJSON(w, http.StatusOK, state.store.Status())
+}
+
+// handleAdminStorageFiles answers GET /admin/storage/files: every stored file,
+// the list GET /list gives the operator, with expired files included and
+// flagged. truncated reports a list cut at the answer bound.
+func (s *Server) handleAdminStorageFiles(w http.ResponseWriter, r *http.Request) {
+	store := s.storageStore()
+	if store == nil {
+		writeStorageDisabled(w)
+		return
+	}
+	objects, truncated, err := store.List("", true, maxStorageListed)
+	if err != nil {
+		s.storageInternalError(w, "ERR_LIST", "admin list", err)
+		return
+	}
+	now := store.Options().Now()
+	files := make([]storageAdminFile, 0, len(objects))
+	for _, obj := range objects {
+		uhrpURL, err := storageUHRPURL(obj.Hash)
+		if err != nil {
+			s.storageInternalError(w, "ERR_LIST", "admin list", err)
+			return
+		}
+		files = append(files, storageAdminFile{
+			ObjectID: obj.ID, UhrpURL: uhrpURL, Size: obj.Size, MimeType: obj.MimeType,
+			ExpiryTime: obj.Expiry, Expired: obj.Expired(now), Uploader: obj.Uploader, Created: obj.Created,
+		})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"status": "success", "files": files, "truncated": truncated})
+}
+
+// adminDoctorStorageResults are the doctor's two storage checks, run only
+// while storage is on: a cap the disk cannot hold, and free space at the
+// floor (every upload refused).
+func (s *Server) adminDoctorStorageResults() []doctor.Result {
+	store := s.storageStore()
+	if store == nil {
+		return nil
+	}
+	st := store.Status()
+	if st.FreeDisk == nil {
+		return nil
+	}
+	free := *st.FreeDisk
+	freeLeft := max(free-st.Reserved, 0) // free space less what reservations will still write
+	capStatus := doctor.StatusOK
+	if st.CapExceedsDisk() {
+		capStatus = doctor.StatusWarn
+	}
+	floorStatus := doctor.StatusOK
+	if st.FloorReached() {
+		floorStatus = doctor.StatusWarn
+	}
+	return []doctor.Result{
+		{ID: "storage.cap_exceeds_disk", Status: capStatus, Fields: map[string]any{
+			"max_bytes": st.MaxBytes, "limit_bytes": addStorageBytes(free, st.Used),
+		}},
+		{ID: "storage.floor_reached", Status: floorStatus, Fields: map[string]any{
+			"free_bytes": freeLeft, "floor_bytes": st.Floor,
+		}},
+	}
+}
+
+// addStorageBytes adds two non-negative byte counts, saturating.
+func addStorageBytes(a, b int64) int64 {
+	if sum := a + b; sum >= a {
+		return sum
+	}
+	return int64(^uint64(0) >> 1)
+}

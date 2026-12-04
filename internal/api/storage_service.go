@@ -1,0 +1,86 @@
+package api
+
+import (
+	"net/http"
+	"sync/atomic"
+
+	"github.com/BSVanon/Anvil/internal/counters"
+	"github.com/BSVanon/Anvil/internal/storage"
+)
+
+// Storage host (internal/storage): files kept on this node's disk for a
+// retention period, content-addressed and served by random object IDs.
+// Nothing here crosses the mesh.
+//
+// Routes:
+//
+//	POST /quote             public, no login, no payment (storage_routes.go)
+//	GET /cdn/{objectID}     public download with Range requests (storage_routes.go)
+//	GET /find, GET /list    BRC-31, unpaid (storage_find.go)
+//	GET /admin/storage      operator capacity read (storage_admin.go)
+//	GET /admin/storage/files  operator list of every file (storage_admin.go)
+
+// storageState is what SetStorage installs.
+type storageState struct {
+	store  *storage.Store // nil when storage is off
+	opts   storage.Options
+	pricer storage.Pricer
+}
+
+// storageSlot holds the installed storage state.
+type storageSlot struct{ p atomic.Pointer[storageState] }
+
+// storageBytesServed counts content bytes sent by GET /cdn, totals only.
+var storageBytesServed = counters.Register(counters.Spec{
+	Name: "storage_bytes_served", Public: true,
+	Help: "storage content bytes served by GET /cdn downloads",
+})
+
+// SetStorage installs the storage host. A nil store turns the storage routes
+// off: they answer ERR_STORAGE_DISABLED. opts are the configured settings,
+// which GET /admin/storage reports with storage off as well. The caller keeps
+// ownership of the store and closes it after the server stops.
+func (s *Server) SetStorage(store *storage.Store, opts storage.Options) {
+	state := &storageState{store: store, opts: opts, pricer: storage.ZeroPricer{}}
+	if store != nil {
+		state.opts = store.Options()
+	}
+	s.storage.p.Store(state)
+}
+
+// storageInstalled returns the installed state; a server that never had
+// SetStorage called has storage off with no settings.
+func (s *Server) storageInstalled() *storageState {
+	if state := s.storage.p.Load(); state != nil {
+		return state
+	}
+	return &storageState{pricer: storage.ZeroPricer{}}
+}
+
+func (s *Server) storageStore() *storage.Store { return s.storageInstalled().store }
+
+func writeStorageDisabled(w http.ResponseWriter) {
+	writeCodedError(w, http.StatusNotFound, "ERR_STORAGE_DISABLED", "Storage is not enabled on this node.")
+}
+
+func init() {
+	RegisterService(ServiceDef{
+		Name: "storage", Key: "storage.enabled", Public: true,
+		Summary: "storage host: POST /quote, GET /cdn/{objectID} with Range requests, GET /find and GET /list over BRC-31",
+		On:      func(e *FeatureEnv) bool { return e.Srv.storageStore() != nil },
+		Detail: func(e *FeatureEnv) map[string]any {
+			detail := map[string]any{"quote": "POST /quote", "download": "GET /cdn/{objectID}"}
+			if store := e.Srv.storageStore(); store != nil {
+				o := store.Options()
+				detail["max_object_bytes"] = o.MaxObjectBytes
+				detail["min_retention_minutes"] = o.MinRetentionMinutes
+				detail["max_retention_minutes"] = o.MaxRetentionMinutes
+			}
+			if e.Srv.messageboxBRC31 {
+				detail["find"] = "GET /find"
+				detail["list"] = "GET /list"
+			}
+			return detail
+		},
+	})
+}

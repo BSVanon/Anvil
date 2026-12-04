@@ -188,27 +188,5 @@ func (s *Server) serveX402InfoMarkdown(w http.ResponseWriter) {
 	_, _ = w.Write([]byte(x402InfoMarkdown()))
 }
 
-// handleStorageQuoteStub returns a canonical-shaped error so the
-// @bsv/sdk StorageUploader
-// treats Anvil as an unavailable storage provider and continues with
-// other configured hosts. We're not lying about being a storage host
-// — we just return what the StorageUploader interprets as "this host
-// doesn't have quotes right now," same shape `{status:"error"}` it
-// expects per StorageUploader.ts:152.
-//
-// CORS headers are added by the `cors` wrapper at the route
-// registration so cross-origin callers (wallet.sendbsv.com) get a
-// clean preflight + response instead of the 404-without-headers
-// failure that hit production 2026-05-26.
-//
-// Full canonical /quote + /upload implementation (real x402 pricing,
-// retention semantics, BRC storage-host protocol) is a separate
-// roadmap item.
-func (s *Server) handleStorageQuoteStub(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusOK) // canonical shape uses 200 + error in body, not HTTP 4xx
-	_, _ = w.Write([]byte(`{"status":"error","message":"anvil-mesh does not implement canonical StorageUploader /quote yet; use POST /data for envelope upload or configure an actual storage host"}`))
-}
-
 // handleAnvilManifest serves /.well-known/anvil — a machine-readable manifest
 // describing this node's identity, capabilities, and payment options.

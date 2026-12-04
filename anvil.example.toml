@@ -425,6 +425,22 @@ warn_at_percent = 80
 # per_owner_per_minute = 60         # relays one identity makes a minute (1..6000)
 # max_in_flight = 64                # relays in flight node-wide (1..100000); one identity has at most 4; over either, 429 ERR_RELAY_BUSY
 
+# Storage: rent out disk to hold files for anyone who uploads them. Each file
+# is kept until its retention ends, then deleted. Files live in
+# <data_dir>/storage, are served at /cdn/<objectID>, and nothing about them
+# crosses the mesh. Off by default; off, the storage routes answer
+# ERR_STORAGE_DISABLED. A cap over the disk's free space plus the bytes already
+# stored is refused at install, by --set, by anvil config set and by the
+# settings API. Lowering the cap refuses new uploads and never deletes a file
+# before it expires. See docs/operator/settings.md, "v3.9.1 storage keys".
+# [storage]
+# enabled = false                   # true serves /quote, /find, /list and /cdn/<objectID>
+# max_bytes = 0                     # bytes stored files and open reservations may hold; required when enabled
+# min_free_bytes = 5368709120       # the floor: free disk to keep; at or under it every upload is refused (5 GiB)
+# max_object_bytes = 1073741824     # bytes in one file (1 GiB)
+# min_retention_minutes = 60        # shortest retention an upload may ask for
+# max_retention_minutes = 525600    # longest retention an upload may ask for (one year; at most ten years)
+
 # Version tracking for /content: the BRC-159 token chains that start at a set
 # of origins, followed so /content/<origin>?seq=N serves an origin's spend
 # sequence (0 is the origin, N counts every later location including plain

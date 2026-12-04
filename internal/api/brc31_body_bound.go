@@ -110,6 +110,10 @@ var brc31BodyRoutes = map[string]brc31BodyRoute{
 	"POST /unregisterDevice":              brc31JSONRoute(maxPushOwnerBody),
 	"GET /devices":                        brc31JSONRoute(maxBRC31DefaultBody),
 	"POST /relay/q":                       {route: routeguard.Route{MaxBody: maxRelayBRC31Body, Expansion: brc31BodyExpansion, ReadTimeout: routeguard.JSONReadTimeout}},
+	"GET /find":                           brc31JSONRoute(maxBRC31DefaultBody),
+	"GET /list":                           brc31JSONRoute(maxBRC31DefaultBody),
+	"GET /admin/storage":                  brc31JSONRoute(maxBRC31DefaultBody),
+	"GET /admin/storage/files":            brc31JSONRoute(maxBRC31DefaultBody),
 }
 
 func brc31RouteFor(mux *http.ServeMux, r *http.Request) brc31BodyRoute {

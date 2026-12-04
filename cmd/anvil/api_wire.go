@@ -50,6 +50,7 @@ func (rt *nodeRuntime) wireAPI() {
 	trafficConfig := rt.wireTraffic()
 	queues := rt.openQueues()
 	pushHub := rt.openPush()
+	storageStore, storageOptions := rt.openStorage()
 	srv := api.NewServer(api.ServerConfig{
 		Traffic:       trafficConfig,
 		HeaderStore:   headerStore,
@@ -170,6 +171,7 @@ func (rt *nodeRuntime) wireAPI() {
 	srv.SetQueues(queues)
 	srv.SetPush(pushHub)
 	srv.SetRelay(newOwnerRelay(rt.cfg.Relay))
+	srv.SetStorage(storageStore, storageOptions)
 	adminPollDone := make(chan struct{})
 	rt.addCleanup(func() { close(adminPollDone) })
 	go func() {

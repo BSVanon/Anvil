@@ -1,0 +1,162 @@
+package storage
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"math"
+	"os"
+	"path/filepath"
+
+	"github.com/BSVanon/Anvil/internal/config"
+)
+
+// Status is the capacity read GET /admin/storage and `anvil storage status`
+// answer. Byte counts are bytes; FreeDisk is null when the filesystem cannot
+// be inspected.
+type Status struct {
+	Enabled             bool   `json:"enabled"`
+	MaxBytes            int64  `json:"max_bytes"`
+	Used                int64  `json:"used"`
+	Reserved            int64  `json:"reserved"`
+	FreeDisk            *int64 `json:"free_disk"`
+	Floor               int64  `json:"floor"`
+	MaxObject           int64  `json:"max_object"`
+	MinRetentionMinutes int64  `json:"min_retention_minutes"`
+	MaxRetentionMinutes int64  `json:"max_retention_minutes"`
+	FileCount           int    `json:"file_count"`
+}
+
+// Status reads the store's capacity now.
+func (s *Store) Status() Status {
+	s.mu.Lock()
+	s.expireLocked(s.opts.Now())
+	status := statusFor(s.opts)
+	status.Used, status.Reserved, status.FileCount = s.used, s.reserved, s.objects
+	s.mu.Unlock()
+	return status
+}
+
+// StatusWithoutStore is the capacity read for a node whose store is not
+// open (storage disabled): the settings and the free disk, nothing stored.
+func StatusWithoutStore(opts Options) Status {
+	status := statusFor(opts)
+	status.Enabled = false
+	return status
+}
+
+func statusFor(opts Options) Status {
+	status := Status{
+		Enabled: opts.Enabled, MaxBytes: opts.MaxBytes, Floor: opts.MinFreeBytes, MaxObject: opts.MaxObjectBytes,
+		MinRetentionMinutes: opts.MinRetentionMinutes, MaxRetentionMinutes: opts.MaxRetentionMinutes,
+	}
+	if free, err := opts.FreeDisk(); err == nil {
+		status.FreeDisk = &free
+	}
+	return status
+}
+
+// CapExceedsDisk reports that the cap is more than the disk can hold: more
+// than the free space plus what storage already uses.
+func (st Status) CapExceedsDisk() bool {
+	return st.Enabled && st.FreeDisk != nil && st.MaxBytes > addBytes(*st.FreeDisk, st.Used)
+}
+
+// FloorReached reports that free space, less what open reservations will
+// still write, is at or under the floor, so every upload is refused.
+func (st Status) FloorReached() bool {
+	return st.Enabled && st.FreeDisk != nil && *st.FreeDisk-st.Reserved <= st.Floor
+}
+
+// CheckCap refuses an enabled storage cap larger than the free space of the
+// data dir's disk plus the bytes storage already holds there. Install,
+// `config set` and the settings API run it before a cap is written.
+func CheckCap(opts Options) error {
+	if !opts.Enabled {
+		return nil
+	}
+	free, err := opts.FreeDisk()
+	if err != nil {
+		return fmt.Errorf("storage.max_bytes cannot be checked: free disk space is unavailable: %w", err)
+	}
+	stored, err := StoredBytes(opts.Dir)
+	if err != nil {
+		return fmt.Errorf("storage.max_bytes cannot be checked: %w", err)
+	}
+	if limit := addBytes(free, stored); opts.MaxBytes > limit {
+		return fmt.Errorf("storage.max_bytes %s is more than this disk can hold: %s free plus %s already stored (at most %d bytes)",
+			FormatBytes(opts.MaxBytes), FormatBytes(free), FormatBytes(stored), limit)
+	}
+	return nil
+}
+
+// SettingsWriteCheck is the settings-store write check for storage: a write
+// that sets or unsets storage.enabled or storage.max_bytes is refused when
+// the resulting cap fails CheckCap.
+func SettingsWriteCheck(keys []string, effective any) error {
+	touched := false
+	for _, key := range keys {
+		if key == "storage.enabled" || key == "storage.max_bytes" {
+			touched = true
+		}
+	}
+	if !touched {
+		return nil
+	}
+	cfg, ok := effective.(*config.Config)
+	if !ok {
+		return errors.New("storage settings check: unexpected configuration type")
+	}
+	return CheckCap(OptionsFromConfig(cfg))
+}
+
+// StoredBytes is the size of every file under dir's objects directory: the
+// content storage already holds on disk. A missing directory holds 0.
+func StoredBytes(dir string) (int64, error) {
+	var total int64
+	root := filepath.Join(dir, objectsDirName)
+	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
+			return err
+		}
+		if !entry.Type().IsRegular() {
+			return nil
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		total += info.Size()
+		return nil
+	})
+	if err != nil {
+		return 0, fmt.Errorf("measure stored files: %w", err)
+	}
+	return total, nil
+}
+
+// addBytes adds two non-negative byte counts, saturating at the int64 limit.
+func addBytes(a, b int64) int64 {
+	if a > math.MaxInt64-b {
+		return math.MaxInt64
+	}
+	return a + b
+}
+
+// existingAncestor returns path, or its nearest parent that exists, so free
+// space can be read before the data dir is created at install.
+func existingAncestor(path string) string {
+	for {
+		if _, err := os.Stat(path); err == nil {
+			return path
+		}
+		parent := filepath.Dir(path)
+		if parent == path {
+			return path
+		}
+		path = parent
+	}
+}

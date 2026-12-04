@@ -19,6 +19,7 @@ func registeredReleaseRoutes(t *testing.T) map[string]struct{} {
 	files := []string{
 		"server.go", "routes.go", "brc31_messagebox.go", "certgate.go", "queue_send.go", "queue_owner.go", "pool_claim.go", "pool_owner.go",
 		"feed_read.go", "feed_owner.go", "push_owner.go", "relay_owner.go",
+		"storage_routes.go", "storage_find.go",
 		"../overlay/v3engine/handlers.go", "../overlay/legacyshim/routes.go",
 	}
 	routes := make(map[string]struct{})
@@ -99,7 +100,7 @@ func releaseRouteClasses() map[string]releaseRouteClass {
 	identity := releaseRouteClass{operator: true, identity: true, rateLimited: true, bodyBounded: true}
 
 	add(none, "GET /{$}", "GET /.well-known/x402", "GET /.well-known/x402-info",
-		"GET /.well-known/identity", "GET /app/{name}", "GET /explorer", "POST /quote", "OPTIONS /quote", "OPTIONS /data")
+		"GET /.well-known/identity", "GET /app/{name}", "GET /explorer", "OPTIONS /quote", "OPTIONS /data")
 	add(public, "GET /mesh/status", "GET /mesh/nodes", "GET /findHeaderHexForHeight",
 		"GET /findHeaderHexForBlockHash", "GET /getPresentHeight", "GET /getChain", "GET /getInfo",
 		"GET /findChainTipHeaderHex", "GET /findChainTipHashHex", "GET /getHeaders", "GET /chaintracks/v2/network",
@@ -150,6 +151,12 @@ func releaseRouteClasses() map[string]releaseRouteClass {
 	// Owner relay: a BRC-31 identity only; payment headers pass through to the
 	// destination and are never checked here.
 	add(identityOnly, "/relay/q", "POST /relay/q")
+	// Storage host: the quote and the download are public (no login, rate
+	// limited); find and list take a BRC-31 identity only (no token
+	// fallback), and an operator identity sees every file.
+	add(public, "POST /quote", "GET /cdn/{objectID}")
+	add(none, "OPTIONS /cdn/{objectID}")
+	add(identityOnly, "/find", "/list", "GET /find", "GET /list")
 
 	add(none, "/submit", "/lookup", "/listTopicManagers", "/listLookupServiceProviders", "/arc-ingest",
 		"/requestSyncResponse", "/requestForeignGASPNode", "OPTIONS /submit", "OPTIONS /lookup",

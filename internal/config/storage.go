@@ -1,0 +1,67 @@
+package config
+
+import "fmt"
+
+// StorageConfig is the [storage] table: the node rents out disk to hold
+// files for anyone who uploads them, each kept until its retention ends.
+// Files live under <data_dir>/storage and nothing about them crosses the
+// mesh.
+type StorageConfig struct {
+	// Enabled serves the storage routes (/quote, /find, /list, /cdn/{id}).
+	// Default false. Off, they answer ERR_STORAGE_DISABLED.
+	Enabled bool `toml:"enabled"`
+	// MaxBytes caps the bytes stored files and open reservations hold
+	// together. Required (above 0) when storage is enabled. Lowering it
+	// refuses new uploads and never deletes a file before it expires.
+	MaxBytes int64 `toml:"max_bytes"`
+	// MinFreeBytes is the floor: free bytes the data dir's disk must keep.
+	// At or under it uploads are refused whatever MaxBytes says. Default
+	// 5 GiB.
+	MinFreeBytes int64 `toml:"min_free_bytes"`
+	// MaxObjectBytes bounds one file. Default 1 GiB.
+	MaxObjectBytes int64 `toml:"max_object_bytes"`
+	// MinRetentionMinutes and MaxRetentionMinutes bound the retention an
+	// upload may ask for. Defaults 60 and 525600 (one year).
+	MinRetentionMinutes int64 `toml:"min_retention_minutes"`
+	MaxRetentionMinutes int64 `toml:"max_retention_minutes"`
+}
+
+// Storage bounds. maxStorageBytes is 1 PiB, far above any single disk, so
+// the cap is bounded only by the install-time disk check.
+const (
+	maxStorageBytes            = int64(1) << 50
+	maxStorageRetentionMinutes = int64(10 * 365 * 24 * 60)
+)
+
+func defaultStorageConfig() StorageConfig {
+	return StorageConfig{
+		MinFreeBytes: 5 << 30, MaxObjectBytes: 1 << 30,
+		MinRetentionMinutes: 60, MaxRetentionMinutes: 525600,
+	}
+}
+
+func finalizeStorage(c *StorageConfig) error {
+	checks := []struct {
+		key      string
+		value    int64
+		min, max int64
+	}{
+		{"max_bytes", c.MaxBytes, 0, maxStorageBytes},
+		{"min_free_bytes", c.MinFreeBytes, 0, maxStorageBytes},
+		{"max_object_bytes", c.MaxObjectBytes, 1, maxStorageBytes},
+		{"min_retention_minutes", c.MinRetentionMinutes, 1, maxStorageRetentionMinutes},
+		{"max_retention_minutes", c.MaxRetentionMinutes, 1, maxStorageRetentionMinutes},
+	}
+	for _, check := range checks {
+		if check.value < check.min || check.value > check.max {
+			return fmt.Errorf("storage.%s must be from %d through %d, got %d", check.key, check.min, check.max, check.value)
+		}
+	}
+	if c.MinRetentionMinutes > c.MaxRetentionMinutes {
+		return fmt.Errorf("storage.min_retention_minutes must not exceed storage.max_retention_minutes")
+	}
+	if c.Enabled && c.MaxBytes == 0 {
+		return fmt.Errorf("storage.max_bytes must be set when storage.enabled is true")
+	}
+	return nil
+}

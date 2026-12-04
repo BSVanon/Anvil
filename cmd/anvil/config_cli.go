@@ -8,6 +8,7 @@ import (
 
 	"github.com/BSVanon/Anvil/internal/config"
 	"github.com/BSVanon/Anvil/internal/config/settings"
+	"github.com/BSVanon/Anvil/internal/storage"
 )
 
 // cmdConfig exposes the same settings store used by the admin API.
@@ -26,7 +27,7 @@ func cmdConfig(args []string) {
 
 	store := settings.NewStore(*configPath, config.Config{}, func(data []byte) (any, error) {
 		return config.Parse(data)
-	})
+	}).WithWriteCheck(storage.SettingsWriteCheck) // a storage cap the disk cannot hold is refused
 	layer := settings.OverlayLayer
 	if *base {
 		layer = settings.BaseLayer

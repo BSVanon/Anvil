@@ -85,6 +85,10 @@ func cmdDeployGuided(options deployOptions) {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
+	if options, err = askGuidedStorage(deps, options); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
 	if answers.mode == "gateway" {
 		deps.stepTotal = 3
 	}

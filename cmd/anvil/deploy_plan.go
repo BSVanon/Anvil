@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 
 	"github.com/BSVanon/Anvil/internal/config"
+	"github.com/BSVanon/Anvil/internal/storage"
 )
 
 type deployPlan struct {
@@ -33,6 +34,9 @@ func resolveDeployPlan(mode, node, configDir, dataDir, installDir, seedPeer, nod
 	effective, err := config.Parse([]byte(rendered))
 	if err != nil {
 		return deployPlan{}, fmt.Errorf("rendered config is invalid: %w", err)
+	}
+	if err := storage.CheckCap(storage.OptionsFromConfig(effective)); err != nil {
+		return deployPlan{}, err
 	}
 	statusURL, err := statusURLForListen(effective.Node.APIListen)
 	if err != nil {

@@ -45,6 +45,10 @@ func (s *Store) PatchChecked(assignments []Assignment, unsets []string, check fu
 	if len(answers) == 0 {
 		return nil, fmt.Errorf("settings patch is empty")
 	}
+	keys := make([]string, 0, len(answers))
+	for _, answer := range answers {
+		keys = append(keys, answer.Key)
+	}
 	err := s.updateOverlayChecked(func(text string) (string, error) {
 		var err error
 		for _, assignment := range assignments {
@@ -60,7 +64,7 @@ func (s *Store) PatchChecked(assignments []Assignment, unsets []string, check fu
 			}
 		}
 		return text, nil
-	}, check)
+	}, s.keysCheck(keys, check))
 	if err != nil {
 		return nil, err
 	}

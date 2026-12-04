@@ -11,6 +11,7 @@ import (
 	"github.com/BSVanon/Anvil/internal/goodneighbour"
 	"github.com/BSVanon/Anvil/internal/overlay/health"
 	"github.com/BSVanon/Anvil/internal/overlay/v3engine"
+	"github.com/BSVanon/Anvil/internal/storage"
 	"github.com/BSVanon/Anvil/internal/updatepolicy"
 )
 
@@ -21,7 +22,7 @@ func (rt *nodeRuntime) adminConfig() api.AdminConfig {
 	}
 	store := settings.NewStore(rt.configPath, config.Config{}, func(data []byte) (any, error) {
 		return config.Parse(data)
-	})
+	}).WithWriteCheck(storage.SettingsWriteCheck) // a storage cap the disk cannot hold is refused
 	return api.AdminConfig{
 		Settings:              store,
 		SettingsOverlayFile:   filepath.Join(rt.cfg.Node.DataDir, settings.OverlayFileName),

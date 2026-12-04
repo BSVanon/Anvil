@@ -33,9 +33,10 @@ type Answer struct {
 
 // Store provides get, set, unset and show over one base config.
 type Store struct {
-	basePath string
-	schema   any
-	parse    Parser
+	basePath   string
+	schema     any
+	parse      Parser
+	writeCheck WriteCheck // optional; see WithWriteCheck
 }
 
 func NewStore(basePath string, schema any, parser Parser) *Store {
@@ -60,9 +61,9 @@ func (s *Store) SetAssignment(text string, layer Layer) (Answer, error) {
 			return ApplyText(text, assignment)
 		})
 	} else if layer == OverlayLayer {
-		err = s.updateOverlay(func(text string) (string, error) {
+		err = s.updateOverlayChecked(func(text string) (string, error) {
 			return ApplyText(text, assignment)
-		})
+		}, s.keysCheck([]string{assignment.Key}, nil))
 	} else {
 		err = fmt.Errorf("unknown settings layer %q", layer)
 	}
@@ -79,9 +80,9 @@ func (s *Store) Unset(key string, layer Layer) (Answer, error) {
 			return UnsetText(text, key)
 		})
 	} else if layer == OverlayLayer {
-		err = s.updateOverlay(func(text string) (string, error) {
+		err = s.updateOverlayChecked(func(text string) (string, error) {
 			return UnsetText(text, key)
-		})
+		}, s.keysCheck([]string{key}, nil))
 	} else {
 		err = fmt.Errorf("unknown settings layer %q", layer)
 	}
@@ -200,6 +201,9 @@ func (s *Store) UpdateBase(keys []string, edit func(string) (string, error)) err
 				return fmt.Errorf("node.data_dir is tied to the service unit; set it at install with `anvil deploy --set`")
 			}
 			if err := s.validate([]byte(candidate), overlay); err != nil {
+				return err
+			}
+			if err := s.checkBaseWrite(keys, []byte(candidate), overlay); err != nil {
 				return err
 			}
 			info, err := os.Stat(s.basePath)

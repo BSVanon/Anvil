@@ -1,0 +1,84 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+
+	"github.com/BSVanon/Anvil/internal/config"
+	"github.com/BSVanon/Anvil/internal/doctor"
+	"github.com/BSVanon/Anvil/internal/storage"
+)
+
+// doctorStorageChecks prints the Storage section from the same structured
+// results /admin/doctor returns: storage.cap_exceeds_disk and
+// storage.floor_reached. Both are warnings, so they add no failing finding.
+func doctorStorageChecks(cfg *config.Config, apiAvailable bool) int {
+	if !cfg.Storage.Enabled {
+		skip("storage: off")
+		return 0
+	}
+	if !apiAvailable {
+		skip("storage: API not answering")
+		return 0
+	}
+	endpoint := fmt.Sprintf("http://127.0.0.1%s/admin/doctor", normalizePort(cfg.Node.APIListen))
+	response := doctorReportAdminGet(endpoint, cfg.API.AuthToken)
+	if response == nil {
+		skip("storage: operator doctor report unavailable")
+		return 0
+	}
+	structured, _ := response["results"].([]interface{})
+	results := make([]doctor.Result, 0, 2)
+	for _, raw := range structured {
+		encoded, err := json.Marshal(raw)
+		if err != nil {
+			continue
+		}
+		var result doctor.Result
+		if json.Unmarshal(encoded, &result) == nil && result.Section == "storage" {
+			results = append(results, result)
+		}
+	}
+	printStorageDoctorResults(results)
+	return 0
+}
+
+func printStorageDoctorResults(results []doctor.Result) {
+	for _, result := range results {
+		switch result.ID {
+		case "storage.cap_exceeds_disk":
+			switch result.Status {
+			case doctor.StatusWarn:
+				warn("storage cap %s is more than this disk can hold (%s free plus stored); uploads stop at the floor first",
+					doctorStorageBytes(result.Fields["max_bytes"]), doctorStorageBytes(result.Fields["limit_bytes"]))
+			case doctor.StatusOK:
+				pass("storage cap %s fits the disk", doctorStorageBytes(result.Fields["max_bytes"]))
+			default:
+				skip("storage cap: not checked")
+			}
+		case "storage.floor_reached":
+			switch result.Status {
+			case doctor.StatusWarn:
+				warn("free disk %s is at or under the storage floor %s: every upload is refused",
+					doctorStorageBytes(result.Fields["free_bytes"]), doctorStorageBytes(result.Fields["floor_bytes"]))
+			case doctor.StatusOK:
+				pass("free disk %s is above the storage floor %s",
+					doctorStorageBytes(result.Fields["free_bytes"]), doctorStorageBytes(result.Fields["floor_bytes"]))
+			default:
+				skip("storage floor: not checked")
+			}
+		}
+	}
+}
+
+func doctorStorageBytes(raw any) string {
+	switch n := raw.(type) {
+	case float64:
+		return storage.FormatBytes(int64(n))
+	case int64:
+		return storage.FormatBytes(n)
+	case int:
+		return storage.FormatBytes(int64(n))
+	}
+	return "unknown"
+}

@@ -55,6 +55,14 @@ var legacyDoctorRegistrations = buildLegacyDoctorRegistry(map[string][]legacyOut
 	"doctorConfigWarnings":      {r("warn", "config.warnings")},
 	"doctorNetChecks":           {r("pass", netIDs...), r("warn", netIDs...), r("skip", netIDs...)},
 	"doctorGoodNeighbourChecks": {r("skip", "good_neighbour.outbound"), r("skip", "good_neighbour.outbound")},
+	"doctorStorageChecks": {
+		r("skip", "storage.cap_exceeds_disk", "storage.floor_reached"), r("skip", "storage.cap_exceeds_disk", "storage.floor_reached"),
+		r("skip", "storage.cap_exceeds_disk", "storage.floor_reached"),
+	},
+	"printStorageDoctorResults": {
+		r("warn", "storage.cap_exceeds_disk"), r("pass", "storage.cap_exceeds_disk"), r("skip", "storage.cap_exceeds_disk"),
+		r("warn", "storage.floor_reached"), r("pass", "storage.floor_reached"), r("skip", "storage.floor_reached"),
+	},
 	"printGoodNeighbourResults": {
 		r("fail", "good_neighbour.outbound"), r("warn", "good_neighbour.outbound"),
 		r("pass", "good_neighbour.outbound"), r("skip", "good_neighbour.outbound"),

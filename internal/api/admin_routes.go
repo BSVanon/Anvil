@@ -31,6 +31,8 @@ func (s *Server) registerAdminRoutes(register routeRegistrar) {
 	register("GET /admin/boxes", http.HandlerFunc(s.handleAdminBoxes))
 	register("POST /admin/boxes/suspend", http.HandlerFunc(s.handleAdminBoxesSuspend))
 	register("POST /admin/boxes/resume", http.HandlerFunc(s.handleAdminBoxesResume))
+	register("GET /admin/storage", http.HandlerFunc(s.handleAdminStorage))
+	register("GET /admin/storage/files", http.HandlerFunc(s.handleAdminStorageFiles))
 }
 
 func (s *Server) buildAdminMux() *http.ServeMux {

@@ -234,6 +234,10 @@ func cmdDoctor(args []string) {
 	section("Good Neighbour")
 	issues += doctorGoodNeighbourChecks(cfg, apiAvailable)
 
+	// ── Storage ──
+	section("Storage")
+	issues += doctorStorageChecks(cfg, apiAvailable)
+
 	// ── Gateway ──
 	section("Gateway")
 	issues += doctorGatewayChecksWithAPI(cfg, apiURL, liveTXTStatus, livePortBound, apiAvailable)
