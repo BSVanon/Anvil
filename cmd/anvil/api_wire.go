@@ -51,6 +51,10 @@ func (rt *nodeRuntime) wireAPI() {
 	queues := rt.openQueues()
 	pushHub := rt.openPush()
 	storageStore, storageOptions := rt.openStorage()
+	ohttpGateway, err := rt.openOHTTP()
+	if err != nil {
+		log.Fatalf("OHTTP gateway: %v", err)
+	}
 	srv := api.NewServer(api.ServerConfig{
 		Traffic:       trafficConfig,
 		HeaderStore:   headerStore,
@@ -171,6 +175,8 @@ func (rt *nodeRuntime) wireAPI() {
 	srv.SetQueues(queues)
 	srv.SetPush(pushHub)
 	srv.SetRelay(newOwnerRelay(rt.cfg.Relay))
+	srv.SetOHTTP(ohttpGateway, cfg.OHTTP.MaxRequestBytes, cfg.OHTTP.MaxResponseBytes,
+		cfg.OHTTP.MaxInFlight, cfg.OHTTP.SharedLimitFactor)
 	srv.SetStorage(storageStore, storageOptions)
 	adminPollDone := make(chan struct{})
 	rt.addCleanup(func() { close(adminPollDone) })

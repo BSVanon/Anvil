@@ -72,6 +72,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /.well-known/x402", cors(s.handleX402Discovery))
 	s.mux.HandleFunc("GET /.well-known/x402-info", cors(s.handleX402Info))
 	s.mux.HandleFunc("GET /.well-known/anvil", s.openPublic(s.handleAnvilManifest))
+	s.registerOHTTPRoutes()
 	s.mux.HandleFunc("GET /.well-known/identity", cors(s.handleIdentity))
 	s.mux.HandleFunc("GET /app/{name}", cors(s.handleAppRedirect))
 	s.mux.HandleFunc("GET /explorer", cors(func(w http.ResponseWriter, r *http.Request) {

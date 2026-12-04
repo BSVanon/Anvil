@@ -142,12 +142,17 @@ func (s *Server) latestVisibleEnvelope(topic string, isAuthed bool) *envelope.En
 // Zero-value is not usable — use NewRateLimiter.
 type RateLimiter struct {
 	mu         sync.Mutex
-	buckets    map[string]*bucket
+	buckets    map[rateLimiterKey]*bucket
 	rate       int           // tokens per second
 	burst      int           // max tokens (burst capacity)
 	cleanup    time.Duration // how often to evict stale entries
 	trustProxy bool          // if true, honor X-Forwarded-For hop selection
 	trustHops  int           // number of trusted proxy hops when trustProxy is true
+}
+
+type rateLimiterKey struct {
+	value  string
+	factor int
 }
 
 type bucket struct {
@@ -186,7 +191,7 @@ func newRateLimiter(rate, burst int, trustProxy bool, trustHops int) *RateLimite
 		trustHops = 1
 	}
 	rl := &RateLimiter{
-		buckets:    make(map[string]*bucket),
+		buckets:    make(map[rateLimiterKey]*bucket),
 		rate:       rate,
 		burst:      burst,
 		cleanup:    5 * time.Minute,
@@ -204,6 +209,14 @@ func (rl *RateLimiter) Allow(key string) bool { return rl.AllowN(key, 1) }
 // holds n, so a request that fans out into n units of work is limited by the
 // work and not only by the request count.
 func (rl *RateLimiter) AllowN(key string, n int) bool {
+	return rl.allowN(rateLimiterKey{value: key, factor: 1}, n)
+}
+
+func (rl *RateLimiter) allowRequestN(r *http.Request, n int) bool {
+	return rl.allowN(requestRateLimiterKey(r, rl.trustProxy, rl.trustHops), n)
+}
+
+func (rl *RateLimiter) allowN(key rateLimiterKey, n int) bool {
 	rl.mu.Lock()
 	defer rl.mu.Unlock()
 
@@ -212,20 +225,23 @@ func (rl *RateLimiter) AllowN(key string, n int) bool {
 	}
 	need := float64(n)
 	now := time.Now()
+	factor := max(1, key.factor)
+	burst := rl.burst * factor
+	rate := rl.rate * factor
 	b, ok := rl.buckets[key]
 	if !ok {
-		if need > float64(rl.burst) {
+		if need > float64(burst) {
 			return false
 		}
-		rl.buckets[key] = &bucket{tokens: float64(rl.burst) - need, lastSeen: now}
+		rl.buckets[key] = &bucket{tokens: float64(burst) - need, lastSeen: now}
 		return true
 	}
 
 	// Refill tokens based on elapsed time
 	elapsed := now.Sub(b.lastSeen).Seconds()
-	b.tokens += elapsed * float64(rl.rate)
-	if b.tokens > float64(rl.burst) {
-		b.tokens = float64(rl.burst)
+	b.tokens += elapsed * float64(rate)
+	if b.tokens > float64(burst) {
+		b.tokens = float64(burst)
 	}
 	b.lastSeen = now
 
@@ -239,8 +255,7 @@ func (rl *RateLimiter) AllowN(key string, n int) bool {
 // Middleware returns an http.HandlerFunc wrapper that rate-limits by client IP.
 func (rl *RateLimiter) Middleware(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		key := rateLimitKey(clientIP(r, rl.trustProxy, rl.trustHops))
-		if !rl.Allow(key) {
+		if !rl.allowRequestN(r, 1) {
 			w.Header().Set("Retry-After", "1")
 			writeError(w, http.StatusTooManyRequests, "rate limit exceeded")
 			return
@@ -268,9 +283,19 @@ func (rl *RateLimiter) evictLoop() {
 // clientIP extracts a canonical client IP using the configured proxy trust
 // semantics (clientkey.IP, which the overlay route guard shares).
 func clientIP(r *http.Request, trustProxy bool, hops int) string {
+	if !clientkey.HasClientAddress(r) {
+		return clientkey.NoClientAddressLimitKey
+	}
 	return clientkey.IP(r, trustProxy, hops)
 }
 
 // rateLimitKey is the bucket key for ip: ip itself, or the /64 of an IPv6
 // address (clientkey.Key).
 func rateLimitKey(ip string) string { return clientkey.Key(ip) }
+
+func requestRateLimiterKey(r *http.Request, trustProxy bool, hops int) rateLimiterKey {
+	if !clientkey.HasClientAddress(r) {
+		return rateLimiterKey{value: clientkey.NoClientAddressLimitKey, factor: clientkey.SharedLimitFactor(r)}
+	}
+	return rateLimiterKey{value: rateLimitKey(clientIP(r, trustProxy, hops)), factor: 1}
+}

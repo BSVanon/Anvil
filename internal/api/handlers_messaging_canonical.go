@@ -181,7 +181,7 @@ func (s *Server) canonicalSend(w http.ResponseWriter, r *http.Request, caller me
 // batch one token per recipient, a flat send one token.
 func (s *Server) chargeCopies(w http.ResponseWriter, r *http.Request, n int) bool {
 	if s.messageCopyLimiter == nil ||
-		s.messageCopyLimiter.AllowN(rateLimitKey(clientIP(r, s.messageCopyLimiter.trustProxy, s.messageCopyLimiter.trustHops)), n) {
+		s.messageCopyLimiter.allowRequestN(r, n) {
 		return true
 	}
 	w.Header().Set("Retry-After", "1")

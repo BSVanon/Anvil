@@ -429,6 +429,19 @@ warn_at_percent = 80
 # free_node_per_hour = 3600         # free relays for the whole node (1..1000000)
 # per_host_per_minute = 300         # relays to one destination host and port (1..1000000)
 
+# RFC 9458 Oblivious HTTP gateway for this node's own routes. Clients fetch
+# the public key configuration and send encrypted Binary HTTP requests to
+# /.well-known/ohttp-gateway through an independent relay. Private keys live
+# in <data_dir>/ohttp (directory 0700, key file 0600) and never appear in an API response.
+# [ohttp]
+# enabled = true                    # false answers 404 ERR_OHTTP_DISABLED
+# per_minute = 600                  # node-wide encapsulated requests per minute (1..60000)
+# max_request_bytes = 10502144      # outer encrypted body cap (1024..67108864)
+# max_response_bytes = 1048576      # buffered inner response cap (1024..67108864)
+# max_in_flight = 64                # inner handlers in flight node-wide (1..4096)
+# shared_limit_factor = 10          # per-address allowance shared by all inner traffic (1..100)
+# key_grace_minutes = 1440          # previous key remains valid after rotation (1..525600)
+
 # Storage: rent out disk to hold files for anyone who uploads them. Each file
 # is kept until its retention ends, then deleted. Files live in
 # <data_dir>/storage, are served at /cdn/<objectID>, and nothing about them

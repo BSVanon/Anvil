@@ -18,7 +18,7 @@ func registeredReleaseRoutes(t *testing.T) map[string]struct{} {
 	t.Helper()
 	files := []string{
 		"server.go", "routes.go", "brc31_messagebox.go", "certgate.go", "queue_send.go", "queue_owner.go", "pool_claim.go", "pool_owner.go",
-		"feed_read.go", "feed_owner.go", "push_owner.go", "relay_owner.go",
+		"feed_read.go", "feed_owner.go", "push_owner.go", "relay_owner.go", "ohttp.go",
 		"storage_routes.go", "storage_find.go",
 		"../overlay/v3engine/handlers.go", "../overlay/legacyshim/routes.go",
 	}
@@ -100,7 +100,8 @@ func releaseRouteClasses() map[string]releaseRouteClass {
 	identity := releaseRouteClass{operator: true, identity: true, rateLimited: true, bodyBounded: true}
 
 	add(none, "GET /{$}", "GET /.well-known/x402", "GET /.well-known/x402-info",
-		"GET /.well-known/identity", "GET /app/{name}", "GET /explorer", "OPTIONS /quote", "OPTIONS /data")
+		"GET /.well-known/identity", "GET /.well-known/ohttp-gateway", "GET /app/{name}", "GET /explorer", "OPTIONS /.well-known/ohttp-gateway", "OPTIONS /quote", "OPTIONS /data")
+	add(public, "POST /.well-known/ohttp-gateway")
 	add(public, "GET /mesh/status", "GET /mesh/nodes", "GET /findHeaderHexForHeight",
 		"GET /findHeaderHexForBlockHash", "GET /getPresentHeight", "GET /getChain", "GET /getInfo",
 		"GET /findChainTipHeaderHex", "GET /findChainTipHashHex", "GET /getHeaders", "GET /chaintracks/v2/network",

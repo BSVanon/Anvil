@@ -16,6 +16,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/clientkey"
 	"github.com/BSVanon/Anvil/internal/logaddr"
 )
 
@@ -220,11 +221,19 @@ func (l *Logger) Log(r *http.Request, status int, reason Reason) {
 	if logger == nil {
 		logger = slog.Default()
 	}
+	route := r.URL.Path
+	if !clientkey.HasClientAddress(r) {
+		route = "ohttp_inner"
+	}
 	args := []any{
 		"status", status,
 		"reason", string(reason),
-		"route", r.URL.Path,
+		"route", route,
 		"suppressed", suppressed,
+	}
+	if !clientkey.HasClientAddress(r) {
+		logger.Warn("refused request", args...)
+		return
 	}
 	// Client addresses reach the log only through logaddr: nothing at all
 	// under the default log.client_addresses = off.

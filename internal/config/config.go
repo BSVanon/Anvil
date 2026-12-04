@@ -37,6 +37,7 @@ type Config struct {
 	Net            NetConfig            `toml:"net"`
 	Capbox         CapboxConfig         `toml:"capbox"`
 	Relay          RelayConfig          `toml:"relay"`
+	OHTTP          OHTTPConfig          `toml:"ohttp"`
 	Feeds          FeedsConfig          `toml:"feeds"`
 	Push           PushConfig           `toml:"push"`
 	Storage        StorageConfig        `toml:"storage"`

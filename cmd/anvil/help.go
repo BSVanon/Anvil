@@ -71,6 +71,8 @@ func cmdHelp(args []string) {
 	fmt.Printf("    %ssudo anvil box suspend|resume -box ID|-owner KEY|-pool ID%s  Suspend or resume sends\n", cyan, nc)
 	fmt.Printf("    %ssudo anvil storage status [-json]%s             Storage capacity and use\n", cyan, nc)
 	fmt.Printf("    %ssudo anvil storage files [-json]%s              List stored files\n", cyan, nc)
+	fmt.Printf("    %ssudo anvil ohttp status [-json]%s               OHTTP key status\n", cyan, nc)
+	fmt.Printf("    %ssudo anvil ohttp rotate [-json]%s               Rotate the OHTTP gateway key\n", cyan, nc)
 	fmt.Println()
 	fmt.Printf("  %s─────────────────────────────────────────────────────%s\n", dim, nc)
 	fmt.Println()

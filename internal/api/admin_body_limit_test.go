@@ -45,6 +45,7 @@ func TestEveryAdminBodyRouteRejectsOversizeBody(t *testing.T) {
 		{"peer remove", http.MethodDelete, "/admin/peers"},
 		{"peer remove by identity", http.MethodDelete, "/admin/peers/" + strings.Repeat("0", 66)},
 		{"restart", http.MethodPost, "/admin/restart"},
+		{"OHTTP rotate", http.MethodPost, "/admin/ohttp/rotate"},
 		{"transaction put", http.MethodPut, "/admin/tx/" + strings.Repeat("0", 64)},
 		{"transaction batch", http.MethodPost, "/admin/tx"},
 	} {

@@ -59,6 +59,9 @@ func parse(data []byte, configPath string, finalizeARC bool) (*Config, error) {
 	if err := finalizeRelay(&cfg.Relay); err != nil {
 		return nil, err
 	}
+	if err := finalizeOHTTP(&cfg.OHTTP); err != nil {
+		return nil, err
+	}
 	if err := finalizeOperational(cfg); err != nil {
 		return nil, err
 	}
@@ -321,6 +324,7 @@ func defaultConfig() *Config {
 		Feeds:         defaultFeedsConfig(),
 		Push:          defaultPushConfig(),
 		Relay:         defaultRelayConfig(),
+		OHTTP:         defaultOHTTPConfig(),
 		Storage:       defaultStorageConfig(),
 		Upgrade: UpgradeConfig{Discovery: UpgradeDiscoveryHostedThenChain,
 			DiscoveryAddress: DefaultReleaseDiscoveryAddress},

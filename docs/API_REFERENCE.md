@@ -839,7 +839,8 @@ bounded labels.
 
 Applicability is also closed: gateway-only rows (all `gateway.*` except
 `gateway.enabled` and `gateway.mode`, plus `dns.resolution`) are `not_applicable`
-on a standard node; wallet rows and the `wallet`/`invoices` directory rows are
+on a standard node; `ohttp.key_unreadable` is `not_applicable` when OHTTP is
+disabled; wallet rows and the `wallet`/`invoices` directory rows are
 `not_applicable` when no wallet runs; payment rows are `not_configured` when no
 route is priced; member-sync rows are `not_applicable` without named peers;
 the three scoped-content detail rows are `not_applicable` outside `scoped`
@@ -923,6 +924,7 @@ unchanged.
 | `net.onion_endpoints` | configuration is loaded | `unreachable:integer` | warn when a .onion endpoint is configured with no proxy to reach it; unreachable counts those endpoints |
 | `net.proxy_answering` | a proxy mode uses a configured proxy | `answering:boolean` | warn when the proxy does not answer a SOCKS5 greeting |
 | `net.proxy_mode` | configuration is loaded | `mode:string{off,onion,all}`, `proxy_set:boolean` | warn when onion has no proxy, or a proxy is set while the mode is off |
+| `ohttp.key_unreadable` | OHTTP is enabled | — | fail when the key file cannot be read or decoded |
 | `overlay.declared_quota` | at least one declared topic is loaded | `topic:string` | warn for each topic whose stored bytes are at or over overlay.topic_max_bytes; unavailable for a topic with no stored-size count |
 | `overlay.declared_reindex` | at least one declared topic is loaded | `topic:string` | warn for each topic that needs reindexing |
 | `overlay.lookup_notify` | overlay runtime state is available | `count:integer` | warn for recent errors; fail when sustained |

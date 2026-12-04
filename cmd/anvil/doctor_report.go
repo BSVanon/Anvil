@@ -17,6 +17,7 @@ import (
 	"github.com/BSVanon/Anvil/internal/doctor"
 	"github.com/BSVanon/Anvil/internal/gateway"
 	"github.com/BSVanon/Anvil/internal/netguard"
+	"github.com/BSVanon/Anvil/internal/ohttpgateway"
 	"github.com/BSVanon/Anvil/internal/overlay/declared/operations"
 	"github.com/BSVanon/Anvil/internal/overlay/v3engine"
 	anvilversion "github.com/BSVanon/Anvil/internal/version"
@@ -80,11 +81,11 @@ func baseDoctorInputs(cfg *config.Config) doctor.Inputs {
 }
 
 func doctorConfigResults(cfg *config.Config) []doctor.Result {
+	results := []doctor.Result{doctorOHTTPKeyResult(cfg)}
 	state := operations.List(filepath.Join(cfg.Node.DataDir, "topics"), v3engine.ReservedTopicNames())
 	if len(state.Refused) == 0 {
-		return []doctor.Result{{ID: "config.declared_topic", Status: doctor.StatusOK, Summary: "declared topics are valid"}}
+		return append(results, doctor.Result{ID: "config.declared_topic", Status: doctor.StatusOK, Summary: "declared topics are valid"})
 	}
-	results := make([]doctor.Result, 0, len(state.Refused))
 	for _, refused := range state.Refused {
 		results = append(results, doctor.Result{
 			ID: "config.declared_topic", Status: doctor.StatusFail, Summary: "a declared topic was refused",
@@ -92,6 +93,16 @@ func doctorConfigResults(cfg *config.Config) []doctor.Result {
 		})
 	}
 	return results
+}
+
+func doctorOHTTPKeyResult(cfg *config.Config) doctor.Result {
+	if !cfg.OHTTP.Enabled {
+		return doctor.Result{ID: "ohttp.key_unreadable", Status: doctor.StatusSkipped, Code: doctor.CodeNotApplicable}
+	}
+	if err := ohttpgateway.CheckKeyFile(filepath.Join(cfg.Node.DataDir, "ohttp")); err != nil {
+		return doctor.Result{ID: "ohttp.key_unreadable", Status: doctor.StatusFail, Summary: "OHTTP key file cannot be read or decoded"}
+	}
+	return doctor.Result{ID: "ohttp.key_unreadable", Status: doctor.StatusOK, Summary: "OHTTP key file is readable"}
 }
 
 func cliDoctorInputs(cfg *config.Config) doctor.Inputs {

@@ -33,6 +33,8 @@ func (s *Server) registerAdminRoutes(register routeRegistrar) {
 	register("POST /admin/boxes/resume", http.HandlerFunc(s.handleAdminBoxesResume))
 	register("GET /admin/storage", http.HandlerFunc(s.handleAdminStorage))
 	register("GET /admin/storage/files", http.HandlerFunc(s.handleAdminStorageFiles))
+	register("GET /admin/ohttp", http.HandlerFunc(s.handleAdminOHTTP))
+	register("POST /admin/ohttp/rotate", http.HandlerFunc(s.handleAdminOHTTPRotate))
 }
 
 func (s *Server) buildAdminMux() *http.ServeMux {

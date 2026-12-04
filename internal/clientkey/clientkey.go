@@ -6,11 +6,54 @@
 package clientkey
 
 import (
+	"context"
 	"net"
 	"net/http"
 	"net/netip"
 	"strings"
 )
+
+type withoutClientAddressKey struct{}
+type sharedLimitFactorKey struct{}
+
+// NoClientAddressLimitKey is the reserved bucket key for requests without a
+// real client address. A NUL cannot occur in a network address, so the shared
+// bucket cannot collide with a real client's key.
+const NoClientAddressLimitKey = "\x00no-client-address"
+
+// WithoutClientAddress marks an in-process request that has no originating
+// client address. RemoteAddr can still hold a fixed non-routable sentinel for
+// compatibility, but admission charges the reserved shared key rather than
+// treating that sentinel as a real client's address.
+func WithoutClientAddress(r *http.Request) *http.Request {
+	return r.WithContext(context.WithValue(r.Context(), withoutClientAddressKey{}, true))
+}
+
+// HasClientAddress reports whether address-keyed admission may use the
+// request's peer address.
+func HasClientAddress(r *http.Request) bool {
+	without, _ := r.Context().Value(withoutClientAddressKey{}).(bool)
+	return !without
+}
+
+// WithSharedLimitFactor records how many ordinary clients' allowance a shared
+// no-address bucket receives. It has no effect while HasClientAddress is true.
+func WithSharedLimitFactor(r *http.Request, factor int) *http.Request {
+	if factor < 1 {
+		factor = 1
+	}
+	return r.WithContext(context.WithValue(r.Context(), sharedLimitFactorKey{}, factor))
+}
+
+// SharedLimitFactor returns the configured multiplier for a no-address
+// request. Requests not carrying one get one ordinary client's allowance.
+func SharedLimitFactor(r *http.Request) int {
+	factor, _ := r.Context().Value(sharedLimitFactorKey{}).(int)
+	if factor < 1 {
+		return 1
+	}
+	return factor
+}
 
 // IP extracts a canonical client IP using the configured proxy trust
 // semantics. Local reverse proxies are trusted for their rightmost XFF entry

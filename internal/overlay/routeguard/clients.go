@@ -120,10 +120,14 @@ func (g *Guard) TrustProxy(trust bool, hops int) {
 }
 
 // ClientKey returns the key of r's client as route admission computes it,
-// with the given trust_proxy settings, or false when r's chosen address is
+// with the given trust_proxy settings. A request without a real address uses
+// the reserved shared key. It returns false only when r's chosen address is
 // the TCP peer address itself and may stand for many clients
 // (clientkey.Shared). It is the rule keyOf applies, without its warnings.
 func ClientKey(r *http.Request, trustProxy bool, trustHops int) (string, bool) {
+	if !clientkey.HasClientAddress(r) {
+		return clientkey.NoClientAddressLimitKey, true
+	}
 	ip := clientkey.IP(r, trustProxy, trustHops)
 	if ip == clientkey.Peer(r) && clientkey.Shared(ip) {
 		return "", false
@@ -170,8 +174,9 @@ func (s *clientSet) keyOf(r *http.Request) (string, bool) {
 	return key, true
 }
 
-// ref returns r's client with a reference taken, or nil when r's address may
-// stand for many clients.
+// ref returns r's client with a reference taken, including the expanded shared
+// client for a request without a real address, or nil when a real peer address
+// may stand for many clients.
 func (s *clientSet) ref(r *http.Request) *client {
 	key, ok := s.keyOf(r)
 	if !ok {
@@ -181,9 +186,14 @@ func (s *clientSet) ref(r *http.Request) *client {
 	defer s.mu.Unlock()
 	c := s.byKey[key]
 	if c == nil {
-		c = &client{key: key, mem: semaphore.NewWeighted(s.mem), cap: s.mem}
+		factor := 1
+		if !clientkey.HasClientAddress(r) {
+			factor = clientkey.SharedLimitFactor(r)
+		}
+		memCap := s.mem * int64(factor)
+		c = &client{key: key, mem: semaphore.NewWeighted(memCap), cap: memCap}
 		for i, n := range s.slots {
-			c.slot[i] = semaphore.NewWeighted(n)
+			c.slot[i] = semaphore.NewWeighted(n * int64(factor))
 		}
 		s.byKey[key] = c
 	}
@@ -218,7 +228,7 @@ func (s *clientSet) size() int {
 // takeClientRead finds r's client (keyOf) and, when r declares a body, takes
 // that client's read-permit share: ErrBusy, with r's body refused unread
 // (refuse), when the client holds ClientReadPermits already. own reports
-// whether a share was taken, false for an empty body or an address that may
+// whether a share was taken, false for an empty body or a real address that may
 // stand for many clients, which is still returned (with a reference taken)
 // so Begin can bind the ticket to it. The caller takes the guard's own read
 // permit next, the same order as every other slot (slots.go), and must give

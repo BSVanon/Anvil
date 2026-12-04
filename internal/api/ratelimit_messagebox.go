@@ -12,8 +12,7 @@ func messageboxRateLimit(rl *RateLimiter, next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		key := rateLimitKey(clientIP(r, rl.trustProxy, rl.trustHops))
-		if !rl.Allow(key) {
+		if !rl.allowRequestN(r, 1) {
 			w.Header().Set("Retry-After", "1")
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusTooManyRequests)

@@ -126,9 +126,15 @@ type Server struct {
 	admin                *adminState
 	adminMux             *http.ServeMux
 	memberGASP           MemberGASPConfig
-	queues               queueSlot   // capability queues; see SetQueues
-	push                 pushSlot    // web push; see SetPush
-	relay                relaySlot   // owner relay; see SetRelay
+	queues               queueSlot // capability queues; see SetQueues
+	push                 pushSlot  // web push; see SetPush
+	relay                relaySlot // owner relay; see SetRelay
+	ohttp                ohttpSlot // RFC 9458 gateway; see SetOHTTP
+	ohttpMaxRequest      int
+	ohttpMaxResponse     int
+	ohttpInFlight        chan struct{}
+	ohttpSharedFactor    int
+	ohttpDeadline        time.Duration
 	storage              storageSlot // storage host; see SetStorage
 }
 
@@ -385,14 +391,4 @@ func (s *Server) NotifyEnvelope(env *envelope.Envelope) {
 func (s *Server) NotifyMessage(msg *messaging.StoredMessage) {
 	s.msgHub.notifyStored(msg)
 	s.pushMessageArrival(msg)
-}
-func (s *Server) Mux() *http.ServeMux { return s.mux }
-
-func (s *Server) RequireAuth(next http.HandlerFunc) http.HandlerFunc {
-	return s.requireAuth(next)
-}
-
-// CorsWrap adds CORS headers to a handler. Exported for use by overlay engine.
-func (s *Server) CorsWrap(next http.HandlerFunc) http.HandlerFunc {
-	return cors(next)
 }

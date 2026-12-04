@@ -376,6 +376,55 @@ in-flight slot, the rate token, the destination host limit, the free hourly
 allowances, then the call. A request that does not reach the call spends no
 free allowance.
 
+## v3.9.1 OHTTP gateway keys
+
+`[ohttp]` controls the RFC 9458 gateway at
+`/.well-known/ohttp-gateway`. `GET` returns the current public configuration as
+`application/ohttp-keys`; `POST` accepts `message/ohttp-req` and returns
+`message/ohttp-res`. The decrypted Binary HTTP request runs through the normal
+route chain in-process with no originating client address. It may target only
+this node, cannot target the gateway recursively, and cannot stream. The
+gateway buffers the response under the configured cap.
+
+The private key directory is generated with mode `0700` under
+`<data_dir>/ohttp`, and its key file has mode `0600`.
+`anvil ohttp rotate` rotates it through the operator API. `anvil ohttp status`
+shows only key IDs and the previous key's grace end; no route or command
+returns private key material. The gateway has no replay store: the normal
+payment verifier rejects a replayed payment, while an unpaid queue send can be
+delivered more than once.
+
+| Key | Default | Applies | Notes |
+|---|---|---|---|
+| `ohttp.enabled` | `true` | restart | Serves key discovery and encapsulated requests. Off, both methods answer 404 `ERR_OHTTP_DISABLED`. |
+| `ohttp.per_minute` | `600` | restart | Node-wide OHTTP request bucket. Valid range: `1` through `60000`. |
+| `ohttp.max_request_bytes` | `10502144` | restart | Outer encrypted request cap: the 10 MiB largest JSON route bound plus 16 KiB. Valid range: `1024` through `67108864`. |
+| `ohttp.max_response_bytes` | `1048576` | restart | Largest buffered inner response. Valid range: `1024` through `67108864`. |
+| `ohttp.max_in_flight` | `64` | restart | Inner handlers allowed to remain in flight node-wide, including handlers that outlive the gateway deadline. Valid range: `1` through `4096`. |
+| `ohttp.shared_limit_factor` | `10` | restart | Multiplier for the shared per-address allowance charged by all OHTTP inner traffic. Valid range: `1` through `100`. |
+| `ohttp.key_grace_minutes` | `1440` | restart | Time the previous configuration keeps decrypting after rotation. Valid range: `1` through `525600`. |
+
+Outer failures have fixed responses and never echo encrypted input. Inner
+policy errors are encrypted in the OHTTP response.
+
+| Status | Code | Meaning |
+|---|---|---|
+| 404 | `ERR_OHTTP_DISABLED` | the gateway is off |
+| 415 | `ERR_OHTTP_CONTENT_TYPE` | the outer media type is not exactly `message/ohttp-req` |
+| 413 | `ERR_OHTTP_REQUEST_TOO_LARGE` | the outer body exceeds `ohttp.max_request_bytes` |
+| 429 | `ERR_OHTTP_RATE_LIMITED` | the node-wide bucket is empty |
+| 422 | `https://iana.org/assignments/http-problem-types#ohttp-key` | the key ID is not current or in its grace window; refetch the key configuration |
+| 400 | `ERR_OHTTP_DECRYPT_FAILED` | the encrypted request is malformed or cannot be decrypted |
+| 400 | `ERR_OHTTP_INVALID_REQUEST` | the decrypted bytes are not a valid Binary HTTP request |
+| 400 | `ERR_OHTTP_TARGET_REFUSED` | the encrypted target is another host or the gateway itself |
+| 400 | `ERR_OHTTP_STREAM_REFUSED` | the request asks for SSE, or the handler streams or flushes |
+| 503 | `ERR_OHTTP_BUSY` | all `ohttp.max_in_flight` inner-handler slots are occupied |
+| 502 | `ERR_OHTTP_RESPONSE_TOO_LARGE` | the inner response exceeds `ohttp.max_response_bytes` |
+| 504 | `ERR_OHTTP_DEADLINE` | the inner handler did not finish before the fixed gateway deadline |
+| 500 | `ERR_OHTTP_INNER_FAILED` | the inner handler failed |
+| 500 | `ERR_OHTTP_RESPONSE_FAILED` | the encrypted response could not be constructed |
+| 500 | `ERR_OHTTP_ROTATION_FAILED` | the operator-triggered key rotation could not be persisted |
+
 ## v3.9.1 storage keys
 
 `[storage]` rents out disk to hold files for anyone who uploads them. Each file

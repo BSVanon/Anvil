@@ -94,7 +94,7 @@ func (s *Server) tipCredential(handler, gated http.HandlerFunc) http.HandlerFunc
 			gated(w, r)
 			return
 		}
-		if !h.limiter.Allow(rateLimitKey(clientIP(r, h.limiter.trustProxy, h.limiter.trustHops))) {
+		if !h.limiter.allowRequestN(r, 1) {
 			gated(w, r)
 			return
 		}

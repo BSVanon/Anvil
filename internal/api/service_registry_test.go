@@ -18,6 +18,7 @@ import (
 	"github.com/BSVanon/Anvil/internal/envelope"
 	"github.com/BSVanon/Anvil/internal/mempool"
 	"github.com/BSVanon/Anvil/internal/messaging"
+	"github.com/BSVanon/Anvil/internal/ohttpgateway"
 	"github.com/BSVanon/Anvil/internal/push"
 	"github.com/BSVanon/Anvil/internal/relay"
 	"github.com/BSVanon/Anvil/internal/txrelay"
@@ -103,6 +104,16 @@ var serviceToggles = map[string]func(t *testing.T, s *Server, on bool){
 		if on {
 			s.msgStore = newQueueTestMsgStore(t)
 			s.SetQueues(newQueueTestStore(t, capbox.Options{}))
+		}
+	},
+	"ohttp_gateway": func(t *testing.T, s *Server, on bool) {
+		s.SetOHTTP(nil, 1<<20, 1<<20, 64, 10)
+		if on {
+			gateway, err := ohttpgateway.Open(t.TempDir(), ohttpgateway.Options{Grace: time.Hour, PerMinute: 600})
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.SetOHTTP(gateway, 1<<20, 1<<20, 64, 10)
 		}
 	},
 }

@@ -59,6 +59,9 @@ func dispatch(args []string) bool {
 	case "storage":
 		cmdStorage(args[1:])
 		return true
+	case "ohttp":
+		cmdOHTTP(args[1:])
+		return true
 	case "version", "--version", "-v":
 		// Minimal output so diagnostics.BinaryVersion() can parse the
 		// on-disk binary's version without starting the full node.

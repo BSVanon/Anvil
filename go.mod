@@ -9,6 +9,8 @@ require (
 	github.com/bsv-blockchain/go-overlay-services v1.3.1
 	github.com/bsv-blockchain/go-sdk v1.7.10
 	github.com/bsv-blockchain/go-wallet-toolbox v0.192.2
+	github.com/chris-wood/ohttp-go v0.0.0-20261007180712-07895fd0de0d
+	github.com/cloudflare/circl v1.6.5
 	github.com/klauspost/compress v1.20.5
 	github.com/libsv/go-p2p v0.3.3
 	github.com/syndtr/goleveldb v1.0.0

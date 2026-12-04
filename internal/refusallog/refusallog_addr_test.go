@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/clientkey"
 	"github.com/BSVanon/Anvil/internal/logaddr"
 )
 
@@ -22,6 +23,30 @@ func TestLog_DefaultLogsNoClientAddress(t *testing.T) {
 	}
 	if attrs["reason"] != string(ReasonBusy) || attrs["route"] != "/submit" {
 		t.Errorf("refusal line lost its reason/route: %v", attrs)
+	}
+}
+
+func TestLog_NoAddressRequestUsesFixedRouteAndNoRemoteAddress(t *testing.T) {
+	logaddr.SetMode(logaddr.Full)
+	t.Cleanup(func() { logaddr.SetMode(logaddr.Off) })
+	logger, recs := captureLogger()
+	l := New(time.Minute, logger)
+	request := testRequest("192.0.2.1:0", nil)
+	request.URL.Path = "/private/inner/path"
+	request = clientkey.WithoutClientAddress(request)
+	l.Log(request, http.StatusServiceUnavailable, ReasonBusy)
+
+	attrs := attrMap((*recs)[0])
+	if attrs["route"] != "ohttp_inner" {
+		t.Fatalf("route = %q, want fixed OHTTP label", attrs["route"])
+	}
+	if _, ok := attrs["remote_addr"]; ok {
+		t.Fatalf("no-address refusal logged sentinel: %v", attrs)
+	}
+	for _, value := range attrs {
+		if value == "/private/inner/path" || value == "192.0.2.1:0" {
+			t.Fatalf("no-address refusal leaked inner request data: %v", attrs)
+		}
 	}
 }
 
