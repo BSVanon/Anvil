@@ -343,6 +343,10 @@ destination and the body are never logged, and the counters
 | `relay.max_body_bytes` | `1048576` (1 MiB) | restart | Largest body one relay forwards; the default is the queue send body cap and is also the ceiling. Valid range: `1` through `1048576`. |
 | `relay.per_owner_per_minute` | `60` | restart | Relays one identity may make a minute. Valid range: `1` through `6000`. |
 | `relay.max_in_flight` | `64` | restart | Relays in flight node-wide. One identity has at most 4 in flight. Over either, the route answers 429 `ERR_RELAY_BUSY` and spends no rate token. Valid range: `1` through `100000`. |
+| `relay.free_per_address_per_hour` | `120` | restart | Free relays from one client address in an hour. IPv6 addresses are grouped by /64. Valid range: `1` through `1000000`. |
+| `relay.free_per_identity_per_hour` | `120` | restart | Free relays from one identity in an hour. Valid range: `1` through `1000000`. |
+| `relay.free_node_per_hour` | `3600` | restart | Free relays for the whole node in an hour, the backstop against rotating identities or addresses. Valid range: `1` through `1000000`. |
+| `relay.per_host_per_minute` | `300` | restart | Relays to one destination host and port in a minute. Valid range: `1` through `1000000`. |
 
 Refusals are fixed codes that never echo the destination:
 
@@ -353,19 +357,24 @@ Refusals are fixed codes that never echo the destination:
 | 400 | `ERR_RELAY_BAD_REQUEST` | `contentType` is not a media type or holds a control character, or two `headers` names differ only in case |
 | 400 | `ERR_INVALID_RELAY_BODY` | the request body is not the relay JSON or its `body` is not base64 |
 | 401 | `ERR_BRC31_REQUIRED` | the request is not BRC-31 authenticated |
+| 403 | `ERR_RELAY_NOT_ADMITTED` | the identity does not meet the operator's member-certificate requirement |
+| 403 | `ERR_OWNER_SUSPENDED` | the operator suspended the identity |
 | 404 | `ERR_RELAY_DISABLED` | `relay.enabled` is off |
-| 409 | `ERR_OWNER_NOT_HOMED` | the owner's messagebox is homed on another node |
 | 413 | `ERR_RELAY_BODY_TOO_LARGE` | the decoded body exceeds `relay.max_body_bytes` |
 | 429 | `ERR_RELAY_BUSY` | the identity has 4 relays in flight, or the node has `relay.max_in_flight`; see `Retry-After` |
 | 429 | `ERR_RELAY_RATE_LIMITED` | the identity reached `relay.per_owner_per_minute`; see `Retry-After` |
+| 429 | `ERR_RELAY_HOST_BUSY` | the destination host and port reached `relay.per_host_per_minute`; see `Retry-After` |
+| 429 | `ERR_RELAY_ALLOWANCE_SPENT` | a free hourly address, identity or node allowance is spent; see `Retry-After` |
 | 502 | `ERR_RELAY_REDIRECT` | the destination answered with a redirect, which is not followed |
 | 502 | `ERR_RELAY_RESPONSE_TOO_LARGE` | the destination's answer body exceeds 64 KiB or its passed-through answer headers exceed 8 KiB |
 | 502 | `ERR_RELAY_UNREACHABLE` | any other failure once `to` parsed: a name that does not resolve or resolves to a private address, a refused or timed-out connection, a TLS failure, a 1xx answer, a read error or the relay's 30 second deadline |
 
-A request refused before the rate token is taken (every 400, 401, 404, 409,
+A request refused before the rate token is taken (every 400, 401, 403, 404,
 413 and the busy 429) costs no token. The checks run in this order: BRC-31,
-homed here, the whole request (`to`, `contentType`, `headers`, size), an
-in-flight slot, the rate token, then the call.
+admission, the whole request (`to`, `contentType`, `headers`, size), an
+in-flight slot, the rate token, the destination host limit, the free hourly
+allowances, then the call. A request that does not reach the call spends no
+free allowance.
 
 ## v3.9.1 storage keys
 

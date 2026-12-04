@@ -28,6 +28,10 @@ func (s *Store) SuspendOwner(owner string) error { return s.setOwnerSuspended(ow
 // ResumeOwner lifts an owner suspension.
 func (s *Store) ResumeOwner(owner string) error { return s.setOwnerSuspended(owner, false) }
 
+// OwnerSuspended reports whether the operator has suspended owner. It reads
+// only the suspension marker and does not expose any box data.
+func (s *Store) OwnerSuspended(owner string) bool { return s.has(suspendOwnerKey(owner)) }
+
 func (s *Store) setBoxSuspended(id string, suspended bool) error {
 	if !validID(id) {
 		return ErrNotFound

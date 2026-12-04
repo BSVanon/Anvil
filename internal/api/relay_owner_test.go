@@ -262,15 +262,17 @@ func TestRelayRefusals(t *testing.T) {
 			t.Fatalf("unauthenticated relay = %d, destination calls %d", resp.StatusCode, stub.count())
 		}
 	})
-	t.Run("owner homed elsewhere", func(t *testing.T) {
+	t.Run("owner homed elsewhere relays", func(t *testing.T) {
 		stub := newRelayStub(t, relayReply(200, nil, ""))
 		_, ts := newRelayServer(t, relay.Options{}, func(*messaging.Store, string) MessagingPolicy {
 			return MessagingPolicy{Home: stubHomeResolverAPI{state: messaging.Elsewhere}}
 		})
 		_, _, owner := newKeyWallet(t)
-		authRelay(t, owner, ts.URL, relayTestDestination, "x", nil).codeIs(t, http.StatusConflict, "ERR_OWNER_NOT_HOMED")
-		if stub.count() != 0 {
-			t.Fatal("a relay for an owner homed elsewhere sent")
+		if got := authRelay(t, owner, ts.URL, relayTestDestination, "x", nil); got.code != http.StatusOK {
+			t.Fatalf("relay for an owner homed elsewhere = %d %s", got.code, got.body)
+		}
+		if stub.count() != 1 {
+			t.Fatalf("destination calls = %d", stub.count())
 		}
 	})
 	t.Run("not the relay JSON", func(t *testing.T) {

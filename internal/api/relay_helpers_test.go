@@ -83,9 +83,19 @@ type relayResult struct {
 
 // wireHeaderCapture records the response headers the relay route put on the
 // wire; the reference client keeps only x-bsv-* of them.
-type wireHeaderCapture struct{ wire *http.Header }
+// wireHeaderCapture keeps the /relay/q answer's wire headers. A non-empty
+// forwardedFor is set as X-Forwarded-For on every request, the way a trusted
+// proxy would; AuthFetch itself refuses to send that header.
+type wireHeaderCapture struct {
+	wire         *http.Header
+	forwardedFor string
+}
 
 func (c wireHeaderCapture) RoundTrip(req *http.Request) (*http.Response, error) {
+	if c.forwardedFor != "" {
+		req = req.Clone(req.Context())
+		req.Header.Set("X-Forwarded-For", c.forwardedFor)
+	}
 	resp, err := http.DefaultTransport.RoundTrip(req)
 	if err == nil && req.URL.Path == "/relay/q" {
 		*c.wire = resp.Header.Clone()
@@ -97,15 +107,26 @@ func (c wireHeaderCapture) RoundTrip(req *http.Request) (*http.Response, error) 
 // way the reference client does: only content-type is sent besides the BRC-31
 // headers.
 func authRelayJSON(t *testing.T, owner sdkwallet.Interface, base string, request any) relayResult {
+	return authRelayJSONHeaders(t, owner, base, request, nil)
+}
+
+// authRelayJSONHeaders adds trusted-proxy headers to a BRC-31 relay request.
+func authRelayJSONHeaders(t *testing.T, owner sdkwallet.Interface, base string, request any, headers map[string]string) relayResult {
 	t.Helper()
 	payload, err := json.Marshal(request)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var wire http.Header
-	client := authhttp.New(owner, authhttp.WithHttpClientTransport(wireHeaderCapture{wire: &wire}))
+	client := authhttp.New(owner, authhttp.WithHttpClientTransport(wireHeaderCapture{wire: &wire, forwardedFor: headers["X-Forwarded-For"]}))
+	requestHeaders := map[string]string{"Content-Type": "application/json"}
+	for name, value := range headers {
+		if name != "X-Forwarded-For" {
+			requestHeaders[name] = value
+		}
+	}
 	resp, err := client.Fetch(context.Background(), base+"/relay/q", &authhttp.SimplifiedFetchRequestOptions{
-		Method: "POST", Headers: map[string]string{"Content-Type": "application/json"}, Body: payload,
+		Method: "POST", Headers: requestHeaders, Body: payload,
 	})
 	if err != nil {
 		t.Fatalf("AuthFetch /relay/q: %v", err)
@@ -123,6 +144,14 @@ func authRelay(t *testing.T, owner sdkwallet.Interface, base, destination, body 
 		"to": destination, "contentType": "text/plain",
 		"body": base64.StdEncoding.EncodeToString([]byte(body)), "headers": headers,
 	})
+}
+
+func authRelayFrom(t *testing.T, owner sdkwallet.Interface, base, address, destination string) relayResult {
+	t.Helper()
+	return authRelayJSONHeaders(t, owner, base, map[string]any{
+		"to": destination, "contentType": "text/plain",
+		"body": base64.StdEncoding.EncodeToString([]byte("x")),
+	}, map[string]string{"X-Forwarded-For": address})
 }
 
 // relayEnvelope is the decoded 200 answer.

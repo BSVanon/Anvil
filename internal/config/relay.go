@@ -8,7 +8,7 @@ import "fmt"
 const RelayBodyCeiling = 1 << 20
 
 // RelayConfig is the [relay] table: the owner relay, a route that posts one
-// body to a public queue on another host for an identity homed on this node,
+// body to a public queue on another host for an admitted identity,
 // so the destination sees this node's address and not the client's.
 type RelayConfig struct {
 	// Enabled serves POST /relay/q. Default true. Off, it answers
@@ -24,10 +24,21 @@ type RelayConfig struct {
 	// most 4 in flight. Over either, the route answers 429 ERR_RELAY_BUSY.
 	// Default 64.
 	MaxInFlight int `toml:"max_in_flight"`
+	// FreePerAddressPerHour bounds free relays from one client address. IPv6
+	// addresses are grouped by /64. Default 120.
+	FreePerAddressPerHour int `toml:"free_per_address_per_hour"`
+	// FreePerIdentityPerHour bounds free relays from one identity. Default 120.
+	FreePerIdentityPerHour int `toml:"free_per_identity_per_hour"`
+	// FreeNodePerHour is the node-wide free-relay backstop. Default 3600.
+	FreeNodePerHour int `toml:"free_node_per_hour"`
+	// PerHostPerMinute bounds relays to one destination host and port. Default
+	// 300, matching the good-neighbour per-host default.
+	PerHostPerMinute int `toml:"per_host_per_minute"`
 }
 
 func defaultRelayConfig() RelayConfig {
-	return RelayConfig{Enabled: true, MaxBodyBytes: RelayBodyCeiling, PerOwnerPerMinute: 60, MaxInFlight: 64}
+	return RelayConfig{Enabled: true, MaxBodyBytes: RelayBodyCeiling, PerOwnerPerMinute: 60, MaxInFlight: 64,
+		FreePerAddressPerHour: 120, FreePerIdentityPerHour: 120, FreeNodePerHour: 3600, PerHostPerMinute: 300}
 }
 
 func finalizeRelay(c *RelayConfig) error {
@@ -39,6 +50,10 @@ func finalizeRelay(c *RelayConfig) error {
 		{"max_body_bytes", int64(c.MaxBodyBytes), 1, RelayBodyCeiling},
 		{"per_owner_per_minute", int64(c.PerOwnerPerMinute), 1, 6000},
 		{"max_in_flight", int64(c.MaxInFlight), 1, 100000},
+		{"free_per_address_per_hour", int64(c.FreePerAddressPerHour), 1, 1000000},
+		{"free_per_identity_per_hour", int64(c.FreePerIdentityPerHour), 1, 1000000},
+		{"free_node_per_hour", int64(c.FreeNodePerHour), 1, 1000000},
+		{"per_host_per_minute", int64(c.PerHostPerMinute), 1, 1000000},
 	}
 	for _, check := range checks {
 		if check.value < check.min || check.value > check.max {

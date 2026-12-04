@@ -11,5 +11,9 @@ func newOwnerRelay(c config.RelayConfig) *relay.Relay {
 	if !c.Enabled {
 		return nil
 	}
-	return relay.New(relay.Options{MaxBodyBytes: c.MaxBodyBytes, PerOwnerPerMinute: c.PerOwnerPerMinute, MaxInFlight: c.MaxInFlight})
+	return relay.New(relay.Options{
+		MaxBodyBytes: c.MaxBodyBytes, PerOwnerPerMinute: c.PerOwnerPerMinute, MaxInFlight: c.MaxInFlight,
+		FreePerAddressPerHour: c.FreePerAddressPerHour, FreePerIdentityPerHour: c.FreePerIdentityPerHour,
+		FreeNodePerHour: c.FreeNodePerHour, PerHostPerMinute: c.PerHostPerMinute,
+	})
 }

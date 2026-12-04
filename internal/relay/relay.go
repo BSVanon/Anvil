@@ -7,6 +7,8 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/netguard"
@@ -26,6 +28,13 @@ const (
 
 	// MaxInFlightPerOwner is the most relays one identity has in flight.
 	MaxInFlightPerOwner = 4
+
+	// DefaultFreePerAddressPerHour, DefaultFreePerIdentityPerHour and
+	// DefaultFreeNodePerHour are the in-memory free allowance defaults.
+	DefaultFreePerAddressPerHour  = 120
+	DefaultFreePerIdentityPerHour = 120
+	DefaultFreeNodePerHour        = 3600
+	DefaultPerHostPerMinute       = 300
 )
 
 // Errors Forward and the validators return. None carries the destination.
@@ -44,8 +53,12 @@ var (
 
 // Options are the relay settings.
 type Options struct {
-	MaxBodyBytes      int
-	PerOwnerPerMinute int
+	MaxBodyBytes           int
+	PerOwnerPerMinute      int
+	FreePerAddressPerHour  int
+	FreePerIdentityPerHour int
+	FreeNodePerHour        int
+	PerHostPerMinute       int
 	// MaxInFlight is the node-wide limit on relays in flight; zero is
 	// DefaultMaxInFlight.
 	MaxInFlight int
@@ -61,10 +74,13 @@ type Options struct {
 
 // Relay forwards bodies. It holds no destination state.
 type Relay struct {
-	opts    Options
-	limiter *limiter
-	flights *flights
-	client  *http.Client
+	opts      Options
+	limiter   *limiter
+	hosts     *windowCounter
+	free      *allowances
+	admission sync.Mutex
+	flights   *flights
+	client    *http.Client
 }
 
 // New returns a relay. Its client is the public netguard client on the
@@ -81,13 +97,28 @@ func New(opts Options) *Relay {
 	if opts.Timeout <= 0 {
 		opts.Timeout = netguard.DefaultPublicTimeout
 	}
+	if opts.FreePerAddressPerHour < 1 {
+		opts.FreePerAddressPerHour = DefaultFreePerAddressPerHour
+	}
+	if opts.FreePerIdentityPerHour < 1 {
+		opts.FreePerIdentityPerHour = DefaultFreePerIdentityPerHour
+	}
+	if opts.FreeNodePerHour < 1 {
+		opts.FreeNodePerHour = DefaultFreeNodePerHour
+	}
+	if opts.PerHostPerMinute < 1 {
+		opts.PerHostPerMinute = DefaultPerHostPerMinute
+	}
 	client := netguard.PublicClient(netguard.Options{
 		Timeout:                opts.Timeout,
 		MaxResponseHeaderBytes: maxResponseHeaderBytes,
 		TLSConfig:              opts.TLSConfig,
 	})
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return &Relay{opts: opts, limiter: newLimiter(opts.Now), flights: newFlights(opts.MaxInFlight), client: client}
+	return &Relay{
+		opts: opts, limiter: newLimiter(opts.Now), flights: newFlights(opts.MaxInFlight), client: client,
+		hosts: newWindowCounter(opts.Now, time.Minute), free: newAllowances(opts.Now),
+	}
 }
 
 // MaxBodyBytes is the largest body Forward accepts.
@@ -97,6 +128,27 @@ func (r *Relay) MaxBodyBytes() int { return r.opts.MaxBodyBytes }
 // reports how long until the next, in whole seconds, at least one.
 func (r *Relay) Allow(owner string) (bool, time.Duration) {
 	return r.limiter.take(owner, r.opts.PerOwnerPerMinute)
+}
+
+// Admit atomically takes a destination host slot and all three free allowance
+// slots. A refusal by either side commits no slots on the other side.
+func (r *Relay) Admit(address, identity, destination string) (code string, wait time.Duration, ok bool) {
+	dest, err := ParseDestination(destination)
+	if err != nil {
+		return "ERR_RELAY_HOST_BUSY", time.Second, false
+	}
+	r.admission.Lock()
+	defer r.admission.Unlock()
+	if allowed, retry := r.hosts.take(strings.ToLower(dest.Host), r.opts.PerHostPerMinute); !allowed {
+		return "ERR_RELAY_HOST_BUSY", retry, false
+	}
+	if allowed, retry := r.free.take(address, identity, r.opts.FreePerAddressPerHour, r.opts.FreePerIdentityPerHour, r.opts.FreeNodePerHour); !allowed {
+		// The host slot was provisionally taken. Restore the all-or-none result
+		// by removing that just-added stamp before releasing admission.
+		r.hosts.undo(strings.ToLower(dest.Host))
+		return "ERR_RELAY_ALLOWANCE_SPENT", retry, false
+	}
+	return "", 0, true
 }
 
 // Acquire takes an in-flight slot for owner, or reports false when owner has

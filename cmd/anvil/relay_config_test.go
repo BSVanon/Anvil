@@ -14,10 +14,14 @@ import (
 func TestConfigSetAcceptsEveryRelayKey(t *testing.T) {
 	path := configCLIBase(t, "")
 	values := map[string]string{
-		"relay.enabled":              "false",
-		"relay.max_body_bytes":       "4096",
-		"relay.per_owner_per_minute": "7",
-		"relay.max_in_flight":        "11",
+		"relay.enabled":                    "false",
+		"relay.max_body_bytes":             "4096",
+		"relay.per_owner_per_minute":       "7",
+		"relay.max_in_flight":              "11",
+		"relay.free_per_address_per_hour":  "12",
+		"relay.free_per_identity_per_hour": "13",
+		"relay.free_node_per_hour":         "14",
+		"relay.per_host_per_minute":        "15",
 	}
 	for key, value := range values {
 		out := captureStdout(t, func() {

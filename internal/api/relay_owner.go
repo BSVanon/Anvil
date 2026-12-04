@@ -11,9 +11,9 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/clientkey"
 	"github.com/BSVanon/Anvil/internal/config"
 	"github.com/BSVanon/Anvil/internal/counters"
-	"github.com/BSVanon/Anvil/internal/messaging"
 	"github.com/BSVanon/Anvil/internal/relay"
 	"github.com/bsv-blockchain/go-bsv-middleware/pkg/middleware"
 )
@@ -21,7 +21,7 @@ import (
 // The owner relay (internal/relay): POST /relay/q posts a body to a public
 // queue on another host, https://<host>[:port]/q/<id>, so the destination sees
 // this node's address and not the client's. The route is BRC-31 only, for an
-// identity whose messagebox is homed here. The destination, the inner content
+// admitted identity. The destination, the inner content
 // type, the inner body (base64) and the pass-through headers all travel in the
 // signed JSON request; after an attempt the answer is always HTTP 200 with the
 // destination's status, content type, body and payment answer headers in a
@@ -69,7 +69,15 @@ var (
 	})
 	relaysRefused = counters.Register(counters.Spec{
 		Name: "relays_refused",
-		Help: "owner relays refused or failed once the owner was identified and homed here: a refused request, a busy or rate-limited owner, a failed destination (operator only)",
+		Help: "owner relays refused or failed after BRC-31 admission: a refused request, a busy or rate-limited owner, or a failed destination (operator only)",
+	})
+	relaysAllowanceRefused = counters.Register(counters.Spec{
+		Name: "relays_allowance_refused",
+		Help: "owner relays refused because a free hourly allowance was spent (operator only)",
+	})
+	relaysHostLimitRefused = counters.Register(counters.Spec{
+		Name: "relays_host_limit_refused",
+		Help: "owner relays refused because a destination host reached its rate limit (operator only)",
 	})
 )
 
@@ -115,9 +123,14 @@ func (s *Server) handleRelayQueue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	owner := hex.EncodeToString(identity.Compressed())
-	// The owner must be homed here, as for the queue routes.
-	if res, resolveErr := s.homeResolverOrDefault().Resolve(owner); resolveErr == nil && res.State == messaging.Elsewhere {
-		writeCodedError(w, http.StatusConflict, "ERR_OWNER_NOT_HOMED", "The owner's messagebox is homed on another node.")
+	if !s.senderCertificateAllowed(r.Context(), owner) {
+		relaysRefused.Inc()
+		writeCodedError(w, http.StatusForbidden, "ERR_RELAY_NOT_ADMITTED", "The relay identity is not admitted.")
+		return
+	}
+	if store := s.queueStore(); store != nil && store.OwnerSuspended(owner) {
+		relaysRefused.Inc()
+		writeCodedError(w, http.StatusForbidden, "ERR_OWNER_SUSPENDED", "The owner is suspended.")
 		return
 	}
 	// Parse and validate the whole request before anything is spent.
@@ -140,6 +153,20 @@ func (s *Server) handleRelayQueue(w http.ResponseWriter, r *http.Request) {
 		writeCodedError(w, http.StatusTooManyRequests, "ERR_RELAY_RATE_LIMITED", "Too many relays. Please retry later.")
 		return
 	}
+	address := clientkey.Key(clientIP(r, s.messageboxLimiter.trustProxy, s.messageboxLimiter.trustHops))
+	if code, wait, ok := rel.Admit(address, owner, req.Destination); !ok {
+		relaysRefused.Inc()
+		if code == "ERR_RELAY_HOST_BUSY" {
+			relaysHostLimitRefused.Inc()
+			w.Header().Set("Retry-After", retryAfterHeader(wait))
+			writeCodedError(w, http.StatusTooManyRequests, code, "The relay destination is busy. Please retry later.")
+			return
+		}
+		relaysAllowanceRefused.Inc()
+		w.Header().Set("Retry-After", retryAfterHeader(wait))
+		writeCodedError(w, http.StatusTooManyRequests, code, "The free relay allowance is spent. Please retry later.")
+		return
+	}
 	resp, err := rel.Forward(r.Context(), req)
 	if err != nil {
 		relaysRefused.Inc()
@@ -160,6 +187,11 @@ func (s *Server) handleRelayQueue(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, answer)
+}
+
+func retryAfterHeader(wait time.Duration) string {
+	seconds := int64((wait + time.Second - 1) / time.Second)
+	return strconv.FormatInt(max(seconds, 1), 10)
 }
 
 // readRelayRequest reads and validates the signed JSON: its size, the
@@ -209,7 +241,7 @@ func (s *Server) readRelayRequest(w http.ResponseWriter, r *http.Request, rel *r
 func init() {
 	RegisterService(ServiceDef{
 		Name: "owner_relay", Key: "relay.enabled", Public: true,
-		Summary: "owner relay: POST /relay/q posts a body to a public queue on another host for an identity homed here",
+		Summary: "owner relay: POST /relay/q posts a body to a public queue on another host for an admitted identity with a free hourly allowance",
 		On:      func(e *FeatureEnv) bool { return e.Srv.relayOrNil() != nil && e.Srv.messageboxBRC31 },
 		Detail: func(e *FeatureEnv) map[string]any {
 			detail := map[string]any{"access": "POST /relay/q", "answer": "json envelope"}

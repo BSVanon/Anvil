@@ -1,5 +1,5 @@
 // Package relay is the owner relay: it posts one body to a public queue on
-// another host for an identity homed on this node. The caller's address never
+// another host for an admitted identity. The caller's address never
 // reaches the destination, and the destination never reaches a log or an
 // error text. Every call goes through netguard's public client.
 package relay
