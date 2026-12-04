@@ -190,3 +190,23 @@ func TestInsufficientBondNotCached(t *testing.T) {
 		t.Fatalf("insufficient bond errors should not be cached; expected 2 hits, got %d", hits.Load())
 	}
 }
+
+// ConfirmedBalance reports the confirmed total even below the minimum, and
+// an unreachable lookup is an error rather than a zero.
+func TestConfirmedBalanceIgnoresMinimumAndSurfacesFailure(t *testing.T) {
+	var hits atomic.Int32
+	srv := wocStub(500, &hits)
+	pk, _ := ec.NewPrivateKey()
+	c := NewChecker(10000, srv.URL)
+	if _, err := c.VerifyBond(pk.PubKey()); err == nil {
+		t.Fatal("VerifyBond below the minimum must still fail")
+	}
+	got, err := c.ConfirmedBalance(pk.PubKey())
+	if err != nil || got != 500 {
+		t.Fatalf("ConfirmedBalance = %d, %v; want 500, nil", got, err)
+	}
+	srv.Close()
+	if got, err := c.ConfirmedBalance(pk.PubKey()); err == nil {
+		t.Fatalf("closed server returned %d with no error", got)
+	}
+}

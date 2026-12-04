@@ -62,6 +62,15 @@ func NewCheckerWithPolicy(minSats int, apiURL string, cacheTTL, requestTimeout t
 	}
 }
 
+// WithClient replaces the checker's HTTP client and returns the checker, so a
+// caller can supply a client built on the process's network policy.
+func (c *Checker) WithClient(client *http.Client) *Checker {
+	if client != nil {
+		c.client = client
+	}
+	return c
+}
+
 // Required returns true if bond checking is enabled.
 func (c *Checker) Required() bool {
 	return c.minSats > 0
@@ -117,8 +126,29 @@ func (c *Checker) VerifyBond(identityPub *ec.PublicKey) (int, error) {
 	return balance, err
 }
 
+// ConfirmedBalance returns the confirmed sats at the identity address, the
+// figure a peer's bond check sees, without applying the minimum or the cache.
+// A failed lookup returns an error, never a zero that could be mistaken for
+// an empty address.
+func (c *Checker) ConfirmedBalance(identityPub *ec.PublicKey) (int, error) {
+	return c.fetchConfirmed(identityPub)
+}
+
 // verifyBondHTTP performs the actual WoC HTTP lookup (uncached).
 func (c *Checker) verifyBondHTTP(identityPub *ec.PublicKey) (int, error) {
+	total, err := c.fetchConfirmed(identityPub)
+	if err != nil {
+		return 0, err
+	}
+	if total < c.minSats {
+		address, _ := pubKeyToAddress(identityPub)
+		return total, fmt.Errorf("insufficient bond: %d sats (need %d) at %s", total, c.minSats, address)
+	}
+	return total, nil
+}
+
+// fetchConfirmed sums the confirmed UTXOs at the identity address.
+func (c *Checker) fetchConfirmed(identityPub *ec.PublicKey) (int, error) {
 	address, err := pubKeyToAddress(identityPub)
 	if err != nil {
 		return 0, fmt.Errorf("derive address: %w", err)
@@ -155,10 +185,6 @@ func (c *Checker) verifyBondHTTP(identityPub *ec.PublicKey) (int, error) {
 		if u.Height > 0 { // only confirmed UTXOs count as bond
 			total += u.Value
 		}
-	}
-
-	if total < c.minSats {
-		return total, fmt.Errorf("insufficient bond: %d sats (need %d) at %s", total, c.minSats, address)
 	}
 
 	return total, nil

@@ -41,6 +41,9 @@ func dispatch(args []string) bool {
 	case "gateway":
 		cmdGateway(args[1:])
 		return true
+	case "wallet":
+		cmdWallet(args[1:])
+		return true
 	case "identity":
 		cmdIdentity(args[1:])
 		return true

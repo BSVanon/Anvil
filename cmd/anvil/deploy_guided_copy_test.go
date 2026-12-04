@@ -28,7 +28,7 @@ func TestGuidedFinalCopyGatewayHasNoClaimFundsStep(t *testing.T) {
 	layout := copyTestLayout()
 	layout.explorerURL = "https://node.example/explorer"
 	gateway := printedFinal("gateway", layout)
-	for _, banned := range []string{"LAST STEP", "Claim your funds", "/wallet/scan"} {
+	for _, banned := range []string{"LAST STEP", "Claim your funds", "/wallet/scan", "anvil wallet scan"} {
 		if strings.Contains(gateway, banned) {
 			t.Fatalf("gateway copy contains %q", banned)
 		}
@@ -37,7 +37,7 @@ func TestGuidedFinalCopyGatewayHasNoClaimFundsStep(t *testing.T) {
 		t.Fatalf("gateway copy does not print the https explorer URL:\n%s", gateway)
 	}
 	standard := printedFinal("standard", copyTestLayout())
-	for _, want := range []string{"LAST STEP: Claim your funds", "/wallet/scan", "http://node.example:9333/explorer"} {
+	for _, want := range []string{"LAST STEP: Claim your funds", "sudo anvil wallet scan", "http://node.example:9333/explorer"} {
 		if !strings.Contains(standard, want) {
 			t.Fatalf("standard copy lacks %q", want)
 		}

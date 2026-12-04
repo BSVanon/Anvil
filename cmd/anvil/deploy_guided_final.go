@@ -35,8 +35,7 @@ func showFinal(deps guidedDeps, mode string, layout guidedLayout, identity, addr
   the funds into your node's wallet:
 
 `)
-		fmt.Fprintf(deps.out, "    curl -X POST %s/wallet/scan \\\n", layout.apiBase)
-		fmt.Fprintf(deps.out, "      -H \"Authorization: Bearer $(sudo anvil token -config %s)\"\n\n", layout.configPath)
+		fmt.Fprintf(deps.out, "    sudo anvil wallet scan -config %s\n\n", layout.configPath)
 		fmt.Fprint(deps.out, `  Run this any time you send more funds to your node.
 
 

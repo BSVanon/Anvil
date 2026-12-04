@@ -280,7 +280,7 @@ func TestGuidedScreenParityKeyLines(t *testing.T) {
 	outputs["final"] = struct {
 		text  string
 		lines []string
-	}{buf.String(), []string{"YOUR NODE IS LIVE", "/wallet/scan", "Authorization: Bearer $(sudo anvil token -config /etc/anvil/node-a.toml)", "Run this any time you send more funds", "PAIR WITH ANOTHER GATEWAY", "sudo anvil gateway info -config /etc/anvil/node-a.toml", "sudo anvil gateway site add -config /etc/anvil/node-a.toml <domain-or-origin>", "sudo journalctl -u anvil-a -f", "sudo systemctl restart anvil-a", "RENAME YOUR NODE", "sudo anvil config set -config /etc/anvil/node-a.toml --base 'node.name=\"<new name>\"'", "sudo ufw allow 8333/tcp", "sudo ufw allow 9333/tcp", "http://198.51.100.7:9333/explorer", "sudo anvil token -config /etc/anvil/node-a.toml", "paste in Explorer", "Welcome to the Anvil mesh"}}
+	}{buf.String(), []string{"YOUR NODE IS LIVE", "sudo anvil wallet scan -config /etc/anvil/node-a.toml", "Run this any time you send more funds", "PAIR WITH ANOTHER GATEWAY", "sudo anvil gateway info -config /etc/anvil/node-a.toml", "sudo anvil gateway site add -config /etc/anvil/node-a.toml <domain-or-origin>", "sudo journalctl -u anvil-a -f", "sudo systemctl restart anvil-a", "RENAME YOUR NODE", "sudo anvil config set -config /etc/anvil/node-a.toml --base 'node.name=\"<new name>\"'", "sudo ufw allow 8333/tcp", "sudo ufw allow 9333/tcp", "http://198.51.100.7:9333/explorer", "sudo anvil token -config /etc/anvil/node-a.toml", "paste in Explorer", "Welcome to the Anvil mesh"}}
 	for screen, output := range outputs {
 		assertContainsAll(t, screen, output.text, output.lines)
 	}
