@@ -170,6 +170,128 @@ func (a *Advertiser) Submit(ctx context.Context, advert Advertisement) error {
 	return nil
 }
 
+// BuildRevocation spends one availability output without a successor, but
+// deliberately leaves the signed action in noSend. The caller must durably
+// store the returned BEEF, submit it to tm_uhrp, and only then call
+// SendRevocation.
+func (a *Advertiser) BuildRevocation(ctx context.Context, obj Object, advert Advertisement, failpoint func(string) error) (TakedownRevocation, error) {
+	if a == nil || a.wallet == nil {
+		return TakedownRevocation{}, errors.New("UHRP advertiser is unavailable")
+	}
+	old, err := transaction.OutpointFromString(advert.Outpoint)
+	if err != nil {
+		return TakedownRevocation{}, fmt.Errorf("parse UHRP advertisement: %w", err)
+	}
+	if len(advert.BEEF) == 0 {
+		return TakedownRevocation{}, errors.New("UHRP advertisement BEEF is unavailable")
+	}
+	pd := pushdrop.PushDrop{Wallet: a.wallet}
+	unlocker := pd.Unlock(ctx, uhrpAdvertProtocol, uhrpAdvertKeyID,
+		wallet.Counterparty{Type: wallet.CounterpartyTypeAnyone}, wallet.SignOutputsAll, false)
+	noSend := true
+	created, err := a.wallet.CreateAction(ctx, wallet.CreateActionArgs{
+		Description: "Revoke UHRP content availability advertisement",
+		InputBEEF:   advert.BEEF,
+		Labels:      revocationLabels(obj),
+		Inputs: []wallet.CreateActionInput{{
+			Outpoint: *old, InputDescription: "Redeem UHRP advertisement",
+			UnlockingScriptLength: unlocker.EstimateLength(),
+		}},
+		Options: &wallet.CreateActionOptions{NoSend: &noSend},
+	}, "")
+	if err != nil {
+		return TakedownRevocation{}, fmt.Errorf("create UHRP revocation: %w", err)
+	}
+	if failpoint != nil {
+		if err := failpoint(TakedownAfterCreateAction); err != nil {
+			return TakedownRevocation{}, err
+		}
+	}
+	if created == nil || created.SignableTransaction == nil || len(created.SignableTransaction.Tx) == 0 {
+		return TakedownRevocation{}, errors.New("create UHRP revocation returned no signable transaction")
+	}
+	_, partial, _, err := transaction.ParseBeef(created.SignableTransaction.Tx)
+	if err != nil || partial == nil {
+		return TakedownRevocation{}, fmt.Errorf("parse UHRP revocation: %w", err)
+	}
+	input := findAdvertInput(partial, *old)
+	if input < 0 {
+		return TakedownRevocation{}, errors.New("UHRP revocation is missing the advertisement input")
+	}
+	unlockingScript, err := unlocker.Sign(partial, input)
+	if err != nil {
+		return TakedownRevocation{}, fmt.Errorf("sign UHRP revocation input: %w", err)
+	}
+	signed, err := a.wallet.SignAction(ctx, wallet.SignActionArgs{
+		Reference: created.SignableTransaction.Reference,
+		Spends: map[uint32]wallet.SignActionSpend{
+			uint32(input): {UnlockingScript: unlockingScript.Bytes()}, // #nosec G115 -- input is checked non-negative.
+		},
+		Options: &wallet.SignActionOptions{NoSend: &noSend},
+	}, "")
+	if err != nil {
+		return TakedownRevocation{}, fmt.Errorf("sign UHRP revocation: %w", err)
+	}
+	if failpoint != nil {
+		if err := failpoint(TakedownAfterSignAction); err != nil {
+			return TakedownRevocation{}, err
+		}
+	}
+	if signed == nil || len(signed.Tx) == 0 {
+		return TakedownRevocation{}, errors.New("sign UHRP revocation returned no transaction")
+	}
+	beef, _, _, err := atomicWalletBEEF(signed.Tx)
+	if err != nil {
+		return TakedownRevocation{}, err
+	}
+	return TakedownRevocation{Outpoint: advert.Outpoint, BEEF: beef}, nil
+}
+
+func (a *Advertiser) SubmitRevocation(ctx context.Context, beef []byte) error {
+	if a == nil || a.submit == nil {
+		return errors.New("UHRP advertiser submitter is unavailable")
+	}
+	if len(beef) == 0 {
+		return errors.New("UHRP revocation is empty")
+	}
+	if err := a.submit(ctx, overlay.TaggedBEEF{Beef: beef, Topics: []string{uhrpTopicName}}); err != nil {
+		return fmt.Errorf("submit UHRP revocation: %w", err)
+	}
+	return nil
+}
+
+// SendRevocation releases an already durable and locally submitted noSend
+// transaction through the wallet's sendWith-only path.
+func (a *Advertiser) SendRevocation(ctx context.Context, revocation TakedownRevocation) error {
+	if a == nil || a.wallet == nil {
+		return errors.New("UHRP advertiser is unavailable")
+	}
+	_, _, txid, err := atomicWalletBEEF(revocation.BEEF)
+	if err != nil {
+		return fmt.Errorf("parse UHRP revocation for sendWith: %w", err)
+	}
+	result, err := a.wallet.CreateAction(ctx, wallet.CreateActionArgs{
+		Description: "Broadcast UHRP content availability revocation",
+		Options:     &wallet.CreateActionOptions{SendWith: []chainhash.Hash{*txid}},
+	}, "")
+	if err != nil {
+		return fmt.Errorf("send UHRP revocation: %w", err)
+	}
+	if result == nil {
+		return errors.New("send UHRP revocation returned no result")
+	}
+	for _, sent := range result.SendWithResults {
+		if sent.Txid.IsEqual(txid) && sent.Status == wallet.ActionResultStatusFailed {
+			return errors.New("send UHRP revocation failed")
+		}
+	}
+	return nil
+}
+
+func revocationLabels(obj Object) []string {
+	return []string{"uhrp revocation", "object_identifier_" + hex.EncodeToString([]byte(obj.ID))}
+}
+
 func (a *Advertiser) readyToMint() error {
 	if a == nil || a.wallet == nil {
 		return errors.New("UHRP advertiser is unavailable")

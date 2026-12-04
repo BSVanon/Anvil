@@ -123,6 +123,9 @@ func (s *Store) beginAdvert(id string, renewal bool) (Object, Advertisement, err
 		}
 		return Object{}, Advertisement{}, err
 	}
+	if obj.Takedown {
+		return Object{}, Advertisement{}, ErrTakedown
+	}
 	pending := Advertisement{Outpoint: obj.PendingAdvertOutpoint, BEEF: append([]byte(nil), obj.PendingAdvertBEEF...)}
 	if renewal && pending.Outpoint == "" && (obj.AdvertOutpoint == "" || len(obj.AdvertBEEF) == 0) {
 		return Object{}, Advertisement{}, errors.New("old UHRP advertisement is unavailable")
@@ -134,7 +137,12 @@ func (s *Store) beginAdvert(id string, renewal bool) (Object, Advertisement, err
 func (s *Store) endAdvert(id string) {
 	s.mu.Lock()
 	delete(s.advertising, id)
+	obj, ok, _ := s.getObject(id)
+	wake := ok && obj.Takedown
 	s.mu.Unlock()
+	if wake {
+		s.wakeAdvertRetry()
+	}
 }
 
 // recoverWalletAdvert is the single recovery gate used before either initial
@@ -180,7 +188,13 @@ func (s *Store) recordPendingAdvert(id string, advert Advertisement, expiry int6
 		obj.AdvertBEEF = nil
 		obj.Expiry = expiry
 	}
-	return s.writeObject(obj)
+	if err := s.writeObject(obj); err != nil {
+		return err
+	}
+	if obj.Takedown {
+		return ErrTakedown
+	}
+	return nil
 }
 
 func (s *Store) admitPendingAdvert(id string, advert Advertisement) (Object, error) {
@@ -195,6 +209,9 @@ func (s *Store) admitPendingAdvert(id string, advert Advertisement) (Object, err
 	}
 	if obj.PendingAdvertOutpoint != advert.Outpoint {
 		return Object{}, errors.New("pending UHRP advertisement changed")
+	}
+	if obj.Takedown {
+		return Object{}, ErrTakedown
 	}
 	obj.AdvertOutpoint = obj.PendingAdvertOutpoint
 	obj.AdvertBEEF = append([]byte(nil), obj.PendingAdvertBEEF...)
@@ -221,13 +238,18 @@ func (s *Store) writeObject(obj Object) error {
 // RetryAdvertisements reconciles pending transactions and committed objects
 // that have no advert. It is exported for deterministic maintenance tests.
 func (s *Store) RetryAdvertisements(ctx context.Context, advertiser *Advertiser) (bool, error) {
-	ids, err := s.advertCandidates()
+	candidates, err := s.advertCandidates()
 	if err != nil {
 		return false, err
 	}
 	var firstErr error
-	for _, id := range ids {
-		_, err := s.AdvertiseObject(ctx, advertiser, id)
+	for _, candidate := range candidates {
+		var err error
+		if candidate.takedown {
+			err = s.TakedownObject(ctx, advertiser, candidate.id)
+		} else {
+			_, err = s.AdvertiseObject(ctx, advertiser, candidate.id)
+		}
 		if errors.Is(err, ErrAdvertisementBusy) {
 			continue
 		}
@@ -235,26 +257,31 @@ func (s *Store) RetryAdvertisements(ctx context.Context, advertiser *Advertiser)
 			firstErr = err
 		}
 	}
-	return len(ids) > 0, firstErr
+	return len(candidates) > 0, firstErr
 }
 
-func (s *Store) advertCandidates() ([]string, error) {
+type advertCandidate struct {
+	id       string
+	takedown bool
+}
+
+func (s *Store) advertCandidates() ([]advertCandidate, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	iter := s.db.NewIterator(util.BytesPrefix([]byte(prefixObject)), nil)
 	defer iter.Release()
 	now := s.opts.Now()
-	var ids []string
+	var candidates []advertCandidate
 	for iter.Next() {
 		var obj Object
 		if err := json.Unmarshal(iter.Value(), &obj); err != nil {
 			return nil, err
 		}
-		if !obj.Expired(now) {
-			ids = append(ids, obj.ID)
+		if obj.Takedown || !obj.Expired(now) {
+			candidates = append(candidates, advertCandidate{id: obj.ID, takedown: obj.Takedown})
 		}
 	}
-	return ids, iter.Error()
+	return candidates, iter.Error()
 }
 
 func (s *Store) runAdvertRetry() {

@@ -86,6 +86,7 @@ func newMemberRouteScopeServer(t *testing.T, member *ec.PrivateKey, memberWallet
 	ok := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, `{"member":true}`) })
 	server := NewServer(ServerConfig{
 		Wallet: nodeWallet, IdentityPub: nodeHex, AuthToken: "route-scope-token", MsgStore: messages,
+		MessageboxRateLimit: 1000, MessageboxRateBurst: 2000,
 		BRC31CertificateWait: 10 * time.Millisecond,
 		CertificateGate:      CertificateAdmission{Gate: gate, RequireSender: true, Registration: registrar},
 		MessagingPolicy:      MessagingPolicy{PrivateHomes: homes},

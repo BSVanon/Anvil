@@ -25,6 +25,7 @@ type PutMeta struct {
 	Uploader         string
 	MimeType         string
 	RetentionMinutes int64
+	SizeMayBeLess    bool
 }
 
 // Put writes body as the content of the upload holding reservation id and
@@ -50,6 +51,11 @@ func (s *Store) Put(id string, body io.Reader, meta PutMeta) (Object, error) {
 		_ = os.Remove(temp)
 		return Object{}, ErrReservationNotFound
 	}
+	if s.IsHashBlocked(hash) {
+		_ = os.Remove(temp)
+		s.Release(id)
+		return Object{}, ErrHashBlocked
+	}
 	graceEnd := res.Expires.Add(time.Duration(s.opts.UploadWindowMinutes) * time.Minute)
 	now := s.opts.Now()
 	if !now.Before(graceEnd) || (!res.UploadExpiry.IsZero() && !now.Before(res.UploadExpiry)) {
@@ -57,7 +63,7 @@ func (s *Store) Put(id string, body io.Reader, meta PutMeta) (Object, error) {
 		s.Release(id)
 		return Object{}, ErrReservationNotFound
 	}
-	if size != limit {
+	if size != limit && !meta.SizeMayBeLess {
 		_ = os.Remove(temp)
 		s.endWrite(id)
 		return Object{}, ErrSizeMismatch
@@ -75,6 +81,9 @@ func (s *Store) Put(id string, body io.Reader, meta PutMeta) (Object, error) {
 		_ = os.Remove(temp)
 		s.endWrite(id)
 		return Object{}, err
+	}
+	if s.opts.BeforeCommit != nil {
+		s.opts.BeforeCommit()
 	}
 	obj, err := s.commit(id, temp, hash, size, meta)
 	if err != nil {
@@ -141,6 +150,14 @@ func (s *Store) commit(id, temp, hash string, size int64, meta PutMeta) (Object,
 	if !now.Before(graceEnd) || (!res.uploadExpiry.IsZero() && !now.Before(res.uploadExpiry)) {
 		s.dropLocked(id)
 		return Object{}, ErrReservationNotFound
+	}
+	if s.blocklistErr != nil {
+		s.dropLocked(id)
+		return Object{}, fmt.Errorf("%w: %v", ErrBlocklistUnavailable, s.blocklistErr)
+	}
+	if _, blocked := s.blocked[hash]; blocked {
+		s.dropLocked(id)
+		return Object{}, ErrHashBlocked
 	}
 	final := s.objectPath(hash)
 	newFile := false

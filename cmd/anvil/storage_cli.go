@@ -14,7 +14,7 @@ import (
 	"github.com/BSVanon/Anvil/internal/storage"
 )
 
-const storageUsage = "usage: anvil storage status|files [-json] [-config path] | put <file> --retention <minutes> [-json] [-config path]"
+const storageUsage = "usage: anvil storage status|files|blocklist | put <file> --retention <minutes> | delete <objectID|uhrp URL> | block|unblock <sha256> [--delete] | pull <https URL> --sha256 <hex> --retention <minutes> [-json] [-config path]"
 
 // cmdStorage is the operator CLI for the storage host. The store is the
 // running node's open database, so the commands call the node's operator
@@ -40,6 +40,9 @@ func runStorage(args []string) (map[string]any, bool, error) {
 	}
 	if args[0] == "put" {
 		return runStoragePut(args[1:])
+	}
+	if args[0] == "delete" || args[0] == "block" || args[0] == "unblock" || args[0] == "blocklist" || args[0] == "pull" {
+		return runStorageAction(args[0], args[1:])
 	}
 	sub := args[0]
 	fs := flag.NewFlagSet("storage "+sub, flag.ContinueOnError)
@@ -76,6 +79,24 @@ func printStorageResult(out io.Writer, value map[string]any) {
 		fmt.Fprintf(out, "size:     %s\n", storageSize(value["size"]))
 		return
 	}
+	if hashes, ok := value["hashes"].([]any); ok {
+		for _, hash := range hashes {
+			fmt.Fprintln(out, hash)
+		}
+		if len(hashes) == 0 {
+			fmt.Fprintln(out, "no blocked hashes")
+		}
+		return
+	}
+	if objectID, ok := value["objectID"].(string); ok {
+		fmt.Fprintf(out, "deleted: %s\n", objectID)
+		return
+	}
+	if hash, ok := value["sha256"].(string); ok {
+		fmt.Fprintf(out, "blocked: %s\n", hash)
+		fmt.Fprintf(out, "deleted: %.0f\n", value["deleted"])
+		return
+	}
 	if files, ok := value["files"].([]any); ok {
 		for _, raw := range files {
 			f, _ := raw.(map[string]any)
@@ -96,6 +117,10 @@ func printStorageResult(out io.Writer, value map[string]any) {
 		if value["truncated"] == true {
 			fmt.Fprintln(out, "(list cut short; more files are stored)")
 		}
+		return
+	}
+	if value["status"] == "success" {
+		fmt.Fprintln(out, "ok")
 		return
 	}
 	state := "off"

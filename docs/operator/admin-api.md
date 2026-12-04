@@ -61,6 +61,14 @@ operation; it is not a request syntax.
 | `GET /admin/boxes` | — | 200: `boxes` (each `id`, `kind`, `owner`, `mode`, `created_at`, `expires_at`, `revoked`, `expired`, `suspended`, `owner_suspended`) and `suspended_owners` | 404 `ERR_QUEUES_DISABLED`, 500 | `anvil box list --json` |
 | `POST /admin/boxes/suspend` | exactly one of `{"box":"ID"}` or `{"owner":"KEY"}`; 1 MiB | 200: `status`, `box`, `owner`, `suspended` | 400, 404 `ERR_QUEUE_NOT_FOUND` or `ERR_QUEUES_DISABLED`, 413, 500 | `anvil box suspend -box ID` / `-owner KEY` |
 | `POST /admin/boxes/resume` | exactly one of `{"box":"ID"}` or `{"owner":"KEY"}`; 1 MiB | 200: `status`, `box`, `owner`, `suspended` | 400, 404 `ERR_QUEUE_NOT_FOUND` or `ERR_QUEUES_DISABLED`, 413, 500 | `anvil box resume -box ID` / `-owner KEY` |
+| `GET /admin/storage` | — | 200: storage settings, `used`, `reserved`, `free_disk`, `file_count`, `pending_adverts` | — | `anvil storage status --json` |
+| `GET /admin/storage/files` | — | 200: `files`, `truncated`; each file has object ID, UHRP URL, size, type, expiry, uploader and creation time | 404 `ERR_STORAGE_DISABLED`, 500 `ERR_LIST` | `anvil storage files --json` |
+| `POST /admin/storage/upload` | `{"fileSize":bytes,"retentionPeriod":minutes,"sha256":"hex"}`; 4 KiB | 200: canonical upload URL answer | 400, 403 `ERR_HASH_BLOCKED`, 404, 500, 503, 507 | `anvil storage put FILE --retention MINUTES` |
+| `POST /admin/storage/delete` | `{"target":"objectID-or-uhrp-url"}`; 4 KiB | 200: `status`, `objectID`; the durable takedown may resume after restart | 400, 404, 500 | `anvil storage delete TARGET` |
+| `GET /admin/storage/blocklist` | — | 200: sorted `hashes` | 404 `ERR_STORAGE_DISABLED` | `anvil storage blocklist` |
+| `POST /admin/storage/blocklist` | `{"sha256":"hex","delete":bool}`; 4 KiB | 200: `status`, `sha256`, count `deleted` | 400, 404, 500 | `anvil storage block HASH [--delete]` |
+| `DELETE /admin/storage/blocklist/{sha256}` | — | 200: `status` | 400, 404 | `anvil storage unblock HASH` |
+| `POST /admin/storage/pull` | `{"sourceURL":"https://...","sha256":"hex","retentionPeriod":minutes}`; 4 KiB | 200: `status`, `objectID`, `uhrpUrl`, `size` | 400, 403 `ERR_HASH_BLOCKED`, 404, 500, 502, 503, 507 | `anvil storage pull URL --sha256 HASH --retention MINUTES` |
 
 For transaction reads, `limit` is 0 through 1,000 (0 selects 1,000). `after`
 must be a transaction ID. A transaction folder that is unset or not writable by

@@ -66,6 +66,16 @@ func (s *Store) Reserve(size, retentionMinutes int64, ttl time.Duration) (Reserv
 	return s.ReserveUpload(id, size, retentionMinutes, "", time.Time{}, "", ttl)
 }
 
+// ReserveHashed holds space for an operator import whose hash is known
+// before any source bytes are read.
+func (s *Store) ReserveHashed(size, retentionMinutes int64, uploader, expectedHash string, ttl time.Duration) (Reservation, error) {
+	id, err := newReservationID()
+	if err != nil {
+		return Reservation{}, err
+	}
+	return s.ReserveUpload(id, size, retentionMinutes, uploader, time.Time{}, expectedHash, ttl)
+}
+
 // ReserveUpload reserves an object ID and binds every value later trusted by
 // /put. expectedHash is optional for the canonical uploader and required by
 // the operator CLI path.

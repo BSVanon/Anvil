@@ -55,7 +55,7 @@ func (s *Store) ExpireObjects() (int, error) {
 	}
 	deleted := 0
 	for _, obj := range expired {
-		if s.advertising[obj.ID] {
+		if obj.Takedown || s.advertising[obj.ID] {
 			continue
 		}
 		if err := s.deleteLocked(obj); err != nil {
@@ -85,6 +85,11 @@ func (s *Store) deleteLocked(obj Object) error {
 	if refs <= 1 {
 		if err := s.opts.Remove(s.objectPath(obj.Hash)); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
+		}
+		if obj.Takedown {
+			if err := s.failTakedown(TakedownAfterUnlink); err != nil {
+				return err
+			}
 		}
 	}
 	batch := new(leveldb.Batch)

@@ -53,18 +53,21 @@ func uploaderPrefix(owner string) []byte  { return []byte(prefixUploader + owner
 // Object is one stored upload. Several objects may share one content file
 // when they hold the same bytes.
 type Object struct {
-	ID                    string `json:"id"`
-	Hash                  string `json:"hash"` // SHA-256 of the content, lowercase hex
-	Size                  int64  `json:"size"`
-	MimeType              string `json:"mime_type"`
-	Expiry                int64  `json:"expiry"` // unix seconds
-	Uploader              string `json:"uploader"`
-	Created               int64  `json:"created"` // unix seconds
-	AdvertOutpoint        string `json:"advert_outpoint,omitempty"`
-	AdvertBEEF            []byte `json:"advert_beef,omitempty"`
-	PendingAdvertOutpoint string `json:"pending_advert_outpoint,omitempty"`
-	PendingAdvertBEEF     []byte `json:"pending_advert_beef,omitempty"`
-	PendingAdvertExpiry   int64  `json:"pending_advert_expiry,omitempty"`
+	ID                    string               `json:"id"`
+	Hash                  string               `json:"hash"` // SHA-256 of the content, lowercase hex
+	Size                  int64                `json:"size"`
+	MimeType              string               `json:"mime_type"`
+	Expiry                int64                `json:"expiry"` // unix seconds
+	Uploader              string               `json:"uploader"`
+	Created               int64                `json:"created"` // unix seconds
+	AdvertOutpoint        string               `json:"advert_outpoint,omitempty"`
+	AdvertBEEF            []byte               `json:"advert_beef,omitempty"`
+	PendingAdvertOutpoint string               `json:"pending_advert_outpoint,omitempty"`
+	PendingAdvertBEEF     []byte               `json:"pending_advert_beef,omitempty"`
+	PendingAdvertExpiry   int64                `json:"pending_advert_expiry,omitempty"`
+	Takedown              bool                 `json:"takedown,omitempty"`
+	TakedownSpent         []string             `json:"takedown_spent,omitempty"`
+	TakedownRevocations   []TakedownRevocation `json:"takedown_revocations,omitempty"`
 }
 
 // Expired reports whether the object's retention ended before now.
@@ -83,6 +86,8 @@ type Store struct {
 	refs         map[string]int // content hash -> object records holding it
 	reservations map[string]*reservation
 	advertising  map[string]bool
+	blocked      map[string]struct{}
+	blocklistErr error
 	advertiser   *Advertiser
 	advertWake   chan struct{}
 	ctx          context.Context
@@ -109,12 +114,14 @@ func Open(opts Options) (*Store, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &Store{
 		opts: opts, db: db, refs: make(map[string]int), reservations: make(map[string]*reservation),
-		advertising: make(map[string]bool), advertWake: make(chan struct{}, 1), ctx: ctx, cancel: cancel,
+		advertising: make(map[string]bool), blocked: make(map[string]struct{}),
+		advertWake: make(chan struct{}, 1), ctx: ctx, cancel: cancel,
 	}
 	if err := s.checkVersion(); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
+	s.blocklistErr = s.loadBlocklist()
 	if err := s.loadAccounting(); err != nil {
 		_ = db.Close()
 		return nil, err
@@ -199,6 +206,9 @@ func (s *Store) Get(id string) (Object, bool, error) {
 	if err := json.Unmarshal(raw, &obj); err != nil {
 		return Object{}, false, fmt.Errorf("decode storage record: %w", err)
 	}
+	if obj.Takedown {
+		return Object{}, false, nil
+	}
 	return obj, true, nil
 }
 
@@ -262,6 +272,9 @@ func (s *Store) List(uploader string, withExpired bool, limit int) (out []Object
 			var obj Object
 			if err := json.Unmarshal(iter.Value(), &obj); err != nil {
 				return nil, false, fmt.Errorf("decode storage record: %w", err)
+			}
+			if obj.Takedown {
+				continue
 			}
 			if !withExpired && obj.Expired(now) {
 				continue

@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
 	"errors"
@@ -18,35 +19,43 @@ type walletAdvertisement struct {
 	Expiry int64
 }
 
+type advertExpectation struct {
+	hostKey, hash []byte
+	url, tag      string
+	size          int64
+}
+
+func (a *Advertiser) advertisementSpendable(ctx context.Context, obj Object, outpoint string) (bool, error) {
+	if outpoint == "" {
+		return false, nil
+	}
+	if a == nil || a.wallet == nil {
+		return false, errors.New("UHRP advertiser is unavailable")
+	}
+	outputs, err := a.matchingWalletAdvertisements(ctx, obj)
+	if err != nil {
+		return false, err
+	}
+	for _, output := range outputs {
+		if output.Outpoint == outpoint {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // findWalletAdvertisement treats the wallet basket as the durable record of a
 // finalized advert. It returns the farthest-expiring spendable output other
 // than the advert currently recorded on the object.
 func (a *Advertiser) findWalletAdvertisement(ctx context.Context, obj Object) (walletAdvertisement, bool, error) {
-	if a == nil || a.wallet == nil {
-		return walletAdvertisement{}, false, errors.New("UHRP advertiser is unavailable")
-	}
-	includeTags := true
-	result, err := a.wallet.ListOutputs(ctx, wallet.ListOutputsArgs{
-		Basket:       uhrpAdvertBasket,
-		Tags:         []string{"object_identifier_" + hex.EncodeToString([]byte(obj.ID))},
-		TagQueryMode: wallet.QueryModeAll,
-		Include:      wallet.OutputIncludeEntireTransactions,
-		IncludeTags:  &includeTags,
-	}, "")
+	outputs, err := a.matchingWalletAdvertisements(ctx, obj)
 	if err != nil {
-		return walletAdvertisement{}, false, fmt.Errorf("list UHRP advertisements: %w", err)
-	}
-	if result == nil {
-		return walletAdvertisement{}, false, errors.New("list UHRP advertisements returned no result")
+		return walletAdvertisement{}, false, err
 	}
 	var found walletAdvertisement
-	for _, output := range result.Outputs {
-		if !output.Spendable || output.Outpoint.String() == obj.AdvertOutpoint {
+	for _, advert := range outputs {
+		if advert.Outpoint == obj.AdvertOutpoint {
 			continue
-		}
-		advert, err := walletAdvertFromOutput(result.BEEF, output)
-		if err != nil {
-			return walletAdvertisement{}, false, err
 		}
 		if found.Outpoint == "" || advert.Expiry > found.Expiry {
 			found = advert
@@ -55,7 +64,59 @@ func (a *Advertiser) findWalletAdvertisement(ctx context.Context, obj Object) (w
 	return found, found.Outpoint != "", nil
 }
 
-func walletAdvertFromOutput(raw []byte, output wallet.Output) (walletAdvertisement, error) {
+func (a *Advertiser) matchingWalletAdvertisements(ctx context.Context, obj Object) ([]walletAdvertisement, error) {
+	if a == nil || a.wallet == nil {
+		return nil, errors.New("UHRP advertiser is unavailable")
+	}
+	expected, err := a.advertExpectation(ctx, obj)
+	if err != nil {
+		return nil, err
+	}
+	includeTags := true
+	result, err := a.wallet.ListOutputs(ctx, wallet.ListOutputsArgs{
+		Basket:       uhrpAdvertBasket,
+		Tags:         []string{expected.tag},
+		TagQueryMode: wallet.QueryModeAll,
+		Include:      wallet.OutputIncludeEntireTransactions,
+		IncludeTags:  &includeTags,
+	}, "")
+	if err != nil {
+		return nil, fmt.Errorf("list UHRP advertisements: %w", err)
+	}
+	if result == nil {
+		return nil, errors.New("list UHRP advertisements returned no result")
+	}
+	outputs := make([]walletAdvertisement, 0, len(result.Outputs))
+	for _, output := range result.Outputs {
+		if !output.Spendable {
+			continue
+		}
+		advert, err := walletAdvertFromOutput(result.BEEF, output, expected)
+		if err != nil {
+			continue
+		}
+		outputs = append(outputs, advert)
+	}
+	return outputs, nil
+}
+
+func (a *Advertiser) advertExpectation(ctx context.Context, obj Object) (advertExpectation, error) {
+	identity, err := a.wallet.GetPublicKey(ctx, wallet.GetPublicKeyArgs{IdentityKey: true}, "")
+	if err != nil || identity == nil || identity.PublicKey == nil {
+		return advertExpectation{}, fmt.Errorf("get UHRP host identity: %w", err)
+	}
+	hash, err := hex.DecodeString(obj.Hash)
+	if err != nil || len(hash) != 32 {
+		return advertExpectation{}, errors.New("stored content hash is invalid")
+	}
+	return advertExpectation{
+		hostKey: identity.PublicKey.Compressed(), hash: hash,
+		url: a.publicURL + "/cdn/" + obj.ID, size: obj.Size,
+		tag: "object_identifier_" + hex.EncodeToString([]byte(obj.ID)),
+	}, nil
+}
+
+func walletAdvertFromOutput(raw []byte, output wallet.Output, expected advertExpectation) (walletAdvertisement, error) {
 	if len(raw) == 0 {
 		return walletAdvertisement{}, errors.New("wallet UHRP advertisement has no BEEF")
 	}
@@ -71,12 +132,9 @@ func walletAdvertFromOutput(raw []byte, output wallet.Output) (walletAdvertiseme
 	if parsed == nil {
 		return walletAdvertisement{}, errors.New("wallet UHRP advertisement PushDrop is malformed")
 	}
-	if len(parsed.Fields) < 5 {
-		return walletAdvertisement{}, fmt.Errorf("wallet UHRP advertisement PushDrop has %d fields", len(parsed.Fields))
-	}
-	expiry, err := util.NewReader(parsed.Fields[3]).ReadVarInt()
-	if err != nil || expiry == 0 || expiry > math.MaxInt64 {
-		return walletAdvertisement{}, errors.New("wallet UHRP advertisement expiry is invalid")
+	expiry, err := ValidateUHRPAdvertFields(parsed.Fields, output.Tags, expected.hostKey, expected.hash, expected.url, expected.size, expected.tag)
+	if err != nil {
+		return walletAdvertisement{}, err
 	}
 	atomic, err := beef.AtomicBytes(&output.Outpoint.Txid)
 	if err != nil {
@@ -86,4 +144,68 @@ func walletAdvertFromOutput(raw []byte, output wallet.Output) (walletAdvertiseme
 		Advertisement: Advertisement{Outpoint: output.Outpoint.String(), BEEF: atomic},
 		Expiry:        int64(expiry),
 	}, nil
+}
+
+// ValidateUHRPAdvertFields is the shared exact validator for storage wallet
+// lookup and overlay admission. It rejects a tag-only wallet match unless all
+// five canonical PushDrop fields name the same host, object and content.
+func ValidateUHRPAdvertFields(fields [][]byte, tags []string, hostKey, hash []byte, url string, size int64, objectTag string) (uint64, error) {
+	if len(fields) < 5 {
+		return 0, fmt.Errorf("wallet UHRP advertisement PushDrop has %d fields", len(fields))
+	}
+	if !bytes.Equal(fields[0], hostKey) || !bytes.Equal(fields[1], hash) || string(fields[2]) != url {
+		return 0, errors.New("wallet UHRP advertisement fields do not match the stored object")
+	}
+	expiry, err := util.NewReader(fields[3]).ReadVarInt()
+	if err != nil || expiry == 0 || expiry > math.MaxInt64 {
+		return 0, errors.New("wallet UHRP advertisement expiry is invalid")
+	}
+	advertSize, err := util.NewReader(fields[4]).ReadVarInt()
+	if err != nil || size < 0 || advertSize != uint64(size) {
+		return 0, errors.New("wallet UHRP advertisement size is invalid")
+	}
+	if !containsString(tags, objectTag) {
+		return 0, errors.New("wallet UHRP advertisement object tag is missing")
+	}
+	return expiry, nil
+}
+
+func (a *Advertiser) reconcileRevocationActions(ctx context.Context, obj Object, held map[string]struct{}) error {
+	include := true
+	limit := uint32(wallet.MaxActionsLimit)
+	result, err := a.wallet.ListActions(ctx, wallet.ListActionsArgs{
+		Labels: revocationLabels(obj), LabelQueryMode: wallet.QueryModeAll,
+		IncludeLabels: &include, IncludeInputs: &include, Limit: &limit,
+	}, "")
+	if err != nil {
+		return fmt.Errorf("list UHRP revocation actions: %w", err)
+	}
+	if result == nil {
+		return errors.New("list UHRP revocation actions returned no result")
+	}
+	for _, action := range result.Actions {
+		heldAction := false
+		for _, input := range action.Inputs {
+			if _, ok := held[input.SourceOutpoint.String()]; ok {
+				heldAction = true
+				break
+			}
+		}
+		if heldAction {
+			continue
+		}
+		switch action.Status {
+		case wallet.ActionStatusUnsigned, wallet.ActionStatusNoSend, wallet.ActionStatusUnprocessed, wallet.ActionStatusNonFinal, wallet.ActionStatus("unfail"):
+			aborted, err := a.wallet.AbortAction(ctx, wallet.AbortActionArgs{Reference: []byte(action.Txid.String())}, "")
+			if err != nil {
+				return fmt.Errorf("abort incomplete UHRP revocation: %w", err)
+			}
+			if aborted == nil || !aborted.Aborted {
+				return errors.New("abort incomplete UHRP revocation returned no result")
+			}
+		default:
+			return fmt.Errorf("UHRP revocation action %s has no durable BEEF", action.Status)
+		}
+	}
+	return nil
 }

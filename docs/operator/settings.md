@@ -472,6 +472,19 @@ storage lacks its public HTTPS host.
 `POST /admin/storage/upload` for an authorized URL, and streams the bytes to
 `PUT /put`. The node refuses the upload if the streamed SHA-256 differs.
 
+`sudo anvil storage delete <objectID|uhrp URL>` durably hides a stored object,
+spends its availability advert without a successor, and then removes its
+bytes. An interrupted takedown resumes after restart. `storage block <sha256>`
+and `storage unblock <sha256>` maintain the private-mode hash blocklist in the
+data directory; `storage blocklist` prints it. Add `--delete` to block and take
+down every stored object with that hash.
+
+`sudo anvil storage pull <https URL> --sha256 <hex> --retention <minutes>`
+fetches through the public-address-only network path. Pulls require HTTPS,
+refuse redirects and private destinations, reserve capacity before reading the
+response body, enforce `storage.max_object_bytes`, and commit only when the
+streamed hash matches. A successful pull uses the same advert path as upload.
+
 Storage routes answer errors as `{"status":"error","code","description"}`:
 
 | Status | Code | Meaning |
@@ -498,6 +511,8 @@ Storage routes answer errors as `{"status":"error","code","description"}`:
 | 410 | `ERR_UPLOAD_EXPIRED` | the `/put` reservation is missing or past its deadline |
 | 400 | `ERR_SIZE_MISMATCH` | the upload body length differs from the reserved size |
 | 400 | `ERR_HASH_MISMATCH` | the operator upload body differs from its declared SHA-256 |
+| 403 | `ERR_HASH_BLOCKED` | `/put`, operator upload, or pull encountered an operator-blocked SHA-256 |
+| 400 or 502 | `ERR_PULL_SOURCE` | the pull source is invalid, non-public, redirects, cannot be reached, or does not answer directly with content |
 | 400 | `ERR_MISSING_FIELDS` | `/renew` omitted `uhrpUrl` or `additionalMinutes` |
 | 400 | `ERR_INVALID_TIME` | `/renew` received an invalid extension |
 | 404 | `ERR_OLD_ADVERTISEMENT_NOT_FOUND` | `/renew` cannot find the current advert output |

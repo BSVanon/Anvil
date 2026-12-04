@@ -1,9 +1,7 @@
 package api
 
 import (
-	"bytes"
 	"context"
-	"errors"
 	"net/http"
 	"path/filepath"
 	"sync"
@@ -17,7 +15,6 @@ import (
 	filestorage "github.com/BSVanon/Anvil/internal/storage"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
 	"github.com/bsv-blockchain/go-sdk/overlay"
-	"github.com/bsv-blockchain/go-sdk/script"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 	sdkwallet "github.com/bsv-blockchain/go-sdk/wallet"
 	"github.com/syndtr/goleveldb/leveldb"
@@ -25,179 +22,49 @@ import (
 
 type storageActionWallet struct {
 	sdkwallet.Interface
-	t                     *testing.T
-	mu                    sync.Mutex
-	pending               *storagePendingAction
-	outputs               map[string]storageWalletOutput
-	failCreate            atomic.Bool
-	dropCreateResult      atomic.Bool
-	malformedCreateResult atomic.Bool
-	dropSignResult        atomic.Bool
-	createCalls           atomic.Int64
-	signCalls             atomic.Int64
-	listCalls             atomic.Int64
+	t                      *testing.T
+	mu                     sync.Mutex
+	pending                *storagePendingAction
+	outputs                map[string]storageWalletOutput
+	actions                map[string]*storageWalletAction
+	failCreate             atomic.Bool
+	failCreateOnce         atomic.Bool
+	dropCreateResult       atomic.Bool
+	malformedCreateResult  atomic.Bool
+	dropSignResult         atomic.Bool
+	failListAfterSign      atomic.Bool
+	failNextList           atomic.Bool
+	createCalls            atomic.Int64
+	signCalls              atomic.Int64
+	listCalls              atomic.Int64
+	listActionCalls        atomic.Int64
+	abortCalls             atomic.Int64
+	networkCalls           atomic.Int64
+	sendWithCalls          atomic.Int64
+	revocationCreateNoSend atomic.Bool
+	revocationSignNoSend   atomic.Bool
+	lastRevocationLabels   []string
 }
 
 type storagePendingAction struct {
-	tx     *transaction.Transaction
-	output sdkwallet.CreateActionOutput
+	tx        *transaction.Transaction
+	output    *sdkwallet.CreateActionOutput
+	key       string
+	reference []byte
+	labels    []string
+	inputs    []sdkwallet.ActionInput
+}
+
+type storageWalletAction struct {
+	action    sdkwallet.Action
+	reference []byte
+	removed   map[string]storageWalletOutput
 }
 
 type storageWalletOutput struct {
 	output sdkwallet.Output
 	basket string
 	beef   []byte
-}
-
-func (w *storageActionWallet) CreateAction(_ context.Context, args sdkwallet.CreateActionArgs, _ string) (*sdkwallet.CreateActionResult, error) {
-	w.createCalls.Add(1)
-	if w.failCreate.Load() {
-		return nil, errors.New("wallet action refused")
-	}
-	if len(args.Outputs) != 1 {
-		return nil, errors.New("test wallet expects one output")
-	}
-	locking := script.NewFromBytes(args.Outputs[0].LockingScript)
-	output := &transaction.TransactionOutput{LockingScript: locking, Satoshis: args.Outputs[0].Satoshis}
-	if len(args.Inputs) == 0 {
-		tx := overlaytest.SpendingTx(w.t, output)
-		body, err := testTransactionBEEF(tx)
-		if err != nil {
-			return nil, err
-		}
-		w.mu.Lock()
-		w.storeOutputLocked(args.Outputs[0], tx, body)
-		w.mu.Unlock()
-		if w.dropCreateResult.Load() {
-			return nil, nil
-		}
-		if w.malformedCreateResult.Load() {
-			return &sdkwallet.CreateActionResult{Tx: []byte{0x01}}, nil
-		}
-		return &sdkwallet.CreateActionResult{Tx: body, Txid: *tx.TxID()}, nil
-	}
-	inputs, err := transaction.NewBeefFromBytes(args.InputBEEF)
-	if err != nil {
-		return nil, err
-	}
-	tx := transaction.NewTransaction()
-	for _, input := range args.Inputs {
-		txid := input.Outpoint.Txid
-		tx.AddInput(&transaction.TransactionInput{
-			SourceTXID: &txid, SourceTxOutIndex: input.Outpoint.Index,
-			SourceTransaction: inputs.FindTransactionByHash(&txid),
-			SequenceNumber:    transaction.DefaultSequenceNumber,
-		})
-	}
-	tx.AddOutput(output)
-	body, err := testTransactionBEEF(tx)
-	if err != nil {
-		return nil, err
-	}
-	w.mu.Lock()
-	w.pending = &storagePendingAction{tx: tx, output: args.Outputs[0]}
-	w.mu.Unlock()
-	return &sdkwallet.CreateActionResult{SignableTransaction: &sdkwallet.SignableTransaction{
-		Tx: body, Reference: []byte("storage-renewal"),
-	}}, nil
-}
-
-func (w *storageActionWallet) SignAction(_ context.Context, args sdkwallet.SignActionArgs, _ string) (*sdkwallet.SignActionResult, error) {
-	w.signCalls.Add(1)
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if w.pending == nil {
-		return nil, errors.New("no pending storage action")
-	}
-	for index, spend := range args.Spends {
-		if int(index) >= len(w.pending.tx.Inputs) {
-			return nil, errors.New("storage action input is missing")
-		}
-		unlocking := script.Script(spend.UnlockingScript)
-		w.pending.tx.Inputs[index].UnlockingScript = &unlocking
-	}
-	body, err := testTransactionBEEF(w.pending.tx)
-	if err != nil {
-		return nil, err
-	}
-	for _, input := range w.pending.tx.Inputs {
-		if input.SourceTXID != nil {
-			delete(w.outputs, transaction.Outpoint{Txid: *input.SourceTXID, Index: input.SourceTxOutIndex}.String())
-		}
-	}
-	txid := *w.pending.tx.TxID()
-	w.storeOutputLocked(w.pending.output, w.pending.tx, body)
-	w.pending = nil
-	if w.dropSignResult.Load() {
-		return nil, nil
-	}
-	return &sdkwallet.SignActionResult{Tx: body, Txid: txid}, nil
-}
-
-func (w *storageActionWallet) ListOutputs(ctx context.Context, args sdkwallet.ListOutputsArgs, originator string) (*sdkwallet.ListOutputsResult, error) {
-	w.listCalls.Add(1)
-	if args.Basket != "uhrp advertisements" {
-		return w.Interface.ListOutputs(ctx, args, originator)
-	}
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	result := &sdkwallet.ListOutputsResult{}
-	for _, stored := range w.outputs {
-		if stored.basket != args.Basket || !storageTagsMatch(stored.output.Tags, args.Tags, args.TagQueryMode) {
-			continue
-		}
-		output := stored.output
-		if args.IncludeTags == nil || !*args.IncludeTags {
-			output.Tags = nil
-		}
-		result.Outputs = append(result.Outputs, output)
-		result.TotalOutputs++
-		if args.Include == sdkwallet.OutputIncludeEntireTransactions {
-			result.BEEF = append([]byte(nil), stored.beef...)
-		}
-	}
-	return result, nil
-}
-
-func (w *storageActionWallet) storeOutputLocked(action sdkwallet.CreateActionOutput, tx *transaction.Transaction, beef []byte) {
-	if w.outputs == nil {
-		w.outputs = make(map[string]storageWalletOutput)
-	}
-	index := 0
-	for i, output := range tx.Outputs {
-		if output.LockingScript != nil && bytes.Equal(output.LockingScript.Bytes(), action.LockingScript) {
-			index = i
-			break
-		}
-	}
-	outpoint := transaction.Outpoint{Txid: *tx.TxID(), Index: uint32(index)} // #nosec G115 -- transaction output indexes fit uint32.
-	w.outputs[outpoint.String()] = storageWalletOutput{
-		basket: action.Basket,
-		beef:   append([]byte(nil), beef...),
-		output: sdkwallet.Output{
-			Satoshis: action.Satoshis, LockingScript: append([]byte(nil), action.LockingScript...),
-			Spendable: true, Tags: append([]string(nil), action.Tags...), Outpoint: outpoint,
-		},
-	}
-}
-
-func storageTagsMatch(have, want []string, mode sdkwallet.QueryMode) bool {
-	if len(want) == 0 {
-		return true
-	}
-	matches := 0
-	for _, query := range want {
-		for _, tag := range have {
-			if tag == query {
-				matches++
-				break
-			}
-		}
-	}
-	if mode == sdkwallet.QueryModeAny {
-		return matches > 0
-	}
-	return matches == len(want)
 }
 
 func testTransactionBEEF(tx *transaction.Transaction) ([]byte, error) {

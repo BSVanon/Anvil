@@ -36,6 +36,10 @@ type Options struct {
 	FreeBytes func(path string) (int64, error)
 	// Remove deletes expired content. Tests replace it to exercise failures.
 	Remove func(path string) error
+	// BeforeCommit and TakedownFailpoint are deterministic crash hooks used by
+	// storage recovery tests. Production options leave both nil.
+	BeforeCommit      func()
+	TakedownFailpoint func(string) error
 }
 
 // OptionsFromConfig derives the store options from a parsed configuration.

@@ -6,13 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"net/http/httptest"
 	"sync/atomic"
 	"testing"
 
 	"github.com/BSVanon/Anvil/internal/overlay/overlaytest"
 	"github.com/BSVanon/Anvil/internal/overlay/topics"
-	"github.com/BSVanon/Anvil/internal/overlay/v3engine"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/advertiser"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
 	"github.com/bsv-blockchain/go-sdk/overlay"
@@ -101,45 +99,7 @@ func TestSLAPAdvertisementBEEF(t *testing.T) {
 
 func TestUHRPEngine_PureRevocationPropagatesToSecondHost(t *testing.T) {
 	ctx := context.Background()
-	firstHost := newTestEngine(t)
-	secondHost := newTestEngine(t)
-
-	mux := http.NewServeMux()
-	v3engine.NewHandlers(secondHost).Register(mux, nil)
-	secondServer := httptest.NewServer(mux)
-	t.Cleanup(secondServer.Close)
-
-	shipBeef := shipAdvertisementBEEF(t, secondServer.URL)
-	var slapBeef []byte
-	tracker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/lookup" {
-			http.NotFound(w, r)
-			return
-		}
-		var question lookup.LookupQuestion
-		if err := json.NewDecoder(r.Body).Decode(&question); err != nil {
-			http.Error(w, "invalid lookup question", http.StatusBadRequest)
-			return
-		}
-		var beef []byte
-		switch question.Service {
-		case "ls_slap":
-			beef = slapBeef
-		case "ls_ship":
-			beef = shipBeef
-		default:
-			http.NotFound(w, r)
-			return
-		}
-		_ = json.NewEncoder(w).Encode(&lookup.LookupAnswer{
-			Type:    lookup.AnswerTypeOutputList,
-			Outputs: []*lookup.OutputListItem{{Beef: beef, OutputIndex: 0}},
-		})
-	}))
-	t.Cleanup(tracker.Close)
-	slapBeef = slapAdvertisementBEEF(t, tracker.URL)
-	firstHost.Advertiser = propagationAdvertiser{}
-	firstHost.SLAPTrackers = []string{tracker.URL}
+	firstHost, secondHost := newUHRPPropagationPair(t)
 
 	hash := freshHash32(0x64)
 	hashHex := hex.EncodeToString(hash)

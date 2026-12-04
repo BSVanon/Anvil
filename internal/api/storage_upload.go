@@ -85,8 +85,19 @@ func (s *Server) issueStorageUpload(w http.ResponseWriter, r *http.Request, sour
 			writeCodedError(w, http.StatusBadRequest, "ERR_INVALID_HASH", "A SHA-256 hash is required.")
 			return
 		}
+		if state.store.IsHashBlocked(expectedHash) {
+			writeCodedError(w, http.StatusForbidden, "ERR_HASH_BLOCKED", "This content hash is blocked by the operator.")
+			return
+		}
 	} else {
 		expectedHash = ""
+	}
+	if err := state.store.CheckHashAllowed(expectedHash); errors.Is(err, storage.ErrHashBlocked) {
+		writeCodedError(w, http.StatusForbidden, "ERR_HASH_BLOCKED", "This content hash is blocked by the operator.")
+		return
+	} else if err != nil {
+		writeCodedError(w, http.StatusServiceUnavailable, "ERR_INTERNAL_UPLOAD", "Storage uploads are temporarily unavailable.")
+		return
 	}
 	base, err := url.Parse(s.publicURL)
 	if err != nil || base.Scheme != "https" || base.Host == "" {
@@ -261,6 +272,10 @@ func (s *Server) writeStoragePutError(w http.ResponseWriter, err error) {
 		writeCodedError(w, http.StatusGone, "ERR_UPLOAD_EXPIRED", "The upload authorization has expired.")
 	case errors.Is(err, storage.ErrHashMismatch):
 		writeCodedError(w, http.StatusBadRequest, "ERR_HASH_MISMATCH", "The uploaded content does not match its SHA-256 hash.")
+	case errors.Is(err, storage.ErrHashBlocked):
+		writeCodedError(w, http.StatusForbidden, "ERR_HASH_BLOCKED", "This content hash is blocked by the operator.")
+	case errors.Is(err, storage.ErrBlocklistUnavailable):
+		writeCodedError(w, http.StatusServiceUnavailable, "ERR_INTERNAL_UPLOAD", "Storage uploads are temporarily unavailable.")
 	case errors.Is(err, storage.ErrBodyTooLarge), errors.Is(err, storage.ErrSizeMismatch), errors.Is(err, storage.ErrEmptyBody):
 		writeCodedError(w, http.StatusBadRequest, "ERR_SIZE_MISMATCH", "Upload size does not match the authorization.")
 	case errors.Is(err, storage.ErrReservationBusy):

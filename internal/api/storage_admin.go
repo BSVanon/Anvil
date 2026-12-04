@@ -73,7 +73,14 @@ func (s *Server) adminDoctorStorageResults() []doctor.Result {
 	if storage.ValidatePublicURL(s.publicURL) != nil {
 		publicStatus = doctor.StatusWarn
 	}
-	results := []doctor.Result{{ID: "storage.public_url_missing", Status: publicStatus}}
+	blocklistStatus := doctor.StatusOK
+	if store.BlocklistHealth() != nil {
+		blocklistStatus = doctor.StatusFail
+	}
+	results := []doctor.Result{
+		{ID: "storage.public_url_missing", Status: publicStatus},
+		{ID: "storage.blocklist", Status: blocklistStatus},
+	}
 	st := store.Status()
 	if st.FreeDisk == nil {
 		return results

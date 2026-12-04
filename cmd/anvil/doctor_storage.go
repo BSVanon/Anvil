@@ -27,7 +27,7 @@ func doctorStorageChecks(cfg *config.Config, apiAvailable bool) int {
 		return 0
 	}
 	structured, _ := response["results"].([]interface{})
-	results := make([]doctor.Result, 0, 3)
+	results := make([]doctor.Result, 0, 4)
 	for _, raw := range structured {
 		encoded, err := json.Marshal(raw)
 		if err != nil {
@@ -74,6 +74,15 @@ func printStorageDoctorResults(results []doctor.Result) {
 				pass("storage public HTTPS URL is configured")
 			default:
 				skip("storage public URL: not checked")
+			}
+		case "storage.blocklist":
+			switch result.Status {
+			case doctor.StatusFail:
+				fail("storage hash blocklist is unreadable or corrupt; uploads and pulls are refused")
+			case doctor.StatusOK:
+				pass("storage hash blocklist loaded")
+			default:
+				skip("storage hash blocklist: not checked")
 			}
 		}
 	}

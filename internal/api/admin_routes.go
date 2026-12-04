@@ -36,6 +36,11 @@ func (s *Server) registerAdminRoutes(register routeRegistrar) {
 	register("GET /admin/ohttp", http.HandlerFunc(s.handleAdminOHTTP))
 	register("POST /admin/ohttp/rotate", http.HandlerFunc(s.handleAdminOHTTPRotate))
 	register("POST /admin/storage/upload", http.HandlerFunc(s.handleAdminStorageUpload))
+	register("POST /admin/storage/delete", http.HandlerFunc(s.handleAdminStorageDelete))
+	register("GET /admin/storage/blocklist", http.HandlerFunc(s.handleAdminStorageBlocklist))
+	register("POST /admin/storage/blocklist", http.HandlerFunc(s.handleAdminStorageBlock))
+	register("DELETE /admin/storage/blocklist/{sha256}", http.HandlerFunc(s.handleAdminStorageUnblock))
+	register("POST /admin/storage/pull", http.HandlerFunc(s.handleAdminStoragePull))
 }
 
 func (s *Server) buildAdminMux() *http.ServeMux {

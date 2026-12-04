@@ -723,6 +723,29 @@ forms `uhrp:<base58>`, `uhrp://<base58>`, `web+uhrp:<base58>`,
 `web+uhrp://<base58>`, `//<base58>`, or bare Base58Check; scheme matching is
 case-insensitive.
 
+## Storage host
+
+When `[storage] enabled` is on, the node serves the canonical public storage
+routes `POST /quote`, `POST /upload`, `PUT /put`, `GET /find`, `GET /list`,
+`POST /renew`, and `GET /cdn/{objectID}`. Upload, find, list, and renew use
+BRC-31; upload and renew are operator-only until service pricing is enabled.
+
+Storage administration is operator-only. `POST /admin/storage/delete` accepts
+`{"target":"objectID-or-uhrp-url"}`. It durably hides the object before it
+spends the current or pending availability advert and removes the bytes.
+`GET /admin/storage/blocklist` lists blocked SHA-256 values;
+`POST /admin/storage/blocklist` accepts `{"sha256":"hex","delete":bool}`;
+`DELETE /admin/storage/blocklist/{sha256}` unblocks one value. A blocked hash
+is refused by customer PUT after hashing and by operator upload or pull before
+source bytes are read, with `ERR_HASH_BLOCKED`.
+
+`POST /admin/storage/pull` accepts
+`{"sourceURL":"https://...","sha256":"hex","retentionPeriod":minutes}`.
+The source goes through the public-address-only network client, must be HTTPS,
+and may not redirect. The response size is reserved before its body is read,
+is capped by `storage.max_object_bytes`, and its bytes must match the declared
+SHA-256 before the object is committed and advertised.
+
 ### Input history (BRC-64) and needed inputs
 
 A declared topic opts into BRC-64 history with `admission.spent_inputs = "retain"`:
@@ -766,6 +789,9 @@ identity listed in `api.operator_keys`.
 | `/admin/topics/{manager}` | PUT |
 | `/admin/tx/{txid}` | GET, PUT |
 | `/admin/tx` | GET, POST |
+| `/admin/storage`, `/admin/storage/files`, `/admin/storage/blocklist` | GET |
+| `/admin/storage/upload`, `/admin/storage/delete`, `/admin/storage/blocklist`, `/admin/storage/pull` | POST |
+| `/admin/storage/blocklist/{sha256}` | DELETE |
 
 See [Admin API](operator/admin-api.md) for authentication, request bodies,
 responses, limits, transaction-folder semantics, and CLI parity.
@@ -937,6 +963,7 @@ unchanged.
 | `spv.proofs_stored` | the proof store is configured | `count:integer` | ok when the proof count is readable |
 | `status.warning` | local runtime warnings are observable | `item:string` | one warn row per current warning; one ok row when none |
 | `storage.cap_exceeds_disk` | storage is enabled | `max_bytes:integer`, `limit_bytes:integer` | warn when storage.max_bytes is more than free disk plus stored bytes |
+| `storage.blocklist` | storage is enabled | — | fail when the operator hash blocklist could not be read or decoded |
 | `storage.floor_reached` | storage is enabled | `free_bytes:integer`, `floor_bytes:integer` | warn when free disk less reserved bytes is at or under storage.min_free_bytes |
 | `storage.public_url_missing` | storage is enabled | — | warn when node.public_url is not an HTTPS base URL |
 | `systemd.crash_loop` | a fresh authenticated root observation exists | `unit:string` | root-only because systemd is outside daemon authority |
