@@ -8,9 +8,11 @@ import (
 	"github.com/BSVanon/Anvil/internal/messaging"
 )
 
-// BroadcastHomeAck clears acknowledged IDs on the recipient's other homes.
-// The same IDs remain as local persistent tombstones and are replayed during
-// reconnect anti-entropy if this immediate send fails.
+// BroadcastHomeAck clears acknowledged messages on the recipient's other homes.
+// ids are the acknowledgement entries the local acknowledge wrote (see
+// messaging.Store.AcknowledgeEntries). They remain as local persistent
+// tombstones and are replayed during reconnect anti-entropy if this immediate
+// send fails.
 func (m *Manager) BroadcastHomeAck(recipient string, ids []string) {
 	policy := m.messagingPolicySnapshot()
 	if !m.privateHomesEnabledForPolicy(policy) || len(ids) == 0 || len(ids) > maxHomeAckIDs {
@@ -50,7 +52,7 @@ func (m *Manager) onHomeAck(sender string, raw json.RawMessage) error {
 		return nil
 	}
 	for _, id := range ack.MessageIDs {
-		if strings.TrimSpace(id) == "" || len(id) > messaging.MaxMessageIDBytes {
+		if !messaging.ValidAckEntry(id) {
 			return nil
 		}
 	}
@@ -59,7 +61,7 @@ func (m *Manager) onHomeAck(sender string, raw json.RawMessage) error {
 		return nil
 	}
 	if m.msgStore != nil {
-		_, _ = m.msgStore.Acknowledge(ack.Recipient, ack.MessageIDs)
+		_, _ = m.msgStore.ApplyAcknowledgementEntries(ack.Recipient, ack.MessageIDs, m.ownIdentity())
 	}
 	return nil
 }
@@ -78,7 +80,7 @@ func (m *Manager) announcePrivateHomeAcks(target peerSendTarget, pacer *homeCont
 			if claim.Kind != messaging.PrivateHomeClaim || !containsHome(claim.Homes, own) || !containsHome(claim.Homes, target.identity) {
 				continue
 			}
-			err := m.msgStore.ForEachAcknowledgementPage(claim.Member, maxHomeAckIDs, func(ids []string) error {
+			err := m.msgStore.ForEachAcknowledgementPage(claim.Member, maxHomeAckIDs, own, func(ids []string) error {
 				if pacer != nil {
 					pacer.wait(len(ids))
 				}

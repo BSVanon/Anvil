@@ -29,6 +29,7 @@ var (
 	ErrInvalidOriginNode   = errors.New("invalid origin node public key")
 	ErrInvalidSender       = errors.New("invalid sender public key")
 	ErrInvalidMessageID    = errors.New("invalid message ID")
+	ErrDuplicateMessage    = errors.New("duplicate message")
 	ErrInvalidMessageBox   = errors.New("messageBox required")
 	ErrMessageBoxTooLarge  = errors.New("messageBox exceeds 128 bytes")
 	ErrMessageBodyTooLarge = errors.New("message body exceeds 1 MiB")
@@ -124,12 +125,12 @@ func (s *Store) Send(msg *Message, originNode string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	inserted, err := s.insertAndNotify(record)
+	inserted, err := s.insertAndNotifyChecked(record, false)
 	if err != nil {
 		return "", err
 	}
 	if !inserted {
-		return "", errors.New("message ID already exists")
+		return "", ErrDuplicateMessage
 	}
 	return id, nil
 }
@@ -155,8 +156,15 @@ func (s *Store) prepareSend(msg *Message, originNode string) (string, *StoredMes
 	if msg.Timestamp == 0 {
 		msg.Timestamp = s.now().Unix()
 	}
-	id, err := NewMessageID(msg, originNode)
-	if err != nil {
+	// A client-supplied ID (the canonical nested send body) is kept; a send
+	// that names none gets a generated one, exactly as before.
+	id := msg.MessageID
+	if id == "" {
+		var err error
+		if id, err = NewMessageID(msg, originNode); err != nil {
+			return "", nil, err
+		}
+	} else if err := ValidateClientMessageID(id); err != nil {
 		return "", nil, err
 	}
 	msg.MessageID = id
@@ -220,34 +228,6 @@ func (s *Store) ListN(recipient, messageBox string, limit int) ([]*StoredMessage
 		return nil, fmt.Errorf("iterate messages: %w", err)
 	}
 	return results, nil
-}
-
-func (s *Store) Acknowledge(recipient string, ids []string) (int, error) {
-	recipient, err := normalizeRecipient(recipient)
-	if err != nil {
-		return 0, err
-	}
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	deleted := 0
-	for _, id := range ids {
-		primary, err := s.db.Get(indexKey(recipient, id), nil)
-		if errors.Is(err, leveldb.ErrNotFound) {
-			continue
-		}
-		if err != nil {
-			return deleted, fmt.Errorf("read message index: %w", err)
-		}
-		if ok, err := s.deletePrimaryLocked(primary); err != nil {
-			return deleted, err
-		} else if ok {
-			deleted++
-		}
-	}
-	if err := s.putAckTombstonesLocked(recipient, ids); err != nil {
-		return deleted, fmt.Errorf("store acknowledgement tombstone: %w", err)
-	}
-	return deleted, nil
 }
 
 func (s *Store) ExpireOld() int {
@@ -344,15 +324,7 @@ func validateDeliveryEnvelope(msg *Message) error {
 	if _, err := parseCompressedKey(msg.Sender); err != nil {
 		return ErrInvalidSender
 	}
-	if msg.MessageID == "" || len(msg.MessageID) > MaxMessageIDBytes {
-		return ErrInvalidMessageID
-	}
-	for i := 0; i < len(msg.MessageID); i++ {
-		if msg.MessageID[i] < 0x21 || msg.MessageID[i] > 0x7e {
-			return ErrInvalidMessageID
-		}
-	}
-	return nil
+	return ValidateClientMessageID(msg.MessageID)
 }
 
 // ValidateForwardMessage validates an incoming gossip message without storing it.

@@ -161,6 +161,14 @@ func (s *Server) handleQueryData(w http.ResponseWriter, r *http.Request) {
 		_, _ = fmt.Sscanf(s, "%d", &since) // bad input keeps zero
 	}
 
+	// ?pubkey= (repeatable) keeps only envelopes signed by those keys. It is
+	// applied before the limit, so limit counts matching envelopes.
+	pubkeys, badPubkey := parseDataPubkeys(r)
+	if badPubkey != "" {
+		writeError(w, http.StatusBadRequest, badPubkey)
+		return
+	}
+
 	var envs []*envelope.Envelope
 	var err error
 	if authed {
@@ -168,8 +176,14 @@ func (s *Server) handleQueryData(w http.ResponseWriter, r *http.Request) {
 	} else {
 		// The public exact-topic index contains neither private envelopes nor
 		// subtopics. The caller's limit therefore bounds storage work without
-		// making private writes observable through count or latency.
-		envs, err = s.queryPublicEnvelopes(topic, limit, since)
+		// making private writes observable through count or latency. A pubkey
+		// filter scans the newest dataPubkeyScan public envelopes one at a time,
+		// keeping only matches, so memory stays bounded by the limit.
+		if pubkeys != nil {
+			envs, err = s.scanPublicByPubkey(topic, limit, since, pubkeys)
+		} else {
+			envs, err = s.queryPublicEnvelopes(topic, limit, since)
+		}
 	}
 	if err != nil {
 		s.logger.Debug("envelope query failed", "error", err)
@@ -186,6 +200,10 @@ func (s *Server) handleQueryData(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		envs = filtered
+	}
+
+	if authed && pubkeys != nil {
+		envs = filterEnvelopesByPubkey(envs, pubkeys)
 	}
 
 	if authed && limit > 0 && len(envs) > limit {

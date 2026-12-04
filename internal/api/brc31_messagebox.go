@@ -109,6 +109,7 @@ func (s *Server) registerMessageboxBRC31() {
 	s.registerBRC31Route(sub, "POST /listMessages", http.HandlerFunc(s.handleListMessages))
 	s.registerBRC31Route(sub, "POST /acknowledgeMessage", http.HandlerFunc(s.handleAcknowledgeMessage))
 	s.registerBRC31Route(sub, "POST /messages/session", http.HandlerFunc(s.handleMessageSession))
+	s.registerBRC31Route(sub, "GET /permissions/quote", http.HandlerFunc(s.handleMessageQuote))
 	s.registerMemberGASPRoutes(sub)
 	s.registerAdminRoutes(func(pattern string, handler http.Handler) {
 		s.registerBRC31Route(sub, pattern, s.requireOperator(handler))
@@ -133,6 +134,7 @@ func (s *Server) registerMessageboxBRC31() {
 	s.mux.Handle("/listMessages", wrapped)
 	s.mux.Handle("/acknowledgeMessage", wrapped)
 	s.mux.Handle("/messages/session", wrapped)
+	s.mux.Handle("/permissions/quote", wrapped)
 	s.mountMemberGASPRoutes(memberWrapped)
 	s.mux.Handle("/admin", wrapped)
 	s.mux.Handle("/admin/", wrapped)
@@ -161,6 +163,7 @@ func (s *Server) registerMessageboxLegacy() {
 	s.mux.Handle("POST /sendMessage", messageboxRateLimit(s.messageboxLimiter, s.requireAuth(s.handleSendMessage)))
 	s.mux.Handle("POST /listMessages", messageboxRateLimit(s.messageboxLimiter, s.requireAuth(s.handleListMessages)))
 	s.mux.Handle("POST /acknowledgeMessage", messageboxRateLimit(s.messageboxLimiter, s.requireAuth(s.handleAcknowledgeMessage)))
+	s.mux.Handle("GET /permissions/quote", messageboxRateLimit(s.messageboxLimiter, s.requireAuth(s.handleMessageQuote)))
 	s.mux.Handle("GET /messages/subscribe", messageboxRateLimit(s.messageboxLimiter, s.requireAuthSSE(s.handleMessageSubscribe)))
 }
 

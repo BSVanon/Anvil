@@ -38,7 +38,7 @@ func init() {
 			if e.Srv.messageboxBRC31 {
 				auth = "brc31"
 			}
-			return map[string]any{"auth": auth}
+			return map[string]any{"auth": auth, "send": "POST /sendMessage", "quote": "GET /permissions/quote", "payment": "free"}
 		},
 	})
 	RegisterService(ServiceDef{

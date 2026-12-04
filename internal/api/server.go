@@ -69,9 +69,11 @@ type Server struct {
 	validator            *spv.Validator
 	broadcaster          *txrelay.Broadcaster
 	gossipMgr            *gossip.Manager
+	forwardOverride      messageForwarder
 	publicationPolicy    gossip.PublicationPolicy
 	rateLimiter          *RateLimiter
 	messageboxLimiter    *RateLimiter
+	messageCopyLimiter   *RateLimiter
 	paymentGate          *PaymentGate
 	tokenGate            *TokenGate
 	logger               *slog.Logger
@@ -279,6 +281,7 @@ func NewServer(cfg ServerConfig) *Server {
 		publicationPolicy:    publicationPolicy,
 		rateLimiter:          rl,
 		messageboxLimiter:    messageboxLimiter,
+		messageCopyLimiter:   NewRateLimiterWithBurst(messageCopyRate, messageCopyBurst, cfg.TrustProxy, cfg.TrustProxyHops),
 		brc31Waits:           newBRC31WaitAdmission(cfg.TrustProxy, cfg.TrustProxyHops),
 		brc31WaitTimeout:     certificateWait,
 		brc31PendingTTL:      pendingSessionTTL,

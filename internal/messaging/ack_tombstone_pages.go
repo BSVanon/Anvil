@@ -1,10 +1,22 @@
 package messaging
 
-import "github.com/syndtr/goleveldb/leveldb/util"
+import (
+	"strconv"
+	"strings"
 
-// ForEachAcknowledgementPage streams persistent acknowledgement IDs for one
-// recipient. It is used by private-home reconnect anti-entropy.
-func (s *Store) ForEachAcknowledgementPage(recipient string, size int, fn func([]string) error) error {
+	"github.com/syndtr/goleveldb/leveldb/util"
+)
+
+// ForEachAcknowledgementPage streams persistent acknowledgement entries for one
+// recipient, each once. A per-copy entry carries the ID, origin, sender and
+// signed Timestamp, so a home applying it deletes only that copy. It is used
+// by private-home reconnect anti-entropy.
+func (s *Store) ForEachAcknowledgementPage(
+	recipient string,
+	size int,
+	localIdentity string,
+	fn func([]string) error,
+) error {
 	recipient, err := normalizeRecipient(recipient)
 	if err != nil {
 		return err
@@ -23,7 +35,15 @@ func (s *Store) ForEachAcknowledgementPage(recipient string, size int, fn func([
 		if len(iter.Key()) <= messageOffset || ackTimestampFromIndex(iter.Key(), len(prefix)) <= cutoff {
 			continue
 		}
-		page = append(page, string(iter.Key()[messageOffset:]))
+		entry := string(iter.Key()[messageOffset:])
+		// A tombstone of an ID acknowledged while not held names no message, so
+		// it goes out with its acknowledgement time: a home deletes only copies
+		// signed at or before it, never a later fresh send of the ID.
+		if !strings.Contains(entry, "\x00") {
+			entry += "\x00" + strconv.FormatInt(ackTimestampFromIndex(iter.Key(), len(prefix)), 10)
+		}
+		entry = translateAckEntryOrigin(entry, "local", localIdentity)
+		page = append(page, entry)
 		if len(page) == size {
 			if err := fn(append([]string(nil), page...)); err != nil {
 				return err

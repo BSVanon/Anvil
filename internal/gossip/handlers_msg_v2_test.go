@@ -78,7 +78,7 @@ func TestForwardAcceptsCanonicalMessageIDLimitBeforeDedup(t *testing.T) {
 		t.Fatal(err)
 	}
 	mgr.seenMu.Lock()
-	_, seen := mgr.msgSeen["msg:"+rejected.MessageID]
+	_, seen := mgr.msgSeen[msgDedupKey(&rejected, hex.EncodeToString(node.PubKey().Compressed()))]
 	mgr.seenMu.Unlock()
 	if seen || store.Count() != 1 {
 		t.Fatalf("257-byte ID was accepted: seen=%v stored=%d", seen, store.Count())
@@ -116,7 +116,7 @@ func TestForwardLegacyDigestReframeDoesNotMarkSeen(t *testing.T) {
 	if err := mgr.onMsgForward("relay", reframedRaw); err != nil {
 		t.Fatal(err)
 	}
-	dedupKey := "msg:" + legitimate.MessageID
+	dedupKey := msgDedupKey(legitimate, "")
 	mgr.seenMu.Lock()
 	_, markedSeen := mgr.msgSeen[dedupKey]
 	mgr.seenMu.Unlock()

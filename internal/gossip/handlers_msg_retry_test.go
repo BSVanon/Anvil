@@ -36,7 +36,7 @@ func TestMsgForwardTransientStoreErrorCanBeRetried(t *testing.T) {
 	if *relays != 0 {
 		t.Fatalf("failed forward relays = %d, want 0", *relays)
 	}
-	dedup := "msg:" + msg.MessageID
+	dedup := msgDedupKey(msg, "")
 	mgr.seenMu.Lock()
 	_, seen := mgr.msgSeen[dedup]
 	mgr.seenMu.Unlock()
@@ -142,7 +142,7 @@ func TestMsgSeenEvictionSkipsOwnedEntries(t *testing.T) {
 		mgr.seenMu.Lock()
 		_, ownedSeen := mgr.msgSeen[ownedKey]
 		_, unownedSeen := mgr.msgSeen[unownedKey]
-		_, newSeen := mgr.msgSeen["msg:new"]
+		_, newSeen := mgr.msgSeen[msgDedupKey(msg, "")]
 		gotLen := len(mgr.msgSeen)
 		mgr.seenMu.Unlock()
 		if !ownedSeen || unownedSeen || !newSeen || gotLen != 2 {
@@ -177,7 +177,7 @@ func TestMsgSeenEvictionSkipsOwnedEntries(t *testing.T) {
 		mgr.seenMu.Lock()
 		_, firstSeen := mgr.msgSeen[firstKey]
 		_, secondSeen := mgr.msgSeen[secondKey]
-		_, newSeen := mgr.msgSeen["msg:overflow"]
+		_, newSeen := mgr.msgSeen[msgDedupKey(msg, "")]
 		gotLen := len(mgr.msgSeen)
 		mgr.seenMu.Unlock()
 		if !firstSeen || !secondSeen || !newSeen || gotLen != 3 {
@@ -226,7 +226,7 @@ func TestMsgSeenEvictionBatchesUnownedEntries(t *testing.T) {
 	mgr.seenMu.Lock()
 	_, firstSeen := mgr.msgSeen[firstOwned]
 	_, secondSeen := mgr.msgSeen[secondOwned]
-	_, newSeen := mgr.msgSeen["msg:batched"]
+	_, newSeen := mgr.msgSeen[msgDedupKey(msg, "")]
 	gotLen := len(mgr.msgSeen)
 	mgr.seenMu.Unlock()
 	if !firstSeen || !secondSeen || !newSeen || gotLen > mgr.maxSeen/2+1 {

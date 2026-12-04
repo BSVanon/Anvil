@@ -288,7 +288,7 @@ func TestMessageHTTPAcknowledgementValidationDedupAndIdempotence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, invalid := range []string{"", strings.Repeat("x", 257)} {
+	for _, invalid := range []string{"", "X\x009999999999", strings.Repeat("x", 257)} {
 		response, body := callMessageHandler(t, srv.handleAcknowledgeMessage, map[string]any{
 			"recipient": nodeHex, "messageIds": []string{invalid},
 		})

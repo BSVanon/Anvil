@@ -240,14 +240,17 @@ func TestDefaultsAcceptanceDoesNotRelayDuplicateHomeForward(t *testing.T) {
 		MessageID:  "defaults-acceptance-duplicate",
 		Timestamp:  1700000000,
 	}
-	if ok, err := hubMsgStore.Deliver(msg, "pre-stored"); err != nil || !ok {
-		t.Fatalf("pre-store on hub: ok=%v err=%v", ok, err)
-	}
-
+	// The inbox slot includes the origin node, so the pre-stored copy carries
+	// the forwarder's own origin: the forward below is the same slot.
 	forwarderKey, err := ec.NewPrivateKey()
 	if err != nil {
 		t.Fatalf("new priv: %v", err)
 	}
+	forwarderOrigin := hex.EncodeToString(forwarderKey.PubKey().Compressed())
+	if ok, err := hubMsgStore.Deliver(msg, forwarderOrigin); err != nil || !ok {
+		t.Fatalf("pre-store on hub: ok=%v err=%v", ok, err)
+	}
+
 	forwarder := anvilgossip.NewManager(anvilgossip.ManagerConfig{
 		Wallet:         wallet.NewTestWallet(t, forwarderKey),
 		Store:          mustEnvelopeStore(t),

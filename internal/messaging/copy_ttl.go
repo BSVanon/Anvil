@@ -23,7 +23,6 @@ package messaging
 // ExpiryBase field (zero value) falls back to.
 
 import (
-	"errors"
 	"strings"
 
 	"github.com/BSVanon/Anvil/internal/envelope"
@@ -65,12 +64,12 @@ func (s *Store) SendElsewhere(msg *Message, originNode string, ttlSeconds int64,
 		return id, nil
 	}
 	record.ExpiryBase = expiryBaseFor(record.ReceivedAt, ttlSeconds, s.opts.TTLSeconds)
-	inserted, err := s.insertAndNotify(record)
+	inserted, err := s.insertAndNotifyChecked(record, false)
 	if err != nil {
 		return "", err
 	}
 	if !inserted {
-		return "", errors.New("message ID already exists")
+		return "", ErrDuplicateMessage
 	}
 	return id, nil
 }

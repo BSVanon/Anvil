@@ -60,7 +60,7 @@ func TestAcknowledgementExpiryIsChunkedAndReconnectSkipsOverdueRows(t *testing.T
 		t.Fatalf("delivery between expiry chunks = %v, %v", inserted, err)
 	}
 	var replayed []string
-	if err := store.ForEachAcknowledgementPage(recipient, 100, func(page []string) error {
+	if err := store.ForEachAcknowledgementPage(recipient, 100, "", func(page []string) error {
 		replayed = append(replayed, page...)
 		return nil
 	}); err != nil {

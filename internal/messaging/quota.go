@@ -1,6 +1,7 @@
 package messaging
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -87,7 +88,7 @@ func (s *Store) insert(record *StoredMessage, enforce bool) error {
 		return err
 	}
 	if !inserted {
-		return errors.New("message ID already exists")
+		return ErrDuplicateMessage
 	}
 	return nil
 }
@@ -95,11 +96,8 @@ func (s *Store) insert(record *StoredMessage, enforce bool) error {
 func (s *Store) insertIfAbsent(record *StoredMessage, enforce bool) (bool, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	idx := indexKey(record.Recipient, record.MessageID)
-	if _, err := s.db.Get(idx, nil); err == nil {
-		return false, nil
-	} else if !errors.Is(err, leveldb.ErrNotFound) {
-		return false, fmt.Errorf("read message index: %w", err)
+	if _, occupied, err := s.slotRecordLocked(record); err != nil || occupied {
+		return false, err
 	}
 	return true, s.insertLocked(record, enforce)
 }
@@ -109,32 +107,77 @@ func (s *Store) insertLocked(record *StoredMessage, enforce bool) error {
 }
 
 func (s *Store) insertLockedWithDeletes(record *StoredMessage, enforce bool, deleteKeys [][]byte) error {
+	tx := s.beginInsert()
+	if err := tx.add(record, enforce); err != nil {
+		return err
+	}
+	return tx.commit(deleteKeys)
+}
+
+// insertTxn collects any number of inserts into one leveldb batch, with the
+// quota counters carried across the copies so a batch is judged as a whole.
+// The caller holds writeMu from beginInsert until commit.
+type insertTxn struct {
+	s        *Store
+	batch    *leveldb.Batch
+	seq      uint64
+	counters map[string]*txnCounter
+	order    []string
+	pointed  map[string]struct{}
+}
+
+type txnCounter struct {
+	key   []byte
+	value counter
+}
+
+func (s *Store) beginInsert() *insertTxn {
+	return &insertTxn{
+		s: s, batch: new(leveldb.Batch), seq: s.seq,
+		counters: make(map[string]*txnCounter), pointed: make(map[string]struct{}),
+	}
+}
+
+func (tx *insertTxn) counter(key []byte) (*txnCounter, error) {
+	if c, ok := tx.counters[string(key)]; ok {
+		return c, nil
+	}
+	value, err := readCounter(tx.s.db, key)
+	if err != nil {
+		return nil, err
+	}
+	c := &txnCounter{key: key, value: value}
+	tx.counters[string(key)] = c
+	tx.order = append(tx.order, string(key))
+	return c, nil
+}
+
+func (tx *insertTxn) add(record *StoredMessage, enforce bool) error {
+	s := tx.s
 	if record.ReceivedAt <= 0 {
 		record.ReceivedAt = s.now().Unix()
 	}
 	bodyBytes := int64(len(record.Body))
-	pairKey := pairCounterKey(record.Sender, record.Recipient)
-	inboxKey := inboxCounterKey(record.Recipient)
-	pair, err := readCounter(s.db, pairKey)
+	pair, err := tx.counter(pairCounterKey(record.Sender, record.Recipient))
 	if err != nil {
 		return err
 	}
-	inbox, err := readCounter(s.db, inboxKey)
+	inbox, err := tx.counter(inboxCounterKey(record.Recipient))
 	if err != nil {
 		return err
 	}
-	node, err := readCounter(s.db, keyNodeCounter)
+	node, err := tx.counter(keyNodeCounter)
 	if err != nil {
 		return err
 	}
 	if enforce {
-		if exceeds(pair, bodyBytes, s.opts.MaxPairMessages, s.opts.MaxPairBytes) {
+		if exceeds(pair.value, bodyBytes, s.opts.MaxPairMessages, s.opts.MaxPairBytes) {
 			return ErrPairQuota
 		}
-		if exceeds(inbox, bodyBytes, s.opts.MaxInboxMessages, s.opts.MaxInboxBytes) {
+		if exceeds(inbox.value, bodyBytes, s.opts.MaxInboxMessages, s.opts.MaxInboxBytes) {
 			return ErrInboxQuota
 		}
-		if exceeds(node, bodyBytes, s.opts.MaxStoreMessages, s.opts.MaxStoreBytes) {
+		if exceeds(node.value, bodyBytes, s.opts.MaxStoreMessages, s.opts.MaxStoreBytes) {
 			return ErrStoreFull
 		}
 	}
@@ -142,35 +185,45 @@ func (s *Store) insertLockedWithDeletes(record *StoredMessage, enforce bool, del
 	if err != nil {
 		return fmt.Errorf("marshal message: %w", err)
 	}
-	seq := s.seq + 1
-	primary := primaryKey(record.Recipient, record.MessageBox, seq)
-	batch := new(leveldb.Batch)
-	batch.Put(primary, data)
-	batch.Put(indexKey(record.Recipient, record.MessageID), primary)
-	batch.Put(expiryKey(effectiveExpiryBase(record), primary), nil)
-	putUint64(batch, keyMetaSeq, seq)
+	tx.seq++
+	primary := primaryKey(record.Recipient, record.MessageBox, tx.seq)
+	tx.batch.Put(primary, data)
+	tx.batch.Put(recordSlotKey(record), primary)
+	// The (recipient, id) pointer names the first message to take an ID. It
+	// serves older readers and acknowledgement by ID; the slot key decides
+	// uniqueness.
+	pointer := indexKey(record.Recipient, record.MessageID)
+	if _, done := tx.pointed[string(pointer)]; !done {
+		if held, err := s.db.Has(pointer, nil); err != nil {
+			return fmt.Errorf("read message index: %w", err)
+		} else if !held {
+			tx.batch.Put(pointer, primary)
+		}
+		tx.pointed[string(pointer)] = struct{}{}
+	}
+	tx.batch.Put(expiryKey(effectiveExpiryBase(record), primary), nil)
+	for _, c := range []*txnCounter{pair, inbox, node} {
+		c.value.Count++
+		c.value.Bytes += bodyBytes
+	}
+	return nil
+}
+
+func (tx *insertTxn) commit(deleteKeys [][]byte) error {
+	putUint64(tx.batch, keyMetaSeq, tx.seq)
 	for _, key := range deleteKeys {
-		batch.Delete(key)
+		tx.batch.Delete(key)
 	}
-	pair.Count++
-	pair.Bytes += bodyBytes
-	inbox.Count++
-	inbox.Bytes += bodyBytes
-	node.Count++
-	node.Bytes += bodyBytes
-	if err := putCounter(batch, pairKey, pair); err != nil {
-		return err
+	for _, name := range tx.order {
+		c := tx.counters[name]
+		if err := putCounter(tx.batch, c.key, c.value); err != nil {
+			return err
+		}
 	}
-	if err := putCounter(batch, inboxKey, inbox); err != nil {
-		return err
-	}
-	if err := putCounter(batch, keyNodeCounter, node); err != nil {
-		return err
-	}
-	if err := s.db.Write(batch, nil); err != nil {
+	if err := tx.s.db.Write(tx.batch, nil); err != nil {
 		return fmt.Errorf("store message: %w", err)
 	}
-	s.seq = seq
+	tx.s.seq = tx.seq
 	return nil
 }
 
@@ -209,7 +262,11 @@ func (s *Store) deletePrimaryLocked(primary []byte) (bool, error) {
 	node.Bytes -= bodyBytes
 	batch := new(leveldb.Batch)
 	batch.Delete(primary)
-	batch.Delete(indexKey(record.Recipient, record.MessageID))
+	batch.Delete(recordSlotKey(record))
+	pointer := indexKey(record.Recipient, record.MessageID)
+	if current, err := s.db.Get(pointer, nil); err == nil && bytes.Equal(current, primary) {
+		batch.Delete(pointer)
+	}
 	batch.Delete(expiryKey(effectiveExpiryBase(record), primary))
 	if pair.Count <= 0 {
 		batch.Delete(pairKey)

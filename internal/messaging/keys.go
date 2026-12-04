@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
+	"strings"
 
 	"github.com/syndtr/goleveldb/leveldb"
 	"github.com/syndtr/goleveldb/leveldb/util"
@@ -15,6 +16,7 @@ const MaxMessageIDBytes = 256
 var (
 	prefixPrimary    = []byte("m2:")
 	prefixIndex      = []byte("mi:")
+	prefixSlot       = []byte("mj:")
 	prefixExpiry     = []byte("ex:")
 	prefixV1         = []byte("msg:")
 	prefixMigration  = []byte("mg:")
@@ -46,6 +48,23 @@ func indexKey(recipient, messageID string) []byte {
 	key = append(key, prefixIndex...)
 	key = append(key, recipient...)
 	return append(key, messageID...)
+}
+
+// slotPrefix covers every message in a recipient's inbox that carries one ID.
+func slotPrefix(recipient, messageID string) []byte {
+	key := append(append([]byte(nil), prefixSlot...), recipient...)
+	return appendLP(key, messageID)
+}
+
+// slotKey is the uniqueness slot of a message: (recipient, ID, origin node,
+// sender). The origin node is the node that authenticated the sender, so a
+// message from one origin can never occupy another origin's slot.
+func slotKey(recipient, messageID, origin, sender string) []byte {
+	return append(appendLP(slotPrefix(recipient, messageID), strings.ToLower(origin)), strings.ToLower(sender)...)
+}
+
+func recordSlotKey(r *StoredMessage) []byte {
+	return slotKey(r.Recipient, r.MessageID, r.AttestedBy, r.Sender)
 }
 
 func expiryKey(receivedAt int64, primary []byte) []byte {

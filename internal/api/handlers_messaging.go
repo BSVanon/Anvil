@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
-	"strings"
 
 	"github.com/BSVanon/Anvil/internal/messaging"
 )
@@ -36,10 +35,30 @@ func (s *Server) handleSendMessage(w http.ResponseWriter, r *http.Request) {
 	// JSON escaping can make a valid 1 MiB decoded body substantially larger on
 	// the wire. Bound the request at the worst-case escape expansion, then apply
 	// the exact decoded-body limit in messaging.Store.
-	body, err := io.ReadAll(io.LimitReader(r.Body, maxSendMessageBody))
+	body, err := io.ReadAll(io.LimitReader(r.Body, maxSendMessageBody+1))
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "failed to read body")
 		return
+	}
+	if len(body) > maxSendMessageBody {
+		writeMessagingError(w, messaging.ErrMessageBodyTooLarge)
+		return
+	}
+
+	// The canonical nested body ({"message": {...}, "payment": ...}) is
+	// served beside the flat body below, which keeps its own response. Only
+	// an exact lowercase "message" key selects it, read as raw JSON keys, so a
+	// flat body with a stray "Message" key stays flat.
+	var top map[string]json.RawMessage
+	if json.Unmarshal(body, &top) == nil {
+		if raw, present := top["message"]; present {
+			if isJSONNull(raw) {
+				writeCodedError(w, http.StatusBadRequest, "ERR_MESSAGE_REQUIRED", "Please provide a valid message to send!")
+				return
+			}
+			s.canonicalSend(w, r, caller, raw)
+			return
+		}
 	}
 
 	var req struct {
@@ -50,6 +69,10 @@ func (s *Server) handleSendMessage(w http.ResponseWriter, r *http.Request) {
 	if err := json.Unmarshal(body, &req); err != nil {
 		s.logger.Debug("invalid send message JSON", "error", err)
 		writeError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+
+	if !s.chargeCopies(w, r, 1) {
 		return
 	}
 
@@ -133,32 +156,47 @@ type MessagingPolicy struct {
 // uses it together with how many peers the forward actually reached to
 // decide whether the message landed nowhere at all.
 func (s *Server) sendHomeAware(msg *messaging.Message) (id string, forward bool, stored bool, err error) {
+	plan := s.planSend(msg.Recipient)
+	if plan.elsewhere {
+		id, err = s.msgStore.SendElsewhere(msg, s.identityPub, plan.ttl, plan.store)
+	} else {
+		id, err = s.msgStore.Send(msg, s.identityPub)
+	}
+	return id, plan.forward, plan.store && err == nil, err
+}
+
+// sendPlan is what the Home Rule decides for one recipient's copy: whether
+// this node keeps it, whether it is forwarded, and, for an Elsewhere
+// recipient, the copy TTL.
+type sendPlan struct {
+	store, forward, elsewhere bool
+	ttl                       int64
+}
+
+// planSend applies the Home Rule's "API send" rows (see sendHomeAware).
+func (s *Server) planSend(recipient string) sendPlan {
 	ttl, store, legacy := s.forwardCopyPolicy()
 	if legacy {
-		id, err = s.msgStore.Send(msg, s.identityPub)
-		return id, true, err == nil, err
+		return sendPlan{store: true, forward: true}
 	}
-	res, resErr := s.homeResolverOrDefault().Resolve(msg.Recipient)
+	res, resErr := s.homeResolverOrDefault().Resolve(recipient)
 	if resErr != nil {
 		s.logger.Debug("home resolution failed, treating recipient as unadvertised", "error", resErr)
 		res = messaging.Resolution{State: messaging.Unadvertised}
 	}
 	switch res.State {
 	case messaging.Home:
-		id, err = s.msgStore.Send(msg, s.identityPub)
-		forward = false
+		plan := sendPlan{store: true}
 		if s.messagingPolicy.PrivateHomes != nil {
-			if _, ok, claimErr := s.messagingPolicy.PrivateHomes.Current(msg.Recipient); claimErr == nil && ok {
-				forward = res.HasOtherHost
+			if _, ok, claimErr := s.messagingPolicy.PrivateHomes.Current(recipient); claimErr == nil && ok {
+				plan.forward = res.HasOtherHost
 			}
 		}
-		return id, forward, err == nil, err
+		return plan
 	case messaging.Elsewhere:
-		id, err = s.msgStore.SendElsewhere(msg, s.identityPub, ttl, store)
-		return id, true, store && err == nil, err
+		return sendPlan{store: store, forward: true, elsewhere: true, ttl: ttl}
 	default: // Unadvertised
-		id, err = s.msgStore.Send(msg, s.identityPub)
-		return id, true, err == nil, err
+		return sendPlan{store: true, forward: true}
 	}
 }
 
@@ -305,9 +343,8 @@ func (s *Server) handleAcknowledgeMessage(w http.ResponseWriter, r *http.Request
 	seenIDs := make(map[string]struct{}, len(rawIDs))
 	for _, rawID := range rawIDs {
 		var id string
-		if err := json.Unmarshal(rawID, &id); err != nil ||
-			strings.TrimSpace(id) == "" || len(id) > messaging.MaxMessageIDBytes {
-			writeCodedError(w, http.StatusBadRequest, "ERR_INVALID_MESSAGE_ID", "Message IDs must be non-empty and at most 256 bytes.")
+		if err := json.Unmarshal(rawID, &id); err != nil || messaging.ValidateClientMessageID(id) != nil {
+			writeCodedError(w, http.StatusBadRequest, "ERR_INVALID_MESSAGE_ID", "Message IDs must be 1 to 256 printable ASCII characters.")
 			return
 		}
 		if _, seen := seenIDs[id]; seen {
@@ -321,7 +358,7 @@ func (s *Server) handleAcknowledgeMessage(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	n, err := s.msgStore.Acknowledge(recipient, uniqueIDs)
+	n, entries, err := s.msgStore.AcknowledgeEntries(recipient, uniqueIDs, s.identityPub)
 	if err != nil {
 		if writeMessagingError(w, err) {
 			s.logger.Error("messagebox acknowledge failed", "error", err)
@@ -329,7 +366,7 @@ func (s *Server) handleAcknowledgeMessage(w http.ResponseWriter, r *http.Request
 		return
 	}
 	if s.gossipMgr != nil {
-		s.gossipMgr.BroadcastHomeAck(recipient, uniqueIDs)
+		s.gossipMgr.BroadcastHomeAck(recipient, entries)
 	}
 
 	writeJSON(w, http.StatusOK, map[string]interface{}{

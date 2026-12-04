@@ -198,14 +198,26 @@ func newRateLimiter(rate, burst int, trustProxy bool, trustHops int) *RateLimite
 }
 
 // Allow checks whether a request from the given key should be allowed.
-func (rl *RateLimiter) Allow(key string) bool {
+func (rl *RateLimiter) Allow(key string) bool { return rl.AllowN(key, 1) }
+
+// AllowN charges n tokens at once: it allows the call only when the bucket
+// holds n, so a request that fans out into n units of work is limited by the
+// work and not only by the request count.
+func (rl *RateLimiter) AllowN(key string, n int) bool {
 	rl.mu.Lock()
 	defer rl.mu.Unlock()
 
+	if n < 1 {
+		n = 1
+	}
+	need := float64(n)
 	now := time.Now()
 	b, ok := rl.buckets[key]
 	if !ok {
-		rl.buckets[key] = &bucket{tokens: float64(rl.burst) - 1, lastSeen: now}
+		if need > float64(rl.burst) {
+			return false
+		}
+		rl.buckets[key] = &bucket{tokens: float64(rl.burst) - need, lastSeen: now}
 		return true
 	}
 
@@ -217,10 +229,10 @@ func (rl *RateLimiter) Allow(key string) bool {
 	}
 	b.lastSeen = now
 
-	if b.tokens < 1 {
+	if b.tokens < need {
 		return false
 	}
-	b.tokens--
+	b.tokens -= need
 	return true
 }
 

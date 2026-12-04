@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -52,6 +53,11 @@ type MsgForwardPayload struct {
 	Message    messaging.Message `json:"message"`
 	Signature  string            `json:"signature"`            // DER hex over messageForwardDigest(msg, originNode)
 	OriginNode string            `json:"originNode,omitempty"` // node that authenticated the sender + signed (empty = legacy pre-v3.2.0)
+	// ClientID marks a message ID the sending client chose (the canonical
+	// nested send body), not one this origin node derived. Such an ID has no
+	// derivation to check, so the v2 binding check is skipped for it. The
+	// signature still covers the ID itself.
+	ClientID bool `json:"clientId,omitempty"`
 }
 
 // verifyForwardSignature validates a forwarded message. v3.2.0+ payloads carry
@@ -167,6 +173,13 @@ func (m *Manager) ForwardMessage(msg *messaging.Message) int {
 	return m.sendPayloadToTargetsWithFloor(payload, m.selectedForwardPeers(msg.Recipient, ""), sendMessage, envelope.EgressPublicOK)
 }
 
+// ForwardTargetCount is how many peers a forward of a message for recipient
+// would go to right now, so a caller can refuse a send that has nowhere to go
+// before it stores anything.
+func (m *Manager) ForwardTargetCount(recipient string) int {
+	return len(m.selectedForwardPeers(strings.ToLower(recipient), ""))
+}
+
 func (m *Manager) signedForwardPayload(msg *messaging.Message) MsgForwardPayload {
 	// This node authenticated the sender (BRC-31) and attests it: OriginNode is
 	// our identity, and we sign over (OriginNode + Sender + content).
@@ -185,6 +198,7 @@ func (m *Manager) signedForwardPayload(msg *messaging.Message) MsgForwardPayload
 		Message:    *msg,
 		Signature:  sigHex,
 		OriginNode: originNode,
+		ClientID:   originNode != "" && !messaging.VerifyMessageID(msg, originNode),
 	}
 }
 
@@ -223,7 +237,7 @@ func (m *Manager) onMsgForward(senderPKHex string, raw json.RawMessage) error {
 
 	// Check for an already-authenticated duplicate, but do not mark this ID yet.
 	// Invalid forwards must never be able to suppress a later legitimate one.
-	dedup := "msg:" + msg.MessageID
+	dedup := msgDedupKey(msg, fwd.OriginNode)
 	m.seenMu.Lock()
 	if _, seen := m.msgSeen[dedup]; seen {
 		m.seenMu.Unlock()
@@ -245,7 +259,7 @@ func (m *Manager) onMsgForward(senderPKHex string, raw json.RawMessage) error {
 			"sender", msg.Sender, "recipient", msg.Recipient)
 		return nil
 	}
-	if messaging.IsV2MessageID(msg.MessageID) && !messaging.VerifyMessageID(msg, fwd.OriginNode) {
+	if !fwd.ClientID && messaging.IsV2MessageID(msg.MessageID) && !messaging.VerifyMessageID(msg, fwd.OriginNode) {
 		m.logger.Warn("forwarded message ID binding invalid", "id", msg.MessageID)
 		return nil
 	}
@@ -287,6 +301,11 @@ func (m *Manager) onMsgForward(senderPKHex string, raw json.RawMessage) error {
 		attestedBy := "sender"
 		if fwd.OriginNode != "" {
 			attestedBy = strings.ToLower(fwd.OriginNode)
+			// Our own message coming back around the mesh takes the slot a
+			// send made here took.
+			if m.identityKey != nil && attestedBy == hex.EncodeToString(m.identityKey.PubKey().Compressed()) {
+				attestedBy = "local"
+			}
 		}
 		outcome := m.deliverForward(msg, attestedBy, floor)
 		relay = outcome.relay
@@ -299,6 +318,15 @@ func (m *Manager) onMsgForward(senderPKHex string, raw json.RawMessage) error {
 	}
 
 	return nil
+}
+
+// msgDedupKey keys the forward-seen table by the inbox slot (recipient,
+// origin node, sender, ID) plus the signed timestamp. A forward from one
+// origin therefore can never suppress another origin's message, and a fresh
+// send of an acknowledged ID (a new timestamp) is not mistaken for a replay.
+func msgDedupKey(msg *messaging.Message, originNode string) string {
+	return "msg:" + strings.ToLower(msg.Recipient) + ":" + strings.ToLower(originNode) + ":" +
+		strings.ToLower(msg.Sender) + ":" + msg.MessageID + ":" + strconv.FormatInt(msg.Timestamp, 10)
 }
 
 func (m *Manager) finishForwardSeen(dedup string, owner *forwardSeenOwner, clearSeen bool) {

@@ -25,22 +25,29 @@ var (
 )
 
 func (s *Store) acknowledgedLocked(recipient, messageID string) (bool, error) {
+	_, ok, err := s.ackTimeLocked(recipient, messageID)
+	return ok, err
+}
+
+// ackTimeLocked returns when the tombstone under messageID was written, and
+// whether it is still live. An expired or malformed tombstone is removed.
+func (s *Store) ackTimeLocked(recipient, messageID string) (int64, bool, error) {
 	primary := ackPrimaryKey(recipient, messageID)
 	raw, err := s.db.Get(primary, nil)
 	if errors.Is(err, leveldb.ErrNotFound) {
-		return false, nil
+		return 0, false, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("read acknowledgement tombstone: %w", err)
+		return 0, false, fmt.Errorf("read acknowledgement tombstone: %w", err)
 	}
 	if len(raw) != 8 {
-		return false, s.removeAckTombstoneLocked(primary, 0)
+		return 0, false, s.removeAckTombstoneLocked(primary, 0)
 	}
 	acknowledgedAt := int64(binary.BigEndian.Uint64(raw))
 	if acknowledgedAt > s.now().Unix()-s.opts.TTLSeconds {
-		return true, nil
+		return acknowledgedAt, true, nil
 	}
-	return false, s.removeAckTombstoneLocked(primary, acknowledgedAt)
+	return 0, false, s.removeAckTombstoneLocked(primary, acknowledgedAt)
 }
 
 func (s *Store) putAckTombstonesLocked(recipient string, ids []string) error {

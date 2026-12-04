@@ -117,7 +117,7 @@ func releaseRouteClasses() map[string]releaseRouteClass {
 		"/admin", "/admin/") // includes the complete /admin/ route set, including transaction-folder routes.
 	add(operatorOrPayment, "POST /broadcast", "POST /data")
 
-	add(identity, "/.well-known/auth", "/sendMessage", "/listMessages", "/acknowledgeMessage",
+	add(identity, "/.well-known/auth", "/sendMessage", "/listMessages", "/acknowledgeMessage", "/permissions/quote", "GET /permissions/quote",
 		"/messages/session", "/messages/home", "POST /.well-known/auth", "POST /sendMessage", "POST /listMessages", "POST /acknowledgeMessage",
 		"POST /messages/session", "GET /messages/subscribe", "GET /messages/home", "POST /messages/home")
 	add(identity, "/gateway/sites", "/gateway/sites/", "POST /gateway/sites", "DELETE /gateway/sites/{domain}")

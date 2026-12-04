@@ -6,7 +6,7 @@
 |----------|--------|------|-------------|
 | `/status` | GET | No | Node health: version, public `identity_key`, header tip, sync lag, `headers.difficulty_check`, `headers.checkpoint`, `headers.rules` (see [Header status fields](#header-status-fields)), warnings |
 | `/stats` | GET | No | Extended stats: envelopes, peers, recent connections, demand; the same `headers` object as `/status` |
-| `/data` | GET | No | Query envelopes by topic (`?since=TIMESTAMP` for incremental) |
+| `/data` | GET | No | Query envelopes by topic (`?since=TIMESTAMP` for incremental; `?pubkey=KEY`, repeatable, keeps only envelopes signed by those keys) |
 | `/data/subscribe` | GET | No | SSE stream of new envelopes by topic (real-time push) |
 | `/data` | POST | Bearer or x402 | Publish a signed envelope |
 | `/data` | DELETE | Bearer | Delete a stored envelope by `topic` + `key` |
@@ -87,6 +87,7 @@ outpoint spend-watch cap.
 | `/sendMessage` | POST | BRC-31 or operator token | Send a message to a recipient by pubkey |
 | `/listMessages` | POST | BRC-31 or operator token | Retrieve messages for a recipient's message box |
 | `/acknowledgeMessage` | POST | BRC-31 or operator token | Delete messages after receipt |
+| `/permissions/quote` | GET | BRC-31 or operator token | Delivery quote for one or more recipients; every fee is 0 on this node |
 | `/messages/session` | POST | BRC-31 | Mint a five-minute, identity-scoped SSE token |
 | `/messages/subscribe` | GET | Session ticket or operator header | Stream newly arrived messages for one message box |
 | `/messages/home` | POST | BRC-31 only | Create, renew, move, or release the caller's private homes |
@@ -137,6 +138,151 @@ Response: `{"status":"success","messageId":"7f..."}`
 `messageId` is an opaque string. Newly generated IDs are 64 lowercase hex
 characters, while messages received from older nodes can retain legacy IDs.
 Never parse, sort, increment, or otherwise treat a message ID as a number.
+
+#### The canonical nested body (several recipients, client-chosen IDs)
+
+`/sendMessage` also takes the body the canonical `message-box-server` and its
+stock client (`@bsv/message-box-client`) send. Both bodies work on the same
+route. A body with a `message` member is the nested form (a `null` one returns
+`ERR_MESSAGE_REQUIRED`); anything else is the flat form above, whose request
+and response are unchanged.
+
+```json
+{
+  "message": {
+    "recipients": ["02abc...def", "03123...456"],
+    "messageBox": "inbox",
+    "messageId": ["id-for-first", "id-for-second"],
+    "body": "hello"
+  }
+}
+```
+
+- `recipients` is an array, or `recipient` is a string or an array. Each is a
+  compressed secp256k1 key in hex. Between 1 and 100 are allowed; 0 or 101
+  returns `ERR_TOO_MANY_RECIPIENTS`. Naming the same recipient twice returns
+  `ERR_DUPLICATE_MESSAGE`.
+- `messageId` is required: one per recipient, in the same order (a lone string
+  is allowed for one recipient). Each is 1 to 256 bytes of printable ASCII
+  (`0x21` to `0x7e`); the printable rule is stricter than the canonical server,
+  so that a copy can cross the mesh.
+- `messageBox` and `body` follow the validation below. `messageBox` is trimmed.
+- The ID a client chooses is the stored ID, so `listMessages` returns it and
+  `acknowledgeMessage` takes it. An inbox slot is the recipient, the node the
+  message entered the mesh through, the sender and the ID. Two messages that
+  differ in any of those can share an ID in one inbox, and acknowledging an ID
+  acknowledges every message in the caller's box that holds it. One sender
+  cannot block another's ID, and a node cannot squat an ID by forwarding it.
+- Sending a slot the inbox already holds with a different message returns 400
+  `ERR_DUPLICATE_MESSAGE`. Sending it again unchanged (same box and body)
+  while it is still held counts as delivered: the answer is a success and no
+  second copy is stored, so a client can retry a whole batch. After the
+  recipient acknowledges, sending the same ID again is a fresh message and is
+  accepted, as the canonical server accepts it after its delete-on-ack. An
+  acknowledgement keeps only a tombstone that drops a replay of the
+  acknowledged copy (the same signed timestamp) arriving later by forward.
+  A recipient's private homes share an acknowledgement as that same per-copy
+  entry (ID, origin, sender, signed timestamp), so a current home deletes only
+  that copy at that timestamp or earlier. If the acknowledging home holds no
+  copy, it sends an up-to entry (ID and acknowledgement time); the receiving
+  home deletes copies signed at or before that time. Received up-to times are
+  capped at the receiver's current time and cannot move an existing up-to
+  tombstone backwards. An older home sends a bare ID instead; each arrival of
+  that bare ID deletes the copies held at that moment.
+- An acknowledgement made at the recipient's home does not reach the sender's
+  node when that node holds only a relay copy. A resend of the same ID with new
+  content (for example a re-encrypted body) can then be refused there with
+  `ERR_DUPLICATE_MESSAGE` until the relay copy expires.
+- A forwarded copy keeps the ID. A copy that arrives by forward and is already
+  held is dropped without an error. An ID of exactly 64 lowercase hex
+  characters chosen by a client crosses the mesh only to nodes that carry this
+  release; see Rollout below.
+- Each recipient's copy takes the same home-aware path a flat send takes: a
+  Home recipient is stored and not forwarded, others are stored and forwarded
+  as the node's messaging policy sets.
+
+Response:
+
+```json
+{"status":"success","message":"Your message has been sent to 2 recipient(s).",
+ "results":[{"recipient":"02abc...def","messageId":"id-for-first"},
+            {"recipient":"03123...456","messageId":"id-for-second"}]}
+```
+
+A batch is all or none. Every check runs before anything is stored: shape,
+IDs, keys, a slot that would hold a different message, each recipient's
+quota, and a forward target for each copy this node does not keep. The stored
+copies then reach disk in one write, and forwards go out after that commit. A
+refusal therefore stores nothing and sends nothing, and the same batch can be
+sent again once the cause is gone. The one error that can follow the commit is
+503 `ERR_MESSAGE_UNDELIVERED` for a copy kept only by forwarding that found no
+peer in the moment after the check; sending the batch again finishes it (the
+stored copies read as delivered).
+
+Copies are limited per client address (a flat send is one copy): one token per
+copy, 30 a second with a burst of 100, answered with 429 `ERR_RATE_LIMITED`
+before anything is stored.
+This is in addition to the per-request limit.
+
+Messaging on this node is free. A nested `payment` (the stock client sends one
+with no outputs) is accepted and ignored: it is never read, internalized or
+broadcast, which is what the canonical server does when every fee is 0.
+
+##### Divergences from the canonical server
+
+- A shared ID across senders or origin nodes is stored as separate messages
+  (the canonical server keeps a `messageId` unique server-wide).
+- An identical resend that is still held is a success; the canonical server
+  answers a duplicate.
+- The same recipient twice in one batch is refused with
+  `ERR_DUPLICATE_MESSAGE` (the canonical server answers its own
+  duplicate-recipient code).
+- `payment` is ignored, not charged or internalized.
+- A message ID must be printable ASCII (`0x21` to `0x7e`), 1 to 256 bytes.
+- `acknowledgeMessage` of an unknown ID is a 200 with `"acknowledged":0`.
+- A forwarded fresh resend that carries the same signed second as the
+  acknowledged message cannot be told from a replay and is dropped.
+
+##### Rollout
+
+A node older than this release drops a forwarded client-chosen ID of 64
+lowercase hex characters, because its binding check reads that form as a
+node-derived ID. For a stock-client message to cross the mesh, both the
+sender's node and the recipient's home must run this release.
+
+While a recipient's homes run different versions, a v3.9.0 home does not
+understand the structured per-copy or up-to entries sent by a current home. It
+keeps acknowledged messages until it upgrades and reconnects. In the other
+direction, a v3.9.0 home replays bare-ID acknowledgements on reconnect; each
+replay can delete a fresh resend accepted since the preceding replay. Upgrade
+all of a recipient's homes before relying on acknowledgement synchronization
+to preserve resends.
+
+Nested-body error codes: `ERR_MESSAGE_REQUIRED` (`message` is not an object),
+`ERR_RECIPIENT_REQUIRED`, `ERR_TOO_MANY_RECIPIENTS`,
+`ERR_INVALID_RECIPIENT_KEY`, `ERR_MESSAGEID_REQUIRED`,
+`ERR_MESSAGEID_COUNT_MISMATCH`, `ERR_INVALID_MESSAGEID`,
+`ERR_DUPLICATE_MESSAGE`, `ERR_MESSAGE_UNDELIVERED`, plus the box, body and
+quota codes in the table below.
+
+### GET /permissions/quote
+
+`GET /permissions/quote?recipient=KEY&messageBox=BOX`, with `recipient`
+repeated for several (at most 100). It sits behind the same BRC-31 auth and
+CORS as `/sendMessage`, so the reply carries the `x-bsv-auth-identity-key`
+header, which the stock client reads as the delivery agent's key. Every fee is
+0, no recipient is blocked, and the node holds no per-recipient permissions.
+
+One recipient:
+`{"status":"success","description":"...","quote":{"deliveryFee":0,"recipientFee":0}}`
+
+Several recipients: `{"status":"success","description":"...",
+"quotesByRecipient":[{"recipient","messageBox","deliveryFee":0,"recipientFee":0,
+"status":"always_allow"}],"blockedRecipients":[],
+"totals":{"deliveryFees":0,"recipientFees":0,"totalForPayableRecipients":0}}`
+
+Errors: `ERR_MISSING_PARAMETERS`, `ERR_INVALID_MESSAGE_BOX`,
+`ERR_TOO_MANY_RECIPIENTS`, `ERR_INVALID_PUBLIC_KEY` (names the bad indexes).
 
 The sender is the BRC-31-authenticated caller identity, or the node identity
 when the operator-token fallback is used. Messages are forwarded across the
@@ -203,7 +349,8 @@ the recipient explicitly; otherwise they return `400 ERR_INVALID_RECIPIENT_KEY`.
 Response: `{"status": "success", "acknowledged": 2}`
 
 Each ID must be 1–256 bytes and not whitespace-only. Duplicate IDs are
-acknowledged once. If none of the valid IDs match stored messages, the
+acknowledged once. An ID acknowledges every message in the caller's box that
+holds it. If none of the valid IDs match stored messages, the
 idempotent response remains HTTP 200 with `"acknowledged":0` (an intentional
 divergence from the canonical server).
 
@@ -276,6 +423,8 @@ Malformed JSON request bodies and authentication failures retain the simpler
 | 400 | `ERR_INVALID_LIMIT` | `limit` is not a non-negative integer |
 | 400 | `ERR_MESSAGE_ID_REQUIRED` | `messageIds` is missing, null, or an empty array |
 | 400 | `ERR_INVALID_MESSAGE_ID` | `messageIds` has the wrong type, or an ID is empty, whitespace-only, or exceeds 256 bytes |
+| 400 | `ERR_DUPLICATE_MESSAGE` | The slot (recipient, origin node, sender, `messageId`) already holds a different message |
+| 503 | `ERR_MESSAGE_UNDELIVERED` | A copy kept only by forwarding found no peer |
 | 400 | `ERR_INVALID_CLAIM` | Private-home record shape, bounds, policy, expiry, or signature is invalid |
 | 403 | `ERR_CLAIM_MEMBER_MISMATCH` | Authenticated identity differs from `claim.member` |
 | 403 | `ERR_CLAIM_LIMIT` | The live member cap is full, or the cutoff store is full and new claims are fail-closed |
@@ -1214,6 +1363,21 @@ Use `since` to only fetch envelopes newer than a given unix timestamp:
 ```bash
 curl "http://localhost:9333/data?topic=oracle:rates:bsv&since=1711600000"
 ```
+
+## Filtering by signer
+
+`GET /data?topic=...&pubkey=KEY` keeps only envelopes signed by `KEY`, a
+66-character compressed public key in hex (either case). Repeat the parameter
+for several keys (at most 100): `&pubkey=KEY1&pubkey=KEY2`. A malformed value,
+or more than 100, returns 400.
+
+The filter runs before `limit` (and together with `since`), so `limit` counts
+matching envelopes: `limit=1&pubkey=KEY` returns that key's newest envelope even
+when other signers have newer ones. It applies the same way to a public read
+and to an operator read. A public read looks through at most the newest 10,000
+public envelopes of the topic when a filter is present; an operator read
+filters the whole topic. The filter changes nothing about which envelopes a
+caller may see: `private` envelopes still never appear in a public read.
 
 ## Topic Metadata Convention
 

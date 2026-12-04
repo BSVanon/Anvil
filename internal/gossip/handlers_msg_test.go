@@ -123,7 +123,7 @@ func TestForwardRejectsUncompressedOriginNodeWithoutMarkingSeen(t *testing.T) {
 	if err := mgr.onMsgForward("peer", raw); err != nil {
 		t.Fatal(err)
 	}
-	dedupKey := "msg:" + msg.MessageID
+	dedupKey := msgDedupKey(msg, uncompressed)
 	mgr.seenMu.Lock()
 	_, seen := mgr.msgSeen[dedupKey]
 	mgr.seenMu.Unlock()

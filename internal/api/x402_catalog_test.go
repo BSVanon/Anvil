@@ -45,6 +45,7 @@ var unclassifiedAllowed = map[string]string{
 	"brc31_messagebox.go|\"/listMessages\"":                   "BRC-31 authenticated messagebox",
 	"brc31_messagebox.go|\"/acknowledgeMessage\"":             "BRC-31 authenticated messagebox",
 	"brc31_messagebox.go|\"/messages/session\"":               "BRC-31 authenticated messagebox",
+	"brc31_messagebox.go|\"/permissions/quote\"":              "BRC-31 authenticated messagebox",
 	"brc31_messagebox.go|\"/admin\"":                          "operator routes behind BRC-31 or operator auth",
 	"brc31_messagebox.go|\"/admin/\"":                         "operator routes behind BRC-31 or operator auth",
 	"brc31_messagebox.go|\"/messages/home\"":                  "BRC-31 authenticated messagebox",

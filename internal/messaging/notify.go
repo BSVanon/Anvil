@@ -1,14 +1,10 @@
 package messaging
 
 import (
-	"errors"
-	"fmt"
 	"log"
 	"sync"
 	"sync/atomic"
 	"time"
-
-	"github.com/syndtr/goleveldb/leveldb"
 
 	"github.com/BSVanon/Anvil/internal/counters"
 )
@@ -71,17 +67,27 @@ func (s *Store) SetOnStoredMessage(fn func(*StoredMessage)) {
 }
 
 func (s *Store) insertAndNotify(record *StoredMessage) (bool, error) {
+	return s.insertAndNotifyChecked(record, true)
+}
+
+// insertAndNotifyChecked stores record unless its slot is taken or, when
+// checkAck is set, it is a late copy of a message already acknowledged. A
+// send made at this node passes checkAck false: a fresh send of an
+// acknowledged ID is accepted, as the canonical server accepts it.
+func (s *Store) insertAndNotifyChecked(record *StoredMessage, checkAck bool) (bool, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	if acknowledged, err := s.acknowledgedLocked(record.Recipient, record.MessageID); err != nil {
-		return false, err
-	} else if acknowledged {
-		return false, nil
+	if checkAck {
+		if acknowledged, err := s.acknowledgedCopyLocked(record); err != nil {
+			return false, err
+		} else if acknowledged {
+			return false, nil
+		}
 	}
-	if _, err := s.db.Get(indexKey(record.Recipient, record.MessageID), nil); err == nil {
+	if _, occupied, err := s.slotRecordLocked(record); err != nil {
+		return false, err
+	} else if occupied {
 		return false, nil
-	} else if !errors.Is(err, leveldb.ErrNotFound) {
-		return false, fmt.Errorf("read message index: %w", err)
 	}
 	if err := s.insertLocked(record, true); err != nil {
 		return false, err

@@ -52,6 +52,7 @@ var brc31BodyRoutes = map[string]brc31BodyRoute{
 	"POST /listMessages":                  brc31JSONRoute(maxMessageboxJSONBody),
 	"POST /acknowledgeMessage":            brc31JSONRoute(maxMessageboxJSONBody),
 	"POST /messages/session":              brc31JSONRoute(maxBRC31DefaultBody),
+	"GET /permissions/quote":              brc31JSONRoute(maxBRC31DefaultBody),
 	"POST /member/requestSyncResponse":    brc31JSONRoute(routeguard.GASPRoute.MaxBody),
 	"POST /member/requestForeignGASPNode": brc31JSONRoute(routeguard.GASPRoute.MaxBody),
 	"POST /messages/home":                 brc31JSONRoute(maxPrivateHomeBody),
