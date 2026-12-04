@@ -20,9 +20,11 @@ import (
 )
 
 const (
-	memberGASPUnauthorizedCode = "ERR_GASP_MEMBER_UNAUTHORIZED"
-	memberGASPForbiddenCode    = "ERR_GASP_MEMBER_FORBIDDEN"
-	memberGASPProbeTimeout     = 5 * time.Second
+	memberGASPUnauthorizedCode        = "ERR_GASP_MEMBER_UNAUTHORIZED"
+	memberGASPForbiddenCode           = "ERR_GASP_MEMBER_FORBIDDEN"
+	memberGASPProbeTimeout            = 5 * time.Second
+	memberBRC31AuthErrorResponseBytes = 64 * 1024
+	memberBRC31AuthResponseBytes      = 1 * 1024 * 1024
 )
 
 type brc31HTTPClient struct {
@@ -44,6 +46,13 @@ func (t memberGASPResponseCapTransport) RoundTrip(request *http.Request) (*http.
 	}
 	if strings.HasSuffix(request.URL.Path, "/requestForeignGASPNode") {
 		response.Body = http.MaxBytesReader(nil, response.Body, v3engine.MaxSignedMemberGASPNodeResponseBytes)
+	}
+	if strings.HasSuffix(request.URL.Path, "/.well-known/auth") {
+		limit := int64(memberBRC31AuthResponseBytes)
+		if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
+			limit = memberBRC31AuthErrorResponseBytes
+		}
+		response.Body = http.MaxBytesReader(nil, response.Body, limit)
 	}
 	return response, nil
 }
