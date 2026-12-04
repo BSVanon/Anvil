@@ -168,6 +168,57 @@ See [claim-pools.md](claim-pools.md) for the routes.
 Queue sends are stored in the messagebox store, so `messaging.ttl_seconds` and
 the node-wide messagebox quotas apply to them as well.
 
+## v3.9.1 feed keys
+
+`[feeds]` configures feeds: one owner posts ciphertext over BRC-31 and members
+read it with read secrets of their own, `GET /f/{id}?since=` or the same path as
+an event stream, with the secret in the `X-Anvil-Capability` header. Feeds share
+the capability box store (`<data_dir>/capbox`). A post is never forwarded to the
+mesh, and every bad read gets one fixed 404 `ERR_FEED_REFUSED`. All keys apply
+after restart. The per-feed values are the defaults a new feed gets and the
+ceilings its owner may lower them to. Lowering a per-feed value applies to
+existing feeds too: a feed is held to the lower of what it was created with and
+the current setting.
+
+Feeds need `capbox.enabled = true`. With the capability box store off, feeds are
+off whatever `feeds.enabled` says, and the node logs one warning at boot.
+
+A post is a JSON string, so a client sends ciphertext as base64 or other text.
+The node stores it as sent and never reads it.
+
+| Key | Default | Applies | Notes |
+|---|---|---|---|
+| `feeds.enabled` | `true` | restart | Serves `GET /f/{id}` and the `/feeds/*` owner routes. Off, they answer 404 `ERR_FEEDS_DISABLED`. |
+| `feeds.max_feeds_per_owner` | `16` | restart | Feeds one owner may hold. Valid range: `1` through `10000`. |
+| `feeds.max_members_per_feed` | `256` | restart | Read secrets one feed may hold. Valid range: `1` through `100000`. |
+| `feeds.max_post_bytes` | `65536` | restart | Ciphertext bytes in one post. Valid range: `1` through `262144`. |
+| `feeds.max_post_age_seconds` | `604800` (7 days) | restart | How long a feed keeps a post. Valid range: `60` through `31536000`. |
+| `feeds.max_posts_per_feed` | `1000` | restart | Posts a feed keeps; the oldest are trimmed first. Valid range: `1` through `1000000`. |
+| `feeds.max_bytes_per_feed` | `8388608` (8 MiB) | restart | Ciphertext bytes a feed keeps. Valid range: 1 MiB through 64 GiB, and at least `feeds.max_post_bytes`. |
+| `feeds.max_store_bytes` | `1073741824` (1 GiB) | restart | Ciphertext bytes all feeds on the node hold. A post that would pass it is refused with 429 `ERR_FEED_STORE_FULL`. Lowering it refuses new posts and keeps stored ones until retention. Valid range: 1 MiB through 16 TiB. |
+
+Feed owner routes answer these codes. Reads never name a reason: any wrong,
+revoked or expired secret, an unknown feed and a suspended feed all get the same
+404 `ERR_FEED_REFUSED`. The operator suspends a feed or an owner with
+`anvil box suspend`; suspension refuses reads and posts but keeps stored posts.
+
+| Status | Code | Meaning |
+|---|---|---|
+| 404 | `ERR_FEEDS_DISABLED` | `[feeds] enabled` is off on this node |
+| 404 | `ERR_FEED_REFUSED` | the read was refused (fixed answer for every reason) |
+| 404 | `ERR_FEED_NOT_FOUND` | owner route: no such feed or member for this identity |
+| 400 | `ERR_INVALID_FEED_REQUEST` | malformed request, `since` or `after` |
+| 400 | `ERR_INVALID_FEED_OPTION` | a feed option is invalid or out of range |
+| 400 | `ERR_INVALID_FEED_POST` | the post is empty or not UTF-8 text |
+| 413 | `ERR_FEED_POST_TOO_LARGE` | the post exceeds the feed's size limit |
+| 403 | `ERR_OWNER_SUSPENDED` | the operator suspended the feed or identity |
+| 429 | `ERR_FEED_LIMIT` | the owner reached `feeds.max_feeds_per_owner` |
+| 429 | `ERR_FEED_MEMBER_LIMIT` | the feed reached `feeds.max_members_per_feed` |
+| 429 | `ERR_FEED_STORE_FULL` | the node's feeds hold `feeds.max_store_bytes` already |
+| 409 | `ERR_OWNER_NOT_HOMED` | creating a feed: the owner's messagebox is homed on another node |
+| 429 | `ERR_FEED_ROTATION_LIMIT` | too many rotated-out secrets are still in grace; see `Retry-After` |
+| 429 | `ERR_FEED_STREAMS_BUSY` | too many streams are open; see `Retry-After` |
+
 ### Base edits
 
 Pass `--base` to edit the root-owned TOML:

@@ -133,6 +133,8 @@ func (s *Server) routes() {
 	s.registerQueueSendRoutes()
 	// Claim pool claims: public, an optional queue capability (pool_claim.go).
 	s.registerPoolClaimRoutes()
+	// Feed reads: public, the secret in a header (feed_read.go).
+	s.registerFeedReadRoutes()
 }
 
 // openRead wraps a handler with CORS, rate limiting, token gating, and x402

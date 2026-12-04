@@ -80,6 +80,10 @@ func init() {
 			if e.Srv.messageboxBRC31 {
 				detail["owner_routes"] = "brc31"
 			}
+			if e.Srv.feedStore() != nil {
+				detail["feeds"] = true
+				detail["feed_access"] = "GET /f/{id}"
+			}
 			return detail
 		},
 	})

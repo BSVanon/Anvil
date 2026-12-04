@@ -205,6 +205,9 @@ func (s *Store) ownerBytes(owner string, sink Sink) (int64, error) {
 	}
 	var total int64
 	for _, rec := range recs {
+		if rec.Kind != KindQueue {
+			continue
+		}
 		_, bytes, err := sink.Usage(Sender(rec.ID), owner)
 		if err != nil {
 			return 0, err

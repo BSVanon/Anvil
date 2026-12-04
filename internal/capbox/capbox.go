@@ -33,6 +33,7 @@ import (
 // Kinds and modes.
 const (
 	KindQueue = "queue"
+	KindFeed  = "feed"
 
 	// ModeCapability is the default: the secret is the only credential.
 	ModeCapability = "capability"
@@ -202,6 +203,8 @@ type record struct {
 	// BoundKeyHash retains its round-one JSON name so an existing binding is
 	// never mistaken for an unbound queue. New values are HMAC-SHA-256 digests.
 	BoundKeyHash string `json:"bound_key_hash,omitempty"`
+	// Feed holds the feed-kind fields (feed.go); nil on a queue.
+	Feed *feedMeta `json:"feed,omitempty"`
 }
 
 func (r *record) expired(now int64) bool { return r.ExpiresAt != 0 && now >= r.ExpiresAt }

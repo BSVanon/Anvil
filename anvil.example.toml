@@ -366,6 +366,26 @@ warn_at_percent = 80
 # pool_owner_max_bytes = 67108864   # bytes one owner's pools hold, items and fallbacks together (1048576..2^40)
 # pool_max_store_bytes = 1073741824 # bytes all pools on this node hold (1048576..2^42)
 
+# Feeds. Feeds need [capbox] enabled = true: with capbox off, feeds stay off
+# whatever [feeds] says, and the node logs one warning at boot. An identity
+# whose messagebox is homed here creates a feed over
+# BRC-31 and issues each member a read secret of their own. The owner posts
+# ciphertext over BRC-31; a member reads GET /f/<id>?since=<unix> (or the same
+# path as an event stream) with the secret in X-Anvil-Capability. The node
+# stores ciphertext only, never forwards a post to the mesh, and answers every
+# bad read with one fixed refusal. Feeds share the capability box store in
+# <data_dir>/capbox. The owner may lower a feed's retention; these values are
+# the defaults and the ceilings.
+# [feeds]
+# enabled = true                    # false answers ERR_FEEDS_DISABLED on every feed route
+# max_feeds_per_owner = 16          # 1..10000
+# max_members_per_feed = 256        # read secrets one feed may hold (1..100000)
+# max_post_bytes = 65536            # ciphertext bytes in one post (1..262144)
+# max_post_age_seconds = 604800     # how long a feed keeps a post (60..31536000)
+# max_posts_per_feed = 1000         # posts a feed keeps (1..1000000)
+# max_bytes_per_feed = 8388608      # ciphertext bytes a feed keeps (1 MiB..64 GiB, at least max_post_bytes)
+# max_store_bytes = 1073741824      # ciphertext bytes all feeds on the node hold (1 MiB..16 TiB); a post past it is refused with ERR_FEED_STORE_FULL
+
 # Version tracking for /content: the BRC-159 token chains that start at a set
 # of origins, followed so /content/<origin>?seq=N serves an origin's spend
 # sequence (0 is the origin, N counts every later location including plain

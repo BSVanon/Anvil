@@ -18,6 +18,7 @@ func registeredReleaseRoutes(t *testing.T) map[string]struct{} {
 	t.Helper()
 	files := []string{
 		"server.go", "routes.go", "brc31_messagebox.go", "certgate.go", "queue_send.go", "queue_owner.go", "pool_claim.go", "pool_owner.go",
+		"feed_read.go", "feed_owner.go",
 		"../overlay/v3engine/handlers.go", "../overlay/legacyshim/routes.go",
 	}
 	routes := make(map[string]struct{})
@@ -135,6 +136,13 @@ func releaseRouteClasses() map[string]releaseRouteClass {
 	add(none, "OPTIONS /pool/{id}/claim")
 	add(identityOnly, "/pools/create", "/pools/publish", "/pools/list", "/pools/remove", "/pools/delete", "/pools/fallback",
 		"POST /pools/create", "POST /pools/publish", "POST /pools/list", "POST /pools/remove", "POST /pools/delete", "POST /pools/fallback")
+	// Feeds: the read is public (the member's read secret is the credential,
+	// checked in the handler); the owner routes take a BRC-31 identity only.
+	add(public, "GET /f/{id}")
+	add(none, "OPTIONS /f/{id}")
+	for _, p := range []string{"create", "list", "delete", "issue", "revoke", "rotate", "members", "post", "posts", "unpost"} {
+		add(identityOnly, "/feeds/"+p, "POST /feeds/"+p)
+	}
 
 	add(none, "/submit", "/lookup", "/listTopicManagers", "/listLookupServiceProviders", "/arc-ingest",
 		"/requestSyncResponse", "/requestForeignGASPNode", "OPTIONS /submit", "OPTIONS /lookup",

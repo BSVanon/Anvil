@@ -74,7 +74,7 @@ func (s *Store) Create(owner string, opts QueueOptions) (QueueView, string, erro
 	if err != nil {
 		return QueueView{}, "", err
 	}
-	if len(held) >= s.opts.MaxBoxesPerOwner {
+	if countKind(held, KindQueue) >= s.opts.MaxBoxesPerOwner {
 		return QueueView{}, "", ErrBoxLimit
 	}
 	for {
@@ -202,6 +202,9 @@ func (s *Store) List(owner string) ([]QueueView, error) {
 	}
 	out := make([]QueueView, 0, len(held))
 	for _, rec := range held {
+		if rec.Kind != KindQueue {
+			continue
+		}
 		out = append(out, s.view(rec, now))
 	}
 	return out, nil
@@ -217,7 +220,7 @@ func (s *Store) ownedLive(owner, id string) (*record, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !ok || rec.Owner != owner || !rec.live(s.now()) {
+	if !ok || rec.Kind != KindQueue || rec.Owner != owner || !rec.live(s.now()) {
 		return nil, ErrNotFound
 	}
 	return rec, nil

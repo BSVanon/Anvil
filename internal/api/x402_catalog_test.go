@@ -61,6 +61,16 @@ var unclassifiedAllowed = map[string]string{
 	"pool_owner.go|\"/pools/remove\"":                         "BRC-31 authenticated pool owner route, not payment",
 	"pool_owner.go|\"/pools/delete\"":                         "BRC-31 authenticated pool owner route, not payment",
 	"pool_owner.go|\"/pools/fallback\"":                       "BRC-31 authenticated pool owner route, not payment",
+	"feed_owner.go|\"/feeds/create\"":                         "BRC-31 authenticated feed owner route, not payment",
+	"feed_owner.go|\"/feeds/list\"":                           "BRC-31 authenticated feed owner route, not payment",
+	"feed_owner.go|\"/feeds/delete\"":                         "BRC-31 authenticated feed owner route, not payment",
+	"feed_owner.go|\"/feeds/issue\"":                          "BRC-31 authenticated feed owner route, not payment",
+	"feed_owner.go|\"/feeds/revoke\"":                         "BRC-31 authenticated feed owner route, not payment",
+	"feed_owner.go|\"/feeds/rotate\"":                         "BRC-31 authenticated feed owner route, not payment",
+	"feed_owner.go|\"/feeds/members\"":                        "BRC-31 authenticated feed owner route, not payment",
+	"feed_owner.go|\"/feeds/post\"":                           "BRC-31 authenticated feed owner route, not payment",
+	"feed_owner.go|\"/feeds/posts\"":                          "BRC-31 authenticated feed owner route, not payment",
+	"feed_owner.go|\"/feeds/unpost\"":                         "BRC-31 authenticated feed owner route, not payment",
 	"cors_preflight.go|pattern":                               "test probe that checks a pattern's CORS preflight, serves nothing",
 }
 

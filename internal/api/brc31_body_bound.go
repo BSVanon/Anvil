@@ -96,6 +96,16 @@ var brc31BodyRoutes = map[string]brc31BodyRoute{
 	"POST /pools/remove":                  brc31JSONRoute(maxPoolSmallBody),
 	"POST /pools/delete":                  brc31JSONRoute(maxPoolSmallBody),
 	"POST /pools/fallback":                brc31JSONRoute(maxPoolOwnerBody),
+	"POST /feeds/create":                  brc31JSONRoute(maxFeedOwnerBody),
+	"POST /feeds/list":                    brc31JSONRoute(maxFeedOwnerBody),
+	"POST /feeds/delete":                  brc31JSONRoute(maxFeedOwnerBody),
+	"POST /feeds/issue":                   brc31JSONRoute(maxFeedOwnerBody),
+	"POST /feeds/revoke":                  brc31JSONRoute(maxFeedOwnerBody),
+	"POST /feeds/rotate":                  brc31JSONRoute(maxFeedOwnerBody),
+	"POST /feeds/members":                 brc31JSONRoute(maxFeedOwnerBody),
+	"POST /feeds/post":                    brc31JSONRoute(maxFeedPostBody),
+	"POST /feeds/posts":                   brc31JSONRoute(maxFeedOwnerBody),
+	"POST /feeds/unpost":                  brc31JSONRoute(maxFeedOwnerBody),
 }
 
 func brc31RouteFor(mux *http.ServeMux, r *http.Request) brc31BodyRoute {
