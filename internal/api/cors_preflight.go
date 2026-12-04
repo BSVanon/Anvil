@@ -28,10 +28,15 @@ func (s *Server) serveCORSPreflight(w http.ResponseWriter, r *http.Request) bool
 
 	requested := *r
 	requested.Method = requestedMethod
-	if _, pattern := s.mux.Handler(&requested); pattern == "" || serveMuxTrailingSlashRedirect(&requested, pattern) {
+	_, pattern := s.mux.Handler(&requested)
+	if pattern == "" || serveMuxTrailingSlashRedirect(&requested, pattern) {
 		return false
 	}
 
+	if isPaidBRC31Pattern(pattern) {
+		s.writePaidPreflight(w, r)
+		return true
+	}
 	cors(func(http.ResponseWriter, *http.Request) {})(w, r)
 	return true
 }

@@ -2,6 +2,14 @@ package api
 
 import "net/http"
 
+const corsAllowedHeaders = "Content-Type, Authorization, X-App-Token, X-Anvil-Auth, X402-Proof, X-Bsv-Payment, X-Topics, x-includes-off-chain-values, x-aggregation, X-BSV-Topic, X-Overlay-Cursor, x-bsv-beef, x-bsv-sender, x-bsv-nonce, x-bsv-time, x-bsv-vout"
+
+const corsExposedHeaders = "X-Overlay-Gasp-Enabled, X-Overlay-Gasp-Initial-Sync-Done, X-Overlay-Gasp-Last-Sync-Unix, X-Overlay-Gasp-Interval-Secs, X-Overlay-Truncated, X-Overlay-Cursor, X-Overlay-Omitted, X-BEEF-Source, X-BEEF-Subject-Proven, x-bsv-sats, x-bsv-server"
+
+const corsPaidAllowedHeaders = corsAllowedHeaders + ", X-BSV-Auth-Version, X-BSV-Auth-Message-Type, X-BSV-Auth-Identity-Key, X-BSV-Auth-Nonce, X-BSV-Auth-Your-Nonce, X-BSV-Auth-Signature, X-BSV-Auth-Request-ID, X-BSV-Auth-Requested-Certificates"
+
+const corsPaidExposedHeaders = corsExposedHeaders + ", X-BSV-Payment-Version, X-BSV-Payment-Satoshis-Required, X-BSV-Payment-Derivation-Prefix, X-BSV-Payment-Satoshis-Paid, X-BSV-Auth-Version, X-BSV-Auth-Message-Type, X-BSV-Auth-Identity-Key, X-BSV-Auth-Nonce, X-BSV-Auth-Your-Nonce, X-BSV-Auth-Signature, X-BSV-Auth-Request-ID, X-BSV-Auth-Requested-Certificates"
+
 func (s *Server) openRead(next http.HandlerFunc) http.HandlerFunc {
 	gated := next
 	if s.paymentGate != nil {
@@ -23,6 +31,7 @@ func (s *Server) openRead(next http.HandlerFunc) http.HandlerFunc {
 	if s.rateLimiter != nil {
 		h = s.rateLimiter.Middleware(h)
 	}
+	h = s.optionalPaidBRC31(h)
 	return cors(credentialDependentRead(h))
 }
 
@@ -42,6 +51,14 @@ func (s *Server) openPublic(next http.HandlerFunc) http.HandlerFunc {
 		h = s.rateLimiter.Middleware(h)
 	}
 	return cors(h)
+}
+
+func (s *Server) writePaidPreflight(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+	w.Header().Set("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
+	w.Header().Set("Access-Control-Allow-Headers", s.paidCORSAllowedHeaders())
+	w.Header().Set("Access-Control-Expose-Headers", s.paidCORSExposedHeaders())
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // cors adds permissive CORS headers to open read endpoints. The
@@ -66,10 +83,10 @@ func cors(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Access-Control-Allow-Origin", "*")
 		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
-		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-App-Token, X-Anvil-Auth, X402-Proof, X-Bsv-Payment, X-Topics, x-includes-off-chain-values, x-aggregation, X-BSV-Topic, X-Overlay-Cursor, x-bsv-beef, x-bsv-sender, x-bsv-nonce, x-bsv-time, x-bsv-vout")
+		w.Header().Set("Access-Control-Allow-Headers", corsAllowedHeaders)
 		// Expose the /overlay/query readiness headers so browser callers can read
 		// them (custom response headers are hidden from JS unless exposed).
-		w.Header().Set("Access-Control-Expose-Headers", "X-Overlay-Gasp-Enabled, X-Overlay-Gasp-Initial-Sync-Done, X-Overlay-Gasp-Last-Sync-Unix, X-Overlay-Gasp-Interval-Secs, X-Overlay-Truncated, X-Overlay-Cursor, X-Overlay-Omitted, X-BEEF-Source, X-BEEF-Subject-Proven, x-bsv-sats, x-bsv-server")
+		w.Header().Set("Access-Control-Expose-Headers", corsExposedHeaders)
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
 			return

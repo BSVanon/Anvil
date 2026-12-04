@@ -47,6 +47,22 @@ func brc31TxRoute(jsonBody bool) brc31BodyRoute {
 // with every method pattern recorded while building the authenticated sub-mux,
 // so a new authenticated route cannot silently inherit the fallback cap.
 var brc31BodyRoutes = map[string]brc31BodyRoute{
+	"GET /status":                              brc31JSONRoute(maxBRC31DefaultBody),
+	"GET /stats":                               brc31JSONRoute(maxBRC31DefaultBody),
+	"GET /headers/tip":                         brc31JSONRoute(maxBRC31DefaultBody),
+	"GET /headers/range":                       brc31JSONRoute(maxBRC31DefaultBody),
+	"GET /tx/{txid}/beef":                      brc31JSONRoute(maxBRC31DefaultBody),
+	"GET /data":                                brc31JSONRoute(maxBRC31DefaultBody),
+	"GET /data/subscribe":                      brc31JSONRoute(maxBRC31DefaultBody),
+	"POST /data":                               brc31JSONRoute(maxBRC31DefaultBody),
+	"POST /broadcast":                          brc31TxRoute(false),
+	"GET /overlay/lookup":                      brc31JSONRoute(maxBRC31DefaultBody),
+	"GET /topics":                              brc31JSONRoute(maxBRC31DefaultBody),
+	"GET /topics/{topic...}":                   brc31JSONRoute(maxBRC31DefaultBody),
+	"GET /identity/{pubkey}":                   brc31JSONRoute(maxBRC31DefaultBody),
+	"GET /mempool/watch":                       brc31JSONRoute(maxBRC31DefaultBody),
+	"GET /mempool/watch/history":               brc31JSONRoute(maxBRC31DefaultBody),
+	"GET /mempool/watch/subscribe":             brc31JSONRoute(maxBRC31DefaultBody),
 	"POST /.well-known/auth":                   brc31JSONRoute(maxBRC31HandshakeBody),
 	"POST /sendMessage":                        brc31JSONRoute(maxSendMessageBody),
 	"POST /listMessages":                       brc31JSONRoute(maxMessageboxJSONBody),
@@ -151,7 +167,12 @@ func (s *Server) boundBRC31Body(mux *http.ServeMux, next http.Handler) http.Hand
 			r.ContentLength = -1
 		}
 
-		spec := s.relayRouteBound(mux, r, brc31RouteFor(mux, r))
+		spec := brc31JSONRoute(maxBRC31DefaultBody)
+		if mux != nil {
+			spec = s.relayRouteBound(mux, r, brc31RouteFor(mux, r))
+		} else if route, ok := brc31BodyRoutes[r.Pattern]; ok {
+			spec = route
+		}
 		if r.ContentLength > spec.route.MaxBody {
 			routeguard.Refuse(w, r)
 			s.writeBRC31BodyError(w, &http.MaxBytesError{Limit: spec.route.MaxBody})

@@ -416,11 +416,12 @@ warn_at_percent = 80
 # host over BRC-31: POST /relay/q with the signed JSON
 # {to: "https://<host>[:port]/q/<id>", contentType, body (base64), headers}.
 # The destination sees this node's address, not the client's. Payment headers
-# (X-Bsv-Payment, x-bsv-channel-*, PrivateToken) pass through unread and the
+# inside the signed JSON (X-Bsv-Payment, x-bsv-channel-*, PrivateToken) pass through unread; an outer X-Bsv-Payment pays this node after the free allowance, and the
 # answer is always a 200 JSON envelope; private, loopback and link-local
 # destinations and redirects are refused; the destination is never logged.
 # [relay]
 # enabled = true                    # false answers ERR_RELAY_DISABLED
+# price_sats = 10                   # BRC-105 price for one attempt after free allowance; never refunded (1..100000000)
 # max_body_bytes = 1048576          # largest body forwarded (1..1048576, the queue send cap)
 # per_owner_per_minute = 60         # relays one identity makes a minute (1..6000)
 # max_in_flight = 64                # relays in flight node-wide (1..100000); one identity has at most 4; over either, 429 ERR_RELAY_BUSY

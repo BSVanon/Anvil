@@ -95,8 +95,10 @@ func (s *sessionTokenStore) resolve(tok string, now time.Time) (string, bool) {
 func (s *Server) registerMessageboxBRC31() {
 	s.msgSessions = newSessionTokenStore(messageSessionTTL)
 	s.messageboxBRC31 = true
-	s.brc31Sessions = newBRC31SessionManager(s.brc31PendingTTL, s.brc31MaxSessions, s.brc31MaxPerSource, s.brc31MaxPerIdentity)
-	s.brc31Sessions.setAllowedMembers(s.memberGASP.AllowedPeers)
+	if s.brc31Sessions == nil {
+		s.brc31Sessions = newBRC31SessionManager(s.brc31PendingTTL, s.brc31MaxSessions, s.brc31MaxPerSource, s.brc31MaxPerIdentity)
+		s.brc31Sessions.setAllowedMembers(s.memberGASP.AllowedPeers)
+	}
 
 	authOptions := append(s.certificateAuthOptions(), middleware.WithAuthSessionManager(s.brc31Sessions))
 	authMW := middleware.NewAuth(s.nodeWallet, authOptions...)
@@ -237,9 +239,8 @@ func brc31CORS(next http.Handler) http.Handler {
 		h := w.Header()
 		h.Set("Access-Control-Allow-Origin", "*")
 		h.Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
-		const authHeaders = "Content-Type, Authorization, X-Anvil-Auth, X-BSV-Auth-Version, X-BSV-Auth-Message-Type, X-BSV-Auth-Identity-Key, X-BSV-Auth-Nonce, X-BSV-Auth-Your-Nonce, X-BSV-Auth-Signature, X-BSV-Auth-Request-ID, X-BSV-Auth-Requested-Certificates"
-		h.Set("Access-Control-Allow-Headers", authHeaders)
-		h.Set("Access-Control-Expose-Headers", authHeaders)
+		h.Set("Access-Control-Allow-Headers", corsPaidAllowedHeaders)
+		h.Set("Access-Control-Expose-Headers", corsPaidExposedHeaders)
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
 			return

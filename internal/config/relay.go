@@ -14,6 +14,9 @@ type RelayConfig struct {
 	// Enabled serves POST /relay/q. Default true. Off, it answers
 	// ERR_RELAY_DISABLED.
 	Enabled bool `toml:"enabled"`
+	// PriceSats is the BRC-105 price of one relay attempt after the free
+	// allowance is spent. Default 10; node fees are not refunded.
+	PriceSats int `toml:"price_sats"`
 	// MaxBodyBytes bounds the body one relay forwards. Default 1048576, the
 	// queue send body cap, which is also the ceiling.
 	MaxBodyBytes int `toml:"max_body_bytes"`
@@ -37,7 +40,7 @@ type RelayConfig struct {
 }
 
 func defaultRelayConfig() RelayConfig {
-	return RelayConfig{Enabled: true, MaxBodyBytes: RelayBodyCeiling, PerOwnerPerMinute: 60, MaxInFlight: 64,
+	return RelayConfig{Enabled: true, PriceSats: 10, MaxBodyBytes: RelayBodyCeiling, PerOwnerPerMinute: 60, MaxInFlight: 64,
 		FreePerAddressPerHour: 120, FreePerIdentityPerHour: 120, FreeNodePerHour: 3600, PerHostPerMinute: 300}
 }
 
@@ -48,6 +51,7 @@ func finalizeRelay(c *RelayConfig) error {
 		min, max int64
 	}{
 		{"max_body_bytes", int64(c.MaxBodyBytes), 1, RelayBodyCeiling},
+		{"price_sats", int64(c.PriceSats), 1, 100000000},
 		{"per_owner_per_minute", int64(c.PerOwnerPerMinute), 1, 6000},
 		{"max_in_flight", int64(c.MaxInFlight), 1, 100000},
 		{"free_per_address_per_hour", int64(c.FreePerAddressPerHour), 1, 1000000},

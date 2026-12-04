@@ -394,6 +394,35 @@ spaces, line ending and proxy bookkeeping:
 large_client_header_buffers 4 260k;
 ```
 
+## BRC-105 authenticated payments
+
+On a paid route, a BRC-104-authenticated request can use the canonical
+BRC-105 exchange. The 402 response adds `X-BSV-Payment-Version`,
+`X-BSV-Payment-Satoshis-Required`, and
+`X-BSV-Payment-Derivation-Prefix`; a successful paid response adds
+`X-BSV-Payment-Satoshis-Paid`. BRC-105 is offered only when the node is the
+sole payee. Raw Extended Format values in `X-Bsv-Payment` retain the direct
+payment path; a JSON object selects BRC-105 and is never retried as raw EF.
+
+Anvil adds a durable single-use rule beyond the base BRC-105 text: every
+issued derivation prefix has a 15-minute expiry, is recorded before it is
+offered, and is durably consumed before the paid handler runs. The existing
+transaction replay record is also completed first. Node fees buy one handler
+attempt and are never refunded.
+
+Stable BRC-105 refusal codes are `ERR_BRC105_UNAVAILABLE` when the durable or
+wallet-backed path is off, `ERR_MALFORMED_PAYMENT` for an invalid JSON payment,
+`ERR_INVALID_DERIVATION_PREFIX` for an unknown, expired, busy, or used prefix,
+and `ERR_PAYMENT_FAILED` when the Atomic BEEF or wallet acceptance fails.
+`ERR_PAYMENT_OUTCOME_UNCERTAIN` means the transaction is already being
+checked. `ERR_PAYMENT_REPLAY_UNAVAILABLE` means durable transaction replay
+admission is unavailable. `ERR_PAYMENT_RECORDING` means either that the claim
+could not be durably recorded before the wallet call (the wallet was not called
+and nothing was taken), or that the wallet refused the payment and its claim
+release could not yet be durably written (retry later). It never means that the
+wallet accepted. The relay additionally uses `ERR_RELAY_PAYMENT_UNAVAILABLE`
+when its configured price and the payment gate cannot be made consistent.
+
 ## What a payment or app token unlocks
 
 Every envelope's payload is unlocked envelope by envelope, by that

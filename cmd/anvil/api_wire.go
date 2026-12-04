@@ -86,7 +86,7 @@ func (rt *nodeRuntime) wireAPI() {
 		AllowSplit:             cfg.API.AppPayments.AllowSplit,
 		AllowTokenGating:       cfg.API.AppPayments.AllowTokenGating,
 		MaxAppPriceSats:        cfg.API.AppPayments.MaxAppPriceSats,
-		EndpointPrices:         cfg.API.EndpointPrices,
+		EndpointPrices:         endpointPricesWithRelay(cfg.API.EndpointPrices, cfg.Relay),
 		ARCClient:              arcClient,
 		HeaderStaleAfterSecs:   cfg.BSV.HeaderStaleAfterSecs,
 		Logger:                 logger,
@@ -259,23 +259,27 @@ func (rt *nodeRuntime) wireAPI() {
 		}
 	}
 
-	go func() {
-		gatewayProofFetcher := newGatewayProofFetcher(arcClient, logger, txFolder, providers, headerStore)
-		handler := wireGateway(cfg, srv, logger, trackingDeps{headerStore, proofStore, gatewayProofFetcher, broadcaster, gossipMgr, envStore, identityPrivKey, providers, spends.verify})
-		if cfg.API.TLSCert != "" && cfg.API.TLSKey != "" {
+	gatewayProofFetcher := newGatewayProofFetcher(arcClient, logger, txFolder, providers, headerStore)
+	handler := wireGateway(cfg, srv, logger, trackingDeps{headerStore, proofStore, gatewayProofFetcher, broadcaster, gossipMgr, envStore, identityPrivKey, providers, spends.verify}, rt.registerHTTPServer)
+	if cfg.API.TLSCert != "" && cfg.API.TLSKey != "" {
+		tlsSrv := newTLSAPIServer(cfg.Node.APIListen, handler)
+		rt.registerHTTPServer(tlsSrv)
+		go func() {
 			log.Printf("REST API listening on %s (TLS)", cfg.Node.APIListen)
-			tlsSrv := newTLSAPIServer(cfg.Node.APIListen, handler)
-			if err := tlsSrv.ListenAndServeTLS(cfg.API.TLSCert, cfg.API.TLSKey); err != nil {
+			if err := tlsSrv.ListenAndServeTLS(cfg.API.TLSCert, cfg.API.TLSKey); err != nil && err != http.ErrServerClosed {
 				log.Fatalf("api server: %v", err)
 			}
-		} else {
+		}()
+	} else {
+		apiSrv := newAPIServer(cfg.Node.APIListen, handler)
+		rt.registerHTTPServer(apiSrv)
+		go func() {
 			log.Printf("REST API listening on %s (no TLS — use reverse proxy for production)", cfg.Node.APIListen)
-			apiSrv := newAPIServer(cfg.Node.APIListen, handler)
-			if err := apiSrv.ListenAndServe(); err != nil {
+			if err := apiSrv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 				log.Fatalf("api server: %v", err)
 			}
-		}
-	}()
+		}()
+	}
 
 	rt.p2pTxFetcher = p2pTxFetcher
 	rt.p2pBlockFetcher = p2pBlockFetcher

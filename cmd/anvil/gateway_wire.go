@@ -25,10 +25,14 @@ const gatewayReloadInterval = 5 * time.Second
 // (wireTracking, given deps) and installed [content] serve
 // (wireContentServe): gatewayHandler's, with that tracker, the content
 // index and the mesh manager in deps.
-func wireGateway(cfg *config.Config, srv *api.Server, logger *slog.Logger, deps trackingDeps) http.Handler {
+func wireGateway(cfg *config.Config, srv *api.Server, logger *slog.Logger, deps trackingDeps, register ...func(*http.Server)) http.Handler {
 	tracker := wireTracking(cfg, srv, logger, deps)
 	index := wireContentServe(context.Background(), cfg, srv, logger, tracker)
-	return gatewayHandler(context.Background(), cfg, srv, logger, tracker, index, deps.gossip)
+	var registerServer func(*http.Server)
+	if len(register) > 0 {
+		registerServer = register[0]
+	}
+	return gatewayHandlerRegistered(context.Background(), cfg, srv, logger, tracker, index, deps.gossip, registerServer)
 }
 
 // gatewayHandler: with [gateway] off (the default), this is exactly
@@ -51,6 +55,10 @@ func wireGateway(cfg *config.Config, srv *api.Server, logger *slog.Logger, deps 
 // wireContentServe) covers them too, so the API host serves their scope.
 // [content] serve never changes what a site host serves.
 func gatewayHandler(ctx context.Context, cfg *config.Config, srv *api.Server, logger *slog.Logger, tracker *ordtrack.Tracker, index *gateway.ScopeIndex, gossipMgr *anvilgossip.Manager) http.Handler {
+	return gatewayHandlerRegistered(ctx, cfg, srv, logger, tracker, index, gossipMgr, nil)
+}
+
+func gatewayHandlerRegistered(ctx context.Context, cfg *config.Config, srv *api.Server, logger *slog.Logger, tracker *ordtrack.Tracker, index *gateway.ScopeIndex, gossipMgr *anvilgossip.Manager, registerServer func(*http.Server)) http.Handler {
 	if !cfg.Gateway.Enabled {
 		return srv.Handler()
 	}
@@ -135,7 +143,7 @@ func gatewayHandler(ctx context.Context, cfg *config.Config, srv *api.Server, lo
 	}()
 
 	router := &gateway.Router{API: srv.Handler(), Sites: sites, APIHost: cfg.Gateway.APIHost}
-	cache := startGatewayTLS(cfg, policy, router, counters, gossipMgr, logger)
+	cache := startGatewayTLS(cfg, policy, router, counters, gossipMgr, logger, registerServer)
 	srv.SetAdminDoctorSources(
 		func() []string { return allow.Snapshot().Domains() },
 		func(ctx context.Context, host string) doctor.CertificateState {

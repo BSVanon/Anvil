@@ -23,7 +23,8 @@ import (
 // this node's address and not the client's. The route is BRC-31 only, for an
 // admitted identity. The destination, the inner content
 // type, the inner body (base64) and the pass-through headers all travel in the
-// signed JSON request; after an attempt the answer is always HTTP 200 with the
+// signed JSON request and stay unread. The outer X-Bsv-Payment alone pays the
+// relay node after free allowance; after an attempt the answer is HTTP 200 with the
 // destination's status, content type, body and payment answer headers in a
 // JSON envelope, so a payment header never reaches the HTTP response of this
 // node. Payment values pass through unread. Neither the destination nor the
@@ -154,6 +155,24 @@ func (s *Server) handleRelayQueue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	address := clientkey.Key(clientIP(r, s.messageboxLimiter.trustProxy, s.messageboxLimiter.trustHops))
+	if isBRC105Payment(r.Header.Get(HeaderBSVPayment)) {
+		releaseHost, code, wait, ok := rel.ReservePaid(req.Destination)
+		if !ok {
+			relaysRefused.Inc()
+			relaysHostLimitRefused.Inc()
+			w.Header().Set("Retry-After", retryAfterHeader(wait))
+			writeCodedError(w, http.StatusTooManyRequests, code, "The relay destination is busy. Please retry later.")
+			return
+		}
+		paid := false
+		defer func() {
+			if !paid {
+				releaseHost()
+			}
+		}()
+		paid = s.servePaidRelay(w, r, rel, req)
+		return
+	}
 	if code, wait, ok := rel.Admit(address, owner, req.Destination); !ok {
 		relaysRefused.Inc()
 		if code == "ERR_RELAY_HOST_BUSY" {
@@ -163,10 +182,58 @@ func (s *Server) handleRelayQueue(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		relaysAllowanceRefused.Inc()
+		if s.issueRelayPayment(w, r, rel) {
+			return
+		}
 		w.Header().Set("Retry-After", retryAfterHeader(wait))
 		writeCodedError(w, http.StatusTooManyRequests, code, "The free relay allowance is spent. Please retry later.")
 		return
 	}
+	s.forwardRelay(w, r, rel, req)
+}
+
+func (s *Server) issueRelayPayment(w http.ResponseWriter, r *http.Request, rel *relay.Relay) bool {
+	pg := s.paymentGate
+	if pg == nil || pg.brc105 == nil {
+		return false
+	}
+	node := pg.nodePayee(r.URL.Path)
+	if node == nil || node.AmountSats != rel.PriceSats() {
+		return false
+	}
+	offered, err := pg.addBRC105Offer(w, r)
+	if err != nil {
+		writeCodedError(w, http.StatusServiceUnavailable, "ERR_RELAY_PAYMENT_UNAVAILABLE", "The relay payment store is unavailable.")
+		return true
+	}
+	if !offered {
+		return false
+	}
+	w.Header().Del("Retry-After")
+	writeCodedError(w, http.StatusPaymentRequired, codePaymentRequired, "The free relay allowance is spent; a BRC-105 payment buys one relay attempt.")
+	return true
+}
+
+func (s *Server) servePaidRelay(w http.ResponseWriter, r *http.Request, rel *relay.Relay, req relay.Request) bool {
+	pg := s.paymentGate
+	if pg == nil || pg.brc105 == nil {
+		writeCodedError(w, http.StatusBadRequest, "ERR_BRC105_UNAVAILABLE", "BRC-105 relay payment is unavailable.")
+		return false
+	}
+	node := pg.nodePayee(r.URL.Path)
+	if node == nil || node.AmountSats != rel.PriceSats() {
+		writeCodedError(w, http.StatusServiceUnavailable, "ERR_RELAY_PAYMENT_UNAVAILABLE", "The relay payment price is unavailable.")
+		return false
+	}
+	paid := false
+	pg.serveBRC105(w, r, func(paidW http.ResponseWriter, paidRequest *http.Request) {
+		paid = true
+		s.forwardRelay(paidW, paidRequest, rel, req)
+	}, []Payee{*node})
+	return paid
+}
+
+func (s *Server) forwardRelay(w http.ResponseWriter, r *http.Request, rel *relay.Relay, req relay.Request) {
 	resp, err := rel.Forward(r.Context(), req)
 	if err != nil {
 		relaysRefused.Inc()
@@ -241,7 +308,7 @@ func (s *Server) readRelayRequest(w http.ResponseWriter, r *http.Request, rel *r
 func init() {
 	RegisterService(ServiceDef{
 		Name: "owner_relay", Key: "relay.enabled", Public: true,
-		Summary: "owner relay: POST /relay/q posts a body to a public queue on another host for an admitted identity with a free hourly allowance",
+		Summary: "owner relay: POST /relay/q posts a body to a public queue on another host for an admitted identity, with a free allowance and paid fallback",
 		On:      func(e *FeatureEnv) bool { return e.Srv.relayOrNil() != nil && e.Srv.messageboxBRC31 },
 		Detail: func(e *FeatureEnv) map[string]any {
 			detail := map[string]any{"access": "POST /relay/q", "answer": "json envelope"}

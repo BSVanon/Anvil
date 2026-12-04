@@ -322,7 +322,9 @@ Registering also answers `ERR_QUEUES_DISABLED`, `ERR_QUEUE_NOT_FOUND`,
 identity whose messagebox is homed on this node. The signed JSON body is
 `{to, contentType, body, headers}`: `to` is `https://<public host>[:port]/q/<id>`,
 `body` is the base64 of the body to post, and `headers` carries the pass-through
-headers. The destination sees this node's address and not the client's. The path
+headers. The destination sees this node's address and not the client's. Those
+inner headers pass through unread; an outer `X-Bsv-Payment` is reserved for the
+relay node's own BRC-105 fallback and never enters the envelope. The path
 must match exactly, with `<id>` in the queue ID format and no userinfo, query or
 fragment. Private, loopback and link-local destinations, plain http and
 redirects are refused, and the call goes through the node's proxy mode when one
@@ -340,6 +342,7 @@ destination and the body are never logged, and the counters
 | Key | Default | Applies | Notes |
 |---|---|---|---|
 | `relay.enabled` | `true` | restart | Serves `POST /relay/q`. Off, it answers 404 `ERR_RELAY_DISABLED`. |
+| `relay.price_sats` | `10` | restart | BRC-105 price for one relay attempt after a free hourly allowance is spent. A paid attempt skips only the free allowances; per-owner rate, in-flight and per-host limits still apply. The node fee is never refunded, including when the destination fails. Valid range: `1` through `100000000`. |
 | `relay.max_body_bytes` | `1048576` (1 MiB) | restart | Largest body one relay forwards; the default is the queue send body cap and is also the ceiling. Valid range: `1` through `1048576`. |
 | `relay.per_owner_per_minute` | `60` | restart | Relays one identity may make a minute. Valid range: `1` through `6000`. |
 | `relay.max_in_flight` | `64` | restart | Relays in flight node-wide. One identity has at most 4 in flight. Over either, the route answers 429 `ERR_RELAY_BUSY` and spends no rate token. Valid range: `1` through `100000`. |
@@ -364,17 +367,21 @@ Refusals are fixed codes that never echo the destination:
 | 429 | `ERR_RELAY_BUSY` | the identity has 4 relays in flight, or the node has `relay.max_in_flight`; see `Retry-After` |
 | 429 | `ERR_RELAY_RATE_LIMITED` | the identity reached `relay.per_owner_per_minute`; see `Retry-After` |
 | 429 | `ERR_RELAY_HOST_BUSY` | the destination host and port reached `relay.per_host_per_minute`; see `Retry-After` |
-| 429 | `ERR_RELAY_ALLOWANCE_SPENT` | a free hourly address, identity or node allowance is spent; see `Retry-After` |
+| 402 | `ERR_PAYMENT_REQUIRED` | a free hourly address, identity or node allowance is spent; the BRC-105 headers offer one attempt for `relay.price_sats` |
+| 429 | `ERR_RELAY_ALLOWANCE_SPENT` | a free hourly allowance is spent but the node cannot issue a durable BRC-105 offer; see `Retry-After` |
+| 503 | `ERR_RELAY_PAYMENT_UNAVAILABLE` | a paid relay request reached a node whose relay and payment-gate prices are inconsistent |
 | 502 | `ERR_RELAY_REDIRECT` | the destination answered with a redirect, which is not followed |
 | 502 | `ERR_RELAY_RESPONSE_TOO_LARGE` | the destination's answer body exceeds 64 KiB or its passed-through answer headers exceed 8 KiB |
 | 502 | `ERR_RELAY_UNREACHABLE` | any other failure once `to` parsed: a name that does not resolve or resolves to a private address, a refused or timed-out connection, a TLS failure, a 1xx answer, a read error or the relay's 30 second deadline |
 
-A request refused before the rate token is taken (every 400, 401, 403, 404,
-413 and the busy 429) costs no token. The checks run in this order: BRC-31,
+A request refused before the rate token is taken (request validation 400s,
+401, 403, 404, 413 and the busy 429) costs no token. A BRC-105 payment refusal
+happens after that admission and does cost one per-owner rate token. The checks run in this order: BRC-31,
 admission, the whole request (`to`, `contentType`, `headers`, size), an
 in-flight slot, the rate token, the destination host limit, the free hourly
-allowances, then the call. A request that does not reach the call spends no
-free allowance.
+allowances, then the call. A paid retry runs the same checks except the free
+allowances. The payment is durably accepted before the call and buys that one
+attempt, so destination failure does not refund it.
 
 ## v3.9.1 OHTTP gateway keys
 

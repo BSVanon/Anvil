@@ -24,6 +24,11 @@ func countBRC121Payment(p *brc121Payment) {
 	counters.Earn("brc121", p.sats)
 }
 
+func countBRC105Payment(sats int) {
+	counters.Paid.Inc()
+	counters.Earn("brc105", uint64(sats))
+}
+
 // nodeEarned is the sum of the outputs of receipt's payment that pay the
 // node's payee script, as recorded for this request (nodePrice). It is 0 when
 // the node charged nothing on the route, or the payment went only to an app.

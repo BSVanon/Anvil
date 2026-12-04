@@ -97,7 +97,7 @@ func (s *Server) routes() {
 	// This lets third-party publishers submit envelopes by paying instead of
 	// needing the operator's auth token.
 	s.mux.HandleFunc("POST /data", s.authOrPay(s.handlePostData))
-	s.mux.HandleFunc("OPTIONS /data", cors(func(w http.ResponseWriter, r *http.Request) {}))
+	s.mux.HandleFunc("OPTIONS /data", s.writePaidPreflight)
 
 	// Storage host: POST /quote and GET /cdn/{objectID}, public (storage_routes.go).
 	s.registerStorageRoutes()

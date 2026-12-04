@@ -260,7 +260,7 @@ func (rl *RateLimiter) Middleware(next http.HandlerFunc) http.HandlerFunc {
 			writeError(w, http.StatusTooManyRequests, "rate limit exceeded")
 			return
 		}
-		next(w, r)
+		next(w, withRateAdmission(r, rl))
 	}
 }
 

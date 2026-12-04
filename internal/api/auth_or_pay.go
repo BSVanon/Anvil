@@ -7,11 +7,12 @@ import (
 )
 
 func (s *Server) authOrPay(next http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
+	h := func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		w.Header().Set("Access-Control-Expose-Headers", s.paidCORSExposedHeaders())
 		// Handle CORS preflight for authOrPay endpoints
 		if r.Method == http.MethodOptions {
-			w.Header().Set("Access-Control-Allow-Origin", "*")
-			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-App-Token, X-Anvil-Auth, X402-Proof, X-Bsv-Payment, x-bsv-beef, x-bsv-sender, x-bsv-nonce, x-bsv-time, x-bsv-vout")
+			w.Header().Set("Access-Control-Allow-Headers", s.paidCORSAllowedHeaders())
 			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
 			w.WriteHeader(http.StatusNoContent)
 			return
@@ -58,6 +59,7 @@ func (s *Server) authOrPay(next http.HandlerFunc) http.HandlerFunc {
 		w.Header().Set("Access-Control-Allow-Origin", "*")
 		writeError(w, http.StatusUnauthorized, "unauthorized — provide auth token, x402 payment, or signed envelope")
 	}
+	return s.optionalPaidBRC31(h)
 }
 
 // authOrPayBinary is authOrPay for endpoints whose request body is binary
@@ -74,11 +76,12 @@ func (s *Server) authOrPay(next http.HandlerFunc) http.HandlerFunc {
 //     requireAuth behavior and more accurate (server-side config issue, not
 //     a caller credential issue).
 func (s *Server) authOrPayBinary(next http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
+	h := func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		w.Header().Set("Access-Control-Expose-Headers", s.paidCORSExposedHeaders())
 		// CORS preflight
 		if r.Method == http.MethodOptions {
-			w.Header().Set("Access-Control-Allow-Origin", "*")
-			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-App-Token, X-Anvil-Auth, X402-Proof, X-Bsv-Payment, x-bsv-beef, x-bsv-sender, x-bsv-nonce, x-bsv-time, x-bsv-vout")
+			w.Header().Set("Access-Control-Allow-Headers", s.paidCORSAllowedHeaders())
 			w.Header().Set("Access-Control-Allow-Methods", "POST, OPTIONS")
 			w.WriteHeader(http.StatusNoContent)
 			return
@@ -113,4 +116,5 @@ func (s *Server) authOrPayBinary(next http.HandlerFunc) http.HandlerFunc {
 		w.Header().Set("Access-Control-Allow-Origin", "*")
 		writeError(w, http.StatusUnauthorized, "unauthorized — provide auth token or x402 payment")
 	}
+	return s.optionalPaidBRC31(h)
 }

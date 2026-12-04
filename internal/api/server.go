@@ -108,6 +108,7 @@ type Server struct {
 	brc31BodyGuard       *routeguard.Guard       // nil uses routeguard.Default; tests may inject a smaller guard
 	brc31BodyPatterns    map[string]struct{}     // method patterns recorded while building the authenticated sub-mux
 	brc31Sessions        *brc31SessionManager    // shared middleware sessions used to identify certificate-pending requests
+	brc31PaidAuth        brc31AuthFactory        // optional mutual auth on routes that may charge
 	brc31Waits           *brc31WaitAdmission     // dedicated admission for certificate-pending requests
 	brc31WaitTimeout     time.Duration           // bounded middleware certificate-exchange wait
 	brc31PendingTTL      time.Duration           // lifetime of a certificate-pending session
@@ -263,7 +264,7 @@ func NewServer(cfg ServerConfig) *Server {
 	maxSessionsPerIdentity := min(maxSessions, cmp.Or(cfg.BRC31MaxPerIdentity, brc31DefaultPerIdentity(maxSessions)))
 	publicationPolicy, bindPublicationPolicy := serverPublicationPolicy(cfg)
 	resolver := newTopicMonetizationResolver(cfg.EnvelopeStore, publicationPolicy)
-	pg := newServerPaymentGate(cfg, resolver)
+	pg := newServerPaymentGateWithIssueLimiter(cfg, resolver, rl)
 	tg := NewTokenGate(resolver, cfg.AllowTokenGating, cfg.Logger)
 	logger := cfg.Logger
 	if logger == nil {
@@ -357,6 +358,9 @@ func NewServer(cfg ServerConfig) *Server {
 	s.wirePrivateHomeRevocations()
 	if s.gossipMgr != nil {
 		s.gossipMgr.SetPresencePurgeHook(s.meshTopicCache.invalidate)
+	}
+	if s.nodeWallet != nil {
+		s.initPaidBRC31Auth()
 	}
 	s.routes()
 	return s

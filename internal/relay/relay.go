@@ -54,6 +54,7 @@ var (
 // Options are the relay settings.
 type Options struct {
 	MaxBodyBytes           int
+	PriceSats              int
 	PerOwnerPerMinute      int
 	FreePerAddressPerHour  int
 	FreePerIdentityPerHour int
@@ -124,6 +125,9 @@ func New(opts Options) *Relay {
 // MaxBodyBytes is the largest body Forward accepts.
 func (r *Relay) MaxBodyBytes() int { return r.opts.MaxBodyBytes }
 
+// PriceSats is what one paid fallback attempt costs after free allowance.
+func (r *Relay) PriceSats() int { return r.opts.PriceSats }
+
 // Allow takes one of owner's relays for the minute. When none is left it
 // reports how long until the next, in whole seconds, at least one.
 func (r *Relay) Allow(owner string) (bool, time.Duration) {
@@ -149,6 +153,30 @@ func (r *Relay) Admit(address, identity, destination string) (code string, wait 
 		return "ERR_RELAY_ALLOWANCE_SPENT", retry, false
 	}
 	return "", 0, true
+}
+
+// AdmitPaid takes only the destination-host slot. The caller has already paid,
+// so the free address, identity and node allowances are neither read nor spent.
+func (r *Relay) AdmitPaid(destination string) (code string, wait time.Duration, ok bool) {
+	_, code, wait, ok = r.ReservePaid(destination)
+	return code, wait, ok
+}
+
+// ReservePaid provisionally takes the destination-host slot. The caller
+// releases it when payment is refused and discards release once payment is
+// accepted, committing the attempt to the host's window.
+func (r *Relay) ReservePaid(destination string) (release func(), code string, wait time.Duration, ok bool) {
+	dest, err := ParseDestination(destination)
+	if err != nil {
+		return nil, "ERR_RELAY_HOST_BUSY", time.Second, false
+	}
+	r.admission.Lock()
+	defer r.admission.Unlock()
+	release, allowed, retry := r.hosts.reserve(strings.ToLower(dest.Host), r.opts.PerHostPerMinute)
+	if !allowed {
+		return nil, "ERR_RELAY_HOST_BUSY", retry, false
+	}
+	return release, "", 0, true
 }
 
 // Acquire takes an in-flight slot for owner, or reports false when owner has

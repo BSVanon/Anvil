@@ -17,6 +17,10 @@ import (
 // gives that client, with the same trust_proxy settings
 // (payment_bodyshare.go, brc121_share.go).
 func newServerPaymentGate(cfg ServerConfig, resolver *TopicMonetizationResolver) *PaymentGate {
+	return newServerPaymentGateWithIssueLimiter(cfg, resolver, nil)
+}
+
+func newServerPaymentGateWithIssueLimiter(cfg ServerConfig, resolver *TopicMonetizationResolver, issueLimiter *RateLimiter) *PaymentGate {
 	var tip func() uint32
 	if cfg.HeaderStore != nil {
 		tip = cfg.HeaderStore.Tip
@@ -54,6 +58,8 @@ func newServerPaymentGate(cfg ServerConfig, resolver *TopicMonetizationResolver)
 		HeadersFresh: fresh,
 		Logger:       cfg.Logger,
 		DataDir:      cfg.DataDir,
+		Wallet:       cfg.Wallet,
+		issueLimiter: issueLimiter,
 	})
 	if pg != nil { // nil when the node takes no payment
 		pg.clientKey = func(r *http.Request) string {

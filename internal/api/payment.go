@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/txrelay"
+	"github.com/bsv-blockchain/go-sdk/wallet"
 )
 
 // x402 HTTP headers per merkleworks-x402-spec v1.0.
@@ -57,8 +58,10 @@ type PaymentGate struct {
 	arcClient      *txrelay.ARCClient // for mempool acceptance verification
 	resolver       *TopicMonetizationResolver
 	clientKey      func(*http.Request) string // the key a client's BRC-121 payments are throttled under (payment_bodyshare.go, brc121_share.go)
+	issueLimiter   *RateLimiter               // existing per-address admission for BRC-105 prefix issuance
 	brc121         *brc121Gate                // BRC-121 payments, nil when the gate takes none (brc121.go)
 	brc121Off      string                     // why the gate takes no BRC-121 payments
+	brc105         *brc105Gate                // authenticated BRC-105 payments, nil when durable acceptance is unavailable
 
 	allowPassthrough bool
 	allowSplit       bool
@@ -116,8 +119,10 @@ type PaymentGateConfig struct {
 	HeadersFresh     func(time.Time) bool
 	Logger           *slog.Logger
 	DataDir          string
+	Wallet           wallet.Interface
 	replayFileOps    *directPaymentReplayFileOps
 	replayTicks      <-chan time.Time
+	issueLimiter     *RateLimiter
 }
 
 // NewPaymentGate creates a spec-compliant x402 payment gate.
@@ -125,6 +130,9 @@ type PaymentGateConfig struct {
 func NewPaymentGate(cfg PaymentGateConfig) *PaymentGate {
 	appMonetizationEnabled := cfg.AllowPassthrough || cfg.AllowSplit
 	nodeCharges := cfg.PriceSats > 0
+	for _, price := range cfg.EndpointPrices {
+		nodeCharges = nodeCharges || price > 0
+	}
 
 	if !nodeCharges && !appMonetizationEnabled {
 		return nil
@@ -151,16 +159,23 @@ func NewPaymentGate(cfg PaymentGateConfig) *PaymentGate {
 		replays:          newPaymentReplaySet(directPaymentReplayWindow, directPaymentReplayCapacity, time.Now, cfg.HeaderTip),
 		recoveries:       newDirectPaymentRecoverySet(directPaymentReplayWindow, time.Now),
 		logger:           logger,
+		issueLimiter:     cfg.issueLimiter,
 		replayFileOps:    cfg.replayFileOps,
 		replayTicks:      cfg.replayTicks,
 	}
 	pg.openPaymentReplayStore(cfg.DataDir)
+	if cfg.Wallet != nil {
+		if err := pg.enableBRC105(cfg.Wallet, cfg.DataDir); err != nil {
+			pg.logger.Warn("BRC-105 payments are off", "error", err)
+		}
+	}
 	return pg
 }
 
 func (pg *PaymentGate) close() {
 	pg.closePaymentReplayStore()
 	pg.closeBRC121()
+	pg.closeBRC105()
 }
 
 // priceForPath returns the per-endpoint price if configured, else the default.
@@ -214,10 +229,33 @@ func (pg *PaymentGate) Middleware(next http.HandlerFunc) http.HandlerFunc {
 		if proofHeader == "" && bsvPayment == "" {
 			offer := pg.brc121Offer(r, payees, tokenGated, disabledFallback)
 			if offer > 0 {
+				if pg.offersBRC105(r, payees, tokenGated, disabledFallback) {
+					if _, err := pg.addBRC105Offer(w, r); err != nil {
+						writeCodedError(w, http.StatusServiceUnavailable, "ERR_BRC105_UNAVAILABLE", "BRC-105 durable payment state is unavailable.")
+						return
+					}
+				}
 				pg.issueBRC121Offer(w, offer)
 				return
 			}
+			if pg.offersBRC105(r, payees, tokenGated, disabledFallback) {
+				if _, err := pg.addBRC105Offer(w, r); err != nil {
+					writeCodedError(w, http.StatusServiceUnavailable, "ERR_BRC105_UNAVAILABLE", "BRC-105 durable payment state is unavailable.")
+					return
+				}
+			}
 			pg.issueDirectPaymentOffer(w, r, payees, codePaymentRequired, "")
+			return
+		}
+
+		// A syntactically valid JSON object selects BRC-105. It is never
+		// retried as raw EF when its fields or payment fail validation.
+		if bsvPayment != "" && proofHeader == "" && isBRC105Payment(bsvPayment) {
+			if !pg.offersBRC105(r, payees, tokenGated, disabledFallback) {
+				writeCodedError(w, http.StatusBadRequest, "ERR_BRC105_UNAVAILABLE", "BRC-105 is available only for a single node payee.")
+				return
+			}
+			pg.serveBRC105(w, r, next, payees)
 			return
 		}
 

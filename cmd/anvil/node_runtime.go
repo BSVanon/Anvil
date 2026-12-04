@@ -3,6 +3,7 @@ package main
 import (
 	"log/slog"
 	"net/http"
+	"sync"
 
 	"github.com/BSVanon/Anvil/internal/api"
 	"github.com/BSVanon/Anvil/internal/bond"
@@ -74,6 +75,8 @@ type nodeRuntime struct {
 	configPath       string
 	restartCh        chan struct{}
 	heartbeat        heartbeatDependencies
+	httpServersMu    sync.Mutex
+	httpServers      []*http.Server
 }
 
 type heartbeatDependencies struct {
@@ -95,6 +98,7 @@ func (rt *nodeRuntime) requestRestart() {
 }
 
 func (rt *nodeRuntime) close() {
+	rt.shutdownHTTPServers()
 	for i := len(rt.cleanups) - 1; i >= 0; i-- {
 		rt.cleanups[i]()
 	}

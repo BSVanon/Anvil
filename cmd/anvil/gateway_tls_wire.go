@@ -34,7 +34,7 @@ import (
 // that case the cache is built with no outbound sender and no inbound
 // hook, which NewCache already treats the same as an empty
 // [mesh] allowed_peers: replication is simply off.
-func startGatewayTLS(cfg *config.Config, policy *gateway.Policy, router *gateway.Router, counters *gateway.Counters, gossipMgr *anvilgossip.Manager, logger *slog.Logger) *gateway.Cache {
+func startGatewayTLS(cfg *config.Config, policy *gateway.Policy, router *gateway.Router, counters *gateway.Counters, gossipMgr *anvilgossip.Manager, logger *slog.Logger, register ...func(*http.Server)) *gateway.Cache {
 	var send gateway.ACMEPeerSender
 	if gossipMgr != nil {
 		send = gossipMgr.BroadcastACMEChallenge
@@ -62,6 +62,9 @@ func startGatewayTLS(cfg *config.Config, policy *gateway.Policy, router *gateway
 	})
 
 	httpsSrv := gateway.NewHTTPSServer(cfg.Gateway.HTTPSListen, gatewayTLSRouter(cfg, router, gossipMgr), manager, counters)
+	if len(register) > 0 && register[0] != nil {
+		register[0](httpsSrv)
+	}
 	go func() {
 		log.Printf("gateway TLS listening on %s", cfg.Gateway.HTTPSListen)
 		if err := httpsSrv.ListenAndServeTLS("", ""); err != nil && err != http.ErrServerClosed {
@@ -70,6 +73,9 @@ func startGatewayTLS(cfg *config.Config, policy *gateway.Policy, router *gateway
 	}()
 
 	httpSrv := gateway.NewHTTPServer(cfg.Gateway.HTTPListen, manager, policy, cfg.Gateway.APIHost)
+	if len(register) > 0 && register[0] != nil {
+		register[0](httpSrv)
+	}
 	go func() {
 		log.Printf("gateway ACME/redirect listening on %s", cfg.Gateway.HTTPListen)
 		if err := httpSrv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
