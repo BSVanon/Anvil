@@ -32,3 +32,17 @@ func TestUpdateRechecksProofAtCommitAfterReorg(t *testing.T) {
 		t.Fatalf("update credited across reorg: state=%s seq=%d amount=%d", record.State, record.LastSequence, record.LastAmount)
 	}
 }
+
+func TestReissueRechecksProofAtCommitAfterReorg(t *testing.T) {
+	fixture := newChannelFixture(t, 1)
+	fixture.fund()
+	twin, twinBEEF := resignedDeposit(t, fixture, nil)
+	fixture.service.beforeReissueCommit = func() { fixture.chain.reject = true }
+	if _, err := fixture.service.Reissue(fixture.ctx, fixture.channelID, fixture.record.PayerIdentityKey, twinBEEF, 0); ErrorCode(err) != CodeReissueRefused {
+		t.Fatalf("reissue across reorg = %v", err)
+	}
+	record, _ := fixture.store.Get(fixture.channelID)
+	if record.State != StateAwaitingConfirmation || record.DepositTxID == twin.TxID().String() || len(record.ConfirmationBEEF) != 0 {
+		t.Fatalf("reissue credited across reorg: %+v", record)
+	}
+}

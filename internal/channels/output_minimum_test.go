@@ -1,6 +1,43 @@
 package channels
 
-import "testing"
+import (
+	"strings"
+	"testing"
+
+	internals "github.com/BSVanon/Anvil/internal/spv"
+)
+
+func TestConfiguredMinimumMakesOpenedChannelUsable(t *testing.T) {
+	config := Config{
+		Enabled: true, CloseMarginBlocks: 10, DefaultLockBlocks: 50, MaxLockBlocks: 100,
+		MinFeeSatoshis: 100, MinOutputSatoshis: 1000,
+	}
+	fixture := newChannelFixtureWithConfig(t, 1, config)
+	if got, want := fixture.service.Terms().MinDeposit, uint64(1100); got != want {
+		t.Fatalf("minDeposit = %d, want %d", got, want)
+	}
+	tooSmall := OpenRequest{
+		ChannelID: strings.Repeat("32", 32), PayerIdentityKey: fixture.record.PayerIdentityKey,
+		DepositTxID: fixture.record.DepositTxID, DepositValue: 1099,
+		RefundLockTime: fixture.record.RefundLockTime, Fee: config.MinFeeSatoshis,
+	}
+	if _, err := fixture.service.Open(fixture.ctx, tooSmall); ErrorCode(err) != CodeTermsViolation {
+		t.Fatalf("open below usable minimum = %v", err)
+	}
+
+	fixture.fund()
+	fixture.proofs.status = &internals.TxStatusResult{Found: true, Mined: true, BlockHeight: 90}
+	if _, err := fixture.service.Credit(fixture.ctx, fixture.channelID); err != nil {
+		t.Fatal(err)
+	}
+	const amount = uint64(1000)
+	accepted, err := fixture.service.AcceptUpdate(fixture.ctx, Update{
+		ChannelID: fixture.channelID, Sequence: 1, Amount: amount, Signature: fixture.signature(amount),
+	})
+	if err != nil || accepted.LastAmount != amount {
+		t.Fatalf("usable configured channel update = %+v, %v", accepted, err)
+	}
+}
 
 func TestUpdatesRefuseOutputsBelowConfiguredMinimum(t *testing.T) {
 	for name, amount := range map[string]uint64{

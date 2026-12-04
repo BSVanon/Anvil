@@ -1,10 +1,12 @@
 package channels
 
 import (
+	"bytes"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,8 +17,17 @@ type Store struct {
 	mu           sync.RWMutex
 	dir          string
 	records      map[string]*Record
+	poisoned     map[string]struct{}
 	writeFailure func() error
 	syncFailure  func() error
+}
+
+type admissionRecord struct {
+	ChannelID        string
+	PayerIdentityKey string
+	State            string
+	OpenedAt         int64
+	RefundLockTime   uint32
 }
 
 func OpenStore(dataDir string) (*Store, error) {
@@ -30,7 +41,7 @@ func OpenStore(dataDir string) (*Store, error) {
 	if err := os.Chmod(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("protect channel store: %w", err)
 	}
-	s := &Store{dir: dir, records: make(map[string]*Record)}
+	s := &Store{dir: dir, records: make(map[string]*Record), poisoned: make(map[string]struct{})}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, fmt.Errorf("read channel store: %w", err)
@@ -48,7 +59,7 @@ func OpenStore(dataDir string) (*Store, error) {
 			return nil, fmt.Errorf("read channel record %q: %w", entry.Name(), err)
 		}
 		var record Record
-		if err := json.Unmarshal(raw, &record); err != nil {
+		if err := decodeStoredRecord(raw, &record); err != nil {
 			return nil, fmt.Errorf("corrupt channel record %q: %w", entry.Name(), err)
 		}
 		if err := validateRecord(&record); err != nil {
@@ -65,11 +76,69 @@ func OpenStore(dataDir string) (*Store, error) {
 	return s, nil
 }
 
+func decodeStoredRecord(raw []byte, record *Record) error {
+	keys := json.NewDecoder(bytes.NewReader(raw))
+	opening, err := keys.Token()
+	if err != nil || opening != json.Delim('{') {
+		return fmt.Errorf("record must be one JSON object")
+	}
+	seen := make(map[string]struct{})
+	for keys.More() {
+		token, err := keys.Token()
+		if err != nil {
+			return err
+		}
+		name, ok := token.(string)
+		if !ok {
+			return fmt.Errorf("record field name is not a string")
+		}
+		if _, duplicate := seen[name]; duplicate {
+			return fmt.Errorf("duplicate record field %q", name)
+		}
+		seen[name] = struct{}{}
+		var value json.RawMessage
+		if err := keys.Decode(&value); err != nil {
+			return err
+		}
+	}
+	if _, err := keys.Token(); err != nil {
+		return err
+	}
+	if _, err := keys.Token(); err != io.EOF {
+		return fmt.Errorf("record has trailing JSON")
+	}
+
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(record); err != nil {
+		return err
+	}
+	if err := decoder.Decode(&struct{}{}); err != io.EOF {
+		return fmt.Errorf("record has trailing JSON")
+	}
+	return nil
+}
+
 func (s *Store) Get(channelID string) (*Record, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	record, ok := s.records[channelID]
 	return cloneRecord(record), ok
+}
+
+func (s *Store) IsUnavailable(channelID string) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	_, unavailable := s.poisoned[channelID]
+	return unavailable
+}
+
+func (s *Store) poisonLocked(channelID string, err error) error {
+	if s.poisoned == nil {
+		s.poisoned = make(map[string]struct{})
+	}
+	s.poisoned[channelID] = struct{}{}
+	return coded(CodeUnavailable, err)
 }
 
 func (s *Store) Snapshot() []*Record {
@@ -82,6 +151,22 @@ func (s *Store) Snapshot() []*Record {
 	return records
 }
 
+// admissionSnapshot deliberately copies only admission and expiry metadata.
+// Stored BEEFs can be near the configured maximum and must not be cloned by a
+// request that only needs counts or expiry candidates.
+func (s *Store) admissionSnapshot() []admissionRecord {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	records := make([]admissionRecord, 0, len(s.records))
+	for _, record := range s.records {
+		records = append(records, admissionRecord{
+			ChannelID: record.ChannelID, PayerIdentityKey: record.PayerIdentityKey,
+			State: record.State, OpenedAt: record.OpenedAt, RefundLockTime: record.RefundLockTime,
+		})
+	}
+	return records
+}
+
 func (s *Store) Delete(channelID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -89,12 +174,13 @@ func (s *Store) Delete(channelID string) error {
 		return nil
 	}
 	if err := os.Remove(filepath.Join(s.dir, channelID+".json")); err != nil && !os.IsNotExist(err) {
-		return fmt.Errorf("delete channel record: %w", err)
+		return s.poisonLocked(channelID, fmt.Errorf("delete channel record: %w", err))
 	}
 	if err := s.syncDirectoryLocked(); err != nil {
-		return err
+		return s.poisonLocked(channelID, err)
 	}
 	delete(s.records, channelID)
+	delete(s.poisoned, channelID)
 	return nil
 }
 
@@ -104,12 +190,15 @@ func (s *Store) Insert(record *Record) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if _, unavailable := s.poisoned[record.ChannelID]; unavailable {
+		return coded(CodeUnavailable, errors.New("channel durability is uncertain until restart"))
+	}
 	if _, exists := s.records[record.ChannelID]; exists {
 		return coded(CodeExists, errors.New("channel already exists"))
 	}
 	copy := cloneRecord(record)
 	if err := s.writeLocked(copy); err != nil {
-		return err
+		return s.poisonLocked(record.ChannelID, err)
 	}
 	s.records[copy.ChannelID] = copy
 	return nil
@@ -118,6 +207,9 @@ func (s *Store) Insert(record *Record) error {
 func (s *Store) Update(channelID string, change func(*Record) error) (*Record, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if _, unavailable := s.poisoned[channelID]; unavailable {
+		return nil, coded(CodeUnavailable, errors.New("channel durability is uncertain until restart"))
+	}
 	current, ok := s.records[channelID]
 	if !ok {
 		return nil, coded(CodeUnknownChannel, errors.New("channel not found"))
@@ -130,7 +222,7 @@ func (s *Store) Update(channelID string, change func(*Record) error) (*Record, e
 		return nil, err
 	}
 	if err := s.writeLocked(next); err != nil {
-		return nil, err
+		return nil, s.poisonLocked(channelID, err)
 	}
 	s.records[channelID] = next
 	return cloneRecord(next), nil

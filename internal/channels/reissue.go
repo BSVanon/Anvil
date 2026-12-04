@@ -9,7 +9,7 @@ import (
 	"github.com/bsv-blockchain/go-sdk/transaction"
 )
 
-func (s *Service) Reissue(ctx context.Context, channelID string, twinBEEF []byte, twinVout uint32) (*OpenResponse, error) {
+func (s *Service) Reissue(ctx context.Context, channelID, payerIdentity string, twinBEEF []byte, twinVout uint32) (*OpenResponse, error) {
 	s.admissionMu.Lock()
 	defer s.admissionMu.Unlock()
 	if err := s.checkBEEFSize(twinBEEF); err != nil {
@@ -18,8 +18,11 @@ func (s *Service) Reissue(ctx context.Context, channelID string, twinBEEF []byte
 	if err := s.pruneExpired(ctx); err != nil {
 		return nil, err
 	}
+	lock := s.channelLock(channelID)
+	lock.Lock()
+	defer lock.Unlock()
 	record, ok := s.store.Get(channelID)
-	if !ok {
+	if !ok || record.PayerIdentityKey != payerIdentity {
 		return nil, coded(CodeUnknownChannel, errors.New("channel not found"))
 	}
 	if (record.State != StateOpened && record.State != StateAwaitingConfirmation) || record.LastSequence != 0 || record.LastAmount != 0 || len(record.DepositBEEF) == 0 {
@@ -59,6 +62,16 @@ func (s *Service) Reissue(ctx context.Context, channelID string, twinBEEF []byte
 		return nil, fmt.Errorf("wallet returned an invalid reissued refund signature")
 	}
 	signatureHex := hex.EncodeToString(signature)
+	if s.beforeReissueCommit != nil {
+		s.beforeReissueCommit()
+	}
+	valid, err := s.recheckProof(ctx, twin)
+	if err != nil {
+		return nil, coded(CodeUnavailable, err)
+	}
+	if !valid {
+		return nil, coded(CodeReissueRefused, errors.New("twin proof left the node header chain"))
+	}
 	_, err = s.store.Update(channelID, func(next *Record) error {
 		if (next.State != StateOpened && next.State != StateAwaitingConfirmation) || next.LastSequence != 0 || next.LastAmount != 0 || len(next.DepositBEEF) == 0 {
 			return coded(CodeReissueRefused, errors.New("channel can no longer be reissued"))

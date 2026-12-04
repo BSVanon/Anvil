@@ -116,8 +116,21 @@ func (s *Service) StatusFor(ctx context.Context, channelID, payerIdentity string
 	if !ok || record.PayerIdentityKey != payerIdentity {
 		return nil, coded(CodeUnknownChannel, errors.New("channel not found"))
 	}
+	if s.beforeStatusLock != nil {
+		s.beforeStatusLock()
+	}
+	lock := s.channelLock(channelID)
+	lock.Lock()
+	defer lock.Unlock()
+	record, ok = s.store.Get(channelID)
+	if !ok || record.PayerIdentityKey != payerIdentity {
+		return nil, coded(CodeUnknownChannel, errors.New("channel not found"))
+	}
+	if s.store.IsUnavailable(channelID) {
+		return nil, coded(CodeUnavailable, errors.New("channel durability is uncertain until restart"))
+	}
 	if record.State == StateAwaitingConfirmation || record.State == StateActive {
-		if refreshed, err := s.Credit(ctx, channelID); err == nil {
+		if refreshed, err := s.creditLocked(ctx, channelID); err == nil {
 			record = refreshed
 		} else if ErrorCode(err) == CodeUnavailable {
 			return nil, err

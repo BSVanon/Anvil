@@ -36,9 +36,11 @@ type Service struct {
 	channelLocks [64]sync.Mutex
 	now          func() time.Time
 
-	beforeCreditCommit func()
-	beforeUpdateCommit func()
-	beforePruneLock    func(*Record)
+	beforeCreditCommit  func()
+	beforeUpdateCommit  func()
+	beforeReissueCommit func()
+	beforePruneLock     func(*Record)
+	beforeStatusLock    func()
 }
 
 func NewService(ctx context.Context, cfg Config, store *Store, keyWallet KeyWallet, chain chaintracker.ChainTracker, proofs ProofSource) (*Service, error) {
@@ -49,7 +51,7 @@ func NewService(ctx context.Context, cfg Config, store *Store, keyWallet KeyWall
 		return nil, fmt.Errorf("channel service dependencies are unavailable")
 	}
 	cfg = cfg.withAdmissionDefaults()
-	if cfg.CloseMarginBlocks == 0 || cfg.CloseMarginBlocks > (^(uint32(0))-6)/2 || cfg.DefaultLockBlocks < cfg.MinLockBlocks() || cfg.DefaultLockBlocks > cfg.MaxLockBlocks || cfg.MaxLockBlocks == 0 || cfg.MinFeeSatoshis >= MaxSatoshis || cfg.MinOutputSatoshis < 1 || cfg.MinOutputSatoshis >= MaxSatoshis ||
+	if cfg.CloseMarginBlocks == 0 || cfg.CloseMarginBlocks > (^(uint32(0))-6)/2 || cfg.DefaultLockBlocks < cfg.MinLockBlocks() || cfg.DefaultLockBlocks > cfg.MaxLockBlocks || cfg.MaxLockBlocks == 0 || cfg.MinFeeSatoshis >= MaxSatoshis || cfg.MinOutputSatoshis < 1 || cfg.MinOutputSatoshis >= MaxSatoshis || cfg.MinFeeSatoshis > MaxSatoshis-cfg.MinOutputSatoshis ||
 		cfg.MaxPendingPerPayer < 1 || cfg.MaxPendingPerPayer > cfg.MaxPending || cfg.MaxPending < 1 || cfg.MaxPending > cfg.MaxChannels || cfg.OpenExpirySeconds < 1 || cfg.MaxBEEFBytes < 1 {
 		return nil, fmt.Errorf("invalid channel settings")
 	}
@@ -71,7 +73,7 @@ func NewService(ctx context.Context, cfg Config, store *Store, keyWallet KeyWall
 
 func (s *Service) Terms() Terms {
 	return Terms{
-		NodeIdentityKey: s.identityKey, MinDeposit: s.config.MinFeeSatoshis + 1,
+		NodeIdentityKey: s.identityKey, MinDeposit: s.config.MinFeeSatoshis + s.config.MinOutputSatoshis,
 		MinFee: s.config.MinFeeSatoshis, MinLock: s.config.MinLockBlocks(), MaxLock: s.config.MaxLockBlocks,
 		CloseMarginBlocks: s.config.CloseMarginBlocks, MinConfirmations: 1,
 	}
@@ -86,6 +88,9 @@ func (s *Service) Open(ctx context.Context, request OpenRequest) (*OpenResponse,
 	if err := s.pruneExpired(ctx); err != nil {
 		return nil, err
 	}
+	lock := s.channelLock(request.ChannelID)
+	lock.Lock()
+	defer lock.Unlock()
 	if _, exists := s.store.Get(request.ChannelID); exists {
 		return nil, coded(CodeExists, errors.New("channel already exists"))
 	}
@@ -135,7 +140,7 @@ func (s *Service) Open(ctx context.Context, request OpenRequest) (*OpenResponse,
 	return &OpenResponse{ChannelID: request.ChannelID, RefundSig: record.RefundSignature}, nil
 }
 
-func (s *Service) Fund(ctx context.Context, channelID string, depositBEEF []byte) (*FundResponse, error) {
+func (s *Service) Fund(ctx context.Context, channelID, payerIdentity string, depositBEEF []byte) (*FundResponse, error) {
 	s.admissionMu.Lock()
 	defer s.admissionMu.Unlock()
 	if err := s.checkBEEFSize(depositBEEF); err != nil {
@@ -144,8 +149,11 @@ func (s *Service) Fund(ctx context.Context, channelID string, depositBEEF []byte
 	if err := s.pruneExpired(ctx); err != nil {
 		return nil, err
 	}
+	lock := s.channelLock(channelID)
+	lock.Lock()
+	defer lock.Unlock()
 	record, ok := s.store.Get(channelID)
-	if !ok {
+	if !ok || record.PayerIdentityKey != payerIdentity {
 		return nil, coded(CodeUnknownChannel, errors.New("channel not found"))
 	}
 	if record.State == StateAwaitingConfirmation && bytes.Equal(record.DepositBEEF, depositBEEF) {

@@ -55,6 +55,19 @@ func (s *Server) channelService() *channels.Service {
 	return state.service
 }
 
+func (s *Server) channelBRC31BodyRoute(r *http.Request, spec brc31BodyRoute) brc31BodyRoute {
+	if r.URL.Path != "/.well-known/bsv-channel/v1/fund" && r.URL.Path != "/.well-known/bsv-channel/v1/reissue" {
+		return spec
+	}
+	service := s.channelService()
+	if service == nil {
+		return spec
+	}
+	maxEncoded := base64.StdEncoding.EncodedLen(service.MaxBEEFBytes())
+	spec.route.MaxBody = int64(maxEncoded + maxChannelJSONOverhead)
+	return spec
+}
+
 func (s *Server) mountChannelRoutesLocked(state *channelRouteState) {
 	s.mux.HandleFunc("GET /.well-known/bsv-channel/v1/terms", s.openPublic(s.handleChannelTerms))
 	s.mux.Handle("/.well-known/bsv-channel/v1/open", state.authHandler)
@@ -143,7 +156,7 @@ func (s *Server) handleChannelFund(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := service.Authorize(request.ChannelID, caller); err != nil {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": channels.CodeUnknownChannel})
+		s.writeChannelError(w, err)
 		return
 	}
 	if len(request.DepositBEEF) > maxEncoded {
@@ -155,7 +168,7 @@ func (s *Server) handleChannelFund(w http.ResponseWriter, r *http.Request) {
 		s.writeChannelError(w, &channels.Error{Code: channels.CodeMalformed})
 		return
 	}
-	response, err := service.Fund(r.Context(), request.ChannelID, beef)
+	response, err := service.Fund(r.Context(), request.ChannelID, caller, beef)
 	if err != nil {
 		s.writeChannelError(w, err)
 		return
@@ -175,7 +188,7 @@ func (s *Server) handleChannelReissue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := service.Authorize(request.ChannelID, caller); err != nil {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": channels.CodeUnknownChannel})
+		s.writeChannelError(w, err)
 		return
 	}
 	if len(request.DepositBEEF) > maxEncoded {
@@ -187,7 +200,7 @@ func (s *Server) handleChannelReissue(w http.ResponseWriter, r *http.Request) {
 		s.writeChannelError(w, &channels.Error{Code: channels.CodeMalformed})
 		return
 	}
-	response, err := service.Reissue(r.Context(), request.ChannelID, beef, request.DepositVout)
+	response, err := service.Reissue(r.Context(), request.ChannelID, caller, beef, request.DepositVout)
 	if err != nil {
 		s.writeChannelError(w, err)
 		return

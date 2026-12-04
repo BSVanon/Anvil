@@ -93,10 +93,10 @@ func assertChannelDeleted(t *testing.T, fixture *channelFixture, channelID strin
 func TestFundAndReissueRejectOversizeBEEFBeforeParsing(t *testing.T) {
 	fixture := newChannelFixture(t, 1)
 	fixture.service.config.MaxBEEFBytes = 1
-	if _, err := fixture.service.Fund(fixture.ctx, fixture.channelID, []byte{0, 1}); ErrorCode(err) != CodeTooLarge {
+	if _, err := fixture.service.Fund(fixture.ctx, fixture.channelID, fixture.record.PayerIdentityKey, []byte{0, 1}); ErrorCode(err) != CodeTooLarge {
 		t.Fatalf("fund oversize error = %v", err)
 	}
-	if _, err := fixture.service.Reissue(fixture.ctx, fixture.channelID, []byte{0, 1}, 0); ErrorCode(err) != CodeTooLarge {
+	if _, err := fixture.service.Reissue(fixture.ctx, fixture.channelID, fixture.record.PayerIdentityKey, []byte{0, 1}, 0); ErrorCode(err) != CodeTooLarge {
 		t.Fatalf("reissue oversize error = %v", err)
 	}
 }

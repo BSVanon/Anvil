@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/bsv-blockchain/go-sdk/chainhash"
+	hash "github.com/bsv-blockchain/go-sdk/primitives/hash"
 	"github.com/bsv-blockchain/go-sdk/script"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 	sighash "github.com/bsv-blockchain/go-sdk/transaction/sighash"
@@ -26,7 +27,7 @@ func TestFundRefusesMissingAncestorAndWrongRoot(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := fixture.service.Fund(fixture.ctx, fixture.channelID, beef); ErrorCode(err) != CodeMalformed {
+		if _, err := fixture.service.Fund(fixture.ctx, fixture.channelID, fixture.record.PayerIdentityKey, beef); ErrorCode(err) != CodeMalformed {
 			t.Fatalf("missing-ancestor fund = %v", err)
 		}
 	})
@@ -34,7 +35,7 @@ func TestFundRefusesMissingAncestorAndWrongRoot(t *testing.T) {
 	t.Run("wrong root", func(t *testing.T) {
 		fixture := newChannelFixture(t, 1)
 		fixture.chain.roots[50] = chainhash.Hash{1}
-		if _, err := fixture.service.Fund(fixture.ctx, fixture.channelID, fixture.fundBEEF); ErrorCode(err) != CodeMalformed {
+		if _, err := fixture.service.Fund(fixture.ctx, fixture.channelID, fixture.record.PayerIdentityKey, fixture.fundBEEF); ErrorCode(err) != CodeMalformed {
 			t.Fatalf("wrong-root fund = %v", err)
 		}
 	})
@@ -66,10 +67,71 @@ func TestFundRefusesReversedAndForeignNodeKeys(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := fixture.service.Fund(fixture.ctx, channelID, beef); ErrorCode(err) != CodeTermsViolation {
+			if _, err := fixture.service.Fund(fixture.ctx, channelID, fixture.record.PayerIdentityKey, beef); ErrorCode(err) != CodeTermsViolation {
 				t.Fatalf("invalid channel script fund = %v", err)
 			}
 		})
+	}
+}
+
+func TestFundAcceptsUncompressedP2PKHFundingKey(t *testing.T) {
+	fixture := newChannelFixture(t, 1)
+	channelID := strings.Repeat("55", 32)
+	payer, node, err := DeriveKeys(fixture.ctx, fixture.nodeWallet, channelID, fixture.record.PayerIdentityKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	channelScript, err := ChannelScript(payer.Compressed(), node.Compressed())
+	if err != nil {
+		t.Fatal(err)
+	}
+	funder := fixedKey(56)
+	uncompressed := funder.PubKey().Uncompressed()
+	fundingScriptBytes := append([]byte{0x76, 0xa9, 0x14}, hash.Hash160(uncompressed)...)
+	fundingScriptBytes = append(fundingScriptBytes, 0x88, 0xac)
+	fundingScript := script.NewFromBytes(fundingScriptBytes)
+	funding := transaction.NewTransaction()
+	funding.Version = 1
+	funding.AddOutput(&transaction.TransactionOutput{Satoshis: 20_000, LockingScript: fundingScript})
+	setProof(funding, 50)
+	fixture.chain.roots[50] = *funding.TxID()
+
+	deposit, err := BuildDeposit([]FundingInput{{
+		TxID: funding.TxID().String(), SourceOutput: funding.Outputs[0],
+	}}, []*transaction.TransactionOutput{{Satoshis: 10_000, LockingScript: channelScript}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	deposit.Inputs[0].SourceTransaction = funding
+	digest, err := deposit.CalcInputSignatureHash(0, sighash.Flag(0x41))
+	if err != nil {
+		t.Fatal(err)
+	}
+	signature, err := funder.Sign(digest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, _ := signature.ToDER()
+	unlock := script.NewFromBytes(nil)
+	if err := unlock.AppendPushData(append(der, byte(0x41))); err != nil {
+		t.Fatal(err)
+	}
+	if err := unlock.AppendPushData(uncompressed); err != nil {
+		t.Fatal(err)
+	}
+	deposit.Inputs[0].UnlockingScript = unlock
+	beef, err := deposit.AtomicBEEF(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.service.Open(fixture.ctx, OpenRequest{
+		ChannelID: channelID, PayerIdentityKey: fixture.record.PayerIdentityKey,
+		DepositTxID: deposit.TxID().String(), DepositValue: 10_000, RefundLockTime: 150, Fee: 100,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.service.Fund(fixture.ctx, channelID, fixture.record.PayerIdentityKey, beef); err != nil {
+		t.Fatalf("uncompressed P2PKH fund = %v", err)
 	}
 }
 
@@ -134,11 +196,10 @@ func TestRefundSignatureBindsEverySpendField(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, mutate := range map[string]func(*Record){
-		"txid":           func(r *Record) { r.DepositTxID = strings.Repeat("ab", 32) },
-		"vout":           func(r *Record) { r.DepositVout++ },
-		"value":          func(r *Record) { r.DepositValue++ },
-		"channel script": func(r *Record) { r.PayerKey = fixedKey(54).PubKey().ToDERHex() },
-		"lock":           func(r *Record) { r.RefundLockTime++ },
+		"txid":  func(r *Record) { r.DepositTxID = strings.Repeat("ab", 32) },
+		"vout":  func(r *Record) { r.DepositVout++ },
+		"value": func(r *Record) { r.DepositValue++ },
+		"lock":  func(r *Record) { r.RefundLockTime++ },
 	} {
 		t.Run(name, func(t *testing.T) {
 			changed := cloneRecord(record)
@@ -156,6 +217,31 @@ func TestRefundSignatureBindsEverySpendField(t *testing.T) {
 			}
 		})
 	}
+	t.Run("channel script only", func(t *testing.T) {
+		changed, err := refundFor(record)
+		if err != nil {
+			t.Fatal(err)
+		}
+		payer, _ := hex.DecodeString(record.PayerKey)
+		changedScript, err := ChannelScript(payer, fixedKey(54).PubKey().Compressed())
+		if err != nil {
+			t.Fatal(err)
+		}
+		source := changed.Inputs[0].SourceTxOutput()
+		changed.Inputs[0].SetSourceTxOutput(&transaction.TransactionOutput{
+			Satoshis: source.Satoshis, LockingScript: changedScript,
+		})
+		if !changed.Outputs[0].LockingScript.Equals(original.Outputs[0].LockingScript) {
+			t.Fatal("channel-script vector also changed the payer destination")
+		}
+		digest, err := SignatureHashFor(changed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := verifyTransactionSignature(signature, digest, nodeKey); err == nil {
+			t.Fatal("refund signature verified after only scriptCode changed")
+		}
+	})
 }
 
 func TestChannelSighashIsLiteralAllForkID(t *testing.T) {

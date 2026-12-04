@@ -17,7 +17,7 @@ func TestConfirmedTwinGetsReissuedRefundAgainstNewTxid(t *testing.T) {
 	f := newChannelFixture(t, 1)
 	f.fund()
 	twin, twinBEEF := resignedDeposit(t, f, nil)
-	response, err := f.service.Reissue(f.ctx, f.channelID, twinBEEF, 0)
+	response, err := f.service.Reissue(f.ctx, f.channelID, f.record.PayerIdentityKey, twinBEEF, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,7 +43,7 @@ func TestReissueRefusesChangedOutput(t *testing.T) {
 	_, twinBEEF := resignedDeposit(t, f, func(tx *transaction.Transaction) {
 		tx.AddOutput(&transaction.TransactionOutput{Satoshis: 1, LockingScript: scriptBytes(0x51)})
 	})
-	if _, err := f.service.Reissue(f.ctx, f.channelID, twinBEEF, 0); ErrorCode(err) != CodeReissueRefused {
+	if _, err := f.service.Reissue(f.ctx, f.channelID, f.record.PayerIdentityKey, twinBEEF, 0); ErrorCode(err) != CodeReissueRefused {
 		t.Fatalf("changed-output reissue = %v", err)
 	}
 	record, _ := f.store.Get(f.channelID)
@@ -101,7 +101,7 @@ func TestReissueRefusesDifferentInputSet(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.service.Reissue(f.ctx, f.channelID, beef, 0); ErrorCode(err) != CodeReissueRefused {
+	if _, err := f.service.Reissue(f.ctx, f.channelID, f.record.PayerIdentityKey, beef, 0); ErrorCode(err) != CodeReissueRefused {
 		t.Fatalf("different-input reissue: %v", err)
 	}
 	record, _ := f.store.Get(f.channelID)

@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -119,5 +120,66 @@ func TestDeleteRetriesDirectorySyncAfterAmbiguousFailure(t *testing.T) {
 	}
 	if _, exists := store.Get(record.ChannelID); exists {
 		t.Fatal("retried durable delete remains in memory")
+	}
+}
+
+func TestAdmissionSnapshotAllocationDoesNotScaleWithStoredBEEF(t *testing.T) {
+	store := &Store{records: map[string]*Record{}}
+	record := validStoredRecord(t)
+	record.DepositBEEF = make([]byte, 1<<20)
+	record.ConfirmationBEEF = make([]byte, 1<<20)
+	store.records[record.ChannelID] = record
+
+	runtime.GC()
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	for range 8 {
+		got := store.admissionSnapshot()
+		if len(got) != 1 || got[0].ChannelID != record.ChannelID {
+			t.Fatalf("admission snapshot = %+v", got)
+		}
+		runtime.KeepAlive(got)
+	}
+	runtime.ReadMemStats(&after)
+	if allocated := after.TotalAlloc - before.TotalAlloc; allocated >= 1<<20 {
+		t.Fatalf("admission metadata scan allocated %d bytes for stored BEEF payloads", allocated)
+	}
+}
+
+func TestStoreRejectsUnknownDuplicateAndTrailingJSON(t *testing.T) {
+	for name, corrupt := range map[string]func([]byte, *Record) []byte{
+		"unknown field": func(raw []byte, _ *Record) []byte {
+			return append(append([]byte(nil), raw[:len(raw)-1]...), []byte(`,"unexpectedMoneyState":1}`)...)
+		},
+		"duplicate critical field": func(raw []byte, record *Record) []byte {
+			prefix := []byte(`{"channelId":"` + record.ChannelID + `",`)
+			return append(prefix, raw[1:]...)
+		},
+		"trailing object": func(raw []byte, _ *Record) []byte {
+			return append(append([]byte(nil), raw...), []byte(` {}`)...)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dataDir := t.TempDir()
+			store, err := OpenStore(dataDir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			record := validStoredRecord(t)
+			if err := store.Insert(record); err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(store.dir, record.ChannelID+".json")
+			raw, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, corrupt(raw, record), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := OpenStore(dataDir); err == nil || !strings.Contains(err.Error(), "corrupt channel record") {
+				t.Fatalf("corrupt record reload = %v", err)
+			}
+		})
 	}
 }

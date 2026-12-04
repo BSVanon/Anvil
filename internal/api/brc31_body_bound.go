@@ -151,7 +151,8 @@ func (s *Server) boundBRC31Body(mux *http.ServeMux, next http.Handler) http.Hand
 			r.ContentLength = -1
 		}
 
-		spec := s.relayRouteBound(mux, r, brc31RouteFor(mux, r))
+		spec := s.channelBRC31BodyRoute(r, brc31RouteFor(mux, r))
+		spec = s.relayRouteBound(mux, r, spec)
 		if r.ContentLength > spec.route.MaxBody {
 			routeguard.Refuse(w, r)
 			s.writeBRC31BodyError(w, &http.MaxBytesError{Limit: spec.route.MaxBody})

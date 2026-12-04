@@ -2,11 +2,13 @@ package api
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/BSVanon/Anvil/internal/channels"
@@ -29,7 +31,35 @@ func (channelRouteProofs) TxStatus(string) (*spv.TxStatusResult, error) {
 	return &spv.TxStatusResult{}, nil
 }
 
-func channelRouteServer(t *testing.T) (*Server, string, string, *authhttp.AuthFetch, *authhttp.AuthFetch) {
+type channelWireCaptureTransport struct {
+	mu      sync.Mutex
+	handler http.Handler
+	status  int
+	body    string
+}
+
+func (t *channelWireCaptureTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	request.RequestURI = request.URL.RequestURI()
+	request.RemoteAddr = "127.0.0.1:1"
+	recorder := httptest.NewRecorder()
+	t.handler.ServeHTTP(recorder, request)
+	response := recorder.Result()
+	response.Request = request
+	if response.StatusCode == http.StatusPaymentRequired {
+		t.mu.Lock()
+		t.status, t.body = response.StatusCode, recorder.Body.String()
+		t.mu.Unlock()
+	}
+	return response, nil
+}
+
+func (t *channelWireCaptureTransport) captured() (int, string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.status, t.body
+}
+
+func channelRouteServer(t *testing.T) (*Server, string, string, *authhttp.AuthFetch, *authhttp.AuthFetch, *channelWireCaptureTransport) {
 	t.Helper()
 	_, nodeIdentity, nodeWallet := newKeyWallet(t)
 	_, payerIdentity, payerWallet := newKeyWallet(t)
@@ -53,10 +83,10 @@ func channelRouteServer(t *testing.T) (*Server, string, string, *authhttp.AuthFe
 	}
 	srv := NewServer(ServerConfig{Wallet: nodeWallet, IdentityPub: nodeIdentity})
 	srv.SetChannels(service)
-	httpClient := newPipeHTTPClient(t, srv.Handler())
+	transport := &channelWireCaptureTransport{handler: srv.Handler()}
 	return srv, channelID, payerIdentity,
-		authhttp.New(payerWallet, authhttp.WithHttpClient(httpClient)),
-		authhttp.New(otherWallet, authhttp.WithHttpClient(httpClient))
+		authhttp.New(payerWallet, authhttp.WithHttpClientTransport(transport)),
+		authhttp.New(otherWallet, authhttp.WithHttpClientTransport(transport)), transport
 }
 
 func fetchChannelStatus(t *testing.T, client *authhttp.AuthFetch, channelID string) (int, string) {
@@ -87,8 +117,22 @@ func fetchChannelJSON(t *testing.T, client *authhttp.AuthFetch, path string, bod
 	return response.StatusCode, string(responseBody)
 }
 
+func sendChannelJSON(client *authhttp.AuthFetch, path string, body any) error {
+	raw, err := json.Marshal(body)
+	if err != nil {
+		return err
+	}
+	response, err := client.Fetch(context.Background(), "http://node.test"+path, &authhttp.SimplifiedFetchRequestOptions{
+		Method: http.MethodPost, Headers: map[string]string{"Content-Type": "application/json"}, Body: raw,
+	})
+	if response != nil {
+		_ = response.Body.Close()
+	}
+	return err
+}
+
 func TestChannelStatusIsVisibleOnlyToAuthenticatedPayer(t *testing.T) {
-	_, channelID, _, payer, other := channelRouteServer(t)
+	_, channelID, _, payer, other, _ := channelRouteServer(t)
 	status, body := fetchChannelStatus(t, payer, channelID)
 	if status != http.StatusOK {
 		t.Fatalf("payer status = %d %s", status, body)
@@ -105,7 +149,7 @@ func TestChannelStatusIsVisibleOnlyToAuthenticatedPayer(t *testing.T) {
 }
 
 func TestChannelPublicRoutesAndStatusAnswerPreflight(t *testing.T) {
-	srv, channelID, _, _, _ := channelRouteServer(t)
+	srv, channelID, _, _, _, _ := channelRouteServer(t)
 	for _, test := range []struct{ path, method string }{
 		{"/.well-known/bsv-channel/v1/terms", http.MethodGet},
 		{"/.well-known/bsv-channel/v1/open", http.MethodPost},
@@ -124,7 +168,7 @@ func TestChannelPublicRoutesAndStatusAnswerPreflight(t *testing.T) {
 }
 
 func TestChannelTermsAndMalformedWireResponses(t *testing.T) {
-	srv, channelID, _, payer, _ := channelRouteServer(t)
+	srv, channelID, _, payer, _, _ := channelRouteServer(t)
 	recorder := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/.well-known/bsv-channel/v1/terms", nil))
 	if recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), `"minLock":26`) || !strings.Contains(recorder.Body.String(), `"minFee":10`) {
@@ -137,7 +181,7 @@ func TestChannelTermsAndMalformedWireResponses(t *testing.T) {
 }
 
 func TestChannelAdmissionRoutesRequireMatchingBRC31Payer(t *testing.T) {
-	srv, existingID, payerIdentity, payer, other := channelRouteServer(t)
+	srv, existingID, payerIdentity, payer, other, _ := channelRouteServer(t)
 	request := channels.OpenRequest{
 		ChannelID: strings.Repeat("43", 32), PayerIdentityKey: payerIdentity,
 		DepositTxID: strings.Repeat("44", 32), DepositValue: 1000, RefundLockTime: 150, Fee: 10,
@@ -168,7 +212,67 @@ func TestChannelAdmissionRoutesRequireMatchingBRC31Payer(t *testing.T) {
 func TestChannelUnavailableErrorAnswers503(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	new(Server).writeChannelError(recorder, &channels.Error{Code: channels.CodeUnavailable})
-	if recorder.Code != http.StatusServiceUnavailable || !strings.Contains(recorder.Body.String(), channels.CodeUnavailable) {
+	if recorder.Code != http.StatusServiceUnavailable || recorder.Body.String() != "{\"error\":\"temporarily-unavailable\"}\n" {
 		t.Fatalf("unavailable = %d %s", recorder.Code, recorder.Body.String())
+	}
+}
+
+func TestChannelFundAndReissueHideOwnerWithDraftUnknownStatus(t *testing.T) {
+	_, existingID, _, payer, other, capture := channelRouteServer(t)
+	unknownID := strings.Repeat("ff", 32)
+	for _, test := range []struct {
+		name string
+		path string
+		body func(string) any
+	}{
+		{"fund", "/.well-known/bsv-channel/v1/fund", func(id string) any {
+			return channelFundRequest{ChannelID: id, DepositBEEF: "AA=="}
+		}},
+		{"reissue", "/.well-known/bsv-channel/v1/reissue", func(id string) any {
+			return channelReissueRequest{ChannelID: id, DepositBEEF: "AA=="}
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if err := sendChannelJSON(other, test.path, test.body(existingID)); err == nil {
+				t.Fatal("wrong-owner 402 was not returned to the authenticated client")
+			}
+			wrongStatus, wrongBody := capture.captured()
+			if err := sendChannelJSON(payer, test.path, test.body(unknownID)); err == nil {
+				t.Fatal("unknown-channel 402 was not returned to the authenticated client")
+			}
+			unknownStatus, unknownBody := capture.captured()
+			if wrongStatus != http.StatusPaymentRequired || wrongStatus != unknownStatus || wrongBody != unknownBody || wrongBody != "{\"error\":\"unknown-channel\"}\n" {
+				t.Fatalf("wrong owner=(%d,%q), unknown=(%d,%q)", wrongStatus, wrongBody, unknownStatus, unknownBody)
+			}
+		})
+	}
+}
+
+func TestChannelConfiguredBEEFCapBoundsPreAuthRead(t *testing.T) {
+	const attackSize = int64(20 << 20)
+	srv, _, _, _, _, _ := channelRouteServer(t)
+	for _, path := range []string{
+		"/.well-known/bsv-channel/v1/fund",
+		"/.well-known/bsv-channel/v1/reissue",
+	} {
+		t.Run(path, func(t *testing.T) {
+			reader := &brc31CountingReader{remaining: attackSize}
+			request := httptest.NewRequest(http.MethodPost, path, reader)
+			setUnsignedBRC31Headers(request)
+			response := httptest.NewRecorder()
+			srv.Handler().ServeHTTP(response, request)
+
+			wantCap := int64(base64.StdEncoding.EncodedLen(1) + maxChannelJSONOverhead)
+			spec := srv.channelBRC31BodyRoute(request, brc31JSONRoute(maxChannelJSONBody))
+			if spec.route.MaxBody != wantCap {
+				t.Fatalf("reservation body cap = %d, want %d", spec.route.MaxBody, wantCap)
+			}
+			if response.Code != http.StatusRequestEntityTooLarge {
+				t.Fatalf("status = %d, want 413: %s", response.Code, response.Body.String())
+			}
+			if got, max := reader.read.Load(), wantCap+(64<<10); got > max {
+				t.Fatalf("pre-auth read %d bytes, want at most %d", got, max)
+			}
+		})
 	}
 }

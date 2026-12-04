@@ -41,6 +41,9 @@ func finalizeChannels(cfg *ChannelsConfig) error {
 	if cfg.MinOutputSatoshis < 1 || uint64(cfg.MinOutputSatoshis) >= 2_100_000_000_000_000 {
 		return fmt.Errorf("channels.min_output_sats must be between 1 and 2099999999999999")
 	}
+	if uint64(cfg.MinFeeSatoshis) > 2_100_000_000_000_000-uint64(cfg.MinOutputSatoshis) {
+		return fmt.Errorf("channels.min_fee_sats plus channels.min_output_sats must not exceed 2100000000000000")
+	}
 	if cfg.MaxPendingPerPayer < 1 || cfg.MaxPendingPerPayer > cfg.MaxPending {
 		return fmt.Errorf("channels.max_pending_per_payer must be between 1 and channels.max_pending")
 	}

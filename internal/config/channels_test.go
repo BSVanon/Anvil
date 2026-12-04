@@ -1,6 +1,7 @@
 package config
 
 import (
+	"os"
 	"strings"
 	"testing"
 
@@ -46,6 +47,7 @@ func TestChannelSettingsValidateMinimumLockInvariant(t *testing.T) {
 		"max below default":  "default_lock_blocks = 1000\nmax_lock_blocks = 999\n",
 		"zero fee":           "min_fee_sats = 0\n",
 		"zero output":        "min_output_sats = 0\n",
+		"unusable deposit":   "min_fee_sats = 2099999999999999\nmin_output_sats = 2\n",
 		"zero pending":       "max_pending = 0\n",
 		"payer above global": "max_pending_per_payer = 1001\n",
 		"global above total": "max_pending = 10001\n",
@@ -68,5 +70,32 @@ func TestChannelSettingsValidateMinimumLockInvariant(t *testing.T) {
 func TestUnknownChannelSettingIsRefused(t *testing.T) {
 	if _, err := Parse([]byte("[channels]\nmax_pendng = 4\n")); err == nil || !strings.Contains(err.Error(), "channels.max_pendng") {
 		t.Fatalf("unknown channel setting = %v", err)
+	}
+}
+
+func TestChannelAdmissionContractIsDocumented(t *testing.T) {
+	settingsDoc, err := os.ReadFile("../../docs/operator/settings.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{
+		"channels.min_output_sats", "channels.max_pending_per_payer", "channels.max_pending",
+		"channels.max_channels", "channels.open_expiry_seconds", "channels.max_beef_bytes",
+	} {
+		if !strings.Contains(string(settingsDoc), "`"+key+"`") {
+			t.Errorf("settings reference omits %s", key)
+		}
+	}
+	apiDoc, err := os.ReadFile("../../docs/API_REFERENCE.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, contract := range []string{
+		"authentication is mandatory", "too-many-channels", "beef-too-large",
+		"min_fee_sats + min_output_sats", "open_expiry_seconds", "byte-identical `402",
+	} {
+		if !strings.Contains(string(apiDoc), contract) {
+			t.Errorf("API reference omits %q", contract)
+		}
 	}
 }

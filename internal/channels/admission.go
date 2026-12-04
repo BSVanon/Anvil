@@ -52,9 +52,11 @@ func (s *Service) pruneExpired(ctx context.Context) error {
 		return fmt.Errorf("read header tip for channel expiry: %w", err)
 	}
 	now := s.now().Unix()
-	for _, record := range s.store.Snapshot() {
+	for _, record := range s.store.admissionSnapshot() {
 		if s.beforePruneLock != nil {
-			s.beforePruneLock(record)
+			if current, exists := s.store.Get(record.ChannelID); exists {
+				s.beforePruneLock(current)
+			}
 		}
 		lock := s.channelLock(record.ChannelID)
 		lock.Lock()
@@ -78,7 +80,7 @@ func (s *Service) pruneExpired(ctx context.Context) error {
 
 func (s *Service) checkOpenAdmission(payerIdentity string) error {
 	pending, pendingForPayer, nonTerminal := 0, 0, 0
-	for _, record := range s.store.Snapshot() {
+	for _, record := range s.store.admissionSnapshot() {
 		if record.State != StateClosed && record.State != StateRefunded {
 			nonTerminal++
 		}

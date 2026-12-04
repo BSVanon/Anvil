@@ -441,6 +441,12 @@ the feature remains off by default. Records are durably stored under
 | `channels.default_lock_blocks` | `1008` | restart | Suggested lock duration. Must be at least `2 * close_margin_blocks + 6` and no greater than `max_lock_blocks`. |
 | `channels.max_lock_blocks` | `8640` | restart | Greatest accepted lock duration; must be below 500,000,000. |
 | `channels.min_fee_sats` | `100` | restart | Minimum fixed miner fee committed by every refund and split; valid range: 1 through 2,099,999,999,999,999 satoshis. |
+| `channels.min_output_sats` | `1` | restart | Minimum non-zero node or payer split output. The fee plus this value must not exceed 2,100,000,000,000,000 satoshis; zero payer change remains valid. |
+| `channels.max_pending_per_payer` | `4` | restart | Greatest number of opened or awaiting-confirmation channels for one authenticated payer; from 1 through `max_pending`. |
+| `channels.max_pending` | `1000` | restart | Node-wide opened or awaiting-confirmation limit; from 1 through `max_channels`. |
+| `channels.max_channels` | `10000` | restart | Node-wide limit for non-terminal channel records; must be at least 1. |
+| `channels.open_expiry_seconds` | `3600` | restart | Deletes an unfunded open after this many seconds; must be at least 1. |
+| `channels.max_beef_bytes` | `1048576` | restart | Maximum decoded Atomic BEEF size for fund, proof and reissue bodies; 1 through 16,777,216 bytes. The authenticated request body is bounded before buffering. |
 
 ## v3.9.1 storage keys
 

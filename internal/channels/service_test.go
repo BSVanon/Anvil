@@ -57,6 +57,10 @@ type channelFixture struct {
 }
 
 func newChannelFixture(t *testing.T, version uint32) *channelFixture {
+	return newChannelFixtureWithConfig(t, version, Config{Enabled: true, CloseMarginBlocks: 10, DefaultLockBlocks: 50, MaxLockBlocks: 100, MinFeeSatoshis: 10})
+}
+
+func newChannelFixtureWithConfig(t *testing.T, version uint32, config Config) *channelFixture {
 	t.Helper()
 	ctx := context.Background()
 	nodeWallet := protoWallet(t, fixedKey(21))
@@ -104,7 +108,7 @@ func newChannelFixture(t *testing.T, version uint32) *channelFixture {
 	fundingRoot, depositRoot := funding.TxID(), deposit.TxID()
 	chain := &testChain{height: 100, roots: map[uint32]chainhash.Hash{50: *fundingRoot, 90: *depositRoot}}
 	proofs := &testProofs{status: &internals.TxStatusResult{Found: true}, beef: proofBEEF}
-	service, err := NewService(ctx, Config{Enabled: true, CloseMarginBlocks: 10, DefaultLockBlocks: 50, MaxLockBlocks: 100, MinFeeSatoshis: 10}, store, nodeWallet, chain, proofs)
+	service, err := NewService(ctx, config, store, nodeWallet, chain, proofs)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,7 +132,7 @@ func setProof(tx *transaction.Transaction, height uint32) {
 
 func (f *channelFixture) fund() {
 	f.t.Helper()
-	response, err := f.service.Fund(f.ctx, f.channelID, f.fundBEEF)
+	response, err := f.service.Fund(f.ctx, f.channelID, f.record.PayerIdentityKey, f.fundBEEF)
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -195,7 +199,7 @@ func TestOpenRefundSignatureVerifiesAndRefundIsTimeLocked(t *testing.T) {
 
 func TestFundRefusesVersionTwoDeposit(t *testing.T) {
 	f := newChannelFixture(t, 2)
-	if _, err := f.service.Fund(f.ctx, f.channelID, f.fundBEEF); ErrorCode(err) != CodeTermsViolation {
+	if _, err := f.service.Fund(f.ctx, f.channelID, f.record.PayerIdentityKey, f.fundBEEF); ErrorCode(err) != CodeTermsViolation {
 		t.Fatalf("version-2 deposit: %v", err)
 	}
 	record, _ := f.store.Get(f.channelID)

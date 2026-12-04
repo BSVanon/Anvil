@@ -7,6 +7,7 @@ import (
 
 	"github.com/BSVanon/Anvil/internal/beefnorm"
 	"github.com/BSVanon/Anvil/internal/overlay/routeguard"
+	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 	"github.com/bsv-blockchain/go-sdk/spv"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 	"github.com/bsv-blockchain/go-sdk/transaction/chaintracker"
@@ -50,7 +51,7 @@ func validateDeposit(tx *transaction.Transaction, record *Record, requireSourceO
 			return fmt.Errorf("deposit input %d has no signature", i)
 		}
 		chunks, err := input.UnlockingScript.Chunks()
-		if err != nil || len(chunks) != 2 || len(chunks[0].Data) == 0 || !compressedKey(chunks[1].Data) {
+		if err != nil || len(chunks) != 2 || len(chunks[0].Data) == 0 || !p2pkhUnlockKey(chunks[1].Data) {
 			return fmt.Errorf("deposit input %d is not a P2PKH unlock", i)
 		}
 		if err := validateTransactionSignature(chunks[0].Data); err != nil {
@@ -74,6 +75,17 @@ func validateDeposit(tx *transaction.Transaction, record *Record, requireSourceO
 		return fmt.Errorf("channel output does not match open terms")
 	}
 	return nil
+}
+
+func p2pkhUnlockKey(key []byte) bool {
+	if compressedKey(key) {
+		return true
+	}
+	if len(key) != 65 || key[0] != 0x04 {
+		return false
+	}
+	_, err := ec.ParsePubKey(key)
+	return err == nil
 }
 
 func confirmedDepth(ctx context.Context, tx *transaction.Transaction, chain chaintracker.ChainTracker) (uint32, error) {

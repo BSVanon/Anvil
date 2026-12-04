@@ -8,8 +8,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/bsv-blockchain/go-sdk/chainhash"
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
+	hash "github.com/bsv-blockchain/go-sdk/primitives/hash"
+	"github.com/bsv-blockchain/go-sdk/script"
 	"github.com/bsv-blockchain/go-sdk/transaction"
+	sighash "github.com/bsv-blockchain/go-sdk/transaction/sighash"
 	"github.com/bsv-blockchain/go-sdk/wallet"
 )
 
@@ -54,16 +58,27 @@ func TestBRC42KeysAndScriptsMatchBothWallets(t *testing.T) {
 	}
 	self, other := true, false
 	payerIdentityKey, _ := ec.PublicKeyFromString(payerIdentity)
-	payerOwn, err := payerWallet.GetPublicKey(ctx, wallet.GetPublicKeyArgs{EncryptionArgs: keyArgs(channelID, nodeIdentity, true), ForSelf: &self}, Originator)
+	literalArgs := wallet.EncryptionArgs{
+		ProtocolID:   wallet.Protocol{SecurityLevel: 2, Protocol: "payment channel"},
+		KeyID:        strings.Repeat("ab", 32),
+		Counterparty: wallet.Counterparty{Type: wallet.CounterpartyTypeOther, Counterparty: nodeIdentity},
+	}
+	payerOwn, err := payerWallet.GetPublicKey(ctx, wallet.GetPublicKeyArgs{EncryptionArgs: literalArgs, ForSelf: &self}, Originator)
 	if err != nil {
 		t.Fatal(err)
 	}
-	nodeRemote, err := payerWallet.GetPublicKey(ctx, wallet.GetPublicKeyArgs{EncryptionArgs: keyArgs(channelID, nodeIdentity, false), ForSelf: &other}, Originator)
+	nodeRemote, err := payerWallet.GetPublicKey(ctx, wallet.GetPublicKeyArgs{EncryptionArgs: literalArgs, ForSelf: &other}, Originator)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !bytes.Equal(payerKey.Compressed(), payerOwn.PublicKey.Compressed()) || !bytes.Equal(nodeKey.Compressed(), nodeRemote.PublicKey.Compressed()) {
 		t.Fatal("BRC-42 derivation disagrees between counterparties")
+	}
+	if got, want := hex.EncodeToString(payerKey.Compressed()), "0364af1f0d20b145c02f6da96a072611855012030f675eca9c7d0f902233beaf6d"; got != want {
+		t.Fatalf("literal BRC-42 P = %s, want %s", got, want)
+	}
+	if got, want := hex.EncodeToString(nodeKey.Compressed()), "03b9c5f462fc2d95779a63e59bea24eee896f8141e88693378ccc7d385bdaaacca"; got != want {
+		t.Fatalf("literal BRC-42 N = %s, want %s", got, want)
 	}
 	if bytes.Equal(nodeKey.Compressed(), nodeIdentity.Compressed()) || bytes.Equal(payerKey.Compressed(), payerIdentityKey.Compressed()) {
 		t.Fatal("channel key reused an identity key")
@@ -77,6 +92,9 @@ func TestBRC42KeysAndScriptsMatchBothWallets(t *testing.T) {
 	}
 	if !bytes.Equal(channelScript.Bytes()[2:35], payerKey.Compressed()) || !bytes.Equal(channelScript.Bytes()[36:69], nodeKey.Compressed()) {
 		t.Fatal("channel script key order is not P then N")
+	}
+	if got, want := hex.EncodeToString(channelScript.Bytes()), "52210364af1f0d20b145c02f6da96a072611855012030f675eca9c7d0f902233beaf6d2103b9c5f462fc2d95779a63e59bea24eee896f8141e88693378ccc7d385bdaaacca52ae"; got != want {
+		t.Fatalf("literal channel script = %s, want %s", got, want)
 	}
 }
 
@@ -93,6 +111,11 @@ func TestRefundAndSplitsPinVersionSighashAndFinality(t *testing.T) {
 	}
 	if refund.Version != 1 || refund.LockTime != 900_000 || refund.Inputs[0].SequenceNumber != RefundSequence || len(refund.Outputs) != 1 || refund.Outputs[0].Satoshis != 9_900 {
 		t.Fatalf("wrong refund: %+v", refund)
+	}
+	wantPayerScript := append([]byte{0x76, 0xa9, 0x14}, hash.Hash160(payer.PubKey().Compressed())...)
+	wantPayerScript = append(wantPayerScript, 0x88, 0xac)
+	if !bytes.Equal(refund.Outputs[0].LockingScript.Bytes(), wantPayerScript) {
+		t.Fatalf("refund destination = %x, want P2PKH(P) %x", refund.Outputs[0].LockingScript.Bytes(), wantPayerScript)
 	}
 	for _, amount := range []uint64{1, 9_900} {
 		split, err := BuildSplit(txid, 2, 10_000, 100, amount, channelScript, payerScript, nodeScript)
@@ -113,6 +136,77 @@ func TestRefundAndSplitsPinVersionSighashAndFinality(t *testing.T) {
 		if err != nil || len(digest) != 32 {
 			t.Fatalf("split sighash: %x, %v", digest, err)
 		}
+	}
+}
+
+func TestCanonicalSplitRawAndDigestVectors(t *testing.T) {
+	channel, _ := hex.DecodeString("52210364af1f0d20b145c02f6da96a072611855012030f675eca9c7d0f902233beaf6d2103b9c5f462fc2d95779a63e59bea24eee896f8141e88693378ccc7d385bdaaacca52ae")
+	payer, _ := hex.DecodeString("76a914a80cf06140c27b6dd574f5c15777bd481188a68588ac")
+	node, _ := hex.DecodeString("76a9147ca087a9a8db7d9abaf82e76e1363b03c1db207a88ac")
+	vectors := []struct {
+		amount uint64
+		raw    string
+		digest string
+	}{
+		{1000, "010000000111111111111111111111111111111111111111111111111111111111111111110200000000ffffffff02e8030000000000001976a9147ca087a9a8db7d9abaf82e76e1363b03c1db207a88acc4220000000000001976a914a80cf06140c27b6dd574f5c15777bd481188a68588ac00000000", "74b8abcde3594b5abae748220a0006d13e3a3cb79a37e3f77240e2792032355e"},
+		{9900, "010000000111111111111111111111111111111111111111111111111111111111111111110200000000ffffffff01ac260000000000001976a9147ca087a9a8db7d9abaf82e76e1363b03c1db207a88ac00000000", "043a3188b832177195d78db72d84d7d3a4ed6e0e7f2700fabb4cf958f2e32fa5"},
+	}
+	for _, vector := range vectors {
+		split, err := BuildSplit(strings.Repeat("11", 32), 2, 10_000, 100, vector.amount, script.NewFromBytes(channel), script.NewFromBytes(payer), script.NewFromBytes(node))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := split.Hex(); got != vector.raw {
+			t.Fatalf("canonical split %d raw = %s, want %s", vector.amount, got, vector.raw)
+		}
+		digest, err := split.CalcInputSignatureHash(0, sighash.Flag(0x41))
+		if err != nil || hex.EncodeToString(digest) != vector.digest {
+			t.Fatalf("canonical split %d digest = %x, %v; want %s", vector.amount, digest, err, vector.digest)
+		}
+	}
+}
+
+func TestAcceptUpdateWithIndependentlyBuiltCanonicalSplit(t *testing.T) {
+	fixture := activeChannelFixture(t)
+	record, _ := fixture.store.Get(fixture.channelID)
+	payer, _ := hex.DecodeString(record.PayerKey)
+	node, _ := hex.DecodeString(record.NodeKey)
+	channelBytes := append([]byte{0x52, 0x21}, payer...)
+	channelBytes = append(channelBytes, 0x21)
+	channelBytes = append(channelBytes, node...)
+	channelBytes = append(channelBytes, 0x52, 0xae)
+	payerScript := append([]byte{0x76, 0xa9, 0x14}, hash.Hash160(payer)...)
+	payerScript = append(payerScript, 0x88, 0xac)
+	nodeScript := append([]byte{0x76, 0xa9, 0x14}, hash.Hash160(node)...)
+	nodeScript = append(nodeScript, 0x88, 0xac)
+	h, _ := chainhash.NewHashFromHex(record.DepositTxID)
+	split := transaction.NewTransaction()
+	split.Version = 1
+	input := &transaction.TransactionInput{SourceTXID: h, SourceTxOutIndex: record.DepositVout, SequenceNumber: 0xffffffff}
+	input.SetSourceTxOutput(&transaction.TransactionOutput{Satoshis: record.DepositValue, LockingScript: script.NewFromBytes(channelBytes)})
+	split.AddInput(input)
+	const amount = uint64(100)
+	split.AddOutput(&transaction.TransactionOutput{Satoshis: amount, LockingScript: script.NewFromBytes(nodeScript)})
+	split.AddOutput(&transaction.TransactionOutput{Satoshis: record.DepositValue - record.Fee - amount, LockingScript: script.NewFromBytes(payerScript)})
+	digest, err := split.CalcInputSignatureHash(0, sighash.Flag(0x41))
+	if err != nil {
+		t.Fatal(err)
+	}
+	literalArgs := wallet.EncryptionArgs{
+		ProtocolID: wallet.Protocol{SecurityLevel: 2, Protocol: "payment channel"}, KeyID: fixture.channelID,
+		Counterparty: wallet.Counterparty{Type: wallet.CounterpartyTypeOther, Counterparty: fixture.nodeID},
+	}
+	result, err := fixture.payerWallet.CreateSignature(fixture.ctx, wallet.CreateSignatureArgs{EncryptionArgs: literalArgs, HashToDirectlySign: digest}, Originator)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, _ := result.Signature.ToDER()
+	accepted, err := fixture.service.AcceptUpdate(fixture.ctx, Update{
+		ChannelID: fixture.channelID, Sequence: 1, Amount: amount,
+		Signature: hex.EncodeToString(append(der, byte(0x41))),
+	})
+	if err != nil || accepted.LastAmount != amount || accepted.LastSequence != 1 {
+		t.Fatalf("independently signed canonical update = %+v, %v", accepted, err)
 	}
 }
 
