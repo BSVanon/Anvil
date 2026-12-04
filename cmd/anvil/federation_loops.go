@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/config"
+	"github.com/BSVanon/Anvil/internal/goodneighbour"
 	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/BSVanon/Anvil/internal/overlay/federation"
 	"github.com/BSVanon/Anvil/internal/overlay/gaspstatus"
@@ -170,6 +171,7 @@ func wireV3Federation(
 	anvilStore *anvilstorage.Storage,
 	nodeWallet sdkwallet.Interface,
 	logger *slog.Logger,
+	states ...*goodneighbour.State,
 ) func() {
 	noop := func() {}
 	if v3Eng == nil {
@@ -202,7 +204,12 @@ func wireV3Federation(
 	ctx, cancel := context.WithCancel(context.Background())
 
 	if len(cfg.Overlay.PublishTopics) > 0 {
-		adv := federation.NewAdvertiser(nodeWallet, cfg.Node.PublicURL, shipStore, slapStore, anvilStore)
+		raw := federation.NewAdvertiser(nodeWallet, cfg.Node.PublicURL, shipStore, slapStore, anvilStore)
+		var chosenState *goodneighbour.State
+		if len(states) > 0 {
+			chosenState = states[0]
+		}
+		adv := limitChosenAdvertiser(raw, chosenState)
 		if !closedNetwork && !cfg.Mesh.Unlisted {
 			// Upstream uses Advertiser as the gate for ordinary submit
 			// propagation and for parsing SHIP peer-discovery records.
@@ -217,14 +224,25 @@ func wireV3Federation(
 		if err != nil {
 			logger.Error("selected advertisement delivery ledger unavailable", "error", err)
 		} else {
-			go runChosenSyncAdvertisements(ctx, v3Eng, adv, plan, publicationTrackers, ledger, logger, cfg.Overlay.AdvertiseIntervalSecs)
+			go runChosenSyncAdvertisements(ctx, v3Eng, adv, plan, publicationTrackers, ledger, logger, cfg.Overlay.AdvertiseIntervalSecs, newChosenMintGate(chosenState, logger))
 		}
 	} else if closedNetwork || cfg.Mesh.Unlisted {
 		log.Printf("v3 federation: SHIP/SLAP advertiser disabled")
 	} else {
 		adv := federation.NewAdvertiser(nodeWallet, cfg.Node.PublicURL, shipStore, slapStore, anvilStore)
-		v3Eng.Advertiser = adv
-		go runSyncAdvertisements(ctx, v3Eng, logger, cfg.Overlay.AdvertiseIntervalSecs)
+		var state *goodneighbour.State
+		if len(states) > 0 {
+			state = states[0]
+		}
+		if state != nil {
+			v3Eng.Advertiser = limitedAdvertiser{
+				Advertiser: adv, reserve: state.ReserveAdverts,
+				commit: state.CommitAdverts, rollback: state.RollbackAdverts,
+			}
+		} else {
+			v3Eng.Advertiser = adv
+		}
+		go runSyncAdvertisements(ctx, v3Eng, logger, cfg.Overlay.AdvertiseIntervalSecs, state)
 	}
 
 	log.Printf("v3 federation wired: %d topics syncable via canonical SHIP/SLAP (trackers=%d)",
@@ -255,12 +273,12 @@ func wireV3Federation(
 // cfg.Overlay.AdvertiseIntervalSecs. Each run is contained: the submit
 // it makes propagates through go-sdk code that trusts what peers send,
 // so a panic there is logged and the loop goes on.
-func runSyncAdvertisements(ctx context.Context, eng *engine.Engine, logger *slog.Logger, intervalSecs int) {
+func runSyncAdvertisements(ctx context.Context, eng *engine.Engine, logger *slog.Logger, intervalSecs int, states ...*goodneighbour.State) {
 	if intervalSecs <= 0 {
 		intervalSecs = 1800
 	}
 	run := func() error {
-		return syncAdvertisementsOnce(ctx, eng, logger)
+		return syncAdvertisementsOnce(ctx, eng, logger, states...)
 	}
 	if err := run(); err != nil {
 		logger.Error("initial SyncAdvertisements failed", "error", err)

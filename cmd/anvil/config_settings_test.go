@@ -53,6 +53,36 @@ func TestConfigCLISetAndShowSourcesWithRedaction(t *testing.T) {
 	}
 }
 
+func TestConfigCLISetGoodNeighbourRefusalPercent(t *testing.T) {
+	path := configCLIBase(t, "")
+	output := captureStdout(t, func() {
+		cmdConfig([]string{"set", "-config", path, "good_neighbour.refusal_alert_percent=65"})
+	})
+	if !strings.Contains(output, `"key": "good_neighbour.refusal_alert_percent"`) {
+		t.Fatalf("set output=%q", output)
+	}
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.GoodNeighbour.RefusalAlertPercent != 65 {
+		t.Fatalf("effective refusal percentage=%d", cfg.GoodNeighbour.RefusalAlertPercent)
+	}
+}
+
+func TestConfigShowMasksMonitorURLAfterHost(t *testing.T) {
+	path := configCLIBase(t, "\n[monitor]\nping_url = \"https://url-user-sentinel@example.test/path-sentinel?query-sentinel=yes\"\n")
+	output := captureStdout(t, func() { cmdConfig([]string{"show", "-config", path}) })
+	if !strings.Contains(output, "\"https://example.test/…\"") {
+		t.Fatalf("monitor URL masking missing: %s", output)
+	}
+	for _, secret := range []string{"url-user-sentinel", "path-sentinel", "query-sentinel"} {
+		if strings.Contains(output, secret) {
+			t.Fatalf("config show leaked monitor URL component %q: %s", secret, output)
+		}
+	}
+}
+
 func TestInvalidOverlayWarningIsVisibleToDoctor(t *testing.T) {
 	path := configCLIBase(t, "\n[content]\nserve = \"off\"\n")
 	dir := filepath.Dir(path)

@@ -61,6 +61,13 @@ upgrade discovery run. The others apply after restart.
 | `content.cache_max_bytes` | `268435456` (256 MiB) | restart | Budget for each in-memory cache: parsed content and raw transactions retained from P2P blocks. `0` disables caching; an item over one sixteenth of the budget is served but not cached, and a block over half is fetched but not kept. Entries are served from the parsed-content cache for at most 24 hours; expired entries are reclaimed as new items arrive. |
 | `content.tx_folder_min_free_bytes` | `1073741824` (1 GiB) | restart | Free space that must remain before a transaction-folder write. |
 | `node.contact` | empty | restart | Optional public contact in `/.well-known/x402` and `/.well-known/anvil`; an empty value omits it. |
+| `good_neighbour.advert_mints_per_day` | `200` | restart | Daily ceiling for minting this node's adverts. At the ceiling outbound minting stops until the next UTC day. |
+| `good_neighbour.sends_per_host_per_minute` | `300` | restart | Per-remote-host ceiling for outbound overlay work. Extra discovered hosts share a bounded `other` bucket. |
+| `good_neighbour.refusal_alert_percent` | `50` | restart | Doctor fails when one remote host returns HTTP 4xx/5xx for at least 20 refused sends and at least this percentage of all sends in the last hour. `0` disables the alarm. |
+| `log.repeat_limit_per_minute` | `20` | restart | Maximum records with one message template written each minute; excess records collapse into a suppression summary. |
+| `monitor.ping_url`, `monitor.fail_url` | empty | restart | Optional secret HTTP(S) monitor URLs. They are redacted by `anvil config show`, never written to logs, and never appear on public routes. |
+| `monitor.ping_interval` | `10m` | restart | Heartbeat interval, at least 1 minute. A heartbeat requires a recent successful header sync, matching source tip, healthy overlay, clear outbound limits, and sufficient free data-dir space. |
+| `monitor.disk_floor_bytes` | `1073741824` (1 GiB) | restart | Minimum free bytes in the data directory required for a healthy heartbeat. |
 | `mesh.unlisted` | `false` | restart | Keeps this node out of public mesh-discovery views. |
 | `[[mesh.classes]].name` | no default; required | restart | Unique, non-empty class name. |
 | `[[mesh.classes]].peers` | no default; required | restart | One or more compressed public keys, optionally followed by an `@wss://` dial URL. A peer cannot also be in `mesh.allowed_peers` or another class. |

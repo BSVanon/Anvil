@@ -96,7 +96,7 @@ var installOnce sync.Once
 func Install() {
 	installOnce.Do(func() {
 		base := http.DefaultClient.Transport
-		http.DefaultTransport = TrustedTransport(Options{})
+		http.DefaultTransport = OverlayTransport(TrustedTransport(Options{}))
 		if base == nil {
 			// The libraries that use http.DefaultClient reach hosts that
 			// peers advertise on chain, not hosts a user typed in, so this
@@ -156,7 +156,7 @@ func (g *guard) headerDeadline() time.Duration {
 func (g *guard) withinHeaderDeadline(req *http.Request) (*http.Response, error) {
 	ctx, cancel := context.WithCancel(req.Context())
 	timer := time.AfterFunc(g.headerDeadline(), cancel)
-	resp, err := g.base.RoundTrip(req.WithContext(ctx))
+	resp, err := g.baseRoundTrip(req.WithContext(ctx))
 	timer.Stop()
 	if err != nil || resp == nil {
 		cancel()
@@ -197,6 +197,22 @@ func requestedUpgrade(req *http.Request) bool {
 // their 200 replies are read, decoded (GASP nodes only) and re-bounded by
 // checkLookup, checkGASPNode or checkGASPSync.
 func (g *guard) RoundTrip(req *http.Request) (*http.Response, error) {
+	req, err := beginOverlayRequest(req)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := g.roundTrip(req)
+	recordOverlayResponse(req, resp)
+	return resp, err
+}
+
+func (g *guard) baseRoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := g.base.RoundTrip(req)
+	recordOverlayResponse(req, resp)
+	return resp, err
+}
+
+func (g *guard) roundTrip(req *http.Request) (*http.Response, error) {
 	if isSubmit(req) {
 		return g.roundTripSubmit(req)
 	}
@@ -206,7 +222,7 @@ func (g *guard) RoundTrip(req *http.Request) (*http.Response, error) {
 	if headerBound {
 		resp, err = g.withinHeaderDeadline(req)
 	} else {
-		resp, err = g.base.RoundTrip(req)
+		resp, err = g.baseRoundTrip(req)
 	}
 	if err != nil || resp == nil {
 		return resp, err

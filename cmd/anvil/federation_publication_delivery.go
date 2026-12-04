@@ -11,9 +11,9 @@ import (
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/netguard"
-	"github.com/BSVanon/Anvil/internal/overlay/federation"
 	"github.com/BSVanon/Anvil/internal/overlay/publication"
 	"github.com/BSVanon/Anvil/internal/overlay/v3engine"
+	"github.com/bsv-blockchain/go-overlay-services/pkg/core/advertiser"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
 	"github.com/bsv-blockchain/go-sdk/overlay"
 )
@@ -87,13 +87,13 @@ func publishAdvertisementToTracker(ctx context.Context, tagged overlay.TaggedBEE
 	return fmt.Errorf("public tracker rejected advertisement: status %d", resp.StatusCode)
 }
 
-func runChosenSyncAdvertisements(ctx context.Context, eng *engine.Engine, adv *federation.Advertiser, plan publicationPlan, trackers publicationTrackers, ledger *publication.Ledger, logger *slog.Logger, intervalSecs int) {
+func runChosenSyncAdvertisements(ctx context.Context, eng *engine.Engine, adv advertiser.Advertiser, plan publicationPlan, trackers publicationTrackers, ledger *publication.Ledger, logger *slog.Logger, intervalSecs int, gate *chosenMintGate) {
 	if intervalSecs <= 0 {
 		intervalSecs = 1800
 	}
 	runSync := func() error {
 		return netguard.Contain(logger, "SyncChosenAdvertisements", func() error {
-			return syncChosenAdvertisements(ctx, eng, adv, plan, trackers, ledger)
+			return syncChosenAdvertisements(ctx, eng, adv, plan, trackers, ledger, gate)
 		})
 	}
 	runRetry := func() error {

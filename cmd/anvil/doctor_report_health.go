@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"strings"
 
 	"github.com/BSVanon/Anvil/internal/config"
 	"github.com/BSVanon/Anvil/internal/doctor"
@@ -44,12 +45,12 @@ func doctorReportRegisteredHealth(cfg *config.Config, inputs doctor.Inputs) []do
 			continue
 		}
 		var result doctor.Result
-		if json.Unmarshal(encoded, &result) != nil || (result.ID != "overlay.declared_reindex" && result.ID != "overlay.declared_quota") {
+		if json.Unmarshal(encoded, &result) != nil || (result.ID != "overlay.declared_reindex" && result.ID != "overlay.declared_quota" && !strings.HasPrefix(result.ID, "good_neighbour.")) {
 			continue
 		}
 		if result.ID == "overlay.declared_reindex" {
 			observedReindex = true
-		} else {
+		} else if result.ID == "overlay.declared_quota" {
 			observedQuota = true
 		}
 		results = append(results, result)

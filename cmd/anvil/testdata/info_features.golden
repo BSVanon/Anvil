@@ -19,3 +19,6 @@ Features:
   closed_mesh         on   mesh.allowed_peers  config file
   content             on   content.serve       runtime override
   unlisted            off  mesh.unlisted       default
+Good neighbour:
+  limits: clear; refusal alarm: clear
+  duplicate adverts: 0; tracked hosts: 0; repeated templates: 0

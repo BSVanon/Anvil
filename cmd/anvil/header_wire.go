@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/config"
+	"github.com/BSVanon/Anvil/internal/goodneighbour"
 	"github.com/BSVanon/Anvil/internal/headers"
 	"github.com/BSVanon/Anvil/internal/logaddr"
 	"github.com/BSVanon/Anvil/internal/migrationmarker"
@@ -46,7 +47,13 @@ func (rt *nodeRuntime) wireHeader() {
 
 	mode, _ := logaddr.Parse(cfg.Log.ClientAddresses) // Load already validated it; a bad value is off
 	logaddr.SetMode(mode)
-	logger := installEngineLog()
+	logger, repeats := installEngineLog(cfg.Log.RepeatLimitPerMinute)
+	rt.goodNeighbour = goodneighbour.NewState(goodneighbour.Limits{
+		AdvertMintsPerDay:     cfg.GoodNeighbour.AdvertMintsPerDay,
+		SendsPerHostPerMinute: cfg.GoodNeighbour.SendsPerHostPerMinute,
+		RefusalAlertPercent:   cfg.GoodNeighbour.RefusalAlertPercent,
+	}, repeats)
+	rt.addCleanup(netguard.SetOverlayTrafficHook(rt.goodNeighbour))
 
 	log.Printf("anvil node %q v%s starting", cfg.Node.Name, anvilversion.Version)
 	log.Printf("  data_dir:   %s", cfg.Node.DataDir)

@@ -31,6 +31,8 @@ type Config struct {
 	ContentSources ContentSourcesConfig `toml:"content_sources"`
 	Upgrade        UpgradeConfig        `toml:"upgrade"`
 	Log            LogConfig            `toml:"log"`
+	GoodNeighbour  GoodNeighbourConfig  `toml:"good_neighbour"`
+	Monitor        MonitorConfig        `toml:"monitor"`
 	Stats          StatsConfig          `toml:"stats"`
 	Net            NetConfig            `toml:"net"`
 	Capbox         CapboxConfig         `toml:"capbox"`

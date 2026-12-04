@@ -23,6 +23,7 @@ import (
 
 type reconcileAdvertiser struct {
 	outputs map[overlay.Protocol][]federation.AdvertisementOutput
+	parser  *federation.Advertiser
 }
 
 func (a reconcileAdvertiser) FindAllAdvertisements(protocol overlay.Protocol) ([]*advertiser.Advertisement, error) {
@@ -46,8 +47,11 @@ func (reconcileAdvertiser) RevokeAdvertisements([]*advertiser.Advertisement) (ov
 	return overlay.TaggedBEEF{}, nil
 }
 
-func (reconcileAdvertiser) ParseAdvertisement(*script.Script) (*advertiser.Advertisement, error) {
-	return nil, nil
+func (a reconcileAdvertiser) ParseAdvertisement(lock *script.Script) (*advertiser.Advertisement, error) {
+	if a.parser == nil {
+		return nil, nil
+	}
+	return a.parser.ParseAdvertisement(lock)
 }
 
 func TestReconcilePublicAdvertisementsOnlyPublishesOwnCurrentAds(t *testing.T) {

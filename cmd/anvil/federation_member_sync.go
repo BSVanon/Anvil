@@ -30,7 +30,7 @@ type brc31HTTPClient struct {
 }
 
 func newBRC31HTTPClient(wallet sdkwallet.Interface, logger *slog.Logger) util.HTTPClient {
-	client := &http.Client{Transport: memberGASPResponseCapTransport{base: netguard.TrustedTransport(netguard.Options{})}}
+	client := &http.Client{Transport: memberGASPResponseCapTransport{base: netguard.OverlayTransport(netguard.TrustedTransport(netguard.Options{}))}}
 	raw := &brc31HTTPClient{fetch: authhttp.New(wallet, authhttp.WithHttpClient(client), authhttp.WithLogger(logger))}
 	return memberGASPResponseCapClient{base: raw}
 }

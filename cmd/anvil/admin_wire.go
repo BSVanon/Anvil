@@ -8,6 +8,7 @@ import (
 	"github.com/BSVanon/Anvil/internal/config/settings"
 	"github.com/BSVanon/Anvil/internal/doctor"
 	"github.com/BSVanon/Anvil/internal/gateway"
+	"github.com/BSVanon/Anvil/internal/goodneighbour"
 	"github.com/BSVanon/Anvil/internal/overlay/health"
 	"github.com/BSVanon/Anvil/internal/overlay/v3engine"
 	"github.com/BSVanon/Anvil/internal/updatepolicy"
@@ -60,6 +61,12 @@ func (rt *nodeRuntime) adminConfig() api.AdminConfig {
 		Doctor:               baseDoctorInputs(rt.cfg),
 		DoctorRefresh: func() []doctor.Result {
 			return doctorRefreshResults(rt.cfg)
+		},
+		GoodNeighbour: func() goodneighbour.Snapshot {
+			if rt.goodNeighbour == nil {
+				return goodneighbour.Snapshot{}
+			}
+			return rt.goodNeighbour.Snapshot()
 		},
 	}
 }

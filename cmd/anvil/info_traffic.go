@@ -12,6 +12,28 @@ func (r *infoRuntime) addTrafficJSON(out map[string]any) {
 	if r != nil && r.Traffic != nil {
 		out["traffic"] = r.Traffic
 	}
+	if r != nil {
+		out["good_neighbour"] = r.GoodNeighbour
+	}
+}
+
+func (r *infoRuntime) writeGoodNeighbourText(w io.Writer) {
+	if r == nil {
+		return
+	}
+	state := r.GoodNeighbour
+	limit := "clear"
+	if state.LimitTripped {
+		limit = "tripped"
+	}
+	refusals := "clear"
+	if state.RefusalAlert {
+		refusals = "alert"
+	}
+	_, _ = fmt.Fprintln(w, "Good neighbour:")
+	_, _ = fmt.Fprintf(w, "  limits: %s; refusal alarm: %s\n", limit, refusals)
+	_, _ = fmt.Fprintf(w, "  duplicate adverts: %d; tracked hosts: %d; repeated templates: %d\n",
+		state.DuplicateAdverts, len(state.Hosts), len(state.RepeatedTemplates))
 }
 
 // writeTrafficText prints the operator's traffic view in the text output of

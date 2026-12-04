@@ -910,7 +910,9 @@ unchanged.
 | `headers.prev_hash_mismatch` | the header store is configured | — | fail when linkage damage is detected |
 | `headers.rules_damage` | the header store is configured | — | fail when stored headers violate enforced rules |
 | `headers.rules_enforced` | configuration is loaded | `enabled:boolean` | warn when header rules are not enforced |
-| `headers.sync_lag` | the header store is configured | `seconds:integer` | warn above 1800 seconds |
+| `headers.sync_lag` | the header store is configured | `seconds:integer` | warn when headers are out of sync (stale last sync or tip mismatch) |
+| `good_neighbour.outbound` | outbound monitoring is available | `duplicates:integer`, `limit_tripped:boolean`, `refusal_alert:boolean` | fail for a tripped limit, duplicate advert, or remote refusal alarm |
+| `good_neighbour.repeated_logs` | outbound monitoring is available | `count:integer`, `template:log_template` | warn when log templates repeat |
 | `identity.wif` | configuration is loaded | `present:boolean` | warn when identity material is not configured |
 | `mempool.monitor` | a mempool monitor is configured | — | warn only when the configured monitor is disconnected |
 | `mesh.live_peers` | mesh runtime state is available | `count:integer` | warn at zero when seeds are configured |

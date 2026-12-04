@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/BSVanon/Anvil/internal/config"
-	"github.com/BSVanon/Anvil/internal/overlay/federation"
 	"github.com/BSVanon/Anvil/internal/overlay/provenance"
 	"github.com/BSVanon/Anvil/internal/overlay/publication"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/advertiser"
@@ -87,7 +86,11 @@ func (p publicationPlan) wants(protocol overlay.Protocol, name string) bool {
 	return false
 }
 
-func syncChosenAdvertisements(ctx context.Context, eng *engine.Engine, adv *federation.Advertiser, plan publicationPlan, trackers publicationTrackers, ledger *publication.Ledger) error {
+func syncChosenAdvertisements(ctx context.Context, eng *engine.Engine, adv advertiser.Advertiser, plan publicationPlan, trackers publicationTrackers, ledger *publication.Ledger, gates ...*chosenMintGate) error {
+	var gate *chosenMintGate
+	if len(gates) > 0 {
+		gate = gates[0]
+	}
 	var syncErrors []error
 	if err := retryPublicationDeliveries(ctx, eng, ledger); err != nil {
 		syncErrors = append(syncErrors, err)
@@ -99,7 +102,7 @@ func syncChosenAdvertisements(ctx context.Context, eng *engine.Engine, adv *fede
 	if unsubmitted > 0 {
 		return errors.Join(syncErrors...)
 	}
-	transactions, err := chosenAdvertisementTransactions(adv, plan)
+	transactions, err := chosenAdvertisementTransactions(adv, plan, gate)
 	if err != nil {
 		syncErrors = append(syncErrors, err)
 	}
@@ -108,13 +111,17 @@ func syncChosenAdvertisements(ctx context.Context, eng *engine.Engine, adv *fede
 			syncErrors = append(syncErrors, err)
 		}
 	}
-	if err := reconcilePublicAdvertisementOutputs(provenance.WithIngress(ctx, provenance.IngressPublic), eng.Storage, adv); err != nil {
+	if err := reconcilePublicAdvertisementOutputs(provenance.WithIngress(ctx, provenance.IngressPublic), eng.Storage, adv, gate.goodNeighbourStates()...); err != nil {
 		syncErrors = append(syncErrors, err)
 	}
 	return errors.Join(syncErrors...)
 }
 
-func chosenAdvertisementTransactions(adv advertiser.Advertiser, plan publicationPlan) ([]chosenPublicationTransaction, error) {
+func chosenAdvertisementTransactions(adv advertiser.Advertiser, plan publicationPlan, gates ...*chosenMintGate) ([]chosenPublicationTransaction, error) {
+	var gate *chosenMintGate
+	if len(gates) > 0 {
+		gate = gates[0]
+	}
 	transactions := make([]chosenPublicationTransaction, 0, 4)
 	var buildErrors []error
 	for _, protocol := range []overlay.Protocol{overlay.ProtocolSHIP, overlay.ProtocolSLAP} {
@@ -123,7 +130,7 @@ func chosenAdvertisementTransactions(adv advertiser.Advertiser, plan publication
 			buildErrors = append(buildErrors, err)
 			continue
 		}
-		if len(toCreate) > 0 {
+		if len(toCreate) > 0 && !gate.blocked() {
 			tagged, err := adv.CreateAdvertisements(toCreate)
 			if err != nil {
 				buildErrors = append(buildErrors, fmt.Errorf("create %s advertisements: %w", protocol, err))

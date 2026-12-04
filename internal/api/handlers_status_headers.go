@@ -36,7 +36,7 @@ func (s *Server) buildHeaderStatus(operator bool) (map[string]interface{}, []str
 			}
 			info["tip_time"] = tipTime.Format(time.RFC3339)
 			info["sync_lag_secs"] = lag
-			if lag > 1800 {
+			if !s.headersInSync() {
 				warnings = append(warnings, fmt.Sprintf("headers are stale (sync lag %ds)", lag))
 			}
 		}

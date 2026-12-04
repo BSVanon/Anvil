@@ -8,7 +8,7 @@ import (
 
 func TestRecordAndSnapshot(t *testing.T) {
 	r := New()
-	if s := r.Snapshot(); s.Total != 0 || s.ByTopic != nil {
+	if s := r.Snapshot(); s.Total != 0 || s.ByTopic != nil || !s.SelfTestOK {
 		t.Fatalf("empty registry should snapshot empty, got %+v", s)
 	}
 	r.RecordLookupError("tm_kvstore", errors.New("parse beef: boom"))
@@ -28,6 +28,20 @@ func TestRecordAndSnapshot(t *testing.T) {
 	}
 	if s.ByTopic["tm_uhrp"].Total != 1 {
 		t.Fatalf("uhrp want 1, got %d", s.ByTopic["tm_uhrp"].Total)
+	}
+}
+
+func TestSelfTestThreshold(t *testing.T) {
+	r := New()
+	for i := 0; i < SelfTestFailureThreshold-1; i++ {
+		r.RecordLookupError("tm_test", errors.New("fixture"))
+	}
+	if !r.Snapshot().SelfTestOK {
+		t.Fatal("self-test failed below the sustained-error threshold")
+	}
+	r.RecordLookupError("tm_test", errors.New("fixture"))
+	if r.Snapshot().SelfTestOK {
+		t.Fatal("self-test stayed healthy at the sustained-error threshold")
 	}
 }
 

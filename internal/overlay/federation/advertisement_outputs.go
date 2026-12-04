@@ -5,10 +5,13 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 
 	"github.com/bsv-blockchain/go-overlay-discovery-services/pkg/types"
+	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
 	"github.com/bsv-blockchain/go-sdk/chainhash"
 	"github.com/bsv-blockchain/go-sdk/overlay"
+	"github.com/bsv-blockchain/go-sdk/script"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 	"github.com/bsv-blockchain/go-sdk/wallet"
 )
@@ -17,8 +20,9 @@ import (
 // overlay storage. Topic is the storage topic, not the advertised topic or
 // service name carried inside the token.
 type AdvertisementOutput struct {
-	Topic    string
-	Outpoint transaction.Outpoint
+	Topic         string
+	Outpoint      transaction.Outpoint
+	LockingScript *script.Script
 }
 
 // AdvertisementOutputFinder preserves the outpoint information that the
@@ -67,6 +71,7 @@ func (a *Advertiser) FindAllAdvertisementOutputs(protocol overlay.Protocol) ([]A
 	}
 
 	out := make([]AdvertisementOutput, 0, len(refs))
+	orphans := 0
 	for _, ref := range refs {
 		if ref.OutputIndex < 0 {
 			return nil, fmt.Errorf("federation: advertiser: negative output index %d", ref.OutputIndex)
@@ -75,15 +80,47 @@ func (a *Advertiser) FindAllAdvertisementOutputs(protocol overlay.Protocol) ([]A
 		if err != nil {
 			return nil, fmt.Errorf("federation: advertiser: invalid output txid %q: %w", ref.Txid, err)
 		}
-		out = append(out, AdvertisementOutput{
+		item := AdvertisementOutput{
 			Topic: topic,
 			Outpoint: transaction.Outpoint{
 				Txid:  *txid,
 				Index: uint32(ref.OutputIndex), // #nosec G115 -- negative checked above.
 			},
-		})
+		}
+		item.LockingScript, err = a.advertisementLockingScript(ctx, item.Outpoint, topic)
+		if errors.Is(err, engine.ErrNotFound) {
+			// The record outlived its output (a prune or partial write). It is
+			// not a live advert, so it is skipped rather than stopping the pass.
+			orphans++
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("federation: advertiser: read %s output script: %w", protocol, err)
+		}
+		out = append(out, item)
+	}
+	if orphans > 0 {
+		slog.Warn("federation: advertiser: skipped advertisement records whose output is gone", "protocol", protocol, "count", orphans)
 	}
 	return out, nil
+}
+
+func (a *Advertiser) advertisementLockingScript(ctx context.Context, outpoint transaction.Outpoint, topic string) (*script.Script, error) {
+	if a.AnvilStorage == nil {
+		return nil, nil
+	}
+	out, err := a.AnvilStorage.FindOutput(ctx, &outpoint, &topic, nil, true)
+	if err != nil {
+		return nil, err
+	}
+	if out == nil || out.Beef == nil {
+		return nil, nil
+	}
+	tx := out.Beef.FindTransaction(outpoint.Txid.String())
+	if tx == nil || int(outpoint.Index) >= len(tx.Outputs) || tx.Outputs[outpoint.Index] == nil {
+		return nil, errors.New("advertisement transaction output is absent")
+	}
+	return tx.Outputs[outpoint.Index].LockingScript, nil
 }
 
 // identityKeyHex is the identity key as the canonical SHIP and SLAP lookups

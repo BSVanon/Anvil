@@ -11,6 +11,11 @@ const (
 	MessagesDelivered  = "messages_delivered"
 	ContentBytesServed = "content_bytes_served"
 	PaidRequests       = "paid_requests"
+	AdvertMints        = "advert_mints"
+	OverlaySends       = "overlay_sends"
+	GASPSyncRequests   = "gasp_sync_requests"
+	RemoteRefusals     = "remote_refusals"
+	MessagesForwarded  = "messages_forwarded"
 	// EnvelopesRelayedPrivate is the operator-only twin of EnvelopesRelayed:
 	// envelopes sent to peers of a private peer class. Private-class traffic
 	// is never counted into a public family.
@@ -26,6 +31,11 @@ var standardSpecs = []Spec{
 	{Name: MessagesDelivered, Public: true, Help: "messages stored for a recipient"},
 	{Name: ContentBytesServed, Public: true, Help: "content bytes written on GET (HEAD counts nothing)"},
 	{Name: PaidRequests, Help: "payments accepted for node services (operator only: count x price would show earnings)"},
+	{Name: AdvertMints, Help: "adverts minted for this node (operator only)"},
+	{Name: OverlaySends, Help: "outbound overlay submits and propagations (operator only)"},
+	{Name: GASPSyncRequests, Help: "outbound GASP sync requests (operator only)"},
+	{Name: RemoteRefusals, Help: "remote 4xx and 5xx responses (operator only)"},
+	{Name: MessagesForwarded, Help: "messages forwarded to remote nodes (operator only)"},
 }
 
 // Default is the node's registry. The hot-path counters below belong to it.
@@ -40,6 +50,11 @@ var (
 	ContentBytes   = Default.Counter(ContentBytesServed)
 	Paid           = Default.Counter(PaidRequests)
 	RelayedPrivate = Default.Counter(EnvelopesRelayedPrivate)
+	Mints          = Default.Counter(AdvertMints)
+	Outbound       = Default.Counter(OverlaySends)
+	GASPRequests   = Default.Counter(GASPSyncRequests)
+	Refusals       = Default.Counter(RemoteRefusals)
+	Forwarded      = Default.Counter(MessagesForwarded)
 )
 
 // Register declares a family on the Default registry.

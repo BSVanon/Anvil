@@ -13,8 +13,51 @@ import (
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/config"
+	"github.com/BSVanon/Anvil/internal/goodneighbour"
 	"github.com/BSVanon/Anvil/internal/netguard"
 )
+
+func doctorHeadersInSync(headers map[string]interface{}) bool {
+	tipTime, ok := headers["tip_time"].(string)
+	if !ok {
+		return false
+	}
+	tipAt, err := time.Parse(time.RFC3339, tipTime)
+	if err != nil {
+		return false
+	}
+	sync, ok := headers["sync"].(map[string]interface{})
+	if !ok {
+		return false
+	}
+	lastRaw, ok := sync["last_success_at"].(string)
+	if !ok {
+		return false
+	}
+	last, err := time.Parse(time.RFC3339, lastRaw)
+	if err != nil {
+		return false
+	}
+	lastTip, ok := sync["last_tip"].(float64)
+	if !ok {
+		return false
+	}
+	height, ok := headers["height"].(float64)
+	return ok && goodneighbour.HeadersHealthy(last, uint32(lastTip) == uint32(height), tipAt, time.Now(), 30*time.Minute)
+}
+
+func doctorHeaderStatus(headers map[string]interface{}) {
+	if height, ok := headers["height"].(float64); ok {
+		pass("header height: %d", int(height))
+	}
+	if lag, ok := headers["sync_lag_secs"].(float64); ok {
+		if doctorHeadersInSync(headers) {
+			pass("header sync lag: %ds", int(lag))
+		} else {
+			warn("header sync lag: %ds", int(lag))
+		}
+	}
+}
 
 // checkHeaderSyncHealth pokes /status to get the lag + last error, returning
 // whether we have enough data to make a decision. Separate from the earlier

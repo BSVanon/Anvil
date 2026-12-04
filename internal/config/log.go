@@ -11,7 +11,8 @@ type LogConfig struct {
 	// "off" (default, no address), "prefix" (IPv4 /24, IPv6 /48) or "full".
 	// Messaging, queue, feed, claim, push, relay and OHTTP code never logs a
 	// client address whatever this says. See docs/LOGGING_POLICY.md.
-	ClientAddresses string `toml:"client_addresses"`
+	ClientAddresses      string `toml:"client_addresses"`
+	RepeatLimitPerMinute int    `toml:"repeat_limit_per_minute"`
 }
 
 func finalizeLog(c *LogConfig) error {

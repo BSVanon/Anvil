@@ -2,12 +2,14 @@ package main
 
 import (
 	"log/slog"
+	"net/http"
 
 	"github.com/BSVanon/Anvil/internal/api"
 	"github.com/BSVanon/Anvil/internal/bond"
 	"github.com/BSVanon/Anvil/internal/certgate"
 	"github.com/BSVanon/Anvil/internal/config"
 	"github.com/BSVanon/Anvil/internal/envelope"
+	"github.com/BSVanon/Anvil/internal/goodneighbour"
 	anvilgossip "github.com/BSVanon/Anvil/internal/gossip"
 	"github.com/BSVanon/Anvil/internal/headers"
 	"github.com/BSVanon/Anvil/internal/messaging"
@@ -32,6 +34,7 @@ import (
 type nodeRuntime struct {
 	cfg              *config.Config
 	logger           *slog.Logger
+	goodNeighbour    *goodneighbour.State
 	migrationStarted func(string) error
 	headerStore      *headers.Store
 	syncer           *headers.Syncer
@@ -70,6 +73,13 @@ type nodeRuntime struct {
 	cleanups         []func()
 	configPath       string
 	restartCh        chan struct{}
+	heartbeat        heartbeatDependencies
+}
+
+type heartbeatDependencies struct {
+	client         *http.Client
+	headersHealthy func() bool
+	freeBytes      func(string) (uint64, bool)
 }
 
 func (rt *nodeRuntime) addCleanup(cleanup func()) { rt.cleanups = append(rt.cleanups, cleanup) }

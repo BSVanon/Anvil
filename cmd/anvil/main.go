@@ -22,6 +22,7 @@ func runNode() int {
 	rt.wireWallet()
 	rt.wireMesh()
 	rt.wireAPI()
+	rt.wireHeartbeat()
 	if rt.waitForShutdown() {
 		return daemonRestartExitCode
 	}

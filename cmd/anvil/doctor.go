@@ -159,16 +159,7 @@ func cmdDoctor(args []string) {
 	if apiAvailable {
 		pass("API responding at %s", apiURL)
 		if h, ok := statusResp["headers"].(map[string]interface{}); ok {
-			if height, ok := h["height"].(float64); ok {
-				pass("header height: %d", int(height))
-			}
-			if lag, ok := h["sync_lag_secs"].(float64); ok {
-				if int(lag) > 1800 {
-					warn("header sync lag: %ds", int(lag))
-				} else {
-					pass("header sync lag: %ds", int(lag))
-				}
-			}
+			doctorHeaderStatus(h)
 		}
 		if spvInfo, ok := statusResp["spv"].(map[string]interface{}); ok {
 			if proofs, ok := spvInfo["proofs_stored"].(float64); ok {
@@ -208,6 +199,7 @@ func cmdDoctor(args []string) {
 			issues += doctorDeclaredReindexSuggestions(oh)
 			recent, _ := oh["lookup_errors_recent_1h"].(float64)
 			total, _ := oh["lookup_errors_total"].(float64)
+			selfTestOK, selfTestObserved := oh["self_test_ok"].(bool)
 			switch {
 			case recent > 0:
 				warn("%.0f lookup-notify error(s) in the last hour (%.0f since start) — a lookup can't index admitted outputs", recent, total)
@@ -223,7 +215,7 @@ func cmdDoctor(args []string) {
 						}
 					}
 				}
-				if recent >= 10 {
+				if (selfTestObserved && !selfTestOK) || (!selfTestObserved && recent >= 10) {
 					issues++ // sustained — a real problem, not just a heads-up
 				}
 			case total > 0:
@@ -237,6 +229,10 @@ func cmdDoctor(args []string) {
 	} else {
 		skip("overlay health: API not answering")
 	}
+
+	// ── Good neighbour ──
+	section("Good Neighbour")
+	issues += doctorGoodNeighbourChecks(cfg, apiAvailable)
 
 	// ── Gateway ──
 	section("Gateway")

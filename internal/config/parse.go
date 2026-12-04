@@ -44,6 +44,9 @@ func parse(data []byte, configPath string, finalizeARC bool) (*Config, error) {
 	if err := finalizeFeeds(&cfg.Feeds); err != nil {
 		return nil, err
 	}
+	if err := finalizeGoodNeighbour(cfg); err != nil {
+		return nil, err
+	}
 	if err := finalizeCapbox(&cfg.Capbox); err != nil {
 		return nil, err
 	}
@@ -298,13 +301,15 @@ func defaultConfig() *Config {
 			BRC31PendingSessionTTL: defaultBRC31PendingSessionTTL.String(), BRC31MaxSessions: defaultBRC31MaxSessions,
 			NoncePoolSize: 100, SSEHeartbeat: "25s", ProofRefreshInterval: "1m",
 			AppPayments: AppPaymentConfig{AllowPassthrough: true, AllowSplit: true, AllowTokenGating: true, MaxAppPriceSats: 10000}},
-		Gateway:   GatewayConfig{TXTRatePerSec: 5, TXTRateBurst: 20, SiteRatePerSec: 50, SiteRateBurst: 200, TXTLookupTimeout: "3s", TXTNegativeTTL: "1m", TXTCacheEntries: 10000, ScopeScanTimeout: "2m", ScopeRetryTTL: "1m", IndexMaxOrigins: 1000, IndexMaxOutpoints: 200000, IndexPollInterval: "30s", RegistrationPerIdentity: 10, RegistrationTotal: 1000},
-		Content:   ContentConfig{CacheTTL: "24h", FetchTimeout: "15s", TrackInterval: "30s", TrackRetryMax: "30m", CredentialCacheTTL: "10m"},
-		Spent:     SpentConfig{RequestGap: "1s", BackoffMax: "5m", RequestTimeout: "15s", UnconfirmedTTL: "60s"},
-		Broadcast: BroadcastConfig{RequestTimeout: "30s", WalkTimeout: "60s", Cooldown: "60s"},
-		Stats:     StatsConfig{PublicTraffic: true},
-		Capbox:    defaultCapboxConfig(),
-		Feeds:     defaultFeedsConfig(),
+		Gateway:       GatewayConfig{TXTRatePerSec: 5, TXTRateBurst: 20, SiteRatePerSec: 50, SiteRateBurst: 200, TXTLookupTimeout: "3s", TXTNegativeTTL: "1m", TXTCacheEntries: 10000, ScopeScanTimeout: "2m", ScopeRetryTTL: "1m", IndexMaxOrigins: 1000, IndexMaxOutpoints: 200000, IndexPollInterval: "30s", RegistrationPerIdentity: 10, RegistrationTotal: 1000},
+		Content:       ContentConfig{CacheTTL: "24h", FetchTimeout: "15s", TrackInterval: "30s", TrackRetryMax: "30m", CredentialCacheTTL: "10m"},
+		Spent:         SpentConfig{RequestGap: "1s", BackoffMax: "5m", RequestTimeout: "15s", UnconfirmedTTL: "60s"},
+		Broadcast:     BroadcastConfig{RequestTimeout: "30s", WalkTimeout: "60s", Cooldown: "60s"},
+		Stats:         StatsConfig{PublicTraffic: true},
+		GoodNeighbour: GoodNeighbourConfig{AdvertMintsPerDay: 200, SendsPerHostPerMinute: 300, RefusalAlertPercent: 50},
+		Monitor:       MonitorConfig{PingInterval: "10m", DiskFloorBytes: 1 << 30},
+		Capbox:        defaultCapboxConfig(),
+		Feeds:         defaultFeedsConfig(),
 		Upgrade: UpgradeConfig{Discovery: UpgradeDiscoveryHostedThenChain,
 			DiscoveryAddress: DefaultReleaseDiscoveryAddress},
 		ContentSources: ContentSourcesConfig{

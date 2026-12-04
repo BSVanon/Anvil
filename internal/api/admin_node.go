@@ -91,6 +91,9 @@ func (s *Server) handleAdminNode(w http.ResponseWriter, _ *http.Request) {
 		response["recent_connections"] = topology.RecentConnections
 		response["peer_classes"] = s.gossipMgr.ClassStats()
 	}
+	if s.admin.cfg.GoodNeighbour != nil {
+		response["good_neighbour"] = s.admin.cfg.GoodNeighbour()
+	}
 	writeJSON(w, http.StatusOK, response)
 }
 

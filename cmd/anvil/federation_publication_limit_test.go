@@ -1,0 +1,139 @@
+package main
+
+import (
+	"context"
+	"encoding/hex"
+	"errors"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/BSVanon/Anvil/internal/goodneighbour"
+	"github.com/BSVanon/Anvil/internal/overlay/federation"
+	"github.com/BSVanon/Anvil/internal/overlay/provenance"
+	"github.com/BSVanon/Anvil/internal/overlay/publication"
+	anvilstorage "github.com/BSVanon/Anvil/internal/overlay/storage"
+	"github.com/bsv-blockchain/go-overlay-services/pkg/core/advertiser"
+	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
+	"github.com/bsv-blockchain/go-sdk/overlay"
+	admintoken "github.com/bsv-blockchain/go-sdk/overlay/admin-token"
+	"github.com/bsv-blockchain/go-sdk/transaction"
+	"github.com/bsv-blockchain/go-sdk/wallet"
+	"github.com/syndtr/goleveldb/leveldb"
+)
+
+// limitedChosenFixture routes creates through the real limitedAdvertiser while
+// the recording advertiser stands in for the wallet-backed one.
+type limitedChosenFixture struct {
+	*chosenRecordingAdvertiser
+	limited limitedAdvertiser
+}
+
+func (f limitedChosenFixture) CreateAdvertisements(data []*advertiser.AdvertisementData) (overlay.TaggedBEEF, error) {
+	return f.limited.CreateAdvertisements(data)
+}
+
+func newLimitedChosenFixture(state *goodneighbour.State, walletErr error) (limitedChosenFixture, *int) {
+	rec := &chosenRecordingAdvertiser{current: map[overlay.Protocol][]*advertiser.Advertisement{}}
+	walletCalls := 0
+	return limitedChosenFixture{
+		chosenRecordingAdvertiser: rec,
+		limited: limitedAdvertiser{
+			reserve: state.ReserveAdverts, commit: state.CommitAdverts, rollback: state.RollbackAdverts,
+			create: func([]*advertiser.AdvertisementData) (overlay.TaggedBEEF, error) {
+				walletCalls++
+				return overlay.TaggedBEEF{Beef: []byte("minted")}, walletErr
+			},
+		},
+	}, &walletCalls
+}
+
+func TestChosenPathMintPastLimitMakesNoWalletCreate(t *testing.T) {
+	state := goodneighbour.NewState(goodneighbour.Limits{AdvertMintsPerDay: 1}, nil)
+	adv, walletCalls := newLimitedChosenFixture(state, nil)
+	plan := publicationPlan{ship: []string{"tm_a", "tm_b"}}
+	gate := newChosenMintGate(state, nil)
+
+	transactions, err := chosenAdvertisementTransactions(adv, plan, gate)
+	if err == nil || len(transactions) != 0 || *walletCalls != 0 {
+		t.Fatalf("over-limit mint: tx=%d wallet_calls=%d err=%v", len(transactions), *walletCalls, err)
+	}
+	if !state.AdvertLimitTripped() {
+		t.Fatal("limit did not trip")
+	}
+
+	// While tripped the chosen path makes no create attempt at all, but a
+	// revocation still goes through.
+	adv.current[overlay.ProtocolSLAP] = []*advertiser.Advertisement{{Protocol: overlay.ProtocolSLAP, TopicOrService: "ls_old"}}
+	transactions, err = chosenAdvertisementTransactions(adv, plan, gate)
+	if err != nil || *walletCalls != 0 || len(adv.revokeCalls) != 1 || len(transactions) != 1 {
+		t.Fatalf("tripped: tx=%d wallet_calls=%d revokes=%d err=%v", len(transactions), *walletCalls, len(adv.revokeCalls), err)
+	}
+}
+
+func TestChosenPathFailedCreateRollsBackReservation(t *testing.T) {
+	state := goodneighbour.NewState(goodneighbour.Limits{AdvertMintsPerDay: 2}, nil)
+	adv, walletCalls := newLimitedChosenFixture(state, errors.New("wallet down"))
+	plan := publicationPlan{ship: []string{"tm_a", "tm_b"}}
+
+	if _, err := chosenAdvertisementTransactions(adv, plan, newChosenMintGate(state, nil)); err == nil {
+		t.Fatal("wallet failure was not reported")
+	}
+	if *walletCalls != 1 {
+		t.Fatalf("wallet calls = %d", *walletCalls)
+	}
+	if state.AdvertLimitTripped() || !state.ReserveAdverts(2) {
+		t.Fatal("failed create did not release its reserved capacity")
+	}
+}
+
+func TestChosenPathCountsDuplicateOwnAdverts(t *testing.T) {
+	db, err := leveldb.OpenFile(filepath.Join(t.TempDir(), "overlay"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	store := anvilstorage.New(db)
+	if err := store.InitializeProvenance(context.Background(), true); err != nil {
+		t.Fatal(err)
+	}
+	privateKey := duplicateTestKey(t)
+	pw := wallet.NewTestWallet(t, privateKey)
+	const domain = "https://node.example"
+	ship, slap := federation.NewSHIPStorage(db), federation.NewSLAPStorage(db)
+	lock, err := admintoken.NewOverlayAdminToken(pw).Lock(context.Background(), overlay.ProtocolSHIP, domain, "tm_alpha")
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity := hex.EncodeToString(privateKey.PubKey().Compressed())
+	for _, satoshis := range []uint64{1, 2} {
+		tx := transaction.NewTransaction()
+		tx.AddOutput(&transaction.TransactionOutput{LockingScript: lock, Satoshis: satoshis})
+		beef, err := transaction.NewBeefFromTransaction(tx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		txid := tx.TxID()
+		if err := store.InsertOutputs(provenance.WithIngress(context.Background(), provenance.IngressMember), "tm_ship", txid, []uint32{0}, nil, beef, nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := ship.StoreSHIPRecord(context.Background(), txid.String(), 0, identity, domain, "tm_alpha"); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	state := goodneighbour.NewState(goodneighbour.Limits{}, nil)
+	adv := limitChosenAdvertiser(federation.NewAdvertiser(pw, domain, ship, slap, store), state)
+	eng := &engine.Engine{Storage: store, Advertiser: adv}
+	ledger, err := publication.Open(t.TempDir(), nil, time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan := publicationPlan{ship: []string{"tm_alpha"}}
+	if err := syncChosenAdvertisements(context.Background(), eng, adv, plan, publicationTrackers{}, ledger, newChosenMintGate(state, nil)); err != nil {
+		t.Fatal(err)
+	}
+	if got := state.Snapshot().DuplicateAdverts; got != 1 {
+		t.Fatalf("duplicate adverts on the chosen path = %d, want 1", got)
+	}
+}

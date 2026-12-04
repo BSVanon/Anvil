@@ -48,6 +48,7 @@ type keySpec struct {
 func isSecretKey(path string) bool {
 	leaf := strings.ToLower(path[strings.LastIndex(path, ".")+1:])
 	return leaf == "api_key" || leaf == "auth_token" || leaf == "token" ||
+		leaf == "ping_url" || leaf == "fail_url" ||
 		leaf == "secret" || leaf == "password" || leaf == "wif" ||
 		leaf == "private_key" || leaf == "tls_key" ||
 		strings.HasSuffix(leaf, "_wif") || strings.HasSuffix(leaf, "_tls_key") ||

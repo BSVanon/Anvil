@@ -15,6 +15,7 @@ import (
 
 	"github.com/BSVanon/Anvil/internal/config"
 	"github.com/BSVanon/Anvil/internal/counters"
+	"github.com/BSVanon/Anvil/internal/goodneighbour"
 	"github.com/BSVanon/Anvil/internal/operatorview"
 	"github.com/BSVanon/Anvil/internal/withheld"
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
@@ -90,6 +91,7 @@ type infoRuntime struct {
 	WithheldSends *infoWithheldSends     `json:"withheld_sends"`
 	Features      []infoFeature          `json:"features"`
 	Traffic       *counters.OperatorView `json:"traffic"`
+	GoodNeighbour goodneighbour.Snapshot `json:"good_neighbour"`
 }
 
 func (c *infoWithheldSends) value(name string) uint64 {
@@ -152,6 +154,7 @@ func writeInfoWithRuntime(w io.Writer, identity, address, authToken string, json
 		if snapshot != nil {
 			snapshot.WriteText(w)
 			writeFeaturesText(w, snapshot.Features)
+			snapshot.writeGoodNeighbourText(w)
 			snapshot.writeTrafficText(w)
 		}
 	}

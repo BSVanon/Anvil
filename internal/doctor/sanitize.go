@@ -196,6 +196,11 @@ func sanitizeTypedField(schema FieldSchema, value any) (any, bool) {
 		if textOK {
 			safe, ok = safeString(text)
 		}
+	case FieldLogTemplate:
+		text, textOK := value.(string)
+		if textOK {
+			safe, ok = safeLogTemplate(text)
+		}
 	case FieldHost:
 		text, textOK := value.(string)
 		if textOK {
@@ -264,6 +269,19 @@ func nonNegativeNumber(value any) (any, bool) {
 func safeString(value string) (string, bool) {
 	value = strings.TrimSpace(value)
 	return value, value != "" && len(value) <= 128 && safeLabelPattern.MatchString(value)
+}
+
+func safeLogTemplate(value string) (string, bool) {
+	value = strings.TrimSpace(value)
+	if value == "" || len(value) > 200 || absPathPattern.MatchString(value) {
+		return "", false
+	}
+	for _, r := range value {
+		if r < 0x20 || r == 0x7f {
+			return "", false
+		}
+	}
+	return value, true
 }
 
 func safeHost(value string) (string, bool) {

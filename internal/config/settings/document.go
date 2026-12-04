@@ -3,6 +3,7 @@ package settings
 import (
 	"bytes"
 	"fmt"
+	"net/url"
 	"reflect"
 	"sort"
 	"strings"
@@ -203,6 +204,9 @@ func renderValue(value reflect.Value, path string) any {
 	}
 	if isSecretKey(path) {
 		if value.IsValid() && !value.IsZero() {
+			if path == "monitor.ping_url" || path == "monitor.fail_url" {
+				return maskedMonitorURL(fmt.Sprint(value.Interface()))
+			}
 			return "<set>"
 		}
 		return ""
@@ -249,6 +253,14 @@ func renderValue(value reflect.Value, path string) any {
 	default:
 		return value.Interface()
 	}
+}
+
+func maskedMonitorURL(value string) string {
+	parsed, err := url.Parse(value)
+	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
+		return "<set>"
+	}
+	return parsed.Scheme + "://" + parsed.Host + "/…"
 }
 
 func stringSet(values []string) map[string]struct{} {

@@ -31,6 +31,10 @@ func IsLoggedLookupError(err error) bool {
 // rollingWindow is the "recent" horizon reported alongside since-start totals.
 const rollingWindow = time.Hour
 
+// SelfTestFailureThreshold is the sustained lookup-indexing failure count
+// shared by status, doctor, and the external heartbeat.
+const SelfTestFailureThreshold = 10
+
 // Registry accumulates lookup-notify failures keyed by overlay topic. Safe for
 // concurrent use.
 type Registry struct {
@@ -100,6 +104,7 @@ type Snapshot struct {
 	ByTopic                  map[string]TopicHealth `json:"lookup_errors_by_topic,omitempty"`
 	RecentTotal              int64                  `json:"lookup_errors_recent_1h"`
 	Total                    int64                  `json:"lookup_errors_total"`
+	SelfTestOK               bool                   `json:"self_test_ok"`
 	DeclaredReindexSuggested []string               `json:"declared_reindex_suggested,omitempty"`
 }
 
@@ -178,7 +183,7 @@ func (r *Registry) Snapshot() Snapshot {
 	now := time.Now()
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	out := Snapshot{}
+	out := Snapshot{SelfTestOK: true}
 	if len(r.reindexSuggested) != 0 {
 		out.DeclaredReindexSuggested = make([]string, 0, len(r.reindexSuggested))
 		for topic := range r.reindexSuggested {
@@ -202,6 +207,7 @@ func (r *Registry) Snapshot() Snapshot {
 		out.RecentTotal += recent
 		out.Total += st.total
 	}
+	out.SelfTestOK = out.RecentTotal < SelfTestFailureThreshold
 	return out
 }
 

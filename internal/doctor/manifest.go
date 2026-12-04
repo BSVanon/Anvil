@@ -12,6 +12,9 @@ const (
 	FieldEndpoint  FieldType = "endpoint"
 	FieldIPArray   FieldType = "ip_array"
 	FieldTimestamp FieldType = "timestamp"
+	// FieldLogTemplate is a normalised operator log template: printable text
+	// with values already replaced, bounded in length, holding no path.
+	FieldLogTemplate FieldType = "log_template"
 )
 
 // FieldSchema is the complete public JSON contract for one optional field.
@@ -50,6 +53,7 @@ func hostField(name string) FieldSchema     { return FieldSchema{Name: name, Typ
 func endpointField(name string) FieldSchema { return FieldSchema{Name: name, Type: FieldEndpoint} }
 func ipArrayField(name string) FieldSchema  { return FieldSchema{Name: name, Type: FieldIPArray} }
 func timeField(name string) FieldSchema     { return FieldSchema{Name: name, Type: FieldTimestamp} }
+func templateField(name string) FieldSchema { return FieldSchema{Name: name, Type: FieldLogTemplate} }
 func enumField(name string, values ...string) FieldSchema {
 	return FieldSchema{Name: name, Type: FieldString, Enum: values}
 }
@@ -128,7 +132,9 @@ var manifest = []Definition{
 	check("headers", "headers.prev_hash_mismatch", "the header store is configured", "fail when linkage damage is detected"),
 	check("headers", "headers.rules_damage", "the header store is configured", "fail when stored headers violate enforced rules"),
 	check("headers", "headers.rules_enforced", "configuration is loaded", "warn when header rules are not enforced", boolField("enabled")),
-	check("headers", "headers.sync_lag", "the header store is configured", "warn above 1800 seconds", intField("seconds")),
+	check("headers", "headers.sync_lag", "the header store is configured", "warn when headers are out of sync (stale last sync or tip mismatch)", intField("seconds")),
+	check("good_neighbour", "good_neighbour.outbound", "outbound monitoring is available", "fail for a tripped limit, duplicate advert, or remote refusal alarm", intField("duplicates"), boolField("limit_tripped"), boolField("refusal_alert")),
+	check("good_neighbour", "good_neighbour.repeated_logs", "outbound monitoring is available", "warn when log templates repeat", intField("count"), templateField("template")),
 	check("identity", "identity.wif", "configuration is loaded", "warn when identity material is not configured", boolField("present")),
 	check("mempool", "mempool.monitor", "a mempool monitor is configured", "warn only when the configured monitor is disconnected"),
 	check("mesh", "mesh.live_peers", "mesh runtime state is available", "warn at zero when seeds are configured", intField("count")),

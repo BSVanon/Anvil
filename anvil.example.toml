@@ -17,6 +17,18 @@ discovery_address = "19NDXHQTLft4rvwqEQ3jv4Bi8NVrXGxct" # mainnet P2PKH release 
 
 [log]
 client_addresses = "off"           # off (default) | prefix (IPv4 /24, IPv6 /48) | full; see docs/LOGGING_POLICY.md
+repeat_limit_per_minute = 20        # repeat lines above this count collapse to a summary
+
+[good_neighbour]
+advert_mints_per_day = 200          # mint ceiling; stops further advert mints until tomorrow
+sends_per_host_per_minute = 300     # outbound overlay send ceiling per remote host
+refusal_alert_percent = 50          # alert after at least 20 refused sends when this percent are refused; 0 disables
+
+[monitor]
+# ping_url = ""                     # secret external heartbeat URL; never public or logged
+# fail_url = ""                     # optional secret failure notification URL
+ping_interval = "10m"               # at least 1m
+disk_floor_bytes = 1073741824       # stop healthy pings below 1 GiB free in the data directory
 
 [net]
 proxy_mode = "off"                 # off; onion: only .onion hosts use the proxy; all: everything does, fails closed

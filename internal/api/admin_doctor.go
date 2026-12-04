@@ -132,7 +132,7 @@ func (s *Server) adminDoctorLocalResults(ctx context.Context) []doctor.Result {
 	if s.headerStore != nil {
 		results = append(results,
 			doctor.Result{ID: "headers.height", Status: doctor.StatusOK, Summary: "header height is available", Fields: map[string]any{"height": int(s.headerStore.Tip())}},
-			doctor.Result{ID: "headers.sync_lag", Status: lagStatus(s.headersSyncLagSecs()), Summary: "header synchronization lag is available", Fields: map[string]any{"seconds": s.headersSyncLagSecs()}},
+			doctor.Result{ID: "headers.sync_lag", Status: syncStatus(s.headersInSync()), Summary: "header synchronization lag is available", Fields: map[string]any{"seconds": s.headersSyncLagSecs()}},
 		)
 	}
 	if s.proofStore != nil {
@@ -158,6 +158,7 @@ func (s *Server) adminDoctorLocalResults(ctx context.Context) []doctor.Result {
 		results = append(results, doctor.Result{ID: "mesh.live_peers", Status: status, Summary: "live mesh peer count is available", Fields: map[string]any{"count": count}})
 	}
 	results = append(results, s.adminDoctorHeaderResults()...)
+	results = append(results, s.adminDoctorGoodNeighbourResults()...)
 	results = append(results, s.adminDoctorWalletResults(ctx)...)
 	results = append(results, s.adminDoctorPaymentResults()...)
 	results = append(results, s.adminDoctorDeclaredReindexResults()...)
@@ -167,7 +168,7 @@ func (s *Server) adminDoctorLocalResults(ctx context.Context) []doctor.Result {
 	if overlayHealth.RecentTotal > 0 {
 		lookupStatus = doctor.StatusWarn
 	}
-	if overlayHealth.RecentTotal >= 10 {
+	if !overlayHealth.SelfTestOK {
 		lookupStatus = doctor.StatusFail
 	}
 	results = append(results, doctor.Result{ID: "overlay.lookup_notify", Status: lookupStatus, Summary: "lookup notification health is available", Fields: map[string]any{"count": int(overlayHealth.RecentTotal)}})
@@ -367,8 +368,8 @@ func doctorCount(value any) int {
 	}
 }
 
-func lagStatus(seconds int) doctor.Status {
-	if seconds > 1800 {
+func syncStatus(healthy bool) doctor.Status {
+	if !healthy {
 		return doctor.StatusWarn
 	}
 	return doctor.StatusOK

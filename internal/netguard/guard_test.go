@@ -46,7 +46,8 @@ func newRequest(t *testing.T, method, url string) *http.Request {
 // TestInstall_GuardsTheExistingClientOnce: Install changes the
 // http.DefaultClient object itself, so a pointer captured before it ran is
 // guarded too; a second Install does not wrap again; http.DefaultTransport is
-// replaced by the Trusted transport used by plain clients.
+// replaced by the overlay hook around the Trusted transport used by plain
+// clients.
 func TestInstall_GuardsTheExistingClientOnce(t *testing.T) {
 	g, ok := http.DefaultClient.Transport.(*guard)
 	if !ok {
@@ -59,7 +60,7 @@ func TestInstall_GuardsTheExistingClientOnce(t *testing.T) {
 	if http.DefaultClient.Transport != g {
 		t.Fatal("a second Install must not wrap the transport again")
 	}
-	if _, isTransport := g.base.(*http.Transport); !isTransport || g.base != http.DefaultTransport || g.maxBytes != MaxResponseBytes || g.maxLookupBytes != peerhygiene.MaxLookupResponseBytes ||
+	if _, hasOverlayHook := g.base.(*overlayTrafficTransport); !hasOverlayHook || g.base != http.DefaultTransport || g.maxBytes != MaxResponseBytes || g.maxLookupBytes != peerhygiene.MaxLookupResponseBytes ||
 		g.readTimeout != peerhygiene.LookupReadTimeout {
 		t.Fatalf("guard misconfigured: base %T, maxBytes %d, maxLookupBytes %d, readTimeout %v",
 			g.base, g.maxBytes, g.maxLookupBytes, g.readTimeout)
@@ -69,7 +70,11 @@ func TestInstall_GuardsTheExistingClientOnce(t *testing.T) {
 		t.Fatalf("guard misconfigured: minRate %d, grace %v, maxSteakBytes %d, submitTimeout %v",
 			g.minRate, g.grace, g.maxSteakBytes, g.submitTimeout)
 	}
-	if transport, ok := http.DefaultTransport.(*http.Transport); !ok || http.DefaultTransport == capturedDefaultTransport || transport.Proxy != nil || transport.DialContext == nil {
+	wrapped, ok := http.DefaultTransport.(*overlayTrafficTransport)
+	if !ok || http.DefaultTransport == capturedDefaultTransport {
+		t.Fatalf("http.DefaultTransport = %#v (%T), want an overlay-hook replacement", http.DefaultTransport, http.DefaultTransport)
+	}
+	if transport, ok := wrapped.base.(*http.Transport); !ok || transport.Proxy != nil || transport.DialContext == nil {
 		t.Fatalf("http.DefaultTransport = %#v (%T), want a replacement netguard transport", http.DefaultTransport, http.DefaultTransport)
 	}
 }

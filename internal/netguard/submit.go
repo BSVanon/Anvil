@@ -70,7 +70,7 @@ func (g *guard) roundTripSubmit(req *http.Request) (*http.Response, error) {
 	}
 	ctx, cancel := context.WithDeadline(req.Context(), deadline)
 	ctx = context.WithValue(ctx, exchangeDeadline{}, deadline)
-	resp, err := g.base.RoundTrip(req.WithContext(ctx))
+	resp, err := g.baseRoundTrip(req.WithContext(ctx))
 	if err != nil || resp == nil {
 		cancel()
 		return resp, err

@@ -11,6 +11,7 @@ import (
 
 	"github.com/BSVanon/Anvil/internal/config/settings"
 	"github.com/BSVanon/Anvil/internal/doctor"
+	"github.com/BSVanon/Anvil/internal/goodneighbour"
 	"github.com/BSVanon/Anvil/internal/overlay/declared/operations"
 	"github.com/BSVanon/Anvil/internal/overlay/health"
 	"github.com/BSVanon/Anvil/internal/sitesfile"
@@ -45,6 +46,7 @@ type AdminConfig struct {
 	Doctor                doctor.Inputs
 	DoctorLocalResults    func(context.Context) []doctor.Result
 	DoctorRefresh         func() []doctor.Result
+	GoodNeighbour         func() goodneighbour.Snapshot
 }
 
 type operatorKeySnapshot struct {

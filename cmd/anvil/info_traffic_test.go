@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/BSVanon/Anvil/internal/counters"
+	"github.com/BSVanon/Anvil/internal/goodneighbour"
 )
 
 func TestInfoShowsOperatorTrafficAndEarnings(t *testing.T) {
@@ -35,5 +36,23 @@ func TestInfoShowsOperatorTrafficAndEarnings(t *testing.T) {
 	(&infoRuntime{}).writeTrafficText(&none)
 	if none.Len() != 0 {
 		t.Fatalf("a node that did not answer printed traffic: %q", none.String())
+	}
+}
+
+func TestInfoTextShowsGoodNeighbourBlock(t *testing.T) {
+	runtime := &infoRuntime{GoodNeighbour: goodneighbour.Snapshot{
+		LimitTripped: true, RefusalAlert: true, DuplicateAdverts: 2,
+		Hosts:             []goodneighbour.Host{{Host: "peer.example"}},
+		RepeatedTemplates: []goodneighbour.RepeatedLine{{Template: "retry", Count: 3}},
+	}}
+	var output bytes.Buffer
+	writeInfoWithRuntime(&output, "identity", "address", "token", false, false, nil, runtime)
+	for _, want := range []string{
+		"Good neighbour:", "limits: tripped", "refusal alarm: alert",
+		"duplicate adverts: 2", "tracked hosts: 1", "repeated templates: 1",
+	} {
+		if !strings.Contains(output.String(), want) {
+			t.Fatalf("anvil info text lacks %q:\n%s", want, output.String())
+		}
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/BSVanon/Anvil/internal/counters"
 	"github.com/BSVanon/Anvil/internal/envelope"
 	"github.com/BSVanon/Anvil/internal/messaging"
 	"github.com/bsv-blockchain/go-sdk/auth"
@@ -118,6 +119,9 @@ func (m *Manager) sendPayloadToTargetsWithFloor(payload []byte, targets []peerSe
 		}
 		if m.sendApplication(target.identity, path, target.peer, target.identityPK, payload) == nil {
 			sent.Add(1)
+			if path == sendMessage {
+				counters.Forwarded.Inc()
+			}
 		}
 	})
 	return int(sent.Load())
