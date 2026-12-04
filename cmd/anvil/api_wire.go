@@ -175,9 +175,9 @@ func (rt *nodeRuntime) wireAPI() {
 		DataDir:            cfg.Node.DataDir,
 		Admin:              rt.adminConfig(),
 		StorageSubmit:      rt.storageSubmitter(),
-		Channels:           channelService,
 	})
 	rt.addCleanup(srv.Close)
+	srv.SetChannels(channelService)
 	srv.SetQueues(queues)
 	srv.SetPush(pushHub)
 	srv.SetRelay(newOwnerRelay(rt.cfg.Relay))

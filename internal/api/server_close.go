@@ -12,4 +12,5 @@ func (s *Server) Close() {
 	if s.paymentGate != nil {
 		s.paymentGate.close()
 	}
+	channelRouteStates.Delete(s)
 }

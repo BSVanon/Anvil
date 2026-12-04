@@ -15,11 +15,17 @@ const (
 )
 
 type Config struct {
-	Enabled           bool
-	CloseMarginBlocks uint32
-	DefaultLockBlocks uint32
-	MaxLockBlocks     uint32
-	MinFeeSatoshis    uint64
+	Enabled            bool
+	CloseMarginBlocks  uint32
+	DefaultLockBlocks  uint32
+	MaxLockBlocks      uint32
+	MinFeeSatoshis     uint64
+	MinOutputSatoshis  uint64
+	MaxPendingPerPayer int
+	MaxPending         int
+	MaxChannels        int
+	OpenExpirySeconds  int64
+	MaxBEEFBytes       int
 }
 
 func (c Config) MinLockBlocks() uint32 { return 2*c.CloseMarginBlocks + 6 }
@@ -82,6 +88,7 @@ type Record struct {
 	Fee              uint64 `json:"fee"`
 	RefundSignature  string `json:"refundSig"`
 	State            string `json:"state"`
+	OpenedAt         int64  `json:"openedAt"`
 	ConfirmationBEEF []byte `json:"confirmationBeef,omitempty"`
 	LastSequence     uint64 `json:"lastSeq"`
 	LastAmount       uint64 `json:"lastAmount"`

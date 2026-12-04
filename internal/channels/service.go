@@ -6,6 +6,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"sync"
+	"time"
 
 	"github.com/BSVanon/Anvil/internal/spv"
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
@@ -24,12 +26,19 @@ type ContextualProofSource interface {
 }
 
 type Service struct {
-	config      Config
-	store       *Store
-	wallet      KeyWallet
-	chain       chaintracker.ChainTracker
-	proofs      ProofSource
-	identityKey string
+	config       Config
+	store        *Store
+	wallet       KeyWallet
+	chain        chaintracker.ChainTracker
+	proofs       ProofSource
+	identityKey  string
+	admissionMu  sync.Mutex
+	channelLocks [64]sync.Mutex
+	now          func() time.Time
+
+	beforeCreditCommit func()
+	beforeUpdateCommit func()
+	beforePruneLock    func(*Record)
 }
 
 func NewService(ctx context.Context, cfg Config, store *Store, keyWallet KeyWallet, chain chaintracker.ChainTracker, proofs ProofSource) (*Service, error) {
@@ -39,14 +48,25 @@ func NewService(ctx context.Context, cfg Config, store *Store, keyWallet KeyWall
 	if store == nil || keyWallet == nil || chain == nil || proofs == nil {
 		return nil, fmt.Errorf("channel service dependencies are unavailable")
 	}
-	if cfg.CloseMarginBlocks == 0 || cfg.CloseMarginBlocks > (^(uint32(0))-6)/2 || cfg.DefaultLockBlocks < cfg.MinLockBlocks() || cfg.DefaultLockBlocks > cfg.MaxLockBlocks || cfg.MaxLockBlocks == 0 || cfg.MinFeeSatoshis >= MaxSatoshis {
+	cfg = cfg.withAdmissionDefaults()
+	if cfg.CloseMarginBlocks == 0 || cfg.CloseMarginBlocks > (^(uint32(0))-6)/2 || cfg.DefaultLockBlocks < cfg.MinLockBlocks() || cfg.DefaultLockBlocks > cfg.MaxLockBlocks || cfg.MaxLockBlocks == 0 || cfg.MinFeeSatoshis >= MaxSatoshis || cfg.MinOutputSatoshis < 1 || cfg.MinOutputSatoshis >= MaxSatoshis ||
+		cfg.MaxPendingPerPayer < 1 || cfg.MaxPendingPerPayer > cfg.MaxPending || cfg.MaxPending < 1 || cfg.MaxPending > cfg.MaxChannels || cfg.OpenExpirySeconds < 1 || cfg.MaxBEEFBytes < 1 {
 		return nil, fmt.Errorf("invalid channel settings")
 	}
 	identity, err := keyWallet.GetPublicKey(ctx, wallet.GetPublicKeyArgs{IdentityKey: true}, Originator)
 	if err != nil || identity == nil || identity.PublicKey == nil {
 		return nil, fmt.Errorf("read node identity key: %w", err)
 	}
-	return &Service{config: cfg, store: store, wallet: keyWallet, chain: chain, proofs: proofs, identityKey: identity.PublicKey.ToDERHex()}, nil
+	if err := validateRestartWallet(ctx, store, keyWallet); err != nil {
+		return nil, err
+	}
+	if err := validateRestartProofs(ctx, store, chain); err != nil {
+		return nil, err
+	}
+	return &Service{
+		config: cfg, store: store, wallet: keyWallet, chain: chain, proofs: proofs,
+		identityKey: identity.PublicKey.ToDERHex(), now: time.Now,
+	}, nil
 }
 
 func (s *Service) Terms() Terms {
@@ -58,11 +78,19 @@ func (s *Service) Terms() Terms {
 }
 
 func (s *Service) Open(ctx context.Context, request OpenRequest) (*OpenResponse, error) {
+	s.admissionMu.Lock()
+	defer s.admissionMu.Unlock()
 	if err := validateOpenShape(request); err != nil {
 		return nil, coded(CodeMalformed, err)
 	}
+	if err := s.pruneExpired(ctx); err != nil {
+		return nil, err
+	}
 	if _, exists := s.store.Get(request.ChannelID); exists {
 		return nil, coded(CodeExists, errors.New("channel already exists"))
+	}
+	if err := s.checkOpenAdmission(request.PayerIdentityKey); err != nil {
+		return nil, err
 	}
 	tip, err := s.chain.CurrentHeight(ctx)
 	if err != nil {
@@ -83,7 +111,7 @@ func (s *Service) Open(ctx context.Context, request OpenRequest) (*OpenResponse,
 		PayerKey: payerKey.ToDERHex(), NodeKey: nodeKey.ToDERHex(),
 		DepositTxID: request.DepositTxID, DepositVout: request.DepositVout, DepositValue: request.DepositValue,
 		RefundLockTime: request.RefundLockTime, Fee: request.Fee, State: StateOpened,
-		CloseDueHeight: request.RefundLockTime - s.config.CloseMarginBlocks,
+		CloseDueHeight: request.RefundLockTime - s.config.CloseMarginBlocks, OpenedAt: s.now().Unix(),
 	}
 	refund, err := refundFor(record)
 	if err != nil {
@@ -108,6 +136,14 @@ func (s *Service) Open(ctx context.Context, request OpenRequest) (*OpenResponse,
 }
 
 func (s *Service) Fund(ctx context.Context, channelID string, depositBEEF []byte) (*FundResponse, error) {
+	s.admissionMu.Lock()
+	defer s.admissionMu.Unlock()
+	if err := s.checkBEEFSize(depositBEEF); err != nil {
+		return nil, err
+	}
+	if err := s.pruneExpired(ctx); err != nil {
+		return nil, err
+	}
 	record, ok := s.store.Get(channelID)
 	if !ok {
 		return nil, coded(CodeUnknownChannel, errors.New("channel not found"))
@@ -143,6 +179,13 @@ func (s *Service) Fund(ctx context.Context, channelID string, depositBEEF []byte
 }
 
 func (s *Service) Credit(ctx context.Context, channelID string) (*Record, error) {
+	lock := s.channelLock(channelID)
+	lock.Lock()
+	defer lock.Unlock()
+	return s.creditLocked(ctx, channelID)
+}
+
+func (s *Service) creditLocked(ctx context.Context, channelID string) (*Record, error) {
 	record, ok := s.store.Get(channelID)
 	if !ok {
 		return nil, coded(CodeUnknownChannel, errors.New("channel not found"))
@@ -155,31 +198,41 @@ func (s *Service) Credit(ctx context.Context, channelID string) (*Record, error)
 	}
 	status, err := s.txStatus(ctx, record.DepositTxID)
 	if err != nil || status == nil || !status.Found || !status.Mined {
-		s.deactivate(channelID, record)
-		return record, coded(CodeNotCredited, errors.New("deposit is not confirmed"))
+		return s.notCreditedAfterDeactivate(channelID, record, "deposit is not confirmed")
 	}
 	tip, err := s.chain.CurrentHeight(ctx)
 	if err != nil || tip < status.BlockHeight || tip-status.BlockHeight+1 < 1 {
-		s.deactivate(channelID, record)
-		return record, coded(CodeNotCredited, errors.New("deposit lacks confirmations on the node header chain"))
+		return s.notCreditedAfterDeactivate(channelID, record, "deposit lacks confirmations on the node header chain")
 	}
 	proofBEEF, _, err := s.proofs.FetchBEEF(record.DepositTxID)
 	if err != nil {
-		s.deactivate(channelID, record)
-		return record, coded(CodeNotCredited, errors.New("deposit proof is unavailable"))
+		return s.notCreditedAfterDeactivate(channelID, record, "deposit proof is unavailable")
+	}
+	if err := s.checkBEEFSize(proofBEEF); err != nil {
+		return s.notCreditedAfterDeactivate(channelID, record, "deposit proof exceeds the configured limit")
 	}
 	tx, err := parseAtomicBEEF(ctx, proofBEEF, s.chain)
 	if err != nil || tx.TxID().String() != record.DepositTxID {
-		s.deactivate(channelID, record)
-		return record, coded(CodeNotCredited, errors.New("deposit proof does not verify"))
+		return s.notCreditedAfterDeactivate(channelID, record, "deposit proof does not verify")
 	}
 	if err := validateDeposit(tx, record, false); err != nil {
-		s.deactivate(channelID, record)
+		if deactivateErr := s.deactivate(channelID, record); deactivateErr != nil {
+			return record, coded(CodeUnavailable, deactivateErr)
+		}
 		return record, coded(CodeNotCredited, err)
 	}
 	if depth, err := confirmedDepth(ctx, tx, s.chain); err != nil || depth < 1 {
-		s.deactivate(channelID, record)
-		return record, coded(CodeNotCredited, errors.New("deposit proof is not confirmed"))
+		return s.notCreditedAfterDeactivate(channelID, record, "deposit proof is not confirmed")
+	}
+	if s.beforeCreditCommit != nil {
+		s.beforeCreditCommit()
+	}
+	valid, err := s.recheckProof(ctx, tx)
+	if err != nil {
+		return record, coded(CodeUnavailable, err)
+	}
+	if !valid {
+		return s.notCreditedAfterDeactivate(channelID, record, "deposit proof left the node header chain")
 	}
 	return s.store.Update(channelID, func(next *Record) error {
 		next.State = StateActive
@@ -188,17 +241,25 @@ func (s *Service) Credit(ctx context.Context, channelID string) (*Record, error)
 	})
 }
 
-func (s *Service) deactivate(channelID string, record *Record) {
-	if record == nil || record.State != StateActive {
-		return
+func (s *Service) notCreditedAfterDeactivate(channelID string, record *Record, reason string) (*Record, error) {
+	if err := s.deactivate(channelID, record); err != nil {
+		return record, coded(CodeUnavailable, err)
 	}
-	_, _ = s.store.Update(channelID, func(next *Record) error {
+	return record, coded(CodeNotCredited, errors.New(reason))
+}
+
+func (s *Service) deactivate(channelID string, record *Record) error {
+	if record == nil || record.State != StateActive {
+		return nil
+	}
+	_, err := s.store.Update(channelID, func(next *Record) error {
 		if next.State == StateActive {
 			next.State = StateAwaitingConfirmation
 			next.ConfirmationBEEF = nil
 		}
 		return nil
 	})
+	return err
 }
 
 func (s *Service) txStatus(ctx context.Context, txid string) (*spv.TxStatusResult, error) {

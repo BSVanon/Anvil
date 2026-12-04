@@ -5,12 +5,19 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"sort"
 
 	"github.com/bsv-blockchain/go-sdk/transaction"
 )
 
 func (s *Service) Reissue(ctx context.Context, channelID string, twinBEEF []byte, twinVout uint32) (*OpenResponse, error) {
+	s.admissionMu.Lock()
+	defer s.admissionMu.Unlock()
+	if err := s.checkBEEFSize(twinBEEF); err != nil {
+		return nil, err
+	}
+	if err := s.pruneExpired(ctx); err != nil {
+		return nil, err
+	}
 	record, ok := s.store.Get(channelID)
 	if !ok {
 		return nil, coded(CodeUnknownChannel, errors.New("channel not found"))
@@ -26,8 +33,8 @@ func (s *Service) Reissue(ctx context.Context, channelID string, twinBEEF []byte
 		return nil, coded(CodeReissueRefused, errors.New("twin is not confirmed"))
 	}
 	_, original, _, err := transaction.ParseBeef(record.DepositBEEF)
-	if err != nil || original == nil || !sameOutpoints(original, twin) {
-		return nil, coded(CodeReissueRefused, errors.New("twin spends different inputs"))
+	if err != nil || original == nil || twinVout != record.DepositVout || !sameReissueTransaction(original, twin) {
+		return nil, coded(CodeReissueRefused, errors.New("twin changes the unsigned deposit"))
 	}
 	replacement := cloneRecord(record)
 	replacement.DepositTxID = twin.TxID().String()
@@ -74,27 +81,32 @@ func sameOutpoints(a, b *transaction.Transaction) bool {
 	if a == nil || b == nil || len(a.Inputs) != len(b.Inputs) {
 		return false
 	}
-	left := outpoints(a)
-	right := outpoints(b)
-	if len(left) != len(a.Inputs) || len(right) != len(b.Inputs) {
-		return false
-	}
-	for i := range left {
-		if left[i] != right[i] {
+	for i := range a.Inputs {
+		left, right := a.Inputs[i], b.Inputs[i]
+		if left == nil || right == nil || left.SourceTXID == nil || right.SourceTXID == nil ||
+			*left.SourceTXID != *right.SourceTXID || left.SourceTxOutIndex != right.SourceTxOutIndex {
 			return false
 		}
 	}
 	return true
 }
 
-func outpoints(tx *transaction.Transaction) []string {
-	items := make([]string, 0, len(tx.Inputs))
-	for _, input := range tx.Inputs {
-		if input == nil || input.SourceTXID == nil {
-			return nil
-		}
-		items = append(items, fmt.Sprintf("%s:%d", input.SourceTXID, input.SourceTxOutIndex))
+func sameReissueTransaction(a, b *transaction.Transaction) bool {
+	if a == nil || b == nil || a.Version != b.Version || a.LockTime != b.LockTime ||
+		len(a.Inputs) != len(b.Inputs) || len(a.Outputs) != len(b.Outputs) || !sameOutpoints(a, b) {
+		return false
 	}
-	sort.Strings(items)
-	return items
+	for i := range a.Inputs {
+		if a.Inputs[i].SequenceNumber != b.Inputs[i].SequenceNumber {
+			return false
+		}
+	}
+	for i := range a.Outputs {
+		left, right := a.Outputs[i], b.Outputs[i]
+		if left == nil || right == nil || left.LockingScript == nil || right.LockingScript == nil ||
+			left.Satoshis != right.Satoshis || !left.LockingScript.Equals(right.LockingScript) {
+			return false
+		}
+	}
+	return true
 }

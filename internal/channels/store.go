@@ -12,9 +12,11 @@ import (
 )
 
 type Store struct {
-	mu      sync.RWMutex
-	dir     string
-	records map[string]*Record
+	mu           sync.RWMutex
+	dir          string
+	records      map[string]*Record
+	writeFailure func() error
+	syncFailure  func() error
 }
 
 func OpenStore(dataDir string) (*Store, error) {
@@ -70,6 +72,32 @@ func (s *Store) Get(channelID string) (*Record, bool) {
 	return cloneRecord(record), ok
 }
 
+func (s *Store) Snapshot() []*Record {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	records := make([]*Record, 0, len(s.records))
+	for _, record := range s.records {
+		records = append(records, cloneRecord(record))
+	}
+	return records
+}
+
+func (s *Store) Delete(channelID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.records[channelID]; !ok {
+		return nil
+	}
+	if err := os.Remove(filepath.Join(s.dir, channelID+".json")); err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("delete channel record: %w", err)
+	}
+	if err := s.syncDirectoryLocked(); err != nil {
+		return err
+	}
+	delete(s.records, channelID)
+	return nil
+}
+
 func (s *Store) Insert(record *Record) error {
 	if err := validateRecord(record); err != nil {
 		return err
@@ -109,6 +137,11 @@ func (s *Store) Update(channelID string, change func(*Record) error) (*Record, e
 }
 
 func (s *Store) writeLocked(record *Record) error {
+	if s.writeFailure != nil {
+		if err := s.writeFailure(); err != nil {
+			return fmt.Errorf("write channel record: %w", err)
+		}
+	}
 	raw, err := json.Marshal(record)
 	if err != nil {
 		return fmt.Errorf("encode channel record: %w", err)
@@ -138,7 +171,20 @@ func (s *Store) writeLocked(record *Record) error {
 	if err := os.Rename(tempName, finalName); err != nil {
 		return fmt.Errorf("commit channel record: %w", err)
 	}
-	dir, err := os.Open(s.dir)
+	return s.syncDirectoryLocked()
+}
+
+func (s *Store) syncDirectoryLocked() error {
+	if s.syncFailure != nil {
+		if err := s.syncFailure(); err != nil {
+			return fmt.Errorf("sync channel directory: %w", err)
+		}
+	}
+	return syncDirectory(s.dir)
+}
+
+func syncDirectory(path string) error {
+	dir, err := os.Open(path)
 	if err != nil {
 		return fmt.Errorf("open channel directory: %w", err)
 	}
@@ -169,7 +215,7 @@ func validateRecord(r *Record) error {
 	if len(r.DepositTxID) != 64 || r.DepositTxID != lowerHex(r.DepositTxID) || r.DepositValue == 0 || r.DepositValue > MaxSatoshis || r.Fee >= r.DepositValue {
 		return fmt.Errorf("invalid deposit terms")
 	}
-	if r.RefundLockTime == 0 || r.RefundLockTime >= 500_000_000 || r.CloseDueHeight >= r.RefundLockTime {
+	if r.RefundLockTime == 0 || r.RefundLockTime >= 500_000_000 || r.CloseDueHeight >= r.RefundLockTime || r.OpenedAt <= 0 {
 		return fmt.Errorf("invalid channel lock")
 	}
 	if err := validateTransactionSignatureHex(r.RefundSignature); err != nil {
@@ -211,6 +257,16 @@ func validateRecord(r *Record) error {
 	case StateActive, StateClosing, StateClosed:
 		if len(r.DepositBEEF) == 0 || len(r.ConfirmationBEEF) == 0 {
 			return fmt.Errorf("credited channel lacks its proof")
+		}
+	}
+	if len(r.DepositBEEF) != 0 {
+		if err := validatePersistedDeposit(r.DepositBEEF, r); err != nil {
+			return err
+		}
+	}
+	if len(r.ConfirmationBEEF) != 0 {
+		if err := validatePersistedDeposit(r.ConfirmationBEEF, r); err != nil {
+			return err
 		}
 	}
 	if r.LastSequence > 0 {

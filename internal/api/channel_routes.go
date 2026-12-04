@@ -9,14 +9,65 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"sync"
 
 	"github.com/BSVanon/Anvil/internal/channels"
 	"github.com/bsv-blockchain/go-bsv-middleware/pkg/middleware"
 )
 
 const maxChannelJSONBody int64 = 32 << 20
+const maxChannelJSONOverhead = 512
+
+type channelRouteState struct {
+	mu          sync.RWMutex
+	service     *channels.Service
+	authHandler http.Handler
+	mounted     bool
+}
+
+var channelRouteStates sync.Map
+
+func (s *Server) channelRouteState() *channelRouteState {
+	state, _ := channelRouteStates.LoadOrStore(s, &channelRouteState{})
+	return state.(*channelRouteState)
+}
+
+// SetChannels installs the optional channel service after NewServer has built
+// its shared BRC-31 middleware. It must be called before the server is used.
+func (s *Server) SetChannels(service *channels.Service) {
+	if service == nil {
+		return
+	}
+	state := s.channelRouteState()
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	state.service = service
+	if state.mounted || state.authHandler == nil {
+		return
+	}
+	s.mountChannelRoutesLocked(state)
+}
+
+func (s *Server) channelService() *channels.Service {
+	state := s.channelRouteState()
+	state.mu.RLock()
+	defer state.mu.RUnlock()
+	return state.service
+}
+
+func (s *Server) mountChannelRoutesLocked(state *channelRouteState) {
+	s.mux.HandleFunc("GET /.well-known/bsv-channel/v1/terms", s.openPublic(s.handleChannelTerms))
+	s.mux.Handle("/.well-known/bsv-channel/v1/open", state.authHandler)
+	s.mux.Handle("/.well-known/bsv-channel/v1/fund", state.authHandler)
+	s.mux.Handle("/.well-known/bsv-channel/v1/reissue", state.authHandler)
+	s.mux.Handle("/.well-known/bsv-channel/v1/status/", state.authHandler)
+	state.mounted = true
+}
 
 func init() {
+	brc31BodyRoutes["POST /.well-known/bsv-channel/v1/open"] = brc31JSONRoute(maxBRC31DefaultBody)
+	brc31BodyRoutes["POST /.well-known/bsv-channel/v1/fund"] = brc31JSONRoute(maxChannelJSONBody)
+	brc31BodyRoutes["POST /.well-known/bsv-channel/v1/reissue"] = brc31JSONRoute(maxChannelJSONBody)
 	brc31BodyRoutes["GET /.well-known/bsv-channel/v1/status/{channelId}"] = brc31JSONRoute(maxBRC31DefaultBody)
 }
 
@@ -32,38 +83,47 @@ type channelReissueRequest struct {
 }
 
 func (s *Server) registerChannelPublicRoutes() {
-	if s.channels == nil {
-		return
-	}
-	s.mux.HandleFunc("GET /.well-known/bsv-channel/v1/terms", s.openPublic(s.handleChannelTerms))
-	s.mux.HandleFunc("POST /.well-known/bsv-channel/v1/open", s.openPublic(s.handleChannelOpen))
-	s.mux.HandleFunc("POST /.well-known/bsv-channel/v1/fund", s.openPublic(s.handleChannelFund))
-	s.mux.HandleFunc("POST /.well-known/bsv-channel/v1/reissue", s.openPublic(s.handleChannelReissue))
+	s.channelRouteState()
 }
 
 func (s *Server) registerChannelStatusRoute(sub *http.ServeMux) {
 	// Keep the authenticated route inventory stable even when channels are
 	// disabled. mountChannelStatusRoute controls whether it is externally
 	// reachable, so the nil service cannot reach the handler.
+	s.registerBRC31Route(sub, "POST /.well-known/bsv-channel/v1/open", http.HandlerFunc(s.handleChannelOpen))
+	s.registerBRC31Route(sub, "POST /.well-known/bsv-channel/v1/fund", http.HandlerFunc(s.handleChannelFund))
+	s.registerBRC31Route(sub, "POST /.well-known/bsv-channel/v1/reissue", http.HandlerFunc(s.handleChannelReissue))
 	s.registerBRC31Route(sub, "GET /.well-known/bsv-channel/v1/status/{channelId}", http.HandlerFunc(s.handleChannelStatus))
 }
 
 func (s *Server) mountChannelStatusRoute(wrapped http.Handler) {
-	if s.channels != nil {
-		s.mux.Handle("/.well-known/bsv-channel/v1/status/", wrapped)
+	state := s.channelRouteState()
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	state.authHandler = wrapped
+	if state.service != nil && !state.mounted {
+		s.mountChannelRoutesLocked(state)
 	}
 }
 
 func (s *Server) handleChannelTerms(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, s.channels.Terms())
+	writeJSON(w, http.StatusOK, s.channelService().Terms())
 }
 
 func (s *Server) handleChannelOpen(w http.ResponseWriter, r *http.Request) {
 	var request channels.OpenRequest
-	if !decodeChannelJSON(w, r, &request) {
+	if !decodeChannelJSON(w, r, &request, maxBRC31DefaultBody) {
 		return
 	}
-	response, err := s.channels.Open(r.Context(), request)
+	caller, ok := channelCaller(w, r)
+	if !ok {
+		return
+	}
+	if request.PayerIdentityKey != caller {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": channels.CodeUnknownChannel})
+		return
+	}
+	response, err := s.channelService().Open(r.Context(), request)
 	if err != nil {
 		s.writeChannelError(w, err)
 		return
@@ -73,7 +133,21 @@ func (s *Server) handleChannelOpen(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleChannelFund(w http.ResponseWriter, r *http.Request) {
 	var request channelFundRequest
-	if !decodeChannelJSON(w, r, &request) {
+	service := s.channelService()
+	maxEncoded := base64.StdEncoding.EncodedLen(service.MaxBEEFBytes())
+	if !decodeChannelJSON(w, r, &request, int64(maxEncoded+maxChannelJSONOverhead)) {
+		return
+	}
+	caller, ok := channelCaller(w, r)
+	if !ok {
+		return
+	}
+	if err := service.Authorize(request.ChannelID, caller); err != nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": channels.CodeUnknownChannel})
+		return
+	}
+	if len(request.DepositBEEF) > maxEncoded {
+		s.writeChannelError(w, &channels.Error{Code: channels.CodeTooLarge})
 		return
 	}
 	beef, err := base64.StdEncoding.DecodeString(request.DepositBEEF)
@@ -81,7 +155,7 @@ func (s *Server) handleChannelFund(w http.ResponseWriter, r *http.Request) {
 		s.writeChannelError(w, &channels.Error{Code: channels.CodeMalformed})
 		return
 	}
-	response, err := s.channels.Fund(r.Context(), request.ChannelID, beef)
+	response, err := service.Fund(r.Context(), request.ChannelID, beef)
 	if err != nil {
 		s.writeChannelError(w, err)
 		return
@@ -91,7 +165,21 @@ func (s *Server) handleChannelFund(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleChannelReissue(w http.ResponseWriter, r *http.Request) {
 	var request channelReissueRequest
-	if !decodeChannelJSON(w, r, &request) {
+	service := s.channelService()
+	maxEncoded := base64.StdEncoding.EncodedLen(service.MaxBEEFBytes())
+	if !decodeChannelJSON(w, r, &request, int64(maxEncoded+maxChannelJSONOverhead)) {
+		return
+	}
+	caller, ok := channelCaller(w, r)
+	if !ok {
+		return
+	}
+	if err := service.Authorize(request.ChannelID, caller); err != nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": channels.CodeUnknownChannel})
+		return
+	}
+	if len(request.DepositBEEF) > maxEncoded {
+		s.writeChannelError(w, &channels.Error{Code: channels.CodeTooLarge})
 		return
 	}
 	beef, err := base64.StdEncoding.DecodeString(request.DepositBEEF)
@@ -99,7 +187,7 @@ func (s *Server) handleChannelReissue(w http.ResponseWriter, r *http.Request) {
 		s.writeChannelError(w, &channels.Error{Code: channels.CodeMalformed})
 		return
 	}
-	response, err := s.channels.Reissue(r.Context(), request.ChannelID, beef, request.DepositVout)
+	response, err := service.Reissue(r.Context(), request.ChannelID, beef, request.DepositVout)
 	if err != nil {
 		s.writeChannelError(w, err)
 		return
@@ -108,12 +196,11 @@ func (s *Server) handleChannelReissue(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleChannelStatus(w http.ResponseWriter, r *http.Request) {
-	identity, err := middleware.ShouldGetAuthenticatedIdentity(r.Context())
-	if err != nil || identity == nil {
-		writeCodedError(w, http.StatusUnauthorized, "ERR_BRC31_REQUIRED", "BRC-31 authentication is required.")
+	caller, ok := channelCaller(w, r)
+	if !ok {
 		return
 	}
-	status, err := s.channels.StatusFor(r.Context(), r.PathValue("channelId"), hex.EncodeToString(identity.Compressed()))
+	status, err := s.channelService().StatusFor(r.Context(), r.PathValue("channelId"), caller)
 	if err != nil {
 		if channels.ErrorCode(err) == channels.CodeUnknownChannel {
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": channels.CodeUnknownChannel})
@@ -125,14 +212,27 @@ func (s *Server) handleChannelStatus(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, status)
 }
 
-func decodeChannelJSON(w http.ResponseWriter, r *http.Request, target any) bool {
+func channelCaller(w http.ResponseWriter, r *http.Request) (string, bool) {
+	identity, err := middleware.ShouldGetAuthenticatedIdentity(r.Context())
+	if err != nil || identity == nil {
+		writeCodedError(w, http.StatusUnauthorized, "ERR_BRC31_REQUIRED", "BRC-31 authentication is required.")
+		return "", false
+	}
+	return hex.EncodeToString(identity.Compressed()), true
+}
+
+func decodeChannelJSON(w http.ResponseWriter, r *http.Request, target any, maxBody int64) bool {
 	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || mediaType != "application/json" {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": channels.CodeMalformed})
 		return false
 	}
-	raw, err := io.ReadAll(io.LimitReader(r.Body, maxChannelJSONBody+1))
-	if err != nil || int64(len(raw)) > maxChannelJSONBody || len(bytes.TrimSpace(raw)) == 0 {
+	raw, err := io.ReadAll(io.LimitReader(r.Body, maxBody+1))
+	if err != nil || int64(len(raw)) > maxBody {
+		writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": channels.CodeTooLarge})
+		return false
+	}
+	if len(bytes.TrimSpace(raw)) == 0 {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": channels.CodeMalformed})
 		return false
 	}
@@ -150,18 +250,42 @@ func decodeChannelJSON(w http.ResponseWriter, r *http.Request, target any) bool 
 }
 
 func (s *Server) writeChannelError(w http.ResponseWriter, err error) {
-	code := channels.ErrorCode(err)
-	status := http.StatusInternalServerError
-	switch code {
-	case channels.CodeMalformed, channels.CodeDoublePayment, channels.CodeTermsViolation:
-		status = http.StatusBadRequest
-	case channels.CodeExists, channels.CodeStale, channels.CodeNothingToClose, channels.CodeReissueRefused:
-		status = http.StatusConflict
-	case channels.CodeUnknownChannel, channels.CodeNotCredited, channels.CodeClosed, channels.CodeExceedsDeposit,
-		channels.CodeInsufficientPayment, channels.CodeBadSignature:
-		status = http.StatusPaymentRequired
+	switch channels.ErrorCode(err) {
+	case channels.CodeDoublePayment:
+		writeChannelCode(w, http.StatusBadRequest, channels.CodeDoublePayment)
+	case channels.CodeTermsViolation:
+		writeChannelCode(w, http.StatusBadRequest, channels.CodeTermsViolation)
+	case channels.CodeExists:
+		writeChannelCode(w, http.StatusConflict, channels.CodeExists)
+	case channels.CodeStale:
+		writeChannelCode(w, http.StatusConflict, channels.CodeStale)
+	case channels.CodeNothingToClose:
+		writeChannelCode(w, http.StatusConflict, channels.CodeNothingToClose)
+	case channels.CodeReissueRefused:
+		writeChannelCode(w, http.StatusConflict, channels.CodeReissueRefused)
+	case channels.CodeUnknownChannel:
+		writeChannelCode(w, http.StatusPaymentRequired, channels.CodeUnknownChannel)
+	case channels.CodeNotCredited:
+		writeChannelCode(w, http.StatusPaymentRequired, channels.CodeNotCredited)
+	case channels.CodeClosed:
+		writeChannelCode(w, http.StatusPaymentRequired, channels.CodeClosed)
+	case channels.CodeExceedsDeposit:
+		writeChannelCode(w, http.StatusPaymentRequired, channels.CodeExceedsDeposit)
+	case channels.CodeInsufficientPayment:
+		writeChannelCode(w, http.StatusPaymentRequired, channels.CodeInsufficientPayment)
+	case channels.CodeBadSignature:
+		writeChannelCode(w, http.StatusPaymentRequired, channels.CodeBadSignature)
+	case channels.CodeTooMany:
+		writeChannelCode(w, http.StatusTooManyRequests, channels.CodeTooMany)
+	case channels.CodeTooLarge:
+		writeChannelCode(w, http.StatusRequestEntityTooLarge, channels.CodeTooLarge)
+	case channels.CodeUnavailable:
+		writeChannelCode(w, http.StatusServiceUnavailable, channels.CodeUnavailable)
 	default:
-		code = channels.CodeMalformed
+		writeChannelCode(w, http.StatusBadRequest, channels.CodeMalformed)
 	}
+}
+
+func writeChannelCode(w http.ResponseWriter, status int, code string) {
 	writeJSON(w, status, map[string]string{"error": code})
 }

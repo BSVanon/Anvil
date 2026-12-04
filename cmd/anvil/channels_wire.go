@@ -22,6 +22,9 @@ func (rt *nodeRuntime) openChannels() (*channels.Service, error) {
 	return channels.NewService(context.Background(), channels.Config{
 		Enabled: true, CloseMarginBlocks: uint32(settings.CloseMarginBlocks),
 		DefaultLockBlocks: uint32(settings.DefaultLockBlocks), MaxLockBlocks: uint32(settings.MaxLockBlocks),
-		MinFeeSatoshis: uint64(settings.MinFeeSatoshis),
+		MinFeeSatoshis: uint64(settings.MinFeeSatoshis), MinOutputSatoshis: uint64(settings.MinOutputSatoshis),
+		MaxPendingPerPayer: settings.MaxPendingPerPayer,
+		MaxPending:         settings.MaxPending, MaxChannels: settings.MaxChannels,
+		OpenExpirySeconds: int64(settings.OpenExpirySeconds), MaxBEEFBytes: settings.MaxBEEFBytes,
 	}, store, rt.verifierWallet, rt.headerStore, rt.proofFetcher)
 }

@@ -11,7 +11,10 @@ func (s *Service) AcceptUpdate(ctx context.Context, update Update) (*Record, err
 	if len(update.ChannelID) != 64 || update.ChannelID != lowerHex(update.ChannelID) {
 		return nil, coded(CodeMalformed, errors.New("invalid channelId"))
 	}
-	record, err := s.Credit(ctx, update.ChannelID)
+	lock := s.channelLock(update.ChannelID)
+	lock.Lock()
+	defer lock.Unlock()
+	record, err := s.creditLocked(ctx, update.ChannelID)
 	if err != nil {
 		return nil, err
 	}
@@ -20,6 +23,10 @@ func (s *Service) AcceptUpdate(ctx context.Context, update Update) (*Record, err
 	}
 	if update.Amount > record.DepositValue-record.Fee {
 		return nil, coded(CodeExceedsDeposit, errors.New("amount exceeds deposit"))
+	}
+	payerChange := record.DepositValue - record.Fee - update.Amount
+	if update.Amount < s.config.MinOutputSatoshis || (payerChange != 0 && payerChange < s.config.MinOutputSatoshis) {
+		return nil, coded(CodeTermsViolation, errors.New("split output is below the configured minimum"))
 	}
 	if update.Sequence <= record.LastSequence || update.Amount <= record.LastAmount {
 		return nil, coded(CodeStale, errors.New("sequence and amount must both increase"))
@@ -31,12 +38,29 @@ func (s *Service) AcceptUpdate(ctx context.Context, update Update) (*Record, err
 	if err := verifyUpdateSignature(record, update.Amount, signature); err != nil {
 		return nil, coded(CodeBadSignature, err)
 	}
+	if s.beforeUpdateCommit != nil {
+		s.beforeUpdateCommit()
+	}
+	valid, err := s.recheckRecordProof(ctx, record)
+	if err != nil {
+		return nil, coded(CodeUnavailable, err)
+	}
+	if !valid {
+		if err := s.deactivate(update.ChannelID, record); err != nil {
+			return nil, coded(CodeUnavailable, err)
+		}
+		return nil, coded(CodeNotCredited, errors.New("deposit proof left the node header chain"))
+	}
 	return s.store.Update(update.ChannelID, func(next *Record) error {
 		if next.State != StateActive {
 			return coded(CodeNotCredited, errors.New("channel is not active"))
 		}
 		if update.Amount > next.DepositValue-next.Fee {
 			return coded(CodeExceedsDeposit, errors.New("amount exceeds deposit"))
+		}
+		payerChange := next.DepositValue - next.Fee - update.Amount
+		if update.Amount < s.config.MinOutputSatoshis || (payerChange != 0 && payerChange < s.config.MinOutputSatoshis) {
+			return coded(CodeTermsViolation, errors.New("split output is below the configured minimum"))
 		}
 		if update.Sequence <= next.LastSequence || update.Amount <= next.LastAmount {
 			return coded(CodeStale, errors.New("sequence and amount must both increase"))
@@ -95,12 +119,10 @@ func (s *Service) StatusFor(ctx context.Context, channelID, payerIdentity string
 	if record.State == StateAwaitingConfirmation || record.State == StateActive {
 		if refreshed, err := s.Credit(ctx, channelID); err == nil {
 			record = refreshed
+		} else if ErrorCode(err) == CodeUnavailable {
+			return nil, err
 		} else if current, exists := s.store.Get(channelID); exists {
 			record = current
-			if ErrorCode(err) == CodeNotCredited && record.State == StateActive {
-				record.State = StateAwaitingConfirmation
-				record.ConfirmationBEEF = nil
-			}
 		}
 	}
 	credited := uint64(0)

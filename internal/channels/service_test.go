@@ -17,10 +17,15 @@ import (
 	"github.com/bsv-blockchain/go-sdk/wallet"
 )
 
-type testChain struct{ height uint32 }
+type testChain struct {
+	height uint32
+	reject bool
+	roots  map[uint32]chainhash.Hash
+}
 
-func (c *testChain) IsValidRootForHeight(context.Context, *chainhash.Hash, uint32) (bool, error) {
-	return true, nil
+func (c *testChain) IsValidRootForHeight(_ context.Context, root *chainhash.Hash, height uint32) (bool, error) {
+	want, ok := c.roots[height]
+	return !c.reject && ok && root != nil && want == *root, nil
 }
 func (c *testChain) CurrentHeight(context.Context) (uint32, error) { return c.height, nil }
 
@@ -96,7 +101,8 @@ func newChannelFixture(t *testing.T, version uint32) *channelFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	chain := &testChain{height: 100}
+	fundingRoot, depositRoot := funding.TxID(), deposit.TxID()
+	chain := &testChain{height: 100, roots: map[uint32]chainhash.Hash{50: *fundingRoot, 90: *depositRoot}}
 	proofs := &testProofs{status: &internals.TxStatusResult{Found: true}, beef: proofBEEF}
 	service, err := NewService(ctx, Config{Enabled: true, CloseMarginBlocks: 10, DefaultLockBlocks: 50, MaxLockBlocks: 100, MinFeeSatoshis: 10}, store, nodeWallet, chain, proofs)
 	if err != nil {

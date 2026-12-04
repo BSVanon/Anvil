@@ -1,6 +1,7 @@
 package channels
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -16,7 +17,7 @@ func validStoredRecord(t *testing.T) *Record {
 		ChannelID: strings.Repeat("01", 32), PayerIdentityKey: payer.PubKey().ToDERHex(),
 		PayerKey: payer.PubKey().ToDERHex(), NodeKey: node.PubKey().ToDERHex(),
 		DepositTxID: strings.Repeat("02", 32), DepositValue: 1000, Fee: 10,
-		RefundLockTime: 1000, State: StateOpened, CloseDueHeight: 900,
+		RefundLockTime: 1000, State: StateOpened, CloseDueHeight: 900, OpenedAt: 1,
 	}
 	refund, _ := refundFor(record)
 	digest, _ := SignatureHashFor(refund)
@@ -90,5 +91,33 @@ func TestDurableRecordHasNoPrivateKeyField(t *testing.T) {
 				t.Fatalf("durable record exposes %q in field %s", forbidden, typeOf.Field(i).Name)
 			}
 		}
+	}
+}
+
+func TestDeleteRetriesDirectorySyncAfterAmbiguousFailure(t *testing.T) {
+	store, err := OpenStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	record := validStoredRecord(t)
+	if err := store.Insert(record); err != nil {
+		t.Fatal(err)
+	}
+	fail := true
+	store.syncFailure = func() error {
+		if fail {
+			fail = false
+			return errors.New("injected sync failure")
+		}
+		return nil
+	}
+	if err := store.Delete(record.ChannelID); err == nil {
+		t.Fatal("first delete did not report the sync failure")
+	}
+	if err := store.Delete(record.ChannelID); err != nil {
+		t.Fatalf("retry delete: %v", err)
+	}
+	if _, exists := store.Get(record.ChannelID); exists {
+		t.Fatal("retried durable delete remains in memory")
 	}
 }

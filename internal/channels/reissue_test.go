@@ -1,45 +1,28 @@
 package channels
 
 import (
+	"crypto/ecdsa"
+	"crypto/rand"
 	"encoding/hex"
+	"math/big"
 	"testing"
 
+	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 	"github.com/bsv-blockchain/go-sdk/script"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 	sighash "github.com/bsv-blockchain/go-sdk/transaction/sighash"
-	"github.com/bsv-blockchain/go-sdk/transaction/template/p2pkh"
 )
 
 func TestConfirmedTwinGetsReissuedRefundAgainstNewTxid(t *testing.T) {
 	f := newChannelFixture(t, 1)
 	f.fund()
-	record, _ := f.store.Get(f.channelID)
-	payer, _ := hex.DecodeString(record.PayerKey)
-	node, _ := hex.DecodeString(record.NodeKey)
-	channelScript, _ := ChannelScript(payer, node)
-	funder := fixedKey(23)
-	funderScript, _ := P2PKHScript(funder.PubKey().Compressed())
-	flag := sighash.AllForkID
-	template, _ := p2pkh.Unlock(funder, &flag)
-	twin := transaction.NewTransaction()
-	twin.Version = 1
-	twin.AddInputFromTx(f.deposit.Inputs[0].SourceTransaction, 0, template)
-	twin.AddOutput(&transaction.TransactionOutput{Satoshis: 1, LockingScript: funderScript})
-	twin.AddOutput(&transaction.TransactionOutput{Satoshis: record.DepositValue, LockingScript: channelScript})
-	if err := twin.Sign(); err != nil {
-		t.Fatal(err)
-	}
-	setProof(twin, 91)
-	twinBEEF, err := twin.AtomicBEEF(false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	response, err := f.service.Reissue(f.ctx, f.channelID, twinBEEF, 1)
+	twin, twinBEEF := resignedDeposit(t, f, nil)
+	response, err := f.service.Reissue(f.ctx, f.channelID, twinBEEF, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	updated, _ := f.store.Get(f.channelID)
-	if updated.State != StateActive || updated.DepositTxID != twin.TxID().String() || updated.DepositVout != 1 || response.RefundSig != updated.RefundSignature {
+	if updated.State != StateActive || updated.DepositTxID != twin.TxID().String() || updated.DepositVout != 0 || response.RefundSig != updated.RefundSignature {
 		t.Fatalf("reissued channel = %+v", updated)
 	}
 	refund, err := refundFor(updated)
@@ -52,6 +35,60 @@ func TestConfirmedTwinGetsReissuedRefundAgainstNewTxid(t *testing.T) {
 	if err := verifyTransactionSignature(signature, digest, nodeKey); err != nil {
 		t.Fatalf("reissued refund does not spend confirmed twin: %v", err)
 	}
+}
+
+func TestReissueRefusesChangedOutput(t *testing.T) {
+	f := newChannelFixture(t, 1)
+	f.fund()
+	_, twinBEEF := resignedDeposit(t, f, func(tx *transaction.Transaction) {
+		tx.AddOutput(&transaction.TransactionOutput{Satoshis: 1, LockingScript: scriptBytes(0x51)})
+	})
+	if _, err := f.service.Reissue(f.ctx, f.channelID, twinBEEF, 0); ErrorCode(err) != CodeReissueRefused {
+		t.Fatalf("changed-output reissue = %v", err)
+	}
+	record, _ := f.store.Get(f.channelID)
+	if record.DepositTxID != f.deposit.TxID().String() || record.State != StateAwaitingConfirmation {
+		t.Fatal("changed-output refusal changed the channel")
+	}
+}
+
+func resignedDeposit(t *testing.T, f *channelFixture, mutate func(*transaction.Transaction)) (*transaction.Transaction, []byte) {
+	t.Helper()
+	twin := f.deposit.Clone()
+	twin.MerklePath = nil
+	if mutate != nil {
+		mutate(twin)
+	}
+	digest, err := twin.CalcInputSignatureHash(0, sighash.AllForkID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	funder := fixedKey(23)
+	r, s, err := ecdsa.Sign(rand.Reader, (*ecdsa.PrivateKey)(funder), digest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	halfOrder := new(big.Int).Rsh(new(big.Int).Set(funder.Curve.Params().N), 1)
+	if s.Cmp(halfOrder) > 0 {
+		s.Sub(funder.Curve.Params().N, s)
+	}
+	der, err := (&ec.Signature{R: r, S: s}).ToDER()
+	if err != nil {
+		t.Fatal(err)
+	}
+	signature := append(der, byte(sighash.AllForkID))
+	pub := funder.PubKey().Compressed()
+	unlock := append([]byte{byte(len(signature))}, signature...)
+	unlock = append(unlock, byte(len(pub)))
+	unlock = append(unlock, pub...)
+	twin.Inputs[0].UnlockingScript = script.NewFromBytes(unlock)
+	setProof(twin, 91)
+	f.chain.roots[91] = *twin.TxID()
+	beef, err := twin.AtomicBEEF(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return twin, beef
 }
 
 func TestReissueRefusesDifferentInputSet(t *testing.T) {

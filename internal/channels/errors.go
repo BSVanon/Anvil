@@ -19,6 +19,9 @@ const (
 	CodeBadSignature        = "bad-signature"
 	CodeNothingToClose      = "nothing-to-close"
 	CodeReissueRefused      = "reissue-refused"
+	CodeTooMany             = "too-many-channels"
+	CodeTooLarge            = "beef-too-large"
+	CodeUnavailable         = "temporarily-unavailable"
 )
 
 type Error struct {

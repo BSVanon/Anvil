@@ -1,0 +1,103 @@
+package channels
+
+import (
+	"context"
+	"errors"
+	"fmt"
+)
+
+const (
+	defaultMaxPendingPerPayer = 4
+	defaultMaxPending         = 1000
+	defaultMaxChannels        = 10000
+	defaultOpenExpirySeconds  = 3600
+	defaultMaxBEEFBytes       = 1 << 20
+)
+
+func (c Config) withAdmissionDefaults() Config {
+	if c.MinOutputSatoshis == 0 {
+		c.MinOutputSatoshis = 1
+	}
+	if c.MaxPendingPerPayer == 0 {
+		c.MaxPendingPerPayer = defaultMaxPendingPerPayer
+	}
+	if c.MaxPending == 0 {
+		c.MaxPending = defaultMaxPending
+	}
+	if c.MaxChannels == 0 {
+		c.MaxChannels = defaultMaxChannels
+	}
+	if c.OpenExpirySeconds == 0 {
+		c.OpenExpirySeconds = defaultOpenExpirySeconds
+	}
+	if c.MaxBEEFBytes == 0 {
+		c.MaxBEEFBytes = defaultMaxBEEFBytes
+	}
+	return c
+}
+
+func (s *Service) MaxBEEFBytes() int { return s.config.MaxBEEFBytes }
+
+func (s *Service) Authorize(channelID, payerIdentity string) error {
+	record, ok := s.store.Get(channelID)
+	if !ok || record.PayerIdentityKey != payerIdentity {
+		return coded(CodeUnknownChannel, errors.New("channel not found"))
+	}
+	return nil
+}
+
+func (s *Service) pruneExpired(ctx context.Context) error {
+	tip, err := s.chain.CurrentHeight(ctx)
+	if err != nil {
+		return fmt.Errorf("read header tip for channel expiry: %w", err)
+	}
+	now := s.now().Unix()
+	for _, record := range s.store.Snapshot() {
+		if s.beforePruneLock != nil {
+			s.beforePruneLock(record)
+		}
+		lock := s.channelLock(record.ChannelID)
+		lock.Lock()
+		current, exists := s.store.Get(record.ChannelID)
+		if !exists {
+			lock.Unlock()
+			continue
+		}
+		expiredOpen := current.State == StateOpened && now-current.OpenedAt >= s.config.OpenExpirySeconds
+		expiredFund := current.State == StateAwaitingConfirmation && tip >= current.RefundLockTime
+		if expiredOpen || expiredFund {
+			if err := s.store.Delete(current.ChannelID); err != nil {
+				lock.Unlock()
+				return fmt.Errorf("delete expired channel %s: %w", current.ChannelID, err)
+			}
+		}
+		lock.Unlock()
+	}
+	return nil
+}
+
+func (s *Service) checkOpenAdmission(payerIdentity string) error {
+	pending, pendingForPayer, nonTerminal := 0, 0, 0
+	for _, record := range s.store.Snapshot() {
+		if record.State != StateClosed && record.State != StateRefunded {
+			nonTerminal++
+		}
+		if record.State == StateOpened || record.State == StateAwaitingConfirmation {
+			pending++
+			if record.PayerIdentityKey == payerIdentity {
+				pendingForPayer++
+			}
+		}
+	}
+	if pendingForPayer >= s.config.MaxPendingPerPayer || pending >= s.config.MaxPending || nonTerminal >= s.config.MaxChannels {
+		return coded(CodeTooMany, errors.New("channel admission limit reached"))
+	}
+	return nil
+}
+
+func (s *Service) checkBEEFSize(beef []byte) error {
+	if len(beef) > s.config.MaxBEEFBytes {
+		return coded(CodeTooLarge, errors.New("BEEF exceeds channel limit"))
+	}
+	return nil
+}
