@@ -150,6 +150,21 @@ the defaults a new queue gets and the ceilings an owner may lower them to.
 | `capbox.box_max_bytes` | `16777216` (16 MiB) | restart | Body bytes one queue may hold. The messagebox pair quota (`messaging.max_pair_bytes`) also applies. Valid range: 1 MiB through 1 TiB. |
 | `capbox.default_message_box` | `queue` | restart | The message box a queue delivers to unless its owner picks another. At most 128 bytes of UTF-8 with no control characters. |
 
+Claim pools use the same `[capbox]` table and the same `capbox.enabled` switch.
+Their limits:
+
+| Key | Default | Applies | Notes |
+|---|---|---|---|
+| `capbox.pools_per_owner` | `16` | restart | Pools one owner may hold. Valid range: `1` through `1000`. |
+| `capbox.pool_max_items` | `1000` | restart | Single-use items one pool may hold. Valid range: `1` through `100000`. |
+| `capbox.pool_max_item_bytes` | `16384` (16 KiB) | restart | Bytes in one item or fallback. Valid range: `1` through `1048576`. |
+| `capbox.pool_claims_per_minute` | `120` | restart | Claims per minute one pool serves, whoever claims. Valid range: `1` through `6000`. |
+| `capbox.pool_claims_per_ip_per_minute` | `30` | restart | Claims per minute one client address may make across all pools. The address is held in memory only. An IPv4 address counts alone; an IPv6 address counts with the rest of its /64. Behind a reverse proxy, set `api.trust_proxy` so claims are counted per real client; without it every claim shares one address. Valid range: `1` through `6000`. |
+| `capbox.pool_owner_max_bytes` | `67108864` (64 MiB) | restart | Bytes one owner's pools hold, items and fallbacks together. A publish or fallback that would pass it is refused whole with `ERR_POOL_FULL`. Lowering it refuses new publishes; stored items stay. Valid range: `1048576` through `1099511627776`. |
+| `capbox.pool_max_store_bytes` | `1073741824` (1 GiB) | restart | Bytes all pools on the node hold. A publish or fallback that would pass it is refused whole with `ERR_POOL_STORE_FULL` (HTTP 429). Lowering it refuses new publishes; stored items stay. Valid range: `1048576` through `4398046511104`. |
+
+See [claim-pools.md](claim-pools.md) for the routes.
+
 Queue sends are stored in the messagebox store, so `messaging.ttl_seconds` and
 the node-wide messagebox quotas apply to them as well.
 

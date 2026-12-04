@@ -354,6 +354,17 @@ warn_at_percent = 80
 # box_max_messages = 1000           # messages one queue may hold
 # box_max_bytes = 16777216          # body bytes one queue may hold (16 MiB)
 # default_message_box = "queue"     # message box a queue delivers to unless the owner picks one
+# Claim pools share this table and its enabled switch: an owner publishes opaque
+# items to a pool, and others claim them with POST /pool/<id>/claim. A claim
+# that presents a capability of one of the owner's queues takes one single-use
+# item; every other claim gets the pool's reusable fallback.
+# pools_per_owner = 16              # pools one owner may hold (1..1000)
+# pool_max_items = 1000             # single-use items one pool may hold (1..100000)
+# pool_max_item_bytes = 16384       # bytes in one item or fallback (1..1048576)
+# pool_claims_per_minute = 120      # claims per minute one pool serves (1..6000)
+# pool_claims_per_ip_per_minute = 30 # claims per minute one client address may make (1..6000)
+# pool_owner_max_bytes = 67108864   # bytes one owner's pools hold, items and fallbacks together (1048576..2^40)
+# pool_max_store_bytes = 1073741824 # bytes all pools on this node hold (1048576..2^42)
 
 # Version tracking for /content: the BRC-159 token chains that start at a set
 # of origins, followed so /content/<origin>?seq=N serves an origin's spend

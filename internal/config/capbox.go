@@ -32,13 +32,27 @@ type CapboxConfig struct {
 	// DefaultMessageBox is the message box a queue delivers to unless its
 	// owner picks another. Default "queue".
 	DefaultMessageBox string `toml:"default_message_box"`
+	// Claim pool limits (capbox_pool.go).
+	PoolsPerOwner            int `toml:"pools_per_owner"`
+	PoolMaxItems             int `toml:"pool_max_items"`
+	PoolMaxItemBytes         int `toml:"pool_max_item_bytes"`
+	PoolClaimsPerMinute      int `toml:"pool_claims_per_minute"`
+	PoolClaimsPerIPPerMinute int `toml:"pool_claims_per_ip_per_minute"`
+	// PoolOwnerMaxBytes bounds the bytes one owner's pools hold, items and
+	// fallbacks together. Default 64 MiB.
+	PoolOwnerMaxBytes int64 `toml:"pool_owner_max_bytes"`
+	// PoolMaxStoreBytes bounds the bytes all pools on the node hold.
+	// Default 1 GiB.
+	PoolMaxStoreBytes int64 `toml:"pool_max_store_bytes"`
 }
 
 func defaultCapboxConfig() CapboxConfig {
-	return CapboxConfig{
+	c := CapboxConfig{
 		Enabled: true, RotationGraceSeconds: 600, MaxBoxesPerOwner: 32, OwnerMaxBytes: 64 << 20,
 		BoxRatePerMinute: 60, BoxMaxMessages: 1000, BoxMaxBytes: 16 << 20, DefaultMessageBox: "queue",
 	}
+	defaultCapboxPool(&c)
+	return c
 }
 
 func finalizeCapbox(c *CapboxConfig) error {
@@ -61,6 +75,7 @@ func finalizeCapbox(c *CapboxConfig) error {
 		{"box_max_messages", int64(c.BoxMaxMessages), 1, 1000000},
 		{"box_max_bytes", c.BoxMaxBytes, 1 << 20, 1 << 40},
 	}
+	checks = append(checks, capboxPoolChecks(c)...)
 	for _, check := range checks {
 		if check.value < check.min || check.value > check.max {
 			return fmt.Errorf("capbox.%s must be from %d through %d, got %d", check.key, check.min, check.max, check.value)

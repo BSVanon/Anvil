@@ -90,6 +90,12 @@ var brc31BodyRoutes = map[string]brc31BodyRoute{
 	"POST /queues/revoke":                 brc31JSONRoute(maxQueueOwnerBody),
 	"POST /queues/list":                   brc31JSONRoute(maxQueueOwnerBody),
 	"POST /queues/options":                brc31JSONRoute(maxQueueOwnerBody),
+	"POST /pools/create":                  brc31JSONRoute(maxPoolSmallBody),
+	"POST /pools/publish":                 brc31JSONRoute(maxPoolOwnerBody),
+	"POST /pools/list":                    brc31JSONRoute(maxPoolSmallBody),
+	"POST /pools/remove":                  brc31JSONRoute(maxPoolSmallBody),
+	"POST /pools/delete":                  brc31JSONRoute(maxPoolSmallBody),
+	"POST /pools/fallback":                brc31JSONRoute(maxPoolOwnerBody),
 }
 
 func brc31RouteFor(mux *http.ServeMux, r *http.Request) brc31BodyRoute {

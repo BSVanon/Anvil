@@ -131,6 +131,8 @@ func (s *Server) routes() {
 	}
 	// Capability queue sends: public, the secret in a header (queue_send.go).
 	s.registerQueueSendRoutes()
+	// Claim pool claims: public, an optional queue capability (pool_claim.go).
+	s.registerPoolClaimRoutes()
 }
 
 // openRead wraps a handler with CORS, rate limiting, token gating, and x402

@@ -1,14 +1,17 @@
 package capbox
 
 import (
+	"math"
 	"sync"
 	"time"
 )
 
-// rateLimiter is a token bucket per box, in memory. A box's bucket holds up
-// to its rate per minute and refills at that rate. Only boxes that passed the
-// secret check get a bucket, so the set is bounded by the boxes that exist;
-// idle buckets are swept.
+// rateLimiter is a token bucket per key, in memory. A key's bucket holds up
+// to its rate per minute and refills at that rate. Queue sends key it by box
+// (only boxes that passed the secret check get a bucket). Claims key it by
+// pool and by client address, and a key is created before the pool is known to
+// exist, so the set grows with the keys presented, like the messagebox
+// limiter's. Idle buckets are swept.
 type rateLimiter struct {
 	mu        sync.Mutex
 	now       func() time.Time
@@ -27,6 +30,13 @@ func newRateLimiter(now func() time.Time) *rateLimiter {
 
 // allow takes one token from id's bucket.
 func (l *rateLimiter) allow(id string, perMinute int) bool {
+	ok, _ := l.take(id, perMinute)
+	return ok
+}
+
+// take takes one token from id's bucket. When there is none it reports the
+// whole seconds until the next one at the configured rate, at least 1.
+func (l *rateLimiter) take(id string, perMinute int) (bool, time.Duration) {
 	if perMinute < 1 {
 		perMinute = 1
 	}
@@ -48,10 +58,14 @@ func (l *rateLimiter) allow(id string, perMinute int) bool {
 	}
 	b.last = now
 	if b.tokens < 1 {
-		return false
+		wait := math.Ceil((1 - b.tokens) * 60 / capacity)
+		if wait < 1 {
+			wait = 1
+		}
+		return false, time.Duration(wait) * time.Second
 	}
 	b.tokens--
-	return true
+	return true, 0
 }
 
 // sweep drops buckets idle long enough to be full again. Callers hold mu.

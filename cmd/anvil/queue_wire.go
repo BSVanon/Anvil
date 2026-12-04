@@ -25,6 +25,10 @@ func (rt *nodeRuntime) openQueues() *capbox.Store {
 		BoxMaxMessages:    c.BoxMaxMessages,
 		BoxMaxBytes:       c.BoxMaxBytes,
 		DefaultMessageBox: c.DefaultMessageBox,
+
+		PoolsPerOwner: c.PoolsPerOwner, PoolMaxItems: c.PoolMaxItems, PoolMaxItemBytes: c.PoolMaxItemBytes,
+		PoolClaimsPerMinute: c.PoolClaimsPerMinute, PoolClaimsPerIPPerMinute: c.PoolClaimsPerIPPerMinute,
+		PoolOwnerMaxBytes: c.PoolOwnerMaxBytes, PoolMaxStoreBytes: c.PoolMaxStoreBytes,
 	})
 	if err != nil {
 		log.Fatalf("capability box store: %v", err)

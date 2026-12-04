@@ -102,7 +102,15 @@ type Options struct {
 	BoxMaxBytes       int64 // default and ceiling of a box's stored bytes
 	DefaultMessageBox string
 	SignatureWindow   time.Duration // accepted clock skew of a signed send
-	Now               func() time.Time
+	// Claim pool limits (pool.go). Zero selects the default.
+	PoolsPerOwner            int
+	PoolMaxItems             int
+	PoolMaxItemBytes         int
+	PoolClaimsPerMinute      int
+	PoolClaimsPerIPPerMinute int
+	PoolOwnerMaxBytes        int64 // one owner's stored pool bytes
+	PoolMaxStoreBytes        int64 // the node's stored pool bytes
+	Now                      func() time.Time
 }
 
 // Defaults for Options fields left zero.
@@ -146,7 +154,7 @@ func (o Options) normalized() Options {
 	if o.Now == nil {
 		o.Now = time.Now
 	}
-	return o
+	return o.normalizePool()
 }
 
 // Sink is where a queue send lands: the owner's messagebox. Deliver stores

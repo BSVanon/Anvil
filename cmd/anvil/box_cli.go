@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -15,7 +16,7 @@ import (
 	"github.com/BSVanon/Anvil/internal/config"
 )
 
-const boxUsage = "usage: anvil box list [-json] [-config path] | anvil box suspend|resume (-box ID | -owner KEY) [-json] [-config path]"
+const boxUsage = "usage: anvil box list [-json] [-config path] | anvil box info -pool ID [-json] [-config path] | anvil box suspend|resume (-box ID | -owner KEY | -pool ID) [-json] [-config path]"
 
 // cmdBox is the operator CLI for capability boxes. The box store is the
 // running node's open database, so the commands call the node's operator
@@ -47,6 +48,7 @@ func runBox(args []string) (map[string]any, bool, error) {
 	asJSON := fs.Bool("json", false, "print JSON")
 	box := fs.String("box", "", "box ID")
 	owner := fs.String("owner", "", "owner identity key")
+	pool := fs.String("pool", "", "claim pool ID")
 	if err := fs.Parse(args[1:]); err != nil || len(fs.Args()) != 0 {
 		return nil, false, errors.New(boxUsage)
 	}
@@ -56,16 +58,28 @@ func runBox(args []string) (map[string]any, bool, error) {
 	}
 	switch sub {
 	case "list":
-		if *box != "" || *owner != "" {
+		if *box != "" || *owner != "" || *pool != "" {
 			return nil, false, errors.New(boxUsage)
 		}
 		value, err := boxAdminCall(cfg, http.MethodGet, "/admin/boxes", nil)
 		return value, *asJSON, err
-	case "suspend", "resume":
-		if (*box == "") == (*owner == "") {
-			return nil, false, errors.New("name exactly one of -box or -owner")
+	case "info":
+		if *pool == "" || *box != "" || *owner != "" {
+			return nil, false, errors.New(boxUsage)
 		}
-		body, _ := json.Marshal(map[string]string{"box": *box, "owner": *owner})
+		value, err := boxAdminCall(cfg, http.MethodGet, "/admin/boxes?pool="+url.QueryEscape(*pool), nil)
+		return value, *asJSON, err
+	case "suspend", "resume":
+		named := 0
+		for _, v := range []string{*box, *owner, *pool} {
+			if v != "" {
+				named++
+			}
+		}
+		if named != 1 {
+			return nil, false, errors.New("name exactly one of -box, -owner or -pool")
+		}
+		body, _ := json.Marshal(map[string]string{"box": *box, "owner": *owner, "pool": *pool})
 		value, err := boxAdminCall(cfg, http.MethodPost, "/admin/boxes/"+sub, body)
 		return value, *asJSON, err
 	default:
@@ -135,9 +149,18 @@ func printBoxResult(value map[string]any) {
 		}
 		return
 	}
+	if pool, ok := value["pool"].(map[string]any); ok {
+		fmt.Printf("pool %v owner=%v items=%v bytes=%v fallback=%v suspended=%v owner-suspended=%v\n",
+			pool["id"], pool["owner"], pool["items"], pool["bytes"], pool["has_fallback"], pool["suspended"], pool["owner_suspended"])
+		return
+	}
 	verb := "resumed"
 	if value["suspended"] == true {
 		verb = "suspended"
+	}
+	if pool, _ := value["pool"].(string); pool != "" {
+		fmt.Printf("pool %s %s\n", pool, verb)
+		return
 	}
 	if box, _ := value["box"].(string); box != "" {
 		fmt.Printf("box %s %s\n", box, verb)

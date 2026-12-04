@@ -68,7 +68,7 @@ func cmdHelp(args []string) {
 	fmt.Printf("    %ssudo anvil identity export --out FILE%s         Encrypted identity backup\n", cyan, nc)
 	fmt.Printf("    %ssudo anvil identity import FILE%s               Replace identity + settings\n", cyan, nc)
 	fmt.Printf("    %ssudo anvil box list [-json]%s                   List capability boxes\n", cyan, nc)
-	fmt.Printf("    %ssudo anvil box suspend|resume -box ID|-owner KEY%s  Suspend or resume sends\n", cyan, nc)
+	fmt.Printf("    %ssudo anvil box suspend|resume -box ID|-owner KEY|-pool ID%s  Suspend or resume sends\n", cyan, nc)
 	fmt.Println()
 	fmt.Printf("  %s─────────────────────────────────────────────────────%s\n", dim, nc)
 	fmt.Println()

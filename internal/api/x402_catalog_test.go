@@ -55,6 +55,12 @@ var unclassifiedAllowed = map[string]string{
 	"queue_owner.go|\"/queues/revoke\"":                       "BRC-31 authenticated queue owner route, not payment",
 	"queue_owner.go|\"/queues/list\"":                         "BRC-31 authenticated queue owner route, not payment",
 	"queue_owner.go|\"/queues/options\"":                      "BRC-31 authenticated queue owner route, not payment",
+	"pool_owner.go|\"/pools/create\"":                         "BRC-31 authenticated pool owner route, not payment",
+	"pool_owner.go|\"/pools/publish\"":                        "BRC-31 authenticated pool owner route, not payment",
+	"pool_owner.go|\"/pools/list\"":                           "BRC-31 authenticated pool owner route, not payment",
+	"pool_owner.go|\"/pools/remove\"":                         "BRC-31 authenticated pool owner route, not payment",
+	"pool_owner.go|\"/pools/delete\"":                         "BRC-31 authenticated pool owner route, not payment",
+	"pool_owner.go|\"/pools/fallback\"":                       "BRC-31 authenticated pool owner route, not payment",
 	"cors_preflight.go|pattern":                               "test probe that checks a pattern's CORS preflight, serves nothing",
 }
 

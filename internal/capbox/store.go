@@ -48,6 +48,7 @@ type Store struct {
 	bindingKeyMu   sync.Mutex
 	stripes        [ownerStripes]sync.Mutex
 	limiter        *rateLimiter
+	pools          poolState
 	sink           atomic.Pointer[sinkHolder]
 	testAuthWork   func(authorizationWork)
 }
@@ -60,6 +61,7 @@ func Open(path string, opts Options) (*Store, error) {
 	}
 	s := &Store{db: db, opts: opts.normalized(), bindingKeyPath: path + bindingKeyFileSuffix}
 	s.limiter = newRateLimiter(s.opts.Now)
+	s.initPools()
 	if err := s.checkVersion(); err != nil {
 		_ = db.Close()
 		return nil, err

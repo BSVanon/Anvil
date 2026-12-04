@@ -17,7 +17,7 @@ type releaseRouteClass struct {
 func registeredReleaseRoutes(t *testing.T) map[string]struct{} {
 	t.Helper()
 	files := []string{
-		"server.go", "routes.go", "brc31_messagebox.go", "certgate.go", "queue_send.go", "queue_owner.go",
+		"server.go", "routes.go", "brc31_messagebox.go", "certgate.go", "queue_send.go", "queue_owner.go", "pool_claim.go", "pool_owner.go",
 		"../overlay/v3engine/handlers.go", "../overlay/legacyshim/routes.go",
 	}
 	routes := make(map[string]struct{})
@@ -129,6 +129,12 @@ func releaseRouteClasses() map[string]releaseRouteClass {
 	add(none, "OPTIONS /q/{id}")
 	add(identityOnly, "/queues/create", "/queues/rotate", "/queues/revoke", "/queues/list", "/queues/options",
 		"POST /queues/create", "POST /queues/rotate", "POST /queues/revoke", "POST /queues/list", "POST /queues/options")
+	// Claim pools: the claim is public (a queue capability, when sent, is
+	// checked in the handler); the owner routes take a BRC-31 identity only.
+	add(public, "POST /pool/{id}/claim")
+	add(none, "OPTIONS /pool/{id}/claim")
+	add(identityOnly, "/pools/create", "/pools/publish", "/pools/list", "/pools/remove", "/pools/delete", "/pools/fallback",
+		"POST /pools/create", "POST /pools/publish", "POST /pools/list", "POST /pools/remove", "POST /pools/delete", "POST /pools/fallback")
 
 	add(none, "/submit", "/lookup", "/listTopicManagers", "/listLookupServiceProviders", "/arc-ingest",
 		"/requestSyncResponse", "/requestForeignGASPNode", "OPTIONS /submit", "OPTIONS /lookup",

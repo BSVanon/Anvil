@@ -10,18 +10,25 @@ import (
 
 // Operator suspend for capability boxes: GET /admin/boxes, POST
 // /admin/boxes/suspend and POST /admin/boxes/resume, with CLI parity in
-// `anvil box list|suspend|resume`. These read box metadata only, never a
+// `anvil box list|info|suspend|resume`. These read box metadata only, never a
 // message, and suspending leaves stored messages in place until their TTL.
+// A claim pool ID works too: GET /admin/boxes?pool=ID shows the pool's owner,
+// item count and bytes, and suspend and resume take {"pool": ID}.
 
 type adminBoxTarget struct {
 	Box   string `json:"box,omitempty"`
 	Owner string `json:"owner,omitempty"`
+	Pool  string `json:"pool,omitempty"`
 }
 
 func (s *Server) handleAdminBoxes(w http.ResponseWriter, r *http.Request) {
 	store := s.queueStore()
 	if store == nil {
 		writeCodedError(w, http.StatusNotFound, "ERR_QUEUES_DISABLED", "Capability queues are not enabled on this node.")
+		return
+	}
+	if id := strings.ToLower(r.URL.Query().Get("pool")); id != "" {
+		s.writeAdminPool(w, store, id)
 		return
 	}
 	list, err := store.AdminList()
@@ -31,6 +38,21 @@ func (s *Server) handleAdminBoxes(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, list)
+}
+
+// writeAdminPool answers GET /admin/boxes?pool=ID: the pool's owner, item
+// count and bytes. It never holds an item.
+func (s *Server) writeAdminPool(w http.ResponseWriter, store *capbox.Store, id string) {
+	pool, err := store.AdminPool(id)
+	switch {
+	case err == nil:
+		writeJSON(w, http.StatusOK, map[string]any{"pool": pool})
+	case errors.Is(err, capbox.ErrPoolNotFound):
+		writeCodedError(w, http.StatusNotFound, "ERR_POOL_NOT_FOUND", "No pool with that ID exists on this node.")
+	default:
+		s.logger.Error("admin pool read failed", "error", err)
+		writeCodedError(w, http.StatusInternalServerError, "ERR_INTERNAL", "The pool could not be read.")
+	}
 }
 
 func (s *Server) handleAdminBoxesSuspend(w http.ResponseWriter, r *http.Request) {
@@ -47,9 +69,15 @@ func (s *Server) adminBoxesSet(w http.ResponseWriter, r *http.Request, suspend b
 		writeAdminDecodeError(w, err, "invalid box target")
 		return
 	}
-	target.Box, target.Owner = strings.ToLower(target.Box), strings.ToLower(target.Owner)
-	if (target.Box == "") == (target.Owner == "") {
-		writeError(w, http.StatusBadRequest, "name exactly one of box or owner")
+	target.Box, target.Owner, target.Pool = strings.ToLower(target.Box), strings.ToLower(target.Owner), strings.ToLower(target.Pool)
+	named := 0
+	for _, name := range []string{target.Box, target.Owner, target.Pool} {
+		if name != "" {
+			named++
+		}
+	}
+	if named != 1 {
+		writeError(w, http.StatusBadRequest, "name exactly one of box, owner or pool")
 		return
 	}
 	if !s.lockAdminMutation(w, r) {
@@ -63,6 +91,10 @@ func (s *Server) adminBoxesSet(w http.ResponseWriter, r *http.Request, suspend b
 	}
 	var err error
 	switch {
+	case target.Pool != "" && suspend:
+		err = store.SuspendPool(target.Pool)
+	case target.Pool != "":
+		err = store.ResumePool(target.Pool)
 	case target.Box != "" && suspend:
 		err = store.SuspendBox(target.Box)
 	case target.Box != "":
@@ -75,9 +107,15 @@ func (s *Server) adminBoxesSet(w http.ResponseWriter, r *http.Request, suspend b
 	s.admin.adminMu.Unlock()
 	switch {
 	case err == nil:
-		writeJSON(w, http.StatusOK, map[string]any{"status": "success", "box": target.Box, "owner": target.Owner, "suspended": suspend})
+		answer := map[string]any{"status": "success", "box": target.Box, "owner": target.Owner, "suspended": suspend}
+		if target.Pool != "" {
+			answer["pool"] = target.Pool
+		}
+		writeJSON(w, http.StatusOK, answer)
 	case errors.Is(err, capbox.ErrNotFound):
 		writeCodedError(w, http.StatusNotFound, "ERR_QUEUE_NOT_FOUND", "No box with that ID exists on this node.")
+	case errors.Is(err, capbox.ErrPoolNotFound):
+		writeCodedError(w, http.StatusNotFound, "ERR_POOL_NOT_FOUND", "No pool with that ID exists on this node.")
 	case errors.Is(err, capbox.ErrInvalidOwner):
 		writeError(w, http.StatusBadRequest, "owner must be a compressed public key")
 	default:
