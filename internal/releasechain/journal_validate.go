@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/BSVanon/Anvil/internal/addrcheck"
 	"github.com/BSVanon/Anvil/internal/release"
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 	"github.com/bsv-blockchain/go-sdk/script"
@@ -277,7 +278,7 @@ func validateFanout(graph JournalGraph, tx *transaction.Transaction) error {
 		}
 	}
 	if len(tx.Outputs) == len(children)+1 {
-		address, err := script.NewAddressFromString(graph.ChangeAddress)
+		address, err := addrcheck.ParseP2PKHAddress(graph.ChangeAddress)
 		if err != nil {
 			return errors.New("journal change address is invalid")
 		}

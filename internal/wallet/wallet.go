@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/addrcheck"
 	"github.com/BSVanon/Anvil/internal/headers"
 	"github.com/BSVanon/Anvil/internal/spv"
 	anvilstore "github.com/BSVanon/Anvil/internal/store"
@@ -525,7 +526,7 @@ func (nw *NodeWallet) handleSend(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Build P2PKH locking script for the destination address using go-sdk
-	addr, err := script.NewAddressFromString(req.To)
+	addr, err := addrcheck.ParseP2PKHAddress(req.To)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": fmt.Sprintf("invalid address: %v", err)})
 		return

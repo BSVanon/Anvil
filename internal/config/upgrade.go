@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 
+	"github.com/BSVanon/Anvil/internal/addrcheck"
 	"github.com/bsv-blockchain/go-sdk/script"
 )
 
@@ -25,7 +26,7 @@ func finalizeUpgrade(c *UpgradeConfig) error {
 	default:
 		return errors.New("upgrade.discovery must be hosted_then_chain, hosted or chain")
 	}
-	address, err := script.NewAddressFromString(c.DiscoveryAddress)
+	address, err := addrcheck.ParseP2PKHAddress(c.DiscoveryAddress)
 	if err != nil {
 		return errors.New("upgrade.discovery_address must be a mainnet P2PKH address")
 	}

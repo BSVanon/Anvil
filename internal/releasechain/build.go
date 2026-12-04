@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 
+	"github.com/BSVanon/Anvil/internal/addrcheck"
 	"github.com/bsv-blockchain/go-sdk/chainhash"
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 	"github.com/bsv-blockchain/go-sdk/script"
@@ -65,7 +66,7 @@ func BuildRelease(fundingTx *transaction.Transaction, key *ec.PrivateKey, change
 	if changeAddress == "" {
 		changeAddress = address.AddressString
 	}
-	change, err := script.NewAddressFromString(changeAddress)
+	change, err := addrcheck.ParseP2PKHAddress(changeAddress)
 	if err != nil {
 		return nil, fmt.Errorf("invalid change address: %w", err)
 	}

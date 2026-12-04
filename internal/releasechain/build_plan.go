@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/BSVanon/Anvil/internal/addrcheck"
 	"github.com/bsv-blockchain/go-sdk/chainhash"
 	"github.com/bsv-blockchain/go-sdk/script"
 	"github.com/bsv-blockchain/go-sdk/transaction"
@@ -83,7 +84,7 @@ func PlanPrepared(base Manifest, prepared []PreparedBinary, partSize int, output
 }
 
 func mainnetP2PKHLock(value string) (*script.Script, error) {
-	address, err := script.NewAddressFromString(value)
+	address, err := addrcheck.ParseP2PKHAddress(value)
 	if err != nil {
 		return nil, err
 	}

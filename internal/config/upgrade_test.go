@@ -30,6 +30,16 @@ func TestUpgradeDiscoveryDefaultsAndValidation(t *testing.T) {
 	}
 }
 
+func TestUpgradeDiscoveryRejectsChecksumInvalidAddress(t *testing.T) {
+	_, err := Parse([]byte("[upgrade]\ndiscovery_address='1B1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa'\n"))
+	if err == nil {
+		t.Fatal("accepted checksum-invalid discovery address")
+	}
+	if got, want := err.Error(), "upgrade.discovery_address must be a mainnet P2PKH address"; got != want {
+		t.Fatalf("error=%q, want %q", got, want)
+	}
+}
+
 func TestUpgradeKeysUseEverySettingsSurface(t *testing.T) {
 	want := map[string]bool{"upgrade.discovery": false, "upgrade.discovery_address": false}
 	for _, key := range settings.KnownKeys(Config{}) {

@@ -22,7 +22,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/bsv-blockchain/go-sdk/script"
+	"github.com/BSVanon/Anvil/internal/addrcheck"
 	"github.com/libsv/go-p2p/chaincfg/chainhash"
 	"github.com/libsv/go-p2p/wire"
 	"github.com/syndtr/goleveldb/leveldb"
@@ -85,7 +85,7 @@ func NewWatcher(db *leveldb.DB, logger *slog.Logger) *Watcher {
 
 // Add registers an address for watching.
 func (w *Watcher) Add(address string) error {
-	addr, err := script.NewAddressFromString(address)
+	addr, err := addrcheck.ParseP2PKHAddress(address)
 	if err != nil {
 		return fmt.Errorf("invalid address %q: %w", address, err)
 	}
@@ -104,7 +104,7 @@ func (w *Watcher) Add(address string) error {
 
 // Remove unregisters an address from watching.
 func (w *Watcher) Remove(address string) {
-	addr, err := script.NewAddressFromString(address)
+	addr, err := addrcheck.ParseP2PKHAddress(address)
 	if err != nil {
 		return
 	}
