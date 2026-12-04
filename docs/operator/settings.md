@@ -425,6 +425,23 @@ policy errors are encrypted in the OHTTP response.
 | 500 | `ERR_OHTTP_RESPONSE_FAILED` | the encrypted response could not be constructed |
 | 500 | `ERR_OHTTP_ROTATION_FAILED` | the operator-triggered key rotation could not be persisted |
 
+## v3.9.1 payment-channel keys
+
+`[channels]` controls the one-way payment-channel core. CH1 exposes the terms,
+open, fund, refund-reissue and payer-authenticated status messages. It does not
+yet use channels to pay for routes or close them; those pieces land in CH2, so
+the feature remains off by default. Records are durably stored under
+`<data_dir>/channels/`. All keys apply after restart and work through install
+`--set`, `anvil config set`, and the settings API.
+
+| Key | Default | Applies | Notes |
+|---|---|---|---|
+| `channels.enabled` | `false` | restart | Enables the CH1 public protocol routes. |
+| `channels.close_margin_blocks` | `144` | restart | Safety margin reserved for CH2 closing. Must be at least 1. |
+| `channels.default_lock_blocks` | `1008` | restart | Suggested lock duration. Must be at least `2 * close_margin_blocks + 6` and no greater than `max_lock_blocks`. |
+| `channels.max_lock_blocks` | `8640` | restart | Greatest accepted lock duration; must be below 500,000,000. |
+| `channels.min_fee_sats` | `100` | restart | Minimum fixed miner fee committed by every refund and split; valid range: 1 through 2,099,999,999,999,999 satoshis. |
+
 ## v3.9.1 storage keys
 
 `[storage]` rents out disk to hold files for anyone who uploads them. Each file

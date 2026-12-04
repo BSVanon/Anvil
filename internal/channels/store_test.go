@@ -1,0 +1,94 @@
+package channels
+
+import (
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+func validStoredRecord(t *testing.T) *Record {
+	t.Helper()
+	payer := fixedKey(10)
+	node := fixedKey(11)
+	record := &Record{
+		ChannelID: strings.Repeat("01", 32), PayerIdentityKey: payer.PubKey().ToDERHex(),
+		PayerKey: payer.PubKey().ToDERHex(), NodeKey: node.PubKey().ToDERHex(),
+		DepositTxID: strings.Repeat("02", 32), DepositValue: 1000, Fee: 10,
+		RefundLockTime: 1000, State: StateOpened, CloseDueHeight: 900,
+	}
+	refund, _ := refundFor(record)
+	digest, _ := SignatureHashFor(refund)
+	sig, err := node.Sign(digest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, _ := sig.ToDER()
+	record.RefundSignature = lowerHexBytes(append(der, byte(SignatureHash)))
+	return record
+}
+
+func lowerHexBytes(raw []byte) string { return fmtHex(raw) }
+
+func fmtHex(raw []byte) string {
+	const chars = "0123456789abcdef"
+	out := make([]byte, len(raw)*2)
+	for i, value := range raw {
+		out[2*i], out[2*i+1] = chars[value>>4], chars[value&15]
+	}
+	return string(out)
+}
+
+func TestStorePersistsBeforeReturnAndReloads(t *testing.T) {
+	dir := t.TempDir()
+	store, err := OpenStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record := validStoredRecord(t)
+	if err := store.Insert(record); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "channels", record.ChannelID+".json")); err != nil {
+		t.Fatalf("Insert returned before record existed: %v", err)
+	}
+	reloaded, err := OpenStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, ok := reloaded.Get(record.ChannelID)
+	if !ok || got.RefundSignature != record.RefundSignature || got.DepositValue != record.DepositValue {
+		t.Fatalf("record did not survive restart: %+v", got)
+	}
+	got.DepositValue = 1
+	again, _ := reloaded.Get(record.ChannelID)
+	if again.DepositValue != record.DepositValue {
+		t.Fatal("Get exposed mutable store state")
+	}
+}
+
+func TestStoreFailsClosedOnCorruption(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "channels")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, strings.Repeat("03", 32)+".json"), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := OpenStore(filepath.Dir(dir)); err == nil {
+		t.Fatal("corrupt channel state was ignored")
+	}
+}
+
+func TestDurableRecordHasNoPrivateKeyField(t *testing.T) {
+	typeOf := reflect.TypeOf(Record{})
+	for i := 0; i < typeOf.NumField(); i++ {
+		name := strings.ToLower(typeOf.Field(i).Name + " " + typeOf.Field(i).Tag.Get("json"))
+		for _, forbidden := range []string{"private", "secret", "wif", "preimage"} {
+			if strings.Contains(name, forbidden) {
+				t.Fatalf("durable record exposes %q in field %s", forbidden, typeOf.Field(i).Name)
+			}
+		}
+	}
+}

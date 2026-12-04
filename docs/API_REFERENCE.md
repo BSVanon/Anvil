@@ -723,6 +723,22 @@ forms `uhrp:<base58>`, `uhrp://<base58>`, `web+uhrp:<base58>`,
 `web+uhrp://<base58>`, `//<base58>`, or bare Base58Check; scheme matching is
 case-insensitive.
 
+## Payment-channel core (v3.9.1+)
+
+With `channels.enabled = true`, the node serves the `bsv-channel/v1` CH1
+protocol under `/.well-known/bsv-channel/v1/`: public `GET terms`, `POST open`,
+`POST fund`, and `POST reissue`, plus BRC-31-authenticated
+`GET status/{channelId}`. The status route answers only the payer identity that
+opened the channel; another identity receives the same `404
+{"error":"unknown-channel"}` as an unknown ID.
+
+`open` accepts the seven fields in the payment-channel draft and returns the
+node's `ALL|FORKID` refund signature before `fund` accepts the base64 Atomic
+BEEF. A deposit remains `awaiting-confirmation` until its merkle proof verifies
+against this node's headers. `reissue` accepts `channelId`, `depositBeef`, and
+`depositVout` for a confirmed same-input twin. These routes do not pay for
+service requests or close a channel until CH2.
+
 ## Storage host
 
 When `[storage] enabled` is on, the node serves the canonical public storage

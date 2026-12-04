@@ -74,6 +74,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /.well-known/anvil", s.openPublic(s.handleAnvilManifest))
 	s.registerOHTTPRoutes()
 	s.mux.HandleFunc("GET /.well-known/identity", cors(s.handleIdentity))
+	s.registerChannelPublicRoutes()
 	s.mux.HandleFunc("GET /app/{name}", cors(s.handleAppRedirect))
 	s.mux.HandleFunc("GET /explorer", cors(func(w http.ResponseWriter, r *http.Request) {
 		r.SetPathValue("name", "Anvil Explorer")

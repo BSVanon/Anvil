@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/bond"
+	"github.com/BSVanon/Anvil/internal/channels"
 	"github.com/BSVanon/Anvil/internal/content"
 	"github.com/BSVanon/Anvil/internal/envelope"
 	"github.com/BSVanon/Anvil/internal/gossip"
@@ -138,6 +139,7 @@ type Server struct {
 	ohttpDeadline        time.Duration
 	storage              storageSlot // storage host; see SetStorage
 	storageSubmit        storage.SubmitAdvert
+	channels             *channels.Service
 }
 
 // ServerConfig holds all parameters for NewServer.
@@ -220,6 +222,7 @@ type ServerConfig struct {
 	MemberGASP         MemberGASPConfig
 	Admin              AdminConfig
 	StorageSubmit      storage.SubmitAdvert
+	Channels           *channels.Service
 }
 
 // NewServer creates a new REST API server.
@@ -336,6 +339,7 @@ func NewServer(cfg ServerConfig) *Server {
 		memberGASP:           cfg.MemberGASP.normalized(),
 		admin:                newAdminState(cfg.Admin),
 		storageSubmit:        cfg.StorageSubmit,
+		channels:             cfg.Channels,
 	}
 	bindPublicationPolicy(s)
 	s.adminMux = s.buildAdminMux()

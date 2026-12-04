@@ -50,6 +50,9 @@ func parse(data []byte, configPath string, finalizeARC bool) (*Config, error) {
 	if err := finalizeStorage(&cfg.Storage); err != nil {
 		return nil, err
 	}
+	if err := finalizeChannels(&cfg.Channels); err != nil {
+		return nil, err
+	}
 	if err := finalizeGoodNeighbour(cfg); err != nil {
 		return nil, err
 	}
@@ -326,6 +329,7 @@ func defaultConfig() *Config {
 		Relay:         defaultRelayConfig(),
 		OHTTP:         defaultOHTTPConfig(),
 		Storage:       defaultStorageConfig(),
+		Channels:      ChannelsConfig{Enabled: false, CloseMarginBlocks: 144, DefaultLockBlocks: 1008, MaxLockBlocks: 8640, MinFeeSatoshis: 100},
 		Upgrade: UpgradeConfig{Discovery: UpgradeDiscoveryHostedThenChain,
 			DiscoveryAddress: DefaultReleaseDiscoveryAddress},
 		ContentSources: ContentSourcesConfig{

@@ -55,6 +55,10 @@ func (rt *nodeRuntime) wireAPI() {
 	if err != nil {
 		log.Fatalf("OHTTP gateway: %v", err)
 	}
+	channelService, err := rt.openChannels()
+	if err != nil {
+		log.Fatalf("payment channels: %v", err)
+	}
 	srv := api.NewServer(api.ServerConfig{
 		Traffic:       trafficConfig,
 		HeaderStore:   headerStore,
@@ -171,6 +175,7 @@ func (rt *nodeRuntime) wireAPI() {
 		DataDir:            cfg.Node.DataDir,
 		Admin:              rt.adminConfig(),
 		StorageSubmit:      rt.storageSubmitter(),
+		Channels:           channelService,
 	})
 	rt.addCleanup(srv.Close)
 	srv.SetQueues(queues)
