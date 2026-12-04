@@ -103,7 +103,8 @@ func TestTollSweepCleansLiveQueueWithoutNewQuote(t *testing.T) {
 func TestTollSweepPassIsBounded(t *testing.T) {
 	h := newHarness(t, Options{})
 	batch := new(leveldb.Batch)
-	raw, err := json.Marshal(tollQuoteRecord{ExpiresAt: h.clock.Now().Add(-time.Second).Unix()})
+	// Retired bindings: past their expiry plus one quote TTL (tollQuoteRetired).
+	raw, err := json.Marshal(tollQuoteRecord{ExpiresAt: h.clock.Now().Add(-DefaultTollQuoteTTL - time.Second).Unix()})
 	if err != nil {
 		t.Fatal(err)
 	}

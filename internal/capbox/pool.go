@@ -10,7 +10,8 @@ package capbox
 // Privacy boundary, as for queues:
 //
 //   - items are opaque bytes, except that items published while a paid queue
-//     uses the pool for tolls are checked for the standard P2PKH shape;
+//     uses the pool for tolls are checked for the standard P2PKH shape and
+//     for repeated bytes;
 //   - a claim stores nothing about the claimant: the client key the API hands
 //     the limiter lives in memory only, in a token bucket that is swept when
 //     idle;

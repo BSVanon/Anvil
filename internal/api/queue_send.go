@@ -62,16 +62,8 @@ func (s *Server) handleQueueSend(w http.ResponseWriter, r *http.Request) {
 		writeCodedError(w, http.StatusNotFound, "ERR_QUEUES_DISABLED", "Capability queues are not enabled on this node.")
 		return
 	}
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, capbox.MaxBodyBytes+1))
-	if err != nil {
-		var tooLarge *http.MaxBytesError
-		if errors.As(err, &tooLarge) {
-			queueSendsRefused.Inc()
-			writeCodedError(w, http.StatusRequestEntityTooLarge, "ERR_MESSAGE_BODY_TOO_LARGE", "The message body exceeds 1 MiB.")
-			return
-		}
-		queueSendsRefused.Inc()
-		writeCodedError(w, http.StatusBadRequest, "ERR_INVALID_MESSAGE_BODY", "The message body could not be read.")
+	body, ok := readQueueBody(w, r)
+	if !ok {
 		return
 	}
 	var signature []byte
@@ -81,9 +73,12 @@ func (s *Server) handleQueueSend(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	var receipt capbox.Receipt
+	var err error
 	if store.QueueMode(r.PathValue("id")) == capbox.ModePaid {
-		covered, feeOutput := nodePriceOutput(r)
-		if !covered {
+		// Only the payment gate's explicit mark admits a paid send; its
+		// absence is never read as covered (nodeFeeVerified).
+		feeOutput, verified := verifiedNodeFee(r)
+		if !verified {
 			queueSendsRefused.Inc()
 			writeCodedError(w, http.StatusPaymentRequired, "ERR_PAYMENT_REQUIRED", "The node fee has not been paid.")
 			return
@@ -108,6 +103,23 @@ func (s *Server) handleQueueSend(w http.ResponseWriter, r *http.Request) {
 	}
 	queueSendsAccepted.Inc()
 	writeJSON(w, http.StatusOK, map[string]any{"status": "success", "messageId": receipt.MessageID})
+}
+
+// readQueueBody reads a send's body, up to one byte over the limit. On a read
+// failure it counts the refusal, writes the answer and returns false.
+func readQueueBody(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, capbox.MaxBodyBytes+1))
+	if err == nil {
+		return body, true
+	}
+	queueSendsRefused.Inc()
+	var tooLarge *http.MaxBytesError
+	if errors.As(err, &tooLarge) {
+		writeCodedError(w, http.StatusRequestEntityTooLarge, "ERR_MESSAGE_BODY_TOO_LARGE", "The message body exceeds 1 MiB.")
+	} else {
+		writeCodedError(w, http.StatusBadRequest, "ERR_INVALID_MESSAGE_BODY", "The message body could not be read.")
+	}
+	return nil, false
 }
 
 func queueQuoteID(r *http.Request) string {

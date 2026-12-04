@@ -78,25 +78,30 @@ func nodePriced(env *envelope.Envelope) bool {
 // least that price to the node wallet (its nodeCoverage). An output paying
 // any other script, an app's or the payer's own, never counts.
 func nodePriceCovered(r *http.Request) bool {
-	covered, _ := nodePriceOutput(r)
-	return covered
-}
-
-// nodePriceOutput reports coverage and the transaction output claimed for
-// the node fee. The index lets another obligation exclude that same output.
-func nodePriceOutput(r *http.Request) (bool, int) {
 	np, _ := r.Context().Value(nodePriceKey{}).(*nodePrice)
 	if np == nil || np.sats <= 0 {
-		return true, -1
+		return true
 	}
 	p, _ := r.Context().Value(verifiedPaymentKey{}).(*verifiedPayment)
-	if p != nil && p.nodeCoverage >= uint64(np.sats) {
+	paid, _ := p.paysNodePrice(np)
+	return paid
+}
+
+// paysNodePrice reports whether p pays np's positive price, by the rules of
+// nodePriceCovered, and the transaction output it claims for it (-1 when no
+// single output is known). The index lets another obligation exclude that
+// same output. A nil payment, a missing price or a price of 0 pays nothing.
+func (p *verifiedPayment) paysNodePrice(np *nodePrice) (bool, int) {
+	if p == nil || np == nil || np.sats <= 0 {
+		return false, -1
+	}
+	if p.nodeCoverage >= uint64(np.sats) {
 		if p.nodeOutput != nil {
 			return true, *p.nodeOutput
 		}
 		return true, -1
 	}
-	if p == nil || len(np.script) == 0 {
+	if len(np.script) == 0 {
 		return false, -1
 	}
 	for _, out := range p.indexed {
@@ -106,4 +111,25 @@ func nodePriceOutput(r *http.Request) (bool, int) {
 	}
 	paid, ok := p.outputs[string(np.script)]
 	return ok && paid >= uint64(np.sats), -1
+}
+
+// nodeFeeVerified is the payment gate's explicit mark that a verified payment
+// paid the node's own positive price for the request's route, with the output
+// claimed for it (paysNodePrice). Only withPayment sets it, as the gate hands
+// a verified payment on; a request the gate lets through without one (a price
+// of 0, no node payee, a validated app token) never carries it, and nothing
+// treats its absence as covered. A paid queue send is admitted only with it.
+// Like the other payment markers, a client can neither set nor read it.
+type nodeFeeVerified struct{ output int }
+
+type nodeFeeVerifiedKey struct{}
+
+// verifiedNodeFee returns the output the payment gate claimed for the node
+// fee, and false when the gate did not mark the fee verified.
+func verifiedNodeFee(r *http.Request) (int, bool) {
+	mark, _ := r.Context().Value(nodeFeeVerifiedKey{}).(*nodeFeeVerified)
+	if mark == nil {
+		return -1, false
+	}
+	return mark.output, true
 }

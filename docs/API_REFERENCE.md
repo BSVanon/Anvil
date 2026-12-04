@@ -473,7 +473,7 @@ turns every queue route off (404 `ERR_QUEUES_DISABLED`).
 | `/q/{id}/quote` | POST | none | Take and durably bind one single-use toll script for a paid queue |
 | `/q/{id}`, `/q/{id}/quote` | OPTIONS | none | CORS preflight; includes queue and payment headers |
 | `/queues/create` | POST | BRC-31 only | Create a queue; the answer holds its secret, once |
-| `/queues/rotate` | POST | BRC-31 only | Issue a new secret; the old one works for `capbox.rotation_grace_seconds` |
+| `/queues/rotate` | POST | BRC-31 only | Capability-mode queues only: issue a new secret; the old one works for `capbox.rotation_grace_seconds`. A paid queue has no secret, so it gets `400 ERR_INVALID_QUEUE_OPTION` |
 | `/queues/revoke` | POST | BRC-31 only | End a queue at once |
 | `/queues/list` | POST | BRC-31 only | The caller's queues |
 | `/queues/options` | POST | BRC-31 only | Change a live queue's options |
@@ -507,9 +507,18 @@ script, splitting the amount across outputs, underpaying, or reusing the node
 fee output for the toll is refused. The quote is durably marked used before
 the message is stored, so it cannot buy two sends.
 
+Each quote's binding (its script, expiry and used flag only) is kept, used or
+not and across restarts, until `expires_at` plus one quote TTL
+(`capbox.toll_quote_ttl_seconds`, 300 by default). Until then a presented quote
+gets its exact answer: `409 ERR_TOLL_QUOTE_USED` once it has admitted a send,
+otherwise `410 ERR_TOLL_QUOTE_EXPIRED` from `expires_at` on. From `expires_at`
+plus one TTL the binding is deleted, and the quote answers
+`404 ERR_TOLL_QUOTE_INVALID` whether or not the deletion has run yet.
+
 An unknown, malformed, revoked, expired or suspended queue, a queue whose owner
 is suspended, and a missing or wrong secret all get the same answer: `404`
-with these exact bytes and the same headers.
+with these exact bytes and the same headers. A paid queue in any of those
+states gets it before any payment is asked for.
 
 ```json
 {"status":"error","code":"ERR_QUEUE_REFUSED","description":"The queue refused the message.","error":"The queue refused the message."}
@@ -563,7 +572,7 @@ defaults, and a number may not exceed the node's `[capbox]` ceiling:
 | `max_messages`, `max_bytes` | Messages and body bytes the queue may hold, 1 through `capbox.box_max_messages` and `capbox.box_max_bytes` |
 | `secure_first_use` | `true` turns on secure-on-first-use; refused on a paid queue with `400 ERR_SECURE_FIRST_USE_PAID` |
 | `toll_sats` | Paid queues only: the owner toll in satoshis; `0` clears it. At most 2,100,000,000,000,000. |
-| `toll_pool_id` | With a non-zero toll: one of this identity's claim pools. Existing items must all be standard P2PKH locking scripts. |
+| `toll_pool_id` | With a non-zero toll: one of this identity's claim pools. Existing items must all be standard P2PKH locking scripts, no two the same; otherwise `400 ERR_TOLL_SCRIPT_INVALID`. |
 
 The capability-mode answer is
 `{"status":"success","queue":{...},"secret":"..."}`. A paid-mode answer
@@ -585,7 +594,7 @@ expired queue counts until its stored messages are acknowledged or expire.
 
 | Route | Body | Answer |
 |---|---|---|
-| `/queues/rotate` | `{"id":"..."}` | `{"status":"success","secret":"...","previous_secret_valid_until":N}` |
+| `/queues/rotate` | `{"id":"..."}` | Capability-mode queues only: `{"status":"success","secret":"...","previous_secret_valid_until":N}`. A paid queue has no secret; rotating it is refused with `400 ERR_INVALID_QUEUE_OPTION`. |
 | `/queues/revoke` | `{"id":"..."}` | `{"status":"success","revoked":true}`; every secret stops at once |
 | `/queues/list` | empty or `{}` | `{"status":"success","queues":[...]}` |
 | `/queues/options` | `{"id":"...", ...}` with any create field except `mode` | `{"status":"success","queue":{...}}` |
@@ -613,15 +622,15 @@ The messagebox codes `ERR_RATE_LIMITED`, `ERR_INVALID_MESSAGE_BODY`,
 | 404 | `ERR_QUEUES_DISABLED` | `[capbox] enabled` is off on this node |
 | 409 | `ERR_TOLL_POOL_EMPTY` | A paid queue needs a toll script and its pool has none; there is no fallback |
 | 402 | `ERR_TOLL_PAYMENT_REQUIRED` | The transaction omits, underpays, or pays a different script from the quote |
-| 404 | `ERR_TOLL_QUOTE_INVALID` | The quote is unknown or malformed |
-| 410 | `ERR_TOLL_QUOTE_EXPIRED` | The quote expired; its script remains burned |
-| 409 | `ERR_TOLL_QUOTE_USED` | The quote already admitted a send |
+| 404 | `ERR_TOLL_QUOTE_INVALID` | The quote is unknown or malformed, or its binding is past `expires_at` plus one quote TTL |
+| 410 | `ERR_TOLL_QUOTE_EXPIRED` | The quote expired unused, within one quote TTL of `expires_at`; its script remains burned |
+| 409 | `ERR_TOLL_QUOTE_USED` | The quote already admitted a send (answered until `expires_at` plus one quote TTL) |
 | 503 | `ERR_PAID_QUEUE_UNAVAILABLE` | The node has no positive fee and payment gate for this paid queue |
 | 409 | `ERR_OWNER_NOT_HOMED` | The owner's messagebox is homed on another node |
 | 429 | `ERR_QUEUE_LIMIT` | The owner holds `capbox.max_boxes_per_owner` queues |
 | 429 | `ERR_QUEUE_ROTATION_LIMIT` | Four secrets are still live; `Retry-After` gives the seconds until the next rotation is allowed |
 | 400 | `ERR_SECURE_FIRST_USE_PAID` | Secure-on-first-use was asked for on a paid queue |
-| 400 | `ERR_INVALID_QUEUE_OPTION` | The body is malformed, has an unknown field, or an option is out of range |
+| 400 | `ERR_INVALID_QUEUE_OPTION` | The body is malformed, has an unknown field, or an option is out of range; or `/queues/rotate` named a paid queue |
 | 404 | `ERR_QUEUE_NOT_FOUND` | No live queue with that ID belongs to the caller (or, on an admin route, no box has that ID) |
 | 403 | `ERR_OWNER_SUSPENDED` | The operator has suspended the caller's queues, so it can't create one |
 

@@ -49,8 +49,9 @@ address is counted with the rest of its /64. Behind a reverse proxy, set
 A paid queue may name one of its owner's pools as `toll_pool_id` and set a
 positive `toll_sats`. That pool's single-use items become locking scripts for
 quotes. Once attached, `/pools/publish` accepts only standard P2PKH locking
-scripts (at most 100 bytes); attaching a pool also checks every item already in
-it. The reusable fallback is never used for a toll. When no single-use item is
+scripts (at most 100 bytes), none repeating another item of the batch or one
+the pool already holds; attaching a pool also checks every item already in it,
+including that no two are the same. The reusable fallback is never used for a toll. When no single-use item is
 left, quoting stops with `ERR_TOLL_POOL_EMPTY`.
 
 The owner creates each script and keeps its derivation data locally. The node
@@ -114,7 +115,7 @@ Owner route errors:
 | 429 | `ERR_POOL_FULL` | The batch would pass `capbox.pool_max_items` or the identity's `capbox.pool_owner_max_bytes`. Nothing was added. |
 | 429 | `ERR_POOL_STORE_FULL` | The batch would pass the node's `capbox.pool_max_store_bytes`. Nothing was added. |
 | 400 | `ERR_INVALID_POOL_ITEM` | An item is empty, not base64, or over `capbox.pool_max_item_bytes`. |
-| 400 | `ERR_TOLL_SCRIPT_INVALID` | A pool used by a paid queue received an item that is not a standard P2PKH locking script. |
+| 400 | `ERR_TOLL_SCRIPT_INVALID` | A pool used by a paid queue received an item that is not a standard P2PKH locking script, or that repeats another item. |
 | 400 | `ERR_INVALID_POOL_REQUEST` | The body is not a valid pool request. |
 | 403 | `ERR_OWNER_SUSPENDED` | The operator suspended this identity's boxes; see `anvil box suspend`. |
 

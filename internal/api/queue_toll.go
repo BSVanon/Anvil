@@ -9,14 +9,27 @@ import (
 	"github.com/BSVanon/Anvil/internal/capbox"
 )
 
-// paidQueueSend invokes the shared payment gate only for a live paid queue.
-// Capability queues keep their secret-only path, and an unavailable paid
-// queue is refused before any payment work begins.
+// paidQueueSend decides a send's path by the queue's mode, which never
+// changes for a queue's life, not by whether the queue is active at that
+// instant. A capability queue (or an unknown ID) keeps its secret-only path.
+// A paid queue never takes it: an inactive one (revoked, expired, suspended,
+// or of a suspended owner) gets the fixed refusal here with no payment work,
+// and a live one goes through the shared payment gate, whose node-fee mark
+// (nodeFeeVerified) the handler's paid branch requires.
 func (s *Server) paidQueueSend(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		store := s.queueStore()
-		if store == nil || !store.PaidQueueActive(r.PathValue("id")) {
+		if store == nil {
 			next(w, r)
+			return
+		}
+		paid, active := store.PaidQueue(r.PathValue("id"))
+		if !paid {
+			next(w, r)
+			return
+		}
+		if !active {
+			s.refusePaidQueueSend(w, r)
 			return
 		}
 		if s.paymentGate == nil || s.paymentGate.priceForPath(r.URL.Path) <= 0 {
@@ -28,6 +41,22 @@ func (s *Server) paidQueueSend(next http.HandlerFunc) http.HandlerFunc {
 		// ordinary capability send never enters auth middleware or its logs.
 		s.optionalPaidBRC31(s.paymentGate.Middleware(next))(w, r)
 	}
+}
+
+// refusePaidQueueSend answers a send to an inactive paid queue: the body
+// checks every send meets first, then the one fixed refusal, so it answers
+// as an unknown or suspended capability queue does.
+func (s *Server) refusePaidQueueSend(w http.ResponseWriter, r *http.Request) {
+	body, ok := readQueueBody(w, r)
+	if !ok {
+		return
+	}
+	err := capbox.CheckBody(body)
+	if err == nil {
+		err = capbox.ErrRefused
+	}
+	queueSendsRefused.Inc()
+	s.writeQueueSendError(w, err)
 }
 
 // handleQueueQuote returns one short-lived, one-use instruction. It is public

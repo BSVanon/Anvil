@@ -204,7 +204,7 @@ func (s *Server) writeQueueOwnerError(w http.ResponseWriter, err error) {
 	case errors.Is(err, capbox.ErrSecureFirstUsePay):
 		writeCodedError(w, http.StatusBadRequest, "ERR_SECURE_FIRST_USE_PAID", "Secure-on-first-use is refused on paid queues.")
 	case errors.Is(err, capbox.ErrTollScriptInvalid):
-		writeCodedError(w, http.StatusBadRequest, "ERR_TOLL_SCRIPT_INVALID", "A toll pool item is not a standard P2PKH locking script.")
+		writeCodedError(w, http.StatusBadRequest, "ERR_TOLL_SCRIPT_INVALID", "A toll pool item is not a standard P2PKH locking script, or repeats another item.")
 	case errors.Is(err, capbox.ErrInvalidOption), errors.Is(err, capbox.ErrInvalidOwner):
 		writeCodedError(w, http.StatusBadRequest, "ERR_INVALID_QUEUE_OPTION", "A queue option is invalid or out of range.")
 	case errors.Is(err, capbox.ErrOwnerSuspended):

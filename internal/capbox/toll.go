@@ -10,9 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"unicode/utf8"
 
-	bsvscript "github.com/bsv-blockchain/go-sdk/script"
 	"github.com/syndtr/goleveldb/leveldb"
 	"github.com/syndtr/goleveldb/leveldb/opt"
 	"github.com/syndtr/goleveldb/leveldb/util"
@@ -105,10 +103,7 @@ func (s *Store) Quote(queue, client string) (TollQuote, error) {
 		return TollQuote{}, ErrRefused
 	}
 	now := s.now()
-	expires := now + int64(s.opts.TollQuoteTTL.Seconds())
-	if expires <= now {
-		expires = now + 1
-	}
+	expires := now + s.tollQuoteTTLSeconds()
 	batch := new(leveldb.Batch)
 	s.pruneTollQuotes(batch, queue, now)
 	var script []byte
@@ -198,12 +193,14 @@ func quotedTollSats(quoteID string) (uint64, bool) {
 	return binary.BigEndian.Uint64(raw[:8]), true
 }
 
+// pruneTollQuotes deletes queue's retired bindings (tollQuoteRetired), the
+// same rule as the sweeps.
 func (s *Store) pruneTollQuotes(batch *leveldb.Batch, queue string, now int64) {
 	iter := s.db.NewIterator(util.BytesPrefix(tollQuotePrefix(queue)), nil)
 	defer iter.Release()
 	for iter.Next() {
 		var quote tollQuoteRecord
-		if json.Unmarshal(iter.Value(), &quote) != nil || quote.Used || now >= quote.ExpiresAt {
+		if json.Unmarshal(iter.Value(), &quote) != nil || s.tollQuoteRetired(quote, now) {
 			batch.Delete(append([]byte(nil), iter.Key()...))
 		}
 	}
@@ -212,11 +209,8 @@ func (s *Store) pruneTollQuotes(batch *leveldb.Batch, queue string, now int64) {
 // SendPaid consumes a quote durably before delivering. The owner lock makes
 // concurrent presentations of one quote admit at most one message.
 func (s *Store) SendPaid(req PaidSendRequest) (Receipt, error) {
-	if len(req.Body) > MaxBodyBytes {
-		return Receipt{}, ErrBodyTooLarge
-	}
-	if len(req.Body) == 0 || !utf8.Valid(req.Body) {
-		return Receipt{}, ErrBodyInvalid
+	if err := CheckBody(req.Body); err != nil {
+		return Receipt{}, err
 	}
 	pre, ok, err := s.getRecord(req.ID)
 	if err != nil {
@@ -248,8 +242,10 @@ func (s *Store) SendPaid(req PaidSendRequest) (Receipt, error) {
 	if err != nil {
 		return Receipt{}, err
 	}
+	// The answer depends on this binding and the clock only, never on
+	// whether a sweep has deleted it yet: a retired binding is unknown.
 	var quote tollQuoteRecord
-	if json.Unmarshal(raw, &quote) != nil {
+	if json.Unmarshal(raw, &quote) != nil || s.tollQuoteRetired(quote, s.now()) {
 		return Receipt{}, ErrQuoteInvalid
 	}
 	if quote.Used {
@@ -322,68 +318,4 @@ func (s *Store) checkPaidQueueQuota(rec *record, body []byte, sink Sink) error {
 		return ErrQueueFull
 	}
 	return nil
-}
-
-// QueueMode returns a queue's stored mode. It is used only to choose the
-// already-registered public route's admission path.
-func (s *Store) QueueMode(id string) string {
-	rec, ok, err := s.getRecord(id)
-	if err != nil || !ok || rec.Kind != KindQueue {
-		return ""
-	}
-	return rec.Mode
-}
-
-// PaidQueueActive reports whether payment work may begin for this queue.
-func (s *Store) PaidQueueActive(id string) bool {
-	rec, ok, err := s.getRecord(id)
-	return err == nil && ok && rec.Kind == KindQueue && rec.Mode == ModePaid && rec.live(s.now()) &&
-		!s.has(suspendBoxKey(id)) && !s.has(suspendOwnerKey(rec.Owner))
-}
-
-func validTollScript(item []byte) bool {
-	if len(item) == 0 || len(item) > MaxTollScriptBytes {
-		return false
-	}
-	script := bsvscript.Script(item)
-	return script.IsP2PKH()
-}
-
-func (s *Store) validTollScript(item []byte) bool {
-	return validTollScript(item) && !bytes.Equal(item, s.opts.TollForbiddenScript)
-}
-
-// validateTollPool checks pool ownership and every already-published item
-// before an owner can attach it to a paid queue. Callers hold the owner lock.
-func (s *Store) validateTollPool(rec *record) error {
-	if rec.TollSats == 0 {
-		return nil
-	}
-	pool, err := s.ownedPool(rec.Owner, rec.TollPoolID)
-	if err != nil || s.poolSuspended(pool) {
-		return ErrInvalidOption
-	}
-	iter := s.db.NewIterator(util.BytesPrefix(poolItemPrefix(pool.ID)), nil)
-	defer iter.Release()
-	for iter.Next() {
-		if !s.validTollScript(iter.Value()) {
-			return ErrTollScriptInvalid
-		}
-	}
-	return iter.Error()
-}
-
-// poolUsedForToll reports whether a live paid queue references pool. Callers
-// hold the owner's lock.
-func (s *Store) poolUsedForToll(owner, pool string) (bool, error) {
-	recs, err := s.ownerRecords(owner)
-	if err != nil {
-		return false, err
-	}
-	for _, rec := range recs {
-		if rec.Kind == KindQueue && rec.Mode == ModePaid && rec.TollSats > 0 && rec.TollPoolID == pool && rec.live(s.now()) {
-			return true, nil
-		}
-	}
-	return false, nil
 }

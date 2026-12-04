@@ -70,7 +70,8 @@ func (s *Store) CreatePool(owner string) (PoolView, error) {
 
 // PublishItems adds single-use items to a pool, all or none, and returns
 // their IDs in order. Items stay opaque unless a live paid queue uses the
-// pool for toll scripts, when the standard P2PKH shape is checked.
+// pool for toll scripts, when the standard P2PKH shape is checked and an item
+// repeating another item or one the pool holds is refused.
 func (s *Store) PublishItems(owner, pool string, items [][]byte) ([]string, error) {
 	if len(items) == 0 {
 		return nil, ErrItemInvalid
@@ -97,10 +98,8 @@ func (s *Store) PublishItems(owner, pool string, items [][]byte) ([]string, erro
 		return nil, err
 	}
 	if usedForToll {
-		for _, item := range items {
-			if !s.validTollScript(item) {
-				return nil, ErrTollScriptInvalid
-			}
+		if err := s.checkTollPublish(pool, items); err != nil {
+			return nil, err
 		}
 	}
 	have, err := s.countItems(pool)

@@ -75,15 +75,23 @@ func paidTotals(tx *transaction.Transaction) map[string]uint64 {
 }
 
 // withPayment returns ctx marked paid (withPaid) and carrying what receipt's
-// verified payment paid, with this gate's app-price cap.
+// verified payment paid, with this gate's app-price cap. When that payment
+// pays the node's own positive price recorded for the request (nodePrice), it
+// also carries the gate's node-fee mark (nodeFeeVerified).
 func (pg *PaymentGate) withPayment(ctx context.Context, receipt *X402Receipt) context.Context {
-	return context.WithValue(withPaid(ctx), verifiedPaymentKey{}, &verifiedPayment{
+	payment := &verifiedPayment{
 		outputs:         receipt.outputs,
 		indexed:         receipt.indexed,
 		maxAppPriceSats: pg.maxAppPriceSats,
 		nodeCoverage:    receipt.nodeCoverage,
 		nodeOutput:      receipt.nodeOutput,
-	})
+	}
+	ctx = context.WithValue(withPaid(ctx), verifiedPaymentKey{}, payment)
+	np, _ := ctx.Value(nodePriceKey{}).(*nodePrice)
+	if paid, output := payment.paysNodePrice(np); paid {
+		ctx = context.WithValue(ctx, nodeFeeVerifiedKey{}, &nodeFeeVerified{output: output})
+	}
+	return ctx
 }
 
 // paymentCovers reports whether r carries a verified payment with one output

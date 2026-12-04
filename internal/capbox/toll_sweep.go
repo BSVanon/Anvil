@@ -22,9 +22,28 @@ func (s *Store) deleteTollQuotePrefix(batch *leveldb.Batch, queue string) error 
 	return iter.Error()
 }
 
-// sweepTollQuotes examines a fixed number of durable bindings. It runs on
-// open and is otherwise gated to one pass per minute, advancing a cursor so
-// live queues that stop quoting cannot pin old bindings behind newer ones.
+// tollQuoteTTLSeconds is the quote TTL in whole seconds, at least one.
+func (s *Store) tollQuoteTTLSeconds() int64 {
+	ttl := int64(s.opts.TollQuoteTTL.Seconds())
+	if ttl < 1 {
+		ttl = 1
+	}
+	return ttl
+}
+
+// tollQuoteRetired is the one retention rule for bindings: every binding,
+// used or not, is kept until its expiry plus one quote TTL, so a presented
+// quote gets its exact answer (used or expired) until then; from then on it
+// is retired, deleted by the sweeps and the per-queue prune alike, and a
+// presented quote is unknown whether or not it has been deleted yet.
+func (s *Store) tollQuoteRetired(quote tollQuoteRecord, now int64) bool {
+	return now-s.tollQuoteTTLSeconds() >= quote.ExpiresAt
+}
+
+// sweepTollQuotes deletes retired bindings (tollQuoteRetired), examining a
+// fixed number per pass. It runs on open (force) and is otherwise gated to
+// one pass per minute, advancing a cursor so live queues that stop quoting
+// cannot pin old bindings behind newer ones. Both passes apply the same rule.
 func (s *Store) sweepTollQuotes(force bool) error {
 	s.tollSweepMu.Lock()
 	defer s.tollSweepMu.Unlock()
@@ -46,7 +65,7 @@ func (s *Store) sweepTollQuotes(force bool) error {
 		seen++
 		last = append(last[:0], iter.Key()...)
 		var quote tollQuoteRecord
-		if json.Unmarshal(iter.Value(), &quote) != nil || now.Unix() >= quote.ExpiresAt || (!force && quote.Used) {
+		if json.Unmarshal(iter.Value(), &quote) != nil || s.tollQuoteRetired(quote, now.Unix()) {
 			batch.Delete(append([]byte(nil), iter.Key()...))
 		}
 	}
