@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"encoding/base64"
 	"errors"
 	"io"
 	"net/http"
@@ -100,13 +99,6 @@ func TestBRC105AuthFetchPaysOnceAndReplaySurvivesRestart(t *testing.T) {
 		}).
 		ReturnSuccess(&wallet.InternalizeActionResult{Accepted: true})
 
-	payer := newBRC121Payer()
-	payee, _, _ := newKeyWallet(t)
-	headers := payer.pay(t, payee.PubKey(), 10, time.Now(), brc121Pay{})
-	atomicBEEF, err := base64.StdEncoding.DecodeString(headers[headerBRC121Beef])
-	if err != nil {
-		t.Fatal(err)
-	}
 	clientWallet := wallet.NewTestWalletForRandomKey(t)
 	clientWallet.OnCreateAction().
 		Expect(func(_ context.Context, args wallet.CreateActionArgs, originator string) {
@@ -114,7 +106,9 @@ func TestBRC105AuthFetchPaysOnceAndReplaySurvivesRestart(t *testing.T) {
 				t.Errorf("create action originator=%q outputs=%v", originator, args.Outputs)
 			}
 		}).
-		ReturnSuccess(&wallet.CreateActionResult{Tx: atomicBEEF})
+		Do(func(_ context.Context, args wallet.CreateActionArgs, _ string) (*wallet.CreateActionResult, error) {
+			return brc105RequestedPayment(t, args), nil
+		})
 
 	dataDir := t.TempDir()
 	var runs atomic.Int32
@@ -176,8 +170,8 @@ func TestBRC105AuthFetchPaysOnceAndReplaySurvivesRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = txReplay.Body.Close()
-	if txReplay.StatusCode != http.StatusConflict || runs.Load() != 1 || internalized.Load() != 1 {
-		t.Fatalf("same tx with a fresh prefix: status=%d handler=%d internalized=%d", txReplay.StatusCode, runs.Load(), internalized.Load())
+	if txReplay.StatusCode != http.StatusOK || runs.Load() != 2 || internalized.Load() != 2 {
+		t.Fatalf("fresh-prefix payment: status=%d handler=%d internalized=%d", txReplay.StatusCode, runs.Load(), internalized.Load())
 	}
 
 	server.Close()
@@ -197,7 +191,7 @@ func TestBRC105AuthFetchPaysOnceAndReplaySurvivesRestart(t *testing.T) {
 	if restartedReplay.StatusCode != http.StatusBadRequest && restartedReplay.StatusCode != http.StatusConflict {
 		t.Fatalf("restart replay status = %d", restartedReplay.StatusCode)
 	}
-	if runs.Load() != 1 || internalized.Load() != 1 {
+	if runs.Load() != 2 || internalized.Load() != 2 {
 		t.Fatalf("restart replay served or internalized: handler=%d internalized=%d", runs.Load(), internalized.Load())
 	}
 	restartedTxReplay, err := restartedClient.Fetch(ctx, restartedServer.URL+"/paid", &authhttp.SimplifiedFetchRequestOptions{Method: http.MethodGet})
@@ -205,8 +199,8 @@ func TestBRC105AuthFetchPaysOnceAndReplaySurvivesRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = restartedTxReplay.Body.Close()
-	if restartedTxReplay.StatusCode != http.StatusConflict || runs.Load() != 1 || internalized.Load() != 1 {
-		t.Fatalf("restart tx replay with fresh prefix: status=%d handler=%d internalized=%d", restartedTxReplay.StatusCode, runs.Load(), internalized.Load())
+	if restartedTxReplay.StatusCode != http.StatusOK || runs.Load() != 3 || internalized.Load() != 3 {
+		t.Fatalf("restart fresh-prefix payment: status=%d handler=%d internalized=%d", restartedTxReplay.StatusCode, runs.Load(), internalized.Load())
 	}
 }
 
@@ -258,15 +252,8 @@ func TestBRC105OptionalAuthPaysAnvilRouteEndToEnd(t *testing.T) {
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
 
-	payer := newBRC121Payer()
-	payee, _, _ := newKeyWallet(t)
-	headers := payer.pay(t, payee.PubKey(), 5, time.Now(), brc121Pay{})
-	atomicBEEF, err := base64.StdEncoding.DecodeString(headers[headerBRC121Beef])
-	if err != nil {
-		t.Fatal(err)
-	}
 	clientWallet := wallet.NewTestWalletForRandomKey(t)
-	clientWallet.OnCreateAction().ReturnSuccess(&wallet.CreateActionResult{Tx: atomicBEEF})
+	brc105PayRequestedOutput(t, clientWallet)
 	client := authhttp.New(clientWallet, authhttp.WithoutLogging())
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()

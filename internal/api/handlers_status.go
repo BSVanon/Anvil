@@ -32,6 +32,9 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	if s.identityPub != "" {
 		resp["identity_key"] = s.identityPub
 	}
+	if s.bondMinSats > 0 {
+		resp["bond"] = map[string]interface{}{"min_sats": s.bondMinSats}
+	}
 	if spvInfo, spvWarnings := s.buildSPVStatus(s.isOperatorToken(r)); len(spvInfo) > 0 {
 		resp["spv"] = spvInfo
 		warnings = append(warnings, spvWarnings...)

@@ -52,7 +52,11 @@ var legacyDoctorRegistrations = buildLegacyDoctorRegistry(map[string][]legacyOut
 		r("warn", "brc121.offered"), r("fail", "brc121.offered"), r("fail", "brc121.offered"),
 		r("pass", "brc121.offered"), r("fail", "brc121.journal"), r("pass", "brc121.journal"),
 	},
-	"doctorConfigWarnings":      {r("warn", "config.warnings")},
+	"doctorConfigWarnings": {r("warn", "config.warnings")},
+	"doctorBondDisplay": {
+		r("warn", "wallet.balance"), r("warn", "wallet.balance"),
+		r("pass", "wallet.balance"), r("pass", "wallet.balance"),
+	},
 	"doctorNetChecks":           {r("pass", netIDs...), r("warn", netIDs...), r("skip", netIDs...)},
 	"doctorGoodNeighbourChecks": {r("skip", "good_neighbour.outbound"), r("skip", "good_neighbour.outbound")},
 	"doctorStorageChecks": {

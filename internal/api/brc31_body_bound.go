@@ -79,6 +79,7 @@ var brc31BodyRoutes = map[string]brc31BodyRoute{
 	"GET /admin/settings":                      brc31JSONRoute(maxBRC31DefaultBody),
 	"PATCH /admin/settings":                    brc31JSONRoute(maxAdminJSONBody),
 	"POST /admin/restart":                      brc31JSONRoute(maxAdminJSONBody),
+	"POST /admin/wallet/withdraw":              brc31JSONRoute(maxAdminJSONBody),
 	"GET /admin/sites":                         brc31JSONRoute(maxBRC31DefaultBody),
 	"POST /admin/sites":                        brc31JSONRoute(maxAdminJSONBody),
 	"DELETE /admin/sites/{entry}":              brc31JSONRoute(maxAdminJSONBody),

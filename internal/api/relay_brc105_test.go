@@ -38,15 +38,8 @@ func TestRelayAllowanceFallsBackToBRC105AndPaidAttemptSkipsAllowance(t *testing.
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
 
-	payer := newBRC121Payer()
-	payee, _, _ := newKeyWallet(t)
-	headers := payer.pay(t, payee.PubKey(), 7, time.Now(), brc121Pay{})
-	atomicBEEF, err := base64.StdEncoding.DecodeString(headers[headerBRC121Beef])
-	if err != nil {
-		t.Fatal(err)
-	}
 	owner := wallet.NewTestWalletForRandomKey(t)
-	owner.OnCreateAction().ReturnSuccess(&wallet.CreateActionResult{Tx: atomicBEEF})
+	brc105PayRequestedOutput(t, owner)
 	capture := &brc105CaptureTransport{base: http.DefaultTransport}
 	client := authhttp.New(owner, authhttp.WithHttpClient(&http.Client{Transport: capture}), authhttp.WithoutLogging())
 	payload, _ := json.Marshal(relayRequest{
@@ -131,7 +124,7 @@ func TestRelayInvalidPaymentReleasesReservedHostSlot(t *testing.T) {
 	t.Cleanup(ts.Close)
 
 	clientWallet := wallet.NewTestWalletForRandomKey(t)
-	clientWallet.OnCreateAction().ReturnSuccess(&wallet.CreateActionResult{Tx: brc105AtomicPayment(t, 7)})
+	brc105PayRequestedOutput(t, clientWallet)
 	client := authhttp.New(clientWallet, authhttp.WithoutLogging())
 	payload, _ := json.Marshal(relayRequest{
 		To: relayTestDestination, ContentType: "text/plain", Body: base64.StdEncoding.EncodeToString([]byte("body")),

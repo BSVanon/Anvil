@@ -16,7 +16,6 @@ import (
 	anvilwallet "github.com/BSVanon/Anvil/internal/wallet"
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 	bsvscript "github.com/bsv-blockchain/go-sdk/script"
-	"github.com/bsv-blockchain/go-sdk/transaction"
 	"github.com/bsv-blockchain/go-sdk/transaction/template/p2pkh"
 	sdk "github.com/bsv-blockchain/go-sdk/wallet"
 	"github.com/bsv-blockchain/go-wallet-toolbox/pkg/wdk"
@@ -98,7 +97,7 @@ func (n *realBRC121Node) serve(h map[string]string) *httptest.ResponseRecorder {
 // spendable lists the change basket's outputs paying txid.
 func (n *realBRC121Node) spendable(t *testing.T, txid string) []sdk.Output {
 	t.Helper()
-	res, err := n.nw.Wallet().ListOutputs(context.Background(), sdk.ListOutputsArgs{Basket: "default"}, "anvil")
+	res, err := n.nw.Wallet().ListOutputs(context.Background(), sdk.ListOutputsArgs{Basket: anvilwallet.EarningsBasket}, "earnings-test")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,7 +129,7 @@ func TestBRC121RealWalletRecordsSpendablePayment(t *testing.T) {
 	txid := p.txid.String()
 	outs := n.spendable(t, txid)
 	if len(outs) != 1 || !outs[0].Spendable || outs[0].Satoshis != 100 || outs[0].Outpoint.Index != 0 {
-		t.Fatalf("want the 100-sat output listed spendable in the change basket, got %+v", outs)
+		t.Fatalf("want the 100-sat output isolated in the earnings basket, got %+v", outs)
 	}
 
 	// The wallet's background broadcaster takes the transaction to BroadcastRaw,
@@ -155,36 +154,18 @@ func TestBRC121RealWalletRecordsSpendablePayment(t *testing.T) {
 		t.Fatalf("the payment status did not reach broadcasted: %q", status)
 	}
 
-	// Spend it: the wallet funds a 50-sat output from its change basket,
-	// whose only output is the payment, and signs.
+	// An ordinary action cannot fund itself from the earnings basket.
 	dest, _ := ec.NewPrivateKey()
 	addr, _ := bsvscript.NewAddressFromPublicKey(dest.PubKey(), true)
 	lock, _ := p2pkh.Lock(addr)
 	noSend, noRandom := true, false
-	res, err := n.nw.Wallet().CreateAction(context.Background(), sdk.CreateActionArgs{
-		Description: "spend a payment",
-		Outputs:     []sdk.CreateActionOutput{{LockingScript: *lock, Satoshis: 50, OutputDescription: "spent payment"}},
+	_, err := n.nw.Wallet().CreateAction(context.Background(), sdk.CreateActionArgs{
+		Description: "ordinary action",
+		Outputs:     []sdk.CreateActionOutput{{LockingScript: *lock, Satoshis: 50, OutputDescription: "ordinary output"}},
 		Options:     &sdk.CreateActionOptions{NoSend: &noSend, RandomizeOutputs: &noRandom},
-	}, "anvil")
-	if err != nil {
-		t.Fatalf("the wallet could not spend the payment: %v", err)
-	}
-	spend, err := transaction.NewTransactionFromBEEF(res.Tx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	spent := false
-	for i, in := range spend.Inputs {
-		if in.SourceTXID.String() != txid {
-			continue
-		}
-		spent = true
-		if err := runNonceScripts(spend, i, p.tx.Outputs[in.SourceTxOutIndex]); err != nil {
-			t.Fatalf("the wallet's spend of the payment does not verify: %v", err)
-		}
-	}
-	if !spent {
-		t.Fatalf("the spend does not take the payment as an input")
+	}, "ordinary-action")
+	if err == nil {
+		t.Fatal("ordinary action spent an isolated earnings payment")
 	}
 
 	// Presented again to a fresh replay record, as after a restart, the

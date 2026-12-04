@@ -40,6 +40,12 @@ func validateChangedSectionValues(cfg *Config) error {
 	if cfg.Content.CacheMaxBytes < 0 {
 		return fmt.Errorf("content.cache_max_bytes must not be negative, got %d", cfg.Content.CacheMaxBytes)
 	}
+	if cfg.Wallet.BondSats < 0 {
+		return fmt.Errorf("wallet.bond_sats must not be negative, got %d", cfg.Wallet.BondSats)
+	}
+	if cfg.Bond.MinSats < 0 {
+		return fmt.Errorf("bond.min_sats must not be negative, got %d", cfg.Bond.MinSats)
+	}
 	// x402_mint_burst, x402_mints_per_minute and nonce_pool_size belonged to
 	// the removed X402-Proof scheme and do nothing now, whatever value they
 	// hold: a negative one must not stop startup. WarnRemovedProofSchemeSettings

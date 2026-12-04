@@ -42,6 +42,7 @@ func (rt *nodeRuntime) wireWallet() {
 			log.Printf("wallet init failed (non-fatal): %v", err)
 		} else {
 			nodeWallet = nw
+			nodeWallet.SetBondSats(cfg.Wallet.BondSats)
 			rt.addCleanup(nodeWallet.Close)
 			log.Printf("wallet initialized")
 			// Auto-scan: discover external UTXOs on boot, then every 30 min.

@@ -2,8 +2,6 @@ package main
 
 import (
 	"bufio"
-	"bytes"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,7 +11,7 @@ import (
 	"strconv"
 	"strings"
 
-	bsvbase58 "github.com/bsv-blockchain/go-sdk/compat/base58"
+	"github.com/BSVanon/Anvil/internal/addrcheck"
 )
 
 // walletSendDescription is the fixed description a CLI send carries. The
@@ -23,13 +21,7 @@ const walletSendDescription = "anvil wallet send"
 // checkWalletAddress accepts a mainnet P2PKH address only. The route itself
 // still accepts a testnet address; that is fenced, so the CLI refuses it.
 func checkWalletAddress(address string) error {
-	payload, err := bsvbase58.Decode(address)
-	if err != nil || len(payload) != 25 || payload[0] != 0x00 {
-		return fmt.Errorf("%q is mistyped or not a mainnet address", address)
-	}
-	first := sha256.Sum256(payload[:21])
-	checksum := sha256.Sum256(first[:])
-	if !bytes.Equal(checksum[:4], payload[21:]) {
+	if _, err := addrcheck.ParseMainnetP2PKHAddress(address); err != nil {
 		return fmt.Errorf("%q is mistyped or not a mainnet address", address)
 	}
 	return nil

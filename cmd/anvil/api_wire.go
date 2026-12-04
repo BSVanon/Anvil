@@ -11,7 +11,22 @@ import (
 	mempoolpkg "github.com/BSVanon/Anvil/internal/mempool"
 	"github.com/BSVanon/Anvil/internal/p2p"
 	"github.com/BSVanon/Anvil/internal/spv"
+	anvilwallet "github.com/BSVanon/Anvil/internal/wallet"
 )
+
+func paymentScriptsForAPI(nodeWallet *anvilwallet.NodeWallet) *anvilwallet.PaymentScriptStore {
+	if nodeWallet == nil {
+		return nil
+	}
+	return nodeWallet.PaymentScripts()
+}
+
+func earningsWithdrawerForAPI(nodeWallet *anvilwallet.NodeWallet) api.EarningsWithdrawer {
+	if nodeWallet == nil {
+		return nil
+	}
+	return nodeWallet
+}
 
 func (rt *nodeRuntime) wireAPI() {
 	cfg, logger, headerStore, proofStore, envStore := rt.cfg, rt.logger, rt.headerStore, rt.proofStore, rt.envStore
@@ -69,34 +84,36 @@ func (rt *nodeRuntime) wireAPI() {
 			Classes: configuredPeerClasses(cfg.Mesh.Classes), Unlisted: cfg.Mesh.Unlisted,
 			LocalIdentity: identityPubHex,
 		}),
-		AuthToken:              cfg.API.AuthToken,
-		RateLimit:              cfg.API.RateLimit,
-		TrustProxy:             cfg.API.TrustProxy,
-		TrustProxyHops:         cfg.API.TrustProxyHops,
-		MessageboxRateLimit:    cfg.API.MessageboxRateLimit,
-		MessageboxRateBurst:    cfg.API.MessageboxRateBurst,
-		BRC31CertificateWait:   cfg.API.BRC31CertificateWaitDuration(),
-		BRC31PendingSessionTTL: cfg.API.BRC31PendingSessionTTLDuration(),
-		BRC31MaxSessions:       cfg.API.BRC31MaxSessionsLimit(),
-		BRC31MaxPerSource:      cfg.API.BRC31MaxSessionsPerSourceLimit(),
-		BRC31MaxPerIdentity:    cfg.API.BRC31MaxSessionsPerIdentityLimit(),
-		PaymentSatoshis:        paymentSatoshis,
-		PayeeScriptHex:         payeeScriptHex,
-		AllowPassthrough:       cfg.API.AppPayments.AllowPassthrough,
-		AllowSplit:             cfg.API.AppPayments.AllowSplit,
-		AllowTokenGating:       cfg.API.AppPayments.AllowTokenGating,
-		MaxAppPriceSats:        cfg.API.AppPayments.MaxAppPriceSats,
-		EndpointPrices:         endpointPricesWithRelay(cfg.API.EndpointPrices, cfg.Relay),
-		ARCClient:              arcClient,
-		HeaderStaleAfterSecs:   cfg.BSV.HeaderStaleAfterSecs,
-		Logger:                 logger,
-		NodeName:               cfg.Node.Name,
-		IdentityPub:            identityPubHex,
-		BondChecker:            bondCheck,
-		ExplorerOrigin:         cfg.API.ExplorerOrigin,
-		Contact:                cfg.Node.Contact,
-		PublicURL:              cfg.Node.PublicURL,
-		HeaderSyncStatus:       syncer.Stats,
+		AuthToken:               cfg.API.AuthToken,
+		RateLimit:               cfg.API.RateLimit,
+		TrustProxy:              cfg.API.TrustProxy,
+		TrustProxyHops:          cfg.API.TrustProxyHops,
+		MessageboxRateLimit:     cfg.API.MessageboxRateLimit,
+		MessageboxRateBurst:     cfg.API.MessageboxRateBurst,
+		BRC31CertificateWait:    cfg.API.BRC31CertificateWaitDuration(),
+		BRC31PendingSessionTTL:  cfg.API.BRC31PendingSessionTTLDuration(),
+		BRC31MaxSessions:        cfg.API.BRC31MaxSessionsLimit(),
+		BRC31MaxPerSource:       cfg.API.BRC31MaxSessionsPerSourceLimit(),
+		BRC31MaxPerIdentity:     cfg.API.BRC31MaxSessionsPerIdentityLimit(),
+		PaymentSatoshis:         paymentSatoshis,
+		PayeeScriptHex:          payeeScriptHex,
+		PaymentLegacyFixedPayee: cfg.Payment.LegacyFixedPayee,
+		BondMinSats:             cfg.Bond.MinSats,
+		AllowPassthrough:        cfg.API.AppPayments.AllowPassthrough,
+		AllowSplit:              cfg.API.AppPayments.AllowSplit,
+		AllowTokenGating:        cfg.API.AppPayments.AllowTokenGating,
+		MaxAppPriceSats:         cfg.API.AppPayments.MaxAppPriceSats,
+		EndpointPrices:          endpointPricesWithRelay(cfg.API.EndpointPrices, cfg.Relay),
+		ARCClient:               arcClient,
+		HeaderStaleAfterSecs:    cfg.BSV.HeaderStaleAfterSecs,
+		Logger:                  logger,
+		NodeName:                cfg.Node.Name,
+		IdentityPub:             identityPubHex,
+		BondChecker:             bondCheck,
+		ExplorerOrigin:          cfg.API.ExplorerOrigin,
+		Contact:                 cfg.Node.Contact,
+		PublicURL:               cfg.Node.PublicURL,
+		HeaderSyncStatus:        syncer.Stats,
 		ServiceHealthFn: func() string {
 			orphans, _ := diagnostics.FindOrphans()
 			if len(orphans) > 0 {
@@ -157,6 +174,8 @@ func (rt *nodeRuntime) wireAPI() {
 		MemberGASP:           memberGASP,
 		SigningKey:           identityPrivKey,
 		Wallet:               verifierWallet,
+		PaymentScripts:       paymentScriptsForAPI(nodeWallet),
+		EarningsWithdrawer:   earningsWithdrawerForAPI(nodeWallet),
 		HeaderLookup: func(height int) string {
 			if height < 0 {
 				return ""

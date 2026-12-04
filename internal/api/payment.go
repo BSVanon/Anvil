@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/txrelay"
+	anvilwallet "github.com/BSVanon/Anvil/internal/wallet"
 	"github.com/bsv-blockchain/go-sdk/wallet"
 )
 
@@ -53,15 +54,18 @@ type X402Receipt struct {
 // It is topic-aware: when a request targets a topic with monetization
 // metadata, the challenge and verification adapt to the declared model.
 type PaymentGate struct {
-	priceSats      int
-	payeeScriptHex string
-	arcClient      *txrelay.ARCClient // for mempool acceptance verification
-	resolver       *TopicMonetizationResolver
-	clientKey      func(*http.Request) string // the key a client's BRC-121 payments are throttled under (payment_bodyshare.go, brc121_share.go)
-	issueLimiter   *RateLimiter               // existing per-address admission for BRC-105 prefix issuance
-	brc121         *brc121Gate                // BRC-121 payments, nil when the gate takes none (brc121.go)
-	brc121Off      string                     // why the gate takes no BRC-121 payments
-	brc105         *brc105Gate                // authenticated BRC-105 payments, nil when durable acceptance is unavailable
+	priceSats        int
+	payeeScriptHex   string
+	arcClient        *txrelay.ARCClient // for mempool acceptance verification
+	resolver         *TopicMonetizationResolver
+	clientKey        func(*http.Request) string // the key a client's BRC-121 payments are throttled under (payment_bodyshare.go, brc121_share.go)
+	issueLimiter     *RateLimiter               // existing per-address admission for BRC-105 prefix issuance
+	brc121           *brc121Gate                // BRC-121 payments, nil when the gate takes none (brc121.go)
+	brc121Off        string                     // why the gate takes no BRC-121 payments
+	brc105           *brc105Gate                // authenticated BRC-105 payments, nil when durable acceptance is unavailable
+	wallet           wallet.Interface
+	paymentScripts   *anvilwallet.PaymentScriptStore
+	legacyFixedPayee bool
 
 	allowPassthrough bool
 	allowSplit       bool
@@ -120,6 +124,8 @@ type PaymentGateConfig struct {
 	Logger           *slog.Logger
 	DataDir          string
 	Wallet           wallet.Interface
+	PaymentScripts   *anvilwallet.PaymentScriptStore
+	LegacyFixedPayee bool
 	replayFileOps    *directPaymentReplayFileOps
 	replayTicks      <-chan time.Time
 	issueLimiter     *RateLimiter
@@ -160,6 +166,9 @@ func NewPaymentGate(cfg PaymentGateConfig) *PaymentGate {
 		recoveries:       newDirectPaymentRecoverySet(directPaymentReplayWindow, time.Now),
 		logger:           logger,
 		issueLimiter:     cfg.issueLimiter,
+		wallet:           cfg.Wallet,
+		paymentScripts:   cfg.PaymentScripts,
+		legacyFixedPayee: cfg.LegacyFixedPayee,
 		replayFileOps:    cfg.replayFileOps,
 		replayTicks:      cfg.replayTicks,
 	}
@@ -260,9 +269,16 @@ func (pg *PaymentGate) Middleware(next http.HandlerFunc) http.HandlerFunc {
 		}
 
 		// X-Bsv-Payment: an Extended Format tx that pays the payees
-		// directly, with no challenge (verifyDirectPayment).
+		// directly. The node's own output must match one live issued script,
+		// or the fixed compatibility payee while that setting remains on.
 		if bsvPayment != "" && proofHeader == "" {
-			receipt, err := pg.verifyDirectPaymentBound(r.Context(), bsvPayment, payees, paymentRequestBinding(r))
+			binding := paymentRequestBinding(r)
+			resolvedPayees, earning, err := pg.directPaymentPayees(bsvPayment, payees, binding)
+			if err != nil {
+				pg.writePaymentRejection(w, r, err)
+				return
+			}
+			receipt, err := pg.verifyDirectPaymentEarningBound(r.Context(), bsvPayment, resolvedPayees, binding, earning)
 			if err != nil {
 				pg.writePaymentRejection(w, r, err)
 				return

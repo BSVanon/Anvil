@@ -55,11 +55,13 @@ func newServerPaymentGateWithIssueLimiter(cfg ServerConfig, resolver *TopicMonet
 			}
 			return cfg.HeaderStore.HeaderAtHeight(height)
 		},
-		HeadersFresh: fresh,
-		Logger:       cfg.Logger,
-		DataDir:      cfg.DataDir,
-		Wallet:       cfg.Wallet,
-		issueLimiter: issueLimiter,
+		HeadersFresh:     fresh,
+		Logger:           cfg.Logger,
+		DataDir:          cfg.DataDir,
+		Wallet:           cfg.Wallet,
+		PaymentScripts:   cfg.PaymentScripts,
+		LegacyFixedPayee: cfg.PaymentLegacyFixedPayee,
+		issueLimiter:     issueLimiter,
 	})
 	if pg != nil { // nil when the node takes no payment
 		pg.clientKey = func(r *http.Request) string {

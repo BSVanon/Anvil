@@ -345,6 +345,7 @@ func cmdDoctor(args []string) {
 		} else {
 			warn("wallet not responding (may need funding)")
 		}
+		doctorBondDisplay(cfg, apiURL, cfg.API.AuthToken)
 		issues += doctorBRC121(apiURL, cfg.API.AuthToken)
 		issues += doctorPaymentPathCheck(cfg, apiURL)
 	} else {

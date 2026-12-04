@@ -23,6 +23,7 @@ import (
 	"github.com/BSVanon/Anvil/internal/storage"
 	"github.com/BSVanon/Anvil/internal/txrelay"
 	"github.com/BSVanon/Anvil/internal/txsource"
+	anvilwallet "github.com/BSVanon/Anvil/internal/wallet"
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 	sdk "github.com/bsv-blockchain/go-sdk/wallet"
 	"github.com/libsv/go-p2p/chaincfg/chainhash"
@@ -82,6 +83,7 @@ type Server struct {
 	nodeName             string
 	identityPub          string
 	bondChecker          *bond.Checker
+	bondMinSats          int
 	contentServer        *content.Server
 	explorerOrigin       string
 	contact              string
@@ -102,7 +104,8 @@ type Server struct {
 	signingKey           *ec.PrivateKey // node identity key for signing envelopes
 	healthChecks         []HealthCheck  // registered subsystem health checks
 	customCaps           []map[string]interface{}
-	nodeWallet           sdk.Interface           // go-sdk wallet for canonical BRC-31 messagebox auth (nil if mesh/wallet disabled)
+	nodeWallet           sdk.Interface // go-sdk wallet for canonical BRC-31 messagebox auth (nil if mesh/wallet disabled)
+	earningsWithdrawer   EarningsWithdrawer
 	msgSessions          *sessionTokenStore      // 2a: per-identity SSE session tokens minted from a BRC-31 handshake
 	messageboxBRC31      bool                    // true when messagebox routes are served behind canonical BRC-31 mutual auth
 	brc31BodyGuard       *routeguard.Guard       // nil uses routeguard.Default; tests may inject a smaller guard
@@ -143,41 +146,44 @@ type Server struct {
 
 // ServerConfig holds all parameters for NewServer.
 type ServerConfig struct {
-	HeaderStore            headerStore
-	ProofStore             *spv.ProofStore
-	EnvelopeStore          *envelope.Store
-	OverlayDir             *overlay.Directory
-	Validator              *spv.Validator
-	Broadcaster            *txrelay.Broadcaster
-	GossipMgr              *gossip.Manager
-	PublicationPolicy      gossip.PublicationPolicy
-	AuthToken              string
-	RateLimit              int
-	TrustProxy             bool
-	TrustProxyHops         int
-	MessageboxRateLimit    int
-	MessageboxRateBurst    int
-	BRC31CertificateWait   time.Duration
-	BRC31PendingSessionTTL time.Duration
-	BRC31MaxSessions       int
-	BRC31MaxPerSource      int
-	BRC31MaxPerIdentity    int
-	PaymentSatoshis        int
-	PayeeScriptHex         string
-	AllowPassthrough       bool
-	AllowSplit             bool
-	AllowTokenGating       bool
-	MaxAppPriceSats        int
-	EndpointPrices         map[string]int // per-endpoint price overrides
-	ARCClient              *txrelay.ARCClient
-	HeaderStaleAfterSecs   int
-	Logger                 *slog.Logger
-	NodeName               string
-	IdentityPub            string
-	BondChecker            *bond.Checker
-	P2PTxSource            content.TxSource
-	P2PBlockSource         content.BlockTxSource
-	HeaderLookup           func(int) string
+	HeaderStore             headerStore
+	ProofStore              *spv.ProofStore
+	EnvelopeStore           *envelope.Store
+	OverlayDir              *overlay.Directory
+	Validator               *spv.Validator
+	Broadcaster             *txrelay.Broadcaster
+	GossipMgr               *gossip.Manager
+	PublicationPolicy       gossip.PublicationPolicy
+	AuthToken               string
+	RateLimit               int
+	TrustProxy              bool
+	TrustProxyHops          int
+	MessageboxRateLimit     int
+	MessageboxRateBurst     int
+	BRC31CertificateWait    time.Duration
+	BRC31PendingSessionTTL  time.Duration
+	BRC31MaxSessions        int
+	BRC31MaxPerSource       int
+	BRC31MaxPerIdentity     int
+	PaymentSatoshis         int
+	PayeeScriptHex          string
+	PaymentLegacyFixedPayee bool
+	PaymentScripts          *anvilwallet.PaymentScriptStore
+	AllowPassthrough        bool
+	AllowSplit              bool
+	AllowTokenGating        bool
+	MaxAppPriceSats         int
+	EndpointPrices          map[string]int // per-endpoint price overrides
+	ARCClient               *txrelay.ARCClient
+	HeaderStaleAfterSecs    int
+	Logger                  *slog.Logger
+	NodeName                string
+	IdentityPub             string
+	BondChecker             *bond.Checker
+	BondMinSats             int
+	P2PTxSource             content.TxSource
+	P2PBlockSource          content.BlockTxSource
+	HeaderLookup            func(int) string
 	// TxFolder and Providers wire the content server's local transaction
 	// folder and outside provider list (internal/txsource); nil (the
 	// default) keeps content's original block-cache/P2P/WhatsOnChain-only
@@ -208,9 +214,10 @@ type ServerConfig struct {
 	// each request is authenticated by the sender's own identity key — no
 	// shared operator secret in public clients. Nil (mesh/wallet disabled)
 	// keeps the legacy operator-token gate.
-	Wallet  sdk.Interface
-	DataDir string // the node's data_dir; holds payment journals and direct-payment replay records
-	Traffic TrafficConfig
+	Wallet             sdk.Interface
+	EarningsWithdrawer EarningsWithdrawer
+	DataDir            string // the node's data_dir; holds payment journals and direct-payment replay records
+	Traffic            TrafficConfig
 	// CustomCapabilities are operator entries merged into the manifest.
 	// They allow custom capability declarations without code changes.
 	CustomCapabilities []map[string]interface{}
@@ -309,6 +316,7 @@ func NewServer(cfg ServerConfig) *Server {
 		nodeName:             cfg.NodeName,
 		identityPub:          cfg.IdentityPub,
 		bondChecker:          cfg.BondChecker,
+		bondMinSats:          cfg.BondMinSats,
 		contentServer:        contentServer,
 		explorerOrigin:       cfg.ExplorerOrigin,
 		contact:              cfg.Contact,
@@ -328,6 +336,7 @@ func NewServer(cfg ServerConfig) *Server {
 		signingKey:           cfg.SigningKey,
 		customCaps:           cfg.CustomCapabilities,
 		nodeWallet:           cfg.Wallet,
+		earningsWithdrawer:   cfg.EarningsWithdrawer,
 		messagingPolicy:      cfg.MessagingPolicy,
 		certificateGate:      cfg.CertificateGate,
 		spentChecker:         cfg.SpentChecker,

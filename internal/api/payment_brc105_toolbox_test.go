@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	anvilwallet "github.com/BSVanon/Anvil/internal/wallet"
 	"github.com/bsv-blockchain/go-bsv-middleware/pkg/middleware"
 	"github.com/bsv-blockchain/go-sdk/auth"
 	authhttp "github.com/bsv-blockchain/go-sdk/auth/clients/authhttp"
@@ -183,6 +184,22 @@ func TestBRC105RealToolboxWalletProvesPaymentOutput(t *testing.T) {
 			}
 			if runs.Load() != wantRuns {
 				t.Fatalf("handler runs = %d, want %d", runs.Load(), wantRuns)
+			}
+			if tc.wantCode == http.StatusOK {
+				listed, err := node.ListOutputs(t.Context(), wallet.ListOutputsArgs{Basket: anvilwallet.EarningsBasket}, "earnings-test")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if listed.TotalOutputs != 1 || len(listed.Outputs) != 1 {
+					t.Fatalf("earnings outputs = %+v, want one", listed)
+				}
+				spendable, err := node.ListOutputs(t.Context(), wallet.ListOutputsArgs{Basket: "default"}, "earnings-test")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if spendable.TotalOutputs != 0 {
+					t.Fatalf("default outputs = %d, received payment escaped earnings", spendable.TotalOutputs)
+				}
 			}
 		})
 	}

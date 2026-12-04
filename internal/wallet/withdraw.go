@@ -1,0 +1,259 @@
+package wallet
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+
+	"github.com/BSVanon/Anvil/internal/addrcheck"
+	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
+	"github.com/bsv-blockchain/go-sdk/script"
+	"github.com/bsv-blockchain/go-sdk/transaction"
+	feemodel "github.com/bsv-blockchain/go-sdk/transaction/fee_model"
+	sighash "github.com/bsv-blockchain/go-sdk/transaction/sighash"
+	"github.com/bsv-blockchain/go-sdk/transaction/template/p2pkh"
+	sdk "github.com/bsv-blockchain/go-sdk/wallet"
+)
+
+const (
+	withdrawOriginator = "earnings-withdrawal"
+	withdrawDustFloor  = uint64(40)
+)
+
+var withdrawalDestinationProtocol = sdk.Protocol{SecurityLevel: 2, Protocol: "earnings withdrawal"}
+
+type WithdrawRequest struct {
+	Address   string
+	PublicKey string
+}
+
+type WithdrawResult struct {
+	TxID        string `json:"txid"`
+	Satoshis    uint64 `json:"satoshis"`
+	FeeSatoshis uint64 `json:"fee_satoshis"`
+	Destination string `json:"destination"`
+	Source      string `json:"source"`
+}
+
+// Withdraw spends exactly one earnings output into one destination output.
+func (nw *NodeWallet) Withdraw(ctx context.Context, request WithdrawRequest) (*WithdrawResult, error) {
+	nw.withdrawMu.Lock()
+	defer nw.withdrawMu.Unlock()
+	lockingScript, destination, err := nw.withdrawDestination(ctx, request)
+	if err != nil {
+		return nil, err
+	}
+	includeCustom := true
+	limit := uint32(1)
+	listed, err := nw.inner.ListOutputs(ctx, sdk.ListOutputsArgs{
+		Basket: EarningsBasket, Include: sdk.OutputIncludeLockingScripts,
+		IncludeCustomInstructions: &includeCustom, Limit: &limit,
+	}, withdrawOriginator)
+	if err != nil {
+		return nil, err
+	}
+	if len(listed.Outputs) == 0 {
+		return nil, errors.New("the earnings pot is empty")
+	}
+	source := listed.Outputs[0]
+	if len(source.LockingScript) == 0 || source.CustomInstructions == "" {
+		return nil, errors.New("the earnings output has no signing instructions")
+	}
+	var derivation EarningsDerivation
+	if err := json.Unmarshal([]byte(source.CustomInstructions), &derivation); err != nil {
+		return nil, errors.New("the earnings output has invalid signing instructions")
+	}
+	fee, err := withdrawalFee(source, lockingScript)
+	if err != nil {
+		return nil, err
+	}
+	if source.Satoshis <= fee || source.Satoshis-fee < withdrawDustFloor {
+		return nil, errors.New("the earnings output is too small for its fee and dust floor")
+	}
+	amount := source.Satoshis - fee
+	randomize := false
+	acceptDelayed := false
+	signAndProcess := false
+	created, err := nw.inner.CreateAction(ctx, sdk.CreateActionArgs{
+		Description: "Withdraw one earnings output",
+		Inputs: []sdk.CreateActionInput{{
+			Outpoint: source.Outpoint, InputDescription: "one isolated earnings output", UnlockingScriptLength: 106,
+		}},
+		Outputs: []sdk.CreateActionOutput{{
+			LockingScript: lockingScript, Satoshis: amount, OutputDescription: "operator withdrawal",
+		}},
+		Options: &sdk.CreateActionOptions{RandomizeOutputs: &randomize, AcceptDelayedBroadcast: &acceptDelayed, SignAndProcess: &signAndProcess},
+	}, withdrawOriginator)
+	if err != nil {
+		return nil, err
+	}
+	if created == nil {
+		return nil, errors.New("the wallet did not create a withdrawal")
+	}
+	if created.SignableTransaction == nil {
+		return nil, errors.New("the wallet did not return an isolated signable withdrawal")
+	}
+	abort := func() {
+		_, _ = nw.inner.AbortAction(context.WithoutCancel(ctx), sdk.AbortActionArgs{Reference: created.SignableTransaction.Reference}, withdrawOriginator)
+	}
+	tx, err := transaction.NewTransactionFromBEEF(created.SignableTransaction.Tx)
+	if err != nil {
+		abort()
+		return nil, fmt.Errorf("read withdrawal: %w", err)
+	}
+	if len(tx.Inputs) != 1 || len(tx.Outputs) != 1 || tx.Inputs[0].SourceTXID == nil ||
+		!tx.Inputs[0].SourceTXID.Equal(source.Outpoint.Txid) || tx.Inputs[0].SourceTxOutIndex != source.Outpoint.Index ||
+		tx.Outputs[0].Satoshis != amount || tx.Outputs[0].LockingScript == nil || !bytes.Equal(*tx.Outputs[0].LockingScript, lockingScript) {
+		abort()
+		return nil, errors.New("the wallet tried to add an input, change, or alter the withdrawal")
+	}
+	tx.Inputs[0].SetSourceTxOutput(&transaction.TransactionOutput{Satoshis: source.Satoshis, LockingScript: script.NewFromBytes(source.LockingScript)})
+	unlocking, err := nw.signEarningsInput(ctx, tx, source.LockingScript, derivation)
+	if err != nil {
+		abort()
+		return nil, err
+	}
+	signed, err := nw.inner.SignAction(ctx, sdk.SignActionArgs{
+		Reference: created.SignableTransaction.Reference,
+		Spends:    map[uint32]sdk.SignActionSpend{0: {UnlockingScript: unlocking}},
+		Options:   &sdk.SignActionOptions{AcceptDelayedBroadcast: &acceptDelayed},
+	}, withdrawOriginator)
+	if err != nil {
+		return nil, err
+	}
+	txid := signed.Txid.String()
+	if txid == zeroTxID && len(signed.Tx) > 0 {
+		if parsed, parseErr := transaction.NewTransactionFromBEEF(signed.Tx); parseErr == nil {
+			txid = parsed.TxID().String()
+		}
+	}
+	return &WithdrawResult{
+		TxID: txid, Satoshis: amount, FeeSatoshis: fee, Destination: destination,
+		Source: fmt.Sprintf("%s:%d", source.Outpoint.Txid.String(), source.Outpoint.Index),
+	}, nil
+}
+
+const zeroTxID = "0000000000000000000000000000000000000000000000000000000000000000"
+
+func withdrawalFee(source sdk.Output, destination []byte) (uint64, error) {
+	dummy, err := ec.NewPrivateKey()
+	if err != nil {
+		return 0, err
+	}
+	template, err := p2pkh.Unlock(dummy, nil)
+	if err != nil {
+		return 0, err
+	}
+	tx := transaction.NewTransaction()
+	input := &transaction.TransactionInput{
+		SourceTXID: &source.Outpoint.Txid, SourceTxOutIndex: source.Outpoint.Index,
+		SequenceNumber: transaction.DefaultSequenceNumber, UnlockingScriptTemplate: template,
+	}
+	input.SetSourceTxOutput(&transaction.TransactionOutput{Satoshis: source.Satoshis, LockingScript: script.NewFromBytes(source.LockingScript)})
+	tx.AddInput(input)
+	tx.AddOutput(&transaction.TransactionOutput{Satoshis: source.Satoshis, LockingScript: script.NewFromBytes(destination)})
+	return (&feemodel.SatoshisPerKilobyte{Satoshis: 100}).ComputeFee(tx)
+}
+
+func (nw *NodeWallet) signEarningsInput(ctx context.Context, tx *transaction.Transaction, sourceScript []byte, derivation EarningsDerivation) ([]byte, error) {
+	flag := sighash.AllForkID
+	digest, err := tx.CalcInputSignatureHash(0, flag)
+	if err != nil {
+		return nil, err
+	}
+	var publicKey *ec.PublicKey
+	var signature *ec.Signature
+	if derivation.Protocol.Protocol == "identity payment" {
+		if nw.scanner == nil || nw.scanner.identityKey == nil {
+			return nil, errors.New("the wallet identity key is unavailable")
+		}
+		publicKey = nw.scanner.identityKey.PubKey()
+		signature, err = nw.scanner.identityKey.Sign(digest)
+	} else {
+		counterparty, err := earningsCounterparty(derivation.Counterparty)
+		if err != nil {
+			return nil, err
+		}
+		args := sdk.EncryptionArgs{ProtocolID: derivation.Protocol, KeyID: derivation.KeyID, Counterparty: counterparty}
+		forSelf := true
+		key, err := nw.inner.GetPublicKey(ctx, sdk.GetPublicKeyArgs{EncryptionArgs: args, ForSelf: &forSelf}, withdrawOriginator)
+		if err != nil || key == nil || key.PublicKey == nil {
+			return nil, errors.New("the wallet could not derive the earnings public key")
+		}
+		publicKey = key.PublicKey
+		signed, err := nw.inner.CreateSignature(ctx, sdk.CreateSignatureArgs{EncryptionArgs: args, HashToDirectlySign: digest}, withdrawOriginator)
+		if err != nil || signed == nil || signed.Signature == nil {
+			return nil, errors.New("the wallet could not sign the earnings output")
+		}
+		signature = signed.Signature
+	}
+	address, err := script.NewAddressFromPublicKey(publicKey, true)
+	if err != nil {
+		return nil, err
+	}
+	want, err := p2pkh.Lock(address)
+	if err != nil || !bytes.Equal(*want, sourceScript) {
+		return nil, errors.New("the signing key does not match the earnings output")
+	}
+	unlock := &script.Script{}
+	sigBytes := append(signature.Serialize(), byte(flag))
+	if err := unlock.AppendPushData(sigBytes); err != nil {
+		return nil, err
+	}
+	if err := unlock.AppendPushData(publicKey.Compressed()); err != nil {
+		return nil, err
+	}
+	return unlock.Bytes(), nil
+}
+
+func earningsCounterparty(value string) (sdk.Counterparty, error) {
+	if value == "self" {
+		return sdk.Counterparty{Type: sdk.CounterpartyTypeSelf}, nil
+	}
+	publicKey, err := ec.PublicKeyFromString(value)
+	if err != nil {
+		return sdk.Counterparty{}, errors.New("invalid earnings counterparty")
+	}
+	return sdk.Counterparty{Type: sdk.CounterpartyTypeOther, Counterparty: publicKey}, nil
+}
+
+func (nw *NodeWallet) withdrawDestination(ctx context.Context, request WithdrawRequest) ([]byte, string, error) {
+	if (request.Address == "") == (request.PublicKey == "") {
+		return nil, "", errors.New("provide exactly one destination address or public key")
+	}
+	if request.Address != "" {
+		address, err := addrcheck.ParseMainnetP2PKHAddress(request.Address)
+		if err != nil {
+			return nil, "", fmt.Errorf("invalid destination address: %w", err)
+		}
+		locking, err := p2pkh.Lock(address)
+		return []byte(*locking), request.Address, err
+	}
+	operator, err := ec.PublicKeyFromString(request.PublicKey)
+	if err != nil {
+		return nil, "", errors.New("invalid destination public key")
+	}
+	var nonce [24]byte
+	if _, err := rand.Read(nonce[:]); err != nil {
+		return nil, "", err
+	}
+	keyID := base64.RawURLEncoding.EncodeToString(nonce[:]) + " withdrawal"
+	forSelf := false
+	derived, err := nw.inner.GetPublicKey(ctx, sdk.GetPublicKeyArgs{EncryptionArgs: sdk.EncryptionArgs{
+		ProtocolID: withdrawalDestinationProtocol, KeyID: keyID,
+		Counterparty: sdk.Counterparty{Type: sdk.CounterpartyTypeOther, Counterparty: operator},
+	}, ForSelf: &forSelf}, withdrawOriginator)
+	if err != nil || derived == nil || derived.PublicKey == nil {
+		return nil, "", errors.New("the wallet could not derive the withdrawal destination")
+	}
+	address, err := script.NewAddressFromPublicKey(derived.PublicKey, true)
+	if err != nil {
+		return nil, "", err
+	}
+	locking, err := p2pkh.Lock(address)
+	return []byte(*locking), address.AddressString, err
+}

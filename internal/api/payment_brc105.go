@@ -13,8 +13,11 @@ import (
 	"strconv"
 
 	"github.com/BSVanon/Anvil/internal/beefscan"
+	anvilwallet "github.com/BSVanon/Anvil/internal/wallet"
 	"github.com/bsv-blockchain/go-bsv-middleware/pkg/middleware"
+	bsvscript "github.com/bsv-blockchain/go-sdk/script"
 	"github.com/bsv-blockchain/go-sdk/transaction"
+	"github.com/bsv-blockchain/go-sdk/transaction/template/p2pkh"
 	"github.com/bsv-blockchain/go-sdk/wallet"
 )
 
@@ -191,17 +194,43 @@ func (pg *PaymentGate) serveBRC105(w http.ResponseWriter, r *http.Request, next 
 		writeCodedError(w, http.StatusBadRequest, "ERR_PAYMENT_FAILED", "The BRC-105 payment does not pay the required amount in output zero.")
 		return
 	}
-	prefix, err := base64.StdEncoding.DecodeString(payment.DerivationPrefix)
+	_, err = base64.StdEncoding.DecodeString(payment.DerivationPrefix)
 	if err != nil {
 		writeCodedError(w, http.StatusBadRequest, "ERR_INVALID_DERIVATION_PREFIX", "The BRC-105 derivation prefix is invalid.")
 		return
 	}
-	suffix, err := base64.StdEncoding.DecodeString(payment.DerivationSuffix)
+	_, err = base64.StdEncoding.DecodeString(payment.DerivationSuffix)
 	if err != nil {
 		writeCodedError(w, http.StatusBadRequest, "ERR_MALFORMED_PAYMENT", "The BRC-105 derivation suffix is invalid.")
 		return
 	}
 	identityHex := hex.EncodeToString(identity.Compressed())
+	forSelf := true
+	derived, err := pg.brc105.wallet.GetPublicKey(r.Context(), wallet.GetPublicKeyArgs{
+		EncryptionArgs: wallet.EncryptionArgs{
+			ProtocolID: brc121Protocol,
+			KeyID:      payment.DerivationPrefix + " " + payment.DerivationSuffix,
+			Counterparty: wallet.Counterparty{
+				Type: wallet.CounterpartyTypeOther, Counterparty: identity,
+			},
+		},
+		ForSelf: &forSelf,
+	}, "paymentMiddleware")
+	if err != nil || derived == nil || derived.PublicKey == nil {
+		writeCodedError(w, http.StatusBadRequest, "ERR_PAYMENT_FAILED", "The node wallet could not verify the BRC-105 payment key.")
+		return
+	}
+	address, err := bsvscript.NewAddressFromPublicKey(derived.PublicKey, true)
+	if err != nil {
+		writeCodedError(w, http.StatusBadRequest, "ERR_PAYMENT_FAILED", "The node wallet could not verify the BRC-105 payment key.")
+		return
+	}
+	wantScript, err := p2pkh.Lock(address)
+	if err != nil || parsed.Tx.Outputs[0].LockingScript == nil ||
+		!bytes.Equal(*parsed.Tx.Outputs[0].LockingScript, *wantScript) {
+		writeCodedError(w, http.StatusBadRequest, "ERR_PAYMENT_FAILED", "The BRC-105 payment does not pay the issued key.")
+		return
+	}
 	if err := pg.brc105.prefixes.claim(payment.DerivationPrefix, identityHex, txid.String()); err != nil {
 		if errors.Is(err, errBRC105PrefixUnavailable) {
 			writeCodedError(w, http.StatusServiceUnavailable, "ERR_PAYMENT_RECORDING", "The payment claim could not be recorded.")
@@ -258,16 +287,13 @@ func (pg *PaymentGate) serveBRC105(w http.ResponseWriter, r *http.Request, next 
 		writeCodedError(w, http.StatusBadRequest, "ERR_PAYMENT_FAILED", "The BRC-105 transaction could not be normalized.")
 		return
 	}
-	result, walletErr := pg.brc105.wallet.InternalizeAction(r.Context(), wallet.InternalizeActionArgs{
-		Tx: atomicBEEF,
-		Outputs: []wallet.InternalizeOutput{{
-			OutputIndex:       0,
-			Protocol:          wallet.InternalizeProtocolWalletPayment,
-			PaymentRemittance: &wallet.Payment{DerivationPrefix: prefix, DerivationSuffix: suffix, SenderIdentityKey: identity},
-		}},
-		Description: "Payment for request",
-	}, "paymentMiddleware")
-	if walletErr != nil || result == nil || !result.Accepted {
+	walletErr := anvilwallet.InternalizeEarnings(r.Context(), pg.brc105.wallet, atomicBEEF, 0,
+		anvilwallet.EarningsDerivation{
+			Protocol:     brc121Protocol,
+			KeyID:        payment.DerivationPrefix + " " + payment.DerivationSuffix,
+			Counterparty: identityHex,
+		}, "Payment for request", nil, "paymentMiddleware")
+	if walletErr != nil {
 		pg.finishDirectReplay(txid, false)
 		replayFinished = true
 		if !releaseClaim() {

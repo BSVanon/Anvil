@@ -18,6 +18,7 @@ import (
 	"github.com/BSVanon/Anvil/internal/headers"
 	"github.com/BSVanon/Anvil/internal/spv"
 	"github.com/BSVanon/Anvil/internal/txrelay"
+	anvilwallet "github.com/BSVanon/Anvil/internal/wallet"
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 	bsvscript "github.com/bsv-blockchain/go-sdk/script"
 	"github.com/bsv-blockchain/go-sdk/transaction"
@@ -88,9 +89,28 @@ func (f *fakeBRC121Wallet) InternalizeAction(_ context.Context, args sdk.Interna
 		return nil, errors.New("the atomic BEEF holds no subject")
 	}
 	for _, o := range args.Outputs {
-		pr := o.PaymentRemittance
-		keyID := base64.StdEncoding.EncodeToString(pr.DerivationPrefix) + " " + base64.StdEncoding.EncodeToString(pr.DerivationSuffix)
-		priv, err := f.kd.DerivePrivateKey(brc121Protocol, keyID, sdk.Counterparty{Type: sdk.CounterpartyTypeOther, Counterparty: pr.SenderIdentityKey})
+		protocol := brc121Protocol
+		keyID := ""
+		counterparty := sdk.Counterparty{}
+		if pr := o.PaymentRemittance; pr != nil {
+			keyID = base64.StdEncoding.EncodeToString(pr.DerivationPrefix) + " " + base64.StdEncoding.EncodeToString(pr.DerivationSuffix)
+			counterparty = sdk.Counterparty{Type: sdk.CounterpartyTypeOther, Counterparty: pr.SenderIdentityKey}
+		} else {
+			if o.InsertionRemittance == nil || o.InsertionRemittance.Basket != anvilwallet.EarningsBasket {
+				return nil, errors.New("payment was not inserted into earnings")
+			}
+			var derivation anvilwallet.EarningsDerivation
+			if err := json.Unmarshal([]byte(o.InsertionRemittance.CustomInstructions), &derivation); err != nil {
+				return nil, err
+			}
+			publicKey, err := ec.PublicKeyFromString(derivation.Counterparty)
+			if err != nil {
+				return nil, err
+			}
+			protocol, keyID = derivation.Protocol, derivation.KeyID
+			counterparty = sdk.Counterparty{Type: sdk.CounterpartyTypeOther, Counterparty: publicKey}
+		}
+		priv, err := f.kd.DerivePrivateKey(protocol, keyID, counterparty)
 		if err != nil {
 			return nil, err
 		}

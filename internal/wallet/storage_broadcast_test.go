@@ -2,6 +2,7 @@ package wallet
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -84,10 +85,22 @@ func newStorageBroadcastWallet(t *testing.T) (*NodeWallet, *atomic.Int32) {
 }
 
 func fundStorageWallet(t *testing.T, nw *NodeWallet) string {
+	return fundStorageBasketWallet(t, nw, wdk.BasketNameForChange)
+}
+
+func fundEarningsWallet(t *testing.T, nw *NodeWallet) string {
+	return fundStorageBasketWallet(t, nw, EarningsBasket)
+}
+
+func fundStorageBasketWallet(t *testing.T, nw *NodeWallet, basket string) string {
+	return fundStorageBasketAmount(t, nw, basket, storageTestFunding)
+}
+
+func fundStorageBasketAmount(t *testing.T, nw *NodeWallet, basket string, amount uint64) string {
 	t.Helper()
 	ctx := context.Background()
 	provider := nw.storage.(*storage.Provider)
-	if _, err := nw.inner.ListOutputs(ctx, sdk.ListOutputsArgs{Basket: wdk.BasketNameForChange}, "anvil"); err != nil {
+	if _, err := nw.inner.ListOutputs(ctx, sdk.ListOutputsArgs{Basket: basket}, "anvil"); err != nil {
 		t.Fatal(err)
 	}
 	users, err := provider.UserEntity().Read().Find(ctx)
@@ -99,7 +112,13 @@ func fundStorageWallet(t *testing.T, nw *NodeWallet) string {
 		t.Fatal(err)
 	}
 	senderPrivate, senderPublic := sdk.AnyoneKey()
-	prefix, suffix := []byte{0x3e}, []byte{0x4a}
+	prefix, suffix := make([]byte, 8), make([]byte, 8)
+	if _, err := rand.Read(prefix); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rand.Read(suffix); err != nil {
+		t.Fatal(err)
+	}
 	keyID := brc29.KeyID{
 		DerivationPrefix: base64.StdEncoding.EncodeToString(prefix),
 		DerivationSuffix: base64.StdEncoding.EncodeToString(suffix),
@@ -111,7 +130,7 @@ func fundStorageWallet(t *testing.T, nw *NodeWallet) string {
 	anyoneCanSpend := &script.Script{0x51}
 	source := transaction.NewTransaction()
 	source.Version = 1
-	source.AddOutput(&transaction.TransactionOutput{Satoshis: storageTestFunding + 1, LockingScript: anyoneCanSpend})
+	source.AddOutput(&transaction.TransactionOutput{Satoshis: amount + 1, LockingScript: anyoneCanSpend})
 	source.MerklePath = transaction.NewMerklePath(1, [][]*transaction.PathElement{{
 		{Offset: 0, Hash: source.TxID()},
 	}})
@@ -120,7 +139,7 @@ func fundStorageWallet(t *testing.T, nw *NodeWallet) string {
 	tx.Version = 1
 	tx.AddInputFromTx(source, 0, nil)
 	tx.Inputs[0].UnlockingScript = &script.Script{}
-	tx.AddOutput(&transaction.TransactionOutput{Satoshis: storageTestFunding, LockingScript: lock})
+	tx.AddOutput(&transaction.TransactionOutput{Satoshis: amount, LockingScript: lock})
 	inputBEEF, err := tx.AtomicBEEF(false)
 	if err != nil {
 		t.Fatal(err)
@@ -129,7 +148,7 @@ func fundStorageWallet(t *testing.T, nw *NodeWallet) string {
 	reference := "wallet-storage-funding-" + txid
 	transactionRecord := &entity.Transaction{
 		UserID: users[0].ID, Status: wdk.TxStatusUnproven, Reference: reference,
-		IsOutgoing: false, Satoshis: int64(storageTestFunding), Description: "storage test funding",
+		IsOutgoing: false, Satoshis: int64(amount), Description: "storage test funding",
 		Version: tx.Version, LockTime: tx.LockTime, TxID: &txid, InputBEEF: inputBEEF,
 	}
 	if err := provider.TransactionEntity().Create(ctx, transactionRecord); err != nil {
@@ -140,16 +159,29 @@ func fundStorageWallet(t *testing.T, nw *NodeWallet) string {
 		t.Fatalf("find seeded transaction: count=%d error=%v", len(storedTransactions), err)
 	}
 	prefix64, suffix64 := keyID.DerivationPrefix, keyID.DerivationSuffix
-	basket := wdk.BasketNameForChange
 	senderIdentity := senderPublic.ToDERHex()
+	change := basket == wdk.BasketNameForChange
+	var custom *string
+	if basket == EarningsBasket {
+		instructions, err := json.Marshal(EarningsDerivation{
+			Protocol:     brc29.Protocol,
+			KeyID:        prefix64 + " " + suffix64,
+			Counterparty: senderIdentity,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		encoded := string(instructions)
+		custom = &encoded
+	}
 	output := &entity.Output{
-		UserID: users[0].ID, TransactionID: storedTransactions[0].ID, Satoshis: int64(storageTestFunding),
+		UserID: users[0].ID, TransactionID: storedTransactions[0].ID, Satoshis: int64(amount),
 		TxID: &txid, TxStatus: wdk.TxStatusUnproven, Vout: 0, LockingScript: lock.Bytes(),
-		DerivationPrefix: &prefix64, DerivationSuffix: &suffix64, BasketName: &basket,
-		Spendable: true, Change: true, Description: "storage test funding", ProvidedBy: string(wdk.ProvidedByStorage),
+		DerivationPrefix: &prefix64, DerivationSuffix: &suffix64, BasketName: &basket, CustomInstructions: custom,
+		Spendable: true, Change: change, Description: "storage test funding", ProvidedBy: string(wdk.ProvidedByStorage),
 		Purpose: wdk.ChangePurpose, Type: string(wdk.OutputTypeP2PKH), SenderIdentityKey: &senderIdentity,
 		UserUTXO: &entity.UserUTXO{
-			UserID: users[0].ID, BasketName: basket, Satoshis: storageTestFunding,
+			UserID: users[0].ID, BasketName: basket, Satoshis: amount,
 			EstimatedInputSize: 148, Status: wdk.UTXOStatusUnproven,
 		},
 	}

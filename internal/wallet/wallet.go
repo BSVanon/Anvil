@@ -47,19 +47,22 @@ type Invoice struct {
 
 // NodeWallet wraps go-wallet-toolbox's Wallet with Anvil's infrastructure.
 type NodeWallet struct {
-	inner     *wallet.Wallet
-	services  *AnvilServices
-	storage   waitingTransactionSender
-	validator *spv.Validator
-	scanner   *Scanner // UTXO scanner for external payment discovery
-	logger    *slog.Logger
-	retryStop context.CancelFunc
-	retryDone chan struct{}
-	closeOnce sync.Once
+	inner      *wallet.Wallet
+	services   *AnvilServices
+	storage    waitingTransactionSender
+	validator  *spv.Validator
+	scanner    *Scanner // UTXO scanner for external payment discovery
+	logger     *slog.Logger
+	retryStop  context.CancelFunc
+	retryDone  chan struct{}
+	closeOnce  sync.Once
+	withdrawMu sync.Mutex
 
 	invoiceDB *leveldb.DB // persistent invoice storage
 	invoiceMu sync.RWMutex
 	nextID    int // monotonic invoice counter, recovered from DB on startup
+
+	paymentScripts *PaymentScriptStore
 }
 
 type broadcastAwareWallet struct {
@@ -167,22 +170,24 @@ func New(
 	iter.Release()
 
 	validator := spv.NewValidator(headerStore)
+	paymentScripts := newPaymentScriptStore(invoiceDB)
 
 	// Create UTXO scanner if ARC is available (needed for merkle proofs)
 	var scanner *Scanner
 	if arcClient != nil {
-		scanner = NewScanner(w, identityKey, arcClient, logger)
+		scanner = NewScanner(w, identityKey, arcClient, logger, paymentScripts)
 	}
 
 	nodeWallet := &NodeWallet{
-		inner:     w,
-		services:  services,
-		storage:   storageProvider,
-		validator: validator,
-		scanner:   scanner,
-		logger:    logger,
-		invoiceDB: invoiceDB,
-		nextID:    maxID,
+		inner:          w,
+		services:       services,
+		storage:        storageProvider,
+		validator:      validator,
+		scanner:        scanner,
+		logger:         logger,
+		invoiceDB:      invoiceDB,
+		nextID:         maxID,
+		paymentScripts: paymentScripts,
 	}
 	nodeWallet.startWaitingTransactionRetry(walletRetryInterval, walletRetryMinimumAge)
 	return nodeWallet, nil
@@ -193,6 +198,9 @@ func New(
 func (nw *NodeWallet) Wallet() sdk.Interface {
 	return &broadcastAwareWallet{Wallet: nw.inner, broadcasts: nw.services.broadcasts}
 }
+
+// PaymentScripts returns the wallet-owned durable store of issued direct-pay scripts.
+func (nw *NodeWallet) PaymentScripts() *PaymentScriptStore { return nw.paymentScripts }
 
 // RunAutoScan runs a UTXO scan immediately, then every interval. This ensures
 // external payments (from other wallets, exchanges, etc.) are discovered and
@@ -526,7 +534,7 @@ func (nw *NodeWallet) handleSend(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Build P2PKH locking script for the destination address using go-sdk
-	addr, err := addrcheck.ParseP2PKHAddress(req.To)
+	addr, err := addrcheck.ParseMainnetP2PKHAddress(req.To)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": fmt.Sprintf("invalid address: %v", err)})
 		return
