@@ -32,7 +32,7 @@ func TestCmdDeployGolden_StandardModeConsoleOutput(t *testing.T) {
 	args := []string{
 		"--dry-run", "--nodes", "a", "--skip-health",
 		"--config-dir", configDir, "--data-dir", dataDir, "--install-dir", installDir,
-		"--name", "golden-node", "--public-url", "http://203.0.113.5:9333",
+		"--name", "golden-node", "--public-url", "http://8.8.8.5:9333",
 	}
 	out := captureStdout(t, func() { cmdDeploy(args) })
 

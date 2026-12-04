@@ -39,6 +39,9 @@ func publishBroadcasters(configPath string) ([]config.BroadcasterConfig, error) 
 	if err != nil {
 		return nil, err
 	}
+	if err := configureNetwork(cfg); err != nil {
+		return nil, err
+	}
 	if len(cfg.ARC.Broadcasters) == 0 {
 		return nil, errors.New("node config exports no transaction broadcasters")
 	}
@@ -73,7 +76,7 @@ func fetchMiningRate(parent context.Context, endpoint config.BroadcasterConfig, 
 		req.Header.Set("Authorization", "Bearer "+endpoint.APIKey)
 	}
 	if client == nil {
-		client = &http.Client{}
+		client = trustedHTTP(0)
 	}
 	resp, err := client.Do(req)
 	if err != nil {

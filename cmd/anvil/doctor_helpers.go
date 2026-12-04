@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/config"
+	"github.com/BSVanon/Anvil/internal/netguard"
 )
 
 // checkHeaderSyncHealth pokes /status to get the lag + last error, returning
@@ -28,7 +30,7 @@ import (
 func checkHeaderSyncHealth(apiURL string) (lagSecs int, lastErr string, have bool) {
 	// Use a short-lived probe to the local API. If the service isn't running
 	// we can't get this info; return have=false to let the caller skip.
-	client := &http.Client{Timeout: 2 * time.Second}
+	client := probeHTTP(apiURL, 2*time.Second)
 	resp, err := client.Get(apiURL + "/status")
 	if err != nil {
 		return 0, "", false
@@ -110,7 +112,7 @@ func skip(f string, a ...interface{}) {
 // ── Check helpers ──
 
 func httpGet(url string) map[string]interface{} {
-	client := &http.Client{Timeout: 5 * time.Second}
+	client := probeHTTP(url, 5*time.Second)
 	resp, err := client.Get(url)
 	if err != nil || resp.StatusCode != 200 {
 		return nil
@@ -122,7 +124,7 @@ func httpGet(url string) map[string]interface{} {
 }
 
 func doctorStatusProbe(apiURL string) (map[string]interface{}, error) {
-	client := &http.Client{Timeout: 5 * time.Second}
+	client := probeHTTP(apiURL, 5*time.Second)
 	resp, err := client.Get(apiURL + "/status")
 	if err != nil {
 		return nil, err
@@ -137,7 +139,7 @@ func doctorStatusProbe(apiURL string) (map[string]interface{}, error) {
 }
 
 func httpGetAuth(url, token string) map[string]interface{} {
-	client := &http.Client{Timeout: 5 * time.Second}
+	client := probeHTTP(url, 5*time.Second)
 	req, _ := http.NewRequest("GET", url, nil)
 	req.Header.Set("Authorization", "Bearer "+token)
 	resp, err := client.Do(req)
@@ -151,7 +153,7 @@ func httpGetAuth(url, token string) map[string]interface{} {
 }
 
 func corsOK(url string) bool {
-	client := &http.Client{Timeout: 5 * time.Second}
+	client := probeHTTP(url, 5*time.Second)
 	resp, err := client.Head(url)
 	if err != nil {
 		return false
@@ -160,9 +162,14 @@ func corsOK(url string) bool {
 	return resp.Header.Get("Access-Control-Allow-Origin") != ""
 }
 
+// canResolve reports whether host resolves through the system resolver. It
+// is false in net.proxy_mode all, where the node never looks a name up
+// locally; callers skip the check there (see netguard.LocalDNSAllowed).
 func canResolve(host string) bool {
-	cmd := exec.Command("getent", "hosts", host)
-	return cmd.Run() == nil
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	addrs, err := netguard.LookupIPAddr(ctx, host)
+	return err == nil && len(addrs) > 0
 }
 
 func fileOwner(path string) string {
@@ -197,7 +204,7 @@ func normalizePort(listen string) string {
 
 // doctorCheckLatest returns the latest GitHub release tag, or "" on failure.
 func doctorCheckLatest() string {
-	client := &http.Client{Timeout: 5 * time.Second}
+	client := trustedHTTP(5 * time.Second)
 	resp, err := client.Get(githubAPI)
 	if err != nil || resp.StatusCode != 200 {
 		return ""

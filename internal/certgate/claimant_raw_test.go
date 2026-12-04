@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/BSVanon/Anvil/internal/spendwatch"
 	"github.com/BSVanon/Anvil/internal/txsource"
 	"github.com/bsv-blockchain/go-sdk/script"
@@ -57,8 +58,7 @@ func newClaimantRawGate(t *testing.T, mode string) (*Gate, certFixture, string, 
 	})
 	spend.AddOutput(&transaction.TransactionOutput{Satoshis: 1, LockingScript: &lock})
 	var claimantRaw atomic.Int64
-	old := http.DefaultTransport
-	http.DefaultTransport = claimantGateTransport(func(r *http.Request) (*http.Response, error) {
+	netguard.SetRoundTripperForTest(t, claimantGateTransport(func(r *http.Request) (*http.Response, error) {
 		switch {
 		case r.URL.Host == "woc.invalid" && strings.HasSuffix(r.URL.Path, "/spent"):
 			return claimantGateResponse(http.StatusOK, fmt.Sprintf(`{"txid":%q,"vin":0,"status":"confirmed"}`, spend.TxID().String())), nil
@@ -73,8 +73,7 @@ func newClaimantRawGate(t *testing.T, mode string) (*Gate, certFixture, string, 
 		default:
 			return claimantGateResponse(http.StatusServiceUnavailable, ""), nil
 		}
-	})
-	t.Cleanup(func() { http.DefaultTransport = old })
+	}))
 	p, err := txsource.NewProviders([]string{txsource.WhatsOnChain, txsource.BananaBlocks}, txsource.URLOverrides{
 		WhatsOnChain: "http://woc.invalid", BananaBlocks: "http://bb.invalid",
 	}, nil)
@@ -133,11 +132,9 @@ func TestCertificateSitesFetchGenuineSpendFromClaimingProvider(t *testing.T) {
 }
 
 func TestRestoreWithExpiredContextTreatsCachedUnspentAsCheckError(t *testing.T) {
-	old := http.DefaultTransport
-	http.DefaultTransport = claimantGateTransport(func(*http.Request) (*http.Response, error) {
+	netguard.SetRoundTripperForTest(t, claimantGateTransport(func(*http.Request) (*http.Response, error) {
 		return claimantGateResponse(http.StatusNotFound, ""), nil
-	})
-	t.Cleanup(func() { http.DefaultTransport = old })
+	}))
 	p, err := txsource.NewProviders([]string{txsource.WhatsOnChain}, txsource.URLOverrides{WhatsOnChain: "http://woc.invalid"}, nil)
 	if err != nil {
 		t.Fatal(err)

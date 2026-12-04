@@ -73,7 +73,7 @@ func (s headerIntegrityStatus) problem() string {
 
 func fetchHeaderIntegrity(apiURL string) (headerIntegrityStatus, bool) {
 	var st headerIntegrityStatus
-	client := &http.Client{Timeout: 2 * time.Second}
+	client := probeHTTP(apiURL, 2*time.Second)
 	resp, err := client.Get(apiURL + "/status")
 	if err != nil {
 		return st, false

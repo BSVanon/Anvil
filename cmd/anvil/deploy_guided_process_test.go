@@ -142,7 +142,7 @@ func environmentWithoutPrefix(prefix string) []string {
 }
 
 func guidedTempArgs(root string, extra ...string) []string {
-	args := []string{"--config-dir", filepath.Join(root, "etc"), "--data-dir", filepath.Join(root, "var"), "--install-dir", filepath.Join(root, "opt"), "--name", "test-node", "--public-url", "http://203.0.113.8:9333"}
+	args := []string{"--config-dir", filepath.Join(root, "etc"), "--data-dir", filepath.Join(root, "var"), "--install-dir", filepath.Join(root, "opt"), "--name", "test-node", "--public-url", "http://8.8.8.8:9333"}
 	return append(args, extra...)
 }
 

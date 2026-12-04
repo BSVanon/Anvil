@@ -28,7 +28,7 @@ func healthCheck(statusURL string, overall time.Duration) bool {
 			break
 		}
 		requestTimeout := minDuration(3*time.Second, remaining)
-		client := http.Client{Timeout: requestTimeout}
+		client := probeHTTP(statusURL, requestTimeout)
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, statusURL, nil)
 		if err == nil {
 			resp, getErr := client.Do(req)

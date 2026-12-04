@@ -69,6 +69,29 @@ func TestLoadInvalidSettingsOverlayBootsBaseWithNamedWarning(t *testing.T) {
 	}
 }
 
+func TestLoadStrictOverlayRefusesUnreadableAndKeepsInvalidFallback(t *testing.T) {
+	t.Run("unreadable", func(t *testing.T) {
+		path := writeSettingsFixture(t, "", "[net]\nproxy_mode = \"all\"\n")
+		_, err := LoadStrictOverlayWithReader(path, func(overlayPath string) ([]byte, error) {
+			return nil, os.ErrPermission
+		})
+		if err == nil || !strings.Contains(err.Error(), "settings overlay") {
+			t.Fatalf("error = %v, want unreadable settings overlay", err)
+		}
+	})
+
+	t.Run("invalid remains a warned base config", func(t *testing.T) {
+		path := writeSettingsFixture(t, "\n[content]\nserve = \"off\"\n", "[content]\nserve = \"not-a-mode\"\n")
+		cfg, err := LoadStrictOverlay(path)
+		if err != nil {
+			t.Fatalf("LoadStrictOverlay should fall back to base: %v", err)
+		}
+		if cfg.Content.Serve != "off" || !strings.Contains(strings.Join(cfg.Warnings, "\n"), "ignored invalid settings.toml") {
+			t.Fatalf("config = %+v, want warned base config", cfg)
+		}
+	})
+}
+
 func TestLoadSyntacticallyBrokenOverlayNamesLexicalKey(t *testing.T) {
 	path := writeSettingsFixture(t, "\n[content]\nserve = \"off\"\n", "[content]\nserve = [\n")
 	cfg, err := Load(path)

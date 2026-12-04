@@ -337,7 +337,7 @@ func guidedIdentity(envPath string) (string, string, error) {
 
 func pollLocalHeaderHeight(url string, remaining time.Duration) (int, error) {
 	timeout := minDuration(3*time.Second, remaining)
-	client := http.Client{Timeout: timeout}
+	client := probeHTTP(url, timeout)
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)

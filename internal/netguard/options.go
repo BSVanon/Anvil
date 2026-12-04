@@ -92,3 +92,14 @@ func (o Options) clientTimeout(kind Kind) time.Duration {
 	}
 	return DefaultPublicTimeout
 }
+
+// TimeoutOptions is Options for a client whose caller sets an operator
+// timeout: t bounds the whole request and, since a header wait can never
+// outlast it, the response-header wait too, so an operator-set timeout over
+// the 30s default is honored. A t of zero or less is the zero Options.
+func TimeoutOptions(t time.Duration) Options {
+	if t <= 0 {
+		return Options{}
+	}
+	return Options{Timeout: t, ResponseHeaderTimeout: t}
+}

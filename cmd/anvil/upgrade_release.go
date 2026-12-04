@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"net/http"
 	"os"
 	"runtime"
 	"strings"
@@ -171,7 +170,7 @@ func verifyServiceOnVersion(svc, port, expected string, timeout time.Duration, g
 
 // fetchRunningVersion queries a node's /status endpoint and returns the version string.
 func fetchRunningVersion(port string) string {
-	client := &http.Client{Timeout: 5 * time.Second}
+	client := loopbackHTTP(5 * time.Second)
 	resp, err := client.Get(fmt.Sprintf("http://127.0.0.1:%s/status", port))
 	if err != nil {
 		return ""
@@ -189,7 +188,7 @@ func fetchRunningVersion(port string) string {
 // checkForUpdate queries GitHub for the latest release and logs if behind.
 // Called once on startup in a goroutine — never blocks the node.
 func checkForUpdate(logger *slog.Logger) {
-	client := &http.Client{}
+	client := trustedHTTP(0)
 	body, err := downloadBytes(client, githubAPI, "GitHub API response", githubAPIMaxBytes, metadataRequestLimit)
 	if err != nil {
 		return // silent — don't spam logs if offline

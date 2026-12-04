@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/BSVanon/Anvil/internal/config"
+	"github.com/BSVanon/Anvil/internal/netguard"
 )
 
 func TestInfoRedactsTokenUnlessShowSecrets(t *testing.T) {
@@ -64,15 +65,13 @@ func TestInfoShowsTheAdminWithheldSnapshot(t *testing.T) {
 }
 
 func TestRuntimeWithheldSendsReadsAuthenticatedAdminSnapshot(t *testing.T) {
-	prior := http.DefaultTransport
-	t.Cleanup(func() { http.DefaultTransport = prior })
-	http.DefaultTransport = upgradeRoundTripFunc(func(request *http.Request) (*http.Response, error) {
+	netguard.SetRoundTripperForTest(t, upgradeRoundTripFunc(func(request *http.Request) (*http.Response, error) {
 		if request.URL.Path != "/admin/node" || request.Header.Get("Authorization") != "Bearer token" {
 			t.Fatalf("admin request = %s auth=%q", request.URL.Path, request.Header.Get("Authorization"))
 		}
 		body := `{"withheld_sends":{"envelope_push":1,"envelope_pull":2,"ship":3,"messagebox":4,"tx_relay":5,"pex":6,"acme":7,"gasp_public":8}}`
 		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
-	})
+	}))
 	cfg := &config.Config{Node: config.NodeConfig{APIListen: ":9333"}, API: config.APIConfig{AuthToken: "token"}}
 	got := runtimeWithheldSends(cfg)
 	if got == nil || got.TxRelay != 5 {
@@ -81,12 +80,10 @@ func TestRuntimeWithheldSendsReadsAuthenticatedAdminSnapshot(t *testing.T) {
 }
 
 func TestRuntimeWithheldSendsPreservesUint64Precision(t *testing.T) {
-	prior := http.DefaultTransport
-	t.Cleanup(func() { http.DefaultTransport = prior })
-	http.DefaultTransport = upgradeRoundTripFunc(func(*http.Request) (*http.Response, error) {
+	netguard.SetRoundTripperForTest(t, upgradeRoundTripFunc(func(*http.Request) (*http.Response, error) {
 		body := `{"withheld_sends":{"envelope_push":9007199254740993,"envelope_pull":2,"ship":3,"messagebox":4,"tx_relay":5,"pex":6,"acme":7,"gasp_public":8}}`
 		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
-	})
+	}))
 	cfg := &config.Config{Node: config.NodeConfig{APIListen: ":9333"}, API: config.APIConfig{AuthToken: "token"}}
 	counters := runtimeWithheldSends(cfg)
 	var out bytes.Buffer
@@ -97,15 +94,13 @@ func TestRuntimeWithheldSendsPreservesUint64Precision(t *testing.T) {
 }
 
 func TestInfoRendersAuthenticatedAdminPeerSnapshot(t *testing.T) {
-	prior := http.DefaultTransport
-	t.Cleanup(func() { http.DefaultTransport = prior })
-	http.DefaultTransport = upgradeRoundTripFunc(func(request *http.Request) (*http.Response, error) {
+	netguard.SetRoundTripperForTest(t, upgradeRoundTripFunc(func(request *http.Request) (*http.Response, error) {
 		if request.URL.Path != "/admin/node" || request.Header.Get("Authorization") != "Bearer token" {
 			t.Fatalf("admin request = %s auth=%q", request.URL.Path, request.Header.Get("Authorization"))
 		}
 		body := `{"peers":[{"identity":"public","endpoint":"public.invalid"},{"identity":"private-class","endpoint":"private.invalid"},{"identity":"unlisted","endpoint":"unlisted.invalid","unlisted":true},{"identity":"closed-member","endpoint":"member.invalid"}],"recent_connections":[{"timestamp":"2026-01-02T03:04:05Z","event":"identified","identity":"closed-member"}],"withheld_sends":{}}`
 		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
-	})
+	}))
 	cfg := &config.Config{Node: config.NodeConfig{APIListen: ":9333"}, API: config.APIConfig{AuthToken: "token"}}
 	runtime := runtimeNodeInfo(cfg)
 	if runtime == nil || len(runtime.Peers) != 4 || len(runtime.RecentConnections) != 1 {

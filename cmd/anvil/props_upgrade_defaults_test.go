@@ -13,6 +13,7 @@ import (
 	"github.com/BSVanon/Anvil/internal/api"
 	"github.com/BSVanon/Anvil/internal/config"
 	"github.com/BSVanon/Anvil/internal/gateway"
+	"github.com/BSVanon/Anvil/internal/netguard"
 )
 
 type startupCallRecorder struct {
@@ -63,6 +64,7 @@ func TestVersion340ConfigurationsRemainFeatureColdAtStartup(t *testing.T) {
 			calls := &startupCallRecorder{}
 			oldClient, oldTransport := http.DefaultClient, http.DefaultTransport
 			http.DefaultTransport = calls
+			netguard.SetRoundTripperForTest(t, calls)
 			http.DefaultClient = &http.Client{Transport: calls}
 			t.Cleanup(func() {
 				http.DefaultClient = oldClient

@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/BSVanon/Anvil/internal/txsource"
 	"github.com/bsv-blockchain/go-sdk/script"
 	"github.com/bsv-blockchain/go-sdk/transaction"
@@ -26,9 +27,7 @@ func regressionResponse(code int, body string) *http.Response {
 
 func regressionProviders(t *testing.T, fn regressionTransport, order ...string) *txsource.Providers {
 	t.Helper()
-	old := http.DefaultTransport
-	http.DefaultTransport = fn
-	t.Cleanup(func() { http.DefaultTransport = old })
+	netguard.SetRoundTripperForTest(t, fn)
 	p, err := txsource.NewProviders(order, txsource.URLOverrides{
 		WhatsOnChain: "http://woc.invalid", BananaBlocks: "http://bb.invalid", Bitails: "http://bitails.invalid",
 	}, nil)

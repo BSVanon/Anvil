@@ -175,7 +175,7 @@ func TestNewValidatesSettings(t *testing.T) {
 // clients read the process-wide Network at each dial, so one built before
 // Configure follows the configured mode. Restores the default afterwards.
 func TestConfigureReachesDialersBuiltEarlier(t *testing.T) {
-	t.Cleanup(func() { current.Store(nil) })
+	resetProcessNetwork(t)
 	if Default().Settings().Mode != "off" {
 		t.Fatalf("the default Network is %+v, want mode off", Default().Settings())
 	}

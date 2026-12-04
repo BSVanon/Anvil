@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/BSVanon/Anvil/internal/netguard"
 )
 
 // Provider names, as used in [providers].order and reported as a
@@ -175,18 +177,17 @@ func providerHTTPClientWithTimeout(timeout time.Duration) *http.Client {
 	if timeout <= 0 {
 		timeout = 20 * time.Second
 	}
-	return &http.Client{
-		Timeout: timeout,
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if len(via) >= 10 {
-				return errors.New("stopped after 10 redirects")
-			}
-			if len(via) > 0 && (via[0].URL.Scheme != "https" || req.URL.Scheme != "https" || !strings.EqualFold(req.URL.Host, via[0].URL.Host)) {
-				return http.ErrUseLastResponse
-			}
-			return nil
-		},
+	client := netguard.TrustedClient(netguard.TimeoutOptions(timeout))
+	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if len(via) >= 10 {
+			return errors.New("stopped after 10 redirects")
+		}
+		if len(via) > 0 && (via[0].URL.Scheme != "https" || req.URL.Scheme != "https" || !strings.EqualFold(req.URL.Host, via[0].URL.Host)) {
+			return http.ErrUseLastResponse
+		}
+		return nil
 	}
+	return client
 }
 
 // Providers holds one process-wide, rate-limited client per configured

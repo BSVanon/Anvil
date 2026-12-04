@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/BSVanon/Anvil/internal/txrelay"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 )
@@ -25,9 +26,7 @@ func (f paymentRoundTripFunc) RoundTrip(r *http.Request) (*http.Response, error)
 // client. It keeps these tests in-process: no listener is needed.
 func usePaymentTransport(t *testing.T, f paymentRoundTripFunc) *txrelay.ARCClient {
 	t.Helper()
-	old := http.DefaultTransport
-	http.DefaultTransport = f
-	t.Cleanup(func() { http.DefaultTransport = old })
+	netguard.SetRoundTripperForTest(t, f)
 	return txrelay.NewARCClient("http://arc.invalid", "")
 }
 

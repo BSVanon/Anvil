@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/netguard"
 	"golang.org/x/sync/singleflight"
 )
 
@@ -153,6 +154,9 @@ func collectBSVPeers(ctx context.Context, inputs Inputs, now time.Time) []Result
 	}
 	resolver := inputs.Resolver
 	if resolver == nil {
+		if !netguard.LocalDNSAllowed() {
+			return []Result{skippedResult("bsv.any_peer", CodeNotApplicable)}
+		}
 		resolver = defaultResolver
 	}
 	records := inputs.DNSCache.resolve(ctx, hosts, resolver, now)
@@ -220,13 +224,4 @@ func versionParts(value string) ([3]int, bool) {
 	return result, true
 }
 
-var defaultResolver DNSResolver = netResolver{}
-
-type netResolver struct{}
-
-func (netResolver) LookupIPAddr(ctx context.Context, host string) ([]net.IPAddr, error) {
-	return net.DefaultResolver.LookupIPAddr(ctx, host)
-}
-func (netResolver) LookupCNAME(ctx context.Context, host string) (string, error) {
-	return net.DefaultResolver.LookupCNAME(ctx, host)
-}
+var defaultResolver DNSResolver = netguard.SystemResolver{}

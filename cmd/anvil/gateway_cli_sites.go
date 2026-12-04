@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/gateway"
+	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/BSVanon/Anvil/internal/sitesfile"
 )
 
@@ -32,6 +33,15 @@ func cmdGatewaySite(args []string) {
 	}
 
 	cfg := loadGatewayConfigOrFatal(opts.configPath)
+	if (sub == "list" && !opts.asJSON) || sub == "add" {
+		networkConfigPath := ""
+		if opts.configSet {
+			networkConfigPath = opts.configPath
+		}
+		if err := configureNetworkForCLI(networkConfigPath); err != nil {
+			fatal("net settings: " + err.Error())
+		}
+	}
 
 	switch sub {
 	case "list":
@@ -60,6 +70,7 @@ func cmdGatewaySite(args []string) {
 
 type gatewaySiteFlags struct {
 	configPath string
+	configSet  bool
 	asJSON     bool
 	seq        int
 	outpoint   string
@@ -81,7 +92,7 @@ func parseGatewaySiteFlags(sub string, args []string) (gatewaySiteFlags, error) 
 	if err := fs.Parse(args); err != nil {
 		return gatewaySiteFlags{}, err
 	}
-	return gatewaySiteFlags{configPath: *configPath, asJSON: *asJSON, seq: *seq, outpoint: *outpoint, posArgs: fs.Args()}, nil
+	return gatewaySiteFlags{configPath: *configPath, configSet: flagWasSet(fs, "config"), asJSON: *asJSON, seq: *seq, outpoint: *outpoint, posArgs: fs.Args()}, nil
 }
 
 func gatewaySiteListJSON(path, registrationPath string, operatorPaths ...string) {
@@ -328,6 +339,9 @@ func gatewaySiteRemove(path, registrationPath string, posArgs []string, operator
 // is a one-shot operator diagnostic, not traffic — and returns a one-line
 // human description.
 func liveTXTStatus(ctx context.Context, domain string) string {
+	if !netguard.LocalDNSAllowed() {
+		return "local DNS is off in `all` mode"
+	}
 	resolver := gateway.NewResolver(gateway.ResolverConfig{})
 	origin, ok := resolver.Lookup(ctx, domain, false)
 	if !ok {

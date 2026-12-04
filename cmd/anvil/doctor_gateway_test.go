@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/BSVanon/Anvil/internal/config"
+	"github.com/BSVanon/Anvil/internal/netguard"
 )
 
 // captureStdout runs fn with os.Stdout redirected to a pipe and returns
@@ -38,6 +39,29 @@ func captureStdout(t *testing.T, fn func()) string {
 func noTXTStatus(ctx context.Context, domain string) string { return "no _ordfs TXT record found" }
 func foundTXTStatus(ctx context.Context, domain string) string {
 	return "ordfs=" + domain + "_origin_0"
+}
+
+func TestDoctorGatewaySkipsSiteTXTLookupsInAllMode(t *testing.T) {
+	netguard.ResetForTest(t)
+	if err := netguard.Configure("socks5h://127.0.0.1:1", "all"); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	sites := dir + "/sites.conf"
+	if err := os.WriteFile(sites, []byte("domain site.example\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &config.Config{Gateway: config.GatewayConfig{Enabled: true, SitesFile: sites}}
+	called := false
+	out := captureStdout(t, func() {
+		doctorGatewayChecks(cfg, noAPIURL, func(context.Context, string) string {
+			called = true
+			return "unexpected"
+		}, noPortBound)
+	})
+	if called || !strings.Contains(out, "gateway site TXT lookups are off") || !strings.Contains(out, "local DNS is off in `all` mode") {
+		t.Fatalf("called=%v output=%q, want an all-mode skipped row", called, out)
+	}
 }
 
 // noAPIURL and noPortBound are this test file's default apiURL/portBound

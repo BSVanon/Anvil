@@ -19,6 +19,9 @@ const (
 // Automatic routing precedes manual flag parsing so it has an independent CLI.
 func cmdUpgrade(args []string) {
 	if len(args) > 0 && args[0] == "auto" {
+		if err := configureNetworkForCLI(""); err != nil {
+			fatal("net settings: " + err.Error())
+		}
 		cmdUpgradeAuto(args[1:])
 		return
 	}
@@ -35,6 +38,9 @@ func cmdUpgrade(args []string) {
 	_ = fs.Parse(args)
 	if *healthTimeout <= 0 {
 		fatal("--health-timeout must be greater than zero")
+	}
+	if err := configureNetworkForCLI(*configPath); err != nil {
+		fatal("net settings: " + err.Error())
 	}
 	if *fromChain != "" {
 		if flagWasSet(fs, "version") || flagWasSet(fs, "allow-unsigned") {

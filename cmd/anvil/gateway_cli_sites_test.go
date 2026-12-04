@@ -1,14 +1,26 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/BSVanon/Anvil/internal/config"
+	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/BSVanon/Anvil/internal/sitesfile"
 )
+
+func TestLiveTXTStatusExplainsAllModeDNSPolicy(t *testing.T) {
+	netguard.ResetForTest(t)
+	if err := netguard.Configure("socks5h://127.0.0.1:1", "all"); err != nil {
+		t.Fatal(err)
+	}
+	if got := liveTXTStatus(context.Background(), "site.example"); got != "local DNS is off in `all` mode" {
+		t.Fatalf("liveTXTStatus = %q", got)
+	}
+}
 
 // TestGatewaySiteAddEntry_RefusesTheConfigResolvedAPIHost verifies the
 // required coverage: cmdGatewaySite hands gatewaySiteAdd (here,

@@ -44,7 +44,7 @@ func reportPaymentDiscovery(ctx context.Context, endpoint string) bool {
 	if err != nil {
 		return false
 	}
-	response, err := (&http.Client{Timeout: 2 * time.Second}).Do(request)
+	response, err := probeHTTP(endpoint, 2*time.Second).Do(request)
 	if err != nil {
 		return false
 	}

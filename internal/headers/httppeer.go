@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/netguard/dialhook"
 	"github.com/libsv/go-p2p/chaincfg/chainhash"
 	"github.com/libsv/go-p2p/wire"
 )
@@ -44,18 +45,24 @@ type HTTPHeaderSource struct {
 func NewHTTPHeaderSource(baseURL string) *HTTPHeaderSource {
 	return NewHTTPHeaderSourceWithTimeout(baseURL, 0)
 }
+
+// newHeaderPeerClient is the header fallback's client: a netguard Trusted
+// client (the peer is operator-configured) that refuses every redirect.
+func newHeaderPeerClient(timeout time.Duration) *http.Client {
+	client := dialhook.TrustedClient(timeout)
+	client.CheckRedirect = func(_ *http.Request, _ []*http.Request) error {
+		return fmt.Errorf("header peer redirects are not allowed")
+	}
+	return client
+}
+
 func NewHTTPHeaderSourceWithTimeout(baseURL string, timeout time.Duration) *HTTPHeaderSource {
 	if timeout <= 0 {
 		timeout = 15 * time.Second
 	}
 	return &HTTPHeaderSource{
 		baseURL: strings.TrimRight(baseURL, "/"),
-		client: &http.Client{
-			Timeout: timeout,
-			CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
-				return fmt.Errorf("header peer redirects are not allowed")
-			},
-		},
+		client:  newHeaderPeerClient(timeout),
 	}
 }
 

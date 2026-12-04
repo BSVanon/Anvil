@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/BSVanon/Anvil/internal/txrelay"
 	"github.com/BSVanon/Anvil/internal/txsource"
 	"github.com/bsv-blockchain/go-sdk/chainhash"
@@ -71,19 +72,25 @@ type ProofFetcher struct {
 	folderWarn *warnLimiter
 }
 
+// newFetcherHTTPClient is the fetcher's client: a netguard Trusted client
+// (the proof providers are operator-configured), 30s, following redirects
+// only within the same host.
+func newFetcherHTTPClient() *http.Client {
+	client := netguard.TrustedClient(netguard.TimeoutOptions(30 * time.Second))
+	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if len(via) > 0 && !strings.EqualFold(req.URL.Host, via[0].URL.Host) {
+			return http.ErrUseLastResponse
+		}
+		return nil
+	}
+	return client
+}
+
 // NewProofFetcher creates a proof fetcher. arcClient may be nil (WoC-only mode).
 func NewProofFetcher(arcClient *txrelay.ARCClient, logger *slog.Logger) *ProofFetcher {
 	return &ProofFetcher{
-		arcClient: arcClient,
-		httpClient: &http.Client{
-			Timeout: 30 * time.Second,
-			CheckRedirect: func(req *http.Request, via []*http.Request) error {
-				if len(via) > 0 && !strings.EqualFold(req.URL.Host, via[0].URL.Host) {
-					return http.ErrUseLastResponse
-				}
-				return nil
-			},
-		},
+		arcClient:  arcClient,
+		httpClient: newFetcherHTTPClient(),
 		logger:     logger,
 		wocBaseURL: "https://api.whatsonchain.com/v1/bsv/main",
 		folderWarn: newWarnLimiter(folderWarnInterval, folderWarnMaxKeys),

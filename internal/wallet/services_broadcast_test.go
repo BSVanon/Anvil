@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/BSVanon/Anvil/internal/txrelay"
 	"github.com/bsv-blockchain/go-sdk/script"
 	"github.com/bsv-blockchain/go-sdk/transaction"
@@ -51,9 +52,7 @@ func (f roundTripFunc) RoundTrip(request *http.Request) (*http.Response, error) 
 
 func useWalletTestTransport(t *testing.T, transport roundTripFunc) {
 	t.Helper()
-	original := http.DefaultTransport
-	http.DefaultTransport = transport
-	t.Cleanup(func() { http.DefaultTransport = original })
+	netguard.SetRoundTripperForTest(t, transport)
 }
 
 func arcJSONAnswer(txid, status string) roundTripFunc {

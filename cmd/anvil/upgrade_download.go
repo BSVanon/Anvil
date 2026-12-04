@@ -5,10 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"strconv"
 	"time"
+
+	"github.com/BSVanon/Anvil/internal/netguard"
 )
 
 const (
@@ -36,18 +37,18 @@ func isHTTPStatus(err error, status int) bool {
 }
 
 func newBinaryHTTPClient() *http.Client {
-	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.DialContext = (&net.Dialer{
-		Timeout:   30 * time.Second,
-		KeepAlive: 30 * time.Second,
-	}).DialContext
-	transport.TLSHandshakeTimeout = 30 * time.Second
-	transport.ResponseHeaderTimeout = 60 * time.Second
+	transport := netguard.TrustedTransport(netguard.Options{
+		DialTimeout:           30 * time.Second,
+		TLSHandshakeTimeout:   30 * time.Second,
+		ResponseHeaderTimeout: 60 * time.Second,
+	})
 	return &http.Client{Transport: transport, CheckRedirect: httpsRedirectOnly}
 }
 
 func newUpgradeMetadataHTTPClient() *http.Client {
-	return &http.Client{CheckRedirect: httpsRedirectOnly}
+	client := trustedHTTP(0)
+	client.CheckRedirect = httpsRedirectOnly
+	return client
 }
 
 func httpsRedirectOnly(req *http.Request, via []*http.Request) error {

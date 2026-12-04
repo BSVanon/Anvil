@@ -36,6 +36,9 @@ func releaseVerifyChain(args []string, out io.Writer) error {
 	if !txsource.ValidTxid(txid) {
 		return errors.New("manifest txid must be 64 lowercase hex characters")
 	}
+	if err := configureNetworkForCLI(""); err != nil {
+		return fmt.Errorf("net settings: %w", err)
+	}
 	deps, err := productionChainVerifyDeps()
 	if err != nil {
 		return err

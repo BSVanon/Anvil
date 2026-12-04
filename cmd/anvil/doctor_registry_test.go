@@ -39,7 +39,6 @@ var legacyDoctorRegistrations = buildLegacyDoctorRegistry(map[string][]legacyOut
 		r("pass", "spv.proofs_stored"), r("warn", "spv.invalid"), r("warn", "status.warning"), r("fail", "api.reachable"),
 		r("warn", "overlay.lookup_notify"), r("warn", "overlay.lookup_notify"), r("pass", "overlay.lookup_notify"),
 		r("pass", "overlay.lookup_notify"), r("pass", "overlay.lookup_notify"), r("skip", "overlay.lookup_notify"),
-		r("pass", "bsv.peer"), r("warn", "bsv.peer"), r("fail", "bsv.any_peer"),
 		r("pass", "arc.policy"), r("warn", "arc.policy"), r("pass", "whatsonchain.chain_info"), r("warn", "whatsonchain.chain_info"),
 		r("pass", "envelope.store"), r("skip", "envelope.store"), r("pass", "mesh.live_peers"), r("warn", "mesh.live_peers"), r("skip", "mesh.live_peers"),
 		r("pass", "mesh.seed"), r("warn", "mesh.seed"), r("skip", "wallet.responding"),
@@ -63,9 +62,12 @@ var legacyDoctorRegistrations = buildLegacyDoctorRegistry(map[string][]legacyOut
 	},
 	"doctorGatewayChecksWithAPI": {
 		r("pass", "gateway.mode"), r("pass", "gateway.enabled"), r("fail", "gateway.sites_file"),
-		r("pass", "gateway.sites_file"), r("pass", "gateway.sites_file"), r("pass", "gateway.ordfs_txt"), r("warn", "gateway.ordfs_txt"),
+		r("pass", "gateway.sites_file"), r("pass", "gateway.sites_file"), r("skip", "gateway.ordfs_txt"), r("pass", "gateway.ordfs_txt"), r("warn", "gateway.ordfs_txt"),
 		r("warn", "gateway.content_scope"), r("warn", "gateway.public_url"), r("warn", "gateway.named_peers"),
 		r("warn", "gateway.allowed_peers"), r("warn", "gateway.default_header_fallback"),
+	},
+	"doctorBSVNodeChecks": {
+		r("skip", "bsv.peer"), r("pass", "bsv.peer"), r("warn", "bsv.peer"), r("fail", "bsv.any_peer"),
 	},
 	"doctorGatewayMeshChecks": {
 		r("pass", "gateway.port_443"), r("warn", "gateway.port_443"), r("pass", "gateway.port_443"), r("warn", "gateway.port_443"),

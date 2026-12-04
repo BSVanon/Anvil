@@ -212,6 +212,10 @@ func TestTrustedClientReachesLoopback(t *testing.T) {
 			return tr
 		case *publicTransport:
 			return tr.base
+		case overridable:
+			if inner, ok := tr.base.(*http.Transport); ok {
+				return inner
+			}
 		}
 		t.Fatalf("unexpected transport %T", rt)
 		return nil

@@ -27,14 +27,14 @@ var (
 // of directly — so this test exists purely to make that "unchanged"
 // claim provable, not to test new behaviour.
 func TestRenderConfigGolden_StandardUnchanged(t *testing.T) {
-	got := renderConfig("a", "/var/lib/anvil", "", "golden-node", "http://203.0.113.5:9333", "/etc/anvil")
+	got := renderConfig("a", "/var/lib/anvil", "", "golden-node", "http://8.8.8.5:9333", "/etc/anvil")
 	want := `# Anvil Node A
 [node]
 name = "golden-node"
 data_dir = "/var/lib/anvil"
 listen = "0.0.0.0:8333"
 api_listen = "0.0.0.0:9333"
-public_url = "http://203.0.113.5:9333"
+public_url = "http://8.8.8.5:9333"
 
 [mesh]
 seeds = []

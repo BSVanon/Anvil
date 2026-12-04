@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"log/slog"
-	"net/http"
 	"path/filepath"
 	"slices"
 	"sync"
@@ -77,13 +76,7 @@ func startTracking(ctx context.Context, cfg *config.Config, srv *api.Server, log
 		return nil, func() {}
 	}
 	src := &trackSource{proofs: d.proofs, fetcher: d.fetcher, rawTx: srv.ContentServer().RawTx, headers: d.headers}
-	watchCfg.PollInterval = time.Duration(cfg.Content.SpendPollInterval) * time.Second
-	watchCfg.MaxWatched = cfg.Content.MaxWatchedOutpoints
-	watchCfg.RequestGap = cfg.Spent.RequestGapDuration()
-	watchCfg.BackoffMax = cfg.Spent.BackoffMaxDuration()
-	watchCfg.UnconfirmedTTL = cfg.Spent.UnconfirmedTTLDuration()
-	watchCfg.HTTPClient = &http.Client{Timeout: cfg.Spent.RequestTimeoutDuration()}
-	watchCfg.Logger = logger
+	watchCfg = trackingSpendWatchConfig(cfg, logger, watchCfg)
 	// A verified decision: Check and the poll loop require script
 	// verification before ever reporting a spend, through the same
 	// outside providers (and the same gate/429 back-off) every other
@@ -147,6 +140,19 @@ func startTracking(ctx context.Context, cfg *config.Config, srv *api.Server, log
 			_ = tracker.Close()
 		})
 	}
+}
+
+// trackingSpendWatchConfig is the production outbound wiring for the spend
+// watch owned by version tracking.
+func trackingSpendWatchConfig(cfg *config.Config, logger *slog.Logger, watchCfg spendwatch.Config) spendwatch.Config {
+	watchCfg.PollInterval = time.Duration(cfg.Content.SpendPollInterval) * time.Second
+	watchCfg.MaxWatched = cfg.Content.MaxWatchedOutpoints
+	watchCfg.RequestGap = cfg.Spent.RequestGapDuration()
+	watchCfg.BackoffMax = cfg.Spent.BackoffMaxDuration()
+	watchCfg.UnconfirmedTTL = cfg.Spent.UnconfirmedTTLDuration()
+	watchCfg.HTTPClient = trustedHTTP(cfg.Spent.RequestTimeoutDuration())
+	watchCfg.Logger = logger
+	return watchCfg
 }
 
 // tipPublisher publishes a tip envelope as POST /data publishes one: into

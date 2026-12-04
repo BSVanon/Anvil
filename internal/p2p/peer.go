@@ -1,6 +1,7 @@
 package p2p
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"log/slog"
@@ -8,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/netguard/dialhook"
 	"github.com/libsv/go-p2p/chaincfg/chainhash"
 	"github.com/libsv/go-p2p/wire"
 )
@@ -64,7 +66,7 @@ func Connect(address string, network wire.BitcoinNet, logger *slog.Logger) (*Pee
 }
 func ConnectWithOptions(address string, network wire.BitcoinNet, logger *slog.Logger, opts Options) (*Peer, error) {
 	opts = opts.normalized()
-	conn, err := net.DialTimeout("tcp", address, opts.dialTimeout())
+	conn, err := dialhook.DialTrusted(context.Background(), "tcp", address, opts.dialTimeout())
 	if err != nil {
 		return nil, fmt.Errorf("dial %s: %w", address, err)
 	}

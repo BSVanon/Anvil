@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/config"
+	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/BSVanon/Anvil/internal/spendwatch"
 	"github.com/BSVanon/Anvil/internal/txsource"
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
@@ -49,11 +50,9 @@ func TestWireCertificateGateGenuineHintRevokes(t *testing.T) {
 	spend.AddOutput(&transaction.TransactionOutput{Satoshis: 1, LockingScript: &lock})
 	outpoint := source.TxID().String() + "_0"
 
-	old := http.DefaultTransport
-	http.DefaultTransport = hintWireTransport(func(*http.Request) (*http.Response, error) {
+	netguard.SetRoundTripperForTest(t, hintWireTransport(func(*http.Request) (*http.Response, error) {
 		return &http.Response{StatusCode: http.StatusNotFound, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(""))}, nil
-	})
-	t.Cleanup(func() { http.DefaultTransport = old })
+	}))
 	providers, err := txsource.NewProviders([]string{txsource.WhatsOnChain}, txsource.URLOverrides{WhatsOnChain: "http://woc.invalid"}, nil)
 	if err != nil {
 		t.Fatal(err)

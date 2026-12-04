@@ -2,7 +2,6 @@ package main
 
 import (
 	"log/slog"
-	"net/http"
 
 	"github.com/BSVanon/Anvil/internal/config"
 	"github.com/BSVanon/Anvil/internal/spendwatch"
@@ -27,5 +26,5 @@ func newSpentRouteWiring(cfg config.SpentConfig, spends *spendVerification, logg
 }
 
 func spentWatchOptions(cfg config.SpentConfig, logger *slog.Logger) spendwatch.Config {
-	return spendwatch.Config{UnspentTTL: cfg.UnspentTTLDuration(), UnconfirmedTTL: cfg.UnconfirmedTTLDuration(), RequestGap: cfg.RequestGapDuration(), BackoffMax: cfg.BackoffMaxDuration(), HTTPClient: &http.Client{Timeout: cfg.RequestTimeoutDuration()}, Logger: logger}
+	return spendwatch.Config{UnspentTTL: cfg.UnspentTTLDuration(), UnconfirmedTTL: cfg.UnconfirmedTTLDuration(), RequestGap: cfg.RequestGapDuration(), BackoffMax: cfg.BackoffMaxDuration(), HTTPClient: trustedHTTP(cfg.RequestTimeoutDuration()), Logger: logger}
 }

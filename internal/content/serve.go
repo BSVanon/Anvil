@@ -18,6 +18,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/BSVanon/Anvil/internal/txsource"
 )
 
@@ -108,7 +109,7 @@ func NewServer(wocURL string, p2pSource TxSource, blockSource BlockTxSource, hea
 		cacheOrder:          list.New(),
 		cacheMaxBytes:       DefaultCacheMaxBytes,
 		maxAge:              24 * time.Hour,
-		client:              &http.Client{Timeout: 15 * time.Second},
+		client:              netguard.TrustedClient(netguard.TimeoutOptions(15 * time.Second)),
 		txidMismatchLimiter: newTxidMismatchLimiter(),
 	}
 }

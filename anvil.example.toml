@@ -21,6 +21,7 @@ client_addresses = "off"           # off (default) | prefix (IPv4 /24, IPv6 /48)
 [net]
 proxy_mode = "off"                 # off; onion: only .onion hosts use the proxy; all: everything does, fails closed
 # proxy = "socks5h://127.0.0.1:9050" # SOCKS5 proxy; names resolve at the proxy. A .onion host needs one.
+# HTTPS_PROXY, HTTP_PROXY and NO_PROXY are ignored in every mode, including off; use net.proxy.
 
 [identity]
 # wif = ""                       # Set via ANVIL_IDENTITY_WIF env var, not here

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -14,10 +15,11 @@ import (
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 
 	"github.com/BSVanon/Anvil/internal/envelope"
+	"github.com/BSVanon/Anvil/internal/netguard"
 )
 
 func TestAdvertiseURLValidationBoundsAndShape(t *testing.T) {
-	valid := []string{"ws://node.example", "wss://node.example/mesh", "ws://[2001:db8::1]:8333/mesh"}
+	valid := []string{"ws://node.example", "wss://node.example/mesh", "ws://[2606:4700:4700::1]:8333/mesh"}
 	for _, raw := range valid {
 		if err := validateAdvertiseURL(raw); err != nil {
 			t.Fatalf("validateAdvertiseURL(%q): %v", raw, err)
@@ -52,15 +54,20 @@ func TestExchangeAddressGuardRejectsNonPublicAddresses(t *testing.T) {
 	}
 }
 
-func TestExchangeControlHookRefusesLoopbackUnlessTestSwitchIsSet(t *testing.T) {
+func TestExchangeDialerRefusesLoopbackUnlessTestSwitchIsSet(t *testing.T) {
 	allowLoopbackExchangeDial.Store(false)
 	t.Cleanup(func() { allowLoopbackExchangeDial.Store(false) })
-	if err := exchangeDialControl("tcp", "127.0.0.1:8333", nil); err == nil {
-		t.Fatal("loopback address was accepted")
+	loc, _ := url.Parse("ws://127.0.0.1:8333")
+	if loopbackExchangeAllowed(loc) {
+		t.Fatal("loopback was allowed without the test switch")
 	}
 	allowLoopbackExchangeDial.Store(true)
-	if err := exchangeDialControl("tcp", "127.0.0.1:8333", nil); err != nil {
-		t.Fatalf("test loopback switch did not allow loopback: %v", err)
+	if !loopbackExchangeAllowed(loc) {
+		t.Fatal("the test switch did not allow loopback")
+	}
+	remote, _ := url.Parse("ws://8.8.8.8:8333")
+	if loopbackExchangeAllowed(remote) {
+		t.Fatal("the test switch allowed a non-loopback address")
 	}
 }
 
@@ -87,8 +94,8 @@ func TestOpenExchangeDialRefusesLoopbackBeforeConnecting(t *testing.T) {
 	}()
 
 	_, err = newWSTransportAdapter("ws://"+listener.Addr().String(), time.Second, true)
-	if err == nil || !strings.Contains(err.Error(), "peer exchange refused non-public address") {
-		t.Fatalf("exchange dial error = %v, want non-public address refusal", err)
+	if !errors.Is(err, netguard.ErrRefused) {
+		t.Fatalf("exchange dial error = %v, want a refusal", err)
 	}
 	_ = listener.Close()
 	<-acceptDone

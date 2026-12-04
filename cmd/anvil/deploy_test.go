@@ -22,7 +22,7 @@ func TestStatusURLForListenPreservesHostAndMapsWildcards(t *testing.T) {
 		{"0.0.0.0:9333", "http://127.0.0.1:9333/status"},
 		{"[::]:9444", "http://127.0.0.1:9444/status"},
 		{"127.0.0.2:9555", "http://127.0.0.2:9555/status"},
-		{"[2001:db8::2]:9666", "http://[2001:db8::2]:9666/status"},
+		{"[2606:4700:4700::2]:9666", "http://[2606:4700:4700::2]:9666/status"},
 	}
 	for _, tt := range tests {
 		got, err := statusURLForListen(tt.input)

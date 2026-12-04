@@ -47,9 +47,14 @@ func TestConfigureClosesKeptAliveConnections(t *testing.T) {
 		t.Fatalf("the backend saw %d connections before Configure, want 1 kept alive", opened.Load())
 	}
 	socks := newFakeSOCKS5(t, map[string]string{addr: addr})
-	if err := Configure(socks.url(), "all"); err != nil {
+	// Configure now refuses a change after a dial, so swap the Network the
+	// way it does, to keep proving that idle connections are closed.
+	swapped, err := New(socks.url(), "all")
+	if err != nil {
 		t.Fatal(err)
 	}
+	current.Store(swapped)
+	closeLateBoundIdle()
 	get(client)
 	if got := socks.seen(); len(got) != 1 || got[0].target() != addr {
 		t.Fatalf("after Configure(all) the proxy saw %+v, want the one request", got)

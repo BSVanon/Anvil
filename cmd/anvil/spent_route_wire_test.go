@@ -14,6 +14,7 @@ import (
 
 	"github.com/BSVanon/Anvil/internal/api"
 	"github.com/BSVanon/Anvil/internal/config"
+	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/BSVanon/Anvil/internal/spendwatch"
 	"github.com/BSVanon/Anvil/internal/spv"
 	"github.com/BSVanon/Anvil/internal/txsource"
@@ -77,8 +78,7 @@ func TestSpentRouteWiringSharesProvidersAndAppliesSpentConfig(t *testing.T) {
 	source := spentWireSource(t)
 	txid := source.TxID().String()
 	var providerCalls, outsideCalls atomic.Int64
-	oldTransport := http.DefaultTransport
-	http.DefaultTransport = spentWireRoundTripper(func(r *http.Request) (*http.Response, error) {
+	netguard.SetRoundTripperForTest(t, spentWireRoundTripper(func(r *http.Request) (*http.Response, error) {
 		var body string
 		switch r.URL.Host {
 		case "bb.invalid":
@@ -94,8 +94,7 @@ func TestSpentRouteWiringSharesProvidersAndAppliesSpentConfig(t *testing.T) {
 			StatusCode: http.StatusOK, Header: make(http.Header),
 			Body: io.NopCloser(strings.NewReader(body)), Request: r,
 		}, nil
-	})
-	t.Cleanup(func() { http.DefaultTransport = oldTransport })
+	}))
 
 	providers, err := txsource.NewProviders(
 		[]string{txsource.BananaBlocks, txsource.Bitails},

@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/BSVanon/Anvil/internal/txsource"
 )
 
@@ -22,10 +23,8 @@ func spvHTTPResponse(req *http.Request, code int, body io.ReadCloser) *http.Resp
 }
 
 func TestFetchBlockHeightMakesNoCallDuringWhatsOnChainBackoff(t *testing.T) {
-	oldTransport := http.DefaultTransport
-	t.Cleanup(func() { http.DefaultTransport = oldTransport })
 	var txInfoHits atomic.Int32
-	http.DefaultTransport = spvRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+	netguard.SetRoundTripperForTest(t, spvRoundTripFunc(func(req *http.Request) (*http.Response, error) {
 		if strings.HasSuffix(req.URL.Path, "/hex") {
 			resp := spvHTTPResponse(req, http.StatusTooManyRequests, io.NopCloser(strings.NewReader("limited")))
 			resp.Header.Set("Retry-After", "3600")
@@ -33,7 +32,7 @@ func TestFetchBlockHeightMakesNoCallDuringWhatsOnChainBackoff(t *testing.T) {
 		}
 		txInfoHits.Add(1)
 		return spvHTTPResponse(req, http.StatusOK, io.NopCloser(strings.NewReader(`{"blockheight":977000}`))), nil
-	})
+	}))
 
 	txid := strings.Repeat("ab", 32)
 	providers, err := txsource.NewProviders([]string{txsource.WhatsOnChain}, txsource.URLOverrides{WhatsOnChain: "https://woc.invalid"}, nil)

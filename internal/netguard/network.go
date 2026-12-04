@@ -4,11 +4,14 @@ import (
 	"context"
 	"errors"
 	"net"
+	"net/http"
 	"net/netip"
 	"strconv"
+	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/netguard/dialhook"
 	"github.com/BSVanon/Anvil/internal/netguard/proxyconf"
 	"golang.org/x/net/proxy"
 )
@@ -92,23 +95,53 @@ var current atomic.Pointer[Network]
 
 var offNetwork = &Network{settings: proxyconf.Settings{Mode: proxyconf.Off}, resolver: net.DefaultResolver}
 
-// Configure sets the process-wide Network from the raw [net] settings. It
-// must run before the node's first outbound connection; the node calls it
-// once at start-up. Dialers, transports and clients built by the
-// package-level constructors read the process-wide Network at each dial,
-// so one built before Configure follows it too, and Configure closes the
-// idle pooled connections of every transport they built, so no kept-alive
-// connection from the old settings is reused. A connection in use at that
-// moment is not closed. Until Configure succeeds the process-wide Network
-// is mode off with no proxy.
+// ErrConfiguredAfterDial is returned by Configure for a settings change
+// after the process-wide Network has dialed.
+var ErrConfiguredAfterDial = errors.New("netguard: the net settings cannot change after the first outbound connection")
+
+// configMu orders the first dial against Configure: a dial marks the
+// process-wide Network used and reads it under the read lock, and Configure
+// checks the mark and stores under the write lock, so no connection is made
+// under settings that Configure then replaces.
+var (
+	configMu           sync.RWMutex
+	dialedOnProcessNet atomic.Bool
+)
+
+// Configure sets the process-wide Network from the raw [net] settings. The
+// node calls it once per entry point, before its first outbound connection.
+// Dialers, transports and clients built by the package-level constructors
+// read the process-wide Network at each dial, so one built before Configure
+// follows it too, and Configure closes the idle pooled connections of
+// every transport they built.
+//
+// Once any such Dialer has dialed, Configure refuses settings that differ
+// from the ones in force, with ErrConfiguredAfterDial, so no connection made
+// under the old settings can outlive a change; the same settings are
+// accepted. Until Configure succeeds the process-wide Network is mode off
+// with no proxy.
 func Configure(proxyURL, mode string) error {
 	n, err := New(proxyURL, mode)
 	if err != nil {
 		return err
 	}
+	configMu.Lock()
+	if dialedOnProcessNet.Load() && n.settings != Default().settings {
+		configMu.Unlock()
+		return ErrConfiguredAfterDial
+	}
 	current.Store(n)
+	configMu.Unlock()
 	closeLateBoundIdle()
 	return nil
+}
+
+// processNetwork marks the process-wide Network used and returns it.
+func processNetwork() *Network {
+	configMu.RLock()
+	defer configMu.RUnlock()
+	dialedOnProcessNet.Store(true)
+	return Default()
 }
 
 // Default returns the process-wide Network.
@@ -148,7 +181,7 @@ func (n *Network) viaProxy(host string) (bool, error) {
 // dial connects to address over TCP under kind's rules. A connection that
 // is Public or goes through the proxy reports I/O errors that name neither
 // end (see scrubConn).
-func (n *Network) dial(ctx context.Context, kind Kind, network, address string, timeout time.Duration) (net.Conn, error) {
+func (n *Network) dial(ctx context.Context, kind Kind, network, address string, timeout time.Duration, exchange bool) (net.Conn, error) {
 	switch network {
 	case "tcp", "tcp4", "tcp6":
 	default:
@@ -167,9 +200,17 @@ func (n *Network) dial(ctx context.Context, kind Kind, network, address string, 
 			return nil, err
 		}
 	}
-	proxied, err := n.viaProxy(host)
-	if err != nil {
-		return nil, err
+	proxied := false
+	if _, literalErr := netip.ParseAddr(host); exchange && literalErr != nil && n.settings.Mode != proxyconf.Off {
+		if n.settings.Proxy == "" {
+			return nil, ErrProxyRequired
+		}
+		proxied = true
+	} else {
+		proxied, err = n.viaProxy(host)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if timeout <= 0 {
 		timeout = DefaultDialTimeout
@@ -325,4 +366,13 @@ func (d contextDialer) Dial(network, address string) (net.Conn, error) {
 
 func (d contextDialer) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
 	return d(ctx, network, address)
+}
+
+func init() {
+	dialhook.SetTrusted(func(ctx context.Context, network, address string, timeout time.Duration) (net.Conn, error) {
+		return TrustedDialer(Options{DialTimeout: timeout}).DialContext(ctx, network, address)
+	})
+	dialhook.SetTrustedClient(func(timeout time.Duration) *http.Client {
+		return TrustedClient(TimeoutOptions(timeout))
+	})
 }

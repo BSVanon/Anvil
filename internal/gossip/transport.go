@@ -7,13 +7,16 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
+	"net/url"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"time"
 
 	"github.com/bsv-blockchain/go-sdk/auth"
 	"golang.org/x/net/websocket"
+
+	"github.com/BSVanon/Anvil/internal/netguard"
 )
 
 // preAuthMaxFrameBytes caps the size of a single WebSocket frame this
@@ -63,28 +66,37 @@ func newWSTransportAdapterWithTLS(endpoint string, timeout time.Duration, guardP
 	if err != nil {
 		return nil, fmt.Errorf("websocket config %s: %w", endpoint, err)
 	}
-	dialer := &net.Dialer{Timeout: timeout}
-	if guardPrivate {
-		dialer.Control = exchangeDialControl
-	}
-	config.Dialer = dialer
 	config.TlsConfig = tlsConfig
+	opts := netguard.Options{DialTimeout: timeout, TLSHandshakeTimeout: timeout, TLSConfig: tlsConfig}
+	dialer := netguard.TrustedDialer(opts)
+	if guardPrivate && !loopbackExchangeAllowed(config.Location) {
+		dialer = netguard.ExchangeDialer(opts)
+	}
 	dialCtx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	conn, err := dialWebsocketConfig(dialCtx, config, dialer, dialAddress)
+	var conn *websocket.Conn
+	if dialAddress == "" {
+		conn, err = dialer.DialWebsocket(dialCtx, config)
+	} else {
+		conn, err = dialWebsocketAt(dialCtx, config, netguard.TrustedDialer(opts), dialAddress)
+	}
 	if err != nil {
-		return nil, fmt.Errorf("websocket dial %s: %w", endpoint, err)
+		return nil, fmt.Errorf("websocket dial (%s): %w", netguard.ErrorClass(err), err)
 	}
 	return NewServerWSTransport(conn), nil
 }
 
-// dialWebsocketConfig preserves config.Location for TLS SNI and the HTTP Host
-// while tests connect that name to an in-process loopback listener. Production
-// callers always leave dialAddress empty and use the library dial path.
-func dialWebsocketConfig(ctx context.Context, config *websocket.Config, dialer *net.Dialer, dialAddress string) (*websocket.Conn, error) {
-	if dialAddress == "" {
-		return config.DialContext(ctx)
-	}
+// loopbackExchangeAllowed is the test switch that lets a peer-exchange dial
+// reach a loopback listener.
+func loopbackExchangeAllowed(location *url.URL) bool {
+	return allowLoopbackExchangeDial.Load() && netguard.IsLoopbackHost(location.Hostname())
+}
+
+// dialWebsocketAt preserves config.Location for TLS SNI and the HTTP Host
+// while tests connect that name to an in-process loopback listener.
+// Production callers leave dialAddress empty and use netguard's WebSocket
+// dial.
+func dialWebsocketAt(ctx context.Context, config *websocket.Config, dialer *netguard.Dialer, dialAddress string) (*websocket.Conn, error) {
 	conn, err := dialer.DialContext(ctx, "tcp", dialAddress)
 	if err != nil {
 		return nil, err
@@ -125,33 +137,16 @@ func dialWebsocketConfig(ctx context.Context, config *websocket.Config, dialer *
 	return ws, nil
 }
 
-func exchangeDialControl(_, address string, _ syscall.RawConn) error {
-	host, _, err := net.SplitHostPort(address)
-	if err != nil {
-		return fmt.Errorf("peer exchange remote address: %w", err)
-	}
-	ip := net.ParseIP(host)
-	if ip == nil {
-		return fmt.Errorf("peer exchange remote address is not an IP")
-	}
-	if ip.IsLoopback() && allowLoopbackExchangeDial.Load() {
-		return nil
-	}
-	if isUnsafeExchangeIP(ip) {
-		return fmt.Errorf("peer exchange refused non-public address %s", ip)
-	}
-	return nil
-}
-
+// isUnsafeExchangeIP reports whether ip is an address a peer-exchange
+// candidate may never use. The rule lives in netguard (RefusedClass), the
+// same one the peer-exchange dialer applies to the address it connects to.
 func isUnsafeExchangeIP(ip net.IP) bool {
-	if v4 := ip.To4(); v4 != nil {
-		return v4[0] == 0 || v4[0] == 127 ||
-			(v4[0] == 100 && v4[1]&0xc0 == 64) ||
-			v4.IsPrivate() || v4.IsLinkLocalUnicast() ||
-			v4.IsLinkLocalMulticast() || v4.IsMulticast() || v4.IsUnspecified()
+	addr, ok := netip.AddrFromSlice(ip)
+	if !ok {
+		return true
 	}
-	return ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() ||
-		ip.IsLinkLocalMulticast() || ip.IsMulticast() || ip.IsUnspecified()
+	_, refused := netguard.RefusedClass(addr)
+	return refused
 }
 
 // --- Inbound (server-side) transport ---

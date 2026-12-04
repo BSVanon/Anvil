@@ -46,7 +46,10 @@ func releasePublish(args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	return runReleasePublish(context.Background(), opts, out, publishDeps{input: os.Stdin, verify: anvilrelease.Verify, policyClient: &http.Client{}})
+	if err := configureNetworkForCLI(opts.configPath); err != nil {
+		return fmt.Errorf("net settings: %w", err)
+	}
+	return runReleasePublish(context.Background(), opts, out, publishDeps{input: os.Stdin, verify: anvilrelease.Verify, policyClient: trustedHTTP(0)})
 }
 
 func parsePublishOptions(args []string) (publishOptions, error) {

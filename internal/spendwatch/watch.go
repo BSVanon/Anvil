@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/BSVanon/Anvil/internal/txsource"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 	"golang.org/x/sync/singleflight"
@@ -129,7 +130,7 @@ func New(cfg Config) *Watcher {
 		cfg.WoCBase = defaultWoCBase
 	}
 	if cfg.HTTPClient == nil {
-		cfg.HTTPClient = &http.Client{Timeout: 15 * time.Second}
+		cfg.HTTPClient = netguard.TrustedClient(netguard.TimeoutOptions(15 * time.Second))
 	}
 	if cfg.RequestGap <= 0 {
 		cfg.RequestGap = defaultRequestGap

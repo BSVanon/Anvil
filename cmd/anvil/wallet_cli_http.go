@@ -44,7 +44,7 @@ func newWalletNode(cfg *config.Config) (*walletNode, error) {
 	return &walletNode{
 		base:   "http://127.0.0.1" + normalizePort(cfg.Node.APIListen),
 		token:  cfg.API.AuthToken,
-		client: &http.Client{Timeout: walletReadTimeout},
+		client: loopbackHTTP(walletReadTimeout),
 	}, nil
 }
 

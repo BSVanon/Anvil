@@ -105,7 +105,7 @@ func serviceHealthEndpoints(systemdDir string, services []string) (map[string]st
 }
 
 func probeUpgradeStatus(url, expected string) error {
-	client := &http.Client{Timeout: 5 * time.Second}
+	client := probeHTTP(url, 5*time.Second)
 	return probeUpgradeStatusWithClient(client, url, expected)
 }
 

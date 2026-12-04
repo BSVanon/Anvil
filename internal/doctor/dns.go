@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"golang.org/x/sync/singleflight"
+
+	"github.com/BSVanon/Anvil/internal/netguard"
 )
 
 const (
@@ -171,7 +173,11 @@ func dnsResults(apiHost string, siteHosts []string, resolver DNSResolver, cache 
 		return []Result{skippedResult("dns.resolution", CodeNotConfigured)}
 	}
 	if resolver == nil {
-		resolver = net.DefaultResolver
+		if !netguard.LocalDNSAllowed() {
+			// net.proxy_mode all: the node never looks a name up locally.
+			return []Result{skippedResult("dns.resolution", CodeNotApplicable)}
+		}
+		resolver = netguard.SystemResolver{}
 	}
 	ctx, cancel := context.WithTimeout(parent, dnsReportBudget)
 	defer cancel()

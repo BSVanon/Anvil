@@ -178,7 +178,7 @@ func TestGuidedStandardAndGatewaySeedRendering(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	standardOptions, err := applyGuidedAnswers(parseDeployOptions([]string{"--name", "seed-test", "--public-url", "http://203.0.113.8:9333"}), standard, false)
+	standardOptions, err := applyGuidedAnswers(parseDeployOptions([]string{"--name", "seed-test", "--public-url", "http://8.8.8.8:9333"}), standard, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -221,7 +221,7 @@ func TestGuidedIdentityAcknowledgementAcceptsOnlySavedCases(t *testing.T) {
 	}
 	out := new(bytes.Buffer)
 	deps := guidedDeps{in: bufio.NewReader(strings.NewReader("Saved\nSAVED\n")), out: out, env: mapEnv(nil), terminal: true, poll: func(string, time.Duration) (int, error) { return 0, errors.New("not ready") }, sleep: func(time.Duration) {}, maxWait: 0}
-	layout := guidedLayout{configPath: filepath.Join(root, "node-a.toml"), envPath: filepath.Join(root, "node-a.env"), statusURL: "http://127.0.0.1:9333/status", displayStatus: "http://127.0.0.1:9333/status", apiBase: "http://127.0.0.1:9333", explorerHost: "198.51.100.7", meshPort: "8333", apiPort: "9333"}
+	layout := guidedLayout{configPath: filepath.Join(root, "node-a.toml"), envPath: filepath.Join(root, "node-a.env"), statusURL: "http://127.0.0.1:9333/status", displayStatus: "http://127.0.0.1:9333/status", apiBase: "http://127.0.0.1:9333", explorerHost: "8.8.8.7", meshPort: "8333", apiPort: "9333"}
 	if err := showGuidedAfterDeploy(deps, guidedAnswers{mode: "gateway"}, layout); err != nil {
 		t.Fatal(err)
 	}
@@ -231,7 +231,7 @@ func TestGuidedIdentityAcknowledgementAcceptsOnlySavedCases(t *testing.T) {
 }
 
 func TestGuidedScreenParityKeyLines(t *testing.T) {
-	layout := guidedLayout{configPath: "/etc/anvil/node-a.toml", envPath: "/etc/anvil/node-a.env", statusURL: "http://127.0.0.1:9333/status", displayStatus: "http://127.0.0.1:9333/status", apiBase: "http://127.0.0.1:9333", explorerHost: "198.51.100.7", meshPort: "8333", apiPort: "9333"}
+	layout := guidedLayout{configPath: "/etc/anvil/node-a.toml", envPath: "/etc/anvil/node-a.env", statusURL: "http://127.0.0.1:9333/status", displayStatus: "http://127.0.0.1:9333/status", apiBase: "http://127.0.0.1:9333", explorerHost: "8.8.8.7", meshPort: "8333", apiPort: "9333"}
 	outputs := map[string]struct {
 		text  string
 		lines []string
@@ -280,7 +280,7 @@ func TestGuidedScreenParityKeyLines(t *testing.T) {
 	outputs["final"] = struct {
 		text  string
 		lines []string
-	}{buf.String(), []string{"YOUR NODE IS LIVE", "sudo anvil wallet scan -config /etc/anvil/node-a.toml", "Run this any time you send more funds", "PAIR WITH ANOTHER GATEWAY", "sudo anvil gateway info -config /etc/anvil/node-a.toml", "sudo anvil gateway site add -config /etc/anvil/node-a.toml <domain-or-origin>", "sudo journalctl -u anvil-a -f", "sudo systemctl restart anvil-a", "RENAME YOUR NODE", "sudo anvil config set -config /etc/anvil/node-a.toml --base 'node.name=\"<new name>\"'", "sudo ufw allow 8333/tcp", "sudo ufw allow 9333/tcp", "http://198.51.100.7:9333/explorer", "sudo anvil token -config /etc/anvil/node-a.toml", "paste in Explorer", "Welcome to the Anvil mesh"}}
+	}{buf.String(), []string{"YOUR NODE IS LIVE", "sudo anvil wallet scan -config /etc/anvil/node-a.toml", "Run this any time you send more funds", "PAIR WITH ANOTHER GATEWAY", "sudo anvil gateway info -config /etc/anvil/node-a.toml", "sudo anvil gateway site add -config /etc/anvil/node-a.toml <domain-or-origin>", "sudo journalctl -u anvil-a -f", "sudo systemctl restart anvil-a", "RENAME YOUR NODE", "sudo anvil config set -config /etc/anvil/node-a.toml --base 'node.name=\"<new name>\"'", "sudo ufw allow 8333/tcp", "sudo ufw allow 9333/tcp", "http://8.8.8.7:9333/explorer", "sudo anvil token -config /etc/anvil/node-a.toml", "paste in Explorer", "Welcome to the Anvil mesh"}}
 	for screen, output := range outputs {
 		assertContainsAll(t, screen, output.text, output.lines)
 	}

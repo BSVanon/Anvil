@@ -13,6 +13,7 @@ import (
 
 	"github.com/BSVanon/Anvil/internal/envelope"
 	"github.com/BSVanon/Anvil/internal/headers"
+	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/BSVanon/Anvil/internal/spv"
 	"github.com/BSVanon/Anvil/internal/txrelay"
 	"github.com/bsv-blockchain/go-sdk/transaction"
@@ -242,8 +243,7 @@ func TestBroadcastARCTransportFailureReportsValidatedOnly(t *testing.T) {
 }
 
 func TestBroadcastResubmissionReportsBoundMinedStatus(t *testing.T) {
-	originalTransport := http.DefaultTransport
-	http.DefaultTransport = paymentRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+	netguard.SetRoundTripperForTest(t, paymentRoundTripFunc(func(r *http.Request) (*http.Response, error) {
 		if r.Method == http.MethodPost {
 			return &http.Response{
 				StatusCode: 462,
@@ -260,8 +260,7 @@ func TestBroadcastResubmissionReportsBoundMinedStatus(t *testing.T) {
 			Header:     make(http.Header),
 			Body:       io.NopCloser(bytes.NewReader(body)),
 		}, nil
-	})
-	t.Cleanup(func() { http.DefaultTransport = originalTransport })
+	}))
 
 	srv := testServerWithARC(t, "http://broadcast-status.test")
 	beef := buildValidBEEF(t)

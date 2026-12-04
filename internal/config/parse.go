@@ -120,6 +120,36 @@ func Load(path string) (*Config, error) {
 	return cfg, err
 }
 
+// LoadStrictOverlay loads a config for a caller that must not proceed when
+// the daemon's settings overlay exists but cannot be read. Invalid overlays
+// still follow the daemon behavior: the base config is used with a warning.
+func LoadStrictOverlay(path string) (*Config, error) {
+	return LoadStrictOverlayWithReader(path, os.ReadFile)
+}
+
+// LoadStrictOverlayWithReader is LoadStrictOverlay with an injectable overlay
+// reader for callers that need to read the overlay with different privileges.
+func LoadStrictOverlayWithReader(path string, readOverlay func(string) ([]byte, error)) (*Config, error) {
+	if readOverlay == nil {
+		return nil, errors.New("settings overlay reader is missing")
+	}
+	var unreadable error
+	cfg, _, err := LoadWithOverlayReader(path, func(overlayPath string) ([]byte, error) {
+		overlay, overlayErr := readOverlay(overlayPath)
+		if overlayErr != nil && !os.IsNotExist(overlayErr) {
+			unreadable = overlayErr
+		}
+		return overlay, overlayErr
+	})
+	if err != nil {
+		return nil, err
+	}
+	if unreadable != nil {
+		return nil, fmt.Errorf("read settings overlay: %w", unreadable)
+	}
+	return cfg, nil
+}
+
 // LoadWithOverlayReader retains Load's base-config behavior while allowing a
 // privileged caller to supply a safe reader for the daemon-writable overlay.
 // overlayValid is false when a present overlay was unreadable or invalid.

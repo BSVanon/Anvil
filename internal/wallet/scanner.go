@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/BSVanon/Anvil/internal/txrelay"
 	"github.com/bsv-blockchain/go-sdk/chainhash"
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
@@ -79,7 +80,7 @@ func NewScanner(
 		identityKey: identityKey,
 		arcClient:   arcClient,
 		logger:      logger,
-		httpClient:  &http.Client{Timeout: 30 * time.Second},
+		httpClient:  netguard.TrustedClient(netguard.TimeoutOptions(30 * time.Second)),
 	}
 }
 

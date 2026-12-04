@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/netguard"
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 	"github.com/bsv-blockchain/go-sdk/script"
 )
@@ -56,7 +57,7 @@ func NewCheckerWithPolicy(minSats int, apiURL string, cacheTTL, requestTimeout t
 	return &Checker{
 		minSats:  minSats,
 		apiURL:   apiURL,
-		client:   &http.Client{Timeout: requestTimeout},
+		client:   netguard.TrustedClient(netguard.TimeoutOptions(requestTimeout)),
 		cacheTTL: cacheTTL,
 		cache:    make(map[string]cacheEntry),
 	}

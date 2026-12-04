@@ -54,7 +54,7 @@ func TestGuard_WithinHeaderDeadlineLeaksNoGoroutine(t *testing.T) {
 		t.Cleanup(srv.Close)
 	}
 
-	http.DefaultTransport.(*http.Transport).CloseIdleConnections()
+	closeGuardBaseIdle()
 	time.Sleep(200 * time.Millisecond)
 	before := runtime.NumGoroutine()
 	for i := 0; i < 50; i++ {
@@ -63,7 +63,7 @@ func TestGuard_WithinHeaderDeadlineLeaksNoGoroutine(t *testing.T) {
 				RequestNode(context.Background(), nil, &transaction.Outpoint{Index: uint32(i)}, false)
 		}
 	}
-	http.DefaultTransport.(*http.Transport).CloseIdleConnections()
+	closeGuardBaseIdle()
 
 	var after int
 	for j := 0; j < 40; j++ {
@@ -78,5 +78,15 @@ func TestGuard_WithinHeaderDeadlineLeaksNoGoroutine(t *testing.T) {
 		buf := make([]byte, 1<<20)
 		n := runtime.Stack(buf, true)
 		t.Errorf("possible goroutine leak (before %d, after %d):\n%s", before, after, buf[:n])
+	}
+}
+
+// closeGuardBaseIdle drops the idle connections of the transport under the
+// installed guard (a netguard Trusted transport, not http.DefaultTransport).
+func closeGuardBaseIdle() {
+	if g, ok := http.DefaultClient.Transport.(*guard); ok {
+		if c, ok := g.base.(interface{ CloseIdleConnections() }); ok {
+			c.CloseIdleConnections()
+		}
 	}
 }

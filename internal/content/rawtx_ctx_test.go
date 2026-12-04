@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/BSVanon/Anvil/internal/txsource"
 )
 
@@ -22,15 +23,13 @@ func TestRawTxPassesContextToProviderPacingWait(t *testing.T) {
 	raw := []byte{1, 2, 3, 4}
 	txid := realTxid(raw)
 	var calls atomic.Int64
-	old := http.DefaultTransport
-	http.DefaultTransport = rawTxContextTransport(func(*http.Request) (*http.Response, error) {
+	netguard.SetRoundTripperForTest(t, rawTxContextTransport(func(*http.Request) (*http.Response, error) {
 		calls.Add(1)
 		return &http.Response{
 			StatusCode: http.StatusOK, Header: make(http.Header),
 			Body: io.NopCloser(strings.NewReader(hex.EncodeToString(raw))),
 		}, nil
-	})
-	t.Cleanup(func() { http.DefaultTransport = old })
+	}))
 	p, err := txsource.NewProviders([]string{txsource.WhatsOnChain}, txsource.URLOverrides{WhatsOnChain: "http://woc.invalid"}, nil)
 	if err != nil {
 		t.Fatal(err)

@@ -16,6 +16,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/BSVanon/Anvil/internal/netguard"
 	anvilrelease "github.com/BSVanon/Anvil/internal/release"
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 	sdk "github.com/bsv-blockchain/go-sdk/wallet"
@@ -24,7 +25,9 @@ import (
 
 const defaultWalletURL = "http://127.0.0.1:3321"
 
-var walletHTTPTransport http.RoundTripper = http.DefaultTransport
+// walletHTTPTransport is the transport the release-wallet client sends on.
+// Nil means a netguard loopback transport: the wallet is on this host.
+var walletHTTPTransport http.RoundTripper
 
 var releaseTrustedKeys = anvilrelease.TrustedKeys
 
@@ -139,9 +142,9 @@ func newReleaseWallet(rawURL string) (*substrates.HTTPWalletJSON, error) {
 		return nil, errors.New("--wallet-url must be an http or https URL with host 127.0.0.1 or [::1]")
 	}
 	base := walletHTTPTransport
-	if base == http.DefaultTransport {
-		base = http.DefaultTransport.(*http.Transport).Clone()
-		base.(*http.Transport).Proxy = nil
+	if base == nil {
+		// A signature waits on the person approving it, so no header timeout.
+		base = netguard.LoopbackTransport(netguard.Options{ResponseHeaderTimeout: -1})
 	}
 	client := &http.Client{Timeout: 10 * time.Minute, Transport: canonicalWalletTransport{base: base}, CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
 		return http.ErrUseLastResponse
@@ -172,7 +175,7 @@ func (t canonicalWalletTransport) RoundTrip(req *http.Request) (*http.Response, 
 	req.ContentLength = int64(len(canonical))
 	base := t.base
 	if base == nil {
-		base = http.DefaultTransport
+		base = netguard.LoopbackTransport(netguard.Options{ResponseHeaderTimeout: -1})
 	}
 	response, err := base.RoundTrip(req)
 	if err != nil || response == nil || response.Body == nil {

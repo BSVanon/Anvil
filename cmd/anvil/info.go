@@ -170,7 +170,7 @@ func runtimeNodeInfo(cfg *config.Config) *infoRuntime {
 		return nil
 	}
 	apiURL := fmt.Sprintf("http://127.0.0.1%s", normalizePort(cfg.Node.APIListen))
-	client := &http.Client{Timeout: 5 * time.Second}
+	client := probeHTTP(apiURL, 5*time.Second)
 	request, err := http.NewRequest(http.MethodGet, apiURL+"/admin/node", nil)
 	if err != nil {
 		return nil

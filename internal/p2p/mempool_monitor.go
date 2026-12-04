@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/netguard/dialhook"
 	"github.com/libsv/go-p2p/chaincfg/chainhash"
 	"github.com/libsv/go-p2p/wire"
 )
@@ -80,7 +81,7 @@ func NewMempoolMonitor(addr string, network wire.BitcoinNet, coverage map[byte]s
 
 // Start connects to the BSV peer and begins monitoring. Non-blocking.
 func (m *MempoolMonitor) Start(ctx context.Context) error {
-	conn, err := net.DialTimeout("tcp", m.addr, 10*time.Second)
+	conn, err := dialhook.DialTrusted(ctx, "tcp", m.addr, 10*time.Second)
 	if err != nil {
 		return fmt.Errorf("dial %s: %w", m.addr, err)
 	}

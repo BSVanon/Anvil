@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/BSVanon/Anvil/internal/netguard"
 )
 
 const (
@@ -95,6 +97,18 @@ func NewARCClient(baseURL, apiKey string) *ARCClient {
 func NewARCClientFromBroadcasters(endpoints []BroadcasterEndpoint) *ARCClient {
 	return NewARCClientFromBroadcastersWithOptions(endpoints, Options{})
 }
+
+// newARCHTTPClient is the broadcaster walk's client: a netguard Trusted
+// client (broadcasters are operator-configured) that never follows a
+// redirect. The operator's request timeout also bounds the header wait.
+func newARCHTTPClient(timeout time.Duration) *http.Client {
+	client := netguard.TrustedClient(netguard.TimeoutOptions(timeout))
+	client.CheckRedirect = func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}
+	return client
+}
+
 func NewARCClientFromBroadcastersWithOptions(endpoints []BroadcasterEndpoint, opts Options) *ARCClient {
 	opts = opts.normalized()
 	copyOf := append([]BroadcasterEndpoint(nil), endpoints...)
@@ -104,12 +118,7 @@ func NewARCClientFromBroadcastersWithOptions(endpoints []BroadcasterEndpoint, op
 	return &ARCClient{
 		endpoints: copyOf,
 		redactor:  newRemoteTextRedactor(copyOf),
-		client: &http.Client{
-			Timeout: opts.RequestTimeout,
-			CheckRedirect: func(*http.Request, []*http.Request) error {
-				return http.ErrUseLastResponse
-			},
-		},
+		client:    newARCHTTPClient(opts.RequestTimeout),
 		logger:    slog.Default(),
 		cooldowns: make(map[int]time.Time),
 		probes:    newStatusProbeCoordinator(),

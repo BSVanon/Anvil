@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/BSVanon/Anvil/internal/txrelay"
 )
 
@@ -23,11 +24,9 @@ func TestBroadcastTxIDLessDuplicateProbeFailureIsNotSuccess(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			original := http.DefaultTransport
-			http.DefaultTransport = paymentRoundTripFunc(func(*http.Request) (*http.Response, error) {
+			netguard.SetRoundTripperForTest(t, paymentRoundTripFunc(func(*http.Request) (*http.Response, error) {
 				return recoveryHTTPResponse(test.status, test.body), nil
-			})
-			t.Cleanup(func() { http.DefaultTransport = original })
+			}))
 			arc := txrelay.NewARCClientFromBroadcasters([]txrelay.BroadcasterEndpoint{{
 				Kind: test.kind, URL: "http://broadcast-duplicate.test",
 			}})

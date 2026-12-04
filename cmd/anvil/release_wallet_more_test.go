@@ -433,7 +433,7 @@ func TestReleaseSignWalletRejectsNonLoopbackAndInvalidKeyFlags(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, args := range [][]string{
-		{"sign", "--wallet", "--wallet-url", "http://192.0.2.1:3321", "--tag", "v3.7.1", checksums},
+		{"sign", "--wallet", "--wallet-url", "http://8.8.4.4:3321", "--tag", "v3.7.1", checksums},
 		{"sign", "--wallet", "--key", "key.wif", "--tag", "v3.7.1", checksums},
 		{"sign", "--tag", "v3.7.1", checksums},
 	} {

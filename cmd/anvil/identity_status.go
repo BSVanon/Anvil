@@ -19,10 +19,11 @@ import (
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/config"
+	"github.com/BSVanon/Anvil/internal/netguard"
 )
 
 var (
-	identityClient         = &http.Client{Timeout: 10 * time.Second}
+	identityClient         = &http.Client{Timeout: 10 * time.Second, Transport: netguard.LocalTransport(netguard.Options{})}
 	identityVerifyTimeout  = 90 * time.Second
 	identityVerifyInterval = time.Second
 	// identityVerifyAttempt bounds one /status request. It is separate from the
@@ -131,7 +132,7 @@ func identityStatusClient(pinned *x509.Certificate) *http.Client {
 	if pinned == nil {
 		return &client
 	}
-	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport := netguard.LocalTransport(netguard.Options{})
 	if configured, ok := identityClient.Transport.(*http.Transport); ok {
 		transport = configured.Clone()
 	}

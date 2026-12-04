@@ -27,6 +27,7 @@ func cmdDoctor(args []string) {
 		if err != nil {
 			fatal("config: " + err.Error())
 		}
+		mustConfigureNetwork(cfg)
 		_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"warnings": cfg.Warnings})
 		return
 	}
@@ -59,6 +60,7 @@ func cmdDoctor(args []string) {
 		os.Exit(1)
 	}
 	pass("config loaded from %s", options.configPath)
+	mustConfigureNetwork(cfg)
 	doctorRemovedProofSchemeCheck(cfg)
 	doctorConfigWarnings(cfg)
 	issues += doctorDeclaredTopicCheck(cfg)
@@ -251,25 +253,7 @@ func cmdDoctor(args []string) {
 	// ── 5. External connectivity ──
 	section("External Connectivity")
 
-	// BSV seed nodes. Header sync needs only ONE reachable peer — the syncer
-	// rotates past any that fail, and config.ensureFallbackSeeds intentionally
-	// lists several so a single flaky/down seed is tolerated. So a down fallback
-	// is a warning, not a fault; only fail the run when EVERY configured peer is
-	// unreachable (a genuine can't-sync outage).
-	reachableBSV := 0
-	for _, node := range cfg.BSV.Nodes {
-		host := strings.Split(node, ":")[0]
-		if canResolve(host) {
-			pass("BSV node reachable: %s", node)
-			reachableBSV++
-		} else {
-			warn("BSV node unreachable: %s (fallback — sync uses another peer)", node)
-		}
-	}
-	if len(cfg.BSV.Nodes) > 0 && reachableBSV == 0 {
-		fail("no BSV peer reachable — header sync cannot proceed")
-		issues++
-	}
+	issues += doctorBSVNodeChecks(cfg.BSV.Nodes).issues
 
 	// ARC
 	if cfg.ARC.Enabled {

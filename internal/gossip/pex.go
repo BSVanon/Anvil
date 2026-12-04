@@ -78,7 +78,9 @@ func (p *peerExchangeState) isSeedIdentity(identity string) bool {
 }
 
 // validateAdvertiseURL applies the wire-record bound as well as its URL shape
-// rules. DNS and address safety are checked later against the actual dial.
+// rules. At the actual exchange dial, IP literals are checked directly; a DNS
+// name is resolved once and checked in off mode, or sent unresolved to the
+// proxy in onion and all modes.
 func validateAdvertiseURL(raw string) error {
 	if len(raw) == 0 || len(raw) > 512 {
 		return fmt.Errorf("must be between 1 and 512 bytes")

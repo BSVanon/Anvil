@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"net"
 	"net/url"
 	"os"
 	"os/user"
@@ -12,6 +11,7 @@ import (
 
 	"github.com/BSVanon/Anvil/internal/config"
 	"github.com/BSVanon/Anvil/internal/gateway"
+	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/BSVanon/Anvil/internal/sitesfile"
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 )
@@ -59,6 +59,10 @@ func doctorGatewayChecksWithAPI(cfg *config.Config, apiURL string, txtStatus fun
 		pass("sites file %s: no sites configured yet", cfg.Gateway.SitesFile)
 	default:
 		pass("sites file %s: %d entries", cfg.Gateway.SitesFile, len(entries))
+		if !netguard.LocalDNSAllowed() {
+			skip("gateway site TXT lookups are off: local DNS is off in `all` mode")
+			break
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		for _, e := range entries {
@@ -282,7 +286,7 @@ func doctorAcmeDirOwnershipAndMode(dir string) int {
 // uses for apiURL, since a process bound to ":443" or "0.0.0.0:443" is
 // always also reachable on loopback.
 func livePortBound(addr string) bool {
-	conn, err := net.DialTimeout("tcp", "127.0.0.1"+normalizePort(addr), 3*time.Second)
+	conn, err := netguard.LoopbackDialer(3*time.Second)(context.Background(), "tcp", "127.0.0.1"+normalizePort(addr))
 	if err != nil {
 		return false
 	}

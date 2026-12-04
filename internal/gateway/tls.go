@@ -23,6 +23,7 @@ import (
 	"golang.org/x/crypto/acme/autocert"
 
 	"github.com/BSVanon/Anvil/internal/logaddr"
+	"github.com/BSVanon/Anvil/internal/netguard"
 )
 
 // Timeouts (overseer amendment, 2026-11-20). The 443 write timeout is
@@ -91,7 +92,7 @@ func NewACMEManager(cfg ACMEManagerConfig) *autocert.Manager {
 		Cache:      cfg.Cache,
 		Email:      cfg.Email,
 		HostPolicy: newHostPolicy(cfg.Policy, cfg.APIHost, counters),
-		Client:     &acme.Client{DirectoryURL: cfg.Directory},
+		Client:     &acme.Client{DirectoryURL: cfg.Directory, HTTPClient: netguard.TrustedClient(netguard.Options{})},
 	}
 	if cfg.AcceptTOS {
 		m.Prompt = autocert.AcceptTOS

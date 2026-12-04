@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"net"
 	"net/http"
 	"os"
 	"os/user"
@@ -17,6 +16,7 @@ import (
 	"github.com/BSVanon/Anvil/internal/config"
 	"github.com/BSVanon/Anvil/internal/doctor"
 	"github.com/BSVanon/Anvil/internal/gateway"
+	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/BSVanon/Anvil/internal/overlay/declared/operations"
 	"github.com/BSVanon/Anvil/internal/overlay/v3engine"
 	anvilversion "github.com/BSVanon/Anvil/internal/version"
@@ -144,8 +144,7 @@ func cliDoctorInputs(cfg *config.Config) doctor.Inputs {
 }
 
 func reportPortBound(ctx context.Context, address string) bool {
-	dialer := net.Dialer{Timeout: 500 * time.Millisecond}
-	connection, err := dialer.DialContext(ctx, "tcp", "127.0.0.1"+normalizePort(address))
+	connection, err := netguard.LoopbackDialer(500*time.Millisecond)(ctx, "tcp", "127.0.0.1"+normalizePort(address))
 	if err != nil {
 		return false
 	}
@@ -158,7 +157,7 @@ func reportHTTPProbe(ctx context.Context, endpoint string) error {
 	if err != nil {
 		return err
 	}
-	response, err := (&http.Client{Timeout: 2 * time.Second}).Do(request)
+	response, err := probeHTTP(endpoint, 2*time.Second).Do(request)
 	if err != nil {
 		return err
 	}
@@ -174,7 +173,7 @@ func reportLatestRelease(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	response, err := (&http.Client{Timeout: 2 * time.Second}).Do(request)
+	response, err := trustedHTTP(2 * time.Second).Do(request)
 	if err != nil {
 		return "", err
 	}
@@ -201,6 +200,7 @@ func printDoctorReportJSONTo(out io.Writer, configPath string, inputsFor func(*c
 	if err != nil {
 		fatal("config: " + err.Error())
 	}
+	mustConfigureNetwork(cfg)
 	report := doctor.Collect(context.Background(), inputsFor(cfg))
 	encoder := json.NewEncoder(out)
 	encoder.SetEscapeHTML(true)

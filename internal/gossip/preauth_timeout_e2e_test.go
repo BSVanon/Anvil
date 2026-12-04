@@ -4,11 +4,11 @@ import (
 	"context"
 	"crypto/tls"
 	"fmt"
-	"net"
 	"net/http/httptest"
 	"testing"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/netguard"
 	"golang.org/x/net/websocket"
 )
 
@@ -25,11 +25,10 @@ func dialSilentPreAuthClient(t *testing.T, endpoint preAuthTestEndpoint) *websoc
 		t.Fatal(err)
 	}
 	config.TlsConfig = endpoint.tlsConfig
-	dialer := &net.Dialer{Timeout: 5 * time.Second}
-	config.Dialer = dialer
+	dialer := netguard.TrustedDialer(netguard.Options{DialTimeout: 5 * time.Second})
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	conn, err := dialWebsocketConfig(ctx, config, dialer, endpoint.dialAddress)
+	conn, err := dialE2E(ctx, config, dialer, endpoint.dialAddress)
 	if err != nil {
 		t.Fatalf("silent WebSocket upgrade: %v", err)
 	}
@@ -120,11 +119,10 @@ func dialSilentPreAuthClientExpectRefusal(t *testing.T, endpoint preAuthTestEndp
 		return err
 	}
 	config.TlsConfig = endpoint.tlsConfig
-	dialer := &net.Dialer{Timeout: 5 * time.Second}
-	config.Dialer = dialer
+	dialer := netguard.TrustedDialer(netguard.Options{DialTimeout: 5 * time.Second})
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	conn, err := dialWebsocketConfig(ctx, config, dialer, endpoint.dialAddress)
+	conn, err := dialE2E(ctx, config, dialer, endpoint.dialAddress)
 	if conn != nil {
 		_ = conn.Close()
 		return nil
@@ -133,4 +131,13 @@ func dialSilentPreAuthClientExpectRefusal(t *testing.T, endpoint preAuthTestEndp
 		return fmt.Errorf("upgrade was unexpectedly accepted")
 	}
 	return err
+}
+
+// dialE2E dials through netguard's WebSocket dial, or connects dialAddress
+// while keeping config.Location for SNI and Host when a test sets one.
+func dialE2E(ctx context.Context, config *websocket.Config, dialer *netguard.Dialer, dialAddress string) (*websocket.Conn, error) {
+	if dialAddress == "" {
+		return dialer.DialWebsocket(ctx, config)
+	}
+	return dialWebsocketAt(ctx, config, dialer, dialAddress)
 }

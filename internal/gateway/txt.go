@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/netguard"
 	"golang.org/x/sync/singleflight"
 )
 
@@ -136,7 +137,7 @@ func NewResolver(cfg ResolverConfig) *Resolver {
 		cfg.RateBurst = floodGuardBurst
 	}
 	return &Resolver{
-		lookup:        net.DefaultResolver,
+		lookup:        netguard.SystemResolver{},
 		positiveTTL:   cfg.PositiveTTL,
 		negativeTTL:   cfg.NegativeTTL,
 		staleGrace:    cfg.StaleGrace,

@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/BSVanon/Anvil/internal/txrelay"
 )
 
@@ -42,8 +43,7 @@ func TestDirectUncertainDuplicateRecoveryIsBoundAndSingleUse(t *testing.T) {
 		t.Fatal(err)
 	}
 	var posts atomic.Int32
-	original := http.DefaultTransport
-	http.DefaultTransport = paymentRoundTripFunc(func(request *http.Request) (*http.Response, error) {
+	netguard.SetRoundTripperForTest(t, paymentRoundTripFunc(func(request *http.Request) (*http.Response, error) {
 		if request.Method == http.MethodGet {
 			body, _ := json.Marshal(txrelay.ARCResponse{TxID: tx.TxID().String(), Status: "SEEN_ON_NETWORK"})
 			return recoveryHTTPResponse(http.StatusOK, string(body)), nil
@@ -53,8 +53,7 @@ func TestDirectUncertainDuplicateRecoveryIsBoundAndSingleUse(t *testing.T) {
 			return recoveryHTTPResponse(http.StatusOK, string(body)), nil
 		}
 		return recoveryHTTPResponse(462, "duplicate"), nil
-	})
-	t.Cleanup(func() { http.DefaultTransport = original })
+	}))
 
 	pg := NewPaymentGate(PaymentGateConfig{
 		PriceSats: 100, PayeeScriptHex: payee,
@@ -101,15 +100,13 @@ func TestDirectDuplicateWithoutRecoveryUsesReplayRefusal(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			original := http.DefaultTransport
-			http.DefaultTransport = paymentRoundTripFunc(func(request *http.Request) (*http.Response, error) {
+			netguard.SetRoundTripperForTest(t, paymentRoundTripFunc(func(request *http.Request) (*http.Response, error) {
 				if test.kind == txrelay.BroadcasterARC && request.Method == http.MethodGet {
 					body, _ := json.Marshal(txrelay.ARCResponse{TxID: tx.TxID().String(), Status: "SEEN_ON_NETWORK"})
 					return recoveryHTTPResponse(http.StatusOK, string(body)), nil
 				}
 				return recoveryHTTPResponse(test.status, test.body), nil
-			})
-			t.Cleanup(func() { http.DefaultTransport = original })
+			}))
 			arc := txrelay.NewARCClientFromBroadcasters([]txrelay.BroadcasterEndpoint{{
 				Kind: test.kind, URL: "http://direct-duplicate.test",
 			}})
@@ -128,8 +125,7 @@ func TestDirectUncertainDuplicateProbeMissRepeatsAnswer(t *testing.T) {
 	tx := buildSignedDirectPaymentTx(t, payee, 100)
 	ef, _ := tx.EFHex()
 	var posts atomic.Int32
-	original := http.DefaultTransport
-	http.DefaultTransport = paymentRoundTripFunc(func(request *http.Request) (*http.Response, error) {
+	netguard.SetRoundTripperForTest(t, paymentRoundTripFunc(func(request *http.Request) (*http.Response, error) {
 		if request.Method == http.MethodGet {
 			return recoveryHTTPResponse(http.StatusNotFound, "not found"), nil
 		}
@@ -138,8 +134,7 @@ func TestDirectUncertainDuplicateProbeMissRepeatsAnswer(t *testing.T) {
 			return recoveryHTTPResponse(http.StatusOK, string(body)), nil
 		}
 		return recoveryHTTPResponse(462, "duplicate"), nil
-	})
-	t.Cleanup(func() { http.DefaultTransport = original })
+	}))
 	pg := NewPaymentGate(PaymentGateConfig{
 		PriceSats: 100, PayeeScriptHex: payee,
 		ARCClient: txrelay.NewARCClient("http://direct-unconfirmed.test", ""),
@@ -158,8 +153,7 @@ func TestDirectUncertainRetryExactRejectedIsFinal(t *testing.T) {
 	tx := buildSignedDirectPaymentTx(t, payee, 100)
 	ef, _ := tx.EFHex()
 	var posts atomic.Int32
-	original := http.DefaultTransport
-	http.DefaultTransport = paymentRoundTripFunc(func(request *http.Request) (*http.Response, error) {
+	netguard.SetRoundTripperForTest(t, paymentRoundTripFunc(func(request *http.Request) (*http.Response, error) {
 		if request.Method == http.MethodGet {
 			body, _ := json.Marshal(txrelay.ARCResponse{TxID: tx.TxID().String(), Status: "REJECTED"})
 			return recoveryHTTPResponse(http.StatusOK, string(body)), nil
@@ -174,8 +168,7 @@ func TestDirectUncertainRetryExactRejectedIsFinal(t *testing.T) {
 			return recoveryHTTPResponse(http.StatusOK, string(body)), nil
 		}
 		return recoveryHTTPResponse(462, "duplicate"), nil
-	})
-	t.Cleanup(func() { http.DefaultTransport = original })
+	}))
 	pg := NewPaymentGate(PaymentGateConfig{
 		PriceSats: 100, PayeeScriptHex: payee,
 		ARCClient: txrelay.NewARCClient("http://direct-rejected.test", ""),
@@ -208,15 +201,13 @@ func TestBRC121KeptDuplicateRecoveryRunsOnce(t *testing.T) {
 		}
 		return nil, &txrelay.ARCHTTPError{StatusCode: 462, Body: "duplicate"}
 	}
-	original := http.DefaultTransport
 	probeSawJournal := false
-	http.DefaultTransport = paymentRoundTripFunc(func(request *http.Request) (*http.Response, error) {
+	netguard.SetRoundTripperForTest(t, paymentRoundTripFunc(func(request *http.Request) (*http.Response, error) {
 		probeSawJournal = f.pg.brc121.journal.has(p.txid.String())
 		txid := strings.TrimPrefix(request.URL.Path, "/v1/tx/")
 		body, _ := json.Marshal(txrelay.ARCResponse{TxID: txid, Status: "SEEN_ON_NETWORK"})
 		return recoveryHTTPResponse(http.StatusOK, string(body)), nil
-	})
-	t.Cleanup(func() { http.DefaultTransport = original })
+	}))
 	f.pg.arcClient = txrelay.NewARCClient("http://brc121-recovery.test", "")
 
 	first := f.serve(brc121Path, "10.0.0.1:1", headers)

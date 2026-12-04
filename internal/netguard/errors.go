@@ -28,6 +28,8 @@ const (
 	// ClassConnect: the connection could not be made, or broke; through a
 	// proxy, the proxy could not reach the destination.
 	ClassConnect = "connect"
+	// ClassCanceled: the caller cancelled the request or dial.
+	ClassCanceled = "canceled"
 	// ClassTLS: the TLS handshake failed.
 	ClassTLS = "tls"
 	// ClassOther: anything else.
@@ -61,6 +63,8 @@ func ErrorClass(err error) string {
 		return ClassProxyUnreachable
 	case isTimeout(err):
 		return ClassTimeout
+	case errors.Is(err, context.Canceled):
+		return ClassCanceled
 	}
 	var dnsErr *net.DNSError
 	if errors.As(err, &dnsErr) {
@@ -111,6 +115,9 @@ func classify(class, detail string, from error) error {
 	e := &classError{class: class, detail: detail, timeout: isTimeout(from)}
 	if e.timeout {
 		e.class = ClassTimeout
+	}
+	if !e.timeout && errors.Is(from, context.Canceled) {
+		e.class = ClassCanceled
 	}
 	for _, s := range safeSentinels {
 		if errors.Is(from, s) {
@@ -172,6 +179,13 @@ func isTLSError(err error) bool {
 	return false
 }
 
+// scrubAddr is the address a scrubbed connection reports for its remote
+// end, so nothing that logs RemoteAddr() names the destination or proxy.
+type scrubAddr struct{}
+
+func (scrubAddr) Network() string { return "tcp" }
+func (scrubAddr) String() string  { return "redacted" }
+
 // scrubConn is a connection whose I/O errors do not name either end: a
 // Public connection's remote end is the destination, and a proxied one's is
 // the proxy. Each *net.OpError keeps its operation and cause, so timeouts,
@@ -187,6 +201,10 @@ func (c *scrubConn) Write(b []byte) (int, error) {
 	n, err := c.Conn.Write(b)
 	return n, scrubIO(err)
 }
+
+// RemoteAddr reports a fixed placeholder: the real remote end is the
+// destination (Public) or the proxy.
+func (c *scrubConn) RemoteAddr() net.Addr { return scrubAddr{} }
 
 func (c *scrubConn) Close() error { return scrubIO(c.Conn.Close()) }
 

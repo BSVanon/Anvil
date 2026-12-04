@@ -38,7 +38,7 @@ func writeGatewayFixture(t *testing.T, dir, service string) string {
 func writeStandardFixture(t *testing.T, dir, service string) string {
 	t.Helper()
 	configPath := filepath.Join(dir, "node-a.toml")
-	config := renderConfig("a", dir, "", "", "http://203.0.113.5:9333", dir)
+	config := renderConfig("a", dir, "", "", "http://8.8.8.5:9333", dir)
 	if err := os.WriteFile(configPath, []byte(config), 0644); err != nil {
 		t.Fatal(err)
 	}

@@ -17,7 +17,9 @@ import (
 //
 // Under "onion" only .onion hosts go through the proxy. Under "all" every
 // outbound connection does, and fails when the proxy does not answer. A
-// .onion host is never reachable without a proxy.
+// .onion host is never reachable without a proxy. HTTPS_PROXY, HTTP_PROXY and
+// NO_PROXY are ignored in every mode, including off; net.proxy is the only
+// outbound proxy setting.
 type NetConfig struct {
 	Proxy     string `toml:"proxy"`
 	ProxyMode string `toml:"proxy_mode"`

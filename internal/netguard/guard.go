@@ -12,6 +12,8 @@
 //   - its GASP remote fetches /requestSyncResponse and /requestForeignGASPNode
 //     from SHIP-advertised peers (engine.go syncWithPeer and
 //     syncMerkleProofFromPeers);
+//   - go-sdk authhttp's unauthenticated fallback constructs a plain client,
+//     which reads http.DefaultTransport rather than its configured client;
 //   - its default engine LookupResolver and Anvil's peerhygiene resolver also
 //     read through it.
 //
@@ -82,17 +84,24 @@ var ErrResponseTooLarge = errors.New("netguard: response body exceeds size cap")
 
 var installOnce sync.Once
 
-// Install wraps http.DefaultClient's transport in the guard. It changes the
+// Install wraps http.DefaultClient's transport in the guard and replaces
+// http.DefaultTransport with a netguard Trusted transport. It changes the
 // existing client object rather than replacing the variable, so code that
-// captured the http.DefaultClient pointer before Install is covered too. It
-// does not touch http.DefaultTransport, so clients built with a transport of
-// their own are unaffected. Install is idempotent. It must run before any
+// captured the http.DefaultClient pointer before Install is covered too;
+// libraries that construct a plain client are covered through DefaultTransport.
+// A client with its own non-nil transport is unaffected. Install is
+// idempotent. It must run before any
 // goroutine uses http.DefaultClient: at node start-up, ahead of the overlay
 // engine and every resolver.
 func Install() {
 	installOnce.Do(func() {
 		base := http.DefaultClient.Transport
+		http.DefaultTransport = TrustedTransport(Options{})
 		if base == nil {
+			// The libraries that use http.DefaultClient reach hosts that
+			// peers advertise on chain, not hosts a user typed in, so this
+			// is a Trusted transport: it dials through netguard's proxy
+			// modes and never uses an environment proxy.
 			base = http.DefaultTransport
 		}
 		http.DefaultClient.Transport = &guard{

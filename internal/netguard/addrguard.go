@@ -63,8 +63,12 @@ var refusedV6 = []refusedRange{
 	{netip.MustParsePrefix("::ffff:0:0:0/96"), "ipv4-translated"},
 	{netip.MustParsePrefix("64:ff9b:1::/48"), "nat64-local"},
 	{netip.MustParsePrefix("100::/64"), "discard"},
+	{netip.MustParsePrefix("100:0:0:1::/64"), "discard"}, // dummy IPv6 prefix, RFC 9780
 	{netip.MustParsePrefix("2001::/32"), "teredo"},
+	{netip.MustParsePrefix("2001:2::/48"), "benchmarking"},
 	{netip.MustParsePrefix("2001:db8::/32"), "documentation"},
+	{netip.MustParsePrefix("3fff::/20"), "documentation"},
+	{netip.MustParsePrefix("5f00::/16"), "reserved"}, // SRv6 segment identifiers
 	{netip.MustParsePrefix("fc00::/7"), "ula"},
 	{netip.MustParsePrefix("fe80::/10"), "link-local"},
 	{netip.MustParsePrefix("fec0::/10"), "site-local"},
@@ -255,4 +259,39 @@ func publicSocketControl(_, address string, _ syscall.RawConn) error {
 		return refused(class)
 	}
 	return nil
+}
+
+// checkExchangeAddress is ExchangeDialer's static rule for a "host:port".
+// IP literals must pass RefusedClass; names must have safe public-hostname
+// syntax. The Network later resolves a direct name once and checks every
+// answer, or sends it unresolved to the proxy.
+func checkExchangeAddress(address string) error {
+	host, _, err := net.SplitHostPort(address)
+	if err != nil {
+		return refused("address syntax")
+	}
+	addr, err := netip.ParseAddr(host)
+	if err != nil {
+		return checkPublicHost(host)
+	}
+	if class, bad := RefusedClass(addr); bad {
+		return refused(class)
+	}
+	return nil
+}
+
+// checkExchangeURL is checkExchangeAddress for a ws or wss URL.
+func checkExchangeURL(u *url.URL) error {
+	if u == nil {
+		return refused("empty URL")
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "ws", "wss":
+	default:
+		return refused("scheme")
+	}
+	if u.User != nil {
+		return refused("credentials in URL")
+	}
+	return checkExchangeAddress(net.JoinHostPort(u.Hostname(), "1"))
 }

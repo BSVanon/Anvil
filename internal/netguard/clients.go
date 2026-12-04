@@ -20,13 +20,16 @@ type Dialer struct {
 	kind    Kind
 	opts    Options
 	network *Network
+	// exchange is set on an ExchangeDialer: Public rules, but the address
+	// came from peer exchange and a WebSocket may be plaintext.
+	exchange bool
 }
 
 func (d *Dialer) resolve() *Network {
 	if d.network != nil {
 		return d.network
 	}
-	return Default()
+	return processNetwork()
 }
 
 func (d *Dialer) public() bool { return d.kind != Trusted }
@@ -41,7 +44,12 @@ func (d *Dialer) Kind() Kind {
 
 // DialContext dials address ("host:port") over tcp, tcp4 or tcp6.
 func (d *Dialer) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
-	conn, err := d.resolve().dial(ctx, d.Kind(), network, address, d.opts.dialTimeout())
+	if d.exchange {
+		if err := checkExchangeAddress(address); err != nil {
+			return nil, err
+		}
+	}
+	conn, err := d.resolve().dial(ctx, d.Kind(), network, address, d.opts.dialTimeout(), d.exchange)
 	if err != nil && d.public() {
 		return nil, publicError(err)
 	}
@@ -106,7 +114,11 @@ func (d *Dialer) DialWebsocket(ctx context.Context, config *websocket.Config) (*
 		return nil, websocket.ErrBadWebSocketOrigin
 	}
 	loc := config.Location
-	if d.public() {
+	if d.exchange {
+		if err := checkExchangeURL(loc); err != nil {
+			return nil, err
+		}
+	} else if d.public() {
 		if err := CheckPublicURL(loc); err != nil {
 			return nil, err
 		}
@@ -140,10 +152,10 @@ func (d *Dialer) DialWebsocket(ctx context.Context, config *websocket.Config) (*
 	// websocket.NewClient has no context: ctx's deadline, which is always
 	// set here, bounds the handshake, and closing the connection on
 	// cancellation ends it.
-	stop := context.AfterFunc(ctx, func() { _ = conn.SetDeadline(time.Now()) })
 	if deadline, ok := ctx.Deadline(); ok {
 		_ = conn.SetDeadline(deadline)
 	}
+	stop := context.AfterFunc(ctx, func() { _ = conn.SetDeadline(time.Now()) })
 	ws, err := websocket.NewClient(config, conn)
 	stopped := stop()
 	if err != nil || !stopped {
@@ -173,6 +185,15 @@ func TrustedDialer(opts Options) *Dialer { return &Dialer{kind: Trusted, opts: o
 // PublicDialer returns a Public Dialer on the process-wide Network: for raw
 // TCP, TLS and WebSocket connections to user-supplied destinations.
 func PublicDialer(opts Options) *Dialer { return &Dialer{kind: Public, opts: opts} }
+
+// ExchangeDialer returns a Dialer on the process-wide Network for peers a
+// remote node advertised (peer exchange), which no operator vetted. It is a
+// Public dialer: a direct name is resolved once, every answer is checked, and
+// only a checked address is dialed. In onion and all modes a name is instead
+// sent unresolved to the proxy. IP literals always pass RefusedClass first.
+// A WebSocket may be ws or wss, since mesh peers advertise their endpoint as
+// given. Like every Public dialer its errors name no destination.
+func ExchangeDialer(opts Options) *Dialer { return &Dialer{kind: Public, opts: opts, exchange: true} }
 
 // newTransport returns an http.Transport that dials only through d, with
 // d's handshake and response-header timeouts. It never uses an HTTP proxy
@@ -251,7 +272,11 @@ func PublicTransport(opts Options) http.RoundTripper { return transportFor(Publi
 // TrustedClient returns an http.Client on the process-wide Network for
 // endpoints the operator configured: broadcasters, providers, peers, the
 // update source, and ACME (as acme.Client's HTTPClient).
-func TrustedClient(opts Options) *http.Client { return clientFor(TrustedDialer(opts)) }
+func TrustedClient(opts Options) *http.Client {
+	c := clientFor(TrustedDialer(opts))
+	c.Transport = overridable{base: c.Transport}
+	return c
+}
 
 // PublicClient returns an http.Client on the process-wide Network for
 // user-supplied URLs: push endpoints, relay destinations, pull sources.

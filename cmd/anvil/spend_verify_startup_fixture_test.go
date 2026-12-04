@@ -11,6 +11,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/BSVanon/Anvil/internal/txsource"
 	"github.com/bsv-blockchain/go-sdk/chainhash"
 	"github.com/bsv-blockchain/go-sdk/script"
@@ -32,6 +33,7 @@ func guardOutsideCalls(t *testing.T) *outsideCalls {
 	g := &outsideCalls{next: http.DefaultTransport}
 	oldClient, oldTransport := http.DefaultClient, http.DefaultTransport
 	http.DefaultTransport = g
+	netguard.SetRoundTripperForTest(t, g)
 	http.DefaultClient = &http.Client{Transport: g}
 	t.Cleanup(func() { http.DefaultClient, http.DefaultTransport = oldClient, oldTransport })
 	return g
