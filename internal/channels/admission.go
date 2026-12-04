@@ -46,6 +46,10 @@ func (s *Service) Authorize(channelID, payerIdentity string) error {
 	return nil
 }
 
+// pruneExpired deletes expired pending channels before an admission. Candidates
+// come from the metadata snapshot, so a non-candidate, such as an active record
+// with its retained BEEFs, is never copied; a candidate's metadata is read again
+// under its channel lock, and it is deleted only if it is still expired.
 func (s *Service) pruneExpired(ctx context.Context) error {
 	tip, err := s.chain.CurrentHeight(ctx)
 	if err != nil {
@@ -53,6 +57,9 @@ func (s *Service) pruneExpired(ctx context.Context) error {
 	}
 	now := s.now().Unix()
 	for _, record := range s.store.admissionSnapshot() {
+		if !s.expired(record, tip, now) {
+			continue
+		}
 		if s.beforePruneLock != nil {
 			if current, exists := s.store.Get(record.ChannelID); exists {
 				s.beforePruneLock(current)
@@ -60,14 +67,8 @@ func (s *Service) pruneExpired(ctx context.Context) error {
 		}
 		lock := s.channelLock(record.ChannelID)
 		lock.Lock()
-		current, exists := s.store.Get(record.ChannelID)
-		if !exists {
-			lock.Unlock()
-			continue
-		}
-		expiredOpen := current.State == StateOpened && now-current.OpenedAt >= s.config.OpenExpirySeconds
-		expiredFund := current.State == StateAwaitingConfirmation && tip >= current.RefundLockTime
-		if expiredOpen || expiredFund {
+		current, exists := s.store.admissionEntry(record.ChannelID)
+		if exists && s.expired(current, tip, now) {
 			if err := s.store.Delete(current.ChannelID); err != nil {
 				lock.Unlock()
 				return fmt.Errorf("delete expired channel %s: %w", current.ChannelID, err)
@@ -76,6 +77,11 @@ func (s *Service) pruneExpired(ctx context.Context) error {
 		lock.Unlock()
 	}
 	return nil
+}
+
+func (s *Service) expired(record admissionRecord, tip uint32, now int64) bool {
+	return (record.State == StateOpened && now-record.OpenedAt >= s.config.OpenExpirySeconds) ||
+		(record.State == StateAwaitingConfirmation && tip >= record.RefundLockTime)
 }
 
 func (s *Service) checkOpenAdmission(payerIdentity string) error {

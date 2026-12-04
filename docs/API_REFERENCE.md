@@ -738,8 +738,12 @@ draft's byte-identical `402 {"error":"unknown-channel"}` response in both cases.
 node's `ALL|FORKID` refund signature before `fund` accepts the base64 Atomic
 BEEF. A deposit remains `awaiting-confirmation` until its merkle proof verifies
 against this node's headers. `reissue` accepts `channelId`, `depositBeef`, and
-`depositVout` for a confirmed same-input twin. These routes do not pay for
-service requests or close a channel until CH2.
+`depositVout` for a confirmed same-input twin. A `503
+{"error":"temporarily-unavailable"}` from `reissue` can follow a commit that
+became durable; after the node restarts, the same authenticated request for the
+same twin output returns the stored refund signature again, until the channel
+accepts an update, while a different twin is still refused. These routes do not
+pay for service requests or close a channel until CH2.
 
 Node admission policy extends the draft. An unfunded open expires after
 `channels.open_expiry_seconds`; pending channels are limited per payer and

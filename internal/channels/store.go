@@ -159,12 +159,27 @@ func (s *Store) admissionSnapshot() []admissionRecord {
 	defer s.mu.RUnlock()
 	records := make([]admissionRecord, 0, len(s.records))
 	for _, record := range s.records {
-		records = append(records, admissionRecord{
-			ChannelID: record.ChannelID, PayerIdentityKey: record.PayerIdentityKey,
-			State: record.State, OpenedAt: record.OpenedAt, RefundLockTime: record.RefundLockTime,
-		})
+		records = append(records, admissionOf(record))
 	}
 	return records
+}
+
+// admissionEntry is admissionSnapshot for one channel.
+func (s *Store) admissionEntry(channelID string) (admissionRecord, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	record, ok := s.records[channelID]
+	if !ok {
+		return admissionRecord{}, false
+	}
+	return admissionOf(record), true
+}
+
+func admissionOf(record *Record) admissionRecord {
+	return admissionRecord{
+		ChannelID: record.ChannelID, PayerIdentityKey: record.PayerIdentityKey,
+		State: record.State, OpenedAt: record.OpenedAt, RefundLockTime: record.RefundLockTime,
+	}
 }
 
 func (s *Store) Delete(channelID string) error {

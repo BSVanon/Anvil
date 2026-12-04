@@ -242,6 +242,30 @@ func TestRefundSignatureBindsEverySpendField(t *testing.T) {
 			t.Fatal("refund signature verified after only scriptCode changed")
 		}
 	})
+	t.Run("source value only", func(t *testing.T) {
+		changed, err := refundFor(record)
+		if err != nil {
+			t.Fatal(err)
+		}
+		source := changed.Inputs[0].SourceTxOutput()
+		changed.Inputs[0].SetSourceTxOutput(&transaction.TransactionOutput{
+			Satoshis: source.Satoshis + 1, LockingScript: source.LockingScript,
+		})
+		originalSource := original.Inputs[0].SourceTxOutput()
+		if changed.Inputs[0].SourceTxOutput().Satoshis != originalSource.Satoshis+1 || !changed.Inputs[0].SourceTxOutput().LockingScript.Equals(originalSource.LockingScript) {
+			t.Fatal("source-value vector changed more than the spent output's satoshis")
+		}
+		if len(changed.Outputs) != 1 || !bytes.Equal(changed.Outputs[0].Bytes(), original.Outputs[0].Bytes()) || changed.Hex() != original.Hex() {
+			t.Fatal("source-value vector also changed the refund transaction or its payer output")
+		}
+		digest, err := SignatureHashFor(changed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := verifyTransactionSignature(signature, digest, nodeKey); err == nil {
+			t.Fatal("refund signature verified after only the spent output's satoshis changed")
+		}
+	})
 }
 
 func TestChannelSighashIsLiteralAllForkID(t *testing.T) {

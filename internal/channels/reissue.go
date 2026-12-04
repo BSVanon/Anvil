@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/BSVanon/Anvil/internal/beefnorm"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 )
 
@@ -24,6 +25,12 @@ func (s *Service) Reissue(ctx context.Context, channelID, payerIdentity string, 
 	record, ok := s.store.Get(channelID)
 	if !ok || record.PayerIdentityKey != payerIdentity {
 		return nil, coded(CodeUnknownChannel, errors.New("channel not found"))
+	}
+	if s.store.IsUnavailable(channelID) {
+		return nil, coded(CodeUnavailable, errors.New("channel durability is uncertain until restart"))
+	}
+	if committedReissue(record, twinBEEF, twinVout) {
+		return &OpenResponse{ChannelID: channelID, RefundSig: record.RefundSignature}, nil
 	}
 	if (record.State != StateOpened && record.State != StateAwaitingConfirmation) || record.LastSequence != 0 || record.LastAmount != 0 || len(record.DepositBEEF) == 0 {
 		return nil, coded(CodeReissueRefused, errors.New("channel cannot be reissued"))
@@ -88,6 +95,25 @@ func (s *Service) Reissue(ctx context.Context, channelID, payerIdentity string, 
 		return nil, err
 	}
 	return &OpenResponse{ChannelID: channelID, RefundSig: signatureHex}, nil
+}
+
+// committedReissue reports whether a reissue asks again for the deposit output
+// the durable record already names. The stored refund signature spends exactly
+// that output and was produced for this payer, so it is answered again without
+// signing or writing. That keeps the payer's only refund for a confirmed twin
+// reachable when the reissue commit answered 503 after its rename and the node
+// restarted onto the renamed record. A different twin, another output or a
+// channel with an accepted update is not committed and gets the normal checks.
+func committedReissue(record *Record, twinBEEF []byte, twinVout uint32) bool {
+	if (record.State != StateActive && record.State != StateAwaitingConfirmation) || record.LastSequence != 0 || record.LastAmount != 0 ||
+		record.DepositVout != twinVout || len(record.DepositBEEF) == 0 || record.RefundSignature == "" {
+		return false
+	}
+	normalized, err := beefnorm.Parse(twinBEEF)
+	if err != nil || normalized == nil || normalized.Format != transaction.ATOMIC_BEEF || normalized.Tx == nil {
+		return false
+	}
+	return normalized.Tx.TxID().String() == record.DepositTxID
 }
 
 func sameOutpoints(a, b *transaction.Transaction) bool {
