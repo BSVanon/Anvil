@@ -14,7 +14,6 @@ import (
 
 	"github.com/BSVanon/Anvil/internal/storage"
 	"github.com/bsv-blockchain/go-bsv-middleware/pkg/middleware"
-	sdkstorage "github.com/bsv-blockchain/go-sdk/storage"
 	"github.com/bsv-blockchain/go-sdk/wallet"
 )
 
@@ -29,11 +28,9 @@ type storageUploadRequest struct {
 	ExpectedSHA256 string          `json:"sha256,omitempty"`
 }
 
+// handleStorageUpload issues an upload URL to a customer, who pays the
+// quoted price first (chargeStorage), or to the operator free.
 func (s *Server) handleStorageUpload(w http.ResponseWriter, r *http.Request) {
-	if !s.operatorAuthorized(r) {
-		writeCodedError(w, http.StatusForbidden, "ERR_UPLOADS_NOT_OFFERED", "Uploads are not offered to this identity.")
-		return
-	}
 	s.issueStorageUpload(w, r, "")
 }
 
@@ -104,6 +101,37 @@ func (s *Server) issueStorageUpload(w http.ResponseWriter, r *http.Request, sour
 		s.storageInternalError(w, "ERR_INTERNAL_UPLOAD", "upload public URL", err)
 		return
 	}
+	// Refuse a file that cannot fit before anything is charged.
+	if err := state.store.CheckFits(fileSize, retention); err != nil {
+		s.writeStorageUploadError(w, err)
+		return
+	}
+	grant := storageUploadGrant{size: fileSize, retention: retention, hash: expectedHash}
+	if source == "admin" {
+		s.finishStorageUpload(w, r, state, grant, 0)
+		return
+	}
+	price, err := state.pricer.Price(fileSize, retention)
+	if err != nil {
+		s.storageInternalError(w, "ERR_INTERNAL_UPLOAD", "upload price", err)
+		return
+	}
+	s.chargeStorage(w, r, price, func(w http.ResponseWriter, r *http.Request, amount int64) {
+		s.finishStorageUpload(w, r, state, grant, amount)
+	})
+}
+
+// storageUploadGrant is a validated upload request.
+type storageUploadGrant struct {
+	size, retention int64
+	hash            string // the required SHA-256 hex, or empty
+}
+
+// finishStorageUpload reserves the space and issues the signed upload URL
+// for a validated, settled upload; amount is what the caller was charged.
+func (s *Server) finishStorageUpload(w http.ResponseWriter, r *http.Request, state *storageState, grant storageUploadGrant, amount int64) {
+	fileSize, retention, expectedHash := grant.size, grant.retention, grant.hash
+	opts := state.store.Options()
 	objectID, err := storage.NewObjectID()
 	if err != nil {
 		s.storageInternalError(w, "ERR_INTERNAL_UPLOAD", "upload object ID", err)
@@ -147,7 +175,7 @@ func (s *Server) issueStorageUpload(w http.ResponseWriter, r *http.Request, sour
 	uploadURL := strings.TrimRight(s.publicURL, "/") + "/put?" + query.Encode()
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status": "success", "uploadURL": uploadURL, "requiredHeaders": map[string]string{},
-		"amount": int64(0), "description": "File can now be uploaded.",
+		"amount": amount, "description": "File can now be uploaded.",
 	})
 }
 
@@ -283,56 +311,4 @@ func (s *Server) writeStoragePutError(w http.ResponseWriter, err error) {
 	default:
 		s.storageInternalError(w, "ERR_INTERNAL", "store upload", err)
 	}
-}
-
-func (s *Server) handleStorageRenew(w http.ResponseWriter, r *http.Request) {
-	if !s.operatorAuthorized(r) {
-		writeCodedError(w, http.StatusForbidden, "ERR_RENEWALS_NOT_OFFERED", "Renewals are not offered to this identity.")
-		return
-	}
-	state := s.storageInstalled()
-	if state.store == nil {
-		writeStorageDisabled(w)
-		return
-	}
-	var body struct {
-		UHRPURL           string          `json:"uhrpUrl"`
-		AdditionalMinutes json.RawMessage `json:"additionalMinutes"`
-	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxStorageQuoteBody)).Decode(&body); err != nil || body.UHRPURL == "" || len(body.AdditionalMinutes) == 0 || string(body.AdditionalMinutes) == "null" {
-		writeCodedError(w, http.StatusBadRequest, "ERR_MISSING_FIELDS", "Missing uhrpUrl or additionalMinutes.")
-		return
-	}
-	additionalMinutes, err := strconv.ParseInt(string(body.AdditionalMinutes), 10, 64)
-	if err != nil || additionalMinutes < 0 || additionalMinutes > state.opts.MaxRetentionMinutes {
-		writeCodedError(w, http.StatusBadRequest, "ERR_INVALID_TIME", "Additional minutes must be a positive integer.")
-		return
-	}
-	if additionalMinutes == 0 {
-		writeCodedError(w, http.StatusBadRequest, "ERR_MISSING_FIELDS", "Missing uhrpUrl or additionalMinutes.")
-		return
-	}
-	hash, err := sdkstorage.GetHashFromURL(body.UHRPURL)
-	if err != nil {
-		writeCodedError(w, http.StatusNotFound, "ERR_NOT_FOUND", "No stored file has this UHRP URL.")
-		return
-	}
-	obj, ok, err := state.store.FindByHash(hex.EncodeToString(hash), "")
-	if err != nil {
-		s.storageInternalError(w, "ERR_INTERNAL_RENEW", "find renewal", err)
-		return
-	}
-	if !ok || obj.AdvertOutpoint == "" {
-		writeCodedError(w, http.StatusNotFound, "ERR_OLD_ADVERTISEMENT_NOT_FOUND", "The old advertisement was not found.")
-		return
-	}
-	requestedExpiry := obj.Expiry + additionalMinutes*60
-	newExpiry, _, err := state.store.RenewObject(r.Context(), state.advertiser, obj.ID, requestedExpiry)
-	if err != nil {
-		s.storageInternalError(w, "ERR_INTERNAL_RENEW", "renew advertisement", err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"status": "success", "prevExpiryTime": obj.Expiry, "newExpiryTime": newExpiry, "amount": int64(0),
-	})
 }

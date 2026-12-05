@@ -55,7 +55,7 @@ func (pg *PaymentGate) enableBRC105(nodeWallet wallet.Interface, dataDir string)
 			// for nonce issuance here, so keep those wallet details out of logs.
 			middleware.WithPaymentLogger(slog.New(slog.NewTextHandler(io.Discard, nil))),
 			middleware.WithRequestPriceCalculator(func(r *http.Request) (int, error) {
-				return pg.priceForPath(r.URL.Path), nil
+				return pg.requestPrice(r), nil
 			}),
 		),
 		wallet:   nodeWallet,
@@ -116,7 +116,7 @@ func (pg *PaymentGate) offersBRC105(r *http.Request, payees []Payee, tokenGated,
 	if pg == nil || pg.brc105 == nil || tokenGated || disabledFallback || len(payees) != 1 {
 		return false
 	}
-	node := pg.nodePayee(r.URL.Path)
+	node := pg.nodePayee(r)
 	return node != nil && payees[0].Role == node.Role && payees[0].LockingScriptHex == node.LockingScriptHex && payees[0].AmountSats == node.AmountSats
 }
 
@@ -186,7 +186,7 @@ func (pg *PaymentGate) serveBRC105(w http.ResponseWriter, r *http.Request, next 
 	}
 	txid := *parsed.Subject
 	paid := parsed.Tx.Outputs[0].Satoshis
-	price := pg.priceForPath(r.URL.Path)
+	price := pg.requestPrice(r)
 	if paid < uint64(price) || paid > uint64(^uint(0)>>1) {
 		writeCodedError(w, http.StatusBadRequest, "ERR_PAYMENT_FAILED", "The BRC-105 payment does not pay the required amount in output zero.")
 		return

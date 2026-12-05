@@ -33,11 +33,12 @@ type nodePrice struct {
 
 type nodePriceKey struct{}
 
-// nodePayee is the node's own payee for a request to path, or nil when the
-// node charges nothing there: its price for path (priceForPath), paid to its
-// payee script, when the price is above 0 and the script is set.
-func (pg *PaymentGate) nodePayee(path string) *Payee {
-	price := pg.priceForPath(path)
+// nodePayee is the node's own payee for r, or nil when the node charges
+// nothing there: its price for r (requestPrice: the handler's price for r,
+// else its route's), paid to its payee script, when the price is above 0 and
+// the script is set.
+func (pg *PaymentGate) nodePayee(r *http.Request) *Payee {
+	price := pg.requestPrice(r)
 	if price <= 0 || pg.payeeScriptHex == "" {
 		return nil
 	}
@@ -49,7 +50,7 @@ func (pg *PaymentGate) nodePayee(path string) *Payee {
 // so nothing covers the price rather than a prefix of it.
 func (pg *PaymentGate) withNodePrice(r *http.Request) *http.Request {
 	np := &nodePrice{}
-	if p := pg.nodePayee(r.URL.Path); p != nil {
+	if p := pg.nodePayee(r); p != nil {
 		np.sats = p.AmountSats
 		if script, err := hex.DecodeString(p.LockingScriptHex); err == nil {
 			np.script = script

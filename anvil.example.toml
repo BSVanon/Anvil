@@ -463,6 +463,9 @@ warn_at_percent = 80
 # min_retention_minutes = 60        # shortest retention an upload may ask for
 # max_retention_minutes = 525600    # longest retention an upload may ask for (one year; at most ten years)
 # upload_window_minutes = 60        # minutes an issued /put URL reserves its space
+# price_per_gb_month_sats = 100000  # customer price: sats per GB (10^9 bytes) per 30-day month, rounded up and
+#                                   # never under the advert's mining fee plus 1 sat; 0 = the operator subsidizes
+#                                   # every upload and renewal (doctor notes it); the operator is never charged
 
 # Version tracking for /content: the BRC-159 token chains that start at a set
 # of origins, followed so /content/<origin>?seq=N serves an origin's spend

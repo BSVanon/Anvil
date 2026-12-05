@@ -189,7 +189,7 @@ func (pg *PaymentGate) brc121Offer(r *http.Request, payees []Payee, tokenGated, 
 	if pg.headersFresh != nil && !pg.headersFresh(time.Now()) {
 		return 0
 	}
-	node := pg.nodePayee(r.URL.Path)
+	node := pg.nodePayee(r)
 	if node == nil {
 		return 0
 	}
@@ -214,7 +214,7 @@ func (pg *PaymentGate) issueBRC121Offer(w http.ResponseWriter, sats int) {
 // above 0. Otherwise the BRC-121 headers are ignored: a route the node does
 // not price is served as if they were absent.
 func (pg *PaymentGate) takesBRC121(r *http.Request) bool {
-	return pg.brc121 != nil && r.Header.Get(headerBRC121Beef) != "" && pg.nodePayee(r.URL.Path) != nil
+	return pg.brc121 != nil && r.Header.Get(headerBRC121Beef) != "" && pg.nodePayee(r) != nil
 }
 
 // serveBRC121 takes r's BRC-121 payment and, once it is recorded, serves r
@@ -238,7 +238,7 @@ func (pg *PaymentGate) serveBRC121(w http.ResponseWriter, r *http.Request, next 
 		return
 	}
 	defer leave()
-	receipt, err := pg.acceptBRC121(r.Context(), r.Header, pg.nodePayee(r.URL.Path).AmountSats,
+	receipt, err := pg.acceptBRC121(r.Context(), r.Header, pg.nodePayee(r).AmountSats,
 		sha256.Sum256([]byte(clientKey)), paymentRequestBinding(r))
 	if err != nil {
 		b.writeBRC121Refusal(w, r, offer, err)

@@ -197,7 +197,7 @@ func (s *Server) issueRelayPayment(w http.ResponseWriter, r *http.Request, rel *
 	if pg == nil || pg.brc105 == nil {
 		return false
 	}
-	node := pg.nodePayee(r.URL.Path)
+	node := pg.nodePayee(r)
 	if node == nil || node.AmountSats != rel.PriceSats() {
 		return false
 	}
@@ -220,7 +220,7 @@ func (s *Server) servePaidRelay(w http.ResponseWriter, r *http.Request, rel *rel
 		writeCodedError(w, http.StatusBadRequest, "ERR_BRC105_UNAVAILABLE", "BRC-105 relay payment is unavailable.")
 		return false
 	}
-	node := pg.nodePayee(r.URL.Path)
+	node := pg.nodePayee(r)
 	if node == nil || node.AmountSats != rel.PriceSats() {
 		writeCodedError(w, http.StatusServiceUnavailable, "ERR_RELAY_PAYMENT_UNAVAILABLE", "The relay payment price is unavailable.")
 		return false

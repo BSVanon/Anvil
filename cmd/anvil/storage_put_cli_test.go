@@ -108,3 +108,39 @@ func TestConfigSetAcceptsStorageUploadWindow(t *testing.T) {
 		t.Fatalf("upload window = %d", cfg.Storage.UploadWindowMinutes)
 	}
 }
+
+// `anvil config set` and `anvil deploy --set` take the storage price, 0
+// included (the operator's subsidy), and refuse a negative one.
+func TestConfigAndDeploySetStoragePrice(t *testing.T) {
+	path := configCLIBase(t, "")
+	captureStdout(t, func() {
+		cmdConfig([]string{"set", "-config", path, "storage.price_per_gb_month_sats=0"})
+	})
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Storage.PricePerGBMonthSats != 0 {
+		t.Fatalf("price = %d, want 0", cfg.Storage.PricePerGBMonthSats)
+	}
+	if !expectCommandExit(t, func() {
+		cmdConfig([]string{"set", "-config", path, "storage.price_per_gb_month_sats=-1"})
+	}) {
+		t.Fatal("a negative storage price was accepted")
+	}
+
+	dir := t.TempDir()
+	resolve := func(assignments ...string) (deployPlan, error) {
+		return resolveDeployPlan("standard", "a", dir, filepath.Join(dir, "data"), dir, "", "node", "https://node.invalid", "", gatewayDeployArgs{}, assignments)
+	}
+	plan, err := resolve("storage.price_per_gb_month_sats=250000")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(plan.configContent, "price_per_gb_month_sats = 250000") {
+		t.Fatalf("planned config lacks the price:\n%s", plan.configContent)
+	}
+	if _, err := resolve("storage.price_per_gb_month_sats=-5"); err == nil || !strings.Contains(err.Error(), "price_per_gb_month_sats") {
+		t.Fatalf("negative price at deploy: %v", err)
+	}
+}

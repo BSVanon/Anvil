@@ -69,7 +69,7 @@ func (pg *PaymentGate) resolvePayees(r *http.Request) (payees []Payee, tokenGate
 	// The node's payee, only when the node charges on this path; the same
 	// price and script the gate records for the per-envelope decision
 	// (nodePayee, node_price_context.go).
-	nodePayee := pg.nodePayee(r.URL.Path)
+	nodePayee := pg.nodePayee(r)
 
 	// Check if this request targets a topic with monetization metadata.
 	// Topic-level monetization (passthrough/split pricing, token gating)

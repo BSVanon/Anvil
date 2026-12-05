@@ -78,36 +78,49 @@ func (s *Store) AdvertiseObject(ctx context.Context, advertiser *Advertiser, id 
 // RenewObject finalizes a transaction spending the current advert. The new
 // advert and expiry replace the spent advert as pending before submission.
 func (s *Store) RenewObject(ctx context.Context, advertiser *Advertiser, id string, expiry int64) (renewedExpiry int64, keep bool, err error) {
+	_, renewedExpiry, keep, err = s.renewObject(ctx, advertiser, id, func(Object) int64 { return expiry })
+	return renewedExpiry, keep, err
+}
+
+// RenewObjectBy renews an object for seconds past the expiry it has under the
+// advert lock, so two renewals each extend it. prev is that expiry.
+func (s *Store) RenewObjectBy(ctx context.Context, advertiser *Advertiser, id string, seconds int64) (prev, renewedExpiry int64, keep bool, err error) {
+	return s.renewObject(ctx, advertiser, id, func(obj Object) int64 { return obj.Expiry + seconds })
+}
+
+func (s *Store) renewObject(ctx context.Context, advertiser *Advertiser, id string, target func(Object) int64) (prev, renewedExpiry int64, keep bool, err error) {
 	obj, pending, err := s.beginAdvert(id, true)
 	if err != nil {
-		return 0, errors.Is(err, ErrAdvertisementBusy), err
+		return 0, 0, errors.Is(err, ErrAdvertisementBusy), err
 	}
 	defer func() {
 		s.endAdvert(id)
 	}()
+	prev = obj.Expiry
 	pending, renewedExpiry, _, err = s.recoverWalletAdvert(ctx, advertiser, obj, pending)
 	if err != nil {
-		return 0, true, err
+		return prev, 0, true, err
 	}
 	if pending.Outpoint == "" {
+		expiry := target(obj)
 		pending, keep, err = advertiser.MintRenewal(ctx, obj, expiry)
 		if err != nil {
-			return 0, keep, err
+			return prev, 0, keep, err
 		}
 		renewedExpiry = expiry
 		if err = s.recordPendingAdvert(id, pending, renewedExpiry, true); err != nil {
-			return 0, true, fmt.Errorf("record pending UHRP renewal: %w", err)
+			return prev, 0, true, fmt.Errorf("record pending UHRP renewal: %w", err)
 		}
 	} else {
 		keep = true
 	}
 	if err = advertiser.Submit(ctx, pending); err != nil {
-		return renewedExpiry, true, err
+		return prev, renewedExpiry, true, err
 	}
 	if _, err = s.admitPendingAdvert(id, pending); err != nil {
-		return renewedExpiry, true, fmt.Errorf("record admitted UHRP renewal: %w", err)
+		return prev, renewedExpiry, true, fmt.Errorf("record admitted UHRP renewal: %w", err)
 	}
-	return renewedExpiry, true, nil
+	return prev, renewedExpiry, true, nil
 }
 
 func (s *Store) beginAdvert(id string, renewal bool) (Object, Advertisement, error) {

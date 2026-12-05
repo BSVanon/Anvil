@@ -29,6 +29,10 @@ type Options struct {
 	MinRetentionMinutes int64
 	MaxRetentionMinutes int64
 	UploadWindowMinutes int64
+	// PricePerGBMonthSats mirrors storage.price_per_gb_month_sats: the rate
+	// customer uploads and renewals pay (RatePricer). 0 is the operator's
+	// subsidy.
+	PricePerGBMonthSats int64
 	// Now is the clock (tests set it). Default time.Now.
 	Now func() time.Time
 	// FreeBytes answers the free bytes of the filesystem holding path.
@@ -49,7 +53,7 @@ func OptionsFromConfig(cfg *config.Config) Options {
 		Dir: filepath.Join(cfg.Node.DataDir, DirName), Enabled: c.Enabled,
 		MaxBytes: c.MaxBytes, MinFreeBytes: c.MinFreeBytes, MaxObjectBytes: c.MaxObjectBytes,
 		MinRetentionMinutes: c.MinRetentionMinutes, MaxRetentionMinutes: c.MaxRetentionMinutes,
-		UploadWindowMinutes: c.UploadWindowMinutes,
+		UploadWindowMinutes: c.UploadWindowMinutes, PricePerGBMonthSats: c.PricePerGBMonthSats,
 	}
 }
 

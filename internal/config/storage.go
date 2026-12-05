@@ -27,6 +27,14 @@ type StorageConfig struct {
 	// UploadWindowMinutes is how long an issued /put URL keeps its space
 	// reservation. Reservations are memory-only and never survive restart.
 	UploadWindowMinutes int64 `toml:"upload_window_minutes"`
+	// PricePerGBMonthSats prices customer uploads and renewals: satoshis per
+	// gigabyte (10^9 bytes) per 30-day month, rounded up, and never under the
+	// advert's mining fee plus its 1-satoshi output. /quote answers it.
+	// Default 100000, the reference storage server's 0.03 USD at its
+	// 30 USD/BSV fallback rate. 0 is the operator's explicit subsidy: uploads
+	// and renewals are free to any authenticated caller and the node pays
+	// each advert. The operator is never charged.
+	PricePerGBMonthSats int64 `toml:"price_per_gb_month_sats"`
 }
 
 // Storage bounds. maxStorageBytes is 1 PiB, far above any single disk, so
@@ -34,12 +42,15 @@ type StorageConfig struct {
 const (
 	maxStorageBytes            = int64(1) << 50
 	maxStorageRetentionMinutes = int64(10 * 365 * 24 * 60)
+	// maxStoragePriceSats is every satoshi there will be (21M BSV).
+	maxStoragePriceSats = int64(2_100_000_000_000_000)
 )
 
 func defaultStorageConfig() StorageConfig {
 	return StorageConfig{
 		MinFreeBytes: 5 << 30, MaxObjectBytes: 1 << 30,
 		MinRetentionMinutes: 60, MaxRetentionMinutes: 525600, UploadWindowMinutes: 60,
+		PricePerGBMonthSats: 100000,
 	}
 }
 
@@ -55,6 +66,7 @@ func finalizeStorage(c *StorageConfig) error {
 		{"min_retention_minutes", c.MinRetentionMinutes, 1, maxStorageRetentionMinutes},
 		{"max_retention_minutes", c.MaxRetentionMinutes, 1, maxStorageRetentionMinutes},
 		{"upload_window_minutes", c.UploadWindowMinutes, 1, maxStorageRetentionMinutes},
+		{"price_per_gb_month_sats", c.PricePerGBMonthSats, 0, maxStoragePriceSats},
 	}
 	for _, check := range checks {
 		if check.value < check.min || check.value > check.max {
