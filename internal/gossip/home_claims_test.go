@@ -56,7 +56,9 @@ func privateHomeManager(t *testing.T) (*Manager, *messaging.PrivateHomeStore, *m
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Stop runs before the store closes, so no catch-up worker outlives the test.
 	t.Cleanup(func() { store.Close() })
+	t.Cleanup(manager.Stop)
 	registry := messaging.NewPrivateHomeStore(store, messaging.PrivateHomeOptions{
 		MaxMembers: 10, MaxTTL: 3600, AllowedHomes: append(allowed, hexKey("self")),
 	})
