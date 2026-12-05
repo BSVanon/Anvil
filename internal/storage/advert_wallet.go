@@ -57,11 +57,39 @@ func (a *Advertiser) findWalletAdvertisement(ctx context.Context, obj Object) (w
 		if advert.Outpoint == obj.AdvertOutpoint {
 			continue
 		}
+		if obj.AdvertOutpoint != "" && !isRenewalSuccessor(advert, obj) {
+			continue
+		}
 		if found.Outpoint == "" || advert.Expiry > found.Expiry {
 			found = advert
 		}
 	}
 	return found, found.Outpoint != "", nil
+}
+
+// isRenewalSuccessor reports that a recovered output may replace the current
+// advert: its transaction spends the current advert's outpoint directly and
+// its expiry is later than the object's. A second advert that leaves the
+// current one unspent, or one that would move the expiry backwards, is not a
+// renewal of this object, whatever its tag says.
+func isRenewalSuccessor(advert walletAdvertisement, obj Object) bool {
+	if advert.Expiry <= obj.Expiry {
+		return false
+	}
+	current, err := transaction.OutpointFromString(obj.AdvertOutpoint)
+	if err != nil {
+		return false
+	}
+	_, tx, _, err := transaction.ParseBeef(advert.BEEF)
+	if err != nil || tx == nil {
+		return false
+	}
+	for _, input := range tx.Inputs {
+		if input.SourceTXID != nil && input.SourceTXID.IsEqual(&current.Txid) && input.SourceTxOutIndex == current.Index {
+			return true
+		}
+	}
+	return false
 }
 
 func (a *Advertiser) matchingWalletAdvertisements(ctx context.Context, obj Object) ([]walletAdvertisement, error) {
