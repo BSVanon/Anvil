@@ -83,6 +83,7 @@ func init() {
 				detail["max_object_bytes"] = o.MaxObjectBytes
 				detail["min_retention_minutes"] = o.MinRetentionMinutes
 				detail["max_retention_minutes"] = o.MaxRetentionMinutes
+				detail["price_per_gb_month_sats"] = o.PricePerGBMonthSats
 			}
 			if e.Srv.messageboxBRC31 {
 				detail["find"] = "GET /find"

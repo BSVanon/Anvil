@@ -991,6 +991,7 @@ unchanged.
 | `storage.blocklist` | storage is enabled | — | fail when the operator hash blocklist could not be read or decoded |
 | `storage.floor_reached` | storage is enabled | `free_bytes:integer`, `floor_bytes:integer` | warn when free disk less reserved bytes is at or under storage.min_free_bytes |
 | `storage.public_url_missing` | storage is enabled | — | warn when node.public_url is not an HTTPS base URL |
+| `storage.price_zero` | storage is enabled | `price_per_gb_month_sats:integer` | ok at any price; carries storage.price_per_gb_month_sats, and 0 is noted as the operator's subsidy, never a warning |
 | `systemd.crash_loop` | a fresh authenticated root observation exists | `unit:string` | root-only because systemd is outside daemon authority |
 | `systemd.private_tmp` | a fresh authenticated root observation exists | `unit:string` | root-only because unit inspection is outside daemon authority |
 | `systemd.service_active` | a fresh authenticated root observation exists | `unit:string` | root-only because systemd is outside daemon authority |

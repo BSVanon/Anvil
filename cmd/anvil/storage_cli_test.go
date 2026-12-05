@@ -26,7 +26,7 @@ func TestStorageCLIMatchesAdminRoutes(t *testing.T) {
 	store, err := storage.Open(storage.Options{
 		Dir: filepath.Join(root, "data", storage.DirName), Enabled: true,
 		MaxBytes: 10 << 20, MinFreeBytes: 1 << 30, MaxObjectBytes: 1 << 20, MinRetentionMinutes: 60, MaxRetentionMinutes: 600,
-		Now: func() time.Time { return now }, FreeBytes: func(string) (int64, error) { return 50 << 30, nil },
+		PricePerGBMonthSats: 100000, Now: func() time.Time { return now }, FreeBytes: func(string) (int64, error) { return 50 << 30, nil },
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -66,7 +66,8 @@ func TestStorageCLIMatchesAdminRoutes(t *testing.T) {
 	printStorageResult(&text, status)
 	assertContainsAll(t, "status text", text.String(), []string{
 		"storage:   on", "cap:       10.0M (10485760 bytes)", "used:      5B (5 bytes)", "free disk: 50.0G",
-		"floor:     1.0G", "max file:  1.0M", "retention: 60 to 600 minutes", "files:     1", "pending adverts: 0",
+		"floor:     1.0G", "max file:  1.0M", "retention: 60 to 600 minutes", "price:     100000 sats per GB-month",
+		"files:     1", "pending adverts: 0",
 	})
 	files, _, err := runStorage([]string{"files", "-config", configPath})
 	if err != nil {

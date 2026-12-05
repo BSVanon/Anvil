@@ -80,6 +80,10 @@ func (s *Server) adminDoctorStorageResults() []doctor.Result {
 	results := []doctor.Result{
 		{ID: "storage.public_url_missing", Status: publicStatus},
 		{ID: "storage.blocklist", Status: blocklistStatus},
+		// A price of 0 is the operator's explicit subsidy: noted, never a warning.
+		{ID: "storage.price_zero", Status: doctor.StatusOK, Fields: map[string]any{
+			"price_per_gb_month_sats": store.Options().PricePerGBMonthSats,
+		}},
 	}
 	st := store.Status()
 	if st.FreeDisk == nil {

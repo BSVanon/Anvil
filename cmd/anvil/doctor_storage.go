@@ -84,6 +84,16 @@ func printStorageDoctorResults(results []doctor.Result) {
 			default:
 				skip("storage hash blocklist: not checked")
 			}
+		case "storage.price_zero":
+			price, _ := result.Fields["price_per_gb_month_sats"].(float64)
+			switch {
+			case result.Status == doctor.StatusOK && price == 0:
+				pass("storage price is 0 sats per GB-month: any authenticated client uploads and renews free and this node pays each advertisement (the operator's subsidy)")
+			case result.Status == doctor.StatusOK:
+				pass("storage price is %.0f sats per GB-month, never under the advertisement fee", price)
+			default:
+				skip("storage price: not checked")
+			}
 		}
 	}
 }

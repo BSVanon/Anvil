@@ -139,6 +139,7 @@ func printStorageResult(out io.Writer, value map[string]any) {
 	fmt.Fprintf(out, "floor:     %s\n", storageSize(value["floor"]))
 	fmt.Fprintf(out, "max file:  %s\n", storageSize(value["max_object"]))
 	fmt.Fprintf(out, "retention: %v to %v minutes\n", value["min_retention_minutes"], value["max_retention_minutes"])
+	fmt.Fprintf(out, "price:     %s sats per GB-month\n", storageCount(value["price_per_gb_month_sats"]))
 	fmt.Fprintf(out, "files:     %v\n", value["file_count"])
 	fmt.Fprintf(out, "pending adverts: %v\n", value["pending_adverts"])
 }
@@ -150,6 +151,15 @@ func storageSize(raw any) string {
 		return "-"
 	}
 	return fmt.Sprintf("%s (%.0f bytes)", storage.FormatBytes(int64(n)), n)
+}
+
+// storageCount prints a JSON integer as plain digits, or "-" when absent.
+func storageCount(raw any) string {
+	n, ok := raw.(float64)
+	if !ok {
+		return "-"
+	}
+	return fmt.Sprintf("%.0f", n)
 }
 
 func storageTime(raw any) string {

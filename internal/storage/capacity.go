@@ -26,6 +26,7 @@ type Status struct {
 	MaxObject           int64  `json:"max_object"`
 	MinRetentionMinutes int64  `json:"min_retention_minutes"`
 	MaxRetentionMinutes int64  `json:"max_retention_minutes"`
+	PricePerGBMonthSats int64  `json:"price_per_gb_month_sats"`
 	FileCount           int    `json:"file_count"`
 	PendingAdverts      int    `json:"pending_adverts"`
 }
@@ -60,6 +61,7 @@ func statusFor(opts Options) Status {
 	status := Status{
 		Enabled: opts.Enabled, MaxBytes: opts.MaxBytes, Floor: opts.MinFreeBytes, MaxObject: opts.MaxObjectBytes,
 		MinRetentionMinutes: opts.MinRetentionMinutes, MaxRetentionMinutes: opts.MaxRetentionMinutes,
+		PricePerGBMonthSats: opts.PricePerGBMonthSats,
 	}
 	if free, err := opts.FreeDisk(); err == nil {
 		status.FreeDisk = &free
