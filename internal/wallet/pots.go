@@ -146,6 +146,12 @@ func internalizeBasketOutput(
 	labels []string,
 	originator string,
 ) error {
+	// A handle that carries the pots lock (the API's wallet) inserts under it;
+	// the scanner and Withdraw hold the lock themselves and pass the bare wallet.
+	if locker, ok := w.(potLocker); ok {
+		locker.LockPots()
+		defer locker.UnlockPots()
+	}
 	result, err := w.InternalizeAction(ctx, sdk.InternalizeActionArgs{
 		Tx:          beef,
 		Description: description,

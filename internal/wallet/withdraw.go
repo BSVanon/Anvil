@@ -49,8 +49,8 @@ type WithdrawalDestinationDerivation struct {
 
 // Withdraw spends exactly one earnings output into one destination output.
 func (nw *NodeWallet) Withdraw(ctx context.Context, request WithdrawRequest) (*WithdrawResult, error) {
-	nw.withdrawMu.Lock()
-	defer nw.withdrawMu.Unlock()
+	nw.pots.Lock() // one withdrawal at a time, and none while the scanner or a gate changes a pot
+	defer nw.pots.Unlock()
 	lockingScript, destination, destinationDerivation, err := nw.withdrawDestination(ctx, request)
 	if err != nil {
 		return nil, err

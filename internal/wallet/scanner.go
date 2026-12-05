@@ -2,7 +2,6 @@ package wallet
 
 import (
 	"context"
-	"encoding/hex"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -63,7 +62,11 @@ type Scanner struct {
 	httpClient     *http.Client
 	paymentScripts *PaymentScriptStore
 	rawTxs         rawTransactionReader // the wallet's own transactions, for the outpoints they spent
+	pots           *potsLock            // held from the known set to the last insertion (pots_lock.go)
 	bondSats       uint64
+
+	afterKnownSet func()               // test hook: runs under the pots lock, between known set and insertion
+	insertInto    earningsInternalizer // test hook: stands in for the toolbox wallet on insertion
 }
 
 // NewScanner creates a UTXO scanner for the node's identity address.
@@ -74,6 +77,7 @@ func NewScanner(
 	logger *slog.Logger,
 	paymentScripts *PaymentScriptStore,
 	rawTxs rawTransactionReader,
+	pots *potsLock,
 ) *Scanner {
 	return &Scanner{
 		inner:          inner,
@@ -83,6 +87,7 @@ func NewScanner(
 		httpClient:     netguard.TrustedClient(netguard.TimeoutOptions(30 * time.Second)),
 		paymentScripts: paymentScripts,
 		rawTxs:         rawTxs,
+		pots:           pots,
 	}
 }
 
@@ -114,165 +119,68 @@ func (s *Scanner) scanAddress(ctx context.Context, address string, target scanTa
 		return result, nil
 	}
 
-	// 3. Check which UTXOs the wallet already knows about
+	// Phase 1, outside the pots lock: a first look at the wallet decides which
+	// coins need network work, then their transactions and proofs are fetched.
+	preliminary, err := s.buildKnownSet(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("read wallet state before fetching: %w", err)
+	}
+	prepared := make(map[string]preparedCoin)
+	failed := make(map[string]ScanDetail)
+	for _, utxo := range utxos {
+		key := outpointKey(utxo.TxHash, utxo.TxPos)
+		if preliminary[key] {
+			continue
+		}
+		coin, detail, ok := s.prepare(ctx, utxo)
+		if !ok {
+			failed[key] = detail
+			continue
+		}
+		prepared[key] = coin
+	}
+
+	// Phase 2, under the pots lock: the known set read here is the one the
+	// insertions depend on, and no gate insertion or withdrawal runs between
+	// its pages and the insertions (pots_lock.go).
+	s.pots.Lock()
+	defer s.pots.Unlock()
 	knownSet, err := s.buildKnownSet(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("read wallet state before inserting: %w", err)
 	}
-
-	// 4. For each unknown confirmed UTXO: fetch raw tx + merkle proof → BEEF → internalize
+	if s.afterKnownSet != nil {
+		s.afterKnownSet()
+	}
 	for _, utxo := range utxos {
-		detail := ScanDetail{
-			TxID:     utxo.TxHash,
-			Vout:     utxo.TxPos,
-			Satoshis: utxo.Value,
-		}
-
-		key := fmt.Sprintf("%s:%d", utxo.TxHash, utxo.TxPos)
-		if knownSet[key] {
+		detail := ScanDetail{TxID: utxo.TxHash, Vout: utxo.TxPos, Satoshis: utxo.Value}
+		key := outpointKey(utxo.TxHash, utxo.TxPos)
+		switch {
+		case knownSet[key]:
+			detail.Status = "already_known"
 			if record, ok := target.paymentRecord(utxo); ok && record.PendingTxID != "" {
 				if err := s.paymentScripts.Complete(record, utxo.TxHash, utxo.TxPos); err != nil {
 					detail.Status = "error"
 					detail.Error = "known payment's pending marker could not be cleared"
 					result.Errors++
-					result.Details = append(result.Details, detail)
-					continue
+					break
 				}
 			}
-			detail.Status = "already_known"
 			result.AlreadyKnown++
-			result.Details = append(result.Details, detail)
-			continue
-		}
-
-		// Must be confirmed to have a merkle proof
-		if utxo.Height <= 0 {
-			detail.Status = "skipped"
-			detail.Error = "unconfirmed — need merkle proof for BEEF"
-			result.Details = append(result.Details, detail)
-			continue
-		}
-
-		// Fetch raw transaction hex from WhatsOnChain
-		rawTxHex, err := s.fetchRawTx(utxo.TxHash)
-		if err != nil {
-			detail.Status = "error"
-			detail.Error = fmt.Sprintf("fetch raw tx: %v", err)
-			result.Errors++
-			result.Details = append(result.Details, detail)
-			continue
-		}
-
-		// Decode the raw transaction bytes WhatsOnChain returned.
-		txBytesRaw, txParseErr := hex.DecodeString(rawTxHex)
-		if txParseErr != nil {
-			detail.Status = "error"
-			detail.Error = fmt.Sprintf("decode raw tx: %v", txParseErr)
-			result.Errors++
-			result.Details = append(result.Details, detail)
-			continue
-		}
-
-		// fetchRawTx trusts WhatsOnChain for the bytes themselves; verify
-		// here, before parsing, that the RAW bytes actually fetched hash to
-		// utxo.TxHash — the same way content.verifyTxidMatch
-		// (internal/content/txid_verify.go) verifies a fetched tx's raw
-		// bytes, hashing exactly what was received rather than a parsed
-		// transaction's TxID(). go-sdk's decoder accepts non-minimal
-		// CompactSize varints but its encoder always re-emits the minimal
-		// form (transaction/parse_guard.go's readVarInt, transaction.go's
-		// appendVarInt), so a parse-then-reserialize round trip is not
-		// guaranteed byte-identical to what was fetched: checking
-		// parsedTx.TxID() after parsing would verify a reserialization of
-		// the bytes, not the bytes themselves. Everything below — the
-		// parse, the merkle proof fetch, the BEEF, the outpoint — is keyed
-		// off these same bytes, so this one check protects all of it.
-		if !fetchedTxMatches(txBytesRaw, utxo.TxHash) {
-			detail.Status = "error"
-			detail.Error = fmt.Sprintf("fetched tx bytes do not hash to requested %s", utxo.TxHash)
-			result.Errors++
-			result.Details = append(result.Details, detail)
-			continue
-		}
-
-		parsedTx, txParseErr := transaction.NewTransactionFromBytes(txBytesRaw)
-		if txParseErr != nil {
-			detail.Status = "error"
-			detail.Error = fmt.Sprintf("parse tx: %v", txParseErr)
-			result.Errors++
-			result.Details = append(result.Details, detail)
-			continue
-		}
-
-		// Fetch merkle proof (tries ARC then WoC TSC fallback)
-		if utxo.Height > int64(^uint32(0)) {
-			detail.Status = "error"
-			detail.Error = "block height exceeds uint32 range"
-			result.Errors++
-			result.Details = append(result.Details, detail)
-			continue
-		}
-		merkleHex, err := s.fetchMerkleProof(ctx, utxo.TxHash, uint32(utxo.Height))
-		if err != nil {
-			detail.Status = "error"
-			detail.Error = fmt.Sprintf("fetch merkle proof: %v", err)
-			result.Errors++
-			result.Details = append(result.Details, detail)
-			continue
-		}
-
-		// Build BEEF from parsed tx + merkle path
-		beefBytes, err := buildBEEFFromTx(parsedTx, merkleHex)
-		if err != nil {
-			detail.Status = "error"
-			detail.Error = fmt.Sprintf("build BEEF: %v", err)
-			result.Errors++
-			result.Details = append(result.Details, detail)
-			continue
-		}
-
-		record, basket := target.destination(utxo)
-		switch basket {
-		case EarningsBasket:
-			err = InternalizeEarnings(ctx, s.inner, beefBytes, utxo.TxPos, EarningsDerivation{
-				Protocol: record.Protocol, KeyID: record.KeyID, Counterparty: record.Counterparty,
-			}, "Scanned received payment", nil, "anvil-scanner")
-		case BondBasket:
-			err = internalizeBasketOutput(ctx, s.inner, beefBytes, utxo.TxPos, BondBasket, "",
-				"Scanned bond output", nil, "anvil-scanner")
-		default:
-			err = s.importDefault(ctx, beefBytes, parsedTx, utxo)
-		}
-		if err != nil {
-			detail.Status = "error"
-			detail.Error = fmt.Sprintf("internalize: %v", err)
-			result.Errors++
-			result.Details = append(result.Details, detail)
-			continue
-		}
-		if basket == BondBasket && target.bondHeld != nil {
-			*target.bondHeld += utxo.Value
-		}
-		if basket == EarningsBasket && record.PendingTxID != "" {
-			if err := s.paymentScripts.Complete(record, utxo.TxHash, utxo.TxPos); err != nil {
-				detail.Status = "error"
-				detail.Error = "payment was inserted but its pending marker could not be cleared"
+		case failed[key].Status != "":
+			detail = failed[key]
+			if detail.Status == "error" {
 				result.Errors++
-				result.Details = append(result.Details, detail)
-				continue
 			}
+		case prepared[key].beef != nil:
+			s.insert(ctx, target, prepared[key], &detail, result)
+		default:
+			// Known before the fetch, unknown now: it left the wallet while the
+			// scan ran (an operator relinquish). It is a candidate next scan.
+			detail.Status = "skipped"
+			detail.Error = "left the wallet during the scan"
 		}
-
-		detail.Status = "internalized"
-		result.Internalized++
-		result.TotalSatoshis += utxo.Value
 		result.Details = append(result.Details, detail)
-
-		s.logger.Info("scanner: internalized UTXO",
-			"txid", utxo.TxHash,
-			"vout", utxo.TxPos,
-			"satoshis", utxo.Value,
-		)
 	}
 
 	s.logger.Info("scanner: scan complete",

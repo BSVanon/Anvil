@@ -47,34 +47,23 @@ type Invoice struct {
 
 // NodeWallet wraps go-wallet-toolbox's Wallet with Anvil's infrastructure.
 type NodeWallet struct {
-	inner      *wallet.Wallet
-	services   *AnvilServices
-	storage    waitingTransactionSender
-	provider   *storage.Provider // stopped on Close so its background broadcaster ends first
-	validator  *spv.Validator
-	scanner    *Scanner // UTXO scanner for external payment discovery
-	logger     *slog.Logger
-	retryStop  context.CancelFunc
-	retryDone  chan struct{}
-	closeOnce  sync.Once
-	withdrawMu sync.Mutex
+	inner     *wallet.Wallet
+	services  *AnvilServices
+	storage   waitingTransactionSender
+	provider  *storage.Provider // stopped on Close so its background broadcaster ends first
+	validator *spv.Validator
+	scanner   *Scanner // UTXO scanner for external payment discovery
+	logger    *slog.Logger
+	retryStop context.CancelFunc
+	retryDone chan struct{}
+	closeOnce sync.Once
+	pots      *potsLock // every pot change: gate insertions, scanner, Withdraw (pots_lock.go)
 
 	invoiceDB *leveldb.DB // persistent invoice storage
 	invoiceMu sync.RWMutex
 	nextID    int // monotonic invoice counter, recovered from DB on startup
 
 	paymentScripts *PaymentScriptStore
-}
-
-type broadcastAwareWallet struct {
-	*wallet.Wallet
-	broadcasts *walletBroadcastCoordinator
-}
-
-// RecordBroadcastAcceptance lets a caller that independently obtained a
-// bound network acceptance make the wallet's duplicate post monotonic.
-func (w *broadcastAwareWallet) RecordBroadcastAcceptance(txid string) {
-	w.broadcasts.recordAccepted(txid)
 }
 
 // New creates a new NodeWallet from a WIF key, backed by SQLite storage
@@ -174,9 +163,10 @@ func New(
 	paymentScripts := newPaymentScriptStore(invoiceDB)
 
 	// Create UTXO scanner if ARC is available (needed for merkle proofs)
+	pots := newPotsLock()
 	var scanner *Scanner
 	if arcClient != nil {
-		scanner = NewScanner(w, identityKey, arcClient, logger, paymentScripts, newKnownTxReader(storageProvider.KnownTxEntity()))
+		scanner = NewScanner(w, identityKey, arcClient, logger, paymentScripts, newKnownTxReader(storageProvider.KnownTxEntity()), pots)
 	}
 
 	nodeWallet := &NodeWallet{
@@ -186,6 +176,7 @@ func New(
 		provider:       storageProvider,
 		validator:      validator,
 		scanner:        scanner,
+		pots:           pots,
 		logger:         logger,
 		invoiceDB:      invoiceDB,
 		nextID:         maxID,
