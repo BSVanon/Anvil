@@ -119,12 +119,20 @@ func TestStorageHashMismatchRefusedAndDeleted(t *testing.T) {
 	if preflight.Code != http.StatusNoContent || preflight.Header().Get("Access-Control-Allow-Origin") != "*" {
 		t.Fatalf("PUT preflight = %d %v", preflight.Code, preflight.Header())
 	}
+	// This fixture prices storage at 0 (the operator's subsidy): a customer
+	// authenticated by BRC-31 is issued an upload free, with no 402, while a
+	// request without BRC-31 authentication is refused before anything else.
 	_, _, outsider := newKeyWallet(t)
 	status, answer := storageAuthFetch(t, f, outsider, http.MethodPost, "/upload", map[string]any{
 		"fileSize": 4, "retentionPeriod": 60,
 	})
-	if status != http.StatusForbidden || answer["code"] != "ERR_UPLOADS_NOT_OFFERED" {
-		t.Fatalf("outsider upload = %d %#v", status, answer)
+	if status != http.StatusOK || answer["amount"] != float64(0) || answer["uploadURL"] == "" {
+		t.Fatalf("subsidized customer upload = %d %#v", status, answer)
+	}
+	unauthenticated := storageRequest(t, f.srv, http.MethodPost, "/upload", `{"fileSize":4,"retentionPeriod":60}`,
+		map[string]string{"Content-Type": "application/json"})
+	if unauthenticated.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated upload = %d %s", unauthenticated.Code, unauthenticated.Body.String())
 	}
 }
 
@@ -237,12 +245,17 @@ func TestStorageRenewRemovesOldOutpoint(t *testing.T) {
 	if err != nil || txid == nil || txid.String() == before.AdvertOutpoint[:64] {
 		t.Fatalf("lookup retained old outpoint %s: txid %v err %v", before.AdvertOutpoint, txid, err)
 	}
+	// A customer renews only their own uploads: another identity does not
+	// see the operator's file, and nothing about it is extended.
 	_, _, outsider := newKeyWallet(t)
 	status, answer = storageAuthFetch(t, f, outsider, http.MethodPost, "/renew", map[string]any{
 		"uhrpUrl": uhrpURL, "additionalMinutes": 30,
 	})
-	if status != http.StatusForbidden || answer["code"] != "ERR_RENEWALS_NOT_OFFERED" {
+	if status != http.StatusNotFound || answer["code"] != "ERR_OLD_ADVERTISEMENT_NOT_FOUND" {
 		t.Fatalf("outsider renew = %d %#v", status, answer)
+	}
+	if unchanged, _, _ := f.store.Get(before.ID); unchanged.Expiry != after.Expiry || unchanged.AdvertOutpoint != after.AdvertOutpoint {
+		t.Fatalf("outsider renew changed the object: %+v vs %+v", unchanged, after)
 	}
 	status, answer = storageAuthFetch(t, f, f.operator, http.MethodPost, "/renew", map[string]any{
 		"uhrpUrl": uhrpURL, "additionalMinutes": 1.5,

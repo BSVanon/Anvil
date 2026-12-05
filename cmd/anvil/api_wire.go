@@ -86,7 +86,7 @@ func (rt *nodeRuntime) wireAPI() {
 		AllowSplit:             cfg.API.AppPayments.AllowSplit,
 		AllowTokenGating:       cfg.API.AppPayments.AllowTokenGating,
 		MaxAppPriceSats:        cfg.API.AppPayments.MaxAppPriceSats,
-		EndpointPrices:         endpointPricesWithRelay(cfg.API.EndpointPrices, cfg.Relay),
+		EndpointPrices:         endpointPricesWithStorage(endpointPricesWithRelay(cfg.API.EndpointPrices, cfg.Relay), storageOptions, cfg.Node.PublicURL),
 		ARCClient:              arcClient,
 		HeaderStaleAfterSecs:   cfg.BSV.HeaderStaleAfterSecs,
 		Logger:                 logger,

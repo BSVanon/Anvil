@@ -6,6 +6,7 @@ import (
 	"errors"
 
 	"github.com/BSVanon/Anvil/internal/overlay/overlaytest"
+	"github.com/bsv-blockchain/go-sdk/chainhash"
 	"github.com/bsv-blockchain/go-sdk/script"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 	sdkwallet "github.com/bsv-blockchain/go-sdk/wallet"
@@ -291,4 +292,37 @@ func storageTagsMatch(have, want []string, mode sdkwallet.QueryMode) bool {
 		return matches > 0
 	}
 	return matches == len(want)
+}
+
+// InternalizeAction accepts a BRC-105 payment and records the satoshis of
+// its payment output, so a test can prove what a customer was charged.
+func (w *storageActionWallet) InternalizeAction(_ context.Context, args sdkwallet.InternalizeActionArgs, _ string) (*sdkwallet.InternalizeActionResult, error) {
+	_, tx, _, err := atomicBEEFTransaction(args.Tx)
+	if err != nil || len(args.Outputs) != 1 || int(args.Outputs[0].OutputIndex) >= len(tx.Outputs) {
+		return nil, errors.New("test wallet expects one atomic BEEF payment output")
+	}
+	w.mu.Lock()
+	w.internalizedSats = append(w.internalizedSats, tx.Outputs[args.Outputs[0].OutputIndex].Satoshis)
+	w.mu.Unlock()
+	return &sdkwallet.InternalizeActionResult{Accepted: true}, nil
+}
+
+// internalized is a copy of every payment the node wallet accepted.
+func (w *storageActionWallet) internalized() []uint64 {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return append([]uint64(nil), w.internalizedSats...)
+}
+
+// atomicBEEFTransaction parses an atomic BEEF into its subject transaction.
+func atomicBEEFTransaction(raw []byte) (*transaction.Beef, *transaction.Transaction, *chainhash.Hash, error) {
+	beef, txid, err := transaction.NewBeefFromAtomicBytes(raw)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	tx := beef.FindTransaction(txid.String())
+	if tx == nil {
+		return nil, nil, nil, errors.New("atomic BEEF lacks its subject")
+	}
+	return beef, tx, txid, nil
 }
