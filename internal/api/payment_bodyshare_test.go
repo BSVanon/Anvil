@@ -9,8 +9,8 @@ import (
 // chargingServerConfig is a server config that charges 100 sats, with the
 // trust_proxy settings trust and hops.
 func chargingServerConfig(t *testing.T, trust bool, hops int) ServerConfig {
-	return ServerConfig{PaymentSatoshis: 100, PayeeScriptHex: testPayeeScript(t),
-		TrustProxy: trust, TrustProxyHops: hops}
+	return withEarnings(t, ServerConfig{PaymentSatoshis: 100, PayeeScriptHex: testPayeeScript(t),
+		TrustProxy: trust, TrustProxyHops: hops})
 }
 
 // TestPaymentGateKeysClientsAsTheRateLimiter: the server's gate counts a

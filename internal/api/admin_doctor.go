@@ -11,6 +11,7 @@ import (
 	"github.com/BSVanon/Anvil/internal/doctor"
 	"github.com/BSVanon/Anvil/internal/headers"
 	"github.com/BSVanon/Anvil/internal/overlay/health"
+	anvilwallet "github.com/BSVanon/Anvil/internal/wallet"
 	sdk "github.com/bsv-blockchain/go-sdk/wallet"
 )
 
@@ -267,34 +268,34 @@ func (s *Server) adminDoctorWalletResults(ctx context.Context) []doctor.Result {
 	}
 	callCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	limit := uint32(10_000)
-	state, err := s.nodeWallet.ListOutputs(callCtx, sdk.ListOutputsArgs{Basket: "default", Limit: &limit}, "anvil")
-	if err != nil || state == nil {
+	count, balance := 0, uint64(0)
+	err := anvilwallet.EachOutput(callCtx, s.nodeWallet, sdk.ListOutputsArgs{Basket: "default"}, "anvil", func(output sdk.Output) bool {
+		count++
+		if output.Spendable {
+			balance += output.Satoshis
+		}
+		return true
+	})
+	if err != nil {
 		return []doctor.Result{
 			{ID: "wallet.outputs", Status: doctor.StatusWarn, Summary: "wallet output state is unavailable"},
 			{ID: "wallet.balance", Status: doctor.StatusWarn, Summary: "wallet balance is unavailable"},
-		}
-	}
-	balance := uint64(0)
-	for _, output := range state.Outputs {
-		if output.Spendable {
-			balance += output.Satoshis
 		}
 	}
 	balanceStatus, balanceSummary := doctor.StatusOK, "wallet has spendable value"
 	if balance == 0 {
 		balanceStatus, balanceSummary = doctor.StatusWarn, "wallet has no spendable value"
 	}
-	if state.TotalOutputs > uint32(len(state.Outputs)) {
-		balanceStatus, balanceSummary = doctor.StatusWarn, "wallet balance scan reached its bounded limit"
-	}
 	return []doctor.Result{
-		{ID: "wallet.outputs", Status: doctor.StatusOK, Summary: "wallet output count is available", Fields: map[string]any{"count": int(state.TotalOutputs)}},
+		{ID: "wallet.outputs", Status: doctor.StatusOK, Summary: "wallet output count is available", Fields: map[string]any{"count": count}},
 		{ID: "wallet.balance", Status: balanceStatus, Summary: balanceSummary, Fields: map[string]any{"satoshis": balance}},
 	}
 }
 
 func (s *Server) adminDoctorPaymentResults() []doctor.Result {
+	if s.paymentOff != "" {
+		return s.paymentOffDoctorResults()
+	}
 	if s.paymentGate == nil {
 		return nil
 	}

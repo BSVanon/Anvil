@@ -74,6 +74,7 @@ type Server struct {
 	messageboxLimiter    *RateLimiter
 	messageCopyLimiter   *RateLimiter
 	paymentGate          *PaymentGate
+	paymentOff           string // why configured node charges take no payment (payment_earnings_guard.go)
 	tokenGate            *TokenGate
 	logger               *slog.Logger
 	mux                  *http.ServeMux
@@ -221,6 +222,7 @@ func NewServer(cfg ServerConfig) *Server {
 		brc31MaxPerSource:    maxSessionsPerSource,
 		brc31MaxPerIdentity:  maxSessionsPerIdentity,
 		paymentGate:          pg,
+		paymentOff:           serverPaymentOff(cfg),
 		tokenGate:            tg,
 		logger:               logger,
 		mux:                  http.NewServeMux(),

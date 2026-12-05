@@ -26,11 +26,15 @@ func bondStatusServer(t *testing.T, minimum int) *httptest.Server {
 
 func TestPeerBondRequirementUsesLargestConfiguredSeedOrPeer(t *testing.T) {
 	low := bondStatusServer(t, 1000)
-	middle := bondStatusServer(t, 3000)
+	// A class peer is configured as key@wss://endpoint (config.ParseMeshClassPeer).
+	middle := bondStatusTLSServer(t, 3000)
+	useBondProbeClient(t, middle.Client())
 	high := bondStatusServer(t, 5000)
 	cfg := &config.Config{}
 	cfg.Mesh.Seeds = []string{low.URL + "/mesh"}
-	cfg.Mesh.Classes = []config.MeshClassConfig{{Name: "configured", Peers: []string{middle.URL + "/mesh"}}}
+	cfg.Mesh.Classes = []config.MeshClassConfig{{Name: "configured", Peers: []string{
+		testPeerKeyHex(t) + "@wss://" + strings.TrimPrefix(middle.URL, "https://") + "/mesh",
+	}}}
 	cfg.Peers.Seeds = []string{low.URL}
 	cfg.Overlay.NamedPeers = []string{high.URL + "/overlay"}
 

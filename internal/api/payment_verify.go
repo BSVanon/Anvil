@@ -110,6 +110,18 @@ func (pg *PaymentGate) verifyDirectPaymentEarningBound(ctx context.Context, paym
 		return nil, fmt.Errorf("direct payment input verification failed: %w", err)
 	}
 
+	// An issued script admits one payment at the gate: claim it durably for
+	// this transaction before the network sees it (payment_scripts.go).
+	if err := pg.claimIssuedScript(earning, txid); err != nil {
+		return nil, err
+	}
+	// A checked fixed-address payment is recorded before the network sees it
+	// and forgotten only on a conclusive refusal (payment_derived.go).
+	if err := pg.keepCheckedLegacyPayment(earning); err != nil {
+		return nil, err
+	}
+	defer func() { pg.forgetRefusedLegacyPayment(earning, retErr) }()
+
 	// Broadcast the payment: a direct payment has no challenge binding, so
 	// only the network's acceptance shows that its inputs exist and are
 	// unspent. The submit is bounded in time and in number

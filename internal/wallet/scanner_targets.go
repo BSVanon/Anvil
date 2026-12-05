@@ -116,14 +116,12 @@ func mergeScanResults(total, part *ScanResult) {
 	total.Details = append(total.Details, part.Details...)
 }
 
+// basketSatoshis sums every output of a basket, read in bounded pages
+// (basket_pages.go).
 func (s *Scanner) basketSatoshis(ctx context.Context, basket string) (uint64, error) {
-	listed, err := s.inner.ListOutputs(ctx, sdk.ListOutputsArgs{Basket: basket}, "anvil-scanner")
+	total, err := BasketSatoshis(ctx, s.inner, basket, "anvil-scanner")
 	if err != nil {
 		return 0, fmt.Errorf("list %s basket: %w", basket, err)
-	}
-	var total uint64
-	for _, output := range listed.Outputs {
-		total += output.Satoshis
 	}
 	return total, nil
 }

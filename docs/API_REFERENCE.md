@@ -1415,6 +1415,24 @@ configured value on upgrade.
 
 See [Authentication and payment](PAYMENTS.md) for bearer authentication, x402, BRC-121, direct payments, limits, and refusal handling.
 
+**Direct payment scripts.** On a node with a wallet, each 402 that offers
+`X-Bsv-Payment` gives the node's share a fresh P2PKH
+`payee_locking_script_hex`, derived for the node alone and live for 10
+minutes. The direct shape carries no challenge nonce, so a script is bound to
+the request it was offered for (method, host, path and query), not to one
+offer: a later request with the same method, host, path and query may pay any
+live script offered for it. Each script admits exactly one payment. The node
+claims it, durably, for the first transaction it checks, before that
+transaction goes to the network, and refuses every other transaction to it
+with the same 402 as a script it never offered for that request. After a 503
+`ERR_PAYMENT_SUBMIT_UNCERTAIN`, retry the same transaction; for a new payment,
+fetch a new offer. A coin that reaches a used script anyway, sent on chain
+without the gate, pays for no request; the node's scanner keeps checking the
+script until 24 hours after it expires and puts a coin it finds there in the
+node's earnings.
+With `payment.legacy_fixed_payee = true` (the default), a payment to the node's
+fixed identity script is also accepted.
+
 BRC-31 authentication failures use the canonical `{status, code, description}` or
 `{status, code, message}` JSON body. `CERTIFICATE_TIMEOUT` and `UNAUTHORIZED`
 use `message`; the other stable BRC-31 authentication codes use `description`.

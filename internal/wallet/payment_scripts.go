@@ -21,6 +21,15 @@ const (
 
 var ErrPaymentScriptStoreFull = errors.New("payment script store is full")
 
+// ErrPaymentScriptUsed refuses a claim on a script that already admitted a
+// payment by another transaction: each issued script admits one payment at
+// the gate.
+var ErrPaymentScriptUsed = errors.New("payment script already admitted another payment")
+
+// LegacyPaymentProtocol names the signing data of a checked fixed-address
+// payment: its record is for one outpoint only, so completing it deletes it.
+const LegacyPaymentProtocol = "identity payment"
+
 var paymentScriptPrefix = []byte("payment-script/")
 
 // PaymentScript is one non-secret child script issued by the payment gate.
@@ -33,6 +42,9 @@ type PaymentScript struct {
 	ExpiresAt    int64        `json:"expiresAt"`
 	PendingTxID  string       `json:"pendingTxID,omitempty"`
 	PendingVout  uint32       `json:"pendingVout,omitempty"`
+	// ConsumedTxID is the one transaction the gate admitted, or is deciding
+	// on, for this script. The record stays for the scanner after that.
+	ConsumedTxID string `json:"consumedTxID,omitempty"`
 }
 
 // PaymentScriptStore shares the wallet's durable LevelDB without putting
@@ -40,10 +52,12 @@ type PaymentScript struct {
 type PaymentScriptStore struct {
 	db *leveldb.DB
 	mu sync.Mutex
+	// limit caps the records kept: live, within the scan grace, or pending.
+	limit int
 }
 
 func newPaymentScriptStore(db *leveldb.DB) *PaymentScriptStore {
-	return &PaymentScriptStore{db: db}
+	return &PaymentScriptStore{db: db, limit: maxPaymentScripts}
 }
 
 // Save records an issued script durably before it is returned to a payer.
@@ -57,7 +71,7 @@ func (s *PaymentScriptStore) Save(record PaymentScript, now time.Time) error {
 	if err != nil {
 		return err
 	}
-	if count >= maxPaymentScripts {
+	if count >= s.limit {
 		return ErrPaymentScriptStoreFull
 	}
 	raw, err := json.Marshal(record)
@@ -67,25 +81,119 @@ func (s *PaymentScriptStore) Save(record PaymentScript, now time.Time) error {
 	return s.db.Put(paymentScriptKey(record), raw, invoiceSyncWrite)
 }
 
+// Claim durably marks a script consumed by txid before the payment is sent to
+// the network. Claiming again for the same txid succeeds, so the same
+// transaction can be retried; any other transaction gets ErrPaymentScriptUsed.
+func (s *PaymentScriptStore) Claim(record PaymentScript, txid string) error {
+	if s == nil || s.db == nil || txid == "" {
+		return errors.New("invalid payment script claim")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	stored, err := s.read(record)
+	if err != nil {
+		return err
+	}
+	switch stored.ConsumedTxID {
+	case txid:
+		return nil
+	case "":
+		stored.ConsumedTxID = txid
+		return s.write(stored)
+	default:
+		return ErrPaymentScriptUsed
+	}
+}
+
 // MarkPending keeps an accepted outpoint discoverable until the scanner has
-// inserted it, even after the ordinary challenge grace has elapsed.
+// inserted it, even after the ordinary challenge grace has elapsed. The
+// script stays consumed by txid.
 func (s *PaymentScriptStore) MarkPending(record PaymentScript, txid string, vout uint32) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	record.PendingTxID = txid
 	record.PendingVout = vout
+	record.ConsumedTxID = txid
+	return s.write(record)
+}
+
+// CheckedLegacyPayment is the record of a checked fixed-address payment: one
+// outpoint of the node's own script, pending from before the payment is sent
+// to the network, so that after a stop at any later point the scanner puts
+// the coin in earnings rather than bond or default.
+func CheckedLegacyPayment(scriptHex, txid string, vout uint32, now time.Time) PaymentScript {
+	return PaymentScript{
+		Binding: "legacy/" + txid, ScriptHex: scriptHex,
+		Protocol: sdk.Protocol{Protocol: LegacyPaymentProtocol}, KeyID: "identity/" + txid,
+		Counterparty: "self", ExpiresAt: now.Unix(),
+		PendingTxID: txid, PendingVout: vout, ConsumedTxID: txid,
+	}
+}
+
+// Forget deletes a checked fixed-address payment's record once the network
+// has conclusively refused its transaction. It touches only a legacy record
+// pending at txid:vout.
+func (s *PaymentScriptStore) Forget(record PaymentScript, txid string, vout uint32) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	stored, err := s.read(record)
+	if errors.Is(err, leveldb.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if stored.Protocol.Protocol != LegacyPaymentProtocol || stored.PendingTxID != txid || stored.PendingVout != vout {
+		return nil
+	}
+	return s.db.Delete(paymentScriptKey(stored), invoiceSyncWrite)
+}
+
+// Complete clears the pending marker once the outpoint txid:vout is in the
+// wallet. The record and its signing data stay, consumed, so the scanner keeps
+// finding later coins sent to the script until expiry plus grace, when it is
+// pruned; a record for one legacy outpoint has no later use and is deleted.
+// Completing any other outpoint of the script changes nothing.
+func (s *PaymentScriptStore) Complete(record PaymentScript, txid string, vout uint32) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	stored, err := s.read(record)
+	if errors.Is(err, leveldb.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if stored.PendingTxID == "" || stored.PendingTxID != txid || stored.PendingVout != vout {
+		return nil
+	}
+	if stored.Protocol.Protocol == LegacyPaymentProtocol {
+		return s.db.Delete(paymentScriptKey(stored), invoiceSyncWrite)
+	}
+	stored.PendingTxID, stored.PendingVout = "", 0
+	return s.write(stored)
+}
+
+// read returns the stored copy of record. The caller holds s.mu.
+func (s *PaymentScriptStore) read(record PaymentScript) (PaymentScript, error) {
+	raw, err := s.db.Get(paymentScriptKey(record), nil)
+	if err != nil {
+		return PaymentScript{}, err
+	}
+	var stored PaymentScript
+	if err := json.Unmarshal(raw, &stored); err != nil {
+		return PaymentScript{}, err
+	}
+	return stored, nil
+}
+
+// write stores record with a synced write. The caller holds s.mu.
+func (s *PaymentScriptStore) write(record PaymentScript) error {
 	raw, err := json.Marshal(record)
 	if err != nil {
 		return err
 	}
 	return s.db.Put(paymentScriptKey(record), raw, invoiceSyncWrite)
-}
-
-// Complete removes a script record after its accepted output is in the wallet.
-func (s *PaymentScriptStore) Complete(record PaymentScript) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.db.Delete(paymentScriptKey(record), invoiceSyncWrite)
 }
 
 // ActiveForBinding returns unexpired scripts issued for one request shape.

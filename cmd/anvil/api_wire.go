@@ -102,6 +102,7 @@ func (rt *nodeRuntime) wireAPI() {
 			PaymentScripts:   paymentScriptsForAPI(nodeWallet),
 			Withdrawer:       earningsWithdrawerForAPI(nodeWallet),
 			BondMinSats:      cfg.Bond.MinSats,
+			PaymentOff:       paymentOffForAPI(cfg, nodeWallet),
 		},
 		AllowPassthrough:     cfg.API.AppPayments.AllowPassthrough,
 		AllowSplit:           cfg.API.AppPayments.AllowSplit,

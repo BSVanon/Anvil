@@ -4,6 +4,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/BSVanon/Anvil/internal/api"
 )
 
 // TestDoctorBRC121 checks the doctor's BRC-121 line against the operator's
@@ -19,6 +21,7 @@ func TestDoctorBRC121(t *testing.T) {
 		{"not offered", `{"brc121":{"offered":false,"reason":"no ARC client"}}`, "tok", 0},
 		{"failed stats read", `{}`, "tok", 1},
 		{"setup failure", `{"brc121":{"offered":false,"reason":"open journal: permission denied"}}`, "tok", 1},
+		{"wallet failed to start", `{"brc121":{"offered":false,"reason":"` + api.PaymentOffNoEarnings + `"}}`, "tok", 1},
 		{"no token", `{}`, "", 0},
 	}
 	for _, tc := range cases {

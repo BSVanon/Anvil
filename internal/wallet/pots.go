@@ -26,8 +26,14 @@ type EarningsDerivation struct {
 }
 
 type earningsInternalizer interface {
-	Encrypt(context.Context, sdk.EncryptArgs, string) (*sdk.EncryptResult, error)
+	EarningsEncryptor
 	InternalizeAction(context.Context, sdk.InternalizeActionArgs, string) (*sdk.InternalizeActionResult, error)
+}
+
+// EarningsEncryptor is the wallet capability that seals earnings signing
+// instructions.
+type EarningsEncryptor interface {
+	Encrypt(context.Context, sdk.EncryptArgs, string) (*sdk.EncryptResult, error)
 }
 
 // EarningsDecryptor is the wallet capability used to recover encrypted
@@ -58,28 +64,39 @@ func InternalizeEarnings(
 	labels []string,
 	originator string,
 ) error {
-	plain, err := json.Marshal(derivation)
+	custom, err := SealEarningsDerivation(ctx, w, derivation, originator)
 	if err != nil {
 		return err
 	}
+	return internalizeBasketOutput(ctx, w, beef, outputIndex, EarningsBasket, custom, description, labels, originator)
+}
+
+// SealEarningsDerivation encrypts a signing tuple to the wallet itself under a
+// fresh key ID, in the form DecryptEarningsDerivation opens. Nothing in the
+// result names the counterparty in the clear.
+func SealEarningsDerivation(ctx context.Context, w EarningsEncryptor, derivation EarningsDerivation, originator string) (string, error) {
+	plain, err := json.Marshal(derivation)
+	if err != nil {
+		return "", err
+	}
 	var nonce [24]byte
 	if _, err := rand.Read(nonce[:]); err != nil {
-		return err
+		return "", err
 	}
 	keyID := base64.RawURLEncoding.EncodeToString(nonce[:])
 	encrypted, err := w.Encrypt(ctx, sdk.EncryptArgs{
 		EncryptionArgs: earningsInstructionsEncryption(keyID), Plaintext: sdk.BytesList(plain),
 	}, originator)
 	if err != nil || encrypted == nil || len(encrypted.Ciphertext) == 0 {
-		return errors.New("the wallet could not encrypt earnings signing instructions")
+		return "", errors.New("the wallet could not encrypt earnings signing instructions")
 	}
 	custom, err := json.Marshal(encryptedEarningsDerivation{
 		KeyID: keyID, Ciphertext: base64.RawStdEncoding.EncodeToString(encrypted.Ciphertext),
 	})
 	if err != nil {
-		return err
+		return "", err
 	}
-	return internalizeBasketOutput(ctx, w, beef, outputIndex, EarningsBasket, string(custom), description, labels, originator)
+	return string(custom), nil
 }
 
 // DecryptEarningsDerivation recovers the signing tuple stored by
@@ -149,4 +166,23 @@ func internalizeBasketOutput(
 		return errors.New("the wallet did not accept the basket output")
 	}
 	return nil
+}
+
+// InternalizeSealedEarnings records output outputIndex of beef in the earnings
+// basket with signing instructions SealEarningsDerivation already sealed, so a
+// caller that kept the sealed form can insert the output later unchanged.
+func InternalizeSealedEarnings(
+	ctx context.Context,
+	w earningsInternalizer,
+	beef []byte,
+	outputIndex uint32,
+	sealed string,
+	description string,
+	labels []string,
+	originator string,
+) error {
+	if sealed == "" {
+		return errors.New("earnings signing instructions are missing")
+	}
+	return internalizeBasketOutput(ctx, w, beef, outputIndex, EarningsBasket, sealed, description, labels, originator)
 }

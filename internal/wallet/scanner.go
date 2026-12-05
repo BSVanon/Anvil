@@ -125,7 +125,7 @@ func (s *Scanner) scanAddress(ctx context.Context, address string, target scanTa
 		key := fmt.Sprintf("%s:%d", utxo.TxHash, utxo.TxPos)
 		if knownSet[key] {
 			if record, ok := target.paymentRecord(utxo); ok && record.PendingTxID != "" {
-				if err := s.paymentScripts.Complete(record); err != nil {
+				if err := s.paymentScripts.Complete(record, utxo.TxHash, utxo.TxPos); err != nil {
 					detail.Status = "error"
 					detail.Error = "known payment's pending marker could not be cleared"
 					result.Errors++
@@ -248,7 +248,7 @@ func (s *Scanner) scanAddress(ctx context.Context, address string, target scanTa
 			*target.bondHeld += utxo.Value
 		}
 		if basket == EarningsBasket && record.PendingTxID != "" {
-			if err := s.paymentScripts.Complete(record); err != nil {
+			if err := s.paymentScripts.Complete(record, utxo.TxHash, utxo.TxPos); err != nil {
 				detail.Status = "error"
 				detail.Error = "payment was inserted but its pending marker could not be cleared"
 				result.Errors++
@@ -336,18 +336,17 @@ func (s *Scanner) signAndComplete(ctx context.Context, car *sdk.CreateActionResu
 }
 
 // buildKnownSet returns a set of "txid:vout" strings for outputs the wallet
-// already tracks, so we can skip them during scanning.
+// already tracks, so we can skip them during scanning. Each basket is read
+// in bounded pages (basket_pages.go).
 func (s *Scanner) buildKnownSet(ctx context.Context) map[string]bool {
 	known := make(map[string]bool)
 	for _, basket := range []string{"default", EarningsBasket, BondBasket} {
-		listResult, err := s.inner.ListOutputs(ctx, sdk.ListOutputsArgs{Basket: basket}, "anvil-scanner")
+		err := EachOutput(ctx, s.inner, sdk.ListOutputsArgs{Basket: basket}, "anvil-scanner", func(out sdk.Output) bool {
+			known[fmt.Sprintf("%s:%d", out.Outpoint.Txid, out.Outpoint.Index)] = true
+			return true
+		})
 		if err != nil {
 			s.logger.Warn("scanner: list existing outputs failed, will re-scan basket", "basket", basket, "error", err)
-			continue
-		}
-		for _, out := range listResult.Outputs {
-			key := fmt.Sprintf("%s:%d", out.Outpoint.Txid, out.Outpoint.Index)
-			known[key] = true
 		}
 	}
 	return known

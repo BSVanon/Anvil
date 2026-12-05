@@ -34,10 +34,10 @@ func TestRelayAllowanceFallsBackToBRC105AndPaidAttemptSkipsAllowance(t *testing.
 		ReturnSuccess(&wallet.InternalizeActionResult{Accepted: true})
 
 	dataDir := t.TempDir()
-	srv := NewServer(ServerConfig{
+	srv := NewServer(withEarnings(t, ServerConfig{
 		Wallet: nodeWallet, IdentityPub: serverIdentity, DataDir: dataDir,
 		PayeeScriptHex: testPayeeScript(t), EndpointPrices: map[string]int{"/relay/q": 7},
-	})
+	}))
 	t.Cleanup(srv.Close)
 	srv.SetRelay(relay.New(relay.Options{
 		PriceSats: 7, MaxBodyBytes: 1 << 20, PerOwnerPerMinute: 3, MaxInFlight: 4,
@@ -131,10 +131,10 @@ func TestRelayInvalidPaymentReleasesReservedHostSlot(t *testing.T) {
 		}
 		return &wallet.InternalizeActionResult{Accepted: true}, nil
 	}}
-	srv := NewServer(ServerConfig{
+	srv := NewServer(withEarnings(t, ServerConfig{
 		Wallet: node, IdentityPub: serverIdentity, DataDir: t.TempDir(),
 		PayeeScriptHex: testPayeeScript(t), EndpointPrices: map[string]int{"/relay/q": 7},
-	})
+	}))
 	t.Cleanup(srv.Close)
 	now := time.Unix(1_800_000_000, 0)
 	srv.SetRelay(relay.New(relay.Options{

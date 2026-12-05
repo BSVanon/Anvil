@@ -70,9 +70,9 @@ func TestAdminDoctorObservesPaymentDiscovery(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			srv := NewServer(ServerConfig{AuthToken: "token", PaymentSatoshis: test.serverPrice, PayeeScriptHex: testPayeeScript(t), Admin: AdminConfig{
+			srv := NewServer(withEarnings(t, ServerConfig{AuthToken: "token", PaymentSatoshis: test.serverPrice, PayeeScriptHex: testPayeeScript(t), Admin: AdminConfig{
 				Doctor: doctor.Inputs{Configured: true, ConfigLoaded: true, PaymentsConfigured: test.configured},
-			}})
+			}}))
 			recorder := tokenAdminRequest(srv, http.MethodGet, "/admin/doctor", "token", "")
 			if recorder.Code != http.StatusOK {
 				t.Fatalf("status=%d body=%s", recorder.Code, recorder.Body.String())
@@ -109,7 +109,7 @@ func TestAdminDoctorObservesStatusCORS(t *testing.T) {
 func TestAdminDoctorPreservesObservedBRC121NotOffered(t *testing.T) {
 	payee := make([]byte, 25)
 	payee[0], payee[1], payee[2], payee[23], payee[24] = 0x76, 0xa9, 0x14, 0x88, 0xac
-	srv := NewServer(ServerConfig{PaymentSatoshis: 5, PayeeScriptHex: hex.EncodeToString(payee)})
+	srv := NewServer(withEarnings(t, ServerConfig{PaymentSatoshis: 5, PayeeScriptHex: hex.EncodeToString(payee)}))
 	results := srv.adminDoctorPaymentResults()
 	for _, result := range results {
 		if result.ID != "brc121.offered" {

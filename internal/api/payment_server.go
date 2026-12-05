@@ -21,6 +21,7 @@ func newServerPaymentGate(cfg ServerConfig, resolver *TopicMonetizationResolver)
 }
 
 func newServerPaymentGateWithIssueLimiter(cfg ServerConfig, resolver *TopicMonetizationResolver, issueLimiter *RateLimiter) *PaymentGate {
+	cfg = withoutUnrecordableNodeCharges(cfg) // payment_earnings_guard.go
 	var tip func() uint32
 	if cfg.HeaderStore != nil {
 		tip = cfg.HeaderStore.Tip

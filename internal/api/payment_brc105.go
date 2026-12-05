@@ -41,6 +41,7 @@ type brc105Gate struct {
 	factory  *middleware.PaymentMiddlewareFactory
 	wallet   wallet.Interface
 	prefixes *brc105PrefixStore
+	recovery *brc105RecoveryStore
 }
 
 // enableBRC105 uses the canonical payment middleware for nonce creation,
@@ -54,6 +55,11 @@ func (pg *PaymentGate) enableBRC105(nodeWallet wallet.Interface, dataDir string)
 	if err != nil {
 		return err
 	}
+	recovery, err := openBRC105RecoveryStore(dataDir)
+	if err != nil {
+		_ = prefixes.close()
+		return err
+	}
 	pg.brc105 = &brc105Gate{
 		factory: middleware.NewPayment(nodeWallet,
 			// The upstream middleware logs raw wallet errors. It is used only
@@ -65,11 +71,16 @@ func (pg *PaymentGate) enableBRC105(nodeWallet wallet.Interface, dataDir string)
 		),
 		wallet:   nodeWallet,
 		prefixes: prefixes,
+		recovery: recovery,
 	}
+	pg.resumeBRC105Payments()
 	return nil
 }
 
 func (pg *PaymentGate) closeBRC105() {
+	if pg.brc105 != nil && pg.brc105.recovery != nil {
+		pg.brc105.recovery.close()
+	}
 	if pg.brc105 != nil && pg.brc105.prefixes != nil {
 		_ = pg.brc105.prefixes.close()
 	}
@@ -242,12 +253,23 @@ func (pg *PaymentGate) serveBRC105(w http.ResponseWriter, r *http.Request, next 
 		writeCodedError(w, http.StatusBadRequest, "ERR_PAYMENT_FAILED", "The BRC-105 payment does not pay the issued key.")
 		return
 	}
+	atomicBEEF, err := parsed.Atomic()
+	if err != nil {
+		writeCodedError(w, http.StatusBadRequest, "ERR_PAYMENT_FAILED", "The BRC-105 transaction could not be normalized.")
+		return
+	}
+	// Keep what insertion needs durably before the prefix is consumed; a stop
+	// before insertion leaves the record for the next start
+	// (payment_brc105_recovery.go). Every outcome seen here removes it.
+	kept, sealed, ok := pg.keepBRC105Payment(w, r, payment.DerivationPrefix, identityTag,
+		brc105RecoveryRecord{TxID: txid.String(), BEEF: atomicBEEF, OutputIndex: 0},
+		anvilwallet.EarningsDerivation{Protocol: brc121Protocol, KeyID: payment.DerivationPrefix + " " + payment.DerivationSuffix, Counterparty: identityHex})
+	if !ok {
+		return
+	}
+	defer pg.brc105.recovery.remove(kept)
 	if err := pg.brc105.prefixes.claim(payment.DerivationPrefix, identityTag, txid.String()); err != nil {
-		if errors.Is(err, errBRC105PrefixUnavailable) {
-			writeCodedError(w, http.StatusServiceUnavailable, "ERR_PAYMENT_RECORDING", "The payment claim could not be recorded.")
-			return
-		}
-		writeCodedError(w, http.StatusBadRequest, "ERR_INVALID_DERIVATION_PREFIX", "The BRC-105 derivation prefix is unknown, expired or already used.")
+		writeBRC105ClaimRefusal(w, err)
 		return
 	}
 	claimFinished := false
@@ -292,18 +314,8 @@ func (pg *PaymentGate) serveBRC105(w http.ResponseWriter, r *http.Request, next 
 			pg.finishDirectReplay(txid, false)
 		}
 	}()
-
-	atomicBEEF, err := parsed.Atomic()
-	if err != nil {
-		writeCodedError(w, http.StatusBadRequest, "ERR_PAYMENT_FAILED", "The BRC-105 transaction could not be normalized.")
-		return
-	}
-	walletErr := anvilwallet.InternalizeEarnings(r.Context(), pg.brc105.wallet, atomicBEEF, 0,
-		anvilwallet.EarningsDerivation{
-			Protocol:     brc121Protocol,
-			KeyID:        payment.DerivationPrefix + " " + payment.DerivationSuffix,
-			Counterparty: identityHex,
-		}, "Payment for request", nil, "paymentMiddleware")
+	walletErr := anvilwallet.InternalizeSealedEarnings(r.Context(), pg.brc105.wallet, atomicBEEF, 0, sealed,
+		"Payment for request", nil, "paymentMiddleware")
 	if walletErr != nil {
 		pg.finishDirectReplay(txid, false)
 		replayFinished = true
@@ -315,6 +327,7 @@ func (pg *PaymentGate) serveBRC105(w http.ResponseWriter, r *http.Request, next 
 		return
 	}
 	claimFinished = true
+	pg.brc105.recovery.remove(kept)
 	pg.finishDirectReplay(txid, true)
 	replayFinished = true
 	paidInt := int(paid)

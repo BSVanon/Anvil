@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/txrelay"
 	anvilwallet "github.com/BSVanon/Anvil/internal/wallet"
 	bsvscript "github.com/bsv-blockchain/go-sdk/script"
 	"github.com/bsv-blockchain/go-sdk/transaction"
@@ -22,6 +23,11 @@ import (
 const directPaymentOriginator = "direct-payment"
 
 var errDirectEarningNeedsScan = errors.New("direct payment needs confirmed scanner BEEF")
+
+// errIssuedScriptUsed refuses a transaction paying a script that already
+// admitted another payment. It is a plain error, so the payer sees the same
+// refusal as for a script this node never issued for the request.
+var errIssuedScriptUsed = errors.New("the issued payment script already admitted another payment")
 
 type directEarning struct {
 	derivation anvilwallet.EarningsDerivation
@@ -95,12 +101,18 @@ func (pg *PaymentGate) directPaymentPayees(
 	if err != nil {
 		return nil, nil, paymentOutcomeUncertain("issued payment scripts could not be read")
 	}
+	txid := tx.TxID().String()
 	resolved := clonePayees(payees)
 	for i := range resolved {
 		if resolved[i].Role != "infrastructure" {
 			continue
 		}
 		for _, record := range records {
+			// A script admits one payment: once another transaction is
+			// admitted, or being decided, it matches nothing at the gate.
+			if record.ConsumedTxID != "" && record.ConsumedTxID != txid {
+				continue
+			}
 			index, sats, ok := paidOutputIndex(tx, record.ScriptHex, resolved[i].AmountSats)
 			if !ok {
 				continue
@@ -122,12 +134,7 @@ func (pg *PaymentGate) directPaymentPayees(
 			_, matchErr := matchPayees(tx, payees)
 			return nil, nil, matchErr
 		}
-		txid := tx.TxID().String()
-		legacyRecord := anvilwallet.PaymentScript{
-			Binding: "legacy/" + txid, ScriptHex: resolved[i].LockingScriptHex,
-			Protocol: sdk.Protocol{Protocol: "identity payment"}, KeyID: "identity/" + txid,
-			Counterparty: "self", ExpiresAt: time.Now().Unix(),
-		}
+		legacyRecord := anvilwallet.CheckedLegacyPayment(resolved[i].LockingScriptHex, txid, index, time.Now())
 		return resolved, &directEarning{
 			derivation: anvilwallet.EarningsDerivation{
 				Protocol: legacyRecord.Protocol, KeyID: legacyRecord.KeyID, Counterparty: legacyRecord.Counterparty,
@@ -177,11 +184,6 @@ func decodeDirectPaymentHeader(paymentHeader string) ([]byte, *transaction.Trans
 }
 
 func (pg *PaymentGate) recordDirectEarning(ctx context.Context, tx *transaction.Transaction, earning *directEarning) error {
-	if earning.unissued {
-		if err := pg.paymentScripts.Save(earning.record, time.Now()); err != nil {
-			return fmt.Errorf("record checked legacy payment: %w", err)
-		}
-	}
 	if err := pg.paymentScripts.MarkPending(earning.record, tx.TxID().String(), earning.index); err != nil {
 		return fmt.Errorf("record accepted payment outpoint: %w", err)
 	}
@@ -197,5 +199,63 @@ func (pg *PaymentGate) recordDirectEarning(ctx context.Context, tx *transaction.
 		earning.derivation, "Direct payment", nil, directPaymentOriginator); err != nil {
 		return err
 	}
-	return pg.paymentScripts.Complete(earning.record)
+	return pg.paymentScripts.Complete(earning.record, tx.TxID().String(), earning.index)
+}
+
+// keepCheckedLegacyPayment records a checked fixed-address payment's outpoint
+// and signing data durably before the network sees it. The node's own script
+// is otherwise filled into bond and default by the scanner, so without the
+// record a stop after the network accepted the payment would route the coin
+// there.
+func (pg *PaymentGate) keepCheckedLegacyPayment(earning *directEarning) error {
+	if earning == nil || !earning.unissued {
+		return nil
+	}
+	if err := pg.paymentScripts.Save(earning.record, time.Now()); err != nil {
+		return paymentOutcomeUncertain("the checked payment could not be recorded")
+	}
+	return nil
+}
+
+// forgetRefusedLegacyPayment deletes a checked fixed-address payment's record
+// only when the network conclusively refused the transaction. An accepted or
+// uncertain outcome keeps it, so the scanner puts the coin in earnings.
+func (pg *PaymentGate) forgetRefusedLegacyPayment(earning *directEarning, outcome error) {
+	if earning == nil || !earning.unissued || outcome == nil || !paymentConclusivelyRefused(outcome) {
+		return
+	}
+	if err := pg.paymentScripts.Forget(earning.record, earning.record.PendingTxID, earning.record.PendingVout); err != nil {
+		pg.logger.Error("a refused checked payment's record could not be removed")
+	}
+}
+
+// paymentConclusivelyRefused reports a refusal that shows the network did
+// not take the transaction: ARC's REJECTED or outright refusal, or an ARC
+// HTTP refusal returned as is (a policy refusal, or missing inputs with no
+// status verdict). Uncertain, not-final, replayed and too-old answers are
+// not; the transaction may exist on chain.
+func paymentConclusivelyRefused(err error) bool {
+	var refusal *paymentRefusal
+	if errors.As(err, &refusal) {
+		return refusal.code == codePaymentNotAccepted
+	}
+	var arcErr *txrelay.ARCHTTPError
+	return errors.As(err, &arcErr)
+}
+
+// claimIssuedScript claims an issued script for txid. The same transaction
+// can claim it again on a retry; another one is refused, and a store that
+// cannot answer leaves the payment to be retried.
+func (pg *PaymentGate) claimIssuedScript(earning *directEarning, txid string) error {
+	if earning == nil || earning.unissued {
+		return nil
+	}
+	switch err := pg.paymentScripts.Claim(earning.record, txid); {
+	case err == nil:
+		return nil
+	case errors.Is(err, anvilwallet.ErrPaymentScriptUsed):
+		return errIssuedScriptUsed
+	default:
+		return paymentOutcomeUncertain("the issued payment script could not be claimed")
+	}
 }

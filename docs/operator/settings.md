@@ -316,6 +316,21 @@ counters (`push_sent`, `push_failed`, `push_subscriptions_dropped`, `push_shed`,
 Registering also answers `ERR_QUEUES_DISABLED`, `ERR_QUEUE_NOT_FOUND`,
 `ERR_OWNER_NOT_HOMED` and `ERR_SENDER_CERTIFICATE_REQUIRED` as for queues.
 
+## v3.9.1 earnings and wallet pot keys
+
+A node with a wallet keeps three pots: `default`, which pays for the node's own
+actions; `earnings`, which holds what the node was paid for its services; and
+`bond`, which holds visible proof of funds. The node's own actions (adverts,
+renewals, revocations and `/wallet/send`) spend only `default`, and they fail
+rather than touch `earnings` or `bond` when `default` is short. The wallet
+scanner sorts coins into the pots at startup and then every 30 minutes.
+
+| Key | Default | Applies | Notes |
+|---|---|---|---|
+| `payment.legacy_fixed_payee` | `true` | restart | A boolean. On, a direct `X-Bsv-Payment` whose node share pays the node's fixed identity script, rather than the fresh script of the offer, is still accepted, for clients that kept the older fixed payee. The node records the checked payment before it goes to the network, so after a stop and restart the scanner still puts that coin in `earnings`; the record is dropped only when the network conclusively refuses the payment. Off, only the offer's fresh script is accepted and a payment to the fixed script gets a 402. A coin sent to the identity address without the gate pays for no request and is sorted by `wallet.bond_sats`. |
+| `wallet.bond_sats` | `0` | restart | How many satoshis of coins received at the node's identity address the scanner keeps in `bond`. An integer, `0` or more; a negative value fails configuration validation. Whole coins only: a coin with no payment record goes to `bond` while the pot holds less than this and the coin fits in what is missing, and otherwise to `default`. `0` keeps no bond. Lowering it does not move coins already in `bond`. The node's own actions never spend `bond`. Needs a node wallet; without one it does nothing. |
+| `bond.min_sats` | `0` | restart | The bond this node asks of its peers. An integer, `0` or more; a negative value fails configuration validation. Above `0` it is published in public `GET /status` as `bond.min_sats`; at `0` the field is left out. It is advisory and enforces nothing; refusing peers without a bond is `mesh.min_bond_sats`. Another node's `anvil doctor` and `anvil wallet` read it from at most 16 of that node's configured peers (mesh seeds, class peers given as `key@wss://endpoint`, `peers.seeds` and `overlay.named_peers`), all at once under one 5 second deadline and at most 64 KiB per answer, and show the largest against their own `bond` pot. A peer that answers late, too much or not at all counts as unreachable. |
+
 ## v3.9.1 owner relay keys
 
 `[relay]` configures the owner relay: `POST /relay/q`, a BRC-31 route for an

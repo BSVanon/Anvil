@@ -27,6 +27,9 @@ type EarningsServerConfig struct {
 	PaymentScripts   *anvilwallet.PaymentScriptStore
 	Withdrawer       EarningsWithdrawer
 	BondMinSats      int
+	// PaymentOff names why configured node charges take no payment, for
+	// example a node wallet that failed to start (payment_earnings_guard.go).
+	PaymentOff string
 }
 
 // ServerConfig holds all parameters for NewServer.

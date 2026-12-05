@@ -50,6 +50,7 @@ type NodeWallet struct {
 	inner      *wallet.Wallet
 	services   *AnvilServices
 	storage    waitingTransactionSender
+	provider   *storage.Provider // stopped on Close so its background broadcaster ends first
 	validator  *spv.Validator
 	scanner    *Scanner // UTXO scanner for external payment discovery
 	logger     *slog.Logger
@@ -182,6 +183,7 @@ func New(
 		inner:          w,
 		services:       services,
 		storage:        storageProvider,
+		provider:       storageProvider,
 		validator:      validator,
 		scanner:        scanner,
 		logger:         logger,
@@ -251,23 +253,8 @@ func (nw *NodeWallet) SpendableOutputCount() int {
 	return len(result.Outputs)
 }
 
-// Close shuts down the wallet and invoice store.
-func (nw *NodeWallet) Close() {
-	nw.closeOnce.Do(func() {
-		if nw.retryStop != nil {
-			nw.retryStop()
-		}
-		if nw.retryDone != nil {
-			<-nw.retryDone
-		}
-		if nw.inner != nil {
-			nw.inner.Close()
-		}
-		if nw.invoiceDB != nil {
-			_ = nw.invoiceDB.Close() // best-effort close on shutdown
-		}
-	})
-}
+// Close shuts down the wallet, its storage and the invoice store (wallet_close.go).
+func (nw *NodeWallet) Close() { nw.closeOnce.Do(nw.shutdown) }
 
 // saveInvoice persists an invoice to LevelDB.
 func (nw *NodeWallet) saveInvoice(inv *Invoice) error {
@@ -309,13 +296,10 @@ func (nw *NodeWallet) RegisterRoutes(mux *http.ServeMux, requireAuth func(http.H
 
 // --- Handlers ---
 
+// handleListOutputs lists every output of a basket, read in bounded pages.
 func (nw *NodeWallet) handleListOutputs(w http.ResponseWriter, r *http.Request) {
-	basket := r.URL.Query().Get("basket")
-	args := sdk.ListOutputsArgs{
-		Basket: basket,
-	}
-
-	result, err := nw.inner.ListOutputs(r.Context(), args, "anvil")
+	args := sdk.ListOutputsArgs{Basket: r.URL.Query().Get("basket")}
+	result, err := ListAllOutputs(r.Context(), nw.inner, args, "anvil") // basket_pages.go
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
@@ -440,9 +424,7 @@ func (nw *NodeWallet) handleGetInvoice(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Query the wallet for outputs — check if any match this invoice's locking script.
-	result, err := nw.inner.ListOutputs(r.Context(), sdk.ListOutputsArgs{
-		Basket: "default",
-	}, "anvil")
+	result, err := ListAllOutputs(r.Context(), nw.inner, sdk.ListOutputsArgs{Basket: "default"}, "anvil")
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": fmt.Sprintf("list outputs: %v", err)})
 		return

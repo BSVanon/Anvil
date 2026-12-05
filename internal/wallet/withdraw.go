@@ -55,32 +55,9 @@ func (nw *NodeWallet) Withdraw(ctx context.Context, request WithdrawRequest) (*W
 	if err != nil {
 		return nil, err
 	}
-	includeCustom := true
-	limit := uint32(1)
-	listed, err := nw.inner.ListOutputs(ctx, sdk.ListOutputsArgs{
-		Basket: EarningsBasket, Include: sdk.OutputIncludeLockingScripts,
-		IncludeCustomInstructions: &includeCustom, Limit: &limit,
-	}, withdrawOriginator)
+	source, derivation, fee, err := nw.withdrawalSource(ctx, lockingScript)
 	if err != nil {
 		return nil, err
-	}
-	if len(listed.Outputs) == 0 {
-		return nil, errors.New("the earnings pot is empty")
-	}
-	source := listed.Outputs[0]
-	if len(source.LockingScript) == 0 || source.CustomInstructions == "" {
-		return nil, errors.New("the earnings output has no signing instructions")
-	}
-	derivation, err := DecryptEarningsDerivation(ctx, nw.inner, source.CustomInstructions, withdrawOriginator)
-	if err != nil {
-		return nil, errors.New("the earnings output has invalid signing instructions")
-	}
-	fee, err := withdrawalFee(source, lockingScript)
-	if err != nil {
-		return nil, err
-	}
-	if source.Satoshis <= fee || source.Satoshis-fee < withdrawDustFloor {
-		return nil, errors.New("the earnings output is too small for its fee and dust floor")
 	}
 	amount := source.Satoshis - fee
 	randomize := false
@@ -147,6 +124,57 @@ func (nw *NodeWallet) Withdraw(ctx context.Context, request WithdrawRequest) (*W
 }
 
 const zeroTxID = "0000000000000000000000000000000000000000000000000000000000000000"
+
+// withdrawalSource reads the earnings basket in bounded pages and returns the
+// first output that carries valid signing instructions and covers its fee and
+// the dust floor, with its derivation and fee. Smaller or unsignable earnings
+// are passed over, not spent; the refusal names the first reason met.
+func (nw *NodeWallet) withdrawalSource(ctx context.Context, destination []byte) (sdk.Output, EarningsDerivation, uint64, error) {
+	includeCustom := true
+	var (
+		source     sdk.Output
+		derivation EarningsDerivation
+		fee        uint64
+		found      bool
+		refusal    error
+	)
+	refuse := func(reason error) bool {
+		if refusal == nil {
+			refusal = reason
+		}
+		return true
+	}
+	err := EachOutput(ctx, nw.inner, sdk.ListOutputsArgs{
+		Basket: EarningsBasket, Include: sdk.OutputIncludeLockingScripts, IncludeCustomInstructions: &includeCustom,
+	}, withdrawOriginator, func(output sdk.Output) bool {
+		if len(output.LockingScript) == 0 || output.CustomInstructions == "" {
+			return refuse(errors.New("the earnings output has no signing instructions"))
+		}
+		outputFee, feeErr := withdrawalFee(output, destination)
+		if feeErr != nil {
+			return refuse(feeErr)
+		}
+		if output.Satoshis <= outputFee || output.Satoshis-outputFee < withdrawDustFloor {
+			return refuse(errors.New("the earnings output is too small for its fee and dust floor"))
+		}
+		decrypted, decryptErr := DecryptEarningsDerivation(ctx, nw.inner, output.CustomInstructions, withdrawOriginator)
+		if decryptErr != nil {
+			return refuse(errors.New("the earnings output has invalid signing instructions"))
+		}
+		source, derivation, fee, found = output, decrypted, outputFee, true
+		return false
+	})
+	switch {
+	case err != nil:
+		return sdk.Output{}, EarningsDerivation{}, 0, err
+	case found:
+		return source, derivation, fee, nil
+	case refusal != nil:
+		return sdk.Output{}, EarningsDerivation{}, 0, refusal
+	default:
+		return sdk.Output{}, EarningsDerivation{}, 0, errors.New("the earnings pot is empty")
+	}
+}
 
 func withdrawalFee(source sdk.Output, destination []byte) (uint64, error) {
 	dummy, err := ec.NewPrivateKey()

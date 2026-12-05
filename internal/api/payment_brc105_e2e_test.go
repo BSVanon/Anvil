@@ -311,9 +311,9 @@ func assertPaymentHasOneP2PKHOutput(t *testing.T, tx *transaction.Transaction) {
 
 func TestBRC105PaidRouteCORSPreflight(t *testing.T) {
 	_, _, nodeWallet := newKeyWallet(t)
-	srv := NewServer(ServerConfig{
+	srv := NewServer(withEarnings(t, ServerConfig{
 		PaymentSatoshis: 10, PayeeScriptHex: testPayeeScript(t), Wallet: nodeWallet, DataDir: t.TempDir(),
-	})
+	}))
 	t.Cleanup(srv.Close)
 	for _, route := range []struct{ method, path string }{
 		{http.MethodGet, "/status"}, {http.MethodGet, "/stats"}, {http.MethodGet, "/headers/tip"},
@@ -345,10 +345,10 @@ func TestBRC105OptionalAuthPaysAnvilRouteEndToEnd(t *testing.T) {
 	serverKey, serverIdentity, _ := newKeyWallet(t)
 	nodeWallet := wallet.NewTestWallet(t, serverKey)
 	nodeWallet.OnInternalizeAction().ReturnSuccess(&wallet.InternalizeActionResult{Accepted: true})
-	srv := NewServer(ServerConfig{
+	srv := NewServer(withEarnings(t, ServerConfig{
 		PaymentSatoshis: 5, PayeeScriptHex: testPayeeScript(t), Wallet: nodeWallet,
 		IdentityPub: serverIdentity, DataDir: t.TempDir(),
-	})
+	}))
 	t.Cleanup(srv.Close)
 	const paidPath = "/brc105-optional-auth-test"
 	srv.mux.HandleFunc("GET "+paidPath, srv.openRead(func(w http.ResponseWriter, _ *http.Request) {

@@ -11,6 +11,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	anvilwallet "github.com/BSVanon/Anvil/internal/wallet"
 	"github.com/bsv-blockchain/go-bsv-middleware/pkg/middleware"
@@ -91,7 +92,14 @@ func newBRC105ToolboxWallet(t *testing.T, root *ec.PrivateKey) *toolwallet.Walle
 		provider.Stop(t.Context())
 		t.Fatal(err)
 	}
-	t.Cleanup(node.Close)
+	// The wallet's Close does not stop a provider handed to it directly, so
+	// the provider is stopped after it, waiting for its background broadcaster.
+	t.Cleanup(func() {
+		node.Close()
+		stopCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		provider.Stop(stopCtx)
+	})
 	return node
 }
 
