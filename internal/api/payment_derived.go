@@ -211,10 +211,26 @@ func (pg *PaymentGate) keepCheckedLegacyPayment(earning *directEarning) error {
 	if earning == nil || !earning.unissued {
 		return nil
 	}
-	if err := pg.paymentScripts.Save(earning.record, time.Now()); err != nil {
+	switch err := pg.paymentScripts.Save(earning.record, time.Now()); {
+	case err == nil:
+		return nil
+	case errors.Is(err, anvilwallet.ErrLegacyPaymentsFull):
+		return legacyPaymentsFull()
+	default:
 		return paymentOutcomeUncertain("the checked payment could not be recorded")
 	}
-	return nil
+}
+
+// legacyPaymentsFull refuses a checked fixed-address payment, unsent, while
+// the node holds as many pending ones as it keeps. Offers of issued scripts
+// are counted apart and still succeed.
+func legacyPaymentsFull() error {
+	return &paymentRefusal{
+		code:       codePaymentRecording,
+		msg:        "the node cannot record another fixed-address payment now; the transaction was not sent, so retry it later or pay a fresh offer",
+		retryAfter: directPaymentBusyRetry,
+		detail:     "pending checked legacy payments are at their cap",
+	}
 }
 
 // forgetRefusedLegacyPayment deletes a checked fixed-address payment's record

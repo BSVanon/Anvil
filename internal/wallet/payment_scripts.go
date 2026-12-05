@@ -17,9 +17,17 @@ const (
 	PaymentChallengeTTL = 10 * time.Minute
 	PaymentScanGrace    = 24 * time.Hour
 	maxPaymentScripts   = 10_000
+	// maxPendingLegacyPayments caps the checked fixed-address payments
+	// pending at once, apart from the issued scripts: a flood of checked
+	// payments whose coins never appear cannot stop offers being issued.
+	maxPendingLegacyPayments = 1_000
 )
 
 var ErrPaymentScriptStoreFull = errors.New("payment script store is full")
+
+// ErrLegacyPaymentsFull refuses a checked fixed-address payment while
+// maxPendingLegacyPayments such records are pending.
+var ErrLegacyPaymentsFull = errors.New("too many checked fixed-address payments are pending")
 
 // ErrPaymentScriptUsed refuses a claim on a script that already admitted a
 // payment by another transaction: each issued script admits one payment at
@@ -45,6 +53,11 @@ type PaymentScript struct {
 	// ConsumedTxID is the one transaction the gate admitted, or is deciding
 	// on, for this script. The record stays for the scanner after that.
 	ConsumedTxID string `json:"consumedTxID,omitempty"`
+	// Accepted marks a pending outpoint whose transaction the network
+	// accepted (MarkPending). Such a record stays until the scanner completes
+	// it; a pending record never marked, a checked fixed-address payment
+	// whose outcome stayed uncertain, is pruned at expiry plus the grace.
+	Accepted bool `json:"accepted,omitempty"`
 }
 
 // PaymentScriptStore shares the wallet's durable LevelDB without putting
@@ -52,26 +65,34 @@ type PaymentScript struct {
 type PaymentScriptStore struct {
 	db *leveldb.DB
 	mu sync.Mutex
-	// limit caps the records kept: live, within the scan grace, or pending.
-	limit int
+	// limit caps the issued scripts kept: live, within the scan grace, or
+	// pending. legacyLimit caps the checked fixed-address payments pending,
+	// counted apart.
+	limit, legacyLimit int
 }
 
 func newPaymentScriptStore(db *leveldb.DB) *PaymentScriptStore {
-	return &PaymentScriptStore{db: db, limit: maxPaymentScripts}
+	return &PaymentScriptStore{db: db, limit: maxPaymentScripts, legacyLimit: maxPendingLegacyPayments}
 }
 
-// Save records an issued script durably before it is returned to a payer.
+// Save records an issued script durably before it is returned to a payer, or
+// a checked fixed-address payment before the network sees it. Each kind is
+// counted against its own cap, so neither can fill the other's.
 func (s *PaymentScriptStore) Save(record PaymentScript, now time.Time) error {
 	if s == nil || s.db == nil || record.Binding == "" || record.ScriptHex == "" || record.KeyID == "" {
 		return errors.New("invalid payment script record")
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	count, err := s.pruneAndCount(now)
+	issued, legacy, err := s.pruneAndCount(now)
 	if err != nil {
 		return err
 	}
-	if count >= s.limit {
+	if record.isLegacy() {
+		if legacy >= s.legacyLimit {
+			return ErrLegacyPaymentsFull
+		}
+	} else if issued >= s.limit {
 		return ErrPaymentScriptStoreFull
 	}
 	raw, err := json.Marshal(record)
@@ -105,22 +126,32 @@ func (s *PaymentScriptStore) Claim(record PaymentScript, txid string) error {
 	}
 }
 
-// MarkPending keeps an accepted outpoint discoverable until the scanner has
-// inserted it, even after the ordinary challenge grace has elapsed. The
-// script stays consumed by txid.
+// MarkPending keeps an outpoint the network accepted discoverable until the
+// scanner has inserted it, even after the ordinary challenge grace has
+// elapsed. The script stays consumed by txid.
 func (s *PaymentScriptStore) MarkPending(record PaymentScript, txid string, vout uint32) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	record.PendingTxID = txid
 	record.PendingVout = vout
 	record.ConsumedTxID = txid
+	record.Accepted = true
 	return s.write(record)
 }
+
+// isLegacy reports a checked fixed-address payment's record.
+func (r PaymentScript) isLegacy() bool { return r.Protocol.Protocol == LegacyPaymentProtocol }
+
+// awaitsScanner reports a record the scanner must still complete: an
+// outpoint the network accepted, kept whatever its age.
+func (r PaymentScript) awaitsScanner() bool { return r.PendingTxID != "" && r.Accepted }
 
 // CheckedLegacyPayment is the record of a checked fixed-address payment: one
 // outpoint of the node's own script, pending from before the payment is sent
 // to the network, so that after a stop at any later point the scanner puts
-// the coin in earnings rather than bond or default.
+// the coin in earnings rather than bond or default. It is not yet accepted:
+// MarkPending marks it once the network accepts the transaction, and until
+// then it lives only through the scan grace after now.
 func CheckedLegacyPayment(scriptHex, txid string, vout uint32, now time.Time) PaymentScript {
 	return PaymentScript{
 		Binding: "legacy/" + txid, ScriptHex: scriptHex,
@@ -203,11 +234,12 @@ func (s *PaymentScriptStore) ActiveForBinding(binding string, now time.Time) ([]
 	})
 }
 
-// ScanCandidates returns scripts through the bounded post-expiry scan grace.
+// ScanCandidates returns scripts through the bounded post-expiry scan grace,
+// and accepted pending outpoints for as long as they wait.
 func (s *PaymentScriptStore) ScanCandidates(now time.Time) ([]PaymentScript, error) {
 	oldest := now.Add(-PaymentScanGrace).Unix()
 	return s.list(func(record PaymentScript) bool {
-		return record.PendingTxID != "" || record.ExpiresAt >= oldest
+		return record.awaitsScanner() || record.ExpiresAt >= oldest
 	})
 }
 
@@ -229,28 +261,34 @@ func (s *PaymentScriptStore) list(keep func(PaymentScript) bool) ([]PaymentScrip
 	return records, iter.Error()
 }
 
-func (s *PaymentScriptStore) pruneAndCount(now time.Time) (int, error) {
+// pruneAndCount deletes every record past expiry plus the scan grace that the
+// scanner need not complete (an accepted pending outpoint stays), and counts
+// what is left: issued scripts and checked fixed-address payments apart.
+func (s *PaymentScriptStore) pruneAndCount(now time.Time) (issued, legacy int, err error) {
 	oldest := now.Add(-PaymentScanGrace).Unix()
 	batch := new(leveldb.Batch)
-	count := 0
 	iter := s.db.NewIterator(util.BytesPrefix(paymentScriptPrefix), nil)
 	for iter.Next() {
 		var record PaymentScript
-		if json.Unmarshal(iter.Value(), &record) != nil || (record.PendingTxID == "" && record.ExpiresAt < oldest) {
+		if json.Unmarshal(iter.Value(), &record) != nil || (!record.awaitsScanner() && record.ExpiresAt < oldest) {
 			batch.Delete(append([]byte{}, iter.Key()...))
 			continue
 		}
-		count++
+		if record.isLegacy() {
+			legacy++
+		} else {
+			issued++
+		}
 	}
-	err := iter.Error()
+	err = iter.Error()
 	iter.Release()
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	if batch.Len() > 0 {
 		err = s.db.Write(batch, invoiceSyncWrite)
 	}
-	return count, err
+	return issued, legacy, err
 }
 
 func paymentScriptKey(record PaymentScript) []byte {

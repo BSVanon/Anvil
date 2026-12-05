@@ -76,9 +76,12 @@ func legacyRecordFor(t *testing.T, nw *anvilwallet.NodeWallet, txid string) (anv
 	return anvilwallet.PaymentScript{}, false
 }
 
-func assertCheckedLegacyRecord(t *testing.T, got anvilwallet.PaymentScript, scriptHex, txid string, vout uint32) {
+// assertCheckedLegacyRecord checks the stored record of a checked payment,
+// marked accepted only once ARC accepted its transaction.
+func assertCheckedLegacyRecord(t *testing.T, got anvilwallet.PaymentScript, scriptHex, txid string, vout uint32, accepted bool) {
 	t.Helper()
 	want := anvilwallet.CheckedLegacyPayment(scriptHex, txid, vout, time.Unix(got.ExpiresAt, 0))
+	want.Accepted = accepted
 	if got != want {
 		t.Fatalf("checked payment record = %+v, want %+v", got, want)
 	}
@@ -134,7 +137,7 @@ func TestCheckedLegacyPaymentStopAfterAcceptanceKeepsItsRecord(t *testing.T) {
 	if !ok {
 		t.Fatal("after a stop between acceptance and the old save point the restarted node has no record of the checked payment")
 	}
-	assertCheckedLegacyRecord(t, record, testPayeeScript(t), txid, vout)
+	assertCheckedLegacyRecord(t, record, testPayeeScript(t), txid, vout, false) // the stop came before the mark
 
 	close(release)
 	<-done
@@ -179,7 +182,7 @@ func TestCheckedLegacyPaymentRecordForgottenOnlyOnConclusiveRefusal(t *testing.T
 				t.Fatalf("status %d: record kept = %v, want %v", w.Code, kept, tc.keep)
 			}
 			if kept {
-				assertCheckedLegacyRecord(t, record, testPayeeScript(t), txid, vout)
+				assertCheckedLegacyRecord(t, record, testPayeeScript(t), txid, vout, tc.name == "accepted")
 			}
 		})
 	}
