@@ -47,43 +47,35 @@ type WithdrawalDestinationDerivation struct {
 	SenderIdentityKey string       `json:"sender_identity_key"`
 }
 
+// withdrawalDraft is what CreateAction reserved for one withdrawal, chosen and
+// created under the pots lock.
+type withdrawalDraft struct {
+	created               *sdk.CreateActionResult
+	source                sdk.Output
+	derivation            EarningsDerivation
+	fee                   uint64
+	lockingScript         []byte
+	destination           string
+	destinationDerivation *WithdrawalDestinationDerivation
+}
+
 // Withdraw spends exactly one earnings output into one destination output.
+// The pots lock covers source selection and CreateAction only: once the
+// action exists, the source is reserved in the wallet and the scanner knows
+// it (spent_outpoints.go), so the signing, the synchronous send and any abort
+// run outside the lock, and a gate insertion never waits on the network. The
+// withdraw mutex (pots_lock.go) keeps one withdrawal at a time to the end.
 func (nw *NodeWallet) Withdraw(ctx context.Context, request WithdrawRequest) (*WithdrawResult, error) {
-	nw.pots.Lock() // one withdrawal at a time, and none while the scanner or a gate changes a pot
-	defer nw.pots.Unlock()
-	lockingScript, destination, destinationDerivation, err := nw.withdrawDestination(ctx, request)
+	nw.pots.LockWithdraw()
+	defer nw.pots.UnlockWithdraw()
+	draft, err := nw.createWithdrawal(ctx, request)
 	if err != nil {
 		return nil, err
 	}
-	source, derivation, fee, err := nw.withdrawalSource(ctx, lockingScript)
-	if err != nil {
-		return nil, err
-	}
+	created, source, derivation, fee, lockingScript := draft.created, draft.source, draft.derivation, draft.fee, draft.lockingScript
+	destination, destinationDerivation := draft.destination, draft.destinationDerivation
 	amount := source.Satoshis - fee
-	randomize := false
 	acceptDelayed := false
-	signAndProcess := false
-	created, err := nw.inner.CreateAction(ctx, sdk.CreateActionArgs{
-		Description: "Withdraw one earnings output",
-		Inputs: []sdk.CreateActionInput{{
-			Outpoint: source.Outpoint, InputDescription: "one isolated earnings output", UnlockingScriptLength: 106,
-		}},
-		Outputs: []sdk.CreateActionOutput{{
-			LockingScript: lockingScript, Satoshis: amount, OutputDescription: "operator withdrawal",
-		}},
-		// The label lets the scanner list the earnings outpoints withdrawals spent.
-		Labels:  []string{withdrawOriginator},
-		Options: &sdk.CreateActionOptions{RandomizeOutputs: &randomize, AcceptDelayedBroadcast: &acceptDelayed, SignAndProcess: &signAndProcess},
-	}, withdrawOriginator)
-	if err != nil {
-		return nil, err
-	}
-	if created == nil {
-		return nil, errors.New("the wallet did not create a withdrawal")
-	}
-	if created.SignableTransaction == nil {
-		return nil, errors.New("the wallet did not return an isolated signable withdrawal")
-	}
 	abort := func() {
 		_, _ = nw.inner.AbortAction(context.WithoutCancel(ctx), sdk.AbortActionArgs{Reference: created.SignableTransaction.Reference}, withdrawOriginator)
 	}
@@ -122,6 +114,51 @@ func (nw *NodeWallet) Withdraw(ctx context.Context, request WithdrawRequest) (*W
 		TxID: txid, Satoshis: amount, FeeSatoshis: fee, Destination: destination,
 		DestinationDerivation: destinationDerivation,
 		Source:                fmt.Sprintf("%s:%d", source.Outpoint.Txid.String(), source.Outpoint.Index),
+	}, nil
+}
+
+// createWithdrawal picks the source and creates the withdrawal action under
+// the pots lock, so no scanner pass or gate insertion changes a pot between
+// the read of the earnings basket and the reservation of the source.
+func (nw *NodeWallet) createWithdrawal(ctx context.Context, request WithdrawRequest) (*withdrawalDraft, error) {
+	nw.pots.Lock()
+	defer nw.pots.Unlock()
+	lockingScript, destination, destinationDerivation, err := nw.withdrawDestination(ctx, request)
+	if err != nil {
+		return nil, err
+	}
+	source, derivation, fee, err := nw.withdrawalSource(ctx, lockingScript)
+	if err != nil {
+		return nil, err
+	}
+	amount := source.Satoshis - fee
+	randomize := false
+	acceptDelayed := false
+	signAndProcess := false
+	created, err := nw.inner.CreateAction(ctx, sdk.CreateActionArgs{
+		Description: "Withdraw one earnings output",
+		Inputs: []sdk.CreateActionInput{{
+			Outpoint: source.Outpoint, InputDescription: "one isolated earnings output", UnlockingScriptLength: 106,
+		}},
+		Outputs: []sdk.CreateActionOutput{{
+			LockingScript: lockingScript, Satoshis: amount, OutputDescription: "operator withdrawal",
+		}},
+		// The label lets the scanner list the earnings outpoints withdrawals spent.
+		Labels:  []string{withdrawOriginator},
+		Options: &sdk.CreateActionOptions{RandomizeOutputs: &randomize, AcceptDelayedBroadcast: &acceptDelayed, SignAndProcess: &signAndProcess},
+	}, withdrawOriginator)
+	if err != nil {
+		return nil, err
+	}
+	if created == nil {
+		return nil, errors.New("the wallet did not create a withdrawal")
+	}
+	if created.SignableTransaction == nil {
+		return nil, errors.New("the wallet did not return an isolated signable withdrawal")
+	}
+	return &withdrawalDraft{
+		created: created, source: source, derivation: derivation, fee: fee,
+		lockingScript: lockingScript, destination: destination, destinationDerivation: destinationDerivation,
 	}, nil
 }
 
