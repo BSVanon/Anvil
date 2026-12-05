@@ -76,7 +76,10 @@ func TestElevenBondOutputsAreAllCounted(t *testing.T) {
 		t.Fatalf("bond held=%d error=%v, want %d", held, err, want)
 	}
 
-	known := nw.scanner.buildKnownSet(ctx)
+	known, err := nw.scanner.buildKnownSet(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(known) != 11 {
 		t.Fatalf("scanner known set has %d outputs, want all 11 bond outputs", len(known))
 	}

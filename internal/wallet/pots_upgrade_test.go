@@ -87,12 +87,20 @@ func snapshotWallet(t *testing.T, nw *NodeWallet) walletSnapshot {
 	return snapshot
 }
 
-// A wallet database written before the earnings pots keeps, after the
-// upgrade, its baskets, its actions and its default funds, including the
-// change from an identity coin the old scanner swept. With the bond short, the
-// first scan after the upgrade puts only a newly received identity coin in
-// bond and moves nothing already in the wallet.
-func TestPreUpgradeWalletKeepsBasketsActionsAndDefaultFunds(t *testing.T) {
+type preUpgradeWallet struct {
+	upgraded      *NodeWallet
+	identityLock  *script.Script
+	swept         scannerPaymentFixture
+	before        walletSnapshot
+	defaultBefore uint64
+}
+
+// openPreUpgradeWallet writes a wallet database the way a node did before the
+// earnings pots existed (default funded, an app output in its own basket, an
+// identity coin swept into default), closes it and reopens it with the bond
+// short.
+func openPreUpgradeWallet(t *testing.T) preUpgradeWallet {
+	t.Helper()
 	nw, reopen, _ := newRestartableStorageBroadcastWallet(t)
 	ctx := context.Background()
 	identity, err := nw.inner.GetPublicKey(ctx, sdk.GetPublicKeyArgs{IdentityKey: true}, "upgrade-test")
@@ -137,25 +145,66 @@ func TestPreUpgradeWalletKeepsBasketsActionsAndDefaultFunds(t *testing.T) {
 
 	upgraded := reopen()
 	upgraded.SetBondSats(10_000) // the bond is short
-	// The swept coin is spent, so the address now lists only a new coin.
-	fresh := newScannerPaymentFixture(t, upgraded, identityLock, 3000)
-	setScannerFixture(t, upgraded.scanner, fresh)
-	result, err := upgraded.scanner.Scan(ctx)
-	if err != nil || result.Internalized != 1 || result.Errors != 0 {
-		t.Fatalf("scan result=%+v error=%v", result, err)
+	return preUpgradeWallet{upgraded: upgraded, identityLock: identityLock, swept: swept, before: before, defaultBefore: defaultBefore}
+}
+
+func (w preUpgradeWallet) checkDefaultUnchanged(t *testing.T) {
+	t.Helper()
+	defaultAfter, err := BasketSatoshis(context.Background(), w.upgraded.inner, "default", "upgrade-test")
+	if err != nil || defaultAfter != w.defaultBefore {
+		t.Fatalf("default holds %d sats after the upgrade (error %v), want %d", defaultAfter, err, w.defaultBefore)
 	}
-	after := snapshotWallet(t, upgraded)
-	wantBond := []string{fmt.Sprintf("%s.%d=3000", fresh.utxo.TxHash, fresh.utxo.TxPos)}
-	if !reflect.DeepEqual(after.Outputs[BondBasket], wantBond) || len(after.Outputs[EarningsBasket]) != 0 {
-		t.Fatalf("pots after the first scan: bond %v earnings %v, want bond %v and no earnings",
-			after.Outputs[BondBasket], after.Outputs[EarningsBasket], wantBond)
-	}
-	before.Outputs[BondBasket] = wantBond
-	if !reflect.DeepEqual(before, after) {
-		t.Fatalf("the upgrade changed the wallet:\nbefore %+v\nafter  %+v", before, after)
-	}
-	defaultAfter, err := BasketSatoshis(ctx, upgraded.inner, "default", "upgrade-test")
-	if err != nil || defaultAfter != defaultBefore {
-		t.Fatalf("default holds %d sats after the upgrade (error %v), want %d", defaultAfter, err, defaultBefore)
-	}
+}
+
+// A wallet database written before the earnings pots keeps, after the
+// upgrade, its baskets, its actions and its default funds, including the
+// change from an identity coin the old scanner swept. With the bond short, the
+// first scan after the upgrade puts only a newly received identity coin in
+// bond and moves nothing already in the wallet; and a scan that still lists
+// the swept identity coin (its sweep not yet seen as spending it) moves
+// nothing into bond or earnings.
+func TestPreUpgradeWalletKeepsBasketsActionsAndDefaultFunds(t *testing.T) {
+	ctx := context.Background()
+	t.Run("a new identity coin goes to bond", func(t *testing.T) {
+		w := openPreUpgradeWallet(t)
+		upgraded, before := w.upgraded, w.before
+		// The swept coin is spent, so the address now lists only a new coin.
+		fresh := newScannerPaymentFixture(t, upgraded, w.identityLock, 3000)
+		setScannerFixture(t, upgraded.scanner, fresh)
+		result, err := upgraded.scanner.Scan(ctx)
+		if err != nil || result.Internalized != 1 || result.Errors != 0 {
+			t.Fatalf("scan result=%+v error=%v", result, err)
+		}
+		after := snapshotWallet(t, upgraded)
+		wantBond := []string{fmt.Sprintf("%s.%d=3000", fresh.utxo.TxHash, fresh.utxo.TxPos)}
+		if !reflect.DeepEqual(after.Outputs[BondBasket], wantBond) || len(after.Outputs[EarningsBasket]) != 0 {
+			t.Fatalf("pots after the first scan: bond %v earnings %v, want bond %v and no earnings",
+				after.Outputs[BondBasket], after.Outputs[EarningsBasket], wantBond)
+		}
+		before.Outputs[BondBasket] = wantBond
+		if !reflect.DeepEqual(before, after) {
+			t.Fatalf("the upgrade changed the wallet:\nbefore %+v\nafter  %+v", before, after)
+		}
+		w.checkDefaultUnchanged(t)
+	})
+	t.Run("a swept identity coin still listed moves nothing", func(t *testing.T) {
+		w := openPreUpgradeWallet(t)
+		upgraded, before := w.upgraded, w.before
+		setScannerFixture(t, upgraded.scanner, w.swept)
+		result, err := upgraded.scanner.Scan(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		after := snapshotWallet(t, upgraded)
+		if !reflect.DeepEqual(before, after) {
+			t.Fatalf("the upgrade changed the wallet (scan %+v):\nbefore %+v\nafter  %+v", result, before, after)
+		}
+		if len(after.Outputs[BondBasket]) != 0 || len(after.Outputs[EarningsBasket]) != 0 {
+			t.Fatalf("pre-upgrade funds moved into a pot: %+v", after.Outputs)
+		}
+		if result.Internalized != 0 || result.AlreadyKnown != 1 || result.Errors != 0 {
+			t.Fatalf("scan of the swept coin = %+v, want it already known", result)
+		}
+		w.checkDefaultUnchanged(t)
+	})
 }

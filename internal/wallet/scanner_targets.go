@@ -135,7 +135,7 @@ func (s *Scanner) importDefault(ctx context.Context, beef []byte, parsedTx *tran
 		Inputs: []sdk.CreateActionInput{{
 			Outpoint: outpoint, InputDescription: "fund wallet from P2PKH", UnlockingScriptLength: 108,
 		}},
-		Labels:  []string{"p2pkh-funding"},
+		Labels:  []string{sweepLabel},
 		Options: &sdk.CreateActionOptions{TrustSelf: trustSelf},
 	}, "anvil-scanner")
 	if err != nil {

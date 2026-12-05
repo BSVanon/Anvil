@@ -71,6 +71,8 @@ func (nw *NodeWallet) Withdraw(ctx context.Context, request WithdrawRequest) (*W
 		Outputs: []sdk.CreateActionOutput{{
 			LockingScript: lockingScript, Satoshis: amount, OutputDescription: "operator withdrawal",
 		}},
+		// The label lets the scanner list the earnings outpoints withdrawals spent.
+		Labels:  []string{withdrawOriginator},
 		Options: &sdk.CreateActionOptions{RandomizeOutputs: &randomize, AcceptDelayedBroadcast: &acceptDelayed, SignAndProcess: &signAndProcess},
 	}, withdrawOriginator)
 	if err != nil {

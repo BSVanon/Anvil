@@ -176,7 +176,7 @@ func New(
 	// Create UTXO scanner if ARC is available (needed for merkle proofs)
 	var scanner *Scanner
 	if arcClient != nil {
-		scanner = NewScanner(w, identityKey, arcClient, logger, paymentScripts)
+		scanner = NewScanner(w, identityKey, arcClient, logger, paymentScripts, newKnownTxReader(storageProvider.KnownTxEntity()))
 	}
 
 	nodeWallet := &NodeWallet{

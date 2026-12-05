@@ -62,6 +62,7 @@ type Scanner struct {
 	logger         *slog.Logger
 	httpClient     *http.Client
 	paymentScripts *PaymentScriptStore
+	rawTxs         rawTransactionReader // the wallet's own transactions, for the outpoints they spent
 	bondSats       uint64
 }
 
@@ -72,6 +73,7 @@ func NewScanner(
 	arcClient *txrelay.ARCClient,
 	logger *slog.Logger,
 	paymentScripts *PaymentScriptStore,
+	rawTxs rawTransactionReader,
 ) *Scanner {
 	return &Scanner{
 		inner:          inner,
@@ -80,6 +82,7 @@ func NewScanner(
 		logger:         logger,
 		httpClient:     netguard.TrustedClient(netguard.TimeoutOptions(30 * time.Second)),
 		paymentScripts: paymentScripts,
+		rawTxs:         rawTxs,
 	}
 }
 
@@ -112,7 +115,10 @@ func (s *Scanner) scanAddress(ctx context.Context, address string, target scanTa
 	}
 
 	// 3. Check which UTXOs the wallet already knows about
-	knownSet := s.buildKnownSet(ctx)
+	knownSet, err := s.buildKnownSet(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("read wallet state before inserting: %w", err)
+	}
 
 	// 4. For each unknown confirmed UTXO: fetch raw tx + merkle proof → BEEF → internalize
 	for _, utxo := range utxos {
@@ -335,10 +341,23 @@ func (s *Scanner) signAndComplete(ctx context.Context, car *sdk.CreateActionResu
 	return nil
 }
 
+// sweepLabel marks the actions that spend an identity coin into default.
+const sweepLabel = "p2pkh-funding"
+
+// spendingActionLabels are the labels of the only wallet actions that spend
+// a coin the address listing can still show: sweeps of identity coins and
+// withdrawals of earnings outputs. Node actions (adverts, sends) spend only
+// default change, which the listing never shows.
+var spendingActionLabels = []string{sweepLabel, withdrawOriginator}
+
 // buildKnownSet returns a set of "txid:vout" strings for outputs the wallet
-// already tracks, so we can skip them during scanning. Each basket is read
-// in bounded pages (basket_pages.go).
-func (s *Scanner) buildKnownSet(ctx context.Context) map[string]bool {
+// already tracks, so we can skip them during scanning: the unspent outputs of
+// each pot, and every outpoint the wallet itself spent as an input of a sweep
+// or a withdrawal (the address listing can still show such a coin until the
+// spending transaction propagates). Each read is bounded (basket_pages.go).
+// A read that fails leaves the set incomplete, so the scan stops: inserting a
+// coin the wallet may already hold or have spent is the error this set prevents.
+func (s *Scanner) buildKnownSet(ctx context.Context) (map[string]bool, error) {
 	known := make(map[string]bool)
 	for _, basket := range []string{"default", EarningsBasket, BondBasket} {
 		err := EachOutput(ctx, s.inner, sdk.ListOutputsArgs{Basket: basket}, "anvil-scanner", func(out sdk.Output) bool {
@@ -346,8 +365,15 @@ func (s *Scanner) buildKnownSet(ctx context.Context) map[string]bool {
 			return true
 		})
 		if err != nil {
-			s.logger.Warn("scanner: list existing outputs failed, will re-scan basket", "basket", basket, "error", err)
+			return nil, fmt.Errorf("list %s basket: %w", basket, err)
 		}
 	}
-	return known
+	err := EachSpentOutpoint(ctx, s.inner, s.rawTxs, spendingActionLabels, "anvil-scanner", func(outpoint transaction.Outpoint) bool {
+		known[fmt.Sprintf("%s:%d", outpoint.Txid, outpoint.Index)] = true
+		return true
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list spent outpoints: %w", err)
+	}
+	return known, nil
 }
