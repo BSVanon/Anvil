@@ -58,6 +58,7 @@ type NodeWallet struct {
 	retryDone chan struct{}
 	closeOnce sync.Once
 	pots      *potsLock // every pot change: gate insertions, scanner, Withdraw (pots_lock.go)
+	scanHooks scanHooks // work registered to run after each scan pass (scan_hooks.go)
 
 	invoiceDB *leveldb.DB // persistent invoice storage
 	invoiceMu sync.RWMutex
@@ -210,20 +211,6 @@ func (nw *NodeWallet) RunAutoScan(ctx context.Context, interval time.Duration) {
 		case <-ticker.C:
 			nw.runScan()
 		}
-	}
-}
-
-func (nw *NodeWallet) runScan() {
-	result, err := nw.scanner.Scan(context.Background())
-	if err != nil {
-		nw.logger.Warn("auto-scan failed", "error", err)
-		return
-	}
-	if result.Internalized > 0 {
-		nw.logger.Info("auto-scan: internalized new UTXOs",
-			"found", result.UTXOsFound,
-			"internalized", result.Internalized,
-			"sats", result.TotalSatoshis)
 	}
 }
 

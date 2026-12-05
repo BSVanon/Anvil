@@ -54,6 +54,7 @@ var registeredHealthResultIDs = map[string]string{
 	"mempool_monitor":     "mempool.monitor",
 	"overlay_member_sync": "overlay.member_sync",
 	"overlay_member_peer": "overlay.member_peer",
+	"brc105_recovery":     "payments.brc105_recovery",
 }
 
 // RegisteredHealthResult maps a daemon health registry observation to its

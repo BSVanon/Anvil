@@ -272,6 +272,12 @@ func (rt *nodeRuntime) wireAPI() {
 			return ""
 		})
 	}
+	if nodeWallet != nil {
+		// BRC-105 payment records left by a stop or an unfinished insertion
+		// are retried on the scan cadence and reported while any is left.
+		nodeWallet.OnScan(srv.RetryBRC105Payments)
+		srv.RegisterOperatorHealthCheck("brc105_recovery", srv.BRC105RecoveryWarning)
+	}
 	if namedPeers := sanitizeNamedPeers(cfg.Overlay.NamedPeers); len(namedPeers) > 0 {
 		srv.RegisterOperatorHealthCheck("overlay_member_sync", func() string {
 			return memberGASPHealthWarning(namedPeers, cfg.Mesh.AllowedPeers, nil)

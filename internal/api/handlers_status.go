@@ -178,7 +178,10 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if s.isAuthed(r) { // the operator's view only (brc121.go)
-		stats["brc121"] = s.paymentStatus() // payment_earnings_guard.go
+		stats["brc121"] = s.paymentStatus()          // payment_earnings_guard.go
+		if b := s.brc105RecoveryStatus(); b != nil { // payment_brc105_server.go
+			stats["brc105"] = b
+		}
 	}
 	if t := s.publicTrafficView(); t != nil { // family totals, completed hours (traffic.go)
 		stats["traffic"] = t

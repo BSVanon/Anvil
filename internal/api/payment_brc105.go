@@ -341,7 +341,8 @@ func (pg *PaymentGate) serveBRC105(w http.ResponseWriter, r *http.Request, next 
 	case brc105Uncertain:
 		pg.finishDirectReplay(txid, false)
 		replayFinished = true
-		claimFinished, keepRecord = true, true // the same transaction retries, or the next start resumes
+		claimFinished, keepRecord = true, true // the same transaction retries, or a retry pass inserts it
+		pg.brc105.recovery.release(kept)
 		writeBRC105InsertionUncertain(w)
 		return
 	}

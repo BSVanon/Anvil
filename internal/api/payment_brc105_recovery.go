@@ -51,6 +51,13 @@ type brc105RecoveryStore struct {
 	dir    string
 	count  int
 	closed bool
+	// live names the records of requests still running: a retry pass
+	// (payment_brc105_retry.go) leaves those to their request.
+	live map[string]struct{}
+	// unresolved is how many records the last retry pass left in place.
+	unresolved int
+	// passMu serializes retry passes: the startup pass and the scan ticks.
+	passMu sync.Mutex
 }
 
 func openBRC105RecoveryStore(dataDir string) (*brc105RecoveryStore, error) {
@@ -62,7 +69,7 @@ func openBRC105RecoveryStore(dataDir string) (*brc105RecoveryStore, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read BRC-105 recovery directory: %w", err)
 	}
-	s := &brc105RecoveryStore{dir: dir}
+	s := &brc105RecoveryStore{dir: dir, live: map[string]struct{}{}}
 	for _, entry := range entries {
 		switch name := entry.Name(); {
 		case strings.HasSuffix(name, ".tmp"):
@@ -114,7 +121,18 @@ func (s *brc105RecoveryStore) save(rec brc105RecoveryRecord) (string, error) {
 		s.unreserve()
 		return "", err
 	}
+	s.mu.Lock()
+	s.live[name] = struct{}{}
+	s.mu.Unlock()
 	return name, nil
+}
+
+// release lets go of a record its request keeps for a retry or the next
+// start: from now on a retry pass may insert it.
+func (s *brc105RecoveryStore) release(name string) {
+	s.mu.Lock()
+	delete(s.live, name)
+	s.mu.Unlock()
 }
 
 func (s *brc105RecoveryStore) writeDurably(name string, data []byte) error {
@@ -154,10 +172,28 @@ func (s *brc105RecoveryStore) remove(name string) {
 	if s.closed || name == "" {
 		return
 	}
+	delete(s.live, name)
 	if err := os.Remove(filepath.Join(s.dir, name)); err == nil {
 		s.count--
 		_ = fsutil.SyncDir(s.dir)
 	}
+}
+
+// retryable lists the pending records no running request owns.
+func (s *brc105RecoveryStore) retryable() []string {
+	names, err := s.pending()
+	if err != nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	free := names[:0]
+	for _, name := range names {
+		if _, owned := s.live[name]; !owned {
+			free = append(free, name)
+		}
+	}
+	return free
 }
 
 // recordsOf lists the pending records of txid (save names them txid-nonce).
@@ -266,44 +302,4 @@ func writeBRC105ClaimRefusal(w http.ResponseWriter, err error) {
 // transaction, the same read BRC-121's walletHolds makes.
 type brc105TxHolder interface {
 	ListTransactions(ctx context.Context, args wdk.ListTransactionsArgs, originator string) (*wdk.ListTransactionsResult, error)
-}
-
-// resumeBRC105Payments inserts every payment a stop left between its prefix
-// claim and its insertion, under one deadline. A record is deleted only once
-// the wallet holds its transaction; any other outcome keeps it for the next
-// start.
-func (pg *PaymentGate) resumeBRC105Payments() {
-	names, err := pg.brc105.recovery.pending()
-	if err != nil {
-		pg.logger.Error("BRC-105 payments kept from before a stop could not be listed")
-		return
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), brc121RecordTimeout)
-	defer cancel()
-	kept := 0
-	for _, name := range names {
-		if err := pg.resumeBRC105Payment(ctx, name); err != nil {
-			kept++
-		}
-	}
-	if kept > 0 {
-		pg.logger.Error("BRC-105 payments kept from before a stop were not inserted; they stay for the next start", "count", kept)
-	}
-}
-
-func (pg *PaymentGate) resumeBRC105Payment(ctx context.Context, name string) error {
-	rec, err := pg.brc105.recovery.read(name)
-	if err != nil {
-		return err
-	}
-	if pg.brc105WalletHolds(ctx, rec.TxID) {
-		pg.brc105.recovery.remove(name)
-		return nil
-	}
-	if err := anvilwallet.InternalizeSealedEarnings(ctx, pg.brc105.wallet, rec.BEEF, rec.OutputIndex, rec.Derivation,
-		"Payment for request", nil, "paymentMiddleware"); err != nil {
-		return err
-	}
-	pg.brc105.recovery.remove(name)
-	return nil
 }
