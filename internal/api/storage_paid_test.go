@@ -5,6 +5,8 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -263,3 +265,54 @@ func TestStoragePriceZeroServesWithoutPayment(t *testing.T) {
 		t.Fatal("/cdn served different bytes")
 	}
 }
+
+// The operator is never charged on a storage route, whatever the price: the
+// operator identity over BRC-31 uploads and renews free with no 402 and no
+// payment, and the admin token's upload route is free too. The customer
+// price at this rate is the whole supply's worth, so a charge would show.
+func TestOperatorNeverChargedOnStorageRoutes(t *testing.T) {
+	f := newPaidStorageFixture(t, 2_100_000_000_000_000)
+	f.srv.authToken = "token"
+	data := randomBytes(t, 4096)
+	if price := quotedPrice(t, f, int64(len(data)), 43200); price <= 1_000_000_000 {
+		t.Fatalf("customer quote = %d, want a price that would show", price)
+	}
+	capture := &brc105CaptureTransport{base: f.client.Transport}
+	operatorFetch := authhttp.New(f.operator, authhttp.WithHttpClient(&http.Client{Transport: capture}), authhttp.WithoutLogging())
+	up, err := sdkstorage.NewUploader(sdkstorage.UploaderConfig{StorageURL: "https://storage.invalid", Wallet: f.operator},
+		sdkstorage.WithAuthFetcher(operatorFetch), sdkstorage.WithUploaderClient(f.client))
+	if err != nil {
+		t.Fatal(err)
+	}
+	published, err := up.PublishFile(context.Background(), sdkstorage.UploadableFile{Data: data, Type: "application/octet-stream"}, 43200)
+	if err != nil || !published.Published {
+		t.Fatalf("operator PublishFile = %+v, %v", published, err)
+	}
+	renewed, err := up.RenewFile(context.Background(), published.UhrpURL, 43200)
+	if err != nil || renewed.Status != "success" || renewed.Amount != 0 || renewed.NewExpiryTime != renewed.PrevExpiryTime+43200*60 {
+		t.Fatalf("operator RenewFile = %+v, %v", renewed, err)
+	}
+	if len(capture.challenge()) != 0 || capture.payment() != "" || len(f.wallet.internalized()) != 0 {
+		t.Fatalf("operator saw a challenge %v, paid %q, internalized %v", capture.challenge(), capture.payment(), f.wallet.internalized())
+	}
+	tokenData := randomBytes(t, 4096)
+	tokenHash := sha256.Sum256(tokenData)
+	token := tokenAdminRequest(f.srv, http.MethodPost, "/admin/storage/upload", "token",
+		`{"fileSize":4096,"retentionPeriod":43200,"sha256":"`+hex.EncodeToString(tokenHash[:])+`"}`)
+	var issued struct {
+		Status    string `json:"status"`
+		Amount    *int64 `json:"amount"`
+		UploadURL string `json:"uploadURL"`
+	}
+	if err := decodeLoose(token.Body.Bytes(), &issued); token.Code != http.StatusOK || err != nil || issued.Amount == nil || *issued.Amount != 0 || issued.UploadURL == "" {
+		t.Fatalf("token upload = %d %s (%v)", token.Code, token.Body.String(), err)
+	}
+	if put := storageDirectPut(t, f, issued.UploadURL, tokenData); put.Code != http.StatusOK {
+		t.Fatalf("token-issued PUT = %d %s", put.Code, put.Body.String())
+	}
+	if paid := f.wallet.internalized(); len(paid) != 0 {
+		t.Fatalf("operator routes internalized %v", paid)
+	}
+}
+
+func decodeLoose(raw []byte, into any) error { return json.Unmarshal(raw, into) }
