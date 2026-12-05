@@ -247,6 +247,20 @@ func (s *brc105PrefixStore) check(prefix, identity string) error {
 	return err
 }
 
+// claimedBy reports whether prefix is held by txid for identity: the claim an
+// earlier attempt of the same payment left in place because its insertion did
+// not complete. Such a retry keeps that claim instead of making one.
+func (s *brc105PrefixStore) claimedBy(prefix, identity, txid string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.claimedByLocked(prefix, identity, txid)
+}
+
+func (s *brc105PrefixStore) claimedByLocked(prefix, identity, txid string) bool {
+	entry, ok := s.entries[prefix]
+	return ok && entry.used && txid != "" && entry.txid == txid && identity != "" && entry.identity == identity
+}
+
 func (s *brc105PrefixStore) claimableLocked(prefix, identity string) (brc105PrefixEntry, error) {
 	entry, ok := s.entries[prefix]
 	switch {

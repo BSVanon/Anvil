@@ -146,6 +146,34 @@ func (s *brc105RecoveryStore) remove(name string) {
 	}
 }
 
+// recordsOf lists the pending records of txid (save names them txid-nonce).
+func (s *brc105RecoveryStore) recordsOf(txid string) []string {
+	names, err := s.pending()
+	if err != nil {
+		return nil
+	}
+	var of []string
+	for _, name := range names {
+		if strings.HasPrefix(name, txid+"-") {
+			of = append(of, name)
+		}
+	}
+	return of
+}
+
+// hasTxID reports whether a record of txid is pending: an earlier attempt's
+// insertion did not complete, and this node answered retry-the-same-transaction.
+func (s *brc105RecoveryStore) hasTxID(txid string) bool { return len(s.recordsOf(txid)) > 0 }
+
+// removeTxID deletes every record of txid once the payment's outcome is
+// known for good (inserted, or refused by the wallet): this attempt's and any
+// an earlier attempt kept when its insertion did not complete.
+func (s *brc105RecoveryStore) removeTxID(txid string) {
+	for _, name := range s.recordsOf(txid) {
+		s.remove(name)
+	}
+}
+
 func (s *brc105RecoveryStore) close() {
 	s.mu.Lock()
 	s.closed = true
@@ -182,11 +210,12 @@ func (s *brc105RecoveryStore) read(name string) (brc105RecoveryRecord, error) {
 }
 
 // keepBRC105Payment seals the signing tuple and records the payment durably
-// before its prefix is claimed, and only for a prefix the claim would accept.
-// It answers the request itself when it refuses.
-func (pg *PaymentGate) keepBRC105Payment(w http.ResponseWriter, r *http.Request, prefix, identityTag string,
+// before its prefix is claimed, and only for a prefix the claim would accept
+// (a retry already holds its claim). It answers the request itself when it
+// refuses.
+func (pg *PaymentGate) keepBRC105Payment(w http.ResponseWriter, r *http.Request, prefix, identityTag string, retry bool,
 	rec brc105RecoveryRecord, derivation anvilwallet.EarningsDerivation) (string, string, bool) {
-	if err := pg.brc105.prefixes.check(prefix, identityTag); err != nil {
+	if err := pg.brc105.prefixes.check(prefix, identityTag); err != nil && !retry {
 		writeBRC105ClaimRefusal(w, err)
 		return "", "", false
 	}
@@ -246,12 +275,9 @@ func (pg *PaymentGate) resumeBRC105Payment(ctx context.Context, name string) err
 	if err != nil {
 		return err
 	}
-	if holder, ok := pg.brc105.wallet.(brc105TxHolder); ok {
-		res, err := holder.ListTransactions(ctx, wdk.ListTransactionsArgs{TxIDs: []string{rec.TxID}, Limit: 1}, brc121Originator)
-		if err == nil && res != nil && (res.TotalTransactions > 0 || len(res.Transactions) > 0) {
-			pg.brc105.recovery.remove(name)
-			return nil
-		}
+	if pg.brc105WalletHolds(ctx, rec.TxID) {
+		pg.brc105.recovery.remove(name)
+		return nil
 	}
 	if err := anvilwallet.InternalizeSealedEarnings(ctx, pg.brc105.wallet, rec.BEEF, rec.OutputIndex, rec.Derivation,
 		"Payment for request", nil, "paymentMiddleware"); err != nil {

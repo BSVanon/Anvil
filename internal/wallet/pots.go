@@ -169,10 +169,15 @@ func internalizeBasketOutput(
 		return err
 	}
 	if result == nil || !result.Accepted {
-		return errors.New("the wallet did not accept the basket output")
+		return ErrBasketOutputRefused
 	}
 	return nil
 }
+
+// ErrBasketOutputRefused is the wallet's own answer that it will not take the
+// output: a conclusive refusal of the payment, unlike a storage or deadline
+// error, after which the same insertion can succeed.
+var ErrBasketOutputRefused = errors.New("the wallet did not accept the basket output")
 
 // InternalizeSealedEarnings records output outputIndex of beef in the earnings
 // basket with signing instructions SealEarningsDerivation already sealed, so a

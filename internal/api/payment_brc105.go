@@ -258,21 +258,33 @@ func (pg *PaymentGate) serveBRC105(w http.ResponseWriter, r *http.Request, next 
 		writeCodedError(w, http.StatusBadRequest, "ERR_PAYMENT_FAILED", "The BRC-105 transaction could not be normalized.")
 		return
 	}
+	// A retry of a transaction whose earlier attempt answered 503 (this node
+	// still holds its claim and its record) keeps that claim and inserts again.
+	retry := pg.brc105.prefixes.claimedBy(payment.DerivationPrefix, identityTag, txid.String()) &&
+		pg.brc105.recovery.hasTxID(txid.String())
 	// Keep what insertion needs durably before the prefix is consumed; a stop
 	// before insertion leaves the record for the next start
-	// (payment_brc105_recovery.go). Every outcome seen here removes it.
-	kept, sealed, ok := pg.keepBRC105Payment(w, r, payment.DerivationPrefix, identityTag,
+	// (payment_brc105_recovery.go), and so does an insertion that did not
+	// complete (payment_brc105_insert.go). Every other outcome removes it.
+	kept, sealed, ok := pg.keepBRC105Payment(w, r, payment.DerivationPrefix, identityTag, retry,
 		brc105RecoveryRecord{TxID: txid.String(), BEEF: atomicBEEF, OutputIndex: 0},
 		anvilwallet.EarningsDerivation{Protocol: brc121Protocol, KeyID: payment.DerivationPrefix + " " + payment.DerivationSuffix, Counterparty: identityHex})
 	if !ok {
 		return
 	}
-	defer pg.brc105.recovery.remove(kept)
-	if err := pg.brc105.prefixes.claim(payment.DerivationPrefix, identityTag, txid.String()); err != nil {
-		writeBRC105ClaimRefusal(w, err)
-		return
+	keepRecord := false
+	defer func() {
+		if !keepRecord {
+			pg.brc105.recovery.remove(kept)
+		}
+	}()
+	if !retry {
+		if err := pg.brc105.prefixes.claim(payment.DerivationPrefix, identityTag, txid.String()); err != nil {
+			writeBRC105ClaimRefusal(w, err)
+			return
+		}
 	}
-	claimFinished := false
+	claimFinished := retry // a kept claim is released only if the wallet refuses the payment
 	releaseAttempted := false
 	releaseClaim := func() bool {
 		if claimFinished {
@@ -314,20 +326,27 @@ func (pg *PaymentGate) serveBRC105(w http.ResponseWriter, r *http.Request, next 
 			pg.finishDirectReplay(txid, false)
 		}
 	}()
-	walletErr := anvilwallet.InternalizeSealedEarnings(r.Context(), pg.brc105.wallet, atomicBEEF, 0, sealed,
-		"Payment for request", nil, "paymentMiddleware")
-	if walletErr != nil {
+	switch pg.insertBRC105Payment(r.Context(), txid.String(), atomicBEEF, sealed, retry) {
+	case brc105Refused:
 		pg.finishDirectReplay(txid, false)
 		replayFinished = true
+		pg.brc105.recovery.removeTxID(txid.String())
+		claimFinished = false // a refused payment frees its prefix, even on a retry
 		if !releaseClaim() {
 			writeCodedError(w, http.StatusServiceUnavailable, "ERR_PAYMENT_RECORDING", "The payment claim could not be released.")
 			return
 		}
 		writeCodedError(w, http.StatusBadRequest, "ERR_PAYMENT_FAILED", "The node wallet did not accept the BRC-105 payment.")
 		return
+	case brc105Uncertain:
+		pg.finishDirectReplay(txid, false)
+		replayFinished = true
+		claimFinished, keepRecord = true, true // the same transaction retries, or the next start resumes
+		writeBRC105InsertionUncertain(w)
+		return
 	}
 	claimFinished = true
-	pg.brc105.recovery.remove(kept)
+	pg.brc105.recovery.removeTxID(txid.String())
 	pg.finishDirectReplay(txid, true)
 	replayFinished = true
 	paidInt := int(paid)
@@ -349,42 +368,4 @@ func (pg *PaymentGate) brc105IdentityTag(ctx context.Context, identity *ec.Publi
 		return "", errors.New("wallet could not bind the payment identity")
 	}
 	return hex.EncodeToString(result.HMAC[:]), nil
-}
-
-func brc105Receipt(txid string, paid int, payees []Payee) *X402Receipt {
-	receipt := &X402Receipt{TxID: txid, Satoshis: paid, outputs: make(map[string]uint64), totals: make(map[string]uint64)}
-	for _, payee := range payees {
-		script, err := hex.DecodeString(payee.LockingScriptHex)
-		if err != nil {
-			continue
-		}
-		receipt.outputs[string(script)] = uint64(paid)
-		receipt.totals[string(script)] = uint64(paid)
-	}
-	return receipt
-}
-
-type brc105ResponseCapture struct {
-	header http.Header
-	status int
-	body   bytes.Buffer
-}
-
-func newBRC105ResponseCapture() *brc105ResponseCapture {
-	return &brc105ResponseCapture{header: make(http.Header)}
-}
-
-func (w *brc105ResponseCapture) Header() http.Header { return w.header }
-
-func (w *brc105ResponseCapture) WriteHeader(status int) {
-	if w.status == 0 {
-		w.status = status
-	}
-}
-
-func (w *brc105ResponseCapture) Write(p []byte) (int, error) {
-	if w.status == 0 {
-		w.status = http.StatusOK
-	}
-	return w.body.Write(p)
 }

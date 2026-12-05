@@ -149,7 +149,7 @@ func TestBRC105PrefixIsBoundToChallengeIdentity(t *testing.T) {
 	base := wallet.NewTestWallet(t, serverKey)
 	node := &brc105ScriptedWallet{Interface: base, settle: func(call int, _ wallet.InternalizeActionArgs) (*wallet.InternalizeActionResult, error) {
 		if call == 1 {
-			return nil, errors.New("injected wallet refusal")
+			return brc105RefusedInsertion()
 		}
 		return &wallet.InternalizeActionResult{Accepted: true}, nil
 	}}
@@ -240,7 +240,7 @@ func TestBRC105FailedClaimWriteDoesNotReachWalletAndCanRetry(t *testing.T) {
 	base := wallet.NewTestWallet(t, serverKey)
 	node := &brc105ScriptedWallet{Interface: base, settle: func(call int, _ wallet.InternalizeActionArgs) (*wallet.InternalizeActionResult, error) {
 		if call == 1 {
-			return nil, errors.New("injected wallet refusal")
+			return brc105RefusedInsertion()
 		}
 		return &wallet.InternalizeActionResult{Accepted: true}, nil
 	}}
@@ -279,7 +279,7 @@ func TestBRC105WalletRefusalReleaseSurvivesRestart(t *testing.T) {
 	base := wallet.NewTestWallet(t, serverKey)
 	node := &brc105ScriptedWallet{Interface: base, settle: func(call int, _ wallet.InternalizeActionArgs) (*wallet.InternalizeActionResult, error) {
 		if call == 1 {
-			return nil, errors.New("injected wallet refusal")
+			return brc105RefusedInsertion()
 		}
 		return &wallet.InternalizeActionResult{Accepted: true}, nil
 	}}

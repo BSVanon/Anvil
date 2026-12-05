@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -127,7 +126,7 @@ func TestRelayInvalidPaymentReleasesReservedHostSlot(t *testing.T) {
 	_, serverIdentity, base := newKeyWallet(t)
 	node := &brc105ScriptedWallet{Interface: base, settle: func(call int, _ wallet.InternalizeActionArgs) (*wallet.InternalizeActionResult, error) {
 		if call == 1 {
-			return nil, errors.New("injected payment refusal")
+			return brc105RefusedInsertion()
 		}
 		return &wallet.InternalizeActionResult{Accepted: true}, nil
 	}}
