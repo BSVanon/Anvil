@@ -54,8 +54,15 @@ func wireMessagingPrivacy(cfg *config.Config, v3Eng *engine.Engine, overlayDir *
 		Home:                       home,
 		ForwardCopyTTLSeconds:      cfg.Messaging.ForwardCopyTTLSeconds,
 		OperatorReadsAllBoxes:      cfg.Messaging.OperatorReadsAllBoxes,
-		BackupHomeNewOwnersPerHour: cfg.Messaging.BackupHomeNewOwnersPerHour,
+		BackupHomeNewOwnersPerHour: backupHomeNewOwnerLimit(cfg),
 	}
+}
+
+func backupHomeNewOwnerLimit(cfg *config.Config) int {
+	if len(cfg.Mesh.AllowedPeers) > 0 {
+		return 0
+	}
+	return cfg.Messaging.BackupHomeNewOwnersPerHour
 }
 
 // buildMessagingPolicy constructs the shared API/gossip policy without starting
@@ -120,7 +127,7 @@ func applyGossipMessagingPolicy(gossipMgr *anvilgossip.Manager, cfg *config.Conf
 		PrivateHomes:               policy.PrivateHomes,
 		TargetedHomes:              len(cfg.Mesh.AllowedPeers) == 0,
 		BackupHomePeers:            cfg.Messaging.BackupHomePeers,
-		BackupHomeNewOwnersPerHour: cfg.Messaging.BackupHomeNewOwnersPerHour,
+		BackupHomeNewOwnersPerHour: backupHomeNewOwnerLimit(cfg),
 	})
 	policy.PrivateHomeCompatible = gossipMgr.CanApplyPrivateHomeClaim
 	policy.PrivateHomeRestricted = gossipMgr.RestrictedBackupHomes

@@ -12,7 +12,8 @@ import (
 // Capability queues (internal/capbox): a box an owner creates on this node
 // that anyone holding its secret can send to without logging in. A send lands
 // in the owner's messagebox here, so list, acknowledge, SSE and TTL apply as
-// for any message. Sends are never forwarded or gossiped.
+// for any message. Sends are never gossiped; they are copied only to the
+// owner's other named homes.
 //
 // Routes:
 //

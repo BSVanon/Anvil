@@ -48,9 +48,16 @@ func (s *Store) DeleteFeed(owner, id string) error {
 	batch.Delete(ownerKey(rec.Owner, rec.ID))
 	batch.Delete(suspendBoxKey(rec.ID))
 	batch.Put(tombstoneKey(id), []byte(owner))
+	version := rec.HomeVersion + 1
+	floor := mergeStoredHomeFloor(storedHomeFloor(rec.HomeFloor), s.currentHomeFloor(owner))
+	if err := putHomeDelete(batch, homeDeleteRecord{Owner: owner, ID: id, Kind: KindFeed, Version: version,
+		CreatedAt: rec.CreatedAt, HomeFloor: homeFloorPointer(floor)}); err != nil {
+		return err
+	}
 	if err := s.commitFeedBatch(fs, batch, -rec.Feed.Bytes, false); err != nil {
 		return err
 	}
+	s.emitHomeDelete(owner, id, KindFeed, version, rec.CreatedAt, floor)
 	fs.hub.notify(id)
 	if s.testAfterFeedDeleteMark != nil {
 		if err := s.testAfterFeedDeleteMark(); err != nil {
@@ -62,7 +69,9 @@ func (s *Store) DeleteFeed(owner, id string) error {
 
 // finishDelete is step 2. Callers hold the owner lock.
 func (s *Store) finishDelete(id string) error {
-	for _, prefix := range []string{prefixFeedMember + id + "/", prefixFeedIndex + id + "/", prefixFeedPost + id + "/"} {
+	for _, prefix := range []string{
+		prefixFeedMember + id + "/", prefixFeedIndex + id + "/", prefixFeedPost + id + "/", prefixHomePostDelete + id + "/",
+	} {
 		if err := s.purgePrefix([]byte(prefix)); err != nil {
 			return err
 		}

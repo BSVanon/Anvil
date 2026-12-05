@@ -222,3 +222,15 @@ func TestWireMessagingPrivacyPassesThroughConfigPointers(t *testing.T) {
 		t.Fatalf("OperatorReadsAllBoxes pointer not passed through verbatim")
 	}
 }
+
+func TestWireMessagingPrivacyNewOwnerAllowanceOnlyOnOpenMesh(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.Messaging.BackupHomeNewOwnersPerHour = 20
+	if got := wireMessagingPrivacy(cfg, nil, nil).BackupHomeNewOwnersPerHour; got != 20 {
+		t.Fatalf("open-mesh allowance = %d, want 20", got)
+	}
+	cfg.Mesh.AllowedPeers = []string{"02aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}
+	if got := wireMessagingPrivacy(cfg, nil, nil).BackupHomeNewOwnersPerHour; got != 0 {
+		t.Fatalf("closed-mesh allowance = %d, want disabled", got)
+	}
+}

@@ -49,6 +49,9 @@ func (rt *nodeRuntime) wireAPI() {
 	}
 	trafficConfig := rt.wireTraffic()
 	queues := rt.openQueues()
+	if gossipMgr != nil {
+		gossipMgr.SetCapboxStore(queues)
+	}
 	pushHub := rt.openPush()
 	storageStore, storageOptions := rt.openStorage()
 	ohttpGateway, err := rt.openOHTTP()

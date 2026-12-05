@@ -13,8 +13,8 @@ import (
 //
 // Privacy boundary, in addition to the box rules in capbox.go:
 //
-//   - a post is never read beyond its size and UTF-8 check, never gossiped
-//     and never forwarded: this package has no mesh dependency;
+//   - a post is never read beyond its size and UTF-8 check and is never
+//     gossiped publicly; an opaque copy may go only to the owner's named homes;
 //   - a reader's answer carries no member information; the owner alone maps a
 //     member ID to a person, and the node stores no reader identity or
 //     address;
@@ -201,10 +201,15 @@ func (s *Store) CreateFeed(owner string, opts FeedCreateOptions) (FeedView, erro
 	if err != nil {
 		return FeedView{}, err
 	}
-	if countKind(held, KindFeed) >= fs.opts.MaxFeedsPerOwner {
+	pending, err := s.countPendingHomeDeletes(owner, KindFeed)
+	if err != nil {
+		return FeedView{}, err
+	}
+	if countKind(held, KindFeed)+pending >= fs.opts.MaxFeedsPerOwner {
 		return FeedView{}, ErrFeedLimit
 	}
-	rec := &record{Kind: KindFeed, Owner: owner, CreatedAt: s.now(), Feed: meta}
+	rec := &record{Kind: KindFeed, Owner: owner, CreatedAt: s.now(), HomeVersion: 1,
+		HomeFloor: homeFloorPointer(s.currentHomeFloor(owner)), Feed: meta}
 	for {
 		id, err := newID()
 		if err != nil {
@@ -220,6 +225,7 @@ func (s *Store) CreateFeed(owner string, opts FeedCreateOptions) (FeedView, erro
 	if err := s.putRecord(rec); err != nil {
 		return FeedView{}, err
 	}
+	s.emitHomeSetup(rec)
 	return s.feedView(rec), nil
 }
 

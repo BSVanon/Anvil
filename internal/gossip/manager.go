@@ -14,6 +14,7 @@ import (
 	"github.com/bsv-blockchain/go-sdk/wallet"
 
 	"github.com/BSVanon/Anvil/internal/bond"
+	"github.com/BSVanon/Anvil/internal/capbox"
 	"github.com/BSVanon/Anvil/internal/envelope"
 	"github.com/BSVanon/Anvil/internal/messaging"
 )
@@ -45,7 +46,6 @@ func cfgMaxPeers(v int) int {
 // Each connected mesh peer is an authenticated session via auth.Peer.
 // The auth layer handles identity verification and transport;
 // this manager handles message routing and topic-scoped forwarding.
-//
 // This is the Go port of relay-federation's data-relay.js, using
 // canonical go-sdk auth.Peer instead of bespoke WebSocket handshake.
 type Manager struct {
@@ -117,7 +117,6 @@ type Manager struct {
 	ratePerSec    float64
 	rateBurst     int
 
-	// slash tracking
 	slashTracker         *slashTracker
 	slashWarningsDropped atomic.Int64
 
@@ -137,6 +136,7 @@ type Manager struct {
 
 	// Point-to-point messaging (BRC-33)
 	msgStore    *messaging.Store // nil = messaging forwarding disabled
+	capboxStore *capbox.Store    // nil = queue/feed named-home copies disabled
 	identityKey *ec.PrivateKey   // node identity key for signing messages
 
 	// onACMEChallengeHook receives a decoded MsgACMEChallenge (the
@@ -159,6 +159,7 @@ type Manager struct {
 	homeWorkerMu       sync.Mutex
 	homeWorkers        map[string]*homeCatchUpWorker
 	homeWorkerWG       sync.WaitGroup
+	homeCopyAck        homeCopyAckState
 	lifecycleCtx       context.Context
 	lifecycleCancel    context.CancelFunc
 	stopOnce           sync.Once
@@ -256,15 +257,15 @@ type MeshPeer struct {
 	// bondChecked and admitted are guarded by Manager.mu. admitted is the
 	// application gate: identity binding, duplicate selection, allowlist, and
 	// bond verification have all succeeded for this exact socket.
-	bondChecked               bool
-	admitted                  bool
-	closed                    bool
-	closeReason               string
-	privateHomeVersion        int
-	privateHomeCatchUpStarted bool
-	appliedHomeClaims         map[string]int64
-	appliedHomeFloors         map[string]envelope.EgressFloor
-	admissionMu               sync.Mutex
+	bondChecked                                      bool
+	admitted                                         bool
+	closed                                           bool
+	closeReason                                      string
+	privateHomeVersion                               int
+	privateHomeCatchUpStarted, privateHomeStatusOwed bool // status owed: see homeCopyTargets
+	appliedHomeClaims                                map[string]int64
+	appliedHomeFloors                                map[string]envelope.EgressFloor
+	admissionMu                                      sync.Mutex
 }
 
 // ManagerConfig holds configuration for the gossip manager.

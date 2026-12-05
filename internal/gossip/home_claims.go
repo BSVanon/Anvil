@@ -20,6 +20,7 @@ const (
 	MsgHomeStatus MessageType = "home_status"
 
 	privateHomeProtocolVersion = 1
+	privateHomeCopyAckVersion  = 2
 	maxHomeRecords             = 200
 	maxHomeClaimPayload        = 256 << 10
 	maxHomeStatusPayload       = 64 << 10
@@ -209,11 +210,14 @@ func (m *Manager) onHomeStatus(sender string, raw json.RawMessage) error {
 	m.mu.Lock()
 	peer, ok := m.peers[sender]
 	admitted := ok && admittedPrimaryLocked(sender, peer)
-	firstStatus := admitted && peer.privateHomeVersion == 0 && !peer.privateHomeCatchUpStarted
+	handshake := admitted && peer.privateHomeVersion == 0
+	firstStatus := handshake && !peer.privateHomeCatchUpStarted
+	statusOwed := handshake && peer.privateHomeStatusOwed // see homeCopyTargets
 	if admitted {
 		if status.Version > peer.privateHomeVersion {
 			peer.privateHomeVersion = status.Version
 		}
+		peer.privateHomeStatusOwed = false
 	}
 	members := make([]string, 0, len(status.Applied))
 	if admitted {
@@ -252,9 +256,9 @@ func (m *Manager) onHomeStatus(sender string, raw json.RawMessage) error {
 		}
 		m.mu.Unlock()
 	}
-	if firstStatus {
+	if firstStatus || statusOwed {
 		if target, found := m.targetForIdentity(sender); found {
-			m.startHomeCatchUp(target)
+			m.followUpHomeCatchUp(target)
 		}
 	}
 	return nil
@@ -319,10 +323,17 @@ func (m *Manager) onPrivateHomeRecordChanged(member string, issuedAt int64) {
 	}
 	m.mu.Unlock()
 	policy := m.messagingPolicySnapshot()
+	var currentHomes []string
 	if policy.PrivateHomes != nil {
 		if route, err := policy.PrivateHomes.RoutingHomesWithFloor(member); err == nil && containsHome(route.Homes, m.ownIdentity()) {
 			m.markHomeOwed(member, route.Homes, route.EgressFloor)
+			if issuedAt != 0 {
+				currentHomes = route.Homes
+			}
 		}
+	}
+	if m.capboxStore != nil {
+		_ = m.capboxStore.ReconcileHomeSetupDeletes(member, currentHomes, []string{m.ownIdentity()})
 	}
 }
 

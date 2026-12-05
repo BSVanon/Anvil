@@ -146,14 +146,18 @@ If `anvil topic prune` is interrupted, run it again before adding the topic back
 |---|---|---|---|
 | `messaging.backup_homes` | `true` | restart | Accepts owner-signed home sets on an open mesh. Records and copies go only to the one to three named homes. |
 | `messaging.backup_home_peers` | `32` | restart | Maximum simultaneous on-demand connections used for co-home catch-up. Valid range: `1` through `1024`; ordinary mesh connections do not consume this allowance, and claims are not refused when every slot is busy. |
-| `messaging.backup_home_new_owners_per_hour` | `20` | restart | Maximum new backup-home owner identities accepted per client address in a rolling hour. Valid range: `1` through `10000`; existing owners can still renew, move, or release a claim. |
+| `messaging.backup_home_new_owners_per_hour` | `20` | restart | Maximum new backup-home owner identities accepted per client address in a rolling hour on an open mesh. Valid range: `1` through `10000`; existing owners can still renew, move, or release a claim. Closed meshes do not apply this address allowance. |
 | `messaging.private_homes` | `false` | restart | Keeps the existing closed-mesh home-set behavior and requires non-empty `mesh.allowed_peers`. |
 
 An owner advertises every home through its own `tm_messagebox` records. A
 sender tries one advertised home and moves to the next on connection or send
 failure; it does not need to send to every home. The receiving home copies the
 message to the other named homes, and reconnect anti-entropy catches up missed
-messages, acknowledgements, and revocations under the owner's normal quotas.
+messages, acknowledgements, queue/feed setup, feed posts, deletions and
+revocations under the owner's normal quotas. Queue message IDs and feed post IDs
+stay the same at every home. Setup versions prevent stale changes from undoing a
+newer rotation, revocation or delete; only secret hashes travel, and operator
+suspension remains local to each node.
 
 Open-mesh home records are targeted, not gossiped: an unnamed third node gets
 neither the record nor a message copy. On a closed mesh, data that entered

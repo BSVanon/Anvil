@@ -23,13 +23,20 @@ func (m *Manager) initializeBackupHomePeers(store *messaging.PrivateHomeStore) {
 	m.backupHomePeers = make(map[string]struct{})
 	m.homePeerMu.Unlock()
 	if store != nil {
-		records, _ := store.Records()
-		for _, record := range records {
-			route, _ := store.RoutingHomesWithFloor(record.Member)
+		_ = store.ForEachRoutingHomeRoute(func(owner string, route messaging.PrivateHomeRoute) error {
 			if containsHome(route.Homes, m.ownIdentity()) {
-				m.markHomeOwed(record.Member, route.Homes, route.EgressFloor)
+				m.markHomeOwed(owner, route.Homes, route.EgressFloor)
 			}
-		}
+			return nil
+		})
+	}
+	if m.msgStore != nil {
+		_ = m.msgStore.ForEachProtectedAcknowledgementRoute(func(owner string, route messaging.AcknowledgementRoute) error {
+			if containsHome(route.Homes, m.ownIdentity()) {
+				m.markHomeOwed(owner, route.Homes, route.EgressFloor)
+			}
+			return nil
+		})
 	}
 	m.refreshBackupHomePeers()
 }
@@ -116,6 +123,33 @@ func (m *Manager) clearHomeOwed(peer string) {
 		m.homeHeldUntil[peer] = now.Add(backupHomeHoldPeriod)
 	} else {
 		delete(m.backupHomePeers, peer)
+	}
+	m.homePeerMu.Unlock()
+	m.refreshBackupHomePeers()
+}
+
+func (m *Manager) clearHomeOwnerOwed(owner, peer string) {
+	owner, peer = strings.ToLower(owner), strings.ToLower(peer)
+	m.homeCopyAck.mu.Lock()
+	if pending := m.homeCopyAck.peers[peer]; pending != nil {
+		if pending.overflow {
+			m.homeCopyAck.mu.Unlock()
+			return
+		}
+		for _, debt := range pending.items {
+			if debt.owner == owner {
+				m.homeCopyAck.mu.Unlock()
+				return
+			}
+		}
+	}
+	m.homeCopyAck.mu.Unlock()
+	m.homePeerMu.Lock()
+	if owed := m.homeOwed[owner]; owed != nil {
+		delete(owed, peer)
+		if len(owed) == 0 {
+			delete(m.homeOwed, owner)
+		}
 	}
 	m.homePeerMu.Unlock()
 	m.refreshBackupHomePeers()

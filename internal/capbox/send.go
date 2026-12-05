@@ -156,6 +156,7 @@ func (s *Store) Send(req SendRequest) (Receipt, error) {
 	if hook := s.arrival.Load(); hook != nil && *hook != nil {
 		(*hook)(rec.ID, rec.Owner)
 	}
+	s.emitHome(HomeEvent{Owner: rec.Owner, QueueMessageID: id})
 	return Receipt{MessageID: id}, nil
 }
 

@@ -1,6 +1,7 @@
 package messaging
 
 import (
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"strings"
@@ -64,6 +65,26 @@ func (s *Store) DeliverHomeMessageCopy(copy HomeMessageCopy) (bool, error) {
 	if err := ValidateForwardMessage(&copy.Message); err != nil {
 		return false, err
 	}
+	return s.deliverValidatedHomeMessageCopy(copy)
+}
+
+// DeliverHomeQueueCopy admits the queue:<id> sender form used only by the
+// authenticated named-home queue_data family.
+func (s *Store) DeliverHomeQueueCopy(copy HomeMessageCopy) (bool, error) {
+	const queuePrefix = "queue:"
+	queueID := strings.TrimPrefix(copy.Sender, queuePrefix)
+	decoded, err := hex.DecodeString(queueID)
+	if !strings.HasPrefix(copy.Sender, queuePrefix) || len(decoded) != 16 || err != nil ||
+		queueID != strings.ToLower(queueID) || ValidateClientMessageID(copy.MessageID) != nil {
+		return false, ErrInvalidSender
+	}
+	if err := validateMessage(&copy.Message, false); err != nil {
+		return false, err
+	}
+	return s.deliverValidatedHomeMessageCopy(copy)
+}
+
+func (s *Store) deliverValidatedHomeMessageCopy(copy HomeMessageCopy) (bool, error) {
 	copy.Sender = strings.ToLower(copy.Sender)
 	copy.Recipient = strings.ToLower(copy.Recipient)
 	if copy.AttestedBy == "" {

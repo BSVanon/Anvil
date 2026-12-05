@@ -99,6 +99,8 @@ func (m *Manager) handleMessage(senderPKHex string, senderPK *ec.PublicKey, payl
 		return m.onHomeStatus(senderPKHex, msg.Data)
 	case MsgHomeCopy:
 		return m.onHomeCopy(senderPKHex, msg.Data)
+	case MsgHomeCopyAck:
+		return m.onHomeCopyAck(senderPKHex, msg.Data)
 	default:
 		m.logger.Debug("unknown mesh message type", "type", msg.Type)
 	}

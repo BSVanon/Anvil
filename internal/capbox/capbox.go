@@ -187,19 +187,21 @@ type secretEntry struct {
 // record is a box as stored. Kind selects which fields apply; a later kind
 // adds fields of its own. Mode is a queue field.
 type record struct {
-	ID             string        `json:"id"`
-	Kind           string        `json:"kind"`
-	Owner          string        `json:"owner"`
-	Mode           string        `json:"mode,omitempty"`
-	MessageBox     string        `json:"message_box,omitempty"`
-	CreatedAt      int64         `json:"created_at"`
-	ExpiresAt      int64         `json:"expires_at,omitempty"`
-	RevokedAt      int64         `json:"revoked_at,omitempty"`
-	Secrets        []secretEntry `json:"secrets"`
-	RatePerMinute  int           `json:"rate_per_minute"`
-	MaxMessages    int           `json:"max_messages"`
-	MaxBytes       int64         `json:"max_bytes"`
-	SecureFirstUse bool          `json:"secure_first_use,omitempty"`
+	ID             string           `json:"id"`
+	Kind           string           `json:"kind"`
+	Owner          string           `json:"owner"`
+	HomeVersion    uint64           `json:"home_version,omitempty"`
+	HomeFloor      *homeEgressFloor `json:"home_floor,omitempty"`
+	Mode           string           `json:"mode,omitempty"`
+	MessageBox     string           `json:"message_box,omitempty"`
+	CreatedAt      int64            `json:"created_at"`
+	ExpiresAt      int64            `json:"expires_at,omitempty"`
+	RevokedAt      int64            `json:"revoked_at,omitempty"`
+	Secrets        []secretEntry    `json:"secrets"`
+	RatePerMinute  int              `json:"rate_per_minute"`
+	MaxMessages    int              `json:"max_messages"`
+	MaxBytes       int64            `json:"max_bytes"`
+	SecureFirstUse bool             `json:"secure_first_use,omitempty"`
 	// BoundKeyHash retains its round-one JSON name so an existing binding is
 	// never mistaken for an unbound queue. New values are HMAC-SHA-256 digests.
 	BoundKeyHash string `json:"bound_key_hash,omitempty"`

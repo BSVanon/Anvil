@@ -47,11 +47,15 @@ type Store struct {
 	bindingKeyPath string
 	bindingKeyMu   sync.Mutex
 	stripes        [ownerStripes]sync.Mutex
+	homeDeleteMu   sync.Mutex
 	limiter        *rateLimiter
 	pools          poolState
 	sink           atomic.Pointer[sinkHolder]
 	arrival        atomic.Pointer[func(queueID, owner string)] // see SetArrivalHook
-	feeds          atomic.Pointer[feedState]                   // nil until SetFeeds (feed.go)
+	homeHook       atomic.Pointer[func(HomeEvent)]
+	homeFloor      atomic.Pointer[homeFloorResolver]
+	feeds          atomic.Pointer[feedState] // nil until SetFeeds (feed.go)
+	postSeqSalt    uint64                    // this home's post-sequence component (feed_posts.go)
 	testAuthWork   func(authorizationWork)
 	// testAfterFeedDeleteMark, when set, runs after a feed delete's first
 	// batch; an error stops the delete there (feed_delete.go).
@@ -67,6 +71,10 @@ func Open(path string, opts Options) (*Store, error) {
 	s := &Store{db: db, opts: opts.normalized(), bindingKeyPath: path + bindingKeyFileSuffix}
 	s.limiter = newRateLimiter(s.opts.Now)
 	s.initPools()
+	if s.postSeqSalt, err = newPostSeqSalt(); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
 	if err := s.checkVersion(); err != nil {
 		_ = db.Close()
 		return nil, err
@@ -132,11 +140,24 @@ func (s *Store) putRecord(rec *record) error {
 }
 
 func (s *Store) deleteRecord(rec *record) error {
+	version := rec.HomeVersion + 1
+	if version == 1 {
+		version = 2
+	}
 	batch := new(leveldb.Batch)
 	batch.Delete(boxKey(rec.ID))
 	batch.Delete(ownerKey(rec.Owner, rec.ID))
 	batch.Delete(suspendBoxKey(rec.ID))
-	return s.db.Write(batch, nil)
+	floor := mergeStoredHomeFloor(storedHomeFloor(rec.HomeFloor), s.currentHomeFloor(rec.Owner))
+	if err := putHomeDelete(batch, homeDeleteRecord{Owner: rec.Owner, ID: rec.ID, Kind: rec.Kind, Version: version,
+		CreatedAt: rec.CreatedAt, HomeFloor: homeFloorPointer(floor)}); err != nil {
+		return err
+	}
+	if err := s.db.Write(batch, nil); err != nil {
+		return err
+	}
+	s.emitHomeDelete(rec.Owner, rec.ID, rec.Kind, version, rec.CreatedAt, floor)
+	return nil
 }
 
 // has reports whether key exists. A read error counts as present, so a

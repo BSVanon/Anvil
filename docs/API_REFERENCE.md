@@ -374,8 +374,8 @@ public-class home that will not receive the record or copies. A release response
 `{"status":"success","released":true}`. GET returns
 `{"status":"success","claim":RECORD,"homeStatus":{"CO_HOME":"connected|waiting"}}`
 or `404 ERR_NO_CLAIM`. `homeStatus` lists only the owner's other named homes;
-`connected` means an admitted socket is ready, while `waiting` means catch-up is
-owed and the fair on-demand connector has not yet established that socket. When certgate
+`connected` means an admitted socket is ready, while `waiting` means that home is
+not connected now. When certgate
 is configured, POST also requires a current admission and otherwise returns
 `403 ERR_CERTIFICATE_REQUIRED`. If its revocation watch cannot be retained,
 POST stores no claim and returns `503 ERR_CERTIFICATE_WATCH_UNAVAILABLE`. A connected named gateway that has not
@@ -384,12 +384,17 @@ homes are checked on reconnect and are not selected until they acknowledge the
 claim version.
 
 The owner signs one complete set of one to three node identity keys. On an open
-mesh the signed record, messages, acknowledgements, and reconnect catch-up go
-only to those named homes; they are never broadcast to a third node. A sender
-tries one home URL and moves to the next advertised URL on failure. Homes copy
-accepted message-box messages to one another with the same message ID, and an
-acknowledgement at any home clears the others. Copies and catch-up consume each
-home's normal sender, inbox, and node quotas.
+mesh the signed record, messages, acknowledgements, queue/feed setup, and
+reconnect catch-up go only to those named homes; they are never broadcast to a
+third node. A sender tries one home URL and moves to the next advertised URL on
+failure; the relay needs no special failover mode. Homes copy accepted
+message-box and queue messages with the same message ID, and an acknowledgement
+at any home clears the others. Feed posts keep the same post ID, and deleting a
+post at one home clears it at the others. Queue and feed setup uses monotonic
+versions so stale reconnect data cannot undo a rotation, revocation, member
+change, or delete. Setup copies contain secret hashes, never plaintext secrets,
+and do not copy operator suspension. Copies and catch-up consume each home's
+normal owner, sender, inbox, feed, and node quotas.
 
 `backup_homes` defaults to `true`; `backup_home_peers` defaults to 32 and accepts
 1–1024 simultaneous on-demand co-home connections. Ordinary admitted mesh
@@ -398,7 +403,9 @@ slots, and a claim is never rejected merely because all slots are occupied.
 `backup_home_new_owners_per_hour` defaults to 20 and accepts 1–10,000. It limits
 new owner identities per client address in a rolling hour; an over-limit request
 gets `429 ERR_BACKUP_HOME_NEW_OWNER_LIMIT` with `Retry-After`, while an existing
-owner may still renew, move, or release a claim. `private_homes` keeps its closed-mesh meaning and
+owner may still renew, move, or release a claim. This allowance applies only on
+an open mesh; a closed mesh relies on its peer admission policy.
+`private_homes` keeps its closed-mesh meaning and
 requires a non-empty `[mesh] allowed_peers`. The other defaults are
 `private_home_max_members = 10000` (valid range 1–1,000,000, or at most 10,000
 when certgate is configured) and

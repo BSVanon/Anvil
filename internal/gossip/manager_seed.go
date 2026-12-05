@@ -168,6 +168,7 @@ func (m *Manager) Stop() {
 	m.stopOnce.Do(func() {
 		m.lifecycleCancel()
 		m.cancelAllHomeCatchUp()
+		m.stopHomeCopyRetries()
 		m.mu.Lock()
 		unique := make(map[*MeshPeer]struct{}, len(m.peers))
 		peers := make([]*MeshPeer, 0, len(m.peers))

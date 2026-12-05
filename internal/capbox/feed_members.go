@@ -98,7 +98,8 @@ func (s *Store) IssueMember(owner, feed string) (memberID, secret string, err er
 	lock := s.ownerLock(owner)
 	lock.Lock()
 	defer lock.Unlock()
-	if _, err := s.ownedFeedActive(owner, feed); err != nil {
+	rec, err := s.ownedFeedActive(owner, feed)
+	if err != nil {
 		return "", "", err
 	}
 	if s.memberCount(feed) >= fs.opts.MaxMembersPerFeed {
@@ -127,9 +128,16 @@ func (s *Store) IssueMember(owner, feed string) (memberID, secret string, err er
 	batch := new(leveldb.Batch)
 	batch.Put(memberKey(feed, memberID), raw)
 	batch.Put(indexKey(feed, m.Secrets[0].Hash), []byte(memberID))
+	rec.HomeVersion++
+	recRaw, err := json.Marshal(rec)
+	if err != nil {
+		return "", "", err
+	}
+	batch.Put(boxKey(rec.ID), recRaw)
 	if err := s.db.Write(batch, nil); err != nil {
 		return "", "", err
 	}
+	s.emitHomeSetup(rec)
 	return memberID, secret, nil
 }
 
@@ -142,7 +150,8 @@ func (s *Store) RevokeMember(owner, feed, memberID string) error {
 	lock := s.ownerLock(owner)
 	lock.Lock()
 	defer lock.Unlock()
-	if _, err := s.ownedFeed(owner, feed); err != nil {
+	rec, err := s.ownedFeed(owner, feed)
+	if err != nil {
 		return err
 	}
 	if !validMemberID(memberID) {
@@ -157,7 +166,17 @@ func (s *Store) RevokeMember(owner, feed, memberID string) error {
 	for _, entry := range m.Secrets {
 		batch.Delete(indexKey(feed, entry.Hash))
 	}
-	return s.db.Write(batch, nil)
+	rec.HomeVersion++
+	recRaw, err := json.Marshal(rec)
+	if err != nil {
+		return err
+	}
+	batch.Put(boxKey(rec.ID), recRaw)
+	if err := s.db.Write(batch, nil); err != nil {
+		return err
+	}
+	s.emitHomeSetup(rec)
+	return nil
 }
 
 // RotateMember issues a member a new secret. The replaced secrets stay valid
@@ -170,7 +189,8 @@ func (s *Store) RotateMember(owner, feed, memberID string) (secret string, valid
 	lock.Lock()
 	defer lock.Unlock()
 	// A suspended feed may still rotate a secret, as a suspended queue may.
-	if _, err := s.ownedFeed(owner, feed); err != nil {
+	rec, err := s.ownedFeed(owner, feed)
+	if err != nil {
 		return "", 0, err
 	}
 	if !validMemberID(memberID) {
@@ -212,9 +232,16 @@ func (s *Store) RotateMember(owner, feed, memberID string) (secret string, valid
 	}
 	batch.Put(memberKey(feed, memberID), raw)
 	batch.Put(indexKey(feed, fresh.Hash), []byte(memberID))
+	rec.HomeVersion++
+	recRaw, err := json.Marshal(rec)
+	if err != nil {
+		return "", 0, err
+	}
+	batch.Put(boxKey(rec.ID), recRaw)
 	if err := s.db.Write(batch, nil); err != nil {
 		return "", 0, err
 	}
+	s.emitHomeSetup(rec)
 	return secret, validUntil, nil
 }
 

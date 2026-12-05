@@ -1,6 +1,8 @@
 package capbox
 
 import (
+	"crypto/rand"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -22,12 +24,45 @@ type FeedPost struct {
 
 // storedPost is the stored form of a post.
 type storedPost struct {
-	Time int64  `json:"t"`
-	Body string `json:"c"`
+	Time      int64            `json:"t"`
+	Body      string           `json:"c"`
+	HomeFloor *homeEgressFloor `json:"homeFloor,omitempty"`
 }
 
 func postKey(feed string, seq uint64) []byte {
 	return []byte(fmt.Sprintf("%s%s/%016x", prefixFeedPost, feed, seq))
+}
+
+// Post sequences order every feed read, so they keep two properties: within a
+// home they strictly increase in posting order, and a post made at time T has
+// a sequence at or above SeqSince(T). A sequence starts at the nanosecond
+// clock (or the home's last sequence plus one), then its low postSeqHomeBits
+// bits are replaced by a random per-home component chosen when the store
+// opens, rounding up when that would move it below the start. Two homes
+// accepting a post at the same clock reading therefore mint different IDs,
+// and IDs stay 16 hex digits, so the key order is the numeric order.
+const postSeqHomeBits = 24
+
+func newPostSeqSalt() (uint64, error) {
+	var raw [8]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		return 0, fmt.Errorf("post sequence salt: %w", err)
+	}
+	return binary.BigEndian.Uint64(raw[:]) & (1<<postSeqHomeBits - 1), nil
+}
+
+// nextPostSeq is the sequence for a post accepted now; see postSeqHomeBits.
+func (s *Store) nextPostSeq(unixNano int64, lastSeq uint64) uint64 {
+	const mask = uint64(1<<postSeqHomeBits - 1)
+	base := uint64(unixNano)
+	if base <= lastSeq {
+		base = lastSeq + 1
+	}
+	seq := base&^mask | s.postSeqSalt
+	if seq < base {
+		seq += mask + 1
+	}
+	return seq
 }
 
 // SeqSince is the first post sequence a "since" time (unix seconds) can
@@ -86,16 +121,14 @@ func (s *Store) PostToFeed(owner, feed string, body []byte) (FeedPost, error) {
 	}
 	bytesBefore := rec.Feed.Bytes
 	clock := s.opts.Now()
-	seq := uint64(clock.UnixNano())
-	if seq <= rec.Feed.LastSeq {
-		seq = rec.Feed.LastSeq + 1
-	}
+	seq := s.nextPostSeq(clock.UnixNano(), rec.Feed.LastSeq)
 	batch := new(leveldb.Batch)
 	if err := s.trimInto(fs, batch, rec, clock.Unix(), size); err != nil {
 		return FeedPost{}, err
 	}
 	post := FeedPost{ID: fmt.Sprintf("%016x", seq), Time: clock.Unix(), Ciphertext: string(body)}
-	raw, err := json.Marshal(storedPost{Time: post.Time, Body: post.Ciphertext})
+	floor := s.currentHomeFloor(owner)
+	raw, err := json.Marshal(storedPost{Time: post.Time, Body: post.Ciphertext, HomeFloor: homeFloorPointer(floor)})
 	if err != nil {
 		return FeedPost{}, err
 	}
@@ -114,6 +147,8 @@ func (s *Store) PostToFeed(owner, feed string, body []byte) (FeedPost, error) {
 		return FeedPost{}, err
 	}
 	fs.hub.notify(feed)
+	copy := HomeFeedCopy{Owner: owner, Feed: feed, Post: &post, EgressFloor: floor}
+	s.emitHome(HomeEvent{Owner: owner, Feed: &copy})
 	return post, nil
 }
 
@@ -216,6 +251,20 @@ func (s *Store) DeleteFeedPost(owner, id, postID string) error {
 	}
 	batch := new(leveldb.Batch)
 	batch.Delete(key)
+	deletedAt := s.now()
+	floor := mergeStoredHomeFloor(storedHomeFloor(p.HomeFloor), s.currentHomeFloor(owner))
+	tomb := homePostDelete{Owner: owner, Feed: id, PostID: postID, DeletedAt: deletedAt,
+		HomeFloor: homeFloorPointer(floor)}
+	tombRaw, err := json.Marshal(tomb)
+	if err != nil {
+		return err
+	}
+	batch.Put(homePostDeleteKey(id, postID), tombRaw)
 	batch.Put(boxKey(rec.ID), recRaw)
-	return s.commitFeedBatch(fs, batch, rec.Feed.Bytes-bytesBefore, false)
+	if err := s.commitFeedBatch(fs, batch, rec.Feed.Bytes-bytesBefore, false); err != nil {
+		return err
+	}
+	copy := HomeFeedCopy{Owner: owner, Feed: id, DeletedID: postID, DeletedAt: deletedAt, EgressFloor: floor}
+	s.emitHome(HomeEvent{Owner: owner, Feed: &copy})
+	return nil
 }

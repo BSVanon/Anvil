@@ -8,9 +8,24 @@ import (
 )
 
 type homeCatchUpWorker struct {
-	peer   *auth.Peer
-	cancel context.CancelFunc
-	done   chan struct{}
+	peer     *auth.Peer
+	cancel   context.CancelFunc
+	done     chan struct{}
+	followUp bool // guarded by homeWorkerMu: run one more pass when this one ends
+}
+
+// followUpHomeCatchUp starts a catch-up for target, or, when one is already
+// running on the same connection, has it run one more pass when it ends, so
+// what became owed during the running pass is not skipped.
+func (m *Manager) followUpHomeCatchUp(target peerSendTarget) {
+	m.homeWorkerMu.Lock()
+	if current := m.homeWorkers[target.identity]; current != nil && current.peer == target.peer {
+		current.followUp = true
+		m.homeWorkerMu.Unlock()
+		return
+	}
+	m.homeWorkerMu.Unlock()
+	m.startHomeCatchUp(target)
 }
 
 func (m *Manager) startHomeCatchUp(target peerSendTarget) <-chan struct{} {
@@ -59,15 +74,24 @@ func (m *Manager) startHomeCatchUp(target peerSendTarget) <-chan struct{} {
 			defer func() {
 				cancel()
 				m.homeWorkerMu.Lock()
+				again := false
 				if m.homeWorkers[target.identity] == worker {
 					delete(m.homeWorkers, target.identity)
+					again = worker.followUp && m.lifecycleCtx.Err() == nil
 				}
 				close(worker.done)
 				m.homeWorkerMu.Unlock()
+				if again {
+					m.startHomeCatchUp(target) // still counted in homeWorkerWG
+				}
 				m.homeWorkerWG.Done()
 			}()
+			pass := m.beginHomeCopyPass()
 			completed := m.announcePrivateHomesToTargetContext(ctx, target)
 			if completed {
+				m.sweepHomeCopyDebt(target.identity, pass)
+			}
+			if completed && (!m.peerSupportsHomeCopyAck(target.identity) || !m.homeCopyAckForPeer(target.identity)) {
 				m.clearHomeOwed(target.identity)
 			}
 		}()
@@ -135,7 +159,7 @@ func (m *Manager) sendHomeStatus(target peerSendTarget, applied []HomeApplied) e
 	} else if !m.allowNonEnvelopePeerSend(target.identity, sendHomeRecord, envelope.EgressPublicOK) {
 		return nil
 	}
-	payload, err := Encode(MsgHomeStatus, HomeStatusPayload{Version: privateHomeProtocolVersion, Applied: applied})
+	payload, err := Encode(MsgHomeStatus, HomeStatusPayload{Version: m.advertisedHomeVersion(), Applied: applied})
 	if err != nil {
 		return err
 	}

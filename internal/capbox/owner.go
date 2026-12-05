@@ -59,6 +59,8 @@ func (s *Store) Create(owner string, opts QueueOptions) (QueueView, string, erro
 	now := s.now()
 	rec := &record{
 		Kind: KindQueue, Owner: owner, Mode: mode, MessageBox: s.opts.DefaultMessageBox, CreatedAt: now,
+		HomeVersion:   1,
+		HomeFloor:     homeFloorPointer(s.currentHomeFloor(owner)),
 		RatePerMinute: s.opts.BoxRatePerMinute, MaxMessages: s.opts.BoxMaxMessages, MaxBytes: s.opts.BoxMaxBytes,
 	}
 	if err := s.applyOptions(rec, opts, now); err != nil {
@@ -74,7 +76,11 @@ func (s *Store) Create(owner string, opts QueueOptions) (QueueView, string, erro
 	if err != nil {
 		return QueueView{}, "", err
 	}
-	if countKind(held, KindQueue) >= s.opts.MaxBoxesPerOwner {
+	pending, err := s.countPendingHomeDeletes(owner, KindQueue)
+	if err != nil {
+		return QueueView{}, "", err
+	}
+	if countKind(held, KindQueue)+pending >= s.opts.MaxBoxesPerOwner {
 		return QueueView{}, "", ErrBoxLimit
 	}
 	for {
@@ -97,6 +103,7 @@ func (s *Store) Create(owner string, opts QueueOptions) (QueueView, string, erro
 	if err := s.putRecord(rec); err != nil {
 		return QueueView{}, "", err
 	}
+	s.emitHomeSetup(rec)
 	return s.view(rec, now), secret, nil
 }
 
@@ -128,9 +135,11 @@ func (s *Store) Rotate(owner, id string) (secret string, validUntil int64, err e
 		old = append(old, entry)
 	}
 	rec.Secrets = append([]secretEntry{{Hash: hashHex(secret)}}, old...)
+	rec.HomeVersion++
 	if err := s.putRecord(rec); err != nil {
 		return "", 0, err
 	}
+	s.emitHomeSetup(rec)
 	return secret, validUntil, nil
 }
 
@@ -161,7 +170,12 @@ func (s *Store) Revoke(owner, id string) error {
 	rec.RevokedAt = s.now()
 	rec.Secrets = nil
 	rec.BoundKeyHash = ""
-	return s.putRecord(rec)
+	rec.HomeVersion++
+	if err := s.putRecord(rec); err != nil {
+		return err
+	}
+	s.emitHomeSetup(rec)
+	return nil
 }
 
 // Update changes a live queue's options.
@@ -180,9 +194,11 @@ func (s *Store) Update(owner, id string, opts QueueOptions) (QueueView, error) {
 	if err := s.applyOptions(rec, opts, now); err != nil {
 		return QueueView{}, err
 	}
+	rec.HomeVersion++
 	if err := s.putRecord(rec); err != nil {
 		return QueueView{}, err
 	}
+	s.emitHomeSetup(rec)
 	return s.view(rec, now), nil
 }
 

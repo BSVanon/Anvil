@@ -154,6 +154,9 @@ func (s *Store) trimFeed(owner, id string) (int, error) {
 	if err := s.trimInto(fs, batch, rec, s.now(), 0); err != nil {
 		return 0, err
 	}
+	if err := s.pruneHomeFeedDeletes(batch, rec, s.now()); err != nil {
+		return 0, err
+	}
 	// A feed whose counters were already at zero still applies its deletes.
 	if batch.Len() == 0 && rec.Feed.Posts == posts && rec.Feed.Bytes == bytes {
 		return 0, nil
