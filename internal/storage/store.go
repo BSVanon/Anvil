@@ -53,21 +53,29 @@ func uploaderPrefix(owner string) []byte  { return []byte(prefixUploader + owner
 // Object is one stored upload. Several objects may share one content file
 // when they hold the same bytes.
 type Object struct {
-	ID                    string               `json:"id"`
-	Hash                  string               `json:"hash"` // SHA-256 of the content, lowercase hex
-	Size                  int64                `json:"size"`
-	MimeType              string               `json:"mime_type"`
-	Expiry                int64                `json:"expiry"` // unix seconds
-	Uploader              string               `json:"uploader"`
-	Created               int64                `json:"created"` // unix seconds
-	AdvertOutpoint        string               `json:"advert_outpoint,omitempty"`
-	AdvertBEEF            []byte               `json:"advert_beef,omitempty"`
-	PendingAdvertOutpoint string               `json:"pending_advert_outpoint,omitempty"`
-	PendingAdvertBEEF     []byte               `json:"pending_advert_beef,omitempty"`
-	PendingAdvertExpiry   int64                `json:"pending_advert_expiry,omitempty"`
-	Takedown              bool                 `json:"takedown,omitempty"`
-	TakedownSpent         []string             `json:"takedown_spent,omitempty"`
-	TakedownRevocations   []TakedownRevocation `json:"takedown_revocations,omitempty"`
+	ID                    string `json:"id"`
+	Hash                  string `json:"hash"` // SHA-256 of the content, lowercase hex
+	Size                  int64  `json:"size"`
+	MimeType              string `json:"mime_type"`
+	Expiry                int64  `json:"expiry"` // unix seconds
+	Uploader              string `json:"uploader"`
+	Created               int64  `json:"created"` // unix seconds
+	AdvertOutpoint        string `json:"advert_outpoint,omitempty"`
+	AdvertBEEF            []byte `json:"advert_beef,omitempty"`
+	PendingAdvertOutpoint string `json:"pending_advert_outpoint,omitempty"`
+	PendingAdvertBEEF     []byte `json:"pending_advert_beef,omitempty"`
+	PendingAdvertExpiry   int64  `json:"pending_advert_expiry,omitempty"`
+	// PendingRenewalPrevExpiry is the expiry the pending advert replaces when
+	// it is a renewal; 0 for an initial advert.
+	PendingRenewalPrevExpiry int64 `json:"pending_renewal_prev_expiry,omitempty"`
+	// UnansweredRenewalExpiry and UnansweredRenewalPrevExpiry record a
+	// renewal the retry pass admitted that no /renew answer has carried yet:
+	// the next renewal of the object answers them and makes no wallet action.
+	UnansweredRenewalExpiry     int64                `json:"unanswered_renewal_expiry,omitempty"`
+	UnansweredRenewalPrevExpiry int64                `json:"unanswered_renewal_prev_expiry,omitempty"`
+	Takedown                    bool                 `json:"takedown,omitempty"`
+	TakedownSpent               []string             `json:"takedown_spent,omitempty"`
+	TakedownRevocations         []TakedownRevocation `json:"takedown_revocations,omitempty"`
 }
 
 // Expired reports whether the object's retention ended before now.

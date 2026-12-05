@@ -69,7 +69,7 @@ func (s *Store) AdvertiseObject(ctx context.Context, advertiser *Advertiser, id 
 	if err = advertiser.Submit(ctx, pending); err != nil {
 		return true, err
 	}
-	if _, err = s.admitPendingAdvert(id, pending); err != nil {
+	if _, err = s.admitPendingAdvert(id, pending, false); err != nil {
 		return true, fmt.Errorf("record admitted UHRP advertisement: %w", err)
 	}
 	return true, nil
@@ -97,6 +97,14 @@ func (s *Store) renewObject(ctx context.Context, advertiser *Advertiser, id stri
 		s.endAdvert(id)
 	}()
 	prev = obj.Expiry
+	if obj.UnansweredRenewalExpiry != 0 {
+		// The retry pass admitted a renewal whose answer was lost: this
+		// request carries it, and the marker is cleared under the advert lock.
+		if err = s.acknowledgeRenewal(id); err != nil {
+			return prev, 0, true, fmt.Errorf("acknowledge recovered UHRP renewal: %w", err)
+		}
+		return obj.UnansweredRenewalPrevExpiry, obj.UnansweredRenewalExpiry, true, nil
+	}
 	pending, renewedExpiry, _, err = s.recoverWalletAdvert(ctx, advertiser, obj, pending)
 	if err != nil {
 		return prev, 0, true, err
@@ -117,7 +125,7 @@ func (s *Store) renewObject(ctx context.Context, advertiser *Advertiser, id stri
 	if err = advertiser.Submit(ctx, pending); err != nil {
 		return prev, renewedExpiry, true, err
 	}
-	if _, err = s.admitPendingAdvert(id, pending); err != nil {
+	if _, err = s.admitPendingAdvert(id, pending, true); err != nil {
 		return prev, renewedExpiry, true, fmt.Errorf("record admitted UHRP renewal: %w", err)
 	}
 	return prev, renewedExpiry, true, nil
@@ -197,6 +205,7 @@ func (s *Store) recordPendingAdvert(id string, advert Advertisement, expiry int6
 	obj.PendingAdvertBEEF = append([]byte(nil), advert.BEEF...)
 	obj.PendingAdvertExpiry = expiry
 	if replacesCurrent {
+		obj.PendingRenewalPrevExpiry = obj.Expiry
 		obj.AdvertOutpoint = ""
 		obj.AdvertBEEF = nil
 		obj.Expiry = expiry
@@ -210,7 +219,10 @@ func (s *Store) recordPendingAdvert(id string, advert Advertisement, expiry int6
 	return nil
 }
 
-func (s *Store) admitPendingAdvert(id string, advert Advertisement) (Object, error) {
+// admitPendingAdvert makes the pending advert current. answered is false
+// when the retry pass admits it: a renewal admitted that way is marked
+// unanswered until a /renew answer carries its expiry (renewObject).
+func (s *Store) admitPendingAdvert(id string, advert Advertisement, answered bool) (Object, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	obj, ok, err := s.getObject(id)
@@ -231,6 +243,10 @@ func (s *Store) admitPendingAdvert(id string, advert Advertisement) (Object, err
 	if obj.PendingAdvertExpiry > 0 {
 		obj.Expiry = obj.PendingAdvertExpiry
 	}
+	if !answered && obj.PendingRenewalPrevExpiry != 0 {
+		obj.UnansweredRenewalExpiry, obj.UnansweredRenewalPrevExpiry = obj.Expiry, obj.PendingRenewalPrevExpiry
+	}
+	obj.PendingRenewalPrevExpiry = 0
 	obj.PendingAdvertOutpoint = ""
 	obj.PendingAdvertBEEF = nil
 	obj.PendingAdvertExpiry = 0
@@ -238,6 +254,22 @@ func (s *Store) admitPendingAdvert(id string, advert Advertisement) (Object, err
 		return Object{}, err
 	}
 	return obj, nil
+}
+
+// acknowledgeRenewal clears the unanswered-renewal marker; the caller holds
+// the object's advert lock and carries the marker's expiries in its answer.
+func (s *Store) acknowledgeRenewal(id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	obj, ok, err := s.getObject(id)
+	if err != nil || !ok {
+		if err == nil {
+			err = os.ErrNotExist
+		}
+		return err
+	}
+	obj.UnansweredRenewalExpiry, obj.UnansweredRenewalPrevExpiry = 0, 0
+	return s.writeObject(obj)
 }
 
 func (s *Store) writeObject(obj Object) error {
