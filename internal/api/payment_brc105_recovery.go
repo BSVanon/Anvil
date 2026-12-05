@@ -75,29 +75,43 @@ func openBRC105RecoveryStore(dataDir string) (*brc105RecoveryStore, error) {
 	return s, nil
 }
 
-// save writes rec durably under a name of its own, so a concurrent request
-// for the same transaction never removes this request's record.
+// reserve takes one slot of the store for a record about to be saved, so a
+// request learns the store is full before it seals anything. A reservation
+// is consumed by save or given back by unreserve.
+func (s *brc105RecoveryStore) reserve() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed || s.count >= brc105RecoveryCapacity {
+		return errBRC105RecoveryFull
+	}
+	s.count++
+	return nil
+}
+
+// unreserve gives back a reserved slot whose record was not saved.
+func (s *brc105RecoveryStore) unreserve() {
+	s.mu.Lock()
+	s.count--
+	s.mu.Unlock()
+}
+
+// save writes rec durably, in the slot reserve took, under a name of its own,
+// so a concurrent request for the same transaction never removes this
+// request's record. The slot is given back when the write fails.
 func (s *brc105RecoveryStore) save(rec brc105RecoveryRecord) (string, error) {
 	data, err := json.Marshal(rec)
 	if err != nil {
+		s.unreserve()
 		return "", err
 	}
 	var nonce [8]byte
 	if _, err := rand.Read(nonce[:]); err != nil {
+		s.unreserve()
 		return "", err
 	}
 	name := rec.TxID + "-" + hex.EncodeToString(nonce[:]) + ".json"
-	s.mu.Lock()
-	if s.closed || s.count >= brc105RecoveryCapacity {
-		s.mu.Unlock()
-		return "", errBRC105RecoveryFull
-	}
-	s.count++
-	s.mu.Unlock()
 	if err := s.writeDurably(name, data); err != nil {
-		s.mu.Lock()
-		s.count--
-		s.mu.Unlock()
+		s.unreserve()
 		return "", err
 	}
 	return name, nil
@@ -211,7 +225,9 @@ func (s *brc105RecoveryStore) read(name string) (brc105RecoveryRecord, error) {
 
 // keepBRC105Payment seals the signing tuple and records the payment durably
 // before its prefix is claimed, and only for a prefix the claim would accept
-// (a retry already holds its claim). It answers the request itself when it
+// (a retry already holds its claim) and while the recovery store has room:
+// a full store refuses before the seal, so no wallet call is spent on a
+// payment the node cannot keep. It answers the request itself when it
 // refuses.
 func (pg *PaymentGate) keepBRC105Payment(w http.ResponseWriter, r *http.Request, prefix, identityTag string, retry bool,
 	rec brc105RecoveryRecord, derivation anvilwallet.EarningsDerivation) (string, string, bool) {
@@ -219,8 +235,13 @@ func (pg *PaymentGate) keepBRC105Payment(w http.ResponseWriter, r *http.Request,
 		writeBRC105ClaimRefusal(w, err)
 		return "", "", false
 	}
+	if err := pg.brc105.recovery.reserve(); err != nil {
+		writeCodedUnavailable(w, directPaymentBusyRetry, "ERR_PAYMENT_RECORDING", "The payment could not be recorded.")
+		return "", "", false
+	}
 	sealed, err := anvilwallet.SealEarningsDerivation(r.Context(), pg.brc105.wallet, derivation, "paymentMiddleware")
 	if err != nil {
+		pg.brc105.recovery.unreserve()
 		writeCodedError(w, http.StatusServiceUnavailable, "ERR_PAYMENT_RECORDING", "The payment could not be recorded.")
 		return "", "", false
 	}
