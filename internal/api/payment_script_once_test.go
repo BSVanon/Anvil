@@ -2,6 +2,7 @@ package api
 
 import (
 	"net/http"
+	"net/http/httptest"
 	"sync"
 	"testing"
 )
@@ -48,6 +49,7 @@ func TestConcurrentPaymentsToOneScriptAdmitOne(t *testing.T) {
 		payments[i] = signedEFPaying(t, paidOut{script: offer.PayeeLockingScriptHex, sats: 100})
 	}
 	codes := make([]int, racers)
+	answers := make([]*httptest.ResponseRecorder, racers)
 	var start, done sync.WaitGroup
 	start.Add(1)
 	for i := range payments {
@@ -55,7 +57,8 @@ func TestConcurrentPaymentsToOneScriptAdmitOne(t *testing.T) {
 		go func(i int) {
 			defer done.Done()
 			start.Wait()
-			codes[i] = serveGate(pg, http.MethodGet, "/paid", HeaderBSVPayment, payments[i]).Code
+			answers[i] = serveGate(pg, http.MethodGet, "/paid", HeaderBSVPayment, payments[i])
+			codes[i] = answers[i].Code
 		}(i)
 	}
 	start.Done()
@@ -68,5 +71,21 @@ func TestConcurrentPaymentsToOneScriptAdmitOne(t *testing.T) {
 	}
 	if admitted != 1 {
 		t.Fatalf("racing payments to one script admitted %d times (codes %v), want once", admitted, codes)
+	}
+	// Every loser is answered exactly like a script the node never issued:
+	// the same 402 status and the same body, so a racer learns nothing about
+	// the script's existence or the winner.
+	unknown := serveGate(pg, http.MethodGet, "/paid", HeaderBSVPayment,
+		signedEFPaying(t, paidOut{script: "76a914000000000000000000000000000000000000000088ac", sats: 100}))
+	if unknown.Code != http.StatusPaymentRequired {
+		t.Fatalf("unknown script = %d %s, want 402", unknown.Code, unknown.Body.String())
+	}
+	for i, answer := range answers {
+		if answer.Code == http.StatusOK {
+			continue
+		}
+		if answer.Code != unknown.Code || answer.Body.String() != unknown.Body.String() {
+			t.Fatalf("loser %d = %d %s, want the unknown-script answer %d %s", i, answer.Code, answer.Body.String(), unknown.Code, unknown.Body.String())
+		}
 	}
 }

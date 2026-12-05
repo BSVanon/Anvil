@@ -256,7 +256,7 @@ func paymentConclusivelyRefused(err error) bool {
 		return refusal.code == codePaymentNotAccepted
 	}
 	var arcErr *txrelay.ARCHTTPError
-	return errors.As(err, &arcErr)
+	return errors.As(err, &arcErr) && arcErr.Refused()
 }
 
 // claimIssuedScript claims an issued script for txid. The same transaction
