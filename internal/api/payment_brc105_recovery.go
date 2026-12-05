@@ -218,6 +218,24 @@ func (s *brc105RecoveryStore) recordsOf(txid string) []string {
 // insertion did not complete, and this node answered retry-the-same-transaction.
 func (s *brc105RecoveryStore) hasTxID(txid string) bool { return len(s.recordsOf(txid)) > 0 }
 
+// adopt takes over a pending record of txid for a retry: the record is owned
+// by the request (no retry pass takes it meanwhile) and its sealed derivation
+// is returned, so a retry reserves and saves nothing new; one record per
+// transaction. Reports false when txid has no readable record.
+func (s *brc105RecoveryStore) adopt(txid string) (string, string, bool) {
+	for _, name := range s.recordsOf(txid) {
+		rec, err := s.read(name)
+		if err != nil {
+			continue
+		}
+		s.mu.Lock()
+		s.live[name] = struct{}{}
+		s.mu.Unlock()
+		return name, rec.Derivation, true
+	}
+	return "", "", false
+}
+
 // removeTxID deletes every record of txid once the payment's outcome is
 // known for good (inserted, or refused by the wallet): this attempt's and any
 // an earlier attempt kept when its insertion did not complete.
@@ -266,31 +284,38 @@ func (s *brc105RecoveryStore) read(name string) (brc105RecoveryRecord, error) {
 // before its prefix is claimed, and only for a prefix the claim would accept
 // (a retry already holds its claim) and while the recovery store has room:
 // a full store refuses before the seal, so no wallet call is spent on a
-// payment the node cannot keep. It answers the request itself when it
+// payment the node cannot keep. A retry whose transaction already has a
+// record adopts that record instead (fresh is false): no slot, no seal, no
+// write. It answers the request itself when it
 // refuses.
 func (pg *PaymentGate) keepBRC105Payment(w http.ResponseWriter, r *http.Request, prefix, identityTag string, retry bool,
-	rec brc105RecoveryRecord, derivation anvilwallet.EarningsDerivation) (string, string, bool) {
+	rec brc105RecoveryRecord, derivation anvilwallet.EarningsDerivation) (name, sealed string, fresh, ok bool) {
 	if err := pg.brc105.prefixes.check(prefix, identityTag); err != nil && !retry {
 		writeBRC105ClaimRefusal(w, err)
-		return "", "", false
+		return "", "", false, false
+	}
+	if retry {
+		if name, sealed, adopted := pg.brc105.recovery.adopt(rec.TxID); adopted {
+			return name, sealed, false, true
+		}
 	}
 	if err := pg.brc105.recovery.reserve(); err != nil {
 		writeCodedUnavailable(w, directPaymentBusyRetry, "ERR_PAYMENT_RECORDING", "The payment could not be recorded.")
-		return "", "", false
+		return "", "", false, false
 	}
 	sealed, err := anvilwallet.SealEarningsDerivation(r.Context(), pg.brc105.wallet, derivation, "paymentMiddleware")
 	if err != nil {
 		pg.brc105.recovery.unreserve()
 		writeCodedError(w, http.StatusServiceUnavailable, "ERR_PAYMENT_RECORDING", "The payment could not be recorded.")
-		return "", "", false
+		return "", "", false, false
 	}
 	rec.Derivation = sealed
-	name, err := pg.brc105.recovery.save(rec)
+	name, err = pg.brc105.recovery.save(rec)
 	if err != nil {
 		writeCodedError(w, http.StatusServiceUnavailable, "ERR_PAYMENT_RECORDING", "The payment could not be recorded.")
-		return "", "", false
+		return "", "", false, false
 	}
-	return name, sealed, true
+	return name, sealed, true, true
 }
 
 func writeBRC105ClaimRefusal(w http.ResponseWriter, err error) {

@@ -270,8 +270,10 @@ func (pg *PaymentGate) serveBRC105(w http.ResponseWriter, r *http.Request, next 
 	// Keep what insertion needs durably before the prefix is consumed; a stop
 	// before insertion leaves the record for the next start
 	// (payment_brc105_recovery.go), and so does an insertion that did not
-	// complete (payment_brc105_insert.go). Every other outcome removes it.
-	kept, sealed, ok := pg.keepBRC105Payment(w, r, payment.DerivationPrefix, identityTag, retry,
+	// complete (payment_brc105_insert.go). Every other outcome removes a fresh
+	// record; an adopted one (a retry's) is released to the retry pass unless
+	// the outcome is known for good, which removes every record of the txid.
+	kept, sealed, fresh, ok := pg.keepBRC105Payment(w, r, payment.DerivationPrefix, identityTag, retry,
 		brc105RecoveryRecord{TxID: txid.String(), BEEF: atomicBEEF, OutputIndex: 0},
 		anvilwallet.EarningsDerivation{Protocol: brc121Protocol, KeyID: payment.DerivationPrefix + " " + payment.DerivationSuffix, Counterparty: identityHex})
 	if !ok {
@@ -279,8 +281,12 @@ func (pg *PaymentGate) serveBRC105(w http.ResponseWriter, r *http.Request, next 
 	}
 	keepRecord := false
 	defer func() {
-		if !keepRecord {
+		switch {
+		case keepRecord:
+		case fresh:
 			pg.brc105.recovery.remove(kept)
+		default:
+			pg.brc105.recovery.release(kept)
 		}
 	}()
 	if !retry {
