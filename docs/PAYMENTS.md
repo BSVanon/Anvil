@@ -410,6 +410,16 @@ offered, and is durably consumed before the paid handler runs. The existing
 transaction replay record is also completed first. Node fees buy one handler
 attempt and are never refunded.
 
+The node checks the Atomic BEEF's merkle proofs against its own headers before
+it records anything: a payment that does not verify is refused with
+`ERR_PAYMENT_FAILED`, nothing of it is kept, and the same payment may be
+presented again once it verifies (for instance once the node has the block).
+A payment the node's wallet refuses conclusively is forgotten and its prefix
+is released. A payment whose insertion is left uncertain (503
+`ERR_PAYMENT_OUTCOME_UNCERTAIN`, `Retry-After`) is kept by the node, which
+retries it itself at each scan tick and at the next start; the payer may also
+retry the same transaction, and a retry adds no second record.
+
 Stable BRC-105 refusal codes are `ERR_BRC105_UNAVAILABLE` when the durable or
 wallet-backed path is off, `ERR_MALFORMED_PAYMENT` for an invalid JSON payment,
 `ERR_INVALID_DERIVATION_PREFIX` for an unknown, expired, busy, or used prefix,
