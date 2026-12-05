@@ -56,6 +56,9 @@ type brc105RecoveryStore struct {
 	live map[string]struct{}
 	// unresolved is how many records the last retry pass left in place.
 	unresolved int
+	// refused counts the records a retry pass deleted on a conclusive wallet
+	// refusal since the store opened (payment_brc105_retry.go).
+	refused int
 	// passMu serializes retry passes: the startup pass and the scan ticks.
 	passMu sync.Mutex
 }

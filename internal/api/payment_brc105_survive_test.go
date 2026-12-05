@@ -221,6 +221,11 @@ func TestBRC105PaymentRefusalClassification(t *testing.T) {
 	conclusive := []error{
 		fmt.Errorf("invalid internalize action args: %w", errors.New("locking script mismatch")),
 		fmt.Errorf("insert: %w", anvilwallet.ErrBasketOutputRefused),
+		// The toolbox storage verdicts that cannot change for the same bytes
+		// (go-wallet-toolbox v0.192.2 internalize_verify.go:61, :39; internalize.go:425).
+		errors.New("failed to internalize action: failed to process internalizeAction: provided beef is not valid: txs=2 bumps=1 valid=0 structure is complete, so a merkle proof did not check out"),
+		errors.New("failed to internalize action: failed to process internalizeAction: failed to create atomic beef from bytes: invalid atomic beef"),
+		errors.New("failed to internalize action: failed to process internalizeAction: output index 3 is out of range of provided tx outputs count 1"),
 	}
 	for _, err := range conclusive {
 		if !brc105PaymentRefused(err) {
@@ -231,6 +236,8 @@ func TestBRC105PaymentRefusalClassification(t *testing.T) {
 		context.DeadlineExceeded,
 		context.Canceled,
 		errors.New("failed to internalize action: failed to upsert known tx: database is locked"),
+		errors.New("failed to internalize action: failed to process internalizeAction: database is locked"),
+		errors.New("failed to internalize action: failed to process internalizeAction: failed to verify beef: beef verification failed: leveldb: closed"),
 		errors.New("dial tcp: connection refused"),
 	}
 	for _, err := range uncertain {

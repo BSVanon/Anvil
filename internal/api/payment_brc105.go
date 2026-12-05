@@ -262,6 +262,11 @@ func (pg *PaymentGate) serveBRC105(w http.ResponseWriter, r *http.Request, next 
 	// still holds its claim and its record) keeps that claim and inserts again.
 	retry := pg.brc105.prefixes.claimedBy(payment.DerivationPrefix, identityTag, txid.String()) &&
 		pg.brc105.recovery.hasTxID(txid.String())
+	// The proofs are checked against this node's headers before any write
+	// (payment_brc105_verify.go); a payment that does not verify is kept nowhere.
+	if !pg.admitBRC105BEEF(w, r, payment.DerivationPrefix, txid.String(), atomicBEEF, retry) {
+		return
+	}
 	// Keep what insertion needs durably before the prefix is consumed; a stop
 	// before insertion leaves the record for the next start
 	// (payment_brc105_recovery.go), and so does an insertion that did not
