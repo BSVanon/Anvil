@@ -58,7 +58,7 @@ var errorBodyAllowlist = map[string]string{
 	"txrelay/sdk_adapter.go:BroadcastCtx":                                                 "installed in the overlay engine by cmd/anvil/overlay_wire.go; public handlers map broadcast failures to fixed wording",
 	"txrelay/submit_input.go:makeSubmitInput":                                             "transaction parse errors stay in relay input state and public handlers map them to fixed wording",
 	"txsource/proof_each.go:fetchProofEach":                                               "provider proof reasons are combined into an internal fetch error and no public route serializes the slice",
-	"wallet/scanner.go:scanAddress":                                                       "scan detail is returned only by operator-authenticated /wallet/scan; no public route serializes it",
+	"wallet/scanner_prepare.go:insert":                                                    "scan detail is returned only by operator-authenticated /wallet/scan; no public route serializes it",
 }
 
 type scannedSource struct {
