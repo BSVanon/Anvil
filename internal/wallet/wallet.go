@@ -93,19 +93,8 @@ func New(
 	if err != nil {
 		return nil, fmt.Errorf("inspect wallet storage: %w", err)
 	}
-	// Create SQLite storage provider via GORM.
-	// Use WithDBConfig (not WithConfig) to preserve default FeeModel/Commission.
-	storageProvider, err := storage.NewGORMProvider(
-		defs.NetworkMainnet,
-		services,
-		storage.WithDBConfig(defs.Database{
-			Engine: defs.DBTypeSQLite,
-			SQLite: defs.SQLite{
-				ConnectionString: walletDB,
-			},
-		}),
-		storage.WithBeefVerifier(storage.NewDefaultBeefVerifier(services)),
-	)
+	// The toolbox storage provider over SQLite (options in abandoned.go).
+	storageProvider, err := storage.NewGORMProvider(defs.NetworkMainnet, services, walletStorageOptions(walletDB, services)...)
 	if err != nil {
 		return nil, fmt.Errorf("create wallet storage: %w", err)
 	}
@@ -167,7 +156,7 @@ func New(
 	pots := newPotsLock()
 	var scanner *Scanner
 	if arcClient != nil {
-		scanner = NewScanner(w, identityKey, arcClient, logger, paymentScripts, newKnownTxReader(storageProvider.KnownTxEntity()), pots)
+		scanner = NewScanner(w, identityKey, arcClient, logger, paymentScripts, newKnownTxReader(storageProvider.KnownTxEntity(), storageProvider.TransactionEntity(), storageProvider.OutputsEntity()), pots)
 	}
 
 	nodeWallet := &NodeWallet{
@@ -183,6 +172,7 @@ func New(
 		nextID:         maxID,
 		paymentScripts: paymentScripts,
 	}
+	nodeWallet.abortAbandonedActions() // once, before the first scan (abandoned.go)
 	nodeWallet.startWaitingTransactionRetry(walletRetryInterval, walletRetryMinimumAge)
 	return nodeWallet, nil
 }
