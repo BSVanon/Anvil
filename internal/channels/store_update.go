@@ -25,7 +25,8 @@ func (s *Store) UpdateFrom(channelID string, loaded *Record, change func(*Record
 	if err := change(next); err != nil {
 		return nil, err
 	}
-	next.payloadGen++
+	s.nextGen++
+	next.payloadGen = s.nextGen
 	if err := validateRecord(next); err != nil {
 		return nil, err
 	}

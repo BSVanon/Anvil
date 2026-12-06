@@ -21,6 +21,7 @@ type Store struct {
 	logger       *slog.Logger
 	writeFailure func() error
 	syncFailure  func() error
+	nextGen      uint64 // store-wide version counter: no two stored versions in a process share a payloadGen
 	readHook     func() // test hook: called before each payload file read
 }
 
@@ -92,6 +93,8 @@ func OpenStore(dataDir string) (*Store, error) {
 		if _, exists := s.records[record.ChannelID]; exists {
 			return nil, fmt.Errorf("duplicate channel record %s", record.ChannelID)
 		}
+		s.nextGen++
+		record.payloadGen = s.nextGen
 		s.records[record.ChannelID] = stripped(&record)
 	}
 	return s, nil
@@ -287,6 +290,8 @@ func (s *Store) Insert(record *Record) error {
 		return coded(CodeExists, errors.New("channel already exists"))
 	}
 	copy := cloneRecord(record)
+	s.nextGen++
+	copy.payloadGen = s.nextGen
 	if err := s.writeLocked(copy); err != nil {
 		return s.poisonLocked(record.ChannelID, poisonWrite, err)
 	}

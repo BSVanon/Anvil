@@ -877,7 +877,9 @@ to the operator alone.
   `state`, `openedAt`, `depositTxid`, `depositVout`, `depositValue`, `fee`,
   `refundLockTime`, `confirmed`, `lastSeq`, `lastAmount`, `closeDueHeight`,
   `closeTxid`, `closeBroadcastHeight`, `returnMarked`, `earningsInserted`,
-  `earningsRefused`, `writeUncertain`. `earningsRefused` is set when the
+  `earningsRefused`, `writeUncertain`. `closeBroadcastHeight` is the estimated
+  height at the last accepted close broadcast; it can be ahead of the real
+  header tip while the tip is frozen. `earningsRefused` is set when the
   earnings wallet conclusively refused the close's node output; the scheduler
   tried once and does not retry, and the doctor row
   `channels.earnings_refused` counts such channels.
