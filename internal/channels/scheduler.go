@@ -2,12 +2,9 @@ package channels
 
 import (
 	"context"
-	"errors"
 	"log/slog"
 	"sync"
 	"time"
-
-	anvilwallet "github.com/BSVanon/Anvil/internal/wallet"
 )
 
 // The close scheduler (CH2-B, draft §7.1): one goroutine per node that closes
@@ -153,9 +150,13 @@ func (sch *Scheduler) run(ctx context.Context) {
 	}
 }
 
-// Pass walks the metadata snapshot once at the current tip: due channels are
-// prepared and settled, closing channels are settled, and the health counts
-// are replaced. Passes never overlap.
+// Pass walks the metadata snapshot once at the current tip in two phases
+// (K2). Phase one broadcasts: every due close is prepared and sent from its
+// stored bytes, and every stored close never yet broadcast is sent, before
+// any proof or status lookup. Phase two does the lookups, each bounded by the
+// lookup deadline: confirmation of closes broadcast in an earlier pass, the
+// once-per-tip status rechecks of open channels, and the earnings insertions.
+// The health counts are replaced. Passes never overlap.
 func (sch *Scheduler) Pass(ctx context.Context) {
 	sch.passMu.Lock()
 	defer sch.passMu.Unlock()
@@ -167,15 +168,12 @@ func (sch *Scheduler) Pass(ctx context.Context) {
 	health := SchedulerHealth{LastHeight: tip}
 	due := sch.service.estimatedHeight(tip) // never the bare local tip: a frozen header sync still closes on time (K1)
 	seen := make(map[string]struct{})
-	for _, entry := range sch.service.store.admissionSnapshot() {
+	sent := make(map[string]struct{}) // closes whose first broadcast was tried in this pass
+	snapshot := sch.service.store.admissionSnapshot()
+	for _, entry := range snapshot {
 		switch {
-		case openWithUpdate(entry):
+		case openWithUpdate(entry) && due >= entry.CloseDueHeight:
 			seen[entry.ChannelID] = struct{}{}
-			entry = sch.revisit(ctx, entry, tip)
-			if due < entry.CloseDueHeight {
-				health.Pending++
-				continue
-			}
 			// Due: the stored latest split goes out whether or not the deposit
 			// re-credited (CH2-C1); an unspendable deposit fails the broadcast,
 			// which is retried like any other.
@@ -185,14 +183,33 @@ func (sch *Scheduler) Pass(ctx context.Context) {
 				sch.logger.Warn("channel close could not be prepared; retrying", "channel", entry.ChannelID, "error", err)
 				continue
 			}
-			sch.settle(ctx, record, tip, &health)
+			sch.sendFirst(record, tip, sent)
+		case entry.State == StateClosing:
+			if record, ok := sch.service.store.Get(entry.ChannelID); ok && !sch.service.store.IsUnavailable(entry.ChannelID) {
+				sch.sendFirst(record, tip, sent)
+			}
+		}
+	}
+	for _, entry := range snapshot {
+		switch {
+		case openWithUpdate(entry):
+			seen[entry.ChannelID] = struct{}{}
+			if due >= entry.CloseDueHeight {
+				// Prepared in phase one, or still active when that failed.
+				if current, ok := sch.service.store.Get(entry.ChannelID); ok && current.State == StateClosing {
+					sch.settle(ctx, current, tip, &health, sent)
+				}
+				continue
+			}
+			sch.revisit(ctx, entry, tip)
+			health.Pending++
 		case entry.State == StateClosing || (entry.State == StateClosed && !entry.EarningsInserted && !entry.EarningsRefused):
 			record, ok := sch.service.store.Get(entry.ChannelID)
 			if !ok || sch.service.store.IsUnavailable(entry.ChannelID) {
 				continue
 			}
 			seen[entry.ChannelID] = struct{}{}
-			sch.settle(ctx, record, tip, &health)
+			sch.settle(ctx, record, tip, &health, sent)
 		}
 	}
 	sch.mu.Lock()
@@ -210,6 +227,18 @@ func (sch *Scheduler) Pass(ctx context.Context) {
 	sch.mu.Unlock()
 }
 
+// sendFirst broadcasts a stored close that has never been broadcast, and
+// marks it as sent in this pass so no lookup precedes or follows it here.
+func (sch *Scheduler) sendFirst(record *Record, tip uint32, sent map[string]struct{}) {
+	if record.State != StateClosing || record.CloseBroadcastHeight != 0 {
+		return
+	}
+	sent[record.ChannelID] = struct{}{}
+	if err := sch.service.broadcastClose(record, tip, sch.broadcaster); err != nil {
+		sch.logger.Warn("channel close broadcast failed; retrying", "channel", record.ChannelID, "error", err)
+	}
+}
+
 // CloseNow runs the close path on a close prepared outside a pass (the payer's
 // cooperative close, CH2-D; the operator's close, CH2-F), so its first
 // broadcast precedes the answer. It never overlaps a pass; the health counts
@@ -223,27 +252,35 @@ func (sch *Scheduler) CloseNow(ctx context.Context, record *Record) *Record {
 		return record
 	}
 	var scratch SchedulerHealth
-	sch.settle(ctx, record, tip, &scratch)
+	sent := make(map[string]struct{})
+	sch.sendFirst(record, tip, sent)
+	sch.settle(ctx, record, tip, &scratch, sent)
 	if stored, ok := sch.service.store.Get(record.ChannelID); ok {
 		return stored
 	}
 	return record
 }
 
-// settle moves one closing record along: the proof is checked first, then
-// the stored bytes go out once per new block, and under 6 blocks to L an
-// unconfirmed close alarms once per block. A closed record's node output is
-// handed to the earnings sink until it is in the pot.
-func (sch *Scheduler) settle(ctx context.Context, record *Record, tip uint32, health *SchedulerHealth) {
+// settle moves one closing record along: a close broadcast in an earlier pass
+// has its proof looked up first (bounded), then the stored bytes go out once
+// per new block, and under 6 blocks to L an unconfirmed close alarms once per
+// block. A close first sent in this pass (sent) is not looked up or sent
+// again. A closed record's node output is handed to the earnings sink until
+// it is in the pot.
+func (sch *Scheduler) settle(ctx context.Context, record *Record, tip uint32, health *SchedulerHealth, sent map[string]struct{}) {
 	if record.State == StateClosing {
-		closed, err := sch.service.confirmClose(ctx, record)
-		if err != nil {
-			sch.logger.Debug("channel close proof not yet available", "channel", record.ChannelID, "error", err)
+		_, justSent := sent[record.ChannelID]
+		closed := false
+		if !justSent {
+			var err error
+			if closed, err = sch.service.confirmClose(ctx, record); err != nil {
+				sch.logger.Debug("channel close proof not yet available", "channel", record.ChannelID, "error", err)
+			}
 		}
 		if closed {
 			record, _ = sch.service.store.Get(record.ChannelID)
 		} else {
-			if record.CloseBroadcastHeight < tip {
+			if !justSent && record.CloseBroadcastHeight < tip {
 				if err := sch.service.broadcastClose(record, tip, sch.broadcaster); err != nil {
 					sch.logger.Warn("channel close broadcast failed; retrying next block", "channel", record.ChannelID, "error", err)
 				}
@@ -271,47 +308,4 @@ func (sch *Scheduler) alarm(record *Record, tip uint32) {
 	}
 	sch.logger.Warn("channel close is unconfirmed with fewer than 6 blocks to its refund lock",
 		"channel", record.ChannelID, "tip", tip, "lock", record.RefundLockTime)
-}
-
-// insertEarnings hands a closed channel's node output to the earnings sink
-// once; the flag is set only after the sink has it (CH2-C). It reports
-// whether the output is in the pot with the flag stored. A conclusive refusal
-// by the earnings wallet is marked on the record and not retried (CH2-C3); a
-// transient error is retried at the next pass.
-func (sch *Scheduler) insertEarnings(ctx context.Context, record *Record) bool {
-	if sch.earnings == nil {
-		// Without a pot, only a return (no node output, CH2-E) is settled.
-		if paysNode, err := closePaysNode(record); err != nil || paysNode {
-			return false
-		}
-	} else if err := sch.earnings.InternalizeClose(ctx, record); err != nil {
-		if errors.Is(err, anvilwallet.ErrBasketOutputRefused) {
-			sch.markEarningsRefused(record)
-			return false
-		}
-		sch.logger.Warn("channel close output not yet in earnings; retrying", "channel", record.ChannelID, "error", err)
-		return false
-	}
-	if _, err := sch.service.store.Update(record.ChannelID, func(next *Record) error {
-		next.EarningsInserted = true
-		return nil
-	}); err != nil {
-		sch.logger.Warn("channel earnings flag not stored; a restart reconciles it", "channel", record.ChannelID, "error", err)
-		return false
-	}
-	return true
-}
-
-// markEarningsRefused stores the durable refused mark and warns once; the
-// marked record is skipped by every later pass. If the mark cannot be stored
-// the next pass tries the insertion again and warns again.
-func (sch *Scheduler) markEarningsRefused(record *Record) {
-	if _, err := sch.service.store.Update(record.ChannelID, func(next *Record) error {
-		next.EarningsRefused = true
-		return nil
-	}); err != nil {
-		sch.logger.Warn("channel earnings refused mark not stored; retrying", "channel", record.ChannelID, "error", err)
-		return
-	}
-	sch.logger.Warn("the earnings wallet refused the channel close output; not retried, see doctor channels.earnings_refused", "channel", record.ChannelID)
 }

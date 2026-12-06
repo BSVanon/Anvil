@@ -42,6 +42,7 @@ type Service struct {
 	// lookupDeadline bounds each status call and each proof fetch the
 	// scheduler makes (CH2-R2-3).
 	lookupDeadline time.Duration
+	fetchSlots     chan struct{}
 
 	beforeCreditCommit  func()
 	beforeUpdateCommit  func()
@@ -83,7 +84,7 @@ func NewService(ctx context.Context, cfg Config, store *Store, keyWallet KeyWall
 	}
 	return &Service{
 		config: cfg, store: store, wallet: keyWallet, chain: chain, proofs: proofs,
-		identityKey: identity.PublicKey.ToDERHex(), now: time.Now, lookupDeadline: defaultLookupDeadline,
+		identityKey: identity.PublicKey.ToDERHex(), now: time.Now, lookupDeadline: defaultLookupDeadline, fetchSlots: make(chan struct{}, maxFetchesInFlight),
 	}, nil
 }
 

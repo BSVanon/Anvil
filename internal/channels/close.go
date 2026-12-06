@@ -165,7 +165,7 @@ func (s *Service) broadcastClose(record *Record, tip uint32, broadcaster Broadca
 // verifies against the node's own headers, marks the record closed with it.
 // Anything short of that is "not yet": the caller tries again next block.
 func (s *Service) confirmClose(ctx context.Context, record *Record) (bool, error) {
-	beef, _, err := s.proofs.FetchBEEF(record.CloseTxID)
+	beef, _, err := s.fetchBEEFBounded(ctx, record.CloseTxID)
 	if err != nil || len(beef) == 0 {
 		return false, err
 	}

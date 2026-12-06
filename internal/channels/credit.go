@@ -57,7 +57,7 @@ func (s *Service) creditLockedMode(ctx context.Context, channelID string, networ
 	if err != nil || tip < status.BlockHeight || tip-status.BlockHeight+1 < 1 {
 		return s.notCreditedAfterDeactivate(channelID, record, "deposit lacks confirmations on the node header chain")
 	}
-	proofBEEF, _, err := s.proofs.FetchBEEF(record.DepositTxID)
+	proofBEEF, _, err := s.fetchBEEFBounded(ctx, record.DepositTxID)
 	if err != nil {
 		return s.notCreditedAfterDeactivate(channelID, record, "deposit proof is unavailable")
 	}
