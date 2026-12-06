@@ -49,43 +49,9 @@ func (s *Service) creditLockedMode(ctx context.Context, channelID string, networ
 	if !network {
 		return record, coded(CodeNotCredited, errors.New("deposit is not confirmed"))
 	}
-	status, err := s.txStatus(ctx, record.DepositTxID)
-	if err != nil || status == nil || !status.Found || !status.Mined {
-		return s.notCreditedAfterDeactivate(channelID, record, "deposit is not confirmed")
-	}
-	tip, err := s.chain.CurrentHeight(ctx)
-	if err != nil || tip < status.BlockHeight || tip-status.BlockHeight+1 < 1 {
-		return s.notCreditedAfterDeactivate(channelID, record, "deposit lacks confirmations on the node header chain")
-	}
-	proofBEEF, _, err := s.fetchBEEFBounded(ctx, record.DepositTxID)
+	proofBEEF, err := s.verifyDepositOverNetwork(ctx, record)
 	if err != nil {
-		return s.notCreditedAfterDeactivate(channelID, record, "deposit proof is unavailable")
-	}
-	if err := s.checkBEEFSize(proofBEEF); err != nil {
-		return s.notCreditedAfterDeactivate(channelID, record, "deposit proof exceeds the configured limit")
-	}
-	tx, err := parseAtomicBEEF(ctx, proofBEEF, s.chain)
-	if err != nil || tx.TxID().String() != record.DepositTxID {
-		return s.notCreditedAfterDeactivate(channelID, record, "deposit proof does not verify")
-	}
-	if err := validateDeposit(tx, record, false); err != nil {
-		if deactivateErr := s.deactivate(channelID, record); deactivateErr != nil {
-			return record, coded(CodeUnavailable, deactivateErr)
-		}
-		return record, coded(CodeNotCredited, err)
-	}
-	if depth, err := confirmedDepth(ctx, tx, s.chain); err != nil || depth < 1 {
-		return s.notCreditedAfterDeactivate(channelID, record, "deposit proof is not confirmed")
-	}
-	if s.beforeCreditCommit != nil {
-		s.beforeCreditCommit()
-	}
-	valid, err := s.recheckProof(ctx, tx)
-	if err != nil {
-		return record, coded(CodeUnavailable, err)
-	}
-	if !valid {
-		return s.notCreditedAfterDeactivate(channelID, record, "deposit proof left the node header chain")
+		return record, err
 	}
 	return s.store.Update(channelID, func(next *Record) error {
 		next.State = StateActive

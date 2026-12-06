@@ -33,7 +33,7 @@ func (sch *Scheduler) revisit(ctx context.Context, entry admissionRecord, tip ui
 	switch entry.State {
 	case StateAwaitingConfirmation:
 		creditCtx, cancel := context.WithTimeout(ctx, sch.service.lookupDeadline)
-		_, err := sch.service.Credit(creditCtx, entry.ChannelID)
+		_, err := sch.service.creditAwaitingOffLock(creditCtx, entry.ChannelID)
 		cancel()
 		if err != nil {
 			sch.logger.Debug("channel with an accepted update still awaits its deposit confirmation", "channel", entry.ChannelID, "error", err)
