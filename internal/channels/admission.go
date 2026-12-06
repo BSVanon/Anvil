@@ -68,7 +68,9 @@ func (s *Service) pruneExpired(ctx context.Context) error {
 		lock := s.channelLock(record.ChannelID)
 		lock.Lock()
 		current, exists := s.store.admissionEntry(record.ChannelID)
-		if exists && s.expired(current, tip, now) {
+		// A write-uncertain record is never pruned (CH2-P1): disk may hold a
+		// later state than memory, and only a restart reconciles them.
+		if exists && !s.store.IsUnavailable(record.ChannelID) && s.expired(current, tip, now) {
 			if err := s.store.Delete(current.ChannelID); err != nil {
 				lock.Unlock()
 				return fmt.Errorf("delete expired channel %s: %w", current.ChannelID, err)

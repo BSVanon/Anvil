@@ -2,11 +2,11 @@ package channels
 
 import (
 	"bytes"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,10 +17,22 @@ type Store struct {
 	mu           sync.RWMutex
 	dir          string
 	records      map[string]*Record
-	poisoned     map[string]struct{}
+	poisoned     map[string]poisonKind
+	logger       *slog.Logger
 	writeFailure func() error
 	syncFailure  func() error
 }
+
+// poisonKind says which durable step left a channel's state uncertain. After a
+// failed write the file may be ahead of memory, so the record is kept whole
+// until a restart reloads it; after a failed delete the file is already gone
+// and only the directory sync is owed, so the delete may be retried.
+type poisonKind uint8
+
+const (
+	poisonWrite poisonKind = iota + 1
+	poisonDelete
+)
 
 type admissionRecord struct {
 	ChannelID        string
@@ -41,7 +53,7 @@ func OpenStore(dataDir string) (*Store, error) {
 	if err := os.Chmod(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("protect channel store: %w", err)
 	}
-	s := &Store{dir: dir, records: make(map[string]*Record), poisoned: make(map[string]struct{})}
+	s := &Store{dir: dir, records: make(map[string]*Record), poisoned: make(map[string]poisonKind)}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, fmt.Errorf("read channel store: %w", err)
@@ -133,11 +145,22 @@ func (s *Store) IsUnavailable(channelID string) bool {
 	return unavailable
 }
 
-func (s *Store) poisonLocked(channelID string, err error) error {
+// poisonLocked marks channelID durability-uncertain until a restart and tells
+// the operator so (CH2-P1): the channel id and the failure only, never a key,
+// a signature or the payer.
+func (s *Store) poisonLocked(channelID string, kind poisonKind, err error) error {
 	if s.poisoned == nil {
-		s.poisoned = make(map[string]struct{})
+		s.poisoned = make(map[string]poisonKind)
 	}
-	s.poisoned[channelID] = struct{}{}
+	if previous, already := s.poisoned[channelID]; !already || previous != poisonWrite {
+		s.poisoned[channelID] = kind
+	}
+	logger := s.logger
+	if logger == nil {
+		logger = slog.Default()
+	}
+	logger.Warn("channel record durability is uncertain; the channel refuses changes until the node restarts",
+		"channel", channelID, "error", err.Error())
 	return coded(CodeUnavailable, err)
 }
 
@@ -182,17 +205,23 @@ func admissionOf(record *Record) admissionRecord {
 	}
 }
 
+// Delete removes a record durably. A record whose last write is uncertain is
+// refused (CH2-P1): its file may hold a later state, such as a reissued
+// refund, that memory does not, and deleting it would strand the payer.
 func (s *Store) Delete(channelID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if _, ok := s.records[channelID]; !ok {
 		return nil
 	}
+	if s.poisoned[channelID] == poisonWrite {
+		return coded(CodeUnavailable, errors.New("channel durability is uncertain until restart"))
+	}
 	if err := os.Remove(filepath.Join(s.dir, channelID+".json")); err != nil && !os.IsNotExist(err) {
-		return s.poisonLocked(channelID, fmt.Errorf("delete channel record: %w", err))
+		return s.poisonLocked(channelID, poisonDelete, fmt.Errorf("delete channel record: %w", err))
 	}
 	if err := s.syncDirectoryLocked(); err != nil {
-		return s.poisonLocked(channelID, err)
+		return s.poisonLocked(channelID, poisonDelete, err)
 	}
 	delete(s.records, channelID)
 	delete(s.poisoned, channelID)
@@ -213,7 +242,7 @@ func (s *Store) Insert(record *Record) error {
 	}
 	copy := cloneRecord(record)
 	if err := s.writeLocked(copy); err != nil {
-		return s.poisonLocked(record.ChannelID, err)
+		return s.poisonLocked(record.ChannelID, poisonWrite, err)
 	}
 	s.records[copy.ChannelID] = copy
 	return nil
@@ -237,7 +266,7 @@ func (s *Store) Update(channelID string, change func(*Record) error) (*Record, e
 		return nil, err
 	}
 	if err := s.writeLocked(next); err != nil {
-		return nil, s.poisonLocked(channelID, err)
+		return nil, s.poisonLocked(channelID, poisonWrite, err)
 	}
 	s.records[channelID] = next
 	return cloneRecord(next), nil
@@ -302,88 +331,6 @@ func syncDirectory(path string) error {
 	}
 	if closeErr != nil {
 		return fmt.Errorf("close channel directory: %w", closeErr)
-	}
-	return nil
-}
-
-func validateRecord(r *Record) error {
-	if r == nil || len(r.ChannelID) != 64 || r.ChannelID != lowerHex(r.ChannelID) {
-		return fmt.Errorf("invalid channelId")
-	}
-	if _, err := parsePublicKey(r.PayerIdentityKey); err != nil {
-		return err
-	}
-	if _, err := parsePublicKey(r.PayerKey); err != nil {
-		return err
-	}
-	if _, err := parsePublicKey(r.NodeKey); err != nil {
-		return err
-	}
-	if len(r.DepositTxID) != 64 || r.DepositTxID != lowerHex(r.DepositTxID) || r.DepositValue == 0 || r.DepositValue > MaxSatoshis || r.Fee >= r.DepositValue {
-		return fmt.Errorf("invalid deposit terms")
-	}
-	if r.RefundLockTime == 0 || r.RefundLockTime >= 500_000_000 || r.CloseDueHeight >= r.RefundLockTime || r.OpenedAt <= 0 {
-		return fmt.Errorf("invalid channel lock")
-	}
-	if err := validateTransactionSignatureHex(r.RefundSignature); err != nil {
-		return fmt.Errorf("invalid refund signature: %w", err)
-	}
-	refund, err := refundFor(r)
-	if err != nil {
-		return fmt.Errorf("invalid refund: %w", err)
-	}
-	digest, err := SignatureHashFor(refund)
-	if err != nil {
-		return fmt.Errorf("invalid refund digest: %w", err)
-	}
-	nodeKey, err := parsePublicKey(r.NodeKey)
-	if err != nil {
-		return err
-	}
-	refundSignature, err := hex.DecodeString(r.RefundSignature)
-	if err != nil || verifyTransactionSignature(refundSignature, digest, nodeKey) != nil {
-		return fmt.Errorf("refund signature does not verify")
-	}
-	switch r.State {
-	case StateOpened, StateAwaitingConfirmation, StateActive, StateClosing, StateClosed, StateRefunded:
-	default:
-		return fmt.Errorf("invalid channel state")
-	}
-	if r.LastAmount > r.DepositValue-r.Fee || (r.LastSequence == 0) != (r.LastAmount == 0) {
-		return fmt.Errorf("invalid update state")
-	}
-	switch r.State {
-	case StateOpened:
-		if len(r.DepositBEEF) != 0 || len(r.ConfirmationBEEF) != 0 || r.LastSequence != 0 {
-			return fmt.Errorf("opened channel contains funded state")
-		}
-	case StateAwaitingConfirmation:
-		if len(r.DepositBEEF) == 0 || len(r.ConfirmationBEEF) != 0 {
-			return fmt.Errorf("awaiting channel has invalid proof state")
-		}
-	case StateActive, StateClosing, StateClosed:
-		if len(r.DepositBEEF) == 0 || len(r.ConfirmationBEEF) == 0 {
-			return fmt.Errorf("credited channel lacks its proof")
-		}
-	}
-	if len(r.DepositBEEF) != 0 {
-		if err := validatePersistedDeposit(r.DepositBEEF, r); err != nil {
-			return err
-		}
-	}
-	if len(r.ConfirmationBEEF) != 0 {
-		if err := validatePersistedDeposit(r.ConfirmationBEEF, r); err != nil {
-			return err
-		}
-	}
-	if r.LastSequence > 0 {
-		if err := validateTransactionSignatureHex(r.LatestSignature); err != nil {
-			return fmt.Errorf("invalid latest signature: %w", err)
-		}
-		latest, _ := hex.DecodeString(r.LatestSignature)
-		if err := verifyUpdateSignature(r, r.LastAmount, latest); err != nil {
-			return fmt.Errorf("latest signature does not verify: %w", err)
-		}
 	}
 	return nil
 }
