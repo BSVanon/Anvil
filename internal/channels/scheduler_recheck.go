@@ -55,18 +55,30 @@ func (sch *Scheduler) revisit(ctx context.Context, entry admissionRecord, tip ui
 // deposit and, on a positive unmined answer (a reorg the headers have not yet
 // shown, a stale block), moves it to awaiting-confirmation with the proof
 // kept. A miss or an error changes nothing (CH2-P2). It reports whether the
-// stored record was deactivated.
+// stored record was deactivated. The status call runs with no channel lock
+// held (CH2-R2-1), so a paid request on the channel never waits for the
+// status source; the answer is applied only if the channel is still active at
+// the sequence it was read at, and a changed channel is left to the next tip.
 func (s *Service) recheckDepositStatus(ctx context.Context, channelID string) (bool, error) {
 	lock := s.channelLock(channelID)
 	lock.Lock()
-	defer lock.Unlock()
 	record, ok := s.store.Get(channelID)
-	if !ok || record.State != StateActive || s.store.IsUnavailable(channelID) {
+	unavailable := s.store.IsUnavailable(channelID)
+	lock.Unlock()
+	if !ok || record.State != StateActive || unavailable {
 		return false, nil
 	}
-	status, err := s.txStatus(ctx, record.DepositTxID)
+	callCtx, cancel := context.WithTimeout(ctx, s.lookupDeadline)
+	defer cancel()
+	status, err := s.txStatus(callCtx, record.DepositTxID)
 	if err != nil || status == nil || !status.Found || status.Mined {
 		return false, err
+	}
+	lock.Lock()
+	defer lock.Unlock()
+	current, ok := s.store.admissionEntry(channelID)
+	if !ok || current.State != StateActive || current.LastSequence != record.LastSequence || s.store.IsUnavailable(channelID) {
+		return false, nil
 	}
 	if err := s.deactivate(channelID, record); err != nil {
 		return false, err
