@@ -773,7 +773,9 @@ service listing's `storage` entry (`price_per_gb_month_sats`).
   `400 ERR_PAYMENT_FAILED` and reserves nothing. A node that is priced but
   cannot take payment answers `503 ERR_STORAGE_PAYMENT_UNAVAILABLE`. The
   accepted payment buys one upload authorization; it is not refunded if the
-  `PUT /put` never comes or fails.
+  `PUT /put` never comes or fails, and a paid `/upload` whose space reservation
+  then fails for capacity (concurrent uploads passed the size check first) is
+  refused with `507 ERR_STORAGE_FULL` and its payment kept.
 - `PUT /put` is not priced: it is authorized by the `/upload` answer (the
   signed URL and its space reservation, which lasts
   `storage.upload_window_minutes`).
@@ -795,11 +797,14 @@ of apps sets `0`; a node that offers it to anyone leaves the default.
 
 A renewal the node had to finish on its own (the process stopped between the
 wallet's renewal action and the answer; the retry pass completed it) is handed
-to the caller once: the next `/renew` of that object, whatever term it asks
-for, answers with that recovered renewal's previous and new expiry and spends
-nothing; the term the caller asked for applies on its following `/renew`. A
-stock client that retries a renewal after a lost answer therefore sees exactly
-one extension, and pays exactly once.
+to its caller once: the same caller's next `/renew` of that object for the same
+term, within 24 hours, answers with that recovered renewal's previous and new
+expiry and spends nothing. Any other `/renew` of the object (another term,
+another caller, or after the 24 hours) is a real renewal, priced and paid, and
+extends from the current expiry. Payment is taken before the renewal runs and
+is not refunded: a stock client that retries a renewal whose answer was lost
+pays twice and is extended once, and its retry's answer is the lost renewal's
+expiry.
 
 Storage administration is operator-only. `POST /admin/storage/delete` accepts
 `{"target":"objectID-or-uhrp-url"}`. It durably hides the object before it
