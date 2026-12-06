@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -9,11 +10,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
 	"github.com/BSVanon/Anvil/internal/channels"
 	authhttp "github.com/bsv-blockchain/go-sdk/auth/clients/authhttp"
+	"github.com/bsv-blockchain/go-sdk/transaction"
 	sdkwallet "github.com/bsv-blockchain/go-sdk/wallet"
 )
 
@@ -36,9 +39,54 @@ func (f *channelPaidFixture) closeSig(seq uint64) string {
 	return hex.EncodeToString(der)
 }
 
-type countingCloseRelay struct{ sent atomic.Int32 }
+// countingCloseRelay counts the close broadcasts and keeps their bytes.
+type countingCloseRelay struct {
+	sent atomic.Int32
+	mu   sync.Mutex
+	raws [][]byte
+}
 
-func (r *countingCloseRelay) BroadcastClose([]byte) error { r.sent.Add(1); return nil }
+func (r *countingCloseRelay) BroadcastClose(raw []byte) error {
+	r.mu.Lock()
+	r.raws = append(r.raws, append([]byte(nil), raw...))
+	r.mu.Unlock()
+	r.sent.Add(1)
+	return nil
+}
+
+// first returns the bytes of the first broadcast.
+func (r *countingCloseRelay) first(t *testing.T) []byte {
+	t.Helper()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if len(r.raws) == 0 {
+		t.Fatal("no close was broadcast")
+	}
+	return r.raws[0]
+}
+
+// assertBroadcastSplit decodes a broadcast close and checks that it is the
+// §4.4 split for amount: the node amount to N's P2PKH script, the payer's
+// change (V − F − amount) to P's, one input spending the deposit, and the txid
+// the record stores (CH2-C4).
+func assertBroadcastSplit(t *testing.T, raw []byte, record *channels.Record, amount uint64) {
+	t.Helper()
+	closeTx, err := transaction.NewTransactionFromBytes(raw)
+	if err != nil {
+		t.Fatalf("decode broadcast close: %v", err)
+	}
+	payerKey, _ := hex.DecodeString(record.PayerKey)
+	nodeKey, _ := hex.DecodeString(record.NodeKey)
+	payerScript, _ := channels.P2PKHScript(payerKey)
+	nodeScript, _ := channels.P2PKHScript(nodeKey)
+	if len(closeTx.Outputs) != 2 || closeTx.Outputs[0].Satoshis != amount || !bytes.Equal(*closeTx.Outputs[0].LockingScript, *nodeScript) ||
+		closeTx.Outputs[1].Satoshis != record.DepositValue-record.Fee-amount || !bytes.Equal(*closeTx.Outputs[1].LockingScript, *payerScript) {
+		t.Fatalf("broadcast close is not the split for %d (node %d to N, change to P): %+v", amount, amount, closeTx.Outputs)
+	}
+	if len(closeTx.Inputs) != 1 || closeTx.Inputs[0].SourceTXID.String() != record.DepositTxID || closeTx.TxID().String() != record.CloseTxID {
+		t.Fatalf("broadcast close does not spend the deposit as the stored close %s: %+v", record.CloseTxID, closeTx)
+	}
+}
 
 // C11 on the wire: the payer's close is broadcast before the 200, carries the
 // stored txid, and a replay answers the same body; stale names lastSeq.
@@ -92,6 +140,7 @@ func TestChannelCloseRouteBroadcastsBeforeAnsweringAndReplays(t *testing.T) {
 	if relay.sent.Load() != 1 || record.CloseBroadcastHeight != 100 || record.LastAmount != 1_500 {
 		t.Fatalf("broadcast before the answer: %d sent, height %d, amount %d", relay.sent.Load(), record.CloseBroadcastHeight, record.LastAmount)
 	}
+	assertBroadcastSplit(t, relay.first(t), record, 1_500)
 	for _, key := range []string{"payerIdentityKey", "payerKey", "nodeKey", "closeTx", "refundSig", "latestSig"} {
 		if strings.Contains(body, key) {
 			t.Fatalf("close answer leaks %s: %s", key, body)

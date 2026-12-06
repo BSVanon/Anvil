@@ -87,6 +87,9 @@ func TestCooperativeCloseBroadcastsLatestSplitAndReplaysTheSameAnswer(t *testing
 	if stored.LastAmount != 250 || stored.CloseTxID != record.CloseTxID {
 		t.Fatalf("stored close = %+v", stored)
 	}
+	// The broadcast is the §4.4 split for the latest accepted amount: 250 to
+	// N's script, V − F − 250 back to P's script, spending the deposit (CH2-C4).
+	assertLatestSplit(t, broadcaster.raws[0], stored, 250)
 	again, err := f.service.CooperativeClose(f.ctx, CloseRequest{ChannelID: f.channelID, Seq: 2, CloseSig: f.closeSig(2)}, payer)
 	if err != nil || again.CloseTxID != record.CloseTxID || again.State != StateClosing || broadcaster.count() != 1 {
 		t.Fatalf("replayed close = %+v, %v, %d broadcasts", again, err, broadcaster.count())

@@ -89,6 +89,9 @@ func TestAdminChannelRoutesAreOperatorOnlyMetadataAndActions(t *testing.T) {
 	if code != http.StatusOK || closed["state"] != channels.StateClosing || closed["txid"] != record.CloseTxID || relay.sent.Load() != 1 || record.CloseBroadcastHeight == 0 {
 		t.Fatalf("close = %d %s; record %s %s, %d broadcasts", code, body, record.State, record.CloseTxID, relay.sent.Load())
 	}
+	// The operator's close broadcasts the split for the latest accepted amount
+	// (1_000 to N, the change to P), not any other amount (CH2-C4).
+	assertBroadcastSplit(t, relay.first(t), record, 1_000)
 	if code, _, body := channelAdminRequest(t, f.srv, http.MethodPost, base+"/"+f.channelID+"/return", channelAdminToken); code != http.StatusConflict || body != "{\"error\":\"closed\"}\n" {
 		t.Fatalf("return after close = %d %s", code, body)
 	}
