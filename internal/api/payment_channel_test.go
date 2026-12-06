@@ -52,6 +52,8 @@ type channelPaidFixture struct {
 	nodeID      *ec.PublicKey
 	scripts     [3]*script.Script // channel, payer, node
 	served      atomic.Int64
+	chain       *channelPaidChain
+	proofs      *channelPaidProofs
 }
 
 func channelPaidProof(tx *transaction.Transaction, height uint32) {
@@ -62,8 +64,15 @@ func channelPaidProof(tx *transaction.Transaction, height uint32) {
 
 func newChannelPaidFixture(t *testing.T) *channelPaidFixture {
 	t.Helper()
-	ctx := context.Background()
 	_, nodeIdentity, nodeWallet := newKeyWallet(t)
+	return newChannelPaidFixtureWith(t, nodeWallet, nodeIdentity)
+}
+
+// newChannelPaidFixtureWith builds the fixture on a given node wallet (a real
+// node wallet handle in the earnings test).
+func newChannelPaidFixtureWith(t *testing.T, nodeWallet sdkwallet.Interface, nodeIdentity string) *channelPaidFixture {
+	t.Helper()
+	ctx := context.Background()
 	_, payerIdentity, payerWallet := newKeyWallet(t)
 	nodeID, err := ec.PublicKeyFromString(nodeIdentity)
 	if err != nil {
@@ -107,9 +116,10 @@ func newChannelPaidFixture(t *testing.T) *channelPaidFixture {
 		t.Fatal(err)
 	}
 	chain := &channelPaidChain{height: 100, roots: map[uint32]chainhash.Hash{50: *funding.TxID(), 90: *deposit.TxID()}}
+	proofs := &channelPaidProofs{beef: proofBEEF}
 	service, err := channels.NewService(ctx, channels.Config{
 		Enabled: true, CloseMarginBlocks: 10, DefaultLockBlocks: 50, MaxLockBlocks: 100, MinFeeSatoshis: 10,
-	}, store, nodeWallet, chain, &channelPaidProofs{beef: proofBEEF})
+	}, store, nodeWallet, chain, proofs)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +141,7 @@ func newChannelPaidFixture(t *testing.T) *channelPaidFixture {
 	}))
 	t.Cleanup(srv.Close)
 	srv.SetChannels(service)
-	f := &channelPaidFixture{t: t, srv: srv, service: service, store: store, channelID: channelID, payerWallet: payerWallet, nodeID: nodeID}
+	f := &channelPaidFixture{t: t, srv: srv, service: service, store: store, channelID: channelID, payerWallet: payerWallet, nodeID: nodeID, chain: chain, proofs: proofs}
 	payerScript, _ := channels.P2PKHScript(payerKey.Compressed())
 	nodeScript, _ := channels.P2PKHScript(nodeKey.Compressed())
 	f.scripts = [3]*script.Script{channelScript, payerScript, nodeScript}

@@ -38,8 +38,10 @@ func (rt *nodeRuntime) openChannels() (*channels.Service, error) {
 	}
 	// CH2-B: the close scheduler learns of each adopted tip from the header
 	// store and otherwise passes once a minute; it stops with the runtime.
+	// CH2-C: close outputs go to the earnings pot through the node wallet
+	// handle, which carries the pots lock.
 	scheduler := channels.NewScheduler(service, closeBroadcaster{rt.broadcaster}, channels.SchedulerOptions{
-		Tips: rt.headerStore, Logger: rt.logger,
+		Tips: rt.headerStore, Logger: rt.logger, Earnings: channels.NewEarningsPot(rt.verifierWallet),
 	})
 	scheduler.Start(context.Background())
 	rt.addCleanup(scheduler.Stop)

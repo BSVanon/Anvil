@@ -106,12 +106,12 @@ func TestSchedulerClosesAtDueHeightAndRebroadcastsUntilProof(t *testing.T) {
 	f, scheduler, broadcaster, _ := scheduledFixture(t)
 	f.accept(1, 100)
 	f.chain.height = 139 // due = L − M = 150 − 10 = 140
-	scheduler.pass(f.ctx)
+	scheduler.Pass(f.ctx)
 	if record, _ := f.store.Get(f.channelID); record.State != StateActive || broadcaster.count() != 0 {
 		t.Fatalf("before the due height: state %s, %d broadcasts", record.State, broadcaster.count())
 	}
 	f.chain.height = 140
-	scheduler.pass(f.ctx)
+	scheduler.Pass(f.ctx)
 	record, _ := f.store.Get(f.channelID)
 	if record.State != StateClosing || record.CloseTx == "" || broadcaster.count() != 1 {
 		t.Fatalf("at the due height: state %s closeTx=%d bytes, %d broadcasts", record.State, len(record.CloseTx), broadcaster.count())
@@ -126,24 +126,24 @@ func TestSchedulerClosesAtDueHeightAndRebroadcastsUntilProof(t *testing.T) {
 	if _, err := f.service.AcceptUpdate(f.ctx, Update{ChannelID: f.channelID, Sequence: 2, Amount: 200, Signature: f.signature(200)}); ErrorCode(err) != CodeClosed {
 		t.Fatalf("update after the close = %v, want %s", err, CodeClosed)
 	}
-	scheduler.pass(f.ctx)
+	scheduler.Pass(f.ctx)
 	if broadcaster.count() != 1 {
 		t.Fatalf("a second pass in the same block rebroadcast: %d", broadcaster.count())
 	}
 	f.chain.height = 141
-	scheduler.pass(f.ctx)
+	scheduler.Pass(f.ctx)
 	if broadcaster.count() != 2 || !bytes.Equal(broadcaster.raws[0], broadcaster.raws[1]) {
 		t.Fatalf("next block: %d broadcasts, same bytes %v", broadcaster.count(), broadcaster.count() == 2 && bytes.Equal(broadcaster.raws[0], broadcaster.raws[1]))
 	}
 	f.proofs.beef = closeProof(t, f, 141)
 	f.chain.height = 142
-	scheduler.pass(f.ctx)
+	scheduler.Pass(f.ctx)
 	record, _ = f.store.Get(f.channelID)
 	if record.State != StateClosed || len(record.CloseBEEF) == 0 || broadcaster.count() != 2 {
 		t.Fatalf("after the proof: state %s, proof %d bytes, %d broadcasts", record.State, len(record.CloseBEEF), broadcaster.count())
 	}
 	f.chain.height = 143
-	scheduler.pass(f.ctx)
+	scheduler.Pass(f.ctx)
 	if broadcaster.count() != 2 {
 		t.Fatalf("a closed channel was rebroadcast: %d", broadcaster.count())
 	}
@@ -154,14 +154,14 @@ func TestSchedulerBroadcastFailureIsRetriedNotDropped(t *testing.T) {
 	f.accept(1, 100)
 	broadcaster.fail = true
 	f.chain.height = 140
-	scheduler.pass(f.ctx)
+	scheduler.Pass(f.ctx)
 	record, _ := f.store.Get(f.channelID)
 	if record.State != StateClosing || record.CloseTx == "" || broadcaster.count() != 0 || logs.warnings.Load() == 0 {
 		t.Fatalf("failed broadcast: state %s closeTx=%d bytes, %d broadcasts, %d warnings", record.State, len(record.CloseTx), broadcaster.count(), logs.warnings.Load())
 	}
 	broadcaster.fail = false
 	f.chain.height = 141
-	scheduler.pass(f.ctx)
+	scheduler.Pass(f.ctx)
 	if broadcaster.count() != 1 {
 		t.Fatalf("retry at the next block: %d broadcasts", broadcaster.count())
 	}
@@ -175,7 +175,7 @@ func TestSchedulerResumesAStoredCloseAfterRestart(t *testing.T) {
 	f, scheduler, broadcaster, _ := scheduledFixture(t)
 	f.accept(1, 100)
 	f.chain.height = 140
-	scheduler.pass(f.ctx)
+	scheduler.Pass(f.ctx)
 	if broadcaster.count() != 1 {
 		t.Fatalf("first broadcast: %d", broadcaster.count())
 	}
@@ -186,13 +186,13 @@ func TestSchedulerResumesAStoredCloseAfterRestart(t *testing.T) {
 	again := &fakeBroadcaster{}
 	resumed := NewScheduler(restarted, again, SchedulerOptions{})
 	f.chain.height = 141
-	resumed.pass(f.ctx)
+	resumed.Pass(f.ctx)
 	if again.count() != 1 || !bytes.Equal(again.raws[0], broadcaster.raws[0]) {
 		t.Fatalf("after restart: %d broadcasts, same bytes %v", again.count(), again.count() == 1 && bytes.Equal(again.raws[0], broadcaster.raws[0]))
 	}
 	f.proofs.beef = closeProof(t, f, 141)
 	f.chain.height = 142
-	resumed.pass(f.ctx)
+	resumed.Pass(f.ctx)
 	if record, _ := f.store.Get(f.channelID); record.State != StateClosed {
 		t.Fatalf("after restart and proof: %s", record.State)
 	}
@@ -202,7 +202,7 @@ func TestSchedulerNeverClosesAChannelWithoutAnUpdate(t *testing.T) {
 	f, scheduler, broadcaster, _ := scheduledFixture(t)
 	for _, height := range []uint32{140, 150, 151} {
 		f.chain.height = height
-		scheduler.pass(f.ctx)
+		scheduler.Pass(f.ctx)
 	}
 	if record, _ := f.store.Get(f.channelID); record.State != StateActive || broadcaster.count() != 0 {
 		t.Fatalf("channel without an update: state %s, %d broadcasts", record.State, broadcaster.count())
@@ -213,29 +213,29 @@ func TestSchedulerAlarmsOncePerBlockUnderSixBlocksToLock(t *testing.T) {
 	f, scheduler, broadcaster, logs := scheduledFixture(t)
 	f.accept(1, 100)
 	f.chain.height = 140
-	scheduler.pass(f.ctx)
+	scheduler.Pass(f.ctx)
 	if broadcaster.count() != 1 || logs.warnings.Load() != 0 {
 		t.Fatalf("close: %d broadcasts, %d warnings", broadcaster.count(), logs.warnings.Load())
 	}
 	f.chain.height = 144 // six blocks remain: no alarm yet
-	scheduler.pass(f.ctx)
+	scheduler.Pass(f.ctx)
 	if health := scheduler.Health(); health.NearLockUnconfirmed != 0 || logs.warnings.Load() != 0 {
 		t.Fatalf("six blocks left: %+v, %d warnings", health, logs.warnings.Load())
 	}
 	f.chain.height = 145
-	scheduler.pass(f.ctx)
-	scheduler.pass(f.ctx)
+	scheduler.Pass(f.ctx)
+	scheduler.Pass(f.ctx)
 	if health := scheduler.Health(); health.NearLockUnconfirmed != 1 || logs.warnings.Load() != 1 {
 		t.Fatalf("five blocks left, two passes: %+v, %d warnings", health, logs.warnings.Load())
 	}
 	f.chain.height = 146
-	scheduler.pass(f.ctx)
+	scheduler.Pass(f.ctx)
 	if logs.warnings.Load() != 2 {
 		t.Fatalf("next block: %d warnings", logs.warnings.Load())
 	}
 	f.proofs.beef = closeProof(t, f, 146)
 	f.chain.height = 147
-	scheduler.pass(f.ctx)
+	scheduler.Pass(f.ctx)
 	if health := scheduler.Health(); health.NearLockUnconfirmed != 0 || health.Unconfirmed != 0 {
 		t.Fatalf("after the proof: %+v", health)
 	}

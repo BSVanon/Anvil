@@ -133,7 +133,7 @@ func (sch *Scheduler) run(ctx context.Context) {
 	}
 	ticker := time.NewTicker(sch.interval)
 	defer ticker.Stop()
-	sch.pass(ctx)
+	sch.Pass(ctx)
 	for {
 		select {
 		case <-ctx.Done():
@@ -144,14 +144,14 @@ func (sch *Scheduler) run(ctx context.Context) {
 		case <-sch.wake:
 		case <-ticker.C:
 		}
-		sch.pass(ctx)
+		sch.Pass(ctx)
 	}
 }
 
-// pass walks the metadata snapshot once at the current tip: due channels are
+// Pass walks the metadata snapshot once at the current tip: due channels are
 // prepared and settled, closing channels are settled, and the health counts
 // are replaced. Passes never overlap.
-func (sch *Scheduler) pass(ctx context.Context) {
+func (sch *Scheduler) Pass(ctx context.Context) {
 	sch.passMu.Lock()
 	defer sch.passMu.Unlock()
 	tip, err := sch.service.chain.CurrentHeight(ctx)
@@ -221,9 +221,8 @@ func (sch *Scheduler) settle(ctx context.Context, record *Record, tip uint32, he
 			return
 		}
 	}
-	if record != nil && record.State == StateClosed && !record.EarningsInserted {
+	if record != nil && record.State == StateClosed && !record.EarningsInserted && !sch.insertEarnings(ctx, record) {
 		health.EarningsPending++
-		sch.insertEarnings(ctx, record)
 	}
 }
 
@@ -240,19 +239,22 @@ func (sch *Scheduler) alarm(record *Record, tip uint32) {
 }
 
 // insertEarnings hands a closed channel's node output to the earnings sink
-// once; the flag is set only after the sink has it (CH2-C).
-func (sch *Scheduler) insertEarnings(ctx context.Context, record *Record) {
+// once; the flag is set only after the sink has it (CH2-C). It reports
+// whether the output is in the pot with the flag stored.
+func (sch *Scheduler) insertEarnings(ctx context.Context, record *Record) bool {
 	if sch.earnings == nil {
-		return
+		return false
 	}
 	if err := sch.earnings.InternalizeClose(ctx, record); err != nil {
 		sch.logger.Warn("channel close output not yet in earnings; retrying", "channel", record.ChannelID, "error", err)
-		return
+		return false
 	}
 	if _, err := sch.service.store.Update(record.ChannelID, func(next *Record) error {
 		next.EarningsInserted = true
 		return nil
 	}); err != nil {
 		sch.logger.Warn("channel earnings flag not stored; a restart reconciles it", "channel", record.ChannelID, "error", err)
+		return false
 	}
+	return true
 }
