@@ -313,10 +313,19 @@ Response:
     "messageBox": "inbox",
     "body": "hello",
     "timestamp": 1712345678,
-    "senderAttestedBy": "local"
+    "senderAttestedBy": "local",
+    "toll": {
+      "txid": "ab...", "vout": 1, "satoshis": 25,
+      "derivationPrefix": "cHJlZml4", "derivationSuffix": "c3VmZml4",
+      "senderIdentityKey": "0279be66...1798"
+    }
   }]
 }
 ```
+
+`toll` is optional. Only the node sets it, on a message a paid queue
+delivered after a toll payment; a client cannot send it. See
+`docs/operator/claim-pools.md`.
 
 Entries are returned in local arrival order. `senderAttestedBy` is one of
 `"local"` (created by this node), an origin node's compressed public key (that
@@ -455,7 +464,7 @@ A queue lets a sender reach an identity without logging in. In `capability`
 mode the sender presents the queue secret. In `paid` mode anyone may request a
 one-use quote and send after paying the node fee by any method the node offers.
 The owner may also set a toll paid directly to a single-use P2PKH locking
-script from its claim pool. Each accepted send lands in the owner's messagebox
+script the node derives from a BRC-29 key ID in the owner's claim pool. Each accepted send lands in the owner's messagebox
 on that node through the messagebox store, so `/listMessages`,
 `/acknowledgeMessage`, `/messages/subscribe` and the messagebox TTL apply.
 
@@ -494,8 +503,8 @@ The body is the message, sent as is (any content type). A success is
 
 For a paid queue, first `POST /q/{id}/quote` with no body. A success names a
 short-lived `quote_id`, `expires_at`, `node_fee_sats`, `toll_sats`, and, when
-the owner set a toll, `locking_script_hex`. The locking script is atomically
-removed from the pool and bound before the answer is returned. Expiry burns
+the owner set a toll, `locking_script_hex`. The key ID behind that script is
+atomically removed from the pool and bound before the answer is returned. Expiry burns
 it; it is never put back or handed out again.
 
 Send the same opaque body to `/q/{id}`, name the quote in `X-Anvil-Quote`, and
@@ -572,7 +581,7 @@ defaults, and a number may not exceed the node's `[capbox]` ceiling:
 | `max_messages`, `max_bytes` | Messages and body bytes the queue may hold, 1 through `capbox.box_max_messages` and `capbox.box_max_bytes` |
 | `secure_first_use` | `true` turns on secure-on-first-use; refused on a paid queue with `400 ERR_SECURE_FIRST_USE_PAID` |
 | `toll_sats` | Paid queues only: the owner toll in satoshis; `0` clears it. At most 2,100,000,000,000,000. |
-| `toll_pool_id` | With a non-zero toll: one of this identity's claim pools. Existing items must all be standard P2PKH locking scripts, no two the same; otherwise `400 ERR_TOLL_SCRIPT_INVALID`. |
+| `toll_pool_id` | With a non-zero toll: one of this identity's claim pools. Existing items must all be BRC-29 key IDs (`<prefix> <suffix>`), no two the same; otherwise `400 ERR_TOLL_SCRIPT_INVALID`. |
 
 The capability-mode answer is
 `{"status":"success","queue":{...},"secret":"..."}`. A paid-mode answer
@@ -621,6 +630,9 @@ The messagebox codes `ERR_RATE_LIMITED`, `ERR_INVALID_MESSAGE_BODY`,
 | 403 | `ERR_SENDER_SIGNATURE_REQUIRED` | A secure-on-first-use queue got no valid signature, a stale time, or a key other than the bound one |
 | 404 | `ERR_QUEUES_DISABLED` | `[capbox] enabled` is off on this node |
 | 409 | `ERR_TOLL_POOL_EMPTY` | A paid queue needs a toll script and its pool has none; there is no fallback |
+| 409 | `ERR_TOLL_SCRIPT_INVALID` | The quote route: the next pool item cannot become a toll script (bad key ID, or it derives the node's own payee) |
+| 402 | `ERR_PAYMENT_REQUIRED` | A paid send carried no payment for the node fee |
+| 429 | `ERR_RATE_LIMITED` | The quote route: the node holds `capbox.toll_max_bindings` quote bindings; `Retry-After: 60`, no pool item was taken |
 | 402 | `ERR_TOLL_PAYMENT_REQUIRED` | The transaction omits, underpays, or pays a different script from the quote |
 | 404 | `ERR_TOLL_QUOTE_INVALID` | The quote is unknown or malformed, or its binding is past `expires_at` plus one quote TTL |
 | 410 | `ERR_TOLL_QUOTE_EXPIRED` | The quote expired unused, within one quote TTL of `expires_at`; its script remains burned |

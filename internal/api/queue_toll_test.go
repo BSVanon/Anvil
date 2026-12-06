@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	"github.com/bsv-blockchain/go-sdk/transaction"
 	"github.com/bsv-blockchain/go-sdk/transaction/template/p2pkh"
 	"github.com/bsv-blockchain/go-sdk/wallet"
+	"github.com/bsv-blockchain/go-wallet-toolbox/pkg/brc29"
 )
 
 func apiTollScript(t *testing.T) []byte {
@@ -35,6 +37,31 @@ func apiTollScript(t *testing.T) []byte {
 	return []byte(*locking)
 }
 
+// apiTollItem is the n-th distinct BRC-29 key ID pool item.
+func apiTollItem(n int) []byte {
+	b := func(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) }
+	return []byte(b(fmt.Sprintf("prefix-%d", n)) + " " + b(fmt.Sprintf("suffix-%d", n)))
+}
+
+// apiDerivedToll is the script the node derives for the owner (a public key
+// in hex) from a key ID item: BRC-29 with the anyone key as sender.
+func apiDerivedToll(t *testing.T, owner string, item []byte) []byte {
+	t.Helper()
+	parts := strings.Split(string(item), " ")
+	pub, err := ec.PublicKeyFromString(owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	anyonePriv, _ := wallet.AnyoneKey()
+	script, err := brc29.LockForCounterparty(anyonePriv, brc29.KeyID{
+		DerivationPrefix: parts[0], DerivationSuffix: parts[1],
+	}, pub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return []byte(*script)
+}
+
 func paidQueueRig(t *testing.T) (*queueRig, string) {
 	t.Helper()
 	payee := testPayeeScript(t)
@@ -46,7 +73,7 @@ func paidQueueRig(t *testing.T) (*queueRig, string) {
 	return q, payee
 }
 
-func createTollPoolForWallet(t *testing.T, q *queueRig, ownerWallet wallet.Interface, scripts ...[]byte) string {
+func createTollPoolForWallet(t *testing.T, q *queueRig, ownerWallet wallet.Interface, items ...[]byte) string {
 	t.Helper()
 	out, code := authPost(t, ownerWallet, q.ts.URL+"/pools/create", map[string]any{})
 	pool, _ := out["pool"].(map[string]any)
@@ -54,12 +81,12 @@ func createTollPoolForWallet(t *testing.T, q *queueRig, ownerWallet wallet.Inter
 	if code != http.StatusOK || id == "" {
 		t.Fatalf("pool create = %d %v", code, out)
 	}
-	if len(scripts) > 0 {
-		items := make([]string, len(scripts))
-		for i, script := range scripts {
-			items[i] = base64.StdEncoding.EncodeToString(script)
+	if len(items) > 0 {
+		encoded := make([]string, len(items))
+		for i, item := range items {
+			encoded[i] = base64.StdEncoding.EncodeToString(item)
 		}
-		out, code = authPost(t, ownerWallet, q.ts.URL+"/pools/publish", map[string]any{"pool": id, "items": items})
+		out, code = authPost(t, ownerWallet, q.ts.URL+"/pools/publish", map[string]any{"pool": id, "items": encoded})
 		if code != http.StatusOK {
 			t.Fatalf("pool publish = %d %v", code, out)
 		}
@@ -89,9 +116,8 @@ func quoteQueue(t *testing.T, q *queueRig, id string) map[string]any {
 func TestPaidQueueDirectPaymentChecksNodeFeeAndOwnerToll(t *testing.T) {
 	q, nodeScript := paidQueueRig(t)
 	_, _, owner := newKeyWallet(t)
-	tollScript := apiTollScript(t)
 	wrongScript := hex.EncodeToString(apiTollScript(t))
-	pool := createTollPoolForWallet(t, q, owner, tollScript, apiTollScript(t), apiTollScript(t))
+	pool := createTollPoolForWallet(t, q, owner, apiTollItem(1), apiTollItem(2), apiTollItem(3))
 	id, secret := q.create(t, owner, map[string]any{
 		"mode": capbox.ModePaid, "toll_sats": 25, "toll_pool_id": pool,
 	})

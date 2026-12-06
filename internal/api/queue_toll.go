@@ -99,7 +99,7 @@ func (s *Server) writeQueueQuoteError(w http.ResponseWriter, err error) {
 		w.Header().Set("Retry-After", strconv.FormatInt(limited.RetryAfter, 10))
 		writeCodedError(w, http.StatusTooManyRequests, "ERR_RATE_LIMITED", "Too many toll quotes. Please retry later.")
 	case errors.Is(err, capbox.ErrTollScriptInvalid):
-		writeCodedError(w, http.StatusConflict, "ERR_TOLL_SCRIPT_INVALID", "The toll pool contains an invalid locking script.")
+		writeCodedError(w, http.StatusConflict, "ERR_TOLL_SCRIPT_INVALID", "The toll pool holds an item that is not a usable key ID.")
 	default:
 		s.logger.Error("queue quote failed", "error", err)
 		writeCodedError(w, http.StatusInternalServerError, "ERR_INTERNAL", "The toll quote could not be created.")

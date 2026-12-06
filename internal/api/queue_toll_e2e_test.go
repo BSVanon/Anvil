@@ -45,8 +45,9 @@ func TestBRC121QuoteThenSendDeliversExactlyOneMessage(t *testing.T) {
 		s.paymentGate = fixture.pg
 	})
 	_, owner, ownerWallet := newKeyWallet(t)
-	toll := apiTollScript(t)
-	pool := createTollPoolForWallet(t, q, ownerWallet, toll)
+	item := apiTollItem(1)
+	toll := apiDerivedToll(t, owner, item)
+	pool := createTollPoolForWallet(t, q, ownerWallet, item)
 	id, _ := q.create(t, ownerWallet, map[string]any{
 		"mode": capbox.ModePaid, "toll_sats": float64(25), "toll_pool_id": pool,
 	})
@@ -84,12 +85,13 @@ func TestBRC105QuoteThenSendDeliversExactlyOneMessage(t *testing.T) {
 	t.Cleanup(gate.close)
 	q.srv.paymentGate = gate
 	_, owner, ownerWallet := newKeyWallet(t)
-	toll := apiTollScript(t)
+	item := apiTollItem(1)
+	toll := apiDerivedToll(t, owner, item)
 	pool, err := q.store.CreatePool(owner)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := q.store.PublishItems(owner, pool.ID, [][]byte{toll}); err != nil {
+	if _, err := q.store.PublishItems(owner, pool.ID, [][]byte{item}); err != nil {
 		t.Fatal(err)
 	}
 	mode, tollSats, poolID := capbox.ModePaid, uint64(25), pool.ID
@@ -133,5 +135,9 @@ func assertOneTollDelivery(t *testing.T, q *queueRig, owner, body string) {
 	}
 	if len(stored) != 1 || stored[0].Body != body {
 		t.Fatalf("stored messages = %+v", stored)
+	}
+	if stored[0].Toll == nil || stored[0].Toll.Satoshis != 25 || len(stored[0].Toll.TxID) != 64 ||
+		stored[0].Toll.SenderIdentityKey == "" {
+		t.Fatalf("delivered message has no toll receipt: %+v", stored[0].Toll)
 	}
 }

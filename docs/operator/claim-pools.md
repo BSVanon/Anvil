@@ -2,7 +2,7 @@
 
 A claim pool is a set of opaque items an owner publishes on this node and
 other people claim. Anvil stores and returns the bytes without interpreting
-them, except for the P2PKH shape check on an active toll pool described below.
+them, except for the key ID format check on an active toll pool described below.
 A pool holds many single-use items and at most one reusable fallback.
 
 - A claim that presents a capability of one of the owner's queues takes one
@@ -47,48 +47,67 @@ address is counted with the rest of its /64. Behind a reverse proxy, set
 ## Paid-queue toll pools
 
 A paid queue may name one of its owner's pools as `toll_pool_id` and set a
-positive `toll_sats`. That pool's single-use items become locking scripts for
-quotes. Once attached, `/pools/publish` accepts only standard P2PKH locking
-scripts (at most 100 bytes), none repeating another item of the batch or one
-the pool already holds; attaching a pool also checks every item already in it,
-including that no two are the same. The reusable fallback is never used for a toll. When no single-use item is
-left, quoting stops with `ERR_TOLL_POOL_EMPTY`.
+positive `toll_sats`. That pool's single-use items are BRC-29 key IDs, one per
+quote. Once attached, `/pools/publish` accepts only key IDs, none repeating
+another item of the batch or one the pool already holds; attaching a pool also
+checks every item already in it, including that no two are the same. Both
+refuse with `ERR_TOLL_SCRIPT_INVALID`. The reusable fallback is never used for
+a toll. When no single-use item is left, quoting stops with
+`ERR_TOLL_POOL_EMPTY`.
 
-The owner creates each script and keeps its derivation data locally. The node
-holds only the public locking script; it never receives or derives the
-spending key and never internalizes the toll output. For an anonymous BRC-29
-wallet payment, derive the script with the SDK `AnyoneKey` as sender and retain
-the prefix and suffix. After the node admits the transaction, the owner gives
-the Atomic BEEF and those retained values to its own go-wallet-toolbox wallet:
+A key ID is `<prefix> <suffix>`: two canonical standard base64 strings of 1 to
+64 bytes each, separated by one space, at most 200 bytes in all. The owner
+chooses them and keeps nothing else secret: the node derives the locking
+script itself, at quote, for the owner's identity key with the SDK `AnyoneKey`
+as sender. The node never holds a spending key and never internalizes the toll
+output.
+
+When a quote is paid and the send is admitted, the delivered message in the
+owner's messagebox carries a node-set `toll` receipt:
+
+```json
+"toll": {
+  "txid": "...", "vout": 1, "satoshis": 25,
+  "derivationPrefix": "<base64>", "derivationSuffix": "<base64>",
+  "senderIdentityKey": "<AnyoneKey public key, hex>"
+}
+```
+
+Only the node sets it, and only for a toll send. A client cannot: the field
+is dropped from anything a client submits. The owner fetches the transaction
+as BEEF with `GET /tx/{txid}/beef` and internalizes it in its own
+go-wallet-toolbox wallet:
 
 ```go
-_, anyone := wallet.AnyoneKey()
-keyID := brc29.KeyID{
-    DerivationPrefix: base64.StdEncoding.EncodeToString(prefix),
-    DerivationSuffix: base64.StdEncoding.EncodeToString(suffix),
-}
-lockingScript, _ := brc29.LockForSelf(
-    brc29.PubHex(anyone.ToDERHex()), keyID, ownerKeyDeriver,
-)
-// Publish []byte(*lockingScript); retain prefix and suffix outside the node.
-
 result, err := ownerWallet.InternalizeAction(ctx, wallet.InternalizeActionArgs{
-    Tx: admittedAtomicBEEF,
+    Tx: atomicBEEF, // from GET /tx/{txid}/beef
     Outputs: []wallet.InternalizeOutput{{
-        OutputIndex: tollVout,
+        OutputIndex: uint32(receipt.Vout),
         Protocol: wallet.InternalizeProtocolWalletPayment,
         PaymentRemittance: &wallet.Payment{
-            DerivationPrefix: prefix, DerivationSuffix: suffix,
-            SenderIdentityKey: anyone,
+            DerivationPrefix: prefix, DerivationSuffix: suffix, // base64-decoded
+            SenderIdentityKey: senderIdentityKey,
         },
     }},
     Description: "Queue owner toll",
 }, originator)
 ```
 
-The quote's script is removed in the same synced batch that stores the quote
-binding. Expired and used bindings are never recycled. The queue owner sees
-the pool item count fall through `/pools/list`.
+A quote's key ID is removed from the pool in the same synced batch that stores
+the quote binding. Expired and used bindings are never recycled. The node keeps
+at most `capbox.toll_max_bindings` bindings (default 100000); a quote asked for
+at that bound answers `429 ERR_RATE_LIMITED` with `Retry-After: 60` and takes
+no pool item. The queue owner sees the pool item count fall through
+`/pools/list`.
+
+What the node does not check, because it is the owner's own setup:
+
+- Re-publishing a key ID the pool has already handed out. The same key ID
+  derives the same script, so a later quote would reuse a script.
+- One key ID in two different pools.
+- A reusable fallback equal to a toll item.
+
+Publish each key ID once, in one pool.
 
 ## Owner routes
 
@@ -115,7 +134,7 @@ Owner route errors:
 | 429 | `ERR_POOL_FULL` | The batch would pass `capbox.pool_max_items` or the identity's `capbox.pool_owner_max_bytes`. Nothing was added. |
 | 429 | `ERR_POOL_STORE_FULL` | The batch would pass the node's `capbox.pool_max_store_bytes`. Nothing was added. |
 | 400 | `ERR_INVALID_POOL_ITEM` | An item is empty, not base64, or over `capbox.pool_max_item_bytes`. |
-| 400 | `ERR_TOLL_SCRIPT_INVALID` | A pool used by a paid queue received an item that is not a standard P2PKH locking script, or that repeats another item. |
+| 400 | `ERR_TOLL_SCRIPT_INVALID` | A pool used by a paid queue received an item that is not a key ID (`<prefix> <suffix>`, canonical base64, 1 to 64 bytes each), or that repeats another item. |
 | 400 | `ERR_INVALID_POOL_REQUEST` | The body is not a valid pool request. |
 | 403 | `ERR_OWNER_SUSPENDED` | The operator suspended this identity's boxes; see `anvil box suspend`. |
 

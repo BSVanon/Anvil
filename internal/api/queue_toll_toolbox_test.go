@@ -7,16 +7,17 @@ import (
 
 	"github.com/BSVanon/Anvil/internal/capbox"
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
+	"github.com/bsv-blockchain/go-sdk/script"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 	"github.com/bsv-blockchain/go-sdk/transaction/template/p2pkh"
 	sdk "github.com/bsv-blockchain/go-sdk/wallet"
-	"github.com/bsv-blockchain/go-wallet-toolbox/pkg/brc29"
 )
 
 // TestAdmittedTollOutputInternalizesInOwnerToolboxWallet proves the owner's
-// half of the protocol with the real go-wallet-toolbox wallet. The node sees
-// only the locking script and transaction output; the derivation data remains
-// with the owner and is supplied only to that owner's wallet here.
+// half of the protocol with the real go-wallet-toolbox wallet. The node
+// derives the script from a key ID and the owner's public key, and delivers a
+// receipt with the message; the owner's wallet internalizes the paid output
+// using only that receipt and the transaction.
 func TestAdmittedTollOutputInternalizesInOwnerToolboxWallet(t *testing.T) {
 	ownerRoot, err := ec.NewPrivateKey()
 	if err != nil {
@@ -24,16 +25,6 @@ func TestAdmittedTollOutputInternalizesInOwnerToolboxWallet(t *testing.T) {
 	}
 	ownerWallet := newBRC105ToolboxWallet(t, ownerRoot)
 	payer := newBRC121Payer()
-	_, anyone := sdk.AnyoneKey()
-	prefix, suffix := []byte("owner-prefix"), []byte("quote-1")
-	keyID := brc29.KeyID{
-		DerivationPrefix: base64.StdEncoding.EncodeToString(prefix),
-		DerivationSuffix: base64.StdEncoding.EncodeToString(suffix),
-	}
-	locking, err := brc29.LockForSelf(brc29.PubHex(anyone.ToDERHex()), keyID, sdk.NewKeyDeriver(ownerRoot))
-	if err != nil {
-		t.Fatal(err)
-	}
 
 	q := newQueueRig(t, capbox.Options{}, nil)
 	owner := ownerRoot.PubKey().ToDERHex()
@@ -41,7 +32,8 @@ func TestAdmittedTollOutputInternalizesInOwnerToolboxWallet(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := q.store.PublishItems(owner, pool.ID, [][]byte{[]byte(*locking)}); err != nil {
+	item := apiTollItem(1)
+	if _, err := q.store.PublishItems(owner, pool.ID, [][]byte{item}); err != nil {
 		t.Fatal(err)
 	}
 	view, _, err := q.store.Create(owner, capbox.QueueOptions{
@@ -54,23 +46,46 @@ func TestAdmittedTollOutputInternalizesInOwnerToolboxWallet(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	locking := script.Script(quote.Script)
 
 	tx := transaction.NewTransaction()
 	tx.AddInput(&transaction.TransactionInput{
 		SourceTXID: payer.source.TxID(), SourceTxOutIndex: 0,
 		SequenceNumber: 0xffffffff, SourceTransaction: payer.source,
 	})
-	tx.AddOutput(&transaction.TransactionOutput{Satoshis: 25, LockingScript: locking})
+	tx.AddOutput(&transaction.TransactionOutput{Satoshis: 25, LockingScript: &locking})
 	unlock, _ := p2pkh.Unlock(payer.funding, nil)
 	tx.Inputs[0].UnlockingScriptTemplate = unlock
 	if err := tx.Sign(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := q.store.SendPaid(capbox.PaidSendRequest{TxID: testTxID, 
-		ID: view.ID, QuoteID: quote.ID, Body: []byte("admitted"), NodeFeeOutput: 1,
-		PaidOutputs: []capbox.PaidOutput{{Index: 0, Script: []byte(*locking), Satoshis: 25}},
+	if _, err := q.store.SendPaid(capbox.PaidSendRequest{
+		TxID: tx.TxID().String(),
+		ID:   view.ID, QuoteID: quote.ID, Body: []byte("admitted"), NodeFeeOutput: 1,
+		PaidOutputs: []capbox.PaidOutput{{Index: 0, Script: quote.Script, Satoshis: 25}},
 	}); err != nil {
 		t.Fatalf("node admission: %v", err)
+	}
+
+	stored, err := q.srv.msgStore.List(owner, capbox.DefaultMessageBox)
+	if err != nil || len(stored) != 1 || stored[0].Toll == nil {
+		t.Fatalf("delivered = %+v err=%v", stored, err)
+	}
+	receipt := stored[0].Toll
+	if receipt.TxID != tx.TxID().String() || receipt.Vout != 0 || receipt.Satoshis != 25 {
+		t.Fatalf("receipt = %+v", receipt)
+	}
+	prefix, err := base64.StdEncoding.DecodeString(receipt.DerivationPrefix)
+	if err != nil {
+		t.Fatal(err)
+	}
+	suffix, err := base64.StdEncoding.DecodeString(receipt.DerivationSuffix)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sender, err := ec.PublicKeyFromString(receipt.SenderIdentityKey)
+	if err != nil {
+		t.Fatal(err)
 	}
 
 	beef, err := transaction.NewBeefFromTransaction(tx)
@@ -84,10 +99,10 @@ func TestAdmittedTollOutputInternalizesInOwnerToolboxWallet(t *testing.T) {
 	result, err := ownerWallet.InternalizeAction(context.Background(), sdk.InternalizeActionArgs{
 		Tx: atomic,
 		Outputs: []sdk.InternalizeOutput{{
-			OutputIndex: 0,
+			OutputIndex: uint32(receipt.Vout),
 			Protocol:    sdk.InternalizeProtocolWalletPayment,
 			PaymentRemittance: &sdk.Payment{
-				DerivationPrefix: prefix, DerivationSuffix: suffix, SenderIdentityKey: anyone,
+				DerivationPrefix: prefix, DerivationSuffix: suffix, SenderIdentityKey: sender,
 			},
 		}},
 		Description: "Queue owner toll",
