@@ -167,6 +167,12 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 			stats["gateway"] = g
 		}
 	}
+	if s.isAuthed(r) {
+		// CH2-F: counts only, operator view; a channel or payer is never named here.
+		if c := s.channelStats(r.Context()); c != nil {
+			stats["channels"] = c
+		}
+	}
 	for key, value := range s.certificateStats() {
 		stats[key] = value
 	}

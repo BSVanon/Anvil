@@ -969,6 +969,11 @@ unchanged.
 | `brc121.offered` | payments are configured | `enabled:boolean` | warn when the authenticated offer cannot be checked |
 | `bsv.any_peer` | at least one BSV peer is configured | `count:integer` | fail when every configured peer is unresolved |
 | `bsv.peer` | a BSV peer is configured | `host:endpoint` | warn for an unresolved peer |
+| `channels.near_lock` | channels are enabled | `count:integer` | warn when a close is unconfirmed with fewer than 6 blocks to its refund lock |
+| `channels.overdue` | channels are enabled | `count:integer` | warn when a channel past its close height has no close broadcast |
+| `channels.recheck` | channels are enabled | `count:integer` | warn when a kept deposit proof awaits the header chain |
+| `channels.scheduler` | channels are enabled | `running:boolean` | warn when the close scheduler is not running |
+| `channels.write_uncertain` | channels are enabled | `count:integer` | warn when a channel record is unavailable until restart |
 | `config.declared_topic` | configuration is loaded | `item:string`, `code:string` | fail for each refused declaration |
 | `config.deprecated_proof_scheme` | configuration is loaded | `count:integer` | warn when removed proof settings remain |
 | `config.load` | always | — | fail when configuration cannot be loaded |

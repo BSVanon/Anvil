@@ -59,6 +59,9 @@ func dispatch(args []string) bool {
 	case "storage":
 		cmdStorage(args[1:])
 		return true
+	case "channels":
+		cmdChannels(args[1:])
+		return true
 	case "ohttp":
 		cmdOHTTP(args[1:])
 		return true

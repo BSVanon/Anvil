@@ -238,6 +238,10 @@ func cmdDoctor(args []string) {
 	section("Storage")
 	issues += doctorStorageChecks(cfg, apiAvailable)
 
+	// ── Payment channels ──
+	section("Channels")
+	issues += doctorChannelsChecks(cfg, apiAvailable)
+
 	// ── Gateway ──
 	section("Gateway")
 	issues += doctorGatewayChecksWithAPI(cfg, apiURL, liveTXTStatus, livePortBound, apiAvailable)

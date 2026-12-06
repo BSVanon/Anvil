@@ -42,6 +42,10 @@ func (s *Server) registerAdminRoutes(register routeRegistrar) {
 	register("POST /admin/storage/blocklist", http.HandlerFunc(s.handleAdminStorageBlock))
 	register("DELETE /admin/storage/blocklist/{sha256}", http.HandlerFunc(s.handleAdminStorageUnblock))
 	register("POST /admin/storage/pull", http.HandlerFunc(s.handleAdminStoragePull))
+	register("GET /admin/channels", http.HandlerFunc(s.handleAdminChannels))
+	register("GET /admin/channels/{id}", http.HandlerFunc(s.handleAdminChannel))
+	register("POST /admin/channels/{id}/close", http.HandlerFunc(s.handleAdminChannelClose))
+	register("POST /admin/channels/{id}/return", http.HandlerFunc(s.handleAdminChannelReturn))
 }
 
 func (s *Server) buildAdminMux() *http.ServeMux {
