@@ -39,7 +39,11 @@ func tollKeyID(item []byte) (brc29.KeyID, bool) {
 
 func canonicalKeyIDPart(part string) bool {
 	raw, err := base64.StdEncoding.Strict().DecodeString(part)
-	return err == nil && len(raw) >= 1 && len(raw) <= maxKeyIDPartBytes
+	// The decoder skips CR and LF, so a part must also re-encode to exactly
+	// itself: the receipt carries the spelling, and the owner's wallet must
+	// derive the same script from it.
+	return err == nil && len(raw) >= 1 && len(raw) <= maxKeyIDPartBytes &&
+		base64.StdEncoding.EncodeToString(raw) == part
 }
 
 func validTollKeyID(item []byte) bool {
