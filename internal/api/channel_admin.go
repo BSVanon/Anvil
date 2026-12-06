@@ -104,16 +104,21 @@ func writeChannelsDisabled(w http.ResponseWriter) {
 // writeChannelAdminError maps a service error for the operator: unknown is
 // 404, a state refusal 409, an unavailable record 503; the body is the code.
 func writeChannelAdminError(w http.ResponseWriter, err error) {
-	code := channels.ErrorCode(err)
-	switch code {
+	switch channels.ErrorCode(err) {
 	case channels.CodeUnknownChannel:
-		writeChannelCode(w, http.StatusNotFound, code)
-	case channels.CodeNothingToClose, channels.CodeClosed, channels.CodeNotCredited, channels.CodeStale:
-		writeChannelCode(w, http.StatusConflict, code)
+		writeChannelCode(w, http.StatusNotFound, channels.CodeUnknownChannel)
+	case channels.CodeNothingToClose:
+		writeChannelCode(w, http.StatusConflict, channels.CodeNothingToClose)
+	case channels.CodeClosed:
+		writeChannelCode(w, http.StatusConflict, channels.CodeClosed)
+	case channels.CodeNotCredited:
+		writeChannelCode(w, http.StatusConflict, channels.CodeNotCredited)
+	case channels.CodeStale:
+		writeChannelCode(w, http.StatusConflict, channels.CodeStale)
 	case channels.CodeUnavailable:
-		writeChannelCode(w, http.StatusServiceUnavailable, code)
+		writeChannelCode(w, http.StatusServiceUnavailable, channels.CodeUnavailable)
 	case channels.CodeMalformed:
-		writeChannelCode(w, http.StatusBadRequest, code)
+		writeChannelCode(w, http.StatusBadRequest, channels.CodeMalformed)
 	default:
 		writeChannelCode(w, http.StatusInternalServerError, "internal")
 	}

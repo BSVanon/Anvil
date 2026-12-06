@@ -138,32 +138,41 @@ func isLowerHex(s string) bool {
 // header and a `{"error": code}` body; the body is free because the route is
 // not served. A stale refusal also carries the node's seq and amount.
 func writeChannelRefusal(w http.ResponseWriter, err error) {
-	code := channels.ErrorCode(err)
-	status := channelRefusalStatus(code)
-	if code == "" {
-		code = channels.CodeUnavailable
-	}
 	var stale *channels.StaleError
-	if code == channels.CodeStale && errors.As(err, &stale) {
+	if errors.As(err, &stale) {
 		w.Header().Set(headerChannelSeq, strconv.FormatUint(stale.Seq, 10))
 		w.Header().Set(headerChannelAmount, strconv.FormatUint(stale.Amount, 10))
 	}
-	w.Header().Set(headerChannelError, code)
-	writeChannelCode(w, status, code)
+	switch channels.ErrorCode(err) {
+	case channels.CodeMalformed:
+		refuseChannel(w, http.StatusBadRequest, channels.CodeMalformed)
+	case channels.CodeDoublePayment:
+		refuseChannel(w, http.StatusBadRequest, channels.CodeDoublePayment)
+	case channels.CodeTermsViolation:
+		refuseChannel(w, http.StatusBadRequest, channels.CodeTermsViolation)
+	case channels.CodeStale:
+		refuseChannel(w, http.StatusConflict, channels.CodeStale)
+	case channels.CodeUnknownChannel:
+		refuseChannel(w, http.StatusPaymentRequired, channels.CodeUnknownChannel)
+	case channels.CodeNotCredited:
+		refuseChannel(w, http.StatusPaymentRequired, channels.CodeNotCredited)
+	case channels.CodeClosed:
+		refuseChannel(w, http.StatusPaymentRequired, channels.CodeClosed)
+	case channels.CodeExceedsDeposit:
+		refuseChannel(w, http.StatusPaymentRequired, channels.CodeExceedsDeposit)
+	case channels.CodeInsufficientPayment:
+		refuseChannel(w, http.StatusPaymentRequired, channels.CodeInsufficientPayment)
+	case channels.CodeBadSignature:
+		refuseChannel(w, http.StatusPaymentRequired, channels.CodeBadSignature)
+	default:
+		refuseChannel(w, http.StatusServiceUnavailable, channels.CodeUnavailable)
+	}
 }
 
-func channelRefusalStatus(code string) int {
-	switch code {
-	case channels.CodeMalformed, channels.CodeDoublePayment, channels.CodeTermsViolation:
-		return http.StatusBadRequest
-	case channels.CodeStale:
-		return http.StatusConflict
-	case channels.CodeUnknownChannel, channels.CodeNotCredited, channels.CodeClosed,
-		channels.CodeExceedsDeposit, channels.CodeInsufficientPayment, channels.CodeBadSignature:
-		return http.StatusPaymentRequired
-	default:
-		return http.StatusServiceUnavailable
-	}
+// refuseChannel writes one fixed draft code: in the header and as the body.
+func refuseChannel(w http.ResponseWriter, status int, code string) {
+	w.Header().Set(headerChannelError, code)
+	writeChannelCode(w, status, code)
 }
 
 // serveChannel runs §6.4 for a request that names the channel method on a
