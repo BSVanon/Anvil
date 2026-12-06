@@ -65,6 +65,8 @@ type brc105PrefixStore struct {
 	appends     int
 	fileBytes   int64
 	unavailable bool
+	dirty       bool // the journal still holds lines of pruned entries
+	stop, done  chan struct{}
 }
 
 func openBRC105PrefixStore(dataDir string) (*brc105PrefixStore, error) {
@@ -86,6 +88,10 @@ func openBRC105PrefixStore(dataDir string) (*brc105PrefixStore, error) {
 	s.syncFile = func() error { return s.file.Sync() }
 	if err := s.load(); err != nil {
 		_ = f.Close()
+		return nil, err
+	}
+	if err := s.compactStale(); err != nil {
+		_ = s.close()
 		return nil, err
 	}
 	return s, nil
@@ -319,14 +325,6 @@ func (s *brc105PrefixStore) release(prefix, txid string) error {
 	return nil
 }
 
-func (s *brc105PrefixStore) pruneExpired(now time.Time) {
-	for prefix, entry := range s.entries {
-		if !now.Before(entry.expires) {
-			delete(s.entries, prefix)
-		}
-	}
-}
-
 func (s *brc105PrefixStore) compactLocked(now time.Time) error {
 	s.pruneExpired(now)
 	tmp, err := os.CreateTemp(filepath.Dir(s.path), ".payment-prefixes-*")
@@ -387,7 +385,7 @@ func (s *brc105PrefixStore) compactLocked(now time.Time) error {
 		return err
 	}
 	s.fileBytes = info.Size()
-	s.appends = 0
+	s.appends, s.dirty = 0, false
 	if dirErr != nil {
 		return fmt.Errorf("sync BRC-105 prefix directory: %w", dirErr)
 	}

@@ -13,6 +13,7 @@ import (
 	"github.com/bsv-blockchain/go-sdk/transaction/template/pushdrop"
 	"github.com/bsv-blockchain/go-sdk/wallet"
 
+	"github.com/BSVanon/Anvil/internal/nodeaction"
 	anvilstorage "github.com/BSVanon/Anvil/internal/overlay/storage"
 )
 
@@ -153,6 +154,7 @@ func (a *Advertiser) CreateAdvertisements(adsData []*oa.AdvertisementData) (over
 
 	res, err := a.Wallet.CreateAction(ctx, wallet.CreateActionArgs{
 		Description: "SHIP/SLAP advertisement issuance",
+		Labels:      []string{nodeaction.Label},
 		Outputs:     outputs,
 	}, "")
 	if err != nil {

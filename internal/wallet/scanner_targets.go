@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/hex"
 	"fmt"
+	"github.com/BSVanon/Anvil/internal/nodeaction"
 	"time"
 
 	"github.com/bsv-blockchain/go-sdk/script"
@@ -68,6 +69,8 @@ func (s *Scanner) scanAll(ctx context.Context) (*ScanResult, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Derived payee addresses are never logged: count only.
+	s.logger.Info("scanner: derived payment targets", "count", len(records))
 	seen := map[string]bool{identity.AddressString: true}
 	for i := range records {
 		record := &records[i]
@@ -135,7 +138,7 @@ func (s *Scanner) importDefault(ctx context.Context, beef []byte, parsedTx *tran
 		Inputs: []sdk.CreateActionInput{{
 			Outpoint: outpoint, InputDescription: "fund wallet from P2PKH", UnlockingScriptLength: 108,
 		}},
-		Labels:  []string{sweepLabel},
+		Labels:  []string{sweepLabel, nodeaction.Label},
 		Options: &sdk.CreateActionOptions{TrustSelf: trustSelf},
 	}, "anvil-scanner")
 	if err != nil {

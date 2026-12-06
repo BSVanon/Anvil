@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/BSVanon/Anvil/internal/nodeaction"
 	"github.com/bsv-blockchain/go-sdk/chainhash"
 	"github.com/bsv-blockchain/go-sdk/overlay"
 	"github.com/bsv-blockchain/go-sdk/transaction"
@@ -60,6 +61,7 @@ func (a *Advertiser) Mint(ctx context.Context, obj Object) (Advertisement, bool,
 			OutputDescription: "UHRP advertisement token",
 			Tags:              []string{"object_identifier_" + hex.EncodeToString([]byte(obj.ID)), "expiry_time_" + fmt.Sprint(obj.Expiry)},
 		}},
+		Labels:  []string{nodeaction.Label},
 		Options: &wallet.CreateActionOptions{RandomizeOutputs: &noRandom},
 	}, "")
 	if err != nil {
@@ -112,6 +114,7 @@ func (a *Advertiser) MintRenewal(ctx context.Context, obj Object, newExpiry int6
 			OutputDescription: "Renewed UHRP advertisement token",
 			Tags:              []string{"object_identifier_" + hex.EncodeToString([]byte(obj.ID)), "expiry_time_" + fmt.Sprint(newExpiry)},
 		}},
+		Labels:  []string{nodeaction.Label},
 		Options: &wallet.CreateActionOptions{RandomizeOutputs: &noRandom},
 	}, "")
 	if err != nil {
@@ -192,7 +195,7 @@ func (a *Advertiser) BuildRevocation(ctx context.Context, obj Object, advert Adv
 	created, err := a.wallet.CreateAction(ctx, wallet.CreateActionArgs{
 		Description: "Revoke UHRP content availability advertisement",
 		InputBEEF:   advert.BEEF,
-		Labels:      revocationLabels(obj),
+		Labels:      append(revocationLabels(obj), nodeaction.Label),
 		Inputs: []wallet.CreateActionInput{{
 			Outpoint: *old, InputDescription: "Redeem UHRP advertisement",
 			UnlockingScriptLength: unlocker.EstimateLength(),
@@ -272,6 +275,7 @@ func (a *Advertiser) SendRevocation(ctx context.Context, revocation TakedownRevo
 	}
 	result, err := a.wallet.CreateAction(ctx, wallet.CreateActionArgs{
 		Description: "Broadcast UHRP content availability revocation",
+		Labels:      []string{nodeaction.Label},
 		Options:     &wallet.CreateActionOptions{SendWith: []chainhash.Hash{*txid}},
 	}, "")
 	if err != nil {

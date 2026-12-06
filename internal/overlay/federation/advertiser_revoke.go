@@ -10,6 +10,8 @@ import (
 	"github.com/bsv-blockchain/go-sdk/transaction"
 	"github.com/bsv-blockchain/go-sdk/transaction/template/pushdrop"
 	"github.com/bsv-blockchain/go-sdk/wallet"
+
+	"github.com/BSVanon/Anvil/internal/nodeaction"
 )
 
 // RevokeAdvertisements builds one transaction that spends every supplied
@@ -77,6 +79,7 @@ func (a *Advertiser) RevokeAdvertisements(ads []*oa.Advertisement) (overlay.Tagg
 	}
 	res, err := a.Wallet.CreateAction(ctx, wallet.CreateActionArgs{
 		Description: "SHIP/SLAP advertisement revocation",
+		Labels:      []string{nodeaction.Label},
 		Inputs:      inputs,
 		InputBEEF:   inputBytes,
 	}, "")

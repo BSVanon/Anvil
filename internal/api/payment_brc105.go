@@ -73,6 +73,7 @@ func (pg *PaymentGate) enableBRC105(nodeWallet wallet.Interface, dataDir string)
 		prefixes: prefixes,
 		recovery: recovery,
 	}
+	prefixes.startSweep(brc105PrefixSweepEvery)
 	pg.resumeBRC105Payments()
 	return nil
 }

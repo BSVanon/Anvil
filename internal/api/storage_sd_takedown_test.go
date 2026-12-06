@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/nodeaction"
 	"github.com/BSVanon/Anvil/internal/overlay/topics"
 	filestorage "github.com/BSVanon/Anvil/internal/storage"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
@@ -93,7 +94,7 @@ func TestStorageTakedownDroppedWalletResultResumesOnceAfterRestart(t *testing.T)
 		t.Fatalf("revocation ordering options: createNoSend=%v signNoSend=%v sendWith=%d",
 			f.wallet.revocationCreateNoSend.Load(), f.wallet.revocationSignNoSend.Load(), f.wallet.sendWithCalls.Load())
 	}
-	if len(labels) != 2 || !storageTagsMatch(labels, []string{"uhrp revocation", expectedTag}, sdkwallet.QueryModeAll) {
+	if len(labels) != 3 || !storageTagsMatch(labels, []string{"uhrp revocation", expectedTag, nodeaction.Label}, sdkwallet.QueryModeAll) {
 		t.Fatalf("revocation labels = %v", labels)
 	}
 }
