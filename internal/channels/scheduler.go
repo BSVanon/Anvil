@@ -235,7 +235,8 @@ func (sch *Scheduler) sendFirst(record *Record, tip uint32, sent map[string]stru
 		return
 	}
 	sent[record.ChannelID] = struct{}{}
-	if err := sch.service.broadcastClose(record, tip, sch.broadcaster); err != nil {
+	// The broadcast height is the estimate, so the once-per-block resend in settle compares like with like.
+	if err := sch.service.broadcastClose(record, sch.service.estimatedHeight(tip), sch.broadcaster); err != nil {
 		sch.logger.Warn("channel close broadcast failed; retrying", "channel", record.ChannelID, "error", err)
 	}
 }
@@ -270,6 +271,9 @@ func (sch *Scheduler) CloseNow(ctx context.Context, record *Record) *Record {
 // it is in the pot.
 func (sch *Scheduler) settle(ctx context.Context, record *Record, tip uint32, health *SchedulerHealth, sent map[string]struct{}) {
 	if record.State == StateClosing {
+		// The same estimate as the due check (K1): a frozen header tip must not
+		// hold back the resend or the overdue alarm (MF-CH1).
+		est := sch.service.estimatedHeight(tip)
 		_, justSent := sent[record.ChannelID]
 		closed := false
 		if !justSent {
@@ -281,15 +285,15 @@ func (sch *Scheduler) settle(ctx context.Context, record *Record, tip uint32, he
 		if closed {
 			record, _ = sch.service.store.Get(record.ChannelID)
 		} else {
-			if !justSent && record.CloseBroadcastHeight < tip {
-				if err := sch.service.broadcastClose(record, tip, sch.broadcaster); err != nil {
+			if !justSent && record.CloseBroadcastHeight < est {
+				if err := sch.service.broadcastClose(record, est, sch.broadcaster); err != nil {
 					sch.logger.Warn("channel close broadcast failed; retrying next block", "channel", record.ChannelID, "error", err)
 				}
 			}
 			health.Unconfirmed++
-			if tip+closeAlarmBlocks > record.RefundLockTime {
+			if est+closeAlarmBlocks > record.RefundLockTime {
 				health.NearLockUnconfirmed++
-				sch.alarm(record, tip)
+				sch.alarm(record, est)
 			}
 			return
 		}
