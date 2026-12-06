@@ -68,6 +68,8 @@ func (s *Scanner) scanAll(ctx context.Context) (*ScanResult, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Derived payee addresses are never logged: count only.
+	s.logger.Info("scanner: derived payment targets", "count", len(records))
 	seen := map[string]bool{identity.AddressString: true}
 	for i := range records {
 		record := &records[i]

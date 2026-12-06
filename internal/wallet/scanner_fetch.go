@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	neturl "net/url"
 	"strings"
 
 	"github.com/bsv-blockchain/go-sdk/chainhash"
@@ -17,6 +19,11 @@ func (s *Scanner) fetchUTXOs(address string) ([]wocUTXO, error) {
 	url := "https://api.whatsonchain.com/v1/bsv/main/address/" + address + "/unspent/all"
 	resp, err := s.httpClient.Get(url)
 	if err != nil {
+		// A *url.Error carries the request URL, which holds the address.
+		var urlErr *neturl.Error
+		if errors.As(err, &urlErr) {
+			err = urlErr.Err
+		}
 		return nil, fmt.Errorf("HTTP request: %w", err)
 	}
 	defer resp.Body.Close()

@@ -101,7 +101,7 @@ func (s *Scanner) Scan(ctx context.Context) (*ScanResult, error) {
 // merkle proofs from ARC, builds BEEF, and internalizes each into the wallet.
 // Use this for invoice-derived addresses or any address the node's WIF controls.
 func (s *Scanner) scanAddress(ctx context.Context, address string, target scanTarget) (*ScanResult, error) {
-	s.logger.Info("scanner: starting UTXO scan", "address", address)
+	s.logger.Info("scanner: starting UTXO scan", "identity", target.identity)
 
 	// Query WhatsOnChain for unspent outputs
 	utxos, err := s.fetchUTXOs(address)
@@ -115,7 +115,7 @@ func (s *Scanner) scanAddress(ctx context.Context, address string, target scanTa
 	}
 
 	if len(utxos) == 0 {
-		s.logger.Info("scanner: no UTXOs found", "address", address)
+		s.logger.Info("scanner: no UTXOs found", "identity", target.identity)
 		return result, nil
 	}
 
