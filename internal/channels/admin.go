@@ -134,6 +134,10 @@ type DoctorCounts struct {
 	// update; the scheduler closes them at L − M whether or not the deposit
 	// re-credits (CH2-C1).
 	AwaitingWithUpdate int `json:"awaitingWithUpdate"`
+	// TipStale: the header tip is older than channels.stale_tip_minutes, so
+	// paid updates are refused; TipAgeMinutes is its age (K1).
+	TipStale      bool `json:"tipStale"`
+	TipAgeMinutes int  `json:"tipAgeMinutes"`
 	// EarningsRefused: closed channels whose node output the earnings wallet
 	// refused for good; the scheduler does not retry them (CH2-C3).
 	EarningsRefused int `json:"earningsRefused"`
@@ -158,6 +162,8 @@ func (s *Service) DoctorCounts(ctx context.Context) DoctorCounts {
 	if tip, err := s.chain.CurrentHeight(ctx); err == nil {
 		counts.Tip = tip
 	}
+	counts.TipStale, counts.TipAgeMinutes = s.TipStale()
+	due := s.estimatedHeight(counts.Tip)
 	for _, entry := range s.store.admissionSnapshot() {
 		if s.store.IsUnavailable(entry.ChannelID) {
 			counts.WriteUncertain++
@@ -174,12 +180,12 @@ func (s *Service) DoctorCounts(ctx context.Context) DoctorCounts {
 			}
 			if entry.LastSequence != 0 {
 				counts.AwaitingWithUpdate++
-				if !entry.ReturnMarked && counts.Tip >= entry.CloseDueHeight {
+				if !entry.ReturnMarked && due >= entry.CloseDueHeight {
 					counts.Overdue++
 				}
 			}
 		case StateActive:
-			if entry.LastSequence != 0 && !entry.ReturnMarked && counts.Tip >= entry.CloseDueHeight {
+			if entry.LastSequence != 0 && !entry.ReturnMarked && due >= entry.CloseDueHeight {
 				counts.Overdue++
 			}
 		case StateClosing:

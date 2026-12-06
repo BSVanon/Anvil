@@ -165,13 +165,14 @@ func (sch *Scheduler) Pass(ctx context.Context) {
 		return
 	}
 	health := SchedulerHealth{LastHeight: tip}
+	due := sch.service.estimatedHeight(tip) // never the bare local tip: a frozen header sync still closes on time (K1)
 	seen := make(map[string]struct{})
 	for _, entry := range sch.service.store.admissionSnapshot() {
 		switch {
 		case openWithUpdate(entry):
 			seen[entry.ChannelID] = struct{}{}
 			entry = sch.revisit(ctx, entry, tip)
-			if tip < entry.CloseDueHeight {
+			if due < entry.CloseDueHeight {
 				health.Pending++
 				continue
 			}

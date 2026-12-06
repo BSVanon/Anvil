@@ -19,6 +19,7 @@ type ChannelsConfig struct {
 	MaxChannels        int  `toml:"max_channels"`
 	OpenExpirySeconds  int  `toml:"open_expiry_seconds"`
 	MaxBEEFBytes       int  `toml:"max_beef_bytes"`
+	StaleTipMinutes    int  `toml:"stale_tip_minutes"`
 }
 
 func finalizeChannels(cfg *ChannelsConfig) error {
@@ -58,6 +59,9 @@ func finalizeChannels(cfg *ChannelsConfig) error {
 	}
 	if cfg.MaxBEEFBytes < 1 || cfg.MaxBEEFBytes > 16<<20 {
 		return fmt.Errorf("channels.max_beef_bytes must be between 1 and 16777216")
+	}
+	if cfg.StaleTipMinutes < 1 || cfg.StaleTipMinutes > 10080 {
+		return fmt.Errorf("channels.stale_tip_minutes must be between 1 and 10080")
 	}
 	return nil
 }

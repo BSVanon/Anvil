@@ -12,6 +12,7 @@ const (
 	defaultMaxChannels        = 10000
 	defaultOpenExpirySeconds  = 3600
 	defaultMaxBEEFBytes       = 1 << 20
+	defaultStaleTipMinutes    = 90
 )
 
 func (c Config) withAdmissionDefaults() Config {
@@ -32,6 +33,9 @@ func (c Config) withAdmissionDefaults() Config {
 	}
 	if c.MaxBEEFBytes == 0 {
 		c.MaxBEEFBytes = defaultMaxBEEFBytes
+	}
+	if c.StaleTipMinutes == 0 {
+		c.StaleTipMinutes = defaultStaleTipMinutes
 	}
 	return c
 }

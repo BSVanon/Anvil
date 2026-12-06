@@ -142,6 +142,7 @@ func (s *Server) adminDoctorChannelResults(ctx context.Context) []doctor.Result 
 		{ID: "channels.scheduler", Status: warnWhen(!counts.SchedulerRunning), Fields: map[string]any{"running": counts.SchedulerRunning}},
 		{ID: "channels.overdue", Status: warnWhen(counts.Overdue > 0), Fields: map[string]any{"count": counts.Overdue}},
 		{ID: "channels.near_lock", Status: warnWhen(counts.NearLock > 0), Fields: map[string]any{"count": counts.NearLock}},
+		{ID: "channels.stale_tip", Status: warnWhen(counts.TipStale), Fields: map[string]any{"stale": counts.TipStale, "age_minutes": counts.TipAgeMinutes}},
 		{ID: "channels.write_uncertain", Status: warnWhen(counts.WriteUncertain > 0), Fields: map[string]any{"count": counts.WriteUncertain}},
 		{ID: "channels.recheck", Status: warnWhen(counts.AwaitingRecheck > 0 || counts.AwaitingWithUpdate > 0),
 			Fields: map[string]any{"count": counts.AwaitingRecheck, "with_update": counts.AwaitingWithUpdate}},
@@ -161,6 +162,7 @@ func (s *Server) channelStats(ctx context.Context) map[string]any {
 		"channels": counts.Channels, "overdue": counts.Overdue, "near_lock": counts.NearLock,
 		"write_uncertain": counts.WriteUncertain, "awaiting_recheck": counts.AwaitingRecheck, "awaiting_with_update": counts.AwaitingWithUpdate,
 		"earnings_refused": counts.EarningsRefused, "scheduler_running": counts.SchedulerRunning,
+		"tip_stale": counts.TipStale, "tip_age_minutes": counts.TipAgeMinutes,
 	}
 	if health, ok := service.SchedulerHealth(); ok {
 		stats["pending"] = health.Pending

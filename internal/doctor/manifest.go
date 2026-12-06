@@ -98,6 +98,7 @@ var manifest = []Definition{
 	check("channels", "channels.overdue", "channels are enabled", "warn when a channel past its close height has no close broadcast", intField("count")),
 	check("channels", "channels.recheck", "channels are enabled", "warn when a kept deposit proof awaits the header chain or an awaiting channel carries an accepted update", intField("count"), intField("with_update")),
 	check("channels", "channels.scheduler", "channels are enabled", "warn when the close scheduler is not running", boolField("running")),
+	check("channels", "channels.stale_tip", "channels are enabled", "warn when the header tip is older than channels.stale_tip_minutes, so paid channel updates are refused", boolField("stale"), intField("age_minutes")),
 	check("channels", "channels.write_uncertain", "channels are enabled", "warn when a channel record is unavailable until restart", intField("count")),
 	check("config", "config.declared_topic", "configuration is loaded", "fail for each refused declaration", stringField("item"), stringField("code")),
 	check("config", "config.deprecated_proof_scheme", "configuration is loaded", "warn when removed proof settings remain", intField("count")),

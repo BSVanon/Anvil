@@ -72,6 +72,15 @@ func printChannelsDoctorResults(results []doctor.Result) {
 			default:
 				skip("channel close confirmations: not checked")
 			}
+		case "channels.stale_tip":
+			switch result.Status {
+			case doctor.StatusWarn:
+				warn("header tip is %d minute(s) old: paid channel updates are refused; closes still go out on an estimated height", channelCount(result.Fields["age_minutes"]))
+			case doctor.StatusOK:
+				pass("header tip is fresh enough for paid channel updates")
+			default:
+				skip("channel header freshness: not checked")
+			}
 		case "channels.write_uncertain":
 			switch result.Status {
 			case doctor.StatusWarn:

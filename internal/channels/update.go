@@ -19,6 +19,11 @@ func (s *Service) AcceptPaidUpdate(ctx context.Context, update Update) (*Record,
 	if len(update.ChannelID) != 64 || update.ChannelID != lowerHex(update.ChannelID) {
 		return nil, 0, coded(CodeMalformed, errors.New("invalid channelId"))
 	}
+	// A stale header tip cannot vouch for the deposit or the close deadline: no
+	// update is recorded, and the payer pays another way (K1).
+	if stale, _ := s.TipStale(); stale {
+		return nil, 0, errStaleTip()
+	}
 	lock := s.channelLock(update.ChannelID)
 	lock.Lock()
 	defer lock.Unlock()

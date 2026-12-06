@@ -26,6 +26,8 @@ type Config struct {
 	MaxChannels        int
 	OpenExpirySeconds  int64
 	MaxBEEFBytes       int
+	// StaleTipMinutes: a paid update is refused when the header tip is older (K1).
+	StaleTipMinutes int
 }
 
 func (c Config) MinLockBlocks() uint32 { return 2*c.CloseMarginBlocks + 6 }

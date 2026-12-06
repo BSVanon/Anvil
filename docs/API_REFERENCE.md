@@ -820,7 +820,8 @@ credit left: `deposit - fee - amount`). A refused update is never debited and
 never recorded; the refusal carries the draft's code in `x-bsv-channel-error`
 and in a `{"error": code}` body, in this order: `malformed` 400,
 `double-payment` 400, `unknown-channel` 402, `temporarily-unavailable` 503
-(the record's last write is uncertain until restart), `not-credited` 402 (the
+(the record's last write is uncertain until restart, or the node's header tip is
+older than `channels.stale_tip_minutes`: pay another way or retry later), `not-credited` 402 (the
 deposit is not confirmed on this node's headers, or it left them), `closed`
 402, `stale` 409 (the sequence or amount does not rise; the answer also carries
 the node's `x-bsv-channel-seq` and `x-bsv-channel-amount`, so an identical
@@ -1100,6 +1101,7 @@ unchanged.
 | `channels.overdue` | channels are enabled | `count:integer` | warn when a channel past its close height has no close broadcast |
 | `channels.recheck` | channels are enabled | `count:integer`, `with_update:integer` | warn when a kept deposit proof awaits the header chain or an awaiting channel carries an accepted update |
 | `channels.scheduler` | channels are enabled | `running:boolean` | warn when the close scheduler is not running |
+| `channels.stale_tip` | channels are enabled | `stale:boolean`, `age_minutes:integer` | warn when the header tip is older than channels.stale_tip_minutes, so paid channel updates are refused |
 | `channels.write_uncertain` | channels are enabled | `count:integer` | warn when a channel record is unavailable until restart |
 | `config.declared_topic` | configuration is loaded | `item:string`, `code:string` | fail for each refused declaration |
 | `config.deprecated_proof_scheme` | configuration is loaded | `count:integer` | warn when removed proof settings remain |

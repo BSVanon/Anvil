@@ -472,6 +472,7 @@ warn_at_percent = 80
 # max_channels = 10000             # all non-terminal channels node-wide
 # open_expiry_seconds = 3600       # delete an open that was never funded
 # max_beef_bytes = 1048576         # decoded BEEF cap for fund and reissue
+# stale_tip_minutes = 90           # refuse paid updates when the header tip is older (1..10080)
 
 # Storage: rent out disk to hold files for anyone who uploads them. Each file
 # is kept until its retention ends, then deleted. Files live in
