@@ -474,17 +474,20 @@ policy errors are encrypted in the OHTTP response.
 
 ## v3.9.1 payment-channel keys
 
-`[channels]` controls the one-way payment-channel core. CH1 exposes the terms,
-open, fund, refund-reissue and payer-authenticated status messages. It does not
-yet use channels to pay for routes or close them; those pieces land in CH2, so
-the feature remains off by default. Records are durably stored under
-`<data_dir>/channels/`. All keys apply after restart and work through install
-`--set`, `anvil config set`, and the settings API.
+`[channels]` controls the one-way payment-channel core: the terms, open, fund,
+refund-reissue, status and close messages, channel updates as a payment method
+on every route the node prices for itself, the close scheduler that settles
+each channel before its refund lock, and the operator's `anvil channels` view.
+The feature stays off by default in v3.9.1: payment channels have not yet run
+on a BSV network, so each operator opts in with `channels.enabled = true`.
+Records are durably stored under `<data_dir>/channels/`. All keys apply after
+restart and work through install `--set`, `anvil config set`, and the settings
+API.
 
 | Key | Default | Applies | Notes |
 |---|---|---|---|
-| `channels.enabled` | `false` | restart | Enables the CH1 public protocol routes. |
-| `channels.close_margin_blocks` | `144` | restart | Safety margin reserved for CH2 closing. Must be at least 1. |
+| `channels.enabled` | `false` | restart | Serves the `bsv-channel/v1` routes, offers channel updates on priced routes, runs the close scheduler and lists the method in x402 discovery. Off by default for v3.9.1 (opt in). |
+| `channels.close_margin_blocks` | `144` | restart | Blocks before the refund lock at which the node closes a channel with an accepted update (close due at `L - close_margin_blocks`). Must be at least 1. |
 | `channels.default_lock_blocks` | `1008` | restart | Suggested lock duration. Must be at least `2 * close_margin_blocks + 6` and no greater than `max_lock_blocks`. |
 | `channels.max_lock_blocks` | `8640` | restart | Greatest accepted lock duration; must be below 500,000,000. |
 | `channels.min_fee_sats` | `100` | restart | Minimum fixed miner fee committed by every refund and split; valid range: 1 through 2,099,999,999,999,999 satoshis. |

@@ -757,12 +757,12 @@ case-insensitive.
 
 ## Payment-channel core (v3.9.1+)
 
-With `channels.enabled = true`, the node serves the `bsv-channel/v1` CH1
+With `channels.enabled = true`, the node serves the `bsv-channel/v1`
 protocol under `/.well-known/bsv-channel/v1/`. `GET terms` is public. BRC-31
-authentication is mandatory for `POST open`, `POST fund`, `POST reissue`, and
-`GET status/{channelId}`. For `open`, the authenticated identity must equal
-`payerIdentityKey`; the other three routes accept only the identity that opened
-the channel. Status returns the same `404 {"error":"unknown-channel"}` for a
+authentication is mandatory for `POST open`, `POST fund`, `POST reissue`,
+`POST close`, and `GET status/{channelId}`. For `open`, the authenticated
+identity must equal `payerIdentityKey`; the other four routes accept only the
+identity that opened the channel. Status returns the same `404 {"error":"unknown-channel"}` for a
 different identity and an unknown ID. Fund and reissue instead preserve the
 draft's byte-identical `402 {"error":"unknown-channel"}` response in both cases.
 
@@ -779,8 +779,7 @@ accepts an update, while a different twin is still refused. The same answer,
 output the channel already holds, whether the original deposit from `fund` or
 a twin already reissued, in `awaiting-confirmation` or `active` with no
 accepted update; the draft would answer `reissue-refused` because the txid is
-not new. This replay answer signs nothing and writes nothing. These routes do not
-pay for service requests or close a channel until CH2.
+not new. This replay answer signs nothing and writes nothing.
 
 Node admission policy extends the draft. An unfunded open expires after
 `channels.open_expiry_seconds`; pending channels are limited per payer and
@@ -793,6 +792,125 @@ non-zero node output and payer change must meet `min_output_sats` (default 1
 satoshi), while a full spend may omit the zero payer output. These authentication,
 admission, expiry, body-cap, and output-minimum rules are deliberate node-policy
 differences from the current draft.
+
+### Paying a route with a channel (draft §6)
+
+A route the node prices for itself (one node payee at the node's own price;
+never a token-gated, passthrough or split route) offers the method in its
+`402`: `x-bsv-sats` (the price), `x-bsv-channel-accept: 1` and
+`x-bsv-channel-terms` (the terms URL, built from `node.public_url` or the
+request origin). The method is listed in `/.well-known/x402` under
+`payment_methods` as `bsv-channel/v1`, with a `payment_channel` object naming
+the terms URL and the headers, and in `/.well-known/x402-info` under
+`payment.channel`; neither appears while channels are off.
+
+The payer resends the request with four headers: `x-bsv-channel` (the channel
+id, 64 lowercase hex characters), `x-bsv-channel-seq` (the next sequence
+number), `x-bsv-channel-amount` (the cumulative satoshis to the node, so the
+debit is `amount - lastAmount`) and `x-bsv-channel-sig` (the payer's
+`ALL|FORKID` signature over that split, lowercase hex). Numbers are decimal
+digits with no sign, no leading zero, at most `2^53 - 1`. BRC-31 is not
+required for the method itself. A request that carries channel headers and
+another payment header (`X-Bsv-Payment`, `x-bsv-beef` or the removed
+`X402-Proof`) is `400 double-payment` before any method runs.
+
+The update is recorded before the route handler runs, and the answer carries
+`x-bsv-channel-seq` (the accepted sequence) and `x-bsv-channel-balance` (the
+credit left: `deposit - fee - amount`). A refused update is never debited and
+never recorded; the refusal carries the draft's code in `x-bsv-channel-error`
+and in a `{"error": code}` body, in this order: `malformed` 400,
+`double-payment` 400, `unknown-channel` 402, `temporarily-unavailable` 503
+(the record's last write is uncertain until restart), `not-credited` 402 (the
+deposit is not confirmed on this node's headers, or it left them), `closed`
+402, `stale` 409 (the sequence or amount does not rise; the answer also carries
+the node's `x-bsv-channel-seq` and `x-bsv-channel-amount`, so an identical
+resend is refused, not served twice and not debited), `exceeds-deposit` 402,
+`insufficient-payment` 402 (the debit is below the price), `terms-violation`
+400 (a non-zero split output below `channels.min_output_sats`) and
+`bad-signature` 402.
+
+### Closing (draft §7)
+
+The node closes on its own: once a channel has an accepted update, the close
+is due at `refundLockTime - channels.close_margin_blocks`. At that height the
+latest split, with the node's signature added, is broadcast; the same bytes go
+out again at every new block until the close is seen in a block the node's
+headers cover, and under six blocks to the lock an unconfirmed close is logged
+as a warning each block. A channel with no accepted update is never closed by
+the node: the payer's refund returns the deposit after the lock.
+
+`POST /.well-known/bsv-channel/v1/close` (BRC-31, the identity that opened the
+channel) is the cooperative close: `{"channelId","seq","closeSig"}`, where
+`closeSig` is the payer's detached signature over the SHA-256 of the RFC 8785
+document `{"channelId":"<id>","op":"close","protocol":"bsv-channel/v1","seq":N}`.
+The node broadcasts the close before it answers `200
+{"channelId","txid","state":"closing"}`. Refusals, in order: `malformed` 400,
+`unknown-channel` 402 (another identity; the same bytes as fund and reissue),
+`bad-signature` 402, `stale` 409 with `{"error":"stale","seq":<lastSeq>}`,
+`nothing-to-close` 409 (no accepted update), `temporarily-unavailable` 503. A
+replay of the close, or a close of a channel the node already closed, answers
+the same `200` with the stored txid and state and broadcasts nothing new.
+
+Early return: the same message with `returnSig` added,
+`{"channelId","seq","closeSig","returnSig"}`, asks for the whole deposit back
+before the lock. `returnSig` is the payer's `ALL|FORKID` signature (lowercase
+hex, trailing `41`) over the zero-amount split: version 1, one input (the
+deposit outpoint, sequence `0xffffffff`, nLockTime 0), one output of `deposit -
+fee` to the payer's key. The node rebuilds that transaction from its own record
+and verifies `returnSig` against the payer key; it never signs a transaction the
+payer sent. The return is honoured when the channel has no accepted update, or
+when the operator has marked it for return; otherwise the latest split closes
+the channel. The answer is the §7.2 answer, `200
+{"channelId","txid","state":"closing"}`.
+
+### Operator view (admin API and CLI)
+
+Operator-only (bearer token), metadata only: no key, signature, BEEF or close
+bytes leaves the node through these routes, and the payer identity key is shown
+to the operator alone.
+
+- `GET /admin/channels?after=<id>&limit=<n>`: `{"channels":[...],"next":"<id>","total":N}`
+  in channel-id order; default page 100, cap 500; `next` is set when more
+  follow.
+- `GET /admin/channels/{id}`: one channel: `channelId`, `payerIdentityKey`,
+  `state`, `openedAt`, `depositTxid`, `depositVout`, `depositValue`, `fee`,
+  `refundLockTime`, `confirmed`, `lastSeq`, `lastAmount`, `closeDueHeight`,
+  `closeTxid`, `closeBroadcastHeight`, `returnMarked`, `earningsInserted`,
+  `writeUncertain`.
+- `POST /admin/channels/{id}/close`: closes at the latest accepted split now
+  (broadcast before the answer); `{"channelId","txid","state"}`.
+- `POST /admin/channels/{id}/return`: marks an active channel so the payer's
+  `returnSig` is honoured even after updates; answers the channel.
+- Errors: `404 {"error":"unknown-channel"}`, `400 malformed`, `409`
+  `nothing-to-close` / `closed` / `not-credited` / `stale`, `503
+  temporarily-unavailable`, `404 ERR_CHANNELS_DISABLED` while channels are off.
+
+`anvil channels list [-after ID] [-limit N] [-json]`, `anvil channels show
+<id> [-json]`, `anvil channels close <id>` and `anvil channels return <id>` call
+these routes over loopback with the node's token. `GET /stats` adds a
+`channels` object (counts and scheduler state) for the operator. `anvil doctor`
+and `GET /admin/doctor` carry the `channels.*` rows of the doctor table below.
+
+### Divergences from the draft, for the draft's reference
+
+- Reissue replay (above): a `reissue` naming the deposit output the channel
+  already holds answers `200` with the stored `refundSig` where the draft would
+  answer `reissue-refused`.
+- `terms-violation` is a node check the draft's §6.4 list does not have; it
+  runs after `insufficient-payment` and before the signature. A refused paid
+  request carries the code both in `x-bsv-channel-error` and in a
+  `{"error": code}` body.
+- Close replay: a repeated cooperative close, or one for a channel already
+  closing or closed, answers the same `200` with the stored txid instead of
+  an error.
+- The JCS document for `closeSig` is the fixed string above: the members are
+  already in sorted order and the values are a lowercase-hex string, two fixed
+  strings and an integer, so no general canonicalizer is needed; a `seq` above
+  `2^53 - 1` is `malformed`.
+- Early return (the draft's open question 2) takes the shape above: the §7.2
+  message with a `returnSig` over the zero-amount split, honoured without an
+  accepted update or with the operator's mark.
+- The node never refunds a fee: a payment buys one attempt at the route.
 
 ## Storage host
 

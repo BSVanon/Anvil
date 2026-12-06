@@ -94,6 +94,9 @@ func (s *Server) handleX402Discovery(w http.ResponseWriter, r *http.Request) {
 	if s.contact != "" {
 		result["contact"] = s.contact
 	}
+	if channel := s.channelDiscovery(r); channel != nil {
+		result["payment_channel"] = channel
+	}
 	writeJSON(w, http.StatusOK, result)
 }
 
@@ -169,6 +172,9 @@ func (s *Server) handleX402Info(w http.ResponseWriter, r *http.Request) {
 
 	if s.identityPub != "" {
 		result["identity_key"] = s.identityPub
+	}
+	if channel := s.channelDiscovery(r); channel != nil {
+		result["payment"].(map[string]interface{})["channel"] = channel
 	}
 
 	if s.bondChecker != nil && s.bondChecker.Required() {
