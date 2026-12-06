@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"github.com/BSVanon/Anvil/internal/nodeaction"
 
 	"github.com/BSVanon/Anvil/internal/addrcheck"
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
@@ -144,7 +145,7 @@ func (nw *NodeWallet) createWithdrawal(ctx context.Context, request WithdrawRequ
 			LockingScript: lockingScript, Satoshis: amount, OutputDescription: "operator withdrawal",
 		}},
 		// The label lets the scanner list the earnings outpoints withdrawals spent.
-		Labels:  []string{withdrawOriginator},
+		Labels:  []string{withdrawOriginator, nodeaction.Label},
 		Options: &sdk.CreateActionOptions{RandomizeOutputs: &randomize, AcceptDelayedBroadcast: &acceptDelayed, SignAndProcess: &signAndProcess},
 	}, withdrawOriginator)
 	if err != nil {

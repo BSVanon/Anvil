@@ -3,6 +3,7 @@ package wallet
 import (
 	"context"
 	"fmt"
+	"github.com/BSVanon/Anvil/internal/nodeaction"
 	"testing"
 
 	"github.com/bsv-blockchain/go-sdk/chainhash"
@@ -40,12 +41,20 @@ func insertedEarning(t *testing.T, nw *NodeWallet, keyID string) (scannerPayment
 // Withdraw's CreateAction and SignAction leaves behind.
 func unsignedWithdrawal(t *testing.T, nw *NodeWallet) {
 	t.Helper()
+	unsignedWithdrawalWith(t, nw, []string{withdrawOriginator, nodeaction.Label}, withdrawOriginator)
+}
+
+// unsignedWithdrawalWith is unsignedWithdrawal with the labels and originator
+// the caller chooses (an operator's action carries no node label), returning
+// what signing it needs.
+func unsignedWithdrawalWith(t *testing.T, nw *NodeWallet, labels []string, originator string) (*sdk.CreateActionResult, sdk.Output, EarningsDerivation) {
+	t.Helper()
 	ctx := context.Background()
 	lockingScript, _, _, err := nw.withdrawDestination(ctx, WithdrawRequest{Address: withdrawTestAddress(t)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	source, _, fee, err := nw.withdrawalSource(ctx, lockingScript)
+	source, derivation, fee, err := nw.withdrawalSource(ctx, lockingScript)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,15 +67,16 @@ func unsignedWithdrawal(t *testing.T, nw *NodeWallet) {
 		Outputs: []sdk.CreateActionOutput{{
 			LockingScript: lockingScript, Satoshis: source.Satoshis - fee, OutputDescription: "operator withdrawal",
 		}},
-		Labels:  []string{withdrawOriginator},
+		Labels:  labels,
 		Options: &sdk.CreateActionOptions{RandomizeOutputs: &randomize, AcceptDelayedBroadcast: &acceptDelayed, SignAndProcess: &signAndProcess},
-	}, withdrawOriginator)
+	}, originator)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if created == nil || created.SignableTransaction == nil {
 		t.Fatalf("the wallet returned no signable withdrawal: %+v", created)
 	}
+	return created, source, derivation
 }
 
 // unsignedActions lists the actions carrying label that the toolbox holds
@@ -173,8 +183,7 @@ func TestUnsignedWithdrawalKeepsItsReservedInputKnown(t *testing.T) {
 	}
 }
 
-// An unsigned action older than the abandoned age is failed when the wallet
-// opens, and the output it reserved is spendable again.
+// An unsigned node action is failed when the wallet opens, and the output it reserved is spendable again.
 func TestAbandonedUnsignedActionIsAbortedAtStartup(t *testing.T) {
 	nw, reopen, _ := newRestartableStorageBroadcastWallet(t)
 	ctx := context.Background()
@@ -185,9 +194,6 @@ func TestAbandonedUnsignedActionIsAbortedAtStartup(t *testing.T) {
 	}
 	nw.Close()
 
-	previous := walletAbandonedActionAgeSeconds
-	walletAbandonedActionAgeSeconds = 0 // the action is seconds old; the node's default is five minutes
-	t.Cleanup(func() { walletAbandonedActionAgeSeconds = previous })
 	reopened := reopen()
 
 	if unsigned := unsignedActions(t, reopened, withdrawOriginator); len(unsigned) != 0 {
