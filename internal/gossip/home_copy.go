@@ -58,6 +58,10 @@ func (m *Manager) announcePrivateHomeCopies(target peerSendTarget, pacer *homeCo
 				if len(items) == 0 {
 					return nil
 				}
+				payload, err := Encode(MsgHomeCopy, HomeCopyPayload{Items: items})
+				if err != nil || len(payload) > maxHomeCopyPayload {
+					return err // an oversized frame can never be sent, so it is never owed
+				}
 				for _, item := range items {
 					var tracked messaging.HomeMessageCopy
 					if json.Unmarshal(item.Data, &tracked) == nil {
@@ -66,10 +70,6 @@ func (m *Manager) announcePrivateHomeCopies(target peerSendTarget, pacer *homeCo
 				}
 				if pacer != nil && !pacer.wait(len(items)) {
 					return pacer.ctx.Err()
-				}
-				payload, err := Encode(MsgHomeCopy, HomeCopyPayload{Items: items})
-				if err != nil || len(payload) > maxHomeCopyPayload {
-					return err
 				}
 				if err := m.sendApplication(target.identity, sendMessage, target.peer, target.identityPK, payload,
 					target.ctx); err != nil {
