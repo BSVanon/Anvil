@@ -8,6 +8,7 @@ import (
 	"github.com/BSVanon/Anvil/internal/api"
 	"github.com/BSVanon/Anvil/internal/bond"
 	"github.com/BSVanon/Anvil/internal/certgate"
+	"github.com/BSVanon/Anvil/internal/channels"
 	"github.com/BSVanon/Anvil/internal/config"
 	"github.com/BSVanon/Anvil/internal/envelope"
 	"github.com/BSVanon/Anvil/internal/goodneighbour"
@@ -60,6 +61,7 @@ type nodeRuntime struct {
 	bondCheck        *bond.Checker
 	nodeWallet       *wallet.NodeWallet
 	proofFetcher     *spv.ProofFetcher
+	channelScheduler *channels.Scheduler
 	txFolder         *txsource.FolderSource
 	providers        *txsource.Providers
 	spends           *spendVerification

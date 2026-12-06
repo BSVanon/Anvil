@@ -17,8 +17,10 @@ func stripped(record *Record) *Record {
 	out := cloneRecord(record)
 	out.depositOnDisk = len(record.DepositBEEF) != 0
 	out.confirmationOnDisk = len(record.ConfirmationBEEF) != 0
+	out.closeOnDisk = len(record.CloseBEEF) != 0
 	out.DepositBEEF = nil
 	out.ConfirmationBEEF = nil
+	out.CloseBEEF = nil
 	return out
 }
 
@@ -26,7 +28,7 @@ func stripped(record *Record) *Record {
 // metadata stays the memory view, which is the compare-and-swap authority;
 // only the two payload fields come from disk.
 func (s *Store) loadBEEFs(record *Record) error {
-	if record == nil || (!record.depositOnDisk && !record.confirmationOnDisk) {
+	if record == nil || (!record.depositOnDisk && !record.confirmationOnDisk && !record.closeOnDisk) {
 		return nil
 	}
 	raw, err := os.ReadFile(filepath.Join(s.dir, record.ChannelID+".json"))
@@ -40,11 +42,12 @@ func (s *Store) loadBEEFs(record *Record) error {
 	if durable.ChannelID != record.ChannelID {
 		return fmt.Errorf("channel record payload names another channel")
 	}
-	if (record.depositOnDisk && len(durable.DepositBEEF) == 0) || (record.confirmationOnDisk && len(durable.ConfirmationBEEF) == 0) {
+	if (record.depositOnDisk && len(durable.DepositBEEF) == 0) || (record.confirmationOnDisk && len(durable.ConfirmationBEEF) == 0) || (record.closeOnDisk && len(durable.CloseBEEF) == 0) {
 		return fmt.Errorf("channel record payload is missing a stored BEEF")
 	}
 	record.DepositBEEF = durable.DepositBEEF
 	record.ConfirmationBEEF = durable.ConfirmationBEEF
-	record.depositOnDisk, record.confirmationOnDisk = false, false
+	record.CloseBEEF = durable.CloseBEEF
+	record.depositOnDisk, record.confirmationOnDisk, record.closeOnDisk = false, false, false
 	return nil
 }

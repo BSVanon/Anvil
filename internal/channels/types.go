@@ -102,10 +102,23 @@ type Record struct {
 	LatestSignature string `json:"latestSig,omitempty"`
 	CloseDueHeight  uint32 `json:"closeDueHeight"`
 	CloseTxID       string `json:"closeTxid,omitempty"`
+	// CloseTx is the broadcast close, raw hex, stored before the first
+	// broadcast so a restart rebroadcasts the same bytes (CH2-B).
+	CloseTx string `json:"closeTx,omitempty"`
+	// CloseBroadcastHeight is the tip at the last accepted broadcast; the
+	// scheduler rebroadcasts once per new block until the proof is held.
+	CloseBroadcastHeight uint32 `json:"closeBroadcastHeight,omitempty"`
+	// CloseBEEF is the close with its merkle proof, set when the record closes.
+	CloseBEEF []byte `json:"closeBeef,omitempty"`
+	// ReturnMarked: the operator chose to return the whole deposit (CH2-E).
+	ReturnMarked bool `json:"returnMarked,omitempty"`
+	// EarningsInserted: the close output is in the earnings pot (CH2-C).
+	EarningsInserted bool `json:"earningsInserted,omitempty"`
 
 	// In-memory copies drop the BEEFs (CH2-P7); these remember the file holds them.
 	depositOnDisk      bool
 	confirmationOnDisk bool
+	closeOnDisk        bool
 }
 
 func cloneRecord(r *Record) *Record {
@@ -115,6 +128,6 @@ func cloneRecord(r *Record) *Record {
 	raw, _ := json.Marshal(r)
 	var out Record
 	_ = json.Unmarshal(raw, &out)
-	out.depositOnDisk, out.confirmationOnDisk = r.depositOnDisk, r.confirmationOnDisk
+	out.depositOnDisk, out.confirmationOnDisk, out.closeOnDisk = r.depositOnDisk, r.confirmationOnDisk, r.closeOnDisk
 	return &out
 }

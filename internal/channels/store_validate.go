@@ -69,6 +69,9 @@ func validateRecord(r *Record) error {
 			return fmt.Errorf("credited channel lacks its proof")
 		}
 	}
+	if err := validateCloseState(r); err != nil {
+		return err
+	}
 	if len(r.DepositBEEF) != 0 {
 		if err := validatePersistedDeposit(r.DepositBEEF, r); err != nil {
 			return err

@@ -41,6 +41,15 @@ type Service struct {
 	beforeReissueCommit func()
 	beforePruneLock     func(*Record)
 	beforeStatusLock    func()
+
+	schedulerMu sync.Mutex
+	scheduler   *Scheduler // the close scheduler, once one is built (scheduler.go)
+}
+
+func (s *Service) setScheduler(sch *Scheduler) {
+	s.schedulerMu.Lock()
+	defer s.schedulerMu.Unlock()
+	s.scheduler = sch
 }
 
 func NewService(ctx context.Context, cfg Config, store *Store, keyWallet KeyWallet, chain chaintracker.ChainTracker, proofs ProofSource) (*Service, error) {

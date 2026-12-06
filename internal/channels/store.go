@@ -43,6 +43,9 @@ type admissionRecord struct {
 	Confirmed        bool
 	LastSequence     uint64
 	KeptProof        bool
+	CloseDueHeight   uint32
+	ReturnMarked     bool
+	EarningsInserted bool
 }
 
 func OpenStore(dataDir string) (*Store, error) {
@@ -225,7 +228,8 @@ func admissionOf(record *Record) admissionRecord {
 		ChannelID: record.ChannelID, PayerIdentityKey: record.PayerIdentityKey,
 		State: record.State, OpenedAt: record.OpenedAt, RefundLockTime: record.RefundLockTime,
 		Confirmed: record.Confirmed, LastSequence: record.LastSequence,
-		KeptProof: record.confirmationOnDisk || len(record.ConfirmationBEEF) != 0,
+		KeptProof:      record.confirmationOnDisk || len(record.ConfirmationBEEF) != 0,
+		CloseDueHeight: record.CloseDueHeight, ReturnMarked: record.ReturnMarked, EarningsInserted: record.EarningsInserted,
 	}
 }
 

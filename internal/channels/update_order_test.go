@@ -16,17 +16,6 @@ func TestAcceptUpdateChecksRunInDraftOrder(t *testing.T) {
 	if err := accept(1, 100, 100, fixture.signature(100)); err != nil {
 		t.Fatalf("first update: %v", err)
 	}
-	setState := func(state string) {
-		if _, err := fixture.store.Update(fixture.channelID, func(next *Record) error { next.State = state; return nil }); err != nil {
-			t.Fatal(err)
-		}
-	}
-	setState(StateClosing)
-	if err := accept(1, 100, 100, fixture.signature(100)); ErrorCode(err) != CodeClosed {
-		t.Fatalf("closing channel = %v, want %s before stale", err, CodeClosed)
-	}
-	setState(StateActive)
-
 	err := accept(1, 20_000, 100, fixture.signature(100))
 	var stale *StaleError
 	if ErrorCode(err) != CodeStale || !errors.As(err, &stale) || stale.Seq != 1 || stale.Amount != 100 {
@@ -48,5 +37,12 @@ func TestAcceptUpdateChecksRunInDraftOrder(t *testing.T) {
 	record, _ := fixture.store.Get(fixture.channelID)
 	if record.LastSequence != 2 || record.LastAmount != 101 {
 		t.Fatalf("record = seq %d amount %d", record.LastSequence, record.LastAmount)
+	}
+	// Once the close is prepared, the state check answers before stale.
+	if _, err := fixture.service.prepareClose(fixture.ctx, fixture.channelID, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := accept(1, 100, 100, fixture.signature(100)); ErrorCode(err) != CodeClosed {
+		t.Fatalf("closing channel = %v, want %s before stale", err, CodeClosed)
 	}
 }
