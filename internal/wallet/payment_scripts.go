@@ -72,7 +72,23 @@ type PaymentScriptStore struct {
 }
 
 func newPaymentScriptStore(db *leveldb.DB) *PaymentScriptStore {
-	return &PaymentScriptStore{db: db, limit: maxPaymentScripts, legacyLimit: maxPendingLegacyPayments}
+	store := &PaymentScriptStore{db: db, limit: maxPaymentScripts, legacyLimit: maxPendingLegacyPayments}
+	_ = store.Prune(time.Now()) // a failure is retried by the next scanner pass
+	return store
+}
+
+// Prune deletes every record past expiry plus the scan grace that the scanner
+// need not complete, so a request binding or derived script never outlives
+// its bounded scan period for lack of a later Save. It runs at startup and
+// on every scanner pass.
+func (s *PaymentScriptStore) Prune(now time.Time) error {
+	if s == nil || s.db == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, _, err := s.pruneAndCount(now)
+	return err
 }
 
 // Save records an issued script durably before it is returned to a payer, or
@@ -237,6 +253,7 @@ func (s *PaymentScriptStore) ActiveForBinding(binding string, now time.Time) ([]
 // ScanCandidates returns scripts through the bounded post-expiry scan grace,
 // and accepted pending outpoints for as long as they wait.
 func (s *PaymentScriptStore) ScanCandidates(now time.Time) ([]PaymentScript, error) {
+	_ = s.Prune(now) // best effort; the next pass retries
 	oldest := now.Add(-PaymentScanGrace).Unix()
 	return s.list(func(record PaymentScript) bool {
 		return record.awaitsScanner() || record.ExpiresAt >= oldest
