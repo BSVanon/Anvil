@@ -105,6 +105,10 @@ func (pg *PaymentGate) acceptBRC121(ctx context.Context, h http.Header, price in
 				return nil, errBRC121Kept(p.txid.String(), "the payment journal could not mark it used", err)
 			}
 			recorded = true
+			// The recorded payment was not counted when its delete failed
+			// (the count comes after the delete); the sweep skips counting a
+			// payment the wallet holds. This is the one place it is served.
+			countBRC121Payment(p)
 			return brc121Receipt(p, b.now()), nil
 		}
 		b.drop(p.txid.String())
