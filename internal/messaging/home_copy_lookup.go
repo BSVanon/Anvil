@@ -33,6 +33,7 @@ func (s *Store) HomeMessageCopyByID(recipient, messageID string) (HomeMessageCop
 		}
 		return HomeMessageCopy{
 			Message: record.Message, AttestedBy: record.AttestedBy, EgressFloor: record.EgressFloor,
+			Toll: record.Toll,
 		}, true, nil
 	}
 	return HomeMessageCopy{}, false, nil

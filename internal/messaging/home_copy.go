@@ -19,6 +19,10 @@ type HomeMessageCopy struct {
 	Message
 	AttestedBy  string               `json:"senderAttestedBy"`
 	EgressFloor envelope.EgressFloor `json:"egressFloor"`
+	// Toll is the owner's toll receipt (toll.go). This named-home copy is the
+	// only wire form that carries it, and only to the owner's own homes: it
+	// keeps the receipt readable where an acknowledgement is made.
+	Toll *TollReceipt `json:"toll,omitempty"`
 }
 
 // ForEachHomeMessagePage streams one owner's stored messages across all boxes.
@@ -41,6 +45,7 @@ func (s *Store) ForEachHomeMessagePage(recipient string, size int, fn func([]Hom
 		}
 		page = append(page, HomeMessageCopy{
 			Message: record.Message, AttestedBy: record.AttestedBy, EgressFloor: record.EgressFloor,
+			Toll: record.Toll,
 		})
 		if len(page) == size {
 			if err := fn(append([]HomeMessageCopy(nil), page...)); err != nil {
@@ -92,7 +97,7 @@ func (s *Store) deliverValidatedHomeMessageCopy(copy HomeMessageCopy) (bool, err
 	}
 	record := &StoredMessage{
 		Message: copy.Message, AttestedBy: strings.ToLower(copy.AttestedBy),
-		ReceivedAt: s.now().Unix(), EgressFloor: copy.EgressFloor,
+		ReceivedAt: s.now().Unix(), EgressFloor: copy.EgressFloor, Toll: copy.Toll.checked(),
 	}
 	inserted, existing, err := s.insertAndNotifyByMessageID(record, true)
 	if err != nil {

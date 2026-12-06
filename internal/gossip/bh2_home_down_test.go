@@ -24,10 +24,15 @@ type bh2MessageSink struct {
 	origin string
 }
 
-func (s bh2MessageSink) Deliver(recipient, messageBox, sender string, body []byte) (string, error) {
-	id, err := s.store.Send(&messaging.Message{
+func (s bh2MessageSink) Deliver(recipient, messageBox, sender string, body []byte, toll *capbox.TollReceipt) (string, error) {
+	var receipt *messaging.TollReceipt
+	if toll != nil {
+		converted := messaging.TollReceipt(*toll)
+		receipt = &converted
+	}
+	id, err := s.store.SendWithToll(&messaging.Message{
 		Sender: sender, Recipient: recipient, MessageBox: messageBox, Body: string(body),
-	}, s.origin)
+	}, s.origin, receipt)
 	if errors.Is(err, messaging.ErrPairQuota) || errors.Is(err, messaging.ErrInboxQuota) || errors.Is(err, messaging.ErrStoreFull) {
 		return "", capbox.ErrSinkFull
 	}
