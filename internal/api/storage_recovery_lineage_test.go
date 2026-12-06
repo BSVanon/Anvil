@@ -49,7 +49,10 @@ func plantRefusalRenew(t *testing.T, f *storageUploadFixture, before filestorage
 }
 
 // A foreign object's advert, tagged with this object's tag, names another
-// hash and URL: refused on its fields.
+// hash and URL: refused. Here the lineage check refuses first (the foreign
+// advert does not spend this object's current advert); the five-field match
+// is proven on its own by ValidateUHRPAdvertFields' unit test (blocklist_test.go)
+// and on the renewal path by TestWalletRecoveryRefusesForeignSuccessorOutput.
 func TestWalletRecoveryRefusesForeignObjectOutput(t *testing.T) {
 	f := newStorageUploadFixture(t)
 	before, uhrpURL := uploadStorageObject(t, f, []byte("this object"))
@@ -71,6 +74,23 @@ func TestWalletRecoveryRefusesForeignObjectOutput(t *testing.T) {
 	f.wallet.mu.Unlock()
 	if retagged != 1 {
 		t.Fatalf("retagged %d foreign outputs, want 1", retagged)
+	}
+	plantRefusalRenew(t, f, before, uhrpURL)
+}
+
+// A transaction in true successor shape (it spends this object's current
+// advert, carries a later expiry and this object's tag) whose fields name a
+// foreign hash and URL passes the lineage check: only the five-field match
+// refuses it.
+func TestWalletRecoveryRefusesForeignSuccessorOutput(t *testing.T) {
+	f := newStorageUploadFixture(t)
+	before, uhrpURL := uploadStorageObject(t, f, []byte("foreign successor"))
+	minter := filestorage.NewAdvertiser(f.wallet, "https://storage.invalid", nil)
+	otherHash := sha256.Sum256([]byte("another object's bytes"))
+	foreign := before
+	foreign.Hash = hex.EncodeToString(otherHash[:])
+	if _, _, err := minter.MintRenewal(context.Background(), foreign, before.Expiry+3600); err != nil {
+		t.Fatal(err)
 	}
 	plantRefusalRenew(t, f, before, uhrpURL)
 }
