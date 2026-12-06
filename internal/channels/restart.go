@@ -7,10 +7,25 @@ import (
 	"github.com/bsv-blockchain/go-sdk/transaction/chaintracker"
 )
 
+// owesEarnings reports a closed record whose node output is not yet inserted
+// or refused-marked and that pays the node: it still needs the node key, so it
+// is bound to the wallet like a live record (K4). A return (no node output)
+// owes nothing. A close whose output cannot be read is treated as owing.
+func owesEarnings(record *Record) bool {
+	if record.State != StateClosed || record.EarningsInserted || record.EarningsRefused {
+		return false
+	}
+	pays, err := closePaysNode(record)
+	return err != nil || pays
+}
+
 func validateRestartWallet(ctx context.Context, store *Store, keyWallet KeyWallet) error {
 	mismatches := 0
 	for _, record := range store.Snapshot() {
-		if record.State == StateClosed || record.State == StateRefunded {
+		if record.State == StateRefunded {
+			continue
+		}
+		if record.State == StateClosed && !owesEarnings(record) {
 			continue
 		}
 		payerKey, nodeKey, err := DeriveKeys(ctx, keyWallet, record.ChannelID, record.PayerIdentityKey)
