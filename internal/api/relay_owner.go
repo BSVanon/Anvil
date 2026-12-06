@@ -155,22 +155,8 @@ func (s *Server) handleRelayQueue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	address := clientkey.Key(clientIP(r, s.messageboxLimiter.trustProxy, s.messageboxLimiter.trustHops))
-	if isBRC105Payment(r.Header.Get(HeaderBSVPayment)) {
-		releaseHost, code, wait, ok := rel.ReservePaid(req.Destination)
-		if !ok {
-			relaysRefused.Inc()
-			relaysHostLimitRefused.Inc()
-			w.Header().Set("Retry-After", retryAfterHeader(wait))
-			writeCodedError(w, http.StatusTooManyRequests, code, "The relay destination is busy. Please retry later.")
-			return
-		}
-		paid := false
-		defer func() {
-			if !paid {
-				releaseHost()
-			}
-		}()
-		paid = s.servePaidRelay(w, r, rel, req)
+	if relayCarriesPayment(r) {
+		s.serveRelayPayment(w, r, rel, req) // relay_owner_paid.go
 		return
 	}
 	if code, wait, ok := rel.Admit(address, owner, req.Destination); !ok {
@@ -182,7 +168,7 @@ func (s *Server) handleRelayQueue(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		relaysAllowanceRefused.Inc()
-		if s.issueRelayPayment(w, r, rel) {
+		if s.offerRelayPayment(w, r, rel) {
 			return
 		}
 		w.Header().Set("Retry-After", retryAfterHeader(wait))
@@ -190,47 +176,6 @@ func (s *Server) handleRelayQueue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.forwardRelay(w, r, rel, req)
-}
-
-func (s *Server) issueRelayPayment(w http.ResponseWriter, r *http.Request, rel *relay.Relay) bool {
-	pg := s.paymentGate
-	if pg == nil || pg.brc105 == nil {
-		return false
-	}
-	node := pg.nodePayee(r)
-	if node == nil || node.AmountSats != rel.PriceSats() {
-		return false
-	}
-	offered, err := pg.addBRC105Offer(w, r)
-	if err != nil {
-		writeCodedError(w, http.StatusServiceUnavailable, "ERR_RELAY_PAYMENT_UNAVAILABLE", "The relay payment store is unavailable.")
-		return true
-	}
-	if !offered {
-		return false
-	}
-	w.Header().Del("Retry-After")
-	writeCodedError(w, http.StatusPaymentRequired, codePaymentRequired, "The free relay allowance is spent; a BRC-105 payment buys one relay attempt.")
-	return true
-}
-
-func (s *Server) servePaidRelay(w http.ResponseWriter, r *http.Request, rel *relay.Relay, req relay.Request) bool {
-	pg := s.paymentGate
-	if pg == nil || pg.brc105 == nil {
-		writeCodedError(w, http.StatusBadRequest, "ERR_BRC105_UNAVAILABLE", "BRC-105 relay payment is unavailable.")
-		return false
-	}
-	node := pg.nodePayee(r)
-	if node == nil || node.AmountSats != rel.PriceSats() {
-		writeCodedError(w, http.StatusServiceUnavailable, "ERR_RELAY_PAYMENT_UNAVAILABLE", "The relay payment price is unavailable.")
-		return false
-	}
-	paid := false
-	pg.serveBRC105(w, r, func(paidW http.ResponseWriter, paidRequest *http.Request) {
-		paid = true
-		s.forwardRelay(paidW, paidRequest, rel, req)
-	}, []Payee{*node})
-	return paid
 }
 
 func (s *Server) forwardRelay(w http.ResponseWriter, r *http.Request, rel *relay.Relay, req relay.Request) {
