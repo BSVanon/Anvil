@@ -10,10 +10,12 @@ package api
 
 const storageHandlerPricedNote = "handler-priced: the listed price is the least a request costs (the advert floor); each request is priced from its file size and retention, as POST /quote answers"
 
-// storagePriced reports whether the node charges for storage.
+// storagePriced reports whether the node charges for storage and can take the
+// payment. With no payment gate a priced route answers 503, so it is not
+// listed (and never at price 0).
 func storagePriced(s *Server) bool {
 	state := s.storageInstalled()
-	return state.store != nil && state.opts.PricePerGBMonthSats > 0
+	return state.store != nil && state.opts.PricePerGBMonthSats > 0 && s.paymentGate != nil
 }
 
 func init() {
