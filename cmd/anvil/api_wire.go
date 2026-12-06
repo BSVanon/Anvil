@@ -86,7 +86,7 @@ func (rt *nodeRuntime) wireAPI() {
 		AllowSplit:             cfg.API.AppPayments.AllowSplit,
 		AllowTokenGating:       cfg.API.AppPayments.AllowTokenGating,
 		MaxAppPriceSats:        cfg.API.AppPayments.MaxAppPriceSats,
-		EndpointPrices:         endpointPricesWithStorage(endpointPricesWithRelay(cfg.API.EndpointPrices, cfg.Relay), storageOptions, cfg.Node.PublicURL),
+		EndpointPrices:         endpointPricesWithStorage(endpointPricesWithRelay(cfg.API.EndpointPrices, cfg.Relay), storageOptions, storagePublicURL(cfg.Node.PublicURL)),
 		ARCClient:              arcClient,
 		HeaderStaleAfterSecs:   cfg.BSV.HeaderStaleAfterSecs,
 		Logger:                 logger,
@@ -95,7 +95,7 @@ func (rt *nodeRuntime) wireAPI() {
 		BondChecker:            bondCheck,
 		ExplorerOrigin:         cfg.API.ExplorerOrigin,
 		Contact:                cfg.Node.Contact,
-		PublicURL:              cfg.Node.PublicURL,
+		PublicURL:              storagePublicURL(cfg.Node.PublicURL),
 		HeaderSyncStatus:       syncer.Stats,
 		ServiceHealthFn: func() string {
 			orphans, _ := diagnostics.FindOrphans()

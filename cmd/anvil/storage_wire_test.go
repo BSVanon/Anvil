@@ -7,6 +7,22 @@ import (
 	"github.com/BSVanon/Anvil/internal/storage"
 )
 
+// A trailing slash on node.public_url does not move the floor the catalog
+// and gate list: it is the floor of the one normalized URL the handlers use.
+func TestEndpointPricesWithStorageFloorIgnoresTrailingSlash(t *testing.T) {
+	const base = "https://anvil.example"
+	if storage.AdvertFeeFloor(base) == storage.AdvertFeeFloor(base+"/") {
+		t.Fatal("the probe URL does not cross a fee-rounding boundary")
+	}
+	if got := storagePublicURL(base + "//"); got != base {
+		t.Fatalf("storagePublicURL = %q, want %q", got, base)
+	}
+	priced := endpointPricesWithStorage(nil, storage.Options{Enabled: true, PricePerGBMonthSats: 100000}, storagePublicURL(base+"/"))
+	if want := int(storage.AdvertFeeFloor(base)); priced["/upload"] != want || priced["/renew"] != want {
+		t.Fatalf("catalog floor = %v, want %d", priced, want)
+	}
+}
+
 // A storage node that charges lists POST /upload and POST /renew among the
 // gate's endpoint prices at the advert floor, so the payment gate exists on a
 // node whose other routes are free and the storage handlers can price each

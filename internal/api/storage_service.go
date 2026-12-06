@@ -2,6 +2,7 @@ package api
 
 import (
 	"net/http"
+	"strings"
 	"sync/atomic"
 
 	"github.com/BSVanon/Anvil/internal/counters"
@@ -47,7 +48,7 @@ func (s *Server) SetStorage(store *storage.Store, opts storage.Options) {
 	state := &storageState{store: store, opts: opts}
 	if store != nil {
 		state.opts = store.Options()
-		state.pricer = storage.RatePricer{PerGBMonth: state.opts.PricePerGBMonthSats, Floor: storage.AdvertFeeFloor(s.publicURL)}
+		state.pricer = storage.RatePricer{PerGBMonth: state.opts.PricePerGBMonthSats, Floor: storage.AdvertFeeFloor(strings.TrimRight(s.publicURL, "/"))}
 		if s.nodeWallet != nil && s.storageSubmit != nil && storage.ValidatePublicURL(s.publicURL) == nil {
 			state.advertiser = storage.NewAdvertiser(s.nodeWallet, s.publicURL, s.storageSubmit)
 			store.SetAdvertiser(state.advertiser)

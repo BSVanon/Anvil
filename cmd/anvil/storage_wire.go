@@ -29,6 +29,11 @@ func (rt *nodeRuntime) openStorage() (*storage.Store, storage.Options) {
 	return store, opts
 }
 
+// storagePublicURL is node.public_url as the storage prices and the advert use
+// it: trailing slashes trimmed once, where the config is read, so the catalog
+// and gate minimum and the handlers' price floor come from one URL.
+func storagePublicURL(publicURL string) string { return strings.TrimRight(publicURL, "/") }
+
 // endpointPricesWithStorage lists the handler-priced storage routes (POST
 // /upload and POST /renew, api.HandlerPricedPaths) among the payment gate's
 // endpoint prices when storage is on and storage.price_per_gb_month_sats is
@@ -48,7 +53,7 @@ func endpointPricesWithStorage(prices map[string]int, opts storage.Options, publ
 	if !opts.Enabled || opts.PricePerGBMonthSats <= 0 {
 		return out
 	}
-	floor := storage.AdvertFeeFloor(strings.TrimRight(publicURL, "/"))
+	floor := storage.AdvertFeeFloor(storagePublicURL(publicURL))
 	if floor > math.MaxInt32 {
 		floor = math.MaxInt32
 	}
