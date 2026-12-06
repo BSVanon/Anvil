@@ -116,6 +116,7 @@ type Options struct {
 	TollForbiddenScript      []byte
 	TollMaxBindings          int          // stored quote bindings; default DefaultTollMaxBindings
 	testSweepError           func() error // test hook: a failure the startup sweep reports
+	testCountError           func() error // test hook: a failure of the toll binding count
 	Now                      func() time.Time
 }
 

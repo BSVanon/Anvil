@@ -45,6 +45,9 @@ type tollState struct {
 	// number of expiry-index keys (toll_sweep.go).
 	countMu  sync.Mutex
 	bindings int
+	// countUnknown is set while the index could not be counted; bindings
+	// then holds the cap and quotes are refused (toll_count.go).
+	countUnknown bool
 }
 
 func (s *Store) initTolls() {

@@ -97,7 +97,10 @@ A quote's key ID is removed from the pool in the same synced batch that stores
 the quote binding. Expired and used bindings are never recycled. The node keeps
 at most `capbox.toll_max_bindings` bindings (default 100000); a quote asked for
 at that bound answers `429 ERR_RATE_LIMITED` with `Retry-After: 60` and takes
-no pool item. The queue owner sees the pool item count fall through
+no pool item. If the node cannot read its binding index to count it (a store
+read fault), it still starts, logs the fault, and refuses new quotes the same
+way until a later sweep pass (about a minute) counts the index; quotes then work
+again with the real count. The queue owner sees the pool item count fall through
 `/pools/list`.
 
 What the node does not check, because it is the owner's own setup:

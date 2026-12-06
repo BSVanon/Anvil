@@ -53,47 +53,6 @@ func splitTollExpiryKey(key []byte) (queue, quote string, ok bool) {
 	return "", "", false
 }
 
-// reserveBinding takes one binding slot, or reports false at the cap.
-func (s *Store) reserveBinding() bool {
-	s.tolls.countMu.Lock()
-	defer s.tolls.countMu.Unlock()
-	if s.tolls.bindings >= s.opts.TollMaxBindings {
-		return false
-	}
-	s.tolls.bindings++
-	return true
-}
-
-func (s *Store) releaseBindings(n int) {
-	s.tolls.countMu.Lock()
-	s.tolls.bindings -= n
-	s.tolls.countMu.Unlock()
-}
-
-// countTollBindings reads the binding count from the expiry index.
-func (s *Store) countTollBindings() error {
-	iter := s.db.NewIterator(util.BytesPrefix([]byte(prefixTollExpiry)), nil)
-	defer iter.Release()
-	n := 0
-	for iter.Next() {
-		n++
-	}
-	if err := iter.Error(); err != nil {
-		return err
-	}
-	s.tolls.countMu.Lock()
-	s.tolls.bindings = n
-	s.tolls.countMu.Unlock()
-	return nil
-}
-
-// tollBindingCount is the exact number of stored bindings.
-func (s *Store) tollBindingCount() int {
-	s.tolls.countMu.Lock()
-	defer s.tolls.countMu.Unlock()
-	return s.tolls.bindings
-}
-
 // deleteTollQuotePrefix adds to batch the deletion of every binding of queue
 // with its index key, and returns those index keys. writeBindingDeletes takes
 // off the count only those still present when the batch is written.
@@ -184,6 +143,11 @@ func (s *Store) sweepPass(now int64) error {
 		if err := s.testSweepError(); err != nil {
 			return err
 		}
+	}
+	if s.tollCountUnknown() {
+		// The index could not be counted before; until it is, new quotes
+		// are refused and the sweep leaves the index alone.
+		return s.recountTollBindings()
 	}
 	return s.sweepDue(now)
 }

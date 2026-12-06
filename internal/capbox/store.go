@@ -61,6 +61,7 @@ type Store struct {
 	testAuthWork   func(authorizationWork)
 	// Test hooks: a failure the toll sweep reports, and a shorter sweep budget.
 	testSweepError  func() error
+	testCountError  func() error
 	testSweepBudget time.Duration
 	// testAfterFeedDeleteMark, when set, runs after a feed delete's first
 	// batch; an error stops the delete there (feed_delete.go).
@@ -82,9 +83,12 @@ func Open(path string, opts Options) (*Store, error) {
 		_ = db.Close()
 		return nil, err
 	}
+	s.testCountError = s.opts.testCountError
+	// A count that fails here does not stop the node: it opens refusing new
+	// quotes, and the sweep recounts (toll_count.go).
 	if err := s.countTollBindings(); err != nil {
-		_ = db.Close()
-		return nil, fmt.Errorf("count toll bindings: %w", err)
+		log.Printf("capbox: counting toll bindings failed, new quotes are refused until it succeeds: %v", err)
+		s.markTollCountUnknown()
 	}
 	// A failed sweep here only leaves retired bindings for the next pass
 	// (send-time checks never depend on it), so the node still opens.
