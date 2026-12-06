@@ -8,68 +8,90 @@ import (
 )
 
 func (s *Service) AcceptUpdate(ctx context.Context, update Update) (*Record, error) {
+	record, _, err := s.AcceptPaidUpdate(ctx, update)
+	return record, err
+}
+
+// AcceptPaidUpdate records update as one compare-and-swap on (lastSeq,
+// lastAmount) and returns the record and the debit, amount − lastAmount,
+// which is what the request paid (§6.4).
+func (s *Service) AcceptPaidUpdate(ctx context.Context, update Update) (*Record, uint64, error) {
 	if len(update.ChannelID) != 64 || update.ChannelID != lowerHex(update.ChannelID) {
-		return nil, coded(CodeMalformed, errors.New("invalid channelId"))
+		return nil, 0, coded(CodeMalformed, errors.New("invalid channelId"))
 	}
 	lock := s.channelLock(update.ChannelID)
 	lock.Lock()
 	defer lock.Unlock()
 	record, err := s.creditLocked(ctx, update.ChannelID)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-	if record.State != StateActive {
-		return nil, coded(CodeNotCredited, errors.New("channel is not active"))
-	}
-	if update.Amount > record.DepositValue-record.Fee {
-		return nil, coded(CodeExceedsDeposit, errors.New("amount exceeds deposit"))
-	}
-	payerChange := record.DepositValue - record.Fee - update.Amount
-	if update.Amount < s.config.MinOutputSatoshis || (payerChange != 0 && payerChange < s.config.MinOutputSatoshis) {
-		return nil, coded(CodeTermsViolation, errors.New("split output is below the configured minimum"))
-	}
-	if update.Sequence <= record.LastSequence || update.Amount <= record.LastAmount {
-		return nil, coded(CodeStale, errors.New("sequence and amount must both increase"))
+	// Draft §6.4 order: state, stale, exceeds-deposit, insufficient-payment,
+	// then the signature; the configured minimum output is a terms check
+	// between the amount checks and the signature.
+	if err := s.checkUpdateAmounts(record, update); err != nil {
+		return nil, 0, err
 	}
 	signature, err := hex.DecodeString(update.Signature)
 	if err != nil || update.Signature != lowerHex(update.Signature) {
-		return nil, coded(CodeBadSignature, errors.New("signature must be lowercase hex"))
+		return nil, 0, coded(CodeBadSignature, errors.New("signature must be lowercase hex"))
 	}
 	if err := verifyUpdateSignature(record, update.Amount, signature); err != nil {
-		return nil, coded(CodeBadSignature, err)
+		return nil, 0, coded(CodeBadSignature, err)
 	}
 	if s.beforeUpdateCommit != nil {
 		s.beforeUpdateCommit()
 	}
 	valid, err := s.recheckRecordProof(ctx, record)
 	if err != nil {
-		return nil, coded(CodeUnavailable, err)
+		return nil, 0, coded(CodeUnavailable, err)
 	}
 	if !valid {
 		if err := s.deactivate(update.ChannelID, record); err != nil {
-			return nil, coded(CodeUnavailable, err)
+			return nil, 0, coded(CodeUnavailable, err)
 		}
-		return nil, coded(CodeNotCredited, errors.New("deposit proof left the node header chain"))
+		return nil, 0, coded(CodeNotCredited, errors.New("deposit proof left the node header chain"))
 	}
-	return s.store.Update(update.ChannelID, func(next *Record) error {
-		if next.State != StateActive {
-			return coded(CodeNotCredited, errors.New("channel is not active"))
-		}
-		if update.Amount > next.DepositValue-next.Fee {
-			return coded(CodeExceedsDeposit, errors.New("amount exceeds deposit"))
-		}
-		payerChange := next.DepositValue - next.Fee - update.Amount
-		if update.Amount < s.config.MinOutputSatoshis || (payerChange != 0 && payerChange < s.config.MinOutputSatoshis) {
-			return coded(CodeTermsViolation, errors.New("split output is below the configured minimum"))
-		}
-		if update.Sequence <= next.LastSequence || update.Amount <= next.LastAmount {
-			return coded(CodeStale, errors.New("sequence and amount must both increase"))
+	debit := update.Amount - record.LastAmount
+	next, err := s.store.Update(update.ChannelID, func(next *Record) error {
+		if err := s.checkUpdateAmounts(next, update); err != nil {
+			return err
 		}
 		next.LastSequence = update.Sequence
 		next.LastAmount = update.Amount
 		next.LatestSignature = update.Signature
 		return nil
 	})
+	if err != nil {
+		return nil, 0, err
+	}
+	return next, debit, nil
+}
+
+// checkUpdateAmounts is every check of §6.4 between the credit and the
+// signature, in the draft's order, against the record as it stands.
+func (s *Service) checkUpdateAmounts(record *Record, update Update) error {
+	switch record.State {
+	case StateActive:
+	case StateClosing, StateClosed:
+		return coded(CodeClosed, errors.New("channel is closed"))
+	default:
+		return coded(CodeNotCredited, errors.New("channel is not active"))
+	}
+	if update.Sequence <= record.LastSequence || update.Amount <= record.LastAmount {
+		return stale(record)
+	}
+	if update.Amount > record.DepositValue-record.Fee {
+		return coded(CodeExceedsDeposit, errors.New("amount exceeds deposit"))
+	}
+	if update.Price != 0 && update.Amount-record.LastAmount < update.Price {
+		return coded(CodeInsufficientPayment, errors.New("debit is below the route price"))
+	}
+	payerChange := record.DepositValue - record.Fee - update.Amount
+	if update.Amount < s.config.MinOutputSatoshis || (payerChange != 0 && payerChange < s.config.MinOutputSatoshis) {
+		return coded(CodeTermsViolation, errors.New("split output is below the configured minimum"))
+	}
+	return nil
 }
 
 func verifyUpdateSignature(record *Record, amount uint64, signature []byte) error {

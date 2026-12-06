@@ -63,6 +63,8 @@ type PaymentGate struct {
 	brc121           *brc121Gate                // BRC-121 payments, nil when the gate takes none (brc121.go)
 	brc121Off        string                     // why the gate takes no BRC-121 payments
 	brc105           *brc105Gate                // authenticated BRC-105 payments, nil when durable acceptance is unavailable
+	channels         channelPayments            // payment-channel updates, nil when the node runs no channels (payment_channel.go)
+	channelTerms     func(*http.Request) string // the terms URL a channel 402 names
 	wallet           wallet.Interface
 	paymentScripts   *anvilwallet.PaymentScriptStore
 	legacyFixedPayee bool
@@ -229,6 +231,19 @@ func (pg *PaymentGate) Middleware(next http.HandlerFunc) http.HandlerFunc {
 			return
 		}
 
+		// A channel update (payment_channel.go) is checked before any other
+		// method: with another method's headers it is double-payment (§6.4
+		// rule 2), whichever method would otherwise have been served.
+		if pg.channels != nil && carriesChannelHeaders(r) {
+			if carriesOtherPayment(r) {
+				writeChannelRefusal(w, errChannelDoublePayment)
+				return
+			}
+			if pg.offersChannel(r, payees, tokenGated, disabledFallback) {
+				pg.serveChannel(w, r, next, payees)
+				return
+			}
+		}
 		if pg.takesBRC121(r) {
 			pg.serveBRC121(w, r, next, payees, tokenGated, disabledFallback) // brc121.go
 			return
@@ -244,6 +259,7 @@ func (pg *PaymentGate) Middleware(next http.HandlerFunc) http.HandlerFunc {
 						return
 					}
 				}
+				pg.addChannelOffer(w, r, payees, tokenGated, disabledFallback)
 				pg.issueBRC121Offer(w, offer)
 				return
 			}
@@ -253,6 +269,7 @@ func (pg *PaymentGate) Middleware(next http.HandlerFunc) http.HandlerFunc {
 					return
 				}
 			}
+			pg.addChannelOffer(w, r, payees, tokenGated, disabledFallback)
 			pg.issueDirectPaymentOffer(w, r, payees, codePaymentRequired, "")
 			return
 		}

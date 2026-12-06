@@ -42,10 +42,24 @@ func (s *Server) SetChannels(service *channels.Service) {
 	state.mu.Lock()
 	defer state.mu.Unlock()
 	state.service = service
+	s.paymentGate.SetChannelPayments(service, s.channelTermsURL) // nil-safe; paid routes take updates (CH2-A)
 	if state.mounted || state.authHandler == nil {
 		return
 	}
 	s.mountChannelRoutesLocked(state)
+}
+
+// channelTermsURL is the terms URL a channel 402 names: the configured
+// public URL, or else the request's own origin.
+func (s *Server) channelTermsURL(r *http.Request) string {
+	if s.publicURL != "" {
+		return s.publicURL + channelTermsPath
+	}
+	scheme := "http"
+	if r.TLS != nil {
+		scheme = "https"
+	}
+	return scheme + "://" + r.Host + channelTermsPath
 }
 
 func (s *Server) channelService() *channels.Service {

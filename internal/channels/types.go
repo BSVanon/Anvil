@@ -65,6 +65,9 @@ type Update struct {
 	Sequence  uint64 `json:"seq"`
 	Amount    uint64 `json:"amount"`
 	Signature string `json:"signature"`
+	// Price is the route's price for the request the update pays for; the
+	// debit (amount − lastAmount) must cover it. Zero skips the check.
+	Price uint64 `json:"-"`
 }
 
 type Status struct {
