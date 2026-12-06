@@ -530,27 +530,6 @@ func (nw *NodeWallet) handleSend(w http.ResponseWriter, r *http.Request) {
 	nw.writeSendOutcome(w, createActionSendOutcome(createResult), req.To, req.Satoshis)
 }
 
-func (nw *NodeWallet) handleCreateAction(w http.ResponseWriter, r *http.Request) {
-	body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
-	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "failed to read body"})
-		return
-	}
-
-	var args sdk.CreateActionArgs
-	if err := json.Unmarshal(body, &args); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": fmt.Sprintf("invalid JSON: %v", err)})
-		return
-	}
-
-	result, err := nw.inner.CreateAction(r.Context(), args, "anvil")
-	if err != nil {
-		writeActionError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, result)
-}
-
 func (nw *NodeWallet) handleSignAction(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
 	if err != nil {

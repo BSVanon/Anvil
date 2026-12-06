@@ -1084,7 +1084,9 @@ held unsigned until `/wallet/sign-action` signs it. Sign it within 24 hours and
 before the node restarts: the node keeps the pending-sign state in memory for 24
 hours, and at a restart it aborts every unsigned action (its own and yours) and
 releases the outputs they reserved, so a signature sent after a restart finds
-no action. Until then the reserved outputs stay reserved.
+no action. Until then the reserved outputs stay reserved. The label
+`anvil-node-action` is reserved for the node's own actions: `/wallet/create-action`
+answers 400 to a request that carries it.
 
 ## Operator admin API (v3.8.0+)
 
