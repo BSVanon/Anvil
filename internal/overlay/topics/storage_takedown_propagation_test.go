@@ -170,7 +170,9 @@ func (w *takedownActionWallet) ListActions(_ context.Context, args wallet.ListAc
 func (w *takedownActionWallet) AbortAction(_ context.Context, args wallet.AbortActionArgs, _ string) (*wallet.AbortActionResult, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if w.action == nil || string(args.Reference) != w.action.Txid.String() {
+	// The toolbox aborts by the CreateAction reference or by txid; accept both.
+	ref := string(args.Reference)
+	if w.action == nil || (ref != w.action.Txid.String() && ref != "revoke") {
 		return nil, errors.New("abort action is missing")
 	}
 	if w.source != nil {
