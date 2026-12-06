@@ -279,14 +279,12 @@ func (s *Service) creditLocked(ctx context.Context, channelID string) (*Record, 
 }
 
 // recreditActive answers for a credited channel from the node's own header
-// chain (CH2-P2). The stored proof is the evidence: a tx-status or proof-fetch
-// miss changes nothing, and only a definite reorg, the proof's root leaving the
-// header chain or the status source positively reporting the deposit unmined,
-// moves the channel back to awaiting-confirmation.
+// chain alone (CH2-P2, CH2-C2): the stored proof is the evidence, and only a
+// definite reorg, the proof's root leaving the header chain, moves the channel
+// back to awaiting-confirmation here. No network call runs on a paid request;
+// the status source is asked by the scheduler pass, once per channel per new
+// tip (recheckDepositStatus).
 func (s *Service) recreditActive(ctx context.Context, channelID string, record *Record) (*Record, error) {
-	if status, err := s.txStatus(ctx, record.DepositTxID); err == nil && status != nil && status.Found && !status.Mined {
-		return s.notCreditedAfterDeactivate(channelID, record, "deposit is no longer confirmed")
-	}
 	valid, err := s.recheckRecordProof(ctx, record)
 	if err != nil {
 		return record, coded(CodeUnavailable, err)

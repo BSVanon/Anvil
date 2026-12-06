@@ -30,13 +30,46 @@ func (sch *Scheduler) revisit(ctx context.Context, entry admissionRecord, tip ui
 	if done && last == tip {
 		return entry
 	}
-	if entry.State == StateAwaitingConfirmation {
+	switch entry.State {
+	case StateAwaitingConfirmation:
 		if _, err := sch.service.Credit(ctx, entry.ChannelID); err != nil {
 			sch.logger.Debug("channel with an accepted update still awaits its deposit confirmation", "channel", entry.ChannelID, "error", err)
+		}
+	case StateActive:
+		// The status source is asked here, not on the paid request (CH2-C2).
+		deactivated, err := sch.service.recheckDepositStatus(ctx, entry.ChannelID)
+		if err != nil {
+			sch.logger.Debug("channel deposit status not rechecked", "channel", entry.ChannelID, "error", err)
+		}
+		if deactivated {
+			sch.logger.Warn("channel deposit reported unmined by the status source; the channel awaits confirmation", "channel", entry.ChannelID)
 		}
 	}
 	if current, ok := sch.service.store.admissionEntry(entry.ChannelID); ok {
 		return current
 	}
 	return entry
+}
+
+// recheckDepositStatus asks the status source about an active channel's
+// deposit and, on a positive unmined answer (a reorg the headers have not yet
+// shown, a stale block), moves it to awaiting-confirmation with the proof
+// kept. A miss or an error changes nothing (CH2-P2). It reports whether the
+// stored record was deactivated.
+func (s *Service) recheckDepositStatus(ctx context.Context, channelID string) (bool, error) {
+	lock := s.channelLock(channelID)
+	lock.Lock()
+	defer lock.Unlock()
+	record, ok := s.store.Get(channelID)
+	if !ok || record.State != StateActive || s.store.IsUnavailable(channelID) {
+		return false, nil
+	}
+	status, err := s.txStatus(ctx, record.DepositTxID)
+	if err != nil || status == nil || !status.Found || status.Mined {
+		return false, err
+	}
+	if err := s.deactivate(channelID, record); err != nil {
+		return false, err
+	}
+	return true, nil
 }

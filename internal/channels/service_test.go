@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"math/big"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	internals "github.com/BSVanon/Anvil/internal/spv"
@@ -30,12 +31,14 @@ func (c *testChain) IsValidRootForHeight(_ context.Context, root *chainhash.Hash
 func (c *testChain) CurrentHeight(context.Context) (uint32, error) { return c.height, nil }
 
 type testProofs struct {
-	status *internals.TxStatusResult
-	beef   []byte
+	status      *internals.TxStatusResult
+	beef        []byte
+	statusCalls atomic.Int64 // every TxStatus call (CH2-C2: none on a paid request)
 }
 
 func (p *testProofs) FetchBEEF(string) ([]byte, string, error) { return p.beef, "test", nil }
 func (p *testProofs) TxStatus(string) (*internals.TxStatusResult, error) {
+	p.statusCalls.Add(1)
 	return p.status, nil
 }
 
