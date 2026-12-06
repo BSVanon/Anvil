@@ -42,6 +42,7 @@ type admissionRecord struct {
 	RefundLockTime   uint32
 	Confirmed        bool
 	LastSequence     uint64
+	KeptProof        bool
 }
 
 func OpenStore(dataDir string) (*Store, error) {
@@ -157,13 +158,19 @@ func (s *Store) poisonLocked(channelID string, kind poisonKind, err error) error
 	if previous, already := s.poisoned[channelID]; !already || previous != poisonWrite {
 		s.poisoned[channelID] = kind
 	}
+	s.warn("channel record durability is uncertain; the channel refuses changes until the node restarts",
+		"channel", channelID, "error", err.Error())
+	return coded(CodeUnavailable, err)
+}
+
+// warn logs an operator notice. Callers pass channel ids and failure text
+// only, never a key, a signature or a payer identity.
+func (s *Store) warn(msg string, args ...any) {
 	logger := s.logger
 	if logger == nil {
 		logger = slog.Default()
 	}
-	logger.Warn("channel record durability is uncertain; the channel refuses changes until the node restarts",
-		"channel", channelID, "error", err.Error())
-	return coded(CodeUnavailable, err)
+	logger.Warn(msg, args...)
 }
 
 func (s *Store) Snapshot() []*Record {
@@ -204,7 +211,7 @@ func admissionOf(record *Record) admissionRecord {
 	return admissionRecord{
 		ChannelID: record.ChannelID, PayerIdentityKey: record.PayerIdentityKey,
 		State: record.State, OpenedAt: record.OpenedAt, RefundLockTime: record.RefundLockTime,
-		Confirmed: record.Confirmed, LastSequence: record.LastSequence,
+		Confirmed: record.Confirmed, LastSequence: record.LastSequence, KeptProof: len(record.ConfirmationBEEF) != 0,
 	}
 }
 

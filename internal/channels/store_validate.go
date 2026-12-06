@@ -60,7 +60,8 @@ func validateRecord(r *Record) error {
 			return fmt.Errorf("opened channel contains funded state")
 		}
 	case StateAwaitingConfirmation:
-		if len(r.DepositBEEF) == 0 || len(r.ConfirmationBEEF) != 0 {
+		// A kept proof (CH2-P5 recheck) is allowed only once the deposit has confirmed.
+		if len(r.DepositBEEF) == 0 || (len(r.ConfirmationBEEF) != 0 && !r.Confirmed) {
 			return fmt.Errorf("awaiting channel has invalid proof state")
 		}
 	case StateActive, StateClosing, StateClosed:

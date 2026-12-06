@@ -62,7 +62,7 @@ func NewService(ctx context.Context, cfg Config, store *Store, keyWallet KeyWall
 	if err := validateRestartWallet(ctx, store, keyWallet); err != nil {
 		return nil, err
 	}
-	if err := validateRestartProofs(ctx, store, chain); err != nil {
+	if _, err := markRestartProofs(ctx, store, chain); err != nil {
 		return nil, err
 	}
 	return &Service{
@@ -206,6 +206,14 @@ func (s *Service) creditLocked(ctx context.Context, channelID string) (*Record, 
 	}
 	if record.State == StateActive {
 		return s.recreditActive(ctx, channelID, record)
+	}
+	if len(record.ConfirmationBEEF) != 0 && keptProofVerifies(ctx, record, s.chain) {
+		// A proof kept through a startup recheck (CH2-P5) verifies again: no fetch needed.
+		return s.store.Update(channelID, func(next *Record) error {
+			next.State = StateActive
+			next.Confirmed = true
+			return nil
+		})
 	}
 	status, err := s.txStatus(ctx, record.DepositTxID)
 	if err != nil || status == nil || !status.Found || !status.Mined {

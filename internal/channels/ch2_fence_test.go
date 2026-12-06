@@ -119,6 +119,64 @@ func TestConfirmedDepositSurvivesStatusMissAndLockHeight(t *testing.T) {
 	})
 }
 
+// CH2-P5: a stored proof that no longer matches the headers at startup marks
+// the channel awaiting-confirmation with the proof kept; the node boots, the
+// operator can count the marked channels, and the kept proof re-credits the
+// channel without any fetch once the headers match again.
+func TestStartupProofMismatchMarksRecheckInsteadOfFailing(t *testing.T) {
+	fixture := activeChannelFixture(t)
+	payer := fixture.record.PayerIdentityKey
+	reopened, err := OpenStore(filepath.Dir(fixture.store.dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var logged bytes.Buffer
+	reopened.logger = slog.New(slog.NewTextHandler(&logged, nil))
+	restarted, err := NewService(fixture.ctx, fixture.service.config, reopened, fixture.nodeWallet, rejectingRootChain{height: 100}, fixture.proofs)
+	if err != nil {
+		t.Fatalf("startup with a proof that left the header chain = %v", err)
+	}
+	marked, _ := reopened.Get(fixture.channelID)
+	if marked.State != StateAwaitingConfirmation || len(marked.ConfirmationBEEF) == 0 || !marked.Confirmed {
+		t.Fatalf("marked record state=%s proof=%d confirmed=%v", marked.State, len(marked.ConfirmationBEEF), marked.Confirmed)
+	}
+	if got := restarted.RecheckPending(); got != 1 {
+		t.Fatalf("RecheckPending = %d, want 1", got)
+	}
+	if !bytes.Contains(logged.Bytes(), []byte(fixture.channelID)) || bytes.Contains(logged.Bytes(), []byte(payer)) {
+		t.Fatalf("startup recheck log = %q", logged.String())
+	}
+	// While the headers still disagree there is no credit and no deletion.
+	if _, err := restarted.Credit(fixture.ctx, fixture.channelID); ErrorCode(err) != CodeNotCredited {
+		t.Fatalf("credit on the rejecting chain = %v", err)
+	}
+	status, err := restarted.StatusFor(fixture.ctx, fixture.channelID, payer)
+	if err != nil || status.CreditedDeposit != 0 || status.State != StateAwaitingConfirmation {
+		t.Fatalf("status on the rejecting chain = %+v, %v", status, err)
+	}
+
+	// The mark is durable. A later boot on headers that hold the proof again
+	// re-credits from the kept proof, with no tx-status or proof source answer.
+	again, err := OpenStore(filepath.Dir(fixture.store.dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	healed, err := NewService(fixture.ctx, fixture.service.config, again, fixture.nodeWallet, fixture.chain, &testProofs{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := healed.RecheckPending(); got != 1 {
+		t.Fatalf("RecheckPending after reboot = %d, want 1 until re-credited", got)
+	}
+	record, err := healed.Credit(fixture.ctx, fixture.channelID)
+	if err != nil || record.State != StateActive || !record.Confirmed {
+		t.Fatalf("re-credit from the kept proof = %+v, %v", record, err)
+	}
+	if got := healed.RecheckPending(); got != 0 {
+		t.Fatalf("RecheckPending after re-credit = %d", got)
+	}
+}
+
 // CH2-P4: the replay answers of reissue. A reissue that names the deposit
 // output the channel already holds is answered 200 with the stored refund
 // signature, signing and writing nothing: for the committed twin while the

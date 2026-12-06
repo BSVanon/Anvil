@@ -65,8 +65,13 @@ func TestActiveProofIsRecheckedAgainstHeadersAtStartup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = NewService(fixture.ctx, fixture.service.config, reopened, fixture.nodeWallet, rejectingRootChain{height: 100}, fixture.proofs)
-	if err == nil || !strings.Contains(err.Error(), "1 active channel proof") {
+	// CH2-P5: the mismatch marks the channel for recheck instead of refusing to boot.
+	service, err := NewService(fixture.ctx, fixture.service.config, reopened, fixture.nodeWallet, rejectingRootChain{height: 100}, fixture.proofs)
+	if err != nil {
 		t.Fatalf("wrong-root startup = %v", err)
+	}
+	record, _ := reopened.Get(fixture.channelID)
+	if record.State != StateAwaitingConfirmation || len(record.ConfirmationBEEF) == 0 || service.RecheckPending() != 1 {
+		t.Fatalf("wrong-root startup left state=%s proof=%d pending=%d", record.State, len(record.ConfirmationBEEF), service.RecheckPending())
 	}
 }
