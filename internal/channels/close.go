@@ -104,6 +104,13 @@ func (s *Service) prepareClose(ctx context.Context, channelID string, build clos
 
 // prepareCloseLocked is prepareClose under the caller's channel lock.
 func (s *Service) prepareCloseLocked(ctx context.Context, channelID string, build closeBuilder) (*Record, error) {
+	return s.prepareCloseMode(ctx, channelID, build, false)
+}
+
+// prepareCloseMode: returning is true for the payer's verified cooperative
+// return, which may also close a funded awaiting-confirmation channel that has
+// no accepted update (K5): nothing is owed, the deposit just goes back.
+func (s *Service) prepareCloseMode(ctx context.Context, channelID string, build closeBuilder, returning bool) (*Record, error) {
 	if build == nil {
 		build = s.buildClose
 	}
@@ -121,8 +128,9 @@ func (s *Service) prepareCloseLocked(ctx context.Context, channelID string, buil
 	case StateAwaitingConfirmation:
 		// An accepted update is closed from the stored split whether or not
 		// the deposit re-credits (CH2-C1): the node's earnings must not fall
-		// to the payer's refund at L. Without one there is nothing to close.
-		if record.LastSequence == 0 {
+		// to the payer's refund at L. Without one there is nothing to close,
+		// except the payer's own return (K5).
+		if record.LastSequence == 0 && !returning {
 			return nil, coded(CodeNotCredited, errors.New("channel is not active"))
 		}
 	default:

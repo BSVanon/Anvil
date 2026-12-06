@@ -88,8 +88,8 @@ func returnAllowed(record *Record) bool {
 
 // MarkReturn is the operator's choice to give the deposit back (CH2-F admin
 // route and CLI): the scheduler stops closing the channel at L − M and the
-// payer's next close with returnSig is honoured. Only an active channel can
-// be marked; a closing or closed one is closed.
+// payer's next close with returnSig is honoured. Only an active or
+// awaiting-confirmation channel can be marked; a closing or closed one is closed.
 func (s *Service) MarkReturn(ctx context.Context, channelID string) (*Record, error) {
 	lock := s.channelLock(channelID)
 	lock.Lock()
@@ -104,7 +104,7 @@ func (s *Service) MarkReturn(ctx context.Context, channelID string) (*Record, er
 	switch record.State {
 	case StateClosing, StateClosed:
 		return nil, coded(CodeClosed, errors.New("channel is closed"))
-	case StateActive:
+	case StateActive, StateAwaitingConfirmation:
 	default:
 		return nil, coded(CodeNotCredited, errors.New("channel is not active"))
 	}
@@ -112,7 +112,7 @@ func (s *Service) MarkReturn(ctx context.Context, channelID string) (*Record, er
 		return record, nil
 	}
 	return s.store.Update(channelID, func(next *Record) error {
-		if next.State != StateActive {
+		if next.State != StateActive && next.State != StateAwaitingConfirmation {
 			return coded(CodeClosed, errors.New("channel changed under the mark"))
 		}
 		next.ReturnMarked = true

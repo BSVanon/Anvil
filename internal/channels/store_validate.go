@@ -65,7 +65,12 @@ func validateRecord(r *Record) error {
 			return fmt.Errorf("awaiting channel has invalid proof state")
 		}
 	case StateActive, StateClosing, StateClosed:
-		if len(r.DepositBEEF) == 0 || len(r.ConfirmationBEEF) == 0 {
+		if len(r.DepositBEEF) == 0 {
+			return fmt.Errorf("credited channel lacks its proof")
+		}
+		// A return of a never-confirmed deposit (K5) closes with no update and
+		// no confirmation proof; anything that held an update has one.
+		if len(r.ConfirmationBEEF) == 0 && (r.State == StateActive || r.LastSequence != 0) {
 			return fmt.Errorf("credited channel lacks its proof")
 		}
 	}

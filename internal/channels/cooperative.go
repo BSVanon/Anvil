@@ -88,7 +88,7 @@ func (s *Service) CooperativeClose(ctx context.Context, request CloseRequest, pa
 		return nil, coded(CodeNothingToClose, errors.New("no accepted update and no return"))
 	}
 	wasOpen := record.State != StateClosing && record.State != StateClosed
-	record, err = s.prepareCloseLocked(ctx, request.ChannelID, build)
+	record, err = s.prepareCloseMode(ctx, request.ChannelID, build, build != nil)
 	lock.Unlock()
 	if err != nil {
 		return nil, err

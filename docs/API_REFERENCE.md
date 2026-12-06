@@ -859,7 +859,7 @@ hex, trailing `41`) over the zero-amount split: version 1, one input (the
 deposit outpoint, sequence `0xffffffff`, nLockTime 0), one output of `deposit -
 fee` to the payer's key. The node rebuilds that transaction from its own record
 and verifies `returnSig` against the payer key; it never signs a transaction the
-payer sent. The return is honoured when the channel has no accepted update, or
+payer sent. The return is honoured when the channel has no accepted update (a funded channel still awaiting its deposit confirmation included), or
 when the operator has marked it for return; otherwise the latest split closes
 the channel. The answer is the §7.2 answer, `200
 {"channelId","txid","state":"closing"}`.
@@ -883,7 +883,7 @@ to the operator alone.
   `channels.earnings_refused` counts such channels.
 - `POST /admin/channels/{id}/close`: closes at the latest accepted split now
   (broadcast before the answer); `{"channelId","txid","state"}`.
-- `POST /admin/channels/{id}/return`: marks an active channel so the payer's
+- `POST /admin/channels/{id}/return`: marks an active or awaiting-confirmation channel so the payer's
   `returnSig` is honoured even after updates; answers the channel. The mark is
   irreversible in v3.9.1: there is no unmark route, and the scheduler does not
   close a marked channel at its due height (the payer's return, or the refund
