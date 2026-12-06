@@ -12,6 +12,7 @@ package capbox
 import (
 	"encoding/binary"
 	"encoding/json"
+	"log"
 	"time"
 
 	"github.com/syndtr/goleveldb/leveldb"
@@ -168,12 +169,23 @@ func (s *Store) sweepTollQuotes(force bool) error {
 	// The pass time is recorded whether or not the pass succeeds, so a
 	// failing store is retried once an interval, not on every call.
 	s.tollSweepLast = now
+	err := s.sweepPass(now.Unix())
+	if err != nil && !force {
+		// A periodic pass runs inside ordinary requests; its failure only
+		// leaves retired bindings for the next pass and never fails one.
+		log.Printf("capbox: periodic toll binding sweep failed: %v", err)
+		return nil
+	}
+	return err
+}
+
+func (s *Store) sweepPass(now int64) error {
 	if s.testSweepError != nil {
 		if err := s.testSweepError(); err != nil {
 			return err
 		}
 	}
-	return s.sweepDue(now.Unix())
+	return s.sweepDue(now)
 }
 
 func (s *Store) sweepDue(now int64) error {
