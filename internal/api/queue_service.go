@@ -58,10 +58,15 @@ type messageboxSink struct {
 	origin string
 }
 
-func (m messageboxSink) Deliver(recipient, messageBox, sender string, body []byte) (string, error) {
-	id, err := m.store.Send(&messaging.Message{
+func (m messageboxSink) Deliver(recipient, messageBox, sender string, body []byte, toll *capbox.TollReceipt) (string, error) {
+	var receipt *messaging.TollReceipt
+	if toll != nil {
+		converted := messaging.TollReceipt(*toll)
+		receipt = &converted
+	}
+	id, err := m.store.SendWithToll(&messaging.Message{
 		Sender: sender, Recipient: recipient, MessageBox: messageBox, Body: string(body),
-	}, m.origin)
+	}, m.origin, receipt)
 	if errors.Is(err, messaging.ErrPairQuota) || errors.Is(err, messaging.ErrInboxQuota) || errors.Is(err, messaging.ErrStoreFull) {
 		return "", capbox.ErrSinkFull
 	}

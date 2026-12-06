@@ -84,7 +84,7 @@ func (s *Server) handleQueueSend(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		receipt, err = store.SendPaid(capbox.PaidSendRequest{
-			ID: r.PathValue("id"), QuoteID: queueQuoteID(r), Body: body,
+			ID: r.PathValue("id"), TxID: verifiedTxID(r), QuoteID: queueQuoteID(r), Body: body,
 			PaidOutputs: verifiedOutputs(r), NodeFeeOutput: feeOutput,
 		})
 	} else {

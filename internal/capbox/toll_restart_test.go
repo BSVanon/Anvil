@@ -9,12 +9,12 @@ import (
 
 func TestUsedQuoteAndTakenScriptRemainConsumedAfterRestart(t *testing.T) {
 	h := newHarness(t, Options{TollQuoteTTL: time.Hour})
-	view, _ := paidTollQueue(t, h, testOwner(t), tollScript(61), tollScript(62))
+	view, _ := paidTollQueue(t, h, testOwner(t), tollItem(61), tollItem(62))
 	first, err := h.store.Quote(view.ID, "first")
 	if err != nil {
 		t.Fatal(err)
 	}
-	req := PaidSendRequest{
+	req := PaidSendRequest{TxID: testTxID,
 		ID: view.ID, QuoteID: first.ID, Body: []byte("once"),
 		PaidOutputs: paidTollOutput(first.Script, first.TollSats),
 	}
@@ -44,7 +44,8 @@ func TestUsedQuoteAndTakenScriptRemainConsumedAfterRestart(t *testing.T) {
 
 func TestTollTakeAndBindingWriteFaultLandsNeitherHalf(t *testing.T) {
 	h := newHarness(t, Options{})
-	view, pool := paidTollQueue(t, h, testOwner(t), tollScript(71))
+	owner := testOwner(t)
+	view, pool := paidTollQueue(t, h, owner, tollItem(71))
 	injected := errors.New("injected toll batch write failure")
 	h.store.pools.writeError = func() error { return injected }
 	if _, err := h.store.Quote(view.ID, "fault"); !errors.Is(err, injected) {
@@ -61,7 +62,7 @@ func TestTollTakeAndBindingWriteFaultLandsNeitherHalf(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Equal(quote.Script, tollScript(71)) {
+	if !bytes.Equal(quote.Script, tollDerived(t, owner, 71)) {
 		t.Fatalf("retry script = %x", quote.Script)
 	}
 	if items, err := h.store.countItems(pool); err != nil || items != 0 {

@@ -34,7 +34,7 @@ func (rt *nodeRuntime) openQueues(payeeScriptHex string) *capbox.Store {
 		PoolOwnerMaxBytes: c.PoolOwnerMaxBytes, PoolMaxStoreBytes: c.PoolMaxStoreBytes,
 		TollQuoteTTL:        time.Duration(c.TollQuoteTTLSeconds) * time.Second,
 		TollQuotesPerMinute: c.TollQuotesPerQueuePerMinute, TollQuotesPerIPPerMinute: c.TollQuotesPerIPPerMinute,
-		TollForbiddenScript: payeeScript,
+		TollForbiddenScript: payeeScript, TollMaxBindings: c.TollMaxBindings,
 	})
 	if err != nil {
 		log.Fatalf("capability box store: %v", err)

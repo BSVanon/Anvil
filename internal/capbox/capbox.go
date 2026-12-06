@@ -15,7 +15,8 @@
 //     reference "queue:<id>", which only the owner can map;
 //   - a secure-on-first-use binding is stored as a node-keyed digest of the
 //     sender's signing key, never the key;
-//   - this package logs nothing: no client address, secret, destination or
+//   - this package logs nothing about a request, and one fixed line when the
+//     startup sweep of retired quote bindings fails: no client address, secret, destination or
 //     body ever reaches a log line from here.
 //
 // Unknown, revoked, expired, suspended and wrong-secret sends all return
@@ -113,6 +114,8 @@ type Options struct {
 	TollQuotesPerMinute      int // per queue
 	TollQuotesPerIPPerMinute int // per client address
 	TollForbiddenScript      []byte
+	TollMaxBindings          int          // stored quote bindings; default DefaultTollMaxBindings
+	testSweepError           func() error // test hook: a failure the startup sweep reports
 	Now                      func() time.Time
 }
 
@@ -166,6 +169,9 @@ func (o Options) normalized() Options {
 	if o.TollQuotesPerIPPerMinute <= 0 {
 		o.TollQuotesPerIPPerMinute = DefaultTollQuotesPerIP
 	}
+	if o.TollMaxBindings <= 0 {
+		o.TollMaxBindings = DefaultTollMaxBindings
+	}
 	if o.Now == nil {
 		o.Now = time.Now
 	}
@@ -175,10 +181,11 @@ func (o Options) normalized() Options {
 
 // Sink is where a queue send lands: the owner's messagebox. Deliver stores
 // one message through the messagebox store's insert API and returns the
-// node-made message ID. Usage reads how many messages and bytes a sender
+// node-made message ID; toll is the node-set receipt of a paid toll send and
+// nil otherwise. Usage reads how many messages and bytes a sender
 // holds in the recipient's boxes (the messagebox's own per-pair counter).
 type Sink interface {
-	Deliver(recipient, messageBox, sender string, body []byte) (string, error)
+	Deliver(recipient, messageBox, sender string, body []byte, toll *TollReceipt) (string, error)
 	Usage(sender, recipient string) (messages, bytes int64, err error)
 }
 

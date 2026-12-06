@@ -22,7 +22,7 @@ func TestTollBindingsDeletedOnRevokePurgeAndRestart(t *testing.T) {
 	t.Run("revoke", func(t *testing.T) {
 		h := newHarness(t, Options{})
 		owner := testOwner(t)
-		view, _ := paidTollQueue(t, h, owner, tollScript(41))
+		view, _ := paidTollQueue(t, h, owner, tollItem(41))
 		quote, err := h.store.Quote(view.ID, "payer")
 		if err != nil {
 			t.Fatal(err)
@@ -104,16 +104,25 @@ func TestTollSweepPassIsBounded(t *testing.T) {
 	h := newHarness(t, Options{})
 	batch := new(leveldb.Batch)
 	// Retired bindings: past their expiry plus one quote TTL (tollQuoteRetired).
-	raw, err := json.Marshal(tollQuoteRecord{ExpiresAt: h.clock.Now().Add(-DefaultTollQuoteTTL - time.Second).Unix()})
+	expires := h.clock.Now().Add(-DefaultTollQuoteTTL - time.Second).Unix()
+	retire := expires + int64(DefaultTollQuoteTTL.Seconds())
+	raw, err := json.Marshal(tollQuoteRecord{ExpiresAt: expires, RetireAt: retire})
 	if err != nil {
 		t.Fatal(err)
 	}
 	for i := 0; i < tollSweepLimit+1; i++ {
-		batch.Put(tollQuoteKey(fmt.Sprintf("%032x", i), fmt.Sprintf("%032x", i)), raw)
+		queue, quote := fmt.Sprintf("%032x", i), fmt.Sprintf("%032x", i)
+		batch.Put(tollQuoteKey(queue, quote), raw)
+		batch.Put(tollExpiryKey(retire, queue, quote), nil)
 	}
 	if err := h.store.db.Write(batch, nil); err != nil {
 		t.Fatal(err)
 	}
+	if err := h.store.countTollBindings(); err != nil {
+		t.Fatal(err)
+	}
+	// A pass past its budget stops after the batch it is on.
+	h.store.testSweepBudget = time.Nanosecond
 	h.clock.Advance(time.Minute)
 	if err := h.store.sweepTollQuotes(false); err != nil {
 		t.Fatal(err)

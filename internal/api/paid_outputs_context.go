@@ -25,6 +25,7 @@ type verifiedPayment struct {
 	maxAppPriceSats int               // the gate's max_app_price_sats, 0 when none
 	nodeCoverage    uint64            // what a BRC-121 payment paid the node: node coverage only (brc121.go)
 	nodeOutput      *int              // BRC-121's verified x-bsv-vout
+	txid            string            // the verified payment's transaction ID
 }
 
 type verifiedPaymentKey struct{}
@@ -85,6 +86,7 @@ func (pg *PaymentGate) withPayment(ctx context.Context, receipt *X402Receipt) co
 		maxAppPriceSats: pg.maxAppPriceSats,
 		nodeCoverage:    receipt.nodeCoverage,
 		nodeOutput:      receipt.nodeOutput,
+		txid:            receipt.TxID,
 	}
 	ctx = context.WithValue(withPaid(ctx), verifiedPaymentKey{}, payment)
 	np, _ := ctx.Value(nodePriceKey{}).(*nodePrice)

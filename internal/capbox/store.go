@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"hash/fnv"
+	"log"
 	"strconv"
 	"strings"
 	"sync"
@@ -43,21 +44,24 @@ func suspendOwnerKey(owner string) []byte { return []byte(prefixSuspendOw + owne
 
 // Store is the capability box store, one LevelDB in the node's data dir.
 type Store struct {
-	db              *leveldb.DB
-	opts            Options
-	bindingKeyPath  string
-	bindingKeyMu    sync.Mutex
-	stripes         [ownerStripes]sync.Mutex
-	limiter         *rateLimiter
-	pools           poolState
-	tolls           tollState
-	tollSweepMu     sync.Mutex
-	tollSweepLast   time.Time
-	tollSweepCursor []byte
-	sink            atomic.Pointer[sinkHolder]
-	arrival         atomic.Pointer[func(queueID, owner string)] // see SetArrivalHook
-	feeds           atomic.Pointer[feedState]                   // nil until SetFeeds (feed.go)
-	testAuthWork    func(authorizationWork)
+	db             *leveldb.DB
+	opts           Options
+	bindingKeyPath string
+	bindingKeyMu   sync.Mutex
+	stripes        [ownerStripes]sync.Mutex
+	limiter        *rateLimiter
+	pools          poolState
+	tolls          tollState
+	tollSweepMu    sync.Mutex
+	tollSweepLast  time.Time
+	bindMu         sync.Mutex // orders binding deletes against the used mark (toll_sweep.go)
+	sink           atomic.Pointer[sinkHolder]
+	arrival        atomic.Pointer[func(queueID, owner string)] // see SetArrivalHook
+	feeds          atomic.Pointer[feedState]                   // nil until SetFeeds (feed.go)
+	testAuthWork   func(authorizationWork)
+	// Test hooks: a failure the toll sweep reports, and a shorter sweep budget.
+	testSweepError  func() error
+	testSweepBudget time.Duration
 	// testAfterFeedDeleteMark, when set, runs after a feed delete's first
 	// batch; an error stops the delete there (feed_delete.go).
 	testAfterFeedDeleteMark func() error
@@ -73,13 +77,19 @@ func Open(path string, opts Options) (*Store, error) {
 	s.limiter = newRateLimiter(s.opts.Now)
 	s.initPools()
 	s.initTolls()
+	s.testSweepError = s.opts.testSweepError
 	if err := s.checkVersion(); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
-	if err := s.sweepTollQuotes(true); err != nil {
+	if err := s.countTollBindings(); err != nil {
 		_ = db.Close()
-		return nil, fmt.Errorf("sweep toll quotes: %w", err)
+		return nil, fmt.Errorf("count toll bindings: %w", err)
+	}
+	// A failed sweep here only leaves retired bindings for the next pass
+	// (send-time checks never depend on it), so the node still opens.
+	if err := s.sweepTollQuotes(true); err != nil {
+		log.Printf("capbox: startup toll binding sweep failed: %v", err)
 	}
 	return s, nil
 }
@@ -156,10 +166,11 @@ func (s *Store) retireRecord(rec *record) error {
 	if err := putRecordBatch(batch, rec); err != nil {
 		return err
 	}
-	if err := s.deleteTollQuotePrefix(batch, rec.ID); err != nil {
+	indexed, err := s.deleteTollQuotePrefix(batch, rec.ID)
+	if err != nil {
 		return err
 	}
-	return s.db.Write(batch, nil)
+	return s.writeBindingDeletes(batch, indexed)
 }
 
 func (s *Store) deleteRecord(rec *record) error {
@@ -167,10 +178,11 @@ func (s *Store) deleteRecord(rec *record) error {
 	batch.Delete(boxKey(rec.ID))
 	batch.Delete(ownerKey(rec.Owner, rec.ID))
 	batch.Delete(suspendBoxKey(rec.ID))
-	if err := s.deleteTollQuotePrefix(batch, rec.ID); err != nil {
+	indexed, err := s.deleteTollQuotePrefix(batch, rec.ID)
+	if err != nil {
 		return err
 	}
-	return s.db.Write(batch, nil)
+	return s.writeBindingDeletes(batch, indexed)
 }
 
 // has reports whether key exists. A read error counts as present, so a

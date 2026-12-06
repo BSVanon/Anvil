@@ -31,6 +31,7 @@ func (c *testClock) Advance(d time.Duration) {
 type delivered struct {
 	Recipient, MessageBox, Sender string
 	Body                          []byte
+	Toll                          *TollReceipt
 }
 
 // fakeSink is an in-memory messagebox with per-pair usage counters.
@@ -43,13 +44,13 @@ type fakeSink struct {
 
 func newFakeSink() *fakeSink { return &fakeSink{usage: map[string][2]int64{}} }
 
-func (f *fakeSink) Deliver(recipient, messageBox, sender string, body []byte) (string, error) {
+func (f *fakeSink) Deliver(recipient, messageBox, sender string, body []byte, toll *TollReceipt) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.fullErr != nil {
 		return "", f.fullErr
 	}
-	f.messages = append(f.messages, delivered{recipient, messageBox, sender, append([]byte(nil), body...)})
+	f.messages = append(f.messages, delivered{recipient, messageBox, sender, append([]byte(nil), body...), toll})
 	u := f.usage[sender+"|"+recipient]
 	f.usage[sender+"|"+recipient] = [2]int64{u[0] + 1, u[1] + int64(len(body))}
 	return "msg-" + time.Now().Format("150405.000000000"), nil

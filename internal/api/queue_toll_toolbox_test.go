@@ -66,7 +66,7 @@ func TestAdmittedTollOutputInternalizesInOwnerToolboxWallet(t *testing.T) {
 	if err := tx.Sign(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := q.store.SendPaid(capbox.PaidSendRequest{
+	if _, err := q.store.SendPaid(capbox.PaidSendRequest{TxID: testTxID, 
 		ID: view.ID, QuoteID: quote.ID, Body: []byte("admitted"), NodeFeeOutput: 1,
 		PaidOutputs: []capbox.PaidOutput{{Index: 0, Script: []byte(*locking), Satoshis: 25}},
 	}); err != nil {

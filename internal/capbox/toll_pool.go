@@ -1,12 +1,9 @@
 package capbox
 
-// Toll pools: the owner claim pool a paid queue hands toll scripts out of,
+// Toll pools: the owner claim pool a paid queue hands toll key IDs out of,
 // and the paid-queue lookups the public send route dispatches on.
 
 import (
-	"bytes"
-
-	bsvscript "github.com/bsv-blockchain/go-sdk/script"
 	"github.com/syndtr/goleveldb/leveldb/util"
 )
 
@@ -32,22 +29,21 @@ func (s *Store) PaidQueue(id string) (paid, active bool) {
 	return true, rec.live(s.now()) && !s.has(suspendBoxKey(id)) && !s.has(suspendOwnerKey(rec.Owner))
 }
 
-func validTollScript(item []byte) bool {
-	if len(item) == 0 || len(item) > MaxTollScriptBytes {
+// validTollItem reports whether an item can be a toll pool item of owner: a
+// BRC-29 key ID whose derived script is not the node's own payee (checked
+// again at quote, since the payee can change).
+func (s *Store) validTollItem(owner string, item []byte) bool {
+	if !validTollKeyID(item) {
 		return false
 	}
-	script := bsvscript.Script(item)
-	return script.IsP2PKH()
-}
-
-func (s *Store) validTollScript(item []byte) bool {
-	return validTollScript(item) && !bytes.Equal(item, s.opts.TollForbiddenScript)
+	_, err := s.derivedTollScript(owner, item)
+	return err == nil
 }
 
 // validateTollPool checks pool ownership and every already-published item
-// before an owner can attach it to a paid queue: each must be a valid toll
-// script, and no two may hold the same bytes, since a repeated script would
-// be handed out to two payers. Callers hold the owner lock.
+// before an owner can attach it to a paid queue: each must be a valid key ID,
+// and no two may hold the same bytes, since a repeated key ID would be handed
+// out to two payers. Callers hold the owner lock.
 func (s *Store) validateTollPool(rec *record) error {
 	if rec.TollSats == 0 {
 		return nil
@@ -56,11 +52,11 @@ func (s *Store) validateTollPool(rec *record) error {
 	if err != nil || s.poolSuspended(pool) {
 		return ErrInvalidOption
 	}
-	seen := tollScriptSet{}
+	seen := tollItemSet{}
 	iter := s.db.NewIterator(util.BytesPrefix(poolItemPrefix(pool.ID)), nil)
 	defer iter.Release()
 	for iter.Next() {
-		if !s.validTollScript(iter.Value()) || !seen.add(iter.Value()) {
+		if !s.validTollItem(rec.Owner, iter.Value()) || !seen.add(iter.Value()) {
 			return ErrTollScriptInvalid
 		}
 	}
@@ -68,12 +64,12 @@ func (s *Store) validateTollPool(rec *record) error {
 }
 
 // checkTollPublish checks items published to a pool a paid queue uses for
-// tolls: each must be a valid toll script, and none may repeat another item
-// or an item the pool already holds. Callers hold the owner lock.
-func (s *Store) checkTollPublish(pool string, items [][]byte) error {
-	seen := make(tollScriptSet, len(items))
+// tolls: each must be a valid key ID, and none may repeat another item or an
+// item the pool already holds. Callers hold the owner lock.
+func (s *Store) checkTollPublish(owner, pool string, items [][]byte) error {
+	seen := make(tollItemSet, len(items))
 	for _, item := range items {
-		if !s.validTollScript(item) || !seen.add(item) {
+		if !s.validTollItem(owner, item) || !seen.add(item) {
 			return ErrTollScriptInvalid
 		}
 	}
@@ -87,21 +83,21 @@ func (s *Store) checkTollPublish(pool string, items [][]byte) error {
 	return iter.Error()
 }
 
-// tollScriptSet holds script bytes already seen. It holds at most a pool's
-// item cap of valid toll scripts, each at most MaxTollScriptBytes.
-type tollScriptSet map[string]struct{}
+// tollItemSet holds key IDs already seen. It holds at most a pool's item cap
+// of valid key IDs, each at most MaxTollKeyIDBytes.
+type tollItemSet map[string]struct{}
 
-// add records script and reports false when it was already there.
-func (set tollScriptSet) add(script []byte) bool {
-	if set.has(script) {
+// add records item and reports false when it was already there.
+func (set tollItemSet) add(item []byte) bool {
+	if set.has(item) {
 		return false
 	}
-	set[string(script)] = struct{}{}
+	set[string(item)] = struct{}{}
 	return true
 }
 
-func (set tollScriptSet) has(script []byte) bool {
-	_, ok := set[string(script)]
+func (set tollItemSet) has(item []byte) bool {
+	_, ok := set[string(item)]
 	return ok
 }
 

@@ -155,7 +155,7 @@ func (s *Store) Send(req SendRequest) (Receipt, error) {
 			return Receipt{}, err
 		}
 	}
-	id, err := sink.Deliver(rec.Owner, rec.MessageBox, sender, req.Body)
+	id, err := sink.Deliver(rec.Owner, rec.MessageBox, sender, req.Body, nil)
 	if errors.Is(err, ErrSinkFull) {
 		return Receipt{}, ErrQueueFull
 	}

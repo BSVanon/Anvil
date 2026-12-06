@@ -171,6 +171,7 @@ Their limits:
 | `capbox.pool_max_store_bytes` | `1073741824` (1 GiB) | restart | Bytes all pools on the node hold. A publish or fallback that would pass it is refused whole with `ERR_POOL_STORE_FULL` (HTTP 429). Lowering it refuses new publishes; stored items stay. Valid range: `1048576` through `4398046511104`. |
 | `capbox.toll_quote_ttl_seconds` | `300` | restart | Lifetime of a paid-queue quote. Its single-use script is burned, not returned to the pool, when the quote expires. Valid range: `1` through `3600`. |
 | `capbox.toll_quotes_per_queue_per_minute` | `60` | restart | Quotes one paid queue may issue per minute. Valid range: `1` through `6000`. |
+| `capbox.toll_max_bindings` | `100000` | restart | Quote bindings the node stores at once. Each quote adds one, kept until its expiry plus one quote lifetime, then swept. A quote asked for at the bound answers `429 ERR_RATE_LIMITED` with `Retry-After: 60` and takes nothing from the toll pool. Valid range: `1000` through `10000000`. |
 | `capbox.toll_quotes_per_ip_per_minute` | `20` | restart | Quotes one client address may request per minute across paid queues. The address is held only in memory and follows the claim limiter's IPv4, IPv6 `/64` and `api.trust_proxy` rules. Valid range: `1` through `6000`. |
 
 See [claim-pools.md](claim-pools.md) for the routes.

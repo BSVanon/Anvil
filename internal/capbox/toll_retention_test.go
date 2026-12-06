@@ -25,12 +25,12 @@ func reopenHarness(t *testing.T, h *harness, opts Options) {
 
 func TestExpiredQuoteJustAfterExpiryAnswersExpired(t *testing.T) {
 	h := newHarness(t, Options{})
-	view, _ := paidTollQueue(t, h, testOwner(t), tollScript(1))
+	view, _ := paidTollQueue(t, h, testOwner(t), tollItem(1))
 	quote, err := h.store.Quote(view.ID, "payer")
 	if err != nil {
 		t.Fatal(err)
 	}
-	req := PaidSendRequest{
+	req := PaidSendRequest{TxID: testTxID,
 		ID: view.ID, QuoteID: quote.ID, Body: []byte("late"),
 		PaidOutputs: paidTollOutput(quote.Script, quote.TollSats),
 	}
@@ -54,12 +54,12 @@ func TestExpiredQuoteJustAfterExpiryAnswersExpired(t *testing.T) {
 
 func TestUsedQuotePresentedAgainAnswersUsedAlsoAfterRestart(t *testing.T) {
 	h := newHarness(t, Options{})
-	view, _ := paidTollQueue(t, h, testOwner(t), tollScript(1), tollScript(2))
+	view, _ := paidTollQueue(t, h, testOwner(t), tollItem(1), tollItem(2))
 	quote, err := h.store.Quote(view.ID, "payer")
 	if err != nil {
 		t.Fatal(err)
 	}
-	req := PaidSendRequest{
+	req := PaidSendRequest{TxID: testTxID,
 		ID: view.ID, QuoteID: quote.ID, Body: []byte("once"),
 		PaidOutputs: paidTollOutput(quote.Script, quote.TollSats),
 	}
@@ -88,7 +88,7 @@ func TestUsedQuotePresentedAgainAnswersUsedAlsoAfterRestart(t *testing.T) {
 
 func TestBindingDeletedAtExpiryPlusTTLOnRestart(t *testing.T) {
 	h := newHarness(t, Options{})
-	view, _ := paidTollQueue(t, h, testOwner(t), tollScript(1), tollScript(2))
+	view, _ := paidTollQueue(t, h, testOwner(t), tollItem(1), tollItem(2))
 	used, err := h.store.Quote(view.ID, "used")
 	if err != nil {
 		t.Fatal(err)
@@ -97,7 +97,7 @@ func TestBindingDeletedAtExpiryPlusTTLOnRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.store.SendPaid(PaidSendRequest{
+	if _, err := h.store.SendPaid(PaidSendRequest{TxID: testTxID,
 		ID: view.ID, QuoteID: used.ID, Body: []byte("once"),
 		PaidOutputs: paidTollOutput(used.Script, used.TollSats),
 	}); err != nil {
@@ -121,7 +121,7 @@ func TestBindingDeletedAtExpiryPlusTTLOnRestart(t *testing.T) {
 
 func TestPeriodicSweepKeepsBindingUntilExpiryPlusTTL(t *testing.T) {
 	h := newHarness(t, Options{})
-	view, _ := paidTollQueue(t, h, testOwner(t), tollScript(1))
+	view, _ := paidTollQueue(t, h, testOwner(t), tollItem(1))
 	quote, err := h.store.Quote(view.ID, "payer")
 	if err != nil {
 		t.Fatal(err)

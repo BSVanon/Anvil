@@ -4,6 +4,7 @@ package capbox
 // verified the transaction. Each PaidOutput retains its transaction index.
 type PaidSendRequest struct {
 	ID            string
+	TxID          string // the verified payment's transaction ID, hex
 	QuoteID       string
 	Body          []byte
 	PaidOutputs   []PaidOutput

@@ -106,6 +106,15 @@ func (s *Server) writeQueueQuoteError(w http.ResponseWriter, err error) {
 	}
 }
 
+// verifiedTxID is the verified payment's transaction ID, "" when none.
+func verifiedTxID(r *http.Request) string {
+	payment, _ := r.Context().Value(verifiedPaymentKey{}).(*verifiedPayment)
+	if payment == nil {
+		return ""
+	}
+	return payment.txid
+}
+
 func verifiedOutputs(r *http.Request) []capbox.PaidOutput {
 	payment, _ := r.Context().Value(verifiedPaymentKey{}).(*verifiedPayment)
 	if payment == nil {
