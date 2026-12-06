@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	internals "github.com/BSVanon/Anvil/internal/spv"
 )
 
 // CH2-P1: a channel whose durable write is uncertain is never pruned or
@@ -113,6 +115,76 @@ func TestConfirmedDepositSurvivesStatusMissAndLockHeight(t *testing.T) {
 		}
 		if durable, _ := reopened.Get(fixture.channelID); durable == nil || !durable.Confirmed {
 			t.Fatalf("the confirmed marker is not durable: %+v", durable)
+		}
+	})
+}
+
+// CH2-P4: the replay answers of reissue. A reissue that names the deposit
+// output the channel already holds is answered 200 with the stored refund
+// signature, signing and writing nothing: for the committed twin while the
+// channel is awaiting confirmation again, and for the original deposit.
+func TestReissueReplayAnswersStoredSignatureForCommittedTwinAndOriginalDeposit(t *testing.T) {
+	t.Run("committed twin while awaiting confirmation", func(t *testing.T) {
+		fixture := newChannelFixture(t, 1)
+		fixture.fund()
+		payer := fixture.record.PayerIdentityKey
+		_, twinBEEF := resignedDeposit(t, fixture, nil)
+		first, err := fixture.service.Reissue(fixture.ctx, fixture.channelID, payer, twinBEEF, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The twin's block leaves the chain: the channel is awaiting confirmation again.
+		delete(fixture.chain.roots, 91)
+		if _, err := fixture.service.Credit(fixture.ctx, fixture.channelID); ErrorCode(err) != CodeNotCredited {
+			t.Fatalf("credit after the twin block left the chain = %v", err)
+		}
+		before, _ := fixture.store.Get(fixture.channelID)
+		if before.State != StateAwaitingConfirmation {
+			t.Fatalf("state = %s", before.State)
+		}
+		again, err := fixture.service.Reissue(fixture.ctx, fixture.channelID, payer, twinBEEF, 0)
+		if err != nil || again.RefundSig != first.RefundSig || again.RefundSig != before.RefundSignature {
+			t.Fatalf("replayed twin reissue = %+v, %v (want the stored signature %s)", again, err, before.RefundSignature)
+		}
+		after, _ := fixture.store.Get(fixture.channelID)
+		if after.State != before.State || after.DepositTxID != before.DepositTxID || after.RefundSignature != before.RefundSignature {
+			t.Fatalf("replay changed the record: %+v", after)
+		}
+		if _, err := fixture.service.Reissue(fixture.ctx, fixture.channelID, payer, twinBEEF, 1); ErrorCode(err) != CodeReissueRefused {
+			t.Fatalf("another output of the committed twin = %v, want %s", err, CodeReissueRefused)
+		}
+	})
+
+	t.Run("original deposit", func(t *testing.T) {
+		for _, credited := range []bool{false, true} {
+			fixture := newChannelFixture(t, 1)
+			fixture.fund()
+			if credited {
+				fixture.proofs.status = &internals.TxStatusResult{Found: true, Mined: true, BlockHeight: 90}
+				if _, err := fixture.service.Credit(fixture.ctx, fixture.channelID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before, _ := fixture.store.Get(fixture.channelID)
+			response, err := fixture.service.Reissue(fixture.ctx, fixture.channelID, before.PayerIdentityKey, before.DepositBEEF, before.DepositVout)
+			if err != nil || response.RefundSig != before.RefundSignature {
+				t.Fatalf("credited=%v: reissue of the original deposit = %+v, %v", credited, response, err)
+			}
+			after, _ := fixture.store.Get(fixture.channelID)
+			if after.State != before.State || after.DepositTxID != before.DepositTxID || after.RefundSignature != before.RefundSignature {
+				t.Fatalf("credited=%v: replay changed the record: %+v", credited, after)
+			}
+		}
+	})
+
+	t.Run("refused once an update is accepted", func(t *testing.T) {
+		fixture := activeChannelFixture(t)
+		if _, err := fixture.service.AcceptUpdate(fixture.ctx, Update{ChannelID: fixture.channelID, Sequence: 1, Amount: 100, Signature: fixture.signature(100)}); err != nil {
+			t.Fatal(err)
+		}
+		record, _ := fixture.store.Get(fixture.channelID)
+		if _, err := fixture.service.Reissue(fixture.ctx, fixture.channelID, record.PayerIdentityKey, record.DepositBEEF, record.DepositVout); ErrorCode(err) != CodeReissueRefused {
+			t.Fatalf("reissue after an update = %v, want %s", err, CodeReissueRefused)
 		}
 	})
 }
