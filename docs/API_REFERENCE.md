@@ -774,7 +774,12 @@ against this node's headers. `reissue` accepts `channelId`, `depositBeef`, and
 {"error":"temporarily-unavailable"}` from `reissue` can follow a commit that
 became durable; after the node restarts, the same authenticated request for the
 same twin output returns the stored refund signature again, until the channel
-accepts an update, while a different twin is still refused. These routes do not
+accepts an update, while a different twin is still refused. The same answer,
+`200` with the stored `refundSig`, is given when `reissue` names the deposit
+output the channel already holds, whether the original deposit from `fund` or
+a twin already reissued, in `awaiting-confirmation` or `active` with no
+accepted update; the draft would answer `reissue-refused` because the txid is
+not new. This replay answer signs nothing and writes nothing. These routes do not
 pay for service requests or close a channel until CH2.
 
 Node admission policy extends the draft. An unfunded open expires after
