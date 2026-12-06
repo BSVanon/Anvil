@@ -195,6 +195,26 @@ func (sch *Scheduler) Pass(ctx context.Context) {
 	sch.mu.Unlock()
 }
 
+// CloseNow runs the close path on a close prepared outside a pass (the payer's
+// cooperative close, CH2-D; the operator's close, CH2-F), so its first
+// broadcast precedes the answer. It never overlaps a pass; the health counts
+// are left to the next pass. It returns the record as stored afterwards.
+func (sch *Scheduler) CloseNow(ctx context.Context, record *Record) *Record {
+	sch.passMu.Lock()
+	defer sch.passMu.Unlock()
+	tip, err := sch.service.chain.CurrentHeight(ctx)
+	if err != nil {
+		sch.logger.Debug("channel scheduler could not read the tip", "error", err)
+		return record
+	}
+	var scratch SchedulerHealth
+	sch.settle(ctx, record, tip, &scratch)
+	if stored, ok := sch.service.store.Get(record.ChannelID); ok {
+		return stored
+	}
+	return record
+}
+
 // settle moves one closing record along: the proof is checked first, then
 // the stored bytes go out once per new block, and under 6 blocks to L an
 // unconfirmed close alarms once per block. A closed record's node output is

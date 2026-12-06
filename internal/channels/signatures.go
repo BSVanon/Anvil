@@ -15,7 +15,14 @@ func validateTransactionSignature(raw []byte) error {
 	if len(raw) < 9 || raw[len(raw)-1] != byte(SignatureHash) {
 		return fmt.Errorf("signature must end in 0x41")
 	}
-	der := raw[:len(raw)-1]
+	return validateDER(raw[:len(raw)-1])
+}
+
+// validateDER checks a bare ECDSA signature: strict DER and low S.
+func validateDER(der []byte) error {
+	if len(der) < 8 {
+		return fmt.Errorf("signature is not strict DER")
+	}
 	sig, err := ec.FromDER(der)
 	if err != nil || sig == nil || sig.R == nil || sig.S == nil {
 		return fmt.Errorf("signature is not strict DER")
@@ -35,6 +42,19 @@ func verifyTransactionSignature(raw, digest []byte, key *ec.PublicKey) error {
 		return err
 	}
 	sig, err := ec.FromDER(raw[:len(raw)-1])
+	if err != nil || !sig.Verify(digest, key) {
+		return fmt.Errorf("signature does not verify")
+	}
+	return nil
+}
+
+// verifyDetachedSignature checks a §7.2 message signature: strict DER, low S,
+// no sighash byte, over digest, against key.
+func verifyDetachedSignature(der, digest []byte, key *ec.PublicKey) error {
+	if err := validateDER(der); err != nil {
+		return err
+	}
+	sig, err := ec.FromDER(der)
 	if err != nil || !sig.Verify(digest, key) {
 		return fmt.Errorf("signature does not verify")
 	}

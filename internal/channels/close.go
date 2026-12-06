@@ -96,12 +96,17 @@ func (s *Service) buildClose(ctx context.Context, record *Record) (*transaction.
 // rebroadcasts the same bytes. A closing or closed record is answered as is.
 // build is the latest split when nil.
 func (s *Service) prepareClose(ctx context.Context, channelID string, build closeBuilder) (*Record, error) {
-	if build == nil {
-		build = s.buildClose
-	}
 	lock := s.channelLock(channelID)
 	lock.Lock()
 	defer lock.Unlock()
+	return s.prepareCloseLocked(ctx, channelID, build)
+}
+
+// prepareCloseLocked is prepareClose under the caller's channel lock.
+func (s *Service) prepareCloseLocked(ctx context.Context, channelID string, build closeBuilder) (*Record, error) {
+	if build == nil {
+		build = s.buildClose
+	}
 	record, ok := s.store.Get(channelID)
 	if !ok {
 		return nil, coded(CodeUnknownChannel, errors.New("channel not found"))

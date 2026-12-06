@@ -155,6 +155,7 @@ func TestChannelPublicRoutesAndStatusAnswerPreflight(t *testing.T) {
 		{"/.well-known/bsv-channel/v1/open", http.MethodPost},
 		{"/.well-known/bsv-channel/v1/fund", http.MethodPost},
 		{"/.well-known/bsv-channel/v1/reissue", http.MethodPost},
+		{"/.well-known/bsv-channel/v1/close", http.MethodPost},
 		{"/.well-known/bsv-channel/v1/status/" + channelID, http.MethodGet},
 	} {
 		req := httptest.NewRequest(http.MethodOptions, test.path, nil)

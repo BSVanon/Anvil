@@ -87,6 +87,7 @@ func (s *Server) mountChannelRoutesLocked(state *channelRouteState) {
 	s.mux.Handle("/.well-known/bsv-channel/v1/open", state.authHandler)
 	s.mux.Handle("/.well-known/bsv-channel/v1/fund", state.authHandler)
 	s.mux.Handle("/.well-known/bsv-channel/v1/reissue", state.authHandler)
+	s.mux.Handle(channelClosePath, state.authHandler)
 	s.mux.Handle("/.well-known/bsv-channel/v1/status/", state.authHandler)
 	state.mounted = true
 }
@@ -121,6 +122,7 @@ func (s *Server) registerChannelStatusRoute(sub *http.ServeMux) {
 	s.registerBRC31Route(sub, "POST /.well-known/bsv-channel/v1/fund", http.HandlerFunc(s.handleChannelFund))
 	s.registerBRC31Route(sub, "POST /.well-known/bsv-channel/v1/reissue", http.HandlerFunc(s.handleChannelReissue))
 	s.registerBRC31Route(sub, "GET /.well-known/bsv-channel/v1/status/{channelId}", http.HandlerFunc(s.handleChannelStatus))
+	s.registerChannelCloseRoute(sub)
 }
 
 func (s *Server) mountChannelStatusRoute(wrapped http.Handler) {
