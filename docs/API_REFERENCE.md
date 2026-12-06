@@ -979,6 +979,10 @@ is not refunded: a stock client that retries a renewal whose answer was lost
 pays twice and is extended once, and its retry's answer is the lost renewal's
 expiry.
 
+A renewal that arrives after a lost wallet result and before the retry pass
+adopts the successor (at most the retry interval, about a minute) is answered
+with the earlier renewal, whatever its term.
+
 Storage administration is operator-only. `POST /admin/storage/delete` accepts
 `{"target":"objectID-or-uhrp-url"}`. It durably hides the object before it
 spends the current or pending availability advert and removes the bytes.
@@ -1680,6 +1684,11 @@ configured value on upgrade.
 ## Authentication and payment
 
 See [Authentication and payment](PAYMENTS.md) for bearer authentication, x402, BRC-121, direct payments, limits, and refusal handling.
+
+A BRC-121 payment the node recorded but could not mark used in its payment
+journal answers `503`; retry the same payment promptly. After about a minute
+the node may treat that payment as used and answer `402`: one payment buys one
+attempt, and a fee is never refunded.
 
 **Direct payment scripts.** On a node with a wallet, each 402 that offers
 `X-Bsv-Payment` gives the node's share a fresh P2PKH
