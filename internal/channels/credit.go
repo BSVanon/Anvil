@@ -15,6 +15,13 @@ func (s *Service) Credit(ctx context.Context, channelID string) (*Record, error)
 }
 
 func (s *Service) creditLocked(ctx context.Context, channelID string) (*Record, error) {
+	return s.creditLockedMode(ctx, channelID, true)
+}
+
+// creditLockedMode is creditLocked; with network false it never calls the
+// status source or the proof fetcher (CH2-R2-2): an awaiting channel is
+// re-credited from its kept proof alone, and anything else is not credited.
+func (s *Service) creditLockedMode(ctx context.Context, channelID string, network bool) (*Record, error) {
 	record, ok := s.store.Get(channelID)
 	if !ok {
 		return nil, coded(CodeUnknownChannel, errors.New("channel not found"))
@@ -38,6 +45,9 @@ func (s *Service) creditLocked(ctx context.Context, channelID string) (*Record, 
 			next.Confirmed = true
 			return nil
 		})
+	}
+	if !network {
+		return record, coded(CodeNotCredited, errors.New("deposit is not confirmed"))
 	}
 	status, err := s.txStatus(ctx, record.DepositTxID)
 	if err != nil || status == nil || !status.Found || !status.Mined {

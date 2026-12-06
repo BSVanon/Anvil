@@ -22,7 +22,11 @@ func (s *Service) AcceptPaidUpdate(ctx context.Context, update Update) (*Record,
 	lock := s.channelLock(update.ChannelID)
 	lock.Lock()
 	defer lock.Unlock()
-	record, err := s.creditLocked(ctx, update.ChannelID)
+	// A channel that confirmed once and now awaits again is re-credited from
+	// its kept proof alone; the status source and the proof fetcher belong to
+	// the scheduler and the payer's status call (CH2-R2-2), never to this request.
+	entry, known := s.store.admissionEntry(update.ChannelID)
+	record, err := s.creditLockedMode(ctx, update.ChannelID, !(known && entry.State == StateAwaitingConfirmation && entry.Confirmed))
 	if err != nil {
 		return nil, 0, err
 	}
