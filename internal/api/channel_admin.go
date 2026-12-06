@@ -145,6 +145,7 @@ func (s *Server) adminDoctorChannelResults(ctx context.Context) []doctor.Result 
 		{ID: "channels.write_uncertain", Status: warnWhen(counts.WriteUncertain > 0), Fields: map[string]any{"count": counts.WriteUncertain}},
 		{ID: "channels.recheck", Status: warnWhen(counts.AwaitingRecheck > 0 || counts.AwaitingWithUpdate > 0),
 			Fields: map[string]any{"count": counts.AwaitingRecheck, "with_update": counts.AwaitingWithUpdate}},
+		{ID: "channels.earnings_refused", Status: warnWhen(counts.EarningsRefused > 0), Fields: map[string]any{"count": counts.EarningsRefused}},
 	}
 }
 
@@ -159,7 +160,7 @@ func (s *Server) channelStats(ctx context.Context) map[string]any {
 	stats := map[string]any{
 		"channels": counts.Channels, "overdue": counts.Overdue, "near_lock": counts.NearLock,
 		"write_uncertain": counts.WriteUncertain, "awaiting_recheck": counts.AwaitingRecheck, "awaiting_with_update": counts.AwaitingWithUpdate,
-		"scheduler_running": counts.SchedulerRunning,
+		"earnings_refused": counts.EarningsRefused, "scheduler_running": counts.SchedulerRunning,
 	}
 	if health, ok := service.SchedulerHealth(); ok {
 		stats["pending"] = health.Pending

@@ -72,6 +72,7 @@ var legacyDoctorRegistrations = buildLegacyDoctorRegistry(map[string][]legacyOut
 		r("warn", "channels.near_lock"), r("pass", "channels.near_lock"), r("skip", "channels.near_lock"),
 		r("warn", "channels.write_uncertain"), r("pass", "channels.write_uncertain"), r("skip", "channels.write_uncertain"),
 		r("warn", "channels.recheck"), r("pass", "channels.recheck"), r("skip", "channels.recheck"),
+		r("warn", "channels.earnings_refused"), r("pass", "channels.earnings_refused"), r("skip", "channels.earnings_refused"),
 	},
 	"printStorageDoctorResults": {
 		r("warn", "storage.cap_exceeds_disk"), r("pass", "storage.cap_exceeds_disk"), r("skip", "storage.cap_exceeds_disk"),
@@ -145,7 +146,7 @@ var automaticUpdateIDs = []string{
 
 var netIDs = []string{"net.proxy_mode", "net.proxy_answering", "net.onion_endpoints", "net.local_endpoints"}
 
-var channelDoctorIDs = []string{"channels.scheduler", "channels.overdue", "channels.near_lock", "channels.write_uncertain", "channels.recheck"}
+var channelDoctorIDs = []string{"channels.scheduler", "channels.overdue", "channels.near_lock", "channels.write_uncertain", "channels.recheck", "channels.earnings_refused"}
 var contentIDs = []string{"content.serving", "content.scoped_empty", "content.scan_incomplete", "content.origin_cap"}
 var headerIntegrityIDs = []string{"headers.prev_hash_mismatch", "headers.checkpoint", "headers.rules_damage"}
 

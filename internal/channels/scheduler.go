@@ -2,9 +2,12 @@ package channels
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"sync"
 	"time"
+
+	anvilwallet "github.com/BSVanon/Anvil/internal/wallet"
 )
 
 // The close scheduler (CH2-B, draft §7.1): one goroutine per node that closes
@@ -182,7 +185,7 @@ func (sch *Scheduler) Pass(ctx context.Context) {
 				continue
 			}
 			sch.settle(ctx, record, tip, &health)
-		case entry.State == StateClosing || (entry.State == StateClosed && !entry.EarningsInserted):
+		case entry.State == StateClosing || (entry.State == StateClosed && !entry.EarningsInserted && !entry.EarningsRefused):
 			record, ok := sch.service.store.Get(entry.ChannelID)
 			if !ok || sch.service.store.IsUnavailable(entry.ChannelID) {
 				continue
@@ -252,7 +255,7 @@ func (sch *Scheduler) settle(ctx context.Context, record *Record, tip uint32, he
 			return
 		}
 	}
-	if record != nil && record.State == StateClosed && !record.EarningsInserted && !sch.insertEarnings(ctx, record) {
+	if record != nil && record.State == StateClosed && !record.EarningsInserted && !record.EarningsRefused && !sch.insertEarnings(ctx, record) {
 		health.EarningsPending++
 	}
 }
@@ -271,7 +274,9 @@ func (sch *Scheduler) alarm(record *Record, tip uint32) {
 
 // insertEarnings hands a closed channel's node output to the earnings sink
 // once; the flag is set only after the sink has it (CH2-C). It reports
-// whether the output is in the pot with the flag stored.
+// whether the output is in the pot with the flag stored. A conclusive refusal
+// by the earnings wallet is marked on the record and not retried (CH2-C3); a
+// transient error is retried at the next pass.
 func (sch *Scheduler) insertEarnings(ctx context.Context, record *Record) bool {
 	if sch.earnings == nil {
 		// Without a pot, only a return (no node output, CH2-E) is settled.
@@ -279,6 +284,10 @@ func (sch *Scheduler) insertEarnings(ctx context.Context, record *Record) bool {
 			return false
 		}
 	} else if err := sch.earnings.InternalizeClose(ctx, record); err != nil {
+		if errors.Is(err, anvilwallet.ErrBasketOutputRefused) {
+			sch.markEarningsRefused(record)
+			return false
+		}
 		sch.logger.Warn("channel close output not yet in earnings; retrying", "channel", record.ChannelID, "error", err)
 		return false
 	}
@@ -290,4 +299,18 @@ func (sch *Scheduler) insertEarnings(ctx context.Context, record *Record) bool {
 		return false
 	}
 	return true
+}
+
+// markEarningsRefused stores the durable refused mark and warns once; the
+// marked record is skipped by every later pass. If the mark cannot be stored
+// the next pass tries the insertion again and warns again.
+func (sch *Scheduler) markEarningsRefused(record *Record) {
+	if _, err := sch.service.store.Update(record.ChannelID, func(next *Record) error {
+		next.EarningsRefused = true
+		return nil
+	}); err != nil {
+		sch.logger.Warn("channel earnings refused mark not stored; retrying", "channel", record.ChannelID, "error", err)
+		return
+	}
+	sch.logger.Warn("the earnings wallet refused the channel close output; not retried, see doctor channels.earnings_refused", "channel", record.ChannelID)
 }

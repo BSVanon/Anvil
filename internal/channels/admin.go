@@ -44,6 +44,9 @@ type Summary struct {
 	CloseBroadcastHeight uint32 `json:"closeBroadcastHeight,omitempty"`
 	ReturnMarked         bool   `json:"returnMarked"`
 	EarningsInserted     bool   `json:"earningsInserted"`
+	// EarningsRefused: the earnings wallet refused the close output for good;
+	// not retried (CH2-C3).
+	EarningsRefused bool `json:"earningsRefused"`
 	// WriteUncertain: the record's last write may not have reached disk; it is
 	// unavailable until a restart reconciles it (CH2-P1).
 	WriteUncertain bool `json:"writeUncertain"`
@@ -55,7 +58,7 @@ func (s *Service) summarize(record *Record) Summary {
 		DepositTxID: record.DepositTxID, DepositVout: record.DepositVout, DepositValue: record.DepositValue, Fee: record.Fee,
 		RefundLockTime: record.RefundLockTime, Confirmed: record.Confirmed, LastSeq: record.LastSequence, LastAmount: record.LastAmount,
 		CloseDueHeight: record.CloseDueHeight, CloseTxID: record.CloseTxID, CloseBroadcastHeight: record.CloseBroadcastHeight,
-		ReturnMarked: record.ReturnMarked, EarningsInserted: record.EarningsInserted,
+		ReturnMarked: record.ReturnMarked, EarningsInserted: record.EarningsInserted, EarningsRefused: record.EarningsRefused,
 		WriteUncertain: s.store.IsUnavailable(record.ChannelID),
 	}
 }
@@ -131,6 +134,9 @@ type DoctorCounts struct {
 	// update; the scheduler closes them at L − M whether or not the deposit
 	// re-credits (CH2-C1).
 	AwaitingWithUpdate int `json:"awaitingWithUpdate"`
+	// EarningsRefused: closed channels whose node output the earnings wallet
+	// refused for good; the scheduler does not retry them (CH2-C3).
+	EarningsRefused int `json:"earningsRefused"`
 }
 
 // SchedulerHealth reports the installed scheduler's counts, and whether one is installed.
@@ -158,6 +164,9 @@ func (s *Service) DoctorCounts(ctx context.Context) DoctorCounts {
 		}
 		switch entry.State {
 		case StateClosed:
+			if entry.EarningsRefused {
+				counts.EarningsRefused++
+			}
 			continue
 		case StateAwaitingConfirmation:
 			if entry.KeptProof {

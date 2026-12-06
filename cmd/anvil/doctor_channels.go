@@ -90,6 +90,15 @@ func printChannelsDoctorResults(results []doctor.Result) {
 			default:
 				skip("channel proof rechecks: not checked")
 			}
+		case "channels.earnings_refused":
+			switch result.Status {
+			case doctor.StatusWarn:
+				warn("%d closed channel(s) whose node output the earnings wallet refused; not retried", count)
+			case doctor.StatusOK:
+				pass("no channel close output was refused by the earnings wallet")
+			default:
+				skip("channel earnings refusals: not checked")
+			}
 		}
 	}
 }

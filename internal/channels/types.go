@@ -114,6 +114,10 @@ type Record struct {
 	ReturnMarked bool `json:"returnMarked,omitempty"`
 	// EarningsInserted: the close output is in the earnings pot (CH2-C).
 	EarningsInserted bool `json:"earningsInserted,omitempty"`
+	// EarningsRefused: the earnings wallet conclusively refused the close
+	// output; the scheduler tried once and does not retry (CH2-C3). The
+	// output stays spendable by the node key the close pays.
+	EarningsRefused bool `json:"earningsRefused,omitempty"`
 
 	// In-memory copies drop the BEEFs (CH2-P7); these remember the file holds them.
 	depositOnDisk      bool

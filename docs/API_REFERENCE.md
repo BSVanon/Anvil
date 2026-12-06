@@ -876,7 +876,10 @@ to the operator alone.
   `state`, `openedAt`, `depositTxid`, `depositVout`, `depositValue`, `fee`,
   `refundLockTime`, `confirmed`, `lastSeq`, `lastAmount`, `closeDueHeight`,
   `closeTxid`, `closeBroadcastHeight`, `returnMarked`, `earningsInserted`,
-  `writeUncertain`.
+  `earningsRefused`, `writeUncertain`. `earningsRefused` is set when the
+  earnings wallet conclusively refused the close's node output; the scheduler
+  tried once and does not retry, and the doctor row
+  `channels.earnings_refused` counts such channels.
 - `POST /admin/channels/{id}/close`: closes at the latest accepted split now
   (broadcast before the answer); `{"channelId","txid","state"}`.
 - `POST /admin/channels/{id}/return`: marks an active channel so the payer's
@@ -1087,6 +1090,7 @@ unchanged.
 | `brc121.offered` | payments are configured | `enabled:boolean` | warn when the authenticated offer cannot be checked |
 | `bsv.any_peer` | at least one BSV peer is configured | `count:integer` | fail when every configured peer is unresolved |
 | `bsv.peer` | a BSV peer is configured | `host:endpoint` | warn for an unresolved peer |
+| `channels.earnings_refused` | channels are enabled | `count:integer` | warn when the earnings wallet has refused a closed channel's node output |
 | `channels.near_lock` | channels are enabled | `count:integer` | warn when a close is unconfirmed with fewer than 6 blocks to its refund lock |
 | `channels.overdue` | channels are enabled | `count:integer` | warn when a channel past its close height has no close broadcast |
 | `channels.recheck` | channels are enabled | `count:integer`, `with_update:integer` | warn when a kept deposit proof awaits the header chain or an awaiting channel carries an accepted update |

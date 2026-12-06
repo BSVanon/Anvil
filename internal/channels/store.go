@@ -46,6 +46,7 @@ type admissionRecord struct {
 	CloseDueHeight   uint32
 	ReturnMarked     bool
 	EarningsInserted bool
+	EarningsRefused  bool
 }
 
 func OpenStore(dataDir string) (*Store, error) {
@@ -230,6 +231,7 @@ func admissionOf(record *Record) admissionRecord {
 		Confirmed: record.Confirmed, LastSequence: record.LastSequence,
 		KeptProof:      record.confirmationOnDisk || len(record.ConfirmationBEEF) != 0,
 		CloseDueHeight: record.CloseDueHeight, ReturnMarked: record.ReturnMarked, EarningsInserted: record.EarningsInserted,
+		EarningsRefused: record.EarningsRefused,
 	}
 }
 
