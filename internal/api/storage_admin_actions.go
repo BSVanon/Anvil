@@ -100,7 +100,7 @@ func (s *Server) handleAdminStorageBlock(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	if err := state.store.BlockHash(body.SHA256); err != nil {
-		writeCodedError(w, http.StatusBadRequest, "ERR_INVALID_HASH", "A SHA-256 hash is required.")
+		s.writeBlocklistChangeError(w, "block hash", err)
 		return
 	}
 	deleted := 0
@@ -129,6 +129,21 @@ func (s *Server) handleAdminStorageBlock(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, http.StatusOK, map[string]any{"status": "success", "sha256": strings.ToLower(strings.TrimSpace(body.SHA256)), "deleted": deleted})
 }
 
+// writeBlocklistChangeError answers a failed block or unblock: only a
+// malformed hash is the caller's 400; a blocklist that failed to load names the
+// repair (operator routes only); any other failure, such as a write error, is
+// the fixed-message 500.
+func (s *Server) writeBlocklistChangeError(w http.ResponseWriter, operation string, err error) {
+	switch {
+	case errors.Is(err, storage.ErrInvalidHash):
+		writeCodedError(w, http.StatusBadRequest, "ERR_INVALID_HASH", "A SHA-256 hash is required.")
+	case errors.Is(err, storage.ErrBlocklistRepair):
+		writeCodedError(w, http.StatusServiceUnavailable, "ERR_BLOCKLIST_UNAVAILABLE", err.Error()+".")
+	default:
+		s.storageInternalError(w, "ERR_INTERNAL", operation, err)
+	}
+}
+
 func (s *Server) handleAdminStorageUnblock(w http.ResponseWriter, r *http.Request) {
 	store := s.storageStore()
 	if store == nil {
@@ -136,7 +151,7 @@ func (s *Server) handleAdminStorageUnblock(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	if err := store.UnblockHash(r.PathValue("sha256")); err != nil {
-		writeCodedError(w, http.StatusBadRequest, "ERR_INVALID_HASH", "A SHA-256 hash is required.")
+		s.writeBlocklistChangeError(w, "unblock hash", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"status": "success"})
