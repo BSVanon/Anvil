@@ -279,6 +279,49 @@ func TestStoredBEEFsStayOnDiskAndStatusWritesOnlyOnChange(t *testing.T) {
 	assertStripped(pending.store, "after activation")
 }
 
+// CH2 nit 1: an identical fund resend checks the poisoned mark first. A
+// channel whose activation write became uncertain answers nothing, not even
+// the replay, until the node restarts.
+func TestIdenticalFundResendChecksThePoisonedMark(t *testing.T) {
+	fixture := newChannelFixture(t, 1)
+	fixture.fund()
+	payer := fixture.record.PayerIdentityKey
+	fixture.proofs.status = &internals.TxStatusResult{Found: true, Mined: true, BlockHeight: 90}
+	fixture.store.syncFailure = func() error { return errors.New("injected sync failure") }
+	if _, err := fixture.service.Credit(fixture.ctx, fixture.channelID); ErrorCode(err) != CodeUnavailable {
+		t.Fatalf("activation with an uncertain write = %v", err)
+	}
+	fixture.store.syncFailure = nil
+	if _, err := fixture.service.Fund(fixture.ctx, fixture.channelID, payer, fixture.fundBEEF); ErrorCode(err) != CodeUnavailable {
+		t.Fatalf("identical fund resend on a poisoned channel = %v, want %s", err, CodeUnavailable)
+	}
+}
+
+// CH2 nit 2: Open's existence check and Authorize read channel metadata only;
+// neither touches the record's file, so neither can poison the channel.
+func TestOpenAndAuthorizeUseMetadataOnly(t *testing.T) {
+	fixture := newChannelFixture(t, 1)
+	fixture.fund()
+	payer := fixture.record.PayerIdentityKey
+	if err := os.Remove(filepath.Join(fixture.store.dir, fixture.channelID+".json")); err != nil {
+		t.Fatal(err)
+	}
+	if err := fixture.service.Authorize(fixture.channelID, payer); err != nil {
+		t.Fatalf("authorize = %v", err)
+	}
+	if err := fixture.service.Authorize(fixture.channelID, fixture.nodeID.ToDERHex()); ErrorCode(err) != CodeUnknownChannel {
+		t.Fatalf("authorize for another identity = %v", err)
+	}
+	request := nextOpen(fixture.record, "31", 150)
+	request.ChannelID = fixture.channelID
+	if _, err := fixture.service.Open(fixture.ctx, request); ErrorCode(err) != CodeExists {
+		t.Fatalf("open of an existing channel = %v, want %s", err, CodeExists)
+	}
+	if fixture.store.IsUnavailable(fixture.channelID) {
+		t.Fatal("a metadata-only check read the record file and poisoned the channel")
+	}
+}
+
 // CH2-P4: the replay answers of reissue. A reissue that names the deposit
 // output the channel already holds is answered 200 with the stored refund
 // signature, signing and writing nothing: for the committed twin while the

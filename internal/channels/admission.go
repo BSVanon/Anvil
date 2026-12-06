@@ -38,8 +38,10 @@ func (c Config) withAdmissionDefaults() Config {
 
 func (s *Service) MaxBEEFBytes() int { return s.config.MaxBEEFBytes }
 
+// Authorize checks the caller against the channel's metadata; it never reads
+// the record's file (CH2 nit).
 func (s *Service) Authorize(channelID, payerIdentity string) error {
-	record, ok := s.store.Get(channelID)
+	record, ok := s.store.admissionEntry(channelID)
 	if !ok || record.PayerIdentityKey != payerIdentity {
 		return coded(CodeUnknownChannel, errors.New("channel not found"))
 	}

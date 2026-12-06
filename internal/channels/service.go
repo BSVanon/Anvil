@@ -91,7 +91,7 @@ func (s *Service) Open(ctx context.Context, request OpenRequest) (*OpenResponse,
 	lock := s.channelLock(request.ChannelID)
 	lock.Lock()
 	defer lock.Unlock()
-	if _, exists := s.store.Get(request.ChannelID); exists {
+	if _, exists := s.store.admissionEntry(request.ChannelID); exists {
 		return nil, coded(CodeExists, errors.New("channel already exists"))
 	}
 	if err := s.checkOpenAdmission(request.PayerIdentityKey); err != nil {
