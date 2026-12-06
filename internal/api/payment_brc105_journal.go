@@ -5,7 +5,72 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"time"
 )
+
+// brc105PrefixSweepEvery is how often the store checks its journal for the
+// lines of expired prefixes.
+const brc105PrefixSweepEvery = brc105PrefixTTL / 3
+
+func (s *brc105PrefixStore) pruneExpired(now time.Time) {
+	for prefix, entry := range s.entries {
+		if !now.Before(entry.expires) {
+			delete(s.entries, prefix)
+			s.dirty = true
+		}
+	}
+}
+
+// compactStale rewrites the journal, with its atomic rename and directory
+// sync, when it still holds the line of an expired prefix: the identity tag
+// of an expired challenge leaves the disk at startup and from the sweep
+// timer, not only when later traffic happens to compact. Live prefixes keep
+// their records, so their identity binding (BRC-105 6.2) holds.
+func (s *brc105PrefixStore) compactStale() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.unavailable || s.file == nil {
+		return nil
+	}
+	now := s.now()
+	stale := s.dirty
+	for _, entry := range s.entries {
+		if !now.Before(entry.expires) {
+			stale = true
+		}
+	}
+	if !stale {
+		return nil
+	}
+	if err := s.compactLocked(now); err != nil {
+		s.unavailable = true
+		return fmt.Errorf("compact BRC-105 prefix store: %w", err)
+	}
+	return nil
+}
+
+// startSweep runs compactStale every interval until close.
+func (s *brc105PrefixStore) startSweep(interval time.Duration) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.stop != nil || s.file == nil {
+		return
+	}
+	s.stop, s.done = make(chan struct{}), make(chan struct{})
+	go func(stop, done chan struct{}) {
+		defer close(done)
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-ticker.C:
+				_ = s.compactStale()
+			}
+		}
+	}(s.stop, s.done)
+}
 
 func (s *brc105PrefixStore) prepareWriteLocked() error {
 	if s.unavailable || s.file == nil {
@@ -89,6 +154,14 @@ func (s *brc105PrefixStore) rollbackAppendLocked(offset int64) error {
 }
 
 func (s *brc105PrefixStore) close() error {
+	s.mu.Lock()
+	stop, done := s.stop, s.done
+	s.stop, s.done = nil, nil
+	s.mu.Unlock()
+	if stop != nil {
+		close(stop)
+		<-done
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.file == nil {
