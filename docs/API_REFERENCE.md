@@ -752,8 +752,54 @@ case-insensitive.
 
 When `[storage] enabled` is on, the node serves the canonical public storage
 routes `POST /quote`, `POST /upload`, `PUT /put`, `GET /find`, `GET /list`,
-`POST /renew`, and `GET /cdn/{objectID}`. Upload, find, list, and renew use
-BRC-31; upload and renew are operator-only until service pricing is enabled.
+`POST /renew`, and `GET /cdn/{objectID}`, in the shapes the reference storage
+client library sends and reads. Upload, find, list, and renew use BRC-31.
+
+### Pricing and payment (v3.9.1+)
+
+The price is `storage.price_per_gb_month_sats`: satoshis per gigabyte (10^9
+bytes) per 30-day month (43,200 minutes), charged as bytes × minutes, rounded
+up, and never under the advert floor (the availability advert's mining fee at
+the wallet's default rate plus its one-satoshi output). The configured price
+is shown by `GET /admin/storage`, `anvil storage status` and the public
+service listing's `storage` entry (`price_per_gb_month_sats`).
+
+- `POST /quote` (no authentication) answers the exact price `/upload` will
+  charge for `fileSize` bytes held `retentionPeriod` minutes.
+- `POST /upload` (BRC-31) is paid with the node's BRC-105 exchange: an unpaid
+  request receives `402 ERR_PAYMENT_REQUIRED` with the BRC-105 challenge
+  naming the quoted price (the stock client library pays it on the retry); a
+  payment that does not cover the price, or that the node wallet refuses, is
+  `400 ERR_PAYMENT_FAILED` and reserves nothing. A node that is priced but
+  cannot take payment answers `503 ERR_STORAGE_PAYMENT_UNAVAILABLE`. The
+  accepted payment buys one upload authorization; it is not refunded if the
+  `PUT /put` never comes or fails.
+- `PUT /put` is not priced: it is authorized by the `/upload` answer (the
+  signed URL and its space reservation, which lasts
+  `storage.upload_window_minutes`).
+- `POST /renew` (BRC-31) extends only the caller's own uploads and is paid the
+  same way, for the file's size × the added minutes. The answer carries the
+  previous and the new expiry.
+- `GET /find`, `GET /list` and `GET /cdn/{objectID}` are free.
+
+The operator (an operator identity, or the admin token on
+`POST /admin/storage/upload`) is never charged and never challenged; the node
+pays those adverts itself.
+
+A price of `0` is the operator's explicit subsidy: every BRC-31-authenticated
+caller uploads and renews free, no payment is asked for, so no uploader wallet
+is ever linked to a stored file, and the node pays every advert. The BRC-31
+identity is still seen and recorded as the uploader. `anvil doctor` notes the
+setting as `storage.price_zero`. A node that offers storage to a closed group
+of apps sets `0`; a node that offers it to anyone leaves the default.
+
+A renewal the node had to finish on its own (the process stopped between the
+wallet's renewal action and the answer; the retry pass completed it) is handed
+to the caller once: the next `/renew` of that object, whatever term it asks
+for, answers with that recovered renewal's previous and new expiry and spends
+nothing; the term the caller asked for applies on its following `/renew`. A
+stock client that retries a renewal after a lost answer therefore sees exactly
+one extension, and pays exactly once.
 
 Storage administration is operator-only. `POST /admin/storage/delete` accepts
 `{"target":"objectID-or-uhrp-url"}`. It durably hides the object before it
