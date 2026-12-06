@@ -153,6 +153,7 @@ var manifest = []Definition{
 	check("overlay", "overlay.member_sync", "named peers are configured", "warn when named-peer synchronization is unhealthy"),
 	check("payment_paths", "payment_paths.arc_enabled", "payments are configured", "warn when priced paths are configured without ARC", boolField("enabled")),
 	check("payment_paths", "payment_paths.discovery", "payments are configured", "warn when priced paths are not published", boolField("present")),
+	check("payments", "payments.brc105_recovery", "BRC-105 payments are taken", "warn while a BRC-105 payment record left by a stop or an unfinished insertion is not yet inserted into earnings; each scan tick retries"),
 	rootCheck("process", "process.orphan", "root-only because process inspection and signaling are outside daemon authority"),
 	check("spv", "spv.invalid", "the proof validator is configured", "warn when invalid proofs were observed", intField("count")),
 	check("spv", "spv.proofs_stored", "the proof store is configured", "ok when the proof count is readable", intField("count")),

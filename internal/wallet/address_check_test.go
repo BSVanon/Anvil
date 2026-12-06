@@ -43,3 +43,13 @@ func TestHandleSendRejectsChecksumInvalidAddressBeforeSelectingUTXO(t *testing.T
 		t.Fatalf("checksum rejection created %d outgoing transactions", len(outgoing))
 	}
 }
+
+func TestHandleSendRejectsTestnetAddress(t *testing.T) {
+	nw, _ := newStorageBroadcastWallet(t)
+	body := `{"to":"mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn","satoshis":1000,"description":"network test"}`
+	recorder := httptest.NewRecorder()
+	nw.handleSend(recorder, httptest.NewRequest(http.MethodPost, "/wallet/send", strings.NewReader(body)))
+	if recorder.Code != http.StatusBadRequest || !strings.Contains(recorder.Body.String(), "not a mainnet") {
+		t.Fatalf("response: code=%d body=%s", recorder.Code, recorder.Body.String())
+	}
+}

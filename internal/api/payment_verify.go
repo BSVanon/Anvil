@@ -2,14 +2,11 @@ package api
 
 import (
 	"context"
-	"encoding/base64"
-	"encoding/hex"
+	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/txrelay"
-	"github.com/bsv-blockchain/go-sdk/transaction"
 )
 
 // verifyDirectPayment handles the X-Bsv-Payment header: an Extended Format
@@ -22,6 +19,10 @@ func (pg *PaymentGate) verifyDirectPayment(ctx context.Context, paymentHeader st
 }
 
 func (pg *PaymentGate) verifyDirectPaymentBound(ctx context.Context, paymentHeader string, payees []Payee, binding string) (receipt *X402Receipt, retErr error) {
+	return pg.verifyDirectPaymentEarningBound(ctx, paymentHeader, payees, binding, nil)
+}
+
+func (pg *PaymentGate) verifyDirectPaymentEarningBound(ctx context.Context, paymentHeader string, payees []Payee, binding string, earning *directEarning) (receipt *X402Receipt, retErr error) {
 	if !pg.directPaymentReplayAvailable() {
 		return nil, errPaymentReplayUnavailable
 	}
@@ -33,30 +34,9 @@ func (pg *PaymentGate) verifyDirectPaymentBound(ctx context.Context, paymentHead
 		return nil, err
 	}
 	defer releaseSlot()
-	// Refuse an oversized header before decoding it (payment_bounds.go).
-	if err := checkPaymentHeaderSize(HeaderBSVPayment, paymentHeader); err != nil {
+	txBytes, tx, err := decodeDirectPaymentHeader(paymentHeader)
+	if err != nil {
 		return nil, err
-	}
-	paymentHeader = strings.TrimSpace(paymentHeader)
-	if paymentHeader == "" {
-		return nil, errPaymentMalformed("empty payment header")
-	}
-
-	// Try to decode: hex first (most common), then base64
-	txBytes, err := hex.DecodeString(paymentHeader)
-	if err != nil {
-		txBytes, err = base64.StdEncoding.DecodeString(paymentHeader)
-		if err != nil {
-			txBytes, err = base64.RawStdEncoding.DecodeString(paymentHeader)
-			if err != nil {
-				return nil, errPaymentMalformed("cannot decode payment: not valid hex or base64")
-			}
-		}
-	}
-
-	tx, err := transaction.NewTransactionFromBytes(txBytes)
-	if err != nil {
-		return nil, errPaymentMalformed("invalid transaction in payment header", err)
 	}
 
 	txHash := tx.TxID()
@@ -130,6 +110,18 @@ func (pg *PaymentGate) verifyDirectPaymentBound(ctx context.Context, paymentHead
 		return nil, fmt.Errorf("direct payment input verification failed: %w", err)
 	}
 
+	// An issued script admits one payment at the gate: claim it durably for
+	// this transaction before the network sees it (payment_scripts.go).
+	if err := pg.claimIssuedScript(earning, txid); err != nil {
+		return nil, err
+	}
+	// A checked fixed-address payment is recorded before the network sees it
+	// and forgotten only on a conclusive refusal (payment_derived.go).
+	if err := pg.keepCheckedLegacyPayment(earning); err != nil {
+		return nil, err
+	}
+	defer func() { pg.forgetRefusedLegacyPayment(earning, retErr) }()
+
 	// Broadcast the payment: a direct payment has no challenge binding, so
 	// only the network's acceptance shows that its inputs exist and are
 	// unspent. The submit is bounded in time and in number
@@ -182,13 +174,26 @@ func (pg *PaymentGate) verifyDirectPaymentBound(ctx context.Context, paymentHead
 	if err := pg.checkPaymentFinality(arcResp, txHash); err != nil {
 		return nil, err
 	}
+	if earning != nil {
+		recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), brc121RecordTimeout)
+		err := pg.recordDirectEarning(recordCtx, tx, earning)
+		cancel()
+		if err != nil && !errors.Is(err, errDirectEarningNeedsScan) {
+			pg.logger.Error("accepted direct payment could not be inserted into earnings", "error", err)
+			return nil, paymentOutcomeUncertain("the accepted payment could not be inserted into the earnings basket")
+		}
+	}
 	accepted = true
 
-	return &X402Receipt{
+	receipt = &X402Receipt{
 		TxID:      txid,
 		Satoshis:  totalPaid,
 		Timestamp: time.Now().Unix(),
 		outputs:   paidOutputs(tx),
 		totals:    paidTotals(tx),
-	}, nil
+	}
+	if earning != nil {
+		receipt.nodeCoverage = earning.satoshis
+	}
+	return receipt, nil
 }

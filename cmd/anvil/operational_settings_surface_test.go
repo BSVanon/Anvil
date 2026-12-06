@@ -73,6 +73,46 @@ func TestOperationalSettingsSurfaces(t *testing.T) {
 	}
 }
 
+func TestLegacyFixedPayeeSettingUsesEverySurface(t *testing.T) {
+	const key, value = "payment.legacy_fixed_payee", "false"
+	for _, surface := range []struct {
+		name string
+		set  func(*testing.T, string, string) error
+	}{
+		{"config set", setThroughConfigStore},
+		{"install", setThroughInstall},
+		{"admin patch", setThroughAdminPatch},
+	} {
+		t.Run(surface.name, func(t *testing.T) {
+			if err := surface.set(t, key, value); err != nil {
+				t.Fatalf("set %s through %s: %v", key, surface.name, err)
+			}
+		})
+	}
+}
+
+func TestBondSettingsUseEverySurface(t *testing.T) {
+	for _, setting := range []struct{ key, value string }{
+		{key: "wallet.bond_sats", value: "900"},
+		{key: "bond.min_sats", value: "700"},
+	} {
+		for _, surface := range []struct {
+			name string
+			set  func(*testing.T, string, string) error
+		}{
+			{"config set", setThroughConfigStore},
+			{"install", setThroughInstall},
+			{"admin patch", setThroughAdminPatch},
+		} {
+			t.Run(setting.key+"/"+surface.name, func(t *testing.T) {
+				if err := surface.set(t, setting.key, setting.value); err != nil {
+					t.Fatalf("set %s through %s: %v", setting.key, surface.name, err)
+				}
+			})
+		}
+	}
+}
+
 func setThroughConfigStore(t *testing.T, key, value string) error {
 	t.Helper()
 	store, _ := operationalStore(t)

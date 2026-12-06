@@ -32,6 +32,12 @@ func (pg *PaymentGate) issueDirectPaymentOffer(w http.ResponseWriter, r *http.Re
 			n, maxChallengeFootprint))
 		return
 	}
+	issuedPayees, err := pg.issueDirectPayees(r, payees)
+	if err != nil {
+		writeCodedError(w, http.StatusServiceUnavailable, "ERR_PAYMENT_RECORDING", "A private payment address could not be recorded.")
+		return
+	}
+	payees = issuedPayees
 	offer := directPaymentOffer{
 		PayeeLockingScriptHex: pg.payeeScriptHex,
 		Accepts:               []string{HeaderBSVPayment},

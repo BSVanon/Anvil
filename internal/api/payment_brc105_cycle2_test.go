@@ -112,7 +112,7 @@ func TestBRC105FailedReleaseIsFlushedBeforeIdenticalRetry(t *testing.T) {
 	base := wallet.NewTestWallet(t, serverKey)
 	node := &brc105ScriptedWallet{Interface: base, settle: func(call int, _ wallet.InternalizeActionArgs) (*wallet.InternalizeActionResult, error) {
 		if call == 1 {
-			return nil, errors.New("injected wallet refusal")
+			return brc105RefusedInsertion()
 		}
 		return &wallet.InternalizeActionResult{Accepted: true}, nil
 	}}
@@ -129,7 +129,7 @@ func TestBRC105FailedReleaseIsFlushedBeforeIdenticalRetry(t *testing.T) {
 		return gate.brc105.prefixes.file.Sync()
 	}
 	clientWallet := wallet.NewTestWalletForRandomKey(t)
-	clientWallet.OnCreateAction().ReturnSuccess(&wallet.CreateActionResult{Tx: brc105AtomicPayment(t, 10)})
+	brc105PayRequestedOutput(t, clientWallet)
 	capture := &brc105CaptureTransport{base: http.DefaultTransport}
 	client := authhttp.New(clientWallet, authhttp.WithHttpClient(&http.Client{Transport: capture}), authhttp.WithoutLogging())
 	if resp := brc105Fetch(t, client, server.URL+"/paid", nil); resp.StatusCode != http.StatusServiceUnavailable {

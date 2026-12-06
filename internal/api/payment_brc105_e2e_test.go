@@ -1,12 +1,16 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -16,6 +20,8 @@ import (
 	"github.com/bsv-blockchain/go-bsv-middleware/pkg/middleware"
 	"github.com/bsv-blockchain/go-sdk/auth"
 	authhttp "github.com/bsv-blockchain/go-sdk/auth/clients/authhttp"
+	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
+	"github.com/bsv-blockchain/go-sdk/transaction"
 	"github.com/bsv-blockchain/go-sdk/wallet"
 )
 
@@ -100,21 +106,30 @@ func TestBRC105AuthFetchPaysOnceAndReplaySurvivesRestart(t *testing.T) {
 		}).
 		ReturnSuccess(&wallet.InternalizeActionResult{Accepted: true})
 
-	payer := newBRC121Payer()
-	payee, _, _ := newKeyWallet(t)
-	headers := payer.pay(t, payee.PubKey(), 10, time.Now(), brc121Pay{})
-	atomicBEEF, err := base64.StdEncoding.DecodeString(headers[headerBRC121Beef])
+	clientWallet := wallet.NewTestWalletForRandomKey(t)
+	clientIdentity, err := clientWallet.GetPublicKey(t.Context(), wallet.GetPublicKeyArgs{IdentityKey: true}, "privacy-test")
 	if err != nil {
 		t.Fatal(err)
 	}
-	clientWallet := wallet.NewTestWalletForRandomKey(t)
+	var firstPayment *wallet.CreateActionResult
+	createCalls := 0
 	clientWallet.OnCreateAction().
 		Expect(func(_ context.Context, args wallet.CreateActionArgs, originator string) {
 			if originator != "auth-payment" || len(args.Outputs) != 1 || args.Outputs[0].Satoshis != 10 {
 				t.Errorf("create action originator=%q outputs=%v", originator, args.Outputs)
 			}
 		}).
-		ReturnSuccess(&wallet.CreateActionResult{Tx: atomicBEEF})
+		Do(func(_ context.Context, args wallet.CreateActionArgs, _ string) (*wallet.CreateActionResult, error) {
+			createCalls++
+			if createCalls == 3 || createCalls == 5 {
+				return &wallet.CreateActionResult{Tx: append([]byte(nil), firstPayment.Tx...)}, nil
+			}
+			created := brc105RequestedPayment(t, args)
+			if firstPayment == nil {
+				firstPayment = &wallet.CreateActionResult{Tx: append([]byte(nil), created.Tx...)}
+			}
+			return created, nil
+		})
 
 	dataDir := t.TempDir()
 	var runs atomic.Int32
@@ -149,6 +164,16 @@ func TestBRC105AuthFetchPaysOnceAndReplaySurvivesRestart(t *testing.T) {
 	if payment == "" || runs.Load() != 1 || internalized.Load() != 1 {
 		t.Fatalf("payment=%t handler=%d internalized=%d", payment != "", runs.Load(), internalized.Load())
 	}
+	paidEnvelope, err := parseBRC105Payment(payment)
+	if err != nil {
+		t.Fatal(err)
+	}
+	paidPayment, err := parseBRC121BEEF(paidEnvelope.Transaction)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertPaymentHasOneP2PKHOutput(t, paidPayment.Tx)
+	assertTreeOmitsPublicKey(t, dataDir, clientIdentity.PublicKey)
 	malformed, err := client.Fetch(ctx, server.URL+"/paid", &authhttp.SimplifiedFetchRequestOptions{
 		Method: http.MethodGet, Headers: map[string]string{HeaderBSVPayment: `{"derivationPrefix":"missing"}`},
 	})
@@ -176,8 +201,26 @@ func TestBRC105AuthFetchPaysOnceAndReplaySurvivesRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = txReplay.Body.Close()
-	if txReplay.StatusCode != http.StatusConflict || runs.Load() != 1 || internalized.Load() != 1 {
-		t.Fatalf("same tx with a fresh prefix: status=%d handler=%d internalized=%d", txReplay.StatusCode, runs.Load(), internalized.Load())
+	if txReplay.StatusCode != http.StatusOK || runs.Load() != 2 || internalized.Load() != 2 {
+		t.Fatalf("fresh-prefix payment: status=%d handler=%d internalized=%d", txReplay.StatusCode, runs.Load(), internalized.Load())
+	}
+	reusedTx, err := client.Fetch(ctx, server.URL+"/paid", &authhttp.SimplifiedFetchRequestOptions{Method: http.MethodGet})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reusedBody, _ := io.ReadAll(reusedTx.Body)
+	_ = reusedTx.Body.Close()
+	originalPayment, originalErr := parseBRC105Payment(payment)
+	reusedPayment, reusedErr := parseBRC105Payment(capture.payment())
+	if originalErr != nil || reusedErr != nil ||
+		!bytes.Equal(originalPayment.Transaction, reusedPayment.Transaction) ||
+		originalPayment.DerivationPrefix == reusedPayment.DerivationPrefix {
+		t.Fatalf("reuse case did not present the same transaction with a fresh prefix: original=%v reused=%v", originalErr, reusedErr)
+	}
+	if (reusedTx.StatusCode != http.StatusBadRequest && reusedTx.StatusCode != http.StatusConflict) ||
+		!strings.Contains(string(reusedBody), "ERR_PAYMENT_FAILED") || runs.Load() != 2 || internalized.Load() != 2 {
+		t.Fatalf("same tx with fresh prefix: status=%d body=%q handler=%d internalized=%d",
+			reusedTx.StatusCode, reusedBody, runs.Load(), internalized.Load())
 	}
 
 	server.Close()
@@ -186,7 +229,11 @@ func TestBRC105AuthFetchPaysOnceAndReplaySurvivesRestart(t *testing.T) {
 	restartedGate, restartedServer := newBRC105Harness(t, nodeWallet, dataDir, &runs)
 	defer restartedGate.close()
 	defer restartedServer.Close()
-	restartedClient := authhttp.New(clientWallet, authhttp.WithoutLogging())
+	restartedCapture := &brc105CaptureTransport{base: http.DefaultTransport}
+	restartedClient := authhttp.New(clientWallet,
+		authhttp.WithHttpClient(&http.Client{Transport: restartedCapture}),
+		authhttp.WithoutLogging(),
+	)
 	restartedReplay, err := restartedClient.Fetch(ctx, restartedServer.URL+"/paid", &authhttp.SimplifiedFetchRequestOptions{
 		Method: http.MethodGet, Headers: map[string]string{HeaderBSVPayment: payment},
 	})
@@ -197,7 +244,7 @@ func TestBRC105AuthFetchPaysOnceAndReplaySurvivesRestart(t *testing.T) {
 	if restartedReplay.StatusCode != http.StatusBadRequest && restartedReplay.StatusCode != http.StatusConflict {
 		t.Fatalf("restart replay status = %d", restartedReplay.StatusCode)
 	}
-	if runs.Load() != 1 || internalized.Load() != 1 {
+	if runs.Load() != 2 || internalized.Load() != 2 {
 		t.Fatalf("restart replay served or internalized: handler=%d internalized=%d", runs.Load(), internalized.Load())
 	}
 	restartedTxReplay, err := restartedClient.Fetch(ctx, restartedServer.URL+"/paid", &authhttp.SimplifiedFetchRequestOptions{Method: http.MethodGet})
@@ -205,16 +252,68 @@ func TestBRC105AuthFetchPaysOnceAndReplaySurvivesRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = restartedTxReplay.Body.Close()
-	if restartedTxReplay.StatusCode != http.StatusConflict || runs.Load() != 1 || internalized.Load() != 1 {
-		t.Fatalf("restart tx replay with fresh prefix: status=%d handler=%d internalized=%d", restartedTxReplay.StatusCode, runs.Load(), internalized.Load())
+	if restartedTxReplay.StatusCode != http.StatusOK || runs.Load() != 3 || internalized.Load() != 3 {
+		t.Fatalf("restart fresh-prefix payment: status=%d handler=%d internalized=%d", restartedTxReplay.StatusCode, runs.Load(), internalized.Load())
+	}
+	restartedReuse, err := restartedClient.Fetch(ctx, restartedServer.URL+"/paid", &authhttp.SimplifiedFetchRequestOptions{Method: http.MethodGet})
+	if err != nil {
+		t.Fatal(err)
+	}
+	restartedReuseBody, _ := io.ReadAll(restartedReuse.Body)
+	_ = restartedReuse.Body.Close()
+	restartedPayment, restartedErr := parseBRC105Payment(restartedCapture.payment())
+	if restartedErr != nil || !bytes.Equal(originalPayment.Transaction, restartedPayment.Transaction) ||
+		originalPayment.DerivationPrefix == restartedPayment.DerivationPrefix {
+		t.Fatalf("restart reuse did not present the same transaction with a fresh prefix: %v", restartedErr)
+	}
+	if (restartedReuse.StatusCode != http.StatusBadRequest && restartedReuse.StatusCode != http.StatusConflict) ||
+		!strings.Contains(string(restartedReuseBody), "ERR_PAYMENT_FAILED") || runs.Load() != 3 || internalized.Load() != 3 {
+		t.Fatalf("restart same tx with fresh prefix: status=%d body=%q handler=%d internalized=%d",
+			restartedReuse.StatusCode, restartedReuseBody, runs.Load(), internalized.Load())
+	}
+}
+
+func assertTreeOmitsPublicKey(t *testing.T, root string, publicKey *ec.PublicKey) {
+	t.Helper()
+	compressed, uncompressed := publicKey.Compressed(), publicKey.Uncompressed()
+	secrets := map[string][]byte{
+		"compressed bytes": compressed, "uncompressed bytes": uncompressed,
+		"compressed hex": []byte(hex.EncodeToString(compressed)), "uncompressed hex": []byte(hex.EncodeToString(uncompressed)),
+		"compressed base64":   []byte(base64.StdEncoding.EncodeToString(compressed)),
+		"uncompressed base64": []byte(base64.StdEncoding.EncodeToString(uncompressed)),
+	}
+	err := filepath.WalkDir(root, func(path string, entry os.DirEntry, walkErr error) error {
+		if walkErr != nil || entry.IsDir() {
+			return walkErr
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		for encoding, secret := range secrets {
+			if bytes.Contains(raw, secret) {
+				t.Errorf("payer identity persisted as %s in %s", encoding, filepath.Base(path))
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func assertPaymentHasOneP2PKHOutput(t *testing.T, tx *transaction.Transaction) {
+	t.Helper()
+	if tx == nil || len(tx.Outputs) != 1 || tx.Outputs[0].LockingScript == nil || !tx.Outputs[0].LockingScript.IsP2PKH() {
+		t.Fatalf("payment carries a marker, extra output, or non-P2PKH output: %+v", tx)
 	}
 }
 
 func TestBRC105PaidRouteCORSPreflight(t *testing.T) {
 	_, _, nodeWallet := newKeyWallet(t)
-	srv := NewServer(ServerConfig{
+	srv := NewServer(withEarnings(t, ServerConfig{
 		PaymentSatoshis: 10, PayeeScriptHex: testPayeeScript(t), Wallet: nodeWallet, DataDir: t.TempDir(),
-	})
+	}))
 	t.Cleanup(srv.Close)
 	for _, route := range []struct{ method, path string }{
 		{http.MethodGet, "/status"}, {http.MethodGet, "/stats"}, {http.MethodGet, "/headers/tip"},
@@ -246,10 +345,10 @@ func TestBRC105OptionalAuthPaysAnvilRouteEndToEnd(t *testing.T) {
 	serverKey, serverIdentity, _ := newKeyWallet(t)
 	nodeWallet := wallet.NewTestWallet(t, serverKey)
 	nodeWallet.OnInternalizeAction().ReturnSuccess(&wallet.InternalizeActionResult{Accepted: true})
-	srv := NewServer(ServerConfig{
+	srv := NewServer(withEarnings(t, ServerConfig{
 		PaymentSatoshis: 5, PayeeScriptHex: testPayeeScript(t), Wallet: nodeWallet,
 		IdentityPub: serverIdentity, DataDir: t.TempDir(),
-	})
+	}))
 	t.Cleanup(srv.Close)
 	const paidPath = "/brc105-optional-auth-test"
 	srv.mux.HandleFunc("GET "+paidPath, srv.openRead(func(w http.ResponseWriter, _ *http.Request) {
@@ -258,15 +357,8 @@ func TestBRC105OptionalAuthPaysAnvilRouteEndToEnd(t *testing.T) {
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
 
-	payer := newBRC121Payer()
-	payee, _, _ := newKeyWallet(t)
-	headers := payer.pay(t, payee.PubKey(), 5, time.Now(), brc121Pay{})
-	atomicBEEF, err := base64.StdEncoding.DecodeString(headers[headerBRC121Beef])
-	if err != nil {
-		t.Fatal(err)
-	}
 	clientWallet := wallet.NewTestWalletForRandomKey(t)
-	clientWallet.OnCreateAction().ReturnSuccess(&wallet.CreateActionResult{Tx: atomicBEEF})
+	brc105PayRequestedOutput(t, clientWallet)
 	client := authhttp.New(clientWallet, authhttp.WithoutLogging())
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()

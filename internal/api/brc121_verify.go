@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"net/http"
@@ -10,7 +9,7 @@ import (
 
 	"github.com/BSVanon/Anvil/internal/spv"
 	"github.com/BSVanon/Anvil/internal/txrelay"
-	sdk "github.com/bsv-blockchain/go-sdk/wallet"
+	anvilwallet "github.com/BSVanon/Anvil/internal/wallet"
 	"github.com/bsv-blockchain/go-wallet-toolbox/pkg/wdk"
 )
 
@@ -89,7 +88,7 @@ func (pg *PaymentGate) acceptBRC121(ctx context.Context, h http.Header, price in
 	if b.afterClaim != nil {
 		b.afterClaim()
 	}
-	if err := b.keep(p); err != nil {
+	if err := b.keep(ctx, p); err != nil {
 		if errors.Is(err, errBRC121BindingMismatch) {
 			return nil, brc121ReplayRefusal(p.txid.String())
 		}
@@ -254,38 +253,16 @@ func (pg *PaymentGate) brc121NetworkSubmit(ctx context.Context, p *brc121Payment
 	return false, nil
 }
 
-// record internalizes p in the node wallet as a wallet payment (BRC-121
-// section 5, step 4): the subject's closure as an Atomic BEEF, output vout,
-// and the remittance the toolbox derives the key from. go-sdk's Payment holds
-// the prefix and suffix as bytes, which the toolbox encodes as base64 to make
-// the key ID (mapping_internalize_action.go:46-63), so the prefix is the
-// nonce decoded and the suffix the time's own bytes.
+// record inserts p into the isolated earnings basket. The public derivation
+// tuple is retained so an explicit withdrawal can ask the wallet signer for
+// the child key without storing or exporting private key material.
 func (b *brc121Gate) record(ctx context.Context, p *brc121Payment) error {
-	prefix, err := base64.StdEncoding.DecodeString(p.nonce)
-	if err != nil {
-		return err
-	}
-	res, err := b.wallet.InternalizeAction(ctx, sdk.InternalizeActionArgs{
-		Tx:          p.atomic,
-		Description: brc121Description,
-		Labels:      []string{brc121Label},
-		Outputs: []sdk.InternalizeOutput{{
-			OutputIndex: p.vout,
-			Protocol:    sdk.InternalizeProtocolWalletPayment,
-			PaymentRemittance: &sdk.Payment{
-				DerivationPrefix:  prefix,
-				DerivationSuffix:  []byte(p.time),
-				SenderIdentityKey: p.sender,
-			},
-		}},
-	}, brc121Originator)
-	if err != nil {
-		return err
-	}
-	if res == nil || !res.Accepted {
-		return errors.New("the wallet did not accept it")
-	}
-	return nil
+	return anvilwallet.InternalizeEarnings(ctx, b.wallet, p.atomic, p.vout,
+		anvilwallet.EarningsDerivation{
+			Protocol:     brc121Protocol,
+			KeyID:        brc121KeyID(p.nonce, p.time),
+			Counterparty: p.sender.ToDERHex(),
+		}, brc121Description, []string{brc121Label}, brc121Originator)
 }
 
 // ARC's outright refusals of a transaction: its answers that this

@@ -32,6 +32,9 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	if s.identityPub != "" {
 		resp["identity_key"] = s.identityPub
 	}
+	if s.bondMinSats > 0 {
+		resp["bond"] = map[string]interface{}{"min_sats": s.bondMinSats}
+	}
 	if spvInfo, spvWarnings := s.buildSPVStatus(s.isOperatorToken(r)); len(spvInfo) > 0 {
 		resp["spv"] = spvInfo
 		warnings = append(warnings, spvWarnings...)
@@ -175,7 +178,10 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if s.isAuthed(r) { // the operator's view only (brc121.go)
-		stats["brc121"] = s.paymentGate.brc121Status()
+		stats["brc121"] = s.paymentStatus()          // payment_earnings_guard.go
+		if b := s.brc105RecoveryStatus(); b != nil { // payment_brc105_server.go
+			stats["brc105"] = b
+		}
 	}
 	if t := s.publicTrafficView(); t != nil { // family totals, completed hours (traffic.go)
 		stats["traffic"] = t

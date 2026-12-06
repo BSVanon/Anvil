@@ -5,10 +5,29 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/bsv-blockchain/go-sdk/chainhash"
 )
+
+func TestUsedPaymentRecordContainsOnlyTxIDAndExpiryMetadata(t *testing.T) {
+	typeOf := reflect.TypeOf(persistedPaymentReplay{})
+	want := []string{"txid", "acceptedAt", "headerTip"}
+	if typeOf.NumField() != len(want) {
+		t.Fatalf("used-payment record has %d fields, want txid plus two expiry inputs", typeOf.NumField())
+	}
+	for i, name := range want {
+		if typeOf.Field(i).Name != name {
+			t.Fatalf("used-payment field %d=%q, want %q", i, typeOf.Field(i).Name, name)
+		}
+	}
+	if directPaymentReplayRecordSize != chainhash.HashSize+8+4+4 {
+		t.Fatalf("used-payment record size=%d, want txid, time/block expiry inputs, and checksum", directPaymentReplayRecordSize)
+	}
+}
 
 func TestDirectPaymentReplayFileGrowthIsExactAcross200Cycles(t *testing.T) {
 	const (

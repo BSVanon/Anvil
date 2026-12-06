@@ -10,6 +10,9 @@ import (
 type Config struct {
 	Node           NodeConfig           `toml:"node"`
 	Identity       IdentityConfig       `toml:"identity"`
+	Payment        PaymentConfig        `toml:"payment"`
+	Wallet         WalletConfig         `toml:"wallet"`
+	Bond           BondConfig           `toml:"bond"`
 	Peers          PeersConfig          `toml:"peers"`
 	Mesh           MeshConfig           `toml:"mesh"`
 	Foundry        DeprecatedMeshConfig `toml:"foundry"` // deprecated seeds-only alias — use [mesh]

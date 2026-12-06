@@ -64,9 +64,11 @@ func TestDoctorReportCLIAndAdminParity(t *testing.T) {
 	}{
 		{name: "standard node"},
 		{name: "closed node with named peers", closed: true, healthChecks: []parityHealthCheck{{name: "overlay_member_sync"}}},
-		{name: "payments on", payments: true, allowedIDs: map[string]string{
+		{name: "payments on", payments: true, walletConfigured: true, allowedIDs: map[string]string{
 			"brc121.offered": "the API observes its live payment gate; the CLI has no authenticated BRC-121 state observer",
 			"brc121.journal": "journal applicability follows the API's live BRC-121 offer observation",
+			"wallet.outputs": "a paid gate needs the node wallet, which only the API has",
+			"wallet.balance": "a paid gate needs the node wallet, which only the API has",
 		}},
 		{name: "wallet with zero spendable outputs", walletConfigured: true, walletPresent: true,
 			healthChecks: []parityHealthCheck{{name: "wallet", message: "fixture unhealthy"}}, unhealthyID: "wallet.responding",
@@ -110,6 +112,10 @@ func TestDoctorReportCLIAndAdminParity(t *testing.T) {
 				serverConfig.Wallet = &parityWallet{}
 			}
 			if fixture.payments {
+				// A paid gate needs the wallet that records earnings.
+				nodeWallet := newPaymentTestNodeWallet(t)
+				serverConfig.Wallet = &fundedParityWallet{Interface: nodeWallet.Wallet()}
+				serverConfig.Earnings.PaymentScripts = nodeWallet.PaymentScripts()
 				serverConfig.PaymentSatoshis = cfg.API.PaymentSatoshis
 				serverConfig.PayeeScriptHex = parityPayeeScript()
 			}
@@ -229,6 +235,14 @@ type parityWallet struct{ sdk.Interface }
 
 func (*parityWallet) ListOutputs(context.Context, sdk.ListOutputsArgs, string) (*sdk.ListOutputsResult, error) {
 	return &sdk.ListOutputsResult{}, nil
+}
+
+// fundedParityWallet is a started node wallet holding one spendable output,
+// so a paid fixture's wallet checks stay healthy.
+type fundedParityWallet struct{ sdk.Interface }
+
+func (*fundedParityWallet) ListOutputs(context.Context, sdk.ListOutputsArgs, string) (*sdk.ListOutputsResult, error) {
+	return &sdk.ListOutputsResult{TotalOutputs: 1, Outputs: []sdk.Output{{Satoshis: 1000, Spendable: true}}}, nil
 }
 
 func setParityOuterEdges(inputs *doctor.Inputs, now time.Time) {

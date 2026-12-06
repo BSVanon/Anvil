@@ -106,8 +106,8 @@ func TestBRC121DisabledModelFallbackNotOffered(t *testing.T) {
 func TestServerBRC121OfferUsesHeaderStalenessRule(t *testing.T) {
 	payer := newBRC121Payer()
 	hs := brc121HeaderStore(t, payer.source)
-	pg := newServerPaymentGate(ServerConfig{HeaderStore: hs, HeaderStaleAfterSecs: 1800,
-		PaymentSatoshis: 100, PayeeScriptHex: testPayeeScript(t)}, nil)
+	pg := newServerPaymentGate(withEarnings(t, ServerConfig{HeaderStore: hs, HeaderStaleAfterSecs: 1800,
+		PaymentSatoshis: 100, PayeeScriptHex: testPayeeScript(t)}), nil)
 	if pg.headersFresh == nil {
 		t.Fatal("server payment gate has no header freshness check")
 	}

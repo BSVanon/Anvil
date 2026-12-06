@@ -48,13 +48,15 @@ commands:
   scan [-address ADDR]        import confirmed funds sent to the funding address (POST /wallet/scan)
   outputs [-basket NAME]      list the wallet's outputs (GET /wallet/outputs)
   send <address> <sats>       send sats from the node wallet (POST /wallet/send); asks first, --yes skips
+  withdraw -address ADDR      withdraw one isolated earnings output (POST /admin/wallet/withdraw)
+  withdraw -public-key HEX    derive a fresh destination for one earnings output
 
 every command accepts -config <path> (default: the same as "anvil info") and -json`)
 }
 
 // walletValueFlags are the flags that take a value, so splitWalletArgs does
 // not mistake their value for the subcommand.
-var walletValueFlags = map[string]bool{"config": true, "address": true, "basket": true}
+var walletValueFlags = map[string]bool{"config": true, "address": true, "basket": true, "public-key": true}
 
 // splitWalletArgs finds the subcommand anywhere among the arguments, so
 // `anvil wallet -config X scan` works, and returns the arguments without it.
@@ -93,6 +95,8 @@ func cmdWallet(args []string) {
 		err = walletOutputs(rest)
 	case "send":
 		err = walletSend(rest)
+	case "withdraw":
+		err = walletWithdraw(rest)
 	default:
 		printWalletUsage()
 		commandExit(1)
@@ -181,13 +185,14 @@ type walletOutputsAnswer struct {
 
 // walletSummary is the output of bare `anvil wallet`.
 type walletSummary struct {
-	Address          string `json:"address"`
-	SpendableSats    uint64 `json:"spendable_sats"`
-	SpendableOutputs int    `json:"spendable_outputs"`
-	ListedOutputs    int    `json:"listed_outputs"`
-	TotalOutputs     int    `json:"total_outputs"`
-	BondSats         *int   `json:"bond_sats"`
-	BondError        string `json:"bond_error,omitempty"`
+	Address          string      `json:"address"`
+	SpendableSats    uint64      `json:"spendable_sats"`
+	SpendableOutputs int         `json:"spendable_outputs"`
+	ListedOutputs    int         `json:"listed_outputs"`
+	TotalOutputs     int         `json:"total_outputs"`
+	BondSats         *int        `json:"bond_sats"`
+	BondError        string      `json:"bond_error,omitempty"`
+	Bond             bondDisplay `json:"bond"`
 }
 
 // identityAddress derives the funding address, which is the identity address.
@@ -231,6 +236,14 @@ func walletShow(args []string) error {
 	if err := json.Unmarshal(balance, &balanceAnswer); err != nil {
 		return fmt.Errorf("the node's balance answer is not JSON")
 	}
+	bondListing, err := node.callOK("GET", "/wallet/outputs?basket=bond", nil, walletReadTimeout)
+	if err != nil {
+		return err
+	}
+	var bondAnswer walletOutputsAnswer
+	if err := json.Unmarshal(bondListing, &bondAnswer); err != nil {
+		return fmt.Errorf("the node's bond answer is not JSON")
+	}
 	listing, err := node.callOK("GET", "/wallet/outputs", nil, walletReadTimeout)
 	if err != nil {
 		return err
@@ -243,6 +256,8 @@ func walletShow(args []string) error {
 		Address: address, SpendableSats: uint64(balanceAnswer.TotalOutputs),
 		ListedOutputs: len(answer.Outputs), TotalOutputs: answer.TotalOutputs,
 	}
+	summary.Bond.HeldSats = basketSatoshis(bondAnswer)
+	summary.Bond.RequiredSats, summary.Bond.PeersChecked, summary.Bond.PeersUnreached = peerBondRequirement(cfg)
 	for _, o := range answer.Outputs {
 		if o.Spendable {
 			summary.SpendableOutputs++
@@ -264,6 +279,7 @@ func walletShow(args []string) error {
 	} else {
 		fmt.Printf("Confirmed at identity address (the bond peers see): unavailable (%s)\n", summary.BondError)
 	}
+	fmt.Printf("Bond pot:          %d sats held; largest peer requirement: %d sats\n", summary.Bond.HeldSats, summary.Bond.RequiredSats)
 	return nil
 }
 

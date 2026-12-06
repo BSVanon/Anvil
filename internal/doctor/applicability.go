@@ -79,6 +79,7 @@ func collectPayments(ctx context.Context, inputs Inputs, put func(Result)) {
 		}
 		put(Result{ID: "payment_paths.arc_enabled", Status: StatusSkipped, Code: CodeNotConfigured, Fields: map[string]any{"enabled": inputs.ARCEnabled}})
 		put(skippedResult("payment_paths.discovery", CodeNotConfigured))
+		put(skippedResult("payments.brc105_recovery", CodeNotApplicable))
 		put(Result{ID: "x402.discovery", Status: StatusSkipped, Code: CodeNotConfigured, Fields: map[string]any{"enabled": false}})
 		return
 	}

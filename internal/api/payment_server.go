@@ -21,6 +21,7 @@ func newServerPaymentGate(cfg ServerConfig, resolver *TopicMonetizationResolver)
 }
 
 func newServerPaymentGateWithIssueLimiter(cfg ServerConfig, resolver *TopicMonetizationResolver, issueLimiter *RateLimiter) *PaymentGate {
+	cfg = withoutUnrecordableNodeCharges(cfg) // payment_earnings_guard.go
 	var tip func() uint32
 	if cfg.HeaderStore != nil {
 		tip = cfg.HeaderStore.Tip
@@ -55,11 +56,13 @@ func newServerPaymentGateWithIssueLimiter(cfg ServerConfig, resolver *TopicMonet
 			}
 			return cfg.HeaderStore.HeaderAtHeight(height)
 		},
-		HeadersFresh: fresh,
-		Logger:       cfg.Logger,
-		DataDir:      cfg.DataDir,
-		Wallet:       cfg.Wallet,
-		issueLimiter: issueLimiter,
+		HeadersFresh:     fresh,
+		Logger:           cfg.Logger,
+		DataDir:          cfg.DataDir,
+		Wallet:           cfg.Wallet,
+		PaymentScripts:   cfg.Earnings.PaymentScripts,
+		LegacyFixedPayee: cfg.Earnings.LegacyFixedPayee,
+		issueLimiter:     issueLimiter,
 	})
 	if pg != nil { // nil when the node takes no payment
 		pg.clientKey = func(r *http.Request) string {

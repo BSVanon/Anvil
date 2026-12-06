@@ -22,7 +22,6 @@ import (
 	"github.com/BSVanon/Anvil/internal/spv"
 	"github.com/BSVanon/Anvil/internal/storage"
 	"github.com/BSVanon/Anvil/internal/txrelay"
-	"github.com/BSVanon/Anvil/internal/txsource"
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 	sdk "github.com/bsv-blockchain/go-sdk/wallet"
 	"github.com/libsv/go-p2p/chaincfg/chainhash"
@@ -76,6 +75,7 @@ type Server struct {
 	messageCopyLimiter   *RateLimiter
 	backupHomeOwners     *backupHomeOwnerAllowance
 	paymentGate          *PaymentGate
+	paymentOff           string // why configured node charges take no payment (payment_earnings_guard.go)
 	tokenGate            *TokenGate
 	logger               *slog.Logger
 	mux                  *http.ServeMux
@@ -83,6 +83,7 @@ type Server struct {
 	nodeName             string
 	identityPub          string
 	bondChecker          *bond.Checker
+	bondMinSats          int
 	contentServer        *content.Server
 	explorerOrigin       string
 	contact              string
@@ -103,7 +104,8 @@ type Server struct {
 	signingKey           *ec.PrivateKey // node identity key for signing envelopes
 	healthChecks         []HealthCheck  // registered subsystem health checks
 	customCaps           []map[string]interface{}
-	nodeWallet           sdk.Interface           // go-sdk wallet for canonical BRC-31 messagebox auth (nil if mesh/wallet disabled)
+	nodeWallet           sdk.Interface // go-sdk wallet for canonical BRC-31 messagebox auth (nil if mesh/wallet disabled)
+	earningsWithdrawer   EarningsWithdrawer
 	msgSessions          *sessionTokenStore      // 2a: per-identity SSE session tokens minted from a BRC-31 handshake
 	messageboxBRC31      bool                    // true when messagebox routes are served behind canonical BRC-31 mutual auth
 	brc31BodyGuard       *routeguard.Guard       // nil uses routeguard.Default; tests may inject a smaller guard
@@ -140,88 +142,6 @@ type Server struct {
 	ohttpDeadline        time.Duration
 	storage              storageSlot // storage host; see SetStorage
 	storageSubmit        storage.SubmitAdvert
-}
-
-// ServerConfig holds all parameters for NewServer.
-type ServerConfig struct {
-	HeaderStore            headerStore
-	ProofStore             *spv.ProofStore
-	EnvelopeStore          *envelope.Store
-	OverlayDir             *overlay.Directory
-	Validator              *spv.Validator
-	Broadcaster            *txrelay.Broadcaster
-	GossipMgr              *gossip.Manager
-	PublicationPolicy      gossip.PublicationPolicy
-	AuthToken              string
-	RateLimit              int
-	TrustProxy             bool
-	TrustProxyHops         int
-	MessageboxRateLimit    int
-	MessageboxRateBurst    int
-	BRC31CertificateWait   time.Duration
-	BRC31PendingSessionTTL time.Duration
-	BRC31MaxSessions       int
-	BRC31MaxPerSource      int
-	BRC31MaxPerIdentity    int
-	PaymentSatoshis        int
-	PayeeScriptHex         string
-	AllowPassthrough       bool
-	AllowSplit             bool
-	AllowTokenGating       bool
-	MaxAppPriceSats        int
-	EndpointPrices         map[string]int // per-endpoint price overrides
-	ARCClient              *txrelay.ARCClient
-	HeaderStaleAfterSecs   int
-	Logger                 *slog.Logger
-	NodeName               string
-	IdentityPub            string
-	BondChecker            *bond.Checker
-	P2PTxSource            content.TxSource
-	P2PBlockSource         content.BlockTxSource
-	HeaderLookup           func(int) string
-	// TxFolder and Providers wire the content server's local transaction
-	// folder and outside provider list (internal/txsource); nil (the
-	// default) keeps content's original block-cache/P2P/WhatsOnChain-only
-	// behavior exactly as it was before these fields existed.
-	TxFolder             *txsource.FolderSource
-	Providers            *txsource.Providers
-	ContentCacheMaxBytes *int64
-	ContentCacheTTL      time.Duration
-	ContentFetchTimeout  time.Duration
-	SSEHeartbeat         time.Duration
-	ProofRefreshInterval time.Duration
-	ExplorerOrigin       string // fallback content_origin for /explorer when catalog is empty
-	Contact              string // optional public contact for discovery documents
-	PublicURL            string // HTTPS public URL for /app/ redirects (e.g. "https://anvil.sendbsv.com")
-	HeaderSyncStatus     func() headers.SyncStats
-	// ServiceHealthFn returns this node's own service-process health as
-	// "healthy" | "degraded" | "broken" | "" (unknown). Wired from main.go
-	// using the diagnostics package. Used to surface service_health on
-	// /mesh/status so wallet consumers can distinguish an upstream failure
-	// from a local service-process meltdown. Returning "" omits the field.
-	ServiceHealthFn func() string
-	SPVProofSource  string
-	Watcher         *mempool.Watcher
-	ProofFetcher    beefFetcher
-	MsgStore        *messaging.Store
-	SigningKey      *ec.PrivateKey // node identity key for signing envelopes
-	// Wallet enables canonical BRC-31 mutual auth for messagebox routes, so
-	// each request is authenticated by the sender's own identity key — no
-	// shared operator secret in public clients. Nil (mesh/wallet disabled)
-	// keeps the legacy operator-token gate.
-	Wallet  sdk.Interface
-	DataDir string // the node's data_dir; holds payment journals and direct-payment replay records
-	Traffic TrafficConfig
-	// CustomCapabilities are operator entries merged into the manifest.
-	// They allow custom capability declarations without code changes.
-	CustomCapabilities []map[string]interface{}
-	MessagingPolicy    MessagingPolicy // see its doc comment
-	CertificateGate    CertificateAdmission
-	SpentChecker       spentChecker
-	SpentRatePerMin    int
-	MemberGASP         MemberGASPConfig
-	Admin              AdminConfig
-	StorageSubmit      storage.SubmitAdvert
 }
 
 // NewServer creates a new REST API server.
@@ -303,6 +223,7 @@ func NewServer(cfg ServerConfig) *Server {
 		brc31MaxPerSource:    maxSessionsPerSource,
 		brc31MaxPerIdentity:  maxSessionsPerIdentity,
 		paymentGate:          pg,
+		paymentOff:           serverPaymentOff(cfg),
 		tokenGate:            tg,
 		logger:               logger,
 		mux:                  http.NewServeMux(),
@@ -310,6 +231,7 @@ func NewServer(cfg ServerConfig) *Server {
 		nodeName:             cfg.NodeName,
 		identityPub:          cfg.IdentityPub,
 		bondChecker:          cfg.BondChecker,
+		bondMinSats:          cfg.Earnings.BondMinSats,
 		contentServer:        contentServer,
 		explorerOrigin:       cfg.ExplorerOrigin,
 		contact:              cfg.Contact,
@@ -329,6 +251,7 @@ func NewServer(cfg ServerConfig) *Server {
 		signingKey:           cfg.SigningKey,
 		customCaps:           cfg.CustomCapabilities,
 		nodeWallet:           cfg.Wallet,
+		earningsWithdrawer:   cfg.Earnings.Withdrawer,
 		messagingPolicy:      cfg.MessagingPolicy,
 		certificateGate:      cfg.CertificateGate,
 		spentChecker:         cfg.SpentChecker,

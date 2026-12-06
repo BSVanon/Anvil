@@ -3,6 +3,7 @@ package addrcheck
 import (
 	"bytes"
 	"encoding/hex"
+	"errors"
 	"go/ast"
 	"go/build"
 	"go/parser"
@@ -28,6 +29,15 @@ func TestParseP2PKHAddress(t *testing.T) {
 	}
 	if _, err := ParseP2PKHAddress("mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn"); err != nil {
 		t.Fatalf("valid testnet address: %v", err)
+	}
+}
+
+func TestParseMainnetP2PKHAddress(t *testing.T) {
+	if _, err := ParseMainnetP2PKHAddress("1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa"); err != nil {
+		t.Fatalf("valid mainnet address: %v", err)
+	}
+	if _, err := ParseMainnetP2PKHAddress("mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn"); !errors.Is(err, ErrNotMainnet) {
+		t.Fatalf("testnet error=%v, want ErrNotMainnet", err)
 	}
 }
 

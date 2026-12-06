@@ -11,13 +11,13 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/headers"
 	"github.com/BSVanon/Anvil/internal/spv"
 	"github.com/BSVanon/Anvil/internal/txrelay"
+	anvilwallet "github.com/BSVanon/Anvil/internal/wallet"
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 	bsvscript "github.com/bsv-blockchain/go-sdk/script"
 	"github.com/bsv-blockchain/go-sdk/transaction"
@@ -72,7 +72,7 @@ func (f *fakeBRC121Wallet) GetPublicKey(ctx context.Context, args sdk.GetPublicK
 	return &sdk.GetPublicKeyResult{PublicKey: pub}, nil
 }
 
-func (f *fakeBRC121Wallet) InternalizeAction(_ context.Context, args sdk.InternalizeActionArgs, _ string) (*sdk.InternalizeActionResult, error) {
+func (f *fakeBRC121Wallet) InternalizeAction(ctx context.Context, args sdk.InternalizeActionArgs, originator string) (*sdk.InternalizeActionResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.internalizes++
@@ -88,9 +88,28 @@ func (f *fakeBRC121Wallet) InternalizeAction(_ context.Context, args sdk.Interna
 		return nil, errors.New("the atomic BEEF holds no subject")
 	}
 	for _, o := range args.Outputs {
-		pr := o.PaymentRemittance
-		keyID := base64.StdEncoding.EncodeToString(pr.DerivationPrefix) + " " + base64.StdEncoding.EncodeToString(pr.DerivationSuffix)
-		priv, err := f.kd.DerivePrivateKey(brc121Protocol, keyID, sdk.Counterparty{Type: sdk.CounterpartyTypeOther, Counterparty: pr.SenderIdentityKey})
+		protocol := brc121Protocol
+		keyID := ""
+		counterparty := sdk.Counterparty{}
+		if pr := o.PaymentRemittance; pr != nil {
+			keyID = base64.StdEncoding.EncodeToString(pr.DerivationPrefix) + " " + base64.StdEncoding.EncodeToString(pr.DerivationSuffix)
+			counterparty = sdk.Counterparty{Type: sdk.CounterpartyTypeOther, Counterparty: pr.SenderIdentityKey}
+		} else {
+			if o.InsertionRemittance == nil || o.InsertionRemittance.Basket != anvilwallet.EarningsBasket {
+				return nil, errors.New("payment was not inserted into earnings")
+			}
+			derivation, err := f.decryptEarningsInstructions(ctx, o.InsertionRemittance.CustomInstructions, originator)
+			if err != nil {
+				return nil, err
+			}
+			publicKey, err := ec.PublicKeyFromString(derivation.Counterparty)
+			if err != nil {
+				return nil, err
+			}
+			protocol, keyID = derivation.Protocol, derivation.KeyID
+			counterparty = sdk.Counterparty{Type: sdk.CounterpartyTypeOther, Counterparty: publicKey}
+		}
+		priv, err := f.kd.DerivePrivateKey(protocol, keyID, counterparty)
 		if err != nil {
 			return nil, err
 		}
@@ -126,24 +145,6 @@ func (f *fakeBRC121Wallet) recorded() (internalizes, held int) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.internalizes, len(f.held)
-}
-
-// brc121ARC is a mock ARC that counts its submits and answers each with
-// status (HTTP 200), or with httpCode when set, or not at all until hold is
-// closed.
-type brc121ARC struct {
-	calls    atomic.Int32
-	mu       sync.Mutex
-	status   string
-	httpCode int
-	hold     chan struct{}
-	bodies   [][]byte
-}
-
-func (a *brc121ARC) answer(status string, httpCode int) {
-	a.mu.Lock()
-	a.status, a.httpCode = status, httpCode
-	a.mu.Unlock()
 }
 
 // brc121HeaderStore is a header store whose height 1 is the one-transaction

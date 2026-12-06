@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -121,15 +122,54 @@ func TestEarningsAreOperatorOnly(t *testing.T) {
 	}
 	if code, body := getBody(t, srv, "/admin/node", false); code != http.StatusUnauthorized || strings.Contains(body, "earnings") {
 		t.Fatalf("unauthenticated /admin/node = %d %s", code, body)
+	} else {
+		assertNoEarningsField(t, "/admin/node (unauthenticated)", body)
 	}
 	for _, path := range []string{"/status", "/mesh/status", "/stats", "/.well-known/x402", "/.well-known/anvil", "/.well-known/x402-info"} {
 		for _, operator := range []bool{false, true} {
-			_, body := getBody(t, srv, path, operator)
+			code, body := getBody(t, srv, path, operator)
+			if code != http.StatusOK {
+				t.Fatalf("route %s (operator=%v) = %d %s", path, operator, code, body)
+			}
 			if strings.Contains(body, "earnings") || strings.Contains(body, "777") {
 				t.Fatalf("route %s (operator=%v) exposed earnings: %s", path, operator, body)
 			}
+			assertNoEarningsField(t, fmt.Sprintf("%s (operator=%v)", path, operator), body)
 		}
 	}
+}
+
+// assertNoEarningsField parses body as JSON and walks every object and array
+// in it: no key names earnings at any depth, and no number is the 777 sats
+// the fixture earned. A field is judged by its parsed name and value, not by
+// the bytes of the document.
+func assertNoEarningsField(t *testing.T, where, body string) {
+	t.Helper()
+	var doc any
+	if err := json.Unmarshal([]byte(body), &doc); err != nil {
+		t.Fatalf("%s is not a JSON document: %v: %s", where, err, body)
+	}
+	var walk func(path string, v any)
+	walk = func(path string, v any) {
+		switch node := v.(type) {
+		case map[string]any:
+			for key, child := range node {
+				if strings.EqualFold(key, "earnings") {
+					t.Fatalf("%s has an earnings field at %s.%s", where, path, key)
+				}
+				walk(path+"."+key, child)
+			}
+		case []any:
+			for i, child := range node {
+				walk(fmt.Sprintf("%s[%d]", path, i), child)
+			}
+		case float64:
+			if node == 777 {
+				t.Fatalf("%s carries the earned total at %s", where, path)
+			}
+		}
+	}
+	walk("$", doc)
 }
 
 func TestNoOtherAPISourceCanExposeEarnings(t *testing.T) {

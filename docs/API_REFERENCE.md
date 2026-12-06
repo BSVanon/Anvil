@@ -1024,6 +1024,7 @@ unchanged.
 | `overlay.member_sync` | named peers are configured | — | warn when named-peer synchronization is unhealthy |
 | `payment_paths.arc_enabled` | payments are configured | `enabled:boolean` | warn when priced paths are configured without ARC |
 | `payment_paths.discovery` | payments are configured | `present:boolean` | warn when priced paths are not published |
+| `payments.brc105_recovery` | BRC-105 payments are taken | — | warn while a BRC-105 payment record left by a stop or an unfinished insertion is not yet inserted into earnings; each scan tick retries |
 | `process.orphan` | a fresh authenticated root observation exists | — | root-only because process inspection and signaling are outside daemon authority |
 | `spv.invalid` | the proof validator is configured | `count:integer` | warn when invalid proofs were observed |
 | `spv.proofs_stored` | the proof store is configured | `count:integer` | ok when the proof count is readable |
@@ -1480,6 +1481,32 @@ configured value on upgrade.
 ## Authentication and payment
 
 See [Authentication and payment](PAYMENTS.md) for bearer authentication, x402, BRC-121, direct payments, limits, and refusal handling.
+
+**Direct payment scripts.** On a node with a wallet, each 402 that offers
+`X-Bsv-Payment` gives the node's share a fresh P2PKH
+`payee_locking_script_hex`, derived for the node alone and live for 10
+minutes. The direct shape carries no challenge nonce, so a script is bound to
+the request it was offered for (method, host, path and query), not to one
+offer: a later request with the same method, host, path and query may pay any
+live script offered for it. Each script admits exactly one payment. The node
+claims it, durably, for the first transaction it checks, before that
+transaction goes to the network, and refuses every other transaction to it
+with the same 402 as a script it never offered for that request. After a 503
+`ERR_PAYMENT_SUBMIT_UNCERTAIN`, retry the same transaction; for a new payment,
+fetch a new offer. A coin that reaches a used script anyway, sent on chain
+without the gate, pays for no request; the node's scanner keeps checking the
+script until 24 hours after it expires and puts a coin it finds there in the
+node's earnings.
+With `payment.legacy_fixed_payee = true` (the default), a payment to the node's
+fixed identity script is also accepted.
+
+**BRC-105 payments** (see [PAYMENTS.md](PAYMENTS.md), "BRC-105 authenticated
+payments"). The node verifies the Atomic BEEF against its own headers before
+it records anything: a payment that does not verify is refused and may be
+presented again once it verifies. A payment the wallet refuses conclusively is
+forgotten, its prefix released. One whose insertion stays uncertain is kept
+and retried by the node at each scan tick and at the next start; retrying the
+same transaction is safe and adds no record.
 
 BRC-31 authentication failures use the canonical `{status, code, description}` or
 `{status, code, message}` JSON body. `CERTIFICATE_TIMEOUT` and `UNAUTHORIZED`

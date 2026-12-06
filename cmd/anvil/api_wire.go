@@ -11,7 +11,22 @@ import (
 	mempoolpkg "github.com/BSVanon/Anvil/internal/mempool"
 	"github.com/BSVanon/Anvil/internal/p2p"
 	"github.com/BSVanon/Anvil/internal/spv"
+	anvilwallet "github.com/BSVanon/Anvil/internal/wallet"
 )
+
+func paymentScriptsForAPI(nodeWallet *anvilwallet.NodeWallet) *anvilwallet.PaymentScriptStore {
+	if nodeWallet == nil {
+		return nil
+	}
+	return nodeWallet.PaymentScripts()
+}
+
+func earningsWithdrawerForAPI(nodeWallet *anvilwallet.NodeWallet) api.EarningsWithdrawer {
+	if nodeWallet == nil {
+		return nil
+	}
+	return nodeWallet
+}
 
 func (rt *nodeRuntime) wireAPI() {
 	cfg, logger, headerStore, proofStore, envStore := rt.cfg, rt.logger, rt.headerStore, rt.proofStore, rt.envStore
@@ -89,21 +104,28 @@ func (rt *nodeRuntime) wireAPI() {
 		BRC31MaxPerIdentity:    cfg.API.BRC31MaxSessionsPerIdentityLimit(),
 		PaymentSatoshis:        paymentSatoshis,
 		PayeeScriptHex:         payeeScriptHex,
-		AllowPassthrough:       cfg.API.AppPayments.AllowPassthrough,
-		AllowSplit:             cfg.API.AppPayments.AllowSplit,
-		AllowTokenGating:       cfg.API.AppPayments.AllowTokenGating,
-		MaxAppPriceSats:        cfg.API.AppPayments.MaxAppPriceSats,
-		EndpointPrices:         endpointPricesWithRelay(cfg.API.EndpointPrices, cfg.Relay),
-		ARCClient:              arcClient,
-		HeaderStaleAfterSecs:   cfg.BSV.HeaderStaleAfterSecs,
-		Logger:                 logger,
-		NodeName:               cfg.Node.Name,
-		IdentityPub:            identityPubHex,
-		BondChecker:            bondCheck,
-		ExplorerOrigin:         cfg.API.ExplorerOrigin,
-		Contact:                cfg.Node.Contact,
-		PublicURL:              cfg.Node.PublicURL,
-		HeaderSyncStatus:       syncer.Stats,
+		Earnings: api.EarningsServerConfig{
+			LegacyFixedPayee: cfg.Payment.LegacyFixedPayee,
+			PaymentScripts:   paymentScriptsForAPI(nodeWallet),
+			Withdrawer:       earningsWithdrawerForAPI(nodeWallet),
+			BondMinSats:      cfg.Bond.MinSats,
+			PaymentOff:       paymentOffForAPI(cfg, nodeWallet),
+		},
+		AllowPassthrough:     cfg.API.AppPayments.AllowPassthrough,
+		AllowSplit:           cfg.API.AppPayments.AllowSplit,
+		AllowTokenGating:     cfg.API.AppPayments.AllowTokenGating,
+		MaxAppPriceSats:      cfg.API.AppPayments.MaxAppPriceSats,
+		EndpointPrices:       endpointPricesWithRelay(cfg.API.EndpointPrices, cfg.Relay),
+		ARCClient:            arcClient,
+		HeaderStaleAfterSecs: cfg.BSV.HeaderStaleAfterSecs,
+		Logger:               logger,
+		NodeName:             cfg.Node.Name,
+		IdentityPub:          identityPubHex,
+		BondChecker:          bondCheck,
+		ExplorerOrigin:       cfg.API.ExplorerOrigin,
+		Contact:              cfg.Node.Contact,
+		PublicURL:            cfg.Node.PublicURL,
+		HeaderSyncStatus:     syncer.Stats,
 		ServiceHealthFn: func() string {
 			orphans, _ := diagnostics.FindOrphans()
 			if len(orphans) > 0 {
@@ -257,6 +279,12 @@ func (rt *nodeRuntime) wireAPI() {
 			}
 			return ""
 		})
+	}
+	if nodeWallet != nil {
+		// BRC-105 payment records left by a stop or an unfinished insertion
+		// are retried on the scan cadence and reported while any is left.
+		nodeWallet.OnScan(srv.RetryBRC105Payments)
+		srv.RegisterOperatorHealthCheck("brc105_recovery", srv.BRC105RecoveryWarning)
 	}
 	if namedPeers := sanitizeNamedPeers(cfg.Overlay.NamedPeers); len(namedPeers) > 0 {
 		srv.RegisterOperatorHealthCheck("overlay_member_sync", func() string {

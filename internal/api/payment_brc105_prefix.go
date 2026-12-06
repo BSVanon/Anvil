@@ -234,24 +234,57 @@ func (s *brc105PrefixStore) outstandingLocked(identity string) int {
 	return count
 }
 
+// check reports whether claim would accept prefix for identity now, so no
+// payment is kept on disk for a prefix claim would refuse. Like claim, it
+// first writes a release left pending; it writes nothing else.
+func (s *brc105PrefixStore) check(prefix, identity string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.prepareWriteLocked(); err != nil {
+		return err
+	}
+	_, err := s.claimableLocked(prefix, identity)
+	return err
+}
+
+// claimedBy reports whether prefix is held by txid for identity: the claim an
+// earlier attempt of the same payment left in place because its insertion did
+// not complete. Such a retry keeps that claim instead of making one.
+func (s *brc105PrefixStore) claimedBy(prefix, identity, txid string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.claimedByLocked(prefix, identity, txid)
+}
+
+func (s *brc105PrefixStore) claimedByLocked(prefix, identity, txid string) bool {
+	entry, ok := s.entries[prefix]
+	return ok && entry.used && txid != "" && entry.txid == txid && identity != "" && entry.identity == identity
+}
+
+func (s *brc105PrefixStore) claimableLocked(prefix, identity string) (brc105PrefixEntry, error) {
+	entry, ok := s.entries[prefix]
+	switch {
+	case !ok:
+		return entry, errBRC105PrefixUnknown
+	case !s.now().Before(entry.expires):
+		return entry, errBRC105PrefixExpired
+	case entry.used:
+		return entry, errBRC105PrefixUsed
+	case entry.identity == "" || entry.identity != identity:
+		return entry, errBRC105PrefixIdentity
+	}
+	return entry, nil
+}
+
 func (s *brc105PrefixStore) claim(prefix, identity, txid string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.prepareWriteLocked(); err != nil {
 		return err
 	}
-	entry, ok := s.entries[prefix]
-	if !ok {
-		return errBRC105PrefixUnknown
-	}
-	if !s.now().Before(entry.expires) {
-		return errBRC105PrefixExpired
-	}
-	if entry.used {
-		return errBRC105PrefixUsed
-	}
-	if entry.identity == "" || entry.identity != identity {
-		return errBRC105PrefixIdentity
+	entry, err := s.claimableLocked(prefix, identity)
+	if err != nil {
+		return err
 	}
 	if txid == "" {
 		return errors.New("invalid BRC-105 transaction ID")

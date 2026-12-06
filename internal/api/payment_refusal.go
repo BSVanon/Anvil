@@ -57,6 +57,11 @@ const (
 	// codePaymentSubmitUncertain (503): ARC may have accepted the transaction,
 	// but its answer was lost or could not be interpreted.
 	codePaymentSubmitUncertain = "ERR_PAYMENT_SUBMIT_UNCERTAIN"
+	// codePaymentRecording (503): the node cannot record another checked
+	// fixed-address payment now (anvilwallet.ErrLegacyPaymentsFull), so the
+	// transaction was not sent. The same code answers an offer the node
+	// cannot record (payment_required.go).
+	codePaymentRecording = "ERR_PAYMENT_RECORDING"
 )
 
 // paymentRefusal is a payment refused with one of the codes above. One with a

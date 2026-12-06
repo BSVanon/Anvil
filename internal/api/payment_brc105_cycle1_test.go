@@ -9,14 +9,19 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	anvilwallet "github.com/BSVanon/Anvil/internal/wallet"
 	"github.com/bsv-blockchain/go-bsv-middleware/pkg/middleware"
 	"github.com/bsv-blockchain/go-sdk/auth"
 	authhttp "github.com/bsv-blockchain/go-sdk/auth/clients/authhttp"
+	bsvscript "github.com/bsv-blockchain/go-sdk/script"
+	"github.com/bsv-blockchain/go-sdk/transaction"
+	"github.com/bsv-blockchain/go-sdk/transaction/template/p2pkh"
 	"github.com/bsv-blockchain/go-sdk/wallet"
 )
 
@@ -52,6 +57,45 @@ func brc105AtomicPayment(t *testing.T, sats uint64) []byte {
 	return raw
 }
 
+func brc105RequestedPayment(t *testing.T, args wallet.CreateActionArgs) *wallet.CreateActionResult {
+	t.Helper()
+	if len(args.Outputs) != 1 || len(args.Outputs[0].LockingScript) == 0 {
+		t.Fatalf("BRC-105 payment request outputs=%v", args.Outputs)
+	}
+	payer := newBRC121Payer()
+	tx := transaction.NewTransaction()
+	tx.AddInput(&transaction.TransactionInput{
+		SourceTXID: payer.source.TxID(), SourceTxOutIndex: 0,
+		SequenceNumber: 0xffffffff, SourceTransaction: payer.source,
+	})
+	locking := bsvscript.Script(args.Outputs[0].LockingScript)
+	tx.AddOutput(&transaction.TransactionOutput{Satoshis: args.Outputs[0].Satoshis, LockingScript: &locking})
+	unlock, err := p2pkh.Unlock(payer.funding, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx.Inputs[0].UnlockingScriptTemplate = unlock
+	if err := tx.Sign(); err != nil {
+		t.Fatal(err)
+	}
+	beef, err := transaction.NewBeefFromTransaction(tx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := beef.AtomicBytes(tx.TxID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &wallet.CreateActionResult{Tx: raw}
+}
+
+func brc105PayRequestedOutput(t *testing.T, client *wallet.TestWallet) {
+	t.Helper()
+	client.OnCreateAction().Do(func(_ context.Context, args wallet.CreateActionArgs, _ string) (*wallet.CreateActionResult, error) {
+		return brc105RequestedPayment(t, args), nil
+	})
+}
+
 func brc105Fetch(t *testing.T, client *authhttp.AuthFetch, target string, headers map[string]string) *http.Response {
 	t.Helper()
 	resp, err := client.Fetch(t.Context(), target, &authhttp.SimplifiedFetchRequestOptions{Method: http.MethodGet, Headers: headers})
@@ -84,7 +128,10 @@ func TestBRC105ChecksOutputZeroAmountBeforeWallet(t *testing.T) {
 			defer gate.close()
 			defer server.Close()
 			clientWallet := wallet.NewTestWalletForRandomKey(t)
-			clientWallet.OnCreateAction().ReturnSuccess(&wallet.CreateActionResult{Tx: brc105AtomicPayment(t, tc.sats)})
+			clientWallet.OnCreateAction().Do(func(_ context.Context, args wallet.CreateActionArgs, _ string) (*wallet.CreateActionResult, error) {
+				args.Outputs[0].Satoshis = tc.sats
+				return brc105RequestedPayment(t, args), nil
+			})
 			client := authhttp.New(clientWallet, authhttp.WithoutLogging())
 			resp := brc105Fetch(t, client, server.URL+"/paid", nil)
 			if resp.StatusCode != tc.wantCode || resp.Header.Get(headerBRC105Paid) != tc.wantPaid {
@@ -102,7 +149,7 @@ func TestBRC105PrefixIsBoundToChallengeIdentity(t *testing.T) {
 	base := wallet.NewTestWallet(t, serverKey)
 	node := &brc105ScriptedWallet{Interface: base, settle: func(call int, _ wallet.InternalizeActionArgs) (*wallet.InternalizeActionResult, error) {
 		if call == 1 {
-			return nil, errors.New("injected wallet refusal")
+			return brc105RefusedInsertion()
 		}
 		return &wallet.InternalizeActionResult{Accepted: true}, nil
 	}}
@@ -110,9 +157,8 @@ func TestBRC105PrefixIsBoundToChallengeIdentity(t *testing.T) {
 	gate, server := newBRC105Harness(t, node, t.TempDir(), &runs)
 	defer gate.close()
 	defer server.Close()
-	raw := brc105AtomicPayment(t, 10)
 	firstWallet := wallet.NewTestWalletForRandomKey(t)
-	firstWallet.OnCreateAction().ReturnSuccess(&wallet.CreateActionResult{Tx: raw})
+	brc105PayRequestedOutput(t, firstWallet)
 	capture := &brc105CaptureTransport{base: http.DefaultTransport}
 	first := authhttp.New(firstWallet, authhttp.WithHttpClient(&http.Client{Transport: capture}), authhttp.WithoutLogging())
 	if resp := brc105Fetch(t, first, server.URL+"/paid", nil); resp.StatusCode != http.StatusBadRequest {
@@ -136,8 +182,13 @@ func TestBRC105ClaimIsDurableBeforeWallet(t *testing.T) {
 	var claimed atomic.Bool
 	var synced atomic.Int32
 	node := &brc105ScriptedWallet{Interface: base, settle: func(_ int, args wallet.InternalizeActionArgs) (*wallet.InternalizeActionResult, error) {
-		if len(args.Outputs) == 1 && args.Outputs[0].PaymentRemittance != nil {
-			prefix := base64.StdEncoding.EncodeToString(args.Outputs[0].PaymentRemittance.DerivationPrefix)
+		if len(args.Outputs) == 1 && args.Outputs[0].InsertionRemittance != nil {
+			derivation, err := anvilwallet.DecryptEarningsDerivation(t.Context(), base,
+				args.Outputs[0].InsertionRemittance.CustomInstructions, "paymentMiddleware")
+			if err != nil {
+				t.Fatal(err)
+			}
+			prefix := strings.Fields(derivation.KeyID)[0]
 			gate.brc105.prefixes.mu.Lock()
 			entry := gate.brc105.prefixes.entries[prefix]
 			gate.brc105.prefixes.mu.Unlock()
@@ -158,7 +209,7 @@ func TestBRC105ClaimIsDurableBeforeWallet(t *testing.T) {
 		return err
 	}
 	clientWallet := wallet.NewTestWalletForRandomKey(t)
-	clientWallet.OnCreateAction().ReturnSuccess(&wallet.CreateActionResult{Tx: brc105AtomicPayment(t, 10)})
+	brc105PayRequestedOutput(t, clientWallet)
 	resp := brc105Fetch(t, authhttp.New(clientWallet, authhttp.WithoutLogging()), server.URL+"/paid", nil)
 	if resp.StatusCode != http.StatusOK || !claimed.Load() {
 		t.Fatalf("status=%d durable claim visible at wallet=%v", resp.StatusCode, claimed.Load())
@@ -189,7 +240,7 @@ func TestBRC105FailedClaimWriteDoesNotReachWalletAndCanRetry(t *testing.T) {
 	base := wallet.NewTestWallet(t, serverKey)
 	node := &brc105ScriptedWallet{Interface: base, settle: func(call int, _ wallet.InternalizeActionArgs) (*wallet.InternalizeActionResult, error) {
 		if call == 1 {
-			return nil, errors.New("injected wallet refusal")
+			return brc105RefusedInsertion()
 		}
 		return &wallet.InternalizeActionResult{Accepted: true}, nil
 	}}
@@ -198,7 +249,7 @@ func TestBRC105FailedClaimWriteDoesNotReachWalletAndCanRetry(t *testing.T) {
 	defer gate.close()
 	defer server.Close()
 	clientWallet := wallet.NewTestWalletForRandomKey(t)
-	clientWallet.OnCreateAction().ReturnSuccess(&wallet.CreateActionResult{Tx: brc105AtomicPayment(t, 10)})
+	brc105PayRequestedOutput(t, clientWallet)
 	capture := &brc105CaptureTransport{base: http.DefaultTransport}
 	client := authhttp.New(clientWallet, authhttp.WithHttpClient(&http.Client{Transport: capture}), authhttp.WithoutLogging())
 	if resp := brc105Fetch(t, client, server.URL+"/paid", nil); resp.StatusCode != http.StatusBadRequest {
@@ -228,7 +279,7 @@ func TestBRC105WalletRefusalReleaseSurvivesRestart(t *testing.T) {
 	base := wallet.NewTestWallet(t, serverKey)
 	node := &brc105ScriptedWallet{Interface: base, settle: func(call int, _ wallet.InternalizeActionArgs) (*wallet.InternalizeActionResult, error) {
 		if call == 1 {
-			return nil, errors.New("injected wallet refusal")
+			return brc105RefusedInsertion()
 		}
 		return &wallet.InternalizeActionResult{Accepted: true}, nil
 	}}
@@ -236,7 +287,7 @@ func TestBRC105WalletRefusalReleaseSurvivesRestart(t *testing.T) {
 	var runs atomic.Int32
 	gate, server := newBRC105Harness(t, node, dir, &runs)
 	clientWallet := wallet.NewTestWalletForRandomKey(t)
-	clientWallet.OnCreateAction().ReturnSuccess(&wallet.CreateActionResult{Tx: brc105AtomicPayment(t, 10)})
+	brc105PayRequestedOutput(t, clientWallet)
 	capture := &brc105CaptureTransport{base: http.DefaultTransport}
 	client := authhttp.New(clientWallet, authhttp.WithHttpClient(&http.Client{Transport: capture}), authhttp.WithoutLogging())
 	if resp := brc105Fetch(t, client, server.URL+"/paid", nil); resp.StatusCode != http.StatusBadRequest {

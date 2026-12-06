@@ -3,11 +3,15 @@ package main
 import (
 	"bytes"
 	"log"
+	"log/slog"
 	"strings"
 	"sync/atomic"
 	"testing"
 
+	"github.com/BSVanon/Anvil/internal/api"
 	"github.com/BSVanon/Anvil/internal/config"
+	anvilwallet "github.com/BSVanon/Anvil/internal/wallet"
+	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 	sdkwallet "github.com/bsv-blockchain/go-sdk/wallet"
 )
 
@@ -23,6 +27,15 @@ type countedPaymentWallet struct {
 func (w *countedPaymentWallet) Wallet() sdkwallet.Interface {
 	w.calls.Add(1)
 	return nil
+}
+
+// PaymentScripts stands in for a started wallet's issued-script store; like
+// *anvilwallet.NodeWallet it reports none for a nil wallet.
+func (w *countedPaymentWallet) PaymentScripts() *anvilwallet.PaymentScriptStore {
+	if w == nil {
+		return nil
+	}
+	return &anvilwallet.PaymentScriptStore{}
 }
 
 func TestWireX402PaymentDerivesPayeeFromIdentity(t *testing.T) {
@@ -61,8 +74,8 @@ func TestWireX402PaymentIgnoresRemovedSchemeSettings(t *testing.T) {
 
 // TestWireX402PaymentNoIdentityDisablesPayment: a missing identity key forces
 // payment_satoshis to 0 and leaves the payee script empty, with a log line
-// naming why. A missing wallet alone does not reach this path in production
-// — see TestWireX402PaymentTypedNilWalletIsTreatedAsPresent.
+// naming why. A wallet that failed to start disables payment too — see
+// TestWireX402PaymentTypedNilWalletDisablesPayment.
 func TestWireX402PaymentNoIdentityDisablesPayment(t *testing.T) {
 	var logs bytes.Buffer
 	oldWriter, oldFlags, oldPrefix := log.Writer(), log.Flags(), log.Prefix()
@@ -87,27 +100,49 @@ func TestWireX402PaymentNoIdentityDisablesPayment(t *testing.T) {
 	}
 }
 
-// TestWireX402PaymentTypedNilWalletIsTreatedAsPresent pins production's real
-// behaviour: main.go always passes its nodeWallet variable's static type
-// (*anvilwallet.NodeWallet), never a bare nil, so a nil wallet there is a nil
-// pointer boxed into the paymentWallet interface — which Go's nil-interface
-// comparison treats as non-nil (the typed-nil gotcha). A nil
-// *countedPaymentWallet stands in for that nil *anvilwallet.NodeWallet here.
-// wireX402Payment never calls a method on nodeWallet, only compares it to
-// nil, so nothing here can panic on a nil receiver — and this test proves
-// that empirically rather than by inspection: countedPaymentWallet.Wallet()
-// dereferences its receiver to count the call, so calling it on this nil
-// pointer would itself panic, meaning this test reaching its assertions
-// without panicking is proof no method call happened.
-func TestWireX402PaymentTypedNilWalletIsTreatedAsPresent(t *testing.T) {
+// TestWireX402PaymentTypedNilWalletDisablesPayment replaces the old
+// TestWireX402PaymentTypedNilWalletIsTreatedAsPresent, which pinned the unsafe
+// behaviour: production passes its *anvilwallet.NodeWallet, which is nil when
+// the wallet failed to start, and that typed nil used to keep payment on with
+// no wallet to record earnings. Both a nil test wallet and a real nil
+// *anvilwallet.NodeWallet now turn the payment gate off, and /stats and doctor
+// get the reason. countedPaymentWallet.Wallet() dereferences its receiver, so
+// reaching the assertions also shows no Wallet() call happened.
+func TestWireX402PaymentTypedNilWalletDisablesPayment(t *testing.T) {
 	var nilWallet *countedPaymentWallet
-	sats, payee, err := wireX402Payment(config.APIConfig{PaymentSatoshis: 100}, paymentTestWIF, nilWallet)
+	var nilNodeWallet *anvilwallet.NodeWallet
+	cfg := &config.Config{API: config.APIConfig{PaymentSatoshis: 100}, Identity: config.IdentityConfig{WIF: paymentTestWIF}}
+	for name, wallet := range map[string]paymentWallet{"test wallet": nilWallet, "node wallet": nilNodeWallet} {
+		sats, payee, err := wireX402Payment(cfg.API, paymentTestWIF, wallet)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if sats != 0 || payee != "" {
+			t.Fatalf("%s: got sats=%d payee=%q, want payment disabled for a wallet that failed to start", name, sats, payee)
+		}
+		if got := paymentOffForAPI(cfg, wallet); got != api.PaymentOffNoEarnings {
+			t.Fatalf("%s: payment-off reason = %q", name, got)
+		}
+	}
+	if got := paymentOffForAPI(cfg, &countedPaymentWallet{}); got != "" {
+		t.Fatalf("a started wallet reported payment off: %q", got)
+	}
+}
+
+// newPaymentTestNodeWallet opens a real node wallet, whose issued-script store
+// a priced test server needs, and closes it before its directory is removed.
+func newPaymentTestNodeWallet(t *testing.T) *anvilwallet.NodeWallet {
+	t.Helper()
+	key, err := ec.NewPrivateKey()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if sats != 100 || payee == "" {
-		t.Fatalf("got sats=%d payee=%q, want payment still enabled: a typed-nil wallet is a non-nil interface value", sats, payee)
+	nodeWallet, err := anvilwallet.New(key.Wif(), t.TempDir(), nil, nil, nil, nil, slog.Default())
+	if err != nil {
+		t.Fatal(err)
 	}
+	t.Cleanup(nodeWallet.Close)
+	return nodeWallet
 }
 
 func TestWireX402PaymentInvalidWIFErrors(t *testing.T) {

@@ -50,27 +50,21 @@ type NodeWallet struct {
 	inner     *wallet.Wallet
 	services  *AnvilServices
 	storage   waitingTransactionSender
+	provider  *storage.Provider // stopped on Close so its background broadcaster ends first
 	validator *spv.Validator
 	scanner   *Scanner // UTXO scanner for external payment discovery
 	logger    *slog.Logger
 	retryStop context.CancelFunc
 	retryDone chan struct{}
 	closeOnce sync.Once
+	pots      *potsLock // every pot change: gate insertions, scanner, Withdraw (pots_lock.go)
+	scanHooks scanHooks // work registered to run after each scan pass (scan_hooks.go)
 
 	invoiceDB *leveldb.DB // persistent invoice storage
 	invoiceMu sync.RWMutex
 	nextID    int // monotonic invoice counter, recovered from DB on startup
-}
 
-type broadcastAwareWallet struct {
-	*wallet.Wallet
-	broadcasts *walletBroadcastCoordinator
-}
-
-// RecordBroadcastAcceptance lets a caller that independently obtained a
-// bound network acceptance make the wallet's duplicate post monotonic.
-func (w *broadcastAwareWallet) RecordBroadcastAcceptance(txid string) {
-	w.broadcasts.recordAccepted(txid)
+	paymentScripts *PaymentScriptStore
 }
 
 // New creates a new NodeWallet from a WIF key, backed by SQLite storage
@@ -99,19 +93,8 @@ func New(
 	if err != nil {
 		return nil, fmt.Errorf("inspect wallet storage: %w", err)
 	}
-	// Create SQLite storage provider via GORM.
-	// Use WithDBConfig (not WithConfig) to preserve default FeeModel/Commission.
-	storageProvider, err := storage.NewGORMProvider(
-		defs.NetworkMainnet,
-		services,
-		storage.WithDBConfig(defs.Database{
-			Engine: defs.DBTypeSQLite,
-			SQLite: defs.SQLite{
-				ConnectionString: walletDB,
-			},
-		}),
-		storage.WithBeefVerifier(storage.NewDefaultBeefVerifier(services)),
-	)
+	// The toolbox storage provider over SQLite (options in abandoned.go).
+	storageProvider, err := storage.NewGORMProvider(defs.NetworkMainnet, services, walletStorageOptions(walletDB, services)...)
 	if err != nil {
 		return nil, fmt.Errorf("create wallet storage: %w", err)
 	}
@@ -167,31 +150,31 @@ func New(
 	iter.Release()
 
 	validator := spv.NewValidator(headerStore)
+	paymentScripts := newPaymentScriptStore(invoiceDB)
 
 	// Create UTXO scanner if ARC is available (needed for merkle proofs)
+	pots := newPotsLock()
 	var scanner *Scanner
 	if arcClient != nil {
-		scanner = NewScanner(w, identityKey, arcClient, logger)
+		scanner = NewScanner(w, identityKey, arcClient, logger, paymentScripts, newKnownTxReader(storageProvider.KnownTxEntity(), storageProvider.TransactionEntity(), storageProvider.OutputsEntity()), pots)
 	}
 
 	nodeWallet := &NodeWallet{
-		inner:     w,
-		services:  services,
-		storage:   storageProvider,
-		validator: validator,
-		scanner:   scanner,
-		logger:    logger,
-		invoiceDB: invoiceDB,
-		nextID:    maxID,
+		inner:          w,
+		services:       services,
+		storage:        storageProvider,
+		provider:       storageProvider,
+		validator:      validator,
+		scanner:        scanner,
+		pots:           pots,
+		logger:         logger,
+		invoiceDB:      invoiceDB,
+		nextID:         maxID,
+		paymentScripts: paymentScripts,
 	}
+	nodeWallet.abortAbandonedActions() // once, before the first scan (abandoned.go)
 	nodeWallet.startWaitingTransactionRetry(walletRetryInterval, walletRetryMinimumAge)
 	return nodeWallet, nil
-}
-
-// Wallet returns the underlying wallet.Interface for use by other subsystems
-// (e.g. gossip mesh auth). The caller must not close it — NodeWallet owns the lifecycle.
-func (nw *NodeWallet) Wallet() sdk.Interface {
-	return &broadcastAwareWallet{Wallet: nw.inner, broadcasts: nw.services.broadcasts}
 }
 
 // RunAutoScan runs a UTXO scan immediately, then every interval. This ensures
@@ -221,20 +204,6 @@ func (nw *NodeWallet) RunAutoScan(ctx context.Context, interval time.Duration) {
 	}
 }
 
-func (nw *NodeWallet) runScan() {
-	result, err := nw.scanner.Scan(context.Background())
-	if err != nil {
-		nw.logger.Warn("auto-scan failed", "error", err)
-		return
-	}
-	if result.Internalized > 0 {
-		nw.logger.Info("auto-scan: internalized new UTXOs",
-			"found", result.UTXOsFound,
-			"internalized", result.Internalized,
-			"sats", result.TotalSatoshis)
-	}
-}
-
 // ScannerAvailable reports whether the UTXO scanner is configured.
 func (nw *NodeWallet) ScannerAvailable() bool {
 	return nw.scanner != nil
@@ -252,23 +221,8 @@ func (nw *NodeWallet) SpendableOutputCount() int {
 	return len(result.Outputs)
 }
 
-// Close shuts down the wallet and invoice store.
-func (nw *NodeWallet) Close() {
-	nw.closeOnce.Do(func() {
-		if nw.retryStop != nil {
-			nw.retryStop()
-		}
-		if nw.retryDone != nil {
-			<-nw.retryDone
-		}
-		if nw.inner != nil {
-			nw.inner.Close()
-		}
-		if nw.invoiceDB != nil {
-			_ = nw.invoiceDB.Close() // best-effort close on shutdown
-		}
-	})
-}
+// Close shuts down the wallet, its storage and the invoice store (wallet_close.go).
+func (nw *NodeWallet) Close() { nw.closeOnce.Do(nw.shutdown) }
 
 // saveInvoice persists an invoice to LevelDB.
 func (nw *NodeWallet) saveInvoice(inv *Invoice) error {
@@ -310,13 +264,10 @@ func (nw *NodeWallet) RegisterRoutes(mux *http.ServeMux, requireAuth func(http.H
 
 // --- Handlers ---
 
+// handleListOutputs lists every output of a basket, read in bounded pages.
 func (nw *NodeWallet) handleListOutputs(w http.ResponseWriter, r *http.Request) {
-	basket := r.URL.Query().Get("basket")
-	args := sdk.ListOutputsArgs{
-		Basket: basket,
-	}
-
-	result, err := nw.inner.ListOutputs(r.Context(), args, "anvil")
+	args := sdk.ListOutputsArgs{Basket: r.URL.Query().Get("basket")}
+	result, err := ListAllOutputs(r.Context(), nw.inner, args, "anvil") // basket_pages.go
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
@@ -441,9 +392,7 @@ func (nw *NodeWallet) handleGetInvoice(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Query the wallet for outputs — check if any match this invoice's locking script.
-	result, err := nw.inner.ListOutputs(r.Context(), sdk.ListOutputsArgs{
-		Basket: "default",
-	}, "anvil")
+	result, err := ListAllOutputs(r.Context(), nw.inner, sdk.ListOutputsArgs{Basket: "default"}, "anvil")
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": fmt.Sprintf("list outputs: %v", err)})
 		return
@@ -526,7 +475,7 @@ func (nw *NodeWallet) handleSend(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Build P2PKH locking script for the destination address using go-sdk
-	addr, err := addrcheck.ParseP2PKHAddress(req.To)
+	addr, err := addrcheck.ParseMainnetP2PKHAddress(req.To)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": fmt.Sprintf("invalid address: %v", err)})
 		return

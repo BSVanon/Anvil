@@ -38,6 +38,15 @@ proxy_mode = "off"                 # off; onion: only .onion hosts use the proxy
 [identity]
 # wif = ""                       # Set via ANVIL_IDENTITY_WIF env var, not here
 
+[payment]
+legacy_fixed_payee = true          # v3.9.1 compatibility; false refuses identity-address payments
+
+[wallet]
+bond_sats = 0                      # identity-address sats reserved in the non-spending bond pot
+
+[bond]
+min_sats = 0                       # proof-of-funds amount published on /status when above zero
+
 [mesh]
 unlisted = false                    # true: keep this node out of public peer lists
 seeds = [

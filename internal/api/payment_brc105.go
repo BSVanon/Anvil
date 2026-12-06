@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -13,8 +14,12 @@ import (
 	"strconv"
 
 	"github.com/BSVanon/Anvil/internal/beefscan"
+	anvilwallet "github.com/BSVanon/Anvil/internal/wallet"
 	"github.com/bsv-blockchain/go-bsv-middleware/pkg/middleware"
+	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
+	bsvscript "github.com/bsv-blockchain/go-sdk/script"
 	"github.com/bsv-blockchain/go-sdk/transaction"
+	"github.com/bsv-blockchain/go-sdk/transaction/template/p2pkh"
 	"github.com/bsv-blockchain/go-sdk/wallet"
 )
 
@@ -36,6 +41,7 @@ type brc105Gate struct {
 	factory  *middleware.PaymentMiddlewareFactory
 	wallet   wallet.Interface
 	prefixes *brc105PrefixStore
+	recovery *brc105RecoveryStore
 }
 
 // enableBRC105 uses the canonical payment middleware for nonce creation,
@@ -49,6 +55,11 @@ func (pg *PaymentGate) enableBRC105(nodeWallet wallet.Interface, dataDir string)
 	if err != nil {
 		return err
 	}
+	recovery, err := openBRC105RecoveryStore(dataDir)
+	if err != nil {
+		_ = prefixes.close()
+		return err
+	}
 	pg.brc105 = &brc105Gate{
 		factory: middleware.NewPayment(nodeWallet,
 			// The upstream middleware logs raw wallet errors. It is used only
@@ -60,11 +71,16 @@ func (pg *PaymentGate) enableBRC105(nodeWallet wallet.Interface, dataDir string)
 		),
 		wallet:   nodeWallet,
 		prefixes: prefixes,
+		recovery: recovery,
 	}
+	pg.resumeBRC105Payments()
 	return nil
 }
 
 func (pg *PaymentGate) closeBRC105() {
+	if pg.brc105 != nil && pg.brc105.recovery != nil {
+		pg.brc105.recovery.close()
+	}
 	if pg.brc105 != nil && pg.brc105.prefixes != nil {
 		_ = pg.brc105.prefixes.close()
 	}
@@ -145,7 +161,11 @@ func (pg *PaymentGate) addBRC105Offer(w http.ResponseWriter, r *http.Request) (b
 	if prefix == "" {
 		return false, nil
 	}
-	if err := pg.brc105.prefixes.issue(prefix, hex.EncodeToString(identity.Compressed())); err != nil {
+	identityTag, err := pg.brc105IdentityTag(r.Context(), identity)
+	if err != nil {
+		return false, err
+	}
+	if err := pg.brc105.prefixes.issue(prefix, identityTag); err != nil {
 		if errors.Is(err, errBRC105PrefixUnavailable) {
 			return false, err
 		}
@@ -191,26 +211,91 @@ func (pg *PaymentGate) serveBRC105(w http.ResponseWriter, r *http.Request, next 
 		writeCodedError(w, http.StatusBadRequest, "ERR_PAYMENT_FAILED", "The BRC-105 payment does not pay the required amount in output zero.")
 		return
 	}
-	prefix, err := base64.StdEncoding.DecodeString(payment.DerivationPrefix)
+	_, err = base64.StdEncoding.DecodeString(payment.DerivationPrefix)
 	if err != nil {
 		writeCodedError(w, http.StatusBadRequest, "ERR_INVALID_DERIVATION_PREFIX", "The BRC-105 derivation prefix is invalid.")
 		return
 	}
-	suffix, err := base64.StdEncoding.DecodeString(payment.DerivationSuffix)
+	_, err = base64.StdEncoding.DecodeString(payment.DerivationSuffix)
 	if err != nil {
 		writeCodedError(w, http.StatusBadRequest, "ERR_MALFORMED_PAYMENT", "The BRC-105 derivation suffix is invalid.")
 		return
 	}
 	identityHex := hex.EncodeToString(identity.Compressed())
-	if err := pg.brc105.prefixes.claim(payment.DerivationPrefix, identityHex, txid.String()); err != nil {
-		if errors.Is(err, errBRC105PrefixUnavailable) {
-			writeCodedError(w, http.StatusServiceUnavailable, "ERR_PAYMENT_RECORDING", "The payment claim could not be recorded.")
-			return
-		}
-		writeCodedError(w, http.StatusBadRequest, "ERR_INVALID_DERIVATION_PREFIX", "The BRC-105 derivation prefix is unknown, expired or already used.")
+	identityTag, err := pg.brc105IdentityTag(r.Context(), identity)
+	if err != nil {
+		writeCodedError(w, http.StatusServiceUnavailable, "ERR_PAYMENT_RECORDING", "The payment identity binding could not be checked.")
 		return
 	}
-	claimFinished := false
+	forSelf := true
+	derived, err := pg.brc105.wallet.GetPublicKey(r.Context(), wallet.GetPublicKeyArgs{
+		EncryptionArgs: wallet.EncryptionArgs{
+			ProtocolID: brc121Protocol,
+			KeyID:      payment.DerivationPrefix + " " + payment.DerivationSuffix,
+			Counterparty: wallet.Counterparty{
+				Type: wallet.CounterpartyTypeOther, Counterparty: identity,
+			},
+		},
+		ForSelf: &forSelf,
+	}, "paymentMiddleware")
+	if err != nil || derived == nil || derived.PublicKey == nil {
+		writeCodedError(w, http.StatusBadRequest, "ERR_PAYMENT_FAILED", "The node wallet could not verify the BRC-105 payment key.")
+		return
+	}
+	address, err := bsvscript.NewAddressFromPublicKey(derived.PublicKey, true)
+	if err != nil {
+		writeCodedError(w, http.StatusBadRequest, "ERR_PAYMENT_FAILED", "The node wallet could not verify the BRC-105 payment key.")
+		return
+	}
+	wantScript, err := p2pkh.Lock(address)
+	if err != nil || parsed.Tx.Outputs[0].LockingScript == nil ||
+		!bytes.Equal(*parsed.Tx.Outputs[0].LockingScript, *wantScript) {
+		writeCodedError(w, http.StatusBadRequest, "ERR_PAYMENT_FAILED", "The BRC-105 payment does not pay the issued key.")
+		return
+	}
+	atomicBEEF, err := parsed.Atomic()
+	if err != nil {
+		writeCodedError(w, http.StatusBadRequest, "ERR_PAYMENT_FAILED", "The BRC-105 transaction could not be normalized.")
+		return
+	}
+	// A retry of a transaction whose earlier attempt answered 503 (this node
+	// still holds its claim and its record) keeps that claim and inserts again.
+	retry := pg.brc105.prefixes.claimedBy(payment.DerivationPrefix, identityTag, txid.String()) &&
+		pg.brc105.recovery.hasTxID(txid.String())
+	// The proofs are checked against this node's headers before any write
+	// (payment_brc105_verify.go); a payment that does not verify is kept nowhere.
+	if !pg.admitBRC105BEEF(w, r, payment.DerivationPrefix, txid.String(), atomicBEEF, retry) {
+		return
+	}
+	// Keep what insertion needs durably before the prefix is consumed; a stop
+	// before insertion leaves the record for the next start
+	// (payment_brc105_recovery.go), and so does an insertion that did not
+	// complete (payment_brc105_insert.go). Every other outcome removes a fresh
+	// record; an adopted one (a retry's) is released to the retry pass unless
+	// the outcome is known for good, which removes every record of the txid.
+	kept, sealed, fresh, ok := pg.keepBRC105Payment(w, r, payment.DerivationPrefix, identityTag, retry,
+		brc105RecoveryRecord{TxID: txid.String(), BEEF: atomicBEEF, OutputIndex: 0},
+		anvilwallet.EarningsDerivation{Protocol: brc121Protocol, KeyID: payment.DerivationPrefix + " " + payment.DerivationSuffix, Counterparty: identityHex})
+	if !ok {
+		return
+	}
+	keepRecord := false
+	defer func() {
+		switch {
+		case keepRecord:
+		case fresh:
+			pg.brc105.recovery.remove(kept)
+		default:
+			pg.brc105.recovery.release(kept)
+		}
+	}()
+	if !retry {
+		if err := pg.brc105.prefixes.claim(payment.DerivationPrefix, identityTag, txid.String()); err != nil {
+			writeBRC105ClaimRefusal(w, err)
+			return
+		}
+	}
+	claimFinished := retry // a kept claim is released only if the wallet refuses the payment
 	releaseAttempted := false
 	releaseClaim := func() bool {
 		if claimFinished {
@@ -252,32 +337,28 @@ func (pg *PaymentGate) serveBRC105(w http.ResponseWriter, r *http.Request, next 
 			pg.finishDirectReplay(txid, false)
 		}
 	}()
-
-	atomicBEEF, err := parsed.Atomic()
-	if err != nil {
-		writeCodedError(w, http.StatusBadRequest, "ERR_PAYMENT_FAILED", "The BRC-105 transaction could not be normalized.")
-		return
-	}
-	result, walletErr := pg.brc105.wallet.InternalizeAction(r.Context(), wallet.InternalizeActionArgs{
-		Tx: atomicBEEF,
-		Outputs: []wallet.InternalizeOutput{{
-			OutputIndex:       0,
-			Protocol:          wallet.InternalizeProtocolWalletPayment,
-			PaymentRemittance: &wallet.Payment{DerivationPrefix: prefix, DerivationSuffix: suffix, SenderIdentityKey: identity},
-		}},
-		Description: "Payment for request",
-	}, "paymentMiddleware")
-	if walletErr != nil || result == nil || !result.Accepted {
+	switch pg.insertBRC105Payment(r.Context(), txid.String(), atomicBEEF, sealed, retry) {
+	case brc105Refused:
 		pg.finishDirectReplay(txid, false)
 		replayFinished = true
+		pg.brc105.recovery.removeTxID(txid.String())
+		claimFinished = false // a refused payment frees its prefix, even on a retry
 		if !releaseClaim() {
 			writeCodedError(w, http.StatusServiceUnavailable, "ERR_PAYMENT_RECORDING", "The payment claim could not be released.")
 			return
 		}
 		writeCodedError(w, http.StatusBadRequest, "ERR_PAYMENT_FAILED", "The node wallet did not accept the BRC-105 payment.")
 		return
+	case brc105Uncertain:
+		pg.finishDirectReplay(txid, false)
+		replayFinished = true
+		claimFinished, keepRecord = true, true // the same transaction retries, or a retry pass inserts it
+		pg.brc105.recovery.release(kept)
+		writeBRC105InsertionUncertain(w)
+		return
 	}
 	claimFinished = true
+	pg.brc105.recovery.removeTxID(txid.String())
 	pg.finishDirectReplay(txid, true)
 	replayFinished = true
 	paidInt := int(paid)
@@ -287,40 +368,16 @@ func (pg *PaymentGate) serveBRC105(w http.ResponseWriter, r *http.Request, next 
 	next(w, r.WithContext(pg.withPayment(r.Context(), receipt)))
 }
 
-func brc105Receipt(txid string, paid int, payees []Payee) *X402Receipt {
-	receipt := &X402Receipt{TxID: txid, Satoshis: paid, outputs: make(map[string]uint64), totals: make(map[string]uint64)}
-	for _, payee := range payees {
-		script, err := hex.DecodeString(payee.LockingScriptHex)
-		if err != nil {
-			continue
-		}
-		receipt.outputs[string(script)] = uint64(paid)
-		receipt.totals[string(script)] = uint64(paid)
+func (pg *PaymentGate) brc105IdentityTag(ctx context.Context, identity *ec.PublicKey) (string, error) {
+	result, err := pg.brc105.wallet.CreateHMAC(ctx, wallet.CreateHMACArgs{
+		EncryptionArgs: wallet.EncryptionArgs{
+			ProtocolID: wallet.Protocol{SecurityLevel: wallet.SecurityLevelEveryAppAndCounterparty, Protocol: "payment identity binding"},
+			KeyID:      "1", Counterparty: wallet.Counterparty{Type: wallet.CounterpartyTypeSelf},
+		},
+		Data: wallet.BytesList(identity.Compressed()),
+	}, "paymentMiddleware")
+	if err != nil || result == nil {
+		return "", errors.New("wallet could not bind the payment identity")
 	}
-	return receipt
-}
-
-type brc105ResponseCapture struct {
-	header http.Header
-	status int
-	body   bytes.Buffer
-}
-
-func newBRC105ResponseCapture() *brc105ResponseCapture {
-	return &brc105ResponseCapture{header: make(http.Header)}
-}
-
-func (w *brc105ResponseCapture) Header() http.Header { return w.header }
-
-func (w *brc105ResponseCapture) WriteHeader(status int) {
-	if w.status == 0 {
-		w.status = status
-	}
-}
-
-func (w *brc105ResponseCapture) Write(p []byte) (int, error) {
-	if w.status == 0 {
-		w.status = http.StatusOK
-	}
-	return w.body.Write(p)
+	return hex.EncodeToString(result.HMAC[:]), nil
 }

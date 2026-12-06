@@ -26,11 +26,14 @@ import (
 // built as the node builds it (wallet.New in a data directory, its header
 // store, proof store and broadcaster), with a mock ARC behind both.
 type realBRC121Node struct {
-	pg     *PaymentGate
-	nw     *anvilwallet.NodeWallet
-	arc    *brc121ARC
-	payer  *brc121Payer
-	server *ec.PublicKey
+	pg         *PaymentGate
+	nw         *anvilwallet.NodeWallet
+	arc        *brc121ARC
+	payer      *brc121Payer
+	server     *ec.PublicKey
+	walletDir  string
+	paymentDir string
+	directDir  string
 }
 
 func newRealBRC121Node(t *testing.T) *realBRC121Node {
@@ -64,14 +67,15 @@ func newRealBRC121Node(t *testing.T) *realBRC121Node {
 	})
 	broadcaster := txrelay.NewBroadcaster(txrelay.NewMempool(), client, slog.Default())
 	key, _ := ec.NewPrivateKey()
-	nw, err := anvilwallet.New(key.Wif(), t.TempDir(), hs, ps, broadcaster, client, slog.Default())
+	walletDir, paymentDir := t.TempDir(), t.TempDir()
+	nw, err := anvilwallet.New(key.Wif(), walletDir, hs, ps, broadcaster, client, slog.Default())
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(nw.Close)
 	pg := NewPaymentGate(PaymentGateConfig{PriceSats: 100, PayeeScriptHex: testPayeeScript(t),
 		ARCClient: client, HeaderTip: hs.Tip})
-	if err := pg.enableBRC121(nw.Wallet(), spv.NewValidator(hs), t.TempDir(), slog.Default()); err != nil {
+	if err := pg.enableBRC121(nw.Wallet(), spv.NewValidator(hs), paymentDir, slog.Default()); err != nil {
 		t.Fatal(err)
 	}
 	pg.brc121.submit = func(ctx context.Context, p *brc121Payment, sweep bool) (*txrelay.ARCResponse, error) {
@@ -82,7 +86,10 @@ func newRealBRC121Node(t *testing.T) *realBRC121Node {
 	if err != nil || !server.IsEqual(key.PubKey()) {
 		t.Fatalf("x-bsv-server must be the node wallet's identity key, got %q (%v)", pg.brc121.server, err)
 	}
-	return &realBRC121Node{pg: pg, nw: nw, arc: arc, payer: payer, server: server}
+	return &realBRC121Node{
+		pg: pg, nw: nw, arc: arc, payer: payer, server: server,
+		walletDir: walletDir, paymentDir: paymentDir,
+	}
 }
 
 func (n *realBRC121Node) serve(h map[string]string) *httptest.ResponseRecorder {
@@ -98,7 +105,7 @@ func (n *realBRC121Node) serve(h map[string]string) *httptest.ResponseRecorder {
 // spendable lists the change basket's outputs paying txid.
 func (n *realBRC121Node) spendable(t *testing.T, txid string) []sdk.Output {
 	t.Helper()
-	res, err := n.nw.Wallet().ListOutputs(context.Background(), sdk.ListOutputsArgs{Basket: "default"}, "anvil")
+	res, err := n.nw.Wallet().ListOutputs(context.Background(), sdk.ListOutputsArgs{Basket: anvilwallet.EarningsBasket}, "earnings-test")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,10 +134,11 @@ func TestBRC121RealWalletRecordsSpendablePayment(t *testing.T) {
 	if err := p.readBRC121BEEF(h[headerBRC121Beef], 100); err != nil {
 		t.Fatal(err)
 	}
+	assertPaymentHasOneP2PKHOutput(t, p.tx)
 	txid := p.txid.String()
 	outs := n.spendable(t, txid)
 	if len(outs) != 1 || !outs[0].Spendable || outs[0].Satoshis != 100 || outs[0].Outpoint.Index != 0 {
-		t.Fatalf("want the 100-sat output listed spendable in the change basket, got %+v", outs)
+		t.Fatalf("want the 100-sat output isolated in the earnings basket, got %+v", outs)
 	}
 
 	// The wallet's background broadcaster takes the transaction to BroadcastRaw,
@@ -155,37 +163,49 @@ func TestBRC121RealWalletRecordsSpendablePayment(t *testing.T) {
 		t.Fatalf("the payment status did not reach broadcasted: %q", status)
 	}
 
-	// Spend it: the wallet funds a 50-sat output from its change basket,
-	// whose only output is the payment, and signs.
+	// An ordinary action cannot fund itself from the earnings basket.
 	dest, _ := ec.NewPrivateKey()
 	addr, _ := bsvscript.NewAddressFromPublicKey(dest.PubKey(), true)
 	lock, _ := p2pkh.Lock(addr)
 	noSend, noRandom := true, false
-	res, err := n.nw.Wallet().CreateAction(context.Background(), sdk.CreateActionArgs{
-		Description: "spend a payment",
-		Outputs:     []sdk.CreateActionOutput{{LockingScript: *lock, Satoshis: 50, OutputDescription: "spent payment"}},
+	_, err := n.nw.Wallet().CreateAction(context.Background(), sdk.CreateActionArgs{
+		Description: "ordinary action",
+		Outputs:     []sdk.CreateActionOutput{{LockingScript: *lock, Satoshis: 50, OutputDescription: "ordinary output"}},
 		Options:     &sdk.CreateActionOptions{NoSend: &noSend, RandomizeOutputs: &noRandom},
-	}, "anvil")
+	}, "ordinary-action")
+	if err == nil {
+		t.Fatal("ordinary action spent an isolated earnings payment")
+	}
+
+	// Explicit withdrawal spends that one earnings output, and its unlocking
+	// script verifies against the exact payment output.
+	withdrawn, err := n.nw.Withdraw(context.Background(), anvilwallet.WithdrawRequest{Address: addr.AddressString})
 	if err != nil {
-		t.Fatalf("the wallet could not spend the payment: %v", err)
+		t.Fatalf("withdraw isolated earnings payment: %v", err)
 	}
-	spend, err := transaction.NewTransactionFromBEEF(res.Tx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	spent := false
-	for i, in := range spend.Inputs {
-		if in.SourceTXID.String() != txid {
-			continue
-		}
-		spent = true
-		if err := runNonceScripts(spend, i, p.tx.Outputs[in.SourceTxOutIndex]); err != nil {
-			t.Fatalf("the wallet's spend of the payment does not verify: %v", err)
+	n.arc.mu.Lock()
+	bodies := append([][]byte(nil), n.arc.bodies...)
+	n.arc.mu.Unlock()
+	var spend *transaction.Transaction
+	for _, raw := range bodies {
+		candidate, parseErr := transaction.NewTransactionFromBytes(raw)
+		if parseErr == nil && candidate.TxID().String() == withdrawn.TxID {
+			spend = candidate
+			break
 		}
 	}
-	if !spent {
-		t.Fatalf("the spend does not take the payment as an input")
+	if spend == nil || len(spend.Inputs) != 1 || spend.Inputs[0].SourceTXID == nil ||
+		spend.Inputs[0].SourceTXID.String() != txid || spend.Inputs[0].SourceTxOutIndex != p.vout {
+		t.Fatalf("withdrawal does not take only payment %s:%d", txid, p.vout)
 	}
+	if len(spend.Outputs) != 1 || spend.Outputs[0].LockingScript == nil || !spend.Outputs[0].LockingScript.IsP2PKH() {
+		t.Fatalf("withdrawal carries change, a marker, or a non-P2PKH output: %+v", spend.Outputs)
+	}
+	if err := runNonceScripts(spend, 0, p.tx.Outputs[p.vout]); err != nil {
+		t.Fatalf("withdrawal unlocking script does not verify against payment output: %v", err)
+	}
+	assertTreeOmitsPublicKey(t, n.paymentDir, n.payer.identity.PubKey())
+	assertTreeOmitsPublicKey(t, n.walletDir, n.payer.identity.PubKey())
 
 	// Presented again to a fresh replay record, as after a restart, the
 	// payment is refused by the wallet's own record, before ARC.

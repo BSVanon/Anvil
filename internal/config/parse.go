@@ -299,10 +299,11 @@ func invalidOverlayWarning(overlay []byte, err error) string {
 
 func defaultConfig() *Config {
 	return &Config{
-		Node: NodeConfig{Name: "anvil", DataDir: "/var/lib/anvil", Listen: "0.0.0.0:8333", APIListen: "0.0.0.0:9333"},
-		Mesh: defaultMeshConfig(),
-		BSV:  BSVConfig{DefaultSeeds: true, DialTimeout: "10s", ReadTimeout: "30s", LargeTxReadTimeout: "120s", WriteTimeout: "10s", HeaderPeerTimeout: "15s", HeaderSyncIntervalSecs: 30, HeaderStaleAfterSecs: defaultHeaderStaleAfterSecs, HeaderRulesEnforce: true},
-		ARC:  ARCConfig{Enabled: true, URL: defaultARCURL, TAALURL: defaultTAALURL},
+		Node:    NodeConfig{Name: "anvil", DataDir: "/var/lib/anvil", Listen: "0.0.0.0:8333", APIListen: "0.0.0.0:9333"},
+		Payment: PaymentConfig{LegacyFixedPayee: true},
+		Mesh:    defaultMeshConfig(),
+		BSV:     BSVConfig{DefaultSeeds: true, DialTimeout: "10s", ReadTimeout: "30s", LargeTxReadTimeout: "120s", WriteTimeout: "10s", HeaderPeerTimeout: "15s", HeaderSyncIntervalSecs: 30, HeaderStaleAfterSecs: defaultHeaderStaleAfterSecs, HeaderRulesEnforce: true},
+		ARC:     ARCConfig{Enabled: true, URL: defaultARCURL, TAALURL: defaultTAALURL},
 		// JungleBus is backwards-compatibility-only as of v3.0.0. The bespoke
 		// SHIP/SLAP discovery + on-chain publish paths it powered have been
 		// retired in favor of canonical BRC-88 SHIP/SLAP via go-sdk's LookupResolver

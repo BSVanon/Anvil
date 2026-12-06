@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +12,7 @@ import (
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/relay"
+	anvilwallet "github.com/BSVanon/Anvil/internal/wallet"
 	authhttp "github.com/bsv-blockchain/go-sdk/auth/clients/authhttp"
 	"github.com/bsv-blockchain/go-sdk/wallet"
 )
@@ -23,13 +23,20 @@ func TestRelayAllowanceFallsBackToBRC105AndPaidAttemptSkipsAllowance(t *testing.
 	nodeWallet := wallet.NewTestWallet(t, serverKey)
 	var internalized atomic.Int32
 	nodeWallet.OnInternalizeAction().
-		Expect(func(_ context.Context, _ wallet.InternalizeActionArgs, _ string) { internalized.Add(1) }).
+		Expect(func(_ context.Context, args wallet.InternalizeActionArgs, _ string) {
+			internalized.Add(1)
+			if len(args.Outputs) != 1 || args.Outputs[0].Protocol != wallet.InternalizeProtocolBasketInsertion ||
+				args.Outputs[0].InsertionRemittance == nil || args.Outputs[0].InsertionRemittance.Basket != anvilwallet.EarningsBasket {
+				t.Errorf("relay payment was not inserted into earnings: %+v", args.Outputs)
+			}
+		}).
 		ReturnSuccess(&wallet.InternalizeActionResult{Accepted: true})
 
-	srv := NewServer(ServerConfig{
-		Wallet: nodeWallet, IdentityPub: serverIdentity, DataDir: t.TempDir(),
+	dataDir := t.TempDir()
+	srv := NewServer(withEarnings(t, ServerConfig{
+		Wallet: nodeWallet, IdentityPub: serverIdentity, DataDir: dataDir,
 		PayeeScriptHex: testPayeeScript(t), EndpointPrices: map[string]int{"/relay/q": 7},
-	})
+	}))
 	t.Cleanup(srv.Close)
 	srv.SetRelay(relay.New(relay.Options{
 		PriceSats: 7, MaxBodyBytes: 1 << 20, PerOwnerPerMinute: 3, MaxInFlight: 4,
@@ -38,15 +45,12 @@ func TestRelayAllowanceFallsBackToBRC105AndPaidAttemptSkipsAllowance(t *testing.
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
 
-	payer := newBRC121Payer()
-	payee, _, _ := newKeyWallet(t)
-	headers := payer.pay(t, payee.PubKey(), 7, time.Now(), brc121Pay{})
-	atomicBEEF, err := base64.StdEncoding.DecodeString(headers[headerBRC121Beef])
+	owner := wallet.NewTestWalletForRandomKey(t)
+	ownerIdentity, err := owner.GetPublicKey(t.Context(), wallet.GetPublicKeyArgs{IdentityKey: true}, "relay-privacy")
 	if err != nil {
 		t.Fatal(err)
 	}
-	owner := wallet.NewTestWalletForRandomKey(t)
-	owner.OnCreateAction().ReturnSuccess(&wallet.CreateActionResult{Tx: atomicBEEF})
+	brc105PayRequestedOutput(t, owner)
 	capture := &brc105CaptureTransport{base: http.DefaultTransport}
 	client := authhttp.New(owner, authhttp.WithHttpClient(&http.Client{Transport: capture}), authhttp.WithoutLogging())
 	payload, _ := json.Marshal(relayRequest{
@@ -78,6 +82,16 @@ func TestRelayAllowanceFallsBackToBRC105AndPaidAttemptSkipsAllowance(t *testing.
 	if internalized.Load() != 1 || stub.count() != 2 {
 		t.Fatalf("internalized=%d destination calls=%d", internalized.Load(), stub.count())
 	}
+	paidEnvelope, err := parseBRC105Payment(capture.payment())
+	if err != nil {
+		t.Fatal(err)
+	}
+	paidPayment, err := parseBRC121BEEF(paidEnvelope.Transaction)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertPaymentHasOneP2PKHOutput(t, paidPayment.Tx)
+	assertTreeOmitsPublicKey(t, dataDir, ownerIdentity.PublicKey)
 	limited := call()
 	if limited.StatusCode != http.StatusTooManyRequests || stub.count() != 2 || internalized.Load() != 1 {
 		t.Fatalf("paid retry skipped owner rate: status=%d internalized=%d destination calls=%d", limited.StatusCode, internalized.Load(), stub.count())
@@ -112,14 +126,14 @@ func TestRelayInvalidPaymentReleasesReservedHostSlot(t *testing.T) {
 	_, serverIdentity, base := newKeyWallet(t)
 	node := &brc105ScriptedWallet{Interface: base, settle: func(call int, _ wallet.InternalizeActionArgs) (*wallet.InternalizeActionResult, error) {
 		if call == 1 {
-			return nil, errors.New("injected payment refusal")
+			return brc105RefusedInsertion()
 		}
 		return &wallet.InternalizeActionResult{Accepted: true}, nil
 	}}
-	srv := NewServer(ServerConfig{
+	srv := NewServer(withEarnings(t, ServerConfig{
 		Wallet: node, IdentityPub: serverIdentity, DataDir: t.TempDir(),
 		PayeeScriptHex: testPayeeScript(t), EndpointPrices: map[string]int{"/relay/q": 7},
-	})
+	}))
 	t.Cleanup(srv.Close)
 	now := time.Unix(1_800_000_000, 0)
 	srv.SetRelay(relay.New(relay.Options{
@@ -131,7 +145,7 @@ func TestRelayInvalidPaymentReleasesReservedHostSlot(t *testing.T) {
 	t.Cleanup(ts.Close)
 
 	clientWallet := wallet.NewTestWalletForRandomKey(t)
-	clientWallet.OnCreateAction().ReturnSuccess(&wallet.CreateActionResult{Tx: brc105AtomicPayment(t, 7)})
+	brc105PayRequestedOutput(t, clientWallet)
 	client := authhttp.New(clientWallet, authhttp.WithoutLogging())
 	payload, _ := json.Marshal(relayRequest{
 		To: relayTestDestination, ContentType: "text/plain", Body: base64.StdEncoding.EncodeToString([]byte("body")),

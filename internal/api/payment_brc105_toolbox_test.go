@@ -11,7 +11,9 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
+	anvilwallet "github.com/BSVanon/Anvil/internal/wallet"
 	"github.com/bsv-blockchain/go-bsv-middleware/pkg/middleware"
 	"github.com/bsv-blockchain/go-sdk/auth"
 	authhttp "github.com/bsv-blockchain/go-sdk/auth/clients/authhttp"
@@ -90,7 +92,14 @@ func newBRC105ToolboxWallet(t *testing.T, root *ec.PrivateKey) *toolwallet.Walle
 		provider.Stop(t.Context())
 		t.Fatal(err)
 	}
-	t.Cleanup(node.Close)
+	// The wallet's Close does not stop a provider handed to it directly, so
+	// the provider is stopped after it, waiting for its background broadcaster.
+	t.Cleanup(func() {
+		node.Close()
+		stopCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		provider.Stop(stopCtx)
+	})
 	return node
 }
 
@@ -183,6 +192,22 @@ func TestBRC105RealToolboxWalletProvesPaymentOutput(t *testing.T) {
 			}
 			if runs.Load() != wantRuns {
 				t.Fatalf("handler runs = %d, want %d", runs.Load(), wantRuns)
+			}
+			if tc.wantCode == http.StatusOK {
+				listed, err := node.ListOutputs(t.Context(), wallet.ListOutputsArgs{Basket: anvilwallet.EarningsBasket}, "earnings-test")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if listed.TotalOutputs != 1 || len(listed.Outputs) != 1 {
+					t.Fatalf("earnings outputs = %+v, want one", listed)
+				}
+				spendable, err := node.ListOutputs(t.Context(), wallet.ListOutputsArgs{Basket: "default"}, "earnings-test")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if spendable.TotalOutputs != 0 {
+					t.Fatalf("default outputs = %d, received payment escaped earnings", spendable.TotalOutputs)
+				}
 			}
 		})
 	}
