@@ -202,6 +202,13 @@ for more than 145 blocks after acceptance can pay once more once its record
 is forgotten, which can be as soon as 290 blocks after acceptance.
 BRC-121 is unchanged: its durable records are the node wallet and its journal.
 
+Known limit of the fixed-address (legacy) payment record: its record is pruned 24
+hours after its expiry unless the node had marked it accepted. A stop of the node
+between the broadcaster's acceptance and that mark leaves it unmarked, so a coin
+of that payment that is mined after the 24 hours is credited to the bond or
+default pot instead of earnings. The sats stay in the node wallet; only the pot
+is wrong.
+
 Known limit: a direct payment is not bound to the request it pays for, so
 it pays for whoever presents it first. Someone who sees a payer's
 transaction, for example while the payer waits to retry it after
@@ -419,6 +426,21 @@ is released. A payment whose insertion is left uncertain (503
 `ERR_PAYMENT_OUTCOME_UNCERTAIN`, `Retry-After`) is kept by the node, which
 retries it itself at each scan tick and at the next start; the payer may also
 retry the same transaction, and a retry adds no second record.
+
+A prefix journal that cannot be saved is handled so that nothing is lost twice.
+If the release of a claim cannot be written (`ERR_PAYMENT_RECORDING`), the node
+retries the write before its next journal write; if it stops first, the release
+is lost, and after the restart the claim stays used until the prefix expires (15
+minutes). The payer then presents a new payment against a new challenge. A
+journal that is damaged at start (a changed checksum, or a final record cut
+short) turns BRC-105 off with a warning: no challenge is issued and the wallet
+is not asked to take a payment. A failed compaction of the journal is logged and
+retried at the next sweep tick; it does not stop paid requests.
+
+Deliberate divergence from the BRC-105 text: an invalid submitted payment is
+answered 400, as the TypeScript reference middleware does, where the text says
+402. A stock client that receives a 402 pays again automatically; with a 400 it
+does not.
 
 Stable BRC-105 refusal codes are `ERR_BRC105_UNAVAILABLE` when the durable or
 wallet-backed path is off, `ERR_MALFORMED_PAYMENT` for an invalid JSON payment,
