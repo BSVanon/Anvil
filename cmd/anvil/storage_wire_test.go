@@ -3,6 +3,7 @@ package main
 import (
 	"testing"
 
+	"github.com/BSVanon/Anvil/internal/api"
 	"github.com/BSVanon/Anvil/internal/storage"
 )
 
@@ -24,6 +25,17 @@ func TestEndpointPricesWithStorageListsPaidRoutesAtFloor(t *testing.T) {
 	}
 	if _, listed := own["/upload"]; listed {
 		t.Fatal("the operator's own map was changed")
+	}
+	// The listed routes are the ones the x402 catalog classes as handler-priced
+	// (the price it lists is a minimum, not a fixed price), and no others.
+	handlerPriced := api.HandlerPricedPaths()
+	if len(handlerPriced) != len(priced)-len(own) {
+		t.Fatalf("handler-priced paths %v, want one per storage entry in %v", handlerPriced, priced)
+	}
+	for _, path := range handlerPriced {
+		if priced[path] != floor {
+			t.Fatalf("%s = %d, want the floor %d as the handler-priced minimum", path, priced[path], floor)
+		}
 	}
 	for name, opts := range map[string]storage.Options{
 		"storage off":    {Enabled: false, PricePerGBMonthSats: 100000},

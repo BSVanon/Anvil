@@ -5,6 +5,7 @@ import (
 	"math"
 	"strings"
 
+	"github.com/BSVanon/Anvil/internal/api"
 	"github.com/BSVanon/Anvil/internal/storage"
 )
 
@@ -28,15 +29,19 @@ func (rt *nodeRuntime) openStorage() (*storage.Store, storage.Options) {
 	return store, opts
 }
 
-// endpointPricesWithStorage lists POST /upload and POST /renew among the
-// payment gate's endpoint prices when storage is on and
-// storage.price_per_gb_month_sats is above 0, so the gate exists on a node
-// whose other routes are free. Each is listed at the advert floor, the least
-// a customer upload or renewal costs; the handlers price every request from
-// its size and retention above that (internal/api/storage_paid.go). A price
+// endpointPricesWithStorage lists the handler-priced storage routes (POST
+// /upload and POST /renew, api.HandlerPricedPaths) among the payment gate's
+// endpoint prices when storage is on and storage.price_per_gb_month_sats is
+// above 0, so the gate exists on a node whose other routes are free. Each is
+// listed at the advert floor, the least a customer upload or renewal costs,
+// and the x402 catalog shows it as a minimum; the handlers price every
+// request from its size and retention above that
+// (internal/api/storage_paid.go), so an operator's own endpoint price for
+// these routes is not what they charge and is replaced by the floor. A price
 // of 0 is the operator's subsidy and lists nothing. prices is left as it is.
 func endpointPricesWithStorage(prices map[string]int, opts storage.Options, publicURL string) map[string]int {
-	out := make(map[string]int, len(prices)+2)
+	handlerPriced := api.HandlerPricedPaths()
+	out := make(map[string]int, len(prices)+len(handlerPriced))
 	for path, price := range prices {
 		out[path] = price
 	}
@@ -47,6 +52,8 @@ func endpointPricesWithStorage(prices map[string]int, opts storage.Options, publ
 	if floor > math.MaxInt32 {
 		floor = math.MaxInt32
 	}
-	out["/upload"], out["/renew"] = int(floor), int(floor)
+	for _, path := range handlerPriced {
+		out[path] = int(floor)
+	}
 	return out
 }

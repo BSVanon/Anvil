@@ -1,6 +1,7 @@
 package api
 
 import (
+	"sort"
 	"strings"
 	"sync"
 )
@@ -59,15 +60,33 @@ func RegisterPaidEndpoint(e PaidEndpoint) {
 // (topic monetization), so the listed price is only the node's own price.
 var perTopicPricedPaths = map[string]bool{"/data": true, "/data/subscribe": true}
 
+// handlerPricedPaths are routes whose handler prices each request itself (the
+// storage upload and renewal, from the file's size and retention). The gate's
+// entry for each is the least a request costs, set by the node at startup, so
+// the catalog lists that price as a minimum, not as a fixed price.
+var handlerPricedPaths = map[string]bool{"/upload": true, "/renew": true}
+
+// HandlerPricedPaths lists the handler-priced routes in path order, for the
+// startup code that sets each one's minimum in the gate.
+func HandlerPricedPaths() []string {
+	out := make([]string, 0, len(handlerPricedPaths))
+	for path := range handlerPricedPaths {
+		out = append(out, path)
+	}
+	sort.Strings(out)
+	return out
+}
+
 // priceMayVary reports whether the price listed for a route can differ from
 // what the gate charges a request: a templated path (an operator may price a
-// concrete path) or a per-topic priced route.
+// concrete path), a per-topic priced route, or a handler-priced route.
 func priceMayVary(path string) bool {
-	return strings.Contains(path, "{") || perTopicPricedPaths[path]
+	return strings.Contains(path, "{") || perTopicPricedPaths[path] || handlerPricedPaths[path]
 }
 
 // annotatePriceVariation marks entries whose price can vary with price_varies
-// and a note, keeping a note the entry already has.
+// and a note, keeping a note the entry already has. A handler-priced route is
+// also marked price_is_minimum.
 func annotatePriceVariation(entries []map[string]interface{}) {
 	for _, entry := range entries {
 		path, _ := entry["path"].(string)
@@ -75,6 +94,13 @@ func annotatePriceVariation(entries []map[string]interface{}) {
 			continue
 		}
 		entry["price_varies"] = true
+		if handlerPricedPaths[path] {
+			entry["price_is_minimum"] = true
+			if _, ok := entry["note"]; !ok {
+				entry["note"] = "handler-priced: the listed price is the least a request costs; the handler prices each request"
+			}
+			continue
+		}
 		if _, ok := entry["note"]; !ok {
 			entry["note"] = "price may vary: listed price is the node's price for this route; a concrete path or topic can be priced differently"
 		}
