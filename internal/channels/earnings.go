@@ -61,6 +61,17 @@ func nodeOutputIndex(record *Record, tx *transaction.Transaction) (uint32, bool,
 	return 0, false, nil
 }
 
+// closePaysNode reports whether the stored close has a node output at all; a
+// return (CH2-E) has none.
+func closePaysNode(record *Record) (bool, error) {
+	tx, err := transaction.NewTransactionFromHex(record.CloseTx)
+	if err != nil {
+		return false, err
+	}
+	_, ok, err := nodeOutputIndex(record, tx)
+	return ok, err
+}
+
 // InternalizeClose inserts the close's node output once. It is refused, with
 // no error, when the earnings basket already holds that outpoint, so a retry
 // after a lost answer (the record's EarningsInserted flag not yet stored)

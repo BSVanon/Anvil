@@ -263,9 +263,11 @@ func (sch *Scheduler) alarm(record *Record, tip uint32) {
 // whether the output is in the pot with the flag stored.
 func (sch *Scheduler) insertEarnings(ctx context.Context, record *Record) bool {
 	if sch.earnings == nil {
-		return false
-	}
-	if err := sch.earnings.InternalizeClose(ctx, record); err != nil {
+		// Without a pot, only a return (no node output, CH2-E) is settled.
+		if paysNode, err := closePaysNode(record); err != nil || paysNode {
+			return false
+		}
+	} else if err := sch.earnings.InternalizeClose(ctx, record); err != nil {
 		sch.logger.Warn("channel close output not yet in earnings; retrying", "channel", record.ChannelID, "error", err)
 		return false
 	}

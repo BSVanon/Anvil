@@ -21,6 +21,7 @@ type channelCloseRequest struct {
 	ChannelID string `json:"channelId"`
 	Seq       uint64 `json:"seq"`
 	CloseSig  string `json:"closeSig"`
+	ReturnSig string `json:"returnSig,omitempty"` // CH2-E: the payer's signature over the zero-amount split
 }
 
 type channelCloseResponse struct {
@@ -49,7 +50,7 @@ func (s *Server) handleChannelClose(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	record, err := s.channelService().CooperativeClose(r.Context(), channels.CloseRequest{
-		ChannelID: request.ChannelID, Seq: request.Seq, CloseSig: request.CloseSig,
+		ChannelID: request.ChannelID, Seq: request.Seq, CloseSig: request.CloseSig, ReturnSig: request.ReturnSig,
 	}, caller)
 	if err != nil {
 		var staleErr *channels.StaleError

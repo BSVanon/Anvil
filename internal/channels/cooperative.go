@@ -26,6 +26,7 @@ type CloseRequest struct {
 	ChannelID string
 	Seq       uint64
 	CloseSig  string // lowercase hex, strict DER, low S, no sighash byte
+	ReturnSig string // optional (CH2-E): lowercase hex ALL|FORKID signature over the zero-amount split
 }
 
 // CloseSigningBytes is the RFC 8785 (JCS) serialisation of
@@ -44,7 +45,7 @@ func CloseSigningBytes(channelID string, seq uint64) []byte {
 // nothing-to-close. A closing or closed channel answers its stored close
 // again. A fresh close is broadcast through the scheduler before it returns.
 func (s *Service) CooperativeClose(ctx context.Context, request CloseRequest, payerIdentity string) (*Record, error) {
-	sig, err := validateCloseShape(request)
+	sig, returnSig, err := validateCloseShape(request)
 	if err != nil {
 		return nil, coded(CodeMalformed, err)
 	}
@@ -72,12 +73,22 @@ func (s *Service) CooperativeClose(ctx context.Context, request CloseRequest, pa
 		lock.Unlock()
 		return nil, stale(record)
 	}
-	wasActive := record.State == StateActive
-	if record.State != StateClosing && record.State != StateClosed && record.LastSequence == 0 {
-		lock.Unlock()
-		return nil, coded(CodeNothingToClose, errors.New("no accepted update"))
+	if returnSig != nil {
+		if _, err := verifyReturnSig(record, returnSig); err != nil {
+			lock.Unlock()
+			return nil, err
+		}
 	}
-	record, err = s.prepareCloseLocked(ctx, request.ChannelID, nil)
+	var build closeBuilder // nil: the latest split (§7.2)
+	switch {
+	case returnSig != nil && returnAllowed(record):
+		build = s.returnBuilder(returnSig)
+	case record.State != StateClosing && record.State != StateClosed && record.LastSequence == 0:
+		lock.Unlock()
+		return nil, coded(CodeNothingToClose, errors.New("no accepted update and no return"))
+	}
+	wasActive := record.State == StateActive
+	record, err = s.prepareCloseLocked(ctx, request.ChannelID, build)
 	lock.Unlock()
 	if err != nil {
 		return nil, err
@@ -88,24 +99,38 @@ func (s *Service) CooperativeClose(ctx context.Context, request CloseRequest, pa
 	return record, nil
 }
 
-func validateCloseShape(request CloseRequest) ([]byte, error) {
+// validateCloseShape decodes the request's signatures; returnSig is nil when
+// the request carries none.
+func validateCloseShape(request CloseRequest) (sig, returnSig []byte, err error) {
 	if len(request.ChannelID) != 64 || request.ChannelID != lowerHex(request.ChannelID) {
-		return nil, errors.New("channelId must be 64 lowercase hex characters")
+		return nil, nil, errors.New("channelId must be 64 lowercase hex characters")
 	}
 	if _, err := hex.DecodeString(request.ChannelID); err != nil {
-		return nil, errors.New("channelId must be hex")
+		return nil, nil, errors.New("channelId must be hex")
 	}
 	if request.Seq > maxJCSInteger {
-		return nil, errors.New("seq is above the JCS integer range")
+		return nil, nil, errors.New("seq is above the JCS integer range")
 	}
-	if request.CloseSig == "" || request.CloseSig != lowerHex(request.CloseSig) {
-		return nil, errors.New("closeSig must be lowercase hex")
+	if sig, err = decodeLowerHex(request.CloseSig); err != nil {
+		return nil, nil, fmt.Errorf("closeSig %w", err)
 	}
-	sig, err := hex.DecodeString(request.CloseSig)
+	if request.ReturnSig != "" {
+		if returnSig, err = decodeLowerHex(request.ReturnSig); err != nil {
+			return nil, nil, fmt.Errorf("returnSig %w", err)
+		}
+	}
+	return sig, returnSig, nil
+}
+
+func decodeLowerHex(value string) ([]byte, error) {
+	if value == "" || value != lowerHex(value) {
+		return nil, errors.New("must be lowercase hex")
+	}
+	raw, err := hex.DecodeString(value)
 	if err != nil {
-		return nil, errors.New("closeSig must be hex")
+		return nil, errors.New("must be hex")
 	}
-	return sig, nil
+	return raw, nil
 }
 
 // settleNow runs the scheduler's close path on a just-prepared close, so the

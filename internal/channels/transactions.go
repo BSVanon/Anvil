@@ -75,6 +75,22 @@ func BuildSplit(depositTxID string, depositVout uint32, value, fee, amount uint6
 	return tx, nil
 }
 
+// BuildReturn is the §4.4 split for node amount 0 (CH2-E, draft open
+// question 2): the same final version-1 spend of the deposit, with one output,
+// the payer's V − F. BuildSplit refuses amount 0 on purpose; a return is
+// built only here.
+func BuildReturn(depositTxID string, depositVout uint32, value, fee uint64, channelScript, payerScript *script.Script) (*transaction.Transaction, error) {
+	if value > MaxSatoshis || fee >= value || channelScript == nil || payerScript == nil {
+		return nil, fmt.Errorf("invalid return terms")
+	}
+	tx, err := channelSpend(depositTxID, depositVout, value, channelScript, FinalSequence, 0)
+	if err != nil {
+		return nil, err
+	}
+	tx.AddOutput(&transaction.TransactionOutput{Satoshis: value - fee, LockingScript: payerScript})
+	return tx, nil
+}
+
 func BuildClose(split *transaction.Transaction, payerSig, nodeSig []byte) (*transaction.Transaction, error) {
 	if split == nil || split.Version != TransactionVersion || split.LockTime != 0 || len(split.Inputs) != 1 || split.Inputs[0].SequenceNumber != FinalSequence {
 		return nil, fmt.Errorf("close requires a final version-1 split")
