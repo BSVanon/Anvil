@@ -131,13 +131,17 @@ func TestStorageAdvertRenewalAndRevocationCarryTheNodeLabel(t *testing.T) {
 	}
 	for _, description := range []string{"UHRP content availability advertisement", "Renew UHRP content availability advertisement", "Revoke UHRP content availability advertisement"} {
 		rows, err := nw.provider.TransactionEntity().Read().DescriptionContains().Equals(description).Find(ctx)
-		if err != nil || len(rows) == 0 {
-			t.Fatalf("%q action rows = %+v error=%v", description, rows, err)
+		if err != nil {
+			t.Fatal(err)
 		}
+		exact := 0
 		for _, row := range rows {
+			// Only a row whose description is exactly the one named counts: a
+			// longer description that merely contains it proves nothing.
 			if row.Description != description {
 				continue
 			}
+			exact++
 			carries := false
 			for _, label := range row.Labels {
 				carries = carries || label == nodeaction.Label
@@ -145,6 +149,9 @@ func TestStorageAdvertRenewalAndRevocationCarryTheNodeLabel(t *testing.T) {
 			if !carries {
 				t.Fatalf("%q action labels = %v, want the node label", description, row.Labels)
 			}
+		}
+		if exact == 0 {
+			t.Fatalf("%q: no action row has exactly this description (%d rows)", description, len(rows))
 		}
 	}
 }
