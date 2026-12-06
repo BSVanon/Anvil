@@ -43,8 +43,22 @@ func (s *brc105PrefixStore) compactStale() error {
 		return nil
 	}
 	if err := s.compactLocked(now); err != nil {
-		s.unavailable = true
+		// Never makes the store unavailable: the journal is unchanged, so the
+		// next tick retries and paid requests are still served meanwhile.
+		if s.log != nil {
+			s.log.Warn("BRC-105 prefix journal compaction failed; it is retried on the next tick", "error", err)
+		}
 		return fmt.Errorf("compact BRC-105 prefix store: %w", err)
+	}
+	return nil
+}
+
+// ready reports whether the store can take writes, without writing anything.
+func (s *brc105PrefixStore) ready() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.unavailable || s.file == nil {
+		return errBRC105PrefixUnavailable
 	}
 	return nil
 }
