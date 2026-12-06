@@ -62,7 +62,7 @@ func (s *Service) AcceptPaidUpdate(ctx context.Context, update Update) (*Record,
 		return nil, 0, coded(CodeNotCredited, errors.New("deposit proof left the node header chain"))
 	}
 	debit := update.Amount - record.LastAmount
-	next, err := s.store.Update(update.ChannelID, func(next *Record) error {
+	next, err := s.store.UpdateFrom(update.ChannelID, record, func(next *Record) error {
 		if err := s.checkUpdateAmounts(next, update); err != nil {
 			return err
 		}

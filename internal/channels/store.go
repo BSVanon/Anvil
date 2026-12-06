@@ -21,6 +21,7 @@ type Store struct {
 	logger       *slog.Logger
 	writeFailure func() error
 	syncFailure  func() error
+	readHook     func() // test hook: called before each payload file read
 }
 
 // poisonKind says which durable step left a channel's state uncertain. After a
@@ -294,30 +295,7 @@ func (s *Store) Insert(record *Record) error {
 }
 
 func (s *Store) Update(channelID string, change func(*Record) error) (*Record, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if _, unavailable := s.poisoned[channelID]; unavailable {
-		return nil, coded(CodeUnavailable, errors.New("channel durability is uncertain until restart"))
-	}
-	current, ok := s.records[channelID]
-	if !ok {
-		return nil, coded(CodeUnknownChannel, errors.New("channel not found"))
-	}
-	next := cloneRecord(current)
-	if err := s.loadBEEFs(next); err != nil {
-		return nil, s.poisonLocked(channelID, poisonWrite, err)
-	}
-	if err := change(next); err != nil {
-		return nil, err
-	}
-	if err := validateRecord(next); err != nil {
-		return nil, err
-	}
-	if err := s.writeLocked(next); err != nil {
-		return nil, s.poisonLocked(channelID, poisonWrite, err)
-	}
-	s.records[channelID] = stripped(next)
-	return next, nil
+	return s.UpdateFrom(channelID, nil, change)
 }
 
 func (s *Store) writeLocked(record *Record) error {

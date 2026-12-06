@@ -131,6 +131,7 @@ type Record struct {
 	depositOnDisk      bool
 	confirmationOnDisk bool
 	closeOnDisk        bool
+	payloadGen         uint64 // bumped by every stored update; lets a reader prove its copy is current
 }
 
 func cloneRecord(r *Record) *Record {
@@ -140,6 +141,6 @@ func cloneRecord(r *Record) *Record {
 	raw, _ := json.Marshal(r)
 	var out Record
 	_ = json.Unmarshal(raw, &out)
-	out.depositOnDisk, out.confirmationOnDisk, out.closeOnDisk = r.depositOnDisk, r.confirmationOnDisk, r.closeOnDisk
+	out.depositOnDisk, out.confirmationOnDisk, out.closeOnDisk, out.payloadGen = r.depositOnDisk, r.confirmationOnDisk, r.closeOnDisk, r.payloadGen
 	return &out
 }
