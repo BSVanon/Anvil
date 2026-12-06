@@ -412,7 +412,7 @@ Refusals are fixed codes that never echo the destination:
 | 429 | `ERR_RELAY_RATE_LIMITED` | the identity reached `relay.per_owner_per_minute`; see `Retry-After` |
 | 429 | `ERR_RELAY_HOST_BUSY` | the destination host and port reached `relay.per_host_per_minute`; see `Retry-After` |
 | 402 | `ERR_PAYMENT_REQUIRED` | a free hourly address, identity or node allowance is spent; the BRC-105 headers offer one attempt for `relay.price_sats` |
-| 429 | `ERR_RELAY_ALLOWANCE_SPENT` | a free hourly allowance is spent but the node cannot issue a durable BRC-105 offer; see `Retry-After` |
+| 429 | `ERR_RELAY_ALLOWANCE_SPENT` | a free hourly allowance is spent but the node cannot offer payment at the relay price; see `Retry-After` |
 | 503 | `ERR_RELAY_PAYMENT_UNAVAILABLE` | a paid relay request reached a node whose relay and payment-gate prices are inconsistent |
 | 502 | `ERR_RELAY_REDIRECT` | the destination answered with a redirect, which is not followed |
 | 502 | `ERR_RELAY_RESPONSE_TOO_LARGE` | the destination's answer body exceeds 64 KiB or its passed-through answer headers exceed 8 KiB |
