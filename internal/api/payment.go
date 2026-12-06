@@ -43,8 +43,10 @@ type X402Receipt struct {
 	Satoshis     int               `json:"satoshis"`
 	Timestamp    int64             `json:"timestamp"`
 	outputs      map[string]uint64 // what the payment paid, never sent (paid_outputs_context.go)
+	indexed      []verifiedOutput  // the same outputs with transaction indexes, never sent
 	totals       map[string]uint64 // the sum paid to each script, for earnings only, never sent
 	nodeCoverage uint64            // what a BRC-121 payment paid the node, never sent (brc121.go)
+	nodeOutput   *int              // BRC-121's verified x-bsv-vout, never sent
 }
 
 // --- PaymentGate ---

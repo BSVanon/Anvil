@@ -15,6 +15,8 @@ type QueueOptions struct {
 	MaxMessages    *int    `json:"max_messages,omitempty"`
 	MaxBytes       *int64  `json:"max_bytes,omitempty"`
 	SecureFirstUse *bool   `json:"secure_first_use,omitempty"`
+	TollSats       *uint64 `json:"toll_sats,omitempty"`
+	TollPoolID     *string `json:"toll_pool_id,omitempty"`
 }
 
 // QueueView is what the owner sees of one of their queues. It never holds a
@@ -35,6 +37,8 @@ type QueueView struct {
 	MaxBytes        int64  `json:"max_bytes"`
 	SecureFirstUse  bool   `json:"secure_first_use"`
 	SenderBound     bool   `json:"sender_bound"`
+	TollSats        uint64 `json:"toll_sats,omitempty"`
+	TollPoolID      string `json:"toll_pool_id,omitempty"`
 	PreviousValidTo int64  `json:"previous_secret_valid_until,omitempty"`
 	StoredMessages  int64  `json:"stored_messages"`
 	StoredBytes     int64  `json:"stored_bytes"`
@@ -51,7 +55,7 @@ func (s *Store) Create(owner string, opts QueueOptions) (QueueView, string, erro
 		switch *opts.Mode {
 		case "", ModeCapability:
 		case ModePaid:
-			return QueueView{}, "", ErrModeUnavailable
+			mode = ModePaid
 		default:
 			return QueueView{}, "", ErrInvalidOption
 		}
@@ -83,6 +87,9 @@ func (s *Store) Create(owner string, opts QueueOptions) (QueueView, string, erro
 	if countKind(held, KindQueue)+pending >= s.opts.MaxBoxesPerOwner {
 		return QueueView{}, "", ErrBoxLimit
 	}
+	if err := s.validateTollPool(rec); err != nil {
+		return QueueView{}, "", err
+	}
 	for {
 		id, err := newID()
 		if err != nil {
@@ -95,11 +102,14 @@ func (s *Store) Create(owner string, opts QueueOptions) (QueueView, string, erro
 			break
 		}
 	}
-	secret, err := newSecret()
-	if err != nil {
-		return QueueView{}, "", err
+	secret := ""
+	if rec.Mode == ModeCapability {
+		secret, err = newSecret()
+		if err != nil {
+			return QueueView{}, "", err
+		}
+		rec.Secrets = []secretEntry{{Hash: hashHex(secret)}}
 	}
-	rec.Secrets = []secretEntry{{Hash: hashHex(secret)}}
 	if err := s.putRecord(rec); err != nil {
 		return QueueView{}, "", err
 	}
@@ -116,6 +126,9 @@ func (s *Store) Rotate(owner, id string) (secret string, validUntil int64, err e
 	rec, err := s.ownedLive(owner, id)
 	if err != nil {
 		return "", 0, err
+	}
+	if rec.Mode != ModeCapability {
+		return "", 0, ErrInvalidOption
 	}
 	now := s.now()
 	rec.Secrets = pruneSecrets(rec.Secrets, now)
@@ -171,7 +184,7 @@ func (s *Store) Revoke(owner, id string) error {
 	rec.Secrets = nil
 	rec.BoundKeyHash = ""
 	rec.HomeVersion++
-	if err := s.putRecord(rec); err != nil {
+	if err := s.retireRecord(rec); err != nil {
 		return err
 	}
 	s.emitHomeSetup(rec)
@@ -195,6 +208,9 @@ func (s *Store) Update(owner, id string, opts QueueOptions) (QueueView, error) {
 		return QueueView{}, err
 	}
 	rec.HomeVersion++
+	if err := s.validateTollPool(rec); err != nil {
+		return QueueView{}, err
+	}
 	if err := s.putRecord(rec); err != nil {
 		return QueueView{}, err
 	}
@@ -307,6 +323,21 @@ func (s *Store) applyOptions(rec *record, opts QueueOptions, now int64) error {
 		}
 		rec.SecureFirstUse = *opts.SecureFirstUse
 	}
+	if opts.TollSats != nil {
+		rec.TollSats = *opts.TollSats
+		if rec.TollSats == 0 {
+			rec.TollPoolID = ""
+		}
+	}
+	if opts.TollPoolID != nil {
+		rec.TollPoolID = *opts.TollPoolID
+	}
+	if rec.Mode != ModePaid && (rec.TollSats != 0 || rec.TollPoolID != "") {
+		return ErrInvalidOption
+	}
+	if rec.TollSats > MaxTollSats || (rec.TollSats == 0) != (rec.TollPoolID == "") {
+		return ErrInvalidOption
+	}
 	return nil
 }
 
@@ -332,6 +363,7 @@ func (s *Store) view(rec *record, now int64) QueueView {
 		Suspended:     s.has(suspendBoxKey(rec.ID)) || s.has(suspendOwnerKey(rec.Owner)),
 		RatePerMinute: rec.RatePerMinute, MaxMessages: rec.MaxMessages, MaxBytes: rec.MaxBytes,
 		SecureFirstUse: rec.SecureFirstUse, SenderBound: rec.BoundKeyHash != "",
+		TollSats: rec.TollSats, TollPoolID: rec.TollPoolID,
 	}
 	for _, entry := range rec.Secrets {
 		if entry.ValidUntil > now && entry.ValidUntil > v.PreviousValidTo {

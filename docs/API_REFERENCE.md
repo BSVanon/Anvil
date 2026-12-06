@@ -313,10 +313,19 @@ Response:
     "messageBox": "inbox",
     "body": "hello",
     "timestamp": 1712345678,
-    "senderAttestedBy": "local"
+    "senderAttestedBy": "local",
+    "toll": {
+      "txid": "ab...", "vout": 1, "satoshis": 25,
+      "derivationPrefix": "cHJlZml4", "derivationSuffix": "c3VmZml4",
+      "senderIdentityKey": "0279be66...1798"
+    }
   }]
 }
 ```
+
+`toll` is optional. Only the node sets it, on a message a paid queue
+delivered after a toll payment; a client cannot send it. See
+`docs/operator/claim-pools.md`.
 
 Entries are returned in local arrival order. `senderAttestedBy` is one of
 `"local"` (created by this node), an origin node's compressed public key (that
@@ -483,10 +492,11 @@ is refused with 413. IPv6 clients share a client key by `/64`.
 
 ## Capability queues (v3.9.1+)
 
-A capability queue lets anyone who holds its secret send to an identity
-without logging in. The owner, a BRC-31 identity, creates the queue on a node
-that homes its messagebox and gets a secret once. A sender POSTs to `/q/{id}`
-with the secret in a header. Each accepted send lands in the owner's messagebox
+A queue lets a sender reach an identity without logging in. In `capability`
+mode the sender presents the queue secret. In `paid` mode anyone may request a
+one-use quote and send after paying the node fee by any method the node offers.
+The owner may also set a toll paid directly to a single-use P2PKH locking
+script the node derives from a BRC-29 key ID in the owner's claim pool. Each accepted send lands in the owner's messagebox
 on that node through the messagebox store, so `/listMessages`,
 `/acknowledgeMessage`, `/messages/subscribe` and the messagebox TTL apply.
 
@@ -500,10 +510,11 @@ turns every queue route off (404 `ERR_QUEUES_DISABLED`).
 
 | Endpoint | Method | Auth | Description |
 |----------|--------|------|-------------|
-| `/q/{id}` | POST | the queue secret in `X-Anvil-Capability` | Send one message to the queue |
-| `/q/{id}` | OPTIONS | none | CORS preflight; allows the three `X-Anvil-*` request headers below |
+| `/q/{id}` | POST | capability secret, or node payment plus `X-Anvil-Quote` | Send one message to the queue |
+| `/q/{id}/quote` | POST | none | Take and durably bind one single-use toll script for a paid queue |
+| `/q/{id}`, `/q/{id}/quote` | OPTIONS | none | CORS preflight; includes queue and payment headers |
 | `/queues/create` | POST | BRC-31 only | Create a queue; the answer holds its secret, once |
-| `/queues/rotate` | POST | BRC-31 only | Issue a new secret; the old one works for `capbox.rotation_grace_seconds` |
+| `/queues/rotate` | POST | BRC-31 only | Capability-mode queues only: issue a new secret; the old one works for `capbox.rotation_grace_seconds`. A paid queue has no secret, so it gets `400 ERR_INVALID_QUEUE_OPTION` |
 | `/queues/revoke` | POST | BRC-31 only | End a queue at once |
 | `/queues/list` | POST | BRC-31 only | The caller's queues |
 | `/queues/options` | POST | BRC-31 only | Change a live queue's options |
@@ -516,13 +527,39 @@ turns every queue route off (404 `ERR_QUEUES_DISABLED`).
 | `X-Anvil-Capability` | The queue secret (64 hex characters) |
 | `X-Anvil-Sender-Signature` | Secure-on-first-use queues only: hex BRC-77 signature, verifiable by anyone, over the preimage below |
 | `X-Anvil-Sender-Time` | Secure-on-first-use queues only: the signed time in unix seconds, within 300 seconds of the node's clock |
+| `X-Anvil-Quote` | Paid queues only: the `quote_id` from `POST /q/{id}/quote` |
+| `X-Bsv-Quote` | The same quote ID when an authenticated BRC-105 client only permits `X-Bsv-*` extension headers |
 
 The body is the message, sent as is (any content type). A success is
 `200 {"status":"success","messageId":"..."}`.
 
+For a paid queue, first `POST /q/{id}/quote` with no body. A success names a
+short-lived `quote_id`, `expires_at`, `node_fee_sats`, `toll_sats`, and, when
+the owner set a toll, `locking_script_hex`. The key ID behind that script is
+atomically removed from the pool and bound before the answer is returned. Expiry burns
+it; it is never put back or handed out again.
+
+Send the same opaque body to `/q/{id}`, name the quote in `X-Anvil-Quote`, and
+use any offered node-payment rail (direct `X-Bsv-Payment`, BRC-121, or
+BRC-105; use `X-Bsv-Quote` for that authenticated request). The payment
+transaction must have one output of at least `toll_sats`
+whose locking script is byte-for-byte `locking_script_hex`. Paying a different
+script, splitting the amount across outputs, underpaying, or reusing the node
+fee output for the toll is refused. The quote is durably marked used before
+the message is stored, so it cannot buy two sends.
+
+Each quote's binding (its script, expiry and used flag only) is kept, used or
+not and across restarts, until `expires_at` plus one quote TTL
+(`capbox.toll_quote_ttl_seconds`, 300 by default). Until then a presented quote
+gets its exact answer: `409 ERR_TOLL_QUOTE_USED` once it has admitted a send,
+otherwise `410 ERR_TOLL_QUOTE_EXPIRED` from `expires_at` on. From `expires_at`
+plus one TTL the binding is deleted, and the quote answers
+`404 ERR_TOLL_QUOTE_INVALID` whether or not the deletion has run yet.
+
 An unknown, malformed, revoked, expired or suspended queue, a queue whose owner
 is suspended, and a missing or wrong secret all get the same answer: `404`
-with these exact bytes and the same headers.
+with these exact bytes and the same headers. A paid queue in any of those
+states gets it before any payment is asked for.
 
 ```json
 {"status":"error","code":"ERR_QUEUE_REFUSED","description":"The queue refused the message.","error":"The queue refused the message."}
@@ -569,21 +606,25 @@ defaults, and a number may not exceed the node's `[capbox]` ceiling:
 
 | Field | Meaning |
 |---|---|
-| `mode` | `capability` (the default). `paid` is reserved and refused with `400 ERR_MODE_UNAVAILABLE`. |
+| `mode` | `capability` (the default), or `paid`. A paid queue returns no capability secret and always requires a node-fee payment. |
 | `message_box` | The owner's message box sends land in; default `capbox.default_message_box` (`queue`). The messagebox name rules apply. |
 | `expires_at` | Unix seconds after which the queue refuses sends; `0` or absent means never |
 | `rate_per_minute` | Sends per minute, 1 through `capbox.box_rate_per_minute` |
 | `max_messages`, `max_bytes` | Messages and body bytes the queue may hold, 1 through `capbox.box_max_messages` and `capbox.box_max_bytes` |
 | `secure_first_use` | `true` turns on secure-on-first-use; refused on a paid queue with `400 ERR_SECURE_FIRST_USE_PAID` |
+| `toll_sats` | Paid queues only: the owner toll in satoshis; `0` clears it. At most 2,100,000,000,000,000. |
+| `toll_pool_id` | With a non-zero toll: one of this identity's claim pools. Existing items must all be BRC-29 key IDs (`<prefix> <suffix>`), no two the same; otherwise `400 ERR_TOLL_SCRIPT_INVALID`. |
 
-The answer is `{"status":"success","queue":{...},"secret":"..."}`. The node
-stores only the secret's SHA-256, so the secret can't be shown again; rotate to
-get a new one. The `queue` object has `id`, `kind` (`queue`), `mode`, `sender`
+The capability-mode answer is
+`{"status":"success","queue":{...},"secret":"..."}`. A paid-mode answer
+omits `secret`. The node stores only a capability secret's SHA-256, so it can't
+be shown again; rotate to get a new one. The `queue` object has `id`, `kind`
+(`queue`), `mode`, `sender`
 (`queue:<id>`), `message_box`, `created_at`, `expires_at`, `revoked_at`,
 `expired`, `suspended`, `rate_per_minute`, `max_messages`, `max_bytes`,
 `secure_first_use`, `sender_bound`, `previous_secret_valid_until`,
-`stored_messages` and `stored_bytes`. It never holds a secret, a secret hash or
-a bound key.
+`stored_messages`, `stored_bytes`, and, when set, `toll_sats` and
+`toll_pool_id`. It never holds a secret, a secret hash or a bound key.
 
 Create needs a messagebox homed here: an owner whose current `tm_messagebox`
 advertisements all name another host gets `409 ERR_OWNER_NOT_HOMED`. Where
@@ -594,7 +635,7 @@ expired queue counts until its stored messages are acknowledged or expire.
 
 | Route | Body | Answer |
 |---|---|---|
-| `/queues/rotate` | `{"id":"..."}` | `{"status":"success","secret":"...","previous_secret_valid_until":N}` |
+| `/queues/rotate` | `{"id":"..."}` | Capability-mode queues only: `{"status":"success","secret":"...","previous_secret_valid_until":N}`. A paid queue has no secret; rotating it is refused with `400 ERR_INVALID_QUEUE_OPTION`. |
 | `/queues/revoke` | `{"id":"..."}` | `{"status":"success","revoked":true}`; every secret stops at once |
 | `/queues/list` | empty or `{}` | `{"status":"success","queues":[...]}` |
 | `/queues/options` | `{"id":"...", ...}` with any create field except `mode` | `{"status":"success","queue":{...}}` |
@@ -620,12 +661,20 @@ The messagebox codes `ERR_RATE_LIMITED`, `ERR_INVALID_MESSAGE_BODY`,
 | 429 | `ERR_RATE_LIMITED` | The queue's per-minute rate is spent (`Retry-After: 1`) |
 | 403 | `ERR_SENDER_SIGNATURE_REQUIRED` | A secure-on-first-use queue got no valid signature, a stale time, or a key other than the bound one |
 | 404 | `ERR_QUEUES_DISABLED` | `[capbox] enabled` is off on this node |
+| 409 | `ERR_TOLL_POOL_EMPTY` | A paid queue needs a toll script and its pool has none; there is no fallback |
+| 409 | `ERR_TOLL_SCRIPT_INVALID` | The quote route: the next pool item cannot become a toll script (bad key ID, or it derives the node's own payee) |
+| 402 | `ERR_PAYMENT_REQUIRED` | A paid send carried no payment for the node fee |
+| 429 | `ERR_RATE_LIMITED` | The quote route: the node holds `capbox.toll_max_bindings` quote bindings; `Retry-After: 60`, no pool item was taken |
+| 402 | `ERR_TOLL_PAYMENT_REQUIRED` | The transaction omits, underpays, or pays a different script from the quote |
+| 404 | `ERR_TOLL_QUOTE_INVALID` | The quote is unknown or malformed, or its binding is past `expires_at` plus one quote TTL |
+| 410 | `ERR_TOLL_QUOTE_EXPIRED` | The quote expired unused, within one quote TTL of `expires_at`; its script remains burned |
+| 409 | `ERR_TOLL_QUOTE_USED` | The quote already admitted a send (answered until `expires_at` plus one quote TTL) |
+| 503 | `ERR_PAID_QUEUE_UNAVAILABLE` | The node has no positive fee and payment gate for this paid queue |
 | 409 | `ERR_OWNER_NOT_HOMED` | The owner's messagebox is homed on another node |
 | 429 | `ERR_QUEUE_LIMIT` | The owner holds `capbox.max_boxes_per_owner` queues |
 | 429 | `ERR_QUEUE_ROTATION_LIMIT` | Four secrets are still live; `Retry-After` gives the seconds until the next rotation is allowed |
-| 400 | `ERR_MODE_UNAVAILABLE` | `mode: "paid"` is not available |
 | 400 | `ERR_SECURE_FIRST_USE_PAID` | Secure-on-first-use was asked for on a paid queue |
-| 400 | `ERR_INVALID_QUEUE_OPTION` | The body is malformed, has an unknown field, or an option is out of range |
+| 400 | `ERR_INVALID_QUEUE_OPTION` | The body is malformed, has an unknown field, or an option is out of range; or `/queues/rotate` named a paid queue |
 | 404 | `ERR_QUEUE_NOT_FOUND` | No live queue with that ID belongs to the caller (or, on an admin route, no box has that ID) |
 | 403 | `ERR_OWNER_SUSPENDED` | The operator has suspended the caller's queues, so it can't create one |
 

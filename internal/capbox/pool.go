@@ -9,7 +9,9 @@ package capbox
 //
 // Privacy boundary, as for queues:
 //
-//   - items are opaque bytes, stored and returned unread;
+//   - items are opaque bytes, except that items published while a paid queue
+//     uses the pool for tolls are checked for the BRC-29 key ID format and
+//     for repeated bytes;
 //   - a claim stores nothing about the claimant: the client key the API hands
 //     the limiter lives in memory only, in a token bucket that is swept when
 //     idle;
@@ -105,6 +107,8 @@ type poolState struct {
 	sumMu sync.Mutex
 	// writeHook, set by tests, sees every pool write and whether it is synced.
 	writeHook func(sync bool)
+	// writeError injects a failure immediately before the atomic DB write.
+	writeError func() error
 }
 
 func (s *Store) initPools() {

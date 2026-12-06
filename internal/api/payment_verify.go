@@ -190,6 +190,7 @@ func (pg *PaymentGate) verifyDirectPaymentEarningBound(ctx context.Context, paym
 		Satoshis:  totalPaid,
 		Timestamp: time.Now().Unix(),
 		outputs:   paidOutputs(tx),
+		indexed:   indexedPaidOutputs(tx),
 		totals:    paidTotals(tx),
 	}
 	if earning != nil {

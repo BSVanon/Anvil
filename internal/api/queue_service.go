@@ -17,7 +17,8 @@ import (
 //
 // Routes:
 //
-//	POST /q/{id}            public; the secret in X-Anvil-Capability (queue_send.go)
+//	POST /q/{id}            public; capability secret or paid quote (queue_send.go)
+//	POST /q/{id}/quote      public; one-use paid queue quote (queue_toll.go)
 //	POST /queues/*          owner routes over BRC-31 (queue_owner.go)
 //	/admin/boxes*           operator suspend, resume and list (queue_admin.go)
 
@@ -58,10 +59,15 @@ type messageboxSink struct {
 	origin string
 }
 
-func (m messageboxSink) Deliver(recipient, messageBox, sender string, body []byte) (string, error) {
-	id, err := m.store.Send(&messaging.Message{
+func (m messageboxSink) Deliver(recipient, messageBox, sender string, body []byte, toll *capbox.TollReceipt) (string, error) {
+	var receipt *messaging.TollReceipt
+	if toll != nil {
+		converted := messaging.TollReceipt(*toll)
+		receipt = &converted
+	}
+	id, err := m.store.SendWithToll(&messaging.Message{
 		Sender: sender, Recipient: recipient, MessageBox: messageBox, Body: string(body),
-	}, m.origin)
+	}, m.origin, receipt)
 	if errors.Is(err, messaging.ErrPairQuota) || errors.Is(err, messaging.ErrInboxQuota) || errors.Is(err, messaging.ErrStoreFull) {
 		return "", capbox.ErrSinkFull
 	}
@@ -75,10 +81,16 @@ func (m messageboxSink) Usage(sender, recipient string) (int64, int64, error) {
 func init() {
 	RegisterService(ServiceDef{
 		Name: "queues", Key: "capbox.enabled", Public: true,
-		Summary: "capability queues: POST /q/{id} with the queue secret, no login",
+		Summary: "capability and paid queues: POST /q/{id}, no sender login",
 		On:      func(e *FeatureEnv) bool { return e.Srv.queueStore() != nil },
 		Detail: func(e *FeatureEnv) map[string]any {
-			detail := map[string]any{"access": "POST /q/{id}", "max_body_bytes": capbox.MaxBodyBytes}
+			detail := map[string]any{
+				"access": "POST /q/{id}", "quote_access": "POST /q/{id}/quote",
+				"modes": []string{capbox.ModeCapability, capbox.ModePaid}, "max_body_bytes": capbox.MaxBodyBytes,
+			}
+			if store := e.Srv.queueStore(); store != nil {
+				detail["toll_quote_ttl_seconds"] = int(store.Options().TollQuoteTTL.Seconds())
+			}
 			if e.Srv.messageboxBRC31 {
 				detail["owner_routes"] = "brc31"
 			}

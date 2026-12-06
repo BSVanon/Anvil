@@ -15,7 +15,8 @@
 //     reference "queue:<id>", which only the owner can map;
 //   - a secure-on-first-use binding is stored as a node-keyed digest of the
 //     sender's signing key, never the key;
-//   - this package logs nothing: no client address, secret, destination or
+//   - this package logs nothing about a request, and one fixed line when the
+//     startup sweep of retired quote bindings fails: no client address, secret, destination or
 //     body ever reaches a log line from here.
 //
 // Unknown, revoked, expired, suspended and wrong-secret sends all return
@@ -37,8 +38,7 @@ const (
 
 	// ModeCapability is the default: the secret is the only credential.
 	ModeCapability = "capability"
-	// ModePaid is a schema value only in this release: create refuses it
-	// with ErrModeUnavailable.
+	// ModePaid admits a sender that paid the node and presents a one-use quote.
 	ModePaid = "paid"
 )
 
@@ -73,7 +73,6 @@ var (
 	ErrNotFound          = errors.New("capbox: not found")
 	ErrBoxLimit          = errors.New("capbox: box limit reached")
 	ErrRotationLimit     = errors.New("capbox: live-secret limit reached")
-	ErrModeUnavailable   = errors.New("capbox: paid mode is not available")
 	ErrInvalidOption     = errors.New("capbox: invalid option")
 	ErrSecureFirstUsePay = errors.New("capbox: secure-on-first-use is refused on paid queues")
 	ErrOwnerSuspended    = errors.New("capbox: owner suspended")
@@ -111,6 +110,13 @@ type Options struct {
 	PoolClaimsPerIPPerMinute int
 	PoolOwnerMaxBytes        int64 // one owner's stored pool bytes
 	PoolMaxStoreBytes        int64 // the node's stored pool bytes
+	TollQuoteTTL             time.Duration
+	TollQuotesPerMinute      int // per queue
+	TollQuotesPerIPPerMinute int // per client address
+	TollForbiddenScript      []byte
+	TollMaxBindings          int          // stored quote bindings; default DefaultTollMaxBindings
+	testSweepError           func() error // test hook: a failure the startup sweep reports
+	testCountError           func() error // test hook: a failure of the toll binding count
 	Now                      func() time.Time
 }
 
@@ -124,6 +130,9 @@ const (
 	DefaultBoxMaxBytes       = 16 << 20
 	DefaultMessageBox        = "queue"
 	DefaultSignatureWindow   = 300 * time.Second
+	DefaultTollQuoteTTL      = 300 * time.Second
+	DefaultTollQuotesPerMin  = 60
+	DefaultTollQuotesPerIP   = 20
 	defaultLimiterIdleExpiry = 10 * time.Minute
 )
 
@@ -152,18 +161,32 @@ func (o Options) normalized() Options {
 	if o.SignatureWindow <= 0 {
 		o.SignatureWindow = DefaultSignatureWindow
 	}
+	if o.TollQuoteTTL <= 0 {
+		o.TollQuoteTTL = DefaultTollQuoteTTL
+	}
+	if o.TollQuotesPerMinute <= 0 {
+		o.TollQuotesPerMinute = DefaultTollQuotesPerMin
+	}
+	if o.TollQuotesPerIPPerMinute <= 0 {
+		o.TollQuotesPerIPPerMinute = DefaultTollQuotesPerIP
+	}
+	if o.TollMaxBindings <= 0 {
+		o.TollMaxBindings = DefaultTollMaxBindings
+	}
 	if o.Now == nil {
 		o.Now = time.Now
 	}
+	o.TollForbiddenScript = append([]byte(nil), o.TollForbiddenScript...)
 	return o.normalizePool()
 }
 
 // Sink is where a queue send lands: the owner's messagebox. Deliver stores
 // one message through the messagebox store's insert API and returns the
-// node-made message ID. Usage reads how many messages and bytes a sender
+// node-made message ID; toll is the node-set receipt of a paid toll send and
+// nil otherwise. Usage reads how many messages and bytes a sender
 // holds in the recipient's boxes (the messagebox's own per-pair counter).
 type Sink interface {
-	Deliver(recipient, messageBox, sender string, body []byte) (string, error)
+	Deliver(recipient, messageBox, sender string, body []byte, toll *TollReceipt) (string, error)
 	Usage(sender, recipient string) (messages, bytes int64, err error)
 }
 
@@ -205,6 +228,8 @@ type record struct {
 	// BoundKeyHash retains its round-one JSON name so an existing binding is
 	// never mistaken for an unbound queue. New values are HMAC-SHA-256 digests.
 	BoundKeyHash string `json:"bound_key_hash,omitempty"`
+	TollSats     uint64 `json:"toll_sats,omitempty"`
+	TollPoolID   string `json:"toll_pool_id,omitempty"`
 	// Feed holds the feed-kind fields (feed.go); nil on a queue.
 	Feed *feedMeta `json:"feed,omitempty"`
 }

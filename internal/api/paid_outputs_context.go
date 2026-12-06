@@ -21,11 +21,20 @@ import (
 // never unlocks a `private` envelope.
 type verifiedPayment struct {
 	outputs         map[string]uint64 // locking script bytes -> the largest single output paying it
+	indexed         []verifiedOutput  // every output, retaining its transaction index
 	maxAppPriceSats int               // the gate's max_app_price_sats, 0 when none
 	nodeCoverage    uint64            // what a BRC-121 payment paid the node: node coverage only (brc121.go)
+	nodeOutput      *int              // BRC-121's verified x-bsv-vout
+	txid            string            // the verified payment's transaction ID
 }
 
 type verifiedPaymentKey struct{}
+
+type verifiedOutput struct {
+	index    int
+	script   []byte
+	satoshis uint64
+}
 
 // paidOutputs maps each locking script tx's outputs pay to the largest single
 // output paying it.
@@ -43,6 +52,17 @@ func paidOutputs(tx *transaction.Transaction) map[string]uint64 {
 	return outs
 }
 
+func indexedPaidOutputs(tx *transaction.Transaction) []verifiedOutput {
+	outs := make([]verifiedOutput, 0, len(tx.Outputs))
+	for index, out := range tx.Outputs {
+		if out.LockingScript == nil {
+			continue
+		}
+		outs = append(outs, verifiedOutput{index: index, script: []byte(*out.LockingScript), satoshis: out.Satoshis})
+	}
+	return outs
+}
+
 // paidTotals maps each locking script tx's outputs pay to the sum of the
 // outputs paying it: what the payment paid that script in all.
 func paidTotals(tx *transaction.Transaction) map[string]uint64 {
@@ -56,13 +76,24 @@ func paidTotals(tx *transaction.Transaction) map[string]uint64 {
 }
 
 // withPayment returns ctx marked paid (withPaid) and carrying what receipt's
-// verified payment paid, with this gate's app-price cap.
+// verified payment paid, with this gate's app-price cap. When that payment
+// pays the node's own positive price recorded for the request (nodePrice), it
+// also carries the gate's node-fee mark (nodeFeeVerified).
 func (pg *PaymentGate) withPayment(ctx context.Context, receipt *X402Receipt) context.Context {
-	return context.WithValue(withPaid(ctx), verifiedPaymentKey{}, &verifiedPayment{
+	payment := &verifiedPayment{
 		outputs:         receipt.outputs,
+		indexed:         receipt.indexed,
 		maxAppPriceSats: pg.maxAppPriceSats,
 		nodeCoverage:    receipt.nodeCoverage,
-	})
+		nodeOutput:      receipt.nodeOutput,
+		txid:            receipt.TxID,
+	}
+	ctx = context.WithValue(withPaid(ctx), verifiedPaymentKey{}, payment)
+	np, _ := ctx.Value(nodePriceKey{}).(*nodePrice)
+	if paid, output := payment.paysNodePrice(np); paid {
+		ctx = context.WithValue(ctx, nodeFeeVerifiedKey{}, &nodeFeeVerified{output: output})
+	}
+	return ctx
 }
 
 // paymentCovers reports whether r carries a verified payment with one output

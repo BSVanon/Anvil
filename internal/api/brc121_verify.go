@@ -152,11 +152,16 @@ func (pg *PaymentGate) acceptBRC121(ctx context.Context, h http.Header, price in
 }
 
 func brc121Receipt(p *brc121Payment, now time.Time) *X402Receipt {
+	vout := int(p.vout)
 	return &X402Receipt{
 		TxID:         p.txid.String(),
 		Satoshis:     int(p.sats),
 		Timestamp:    now.Unix(),
+		outputs:      paidOutputs(p.tx),
+		indexed:      indexedPaidOutputs(p.tx),
+		totals:       paidTotals(p.tx),
 		nodeCoverage: p.sats,
+		nodeOutput:   &vout,
 	}
 }
 

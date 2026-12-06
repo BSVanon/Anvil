@@ -8,7 +8,7 @@ import (
 
 func encodeRecord(record *StoredMessage) ([]byte, error) {
 	return json.Marshal(diskRecord{
-		Message: record.Message, AttestedBy: record.AttestedBy,
+		Message: record.Message, AttestedBy: record.AttestedBy, Toll: record.Toll,
 		ReceivedAt: record.ReceivedAt, ExpiryBase: record.ExpiryBase, EgressFloor: record.EgressFloor,
 	})
 }
@@ -23,7 +23,7 @@ func decodeRecord(data []byte) (*StoredMessage, error) {
 		floor = envelope.EgressMembersOnly
 	}
 	return &StoredMessage{
-		Message: record.Message, AttestedBy: record.AttestedBy,
+		Message: record.Message, AttestedBy: record.AttestedBy, Toll: record.Toll,
 		ReceivedAt: record.ReceivedAt, ExpiryBase: record.ExpiryBase, EgressFloor: floor,
 	}, nil
 }

@@ -15,6 +15,8 @@ const (
 	queueSecretHeader    = "X-Anvil-Capability"
 	queueSignatureHeader = "X-Anvil-Sender-Signature" // hex BRC-77, secure-on-first-use queues
 	queueTimeHeader      = "X-Anvil-Sender-Time"      // unix seconds covered by the signature
+	queueQuoteHeader     = "X-Anvil-Quote"
+	queueQuoteAuthHeader = "X-Bsv-Quote"
 
 	// queueRefusedBody is the one answer for an unknown, malformed, revoked,
 	// expired or suspended queue and for a wrong or missing secret. It is a
@@ -30,7 +32,8 @@ func queueCORS(next http.Handler) http.Handler {
 		h := w.Header()
 		h.Set("Access-Control-Allow-Origin", "*")
 		h.Set("Access-Control-Allow-Methods", "POST, OPTIONS")
-		h.Set("Access-Control-Allow-Headers", "Content-Type, "+queueSecretHeader+", "+queueSignatureHeader+", "+queueTimeHeader)
+		h.Set("Access-Control-Allow-Headers", corsPaidAllowedHeaders+", "+queueSecretHeader+", "+queueSignatureHeader+", "+queueTimeHeader+", "+queueQuoteHeader+", "+queueQuoteAuthHeader)
+		h.Set("Access-Control-Expose-Headers", corsPaidExposedHeaders)
 		h.Set("Cache-Control", "no-store")
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
@@ -43,8 +46,10 @@ func queueCORS(next http.Handler) http.Handler {
 // The route scans (x402 catalog, release props) read the wrapper calls in
 // each Handle call, so both patterns spell them out. They share one limiter.
 func (s *Server) registerQueueSendRoutes() {
-	s.mux.Handle("POST /q/{id}", queueCORS(messageboxRateLimit(s.messageboxLimiter, http.HandlerFunc(s.handleQueueSend))))
+	s.mux.Handle("POST /q/{id}", queueCORS(messageboxRateLimit(s.messageboxLimiter, http.HandlerFunc(s.paidQueueSend(s.handleQueueSend)))))
 	s.mux.Handle("OPTIONS /q/{id}", queueCORS(messageboxRateLimit(s.messageboxLimiter, http.HandlerFunc(s.handleQueueSend))))
+	s.mux.Handle("POST /q/{id}/quote", queueCORS(messageboxRateLimit(s.messageboxLimiter, http.HandlerFunc(s.handleQueueQuote))))
+	s.mux.Handle("OPTIONS /q/{id}/quote", queueCORS(messageboxRateLimit(s.messageboxLimiter, http.HandlerFunc(s.handleQueueQuote))))
 }
 
 // handleQueueSend stores the body in the queue owner's messagebox. The body
@@ -57,16 +62,8 @@ func (s *Server) handleQueueSend(w http.ResponseWriter, r *http.Request) {
 		writeCodedError(w, http.StatusNotFound, "ERR_QUEUES_DISABLED", "Capability queues are not enabled on this node.")
 		return
 	}
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, capbox.MaxBodyBytes+1))
-	if err != nil {
-		var tooLarge *http.MaxBytesError
-		if errors.As(err, &tooLarge) {
-			queueSendsRefused.Inc()
-			writeCodedError(w, http.StatusRequestEntityTooLarge, "ERR_MESSAGE_BODY_TOO_LARGE", "The message body exceeds 1 MiB.")
-			return
-		}
-		queueSendsRefused.Inc()
-		writeCodedError(w, http.StatusBadRequest, "ERR_INVALID_MESSAGE_BODY", "The message body could not be read.")
+	body, ok := readQueueBody(w, r)
+	if !ok {
 		return
 	}
 	var signature []byte
@@ -75,13 +72,30 @@ func (s *Server) handleQueueSend(w http.ResponseWriter, r *http.Request) {
 			signature = decoded
 		}
 	}
-	receipt, err := store.Send(capbox.SendRequest{
-		ID:        r.PathValue("id"),
-		Secret:    r.Header.Get(queueSecretHeader),
-		Body:      body,
-		Signature: signature,
-		Time:      r.Header.Get(queueTimeHeader),
-	})
+	var receipt capbox.Receipt
+	var err error
+	if store.QueueMode(r.PathValue("id")) == capbox.ModePaid {
+		// Only the payment gate's explicit mark admits a paid send; its
+		// absence is never read as covered (nodeFeeVerified).
+		feeOutput, verified := verifiedNodeFee(r)
+		if !verified {
+			queueSendsRefused.Inc()
+			writeCodedError(w, http.StatusPaymentRequired, "ERR_PAYMENT_REQUIRED", "The node fee has not been paid.")
+			return
+		}
+		receipt, err = store.SendPaid(capbox.PaidSendRequest{
+			ID: r.PathValue("id"), TxID: verifiedTxID(r), QuoteID: queueQuoteID(r), Body: body,
+			PaidOutputs: verifiedOutputs(r), NodeFeeOutput: feeOutput,
+		})
+	} else {
+		receipt, err = store.Send(capbox.SendRequest{
+			ID:        r.PathValue("id"),
+			Secret:    r.Header.Get(queueSecretHeader),
+			Body:      body,
+			Signature: signature,
+			Time:      r.Header.Get(queueTimeHeader),
+		})
+	}
 	if err != nil {
 		queueSendsRefused.Inc()
 		s.writeQueueSendError(w, err)
@@ -89,6 +103,30 @@ func (s *Server) handleQueueSend(w http.ResponseWriter, r *http.Request) {
 	}
 	queueSendsAccepted.Inc()
 	writeJSON(w, http.StatusOK, map[string]any{"status": "success", "messageId": receipt.MessageID})
+}
+
+// readQueueBody reads a send's body, up to one byte over the limit. On a read
+// failure it counts the refusal, writes the answer and returns false.
+func readQueueBody(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, capbox.MaxBodyBytes+1))
+	if err == nil {
+		return body, true
+	}
+	queueSendsRefused.Inc()
+	var tooLarge *http.MaxBytesError
+	if errors.As(err, &tooLarge) {
+		writeCodedError(w, http.StatusRequestEntityTooLarge, "ERR_MESSAGE_BODY_TOO_LARGE", "The message body exceeds 1 MiB.")
+	} else {
+		writeCodedError(w, http.StatusBadRequest, "ERR_INVALID_MESSAGE_BODY", "The message body could not be read.")
+	}
+	return nil, false
+}
+
+func queueQuoteID(r *http.Request) string {
+	if quote := r.Header.Get(queueQuoteHeader); quote != "" {
+		return quote
+	}
+	return r.Header.Get(queueQuoteAuthHeader)
 }
 
 func (s *Server) writeQueueSendError(w http.ResponseWriter, err error) {
@@ -108,6 +146,14 @@ func (s *Server) writeQueueSendError(w http.ResponseWriter, err error) {
 		writeCodedError(w, http.StatusRequestEntityTooLarge, "ERR_MESSAGE_BODY_TOO_LARGE", "The message body exceeds 1 MiB.")
 	case errors.Is(err, capbox.ErrUnavailable):
 		writeCodedError(w, http.StatusNotFound, "ERR_QUEUES_DISABLED", "Capability queues are not enabled on this node.")
+	case errors.Is(err, capbox.ErrQuoteExpired):
+		writeCodedError(w, http.StatusGone, "ERR_TOLL_QUOTE_EXPIRED", "The toll quote has expired.")
+	case errors.Is(err, capbox.ErrQuoteUsed):
+		writeCodedError(w, http.StatusConflict, "ERR_TOLL_QUOTE_USED", "The toll quote was already used.")
+	case errors.Is(err, capbox.ErrQuoteInvalid):
+		writeCodedError(w, http.StatusNotFound, "ERR_TOLL_QUOTE_INVALID", "The toll quote is unknown.")
+	case errors.Is(err, capbox.ErrTollUnpaid):
+		writeCodedError(w, http.StatusPaymentRequired, "ERR_TOLL_PAYMENT_REQUIRED", "The transaction does not pay the quoted toll script in full.")
 	default:
 		// The error only: never the queue, secret, body or client address.
 		s.logger.Error("queue send failed", "error", err)

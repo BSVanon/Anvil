@@ -2,21 +2,16 @@ package api
 
 import (
 	"bytes"
-	"encoding/hex"
 	"net/http"
+
+	"github.com/bsv-blockchain/go-sdk/transaction"
 )
 
-func brc105Receipt(txid string, paid int, payees []Payee) *X402Receipt {
-	receipt := &X402Receipt{TxID: txid, Satoshis: paid, outputs: make(map[string]uint64), totals: make(map[string]uint64)}
-	for _, payee := range payees {
-		script, err := hex.DecodeString(payee.LockingScriptHex)
-		if err != nil {
-			continue
-		}
-		receipt.outputs[string(script)] = uint64(paid)
-		receipt.totals[string(script)] = uint64(paid)
-	}
-	return receipt
+func brc105Receipt(txid string, paid int, tx *transaction.Transaction) *X402Receipt {
+	nodeOutput := 0
+	return &X402Receipt{TxID: txid, Satoshis: paid, outputs: paidOutputs(tx),
+		indexed: indexedPaidOutputs(tx), totals: paidTotals(tx),
+		nodeCoverage: uint64(paid), nodeOutput: &nodeOutput}
 }
 
 type brc105ResponseCapture struct {

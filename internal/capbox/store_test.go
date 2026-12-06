@@ -182,14 +182,15 @@ func TestRevokeAndExpiry(t *testing.T) {
 	}
 }
 
-func TestPaidModeRefusedAndSecureFirstUseRefusedOnPaid(t *testing.T) {
+func TestPaidModeEnabledAndSecureFirstUseRefusedOnPaid(t *testing.T) {
 	h := newHarness(t, Options{})
 	owner := testOwner(t)
-	if _, _, err := h.store.Create(owner, QueueOptions{Mode: ptr(ModePaid)}); !errors.Is(err, ErrModeUnavailable) {
-		t.Fatalf("paid create: %v", err)
+	paidView, secret, err := h.store.Create(owner, QueueOptions{Mode: ptr(ModePaid)})
+	if err != nil || paidView.Mode != ModePaid || secret != "" {
+		t.Fatalf("paid create: view=%+v secret=%q err=%v", paidView, secret, err)
 	}
-	if ErrModeUnavailable.Error() != "capbox: paid mode is not available" {
-		t.Fatalf("message %q", ErrModeUnavailable)
+	if _, _, err := h.store.Rotate(owner, paidView.ID); !errors.Is(err, ErrInvalidOption) {
+		t.Fatalf("paid rotate: %v", err)
 	}
 	if _, _, err := h.store.Create(owner, QueueOptions{Mode: ptr("other")}); !errors.Is(err, ErrInvalidOption) {
 		t.Fatalf("unknown mode: %v", err)

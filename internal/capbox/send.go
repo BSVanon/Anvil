@@ -71,6 +71,18 @@ var dummyRecord = func() []byte {
 	return raw
 }()
 
+// CheckBody applies the body rules every send meets before any queue lookup:
+// ErrBodyTooLarge above MaxBodyBytes, ErrBodyInvalid when empty or not UTF-8.
+func CheckBody(body []byte) error {
+	if len(body) > MaxBodyBytes {
+		return ErrBodyTooLarge
+	}
+	if len(body) == 0 || !utf8.Valid(body) {
+		return ErrBodyInvalid
+	}
+	return nil
+}
+
 // Send delivers one queue send to the owner's messagebox.
 //
 // Every send that names no box, a malformed ID, a revoked, expired or
@@ -79,11 +91,8 @@ var dummyRecord = func() []byte {
 // Only then are the sender signature (secure-on-first-use), the rate and the
 // quotas checked.
 func (s *Store) Send(req SendRequest) (Receipt, error) {
-	if len(req.Body) > MaxBodyBytes {
-		return Receipt{}, ErrBodyTooLarge
-	}
-	if len(req.Body) == 0 || !utf8.Valid(req.Body) {
-		return Receipt{}, ErrBodyInvalid
+	if err := CheckBody(req.Body); err != nil {
+		return Receipt{}, err
 	}
 	lookup := req.ID
 	if !validID(lookup) {
@@ -146,7 +155,7 @@ func (s *Store) Send(req SendRequest) (Receipt, error) {
 			return Receipt{}, err
 		}
 	}
-	id, err := sink.Deliver(rec.Owner, rec.MessageBox, sender, req.Body)
+	id, err := sink.Deliver(rec.Owner, rec.MessageBox, sender, req.Body, nil)
 	if errors.Is(err, ErrSinkFull) {
 		return Receipt{}, ErrQueueFull
 	}

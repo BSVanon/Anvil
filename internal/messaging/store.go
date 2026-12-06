@@ -53,7 +53,12 @@ type Message struct {
 type StoredMessage struct {
 	Message
 	AttestedBy string `json:"senderAttestedBy"`
-	ReceivedAt int64  `json:"-"`
+	// Toll is the node-set receipt of a paid queue toll (toll.go): it is
+	// part of the owner's own copy, shown on the owner's read paths and
+	// deleted with the message. It is never part of Message, so no gossip
+	// or batch copy carries it and a client cannot set it.
+	Toll       *TollReceipt `json:"toll,omitempty"`
+	ReceivedAt int64        `json:"-"`
 	// ExpiryBase is the "ex:" index timestamp (see copy_ttl.go): zero
 	// means "use ReceivedAt", which is both every older record's
 	// real value and the default for a record stored at ttl_seconds.
@@ -64,8 +69,9 @@ type StoredMessage struct {
 
 type diskRecord struct {
 	Message
-	AttestedBy string `json:"senderAttestedBy"`
-	ReceivedAt int64  `json:"receivedAt"`
+	AttestedBy string       `json:"senderAttestedBy"`
+	Toll       *TollReceipt `json:"toll,omitempty"`
+	ReceivedAt int64        `json:"receivedAt"`
 	// ExpiryBase is additive: absent on any record written before
 	// per-copy expiry existed, which decodes it to the Go zero value — quota.go's
 	// read/write sites treat that as "equals ReceivedAt" uniformly, so
@@ -121,11 +127,18 @@ func NewStore(path string, opts Options) (*Store, error) {
 }
 
 func (s *Store) Send(msg *Message, originNode string) (string, error) {
+	return s.SendWithToll(msg, originNode, nil)
+}
+
+// SendWithToll is Send for a paid queue's toll delivery: toll is stored with
+// the message as the owner's receipt. Only the node's queue sink calls it.
+func (s *Store) SendWithToll(msg *Message, originNode string, toll *TollReceipt) (string, error) {
 	clientID := msg != nil && msg.MessageID != ""
 	id, record, err := s.prepareSend(msg, originNode)
 	if err != nil {
 		return "", err
 	}
+	record.Toll = toll
 	if clientID {
 		inserted, existing, err := s.insertAndNotifyByMessageID(record, false)
 		if err != nil {

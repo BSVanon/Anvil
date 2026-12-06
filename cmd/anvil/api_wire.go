@@ -63,7 +63,7 @@ func (rt *nodeRuntime) wireAPI() {
 		}
 	}
 	trafficConfig := rt.wireTraffic()
-	queues := rt.openQueues()
+	queues := rt.openQueues(payeeScriptHex)
 	if gossipMgr != nil {
 		gossipMgr.SetCapboxStore(queues)
 	}

@@ -70,6 +70,11 @@ func (s *Store) commitPool(batch *leveldb.Batch, owner string, delta int64, sync
 	if hook := s.pools.writeHook; hook != nil {
 		hook(sync)
 	}
+	if fail := s.pools.writeError; fail != nil {
+		if err := fail(); err != nil {
+			return err
+		}
+	}
 	return s.db.Write(batch, &opt.WriteOptions{Sync: sync})
 }
 

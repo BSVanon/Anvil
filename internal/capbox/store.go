@@ -6,10 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"hash/fnv"
+	"log"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/BSVanon/Anvil/internal/store"
 	"github.com/syndtr/goleveldb/leveldb"
@@ -50,6 +52,10 @@ type Store struct {
 	homeDeleteMu   sync.Mutex
 	limiter        *rateLimiter
 	pools          poolState
+	tolls          tollState
+	tollSweepMu    sync.Mutex
+	tollSweepLast  time.Time
+	bindMu         sync.Mutex // orders binding deletes against the used mark (toll_sweep.go)
 	sink           atomic.Pointer[sinkHolder]
 	arrival        atomic.Pointer[func(queueID, owner string)] // see SetArrivalHook
 	homeHook       atomic.Pointer[func(HomeEvent)]
@@ -57,6 +63,10 @@ type Store struct {
 	feeds          atomic.Pointer[feedState] // nil until SetFeeds (feed.go)
 	postSeqSalt    uint64                    // this home's post-sequence component (feed_posts.go)
 	testAuthWork   func(authorizationWork)
+	// Test hooks: a failure the toll sweep reports, and a shorter sweep budget.
+	testSweepError  func() error
+	testCountError  func() error
+	testSweepBudget time.Duration
 	// testAfterFeedDeleteMark, when set, runs after a feed delete's first
 	// batch; an error stops the delete there (feed_delete.go).
 	testAfterFeedDeleteMark func() error
@@ -75,9 +85,23 @@ func Open(path string, opts Options) (*Store, error) {
 		_ = db.Close()
 		return nil, err
 	}
+	s.initTolls()
+	s.testSweepError = s.opts.testSweepError
 	if err := s.checkVersion(); err != nil {
 		_ = db.Close()
 		return nil, err
+	}
+	s.testCountError = s.opts.testCountError
+	// A count that fails here does not stop the node: it opens refusing new
+	// quotes, and the sweep recounts (toll_count.go).
+	if err := s.countTollBindings(); err != nil {
+		log.Printf("capbox: counting toll bindings failed, new quotes are refused until it succeeds: %v", err)
+		s.markTollCountUnknown()
+	}
+	// A failed sweep here only leaves retired bindings for the next pass
+	// (send-time checks never depend on it), so the node still opens.
+	if err := s.sweepTollQuotes(true); err != nil {
+		log.Printf("capbox: startup toll binding sweep failed: %v", err)
 	}
 	return s, nil
 }
@@ -114,6 +138,9 @@ func (s *Store) now() int64 { return s.opts.Now().Unix() }
 
 // getRecord reads a box record. ok is false when there is none.
 func (s *Store) getRecord(id string) (*record, bool, error) {
+	if err := s.sweepTollQuotes(false); err != nil {
+		return nil, false, err
+	}
 	raw, err := s.db.Get(boxKey(id), nil)
 	if errors.Is(err, leveldb.ErrNotFound) {
 		return nil, false, nil
@@ -129,14 +156,33 @@ func (s *Store) getRecord(id string) (*record, bool, error) {
 }
 
 func (s *Store) putRecord(rec *record) error {
+	batch := new(leveldb.Batch)
+	if err := putRecordBatch(batch, rec); err != nil {
+		return err
+	}
+	return s.db.Write(batch, nil)
+}
+
+func putRecordBatch(batch *leveldb.Batch, rec *record) error {
 	raw, err := json.Marshal(rec)
 	if err != nil {
 		return err
 	}
-	batch := new(leveldb.Batch)
 	batch.Put(boxKey(rec.ID), raw)
 	batch.Put(ownerKey(rec.Owner, rec.ID), nil)
-	return s.db.Write(batch, nil)
+	return nil
+}
+
+func (s *Store) retireRecord(rec *record) error {
+	batch := new(leveldb.Batch)
+	if err := putRecordBatch(batch, rec); err != nil {
+		return err
+	}
+	indexed, err := s.deleteTollQuotePrefix(batch, rec.ID)
+	if err != nil {
+		return err
+	}
+	return s.writeBindingDeletes(batch, indexed)
 }
 
 func (s *Store) deleteRecord(rec *record) error {
@@ -153,7 +199,11 @@ func (s *Store) deleteRecord(rec *record) error {
 		CreatedAt: rec.CreatedAt, HomeFloor: homeFloorPointer(floor)}); err != nil {
 		return err
 	}
-	if err := s.db.Write(batch, nil); err != nil {
+	indexed, err := s.deleteTollQuotePrefix(batch, rec.ID)
+	if err != nil {
+		return err
+	}
+	if err := s.writeBindingDeletes(batch, indexed); err != nil {
 		return err
 	}
 	s.emitHomeDelete(rec.Owner, rec.ID, rec.Kind, version, rec.CreatedAt, floor)

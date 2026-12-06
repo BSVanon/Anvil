@@ -90,7 +90,11 @@ func (q *queueRig) create(t *testing.T, owner sdkwallet.Interface, opts map[stri
 	queue, _ := out["queue"].(map[string]any)
 	id, _ := queue["id"].(string)
 	secret, _ := out["secret"].(string)
-	if id == "" || secret == "" || queue["sender"] != capbox.SenderPrefix+id {
+	wantSecret := true
+	if mode, _ := opts["mode"].(string); mode == capbox.ModePaid {
+		wantSecret = false
+	}
+	if id == "" || (wantSecret && secret == "") || (!wantSecret && secret != "") || queue["sender"] != capbox.SenderPrefix+id {
 		t.Fatalf("create answer = %v", out)
 	}
 	return id, secret

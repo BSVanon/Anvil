@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/BSVanon/Anvil/internal/capbox"
 	"github.com/BSVanon/Anvil/internal/gateway"
 	"github.com/BSVanon/Anvil/internal/overlay/routeguard"
 )
@@ -109,6 +110,7 @@ var brc31BodyRoutes = map[string]brc31BodyRoute{
 	"POST /queues/revoke":                      brc31JSONRoute(maxQueueOwnerBody),
 	"POST /queues/list":                        brc31JSONRoute(maxQueueOwnerBody),
 	"POST /queues/options":                     brc31JSONRoute(maxQueueOwnerBody),
+	"POST /q/{id}":                             {route: routeguard.Route{MaxBody: int64(capbox.MaxBodyBytes), Expansion: brc31BodyExpansion, ReadTimeout: routeguard.JSONReadTimeout}},
 	"POST /pools/create":                       brc31JSONRoute(maxPoolSmallBody),
 	"POST /pools/publish":                      brc31JSONRoute(maxPoolOwnerBody),
 	"POST /pools/list":                         brc31JSONRoute(maxPoolSmallBody),

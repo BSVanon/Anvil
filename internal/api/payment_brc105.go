@@ -364,7 +364,7 @@ func (pg *PaymentGate) serveBRC105(w http.ResponseWriter, r *http.Request, next 
 	replayFinished = true
 	paidInt := int(paid)
 	w.Header().Set(headerBRC105Paid, strconv.Itoa(paidInt))
-	receipt := brc105Receipt(txid.String(), paidInt, payees)
+	receipt := brc105Receipt(txid.String(), paidInt, parsed.Tx)
 	countBRC105Payment(paidInt)
 	next(w, r.WithContext(pg.withPayment(r.Context(), receipt)))
 }
