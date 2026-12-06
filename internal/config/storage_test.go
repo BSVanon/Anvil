@@ -15,6 +15,7 @@ func TestStorageDefaults(t *testing.T) {
 	want := StorageConfig{
 		Enabled: false, MaxBytes: 0, MinFreeBytes: 5 << 30, MaxObjectBytes: 1 << 30,
 		MinRetentionMinutes: 60, MaxRetentionMinutes: 525600, UploadWindowMinutes: 60,
+		PricePerGBMonthSats: 100000,
 	}
 	if cfg.Storage != want {
 		t.Fatalf("storage defaults = %+v, want %+v", cfg.Storage, want)
@@ -23,7 +24,8 @@ func TestStorageDefaults(t *testing.T) {
 
 func TestStorageSettingsParseAndValidate(t *testing.T) {
 	cfg, err := Parse([]byte("[storage]\nenabled = true\nmax_bytes = 1073741824\nmin_free_bytes = 0\n" +
-		"max_object_bytes = 4096\nmin_retention_minutes = 5\nmax_retention_minutes = 5\nupload_window_minutes = 10\n"))
+		"max_object_bytes = 4096\nmin_retention_minutes = 5\nmax_retention_minutes = 5\nupload_window_minutes = 10\n" +
+		"price_per_gb_month_sats = 0\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,6 +45,8 @@ func TestStorageSettingsParseAndValidate(t *testing.T) {
 		{"max_retention_minutes = 5256001", "storage.max_retention_minutes"},
 		{"upload_window_minutes = 0", "storage.upload_window_minutes"},
 		{"min_retention_minutes = 100\nmax_retention_minutes = 99", "must not exceed"},
+		{"price_per_gb_month_sats = -1", "storage.price_per_gb_month_sats"},
+		{"price_per_gb_month_sats = 2100000000000001", "storage.price_per_gb_month_sats"}, // above all satoshis
 	} {
 		_, err := Parse([]byte("[storage]\n" + tc.doc + "\n"))
 		if err == nil || !strings.Contains(err.Error(), tc.wantErr) {

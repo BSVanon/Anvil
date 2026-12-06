@@ -24,6 +24,8 @@ type legacyOutputRegistration struct {
 	IDs     []string
 }
 
+var storageDoctorIDs = []string{"storage.cap_exceeds_disk", "storage.floor_reached", "storage.public_url_missing", "storage.blocklist", "storage.price_zero"}
+
 // Every legacy output call transitively reached by cmdDoctor has one entry.
 // Ordinals are per function and count pass/warn/fail/skip calls in source order.
 var legacyDoctorRegistrations = buildLegacyDoctorRegistry(map[string][]legacyOutputRegistration{
@@ -60,8 +62,7 @@ var legacyDoctorRegistrations = buildLegacyDoctorRegistry(map[string][]legacyOut
 	"doctorNetChecks":           {r("pass", netIDs...), r("warn", netIDs...), r("skip", netIDs...)},
 	"doctorGoodNeighbourChecks": {r("skip", "good_neighbour.outbound"), r("skip", "good_neighbour.outbound")},
 	"doctorStorageChecks": {
-		r("skip", "storage.cap_exceeds_disk", "storage.floor_reached", "storage.public_url_missing", "storage.blocklist"), r("skip", "storage.cap_exceeds_disk", "storage.floor_reached", "storage.public_url_missing", "storage.blocklist"),
-		r("skip", "storage.cap_exceeds_disk", "storage.floor_reached", "storage.public_url_missing", "storage.blocklist"),
+		r("skip", storageDoctorIDs...), r("skip", storageDoctorIDs...), r("skip", storageDoctorIDs...),
 	},
 	"doctorChannelsChecks": {
 		r("skip", channelDoctorIDs...), r("skip", channelDoctorIDs...), r("skip", channelDoctorIDs...),
@@ -81,6 +82,7 @@ var legacyDoctorRegistrations = buildLegacyDoctorRegistry(map[string][]legacyOut
 		r("warn", "storage.floor_reached"), r("pass", "storage.floor_reached"), r("skip", "storage.floor_reached"),
 		r("warn", "storage.public_url_missing"), r("pass", "storage.public_url_missing"), r("skip", "storage.public_url_missing"),
 		r("fail", "storage.blocklist"), r("pass", "storage.blocklist"), r("skip", "storage.blocklist"),
+		r("pass", "storage.price_zero"), r("pass", "storage.price_zero"), r("skip", "storage.price_zero"),
 	},
 	"printGoodNeighbourResults": {
 		r("fail", "good_neighbour.outbound"), r("warn", "good_neighbour.outbound"),

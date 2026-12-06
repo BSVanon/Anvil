@@ -92,9 +92,9 @@ func TestScanCandidatesLogsAFailedPruneWithoutContent(t *testing.T) {
 	}
 }
 
-// The node's storage advert and its renewal carry the node label, so the
+// The node's storage advert, renewal and revocation carry the node label, so the
 // node's own abort of an unsigned action finds them.
-func TestStorageAdvertAndRenewalCarryTheNodeLabel(t *testing.T) {
+func TestStorageAdvertRenewalAndRevocationCarryTheNodeLabel(t *testing.T) {
 	nw, _ := newStorageBroadcastWallet(t)
 	ctx := context.Background()
 	fundStorageWallet(t, nw)
@@ -107,8 +107,9 @@ func TestStorageAdvertAndRenewalCarryTheNodeLabel(t *testing.T) {
 	obj.AdvertOutpoint, obj.AdvertBEEF = advert.Outpoint, advert.BEEF
 	// The background broadcaster of the advert may hold the SQLite file for a
 	// moment; a locked database is retried, any other error fails the test.
+	var renewed anvilstorage.Advertisement
 	for attempt := 0; ; attempt++ {
-		_, _, err = advertiser.MintRenewal(ctx, obj, 2_100_000_000)
+		renewed, _, err = advertiser.MintRenewal(ctx, obj, 2_100_000_000)
 		if err == nil {
 			break
 		}
@@ -117,7 +118,18 @@ func TestStorageAdvertAndRenewalCarryTheNodeLabel(t *testing.T) {
 		}
 		time.Sleep(250 * time.Millisecond)
 	}
-	for _, description := range []string{"UHRP content availability advertisement", "Renew UHRP content availability advertisement"} {
+	obj.AdvertOutpoint, obj.AdvertBEEF = renewed.Outpoint, renewed.BEEF
+	for attempt := 0; ; attempt++ {
+		_, err = advertiser.BuildRevocation(ctx, obj, renewed, nil, nil)
+		if err == nil {
+			break
+		}
+		if attempt >= 20 || !strings.Contains(err.Error(), "database is locked") {
+			t.Fatal(err)
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+	for _, description := range []string{"UHRP content availability advertisement", "Renew UHRP content availability advertisement", "Revoke UHRP content availability advertisement"} {
 		rows, err := nw.provider.TransactionEntity().Read().DescriptionContains().Equals(description).Find(ctx)
 		if err != nil || len(rows) == 0 {
 			t.Fatalf("%q action rows = %+v error=%v", description, rows, err)

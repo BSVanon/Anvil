@@ -138,9 +138,10 @@ func paidRoutesFromSource(t *testing.T) []paidRoute {
 }
 
 type listedEndpoint struct {
-	Price  float64 `json:"price"`
-	Varies bool    `json:"price_varies"`
-	Note   string  `json:"note"`
+	Price   float64 `json:"price"`
+	Varies  bool    `json:"price_varies"`
+	Minimum bool    `json:"price_is_minimum"`
+	Note    string  `json:"note"`
 }
 
 // catalogAliases maps a route pattern path to the path the catalog uses for it

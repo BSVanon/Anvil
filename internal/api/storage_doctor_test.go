@@ -143,3 +143,20 @@ func TestAdminStorageSettingsPatchRefusesCapOverDisk(t *testing.T) {
 		t.Fatalf("enabling with a cap over the disk = %d %s, want 400", on.Code, on.Body.String())
 	}
 }
+
+// PATCH /admin/settings takes the storage price, 0 included, and refuses a
+// negative one naming the key.
+func TestAdminStorageSettingsPatchTakesPrice(t *testing.T) {
+	store, _, _ := newAdminSettingsStore(t, nil, "", "")
+	store.WithWriteCheck(storage.SettingsWriteCheck)
+	srv := NewServer(ServerConfig{AuthToken: "token", Admin: AdminConfig{Settings: store}})
+	t.Cleanup(srv.Close)
+	ok := tokenAdminRequest(srv, http.MethodPatch, "/admin/settings", "token", `{"set":{"storage.price_per_gb_month_sats":0}}`)
+	if ok.Code != http.StatusOK {
+		t.Fatalf("price 0 = %d %s, want 200", ok.Code, ok.Body.String())
+	}
+	bad := tokenAdminRequest(srv, http.MethodPatch, "/admin/settings", "token", `{"set":{"storage.price_per_gb_month_sats":-1}}`)
+	if bad.Code != http.StatusBadRequest || !strings.Contains(bad.Body.String(), "price_per_gb_month_sats") {
+		t.Fatalf("negative price = %d %s, want 400 naming the key", bad.Code, bad.Body.String())
+	}
+}

@@ -135,6 +135,10 @@ func TestStorageTakedownDroppedCreateResultAbortsThenRevokesOnce(t *testing.T) {
 	if got := f.wallet.abortCalls.Load(); got != 1 {
 		t.Fatalf("dropped CreateAction aborts = %d, want 1", got)
 	}
+	// The reference never reached the node, so the node's label-and-age abort failed the action.
+	if got := f.wallet.abortNodeCalls.Load(); got != 1 {
+		t.Fatalf("node-action aborts = %d, want 1", got)
+	}
 	if got := f.wallet.networkCalls.Load(); got != 2 {
 		t.Fatalf("wallet network actions = %d, want mint + one revocation", got)
 	}
@@ -143,6 +147,7 @@ func TestStorageTakedownDroppedCreateResultAbortsThenRevokesOnce(t *testing.T) {
 func TestStorageTakedownDurableTransitionsResumeAfterRestart(t *testing.T) {
 	points := []string{
 		filestorage.TakedownAfterMarker,
+		filestorage.TakedownBeforeReferenceKept,
 		filestorage.TakedownAfterCreateAction,
 		filestorage.TakedownAfterSignAction,
 		filestorage.TakedownAfterBEEFWrite,
@@ -218,7 +223,7 @@ func TestStorageTakedownRacingRenewalRevokesSingleSuccessor(t *testing.T) {
 	block.Store(true)
 	renewed := make(chan error, 1)
 	go func() {
-		_, _, err := f.store.RenewObject(context.Background(), advertiser, obj.ID, obj.Expiry+3600)
+		_, _, err := f.store.RenewObject(context.Background(), advertiser, obj.ID, "", obj.Expiry+3600)
 		renewed <- err
 	}()
 	<-entered
@@ -378,7 +383,7 @@ func TestStorageTakedownFindsAndRevokesLostRenewalTip(t *testing.T) {
 	f.store.SetAdvertiser(nil)
 	advertiser := f.srv.storageInstalled().advertiser
 	f.wallet.dropSignResult.Store(true)
-	if _, _, err := f.store.RenewObject(context.Background(), advertiser, obj.ID, obj.Expiry+3600); err == nil {
+	if _, _, err := f.store.RenewObject(context.Background(), advertiser, obj.ID, "", obj.Expiry+3600); err == nil {
 		t.Fatal("renewal with dropped SignAction result unexpectedly succeeded")
 	}
 	if err := f.store.TakedownObject(context.Background(), advertiser, obj.ID); err != nil {

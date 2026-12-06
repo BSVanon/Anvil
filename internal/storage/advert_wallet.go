@@ -57,11 +57,39 @@ func (a *Advertiser) findWalletAdvertisement(ctx context.Context, obj Object) (w
 		if advert.Outpoint == obj.AdvertOutpoint {
 			continue
 		}
+		if obj.AdvertOutpoint != "" && !isRenewalSuccessor(advert, obj) {
+			continue
+		}
 		if found.Outpoint == "" || advert.Expiry > found.Expiry {
 			found = advert
 		}
 	}
 	return found, found.Outpoint != "", nil
+}
+
+// isRenewalSuccessor reports that a recovered output may replace the current
+// advert: its transaction spends the current advert's outpoint directly and
+// its expiry is later than the object's. A second advert that leaves the
+// current one unspent, or one that would move the expiry backwards, is not a
+// renewal of this object, whatever its tag says.
+func isRenewalSuccessor(advert walletAdvertisement, obj Object) bool {
+	if advert.Expiry <= obj.Expiry {
+		return false
+	}
+	current, err := transaction.OutpointFromString(obj.AdvertOutpoint)
+	if err != nil {
+		return false
+	}
+	_, tx, _, err := transaction.ParseBeef(advert.BEEF)
+	if err != nil || tx == nil {
+		return false
+	}
+	for _, input := range tx.Inputs {
+		if input.SourceTXID != nil && input.SourceTXID.IsEqual(&current.Txid) && input.SourceTxOutIndex == current.Index {
+			return true
+		}
+	}
+	return false
 }
 
 func (a *Advertiser) matchingWalletAdvertisements(ctx context.Context, obj Object) ([]walletAdvertisement, error) {
@@ -168,44 +196,4 @@ func ValidateUHRPAdvertFields(fields [][]byte, tags []string, hostKey, hash []by
 		return 0, errors.New("wallet UHRP advertisement object tag is missing")
 	}
 	return expiry, nil
-}
-
-func (a *Advertiser) reconcileRevocationActions(ctx context.Context, obj Object, held map[string]struct{}) error {
-	include := true
-	limit := uint32(wallet.MaxActionsLimit)
-	result, err := a.wallet.ListActions(ctx, wallet.ListActionsArgs{
-		Labels: revocationLabels(obj), LabelQueryMode: wallet.QueryModeAll,
-		IncludeLabels: &include, IncludeInputs: &include, Limit: &limit,
-	}, "")
-	if err != nil {
-		return fmt.Errorf("list UHRP revocation actions: %w", err)
-	}
-	if result == nil {
-		return errors.New("list UHRP revocation actions returned no result")
-	}
-	for _, action := range result.Actions {
-		heldAction := false
-		for _, input := range action.Inputs {
-			if _, ok := held[input.SourceOutpoint.String()]; ok {
-				heldAction = true
-				break
-			}
-		}
-		if heldAction {
-			continue
-		}
-		switch action.Status {
-		case wallet.ActionStatusUnsigned, wallet.ActionStatusNoSend, wallet.ActionStatusUnprocessed, wallet.ActionStatusNonFinal, wallet.ActionStatus("unfail"):
-			aborted, err := a.wallet.AbortAction(ctx, wallet.AbortActionArgs{Reference: []byte(action.Txid.String())}, "")
-			if err != nil {
-				return fmt.Errorf("abort incomplete UHRP revocation: %w", err)
-			}
-			if aborted == nil || !aborted.Aborted {
-				return errors.New("abort incomplete UHRP revocation returned no result")
-			}
-		default:
-			return fmt.Errorf("UHRP revocation action %s has no durable BEEF", action.Status)
-		}
-	}
-	return nil
 }

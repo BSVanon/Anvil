@@ -2,6 +2,7 @@ package api
 
 import (
 	"net/http"
+	"strings"
 	"sync/atomic"
 
 	"github.com/BSVanon/Anvil/internal/counters"
@@ -26,7 +27,7 @@ import (
 type storageState struct {
 	store      *storage.Store // nil when storage is off
 	opts       storage.Options
-	pricer     storage.Pricer
+	pricer     storage.RatePricer
 	advertiser *storage.Advertiser
 }
 
@@ -44,9 +45,10 @@ var storageBytesServed = counters.Register(counters.Spec{
 // which GET /admin/storage reports with storage off as well. The caller keeps
 // ownership of the store and closes it after the server stops.
 func (s *Server) SetStorage(store *storage.Store, opts storage.Options) {
-	state := &storageState{store: store, opts: opts, pricer: storage.ZeroPricer{}}
+	state := &storageState{store: store, opts: opts}
 	if store != nil {
 		state.opts = store.Options()
+		state.pricer = storage.RatePricer{PerGBMonth: state.opts.PricePerGBMonthSats, Floor: storage.AdvertFeeFloor(strings.TrimRight(s.publicURL, "/"))}
 		if s.nodeWallet != nil && s.storageSubmit != nil && storage.ValidatePublicURL(s.publicURL) == nil {
 			state.advertiser = storage.NewAdvertiser(s.nodeWallet, s.publicURL, s.storageSubmit)
 			store.SetAdvertiser(state.advertiser)
@@ -61,7 +63,7 @@ func (s *Server) storageInstalled() *storageState {
 	if state := s.storage.p.Load(); state != nil {
 		return state
 	}
-	return &storageState{pricer: storage.ZeroPricer{}}
+	return &storageState{}
 }
 
 func (s *Server) storageStore() *storage.Store { return s.storageInstalled().store }
@@ -82,6 +84,7 @@ func init() {
 				detail["max_object_bytes"] = o.MaxObjectBytes
 				detail["min_retention_minutes"] = o.MinRetentionMinutes
 				detail["max_retention_minutes"] = o.MaxRetentionMinutes
+				detail["price_per_gb_month_sats"] = o.PricePerGBMonthSats
 			}
 			if e.Srv.messageboxBRC31 {
 				detail["find"] = "GET /find"

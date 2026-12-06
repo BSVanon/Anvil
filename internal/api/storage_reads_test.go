@@ -226,7 +226,7 @@ func TestAdminStorageCapacityAndFiles(t *testing.T) {
 		t.Fatalf("storage on = %d %s", on.Code, on.Body.String())
 	}
 	wantKeys := []string{"enabled", "max_bytes", "used", "reserved", "free_disk", "floor", "max_object",
-		"min_retention_minutes", "max_retention_minutes", "file_count", "pending_adverts"}
+		"min_retention_minutes", "max_retention_minutes", "price_per_gb_month_sats", "file_count", "pending_adverts"}
 	if len(keys) != len(wantKeys) {
 		t.Fatalf("capacity keys = %v, want %v", keys, wantKeys)
 	}

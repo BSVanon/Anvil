@@ -58,7 +58,7 @@ func TestBRC105OnlyOffersSingleNodePayee(t *testing.T) {
 	pg := NewPaymentGate(PaymentGateConfig{PriceSats: 10, PayeeScriptHex: testPayeeScript(t), Wallet: nodeWallet, DataDir: t.TempDir()})
 	t.Cleanup(pg.close)
 	req := httptest.NewRequest(http.MethodGet, "/status", nil)
-	node := *pg.nodePayee(req.URL.Path)
+	node := *pg.nodePayee(req)
 	if !pg.offersBRC105(req, []Payee{node}, false, false) {
 		t.Fatal("single node payee was not eligible")
 	}

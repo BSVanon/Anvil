@@ -7,6 +7,7 @@ import (
 
 	"github.com/BSVanon/Anvil/internal/nodeaction"
 	sdk "github.com/bsv-blockchain/go-sdk/wallet"
+	"github.com/bsv-blockchain/go-wallet-toolbox/pkg/storage"
 	"github.com/bsv-blockchain/go-wallet-toolbox/pkg/wdk"
 )
 
@@ -31,8 +32,22 @@ const (
 // the references and creation times are read from its transaction table
 // (go-wallet-toolbox crud.Transaction), the same table the scanner reads.
 func (nw *NodeWallet) AbortNodeUnsignedActions(ctx context.Context, minAge time.Duration, extraLabels ...string) (int, error) {
+	return AbortNodeUnsignedWith(ctx, nw.provider, nw.inner, minAge, extraLabels...)
+}
+
+// AbortNodeUnsignedWith is AbortNodeUnsignedActions over a given storage
+// provider and wallet: the one filter production runs, so a test with a real
+// toolbox wallet exercises the same code. It adds nodeaction.Label to
+// extraLabels.
+func AbortNodeUnsignedWith(ctx context.Context, provider *storage.Provider, aborter ActionAborter, minAge time.Duration, extraLabels ...string) (int, error) {
 	labels := append([]string{nodeaction.Label}, extraLabels...)
-	return nw.abortUnsigned(ctx, time.Now().Add(-minAge), labels)
+	return abortUnsigned(ctx, provider, aborter, time.Now().Add(-minAge), labels)
+}
+
+// ActionAborter is the part of the toolbox wallet that fails an action by
+// reference.
+type ActionAborter interface {
+	AbortAction(ctx context.Context, args sdk.AbortActionArgs, originator string) (*sdk.AbortActionResult, error)
 }
 
 // AbortAllUnsignedActions aborts every unsigned action, the node's and an
@@ -41,16 +56,16 @@ func (nw *NodeWallet) AbortNodeUnsignedActions(ctx context.Context, minAge time.
 // no unsigned action can be signed after a restart, and leaving one would
 // keep its inputs reserved for good. Returns the number aborted.
 func (nw *NodeWallet) AbortAllUnsignedActions(ctx context.Context) (int, error) {
-	return nw.abortUnsigned(ctx, time.Now().Add(time.Hour), nil)
+	return abortUnsigned(ctx, nw.provider, nw.inner, time.Now().Add(time.Hour), nil)
 }
 
 // abortUnsigned aborts the unsigned actions carrying every label in labels
 // (any, when none) that were created before cutoff. A row it leaves stays in
 // the unsigned set, so the offset advances past it.
-func (nw *NodeWallet) abortUnsigned(ctx context.Context, cutoff time.Time, labels []string) (int, error) {
+func abortUnsigned(ctx context.Context, provider *storage.Provider, aborter ActionAborter, cutoff time.Time, labels []string) (int, error) {
 	aborted, left := 0, 0
 	for pass := 0; pass < nodeActionAbortPages; pass++ {
-		query := nw.provider.TransactionEntity().Read().Status().Equals(wdk.TxStatusUnsigned)
+		query := provider.TransactionEntity().Read().Status().Equals(wdk.TxStatusUnsigned)
 		if len(labels) > 0 {
 			query = query.Labels().ContainAll(labels...)
 		}
@@ -63,7 +78,7 @@ func (nw *NodeWallet) abortUnsigned(ctx context.Context, cutoff time.Time, label
 				left++
 				continue
 			}
-			result, err := nw.inner.AbortAction(ctx, sdk.AbortActionArgs{Reference: []byte(row.Reference)}, nodeActionOriginator)
+			result, err := aborter.AbortAction(ctx, sdk.AbortActionArgs{Reference: []byte(row.Reference)}, nodeActionOriginator)
 			if err != nil {
 				return aborted, fmt.Errorf("abort an unsigned action: %w", err)
 			}

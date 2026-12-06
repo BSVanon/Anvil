@@ -39,11 +39,13 @@ type storageActionWallet struct {
 	listCalls              atomic.Int64
 	listActionCalls        atomic.Int64
 	abortCalls             atomic.Int64
+	abortNodeCalls         atomic.Int64
 	networkCalls           atomic.Int64
 	sendWithCalls          atomic.Int64
 	revocationCreateNoSend atomic.Bool
 	revocationSignNoSend   atomic.Bool
 	lastRevocationLabels   []string
+	internalizedSats       []uint64 // every BRC-105 payment the node wallet accepted
 }
 
 type storagePendingAction struct {
@@ -127,6 +129,12 @@ func newStorageUploadFixtureWithSubmit(t *testing.T, wrap func(filestorage.Submi
 }
 
 func newStorageUploadFixtureConfigured(t *testing.T, wrap func(filestorage.SubmitAdvert) filestorage.SubmitAdvert, mutate func(*filestorage.Options)) *storageUploadFixture {
+	return newStorageUploadFixtureWithServer(t, wrap, mutate, nil)
+}
+
+// newStorageUploadFixtureWithServer also lets configure change the server
+// config before the server is built (a paid fixture sets its payment gate).
+func newStorageUploadFixtureWithServer(t *testing.T, wrap func(filestorage.SubmitAdvert) filestorage.SubmitAdvert, mutate func(*filestorage.Options), configure func(*ServerConfig)) *storageUploadFixture {
 	t.Helper()
 	_, nodeHex, baseWallet := newKeyWallet(t)
 	_, operatorHex, operatorWallet := newKeyWallet(t)
@@ -145,11 +153,15 @@ func newStorageUploadFixtureConfigured(t *testing.T, wrap func(filestorage.Submi
 	if wrap != nil {
 		submit = wrap(submit)
 	}
-	srv := NewServer(ServerConfig{
+	cfg := ServerConfig{
 		Wallet: wallet, IdentityPub: nodeHex, PublicURL: "https://storage.invalid",
 		Admin:         AdminConfig{OperatorKeys: []string{operatorHex}, Mode: "standard"},
 		StorageSubmit: submit,
-	})
+	}
+	if configure != nil {
+		configure(&cfg)
+	}
+	srv := NewServer(cfg)
 	t.Cleanup(srv.Close)
 	store, clock := newStorageTestStore(t, mutate)
 	srv.SetStorage(store, store.Options())

@@ -107,10 +107,19 @@ func TestBRC121RecordedBeforeHandlerCanRetryAfterCrash(t *testing.T) {
 		req.Header.Set(key, value)
 	}
 	clientKey := f.pg.clientKeyFor(req)
+	// The delete is the last step before service (spec S1): a failed delete
+	// stands for the stop between the wallet record and the delete.
+	f.pg.brc121.removeJournalEntry = func(string) (bool, error) { return false, errors.New("stopped before the delete") }
 	receipt, err := f.pg.acceptBRC121(req.Context(), req.Header, 100, sha256.Sum256([]byte(clientKey)), paymentRequestBinding(req))
-	if err != nil || receipt == nil || !f.pg.brc121.journal.has(receipt.TxID) {
+	p := &brc121Payment{}
+	if perr := p.readBRC121BEEF(headers[headerBRC121Beef], 100); perr != nil {
+		t.Fatal(perr)
+	}
+	receipt = &X402Receipt{TxID: p.txid.String()}
+	if err == nil || !f.pg.brc121.journal.has(receipt.TxID) {
 		t.Fatalf("record-before-handler = %+v, %v", receipt, err)
 	}
+	f.pg.brc121.removeJournalEntry = nil
 	if internalizes, held := f.wallet.recorded(); internalizes != 1 || held != 1 {
 		t.Fatalf("wallet state = internalizes %d held %d", internalizes, held)
 	}

@@ -121,7 +121,7 @@ func TestNodeActionsFailRatherThanSpendEarningsOrBond(t *testing.T) {
 	}))
 	unchanged("a renewal")
 	requireNotEnoughFunds(t, "a revocation", whenUnlocked(func() error {
-		_, err := advertiser.BuildRevocation(ctx, obj, advert, nil)
+		_, err := advertiser.BuildRevocation(ctx, obj, advert, nil, nil)
 		return err
 	}))
 	unchanged("a revocation")

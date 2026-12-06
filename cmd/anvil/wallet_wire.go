@@ -76,7 +76,7 @@ func (rt *nodeRuntime) wireWallet() {
 	spends := newSpendVerification(proofStore, proofFetcher, headerStore, txFolder, providers)
 	var verifierWallet sdkwallet.Interface
 	if nodeWallet != nil {
-		verifierWallet = nodeWallet.Wallet()
+		verifierWallet = nodeWallet.ServiceWallet()
 	}
 	certGate, certWatch, stopCertGate := wireCertificateGate(cfg, verifierWallet, spends, logger)
 	rt.addCleanup(stopCertGate)

@@ -70,7 +70,7 @@ func (pg *PaymentGate) offersChannel(r *http.Request, payees []Payee, tokenGated
 	if pg.channels == nil || tokenGated || disabledFallback || len(payees) != 1 {
 		return false
 	}
-	node := pg.nodePayee(r.URL.Path)
+	node := pg.nodePayee(r)
 	return node != nil && payees[0].Role == node.Role && payees[0].LockingScriptHex == node.LockingScriptHex && payees[0].AmountSats == node.AmountSats
 }
 

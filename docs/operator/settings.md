@@ -533,6 +533,7 @@ uploads stay unavailable and `anvil doctor` warns.
 | `storage.min_retention_minutes` | `60` | restart | Shortest retention an upload may ask for. Valid range: `1` through `5256000` (ten years), and at most `storage.max_retention_minutes`. |
 | `storage.max_retention_minutes` | `525600` (one year) | restart | Longest retention an upload may ask for. Valid range: `1` through `5256000`. |
 | `storage.upload_window_minutes` | `60` | restart | Minutes an issued `/put` URL holds its in-memory space reservation. Valid range: `1` through `5256000`; reservations never survive restart. |
+| `storage.price_per_gb_month_sats` | `100000` | restart | Customer price for `/upload` and `/renew`, the price `POST /quote` answers: satoshis per gigabyte (10^9 bytes) per 30-day month (43200 minutes), rounded up, and never under the advert floor (the advert transaction's mining fee at the wallet's default rate plus its 1-satoshi output). The default is the reference storage server's 0.03 USD at its 30 USD/BSV fallback rate. `0` is the operator's explicit subsidy: any BRC-31-authenticated caller uploads and renews free, the node pays every advert, and `anvil doctor` notes it as `storage.price_zero`. The operator is never charged. Valid range: `0` through `2100000000000000`. |
 
 `sudo anvil storage status` reads `GET /admin/storage`: enabled, `max_bytes`,
 used, reserved, free disk, the floor, the largest file, the retention bounds,
@@ -576,8 +577,9 @@ Storage routes answer errors as `{"status":"error","code","description"}`:
 | 500 | `ERR_FIND` | `/find` failed inside the node |
 | 500 | `ERR_LIST` | `/list` or `/admin/storage/files` failed inside the node |
 | 500 | `ERR_INTERNAL` | `/quote` or `/cdn` failed inside the node |
-| 403 | `ERR_UPLOADS_NOT_OFFERED` | `/upload` is restricted to an authorized identity |
-| 403 | `ERR_RENEWALS_NOT_OFFERED` | `/renew` is restricted to an authorized identity |
+| 402 | `ERR_PAYMENT_REQUIRED` | `/upload` or `/renew`: the price (`storage.price_per_gb_month_sats`, as `POST /quote` answers it) is not paid yet; the answer carries the BRC-105 challenge and the node's other payment offers. Never sent to the operator, or at a price of `0` |
+| 400 | `ERR_PAYMENT_FAILED` | `/upload` or `/renew`: the payment does not cover the price or the node wallet refused it; nothing was reserved or spent |
+| 503 | `ERR_STORAGE_PAYMENT_UNAVAILABLE` | `/upload` or `/renew` is priced but the node cannot take payment (no payee: `identity.wif` or the wallet missing) |
 | 400 | `ERR_INVALID_HASH` | `/admin/storage/upload` did not receive a 32-byte SHA-256 value |
 | 400 | `ERR_INVALID_UPLOAD_METADATA` | `/put` metadata is malformed or differs from its reservation |
 | 400 | `ERR_INVALID_OBJECT_ID` | `/put` object ID is not canonical |

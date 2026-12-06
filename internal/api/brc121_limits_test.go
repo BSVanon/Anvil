@@ -94,7 +94,7 @@ func TestBRC121DisabledModelFallbackNotOffered(t *testing.T) {
 	pg := NewPaymentGate(PaymentGateConfig{PriceSats: 100, PayeeScriptHex: testPayeeScript(t)})
 	pg.brc121 = &brc121Gate{server: "server"}
 	req := httptest.NewRequest(http.MethodGet, brc121Path, nil)
-	payees := []Payee{*pg.nodePayee(req.URL.Path)}
+	payees := []Payee{*pg.nodePayee(req)}
 	if got := pg.brc121Offer(req, payees, false, true); got != 0 {
 		t.Fatalf("disabled-model fallback offered %d sats", got)
 	}
