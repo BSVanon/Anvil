@@ -30,8 +30,9 @@ func (s *Service) fetchBEEFBounded(ctx context.Context, txid string) ([]byte, st
 	done := make(chan answer, 1)
 	go func() {
 		defer func() { <-s.fetchSlots }()
-		beef, source, err := s.proofs.FetchBEEF(txid)
-		done <- answer{beef, source, err}
+		var got answer
+		got.beef, got.source, got.err = s.proofs.FetchBEEF(txid)
+		done <- got
 	}()
 	timer := time.NewTimer(s.lookupDeadline)
 	defer timer.Stop()
