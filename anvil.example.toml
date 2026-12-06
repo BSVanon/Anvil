@@ -447,6 +447,23 @@ warn_at_percent = 80
 # shared_limit_factor = 10          # per-address allowance shared by all inner traffic (1..100)
 # key_grace_minutes = 1440          # previous key remains valid after rotation (1..525600)
 
+# One-way payment channels. CH1 exposes terms, open, fund, refund reissue and
+# payer-authenticated status; channels do not pay for routes until CH2. Channel
+# records live under <data_dir>/channels. Disabled by default while CH2 is not
+# present. The default lock must be at least 2 * close_margin_blocks + 6.
+# [channels]
+# enabled = false
+# close_margin_blocks = 144
+# default_lock_blocks = 1008
+# max_lock_blocks = 8640
+# min_fee_sats = 100
+# min_output_sats = 1              # minimum nonzero split output
+# max_pending_per_payer = 4        # opened or unconfirmed channels per payer
+# max_pending = 1000               # opened or unconfirmed channels node-wide
+# max_channels = 10000             # all non-terminal channels node-wide
+# open_expiry_seconds = 3600       # delete an open that was never funded
+# max_beef_bytes = 1048576         # decoded BEEF cap for fund and reissue
+
 # Storage: rent out disk to hold files for anyone who uploads them. Each file
 # is kept until its retention ends, then deleted. Files live in
 # <data_dir>/storage, are served at /cdn/<objectID>, and nothing about them

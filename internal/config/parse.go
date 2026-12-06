@@ -29,6 +29,9 @@ func parse(data []byte, configPath string, finalizeARC bool) (*Config, error) {
 	if keys := undecodedContentKeys(md); len(keys) > 0 {
 		cfg.addWarning("content: unknown [content] key(s), check for a typo: " + strings.Join(keys, ", "))
 	}
+	if keys := undecodedChannelKeys(md); len(keys) > 0 {
+		return nil, fmt.Errorf("channels: unknown [channels] key(s): %s", strings.Join(keys, ", "))
+	}
 	if err := finalizeCertGate(data, cfg); err != nil {
 		return nil, err
 	}
@@ -48,6 +51,9 @@ func parse(data []byte, configPath string, finalizeARC bool) (*Config, error) {
 		return nil, err
 	}
 	if err := finalizeStorage(&cfg.Storage); err != nil {
+		return nil, err
+	}
+	if err := finalizeChannels(&cfg.Channels); err != nil {
 		return nil, err
 	}
 	if err := finalizeGoodNeighbour(cfg); err != nil {
@@ -326,6 +332,11 @@ func defaultConfig() *Config {
 		Relay:         defaultRelayConfig(),
 		OHTTP:         defaultOHTTPConfig(),
 		Storage:       defaultStorageConfig(),
+		Channels: ChannelsConfig{
+			Enabled: false, CloseMarginBlocks: 144, DefaultLockBlocks: 1008, MaxLockBlocks: 8640,
+			MinFeeSatoshis: 100, MinOutputSatoshis: 1, MaxPendingPerPayer: 4, MaxPending: 1000, MaxChannels: 10000,
+			OpenExpirySeconds: 3600, MaxBEEFBytes: 1 << 20,
+		},
 		Upgrade: UpgradeConfig{Discovery: UpgradeDiscoveryHostedThenChain,
 			DiscoveryAddress: DefaultReleaseDiscoveryAddress},
 		ContentSources: ContentSourcesConfig{

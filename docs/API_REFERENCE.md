@@ -755,6 +755,40 @@ forms `uhrp:<base58>`, `uhrp://<base58>`, `web+uhrp:<base58>`,
 `web+uhrp://<base58>`, `//<base58>`, or bare Base58Check; scheme matching is
 case-insensitive.
 
+## Payment-channel core (v3.9.1+)
+
+With `channels.enabled = true`, the node serves the `bsv-channel/v1` CH1
+protocol under `/.well-known/bsv-channel/v1/`. `GET terms` is public. BRC-31
+authentication is mandatory for `POST open`, `POST fund`, `POST reissue`, and
+`GET status/{channelId}`. For `open`, the authenticated identity must equal
+`payerIdentityKey`; the other three routes accept only the identity that opened
+the channel. Status returns the same `404 {"error":"unknown-channel"}` for a
+different identity and an unknown ID. Fund and reissue instead preserve the
+draft's byte-identical `402 {"error":"unknown-channel"}` response in both cases.
+
+`open` accepts the seven fields in the payment-channel draft and returns the
+node's `ALL|FORKID` refund signature before `fund` accepts the base64 Atomic
+BEEF. A deposit remains `awaiting-confirmation` until its merkle proof verifies
+against this node's headers. `reissue` accepts `channelId`, `depositBeef`, and
+`depositVout` for a confirmed same-input twin. A `503
+{"error":"temporarily-unavailable"}` from `reissue` can follow a commit that
+became durable; after the node restarts, the same authenticated request for the
+same twin output returns the stored refund signature again, until the channel
+accepts an update, while a different twin is still refused. These routes do not
+pay for service requests or close a channel until CH2.
+
+Node admission policy extends the draft. An unfunded open expires after
+`channels.open_expiry_seconds`; pending channels are limited per payer and
+node-wide, and all non-terminal channels share `channels.max_channels`. A cap
+refusal is `429 {"error":"too-many-channels"}`. Fund and reissue Atomic BEEFs
+are bounded before the authenticated body is buffered and answer `413
+{"error":"beef-too-large"}` when the configured `channels.max_beef_bytes` is
+exceeded. `minDeposit` is at least `min_fee_sats + min_output_sats`; every
+non-zero node output and payer change must meet `min_output_sats` (default 1
+satoshi), while a full spend may omit the zero payer output. These authentication,
+admission, expiry, body-cap, and output-minimum rules are deliberate node-policy
+differences from the current draft.
+
 ## Storage host
 
 When `[storage] enabled` is on, the node serves the canonical public storage

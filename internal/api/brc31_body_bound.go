@@ -173,6 +173,7 @@ func (s *Server) boundBRC31Body(mux *http.ServeMux, next http.Handler) http.Hand
 		} else if route, ok := brc31BodyRoutes[r.Pattern]; ok {
 			spec = route
 		}
+		spec = s.channelBRC31BodyRoute(r, spec)
 		if r.ContentLength > spec.route.MaxBody {
 			routeguard.Refuse(w, r)
 			s.writeBRC31BodyError(w, &http.MaxBytesError{Limit: spec.route.MaxBody})

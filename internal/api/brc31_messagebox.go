@@ -119,6 +119,7 @@ func (s *Server) registerMessageboxBRC31() {
 	s.registerPushOwnerRoutes(sub)
 	s.registerRelayRoutes(sub)
 	s.registerStorageReadRoutes(sub)
+	s.registerChannelStatusRoute(sub)
 	s.registerAdminRoutes(func(pattern string, handler http.Handler) {
 		s.registerBRC31Route(sub, pattern, s.requireOperator(handler))
 	})
@@ -150,6 +151,7 @@ func (s *Server) registerMessageboxBRC31() {
 	s.mountPushOwnerRoutes(wrapped)
 	s.mountRelayRoutes(wrapped)
 	s.mountStorageReadRoutes(wrapped)
+	s.mountChannelStatusRoute(wrapped)
 	s.mux.Handle("/admin", wrapped)
 	s.mux.Handle("/admin/", wrapped)
 	if s.messagingPolicy.PrivateHomes != nil {

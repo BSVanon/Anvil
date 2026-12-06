@@ -41,6 +41,7 @@ type Config struct {
 	Feeds          FeedsConfig          `toml:"feeds"`
 	Push           PushConfig           `toml:"push"`
 	Storage        StorageConfig        `toml:"storage"`
+	Channels       ChannelsConfig       `toml:"channels"`
 	Warnings       []string             `toml:"-"`
 }
 
