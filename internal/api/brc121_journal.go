@@ -258,7 +258,11 @@ func (b *brc121Gate) keep(p *brc121Payment) error {
 	return err
 }
 
-func (b *brc121Gate) drop(txid string) {
+func (b *brc121Gate) drop(txid string) { _ = b.dropSynced(txid) }
+
+// dropSynced removes txid's journal entry with a synced delete and reports a
+// failed delete (counted and logged once a minute). The entry then stays.
+func (b *brc121Gate) dropSynced(txid string) error {
 	remove := b.journal.remove
 	if b.removeJournalEntry != nil {
 		remove = b.removeJournalEntry
@@ -266,11 +270,12 @@ func (b *brc121Gate) drop(txid string) {
 	removed, err := remove(txid)
 	if err != nil {
 		b.logDeleteFailureOnce(txid, err)
-		return
+		return err
 	}
 	if removed {
 		b.live.release(txid)
 	}
+	return nil
 }
 
 // logDeleteFailureOnce counts every failed synced deletion and warns at most

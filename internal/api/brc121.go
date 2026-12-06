@@ -249,9 +249,6 @@ func (pg *PaymentGate) serveBRC121(w http.ResponseWriter, r *http.Request, next 
 	w.Header().Set(HeaderX402Receipt, base64Url(receiptJSON))
 	// Paid, never authenticated (withPayment, paid_outputs_context.go).
 	next(w, r.WithContext(pg.withPayment(r.Context(), receipt)))
-	if receipt.journalTxID != "" {
-		b.drop(receipt.journalTxID)
-	}
 }
 
 // brc121Counts counts BRC-121 payments since the node started: offers made,

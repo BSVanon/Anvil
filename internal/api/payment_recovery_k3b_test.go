@@ -151,8 +151,10 @@ func TestBRC121JournalDeleteFailureLogsOnceAndCounts(t *testing.T) {
 	if err := p.readBRC121BEEF(headers[headerBRC121Beef], 100); err != nil {
 		t.Fatal(err)
 	}
-	if w := f.serve(brc121Path, "10.0.0.1:1", headers); w.Code != http.StatusOK {
-		t.Fatalf("accepted payment = %d %s", w.Code, w.Body.String())
+	// The delete comes before service now: a failed delete refuses (503) and
+	// the entry stays (spec S1).
+	if w := f.serve(brc121Path, "10.0.0.1:1", headers); w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("failed-delete payment = %d %s", w.Code, w.Body.String())
 	}
 	if !f.pg.brc121.journal.has(p.txid.String()) {
 		t.Fatal("failed deletion removed the journal entry")

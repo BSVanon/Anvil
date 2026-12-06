@@ -101,6 +101,10 @@ func (pg *PaymentGate) acceptBRC121(ctx context.Context, h http.Header, price in
 	}
 	if held {
 		if wasKept && kept.Binding != "" && kept.Binding == binding {
+			// The payment is used before its service: the entry goes first.
+			if err := b.dropSynced(p.txid.String()); err != nil {
+				return nil, errBRC121Kept(p.txid.String(), "the payment journal could not mark it used", err)
+			}
 			recorded = true
 			return brc121Receipt(p, b.now()), nil
 		}
@@ -133,6 +137,12 @@ func (pg *PaymentGate) acceptBRC121(ctx context.Context, h http.Header, price in
 	if err := b.record(rctx, p); err != nil {
 		return nil, errBRC121Kept(p.txid.String(), "the node wallet did not record it", err)
 	}
+	// The payment is used before its service: the synced delete comes before
+	// the paid handler runs. A failed delete leaves the entry, so the retry
+	// recovers the recorded payment once; it does not claim the txid.
+	if err := b.dropSynced(p.txid.String()); err != nil {
+		return nil, errBRC121Kept(p.txid.String(), "the payment journal could not mark it used", err)
+	}
 	recorded = true
 	countBRC121Payment(p)
 	return brc121Receipt(p, b.now()), nil
@@ -144,7 +154,6 @@ func brc121Receipt(p *brc121Payment, now time.Time) *X402Receipt {
 		Satoshis:     int(p.sats),
 		Timestamp:    now.Unix(),
 		nodeCoverage: p.sats,
-		journalTxID:  p.txid.String(),
 	}
 }
 
