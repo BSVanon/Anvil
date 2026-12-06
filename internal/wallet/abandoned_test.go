@@ -11,10 +11,14 @@ import (
 func TestServiceWalletOffersNodeAbortOnly(t *testing.T) {
 	nw, _ := newStorageBroadcastWallet(t)
 	view := nw.ServiceWallet()
-	if _, ok := view.(interface {
+	aborter, ok := view.(interface {
 		AbortNodeUnsignedActions(context.Context, time.Duration, ...string) (int, error)
-	}); !ok {
+	})
+	if !ok {
 		t.Fatalf("service wallet %T offers no node abort", view)
+	}
+	if aborted, err := aborter.AbortNodeUnsignedActions(context.Background(), time.Minute, "some label"); err != nil || aborted != 0 {
+		t.Fatalf("node abort on a wallet with no unsigned action = %d, error=%v, want 0", aborted, err)
 	}
 	if _, ok := view.(interface{ RecordBroadcastAcceptance(string) }); !ok {
 		t.Fatalf("service wallet %T lost the broadcast hook", view)

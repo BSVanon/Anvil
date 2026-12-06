@@ -41,6 +41,7 @@ func newPaidStorageFixture(t *testing.T, rate int64) *storageUploadFixture {
 			if rate > 0 {
 				cfg.EndpointPrices = map[string]int{"/upload": floor, "/renew": floor}
 			}
+			*cfg = withEarnings(t, *cfg)
 		})
 }
 
