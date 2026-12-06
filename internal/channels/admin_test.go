@@ -7,25 +7,73 @@ import (
 )
 
 // CH2-F: the operator's view carries metadata only: no BEEF, no key, no
-// signature field. The payer's identity key is the one identity it names.
+// signature field, at any depth (MF-CH F6). The payer's identity key is the one
+// identity it names.
 func TestSummaryCarriesNoKeysSignaturesOrBEEFs(t *testing.T) {
 	typ := reflect.TypeOf(Summary{})
+	for _, leak := range summaryLeaks("Summary", typ, map[reflect.Type]bool{}) {
+		t.Error(leak)
+	}
 	for i := 0; i < typ.NumField(); i++ {
-		name := typ.Field(i).Name
-		if name == "PayerIdentityKey" {
-			continue
-		}
-		for _, banned := range []string{"Key", "BEEF", "Sig"} {
-			if strings.Contains(name, banned) {
-				t.Errorf("Summary.%s leaks %s material", name, banned)
-			}
-		}
 		if typ.Field(i).Type.Kind() == reflect.Slice {
-			t.Errorf("Summary.%s is a slice (a BEEF?)", name)
+			t.Errorf("Summary.%s is a slice (a BEEF?)", typ.Field(i).Name)
 		}
 	}
 	if _, ok := typ.FieldByName("CloseTx"); ok {
 		t.Error("Summary carries the raw close bytes")
+	}
+}
+
+// summaryLeaks walks typ through structs, pointers, slices, arrays and maps
+// and lists every field whose Go name or JSON name holds secret material.
+func summaryLeaks(path string, typ reflect.Type, seen map[reflect.Type]bool) []string {
+	var leaks []string
+	switch typ.Kind() {
+	case reflect.Pointer, reflect.Slice, reflect.Array:
+		if typ.Kind() == reflect.Slice && typ.Elem().Kind() == reflect.Uint8 {
+			leaks = append(leaks, path+" is a byte slice (a BEEF?)")
+		}
+		leaks = append(leaks, summaryLeaks(path+"[]", typ.Elem(), seen)...)
+	case reflect.Map:
+		leaks = append(leaks, summaryLeaks(path+"{key}", typ.Key(), seen)...)
+		leaks = append(leaks, summaryLeaks(path+"{}", typ.Elem(), seen)...)
+	case reflect.Struct:
+		if seen[typ] {
+			return nil
+		}
+		seen[typ] = true
+		for i := 0; i < typ.NumField(); i++ {
+			field := typ.Field(i)
+			here := path + "." + field.Name
+			if field.Name != "PayerIdentityKey" {
+				jsonName, _, _ := strings.Cut(field.Tag.Get("json"), ",")
+				names := strings.ToLower(field.Name + " " + jsonName)
+				for _, banned := range []string{"key", "beef", "sig", "secret", "priv", "seed", "token", "password"} {
+					if strings.Contains(names, banned) {
+						leaks = append(leaks, here+" leaks "+banned+" material")
+					}
+				}
+			}
+			leaks = append(leaks, summaryLeaks(here, field.Type, seen)...)
+		}
+	}
+	return leaks
+}
+
+// F6: the walk reaches a secret-named field in a struct nested under a slice
+// of pointers, and passes a clean nested type.
+func TestSummaryWalkFindsNestedSecretFields(t *testing.T) {
+	type inner struct{ SigningKey string }
+	type dirty struct {
+		Plain string
+		Deep  []*inner
+	}
+	type clean struct{ Items []struct{ Name string } }
+	if len(summaryLeaks("dirty", reflect.TypeOf(dirty{}), map[reflect.Type]bool{})) == 0 {
+		t.Fatal("a secret-named field inside a slice of pointers to structs was not caught")
+	}
+	if leaks := summaryLeaks("clean", reflect.TypeOf(clean{}), map[reflect.Type]bool{}); len(leaks) != 0 {
+		t.Fatalf("a clean nested type was flagged: %v", leaks)
 	}
 }
 

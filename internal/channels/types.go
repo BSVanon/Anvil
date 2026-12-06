@@ -110,8 +110,10 @@ type Record struct {
 	// CloseTx is the broadcast close, raw hex, stored before the first
 	// broadcast so a restart rebroadcasts the same bytes (CH2-B).
 	CloseTx string `json:"closeTx,omitempty"`
-	// CloseBroadcastHeight is the tip at the last accepted broadcast; the
-	// scheduler rebroadcasts once per new block until the proof is held.
+	// CloseBroadcastHeight is the estimated height (the header tip, or the
+	// clock-based estimate when the tip is frozen) at the last accepted
+	// broadcast, so it can be ahead of the real tip; the scheduler rebroadcasts
+	// once per new estimated block until the proof is held.
 	CloseBroadcastHeight uint32 `json:"closeBroadcastHeight,omitempty"`
 	// CloseBEEF is the close with its merkle proof, set when the record closes.
 	CloseBEEF []byte `json:"closeBeef,omitempty"`
@@ -131,6 +133,7 @@ type Record struct {
 	depositOnDisk      bool
 	confirmationOnDisk bool
 	closeOnDisk        bool
+	payloadGen         uint64 // a store-wide version, set by every stored write; lets a reader prove its copy is current
 }
 
 func cloneRecord(r *Record) *Record {
@@ -140,6 +143,6 @@ func cloneRecord(r *Record) *Record {
 	raw, _ := json.Marshal(r)
 	var out Record
 	_ = json.Unmarshal(raw, &out)
-	out.depositOnDisk, out.confirmationOnDisk, out.closeOnDisk = r.depositOnDisk, r.confirmationOnDisk, r.closeOnDisk
+	out.depositOnDisk, out.confirmationOnDisk, out.closeOnDisk, out.payloadGen = r.depositOnDisk, r.confirmationOnDisk, r.closeOnDisk, r.payloadGen
 	return &out
 }

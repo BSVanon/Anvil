@@ -31,6 +31,9 @@ func (s *Store) loadBEEFs(record *Record) error {
 	if record == nil || (!record.depositOnDisk && !record.confirmationOnDisk && !record.closeOnDisk) {
 		return nil
 	}
+	if s.readHook != nil {
+		s.readHook()
+	}
 	raw, err := os.ReadFile(filepath.Join(s.dir, record.ChannelID+".json"))
 	if err != nil {
 		return fmt.Errorf("read channel record payload: %w", err)

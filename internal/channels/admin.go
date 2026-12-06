@@ -27,20 +27,22 @@ func ValidChannelID(id string) bool {
 
 // Summary is one channel as the operator sees it.
 type Summary struct {
-	ChannelID            string `json:"channelId"`
-	PayerIdentityKey     string `json:"payerIdentityKey"`
-	State                string `json:"state"`
-	OpenedAt             int64  `json:"openedAt"`
-	DepositTxID          string `json:"depositTxid"`
-	DepositVout          uint32 `json:"depositVout"`
-	DepositValue         uint64 `json:"depositValue"`
-	Fee                  uint64 `json:"fee"`
-	RefundLockTime       uint32 `json:"refundLockTime"`
-	Confirmed            bool   `json:"confirmed"`
-	LastSeq              uint64 `json:"lastSeq"`
-	LastAmount           uint64 `json:"lastAmount"`
-	CloseDueHeight       uint32 `json:"closeDueHeight"`
-	CloseTxID            string `json:"closeTxid,omitempty"`
+	ChannelID        string `json:"channelId"`
+	PayerIdentityKey string `json:"payerIdentityKey"`
+	State            string `json:"state"`
+	OpenedAt         int64  `json:"openedAt"`
+	DepositTxID      string `json:"depositTxid"`
+	DepositVout      uint32 `json:"depositVout"`
+	DepositValue     uint64 `json:"depositValue"`
+	Fee              uint64 `json:"fee"`
+	RefundLockTime   uint32 `json:"refundLockTime"`
+	Confirmed        bool   `json:"confirmed"`
+	LastSeq          uint64 `json:"lastSeq"`
+	LastAmount       uint64 `json:"lastAmount"`
+	CloseDueHeight   uint32 `json:"closeDueHeight"`
+	CloseTxID        string `json:"closeTxid,omitempty"`
+	// CloseBroadcastHeight is the estimated height at the last accepted
+	// broadcast; it can be ahead of the real tip while the tip is frozen.
 	CloseBroadcastHeight uint32 `json:"closeBroadcastHeight,omitempty"`
 	ReturnMarked         bool   `json:"returnMarked"`
 	EarningsInserted     bool   `json:"earningsInserted"`
