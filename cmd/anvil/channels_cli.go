@@ -16,6 +16,15 @@ import (
 
 const channelsUsage = "usage: anvil channels list [-after <channelId>] [-limit N] | show <channelId> | close <channelId> | return <channelId> [-json] [-config path]"
 
+// channelsReturnHelp is the `return` help text (CH2-C5): the mark is for ever
+// in this release, and the operator's close still works on a marked channel.
+const channelsReturnHelp = "anvil channels return <channelId> marks an active channel so the payer's returnSig is honoured even after updates.\n" +
+	"The mark is irreversible in this release (no unmark): the scheduler does not close a marked channel at its due height.\n" +
+	"anvil channels close <channelId> still closes a marked channel at the latest accepted split now."
+
+// channelsReturnNote is printed under a marked channel's text view.
+const channelsReturnNote = "  return mark is irreversible in this release; anvil channels close <channelId> still closes at the latest accepted split"
+
 // cmdChannels is the operator CLI for payment channels (CH2-F). The records
 // live in the running node, so the commands call its operator routes (GET
 // /admin/channels, GET /admin/channels/{id}, POST .../close, POST .../return)
@@ -64,6 +73,9 @@ func runChannels(args []string) (map[string]any, bool, error) {
 		}
 	case "show", "close", "return":
 		if len(args) < 2 {
+			if sub == "return" {
+				return nil, false, errors.New(channelsUsage + "\n" + channelsReturnHelp)
+			}
 			return nil, false, errors.New(channelsUsage)
 		}
 		if err := fs.Parse(args[2:]); err != nil || len(fs.Args()) != 0 {
@@ -112,6 +124,9 @@ func printChannelsResult(out io.Writer, value map[string]any) {
 		return
 	}
 	fmt.Fprintln(out, channelLine(value))
+	if value["returnMarked"] == true {
+		fmt.Fprintln(out, channelsReturnNote)
+	}
 	fmt.Fprintf(out, "  payer identity %v\n", value["payerIdentityKey"])
 	fmt.Fprintf(out, "  deposit %v:%v refund lock %v close due %v\n", value["depositTxid"], channelCount(value["depositVout"]), channelCount(value["refundLockTime"]), channelCount(value["closeDueHeight"]))
 	if closeTxid, _ := value["closeTxid"].(string); closeTxid != "" {

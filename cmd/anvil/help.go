@@ -73,7 +73,7 @@ func cmdHelp(args []string) {
 	fmt.Printf("    %ssudo anvil storage put <file> --retention N%s  Upload and advertise a file\n", cyan, nc)
 	fmt.Printf("    %ssudo anvil storage files [-json]%s              List stored files\n", cyan, nc)
 	fmt.Printf("    %ssudo anvil channels list|show <id> [-json]%s    Payment channels (operator view)\n", cyan, nc)
-	fmt.Printf("    %ssudo anvil channels close|return <id>%s         Close now, or mark the deposit for return\n", cyan, nc)
+	fmt.Printf("    %ssudo anvil channels close|return <id>%s         Close now, or mark the deposit for return (irreversible)\n", cyan, nc)
 	fmt.Printf("    %ssudo anvil ohttp status [-json]%s               OHTTP key status\n", cyan, nc)
 	fmt.Printf("    %ssudo anvil ohttp rotate [-json]%s               Rotate the OHTTP gateway key\n", cyan, nc)
 	fmt.Println()

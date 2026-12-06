@@ -137,3 +137,39 @@ func adminRouteStatus(t *testing.T, srv *api.Server, token, path string) int {
 	srv.Handler().ServeHTTP(response, request)
 	return response.Code
 }
+
+// CH2-C5: the return mark is irreversible in this release, and the operator
+// learns it where it matters: the `return` help text, the text view of a
+// marked channel, and the operator section of API_REFERENCE.md, which also says
+// that `POST /admin/channels/{id}/close` still closes a marked channel at the
+// latest accepted split.
+func TestReturnMarkIrreversibilityIsDocumented(t *testing.T) {
+	_, _, err := runChannels([]string{"return"})
+	if err == nil {
+		t.Fatal("return without a channel id was accepted")
+	}
+	assertContainsAll(t, "return help", err.Error(), []string{"usage:", "irreversible", "no unmark", "anvil channels close", "latest accepted split"})
+	var text bytes.Buffer
+	printChannelsResult(&text, map[string]any{
+		"channelId": strings.Repeat("ab", 32), "state": channels.StateActive, "depositValue": float64(10_000),
+		"lastAmount": float64(100), "lastSeq": float64(1), "returnMarked": true,
+	})
+	assertContainsAll(t, "marked channel text", text.String(), []string{"return-marked", "irreversible", "anvil channels close"})
+	var plain bytes.Buffer
+	printChannelsResult(&plain, map[string]any{"channelId": strings.Repeat("ab", 32), "state": channels.StateActive, "returnMarked": false})
+	if strings.Contains(plain.String(), "irreversible") {
+		t.Fatalf("an unmarked channel carries the return note: %s", plain.String())
+	}
+
+	reference, err := os.ReadFile(filepath.Join("..", "..", "docs", "API_REFERENCE.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	marker := "- `POST /admin/channels/{id}/return`:"
+	_, bullet, found := strings.Cut(string(reference), marker)
+	if !found {
+		t.Fatal("the operator return route is not documented")
+	}
+	bullet, _, _ = strings.Cut(bullet, "\n- ")
+	assertContainsAll(t, "return route docs", bullet, []string{"irreversible", "no unmark route", "`POST /admin/channels/{id}/close`", "latest accepted split"})
+}

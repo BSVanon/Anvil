@@ -883,7 +883,12 @@ to the operator alone.
 - `POST /admin/channels/{id}/close`: closes at the latest accepted split now
   (broadcast before the answer); `{"channelId","txid","state"}`.
 - `POST /admin/channels/{id}/return`: marks an active channel so the payer's
-  `returnSig` is honoured even after updates; answers the channel.
+  `returnSig` is honoured even after updates; answers the channel. The mark is
+  irreversible in v3.9.1: there is no unmark route, and the scheduler does not
+  close a marked channel at its due height (the payer's return, or the refund
+  at the lock, settles it). `POST /admin/channels/{id}/close` still closes a
+  marked channel at the latest accepted split now, so the node's earnings stay
+  reachable to the operator.
 - Errors: `404 {"error":"unknown-channel"}`, `400 malformed`, `409`
   `nothing-to-close` / `closed` / `not-credited` / `stale`, `503
   temporarily-unavailable`, `404 ERR_CHANNELS_DISABLED` while channels are off.
