@@ -99,15 +99,16 @@ func (s *Store) renewObject(ctx context.Context, advertiser *Advertiser, id, req
 		s.endAdvert(id)
 	}()
 	prev = obj.Expiry
-	if obj.answersLostRenewal(requester, target(obj)-obj.Expiry, s.opts.Now()) {
+	if i, found := obj.lostRenewalMarker(requester, target(obj)-obj.Expiry, s.opts.Now()); found {
+		marker := obj.UnansweredRenewals[i]
 		// The retry pass admitted this requester's renewal of this term and
 		// its answer was lost: this request carries it, and the marker is
 		// cleared under the advert lock. Any other renewal is a real one and
 		// leaves the marker for the retry it was made for.
-		if err = s.acknowledgeRenewal(id); err != nil {
+		if err = s.acknowledgeRenewal(id, marker); err != nil {
 			return prev, 0, true, fmt.Errorf("acknowledge recovered UHRP renewal: %w", err)
 		}
-		return obj.UnansweredRenewalPrevExpiry, obj.UnansweredRenewalExpiry, true, nil
+		return marker.PrevExpiry, marker.Expiry, true, nil
 	}
 	pending, renewedExpiry, _, err = s.recoverWalletAdvert(ctx, advertiser, obj, pending)
 	if err != nil {
@@ -266,9 +267,7 @@ func (s *Store) admitPendingAdvert(id string, advert Advertisement, answered boo
 // writeObject stores the object with a synced write. A marker whose day has
 // passed is dropped by the write.
 func (s *Store) writeObject(obj Object) error {
-	if obj.unansweredRenewalStale(s.opts.Now()) {
-		obj.clearUnansweredRenewal()
-	}
+	obj.dropStaleRenewals(s.opts.Now())
 	raw, err := json.Marshal(obj)
 	if err != nil {
 		return err

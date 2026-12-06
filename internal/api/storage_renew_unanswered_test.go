@@ -31,7 +31,7 @@ func renewOnce(t *testing.T, f *storageUploadFixture, uhrpURL string, minutes in
 // renewalState names the fields these tests reason about, without the BEEF.
 func renewalState(obj filestorage.Object) string {
 	return fmt.Sprintf("{expiry %d advert %q pending %q pendingExpiry %d unanswered %d after %d}",
-		obj.Expiry, obj.AdvertOutpoint, obj.PendingAdvertOutpoint, obj.PendingAdvertExpiry, obj.UnansweredRenewalExpiry, obj.UnansweredRenewalPrevExpiry)
+		obj.Expiry, obj.AdvertOutpoint, obj.PendingAdvertOutpoint, obj.PendingAdvertExpiry, unansweredExpiry(obj), unansweredPrev(obj))
 }
 
 func runAdvertRetryPass(t *testing.T, f *storageUploadFixture) {
@@ -51,7 +51,7 @@ func assertRenewalAnsweredOnce(t *testing.T, f *storageUploadFixture, before fil
 	if err != nil || !ok || admitted.Expiry != wantExpiry || admitted.AdvertOutpoint == before.AdvertOutpoint || admitted.AdvertOutpoint == "" || admitted.PendingAdvertOutpoint != "" {
 		t.Fatalf("retry pass did not admit the successor: %s ok=%v err=%v", renewalState(admitted), ok, err)
 	}
-	if admitted.UnansweredRenewalExpiry != wantExpiry || admitted.UnansweredRenewalPrevExpiry != before.Expiry {
+	if unansweredExpiry(admitted) != wantExpiry || unansweredPrev(admitted) != before.Expiry {
 		t.Fatalf("admitted successor carries no unanswered marker: %s", renewalState(admitted))
 	}
 	// The stock client retries the same request: the same caller, the same
@@ -72,7 +72,7 @@ func assertRenewalAnsweredOnce(t *testing.T, f *storageUploadFixture, before fil
 	}
 	answered, ok, err := f.store.Get(before.ID)
 	if err != nil || !ok || answered.Expiry != wantExpiry || answered.AdvertOutpoint != admitted.AdvertOutpoint ||
-		answered.UnansweredRenewalExpiry != 0 || answered.UnansweredRenewalPrevExpiry != 0 {
+		unansweredExpiry(answered) != 0 || unansweredPrev(answered) != 0 {
 		t.Fatalf("acknowledged object = %s ok=%v err=%v, want the adopted advert with the marker cleared", renewalState(answered), ok, err)
 	}
 	// The marker is consumed once: the next renewal is a real one.

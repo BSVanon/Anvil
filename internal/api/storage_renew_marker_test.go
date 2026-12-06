@@ -68,7 +68,7 @@ func loseRenewal(t *testing.T, f *storageUploadFixture, caller sdkwallet.Interfa
 	if err != nil || !ok || admitted.Expiry != wantExpiry || admitted.AdvertOutpoint == before.AdvertOutpoint || admitted.PendingAdvertOutpoint != "" {
 		t.Fatalf("retry pass did not admit the successor: %s ok=%v err=%v", renewalState(admitted), ok, err)
 	}
-	if admitted.UnansweredRenewalExpiry != wantExpiry || admitted.UnansweredRenewalPrevExpiry != before.Expiry {
+	if unansweredExpiry(admitted) != wantExpiry || unansweredPrev(admitted) != before.Expiry {
 		t.Fatalf("admitted successor carries no unanswered marker: %s", renewalState(admitted))
 	}
 	return admitted
@@ -97,7 +97,7 @@ func TestUnansweredRenewalMarkerIgnoresDifferentTerm(t *testing.T) {
 	status, answer := renewAs(t, f, f.operator, uhrpURL, 45)
 	assertRealRenewal(t, f, status, answer, marked.Expiry, 45, createBefore)
 	after, _, err := f.store.Get(before.ID)
-	if err != nil || after.Expiry != marked.Expiry+45*60 || after.UnansweredRenewalExpiry != marked.UnansweredRenewalExpiry || after.UnansweredRenewalPrevExpiry != before.Expiry {
+	if err != nil || after.Expiry != marked.Expiry+45*60 || unansweredExpiry(after) != unansweredExpiry(marked) || unansweredPrev(after) != before.Expiry {
 		t.Fatalf("object after the real renewal = %s err=%v, want the marker kept", renewalState(after), err)
 	}
 	// The retry the marker was made for still gets its answer, with no
@@ -109,7 +109,7 @@ func TestUnansweredRenewalMarkerIgnoresDifferentTerm(t *testing.T) {
 	if got := f.wallet.createCalls.Load(); got != createBefore+1 {
 		t.Fatalf("CreateAction calls after the matching retry = %d, want %d (no wallet action)", got, createBefore+1)
 	}
-	if cleared, _, _ := f.store.Get(before.ID); cleared.UnansweredRenewalExpiry != 0 || cleared.Expiry != marked.Expiry+45*60 {
+	if cleared, _, _ := f.store.Get(before.ID); unansweredExpiry(cleared) != 0 || cleared.Expiry != marked.Expiry+45*60 {
 		t.Fatalf("object after the matching retry = %s, want the marker cleared and the real extension kept", renewalState(cleared))
 	}
 }
@@ -126,7 +126,7 @@ func TestUnansweredRenewalMarkerIgnoresOtherIdentity(t *testing.T) {
 	status, answer := renewAs(t, f, customer, uhrpURL, 30)
 	assertRealRenewal(t, f, status, answer, marked.Expiry, 30, createBefore)
 	after, _, err := f.store.Get(before.ID)
-	if err != nil || after.UnansweredRenewalExpiry != marked.Expiry || after.UnansweredRenewalPrevExpiry != before.Expiry {
+	if err != nil || unansweredExpiry(after) != marked.Expiry || unansweredPrev(after) != before.Expiry {
 		t.Fatalf("object after the customer's renewal = %s err=%v, want the operator's marker kept", renewalState(after), err)
 	}
 	status, answer = renewAs(t, f, f.operator, uhrpURL, 30)
@@ -149,7 +149,7 @@ func TestUnansweredRenewalMarkerExpiresAfterADay(t *testing.T) {
 	status, answer := renewAs(t, f, f.operator, uhrpURL, 30)
 	assertRealRenewal(t, f, status, answer, marked.Expiry, 30, createBefore)
 	after, _, err := f.store.Get(before.ID)
-	if err != nil || after.Expiry != marked.Expiry+30*60 || after.UnansweredRenewalExpiry != 0 || after.UnansweredRenewalPrevExpiry != 0 {
+	if err != nil || after.Expiry != marked.Expiry+30*60 || unansweredExpiry(after) != 0 || unansweredPrev(after) != 0 {
 		t.Fatalf("object after the stale retry = %s err=%v, want the marker gone", renewalState(after), err)
 	}
 }
@@ -172,7 +172,7 @@ func TestUnansweredRenewalMarkerNamesTheCustomer(t *testing.T) {
 	if got := f.wallet.createCalls.Load(); got != createBefore+1 {
 		t.Fatalf("CreateAction calls after the customer's retry = %d, want %d (no wallet action)", got, createBefore+1)
 	}
-	if cleared, _, _ := f.store.Get(before.ID); cleared.UnansweredRenewalExpiry != 0 || cleared.Expiry != marked.Expiry+30*60 {
+	if cleared, _, _ := f.store.Get(before.ID); unansweredExpiry(cleared) != 0 || cleared.Expiry != marked.Expiry+30*60 {
 		t.Fatalf("object after the customer's retry = %s, want the marker cleared", renewalState(cleared))
 	}
 }

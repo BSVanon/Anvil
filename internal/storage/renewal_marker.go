@@ -10,30 +10,59 @@ import (
 // object drops the marker and a matching retry is a real renewal.
 const unansweredRenewalWindow = 24 * time.Hour
 
-// answersLostRenewal reports whether a renewal asked by requester (a BRC-31
-// identity, or "" for the operator) for term seconds is the retry of the
-// renewal the marker records: same requester, same term, within the window.
-func (o Object) answersLostRenewal(requester string, term int64, now time.Time) bool {
-	return o.UnansweredRenewalExpiry != 0 && !o.unansweredRenewalStale(now) &&
-		o.UnansweredRenewalUploader == requester &&
-		o.UnansweredRenewalExpiry-o.UnansweredRenewalPrevExpiry == term
+// maxUnansweredRenewals bounds the markers one object keeps. A fifth lost
+// renewal drops the oldest marker: that one's retry is then a fresh paid
+// renewal.
+const maxUnansweredRenewals = 4
+
+// RenewalMarker records one renewal the retry pass admitted that no /renew
+// answer has carried yet: the expiry it reached over the one it replaced
+// (their difference is the term), who asked for it ("" for the operator) and
+// when it was set.
+type RenewalMarker struct {
+	Expiry     int64  `json:"expiry"`
+	PrevExpiry int64  `json:"prev_expiry"`
+	Uploader   string `json:"uploader,omitempty"`
+	SetAt      int64  `json:"set_at"`
 }
 
-func (o Object) unansweredRenewalStale(now time.Time) bool {
-	return o.UnansweredRenewalExpiry != 0 && now.Sub(time.Unix(o.UnansweredRenewalSetAt, 0)) > unansweredRenewalWindow
+func (m RenewalMarker) stale(now time.Time) bool {
+	return now.Sub(time.Unix(m.SetAt, 0)) > unansweredRenewalWindow
 }
 
-// markUnansweredRenewal records the admitted renewal (the object's current
+// lostRenewalMarker returns the index of the oldest live marker a renewal
+// asked by requester (a BRC-31 identity, or "" for the operator) for term
+// seconds answers: same requester, same term, within the window.
+func (o Object) lostRenewalMarker(requester string, term int64, now time.Time) (int, bool) {
+	for i, m := range o.UnansweredRenewals {
+		if !m.stale(now) && m.Uploader == requester && m.Expiry-m.PrevExpiry == term {
+			return i, true
+		}
+	}
+	return 0, false
+}
+
+// markUnansweredRenewal appends the admitted renewal (the object's current
 // expiry over the one it replaced) for the requester noted before the wallet
-// acted. One marker per object: a new one replaces any older one.
+// acted. It never replaces an unmatched marker; at the cap the oldest goes.
 func (o *Object) markUnansweredRenewal(now time.Time) {
-	o.UnansweredRenewalExpiry, o.UnansweredRenewalPrevExpiry = o.Expiry, o.PendingRenewalPrevExpiry
-	o.UnansweredRenewalUploader, o.UnansweredRenewalSetAt = o.PendingRenewalUploader, now.Unix()
+	o.UnansweredRenewals = append(o.UnansweredRenewals, RenewalMarker{
+		Expiry: o.Expiry, PrevExpiry: o.PendingRenewalPrevExpiry, Uploader: o.PendingRenewalUploader, SetAt: now.Unix(),
+	})
+	if n := len(o.UnansweredRenewals); n > maxUnansweredRenewals {
+		o.UnansweredRenewals = append([]RenewalMarker(nil), o.UnansweredRenewals[n-maxUnansweredRenewals:]...)
+	}
 }
 
-func (o *Object) clearUnansweredRenewal() {
-	o.UnansweredRenewalExpiry, o.UnansweredRenewalPrevExpiry = 0, 0
-	o.UnansweredRenewalUploader, o.UnansweredRenewalSetAt = "", 0
+// dropStaleRenewals removes the markers whose day has passed.
+func (o *Object) dropStaleRenewals(now time.Time) {
+	var kept []RenewalMarker
+	for _, m := range o.UnansweredRenewals {
+		if !m.stale(now) {
+			kept = append(kept, m)
+		}
+	}
+	o.UnansweredRenewals = kept
 }
 
 // noteRenewalRequester durably names who asked for the renewal about to be
@@ -56,9 +85,9 @@ func (s *Store) noteRenewalRequester(id, requester string) error {
 	return s.writeObject(obj)
 }
 
-// acknowledgeRenewal clears the unanswered-renewal marker; the caller holds
+// acknowledgeRenewal consumes marker from the object's list; the caller holds
 // the object's advert lock and carries the marker's expiries in its answer.
-func (s *Store) acknowledgeRenewal(id string) error {
+func (s *Store) acknowledgeRenewal(id string, marker RenewalMarker) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	obj, ok, err := s.getObject(id)
@@ -68,6 +97,15 @@ func (s *Store) acknowledgeRenewal(id string) error {
 		}
 		return err
 	}
-	obj.clearUnansweredRenewal()
+	for i, m := range obj.UnansweredRenewals {
+		if m == marker {
+			rest := append([]RenewalMarker(nil), obj.UnansweredRenewals[:i]...)
+			obj.UnansweredRenewals = append(rest, obj.UnansweredRenewals[i+1:]...)
+			break
+		}
+	}
+	if len(obj.UnansweredRenewals) == 0 {
+		obj.UnansweredRenewals = nil
+	}
 	return s.writeObject(obj)
 }
