@@ -182,9 +182,13 @@ func (s *Service) confirmClose(ctx context.Context, record *Record) (bool, error
 	if _, err := confirmedDepth(ctx, tx, s.chain); err != nil {
 		return false, nil
 	}
+	var confirmedAt uint32
+	if tx.MerklePath != nil {
+		confirmedAt = tx.MerklePath.BlockHeight
+	}
 	_, err = s.store.Update(record.ChannelID, func(next *Record) error {
 		if next.State == StateClosing {
-			next.State, next.CloseBEEF = StateClosed, beef
+			next.State, next.CloseBEEF, next.CloseConfirmedHeight = StateClosed, beef, confirmedAt
 		}
 		return nil
 	})

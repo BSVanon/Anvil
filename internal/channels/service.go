@@ -69,7 +69,7 @@ func NewService(ctx context.Context, cfg Config, store *Store, keyWallet KeyWall
 	}
 	cfg = cfg.withAdmissionDefaults()
 	if cfg.CloseMarginBlocks == 0 || cfg.CloseMarginBlocks > (^(uint32(0))-6)/2 || cfg.DefaultLockBlocks < cfg.MinLockBlocks() || cfg.DefaultLockBlocks > cfg.MaxLockBlocks || cfg.MaxLockBlocks == 0 || cfg.MinFeeSatoshis >= MaxSatoshis || cfg.MinOutputSatoshis < 1 || cfg.MinOutputSatoshis >= MaxSatoshis || cfg.MinFeeSatoshis > MaxSatoshis-cfg.MinOutputSatoshis ||
-		cfg.MaxPendingPerPayer < 1 || cfg.MaxPendingPerPayer > cfg.MaxPending || cfg.MaxPending < 1 || cfg.MaxPending > cfg.MaxChannels || cfg.OpenExpirySeconds < 1 || cfg.MaxBEEFBytes < 1 || cfg.StaleTipMinutes < 1 {
+		cfg.MaxPendingPerPayer < 1 || cfg.MaxPendingPerPayer > cfg.MaxPending || cfg.MaxPending < 1 || cfg.MaxPending > cfg.MaxChannels || cfg.OpenExpirySeconds < 1 || cfg.MaxBEEFBytes < 1 || cfg.StaleTipMinutes < 1 || cfg.TerminalKeepBlocks < 1 {
 		return nil, fmt.Errorf("invalid channel settings")
 	}
 	identity, err := keyWallet.GetPublicKey(ctx, wallet.GetPublicKeyArgs{IdentityKey: true}, Originator)

@@ -148,7 +148,7 @@ func TestAdminDoctorAndStatsCarryChannelCounts(t *testing.T) {
 	}
 	for id, want := range map[string]doctor.Status{
 		"channels.scheduler": doctor.StatusWarn, "channels.overdue": doctor.StatusWarn, "channels.near_lock": doctor.StatusOK,
-		"channels.write_uncertain": doctor.StatusOK, "channels.stale_tip": doctor.StatusOK, "channels.recheck": doctor.StatusOK, "channels.earnings_refused": doctor.StatusOK,
+		"channels.write_uncertain": doctor.StatusOK, "channels.stale_tip": doctor.StatusOK, "channels.terminal": doctor.StatusOK, "channels.recheck": doctor.StatusOK, "channels.earnings_refused": doctor.StatusOK,
 	} {
 		result := doctorResultByID(t, report.Results, id)
 		if result.Status != want || result.Section != "channels" {

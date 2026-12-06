@@ -20,6 +20,7 @@ type ChannelsConfig struct {
 	OpenExpirySeconds  int  `toml:"open_expiry_seconds"`
 	MaxBEEFBytes       int  `toml:"max_beef_bytes"`
 	StaleTipMinutes    int  `toml:"stale_tip_minutes"`
+	TerminalKeepBlocks int  `toml:"terminal_keep_blocks"`
 }
 
 func finalizeChannels(cfg *ChannelsConfig) error {
@@ -62,6 +63,9 @@ func finalizeChannels(cfg *ChannelsConfig) error {
 	}
 	if cfg.StaleTipMinutes < 1 || cfg.StaleTipMinutes > 10080 {
 		return fmt.Errorf("channels.stale_tip_minutes must be between 1 and 10080")
+	}
+	if cfg.TerminalKeepBlocks < 1 || cfg.TerminalKeepBlocks > 10_000_000 {
+		return fmt.Errorf("channels.terminal_keep_blocks must be between 1 and 10000000")
 	}
 	return nil
 }

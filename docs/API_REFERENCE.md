@@ -1102,6 +1102,7 @@ unchanged.
 | `channels.recheck` | channels are enabled | `count:integer`, `with_update:integer` | warn when a kept deposit proof awaits the header chain or an awaiting channel carries an accepted update |
 | `channels.scheduler` | channels are enabled | `running:boolean` | warn when the close scheduler is not running |
 | `channels.stale_tip` | channels are enabled | `stale:boolean`, `age_minutes:integer` | warn when the header tip is older than channels.stale_tip_minutes, so paid channel updates are refused |
+| `channels.terminal` | channels are enabled | `count:integer` | closed channel records kept until channels.terminal_keep_blocks after their close confirmed |
 | `channels.write_uncertain` | channels are enabled | `count:integer` | warn when a channel record is unavailable until restart |
 | `config.declared_topic` | configuration is loaded | `item:string`, `code:string` | fail for each refused declaration |
 | `config.deprecated_proof_scheme` | configuration is loaded | `count:integer` | warn when removed proof settings remain |

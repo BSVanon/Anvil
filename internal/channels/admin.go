@@ -136,6 +136,9 @@ type DoctorCounts struct {
 	AwaitingWithUpdate int `json:"awaitingWithUpdate"`
 	// TipStale: the header tip is older than channels.stale_tip_minutes, so
 	// paid updates are refused; TipAgeMinutes is its age (K1).
+	// Terminal: closed and refunded records kept until channels.terminal_keep_blocks
+	// after their close confirmed (K3).
+	Terminal      int  `json:"terminal"`
 	TipStale      bool `json:"tipStale"`
 	TipAgeMinutes int  `json:"tipAgeMinutes"`
 	// EarningsRefused: closed channels whose node output the earnings wallet
@@ -170,6 +173,7 @@ func (s *Service) DoctorCounts(ctx context.Context) DoctorCounts {
 		}
 		switch entry.State {
 		case StateClosed:
+			counts.Terminal++
 			if entry.EarningsRefused {
 				counts.EarningsRefused++
 			}
@@ -188,6 +192,9 @@ func (s *Service) DoctorCounts(ctx context.Context) DoctorCounts {
 			if entry.LastSequence != 0 && !entry.ReturnMarked && due >= entry.CloseDueHeight {
 				counts.Overdue++
 			}
+		case StateRefunded:
+			counts.Terminal++
+			continue
 		case StateClosing:
 			record, ok := s.store.Get(entry.ChannelID)
 			if !ok {

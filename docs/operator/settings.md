@@ -494,10 +494,11 @@ API.
 | `channels.min_output_sats` | `1` | restart | Minimum non-zero node or payer split output. The fee plus this value must not exceed 2,100,000,000,000,000 satoshis; zero payer change remains valid. |
 | `channels.max_pending_per_payer` | `4` | restart | Greatest number of opened or awaiting-confirmation channels for one authenticated payer; from 1 through `max_pending`. |
 | `channels.max_pending` | `1000` | restart | Node-wide opened or awaiting-confirmation limit; from 1 through `max_channels`. |
-| `channels.max_channels` | `10000` | restart | Node-wide limit for non-terminal channel records; must be at least 1. |
+| `channels.max_channels` | `10000` | restart | Node-wide limit on stored channel records of every state (closed ones until they retire, and write-uncertain ids); must be at least 1. |
 | `channels.open_expiry_seconds` | `3600` | restart | Deletes an unfunded open after this many seconds; must be at least 1. |
 | `channels.max_beef_bytes` | `1048576` | restart | Maximum decoded Atomic BEEF size for fund, proof and reissue bodies; 1 through 16,777,216 bytes. The authenticated request body is bounded before buffering. |
 | `channels.stale_tip_minutes` | `90` | restart | A paid channel update is refused with `temporarily-unavailable` once the node's header tip is older than this many minutes, so the payer pays another way; the close scheduler never waits on the tip and closes against a height estimated from the tip header's age. 1 through 10,080. Doctor row `channels.stale_tip`. |
+| `channels.terminal_keep_blocks` | `144` | restart | A closed channel record (its node output in the earnings pot, or a return) is deleted from disk and memory this many blocks after its close confirmed. Until then it counts against `max_channels`. A record still owing its earnings insertion, or whose last write is uncertain, is never deleted. 1 through 10,000,000. Doctor row `channels.terminal`. |
 
 ## v3.9.1 storage keys
 

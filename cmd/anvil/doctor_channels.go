@@ -81,6 +81,12 @@ func printChannelsDoctorResults(results []doctor.Result) {
 			default:
 				skip("channel header freshness: not checked")
 			}
+		case "channels.terminal":
+			if result.Status == doctor.StatusSkipped {
+				skip("terminal channel records: not checked")
+			} else {
+				pass("%d closed channel record(s) kept until their retirement", count)
+			}
 		case "channels.write_uncertain":
 			switch result.Status {
 			case doctor.StatusWarn:

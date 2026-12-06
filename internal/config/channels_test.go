@@ -14,7 +14,7 @@ func TestChannelSettingsDefaultsAndKnownKeys(t *testing.T) {
 		t.Fatal(err)
 	}
 	if cfg.Channels.Enabled || cfg.Channels.CloseMarginBlocks != 144 || cfg.Channels.DefaultLockBlocks != 1008 || cfg.Channels.MaxLockBlocks != 8640 || cfg.Channels.MinFeeSatoshis != 100 || cfg.Channels.MinOutputSatoshis != 1 ||
-		cfg.Channels.MaxPendingPerPayer != 4 || cfg.Channels.MaxPending != 1000 || cfg.Channels.MaxChannels != 10000 || cfg.Channels.OpenExpirySeconds != 3600 || cfg.Channels.MaxBEEFBytes != 1<<20 || cfg.Channels.StaleTipMinutes != 90 {
+		cfg.Channels.MaxPendingPerPayer != 4 || cfg.Channels.MaxPending != 1000 || cfg.Channels.MaxChannels != 10000 || cfg.Channels.OpenExpirySeconds != 3600 || cfg.Channels.MaxBEEFBytes != 1<<20 || cfg.Channels.StaleTipMinutes != 90 || cfg.Channels.TerminalKeepBlocks != 144 {
 		t.Fatalf("channel defaults = %+v", cfg.Channels)
 	}
 	found := map[string]bool{}
@@ -23,7 +23,7 @@ func TestChannelSettingsDefaultsAndKnownKeys(t *testing.T) {
 	}
 	for _, key := range []string{
 		"channels.enabled", "channels.close_margin_blocks", "channels.default_lock_blocks", "channels.max_lock_blocks", "channels.min_fee_sats", "channels.min_output_sats",
-		"channels.max_pending_per_payer", "channels.max_pending", "channels.max_channels", "channels.open_expiry_seconds", "channels.max_beef_bytes", "channels.stale_tip_minutes",
+		"channels.max_pending_per_payer", "channels.max_pending", "channels.max_channels", "channels.open_expiry_seconds", "channels.max_beef_bytes", "channels.stale_tip_minutes", "channels.terminal_keep_blocks",
 	} {
 		if !found[key] {
 			t.Errorf("settings API and --set do not know %s", key)
@@ -32,7 +32,7 @@ func TestChannelSettingsDefaultsAndKnownKeys(t *testing.T) {
 	for _, assignment := range []string{
 		"channels.enabled=true", "channels.close_margin_blocks=10", "channels.default_lock_blocks=26",
 		"channels.max_lock_blocks=100", "channels.min_fee_sats=1", "channels.min_output_sats=2", "channels.max_pending_per_payer=2",
-		"channels.max_pending=20", "channels.max_channels=200", "channels.open_expiry_seconds=60", "channels.max_beef_bytes=2048", "channels.stale_tip_minutes=30",
+		"channels.max_pending=20", "channels.max_channels=200", "channels.open_expiry_seconds=60", "channels.max_beef_bytes=2048", "channels.stale_tip_minutes=30", "channels.terminal_keep_blocks=10",
 	} {
 		if _, err := settings.ParseAssignment(Config{}, assignment); err != nil {
 			t.Errorf("--set/settings assignment %q: %v", assignment, err)
@@ -54,6 +54,8 @@ func TestChannelSettingsValidateMinimumLockInvariant(t *testing.T) {
 		"zero expiry":        "open_expiry_seconds = 0\n",
 		"oversize beef":      "max_beef_bytes = 16777217\n",
 		"zero stale tip":     "stale_tip_minutes = 0\n",
+		"zero terminal keep": "terminal_keep_blocks = 0\n",
+		"huge terminal keep": "terminal_keep_blocks = 10000001\n",
 		"huge stale tip":     "stale_tip_minutes = 10081\n",
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -82,7 +84,7 @@ func TestChannelAdmissionContractIsDocumented(t *testing.T) {
 	}
 	for _, key := range []string{
 		"channels.min_output_sats", "channels.max_pending_per_payer", "channels.max_pending",
-		"channels.max_channels", "channels.open_expiry_seconds", "channels.max_beef_bytes", "channels.stale_tip_minutes",
+		"channels.max_channels", "channels.open_expiry_seconds", "channels.max_beef_bytes", "channels.stale_tip_minutes", "channels.terminal_keep_blocks",
 	} {
 		if !strings.Contains(string(settingsDoc), "`"+key+"`") {
 			t.Errorf("settings reference omits %s", key)

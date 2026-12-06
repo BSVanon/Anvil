@@ -336,7 +336,7 @@ func defaultConfig() *Config {
 		Channels: ChannelsConfig{
 			Enabled: false, CloseMarginBlocks: 144, DefaultLockBlocks: 1008, MaxLockBlocks: 8640,
 			MinFeeSatoshis: 100, MinOutputSatoshis: 1, MaxPendingPerPayer: 4, MaxPending: 1000, MaxChannels: 10000,
-			OpenExpirySeconds: 3600, MaxBEEFBytes: 1 << 20, StaleTipMinutes: 90,
+			OpenExpirySeconds: 3600, MaxBEEFBytes: 1 << 20, StaleTipMinutes: 90, TerminalKeepBlocks: 144,
 		},
 		Upgrade: UpgradeConfig{Discovery: UpgradeDiscoveryHostedThenChain,
 			DiscoveryAddress: DefaultReleaseDiscoveryAddress},

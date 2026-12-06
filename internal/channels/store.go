@@ -35,18 +35,19 @@ const (
 )
 
 type admissionRecord struct {
-	ChannelID        string
-	PayerIdentityKey string
-	State            string
-	OpenedAt         int64
-	RefundLockTime   uint32
-	Confirmed        bool
-	LastSequence     uint64
-	KeptProof        bool
-	CloseDueHeight   uint32
-	ReturnMarked     bool
-	EarningsInserted bool
-	EarningsRefused  bool
+	ChannelID            string
+	PayerIdentityKey     string
+	State                string
+	OpenedAt             int64
+	RefundLockTime       uint32
+	Confirmed            bool
+	LastSequence         uint64
+	KeptProof            bool
+	CloseDueHeight       uint32
+	ReturnMarked         bool
+	EarningsInserted     bool
+	EarningsRefused      bool
+	CloseConfirmedHeight uint32
 }
 
 func OpenStore(dataDir string) (*Store, error) {
@@ -213,6 +214,20 @@ func (s *Store) admissionSnapshot() []admissionRecord {
 	return records
 }
 
+// poisonedOrphans counts write-uncertain ids that hold no record: a fresh open
+// whose first write failed. They count against max_channels like any record (K3).
+func (s *Store) poisonedOrphans() int {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	count := 0
+	for id := range s.poisoned {
+		if _, stored := s.records[id]; !stored {
+			count++
+		}
+	}
+	return count
+}
+
 // admissionEntry is admissionSnapshot for one channel.
 func (s *Store) admissionEntry(channelID string) (admissionRecord, bool) {
 	s.mu.RLock()
@@ -231,7 +246,7 @@ func admissionOf(record *Record) admissionRecord {
 		Confirmed: record.Confirmed, LastSequence: record.LastSequence,
 		KeptProof:      record.confirmationOnDisk || len(record.ConfirmationBEEF) != 0,
 		CloseDueHeight: record.CloseDueHeight, ReturnMarked: record.ReturnMarked, EarningsInserted: record.EarningsInserted,
-		EarningsRefused: record.EarningsRefused,
+		EarningsRefused: record.EarningsRefused, CloseConfirmedHeight: record.CloseConfirmedHeight,
 	}
 }
 

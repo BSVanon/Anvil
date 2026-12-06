@@ -28,6 +28,9 @@ type Config struct {
 	MaxBEEFBytes       int
 	// StaleTipMinutes: a paid update is refused when the header tip is older (K1).
 	StaleTipMinutes int
+	// TerminalKeepBlocks: a terminal record is deleted this many blocks after
+	// its close confirmed (K3).
+	TerminalKeepBlocks int
 }
 
 func (c Config) MinLockBlocks() uint32 { return 2*c.CloseMarginBlocks + 6 }
@@ -120,6 +123,9 @@ type Record struct {
 	// output; the scheduler tried once and does not retry (CH2-C3). The
 	// output stays spendable by the node key the close pays.
 	EarningsRefused bool `json:"earningsRefused,omitempty"`
+	// CloseConfirmedHeight is the block height of the close proof, set when the
+	// record closes; terminal retirement counts from it (K3).
+	CloseConfirmedHeight uint32 `json:"closeConfirmedHeight,omitempty"`
 
 	// In-memory copies drop the BEEFs (CH2-P7); these remember the file holds them.
 	depositOnDisk      bool

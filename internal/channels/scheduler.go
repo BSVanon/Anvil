@@ -212,6 +212,7 @@ func (sch *Scheduler) Pass(ctx context.Context) {
 			sch.settle(ctx, record, tip, &health, sent)
 		}
 	}
+	sch.service.retireTerminal(tip)
 	sch.mu.Lock()
 	for id := range sch.alarms {
 		if _, ok := seen[id]; !ok {

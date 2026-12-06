@@ -32,7 +32,7 @@ func (rt *nodeRuntime) openChannels() (*channels.Service, error) {
 		MaxPendingPerPayer: settings.MaxPendingPerPayer,
 		MaxPending:         settings.MaxPending, MaxChannels: settings.MaxChannels,
 		OpenExpirySeconds: int64(settings.OpenExpirySeconds), MaxBEEFBytes: settings.MaxBEEFBytes,
-		StaleTipMinutes: settings.StaleTipMinutes,
+		StaleTipMinutes: settings.StaleTipMinutes, TerminalKeepBlocks: settings.TerminalKeepBlocks,
 	}, store, rt.verifierWallet, rt.headerStore, rt.proofFetcher)
 	if err != nil {
 		return nil, err

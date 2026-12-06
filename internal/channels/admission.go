@@ -13,6 +13,7 @@ const (
 	defaultOpenExpirySeconds  = 3600
 	defaultMaxBEEFBytes       = 1 << 20
 	defaultStaleTipMinutes    = 90
+	defaultTerminalKeepBlocks = 144
 )
 
 func (c Config) withAdmissionDefaults() Config {
@@ -33,6 +34,9 @@ func (c Config) withAdmissionDefaults() Config {
 	}
 	if c.MaxBEEFBytes == 0 {
 		c.MaxBEEFBytes = defaultMaxBEEFBytes
+	}
+	if c.TerminalKeepBlocks == 0 {
+		c.TerminalKeepBlocks = defaultTerminalKeepBlocks
 	}
 	if c.StaleTipMinutes == 0 {
 		c.StaleTipMinutes = defaultStaleTipMinutes
@@ -84,6 +88,7 @@ func (s *Service) pruneExpired(ctx context.Context) error {
 		}
 		lock.Unlock()
 	}
+	s.retireTerminal(tip)
 	return nil
 }
 
@@ -101,11 +106,12 @@ func (s *Service) expired(record admissionRecord, tip uint32, now int64) bool {
 }
 
 func (s *Service) checkOpenAdmission(payerIdentity string) error {
-	pending, pendingForPayer, nonTerminal := 0, 0, 0
+	// Every stored record in any state counts, and so does every write-uncertain
+	// id that holds no record (K3); terminal records retire after
+	// channels.terminal_keep_blocks.
+	pending, pendingForPayer, total := 0, 0, s.store.poisonedOrphans()
 	for _, record := range s.store.admissionSnapshot() {
-		if record.State != StateClosed && record.State != StateRefunded {
-			nonTerminal++
-		}
+		total++
 		if record.State == StateOpened || record.State == StateAwaitingConfirmation {
 			pending++
 			if record.PayerIdentityKey == payerIdentity {
@@ -113,7 +119,7 @@ func (s *Service) checkOpenAdmission(payerIdentity string) error {
 			}
 		}
 	}
-	if pendingForPayer >= s.config.MaxPendingPerPayer || pending >= s.config.MaxPending || nonTerminal >= s.config.MaxChannels {
+	if pendingForPayer >= s.config.MaxPendingPerPayer || pending >= s.config.MaxPending || total >= s.config.MaxChannels {
 		return coded(CodeTooMany, errors.New("channel admission limit reached"))
 	}
 	return nil

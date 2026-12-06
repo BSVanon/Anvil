@@ -469,10 +469,11 @@ warn_at_percent = 80
 # min_output_sats = 1              # minimum nonzero split output
 # max_pending_per_payer = 4        # opened or unconfirmed channels per payer
 # max_pending = 1000               # opened or unconfirmed channels node-wide
-# max_channels = 10000             # all non-terminal channels node-wide
+# max_channels = 10000             # every stored channel record node-wide, closed ones included until retired
 # open_expiry_seconds = 3600       # delete an open that was never funded
 # max_beef_bytes = 1048576         # decoded BEEF cap for fund and reissue
 # stale_tip_minutes = 90           # refuse paid updates when the header tip is older (1..10080)
+# terminal_keep_blocks = 144       # keep a closed record this many blocks after its close confirmed
 
 # Storage: rent out disk to hold files for anyone who uploads them. Each file
 # is kept until its retention ends, then deleted. Files live in
