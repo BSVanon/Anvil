@@ -39,6 +39,7 @@ type storageActionWallet struct {
 	listCalls              atomic.Int64
 	listActionCalls        atomic.Int64
 	abortCalls             atomic.Int64
+	sweepCalls             atomic.Int64
 	networkCalls           atomic.Int64
 	sendWithCalls          atomic.Int64
 	revocationCreateNoSend atomic.Bool

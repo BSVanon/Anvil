@@ -174,7 +174,11 @@ func (a *Advertiser) Submit(ctx context.Context, advert Advertisement) error {
 // deliberately leaves the signed action in noSend. The caller must durably
 // store the returned BEEF, submit it to tm_uhrp, and only then call
 // SendRevocation.
-func (a *Advertiser) BuildRevocation(ctx context.Context, obj Object, advert Advertisement, failpoint func(string) error) (TakedownRevocation, error) {
+// BuildRevocation creates and signs, without sending, the transaction that
+// spends advert. keep receives the wallet's action reference as soon as
+// CreateAction returns, before anything else can stop the process, so a
+// restart aborts the action by reference (see Store.recoverRevocationActions).
+func (a *Advertiser) BuildRevocation(ctx context.Context, obj Object, advert Advertisement, keep func(reference string) error, failpoint func(string) error) (TakedownRevocation, error) {
 	if a == nil || a.wallet == nil {
 		return TakedownRevocation{}, errors.New("UHRP advertiser is unavailable")
 	}
@@ -203,12 +207,22 @@ func (a *Advertiser) BuildRevocation(ctx context.Context, obj Object, advert Adv
 		return TakedownRevocation{}, fmt.Errorf("create UHRP revocation: %w", err)
 	}
 	if failpoint != nil {
-		if err := failpoint(TakedownAfterCreateAction); err != nil {
+		if err := failpoint(TakedownBeforeReferenceKept); err != nil {
 			return TakedownRevocation{}, err
 		}
 	}
 	if created == nil || created.SignableTransaction == nil || len(created.SignableTransaction.Tx) == 0 {
 		return TakedownRevocation{}, errors.New("create UHRP revocation returned no signable transaction")
+	}
+	if keep != nil {
+		if err := keep(string(created.SignableTransaction.Reference)); err != nil {
+			return TakedownRevocation{}, fmt.Errorf("keep UHRP revocation reference: %w", err)
+		}
+	}
+	if failpoint != nil {
+		if err := failpoint(TakedownAfterCreateAction); err != nil {
+			return TakedownRevocation{}, err
+		}
 	}
 	_, partial, _, err := transaction.ParseBeef(created.SignableTransaction.Tx)
 	if err != nil || partial == nil {

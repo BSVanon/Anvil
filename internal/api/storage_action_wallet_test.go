@@ -102,8 +102,9 @@ func (w *storageActionWallet) CreateAction(_ context.Context, args sdkwallet.Cre
 	if w.actions == nil {
 		w.actions = make(map[string]*storageWalletAction)
 	}
+	// An unsigned action is listed without a txid, as go-wallet-toolbox lists it.
 	w.actions[key] = &storageWalletAction{action: sdkwallet.Action{
-		Txid: *tx.TxID(), Status: sdkwallet.ActionStatusUnsigned,
+		Status:      sdkwallet.ActionStatusUnsigned,
 		Description: args.Description, Labels: append([]string(nil), args.Labels...), Inputs: actionInputs,
 	}, reference: append([]byte(nil), reference...)}
 	w.pending = &storagePendingAction{
@@ -223,6 +224,28 @@ func (w *storageActionWallet) AbortAction(_ context.Context, args sdkwallet.Abor
 		return &sdkwallet.AbortActionResult{Aborted: true}, nil
 	}
 	return nil, errors.New("storage action to abort is missing")
+}
+
+// AbortAbandoned fails every unsigned action, as the toolbox provider's sweep
+// does once an action is older than its abandoned-action age.
+func (w *storageActionWallet) AbortAbandoned(context.Context) error {
+	w.sweepCalls.Add(1)
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for key, stored := range w.actions {
+		if stored.action.Status != sdkwallet.ActionStatusUnsigned {
+			continue
+		}
+		w.abortCalls.Add(1)
+		for outpoint, output := range stored.removed {
+			w.outputs[outpoint] = output
+		}
+		delete(w.actions, key)
+		if w.pending != nil && w.pending.key == key {
+			w.pending = nil
+		}
+	}
+	return nil
 }
 
 func (w *storageActionWallet) ListOutputs(ctx context.Context, args sdkwallet.ListOutputsArgs, originator string) (*sdkwallet.ListOutputsResult, error) {

@@ -76,6 +76,9 @@ type Object struct {
 	Takedown                    bool                 `json:"takedown,omitempty"`
 	TakedownSpent               []string             `json:"takedown_spent,omitempty"`
 	TakedownRevocations         []TakedownRevocation `json:"takedown_revocations,omitempty"`
+	// TakedownOpenActions are revocation actions the wallet holds that have
+	// no recorded BEEF yet, kept by reference as soon as CreateAction returns.
+	TakedownOpenActions []TakedownOpenAction `json:"takedown_open_actions,omitempty"`
 }
 
 // Expired reports whether the object's retention ended before now.

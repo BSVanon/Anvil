@@ -134,6 +134,10 @@ func TestStorageTakedownDroppedCreateResultAbortsThenRevokesOnce(t *testing.T) {
 	if got := f.wallet.abortCalls.Load(); got != 1 {
 		t.Fatalf("dropped CreateAction aborts = %d, want 1", got)
 	}
+	// The reference never reached the node, so the wallet's own sweep failed the action.
+	if got := f.wallet.sweepCalls.Load(); got != 1 {
+		t.Fatalf("abandoned-action sweeps = %d, want 1", got)
+	}
 	if got := f.wallet.networkCalls.Load(); got != 2 {
 		t.Fatalf("wallet network actions = %d, want mint + one revocation", got)
 	}
@@ -142,6 +146,7 @@ func TestStorageTakedownDroppedCreateResultAbortsThenRevokesOnce(t *testing.T) {
 func TestStorageTakedownDurableTransitionsResumeAfterRestart(t *testing.T) {
 	points := []string{
 		filestorage.TakedownAfterMarker,
+		filestorage.TakedownBeforeReferenceKept,
 		filestorage.TakedownAfterCreateAction,
 		filestorage.TakedownAfterSignAction,
 		filestorage.TakedownAfterBEEFWrite,

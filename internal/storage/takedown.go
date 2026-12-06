@@ -16,12 +16,15 @@ import (
 var ErrTakedown = errors.New("the object is being taken down")
 
 const (
-	TakedownAfterMarker       = "after marker"
-	TakedownAfterCreateAction = "after CreateAction"
-	TakedownAfterSignAction   = "after SignAction"
-	TakedownAfterBEEFWrite    = "after BEEF write"
-	TakedownAfterSubmit       = "after submit"
-	TakedownAfterUnlink       = "after unlink"
+	TakedownAfterMarker = "after marker"
+	// TakedownBeforeReferenceKept is the window the kept reference cannot
+	// cover: the wallet committed the action, the reference is not written.
+	TakedownBeforeReferenceKept = "before reference kept"
+	TakedownAfterCreateAction   = "after CreateAction"
+	TakedownAfterSignAction     = "after SignAction"
+	TakedownAfterBEEFWrite      = "after BEEF write"
+	TakedownAfterSubmit         = "after submit"
+	TakedownAfterUnlink         = "after unlink"
 )
 
 // TakedownRevocation is the crash-safe state for one advert output. BEEF is
@@ -143,14 +146,11 @@ func (s *Store) beginTakedown(id string) (Object, error) {
 }
 
 func (s *Store) finishTakedown(ctx context.Context, advertiser *Advertiser, obj Object) error {
-	current, err := s.takedownObject(obj.ID)
+	current, err := s.recoverRevocationActions(ctx, advertiser, obj.ID)
 	if err != nil {
 		return err
 	}
 	held := revocationOutpoints(current.TakedownRevocations)
-	if err := advertiser.reconcileRevocationActions(ctx, current, held); err != nil {
-		return err
-	}
 	for _, revocation := range current.TakedownRevocations {
 		if err := s.completeTakedownRevocation(ctx, advertiser, current.ID, revocation); err != nil {
 			return err
@@ -171,7 +171,10 @@ func (s *Store) finishTakedown(ctx context.Context, advertiser *Advertiser, obj 
 		if err := advertiser.Submit(ctx, output.Advertisement); err != nil {
 			return err
 		}
-		revocation, err := advertiser.BuildRevocation(ctx, current, output.Advertisement, s.failTakedown)
+		keep := func(reference string) error {
+			return s.keepTakedownOpenAction(current.ID, output.Outpoint, reference)
+		}
+		revocation, err := advertiser.BuildRevocation(ctx, current, output.Advertisement, keep, s.failTakedown)
 		if err != nil {
 			return err
 		}
@@ -187,12 +190,8 @@ func (s *Store) finishTakedown(ctx context.Context, advertiser *Advertiser, obj 
 		}
 	}
 
-	current, err = s.takedownObject(current.ID)
+	current, err = s.recoverRevocationActions(ctx, advertiser, current.ID)
 	if err != nil {
-		return err
-	}
-	held = revocationOutpoints(current.TakedownRevocations)
-	if err := advertiser.reconcileRevocationActions(ctx, current, held); err != nil {
 		return err
 	}
 	for _, revocation := range current.TakedownRevocations {
@@ -276,6 +275,7 @@ func (s *Store) recordTakedownRevocation(id string, revocation TakedownRevocatio
 		}
 	}
 	obj.TakedownRevocations = append(obj.TakedownRevocations, revocation)
+	obj.TakedownOpenActions = withoutOpenAction(obj.TakedownOpenActions, revocation.Outpoint)
 	return s.writeObject(obj)
 }
 
