@@ -295,13 +295,16 @@ func TestReorgStopsCreditAndFurtherUpdates(t *testing.T) {
 	if _, err := f.service.AcceptUpdate(f.ctx, Update{ChannelID: f.channelID, Sequence: 1, Amount: 100, Signature: f.signature(100)}); err != nil {
 		t.Fatal(err)
 	}
+	delete(f.chain.roots, 90) // the reorg drops the deposit's block from the node's headers; the status source agrees
 	f.proofs.status = &internals.TxStatusResult{Found: true, Mined: false}
 	if _, err := f.service.AcceptUpdate(f.ctx, Update{ChannelID: f.channelID, Sequence: 2, Amount: 200, Signature: f.signature(200)}); ErrorCode(err) != CodeNotCredited {
 		t.Fatalf("update after reorg: %v", err)
 	}
 	record, _ := f.store.Get(f.channelID)
-	if record.State != StateAwaitingConfirmation || len(record.ConfirmationBEEF) != 0 || record.LastAmount != 100 {
-		t.Fatalf("reorg state = %+v", record)
+	// The proof is kept through the deactivation (CH2-P5, CH2-C1): it
+	// re-credits the channel locally once the headers hold it again.
+	if record.State != StateAwaitingConfirmation || len(record.ConfirmationBEEF) == 0 || record.LastAmount != 100 {
+		t.Fatalf("reorg state = %s proof=%d amount=%d", record.State, len(record.ConfirmationBEEF), record.LastAmount)
 	}
 	status, err := f.service.StatusFor(f.ctx, f.channelID, record.PayerIdentityKey)
 	if err != nil || status.CreditedDeposit != 0 {

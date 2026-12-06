@@ -105,13 +105,13 @@ func (s *Service) OperatorClose(ctx context.Context, channelID string) (*Record,
 	lock := s.channelLock(channelID)
 	lock.Lock()
 	record, ok := s.store.Get(channelID)
-	wasActive := ok && record.State == StateActive
+	wasOpen := ok && record.State != StateClosing && record.State != StateClosed
 	record, err := s.prepareCloseLocked(ctx, channelID, nil)
 	lock.Unlock()
 	if err != nil {
 		return nil, err
 	}
-	if wasActive {
+	if wasOpen {
 		record = s.settleNow(ctx, record)
 	}
 	return record, nil
@@ -127,6 +127,10 @@ type DoctorCounts struct {
 	NearLock         int    `json:"nearLock"`        // close unconfirmed with fewer than 6 blocks to L
 	WriteUncertain   int    `json:"writeUncertain"`  // record write uncertain until restart (CH2-P1)
 	AwaitingRecheck  int    `json:"awaitingRecheck"` // kept proof awaiting the header chain (CH2-P5)
+	// AwaitingWithUpdate: awaiting-confirmation records that carry an accepted
+	// update; the scheduler closes them at L − M whether or not the deposit
+	// re-credits (CH2-C1).
+	AwaitingWithUpdate int `json:"awaitingWithUpdate"`
 }
 
 // SchedulerHealth reports the installed scheduler's counts, and whether one is installed.
@@ -158,6 +162,12 @@ func (s *Service) DoctorCounts(ctx context.Context) DoctorCounts {
 		case StateAwaitingConfirmation:
 			if entry.KeptProof {
 				counts.AwaitingRecheck++
+			}
+			if entry.LastSequence != 0 {
+				counts.AwaitingWithUpdate++
+				if !entry.ReturnMarked && counts.Tip >= entry.CloseDueHeight {
+					counts.Overdue++
+				}
 			}
 		case StateActive:
 			if entry.LastSequence != 0 && !entry.ReturnMarked && counts.Tip >= entry.CloseDueHeight {

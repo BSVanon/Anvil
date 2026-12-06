@@ -304,6 +304,11 @@ func (s *Service) notCreditedAfterDeactivate(channelID string, record *Record, r
 	return record, coded(CodeNotCredited, errors.New(reason))
 }
 
+// deactivate moves an active channel back to awaiting-confirmation with its
+// proof kept (CH2-P5, CH2-C1): the kept proof re-credits the channel without
+// a fetch once the headers hold it again, and the doctor's recheck row counts
+// the record meanwhile. The record's accepted update stays, and the scheduler
+// closes from it at L − M whether or not the credit returns.
 func (s *Service) deactivate(channelID string, record *Record) error {
 	if record == nil || record.State != StateActive {
 		return nil
@@ -311,7 +316,6 @@ func (s *Service) deactivate(channelID string, record *Record) error {
 	_, err := s.store.Update(channelID, func(next *Record) error {
 		if next.State == StateActive {
 			next.State = StateAwaitingConfirmation
-			next.ConfirmationBEEF = nil
 		}
 		return nil
 	})

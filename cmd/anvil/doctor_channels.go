@@ -84,7 +84,7 @@ func printChannelsDoctorResults(results []doctor.Result) {
 		case "channels.recheck":
 			switch result.Status {
 			case doctor.StatusWarn:
-				warn("%d channel(s) await the header chain to recheck a kept proof", count)
+				warn("%d channel(s) await the header chain to recheck a kept proof; %d carry an accepted update and close at the due height", count, channelCount(result.Fields["with_update"]))
 			case doctor.StatusOK:
 				pass("no channel awaits a proof recheck")
 			default:

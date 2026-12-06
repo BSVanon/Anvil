@@ -95,7 +95,7 @@ var manifest = []Definition{
 	check("bsv", "bsv.peer", "a BSV peer is configured", "warn for an unresolved peer", endpointField("host")),
 	check("channels", "channels.near_lock", "channels are enabled", "warn when a close is unconfirmed with fewer than 6 blocks to its refund lock", intField("count")),
 	check("channels", "channels.overdue", "channels are enabled", "warn when a channel past its close height has no close broadcast", intField("count")),
-	check("channels", "channels.recheck", "channels are enabled", "warn when a kept deposit proof awaits the header chain", intField("count")),
+	check("channels", "channels.recheck", "channels are enabled", "warn when a kept deposit proof awaits the header chain or an awaiting channel carries an accepted update", intField("count"), intField("with_update")),
 	check("channels", "channels.scheduler", "channels are enabled", "warn when the close scheduler is not running", boolField("running")),
 	check("channels", "channels.write_uncertain", "channels are enabled", "warn when a channel record is unavailable until restart", intField("count")),
 	check("config", "config.declared_topic", "configuration is loaded", "fail for each refused declaration", stringField("item"), stringField("code")),

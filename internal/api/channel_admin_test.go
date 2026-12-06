@@ -155,6 +155,9 @@ func TestAdminDoctorAndStatsCarryChannelCounts(t *testing.T) {
 	if overdue := doctorResultByID(t, report.Results, "channels.overdue"); overdue.Fields["count"] != float64(1) {
 		t.Fatalf("overdue fields = %v", overdue.Fields)
 	}
+	if recheck := doctorResultByID(t, report.Results, "channels.recheck"); recheck.Fields["count"] != float64(0) || recheck.Fields["with_update"] != float64(0) {
+		t.Fatalf("recheck fields = %v", recheck.Fields)
+	}
 	// /stats needs the header store the paid fixture lacks: a full test server
 	// sharing the same channel service.
 	statsSrv := testServerWithConfig(t, func(cfg *ServerConfig) { cfg.AuthToken = channelAdminToken })

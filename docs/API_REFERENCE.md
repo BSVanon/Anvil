@@ -1089,7 +1089,7 @@ unchanged.
 | `bsv.peer` | a BSV peer is configured | `host:endpoint` | warn for an unresolved peer |
 | `channels.near_lock` | channels are enabled | `count:integer` | warn when a close is unconfirmed with fewer than 6 blocks to its refund lock |
 | `channels.overdue` | channels are enabled | `count:integer` | warn when a channel past its close height has no close broadcast |
-| `channels.recheck` | channels are enabled | `count:integer` | warn when a kept deposit proof awaits the header chain |
+| `channels.recheck` | channels are enabled | `count:integer`, `with_update:integer` | warn when a kept deposit proof awaits the header chain or an awaiting channel carries an accepted update |
 | `channels.scheduler` | channels are enabled | `running:boolean` | warn when the close scheduler is not running |
 | `channels.write_uncertain` | channels are enabled | `count:integer` | warn when a channel record is unavailable until restart |
 | `config.declared_topic` | configuration is loaded | `item:string`, `code:string` | fail for each refused declaration |

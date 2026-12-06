@@ -118,6 +118,13 @@ func (s *Service) prepareCloseLocked(ctx context.Context, channelID string, buil
 	case StateClosing, StateClosed:
 		return record, nil
 	case StateActive:
+	case StateAwaitingConfirmation:
+		// An accepted update is closed from the stored split whether or not
+		// the deposit re-credits (CH2-C1): the node's earnings must not fall
+		// to the payer's refund at L. Without one there is nothing to close.
+		if record.LastSequence == 0 {
+			return nil, coded(CodeNotCredited, errors.New("channel is not active"))
+		}
 	default:
 		return nil, coded(CodeNotCredited, errors.New("channel is not active"))
 	}
@@ -127,7 +134,7 @@ func (s *Service) prepareCloseLocked(ctx context.Context, channelID string, buil
 	}
 	raw, txid := closeTx.Hex(), closeTx.TxID().String()
 	return s.store.Update(channelID, func(next *Record) error {
-		if next.State != StateActive || next.LastSequence != record.LastSequence {
+		if next.State != record.State || next.LastSequence != record.LastSequence {
 			return coded(CodeStale, errors.New("channel changed under the close"))
 		}
 		next.State, next.CloseTx, next.CloseTxID = StateClosing, raw, txid

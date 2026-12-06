@@ -58,6 +58,7 @@ type Scheduler struct {
 	mu      sync.Mutex
 	health  SchedulerHealth
 	alarms  map[string]uint32 // closing channel → tip last alarmed at; pruned every pass
+	checked map[string]uint32 // open channel → tip last revisited at (CH2-C1); pruned every pass
 	running bool
 	passMu  sync.Mutex
 
@@ -76,7 +77,8 @@ func NewScheduler(service *Service, broadcaster Broadcaster, opts SchedulerOptio
 	}
 	sch := &Scheduler{
 		service: service, broadcaster: broadcaster, tips: opts.Tips, interval: opts.PollInterval, logger: opts.Logger, earnings: opts.Earnings,
-		alarms: make(map[string]uint32), wake: make(chan struct{}, 1), stop: make(chan struct{}), stopped: make(chan struct{}),
+		alarms: make(map[string]uint32), checked: make(map[string]uint32),
+		wake: make(chan struct{}, 1), stop: make(chan struct{}), stopped: make(chan struct{}),
 	}
 	service.setScheduler(sch)
 	return sch
@@ -163,18 +165,22 @@ func (sch *Scheduler) Pass(ctx context.Context) {
 	seen := make(map[string]struct{})
 	for _, entry := range sch.service.store.admissionSnapshot() {
 		switch {
-		case entry.State == StateActive && entry.LastSequence != 0 && !entry.ReturnMarked:
+		case openWithUpdate(entry):
+			seen[entry.ChannelID] = struct{}{}
+			entry = sch.revisit(ctx, entry, tip)
 			if tip < entry.CloseDueHeight {
 				health.Pending++
 				continue
 			}
+			// Due: the stored latest split goes out whether or not the deposit
+			// re-credited (CH2-C1); an unspendable deposit fails the broadcast,
+			// which is retried like any other.
 			record, err := sch.service.prepareClose(ctx, entry.ChannelID, nil)
 			if err != nil {
 				health.Overdue++
 				sch.logger.Warn("channel close could not be prepared; retrying", "channel", entry.ChannelID, "error", err)
 				continue
 			}
-			seen[entry.ChannelID] = struct{}{}
 			sch.settle(ctx, record, tip, &health)
 		case entry.State == StateClosing || (entry.State == StateClosed && !entry.EarningsInserted):
 			record, ok := sch.service.store.Get(entry.ChannelID)
@@ -189,6 +195,11 @@ func (sch *Scheduler) Pass(ctx context.Context) {
 	for id := range sch.alarms {
 		if _, ok := seen[id]; !ok {
 			delete(sch.alarms, id)
+		}
+	}
+	for id := range sch.checked {
+		if _, ok := seen[id]; !ok {
+			delete(sch.checked, id)
 		}
 	}
 	sch.health = health
