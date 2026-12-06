@@ -71,7 +71,7 @@ func (s *Server) handleStorageRenew(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.chargeStorage(w, r, price, func(w http.ResponseWriter, r *http.Request, amount int64) {
-		prev, newExpiry, _, err := state.store.RenewObjectBy(r.Context(), state.advertiser, obj.ID, additionalMinutes*60)
+		prev, newExpiry, _, err := state.store.RenewObjectBy(r.Context(), state.advertiser, obj.ID, uploader, additionalMinutes*60)
 		if err != nil {
 			s.storageInternalError(w, "ERR_INTERNAL_RENEW", "renew advertisement", err)
 			return

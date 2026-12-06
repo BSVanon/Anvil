@@ -18,6 +18,8 @@ import (
 // the next /renew for that object answers the adopted expiry and clears the
 // marker with no wallet action, so one ambiguous renewal is one CreateAction
 // and one SignAction however the race falls. A later /renew is a real one.
+// The marker answers only the retry it was made for (same caller, same term,
+// within a day): storage_renew_marker_test.go.
 
 func renewOnce(t *testing.T, f *storageUploadFixture, uhrpURL string, minutes int) (int, map[string]any) {
 	t.Helper()
@@ -52,7 +54,10 @@ func assertRenewalAnsweredOnce(t *testing.T, f *storageUploadFixture, before fil
 	if admitted.UnansweredRenewalExpiry != wantExpiry || admitted.UnansweredRenewalPrevExpiry != before.Expiry {
 		t.Fatalf("admitted successor carries no unanswered marker: %s", renewalState(admitted))
 	}
-	status, answer := renewOnce(t, f, uhrpURL, 45)
+	// The stock client retries the same request: the same caller, the same
+	// 30 minutes (another term, or another caller, is a real renewal; see
+	// storage_renew_marker_test.go).
+	status, answer := renewOnce(t, f, uhrpURL, 30)
 	if status != http.StatusOK || answer["status"] != "success" {
 		t.Fatalf("retried renew = %d %#v", status, answer)
 	}

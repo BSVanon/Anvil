@@ -77,18 +77,20 @@ func (s *Store) AdvertiseObject(ctx context.Context, advertiser *Advertiser, id 
 
 // RenewObject finalizes a transaction spending the current advert. The new
 // advert and expiry replace the spent advert as pending before submission.
-func (s *Store) RenewObject(ctx context.Context, advertiser *Advertiser, id string, expiry int64) (renewedExpiry int64, keep bool, err error) {
-	_, renewedExpiry, keep, err = s.renewObject(ctx, advertiser, id, func(Object) int64 { return expiry })
+// requester is who asked: the uploader's BRC-31 identity, or "" for the
+// operator.
+func (s *Store) RenewObject(ctx context.Context, advertiser *Advertiser, id, requester string, expiry int64) (renewedExpiry int64, keep bool, err error) {
+	_, renewedExpiry, keep, err = s.renewObject(ctx, advertiser, id, requester, func(Object) int64 { return expiry })
 	return renewedExpiry, keep, err
 }
 
 // RenewObjectBy renews an object for seconds past the expiry it has under the
 // advert lock, so two renewals each extend it. prev is that expiry.
-func (s *Store) RenewObjectBy(ctx context.Context, advertiser *Advertiser, id string, seconds int64) (prev, renewedExpiry int64, keep bool, err error) {
-	return s.renewObject(ctx, advertiser, id, func(obj Object) int64 { return obj.Expiry + seconds })
+func (s *Store) RenewObjectBy(ctx context.Context, advertiser *Advertiser, id, requester string, seconds int64) (prev, renewedExpiry int64, keep bool, err error) {
+	return s.renewObject(ctx, advertiser, id, requester, func(obj Object) int64 { return obj.Expiry + seconds })
 }
 
-func (s *Store) renewObject(ctx context.Context, advertiser *Advertiser, id string, target func(Object) int64) (prev, renewedExpiry int64, keep bool, err error) {
+func (s *Store) renewObject(ctx context.Context, advertiser *Advertiser, id, requester string, target func(Object) int64) (prev, renewedExpiry int64, keep bool, err error) {
 	obj, pending, err := s.beginAdvert(id, true)
 	if err != nil {
 		return 0, 0, errors.Is(err, ErrAdvertisementBusy), err
@@ -97,9 +99,11 @@ func (s *Store) renewObject(ctx context.Context, advertiser *Advertiser, id stri
 		s.endAdvert(id)
 	}()
 	prev = obj.Expiry
-	if obj.UnansweredRenewalExpiry != 0 {
-		// The retry pass admitted a renewal whose answer was lost: this
-		// request carries it, and the marker is cleared under the advert lock.
+	if obj.answersLostRenewal(requester, target(obj)-obj.Expiry, s.opts.Now()) {
+		// The retry pass admitted this requester's renewal of this term and
+		// its answer was lost: this request carries it, and the marker is
+		// cleared under the advert lock. Any other renewal is a real one and
+		// leaves the marker for the retry it was made for.
 		if err = s.acknowledgeRenewal(id); err != nil {
 			return prev, 0, true, fmt.Errorf("acknowledge recovered UHRP renewal: %w", err)
 		}
@@ -111,6 +115,9 @@ func (s *Store) renewObject(ctx context.Context, advertiser *Advertiser, id stri
 	}
 	if pending.Outpoint == "" {
 		expiry := target(obj)
+		if err = s.noteRenewalRequester(id, requester); err != nil {
+			return prev, 0, true, fmt.Errorf("record UHRP renewal requester: %w", err)
+		}
 		pending, keep, err = advertiser.MintRenewal(ctx, obj, expiry)
 		if err != nil {
 			return prev, 0, keep, err
@@ -244,9 +251,9 @@ func (s *Store) admitPendingAdvert(id string, advert Advertisement, answered boo
 		obj.Expiry = obj.PendingAdvertExpiry
 	}
 	if !answered && obj.PendingRenewalPrevExpiry != 0 {
-		obj.UnansweredRenewalExpiry, obj.UnansweredRenewalPrevExpiry = obj.Expiry, obj.PendingRenewalPrevExpiry
+		obj.markUnansweredRenewal(s.opts.Now())
 	}
-	obj.PendingRenewalPrevExpiry = 0
+	obj.PendingRenewalPrevExpiry, obj.PendingRenewalUploader = 0, ""
 	obj.PendingAdvertOutpoint = ""
 	obj.PendingAdvertBEEF = nil
 	obj.PendingAdvertExpiry = 0
@@ -256,23 +263,12 @@ func (s *Store) admitPendingAdvert(id string, advert Advertisement, answered boo
 	return obj, nil
 }
 
-// acknowledgeRenewal clears the unanswered-renewal marker; the caller holds
-// the object's advert lock and carries the marker's expiries in its answer.
-func (s *Store) acknowledgeRenewal(id string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	obj, ok, err := s.getObject(id)
-	if err != nil || !ok {
-		if err == nil {
-			err = os.ErrNotExist
-		}
-		return err
-	}
-	obj.UnansweredRenewalExpiry, obj.UnansweredRenewalPrevExpiry = 0, 0
-	return s.writeObject(obj)
-}
-
+// writeObject stores the object with a synced write. A marker whose day has
+// passed is dropped by the write.
 func (s *Store) writeObject(obj Object) error {
+	if obj.unansweredRenewalStale(s.opts.Now()) {
+		obj.clearUnansweredRenewal()
+	}
 	raw, err := json.Marshal(obj)
 	if err != nil {
 		return err

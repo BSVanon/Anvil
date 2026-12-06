@@ -68,11 +68,21 @@ type Object struct {
 	// PendingRenewalPrevExpiry is the expiry the pending advert replaces when
 	// it is a renewal; 0 for an initial advert.
 	PendingRenewalPrevExpiry int64 `json:"pending_renewal_prev_expiry,omitempty"`
+	// PendingRenewalUploader is who asked for the renewal in flight: the
+	// uploader's BRC-31 identity, or "" for the operator. It is written before
+	// the wallet acts, so a renewal whose answer was lost still names its
+	// requester when the retry pass adopts the signed successor.
+	PendingRenewalUploader string `json:"pending_renewal_uploader,omitempty"`
 	// UnansweredRenewalExpiry and UnansweredRenewalPrevExpiry record a
-	// renewal the retry pass admitted that no /renew answer has carried yet:
-	// the next renewal of the object answers them and makes no wallet action.
+	// renewal the retry pass admitted that no /renew answer has carried yet
+	// (their difference is the term it extended). UnansweredRenewalUploader
+	// is who asked for it and UnansweredRenewalSetAt when it was admitted:
+	// only that uploader's retry of the same term, within a day, answers it
+	// without a wallet action (renewal_marker.go).
 	UnansweredRenewalExpiry     int64                `json:"unanswered_renewal_expiry,omitempty"`
 	UnansweredRenewalPrevExpiry int64                `json:"unanswered_renewal_prev_expiry,omitempty"`
+	UnansweredRenewalUploader   string               `json:"unanswered_renewal_uploader,omitempty"`
+	UnansweredRenewalSetAt      int64                `json:"unanswered_renewal_set_at,omitempty"`
 	Takedown                    bool                 `json:"takedown,omitempty"`
 	TakedownSpent               []string             `json:"takedown_spent,omitempty"`
 	TakedownRevocations         []TakedownRevocation `json:"takedown_revocations,omitempty"`

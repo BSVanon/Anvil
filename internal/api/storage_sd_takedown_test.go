@@ -222,7 +222,7 @@ func TestStorageTakedownRacingRenewalRevokesSingleSuccessor(t *testing.T) {
 	block.Store(true)
 	renewed := make(chan error, 1)
 	go func() {
-		_, _, err := f.store.RenewObject(context.Background(), advertiser, obj.ID, obj.Expiry+3600)
+		_, _, err := f.store.RenewObject(context.Background(), advertiser, obj.ID, "", obj.Expiry+3600)
 		renewed <- err
 	}()
 	<-entered
@@ -382,7 +382,7 @@ func TestStorageTakedownFindsAndRevokesLostRenewalTip(t *testing.T) {
 	f.store.SetAdvertiser(nil)
 	advertiser := f.srv.storageInstalled().advertiser
 	f.wallet.dropSignResult.Store(true)
-	if _, _, err := f.store.RenewObject(context.Background(), advertiser, obj.ID, obj.Expiry+3600); err == nil {
+	if _, _, err := f.store.RenewObject(context.Background(), advertiser, obj.ID, "", obj.Expiry+3600); err == nil {
 		t.Fatal("renewal with dropped SignAction result unexpectedly succeeded")
 	}
 	if err := f.store.TakedownObject(context.Background(), advertiser, obj.ID); err != nil {
