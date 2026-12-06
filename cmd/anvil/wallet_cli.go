@@ -51,6 +51,10 @@ commands:
   withdraw -address ADDR      withdraw one isolated earnings output (POST /admin/wallet/withdraw)
   withdraw -public-key HEX    derive a fresh destination for one earnings output
 
+an action an app creates through POST /wallet/create-action with signAndProcess false must be
+signed (POST /wallet/sign-action) within 24 hours and before the node restarts; at a restart an
+unsigned action is aborted and the outputs it reserved are spendable again.
+
 every command accepts -config <path> (default: the same as "anvil info") and -json`)
 }
 

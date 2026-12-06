@@ -69,6 +69,7 @@ type PaymentScriptStore struct {
 	// pending. legacyLimit caps the checked fixed-address payments pending,
 	// counted apart.
 	limit, legacyLimit int
+	pruneFailures      scanPruneFailures
 }
 
 func newPaymentScriptStore(db *leveldb.DB) *PaymentScriptStore {
@@ -253,7 +254,9 @@ func (s *PaymentScriptStore) ActiveForBinding(binding string, now time.Time) ([]
 // ScanCandidates returns scripts through the bounded post-expiry scan grace,
 // and accepted pending outpoints for as long as they wait.
 func (s *PaymentScriptStore) ScanCandidates(now time.Time) ([]PaymentScript, error) {
-	_ = s.Prune(now) // best effort; the next pass retries
+	if err := s.Prune(now); err != nil { // best effort; the next pass retries
+		s.warnPruneFailed(err)
+	}
 	oldest := now.Add(-PaymentScanGrace).Unix()
 	return s.list(func(record PaymentScript) bool {
 		return record.awaitsScanner() || record.ExpiresAt >= oldest

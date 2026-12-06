@@ -775,6 +775,13 @@ All wallet endpoints require the `Authorization: Bearer <token>` header.
 | `/wallet/create-action` | POST | Low-level BRC-101 action creation |
 | `/wallet/sign-action` | POST | Low-level BRC-101 action signing |
 
+An action created through `/wallet/create-action` with `signAndProcess: false` is
+held unsigned until `/wallet/sign-action` signs it. Sign it within 24 hours and
+before the node restarts: the node keeps the pending-sign state in memory for 24
+hours, and at a restart it aborts every unsigned action (its own and yours) and
+releases the outputs they reserved, so a signature sent after a restart finds
+no action. Until then the reserved outputs stay reserved.
+
 ## Operator admin API (v3.8.0+)
 
 `/admin/` is for node administration. It accepts an operator token or BRC-31

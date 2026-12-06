@@ -79,6 +79,7 @@ func NewScanner(
 	rawTxs rawTransactionReader,
 	pots *potsLock,
 ) *Scanner {
+	paymentScripts.SetLogger(logger)
 	return &Scanner{
 		inner:          inner,
 		identityKey:    identityKey,

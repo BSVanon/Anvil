@@ -8,8 +8,7 @@ import (
 	"github.com/bsv-blockchain/go-wallet-toolbox/pkg/storage"
 )
 
-// walletAbandonedAbortDeadline bounds the startup abort of the node's own
-// unsigned actions.
+// walletAbandonedAbortDeadline bounds the startup abort of unsigned actions.
 const walletAbandonedAbortDeadline = 30 * time.Second
 
 // walletStorageOptions are the toolbox storage provider's options: the SQLite
@@ -23,18 +22,17 @@ func walletStorageOptions(walletDB string, services *AnvilServices) []storage.Pr
 	}
 }
 
-// abortAbandonedActions aborts the node's own unsigned actions once, after the
-// wallet opened and before its first scan or any action of the node
-// (node_actions.go): an action a stop left between CreateAction and
-// SignAction is failed and the outputs it reserved are spendable again. An
-// action an operator created through /wallet/create-action is never aborted
-// here; the operator aborts it. Until the abort runs, and when it fails, the
-// scanner tolerates the unsigned action (spent_outpoints.go), so a failure is
-// logged and the wallet opens.
+// abortAbandonedActions aborts every unsigned action, the node's and an
+// operator's, once, after the wallet opened and before its first scan or any
+// action of the node (node_actions.go). The toolbox keeps the pending-sign
+// state in memory, so no unsigned action can be signed after a restart; the
+// abort fails each one and releases the outputs it reserved. Until it runs,
+// and when it fails, the scanner tolerates the unsigned action
+// (spent_outpoints.go), so a failure is logged and the wallet opens.
 func (nw *NodeWallet) abortAbandonedActions() {
 	ctx, cancel := context.WithTimeout(context.Background(), walletAbandonedAbortDeadline)
 	defer cancel()
-	if _, err := nw.AbortNodeUnsignedActions(ctx); err != nil {
-		nw.logger.Warn("the node's unsigned wallet actions were not aborted; the next start retries", "error", err)
+	if _, err := nw.AbortAllUnsignedActions(ctx); err != nil {
+		nw.logger.Warn("the unsigned wallet actions were not aborted; the next start retries", "error", err)
 	}
 }
