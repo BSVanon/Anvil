@@ -32,8 +32,18 @@ func validateRestartWallet(ctx context.Context, store *Store, keyWallet KeyWalle
 // error, because the mark must be durable before the node serves.
 func markRestartProofs(ctx context.Context, store *Store, chain chaintracker.ChainTracker) (int, error) {
 	marked := 0
-	for _, record := range store.Snapshot() {
-		if record.State != StateActive || keptProofVerifies(ctx, record, chain) {
+	for _, entry := range store.Snapshot() {
+		if entry.State != StateActive {
+			continue
+		}
+		record, ok := store.Get(entry.ChannelID)
+		if !ok {
+			continue
+		}
+		if store.IsUnavailable(entry.ChannelID) {
+			return marked, fmt.Errorf("read channel %s for recheck", entry.ChannelID)
+		}
+		if keptProofVerifies(ctx, record, chain) {
 			continue
 		}
 		_, err := store.Update(record.ChannelID, func(next *Record) error {

@@ -204,6 +204,81 @@ func TestExpiryPruneNeverDeletesAChannelWithAnAcceptedUpdate(t *testing.T) {
 	}
 }
 
+// CH2-P7: memory holds channel metadata only; the BEEFs are read from the
+// record's file on demand, and a status call that changes nothing writes nothing.
+func TestStoredBEEFsStayOnDiskAndStatusWritesOnlyOnChange(t *testing.T) {
+	fixture := activeChannelFixture(t)
+	payer := fixture.record.PayerIdentityKey
+	assertStripped := func(store *Store, when string) {
+		t.Helper()
+		store.mu.RLock()
+		defer store.mu.RUnlock()
+		for id, record := range store.records {
+			if len(record.DepositBEEF) != 0 || len(record.ConfirmationBEEF) != 0 {
+				t.Fatalf("%s: channel %s holds %d+%d BEEF bytes in memory", when, id, len(record.DepositBEEF), len(record.ConfirmationBEEF))
+			}
+		}
+	}
+	assertStripped(fixture.store, "after credit")
+	full, _ := fixture.store.Get(fixture.channelID)
+	if !bytes.Equal(full.DepositBEEF, fixture.fundBEEF) || len(full.ConfirmationBEEF) == 0 {
+		t.Fatal("Get did not load the BEEFs from disk")
+	}
+	reopened, err := OpenStore(filepath.Dir(fixture.store.dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertStripped(reopened, "after reload")
+	durable, _ := reopened.Get(fixture.channelID)
+	if !bytes.Equal(durable.DepositBEEF, fixture.fundBEEF) || !bytes.Equal(durable.ConfirmationBEEF, full.ConfirmationBEEF) {
+		t.Fatal("reloaded Get did not load the BEEFs from disk")
+	}
+	updated, err := fixture.store.Update(fixture.channelID, func(next *Record) error {
+		if len(next.DepositBEEF) == 0 || len(next.ConfirmationBEEF) == 0 {
+			return errors.New("update saw no BEEFs")
+		}
+		return nil
+	})
+	if err != nil || !bytes.Equal(updated.DepositBEEF, fixture.fundBEEF) {
+		t.Fatalf("update round trip = %+v, %v", updated, err)
+	}
+	assertStripped(fixture.store, "after update")
+
+	writes := 0
+	fixture.store.writeFailure = func() error { writes++; return nil }
+	for range 3 {
+		status, err := fixture.service.StatusFor(fixture.ctx, fixture.channelID, payer)
+		if err != nil || status.CreditedDeposit != full.DepositValue {
+			t.Fatalf("status = %+v, %v", status, err)
+		}
+	}
+	if writes != 0 {
+		t.Fatalf("unchanged active status wrote %d times", writes)
+	}
+
+	pending := newChannelFixture(t, 1)
+	pending.fund()
+	pendingWrites := 0
+	pending.store.writeFailure = func() error { pendingWrites++; return nil }
+	for range 2 {
+		status, err := pending.service.StatusFor(pending.ctx, pending.channelID, pending.record.PayerIdentityKey)
+		if err != nil || status.State != StateAwaitingConfirmation {
+			t.Fatalf("pending status = %+v, %v", status, err)
+		}
+	}
+	if pendingWrites != 0 {
+		t.Fatalf("unchanged awaiting status wrote %d times", pendingWrites)
+	}
+	pending.proofs.status = &internals.TxStatusResult{Found: true, Mined: true, BlockHeight: 90}
+	if status, err := pending.service.StatusFor(pending.ctx, pending.channelID, pending.record.PayerIdentityKey); err != nil || status.State != StateActive {
+		t.Fatalf("activating status = %+v, %v", status, err)
+	}
+	if pendingWrites != 1 {
+		t.Fatalf("activation wrote %d times, want 1", pendingWrites)
+	}
+	assertStripped(pending.store, "after activation")
+}
+
 // CH2-P4: the replay answers of reissue. A reissue that names the deposit
 // output the channel already holds is answered 200 with the stored refund
 // signature, signing and writing nothing: for the committed twin while the

@@ -99,6 +99,10 @@ type Record struct {
 	LatestSignature string `json:"latestSig,omitempty"`
 	CloseDueHeight  uint32 `json:"closeDueHeight"`
 	CloseTxID       string `json:"closeTxid,omitempty"`
+
+	// In-memory copies drop the BEEFs (CH2-P7); these remember the file holds them.
+	depositOnDisk      bool
+	confirmationOnDisk bool
 }
 
 func cloneRecord(r *Record) *Record {
@@ -108,5 +112,6 @@ func cloneRecord(r *Record) *Record {
 	raw, _ := json.Marshal(r)
 	var out Record
 	_ = json.Unmarshal(raw, &out)
+	out.depositOnDisk, out.confirmationOnDisk = r.depositOnDisk, r.confirmationOnDisk
 	return &out
 }

@@ -156,6 +156,11 @@ func (s *Service) Fund(ctx context.Context, channelID, payerIdentity string, dep
 	if !ok || record.PayerIdentityKey != payerIdentity {
 		return nil, coded(CodeUnknownChannel, errors.New("channel not found"))
 	}
+	// A write-uncertain record answers nothing, not even an identical resend (CH2 nit):
+	// its file may already hold a later state than memory.
+	if s.store.IsUnavailable(channelID) {
+		return nil, coded(CodeUnavailable, errors.New("channel durability is uncertain until restart"))
+	}
 	if record.State == StateAwaitingConfirmation && bytes.Equal(record.DepositBEEF, depositBEEF) {
 		return &FundResponse{ChannelID: channelID, State: record.State}, nil
 	}
@@ -197,6 +202,9 @@ func (s *Service) creditLocked(ctx context.Context, channelID string) (*Record, 
 	record, ok := s.store.Get(channelID)
 	if !ok {
 		return nil, coded(CodeUnknownChannel, errors.New("channel not found"))
+	}
+	if s.store.IsUnavailable(channelID) {
+		return record, coded(CodeUnavailable, errors.New("channel durability is uncertain until restart"))
 	}
 	if len(record.DepositBEEF) == 0 || record.State == StateOpened {
 		return record, coded(CodeNotCredited, errors.New("deposit has not been funded"))

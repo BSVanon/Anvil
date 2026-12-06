@@ -86,7 +86,7 @@ func OpenStore(dataDir string) (*Store, error) {
 		if _, exists := s.records[record.ChannelID]; exists {
 			return nil, fmt.Errorf("duplicate channel record %s", record.ChannelID)
 		}
-		s.records[record.ChannelID] = &record
+		s.records[record.ChannelID] = stripped(&record)
 	}
 	return s, nil
 }
@@ -134,11 +134,22 @@ func decodeStoredRecord(raw []byte, record *Record) error {
 	return nil
 }
 
+// Get returns a whole copy of the record: metadata from memory, BEEFs from the
+// record's file (CH2-P7). A file that cannot be read leaves the channel
+// unavailable until a restart; the metadata copy is still returned, so a
+// caller that checks IsUnavailable answers 503 rather than unknown-channel.
 func (s *Store) Get(channelID string) (*Record, bool) {
 	s.mu.RLock()
-	defer s.mu.RUnlock()
 	record, ok := s.records[channelID]
-	return cloneRecord(record), ok
+	out := cloneRecord(record)
+	err := s.loadBEEFs(out)
+	s.mu.RUnlock()
+	if err != nil {
+		s.mu.Lock()
+		_ = s.poisonLocked(channelID, poisonWrite, err)
+		s.mu.Unlock()
+	}
+	return out, ok
 }
 
 func (s *Store) IsUnavailable(channelID string) bool {
@@ -173,12 +184,14 @@ func (s *Store) warn(msg string, args ...any) {
 	logger.Warn(msg, args...)
 }
 
+// Snapshot returns metadata copies of every record, without the BEEFs; a
+// caller that needs a record's BEEFs asks Get for that channel.
 func (s *Store) Snapshot() []*Record {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	records := make([]*Record, 0, len(s.records))
 	for _, record := range s.records {
-		records = append(records, cloneRecord(record))
+		records = append(records, stripped(record))
 	}
 	return records
 }
@@ -211,7 +224,8 @@ func admissionOf(record *Record) admissionRecord {
 	return admissionRecord{
 		ChannelID: record.ChannelID, PayerIdentityKey: record.PayerIdentityKey,
 		State: record.State, OpenedAt: record.OpenedAt, RefundLockTime: record.RefundLockTime,
-		Confirmed: record.Confirmed, LastSequence: record.LastSequence, KeptProof: len(record.ConfirmationBEEF) != 0,
+		Confirmed: record.Confirmed, LastSequence: record.LastSequence,
+		KeptProof: record.confirmationOnDisk || len(record.ConfirmationBEEF) != 0,
 	}
 }
 
@@ -254,7 +268,7 @@ func (s *Store) Insert(record *Record) error {
 	if err := s.writeLocked(copy); err != nil {
 		return s.poisonLocked(record.ChannelID, poisonWrite, err)
 	}
-	s.records[copy.ChannelID] = copy
+	s.records[copy.ChannelID] = stripped(copy)
 	return nil
 }
 
@@ -269,6 +283,9 @@ func (s *Store) Update(channelID string, change func(*Record) error) (*Record, e
 		return nil, coded(CodeUnknownChannel, errors.New("channel not found"))
 	}
 	next := cloneRecord(current)
+	if err := s.loadBEEFs(next); err != nil {
+		return nil, s.poisonLocked(channelID, poisonWrite, err)
+	}
 	if err := change(next); err != nil {
 		return nil, err
 	}
@@ -278,8 +295,8 @@ func (s *Store) Update(channelID string, change func(*Record) error) (*Record, e
 	if err := s.writeLocked(next); err != nil {
 		return nil, s.poisonLocked(channelID, poisonWrite, err)
 	}
-	s.records[channelID] = next
-	return cloneRecord(next), nil
+	s.records[channelID] = stripped(next)
+	return next, nil
 }
 
 func (s *Store) writeLocked(record *Record) error {
