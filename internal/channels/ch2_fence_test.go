@@ -177,6 +177,33 @@ func TestStartupProofMismatchMarksRecheckInsteadOfFailing(t *testing.T) {
 	}
 }
 
+// CH2-P6: expiry pruning never deletes a record with an accepted update, even
+// one that lacks the confirmed marker; CH2's close owns such a record.
+func TestExpiryPruneNeverDeletesAChannelWithAnAcceptedUpdate(t *testing.T) {
+	fixture := activeChannelFixture(t)
+	signature := fixture.signature(100)
+	if _, err := fixture.store.Update(fixture.channelID, func(next *Record) error {
+		next.State = StateAwaitingConfirmation
+		next.ConfirmationBEEF = nil
+		next.Confirmed = false
+		next.LastSequence, next.LastAmount, next.LatestSignature = 1, 100, signature
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	fixture.chain.height = fixture.record.RefundLockTime + 1
+	if _, err := fixture.service.Open(fixture.ctx, nextOpen(fixture.record, "4b", fixture.chain.height+50)); err != nil {
+		t.Fatal(err)
+	}
+	record, exists := fixture.store.Get(fixture.channelID)
+	if !exists || record.LastSequence != 1 {
+		t.Fatalf("channel with an accepted update was pruned at the lock height: %+v", record)
+	}
+	if _, err := os.Stat(filepath.Join(fixture.store.dir, fixture.channelID+".json")); err != nil {
+		t.Fatalf("record file: %v", err)
+	}
+}
+
 // CH2-P4: the replay answers of reissue. A reissue that names the deposit
 // output the channel already holds is answered 200 with the stored refund
 // signature, signing and writing nothing: for the committed twin while the

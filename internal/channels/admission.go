@@ -84,8 +84,12 @@ func (s *Service) pruneExpired(ctx context.Context) error {
 // expired reports whether a pending channel may be pruned: an unfunded open
 // past the wall-clock expiry, or an unconfirmed deposit past its refund lock.
 // A deposit that has ever confirmed is never pruned (CH2-P2): its refund
-// signature protects real funds and CH2's close owns the record.
+// signature protects real funds. A record with an accepted update is never
+// pruned either (CH2-P6): CH2's close owns it.
 func (s *Service) expired(record admissionRecord, tip uint32, now int64) bool {
+	if record.LastSequence != 0 {
+		return false
+	}
 	return (record.State == StateOpened && now-record.OpenedAt >= s.config.OpenExpirySeconds) ||
 		(record.State == StateAwaitingConfirmation && !record.Confirmed && tip >= record.RefundLockTime)
 }
