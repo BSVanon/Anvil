@@ -94,33 +94,45 @@ func (s *Store) tollBindingCount() int {
 }
 
 // deleteTollQuotePrefix adds to batch the deletion of every binding of queue
-// with its index key, and returns how many index keys that is. The caller
-// takes that many off the count once the batch is written.
-func (s *Store) deleteTollQuotePrefix(batch *leveldb.Batch, queue string) (int, error) {
+// with its index key, and returns those index keys. writeBindingDeletes takes
+// off the count only those still present when the batch is written.
+func (s *Store) deleteTollQuotePrefix(batch *leveldb.Batch, queue string) ([][]byte, error) {
 	iter := s.db.NewIterator(util.BytesPrefix(tollQuotePrefix(queue)), nil)
 	defer iter.Release()
-	indexed := 0
+	var indexed [][]byte
 	for iter.Next() {
 		batch.Delete(append([]byte(nil), iter.Key()...))
 		var quote tollQuoteRecord
 		if json.Unmarshal(iter.Value(), &quote) == nil && quote.RetireAt > 0 {
-			batch.Delete(tollExpiryKey(quote.RetireAt, queue, string(iter.Key()[len(tollQuotePrefix(queue)):])))
-			indexed++
+			idx := tollExpiryKey(quote.RetireAt, queue, string(iter.Key()[len(tollQuotePrefix(queue)):]))
+			batch.Delete(idx)
+			indexed = append(indexed, idx)
 		}
 	}
 	return indexed, iter.Error()
 }
 
 // writeBindingDeletes writes a batch that deletes bindings, serialized with
-// the used-mark write (markBindingUsed) so neither undoes the other.
-func (s *Store) writeBindingDeletes(batch *leveldb.Batch, indexed int) error {
+// the used-mark write (markBindingUsed) and with every other binding delete.
+// The count drops only by the index keys still present under that lock, so
+// two deletes that read the same binding take it off the count once.
+func (s *Store) writeBindingDeletes(batch *leveldb.Batch, indexKeys [][]byte) error {
 	s.bindMu.Lock()
-	err := s.db.Write(batch, nil)
-	s.bindMu.Unlock()
-	if err != nil {
+	defer s.bindMu.Unlock()
+	present := 0
+	for _, key := range indexKeys {
+		ok, err := s.db.Has(key, nil)
+		if err != nil {
+			return err
+		}
+		if ok {
+			present++
+		}
+	}
+	if err := s.db.Write(batch, nil); err != nil {
 		return err
 	}
-	s.releaseBindings(indexed)
+	s.releaseBindings(present)
 	return nil
 }
 
@@ -166,27 +178,37 @@ func (s *Store) sweepTollQuotes(force bool) error {
 
 func (s *Store) sweepDue(now int64) error {
 	started := time.Now()
-	limit := append([]byte(prefixTollExpiry), binary.BigEndian.AppendUint64(nil, uint64(now)+1)...)
-	rng := &util.Range{Start: []byte(prefixTollExpiry), Limit: limit}
+	rng := tollDueRange(now)
 	for {
 		keys, err := s.dueTollIndexKeys(rng, tollSweepLimit)
 		if err != nil || len(keys) == 0 {
 			return err
 		}
-		batch := new(leveldb.Batch)
-		for _, key := range keys {
-			batch.Delete(key)
-			if queue, quote, ok := splitTollExpiryKey(key); ok {
-				batch.Delete(tollQuoteKey(queue, quote))
-			}
-		}
-		if err := s.writeBindingDeletes(batch, len(keys)); err != nil {
+		if err := s.writeBindingDeletes(tollDueBatch(keys), keys); err != nil {
 			return err
 		}
 		if len(keys) < tollSweepLimit || time.Since(started) >= s.tollSweepBudget() {
 			return nil
 		}
 	}
+}
+
+// tollDueRange is the index range of bindings retired at or before now.
+func tollDueRange(now int64) *util.Range {
+	limit := append([]byte(prefixTollExpiry), binary.BigEndian.AppendUint64(nil, uint64(now)+1)...)
+	return &util.Range{Start: []byte(prefixTollExpiry), Limit: limit}
+}
+
+// tollDueBatch deletes the given index keys with the bindings they point at.
+func tollDueBatch(keys [][]byte) *leveldb.Batch {
+	batch := new(leveldb.Batch)
+	for _, key := range keys {
+		batch.Delete(key)
+		if queue, quote, ok := splitTollExpiryKey(key); ok {
+			batch.Delete(tollQuoteKey(queue, quote))
+		}
+	}
+	return batch
 }
 
 func (s *Store) tollSweepBudget() time.Duration {
