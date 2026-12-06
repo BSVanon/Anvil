@@ -456,10 +456,11 @@ warn_at_percent = 80
 # shared_limit_factor = 10          # per-address allowance shared by all inner traffic (1..100)
 # key_grace_minutes = 1440          # previous key remains valid after rotation (1..525600)
 
-# One-way payment channels. CH1 exposes terms, open, fund, refund reissue and
-# payer-authenticated status; channels do not pay for routes until CH2. Channel
-# records live under <data_dir>/channels. Disabled by default while CH2 is not
-# present. The default lock must be at least 2 * close_margin_blocks + 6.
+# One-way payment channels. A payer opens and funds a channel, then pays routes
+# with signed updates; the node closes it before the lock time and the close
+# output goes to the earnings pot. Channel records live under
+# <data_dir>/channels. Off by default: set enabled = true to serve channels.
+# The default lock must be at least 2 * close_margin_blocks + 6.
 # [channels]
 # enabled = false
 # close_margin_blocks = 144
