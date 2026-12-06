@@ -89,6 +89,7 @@ func (s *Service) Reissue(ctx context.Context, channelID, payerIdentity string, 
 		next.ConfirmationBEEF = append([]byte(nil), twinBEEF...)
 		next.RefundSignature = signatureHex
 		next.State = StateActive
+		next.Confirmed = true
 		return nil
 	})
 	if err != nil {

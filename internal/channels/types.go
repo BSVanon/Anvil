@@ -90,11 +90,15 @@ type Record struct {
 	State            string `json:"state"`
 	OpenedAt         int64  `json:"openedAt"`
 	ConfirmationBEEF []byte `json:"confirmationBeef,omitempty"`
-	LastSequence     uint64 `json:"lastSeq"`
-	LastAmount       uint64 `json:"lastAmount"`
-	LatestSignature  string `json:"latestSig,omitempty"`
-	CloseDueHeight   uint32 `json:"closeDueHeight"`
-	CloseTxID        string `json:"closeTxid,omitempty"`
+	// Confirmed is set once the deposit, or its reissued twin, has confirmed.
+	// A refund signature then protects real funds, so the record is never
+	// pruned as an unconfirmed channel again (CH2-P2).
+	Confirmed       bool   `json:"confirmed,omitempty"`
+	LastSequence    uint64 `json:"lastSeq"`
+	LastAmount      uint64 `json:"lastAmount"`
+	LatestSignature string `json:"latestSig,omitempty"`
+	CloseDueHeight  uint32 `json:"closeDueHeight"`
+	CloseTxID       string `json:"closeTxid,omitempty"`
 }
 
 func cloneRecord(r *Record) *Record {

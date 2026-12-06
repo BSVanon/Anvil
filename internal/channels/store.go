@@ -40,6 +40,8 @@ type admissionRecord struct {
 	State            string
 	OpenedAt         int64
 	RefundLockTime   uint32
+	Confirmed        bool
+	LastSequence     uint64
 }
 
 func OpenStore(dataDir string) (*Store, error) {
@@ -202,6 +204,7 @@ func admissionOf(record *Record) admissionRecord {
 	return admissionRecord{
 		ChannelID: record.ChannelID, PayerIdentityKey: record.PayerIdentityKey,
 		State: record.State, OpenedAt: record.OpenedAt, RefundLockTime: record.RefundLockTime,
+		Confirmed: record.Confirmed, LastSequence: record.LastSequence,
 	}
 }
 

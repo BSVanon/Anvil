@@ -19,7 +19,7 @@ func TestReorgDeactivationFailureReturnsUnavailable(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			fixture := activeChannelFixture(t)
-			fixture.proofs.status = &internals.TxStatusResult{Found: false}
+			fixture.proofs.status = &internals.TxStatusResult{Found: true, Mined: false} // a positive unmined answer, not a miss (CH2-P2)
 			inject(fixture.store)
 			_, err := fixture.service.StatusFor(fixture.ctx, fixture.channelID, fixture.record.PayerIdentityKey)
 			if ErrorCode(err) != CodeUnavailable {

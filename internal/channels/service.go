@@ -204,6 +204,9 @@ func (s *Service) creditLocked(ctx context.Context, channelID string) (*Record, 
 	if record.State == StateClosing || record.State == StateClosed || record.State == StateRefunded {
 		return record, coded(CodeClosed, errors.New("channel is closed"))
 	}
+	if record.State == StateActive {
+		return s.recreditActive(ctx, channelID, record)
+	}
 	status, err := s.txStatus(ctx, record.DepositTxID)
 	if err != nil || status == nil || !status.Found || !status.Mined {
 		return s.notCreditedAfterDeactivate(channelID, record, "deposit is not confirmed")
@@ -245,8 +248,28 @@ func (s *Service) creditLocked(ctx context.Context, channelID string) (*Record, 
 	return s.store.Update(channelID, func(next *Record) error {
 		next.State = StateActive
 		next.ConfirmationBEEF = append([]byte(nil), proofBEEF...)
+		next.Confirmed = true
 		return nil
 	})
+}
+
+// recreditActive answers for a credited channel from the node's own header
+// chain (CH2-P2). The stored proof is the evidence: a tx-status or proof-fetch
+// miss changes nothing, and only a definite reorg, the proof's root leaving the
+// header chain or the status source positively reporting the deposit unmined,
+// moves the channel back to awaiting-confirmation.
+func (s *Service) recreditActive(ctx context.Context, channelID string, record *Record) (*Record, error) {
+	if status, err := s.txStatus(ctx, record.DepositTxID); err == nil && status != nil && status.Found && !status.Mined {
+		return s.notCreditedAfterDeactivate(channelID, record, "deposit is no longer confirmed")
+	}
+	valid, err := s.recheckRecordProof(ctx, record)
+	if err != nil {
+		return record, coded(CodeUnavailable, err)
+	}
+	if !valid {
+		return s.notCreditedAfterDeactivate(channelID, record, "deposit proof left the node header chain")
+	}
+	return record, nil
 }
 
 func (s *Service) notCreditedAfterDeactivate(channelID string, record *Record, reason string) (*Record, error) {

@@ -63,3 +63,56 @@ func TestPoisonedChannelSurvivesExpiryPruneAndDeleteUntilRestart(t *testing.T) {
 		t.Fatalf("the twin's refund signature did not survive: %+v", durable)
 	}
 }
+
+// CH2-P2: a deposit that has ever confirmed is never pruned by the
+// expired-awaiting rule, and a transient tx-status miss leaves an active
+// channel credited; only a definite reorg moves it back to awaiting.
+func TestConfirmedDepositSurvivesStatusMissAndLockHeight(t *testing.T) {
+	t.Run("status miss keeps the credit", func(t *testing.T) {
+		fixture := activeChannelFixture(t)
+		payer := fixture.record.PayerIdentityKey
+		fixture.proofs.status = nil
+		fixture.proofs.beef = nil
+		record, err := fixture.service.Credit(fixture.ctx, fixture.channelID)
+		if err != nil || record.State != StateActive || len(record.ConfirmationBEEF) == 0 || !record.Confirmed {
+			t.Fatalf("credit during a status miss = %+v, %v", record, err)
+		}
+		status, err := fixture.service.StatusFor(fixture.ctx, fixture.channelID, payer)
+		if err != nil || status.CreditedDeposit != record.DepositValue {
+			t.Fatalf("status during a status miss = %+v, %v", status, err)
+		}
+		fixture.chain.height = record.RefundLockTime + 1
+		if _, err := fixture.service.Open(fixture.ctx, nextOpen(fixture.record, "48", fixture.chain.height+50)); err != nil {
+			t.Fatal(err)
+		}
+		if _, exists := fixture.store.Get(fixture.channelID); !exists {
+			t.Fatal("confirmed channel was pruned at the lock height")
+		}
+	})
+
+	t.Run("definite reorg deactivates but never prunes", func(t *testing.T) {
+		fixture := activeChannelFixture(t)
+		delete(fixture.chain.roots, 90)
+		if _, err := fixture.service.Credit(fixture.ctx, fixture.channelID); ErrorCode(err) != CodeNotCredited {
+			t.Fatalf("credit after the deposit block left the chain = %v", err)
+		}
+		record, _ := fixture.store.Get(fixture.channelID)
+		if record.State != StateAwaitingConfirmation || !record.Confirmed || record.LastSequence != 0 {
+			t.Fatalf("reorg state = %+v", record)
+		}
+		fixture.chain.height = record.RefundLockTime + 1
+		if _, err := fixture.service.Open(fixture.ctx, nextOpen(fixture.record, "49", fixture.chain.height+50)); err != nil {
+			t.Fatal(err)
+		}
+		if _, exists := fixture.store.Get(fixture.channelID); !exists {
+			t.Fatal("ever-confirmed channel was pruned after a reorg")
+		}
+		reopened, err := OpenStore(filepath.Dir(fixture.store.dir))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if durable, _ := reopened.Get(fixture.channelID); durable == nil || !durable.Confirmed {
+			t.Fatalf("the confirmed marker is not durable: %+v", durable)
+		}
+	})
+}
