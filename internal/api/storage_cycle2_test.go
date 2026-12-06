@@ -136,7 +136,19 @@ func TestFinalizedAdvertSubmitFailureStaysPendingAndRetries(t *testing.T) {
 	if _, err := f.store.RetryAdvertisements(context.Background(), f.srv.storageInstalled().advertiser); err != nil {
 		t.Fatal(err)
 	}
+	// The background pass woken by the failed PUT may hold the advert lock
+	// while the explicit pass runs (which then skips the object), and may be
+	// in its backoff afterwards: poll the stored object, running the pass
+	// again until the admitted advert is current, with a deadline.
+	deadline := time.Now().Add(10 * time.Second)
 	after, ok, err := f.store.Get(objects[0].ID)
+	for (err == nil && ok && (after.AdvertOutpoint == "" || after.PendingAdvertOutpoint != "")) && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+		if _, err := f.store.RetryAdvertisements(context.Background(), f.srv.storageInstalled().advertiser); err != nil {
+			t.Fatal(err)
+		}
+		after, ok, err = f.store.Get(objects[0].ID)
+	}
 	if err != nil || !ok || after.AdvertOutpoint == "" || after.PendingAdvertOutpoint != "" {
 		t.Fatalf("retried object = %+v, ok=%v err=%v", after, ok, err)
 	}
