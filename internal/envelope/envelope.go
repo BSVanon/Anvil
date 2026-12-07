@@ -126,6 +126,11 @@ type Envelope struct {
 
 	// Set by the node on ingest, not by the sender
 	ReceivedAt time.Time `json:"-"`
+
+	// zeroTimestamp records that the signed timestamp was 0 (legacy) before
+	// IngestFrom backfilled it. Such an envelope may form a rule pin but never
+	// update one: anyone can replay it, and the backfill would make it look new.
+	zeroTimestamp bool
 }
 
 // SigningDigest computes the canonical digest that the signature must cover.

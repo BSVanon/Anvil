@@ -6,12 +6,11 @@ import (
 	"github.com/BSVanon/Anvil/internal/envelope"
 )
 
-// TopicMonetizationResolver looks up the monetization metadata for a topic
-// by examining the latest envelope. This is how the payment gate becomes
-// topic-aware without coupling to the full envelope store.
+// TopicMonetizationResolver looks up a topic's payment or token rule from the
+// envelope store's rule pin. This is how the payment gate becomes topic-aware
+// without coupling to the full envelope store.
 type TopicMonetizationResolver struct {
-	store      *envelope.Store
-	visibility publicEnvelopeVisibility
+	store *envelope.Store
 }
 
 type publicEnvelopeVisibility interface {
@@ -23,40 +22,52 @@ func NewTopicMonetizationResolver(store *envelope.Store) *TopicMonetizationResol
 	return newTopicMonetizationResolver(store, nil)
 }
 
-func newTopicMonetizationResolver(store *envelope.Store, visibility publicEnvelopeVisibility) *TopicMonetizationResolver {
+// newTopicMonetizationResolver takes a visibility policy only so its callers
+// keep one shape; the rule is read from the pin, which a public envelope alone
+// can form, so there is nothing left to filter.
+func newTopicMonetizationResolver(store *envelope.Store, _ publicEnvelopeVisibility) *TopicMonetizationResolver {
 	if store == nil {
 		return nil
 	}
-	return &TopicMonetizationResolver{store: store, visibility: visibility}
+	return &TopicMonetizationResolver{store: store}
 }
 
-// Resolve returns the monetization metadata for a topic, or nil if none.
-// Looks at the latest PUBLIC envelope for the topic — a private envelope's
-// monetization (payee script, price, auth pubkey) must never surface via a
-// 402 challenge or the token gate's 401/403, or either becomes an existence
-// oracle for a private-only topic: a private-only monetized topic must
-// answer exactly like a topic that doesn't exist at all (no payee, no
-// price, no token requirement to probe for).
+// Resolve returns the topic's rule, or nil if none. The rule is the record
+// the envelope store pins per exact topic (envelope/rulepin.go): the first
+// signer to post a rule-bearing PUBLIC envelope on the topic owns it, and only
+// that signer's newer envelopes (or the operator, via topic_rule_signers or
+// /admin/topic-rules) change it. One key read; no envelope scan, so no flood
+// of other keys' envelopes can hide the rule, and a signer's future-dated or
+// newer envelope from another key can never replace it.
 //
-// It reads topic's own envelopes only (QueryExactTopic), never a sub-topic's
-// such as "topic:x", so a newer envelope on a sub-topic cannot replace the
-// topic's own pricing or token rule.
+// A pin is only ever formed or updated by a public envelope, so a
+// private-only monetized topic still answers exactly like a topic that does
+// not exist (no payee, no price, no token requirement to probe for). The pin
+// is for the topic's own envelopes only, never a sub-topic's such as
+// "topic:x".
+//
+// The heartbeat topic (mesh:heartbeat) never has a topic-level rule: the
+// node's own heartbeats never monetize. An envelope's own monetization still
+// redacts its payload (envelope_redaction.go).
 func (r *TopicMonetizationResolver) Resolve(topic string) *envelope.Monetization {
-	if r == nil || topic == "" {
-		return nil
+	mon, _ := r.ResolveChecked(topic)
+	return mon
+}
+
+// ResolveChecked is Resolve, but a store read fault is returned instead of
+// being read as "no rule". The payment and token gates answer it with a
+// retryable 503, never with the node's own price or a free redacted 200.
+func (r *TopicMonetizationResolver) ResolveChecked(topic string) (*envelope.Monetization, error) {
+	if r == nil || topic == "" || topic == heartbeatTopic {
+		return nil, nil
 	}
-	envs, err := r.store.QueryExactTopic(topic, 0)
-	if err != nil {
-		return nil
-	}
-	filterHeartbeat := topic == heartbeatTopic && r.visibility != nil
-	for _, env := range envs {
-		if env.Private || filterHeartbeat && !r.visibility.PublicEnvelopeAllowed(env, r.store.OriginFor(env)) {
-			continue
-		}
-		return env.Monetization
-	}
-	return nil
+	return r.store.TopicRuleChecked(topic)
+}
+
+// writeRuleUnavailable is the retryable answer when a topic's rule cannot be read.
+func writeRuleUnavailable(w http.ResponseWriter) {
+	w.Header().Set("Retry-After", "1")
+	writeCodedError(w, http.StatusServiceUnavailable, "ERR_TOPIC_RULE_UNAVAILABLE", "The topic's payment rule could not be read. Try again.")
 }
 
 // resolvePayees determines the payee list for a request based on the
@@ -65,7 +76,7 @@ func (r *TopicMonetizationResolver) Resolve(topic string) *envelope.Monetization
 // Returns the payee list, whether this is a token-gated topic (skip x402),
 // and whether the node payee is a fallback for a disabled app model.
 // An empty payee list with tokenGated=false means the request is free (pass through).
-func (pg *PaymentGate) resolvePayees(r *http.Request) (payees []Payee, tokenGated, disabledFallback bool) {
+func (pg *PaymentGate) resolvePayees(r *http.Request) (payees []Payee, tokenGated, disabledFallback bool, err error) {
 	// The node's payee, only when the node charges on this path; the same
 	// price and script the gate records for the per-envelope decision
 	// (nodePayee, node_price_context.go).
@@ -83,39 +94,42 @@ func (pg *PaymentGate) resolvePayees(r *http.Request) (payees []Payee, tokenGate
 	topic := r.URL.Query().Get("topic")
 	if pg.resolver == nil || topic == "" || !isAppContentRoute(r) {
 		if nodePayee != nil {
-			return []Payee{*nodePayee}, false, false
+			return []Payee{*nodePayee}, false, false, nil
 		}
-		return nil, false, false // node is free, no app monetization to check
+		return nil, false, false, nil // node is free, no app monetization to check
 	}
 
-	mon := pg.resolver.Resolve(topic)
+	mon, err := pg.resolver.ResolveChecked(topic)
+	if err != nil {
+		return nil, false, false, err
+	}
 	if mon == nil {
 		if nodePayee != nil {
-			return []Payee{*nodePayee}, false, false
+			return []Payee{*nodePayee}, false, false, nil
 		}
-		return nil, false, false
+		return nil, false, false, nil
 	}
 
 	switch mon.Model {
 	case envelope.MonetizationPassthrough:
 		if !pg.allowPassthrough {
 			if nodePayee != nil {
-				return []Payee{*nodePayee}, false, true
+				return []Payee{*nodePayee}, false, true, nil
 			}
-			return nil, false, true
+			return nil, false, true, nil
 		}
 		return []Payee{{
 			Role:             "content",
 			LockingScriptHex: mon.PayeeLockingScriptHex,
 			AmountSats:       capAppPrice(mon.PriceSats, pg.maxAppPriceSats),
-		}}, false, false
+		}}, false, false, nil
 
 	case envelope.MonetizationSplit:
 		if !pg.allowSplit {
 			if nodePayee != nil {
-				return []Payee{*nodePayee}, false, true
+				return []Payee{*nodePayee}, false, true, nil
 			}
-			return nil, false, true
+			return nil, false, true, nil
 		}
 		appPayee := Payee{
 			Role:             "content",
@@ -123,9 +137,9 @@ func (pg *PaymentGate) resolvePayees(r *http.Request) (payees []Payee, tokenGate
 			AmountSats:       capAppPrice(mon.PriceSats, pg.maxAppPriceSats),
 		}
 		if nodePayee != nil {
-			return []Payee{*nodePayee, appPayee}, false, false
+			return []Payee{*nodePayee, appPayee}, false, false, nil
 		}
-		return []Payee{appPayee}, false, false
+		return []Payee{appPayee}, false, false, nil
 
 	case envelope.MonetizationToken:
 		// tokenGated=true tells the caller (payment.go's Middleware) to
@@ -135,21 +149,21 @@ func (pg *PaymentGate) resolvePayees(r *http.Request) (payees []Payee, tokenGate
 		// validated token, a token-model topic owes the node's own price
 		// like any other topic.
 		if nodePayee != nil {
-			return []Payee{*nodePayee}, true, false
+			return []Payee{*nodePayee}, true, false, nil
 		}
-		return nil, true, false
+		return nil, true, false, nil
 
 	case envelope.MonetizationFree:
 		if nodePayee != nil {
-			return []Payee{*nodePayee}, false, false
+			return []Payee{*nodePayee}, false, false, nil
 		}
-		return nil, false, false
+		return nil, false, false, nil
 
 	default:
 		if nodePayee != nil {
-			return []Payee{*nodePayee}, false, false
+			return []Payee{*nodePayee}, false, false, nil
 		}
-		return nil, false, false
+		return nil, false, false, nil
 	}
 }
 

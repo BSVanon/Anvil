@@ -278,6 +278,7 @@ max_ephemeral_ttl = 3600
 max_durable_size = 65536
 max_durable_store_mb = 10240
 warn_at_percent = 80
+max_future_skew_secs = 600         # refuse an envelope dated further ahead than this (60..86400)
 
 # BRC-31 MessageBox store — the per-recipient inbox used by /sendMessage,
 # /listMessages, /acknowledgeMessage and the mesh forward-relay path.
@@ -645,6 +646,10 @@ allow_passthrough = true          # Model 2: app sets its own payee script
 allow_split = true                # Model 3: atomic dual-pay (node + app)
 allow_token_gating = true         # Model 4: credential-based access (no payment)
 max_app_price_sats = 10000        # cap on app-declared prices (0 = no cap)
+# Who may set a /data topic's payment or token rule: the first signer of a
+# rule-bearing public envelope on a topic, unless the operator names one here.
+# Entries are "<topic>=<33-byte compressed public key hex>"; one per topic.
+# topic_rule_signers = ["app:topic=02<64 hex digits>"]
 
 # What public /stats shows about this node's traffic. The counters themselves
 # are always kept (in the data dir, so a restart does not reset them); the

@@ -209,6 +209,7 @@ func (s *Store) writeDurableLocked(env *Envelope, data []byte, origin Origin) er
 		return nil
 	}
 
+	var nextPin, prevPin *RulePin
 	batch := new(leveldb.Batch)
 	s.addIndexDeletes(batch, old)
 	s.addOriginIndexDeletes(batch, old)
@@ -217,8 +218,24 @@ func (s *Store) writeDurableLocked(env *Envelope, data []byte, origin Origin) er
 	effectiveOrigin := s.existingDurableOrigin(primary, prior, old, env, origin)
 	batch.Put(originSideKey(primary), encodeOriginRecord(effectiveOrigin, data))
 	s.addOriginIndexPuts(batch, primary, env, effectiveOrigin)
+	if rulePinnable(env) { // heartbeat and private envelopes never wait on pinMu
+		s.pinMu.Lock()
+		defer s.pinMu.Unlock()
+		duplicate := old != nil && envelopeOrderID(old) == envelopeOrderID(env)
+		var pinErr error
+		nextPin, prevPin, pinErr = s.nextPinLocked(env, duplicate)
+		if pinErr != nil {
+			return pinErr
+		}
+		if nextPin != nil {
+			batch.Put(rulePinKey(nextPin.Topic), encodePin(nextPin))
+		}
+	}
 	if err := s.db.Write(batch, nil); err != nil {
 		return err
+	}
+	if nextPin != nil {
+		s.adjustCountLocked(prevPin, nextPin) // pinMu is held whenever a pin was computed
 	}
 	s.replaceDurableSummary(old, env)
 	s.replaceDurableGossipSummary(old, oldOrigin, env, effectiveOrigin)

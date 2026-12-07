@@ -43,6 +43,11 @@ type Store struct {
 	maxDurableStoreB int64       // max total durable store size in bytes (0 = unlimited)
 	durableFull      atomic.Bool // set by CheckDurableCapacity, checked on write
 	durableMu        sync.Mutex  // serializes LevelDB writes with cached durable counts
+	// pinMu guards rule pins and pinCount (rulepin.go). Order: durableMu or
+	// mu, then pinMu, then publicMu.
+	pinMu         sync.Mutex
+	pinCount      expiringPinCount
+	maxFutureSkew atomic.Int64 // seconds a timestamp may lead the receive time
 }
 
 // NewStore opens or creates an envelope store.
@@ -68,6 +73,7 @@ func NewStore(path string, maxEphemeralTTL, maxDurableSize int, migrationStarted
 		maxEphemeralTTL:         maxEphemeralTTL,
 		maxDurableSize:          maxDurableSize,
 	}
+	s.maxFutureSkew.Store(int64(DefaultMaxFutureSkew / time.Second))
 	var started func(string) error
 	if len(migrationStarted) > 0 {
 		started = migrationStarted[0]
@@ -105,6 +111,7 @@ func (s *Store) CheckDurableCapacity() (int64, bool) {
 		size += int64(len(iter.Key()) + len(iter.Value()))
 	}
 	iter.Release()
+	size += s.rulePinBytes()
 	full := size >= s.maxDurableStoreB
 	s.durableFull.Store(full)
 	return size, full
@@ -126,14 +133,8 @@ func (s *Store) IngestFrom(env *Envelope, origin Origin) error {
 	if err := env.Validate(); err != nil {
 		return fmt.Errorf("invalid envelope: %w", err)
 	}
-
-	env.ReceivedAt = time.Now()
-
-	// Backfill missing timestamp after signature verification passes.
-	// Legacy envelopes signed with timestamp=0 verify correctly (digest
-	// computed with 0), then get a receive-time timestamp for storage/query.
-	if env.Timestamp == 0 {
-		env.Timestamp = env.ReceivedAt.Unix()
+	if err := s.admitTimestamp(env); err != nil {
+		return err
 	}
 
 	if env.Durable {
@@ -165,6 +166,9 @@ func (s *Store) storeEphemeral(env *Envelope, origin Origin) error {
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.pinEphemeralLocked(env); err != nil {
+		return err // not stored, so not published
+	}
 	s.putEphemeralLocked(env, origin)
 	return nil
 }
@@ -250,10 +254,11 @@ func (s *Store) DeduplicateDurable(env *Envelope) int {
 	return deleted
 }
 
-// StoreEphemeralDirect stores an envelope without validation. For testing only.
+// StoreEphemeralDirect stores an envelope unvalidated, pinning as ingest does. Tests only.
 func (s *Store) StoreEphemeralDirect(env *Envelope) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	_ = s.pinEphemeralLocked(env)
 	s.putEphemeralLocked(env, LocalOrigin())
 }
 
@@ -303,11 +308,17 @@ func (s *Store) QueryByTopic(topic string, limit int) ([]*Envelope, error) {
 	return results, nil
 }
 
-// ExpireEphemeral removes expired ephemeral envelopes. Call periodically.
+// ExpireEphemeral removes expired ephemeral envelopes and expired rule pins.
+// Call periodically.
 func (s *Store) ExpireEphemeral() int {
+	expired := s.expireEphemeralEnvelopes()
+	s.pruneExpiredPins()
+	return expired
+}
+
+func (s *Store) expireEphemeralEnvelopes() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-
 	expired := 0
 	for key, env := range s.ephemeral {
 		if env.IsExpired() {

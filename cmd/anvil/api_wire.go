@@ -281,6 +281,7 @@ func (rt *nodeRuntime) wireAPI() {
 			return ""
 		})
 	}
+	srv.RegisterOperatorHealthCheck("topic_rule_pin_cap", envStore.PinCapWarning)
 	if nodeWallet != nil {
 		// BRC-105 payment records left by a stop or an unfinished insertion
 		// are retried on the scan cadence and reported while any is left.

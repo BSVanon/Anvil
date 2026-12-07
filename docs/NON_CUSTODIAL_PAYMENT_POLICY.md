@@ -218,7 +218,7 @@ The prohibitions are not config options. They are not toggleable. They are enfor
 The x402 middleware (`payment.go`) implements this behavior:
 
 ### 402 response
-1. Check if the requested topic has envelopes with `monetization` metadata
+1. Look up the topic's rule: the `monetization` of its pinned rule-setter (the signer of the first public envelope on the exact topic that carried a rule, or the signer the operator names with `topic_rule_signers`). Other signers' envelopes on the topic never change it, and a brand-new or lapsed topic can be claimed first by someone else
 2. If `model: "passthrough"` → use app's payee script, app's price
 3. If `model: "split"` → include both node's and app's payee scripts and prices
 4. If `model: "token"` → skip x402, check for credential header instead

@@ -15,7 +15,7 @@ type TopicInfo struct {
 	Count       int             `json:"count"`                  // total envelopes
 	LastUpdated int64           `json:"last_updated,omitempty"` // newest envelope timestamp
 	Metadata    json.RawMessage `json:"metadata,omitempty"`     // from meta:<topic> envelope
-	Publisher   string          `json:"publisher,omitempty"`    // pubkey of most recent envelope
+	Publisher   string          `json:"publisher,omitempty"`    // the topic rule-setter (pinned signer), if any
 	Price       int             `json:"price,omitempty"`        // sats, from monetization or node default
 	Demand      int             `json:"demand,omitempty"`       // subscriber + query count (from heartbeat demand map)
 }
@@ -110,10 +110,16 @@ func (s *Server) handleGetTopic(w http.ResponseWriter, r *http.Request) {
 
 	if len(envs) > 0 {
 		info.Publisher = envs[0].Pubkey
-
-		// Include price from monetization if present.
-		if envs[0].Monetization != nil {
-			info.Price = envs[0].Monetization.PriceSats
+	}
+	// A topic's price and rule-setter are the pinned ones (the same record the
+	// 402 reads), not the newest envelope's. An anonymous caller sees them only
+	// once the pinned signer has a stored public envelope on the topic: until
+	// then the pin is operator state nobody published, and the answer is
+	// exactly the no-pin one.
+	if setter := s.envelopeStore.TopicRuleSetter(topic); setter != "" && s.mayShowRuleSetter(topic, setter, isAuthed) {
+		info.Publisher = setter
+		if rule := s.envelopeStore.TopicRule(topic); rule != nil {
+			info.Price = rule.PriceSats
 		}
 	}
 
@@ -188,4 +194,15 @@ func (s *Server) handleGetIdentity(w http.ResponseWriter, r *http.Request) {
 		"pubkey":   pubkey,
 		"identity": raw,
 	})
+}
+
+// mayShowRuleSetter reports whether the pinned signer may be named in
+// discovery: always to an operator, otherwise only when that signer has a
+// stored public envelope on the topic.
+func (s *Server) mayShowRuleSetter(topic, setter string, isAuthed bool) bool {
+	if isAuthed {
+		return true
+	}
+	found, err := s.scanPublicByPubkey(topic, 1, 0, map[string]struct{}{strings.ToLower(setter): {}})
+	return err == nil && len(found) > 0
 }

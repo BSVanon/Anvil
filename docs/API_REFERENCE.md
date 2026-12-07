@@ -2129,6 +2129,29 @@ public envelopes of the topic when a filter is present; an operator read
 filters the whole topic. The filter changes nothing about which envelopes a
 caller may see: `private` envelopes still never appear in a public read.
 
+## Future timestamps and a topic's rule-setter
+
+`POST /data` refuses an envelope whose `timestamp` is later than the node's clock plus `envelopes.max_future_skew_secs` (default 600) with the usual `422` `{"error":"envelope rejected"}`. Gossip and catch-up drop such envelopes. A timestamp of `0` is accepted.
+
+A topic's payment or token rule comes from its pinned rule-setter: the signer of the first public envelope on that exact topic that carried a rule (passthrough, split or token). Only that signer's later envelopes (timestamp not older than its last rule) change the rule; envelopes from other signers, backdated envelopes and `private` envelopes never do. An operator may set or replace the signer (`anvil topic-rule`, `topic_rule_signers`).
+
+Pins are stored on the node. A pin formed by a durable envelope is permanent until an operator clears it, even after its envelopes are deleted. A pin formed only by ephemeral envelopes expires when its envelope does. Each later envelope from the pinned signer, received after the pin formed, moves the expiry to its own expiry if that is later. It does so whatever its signed timestamp (older and timestamp 0 included) and without changing the rule. A durable envelope from the signer makes the pin permanent. After a pin lapses the topic is unclaimed and the next rule-bearing envelope claims it. The rule itself changes only by the pinned signer with a non-zero timestamp not older than the recorded one, from either kind of envelope. `GET /topics/{topic}` reports the pinned signer and price.
+
+Known limits:
+
+- A pin lasts until its expiry. Only envelopes from the pinned signer, received after the pin formed, extend it. Other signers never do.
+- Pins survive restarts, but expiry follows the wall clock and runs while the node is down. A forward clock step lapses pins early.
+- Every stored pin counts toward `max_durable_store_mb`, not only durable or operator pins. Expiring pins are still written when the durable store is full.
+- At most 10,000 expiring pins are stored at once; a lapsed pin counts until the sweep deletes it. At the cap, a new ephemeral-only claim forms no pin, though its envelope is still stored. A later durable rule envelope from anyone can then claim the topic. Existing pins, durable pins and operator pins are unaffected. The node logs a warning and an operator health check warns while the store is at the cap. To hold a topic for sure, post one durable rule envelope or have the operator set the signer.
+- The first claimer is per node, in that node's receive order, so two nodes can pin different signers. The operator override (`anvil topic-rule set`, `topic_rule_signers`) fixes it.
+- After an operator clear, a NEW rule-bearing public envelope (or an operator set) pins the topic. An exact replay of a durable envelope the node already stores is a duplicate and does not pin. Config-declared entries are re-applied at boot.
+- If the node cannot read or write a topic's pin (a store fault), it refuses the envelope with 503 `ERR_TOPIC_RULE_UNAVAILABLE` and `Retry-After`, and a content read on that topic answers the same 503 instead of the node's own price or a free redacted answer. Send it again once the store recovers.
+- `GET /topics/{topic}` names a pinned signer to anonymous callers only once that signer has a stored public envelope on the topic. Until then the answer is the one for an unpinned topic.
+- On the first v3.9.2 boot, topics claimed under v3.9.1 only by ephemeral envelopes stay unclaimed until their app posts again. The operator can run `anvil topic-rule set` first.
+- A publisher that always signs timestamp 0 stays fixed at its first rule. Its envelopes still keep the pin alive.
+- Envelopes dated more than `envelopes.max_future_skew_secs` (default 600) ahead are refused.
+- After a restart, catch-up runs newest-first, so on an unclaimed topic the first rule-bearing envelope ingested pins.
+
 ## Topic Metadata Convention
 
 Apps can describe their topics by publishing a durable envelope to `meta:<topic>`:

@@ -53,6 +53,9 @@ func dispatch(args []string) bool {
 	case "topic":
 		cmdTopic(args[1:])
 		return true
+	case "topic-rule":
+		cmdTopicRule(args[1:])
+		return true
 	case "box":
 		cmdBox(args[1:])
 		return true

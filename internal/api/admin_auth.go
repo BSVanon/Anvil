@@ -43,6 +43,7 @@ type AdminConfig struct {
 	TopicBoot             operations.State
 	TopicHealth           *health.Registry
 	TopicsEnabled         bool
+	TopicRuleDeclared     map[string]string // api.app_payments.topic_rule_signers, applied at boot
 	Doctor                doctor.Inputs
 	DoctorLocalResults    func(context.Context) []doctor.Result
 	DoctorRefresh         func() []doctor.Result

@@ -72,7 +72,11 @@ func (tg *TokenGate) Middleware(next http.HandlerFunc) http.HandlerFunc {
 			return
 		}
 
-		mon := tg.resolver.Resolve(topic)
+		mon, ruleErr := tg.resolver.ResolveChecked(topic)
+		if ruleErr != nil {
+			writeRuleUnavailable(w) // a read fault is never "no token required"
+			return
+		}
 		if mon == nil || mon.Model != envelope.MonetizationToken {
 			next(w, r)
 			return

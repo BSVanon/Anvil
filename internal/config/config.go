@@ -208,6 +208,9 @@ type EnvelopeConfig struct {
 	MaxDurableSize    int `toml:"max_durable_size"`
 	MaxDurableStoreMB int `toml:"max_durable_store_mb"`
 	WarnAtPercent     int `toml:"warn_at_percent"`
+	// MaxFutureSkewSecs: an envelope dated further than this ahead of the
+	// receive time is refused (60..86400, default 600).
+	MaxFutureSkewSecs int `toml:"max_future_skew_secs"`
 }
 
 type APIConfig struct {
@@ -260,6 +263,9 @@ type AppPaymentConfig struct {
 	AllowSplit       bool `toml:"allow_split"`        // allow dual-output node+app payments (Model 3)
 	AllowTokenGating bool `toml:"allow_token_gating"` // allow apps to gate via signed credentials (Model 4)
 	MaxAppPriceSats  int  `toml:"max_app_price_sats"` // cap on app-declared prices; 0 = no cap
+	// TopicRuleSigners pins who may set a /data topic's payment or token rule,
+	// as "<topic>=<compressed pubkey hex>" entries; see topic_rules.go.
+	TopicRuleSigners []string `toml:"topic_rule_signers"`
 }
 
 // deriveAuthToken deterministically derives an API bearer token from a WIF.

@@ -66,7 +66,7 @@ func (v cycle5EnvelopeVisibility) PublicEnvelopeAllowed(env *envelope.Envelope, 
 	return env.Pubkey != v.hidden
 }
 
-func TestHeartbeatPaymentResolutionSelectsNextVisibleEnvelope(t *testing.T) {
+func TestHeartbeatPaymentResolutionNeverNamesAPayee(t *testing.T) {
 	server := testServer(t)
 	hiddenKey, _ := ec.NewPrivateKey()
 	visibleKey, _ := ec.NewPrivateKey()
@@ -97,8 +97,8 @@ func TestHeartbeatPaymentResolutionSelectsNextVisibleEnvelope(t *testing.T) {
 		hidden: fmt.Sprintf("%x", hiddenKey.PubKey().Compressed()),
 	})
 	resolved := resolver.Resolve(heartbeatTopic)
-	if resolved == nil || resolved.PayeeLockingScriptHex != visibleScript {
-		t.Fatalf("resolved monetization = %+v, want visible script %s", resolved, visibleScript)
+	if resolved != nil {
+		t.Fatalf("resolved monetization = %+v, want none: the heartbeat topic has no topic rule", resolved)
 	}
 }
 

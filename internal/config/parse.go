@@ -71,6 +71,9 @@ func parse(data []byte, configPath string, finalizeARC bool) (*Config, error) {
 	if err := finalizeOperational(cfg); err != nil {
 		return nil, err
 	}
+	if err := finalizeTopicRules(cfg); err != nil {
+		return nil, err
+	}
 	// Removed-scheme settings are no longer warned about here: every CLI
 	// subcommand calls Load, and warning on each of them would print on every
 	// one, not just at daemon start. See WarnRemovedProofSchemeSettings
@@ -313,7 +316,7 @@ func defaultConfig() *Config {
 		JungleBus: JungleBusConfig{Enabled: false, URL: "junglebus.gorillapool.io"},
 		Overlay:   OverlayConfig{Enabled: true, Topics: []string{"anvil:mainnet"}, BuiltinTopics: []string{"tm_uhrp", "tm_users", "tm_identity", "tm_kvstore", "tm_messagebox"}, TopicMaxBytes: 256 << 20, EnableGASPSync: true, GASPSyncIntervalSecs: 1800, GASPSyncRunTimeoutSecs: 600, GASPSyncBackoffMaxSecs: 86400, AdvertiseIntervalSecs: 1800},
 		Mempool:   MempoolConfig{MaxTxSize: 1 << 20, TTLSeconds: 3600},
-		Envelopes: EnvelopeConfig{MaxEphemeralTTL: 3600, MaxDurableSize: 65536, MaxDurableStoreMB: 10240, WarnAtPercent: 80},
+		Envelopes: EnvelopeConfig{MaxEphemeralTTL: 3600, MaxDurableSize: 65536, MaxDurableStoreMB: 10240, WarnAtPercent: 80, MaxFutureSkewSecs: 600},
 		Messaging: defaultMessagingConfig(),
 		API: APIConfig{RateLimit: 100, TrustProxyHops: 1, MessageboxRateLimit: 20, MessageboxRateBurst: 40,
 			BRC31CertificateWait:   defaultBRC31CertificateWait.String(),

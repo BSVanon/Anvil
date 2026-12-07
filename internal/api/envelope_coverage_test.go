@@ -3,9 +3,11 @@ package api
 import (
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -24,11 +26,32 @@ import (
 // appPayeeScript's.
 func otherAppScript() string { return "76a914cccccccccccccccccccccccccccccccccccccccc88ac" }
 
-// seedEnvelopeAt stores a durable envelope on topic with payload, signed by a
-// fresh key, at unix time ts.
+var (
+	seedKeysMu sync.Mutex
+	seedKeys   = map[string]*ec.PrivateKey{}
+)
+
+// seedEnvelopeAt stores a durable envelope on topic with payload at unix time
+// ts. One publisher key signs every seed on a store's topic, because a topic's
+// rule belongs to its first rule-bearing signer (envelope/rulepin.go): the
+// tests built on it treat the newest seed as the topic's rule, as one
+// publisher updating its own rule does. Another signer is seedEnvelopeBy.
 func seedEnvelopeAt(t *testing.T, es *envelope.Store, topic, payload string, ts int64, mon *envelope.Monetization) {
 	t.Helper()
-	key, _ := ec.NewPrivateKey()
+	id := fmt.Sprintf("%p|%s", es, topic)
+	seedKeysMu.Lock()
+	key := seedKeys[id]
+	if key == nil {
+		key, _ = ec.NewPrivateKey()
+		seedKeys[id] = key
+	}
+	seedKeysMu.Unlock()
+	seedEnvelopeBy(t, es, key, topic, payload, ts, mon)
+}
+
+// seedEnvelopeBy is seedEnvelopeAt with a chosen signer.
+func seedEnvelopeBy(t *testing.T, es *envelope.Store, key *ec.PrivateKey, topic, payload string, ts int64, mon *envelope.Monetization) {
+	t.Helper()
 	env := &envelope.Envelope{Type: "data", Topic: topic, Payload: payload, Durable: true, Timestamp: ts, Monetization: mon}
 	env.Sign(key)
 	if err := es.Ingest(env); err != nil {
@@ -256,37 +279,49 @@ func queryWithAppToken(t *testing.T, srv *Server, path, token string) (int, []ma
 	return w.Code, resp.Envelopes
 }
 
-// A newer token-model envelope on the same topic, naming the attacker's own
-// key, lets the attacker's self-issued token through the token gate, but it
-// unlocks only the attacker's own envelope: never an older token-model
-// envelope that names another issuer, nor an older envelope priced to its own
-// payee. The remaining effect is a denial of service: the newest rule now
-// names the attacker's key, so honest token holders and payers are turned
-// away. Closing that needs topic ownership, which is a known limit.
+// A newer token-model envelope from another signer, naming the attacker's own
+// key, no longer takes the topic's rule: the first rule-bearing signer owns
+// it, so the attacker's self-issued token is refused and unlocks nothing, and
+// honest token holders and payers are not turned away. Only the operator can
+// hand the rule to the attacker's key (SetTopicRuleSigner); then the token
+// unlocks only the envelope naming its own key, never an older envelope that
+// names another issuer or one priced to its own payee.
 func TestSelfIssuedTokenCannotUnlockHonestEnvelopeOnSameTopic(t *testing.T) {
 	honestKey, _ := ec.NewPrivateKey()
 	attackerKey, _ := ec.NewPrivateKey()
+	attackerPub := hex.EncodeToString(attackerKey.PubKey().Compressed())
 	for _, honest := range []*envelope.Monetization{tokenModel(honestKey), passthrough(appPayeeScript(), 1000)} {
-		srv := testServer(t)
-		base := time.Now().Unix()
-		seedEnvelopeAt(t, srv.envelopeStore, "prem", `{"secret":"honest"}`, base, honest)
-		seedEnvelopeAt(t, srv.envelopeStore, "prem", `{"x":"attacker-own"}`, base+100, tokenModel(attackerKey))
-		resolver := NewTopicMonetizationResolver(srv.envelopeStore)
-		srv.tokenGate = NewTokenGate(resolver, true)
-		srv.paymentGate = testGateWithAppPayments(t, 0, srv.envelopeStore)
-		srv.mux = http.NewServeMux()
-		srv.routes()
+		for _, handedOver := range []bool{false, true} {
+			srv := testServer(t)
+			base := time.Now().Unix()
+			honestSigner, _ := ec.NewPrivateKey()
+			seedEnvelopeBy(t, srv.envelopeStore, honestSigner, "prem", `{"secret":"honest"}`, base, honest)
+			seedEnvelopeBy(t, srv.envelopeStore, attackerKey, "prem", `{"x":"attacker-own"}`, base+100, tokenModel(attackerKey))
+			if handedOver {
+				if _, err := srv.envelopeStore.SetTopicRuleSigner("prem", attackerPub); err != nil {
+					t.Fatal(err)
+				}
+			}
+			resolver := NewTopicMonetizationResolver(srv.envelopeStore)
+			srv.tokenGate = NewTokenGate(resolver, true)
+			srv.paymentGate = testGateWithAppPayments(t, 0, srv.envelopeStore)
+			srv.mux = http.NewServeMux()
+			srv.routes()
 
-		code, envs := queryWithAppToken(t, srv, "/data?topic=prem", mintAppToken(attackerKey, "prem"))
-		if code != http.StatusOK {
-			t.Fatalf("%s: the attacker's token on its own newest rule: got %d, want 200", honest.Model, code)
-		}
-		seen := payloadsByMarker(envs, "honest", "attacker-own")
-		if seen["honest"] {
-			t.Fatalf("%s: the attacker's self-issued token unlocked the honest envelope", honest.Model)
-		}
-		if !seen["attacker-own"] {
-			t.Fatalf("%s: the attacker's token should unlock the envelope naming its own key", honest.Model)
+			code, envs := queryWithAppToken(t, srv, "/data?topic=prem", mintAppToken(attackerKey, "prem"))
+			seen := payloadsByMarker(envs, "honest", "attacker-own")
+			if seen["honest"] {
+				t.Fatalf("%s handedOver=%v: the attacker's self-issued token unlocked the honest envelope", honest.Model, handedOver)
+			}
+			if !handedOver {
+				if code == http.StatusOK || seen["attacker-own"] {
+					t.Fatalf("%s: the attacker's token on a rule it does not own: got %d, unlocked=%v", honest.Model, code, seen["attacker-own"])
+				}
+				continue
+			}
+			if code != http.StatusOK || !seen["attacker-own"] {
+				t.Fatalf("%s: with the rule handed over, the token should unlock its own envelope: got %d", honest.Model, code)
+			}
 		}
 	}
 }

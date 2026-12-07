@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -37,6 +38,11 @@ func (s *Server) handlePostData(w http.ResponseWriter, r *http.Request) {
 
 	if err := s.envelopeStore.Ingest(env); err != nil {
 		s.logger.Debug("envelope rejected", "error", err)
+		if errors.Is(err, envelope.ErrRulePinUnavailable) {
+			w.Header().Set("Retry-After", "1")
+			writeCodedError(w, http.StatusServiceUnavailable, "ERR_TOPIC_RULE_UNAVAILABLE", "The topic's rule could not be recorded. Try again.")
+			return
+		}
 		writeError(w, http.StatusUnprocessableEntity, "envelope rejected")
 		return
 	}

@@ -40,6 +40,18 @@ func (rt *nodeRuntime) wireStores() {
 	rt.addCleanup(func() { _ = envStore.Close() })
 	log.Printf("envelope store opened (max TTL=%ds, max durable=%d bytes)", cfg.Envelopes.MaxEphemeralTTL, cfg.Envelopes.MaxDurableSize)
 	envStore.SetMaxDurableStoreMB(cfg.Envelopes.MaxDurableStoreMB)
+	envStore.SetMaxFutureSkew(cfg.Envelopes.MaxFutureSkewSecs)
+	// Topic rule pins: a one-time migration of today's effective rules, then
+	// the operator's declared rule-setters (api.app_payments.topic_rule_signers).
+	// Neither stops boot; a failure is logged and the next start retries.
+	if _, err := envStore.MigrateTopicRulePins(time.Now()); err != nil {
+		log.Printf("topic rule migration: %v", err)
+	}
+	if n, err := envStore.ApplyDeclaredTopicRules(cfg.API.AppPayments.TopicRuleSignerMap()); err != nil {
+		log.Printf("topic rule signers: %v", err)
+	} else if n > 0 {
+		log.Printf("topic rule signers applied: %d", n)
+	}
 
 	go func() { // ephemeral envelope sweeper + durable capacity check
 		ticker := time.NewTicker(30 * time.Second)

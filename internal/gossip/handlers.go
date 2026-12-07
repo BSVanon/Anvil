@@ -145,6 +145,12 @@ func (m *Manager) onDataAfterClassRate(senderPK string, raw json.RawMessage, cou
 	}
 	origin := m.originForPeer(senderPK)
 
+	// A future-dated envelope is refused before it is marked seen, so the same
+	// envelope is accepted once its time has come.
+	if m.store != nil && m.store.FutureDated(env.Timestamp) {
+		m.logger.Debug("envelope dated in the future dropped", "peer", truncate(senderPK), "topic", env.Topic)
+		return dataRejected, nil
+	}
 	pubkey := strings.ToLower(env.Pubkey)
 	hash := envelope.HashEnvelope(env.Topic, pubkey, env.Payload, env.Timestamp)
 	// Dedup: skip envelopes we've already processed (by full content hash).
@@ -175,7 +181,15 @@ func (m *Manager) onDataAfterClassRate(senderPK string, raw json.RawMessage, cou
 	}
 	effectiveOrigin := origin
 	if m.store != nil {
-		if err := m.store.IngestFrom(env, origin); err != nil {
+		if err := m.store.IngestFrom(env, origin); errors.Is(err, envelope.ErrFutureTimestamp) {
+			// Dated past the allowed skew: dropped like any other refused
+			// envelope, so it is neither delivered nor forwarded.
+			m.logger.Debug("envelope dated in the future dropped", "peer", truncate(senderPK), "topic", env.Topic)
+			if presenceLocked {
+				m.presenceMu.RUnlock()
+			}
+			return dataRejected, nil
+		} else if err != nil {
 			m.logger.Warn("envelope store error", "error", err)
 		} else {
 			effectiveOrigin = m.store.OriginFor(env)

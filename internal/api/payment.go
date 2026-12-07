@@ -213,7 +213,11 @@ func (pg *PaymentGate) Middleware(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		r = pg.withNodePrice(r) // read per envelope (node_price_context.go)
 		topic := r.URL.Query().Get("topic")
-		payees, tokenGated, disabledFallback := pg.resolvePayees(r)
+		payees, tokenGated, disabledFallback, ruleErr := pg.resolvePayees(r)
+		if ruleErr != nil {
+			writeRuleUnavailable(w)
+			return
+		}
 		// Skip the toll only when THIS request's token gate already
 		// validated a token for this exact topic; payment.go sets no auth signal.
 		if tokenGated && appTokenTopicMatches(r, topic) {

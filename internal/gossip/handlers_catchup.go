@@ -2,6 +2,7 @@ package gossip
 
 import (
 	"encoding/json"
+	"errors"
 
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 
@@ -45,6 +46,12 @@ func (m *Manager) onDataResponseAfterClassRate(senderPKHex string, senderPK *ec.
 		if err := env.Validate(); err != nil {
 			continue
 		}
+		if m.store != nil && m.store.FutureDated(env.Timestamp) {
+			// Dropped like any refused envelope; it still advances the cursor.
+			m.logger.Debug("catch-up envelope dated in the future dropped", "peer", truncate(senderPKHex), "topic", env.Topic)
+			lastValid = env
+			continue
+		}
 		presenceLocked := env.Topic == "mesh:heartbeat"
 		if presenceLocked {
 			m.presenceMu.RLock()
@@ -56,7 +63,12 @@ func (m *Manager) onDataResponseAfterClassRate(senderPKHex string, senderPK *ec.
 		lastValid = env
 		effectiveOrigin := origin
 		if m.store != nil {
-			if err := m.store.IngestFrom(env, origin); err == nil {
+			if err := m.store.IngestFrom(env, origin); errors.Is(err, envelope.ErrFutureTimestamp) {
+				if presenceLocked {
+					m.presenceMu.RUnlock()
+				}
+				continue
+			} else if err == nil {
 				effectiveOrigin = m.store.OriginFor(env)
 				if env.Topic == "anvil:catalog" && env.Durable {
 					m.store.DeduplicateDurable(env)

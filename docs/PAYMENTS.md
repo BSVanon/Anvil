@@ -487,17 +487,66 @@ unlocks every node-priced envelope in the response when the node's price is
 100. The node never adds outputs together: two outputs of 60 to one payee do
 not cover a price of 100.
 
-Known limit: the newest public envelope on a topic prices the request, so its
-rule sets the 402 challenge and the token requirement for the whole topic. A
-newer envelope, one with a far-future timestamp included, can therefore hide
-the topic's older envelopes: while it is the newest, honest token holders and
-payers may be refused (401 or 403), or asked to pay only its payee, and every
-older envelope that payment does not cover stays redacted. A request the
-token rule admits free carries no payment, so it cannot unlock node-priced
-envelopes either. What a newer envelope can no longer do is unlock an older
-one, or take or waive the node's price for it: each older envelope is still
-decided by its own rules. Closing the hiding needs topic ownership and a
-bound on future timestamps.
+Who sets the rule. A topic's rule is read from one record, its pinned
+rule-setter: the signer of the first public envelope on the exact topic that
+carried a rule (passthrough, split or token), with the rule that signer last
+published. Only that signer can change it, and only with an envelope whose
+timestamp is not older than the recorded one (a change back to free counts).
+Envelopes from other signers, `private` envelopes and backdated envelopes
+never change it, and a flood of newer envelopes from other keys cannot hide
+it. The node refuses envelopes dated more than `envelopes.max_future_skew_secs`
+ahead. Each envelope is still redacted by its own rule. An operator can set
+or replace the signer with `topic_rule_signers` or `anvil topic-rule`; with
+no pin the topic has no rule and the node's price applies.
+
+Pins are stored on the node. A pin formed by a durable envelope is permanent
+and lasts until an operator clears it, even after its envelopes are deleted. A
+pin formed only by ephemeral envelopes expires when its envelope does. Each
+later envelope from the pinned signer, received after the pin formed, moves the
+expiry to its own expiry if that is later, whatever its signed timestamp (older
+ones and timestamp 0 too), and never changes the rule. A durable envelope from
+the signer makes the pin permanent. When a pin lapses the topic is unclaimed
+and the next rule-bearing public envelope claims it. A rule update (the pinned
+signer, timestamp not 0, not older than the recorded one) works from either
+kind of envelope, under a learned or an operator pin; an older durable envelope
+never rolls the rule back. While a pin is live, other signers' envelopes of
+either kind change nothing. Expired pins are deleted by the periodic sweep.
+Removing a `topic_rule_signers` entry leaves its operator pin until
+`anvil topic-rule clear`. Use `set`, not `clear`, to hand a topic over.
+`GET /topics/{topic}` shows the pinned signer and price.
+
+Known limits:
+
+- A pin lasts until its expiry. Only envelopes from the pinned signer,
+  received after the pin formed, extend it.
+- Pins survive restarts, but expiry follows the wall clock and runs while the
+  node is down. A forward clock step lapses pins early.
+- Every stored pin counts toward `max_durable_store_mb`, not only durable or
+  operator pins. Expiring pins are still written when the durable store is
+  full.
+- At most 10,000 expiring pins are stored at once; a lapsed pin counts until
+  the sweep deletes it. At the cap, a new ephemeral-only claim forms no pin,
+  though its envelope is still stored, and a later durable rule envelope from
+  anyone can then claim the topic. Existing, durable and operator pins are
+  unaffected. The node logs a warning and an operator health check warns while
+  the store is at the cap. To hold a topic for sure, post one durable rule
+  envelope or have the operator set the signer.
+- The first claimer is per node, in that node's receive order. The operator
+  override fixes it.
+- After an operator clear, a new rule-bearing public envelope (or an operator
+  set) pins the topic. An exact replay of a durable envelope the node already
+  stores is a duplicate and does not pin. Config-declared entries are
+  re-applied at boot.
+- If the node cannot read a topic's pin (a store fault), a paid read of that
+  topic answers 503 `ERR_TOPIC_RULE_UNAVAILABLE` with `Retry-After`, never the
+  node's own price or a free redacted answer.
+- On the first v3.9.2 boot, topics claimed under v3.9.1 only by ephemeral
+  envelopes stay unclaimed until their app posts again.
+- A publisher that always signs timestamp 0 stays fixed at its first rule.
+- Envelopes dated more than `envelopes.max_future_skew_secs` (default 600)
+  ahead are refused.
+- After a restart, catch-up runs newest-first, so on an unclaimed topic the
+  first rule-bearing envelope ingested pins.
 
 ## Topics are exact
 
