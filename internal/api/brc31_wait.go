@@ -48,8 +48,9 @@ func newBRC31WaitAdmission(trustProxy bool, trustHops int) *brc31WaitAdmission {
 // valid only when ok is true.
 func (a *brc31WaitAdmission) acquire(r *http.Request) (release func(), ok bool) {
 	key := a.sourceKey(r)
+	perClient := brc31CertificateWaitsPerClient * requestLimitFactor(r)
 	a.mu.Lock()
-	if a.total >= brc31CertificateWaitsGlobal || a.perClient[key] >= brc31CertificateWaitsPerClient {
+	if a.total >= brc31CertificateWaitsGlobal || a.perClient[key] >= perClient {
 		a.mu.Unlock()
 		return nil, false
 	}

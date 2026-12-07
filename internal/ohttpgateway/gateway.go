@@ -210,9 +210,22 @@ func (g *Gateway) dropExpiredPreviousLocked() error {
 	if g.previous == nil || g.now().Before(g.graceEnd) {
 		return nil
 	}
-	g.previous = nil
-	g.graceEnd = time.Time{}
-	return g.persistLocked()
+	// The expired key leaves memory only once the erase is on disk, so a
+	// failed erase is retried by the next call instead of being forgotten.
+	expired, expiredEnd := g.previous, g.graceEnd
+	g.previous, g.graceEnd = nil, time.Time{}
+	if err := g.persistLocked(); err != nil {
+		g.previous, g.graceEnd = expired, expiredEnd
+		return err
+	}
+	return nil
+}
+
+// previousLiveLocked reports whether the previous key is still in its grace
+// window. A previous key whose grace has passed is never used or listed, even
+// while its erase from the key file is still to be retried.
+func (g *Gateway) previousLiveLocked() bool {
+	return g.previous != nil && g.now().Before(g.graceEnd)
 }
 
 func (g *Gateway) Rotate() (Status, error) {
@@ -245,7 +258,7 @@ func (g *Gateway) Status() Status {
 
 func (g *Gateway) statusLocked() Status {
 	status := Status{CurrentID: g.current.stored.ID}
-	if g.previous != nil {
+	if g.previousLiveLocked() {
 		id, end := g.previous.stored.ID, g.graceEnd
 		status.PreviousID, status.GraceEnd = &id, &end
 	}
@@ -269,12 +282,11 @@ func (g *Gateway) Decapsulate(raw []byte) ([]byte, *ResponseContext, error) {
 		return nil, nil, ErrInvalidRequest
 	}
 	g.mu.Lock()
-	if err := g.dropExpiredPreviousLocked(); err != nil {
-		g.mu.Unlock()
-		return nil, nil, ErrDecrypt
-	}
+	// A failed erase of the expired key is retried here on the next request
+	// and does not refuse this one: the expired key is not offered below.
+	_ = g.dropExpiredPreviousLocked()
 	configs := []ohttp.PrivateConfig{g.current.config}
-	if g.previous != nil {
+	if g.previousLiveLocked() {
 		configs = append(configs, g.previous.config)
 	}
 	g.mu.Unlock()

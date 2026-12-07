@@ -455,6 +455,19 @@ delivered more than once.
 | `ohttp.shared_limit_factor` | `10` | restart | Multiplier for the shared per-address allowance charged by all OHTTP inner traffic. Valid range: `1` through `100`. |
 | `ohttp.key_grace_minutes` | `1440` | restart | Time the previous configuration keeps decrypting after rotation. Valid range: `1` through `525600`. |
 
+An OHTTP relay appears to the node as one outer address, and the inner
+requests it forwards carry no client address. The per-address limits therefore
+count all of a relay's users together, under one shared allowance that is
+`ohttp.shared_limit_factor` times one client's; raise the factor if a relay
+serves many users.
+
+The outer body is read under the same memory admission as the node's other
+public body routes, so a busy node answers 503 `ERR_OHTTP_BUSY` with
+`Retry-After`, and a body that arrives too slowly answers 408
+`ERR_OHTTP_REQUEST_TIMEOUT`. If the key directory cannot be created or the
+first key cannot be written, the node starts with the gateway off and logs
+`OHTTP gateway disabled: key storage is unavailable`.
+
 Outer failures have fixed responses and never echo encrypted input. Inner
 policy errors are encrypted in the OHTTP response.
 
@@ -469,7 +482,8 @@ policy errors are encrypted in the OHTTP response.
 | 400 | `ERR_OHTTP_INVALID_REQUEST` | the decrypted bytes are not a valid Binary HTTP request |
 | 400 | `ERR_OHTTP_TARGET_REFUSED` | the encrypted target is another host or the gateway itself |
 | 400 | `ERR_OHTTP_STREAM_REFUSED` | the request asks for SSE, or the handler streams or flushes |
-| 503 | `ERR_OHTTP_BUSY` | all `ohttp.max_in_flight` inner-handler slots are occupied |
+| 503 | `ERR_OHTTP_BUSY` | all `ohttp.max_in_flight` inner-handler slots are occupied, or the node's body memory admission has no room for the outer body |
+| 408 | `ERR_OHTTP_REQUEST_TIMEOUT` | the outer body did not arrive in time |
 | 502 | `ERR_OHTTP_RESPONSE_TOO_LARGE` | the inner response exceeds `ohttp.max_response_bytes` |
 | 504 | `ERR_OHTTP_DEADLINE` | the inner handler did not finish before the fixed gateway deadline |
 | 500 | `ERR_OHTTP_INNER_FAILED` | the inner handler failed |

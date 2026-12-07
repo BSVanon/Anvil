@@ -20,6 +20,10 @@ type ClaimRequest struct {
 	Pool       string
 	Capability string
 	Client     string
+	// Factor is how many ordinary clients the Client key stands for, 1 when
+	// unset: a shared key (requests that carry no client address) is given
+	// that many times one client's claim rate.
+	Factor int
 }
 
 // Claim is a served claim: the item's opaque bytes and which kind it was.
@@ -47,7 +51,7 @@ type Claim struct {
 // ErrPoolEmpty. Nothing in the result depends on whether a presented
 // capability was valid, except which item it is.
 func (s *Store) Claim(req ClaimRequest) (Claim, error) {
-	if ok, wait := s.pools.ip.take(req.Client, s.opts.PoolClaimsPerIPPerMinute); !ok {
+	if ok, wait := s.pools.ip.take(req.Client, s.opts.PoolClaimsPerIPPerMinute*max(1, req.Factor)); !ok {
 		return Claim{}, &ClaimLimitedError{RetryAfter: wait}
 	}
 	if !validID(req.Pool) {
