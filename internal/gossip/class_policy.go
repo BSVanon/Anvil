@@ -206,6 +206,12 @@ func (m *Manager) takeClassApplicationFrame(identity string) bool {
 	return m.classes == nil || m.classes.takeFrame(identity)
 }
 
+func (m *Manager) refundClassApplicationFrame(identity string) {
+	if m.classes != nil {
+		m.classes.refundFrame(identity)
+	}
+}
+
 func (m *Manager) classTopicAllowed(identity, topic string) bool {
 	return m.classes == nil || m.classes.topicAllowed(identity, topic)
 }

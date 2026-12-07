@@ -217,15 +217,20 @@ func (s *Store) adjustCountLocked(old, next *RulePin) {
 	}
 }
 
-func (s *Store) expiringCountLocked(nowMs int64) int {
+// expiringCountLocked loads the count once. A scan fault is returned and the
+// count stays unloaded, so a later call retries it.
+func (s *Store) expiringCountLocked(nowMs int64) (int, error) {
 	if !s.pinCount.loaded {
-		s.pinCount.n = s.countExpiringPins()
-		s.pinCount.loaded = true
+		n, err := s.countExpiringPins()
+		if err != nil {
+			return 0, err
+		}
+		s.pinCount.n, s.pinCount.loaded = n, true
 	}
-	return s.pinCount.n
+	return s.pinCount.n, nil
 }
 
-func (s *Store) countExpiringPins() int {
+func (s *Store) countExpiringPins() (int, error) {
 	n := 0
 	iter := s.db.NewIterator(util.BytesPrefix(prefixRulePin), nil)
 	defer iter.Release()
@@ -235,7 +240,15 @@ func (s *Store) countExpiringPins() int {
 			n++
 		}
 	}
-	return n
+	if err := iter.Error(); err != nil {
+		return 0, err
+	}
+	if testPinCountIterErr != nil { // test seam
+		if err := testPinCountIterErr(); err != nil {
+			return 0, err
+		}
+	}
+	return n, nil
 }
 
 // nextPinLocked is the record to write for a public envelope, or nil for no
@@ -272,9 +285,15 @@ func (s *Store) nextPinLocked(env *Envelope, duplicate bool) (next, prev *RulePi
 			return nil, nil, nil
 		}
 		replacesExpiring := stored != nil && stored.ExpiresAtMs != 0
-		if exp != 0 && !replacesExpiring && s.expiringCountLocked(nowMs) >= MaxExpiringPins {
-			s.warnCapFull()
-			return nil, nil, nil
+		if exp != 0 && !replacesExpiring {
+			count, cerr := s.expiringCountLocked(nowMs)
+			if cerr != nil {
+				return nil, nil, fmt.Errorf("%w: count: %v", ErrRulePinUnavailable, cerr)
+			}
+			if count >= MaxExpiringPins {
+				s.warnCapFull()
+				return nil, nil, nil
+			}
 		}
 		return &RulePin{Topic: env.Topic, Signer: strings.ToLower(env.Pubkey), Monetization: env.Monetization,
 			Timestamp: env.Timestamp, Source: RuleSourceLearned, ExpiresAtMs: exp}, stored, nil
@@ -307,7 +326,10 @@ func (s *Store) warnCapFull() {
 func (s *Store) PinCapWarning() string {
 	s.pinMu.Lock()
 	defer s.pinMu.Unlock()
-	n := s.expiringCountLocked(time.Now().UnixMilli())
+	n, err := s.expiringCountLocked(time.Now().UnixMilli())
+	if err != nil {
+		return "expiring topic-rule pin count unavailable (store read error)"
+	}
 	if n < MaxExpiringPins {
 		return ""
 	}

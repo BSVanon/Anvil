@@ -207,7 +207,7 @@ func TestPinCountFollowsFormsAndSweep(t *testing.T) {
 		mustPost(t, s, a, fmt.Sprintf("app:n%d", i), "a", now, false, tokenRule(aPub))
 	}
 	s.pinMu.Lock()
-	n := s.expiringCountLocked(time.Now().UnixMilli())
+	n, _ := s.expiringCountLocked(time.Now().UnixMilli())
 	s.pinMu.Unlock()
 	if n != 3 {
 		t.Fatalf("count = %d, want 3", n)
@@ -216,7 +216,7 @@ func TestPinCountFollowsFormsAndSweep(t *testing.T) {
 	expirePin(t, s, "app:n1")
 	s.ExpireEphemeral()
 	s.pinMu.Lock()
-	n = s.expiringCountLocked(time.Now().UnixMilli())
+	n, _ = s.expiringCountLocked(time.Now().UnixMilli())
 	s.pinMu.Unlock()
 	if n != 1 {
 		t.Fatalf("count after the sweep = %d, want 1", n)

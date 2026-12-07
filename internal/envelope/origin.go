@@ -3,6 +3,9 @@ package envelope
 import (
 	"crypto/sha256"
 	"encoding/binary"
+	"errors"
+
+	"github.com/syndtr/goleveldb/leveldb"
 )
 
 type SourceKind uint8
@@ -154,6 +157,31 @@ func (s *Store) durableOrigin(primary, stored []byte) Origin {
 	return origin
 }
 
+// durableOriginChecked is durableOrigin for the ingest write path. A missing or
+// undecodable side record keeps the fail-closed fallback (legacy envelopes
+// predate it); any other read error is a store fault.
+func (s *Store) durableOriginChecked(primary, stored []byte) (Origin, error) {
+	var readErr error
+	if testOriginReadErr != nil { // test seam
+		readErr = testOriginReadErr()
+	}
+	var record []byte
+	if readErr == nil {
+		record, readErr = s.db.Get(originSideKey(primary), nil)
+	}
+	if errors.Is(readErr, leveldb.ErrNotFound) {
+		return MemberOrigin(), nil
+	}
+	if readErr != nil {
+		return MemberOrigin(), storeFault("read envelope origin", readErr)
+	}
+	origin, ok := decodeOriginRecord(record, stored)
+	if !ok {
+		return MemberOrigin(), nil
+	}
+	return origin, nil
+}
+
 // StoredOriginFor returns fail-closed metadata and whether the exact envelope
 // is the item currently stored under its primary key.
 func (s *Store) StoredOriginFor(env *Envelope) (Origin, bool) {
@@ -188,9 +216,9 @@ func (s *Store) OriginFor(env *Envelope) Origin {
 	return origin
 }
 
-func (s *Store) existingDurableOrigin(primary, stored []byte, old, next *Envelope, proposed Origin) Origin {
+func (s *Store) existingDurableOrigin(primary, stored []byte, old, next *Envelope, proposed Origin) (Origin, error) {
 	if old == nil || envelopeOrderID(old) != envelopeOrderID(next) {
-		return normalizeOrigin(proposed)
+		return normalizeOrigin(proposed), nil
 	}
-	return s.durableOrigin(primary, stored)
+	return s.durableOriginChecked(primary, stored)
 }

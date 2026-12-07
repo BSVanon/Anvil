@@ -123,7 +123,8 @@ const (
 	dataAccepted
 	dataOffTopic
 	// dataStoreFault: this node's own store refused the envelope. Nothing was
-	// stored, delivered, forwarded or marked seen, and the peer is not charged.
+	// stored, delivered, forwarded or marked seen, and the peer is not charged:
+	// the rate token or class frame it took is given back.
 	dataStoreFault
 )
 
@@ -192,6 +193,11 @@ func (m *Manager) onDataAfterClassRate(senderPK string, raw json.RawMessage, cou
 			m.seenMu.Unlock()
 			if presenceLocked {
 				m.presenceMu.RUnlock()
+			}
+			if !classPeer {
+				m.refundPeerMessage(senderPK)
+			} else if countClass {
+				m.refundClassApplicationFrame(senderPK)
 			}
 			return dataStoreFault, nil
 		}

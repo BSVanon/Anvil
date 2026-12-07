@@ -195,7 +195,10 @@ func (s *Store) writeDurableLocked(env *Envelope, data []byte, origin Origin) er
 	if stored, err := s.db.Get(primary, nil); err == nil {
 		prior = stored
 		old, _ = UnmarshalEnvelope(prior)
-		oldOrigin = s.durableOrigin(primary, prior)
+		var oerr error
+		if oldOrigin, oerr = s.durableOriginChecked(primary, prior); oerr != nil {
+			return oerr
+		}
 	} else if !errors.Is(err, leveldb.ErrNotFound) {
 		return storeFault("read durable envelope", err)
 	}
@@ -211,11 +214,14 @@ func (s *Store) writeDurableLocked(env *Envelope, data []byte, origin Origin) er
 
 	var nextPin, prevPin *RulePin
 	batch := new(leveldb.Batch)
+	effectiveOrigin, oerr := s.existingDurableOrigin(primary, prior, old, env, origin)
+	if oerr != nil {
+		return oerr
+	}
 	s.addIndexDeletes(batch, old)
 	s.addOriginIndexDeletes(batch, old)
 	batch.Put(primary, data)
 	s.addIndexPuts(batch, primary, env)
-	effectiveOrigin := s.existingDurableOrigin(primary, prior, old, env, origin)
 	batch.Put(originSideKey(primary), encodeOriginRecord(effectiveOrigin, data))
 	s.addOriginIndexPuts(batch, primary, env, effectiveOrigin)
 	if rulePinnable(env) { // heartbeat and private envelopes never wait on pinMu

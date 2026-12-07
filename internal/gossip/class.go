@@ -3,6 +3,7 @@ package gossip
 import (
 	"crypto/sha256"
 	"encoding/binary"
+	"math"
 	"sort"
 	"strings"
 	"sync"
@@ -195,6 +196,23 @@ func (p *classPolicy) takeFrame(identity string) bool {
 	rate.tokens--
 	p.mu.Unlock()
 	return true
+}
+
+// refundFrame gives back one frame taken by takeFrame, capped at the class
+// burst. No class or no rate entry is a no-op; it touches no counter or timing.
+func (p *classPolicy) refundFrame(identity string) {
+	if p == nil {
+		return
+	}
+	class, ok := p.classFor(identity)
+	if !ok {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if rate := p.rates[strings.ToLower(identity)]; rate != nil {
+		rate.tokens = math.Min(rate.tokens+1, float64(class.rateBurst))
+	}
 }
 
 func (p *classPolicy) recordAccepted(identity string) {

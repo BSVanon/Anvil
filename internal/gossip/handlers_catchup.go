@@ -99,6 +99,9 @@ func (m *Manager) onDataResponseAfterClassRate(senderPKHex string, senderPK *ec.
 		}
 	}
 	if m.isClassPeer(senderPKHex) {
+		if storeFault {
+			m.refundClassApplicationFrame(senderPKHex) // the page's one frame
+		}
 		if lastValid != nil {
 			m.recordClassAccepted(senderPKHex)
 		} else if offTopic {

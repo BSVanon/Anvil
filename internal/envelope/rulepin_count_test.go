@@ -14,8 +14,9 @@ import (
 func pinCountAndDisk(s *Store) (cached, disk int) {
 	s.pinMu.Lock()
 	defer s.pinMu.Unlock()
-	cached = s.expiringCountLocked(time.Now().UnixMilli())
-	return cached, s.countExpiringPins()
+	cached, _ = s.expiringCountLocked(time.Now().UnixMilli())
+	disk, _ = s.countExpiringPins()
+	return cached, disk
 }
 
 func requireCountMatchesDisk(t *testing.T, s *Store, want int) {

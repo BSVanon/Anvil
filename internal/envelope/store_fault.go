@@ -26,6 +26,24 @@ func storeFault(op string, err error) error {
 // the pin was computed, before the batch). Nil in production.
 var testDurablePinStep func(stage string)
 
+// testPinCountIterErr and testOriginReadErr are test seams: an error they
+// return stands in for a LevelDB read fault in the expiring-pin count scan and
+// the durable origin side-record read. Nil in production.
+var (
+	testPinCountIterErr func() error
+	testOriginReadErr   func() error
+)
+
+// SetPinCountFaultForTest makes the expiring-pin count scan fail with err until
+// it is called again with nil. Tests only.
+func SetPinCountFaultForTest(err error) {
+	if err == nil {
+		testPinCountIterErr = nil
+		return
+	}
+	testPinCountIterErr = func() error { return err }
+}
+
 // DamageRulePinForTest overwrites a topic's stored pin with a value that cannot be
 // decoded. Tests only.
 func (s *Store) DamageRulePinForTest(topic string) error {

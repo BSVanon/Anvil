@@ -3,6 +3,7 @@ package gossip
 import (
 	"context"
 	"errors"
+	"math"
 	"time"
 )
 
@@ -219,6 +220,17 @@ func (m *Manager) allowPeerMessage(peerPK string) bool {
 	}
 	pr.tokens--
 	return true
+}
+
+// refundPeerMessage gives back the one token allowPeerMessage took for an
+// envelope this node's own store refused. It only adds tokens, capped at the
+// burst, and touches no drop, warning or timing state.
+func (m *Manager) refundPeerMessage(peerPK string) {
+	m.peerRateMu.Lock()
+	defer m.peerRateMu.Unlock()
+	if pr, ok := m.peerRates[peerPK]; ok {
+		pr.tokens = math.Min(pr.tokens+1, float64(m.rateBurst))
+	}
 }
 
 func truncate(s string) string {
