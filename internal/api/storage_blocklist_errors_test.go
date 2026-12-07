@@ -4,7 +4,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -12,15 +11,12 @@ import (
 )
 
 func TestStorageBlocklistWriteFailureIsTheFixed500NotInvalidHash(t *testing.T) {
-	if runtime.GOOS == "windows" || os.Getuid() == 0 {
-		t.Skip("needs a directory the process cannot write")
-	}
 	f := newStorageUploadFixture(t)
-	dir := f.store.Options().Dir
-	if err := os.Chmod(dir, 0o500); err != nil {
+	// A non-empty directory where the blocklist file belongs makes the final
+	// rename fail, for any user.
+	if err := os.MkdirAll(filepath.Join(f.store.Options().Dir, "hash-blocklist", "x"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
 	hash := strings.Repeat("e5", 32)
 	status, answer := storageAuthFetch(t, f, f.operator, http.MethodPost, "/admin/storage/blocklist", map[string]any{"sha256": hash})
 	if status != http.StatusInternalServerError || answer["code"] != "ERR_INTERNAL" || answer["description"] != "An internal error has occurred." {

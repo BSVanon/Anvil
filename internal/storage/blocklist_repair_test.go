@@ -4,7 +4,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 )
@@ -53,14 +52,12 @@ func TestCorruptBlocklistRefusesBlockAndUnblockUntilRepaired(t *testing.T) {
 }
 
 func TestBlocklistWriteFailureIsNotAnInvalidHash(t *testing.T) {
-	if runtime.GOOS == "windows" || os.Getuid() == 0 {
-		t.Skip("needs a directory the process cannot write")
-	}
 	s, _ := newTestStore(t, nil)
-	if err := os.Chmod(s.Options().Dir, 0o500); err != nil {
+	// A non-empty directory where the blocklist file belongs makes the final
+	// rename fail, for any user.
+	if err := os.MkdirAll(filepath.Join(s.Options().Dir, blocklistFileName, "x"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = os.Chmod(s.Options().Dir, 0o700) })
 	hash := strings.Repeat("d4", 32)
 	err := s.BlockHash(hash)
 	if err == nil || errors.Is(err, ErrInvalidHash) || errors.Is(err, ErrBlocklistRepair) {
