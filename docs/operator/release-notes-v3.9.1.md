@@ -36,6 +36,9 @@ payment label and the named divergences.
   label (400).
 - At start the node aborts unsigned wallet actions left by a stop in the
   middle, and warns with the count left if it reaches its page limit.
+- The first start after the upgrade migrates the node wallet's database: the
+  wallet library adds an index through its automatic migration. The start may take
+  longer on a wallet with many stored outputs.
 - Upgrade with `sudo anvil upgrade`, one run per box, as always.
 
 ## New
