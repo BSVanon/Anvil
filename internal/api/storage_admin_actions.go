@@ -138,7 +138,7 @@ func (s *Server) writeBlocklistChangeError(w http.ResponseWriter, operation stri
 	case errors.Is(err, storage.ErrInvalidHash):
 		writeCodedError(w, http.StatusBadRequest, "ERR_INVALID_HASH", "A SHA-256 hash is required.")
 	case errors.Is(err, storage.ErrBlocklistRepair):
-		writeCodedError(w, http.StatusServiceUnavailable, "ERR_BLOCKLIST_UNAVAILABLE", err.Error()+".")
+		writeCodedError(w, http.StatusServiceUnavailable, "ERR_BLOCKLIST_UNAVAILABLE", storage.BlocklistRepairText+".")
 	default:
 		s.storageInternalError(w, "ERR_INTERNAL", operation, err)
 	}

@@ -52,7 +52,7 @@ func TestStorageBlocklistLoadErrorRefusesBlockAndUnblockWithRepair(t *testing.T)
 	f.srv.SetStorage(reopened, opts)
 	status, answer := storageAuthFetch(t, f, f.operator, http.MethodPost, "/admin/storage/blocklist", map[string]any{"sha256": other})
 	desc, _ := answer["description"].(string)
-	if status != http.StatusServiceUnavailable || !strings.Contains(desc, "fix or remove the file and restart") {
+	if status != http.StatusServiceUnavailable || answer["code"] != "ERR_BLOCKLIST_UNAVAILABLE" || desc != filestorage.BlocklistRepairText+"." {
 		t.Fatalf("block with a load error = %d %#v", status, answer)
 	}
 	status, answer = storageAuthFetch(t, f, f.operator, http.MethodDelete, "/admin/storage/blocklist/"+good, nil)

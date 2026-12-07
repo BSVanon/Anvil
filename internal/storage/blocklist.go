@@ -13,6 +13,10 @@ import (
 
 const blocklistFileName = "hash-blocklist"
 
+// BlocklistRepairText is the fixed sentence ErrBlocklistRepair carries; the
+// admin API writes it verbatim as a public answer.
+const BlocklistRepairText = "the storage hash blocklist file could not be read at boot; fix or remove the file and restart the node, then block or unblock"
+
 var (
 	ErrHashBlocked          = errors.New("the content hash is blocked")
 	ErrBlocklistUnavailable = errors.New("the storage hash blocklist is unavailable")
@@ -20,7 +24,7 @@ var (
 	ErrInvalidHash = errors.New("invalid SHA-256 hash")
 	// ErrBlocklistRepair refuses a block or unblock while the boot load failed:
 	// a write now would replace the unread file and lose its entries.
-	ErrBlocklistRepair = errors.New("the storage hash blocklist file could not be read at boot; fix or remove the file and restart the node, then block or unblock")
+	ErrBlocklistRepair = errors.New(BlocklistRepairText)
 )
 
 func normalizeHash(hash string) (string, error) {
