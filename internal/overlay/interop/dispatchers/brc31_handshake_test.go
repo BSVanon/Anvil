@@ -17,6 +17,7 @@ func loadBRC31File(t *testing.T) *interop.VectorFile {
 	if err != nil {
 		t.Fatalf("abs: %v", err)
 	}
+	skipIfNoVectors(t, abs)
 	files, err := interop.LoadAll(abs)
 	if err != nil {
 		t.Fatalf("LoadAll: %v", err)
