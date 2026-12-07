@@ -88,6 +88,106 @@ or `GET|PATCH /admin/settings` for settings. Auto-update policy is
 `upgrade.discovery` selects `hosted_then_chain` (default), `hosted`, or
 `chain`; chain results still need the compiled release-key signature.
 
+## Newer primitives (v3.9.1)
+
+Each entry names what the node gives you and what stays yours. Limits
+and defaults are in [Settings](operator/settings.md). An operator can turn
+each of these off, so a route that answers 404 with a `..._DISABLED` code is
+off on that node.
+
+### Queues and feeds — want one-way delivery to an identity → use a queue; want one writer, many readers → use a feed
+
+- **Build on:** `POST /queues/create`, then `POST /q/{id}` for senders (see
+  [Capability queues](API_REFERENCE.md#capability-queues-v391)). A sender needs
+  no login and the node stores no sender identity. For one owner and many
+  readers use `POST /feeds/create`, `/feeds/post`, `/feeds/issue`, and
+  `GET /f/{id}?since=` (or the same path as an event stream).
+- **The node does:** checks size and encoding, stores the body as sent,
+  applies the owner's quotas, expires old items.
+- **Your app does:** encrypt every body; decide who gets a queue secret or a
+  read secret and when to rotate or revoke it; group fan-out (the node has
+  none); what a post means.
+
+### The claim pool and toll — want to hand out one-time items → use a pool; want paid inbound mail → use a toll
+
+- **Build on:** `POST /pools/publish` for the owner and `POST /pool/{id}/claim`
+  for anyone. A paid queue can name a pool as its `toll_pool_id`; each quote
+  takes one BRC-29 key ID from it (see [Claim pools](operator/claim-pools.md)).
+- **The node does:** hands out each single-use item once, never twice, even
+  after a crash; derives the toll script and shows the owner a receipt.
+- **Your app does:** choose and keep the key IDs, internalize the toll
+  output in its own wallet, decide what an item is (an address, a voucher, a
+  code) and what the fallback item means. The node never reads an item.
+
+### The owner relay — want to post to someone else's queue without showing your address → use the relay
+
+- **Build on:** `POST /relay/q` over BRC-31, from an identity homed on the
+  node. The destination sees the node's address.
+- **The node does:** forwards the body and the payment and capability
+  headers to a public HTTPS queue path, caps size and time, and returns the
+  destination's answer inside a 200 envelope. It never pays for you.
+- **Your app does:** build the payment for the destination, and read the
+  status inside the envelope. A relay hides your address from the
+  destination, not from the node you relay through.
+
+### Backup homes — want a recipient reachable when one node is down → use a home set
+
+- **Build on:** the owner signs a home record naming one to three nodes and
+  sends it with `POST /messages/home`. Anyone sending to that identity tries
+  one named home and moves to the next on failure.
+- **The node does:** copies messages, queue sends and feed posts to the other
+  named homes, clears an acknowledged copy everywhere, and catches a returning
+  home up. Records go only to the named homes.
+- **Your app does:** choose the homes, renew the record, and read from
+  whichever home is up. Cross-node messages are origin-attested gossip, not
+  an end-to-end signature; sign inside the body if you need that.
+
+### Payment channels — want many small payments to one node → use a channel (when the operator enables them)
+
+- **Build on:** the `bsv-channel/v1` routes and the `x-bsv-channel-*` headers
+  (see [Payment channels](API_REFERENCE.md#payment-channel-core-v391)).
+  `channels.enabled` is off by default, so check the node's
+  `/.well-known/x402` for the method first.
+- **The node does:** checks each update, settles the channel before its refund
+  lock, and credits its share to its own earnings.
+- **Your app does:** keep the payer's key and the latest signed update, watch
+  the lock time, and pay another way when the node refuses an update.
+
+### BRC-105 payment — want to pay a node's price from an authenticated session → use BRC-105
+
+- **Build on:** a BRC-31 client that answers the 402 challenge. The response
+  carries a derivation prefix; pay with an Atomic BEEF and send it as a JSON
+  object in `X-Bsv-Payment`. See [Payments](PAYMENTS.md).
+- **The node does:** checks the price of the route actually served, checks the
+  proofs against its own headers, and uses each prefix and transaction once.
+- **Your app does:** build the transaction with its own wallet. A node fee is
+  for one attempt and is never refunded. Payment for your own goods is not the
+  node's service; use chain access for that.
+
+### Storage — want a file kept for a time → use the storage host
+
+- **Build on:** `POST /quote` for the price, `POST /upload` with a BRC-31
+  identity and BRC-105 payment, then `PUT /put`. Read with `GET /cdn/{objectID}`.
+  Extend with `POST /renew`. The node advertises each file on `tm_uhrp`.
+- **The node does:** hashes and checks the upload, serves it by a random
+  object ID, deletes it when retention ends, and lets its operator delete or
+  block content.
+- **Your app does:** encrypt anything private, track the UHRP URL and the
+  expiry, renew before it lapses, and pool several operators if it wants
+  copies. The node does not replicate between operators.
+
+### OHTTP — want the node not to learn the client's address → use the gateway with a relay
+
+- **Build on:** `GET /.well-known/ohttp-gateway` for the key configuration,
+  then send RFC 9458 encapsulated requests through a relay you or a third
+  party runs. The inner request may target only that node.
+- **The node does:** decrypts, runs the request through its normal routes with
+  no client address, and encrypts the answer.
+- **Your app does:** run or choose the relay, refetch the key on a key-ID
+  refusal, and avoid putting an address in the request body. OHTTP hides the
+  client's address, not the request's contents from the node. Streaming
+  requests are refused.
+
 ## Deciding where work belongs
 
 A node transports application data; an application gives that data meaning.
