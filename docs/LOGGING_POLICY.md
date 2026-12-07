@@ -28,6 +28,23 @@ The setting covers the connecting address of any client or inbound mesh peer and
 
 Rate-limit and abuse code may hold an address in memory to count it. The rule is about what reaches a log.
 
+## What the node never logs
+
+Whatever the setting, the node does not write these to a log:
+
+- a client address from a public-route log line, unless `log.client_addresses` allows it, and never from the messaging family;
+- secrets: node and app tokens, capability secrets, feed secrets, wallet material, and the monitor URLs (`monitor.ping_url`, `monitor.fail_url`);
+- a destination: a relay next hop, a mailbox target, an outbound proxy address a client chose;
+- a push endpoint, or the key of a push subscription;
+- private keys of any kind, including the OHTTP key;
+- payer detail: who paid, from which address, or the content of a payment.
+
+A node logs a refusal as a reason code, a count and a size.
+
+## Repeated lines
+
+`log.repeat_limit_per_minute` (default `20`) caps how many records with one message template the node writes each minute. The excess collapses into one suppression summary line, so a flood of refused requests cannot fill the disk or hide other lines. See [Settings](operator/settings.md).
+
 ## Messaging-family code
 
 Code for messaging, queues, feeds, claims, push, relay and OHTTP does not log a client address or a destination (a device endpoint, a mailbox target, a relay next hop), even under `full`. The reason: an operator who could match addresses across a login and a queue send could link a person to their traffic. Anvil carries ciphertext and does not need the link.

@@ -64,6 +64,10 @@ upgrade discovery run. The others apply after restart.
 | `good_neighbour.advert_mints_per_day` | `200` | restart | Daily ceiling for minting this node's adverts. At the ceiling outbound minting stops until the next UTC day. |
 | `good_neighbour.sends_per_host_per_minute` | `300` | restart | Per-remote-host ceiling for outbound overlay work. Extra discovered hosts share a bounded `other` bucket. |
 | `good_neighbour.refusal_alert_percent` | `50` | restart | Doctor fails when one remote host returns HTTP 4xx/5xx for at least 20 refused sends and at least this percentage of all sends in the last hour. `0` disables the alarm. |
+| `log.client_addresses` | `off` | restart | What a log line shows of a client address: `off` (none), `prefix` (IPv4 /24 or IPv6 /48) or `full`. The messaging family never logs one. See [Logging policy](../LOGGING_POLICY.md). |
+| `stats.public_traffic` | `true` | restart | Shows the public traffic counters in `GET /stats` when the node is open and listed. `false` hides them. The operator view in `GET /admin/node` is unchanged. See [Counters](counters.md). |
+| `net.proxy` | empty | restart | A `socks5h://host:port` proxy, without credentials, for outbound traffic. See [Proxy and Tor](proxy-and-tor.md). |
+| `net.proxy_mode` | `off` | restart | `off`, `onion` (only `.onion` hosts use the proxy) or `all` (every public destination does; needs `net.proxy`). See [Proxy and Tor](proxy-and-tor.md). |
 | `log.repeat_limit_per_minute` | `20` | restart | Maximum records with one message template written each minute; excess records collapse into a suppression summary. |
 | `monitor.ping_url`, `monitor.fail_url` | empty | restart | Optional secret HTTP(S) monitor URLs. They are redacted by `anvil config show`, never written to logs, and never appear on public routes. |
 | `monitor.ping_interval` | `10m` | restart | Heartbeat interval, at least 1 minute. A heartbeat requires a recent successful header sync, matching source tip, healthy overlay, clear outbound limits, and sufficient free data-dir space. |
@@ -147,6 +151,8 @@ If `anvil topic prune` is interrupted, run it again before adding the topic back
 | `messaging.backup_homes` | `true` | restart | Accepts owner-signed home sets on an open mesh. Records and copies go only to the one to three named homes. |
 | `messaging.backup_home_peers` | `32` | restart | Maximum simultaneous on-demand connections used for co-home catch-up. Valid range: `1` through `1024`; ordinary mesh connections do not consume this allowance, and claims are not refused when every slot is busy. |
 | `messaging.backup_home_new_owners_per_hour` | `20` | restart | Maximum new backup-home owner identities accepted per client address in a rolling hour on an open mesh. Valid range: `1` through `10000`; existing owners can still renew, move, or release a claim. Closed meshes do not apply this address allowance. |
+| `messaging.private_home_max_members` | `10000` | restart | Most members one home set may list. Valid range: `1` through `1000000`. |
+| `messaging.private_home_max_ttl` | `2592000` (30 days) | restart | Longest lifetime of a home record, in seconds. Valid range: `3600` through `7776000`. |
 | `messaging.private_homes` | `false` | restart | Keeps the existing closed-mesh home-set behavior and requires non-empty `mesh.allowed_peers`. |
 
 An owner advertises every home through its own `tm_messagebox` records. A
