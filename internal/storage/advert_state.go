@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/syndtr/goleveldb/leveldb/opt"
-	"github.com/syndtr/goleveldb/leveldb/util"
 )
 
 const (
@@ -180,41 +179,6 @@ func (s *Store) renewLocked(ctx context.Context, advertiser *Advertiser, obj Obj
 	return prev, renewedExpiry, true, nil
 }
 
-func (s *Store) beginAdvert(id string, renewal bool) (Object, Advertisement, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.advertising[id] {
-		return Object{}, Advertisement{}, ErrAdvertisementBusy
-	}
-	obj, ok, err := s.getObject(id)
-	if err != nil || !ok {
-		if err == nil {
-			err = os.ErrNotExist
-		}
-		return Object{}, Advertisement{}, err
-	}
-	if obj.Takedown {
-		return Object{}, Advertisement{}, ErrTakedown
-	}
-	pending := Advertisement{Outpoint: obj.PendingAdvertOutpoint, BEEF: append([]byte(nil), obj.PendingAdvertBEEF...)}
-	if renewal && pending.Outpoint == "" && (obj.AdvertOutpoint == "" || len(obj.AdvertBEEF) == 0) {
-		return Object{}, Advertisement{}, ErrOldAdvertUnavailable
-	}
-	s.advertising[id] = true
-	return obj, pending, nil
-}
-
-func (s *Store) endAdvert(id string) {
-	s.mu.Lock()
-	delete(s.advertising, id)
-	obj, ok, _ := s.getObject(id)
-	wake := ok && obj.Takedown
-	s.mu.Unlock()
-	if wake {
-		s.wakeAdvertRetry()
-	}
-}
-
 // recoverWalletAdvert is the single recovery gate used before either initial
 // minting or renewal. A spendable wallet output wins over creating a new
 // action, including when reconciliation discovers an unrecorded successor.
@@ -317,106 +281,4 @@ func (s *Store) writeObject(obj Object) error {
 		return err
 	}
 	return s.db.Put(objectKey(obj.ID), raw, &opt.WriteOptions{Sync: true})
-}
-
-// RetryAdvertisements reconciles pending transactions and committed objects
-// that have no advert. It is exported for deterministic maintenance tests.
-func (s *Store) RetryAdvertisements(ctx context.Context, advertiser *Advertiser) (bool, error) {
-	candidates, err := s.advertCandidates()
-	if err != nil {
-		return false, err
-	}
-	var firstErr error
-	for _, candidate := range candidates {
-		var err error
-		if candidate.takedown {
-			err = s.TakedownObject(ctx, advertiser, candidate.id)
-		} else {
-			_, err = s.AdvertiseObject(ctx, advertiser, candidate.id)
-		}
-		if errors.Is(err, ErrAdvertisementBusy) {
-			continue
-		}
-		if err != nil && firstErr == nil {
-			firstErr = err
-		}
-	}
-	return len(candidates) > 0, firstErr
-}
-
-type advertCandidate struct {
-	id       string
-	takedown bool
-}
-
-func (s *Store) advertCandidates() ([]advertCandidate, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	iter := s.db.NewIterator(util.BytesPrefix([]byte(prefixObject)), nil)
-	defer iter.Release()
-	now := s.opts.Now()
-	var candidates []advertCandidate
-	for iter.Next() {
-		var obj Object
-		if err := json.Unmarshal(iter.Value(), &obj); err != nil {
-			return nil, err
-		}
-		if obj.Takedown || !obj.Expired(now) {
-			candidates = append(candidates, advertCandidate{id: obj.ID, takedown: obj.Takedown})
-		}
-	}
-	return candidates, iter.Error()
-}
-
-func (s *Store) runAdvertRetry() {
-	defer close(s.advertDone)
-	delay := time.Duration(0)
-	backoff := advertRetryInitial
-	for {
-		if delay > 0 {
-			timer := time.NewTimer(delay)
-			select {
-			case <-timer.C:
-			case <-s.advertWake:
-				if !timer.Stop() {
-					<-timer.C
-				}
-			case <-s.ctx.Done():
-				if !timer.Stop() {
-					<-timer.C
-				}
-				return
-			}
-		}
-		s.mu.Lock()
-		advertiser := s.advertiser
-		s.mu.Unlock()
-		if advertiser == nil {
-			select {
-			case <-s.advertWake:
-				continue
-			case <-s.ctx.Done():
-				return
-			}
-		}
-		_, err := s.RetryAdvertisements(s.ctx, advertiser)
-		select {
-		case <-s.advertWake:
-		default:
-		}
-		if err != nil {
-			delay = backoff
-			backoff = min(backoff*2, advertRetryMaximum)
-		} else {
-			delay = advertRetryMaximum
-			backoff = advertRetryInitial
-		}
-	}
-}
-
-func (s *Store) wakeAdvertRetry() {
-	select {
-	case s.advertWake <- struct{}{}:
-	default:
-	}
 }
