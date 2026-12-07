@@ -184,6 +184,11 @@ func hydrate(ctx context.Context, eng *engine.Engine, formulas []lookup.LookupFo
 
 func hydrateOne(ctx context.Context, eng *engine.Engine, formula *lookup.LookupFormula) (*lookup.OutputListItem, error) {
 	output, err := eng.Storage.FindOutput(ctx, formula.Outpoint, nil, nil, true)
+	if errors.Is(err, engine.ErrNotFound) {
+		// A formula whose output is not stored drops out of the answer, as
+		// in the canonical engine; it does not fail the whole answer.
+		return nil, nil
+	}
 	if err != nil || output == nil || output.Beef == nil {
 		return nil, err
 	}

@@ -933,6 +933,22 @@ output.
 not fit in the 8 MiB response allowance. It may be present with either a final
 or a truncated page.
 
+### SHIP and SLAP discovery lookups
+
+`ls_ship` and `ls_slap` answer `POST /lookup` as the canonical services do:
+`{"type":"output-list","outputs":[{"beef":[...],"outputIndex":N}]}`. Each
+`beef` is the advertisement's transaction, and `outputIndex` is the SHIP or
+SLAP PushDrop in it (fields: protocol, identity key, domain, topic or service,
+signature), so an SDK lookup resolver or broadcaster reads the hosts from it.
+Queries are unchanged: `"findAll"`, or an object with `domain`, `identityKey`
+and, for SHIP `topics`, for SLAP `service`, plus `limit`, `skip` and
+`sortOrder` (which select stored records before the duplicates below are dropped). One advertisement is answered for each identity key, domain and
+topic (or service): the newest stored. An advertisement whose transaction is
+not stored on the node is left out. Pages and the cursor headers work as for
+every lookup. Before v3.9.2 these two services answered `type: "freeform"`
+with bare outpoints, which SDK clients could not read; `POST /overlay/query`
+now answers them in its `output-list` form too.
+
 `POST /submit` also accepts a SHIP advertisement in the TypeScript off-chain
 framing: with `x-includes-off-chain-values: true`, the body is a Bitcoin varint
 containing the BEEF byte length, followed by that BEEF and the off-chain values.

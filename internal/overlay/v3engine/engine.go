@@ -295,8 +295,11 @@ func New(cfg *Config) (*engine.Engine, error) {
 	slapLookup := slap.NewLookupService(slapStore)
 	managers[ship.Topic] = ship.NewTopicManager(shipStore, shipLookup)
 	managers[slap.Topic] = slap.NewTopicManager(slapStore, slapLookup)
-	lookupServices[ship.Service] = shipLookup
-	lookupServices[slap.Service] = slapLookup
+	// The library answers ls_ship / ls_slap with freeform outpoints, which an
+	// SDK client cannot read; the wrapper answers as the canonical services do,
+	// with formulas the engine hydrates into an output-list.
+	lookupServices[ship.Service] = federation.NewSHIPFormulaLookup(shipLookup, shipStore)
+	lookupServices[slap.Service] = federation.NewSLAPFormulaLookup(slapLookup, slapStore)
 
 	var store engine.Storage = cfg.Storage
 	if cfg.storageOverride != nil {
