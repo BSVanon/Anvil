@@ -46,6 +46,7 @@ type classRuntime struct {
 type classPeerRate struct {
 	tokens   float64
 	lastSeen time.Time
+	refundWindow
 }
 
 type classPolicy struct {
@@ -199,7 +200,9 @@ func (p *classPolicy) takeFrame(identity string) bool {
 }
 
 // refundFrame gives back one frame taken by takeFrame, capped at the class
-// burst. No class or no rate entry is a no-op; it touches no counter or timing.
+// burst and to at most burst refunds per peer per rolling minute (past that the
+// charge stands). No class or no rate entry is a no-op; it touches no counter
+// or timing.
 func (p *classPolicy) refundFrame(identity string) {
 	if p == nil {
 		return
@@ -210,7 +213,7 @@ func (p *classPolicy) refundFrame(identity string) {
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if rate := p.rates[strings.ToLower(identity)]; rate != nil {
+	if rate := p.rates[strings.ToLower(identity)]; rate != nil && rate.allow(time.Now(), class.rateBurst) {
 		rate.tokens = math.Min(rate.tokens+1, float64(class.rateBurst))
 	}
 }

@@ -124,7 +124,8 @@ const (
 	dataOffTopic
 	// dataStoreFault: this node's own store refused the envelope. Nothing was
 	// stored, delivered, forwarded or marked seen, and the peer is not charged:
-	// the rate token or class frame it took is given back.
+	// the rate token or class frame it took is given back, at most burst times
+	// per peer per rolling minute (past that the charge stands).
 	dataStoreFault
 )
 

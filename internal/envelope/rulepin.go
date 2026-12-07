@@ -367,30 +367,3 @@ func (s *Store) pinEphemeralLocked(env *Envelope) error {
 	s.adjustCountLocked(prev, next)
 	return nil
 }
-
-// pruneExpiredPins deletes lapsed pins and recounts the live expiring ones.
-func (s *Store) pruneExpiredPins() {
-	s.pinMu.Lock()
-	defer s.pinMu.Unlock()
-	nowMs := time.Now().UnixMilli()
-	batch := new(leveldb.Batch)
-	live := 0
-	iter := s.db.NewIterator(util.BytesPrefix(prefixRulePin), nil)
-	for iter.Next() {
-		var pin RulePin
-		if json.Unmarshal(iter.Value(), &pin) != nil {
-			continue
-		}
-		switch {
-		case pin.expired(nowMs):
-			batch.Delete(append([]byte{}, iter.Key()...))
-		case pin.ExpiresAtMs != 0:
-			live++
-		}
-	}
-	iter.Release()
-	if batch.Len() > 0 && s.db.Write(batch, nil) != nil {
-		return
-	}
-	s.pinCount.n, s.pinCount.loaded = live, true
-}

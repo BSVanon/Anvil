@@ -215,14 +215,6 @@ type Manager struct {
 	disableDuplicateConvergence bool
 }
 
-// peerRate tracks token-bucket rate limiting for a single peer.
-type peerRate struct {
-	tokens     float64
-	lastSeen   time.Time
-	dropCount  int       // drops since last warn
-	lastWarnAt time.Time // last spam warning sent
-}
-
 // OverlayDirectory is the interface for SHIP registration storage.
 // Satisfied by overlay.Directory. Uses callback pattern to avoid
 // shared type definitions across packages.

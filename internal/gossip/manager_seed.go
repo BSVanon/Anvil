@@ -224,11 +224,12 @@ func (m *Manager) allowPeerMessage(peerPK string) bool {
 
 // refundPeerMessage gives back the one token allowPeerMessage took for an
 // envelope this node's own store refused. It only adds tokens, capped at the
-// burst, and touches no drop, warning or timing state.
+// burst, to at most burst refunds per peer per rolling minute, and touches no
+// drop, warning or timing state.
 func (m *Manager) refundPeerMessage(peerPK string) {
 	m.peerRateMu.Lock()
 	defer m.peerRateMu.Unlock()
-	if pr, ok := m.peerRates[peerPK]; ok {
+	if pr, ok := m.peerRates[peerPK]; ok && pr.allow(time.Now(), m.rateBurst) {
 		pr.tokens = math.Min(pr.tokens+1, float64(m.rateBurst))
 	}
 }

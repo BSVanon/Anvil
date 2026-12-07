@@ -34,14 +34,17 @@ func TestStoreFaultDoesNotSpendNonClassPeerBudget(t *testing.T) {
 	if tokens, _, _, ok := peerBucket(f.m, f.sender); ok && math.Abs(tokens-burst) > 0.01 {
 		t.Fatalf("bucket after one store fault = %v, want %v", tokens, burst)
 	}
-	for i := 0; i < 300; i++ {
+	// Every refund within the per-minute cap (burst refunds, the onData send
+	// above included) leaves the bucket full; past the cap the charge stands,
+	// which TestStoreFaultRefundsAreCappedForNonClassPeer covers.
+	for i := 0; i < f.m.rateBurst-1; i++ {
 		if disposition, err := f.m.onDataAfterClassRate(f.sender, raw, true); err != nil || disposition != dataStoreFault {
 			t.Fatalf("send %d = %v, %v; want dataStoreFault, not a rate drop", i, disposition, err)
 		}
 	}
 	tokens, drops, warned, ok := peerBucket(f.m, f.sender)
 	if !ok || drops != 0 || warned || tokens > burst+0.01 || tokens < burst-0.5 {
-		t.Fatalf("after 300 faults: tokens=%v drops=%d warned=%v ok=%v", tokens, drops, warned, ok)
+		t.Fatalf("after burst faults: tokens=%v drops=%d warned=%v ok=%v", tokens, drops, warned, ok)
 	}
 }
 
