@@ -94,7 +94,7 @@ var mainnetPowLimit = new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 224), big
 // deep. Its hash was read from three independent sources, which agree:
 //
 //   - a public Anvil node's own synced header store:
-//     GET https://anvil.sendbsv.com/chaintracks/v2/header/height/976000
+//     GET https://node.example.com/chaintracks/v2/header/height/976000
 //   - the public chaintracks service at arcade-us-1.bsvblockchain.tech:
 //     GET https://arcade-us-1.bsvblockchain.tech/chaintracks/v2/header/height/976000
 //   - WhatsOnChain:

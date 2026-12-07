@@ -27,7 +27,7 @@ type BSVConfig struct {
 	HeaderStaleAfterSecs int `toml:"header_stale_after_secs"`
 
 	// HeaderFallbackPeers are HTTPS base URLs of TRUSTED Anvil nodes (e.g.
-	// "https://anvil.sendbsv.com") this node pulls headers from when its BSV P2P
+	// "https://node.example.com") this node pulls headers from when its BSV P2P
 	// peers are all unreachable or the stored tip is stale — the mesh header
 	// self-heal. A canonical default (defaultHeaderFallbackPeers) is baked into
 	// the binary and appended here on load, so the self-heal is active after

@@ -41,7 +41,7 @@ type HTTPHeaderSource struct {
 }
 
 // NewHTTPHeaderSource builds a source for the given Anvil HTTP base URL
-// (e.g. https://anvil.sendbsv.com).
+// (e.g. https://node.example.com).
 func NewHTTPHeaderSource(baseURL string) *HTTPHeaderSource {
 	return NewHTTPHeaderSourceWithTimeout(baseURL, 0)
 }

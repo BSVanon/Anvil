@@ -75,7 +75,7 @@ type NodeConfig struct {
 	DataDir   string `toml:"data_dir"`
 	Listen    string `toml:"listen"`
 	APIListen string `toml:"api_listen"`
-	PublicURL string `toml:"public_url"` // public-facing API URL for overlay registration (e.g. "https://anvil.sendbsv.com")
+	PublicURL string `toml:"public_url"` // public-facing API URL for overlay registration (e.g. "https://node.example.com")
 	Contact   string `toml:"contact"`
 
 	// Mode is "standard" (default) or "gateway" — only changes installer
