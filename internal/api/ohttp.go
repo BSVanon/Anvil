@@ -111,12 +111,11 @@ func (s *Server) handleOHTTPRequest(w http.ResponseWriter, outer *http.Request) 
 		writeCodedError(w, http.StatusRequestEntityTooLarge, "ERR_OHTTP_REQUEST_TOO_LARGE", "The encapsulated request is too large.")
 		return
 	}
-	raw, err := io.ReadAll(io.LimitReader(outer.Body, int64(limit)+1))
-	if err != nil || len(raw) > limit {
-		ohttpRefusedTooLarge.Inc()
-		writeCodedError(w, http.StatusRequestEntityTooLarge, "ERR_OHTTP_REQUEST_TOO_LARGE", "The encapsulated request is too large.")
+	ticket, raw, admitted := s.readOHTTPOuterBody(w, outer, limit)
+	if !admitted {
 		return
 	}
+	defer ticket.Close()
 	if !gateway.Allow() {
 		ohttpRefusedRate.Inc()
 		w.Header().Set("Retry-After", "60")
@@ -124,6 +123,12 @@ func (s *Server) handleOHTTPRequest(w http.ResponseWriter, outer *http.Request) 
 		return
 	}
 	plain, responseContext, err := gateway.Decapsulate(raw)
+	// The outer bytes are not needed once decrypted: release the body slot and
+	// heap reservation before the inner request is built or dispatched, so an
+	// inner route reading its own body through the same guard is not starved
+	// by the outer request that carries it.
+	ticket.Close()
+	raw = nil
 	if err != nil {
 		if errors.Is(err, ohttpgateway.ErrUnknownKey) {
 			ohttpRefusedKey.Inc()

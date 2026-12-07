@@ -119,8 +119,11 @@ func (m *Manager) broadcastCapboxHomeItem(owner string, homes []string, floor en
 	}
 	m.markHomeOwed(owner, homes, floor)
 	targets := m.namedHomeTargets(homes, "")
+	// Targets first: a status landing before the debt is recorded is then
+	// seen by the tracking, so the item is both sent and owed (F7).
+	send := m.homeCopyTargets("", targets, false)
 	m.trackHomeCopyTargets(targets, owner, floor, item)
-	m.sendHomeCopyItem(payload, m.homeCopyTargets("", targets, false), owner, floor, item)
+	m.sendHomeCopyItem(payload, send, owner, floor, item)
 }
 
 func (m *Manager) announceCapboxHomeCopies(target peerSendTarget, pacer *homeControlPacer, claim messaging.PrivateHomeRecord) error {
@@ -137,11 +140,11 @@ func (m *Manager) announceCapboxHomeCopies(target peerSendTarget, pacer *homeCon
 		if pacer != nil && !pacer.wait(1) {
 			return pacer.ctx.Err()
 		}
-		m.trackHomeCopy(target.identity, claim.Member, floor, item)
 		payload, err := Encode(MsgHomeCopy, HomeCopyPayload{Items: []HomeCopyItem{item}})
 		if err != nil || len(payload) > maxHomeCopyPayload {
-			return err
+			return err // an oversized frame can never be sent, so it is never owed
 		}
+		m.trackHomeCopy(target.identity, claim.Member, floor, item)
 		if err := m.sendApplication(target.identity, sendMessage, target.peer, target.identityPK, payload,
 			target.ctx); err != nil {
 			return err
@@ -215,7 +218,9 @@ func (m *Manager) applyCapboxHomeCopy(policy *MessagingPolicy, sender string, it
 				m.forwardAppliedHomeCopy(policy, sender, wire.Setup.Owner, wire.EgressFloor, forwarded)
 			}
 		}
-		return err == nil
+		// A copy the horizon refused is not applied here: the sender keeps it
+		// owed and the owner's other homes still hold it.
+		return err == nil && result.Outcome != capbox.HomeCopyRefused
 	case HomeCopyFeedData:
 		var wire homeFeedWire
 		if json.Unmarshal(item.Data, &wire) != nil || !m.homeCopyAllowed(policy, sender, wire.Feed.Owner) {

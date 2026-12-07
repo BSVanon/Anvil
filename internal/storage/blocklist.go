@@ -16,13 +16,18 @@ const blocklistFileName = "hash-blocklist"
 var (
 	ErrHashBlocked          = errors.New("the content hash is blocked")
 	ErrBlocklistUnavailable = errors.New("the storage hash blocklist is unavailable")
+	// ErrInvalidHash is a hash that is not 64 hex digits of a SHA-256.
+	ErrInvalidHash = errors.New("invalid SHA-256 hash")
+	// ErrBlocklistRepair refuses a block or unblock while the boot load failed:
+	// a write now would replace the unread file and lose its entries.
+	ErrBlocklistRepair = errors.New("the storage hash blocklist file could not be read at boot; fix or remove the file and restart the node, then block or unblock")
 )
 
 func normalizeHash(hash string) (string, error) {
 	hash = strings.ToLower(strings.TrimSpace(hash))
 	raw, err := hex.DecodeString(hash)
 	if err != nil || len(raw) != 32 {
-		return "", errors.New("invalid SHA-256 hash")
+		return "", ErrInvalidHash
 	}
 	return hash, nil
 }
@@ -101,6 +106,9 @@ func (s *Store) BlockHash(hash string) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.blocklistErr != nil {
+		return ErrBlocklistRepair
+	}
 	_, existed := s.blocked[hash]
 	s.blocked[hash] = struct{}{}
 	if err := s.writeBlocklistLocked(); err != nil {
@@ -120,6 +128,9 @@ func (s *Store) UnblockHash(hash string) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.blocklistErr != nil {
+		return ErrBlocklistRepair
+	}
 	_, existed := s.blocked[hash]
 	delete(s.blocked, hash)
 	if err := s.writeBlocklistLocked(); err != nil {

@@ -124,6 +124,8 @@ func newSpentRouteLimiter(perMinute int, trustProxy bool, trustHops int) *spentR
 
 func (l *spentRouteLimiter) allow(r *http.Request) (time.Duration, bool) {
 	key := rateLimitKey(clientIP(r, l.trustProxy, l.trustHops))
+	factor := float64(requestLimitFactor(r))
+	perSecond, burst := l.perSecond*factor, l.burst*factor
 	now := time.Now()
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -139,14 +141,14 @@ func (l *spentRouteLimiter) allow(r *http.Request) (time.Duration, bool) {
 			}
 			delete(l.buckets, oldestKey)
 		}
-		l.buckets[key] = &spentRouteBucket{tokens: l.burst - 1, seen: now}
+		l.buckets[key] = &spentRouteBucket{tokens: burst - 1, seen: now}
 		return 0, true
 	}
-	b.tokens = min(l.burst, b.tokens+now.Sub(b.seen).Seconds()*l.perSecond)
+	b.tokens = min(burst, b.tokens+now.Sub(b.seen).Seconds()*perSecond)
 	b.seen = now
 	if b.tokens >= 1 {
 		b.tokens--
 		return 0, true
 	}
-	return time.Duration(math.Ceil((1 - b.tokens) / l.perSecond * float64(time.Second))), false
+	return time.Duration(math.Ceil((1 - b.tokens) / perSecond * float64(time.Second))), false
 }

@@ -3,6 +3,7 @@ package capbox
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 
 	"github.com/BSVanon/Anvil/internal/envelope"
 )
@@ -19,7 +20,15 @@ const (
 	// HomeCopyNotKept: the copy was valid and applied, but retention dropped
 	// it on arrival, so nothing new is held and nothing is forwarded.
 	HomeCopyNotKept
+	// HomeCopyRefused: this home refused the copy (a box created at or before
+	// the owner's retired-delete horizon). Nothing was stored, and the sender
+	// must not count it as applied: the owner's other homes may hold it.
+	HomeCopyRefused
 )
+
+// errHomeCopyRefused is applyHomeSetup's signal that the creation-time horizon
+// refused the copy; ApplyHomeSetupResult turns it into HomeCopyRefused.
+var errHomeCopyRefused = errors.New("home copy refused by the retired-delete horizon")
 
 // HomeApplyResult is the outcome of applying one home copy and the stored
 // provenance floor that now governs it.
@@ -41,6 +50,10 @@ func (s *Store) ApplyHomeSetup(copy HomeSetupCopy) (bool, error) {
 func (s *Store) ApplyHomeSetupResult(copy HomeSetupCopy) (HomeApplyResult, error) {
 	result := HomeApplyResult{Floor: copy.EgressFloor}
 	applied, err := s.applyHomeSetup(copy, &result.Floor)
+	if errors.Is(err, errHomeCopyRefused) {
+		result.Outcome = HomeCopyRefused
+		return result, nil
+	}
 	if applied {
 		result.Outcome = HomeCopyStored
 	}

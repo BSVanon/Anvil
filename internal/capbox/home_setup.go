@@ -197,8 +197,10 @@ func (s *Store) applyHomeSetup(copy HomeSetupCopy, floor *envelope.EgressFloor) 
 		return false, nil
 	}
 	if !exists && !hadDelete {
-		if below, err := s.belowRetiredHorizon(copy); err != nil || below {
+		if below, err := s.belowRetiredHorizon(copy); err != nil {
 			return false, err
+		} else if below {
+			return false, errHomeCopyRefused
 		}
 	}
 	version := uint64(0)

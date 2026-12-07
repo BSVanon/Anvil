@@ -145,13 +145,23 @@ func (m *Manager) waitHomeCopyRetry(identity string, delay time.Duration) {
 		return
 	}
 	m.homeCopyAck.mu.Unlock()
-	if target, ok := m.targetForIdentity(identity); ok {
-		if done := m.startHomeCatchUp(target); done != nil {
-			select {
-			case <-done:
-			case <-m.lifecycleCtx.Done():
-				return
-			}
+	target, connected := m.targetForIdentity(identity)
+	if !connected {
+		// A disconnected co-home is not retried: the timer ends and the debt
+		// stays. The reconnect catch-up re-tracks what is still owed and arms
+		// the next timer, so a long outage holds no goroutine.
+		m.homeCopyAck.mu.Lock()
+		if peer := m.homeCopyAck.peers[identity]; peer != nil {
+			peer.scheduled = false
+		}
+		m.homeCopyAck.mu.Unlock()
+		return
+	}
+	if done := m.startHomeCatchUp(target); done != nil {
+		select {
+		case <-done:
+		case <-m.lifecycleCtx.Done():
+			return
 		}
 	}
 	m.homeCopyAck.mu.Lock()

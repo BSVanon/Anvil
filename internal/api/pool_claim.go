@@ -43,6 +43,7 @@ func (s *Server) handlePoolClaim(w http.ResponseWriter, r *http.Request) {
 		Pool:       r.PathValue("id"),
 		Capability: r.Header.Get(queueSecretHeader),
 		Client:     rateLimitKey(clientIP(r, s.messageboxLimiter.trustProxy, s.messageboxLimiter.trustHops)),
+		Factor:     requestLimitFactor(r),
 	})
 	if err != nil {
 		poolClaimsRefused.Inc()

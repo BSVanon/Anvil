@@ -22,5 +22,12 @@ func (rt *nodeRuntime) openOHTTP() (*ohttpgateway.Gateway, error) {
 		log.Print("OHTTP gateway disabled: key file is unreadable")
 		return nil, nil
 	}
-	return gateway, err
+	if err != nil {
+		// The key directory cannot be created or the first key cannot be
+		// written: OHTTP is off, the node still starts. No path or cause is
+		// logged.
+		log.Print("OHTTP gateway disabled: key storage is unavailable")
+		return nil, nil
+	}
+	return gateway, nil
 }

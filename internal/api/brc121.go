@@ -234,7 +234,7 @@ func (pg *PaymentGate) serveBRC121(w http.ResponseWriter, r *http.Request, next 
 		return
 	}
 	clientKey := pg.clientKeyFor(r)
-	leave, ok := b.shares.take(r.Context(), clientKey)
+	leave, ok := b.shares.takeFactor(r.Context(), clientKey, requestLimitFactor(r))
 	if !ok {
 		b.writeBRC121Refusal(w, r, offer, errBRC121ClientBusy)
 		return

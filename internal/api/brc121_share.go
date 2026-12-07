@@ -29,18 +29,27 @@ func newBRC121Shares() *brc121Shares {
 }
 
 func (s *brc121Shares) take(ctx context.Context, key string) (func(), bool) {
+	return s.takeFactor(ctx, key, 1)
+}
+
+// takeFactor is take for a key that stands for factor ordinary clients (a
+// shared no-address key, requestLimitFactor): its share and its waiting room
+// are factor times one client's.
+func (s *brc121Shares) takeFactor(ctx context.Context, key string, factor int) (func(), bool) {
+	factor = max(1, factor)
+	share, waitRoom := brc121ClientShare*factor, brc121ClientWait*factor
 	s.mu.Lock()
 	state := s.clients[key]
 	if state == nil {
 		state = &brc121ShareState{changed: make(chan struct{})}
 		s.clients[key] = state
 	}
-	if state.held < brc121ClientShare {
+	if state.held < share {
 		state.held++
 		s.mu.Unlock()
 		return s.release(key, state), true
 	}
-	if state.waiting >= brc121ClientWait {
+	if state.waiting >= waitRoom {
 		s.mu.Unlock()
 		return nil, false
 	}
@@ -51,7 +60,7 @@ func (s *brc121Shares) take(ctx context.Context, key string) (func(), bool) {
 	defer timer.Stop()
 	for {
 		s.mu.Lock()
-		if state.held < brc121ClientShare {
+		if state.held < share {
 			state.waiting--
 			state.held++
 			s.mu.Unlock()
