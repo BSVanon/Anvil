@@ -17,6 +17,16 @@ import (
 	"github.com/bsv-blockchain/go-sdk/transaction"
 )
 
+// ErrGASPNodeRefused and ErrGASPNodeUndecodable mark a GASP node reply the
+// guard will not hand on because of what that one reply holds. They say
+// nothing about the peer's health, so a caller can treat the item as refused
+// and carry on. They survive the *url.Error the http client wraps a
+// RoundTrip failure in, so errors.Is finds them (as ErrResponseTooLarge).
+var (
+	ErrGASPNodeRefused     = errors.New("netguard: refused a GASP node reply")
+	ErrGASPNodeUndecodable = errors.New("netguard: GASP node reply did not decode")
+)
+
 // GASPReadBase, GASPReadRate and GASPReadMax size the whole-read deadline a
 // GASP reply (/requestForeignGASPNode or /requestSyncResponse) gets, by its
 // declared length, in place of peerhygiene's flat read timeout: that timeout
@@ -150,11 +160,11 @@ func (g *guard) checkGASPNode(resp *http.Response) (*http.Response, error) {
 	node, consumed, err := decodeGASPNode(body)
 	if err != nil {
 		release()
-		return nil, fmt.Errorf("netguard: GASP node reply did not decode: %w", err)
+		return nil, fmt.Errorf("%w: %w", ErrGASPNodeUndecodable, err)
 	}
 	if reason := gaspNodeMalformed(node); reason != "" {
 		release()
-		return nil, fmt.Errorf("netguard: refused a GASP node reply: %s", reason)
+		return nil, fmt.Errorf("%w: %s", ErrGASPNodeRefused, reason)
 	}
 	return bufferGASPResponse(resp, consumed, release), nil
 }

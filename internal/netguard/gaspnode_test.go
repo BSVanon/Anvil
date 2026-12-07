@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"reflect"
 	"strings"
@@ -108,8 +109,24 @@ func TestGuard_RefusesMalformedGASPNodeReply(t *testing.T) {
 		!strings.Contains(err.Error(), "undecodable instruction") {
 		t.Fatalf("expected the guard to refuse the reply, got: %v", err)
 	}
+	// The http client wraps the refusal in a *url.Error (a net.Error); the
+	// sentinel must still be found through it so a caller can tell a refused
+	// item from a failed peer.
+	if !errors.Is(err, ErrGASPNodeRefused) {
+		t.Fatalf("errors.Is(err, ErrGASPNodeRefused) = false for %v", err)
+	}
 	if got := hits.Load(); got != 1 {
 		t.Fatalf("expected one request to the peer, got %d", got)
+	}
+}
+
+// A reply that does not decode is refused under its own sentinel.
+func TestGuard_UndecodableGASPNodeReplyHasASentinel(t *testing.T) {
+	url, _ := serveAnswer(t, "application/json", []byte(`{"rawTx":`), false)
+	_, err := engine.NewOverlayGASPRemote(url, "tm_test", http.DefaultClient, 8).
+		RequestNode(context.Background(), nil, gaspOutpoint, false)
+	if err == nil || !errors.Is(err, ErrGASPNodeUndecodable) || !strings.Contains(err.Error(), "netguard: GASP node reply did not decode") {
+		t.Fatalf("want the undecodable sentinel with the same message, got: %v", err)
 	}
 }
 

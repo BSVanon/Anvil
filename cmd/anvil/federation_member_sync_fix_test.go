@@ -130,7 +130,7 @@ func TestNamedPeerURLVariantsAreSyncedOncePerTopic(t *testing.T) {
 	}
 	eng, _ := newMemberSyncEngine(t, true)
 	client := &countingEmptyClient{}
-	if err := syncNamedPeersOnce(t.Context(), eng, peers, client, &countingSyncClient{}, slog.Default(), nil); err != nil {
+	if err := syncNamedPeersOnce(t.Context(), eng, peers, client, &countingSyncClient{}, slog.Default(), nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if got, want := client.calls.Load(), int64(len(eng.ListTopicManagers())); got != want {

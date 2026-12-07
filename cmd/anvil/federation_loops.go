@@ -4,6 +4,7 @@ import (
 	"context"
 	"log"
 	"log/slog"
+	"net/http"
 	"net/url"
 	"strings"
 	"time"
@@ -16,7 +17,6 @@ import (
 	"github.com/BSVanon/Anvil/internal/overlay/peerhygiene"
 	"github.com/BSVanon/Anvil/internal/overlay/publication"
 	anvilstorage "github.com/BSVanon/Anvil/internal/overlay/storage"
-	"github.com/BSVanon/Anvil/internal/overlay/v3engine"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
 	goSdkOverlay "github.com/bsv-blockchain/go-sdk/overlay"
 	"github.com/bsv-blockchain/go-sdk/overlay/lookup"
@@ -256,9 +256,9 @@ func wireV3Federation(
 			logger.Error("named-peer GASP sync requires the node identity wallet")
 			return cancel
 		}
-		go runNamedPeerGASPSyncWithTimeout(ctx, v3Eng, namedPeers, nodeWallet, logger, cfg.Overlay.GASPSyncIntervalSecs, cfg.Overlay.GASPSyncRunTimeoutSecs, gaspTracker)
+		go runNamedPeerGASPSyncWithTimeout(ctx, v3Eng, namedPeers, nodeWallet, logger, cfg.Overlay.GASPSyncIntervalSecs, cfg.Overlay.GASPSyncRunTimeoutSecs, cfg.Overlay.GASPSyncBackoffMaxSecs, gaspTracker)
 	} else {
-		go runGASPSyncWithTimeout(ctx, v3Eng, logger, cfg.Overlay.GASPSyncIntervalSecs, cfg.Overlay.GASPSyncRunTimeoutSecs, gaspTracker)
+		go runGASPSyncWithTimeout(ctx, v3Eng, logger, cfg.Overlay.GASPSyncIntervalSecs, cfg.Overlay.GASPSyncRunTimeoutSecs, cfg.Overlay.GASPSyncBackoffMaxSecs, gaspTracker)
 	}
 	return cancel
 }
@@ -298,7 +298,9 @@ func runSyncAdvertisements(ctx context.Context, eng *engine.Engine, logger *slog
 	}
 }
 
-// runGASPSync ticks engine.StartGASPSync at the configured cadence.
+// runGASPSync ticks the standard-path GASP sync (syncStandardPeersOnce, the
+// pinned engine's StartGASPSync walk with Anvil's page loop and per-pair
+// backoff) at the configured cadence.
 // The canonical sync pulls peer state for each subscribed topic; new
 // admits propagate into our local index. v3.0.0-v3.0.6 hardcoded 5 min
 // (upstream overlay-express default) which translated to ~3 Mbps
@@ -315,7 +317,7 @@ func runSyncAdvertisements(ctx context.Context, eng *engine.Engine, logger *slog
 const defaultGASPSyncRunTimeoutSecs = 600
 
 func runGASPSync(ctx context.Context, eng *engine.Engine, logger *slog.Logger, intervalSecs int, tracker *gaspstatus.Tracker) {
-	runGASPSyncWithTimeout(ctx, eng, logger, intervalSecs, defaultGASPSyncRunTimeoutSecs, tracker)
+	runGASPSyncWithTimeout(ctx, eng, logger, intervalSecs, defaultGASPSyncRunTimeoutSecs, 0, tracker)
 }
 
 // runGASPSyncWithTimeout bounds each complete sync run, including every
@@ -323,24 +325,27 @@ func runGASPSync(ctx context.Context, eng *engine.Engine, logger *slog.Logger, i
 // next scheduled run can resume from durable peer state. Upstream records
 // LastInteraction after each successful page (engine.go:1138-1154), and
 // Anvil stores it under peer3:<host>:<topic>; a deadline during a page leaves
-// the prior page cursor intact for retry.
-func runGASPSyncWithTimeout(ctx context.Context, eng *engine.Engine, logger *slog.Logger, intervalSecs, runTimeoutSecs int, tracker *gaspstatus.Tracker) {
+// the prior page cursor intact for retry. A (peer, topic) pair that fails or
+// stalls sits out a backoff window that starts at one interval and doubles up
+// to backoffMaxSecs (0 means the default).
+func runGASPSyncWithTimeout(ctx context.Context, eng *engine.Engine, logger *slog.Logger, intervalSecs, runTimeoutSecs, backoffMaxSecs int, tracker *gaspstatus.Tracker) {
 	if intervalSecs <= 0 {
 		intervalSecs = 1800
 	}
 	if runTimeoutSecs <= 0 {
 		runTimeoutSecs = defaultGASPSyncRunTimeoutSecs
 	}
-	run := func() error {
+	backoff := newGASPSyncBackoff(intervalSecs, backoffMaxSecs)
+	run := func(initial bool) {
 		runCtx, cancel := context.WithTimeout(ctx, time.Duration(runTimeoutSecs)*time.Second)
 		defer cancel()
-		return netguard.Contain(logger, "StartGASPSync", func() error { return v3engine.StartGASPSync(runCtx, eng) })
+		var stats gaspRunStats
+		err := netguard.Contain(logger, "StartGASPSync", func() error {
+			return syncStandardPeersRun(runCtx, eng, http.DefaultClient, logger, tracker, backoff, &stats)
+		})
+		recordGASPRun(logger, tracker, &stats, err, initial)
 	}
-	if err := run(); err != nil {
-		logger.Error("initial StartGASPSync failed", "error", err)
-	} else if tracker != nil {
-		tracker.RecordSuccess()
-	}
+	run(true)
 	logger.Info("GASPSync loop started", "interval_secs", intervalSecs)
 	ticker := time.NewTicker(time.Duration(intervalSecs) * time.Second)
 	defer ticker.Stop()
@@ -349,11 +354,7 @@ func runGASPSyncWithTimeout(ctx context.Context, eng *engine.Engine, logger *slo
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			if err := run(); err != nil {
-				logger.Error("StartGASPSync failed", "error", err)
-			} else if tracker != nil {
-				tracker.RecordSuccess()
-			}
+			run(false)
 		}
 	}
 }

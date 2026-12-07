@@ -11,6 +11,7 @@ import (
 
 	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/BSVanon/Anvil/internal/overlay/gaspstatus"
+	"github.com/BSVanon/Anvil/internal/overlay/peerhygiene"
 	"github.com/BSVanon/Anvil/internal/overlay/v3engine"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/gasp"
@@ -100,7 +101,7 @@ func runNamedPeerGASPSyncWithTimeout(
 	peers []string,
 	wallet sdkwallet.Interface,
 	logger *slog.Logger,
-	intervalSecs, runTimeoutSecs int,
+	intervalSecs, runTimeoutSecs, backoffMaxSecs int,
 	tracker *gaspstatus.Tracker,
 ) {
 	if intervalSecs <= 0 {
@@ -110,18 +111,17 @@ func runNamedPeerGASPSyncWithTimeout(
 		runTimeoutSecs = defaultGASPSyncRunTimeoutSecs
 	}
 	authClient := newBRC31HTTPClient(wallet, logger)
-	run := func() error {
+	backoff := newGASPSyncBackoff(intervalSecs, backoffMaxSecs)
+	run := func(initial bool) {
 		runCtx, cancel := context.WithTimeout(ctx, time.Duration(runTimeoutSecs)*time.Second)
 		defer cancel()
-		return netguard.Contain(logger, "StartMemberGASPSync", func() error {
-			return syncNamedPeersOnce(runCtx, eng, peers, authClient, http.DefaultClient, logger, tracker)
+		var stats gaspRunStats
+		err := netguard.Contain(logger, "StartMemberGASPSync", func() error {
+			return syncNamedPeersRun(runCtx, eng, peers, authClient, http.DefaultClient, logger, tracker, backoff, &stats)
 		})
+		recordGASPRun(logger, tracker, &stats, err, initial)
 	}
-	if err := run(); err != nil {
-		logger.Error("initial StartGASPSync failed", "error", err)
-	} else if tracker != nil {
-		tracker.RecordSuccess()
-	}
+	run(true)
 	logger.Info("GASPSync loop started", "interval_secs", intervalSecs)
 	ticker := time.NewTicker(time.Duration(intervalSecs) * time.Second)
 	defer ticker.Stop()
@@ -130,21 +130,38 @@ func runNamedPeerGASPSyncWithTimeout(
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			if err := run(); err != nil {
-				logger.Error("StartGASPSync failed", "error", err)
-			} else if tracker != nil {
-				tracker.RecordSuccess()
-			}
+			run(false)
 		}
 	}
 }
 
-func syncNamedPeersOnce(ctx context.Context, eng *engine.Engine, peers []string, authClient, plainClient util.HTTPClient, logger *slog.Logger, tracker *gaspstatus.Tracker) error {
+// syncNamedPeersOnce pulls every hosted topic from every named peer. A pair in
+// its backoff window is skipped without a request; that is the backoff doing
+// its job, so it neither fails the run nor logs at error level. It is counted
+// in stats, though: a run in which no pair that was due actually pulled is not
+// a fresh sync (recordGASPRun). A run whose context ends stops at once and
+// reports it, without recording the pairs it never reached.
+func syncNamedPeersOnce(ctx context.Context, eng *engine.Engine, peers []string, authClient, plainClient util.HTTPClient, logger *slog.Logger, tracker *gaspstatus.Tracker, backoff *peerhygiene.SyncBackoff) error {
+	return syncNamedPeersRun(ctx, eng, peers, authClient, plainClient, logger, tracker, backoff, &gaspRunStats{})
+}
+
+func syncNamedPeersRun(ctx context.Context, eng *engine.Engine, peers []string, authClient, plainClient util.HTTPClient, logger *slog.Logger, tracker *gaspstatus.Tracker, backoff *peerhygiene.SyncBackoff, stats *gaspRunStats) error {
 	var firstErr error
 	for topic := range eng.ListTopicManagers() {
 		concurrency := eng.SyncConfiguration[topic].Concurrency
+		logger.Info("GASP sync topic", "topic", topic, "peers", len(peers))
 		for _, peer := range peers {
-			if err := syncNamedPeer(ctx, eng, topic, peer, concurrency, authClient, plainClient, logger, tracker); err != nil && firstErr == nil {
+			if err := ctx.Err(); err != nil {
+				if firstErr == nil {
+					firstErr = err
+				}
+				return firstErr
+			}
+			skipped, err := runBackedOffGASPPull(ctx, backoff, logger, peer, topic, func() (bool, error) {
+				return syncNamedPeerProgress(ctx, eng, topic, peer, concurrency, authClient, plainClient, logger, tracker)
+			})
+			stats.note(skipped, err)
+			if err != nil && firstErr == nil {
 				firstErr = err
 			}
 		}
@@ -153,18 +170,28 @@ func syncNamedPeersOnce(ctx context.Context, eng *engine.Engine, peers []string,
 }
 
 func syncNamedPeer(ctx context.Context, eng *engine.Engine, topic, peer string, concurrency int, authClient, plainClient util.HTTPClient, logger *slog.Logger, tracker *gaspstatus.Tracker) error {
+	_, err := syncNamedPeerProgress(ctx, eng, topic, peer, concurrency, authClient, plainClient, logger, tracker)
+	return err
+}
+
+// syncNamedPeerProgress is one named-peer pull. It also reports whether the
+// pull moved the pair's stored cursor, which the backoff counts as progress
+// even when a later page failed.
+func syncNamedPeerProgress(ctx context.Context, eng *engine.Engine, topic, peer string, concurrency int, authClient, plainClient util.HTTPClient, logger *slog.Logger, tracker *gaspstatus.Tracker) (bool, error) {
 	cursors, ok := eng.Storage.(memberSyncCursorStorage)
 	if !ok {
-		return errors.New("member sync cursor storage unavailable")
+		return false, errors.New("member sync cursor storage unavailable")
 	}
 	lastInteraction, after, err := cursors.GetMemberSyncCursor(ctx, peer, topic)
 	if err != nil {
-		return err
+		return false, err
 	}
-	_, err = syncMemberGASPPages(ctx, eng, topic, peer, memberGASPEndpoint(peer), concurrency, memberSyncCursor{Score: lastInteraction, After: after}, authClient, logger, tracker, cursors)
+	start := memberSyncCursor{Score: lastInteraction, After: after}
+	reached, err := syncMemberGASPPages(ctx, eng, topic, peer, memberGASPEndpoint(peer), concurrency, start, authClient, logger, tracker, cursors)
+	progressed := !reached.equal(start)
 	if err == nil {
 		clearMemberRefusal(tracker, peer)
-		return nil
+		return progressed, nil
 	}
 	status := gaspHTTPStatus(err)
 	switch status {
@@ -177,20 +204,20 @@ func syncNamedPeer(ctx context.Context, eng *engine.Engine, topic, peer string, 
 			tracker.RecordPeerRefusal(peer, code)
 		}
 		logger.Warn("named peer member GASP refused", "peer", peer, "topic", topic, "code", code)
-		return errors.New(code)
+		return progressed, errors.New(code)
 	}
 	if !memberGASPRouteAbsent(ctx, peer, plainClient) {
-		return err
+		return progressed, err
 	}
 	fallbackPeer := peer + "#anvil-public-fallback"
 	fallbackCursor, cursorErr := eng.Storage.GetLastInteraction(ctx, fallbackPeer, topic)
 	if cursorErr != nil {
-		return cursorErr
+		return progressed, cursorErr
 	}
 	logger.Info("named peer lacks member GASP route; using canonical route for this run", "peer", peer, "code", "GASP_MEMBER_ROUTE_NOT_FOUND")
 	boundedPlainClient := memberGASPResponseCapClient{base: plainClient}
-	_, fallbackErr := syncCanonicalGASPPages(ctx, eng, topic, peer, fallbackPeer, strings.TrimRight(peer, "/"), concurrency, fallbackCursor, boundedPlainClient, logger, tracker)
-	return fallbackErr
+	fallbackReached, fallbackErr := syncCanonicalGASPPages(ctx, eng, topic, peer, fallbackPeer, strings.TrimRight(peer, "/"), concurrency, fallbackCursor, boundedPlainClient, logger, tracker)
+	return progressed || fallbackReached > fallbackCursor, fallbackErr
 }
 
 func memberGASPRouteAbsent(ctx context.Context, peer string, client util.HTTPClient) bool {
@@ -220,22 +247,21 @@ func syncCanonicalGASPPages(ctx context.Context, eng *engine.Engine, topic, peer
 	logPrefix := "[GASP Sync of " + topic + " with " + peer + "]"
 	base := engine.NewOverlayGASPRemote(endpoint, topic, client, 8)
 	unavailableSkipping := newUnavailableSkippingRemote(base, peer, topic, tracker)
+	rooted := newRootGraphRemote(unavailableSkipping)
 	provider := gasp.NewGASP(gasp.Params{ //nolint:contextcheck // mirrors upstream's worker lifecycle
-		Storage:         v3engine.NewGASPStorage(topic, eng, nil),
-		Remote:          unavailableSkipping,
+		Storage:         newNodeStateGASPStorage(v3engine.NewGASPStorage(topic, eng, nil)),
+		Remote:          rooted,
 		LastInteraction: lastInteraction, LogPrefix: &logPrefix,
 		Unidirectional: true, Concurrency: concurrency, Topic: topic,
 	})
 	defer provider.Close()
+	skips := &gaspSkipRecord{}
 	cursor := lastInteraction
 	for {
 		previous := provider.LastInteraction
-		if err := provider.Sync(ctx, peer, engine.DefaultGASPSyncLimit); err != nil {
-			var unavailable *permanentlyUnavailableError
-			if errors.As(err, &unavailable) && unavailable.remembered {
-				provider.LastInteraction = cursor
-				continue
-			}
+		// One item's failure no longer fails the page (federation_gasp_page.go),
+		// so an output the peer refuses with 410 is skipped in place.
+		if err := syncGASPPage(ctx, provider, concurrency, logger, logPrefix, skips); err != nil {
 			return cursor, err
 		}
 		pageMax, pageSize := unavailableSkipping.Page()
@@ -244,7 +270,11 @@ func syncCanonicalGASPPages(ctx context.Context, eng *engine.Engine, topic, peer
 				provider.LastInteraction = pageMax
 			} else if pageSize >= int(engine.DefaultGASPSyncLimit) {
 				if tracker.RecordFallbackStall(peer, topic) {
-					logger.Warn("canonical named-peer fallback stalled on a full equal-score page", "peer", peer, "topic", topic)
+					message := "canonical GASP sync stalled on a full equal-score page"
+					if cursorPeer != peer {
+						message = "canonical named-peer fallback stalled on a full equal-score page"
+					}
+					logger.Warn(message, "peer", peer, "topic", topic)
 				}
 				return cursor, errMemberGASPFallbackStalled
 			} else {
@@ -257,6 +287,7 @@ func syncCanonicalGASPPages(ctx context.Context, eng *engine.Engine, topic, peer
 		}
 		cursor = provider.LastInteraction
 		unavailableSkipping.ResetRemembered()
+		rooted.ResetRemembered()
 	}
 }
 

@@ -8,6 +8,7 @@ import (
 
 	"github.com/BSVanon/Anvil/internal/overlay/provenance"
 	"github.com/BSVanon/Anvil/internal/overlay/routeguard"
+	anvilstorage "github.com/BSVanon/Anvil/internal/overlay/storage"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/gasp"
 	"github.com/bsv-blockchain/go-sdk/transaction"
@@ -15,6 +16,12 @@ import (
 
 type memberSyncStorage interface {
 	FindMemberUTXOsForTopic(context.Context, string, float64, *transaction.Outpoint, uint32, bool) ([]*engine.Output, error)
+}
+
+// memberScanStorage is the bounded listing (storage.MaxMemberScanEntries): it
+// also says where it stopped when the bound, not the limit, ended it.
+type memberScanStorage interface {
+	ScanMemberUTXOsForTopic(context.Context, string, float64, *transaction.Outpoint, uint32, bool) ([]*engine.Output, *anvilstorage.MemberScanResume, error)
 }
 
 type memberSyncRequest struct {
@@ -28,6 +35,16 @@ type memberSyncResponse struct {
 	UTXOList []*gasp.Output        `json:"UTXOList"`
 	Since    float64               `json:"since"`
 	After    *transaction.Outpoint `json:"after,omitempty"`
+	// Resume is present only when the scan bound ended the page: the position
+	// of the last index entry walked, past the outputs returned, so a client
+	// continues beyond a long run of spent entries. A client that does not know
+	// the field ignores it.
+	Resume *memberSyncResume `json:"resume,omitempty"`
+}
+
+type memberSyncResume struct {
+	Since float64              `json:"since"`
+	After transaction.Outpoint `json:"after"`
 }
 
 func (h *Handlers) memberRequestSyncResponse(w http.ResponseWriter, r *http.Request) {
@@ -62,7 +79,14 @@ func (h *Handlers) memberRequestSyncResponse(w http.ResponseWriter, r *http.Requ
 	requesterCtx := provenance.WithRequester(readOnly(r), provenance.RequesterMember)
 	ctx, cancel := context.WithDeadline(requesterCtx, deadline)
 	defer cancel()
-	outputs, err := store.FindMemberUTXOsForTopic(ctx, topic, request.Since, request.After, request.Limit, false)
+	var outputs []*engine.Output
+	var resume *anvilstorage.MemberScanResume
+	var err error
+	if scanner, scans := h.Engine.Storage.(memberScanStorage); scans {
+		outputs, resume, err = scanner.ScanMemberUTXOsForTopic(ctx, topic, request.Since, request.After, request.Limit, false)
+	} else {
+		outputs, err = store.FindMemberUTXOsForTopic(ctx, topic, request.Since, request.After, request.Limit, false)
+	}
 	if err != nil {
 		writePublicError(w, http.StatusInternalServerError, "sync response failed", err)
 		return
@@ -77,6 +101,9 @@ func (h *Handlers) memberRequestSyncResponse(w http.ResponseWriter, r *http.Requ
 		last := response.UTXOList[len(response.UTXOList)-1]
 		response.Since = last.Score
 		response.After = last.Outpoint()
+	}
+	if resume != nil {
+		response.Resume = &memberSyncResume{Since: resume.Score, After: resume.After}
 	}
 	encoded, err := json.Marshal(response)
 	if err != nil {

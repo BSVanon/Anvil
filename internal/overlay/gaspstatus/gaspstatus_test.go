@@ -96,3 +96,27 @@ func TestTracker_PeerRefusalWarningIsStableAndClearable(t *testing.T) {
 		t.Fatalf("warning after clear = %q", warning)
 	}
 }
+
+// The operator-facing warning texts are part of what an operator reads and
+// greps for; pin them whole.
+func TestTracker_WarningTextsArePinned(t *testing.T) {
+	tr := New(60)
+	tr.RecordOversizeSkip("p", "t", "o")
+	tr.RecordUnavailableSkip("p", "t", "o")
+	tr.RecordPeerRefusal("https://a.invalid", "ERR_A")
+	tr.SetBackingOffPairs(2)
+	for got, want := range map[string]string{
+		tr.OversizeSkipWarning():    "named peer member sync skipped 1 oversize outputs; recent samples: p t o",
+		tr.UnavailableSkipWarning(): "GASP sync skipped 1 permanently unavailable outputs; recent samples: p t o",
+		tr.PeerRefusalWarning():     "named peer member sync refused: https://a.invalid (ERR_A)",
+		tr.BackoffWarning():         "GASP sync: 2 peer/topic pair(s) are backing off after failed pulls",
+	} {
+		if got != want {
+			t.Fatalf("warning = %q, want %q", got, want)
+		}
+	}
+	tr.SetBackingOffPairs(0)
+	if got := tr.BackoffWarning(); got != "" {
+		t.Fatalf("no pair backing off but warning = %q", got)
+	}
+}

@@ -308,3 +308,16 @@ func outpointFromHex(txidHex string, vout uint32) (*transaction.Outpoint, error)
 	}
 	return &transaction.Outpoint{Txid: *h, Index: vout}, nil
 }
+
+// parseTopicIndexScore reads the score out of a topic index key.
+func parseTopicIndexScore(key []byte, topic string) (float64, bool) {
+	rest := strings.TrimPrefix(string(key), prefixTopicIndex+topic+":")
+	if len(rest) < 17 || rest[16] != ':' {
+		return 0, false
+	}
+	raw, err := hex.DecodeString(rest[:16])
+	if err != nil {
+		return 0, false
+	}
+	return math.Float64frombits(binary.BigEndian.Uint64(raw)), true
+}

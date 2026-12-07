@@ -47,6 +47,7 @@ type Tracker struct {
 	unavailableOrder []string
 	unavailableCount uint64
 	fallbackStalls   map[string]struct{}
+	backingOff       int
 }
 
 // New returns a tracker for a node whose sync cadence is intervalSecs. It starts
@@ -248,5 +249,38 @@ func (t *Tracker) UnavailableSkipWarning() string {
 	if len(items) == 0 {
 		return ""
 	}
-	return fmt.Sprintf("named peer sync skipped %d permanently unavailable outputs; recent samples: %s", count, strings.Join(items, ", "))
+	return fmt.Sprintf("GASP sync skipped %d permanently unavailable outputs; recent samples: %s", count, strings.Join(items, ", "))
+}
+
+// SetBackingOffPairs records how many (peer, topic) pairs sat out their backoff
+// window in the last sync run. Only the count is kept: no peer or topic is
+// named, so the value is safe to show to an operator without exposing which
+// members the node syncs with.
+func (t *Tracker) SetBackingOffPairs(n int) {
+	if t == nil {
+		return
+	}
+	t.mu.Lock()
+	t.backingOff = n
+	t.mu.Unlock()
+}
+
+// BackingOffPairs is the count the last run recorded.
+func (t *Tracker) BackingOffPairs() int {
+	if t == nil {
+		return 0
+	}
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	return t.backingOff
+}
+
+// BackoffWarning is the operator health message for pairs in backoff: a count
+// and no names.
+func (t *Tracker) BackoffWarning() string {
+	n := t.BackingOffPairs()
+	if n == 0 {
+		return ""
+	}
+	return fmt.Sprintf("GASP sync: %d peer/topic pair(s) are backing off after failed pulls", n)
 }

@@ -19,7 +19,7 @@ import (
 	"github.com/bsv-blockchain/go-sdk/util"
 )
 
-var errMemberGASPFallbackStalled = errors.New("canonical named-peer fallback stalled on full page")
+var errMemberGASPFallbackStalled = errors.New("canonical GASP sync stalled on a full equal-score page")
 
 type memberSyncCursor struct {
 	Score float64
@@ -49,6 +49,15 @@ type memberSyncWireResponse struct {
 	UTXOList []*gasp.Output        `json:"UTXOList"`
 	Since    float64               `json:"since"`
 	After    *transaction.Outpoint `json:"after,omitempty"`
+	// Resume is set when the serving node's bounded scan ended the page: the
+	// position past the outputs listed, so the cursor moves over a long run of
+	// spent entries.
+	Resume *memberSyncWireResume `json:"resume,omitempty"`
+}
+
+type memberSyncWireResume struct {
+	Since float64              `json:"since"`
+	After transaction.Outpoint `json:"after"`
 }
 
 type memberCursorRemote struct {
@@ -101,8 +110,14 @@ func (r *memberCursorRemote) GetInitialResponse(ctx context.Context, request *ga
 		}
 		pageCursor = memberSyncCursor{Score: wire.Since, After: wire.After}
 	}
+	hasNext := len(wire.UTXOList) > 0
+	if wire.Resume != nil {
+		after := wire.Resume.After
+		pageCursor = memberSyncCursor{Score: wire.Resume.Since, After: &after}
+		hasNext = true
+	}
 	r.mu.Lock()
-	r.pageCursor, r.pageSize, r.pageHasNext = pageCursor, len(wire.UTXOList), len(wire.UTXOList) > 0
+	r.pageCursor, r.pageSize, r.pageHasNext = pageCursor, len(wire.UTXOList), hasNext
 	r.mu.Unlock()
 	return &gasp.InitialResponse{UTXOList: wire.UTXOList, Since: wire.Since}, nil
 }
@@ -128,25 +143,24 @@ func syncMemberGASPPages(ctx context.Context, eng *engine.Engine, topic, peer, e
 	cursorRemote := &memberCursorRemote{Remote: base, endpoint: endpoint, topic: topic, client: client, cursor: cursor}
 	oversizeSkipping := newOversizeSkippingRemote(cursorRemote, peer, topic, tracker)
 	unavailableSkipping := newUnavailableSkippingRemote(oversizeSkipping, peer, topic, tracker)
-	provider := gasp.NewGASP(gasp.Params{Storage: v3engine.NewGASPStorage(topic, eng, nil), Remote: unavailableSkipping,
+	// The route-presence probe already found the member route, so a 404 for a
+	// root's own node request means the route went away mid-run: hold the
+	// cursor. A 404 for a dependency only says that graph is not served.
+	unavailableSkipping.holdRootNotFound = true
+	rooted := newRootGraphRemote(unavailableSkipping)
+	provider := gasp.NewGASP(gasp.Params{Storage: newNodeStateGASPStorage(v3engine.NewGASPStorage(topic, eng, nil)), Remote: rooted,
 		LastInteraction: cursor.Score, LogPrefix: &logPrefix, Unidirectional: true, Concurrency: concurrency, Topic: topic})
 	defer provider.Close()
+	skips := &gaspSkipRecord{}
 	for {
-		if err := provider.Sync(ctx, peer, engine.DefaultGASPSyncLimit); err != nil {
-			var oversize *memberGASPOversizeError
-			if errors.As(err, &oversize) && oversize.remembered {
-				provider.LastInteraction = cursor.Score
-				continue
-			}
-			var unavailable *permanentlyUnavailableError
-			if errors.As(err, &unavailable) && unavailable.remembered {
-				provider.LastInteraction = cursor.Score
-				continue
-			}
+		// The shared page loop (federation_gasp_page.go) completes the page past
+		// an item this node cannot admit, including an output the peer reports as
+		// oversize or permanently unavailable, which the tracker has recorded.
+		if err := syncGASPPage(ctx, provider, concurrency, logger, logPrefix, skips); err != nil {
 			return cursor, err
 		}
-		pageCursor, pageSize, hasNext := cursorRemote.Page()
-		if !hasNext || pageSize == 0 {
+		pageCursor, _, hasNext := cursorRemote.Page()
+		if !hasNext {
 			logger.Info(logPrefix + " Sync completed")
 			return cursor, nil
 		}
@@ -161,5 +175,6 @@ func syncMemberGASPPages(ctx context.Context, eng *engine.Engine, topic, peer, e
 		provider.LastInteraction = cursor.Score
 		oversizeSkipping.ResetRemembered()
 		unavailableSkipping.ResetRemembered()
+		rooted.ResetRemembered()
 	}
 }

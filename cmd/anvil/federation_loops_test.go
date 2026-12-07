@@ -139,7 +139,7 @@ func TestRunGASPSync_SurvivesAPanickingRun(t *testing.T) {
 	var logged syncBuffer
 	logger := slog.New(slog.NewTextHandler(&logged, nil))
 	eng := &engine.Engine{
-		SyncConfiguration: map[string]engine.SyncConfiguration{"tm_test": {Type: engine.SyncConfigurationSHIP}},
+		SyncConfiguration: map[string]engine.SyncConfiguration{"tm_ship": {Type: engine.SyncConfigurationSHIP}},
 		LookupResolver:    panickingResolver{calls: &calls},
 	}
 	tracker := gaspstatus.New(1)
@@ -165,14 +165,14 @@ func TestRunGASPSync_GivesEachRunADeadline(t *testing.T) {
 	}
 	deadlines := make(chan time.Duration, 1)
 	eng := &engine.Engine{
-		SyncConfiguration: map[string]engine.SyncConfiguration{"tm_test": {Type: engine.SyncConfigurationSHIP}},
+		SyncConfiguration: map[string]engine.SyncConfiguration{"tm_ship": {Type: engine.SyncConfigurationSHIP}},
 		LookupResolver:    deadlineResolver{deadlines: deadlines},
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		runGASPSyncWithTimeout(ctx, eng, slog.Default(), 3600, 1, nil)
+		runGASPSyncWithTimeout(ctx, eng, slog.Default(), 3600, 1, 0, nil)
 	}()
 	select {
 	case deadline := <-deadlines:

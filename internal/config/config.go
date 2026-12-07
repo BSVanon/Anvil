@@ -179,6 +179,13 @@ type OverlayConfig struct {
 	// the serial sync loop indefinitely.
 	GASPSyncRunTimeoutSecs int `toml:"gasp_sync_run_timeout_secs"`
 
+	// GASPSyncBackoffMaxSecs caps how long one (peer, topic) pair whose GASP
+	// pull fails, or returns a full page without moving the cursor, is skipped.
+	// The skip starts at one sync interval and doubles per failed attempt up to
+	// this cap; a pull that makes progress or catches up clears it. A value
+	// below the sync interval skips one interval at most. Default 86400.
+	GASPSyncBackoffMaxSecs int `toml:"gasp_sync_backoff_max_secs"`
+
 	// AdvertiseIntervalSecs is how often the canonical Advertiser
 	// reconciles our own SHIP/SLAP outputs against the hosted topic
 	// set. Historically hardcoded at 1800s; the field exists for

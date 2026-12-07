@@ -75,6 +75,9 @@ func finalizeOperational(cfg *Config) error {
 	if err := validateInt64("overlay.topic_max_bytes", cfg.Overlay.TopicMaxBytes, 16<<20, 1<<40); err != nil {
 		return err
 	}
+	if err := validateInt("overlay.gasp_sync_backoff_max_secs", cfg.Overlay.GASPSyncBackoffMaxSecs, 60, 7*24*3600); err != nil {
+		return err
+	}
 	builtin := map[string]bool{"tm_uhrp": true, "tm_users": true, "tm_identity": true, "tm_kvstore": true, "tm_messagebox": true}
 	seenBuiltin := make(map[string]bool, len(cfg.Overlay.BuiltinTopics))
 	for _, name := range cfg.Overlay.BuiltinTopics {

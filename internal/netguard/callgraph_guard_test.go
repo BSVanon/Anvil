@@ -55,6 +55,9 @@ var allowlist = map[string]map[string]string{
 	"cmd/anvil/federation_member_sync.go": {
 		"net/http.DefaultClient": "the overlay library's GASP calls use http.DefaultClient; Install wraps it in the guard on a Trusted base, so this file only passes it through",
 	},
+	"cmd/anvil/federation_loops.go": {
+		"net/http.DefaultClient": "the standard-path GASP sync hands its remote http.DefaultClient, the client the pinned engine's StartGASPSync used; Install wraps it in the guard on a Trusted base, so this file only passes it through",
+	},
 	"internal/overlay/peerhygiene/resolver.go": {
 		"net/http.DefaultClient": "the lookup resolver hands the SDK http.DefaultClient, which Install wraps in the guard on a Trusted base",
 	},

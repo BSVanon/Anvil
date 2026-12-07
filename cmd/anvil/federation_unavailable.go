@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"sync"
 
 	"github.com/BSVanon/Anvil/internal/overlay/gaspstatus"
@@ -34,6 +35,11 @@ type unavailableSkippingRemote struct {
 	skipped map[transaction.Outpoint]struct{}
 	pageMax float64
 	pageLen int
+
+	failures peerFailureRecorder
+	// holdRootNotFound makes a 404 for a root's own node request a page failure
+	// (the member route, whose presence was probed); a dependency's 404 never is.
+	holdRootNotFound bool
 }
 
 const unavailableRememberCap = int(engine.DefaultGASPSyncLimit)
@@ -41,7 +47,8 @@ const unavailableRememberCap = int(engine.DefaultGASPSyncLimit)
 func newUnavailableSkippingRemote(remote gasp.Remote, peer, topic string, tracker *gaspstatus.Tracker) *unavailableSkippingRemote {
 	return &unavailableSkippingRemote{
 		Remote: remote, peer: peer, topic: topic, tracker: tracker,
-		skipped: make(map[transaction.Outpoint]struct{}),
+		skipped:  make(map[transaction.Outpoint]struct{}),
+		failures: peerFailureRecorder{matches: gaspPeerFailure},
 	}
 }
 
@@ -84,6 +91,11 @@ func (r *unavailableSkippingRemote) Page() (float64, int) {
 func (r *unavailableSkippingRemote) RequestNode(ctx context.Context, graphID, outpoint *transaction.Outpoint, metadata bool) (*gasp.Node, error) {
 	node, err := r.Remote.RequestNode(ctx, graphID, outpoint, metadata)
 	if err == nil || gaspHTTPStatus(err) != v3engine.GASPNodePermanentlyUnavailableStatus {
+		if r.holdRootNotFound && gaspHTTPStatus(err) == http.StatusNotFound && outpoint != nil && (graphID == nil || *graphID == *outpoint) {
+			r.failures.noteAlways(err)
+		} else {
+			r.failures.note(err)
+		}
 		return node, err
 	}
 	root := outpoint
@@ -103,6 +115,10 @@ func (r *unavailableSkippingRemote) RequestNode(ctx context.Context, graphID, ou
 	r.tracker.RecordUnavailableSkip(r.peer, r.topic, root.String())
 	return nil, &permanentlyUnavailableError{graphID: *root, err: err, remembered: remembered}
 }
+
+// TakePeerFailure returns the first dependency fetch failure that was the
+// peer's (transport, 408, 429, 5xx) since the last call, and clears it.
+func (r *unavailableSkippingRemote) TakePeerFailure() error { return r.failures.take() }
 
 func (r *unavailableSkippingRemote) ResetRemembered() {
 	r.mu.Lock()

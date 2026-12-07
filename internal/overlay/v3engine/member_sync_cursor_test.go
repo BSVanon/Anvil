@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	anvilstorage "github.com/BSVanon/Anvil/internal/overlay/storage"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
 	"github.com/bsv-blockchain/go-sdk/chainhash"
 	"github.com/bsv-blockchain/go-sdk/transaction"
@@ -56,5 +57,42 @@ func TestCanonicalSyncRouteWireRemainsUnchanged(t *testing.T) {
 	h.RequestSyncResponse(rec, req)
 	if got, want := rec.Body.String(), `{"UTXOList":[],"since":7}`; got != want {
 		t.Fatalf("canonical wire = %q, want base wire %q", got, want)
+	}
+}
+
+type memberScanSpy struct {
+	memberCursorStorageSpy
+	resume *anvilstorage.MemberScanResume
+}
+
+func (s *memberScanSpy) ScanMemberUTXOsForTopic(ctx context.Context, topic string, since float64, after *transaction.Outpoint, limit uint32, include bool) ([]*engine.Output, *anvilstorage.MemberScanResume, error) {
+	items, err := s.FindMemberUTXOsForTopic(ctx, topic, since, after, limit, include)
+	return items, s.resume, err
+}
+
+// A listing the scan bound ended carries its resume position on the wire, and
+// only then.
+func TestMemberSyncRouteReturnsTheScanResumeWhenTheBoundEndedThePage(t *testing.T) {
+	resumeAt := transaction.Outpoint{Txid: chainhash.DoubleHashH([]byte("resume")), Index: 7}
+	for _, withResume := range []bool{true, false} {
+		spy := &memberScanSpy{}
+		if withResume {
+			spy.resume = &anvilstorage.MemberScanResume{Score: 33, After: resumeAt}
+		}
+		h := NewHandlers(&engine.Engine{Storage: spy})
+		req := httptest.NewRequest(http.MethodPost, "/member/requestSyncResponse", bytes.NewBufferString(`{"version":1,"since":10,"limit":10}`))
+		req.Header.Set("X-BSV-Topic", "tm_cursor")
+		rec := httptest.NewRecorder()
+		h.MemberRequestSyncResponse(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d: %s", rec.Code, rec.Body.String())
+		}
+		want := `{"UTXOList":[],"since":10}`
+		if withResume {
+			want = `{"UTXOList":[],"since":10,"resume":{"since":33,"after":"` + resumeAt.String() + `"}}`
+		}
+		if got := rec.Body.String(); got != want {
+			t.Fatalf("withResume=%v wire = %s, want %s", withResume, got, want)
+		}
 	}
 }

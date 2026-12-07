@@ -49,17 +49,6 @@ func SubmitParsedBeef(ctx context.Context, eng *engine.Engine, beef *transaction
 	return eng.SubmitParsedBeef(attemptCtx, beef, txid, topics, atomicBeef, offChainValues, mode, onSteakReady)
 }
 
-// StartGASPSync is the submit boundary for the GASP storage built internally
-// by the pinned canonical engine.
-func StartGASPSync(ctx context.Context, eng *engine.Engine) (err error) {
-	attemptCtx, coord, err := beginSubmitAttempt(ctx, eng)
-	if err != nil {
-		return err
-	}
-	defer func() { err = errors.Join(err, coord.finish(attemptCtx)) }()
-	return eng.StartGASPSync(attemptCtx)
-}
-
 // SyncAdvertisements is the submit boundary for advertisement transactions
 // built and submitted internally by the pinned canonical engine.
 func SyncAdvertisements(ctx context.Context, eng *engine.Engine) (err error) {

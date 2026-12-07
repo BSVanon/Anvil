@@ -227,7 +227,7 @@ func TestNamedPeerLoopOwnsEveryTopicWithoutEngineDoubleSync(t *testing.T) {
 	memberClient := &emptyRecordingSyncClient{}
 	canonicalClient := &countingSyncClient{}
 	peers := []string{"http://a.invalid/", "http://b.invalid"}
-	if err := syncNamedPeersOnce(context.Background(), eng, peers, memberClient, canonicalClient, slog.Default(), nil); err != nil {
+	if err := syncNamedPeersOnce(context.Background(), eng, peers, memberClient, canonicalClient, slog.Default(), nil, nil); err != nil {
 		t.Fatalf("Anvil member sync: %v", err)
 	}
 	want := len(eng.ListTopicManagers()) * len(peers)
