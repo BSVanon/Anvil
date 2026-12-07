@@ -93,27 +93,38 @@ func (s *Server) handleStorageFind(w http.ResponseWriter, r *http.Request) {
 	}})
 }
 
-// handleStorageList answers GET /list with the caller's live uploads.
+// handleStorageList answers GET /list with the caller's live uploads. The
+// answer holds at most maxStorageListed entries; truncated (an addition to the
+// reference shape, which stock clients ignore) says the list was cut.
 func (s *Server) handleStorageList(w http.ResponseWriter, r *http.Request) {
 	store, uploader, ok := s.storageCaller(w, r)
 	if !ok {
 		return
 	}
-	objects, _, err := store.List(uploader, false, maxStorageListed)
+	objects, truncated, err := store.List(uploader, false, maxStorageListed)
 	if err != nil {
 		s.storageInternalError(w, "ERR_LIST", "list", err)
 		return
 	}
+	answer, err := storageListAnswer(objects, truncated)
+	if err != nil {
+		s.storageInternalError(w, "ERR_LIST", "list", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, answer)
+}
+
+// storageListAnswer is the GET /list body for a caller's live objects.
+func storageListAnswer(objects []storage.Object, truncated bool) (map[string]any, error) {
 	uploads := make([]storageListedUpload, 0, len(objects))
 	for _, obj := range objects {
 		uhrpURL, err := storageUHRPURL(obj.Hash)
 		if err != nil {
-			s.storageInternalError(w, "ERR_LIST", "list", err)
-			return
+			return nil, err
 		}
 		uploads = append(uploads, storageListedUpload{UhrpURL: uhrpURL, ExpiryTime: obj.Expiry})
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"status": "success", "uploads": uploads})
+	return map[string]any{"status": "success", "uploads": uploads, "truncated": truncated}, nil
 }
 
 // storageUHRPURL is the go-sdk UHRP URL for a stored content hash.

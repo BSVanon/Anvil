@@ -9,3 +9,8 @@ import "errors"
 func DiskFree(string) (int64, error) {
 	return 0, errors.New("free disk space is unavailable on this system")
 }
+
+// DiskID is unsupported on this system.
+func DiskID(string) (uint64, error) {
+	return 0, errors.New("disk identity is unavailable on this system")
+}

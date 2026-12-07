@@ -20,3 +20,12 @@ func DiskFree(path string) (int64, error) {
 	}
 	return int64(free), nil
 }
+
+// DiskID names the filesystem holding path, so caps on one disk can be added.
+func DiskID(path string) (uint64, error) {
+	var stat syscall.Stat_t
+	if err := syscall.Stat(path, &stat); err != nil {
+		return 0, err
+	}
+	return uint64(stat.Dev), nil //nolint:unconvert // Dev is not uint64 on every platform
+}

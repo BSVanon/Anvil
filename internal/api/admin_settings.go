@@ -11,6 +11,7 @@ import (
 
 	"github.com/BSVanon/Anvil/internal/config"
 	"github.com/BSVanon/Anvil/internal/config/settings"
+	"github.com/BSVanon/Anvil/internal/storage"
 )
 
 const maxAdminJSONBody = 1 << 20
@@ -112,6 +113,8 @@ func (s *Server) handleAdminSettingsPatch(w http.ResponseWriter, r *http.Request
 		s.admin.adminMu.Unlock()
 		if errors.Is(err, errOperatorKeysEmpty) {
 			writeError(w, http.StatusBadRequest, "api.operator_keys cannot be empty; use the CLI to clear it")
+		} else if errors.Is(err, storage.ErrCapOverDisk) {
+			writeError(w, http.StatusBadRequest, "settings change refused ("+strings.Join(keys, ", ")+"): "+storage.RefusalCapOverDisk)
 		} else {
 			writeError(w, http.StatusBadRequest, "settings change refused: "+strings.Join(keys, ", "))
 		}

@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"os"
 	"strings"
+
+	"github.com/BSVanon/Anvil/internal/storage"
 )
 
 type deployOptions struct {
@@ -105,6 +107,14 @@ func resolveDeployOptions(options deployOptions) ([]string, []deployPlan) {
 			fatal("--set: " + err.Error())
 		}
 		plans = append(plans, plan)
+	}
+	// Each node's cap passed alone; two nodes on one disk must also fit together.
+	allOpts := make([]storage.Options, 0, len(plans))
+	for _, plan := range plans {
+		allOpts = append(allOpts, plan.storageOpts)
+	}
+	if err := storage.CheckCaps(allOpts); err != nil {
+		fatal("--set: " + err.Error())
 	}
 	return nodeList, plans
 }

@@ -38,6 +38,9 @@ func ParseBytes(text string) (int64, error) {
 	if total >= math.MaxInt64 {
 		return 0, fmt.Errorf("%q is too large", text)
 	}
+	if total < 1 {
+		return 0, fmt.Errorf("%q is less than one byte; try 500G or 2T", text)
+	}
 	return int64(total), nil
 }
 

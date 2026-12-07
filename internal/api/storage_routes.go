@@ -95,7 +95,9 @@ func (s *Server) answerStorageQuote(w http.ResponseWriter, state *storageState, 
 }
 
 // storageInternalError answers a coded 500 and logs the failure without the
-// request: no address, no identity, no path.
+// request: no address and no identity. The error text is logged as is, and a
+// file error can carry a path under the data dir, so these logs are for the
+// operator only and never reach the response.
 func (s *Server) storageInternalError(w http.ResponseWriter, code, operation string, err error) {
 	if s.logger != nil {
 		s.logger.Warn("storage request failed", "operation", operation, "error", err)
@@ -182,8 +184,7 @@ func (s *Server) handleStorageCDN(w http.ResponseWriter, r *http.Request) {
 	}
 	h.Set("Content-Type", mimeType)
 	counted := &countingResponseWriter{ResponseWriter: w}
-	_ = http.NewResponseController(counted).SetWriteDeadline(time.Time{})
-	http.ServeContent(counted, r, "", time.Unix(obj.Created, 0), file)
+	http.ServeContent(newCDNDeadlineWriter(counted), r, "", time.Unix(obj.Created, 0), file)
 	// Only file bytes count: a 416 or a 304 body is not content served.
 	if counted.n > 0 && (counted.status == http.StatusOK || counted.status == http.StatusPartialContent) {
 		storageBytesServed.Add(uint64(counted.n))

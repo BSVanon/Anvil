@@ -8,6 +8,8 @@ import (
 	"io"
 	"path/filepath"
 	"strings"
+
+	"github.com/BSVanon/Anvil/internal/storage"
 )
 
 var (
@@ -125,6 +127,13 @@ func importIdentity(opts identityImportOptions, passphrase []byte, confirmation 
 	differences, err := identitySettingsDiff(currentConfig, importedConfig.Contents)
 	if err != nil {
 		return result, errors.New("compare deployed and bundled settings")
+	}
+	// The bundle may come from a bigger disk: its storage cap must fit this one,
+	// as at every other place a cap is written.
+	if importedCfg, cfgErr := validateIdentityConfig(importedConfig.Contents, canonicalIdentityConfigPath(payload.Node), false); cfgErr == nil {
+		if err := storage.CheckCap(storage.OptionsFromConfig(importedCfg)); err != nil {
+			return result, fmt.Errorf("bundled settings refused; no files changed: %w", err)
+		}
 	}
 	fmt.Fprintf(output, "Identity in file: %s\nIdentity being replaced: %s\nSettings that differ:\n", payload.IdentityPub, currentPub)
 	if len(differences) == 0 {

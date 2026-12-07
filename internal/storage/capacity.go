@@ -97,8 +97,53 @@ func CheckCap(opts Options) error {
 		return fmt.Errorf("storage.max_bytes cannot be checked: %w", err)
 	}
 	if limit := addBytes(free, stored); opts.MaxBytes > limit {
-		return fmt.Errorf("storage.max_bytes %s is more than this disk can hold: %s free plus %s already stored (at most %d bytes)",
-			FormatBytes(opts.MaxBytes), FormatBytes(free), FormatBytes(stored), limit)
+		return &capRefusal{detail: fmt.Sprintf("storage.max_bytes %s is more than this disk can hold: %s free plus %s already stored (at most %d bytes)",
+			FormatBytes(opts.MaxBytes), FormatBytes(free), FormatBytes(stored), limit)}
+	}
+	return nil
+}
+
+// CheckCaps checks the caps of several nodes on one machine together: nodes
+// whose storage directories share a disk may not add up to more than that
+// disk can hold (free space plus what they already store). Each cap has
+// passed CheckCap alone; this catches two that fit singly but not together.
+func CheckCaps(all []Options) error {
+	type diskTotal struct {
+		cap, stored, free int64
+		nodes             int
+	}
+	disks := map[uint64]*diskTotal{}
+	var order []uint64
+	for _, opts := range all {
+		if !opts.Enabled {
+			continue
+		}
+		id, err := DiskID(existingAncestor(opts.Dir))
+		if err != nil {
+			continue // no disk identity: CheckCap's per-node answer stands
+		}
+		free, err := opts.FreeDisk()
+		if err != nil {
+			return fmt.Errorf("storage.max_bytes cannot be checked: free disk space is unavailable: %w", err)
+		}
+		stored, err := StoredBytes(opts.Dir)
+		if err != nil {
+			return fmt.Errorf("storage.max_bytes cannot be checked: %w", err)
+		}
+		d := disks[id]
+		if d == nil {
+			d = &diskTotal{free: free}
+			disks[id] = d
+			order = append(order, id)
+		}
+		d.cap, d.stored, d.nodes = addBytes(d.cap, opts.MaxBytes), addBytes(d.stored, stored), d.nodes+1
+	}
+	for _, id := range order {
+		d := disks[id]
+		if d.nodes > 1 && d.cap > addBytes(d.free, d.stored) {
+			return fmt.Errorf("storage.max_bytes of the %d nodes on one disk adds up to %s, more than that disk can hold: %s free plus %s already stored",
+				d.nodes, FormatBytes(d.cap), FormatBytes(d.free), FormatBytes(d.stored))
+		}
 	}
 	return nil
 }
@@ -106,6 +151,25 @@ func CheckCap(opts Options) error {
 // SettingsWriteCheck refuses settings writes that leave enabled storage
 // without its public HTTPS host or with an impossible disk cap.
 func SettingsWriteCheck(keys []string, effective any) error {
+	return settingsWriteCheck(keys, effective)
+}
+
+// ErrCapOverDisk marks a refusal because the cap is more than the disk can
+// hold. An API caller is told only RefusalCapOverDisk for it, never the
+// detailed text.
+var ErrCapOverDisk = errors.New("storage cap is more than the disk can hold")
+
+// RefusalCapOverDisk is the fixed wording for ErrCapOverDisk.
+const RefusalCapOverDisk = "storage.max_bytes is more than this disk can hold"
+
+// capRefusal is a CheckCap refusal: the detailed text for the local CLI, and
+// ErrCapOverDisk for errors.Is.
+type capRefusal struct{ detail string }
+
+func (e *capRefusal) Error() string        { return e.detail }
+func (e *capRefusal) Is(target error) bool { return target == ErrCapOverDisk }
+
+func settingsWriteCheck(keys []string, effective any) error {
 	storageTouched := false
 	capTouched := false
 	for _, key := range keys {
