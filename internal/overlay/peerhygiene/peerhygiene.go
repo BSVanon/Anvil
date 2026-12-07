@@ -1,10 +1,9 @@
 // Package peerhygiene keeps the node from repeatedly hammering dead overlay
 // peers. The canonical SLAP/SHIP discovery returns whatever is advertised on the
-// shared trackers — including stale junk (dead ngrok tunnels, 404ing railway
-// apps, hosts serving the wrong TLS cert). Without hygiene the node re-queries
-// every one of them on every GASP sync and lookup resolution, burning time and
-// flooding logs ("Error querying host ...") — exactly the federation thrash the
-// DEX reported alongside the submit-500.
+// shared trackers — including stale entries (dead tunnels, hosts answering 404,
+// hosts serving the wrong TLS cert). Without hygiene the node re-queries every
+// one of them on every GASP sync and lookup resolution, burning time and
+// flooding logs ("Error querying host ...").
 //
 // The fix is a thin wrapper around the go-sdk lookup Facilitator: a host that
 // fails repeatedly is short-circuited (skipped without an HTTP call) for an

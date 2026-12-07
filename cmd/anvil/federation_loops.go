@@ -194,7 +194,7 @@ func wireV3Federation(
 	// peerhygiene.NewResolver mirrors engine.NewLookupResolverWithNetwork
 	// but routes every per-host lookup through a hygiene Facilitator, so
 	// dead SLAP/SHIP peers get skipped/backed-off instead of re-queried on
-	// every GASP sync + lookup resolution (the federation thrash the DEX saw).
+	// every GASP sync + lookup resolution.
 	resolver := peerhygiene.NewResolver(overlayNetworkFromBSV(cfg), slapTrackers, logger)
 	v3Eng.LookupResolver = resolver
 	v3Eng.SHIPTrackers = shipTrackers
