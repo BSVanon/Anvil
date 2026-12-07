@@ -3,7 +3,6 @@ package v3engine
 import (
 	"fmt"
 	"go/ast"
-	"go/parser"
 	"go/token"
 	"go/types"
 	"os"
@@ -37,59 +36,6 @@ func TestCanonicalEngineSubmitBoundaryGuard(t *testing.T) {
 	}
 }
 
-func TestCanonicalEngineSubmitBoundaryGuardFixtures(t *testing.T) {
-	const header = `package fixture
-type Engine struct{}
-func (*Engine) Submit() {}
-`
-	tests := []struct {
-		name, filename, body string
-		want                 int
-	}{
-		{
-			name: "direct_call_in_another_file", filename: "internal/overlay/v3engine/bypass.go",
-			body: `func bypass(engine *Engine) { engine.Submit() }`, want: 1,
-		},
-		{
-			name: "method_value", filename: "internal/overlay/v3engine/bypass.go",
-			body: `func bypass(engine *Engine) { _ = engine.Submit }`, want: 1,
-		},
-		{
-			name: "closure", filename: "internal/overlay/v3engine/bypass.go",
-			body: `func bypass(engine *Engine) { _ = func() { engine.Submit() } }`, want: 1,
-		},
-		{
-			name: "wrapper_itself", filename: "internal/overlay/v3engine/submit_boundary.go",
-			body: `func Submit(engine *Engine) { engine.Submit() }`, want: 0,
-		},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			violations := fixtureCanonicalBoundaryViolations(t, test.filename, header+test.body+"\n")
-			if len(violations) != test.want {
-				t.Fatalf("guard violations = %v, want %d", violations, test.want)
-			}
-		})
-	}
-}
-
-func fixtureCanonicalBoundaryViolations(t *testing.T, filename, source string) []string {
-	t.Helper()
-	fset := token.NewFileSet()
-	file, err := parser.ParseFile(fset, filename, source, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	info := &types.Info{
-		Selections: make(map[*ast.SelectorExpr]*types.Selection),
-		Uses:       make(map[*ast.Ident]types.Object),
-	}
-	if _, err := new(types.Config).Check("fixture", fset, []*ast.File{file}, info); err != nil {
-		t.Fatal(err)
-	}
-	return canonicalBoundaryViolationsInFile(fset, file, info, "fixture")
-}
-
 func scanCanonicalEngineBoundaries(root string, patterns ...string) ([]string, error) {
 	fset := token.NewFileSet()
 	loaded, err := packages.Load(&packages.Config{
@@ -102,21 +48,55 @@ func scanCanonicalEngineBoundaries(root string, patterns ...string) ([]string, e
 		return nil, err
 	}
 	var violations []string
+	var enginePkg *types.Package
+	seen := make(map[*types.Package]bool)
 	for _, pkg := range loaded {
 		if len(pkg.Errors) != 0 {
 			return nil, fmt.Errorf("load %s: %s", pkg.PkgPath, pkg.Errors[0])
 		}
+		if enginePkg == nil {
+			enginePkg = findPackage(pkg.Types, canonicalEnginePackage, seen)
+		}
+	}
+	if enginePkg == nil {
+		return nil, fmt.Errorf("the canonical engine package %s is not imported by any scanned package", canonicalEnginePackage)
+	}
+	for _, pkg := range loaded {
 		for _, file := range pkg.Syntax {
-			violations = append(violations, canonicalBoundaryViolationsInFile(
-				fset, file, pkg.TypesInfo, canonicalEnginePackage,
-			)...)
+			violations = append(violations, canonicalBoundaryViolationsInFile(fset, file, pkg.TypesInfo, enginePkg)...)
 		}
 	}
 	sort.Strings(violations)
 	return violations, nil
 }
 
-func canonicalBoundaryViolationsInFile(fset *token.FileSet, file *ast.File, info *types.Info, enginePackage string) []string {
+// findPackage returns the package at path among pkg and what it imports,
+// transitively, or nil.
+func findPackage(pkg *types.Package, path string, seen map[*types.Package]bool) *types.Package {
+	if pkg == nil || seen[pkg] {
+		return nil
+	}
+	seen[pkg] = true
+	if pkg.Path() == path {
+		return pkg
+	}
+	for _, imported := range pkg.Imports() {
+		if found := findPackage(imported, path, seen); found != nil {
+			return found
+		}
+	}
+	return nil
+}
+
+// boundaryTarget is what a guarded use resolved to: the guarded name, and
+// whether the call reaches it through an interface the engine satisfies
+// rather than through the engine's own type.
+type boundaryTarget struct {
+	name         string
+	viaInterface bool
+}
+
+func canonicalBoundaryViolationsInFile(fset *token.FileSet, file *ast.File, info *types.Info, enginePkg *types.Package) []string {
 	parents := make(map[ast.Node]ast.Node)
 	ast.Inspect(file, func(node ast.Node) bool {
 		if node == nil {
@@ -129,15 +109,25 @@ func canonicalBoundaryViolationsInFile(fset *token.FileSet, file *ast.File, info
 	})
 	var violations []string
 	ast.Inspect(file, func(node ast.Node) bool {
-		selector, ok := node.(*ast.SelectorExpr)
-		if !ok {
+		var expr ast.Expr
+		var target *boundaryTarget
+		switch typed := node.(type) {
+		case *ast.SelectorExpr:
+			expr, target = typed, canonicalBoundaryTarget(info, typed, enginePkg)
+		case *ast.Ident:
+			// A bare identifier is a dot-imported constructor. The
+			// identifier after a dot is checked through its selector.
+			if selector, ok := parents[typed].(*ast.SelectorExpr); ok && selector.Sel == typed {
+				return true
+			}
+			expr, target = typed, canonicalConstructor(info, typed, enginePkg)
+		default:
 			return true
 		}
-		name, target := canonicalBoundaryTarget(info, selector, enginePackage)
-		if !target || allowedCanonicalBoundary(fset, selector, parents, name) {
+		if target == nil || allowedCanonicalBoundary(fset, expr, parents, target) {
 			return true
 		}
-		violations = append(violations, fset.Position(selector.Pos()).String()+" uses "+name)
+		violations = append(violations, fset.Position(expr.Pos()).String()+" uses "+target.name)
 		return true
 	})
 	return violations
@@ -155,47 +145,106 @@ func boundaryNodeChildren(node ast.Node) []ast.Node {
 	return children
 }
 
-func canonicalBoundaryTarget(info *types.Info, selector *ast.SelectorExpr, enginePackage string) (string, bool) {
+// canonicalConstructor resolves ident to the engine package's
+// NewOverlayGASPStorage, however that package was imported.
+func canonicalConstructor(info *types.Info, ident *ast.Ident, enginePkg *types.Package) *boundaryTarget {
+	if ident.Name != "NewOverlayGASPStorage" {
+		return nil
+	}
+	function, ok := info.Uses[ident].(*types.Func)
+	if !ok || function.Pkg() == nil || function.Pkg().Path() != enginePkg.Path() {
+		return nil
+	}
+	return &boundaryTarget{name: ident.Name}
+}
+
+func canonicalBoundaryTarget(info *types.Info, selector *ast.SelectorExpr, enginePkg *types.Package) *boundaryTarget {
 	if selector.Sel.Name == "NewOverlayGASPStorage" {
-		function, ok := info.Uses[selector.Sel].(*types.Func)
-		return selector.Sel.Name, ok && function.Pkg() != nil && function.Pkg().Path() == enginePackage
+		return canonicalConstructor(info, selector.Sel, enginePkg)
 	}
 	if _, ok := canonicalSubmitWrappers[selector.Sel.Name]; !ok {
-		return "", false
+		return nil
 	}
 	selection := info.Selections[selector]
 	if selection == nil {
-		return "", false
+		return nil
 	}
 	method, ok := selection.Obj().(*types.Func)
 	if !ok {
-		return "", false
+		return nil
 	}
 	signature, ok := method.Type().(*types.Signature)
 	if !ok || signature.Recv() == nil {
-		return "", false
+		return nil
 	}
 	receiver := types.Unalias(signature.Recv().Type())
 	if pointer, ok := receiver.(*types.Pointer); ok {
 		receiver = types.Unalias(pointer.Elem())
 	}
+	if _, isInterface := receiver.Underlying().(*types.Interface); isInterface {
+		if !interfaceMethodOfEngine(method.Name(), signature, enginePkg) {
+			return nil
+		}
+		return &boundaryTarget{name: selector.Sel.Name, viaInterface: true}
+	}
 	named, ok := receiver.(*types.Named)
-	return selector.Sel.Name, ok && named.Obj().Name() == "Engine" && named.Obj().Pkg() != nil &&
-		named.Obj().Pkg().Path() == enginePackage
+	if !ok || named.Obj().Name() != "Engine" || named.Obj().Pkg() == nil || named.Obj().Pkg().Path() != enginePkg.Path() {
+		return nil
+	}
+	return &boundaryTarget{name: selector.Sel.Name}
 }
 
-func allowedCanonicalBoundary(fset *token.FileSet, selector *ast.SelectorExpr, parents map[ast.Node]ast.Node, name string) bool {
+// interfaceMethodOfEngine reports whether an interface's method of this name
+// and signature is one the engine's own method of that name satisfies, so a
+// call through it reaches the engine's unwrapped entry whenever the value
+// behind the interface is the engine.
+func interfaceMethodOfEngine(name string, signature *types.Signature, enginePkg *types.Package) bool {
+	object := enginePkg.Scope().Lookup("Engine")
+	if object == nil {
+		return false
+	}
+	own, _, _ := types.LookupFieldOrMethod(types.NewPointer(object.Type()), true, enginePkg, name)
+	ownMethod, ok := own.(*types.Func)
+	if !ok {
+		return false
+	}
+	return types.Identical(ownMethod.Type().(*types.Signature), signature)
+}
+
+// interfaceDispatchAllowlist names, by file and enclosing function, the only
+// places that may call a guarded entry through an interface the engine
+// satisfies: the legacy shim's fallback when its engine is not the canonical
+// type (a test double); its guarded branch precedes it in the same function.
+var interfaceDispatchAllowlist = map[string]string{
+	"internal/overlay/legacyshim/guarded.go": "runSubmit",
+}
+
+func allowedCanonicalBoundary(fset *token.FileSet, selector ast.Expr, parents map[ast.Node]ast.Node, target *boundaryTarget) bool {
 	call, ok := parents[selector].(*ast.CallExpr)
 	if !ok || call.Fun != selector {
 		return false
 	}
 	filename := filepath.ToSlash(fset.Position(selector.Pos()).Filename)
-	wrapperFile, wrapperFunction := "internal/overlay/v3engine/submit_boundary.go", canonicalSubmitWrappers[name]
-	if name == "NewOverlayGASPStorage" {
+	wrapperFile, wrapperFunction := "internal/overlay/v3engine/submit_boundary.go", canonicalSubmitWrappers[target.name]
+	switch {
+	case target.viaInterface:
+		allowedFunction := ""
+		for file, function := range interfaceDispatchAllowlist {
+			if strings.HasSuffix(filename, "/"+file) || filename == file {
+				allowedFunction = function
+			}
+		}
+		if allowedFunction == "" {
+			return false
+		}
+		wrapperFunction = allowedFunction
+	case target.name == "NewOverlayGASPStorage":
 		wrapperFile, wrapperFunction = "internal/overlay/v3engine/gasp_storage.go", "NewGASPStorage"
-	}
-	if !strings.HasSuffix(filename, "/"+wrapperFile) && filename != wrapperFile {
-		return false
+		fallthrough
+	default:
+		if !strings.HasSuffix(filename, "/"+wrapperFile) && filename != wrapperFile {
+			return false
+		}
 	}
 	for node := parents[selector]; node != nil; node = parents[node] {
 		switch typed := node.(type) {

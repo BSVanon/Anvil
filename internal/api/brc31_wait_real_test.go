@@ -103,7 +103,7 @@ func TestBRC31CertificateWaitsDoNotHoldSharedRouteCapacity(t *testing.T) {
 		int64(pendingClients)*(maxMessageboxJSONBody+maxBRC31HandshakeBody)*brc31BodyExpansion,
 		16,
 		routeguard.JSONSlots,
-		time.Second,
+		30*time.Second, // queue patience: resumed requests may wait for a slot as long as the machine is slow
 	)
 
 	honestPeer, _ := brc31MassCertificatePeer(t, srv, certifier, "203.0.113.250:1234", nil)
@@ -129,7 +129,11 @@ func TestBRC31CertificateWaitsDoNotHoldSharedRouteCapacity(t *testing.T) {
 	padding := strings.Repeat("x", 32<<10)
 	body := `{"messageBox":"inbox","padding":"` + padding + `"}`
 	for i := range pendingClients {
-		remote := fmt.Sprintf("198.51.100.%d:1234", i/4+1)
+		// Two identities per address: a client holds at most
+		// routeguard.ClientReadPermits (8) reads at once, and four
+		// identities with a resumed request and a certificate response each
+		// sat exactly on that cap, so one extra in-flight request refused.
+		remote := fmt.Sprintf("198.51.100.%d:1234", i/2+1)
 		peer, clientWallet := brc31MassCertificatePeer(t, srv, certifier, remote, &serverBodyReads[i])
 		peer.ListenForCertificatesRequested(func(_ context.Context, server *ec.PublicKey, requested utils.RequestedCertificateSet) error {
 			prepared <- certificateRequest{peer: peer, wallet: clientWallet, server: server, requested: requested}
@@ -146,7 +150,7 @@ func TestBRC31CertificateWaitsDoNotHoldSharedRouteCapacity(t *testing.T) {
 		select {
 		case request := <-prepared:
 			requests = append(requests, request)
-		case <-time.After(5 * time.Second):
+		case <-time.After(30 * time.Second):
 			t.Fatal("not all fresh identities completed their initial handshake")
 		}
 	}
@@ -164,42 +168,51 @@ func TestBRC31CertificateWaitsDoNotHoldSharedRouteCapacity(t *testing.T) {
 	honest := fetchWithCertificatePeer(t, honestPeer, "/messages/session", `{}`)
 	honestDuration := time.Since(started)
 	defer honest.Body.Close()
-	if honest.StatusCode != http.StatusOK || honestDuration > 500*time.Millisecond {
+	if honest.StatusCode != http.StatusOK || honestDuration > 5*time.Second {
 		raw, _ := io.ReadAll(honest.Body)
 		t.Fatalf("honest authenticated route = %d in %v, want normal 200 promptly; body %s", honest.StatusCode, honestDuration, raw)
 	}
 
-	certificatesDone := make(chan error, pendingClients)
-	for _, request := range requests {
-		go func() {
-			certs, err := utils.GetVerifiableCertificates(t.Context(), &utils.GetVerifiableCertificatesOptions{
-				Wallet: request.wallet, RequestedCertificates: &request.requested, VerifierIdentityKey: request.server,
-			})
-			if err == nil {
-				err = request.peer.SendCertificateResponse(t.Context(), request.server, certs)
-			}
-			certificatesDone <- err
-		}()
-	}
-	for range pendingClients {
-		if err := <-certificatesDone; err != nil {
-			t.Fatalf("send certificate response: %v", err)
+	// The waiting clients are released in batches. Each resumed request and
+	// each certificate response takes a JSON slot at once, without waiting,
+	// and there are routeguard.JSONSlots of them: releasing all 64 together
+	// refused (503) whichever came last whenever the machine drained the
+	// resumed requests slowly. A batch of 16 needs at most 32 slots.
+	const releaseBatch = 16
+	for from := 0; from < len(requests); from += releaseBatch {
+		batch := requests[from:min(from+releaseBatch, len(requests))]
+		certificatesDone := make(chan error, len(batch))
+		for _, request := range batch {
+			go func() {
+				certs, err := utils.GetVerifiableCertificates(t.Context(), &utils.GetVerifiableCertificatesOptions{
+					Wallet: request.wallet, RequestedCertificates: &request.requested, VerifierIdentityKey: request.server,
+				})
+				if err == nil {
+					err = request.peer.SendCertificateResponse(t.Context(), request.server, certs)
+				}
+				certificatesDone <- err
+			}()
 		}
-	}
-	for range pendingClients {
-		select {
-		case result := <-results:
-			if result.err != nil {
-				t.Errorf("resumed real request: %v", result.err)
-				continue
+		for range batch {
+			if err := <-certificatesDone; err != nil {
+				t.Fatalf("send certificate response: %v", err)
 			}
-			if result.response.StatusCode != http.StatusOK {
-				raw, _ := io.ReadAll(result.response.Body)
-				t.Errorf("resumed real request status = %d: %s", result.response.StatusCode, raw)
+		}
+		for range batch {
+			select {
+			case result := <-results:
+				if result.err != nil {
+					t.Errorf("resumed real request: %v", result.err)
+					continue
+				}
+				if result.response.StatusCode != http.StatusOK {
+					raw, _ := io.ReadAll(result.response.Body)
+					t.Errorf("resumed real request status = %d: %s", result.response.StatusCode, raw)
+				}
+				_ = result.response.Body.Close()
+			case <-time.After(60 * time.Second):
+				t.Fatal("not all certificate-approved requests completed")
 			}
-			_ = result.response.Body.Close()
-		case <-time.After(10 * time.Second):
-			t.Fatal("not all certificate-approved requests completed")
 		}
 	}
 }

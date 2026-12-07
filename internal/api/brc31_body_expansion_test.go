@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -12,6 +13,9 @@ import (
 	"github.com/BSVanon/Anvil/internal/txsource"
 	authhttp "github.com/bsv-blockchain/go-sdk/auth/clients/authhttp"
 )
+
+// brc31BodyExpansionChild marks the fresh process that takes the measurement.
+const brc31BodyExpansionChild = "ANVIL_BRC31_BODY_EXPANSION_CHILD"
 
 type brc31MeasureTransport struct {
 	handler  http.Handler
@@ -60,7 +64,26 @@ func (t brc31MeasureTransport) RoundTrip(request *http.Request) (*http.Response,
 // multiplier. Stray allocation elsewhere in the process can only add to a
 // sample, so the smallest of up to three samples is the measurement; the
 // copies themselves are deterministic.
+//
+// The measurement is process-wide heap, so the test runs it in a fresh
+// process of this test binary where nothing else allocates: tests running
+// beside it in the whole suite add to the heap and made a correct multiplier
+// read one too high.
 func TestBRC31BodyExpansionMeasurement(t *testing.T) {
+	if os.Getenv(brc31BodyExpansionChild) != "1" {
+		exe, err := os.Executable()
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command(exe, "-test.run=^TestBRC31BodyExpansionMeasurement$", "-test.v", "-test.count=1")
+		cmd.Env = append(os.Environ(), brc31BodyExpansionChild+"=1")
+		out, err := cmd.CombinedOutput()
+		t.Logf("fresh process output:\n%s", out)
+		if err != nil {
+			t.Fatalf("measurement in a fresh process failed: %v", err)
+		}
+		return
+	}
 	const bodySize = 8 << 20
 	const samples = 3
 	payload := transactionOfSize(t, bodySize)

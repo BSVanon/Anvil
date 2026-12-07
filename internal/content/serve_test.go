@@ -5,13 +5,17 @@ import (
 	"encoding/hex"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 )
 
 func TestServeRealInscription(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping network test in short mode")
+	// This fetches a real transaction from live external sources, so it
+	// runs only when asked for: a source outage or throttling under suite
+	// load is not a defect in this package.
+	if testing.Short() || os.Getenv("ANVIL_LIVE_NETWORK_TESTS") != "1" {
+		t.Skip("live network test: set ANVIL_LIVE_NETWORK_TESTS=1 to run")
 	}
 
 	s := NewServer("", nil, nil, nil)

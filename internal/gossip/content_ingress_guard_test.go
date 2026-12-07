@@ -74,9 +74,12 @@ var publicContentSinks = []guardSymbol{
 // TestProtectedIngressCannotReachPublicContentSinks builds SSA for every
 // production package, including cmd/anvil wiring. VTA refines a sound CHA
 // graph and follows interface dispatch and function values conservatively.
+// Its sources are the named ingress entries plus every Anvil method that
+// library code calls back into (callbackSources).
 func TestProtectedIngressCannotReachPublicContentSinks(t *testing.T) {
-	graph, functions := loadIngressCallGraph(t)
+	graph, functions, program := loadIngressProgram(t)
 	sources := resolveGuardSymbols(t, functions, protectedIngressSources)
+	sources = append(sources, callbackSources(t, program, functions)...)
 	sinks := resolveGuardSymbols(t, functions, publicContentSinks)
 	sinkSet := make(map[*ssa.Function]bool, len(sinks))
 	for _, sink := range sinks {
@@ -89,7 +92,7 @@ func TestProtectedIngressCannotReachPublicContentSinks(t *testing.T) {
 	}
 }
 
-func loadIngressCallGraph(t *testing.T) (*callgraph.Graph, map[*ssa.Function]bool) {
+func loadIngressProgram(t *testing.T) (*callgraph.Graph, map[*ssa.Function]bool, *ssa.Program) {
 	t.Helper()
 	_, current, _, _ := runtime.Caller(0)
 	root := filepath.Clean(filepath.Join(filepath.Dir(current), "..", ".."))
@@ -113,7 +116,7 @@ func loadIngressCallGraph(t *testing.T) (*callgraph.Graph, map[*ssa.Function]boo
 	for function := range functions {
 		functions[function] = isAnvilFunction(function)
 	}
-	return vta.CallGraph(functions, cha.CallGraph(program)), functions
+	return vta.CallGraph(functions, cha.CallGraph(program)), functions, program
 }
 
 func isAnvilFunction(function *ssa.Function) bool {

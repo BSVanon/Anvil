@@ -236,13 +236,33 @@ func TestPollRateCapHolds(t *testing.T) {
 	if len(times) > 11 {
 		t.Fatalf("%d polls in %v breaks a %v gap", len(times), 10*gap, gap)
 	}
-	for i := 1; i < len(times); i++ {
-		if d := times[i].Sub(times[i-1]); d < gap-5*time.Millisecond {
-			t.Fatalf("polls %d and %d only %v apart, want at least %v", i-1, i, d, gap)
-		}
-	}
+	// The spacing between two polls is checked on the limiter's own
+	// reservations (TestLimiterGrantsAreAGapApart), not on arrival times
+	// here: a request reserved on time can reach the fake server late, and
+	// the next one early, under load.
 	if polls, _ := w.Stats(); polls < int64(len(times))-1 {
 		t.Fatalf("Stats counted %d polls for %d requests", polls, len(times))
+	}
+}
+
+// TestLimiterGrantsAreAGapApart reads each reserved slot off the limiter, so
+// scheduling delay cannot move a grant: a slot is the instant its grant was
+// made plus the gap, and each grant is made at or after the previous slot.
+func TestLimiterGrantsAreAGapApart(t *testing.T) {
+	gap := 10 * time.Millisecond
+	l := &limiter{gap: gap}
+	var prev time.Time
+	for i := 0; i < 6; i++ {
+		if err := l.wait(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		l.mu.Lock()
+		slot := l.next
+		l.mu.Unlock()
+		if i > 0 && slot.Sub(prev) < gap {
+			t.Fatalf("grants %d and %d reserved slots only %v apart, want at least %v", i-1, i, slot.Sub(prev), gap)
+		}
+		prev = slot
 	}
 }
 

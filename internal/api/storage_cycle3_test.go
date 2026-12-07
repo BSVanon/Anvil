@@ -39,7 +39,7 @@ func TestAdvertRetryAdoptsWalletOutputAfterDroppedResult(t *testing.T) {
 	}
 	select {
 	case <-attempted:
-	case <-time.After(2 * time.Second):
+	case <-time.After(10 * time.Second):
 		t.Fatal("retry did not adopt and submit the wallet output")
 	}
 	if calls := f.wallet.createCalls.Load(); calls != 1 {
@@ -50,9 +50,7 @@ func TestAdvertRetryAdoptsWalletOutputAfterDroppedResult(t *testing.T) {
 	}
 	f.wallet.dropCreateResult.Store(false)
 	failSubmit.Store(false)
-	if _, err := f.store.RetryAdvertisements(context.Background(), f.srv.storageInstalled().advertiser); err != nil {
-		t.Fatal(err)
-	}
+	retryAdvertsUntilRecovered(t, f)
 	assertSingleRecoveredAdvert(t, f)
 }
 
@@ -81,7 +79,7 @@ func TestMalformedFinalizedAdvertResultKeepsAndRecoversObject(t *testing.T) {
 	}
 	select {
 	case <-attempted:
-	case <-time.After(2 * time.Second):
+	case <-time.After(10 * time.Second):
 		t.Fatal("retry did not recover the malformed wallet result")
 	}
 	if calls := f.wallet.createCalls.Load(); calls != 1 {
@@ -89,9 +87,7 @@ func TestMalformedFinalizedAdvertResultKeepsAndRecoversObject(t *testing.T) {
 	}
 	f.wallet.malformedCreateResult.Store(false)
 	failSubmit.Store(false)
-	if _, err := f.store.RetryAdvertisements(context.Background(), f.srv.storageInstalled().advertiser); err != nil {
-		t.Fatal(err)
-	}
+	retryAdvertsUntilRecovered(t, f)
 	assertSingleRecoveredAdvert(t, f)
 }
 
@@ -153,7 +149,7 @@ func TestAdvertRetryBacksOffAndStopsOnClose(t *testing.T) {
 	for i := 0; i < 2; i++ {
 		select {
 		case <-attempted:
-		case <-time.After(2 * time.Second):
+		case <-time.After(10 * time.Second):
 			t.Fatalf("submit attempt %d did not arrive", i+1)
 		}
 	}
@@ -231,6 +227,29 @@ func TestUploadExpiryBoundsReservationAndCommittedObject(t *testing.T) {
 	stored, ok, err := f.store.Get(secondURL.Query().Get("objectID"))
 	if err != nil || !ok || stored.Expiry != secondExpiry.Unix() {
 		t.Fatalf("stored expiry = %+v, ok=%v err=%v, want %d", stored, ok, err, secondExpiry.Unix())
+	}
+}
+
+// retryAdvertsUntilRecovered runs the retry pass until the one stored object
+// has its admitted advert, with a deadline. The background retry that the
+// failed PUT woke may hold the advert lock when the explicit pass runs, and
+// that pass then skips the object without an error; the next pass, or the
+// background one finishing, completes it.
+func retryAdvertsUntilRecovered(t *testing.T, f *storageUploadFixture) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if _, err := f.store.RetryAdvertisements(context.Background(), f.srv.storageInstalled().advertiser); err != nil {
+			t.Fatal(err)
+		}
+		objects, _, err := f.store.List("", false, 10)
+		if err == nil && len(objects) == 1 && objects[0].AdvertOutpoint != "" && objects[0].PendingAdvertOutpoint == "" {
+			return
+		}
+		if time.Now().After(deadline) {
+			return // assertSingleRecoveredAdvert reports the state
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
 

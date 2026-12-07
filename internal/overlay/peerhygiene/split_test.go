@@ -327,13 +327,23 @@ func TestCombineWork_CapBoundsParseTime(t *testing.T) {
 		t.Fatalf("outputBEEF: %v", err)
 	}
 	parses := int(MaxAnswerCombineWork / work)
-	start := time.Now()
-	for i := 0; i < parses; i++ {
-		if _, _, _, err := transaction.ParseBeef(beef); err != nil {
-			t.Fatalf("ParseBeef: %v", err)
+	// Scheduler or CPU contention can only add to a sample, so the fastest
+	// of up to five rounds is the measurement of the parsing itself.
+	var elapsed time.Duration
+	for round := 0; round < 5; round++ {
+		start := time.Now()
+		for i := 0; i < parses; i++ {
+			if _, _, _, err := transaction.ParseBeef(beef); err != nil {
+				t.Fatalf("ParseBeef: %v", err)
+			}
+		}
+		if took := time.Since(start); round == 0 || took < elapsed {
+			elapsed = took
+		}
+		if elapsed <= 2*time.Second {
+			break
 		}
 	}
-	elapsed := time.Since(start)
 	t.Logf("%d parses of %d work each (%d in all): %v, %.1f ns per path element",
 		parses, work, uint64(parses)*work, elapsed, float64(elapsed.Nanoseconds())/float64(uint64(parses)*work))
 	if elapsed > 2*time.Second {
