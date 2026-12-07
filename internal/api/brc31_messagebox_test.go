@@ -321,7 +321,11 @@ func TestMessagebox_ListLimits(t *testing.T) {
 				}
 				req.Header.Set("Authorization", "Bearer test-operator-token")
 				req.Header.Set("Content-Type", "application/json")
-				resp, err := http.DefaultClient.Do(req)
+				// A private client: a connection the shared default client
+				// kept idle can be closed by the server between requests (as
+				// when another test's server closes), and a POST is not retried.
+				client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
+				resp, err := client.Do(req)
 				if err != nil {
 					t.Fatal(err)
 				}
