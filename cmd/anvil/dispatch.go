@@ -62,6 +62,9 @@ func dispatch(args []string) bool {
 	case "channels":
 		cmdChannels(args[1:])
 		return true
+	case "brc105":
+		cmdBRC105(args[1:])
+		return true
 	case "ohttp":
 		cmdOHTTP(args[1:])
 		return true

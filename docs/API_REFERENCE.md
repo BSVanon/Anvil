@@ -951,6 +951,26 @@ these routes over loopback with the node's token. `GET /stats` adds a
 `channels` object (counts and scheduler state) for the operator. `anvil doctor`
 and `GET /admin/doctor` carry the `channels.*` rows of the doctor table below.
 
+### BRC-105 recovery records (operator)
+
+Operator-only. A BRC-105 payment the node accepted but has not yet inserted into
+earnings leaves a recovery record; each scan tick retries it. These routes list
+and delete such records. A record is metadata only here: no BEEF, no sealed
+signing tuple and no payer detail is returned.
+
+- `GET /admin/brc105/recovery`: `{"records":[{"id","txid","outputIndex","live","readable"}],"total":N}`.
+  `live` is set while a running request owns the record; `readable` is false for
+  a damaged file, whose `txid` is taken from its name.
+- `DELETE /admin/brc105/recovery/{id}`: deletes one record that will not be
+  inserted; `{"id","deleted":true}`. Deleting gives up the insertion of that
+  payment into earnings. `409 ERR_BRC105_RECOVERY_LIVE` while a running request
+  owns it, `404 ERR_BRC105_RECOVERY_UNKNOWN`, `400 ERR_BRC105_RECOVERY_ID`.
+- Both answer `404 ERR_BRC105_DISABLED` on a node that takes no BRC-105 payment,
+  and answer the CORS preflight like the other admin routes.
+
+`anvil brc105 recovery list [-json]` and `anvil brc105 recovery delete <id>
+[-json]` call these routes over loopback with the node's token.
+
 ### Divergences from the draft, for the draft's reference
 
 - Reissue replay (above): a `reissue` naming the deposit output the channel
