@@ -96,11 +96,22 @@ func syncChosenAdvertisements(ctx context.Context, eng *engine.Engine, adv adver
 	if err := retryPublicationDeliveries(ctx, eng, ledger); err != nil {
 		syncErrors = append(syncErrors, err)
 	}
+	// Reconcile runs every cycle, even while deliveries are pending: it sets
+	// the doctor duplicate count and marks own outputs public.
+	reconcile := func() {
+		if err := reconcilePublicAdvertisementOutputs(provenance.WithIngress(ctx, provenance.IngressPublic), eng.Storage, adv, gate.goodNeighbourStates()...); err != nil {
+			syncErrors = append(syncErrors, err)
+		}
+	}
 	unsubmitted, err := ledger.UnsubmittedCount()
 	if err != nil {
-		return errors.Join(append(syncErrors, err)...)
+		syncErrors = append(syncErrors, err)
+		reconcile()
+		return errors.Join(syncErrors...)
 	}
 	if unsubmitted > 0 {
+		// No new mint or revoke transactions while deliveries are pending.
+		reconcile()
 		return errors.Join(syncErrors...)
 	}
 	transactions, err := chosenAdvertisementTransactions(adv, plan, gate)
@@ -112,9 +123,7 @@ func syncChosenAdvertisements(ctx context.Context, eng *engine.Engine, adv adver
 			syncErrors = append(syncErrors, err)
 		}
 	}
-	if err := reconcilePublicAdvertisementOutputs(provenance.WithIngress(ctx, provenance.IngressPublic), eng.Storage, adv, gate.goodNeighbourStates()...); err != nil {
-		syncErrors = append(syncErrors, err)
-	}
+	reconcile()
 	return errors.Join(syncErrors...)
 }
 
