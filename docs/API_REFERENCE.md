@@ -964,7 +964,9 @@ signing tuple and no payer detail is returned.
 - `DELETE /admin/brc105/recovery/{id}`: deletes one record that will not be
   inserted; `{"id","deleted":true}`. Deleting gives up the insertion of that
   payment into earnings. `409 ERR_BRC105_RECOVERY_LIVE` while a running request
-  owns it, `404 ERR_BRC105_RECOVERY_UNKNOWN`, `400 ERR_BRC105_RECOVERY_ID`.
+  owns it, `404 ERR_BRC105_RECOVERY_UNKNOWN`, `400 ERR_BRC105_RECOVERY_ID`,
+  `500 ERR_BRC105_RECOVERY_DELETE` when the file cannot be removed.
+- The listing answers `500 ERR_BRC105_RECOVERY_LIST` when the records cannot be read.
 - Both answer `404 ERR_BRC105_DISABLED` on a node that takes no BRC-105 payment,
   and answer the CORS preflight like the other admin routes.
 

@@ -13,7 +13,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /mesh/nodes", s.openPublic(s.handleMeshNodes))
 	s.mux.HandleFunc("GET /headers/tip", s.openRead(s.handleHeadersTip))
 	s.mux.HandleFunc("GET /headers/range", s.openRead(s.handleHeadersRange))
-	// Chaintracks-compatible SPV header source for the SendBSV wallet's
+	// Chaintracks-compatible SPV header source for a wallet's
 	// unmodified canonical ChaintracksServiceClient (see handlers_chaintracks.go).
 	// Root-mounted with the {status,value} envelope so the wallet only repoints
 	// its baseURL. Mounted via openPublic (CORS + rate-limit, NO payment/token

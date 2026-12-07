@@ -74,7 +74,7 @@ type KVStoreEntry struct {
 	// selector.
 	Key string `json:"key"`
 	// ProtocolID is the raw UTF-8 protocolID field (canonical field[0]),
-	// e.g. `[1,"sendbsv settings"]`. Stored verbatim so the lookup can
+	// e.g. `[1,"wallet settings"]`. Stored verbatim so the lookup can
 	// match the canonical JSON-stringify comparison.
 	ProtocolID string `json:"protocol_id"`
 	// Controller is the hex-encoded controller identity pubkey

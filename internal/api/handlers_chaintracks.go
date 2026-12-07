@@ -13,7 +13,7 @@ import (
 
 // --- Chaintracks-compatible SPV header source ---
 //
-// The SendBSV wallet's unmodified canonical @bsv/wallet-toolbox-client
+// A wallet's unmodified canonical @bsv/wallet-toolbox-client
 // ChaintracksServiceClient uses exactly two endpoints as its SPV header
 // source. Pointing that client's baseURL at an Anvil node (fronted by a CDN)
 // lets the wallet retire its self-hosted chaintracks worker and verify SPV

@@ -66,8 +66,10 @@ operation; it is not a request syntax.
 | `POST /admin/storage/upload` | `{"fileSize":bytes,"retentionPeriod":minutes,"sha256":"hex"}`; 4 KiB | 200: canonical upload URL answer | 400, 403 `ERR_HASH_BLOCKED`, 404, 500, 503, 507 | `anvil storage put FILE --retention MINUTES` |
 | `POST /admin/storage/delete` | `{"target":"objectID-or-uhrp-url"}`; 4 KiB | 200: `status`, `objectID`; the durable takedown may resume after restart | 400, 404, 500 | `anvil storage delete TARGET` |
 | `GET /admin/storage/blocklist` | — | 200: sorted `hashes` | 404 `ERR_STORAGE_DISABLED` | `anvil storage blocklist` |
-| `POST /admin/storage/blocklist` | `{"sha256":"hex","delete":bool}`; 4 KiB | 200: `status`, `sha256`, count `deleted` | 400, 404, 500 | `anvil storage block HASH [--delete]` |
-| `DELETE /admin/storage/blocklist/{sha256}` | — | 200: `status` | 400, 404 | `anvil storage unblock HASH` |
+| `POST /admin/storage/blocklist` | `{"sha256":"hex","delete":bool}`; 4 KiB | 200: `status`, `sha256`, count `deleted` | 400 `ERR_INVALID_HASH`, 404, 500, 503 `ERR_BLOCKLIST_UNAVAILABLE` while the blocklist file failed to load at boot (fix or remove the file and restart) | `anvil storage block HASH [--delete]` |
+| `DELETE /admin/storage/blocklist/{sha256}` | — | 200: `status` | 400, 404, 500, 503 `ERR_BLOCKLIST_UNAVAILABLE` | `anvil storage unblock HASH` |
+| `GET /admin/brc105/recovery` | — | 200: `records` (each `id`, `txid`, `outputIndex`, `live`, `readable`), `total` | 404 `ERR_BRC105_DISABLED`, 500 `ERR_BRC105_RECOVERY_LIST` | `anvil brc105 recovery list` |
+| `DELETE /admin/brc105/recovery/{id}` | — | 200: `id`, `deleted` | 400 `ERR_BRC105_RECOVERY_ID`, 404 `ERR_BRC105_RECOVERY_UNKNOWN` or `ERR_BRC105_DISABLED`, 409 `ERR_BRC105_RECOVERY_LIVE`, 500 `ERR_BRC105_RECOVERY_DELETE` | `anvil brc105 recovery delete ID` |
 | `POST /admin/storage/pull` | `{"sourceURL":"https://...","sha256":"hex","retentionPeriod":minutes}`; 4 KiB | 200: `status`, `objectID`, `uhrpUrl`, `size` | 400, 403 `ERR_HASH_BLOCKED`, 404, 500, 502, 503, 507 | `anvil storage pull URL --sha256 HASH --retention MINUTES` |
 
 For transaction reads, `limit` is 0 through 1,000 (0 selects 1,000). `after`
