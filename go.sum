@@ -85,8 +85,8 @@ github.com/bsv-blockchain/go-teranode-p2p-client v0.3.5 h1:gTG++JI7HmDWmH3IGqicj
 github.com/bsv-blockchain/go-teranode-p2p-client v0.3.5/go.mod h1:UsMwBxQ6Fu1IsmyFnN9bGjhrxBgusCCsVWTl00wU1BU=
 github.com/bsv-blockchain/go-tx-map v1.5.2 h1:GC/I4VHkt6Jbd81kOnFKiQoBXS/gvNJtAGRtt8dL56k=
 github.com/bsv-blockchain/go-tx-map v1.5.2/go.mod h1:xvZA9R3b0dbCTPiKGI26/R34v3LzmZ+xUnJnXL6kDXo=
-github.com/bsv-blockchain/go-wallet-toolbox v0.192.2 h1:5kEnNOigrawKwglmOouPib/gj7Rr+CCatcSwTge4tPM=
-github.com/bsv-blockchain/go-wallet-toolbox v0.192.2/go.mod h1:NyV6MqfMZxqRACSpgCTBqKHErcIvbI8tTaCCzsczAjg=
+github.com/bsv-blockchain/go-wallet-toolbox v0.192.3 h1:zS5lkMnQzLVLCUoGQ/CRoGvhRNCLvP2Z8Zx8mt5fvGs=
+github.com/bsv-blockchain/go-wallet-toolbox v0.192.3/go.mod h1:cDLeOe6mEWtdtJ2e4b8zZNoGJecvoRQbpbv2JiTmkHo=
 github.com/bsv-blockchain/go-wire v1.5.2 h1:FYtO8Qh2kJjtwoEe0+nkq1fi4mjRwqvsk0IvzIMFjTo=
 github.com/bsv-blockchain/go-wire v1.5.2/go.mod h1:x9jROL6UZKHNpjvThP6CuljZ/XOIJMhSbwG5zCMTKro=
 github.com/bsv-blockchain/teranode v0.16.1 h1:evpuoXZ1PfJAQ60SuY9ltrc0HgkwNihwbIU+W73v9rE=
