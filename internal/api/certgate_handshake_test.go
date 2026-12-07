@@ -22,7 +22,9 @@ import (
 	"github.com/bsv-blockchain/go-sdk/auth/authpayload"
 	"github.com/bsv-blockchain/go-sdk/auth/transports"
 	"github.com/bsv-blockchain/go-sdk/auth/utils"
+	"github.com/bsv-blockchain/go-sdk/chainhash"
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
+	"github.com/bsv-blockchain/go-sdk/transaction"
 	"github.com/bsv-blockchain/go-sdk/wallet"
 	"github.com/bsv-blockchain/go-sdk/wallet/testcertificates"
 )
@@ -104,6 +106,10 @@ func certificateTestServer(t *testing.T) (*Server, wallet.Interface, string) {
 }
 
 func certificateTestServerWithCertificates(t *testing.T, certificateCount int) (*Server, wallet.Interface, string) {
+	return certificateTestServerWithWatcher(t, certificateCount, apiCertWatcher{}, false)
+}
+
+func certificateTestServerWithWatcher(t *testing.T, certificateCount int, watcher certgate.SpendWatcher, revocable bool) (*Server, wallet.Interface, string) {
 	t.Helper()
 	certifier, err := ec.NewPrivateKey()
 	if err != nil {
@@ -125,7 +131,10 @@ func certificateTestServerWithCertificates(t *testing.T, certificateCount int) (
 	certificateWallet := wallet.NewTestWallet(t, clientKey)
 	manager := testcertificates.NewManager(t, certificateWallet)
 	for range certificateCount {
-		manager.CertificateForTest().WithType("anvil membership").WithFieldValue("role", "member").IssueWithCertifier(certifier)
+		issued := manager.CertificateForTest().WithType("anvil membership").WithFieldValue("role", "member").IssueWithCertifier(certifier)
+		if revocable {
+			makeCertificateRevocable(t, issued, certifier)
+		}
 	}
 	clientWallet := certificateClientWallet{Interface: baseWallet, certificates: certificateWallet}
 	registrationPath := filepath.Join(t.TempDir(), "gateway-registrations.conf")
@@ -138,7 +147,7 @@ func certificateTestServerWithCertificates(t *testing.T, certificateCount int) (
 			RevocationCheck:  "strict",
 			Recheck:          time.Hour,
 			Wallet:           nodeWallet,
-			Watcher:          apiCertWatcher{},
+			Watcher:          watcher,
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -307,4 +316,25 @@ func TestPipelinedCertificateClientSucceedsWithinWait(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("pipelined request did not resume after certificate approval")
 	}
+}
+
+// makeCertificateRevocable gives an issued test certificate a real revocation
+// outpoint, which the test manager leaves at the unrevocable sentinel, and
+// signs it again so the gate checks its revocation through the watcher.
+func makeCertificateRevocable(t *testing.T, issued testcertificates.IssuedCertificate, certifier *ec.PrivateKey) {
+	t.Helper()
+	certifierWallet, err := wallet.NewCompletedProtoWallet(certifier)
+	if err != nil {
+		t.Fatal(err)
+	}
+	issued.MasterCert.Certificate.RevocationOutpoint = &transaction.Outpoint{Txid: chainhash.Hash{1}, Index: 0}
+	issued.MasterCert.Certificate.Signature = nil
+	if err := issued.MasterCert.Certificate.Sign(t.Context(), certifierWallet); err != nil {
+		t.Fatal(err)
+	}
+	walletCert, err := issued.MasterCert.Certificate.ToWalletCertificate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	*issued.WalletCert = *walletCert
 }

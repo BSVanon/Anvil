@@ -52,7 +52,7 @@ func (s *Server) optionalPaidBRC31(next http.HandlerFunc) http.HandlerFunc {
 	if s.brc31PaidAuth == nil {
 		return next
 	}
-	authed := s.brc31PaidAuth.HTTPHandler(http.HandlerFunc(next))
+	authed := brc31FixedAuthFailure(s.brc31PaidAuth, http.HandlerFunc(next))
 	bounded := s.boundBRC31Body(nil, authed)
 	if s.paymentGate == nil || s.paymentGate.brc105 == nil {
 		return bounded.ServeHTTP

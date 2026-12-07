@@ -49,7 +49,11 @@ omitted.
 
 Point-to-point messaging between compressed secp256k1 identities. BRC-31
 mutual authentication is preferred and scopes callers to their own identity;
-the operator token remains a broad, node-scoped fallback.
+the operator token remains a broad, node-scoped fallback. A BRC-31 message
+that fails authentication for a reason the node does not name (a forged or
+unknown nonce, an unsupported auth version, a bad signature) is answered with
+the fixed `401 ERR_AUTH_FAILED`, without an `x-bsv-auth-version` header and
+without the underlying error text.
 
 Certificate admission is optional. `[messaging] require_sender_certificate`
 gates message sends, `[gateway] allow_registration` mounts the gateway
