@@ -29,12 +29,17 @@ func (m *Manager) onDataResponseAfterClassRate(senderPKHex string, senderPK *ec.
 
 	var lastValid *envelope.Envelope
 	offTopic := false
+	storeFault := false // this node's store refused an envelope: stop the page there
 	origin := m.originForPeer(senderPKHex)
 	for _, env := range resp.Envelopes {
 		if m.isClassPeer(senderPKHex) {
 			rawEnvelope, marshalErr := env.Marshal()
 			if marshalErr == nil {
 				disposition, _ := m.onDataAfterClassRate(senderPKHex, rawEnvelope, false)
+				if disposition == dataStoreFault {
+					storeFault = true
+					break
+				}
 				if disposition == dataAccepted {
 					lastValid = env
 				} else if disposition == dataOffTopic {
@@ -60,10 +65,21 @@ func (m *Manager) onDataResponseAfterClassRate(senderPKHex string, senderPK *ec.
 				continue
 			}
 		}
-		lastValid = env
 		effectiveOrigin := origin
 		if m.store != nil {
-			if err := m.store.IngestFrom(env, origin); errors.Is(err, envelope.ErrFutureTimestamp) {
+			err := m.store.IngestFrom(env, origin)
+			if errors.Is(err, envelope.ErrStoreFault) {
+				// Our own fault: this envelope is not taken and the cursor does not
+				// move past it. The next scheduled catch-up asks for it again.
+				m.logger.Warn("catch-up envelope store fault, page stopped", "topic", env.Topic, "error", err)
+				if presenceLocked {
+					m.presenceMu.RUnlock()
+				}
+				storeFault = true
+				break
+			}
+			lastValid = env
+			if errors.Is(err, envelope.ErrFutureTimestamp) {
 				if presenceLocked {
 					m.presenceMu.RUnlock()
 				}
@@ -74,6 +90,8 @@ func (m *Manager) onDataResponseAfterClassRate(senderPKHex string, senderPK *ec.
 					m.store.DeduplicateDurable(env)
 				}
 			}
+		} else {
+			lastValid = env
 		}
 		m.observePeerAdvert(env, effectiveOrigin.Floor)
 		if presenceLocked {
@@ -88,7 +106,7 @@ func (m *Manager) onDataResponseAfterClassRate(senderPKHex string, senderPK *ec.
 		}
 	}
 
-	if resp.HasMore {
+	if resp.HasMore && !storeFault {
 		next := resp.NextCursor
 		if next == nil && lastValid != nil {
 			cursor := envelope.CursorFor(lastValid)

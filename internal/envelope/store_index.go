@@ -197,7 +197,7 @@ func (s *Store) writeDurableLocked(env *Envelope, data []byte, origin Origin) er
 		old, _ = UnmarshalEnvelope(prior)
 		oldOrigin = s.durableOrigin(primary, prior)
 	} else if !errors.Is(err, leveldb.ErrNotFound) {
-		return err
+		return storeFault("read durable envelope", err)
 	}
 	// Durable keys omit timestamps. A late catalog entry with an unchanged
 	// payload therefore collides with the newer entry's primary key and would
@@ -221,6 +221,9 @@ func (s *Store) writeDurableLocked(env *Envelope, data []byte, origin Origin) er
 	if rulePinnable(env) { // heartbeat and private envelopes never wait on pinMu
 		s.pinMu.Lock()
 		defer s.pinMu.Unlock()
+		if testDurablePinStep != nil {
+			testDurablePinStep("read")
+		}
 		duplicate := old != nil && envelopeOrderID(old) == envelopeOrderID(env)
 		var pinErr error
 		nextPin, prevPin, pinErr = s.nextPinLocked(env, duplicate)
@@ -230,9 +233,12 @@ func (s *Store) writeDurableLocked(env *Envelope, data []byte, origin Origin) er
 		if nextPin != nil {
 			batch.Put(rulePinKey(nextPin.Topic), encodePin(nextPin))
 		}
+		if testDurablePinStep != nil {
+			testDurablePinStep("write")
+		}
 	}
 	if err := s.db.Write(batch, nil); err != nil {
-		return err
+		return storeFault("write durable envelope", err)
 	}
 	if nextPin != nil {
 		s.adjustCountLocked(prevPin, nextPin) // pinMu is held whenever a pin was computed
@@ -240,22 +246,6 @@ func (s *Store) writeDurableLocked(env *Envelope, data []byte, origin Origin) er
 	s.replaceDurableSummary(old, env)
 	s.replaceDurableGossipSummary(old, oldOrigin, env, effectiveOrigin)
 	return nil
-}
-
-func (s *Store) deleteDurable(primary []byte, env *Envelope) error {
-	s.durableMu.Lock()
-	defer s.durableMu.Unlock()
-	data, err := s.db.Get(primary, nil)
-	if errors.Is(err, leveldb.ErrNotFound) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	if stored, unmarshalErr := UnmarshalEnvelope(data); unmarshalErr == nil {
-		env = stored
-	}
-	return s.deleteDurableLocked(primary, env)
 }
 
 func (s *Store) deleteDurableLocked(primary []byte, env *Envelope) error {

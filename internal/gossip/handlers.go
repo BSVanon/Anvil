@@ -122,6 +122,9 @@ const (
 	dataRejected dataDisposition = iota
 	dataAccepted
 	dataOffTopic
+	// dataStoreFault: this node's own store refused the envelope. Nothing was
+	// stored, delivered, forwarded or marked seen, and the peer is not charged.
+	dataStoreFault
 )
 
 func (m *Manager) onDataAfterClassRate(senderPK string, raw json.RawMessage, countClass bool) (dataDisposition, error) {
@@ -176,12 +179,26 @@ func (m *Manager) onDataAfterClassRate(senderPK string, raw json.RawMessage, cou
 			return dataRejected, nil
 		}
 	}
-	if classPeer && countClass {
-		m.recordClassAccepted(senderPK)
-	}
 	effectiveOrigin := origin
 	if m.store != nil {
-		if err := m.store.IngestFrom(env, origin); errors.Is(err, envelope.ErrFutureTimestamp) {
+		err := m.store.IngestFrom(env, origin)
+		if errors.Is(err, envelope.ErrStoreFault) {
+			// Our own storage failed, not the peer's envelope: not delivered, not
+			// forwarded, not counted against the peer, and not marked seen, so the
+			// peer's retry or the next catch-up is processed.
+			m.logger.Warn("envelope store fault, envelope not taken", "topic", env.Topic, "error", err)
+			m.seenMu.Lock()
+			delete(m.seen, hash)
+			m.seenMu.Unlock()
+			if presenceLocked {
+				m.presenceMu.RUnlock()
+			}
+			return dataStoreFault, nil
+		}
+		if classPeer && countClass {
+			m.recordClassAccepted(senderPK)
+		}
+		if errors.Is(err, envelope.ErrFutureTimestamp) {
 			// Dated past the allowed skew: dropped like any other refused
 			// envelope, so it is neither delivered nor forwarded.
 			m.logger.Debug("envelope dated in the future dropped", "peer", truncate(senderPK), "topic", env.Topic)
@@ -198,6 +215,8 @@ func (m *Manager) onDataAfterClassRate(senderPK string, raw json.RawMessage, cou
 				m.store.DeduplicateDurable(env)
 			}
 		}
+	} else if classPeer && countClass {
+		m.recordClassAccepted(senderPK)
 	}
 	m.observePeerAdvert(env, effectiveOrigin.Floor)
 

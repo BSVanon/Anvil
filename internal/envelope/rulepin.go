@@ -118,11 +118,6 @@ func (s *Store) readRulePin(topic string) (*RulePin, error) {
 	return pin, nil
 }
 
-// ErrRulePinUnavailable is returned by ingest when a topic's rule pin could not
-// be read or written (a store fault): the envelope was not stored, and the same
-// envelope may be sent again once the store recovers.
-var ErrRulePinUnavailable = errors.New("topic rule pin unavailable")
-
 // errPinUnreadable marks a stored record that is damaged (not a store fault):
 // no retry fixes it, only an operator clear or set does.
 var errPinUnreadable = errors.New("unreadable rule pin")
@@ -157,7 +152,9 @@ func (s *Store) TopicRule(topic string) *Monetization {
 
 // TopicRuleChecked is TopicRule, but a store read fault is returned, never
 // reported as "no rule" (a retryable fault must not become a different payable
-// answer). A damaged record still reads as no rule, as before.
+// answer). A stored pin that cannot be decoded is also a fault (it wraps
+// ErrRulePinUnavailable): its rule is unknown, so paid reads answer 503 until
+// an operator sets or clears the topic's pin.
 func (s *Store) TopicRuleChecked(topic string) (*Monetization, error) {
 	if topic == "" || topic == rulePinHeartbeatTopic {
 		return nil, nil
@@ -165,7 +162,7 @@ func (s *Store) TopicRuleChecked(topic string) (*Monetization, error) {
 	pin, err := s.readLivePin(topic)
 	if err != nil {
 		if errors.Is(err, errPinUnreadable) {
-			return nil, nil
+			return nil, fmt.Errorf("%w: %v", ErrRulePinUnavailable, err)
 		}
 		return nil, err
 	}
@@ -184,6 +181,14 @@ func (s *Store) TopicRuleSetter(topic string) string {
 		return pin.Signer
 	}
 	return ""
+}
+
+// ruleUpdates reports whether env, already known to be from the pinned signer,
+// is a newer rule than one recorded at curTimestamp: its signed timestamp was
+// not 0 and is not older. Both the ordinary update and the operator handover's
+// second look use it.
+func ruleUpdates(env *Envelope, curTimestamp int64) bool {
+	return !env.zeroTimestamp && env.Timestamp >= curTimestamp
 }
 
 func sameSigner(a, b string) bool { return strings.EqualFold(a, b) }
@@ -281,7 +286,7 @@ func (s *Store) nextPinLocked(env *Envelope, duplicate bool) (next, prev *RulePi
 	if cur.ExpiresAtMs != 0 && (exp == 0 || exp > cur.ExpiresAtMs) { // keep-alive
 		upd.ExpiresAtMs = exp
 	}
-	if !env.zeroTimestamp && env.Timestamp >= cur.Timestamp { // rule update
+	if ruleUpdates(env, cur.Timestamp) { // rule update
 		upd.Monetization, upd.Timestamp = env.Monetization, env.Timestamp
 	}
 	if bytes.Equal(encodePin(&upd), encodePin(cur)) {

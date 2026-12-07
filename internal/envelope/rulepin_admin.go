@@ -1,6 +1,7 @@
 package envelope
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -47,16 +48,20 @@ func (s *Store) SetTopicRuleSigner(topic, signer string) (*RulePin, error) {
 	}
 	// Catch-up, best effort: the pin above is already complete and valid.
 	late, scanErr := s.newestSignerEnvelope(topic, signer)
-	if scanErr != nil || late == nil || late.Timestamp <= pin.Timestamp {
+	if scanErr != nil || late == nil || !ruleUpdates(late, pin.Timestamp) {
 		return pin, nil
 	}
 	s.pinMu.Lock()
 	defer s.pinMu.Unlock()
 	cur, readErr := s.readRulePin(topic)
-	if readErr != nil || cur == nil || !strings.EqualFold(cur.Signer, signer) || late.Timestamp <= cur.Timestamp {
+	if readErr != nil || cur == nil || !strings.EqualFold(cur.Signer, signer) || !ruleUpdates(late, cur.Timestamp) {
 		return pin, nil
 	}
+	before := encodePin(cur)
 	cur.Monetization, cur.Timestamp = late.Monetization, late.Timestamp
+	if bytes.Equal(before, encodePin(cur)) {
+		return cur, nil // the same rule again: nothing to write
+	}
 	if s.putRulePinLocked(cur) != nil {
 		return pin, nil
 	}

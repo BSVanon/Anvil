@@ -539,7 +539,11 @@ Known limits:
   re-applied at boot.
 - If the node cannot read a topic's pin (a store fault), a paid read of that
   topic answers 503 `ERR_TOPIC_RULE_UNAVAILABLE` with `Retry-After`, never the
-  node's own price or a free redacted answer.
+  node's own price or a free redacted answer. A pin that cannot be decoded
+  answers the same 503 until an operator sets or clears the topic's pin.
+- Other storage faults while the node ingests an envelope answer 503
+  `ERR_STORE_UNAVAILABLE` with `Retry-After`; nothing was stored, so the
+  sender can retry. Validation refusals stay 422.
 - On the first v3.9.2 boot, topics claimed under v3.9.1 only by ephemeral
   envelopes stay unclaimed until their app posts again.
 - A publisher that always signs timestamp 0 stays fixed at its first rule.

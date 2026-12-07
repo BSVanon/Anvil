@@ -173,39 +173,6 @@ func (s *Store) storeEphemeral(env *Envelope, origin Origin) error {
 	return nil
 }
 
-// Delete removes an envelope by topic and key from both durable and ephemeral
-// storage. Returns whether anything was deleted.
-func (s *Store) Delete(topic, key string) (bool, error) {
-	if topic == "" || key == "" {
-		return false, fmt.Errorf("topic and key required")
-	}
-
-	deleted := false
-	durableKey := durablePrimaryKey(topic, key)
-	if ok, err := s.db.Has(durableKey, nil); err != nil {
-		return false, fmt.Errorf("check durable envelope: %w", err)
-	} else if ok {
-		data, getErr := s.db.Get(durableKey, nil)
-		if getErr != nil {
-			return false, fmt.Errorf("read durable envelope: %w", getErr)
-		}
-		env, _ := UnmarshalEnvelope(data)
-		if err := s.deleteDurable(durableKey, env); err != nil {
-			return false, fmt.Errorf("delete durable envelope: %w", err)
-		}
-		deleted = true
-	}
-
-	s.mu.Lock()
-	if env, ok := s.ephemeral[key]; ok {
-		s.removeEphemeralLocked(key, env)
-		deleted = true
-	}
-	s.mu.Unlock()
-
-	return deleted, nil
-}
-
 // DeduplicateDurable removes older durable envelopes that share the same
 // topic and publisher pubkey as the given envelope, keeping only the newest.
 // Used for topics like anvil:catalog where one entry per publisher should win.
