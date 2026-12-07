@@ -123,6 +123,12 @@ func (s *Server) handleOHTTPRequest(w http.ResponseWriter, outer *http.Request) 
 		return
 	}
 	plain, responseContext, err := gateway.Decapsulate(raw)
+	// The outer bytes are not needed once decrypted: release the body slot and
+	// heap reservation before the inner request is built or dispatched, so an
+	// inner route reading its own body through the same guard is not starved
+	// by the outer request that carries it.
+	ticket.Close()
+	raw = nil
 	if err != nil {
 		if errors.Is(err, ohttpgateway.ErrUnknownKey) {
 			ohttpRefusedKey.Inc()

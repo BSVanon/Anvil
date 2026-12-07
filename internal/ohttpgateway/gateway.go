@@ -69,6 +69,9 @@ type Gateway struct {
 	current  key
 	previous *key
 	graceEnd time.Time
+	// nextErase is the earliest time a failed erase of the expired previous
+	// key is attempted again, so a failing disk is not written on every request.
+	nextErase time.Time
 
 	limitMu    sync.Mutex
 	limitStart time.Time
@@ -206,8 +209,14 @@ func (g *Gateway) persistLocked() error {
 	return err
 }
 
+// eraseRetryEvery spaces the attempts to erase an expired key after a failure.
+const eraseRetryEvery = time.Minute
+
 func (g *Gateway) dropExpiredPreviousLocked() error {
 	if g.previous == nil || g.now().Before(g.graceEnd) {
+		return nil
+	}
+	if g.now().Before(g.nextErase) {
 		return nil
 	}
 	// The expired key leaves memory only once the erase is on disk, so a
@@ -216,8 +225,10 @@ func (g *Gateway) dropExpiredPreviousLocked() error {
 	g.previous, g.graceEnd = nil, time.Time{}
 	if err := g.persistLocked(); err != nil {
 		g.previous, g.graceEnd = expired, expiredEnd
+		g.nextErase = g.now().Add(eraseRetryEvery)
 		return err
 	}
+	g.nextErase = time.Time{}
 	return nil
 }
 

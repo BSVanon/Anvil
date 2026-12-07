@@ -54,6 +54,16 @@ func TestFailedExpiredKeyEraseIsRetriedAndNeverListedOrUsed(t *testing.T) {
 	if err := os.Rename(keyPath+".saved", keyPath); err != nil {
 		t.Fatal(err)
 	}
+	// Within the minute after the failure no further erase is attempted, even
+	// though the write would now succeed.
+	if _, _, err := gateway.Decapsulate(oldRequest.Marshal()); !errors.Is(err, ErrUnknownKey) {
+		t.Fatalf("call within the minute = %v, want ErrUnknownKey", err)
+	}
+	raw, err = os.ReadFile(keyPath)
+	if err != nil || !strings.Contains(string(raw), "previous") {
+		t.Fatalf("an erase was attempted again within the minute: %s err=%v", raw, err)
+	}
+	now = now.Add(time.Minute)
 	if _, _, err := gateway.Decapsulate(oldRequest.Marshal()); !errors.Is(err, ErrUnknownKey) {
 		t.Fatalf("retry = %v, want ErrUnknownKey", err)
 	}
