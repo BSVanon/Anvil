@@ -145,6 +145,8 @@ var brc31BodyRoutes = map[string]brc31BodyRoute{
 	"GET /admin/channels/{id}":                 brc31JSONRoute(maxBRC31DefaultBody),
 	"POST /admin/channels/{id}/close":          brc31JSONRoute(maxBRC31DefaultBody),
 	"POST /admin/channels/{id}/return":         brc31JSONRoute(maxBRC31DefaultBody),
+	"GET /admin/brc105/recovery":               brc31JSONRoute(maxBRC31DefaultBody),
+	"DELETE /admin/brc105/recovery/{id}":       brc31JSONRoute(maxBRC31DefaultBody),
 	"POST /upload":                             brc31JSONRoute(maxBRC31DefaultBody),
 	"POST /renew":                              brc31JSONRoute(maxBRC31DefaultBody),
 }
