@@ -16,7 +16,6 @@ import (
 
 	"github.com/BSVanon/Anvil/internal/envelope"
 	"github.com/BSVanon/Anvil/internal/gossip"
-	"github.com/BSVanon/Anvil/internal/messaging"
 	"github.com/bsv-blockchain/go-sdk/auth"
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 	sdkwallet "github.com/bsv-blockchain/go-sdk/wallet"
@@ -115,6 +114,7 @@ rate_burst = 50
 	assertCountsOnly(t, g, "/status", "recent_connections")
 	b.stop(t)
 	assertClosedApplicationStateCreated(t, b)
+	assertClosedSideSlashRan(t, g)
 	assertPublicApplicationStateEmpty(t, p)
 }
 
@@ -334,17 +334,11 @@ func assertPublicApplicationStateEmpty(t *testing.T, public *bootNode) {
 		t.Fatalf("public node retained slash state: %+v", warnings)
 	}
 	public.stop(t)
-	messageStore, err := messaging.NewStore(filepath.Join(public.dataDir, "messages"), messaging.Options{TTLSeconds: 3600})
-	if err != nil {
-		t.Fatal(err)
+	if messages, homes := bridgeApplicationCounts(t, public); messages != 0 || homes != 0 {
+		t.Fatalf("public node retained %d relayed messages and %d private-home records", messages, homes)
 	}
-	defer messageStore.Close()
-	if count := messageStore.Count(); count != 0 {
-		t.Fatalf("public node retained %d relayed messages", count)
-	}
-	homes := messaging.NewPrivateHomeStore(messageStore, messaging.PrivateHomeOptions{MaxMembers: 1, MaxTTL: 3600})
-	if count := homes.Count(); count != 0 {
-		t.Fatalf("public node retained %d private-home records", count)
+	if strings.Contains(public.output.String(), "slash warning received") {
+		t.Fatalf("public node handled a closed-side slash warning:\n%s", public.lastLines())
 	}
 	if entries, readErr := os.ReadDir(filepath.Join(public.dataDir, "acme")); readErr == nil && len(entries) != 0 {
 		t.Fatalf("public node retained ACME state: %d files", len(entries))

@@ -125,19 +125,37 @@ func bridgeACMEStateExists(node *bootNode) bool {
 	return err == nil && len(entries) > 0
 }
 
-func assertClosedApplicationStateCreated(t *testing.T, node *bootNode) {
+// bridgeApplicationCounts opens a stopped node's message and private-home
+// stores with identical options, so the closed-side positive control and the
+// public-side emptiness check read state through the same code path.
+func bridgeApplicationCounts(t *testing.T, node *bootNode) (messages, homes int) {
 	t.Helper()
 	messageStore, err := messaging.NewStore(filepath.Join(node.dataDir, "messages"), messaging.Options{TTLSeconds: 3600})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer messageStore.Close()
-	if count := messageStore.Count(); count == 0 {
+	store := messaging.NewPrivateHomeStore(messageStore, messaging.PrivateHomeOptions{MaxMembers: 10, MaxTTL: 3600})
+	return messageStore.Count(), store.Count()
+}
+
+func assertClosedApplicationStateCreated(t *testing.T, node *bootNode) {
+	t.Helper()
+	messages, homes := bridgeApplicationCounts(t, node)
+	if messages == 0 {
 		t.Fatal("closed-side peer received no message; source path did not run")
 	}
-	homes := messaging.NewPrivateHomeStore(messageStore, messaging.PrivateHomeOptions{MaxMembers: 10, MaxTTL: 3600})
-	if count := homes.Count(); count == 0 {
+	if homes == 0 {
 		t.Fatal("closed-side peer received no private-home record; source path did not run")
+	}
+}
+
+// assertClosedSideSlashRan proves a slash warning reached the closed side,
+// so the public node's lack of one is meaningful.
+func assertClosedSideSlashRan(t *testing.T, closed *bootNode) {
+	t.Helper()
+	if !strings.Contains(closed.output.String(), "slash warning received") {
+		t.Fatal("closed-side node never handled the slash warning; source path did not run")
 	}
 }
 
