@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"hash/crc32"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -59,6 +60,9 @@ type brc105PrefixStore struct {
 	path        string
 	file        *os.File
 	syncFile    func() error
+	syncDir     func(dir string) error // fsync of the data directory (a seam for tests)
+	renameFile  func(from, to string) error
+	log         *slog.Logger // set by enableBRC105 before the sweep starts; nil logs nothing
 	now         func() time.Time
 	entries     map[string]brc105PrefixEntry
 	pending     map[string]string
@@ -70,6 +74,12 @@ type brc105PrefixStore struct {
 }
 
 func openBRC105PrefixStore(dataDir string) (*brc105PrefixStore, error) {
+	return openBRC105PrefixStoreWith(dataDir, syncBRC105Directory)
+}
+
+// openBRC105PrefixStoreWith opens the store with a given directory-sync
+// function, which a new journal's creation and every compaction call.
+func openBRC105PrefixStoreWith(dataDir string, syncDir func(string) error) (*brc105PrefixStore, error) {
 	if strings.TrimSpace(dataDir) == "" {
 		return nil, errors.New("BRC-105 requires a data directory")
 	}
@@ -84,6 +94,7 @@ func openBRC105PrefixStore(dataDir string) (*brc105PrefixStore, error) {
 	s := &brc105PrefixStore{
 		path: path, file: f, now: time.Now,
 		entries: make(map[string]brc105PrefixEntry), pending: make(map[string]string),
+		syncDir: syncDir, renameFile: os.Rename,
 	}
 	s.syncFile = func() error { return s.file.Sync() }
 	if err := s.load(); err != nil {
@@ -108,6 +119,11 @@ func (s *brc105PrefixStore) load() error {
 		}
 		if err := s.file.Sync(); err != nil {
 			return err
+		}
+		// The new file's directory entry must reach the disk too, or a power
+		// loss after the first issued challenge could lose the whole journal.
+		if err := s.syncDir(filepath.Dir(s.path)); err != nil {
+			return fmt.Errorf("sync BRC-105 prefix directory: %w", err)
 		}
 		s.fileBytes = int64(len(brc105PrefixHeader))
 		return nil
@@ -322,72 +338,5 @@ func (s *brc105PrefixStore) release(prefix, txid string) error {
 	}
 	entry.used, entry.txid = false, ""
 	s.entries[prefix] = entry
-	return nil
-}
-
-func (s *brc105PrefixStore) compactLocked(now time.Time) error {
-	s.pruneExpired(now)
-	tmp, err := os.CreateTemp(filepath.Dir(s.path), ".payment-prefixes-*")
-	if err != nil {
-		return err
-	}
-	tmpName := tmp.Name()
-	defer func() { _ = os.Remove(tmpName) }()
-	if err := tmp.Chmod(0o600); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if _, err := tmp.WriteString(brc105PrefixHeader); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	for prefix, entry := range s.entries {
-		for _, rec := range []brc105PrefixRecord{{Op: "issue", Prefix: prefix, Expires: entry.expires.UnixNano(), Identity: entry.identity}, {Op: "claim", Prefix: prefix, TxID: entry.txid}} {
-			if rec.Op == "claim" && !entry.used {
-				continue
-			}
-			payload, marshalErr := json.Marshal(rec)
-			if marshalErr != nil {
-				_ = tmp.Close()
-				return marshalErr
-			}
-			if _, err := tmp.WriteString(hex.EncodeToString(crc32Bytes(payload)) + " " + string(payload) + "\n"); err != nil {
-				_ = tmp.Close()
-				return err
-			}
-		}
-	}
-	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if err := s.file.Close(); err != nil {
-		return err
-	}
-	if err := os.Rename(tmpName, s.path); err != nil {
-		return err
-	}
-	dir, dirErr := os.Open(filepath.Dir(s.path))
-	if dirErr == nil {
-		dirErr = dir.Sync()
-		_ = dir.Close()
-	}
-	f, err := os.OpenFile(s.path, os.O_RDWR|os.O_APPEND, 0o600)
-	if err != nil {
-		return err
-	}
-	s.file = f
-	info, err := f.Stat()
-	if err != nil {
-		return err
-	}
-	s.fileBytes = info.Size()
-	s.appends, s.dirty = 0, false
-	if dirErr != nil {
-		return fmt.Errorf("sync BRC-105 prefix directory: %w", dirErr)
-	}
 	return nil
 }

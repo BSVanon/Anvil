@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"os"
@@ -80,7 +81,8 @@ func TestBRC105UnconfirmedSyncRollbackFailsClosed(t *testing.T) {
 func TestBRC105UnavailableStoreRefusesNewChallenge(t *testing.T) {
 	serverKey, _, _ := newKeyWallet(t)
 	base := wallet.NewTestWallet(t, serverKey)
-	node := &brc105ScriptedWallet{Interface: base, settle: func(_ int, _ wallet.InternalizeActionArgs) (*wallet.InternalizeActionResult, error) {
+	hmacs := &brc105HMACCounter{Interface: base}
+	node := &brc105ScriptedWallet{Interface: hmacs, settle: func(_ int, _ wallet.InternalizeActionArgs) (*wallet.InternalizeActionResult, error) {
 		return &wallet.InternalizeActionResult{Accepted: true}, nil
 	}}
 	var runs atomic.Int32
@@ -102,8 +104,8 @@ func TestBRC105UnavailableStoreRefusesNewChallenge(t *testing.T) {
 		t.Fatalf("challenge fetch: %v", err)
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusServiceUnavailable || node.callCount() != 0 || runs.Load() != 0 {
-		t.Fatalf("unavailable challenge: status=%d wallet=%d handler=%d", resp.StatusCode, node.callCount(), runs.Load())
+	if resp.StatusCode != http.StatusServiceUnavailable || node.callCount() != 0 || hmacs.n.Load() != brc105HandshakeHMACs || runs.Load() != 0 {
+		t.Fatalf("unavailable challenge: status=%d wallet internalize=%d hmac=%d handler=%d", resp.StatusCode, node.callCount(), hmacs.n.Load(), runs.Load())
 	}
 }
 
@@ -200,4 +202,20 @@ func TestBRC105ClosedPrefixStoreAlwaysReturnsUnavailable(t *testing.T) {
 	if panics.Load() != 0 {
 		t.Fatalf("closed-store operations panicked %d times", panics.Load())
 	}
+}
+
+// brc105HandshakeHMACs is the one CreateHMAC the BRC-31 handshake makes for its
+// own session nonce; a challenge's payment nonce and identity binding add more.
+const brc105HandshakeHMACs = 1
+
+// brc105HMACCounter counts the wallet's CreateHMAC calls, which bind a
+// challenge's identity before the nonce is recorded.
+type brc105HMACCounter struct {
+	wallet.Interface
+	n atomic.Int32
+}
+
+func (w *brc105HMACCounter) CreateHMAC(ctx context.Context, args wallet.CreateHMACArgs, originator string) (*wallet.CreateHMACResult, error) {
+	w.n.Add(1)
+	return w.Interface.CreateHMAC(ctx, args, originator)
 }

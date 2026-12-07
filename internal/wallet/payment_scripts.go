@@ -284,6 +284,14 @@ func (s *PaymentScriptStore) list(keep func(PaymentScript) bool) ([]PaymentScrip
 // pruneAndCount deletes every record past expiry plus the scan grace that the
 // scanner need not complete (an accepted pending outpoint stays), and counts
 // what is left: issued scripts and checked fixed-address payments apart.
+//
+// Known limit of this rule: a stop of the node between the broadcaster's
+// acceptance of a fixed-address (legacy) payment and MarkPending leaves its
+// record unaccepted, so awaitsScanner is false and the record is pruned at
+// expiry plus the grace (24 hours). A coin of that payment that is mined after
+// the grace is then no longer matched to its record and the scanner routes it
+// to the bond or default pot instead of earnings. That is a wrong pot, not a
+// loss: the sats stay in the node wallet. docs/PAYMENTS.md says so too.
 func (s *PaymentScriptStore) pruneAndCount(now time.Time) (issued, legacy int, err error) {
 	oldest := now.Add(-PaymentScanGrace).Unix()
 	batch := new(leveldb.Batch)

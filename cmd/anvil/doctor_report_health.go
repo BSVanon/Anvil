@@ -86,6 +86,11 @@ func unavailableRegisteredHealth(inputs doctor.Inputs) []doctor.Result {
 	if inputs.WalletConfigured {
 		names = append(names, "wallet")
 	}
+	if inputs.WalletConfigured && inputs.PaymentsConfigured {
+		// The daemon registers brc105_recovery with the node wallet; its
+		// row is not applicable without a priced route.
+		names = append(names, "brc105_recovery")
+	}
 	if inputs.MempoolConfigured {
 		names = append(names, "mempool_monitor")
 	}

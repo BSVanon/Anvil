@@ -3,6 +3,7 @@ package wallet
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/nodeaction"
@@ -15,6 +16,11 @@ const (
 	nodeActionOriginator = "anvil-node"
 	// nodeActionAbortPage bounds one read of the node's unsigned actions;
 	// nodeActionAbortPages bounds the passes.
+)
+
+// nodeActionAbortPage and nodeActionAbortPages are variables only so a test can
+// reach the page limit with a few rows; nothing else changes them.
+var (
 	nodeActionAbortPage  = 100
 	nodeActionAbortPages = 10
 )
@@ -41,7 +47,8 @@ func (nw *NodeWallet) AbortNodeUnsignedActions(ctx context.Context, minAge time.
 // extraLabels.
 func AbortNodeUnsignedWith(ctx context.Context, provider *storage.Provider, aborter ActionAborter, minAge time.Duration, extraLabels ...string) (int, error) {
 	labels := append([]string{nodeaction.Label}, extraLabels...)
-	return abortUnsigned(ctx, provider, aborter, time.Now().Add(-minAge), labels)
+	res, err := abortUnsigned(ctx, provider, aborter, time.Now().Add(-minAge), labels)
+	return res.aborted, err
 }
 
 // ActionAborter is the part of the toolbox wallet that fails an action by
@@ -56,14 +63,41 @@ type ActionAborter interface {
 // no unsigned action can be signed after a restart, and leaving one would
 // keep its inputs reserved for good. Returns the number aborted.
 func (nw *NodeWallet) AbortAllUnsignedActions(ctx context.Context) (int, error) {
-	return abortUnsigned(ctx, nw.provider, nw.inner, time.Now().Add(time.Hour), nil)
+	return abortAllUnsignedWith(ctx, nw.provider, nw.inner, nw.logger)
+}
+
+// abortAllUnsignedWith is the startup abort over a given provider and aborter.
+// When it stops before every unsigned action is aborted (at the page limit, or
+// at a row it cannot abort) it warns with the counts only, no reference or key.
+func abortAllUnsignedWith(ctx context.Context, provider *storage.Provider, aborter ActionAborter, logger *slog.Logger) (int, error) {
+	res, err := abortUnsigned(ctx, provider, aborter, time.Now().Add(time.Hour), nil)
+	if logger != nil {
+		switch {
+		case err != nil:
+			logger.Warn("the startup abort of unsigned wallet actions stopped at a row it could not abort",
+				"aborted", res.aborted, "left", res.left)
+		case res.limited:
+			logger.Warn("the startup abort of unsigned wallet actions stopped at its page limit; more may remain",
+				"aborted", res.aborted, "left", res.left)
+		}
+	}
+	return res.aborted, err
+}
+
+// abortResult counts one abortUnsigned run: left is the rows seen and not
+// aborted (a row it must keep, or the rest of the page when it stopped), and
+// limited is set when it ended at the page limit with a full last page.
+type abortResult struct {
+	aborted, left int
+	limited       bool
 }
 
 // abortUnsigned aborts the unsigned actions carrying every label in labels
 // (any, when none) that were created before cutoff. A row it leaves stays in
 // the unsigned set, so the offset advances past it.
-func abortUnsigned(ctx context.Context, provider *storage.Provider, aborter ActionAborter, cutoff time.Time, labels []string) (int, error) {
+func abortUnsigned(ctx context.Context, provider *storage.Provider, aborter ActionAborter, cutoff time.Time, labels []string) (abortResult, error) {
 	aborted, left := 0, 0
+	res := func() abortResult { return abortResult{aborted: aborted, left: left} }
 	for pass := 0; pass < nodeActionAbortPages; pass++ {
 		query := provider.TransactionEntity().Read().Status().Equals(wdk.TxStatusUnsigned)
 		if len(labels) > 0 {
@@ -71,25 +105,29 @@ func abortUnsigned(ctx context.Context, provider *storage.Provider, aborter Acti
 		}
 		rows, err := query.Paged(nodeActionAbortPage, left, false).Find(ctx)
 		if err != nil {
-			return aborted, fmt.Errorf("list unsigned actions: %w", err)
+			return res(), fmt.Errorf("list unsigned actions: %w", err)
 		}
-		for _, row := range rows {
+		for i, row := range rows {
 			if row == nil || row.Reference == "" || !row.CreatedAt.Before(cutoff) {
 				left++
 				continue
 			}
 			result, err := aborter.AbortAction(ctx, sdk.AbortActionArgs{Reference: []byte(row.Reference)}, nodeActionOriginator)
 			if err != nil {
-				return aborted, fmt.Errorf("abort an unsigned action: %w", err)
+				left += len(rows) - i
+				return res(), fmt.Errorf("abort an unsigned action: %w", err)
 			}
 			if result == nil || !result.Aborted {
-				return aborted, fmt.Errorf("abort an unsigned action: not aborted")
+				left += len(rows) - i
+				return res(), fmt.Errorf("abort an unsigned action: not aborted")
 			}
 			aborted++
 		}
 		if len(rows) < nodeActionAbortPage {
-			return aborted, nil
+			return res(), nil
 		}
 	}
-	return aborted, nil
+	out := res()
+	out.limited = true
+	return out, nil
 }

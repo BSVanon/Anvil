@@ -46,6 +46,8 @@ func (s *Server) registerAdminRoutes(register routeRegistrar) {
 	register("GET /admin/channels/{id}", http.HandlerFunc(s.handleAdminChannel))
 	register("POST /admin/channels/{id}/close", http.HandlerFunc(s.handleAdminChannelClose))
 	register("POST /admin/channels/{id}/return", http.HandlerFunc(s.handleAdminChannelReturn))
+	register("GET /admin/brc105/recovery", http.HandlerFunc(s.handleAdminBRC105Recovery))
+	register("DELETE /admin/brc105/recovery/{id}", http.HandlerFunc(s.handleAdminBRC105RecoveryDelete))
 }
 
 func (s *Server) buildAdminMux() *http.ServeMux {

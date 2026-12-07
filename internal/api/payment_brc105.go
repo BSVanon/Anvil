@@ -73,6 +73,9 @@ func (pg *PaymentGate) enableBRC105(nodeWallet wallet.Interface, dataDir string)
 		prefixes: prefixes,
 		recovery: recovery,
 	}
+	prefixes.mu.Lock()
+	prefixes.log = pg.logger
+	prefixes.mu.Unlock()
 	prefixes.startSweep(brc105PrefixSweepEvery)
 	pg.resumeBRC105Payments()
 	return nil
@@ -150,6 +153,11 @@ func (pg *PaymentGate) addBRC105Offer(w http.ResponseWriter, r *http.Request) (b
 	}
 	if pg.issueLimiter != nil && !hasRateAdmission(r, pg.issueLimiter) && !pg.issueLimiter.allowRequestN(r, 1) {
 		return false, nil
+	}
+	// An unavailable journal answers before the middleware mints a nonce or the
+	// wallet binds the identity: nothing is created that could not be recorded.
+	if err := pg.brc105.prefixes.ready(); err != nil {
+		return false, err
 	}
 	capture := newBRC105ResponseCapture()
 	pg.brc105.factory.HTTPHandler(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
