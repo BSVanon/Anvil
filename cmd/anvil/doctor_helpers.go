@@ -261,7 +261,7 @@ func doctorCheckLatest() string {
 }
 
 func meshSeedToAPI(seed string) string {
-	// wss://anvil.sendbsv.com/mesh → https://anvil.sendbsv.com
+	// wss://node.example.com/mesh → https://node.example.com
 	// ws://127.0.0.1:8333 → http://127.0.0.1:9333
 	s := strings.Replace(seed, "wss://", "https://", 1)
 	s = strings.Replace(s, "ws://", "http://", 1)

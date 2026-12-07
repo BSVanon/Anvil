@@ -211,7 +211,7 @@ func validateGatewaySitesOverlap(cfg *Config) error {
 }
 
 // urlHost extracts the hostname from a URL string such as
-// "https://anvil.sendbsv.com", or "" if raw is empty or unparseable.
+// "https://node.example.com", or "" if raw is empty or unparseable.
 func urlHost(raw string) string {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
