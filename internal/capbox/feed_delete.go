@@ -69,6 +69,11 @@ func (s *Store) DeleteFeed(owner, id string) error {
 
 // finishDelete is step 2. Callers hold the owner lock.
 func (s *Store) finishDelete(id string) error {
+	if s.testFinishDeleteError != nil {
+		if err := s.testFinishDeleteError(id); err != nil {
+			return err
+		}
+	}
 	for _, prefix := range []string{
 		prefixFeedMember + id + "/", prefixFeedIndex + id + "/", prefixFeedPost + id + "/", prefixHomePostDelete + id + "/",
 	} {
@@ -80,6 +85,7 @@ func (s *Store) finishDelete(id string) error {
 }
 
 // finishInterruptedDeletes completes every delete that stopped after step 1.
+// One that fails does not stop the others; the first error is returned.
 func (s *Store) finishInterruptedDeletes() error {
 	type pending struct{ id, owner string }
 	var todo []pending
@@ -95,12 +101,15 @@ func (s *Store) finishInterruptedDeletes() error {
 	if err != nil {
 		return err
 	}
+	var first error
 	for _, p := range todo {
 		if err := s.finishOne(p.id, p.owner); err != nil {
-			return err
+			if first == nil {
+				first = err
+			}
 		}
 	}
-	return nil
+	return first
 }
 
 func (s *Store) finishOne(id, owner string) error {

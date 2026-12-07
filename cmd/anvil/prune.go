@@ -4,7 +4,6 @@ import (
 	"context"
 	"flag"
 	"fmt"
-	"log"
 	"os"
 	"path/filepath"
 
@@ -35,28 +34,28 @@ func cmdPruneAds(args []string) {
 
 	cfg, err := config.Load(*configPath)
 	if err != nil {
-		log.Fatalf("config load: %v", err)
+		fatalf("config load: %v", err)
 	}
 	domain := cfg.Node.PublicURL
 	if domain == "" {
-		log.Fatal("node.public_url is empty in config; nothing of ours to prune")
+		fatalf("%v", "node.public_url is empty in config; nothing of ours to prune")
 	}
 
 	ovDir := filepath.Join(cfg.Node.DataDir, "overlay")
 	dir, err := anviloverlay.NewDirectory(ovDir)
 	if err != nil {
-		log.Fatalf("open overlay directory (is the anvil daemon stopped?): %v", err)
+		fatalf("open overlay directory (is the anvil daemon stopped?): %v", err)
 	}
 	defer dir.Close()
 
 	ctx := context.Background()
 	shipPlan, err := federation.NewSHIPStorage(dir.DB()).PruneDuplicatesByDomain(ctx, domain, *apply)
 	if err != nil {
-		log.Fatalf("prune SHIP: %v", err)
+		fatalf("prune SHIP: %v", err)
 	}
 	slapPlan, err := federation.NewSLAPStorage(dir.DB()).PruneDuplicatesByDomain(ctx, domain, *apply)
 	if err != nil {
-		log.Fatalf("prune SLAP: %v", err)
+		fatalf("prune SLAP: %v", err)
 	}
 
 	mode, verb := "DRY RUN — no changes (re-run with -apply to delete)", "would delete"

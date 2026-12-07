@@ -92,7 +92,7 @@ func (h *RepeatHandler) Handle(ctx context.Context, r slog.Record) error {
 		*bucket = repeatBucket{minute: minute}
 	}
 	bucket.count++
-	suppress := bucket.count > h.limit
+	suppress := bucket.count > h.limit && !isFatal(ctx)
 	if suppress {
 		bucket.suppressed++
 		h.scheduleFlushLocked(now)

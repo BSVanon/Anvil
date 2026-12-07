@@ -1,7 +1,6 @@
 package main
 
 import (
-	"log"
 	"math"
 	"strings"
 
@@ -23,7 +22,7 @@ func (rt *nodeRuntime) openStorage() (*storage.Store, storage.Options) {
 	}
 	store, err := storage.Open(opts)
 	if err != nil {
-		log.Fatalf("storage: %v", err)
+		fatalf("storage: %v", err)
 	}
 	rt.addCleanup(func() { _ = store.Close() })
 	return store, opts

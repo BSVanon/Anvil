@@ -8,7 +8,9 @@ func main() {
 	if dispatch(os.Args[1:]) {
 		return
 	}
-	if code := runNode(); code != 0 {
+	code := runNode()
+	flushEngineLog()
+	if code != 0 {
 		os.Exit(code)
 	}
 }

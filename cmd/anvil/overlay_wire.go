@@ -59,12 +59,12 @@ func (rt *nodeRuntime) wireOverlay() {
 		_, overlayStatErr := os.Stat(ovDir)
 		overlayExisted := overlayStatErr == nil
 		if overlayStatErr != nil && !os.IsNotExist(overlayStatErr) {
-			log.Fatalf("inspect overlay directory: %v", overlayStatErr)
+			fatalf("inspect overlay directory: %v", overlayStatErr)
 		}
 		var err error
 		overlayDir, err = anviloverlay.NewDirectory(ovDir)
 		if err != nil {
-			log.Fatalf("overlay directory: %v", err)
+			fatalf("overlay directory: %v", err)
 		}
 		rt.addCleanup(func() { _ = overlayDir.Close() })
 		log.Printf("overlay directory opened (topics=%v)", cfg.Overlay.Topics)
@@ -86,7 +86,7 @@ func (rt *nodeRuntime) wireOverlay() {
 		// nodes are skipped via the count-based comparison.
 		closedOverlay := len(sanitizeNamedPeers(cfg.Overlay.NamedPeers)) > 0
 		if err := autoMigrateLegacyOverlayKeys(overlayDir.DB(), logger, closedOverlay, migrationStarted); err != nil {
-			log.Fatalf("auto-migrate legacy overlay data: %v", err)
+			fatalf("auto-migrate legacy overlay data: %v", err)
 		}
 
 		// Wire the v3 canonical engine and legacy compatibility
@@ -106,13 +106,13 @@ func (rt *nodeRuntime) wireOverlay() {
 			logger.Info("overlay GASP node-size backfill progress", "beef_records", processed)
 		})
 		if err != nil {
-			log.Fatalf("backfill overlay GASP node sizes: %v", err)
+			fatalf("backfill overlay GASP node sizes: %v", err)
 		}
 		if skippedNodeSizes > 0 {
 			logger.Warn("overlay GASP node-size backfill skipped unreadable records", "skipped_records", skippedNodeSizes)
 		}
 		if err := anvilStore.InitializeProvenance(context.Background(), closedOverlay); err != nil {
-			log.Fatalf("initialize overlay provenance: %v", err)
+			fatalf("initialize overlay provenance: %v", err)
 		}
 		migrationSkipped, activationSkipped := anvilStore.ProvenanceSkippedRecords()
 		if migrationSkipped > 0 || activationSkipped > 0 {
@@ -123,7 +123,7 @@ func (rt *nodeRuntime) wireOverlay() {
 			DB: overlayDir.DB(), TopicMaxBytes: cfg.Overlay.TopicMaxBytes, Logger: logger,
 		})
 		if err != nil {
-			log.Fatalf("seed declared topic migration: %v", err)
+			fatalf("seed declared topic migration: %v", err)
 		}
 		seedRefused = seedResult.Refused
 		shipStore = federation.NewSHIPStorage(overlayDir.DB())
@@ -168,7 +168,7 @@ func (rt *nodeRuntime) wireOverlay() {
 			Broadcaster: txrelay.NewSDKBroadcaster(broadcaster),
 		})
 		if err != nil {
-			log.Fatalf("v3 canonical engine: %v", err)
+			fatalf("v3 canonical engine: %v", err)
 		}
 		health.Default.SetDeclaredQuotaSource(func() []health.TopicQuota {
 			managers := make([]string, 0, len(declaredLoaded))

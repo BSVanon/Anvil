@@ -36,7 +36,7 @@ func (rt *nodeRuntime) wireHeader() {
 
 	cfg, err := config.Load(*configPath)
 	if err != nil {
-		log.Fatalf("config: %v", err)
+		fatalf("config: %v", err)
 	}
 	mustConfigureNetwork(cfg) // before the first outbound dial
 	rt.configPath = *configPath
@@ -72,7 +72,7 @@ func (rt *nodeRuntime) wireHeader() {
 	headerDir := filepath.Join(cfg.Node.DataDir, "headers")
 	headerStore, err := headers.NewStore(headerDir)
 	if err != nil {
-		log.Fatalf("header store: %v", err)
+		fatalf("header store: %v", err)
 	}
 	rt.addCleanup(func() { _ = headerStore.Close() })
 	log.Printf("header store opened at height %d", headerStore.Tip())

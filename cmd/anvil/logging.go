@@ -21,6 +21,7 @@ func installEngineLog(repeatLimit int) (*slog.Logger, *goodneighbour.RepeatHandl
 	repeats := goodneighbour.NewRepeatHandler(enginelog.Wrap(slog.NewTextHandler(out, nil)), repeatLimit)
 	logger := slog.New(repeats)
 	slog.SetDefault(logger)
+	engineRepeats = repeats
 	log.SetOutput(goodneighbour.NewStandardLogWriter(logger))
 	// The slog handler stamps each line, so the standard logger adds no second timestamp.
 	log.SetFlags(0)

@@ -44,17 +44,17 @@ func cmdOverlayMigrate(args []string) {
 
 	cfg, err := config.Load(*configPath)
 	if err != nil {
-		log.Fatalf("config load: %v", err)
+		fatalf("config load: %v", err)
 	}
 
 	if !cfg.Overlay.Enabled {
-		log.Fatal("overlay.enabled = false in config; nothing to migrate")
+		fatalf("%v", "overlay.enabled = false in config; nothing to migrate")
 	}
 
 	ovDir := filepath.Join(cfg.Node.DataDir, "overlay")
 	dir, err := anviloverlay.NewDirectory(ovDir)
 	if err != nil {
-		log.Fatalf("open overlay directory: %v", err)
+		fatalf("open overlay directory: %v", err)
 	}
 	defer dir.Close()
 
@@ -77,7 +77,7 @@ func cmdOverlayMigrate(args []string) {
 
 	stats, err := storage.Migrate(context.Background(), dir.DB(), opts)
 	if err != nil {
-		log.Fatalf("migrate: %v", err)
+		fatalf("migrate: %v", err)
 	}
 
 	// Summary block — operators may parse stdout for monitoring.

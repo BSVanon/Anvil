@@ -39,7 +39,7 @@ func (rt *nodeRuntime) wireAPI() {
 	spentRoute := newSpentRouteWiring(cfg.Spent, spends, logger)
 	paymentSatoshis, payeeScriptHex, err := wireX402Payment(cfg.API, cfg.Identity.WIF, nodeWallet)
 	if err != nil {
-		log.Fatal(err)
+		fatalf("%v", err)
 	}
 	var p2pTxFetcher *p2p.TxFetcher
 	var p2pBlockFetcher *p2p.BlockTxFetcher
@@ -71,11 +71,11 @@ func (rt *nodeRuntime) wireAPI() {
 	storageStore, storageOptions := rt.openStorage()
 	ohttpGateway, err := rt.openOHTTP()
 	if err != nil {
-		log.Fatalf("OHTTP gateway: %v", err)
+		fatalf("OHTTP gateway: %v", err)
 	}
 	channelService, err := rt.openChannels()
 	if err != nil {
-		log.Fatalf("payment channels: %v", err)
+		fatalf("payment channels: %v", err)
 	}
 	srv := api.NewServer(api.ServerConfig{
 		Traffic:       trafficConfig,
@@ -303,7 +303,7 @@ func (rt *nodeRuntime) wireAPI() {
 		go func() {
 			log.Printf("REST API listening on %s (TLS)", cfg.Node.APIListen)
 			if err := tlsSrv.ListenAndServeTLS(cfg.API.TLSCert, cfg.API.TLSKey); err != nil && err != http.ErrServerClosed {
-				log.Fatalf("api server: %v", err)
+				fatalf("api server: %v", err)
 			}
 		}()
 	} else {
@@ -312,7 +312,7 @@ func (rt *nodeRuntime) wireAPI() {
 		go func() {
 			log.Printf("REST API listening on %s (no TLS — use reverse proxy for production)", cfg.Node.APIListen)
 			if err := apiSrv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-				log.Fatalf("api server: %v", err)
+				fatalf("api server: %v", err)
 			}
 		}()
 	}

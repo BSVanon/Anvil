@@ -111,6 +111,11 @@ func prepareCaptureValue(capture Capture, source CaptureInput, match MemberMatch
 		var err error
 		source.Raw, err = defaultSourceBytes(*capture.Default, capture.Type)
 		if err != nil {
+			// A plain (untyped) decode error would lose the location, so give
+			// it the generic validation failure first.
+			if _, typed := err.(*Error); !typed {
+				err = fail(CodeInvalid, "validation failed")
+			}
 			return ConvertedValue{}, false, atLocation(err, "default")
 		}
 	}

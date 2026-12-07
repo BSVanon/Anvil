@@ -106,9 +106,8 @@ func (s *Store) TrimFeeds() (int, error) {
 	if s.feeds.Load() == nil {
 		return 0, nil
 	}
-	if err := s.finishInterruptedDeletes(); err != nil {
-		return 0, err
-	}
+	// A delete that cannot finish is reported after the age sweep, not instead of it.
+	finishErr := s.finishInterruptedDeletes()
 	iter := s.db.NewIterator(util.BytesPrefix([]byte(prefixBox)), nil)
 	var ids []string
 	for iter.Next() {
@@ -117,7 +116,7 @@ func (s *Store) TrimFeeds() (int, error) {
 	err := iter.Error()
 	iter.Release()
 	if err != nil {
-		return 0, err
+		return 0, errors.Join(finishErr, err)
 	}
 	changed := 0
 	for _, id := range ids {
@@ -127,11 +126,11 @@ func (s *Store) TrimFeeds() (int, error) {
 		}
 		n, err := s.trimFeed(rec.Owner, id)
 		if err != nil {
-			return changed, err
+			return changed, errors.Join(finishErr, err)
 		}
 		changed += n
 	}
-	return changed, nil
+	return changed, finishErr
 }
 
 func (s *Store) trimFeed(owner, id string) (int, error) {

@@ -37,7 +37,7 @@ func (rt *nodeRuntime) openQueues(payeeScriptHex string) *capbox.Store {
 		TollForbiddenScript: payeeScript, TollMaxBindings: c.TollMaxBindings,
 	})
 	if err != nil {
-		log.Fatalf("capability box store: %v", err)
+		fatalf("capability box store: %v", err)
 	}
 	rt.addCleanup(func() { _ = store.Close() })
 	rt.openFeeds(store)

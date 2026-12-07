@@ -17,7 +17,7 @@ func (rt *nodeRuntime) wireStores() {
 	proofDir := filepath.Join(cfg.Node.DataDir, "proofs")
 	proofStore, err := spv.NewProofStore(proofDir)
 	if err != nil {
-		log.Fatalf("proof store: %v", err)
+		fatalf("proof store: %v", err)
 	}
 	rt.addCleanup(func() { _ = proofStore.Close() })
 
@@ -35,7 +35,7 @@ func (rt *nodeRuntime) wireStores() {
 	envDir := filepath.Join(cfg.Node.DataDir, "envelopes")
 	envStore, err := envelope.NewStore(envDir, cfg.Envelopes.MaxEphemeralTTL, cfg.Envelopes.MaxDurableSize, migrationStarted)
 	if err != nil {
-		log.Fatalf("envelope store: %v", err)
+		fatalf("envelope store: %v", err)
 	}
 	rt.addCleanup(func() { _ = envStore.Close() })
 	log.Printf("envelope store opened (max TTL=%ds, max durable=%d bytes)", cfg.Envelopes.MaxEphemeralTTL, cfg.Envelopes.MaxDurableSize)
@@ -69,7 +69,7 @@ func (rt *nodeRuntime) wireStores() {
 		MigrationStarted: migrationStarted,
 	})
 	if err != nil {
-		log.Fatalf("message store: %v", err)
+		fatalf("message store: %v", err)
 	}
 	rt.addCleanup(func() { _ = msgStore.Close() })
 	log.Printf("message store opened (TTL %ds)", cfg.Messaging.TTLSeconds)

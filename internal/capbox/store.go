@@ -70,6 +70,8 @@ type Store struct {
 	// testAfterFeedDeleteMark, when set, runs after a feed delete's first
 	// batch; an error stops the delete there (feed_delete.go).
 	testAfterFeedDeleteMark func() error
+	// testFinishDeleteError, when set, fails the purge of one feed's leftovers.
+	testFinishDeleteError func(feedID string) error
 }
 
 // Open opens (or creates) the store at path.

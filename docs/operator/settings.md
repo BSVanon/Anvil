@@ -225,6 +225,10 @@ the current setting.
 Feeds need `capbox.enabled = true`. With the capability box store off, feeds are
 off whatever `feeds.enabled` says, and the node logs one warning at boot.
 
+With feeds off, the retention sweep does not run either: posts that have passed
+their age stay stored until feeds are turned back on, and the next sweep then
+removes them.
+
 A post is a JSON string, so a client sends ciphertext as base64 or other text.
 The node stores it as sent and never reads it.
 
