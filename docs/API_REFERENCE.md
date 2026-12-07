@@ -683,6 +683,138 @@ burst 40). The public `/stats` traffic block counts accepted sends as
 `queue_sends_accepted`; refused sends (`queue_sends_refused`) are in the
 operator view only. Both are totals with no queue, owner or sender.
 
+## Feeds (v3.9.1+)
+
+A feed has one owner who posts and many members who read. The owner posts
+opaque ciphertext over BRC-31. Each member holds a read secret the owner
+issued. Reading needs no login. Posts are never gossiped or forwarded to a
+mesh peer. The node stores a post as sent and never reads it. Limits and codes
+are in [Settings](operator/settings.md#v391-feed-keys). Feeds need
+`capbox.enabled` and `feeds.enabled`; otherwise the routes answer
+`404 ERR_FEEDS_DISABLED`.
+
+| Endpoint | Method | Auth | Body | Answer |
+|---|---|---|---|---|
+| `/feeds/create` | POST | BRC-31 | `{}` or any of `max_age_seconds`, `max_posts`, `max_bytes` | `{"status","feed":{id,kind,created_at,max_age_seconds,max_posts,max_bytes,suspended,stored_posts,stored_bytes,members}}` |
+| `/feeds/list` | POST | BRC-31 | `{}` | `{"feeds":[...]}` |
+| `/feeds/delete` | POST | BRC-31 | `{"id"}` | `{"deleted":true}` |
+| `/feeds/issue` | POST | BRC-31 | `{"id"}` | `{"member_id","secret"}`; the secret is shown once |
+| `/feeds/revoke` | POST | BRC-31 | `{"id","member_id"}` | `{"revoked":true}` |
+| `/feeds/rotate` | POST | BRC-31 | `{"id","member_id"}` | `{"secret","previous_secret_valid_until"}`; the old secret works until then |
+| `/feeds/members` | POST | BRC-31 | `{"id"}` | `{"members":[...]}`; never a secret |
+| `/feeds/post` | POST | BRC-31 | `{"id","ciphertext"}`; a non-empty UTF-8 string | `{"post":{"id","time"}}` |
+| `/feeds/posts` | POST | BRC-31 | `{"id","since"?,"after"?}` | `{"posts":[{id,time,ciphertext}],"more","next"?}` |
+| `/feeds/unpost` | POST | BRC-31 | `{"id","post_id"}` | `{"deleted":true}` |
+| `/f/{id}` | GET, OPTIONS | read secret | — | as `/feeds/posts` |
+
+The owner is the authenticated identity. The operator token is not accepted,
+so only the owner posts. Create needs the owner's message box to be homed on
+this node (`409 ERR_OWNER_NOT_HOMED` otherwise).
+
+`GET /f/{id}?since=<unix seconds>&after=<post id>` takes the secret in the
+`X-Anvil-Capability` header, never the query string. `since` and `after` set
+the first post returned; the later of the two wins. A malformed value is
+`400 ERR_INVALID_FEED_REQUEST`. A page returns `{"status":"success","posts":[...],"more":bool,"next":"<last post id>"}`.
+When `more` is true, ask again with `after=<next>`.
+
+With `Accept: text/event-stream` the same path is a stream. It sends the
+backlog, then each new post as `id: <post id>` and `data: {"id","time","ciphertext"}`,
+with `: ping` comments between. A client that reconnects with `Last-Event-ID`
+(or `after`) resumes from that post. A revoked secret, a rotation past its
+grace, a suspension or a delete ends a stream within one second.
+
+Every refused read is the same `404 ERR_FEED_REFUSED` with the same body: a
+wrong, missing, revoked or expired secret, an unknown feed, and a suspended
+feed or owner. The route answers the CORS preflight and sends
+`Cache-Control: no-store`.
+
+## Claim pools (v3.9.1+)
+
+A pool is a set of opaque single-use items and an optional reusable fallback.
+The behaviour, the toll use and every code are in
+[Claim pools](operator/claim-pools.md). Routes:
+
+| Endpoint | Method | Auth | Body | Answer |
+|---|---|---|---|---|
+| `/pool/{id}/claim` | POST, OPTIONS | none, or a queue capability in `X-Anvil-Capability` | none | `{"status":"success","item":"<base64>"}` |
+| `/pools/create` | POST | BRC-31 | `{}` | `{"pool":{"id",...}}` |
+| `/pools/publish` | POST | BRC-31 | `{"pool","items":[base64]}` | `{"item_ids":[...]}`; all or none |
+| `/pools/list` | POST | BRC-31 | `{}` or `{"pool"}` | the owner's pools, or one pool with its item IDs; never item content |
+| `/pools/remove` | POST | BRC-31 | `{"pool","item"}` | `{"removed":true}` |
+| `/pools/delete` | POST | BRC-31 | `{"pool"}` | `{"deleted":true}` |
+| `/pools/fallback` | POST | BRC-31 | `{"pool","item"}` or `{"pool","clear":true}` | `{"fallback":bool}` |
+
+A claim with no valid capability, or none left to take, gets the fallback. An
+unknown, suspended or malformed pool gets `404 ERR_POOL_REFUSED`; a pool with
+nothing to give gets `404 ERR_POOL_EMPTY`; too many claims get
+`429 ERR_RATE_LIMITED` with `Retry-After`. Pools are off with the queue store
+(`404 ERR_QUEUES_DISABLED`).
+
+## Owner relay (v3.9.1+)
+
+`POST /relay/q` (BRC-31) posts a body to a public queue on another host so the
+destination sees this node's address, not yours. Any BRC-31 identity the node
+admits may use it (the member-certificate gate and operator suspension apply).
+
+Request body (JSON):
+
+| Field | Meaning |
+|---|---|
+| `to` | `https://<public host>[:port]/q/<id>`, exactly that shape |
+| `contentType` | media type for the destination request |
+| `body` | the body, base64; at most `relay.max_body_bytes` decoded |
+| `headers` | pass-through headers: `X-Anvil-Capability`, `X-Bsv-Payment`, `Authorization` with the `PrivateToken` scheme, and `x-bsv-channel-*` names |
+
+After the request parses and is admitted, the answer is always `200` with
+`{"status","contentType","body","headers"}`: the destination's status and
+content type, its body as base64 (at most 64 KiB), and its `x-bsv-payment-*`
+and `x-bsv-channel-*` answer headers. Check the inner `status`, not the outer
+one. The node never pays for you. Refusals before the call, such as
+`ERR_RELAY_DESTINATION_REFUSED`, `ERR_RELAY_HEADER_REFUSED`,
+`ERR_RELAY_BUSY`, `ERR_RELAY_RATE_LIMITED`, `ERR_RELAY_HOST_BUSY` and
+`ERR_RELAY_UNREACHABLE`, use the statuses in
+[Settings](operator/settings.md#v391-owner-relay-keys). After a free hourly
+allowance is spent, the route offers BRC-105 payment for `relay.price_sats`
+(`402 ERR_PAYMENT_REQUIRED`), and the paid attempt is not refunded if the
+destination fails.
+
+## Web push devices (v3.9.1+)
+
+An owner registers a browser push subscription so a message-box arrival, or a
+send to one of the owner's queues, wakes the device with an empty push. All
+three routes are BRC-31 only. See [Settings](operator/settings.md#v391-push-keys)
+for the keys and every code.
+
+| Endpoint | Method | Body | Answer |
+|---|---|---|---|
+| `/registerDevice` | POST | `{"deviceId","platform":"web","subscription":{"endpoint","keys":{"p256dh","auth"}},` one of `"messageBox"` or `"queue"`, optional `"vapid":{"privateKey","publicKey"}}` | `{"status":"success","deviceId","message":"Device registered."}` |
+| `/unregisterDevice` | POST | `{"deviceId"}` | `{"status":"success","deviceId","message":"Device unregistered."}` |
+| `/devices` | GET | none | `{"status":"success","devices":[...]}` |
+
+Any platform other than `web` answers `400 ERR_PLATFORM_UNSUPPORTED`; the node
+holds no FCM credentials. The endpoint must be a public `https` URL. The list
+shows the endpoint's origin only, never the full endpoint or a key. The node's
+VAPID public key is `web_push.vapid_public_key` in `/.well-known/anvil`.
+
+## Oblivious HTTP gateway (v3.9.1+)
+
+| Endpoint | Method | Description |
+|---|---|---|
+| `/.well-known/ohttp-gateway` | GET | The current key configuration, `application/ohttp-keys`, `Cache-Control: no-store` |
+| `/.well-known/ohttp-gateway` | POST | An RFC 9458 request, `Content-Type: message/ohttp-req`; the answer is `message/ohttp-res` |
+| `/.well-known/ohttp-gateway` | OPTIONS | CORS preflight |
+
+The decrypted Binary HTTP request runs through the node's normal routes with
+no client address. It may target only this node, not the gateway itself, and
+may not stream. An inner failure answers inside the encrypted response. An
+unknown key ID answers `422` with the problem type
+`https://iana.org/assignments/http-problem-types#ohttp-key`: fetch the key
+configuration again. The outer codes are in
+[OHTTP gateway](operator/ohttp.md). Off, both methods answer
+`404 ERR_OHTTP_DISABLED`. Operators read the key IDs with `GET /admin/ohttp`
+and rotate with `POST /admin/ohttp/rotate`; no route returns private key
+material.
+
 ## Proof and Content Endpoints
 
 | Endpoint | Method | Auth | Description |
@@ -1117,16 +1249,16 @@ identity listed in `api.operator_keys`.
 
 | Routes | Methods |
 |---|---|
-| `/admin/node`, `/admin/settings`, `/admin/topics`, `/admin/sites`, `/admin/peers`, `/admin/upgrade`, `/admin/doctor`, `/admin/boxes` | GET |
+| `/admin/node`, `/admin/settings`, `/admin/topics`, `/admin/sites`, `/admin/peers`, `/admin/upgrade`, `/admin/doctor`, `/admin/boxes`, `/admin/ohttp`, `/admin/channels`, `/admin/channels/{id}`, `/admin/brc105/recovery` | GET |
 | `/admin/settings` | PATCH |
-| `/admin/restart`, `/admin/sites`, `/admin/peers`, `/admin/tx`, `/admin/boxes/suspend`, `/admin/boxes/resume` | POST |
+| `/admin/restart`, `/admin/sites`, `/admin/peers`, `/admin/tx`, `/admin/boxes/suspend`, `/admin/boxes/resume`, `/admin/wallet/withdraw`, `/admin/ohttp/rotate`, `/admin/channels/{id}/close`, `/admin/channels/{id}/return` | POST |
 | `/admin/topics/{manager}`, `/admin/sites/{entry}`, `/admin/peers`, `/admin/peers/{identity}` | DELETE |
 | `/admin/topics/{manager}` | PUT |
 | `/admin/tx/{txid}` | GET, PUT |
 | `/admin/tx` | GET, POST |
 | `/admin/storage`, `/admin/storage/files`, `/admin/storage/blocklist` | GET |
 | `/admin/storage/upload`, `/admin/storage/delete`, `/admin/storage/blocklist`, `/admin/storage/pull` | POST |
-| `/admin/storage/blocklist/{sha256}` | DELETE |
+| `/admin/storage/blocklist/{sha256}`, `/admin/brc105/recovery/{id}` | DELETE |
 
 See [Admin API](operator/admin-api.md) for authentication, request bodies,
 responses, limits, transaction-folder semantics, and CLI parity.
@@ -1335,6 +1467,23 @@ unchanged.
 | `storage` | Certificate state could not be read or written. |
 | `timeout` | Renewal exceeded its bounded deadline. |
 | `unknown` | An error outside the stable set occurred. |
+
+## Traffic counters on `/stats` (v3.9.1+)
+
+When the node is open and listed and `stats.public_traffic` is on (the
+default), `GET /stats` carries a `traffic` object:
+
+```json
+{"totals": {"messages_delivered": 120}, "last_24h": {"messages_delivered": 9}, "as_of": "2026-12-06T10:00:00Z"}
+```
+
+`totals` and `last_24h` hold family totals up to the end of the last
+completed hour. `as_of` is the start of the current hour, which never shows.
+A closed or unlisted node leaves the block out. It carries no earnings and no
+per-topic, per-identity or per-peer figure. Operators see every family,
+including operator-only ones and earnings, in `GET /admin/node` under
+`traffic`. The families are listed in [Counters](operator/counters.md).
+
 
 ## Other
 

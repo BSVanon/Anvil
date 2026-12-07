@@ -362,8 +362,9 @@ scanner sorts coins into the pots at startup and then every 30 minutes.
 
 ## v3.9.1 owner relay keys
 
-`[relay]` configures the owner relay: `POST /relay/q`, a BRC-31 route for an
-identity whose messagebox is homed on this node. The signed JSON body is
+`[relay]` configures the owner relay: `POST /relay/q`, a BRC-31 route for any
+identity the node admits (the member-certificate gate and operator suspension
+apply; the identity need not be homed here). The signed JSON body is
 `{to, contentType, body, headers}`: `to` is `https://<public host>[:port]/q/<id>`,
 `body` is the base64 of the body to post, and `headers` carries the pass-through
 headers. The destination sees this node's address and not the client's. Those

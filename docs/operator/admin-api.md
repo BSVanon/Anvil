@@ -68,6 +68,13 @@ operation; it is not a request syntax.
 | `GET /admin/storage/blocklist` | — | 200: sorted `hashes` | 404 `ERR_STORAGE_DISABLED` | `anvil storage blocklist` |
 | `POST /admin/storage/blocklist` | `{"sha256":"hex","delete":bool}`; 4 KiB | 200: `status`, `sha256`, count `deleted` | 400 `ERR_INVALID_HASH`, 404, 500, 503 `ERR_BLOCKLIST_UNAVAILABLE` while the blocklist file failed to load at boot (fix or remove the file and restart) | `anvil storage block HASH [--delete]` |
 | `DELETE /admin/storage/blocklist/{sha256}` | — | 200: `status` | 400, 404, 500, 503 `ERR_BLOCKLIST_UNAVAILABLE` | `anvil storage unblock HASH` |
+| `POST /admin/wallet/withdraw` | exactly one of `{"address":"..."}` or `{"public_key":"..."}`; 1 MiB | 200: `txid`, `satoshis`, `fee_satoshis`, `destination`, `source`, and `destination_derivation` for a public-key withdrawal | 400 `withdrawal could not be completed`, 413, 503 `wallet unavailable` | `anvil wallet withdraw -address ADDR` / `-public-key KEY` |
+| `GET /admin/ohttp` | — | 200: `enabled`, `current_key_id`, `previous_key_id`, `grace_end`; key IDs only | — | `anvil ohttp status` |
+| `POST /admin/ohttp/rotate` | ignored, at most 1 MiB | 200: the same document as GET | 404 `ERR_OHTTP_DISABLED`, 500 `ERR_OHTTP_ROTATION_FAILED` | `anvil ohttp rotate` |
+| `GET /admin/channels` | `?after=ID&limit=N` | 200: `channels`, `next`, `total` | 404 `ERR_CHANNELS_DISABLED` | `anvil channels list` |
+| `GET /admin/channels/{id}` | — | 200: one channel's metadata | 404 `unknown-channel` or `ERR_CHANNELS_DISABLED` | `anvil channels show ID` |
+| `POST /admin/channels/{id}/close` | ignored | 200: `channelId`, `txid`, `state` | 404, 409, 503 | `anvil channels close ID` |
+| `POST /admin/channels/{id}/return` | ignored | 200: the channel | 404, 409, 503 | `anvil channels return ID` |
 | `GET /admin/brc105/recovery` | — | 200: `records` (each `id`, `txid`, `outputIndex`, `live`, `readable`), `total` | 404 `ERR_BRC105_DISABLED`, 500 `ERR_BRC105_RECOVERY_LIST` | `anvil brc105 recovery list` |
 | `DELETE /admin/brc105/recovery/{id}` | — | 200: `id`, `deleted` | 400 `ERR_BRC105_RECOVERY_ID`, 404 `ERR_BRC105_RECOVERY_UNKNOWN` or `ERR_BRC105_DISABLED`, 409 `ERR_BRC105_RECOVERY_LIVE`, 500 `ERR_BRC105_RECOVERY_DELETE` | `anvil brc105 recovery delete ID` |
 | `POST /admin/storage/pull` | `{"sourceURL":"https://...","sha256":"hex","retentionPeriod":minutes}`; 4 KiB | 200: `status`, `objectID`, `uhrpUrl`, `size` | 400, 403 `ERR_HASH_BLOCKED`, 404, 500, 502, 503, 507 | `anvil storage pull URL --sha256 HASH --retention MINUTES` |

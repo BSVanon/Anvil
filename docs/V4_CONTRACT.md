@@ -99,7 +99,7 @@ reference. Each is deliberate. A change to one is a change to this contract.
 | Capability queues | None. Message box (BRC-33) names its recipients. | A queue takes sends with no sender identity and stores none. Routes are `/q/{id}` and `/queues/*`. A queue may carry a toll. |
 | Feeds | None. | One owner posts ciphertext. Members read with a per-member secret and no login. Posts are never gossiped. Every refusal reads alike. |
 | Claim pool | None. | Anyone claims one opaque item with no login. A single-use item needs the capability of a live queue of the same owner. |
-| Owner relay | None. | An identity homed on the node sends a signed envelope to a public queue on another host. The destination sees the node's address, not the client's. The node never pays. |
+| Owner relay | None. | An admitted identity sends a signed envelope to a public queue on another host. The destination sees the node's address, not the client's. The node never pays. |
 | Operator suspend | None. | An operator can suspend a box, an owner, a pool or a feed. Stored data stays. Suspension is local to each node. |
 | Payment channels | A draft, `bsv-channel/v1`, not a BRC. | Off by default. The differences from the draft are listed in the [API reference](API_REFERENCE.md#divergences-from-the-draft-for-the-drafts-reference). |
 | Operator delete | The storage reference has no operator takedown. | An operator can delete a stored file, block a content hash, and pull a file by hash from a public HTTPS source. A takedown revokes the file's adverts first. |

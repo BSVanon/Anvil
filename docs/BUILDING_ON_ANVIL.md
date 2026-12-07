@@ -121,8 +121,8 @@ off on that node.
 
 ### The owner relay — want to post to someone else's queue without showing your address → use the relay
 
-- **Build on:** `POST /relay/q` over BRC-31, from an identity homed on the
-  node. The destination sees the node's address.
+- **Build on:** `POST /relay/q` over BRC-31, from any identity the node
+  admits. The destination sees the node's address.
 - **The node does:** forwards the body and the payment and capability
   headers to a public HTTPS queue path, caps size and time, and returns the
   destination's answer inside a 200 envelope. It never pays for you.
