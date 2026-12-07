@@ -17,6 +17,7 @@ import (
 	"github.com/bsv-blockchain/go-sdk/transaction"
 	"github.com/syndtr/goleveldb/leveldb"
 	leveldberrors "github.com/syndtr/goleveldb/leveldb/errors"
+	leveldbstorage "github.com/syndtr/goleveldb/leveldb/storage"
 )
 
 // gaspFailureFailsPage reports whether an item's error says something about
@@ -181,8 +182,12 @@ func isGASPNodeStateFailure(err error) bool {
 			return true
 		}
 	}
+	// Both corruption types, found through wrapping (leveldberrors.IsCorrupted
+	// does not unwrap).
 	var corrupted *leveldberrors.ErrCorrupted
-	return errors.Is(err, leveldb.ErrClosed) || errors.Is(err, leveldb.ErrReadOnly) || errors.As(err, &corrupted)
+	var corruptedFile *leveldbstorage.ErrCorrupted
+	return errors.Is(err, leveldb.ErrClosed) || errors.Is(err, leveldb.ErrReadOnly) ||
+		errors.As(err, &corrupted) || errors.As(err, &corruptedFile)
 }
 
 // nodeStateGASPStorage records, per page, a node-state failure from the

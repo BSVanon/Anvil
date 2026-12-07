@@ -14,7 +14,7 @@ import (
 // dozens of dependencies under each. At about 100 bytes an entry that is under
 // 7 MB. Past the cap an outpoint is simply not recorded, and a request under it
 // keeps the pinned engine's parent graph id (the earlier behaviour).
-const rootGraphCap = 1 << 16
+var rootGraphCap = 1 << 16
 
 // rootGraphRemote makes the dependency requests of the pinned GASP carry the
 // canonical graph id. The pinned engine asks for a dependency with graphID set

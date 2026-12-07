@@ -34,15 +34,22 @@ import (
 // parent's graph id finds nothing held there.
 func submitUnminedChain(t *testing.T, eng *engine.Engine, store *anvilstorage.Storage, depth int, at int64, ingress provenance.Ingress) transaction.Outpoint {
 	t.Helper()
+	return submitUnminedChainOf(t, eng, store, depth, at, ingress, 50_000)
+}
+
+// submitUnminedChainOf is submitUnminedChain with the first output's amount
+// chosen, so two chains differ.
+func submitUnminedChainOf(t *testing.T, eng *engine.Engine, store *anvilstorage.Storage, depth int, at int64, ingress provenance.Ingress, sats uint64) transaction.Outpoint {
+	t.Helper()
 	store.SetClock(func() time.Time { return time.Unix(at, 0) })
 	lock := script.Script{script.OpTRUE}
-	tx := overlaytest.SpendingTx(t, &transaction.TransactionOutput{Satoshis: 50_000, LockingScript: &lock})
+	tx := overlaytest.SpendingTx(t, &transaction.TransactionOutput{Satoshis: sats, LockingScript: &lock})
 	for level := 1; level < depth; level++ {
 		next := transaction.NewTransaction()
 		next.AddInputFromTx(tx, 0, nil)
 		empty := script.Script{}
 		next.Inputs[0].UnlockingScript = &empty
-		next.AddOutput(&transaction.TransactionOutput{Satoshis: 50_000 - uint64(level)*1_000, LockingScript: &lock})
+		next.AddOutput(&transaction.TransactionOutput{Satoshis: sats - uint64(level)*1_000, LockingScript: &lock})
 		tx = next
 	}
 	beef, err := transaction.NewBeefFromTransaction(tx)

@@ -164,8 +164,11 @@ func syncMemberGASPPages(ctx context.Context, eng *engine.Engine, topic, peer, e
 			logger.Info(logPrefix + " Sync completed")
 			return cursor, nil
 		}
-		if pageCursor.equal(cursor) {
-			return cursor, errors.New("member sync page cursor did not advance")
+		// A cursor that does not move strictly forward in the server's order is
+		// that peer failing the pull (a cycling or backward resume would
+		// otherwise spin to the run deadline): end it unsaved so the pair backs off.
+		if !pageCursor.laterThan(cursor) {
+			return cursor, errMemberCursorNotAdvancing
 		}
 		if err := cursors.UpdateMemberSyncCursor(ctx, peer, topic, pageCursor.Score, pageCursor.After); err != nil {
 			return cursor, err

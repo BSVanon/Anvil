@@ -3,12 +3,15 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
 	"sync"
 	"testing"
+	"time"
 
+	"github.com/BSVanon/Anvil/internal/overlay/peerhygiene"
 	"github.com/bsv-blockchain/go-sdk/chainhash"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 )
@@ -80,5 +83,90 @@ func TestMemberSyncAdvancesPastAScanBoundedEmptyPage(t *testing.T) {
 	}
 	if client.afters[1] == nil || *client.afters[1] != client.resumes[0] || *client.afters[2] != client.resumes[1] {
 		t.Fatalf("asked from %v, want each resume in turn", client.afters)
+	}
+}
+
+type cyclingResumeClient struct {
+	mu    sync.Mutex
+	pages int
+}
+
+func (c *cyclingResumeClient) Do(request *http.Request) (*http.Response, error) {
+	var in memberSyncWireRequest
+	_ = json.NewDecoder(request.Body).Decode(&in)
+	c.mu.Lock()
+	c.pages++
+	n := c.pages
+	c.mu.Unlock()
+	a := transaction.Outpoint{Txid: chainhash.HashH([]byte("a")), Index: 1}
+	b := transaction.Outpoint{Txid: chainhash.HashH([]byte("b")), Index: 2}
+	wire := memberSyncWireResponse{Since: in.Since}
+	if n%2 == 1 {
+		wire.Resume = &memberSyncWireResume{Since: 500, After: a}
+	} else {
+		wire.Resume = &memberSyncWireResume{Since: 5, After: b}
+	}
+	body, _ := json.Marshal(wire)
+	return fixedSyncResponse(request, http.StatusOK, string(body))
+}
+
+// A peer whose resume goes backward or cycles ends its own pull at once, with
+// the bad cursor unsaved, and its pair backs off.
+func TestMemberSyncRefusesACursorThatDoesNotMoveForward(t *testing.T) {
+	eng, _ := newMemberPageEngine(t, transaction.NewTransaction(), []uint32{0})
+	client := &cyclingResumeClient{}
+	cursors := &memoryMemberCursors{}
+	backoff := peerhygiene.NewSyncBackoff(time.Hour, 24*time.Hour)
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	// A pull that kept accepting the cycle would run until this ends.
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	skipped, err := runBackedOffGASPPull(ctx, backoff, logger, "peer", memberSyncTestTopic, func() (bool, error) {
+		_, err := syncMemberGASPPages(ctx, eng, memberSyncTestTopic, "peer", "http://member.invalid/member", 1,
+			memberSyncCursor{Score: 100}, client, logger, nil, cursors)
+		return false, err
+	})
+	if skipped || !errors.Is(err, errMemberCursorNotAdvancing) {
+		t.Fatalf("skipped=%v err=%v, want the non-advancing cursor refused", skipped, err)
+	}
+	if client.pages != 2 || cursors.saves != 1 || cursors.score != 500 {
+		t.Fatalf("pages=%d saves=%d score=%v: want the forward resume saved once and the backward one refused", client.pages, cursors.saves, cursors.score)
+	}
+	if backoff.Allow("peer", memberSyncTestTopic) {
+		t.Fatal("the pair is not backing off")
+	}
+}
+
+// The comparison is the serving node's key order: score, then the txid as its
+// display string, then the output index as a decimal string (so 10 sorts
+// before 9).
+func TestMemberCursorLaterThanFollowsTheStorageKeyOrder(t *testing.T) {
+	lo, hi := chainhash.HashH([]byte("1")), chainhash.HashH([]byte("2"))
+	if lo.String() > hi.String() {
+		lo, hi = hi, lo
+	}
+	at := func(score float64, h chainhash.Hash, index uint32) memberSyncCursor {
+		return memberSyncCursor{Score: score, After: &transaction.Outpoint{Txid: h, Index: index}}
+	}
+	for _, test := range []struct {
+		name        string
+		later, base memberSyncCursor
+		want        bool
+	}{
+		{"higher score", at(2, lo, 0), at(1, hi, 9), true},
+		{"lower score", at(1, hi, 9), at(2, lo, 0), false},
+		{"same score, later txid", at(1, hi, 0), at(1, lo, 0), true},
+		{"same score, earlier txid", at(1, lo, 0), at(1, hi, 0), false},
+		{"same outpoint", at(1, lo, 3), at(1, lo, 3), false},
+		{"index compares as a decimal string", at(1, lo, 9), at(1, lo, 10), true},
+		{"index 10 is before 9", at(1, lo, 10), at(1, lo, 9), false},
+		{"no outpoint is before every entry at its score", at(1, lo, 0), memberSyncCursor{Score: 1}, true},
+		{"nothing is before no outpoint at the same score", memberSyncCursor{Score: 1}, memberSyncCursor{Score: 1}, false},
+		{"no outpoint at a higher score", memberSyncCursor{Score: 2}, at(1, hi, 0), true},
+		{"negative score", memberSyncCursor{Score: -1, After: at(0, lo, 0).After}, memberSyncCursor{}, false},
+	} {
+		if got := test.later.laterThan(test.base); got != test.want {
+			t.Errorf("%s: laterThan = %v, want %v", test.name, got, test.want)
+		}
 	}
 }

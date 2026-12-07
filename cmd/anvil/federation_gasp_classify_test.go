@@ -32,6 +32,7 @@ import (
 	"github.com/bsv-blockchain/go-sdk/util"
 	"github.com/syndtr/goleveldb/leveldb"
 	leveldberrors "github.com/syndtr/goleveldb/leveldb/errors"
+	leveldbstorage "github.com/syndtr/goleveldb/leveldb/storage"
 )
 
 type timeoutError struct{}
@@ -68,6 +69,7 @@ func TestGASPFailureFailsPageClassification(t *testing.T) {
 		{"io error", fmt.Errorf("write: %w", syscall.EIO), true},
 		{"database closed", fmt.Errorf("put: %w", leveldb.ErrClosed), true},
 		{"database read-only", fmt.Errorf("put: %w", leveldb.ErrReadOnly), true},
+		{"database file corrupt", fmt.Errorf("get: %w", &leveldbstorage.ErrCorrupted{Err: errors.New("bad file")}), true},
 		{"database corrupt", fmt.Errorf("put: %w", &leveldberrors.ErrCorrupted{Err: errors.New("bad block")}), true},
 		{"anchor above tip", fmt.Errorf("anchor: %w", v3engine.ErrGASPAnchorAboveHeaderTip), true},
 		{"404", &util.HTTPError{StatusCode: http.StatusNotFound}, false},

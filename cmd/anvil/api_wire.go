@@ -287,10 +287,7 @@ func (rt *nodeRuntime) wireAPI() {
 		nodeWallet.OnScan(srv.RetryBRC105Payments)
 		srv.RegisterOperatorHealthCheck("brc105_recovery", srv.BRC105RecoveryWarning)
 	}
-	if gaspTracker != nil {
-		// A count only: it never names a peer, and the check is operator-only.
-		srv.RegisterOperatorHealthCheck("overlay_sync_backoff", gaspTracker.BackoffWarning)
-	}
+	registerSyncBackoffHealthCheck(srv, gaspTracker)
 	if namedPeers := sanitizeNamedPeers(cfg.Overlay.NamedPeers); len(namedPeers) > 0 {
 		srv.RegisterOperatorHealthCheck("overlay_member_sync", func() string {
 			return memberGASPHealthWarning(namedPeers, cfg.Mesh.AllowedPeers, nil)

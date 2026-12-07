@@ -5,11 +5,14 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/api"
+	"github.com/BSVanon/Anvil/internal/headers"
 	"github.com/BSVanon/Anvil/internal/overlay/gaspstatus"
 	"github.com/BSVanon/Anvil/internal/overlay/peerhygiene"
 	"github.com/BSVanon/Anvil/internal/overlay/provenance"
@@ -244,5 +247,62 @@ func TestNamedPeerEmptyPageDoesNotBackOff(t *testing.T) {
 		if got := client.calls.Load(); got != run*topics {
 			t.Fatalf("after run %d: member requests %d, want %d", run, got, run*topics)
 		}
+	}
+}
+
+// The count of pairs backing off reaches the operator's health report and
+// nothing of it reaches the public status.
+func TestSyncBackoffCountIsAnOperatorOnlyHealthCheck(t *testing.T) {
+	headerStore, err := headers.NewTestStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = headerStore.Close() })
+	srv := api.NewServer(api.ServerConfig{NodeName: "test", HeaderStore: headerStore, AuthToken: "token"})
+	t.Cleanup(srv.Close)
+	tracker := gaspstatus.New(60)
+	registerSyncBackoffHealthCheck(srv, tracker)
+	tracker.SetBackingOffPairs(2)
+	public := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(public, httptest.NewRequest(http.MethodGet, "/status", nil))
+	if strings.Contains(public.Body.String(), "backing off") || strings.Contains(public.Body.String(), "overlay_sync_backoff") {
+		t.Fatalf("public status shows the backoff check: %s", public.Body.String())
+	}
+	request := httptest.NewRequest(http.MethodGet, "/admin/doctor", nil)
+	request.Header.Set("Authorization", "Bearer token")
+	admin := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(admin, request)
+	if !strings.Contains(admin.Body.String(), "overlay_sync_backoff") || !strings.Contains(admin.Body.String(), "2 peer/topic pair(s) are backing off") {
+		t.Fatalf("operator doctor lacks the backoff check: %s", admin.Body.String())
+	}
+}
+
+// A standard run in which every due pull failed, with no pair in backoff yet,
+// pulled nothing: it must not stamp a fresh sync, which wallets read as
+// readiness. A run with no due pairs at all (nothing configured) has nothing to
+// be behind on and still counts as synced.
+func TestStandardRunWhereEveryPullFailedIsNotAFreshSync(t *testing.T) {
+	target, _ := newStandardSyncTarget(t)
+	tracker := gaspstatus.New(1800)
+	backoff := peerhygiene.NewSyncBackoff(time.Hour, 24*time.Hour)
+	logger := slog.New(slog.NewTextHandler(&strings.Builder{}, nil))
+	var stats gaspRunStats
+	err := syncStandardPeersRun(t.Context(), target, &statusSyncClient{status: http.StatusServiceUnavailable}, logger, tracker, backoff, &stats)
+	recordGASPRun(logger, tracker, &stats, err, true)
+	if stats.failed != 1 || stats.completed != 0 || !stats.stalled() {
+		t.Fatalf("stats = %+v, want one failed pull and a stalled run", stats)
+	}
+	if snap := tracker.Snapshot(); snap.LastSyncUnix != 0 || snap.InitialSyncDone {
+		t.Fatalf("a run where every pull failed stamped a fresh sync: %+v", snap)
+	}
+
+	empty, _ := newStandardSyncTarget(t)
+	empty.SyncConfiguration = nil
+	fresh := gaspstatus.New(1800)
+	var none gaspRunStats
+	err = syncStandardPeersRun(t.Context(), empty, &statusSyncClient{status: http.StatusServiceUnavailable}, logger, fresh, backoff, &none)
+	recordGASPRun(logger, fresh, &none, err, true)
+	if none.stalled() || fresh.Snapshot().LastSyncUnix == 0 {
+		t.Fatalf("a run with no due pairs did not count as synced: %+v", none)
 	}
 }

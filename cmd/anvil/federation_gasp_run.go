@@ -3,16 +3,20 @@ package main
 import (
 	"log/slog"
 
+	"github.com/BSVanon/Anvil/internal/api"
 	"github.com/BSVanon/Anvil/internal/overlay/gaspstatus"
 )
 
 // gaspRunStats counts what one sync run did with its (peer, topic) pairs: how
-// many pulls ran to the end without an error, and how many pairs sat out their
-// backoff window. A pair in backoff is the backoff doing its job and fails
-// nothing, but a run in which every pair that was due is backing off has synced
-// nothing, so it must not look like a fresh sync.
+// many pulls ran to the end without an error, how many failed, and how many
+// pairs sat out their backoff window. A pair in backoff is the backoff doing
+// its job, but a run in which no pair completed and at least one failed or sat
+// out its window has synced nothing, so it must not look like a fresh sync. A
+// run with no due pairs at all (nothing configured, no topics, or no peers
+// found) has nothing to be behind on and keeps counting as a fresh sync.
 type gaspRunStats struct {
 	completed  int
+	failed     int
 	backingOff int
 }
 
@@ -23,11 +27,15 @@ func (s *gaspRunStats) note(skipped bool, err error) {
 		s.backingOff++
 	case err == nil:
 		s.completed++
+	default:
+		s.failed++
 	}
 }
 
 // stalled reports a run that had pairs but pulled none of them.
-func (s *gaspRunStats) stalled() bool { return s.backingOff > 0 && s.completed == 0 }
+func (s *gaspRunStats) stalled() bool {
+	return s.completed == 0 && s.failed+s.backingOff > 0
+}
 
 // recordGASPRun finishes one run: the gauge of pairs in backoff is updated, an
 // error is logged, and the tracker's last-sync time moves only for a run that
@@ -42,10 +50,20 @@ func recordGASPRun(logger *slog.Logger, tracker *gaspstatus.Tracker, stats *gasp
 		}
 		logger.Error(message, "error", err)
 	case stats.stalled():
-		logger.Warn("GASP sync pulled nothing: every pair that was due is backing off", "pairs", stats.backingOff)
+		logger.Warn("GASP sync pulled nothing: every pair that was due failed or is backing off", "failed", stats.failed, "backing_off", stats.backingOff)
 	default:
 		if tracker != nil {
 			tracker.RecordSuccess()
 		}
 	}
+}
+
+// registerSyncBackoffHealthCheck exposes the count of pairs backing off to the
+// operator. It is a count only, never a peer or topic, and the check is
+// operator-only, so public status names nothing.
+func registerSyncBackoffHealthCheck(srv *api.Server, tracker *gaspstatus.Tracker) {
+	if tracker == nil {
+		return
+	}
+	srv.RegisterOperatorHealthCheck("overlay_sync_backoff", tracker.BackoffWarning)
 }
