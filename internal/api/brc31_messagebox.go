@@ -16,7 +16,7 @@ import (
 // This file wires Anvil's BRC-33 messagebox routes behind canonical BRC-31
 // mutual authentication (go-bsv-middleware), so each request is authenticated by
 // the *sender's own identity key* instead of a single shared operator secret.
-// This is what lets a public browser DEX use the messagebox without baking the
+// This is what lets a public browser app use the messagebox without baking the
 // node's operator token into a static bundle.
 //
 // Auth model (dual): BRC-31 mutual auth is preferred and scopes the caller

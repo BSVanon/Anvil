@@ -31,7 +31,7 @@ package overlay
 import "encoding/json"
 
 // TopicManager decides which transaction outputs are relevant to a topic.
-// This is the BRC-22 admission interface — Babbage-compatible.
+// This is the BRC-22 admission interface — canonical-compatible.
 //
 // Topic names follow BRC-87 convention: "tm_ship", "tm_slap", "tm_uhrp", etc.
 type TopicManager interface {
@@ -67,7 +67,7 @@ type LookupService interface {
 }
 
 // AdmittanceInstructions tells the engine what to do with a transaction's outputs.
-// Babbage-compatible: same fields as the TypeScript STEAK format.
+// canonical-compatible: same fields as the TypeScript STEAK format.
 type AdmittanceInstructions struct {
 	// OutputsToAdmit are output indices to add to this topic's UTXO set.
 	OutputsToAdmit []int `json:"outputsToAdmit"`
@@ -83,11 +83,11 @@ type AdmittanceInstructions struct {
 }
 
 // STEAK is the per-topic result of a submission.
-// Babbage-compatible: maps topic name → admittance instructions.
+// canonical-compatible: maps topic name → admittance instructions.
 type STEAK map[string]*AdmittanceInstructions
 
 // TaggedBEEF is a transaction with its target topics.
-// Babbage-compatible format for POST /submit.
+// canonical-compatible format for POST /submit.
 type TaggedBEEF struct {
 	BEEF   []byte   `json:"beef"`
 	Topics []string `json:"topics"`

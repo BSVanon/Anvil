@@ -138,8 +138,8 @@ x402_mints_per_minute = 5
 	if cfg.Identity.WIF != "Kx123" {
 		t.Fatalf("got wif=%s", cfg.Identity.WIF)
 	}
-	if len(cfg.Foundry.Seeds) != 1 || cfg.Foundry.Seeds[0] != "wss://peer1.example.com:8333" {
-		t.Fatalf("got forge seeds=%v", cfg.Foundry.Seeds)
+	if len(cfg.LegacyMesh.Seeds) != 1 || cfg.LegacyMesh.Seeds[0] != "wss://peer1.example.com:8333" {
+		t.Fatalf("got forge seeds=%v", cfg.LegacyMesh.Seeds)
 	}
 	if !cfg.ARC.Enabled || cfg.ARC.URL != "https://arc.example.com" {
 		t.Fatalf("got arc=%+v", cfg.ARC)
@@ -251,11 +251,11 @@ func TestEnvVarOverrides(t *testing.T) {
 		t.Fatalf("expected default GorillaPool ARC, got %s", cfg.ARC.URL)
 	}
 	// TAAL failover from env
-	if !cfg.ARC.TAALEnabled {
+	if !cfg.ARC.SecondaryEnabled {
 		t.Fatal("TAAL should be enabled when API key set via env")
 	}
-	if cfg.ARC.TAALAPIKey != "taal-key-123" {
-		t.Fatalf("expected TAAL key from env, got %s", cfg.ARC.TAALAPIKey)
+	if cfg.ARC.SecondaryAPIKey != "taal-key-123" {
+		t.Fatalf("expected TAAL key from env, got %s", cfg.ARC.SecondaryAPIKey)
 	}
 	// JungleBus is backwards-compat-only as of v3.0.0. The
 	// section is still accepted by the parser but the default is

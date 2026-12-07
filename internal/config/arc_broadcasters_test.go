@@ -64,7 +64,7 @@ func TestDefaultBroadcastersUseEnvironmentAndProviderOverride(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(cfg.ARC.Broadcasters) != 6 || cfg.ARC.Broadcasters[1].URL != defaultTAALURL || cfg.ARC.Broadcasters[1].APIKey != "from-env" {
+	if len(cfg.ARC.Broadcasters) != 6 || cfg.ARC.Broadcasters[1].URL != DefaultSecondaryARCURL || cfg.ARC.Broadcasters[1].APIKey != "from-env" {
 		t.Fatalf("environment TAAL entry = %+v", cfg.ARC.Broadcasters)
 	}
 	if cfg.ARC.Broadcasters[3].URL != "https://woc.example/base" {

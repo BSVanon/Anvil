@@ -108,6 +108,9 @@ func TestEveryAcceptedTOMLKeyIsInExampleOrExplained(t *testing.T) {
 	example := exampleTOMLKeys(t, filepath.Join("..", "..", "anvil.example.toml"))
 	exceptions := map[string]string{
 		"peers.seeds":                        "legacy pre-mesh section retained only for decoding compatibility",
+		"arc.taal_enabled":                   "legacy secondary ARC alias; use [[arc.broadcasters]]",
+		"arc.taal_url":                       "legacy secondary ARC alias; use [[arc.broadcasters]]",
+		"arc.taal_api_key":                   "legacy secondary ARC alias; use [[arc.broadcasters]]",
 		"foundry.seeds":                      "deprecated alias for mesh seeds",
 		"foundry.allowed_peers":              "deprecated foundry alias; only seeds are merged",
 		"foundry.min_bond_sats":              "deprecated foundry alias; only seeds are merged",

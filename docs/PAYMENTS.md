@@ -122,7 +122,6 @@ submission got HTTP 429. A 429 is never counted as accepted and starts the
 usual 60-second cooldown.
 This is node/mempool admission, not a block confirmation; only a proof-checked
 `MINED` answer is confirmation.
-Legacy TAAL settings remain compatible but are deprecated.
 
 A direct-payment broadcast has a 20-second budget, including failover. A
 transport failure, timeout, or response-read error puts that broadcaster on a

@@ -14,7 +14,7 @@ import (
 // --- Broadcast ---
 
 // Consumer-friendly derived status values for POST /broadcast responses.
-// Wallets and DEX consumers use this single field for failover decisions
+// Wallets and app consumers use this single field for failover decisions
 // without having to read the individual ARC state bits.
 const (
 	BroadcastStatusPropagated    = "propagated"     // reached miners (SEEN_ON_NETWORK or MINED)

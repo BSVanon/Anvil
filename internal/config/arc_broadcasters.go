@@ -9,7 +9,6 @@ import (
 
 const (
 	defaultARCURL            = "https://arc.gorillapool.io"
-	defaultTAALURL           = "https://arc.taal.com"
 	defaultBSVBroadcasterURL = "https://broadcast.bsvblockchain.tech"
 	defaultWhatsOnChainURL   = "https://api.whatsonchain.com/v1/bsv/main"
 	defaultBitailsURL        = "https://api.bitails.io"
@@ -19,16 +18,16 @@ const (
 // BroadcasterConfig is the TOML shape and the txrelay constructor input.
 type BroadcasterConfig = txrelay.BroadcasterEndpoint
 
-// ARCConfig keeps the legacy primary/TAAL keys while exposing the effective
+// ARCConfig keeps the legacy primary and secondary ARC keys while exposing the effective
 // ordered broadcaster list used at runtime.
 type ARCConfig struct {
-	Enabled      bool                `toml:"enabled"`
-	URL          string              `toml:"url"`
-	APIKey       string              `toml:"api_key"`
-	TAALEnabled  bool                `toml:"taal_enabled"`
-	TAALURL      string              `toml:"taal_url"`
-	TAALAPIKey   string              `toml:"taal_api_key"`
-	Broadcasters []BroadcasterConfig `toml:"broadcasters"`
+	Enabled          bool                `toml:"enabled"`
+	URL              string              `toml:"url"`
+	APIKey           string              `toml:"api_key"`
+	SecondaryEnabled bool                `toml:"taal_enabled"`
+	SecondaryURL     string              `toml:"taal_url"`
+	SecondaryAPIKey  string              `toml:"taal_api_key"`
+	Broadcasters     []BroadcasterConfig `toml:"broadcasters"`
 }
 
 var validBroadcasterKinds = map[string]bool{
@@ -42,7 +41,7 @@ var validBroadcasterKinds = map[string]bool{
 func finalizeARCBroadcasters(arc *ARCConfig, providers *ProvidersConfig) error {
 	explicit := arc.Broadcasters != nil
 	if explicit {
-		if arc.TAALEnabled {
+		if arc.SecondaryEnabled {
 			return fmt.Errorf("[arc] broadcasters conflicts with taal_enabled; remove taal_enabled or broadcasters")
 		}
 		if arc.URL != defaultARCURL {
@@ -55,9 +54,9 @@ func finalizeARCBroadcasters(arc *ARCConfig, providers *ProvidersConfig) error {
 		arc.Broadcasters = []BroadcasterConfig{{
 			Kind: txrelay.BroadcasterARC, URL: arc.URL, APIKey: arc.APIKey,
 		}}
-		if arc.TAALEnabled && arc.TAALURL != "" {
+		if arc.SecondaryEnabled && arc.SecondaryURL != "" {
 			arc.Broadcasters = append(arc.Broadcasters, BroadcasterConfig{
-				Kind: txrelay.BroadcasterARC, URL: arc.TAALURL, APIKey: arc.TAALAPIKey,
+				Kind: txrelay.BroadcasterARC, URL: arc.SecondaryURL, APIKey: arc.SecondaryAPIKey,
 			})
 		}
 		arc.Broadcasters = append(arc.Broadcasters,

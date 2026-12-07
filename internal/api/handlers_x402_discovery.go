@@ -127,7 +127,7 @@ func (s *Server) handleIdentity(w http.ResponseWriter, r *http.Request) {
 
 // handleX402Info serves /.well-known/x402-info — a combined machine-readable
 // endpoint for AI agents. Merges identity, x402 discovery, and protocol spec
-// into one response. Compatible with Calhooon x402 agent discovery format.
+// into one response. Compatible with the common x402 agent discovery format.
 func (s *Server) handleX402Info(w http.ResponseWriter, r *http.Request) {
 	// Accept header: return markdown for LLMs, JSON for machines
 	accept := r.Header.Get("Accept")

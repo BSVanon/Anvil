@@ -191,7 +191,7 @@ describe('SDK HTTP methods — Path C (peers, health)', () => {
       if (req.path === '/mesh/nodes') {
         res.end(JSON.stringify({
           nodes: [
-            { identity: 'self-id', name: 'anvil-prime', version: '0.3.0', url: 'https://anvil.sendbsv.com',
+            { identity: 'self-id', name: 'anvil-prime', version: '0.3.0', url: 'https://node.example.com',
               last_seen: '2026-04-17T10:00:00Z', evidence: { self: true, direct_peer: false, heartbeat: false, overlay: false } },
           ],
           count: 1,

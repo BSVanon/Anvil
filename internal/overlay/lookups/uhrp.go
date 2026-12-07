@@ -4,7 +4,7 @@
 // engine's OutputAdmittedByTopic / OutputSpent / OutputEvicted callbacks.
 //
 // UHRP is the first end-to-end lookup example.
-// Phases B+ port DEX-swap, OrdLock listings, and OrdLock buy following
+// Phases B+ port further app topics following
 // the same pattern.
 //
 // Per the canonical model (verified against go-overlay-services

@@ -15,7 +15,7 @@ type Config struct {
 	Bond           BondConfig           `toml:"bond"`
 	Peers          PeersConfig          `toml:"peers"`
 	Mesh           MeshConfig           `toml:"mesh"`
-	Foundry        DeprecatedMeshConfig `toml:"foundry"` // deprecated seeds-only alias — use [mesh]
+	LegacyMesh     DeprecatedMeshConfig `toml:"foundry"` // deprecated seeds-only alias — use [mesh]
 	BSV            BSVConfig            `toml:"bsv"`
 	ARC            ARCConfig            `toml:"arc"`
 	JungleBus      JungleBusConfig      `toml:"junglebus"`
@@ -132,7 +132,7 @@ type OverlayConfig struct {
 	// SHIPTrackers / SLAPTrackers are bootstrap URLs for canonical
 	// BRC-88 service discovery. Empty values fall back to go-sdk's
 	// DEFAULT_SLAP_TRACKERS (overlay/lookup.DEFAULT_SLAP_TRACKERS),
-	// which lists Project Babbage's public infrastructure. Operators
+	// which lists the SDK's public infrastructure. Operators
 	// can override to point at their own federation, an internal
 	// staging tracker, or a regional preference.
 	SHIPTrackers []string `toml:"ship_trackers"`

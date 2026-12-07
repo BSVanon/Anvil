@@ -12,7 +12,7 @@
 - **Subscribe** — Real-time push via SSE, for envelopes and BRC-33 messages alike
 - **Message** — Point-to-point messaging between identities. Send to a specific pubkey, not just broadcast
 - **Discover** — Browse topics, metadata, publisher identity, demand, and federation health. Machines and humans can understand the mesh
-- **Federate** — Canonical BRC-88 SHIP/SLAP advertisements published automatically to global trackers (Babbage's `overlay-us-1.bsvb.tech`, `overlay-eu-1`, `overlay-ap-1`, plus `users.bapp.dev`). Your node is discoverable to any BSV overlay client within ~30 minutes of boot. Includes canonical UMP + Identity topics for paymail identity resolution
+- **Federate** — Canonical BRC-88 SHIP/SLAP advertisements published automatically to global trackers (the go-sdk default SLAP trackers). Your node is discoverable to any BSV overlay client within ~30 minutes of boot. Includes canonical UMP + Identity topics for paymail identity resolution
 - **Earn** — Non-custodial x402 micropayments per request. Payment signatures verified via script interpreter
 - **Verify** — Syncs block headers, verifies BSV transactions via BEEF proofs for payment gating
 - **Broadcast** — Submit BEEF transactions with validation + ARC forwarding; bearer token OR x402 payment accepted
@@ -205,9 +205,9 @@ const health  = await anvil.health();
 
 | | |
 |---|---|
-| Explorer | https://anvil.sendbsv.com |
-| x402 discovery | https://anvil.sendbsv.com/.well-known/x402 |
-| Topic discovery | https://anvil.sendbsv.com/topics |
+| Explorer | https://node.example.com |
+| x402 discovery | https://node.example.com/.well-known/x402 |
+| Topic discovery | https://node.example.com/topics |
 
 ## Requirements
 

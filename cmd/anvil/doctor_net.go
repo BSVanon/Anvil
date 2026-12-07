@@ -232,7 +232,7 @@ func doctorEndpoints(cfg *config.Config, match func(host string) bool) []configE
 	add("bsv.nodes", cfg.BSV.Nodes...)
 	add("bsv.header_fallback_peers", cfg.BSV.HeaderFallbackPeers...)
 	add("arc.url", cfg.ARC.URL)
-	add("arc.taal_url", cfg.ARC.TAALURL)
+	add("arc.taal_url", cfg.ARC.SecondaryURL)
 	for _, broadcaster := range cfg.ARC.Broadcasters {
 		add("arc.broadcasters.url", broadcaster.URL)
 	}

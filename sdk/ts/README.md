@@ -8,6 +8,9 @@ Thin TypeScript client for the [Anvil](https://github.com/BSVanon/Anvil) mesh ne
 npm install anvil-mesh
 ```
 
+The client needs `@bsv/sdk` 4.x or later: earlier lines mangle raw-byte request
+bodies sent over BRC-31.
+
 ## Usage
 
 ```typescript
@@ -117,11 +120,10 @@ const answer = await anvil.overlayLookup('ls_uhrp', { content_hash: 'sha256-hex.
 - **Federation discovery** — `peers()` merges SHIP directory + heartbeat + gossip adjacency
 - **Health / failover** — `health()` returns `upstream_status` for wallet failover decisions
 - **Real-time messaging** — `subscribeMessages()` SSE push for BRC-33 mailboxes
-- **Topic catalog** — `getTopics()`, `getTopicDetail()` for AI-agent and DEX discovery
+- **Topic catalog** — `getTopics()`, `getTopicDetail()` for AI-agent and marketplace discovery
 
 ## Links
 
 - [Example: mesh hello](examples/mesh-hello.ts)
 - [Anvil](https://github.com/BSVanon/Anvil) — the node
 - [Anvil Explorer](https://github.com/BSVanon/Anvil-Explorer) — the dashboard
-- [@SendBSV](https://x.com/SendBSV)

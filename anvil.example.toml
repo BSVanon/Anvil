@@ -153,7 +153,7 @@ nodes = ["seed.bitcoinsv.io:8333"]
 #
 # Mesh header self-heal (ON by default). If ALL BSV P2P peers fail a sync round,
 # or the stored tip is stale, it catches up over HTTPS from a TRUSTED Anvil peer. A
-# canonical default (https://anvil.sendbsv.com) is baked into the binary, so this
+# default trusted peer is baked into the binary, so this
 # works after `anvil upgrade` with NO config edit — the same way the default BSV
 # seeds above do. To ADD your own trusted peers (tried before the default), list
 # them here; to turn the fallback off entirely, set header_fallback_disabled.
@@ -175,16 +175,11 @@ nodes = ["seed.bitcoinsv.io:8333"]
 # header_rules_enforce = true
 
 # Transaction broadcasters. With no explicit list, Anvil tries GorillaPool
-# ARC, BSV Broadcaster, WhatsOnChain, Bitails, then BananaBlocks. A configured
-# legacy TAAL ARC is inserted after GorillaPool for compatibility.
+# ARC, BSV Broadcaster, WhatsOnChain, Bitails, then BananaBlocks.
 [arc]
 enabled = true
 url = "https://arc.gorillapool.io"
 # api_key = ""                    # credential for the legacy primary ARC
-# These TAAL keys are deprecated; use the ordered list below.
-# taal_enabled = false
-# taal_url = "https://arc.taal.com"
-# taal_api_key = ""               # ANVIL_TAAL_API_KEY is still honored
 #
 # Setting one or more [[arc.broadcasters]] entries replaces the whole default
 # list. ARC and BSV Broadcaster require url. The three txid-only services use
@@ -242,8 +237,7 @@ url = "junglebus.gorillapool.io"
 #   * run periodic GASP sync to pull peer state
 #
 # ship_trackers / slap_trackers default to go-sdk's DEFAULT_SLAP_TRACKERS
-# (Project Babbage's overlay-us-1.bsvb.tech, overlay-eu-1.bsvb.tech,
-# overlay-ap-1.bsvb.tech, users.bapp.dev) when left blank. Override here
+# (the go-sdk default tracker list) when left blank. Override here
 # to point at your own federation, a staging cluster, or a regional
 # subset.
 [overlay]

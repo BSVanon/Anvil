@@ -12,7 +12,7 @@ type configBeforeCertificateGate struct {
 	Identity     IdentityConfig
 	Peers        PeersConfig
 	Mesh         MeshConfig
-	Foundry      DeprecatedMeshConfig
+	LegacyMesh   DeprecatedMeshConfig
 	BSV          BSVConfig
 	ARC          ARCConfig
 	JungleBus    JungleBusConfig
@@ -28,7 +28,7 @@ type configBeforeCertificateGate struct {
 
 func previousConfigFields(c *Config) configBeforeCertificateGate {
 	return configBeforeCertificateGate{
-		Node: c.Node, Identity: c.Identity, Peers: c.Peers, Mesh: c.Mesh, Foundry: c.Foundry,
+		Node: c.Node, Identity: c.Identity, Peers: c.Peers, Mesh: c.Mesh, LegacyMesh: c.LegacyMesh,
 		BSV: c.BSV, ARC: c.ARC, JungleBus: c.JungleBus, Overlay: c.Overlay, Envelopes: c.Envelopes,
 		Messaging: c.Messaging, Mempool: c.Mempool, API: c.API, Capabilities: c.Capabilities,
 		Gateway: c.Gateway, Content: c.Content,

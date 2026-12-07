@@ -49,7 +49,7 @@ func (c MeshConfig) BondRequestTimeoutDuration() time.Duration {
 	return durationValue(c.BondRequestTimeout)
 }
 
-// DeprecatedMeshConfig retains the complete main-era [foundry] field shape so
+// DeprecatedMeshConfig retains the complete legacy mesh-alias field shape so
 // legacy values and type errors decode identically. Finalization uses Seeds
 // only; policy remains exclusive to [mesh].
 type DeprecatedMeshConfig struct {
@@ -71,7 +71,7 @@ func defaultMeshConfig() MeshConfig {
 }
 
 func finalizeMeshConfig(mesh *MeshConfig, deprecated DeprecatedMeshConfig) error {
-	// Merge deprecated [foundry] into [mesh] for backward compatibility.
+	// Merge the deprecated legacy section into [mesh] for backward compatibility.
 	if len(deprecated.Seeds) > 0 && len(mesh.Seeds) == 0 {
 		mesh.Seeds = deprecated.Seeds
 	}

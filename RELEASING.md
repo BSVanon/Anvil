@@ -220,5 +220,5 @@ git clone https://github.com/BSVanon/Anvil.git
 cd Anvil
 git checkout v3.9.1
 make build
-sudo ./anvil deploy --nodes a --seed wss://anvil.sendbsv.com/mesh
+sudo ./anvil deploy --nodes a --seed wss://node.example.com/mesh
 ```

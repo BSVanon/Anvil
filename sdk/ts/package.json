@@ -15,7 +15,7 @@
     "test": "npm run build && node --test dist/test.js dist/test-http.js"
   },
   "dependencies": {
-    "@bsv/sdk": "^2.0.0"
+    "@bsv/sdk": "^4.2.2"
   },
   "devDependencies": {
     "@types/node": "^25.5.0",

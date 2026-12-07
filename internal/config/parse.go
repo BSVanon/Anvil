@@ -111,7 +111,7 @@ func parse(data []byte, configPath string, finalizeARC bool) (*Config, error) {
 	if err := finalizeNet(cfg, md); err != nil {
 		return nil, err
 	}
-	if err := finalizeMeshConfig(&cfg.Mesh, cfg.Foundry); err != nil {
+	if err := finalizeMeshConfig(&cfg.Mesh, cfg.LegacyMesh); err != nil {
 		return nil, err
 	}
 	if finalizeARC {
@@ -250,7 +250,7 @@ func finalizeLoadedConfig(cfg *Config) (*Config, error) {
 		cfg.Identity.WIF = v
 	}
 	if v := os.Getenv("ANVIL_TAAL_API_KEY"); v != "" {
-		cfg.ARC.TAALAPIKey, cfg.ARC.TAALEnabled = v, true
+		cfg.ARC.SecondaryAPIKey, cfg.ARC.SecondaryEnabled = v, true
 	}
 	if err := finalizeARCBroadcasters(&cfg.ARC, &cfg.Providers); err != nil {
 		return nil, err
@@ -303,7 +303,7 @@ func defaultConfig() *Config {
 		Payment: PaymentConfig{LegacyFixedPayee: true},
 		Mesh:    defaultMeshConfig(),
 		BSV:     BSVConfig{DefaultSeeds: true, DialTimeout: "10s", ReadTimeout: "30s", LargeTxReadTimeout: "120s", WriteTimeout: "10s", HeaderPeerTimeout: "15s", HeaderSyncIntervalSecs: 30, HeaderStaleAfterSecs: defaultHeaderStaleAfterSecs, HeaderRulesEnforce: true},
-		ARC:     ARCConfig{Enabled: true, URL: defaultARCURL, TAALURL: defaultTAALURL},
+		ARC:     ARCConfig{Enabled: true, URL: defaultARCURL, SecondaryURL: DefaultSecondaryARCURL},
 		// JungleBus is backwards-compatibility-only as of v3.0.0. The bespoke
 		// SHIP/SLAP discovery + on-chain publish paths it powered have been
 		// retired in favor of canonical BRC-88 SHIP/SLAP via go-sdk's LookupResolver

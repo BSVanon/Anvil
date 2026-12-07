@@ -102,7 +102,7 @@ func (a *SDKBroadcaster) BroadcastCtx(_ context.Context, tx *transaction.Transac
 	// annotated with its source locking script + satoshis. A bare raw tx makes
 	// ARC try to fetch the parents itself, and when it can't it rejects with
 	// "460 Missing input scripts: ... parent transaction not found" (the failure
-	// the DEX reported). The submitted BEEF carries those parents — the engine's
+	// an app reported). The submitted BEEF carries those parents — the engine's
 	// own SPV verification depends on them — so tx.EF() can build EF here. We
 	// compute it synchronously (before the goroutine) so the goroutine captures
 	// an immutable byte snapshot and never races the engine's continued use of

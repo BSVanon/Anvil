@@ -16,7 +16,7 @@ This is a major release because the overlay engine swap is non-trivial and opera
 
 ### Canonical overlay engine
 
-The overlay engine is now `bsv-blockchain/go-overlay-services` v1.3.1. Anvil's previous in-process engine (~5K LOC across `internal/overlay/engine.go` + handlers) has been replaced with adapter shims that translate Anvil's bespoke topic-manager interface into the canonical `engine.TopicManager` contract. All four pre-existing app-layer topics (UHRP, DEX-swap, OrdLock listings, OrdLock-buy) continue to admit on the canonical engine identically to v2.x.x.
+The overlay engine is now `bsv-blockchain/go-overlay-services` v1.3.1. Anvil's previous in-process engine (~5K LOC across `internal/overlay/engine.go` + handlers) has been replaced with adapter shims that translate Anvil's bespoke topic-manager interface into the canonical `engine.TopicManager` contract. All four pre-existing app-layer topics (UHRP and the swap and listing topics) continue to admit on the canonical engine identically to v2.x.x.
 
 The new HTTP routes are at the canonical paths:
 
@@ -34,7 +34,7 @@ The legacy `/overlay/submit` / `/overlay/query` / `/overlay/topics` / `/overlay/
 v3.0.0 enables canonical federation by default. Every Anvil node now:
 
 1. Publishes SHIP+SLAP advertisement transactions on-chain for every hosted topic, via `bsv-blockchain/go-sdk`'s `admin-token` PushDrop template + the node's operator wallet.
-2. Discovers federation peers via the canonical `LookupResolver` configured with `DEFAULT_SLAP_TRACKERS` (Babbage's `overlay-us-1.bsvb.tech`, `overlay-eu-1.bsvb.tech`, `overlay-ap-1.bsvb.tech`, plus `users.bapp.dev`).
+2. Discovers federation peers via the canonical `LookupResolver` configured with `DEFAULT_SLAP_TRACKERS` (the go-sdk default SLAP trackers).
 3. Runs periodic GASP sync (5-minute cadence) against discovered peers to pull their state for each subscribed topic.
 4. Re-advertises on-chain every 30 minutes to maintain freshness.
 
@@ -114,7 +114,7 @@ All families share Anvil's existing overlay LevelDB. No new database is required
 
 | Client kind | Effort | Status |
 |---|---|---|
-| DEX front end | 1-2 days | Pending |
+| Swap/marketplace front end | 1-2 days | Pending |
 | Coin-tracking client | 2-4 hours (no changes required if using legacy `/overlay/*` shim) | Pending |
 | Wallet using the two-step paymail path | 1 day | Pending |
 

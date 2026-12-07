@@ -57,7 +57,7 @@ func (p *Publisher) publish(topic, payload string, ttl int) {
 }
 
 // UpstreamStatus is the health snapshot a federation node publishes in its
-// heartbeat so wallet/DEX consumers can make failover decisions without
+// heartbeat so wallet and app consumers can make failover decisions without
 // polling every node individually. Fields are capability-named (not
 // implementation-named) so the contract survives the future ARC → Arcade
 // migration.

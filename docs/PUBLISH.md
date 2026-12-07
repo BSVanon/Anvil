@@ -17,7 +17,7 @@ This is pub/sub over BSV infrastructure — authenticated, signed, and verifiabl
   "type": "data",
   "version": 0,
   "topic": "oracle:rates:bsv",
-  "payload": "{\"USD\":14.35,\"source\":\"sendbsv\"}",
+  "payload": "{\"USD\":14.35,\"source\":\"example\"}",
   "signature": "3045...",
   "pubkey": "0231...",
   "ttl": 120,

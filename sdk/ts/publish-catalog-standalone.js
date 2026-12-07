@@ -37,19 +37,19 @@ async function publishCatalog(listing) {
 // Register apps
 const results = await Promise.all([
   publishCatalog({
-    name: 'SendBSV Rates',
+    name: 'Example Rates',
     description: 'Live BSV/USD price oracle from 7 exchanges. Updated every 5 seconds.',
     version: '1.0.0',
     topics: ['oracle:rates:bsv'],
     pricing: 'free',
-    contact: 'https://x.com/SendBSV',
+    contact: 'https://example.com',
   }),
   publishCatalog({
     name: 'Anvil Explorer',
     description: 'Real-time dashboard for the Anvil mesh. 3D topology, live data feeds, economy view.',
     version: '0.2.0',
     pricing: 'free',
-    contact: 'https://x.com/SendBSV',
+    contact: 'https://example.com',
   }),
 ]);
 

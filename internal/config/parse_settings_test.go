@@ -111,7 +111,7 @@ func TestLoadOverlayFinalizationFailureFallsBackToBase(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load should fall back after finalization: %v", err)
 	}
-	if !cfg.ARC.TAALEnabled {
+	if !cfg.ARC.SecondaryEnabled {
 		t.Fatal("base config did not receive the environment override after fallback")
 	}
 	if got := strings.Join(cfg.Warnings, "\n"); !strings.Contains(got, "arc.broadcasters") {

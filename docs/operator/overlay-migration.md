@@ -45,7 +45,7 @@ Always: `systemctl stop anvil`, then `anvil overlay-migrate`, then restart.
 
 ### JungleBus is now backwards-compat-only
 
-v2.x.x used JungleBus to subscribe to on-chain SHIP/SLAP admin tokens for federation discovery. v3.0.0 retires that path in favor of canonical BRC-88 SHIP/SLAP via go-sdk's `LookupResolver` (with `DEFAULT_SLAP_TRACKERS` — Project Babbage's `overlay-us-1.bsvb.tech`, `overlay-eu-1.bsvb.tech`, `overlay-ap-1.bsvb.tech`, and `users.bapp.dev`).
+v2.x.x used JungleBus to subscribe to on-chain SHIP/SLAP admin tokens for federation discovery. v3.0.0 retires that path in favor of canonical BRC-88 SHIP/SLAP via go-sdk's `LookupResolver` (with `DEFAULT_SLAP_TRACKERS` — the go-sdk default SLAP tracker list).
 
 Your existing `[junglebus]` section in `anvil.toml` is still accepted by the parser but has no runtime effect. Safe to leave it; safer to delete it the next time you edit the file.
 
@@ -62,7 +62,7 @@ enable_gasp_sync = true              # canonical BRC-88 federation; default true
 # slap_trackers = ["https://overlay-us-1.bsvb.tech"]   # blank → use go-sdk defaults
 ```
 
-You don't need to change anything to opt in. `enable_gasp_sync` defaults to `true`, and the tracker lists default to canonical BSV-A + Babbage endpoints when left blank.
+You don't need to change anything to opt in. `enable_gasp_sync` defaults to `true`, and the tracker lists default to the canonical go-sdk default endpoints when left blank.
 
 To opt OUT of federation (run as a single-node operator), set `enable_gasp_sync = false`. The GASP HTTP routes (`/requestSyncResponse`, `/requestForeignGASPNode`) remain served either way — the flag only controls outbound advertising + peer sync.
 
@@ -155,7 +155,7 @@ sudo journalctl -u anvil -f
 You should see:
 
 - `overlay directory opened (topics=[anvil:mainnet])`
-- `v3 canonical engine wired (9 topics, 9 lookup services)` — UHRP, DEX-swap, OrdLock, OrdLock-buy, tm_ship, tm_slap, tm_users, tm_identity, tm_kvstore (tm_kvstore/ls_kvstore added in v3.1.0; pre-v3.1.0 builds report 8/8).
+- `v3 canonical engine wired (...)` — UHRP, tm_ship, tm_slap, tm_users, tm_identity, tm_kvstore (tm_kvstore/ls_kvstore added in v3.1.0; pre-v3.1.0 builds report 8/8). Swap and listing topics are no longer built in: an app declares them as declarative topics, and they appear in the topic count once declared.
 - `v3 federation wired: N topics syncable via canonical SHIP/SLAP (trackers=4)` — confirms canonical BRC-88 federation is up
 - NO `ANVIL v3 LEGACY DATA DETECTED` banner — if you see this, the migration didn't run or didn't complete
 
@@ -205,7 +205,7 @@ Three Anvil-consuming apps need their own one-time updates when their host Anvil
 
 | Client kind | Estimated work | Notes |
 |---|---|---|
-| DEX front end | 1-2 days | Uses the canonical `/lookup` route with the new `output-list` BEEF wire format. |
+| Swap/marketplace front end | 1-2 days | Uses the canonical `/lookup` route with the new `output-list` BEEF wire format. |
 | Coin-tracking client | 2-4 hours | Uses the `/overlay/lookup` legacy shim; no changes are required through v3.0.0. |
 | Wallet | 1 day | Paymail handle resolution; v3.0.0 supports `identityKey` queries fully. Use the two-step paymail path (`.well-known/bsvalias` HTTP gateway → identityKey → `ls_identity`). The overlay-native `{attributes}` query remains deferred. |
 

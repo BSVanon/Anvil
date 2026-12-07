@@ -91,4 +91,3 @@ curl -s "http://212.56.43.191:9333/data?topic=oracle:rates:bsv&limit=1" | jq '.e
 
 - [GitHub](https://github.com/BSVanon/Anvil)
 - [SDK](https://www.npmjs.com/package/anvil-mesh) — `npm install anvil-mesh`
-- [@SendBSV](https://x.com/SendBSV)

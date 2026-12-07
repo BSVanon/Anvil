@@ -12,16 +12,16 @@ if (!WIF) { console.error('Set RELAY_ORACLE_WIF'); process.exit(1); }
 const anvil = new AnvilClient({ wif: WIF, nodeUrl: NODE_URL });
 
 async function main() {
-  // Register SendBSV Rates
+  // Register Example Rates
   let res = await anvil.publishToCatalog({
-    name: 'SendBSV Rates',
+    name: 'Example Rates',
     description: 'Live BSV/USD price oracle from 7 exchanges. Updated every 5 seconds.',
     version: '1.0.0',
     topics: ['oracle:rates:bsv'],
     pricing: 'free',
-    contact: 'https://x.com/SendBSV',
+    contact: 'https://example.com',
   });
-  console.log('SendBSV Rates:', res.accepted ? 'OK' : res.error);
+  console.log('Example Rates:', res.accepted ? 'OK' : res.error);
 
   // Register the Explorer itself
   res = await anvil.publishToCatalog({
@@ -30,7 +30,7 @@ async function main() {
     version: '0.2.0',
     url: 'http://212.56.43.191:9333',
     pricing: 'free',
-    contact: 'https://x.com/SendBSV',
+    contact: 'https://example.com',
   });
   console.log('Anvil Explorer:', res.accepted ? 'OK' : res.error);
 

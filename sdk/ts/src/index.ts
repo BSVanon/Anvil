@@ -176,7 +176,7 @@ export interface ServiceInfo {
 
 /** App listing for the anvil:catalog topic. */
 export interface CatalogListing {
-  /** App name (e.g. "SendBSV Rates") */
+  /** App name (e.g. "Example Rates") */
   name: string;
   /** Short description */
   description: string;
@@ -415,7 +415,7 @@ export class AnvilClient {
    * Subscribe to new messages via SSE. Returns an object with a close() method.
    * Each message is pushed in real time as it arrives in the recipient's inbox.
    *
-   * @param messageBox - The message box to subscribe to (e.g. "dex_swap_accept")
+   * @param messageBox - The message box to subscribe to (e.g. "app_topic_accept")
    * @param onMessage - Callback invoked for each new message
    * @param recipient - Optional recipient pubkey (defaults to node identity)
    * @returns Object with close() to terminate the SSE connection

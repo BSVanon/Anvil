@@ -8,7 +8,7 @@ Configure seed peers in `[mesh]` to connect to existing nodes:
 
 ```toml
 [mesh]
-seeds = ["wss://anvil.sendbsv.com/mesh"]
+seeds = ["wss://node.example.com/mesh"]
 ```
 
 Seed connections auto-reconnect on disconnect (30-second retry loop). A seed

@@ -21,19 +21,19 @@ import (
 const identityEnvHeader = "# Anvil node environment (rebuilt by identity export)\n"
 
 var (
-	identityEnvNameRE = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
-	identityTAALRE    = regexp.MustCompile(`^[A-Za-z0-9._-]{1,256}$`)
-	identityMemRE     = regexp.MustCompile(`^([0-9]{1,15}(B|KiB|MiB|GiB|TiB)?|off)$`)
-	identityTOMLPosRE = regexp.MustCompile(`toml: line ([0-9]+)`)
+	identityEnvNameRE      = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+	identitySecondaryKeyRE = regexp.MustCompile(`^[A-Za-z0-9._-]{1,256}$`)
+	identityMemRE          = regexp.MustCompile(`^([0-9]{1,15}(B|KiB|MiB|GiB|TiB)?|off)$`)
+	identityTOMLPosRE      = regexp.MustCompile(`toml: line ([0-9]+)`)
 )
 
 type identityEnvValues struct {
-	WIF, TAAL, Mem []byte
+	WIF, SecondaryKey, Mem []byte
 }
 
 func (v *identityEnvValues) wipe() {
 	wipeBytes(v.WIF)
-	wipeBytes(v.TAAL)
+	wipeBytes(v.SecondaryKey)
 	wipeBytes(v.Mem)
 }
 
@@ -97,11 +97,11 @@ func parseIdentityEnv(data []byte, allowExtras bool) (identityEnvValues, []strin
 			}
 			values.WIF = append([]byte(nil), value...)
 		case "ANVIL_TAAL_API_KEY":
-			if !identityTAALRE.Match(value) {
+			if !identitySecondaryKeyRE.Match(value) {
 				values.wipe()
 				return values, nil, fmt.Errorf("node env line %d variable %s is invalid", lineNo, name)
 			}
-			values.TAAL = append([]byte(nil), value...)
+			values.SecondaryKey = append([]byte(nil), value...)
 		case "GOMEMLIMIT":
 			if !identityMemRE.Match(value) {
 				values.wipe()
@@ -136,9 +136,9 @@ func buildIdentityEnv(v identityEnvValues) []byte {
 	out.WriteString("ANVIL_IDENTITY_WIF=")
 	out.Write(v.WIF)
 	out.WriteByte('\n')
-	if v.TAAL != nil {
+	if v.SecondaryKey != nil {
 		out.WriteString("ANVIL_TAAL_API_KEY=")
-		out.Write(v.TAAL)
+		out.Write(v.SecondaryKey)
 		out.WriteByte('\n')
 	}
 	if v.Mem != nil {

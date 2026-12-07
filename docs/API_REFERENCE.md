@@ -490,6 +490,9 @@ the node. The BRC-31 handshake body is limited to 64 KiB; message request
 bodies retain their separate 1 MiB limit. A declared handshake body over 64 KiB
 is refused with 413. IPv6 clients share a client key by `/64`.
 
+TypeScript clients that send raw-byte bodies over BRC-31 need `@bsv/sdk` 4.x or
+later; earlier lines mangle those bodies and the signature check fails.
+
 ## Capability queues (v3.9.1+)
 
 A queue lets a sender reach an identity without logging in. In `capability`

@@ -26,8 +26,8 @@ func (rt *nodeRuntime) wireStores() {
 	if cfg.ARC.Enabled {
 		arcClient = txrelay.NewARCClientFromBroadcastersWithOptions(cfg.ARC.Broadcasters, txrelay.Options{RequestTimeout: cfg.Broadcast.RequestTimeoutDuration(), WalkTimeout: cfg.Broadcast.WalkTimeoutDuration(), Cooldown: cfg.Broadcast.CooldownDuration(), CooldownSet: true})
 		log.Printf("broadcasters enabled: %s", arcClient.EndpointSummary())
-		if cfg.ARC.TAALEnabled {
-			log.Printf("deprecated ARC settings: taal_enabled, taal_url and taal_api_key will be removed; use [[arc.broadcasters]]")
+		if cfg.ARC.SecondaryEnabled {
+			log.Printf("deprecated secondary ARC settings in use; prefer [[arc.broadcasters]]")
 		}
 	}
 	broadcaster := txrelay.NewBroadcaster(mempool, arcClient, logger)
