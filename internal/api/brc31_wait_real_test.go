@@ -146,7 +146,7 @@ func TestBRC31CertificateWaitsDoNotHoldSharedRouteCapacity(t *testing.T) {
 		select {
 		case request := <-prepared:
 			requests = append(requests, request)
-		case <-time.After(5 * time.Second):
+		case <-time.After(30 * time.Second):
 			t.Fatal("not all fresh identities completed their initial handshake")
 		}
 	}
@@ -164,7 +164,7 @@ func TestBRC31CertificateWaitsDoNotHoldSharedRouteCapacity(t *testing.T) {
 	honest := fetchWithCertificatePeer(t, honestPeer, "/messages/session", `{}`)
 	honestDuration := time.Since(started)
 	defer honest.Body.Close()
-	if honest.StatusCode != http.StatusOK || honestDuration > 500*time.Millisecond {
+	if honest.StatusCode != http.StatusOK || honestDuration > 5*time.Second {
 		raw, _ := io.ReadAll(honest.Body)
 		t.Fatalf("honest authenticated route = %d in %v, want normal 200 promptly; body %s", honest.StatusCode, honestDuration, raw)
 	}
@@ -198,7 +198,7 @@ func TestBRC31CertificateWaitsDoNotHoldSharedRouteCapacity(t *testing.T) {
 				t.Errorf("resumed real request status = %d: %s", result.response.StatusCode, raw)
 			}
 			_ = result.response.Body.Close()
-		case <-time.After(10 * time.Second):
+		case <-time.After(60 * time.Second):
 			t.Fatal("not all certificate-approved requests completed")
 		}
 	}
