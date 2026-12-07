@@ -10,7 +10,9 @@ import (
 // Quote atomically takes a single-use toll key ID, derives its script for the
 // queue owner and stores the binding with its expiry-index key. A paid queue
 // without an owner toll still gets a durable one-use quote. At the binding
-// cap it refuses before any pool item is taken.
+// cap it refuses before any pool item is taken, and so does a quote that
+// would push the queue owner past their share of it (TollMaxBindingsPerOwner),
+// with the same answer and no effect on any other owner.
 func (s *Store) Quote(queue, client string) (TollQuote, error) {
 	pre, ok, err := s.getRecord(queue)
 	if err != nil {
@@ -37,12 +39,12 @@ func (s *Store) Quote(queue, client string) (TollQuote, error) {
 		s.has(suspendBoxKey(queue)) || s.has(suspendOwnerKey(rec.Owner)) {
 		return TollQuote{}, ErrRefused
 	}
-	if !s.reserveBinding() {
+	if !s.reserveBinding(rec.Owner) {
 		return TollQuote{}, &QuoteLimitedError{RetryAfter: tollCapRetryAfter}
 	}
 	quote, err := s.quoteReserved(rec)
 	if err != nil {
-		s.releaseBindings(1)
+		s.releaseBindings(map[string]int{rec.Owner: 1})
 		return TollQuote{}, err
 	}
 	return quote, nil
@@ -81,7 +83,7 @@ func (s *Store) quoteReserved(rec *record) (TollQuote, error) {
 	if err != nil {
 		return TollQuote{}, err
 	}
-	binding := tollQuoteRecord{Script: script, KeyID: string(item), ExpiresAt: expires, RetireAt: expires + ttl}
+	binding := tollQuoteRecord{Script: script, KeyID: string(item), Owner: rec.Owner, ExpiresAt: expires, RetireAt: expires + ttl}
 	raw, err := json.Marshal(binding)
 	if err != nil {
 		return TollQuote{}, err

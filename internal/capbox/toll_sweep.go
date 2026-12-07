@@ -74,25 +74,33 @@ func (s *Store) deleteTollQuotePrefix(batch *leveldb.Batch, queue string) ([][]b
 
 // writeBindingDeletes writes a batch that deletes bindings, serialized with
 // the used-mark write (markBindingUsed) and with every other binding delete.
-// The count drops only by the index keys still present under that lock, so
-// two deletes that read the same binding take it off the count once.
+// The counts drop only by the index keys still present under that lock, so
+// two deletes that read the same binding take it off the counts once, each
+// from the owner the binding was counted against.
 func (s *Store) writeBindingDeletes(batch *leveldb.Batch, indexKeys [][]byte) error {
 	s.bindMu.Lock()
 	defer s.bindMu.Unlock()
-	present := 0
+	freed := map[string]int{}
 	for _, key := range indexKeys {
 		ok, err := s.db.Has(key, nil)
 		if err != nil {
 			return err
 		}
-		if ok {
-			present++
+		if !ok {
+			continue
 		}
+		// The binding is still stored here, and no other delete can remove
+		// it before this batch is written, so its owner reads true.
+		owner := ""
+		if queue, quote, split := splitTollExpiryKey(key); split {
+			owner = s.bindingOwner(queue, quote)
+		}
+		freed[owner]++
 	}
 	if err := s.db.Write(batch, nil); err != nil {
 		return err
 	}
-	s.releaseBindings(present)
+	s.releaseBindings(freed)
 	return nil
 }
 

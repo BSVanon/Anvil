@@ -391,6 +391,7 @@ warn_at_percent = 80
 # toll_quotes_per_queue_per_minute = 60 # quotes one paid queue may issue (1..6000)
 # toll_quotes_per_ip_per_minute = 20 # quotes one client may request across queues (1..6000)
 # toll_max_bindings = 100000         # stored quote bindings; a quote at the bound answers 429 (1000..10000000)
+# toll_max_bindings_per_owner = 2000 # one queue owner's share of them; past it that owner's quotes answer 429 (1..10000000)
 
 # Feeds. Feeds need [capbox] enabled = true: with capbox off, feeds stay off
 # whatever [feeds] says, and the node logs one warning at boot. An identity

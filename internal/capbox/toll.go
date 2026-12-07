@@ -22,6 +22,12 @@ const (
 
 	// DefaultTollMaxBindings is the default bound on stored quote bindings.
 	DefaultTollMaxBindings = 100000
+	// DefaultTollMaxBindingsPerOwner is the default share of the bound one
+	// queue owner may hold: 2% of the default node bound, four times what a
+	// fully busy queue keeps at the default limits (60 quotes a minute held
+	// for two quote lifetimes is 600), so ordinary use never meets it while
+	// fifty owners are needed to fill the node.
+	DefaultTollMaxBindingsPerOwner = 2000
 	// tollCapRetryAfter is the Retry-After, in seconds, of a quote refused at
 	// the binding cap.
 	tollCapRetryAfter = 60
@@ -45,12 +51,15 @@ type tollState struct {
 	// number of expiry-index keys (toll_sweep.go).
 	countMu  sync.Mutex
 	bindings int
+	// owners is the same count per queue owner; entries at zero are absent.
+	owners map[string]int
 	// countUnknown is set while the index could not be counted; bindings
 	// then holds the cap and quotes are refused (toll_count.go).
 	countUnknown bool
 }
 
 func (s *Store) initTolls() {
+	s.tolls.owners = map[string]int{}
 	s.tolls.queue = newRateLimiter(s.opts.Now, tollQueueLimiterCapacity)
 	s.tolls.ip = newRateLimiter(s.opts.Now, tollClientLimiterCapacity)
 }
@@ -69,12 +78,13 @@ type TollQuote struct {
 	ExpiresAt int64
 }
 
-// tollQuoteRecord is a binding as stored. KeyID is the pool item the script
+// tollQuoteRecord is a binding as stored. Owner is the queue owner (the payee), counted against the owner share. KeyID is the pool item the script
 // was derived from; RetireAt is when the binding is retired (ExpiresAt plus
 // one quote TTL) and the key of its expiry-index entry.
 type tollQuoteRecord struct {
 	Script    []byte `json:"script,omitempty"`
 	KeyID     string `json:"key_id,omitempty"`
+	Owner     string `json:"owner,omitempty"` // the queue owner the binding counts against
 	ExpiresAt int64  `json:"expires_at"`
 	RetireAt  int64  `json:"retire_at"`
 	Used      bool   `json:"used"`

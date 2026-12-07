@@ -115,6 +115,7 @@ type Options struct {
 	TollQuotesPerIPPerMinute int // per client address
 	TollForbiddenScript      []byte
 	TollMaxBindings          int          // stored quote bindings; default DefaultTollMaxBindings
+	TollMaxBindingsPerOwner  int          // one owner's share of them; default DefaultTollMaxBindingsPerOwner
 	testSweepError           func() error // test hook: a failure the startup sweep reports
 	testCountError           func() error // test hook: a failure of the toll binding count
 	Now                      func() time.Time
@@ -172,6 +173,9 @@ func (o Options) normalized() Options {
 	}
 	if o.TollMaxBindings <= 0 {
 		o.TollMaxBindings = DefaultTollMaxBindings
+	}
+	if o.TollMaxBindingsPerOwner <= 0 {
+		o.TollMaxBindingsPerOwner = DefaultTollMaxBindingsPerOwner
 	}
 	if o.Now == nil {
 		o.Now = time.Now

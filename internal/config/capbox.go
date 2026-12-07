@@ -52,6 +52,12 @@ type CapboxConfig struct {
 	// TollMaxBindings bounds the quote bindings the node stores; a quote at
 	// the bound is refused with 429 and takes no toll item. Default 100000.
 	TollMaxBindings int `toml:"toll_max_bindings"`
+	// TollMaxBindingsPerOwner bounds the quote bindings one queue owner may
+	// hold at once, so one owner's queues cannot fill TollMaxBindings for the
+	// rest; a quote past it is refused like one at the node bound, for that
+	// owner only. A value at or above toll_max_bindings leaves only the node
+	// bound. Default 2000.
+	TollMaxBindingsPerOwner int `toml:"toll_max_bindings_per_owner"`
 }
 
 func defaultCapboxConfig() CapboxConfig {
@@ -59,7 +65,7 @@ func defaultCapboxConfig() CapboxConfig {
 		Enabled: true, RotationGraceSeconds: 600, MaxBoxesPerOwner: 32, OwnerMaxBytes: 64 << 20,
 		BoxRatePerMinute: 60, BoxMaxMessages: 1000, BoxMaxBytes: 16 << 20, DefaultMessageBox: "queue",
 		TollQuoteTTLSeconds: 300, TollQuotesPerQueuePerMinute: 60, TollQuotesPerIPPerMinute: 20,
-		TollMaxBindings: 100000,
+		TollMaxBindings: 100000, TollMaxBindingsPerOwner: 2000,
 	}
 	defaultCapboxPool(&c)
 	return c
@@ -88,6 +94,7 @@ func finalizeCapbox(c *CapboxConfig) error {
 		{"toll_quotes_per_queue_per_minute", int64(c.TollQuotesPerQueuePerMinute), 1, 6000},
 		{"toll_quotes_per_ip_per_minute", int64(c.TollQuotesPerIPPerMinute), 1, 6000},
 		{"toll_max_bindings", int64(c.TollMaxBindings), 1000, 10000000},
+		{"toll_max_bindings_per_owner", int64(c.TollMaxBindingsPerOwner), 1, 10000000},
 	}
 	checks = append(checks, capboxPoolChecks(c)...)
 	for _, check := range checks {
