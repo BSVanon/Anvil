@@ -44,6 +44,40 @@ type NodeActionAborter interface {
 	AbortNodeUnsignedActions(ctx context.Context, minAge time.Duration, extraLabels ...string) (int, error)
 }
 
+// errTooManyOpenActions refuses a revocation action the object has no room
+// to keep a reference for.
+var errTooManyOpenActions = errors.New("too many open UHRP revocation actions")
+
+// checkTakedownOpenRoom refuses, before the wallet creates an action, an
+// object whose kept references are at the cap and that holds none for
+// outpoint, so no action is created that could not be kept. The caller holds
+// the object's advert lock, so keepTakedownOpenAction's own check, kept as
+// the guard of last resort, cannot fail after this one passes.
+func (s *Store) checkTakedownOpenRoom(id, outpoint string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	obj, ok, err := s.getObject(id)
+	if err != nil || !ok {
+		if err == nil {
+			err = os.ErrNotExist
+		}
+		return err
+	}
+	if !openActionHasRoom(obj.TakedownOpenActions, outpoint) {
+		return errTooManyOpenActions
+	}
+	return nil
+}
+
+func openActionHasRoom(open []TakedownOpenAction, outpoint string) bool {
+	for _, action := range open {
+		if action.Outpoint == outpoint {
+			return true
+		}
+	}
+	return len(open) < maxTakedownOpenActions
+}
+
 func (s *Store) keepTakedownOpenAction(id, outpoint, reference string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -62,8 +96,11 @@ func (s *Store) keepTakedownOpenAction(id, outpoint, reference string) error {
 		}
 	}
 	if !kept {
-		if len(obj.TakedownOpenActions) >= maxTakedownOpenActions {
-			return errors.New("too many open UHRP revocation actions")
+		// Checked before CreateAction by checkTakedownOpenRoom; a refusal
+		// here would leave the action to the sweep, so it cannot happen
+		// while the advert lock is held.
+		if !openActionHasRoom(obj.TakedownOpenActions, outpoint) {
+			return errTooManyOpenActions
 		}
 		obj.TakedownOpenActions = append(obj.TakedownOpenActions, TakedownOpenAction{Outpoint: outpoint, Reference: reference})
 	}
@@ -138,6 +175,17 @@ func revocationTxids(revocations []TakedownRevocation) map[chainhash.Hash]struct
 // abortOpenRevocation aborts the action held under the kept reference. A
 // refusal is accepted when the wallet lists no live revocation action of obj
 // spending that outpoint any more: it was already aborted, failed or sent.
+//
+// Known delay, not a loss: the wallet lists no inputs for an unsigned action,
+// so a refused abort of a still-unsigned action reads as gone here. The
+// action is not forgotten: the reconcileRevocationActions pass that follows
+// in recoverRevocationActions lists the object's revocation actions by label,
+// finds an unsigned one with no txid and fails it with the label-and-age
+// abort once it is older than takedownAbortMinAge (ErrRevocationAwaitingSweep
+// until then, and the retry pass tries again). Until then its advert output
+// stays reserved by the wallet; nothing is spent twice. Retrying the
+// reference instead could not tell a stuck abort from an action that is
+// already gone, and would hold the takedown on it.
 func (a *Advertiser) abortOpenRevocation(ctx context.Context, obj Object, open TakedownOpenAction) error {
 	aborted, err := a.wallet.AbortAction(ctx, wallet.AbortActionArgs{Reference: []byte(open.Reference)}, "")
 	if err == nil && aborted != nil && aborted.Aborted {

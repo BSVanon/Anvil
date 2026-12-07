@@ -333,7 +333,11 @@ func (w *storageActionWallet) InternalizeAction(_ context.Context, args sdkwalle
 	}
 	w.mu.Lock()
 	w.internalizedSats = append(w.internalizedSats, tx.Outputs[args.Outputs[0].OutputIndex].Satoshis)
+	hook := w.afterInternalize
 	w.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
 	return &sdkwallet.InternalizeActionResult{Accepted: true}, nil
 }
 

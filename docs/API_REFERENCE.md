@@ -1213,7 +1213,18 @@ expiry.
 
 A renewal that arrives after a lost wallet result and before the retry pass
 adopts the successor (at most the retry interval, about a minute) is answered
-with the earlier renewal, whatever its term.
+with the lost renewal only if it is the request that renewal was made for (the
+same caller, the same term). Any other renewal in that window is a real one:
+the node adopts the lost successor, keeps it marked for its own retry, and
+extends from its expiry by the term asked.
+
+Two renewal refusals come before any payment and are retryable. While the
+object's advertisement is being processed (another renewal, or the node's own
+retry pass) and stays so for about two seconds, `/renew` answers 503
+`ERR_STORAGE_BUSY` with `Retry-After: 1`. While an earlier renewal of the
+object is waiting to be admitted (its overlay submit failed; the node retries
+about once a minute) `/renew` answers 503 `ERR_RENEWAL_PENDING` with
+`Retry-After: 60`, not 404. Neither is charged.
 
 Storage administration is operator-only. `POST /admin/storage/delete` accepts
 `{"target":"objectID-or-uhrp-url"}`. It durably hides the object before it

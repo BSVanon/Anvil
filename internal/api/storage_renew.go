@@ -3,9 +3,12 @@ package api
 import (
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net/http"
+	"os"
 	"strconv"
 
+	filestorage "github.com/BSVanon/Anvil/internal/storage"
 	"github.com/bsv-blockchain/go-bsv-middleware/pkg/middleware"
 	sdkstorage "github.com/bsv-blockchain/go-sdk/storage"
 )
@@ -57,7 +60,31 @@ func (s *Server) handleStorageRenew(w http.ResponseWriter, r *http.Request) {
 		s.storageInternalError(w, "ERR_INTERNAL_RENEW", "find renewal", err)
 		return
 	}
-	if !ok || obj.AdvertOutpoint == "" {
+	if !ok {
+		writeCodedError(w, http.StatusNotFound, "ERR_OLD_ADVERTISEMENT_NOT_FOUND", "The old advertisement was not found.")
+		return
+	}
+	// The object's advert lock is taken before the charge and held to the end
+	// of the request, so a paid renewal is not refused afterwards by a
+	// concurrent renewal, the expiry sweep or a takedown. A busy lock or a
+	// pending renewal is a retryable refusal before any charge.
+	obj, hold, err := state.store.ReserveRenewal(r.Context(), obj.ID)
+	switch {
+	case errors.Is(err, filestorage.ErrAdvertisementBusy):
+		writeRenewRetry(w, "1", "ERR_STORAGE_BUSY", "The file's advertisement is being processed. Retry shortly.")
+		return
+	case errors.Is(err, filestorage.ErrRenewalPending):
+		writeRenewRetry(w, "60", "ERR_RENEWAL_PENDING", "A renewal of this file is waiting to be admitted. Retry in a minute.")
+		return
+	case errors.Is(err, filestorage.ErrOldAdvertUnavailable), errors.Is(err, filestorage.ErrTakedown), errors.Is(err, os.ErrNotExist):
+		writeCodedError(w, http.StatusNotFound, "ERR_OLD_ADVERTISEMENT_NOT_FOUND", "The old advertisement was not found.")
+		return
+	case err != nil:
+		s.storageInternalError(w, "ERR_INTERNAL_RENEW", "find renewal", err)
+		return
+	}
+	defer hold.Release()
+	if obj.AdvertOutpoint == "" {
 		writeCodedError(w, http.StatusNotFound, "ERR_OLD_ADVERTISEMENT_NOT_FOUND", "The old advertisement was not found.")
 		return
 	}
@@ -71,7 +98,7 @@ func (s *Server) handleStorageRenew(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.chargeStorage(w, r, price, func(w http.ResponseWriter, r *http.Request, amount int64) {
-		prev, newExpiry, _, err := state.store.RenewObjectBy(r.Context(), state.advertiser, obj.ID, uploader, additionalMinutes*60)
+		prev, newExpiry, _, err := state.store.RenewHeldBy(r.Context(), state.advertiser, hold, uploader, additionalMinutes*60)
 		if err != nil {
 			s.storageInternalError(w, "ERR_INTERNAL_RENEW", "renew advertisement", err)
 			return
@@ -80,4 +107,11 @@ func (s *Server) handleStorageRenew(w http.ResponseWriter, r *http.Request) {
 			"status": "success", "prevExpiryTime": prev, "newExpiryTime": newExpiry, "amount": amount,
 		})
 	})
+}
+
+// writeRenewRetry answers a retryable 503 with a Retry-After, before any
+// charge.
+func writeRenewRetry(w http.ResponseWriter, retryAfter, code, description string) {
+	w.Header().Set("Retry-After", retryAfter)
+	writeCodedError(w, http.StatusServiceUnavailable, code, description)
 }

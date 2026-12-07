@@ -107,8 +107,10 @@ func TestRenewRetryAdoptsSignedSuccessorOnce(t *testing.T) {
 		t.Fatalf("unrecorded successor changed object = %+v, ok=%v err=%v", unchanged, ok, err)
 	}
 	f.wallet.dropSignResult.Store(false)
+	// The retry carries the same term; a different term inside this window is
+	// a real renewal (storage_renew_window_test.go).
 	status, answer := storageAuthFetch(t, f, f.operator, http.MethodPost, "/renew", map[string]any{
-		"uhrpUrl": uhrpURL, "additionalMinutes": 45,
+		"uhrpUrl": uhrpURL, "additionalMinutes": 30,
 	})
 	if status != http.StatusOK {
 		t.Fatalf("retried renew = %d %#v", status, answer)

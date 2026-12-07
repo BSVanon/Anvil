@@ -31,11 +31,12 @@ func (m RenewalMarker) stale(now time.Time) bool {
 }
 
 // lostRenewalMarker returns the index of the oldest live marker a renewal
-// asked by requester (a BRC-31 identity, or "" for the operator) for term
-// seconds answers: same requester, same term, within the window.
-func (o Object) lostRenewalMarker(requester string, term int64, now time.Time) (int, bool) {
+// asked by requester (a BRC-31 identity, or "" for the operator) answers: same
+// requester, within the window, and the renewal's target computed from the
+// expiry the marked renewal started from (targetFrom) is the marker's expiry.
+func (o Object) lostRenewalMarker(requester string, targetFrom func(start int64) int64, now time.Time) (int, bool) {
 	for i, m := range o.UnansweredRenewals {
-		if !m.stale(now) && m.Uploader == requester && m.Expiry-m.PrevExpiry == term {
+		if !m.stale(now) && m.Uploader == requester && targetFrom(m.PrevExpiry) == m.Expiry {
 			return i, true
 		}
 	}
@@ -108,4 +109,29 @@ func (s *Store) acknowledgeRenewal(id string, marker RenewalMarker) error {
 		obj.UnansweredRenewals = nil
 	}
 	return s.writeObject(obj)
+}
+
+// adoptedRenewalTerm is the term of the renewal this request would otherwise
+// adopt as its own: one the wallet signed that the node has not recorded
+// (recovered, with its expiry), or one recorded as pending whose submit
+// failed. A pending first advert is not a renewal. For a recovered renewal o
+// must be the copy read before recovery recorded it (o.Expiry is then the
+// expiry the renewal replaced); the caller's obj is that copy.
+func (o Object) adoptedRenewalTerm(recovered bool, recoveredExpiry int64) (int64, bool) {
+	if recovered {
+		return recoveredExpiry - o.Expiry, true
+	}
+	if o.PendingAdvertOutpoint != "" && o.PendingRenewalPrevExpiry != 0 {
+		return o.PendingAdvertExpiry - o.PendingRenewalPrevExpiry, true
+	}
+	return 0, false
+}
+
+// adoptedRenewalPrev is the expiry the adopted renewal replaced: a recovered
+// one has not moved the object yet, a pending one already has.
+func (o Object) adoptedRenewalPrev(recovered bool) int64 {
+	if recovered {
+		return o.Expiry
+	}
+	return o.PendingRenewalPrevExpiry
 }

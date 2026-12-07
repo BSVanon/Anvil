@@ -165,6 +165,9 @@ func (s *Store) finishTakedown(ctx context.Context, advertiser *Advertiser, obj 
 		if _, ok := held[output.Outpoint]; ok {
 			continue
 		}
+		if err := s.checkTakedownOpenRoom(current.ID, output.Outpoint); err != nil {
+			return err
+		}
 		// A wallet-only renewal must reach tm_uhrp before its revocation;
 		// otherwise the overlay cannot connect the pure RV to the old tip.
 		// Duplicate submission of an already admitted advert is idempotent.

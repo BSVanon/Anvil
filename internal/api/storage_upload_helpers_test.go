@@ -46,6 +46,7 @@ type storageActionWallet struct {
 	revocationSignNoSend   atomic.Bool
 	lastRevocationLabels   []string
 	internalizedSats       []uint64 // every BRC-105 payment the node wallet accepted
+	afterInternalize       func()   // test hook, set under mu: runs after a payment is recorded, before the paid callback
 }
 
 type storagePendingAction struct {

@@ -80,8 +80,9 @@ func TestWalletRecoveryRefusesForeignObjectOutput(t *testing.T) {
 
 // A transaction in true successor shape (it spends this object's current
 // advert, carries a later expiry and this object's tag) whose fields name a
-// foreign hash and URL passes the lineage check: only the five-field match
-// refuses it.
+// foreign hash passes the lineage check: only the five-field match refuses
+// it. Only the hash differs here: the URL is derived from the object ID, which
+// is unchanged.
 func TestWalletRecoveryRefusesForeignSuccessorOutput(t *testing.T) {
 	f := newStorageUploadFixture(t)
 	before, uhrpURL := uploadStorageObject(t, f, []byte("foreign successor"))
