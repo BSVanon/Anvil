@@ -32,6 +32,7 @@ func newRelayChannelRig(t *testing.T, perHost int) *relayChannelRig {
 		PriceSats: 5, MaxBodyBytes: 1 << 20, PerOwnerPerMinute: 50, MaxInFlight: 4,
 		FreePerAddressPerHour: 10, FreePerIdentityPerHour: 1, FreeNodePerHour: 10, PerHostPerMinute: perHost,
 	}))
+	f.srv.SetRelayAccess("open", nil)
 	ts := httptest.NewServer(f.srv.Handler())
 	t.Cleanup(ts.Close)
 	seen := &brc105CaptureTransport{base: http.DefaultTransport}

@@ -756,8 +756,12 @@ nothing to give gets `404 ERR_POOL_EMPTY`; too many claims get
 ## Owner relay (v3.9.1+)
 
 `POST /relay/q` (BRC-31) posts a body to a public queue on another host so the
-destination sees this node's address, not yours. Any BRC-31 identity the node
-admits may use it (the member-certificate gate and operator suspension apply).
+destination sees this node's address, not yours. By default only the node's
+operator may use it; the operator can also list identities (`relay.allow =
+"listed"`) or open it to any identity the node admits (`relay.allow = "open"`).
+The member-certificate gate and operator suspension apply in every mode. An
+identity `relay.allow` does not admit gets `403 ERR_RELAY_NOT_ALLOWED` before
+anything is spent.
 
 Request body (JSON):
 

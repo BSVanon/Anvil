@@ -23,6 +23,7 @@ func TestConfigSetAcceptsEveryRelayKey(t *testing.T) {
 		"relay.free_per_identity_per_hour": "13",
 		"relay.free_node_per_hour":         "14",
 		"relay.per_host_per_minute":        "15",
+		"relay.allow":                      "listed",
 	}
 	for key, value := range values {
 		out := captureStdout(t, func() {

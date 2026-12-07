@@ -42,6 +42,7 @@ func TestRelayAllowanceFallsBackToBRC105AndPaidAttemptSkipsAllowance(t *testing.
 		PriceSats: 7, MaxBodyBytes: 1 << 20, PerOwnerPerMinute: 3, MaxInFlight: 4,
 		FreePerAddressPerHour: 10, FreePerIdentityPerHour: 1, FreeNodePerHour: 10, PerHostPerMinute: 10,
 	}))
+	srv.SetRelayAccess("open", nil)
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
 
@@ -141,6 +142,7 @@ func TestRelayInvalidPaymentReleasesReservedHostSlot(t *testing.T) {
 		PerOwnerPerMinute: 10, MaxInFlight: 4, FreePerAddressPerHour: 10,
 		FreePerIdentityPerHour: 1, FreeNodePerHour: 10, PerHostPerMinute: 1,
 	}))
+	srv.SetRelayAccess("open", nil)
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
 

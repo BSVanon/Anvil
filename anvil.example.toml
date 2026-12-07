@@ -427,7 +427,7 @@ warn_at_percent = 80
 # max_devices_per_owner = 10        # subscriptions one identity holds (1..1000)
 # max_subscriptions = 10000         # subscriptions on the whole node (1..10000000)
 
-# Owner relay. An admitted identity posts a body to a public queue on another
+# Owner relay. The operator (and, as configured, other identities) posts a body to a public queue on another
 # host over BRC-31: POST /relay/q with the signed JSON
 # {to: "https://<host>[:port]/q/<id>", contentType, body (base64), headers}.
 # The destination sees this node's address, not the client's. Payment headers
@@ -436,6 +436,8 @@ warn_at_percent = 80
 # destinations and redirects are refused; the destination is never logged.
 # [relay]
 # enabled = true                    # false answers ERR_RELAY_DISABLED
+# allow = "operator"                # who may relay: "operator" (api.operator_keys only), "listed" (plus allowed_identities) or "open" (any admitted identity); others get 403 ERR_RELAY_NOT_ALLOWED
+# allowed_identities = []           # 33-byte compressed public keys in hex, used when allow = "listed"; the operator is always allowed
 # price_sats = 10                   # BRC-105 price for one attempt after free allowance; never refunded (1..100000000)
 # max_body_bytes = 1048576          # largest body forwarded (1..1048576, the queue send cap)
 # per_owner_per_minute = 60         # relays one identity makes a minute (1..6000)

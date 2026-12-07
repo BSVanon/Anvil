@@ -373,9 +373,12 @@ scanner sorts coins into the pots at startup and then every 30 minutes.
 
 ## v3.9.1 owner relay keys
 
-`[relay]` configures the owner relay: `POST /relay/q`, a BRC-31 route for any
-identity the node admits (the member-certificate gate and operator suspension
-apply; the identity need not be homed here). The signed JSON body is
+`[relay]` configures the owner relay: `POST /relay/q`, a BRC-31 route. Who may
+use it is `relay.allow`: by default only the operator's identity keys
+(`api.operator_keys`); `listed` adds the identities in
+`relay.allowed_identities`; `open` admits any identity the node admits (the
+member-certificate gate and operator suspension apply in every mode; the
+identity need not be homed here). The signed JSON body is
 `{to, contentType, body, headers}`: `to` is `https://<public host>[:port]/q/<id>`,
 `body` is the base64 of the body to post, and `headers` carries the pass-through
 headers. The destination sees this node's address and not the client's. Those
@@ -394,10 +397,24 @@ and its `x-bsv-payment-*` and `x-bsv-channel-*` answer headers, as JSON, so a
 payment header never reaches the HTTP response of the relay node itself. The
 destination and the body are never logged, and the counters
 (`relays_sent`, `relays_refused`, operator only) carry no destination.
+`relays_refused` counts every refusal or failure after BRC-31 authentication,
+including the `relay.allow` refusal; it does not count `ERR_RELAY_DISABLED` or
+`ERR_BRC31_REQUIRED`.
+
+Two residuals remain by design. A caller who may relay can tell, by how long the answer takes, a refused or
+quickly failed connection from a timed-out one, so any allowed identity can probe which
+ports of a public host answer, because every port from 1 through 65535 is
+accepted in `to`. In proxy mode the node hands names to the SOCKS proxy
+unresolved, so the private-address check is the proxy's, and a proxy on a
+private network reaches that network's names. With the default
+`relay.allow = "operator"` both are confined to the operator; weigh them before
+choosing `listed` or `open`.
 
 | Key | Default | Applies | Notes |
 |---|---|---|---|
 | `relay.enabled` | `true` | restart | Serves `POST /relay/q`. Off, it answers 404 `ERR_RELAY_DISABLED`. |
+| `relay.allow` | `operator` | restart | Who may use `POST /relay/q`: `operator` (the identities in `api.operator_keys` only), `listed` (the operator plus `relay.allowed_identities`) or `open` (any identity the node admits). Any other value fails configuration validation. A caller not allowed is refused before any rate token, allowance or in-flight slot is spent. |
+| `relay.allowed_identities` | `[]` | restart | A list of 33-byte compressed public keys in hex, used only when `relay.allow = "listed"`; the operator is always allowed. A malformed key fails configuration validation. Set it with `anvil config set` like any key, for example `anvil config set 'relay.allowed_identities=["02..."]'`; the admin settings route takes the same value. |
 | `relay.price_sats` | `10` | restart | BRC-105 price for one relay attempt after a free hourly allowance is spent. A paid attempt skips only the free allowances; per-owner rate, in-flight and per-host limits still apply. The node fee is never refunded, including when the destination fails. Valid range: `1` through `100000000`. |
 | `relay.max_body_bytes` | `1048576` (1 MiB) | restart | Largest body one relay forwards; the default is the queue send body cap and is also the ceiling. Valid range: `1` through `1048576`. |
 | `relay.per_owner_per_minute` | `60` | restart | Relays one identity may make a minute. Valid range: `1` through `6000`. |
@@ -411,14 +428,15 @@ Refusals are fixed codes that never echo the destination:
 
 | Status | Code | Meaning |
 |---|---|---|
+| 401 | `ERR_BRC31_REQUIRED` | the request is not BRC-31 authenticated (not counted) |
 | 400 | `ERR_RELAY_DESTINATION_REFUSED` | `to` is missing or not the shape `https://<host>[:port]/q/<id>` with a public host literal |
 | 400 | `ERR_RELAY_HEADER_REFUSED` | `headers` names a header the relay does not pass |
 | 400 | `ERR_RELAY_BAD_REQUEST` | `contentType` is not a media type or holds a control character, or two `headers` names differ only in case |
 | 400 | `ERR_INVALID_RELAY_BODY` | the request body is not the relay JSON or its `body` is not base64 |
-| 401 | `ERR_BRC31_REQUIRED` | the request is not BRC-31 authenticated |
+| 403 | `ERR_RELAY_NOT_ALLOWED` | `relay.allow` does not admit the identity (the default admits only the operator); counted in `relays_refused` |
 | 403 | `ERR_RELAY_NOT_ADMITTED` | the identity does not meet the operator's member-certificate requirement |
 | 403 | `ERR_OWNER_SUSPENDED` | the operator suspended the identity |
-| 404 | `ERR_RELAY_DISABLED` | `relay.enabled` is off |
+| 404 | `ERR_RELAY_DISABLED` | `relay.enabled` is off (not counted) |
 | 413 | `ERR_RELAY_BODY_TOO_LARGE` | the decoded body exceeds `relay.max_body_bytes` |
 | 429 | `ERR_RELAY_BUSY` | the identity has 4 relays in flight, or the node has `relay.max_in_flight`; see `Retry-After` |
 | 429 | `ERR_RELAY_RATE_LIMITED` | the identity reached `relay.per_owner_per_minute`; see `Retry-After` |
@@ -433,7 +451,7 @@ Refusals are fixed codes that never echo the destination:
 A request refused before the rate token is taken (request validation 400s,
 401, 403, 404, 413 and the busy 429) costs no token. A BRC-105 payment refusal
 happens after that admission and does cost one per-owner rate token. The checks run in this order: BRC-31,
-admission, the whole request (`to`, `contentType`, `headers`, size), an
+`relay.allow`, admission, the whole request (`to`, `contentType`, `headers`, size), an
 in-flight slot, the rate token, the destination host limit, the free hourly
 allowances, then the call. A paid retry runs the same checks except the free
 allowances. The payment is durably accepted before the call and buys that one

@@ -70,7 +70,7 @@ var (
 	})
 	relaysRefused = counters.Register(counters.Spec{
 		Name: "relays_refused",
-		Help: "owner relays refused or failed after BRC-31 admission: a refused request, a busy or rate-limited owner, or a failed destination (operator only)",
+		Help: "owner relays refused or failed after BRC-31 authentication: a caller relay.allow does not admit, a refused request, a busy or rate-limited owner, or a failed destination; ERR_RELAY_DISABLED and ERR_BRC31_REQUIRED are not counted (operator only)",
 	})
 	relaysAllowanceRefused = counters.Register(counters.Spec{
 		Name: "relays_allowance_refused",
@@ -124,6 +124,10 @@ func (s *Server) handleRelayQueue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	owner := hex.EncodeToString(identity.Compressed())
+	if !s.relayCallerAllowed(owner) { // relay_access.go: before any limit, allowance or body read
+		refuseRelayCaller(w)
+		return
+	}
 	if !s.senderCertificateAllowed(r.Context(), owner) {
 		relaysRefused.Inc()
 		writeCodedError(w, http.StatusForbidden, "ERR_RELAY_NOT_ADMITTED", "The relay identity is not admitted.")
@@ -260,6 +264,7 @@ func init() {
 			if rel := e.Srv.relayOrNil(); rel != nil {
 				detail["max_body_bytes"] = rel.MaxBodyBytes()
 			}
+			detail["allow"] = e.Srv.relayAllowMode()
 			if e.Srv.messageboxBRC31 {
 				detail["owner_routes"] = "brc31"
 			}

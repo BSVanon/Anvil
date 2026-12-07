@@ -131,10 +131,11 @@ type Server struct {
 	admin                *adminState
 	adminMux             *http.ServeMux
 	memberGASP           MemberGASPConfig
-	queues               queueSlot // capability queues; see SetQueues
-	push                 pushSlot  // web push; see SetPush
-	relay                relaySlot // owner relay; see SetRelay
-	ohttp                ohttpSlot // RFC 9458 gateway; see SetOHTTP
+	queues               queueSlot       // capability queues; see SetQueues
+	push                 pushSlot        // web push; see SetPush
+	relay                relaySlot       // owner relay; see SetRelay
+	relayAcl             relayAccessSlot // relay.allow; see SetRelayAccess
+	ohttp                ohttpSlot       // RFC 9458 gateway; see SetOHTTP
 	ohttpMaxRequest      int
 	ohttpMaxResponse     int
 	ohttpInFlight        chan struct{}

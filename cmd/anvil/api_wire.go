@@ -206,6 +206,7 @@ func (rt *nodeRuntime) wireAPI() {
 	srv.SetQueues(queues)
 	srv.SetPush(pushHub)
 	srv.SetRelay(newOwnerRelay(rt.cfg.Relay))
+	srv.SetRelayAccess(rt.cfg.Relay.Allow, rt.cfg.Relay.AllowedIdentities)
 	srv.SetOHTTP(ohttpGateway, cfg.OHTTP.MaxRequestBytes, cfg.OHTTP.MaxResponseBytes,
 		cfg.OHTTP.MaxInFlight, cfg.OHTTP.SharedLimitFactor)
 	srv.SetStorage(storageStore, storageOptions)

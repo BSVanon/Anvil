@@ -67,6 +67,7 @@ func newRelayServer(t *testing.T, opts relay.Options, policy ...func(*messaging.
 		opts.PerOwnerPerMinute = 60
 	}
 	srv.SetRelay(relay.New(opts))
+	srv.SetRelayAccess("open", nil)
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
 	return srv, ts

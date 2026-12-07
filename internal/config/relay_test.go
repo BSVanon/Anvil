@@ -1,17 +1,20 @@
 package config
 
-import "testing"
+import (
+	"reflect"
+	"testing"
+)
 
 func TestRelayDefaults(t *testing.T) {
 	cfg, err := Parse([]byte(""))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Relay != defaultRelayConfig() {
+	if !reflect.DeepEqual(cfg.Relay, defaultRelayConfig()) {
 		t.Fatalf("defaults = %+v", cfg.Relay)
 	}
 	if !cfg.Relay.Enabled || cfg.Relay.PriceSats != 10 || cfg.Relay.MaxBodyBytes != 1<<20 || cfg.Relay.PerOwnerPerMinute != 60 || cfg.Relay.MaxInFlight != 64 ||
-		cfg.Relay.FreePerAddressPerHour != 120 || cfg.Relay.FreePerIdentityPerHour != 120 || cfg.Relay.FreeNodePerHour != 3600 || cfg.Relay.PerHostPerMinute != 300 {
+		cfg.Relay.FreePerAddressPerHour != 120 || cfg.Relay.FreePerIdentityPerHour != 120 || cfg.Relay.FreeNodePerHour != 3600 || cfg.Relay.PerHostPerMinute != 300 || cfg.Relay.Allow != "operator" || len(cfg.Relay.AllowedIdentities) != 0 {
 		t.Fatalf("defaults = %+v", cfg.Relay)
 	}
 }

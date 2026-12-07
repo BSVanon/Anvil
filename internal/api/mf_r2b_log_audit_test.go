@@ -29,6 +29,7 @@ func TestMessengerFlowLogsHoldNoAddressSecretDestinationOrEndpoint(t *testing.T)
 	feeds := &feedRig{r.queueRig}
 	r.queueRig.store.SetFeeds(capbox.FeedOptions{})
 	r.srv.SetRelay(relay.New(relay.Options{MaxBodyBytes: 1 << 20, PerOwnerPerMinute: 60}))
+	r.srv.SetRelayAccess("open", nil)
 	installTestOHTTP(t, r.srv, ohttpgateway.Options{}, 2<<20, 1<<20)
 
 	// The capture really sees all three sinks.
