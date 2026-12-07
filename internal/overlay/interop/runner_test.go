@@ -3,6 +3,8 @@ package interop
 import (
 	"bytes"
 	"context"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,6 +19,9 @@ func vectorRoot(t *testing.T) string {
 	abs, err := filepath.Abs("../../../docs/internal/conformance-vectors")
 	if err != nil {
 		t.Fatalf("resolve vector root: %v", err)
+	}
+	if _, err := os.Stat(abs); errors.Is(err, fs.ErrNotExist) {
+		t.Skip("docs/internal/conformance-vectors is not tracked and is absent in this checkout")
 	}
 	return abs
 }
