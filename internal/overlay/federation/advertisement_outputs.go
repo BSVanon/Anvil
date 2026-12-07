@@ -9,7 +9,6 @@ import (
 
 	"github.com/bsv-blockchain/go-overlay-discovery-services/pkg/types"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
-	"github.com/bsv-blockchain/go-sdk/chainhash"
 	"github.com/bsv-blockchain/go-sdk/overlay"
 	"github.com/bsv-blockchain/go-sdk/script"
 	"github.com/bsv-blockchain/go-sdk/transaction"
@@ -76,17 +75,12 @@ func (a *Advertiser) FindAllAdvertisementOutputs(protocol overlay.Protocol) ([]A
 		if ref.OutputIndex < 0 {
 			return nil, fmt.Errorf("federation: advertiser: negative output index %d", ref.OutputIndex)
 		}
-		txid, err := chainhash.NewHashFromHex(ref.Txid)
-		if err != nil {
-			return nil, fmt.Errorf("federation: advertiser: invalid output txid %q: %w", ref.Txid, err)
+		outpoint, ok := recordOutpoint(ref.Txid, ref.OutputIndex)
+		if !ok {
+			return nil, fmt.Errorf("federation: advertiser: invalid output txid %q", ref.Txid)
 		}
-		item := AdvertisementOutput{
-			Topic: topic,
-			Outpoint: transaction.Outpoint{
-				Txid:  *txid,
-				Index: uint32(ref.OutputIndex), // #nosec G115 -- negative checked above.
-			},
-		}
+		item := AdvertisementOutput{Topic: topic, Outpoint: *outpoint}
+		var err error
 		item.LockingScript, err = a.advertisementLockingScript(ctx, item.Outpoint, topic)
 		if errors.Is(err, engine.ErrNotFound) {
 			// The record outlived its output (a prune or partial write). It is

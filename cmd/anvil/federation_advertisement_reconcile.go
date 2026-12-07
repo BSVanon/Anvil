@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 
@@ -30,9 +31,15 @@ func syncAdvertisementsOnce(ctx context.Context, eng *engine.Engine, logger *slo
 	}); err != nil {
 		return err
 	}
-	return netguard.Contain(logger, "ReconcileAdvertisementProvenance", func() error {
+	// A failed surplus revoke must not skip reconcile: reconcile sets the
+	// doctor duplicate count and marks own outputs public.
+	surplusErr := netguard.Contain(logger, "RevokeSurplusAdvertisements", func() error {
+		return revokeSurplusAdvertisements(publicCtx, eng, logger)
+	})
+	reconcileErr := netguard.Contain(logger, "ReconcileAdvertisementProvenance", func() error {
 		return reconcilePublicAdvertisements(publicCtx, eng, states...)
 	})
+	return errors.Join(surplusErr, reconcileErr)
 }
 
 func reconcilePublicAdvertisements(ctx context.Context, eng *engine.Engine, states ...*goodneighbour.State) error {

@@ -86,10 +86,19 @@ func advertisementOutputIdentity(t *testing.T) (string, wallet.Interface) {
 	return hex.EncodeToString(priv.PubKey().Compressed()), &protoWalletAdapter{pw: pw}
 }
 
+// advertisementOutputTxid returns a txid in the form the lookup libraries store
+// in a record: the hash bytes in memory order. The bytes are uniform, so the
+// form reads the same in display order.
 func advertisementOutputTxid(seed byte) string {
 	var txid chainhash.Hash
 	for i := range txid {
 		txid[i] = seed
 	}
-	return txid.String()
+	return libraryRecordTxid(&txid)
+}
+
+// libraryRecordTxid is the txid form the SHIP/SLAP lookup libraries store in a
+// record: the hash bytes in memory order, not the display order.
+func libraryRecordTxid(txid *chainhash.Hash) string {
+	return hex.EncodeToString(txid[:])
 }

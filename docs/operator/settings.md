@@ -678,6 +678,32 @@ For unusual TOML formatting, edit by hand. The text editor intentionally
 refuses multi-line values and existing `[[array-of-tables]]` sections. Ordinary
 single-line edits retain surrounding comments.
 
+## Advertisement upkeep
+
+Each cycle the node revokes its own stale adverts and its surplus duplicates.
+A stale advert is one for a name the node no longer hosts (or, with
+`overlay.publish_topics`, no longer lists). A surplus duplicate is an older
+advert for a name the node does host. The newest is kept. "Newest" means newest
+stored on this node, not newest on chain.
+
+- With `overlay.publish_topics`, the node builds at most one revoke transaction
+  per protocol per cycle, so up to two.
+- On the default path, the node builds the engine's one revoke transaction and
+  at most one more for surplus duplicates, so up to two.
+- When the advert mint limit has tripped, the default path skips its revokes
+  for that cycle too.
+- An advert whose stored record has no transaction (BEEF) cannot be spent by
+  the node. It may still be live on chain. The node skips it, logs it each
+  cycle, and never cleans it up.
+- A topic whose declaration is refused at boot is not hosted, so its advert is
+  revoked. After you fix the declaration, restart the node. The advert is
+  minted again after the restart.
+- Never run two boxes with the same identity key at the same time. They share
+  wallet keys, and each would revoke the other's adverts, even with the same
+  topic set.
+- Adverts published under an old `node.public_url` or an old identity key are
+  not revoked. They belong to a different name and are left alone.
+
 ## Installation
 
 `anvil deploy --set section.key=value` may be repeated. The settings are

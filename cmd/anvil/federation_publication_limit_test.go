@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -98,7 +99,7 @@ func TestChosenPathCountsDuplicateOwnAdverts(t *testing.T) {
 		t.Fatal(err)
 	}
 	privateKey := duplicateTestKey(t)
-	pw := wallet.NewTestWallet(t, privateKey)
+	pw := refuseRevokeWallet{wallet.NewTestWallet(t, privateKey)}
 	const domain = "https://node.example"
 	ship, slap := federation.NewSHIPStorage(db), federation.NewSLAPStorage(db)
 	lock, err := admintoken.NewOverlayAdminToken(pw).Lock(context.Background(), overlay.ProtocolSHIP, domain, "tm_alpha")
@@ -117,7 +118,7 @@ func TestChosenPathCountsDuplicateOwnAdverts(t *testing.T) {
 		if err := store.InsertOutputs(provenance.WithIngress(context.Background(), provenance.IngressMember), "tm_ship", txid, []uint32{0}, nil, beef, nil); err != nil {
 			t.Fatal(err)
 		}
-		if err := ship.StoreSHIPRecord(context.Background(), txid.String(), 0, identity, domain, "tm_alpha"); err != nil {
+		if err := ship.StoreSHIPRecord(context.Background(), libraryRecordTxid(txid), 0, identity, domain, "tm_alpha"); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -130,10 +131,35 @@ func TestChosenPathCountsDuplicateOwnAdverts(t *testing.T) {
 		t.Fatal(err)
 	}
 	plan := publicationPlan{ship: []string{"tm_alpha"}}
-	if err := syncChosenAdvertisements(context.Background(), eng, adv, plan, publicationTrackers{}, ledger, newChosenMintGate(state, nil)); err != nil {
-		t.Fatal(err)
+	// The surplus duplicate is revoked each cycle; this wallet refuses to build
+	// the revoke, which must be the only error, and the count is taken anyway.
+	err = syncChosenAdvertisements(context.Background(), eng, adv, plan, publicationTrackers{}, ledger, newChosenMintGate(state, nil))
+	if err == nil {
+		t.Fatal("the refused revoke was not reported")
+	}
+	joined, ok := err.(interface{ Unwrap() []error })
+	if !ok {
+		t.Fatalf("error %v is not a joined error", err)
+	}
+	for _, each := range joined.Unwrap() {
+		if !errors.Is(each, errRefusedRevoke) || !strings.Contains(each.Error(), "revoke SHIP advertisements") {
+			t.Fatalf("unexpected error in the cycle: %v", each)
+		}
 	}
 	if got := state.Snapshot().DuplicateAdverts; got != 1 {
 		t.Fatalf("duplicate adverts on the chosen path = %d, want 1", got)
 	}
+}
+
+var errRefusedRevoke = errors.New("test wallet: revoke refused")
+
+// refuseRevokeWallet is a working wallet that refuses any action spending an
+// input, which is how a revoke is built.
+type refuseRevokeWallet struct{ wallet.Interface }
+
+func (w refuseRevokeWallet) CreateAction(ctx context.Context, args wallet.CreateActionArgs, o string) (*wallet.CreateActionResult, error) {
+	if len(args.Inputs) > 0 {
+		return nil, errRefusedRevoke
+	}
+	return w.Interface.CreateAction(ctx, args, o)
 }

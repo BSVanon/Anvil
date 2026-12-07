@@ -183,7 +183,23 @@ func TestAdvertiser_RevokeAdvertisements_RejectsInvalidInputs(t *testing.T) {
 	if _, err := a.RevokeAdvertisements([]*oa.Advertisement{nil}); err == nil {
 		t.Fatal("expected error for nil ad entry")
 	}
-	if _, err := a.RevokeAdvertisements([]*oa.Advertisement{{Protocol: overlay.ProtocolSHIP, Domain: "x"}}); err == nil {
-		t.Fatal("expected error for missing BEEF")
+}
+
+func TestAdvertiser_RevokeAdvertisements_SkipsAdvertsWithNoBEEF(t *testing.T) {
+	w := &recordingWallet{stubWallet: newStubWallet(t)}
+	a := &Advertiser{Wallet: w, HostingURL: "https://anvil-a.test"}
+	orphan := &oa.Advertisement{Protocol: overlay.ProtocolSHIP, TopicOrService: "tm_orphan"}
+	real := &oa.Advertisement{Protocol: overlay.ProtocolSLAP, TopicOrService: "ls_stale", Beef: validFakeBEEFWithMarker(t, 7)}
+	if _, err := a.RevokeAdvertisements([]*oa.Advertisement{orphan, real}); !errors.Is(err, errCreateActionStub) {
+		t.Fatalf("error = %v, want the stub's, so the real advert was reached", err)
+	}
+	if w.calls != 1 || len(w.lastArgs.Inputs) != 1 || w.lastArgs.Inputs[0].InputDescription != "Revoke a SLAP advertisement for ls_stale" {
+		t.Fatalf("calls=%d inputs=%+v, want one call spending only the real advert", w.calls, w.lastArgs.Inputs)
+	}
+
+	w.calls = 0
+	tagged, err := a.RevokeAdvertisements([]*oa.Advertisement{orphan, {Protocol: overlay.ProtocolSLAP, TopicOrService: "ls_orphan"}})
+	if !errors.Is(err, ErrNoSpendableAdvertisements) || len(tagged.Beef) != 0 || w.calls != 0 {
+		t.Fatalf("all orphans: tagged=%d bytes err=%v calls=%d, want the no-spendable sentinel and no wallet call", len(tagged.Beef), err, w.calls)
 	}
 }

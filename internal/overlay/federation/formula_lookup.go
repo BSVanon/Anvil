@@ -2,16 +2,12 @@ package federation
 
 import (
 	"context"
-	"encoding/hex"
 	"fmt"
-	"math"
 	"time"
 
 	"github.com/bsv-blockchain/go-overlay-discovery-services/pkg/types"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
-	"github.com/bsv-blockchain/go-sdk/chainhash"
 	"github.com/bsv-blockchain/go-sdk/overlay/lookup"
-	"github.com/bsv-blockchain/go-sdk/transaction"
 )
 
 // formulaLookup answers ls_ship and ls_slap the way the canonical TypeScript
@@ -58,20 +54,6 @@ func NewSLAPFormulaLookup(inner engine.LookupService, store *SLAPStorage) engine
 		}
 		return tupleKey(rec.IdentityKey, rec.Domain, rec.Service), rec.CreatedAt, true, nil
 	}}
-}
-
-// referenceOutpoint reads a reference. The library stores a record's txid as
-// the hex of the hash's bytes in memory order, which is the reverse of the
-// display order chainhash.NewHashFromHex reads; so the bytes are copied, not
-// parsed as a display txid.
-func referenceOutpoint(ref types.UTXOReference) (*transaction.Outpoint, bool) {
-	raw, err := hex.DecodeString(ref.Txid)
-	if err != nil || len(raw) != chainhash.HashSize || ref.OutputIndex < 0 || ref.OutputIndex > math.MaxUint32 {
-		return nil, false
-	}
-	var hash chainhash.Hash
-	copy(hash[:], raw)
-	return &transaction.Outpoint{Txid: hash, Index: uint32(ref.OutputIndex)}, true
 }
 
 func tupleKey(identityKey, domain, topicOrService string) string {

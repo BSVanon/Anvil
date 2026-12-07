@@ -158,7 +158,7 @@ func TestReconcileKeepsAnotherIdentitysSameDomainAdProtected(t *testing.T) {
 			t.Fatal(err)
 		}
 		identity := hex.EncodeToString(item.key.PubKey().Compressed())
-		if err := ship.StoreSHIPRecord(context.Background(), item.op.Txid.String(), int(item.op.Index), identity, domain, "tm_alpha"); err != nil {
+		if err := ship.StoreSHIPRecord(context.Background(), libraryRecordTxid(&item.op.Txid), int(item.op.Index), identity, domain, "tm_alpha"); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -221,7 +221,7 @@ func TestReconcileWalletErrorPublishesNothing(t *testing.T) {
 	if err := store.InsertOutputs(provenance.WithIngress(context.Background(), provenance.IngressMember), "tm_ship", &own.Txid, []uint32{own.Index}, nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := ship.StoreSHIPRecord(context.Background(), own.Txid.String(), int(own.Index), hex.EncodeToString(key.PubKey().Compressed()), domain, "tm_alpha"); err != nil {
+	if err := ship.StoreSHIPRecord(context.Background(), libraryRecordTxid(&own.Txid), int(own.Index), hex.EncodeToString(key.PubKey().Compressed()), domain, "tm_alpha"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -235,4 +235,10 @@ func TestReconcileWalletErrorPublishesNothing(t *testing.T) {
 	if _, err := store.FindOutput(publicCtx, own, &[]string{"tm_ship"}[0], nil, false); !errors.Is(err, engine.ErrNotFound) {
 		t.Fatalf("own SHIP ad after a wallet error = %v", err)
 	}
+}
+
+// libraryRecordTxid is the txid form the SHIP/SLAP lookup libraries store in a
+// record: the hash bytes in memory order, not the display order.
+func libraryRecordTxid(txid *chainhash.Hash) string {
+	return hex.EncodeToString(txid[:])
 }

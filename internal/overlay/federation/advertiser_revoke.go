@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 
 	oa "github.com/bsv-blockchain/go-overlay-services/pkg/core/advertiser"
 	"github.com/bsv-blockchain/go-sdk/overlay"
@@ -14,8 +15,15 @@ import (
 	"github.com/BSVanon/Anvil/internal/nodeaction"
 )
 
+// ErrNoSpendableAdvertisements means every advertisement passed to
+// RevokeAdvertisements lacks stored BEEF, so none can be spent.
+var ErrNoSpendableAdvertisements = errors.New("no advertisement with stored BEEF to revoke")
+
 // RevokeAdvertisements builds one transaction that spends every supplied
-// advertisement, matching the canonical WalletAdvertiser behavior.
+// advertisement, matching the canonical WalletAdvertiser behavior. An
+// advertisement with no BEEF is skipped (logged once with a count); if every
+// one is skipped no transaction is built and ErrNoSpendableAdvertisements is
+// returned.
 func (a *Advertiser) RevokeAdvertisements(ads []*oa.Advertisement) (overlay.TaggedBEEF, error) {
 	if a == nil || a.Wallet == nil {
 		return overlay.TaggedBEEF{}, errors.New("federation: advertiser: nil wallet")
@@ -23,6 +31,28 @@ func (a *Advertiser) RevokeAdvertisements(ads []*oa.Advertisement) (overlay.Tagg
 	if len(ads) == 0 {
 		return overlay.TaggedBEEF{}, errors.New("federation: advertiser: no advertisements to revoke")
 	}
+	// An advert with no BEEF cannot be spent (its output is gone), and one such
+	// advert must not block the rest of the batch.
+	spendable := make([]*oa.Advertisement, 0, len(ads))
+	skipped := 0
+	for i, ad := range ads {
+		if ad == nil {
+			return overlay.TaggedBEEF{}, fmt.Errorf("federation: advertiser: nil ad at index %d", i)
+		}
+		if len(ad.Beef) == 0 {
+			skipped++
+			slog.Debug("federation: advertiser: skipping advertisement with no BEEF", "protocol", ad.Protocol, "name", ad.TopicOrService, "output_index", ad.OutputIndex)
+			continue
+		}
+		spendable = append(spendable, ad)
+	}
+	if skipped > 0 {
+		slog.Warn("federation: advertiser: skipped advertisements with no BEEF to revoke", "count", skipped)
+	}
+	if len(spendable) == 0 {
+		return overlay.TaggedBEEF{}, ErrNoSpendableAdvertisements
+	}
+	ads = spendable
 	ctx := context.Background()
 	inputBEEF := transaction.NewBeef()
 	inputs := make([]wallet.CreateActionInput, 0, len(ads))
@@ -34,9 +64,6 @@ func (a *Advertiser) RevokeAdvertisements(ads []*oa.Advertisement) (overlay.Tagg
 	for i, ad := range ads {
 		if ad == nil {
 			return overlay.TaggedBEEF{}, fmt.Errorf("federation: advertiser: nil ad at index %d", i)
-		}
-		if len(ad.Beef) == 0 {
-			return overlay.TaggedBEEF{}, fmt.Errorf("federation: advertiser: ad at index %d missing BEEF", i)
 		}
 		beef, _, txid, err := transaction.ParseBeef(ad.Beef)
 		if err != nil {

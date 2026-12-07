@@ -69,8 +69,7 @@ func (a *Advertiser) hydrateAdvertisement(ctx context.Context, ref types.UTXORef
 	}
 	ad := &oa.Advertisement{Protocol: protocol, IdentityKey: identityKey, Domain: a.HostingURL, TopicOrService: name, OutputIndex: uint32(ref.OutputIndex)} // #nosec G115 -- checked above.
 	if a.AnvilStorage != nil {
-		if txid, err := chainhash.NewHashFromHex(ref.Txid); err == nil {
-			outpoint := &transaction.Outpoint{Txid: *txid, Index: ad.OutputIndex}
+		if outpoint, ok := recordOutpoint(ref.Txid, ref.OutputIndex); ok {
 			if out, err := a.AnvilStorage.FindOutput(ctx, outpoint, &topic, nil, true); err == nil && out != nil && out.Beef != nil {
 				if bytes, err := out.Beef.Bytes(); err == nil {
 					ad.Beef = bytes

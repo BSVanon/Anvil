@@ -86,7 +86,7 @@ func TestPlantedDuplicateOwnAdvertTurnsAdminDoctorRed(t *testing.T) {
 		if err := store.InsertOutputs(provenance.WithIngress(context.Background(), provenance.IngressMember), "tm_ship", txid, []uint32{0}, nil, beef, nil); err != nil {
 			t.Fatal(err)
 		}
-		if err := ship.StoreSHIPRecord(context.Background(), txid.String(), 0, identity, domain, "tm_alpha"); err != nil {
+		if err := ship.StoreSHIPRecord(context.Background(), libraryRecordTxid(txid), 0, identity, domain, "tm_alpha"); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/BSVanon/Anvil/internal/config"
+	"github.com/BSVanon/Anvil/internal/overlay/federation"
 	"github.com/BSVanon/Anvil/internal/overlay/provenance"
 	"github.com/BSVanon/Anvil/internal/overlay/publication"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/advertiser"
@@ -140,7 +141,9 @@ func chosenAdvertisementTransactions(adv advertiser.Advertiser, plan publication
 		}
 		if len(toRevoke) > 0 {
 			tagged, err := adv.RevokeAdvertisements(toRevoke)
-			if err != nil {
+			if errors.Is(err, federation.ErrNoSpendableAdvertisements) {
+				// Nothing the node can spend; not an error.
+			} else if err != nil {
 				buildErrors = append(buildErrors, fmt.Errorf("revoke %s advertisements: %w", protocol, err))
 			} else {
 				transactions = append(transactions, chosenPublicationTransaction{protocol: protocol, tagged: tagged})
@@ -163,6 +166,15 @@ func chosenAdvertisementChanges(adv advertiser.Advertiser, protocol overlay.Prot
 		} else {
 			toRevoke = append(toRevoke, ad)
 		}
+	}
+	// Surplus duplicates of a listed name join the same revoke set, so a
+	// protocol still builds at most one revoke transaction per cycle.
+	if finder, ok := adv.(federation.SurplusFinder); ok {
+		surplus, err := finder.SurplusAdvertisements(protocol, func(name string) bool { return plan.wants(protocol, name) })
+		if err != nil {
+			return nil, nil, fmt.Errorf("find surplus %s advertisements: %w", protocol, err)
+		}
+		toRevoke = append(toRevoke, surplus...)
 	}
 	wanted := plan.ship
 	if protocol == overlay.ProtocolSLAP {

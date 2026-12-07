@@ -44,7 +44,7 @@ func TestReconcileSkipsOrphanAdvertRecordAndStillPublishesTheLiveOne(t *testing.
 	if err := store.InsertOutputs(provenance.WithIngress(context.Background(), provenance.IngressMember), "tm_ship", &live.Txid, []uint32{live.Index}, nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	for _, op := range []string{live.Txid.String(), orphan.Txid.String()} {
+	for _, op := range []string{libraryRecordTxid(&live.Txid), libraryRecordTxid(&orphan.Txid)} {
 		if err := ship.StoreSHIPRecord(context.Background(), op, 0, identity, domain, "tm_alpha"); err != nil {
 			t.Fatal(err)
 		}
