@@ -98,15 +98,11 @@ func TestServicesNLockTimeIsFinal(t *testing.T) {
 
 func TestServicesGetStatusForTxIDs(t *testing.T) {
 	svc := tmpServices(t)
+	// A malformed txid with no upstream evidence source has no truthful
+	// status, so the answer is an error: "unknown" is never a guess.
 	result, err := svc.GetStatusForTxIDs(context.Background(), []string{"abc123"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(result.Results) != 1 {
-		t.Fatalf("expected 1 result, got %d", len(result.Results))
-	}
-	if result.Results[0].Status != "unknown" {
-		t.Fatalf("expected unknown, got %s", result.Results[0].Status)
+	if err == nil {
+		t.Fatalf("expected an error, got %+v", result)
 	}
 }
 

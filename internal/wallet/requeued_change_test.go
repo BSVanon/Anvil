@@ -67,9 +67,10 @@ func tryNonDelayedSpend(nw *NodeWallet) error {
 // of the next non-delayed CreateAction. A bare acceptance by the node's
 // broadcaster (SEEN_ON_NETWORK on its own submit) is not the evidence that
 // promotes it: only an event the toolbox reads as network evidence does. The
-// node feeds the toolbox no such events itself (AnvilServices.GetStatusForTxIDs
-// carries no success status), so this test drives the toolbox's own entry point
-// to reach the requeue state.
+// node feeds the toolbox no such events itself, and this test wires no chain
+// evidence (so AnvilServices.GetStatusForTxIDs answers an error and the
+// re-check cannot confirm), so it drives the toolbox's own entry point to
+// reach the requeue state.
 func TestRequeuedChangeIsNotSpendableUntilEvidence(t *testing.T) {
 	nw, state := newStorageBroadcastWallet(t)
 	fundStorageWallet(t, nw)

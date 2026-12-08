@@ -3,11 +3,11 @@ package wallet
 import (
 	"bytes"
 	"context"
-	"encoding/hex"
 	"fmt"
 	"log/slog"
 	"runtime/debug"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/headers"
@@ -27,6 +27,10 @@ type AnvilServices struct {
 	broadcaster *txrelay.Broadcaster
 	logger      *slog.Logger
 	broadcasts  *walletBroadcastCoordinator
+	// evidence is the upstream status probe and proof fetcher behind
+	// MerklePath and GetStatusForTxIDs (services_status.go). It is set after
+	// construction, while background tasks already run.
+	evidence atomic.Pointer[chainEvidenceSlot]
 }
 
 const (
@@ -232,21 +236,6 @@ func boundedWalletAnswer(message string) string {
 	return message
 }
 
-func (s *AnvilServices) MerklePath(ctx context.Context, txid string) (*wdk.MerklePathResult, error) {
-	beefBytes, err := s.proofStore.GetBEEF(txid)
-	if err != nil {
-		return &wdk.MerklePathResult{Name: "anvil"}, nil
-	}
-	tx, err := transaction.NewTransactionFromBEEF(beefBytes)
-	if err != nil {
-		return &wdk.MerklePathResult{Name: "anvil"}, nil
-	}
-	return &wdk.MerklePathResult{
-		Name:       "anvil",
-		MerklePath: tx.MerklePath,
-	}, nil
-}
-
 func (s *AnvilServices) FindChainTipHeader(ctx context.Context) (*wdk.ChainBlockHeader, error) {
 	tip := s.headerStore.Tip()
 	return s.ChainHeaderByHeight(ctx, tip)
@@ -280,24 +269,3 @@ func (s *AnvilServices) NLockTimeIsFinal(ctx context.Context, txOrLockTime any) 
 	// For simplicity, treat all transactions as final
 	return true, nil
 }
-
-func (s *AnvilServices) GetStatusForTxIDs(ctx context.Context, txIDs []string) (*wdk.GetStatusForTxIDsResult, error) {
-	var details []wdk.TxStatusDetail
-	for _, txid := range txIDs {
-		status := "unknown"
-		if s.proofStore.HasBEEF(txid) {
-			status = "completed"
-		}
-		details = append(details, wdk.TxStatusDetail{
-			TxID:   txid,
-			Status: status,
-		})
-	}
-	return &wdk.GetStatusForTxIDsResult{
-		Name:    "anvil",
-		Results: details,
-	}, nil
-}
-
-// Suppress unused imports
-var _ = hex.EncodeToString

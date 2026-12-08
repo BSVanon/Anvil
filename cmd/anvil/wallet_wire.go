@@ -73,6 +73,11 @@ func (rt *nodeRuntime) wireWallet() {
 	if err != nil {
 		fatalf("providers: %v", err)
 	}
+	if nodeWallet != nil {
+		// The wallet's tx status and merkle path answers come from upstream
+		// evidence, checked against local headers (services_status.go).
+		nodeWallet.SetChainEvidence(proofFetcher)
+	}
 	spends := newSpendVerification(proofStore, proofFetcher, headerStore, txFolder, providers)
 	var verifierWallet sdkwallet.Interface
 	if nodeWallet != nil {
