@@ -66,7 +66,7 @@ func (s *AnvilServices) storedPath(ctx context.Context, hash *chainhash.Hash, ke
 // fetchedPath fetches a proof upstream and checks it. A failed fetch is
 // errProofUnavailable; every other failure is the check's own error.
 func (s *AnvilServices) fetchedPath(ctx context.Context, evidence chainEvidence, hash *chainhash.Hash, key string) (*wdk.MerklePathResult, error) {
-	beefBytes, err := fetchProofBEEF(evidence, key)
+	beefBytes, err := fetchProofBEEF(ctx, evidence, key)
 	if err != nil {
 		return nil, err
 	}
@@ -81,9 +81,9 @@ func (s *AnvilServices) fetchedPath(ctx context.Context, evidence chainEvidence,
 	return result, nil
 }
 
-func fetchProofBEEF(evidence chainEvidence, key string) (beefBytes []byte, err error) {
+func fetchProofBEEF(ctx context.Context, evidence chainEvidence, key string) (beefBytes []byte, err error) {
 	defer recoveredProof(&err)
-	beefBytes, _, err = evidence.FetchBEEFQuiet(key)
+	beefBytes, _, err = evidence.FetchBEEFQuiet(ctx, key)
 	if err != nil {
 		return nil, hideCause(errProofUnavailable.Error(), errProofUnavailable, err)
 	}

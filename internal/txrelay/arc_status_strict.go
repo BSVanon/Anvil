@@ -22,10 +22,13 @@ type statusWalk struct {
 
 // QueryStatusStrictContext is QueryStatusContext for a caller that must tell
 // a positive not-found from a fault. It walks the same endpoints the same way
-// and returns the first valid HTTP 200. It returns ErrStatusNotFound only when
-// this walk asked every configured status-capable endpoint (none was skipped
-// while cooling down, and the walk was not cut short) and each answered HTTP
-// 404. Every other failure is QueryStatusContext's ordinary error.
+// and returns the first valid HTTP 200, whatever its txStatus: a REJECTED or
+// UNKNOWN record is one endpoint's verdict, never absence, and the caller
+// classifies it (the wallet's services count it as unsettled). It returns
+// ErrStatusNotFound only when this walk asked every configured status-capable
+// endpoint (none was skipped while cooling down, and the walk was not cut
+// short) and each answered HTTP 404. Every other failure is
+// QueryStatusContext's ordinary error.
 func (c *ARCClient) QueryStatusStrictContext(ctx context.Context, txid string) (*ARCResponse, error) {
 	walk := c.walkStatus(ctx, txid)
 	if walk.response != nil {

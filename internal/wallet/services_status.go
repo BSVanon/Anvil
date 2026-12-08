@@ -40,7 +40,7 @@ var errStatusUnsettled = errors.New("the probe sources did not settle whether th
 // checked against this node's headers: the wallet checks it before any use.
 type chainEvidence interface {
 	ProbeTxSources(ctx context.Context, txid string) []spv.TxSourceAnswer
-	FetchBEEFQuiet(txid string) ([]byte, string, error)
+	FetchBEEFQuiet(ctx context.Context, txid string) ([]byte, string, error)
 }
 
 type chainEvidenceSlot struct{ source chainEvidence }
@@ -151,12 +151,14 @@ func (s *AnvilServices) GetStatusForTxIDs(ctx context.Context, txIDs []string) (
 }
 
 // txStatusDetail answers one validated, lowercase txid. The status override
-// is consulted first, before any proof read or upstream probe.
+// is consulted first, before any upstream probe (services_override.go).
 func (s *AnvilServices) txStatusDetail(ctx context.Context, hash *chainhash.Hash, key string) (wdk.TxStatusDetail, error) {
-	if detail, ok := s.overrideStatus(key); ok {
-		return detail, nil
-	}
 	detail := wdk.TxStatusDetail{TxID: key}
+	if verdict, ok, err := s.overrideAnswer(ctx, hash, key); err != nil {
+		return detail, fmt.Errorf("status: %w", err)
+	} else if ok {
+		return verdict, nil
+	}
 	proof, err := s.storedPath(ctx, hash, key)
 	if err != nil {
 		return detail, fmt.Errorf("status: %w", err)

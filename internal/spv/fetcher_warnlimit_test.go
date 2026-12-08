@@ -2,6 +2,7 @@ package spv
 
 import (
 	"bytes"
+	"context"
 	"log/slog"
 	"net/http"
 	"os"
@@ -33,7 +34,7 @@ func TestFetchRawTx_FolderMismatchWarningIsRateLimited(t *testing.T) {
 
 	warnings := func() int { return strings.Count(logs.String(), "local tx folder bytes did not hash") }
 	for i := 0; i < 50; i++ {
-		if _, err := f.fetchRawTx(txA); err == nil {
+		if _, err := f.fetchRawTx(context.Background(), txA); err == nil {
 			t.Fatal("fetchRawTx served a folder file that does not hash to its txid")
 		}
 	}
@@ -44,13 +45,13 @@ func TestFetchRawTx_FolderMismatchWarningIsRateLimited(t *testing.T) {
 		t.Fatalf("warning does not name source tx_folder: %s", logs.String())
 	}
 
-	_, _ = f.fetchRawTx(txB)
+	_, _ = f.fetchRawTx(context.Background(), txB)
 	if got := warnings(); got != 2 {
 		t.Fatalf("a second mismatched txid gave %d warnings in all, want its own (2)", got)
 	}
 
 	now = now.Add(folderWarnInterval)
-	_, _ = f.fetchRawTx(txA)
+	_, _ = f.fetchRawTx(context.Background(), txA)
 	if got := warnings(); got != 3 {
 		t.Fatalf("after the interval the first txid gave %d warnings in all, want one more (3)", got)
 	}

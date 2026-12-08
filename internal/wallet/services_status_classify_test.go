@@ -11,18 +11,18 @@ import (
 	"github.com/bsv-blockchain/go-wallet-toolbox/pkg/wdk"
 )
 
-// B1: every ARC status in the mapping table (services_status_probe.go). With
-// WhatsOnChain positively not knowing the tx, only a sighting is "known",
-// REJECTED and UNKNOWN are "unknown", and every other status is an error.
-// With WhatsOnChain sighting the tx, every ARC status is "known".
+// B1, R3: every ARC status in the mapping table (services_status_probe.go).
+// With WhatsOnChain positively not knowing the tx, only a sighting is
+// "known", and every other status, REJECTED and UNKNOWN included, is an
+// error: an ARC record is never a not-found. With WhatsOnChain sighting the
+// tx, every ARC status is "known".
 func TestStatusARCClassification(t *testing.T) {
 	sightings := []string{"MINED", "IMMUTABLE", "CONFIRMED", "SEEN_ON_NETWORK",
 		"SEEN_MULTIPLE_NODES", "SEEN_ON_MULTIPLE_NODES", "STUMP_PROCESSING"}
-	notFound := []string{"REJECTED", "UNKNOWN"}
-	unsettled := []string{"QUEUED", "RECEIVED", "STORED", "ANNOUNCED_TO_NETWORK",
-		"REQUESTED_BY_NETWORK", "SENT_TO_NETWORK", "ACCEPTED_BY_NETWORK",
-		"SEEN_IN_ORPHAN_MEMPOOL", "DOUBLE_SPEND_ATTEMPTED", "MINED_IN_STALE_BLOCK",
-		"PENDING_RETRY", "SOME_FUTURE_STATUS", "seen_on_network", ""}
+	unsettled := []string{"REJECTED", "UNKNOWN", "QUEUED", "RECEIVED", "STORED",
+		"ANNOUNCED_TO_NETWORK", "REQUESTED_BY_NETWORK", "SENT_TO_NETWORK",
+		"ACCEPTED_BY_NETWORK", "SEEN_IN_ORPHAN_MEMPOOL", "DOUBLE_SPEND_ATTEMPTED",
+		"MINED_IN_STALE_BLOCK", "PENDING_RETRY", "SOME_FUTURE_STATUS", "seen_on_network", ""}
 
 	svc := tmpServices(t)
 	evidence := newFakeEvidence()
@@ -42,33 +42,70 @@ func TestStatusARCClassification(t *testing.T) {
 	for _, status := range sightings {
 		check(status, wocNotFound(), "known", intPtr(0))
 	}
-	for _, status := range notFound {
-		check(status, wocNotFound(), "unknown", nil)
-	}
 	for _, status := range unsettled {
 		check(status, wocNotFound(), "", nil)
 	}
-	for _, status := range append(append(sightings, notFound...), unsettled...) {
+	for _, status := range append(sightings, unsettled...) {
 		check(status, wocSaw(), "known", intPtr(0))
 	}
 }
 
-// B1: a REJECTED or UNKNOWN record is never a sighting, so it can never make
-// the double-spend re-check promote a tx; with another source faulted it is
-// an error, not "unknown".
+// R3: a REJECTED or UNKNOWN record (the BSV broadcaster's "no network
+// verdict" and "parent rejected" both arrive as UNKNOWN) is neither a
+// sighting nor a not-found. It can never make the double-spend re-check
+// promote a tx, and it can never read as "unknown" to UnFail or status
+// synchronization: with WhatsOnChain's 404 or a WhatsOnChain fault it is an
+// error, and MerklePath cannot claim not-found.
 func TestStatusRejectedNeverKnown(t *testing.T) {
 	for _, status := range []string{"REJECTED", "UNKNOWN"} {
-		if got := arcStatusEvidence(status); got != evidenceNotFound {
-			t.Fatalf("ARC %s classified %d, want not found", status, got)
+		if got := arcStatusEvidence(status); got != evidenceUnsettled {
+			t.Fatalf("ARC %s classified %d, want unsettled", status, got)
 		}
 		svc := tmpServices(t)
 		evidence := newFakeEvidence()
 		svc.setChainEvidence(evidence)
 		txid := statusTestTx(t, 101).TxID().String()
-		evidence.set(txid, arcSaid(status), wocNotFound())
-		requireStatusDetail(t, svc, txid, "unknown", nil)
-		evidence.set(txid, arcSaid(status), sourceFault(spv.BEEFSourceWoC, "WoC returned 503"))
-		requireStatusError(t, svc, txid)
+		for _, woc := range []spv.TxSourceAnswer{wocNotFound(), sourceFault(spv.BEEFSourceWoC, "WoC returned 503")} {
+			evidence.set(txid, arcSaid(status), woc)
+			if err := requireStatusError(t, svc, txid); !errors.Is(err, errStatusUnsettled) {
+				t.Fatalf("ARC %s with WoC %+v: error %v, want unsettled", status, woc, err)
+			}
+			_, err := svc.MerklePath(context.Background(), txid)
+			requireNotNotFound(t, err)
+		}
+	}
+}
+
+// R6: an answer that names a block but is not a sighting is never a
+// not-found. A REJECTED or UNKNOWN record carrying a block hash, with no
+// proof to be had, is an error; so is a source's not-found that still names
+// a block, which only the block guard in answerEvidence keeps from reading
+// as "unknown".
+func TestStatusNonSightingBlockIsNeverNotFound(t *testing.T) {
+	svc := tmpServices(t)
+	evidence := newFakeEvidence()
+	evidence.fetchErr = errors.New("no confirmed proof")
+	svc.setChainEvidence(evidence)
+	cases := [][]spv.TxSourceAnswer{
+		{{Source: spv.BEEFSourceARC, Found: true, Status: "REJECTED", BlockEvidence: true}, wocNotFound()},
+		{{Source: spv.BEEFSourceARC, Found: true, Status: "UNKNOWN", BlockEvidence: true}, wocNotFound()},
+		{{Source: spv.BEEFSourceARC, BlockEvidence: true}, wocNotFound()},
+		{arcNotFound(), {Source: spv.BEEFSourceWoC, BlockEvidence: true}},
+		{arcNotFound(), {Source: spv.BEEFSourceWoC, Mined: true, BlockHeight: 9}},
+	}
+	for i, answers := range cases {
+		txid := statusTestTx(t, uint64(110+i)).TxID().String()
+		evidence.set(txid, answers...)
+		if err := requireStatusError(t, svc, txid); !errors.Is(err, errStatusUnsettled) {
+			t.Fatalf("case %d: status error %v, want unsettled", i, err)
+		}
+		_, err := svc.MerklePath(context.Background(), txid)
+		requireNotNotFound(t, err)
+	}
+	for _, answer := range []spv.TxSourceAnswer{cases[2][0], cases[3][1], cases[4][1]} {
+		if got := answerEvidence(answer); got != evidenceUnsettled {
+			t.Fatalf("answer %+v classified %d, want unsettled", answer, got)
+		}
 	}
 }
 
@@ -136,9 +173,11 @@ func TestStatusCancelledContext(t *testing.T) {
 	}
 }
 
-// The override answers first: before a stored proof is read (this one would
-// be refused) and before any probe (this one would say "known"). Its detail
-// is returned as given, except that TxID is the normalised key.
+// The override answers first, before any probe (this one would say "known").
+// Its "unknown" and "known" verdicts answer even over a stored proof that
+// fails the check, with TxID the normalised key. Its "mined" verdict does
+// not: a stored proof that fails the check against local headers is an
+// error, even when the override says mined.
 func TestStatusOverrideWinsOverProbe(t *testing.T) {
 	fx := newMinedFixture(t, true)
 	storeStatusBEEF(t, fx.svc, fx.beef)
@@ -149,8 +188,12 @@ func TestStatusOverrideWinsOverProbe(t *testing.T) {
 
 	fx.svc.SetStatusOverride(statusVerdicts{fx.txid: {TxID: "something else", Status: "unknown"}})
 	requireStatusDetail(t, fx.svc, strings.ToUpper(fx.txid), "unknown", nil)
+	fx.svc.SetStatusOverride(statusVerdicts{fx.txid: {Status: "known", Depth: intPtr(0)}})
+	requireStatusDetail(t, fx.svc, fx.txid, "known", intPtr(0))
 	fx.svc.SetStatusOverride(statusVerdicts{fx.txid: {Status: "mined", Depth: intPtr(7)}})
-	requireStatusDetail(t, fx.svc, fx.txid, "mined", intPtr(7))
+	if err := requireStatusError(t, fx.svc, fx.txid); !errors.Is(err, errProofRefused) {
+		t.Fatalf("mined override over a refused stored proof: error %v, want the refusal", err)
+	}
 	if probes, fetches := evidence.counts(); probes != 0 || fetches != 0 {
 		t.Fatalf("probed %d and fetched %d times past the override", probes, fetches)
 	}

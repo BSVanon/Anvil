@@ -34,6 +34,10 @@ var (
 	ErrResponseTooLarge = errors.New("txsource: provider response is too large")
 )
 
+// IsNotFound reports whether err is a provider's own HTTP 404, as opposed to
+// a miss (a 429, a gate hold, no such provider client) or any other fault.
+func IsNotFound(err error) bool { return errors.Is(err, errProviderNotFound) }
+
 // tscProof is the TSC-ish merkle-proof shape WhatsOnChain, BananaBlocks
 // and Bitails all answer with — the same four fields (index, txOrId,
 // target, nodes). WhatsOnChain wraps it in a one-element JSON array; the

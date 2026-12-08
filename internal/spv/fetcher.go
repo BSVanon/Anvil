@@ -144,7 +144,7 @@ const (
 // provider's name) that supplied the merkle proof. Returns an error if the
 // transaction is not found or has no confirmed proof yet.
 func (f *ProofFetcher) FetchBEEF(txid string) ([]byte, string, error) {
-	beefBytes, source, blockHeight, err := f.fetchBEEF(txid)
+	beefBytes, source, blockHeight, err := f.fetchBEEF(context.Background(), txid)
 	if err != nil {
 		return nil, "", err
 	}

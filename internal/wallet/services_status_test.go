@@ -116,6 +116,8 @@ func TestStatusFaultIsNeverNotFound(t *testing.T) {
 		"WoC fault, ARC not found":  withAnswers(arcNotFound(), sourceFault(spv.BEEFSourceWoC, "WoC returned 429")),
 		"no source answered":        withAnswers(),
 		"a source this table lacks": withAnswers(spv.TxSourceAnswer{Source: "other", Found: true, Status: "SEEN_ON_NETWORK"}),
+		// Only ARC's and WhatsOnChain's own 404s count as not-found.
+		"an unknown source's not-found": withAnswers(arcNotFound(), wocNotFound(), spv.TxSourceAnswer{Source: "other"}),
 		"probe panics": func(svc *AnvilServices) {
 			evidence := newFakeEvidence()
 			evidence.probePanic = true

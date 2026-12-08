@@ -9,8 +9,10 @@ import (
 // FetchWhatsOnChainTxInfo gets WhatsOnChain's /tx/{txid} metadata through
 // the configured WhatsOnChain client's shared gate. A steady-state pacing
 // gap is waited out within ctx; a 429 cool-down or daily cap remains a skip.
-// This is used only by SPV's FetchBEEF height lookup. TxStatus deliberately
-// keeps its original ARC/WhatsOnChain sources and client.
+// It is used by SPV's FetchBEEF height lookup and by its ProbeTxSources
+// status probe, which tells a 404 (IsNotFound) from every other failure.
+// TxStatus deliberately keeps its original ARC/WhatsOnChain sources and
+// client.
 func (p *Providers) FetchWhatsOnChainTxInfo(ctx context.Context, txid, baseOverride string) ([]byte, error) {
 	if p == nil || p.woc == nil {
 		return nil, ErrMiss

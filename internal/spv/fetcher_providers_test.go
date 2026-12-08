@@ -320,7 +320,7 @@ func TestFetchRawTx_FolderServedBeforeWhatsOnChain(t *testing.T) {
 	f.SetBaseURL(wocSrv.URL)
 	f.SetTxFolder(txsource.NewFolderSource(dir, 1_000_000, nil))
 
-	got, err := f.fetchRawTx(txid)
+	got, err := f.fetchRawTx(context.Background(), txid)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}

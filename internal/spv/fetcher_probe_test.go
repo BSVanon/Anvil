@@ -129,7 +129,7 @@ func TestFetchBEEFQuietLogsNothing(t *testing.T) {
 	f.SetProviders(mustProviders(t, []string{txsource.Bitails}, txsource.URLOverrides{Bitails: btSrv.URL}))
 	f.SetHeaderLookup(headers)
 
-	quiet, quietSource, err := f.FetchBEEFQuiet(fx.txid)
+	quiet, quietSource, err := f.FetchBEEFQuiet(context.Background(), fx.txid)
 	if err != nil {
 		t.Fatalf("FetchBEEFQuiet: %v", err)
 	}

@@ -37,8 +37,8 @@ import (
 // "unconfirmed", which fetchBlockHeight now reports only from WhatsOnChain's
 // own record of this txid) no longer stops things: see
 // fetchHeightAndProofWithProviders.
-func (f *ProofFetcher) fetchHeightAndProof(txid string) (uint32, string, string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+func (f *ProofFetcher) fetchHeightAndProof(ctx context.Context, txid string) (uint32, string, string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	blockHeight, heightErr := f.fetchBlockHeight(ctx, txid)
 
@@ -114,7 +114,7 @@ func (f *ProofFetcher) fetchHeightAndProofWithProviders(ctx context.Context, txi
 // WhatsOnChain-only path (fetchRawTxFromWoCOnly) when neither is wired —
 // so every existing caller of NewProofFetcher that never calls either
 // setter keeps behaving exactly as before this field existed.
-func (f *ProofFetcher) fetchRawTx(txid string) (string, error) {
+func (f *ProofFetcher) fetchRawTx(ctx context.Context, txid string) (string, error) {
 	if f.folder != nil {
 		raw, err := f.folder.FetchRawTx(txid)
 		if err == nil {
@@ -124,17 +124,15 @@ func (f *ProofFetcher) fetchRawTx(txid string) (string, error) {
 			f.logger.Warn("spv: local tx folder bytes did not hash to requested txid", "source", "tx_folder", "txid", txid, "err", err)
 		}
 	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
 	if f.providers != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
 		raw, _, err := f.providers.FetchRawTx(ctx, txid)
 		if err != nil {
 			return "", fmt.Errorf("no configured source had raw tx %s: %w", txid, err)
 		}
 		return hex.EncodeToString(raw), nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
 	return f.fetchRawTxFromWoCOnly(ctx, txid)
 }
 

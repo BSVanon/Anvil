@@ -54,7 +54,7 @@ func (f *fakeEvidence) ProbeTxSources(_ context.Context, txid string) []spv.TxSo
 	return []spv.TxSourceAnswer{arcNotFound(), wocNotFound()}
 }
 
-func (f *fakeEvidence) FetchBEEFQuiet(txid string) ([]byte, string, error) {
+func (f *fakeEvidence) FetchBEEFQuiet(_ context.Context, txid string) ([]byte, string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.fetches++
@@ -203,7 +203,12 @@ func requireStatusDetail(t *testing.T, svc *AnvilServices, txid, want string, wa
 		t.Fatalf("unexpected status result %+v", result)
 	}
 	detail := result.Results[0]
-	if detail.TxID != strings.ToLower(txid) || detail.Status != want {
+	// The echoed TxID is always the normalised (lowercase) key, whatever the
+	// caller's case and whatever TxID an override's detail carried.
+	if key := strings.ToLower(txid); detail.TxID != key {
+		t.Fatalf("echoed TxID %q, want the normalised key %q", detail.TxID, key)
+	}
+	if detail.Status != want {
 		t.Fatalf("status detail %+v, want %s", detail, want)
 	}
 	switch {

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/txrelay"
+	"github.com/BSVanon/Anvil/internal/txsource"
 )
 
 // TxSourceAnswer is one upstream source's answer about a txid, as
@@ -37,9 +38,10 @@ type TxSourceAnswer struct {
 // ARC when it is configured, through its strict status walk, and WhatsOnChain
 // always, even when ARC answered. Unlike TxStatusContext, no source's fault is
 // swallowed or replaced by another source's answer; it is that source's Err.
-// A WhatsOnChain record counts only when it names txid. Like TxStatusContext,
-// it never reads the local tx folder or the outside provider list, and it
-// logs nothing.
+// A WhatsOnChain record counts only when it names txid. WhatsOnChain is asked
+// through the provider list's WhatsOnChain client when that list is wired
+// (wocTxRecord), never any other provider in it. Like TxStatusContext, it
+// never reads the local tx folder, and it logs nothing.
 func (f *ProofFetcher) ProbeTxSources(ctx context.Context, txid string) []TxSourceAnswer {
 	if ctx == nil {
 		ctx = context.Background()
@@ -79,27 +81,12 @@ func (f *ProofFetcher) wocTxAnswer(ctx context.Context, txid string) TxSourceAns
 	answer := TxSourceAnswer{Source: BEEFSourceWoC}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, f.wocBaseURL+"/tx/"+txid, nil)
+	body, found, err := f.wocTxRecord(ctx, txid)
 	if err != nil {
-		answer.Err = fmt.Errorf("WoC tx info request: %w", err)
+		answer.Err = err
 		return answer
 	}
-	resp, err := f.httpClient.Do(req)
-	if err != nil {
-		answer.Err = fmt.Errorf("WoC tx info request: %w", err)
-		return answer
-	}
-	defer drainAndCloseBody(resp.Body)
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
-		answer.Err = fmt.Errorf("read WoC tx info: %w", err)
-		return answer
-	}
-	if resp.StatusCode == http.StatusNotFound {
-		return answer
-	}
-	if resp.StatusCode != http.StatusOK {
-		answer.Err = fmt.Errorf("WoC returned %d", resp.StatusCode)
+	if !found {
 		return answer
 	}
 	var info struct {
@@ -125,4 +112,54 @@ func (f *ProofFetcher) wocTxAnswer(ctx context.Context, txid string) TxSourceAns
 	}
 	answer.Status = syntheticStatus(answer.Mined)
 	return answer
+}
+
+// wocTxInfoLimit caps WhatsOnChain's /tx/{txid} reply, as the provider list's
+// metadata cap does. A larger reply is a fault, never a truncated record.
+const wocTxInfoLimit = 1 << 20
+
+// wocTxRecord gets WhatsOnChain's /tx/{txid} reply. found is false with a nil
+// error only on WhatsOnChain's own HTTP 404. With the shared provider list
+// wired, as on every node, it goes through that list's WhatsOnChain client:
+// the same gate, 429 hold and API key as every other WhatsOnChain fetch, as
+// fetchBlockHeight does. A gate hold, a 429, no WhatsOnChain client in the
+// list, or a reply over wocTxInfoLimit is a fault, never a not-found.
+func (f *ProofFetcher) wocTxRecord(ctx context.Context, txid string) ([]byte, bool, error) {
+	if f.providers != nil {
+		base := ""
+		if f.wocBaseSet {
+			base = f.wocBaseURL
+		}
+		body, err := f.providers.FetchWhatsOnChainTxInfo(ctx, txid, base)
+		switch {
+		case txsource.IsNotFound(err):
+			return nil, false, nil
+		case err != nil:
+			return nil, false, fmt.Errorf("WoC tx info request: %w", err)
+		}
+		return body, true, nil
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, f.wocBaseURL+"/tx/"+txid, nil)
+	if err != nil {
+		return nil, false, fmt.Errorf("WoC tx info request: %w", err)
+	}
+	resp, err := f.httpClient.Do(req)
+	if err != nil {
+		return nil, false, fmt.Errorf("WoC tx info request: %w", err)
+	}
+	defer drainAndCloseBody(resp.Body)
+	if resp.StatusCode == http.StatusNotFound {
+		return nil, false, nil
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, false, fmt.Errorf("WoC returned %d", resp.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, wocTxInfoLimit+1))
+	if err != nil {
+		return nil, false, fmt.Errorf("read WoC tx info: %w", err)
+	}
+	if len(body) > wocTxInfoLimit {
+		return nil, false, fmt.Errorf("WoC tx info exceeds %d bytes", wocTxInfoLimit)
+	}
+	return body, true, nil
 }

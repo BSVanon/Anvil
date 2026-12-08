@@ -23,25 +23,30 @@ const (
 	evidenceUnsettled
 )
 
-// arcStatusEvidence classifies an ARC txStatus. The canonical Go toolbox
-// (go-wallet-toolbox v0.192.3 services/internal/arcade toStatusDetail)
-// answers "known" for every status but REJECTED and UNKNOWN. These services
+// arcStatusEvidence classifies an ARC record's txStatus; an ARC record is
+// never a not-found. The canonical Go toolbox (go-wallet-toolbox v0.192.3
+// services/internal/arcade toStatusDetail) answers "known" for every status
+// but REJECTED and UNKNOWN, and "unknown" for those two. These services
 // answer "known" only for a sighting, because in the toolbox a "known" answer
 // to the double-spend re-check (process_confirm_double_spends.go) promotes a
 // sending or requeued transaction to unproven and makes its outputs
 // spendable (process_external_status.go:369-372, known_tx.go:357-370 and
-// 1011-1036):
+// 1011-1036). REJECTED and UNKNOWN are not authoritative absence either: an
+// endpoint's verdict on one submission, or the node's BSV broadcaster's "no
+// network verdict" and "parent rejected" (txrelay bsv_broadcaster.go
+// mapBSVStatus). The toolbox's UnFail and status synchronization would
+// release inputs on an "unknown", so here they are unsettled.
 //
 //	ARC txStatus             canonical Go   these services
 //	MINED, IMMUTABLE         mined          sighting
-//	CONFIRMED                known          sighting
 //	SEEN_ON_NETWORK          known          sighting
 //	SEEN_MULTIPLE_NODES      known          sighting
 //	SEEN_ON_MULTIPLE_NODES   known          sighting
 //	STUMP_PROCESSING         known          sighting
-//	REJECTED                 unknown        not found
-//	UNKNOWN                  unknown        not found
-//	QUEUED                   known          unsettled
+//	CONFIRMED (Anvil-side)   (none)         sighting
+//	REJECTED                 unknown        unsettled
+//	UNKNOWN                  unknown        unsettled
+//	QUEUED (Anvil-side)      (none)         unsettled
 //	RECEIVED                 known          unsettled
 //	STORED                   known          unsettled
 //	ANNOUNCED_TO_NETWORK     known          unsettled
@@ -54,39 +59,45 @@ const (
 //	PENDING_RETRY            known          unsettled
 //	any other status         known          unsettled
 //
-// The sightings are the statuses the toolbox itself takes as network
-// evidence (SEEN_ON_NETWORK, SEEN_MULTIPLE_NODES, SEEN_ON_MULTIPLE_NODES,
-// STUMP_PROCESSING), plus the mined ones.
+// CONFIRMED and QUEUED are not canonical arcade constants: they are Anvil-side
+// lifecycle names (txrelay arc_walk_result.go arcLifecycleOrder), where
+// CONFIRMED ranks above MINED. The other sightings are the statuses the
+// toolbox itself takes as network evidence (SEEN_ON_NETWORK,
+// SEEN_MULTIPLE_NODES, SEEN_ON_MULTIPLE_NODES, STUMP_PROCESSING), plus the
+// mined ones.
 func arcStatusEvidence(status string) sourceEvidence {
 	switch status {
 	case "MINED", "IMMUTABLE", "CONFIRMED",
 		"SEEN_ON_NETWORK", "SEEN_MULTIPLE_NODES", "SEEN_ON_MULTIPLE_NODES", "STUMP_PROCESSING":
 		return evidenceSighting
-	case "REJECTED", "UNKNOWN":
-		return evidenceNotFound
 	default:
 		return evidenceUnsettled
 	}
 }
 
-// answerEvidence classifies one source's answer. A WhatsOnChain record is a
-// sighting: it serves mempool and mined transactions only. A record from a
-// source this table does not know is unsettled. A block named by an answer
-// that is not a sighting (a stale block, say) is unsettled too: it may be
-// checked as a proof, but it is not a not-found.
+// answerEvidence classifies one source's answer. The only not-found is a
+// source's positive not-found (Found false): every ARC status endpoint
+// answering HTTP 404, or WhatsOnChain answering 404. A WhatsOnChain record is
+// a sighting: it serves mempool and mined transactions only. Any answer from a
+// source this table does not know is unsettled. An answer that names a block
+// but is not a sighting (a stale block, or a not-found that still names one)
+// is unsettled too: its proof may be checked, but it is not a not-found.
 func answerEvidence(answer spv.TxSourceAnswer) sourceEvidence {
-	switch {
-	case answer.Err != nil:
+	if answer.Err != nil {
 		return evidenceUnsettled
-	case !answer.Found:
-		return evidenceNotFound
 	}
 	kind := evidenceUnsettled
 	switch answer.Source {
 	case spv.BEEFSourceARC:
-		kind = arcStatusEvidence(answer.Status)
+		kind = evidenceNotFound
+		if answer.Found {
+			kind = arcStatusEvidence(answer.Status)
+		}
 	case spv.BEEFSourceWoC:
-		kind = evidenceSighting
+		kind = evidenceNotFound
+		if answer.Found {
+			kind = evidenceSighting
+		}
 	}
 	if (answer.Mined || answer.BlockEvidence) && kind != evidenceSighting {
 		kind = evidenceUnsettled

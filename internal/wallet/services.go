@@ -3,6 +3,7 @@ package wallet
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"runtime/debug"
@@ -222,7 +223,7 @@ func walletAmbiguousResult(txid, answer string) wdk.PostedTxID {
 		Result: wdk.PostedTxIDResultError,
 		TxID:   txid,
 		Data:   answer,
-		Error:  fmt.Errorf("ambiguous broadcaster answer for %s: %s", txid, answer),
+		Error:  fmt.Errorf("ambiguous broadcaster answer: %s", answer),
 	}
 }
 
@@ -263,7 +264,7 @@ func (s *AnvilServices) RawTx(ctx context.Context, txID string) (wdk.RawTxResult
 func (s *AnvilServices) GetBEEF(ctx context.Context, txID string, knownTxIDs []string) (*transaction.Beef, error) {
 	beefBytes, err := s.proofStore.GetBEEF(txID)
 	if err != nil {
-		return nil, fmt.Errorf("BEEF not found for %s", txID)
+		return nil, errors.New("BEEF not found for the transaction")
 	}
 	return transaction.NewBeefFromBytes(beefBytes)
 }
