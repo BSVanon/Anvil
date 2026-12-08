@@ -56,6 +56,9 @@ type NodeWallet struct {
 	pots      *potsLock      // every pot change: gate insertions, scanner, Withdraw (pots_lock.go)
 	scanHooks scanHooks      // work registered to run after each scan pass (scan_hooks.go)
 	reconcile *nodeReconcile // the wallet reconciler (reconcile_wallet.go)
+	// summarySource replaces the toolbox storage for GET /wallet/summary; nil
+	// in production (summary.go).
+	summarySource summaryStore
 
 	invoiceDB *leveldb.DB // persistent invoice storage
 	invoiceMu sync.RWMutex
@@ -260,6 +263,7 @@ func (nw *NodeWallet) RegisterRoutes(mux *http.ServeMux, requireAuth func(http.H
 	mux.HandleFunc("POST /wallet/internalize", requireAuth(nw.handleInternalize))
 	mux.HandleFunc("GET /wallet/outputs", requireAuth(nw.handleListOutputs))
 	mux.HandleFunc("POST /wallet/scan", requireAuth(nw.handleScan))
+	mux.HandleFunc("GET /wallet/summary", requireAuth(nw.handleSummary))
 
 	// Low-level toolbox endpoints (for advanced use)
 	mux.HandleFunc("POST /wallet/create-action", requireAuth(nw.handleCreateAction))

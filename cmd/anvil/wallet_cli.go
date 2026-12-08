@@ -14,6 +14,7 @@ import (
 
 	"github.com/BSVanon/Anvil/internal/config"
 	"github.com/BSVanon/Anvil/internal/netguard"
+	anvilwallet "github.com/BSVanon/Anvil/internal/wallet"
 )
 
 // walletBalanceBasket is the toolbox's wallet-balance special operation on
@@ -44,9 +45,13 @@ func printWalletUsage() {
 	fmt.Fprintln(os.Stderr, `usage: anvil wallet [command] [args]
 
 commands:
-  (none)                      funding address, spendable balance (change basket), confirmed sats at the identity address
+  (none)                      funding address, spendable balance (change basket), transaction counts by
+                              status, wallet repair state, confirmed sats at the identity address
+                              (GET /wallet/summary: counts only)
   scan [-address ADDR]        import confirmed funds sent to the funding address (POST /wallet/scan)
-  outputs [-basket NAME]      list the wallet's outputs (GET /wallet/outputs)
+  outputs [-basket NAME]      sats per basket (GET /wallet/summary); counts only
+  outputs --list [-basket NAME] [--limit N] [--offset N]
+                              list the wallet's outputs, one page (GET /wallet/outputs; default limit 100)
   send <address> <sats>       send sats from the node wallet (POST /wallet/send); asks first, --yes skips
   withdraw -address ADDR      withdraw one isolated earnings output (POST /admin/wallet/withdraw)
   withdraw -public-key HEX    derive a fresh destination for one earnings output
@@ -60,7 +65,7 @@ every command accepts -config <path> (default: the same as "anvil info") and -js
 
 // walletValueFlags are the flags that take a value, so splitWalletArgs does
 // not mistake their value for the subcommand.
-var walletValueFlags = map[string]bool{"config": true, "address": true, "basket": true, "public-key": true}
+var walletValueFlags = map[string]bool{"config": true, "address": true, "basket": true, "public-key": true, "limit": true, "offset": true}
 
 // splitWalletArgs finds the subcommand anywhere among the arguments, so
 // `anvil wallet -config X scan` works, and returns the arguments without it.
@@ -187,16 +192,17 @@ type walletOutputsAnswer struct {
 	} `json:"outputs"`
 }
 
-// walletSummary is the output of bare `anvil wallet`.
+// walletSummary is the output of bare `anvil wallet`: counts and sats only.
 type walletSummary struct {
-	Address          string      `json:"address"`
-	SpendableSats    uint64      `json:"spendable_sats"`
-	SpendableOutputs int         `json:"spendable_outputs"`
-	ListedOutputs    int         `json:"listed_outputs"`
-	TotalOutputs     int         `json:"total_outputs"`
-	BondSats         *int        `json:"bond_sats"`
-	BondError        string      `json:"bond_error,omitempty"`
-	Bond             bondDisplay `json:"bond"`
+	Address       string                        `json:"address"`
+	SpendableSats uint64                        `json:"spendable_sats"`
+	Balances      map[string]uint64             `json:"balances"`
+	Transactions  map[string]int64              `json:"transactions"`
+	RepairActive  bool                          `json:"repair_active"`
+	Reconcile     anvilwallet.ReconcileSnapshot `json:"reconcile"`
+	BondSats      *int                          `json:"bond_sats"`
+	BondError     string                        `json:"bond_error,omitempty"`
+	Bond          bondDisplay                   `json:"bond"`
 }
 
 // identityAddress derives the funding address, which is the identity address.
@@ -213,78 +219,6 @@ func identityAddress(cfg *config.Config) (*ec.PrivateKey, string, error) {
 		return nil, "", fmt.Errorf("address derivation failed: %w", err)
 	}
 	return key, addr.AddressString, nil
-}
-
-func walletShow(args []string) error {
-	f := newWalletFlags("")
-	positional, err := parseWalletArgs(f.fs, args)
-	if err != nil {
-		return err
-	}
-	if err := noPositional("anvil wallet", positional); err != nil {
-		return err
-	}
-	cfg, node, err := loadWalletNode(*f.configPath)
-	if err != nil {
-		return err
-	}
-	key, address, err := identityAddress(cfg)
-	if err != nil {
-		return err
-	}
-	balance, err := node.callOK("GET", "/wallet/outputs?basket="+walletBalanceBasket, nil, walletReadTimeout)
-	if err != nil {
-		return err
-	}
-	var balanceAnswer walletOutputsAnswer
-	if err := json.Unmarshal(balance, &balanceAnswer); err != nil {
-		return fmt.Errorf("the node's balance answer is not JSON")
-	}
-	bondListing, err := node.callOK("GET", "/wallet/outputs?basket=bond", nil, walletReadTimeout)
-	if err != nil {
-		return err
-	}
-	var bondAnswer walletOutputsAnswer
-	if err := json.Unmarshal(bondListing, &bondAnswer); err != nil {
-		return fmt.Errorf("the node's bond answer is not JSON")
-	}
-	listing, err := node.callOK("GET", "/wallet/outputs", nil, walletReadTimeout)
-	if err != nil {
-		return err
-	}
-	var answer walletOutputsAnswer
-	if err := json.Unmarshal(listing, &answer); err != nil {
-		return fmt.Errorf("the node's outputs answer is not JSON")
-	}
-	summary := walletSummary{
-		Address: address, SpendableSats: uint64(balanceAnswer.TotalOutputs),
-		ListedOutputs: len(answer.Outputs), TotalOutputs: answer.TotalOutputs,
-	}
-	summary.Bond.HeldSats = basketSatoshis(bondAnswer)
-	summary.Bond.RequiredSats, summary.Bond.PeersChecked, summary.Bond.PeersUnreached = peerBondRequirement(cfg)
-	for _, o := range answer.Outputs {
-		if o.Spendable {
-			summary.SpendableOutputs++
-		}
-	}
-	if bond, err := walletBondLookup(cfg, key.PubKey()); err != nil {
-		summary.BondError = "lookup failed"
-	} else {
-		summary.BondSats = &bond
-	}
-	if *f.jsonOut {
-		return printJSON(summary)
-	}
-	fmt.Printf("Funding address:   %s\n", summary.Address)
-	fmt.Printf("Spendable:         %d sats (change basket)\n", summary.SpendableSats)
-	fmt.Printf("Outputs:           %d spendable of %d listed by the node\n", summary.SpendableOutputs, summary.ListedOutputs)
-	if summary.BondSats != nil {
-		fmt.Printf("Confirmed at identity address (the bond peers see): %d sats\n", *summary.BondSats)
-	} else {
-		fmt.Printf("Confirmed at identity address (the bond peers see): unavailable (%s)\n", summary.BondError)
-	}
-	fmt.Printf("Bond pot:          %d sats held; largest peer requirement: %d sats\n", summary.Bond.HeldSats, summary.Bond.RequiredSats)
-	return nil
 }
 
 func printJSON(v any) error {

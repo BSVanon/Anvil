@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -76,42 +75,6 @@ func walletScan(args []string) error {
 	if result.Errors > 0 {
 		return fmt.Errorf("the scan finished with %d errors; run it again", result.Errors)
 	}
-	return nil
-}
-
-func walletOutputs(args []string) error {
-	f := newWalletFlags("outputs")
-	basket := f.fs.String("basket", "", "list one basket")
-	positional, err := parseWalletArgs(f.fs, args)
-	if err != nil {
-		return err
-	}
-	if err := noPositional("anvil wallet outputs", positional); err != nil {
-		return err
-	}
-	_, node, err := loadWalletNode(*f.configPath)
-	if err != nil {
-		return err
-	}
-	path := "/wallet/outputs"
-	if *basket != "" {
-		path += "?basket=" + url.QueryEscape(*basket)
-	}
-	data, err := node.callOK("GET", path, nil, walletReadTimeout)
-	if err != nil {
-		return err
-	}
-	if *f.jsonOut {
-		return printRaw(data)
-	}
-	var answer walletOutputsAnswer
-	if err := json.Unmarshal(data, &answer); err != nil {
-		return fmt.Errorf("the node's outputs answer is not JSON")
-	}
-	for _, o := range answer.Outputs {
-		fmt.Printf("%-70s %12d sats  spendable=%t\n", o.Outpoint, o.Satoshis, o.Spendable)
-	}
-	fmt.Printf("%d of %d outputs listed\n", len(answer.Outputs), answer.TotalOutputs)
 	return nil
 }
 

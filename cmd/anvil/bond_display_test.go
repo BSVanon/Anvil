@@ -65,17 +65,9 @@ func TestBasketSatoshisSumsEveryBondOutput(t *testing.T) {
 
 func TestDoctorShowsBondHeldAgainstLargestPeerRequirement(t *testing.T) {
 	peer := bondStatusServer(t, 5000)
-	wallet := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/wallet/outputs" || r.URL.Query().Get("basket") != "bond" {
-			http.NotFound(w, r)
-			return
-		}
-		_, _ = fmt.Fprint(w, `{"outputs":[{"satoshis":20},{"satoshis":30}]}`)
-	}))
-	t.Cleanup(wallet.Close)
 	cfg := &config.Config{}
 	cfg.Mesh.Seeds = []string{peer.URL + "/mesh"}
-	out := captureStdout(t, func() { doctorBondDisplay(cfg, wallet.URL, "operator-token") })
+	out := captureStdout(t, func() { doctorBondDisplay(cfg, 50) })
 	if !strings.Contains(out, "50 sats held") || !strings.Contains(out, "largest peer requirement: 5000 sats") {
 		t.Fatalf("doctor bond output=%q", out)
 	}

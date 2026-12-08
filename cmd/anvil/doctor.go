@@ -328,30 +328,7 @@ func cmdDoctor(args []string) {
 		skip("BRC-121: API not answering")
 		skip("payment paths: API not answering")
 	} else if cfg.API.AuthToken != "" {
-		walletResp := httpGetAuth(apiURL+"/wallet/outputs", cfg.API.AuthToken)
-		if walletResp != nil {
-			if outputs, ok := walletResp["totalOutputs"].(float64); ok {
-				pass("wallet responding: %d outputs", int(outputs))
-				if total, ok := walletResp["outputs"].([]interface{}); ok {
-					sats := 0
-					for _, o := range total {
-						if om, ok := o.(map[string]interface{}); ok {
-							if s, ok := om["satoshis"].(float64); ok {
-								sats += int(s)
-							}
-						}
-					}
-					if sats > 0 {
-						pass("wallet balance: %d sats", sats)
-					} else {
-						warn("wallet has 0 sats — run: sudo anvil info  to get your funding address")
-					}
-				}
-			}
-		} else {
-			warn("wallet not responding (may need funding)")
-		}
-		doctorBondDisplay(cfg, apiURL, cfg.API.AuthToken)
+		issues += doctorWalletChecks(cfg, apiURL, cfg.API.AuthToken)
 		issues += doctorBRC121(apiURL, cfg.API.AuthToken)
 		issues += doctorPaymentPathCheck(cfg, apiURL)
 	} else {

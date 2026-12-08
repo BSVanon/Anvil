@@ -144,20 +144,9 @@ func probeBondMinimum(ctx context.Context, api string) int {
 	}
 }
 
-func doctorBondDisplay(cfg *config.Config, apiURL, token string) {
-	answer := httpGetAuth(apiURL+"/wallet/outputs?basket=bond", token)
-	if answer == nil {
-		warn("bond pot unavailable")
-		return
-	}
-	held := uint64(0)
-	if outputs, ok := answer["outputs"].([]interface{}); ok {
-		for _, item := range outputs {
-			output, _ := item.(map[string]interface{})
-			satoshis, _ := output["satoshis"].(float64)
-			held += uint64(satoshis)
-		}
-	}
+// doctorBondDisplay shows the bond pot (held sats, from the wallet summary)
+// against the largest peer requirement.
+func doctorBondDisplay(cfg *config.Config, held uint64) {
 	required, checked, unreached := peerBondRequirement(cfg)
 	if required > 0 && held < uint64(required) {
 		warn("bond pot: %d sats held; largest peer requirement: %d sats", held, required)

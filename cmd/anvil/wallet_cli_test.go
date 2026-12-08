@@ -192,8 +192,8 @@ func TestWalletCLIMatchesWalletRoutes(t *testing.T) {
 	setHandler(srv.Handler())
 	stubBond(t, 12345, nil)
 
-	t.Run("outputs matches GET /wallet/outputs", func(t *testing.T) {
-		out, _, code := runWallet(t, "", "outputs", "-config", configPath, "-json")
+	t.Run("outputs --list matches GET /wallet/outputs", func(t *testing.T) {
+		out, _, code := runWallet(t, "", "outputs", "--list", "-config", configPath, "-json")
 		if code != 0 {
 			t.Fatalf("exit %d", code)
 		}
@@ -256,7 +256,8 @@ func TestWalletCLIMatchesWalletRoutes(t *testing.T) {
 // command or listed here as deliberately app-facing or low-level.
 func TestWalletRoutesAllHaveCLIParity(t *testing.T) {
 	cliRoutes := map[string]string{
-		"GET /wallet/outputs": "anvil wallet outputs",
+		"GET /wallet/outputs": "anvil wallet outputs --list",
+		"GET /wallet/summary": "anvil wallet, anvil wallet outputs",
 		"POST /wallet/scan":   "anvil wallet scan",
 		"POST /wallet/send":   "anvil wallet send",
 	}

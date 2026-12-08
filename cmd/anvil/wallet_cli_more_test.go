@@ -286,7 +286,7 @@ func TestWalletArguments(t *testing.T) {
 		if code != 0 || stub.count("/wallet/scan") != 1 {
 			t.Fatalf("code=%d scans=%d", code, stub.count("/wallet/scan"))
 		}
-		_, _, code = runWallet(t, "", "-json", "-config", configPath, "outputs")
+		_, _, code = runWallet(t, "", "-json", "-config", configPath, "outputs", "--list")
 		if code != 0 || stub.count("/wallet/outputs") != 1 {
 			t.Fatalf("code=%d", code)
 		}

@@ -1,0 +1,117 @@
+package main
+
+import (
+	"encoding/json"
+	"io"
+	"net/http"
+	"time"
+
+	"github.com/BSVanon/Anvil/internal/config"
+	anvilwallet "github.com/BSVanon/Anvil/internal/wallet"
+)
+
+// doctorWalletTimeout bounds the one summary call. The toolbox sums each
+// basket's spendable outputs in storage, so a large wallet needs a while.
+const doctorWalletTimeout = 20 * time.Second
+
+// doctorWalletMaxBody caps the summary the doctor reads: counts only, a few KB.
+const doctorWalletMaxBody = 1 << 20
+
+// doctorRepairPassesBeforeWarn is how many completed reconciler passes a
+// repair may take before an unfinished one is an issue.
+const doctorRepairPassesBeforeWarn = 3
+
+// fetchWalletSummary reads GET /wallet/summary. It returns nil on any fault.
+func fetchWalletSummary(apiURL, token string) *anvilwallet.WalletSummary {
+	url := apiURL + "/wallet/summary"
+	req, err := http.NewRequest(http.MethodGet, url, nil)
+	if err != nil {
+		return nil
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := probeHTTP(url, doctorWalletTimeout).Do(req)
+	if err != nil {
+		return nil
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, doctorWalletMaxBody+1))
+	if err != nil || len(body) > doctorWalletMaxBody {
+		return nil
+	}
+	var summary anvilwallet.WalletSummary
+	if json.Unmarshal(body, &summary) != nil {
+		return nil
+	}
+	return &summary
+}
+
+// doctorWalletChecks is the doctor's wallet section, built on the
+// count-only /wallet/summary. It makes no listing call and prints no txid,
+// outpoint, address or script. It returns the number of issues.
+func doctorWalletChecks(cfg *config.Config, apiURL, token string) int {
+	summary := fetchWalletSummary(apiURL, token)
+	if summary == nil {
+		warn("wallet not responding (may need funding)")
+		return 0
+	}
+	return doctorWalletReport(cfg, summary)
+}
+
+// doctorWalletReport prints the checks for one summary.
+//
+// A wallet issue only ever turns the doctor's exit code to 1. For
+// "sudo anvil upgrade" and the automatic update that records the run as
+// installed with warnings: it never rolls back, holds or retries
+// (cmd/anvil/upgrade_auto_install.go, upgrade_auto_run.go).
+func doctorWalletReport(cfg *config.Config, s *anvilwallet.WalletSummary) int {
+	issues := 0
+	var transactions int64
+	for _, n := range s.Transactions {
+		transactions += n
+	}
+	pass("wallet responding: %d baskets, %d transactions", len(s.Balances), transactions)
+
+	balance := s.Balances["default"]
+	switch {
+	case s.RepairActive:
+		pass("wallet balance: %d sats in the default basket, not yet checked against the chain (wallet repair is not finished)", balance)
+	case balance > 0:
+		pass("wallet balance: %d sats", balance)
+	default:
+		warn("wallet has 0 sats — run: sudo anvil info  to get your funding address")
+	}
+	doctorBondDisplay(cfg, s.Balances["bond"])
+
+	rec := s.Reconcile
+	if !rec.Enabled {
+		warn("wallet reconciler is disabled: the wallet's pending transactions are not checked against the chain")
+		issues++
+	}
+	if s.RepairActive && rec.PassesCompleted < doctorRepairPassesBeforeWarn {
+		pass("wallet repair running; the first pass on a large wallet can take hours (%d transactions left to examine, %d passes done)", rec.Backlog, rec.PassesCompleted)
+	}
+	if s.RepairActive && rec.PassesCompleted >= doctorRepairPassesBeforeWarn {
+		warn("wallet repair is not finished after %d passes (%d transactions left to examine)", rec.PassesCompleted, rec.Backlog)
+		issues++
+	}
+	if rec.LastCycleFailed {
+		warn("the wallet reconciler's last cycle failed")
+		issues++
+	}
+	if rec.Stuck > 0 {
+		warn("%d wallet transactions stay unresolved after repeated passes", rec.Stuck)
+		issues++
+	}
+	if rec.Stranded > 0 {
+		warn("%d wallet coins are stranded behind a dead transaction", rec.Stranded)
+		issues++
+	}
+	if rec.Totals.FailedLive > 0 {
+		warn("%d failed wallet transactions are mined, seen or spent: they were not released", rec.Totals.FailedLive)
+		issues++
+	}
+	return issues
+}

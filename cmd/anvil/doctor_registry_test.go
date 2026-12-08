@@ -45,7 +45,6 @@ var legacyDoctorRegistrations = buildLegacyDoctorRegistry(map[string][]legacyOut
 		r("pass", "envelope.store"), r("skip", "envelope.store"), r("pass", "mesh.live_peers"), r("warn", "mesh.live_peers"), r("skip", "mesh.live_peers"),
 		r("pass", "mesh.seed"), r("warn", "mesh.seed"), r("skip", "wallet.responding"),
 		r("skip", "brc121.offered", "brc121.journal"), r("skip", "payment_paths.arc_enabled", "payment_paths.discovery"),
-		r("pass", "wallet.responding", "wallet.outputs"), r("pass", "wallet.balance"), r("warn", "wallet.balance"), r("warn", "wallet.responding"),
 	},
 	"printDoctorAutomaticUpdateChecks": {
 		r("pass", automaticUpdateIDs...), r("warn", automaticUpdateIDs...), r("fail", automaticUpdateIDs...),
@@ -65,8 +64,15 @@ var legacyDoctorRegistrations = buildLegacyDoctorRegistry(map[string][]legacyOut
 		r("warn", "config.file_secret"), r("warn", "config.file_secret"), r("fail", "config.file_secret"), r("pass", "config.file_secret"),
 	},
 	"doctorBondDisplay": {
-		r("warn", "wallet.balance"), r("warn", "wallet.balance"),
-		r("pass", "wallet.balance"), r("pass", "wallet.balance"),
+		r("warn", "wallet.balance"), r("pass", "wallet.balance"), r("pass", "wallet.balance"),
+	},
+	"doctorWalletChecks": {r("warn", "wallet.responding")},
+	"doctorWalletReport": {
+		r("pass", "wallet.responding", "wallet.outputs"),
+		r("pass", "wallet.balance"), r("pass", "wallet.balance"), r("warn", "wallet.balance"),
+		r("warn", "wallet.responding"), r("pass", "wallet.responding"), r("warn", "wallet.responding"),
+		r("warn", "wallet.responding"), r("warn", "wallet.responding"), r("warn", "wallet.responding"),
+		r("warn", "wallet.responding"),
 	},
 	"doctorNetChecks":           {r("pass", netIDs...), r("warn", netIDs...), r("skip", netIDs...)},
 	"doctorGoodNeighbourChecks": {r("skip", "good_neighbour.outbound"), r("skip", "good_neighbour.outbound")},
