@@ -2,7 +2,6 @@ package spv
 
 import (
 	"context"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -145,38 +144,10 @@ const (
 // provider's name) that supplied the merkle proof. Returns an error if the
 // transaction is not found or has no confirmed proof yet.
 func (f *ProofFetcher) FetchBEEF(txid string) ([]byte, string, error) {
-	// 1. Fetch raw transaction hex: local folder → provider list (or, with
-	// neither configured, the original WhatsOnChain-only path).
-	rawHex, err := f.fetchRawTx(txid)
-	if err != nil {
-		return nil, "", fmt.Errorf("fetch raw tx: %w", err)
-	}
-
-	// 2. Parse to get the Transaction object
-	rawBytes, err := hex.DecodeString(rawHex)
-	if err != nil {
-		return nil, "", fmt.Errorf("decode raw tx hex: %w", err)
-	}
-	tx, err := transaction.NewTransactionFromBytes(rawBytes)
-	if err != nil {
-		return nil, "", fmt.Errorf("parse raw tx: %w", err)
-	}
-
-	// 3+4. Resolve block height and merkle proof together — see
-	// fetcher_providers.go's fetchHeightAndProof for the fallback chain
-	// (ARC, then WhatsOnChain, then, once configured, the provider list
-	// and this node's own header store).
-	blockHeight, merkleHex, source, err := f.fetchHeightAndProof(txid)
+	beefBytes, source, blockHeight, err := f.fetchBEEF(txid)
 	if err != nil {
 		return nil, "", err
 	}
-
-	// 5. Build Atomic BEEF
-	beefBytes, err := buildBEEF(tx, merkleHex)
-	if err != nil {
-		return nil, "", fmt.Errorf("build BEEF: %w", err)
-	}
-
 	f.logger.Info("fetched BEEF on demand", "txid", txid, "block", blockHeight, "size", len(beefBytes), "source", source)
 	return beefBytes, source, nil
 }

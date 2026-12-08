@@ -5,30 +5,42 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/BSVanon/Anvil/internal/spv"
 	"github.com/bsv-blockchain/go-sdk/chainhash"
-	"github.com/bsv-blockchain/go-sdk/transaction"
 	"github.com/bsv-blockchain/go-wallet-toolbox/pkg/wdk"
-	"github.com/syndtr/goleveldb/leveldb"
 )
 
 // walletStatusTxIDLimit caps one GetStatusForTxIDs call. It is the canonical
 // TypeScript toolbox's status batch limit. A larger call is refused rather
 // than split, so one call never fans out into unbounded upstream probes.
+//
+// The toolbox's SynchronizeTransactionStatuses passes up to 1000 txids per
+// call (go-wallet-toolbox v0.192.3 synchronize_tx_statuses.go:331-339), so it
+// must never be wired to these services without chunking: as it stands every
+// such call would be refused.
+//
+// The toolbox's UnFail path (process_unfail.go:80-97) reads a not-found from
+// these services as grounds to mark a transaction invalid and recreate its
+// spent outputs. It must stay unwired: "unknown" here is an upstream answer,
+// not proof that no other transaction spent the inputs.
 const walletStatusTxIDLimit = 20
 
-// chainEvidence is the node's upstream view of a transaction: a status probe
-// and a proof fetcher. *spv.ProofFetcher satisfies it.
+// errStatusUnsettled is the answer when no source sees a transaction and not
+// every source positively does not know it.
+var errStatusUnsettled = errors.New("the probe sources did not settle whether the transaction exists")
+
+// chainEvidence is the node's upstream view of a transaction: each probe
+// source's own answer, and a proof fetcher. *spv.ProofFetcher satisfies it.
 //
-// TxStatusContext answers Found=false with a nil error only when the sources
-// it asked positively do not know the txid; an upstream failure is an error.
-// FetchBEEF's proof is not checked against this node's headers: the wallet
-// checks it here before any use.
+// ProbeTxSources reports a source's fault as that source's Err and a positive
+// not-found as Found=false with a nil Err. FetchBEEFQuiet's proof is not
+// checked against this node's headers: the wallet checks it before any use.
 type chainEvidence interface {
-	TxStatusContext(ctx context.Context, txid string) (*spv.TxStatusResult, error)
-	FetchBEEF(txid string) ([]byte, string, error)
+	ProbeTxSources(ctx context.Context, txid string) []spv.TxSourceAnswer
+	FetchBEEFQuiet(txid string) ([]byte, string, error)
 }
 
 type chainEvidenceSlot struct{ source chainEvidence }
@@ -64,41 +76,72 @@ func (s *AnvilServices) evidenceSource() chainEvidence {
 }
 
 // MerklePath answers a txid's merkle proof, checked against this node's own
-// headers: a proof this node holds first, otherwise one fetched upstream.
-// wdk.ErrNotFoundError is returned only on a positive answer that no proof
-// exists: the sources asked do not know the txid, or they see it unmined
-// with no block named. Every other failure is an error, never not-found.
+// headers: a proof this node holds first, otherwise one fetched upstream when
+// a source names a block for the txid. wdk.ErrNotFoundError is returned only
+// when every source answered and none names a block: each positively does not
+// know the txid, or sees it unmined. Every other outcome is an error, never
+// not-found, and a fetched proof that cannot be checked is an error too.
 func (s *AnvilServices) MerklePath(ctx context.Context, txid string) (*wdk.MerklePathResult, error) {
 	hash, key, err := walletTxID(txid)
 	if err != nil {
 		return nil, err
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("merkle path: %w", err)
+	}
 	if result, err := s.storedPath(ctx, hash, key); err != nil || result != nil {
 		return result, err
 	}
 	evidence := s.evidenceSource()
-	seen, err := probeTx(ctx, evidence, key)
+	view, err := probeUpstream(ctx, evidence, key)
 	if err != nil {
-		return nil, fmt.Errorf("merkle path for %s: %w", key, err)
+		return nil, fmt.Errorf("merkle path: %w", err)
 	}
-	if !seen.Found || (!seen.Mined && !seen.BlockEvidence) {
-		return nil, fmt.Errorf("merkle path for %s: %w", key, wdk.ErrNotFoundError)
+	if view.block {
+		result, err := s.fetchedPath(ctx, evidence, hash, key)
+		if err != nil {
+			return nil, fmt.Errorf("merkle path: %w", err)
+		}
+		return result, nil
 	}
-	return s.fetchedPath(ctx, evidence, hash, key)
+	if view.unsettled {
+		return nil, fmt.Errorf("merkle path: %w", errStatusUnsettled)
+	}
+	return nil, fmt.Errorf("merkle path: %w", wdk.ErrNotFoundError)
 }
 
 // GetStatusForTxIDs reports each txid as "mined" with its depth when a proof
 // checked against this node's headers exists, "known" with depth 0 when an
-// upstream source sees it, and "unknown" only when the sources asked
-// positively do not know it. Any other outcome for any txid fails the whole
-// call, so a fault never reads as "unknown".
+// upstream source sights it in a mempool or a block, and "unknown" only when
+// every probe source positively does not know it. A status override, when
+// set, answers first. Any other outcome for any txid fails the whole call, so
+// a fault never reads as "unknown". An empty list is an error, as in the
+// canonical Go toolbox.
 func (s *AnvilServices) GetStatusForTxIDs(ctx context.Context, txIDs []string) (*wdk.GetStatusForTxIDsResult, error) {
+	if len(txIDs) == 0 {
+		return nil, errors.New("no txIDs provided")
+	}
 	if len(txIDs) > walletStatusTxIDLimit {
 		return nil, fmt.Errorf("status query for %d txids exceeds the limit of %d", len(txIDs), walletStatusTxIDLimit)
 	}
-	details := make([]wdk.TxStatusDetail, 0, len(txIDs))
+	type statusKey struct {
+		hash *chainhash.Hash
+		key  string
+	}
+	keys := make([]statusKey, 0, len(txIDs))
 	for _, txid := range txIDs {
-		detail, err := s.txStatusDetail(ctx, txid)
+		hash, key, err := walletTxID(txid)
+		if err != nil {
+			return nil, err
+		}
+		keys = append(keys, statusKey{hash: hash, key: key})
+	}
+	details := make([]wdk.TxStatusDetail, 0, len(keys))
+	for _, k := range keys {
+		if err := ctx.Err(); err != nil {
+			return nil, fmt.Errorf("status query: %w", err)
+		}
+		detail, err := s.txStatusDetail(ctx, k.hash, k.key)
 		if err != nil {
 			return nil, err
 		}
@@ -107,42 +150,55 @@ func (s *AnvilServices) GetStatusForTxIDs(ctx context.Context, txIDs []string) (
 	return &wdk.GetStatusForTxIDsResult{Name: "anvil", Status: wdk.GetStatusSuccess, Results: details}, nil
 }
 
-func (s *AnvilServices) txStatusDetail(ctx context.Context, txid string) (wdk.TxStatusDetail, error) {
-	detail := wdk.TxStatusDetail{TxID: txid}
-	hash, key, err := walletTxID(txid)
-	if err != nil {
-		return detail, err
+// txStatusDetail answers one validated, lowercase txid. The status override
+// is consulted first, before any proof read or upstream probe.
+func (s *AnvilServices) txStatusDetail(ctx context.Context, hash *chainhash.Hash, key string) (wdk.TxStatusDetail, error) {
+	if detail, ok := s.overrideStatus(key); ok {
+		return detail, nil
 	}
+	detail := wdk.TxStatusDetail{TxID: key}
 	proof, err := s.storedPath(ctx, hash, key)
 	if err != nil {
-		return detail, err
+		return detail, fmt.Errorf("status: %w", err)
 	}
-	if proof == nil {
-		evidence := s.evidenceSource()
-		seen, err := probeTx(ctx, evidence, key)
-		if err != nil {
-			return detail, fmt.Errorf("status for %s: %w", key, err)
-		}
-		if !seen.Found {
-			detail.Status = wdk.ResultStatusForTxIDNotFound.String()
-			return detail, nil
-		}
-		if seen.Mined || seen.BlockEvidence {
-			// A mined answer counts as mined only with a proof that checks;
-			// without one the tx is just known to be on the network.
-			if proof, err = s.fetchedPath(ctx, evidence, hash, key); err != nil {
-				s.logger.DebugContext(ctx, "wallet status: mined answer without a usable proof", "txid", key, "error", err)
-			}
-		}
-		if proof == nil {
-			depth := 0
-			detail.Status, detail.Depth = wdk.ResultStatusForTxIDKnown.String(), &depth
-			return detail, nil
+	if proof != nil {
+		return s.minedDetail(key, proof), nil
+	}
+	evidence := s.evidenceSource()
+	view, err := probeUpstream(ctx, evidence, key)
+	if err != nil {
+		return detail, fmt.Errorf("status: %w", err)
+	}
+	if view.block {
+		proof, err := s.fetchedPath(ctx, evidence, hash, key)
+		switch {
+		case err == nil:
+			return s.minedDetail(key, proof), nil
+		case errors.Is(err, errProofUnavailable), errors.Is(err, errHeadersBehind):
+			// No proof to check yet: the sightings alone decide below.
+			s.logger.DebugContext(ctx, "wallet status: block named upstream without a checkable proof yet")
+		default:
+			// A proof that fails the check at a height this node has is
+			// refused outright; it never counts as "known".
+			return detail, fmt.Errorf("status: %w", err)
 		}
 	}
+	switch {
+	case view.seen:
+		depth := 0
+		detail.Status, detail.Depth = wdk.ResultStatusForTxIDKnown.String(), &depth
+		return detail, nil
+	case view.unsettled:
+		return detail, fmt.Errorf("status: %w", errStatusUnsettled)
+	default:
+		detail.Status = wdk.ResultStatusForTxIDNotFound.String()
+		return detail, nil
+	}
+}
+
+func (s *AnvilServices) minedDetail(key string, proof *wdk.MerklePathResult) wdk.TxStatusDetail {
 	depth := s.depthAt(proof.BlockHeader.Height)
-	detail.Status, detail.Depth = wdk.ResultStatusForTxIDMined.String(), &depth
-	return detail, nil
+	return wdk.TxStatusDetail{TxID: key, Status: wdk.ResultStatusForTxIDMined.String(), Depth: &depth}
 }
 
 // depthAt is the confirmation count of a block at height: 1 at the tip.
@@ -154,122 +210,18 @@ func (s *AnvilServices) depthAt(height uint32) int {
 	return int(depth)
 }
 
-// walletTxID parses a txid as display hex. The proof store keys lowercase.
+// walletTxID parses a txid as display hex, decoding it once. The proof store
+// keys lowercase. The error never repeats the input.
 func walletTxID(txid string) (*chainhash.Hash, string, error) {
 	key := strings.ToLower(txid)
-	if len(key) != chainhash.MaxHashStringSize {
+	raw, err := hex.DecodeString(key)
+	if err != nil || len(raw) != chainhash.HashSize {
 		return nil, "", errors.New("invalid txid: want 64 hex characters")
 	}
-	if _, err := hex.DecodeString(key); err != nil {
-		return nil, "", errors.New("invalid txid: want 64 hex characters")
-	}
-	hash, err := chainhash.NewHashFromHex(key)
+	slices.Reverse(raw) // display order to the hash's internal order
+	hash, err := chainhash.NewHash(raw)
 	if err != nil {
-		return nil, "", fmt.Errorf("invalid txid: %w", err)
+		return nil, "", errors.New("invalid txid: want 64 hex characters")
 	}
 	return hash, key, nil
-}
-
-// probeTx asks the upstream sources about a txid. No source, a fault, or an
-// empty answer is an error.
-func probeTx(ctx context.Context, evidence chainEvidence, key string) (*spv.TxStatusResult, error) {
-	if evidence == nil {
-		return nil, errors.New("no chain evidence source")
-	}
-	seen, err := evidence.TxStatusContext(ctx, key)
-	if err != nil {
-		return nil, fmt.Errorf("status probe: %w", err)
-	}
-	if seen == nil {
-		return nil, errors.New("status probe gave no answer")
-	}
-	return seen, nil
-}
-
-// storedPath answers from the local proof store: a verified proof, or nil
-// when it holds none usable. Only a store read fault is an error. A stored
-// BEEF whose proof does not check (an unmined subject, headers behind, or a
-// forged root) proves nothing either way, so upstream evidence decides.
-func (s *AnvilServices) storedPath(ctx context.Context, hash *chainhash.Hash, key string) (*wdk.MerklePathResult, error) {
-	if s.proofStore == nil {
-		return nil, nil
-	}
-	beefBytes, err := s.proofStore.GetBEEF(key)
-	if errors.Is(err, leveldb.ErrNotFound) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("read local proof for %s: %w", key, err)
-	}
-	result, err := s.pathFromBEEF(ctx, beefBytes, hash)
-	if err != nil {
-		s.logger.DebugContext(ctx, "wallet services: local proof not usable", "txid", key, "error", err)
-		return nil, nil
-	}
-	return result, nil
-}
-
-func (s *AnvilServices) fetchedPath(ctx context.Context, evidence chainEvidence, hash *chainhash.Hash, key string) (*wdk.MerklePathResult, error) {
-	beefBytes, _, err := evidence.FetchBEEF(key)
-	if err != nil {
-		return nil, fmt.Errorf("fetch proof for %s: %w", key, err)
-	}
-	result, err := s.pathFromBEEF(ctx, beefBytes, hash)
-	if err != nil {
-		return nil, fmt.Errorf("fetched proof for %s refused: %w", key, err)
-	}
-	return result, nil
-}
-
-// pathFromBEEF reads the subject's merkle path out of a BEEF and verifies
-// it. A malformed BEEF or path is an error, never a panic.
-func (s *AnvilServices) pathFromBEEF(ctx context.Context, beefBytes []byte, hash *chainhash.Hash) (result *wdk.MerklePathResult, err error) {
-	defer func() {
-		if recovered := recover(); recovered != nil {
-			result, err = nil, fmt.Errorf("unreadable BEEF: %s", boundedWalletAnswer(fmt.Sprint(recovered)))
-		}
-	}()
-	tx, err := transaction.NewTransactionFromBEEF(beefBytes)
-	if err != nil {
-		return nil, fmt.Errorf("parse BEEF: %w", err)
-	}
-	if !tx.TxID().Equal(*hash) {
-		return nil, errors.New("BEEF subject is a different transaction")
-	}
-	return s.verifiedPath(ctx, hash, tx.MerklePath)
-}
-
-// verifiedPath applies the canonical toolbox check against this node's own
-// proof-of-work headers: the path's level 0 holds the txid, its computed root
-// is the root of the local header at the path's height, and that header read
-// back still carries the root. The result names the block from local headers.
-func (s *AnvilServices) verifiedPath(ctx context.Context, hash *chainhash.Hash, path *transaction.MerklePath) (*wdk.MerklePathResult, error) {
-	if path == nil {
-		return nil, errors.New("no merkle path")
-	}
-	root, err := path.ComputeRoot(hash)
-	if err != nil {
-		return nil, fmt.Errorf("merkle path does not prove the txid: %w", err)
-	}
-	valid, err := s.headerStore.IsValidRootForHeight(ctx, root, path.BlockHeight)
-	if err != nil {
-		return nil, fmt.Errorf("check merkle root at height %d: %w", path.BlockHeight, err)
-	}
-	if !valid {
-		return nil, fmt.Errorf("merkle root %s is not the local header root at height %d", root, path.BlockHeight)
-	}
-	header, err := s.ChainHeaderByHeight(ctx, path.BlockHeight)
-	if err != nil {
-		return nil, err
-	}
-	if header.MerkleRoot != root.String() {
-		return nil, fmt.Errorf("local header at height %d changed while it was read", path.BlockHeight)
-	}
-	return &wdk.MerklePathResult{
-		Name:       "anvil",
-		MerklePath: path,
-		BlockHeader: &wdk.MerklePathBlockHeader{
-			Height: path.BlockHeight, MerkleRoot: root.String(), Hash: header.Hash,
-		},
-	}, nil
 }

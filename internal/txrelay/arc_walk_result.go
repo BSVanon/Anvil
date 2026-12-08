@@ -13,6 +13,9 @@ type attemptResult struct {
 	reason         string
 	cooldownReason string
 	duplicate      bool
+	// httpStatus is the endpoint's HTTP status when a status query got an
+	// answer other than 200; 0 for every other outcome.
+	httpStatus int
 }
 
 // arcLifecycleOrder is ARC's forward transaction lifecycle. Side states that
@@ -57,9 +60,10 @@ func failedAttempt(err error, reason string) attemptResult {
 }
 
 type walkFailure struct {
-	host   string
-	reason string
-	err    error
+	host       string
+	reason     string
+	err        error
+	httpStatus int
 }
 
 func joinWalkFailures(failures []walkFailure) error {

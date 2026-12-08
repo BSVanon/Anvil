@@ -257,48 +257,11 @@ func (c *ARCClient) QueryStatus(txid string) (*ARCResponse, error) {
 // QueryStatusContext walks lifecycle-capable endpoints while honoring ctx.
 // A context without a deadline is bounded by its configured timeout.
 func (c *ARCClient) QueryStatusContext(ctx context.Context, txid string) (*ARCResponse, error) {
-	canonicalTxID, err := normalizeTxID(txid)
-	if err != nil {
-		return nil, fmt.Errorf("invalid status query txid: %w", err)
+	walk := c.walkStatus(ctx, txid)
+	if walk.response != nil {
+		return walk.response, nil
 	}
-	ctx, cancel := c.boundWalk(ctx)
-	defer cancel()
-
-	indices := c.walkIndices(true)
-	if len(indices) == 0 {
-		return nil, errors.New("no arc or bsv-broadcaster endpoint is configured for status queries")
-	}
-	var failures []walkFailure
-	for position, index := range indices {
-		if err := ctx.Err(); err != nil {
-			return nil, joinWalkContext(failures, err)
-		}
-		endpoint := c.endpoints[index]
-		started := time.Now()
-		attemptCtx, attemptCancel := c.attemptContext(ctx, indices, position)
-		result := c.queryEndpoint(attemptCtx, endpoint, canonicalTxID)
-		attemptCancel()
-		if result.response != nil {
-			return result.response, nil
-		}
-		cooldownReason := result.cooldownReason
-		if ctx.Err() != nil {
-			cooldownReason = ""
-			if time.Since(started) >= broadcasterContextGrace {
-				cooldownReason = "status context ended after a long attempt"
-			}
-		}
-		if cooldownReason != "" {
-			c.startCooldown(index, endpoint, cooldownReason)
-		}
-		failures = append(failures, walkFailure{
-			host: endpointHost(endpoint), reason: result.reason, err: result.err,
-		})
-		if ctx.Err() != nil {
-			return nil, joinWalkContext(failures, ctx.Err())
-		}
-	}
-	return nil, joinWalkFailures(failures)
+	return nil, walk.err
 }
 
 func (c *ARCClient) submitEndpoint(ctx context.Context, endpoint BroadcasterEndpoint, input submitInput) attemptResult {

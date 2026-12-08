@@ -126,6 +126,7 @@ func (c *ARCClient) queryARC(ctx context.Context, endpoint BroadcasterEndpoint, 
 		return attemptResult{
 			err:    fmt.Errorf("ARC returned %d: %s", httpResult.status, c.sanitizeRemoteText(httpResult.body)),
 			reason: fmt.Sprintf("HTTP %d", httpResult.status), cooldownReason: cooldownForStatus(httpResult.status),
+			httpStatus: httpResult.status,
 		}
 	}
 	var response ARCResponse

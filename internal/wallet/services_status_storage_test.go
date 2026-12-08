@@ -5,8 +5,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
-	"github.com/BSVanon/Anvil/internal/spv"
 	"github.com/bsv-blockchain/go-wallet-toolbox/pkg/storage"
 	"github.com/bsv-blockchain/go-wallet-toolbox/pkg/wdk"
 )
@@ -122,7 +122,7 @@ func TestSeenTxBlocksDoubleSpendFailure(t *testing.T) {
 	before := takeSpendSnapshot(t, nw, fundingTxID, txid)
 
 	evidence := newFakeEvidence()
-	evidence.status[txid] = &spv.TxStatusResult{Found: true, Status: "SEEN_ON_NETWORK", Source: spv.BEEFSourceARC}
+	evidence.set(txid, arcSaid("SEEN_ON_NETWORK"), wocNotFound())
 	nw.services.setChainEvidence(evidence)
 	applyDoubleSpendReport(t, nw, txid)
 
@@ -131,5 +131,121 @@ func TestSeenTxBlocksDoubleSpendFailure(t *testing.T) {
 	}
 	if after := takeSpendSnapshot(t, nw, fundingTxID, txid); !reflect.DeepEqual(before, after) {
 		t.Fatalf("a refuted double-spend report changed outputs:\nbefore %+v\nafter  %+v", before, after)
+	}
+}
+
+// sendingStorageTx sends from a funded storage wallet while the broadcaster
+// answers only STORED, so the send stays sending with its input claimed.
+func sendingStorageTx(t *testing.T) (nw *NodeWallet, fundingTxID, txid string) {
+	t.Helper()
+	nw, state := newStorageBroadcastWallet(t)
+	fundingTxID = fundStorageWallet(t, nw)
+	state.Store(storageAnswerAmbiguous)
+	txid = sendFromStorageWallet(t, nw)
+	if got := storageTransactionStatus(t, nw, txid); got != wdk.TxStatusSending {
+		t.Fatalf("ambiguous transaction status=%s, want sending", got)
+	}
+	return nw, fundingTxID, txid
+}
+
+// requireNotPromoted checks a double-spend report did not promote the tx:
+// it is not unproven, and no output claim, spendable flag or utxo row
+// changed, so its inputs stay claimed and no output became spendable.
+func requireNotPromoted(t *testing.T, nw *NodeWallet, txid string, before, after spendSnapshot) {
+	t.Helper()
+	if got := storageTransactionStatus(t, nw, txid); got == wdk.TxStatusUnproven || got == wdk.TxStatusCompleted {
+		t.Fatalf("transaction status=%s: a REJECTED record promoted it", got)
+	}
+	if !reflect.DeepEqual(before, after) {
+		t.Fatalf("a double-spend report changed outputs:\nbefore %+v\nafter  %+v", before, after)
+	}
+}
+
+// B1: an ARC REJECTED record is not a sighting. With WhatsOnChain not
+// knowing the tx either, the services answer "unknown", never "known", so the
+// toolbox's double-spend re-check cannot promote a sending tx.
+func TestRejectedRecordDoesNotPromoteSendingTx(t *testing.T) {
+	nw, fundingTxID, txid := sendingStorageTx(t)
+	before := takeSpendSnapshot(t, nw, fundingTxID, txid)
+
+	evidence := newFakeEvidence()
+	evidence.set(txid, arcSaid("REJECTED"), wocNotFound())
+	nw.services.setChainEvidence(evidence)
+	applyDoubleSpendReport(t, nw, txid)
+
+	if probes, _ := evidence.counts(); probes == 0 {
+		t.Fatal("the toolbox never re-checked the network through the wallet services")
+	}
+	requireNotPromoted(t, nw, txid, before, takeSpendSnapshot(t, nw, fundingTxID, txid))
+}
+
+// B1: the same holds for a tx the network lost, the wallet requeued, and the
+// node's broadcaster accepted again (KnownTx unmined, tx sending): a REJECTED
+// record must not promote its change.
+func TestRejectedRecordDoesNotPromoteRequeuedTx(t *testing.T) {
+	nw, fundingTxID, txid := sentStorageTx(t)
+	provider := nw.storage.(*storage.Provider)
+	evidence := newFakeEvidence()
+	evidence.set(txid, arcSaid("REJECTED"), wocNotFound())
+	nw.services.setChainEvidence(evidence)
+
+	ctx := context.Background()
+	if _, err := provider.ProcessExternalTxStatusUpdate(ctx, wdk.BroadcastStatusEvent{TxID: txid, Status: "REJECTED"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := storageTransactionStatus(t, nw, txid); got != wdk.TxStatusSending {
+		t.Fatalf("requeued transaction status=%s, want sending", got)
+	}
+	if _, err := provider.SendWaitingTransactions(ctx, -time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if got := storageTransactionStatus(t, nw, txid); got != wdk.TxStatusSending {
+		t.Fatalf("rebroadcast transaction status=%s, want sending", got)
+	}
+	requireChangeStatus(t, nw, txid, wdk.UTXOStatusSending)
+	before := takeSpendSnapshot(t, nw, fundingTxID, txid)
+
+	applyDoubleSpendReport(t, nw, txid)
+
+	requireNotPromoted(t, nw, txid, before, takeSpendSnapshot(t, nw, fundingTxID, txid))
+	requireChangeStatus(t, nw, txid, wdk.UTXOStatusSending)
+}
+
+// statusVerdicts is a StatusOverride holding fixed verdicts.
+type statusVerdicts map[string]wdk.TxStatusDetail
+
+func (v statusVerdicts) StatusFor(txid string) (wdk.TxStatusDetail, bool) {
+	detail, ok := v[txid]
+	return detail, ok
+}
+
+// The repair's "unknown" verdict answers before any probe: a double-spend
+// report then fails a sending tx whose ARC record says
+// DOUBLE_SPEND_ATTEMPTED, though WhatsOnChain would have sighted it, and
+// FailKnownTxAsDoubleSpend keeps its input claimed.
+func TestOverrideUnknownFailsDoubleSpendAttemptedTx(t *testing.T) {
+	nw, fundingTxID, txid := sendingStorageTx(t)
+	before := takeSpendSnapshot(t, nw, fundingTxID, txid)
+
+	evidence := newFakeEvidence()
+	evidence.set(txid, arcSaid("DOUBLE_SPEND_ATTEMPTED"), wocSaw())
+	nw.services.setChainEvidence(evidence)
+	nw.SetStatusOverride(statusVerdicts{txid: {Status: wdk.ResultStatusForTxIDNotFound.String()}})
+	applyDoubleSpendReport(t, nw, txid)
+
+	if probes, _ := evidence.counts(); probes != 0 {
+		t.Fatalf("probed upstream %d times past the override", probes)
+	}
+	if got := storageTransactionStatus(t, nw, txid); got != wdk.TxStatusFailed {
+		t.Fatalf("transaction status=%s, want failed", got)
+	}
+	after := takeSpendSnapshot(t, nw, fundingTxID, txid)
+	for _, claim := range after.Funding {
+		if !claim.Spent || claim.Spendable {
+			t.Fatalf("the failed send released its input: %+v", after.Funding)
+		}
+	}
+	if !reflect.DeepEqual(before.Funding, after.Funding) {
+		t.Fatalf("the failure changed the funding claims:\nbefore %+v\nafter  %+v", before.Funding, after.Funding)
 	}
 }

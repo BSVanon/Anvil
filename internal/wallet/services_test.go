@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/BSVanon/Anvil/internal/headers"
 	"github.com/BSVanon/Anvil/internal/spv"
@@ -85,24 +86,51 @@ func TestServicesFindChainTipHeader(t *testing.T) {
 	}
 }
 
+// NLockTimeIsFinal is the canonical check against this node's header tip and
+// the clock, not a constant true.
 func TestServicesNLockTimeIsFinal(t *testing.T) {
 	svc := tmpServices(t)
-	final, err := svc.NLockTimeIsFinal(context.Background(), uint32(0))
-	if err != nil {
-		t.Fatal(err)
+	tip := svc.headerStore.Tip()
+	future := uint32(time.Now().Add(time.Hour).Unix())
+	for _, tc := range []struct {
+		name string
+		lock any
+		want bool
+	}{
+		{"zero", uint32(0), true},
+		{"height at the tip", tip, true},
+		{"height above the tip", tip + 1, false},
+		{"time in the past", uint32(500_000_001), true},
+		{"time in the future", future, false},
+	} {
+		final, err := svc.NLockTimeIsFinal(context.Background(), tc.lock)
+		if err != nil || final != tc.want {
+			t.Fatalf("%s: final=%v, %v; want %v", tc.name, final, err, tc.want)
+		}
 	}
-	if !final {
-		t.Fatal("expected final")
+	locked := transaction.NewTransaction()
+	locked.LockTime = tip + 1
+	locked.AddInput(&transaction.TransactionInput{SourceTXID: &sdkchainhash.Hash{0x01}, SequenceNumber: 0})
+	if final, err := svc.NLockTimeIsFinal(context.Background(), locked); err != nil || final {
+		t.Fatalf("a height-locked tx with a non-final input: final=%v, %v; want not final", final, err)
+	}
+	locked.Inputs[0].SequenceNumber = 0xffffffff
+	if final, err := svc.NLockTimeIsFinal(context.Background(), locked); err != nil || !final {
+		t.Fatalf("a tx whose inputs are all final: final=%v, %v; want final", final, err)
+	}
+	if _, err := svc.NLockTimeIsFinal(context.Background(), "zz"); err == nil {
+		t.Fatal("an unreadable lock time was accepted")
 	}
 }
 
 func TestServicesGetStatusForTxIDs(t *testing.T) {
 	svc := tmpServices(t)
-	// A malformed txid with no upstream evidence source has no truthful
-	// status, so the answer is an error: "unknown" is never a guess.
-	result, err := svc.GetStatusForTxIDs(context.Background(), []string{"abc123"})
-	if err == nil {
-		t.Fatalf("expected an error, got %+v", result)
+	// A malformed txid, or an empty list, has no truthful status, so the
+	// answer is an error: "unknown" is never a guess.
+	for _, txids := range [][]string{{"abc123"}, {}, nil} {
+		if result, err := svc.GetStatusForTxIDs(context.Background(), txids); err == nil {
+			t.Fatalf("GetStatusForTxIDs(%q) = %+v, want an error", txids, result)
+		}
 	}
 }
 

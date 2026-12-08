@@ -122,6 +122,7 @@ func (c *ARCClient) queryBSVBroadcaster(ctx context.Context, endpoint Broadcaste
 		return attemptResult{
 			err:    fmt.Errorf("BSV Broadcaster status returned HTTP %d", httpResult.status),
 			reason: fmt.Sprintf("HTTP %d", httpResult.status), cooldownReason: cooldownForStatus(httpResult.status),
+			httpStatus: httpResult.status,
 		}
 	}
 	var status bsvTransactionStatus

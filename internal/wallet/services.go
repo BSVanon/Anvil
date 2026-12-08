@@ -31,6 +31,9 @@ type AnvilServices struct {
 	// MerklePath and GetStatusForTxIDs (services_status.go). It is set after
 	// construction, while background tasks already run.
 	evidence atomic.Pointer[chainEvidenceSlot]
+	// statusOverride answers GetStatusForTxIDs before any probe when set
+	// (services_override.go).
+	statusOverride atomic.Pointer[statusOverrideSlot]
 }
 
 const (
@@ -265,7 +268,14 @@ func (s *AnvilServices) GetBEEF(ctx context.Context, txID string, knownTxIDs []s
 	return transaction.NewBeefFromBytes(beefBytes)
 }
 
+// NLockTimeIsFinal is the canonical toolbox check (wdk.NLockTimeIsFinal, as
+// in services.WalletServices): a height lock is final at or below this
+// node's header tip, a time lock at or before now, and a transaction whose
+// inputs all carry the final sequence is final whatever its lock time.
 func (s *AnvilServices) NLockTimeIsFinal(ctx context.Context, txOrLockTime any) (bool, error) {
-	// For simplicity, treat all transactions as final
-	return true, nil
+	isFinal, err := wdk.NLockTimeIsFinal(ctx, s, txOrLockTime)
+	if err != nil {
+		return false, fmt.Errorf("failed to parse nLockTime or final: %w", err)
+	}
+	return isFinal, nil
 }
