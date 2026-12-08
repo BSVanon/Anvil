@@ -11,8 +11,9 @@ type assessStatus int
 
 const (
 	assessDecided    assessStatus = iota
-	assessTooWide                 // T's worst case exceeds a whole cycle's lookup budget
+	assessTooWide                 // T's inputs are too many for a whole cycle's lookup budget
 	assessOverBudget              // T's worst case exceeds what is left of this cycle's budget
+	assessShort                   // a whole cycle's budget cannot examine even one input of T
 )
 
 // mapInput says where one input of T comes from. A completed wallet parent's
@@ -89,6 +90,11 @@ func (c *reconcileCycle) assess(ctx context.Context, it *reconcileItem, parents 
 		return reconcileDecision{row: rowWaitingParent, failedParent: failedParent}, assessDecided
 	}
 	if need > c.r.cfg.Lookups {
+		// Wide only when the budget would examine T with a single external
+		// input: otherwise the budget is short (below the minimum), not T.
+		if narrow := 2 + extra + 2*min(len(counted), 1); narrow > c.r.cfg.Lookups {
+			return reconcileDecision{}, assessShort
+		}
 		return reconcileDecision{}, assessTooWide
 	}
 	if need > c.ev.remaining {
@@ -132,5 +138,6 @@ func (c *reconcileCycle) twinCheck(it *reconcileItem, decision reconcileDecision
 	case malleatedTwin(it.tx, facts.tx):
 		return reconcileDecision{row: rowMalleated, competing: decision.competing, depth: decision.depth}
 	}
+	decision.pin = facts.pin
 	return decision
 }

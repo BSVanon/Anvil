@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/spendwatch"
@@ -30,63 +29,6 @@ type freshSpendChecker interface {
 // errReconcileBudget is a lookup refused because the cycle's budget is spent.
 var errReconcileBudget = errors.New("reconcile lookup budget spent")
 
-// Per-key backoff after an evidence fault: a probe, a spend check or a proof
-// fetch that failed is not asked again until its hold ends.
-const (
-	reconcileBackoffBase  = 2 * time.Minute
-	reconcileBackoffMax   = 2 * time.Hour
-	reconcileBackoffLimit = 4096
-)
-
-type reconcileBackoff struct {
-	mu      sync.Mutex
-	now     func() time.Time
-	entries map[string]reconcileHold
-}
-
-type reconcileHold struct {
-	until    time.Time
-	failures int
-}
-
-func newReconcileBackoff() *reconcileBackoff {
-	return &reconcileBackoff{now: time.Now, entries: make(map[string]reconcileHold)}
-}
-
-func (b *reconcileBackoff) held(key string) bool {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	hold, ok := b.entries[key]
-	return ok && b.now().Before(hold.until)
-}
-
-// fail starts or doubles key's hold. When the table is full of live holds,
-// the fault is not held: the evidence still reads as a fault this cycle.
-func (b *reconcileBackoff) fail(key string) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	now := b.now()
-	hold, ok := b.entries[key]
-	if !ok && len(b.entries) >= reconcileBackoffLimit {
-		for k, h := range b.entries {
-			if !now.Before(h.until) {
-				delete(b.entries, k)
-			}
-		}
-		if len(b.entries) >= reconcileBackoffLimit {
-			return
-		}
-	}
-	wait := reconcileBackoffBase << min(hold.failures, 6)
-	b.entries[key] = reconcileHold{until: now.Add(min(wait, reconcileBackoffMax)), failures: hold.failures + 1}
-}
-
-func (b *reconcileBackoff) clear(key string) {
-	b.mu.Lock()
-	delete(b.entries, key)
-	b.mu.Unlock()
-}
-
 // outpointFacts is one spend check's answer, cached for the cycle.
 type outpointFacts struct {
 	fault     bool
@@ -96,39 +38,70 @@ type outpointFacts struct {
 }
 
 // conflictFacts is a conflicting transaction X as its checked proof shows
-// it: its depth, and X itself, read from the proof's BEEF (R-L compares it
-// with T). A fault leaves both unset.
+// it: its depth, X itself, read from the proof's BEEF (R-L compares it with
+// T), and the block that holds it (pin), named from local headers. A fault
+// leaves them unset.
 type conflictFacts struct {
 	fault bool
 	depth int
 	tx    *transaction.Transaction
+	pin   conflictPin
 }
+
+// evidenceSource names one kind of upstream evidence about a row: the probe
+// of T (every upstream source, and the proof fetch when one names a block),
+// the spend checks of T's input outpoints, and the proofs of conflicting
+// transactions. The stuck rule weighs a row's upstream faults per source
+// (reconcile_pass.go).
+type evidenceSource uint8
+
+const (
+	sourceProbe evidenceSource = 1 << iota
+	sourceSpend
+	sourceProof
+)
 
 // reconcileEvidence gathers chain evidence for one cycle: it spends the
 // cycle's lookup budget, paces lookups, keeps the per-cycle outpoint and
 // conflict-depth caches, and honours the per-key backoff. It is used from
 // the cycle's goroutine only. faults counts the lookups that gave no usable
-// answer (held, budget-refused and cached faults included), and answers the
-// usable ones, so a row's error can be traced to an upstream fault.
+// answer (held, budget-refused and cached faults included), so a row's
+// error can be traced to an upstream fault. rowAnswered and rowFaulted are
+// the sources that gave the row being examined a usable answer, and those
+// that faulted for it (beginRow resets both).
 type reconcileEvidence struct {
-	services  *AnvilServices
-	spends    SpendChecker
-	backoff   *reconcileBackoff
-	depth     int
-	pace      time.Duration
-	remaining int
-	used      int
-	faults    int
-	answers   int
-	last      time.Time
-	outpoints map[string]outpointFacts
-	conflicts map[string]conflictFacts
+	services    *AnvilServices
+	spends      SpendChecker
+	backoff     *reconcileBackoff
+	depth       int
+	pace        time.Duration
+	remaining   int
+	used        int
+	faults      int
+	rowAnswered evidenceSource
+	rowFaulted  evidenceSource
+	last        time.Time
+	outpoints   map[string]outpointFacts
+	conflicts   map[string]conflictFacts
 }
 
 func newReconcileEvidence(services *AnvilServices, spends SpendChecker, backoff *reconcileBackoff, depth, lookups int, pace time.Duration) *reconcileEvidence {
 	return &reconcileEvidence{
 		services: services, spends: spends, backoff: backoff, depth: depth, pace: pace, remaining: lookups,
 		outpoints: make(map[string]outpointFacts), conflicts: make(map[string]conflictFacts),
+	}
+}
+
+// beginRow starts the per-row source marks for the next row examined.
+func (e *reconcileEvidence) beginRow() { e.rowAnswered, e.rowFaulted = 0, 0 }
+
+// mark records that source faulted for the row being examined, or gave it a
+// usable answer. A cached answer counts for every row that reads it.
+func (e *reconcileEvidence) mark(source evidenceSource, fault bool) {
+	if fault {
+		e.rowFaulted |= source
+	} else {
+		e.rowAnswered |= source
 	}
 }
 
@@ -169,12 +142,14 @@ func (e *reconcileEvidence) probe(ctx context.Context, hash *chainhash.Hash, key
 	source := e.services.evidenceSource()
 	if source == nil || e.backoff.held(holdKey) || e.lookup(ctx) != nil {
 		e.faults++
+		e.mark(sourceProbe, true)
 		return nil, seenUnclear, true
 	}
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			e.backoff.fail(holdKey)
 			e.faults++
+			e.mark(sourceProbe, true)
 			proof, seen, fault = nil, seenUnclear, true
 		}
 	}()
@@ -182,11 +157,12 @@ func (e *reconcileEvidence) probe(ctx context.Context, hash *chainhash.Hash, key
 	if namesBlock(answers) {
 		if e.lookup(ctx) != nil {
 			e.faults++
+			e.mark(sourceProbe, true)
 			return nil, seenUnclear, true
 		}
 		if proof, err := e.services.fetchedPath(ctx, source, hash, key); err == nil {
 			e.backoff.clear(holdKey)
-			e.answers++
+			e.mark(sourceProbe, false)
 			return proof, seenYes, false
 		}
 	}
@@ -194,20 +170,22 @@ func (e *reconcileEvidence) probe(ctx context.Context, hash *chainhash.Hash, key
 	if seen == seenUnclear || seen == seenMinedUnproven {
 		e.backoff.fail(holdKey)
 		e.faults++
+		e.mark(sourceProbe, true)
 	} else {
 		e.backoff.clear(holdKey)
-		e.answers++
+		e.mark(sourceProbe, false)
 	}
 	return nil, seen, false
 }
 
 // spend checks one outpoint, once per cycle.
 func (e *reconcileEvidence) spend(ctx context.Context, outpoint string) outpointFacts {
-	if facts, ok := e.outpoints[outpoint]; ok {
-		return facts
+	facts, ok := e.outpoints[outpoint]
+	if !ok {
+		facts = e.checkSpend(ctx, outpoint)
+		e.outpoints[outpoint] = facts
 	}
-	facts := e.checkSpend(ctx, outpoint)
-	e.outpoints[outpoint] = facts
+	e.mark(sourceSpend, facts.fault)
 	return facts
 }
 
@@ -221,11 +199,9 @@ func (e *reconcileEvidence) checkSpend(ctx context.Context, outpoint string) out
 	case err != nil:
 	case result.Status == spendwatch.StatusUnspent:
 		e.backoff.clear(holdKey)
-		e.answers++
 		return outpointFacts{unspent: true}
 	case result.Status == spendwatch.StatusSpent && result.SpentBy != nil && result.SpentBy.TxID != "":
 		e.backoff.clear(holdKey)
-		e.answers++
 		return outpointFacts{spentBy: strings.ToLower(result.SpentBy.TxID), confirmed: result.SpentBy.Confirmed}
 	}
 	e.backoff.fail(holdKey)
@@ -263,11 +239,12 @@ func (e *reconcileEvidence) classifyExternal(ctx context.Context, outpoint, self
 // conflictDepth is X's confirmation count from its checked proof: one this
 // node holds, otherwise one fetched upstream. Cached for the cycle.
 func (e *reconcileEvidence) conflictDepth(ctx context.Context, txid string) conflictFacts {
-	if facts, ok := e.conflicts[txid]; ok {
-		return facts
+	facts, ok := e.conflicts[txid]
+	if !ok {
+		facts = e.provenDepth(ctx, txid)
+		e.conflicts[txid] = facts
 	}
-	facts := e.provenDepth(ctx, txid)
-	e.conflicts[txid] = facts
+	e.mark(sourceProof, facts.fault || facts.tx == nil)
 	return facts
 }
 
@@ -291,12 +268,12 @@ func (e *reconcileEvidence) provenDepth(ctx context.Context, txid string) confli
 			return conflictFacts{fault: true}
 		}
 		e.backoff.clear(holdKey)
-		e.answers++
 	}
 	if tx == nil {
 		return conflictFacts{fault: true}
 	}
-	return conflictFacts{depth: e.services.depthAt(proof.BlockHeader.Height), tx: tx}
+	header := proof.BlockHeader
+	return conflictFacts{depth: e.services.depthAt(header.Height), tx: tx, pin: conflictPin{hash: header.Hash, height: header.Height}}
 }
 
 // freshUnspent checks outpoint once more right before a re-post, past the
@@ -313,6 +290,6 @@ func (e *reconcileEvidence) freshUnspent(ctx context.Context, outpoint string) b
 	if err != nil || result.Status != spendwatch.StatusUnspent {
 		return false
 	}
-	e.answers++
+	e.mark(sourceSpend, false)
 	return true
 }

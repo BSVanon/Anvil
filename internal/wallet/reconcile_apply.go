@@ -74,13 +74,20 @@ func (c *reconcileCycle) applyVerdicts(ctx context.Context) {
 				mu.Lock()
 				defer mu.Unlock()
 				if ok {
+					if it.conflictMoved {
+						c.counts.ConflictMoved++ // the fast release, skipped; the backfill re-checks
+					}
 					applied[it.txid] = true
 					c.left++
 					c.countApplied(it)
 				} else {
 					failed[it.txid] = true
-					c.counts.Errors++
-					c.unsettle(it, false)
+					if it.conflictMoved {
+						c.conflictMoved(it)
+					} else {
+						c.counts.Errors++
+						c.unsettle(it, false)
+					}
 				}
 			}(it)
 		}
@@ -156,6 +163,9 @@ func (c *reconcileCycle) applyDead(ctx context.Context, it *reconcileItem) (ok b
 		return false
 	}
 	defer func() { c.r.cache.release(it.txid, ok) }()
+	if !c.pinnedFor(it) {
+		return false
+	}
 	record := DeadTxRecord{Root: decision.competing, Depth: decision.depth, Ancestor: decision.parent, At: c.now.UTC()}
 	if err := writeDeadRecord(ctx, c.r.store, it.txid, record); err != nil {
 		c.r.logger.DebugContext(ctx, "wallet reconcile dead record not written", "txid", it.txid, "error", err)
@@ -164,6 +174,9 @@ func (c *reconcileCycle) applyDead(ctx context.Context, it *reconcileItem) (ok b
 	extra := fmt.Sprintf("conflict depth=%d", decision.depth)
 	if decision.row == rowDeadAncestor {
 		extra = "ancestor dead"
+	}
+	if !c.pinnedFor(it) {
+		return false // the record stays: it counts for ancestry only once T has failed
 	}
 	statuses, err := c.r.store.ProcessExternalTxStatusUpdate(ctx, wdk.BroadcastStatusEvent{
 		TxID:         it.txid,
@@ -180,6 +193,18 @@ func (c *reconcileCycle) applyDead(ctx context.Context, it *reconcileItem) (ok b
 		it.handlerPanicked = c.tellDead(ctx, handler, it.txid, record)
 	}
 	return true
+}
+
+// pinnedFor reports whether a write for T's verdict may go ahead: always for
+// DEAD-ANCESTOR, which rests on its parent's record; for CONFLICT-D only
+// while the conflict's block still holds (reconcile_pin.go). A pin that no
+// longer holds marks T, so it is counted conflict_moved.
+func (c *reconcileCycle) pinnedFor(it *reconcileItem) bool {
+	if it.decision.row != rowConflict || c.conflictHolds(it.decision.pin) {
+		return true
+	}
+	it.conflictMoved = true
+	return false
 }
 
 // tellDead calls the dead-transaction handler for a failure that landed. A

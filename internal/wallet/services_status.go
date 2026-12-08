@@ -203,10 +203,33 @@ func (s *AnvilServices) txStatusDetail(ctx context.Context, hash *chainhash.Hash
 // used (storedPath counted it): "known" with no depth, for that txid alone.
 // Never "unknown", which could let a real transaction be failed, and never
 // "mined", which would trust a proof that failed the check. The other txids
-// of the call are answered as usual. Every toolbox caller reads "known" as
-// known to the network and fails nothing on it: the double-spend re-check
-// keeps the tx (process_confirm_double_spends.go), and the confirmation-depth
-// filter skips an answer with no depth (synchronize_tx_statuses.go).
+// of the call are answered as usual.
+//
+// What the toolbox does with it. Its double-spend re-check
+// (confirmDoubleSpends, process_confirm_double_spends.go) reads any answer
+// but "unknown" as known to the network and promotes the doubted post to a
+// success: it does not merely keep the tx, it records the broadcast as
+// accepted. A call that errors is asked again, up to three times, and a tx
+// still unanswered is then failed on the post's double-spend evidence. The
+// confirmation-depth filter skips an answer with no depth
+// (synchronize_tx_statuses.go; this node runs no monitor, so that task does
+// not run here).
+//
+// That re-check is reached in two ways, and neither can reach this answer
+// for a doubted tx today:
+//   - (a) the reconciler's own failure (applyDead, an external DOUBLE_SPEND
+//     status update) asks about T alone, and the verdict cache holds
+//     "unknown" for T before the call, answered by the status override,
+//     which runs before storedPath (overrideAnswer; it reaches storedPath only
+//     for a "mined" verdict). TestStatusOverrideWinsOverProbe pins the order;
+//   - (b) a post this node makes for the wallet (PostFromBEEF) never reports
+//     a double spend: no result carries DoubleSpend or CompetingTxs, so the
+//     toolbox never aggregates one as doubleSpend and never re-checks it.
+//     TestPostFromBEEFNeverReportsADoubleSpend pins that.
+//
+// So a stored proof that cannot be read, read as "known" here, never turns a
+// doubted post into a success. Should either protection go, it could: keep
+// both, or answer such a txid with an error instead.
 func badStoredProofAnswer(key string) wdk.TxStatusDetail {
 	return wdk.TxStatusDetail{TxID: key, Status: wdk.ResultStatusForTxIDKnown.String()}
 }

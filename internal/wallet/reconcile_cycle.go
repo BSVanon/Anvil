@@ -2,6 +2,7 @@ package wallet
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -31,6 +32,12 @@ type reconcileItem struct {
 	// relinquished and waiting count T's outputs released from funding right
 	// after its failure landed, and those left listed (reconcile_relinquish.go).
 	relinquished, waiting int
+	// conflictMoved marks a CONFLICT-D whose conflict's block no longer held
+	// right before a write (reconcile_pin.go): the write was skipped.
+	conflictMoved bool
+	// reorg marks a completed T whose proof's block left the chain
+	// (reconcile_reorg_pass.go): never young, never swept.
+	reorg bool
 }
 
 // reconcileCycle is the state of one cycle: one page of the pending scope.
@@ -62,6 +69,9 @@ type reconcileCycle struct {
 	// says both passes were marked for a backfill record this cycle.
 	fillAt     reconcileCursor
 	fillMarked bool
+	// The reorg step's (reconcile_reorg.go): a reorg was handed to the
+	// toolbox, the catch-up refused one, or its check reached the tip clean.
+	reorgHandled, reorgRefused, reorgCaught bool
 }
 
 // cycleOutcome is what one cycle reports to the loop.
@@ -74,7 +84,6 @@ type cycleOutcome struct {
 	remaining  int64 // pending rows from the new cursor to the end of the scope
 	total      int64 // pending rows after this cycle's verdicts
 	unsettled  []unsettledRow
-	answers    int // usable upstream answers this cycle
 	// fill is the failed-transaction backfill's own pass outcome; nil when
 	// the backfill did not run (the pending pass failed first). fillErr is
 	// the backfill's own failure: the cycle counts as failed.
@@ -87,6 +96,10 @@ type cycleOutcome struct {
 	// it could not be read.
 	stranded   int64
 	strandedOK bool
+	// reorg is the reorg pass's own outcome, nil when no pass ran; the flags
+	// are the catch-up's (reconcile_reorg.go).
+	reorg                     *cycleOutcome
+	reorgRefused, reorgCaught bool
 }
 
 // runCycle reads one page of pending wallet transactions after the cursor,
@@ -99,8 +112,17 @@ func (r *Reconciler) runCycle(ctx context.Context) (cycleOutcome, error) {
 	lines := r.lines.load()
 	c := &reconcileCycle{r: r, now: r.now(), dead: make(map[string]DeadTxRecord)}
 	c.ev = newReconcileEvidence(r.services, r.spends, r.backoff, r.cfg.ConflictDepth, r.cfg.Lookups, r.pace)
-	outcome, err := c.run(ctx)
-	mainUnsettled, mainAnswers := c.unsettled, c.ev.answers
+	var reorg *cycleOutcome
+	var outcome cycleOutcome
+	var err error
+	if r.reorgStore != nil {
+		reorg, err = c.reorgStep(ctx, r.reorgStore)
+	}
+	if err == nil {
+		outcome, err = c.run(ctx)
+	}
+	outcome.reorg, outcome.reorgRefused, outcome.reorgCaught = reorg, c.reorgRefused, c.reorgCaught
+	mainUnsettled := c.unsettled
 	if err == nil {
 		outcome.fill, outcome.fillErr = c.backfill(ctx, &outcome)
 	}
@@ -110,11 +132,14 @@ func (r *Reconciler) runCycle(ctx context.Context) (cycleOutcome, error) {
 		c.counts.BadProof = int(bad - r.badSeen)
 		r.badSeen = bad
 	}
+	if dropped := r.backoff.droppedCount(); dropped >= r.dropSeen {
+		c.counts.HoldsDropped = int(dropped - r.dropSeen)
+		r.dropSeen = dropped
+	}
 	c.counts.Lookups = c.ev.used
 	c.counts.ToolboxLines = r.lines.load() - lines
 	outcome.counts = c.counts
 	outcome.unsettled = mainUnsettled
-	outcome.answers = mainAnswers
 	return outcome, err
 }
 
@@ -197,9 +222,9 @@ func (c *reconcileCycle) run(ctx context.Context) (cycleOutcome, error) {
 // no longer fit what is left of the budget. A T whose worst case exceeds the
 // whole budget is counted too wide and left alone: never failed for it.
 func (c *reconcileCycle) evaluate(ctx context.Context, it *reconcileItem, parents reconcileParents) bool {
-	c.rowFaults = c.ev.faults
+	c.beginRow()
 	switch {
-	case it.row.CreatedAt.After(c.now.Add(-c.r.cfg.MinAge)):
+	case !it.reorg && it.row.CreatedAt.After(c.now.Add(-c.r.cfg.MinAge)):
 		c.counts.Young++
 		return true
 	case it.known == nil || it.tx == nil:
@@ -209,7 +234,11 @@ func (c *reconcileCycle) evaluate(ctx context.Context, it *reconcileItem, parent
 		c.decide(ctx, it, reconcileDecision{row: rowTerminal})
 		return true
 	}
-	if proof, err := c.r.services.storedPath(ctx, it.hash, it.txid); err != nil || proof != nil {
+	proof, err := c.r.services.storedPath(ctx, it.hash, it.txid)
+	if it.reorg && errors.Is(err, errProofRefused) {
+		err = nil // the orphaned block's proof: no proof
+	}
+	if err != nil || proof != nil {
 		it.proof = proof
 		row := rowMined
 		if err != nil {
@@ -220,7 +249,7 @@ func (c *reconcileCycle) evaluate(ctx context.Context, it *reconcileItem, parent
 	}
 
 	extra := 0
-	if _, _, ok := sweepCoin(it); ok {
+	if _, _, ok := sweepCoin(it); ok && !it.reorg {
 		extra = 1 // the coin's fresh spend check before a re-post
 	}
 	decision, status := c.assess(ctx, it, parents, extra)
@@ -230,6 +259,9 @@ func (c *reconcileCycle) evaluate(ctx context.Context, it *reconcileItem, parent
 	case assessTooWide:
 		c.counts.TooWide++
 		c.unsettle(it, false)
+		return true
+	case assessShort:
+		c.lookupShort(it)
 		return true
 	}
 	c.decide(ctx, it, decision)
@@ -291,7 +323,7 @@ func (c *reconcileCycle) decide(ctx context.Context, it *reconcileItem, decision
 		// not gone. T is left alone and settled.
 		c.counts.Malleated++
 	case rowUnspent:
-		if c.sweep(ctx, it) {
+		if !it.reorg && c.sweep(ctx, it) {
 			c.counts.Swept++
 			c.queued++
 		} else {
@@ -311,10 +343,44 @@ func (c *reconcileCycle) queue(it *reconcileItem) {
 	c.queued++
 }
 
+// beginRow starts the examination of the next row: its evidence faults and
+// per-source marks are counted from here.
+func (c *reconcileCycle) beginRow() {
+	c.rowFaults = c.ev.faults
+	c.ev.beginRow()
+}
+
 // unsettle records T as unsettled for the pass; upstream marks an upstream
-// lookup fault as the cause.
+// lookup fault as the cause, with the row's own per-source marks.
 func (c *reconcileCycle) unsettle(it *reconcileItem, upstream bool) {
-	c.unsettled = append(c.unsettled, unsettledRow{id: it.row.ID, upstream: upstream})
+	row := unsettledRow{id: it.row.ID, upstream: upstream}
+	if upstream {
+		row.answered, row.faulted = c.ev.rowAnswered, c.ev.rowFaulted
+	}
+	c.unsettled = append(c.unsettled, row)
+}
+
+// lookupShort records a row that is not wide but needs more lookups than a
+// whole cycle's budget (a budget below the minimum): counted, unsettled, and
+// never stuck, so it keeps the wallet unsettled until the budget is raised.
+func (c *reconcileCycle) lookupShort(it *reconcileItem) {
+	c.counts.LookupShort++
+	c.wait(it)
+}
+
+// conflictMoved records a CONFLICT-D whose conflict's block no longer held
+// right before a write (reconcile_pin.go): counted, unsettled, and never
+// stuck, since the chain moving or local headers lagging says nothing about
+// the row; a later cycle decides again on fresh evidence.
+func (c *reconcileCycle) conflictMoved(it *reconcileItem) {
+	c.counts.ConflictMoved++
+	c.wait(it)
+}
+
+// wait leaves a row unsettled for a cause that is the node's, not the row's,
+// so it never counts toward stuck.
+func (c *reconcileCycle) wait(it *reconcileItem) {
+	c.unsettled = append(c.unsettled, unsettledRow{id: it.row.ID, waiting: true})
 }
 
 // rowNumber is the decision table's row number, for debug logs.

@@ -157,6 +157,9 @@ func (c *reconcileCycle) relinquishFast(ctx context.Context, it *reconcileItem) 
 	if row == nil || row.ID != it.row.ID || row.Status != wdk.TxStatusFailed {
 		return
 	}
+	if !c.pinnedFor(it) {
+		return // the backfill re-checks the conflict before it releases anything
+	}
 	result, err := c.relinquish(ctx, row.ID, it.txid, c.fast.take, 1)
 	if err != nil {
 		c.r.logger.DebugContext(ctx, "wallet reconcile outputs not read", "txid", it.txid, "error", err)

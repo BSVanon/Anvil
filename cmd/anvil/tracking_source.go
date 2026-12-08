@@ -194,12 +194,14 @@ func (s *trackSource) fetchBEEF(ctx context.Context, txid string) (beef []byte, 
 				logger = slog.Default()
 			}
 			if quiet {
+				// The panic value can carry a txid: only its type is named.
 				logger.Error("fetching a transaction's proof panicked; treating it as not yet proven",
-					"panic", p, "stack", string(debug.Stack()))
-			} else {
-				logger.Error("fetching a transaction's proof panicked; treating it as not yet proven",
-					"txid", txid, "panic", p, "stack", string(debug.Stack()))
+					"panic_type", fmt.Sprintf("%T", p), "stack", string(debug.Stack()))
+				beef, err = nil, fmt.Errorf("fetch BEEF panicked: %T", p)
+				return
 			}
+			logger.Error("fetching a transaction's proof panicked; treating it as not yet proven",
+				"txid", txid, "panic", p, "stack", string(debug.Stack()))
 			beef, err = nil, fmt.Errorf("fetch BEEF panicked: %v", p)
 		}
 	}()

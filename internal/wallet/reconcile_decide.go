@@ -219,9 +219,10 @@ type reconcileDecision struct {
 	depth         int
 	parent        string
 	stranded      int
-	strandedAt    []string // the stranded inputs' outpoints (row 11)
-	recordFault   bool     // row 8 because a parent's dead record is unreadable: an error
-	failedParent  bool     // row 8 on a parent the toolbox failed without a dead record
+	strandedAt    []string    // the stranded inputs' outpoints (row 11)
+	recordFault   bool        // row 8 because a parent's dead record is unreadable: an error
+	failedParent  bool        // row 8 on a parent the toolbox failed without a dead record
+	pin           conflictPin // row 5: the competing transaction's block (reconcile_pin.go)
 }
 
 // decideReconcile maps T's evidence to its row. The first rule that holds

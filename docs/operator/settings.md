@@ -430,10 +430,55 @@ wallet. The first pass after a restart resumes where the last process stopped
 and is followed by a full one; a pass that leaves more than 4096 transactions
 unsettled settles nothing. A transaction left unsettled on three full passes
 in a row, spanning at least six hours, is counted as stuck and no longer keeps
-the wallet unsettled, unless more than 16 are stuck; an upstream fault counts
-toward stuck only in a pass that got some answers from upstream, so an outage
-marks nothing stuck. A stuck transaction is still examined on every pass, and
-being stuck never fails it.
+the wallet unsettled, unless more than 16 are stuck. An upstream fault counts
+toward stuck only when, in that pass, every service that faulted for that
+transaction also gave that same transaction a usable answer: an answer for
+another transaction is no evidence for this one, so neither an outage nor a
+service down for one transaction marks it stuck. A transaction with more
+inputs than one cycle's lookups can check (`too_wide`) can become stuck; one
+that is not wide but meets a budget too small for it (`lookup_short`) never
+does, and is tried again next cycle. A stuck transaction is still examined on
+every pass, and being stuck never fails it. The same rules hold for the
+backfill below, and the wallet is settled only once both passes are.
+
+Dead outputs. Once a transaction is failed as proven dead, its listed outputs
+are released from the wallet's funding, so no new action spends change that
+can never exist. A bounded, resumable backfill does the same for transactions
+failed earlier: it releases outputs only of a transaction it proves dead by the
+same rules, never of one that is mined, seen or spent by itself. An output an
+action has reserved is skipped and tried again later. Releasing is final: the
+wallet does not restore a released output. Right before any write that rests
+on a conflict (failing a transaction, writing its dead record or releasing its
+outputs), the conflict's block is checked again
+against this node's headers, with no network call: it must still be on the
+chain at the configured depth, or nothing is written that cycle
+(`conflict_moved`). Such a transaction stays unsettled and never becomes
+stuck, since the chain moving or this node's headers lagging says nothing
+about the transaction; a later cycle decides again on fresh evidence.
+
+Reorganisations. When this node's headers drop a block, the wallet's proofs in
+that block are cleared through the wallet library, and the wallet's completed
+transactions that were in it are examined again: a transaction mined again on
+the new chain gets its new proof; one whose input is now spent by a conflict at
+the configured depth on the new chain is failed by the rules above; anything
+else waits, and keeps the wallet unsettled. A reorganisation whose notice was
+missed (the node was down, or the notice was dropped) is caught too: each cycle
+checks stored proofs against this node's headers from a saved checkpoint, and
+when that checkpoint's block has left the chain, over a window of at least 144
+blocks and at least `wallet.reconcile_conflict_depth`. The first run after an
+upgrade checks every stored proof. A step naming more dropped blocks than the
+header store can roll back (144) is refused and counted (`reorg_refused`):
+nothing is changed, and the wallet stays unsettled. The outputs of a
+transaction whose block was dropped stay in the wallet's funding until it is
+failed: the wallet library does not demote them.
+
+Counts. The reconciler's counts carry no txid, amount or address. `backlog` is
+the work still to do: pending transactions not yet examined in the running
+pass, plus the backfill's failed transactions still to examine.
+`holds_dropped` counts lookup holds the hold table had no room for: their
+lookups are asked again sooner, and the fault behind each still keeps its
+transaction unsettled. `bad_proof` counts reads of stored proofs that could not
+be used, not distinct transactions.
 
 Re-post. A pending transaction whose inputs are all verified unspent and that
 no source has seen is left alone, with one exception: the scanner's sweep of a
@@ -456,7 +501,7 @@ needs the ARC broadcaster: with `[arc] enabled = false` nothing is re-posted.
 | `wallet.reconcile_min_age_secs` | `3600` | restart | Seconds a pending transaction must have existed before the reconciler examines it. From `1` to `2592000`. |
 | `wallet.reconcile_conflict_depth` | `6` | restart | The confirmations a conflicting spend of an input needs before the transaction counts as dead. A conflict shallower than this waits. From `6` to `1000`. |
 | `wallet.reconcile_batch` | `100` | restart | Pending transactions read per cycle. From `1` to `1000`. |
-| `wallet.reconcile_lookups` | `50` | restart | Upstream evidence calls per cycle (status probes, proof fetches and spend checks, including the check of a coin right before its sweep is re-posted), at least one second apart. From `1` to `1000`. |
+| `wallet.reconcile_lookups` | `50` | restart | Upstream evidence calls per cycle (status probes, proof fetches and spend checks, including the check of a coin right before its sweep is re-posted), at least one second apart. From `5` to `1000`: 5 is the fewest that let one cycle examine a one-input pending transaction, a funding-address sweep, and a failed transaction whose dead record names a direct conflict. |
 | `wallet.reconcile_verdicts` | `200` | restart | Wallet status changes and sweep re-posts per cycle. From `1` to `10000`. |
 | `wallet.reconcile_workers` | `4` | restart | Wallet status changes applied in parallel. From `1` to `32`. |
 | `wallet.reconcile_interval_secs` | `300` | restart | Seconds between cycles; a new block also starts one. From `60` to `86400`. |

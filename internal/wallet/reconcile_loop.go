@@ -6,6 +6,8 @@ import (
 	"log/slog"
 	"sync"
 	"time"
+
+	"github.com/BSVanon/Anvil/internal/headers"
 )
 
 // ReconcileConfig is the reconciler's settings: the [wallet] reconcile_*
@@ -65,14 +67,21 @@ const (
 // Stuck counts the rows of the last pass left unsettled on three full passes
 // in a row spanning six hours (reconcile_pass.go): they no longer keep the
 // wallet unsettled, unless there are more than 16. LastPassUnsettled counts
-// the last pass's unsettled rows, stuck ones included. Backlog estimates the
-// pending rows to examine before the wallet can be settled: 0 when Settled.
+// the last pass's unsettled rows, stuck ones included.
 //
 // The failed-transaction backfill (reconcile_backfill.go) runs its own passes
 // by the same rules: Settled also needs its last pass settled, and a dead
 // record written by either clears Settled at once. BackfillUnsettled and
-// BackfillStuck are its last pass's. Stranded is the gauge of distinct
+// BackfillStuck are its last pass's. Backlog estimates the rows both passes
+// still have to examine before the wallet can be settled, the pending pass's
+// plus the backfill's: 0 when Settled. Stranded is the gauge of distinct
 // stranded coins (reconcile_stranded.go).
+//
+// With a header store, the reorg handling (reconcile_reorg.go) runs its own
+// pass by the same rules too: Settled also needs its last pass settled and
+// the stored proofs checked up to the tip, with no refused reorg.
+// ReorgUnsettled and ReorgStuck are its last pass's; its rows are not in
+// Backlog.
 type ReconcileSnapshot struct {
 	Enabled           bool            `json:"enabled"`
 	Settled           bool            `json:"settled"`
@@ -83,6 +92,8 @@ type ReconcileSnapshot struct {
 	BackfillUnsettled int             `json:"backfill_unsettled"`
 	BackfillStuck     int             `json:"backfill_stuck"`
 	BackfillPasses    uint64          `json:"backfill_passes"`
+	ReorgUnsettled    int             `json:"reorg_unsettled"`
+	ReorgStuck        int             `json:"reorg_stuck"`
 	Stranded          int64           `json:"stranded"`
 	LastCycleAt       time.Time       `json:"last_cycle_at"`
 	LastCycleFailed   bool            `json:"last_cycle_failed"`
@@ -114,6 +125,11 @@ type Reconciler struct {
 	pace     time.Duration
 	now      func() time.Time
 	tips     func(chan uint32) func()
+	// reorgs and reorgStore are set only with a header store
+	// (StartReconcile): the reorg feed and the toolbox calls behind the reorg
+	// handling (reconcile_reorg.go), which is off without them.
+	reorgs     func(chan headers.ReorgNotice) func()
+	reorgStore reorgStore
 
 	mu     sync.Mutex
 	onDead DeadTxHandler
@@ -123,12 +139,22 @@ type Reconciler struct {
 	fill   reconcilePass // the backfill's passes
 	// mainSettled and fillSettled are whether each pass last settled.
 	mainSettled, fillSettled bool
+	fillBacklog              int64 // the backfill's last backlog estimate
+	reorgPass                reconcilePass
+	// reorgSettled is whether the reorg pass last settled, reorgCaught
+	// whether the last cycle checked the stored proofs up to the tip clean.
+	reorgSettled, reorgCaught bool
 
 	logged reconcileLogged // the loop goroutine's only
-	// The cycle goroutine's only: the bad stored proofs counted so far, and
-	// the dead records written, as a generation (reconcile_backfill.go).
+	// The cycle goroutine's only: the bad stored proofs and dropped holds
+	// counted so far, the dead records written, as a generation
+	// (reconcile_backfill.go), the queued reorgs, and when the next reorg
+	// pass is due.
 	badSeen   uint64
+	dropSeen  uint64
 	recordGen uint64
+	feed      reorgFeed
+	reorgNext time.Time
 }
 
 func newReconciler(store reconcileStore, services *AnvilServices, spends SpendChecker, cfg ReconcileConfig, lines *reconcileLineCounter, logger *slog.Logger) *Reconciler {
@@ -184,6 +210,10 @@ func (r *Reconciler) run(ctx context.Context, scanned <-chan struct{}) {
 	if r.tips != nil {
 		defer r.tips(tips)()
 	}
+	reorgs := make(chan headers.ReorgNotice, reconcileReorgQueue)
+	if r.reorgs != nil {
+		defer r.reorgs(reorgs)()
+	}
 	timer := time.NewTimer(0)
 	defer timer.Stop()
 	var holdUntil time.Time
@@ -195,6 +225,19 @@ func (r *Reconciler) run(ctx context.Context, scanned <-chan struct{}) {
 		case <-tips:
 			if r.now().Before(holdUntil) {
 				continue
+			}
+		case notice := <-reorgs:
+			r.queueReorg(notice)
+			if r.now().Before(holdUntil) {
+				continue
+			}
+		}
+		for queued := true; queued; {
+			select {
+			case notice := <-reorgs:
+				r.queueReorg(notice)
+			default:
+				queued = false
 			}
 		}
 		wait, failed := r.cycle(ctx)
@@ -241,7 +284,11 @@ func (r *Reconciler) cycle(ctx context.Context) (time.Duration, bool) {
 		"backfill_examined", counts.BackfillExamined, "backfill_proven", counts.BackfillProven,
 		"backfill_errors", counts.BackfillErrors,
 		"failed_unproven", counts.FailedUnproven, "failed_live", counts.FailedLive, "bad_proof", counts.BadProof,
-		"young", counts.Young, "too_wide", counts.TooWide, "handler_panics", counts.HandlerPanics,
+		"young", counts.Young, "too_wide", counts.TooWide, "lookup_short", counts.LookupShort,
+		"conflict_moved", counts.ConflictMoved, "reorg_examined", counts.ReorgExamined,
+		"reorg_blocks", counts.ReorgBlocks, "reorg_refused", counts.ReorgRefused,
+		"reorg_unsettled", snap.ReorgUnsettled, "reorg_stuck", snap.ReorgStuck,
+		"handler_panics", counts.HandlerPanics, "holds_dropped", counts.HoldsDropped,
 		"lookups", counts.Lookups, "toolbox_lines", counts.ToolboxLines,
 		"settled", snap.Settled, "stuck", snap.Stuck, "last_pass_unsettled", snap.LastPassUnsettled,
 		"passes", snap.PassesCompleted, "backfill_unsettled", snap.BackfillUnsettled,
@@ -254,7 +301,11 @@ func (r *Reconciler) cycle(ctx context.Context) (time.Duration, bool) {
 	fill := outcome.fill
 	mainIdle := r.mainSettled || outcome.ended && snap.LastPassUnsettled > 0
 	fillIdle := r.fillSettled || fill != nil && fill.ended && snap.BackfillUnsettled > 0
-	if mainIdle && fillIdle {
+	// The reorg handling is idle with no pass mid-way and its check at the
+	// tip, or refused: a refused check waits for the interval.
+	reorg := outcome.reorg
+	reorgIdle := r.reorgStore == nil || (reorg == nil || reorg.ended) && (outcome.reorgCaught || outcome.reorgRefused)
+	if mainIdle && fillIdle && reorgIdle {
 		return r.cfg.Interval, false
 	}
 	return reconcileBusyPause, false
@@ -274,73 +325,4 @@ func (r *Reconciler) faultCount() int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return max(r.faults, 1)
-}
-
-// publish folds one cycle's outcome into the snapshot. A failed cycle's
-// outcome is dropped: its rows are examined again.
-func (r *Reconciler) publish(outcome cycleOutcome, err error) ReconcileSnapshot {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	s := &r.snap
-	s.Cycles++
-	s.LastCycleAt = r.now()
-	counts := outcome.counts
-	if err != nil {
-		r.faults++
-		s.LastCycleFailed = true
-		counts.Backlog = s.Backlog
-		s.Cycle = counts
-		s.Totals.add(counts)
-		return *s
-	}
-	// The pending pass is folded in even when the backfill then failed: its
-	// part of the cycle completed. The cycle still counts as failed.
-	if outcome.fillErr != nil {
-		r.faults++
-		s.LastCycleFailed = true
-	} else {
-		r.faults = 0
-		s.LastCycleFailed = false
-	}
-	r.pass.note(outcome)
-	if outcome.ended {
-		r.mainSettled, s.LastPassUnsettled, s.Stuck = r.pass.end(r.now(), outcome.endedDirty)
-		s.PassesCompleted++
-	}
-	if outcome.dirty {
-		r.mainSettled = false
-	}
-	if fill := outcome.fill; fill != nil {
-		r.fill.note(*fill)
-		if fill.ended {
-			r.fillSettled, s.BackfillUnsettled, s.BackfillStuck = r.fill.end(r.now(), fill.endedDirty)
-			s.BackfillPasses++
-		}
-		if fill.dirty {
-			r.fillSettled = false
-		}
-	}
-	if outcome.recorded {
-		r.mainSettled, r.fillSettled = false, false
-	}
-	if outcome.strandedOK {
-		s.Stranded = outcome.stranded
-	}
-	s.Settled = r.mainSettled && r.fillSettled
-	switch {
-	case r.mainSettled:
-		s.Backlog = 0
-	case outcome.ended:
-		// The next pass examines the whole scope.
-		s.Backlog = outcome.total
-	case r.pass.canSettle(outcome.dirty):
-		s.Backlog = outcome.remaining
-	default:
-		// The pass now running is followed by another full pass.
-		s.Backlog = outcome.remaining + outcome.total
-	}
-	counts.Backlog = s.Backlog
-	s.Cycle = counts
-	s.Totals.add(counts)
-	return *s
 }

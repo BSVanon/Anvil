@@ -49,6 +49,10 @@ func (nw *NodeWallet) StartReconcile(cfg ReconcileConfig, spends SpendChecker) e
 	r := newReconciler(nw.reconcileStore(), nw.services, spends, cfg, n.lines, nw.logger)
 	if hs := nw.services.headerStore; hs != nil {
 		r.tips = hs.SubscribeTip
+		// Reorg handling (reconcile_reorg.go). Its pass shares the cycle,
+		// so the verdict cache holds a batch more.
+		r.reorgs, r.reorgStore = hs.SubscribeReorg, nw.reconcileStore()
+		r.cache = newReconcileVerdictCache(2*r.cfg.Batch + r.cfg.Workers)
 	}
 	r.setDeadHandler(n.onDead)
 	if r.cache == nil { // never a typed nil into the override

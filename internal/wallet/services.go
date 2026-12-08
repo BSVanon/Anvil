@@ -191,15 +191,18 @@ func (s *AnvilServices) runWalletPost(ctx context.Context, txid string, post fun
 			if len(stack) > walletRetryStackLimit {
 				stack = stack[:walletRetryStackLimit]
 			}
-			panicText := boundedWalletAnswer(fmt.Sprint(recovered))
 			if logquiet.Quiet(ctx) {
-				// A log-quiet caller's error line names no txid.
+				// A log-quiet caller's lines name no txid, and no panic
+				// value, which can carry one: only its type.
+				panicType := fmt.Sprintf("%T", recovered)
 				s.logger.ErrorContext(ctx, "wallet transaction post panicked",
-					"panic", panicText, "stack", string(stack))
-			} else {
-				s.logger.ErrorContext(ctx, "wallet transaction post panicked",
-					"txid", txid, "panic", panicText, "stack", string(stack))
+					"panic_type", panicType, "stack", string(stack))
+				result = s.ambiguousResult(ctx, txid, "wallet broadcast panicked: "+panicType)
+				return
 			}
+			panicText := boundedWalletAnswer(fmt.Sprint(recovered))
+			s.logger.ErrorContext(ctx, "wallet transaction post panicked",
+				"txid", txid, "panic", panicText, "stack", string(stack))
 			result = s.ambiguousResult(ctx, txid, "wallet broadcast panicked: "+panicText)
 		}
 	}()

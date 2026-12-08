@@ -16,9 +16,14 @@ import (
 // hours, and a held lookup reads as a fault, so three passes can fall
 // within minutes of one provider hiccup. Six hours outlasts a full backoff
 // cycle and a routine provider outage. A row whose fault was upstream is
-// stuck only when its pass also got usable upstream answers, so an outage
-// never marks rows stuck. More than reconcileStuckMax stuck rows exclude
-// none: that many is a fault, not a few bad rows.
+// stuck only when, in that pass, every source that faulted for it (the probe
+// of T, the spend checks of its inputs, the proofs of conflicting
+// transactions) also gave that same row a usable answer: an answer for
+// another row is no evidence for this one, so neither an outage nor a
+// source down for one row marks it stuck. A row the whole cycle budget
+// cannot examine though it is not wide (a budget below the minimum) is
+// never stuck. More than reconcileStuckMax stuck rows exclude none: that
+// many is a fault, not a few bad rows.
 const (
 	reconcileStuckPasses  = 3
 	reconcileStuckAge     = 6 * time.Hour
@@ -28,10 +33,36 @@ const (
 )
 
 // unsettledRow is one examined row a pass cannot count as settled, by its
-// wallet row id; upstream marks an upstream lookup fault as its cause.
+// wallet row id; upstream marks an upstream lookup fault as its cause, with
+// the sources that answered the row and those that faulted for it; waiting
+// marks a row that waits on the node rather than on its own answers: the
+// whole cycle budget cannot examine it, or its conflict's block no longer
+// held at the write (conflict_moved).
 type unsettledRow struct {
 	id       uint
 	upstream bool
+	waiting  bool
+	answered evidenceSource
+	faulted  evidenceSource
+}
+
+// passRow is one row's unsettled causes, folded over a pass.
+type passRow struct {
+	upstream bool
+	waiting  bool
+	answered evidenceSource
+	faulted  evidenceSource
+}
+
+// stuckable reports whether the row may count as stuck once its streak is
+// long enough: never a waiting row (short of budget, or its conflict's
+// block moved, which local headers lagging also causes); a row with an upstream fault
+// only when each source that faulted for it also gave it a usable answer.
+func (r passRow) stuckable() bool {
+	if r.waiting {
+		return false
+	}
+	return !r.upstream || (r.faulted != 0 && r.faulted&^r.answered == 0)
 }
 
 type reconcileStreak struct {
@@ -44,20 +75,21 @@ type reconcileStreak struct {
 type reconcilePass struct {
 	sinceBoot bool // the running pass began in this process
 	overflow  bool // more unsettled rows than the pass tracks
-	answers   int  // usable upstream answers in the running pass
-	rows      map[uint]bool
+	rows      map[uint]passRow
 	history   map[uint]reconcileStreak
 }
 
 // note folds one cycle into the running pass.
 func (p *reconcilePass) note(outcome cycleOutcome) {
 	if outcome.started {
-		p.sinceBoot, p.overflow, p.answers, p.rows = true, false, 0, make(map[uint]bool)
+		p.sinceBoot, p.overflow, p.rows = true, false, make(map[uint]passRow)
 	}
-	p.answers += outcome.answers
 	for _, row := range outcome.unsettled {
-		if upstream, ok := p.rows[row.id]; ok {
-			p.rows[row.id] = upstream && row.upstream
+		if seen, ok := p.rows[row.id]; ok {
+			p.rows[row.id] = passRow{
+				upstream: seen.upstream && row.upstream, waiting: seen.waiting || row.waiting,
+				answered: seen.answered | row.answered, faulted: seen.faulted | row.faulted,
+			}
 			continue
 		}
 		if len(p.rows) >= reconcilePassRowLimit {
@@ -65,9 +97,9 @@ func (p *reconcilePass) note(outcome cycleOutcome) {
 			continue
 		}
 		if p.rows == nil {
-			p.rows = make(map[uint]bool)
+			p.rows = make(map[uint]passRow)
 		}
-		p.rows[row.id] = row.upstream
+		p.rows[row.id] = passRow{upstream: row.upstream, waiting: row.waiting, answered: row.answered, faulted: row.faulted}
 	}
 }
 
@@ -88,14 +120,14 @@ func (p *reconcilePass) end(now time.Time, dirty bool) (settled bool, unsettled,
 	}
 	history := make(map[uint]reconcileStreak)
 	if full {
-		for id, upstream := range p.rows {
+		for id, row := range p.rows {
 			streak := p.history[id]
 			if streak.passes == 0 {
 				streak.since = now
 			}
 			streak.passes++
 			history[id] = streak
-			if streak.passes >= reconcileStuckPasses && now.Sub(streak.since) >= reconcileStuckAge && (!upstream || p.answers > 0) {
+			if streak.passes >= reconcileStuckPasses && now.Sub(streak.since) >= reconcileStuckAge && row.stuckable() {
 				stuck++
 			}
 		}
@@ -106,7 +138,7 @@ func (p *reconcilePass) end(now time.Time, dirty bool) (settled bool, unsettled,
 		blocking = unsettled
 	}
 	settled = full && !dirty && blocking == 0
-	p.sinceBoot, p.overflow, p.answers, p.rows = false, false, 0, nil
+	p.sinceBoot, p.overflow, p.rows = false, false, nil
 	return settled, unsettled, stuck
 }
 
@@ -135,9 +167,9 @@ func (r *Reconciler) cycleLevel(outcome cycleOutcome, snap ReconcileSnapshot, er
 		pass = [3]int{settled, snap.LastPassUnsettled, snap.Stuck}
 	}
 	info := counts.Mined+counts.FailedConflict+counts.FailedAncestry+counts.Swept+
-		counts.Relinquished+counts.BackfillProven > 0 ||
+		counts.Relinquished+counts.BackfillProven+counts.ReorgBlocks > 0 ||
 		(err != nil) != r.logged.failed || pass != r.logged.pass
-	notable := err != nil || outcome.ended || counts.Errors+counts.BackfillErrors+counts.TooWide+counts.RelinquishWaiting > 0
+	notable := err != nil || outcome.ended || counts.Errors+counts.BackfillErrors+counts.TooWide+counts.LookupShort+counts.ConflictMoved+counts.RelinquishWaiting+counts.ReorgRefused+counts.HoldsDropped > 0
 	if !info && !(notable && now.Sub(r.logged.at) >= reconcileInfoEvery) {
 		return slog.LevelDebug
 	}

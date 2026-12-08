@@ -40,16 +40,31 @@ type ReconcileCounts struct {
 	SweptRefused        int   `json:"swept_refused"`
 	Young               int   `json:"young"`
 	Terminal            int   `json:"terminal"`
-	TooWide             int   `json:"too_wide"` // rows needing more lookups than a whole cycle's budget
-	HandlerPanics       int   `json:"handler_panics"`
-	BackfillExamined    int   `json:"backfill_examined"`
-	BackfillProven      int   `json:"backfill_proven"`
-	BackfillErrors      int   `json:"backfill_errors"`
-	FailedUnproven      int   `json:"failed_unproven"`
-	FailedLive          int   `json:"failed_live"`
-	BadProof            int   `json:"bad_proof"`
-	Lookups             int   `json:"lookups"`
-	ToolboxLines        int64 `json:"toolbox_lines"`
+	TooWide             int   `json:"too_wide"`     // rows wider than a whole cycle's lookup budget
+	LookupShort         int   `json:"lookup_short"` // rows not wide, but over a budget below the minimum
+	// ConflictMoved counts writes skipped because a conflict's block was no
+	// longer on the local chain at the conflict depth (reconcile_pin.go).
+	ConflictMoved int `json:"conflict_moved"`
+	// The reorg handling's (reconcile_reorg.go): completed rows whose block
+	// left the chain examined again, orphaned blocks handed to the toolbox,
+	// and catch-up steps refused for naming too many. Mined, FailedConflict,
+	// FailedAncestry and the other outcomes include its rows.
+	ReorgExamined int `json:"reorg_examined"`
+	ReorgBlocks   int `json:"reorg_blocks"`
+	ReorgRefused  int `json:"reorg_refused"`
+	// HoldsDropped counts lookup holds not stored because the hold table
+	// was full of live holds (reconcile_backoff.go): their lookups are asked
+	// again next cycle.
+	HoldsDropped     int   `json:"holds_dropped"`
+	HandlerPanics    int   `json:"handler_panics"`
+	BackfillExamined int   `json:"backfill_examined"`
+	BackfillProven   int   `json:"backfill_proven"`
+	BackfillErrors   int   `json:"backfill_errors"`
+	FailedUnproven   int   `json:"failed_unproven"`
+	FailedLive       int   `json:"failed_live"`
+	BadProof         int   `json:"bad_proof"`
+	Lookups          int   `json:"lookups"`
+	ToolboxLines     int64 `json:"toolbox_lines"`
 }
 
 func (t *ReconcileCounts) add(c ReconcileCounts) {
@@ -75,6 +90,12 @@ func (t *ReconcileCounts) add(c ReconcileCounts) {
 	t.Young += c.Young
 	t.Terminal += c.Terminal
 	t.TooWide += c.TooWide
+	t.LookupShort += c.LookupShort
+	t.ConflictMoved += c.ConflictMoved
+	t.ReorgExamined += c.ReorgExamined
+	t.ReorgBlocks += c.ReorgBlocks
+	t.ReorgRefused += c.ReorgRefused
+	t.HoldsDropped += c.HoldsDropped
 	t.HandlerPanics += c.HandlerPanics
 	t.BackfillExamined += c.BackfillExamined
 	t.BackfillProven += c.BackfillProven
