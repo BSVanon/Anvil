@@ -102,7 +102,7 @@ func (a *Advertiser) matchingWalletAdvertisements(ctx context.Context, obj Objec
 	}
 	includeTags := true
 	result, err := a.wallet.ListOutputs(ctx, wallet.ListOutputsArgs{
-		Basket:       uhrpAdvertBasket,
+		Basket:       UHRPAdvertBasket,
 		Tags:         []string{expected.tag},
 		TagQueryMode: wallet.QueryModeAll,
 		Include:      wallet.OutputIncludeEntireTransactions,

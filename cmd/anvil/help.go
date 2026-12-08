@@ -42,7 +42,7 @@ func cmdHelp(args []string) {
 	fmt.Printf("    %sRun the scan command any time you send more funds.%s\n", dim, nc)
 	fmt.Println()
 	fmt.Printf("    %ssudo anvil wallet%s                              Address, spendable balance, bond\n", cyan, nc)
-	fmt.Printf("    %ssudo anvil wallet outputs%s                      List spendable outputs\n", cyan, nc)
+	fmt.Printf("    %ssudo anvil wallet outputs%s                      Counts; --list [--limit N --offset N] lists outputs\n", cyan, nc)
 	fmt.Printf("    %ssudo anvil wallet send <address> <sats> [--yes]%s Send from the node wallet\n", cyan, nc)
 	fmt.Println()
 	fmt.Printf("  %s─────────────────────────────────────────────────────%s\n", dim, nc)

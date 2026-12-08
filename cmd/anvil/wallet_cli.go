@@ -197,6 +197,7 @@ type walletSummary struct {
 	Address       string                        `json:"address"`
 	SpendableSats uint64                        `json:"spendable_sats"`
 	Balances      map[string]uint64             `json:"balances"`
+	Partial       []string                      `json:"partial,omitempty"` // baskets whose balance is a lower bound
 	Transactions  map[string]int64              `json:"transactions"`
 	RepairActive  bool                          `json:"repair_active"`
 	Reconcile     anvilwallet.ReconcileSnapshot `json:"reconcile"`

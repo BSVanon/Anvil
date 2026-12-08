@@ -81,7 +81,7 @@ func walletShow(args []string) error {
 	}
 	summary := walletSummary{
 		Address: address, SpendableSats: counts.Balances["default"],
-		Balances: counts.Balances, Transactions: counts.Transactions,
+		Balances: counts.Balances, Partial: counts.Partial, Transactions: counts.Transactions,
 		RepairActive: counts.RepairActive, Reconcile: counts.Reconcile,
 	}
 	summary.Bond.HeldSats = counts.Balances[anvilwallet.BondBasket]
@@ -95,6 +95,9 @@ func walletShow(args []string) error {
 		return printJSON(summary)
 	}
 	fmt.Printf("Funding address:   %s\n", summary.Address)
+	if len(summary.Partial) > 0 {
+		fmt.Printf("Partial balances:  %s hold more outputs than one summary reads; their sats are a lower bound\n", strings.Join(summary.Partial, ", "))
+	}
 	if summary.RepairActive {
 		fmt.Printf("Spendable:         %d sats (change basket; not yet checked against the chain: wallet repair is running)\n", summary.SpendableSats)
 	} else {
@@ -190,7 +193,7 @@ func walletBasketBalances(node *walletNode, basket string, jsonOut bool) error {
 		balances = map[string]uint64{basket: sats}
 	}
 	if jsonOut {
-		return printJSON(map[string]any{"balances": balances, "repair_active": counts.RepairActive})
+		return printJSON(map[string]any{"balances": balances, "partial": counts.Partial, "repair_active": counts.RepairActive})
 	}
 	names := make([]string, 0, len(balances))
 	for name := range balances {
@@ -199,6 +202,9 @@ func walletBasketBalances(node *walletNode, basket string, jsonOut bool) error {
 	sort.Strings(names)
 	for _, name := range names {
 		fmt.Printf("%-24s %d sats\n", name, balances[name])
+	}
+	for _, name := range counts.Partial {
+		fmt.Printf("%s: a lower bound, the basket holds more outputs than one summary reads\n", name)
 	}
 	if counts.RepairActive {
 		fmt.Println("not yet checked against the chain: wallet repair is running")

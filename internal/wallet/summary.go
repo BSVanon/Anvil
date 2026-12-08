@@ -2,23 +2,26 @@ package wallet
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"log/slog"
 	"net/http"
 
+	sdk "github.com/bsv-blockchain/go-sdk/wallet"
 	"github.com/bsv-blockchain/go-wallet-toolbox/pkg/storage"
 	"github.com/bsv-blockchain/go-wallet-toolbox/pkg/wdk"
+	"github.com/bsv-blockchain/go-wallet-toolbox/pkg/wdk/primitives"
 )
 
-// advertBasketName is the basket the storage adverts' 1-sat tokens sit in
-// (internal/storage/advertiser.go uhrpAdvertBasket, which this package cannot
-// import).
-const advertBasketName = "uhrp advertisements"
+// AdvertBasket is the basket the storage adverts' 1-sat tokens sit in. It
+// repeats internal/storage.UHRPAdvertBasket, which this package cannot import;
+// cmd/anvil TestAdvertBasketMatchesStorage fails if the two drift.
+const AdvertBasket = "uhrp advertisements"
 
 // summaryBaskets are the baskets the node wallet itself uses: change, received
 // payments, the bond pot, and the storage adverts. An app may create others
 // through the BRC-100 routes; they are not listed here.
-var summaryBaskets = []string{wdk.BasketNameForChange, EarningsBasket, BondBasket, advertBasketName}
+var summaryBaskets = []string{wdk.BasketNameForChange, EarningsBasket, BondBasket, AdvertBasket}
 
 // summaryStatuses are the wallet's own transaction statuses, each counted.
 var summaryStatuses = []wdk.TxStatus{
@@ -30,11 +33,12 @@ var summaryStatuses = []wdk.TxStatus{
 // WalletSummary is GET /wallet/summary: counts and sums only. It names no
 // transaction, outpoint, address or script.
 //
-// Balances are the spendable sats per basket, exact, as the toolbox's
-// GetBalance reports them. While RepairActive is true the default balance
+// Balances are the spendable sats per basket, exact unless the basket is
+// named in Partial, where the balance is a lower bound (summaryMaxPages). While RepairActive is true the default balance
 // has not been checked against the chain.
 type WalletSummary struct {
 	Balances     map[string]uint64 `json:"balances"`
+	Partial      []string          `json:"partial,omitempty"` // baskets whose balance is a lower bound
 	Transactions map[string]int64  `json:"transactions"`
 	Reconcile    ReconcileSnapshot `json:"reconcile"`
 	RepairActive bool              `json:"repair_active"`
@@ -42,36 +46,101 @@ type WalletSummary struct {
 
 // summaryStore is the wallet storage as the summary reads it: one balance
 // per basket, one count per transaction status. Neither lists rows to the
-// caller.
+// caller. partial is true when the balance is a lower bound, because the
+// basket held more outputs than one summary reads.
 type summaryStore interface {
-	Balance(ctx context.Context, basket string) (uint64, error)
+	Balance(ctx context.Context, basket string) (sats uint64, partial bool, err error)
 	TxCount(ctx context.Context, status wdk.TxStatus) (int64, error)
 }
 
-// providerSummaryStore is summaryStore over the toolbox storage provider.
-type providerSummaryStore struct{ provider *storage.Provider }
+// Output pages one balance reads, and the page size. The toolbox's
+// GetBalance (storage/provider.go:819) loads every spendable output of the
+// basket and preloads each one's transaction with a single IN list, which
+// SQLite refuses above 32766 distinct transactions ("too many SQL
+// variables"). The summary pages instead, so no read binds more than
+// summaryPageSize variables. The calls a balance makes grow with the basket,
+// up to summaryMaxPages; past that the balance is returned marked partial.
+var (
+	summaryPageSize = 10_000
+	summaryMaxPages = 20
+)
 
-// Balance is the toolbox's GetBalance (storage/provider.go:819) for the
-// wallet's user. The node wallet has exactly one user, created on first use:
-// a wallet with no user yet holds nothing.
-func (s providerSummaryStore) Balance(ctx context.Context, basket string) (uint64, error) {
-	users, err := s.provider.UserEntity().Read().Find(ctx)
-	if err != nil {
-		return 0, err
-	}
-	if len(users) == 0 || users[0] == nil {
-		return 0, nil
-	}
-	id := users[0].ID
-	return s.provider.GetBalance(ctx, wdk.AuthID{UserID: &id}, basket)
+// providerSummaryStore is summaryStore over the toolbox storage provider,
+// for one user (nil: the wallet has no user yet, so it holds nothing).
+type providerSummaryStore struct {
+	provider *storage.Provider
+	userID   *int
 }
 
-// TxCount is a COUNT of the wallet's transaction rows in one status. The
+// newProviderSummaryStore finds the wallet's user by the wallet's identity
+// key, the key the storage was migrated with (wallet.go New, Migrate): the
+// same user the wallet's own calls act for (toolbox
+// storage/storage_manager.go:140-153 GetAuth). It never takes "the first
+// user" of an unordered read.
+func (nw *NodeWallet) newProviderSummaryStore(ctx context.Context) (summaryStore, error) {
+	store := providerSummaryStore{provider: nw.provider}
+	if nw.inner == nil {
+		return nil, errors.New("no wallet")
+	}
+	key, err := nw.inner.GetPublicKey(ctx, sdk.GetPublicKeyArgs{IdentityKey: true}, "anvil")
+	if err != nil || key == nil || key.PublicKey == nil {
+		return nil, errors.New("wallet identity key unavailable")
+	}
+	users, err := nw.provider.UserEntity().Read().IdentityKey().Equals(hex.EncodeToString(key.PublicKey.Compressed())).Find(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if len(users) > 1 {
+		return nil, errors.New("more than one wallet user for the identity key")
+	}
+	if len(users) == 1 && users[0] != nil {
+		id := users[0].ID
+		store.userID = &id
+	}
+	return store, nil
+}
+
+// Balance sums the spendable outputs of a basket in pages of summaryPageSize,
+// in toolbox order, reading at most summaryMaxPages pages. It never reports
+// a sum it did not read as exact: a basket larger than that comes back
+// partial.
+func (s providerSummaryStore) Balance(ctx context.Context, basket string) (uint64, bool, error) {
+	if s.userID == nil {
+		return 0, false, nil
+	}
+	auth := wdk.AuthID{UserID: s.userID}
+	var total uint64
+	for page := 0; page < summaryMaxPages; page++ {
+		listed, err := s.provider.ListOutputs(ctx, auth, wdk.ListOutputsArgs{
+			Basket: primitives.StringUnder300(basket),
+			Limit:  primitives.PositiveIntegerDefault10Max10000(summaryPageSize),
+			Offset: primitives.PositiveInteger(page * summaryPageSize),
+		})
+		if err != nil {
+			return 0, false, err
+		}
+		if listed == nil {
+			return 0, false, errors.New("the wallet returned no output list")
+		}
+		for _, o := range listed.Outputs {
+			total += uint64(o.Satoshis)
+		}
+		if len(listed.Outputs) < summaryPageSize || uint64(page+1)*uint64(summaryPageSize) >= uint64(listed.TotalOutputs) {
+			return total, false, nil
+		}
+	}
+	return total, true, nil
+}
+
+// TxCount is a COUNT of the wallet user's transaction rows in one status. The
 // toolbox's ListTransactions cannot give it: it reads every row of the user
 // first, and its TotalTransactions is the size of the returned page
 // (storage/provider.go:1274-1383).
 func (s providerSummaryStore) TxCount(ctx context.Context, status wdk.TxStatus) (int64, error) {
-	return s.provider.TransactionEntity().Read().Status().Equals(status).Count(ctx)
+	if s.userID == nil {
+		return 0, nil
+	}
+	return s.provider.TransactionEntity().Read().UserID().Equals(*s.userID).Status().Equals(status).Count(ctx)
 }
 
 // Summary builds the count-only summary: len(summaryBaskets) balance calls
@@ -82,18 +151,24 @@ func (nw *NodeWallet) Summary(ctx context.Context) (*WalletSummary, error) {
 		if nw.provider == nil {
 			return nil, errors.New("no wallet storage")
 		}
-		store = providerSummaryStore{provider: nw.provider}
+		var err error
+		if store, err = nw.newProviderSummaryStore(ctx); err != nil {
+			return nil, err
+		}
 	}
 	out := &WalletSummary{
 		Balances:     make(map[string]uint64, len(summaryBaskets)),
 		Transactions: make(map[string]int64, len(summaryStatuses)),
 	}
 	for _, basket := range summaryBaskets {
-		sats, err := store.Balance(ctx, basket)
+		sats, partial, err := store.Balance(ctx, basket)
 		if err != nil {
 			return nil, err
 		}
 		out.Balances[basket] = sats
+		if partial {
+			out.Partial = append(out.Partial, basket)
+		}
 	}
 	for _, status := range summaryStatuses {
 		n, err := store.TxCount(ctx, status)

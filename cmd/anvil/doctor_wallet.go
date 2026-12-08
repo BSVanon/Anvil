@@ -54,7 +54,7 @@ func fetchWalletSummary(apiURL, token string) *anvilwallet.WalletSummary {
 func doctorWalletChecks(cfg *config.Config, apiURL, token string) int {
 	summary := fetchWalletSummary(apiURL, token)
 	if summary == nil {
-		warn("wallet not responding (may need funding)")
+		warn("wallet summary unavailable: check the node log, then run the doctor again")
 		return 0
 	}
 	return doctorWalletReport(cfg, summary)
@@ -75,11 +75,17 @@ func doctorWalletReport(cfg *config.Config, s *anvilwallet.WalletSummary) int {
 	pass("wallet responding: %d baskets, %d transactions", len(s.Balances), transactions)
 
 	balance := s.Balances["default"]
+	atLeast := ""
+	for _, basket := range s.Partial {
+		if basket == "default" {
+			atLeast = "at least " // more outputs than one summary reads
+		}
+	}
 	switch {
 	case s.RepairActive:
-		pass("wallet balance: %d sats in the default basket, not yet checked against the chain (wallet repair is not finished)", balance)
+		pass("wallet balance: %s%d sats in the default basket, not yet checked against the chain (wallet repair is not finished)", atLeast, balance)
 	case balance > 0:
-		pass("wallet balance: %d sats", balance)
+		pass("wallet balance: %s%d sats", atLeast, balance)
 	default:
 		warn("wallet has 0 sats — run: sudo anvil info  to get your funding address")
 	}
@@ -106,12 +112,10 @@ func doctorWalletReport(cfg *config.Config, s *anvilwallet.WalletSummary) int {
 		issues++
 	}
 	if rec.Stranded > 0 {
-		warn("%d wallet coins are stranded behind a dead transaction", rec.Stranded)
-		issues++
+		pass("%d coins are stranded behind dead transactions (report only)", rec.Stranded)
 	}
 	if rec.Totals.FailedLive > 0 {
-		warn("%d failed wallet transactions are mined, seen or spent: they were not released", rec.Totals.FailedLive)
-		issues++
+		pass("%d wallet transactions marked failed are mined or seen on chain (report only)", rec.Totals.FailedLive)
 	}
 	return issues
 }

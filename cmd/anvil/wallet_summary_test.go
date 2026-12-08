@@ -160,8 +160,9 @@ func TestDoctorWalletStates(t *testing.T) {
 		}), 1, "wallet repair is not finished after 3 passes"},
 		{"last cycle failed", with(func(s *anvilwallet.WalletSummary) { s.Reconcile.LastCycleFailed = true }), 1, "last cycle failed"},
 		{"stuck", with(func(s *anvilwallet.WalletSummary) { s.Reconcile.Stuck = 2 }), 1, "2 wallet transactions stay unresolved"},
-		{"stranded", with(func(s *anvilwallet.WalletSummary) { s.Reconcile.Stranded = 3 }), 1, "3 wallet coins are stranded"},
-		{"failed but live", with(func(s *anvilwallet.WalletSummary) { s.Reconcile.Totals.FailedLive = 1 }), 1, "1 failed wallet transactions are mined"},
+		{"stranded", with(func(s *anvilwallet.WalletSummary) { s.Reconcile.Stranded = 3 }), 0, "3 coins are stranded behind dead transactions (report only)"},
+		{"failed but live", with(func(s *anvilwallet.WalletSummary) { s.Reconcile.Totals.FailedLive = 1 }), 0, "1 wallet transactions marked failed are mined or seen on chain (report only)"},
+		{"partial balance is a lower bound", with(func(s *anvilwallet.WalletSummary) { s.Partial = []string{"default"} }), 0, "wallet balance: at least 6000000000 sats"},
 		{"reconciler disabled", with(func(s *anvilwallet.WalletSummary) { s.Reconcile.Enabled = false }), 1, "reconciler is disabled"},
 		{"zero balance keeps its hint", with(func(s *anvilwallet.WalletSummary) { s.Balances["default"] = 0 }), 0, "sudo anvil info"},
 	}

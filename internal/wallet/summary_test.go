@@ -22,9 +22,9 @@ type countingSummarySource struct {
 	calls    atomic.Int32
 }
 
-func (c *countingSummarySource) Balance(_ context.Context, basket string) (uint64, error) {
+func (c *countingSummarySource) Balance(_ context.Context, basket string) (uint64, bool, error) {
 	c.calls.Add(1)
-	return c.balances[basket], c.fail
+	return c.balances[basket], false, c.fail
 }
 
 func (c *countingSummarySource) TxCount(_ context.Context, status wdk.TxStatus) (int64, error) {

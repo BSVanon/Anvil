@@ -21,7 +21,7 @@ const (
 	uhrpAdvertProtocolName = "uhrp advertisement"
 	uhrpAdvertKeyID        = "1"
 	uhrpTopicName          = "tm_uhrp"
-	uhrpAdvertBasket       = "uhrp advertisements"
+	UHRPAdvertBasket       = "uhrp advertisements"
 )
 
 var uhrpAdvertProtocol = wallet.Protocol{
@@ -57,7 +57,7 @@ func (a *Advertiser) Mint(ctx context.Context, obj Object) (Advertisement, bool,
 	result, err := a.wallet.CreateAction(ctx, wallet.CreateActionArgs{
 		Description: "UHRP content availability advertisement",
 		Outputs: []wallet.CreateActionOutput{{
-			LockingScript: lock, Satoshis: 1, Basket: uhrpAdvertBasket,
+			LockingScript: lock, Satoshis: 1, Basket: UHRPAdvertBasket,
 			OutputDescription: "UHRP advertisement token",
 			Tags:              []string{"object_identifier_" + hex.EncodeToString([]byte(obj.ID)), "expiry_time_" + fmt.Sprint(obj.Expiry)},
 		}},
@@ -110,7 +110,7 @@ func (a *Advertiser) MintRenewal(ctx context.Context, obj Object, newExpiry int6
 			UnlockingScriptLength: unlocker.EstimateLength(),
 		}},
 		Outputs: []wallet.CreateActionOutput{{
-			LockingScript: lock, Satoshis: 1, Basket: uhrpAdvertBasket,
+			LockingScript: lock, Satoshis: 1, Basket: UHRPAdvertBasket,
 			OutputDescription: "Renewed UHRP advertisement token",
 			Tags:              []string{"object_identifier_" + hex.EncodeToString([]byte(obj.ID)), "expiry_time_" + fmt.Sprint(newExpiry)},
 		}},
