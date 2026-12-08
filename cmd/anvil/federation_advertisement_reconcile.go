@@ -26,12 +26,15 @@ func syncAdvertisementsOnce(ctx context.Context, eng *engine.Engine, logger *slo
 		return nil
 	}
 	publicCtx := provenance.WithIngress(ctx, provenance.IngressPublic)
-	if err := netguard.Contain(logger, "SyncAdvertisements", func() error {
+	syncErr := netguard.Contain(logger, "SyncAdvertisements", func() error {
 		return v3engine.SyncAdvertisements(publicCtx, eng)
-	}); err != nil {
-		return err
-	}
+	})
+	// Judge the mint whatever the sync returned, so no outcome leaves a stale
+	// expectation for a later cycle.
 	confirmLegacyMint(eng)
+	if syncErr != nil {
+		return syncErr
+	}
 	// A failed surplus revoke must not skip reconcile: reconcile sets the
 	// doctor duplicate count and marks own outputs public.
 	surplusErr := netguard.Contain(logger, "RevokeSurplusAdvertisements", func() error {

@@ -57,9 +57,15 @@ func walletMintSources(nw *wallet.NodeWallet) *mintSources {
 
 // advertMintGate decides whether the node may mint SHIP/SLAP advertisements.
 // Both advertisement paths share one gate. It refuses a create while the wallet
-// repair is active, while the last mint is still pending in the wallet and
-// younger than twice the advertise interval, and while a failure backoff runs.
-// Revokes never ask it. A nil gate never blocks and records nothing.
+// repair is active, while a mint of the last cycle is still pending in the
+// wallet and younger than twice the advertise interval, and while a failure
+// backoff runs. Revokes never ask it. A nil gate never blocks and records
+// nothing.
+//
+// A cycle (StartCycle to EndCycle) is judged once: the first create that
+// passes every rule grants the rest of the cycle, so the SHIP and SLAP creates
+// of one cycle both go ahead. A granted cycle still stops if repair turns
+// active mid-cycle. The pending rule and the backoff judge the next cycle.
 type advertMintGate struct {
 	mu       sync.Mutex
 	path     string
@@ -69,7 +75,10 @@ type advertMintGate struct {
 	logger   *slog.Logger
 	st       mintState
 	state    string           // last logged state: "" is open
-	expect   []expectedAdvert // the last create's adverts, until the legacy path checks them
+	cycle    bool             // inside StartCycle..EndCycle
+	granted  bool             // this cycle passed the full check
+	fresh    bool             // the next recorded create starts a new set of mints
+	expect   []expectedAdvert // the last cycle's adverts, until the legacy path checks them
 }
 
 type expectedAdvert struct {
@@ -80,15 +89,38 @@ type expectedAdvert struct {
 // newAdvertMintGate loads the persisted state from dir (empty dir: no
 // persistence). interval is the advertise interval and the backoff base.
 func newAdvertMintGate(dir string, interval time.Duration, src *mintSources, logger *slog.Logger) *advertMintGate {
-	g := &advertMintGate{interval: interval, now: time.Now, logger: logger}
+	return newAdvertMintGateAt(dir, interval, src, logger, time.Now)
+}
+
+func newAdvertMintGateAt(dir string, interval time.Duration, src *mintSources, logger *slog.Logger, now func() time.Time) *advertMintGate {
+	g := &advertMintGate{interval: interval, now: now, logger: logger}
 	if src != nil {
 		g.src = *src
 	}
 	if dir != "" {
 		g.path = filepath.Join(dir, mintStateFile)
 	}
-	g.st = loadMintState(g.path, logger)
+	g.st = loadMintState(g.path, logger, now())
 	return g
+}
+
+// StartCycle opens a cycle on the chosen path; EndCycle closes it.
+func (g *advertMintGate) StartCycle() {
+	if g == nil {
+		return
+	}
+	g.mu.Lock()
+	g.cycle, g.granted = true, false
+	g.mu.Unlock()
+}
+
+func (g *advertMintGate) EndCycle() {
+	if g == nil {
+		return
+	}
+	g.mu.Lock()
+	g.cycle, g.granted = false, false
+	g.mu.Unlock()
 }
 
 // Allow returns nil when a create may go ahead, or a refusal. A refusal makes
@@ -99,7 +131,16 @@ func (g *advertMintGate) Allow() error {
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	reason := g.reasonLocked()
+	var reason string
+	if g.granted {
+		if g.repairLocked() {
+			reason = mintReasonRepair
+		}
+	} else if reason = g.reasonLocked(); reason == "" {
+		g.fresh = true
+		g.expect = g.expect[:0]
+		g.granted = g.cycle
+	}
 	g.noteLocked(reason)
 	if reason != "" {
 		return errMintGated
@@ -107,44 +148,59 @@ func (g *advertMintGate) Allow() error {
 	return nil
 }
 
+func (g *advertMintGate) repairLocked() bool {
+	return g.src.repairActive != nil && g.src.repairActive()
+}
+
 func (g *advertMintGate) reasonLocked() string {
-	if g.src.repairActive != nil && g.src.repairActive() {
+	if g.repairLocked() {
 		return mintReasonRepair
 	}
-	g.readVerdictLocked()
-	if g.st.LastTxID != "" && !g.st.Resolved && g.now().Sub(g.st.LastAt) < 2*g.interval {
-		return mintReasonPending
+	g.readVerdictsLocked()
+	now := g.now()
+	for _, m := range g.st.Mints {
+		if m.Verdict == "" && now.Sub(m.At) < 2*g.interval {
+			return mintReasonPending
+		}
 	}
-	if g.now().Before(g.st.NextAllowed) {
+	if now.Before(g.st.NextAllowed) {
 		return mintReasonBackoff
 	}
 	return ""
 }
 
-// readVerdictLocked asks the wallet about the last mint, one txid. Completed
-// resets the streak; failed counts once. Pending or unknown changes nothing.
-func (g *advertMintGate) readVerdictLocked() {
-	if g.st.LastTxID == "" || g.st.Resolved || g.src.verdict == nil {
+// readVerdictsLocked asks the wallet about each unresolved mint of the last
+// cycle, one txid per call. Any failed mint counts once for the cycle; the
+// streak resets only when every mint is completed.
+func (g *advertMintGate) readVerdictsLocked() {
+	if g.src.verdict == nil || len(g.st.Mints) == 0 {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	v, err := g.src.verdict(ctx, g.st.LastTxID)
-	if err != nil {
-		return
-	}
-	switch v {
-	case wallet.TxVerdictCompleted:
-		g.st.Resolved, g.st.Streak, g.st.NextAllowed = true, 0, time.Time{}
-		g.saveLocked()
-	case wallet.TxVerdictFailed:
-		g.st.Resolved = true
-		if !g.st.Counted {
-			g.st.Counted = true
-			g.failLocked()
-		} else {
-			g.saveLocked()
+	changed, failed, allDone := false, false, true
+	for i := range g.st.Mints {
+		m := &g.st.Mints[i]
+		if m.Verdict == "" {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			v, err := g.src.verdict(ctx, m.TxID)
+			cancel()
+			if err == nil && v == wallet.TxVerdictCompleted {
+				m.Verdict, changed = "completed", true
+			} else if err == nil && v == wallet.TxVerdictFailed {
+				m.Verdict, changed = "failed", true
+			}
 		}
+		failed = failed || m.Verdict == "failed"
+		allDone = allDone && m.Verdict == "completed"
+	}
+	switch {
+	case failed && !g.st.Counted:
+		g.st.Counted = true
+		g.failLocked()
+	case allDone && (g.st.Streak != 0 || !g.st.NextAllowed.IsZero()):
+		g.st.Streak, g.st.NextAllowed = 0, time.Time{}
+		g.saveLocked()
+	case changed:
+		g.saveLocked()
 	}
 }
 
@@ -194,7 +250,9 @@ func (g *advertMintGate) RecordCreateFailure() {
 }
 
 // RecordCreate notes a successful create. The mint's txid comes from the
-// returned BEEF; one that cannot be read counts as a failure.
+// returned BEEF; one that cannot be read counts as a failure. The first create
+// after a passed check starts a new set of mints, so the set is the last
+// cycle's creates.
 func (g *advertMintGate) RecordCreate(tagged overlay.TaggedBEEF, data []*advertiser.AdvertisementData) {
 	if g == nil {
 		return
@@ -209,8 +267,13 @@ func (g *advertMintGate) RecordCreate(tagged overlay.TaggedBEEF, data []*adverti
 		g.failLocked()
 		return
 	}
-	g.st.LastTxID, g.st.LastAt, g.st.Resolved, g.st.Counted = txid, g.now(), false, false
-	g.expect = g.expect[:0]
+	if g.fresh {
+		g.st.Mints, g.st.Counted, g.fresh = nil, false, false
+	}
+	g.st.Mints = append(g.st.Mints, mintRec{TxID: txid, At: g.now()})
+	if len(g.st.Mints) > maxCycleMints {
+		g.st.Mints = g.st.Mints[len(g.st.Mints)-maxCycleMints:]
+	}
 	for _, d := range data {
 		if d != nil {
 			g.expect = append(g.expect, expectedAdvert{d.Protocol, d.TopicOrServiceName})
@@ -219,16 +282,20 @@ func (g *advertMintGate) RecordCreate(tagged overlay.TaggedBEEF, data []*adverti
 	g.saveLocked()
 }
 
-// RecordSubmitFailure counts a failed submit of the mint with this txid (empty
-// means the last mint). A submit of any other transaction, or of a mint already
-// counted, changes nothing.
+// RecordSubmitFailure counts a failed submit of a mint of the last cycle (empty
+// txid: any of them). A submit of another transaction, or a cycle whose
+// failure is already counted, changes nothing.
 func (g *advertMintGate) RecordSubmitFailure(txid string) {
 	if g == nil {
 		return
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if g.st.LastTxID == "" || (txid != "" && txid != g.st.LastTxID) || g.st.Counted {
+	known := false
+	for _, m := range g.st.Mints {
+		known = known || txid == "" || m.TxID == txid
+	}
+	if !known || g.st.Counted {
 		return
 	}
 	g.st.Counted = true
@@ -236,10 +303,13 @@ func (g *advertMintGate) RecordSubmitFailure(txid string) {
 }
 
 // ConfirmLegacySubmit is called after the canonical engine ran its own create
-// and submit. The engine only logs a failed submit, so the gate checks the
-// outcome the engine itself acts on: the mint's adverts must now be present.
-// An absent one counts as a submit failure.
-func (g *advertMintGate) ConfirmLegacySubmit(find func(overlay.Protocol) ([]*advertiser.Advertisement, error)) {
+// and submit, whatever the outcome of the sync. The engine only logs a failed
+// submit, so the gate checks the outcome the engine itself acts on, with its
+// own test (engine.go:916): the advert's topic or service and domain must be
+// present. An absent one counts as a submit failure. The expectation is always
+// cleared, so a later cycle never judges a stale mint; a lookup error counts
+// nothing.
+func (g *advertMintGate) ConfirmLegacySubmit(hosting string, find func(overlay.Protocol) ([]*advertiser.Advertisement, error)) {
 	if g == nil {
 		return
 	}
@@ -257,7 +327,9 @@ func (g *advertMintGate) ConfirmLegacySubmit(find func(overlay.Protocol) ([]*adv
 			return // cannot tell: not a failure
 		}
 		for _, ad := range ads {
-			present[expectedAdvert{p, ad.TopicOrService}] = true
+			if ad != nil && ad.Domain == hosting {
+				present[expectedAdvert{p, ad.TopicOrService}] = true
+			}
 		}
 	}
 	for _, e := range expect {
@@ -268,13 +340,13 @@ func (g *advertMintGate) ConfirmLegacySubmit(find func(overlay.Protocol) ([]*adv
 	}
 }
 
-// confirmLegacyMint runs the legacy path's post-submit check for the engine's
+// confirmLegacyMint runs the legacy path's post-sync check for the engine's
 // advertiser, when it carries a gate.
 func confirmLegacyMint(eng *engine.Engine) {
 	if eng == nil || eng.Advertiser == nil {
 		return
 	}
 	if la, ok := eng.Advertiser.(limitedAdvertiser); ok {
-		la.mint.ConfirmLegacySubmit(eng.Advertiser.FindAllAdvertisements)
+		la.mint.ConfirmLegacySubmit(eng.HostingURL, eng.Advertiser.FindAllAdvertisements)
 	}
 }

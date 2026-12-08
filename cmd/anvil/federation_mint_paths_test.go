@@ -53,7 +53,7 @@ func TestLegacyPathGateRefusesBeforeTheDailyCapAndOpensWhenRepairEnds(t *testing
 	if _, err := l.limited.CreateAdvertisements(oneAdvert); err != nil {
 		t.Fatal(err)
 	}
-	if l.reserves != 1 || l.creates != 1 || l.commits != 1 || f.gate.st.LastTxID == "" {
+	if l.reserves != 1 || l.creates != 1 || l.commits != 1 || len(f.gate.st.Mints) == 0 {
 		t.Fatalf("open gate: reserves=%d creates=%d commits=%d state=%+v", l.reserves, l.creates, l.commits, f.gate.st)
 	}
 	// The mint is pending in the wallet, so the next create waits.
@@ -147,7 +147,7 @@ func TestChosenPathSubmitErrorCountsForTheLastMintOnly(t *testing.T) {
 	}
 	_ = retryPublicationDeliveries(context.Background(), eng, ledger, f.gate)
 	_ = retryPublicationDeliveries(context.Background(), eng, ledger, f.gate)
-	if f.gate.st.Streak != 1 || f.gate.st.LastTxID != txid || !f.gate.st.Counted {
+	if f.gate.st.Streak != 1 || len(f.gate.st.Mints) != 1 || f.gate.st.Mints[0].TxID != txid || !f.gate.st.Counted {
 		t.Fatalf("the mint's submit error: %+v", f.gate.st)
 	}
 }

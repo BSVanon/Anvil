@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -51,9 +52,7 @@ func (f *mintFixture) sources() *mintSources {
 
 // open builds a gate over the fixture's dir, as a restart does.
 func (f *mintFixture) open() *advertMintGate {
-	g := newAdvertMintGate(f.dir, mintTestInterval, f.sources(), slog.New(slog.NewTextHandler(f.logs, nil)))
-	g.now = func() time.Time { return f.clock }
-	return g
+	return newAdvertMintGateAt(f.dir, mintTestInterval, f.sources(), slog.New(slog.NewTextHandler(f.logs, nil)), func() time.Time { return f.clock })
 }
 
 func (f *mintFixture) advance(d time.Duration) { f.clock = f.clock.Add(d) }
@@ -183,7 +182,7 @@ func TestMintGateBackoffDoublesOnSubmitErrorAndOnWalletFailedVerdict(t *testing.
 func TestMintGateUnreadableCreateCountsAsFailure(t *testing.T) {
 	f := newMintFixture(t, "")
 	f.gate.RecordCreate(overlay.TaggedBEEF{Beef: []byte("minted")}, oneAdvert)
-	if f.gate.st.Streak != 1 || f.gate.st.LastTxID != "" {
+	if f.gate.st.Streak != 1 || len(f.gate.st.Mints) != 0 {
 		t.Fatalf("unreadable create: %+v", f.gate.st)
 	}
 }
@@ -221,7 +220,7 @@ func TestMintGateStateSurvivesARestartAndACorruptFileIsFresh(t *testing.T) {
 	txid := f.mint(1)
 
 	again := f.open()
-	if again.st.Streak != 2 || !again.st.NextAllowed.Equal(next) || again.st.LastTxID != txid {
+	if again.st.Streak != 2 || !again.st.NextAllowed.Equal(next) || len(again.st.Mints) != 1 || again.st.Mints[0].TxID != txid {
 		t.Fatalf("restart lost state: %+v", again.st)
 	}
 
@@ -231,13 +230,13 @@ func TestMintGateStateSurvivesARestartAndACorruptFileIsFresh(t *testing.T) {
 	}
 	f.logs.Reset()
 	fresh := f.open()
-	if fresh.st != (mintState{}) {
+	if !reflect.DeepEqual(fresh.st, mintState{}) {
 		t.Fatalf("corrupt file did not give a fresh state: %+v", fresh.st)
 	}
 	if n := strings.Count(f.logs.String(), "level=WARN"); n != 1 {
 		t.Fatalf("corrupt file logged %d warnings, want 1: %s", n, f.logs.String())
 	}
-	if f.open().st != (mintState{}) {
+	if !reflect.DeepEqual(f.open().st, mintState{}) {
 		t.Fatal("a missing file must be a fresh state")
 	}
 }

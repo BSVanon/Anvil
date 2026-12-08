@@ -133,6 +133,9 @@ func chosenAdvertisementTransactions(adv advertiser.Advertiser, plan publication
 	if len(gates) > 0 {
 		gate = gates[0]
 	}
+	// One cycle: the mint gate judges it once, so SHIP and SLAP both go ahead.
+	gate.mintGate().StartCycle()
+	defer gate.mintGate().EndCycle()
 	transactions := make([]chosenPublicationTransaction, 0, 4)
 	var buildErrors []error
 	for _, protocol := range []overlay.Protocol{overlay.ProtocolSHIP, overlay.ProtocolSLAP} {

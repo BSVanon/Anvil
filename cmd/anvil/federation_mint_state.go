@@ -14,20 +14,31 @@ import (
 // good-neighbour state.
 const mintStateFile = "advert_mint_gate.json"
 
-// mintState is what the gate keeps across restarts: the last mint, and the
-// failure streak that sets the next allowed mint time.
+// maxCycleMints bounds the mints tracked for one cycle: one per protocol, with
+// room to spare.
+const maxCycleMints = 4
+
+// mintRec is one mint of the last cycle. Verdict is "" until the wallet
+// reports it "completed" or "failed".
+type mintRec struct {
+	TxID    string    `json:"txid"`
+	At      time.Time `json:"at"`
+	Verdict string    `json:"verdict,omitempty"`
+}
+
+// mintState is what the gate keeps across restarts: the mints of the last
+// cycle, and the failure streak that sets the next allowed mint time.
 type mintState struct {
-	LastTxID    string    `json:"last_txid,omitempty"`
-	LastAt      time.Time `json:"last_at,omitzero"`
-	Resolved    bool      `json:"resolved,omitempty"` // the wallet reported the last mint completed or failed
-	Counted     bool      `json:"counted,omitempty"`  // the last mint's failure is already in the streak
+	Mints       []mintRec `json:"mints,omitempty"`
+	Counted     bool      `json:"counted,omitempty"` // this cycle's failure is already in the streak
 	Streak      int       `json:"streak,omitempty"`
 	NextAllowed time.Time `json:"next_allowed,omitzero"`
 }
 
 // loadMintState reads the state file. A missing file is a fresh state; a
-// corrupt one is a fresh state with one Warn.
-func loadMintState(path string, logger *slog.Logger) mintState {
+// corrupt one is a fresh state with one Warn. Times are clamped so a clock that
+// was set ahead and then corrected cannot block mints longer than the cap.
+func loadMintState(path string, logger *slog.Logger, now time.Time) mintState {
 	if path == "" {
 		return mintState{}
 	}
@@ -39,11 +50,19 @@ func loadMintState(path string, logger *slog.Logger) mintState {
 		return mintState{}
 	}
 	var st mintState
-	if err := json.Unmarshal(data, &st); err != nil || st.Streak < 0 {
+	if err := json.Unmarshal(data, &st); err != nil || st.Streak < 0 || len(st.Mints) > maxCycleMints {
 		if logger != nil {
 			logger.Warn("advertisement mint gate state corrupt; starting fresh")
 		}
 		return mintState{}
+	}
+	if limit := now.Add(mintBackoffCap); st.NextAllowed.After(limit) {
+		st.NextAllowed = limit
+	}
+	for i := range st.Mints {
+		if st.Mints[i].At.After(now) {
+			st.Mints[i].At = now
+		}
 	}
 	return st
 }
