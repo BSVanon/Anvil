@@ -9,3 +9,8 @@ package nodeaction
 // created through POST /wallet/create-action, which the node never aborts
 // (wallet.AbortNodeUnsignedActions).
 const Label = "anvil-node-action"
+
+// AdvertLabel is carried, next to Label, by a new SHIP/SLAP advertisement
+// issuance only. It lets a reader tell the node's advertisement mints from its
+// other own actions. Revocations do not carry it.
+const AdvertLabel = "anvil-node-advert"

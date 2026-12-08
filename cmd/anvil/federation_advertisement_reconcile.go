@@ -31,6 +31,7 @@ func syncAdvertisementsOnce(ctx context.Context, eng *engine.Engine, logger *slo
 	}); err != nil {
 		return err
 	}
+	confirmLegacyMint(eng)
 	// A failed surplus revoke must not skip reconcile: reconcile sets the
 	// doctor duplicate count and marks own outputs public.
 	surplusErr := netguard.Contain(logger, "RevokeSurplusAdvertisements", func() error {

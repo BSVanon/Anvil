@@ -154,7 +154,7 @@ func (a *Advertiser) CreateAdvertisements(adsData []*oa.AdvertisementData) (over
 
 	res, err := a.Wallet.CreateAction(ctx, wallet.CreateActionArgs{
 		Description: "SHIP/SLAP advertisement issuance",
-		Labels:      []string{nodeaction.Label},
+		Labels:      []string{nodeaction.Label, nodeaction.AdvertLabel},
 		Outputs:     outputs,
 	}, "")
 	if err != nil {

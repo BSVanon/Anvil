@@ -173,6 +173,23 @@ func wireV3Federation(
 	logger *slog.Logger,
 	states ...*goodneighbour.State,
 ) func() {
+	return wireV3FederationMint(cfg, v3Eng, gaspTracker, shipStore, slapStore, anvilStore, nodeWallet, nil, logger, states...)
+}
+
+// wireV3FederationMint is wireV3Federation with the wallet facts the
+// advertisement mint gate reads (nil: the gate keeps only its failure backoff).
+func wireV3FederationMint(
+	cfg *config.Config,
+	v3Eng *engine.Engine,
+	gaspTracker *gaspstatus.Tracker,
+	shipStore *federation.SHIPStorage,
+	slapStore *federation.SLAPStorage,
+	anvilStore *anvilstorage.Storage,
+	nodeWallet sdkwallet.Interface,
+	mintSrc *mintSources,
+	logger *slog.Logger,
+	states ...*goodneighbour.State,
+) func() {
 	noop := func() {}
 	if v3Eng == nil {
 		return noop
@@ -209,7 +226,8 @@ func wireV3Federation(
 		if len(states) > 0 {
 			chosenState = states[0]
 		}
-		adv := limitChosenAdvertiser(raw, chosenState)
+		mint := newAdvertMintGate(cfg.Node.DataDir, advertiseInterval(cfg.Overlay.AdvertiseIntervalSecs), mintSrc, logger)
+		adv := limitChosenAdvertiser(raw, chosenState, mint)
 		if !closedNetwork && !cfg.Mesh.Unlisted {
 			// Upstream uses Advertiser as the gate for ordinary submit
 			// propagation and for parsing SHIP peer-discovery records.
@@ -224,7 +242,7 @@ func wireV3Federation(
 		if err != nil {
 			logger.Error("selected advertisement delivery ledger unavailable", "error", err)
 		} else {
-			go runChosenSyncAdvertisements(ctx, v3Eng, adv, plan, publicationTrackers, ledger, logger, cfg.Overlay.AdvertiseIntervalSecs, newChosenMintGate(chosenState, logger))
+			go runChosenSyncAdvertisements(ctx, v3Eng, adv, plan, publicationTrackers, ledger, logger, cfg.Overlay.AdvertiseIntervalSecs, newChosenMintGate(chosenState, logger, mint))
 		}
 	} else if closedNetwork || cfg.Mesh.Unlisted {
 		log.Printf("v3 federation: SHIP/SLAP advertiser disabled")
@@ -234,14 +252,8 @@ func wireV3Federation(
 		if len(states) > 0 {
 			state = states[0]
 		}
-		if state != nil {
-			v3Eng.Advertiser = limitedAdvertiser{
-				Advertiser: adv, reserve: state.ReserveAdverts,
-				commit: state.CommitAdverts, rollback: state.RollbackAdverts,
-			}
-		} else {
-			v3Eng.Advertiser = adv
-		}
+		mint := newAdvertMintGate(cfg.Node.DataDir, advertiseInterval(cfg.Overlay.AdvertiseIntervalSecs), mintSrc, logger)
+		v3Eng.Advertiser = limitChosenAdvertiser(adv, state, mint)
 		go runSyncAdvertisements(ctx, v3Eng, logger, cfg.Overlay.AdvertiseIntervalSecs, state)
 	}
 

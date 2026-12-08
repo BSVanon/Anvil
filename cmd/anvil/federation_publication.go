@@ -32,6 +32,7 @@ type publicationTrackers struct {
 type chosenPublicationTransaction struct {
 	protocol overlay.Protocol
 	tagged   overlay.TaggedBEEF
+	mint     bool // an advertisement create, not a revoke
 }
 
 // publicationDeliveryTrackers intentionally ignores named peers. Each
@@ -93,7 +94,7 @@ func syncChosenAdvertisements(ctx context.Context, eng *engine.Engine, adv adver
 		gate = gates[0]
 	}
 	var syncErrors []error
-	if err := retryPublicationDeliveries(ctx, eng, ledger); err != nil {
+	if err := retryPublicationDeliveries(ctx, eng, ledger, gate.mintGate()); err != nil {
 		syncErrors = append(syncErrors, err)
 	}
 	// Reconcile runs every cycle, even while deliveries are pending: it sets
@@ -119,7 +120,7 @@ func syncChosenAdvertisements(ctx context.Context, eng *engine.Engine, adv adver
 		syncErrors = append(syncErrors, err)
 	}
 	for _, tx := range transactions {
-		if err := submitPublishedAdvertisement(ctx, eng, ledger, tx.tagged, tx.protocol, trackers.forProtocol(tx.protocol)); err != nil {
+		if err := submitPublishedAdvertisement(ctx, eng, ledger, tx.tagged, tx.protocol, trackers.forProtocol(tx.protocol), gate.mintGate(), tx.mint); err != nil {
 			syncErrors = append(syncErrors, err)
 		}
 	}
@@ -145,7 +146,7 @@ func chosenAdvertisementTransactions(adv advertiser.Advertiser, plan publication
 			if err != nil {
 				buildErrors = append(buildErrors, fmt.Errorf("create %s advertisements: %w", protocol, err))
 			} else {
-				transactions = append(transactions, chosenPublicationTransaction{protocol: protocol, tagged: tagged})
+				transactions = append(transactions, chosenPublicationTransaction{protocol: protocol, tagged: tagged, mint: true})
 			}
 		}
 		if len(toRevoke) > 0 {

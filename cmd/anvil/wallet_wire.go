@@ -58,7 +58,7 @@ func (rt *nodeRuntime) wireWallet() {
 			// Federation wiring and [overlay] named_peers
 			// closed-network override both live in wireV3Federation
 			// (federation_loops.go); deferred to stop its background loop(s) at shutdown.
-			rt.addCleanup(wireV3Federation(cfg, v3Eng, gaspTracker, shipStore, slapStore, anvilStore, nodeWallet.Wallet(), logger, rt.goodNeighbour))
+			rt.addCleanup(wireV3FederationMint(cfg, v3Eng, gaspTracker, shipStore, slapStore, anvilStore, nodeWallet.Wallet(), walletMintSources(nodeWallet), logger, rt.goodNeighbour))
 
 			// Bespoke on-chain SHIP publishing is retired. The
 			// canonical federation Advertiser wired above publishes

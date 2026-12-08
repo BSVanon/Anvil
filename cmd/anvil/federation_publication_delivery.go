@@ -18,20 +18,30 @@ import (
 	"github.com/bsv-blockchain/go-sdk/overlay"
 )
 
-func submitPublishedAdvertisement(ctx context.Context, eng *engine.Engine, ledger *publication.Ledger, tagged overlay.TaggedBEEF, protocol overlay.Protocol, trackers []string) error {
+func submitPublishedAdvertisement(ctx context.Context, eng *engine.Engine, ledger *publication.Ledger, tagged overlay.TaggedBEEF, protocol overlay.Protocol, trackers []string, mint *advertMintGate, isMint bool) error {
 	if _, err := ledger.Add(tagged, protocol, trackers); err != nil {
+		if isMint {
+			// The mint was created and cannot be recorded for delivery.
+			mint.RecordSubmitFailure("")
+		}
 		return fmt.Errorf("record advertisement delivery: %w", err)
 	}
-	return retryPublicationDeliveries(ctx, eng, ledger)
+	return retryPublicationDeliveries(ctx, eng, ledger, mint)
 }
 
-func retryPublicationDeliveries(ctx context.Context, eng *engine.Engine, ledger *publication.Ledger) error {
+// retryPublicationDeliveries submits and delivers the ledger's pending
+// entries. A failed local submit of the gate's last mint counts as a mint
+// failure (once; the entry stays pending and is retried).
+func retryPublicationDeliveries(ctx context.Context, eng *engine.Engine, ledger *publication.Ledger, mint *advertMintGate) error {
 	return ledger.Retry(ctx, func(ctx context.Context, entry publication.Entry) error {
 		tagged, err := taggedPublication(entry)
 		if err != nil {
 			return err
 		}
 		_, err = v3engine.Submit(ctx, eng, tagged, engine.SubmitModeCurrent, nil)
+		if err != nil {
+			mint.RecordSubmitFailure(entry.TxID)
+		}
 		return err
 	}, func(ctx context.Context, entry publication.Entry, tracker string) error {
 		tagged, err := taggedPublication(entry)
@@ -98,7 +108,7 @@ func runChosenSyncAdvertisements(ctx context.Context, eng *engine.Engine, adv ad
 	}
 	runRetry := func() error {
 		return netguard.Contain(logger, "RetryPublishedAdvertisements", func() error {
-			return retryPublicationDeliveries(ctx, eng, ledger)
+			return retryPublicationDeliveries(ctx, eng, ledger, gate.mintGate())
 		})
 	}
 	if err := runSync(); err != nil {

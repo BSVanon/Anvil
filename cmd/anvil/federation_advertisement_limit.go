@@ -16,9 +16,13 @@ type limitedAdvertiser struct {
 	commit   func(int)
 	rollback func(int)
 	create   func([]*advertiser.AdvertisementData) (overlay.TaggedBEEF, error)
+	mint     *advertMintGate // refuses a create before the daily cap is touched; nil never refuses
 }
 
 func (a limitedAdvertiser) CreateAdvertisements(data []*advertiser.AdvertisementData) (overlay.TaggedBEEF, error) {
+	if err := a.mint.Allow(); err != nil {
+		return overlay.TaggedBEEF{}, err
+	}
 	if a.reserve != nil && !a.reserve(len(data)) {
 		return overlay.TaggedBEEF{}, errors.New("advertisement mint limit reached")
 	}
@@ -31,10 +35,12 @@ func (a limitedAdvertiser) CreateAdvertisements(data []*advertiser.Advertisement
 		if a.rollback != nil {
 			a.rollback(len(data))
 		}
+		a.mint.RecordCreateFailure()
 		return overlay.TaggedBEEF{}, err
 	}
 	if a.commit != nil {
 		a.commit(len(data))
 	}
+	a.mint.RecordCreate(beef, data)
 	return beef, nil
 }
