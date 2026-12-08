@@ -20,9 +20,11 @@ import (
 // fakeSpends is a script-verified spend checker with set answers. An
 // outpoint without an answer is unknown.
 type fakeSpends struct {
-	mu      sync.Mutex
-	results map[string]spendwatch.DetailedResult
-	calls   int
+	mu         sync.Mutex
+	results    map[string]spendwatch.DetailedResult
+	calls      int
+	fresh      map[string]spendwatch.DetailedResult // CheckDetailedFresh's answers, over results
+	freshCalls int
 }
 
 func newFakeSpends() *fakeSpends {

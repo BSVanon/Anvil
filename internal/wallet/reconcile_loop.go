@@ -17,7 +17,7 @@ type ReconcileConfig struct {
 	Lookups       int           // upstream evidence calls per cycle
 	Verdicts      int           // toolbox verdicts and rebroadcasts per cycle
 	Workers       int           // verdicts applied at a time
-	Interval      time.Duration // the cycle cadence once the wallet is verified
+	Interval      time.Duration // the cycle cadence once the wallet is settled
 }
 
 func (c ReconcileConfig) withDefaults() ReconcileConfig {
@@ -43,7 +43,7 @@ func (c ReconcileConfig) withDefaults() ReconcileConfig {
 
 const (
 	reconcileLookupPace  = time.Second      // the least gap between two upstream lookups
-	reconcileBusyPause   = 2 * time.Second  // between cycles while a pass is unverified
+	reconcileBusyPause   = 2 * time.Second  // between cycles while the wallet is not settled
 	reconcileFaultBase   = 30 * time.Second // the first wait after a failed cycle
 	reconcileFaultMax    = 30 * time.Minute
 	reconcileFirstScanAt = 10 * time.Minute // the longest wait for the first scan
@@ -66,9 +66,13 @@ type ReconcileCounts struct {
 	Self           int   `json:"self"`
 	WaitingParent  int   `json:"waiting_parent"`
 	Contradictions int   `json:"contradictions"`
-	Swept          int   `json:"swept"`
+	Swept          int   `json:"swept"` // re-posts walked and answered: accepted plus refused
+	SweptAccepted  int   `json:"swept_accepted"`
+	SweptRefused   int   `json:"swept_refused"`
 	Young          int   `json:"young"`
 	Terminal       int   `json:"terminal"`
+	TooWide        int   `json:"too_wide"` // rows needing more lookups than a whole cycle's budget
+	HandlerPanics  int   `json:"handler_panics"`
 	Lookups        int   `json:"lookups"`
 	ToolboxLines   int64 `json:"toolbox_lines"`
 }
@@ -88,8 +92,12 @@ func (t *ReconcileCounts) add(c ReconcileCounts) {
 	t.WaitingParent += c.WaitingParent
 	t.Contradictions += c.Contradictions
 	t.Swept += c.Swept
+	t.SweptAccepted += c.SweptAccepted
+	t.SweptRefused += c.SweptRefused
 	t.Young += c.Young
 	t.Terminal += c.Terminal
+	t.TooWide += c.TooWide
+	t.HandlerPanics += c.HandlerPanics
 	t.Lookups += c.Lookups
 	t.ToolboxLines += c.ToolboxLines
 	t.Backlog = c.Backlog
@@ -97,29 +105,43 @@ func (t *ReconcileCounts) add(c ReconcileCounts) {
 
 // ReconcileSnapshot is the reconciler's published state.
 //
-// Verified is true once a full pass over the pending wallet transactions
-// ended without failing any: every pending tx was checked against the chain
-// and none was proven dead. Backlog is an estimate of the pending txs still
-// to examine before the wallet can be verified; it is 0 exactly when
-// Verified is true.
+// Settled is true once a pass this process ran from the first pending row
+// ended having failed no transaction, with every row it examined settled:
+// young, terminal, completed, seen, spent by itself, waiting on a pending
+// wallet parent, verified unspent with no sighting (row 9), or stuck. A row
+// stays unsettled when it is an error (a lookup fault, an unreadable stored
+// transaction or dead record, a contradiction, a verdict the toolbox did not
+// apply), too wide for the lookup budget, or waiting for its conflict's
+// depth. A pass resumed from an earlier process's cursor never settles, so
+// the first pass after a restart is followed by a full one. A failure in the
+// running pass clears Settled at once.
+//
+// Stuck counts the rows of the last pass left unsettled on three full passes
+// in a row spanning six hours (reconcile_pass.go): they no longer keep the
+// wallet unsettled, unless there are more than 16. LastPassUnsettled counts
+// the last pass's unsettled rows, stuck ones included. Backlog estimates the
+// pending rows to examine before the wallet can be settled: 0 when Settled.
 type ReconcileSnapshot struct {
-	Enabled         bool            `json:"enabled"`
-	Verified        bool            `json:"verified"`
-	Backlog         int64           `json:"backlog"`
-	LastCycleAt     time.Time       `json:"last_cycle_at"`
-	LastCycleFailed bool            `json:"last_cycle_failed"`
-	LastPassErrors  int             `json:"last_pass_errors"`
-	Cycles          uint64          `json:"cycles"`
-	Cycle           ReconcileCounts `json:"cycle"`
-	Totals          ReconcileCounts `json:"totals"`
+	Enabled           bool            `json:"enabled"`
+	Settled           bool            `json:"settled"`
+	Backlog           int64           `json:"backlog"`
+	Stuck             int             `json:"stuck"`
+	LastPassUnsettled int             `json:"last_pass_unsettled"`
+	PassesCompleted   uint64          `json:"passes_completed"`
+	LastCycleAt       time.Time       `json:"last_cycle_at"`
+	LastCycleFailed   bool            `json:"last_cycle_failed"`
+	Cycles            uint64          `json:"cycles"`
+	Cycle             ReconcileCounts `json:"cycle"`
+	Totals            ReconcileCounts `json:"totals"`
 }
 
 // RepairActive reports whether the wallet is not yet known to agree with the
-// chain: the reconciler is running and has a backlog, has not completed a
-// clean pass, or its last cycle failed. A disabled reconciler is never
-// active.
+// chain: the reconciler is running and the wallet is not settled, or its
+// last cycle failed. It turns false once a full pass since boot completes
+// with no unsettled row apart from stuck ones and no dead verdict left to
+// apply. A disabled reconciler is never active.
 func (s ReconcileSnapshot) RepairActive() bool {
-	return s.Enabled && (!s.Verified || s.Backlog > 0 || s.LastCycleFailed)
+	return s.Enabled && (!s.Settled || s.Backlog > 0 || s.LastCycleFailed)
 }
 
 // Reconciler checks the wallet's pending transactions against the chain,
@@ -137,11 +159,13 @@ type Reconciler struct {
 	now      func() time.Time
 	tips     func(chan uint32) func()
 
-	mu         sync.Mutex
-	onDead     DeadTxHandler
-	snap       ReconcileSnapshot
-	faults     int
-	passErrors int
+	mu     sync.Mutex
+	onDead DeadTxHandler
+	snap   ReconcileSnapshot
+	faults int
+	pass   reconcilePass
+
+	logged reconcileLogged // the loop goroutine's only
 }
 
 func newReconciler(store reconcileStore, services *AnvilServices, spends SpendChecker, cfg ReconcileConfig, lines *reconcileLineCounter, logger *slog.Logger) *Reconciler {
@@ -179,7 +203,7 @@ func (r *Reconciler) Snapshot() ReconcileSnapshot {
 
 // run waits for the first scan (bounded), then runs a cycle at once, after
 // every new header tip, every interval, and back to back with a short pause
-// while the wallet is not verified. A failed cycle backs off, and tips do
+// while the wallet is not settled. A failed cycle backs off, and tips do
 // not cut the backoff short.
 func (r *Reconciler) run(ctx context.Context, scanned <-chan struct{}) {
 	if scanned != nil {
@@ -226,7 +250,10 @@ func (r *Reconciler) run(ctx context.Context, scanned <-chan struct{}) {
 }
 
 // cycle runs one cycle, publishes its outcome and logs its counts, and
-// returns the wait before the next one.
+// returns the wait before the next one: the backoff after a failed cycle;
+// the interval once the wallet is settled, and after a pass that left rows
+// unsettled (they wait for the next pass, not for a busy loop); otherwise
+// the short busy pause.
 func (r *Reconciler) cycle(ctx context.Context) (time.Duration, bool) {
 	outcome, err := r.safeCycle(ctx)
 	if ctx.Err() != nil {
@@ -234,27 +261,26 @@ func (r *Reconciler) cycle(ctx context.Context) (time.Duration, bool) {
 	}
 	snap := r.publish(outcome, err)
 	counts := snap.Cycle
-	level := slog.LevelDebug
-	if err != nil || outcome.ended || counts.Mined+counts.FailedConflict+counts.FailedAncestry+counts.Swept+counts.Errors > 0 {
-		level = slog.LevelInfo
-	}
 	// Counts only (I6): never a txid, an amount or an address.
-	r.logger.Log(context.Background(), level, "wallet reconcile cycle",
+	r.logger.Log(context.Background(), r.cycleLevel(outcome, snap, err), "wallet reconcile cycle",
 		"examined", counts.Examined, "mined", counts.Mined,
 		"failed_conflict", counts.FailedConflict, "failed_ancestry", counts.FailedAncestry,
 		"waiting_shallow", counts.WaitingShallow, "seen", counts.Seen, "unknown", counts.Unknown,
 		"errors", counts.Errors, "relinquished", counts.Relinquished, "backlog", counts.Backlog,
 		"stranded", counts.Stranded, "self", counts.Self, "waiting_parent", counts.WaitingParent,
-		"contradictions", counts.Contradictions, "swept", counts.Swept, "young", counts.Young,
+		"contradictions", counts.Contradictions, "swept", counts.Swept,
+		"swept_accepted", counts.SweptAccepted, "swept_refused", counts.SweptRefused,
+		"young", counts.Young, "too_wide", counts.TooWide, "handler_panics", counts.HandlerPanics,
 		"lookups", counts.Lookups, "toolbox_lines", counts.ToolboxLines,
-		"verified", snap.Verified, "cycle_failed", err != nil)
+		"settled", snap.Settled, "stuck", snap.Stuck, "last_pass_unsettled", snap.LastPassUnsettled,
+		"passes", snap.PassesCompleted, "cycle_failed", err != nil)
 	switch {
 	case err != nil:
 		return min(reconcileFaultBase<<min(r.faultCount()-1, 6), reconcileFaultMax), true
-	case !snap.Verified:
-		return reconcileBusyPause, false
-	default:
+	case snap.Settled, outcome.ended && snap.LastPassUnsettled > 0:
 		return r.cfg.Interval, false
+	default:
+		return reconcileBusyPause, false
 	}
 }
 
@@ -274,7 +300,8 @@ func (r *Reconciler) faultCount() int {
 	return max(r.faults, 1)
 }
 
-// publish folds one cycle's outcome into the snapshot.
+// publish folds one cycle's outcome into the snapshot. A failed cycle's
+// outcome is dropped: its rows are examined again.
 func (r *Reconciler) publish(outcome cycleOutcome, err error) ReconcileSnapshot {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -292,22 +319,25 @@ func (r *Reconciler) publish(outcome cycleOutcome, err error) ReconcileSnapshot 
 	}
 	r.faults = 0
 	s.LastCycleFailed = false
-	r.passErrors += counts.Errors
+	r.pass.note(outcome)
 	if outcome.ended {
-		s.Verified = !outcome.endedDirty
-		s.LastPassErrors, r.passErrors = r.passErrors, 0
+		s.Settled, s.LastPassUnsettled, s.Stuck = r.pass.end(r.now(), outcome.endedDirty)
+		s.PassesCompleted++
 	}
 	if outcome.dirty {
-		s.Verified = false
+		s.Settled = false
 	}
 	switch {
-	case s.Verified:
+	case s.Settled:
 		s.Backlog = 0
-	case outcome.dirty || (outcome.ended && outcome.endedDirty):
-		// The pass now running is followed by another full pass.
-		s.Backlog = max(outcome.total, outcome.remaining)
-	default:
+	case outcome.ended:
+		// The next pass examines the whole scope.
+		s.Backlog = outcome.total
+	case r.pass.canSettle(outcome.dirty):
 		s.Backlog = outcome.remaining
+	default:
+		// The pass now running is followed by another full pass.
+		s.Backlog = outcome.remaining + outcome.total
 	}
 	counts.Backlog = s.Backlog
 	s.Cycle = counts

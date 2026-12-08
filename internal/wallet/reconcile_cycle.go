@@ -23,31 +23,39 @@ type reconcileItem struct {
 	// after names a wallet parent decided dead earlier in this cycle: T's own
 	// failure is applied only once the parent's has been.
 	after string
+	// handlerPanicked marks a failure that landed whose dead-transaction
+	// handler then panicked.
+	handlerPanicked bool
 }
 
 // reconcileCycle is the state of one cycle: one page of the pending scope.
 type reconcileCycle struct {
-	r        *Reconciler
-	ev       *reconcileEvidence
-	now      time.Time
-	counts   ReconcileCounts
-	dead     map[string]DeadTxRecord // decided dead this cycle, failure not yet applied
-	verdicts []*reconcileItem        // rows 2, 5 and 6, in page order
-	queued   int                     // toolbox verdicts and rebroadcasts this cycle
-	left     int                     // examined rows whose verdict moved them out of scope
+	r         *Reconciler
+	ev        *reconcileEvidence
+	now       time.Time
+	counts    ReconcileCounts
+	dead      map[string]DeadTxRecord // decided dead this cycle, failure not yet applied
+	verdicts  []*reconcileItem        // rows 2, 5 and 6, in page order
+	queued    int                     // toolbox verdicts and re-posts this cycle
+	left      int                     // examined rows whose verdict moved them out of scope
+	unsettled []unsettledRow          // examined rows the pass cannot count as settled
+	rowFaults int                     // the evidence faults before the row being examined
 }
 
 // cycleOutcome is what one cycle reports to the loop.
 type cycleOutcome struct {
 	counts     ReconcileCounts
-	ended      bool  // a full pass ended during this cycle
+	started    bool  // this cycle began a pass: the cursor named no row
+	ended      bool  // the pass ended during this cycle
 	endedDirty bool  // the pass that ended failed a transaction
 	dirty      bool  // the pass now running has failed a transaction
 	remaining  int64 // pending rows from the new cursor to the end of the scope
 	total      int64 // pending rows after this cycle's verdicts
+	unsettled  []unsettledRow
+	answers    int // usable upstream answers this cycle
 }
 
-// runCycle reads one page of pending wallet transactions from the cursor,
+// runCycle reads one page of pending wallet transactions after the cursor,
 // gathers evidence for each within the cycle's lookup budget, decides its
 // row, applies the verdicts and moves the cursor. A storage fault ends the
 // cycle with an error and changes no transaction.
@@ -61,6 +69,8 @@ func (r *Reconciler) runCycle(ctx context.Context) (cycleOutcome, error) {
 	c.counts.Lookups = c.ev.used
 	c.counts.ToolboxLines = r.lines.load() - lines
 	outcome.counts = c.counts
+	outcome.unsettled = c.unsettled
+	outcome.answers = c.ev.answers
 	return outcome, err
 }
 
@@ -71,19 +81,16 @@ func (c *reconcileCycle) run(ctx context.Context) (cycleOutcome, error) {
 	if err != nil {
 		return outcome, fmt.Errorf("read reconcile cursor: %w", err)
 	}
+	outcome.started = cursor.LastID == 0
 	total, err := store.PendingCount(ctx)
 	if err != nil {
 		return outcome, fmt.Errorf("count pending wallet transactions: %w", err)
 	}
-	if int64(cursor.Offset) >= total && cursor.Offset > 0 {
-		outcome.ended, outcome.endedDirty = true, cursor.Dirty
-		cursor = reconcileCursor{}
-	}
-	page, err := store.PendingPage(ctx, cursor.Offset, c.r.cfg.Batch)
+	page, err := c.seek(ctx, cursor, total)
 	if err != nil {
-		return outcome, fmt.Errorf("read pending wallet transactions: %w", err)
+		return outcome, err
 	}
-	items, parents, records, err := c.load(ctx, page)
+	items, parents, err := c.load(ctx, page.rows)
 	if err != nil {
 		return outcome, err
 	}
@@ -93,7 +100,7 @@ func (c *reconcileCycle) run(ctx context.Context) (cycleOutcome, error) {
 		if err := ctx.Err(); err != nil {
 			return outcome, err
 		}
-		if c.queued >= c.r.cfg.Verdicts || !c.evaluate(ctx, it, parents, records) {
+		if c.queued >= c.r.cfg.Verdicts || !c.evaluate(ctx, it, parents) {
 			break
 		}
 		examined++
@@ -104,16 +111,22 @@ func (c *reconcileCycle) run(ctx context.Context) (cycleOutcome, error) {
 	if len(c.dead) > 0 && !dirty {
 		// Recorded before the first failure, so a crash cannot leave a pass
 		// that failed a transaction looking clean.
-		if err := writeCursor(ctx, store, reconcileCursor{Offset: cursor.Offset, Dirty: true}); err != nil {
+		mark := cursor
+		mark.Dirty = true
+		if err := writeCursor(ctx, store, mark); err != nil {
 			return outcome, fmt.Errorf("write reconcile cursor: %w", err)
 		}
 		dirty = true
 	}
 	c.applyVerdicts(ctx)
 
-	next := reconcileCursor{Offset: max(cursor.Offset+examined-c.left, 0), Dirty: dirty}
+	next := cursor
+	next.Dirty = dirty
+	if examined > 0 {
+		next = reconcileCursor{Offset: max(page.first+examined-c.left, 0), LastID: items[examined-1].row.ID, Dirty: dirty}
+	}
 	outcome.total = max(total-int64(c.left), 0)
-	if examined == len(page) && (len(page) < c.r.cfg.Batch || int64(cursor.Offset+len(page)) >= total) {
+	if examined == len(items) && page.end {
 		outcome.ended, outcome.endedDirty = true, dirty
 		next = reconcileCursor{}
 	}
@@ -125,94 +138,15 @@ func (c *reconcileCycle) run(ctx context.Context) (cycleOutcome, error) {
 	return outcome, nil
 }
 
-// load reads, for a page, each T's known-transaction row and raw transaction,
-// the wallet rows of every parent its inputs spend, and the dead records of
-// parents that are pending or failed. Large blobs are dropped as soon as the
-// raw transaction is parsed, except for the sweeps a rebroadcast may need.
-func (c *reconcileCycle) load(ctx context.Context, page []*entity.Transaction) ([]*reconcileItem, map[string]*entity.Transaction, map[string]*DeadTxRecord, error) {
-	store := c.r.store
-	items := make([]*reconcileItem, 0, len(page))
-	txids := make([]string, 0, len(page))
-	for _, row := range page {
-		it := &reconcileItem{row: row}
-		if row.TxID != nil {
-			if hash, key, err := walletTxID(*row.TxID); err == nil {
-				it.hash, it.txid = hash, key
-				txids = append(txids, *row.TxID)
-			}
-		}
-		items = append(items, it)
-	}
-	known, err := store.KnownTxs(ctx, txids)
-	if err != nil {
-		return nil, nil, nil, fmt.Errorf("read known transactions: %w", err)
-	}
-	var parentIDs []string
-	seenParent := make(map[string]bool)
-	for _, it := range items {
-		if it.row.TxID != nil {
-			it.known = known[*it.row.TxID]
-		}
-		if it.known != nil && it.hash != nil && len(it.known.RawTx) > 0 {
-			if tx, err := transaction.NewTransactionFromBytes(it.known.RawTx); err == nil && tx.TxID().Equal(*it.hash) {
-				it.tx = tx
-			}
-		}
-		if !hasLabel(it.row.Labels, sweepLabel) {
-			it.row.InputBEEF = nil
-			if it.known != nil {
-				it.known.InputBEEF = nil
-			}
-		}
-		if it.tx == nil {
-			continue
-		}
-		for _, input := range it.tx.Inputs {
-			if input.SourceTXID == nil {
-				continue
-			}
-			if parent := input.SourceTXID.String(); !seenParent[parent] {
-				seenParent[parent] = true
-				parentIDs = append(parentIDs, parent)
-			}
-		}
-	}
-	parents, err := store.WalletTxs(ctx, parentIDs)
-	if err != nil {
-		return nil, nil, nil, fmt.Errorf("read wallet parents: %w", err)
-	}
-	records := make(map[string]*DeadTxRecord)
-	for txid, parent := range parents {
-		if parent.Status != wdk.TxStatusFailed && !inReconcileScope(parent.Status) {
-			continue
-		}
-		record, err := readDeadRecord(ctx, store, txid)
-		if err != nil {
-			return nil, nil, nil, fmt.Errorf("read dead-transaction record: %w", err)
-		}
-		if record != nil {
-			records[txid] = record
-		}
-	}
-	return items, parents, records, nil
-}
-
-func hasLabel(labels []string, label string) bool {
-	for _, have := range labels {
-		if have == label {
-			return true
-		}
-	}
-	return false
-}
-
 // mapInput says where one input of T comes from. A completed wallet parent's
 // output is a coin like any other, checked on chain. An output of a parent
 // is dead only when the parent failed with this reconciler's dead record, or
 // was decided dead earlier in this cycle. Any other wallet parent (pending,
-// failed without a record, unsigned, aborted) is unresolved: T waits.
-func (c *reconcileCycle) mapInput(source string, parents map[string]*entity.Transaction, records map[string]*DeadTxRecord) inputEvidence {
-	parent := parents[source]
+// failed without a record, unsigned, aborted) is unresolved: T waits. A
+// parent whose record could not be read is unresolved too, and marked so T
+// counts as an error.
+func (c *reconcileCycle) mapInput(source string, parents reconcileParents) inputEvidence {
+	parent := parents.rows[source]
 	if parent == nil {
 		return inputEvidence{kind: inputExternal}
 	}
@@ -222,7 +156,10 @@ func (c *reconcileCycle) mapInput(source string, parents map[string]*entity.Tran
 	if record, ok := c.dead[source]; ok {
 		return inputEvidence{kind: inputDeadParent, competing: record.Root, depth: record.Depth, parent: source}
 	}
-	if record := records[source]; record != nil && parent.Status == wdk.TxStatusFailed {
+	if parents.unreadable[source] {
+		return inputEvidence{kind: inputPendingParent, recordFault: true}
+	}
+	if record := parents.records[source]; record != nil && parent.Status == wdk.TxStatusFailed {
 		return inputEvidence{kind: inputDeadParent, competing: record.Root, depth: record.Depth, parent: source}
 	}
 	return inputEvidence{kind: inputPendingParent}
@@ -230,8 +167,10 @@ func (c *reconcileCycle) mapInput(source string, parents map[string]*entity.Tran
 
 // evaluate gathers T's evidence, decides its row and records the outcome. It
 // reports false, leaving T for the next cycle, when T's worst-case lookups
-// no longer fit the budget and earlier transactions already spent some.
-func (c *reconcileCycle) evaluate(ctx context.Context, it *reconcileItem, parents map[string]*entity.Transaction, records map[string]*DeadTxRecord) bool {
+// no longer fit what is left of the budget. A T whose worst case exceeds the
+// whole budget is counted too wide and left alone: never failed for it.
+func (c *reconcileCycle) evaluate(ctx context.Context, it *reconcileItem, parents reconcileParents) bool {
+	c.rowFaults = c.ev.faults
 	switch {
 	case it.row.CreatedAt.After(c.now.Add(-c.r.cfg.MinAge)):
 		c.counts.Young++
@@ -254,7 +193,7 @@ func (c *reconcileCycle) evaluate(ctx context.Context, it *reconcileItem, parent
 	}
 
 	inputs := make([]inputEvidence, len(it.tx.Inputs))
-	var external, dead, pending bool
+	var external, dead, pending, unreadable bool
 	need := 2 // the probe, and a proof fetch when a source names a block
 	counted := make(map[string]bool)
 	for i, input := range it.tx.Inputs {
@@ -262,12 +201,13 @@ func (c *reconcileCycle) evaluate(ctx context.Context, it *reconcileItem, parent
 			inputs[i] = inputEvidence{kind: inputExternal, spend: spendError}
 			continue
 		}
-		inputs[i] = c.mapInput(input.SourceTXID.String(), parents, records)
+		inputs[i] = c.mapInput(input.SourceTXID.String(), parents)
 		switch inputs[i].kind {
 		case inputDeadParent:
 			dead = true
 		case inputPendingParent:
 			pending = true
+			unreadable = unreadable || inputs[i].recordFault
 		default:
 			external = true
 			if outpoint := reconcileOutpoint(input); !c.ev.outpointCached(outpoint) && !counted[outpoint] {
@@ -276,12 +216,25 @@ func (c *reconcileCycle) evaluate(ctx context.Context, it *reconcileItem, parent
 			}
 		}
 	}
+	if unreadable {
+		// A parent's record is unreadable: T cannot be resolved, and waits.
+		c.decide(ctx, it, reconcileDecision{row: rowWaitingParent, recordFault: true})
+		return true
+	}
 	if pending && !external && !dead {
 		// Only a sighting could change the row, and both rows leave T alone.
 		c.decide(ctx, it, reconcileDecision{row: rowWaitingParent})
 		return true
 	}
-	if need > c.ev.remaining && c.ev.used > 0 {
+	if _, _, ok := sweepCoin(it); ok {
+		need++ // the coin's fresh spend check before a re-post
+	}
+	if need > c.r.cfg.Lookups {
+		c.counts.TooWide++
+		c.unsettle(it, false)
+		return true
+	}
+	if need > c.ev.remaining {
 		return false
 	}
 
@@ -318,6 +271,8 @@ func isTerminalKnownStatus(status wdk.ProvenTxReqStatus) bool {
 
 // decide records T's row: verdicts are queued for applyVerdicts, the status
 // answers of rows 2 to 4 go into the verdict cache, and the rest is counted.
+// An error row, a waiting-shallow row and a row waiting on an unreadable
+// record are unsettled for the pass.
 func (c *reconcileCycle) decide(ctx context.Context, it *reconcileItem, decision reconcileDecision) {
 	it.decision = decision
 	c.r.logger.DebugContext(ctx, "wallet reconcile decision", "txid", it.txid, "row", rowNumber(decision.row))
@@ -341,7 +296,13 @@ func (c *reconcileCycle) decide(ctx context.Context, it *reconcileItem, decision
 		c.queue(it)
 	case rowShallow:
 		c.counts.WaitingShallow++
+		c.unsettle(it, false)
 	case rowWaitingParent:
+		if decision.recordFault {
+			c.counts.Errors++
+			c.unsettle(it, false)
+			break
+		}
 		c.counts.WaitingParent++
 	case rowUnspent:
 		if c.sweep(ctx, it) {
@@ -355,12 +316,19 @@ func (c *reconcileCycle) decide(ctx context.Context, it *reconcileItem, decision
 		if decision.contradiction {
 			c.counts.Contradictions++
 		}
+		c.unsettle(it, c.ev.faults > c.rowFaults)
 	}
 }
 
 func (c *reconcileCycle) queue(it *reconcileItem) {
 	c.verdicts = append(c.verdicts, it)
 	c.queued++
+}
+
+// unsettle records T as unsettled for the pass; upstream marks an upstream
+// lookup fault as the cause.
+func (c *reconcileCycle) unsettle(it *reconcileItem, upstream bool) {
+	c.unsettled = append(c.unsettled, unsettledRow{id: it.row.ID, upstream: upstream})
 }
 
 // rowNumber is the decision table's row number, for debug logs.

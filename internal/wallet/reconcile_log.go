@@ -4,6 +4,8 @@ import (
 	"context"
 	"log/slog"
 	"sync/atomic"
+
+	"github.com/BSVanon/Anvil/internal/logquiet"
 )
 
 // The reconciler logs counts only at info level and above: no txids, amounts
@@ -16,8 +18,11 @@ import (
 
 type reconcileMarkKey struct{}
 
+// withReconcileMark marks ctx as a reconciler cycle's, and log-quiet
+// (internal/logquiet), so code outside this package that would log a txid or
+// an outpoint at info or warn logs that line at debug instead.
 func withReconcileMark(ctx context.Context) context.Context {
-	return context.WithValue(ctx, reconcileMarkKey{}, true)
+	return logquiet.With(context.WithValue(ctx, reconcileMarkKey{}, true))
 }
 
 func reconcileMarked(ctx context.Context) bool {

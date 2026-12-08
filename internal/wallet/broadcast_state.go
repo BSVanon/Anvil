@@ -119,9 +119,22 @@ func (c *walletBroadcastCoordinator) recordAccepted(txid string) {
 	c.mu.Unlock()
 }
 
-func (c *walletBroadcastCoordinator) do(txid string, post func() wdk.PostedTxID) (result wdk.PostedTxID) {
+func (c *walletBroadcastCoordinator) do(txid string, post func() wdk.PostedTxID) wdk.PostedTxID {
+	return c.run(txid, post, true)
+}
+
+// doFresh runs post even when txid's acceptance is already recorded, and
+// returns post's own answer: a recorded acceptance neither skips the walk
+// nor replaces a refusal. It still joins a post already in flight for txid,
+// and a success is recorded as do records it. Only the reconciler's daily
+// sweep re-post uses it.
+func (c *walletBroadcastCoordinator) doFresh(txid string, post func() wdk.PostedTxID) wdk.PostedTxID {
+	return c.run(txid, post, false)
+}
+
+func (c *walletBroadcastCoordinator) run(txid string, post func() wdk.PostedTxID, sticky bool) (result wdk.PostedTxID) {
 	c.mu.Lock()
-	if c.accepted.contains(txid) {
+	if sticky && c.accepted.contains(txid) {
 		c.mu.Unlock()
 		return walletAcceptedResult(txid)
 	}
@@ -138,7 +151,7 @@ func (c *walletBroadcastCoordinator) do(txid string, post func() wdk.PostedTxID)
 	defer func() {
 		c.mu.Lock()
 		if !postReturned {
-			if c.accepted.contains(txid) {
+			if sticky && c.accepted.contains(txid) {
 				result = walletAcceptedResult(txid)
 			} else {
 				result = walletAmbiguousResult(txid, "wallet broadcast did not complete")
@@ -153,7 +166,9 @@ func (c *walletBroadcastCoordinator) do(txid string, post func() wdk.PostedTxID)
 				result = walletAmbiguousResult(txid, "wallet broadcast returned success for another transaction")
 			}
 		} else if c.accepted.contains(txid) {
-			result = walletAcceptedResult(txid)
+			if sticky {
+				result = walletAcceptedResult(txid)
+			}
 		} else if result.Error == nil {
 			c.refusals.put(txid, result.Data)
 		}

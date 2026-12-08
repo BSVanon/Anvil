@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+
+	"github.com/BSVanon/Anvil/internal/logquiet"
 )
 
 // FetchRawTx retains the shared provider response cap used by every existing
@@ -59,7 +61,12 @@ func (p *Providers) fetchRawTx(ctx context.Context, txid string, maxHexBytes, ma
 			return false, nil, err
 		}
 		if verr := verifyBytes(candidate, txid); verr != nil {
-			if p.mismatch.allow(c.name) {
+			if logquiet.Quiet(ctx) {
+				// A log-quiet caller's line names the txid: debug, and no
+				// warning slot spent (internal/logquiet).
+				p.logger.DebugContext(ctx, "txsource: provider's raw tx bytes did not hash to the requested txid",
+					"provider", c.name, "txid", txid, "err", verr)
+			} else if p.mismatch.allow(c.name) {
 				p.logger.Warn("txsource: provider's raw tx bytes did not hash to the requested txid",
 					"provider", c.name, "txid", txid, "err", verr)
 			}

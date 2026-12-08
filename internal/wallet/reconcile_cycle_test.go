@@ -53,12 +53,12 @@ func TestReconcileConflictFailsTAndItsChild(t *testing.T) {
 		t.Fatalf("cache answer for a dead T = %+v, %v", detail, ok)
 	}
 	snap := h.r.Snapshot()
-	if snap.Verified || !snap.RepairActive() {
-		t.Fatalf("a pass that failed transactions is not verified: %+v", snap)
+	if snap.Settled || !snap.RepairActive() {
+		t.Fatalf("a pass that failed transactions is not settled: %+v", snap)
 	}
 	h.cycle()
-	if snap := h.r.Snapshot(); !snap.Verified || snap.Backlog != 0 || snap.RepairActive() {
-		t.Fatalf("a clean pass verifies the wallet: %+v", snap)
+	if snap := h.r.Snapshot(); !snap.Settled || snap.Backlog != 0 || snap.RepairActive() {
+		t.Fatalf("a clean pass settles the wallet: %+v", snap)
 	}
 }
 

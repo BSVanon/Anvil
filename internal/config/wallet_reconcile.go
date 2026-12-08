@@ -14,6 +14,9 @@ const (
 	DefaultWalletReconcileWorkers       = 4
 	DefaultWalletReconcileIntervalSecs  = 300
 
+	// A conflicting spend needs at least six confirmations before a pending
+	// transaction counts as dead: a shallower one can still be reorganised away.
+	minWalletReconcileConflictDepth = 6
 	maxWalletReconcileMinAgeSecs    = 30 * 24 * 3600
 	maxWalletReconcileConflictDepth = 1000
 	maxWalletReconcileBatch         = 1000
@@ -47,7 +50,7 @@ func finalizeWalletReconcile(w *WalletConfig) error {
 		max      int
 	}{
 		{"wallet.reconcile_min_age_secs", &w.ReconcileMinAgeSecs, DefaultWalletReconcileMinAgeSecs, 1, maxWalletReconcileMinAgeSecs},
-		{"wallet.reconcile_conflict_depth", &w.ReconcileConflictDepth, DefaultWalletReconcileConflictDepth, 1, maxWalletReconcileConflictDepth},
+		{"wallet.reconcile_conflict_depth", &w.ReconcileConflictDepth, DefaultWalletReconcileConflictDepth, minWalletReconcileConflictDepth, maxWalletReconcileConflictDepth},
 		{"wallet.reconcile_batch", &w.ReconcileBatch, DefaultWalletReconcileBatch, 1, maxWalletReconcileBatch},
 		{"wallet.reconcile_lookups", &w.ReconcileLookups, DefaultWalletReconcileLookups, 1, maxWalletReconcileLookups},
 		{"wallet.reconcile_verdicts", &w.ReconcileVerdicts, DefaultWalletReconcileVerdicts, 1, maxWalletReconcileVerdicts},

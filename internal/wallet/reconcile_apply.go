@@ -27,7 +27,8 @@ const (
 // applyVerdicts applies the cycle's verdicts in waves, with at most workers
 // toolbox calls at a time. A dead T whose dead parent was decided in this
 // cycle waits for the parent's failure to land; when the parent's failure
-// does not land, T is left alone and counted as an error.
+// does not land, T is left alone and counted as an error. A verdict not
+// applied is unsettled for the pass.
 func (c *reconcileCycle) applyVerdicts(ctx context.Context) {
 	var mu sync.Mutex
 	applied := make(map[string]bool)
@@ -42,6 +43,7 @@ func (c *reconcileCycle) applyVerdicts(ctx context.Context) {
 			case failed[it.after]:
 				failed[it.txid] = true
 				c.counts.Errors++
+				c.unsettle(it, false)
 			default:
 				next = append(next, it)
 			}
@@ -50,6 +52,7 @@ func (c *reconcileCycle) applyVerdicts(ctx context.Context) {
 			for _, it := range next {
 				failed[it.txid] = true
 				c.counts.Errors++
+				c.unsettle(it, false)
 			}
 			return
 		}
@@ -71,6 +74,7 @@ func (c *reconcileCycle) applyVerdicts(ctx context.Context) {
 				} else {
 					failed[it.txid] = true
 					c.counts.Errors++
+					c.unsettle(it, false)
 				}
 			}(it)
 		}
@@ -89,6 +93,9 @@ func (c *reconcileCycle) countApplied(it *reconcileItem) {
 	case rowDeadAncestor:
 		c.counts.FailedAncestry++
 		c.counts.Stranded += it.decision.stranded
+	}
+	if it.handlerPanicked {
+		c.counts.HandlerPanics++
 	}
 }
 
@@ -159,9 +166,23 @@ func (c *reconcileCycle) applyDead(ctx context.Context, it *reconcileItem) (ok b
 		return false
 	}
 	if handler := c.r.deadHandler(); handler != nil {
-		handler(ctx, it.txid, record)
+		it.handlerPanicked = c.tellDead(ctx, handler, it.txid, record)
 	}
 	return true
+}
+
+// tellDead calls the dead-transaction handler for a failure that landed. A
+// panic in the handler changes nothing about the verdict, which stands
+// applied: it is logged at debug and counted.
+func (c *reconcileCycle) tellDead(ctx context.Context, handler DeadTxHandler, txid string, record DeadTxRecord) (panicked bool) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			c.r.logger.DebugContext(ctx, "wallet reconcile dead-transaction handler panicked", "txid", txid)
+			panicked = true
+		}
+	}()
+	handler(ctx, txid, record)
+	return false
 }
 
 // landed reports whether the toolbox now holds want for txid: from the

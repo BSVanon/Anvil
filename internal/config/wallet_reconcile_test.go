@@ -50,6 +50,8 @@ func TestWalletReconcileDefaultsOverridesAndValidation(t *testing.T) {
 		"reconcile_workers = 33":          "wallet.reconcile_workers",
 		"reconcile_batch = 1001":          "wallet.reconcile_batch",
 		"reconcile_conflict_depth = 1001": "wallet.reconcile_conflict_depth",
+		"reconcile_conflict_depth = 5":    "wallet.reconcile_conflict_depth",
+		"reconcile_conflict_depth = 1":    "wallet.reconcile_conflict_depth",
 	} {
 		_, err := Load(writeTestConfig(t, t.TempDir(), "[wallet]\n"+body+"\n"))
 		if err == nil || !strings.Contains(err.Error(), key+" must be between") {

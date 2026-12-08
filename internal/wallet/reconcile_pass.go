@@ -1,0 +1,145 @@
+package wallet
+
+import (
+	"log/slog"
+	"time"
+)
+
+// A pass settles the wallet when this process ran it from its first row,
+// it failed no transaction, and every row it examined settled (see
+// ReconcileSnapshot). A row left unsettled on reconcileStuckPasses full
+// passes in a row, spanning at least reconcileStuckAge, is stuck: counted in
+// the snapshot and no longer holding the wallet unsettled.
+//
+// Three passes and six hours, because passes alone come fast on a small
+// wallet: a faulted lookup is held by the per-key backoff for up to two
+// hours, and a held lookup reads as a fault, so three passes can fall
+// within minutes of one provider hiccup. Six hours outlasts a full backoff
+// cycle and a routine provider outage. A row whose fault was upstream is
+// stuck only when its pass also got usable upstream answers, so an outage
+// never marks rows stuck. More than reconcileStuckMax stuck rows exclude
+// none: that many is a fault, not a few bad rows.
+const (
+	reconcileStuckPasses  = 3
+	reconcileStuckAge     = 6 * time.Hour
+	reconcileStuckMax     = 16
+	reconcilePassRowLimit = 4096 // unsettled rows a pass tracks; past it the pass cannot settle
+	reconcileInfoEvery    = time.Hour
+)
+
+// unsettledRow is one examined row a pass cannot count as settled, by its
+// wallet row id; upstream marks an upstream lookup fault as its cause.
+type unsettledRow struct {
+	id       uint
+	upstream bool
+}
+
+type reconcileStreak struct {
+	passes int
+	since  time.Time
+}
+
+// reconcilePass is the running pass as the loop sees it, and the rows left
+// unsettled on consecutive full passes. It is held under Reconciler.mu.
+type reconcilePass struct {
+	sinceBoot bool // the running pass began in this process
+	overflow  bool // more unsettled rows than the pass tracks
+	answers   int  // usable upstream answers in the running pass
+	rows      map[uint]bool
+	history   map[uint]reconcileStreak
+}
+
+// note folds one cycle into the running pass.
+func (p *reconcilePass) note(outcome cycleOutcome) {
+	if outcome.started {
+		p.sinceBoot, p.overflow, p.answers, p.rows = true, false, 0, make(map[uint]bool)
+	}
+	p.answers += outcome.answers
+	for _, row := range outcome.unsettled {
+		if upstream, ok := p.rows[row.id]; ok {
+			p.rows[row.id] = upstream && row.upstream
+			continue
+		}
+		if len(p.rows) >= reconcilePassRowLimit {
+			p.overflow = true
+			continue
+		}
+		if p.rows == nil {
+			p.rows = make(map[uint]bool)
+		}
+		p.rows[row.id] = row.upstream
+	}
+}
+
+// canSettle reports whether the running pass may still settle the wallet.
+func (p *reconcilePass) canSettle(dirty bool) bool {
+	return p.sinceBoot && !p.overflow && !dirty
+}
+
+// end closes the running pass: whether it settled the wallet, how many rows
+// it left unsettled, and how many of those are stuck. A pass that was not
+// full (resumed from an earlier process's cursor, or past the row limit)
+// settles nothing and breaks every row's streak.
+func (p *reconcilePass) end(now time.Time, dirty bool) (settled bool, unsettled, stuck int) {
+	full := p.sinceBoot && !p.overflow
+	unsettled = len(p.rows)
+	if p.overflow {
+		unsettled = reconcilePassRowLimit + 1
+	}
+	history := make(map[uint]reconcileStreak)
+	if full {
+		for id, upstream := range p.rows {
+			streak := p.history[id]
+			if streak.passes == 0 {
+				streak.since = now
+			}
+			streak.passes++
+			history[id] = streak
+			if streak.passes >= reconcileStuckPasses && now.Sub(streak.since) >= reconcileStuckAge && (!upstream || p.answers > 0) {
+				stuck++
+			}
+		}
+	}
+	p.history = history
+	blocking := unsettled - stuck
+	if stuck > reconcileStuckMax {
+		blocking = unsettled
+	}
+	settled = full && !dirty && blocking == 0
+	p.sinceBoot, p.overflow, p.answers, p.rows = false, false, 0, nil
+	return settled, unsettled, stuck
+}
+
+// reconcileLogged is what the last info-level cycle line said.
+type reconcileLogged struct {
+	at     time.Time
+	failed bool
+	pass   [3]int // settled, unsettled, stuck of the last pass logged
+}
+
+// cycleLevel is the level of a cycle's line: info when the cycle changed
+// the wallet (mined, failed, re-posted), when cycles start or stop failing,
+// or when a pass ends with another outcome than the last one logged; a
+// failed cycle, a pass end or a cycle with errors that changed none of that
+// is logged at info at most once an hour; anything else at debug. It is
+// called from the loop's goroutine only.
+func (r *Reconciler) cycleLevel(outcome cycleOutcome, snap ReconcileSnapshot, err error) slog.Level {
+	counts := snap.Cycle
+	now := r.now()
+	pass := r.logged.pass
+	if outcome.ended && err == nil {
+		settled := 0
+		if snap.Settled {
+			settled = 1
+		}
+		pass = [3]int{settled, snap.LastPassUnsettled, snap.Stuck}
+	}
+	info := counts.Mined+counts.FailedConflict+counts.FailedAncestry+counts.Swept > 0 ||
+		(err != nil) != r.logged.failed || pass != r.logged.pass
+	notable := err != nil || outcome.ended || counts.Errors+counts.TooWide > 0
+	if !info && !(notable && now.Sub(r.logged.at) >= reconcileInfoEvery) {
+		return slog.LevelDebug
+	}
+	r.logged = reconcileLogged{at: now, failed: err != nil, pass: pass}
+	return slog.LevelInfo
+}

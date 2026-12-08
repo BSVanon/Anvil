@@ -52,6 +52,7 @@ type reconcileStore interface {
 	WalletTxs(ctx context.Context, txids []string) (map[string]*entity.Transaction, error)
 	KnownTxs(ctx context.Context, txids []string) (map[string]*entity.KnownTx, error)
 	OldestSweep(ctx context.Context, description string) (*entity.Transaction, error)
+	NewerSweep(ctx context.Context, description string, thanID uint, youngSince time.Time) (bool, error)
 	GetKeyValue(ctx context.Context, key string) ([]byte, bool, error)
 	SetKeyValue(ctx context.Context, key string, value []byte) error
 	ProcessExternalTxStatusUpdate(ctx context.Context, ev wdk.BroadcastStatusEvent) ([]wdk.TxSynchronizedStatus, error)
@@ -115,6 +116,29 @@ func (s providerReconcileStore) OldestSweep(ctx context.Context, description str
 		return nil, err
 	}
 	return rows[0], nil
+}
+
+// NewerSweep reports whether the wallet holds a sweep with this exact
+// description created after the row thanID that is still pending, or that
+// was created at or after youngSince, whatever its status: a newer sweep of
+// the same coin, which a re-post of the older one must not race.
+func (s providerReconcileStore) NewerSweep(ctx context.Context, description string, thanID uint, youngSince time.Time) (bool, error) {
+	pending, err := s.provider.TransactionEntity().Read().Status().In(reconcileScope...).
+		Labels().ContainAny(sweepLabel).DescriptionContains().Equals(description).Paged(2, 0, false).Find(ctx)
+	if err != nil {
+		return false, err
+	}
+	for _, row := range pending {
+		if row != nil && row.ID > thanID {
+			return true, nil
+		}
+	}
+	young, err := s.provider.TransactionEntity().Read().Labels().ContainAny(sweepLabel).
+		DescriptionContains().Equals(description).Since(youngSince, entity.SinceFieldCreatedAt).Paged(1, 0, true).Find(ctx)
+	if err != nil {
+		return false, err
+	}
+	return len(young) == 1 && young[0] != nil && young[0].ID > thanID, nil
 }
 
 func (s providerReconcileStore) GetKeyValue(ctx context.Context, key string) ([]byte, bool, error) {
@@ -188,15 +212,21 @@ func (nw *NodeWallet) ReadDeadRecord(ctx context.Context, txid string) (*DeadTxR
 }
 
 // reconcileCursor is the cycle's place in the pending scope, kept in the
-// toolbox key-value table. Dirty marks a pass that failed a transaction, so
-// another full pass follows before the wallet counts as verified.
+// toolbox key-value table. LastID is the id of the last row the pass
+// examined (0: the pass has examined none); Offset is that row's scope
+// offset plus one, a hint the next cycle checks (reconcile_load.go, seek).
+// Dirty marks a pass that failed a transaction, so another full pass follows
+// before the wallet counts as settled.
 type reconcileCursor struct {
 	Offset int  `json:"offset"`
+	LastID uint `json:"last_id,omitempty"`
 	Dirty  bool `json:"dirty,omitempty"`
 }
 
 // readCursor reads the cursor. An unreadable value restarts the pass, marked
-// dirty, so the wallet is not called verified on the strength of it.
+// dirty, so the wallet is not called settled on the strength of it. A cursor
+// with an offset and no last id, an earlier release's, restarts the pass
+// from the first row, keeping its dirty mark.
 func readCursor(ctx context.Context, store reconcileStore) (reconcileCursor, error) {
 	value, ok, err := store.GetKeyValue(ctx, reconcileCursorKey)
 	if err != nil || !ok {
@@ -205,6 +235,9 @@ func readCursor(ctx context.Context, store reconcileStore) (reconcileCursor, err
 	var cursor reconcileCursor
 	if json.Unmarshal(value, &cursor) != nil || cursor.Offset < 0 {
 		return reconcileCursor{Dirty: true}, nil
+	}
+	if cursor.LastID == 0 {
+		cursor.Offset = 0
 	}
 	return cursor, nil
 }

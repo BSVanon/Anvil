@@ -20,6 +20,12 @@ type SpendChecker interface {
 	CheckDetailed(ctx context.Context, outpoint string) (spendwatch.DetailedResult, error)
 }
 
+// freshSpendChecker is a SpendChecker that can check an outpoint past its
+// own answer cache. *spendwatch.Watcher is one.
+type freshSpendChecker interface {
+	CheckDetailedFresh(ctx context.Context, outpoint string) (spendwatch.DetailedResult, error)
+}
+
 // errReconcileBudget is a lookup refused because the cycle's budget is spent.
 var errReconcileBudget = errors.New("reconcile lookup budget spent")
 
@@ -96,7 +102,9 @@ type conflictFacts struct {
 // reconcileEvidence gathers chain evidence for one cycle: it spends the
 // cycle's lookup budget, paces lookups, keeps the per-cycle outpoint and
 // conflict-depth caches, and honours the per-key backoff. It is used from
-// the cycle's goroutine only.
+// the cycle's goroutine only. faults counts the lookups that gave no usable
+// answer (held, budget-refused and cached faults included), and answers the
+// usable ones, so a row's error can be traced to an upstream fault.
 type reconcileEvidence struct {
 	services  *AnvilServices
 	spends    SpendChecker
@@ -105,6 +113,8 @@ type reconcileEvidence struct {
 	pace      time.Duration
 	remaining int
 	used      int
+	faults    int
+	answers   int
 	last      time.Time
 	outpoints map[string]outpointFacts
 	conflicts map[string]conflictFacts
@@ -153,29 +163,35 @@ func (e *reconcileEvidence) probe(ctx context.Context, hash *chainhash.Hash, key
 	holdKey := "probe:" + key
 	source := e.services.evidenceSource()
 	if source == nil || e.backoff.held(holdKey) || e.lookup(ctx) != nil {
+		e.faults++
 		return nil, seenUnclear, true
 	}
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			e.backoff.fail(holdKey)
+			e.faults++
 			proof, seen, fault = nil, seenUnclear, true
 		}
 	}()
 	answers := source.ProbeTxSources(ctx, key)
 	if namesBlock(answers) {
 		if e.lookup(ctx) != nil {
+			e.faults++
 			return nil, seenUnclear, true
 		}
 		if proof, err := e.services.fetchedPath(ctx, source, hash, key); err == nil {
 			e.backoff.clear(holdKey)
+			e.answers++
 			return proof, seenYes, false
 		}
 	}
 	seen = combineSeen(answers)
 	if seen == seenUnclear || seen == seenMinedUnproven {
 		e.backoff.fail(holdKey)
+		e.faults++
 	} else {
 		e.backoff.clear(holdKey)
+		e.answers++
 	}
 	return nil, seen, false
 }
@@ -200,9 +216,11 @@ func (e *reconcileEvidence) checkSpend(ctx context.Context, outpoint string) out
 	case err != nil:
 	case result.Status == spendwatch.StatusUnspent:
 		e.backoff.clear(holdKey)
+		e.answers++
 		return outpointFacts{unspent: true}
 	case result.Status == spendwatch.StatusSpent && result.SpentBy != nil && result.SpentBy.TxID != "":
 		e.backoff.clear(holdKey)
+		e.answers++
 		return outpointFacts{spentBy: strings.ToLower(result.SpentBy.TxID), confirmed: result.SpentBy.Confirmed}
 	}
 	e.backoff.fail(holdKey)
@@ -216,6 +234,7 @@ func (e *reconcileEvidence) classifyExternal(ctx context.Context, outpoint, self
 	facts := e.spend(ctx, outpoint)
 	switch {
 	case facts.fault:
+		e.faults++
 		return inputEvidence{spend: spendError}
 	case facts.unspent:
 		return inputEvidence{spend: spendUnspent}
@@ -227,6 +246,7 @@ func (e *reconcileEvidence) classifyExternal(ctx context.Context, outpoint, self
 	conflict := e.conflictDepth(ctx, facts.spentBy)
 	switch {
 	case conflict.fault:
+		e.faults++
 		return inputEvidence{spend: spendError}
 	case conflict.depth >= e.depth:
 		return inputEvidence{spend: spendConflict, competing: facts.spentBy, depth: conflict.depth}
@@ -266,6 +286,25 @@ func (e *reconcileEvidence) provenDepth(ctx context.Context, txid string) confli
 			return conflictFacts{fault: true}
 		}
 		e.backoff.clear(holdKey)
+		e.answers++
 	}
 	return conflictFacts{depth: e.services.depthAt(proof.BlockHeader.Height)}
+}
+
+// freshUnspent checks outpoint once more right before a re-post, past the
+// cycle's outpoint cache and the checker's own answer cache: true only for a
+// fresh verified-unspent answer. It takes one unit of the budget. A checker
+// without a fresh check, a spent budget, or any other answer is false: no
+// re-post.
+func (e *reconcileEvidence) freshUnspent(ctx context.Context, outpoint string) bool {
+	fresh, ok := e.spends.(freshSpendChecker)
+	if !ok || e.lookup(ctx) != nil {
+		return false
+	}
+	result, err := fresh.CheckDetailedFresh(ctx, outpoint)
+	if err != nil || result.Status != spendwatch.StatusUnspent {
+		return false
+	}
+	e.answers++
+	return true
 }

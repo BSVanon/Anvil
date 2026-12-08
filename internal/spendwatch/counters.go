@@ -1,9 +1,12 @@
 package spendwatch
 
 import (
+	"context"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/BSVanon/Anvil/internal/logquiet"
 )
 
 // unverifiableWarnEvery bounds how often a provider's unverifiable claimed
@@ -62,12 +65,18 @@ func (w *Watcher) StatusCounters() map[string]int64 {
 
 // noteUnverifiable counts provider's claimed spend that did not verify and
 // logs a warning naming the provider, at most once per provider per
-// unverifiableWarnEvery.
-func (w *Watcher) noteUnverifiable(provider, outpoint, spender string, err error) {
+// unverifiableWarnEvery. For a log-quiet ctx (internal/logquiet) the line,
+// which names the outpoint, is logged at debug and spends no warning slot.
+func (w *Watcher) noteUnverifiable(ctx context.Context, provider, outpoint, spender string, err error) {
 	c := w.counters
 	c.unverifiable.Add(1)
 	if n := c.byProvider[provider]; n != nil {
 		n.Add(1)
+	}
+	if logquiet.Quiet(ctx) {
+		w.logger.DebugContext(ctx, "spend watch: a provider's claimed spend did not verify, so it counts as no answer from that provider",
+			"provider", provider, "outpoint", outpoint, "claimed_spender", spender, "error", err)
+		return
 	}
 	now := time.Now()
 	c.warnMu.Lock()

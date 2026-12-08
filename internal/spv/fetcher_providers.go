@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/logquiet"
 	"github.com/BSVanon/Anvil/internal/txsource"
 	"github.com/bsv-blockchain/go-sdk/chainhash"
 	"github.com/bsv-blockchain/go-sdk/transaction"
@@ -120,8 +121,14 @@ func (f *ProofFetcher) fetchRawTx(ctx context.Context, txid string) (string, err
 		if err == nil {
 			return hex.EncodeToString(raw), nil
 		}
-		if errors.Is(err, txsource.ErrMismatch) && f.logger != nil && f.folderWarn.allow(txid) {
-			f.logger.Warn("spv: local tx folder bytes did not hash to requested txid", "source", "tx_folder", "txid", txid, "err", err)
+		if errors.Is(err, txsource.ErrMismatch) && f.logger != nil {
+			// A log-quiet caller's line names the txid, so it goes to debug
+			// and spends no warning slot (internal/logquiet).
+			if logquiet.Quiet(ctx) {
+				f.logger.DebugContext(ctx, "spv: local tx folder bytes did not hash to requested txid", "source", "tx_folder", "txid", txid, "err", err)
+			} else if f.folderWarn.allow(txid) {
+				f.logger.Warn("spv: local tx folder bytes did not hash to requested txid", "source", "tx_folder", "txid", txid, "err", err)
+			}
 		}
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)

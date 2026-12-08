@@ -136,6 +136,12 @@ func (b *Broadcaster) BroadcastRaw(raw []byte) (*BroadcastResult, error) {
 	return result, nil
 }
 
+// ARCConfigured reports whether this broadcaster has an ARC client, so a
+// submit can reach the network at all.
+func (b *Broadcaster) ARCConfigured() bool {
+	return b != nil && b.arc != nil
+}
+
 // BroadcastToARC submits a transaction to ARC for miner acceptance.
 // Returns the ARC response including any merkle proof.
 func (b *Broadcaster) BroadcastToARC(raw []byte) (*BroadcastResult, error) {

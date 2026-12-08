@@ -187,6 +187,8 @@ type inputEvidence struct {
 	// walletCoin marks an external input that is an output of a completed
 	// wallet tx: if T dies and the coin is verified unspent, it is stranded.
 	walletCoin bool
+	// recordFault marks a pending parent whose dead record is unreadable.
+	recordFault bool
 }
 
 // txEvidence is everything the reconciler learned about T.
@@ -206,6 +208,7 @@ type reconcileDecision struct {
 	depth         int
 	parent        string
 	stranded      int
+	recordFault   bool // row 8 because a parent's dead record is unreadable: an error
 }
 
 // decideReconcile maps T's evidence to its row. The first rule that holds

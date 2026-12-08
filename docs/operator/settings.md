@@ -405,14 +405,56 @@ the next cycle. Its log line carries counts only. Every key needs a node wallet;
 without one they do nothing. `0` means the default; a negative value, or one out
 of range, fails configuration validation.
 
+Pacing. A cycle reads at most `wallet.reconcile_batch` pending transactions and
+makes at most `wallet.reconcile_lookups` upstream calls, at least one second
+apart. The calls are status probes, proof fetches and spend checks against the
+public chain services the node is configured with (its ARC broadcaster, block
+explorers and proof providers), so they carry the txids and outpoints of the
+wallet's pending transactions to those services. Until the wallet is settled,
+the next cycle starts two seconds after the last one ends; once it is settled,
+or a pass ends with transactions left unsettled, the next cycle waits for
+`wallet.reconcile_interval_secs` or a new block. After a failed cycle the wait
+starts at 30 seconds and grows to
+at most 30 minutes. On a large wallet with many damaged pending transactions,
+the first pass can therefore take hours; how long depends on the number of
+pending transactions and on how fast the services answer.
+
+Settled. The wallet counts as settled once a pass that started at the first
+pending transaction ends having failed no transaction, with every transaction
+it examined settled: too young, already final, mined, seen by a source, spent
+by itself, waiting on a pending wallet parent, or with every input verified
+unspent. A lookup fault, an unreadable stored transaction, a transaction too
+wide for `wallet.reconcile_lookups`, a shallow conflict or a status change not
+applied keeps it unsettled, so an outage over a whole pass never settles the
+wallet. The first pass after a restart resumes where the last process stopped
+and is followed by a full one; a pass that leaves more than 4096 transactions
+unsettled settles nothing. A transaction left unsettled on three full passes
+in a row, spanning at least six hours, is counted as stuck and no longer keeps
+the wallet unsettled, unless more than 16 are stuck; an upstream fault counts
+toward stuck only in a pass that got some answers from upstream, so an outage
+marks nothing stuck. A stuck transaction is still examined on every pass, and
+being stuck never fails it.
+
+Re-post. A pending transaction whose inputs are all verified unspent and that
+no source has seen is left alone, with one exception: the scanner's sweep of a
+coin received at the node's funding address. For each such coin still unspent,
+the oldest of its pending sweeps is posted to the network again, as stored:
+nothing is created or signed. Each coin is re-posted at most once a day. Right
+before the post the coin is checked again, past every cache, and must still be
+unspent; the post is skipped while the wallet holds a newer sweep of the same
+coin that is pending or younger than `wallet.reconcile_min_age_secs`. The post
+always goes to the network, even when this process already sent the
+transaction, and the day is recorded only once the network has answered. It
+needs the ARC broadcaster: with `[arc] enabled = false` nothing is re-posted.
+
 | Key | Default | Applies | Notes |
 |---|---|---|---|
 | `wallet.reconcile` | `true` | restart | A boolean. Off, the reconciler does not run: the wallet's pending transactions are neither proven nor failed by it. |
 | `wallet.reconcile_min_age_secs` | `3600` | restart | Seconds a pending transaction must have existed before the reconciler examines it. From `1` to `2592000`. |
-| `wallet.reconcile_conflict_depth` | `6` | restart | The confirmations a conflicting spend of an input needs before the transaction counts as dead. A conflict shallower than this waits. From `1` to `1000`. |
+| `wallet.reconcile_conflict_depth` | `6` | restart | The confirmations a conflicting spend of an input needs before the transaction counts as dead. A conflict shallower than this waits. From `6` to `1000`. |
 | `wallet.reconcile_batch` | `100` | restart | Pending transactions read per cycle. From `1` to `1000`. |
-| `wallet.reconcile_lookups` | `50` | restart | Upstream evidence calls per cycle (status probes, proof fetches, spend checks and rebroadcasts), paced one a second. From `1` to `1000`. |
-| `wallet.reconcile_verdicts` | `200` | restart | Wallet status changes per cycle. From `1` to `10000`. |
+| `wallet.reconcile_lookups` | `50` | restart | Upstream evidence calls per cycle (status probes, proof fetches and spend checks, including the check of a coin right before its sweep is re-posted), at least one second apart. From `1` to `1000`. |
+| `wallet.reconcile_verdicts` | `200` | restart | Wallet status changes and sweep re-posts per cycle. From `1` to `10000`. |
 | `wallet.reconcile_workers` | `4` | restart | Wallet status changes applied in parallel. From `1` to `32`. |
 | `wallet.reconcile_interval_secs` | `300` | restart | Seconds between cycles; a new block also starts one. From `60` to `86400`. |
 

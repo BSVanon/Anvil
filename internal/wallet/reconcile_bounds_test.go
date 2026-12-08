@@ -13,9 +13,10 @@ import (
 )
 
 // TestReconcileHundredThousandPendingIsBounded is T-1.10: over 100,000
-// pending transactions, every cycle reads at most one batch, asks the
-// upstream at most the lookup budget, and holds at most one batch of rows;
-// a full pass ends and verifies the wallet.
+// pending transactions, every cycle reads at most one batch (plus the one row
+// before the cursor that confirms its place), asks the upstream at most the
+// lookup budget, and holds at most one batch of rows; a full pass ends and
+// settles the wallet.
 func TestReconcileHundredThousandPendingIsBounded(t *testing.T) {
 	if testing.Short() {
 		t.Skip("100k synthetic pass")
@@ -48,7 +49,7 @@ func TestReconcileHundredThousandPendingIsBounded(t *testing.T) {
 			t.Fatalf("the pass did not end after %d cycles", cycles)
 		}
 	}
-	if h.store.maxPage > batch || h.store.maxReturned > batch || h.store.maxKnownIDs > batch || h.store.maxWalletIDs > batch {
+	if h.store.maxPage > batch+1 || h.store.maxReturned > batch+1 || h.store.maxKnownIDs > batch || h.store.maxWalletIDs > batch {
 		t.Fatalf("a read exceeded the batch: page=%d returned=%d known=%d wallet=%d",
 			h.store.maxPage, h.store.maxReturned, h.store.maxKnownIDs, h.store.maxWalletIDs)
 	}
@@ -56,7 +57,7 @@ func TestReconcileHundredThousandPendingIsBounded(t *testing.T) {
 		t.Fatalf("cycles=%d page reads=%d, want %d", cycles, h.store.pageCalls, total/batch)
 	}
 	snap := h.r.Snapshot()
-	if !snap.Verified || snap.Backlog != 0 || snap.Totals.WaitingParent != total-total/1000 || snap.Totals.Unknown != total/1000 {
+	if !snap.Settled || snap.Backlog != 0 || snap.Totals.WaitingParent != total-total/1000 || snap.Totals.Unknown != total/1000 {
 		t.Fatalf("snapshot %+v", snap)
 	}
 }
@@ -90,13 +91,13 @@ func TestReconcileCrashBetweenRecordAndFailureResumes(t *testing.T) {
 
 	h.store.update = nil
 	h.reopen(cfg)
-	for i := 0; i < 10 && !h.r.Snapshot().Verified; i++ {
+	for i := 0; i < 10 && !h.r.Snapshot().Settled; i++ {
 		h.cycle()
-		if i == 0 && h.r.Snapshot().Verified {
-			t.Fatal("the pass resumed dirty must not verify the wallet")
+		if i == 0 && h.r.Snapshot().Settled {
+			t.Fatal("the pass resumed dirty must not settle the wallet")
 		}
 	}
-	if !h.r.Snapshot().Verified || h.store.status(T) != wdk.TxStatusFailed {
+	if !h.r.Snapshot().Settled || h.store.status(T) != wdk.TxStatusFailed {
 		t.Fatalf("snapshot %+v; status=%s", h.r.Snapshot(), h.store.status(T))
 	}
 	if attempts := h.store.eventsFor(T, reconcileStatusDoubleSpend); attempts != 2 {
@@ -131,7 +132,7 @@ func TestReconcileCursorWriteFailureRepeatsHarmlessly(t *testing.T) {
 	for i := 0; i < 3; i++ {
 		h.cycle()
 	}
-	if !h.r.Snapshot().Verified || h.store.eventsFor(T, reconcileStatusDoubleSpend) != 1 {
+	if !h.r.Snapshot().Settled || h.store.eventsFor(T, reconcileStatusDoubleSpend) != 1 {
 		t.Fatalf("snapshot %+v; attempts=%d", h.r.Snapshot(), h.store.eventsFor(T, reconcileStatusDoubleSpend))
 	}
 }
@@ -264,7 +265,7 @@ func TestReconcileUnreadableCursorRestartsDirty(t *testing.T) {
 // backlog and marks the repair active.
 func TestReconcileFailedCycleKeepsBacklog(t *testing.T) {
 	h := newReconcileHarness(t, ReconcileConfig{})
-	h.r.publish(cycleOutcome{remaining: 7, total: 7}, nil)
+	h.r.publish(cycleOutcome{started: true, remaining: 7, total: 7}, nil)
 	snap := h.r.publish(cycleOutcome{}, errors.New("storage fault"))
 	if snap.Backlog != 7 || !snap.LastCycleFailed || !snap.RepairActive() {
 		t.Fatalf("snapshot %+v", snap)

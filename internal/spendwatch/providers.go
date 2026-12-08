@@ -239,7 +239,7 @@ func (w *Watcher) ask(ctx context.Context, i int, outpoint, txid string, vout ui
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return reply{}, ctxErr
 		}
-		w.noteUnverifiable(name, outpoint, spender, err)
+		w.noteUnverifiable(ctx, name, outpoint, spender, err)
 		return reply{claimedSpend: true, err: fmt.Errorf("%s's claimed spend %s did not verify: %w", name, spender, err)}, nil
 	}
 	return reply{ans: answer{spent: true, txid: spender, vin: vin, confirmed: confirmed, provider: name}, usable: true, claimedSpend: true}, nil

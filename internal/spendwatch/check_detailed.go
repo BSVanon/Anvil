@@ -5,7 +5,9 @@ import (
 	"errors"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/logquiet"
 	"github.com/bsv-blockchain/go-sdk/transaction"
+	"golang.org/x/sync/singleflight"
 )
 
 const (
@@ -100,8 +102,12 @@ func (w *Watcher) CheckDetailed(ctx context.Context, outpoint string) (DetailedR
 		return detailedAnswer(c.ans, true), nil
 	}
 
-	result := w.flight.DoChan(key, func() (interface{}, error) {
-		sharedCtx, cancel := context.WithTimeout(context.Background(), sharedDetailedCheckTimeout)
+	// The shared walk outlives any one caller, so it runs detached, with the
+	// callers' log-quiet mark (internal/logquiet): quiet callers and others
+	// never share a walk, so neither's lines take the other's level.
+	sharedBase := logquiet.Detached(ctx)
+	result := w.flight.DoChan(flightKey(ctx, key), func() (interface{}, error) {
+		sharedCtx, cancel := context.WithTimeout(sharedBase, sharedDetailedCheckTimeout)
 		defer cancel()
 		if c, hit, err := w.cached(sharedCtx, key); err != nil {
 			return nil, err
@@ -110,6 +116,41 @@ func (w *Watcher) CheckDetailed(ctx context.Context, outpoint string) (DetailedR
 		}
 		return w.checkDetailed(sharedCtx, key, txid, vout)
 	})
+	return awaitDetailed(ctx, result)
+}
+
+// CheckDetailedFresh is CheckDetailed without the answer cache: it always
+// walks the providers, so its answer is no older than the call. Concurrent
+// fresh checks for one outpoint share one walk; a fresh check never joins a
+// CheckDetailed walk, which may answer from the cache. Its answer is cached
+// for CheckDetailed like any other.
+func (w *Watcher) CheckDetailedFresh(ctx context.Context, outpoint string) (DetailedResult, error) {
+	key, txid, vout, ok := normalize(outpoint)
+	if !ok {
+		return DetailedResult{}, errors.New("invalid outpoint")
+	}
+	if err := ctx.Err(); err != nil {
+		return unknownResult(ReasonTimeout), nil
+	}
+	sharedBase := logquiet.Detached(ctx)
+	result := w.flight.DoChan("fresh:"+flightKey(ctx, key), func() (interface{}, error) {
+		sharedCtx, cancel := context.WithTimeout(sharedBase, sharedDetailedCheckTimeout)
+		defer cancel()
+		return w.checkDetailed(sharedCtx, key, txid, vout)
+	})
+	return awaitDetailed(ctx, result)
+}
+
+// flightKey is the singleflight key for outpoint key: log-quiet callers
+// share walks only with each other.
+func flightKey(ctx context.Context, key string) string {
+	if logquiet.Quiet(ctx) {
+		return "quiet:" + key
+	}
+	return key
+}
+
+func awaitDetailed(ctx context.Context, result <-chan singleflight.Result) (DetailedResult, error) {
 	select {
 	case <-ctx.Done():
 		return unknownResult(ReasonTimeout), nil

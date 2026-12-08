@@ -8,6 +8,7 @@ import (
 	"runtime/debug"
 	"strings"
 
+	"github.com/BSVanon/Anvil/internal/logquiet"
 	"github.com/BSVanon/Anvil/internal/ordtrack"
 	"github.com/BSVanon/Anvil/internal/spendwatch"
 	"github.com/BSVanon/Anvil/internal/spv"
@@ -136,7 +137,7 @@ func (s *trackSource) lookup(ctx context.Context, txid string) (*transaction.Tra
 	if !st.Mined {
 		return nil, ordtrack.Status{Known: knownUnmined}, !knownUnmined, nil
 	}
-	beef, err := s.fetchBEEF(txid)
+	beef, err := s.fetchBEEF(ctx, txid)
 	if err != nil {
 		return nil, ordtrack.Status{Known: true}, true, nil
 	}
@@ -179,18 +180,37 @@ func (s *trackSource) txStatus(ctx context.Context, txid string) (*spv.TxStatusR
 // calling lookup (the version tracker's, or a certificate spend check)
 // keeps running and the txid is checked again later, like any other failed
 // fetch.
-func (s *trackSource) fetchBEEF(txid string) (beef []byte, err error) {
+//
+// For a log-quiet ctx (internal/logquiet: a wallet reconcile check) the
+// fetcher's quiet fetch is used when it has one: the same fetch, with no
+// deadline taken from ctx, whose success line is not logged at info. The
+// panic line then names no txid.
+func (s *trackSource) fetchBEEF(ctx context.Context, txid string) (beef []byte, err error) {
+	quiet := logquiet.Quiet(ctx)
 	defer func() {
 		if p := recover(); p != nil {
 			logger := s.logger
 			if logger == nil {
 				logger = slog.Default()
 			}
-			logger.Error("fetching a transaction's proof panicked; treating it as not yet proven",
-				"txid", txid, "panic", p, "stack", string(debug.Stack()))
+			if quiet {
+				logger.Error("fetching a transaction's proof panicked; treating it as not yet proven",
+					"panic", p, "stack", string(debug.Stack()))
+			} else {
+				logger.Error("fetching a transaction's proof panicked; treating it as not yet proven",
+					"txid", txid, "panic", p, "stack", string(debug.Stack()))
+			}
 			beef, err = nil, fmt.Errorf("fetch BEEF panicked: %v", p)
 		}
 	}()
+	if quiet {
+		if f, ok := s.fetcher.(interface {
+			FetchBEEFQuiet(context.Context, string) ([]byte, string, error)
+		}); ok {
+			beef, _, err = f.FetchBEEFQuiet(logquiet.Detached(ctx), txid)
+			return beef, err
+		}
+	}
 	beef, _, err = s.fetcher.FetchBEEF(txid)
 	return beef, err
 }
