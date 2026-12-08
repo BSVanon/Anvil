@@ -1,0 +1,218 @@
+package wallet
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/bsv-blockchain/go-wallet-toolbox/pkg/entity"
+	"github.com/bsv-blockchain/go-wallet-toolbox/pkg/storage"
+	"github.com/bsv-blockchain/go-wallet-toolbox/pkg/wdk"
+)
+
+// reconcileScope is the wallet transactions the reconciler examines: sent and
+// waiting to be sent. unsigned and nosend actions belong to abandoned.go.
+//
+// The toolbox's ListTransactions is not used for this: its status filter is
+// read as known-transaction statuses, and it reads every matching row in one
+// call. These reads go through the toolbox's own read API, in bounded pages.
+var reconcileScope = []wdk.TxStatus{
+	wdk.TxStatusUnproven, wdk.TxStatusSending, wdk.TxStatusUnprocessed,
+	wdk.TxStatusNonFinal, wdk.TxStatusUnfail,
+}
+
+func inReconcileScope(status wdk.TxStatus) bool {
+	for _, s := range reconcileScope {
+		if s == status {
+			return true
+		}
+	}
+	return false
+}
+
+// reconcileReadChunk bounds every IN list the reconciler reads with.
+const reconcileReadChunk = 100
+
+// Keys the reconciler keeps in the toolbox's key-value table.
+const (
+	reconcileKeyPrefix   = "anvil.wallet.reconcile."
+	reconcileCursorKey   = reconcileKeyPrefix + "cursor"
+	reconcileDeadPrefix  = reconcileKeyPrefix + "dead."
+	reconcileSweepPrefix = reconcileKeyPrefix + "sweep."
+)
+
+// reconcileStore is the toolbox storage as the reconciler uses it: reads
+// through the toolbox's read API, its key-value table, and its external
+// status update. Nothing else in the storage is written.
+type reconcileStore interface {
+	PendingPage(ctx context.Context, offset, limit int) ([]*entity.Transaction, error)
+	PendingCount(ctx context.Context) (int64, error)
+	WalletTxs(ctx context.Context, txids []string) (map[string]*entity.Transaction, error)
+	KnownTxs(ctx context.Context, txids []string) (map[string]*entity.KnownTx, error)
+	OldestSweep(ctx context.Context, description string) (*entity.Transaction, error)
+	GetKeyValue(ctx context.Context, key string) ([]byte, bool, error)
+	SetKeyValue(ctx context.Context, key string, value []byte) error
+	ProcessExternalTxStatusUpdate(ctx context.Context, ev wdk.BroadcastStatusEvent) ([]wdk.TxSynchronizedStatus, error)
+}
+
+// providerReconcileStore is reconcileStore over the toolbox storage provider.
+type providerReconcileStore struct{ provider *storage.Provider }
+
+func (s providerReconcileStore) PendingPage(ctx context.Context, offset, limit int) ([]*entity.Transaction, error) {
+	return s.provider.TransactionEntity().Read().Status().In(reconcileScope...).Paged(limit, offset, false).Find(ctx)
+}
+
+func (s providerReconcileStore) PendingCount(ctx context.Context) (int64, error) {
+	return s.provider.TransactionEntity().Read().Status().In(reconcileScope...).Count(ctx)
+}
+
+// WalletTxs reads the wallet's own transaction rows for txids, in chunks.
+func (s providerReconcileStore) WalletTxs(ctx context.Context, txids []string) (map[string]*entity.Transaction, error) {
+	found := make(map[string]*entity.Transaction, len(txids))
+	for start := 0; start < len(txids); start += reconcileReadChunk {
+		chunk := txids[start:min(start+reconcileReadChunk, len(txids))]
+		rows, err := s.provider.TransactionEntity().Read().TxID().In(chunk...).Find(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for _, row := range rows {
+			if row != nil && row.TxID != nil {
+				if have, ok := found[*row.TxID]; !ok || row.ID < have.ID {
+					found[*row.TxID] = row
+				}
+			}
+		}
+	}
+	return found, nil
+}
+
+// KnownTxs reads the toolbox's known-transaction rows for txids, in chunks.
+func (s providerReconcileStore) KnownTxs(ctx context.Context, txids []string) (map[string]*entity.KnownTx, error) {
+	found := make(map[string]*entity.KnownTx, len(txids))
+	for start := 0; start < len(txids); start += reconcileReadChunk {
+		chunk := txids[start:min(start+reconcileReadChunk, len(txids))]
+		rows, err := s.provider.KnownTxEntity().Read().TxIDs(chunk...).Find(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for _, row := range rows {
+			if row != nil {
+				found[row.TxID] = row
+			}
+		}
+	}
+	return found, nil
+}
+
+// OldestSweep is the pending identity-coin sweep with this exact description
+// created first, or nil.
+func (s providerReconcileStore) OldestSweep(ctx context.Context, description string) (*entity.Transaction, error) {
+	rows, err := s.provider.TransactionEntity().Read().Status().In(reconcileScope...).
+		Labels().ContainAny(sweepLabel).DescriptionContains().Equals(description).Paged(1, 0, false).Find(ctx)
+	if err != nil || len(rows) == 0 {
+		return nil, err
+	}
+	return rows[0], nil
+}
+
+func (s providerReconcileStore) GetKeyValue(ctx context.Context, key string) ([]byte, bool, error) {
+	return s.provider.GetKeyValue(ctx, key)
+}
+
+func (s providerReconcileStore) SetKeyValue(ctx context.Context, key string, value []byte) error {
+	return s.provider.SetKeyValue(ctx, key, value)
+}
+
+func (s providerReconcileStore) ProcessExternalTxStatusUpdate(ctx context.Context, ev wdk.BroadcastStatusEvent) ([]wdk.TxSynchronizedStatus, error) {
+	return s.provider.ProcessExternalTxStatusUpdate(ctx, ev)
+}
+
+// DeadTxRecord is the reconciler's persisted proof that a wallet transaction
+// can never be mined. It is written before the toolbox is told to fail the
+// transaction, so a crash between the two repeats harmlessly.
+//
+// Root is the conflicting transaction mined at Depth confirmations (when the
+// record was written) that spends one of the dead transaction's inputs, or of
+// an ancestor's. Ancestor names the dead wallet parent for a dead-ancestor
+// verdict; it is empty for a direct conflict.
+type DeadTxRecord struct {
+	Root     string    `json:"root"`
+	Depth    int       `json:"depth"`
+	Ancestor string    `json:"ancestor,omitempty"`
+	At       time.Time `json:"at"`
+}
+
+// DeadTxHandler is told of every transaction the reconciler failed as dead,
+// after the toolbox applied the failure. The failure keeps T's inputs
+// claimed and leaves T's outputs as they are; the handler is where a later
+// step releases them from funding. It is called from the verdict workers,
+// so several calls may run at once.
+type DeadTxHandler func(ctx context.Context, txid string, record DeadTxRecord)
+
+func readDeadRecord(ctx context.Context, store reconcileStore, txid string) (*DeadTxRecord, error) {
+	value, ok, err := store.GetKeyValue(ctx, reconcileDeadPrefix+txid)
+	if err != nil || !ok {
+		return nil, err
+	}
+	var record DeadTxRecord
+	if err := json.Unmarshal(value, &record); err != nil {
+		return nil, fmt.Errorf("unreadable dead-transaction record: %w", err)
+	}
+	if record.Root == "" {
+		return nil, errors.New("dead-transaction record names no conflict")
+	}
+	return &record, nil
+}
+
+func writeDeadRecord(ctx context.Context, store reconcileStore, txid string, record DeadTxRecord) error {
+	value, err := json.Marshal(record)
+	if err != nil {
+		return err
+	}
+	return store.SetKeyValue(ctx, reconcileDeadPrefix+txid, value)
+}
+
+// ReadDeadRecord returns the reconciler's dead-transaction record for txid,
+// or nil when it holds none.
+func (nw *NodeWallet) ReadDeadRecord(ctx context.Context, txid string) (*DeadTxRecord, error) {
+	if nw == nil || nw.provider == nil {
+		return nil, errors.New("no wallet storage")
+	}
+	_, key, err := walletTxID(txid)
+	if err != nil {
+		return nil, err
+	}
+	return readDeadRecord(ctx, providerReconcileStore{provider: nw.provider}, key)
+}
+
+// reconcileCursor is the cycle's place in the pending scope, kept in the
+// toolbox key-value table. Dirty marks a pass that failed a transaction, so
+// another full pass follows before the wallet counts as verified.
+type reconcileCursor struct {
+	Offset int  `json:"offset"`
+	Dirty  bool `json:"dirty,omitempty"`
+}
+
+// readCursor reads the cursor. An unreadable value restarts the pass, marked
+// dirty, so the wallet is not called verified on the strength of it.
+func readCursor(ctx context.Context, store reconcileStore) (reconcileCursor, error) {
+	value, ok, err := store.GetKeyValue(ctx, reconcileCursorKey)
+	if err != nil || !ok {
+		return reconcileCursor{}, err
+	}
+	var cursor reconcileCursor
+	if json.Unmarshal(value, &cursor) != nil || cursor.Offset < 0 {
+		return reconcileCursor{Dirty: true}, nil
+	}
+	return cursor, nil
+}
+
+func writeCursor(ctx context.Context, store reconcileStore, cursor reconcileCursor) error {
+	value, err := json.Marshal(cursor)
+	if err != nil {
+		return err
+	}
+	return store.SetKeyValue(ctx, reconcileCursorKey, value)
+}

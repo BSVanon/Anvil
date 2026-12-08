@@ -53,8 +53,9 @@ type NodeWallet struct {
 	retryStop context.CancelFunc
 	retryDone chan struct{}
 	closeOnce sync.Once
-	pots      *potsLock // every pot change: gate insertions, scanner, Withdraw (pots_lock.go)
-	scanHooks scanHooks // work registered to run after each scan pass (scan_hooks.go)
+	pots      *potsLock      // every pot change: gate insertions, scanner, Withdraw (pots_lock.go)
+	scanHooks scanHooks      // work registered to run after each scan pass (scan_hooks.go)
+	reconcile *nodeReconcile // the wallet reconciler (reconcile_wallet.go)
 
 	invoiceDB *leveldb.DB // persistent invoice storage
 	invoiceMu sync.RWMutex
@@ -82,7 +83,11 @@ func New(
 	if arcClient == nil {
 		logger.Warn("node wallet has no transaction broadcaster configured; sends will remain waiting until one is configured")
 	}
-	services := NewAnvilServices(headerStore, proofStore, broadcaster, logger)
+	// The services and the toolbox storage log through a handler that counts
+	// the reconciler's per-transaction lines instead of passing them on at
+	// info level (reconcile_log.go); every other line passes unchanged.
+	reconcile := newNodeReconcile()
+	services := NewAnvilServices(headerStore, proofStore, broadcaster, newReconcileLogger(logger, reconcile.lines))
 
 	walletDB := dataDir + "/wallet.db"
 	needsInitialization, err := walletDatabaseNeedsInitialization(walletDB)
@@ -90,7 +95,9 @@ func New(
 		return nil, fmt.Errorf("inspect wallet storage: %w", err)
 	}
 	// The toolbox storage provider over SQLite (options in abandoned.go).
-	storageProvider, err := storage.NewGORMProvider(defs.NetworkMainnet, services, walletStorageOptions(walletDB, services)...)
+	storageOptions := append(walletStorageOptions(walletDB, services),
+		storage.WithLogger(newReconcileLogger(slog.Default(), reconcile.lines)))
+	storageProvider, err := storage.NewGORMProvider(defs.NetworkMainnet, services, storageOptions...)
 	if err != nil {
 		return nil, fmt.Errorf("create wallet storage: %w", err)
 	}
@@ -167,6 +174,7 @@ func New(
 		invoiceDB:      invoiceDB,
 		nextID:         maxID,
 		paymentScripts: paymentScripts,
+		reconcile:      reconcile,
 	}
 	nodeWallet.abortAbandonedActions() // once, before the first scan (abandoned.go)
 	nodeWallet.startWaitingTransactionRetry(walletRetryInterval, walletRetryMinimumAge)

@@ -387,6 +387,35 @@ scanner sorts coins into the pots at startup and then every 30 minutes.
 | `wallet.bond_sats` | `0` | restart | How many satoshis of coins received at the node's identity address the scanner keeps in `bond`. An integer, `0` or more; a negative value fails configuration validation. Whole coins only: a coin with no payment record goes to `bond` while the pot holds less than this and the coin fits in what is missing, and otherwise to `default`. `0` keeps no bond. Lowering it does not move coins already in `bond`. The node's own actions never spend `bond`. Needs a node wallet; without one it does nothing. |
 | `bond.min_sats` | `0` | restart | The bond this node asks of its peers. An integer, `0` or more; a negative value fails configuration validation. Above `0` it is published in public `GET /status` as `bond.min_sats`; at `0` the field is left out. It is advisory and enforces nothing; refusing peers without a bond is `mesh.min_bond_sats`. Another node's `anvil doctor` and `anvil wallet` read it from at most 16 of that node's configured peers (mesh seeds, class peers given as `key@wss://endpoint`, `peers.seeds` and `overlay.named_peers`), all at once under one 5 second deadline and at most 64 KiB per answer, and show the largest against their own `bond` pot. A peer that answers late, too much or not at all counts as unreachable. |
 
+## v3.9.3 wallet reconciler keys
+
+A node with a wallet runs a reconciler over the wallet's pending transactions
+(those sent or waiting to be sent, older than `wallet.reconcile_min_age_secs`).
+It starts after the wallet's first scan, then runs every
+`wallet.reconcile_interval_secs` and on each new block, and back to back while a
+pass is unfinished. For each pending transaction it stores the proof once the
+transaction is mined, checked against this node's own headers. It fails a
+transaction only on proof that it can never be mined: one of its inputs is spent
+on chain by a different transaction with at least
+`wallet.reconcile_conflict_depth` confirmations, script-checked, and no source
+sees the transaction itself; or it spends an output of a transaction the
+reconciler already proved dead. A failed transaction keeps its inputs claimed.
+Any fault, disagreement or shallow conflict leaves the transaction unchanged for
+the next cycle. Its log line carries counts only. Every key needs a node wallet;
+without one they do nothing. `0` means the default; a negative value, or one out
+of range, fails configuration validation.
+
+| Key | Default | Applies | Notes |
+|---|---|---|---|
+| `wallet.reconcile` | `true` | restart | A boolean. Off, the reconciler does not run: the wallet's pending transactions are neither proven nor failed by it. |
+| `wallet.reconcile_min_age_secs` | `3600` | restart | Seconds a pending transaction must have existed before the reconciler examines it. From `1` to `2592000`. |
+| `wallet.reconcile_conflict_depth` | `6` | restart | The confirmations a conflicting spend of an input needs before the transaction counts as dead. A conflict shallower than this waits. From `1` to `1000`. |
+| `wallet.reconcile_batch` | `100` | restart | Pending transactions read per cycle. From `1` to `1000`. |
+| `wallet.reconcile_lookups` | `50` | restart | Upstream evidence calls per cycle (status probes, proof fetches, spend checks and rebroadcasts), paced one a second. From `1` to `1000`. |
+| `wallet.reconcile_verdicts` | `200` | restart | Wallet status changes per cycle. From `1` to `10000`. |
+| `wallet.reconcile_workers` | `4` | restart | Wallet status changes applied in parallel. From `1` to `32`. |
+| `wallet.reconcile_interval_secs` | `300` | restart | Seconds between cycles; a new block also starts one. From `60` to `86400`. |
+
 ## v3.9.1 owner relay keys
 
 `[relay]` configures the owner relay: `POST /relay/q`, a BRC-31 route. Who may

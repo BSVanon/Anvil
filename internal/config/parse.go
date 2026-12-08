@@ -60,6 +60,9 @@ func parse(data []byte, configPath string, finalizeARC bool) (*Config, error) {
 	if err := finalizeGoodNeighbour(cfg); err != nil {
 		return nil, err
 	}
+	if err := finalizeWalletReconcile(&cfg.Wallet); err != nil {
+		return nil, err
+	}
 	if err := finalizeCapbox(&cfg.Capbox); err != nil {
 		return nil, err
 	}
@@ -309,6 +312,7 @@ func defaultConfig() *Config {
 	return &Config{
 		Node:    NodeConfig{Name: "anvil", DataDir: "/var/lib/anvil", Listen: "0.0.0.0:8333", APIListen: "0.0.0.0:9333"},
 		Payment: PaymentConfig{LegacyFixedPayee: true},
+		Wallet:  defaultWalletConfig(),
 		Mesh:    defaultMeshConfig(),
 		BSV:     BSVConfig{DefaultSeeds: true, DialTimeout: "10s", ReadTimeout: "30s", LargeTxReadTimeout: "120s", WriteTimeout: "10s", HeaderPeerTimeout: "15s", HeaderSyncIntervalSecs: 30, HeaderStaleAfterSecs: defaultHeaderStaleAfterSecs, HeaderRulesEnforce: true},
 		ARC:     ARCConfig{Enabled: true, URL: defaultARCURL, SecondaryURL: DefaultSecondaryARCURL},

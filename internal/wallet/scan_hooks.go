@@ -41,6 +41,7 @@ func (nw *NodeWallet) OnScan(fn func()) {
 
 // runScan is one auto-scan pass followed by the registered hooks.
 func (nw *NodeWallet) runScan() {
+	defer nw.reconcile.markScanned() // after the hooks: the reconciler waits for the first pass
 	defer nw.scanHooks.run()
 	result, err := nw.scanner.Scan(context.Background())
 	if err != nil {

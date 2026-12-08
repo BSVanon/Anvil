@@ -43,6 +43,14 @@ legacy_fixed_payee = true          # v3.9.1 compatibility; false refuses identit
 
 [wallet]
 bond_sats = 0                      # identity-address sats reserved in the non-spending bond pot
+reconcile = true                   # check pending wallet txs against the chain: store proofs, fail only the provably dead
+reconcile_min_age_secs = 3600      # a pending tx younger than this is left alone
+reconcile_conflict_depth = 6       # confirmations a conflicting spend needs before a tx counts as dead
+reconcile_batch = 100              # pending txs read per cycle
+reconcile_lookups = 50             # upstream evidence calls per cycle, paced one a second
+reconcile_verdicts = 200           # wallet status changes per cycle
+reconcile_workers = 4              # wallet status changes applied in parallel
+reconcile_interval_secs = 300      # seconds between cycles (also on each new block); at least 60
 
 [bond]
 min_sats = 0                       # proof-of-funds amount published on /status when above zero

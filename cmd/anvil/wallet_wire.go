@@ -79,6 +79,7 @@ func (rt *nodeRuntime) wireWallet() {
 		nodeWallet.SetChainEvidence(proofFetcher)
 	}
 	spends := newSpendVerification(proofStore, proofFetcher, headerStore, txFolder, providers)
+	rt.wireWalletReconcile(nodeWallet, spends) // wallet_reconcile_wire.go
 	var verifierWallet sdkwallet.Interface
 	if nodeWallet != nil {
 		verifierWallet = nodeWallet.ServiceWallet()

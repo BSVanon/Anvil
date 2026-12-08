@@ -1,0 +1,80 @@
+package wallet
+
+import (
+	"context"
+	"log/slog"
+	"sync/atomic"
+)
+
+// The reconciler logs counts only at info level and above: no txids, amounts
+// or addresses. The toolbox and the wallet services log a line per
+// transaction, some at warn with the txid ("Double spend confirmed - failing
+// the tx"). A reconciler cycle marks its context, and the handler below, put
+// on both loggers, counts each marked line at info or above and passes it on
+// at debug, so the cycle's own info line carries the count instead. Unmarked
+// lines pass through unchanged.
+
+type reconcileMarkKey struct{}
+
+func withReconcileMark(ctx context.Context) context.Context {
+	return context.WithValue(ctx, reconcileMarkKey{}, true)
+}
+
+func reconcileMarked(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	marked, _ := ctx.Value(reconcileMarkKey{}).(bool)
+	return marked
+}
+
+// reconcileLineCounter counts the marked lines the handler demoted.
+type reconcileLineCounter struct{ n atomic.Int64 }
+
+func (c *reconcileLineCounter) load() int64 {
+	if c == nil {
+		return 0
+	}
+	return c.n.Load()
+}
+
+type reconcileLogHandler struct {
+	inner slog.Handler
+	lines *reconcileLineCounter
+}
+
+func newReconcileLogger(base *slog.Logger, lines *reconcileLineCounter) *slog.Logger {
+	if base == nil {
+		base = slog.Default()
+	}
+	return slog.New(reconcileLogHandler{inner: base.Handler(), lines: lines})
+}
+
+func (h reconcileLogHandler) Enabled(ctx context.Context, level slog.Level) bool {
+	if reconcileMarked(ctx) {
+		return level >= slog.LevelInfo || h.inner.Enabled(ctx, slog.LevelDebug)
+	}
+	return h.inner.Enabled(ctx, level)
+}
+
+func (h reconcileLogHandler) Handle(ctx context.Context, record slog.Record) error {
+	if !reconcileMarked(ctx) {
+		return h.inner.Handle(ctx, record)
+	}
+	if record.Level >= slog.LevelInfo {
+		h.lines.n.Add(1)
+		record.Level = slog.LevelDebug
+	}
+	if !h.inner.Enabled(ctx, record.Level) {
+		return nil
+	}
+	return h.inner.Handle(ctx, record)
+}
+
+func (h reconcileLogHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
+	return reconcileLogHandler{inner: h.inner.WithAttrs(attrs), lines: h.lines}
+}
+
+func (h reconcileLogHandler) WithGroup(name string) slog.Handler {
+	return reconcileLogHandler{inner: h.inner.WithGroup(name), lines: h.lines}
+}

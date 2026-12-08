@@ -16,6 +16,7 @@ const storageStopTimeout = 5 * time.Second
 // posting and writing to the database after the node (or a test's temporary
 // directory) is gone. Provider.Stop waits for those workers to return.
 func (nw *NodeWallet) shutdown() {
+	nw.stopReconcile() // the reconciler writes through the storage and its services
 	if nw.retryStop != nil {
 		nw.retryStop()
 	}

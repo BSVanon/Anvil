@@ -133,7 +133,7 @@ func (s *Scanner) importDefault(ctx context.Context, beef []byte, parsedTx *tran
 	outpoint := transaction.Outpoint{Txid: *parsedTx.TxID(), Index: utxo.TxPos}
 	trustSelf := sdk.TrustSelfKnown
 	car, err := s.inner.CreateAction(ctx, sdk.CreateActionArgs{
-		Description: fmt.Sprintf("Import P2PKH UTXO %s:%d", utxo.TxHash[:16], utxo.TxPos),
+		Description: sweepDescription(utxo.TxHash, utxo.TxPos),
 		InputBEEF:   beef,
 		Inputs: []sdk.CreateActionInput{{
 			Outpoint: outpoint, InputDescription: "fund wallet from P2PKH", UnlockingScriptLength: 108,
