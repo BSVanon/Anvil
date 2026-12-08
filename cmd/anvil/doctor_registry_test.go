@@ -55,6 +55,15 @@ var legacyDoctorRegistrations = buildLegacyDoctorRegistry(map[string][]legacyOut
 		r("pass", "brc121.offered"), r("fail", "brc121.journal"), r("pass", "brc121.journal"),
 	},
 	"doctorConfigWarnings": {r("warn", "config.warnings")},
+	"doctorDataDirPrivacy": {r("skip", "data_dir.private"), r("skip", "data_dir.private")},
+	"doctorDataDirOne": {
+		r("skip", "data_dir.private"), r("warn", "data_dir.private"), r("fail", "data_dir.private"), r("pass", "data_dir.private"), r("fail", "data_dir.private"),
+		r("warn", "data_dir.private"), r("fail", "data_dir.private"), r("fail", "data_dir.private"), r("pass", "data_dir.private"),
+	},
+	"doctorConfigFileOne": {
+		r("skip", "config.file_secret"), r("pass", "config.file_secret"), r("fail", "config.file_secret"),
+		r("warn", "config.file_secret"), r("warn", "config.file_secret"), r("fail", "config.file_secret"), r("pass", "config.file_secret"),
+	},
 	"doctorBondDisplay": {
 		r("warn", "wallet.balance"), r("warn", "wallet.balance"),
 		r("pass", "wallet.balance"), r("pass", "wallet.balance"),

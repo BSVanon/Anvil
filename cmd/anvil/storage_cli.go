@@ -10,7 +10,6 @@ import (
 	"os"
 	"time"
 
-	"github.com/BSVanon/Anvil/internal/config"
 	"github.com/BSVanon/Anvil/internal/storage"
 )
 
@@ -61,7 +60,7 @@ func runStorage(args []string) (map[string]any, bool, error) {
 	default:
 		return nil, false, errors.New(storageUsage)
 	}
-	cfg, err := config.Load(*configPath)
+	cfg, err := loadConfigCLI(*configPath)
 	if err != nil {
 		return nil, false, fmt.Errorf("config: %w", err)
 	}

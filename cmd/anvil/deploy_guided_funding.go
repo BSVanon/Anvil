@@ -25,7 +25,7 @@ func showFunding(deps guidedDeps, configPath, address string) {
 		fmt.Fprintln(deps.out, "       └──────────────────────────────────────────┘")
 	} else {
 		fmt.Fprintln(deps.out, "  Could not derive address. Run manually:")
-		fmt.Fprintf(deps.out, "    anvil info -config %s\n", configPath)
+		fmt.Fprintf(deps.out, "    sudo anvil info -config %s\n", configPath)
 	}
 	fmt.Fprint(deps.out, `
 

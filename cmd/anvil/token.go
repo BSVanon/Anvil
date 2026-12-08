@@ -4,8 +4,6 @@ import (
 	"flag"
 	"fmt"
 	"os"
-
-	"github.com/BSVanon/Anvil/internal/config"
 )
 
 // cmdToken prints the derived API auth token for the configured identity.
@@ -17,7 +15,7 @@ func cmdToken(args []string) {
 
 	loadEnvFile(*configPath)
 
-	cfg, err := config.Load(*configPath)
+	cfg, err := loadConfigCLI(*configPath)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "config: %v\n", err)
 		os.Exit(1)

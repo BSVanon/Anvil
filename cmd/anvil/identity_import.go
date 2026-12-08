@@ -169,11 +169,16 @@ func importIdentity(opts identityImportOptions, passphrase []byte, confirmation 
 	}
 	service := serviceName(payload.Node)
 	for i, file := range payload.Files {
-		mode, modeErr := identityFinalMode(file.Path)
+		mode, modeErr := identityFinalMode(file.Path, file.Contents)
 		if modeErr != nil {
 			return result, modeErr
 		}
-		if err := identityWriteTarget(states[i].Target, file.Contents, mode, states[i].Owner); err != nil {
+		owner, ownerErr := identityTargetOwner(file.Path, mode, states[i].Owner)
+		if ownerErr != nil {
+			cause := fmt.Errorf("replace settings file %s: %w", file.Path, ownerErr)
+			return result, handleIdentityImportFailure(output, cause, states, service, currentConfig, currentPub)
+		}
+		if err := identityWriteTarget(states[i].Target, file.Contents, mode, owner); err != nil {
 			cause := fmt.Errorf("replace settings file %s: %w", file.Path, err)
 			return result, handleIdentityImportFailure(output, cause, states, service, currentConfig, currentPub)
 		}

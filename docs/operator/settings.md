@@ -26,9 +26,20 @@ same warning.
 The commands accept `-config PATH`; otherwise they use the normal node config.
 Output is JSON so the same values can be compared with the administration API.
 
+Node data is readable only by the node user: the data directory is mode
+`0700`, its folders have no access for other accounts, and a config file that
+sets a secret is `0640`, owner root, group `anvil`. Run these commands with
+`sudo`. Without it, `config show|get`, `topic list|check` and
+`upgrade auto status` stop with "permission denied" and one line naming
+`sudo`. A command that only loads the config does not stop: it warns that the
+settings overlay in the data directory could not be read, and uses the base
+config alone, so the operator overrides are missing from what it shows or does.
+`sudo anvil doctor --yes` makes an older node's directories and config file
+private; the node also tightens its own directories when it starts.
+
 ```text
-anvil config show
-anvil config get content.serve
+sudo anvil config show
+sudo anvil config get content.serve
 sudo anvil config set content.serve=scoped
 sudo anvil config set 'peers.seeds=["wss://peer.example.invalid"]'
 sudo anvil config unset content.serve
@@ -69,7 +80,7 @@ upgrade discovery run. The others apply after restart.
 | `net.proxy` | empty | restart | A `socks5h://host:port` proxy, without credentials, for outbound traffic. See [Proxy and Tor](proxy-and-tor.md). |
 | `net.proxy_mode` | `off` | restart | `off`, `onion` (only `.onion` hosts use the proxy) or `all` (every public destination does; needs `net.proxy`). See [Proxy and Tor](proxy-and-tor.md). |
 | `log.repeat_limit_per_minute` | `20` | restart | Maximum records with one message template written each minute; excess records collapse into a suppression summary. |
-| `monitor.ping_url`, `monitor.fail_url` | empty | restart | Optional secret HTTP(S) monitor URLs. They are redacted by `anvil config show`, never written to logs, and never appear on public routes. |
+| `monitor.ping_url`, `monitor.fail_url` | empty | restart | Optional secret HTTP(S) monitor URLs. They are redacted by `sudo anvil config show`, never written to logs, and never appear on public routes. |
 | `monitor.ping_interval` | `10m` | restart | Heartbeat interval, at least 1 minute. A heartbeat requires a recent successful header sync, matching source tip, healthy overlay, clear outbound limits, and sufficient free data-dir space. |
 | `monitor.disk_floor_bytes` | `1073741824` (1 GiB) | restart | Minimum free bytes in the data directory required for a healthy heartbeat. |
 | `mesh.unlisted` | `false` | restart | Keeps this node out of public mesh-discovery views. |
@@ -116,7 +127,7 @@ per transaction, split across that transaction's outputs in the topic. At or
 over the cap, new admissions to the topic are refused; nothing is deleted, and
 `anvil doctor` warns. Submits that race the check can each overshoot the cap by
 one transaction, because no lock is held on the admission path. `GET
-/admin/topics` and `anvil topic list` show each declared topic's outputs, bytes
+/admin/topics` and `sudo anvil topic list` show each declared topic's outputs, bytes
 and quota. A declared namespace is current only after a completed
 seed or `anvil topic reindex`. Each canonical submit, GASP graph commit, or
 advertisement sync is one attempt with its own token. Before storage can change,
@@ -472,7 +483,7 @@ gateway buffers the response under the configured cap.
 
 The private key directory is generated with mode `0700` under
 `<data_dir>/ohttp`, and its key file has mode `0600`.
-`anvil ohttp rotate` rotates it through the operator API. `anvil ohttp status`
+`sudo anvil ohttp rotate` rotates it through the operator API. `sudo anvil ohttp status`
 shows only key IDs and the previous key's grace end; no route or command
 returns private key material. The gateway has no replay store: the normal
 payment verifier rejects a replayed payment, while an unpaid queue send can be

@@ -8,8 +8,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-
-	"github.com/BSVanon/Anvil/internal/config"
 )
 
 const ohttpUsage = "usage: anvil ohttp status|rotate [-json] [-config path]"
@@ -46,7 +44,7 @@ func runOHTTP(args []string) (map[string]any, bool, error) {
 	} else if sub != "status" {
 		return nil, false, errors.New(ohttpUsage)
 	}
-	cfg, err := config.Load(*configPath)
+	cfg, err := loadConfigCLI(*configPath)
 	if err != nil {
 		return nil, false, fmt.Errorf("config: %w", err)
 	}

@@ -53,7 +53,7 @@ func cmdHelp(args []string) {
 	fmt.Printf("    %ssudo anvil upgrade --check%s                    Check for updates\n", cyan, nc)
 	fmt.Printf("    %ssudo anvil upgrade auto on [--delay 24h]%s      Enable automatic updates\n", cyan, nc)
 	fmt.Printf("    %ssudo anvil upgrade auto off%s                   Disable automatic updates\n", cyan, nc)
-	fmt.Printf("    %sanvil upgrade auto status [--json]%s            Automatic update status\n", cyan, nc)
+	fmt.Printf("    %ssudo anvil upgrade auto status [--json]%s       Automatic update status\n", cyan, nc)
 	fmt.Printf("    %ssudo anvil upgrade auto run [--delay 24h]%s     Run one automatic check\n", cyan, nc)
 	fmt.Printf("    %sanvil release verify ...%s                      Verify a signed release\n", cyan, nc)
 	fmt.Printf("    %sanvil release verify-chain <txid>%s             Verify an on-chain release\n", cyan, nc)

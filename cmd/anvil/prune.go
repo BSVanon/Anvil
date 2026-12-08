@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/BSVanon/Anvil/internal/config"
 	anviloverlay "github.com/BSVanon/Anvil/internal/overlay"
 	"github.com/BSVanon/Anvil/internal/overlay/federation"
 )
@@ -32,7 +31,7 @@ func cmdPruneAds(args []string) {
 		os.Exit(2)
 	}
 
-	cfg, err := config.Load(*configPath)
+	cfg, err := loadConfigCLI(*configPath)
 	if err != nil {
 		fatalf("config load: %v", err)
 	}

@@ -24,6 +24,7 @@ func cmdDoctor(args []string) {
 	if options.jsonOut {
 		loadEnvFile(options.configPath)
 		cfg, err := config.Load(options.configPath)
+		err = withRootHint(err)
 		if err != nil {
 			fatal("config: " + err.Error())
 		}
@@ -53,6 +54,7 @@ func cmdDoctor(args []string) {
 	// ── 1. Config ──
 	section("Config")
 	cfg, err := config.Load(options.configPath)
+	err = withRootHint(err)
 	if err != nil {
 		fail("config load: %v", err)
 		issues++
@@ -356,6 +358,10 @@ func cmdDoctor(args []string) {
 		issues += doctorBRC121(apiURL, cfg.API.AuthToken)
 		issues += doctorPaymentPathCheck(cfg, apiURL)
 	}
+	section("Data Directory Privacy")
+	issues += doctorDataDirPrivacy(options.configPath, cfg.Node.DataDir, fix, options.yes)
+	section("Config File Privacy")
+	issues += doctorConfigFilePrivacy(options.configPath, fix, options.yes)
 	// ── 8. Self-healing checks (orphans, crash loops, version skew) ──
 	section("Self-Healing Checks")
 	issues += runSelfHealingChecksWithAPI(cfg.Node.DataDir, apiURL, fix, options.yes, apiAvailable)

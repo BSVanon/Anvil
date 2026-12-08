@@ -16,6 +16,7 @@ func main() {
 }
 
 func runNode() int {
+	applyDaemonUmask() // before any store is opened
 	rt := &nodeRuntime{}
 	defer rt.close()
 	rt.wireHeader()

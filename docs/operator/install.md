@@ -72,7 +72,7 @@ nodes on a host. The default delay is 24 hours and the allowed range is zero
 through 720 hours. The commands leave the root scheduler installed. Operators
 can make the same policy change for one node with `PATCH /admin/upgrade`, and
 can compare desired policy with the latest root observation through
-`GET /admin/upgrade` or `anvil upgrade auto status --json`.
+`GET /admin/upgrade` or `sudo anvil upgrade auto status --json`.
 
 The newest valid desired file on the host wins, including its release delay.
 When two files have the same `updated_at`, off wins; files with the same choice

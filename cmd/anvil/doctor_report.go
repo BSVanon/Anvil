@@ -25,6 +25,9 @@ import (
 
 var lookupDoctorDaemonUser = user.Lookup
 
+// lookupDoctorDaemonGroup finds the group the unit runs with (Group=anvil).
+var lookupDoctorDaemonGroup = user.LookupGroup
+
 func baseDoctorInputs(cfg *config.Config) doctor.Inputs {
 	inputs := doctor.Inputs{
 		Configured:          true,
@@ -208,6 +211,7 @@ func printDoctorReportJSON(configPath string) {
 func printDoctorReportJSONTo(out io.Writer, configPath string, inputsFor func(*config.Config) doctor.Inputs) {
 	loadEnvFile(configPath)
 	cfg, err := config.Load(configPath)
+	err = withRootHint(err)
 	if err != nil {
 		fatal("config: " + err.Error())
 	}

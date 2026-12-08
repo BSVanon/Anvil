@@ -10,8 +10,6 @@ import (
 	"net/url"
 	"os"
 	"strconv"
-
-	"github.com/BSVanon/Anvil/internal/config"
 )
 
 const channelsUsage = "usage: anvil channels list [-after <channelId>] [-limit N] | show <channelId> | close <channelId> | return <channelId> [-json] [-config path]"
@@ -88,7 +86,7 @@ func runChannels(args []string) (map[string]any, bool, error) {
 	default:
 		return nil, false, errors.New(channelsUsage)
 	}
-	cfg, err := config.Load(*configPath)
+	cfg, err := loadConfigCLI(*configPath)
 	if err != nil {
 		return nil, false, fmt.Errorf("config: %w", err)
 	}

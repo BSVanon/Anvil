@@ -8,8 +8,6 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
-
-	"github.com/BSVanon/Anvil/internal/config"
 )
 
 type storageActionArgs struct {
@@ -24,7 +22,7 @@ func runStorageAction(sub string, args []string) (map[string]any, bool, error) {
 	if err != nil {
 		return nil, false, err
 	}
-	cfg, err := config.Load(parsed.configPath)
+	cfg, err := loadConfigCLI(parsed.configPath)
 	if err != nil {
 		return nil, parsed.asJSON, fmt.Errorf("config: %w", err)
 	}

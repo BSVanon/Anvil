@@ -9,8 +9,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-
-	"github.com/BSVanon/Anvil/internal/config"
 )
 
 const brc105Usage = "usage: anvil brc105 recovery list | delete <id> [-json] [-config path]"
@@ -60,7 +58,7 @@ func runBRC105(args []string) (map[string]any, bool, error) {
 	default:
 		return nil, false, errors.New(brc105Usage)
 	}
-	cfg, err := config.Load(*configPath)
+	cfg, err := loadConfigCLI(*configPath)
 	if err != nil {
 		return nil, false, fmt.Errorf("config: %w", err)
 	}

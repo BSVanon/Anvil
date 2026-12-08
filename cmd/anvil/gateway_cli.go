@@ -70,7 +70,7 @@ func checkGatewayEnabled(cfg *config.Config, configPath string) error {
 // reads.
 func loadGatewayConfigOrFatal(configPath string) *config.Config {
 	loadEnvFile(configPath)
-	cfg, err := config.Load(configPath)
+	cfg, err := loadConfigCLI(configPath)
 	if err != nil {
 		fatal("config: " + err.Error())
 	}

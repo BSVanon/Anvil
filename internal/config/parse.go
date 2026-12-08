@@ -4,6 +4,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -230,7 +231,11 @@ func loadBytesWithOverlayReader(data []byte, path string, readOverlay func(strin
 		}
 	} else if !os.IsNotExist(overlayErr) {
 		overlayValid = false
-		cfg.addWarning(fmt.Sprintf("settings: ignored unreadable %s: %v", settings.OverlayFileName, overlayErr))
+		warning := fmt.Sprintf("settings: ignored unreadable %s: %v", settings.OverlayFileName, overlayErr)
+		if errors.Is(overlayErr, fs.ErrPermission) && os.Geteuid() != 0 {
+			warning += "; the operator overrides in it need root, so run with sudo to include them"
+		}
+		cfg.addWarning(warning)
 	}
 	cfg, err = finalizeLoadedConfig(cfg)
 	if err != nil && overlayApplied {

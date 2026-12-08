@@ -9,8 +9,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-
-	"github.com/BSVanon/Anvil/internal/config"
 )
 
 const topicRuleUsage = "usage: anvil topic-rule list | set <topic> <signer-pubkey-hex> | clear <topic> [-json] [-config path]"
@@ -50,7 +48,7 @@ func runTopicRule(args []string) (map[string]any, bool, error) {
 	if err := fs.Parse(args[1+want:]); err != nil || len(fs.Args()) != 0 {
 		return nil, false, errors.New(topicRuleUsage)
 	}
-	cfg, err := config.Load(*configPath)
+	cfg, err := loadConfigCLI(*configPath)
 	if err != nil {
 		return nil, false, fmt.Errorf("config: %w", err)
 	}

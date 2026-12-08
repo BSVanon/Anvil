@@ -1413,6 +1413,7 @@ unchanged.
 | `channels.write_uncertain` | channels are enabled | `count:integer` | warn when a channel record is unavailable until restart |
 | `config.declared_topic` | configuration is loaded | `item:string`, `code:string` | fail for each refused declaration |
 | `config.deprecated_proof_scheme` | configuration is loaded | `count:integer` | warn when removed proof settings remain |
+| `config.file_secret` | a fresh authenticated root observation exists | — | root-only because it reads the node config file; fail when that file sets a secret and another account can read it |
 | `config.load` | always | — | fail when configuration cannot be loaded |
 | `config.warnings` | configuration is loaded | `count:integer` | warn when configuration has recorded warnings |
 | `content.origin_cap` | content runtime state is available | `count:integer` | warn when configured origins exceed the cap |
@@ -1424,6 +1425,7 @@ unchanged.
 | `data_dir.invoices` | a wallet is configured | `present:boolean` | fail when the directory is absent |
 | `data_dir.overlay` | configuration is loaded | `present:boolean` | fail when the directory is absent |
 | `data_dir.owner` | the daemon account is available | `matches_daemon:boolean` | warn when ownership differs from the daemon user |
+| `data_dir.private` | a fresh authenticated root observation exists | — | root-only because it reads the data directory modes; fail when the data directory or a child directory owned by the node user can be read by another account |
 | `data_dir.proofs` | configuration is loaded | `present:boolean` | fail when the directory is absent |
 | `data_dir.wallet` | a wallet is configured | `present:boolean` | fail when the directory is absent |
 | `disk.space` | the path is configured | `path_kind:string{data_dir,tx_folder}`, `total_bytes:integer`, `available_bytes:integer`, `used_percent:number` | warn when space cannot be inspected |

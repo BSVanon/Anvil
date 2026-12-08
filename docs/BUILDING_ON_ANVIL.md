@@ -25,7 +25,7 @@ SHIP and SLAP discovery and GASP synchronization are node work.
 
 A new topic is a declaration in the node data directory, not compiled code. See
 [Declaring a topic](DECLARING_A_TOPIC.md). Operators manage it with
-`anvil topic list|check|add|remove|reindex|prune` or
+`sudo anvil topic list|check|add|remove|reindex|prune` or
 `GET /admin/topics`; `PUT|DELETE /admin/topics/{manager}`. `overlay.builtin_topics` selects the five
 built-in topics; `overlay.topic_max_bytes` caps both the declared index and the stored outputs plus their BEEF; at or over a cap the topic refuses new admissions.
 
@@ -82,7 +82,7 @@ mesh listening.
 
 Install and update with `anvil deploy` and `sudo anvil upgrade`.
 `anvil doctor`, `GET /status`, `GET /admin/node`, and
-`GET /admin/doctor` report health. Use `anvil config show|get|set|unset`
+`GET /admin/doctor` report health. Use `sudo anvil config show|get|set|unset`
 or `GET|PATCH /admin/settings` for settings. Auto-update policy is
 `anvil upgrade auto on|off|status` or `GET|PATCH /admin/upgrade`.
 `upgrade.discovery` selects `hosted_then_chain` (default), `hosted`, or

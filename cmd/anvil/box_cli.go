@@ -52,7 +52,7 @@ func runBox(args []string) (map[string]any, bool, error) {
 	if err := fs.Parse(args[1:]); err != nil || len(fs.Args()) != 0 {
 		return nil, false, errors.New(boxUsage)
 	}
-	cfg, err := config.Load(*configPath)
+	cfg, err := loadConfigCLI(*configPath)
 	if err != nil {
 		return nil, false, fmt.Errorf("config: %w", err)
 	}

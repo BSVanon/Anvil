@@ -36,10 +36,10 @@ operation; it is not a request syntax.
 | Method and path | Request body | Success status and response fields | Error statuses | CLI equivalent |
 |---|---|---|---|---|
 | `GET /admin/node` | — | 200: `version`, `mode`, `name`, `operator_keys`, `restart_pending`, `peers`, `recent_connections`, `peer_classes`, `operator_auth`, `warnings`, aggregate `withheld_sends`; `identity_key` when available | — | `anvil info --json` (the API also has `identity_key`) |
-| `GET /admin/settings` | — | 200: setting entries with `key`, redacted `value`, `source`, `root_only`, `applies` | 500, 503 | `anvil config show` |
+| `GET /admin/settings` | — | 200: setting entries with `key`, redacted `value`, `source`, `root_only`, `applies` | 500, 503 | `sudo anvil config show` |
 | `PATCH /admin/settings` | `{"set":{"key":value},"unset":["key"]}` | 200: changed setting entries | 400, 413, 503 | `anvil config set` / `anvil config unset` |
 | `POST /admin/restart` | ignored, at most 1 MiB | 202: `status`, `restart_pending` | 400, 413 | restart the service |
-| `GET /admin/topics` | — | 200: `active`, `boot_refused`, `on_disk`, `restart_required`; entries include `file`, `manager`, `service`, and exact-byte SHA-256 `fingerprint`; `storage` lists each loaded declared topic's `topic`, `counted`, `outputs`, `bytes` and `quota_bytes` | 503 | `anvil topic list --json` |
+| `GET /admin/topics` | — | 200: `active`, `boot_refused`, `on_disk`, `restart_required`; entries include `file`, `manager`, `service`, and exact-byte SHA-256 `fingerprint`; `storage` lists each loaded declared topic's `topic`, `counted`, `outputs`, `bytes` and `quota_bytes` | 503 | `sudo anvil topic list --json` |
 | `PUT /admin/topics/{manager}` | raw declaration JSON; 64 KiB | 200: `fingerprint`, `restart_required` | 400 with stable `code`, fixed `message`, and grammar-only `location` when available; 413, 503 | `sudo anvil topic add FILE` |
 | `DELETE /admin/topics/{manager}` | ignored, at most 1 MiB | 200: `restart_required` | 400, 413, 503 | `sudo anvil topic remove MANAGER` |
 | `GET /admin/sites` | — | 200: entries with `kind`, `value`, `source`, `pin`, `resolved_outpoint`, `resolution_status` | 500 | `anvil gateway site list --json` |
@@ -51,7 +51,7 @@ operation; it is not a request syntax.
 | `POST /admin/peers` | `{"pubkey":"...","mesh_url":"wss://...","overlay_url":"https://..."}`; 1 MiB | 200: the peer response fields above | 400, 409, 413, 503 | `anvil gateway peer add` |
 | `DELETE /admin/peers` | `{"pubkey":"..."}`; 1 MiB | 200: the peer response fields above | 400, 404, 409, 413, 503 | `anvil gateway peer remove` |
 | `DELETE /admin/peers/{identity}` | ignored, at most 1 MiB | 200: the peer response fields above | 400, 404, 409, 413, 503 | `anvil gateway peer remove` |
-| `GET /admin/upgrade` | — | 200: `desired`, `desired_reason`, `observed`, `observed_reason`, `effective_from_this_node`, `timer_installed`, and `unit_reason` with `unit_unrecognized` | 503 | `anvil upgrade auto status --json` |
+| `GET /admin/upgrade` | — | 200: `desired`, `desired_reason`, `observed`, `observed_reason`, `effective_from_this_node`, `timer_installed`, and `unit_reason` with `unit_unrecognized` | 503 | `sudo anvil upgrade auto status --json` |
 | `PATCH /admin/upgrade` | `{"enabled"?:bool,"delay_seconds"?:int}`; at least one field, delay 0 through 2,592,000 | 200: the same document as GET | 400; 409 `{"error","message","reason"?}` with `unit_unrecognized`, `unit_changed` or `unit_unchecked`; 413; 503 | `anvil upgrade auto on|off` |
 | `GET /admin/doctor` | — | 200: `healthy`, `checks`, `config_warnings`, `runtime_warnings` | — | `anvil doctor --no-fix --json` |
 | `PUT /admin/tx/{txid}` | raw transaction bytes; `content.tx_folder_max_bytes` (100 MB by default), and 32 MiB over BRC-31 | 200: `txid`, `status` | 400, 409, 413, 429, 503 | `anvil txfolder add FILE` |
@@ -72,8 +72,8 @@ operation; it is not a request syntax.
 | `GET /admin/topic-rules` | — | 200: `rules` (up to 1000; each `topic`, `signer`, `source` `learned` or `operator`, `expires_at_ms` when the pin lapses (absent for a permanent pin), `model`, `price_sats`, `declared`), `total` | 503 `topic rules unavailable` | `anvil topic-rule list` |
 | `PUT /admin/topic-rules` | `{"topic":"...","signer":"<33-byte pubkey hex>"}`; 1 MiB | 200: `rule`. The rule becomes that signer's newest stored public envelope on the topic (scan bounded at 10,000), or none until the signer posts | 400 `invalid topic rule`, 503 | `anvil topic-rule set TOPIC SIGNER` |
 | `DELETE /admin/topic-rules?topic=T` | — | 200: `cleared`, `declared` (true when the config names the topic, which re-applies at the next boot) | 400 `topic is required`, 503 | `anvil topic-rule clear TOPIC` |
-| `GET /admin/ohttp` | — | 200: `enabled`, `current_key_id`, `previous_key_id`, `grace_end`; key IDs only | — | `anvil ohttp status` |
-| `POST /admin/ohttp/rotate` | ignored, at most 1 MiB | 200: the same document as GET | 404 `ERR_OHTTP_DISABLED`, 500 `ERR_OHTTP_ROTATION_FAILED` | `anvil ohttp rotate` |
+| `GET /admin/ohttp` | — | 200: `enabled`, `current_key_id`, `previous_key_id`, `grace_end`; key IDs only | — | `sudo anvil ohttp status` |
+| `POST /admin/ohttp/rotate` | ignored, at most 1 MiB | 200: the same document as GET | 404 `ERR_OHTTP_DISABLED`, 500 `ERR_OHTTP_ROTATION_FAILED` | `sudo anvil ohttp rotate` |
 | `GET /admin/channels` | `?after=ID&limit=N` | 200: `channels`, `next`, `total` | 404 `ERR_CHANNELS_DISABLED` | `anvil channels list` |
 | `GET /admin/channels/{id}` | — | 200: one channel's metadata | 404 `unknown-channel` or `ERR_CHANNELS_DISABLED` | `anvil channels show ID` |
 | `POST /admin/channels/{id}/close` | ignored | 200: `channelId`, `txid`, `state` | 404, 409, 503 | `anvil channels close ID` |
@@ -165,7 +165,7 @@ The record shapes only these answers. Root never reads it back: each root
 command judges the unit from systemd again, so a changed record can affect
 nothing but this node's own API answers.
 
-`timer_installed` is the same in `GET` and in `anvil upgrade auto status
+`timer_installed` is the same in `GET` and in `sudo anvil upgrade auto status
 --json`: both scheduler unit files are this release's and the timer is
 enabled. `anvil doctor` also checks what systemd reports for them.
 

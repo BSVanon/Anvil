@@ -54,15 +54,15 @@ The key lives in `<data_dir>/ohttp`, which is created with mode `0700`; the
 key file is `0600`. You never read it.
 
 ```sh
-anvil ohttp status    # key IDs, and when the previous key's grace ends
-anvil ohttp rotate
+sudo anvil ohttp status    # key IDs, and when the previous key's grace ends
+sudo anvil ohttp rotate
 ```
 
 A rotation makes a new key. The previous key keeps decrypting for
 `ohttp.key_grace_minutes`, then the node erases it. A client with an old key
 ID gets a 422 with the problem type
 `https://iana.org/assignments/http-problem-types#ohttp-key` and fetches the key
-configuration again. `anvil ohttp status` and `GET /admin/ohttp` show key IDs
+configuration again. `sudo anvil ohttp status` and `GET /admin/ohttp` show key IDs
 and the grace end, never key material.
 
 If the key file cannot be read or decoded, `anvil doctor` fails

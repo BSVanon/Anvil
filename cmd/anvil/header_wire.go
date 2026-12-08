@@ -43,6 +43,7 @@ func (rt *nodeRuntime) wireHeader() {
 	rt.restartCh = make(chan struct{}, 1)
 	config.WarnRemovedProofSchemeSettings(cfg) // once, here only — not on every Load (anvil doctor prints its own advisory line)
 	logConfigWarnings(cfg)
+	tightenDataDirsAtStart(cfg.Node.DataDir) // before any store opens
 	migrationStarted := migrationmarker.Recorder(cfg.Node.DataDir, anvilversion.Version)
 
 	mode, _ := logaddr.Parse(cfg.Log.ClientAddresses) // Load already validated it; a bad value is off

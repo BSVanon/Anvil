@@ -14,7 +14,7 @@ follow a symlink or recurse into a directory.
 Check a file before installing it:
 
 ```text
-anvil topic check FILE
+sudo anvil topic check FILE
 ```
 
 It prints `<manager> <sha256-fingerprint>` when the declaration is acceptable
@@ -23,7 +23,7 @@ with the current topics directory. Install and remove are root operations:
 ```text
 sudo anvil topic add FILE
 sudo anvil topic remove tm_example
-anvil topic list --json
+sudo anvil topic list --json
 ```
 
 The operator API has the same surface. `PUT /admin/topics/{manager}` takes the
@@ -42,7 +42,7 @@ JSON and invalid grammar, `cap_exceeded` for a fixed cap, and
 `location` appears only when the parser has a grammar path, such as
 `admission.rules[0].captures[0].type`. It never appears for malformed JSON and
 never contains a filename, path, decoder detail, or declaration value. These
-are real `anvil topic check` results:
+are real `sudo anvil topic check` results:
 
 ```text
 FATAL: invalid: invalid JSON object: value
@@ -259,7 +259,7 @@ hosting and advertisement after restart, but keeps its stored outputs. Use
 topic's data; if prune is interrupted, run it again before adding that topic.
 
 Each accepted file has a lowercase SHA-256 fingerprint of its exact bytes.
-Operators can compare it with `anvil topic list --json` or `GET /admin/topics`
+Operators can compare it with `sudo anvil topic list --json` or `GET /admin/topics`
 before an application relies on a rule. Editing a declaration in place can make
 nodes with the same manager apply different admission and lookup rules. Give a
 changed declaration new, versioned manager and service names instead; run both

@@ -27,11 +27,17 @@ var (
 	identityApplyOwner  = applyIdentityOwner
 )
 
-func identityFinalMode(path string) (os.FileMode, error) {
+// identityFinalMode is the mode a restored file gets. A node TOML that sets a
+// secret is 0640 (see identityTargetOwner for its group), as doctor leaves it;
+// any other TOML stays 0644.
+func identityFinalMode(path string, contents []byte) (os.FileMode, error) {
 	switch {
 	case strings.HasSuffix(path, ".env"):
 		return 0o600, nil
 	case strings.HasSuffix(path, ".toml"):
+		if tomlSetsSecret(contents) {
+			return 0o640, nil
+		}
 		return 0o644, nil
 	case filepath.Base(path) == "gateway-sites.conf":
 		return 0o640, nil

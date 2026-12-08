@@ -167,7 +167,7 @@ func noPositional(command string, positional []string) error {
 // loadWalletNode loads the config (and its env file) and builds the node client.
 func loadWalletNode(configPath string) (*config.Config, *walletNode, error) {
 	loadEnvFile(configPath)
-	cfg, err := config.Load(configPath)
+	cfg, err := loadConfigCLI(configPath)
 	if err != nil {
 		return nil, nil, fmt.Errorf("config: %w", err)
 	}

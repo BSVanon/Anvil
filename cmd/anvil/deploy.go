@@ -142,7 +142,7 @@ func deployWithOptions(options deployOptions) (result deployResult) {
 	result.unhealthyNodes = unhealthy
 
 	if unhealthy > 0 {
-		fmt.Println("\n⚠ Some nodes did not pass health check. Run: anvil doctor -config /etc/anvil/node-a.toml")
+		fmt.Println("\n⚠ Some nodes did not pass health check. Run: sudo anvil doctor -config /etc/anvil/node-a.toml")
 	} else {
 		ok("All nodes healthy")
 	}
@@ -156,7 +156,7 @@ func deployWithOptions(options deployOptions) (result deployResult) {
 	configureDeployAutomaticUpdates(allPlans, options.autoUpdate, false)
 	fmt.Println("\n=== Deploy complete ===")
 	fmt.Println("Monitor: journalctl -u anvil-a -f")
-	fmt.Println("Doctor:  anvil doctor -config /etc/anvil/node-a.toml")
+	fmt.Println("Doctor:  sudo anvil doctor -config /etc/anvil/node-a.toml")
 	return result
 }
 
@@ -173,7 +173,7 @@ func preflight(node, configDir, dataDir string, dryRun bool) {
 			}
 			continue
 		}
-		if err := os.MkdirAll(dir, 0755); err != nil {
+		if err := createPrivateDir(dataDir, dir); err != nil {
 			fatal("create data dir " + dir + ": " + err.Error())
 		}
 		if err := deployHost.chownRecursive(dir, "anvil"); err != nil {

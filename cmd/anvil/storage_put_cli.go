@@ -15,7 +15,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/BSVanon/Anvil/internal/config"
 	"github.com/BSVanon/Anvil/internal/netguard"
 	sdkstorage "github.com/bsv-blockchain/go-sdk/storage"
 )
@@ -48,7 +47,7 @@ func runStoragePut(args []string) (map[string]any, bool, error) {
 		return nil, parsed.asJSON, errors.New("the upload file is empty")
 	}
 	hash := hex.EncodeToString(hasher.Sum(nil))
-	cfg, err := config.Load(parsed.configPath)
+	cfg, err := loadConfigCLI(parsed.configPath)
 	if err != nil {
 		return nil, parsed.asJSON, fmt.Errorf("config: %w", err)
 	}

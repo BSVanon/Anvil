@@ -71,7 +71,7 @@ func cmdConfig(args []string) {
 		return
 	}
 	if err != nil {
-		fatal("config: " + err.Error())
+		fatal("config: " + withRootHint(err).Error())
 	}
 	encoder := json.NewEncoder(os.Stdout)
 	encoder.SetIndent("", "  ")

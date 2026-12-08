@@ -63,6 +63,9 @@ func cmdUpgradeAuto(args []string) {
 		fs := flag.NewFlagSet("upgrade auto status", flag.ExitOnError)
 		asJSON := fs.Bool("json", false, "print machine-readable status")
 		_ = fs.Parse(args[1:])
+		if err := autoStatusReadHint(deps); err != nil {
+			fatal(err.Error())
+		}
 		status, err := automaticRootUpdateStatus(deps)
 		if err != nil {
 			fatal(err.Error())

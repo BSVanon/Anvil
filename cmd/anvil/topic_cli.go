@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/BSVanon/Anvil/internal/config"
 	"github.com/BSVanon/Anvil/internal/overlay/declared/operations"
 	"github.com/BSVanon/Anvil/internal/overlay/v3engine"
 )
@@ -23,9 +22,12 @@ func cmdTopic(args []string) {
 	configPath := fs.String("config", defaultConfigPath(), "path to config file")
 	asJSON := fs.Bool("json", false, "print JSON")
 	_ = fs.Parse(args[1:])
-	cfg, err := config.Load(*configPath)
+	cfg, err := loadConfigCLI(*configPath)
 	if err != nil {
 		fatal("config: " + err.Error())
+	}
+	if err := topicsReadHint(cfg.Node.DataDir); err != nil {
+		fatal("topic: " + err.Error())
 	}
 	dir := filepath.Join(cfg.Node.DataDir, "topics")
 	switch args[0] {

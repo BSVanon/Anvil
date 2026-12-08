@@ -37,7 +37,7 @@ func cmdInfo(args []string) {
 	// Auto-load the matching env file (e.g. node-a.toml → node-a.env)
 	loadEnvFile(*configPath)
 
-	cfg, err := config.Load(*configPath)
+	cfg, err := loadConfigCLI(*configPath)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "config: %v\n", err)
 		os.Exit(1)
