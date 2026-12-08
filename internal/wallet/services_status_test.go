@@ -43,12 +43,13 @@ func TestMerklePathRefusesForgedRoot(t *testing.T) {
 		storeStatusBEEF(t, fx.svc, fx.beef)
 		_, err := fx.svc.MerklePath(context.Background(), fx.txid)
 		requireNotNotFound(t, err)
-		// A stored proof that fails the check is an error even when the
-		// network sees the tx: it is never dropped in favour of a probe.
+		// A stored proof that fails the check is never dropped in favour of
+		// a probe, even when the network sees the tx. R8: its status is the
+		// bad-stored-proof answer, "known" with no depth, not an error.
 		evidence := newFakeEvidence()
 		evidence.set(fx.txid, arcSaid("SEEN_ON_NETWORK"), wocSaw())
 		fx.svc.setChainEvidence(evidence)
-		requireStatusError(t, fx.svc, fx.txid)
+		requireBadProofAnswer(t, fx.svc, fx.txid)
 		if probes, _ := evidence.counts(); probes != 0 {
 			t.Fatalf("probed upstream %d times past a refused local proof", probes)
 		}

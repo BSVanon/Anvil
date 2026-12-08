@@ -147,7 +147,7 @@ func newPhantomWallet(t *testing.T) *phantomWallet {
 
 func (p *phantomWallet) reconciler(t *testing.T) *Reconciler {
 	t.Helper()
-	r := newReconciler(providerReconcileStore{provider: p.nw.provider}, p.nw.services, p.spends,
+	r := newReconciler(p.nw.reconcileStore(), p.nw.services, p.spends,
 		ReconcileConfig{MinAge: time.Nanosecond}, p.nw.reconcile.lines, p.nw.logger)
 	r.pace = 0
 	return r

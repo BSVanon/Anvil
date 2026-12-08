@@ -46,7 +46,7 @@ func (nw *NodeWallet) StartReconcile(cfg ReconcileConfig, spends SpendChecker) e
 	if n.reconciler != nil {
 		return errors.New("wallet reconciler already started")
 	}
-	r := newReconciler(providerReconcileStore{provider: nw.provider}, nw.services, spends, cfg, n.lines, nw.logger)
+	r := newReconciler(nw.reconcileStore(), nw.services, spends, cfg, n.lines, nw.logger)
 	if hs := nw.services.headerStore; hs != nil {
 		r.tips = hs.SubscribeTip
 	}

@@ -71,8 +71,9 @@ func nilOverride(o StatusOverride) bool {
 // probe: the override is the repair's own evidence and answers first. A
 // "mined" verdict is still refused when this node holds a proof for the txid
 // that fails the check against local headers, so the two never disagree
-// silently. An answer outside the accepted shapes, or a panic in the
-// override, is an error.
+// silently: that txid alone answers as a bad stored proof does ("known", no
+// depth). An answer outside the accepted shapes, or a panic in the override,
+// is an error.
 func (s *AnvilServices) overrideAnswer(ctx context.Context, hash *chainhash.Hash, key string) (wdk.TxStatusDetail, bool, error) {
 	detail, ok, err := s.overrideStatus(key)
 	if err != nil || !ok {
@@ -80,7 +81,7 @@ func (s *AnvilServices) overrideAnswer(ctx context.Context, hash *chainhash.Hash
 	}
 	if detail.Status == wdk.ResultStatusForTxIDMined.String() {
 		if _, err := s.storedPath(ctx, hash, key); err != nil {
-			return wdk.TxStatusDetail{}, false, err
+			return badStoredProofAnswer(key), true, nil
 		}
 	}
 	return detail, true, nil

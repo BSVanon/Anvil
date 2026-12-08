@@ -9,6 +9,7 @@ import (
 
 	"github.com/BSVanon/Anvil/internal/spendwatch"
 	"github.com/bsv-blockchain/go-sdk/chainhash"
+	"github.com/bsv-blockchain/go-sdk/transaction"
 	"github.com/bsv-blockchain/go-wallet-toolbox/pkg/wdk"
 )
 
@@ -94,9 +95,13 @@ type outpointFacts struct {
 	confirmed bool
 }
 
+// conflictFacts is a conflicting transaction X as its checked proof shows
+// it: its depth, and X itself, read from the proof's BEEF (R-L compares it
+// with T). A fault leaves both unset.
 type conflictFacts struct {
 	fault bool
 	depth int
+	tx    *transaction.Transaction
 }
 
 // reconcileEvidence gathers chain evidence for one cycle: it spends the
@@ -271,7 +276,7 @@ func (e *reconcileEvidence) provenDepth(ctx context.Context, txid string) confli
 	if err != nil {
 		return conflictFacts{fault: true}
 	}
-	proof, err := e.services.storedPath(ctx, hash, key)
+	proof, tx, err := e.services.storedProof(ctx, hash, key)
 	if err != nil {
 		return conflictFacts{fault: true}
 	}
@@ -281,14 +286,17 @@ func (e *reconcileEvidence) provenDepth(ctx context.Context, txid string) confli
 		if source == nil || e.backoff.held(holdKey) || e.lookup(ctx) != nil {
 			return conflictFacts{fault: true}
 		}
-		if proof, err = e.services.fetchedPath(ctx, source, hash, key); err != nil {
+		if proof, tx, err = e.services.fetchedProof(ctx, source, hash, key); err != nil {
 			e.backoff.fail(holdKey)
 			return conflictFacts{fault: true}
 		}
 		e.backoff.clear(holdKey)
 		e.answers++
 	}
-	return conflictFacts{depth: e.services.depthAt(proof.BlockHeader.Height)}
+	if tx == nil {
+		return conflictFacts{fault: true}
+	}
+	return conflictFacts{depth: e.services.depthAt(proof.BlockHeader.Height), tx: tx}
 }
 
 // freshUnspent checks outpoint once more right before a re-post, past the

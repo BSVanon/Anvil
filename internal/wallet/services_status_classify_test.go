@@ -176,24 +176,23 @@ func TestStatusCancelledContext(t *testing.T) {
 // The override answers first, before any probe (this one would say "known").
 // Its "unknown" and "known" verdicts answer even over a stored proof that
 // fails the check, with TxID the normalised key. Its "mined" verdict does
-// not: a stored proof that fails the check against local headers is an
-// error, even when the override says mined.
+// not: over a stored proof that fails the check against local headers the
+// txid answers as a bad stored proof does (R8: "known", no depth), never
+// "mined", even when the override says mined.
 func TestStatusOverrideWinsOverProbe(t *testing.T) {
 	fx := newMinedFixture(t, true)
 	storeStatusBEEF(t, fx.svc, fx.beef)
 	evidence := newFakeEvidence()
 	evidence.set(fx.txid, arcSaid("SEEN_ON_NETWORK"), wocSaw())
 	fx.svc.setChainEvidence(evidence)
-	requireStatusError(t, fx.svc, fx.txid) // the refused stored proof
+	requireBadProofAnswer(t, fx.svc, fx.txid) // the refused stored proof
 
 	fx.svc.SetStatusOverride(statusVerdicts{fx.txid: {TxID: "something else", Status: "unknown"}})
 	requireStatusDetail(t, fx.svc, strings.ToUpper(fx.txid), "unknown", nil)
 	fx.svc.SetStatusOverride(statusVerdicts{fx.txid: {Status: "known", Depth: intPtr(0)}})
 	requireStatusDetail(t, fx.svc, fx.txid, "known", intPtr(0))
 	fx.svc.SetStatusOverride(statusVerdicts{fx.txid: {Status: "mined", Depth: intPtr(7)}})
-	if err := requireStatusError(t, fx.svc, fx.txid); !errors.Is(err, errProofRefused) {
-		t.Fatalf("mined override over a refused stored proof: error %v, want the refusal", err)
-	}
+	requireBadProofAnswer(t, fx.svc, fx.txid)
 	if probes, fetches := evidence.counts(); probes != 0 || fetches != 0 {
 		t.Fatalf("probed %d and fetched %d times past the override", probes, fetches)
 	}

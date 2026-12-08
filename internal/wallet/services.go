@@ -36,6 +36,10 @@ type AnvilServices struct {
 	// statusOverride answers GetStatusForTxIDs before any probe when set
 	// (services_override.go).
 	statusOverride atomic.Pointer[statusOverrideSlot]
+	// badProofs counts the stored proofs read that could not be used: each
+	// read of one that does not check against local headers, names another
+	// transaction, or cannot be read (services_status_proof.go).
+	badProofs atomic.Uint64
 }
 
 const (

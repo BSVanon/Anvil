@@ -114,9 +114,10 @@ func (s *AnvilServices) MerklePath(ctx context.Context, txid string) (*wdk.Merkl
 // checked against this node's headers exists, "known" with depth 0 when an
 // upstream source sights it in a mempool or a block, and "unknown" only when
 // every probe source positively does not know it. A status override, when
-// set, answers first. Any other outcome for any txid fails the whole call, so
-// a fault never reads as "unknown". An empty list is an error, as in the
-// canonical Go toolbox.
+// set, answers first. A txid whose stored proof cannot be used answers
+// "known" with no depth, alone (badStoredProofAnswer). Any other outcome for
+// any txid fails the whole call, so a fault never reads as "unknown". An
+// empty list is an error, as in the canonical Go toolbox.
 func (s *AnvilServices) GetStatusForTxIDs(ctx context.Context, txIDs []string) (*wdk.GetStatusForTxIDsResult, error) {
 	if len(txIDs) == 0 {
 		return nil, errors.New("no txIDs provided")
@@ -161,7 +162,7 @@ func (s *AnvilServices) txStatusDetail(ctx context.Context, hash *chainhash.Hash
 	}
 	proof, err := s.storedPath(ctx, hash, key)
 	if err != nil {
-		return detail, fmt.Errorf("status: %w", err)
+		return badStoredProofAnswer(key), nil
 	}
 	if proof != nil {
 		return s.minedDetail(key, proof), nil
@@ -196,6 +197,18 @@ func (s *AnvilServices) txStatusDetail(ctx context.Context, hash *chainhash.Hash
 		detail.Status = wdk.ResultStatusForTxIDNotFound.String()
 		return detail, nil
 	}
+}
+
+// badStoredProofAnswer is the answer for a txid whose stored proof cannot be
+// used (storedPath counted it): "known" with no depth, for that txid alone.
+// Never "unknown", which could let a real transaction be failed, and never
+// "mined", which would trust a proof that failed the check. The other txids
+// of the call are answered as usual. Every toolbox caller reads "known" as
+// known to the network and fails nothing on it: the double-spend re-check
+// keeps the tx (process_confirm_double_spends.go), and the confirmation-depth
+// filter skips an answer with no depth (synchronize_tx_statuses.go).
+func badStoredProofAnswer(key string) wdk.TxStatusDetail {
+	return wdk.TxStatusDetail{TxID: key, Status: wdk.ResultStatusForTxIDKnown.String()}
 }
 
 func (s *AnvilServices) minedDetail(key string, proof *wdk.MerklePathResult) wdk.TxStatusDetail {

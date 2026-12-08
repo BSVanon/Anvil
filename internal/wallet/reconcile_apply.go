@@ -29,7 +29,13 @@ const (
 // cycle waits for the parent's failure to land; when the parent's failure
 // does not land, T is left alone and counted as an error. A verdict not
 // applied is unsettled for the pass.
+//
+// The releases right after a failure (relinquishFast) share what is left of
+// the verdict budget, and what they take is added to it once all waves end.
 func (c *reconcileCycle) applyVerdicts(ctx context.Context) {
+	c.fast.limit = int64(max(c.r.cfg.Verdicts-c.queued, 0))
+	c.fast.used.Store(0)
+	defer func() { c.queued += int(c.fast.used.Load()) }()
 	var mu sync.Mutex
 	applied := make(map[string]bool)
 	failed := make(map[string]bool)
@@ -89,11 +95,13 @@ func (c *reconcileCycle) countApplied(it *reconcileItem) {
 		c.counts.Mined++
 	case rowConflict:
 		c.counts.FailedConflict++
-		c.counts.Stranded += it.decision.stranded
+		c.strandedAt = append(c.strandedAt, it.decision.strandedAt...)
 	case rowDeadAncestor:
 		c.counts.FailedAncestry++
-		c.counts.Stranded += it.decision.stranded
+		c.strandedAt = append(c.strandedAt, it.decision.strandedAt...)
 	}
+	c.counts.Relinquished += it.relinquished
+	c.counts.RelinquishWaiting += it.waiting
 	if it.handlerPanicked {
 		c.counts.HandlerPanics++
 	}
@@ -138,7 +146,9 @@ func (c *reconcileCycle) applyMined(ctx context.Context, it *reconcileItem) bool
 // reaches the probe; the dead record is written, so a crash before the
 // toolbox call repeats harmlessly; then the toolbox fails T. The hold ends
 // when the toolbox call returns, or panics; it outlives the re-check, which
-// runs inside that call. A failure the toolbox did not apply drops it.
+// runs inside that call. A failure the toolbox did not apply drops it. Once
+// the failure has landed, T's outputs start leaving funding (relinquishFast,
+// the fast path; the backfill finishes it) and the handler is told.
 func (c *reconcileCycle) applyDead(ctx context.Context, it *reconcileItem) (ok bool) {
 	decision := it.decision
 	if !c.r.cache.hold(it.txid) {
@@ -165,6 +175,7 @@ func (c *reconcileCycle) applyDead(ctx context.Context, it *reconcileItem) (ok b
 		c.r.logger.DebugContext(ctx, "wallet reconcile failure not applied", "txid", it.txid, "error", err)
 		return false
 	}
+	c.relinquishFast(ctx, it)
 	if handler := c.r.deadHandler(); handler != nil {
 		it.handlerPanicked = c.tellDead(ctx, handler, it.txid, record)
 	}

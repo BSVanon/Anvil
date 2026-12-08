@@ -161,19 +161,27 @@ type reconcilePage struct {
 // per read. A row that enters the scope with an id at or below LastID is
 // examined in the next pass.
 func (c *reconcileCycle) seek(ctx context.Context, cursor reconcileCursor, total int64) (reconcilePage, error) {
-	store, batch := c.r.store, c.r.cfg.Batch
+	return seekPage(ctx, c.r.store.PendingPage, "pending", cursor, total, c.r.cfg.Batch)
+}
+
+// reconcilePageReader reads one id-ordered page of a scope.
+type reconcilePageReader func(ctx context.Context, offset, limit int) ([]*entity.Transaction, error)
+
+// seekPage is seek over any id-ordered scope that read pages: the pending
+// scope, or the backfill's failed scope. what names the scope in errors.
+func seekPage(ctx context.Context, read reconcilePageReader, what string, cursor reconcileCursor, total int64, batch int) (reconcilePage, error) {
 	if cursor.LastID == 0 {
-		rows, err := store.PendingPage(ctx, 0, batch)
+		rows, err := read(ctx, 0, batch)
 		if err != nil {
-			return reconcilePage{}, fmt.Errorf("read pending wallet transactions: %w", err)
+			return reconcilePage{}, fmt.Errorf("read %s wallet transactions: %w", what, err)
 		}
 		return reconcilePage{rows: rows, end: len(rows) < batch || int64(len(rows)) >= total}, nil
 	}
 	limit := batch + 1
 	start := max(cursor.Offset-1, 0)
-	page, err := store.PendingPage(ctx, start, limit)
+	page, err := read(ctx, start, limit)
 	if err != nil {
-		return reconcilePage{}, fmt.Errorf("read pending wallet transactions: %w", err)
+		return reconcilePage{}, fmt.Errorf("read %s wallet transactions: %w", what, err)
 	}
 	skip, ok := seekAligned(page, start, limit, cursor.LastID)
 	if !ok {
@@ -183,9 +191,9 @@ func (c *reconcileCycle) seek(ctx context.Context, cursor reconcileCursor, total
 				return reconcilePage{}, errReconcileSeek
 			}
 			mid := lo + (hi-lo)/2
-			one, err := store.PendingPage(ctx, mid, 1)
+			one, err := read(ctx, mid, 1)
 			if err != nil {
-				return reconcilePage{}, fmt.Errorf("read pending wallet transactions: %w", err)
+				return reconcilePage{}, fmt.Errorf("read %s wallet transactions: %w", what, err)
 			}
 			if len(one) == 1 && one[0].ID <= cursor.LastID {
 				lo = mid + 1
@@ -194,8 +202,8 @@ func (c *reconcileCycle) seek(ctx context.Context, cursor reconcileCursor, total
 			}
 		}
 		start = max(lo-1, 0)
-		if page, err = store.PendingPage(ctx, start, limit); err != nil {
-			return reconcilePage{}, fmt.Errorf("read pending wallet transactions: %w", err)
+		if page, err = read(ctx, start, limit); err != nil {
+			return reconcilePage{}, fmt.Errorf("read %s wallet transactions: %w", what, err)
 		}
 		if skip, ok = seekAligned(page, start, limit, cursor.LastID); !ok {
 			return reconcilePage{}, errReconcileSeek

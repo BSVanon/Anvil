@@ -1,6 +1,9 @@
 package wallet
 
-import "github.com/BSVanon/Anvil/internal/spv"
+import (
+	"github.com/BSVanon/Anvil/internal/spv"
+	"github.com/bsv-blockchain/go-sdk/transaction"
+)
 
 // The wallet reconciler checks the wallet's pending transactions against the
 // chain (reconcile_loop.go runs it). This file is its decision table: a pure
@@ -12,7 +15,9 @@ import "github.com/BSVanon/Anvil/internal/spv"
 // mined: one of its inputs is spent on chain, script-checked, by a different
 // transaction mined at least the conflict depth deep (CONFLICT-D), or T spends
 // an output of a transaction this reconciler already proved dead
-// (DEAD-ANCESTOR). Every other row leaves T as it is.
+// (DEAD-ANCESTOR). Every other row leaves T as it is. A CONFLICT-D whose
+// conflicting transaction is T's own malleated twin (row 12) is no proof of
+// death: T is left alone and counted.
 type reconcileRow int
 
 const (
@@ -26,6 +31,7 @@ const (
 	rowShallow                           // 7: a conflict, not yet deep enough
 	rowWaitingParent                     // 8: a wallet parent is still unresolved
 	rowUnspent                           // 9: every input verified unspent; nobody sees T
+	rowMalleated                         // 12: the conflict is T's malleated twin: report-only
 )
 
 // seenClass is what the status probe says about T.
@@ -189,6 +195,11 @@ type inputEvidence struct {
 	walletCoin bool
 	// recordFault marks a pending parent whose dead record is unreadable.
 	recordFault bool
+	// failedParent marks an unresolved parent the toolbox failed by itself,
+	// with no dead record: T waits on it and is never failed for it.
+	failedParent bool
+	// outpoint is the external input's outpoint ("txid_vout").
+	outpoint string
 }
 
 // txEvidence is everything the reconciler learned about T.
@@ -208,7 +219,9 @@ type reconcileDecision struct {
 	depth         int
 	parent        string
 	stranded      int
-	recordFault   bool // row 8 because a parent's dead record is unreadable: an error
+	strandedAt    []string // the stranded inputs' outpoints (row 11)
+	recordFault   bool     // row 8 because a parent's dead record is unreadable: an error
+	failedParent  bool     // row 8 on a parent the toolbox failed without a dead record
 }
 
 // decideReconcile maps T's evidence to its row. The first rule that holds
@@ -231,7 +244,7 @@ func decideReconcile(ev txEvidence) reconcileDecision {
 	if ev.proven {
 		return reconcileDecision{row: rowMined}
 	}
-	var self, fault, shallow, pending bool
+	var self, fault, shallow, pending, failedParent bool
 	var conflict, dead *inputEvidence
 	unspent := 0
 	for i := range ev.inputs {
@@ -244,6 +257,7 @@ func decideReconcile(ev txEvidence) reconcileDecision {
 			continue
 		case inputPendingParent:
 			pending = true
+			failedParent = failedParent || input.failedParent
 			continue
 		}
 		switch input.spend {
@@ -274,13 +288,15 @@ func decideReconcile(ev txEvidence) reconcileDecision {
 	case fault:
 		return reconcileDecision{row: rowError}
 	case conflict != nil:
-		return reconcileDecision{row: rowConflict, competing: conflict.competing, depth: conflict.depth, stranded: strandedInputs(ev.inputs)}
+		return reconcileDecision{row: rowConflict, competing: conflict.competing, depth: conflict.depth,
+			stranded: strandedInputs(ev.inputs), strandedAt: strandedOutpoints(ev.inputs)}
 	case dead != nil:
-		return reconcileDecision{row: rowDeadAncestor, competing: dead.competing, depth: dead.depth, parent: dead.parent, stranded: strandedInputs(ev.inputs)}
+		return reconcileDecision{row: rowDeadAncestor, competing: dead.competing, depth: dead.depth, parent: dead.parent,
+			stranded: strandedInputs(ev.inputs), strandedAt: strandedOutpoints(ev.inputs)}
 	case shallow:
 		return reconcileDecision{row: rowShallow}
 	case pending:
-		return reconcileDecision{row: rowWaitingParent}
+		return reconcileDecision{row: rowWaitingParent, failedParent: failedParent}
 	case len(ev.inputs) > 0 && unspent == len(ev.inputs):
 		return reconcileDecision{row: rowUnspent}
 	default:
@@ -300,4 +316,50 @@ func strandedInputs(inputs []inputEvidence) int {
 		}
 	}
 	return stranded
+}
+
+// strandedOutpoints names the inputs strandedInputs counts, so the stranded
+// gauge counts each coin once however many cycles see it
+// (reconcile_stranded.go).
+func strandedOutpoints(inputs []inputEvidence) []string {
+	var outpoints []string
+	for _, input := range inputs {
+		if input.kind == inputExternal && input.walletCoin && input.spend == spendUnspent && input.outpoint != "" {
+			outpoints = append(outpoints, input.outpoint)
+		}
+	}
+	return outpoints
+}
+
+// malleatedTwin reports whether x is t re-signed (R-L): the same input
+// outpoints, as a set of the same size, and the same outputs, script and
+// satoshis, in the same order. A twin mined in t's place carries t's outputs
+// under its own txid, so a conflict with it is no proof that t's coins are
+// gone: t is not failed and its outputs are not relinquished.
+func malleatedTwin(t, x *transaction.Transaction) bool {
+	if t == nil || x == nil || len(t.Inputs) != len(x.Inputs) || len(t.Outputs) != len(x.Outputs) {
+		return false
+	}
+	spends := make(map[string]int, len(t.Inputs))
+	for _, input := range t.Inputs {
+		if input.SourceTXID == nil {
+			return false
+		}
+		spends[reconcileOutpoint(input)]++
+	}
+	for _, input := range x.Inputs {
+		if input.SourceTXID == nil || spends[reconcileOutpoint(input)] == 0 {
+			return false
+		}
+		spends[reconcileOutpoint(input)]--
+	}
+	for i, out := range t.Outputs {
+		other := x.Outputs[i]
+		if out == nil || other == nil || out.Satoshis != other.Satoshis ||
+			out.LockingScript == nil || other.LockingScript == nil ||
+			string(*out.LockingScript) != string(*other.LockingScript) {
+			return false
+		}
+	}
+	return true
 }

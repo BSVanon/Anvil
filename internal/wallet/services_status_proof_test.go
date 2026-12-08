@@ -22,8 +22,9 @@ func staleBlockAnswer(height uint32) spv.TxSourceAnswer {
 		Status: "MINED_IN_STALE_BLOCK", BlockHeight: height, BlockEvidence: true}
 }
 
-// R8: a stored proof above the local header tip is an error, even when the
-// network sees the tx, and no probe runs past it.
+// R8: a stored proof above the local header tip is a MerklePath error, even
+// when the network sees the tx, and no probe runs past it. Its status is the
+// bad-stored-proof answer, "known" with no depth, never the probe's answer.
 func TestStoredProofAboveTipIsAnError(t *testing.T) {
 	svc := tmpServices(t)
 	fx := provenFixture(t, svc, 10, svc.headerStore.Tip()+1)
@@ -31,9 +32,7 @@ func TestStoredProofAboveTipIsAnError(t *testing.T) {
 	evidence := newFakeEvidence()
 	evidence.set(fx.txid, arcSaid("SEEN_ON_NETWORK"), wocSaw())
 	svc.setChainEvidence(evidence)
-	if err := requireStatusError(t, svc, fx.txid); !errors.Is(err, errHeadersBehind) {
-		t.Fatalf("status error %v, want headers behind", err)
-	}
+	requireBadProofAnswer(t, svc, fx.txid)
 	_, err := svc.MerklePath(context.Background(), fx.txid)
 	requireNotNotFound(t, err)
 	if !errors.Is(err, errHeadersBehind) {
@@ -277,12 +276,17 @@ func TestStatusErrorsNameNoTxID(t *testing.T) {
 		_, err := fx.svc.MerklePath(context.Background(), fx.txid)
 		requireNoTxID(t, err, fx.txid)
 		storeStatusBEEF(t, fx.svc, fx.beef)
-		requireNoTxID(t, requireStatusError(t, fx.svc, fx.txid), fx.txid)
+		_, err = fx.svc.MerklePath(context.Background(), fx.txid)
+		requireNoTxID(t, err, fx.txid)
+		// R8: a stored proof that fails the check is no status error at all.
+		requireBadProofAnswer(t, fx.svc, fx.txid)
 	})
 	t.Run("headers behind", func(t *testing.T) {
 		svc := tmpServices(t)
 		fx := provenFixture(t, svc, 18, svc.headerStore.Tip()+1)
 		storeStatusBEEF(t, svc, fx.beef)
-		requireNoTxID(t, requireStatusError(t, svc, fx.txid), fx.txid)
+		_, err := svc.MerklePath(context.Background(), fx.txid)
+		requireNoTxID(t, err, fx.txid)
+		requireBadProofAnswer(t, svc, fx.txid) // R8
 	})
 }

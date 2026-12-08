@@ -65,6 +65,10 @@ type fakeReconcileStore struct {
 	events []wdk.BroadcastStatusEvent
 	nextID uint
 	scope  []*entity.Transaction // the pending rows in ID order; nil when stale
+	// failed is the failed rows in ID order, rebuilt with scope, and outs the
+	// outputs and fundable rows (reconcile_fake_outputs_test.go).
+	failed []*entity.Transaction
+	outs   fakeOutputs
 
 	update  func(ev wdk.BroadcastStatusEvent) (bool, []wdk.TxSynchronizedStatus, error)
 	setFail func(key string) error
@@ -91,10 +95,13 @@ func (s *fakeReconcileStore) add(row *entity.Transaction, known *entity.KnownTx)
 // pending is the in-scope rows in ID order (rows are added in ID order).
 func (s *fakeReconcileStore) pending() []*entity.Transaction {
 	if s.scope == nil {
-		s.scope = []*entity.Transaction{}
+		s.scope, s.failed = []*entity.Transaction{}, []*entity.Transaction{}
 		for _, row := range s.rows {
 			if inReconcileScope(row.Status) {
 				s.scope = append(s.scope, row)
+			}
+			if row.Status == wdk.TxStatusFailed {
+				s.failed = append(s.failed, row)
 			}
 		}
 	}

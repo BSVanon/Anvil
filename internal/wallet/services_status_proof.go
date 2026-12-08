@@ -38,47 +38,80 @@ type proofHeaders interface {
 // another transaction, or a stored path that does not check against local
 // headers (headers behind included), is an error: a stored proof is never
 // dropped in favour of an upstream answer.
+//
+// Every error is counted as a bad stored proof, and the txid is logged at
+// debug only. The stored proof is never deleted or replaced here.
 func (s *AnvilServices) storedPath(ctx context.Context, hash *chainhash.Hash, key string) (*wdk.MerklePathResult, error) {
+	result, _, err := s.storedProof(ctx, hash, key)
+	return result, err
+}
+
+// storedProof is storedPath with the proven transaction itself.
+func (s *AnvilServices) storedProof(ctx context.Context, hash *chainhash.Hash, key string) (*wdk.MerklePathResult, *transaction.Transaction, error) {
+	result, tx, err := s.readStoredProof(ctx, hash, key)
+	if err != nil {
+		s.badProofs.Add(1)
+		s.logger.DebugContext(ctx, "wallet stored proof unusable", "txid", key)
+		return nil, nil, err
+	}
+	return result, tx, nil
+}
+
+func (s *AnvilServices) readStoredProof(ctx context.Context, hash *chainhash.Hash, key string) (*wdk.MerklePathResult, *transaction.Transaction, error) {
 	if s.proofStore == nil {
-		return nil, nil
+		return nil, nil, nil
 	}
 	beefBytes, err := s.proofStore.GetBEEF(key)
 	if errors.Is(err, leveldb.ErrNotFound) {
-		return nil, nil
+		return nil, nil, nil
 	}
 	if err != nil {
-		return nil, hideCause("read the local proof store", err)
+		return nil, nil, hideCause("read the local proof store", err)
 	}
 	tx, err := subjectFromBEEF(beefBytes, hash)
 	if err != nil {
-		return nil, fmt.Errorf("local proof: %w", err)
+		return nil, nil, fmt.Errorf("local proof: %w", err)
 	}
 	if tx.MerklePath == nil {
-		return nil, nil
+		return nil, nil, nil
 	}
 	result, err := verifiedPath(ctx, s.headerStore, hash, tx.MerklePath)
 	if err != nil {
-		return nil, fmt.Errorf("local proof: %w", err)
+		return nil, nil, fmt.Errorf("local proof: %w", err)
 	}
-	return result, nil
+	return result, tx, nil
+}
+
+// badProofCount is the number of unusable stored proofs read so far.
+func (s *AnvilServices) badProofCount() uint64 {
+	if s == nil {
+		return 0
+	}
+	return s.badProofs.Load()
 }
 
 // fetchedPath fetches a proof upstream and checks it. A failed fetch is
 // errProofUnavailable; every other failure is the check's own error.
 func (s *AnvilServices) fetchedPath(ctx context.Context, evidence chainEvidence, hash *chainhash.Hash, key string) (*wdk.MerklePathResult, error) {
+	result, _, err := s.fetchedProof(ctx, evidence, hash, key)
+	return result, err
+}
+
+// fetchedProof is fetchedPath with the proven transaction itself.
+func (s *AnvilServices) fetchedProof(ctx context.Context, evidence chainEvidence, hash *chainhash.Hash, key string) (*wdk.MerklePathResult, *transaction.Transaction, error) {
 	beefBytes, err := fetchProofBEEF(ctx, evidence, key)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	tx, err := subjectFromBEEF(beefBytes, hash)
 	if err != nil {
-		return nil, fmt.Errorf("fetched proof: %w", err)
+		return nil, nil, fmt.Errorf("fetched proof: %w", err)
 	}
 	result, err := verifiedPath(ctx, s.headerStore, hash, tx.MerklePath)
 	if err != nil {
-		return nil, fmt.Errorf("fetched proof: %w", err)
+		return nil, nil, fmt.Errorf("fetched proof: %w", err)
 	}
-	return result, nil
+	return result, tx, nil
 }
 
 func fetchProofBEEF(ctx context.Context, evidence chainEvidence, key string) (beefBytes []byte, err error) {

@@ -49,60 +49,6 @@ const (
 	reconcileFirstScanAt = 10 * time.Minute // the longest wait for the first scan
 )
 
-// ReconcileCounts is one cycle's counts, or their running totals. It holds
-// counts only: no txid, amount or address.
-type ReconcileCounts struct {
-	Examined       int   `json:"examined"`
-	Mined          int   `json:"mined"`
-	FailedConflict int   `json:"failed_conflict"`
-	FailedAncestry int   `json:"failed_ancestry"`
-	WaitingShallow int   `json:"waiting_shallow"`
-	Seen           int   `json:"seen"`
-	Unknown        int   `json:"unknown"`
-	Errors         int   `json:"errors"`
-	Relinquished   int   `json:"relinquished"`
-	Backlog        int64 `json:"backlog"`
-	Stranded       int   `json:"stranded"`
-	Self           int   `json:"self"`
-	WaitingParent  int   `json:"waiting_parent"`
-	Contradictions int   `json:"contradictions"`
-	Swept          int   `json:"swept"` // re-posts walked and answered: accepted plus refused
-	SweptAccepted  int   `json:"swept_accepted"`
-	SweptRefused   int   `json:"swept_refused"`
-	Young          int   `json:"young"`
-	Terminal       int   `json:"terminal"`
-	TooWide        int   `json:"too_wide"` // rows needing more lookups than a whole cycle's budget
-	HandlerPanics  int   `json:"handler_panics"`
-	Lookups        int   `json:"lookups"`
-	ToolboxLines   int64 `json:"toolbox_lines"`
-}
-
-func (t *ReconcileCounts) add(c ReconcileCounts) {
-	t.Examined += c.Examined
-	t.Mined += c.Mined
-	t.FailedConflict += c.FailedConflict
-	t.FailedAncestry += c.FailedAncestry
-	t.WaitingShallow += c.WaitingShallow
-	t.Seen += c.Seen
-	t.Unknown += c.Unknown
-	t.Errors += c.Errors
-	t.Relinquished += c.Relinquished
-	t.Stranded += c.Stranded
-	t.Self += c.Self
-	t.WaitingParent += c.WaitingParent
-	t.Contradictions += c.Contradictions
-	t.Swept += c.Swept
-	t.SweptAccepted += c.SweptAccepted
-	t.SweptRefused += c.SweptRefused
-	t.Young += c.Young
-	t.Terminal += c.Terminal
-	t.TooWide += c.TooWide
-	t.HandlerPanics += c.HandlerPanics
-	t.Lookups += c.Lookups
-	t.ToolboxLines += c.ToolboxLines
-	t.Backlog = c.Backlog
-}
-
 // ReconcileSnapshot is the reconciler's published state.
 //
 // Settled is true once a pass this process ran from the first pending row
@@ -121,6 +67,12 @@ func (t *ReconcileCounts) add(c ReconcileCounts) {
 // wallet unsettled, unless there are more than 16. LastPassUnsettled counts
 // the last pass's unsettled rows, stuck ones included. Backlog estimates the
 // pending rows to examine before the wallet can be settled: 0 when Settled.
+//
+// The failed-transaction backfill (reconcile_backfill.go) runs its own passes
+// by the same rules: Settled also needs its last pass settled, and a dead
+// record written by either clears Settled at once. BackfillUnsettled and
+// BackfillStuck are its last pass's. Stranded is the gauge of distinct
+// stranded coins (reconcile_stranded.go).
 type ReconcileSnapshot struct {
 	Enabled           bool            `json:"enabled"`
 	Settled           bool            `json:"settled"`
@@ -128,6 +80,10 @@ type ReconcileSnapshot struct {
 	Stuck             int             `json:"stuck"`
 	LastPassUnsettled int             `json:"last_pass_unsettled"`
 	PassesCompleted   uint64          `json:"passes_completed"`
+	BackfillUnsettled int             `json:"backfill_unsettled"`
+	BackfillStuck     int             `json:"backfill_stuck"`
+	BackfillPasses    uint64          `json:"backfill_passes"`
+	Stranded          int64           `json:"stranded"`
 	LastCycleAt       time.Time       `json:"last_cycle_at"`
 	LastCycleFailed   bool            `json:"last_cycle_failed"`
 	Cycles            uint64          `json:"cycles"`
@@ -164,8 +120,15 @@ type Reconciler struct {
 	snap   ReconcileSnapshot
 	faults int
 	pass   reconcilePass
+	fill   reconcilePass // the backfill's passes
+	// mainSettled and fillSettled are whether each pass last settled.
+	mainSettled, fillSettled bool
 
 	logged reconcileLogged // the loop goroutine's only
+	// The cycle goroutine's only: the bad stored proofs counted so far, and
+	// the dead records written, as a generation (reconcile_backfill.go).
+	badSeen   uint64
+	recordGen uint64
 }
 
 func newReconciler(store reconcileStore, services *AnvilServices, spends SpendChecker, cfg ReconcileConfig, lines *reconcileLineCounter, logger *slog.Logger) *Reconciler {
@@ -260,28 +223,41 @@ func (r *Reconciler) cycle(ctx context.Context) (time.Duration, bool) {
 		return r.cfg.Interval, false
 	}
 	snap := r.publish(outcome, err)
+	if err == nil {
+		err = outcome.fillErr
+	}
 	counts := snap.Cycle
 	// Counts only (I6): never a txid, an amount or an address.
 	r.logger.Log(context.Background(), r.cycleLevel(outcome, snap, err), "wallet reconcile cycle",
 		"examined", counts.Examined, "mined", counts.Mined,
 		"failed_conflict", counts.FailedConflict, "failed_ancestry", counts.FailedAncestry,
 		"waiting_shallow", counts.WaitingShallow, "seen", counts.Seen, "unknown", counts.Unknown,
-		"errors", counts.Errors, "relinquished", counts.Relinquished, "backlog", counts.Backlog,
-		"stranded", counts.Stranded, "self", counts.Self, "waiting_parent", counts.WaitingParent,
-		"contradictions", counts.Contradictions, "swept", counts.Swept,
+		"errors", counts.Errors, "relinquished", counts.Relinquished,
+		"relinquish_waiting", counts.RelinquishWaiting, "backlog", counts.Backlog,
+		"stranded", snap.Stranded, "stranded_new", counts.Stranded, "self", counts.Self,
+		"waiting_parent", counts.WaitingParent, "waiting_failed_parent", counts.WaitingFailedParent,
+		"malleated", counts.Malleated, "contradictions", counts.Contradictions, "swept", counts.Swept,
 		"swept_accepted", counts.SweptAccepted, "swept_refused", counts.SweptRefused,
+		"backfill_examined", counts.BackfillExamined, "backfill_proven", counts.BackfillProven,
+		"backfill_errors", counts.BackfillErrors,
+		"failed_unproven", counts.FailedUnproven, "failed_live", counts.FailedLive, "bad_proof", counts.BadProof,
 		"young", counts.Young, "too_wide", counts.TooWide, "handler_panics", counts.HandlerPanics,
 		"lookups", counts.Lookups, "toolbox_lines", counts.ToolboxLines,
 		"settled", snap.Settled, "stuck", snap.Stuck, "last_pass_unsettled", snap.LastPassUnsettled,
-		"passes", snap.PassesCompleted, "cycle_failed", err != nil)
-	switch {
-	case err != nil:
+		"passes", snap.PassesCompleted, "backfill_unsettled", snap.BackfillUnsettled,
+		"backfill_stuck", snap.BackfillStuck, "backfill_passes", snap.BackfillPasses, "cycle_failed", err != nil)
+	if err != nil {
 		return min(reconcileFaultBase<<min(r.faultCount()-1, 6), reconcileFaultMax), true
-	case snap.Settled, outcome.ended && snap.LastPassUnsettled > 0:
-		return r.cfg.Interval, false
-	default:
-		return reconcileBusyPause, false
 	}
+	// Each pass is idle once settled, or once it ended with rows left
+	// unsettled: they wait for the next pass, not for a busy loop.
+	fill := outcome.fill
+	mainIdle := r.mainSettled || outcome.ended && snap.LastPassUnsettled > 0
+	fillIdle := r.fillSettled || fill != nil && fill.ended && snap.BackfillUnsettled > 0
+	if mainIdle && fillIdle {
+		return r.cfg.Interval, false
+	}
+	return reconcileBusyPause, false
 }
 
 // safeCycle contains a panic in a cycle: it counts as a failed cycle.
@@ -317,18 +293,42 @@ func (r *Reconciler) publish(outcome cycleOutcome, err error) ReconcileSnapshot 
 		s.Totals.add(counts)
 		return *s
 	}
-	r.faults = 0
-	s.LastCycleFailed = false
+	// The pending pass is folded in even when the backfill then failed: its
+	// part of the cycle completed. The cycle still counts as failed.
+	if outcome.fillErr != nil {
+		r.faults++
+		s.LastCycleFailed = true
+	} else {
+		r.faults = 0
+		s.LastCycleFailed = false
+	}
 	r.pass.note(outcome)
 	if outcome.ended {
-		s.Settled, s.LastPassUnsettled, s.Stuck = r.pass.end(r.now(), outcome.endedDirty)
+		r.mainSettled, s.LastPassUnsettled, s.Stuck = r.pass.end(r.now(), outcome.endedDirty)
 		s.PassesCompleted++
 	}
 	if outcome.dirty {
-		s.Settled = false
+		r.mainSettled = false
 	}
+	if fill := outcome.fill; fill != nil {
+		r.fill.note(*fill)
+		if fill.ended {
+			r.fillSettled, s.BackfillUnsettled, s.BackfillStuck = r.fill.end(r.now(), fill.endedDirty)
+			s.BackfillPasses++
+		}
+		if fill.dirty {
+			r.fillSettled = false
+		}
+	}
+	if outcome.recorded {
+		r.mainSettled, r.fillSettled = false, false
+	}
+	if outcome.strandedOK {
+		s.Stranded = outcome.stranded
+	}
+	s.Settled = r.mainSettled && r.fillSettled
 	switch {
-	case s.Settled:
+	case r.mainSettled:
 		s.Backlog = 0
 	case outcome.ended:
 		// The next pass examines the whole scope.

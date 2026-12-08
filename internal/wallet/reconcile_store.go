@@ -41,14 +41,30 @@ const (
 	reconcileCursorKey   = reconcileKeyPrefix + "cursor"
 	reconcileDeadPrefix  = reconcileKeyPrefix + "dead."
 	reconcileSweepPrefix = reconcileKeyPrefix + "sweep."
+	// The failed-transaction backfill's own cursor (reconcile_backfill.go).
+	reconcileFillCursorKey = reconcileKeyPrefix + "relinquish.cursor"
+	// One marker per stranded outpoint, and their count (reconcile_stranded.go).
+	reconcileStrandedPrefix = reconcileKeyPrefix + "stranded."
+	reconcileStrandedCount  = reconcileKeyPrefix + "stranded_count"
 )
 
 // reconcileStore is the toolbox storage as the reconciler uses it: reads
-// through the toolbox's read API, its key-value table, and its external
-// status update. Nothing else in the storage is written.
+// through the toolbox's read API, its key-value table, its external status
+// update, and the wallet's canonical relinquishOutput. Nothing else in the
+// storage is written.
 type reconcileStore interface {
 	PendingPage(ctx context.Context, offset, limit int) ([]*entity.Transaction, error)
 	PendingCount(ctx context.Context) (int64, error)
+	// FailedPage and FailedCount page the wallet's failed transactions, by id.
+	FailedPage(ctx context.Context, offset, limit int) ([]*entity.Transaction, error)
+	FailedCount(ctx context.Context) (int64, error)
+	// TxOutputs pages the outputs of the wallet transaction row txRowID, by id.
+	TxOutputs(ctx context.Context, txRowID uint, offset, limit int) ([]*entity.Output, error)
+	// UserUTXOs reads the fundable-index rows of outputIDs, by output id.
+	UserUTXOs(ctx context.Context, outputIDs []uint) (map[uint]*entity.UserUTXO, error)
+	// RelinquishOutput is the wallet's relinquishOutput for txid's output
+	// vout, in basket ("" for any basket).
+	RelinquishOutput(ctx context.Context, basket, txid string, vout uint32) error
 	WalletTxs(ctx context.Context, txids []string) (map[string]*entity.Transaction, error)
 	KnownTxs(ctx context.Context, txids []string) (map[string]*entity.KnownTx, error)
 	OldestSweep(ctx context.Context, description string) (*entity.Transaction, error)
@@ -58,8 +74,12 @@ type reconcileStore interface {
 	ProcessExternalTxStatusUpdate(ctx context.Context, ev wdk.BroadcastStatusEvent) ([]wdk.TxSynchronizedStatus, error)
 }
 
-// providerReconcileStore is reconcileStore over the toolbox storage provider.
-type providerReconcileStore struct{ provider *storage.Provider }
+// providerReconcileStore is reconcileStore over the toolbox storage
+// provider, and the wallet's relinquishOutput (reconcile_store_outputs.go).
+type providerReconcileStore struct {
+	provider     *storage.Provider
+	relinquisher outputRelinquisher
+}
 
 func (s providerReconcileStore) PendingPage(ctx context.Context, offset, limit int) ([]*entity.Transaction, error) {
 	return s.provider.TransactionEntity().Read().Status().In(reconcileScope...).Paged(limit, offset, false).Find(ctx)
@@ -152,12 +172,15 @@ func (s providerReconcileStore) ProcessExternalTxStatusUpdate(ctx context.Contex
 // Root is the conflicting transaction mined at Depth confirmations (when the
 // record was written) that spends one of the dead transaction's inputs, or of
 // an ancestor's. Ancestor names the dead wallet parent for a dead-ancestor
-// verdict; it is empty for a direct conflict.
+// verdict; it is empty for a direct conflict. Backfill marks a record the
+// backfill wrote for a transaction the toolbox had already failed by itself
+// (reconcile_backfill.go).
 type DeadTxRecord struct {
 	Root     string    `json:"root"`
 	Depth    int       `json:"depth"`
 	Ancestor string    `json:"ancestor,omitempty"`
 	At       time.Time `json:"at"`
+	Backfill bool      `json:"backfill,omitempty"`
 }
 
 // DeadTxHandler is told of every transaction the reconciler failed as dead,
@@ -200,7 +223,7 @@ func (nw *NodeWallet) ReadDeadRecord(ctx context.Context, txid string) (*DeadTxR
 	if err != nil {
 		return nil, err
 	}
-	return readDeadRecord(ctx, providerReconcileStore{provider: nw.provider}, key)
+	return readDeadRecord(ctx, nw.reconcileStore(), key)
 }
 
 // reconcileCursor is the cycle's place in the pending scope, kept in the
@@ -220,7 +243,17 @@ type reconcileCursor struct {
 // with an offset and no last id, an earlier release's, restarts the pass
 // from the first row, keeping its dirty mark.
 func readCursor(ctx context.Context, store reconcileStore) (reconcileCursor, error) {
-	value, ok, err := store.GetKeyValue(ctx, reconcileCursorKey)
+	return readCursorAt(ctx, store, reconcileCursorKey)
+}
+
+func writeCursor(ctx context.Context, store reconcileStore, cursor reconcileCursor) error {
+	return writeCursorAt(ctx, store, reconcileCursorKey, cursor)
+}
+
+// readCursorAt reads the cursor kept at key: the pending pass's, or the
+// backfill's (reconcileFillCursorKey), which follows the same rules.
+func readCursorAt(ctx context.Context, store reconcileStore, key string) (reconcileCursor, error) {
+	value, ok, err := store.GetKeyValue(ctx, key)
 	if err != nil || !ok {
 		return reconcileCursor{}, err
 	}
@@ -234,10 +267,10 @@ func readCursor(ctx context.Context, store reconcileStore) (reconcileCursor, err
 	return cursor, nil
 }
 
-func writeCursor(ctx context.Context, store reconcileStore, cursor reconcileCursor) error {
+func writeCursorAt(ctx context.Context, store reconcileStore, key string, cursor reconcileCursor) error {
 	value, err := json.Marshal(cursor)
 	if err != nil {
 		return err
 	}
-	return store.SetKeyValue(ctx, reconcileCursorKey, value)
+	return store.SetKeyValue(ctx, key, value)
 }

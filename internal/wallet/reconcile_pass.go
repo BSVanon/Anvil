@@ -134,9 +134,10 @@ func (r *Reconciler) cycleLevel(outcome cycleOutcome, snap ReconcileSnapshot, er
 		}
 		pass = [3]int{settled, snap.LastPassUnsettled, snap.Stuck}
 	}
-	info := counts.Mined+counts.FailedConflict+counts.FailedAncestry+counts.Swept > 0 ||
+	info := counts.Mined+counts.FailedConflict+counts.FailedAncestry+counts.Swept+
+		counts.Relinquished+counts.BackfillProven > 0 ||
 		(err != nil) != r.logged.failed || pass != r.logged.pass
-	notable := err != nil || outcome.ended || counts.Errors+counts.TooWide > 0
+	notable := err != nil || outcome.ended || counts.Errors+counts.BackfillErrors+counts.TooWide+counts.RelinquishWaiting > 0
 	if !info && !(notable && now.Sub(r.logged.at) >= reconcileInfoEvery) {
 		return slog.LevelDebug
 	}
