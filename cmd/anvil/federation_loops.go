@@ -251,14 +251,15 @@ func wireV3Federation(
 	if gaspTracker != nil {
 		gaspTracker.MarkEnabled()
 	}
+	gaspLimits := gaspGraphLimits{nodes: cfg.Overlay.GASPMaxGraphNodes, bytes: cfg.Overlay.GASPMaxGraphBytes}
 	if closedNetwork {
 		if nodeWallet == nil {
 			logger.Error("named-peer GASP sync requires the node identity wallet")
 			return cancel
 		}
-		go runNamedPeerGASPSyncWithTimeout(ctx, v3Eng, namedPeers, nodeWallet, logger, cfg.Overlay.GASPSyncIntervalSecs, cfg.Overlay.GASPSyncRunTimeoutSecs, cfg.Overlay.GASPSyncBackoffMaxSecs, gaspTracker)
+		go runNamedPeerGASPSyncWithTimeout(withGASPGraphLimits(ctx, gaspLimits), v3Eng, namedPeers, nodeWallet, logger, cfg.Overlay.GASPSyncIntervalSecs, cfg.Overlay.GASPSyncRunTimeoutSecs, cfg.Overlay.GASPSyncBackoffMaxSecs, gaspTracker)
 	} else {
-		go runGASPSyncWithTimeout(ctx, v3Eng, logger, cfg.Overlay.GASPSyncIntervalSecs, cfg.Overlay.GASPSyncRunTimeoutSecs, cfg.Overlay.GASPSyncBackoffMaxSecs, gaspTracker)
+		go runGASPSyncWithTimeout(withGASPGraphLimits(ctx, gaspLimits), v3Eng, logger, cfg.Overlay.GASPSyncIntervalSecs, cfg.Overlay.GASPSyncRunTimeoutSecs, cfg.Overlay.GASPSyncBackoffMaxSecs, gaspTracker)
 	}
 	return cancel
 }

@@ -91,6 +91,12 @@ func (r *unavailableSkippingRemote) Page() (float64, int) {
 func (r *unavailableSkippingRemote) RequestNode(ctx context.Context, graphID, outpoint *transaction.Outpoint, metadata bool) (*gasp.Node, error) {
 	node, err := r.Remote.RequestNode(ctx, graphID, outpoint, metadata)
 	if err == nil || gaspHTTPStatus(err) != v3engine.GASPNodePermanentlyUnavailableStatus {
+		// A fetch this node cancelled (a sibling over the per-root budget, or
+		// the run ending) is not the peer's failure; the run ending still
+		// fails the page through gaspFailureFailsPage.
+		if err != nil && ctx.Err() != nil {
+			return node, err
+		}
 		if r.holdRootNotFound && gaspHTTPStatus(err) == http.StatusNotFound && outpoint != nil && (graphID == nil || *graphID == *outpoint) {
 			r.failures.noteAlways(err)
 		} else {

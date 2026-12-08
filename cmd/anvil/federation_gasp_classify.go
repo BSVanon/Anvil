@@ -77,7 +77,9 @@ func gaspPeerFailure(err error) bool {
 func isGASPItemRefusal(err error) bool {
 	return errors.Is(err, netguard.ErrResponseTooLarge) ||
 		errors.Is(err, netguard.ErrGASPNodeRefused) ||
-		errors.Is(err, netguard.ErrGASPNodeUndecodable)
+		errors.Is(err, netguard.ErrGASPNodeUndecodable) ||
+		errors.Is(err, errGASPGraphTooLarge) ||
+		errors.Is(err, v3engine.ErrGASPGraphTooCostly)
 }
 
 // gaspSkipRecordCap bounds the skipped-item record kept for one pull.

@@ -16,6 +16,9 @@ func markDeclaredDirty(manager string, service *declaredlookup.LookupService) {
 
 func (c *intentCoordinator) prepare(service *declaredlookup.LookupService) func(context.Context, *chainhash.Hash, []uint32, []*transaction.Outpoint) error {
 	return func(ctx context.Context, txid *chainhash.Hash, outputs []uint32, removals []*transaction.Outpoint) error {
+		if isDryRun(ctx) {
+			return nil
+		}
 		token, ok := declaredlookup.IntentTokenFromContext(ctx)
 		if !ok || !c.owns(token) {
 			markDeclaredDirty(service.DeclaredManager(), service)

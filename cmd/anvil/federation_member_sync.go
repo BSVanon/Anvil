@@ -247,10 +247,10 @@ func syncCanonicalGASPPages(ctx context.Context, eng *engine.Engine, topic, peer
 	logPrefix := "[GASP Sync of " + topic + " with " + peer + "]"
 	base := engine.NewOverlayGASPRemote(endpoint, topic, client, 8)
 	unavailableSkipping := newUnavailableSkippingRemote(base, peer, topic, tracker)
-	rooted := newRootGraphRemote(unavailableSkipping)
+	nodeCache := newGASPNodeCacheRemote(unavailableSkipping)
 	provider := gasp.NewGASP(gasp.Params{ //nolint:contextcheck // mirrors upstream's worker lifecycle
-		Storage:         newNodeStateGASPStorage(v3engine.NewGASPStorage(topic, eng, nil)),
-		Remote:          rooted,
+		Storage:         newNodeStateGASPStorage(v3engine.NewGASPStorage(topic, eng, nil, v3engine.WithGASPGraphRebuildBytes(gaspGraphLimitsFrom(ctx).bytes))),
+		Remote:          nodeCache,
 		LastInteraction: lastInteraction, LogPrefix: &logPrefix,
 		Unidirectional: true, Concurrency: concurrency, Topic: topic,
 	})
@@ -287,7 +287,7 @@ func syncCanonicalGASPPages(ctx context.Context, eng *engine.Engine, topic, peer
 		}
 		cursor = provider.LastInteraction
 		unavailableSkipping.ResetRemembered()
-		rooted.ResetRemembered()
+		nodeCache.ResetRemembered()
 	}
 }
 

@@ -147,8 +147,8 @@ func syncMemberGASPPages(ctx context.Context, eng *engine.Engine, topic, peer, e
 	// root's own node request means the route went away mid-run: hold the
 	// cursor. A 404 for a dependency only says that graph is not served.
 	unavailableSkipping.holdRootNotFound = true
-	rooted := newRootGraphRemote(unavailableSkipping)
-	provider := gasp.NewGASP(gasp.Params{Storage: newNodeStateGASPStorage(v3engine.NewGASPStorage(topic, eng, nil)), Remote: rooted,
+	nodeCache := newGASPNodeCacheRemote(unavailableSkipping)
+	provider := gasp.NewGASP(gasp.Params{Storage: newNodeStateGASPStorage(v3engine.NewGASPStorage(topic, eng, nil, v3engine.WithGASPGraphRebuildBytes(gaspGraphLimitsFrom(ctx).bytes))), Remote: nodeCache,
 		LastInteraction: cursor.Score, LogPrefix: &logPrefix, Unidirectional: true, Concurrency: concurrency, Topic: topic})
 	defer provider.Close()
 	skips := &gaspSkipRecord{}
@@ -178,6 +178,6 @@ func syncMemberGASPPages(ctx context.Context, eng *engine.Engine, topic, peer, e
 		provider.LastInteraction = cursor.Score
 		oversizeSkipping.ResetRemembered()
 		unavailableSkipping.ResetRemembered()
-		rooted.ResetRemembered()
+		nodeCache.ResetRemembered()
 	}
 }

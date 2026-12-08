@@ -70,12 +70,19 @@ func syncGASPPage(ctx context.Context, provider *gasp.GASP, concurrency int, log
 		skips = &gaspSkipRecord{}
 	}
 	skipMark := skips.mark()
-	failed, sample, err := processGASPPageItems(ctx, provider, queue, max(concurrency, 1), logger, skips)
+	// One root at a time. The pinned storage keeps one temp store keyed by
+	// outpoint, shared by every root, and DiscardGraph deletes by graph id: a
+	// root that finishes would delete a shared parent another root still needs
+	// (a missing-input error on its hydration). The concurrency argument is kept
+	// for the callers' signatures; the page itself runs serially.
+	failed, sample, err := processGASPPageItems(ctx, provider, queue, 1, logger, skips)
 	if err != nil {
 		return err
 	}
-	// The pinned processIncomingNode swallows a dependency fetch error, so an
-	// item the peer could not serve right now reads as refused. Hold the cursor.
+	// A peer failure on a dependency now ends its item with that error, which
+	// fails the page where it happened. A failure the storage or remote only
+	// recorded (a node-state failure from the engine's own calls, or a peer
+	// failure whose error was not passed up) holds the cursor here.
 	for _, source := range sources {
 		if held := source.TakePeerFailure(); held != nil {
 			return fmt.Errorf("GASP page: a dependency failed and the item was skipped as unresolved: %w", held)
@@ -105,13 +112,12 @@ func pageFailureSources(provider *gasp.GASP) []gaspPageFailureSource {
 }
 
 // processGASPPageItems runs each queued item to completion, at most
-// concurrency at a time, sharing one seen-node set as upstream's page does. It
+// concurrency at a time, each root with its own seen-node set (canon). It
 // returns how many items failed on their own and the first such error, or
 // pageErr when a failure ended the whole page.
 func processGASPPageItems(ctx context.Context, provider *gasp.GASP, queue []*transaction.Outpoint, concurrency int, logger *slog.Logger, skips *gaspSkipRecord) (failed int, sample, pageErr error) {
 	pageCtx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
-	seenNodes := &sync.Map{}
 	limiter := make(chan struct{}, concurrency)
 	var wg sync.WaitGroup
 	var mu sync.Mutex
@@ -127,7 +133,7 @@ func processGASPPageItems(ctx context.Context, provider *gasp.GASP, queue []*tra
 		go func() {
 			defer func() { <-limiter; wg.Done() }()
 			err := netguard.Contain(logger, "GASPPageItem", func() error {
-				return provider.ProcessUTXOToCompletion(pageCtx, outpoint, nil, seenNodes)
+				return processGASPRoot(pageCtx, provider, outpoint)
 			})
 			if err == nil {
 				return

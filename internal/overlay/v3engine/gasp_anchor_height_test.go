@@ -65,3 +65,20 @@ func TestGASPStorageNamesAnAnchorAboveTheHeaderTip(t *testing.T) {
 		}
 	}
 }
+
+// A node noted under a graph leaves nothing behind once that graph is
+// forgotten: no key of its own for a dependency that is never a graph.
+func TestProofHeightsLeaveNoKeyAfterTheGraphIsForgotten(t *testing.T) {
+	root := &transaction.Outpoint{Txid: chainhash.HashH([]byte("root"))}
+	heights := newGraphProofHeights()
+	node := provenNode(t, root, 900)
+	node.RawTx = "01000000010000000000"
+	heights.note(node)
+	if len(heights.heights) != 1 {
+		t.Fatalf("heights = %v, want the graph's key only", heights.heights)
+	}
+	heights.forget(root)
+	if len(heights.heights) != 0 {
+		t.Fatalf("heights left after forget: %v", heights.heights)
+	}
+}

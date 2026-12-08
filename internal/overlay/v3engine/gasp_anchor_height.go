@@ -29,9 +29,10 @@ func newGraphProofHeights() *graphProofHeights {
 	return &graphProofHeights{heights: make(map[transaction.Outpoint]uint32)}
 }
 
-// note records the node's proof height under its graph and under its own
-// outpoint: a dependency's anchor check runs on the dependency's outpoint, a
-// root's on the root's, and a root's graph includes every node below it.
+// note records the node's proof height under its graph, and under its own
+// outpoint only when it names no graph: a root's graph includes every node
+// below it, and a dependency is no longer checked as a graph of its own, so a
+// key for it would never be forgotten.
 func (g *graphProofHeights) note(node *gasp.Node) {
 	if g == nil || node == nil || node.Proof == nil || *node.Proof == "" {
 		return
@@ -44,8 +45,10 @@ func (g *graphProofHeights) note(node *gasp.Node) {
 	if node.GraphID != nil {
 		keys = append(keys, *node.GraphID)
 	}
-	if tx, err := transaction.NewTransactionFromHex(node.RawTx); err == nil {
-		keys = append(keys, transaction.Outpoint{Txid: *tx.TxID(), Index: node.OutputIndex})
+	if node.GraphID == nil {
+		if tx, err := transaction.NewTransactionFromHex(node.RawTx); err == nil {
+			keys = append(keys, transaction.Outpoint{Txid: *tx.TxID(), Index: node.OutputIndex})
+		}
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()

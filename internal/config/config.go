@@ -186,6 +186,16 @@ type OverlayConfig struct {
 	// below the sync interval skips one interval at most. Default 86400.
 	GASPSyncBackoffMaxSecs int `toml:"gasp_sync_backoff_max_secs"`
 
+	// GASPMaxGraphNodes caps how many transactions one GASP root's dependency
+	// graph may hold. A root that needs more is refused (and skipped) instead of
+	// being walked. Default 256, range 16 to 4096.
+	GASPMaxGraphNodes int `toml:"gasp_max_graph_nodes"`
+
+	// GASPMaxGraphBytes caps the bytes one GASP root's dependency graph may
+	// fetch, and the bytes the finalizing step may rebuild for it. Default
+	// 33554432 (32 MiB), range 1048576 to 67108864.
+	GASPMaxGraphBytes int `toml:"gasp_max_graph_bytes"`
+
 	// AdvertiseIntervalSecs is how often the canonical Advertiser
 	// reconciles our own SHIP/SLAP outputs against the hosted topic
 	// set. Historically hardcoded at 1800s; the field exists for
