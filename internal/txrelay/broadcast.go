@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/logquiet"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 )
 
@@ -108,6 +109,13 @@ func (b *Broadcaster) BroadcastBEEF(beef []byte) (*BroadcastResult, error) {
 
 // BroadcastRaw adds a raw transaction to the local mempool.
 func (b *Broadcaster) BroadcastRaw(raw []byte) (*BroadcastResult, error) {
+	return b.BroadcastRawContext(context.Background(), raw)
+}
+
+// BroadcastRawContext is BroadcastRaw for a caller with a context. For a
+// log-quiet caller (internal/logquiet) the admit line, which names the
+// txid, is logged at debug; for any other caller it is unchanged.
+func (b *Broadcaster) BroadcastRawContext(ctx context.Context, raw []byte) (*BroadcastResult, error) {
 	tx, err := transaction.NewTransactionFromBytes(raw)
 	if err != nil {
 		return nil, fmt.Errorf("parse raw tx: %w", err)
@@ -128,7 +136,7 @@ func (b *Broadcaster) BroadcastRaw(raw []byte) (*BroadcastResult, error) {
 		b.meshAnnounce(txid, len(raw))
 	}
 
-	b.logger.Info("mempool admit raw",
+	b.logger.Log(ctx, logquiet.Level(ctx, slog.LevelInfo), "mempool admit raw",
 		"txid", txid,
 		"size", len(raw),
 	)

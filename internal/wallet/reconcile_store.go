@@ -119,20 +119,12 @@ func (s providerReconcileStore) OldestSweep(ctx context.Context, description str
 }
 
 // NewerSweep reports whether the wallet holds a sweep with this exact
-// description created after the row thanID that is still pending, or that
-// was created at or after youngSince, whatever its status: a newer sweep of
-// the same coin, which a re-post of the older one must not race.
+// description, created after the row thanID, that is still in flight:
+// created at or after youngSince, whatever its status. A re-post of the
+// older sweep must not race it. A newer sweep created before youngSince does
+// not count, pending or not: a coin left with several stale pending sweeps
+// is what the re-post is for.
 func (s providerReconcileStore) NewerSweep(ctx context.Context, description string, thanID uint, youngSince time.Time) (bool, error) {
-	pending, err := s.provider.TransactionEntity().Read().Status().In(reconcileScope...).
-		Labels().ContainAny(sweepLabel).DescriptionContains().Equals(description).Paged(2, 0, false).Find(ctx)
-	if err != nil {
-		return false, err
-	}
-	for _, row := range pending {
-		if row != nil && row.ID > thanID {
-			return true, nil
-		}
-	}
 	young, err := s.provider.TransactionEntity().Read().Labels().ContainAny(sweepLabel).
 		DescriptionContains().Equals(description).Since(youngSince, entity.SinceFieldCreatedAt).Paged(1, 0, true).Find(ctx)
 	if err != nil {

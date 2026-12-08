@@ -55,9 +55,8 @@ func createLabelledAction(t *testing.T, nw *NodeWallet, description string, labe
 // TestReconcileSweepQueriesOnARealWallet runs OldestSweep and NewerSweep, the
 // reads behind the re-post's newer-sweep check (R-F), against a real toolbox
 // wallet: the description must match exactly (a coin's vout 1 is not its
-// vout 10), only rows with the sweep label count, a newer sweep blocks while
-// it is pending, and a newer sweep that is not pending blocks only while it
-// is younger than the cut-off.
+// vout 10), only rows with the sweep label count, and a newer sweep blocks
+// only while it is younger than the cut-off, pending or not.
 func TestReconcileSweepQueriesOnARealWallet(t *testing.T) {
 	ctx := context.Background()
 	nw, _ := newStorageBroadcastWallet(t)
@@ -83,10 +82,13 @@ func TestReconcileSweepQueriesOnARealWallet(t *testing.T) {
 	if oldest, err := store.OldestSweep(ctx, d1); err != nil || oldest == nil || oldest.ID != a {
 		t.Fatalf("oldest sweep = %+v, %v; want row %d", oldest, err, a)
 	}
-	if newer, err := store.NewerSweep(ctx, d1, a, future); err != nil || !newer {
-		t.Fatalf("a pending newer sweep must block: %v, %v", newer, err)
+	if newer, err := store.NewerSweep(ctx, d1, a, future); err != nil || newer {
+		t.Fatalf("a pending newer sweep older than the cut-off must not block: %v, %v", newer, err)
 	}
-	if newer, err := store.NewerSweep(ctx, d1, b, future); err != nil || newer {
+	if newer, err := store.NewerSweep(ctx, d1, a, past); err != nil || !newer {
+		t.Fatalf("a pending newer sweep younger than the cut-off must block: %v, %v", newer, err)
+	}
+	if newer, err := store.NewerSweep(ctx, d1, b, past); err != nil || newer {
 		t.Fatalf("nothing is newer than the newest sweep: %v, %v", newer, err)
 	}
 

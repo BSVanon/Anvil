@@ -442,7 +442,10 @@ the oldest of its pending sweeps is posted to the network again, as stored:
 nothing is created or signed. Each coin is re-posted at most once a day. Right
 before the post the coin is checked again, past every cache, and must still be
 unspent; the post is skipped while the wallet holds a newer sweep of the same
-coin that is pending or younger than `wallet.reconcile_min_age_secs`. The post
+coin that is younger than `wallet.reconcile_min_age_secs`, whatever its status.
+A newer sweep older than that does not hold the post back, pending or not: a
+coin left with several stale pending sweeps is exactly what the re-post is
+for, and still only its oldest sweep is posted. The post
 always goes to the network, even when this process already sent the
 transaction, and the day is recorded only once the network has answered. It
 needs the ARC broadcaster: with `[arc] enabled = false` nothing is re-posted.

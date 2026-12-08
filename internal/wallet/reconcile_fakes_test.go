@@ -20,8 +20,8 @@ import (
 )
 
 // NewerSweep holds the fake store to the provider's contract: a sweep with
-// the description and a higher row id that is pending, or that was created
-// at or after youngSince.
+// the description and a higher row id that was created at or after
+// youngSince, whatever its status.
 func (s *fakeReconcileStore) NewerSweep(_ context.Context, description string, thanID uint, youngSince time.Time) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -29,7 +29,7 @@ func (s *fakeReconcileStore) NewerSweep(_ context.Context, description string, t
 		if row.ID <= thanID || !hasLabel(row.Labels, sweepLabel) || row.Description != description {
 			continue
 		}
-		if inReconcileScope(row.Status) || !row.CreatedAt.Before(youngSince) {
+		if !row.CreatedAt.Before(youngSince) {
 			return true, nil
 		}
 	}

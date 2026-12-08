@@ -33,8 +33,10 @@ func sweepDescription(txid string, vout uint32) string {
 //
 // Right before the post the coin is checked again, past every cache, and
 // must still be unspent; and the post is skipped while the wallet holds a
-// newer sweep of the same coin that is pending or younger than the minimum
-// age. The post walks the broadcaster for real, even when this process
+// newer sweep of the same coin that is still in flight: younger than the
+// minimum age, whatever its status. An older newer sweep, pending or not,
+// does not hold it back: stale pending sweeps of one coin are what the
+// re-post is for. The post walks the broadcaster for real, even when this process
 // already recorded the transaction as accepted. It reports whether a walk
 // was made and answered, accepted or refused; only then is the day's time
 // written (a crash between the walk and the write repeats a harmless

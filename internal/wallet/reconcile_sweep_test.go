@@ -47,18 +47,21 @@ func sweepSource(sats uint64) *transaction.Transaction {
 }
 
 // TestReconcileSweepRebroadcastsOldestOncePerDay is decision D1: for a
-// funding coin still unspent, its oldest pending sweep is posted again at
-// most once a day, and each re-post walks the network for real even though
-// this process already recorded the sweep as accepted; any other row 9
-// transaction is only counted, and no transaction is changed. The day key
-// names the coin by its full txid; the description keeps 16 hex digits.
+// funding coin still unspent, only its oldest pending sweep is posted again,
+// at most once a day, and each re-post walks the network for real even
+// though this process already recorded the sweep as accepted; a newer pending
+// sweep older than the minimum age does not hold it back and is not posted;
+// any other row 9 transaction is only counted, and no transaction is
+// changed. The day key names the coin by its full txid; the description
+// keeps 16 hex digits.
 func TestReconcileSweepRebroadcastsOldestOncePerDay(t *testing.T) {
 	svc, network := tmpServicesWithARC(t)
 	h := newReconcileHarnessOn(t, ReconcileConfig{}, svc)
 	source := sweepSource(5000)
 	coin := outpoint{txid: source.TxID().String()}
 	h.spends.unspent(coin.key())
-	oldest := h.addSweep(source)
+	oldest := h.addSweepAt(source, wdk.TxStatusUnproven, time.Now().Add(-3*time.Hour))
+	newer := h.addSweepAt(source, wdk.TxStatusUnproven, time.Now().Add(-2*time.Hour))
 	plainCoin := randomOutpoint(60)
 	h.spends.unspent(plainCoin.key())
 	plain := h.addPending(h.spendTx(plainCoin), wdk.TxStatusUnproven)
@@ -67,11 +70,12 @@ func TestReconcileSweepRebroadcastsOldestOncePerDay(t *testing.T) {
 	svc.broadcasts.recordAccepted(oldest)
 
 	out := h.cycle()
-	if out.counts.Swept != 1 || out.counts.SweptAccepted != 1 || out.counts.Unknown != 1 {
+	if out.counts.Swept != 1 || out.counts.SweptAccepted != 1 || out.counts.Unknown != 2 {
 		t.Fatalf("counts %+v", out.counts)
 	}
-	if network.posts(oldest) != 1 || network.posts(plain) != 0 || h.spends.freshCount() != 1 {
-		t.Fatalf("walks: oldest=%d plain=%d fresh checks=%d", network.posts(oldest), network.posts(plain), h.spends.freshCount())
+	if network.posts(oldest) != 1 || network.posts(newer) != 0 || network.posts(plain) != 0 || h.spends.freshCount() != 1 {
+		t.Fatalf("walks: oldest=%d newer=%d plain=%d fresh checks=%d", network.posts(oldest), network.posts(newer),
+			network.posts(plain), h.spends.freshCount())
 	}
 	key := reconcileSweepPrefix + coin.key()
 	if _, ok := h.store.kv[key]; !ok || !strings.Contains(key, coin.txid) || len(coin.txid) != 64 {
@@ -87,13 +91,13 @@ func TestReconcileSweepRebroadcastsOldestOncePerDay(t *testing.T) {
 
 	later := time.Now().Add(25 * time.Hour)
 	h.r.now = func() time.Time { return later }
-	if out := h.cycle(); out.counts.Swept != 1 || network.posts(oldest) != 2 {
+	if out := h.cycle(); out.counts.Swept != 1 || network.posts(oldest) != 2 || network.posts(newer) != 0 {
 		t.Fatalf("the next day's re-post did not walk: %+v, %d walks", out.counts, network.posts(oldest))
 	}
 	if len(h.store.events) != 0 {
 		t.Fatalf("a re-post changed a transaction: %d events", len(h.store.events))
 	}
-	for _, txid := range []string{oldest, plain} {
+	for _, txid := range []string{oldest, newer, plain} {
 		if h.store.status(txid) != wdk.TxStatusUnproven {
 			t.Fatalf("%s changed", txid)
 		}
@@ -159,8 +163,10 @@ func TestReconcileSweepRechecksTheCoinRightBeforeThePost(t *testing.T) {
 }
 
 // TestReconcileSweepYieldsToANewerSweep is R-F: the oldest sweep is not
-// posted while the wallet holds a newer sweep of the same coin that is
-// pending, or that is younger than the minimum age whatever its status.
+// posted while the wallet holds a newer sweep of the same coin that is still
+// in flight, younger than the minimum age, whatever its status. A newer
+// sweep older than that, pending or not, does not hold it back: the oldest
+// is posted, and the newer one is not.
 func TestReconcileSweepYieldsToANewerSweep(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
@@ -168,8 +174,9 @@ func TestReconcileSweepYieldsToANewerSweep(t *testing.T) {
 		created time.Duration // before now
 		yields  bool
 	}{
-		{"newer pending", wdk.TxStatusUnproven, 3 * time.Hour, true},
+		{"newer young and pending", wdk.TxStatusUnproven, time.Minute, true},
 		{"newer young and failed", wdk.TxStatusFailed, time.Minute, true},
+		{"newer old and pending", wdk.TxStatusUnproven, 2 * time.Hour, false},
 		{"newer old and failed", wdk.TxStatusFailed, 2 * time.Hour, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -179,10 +186,13 @@ func TestReconcileSweepYieldsToANewerSweep(t *testing.T) {
 			coin := outpoint{txid: source.TxID().String()}
 			h.spends.unspent(coin.key())
 			oldest := h.addSweepAt(source, wdk.TxStatusUnproven, time.Now().Add(-4*time.Hour))
-			h.addSweepAt(source, tc.status, time.Now().Add(-tc.created))
+			newer := h.addSweepAt(source, tc.status, time.Now().Add(-tc.created))
 			h.cycle()
 			if walked := network.posts(oldest) == 1; walked == tc.yields {
 				t.Fatalf("oldest walked %d times; yields=%v", network.posts(oldest), tc.yields)
+			}
+			if network.posts(newer) != 0 {
+				t.Fatalf("the newer sweep was posted %d times", network.posts(newer))
 			}
 		})
 	}

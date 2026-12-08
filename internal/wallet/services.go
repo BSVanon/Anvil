@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/headers"
+	"github.com/BSVanon/Anvil/internal/logquiet"
 	"github.com/BSVanon/Anvil/internal/spv"
 	"github.com/BSVanon/Anvil/internal/txrelay"
 	"github.com/bsv-blockchain/go-sdk/chainhash"
@@ -137,7 +138,7 @@ func (s *AnvilServices) postWalletTransaction(ctx context.Context, txid string, 
 
 	if walletBroadcastAccepted(txid, answer) {
 		s.broadcasts.recordBoundAccepted(txid, answer)
-		if _, err := s.broadcaster.BroadcastRaw(tx.Bytes()); err != nil {
+		if _, err := s.broadcaster.BroadcastRawContext(ctx, tx.Bytes()); err != nil {
 			return s.ambiguousResult(ctx, txid, fmt.Sprintf("local admission failed: %v", err))
 		}
 		return walletAcceptedResult(txid)
@@ -145,7 +146,9 @@ func (s *AnvilServices) postWalletTransaction(ctx context.Context, txid string, 
 
 	if walletBroadcastRefused(txid, answer) {
 		message := boundedWalletAnswer(answer.Message)
-		s.logger.WarnContext(ctx, "wallet transaction refused by broadcaster", "txid", txid, "message", message)
+		// A log-quiet caller's line (internal/logquiet) goes to debug.
+		s.logger.Log(ctx, logquiet.Level(ctx, slog.LevelWarn), "wallet transaction refused by broadcaster",
+			"txid", txid, "message", message)
 		return wdk.PostedTxID{
 			Result: wdk.PostedTxIDResultError,
 			TxID:   txid,
@@ -159,7 +162,7 @@ func (s *AnvilServices) postWalletTransaction(ctx context.Context, txid string, 
 	}
 
 	message := walletLastBroadcastAnswer(answer, submitErr)
-	if _, err := s.broadcaster.BroadcastRaw(tx.Bytes()); err != nil {
+	if _, err := s.broadcaster.BroadcastRawContext(ctx, tx.Bytes()); err != nil {
 		message = boundedWalletAnswer(message + "; local admission failed: " + err.Error())
 	}
 	return s.ambiguousResult(ctx, txid, message)
@@ -167,7 +170,11 @@ func (s *AnvilServices) postWalletTransaction(ctx context.Context, txid string, 
 
 func (s *AnvilServices) ambiguousResult(ctx context.Context, txid, answer string) wdk.PostedTxID {
 	answer = boundedWalletAnswer(answer)
-	if s.broadcasts.markAmbiguousLogged(txid) {
+	// A log-quiet caller's line (internal/logquiet) goes to debug and spends
+	// no warning slot.
+	if logquiet.Quiet(ctx) {
+		s.logger.DebugContext(ctx, "wallet transaction is still waiting for broadcaster acceptance", "txid", txid, "message", answer)
+	} else if s.broadcasts.markAmbiguousLogged(txid) {
 		s.logger.WarnContext(ctx, "wallet transaction is still waiting for broadcaster acceptance", "txid", txid, "message", answer)
 	}
 	return walletAmbiguousResult(txid, answer)
@@ -181,8 +188,14 @@ func (s *AnvilServices) runWalletPost(ctx context.Context, txid string, post fun
 				stack = stack[:walletRetryStackLimit]
 			}
 			panicText := boundedWalletAnswer(fmt.Sprint(recovered))
-			s.logger.ErrorContext(ctx, "wallet transaction post panicked",
-				"txid", txid, "panic", panicText, "stack", string(stack))
+			if logquiet.Quiet(ctx) {
+				// A log-quiet caller's error line names no txid.
+				s.logger.ErrorContext(ctx, "wallet transaction post panicked",
+					"panic", panicText, "stack", string(stack))
+			} else {
+				s.logger.ErrorContext(ctx, "wallet transaction post panicked",
+					"txid", txid, "panic", panicText, "stack", string(stack))
+			}
 			result = s.ambiguousResult(ctx, txid, "wallet broadcast panicked: "+panicText)
 		}
 	}()
