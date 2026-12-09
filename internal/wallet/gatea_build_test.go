@@ -133,10 +133,12 @@ func (g *gateAWallet) mint(t *testing.T, answer int32, want wdk.TxStatus) string
 		t.Fatalf("advert has %d outputs, want %d tokens and change", len(tx.Outputs), gateAAdvertWidth)
 	}
 	txid := tx.TxID().String()
-	// An advert is a delayed broadcast: the wallet's retry of waiting
-	// transactions posts it.
+	// An advert is a delayed broadcast: the toolbox's background broadcaster
+	// or its retry of waiting transactions posts it. The retry races the
+	// background post and can fail on a batch the other path holds, so its
+	// error is only logged; waitStatus is the check.
 	if _, err := g.nw.storage.(*storage.Provider).SendWaitingTransactions(context.Background(), -time.Minute); err != nil {
-		t.Fatal(err)
+		t.Logf("send waiting transactions (raced the background broadcast): %v", err)
 	}
 	g.waitStatus(t, txid, want)
 	return txid
