@@ -16,11 +16,14 @@ import (
 // hours, and a held lookup reads as a fault, so three passes can fall
 // within minutes of one provider hiccup. Six hours outlasts a full backoff
 // cycle and a routine provider outage. A row whose fault was upstream is
-// stuck only when, in that pass, every source that faulted for it (the probe
-// of T, the spend checks of its inputs, the proofs of conflicting
-// transactions) also gave that same row a usable answer: an answer for
-// another row is no evidence for this one, so neither an outage nor a
-// source down for one row marks it stuck. A row the whole cycle budget
+// stuck only when, in that pass, every lookup subject that faulted for it
+// (the probe of T, the spend check of one input's outpoint, the proof of
+// one conflicting transaction) also gave that same row a usable answer
+// about that same subject: an answer for another row, or about another
+// input or another conflict of this row, is no evidence for it, so neither
+// an outage nor a source down for one row or one outpoint marks it stuck;
+// nor does a row with more subjects than its marks keep
+// (reconcile_marks.go). A row the whole cycle budget
 // cannot examine though it is not wide (a budget below the minimum) is
 // never stuck. More than reconcileStuckMax stuck rows exclude none: that
 // many is a fault, not a few bad rows.
@@ -34,7 +37,7 @@ const (
 
 // unsettledRow is one examined row a pass cannot count as settled, by its
 // wallet row id; upstream marks an upstream lookup fault as its cause, with
-// the sources that answered the row and those that faulted for it; waiting
+// the lookup subjects that answered the row or faulted for it; waiting
 // marks a row that waits on the node rather than on its own answers: the
 // whole cycle budget cannot examine it, or its conflict's block no longer
 // held at the write (conflict_moved).
@@ -42,27 +45,26 @@ type unsettledRow struct {
 	id       uint
 	upstream bool
 	waiting  bool
-	answered evidenceSource
-	faulted  evidenceSource
+	marks    evidenceMarks
 }
 
 // passRow is one row's unsettled causes, folded over a pass.
 type passRow struct {
 	upstream bool
 	waiting  bool
-	answered evidenceSource
-	faulted  evidenceSource
+	marks    evidenceMarks
 }
 
 // stuckable reports whether the row may count as stuck once its streak is
 // long enough: never a waiting row (short of budget, or its conflict's
 // block moved, which local headers lagging also causes); a row with an upstream fault
-// only when each source that faulted for it also gave it a usable answer.
+// only when each lookup subject that faulted for it also gave it a usable
+// answer, with no subject left out of its marks.
 func (r passRow) stuckable() bool {
 	if r.waiting {
 		return false
 	}
-	return !r.upstream || (r.faulted != 0 && r.faulted&^r.answered == 0)
+	return !r.upstream || r.marks.recovered()
 }
 
 type reconcileStreak struct {
@@ -86,9 +88,9 @@ func (p *reconcilePass) note(outcome cycleOutcome) {
 	}
 	for _, row := range outcome.unsettled {
 		if seen, ok := p.rows[row.id]; ok {
+			seen.marks.merge(row.marks)
 			p.rows[row.id] = passRow{
-				upstream: seen.upstream && row.upstream, waiting: seen.waiting || row.waiting,
-				answered: seen.answered | row.answered, faulted: seen.faulted | row.faulted,
+				upstream: seen.upstream && row.upstream, waiting: seen.waiting || row.waiting, marks: seen.marks,
 			}
 			continue
 		}
@@ -99,7 +101,7 @@ func (p *reconcilePass) note(outcome cycleOutcome) {
 		if p.rows == nil {
 			p.rows = make(map[uint]passRow)
 		}
-		p.rows[row.id] = passRow{upstream: row.upstream, waiting: row.waiting, answered: row.answered, faulted: row.faulted}
+		p.rows[row.id] = passRow{upstream: row.upstream, waiting: row.waiting, marks: row.marks.clone()}
 	}
 }
 

@@ -348,18 +348,18 @@ func (c *reconcileCycle) queue(it *reconcileItem) {
 }
 
 // beginRow starts the examination of the next row: its evidence faults and
-// per-source marks are counted from here.
+// lookup marks are counted from here.
 func (c *reconcileCycle) beginRow() {
 	c.rowFaults = c.ev.faults
 	c.ev.beginRow()
 }
 
 // unsettle records T as unsettled for the pass; upstream marks an upstream
-// lookup fault as the cause, with the row's own per-source marks.
+// lookup fault as the cause, with a copy of the row's own lookup marks.
 func (c *reconcileCycle) unsettle(it *reconcileItem, upstream bool) {
 	row := unsettledRow{id: it.row.ID, upstream: upstream}
 	if upstream {
-		row.answered, row.faulted = c.ev.rowAnswered, c.ev.rowFaulted
+		row.marks = c.ev.row.clone()
 	}
 	c.unsettled = append(c.unsettled, row)
 }
