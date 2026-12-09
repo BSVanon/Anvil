@@ -90,3 +90,36 @@ func TestReconcilePassMarksOverflowNeverStuck(t *testing.T) {
 		t.Fatalf("settled %v, stuck %v: a row at the marks limit can turn stuck", settled, stuck)
 	}
 }
+
+// TestReconcilePassLocalCauseNeverMasksUnansweredFault: a row examined twice
+// in a pass (the reorg pass's paging can read one row twice), once with an
+// upstream fault on the proof of conflict x that never answered and once
+// unsettled for a local cause (a shallow conflict, a write error), folds to
+// a local cause. Its marks still carry x's fault, so it never turns stuck, in
+// either order. Once x's proof answered too, the row can turn stuck.
+func TestReconcilePassLocalCauseNeverMasksUnansweredFault(t *testing.T) {
+	var faulted, recovered evidenceMarks
+	faulted.add(sourceProbe, "t", false)
+	faulted.add(sourceProof, "x", true)
+	recovered = faulted.clone()
+	recovered.add(sourceProof, "x", false)
+	upstream := []unsettledRow{{id: 13, upstream: true, marks: faulted}}
+	local := []unsettledRow{{id: 13}}
+	for name, cycles := range map[string][][]unsettledRow{
+		"upstream then local": {upstream, local},
+		"local then upstream": {local, upstream},
+	} {
+		var p reconcilePass
+		if settled, stuck := runPasses(&p, 4, cycles...); settled[3] || stuck[3] != 0 {
+			t.Fatalf("%s: settled %v, stuck %v: a local cause masked an unanswered fault", name, settled, stuck)
+		}
+	}
+	var p reconcilePass
+	if settled, stuck := runPasses(&p, 3, []unsettledRow{{id: 13, upstream: true, marks: recovered}}, local); !settled[2] || stuck[2] != 1 {
+		t.Fatalf("settled %v, stuck %v: a row whose faults all answered, also unsettled locally, can turn stuck", settled, stuck)
+	}
+	var plain reconcilePass
+	if settled, stuck := runPasses(&plain, 3, local); !settled[2] || stuck[2] != 1 {
+		t.Fatalf("settled %v, stuck %v: a row unsettled only for a local cause can turn stuck", settled, stuck)
+	}
+}

@@ -59,9 +59,11 @@ type passRow struct {
 // long enough: never a waiting row (short of budget, or its conflict's
 // block moved, which local headers lagging also causes); a row with an upstream fault
 // only when each lookup subject that faulted for it also gave it a usable
-// answer, with no subject left out of its marks.
+// answer, with no subject left out of its marks. That holds too when another
+// examination in the pass left the row unsettled for a local cause (a row
+// read twice by the reorg pass): its marks still carry the earlier faults.
 func (r passRow) stuckable() bool {
-	if r.waiting {
+	if r.waiting || r.marks.unanswered() {
 		return false
 	}
 	return !r.upstream || r.marks.recovered()

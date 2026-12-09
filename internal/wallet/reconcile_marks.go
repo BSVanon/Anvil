@@ -60,20 +60,32 @@ func (m evidenceMarks) clone() evidenceMarks {
 	return evidenceMarks{marks: slices.Clone(m.marks), overflow: m.overflow}
 }
 
+// unanswered reports whether some subject faulted for the row and never gave
+// it a usable answer, or a mark found no room (it could be such a fault).
+func (m evidenceMarks) unanswered() bool {
+	if m.overflow {
+		return true
+	}
+	for _, mark := range m.marks {
+		if mark.faulted && !mark.answered {
+			return true
+		}
+	}
+	return false
+}
+
 // recovered reports whether some subject faulted for the row and every
 // subject that faulted also gave it a usable answer, with no mark left out.
 // An answer about one subject (another input's outpoint, another conflict's
 // proof) is no evidence about another.
 func (m evidenceMarks) recovered() bool {
-	if m.overflow {
+	if m.unanswered() {
 		return false
 	}
-	faulted := false
 	for _, mark := range m.marks {
-		if mark.faulted && !mark.answered {
-			return false
+		if mark.faulted {
+			return true
 		}
-		faulted = faulted || mark.faulted
 	}
-	return faulted
+	return false
 }

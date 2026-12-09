@@ -446,8 +446,9 @@ proof of one conflicting transaction) also gave that same transaction a
 usable answer about that same input or conflict: an answer for another
 transaction, or about another of its inputs or conflicts, is no evidence for
 it, so neither an outage nor a service down for one transaction or one input
-marks it stuck. A transaction with more than 64 such lookups never becomes
-stuck on a fault. A transaction with more
+marks it stuck. This holds even when the same pass also left the transaction
+unsettled for another reason. A transaction with more than 64 such lookups
+never becomes stuck on a fault. A transaction with more
 inputs than one cycle's lookups can check (`too_wide`) can become stuck; one
 that is not wide but meets a budget too small for it (`lookup_short`) never
 does, and is tried again next cycle. A stuck transaction is still examined on
