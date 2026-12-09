@@ -25,7 +25,8 @@ families.
     claimed.
   - Any lookup fault, disagreement or shallow conflict leaves the transaction
     unchanged for a later cycle.
-- **On a damaged wallet the first pass takes hours.** It makes paced calls to
+- **On a damaged wallet the first pass takes hours, and a day or more on a
+  badly damaged one.** It makes paced calls to
   the public chain services the node is configured with (its ARC broadcaster,
   block explorers and proof providers), and those calls carry the txids and
   outpoints of the wallet's pending transactions. It runs by itself and the node
@@ -181,7 +182,8 @@ first pass on a large damaged wallet, but sends more calls to public services.
 
 ## Known limits
 
-- **First pass.** On a large damaged wallet the first pass takes hours, and its
+- **First pass.** On a large damaged wallet the first pass takes hours, and a
+  day or more on a wallet with tens of thousands of pending transactions. Its
   time depends on how fast the public services answer. Advert minting waits for
   it.
 - **Some coins stay listed.** A coin from a re-signed copy of a transaction, and
