@@ -15,9 +15,13 @@ import (
 // rawTransactionReader reads the wallet's own transactions: the raw bytes of
 // the ones it holds, keyed by txid, and the outpoints its unsigned actions
 // hold reserved (an action created and not yet signed has no raw transaction).
+// OutputStates and LiveSweeps are the scanner's spent check
+// (scanner_spent_check.go).
 type rawTransactionReader interface {
 	RawTransactions(ctx context.Context, txids []string) (map[string][]byte, error)
 	ReservedOutpoints(ctx context.Context) ([]transaction.Outpoint, error)
+	OutputStates(ctx context.Context, txid string, vout uint32, limit int) ([]outputState, error)
+	LiveSweeps(ctx context.Context, description string, limit int) ([]string, error)
 }
 
 // knownTxReader reads the toolbox storage's own tables: the known transaction
@@ -115,8 +119,12 @@ func (r knownTxReader) spentBy(ctx context.Context, ids []uint, reserved []trans
 // EachSpentOutpoint visits every outpoint spent as an input by a wallet action
 // carrying any of labels whose transaction may not yet be visible on chain
 // (every status but completed, which the toolbox sets once the transaction is
-// proven). Actions are read in bounded pages (the same page size and page guard
-// as EachOutput); each page's raw transactions come from the wallet's own
+// proven). A completed spender is left out so the set does not grow with
+// history; the scanner's per-coin spent check (scanner_spent_check.go) is
+// what keeps a coin a completed sweep or withdrawal spent from being inserted
+// again when a provider still lists it. Actions are read in bounded pages
+// (the same page size and page guard as EachOutput); each page's raw
+// transactions come from the wallet's own
 // store, because the toolbox lists an action's inputs only when it holds them
 // as its own outputs, which a swept identity coin never is. An unsigned action
 // (status unsigned, or a zero txid: created, not yet signed, so without a raw

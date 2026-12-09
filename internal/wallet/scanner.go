@@ -128,9 +128,17 @@ func (s *Scanner) scanAddress(ctx context.Context, address string, target scanTa
 	}
 	prepared := make(map[string]preparedCoin)
 	failed := make(map[string]ScanDetail)
+	spent := make(map[string]bool) // coins the wallet's own storage accounts for (scanner_spent_check.go)
 	for _, utxo := range utxos {
 		key := outpointKey(utxo.TxHash, utxo.TxPos)
 		if preliminary[key] {
+			continue
+		}
+		if known, err := s.walletSpent(ctx, utxo); err != nil || known {
+			if err != nil {
+				failed[key] = spentCheckFailed(ScanDetail{TxID: utxo.TxHash, Vout: utxo.TxPos, Satoshis: utxo.Value}, err)
+			}
+			spent[key] = known
 			continue
 		}
 		coin, detail, ok := s.prepare(ctx, utxo)
@@ -156,8 +164,17 @@ func (s *Scanner) scanAddress(ctx context.Context, address string, target scanTa
 	for _, utxo := range utxos {
 		detail := ScanDetail{TxID: utxo.TxHash, Vout: utxo.TxPos, Satoshis: utxo.Value}
 		key := outpointKey(utxo.TxHash, utxo.TxPos)
+		known := knownSet[key] || spent[key]
+		if !known && prepared[key].beef != nil {
+			// Checked again under the lock: the wallet may have taken the coin
+			// since the first look.
+			var err error
+			if known, err = s.walletSpent(ctx, utxo); err != nil {
+				failed[key] = spentCheckFailed(detail, err)
+			}
+		}
 		switch {
-		case knownSet[key]:
+		case known:
 			detail.Status = "already_known"
 			if record, ok := target.paymentRecord(utxo); ok && record.PendingTxID != "" {
 				if err := s.paymentScripts.Complete(record, utxo.TxHash, utxo.TxPos); err != nil {
@@ -176,8 +193,9 @@ func (s *Scanner) scanAddress(ctx context.Context, address string, target scanTa
 		case prepared[key].beef != nil:
 			s.insert(ctx, target, prepared[key], &detail, result)
 		default:
-			// Known before the fetch, unknown now: it left the wallet while the
-			// scan ran (an operator relinquish). It is a candidate next scan.
+			// Known before the fetch, unknown now: the wallet let go of it while
+			// the scan ran (its pending spender failed). It is a candidate next
+			// scan, where the spent check runs on it first.
 			detail.Status = "skipped"
 			detail.Error = "left the wallet during the scan"
 		}

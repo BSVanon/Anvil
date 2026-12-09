@@ -381,6 +381,15 @@ renewals, revocations and `/wallet/send`) spend only `default`, and they fail
 rather than touch `earnings` or `bond` when `default` is short. The wallet
 scanner sorts coins into the pots at startup and then every 30 minutes.
 
+The scanner never brings back a coin the wallet has spent, even while an
+address provider still lists it. This covers a withdrawn earning and a swept
+identity coin, including after the spending transaction is mined. It checks
+only the wallet's own records, never the network. For each listed coin the
+wallet does not already hold, the check makes at most one read of 8 output
+rows, one read of 8 sweeps, and one read of 8 stored transactions. The cost
+does not grow with the wallet's history. If the check fails for any reason,
+the scanner skips that coin and tries again on the next scan.
+
 | Key | Default | Applies | Notes |
 |---|---|---|---|
 | `payment.legacy_fixed_payee` | `true` | restart | A boolean. On, a direct `X-Bsv-Payment` whose node share pays the node's fixed identity script, rather than the fresh script of the offer, is still accepted, for clients that kept the older fixed payee. The node records the checked payment before it goes to the network, so after a stop and restart the scanner still puts that coin in `earnings`; the record is dropped only when the network conclusively refuses the payment. Off, only the offer's fresh script is accepted and a payment to the fixed script gets a 402. A coin sent to the identity address without the gate pays for no request and is sorted by `wallet.bond_sats`. |
