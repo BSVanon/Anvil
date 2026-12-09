@@ -108,17 +108,29 @@ func TestGuard_SlowAnswerReadersDoNotStarveJSONSlots(t *testing.T) {
 	for i := range slow {
 		slow[i] = neverReadingLookup(t, url, hashHex)
 	}
-	// Give each slow reader's request time to be read, its answer looked
-	// up, marshalled, and (with the fix) its ticket released — all well
-	// under a second for a 200-output answer — before the honest probe.
-	time.Sleep(1 * time.Second)
-
+	// Each slow reader's request must be read, its answer looked up and
+	// marshalled, and its ticket released before a slot frees up; how long
+	// that takes depends on host load, so a fixed sleep is not a state to
+	// assert on. Retry the honest probe: a 503 while the readers are still
+	// producing their answers is transient, but a slot held until its answer
+	// is written (never, on a connection that does not read) keeps every
+	// probe at 503 until the deadline.
+	const settleWindow = 30 * time.Second
 	const probeBound = 5 * time.Second
-	code, _, took := honestLookup(t, url)
+	deadline := time.Now().Add(settleWindow)
+	var code int
+	var took time.Duration
+	for {
+		code, _, took = honestLookup(t, url)
+		if code == http.StatusOK || !time.Now().Before(deadline) {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
 	t.Logf("honest lookup with %d slow readers open: %d in %v", len(slow), code, took)
 	if code != http.StatusOK || took > probeBound {
-		t.Fatalf("honest lookup with every JSON slot opened by a slow reader: %d in %v, want 200 within %v "+
+		t.Fatalf("honest lookup with every JSON slot opened by a slow reader: %d in %v, want 200 within %v of a probe, retried for up to %v "+
 			"(a slot held until its answer is written, not released once the answer is ready, starves every other JSON route)",
-			code, took, probeBound)
+			code, took, probeBound, settleWindow)
 	}
 }

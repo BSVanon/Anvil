@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"reflect"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -216,9 +217,9 @@ func TestWireV3Federation_NamedPeersSanitizesBlankEntries(t *testing.T) {
 // context.Background(), which nothing could ever stop -- including every
 // scenario-(b)/(c) call above, each of which starts the GASP sync loop and,
 // before this fix, would leak it for the rest of the test binary's life.
-// Proves the returned cancel func actually stops the loop it started, via
-// a goroutine count that rises once wired and settles back down once
-// cancelled, not just that calling it doesn't panic.
+// Proves the returned cancel func actually stops the loop it started: the
+// named-peer GASP loop's goroutine (found by its stack frame; the code
+// offers no done channel) appears once wired and is gone once cancelled.
 //
 // Uses named_peers pointed at a loopback port nothing listens on
 // (127.0.0.1:1, a reserved port) rather than a DNS name: GASP sync's first
@@ -228,108 +229,66 @@ func TestWireV3Federation_NamedPeersSanitizesBlankEntries(t *testing.T) {
 // public_url unset) is used so nodeWallet can stay nil -- no Advertiser is
 // constructed, and the only loop wireV3Federation starts is runGASPSync.
 //
-// Establishes its baseline via settledGoroutineCount rather than a bare
-// runtime.NumGoroutine() call: each scenario-(b)/(c) test above starts its
-// own GASP sync goroutine with `go`, without waiting for its first pass to
-// finish, so that goroutine can still be in flight when its test function
-// returns and this one starts -- settling first absorbs that instead of
-// racing it.
+// It first waits for any earlier test's loop to finish exiting: each
+// scenario-(b)/(c) test above starts its own with `go`, and that goroutine
+// can still be in flight when this test starts.
 func TestWireV3Federation_CancelStopsBackgroundLoops(t *testing.T) {
 	eng := newSyncConfigTestEngine([]string{"tm_uhrp"}, nil, nil)
 	cfg := &config.Config{}
 	cfg.Overlay.EnableGASPSync = true
 	cfg.Overlay.NamedPeers = []string{"http://127.0.0.1:1"}
 
-	before := settledGoroutineCount(t, 3*time.Second)
+	// Earlier tests in this file cancel their loops on cleanup, but a loop
+	// may still be winding down; wait for none so the count below is ours.
+	waitGASPLoops(t, "before wiring", func(n int) bool { return n == 0 }, 30*time.Second)
 
 	cancel := wireV3Federation(cfg, eng, nil, nil, nil, nil, newFederationTestWallet(t), newFederationTestLogger())
 
-	goroutineCountExceeds(t, before, 5, 2*time.Second)
+	waitGASPLoops(t, "after wiring", func(n int) bool { return n == 1 }, 30*time.Second)
 
 	cancel()
 
-	goroutineCountSettlesBelow(t, before, 5, 5*time.Second)
+	waitGASPLoops(t, "after cancel", func(n int) bool { return n == 0 }, 30*time.Second)
 }
 
-// settledGoroutineCount polls runtime.NumGoroutine() until it reads the
-// same value for consecutiveHits samples in a row, returning that value,
-// or fails the test once timeout elapses. See the doc comment above on
-// why CancelStopsBackgroundLoops needs this rather than a bare call.
-func settledGoroutineCount(t *testing.T, timeout time.Duration) int {
-	t.Helper()
-	const sampleInterval = 20 * time.Millisecond
-	const consecutiveHits = 5
-	deadline := time.Now().Add(timeout)
-	hits := 0
-	last := -1
-	for time.Now().Before(deadline) {
-		cur := runtime.NumGoroutine()
-		if cur == last {
-			hits++
-			if hits >= consecutiveHits {
-				return cur
-			}
-		} else {
-			hits = 0
+// gaspLoopGoroutines counts goroutines currently inside the named-peer GASP
+// sync loop, by its frame in a full stack dump. Counting that one frame
+// rather than runtime.NumGoroutine() keeps the measurement independent of
+// unrelated goroutines (other tests' winding-down workers, http transports,
+// the scheduler's timing) that make a whole-process count noisy under load.
+func gaspLoopGoroutines() int {
+	buf := make([]byte, 1<<20)
+	for {
+		n := runtime.Stack(buf, true)
+		if n < len(buf) {
+			buf = buf[:n]
+			break
 		}
-		last = cur
-		time.Sleep(sampleInterval)
+		buf = make([]byte, 2*len(buf))
 	}
-	t.Fatalf("goroutine count did not settle within %s; last seen %d", timeout, last)
-	return -1
+	count := 0
+	for _, g := range strings.Split(string(buf), "\n\n") {
+		if strings.Contains(g, ".runNamedPeerGASPSyncWithTimeout(") {
+			count++
+		}
+	}
+	return count
 }
 
-// goroutineCountExceeds polls runtime.NumGoroutine() until it has read a
-// value above floor for consecutiveHits samples in a row, or fails the
-// test once timeout elapses. A single matching sample is not enough: the
-// scheduler can delay a just-started goroutine, so one early sample could
-// win by coincidence rather than because the goroutine under test is
-// actually running and staying running.
-func goroutineCountExceeds(t *testing.T, floor, consecutiveHits int, timeout time.Duration) {
+// waitGASPLoops polls until the loop goroutine count satisfies ok, failing
+// the test once the (deliberately generous) timeout elapses. The deadline
+// only bounds how long a broken build can hang the test; a healthy loop
+// reaches the state as soon as the scheduler runs it, however loaded the host.
+func waitGASPLoops(t *testing.T, what string, ok func(int) bool, timeout time.Duration) {
 	t.Helper()
-	const sampleInterval = 20 * time.Millisecond
 	deadline := time.Now().Add(timeout)
-	hits := 0
 	last := -1
 	for time.Now().Before(deadline) {
-		last = runtime.NumGoroutine()
-		if last > floor {
-			hits++
-			if hits >= consecutiveHits {
-				return
-			}
-		} else {
-			hits = 0
+		last = gaspLoopGoroutines()
+		if ok(last) {
+			return
 		}
-		time.Sleep(sampleInterval)
+		time.Sleep(10 * time.Millisecond)
 	}
-	t.Fatalf("NumGoroutine() never exceeded %d for %d consecutive samples within %s; last seen %d", floor, consecutiveHits, timeout, last)
-}
-
-// goroutineCountSettlesBelow polls runtime.NumGoroutine() until it has
-// read a value at or below ceiling for consecutiveHits samples in a row,
-// or fails the test once timeout elapses. Requiring several consecutive
-// matching samples, rather than the first one, proves the count has
-// actually settled rather than been caught in a transient dip before a
-// goroutine that is still running gets rescheduled -- the same hazard
-// v3engine's lingering-refusal test guards against with the same pattern.
-func goroutineCountSettlesBelow(t *testing.T, ceiling, consecutiveHits int, timeout time.Duration) {
-	t.Helper()
-	const sampleInterval = 20 * time.Millisecond
-	deadline := time.Now().Add(timeout)
-	hits := 0
-	last := -1
-	for time.Now().Before(deadline) {
-		last = runtime.NumGoroutine()
-		if last <= ceiling {
-			hits++
-			if hits >= consecutiveHits {
-				return
-			}
-		} else {
-			hits = 0
-		}
-		time.Sleep(sampleInterval)
-	}
-	t.Fatalf("NumGoroutine() did not settle at <=%d for %d consecutive samples within %s; last seen %d", ceiling, consecutiveHits, timeout, last)
+	t.Fatalf("%s: GASP sync loop goroutines = %d after %s", what, last, timeout)
 }
