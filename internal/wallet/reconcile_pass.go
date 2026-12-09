@@ -142,6 +142,30 @@ func (p *reconcilePass) end(now time.Time, dirty bool) (settled bool, unsettled,
 	return settled, unsettled, stuck
 }
 
+// lookupShort records a row that is not wide but needs more lookups than a
+// whole cycle's budget (a budget below the minimum): counted, unsettled, and
+// never stuck, so it keeps the wallet unsettled until the budget is raised.
+func (c *reconcileCycle) lookupShort(it *reconcileItem) {
+	c.counts.LookupShort++
+	c.wait(it)
+}
+
+// conflictMoved records a row whose conflict's block, or the root conflict
+// of the dead parent it rests on, no longer held right before a write or at
+// its decision (reconcile_pin.go): counted, unsettled, and never stuck, since
+// the chain moving or local headers lagging says nothing about the row; a
+// later cycle decides again on fresh evidence.
+func (c *reconcileCycle) conflictMoved(it *reconcileItem) {
+	c.counts.ConflictMoved++
+	c.wait(it)
+}
+
+// wait leaves a row unsettled for a cause that is the node's, not the row's,
+// so it never counts toward stuck.
+func (c *reconcileCycle) wait(it *reconcileItem) {
+	c.unsettled = append(c.unsettled, unsettledRow{id: it.row.ID, waiting: true})
+}
+
 // reconcileLogged is what the last info-level cycle line said.
 type reconcileLogged struct {
 	at     time.Time

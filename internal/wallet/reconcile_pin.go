@@ -2,6 +2,7 @@ package wallet
 
 import (
 	"bytes"
+	"time"
 
 	"github.com/libsv/go-p2p/wire"
 )
@@ -19,9 +20,28 @@ import (
 // at least the conflict depth deep. No network call is made. Otherwise
 // nothing is written this cycle, the row stays unsettled, and it is counted
 // conflict_moved; a later cycle decides again on fresh evidence.
+//
+// A DEAD-ANCESTOR rests on its root conflict too: its dead record carries the
+// root conflict's pin, copied from its parent's record, and the same checks
+// run on it before its record is written, its failure applied or its outputs
+// released. A parent's record whose pin no longer holds (or that has none)
+// is no dead parent for that cycle: a child waits on it, counted
+// conflict_moved, and is never failed for it.
 type conflictPin struct {
 	hash   string
 	height uint32
+}
+
+// deadRecord is the dead record a CONFLICT-D or DEAD-ANCESTOR decision
+// writes, with the root conflict's pin.
+func (d reconcileDecision) deadRecord(at time.Time) DeadTxRecord {
+	return DeadTxRecord{Root: d.competing, Depth: d.depth, Ancestor: d.parent, At: at,
+		RootBlock: d.pin.hash, RootHeight: d.pin.height}
+}
+
+// rootPin is the pin of the record's root conflict.
+func (r DeadTxRecord) rootPin() conflictPin {
+	return conflictPin{hash: r.RootBlock, height: r.RootHeight}
 }
 
 // pinHolds reports, from local headers only, whether the header at pin's
@@ -43,7 +63,7 @@ func (s *AnvilServices) pinHolds(pin conflictPin, depth int) bool {
 }
 
 // conflictHolds is pinHolds at the configured conflict depth, for a write
-// that rests on a direct conflict.
+// that rests on a conflict, direct or a dead ancestor's root.
 func (c *reconcileCycle) conflictHolds(pin conflictPin) bool {
 	return c.r.services.pinHolds(pin, c.r.cfg.ConflictDepth)
 }

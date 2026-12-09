@@ -198,6 +198,10 @@ type inputEvidence struct {
 	// failedParent marks an unresolved parent the toolbox failed by itself,
 	// with no dead record: T waits on it and is never failed for it.
 	failedParent bool
+	// pin is a dead parent's root conflict pin; pinMoved marks a parent whose
+	// record's pin no longer holds, unresolved this cycle (reconcile_pin.go).
+	pin      conflictPin
+	pinMoved bool
 	// outpoint is the external input's outpoint ("txid_vout").
 	outpoint string
 }
@@ -222,7 +226,8 @@ type reconcileDecision struct {
 	strandedAt    []string    // the stranded inputs' outpoints (row 11)
 	recordFault   bool        // row 8 because a parent's dead record is unreadable: an error
 	failedParent  bool        // row 8 on a parent the toolbox failed without a dead record
-	pin           conflictPin // row 5: the competing transaction's block (reconcile_pin.go)
+	pinMoved      bool        // row 8 on a parent whose record's pin no longer holds
+	pin           conflictPin // rows 5 and 6: the root conflict's block (reconcile_pin.go)
 }
 
 // decideReconcile maps T's evidence to its row. The first rule that holds
@@ -245,7 +250,7 @@ func decideReconcile(ev txEvidence) reconcileDecision {
 	if ev.proven {
 		return reconcileDecision{row: rowMined}
 	}
-	var self, fault, shallow, pending, failedParent bool
+	var self, fault, shallow, pending, failedParent, pinMoved bool
 	var conflict, dead *inputEvidence
 	unspent := 0
 	for i := range ev.inputs {
@@ -259,6 +264,7 @@ func decideReconcile(ev txEvidence) reconcileDecision {
 		case inputPendingParent:
 			pending = true
 			failedParent = failedParent || input.failedParent
+			pinMoved = pinMoved || input.pinMoved
 			continue
 		}
 		switch input.spend {
@@ -293,11 +299,11 @@ func decideReconcile(ev txEvidence) reconcileDecision {
 			stranded: strandedInputs(ev.inputs), strandedAt: strandedOutpoints(ev.inputs)}
 	case dead != nil:
 		return reconcileDecision{row: rowDeadAncestor, competing: dead.competing, depth: dead.depth, parent: dead.parent,
-			stranded: strandedInputs(ev.inputs), strandedAt: strandedOutpoints(ev.inputs)}
+			pin: dead.pin, stranded: strandedInputs(ev.inputs), strandedAt: strandedOutpoints(ev.inputs)}
 	case shallow:
 		return reconcileDecision{row: rowShallow}
 	case pending:
-		return reconcileDecision{row: rowWaitingParent, failedParent: failedParent}
+		return reconcileDecision{row: rowWaitingParent, failedParent: failedParent, pinMoved: pinMoved}
 	case len(ev.inputs) > 0 && unspent == len(ev.inputs):
 		return reconcileDecision{row: rowUnspent}
 	default:

@@ -27,8 +27,10 @@ const (
 // applyVerdicts applies the cycle's verdicts in waves, with at most workers
 // toolbox calls at a time. A dead T whose dead parent was decided in this
 // cycle waits for the parent's failure to land; when the parent's failure
-// does not land, T is left alone and counted as an error. A verdict not
-// applied is unsettled for the pass.
+// does not land, T is left alone and counted as an error, or, when the
+// parent's write was skipped because its root conflict's block moved, counted
+// conflict_moved and left waiting, like the parent. A verdict not applied is
+// unsettled for the pass.
 //
 // The releases right after a failure (relinquishFast) share what is left of
 // the verdict budget, and what they take is added to it once all waves end.
@@ -39,6 +41,7 @@ func (c *reconcileCycle) applyVerdicts(ctx context.Context) {
 	var mu sync.Mutex
 	applied := make(map[string]bool)
 	failed := make(map[string]bool)
+	moved := make(map[string]bool) // failed because a root conflict's block moved
 	pending := c.verdicts
 	for len(pending) > 0 {
 		var wave, next []*reconcileItem
@@ -46,6 +49,9 @@ func (c *reconcileCycle) applyVerdicts(ctx context.Context) {
 			switch {
 			case it.after == "" || applied[it.after]:
 				wave = append(wave, it)
+			case moved[it.after]:
+				failed[it.txid], moved[it.txid] = true, true
+				c.conflictMoved(it)
 			case failed[it.after]:
 				failed[it.txid] = true
 				c.counts.Errors++
@@ -83,6 +89,7 @@ func (c *reconcileCycle) applyVerdicts(ctx context.Context) {
 				} else {
 					failed[it.txid] = true
 					if it.conflictMoved {
+						moved[it.txid] = true
 						c.conflictMoved(it)
 					} else {
 						c.counts.Errors++
@@ -166,7 +173,7 @@ func (c *reconcileCycle) applyDead(ctx context.Context, it *reconcileItem) (ok b
 	if !c.pinnedFor(it) {
 		return false
 	}
-	record := DeadTxRecord{Root: decision.competing, Depth: decision.depth, Ancestor: decision.parent, At: c.now.UTC()}
+	record := decision.deadRecord(c.now.UTC())
 	if err := writeDeadRecord(ctx, c.r.store, it.txid, record); err != nil {
 		c.r.logger.DebugContext(ctx, "wallet reconcile dead record not written", "txid", it.txid, "error", err)
 		return false
@@ -176,7 +183,7 @@ func (c *reconcileCycle) applyDead(ctx context.Context, it *reconcileItem) (ok b
 		extra = "ancestor dead"
 	}
 	if !c.pinnedFor(it) {
-		return false // the record stays: it counts for ancestry only once T has failed
+		return false // the record stays: a child counts it only once T has failed, and while its pin holds
 	}
 	statuses, err := c.r.store.ProcessExternalTxStatusUpdate(ctx, wdk.BroadcastStatusEvent{
 		TxID:         it.txid,
@@ -195,12 +202,13 @@ func (c *reconcileCycle) applyDead(ctx context.Context, it *reconcileItem) (ok b
 	return true
 }
 
-// pinnedFor reports whether a write for T's verdict may go ahead: always for
-// DEAD-ANCESTOR, which rests on its parent's record; for CONFLICT-D only
-// while the conflict's block still holds (reconcile_pin.go). A pin that no
-// longer holds marks T, so it is counted conflict_moved.
+// pinnedFor reports whether a write for T's verdict may go ahead: only while
+// the root conflict's block still holds (reconcile_pin.go), the conflict's
+// own for CONFLICT-D, the one inherited from the parent's record for
+// DEAD-ANCESTOR. A pin that no longer holds, or none, marks T, so it is
+// counted conflict_moved.
 func (c *reconcileCycle) pinnedFor(it *reconcileItem) bool {
-	if it.decision.row != rowConflict || c.conflictHolds(it.decision.pin) {
+	if c.conflictHolds(it.decision.pin) {
 		return true
 	}
 	it.conflictMoved = true

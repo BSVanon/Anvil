@@ -23,7 +23,9 @@ const (
 // failed without a record, unsigned, aborted) is unresolved: T waits. A
 // parent the toolbox failed by itself, with no record, is marked so: T waits
 // on it and is never failed for it (R-G). A parent whose record could not be
-// read is unresolved too, and marked so T counts as an error.
+// read is unresolved too, and marked so T counts as an error. A parent whose
+// record's root conflict pin no longer holds is unresolved this cycle
+// (deadParent).
 func (c *reconcileCycle) mapInput(source string, parents reconcileParents) inputEvidence {
 	parent := parents.rows[source]
 	if parent == nil {
@@ -33,15 +35,27 @@ func (c *reconcileCycle) mapInput(source string, parents reconcileParents) input
 		return inputEvidence{kind: inputExternal, walletCoin: true}
 	}
 	if record, ok := c.dead[source]; ok {
-		return inputEvidence{kind: inputDeadParent, competing: record.Root, depth: record.Depth, parent: source}
+		return c.deadParent(source, record)
 	}
 	if parents.unreadable[source] {
 		return inputEvidence{kind: inputPendingParent, recordFault: true}
 	}
 	if record := parents.records[source]; record != nil && parent.Status == wdk.TxStatusFailed {
-		return inputEvidence{kind: inputDeadParent, competing: record.Root, depth: record.Depth, parent: source}
+		return c.deadParent(source, *record)
 	}
 	return inputEvidence{kind: inputPendingParent, failedParent: parent.Status == wdk.TxStatusFailed}
+}
+
+// deadParent is an output of a parent with a dead record, dead while the
+// record's root conflict pin holds (reconcile_pin.go). Otherwise, or with no
+// pin, the parent is unresolved for this cycle: T waits on it, counted
+// conflict_moved, and is never failed for it.
+func (c *reconcileCycle) deadParent(source string, record DeadTxRecord) inputEvidence {
+	if !c.conflictHolds(record.rootPin()) {
+		return inputEvidence{kind: inputPendingParent, pinMoved: true}
+	}
+	return inputEvidence{kind: inputDeadParent, competing: record.Root, depth: record.Depth, parent: source,
+		pin: record.rootPin()}
 }
 
 // assess gathers T's input and sighting evidence and decides its row, for
@@ -57,7 +71,7 @@ func (c *reconcileCycle) mapInput(source string, parents reconcileParents) input
 // is an error. Neither is a failure.
 func (c *reconcileCycle) assess(ctx context.Context, it *reconcileItem, parents reconcileParents, extra int) (reconcileDecision, assessStatus) {
 	inputs := make([]inputEvidence, len(it.tx.Inputs))
-	var external, dead, pending, unreadable, failedParent bool
+	var external, dead, pending, unreadable, failedParent, pinMoved bool
 	need := 2 + extra // the probe, and a proof fetch when a source names a block
 	counted := make(map[string]bool)
 	for i, input := range it.tx.Inputs {
@@ -73,6 +87,7 @@ func (c *reconcileCycle) assess(ctx context.Context, it *reconcileItem, parents 
 			pending = true
 			unreadable = unreadable || inputs[i].recordFault
 			failedParent = failedParent || inputs[i].failedParent
+			pinMoved = pinMoved || inputs[i].pinMoved
 		default:
 			external = true
 			if outpoint := reconcileOutpoint(input); !c.ev.outpointCached(outpoint) && !counted[outpoint] {
@@ -87,7 +102,7 @@ func (c *reconcileCycle) assess(ctx context.Context, it *reconcileItem, parents 
 	}
 	if pending && !external && !dead {
 		// Only a sighting could change the row, and both rows leave T alone.
-		return reconcileDecision{row: rowWaitingParent, failedParent: failedParent}, assessDecided
+		return reconcileDecision{row: rowWaitingParent, failedParent: failedParent, pinMoved: pinMoved}, assessDecided
 	}
 	if need > c.r.cfg.Lookups {
 		// Wide only when the budget would examine T with a single external

@@ -21,26 +21,46 @@ import (
 //   - anything else leaves T alone: seen, every input unspent, waiting on a
 //     wallet parent, or an error.
 //
-// Such a T is never young and never swept, and a stored proof that no longer
-// checks against local headers (the orphaned block's) counts as none.
+// Such a T is never young and never swept, and a stored proof whose root is
+// not the local header root at its height (the orphaned block's) counts as
+// none; any other unusable stored proof is an error, counted bad_proof.
 //
 // The pass pages the known rows in status reorg, a batch per cycle, with its
 // own cursor (reorgCursor), sharing the cycle's lookup and verdict budgets.
 // Rows of other transactions, and of wallet rows that are not completed (the
 // pending pass and the backfill examine those), are passed over. A pass
-// starts at once when this cycle handled a reorg, continues every cycle
-// while it is mid-way, and otherwise starts once an interval after the last
-// one ended. It settles by the pending pass's rules (reconcilePass).
+// starts at once from the first row when its cursor is marked due (a reorg
+// was handed to the toolbox, in this cycle or in one that failed, or the
+// last pass's rows moved under it), continues every cycle while it is
+// mid-way, and otherwise starts once an interval after the last published
+// one ended (Reconciler.publishReorg). It settles by the pending pass's
+// rules (reconcilePass).
+//
+// Rows are paged by offset in txid order, so a row that leaves status reorg
+// by another route during the pass (the pending pass, an external update)
+// can make a later row be passed over. The pass counts the rows in status
+// reorg when it starts and when it ends: a count that differs from the start
+// less the rows its own verdicts moved out ends the pass unsettled, and the
+// next one is due at once.
 func (c *reconcileCycle) reorgPass(ctx context.Context, rs reorgStore) (*cycleOutcome, error) {
 	store := c.r.store
 	cursor, err := readReorgCursor(ctx, store)
 	if err != nil {
 		return nil, fmt.Errorf("read reorg cursor: %w", err)
 	}
-	if !cursor.Mid && !c.reorgHandled && c.now.Before(c.r.reorgNext) {
+	if !cursor.Mid && !cursor.Due && c.now.Before(c.r.reorgNext) {
 		return nil, nil
 	}
+	c.r.reorgWork = true
+	if cursor.Due {
+		cursor = reorgCursor{Due: true, Dirty: cursor.Dirty}
+	}
 	outcome := &cycleOutcome{started: !cursor.Mid}
+	if outcome.started {
+		if cursor.Start, err = rs.ReorgCount(ctx); err != nil {
+			return nil, fmt.Errorf("count reorged transactions: %w", err)
+		}
+	}
 	known, err := rs.ReorgPage(ctx, cursor.Offset, c.r.cfg.Batch)
 	if err != nil {
 		return nil, fmt.Errorf("read reorged transactions: %w", err)
@@ -83,11 +103,16 @@ func (c *reconcileCycle) reorgPass(ctx context.Context, rs reorgStore) (*cycleOu
 	c.applyVerdicts(ctx)
 
 	// Rows whose verdict landed left status reorg: the rows after them moved up.
-	next := reorgCursor{Mid: true, Offset: max(cursor.Offset+consumed-c.left, 0), Dirty: dirty}
+	next := reorgCursor{Mid: true, Offset: max(cursor.Offset+consumed-c.left, 0), Dirty: dirty,
+		Start: cursor.Start, Left: cursor.Left + c.left}
 	if consumed == len(known) && len(known) < c.r.cfg.Batch {
-		outcome.ended, outcome.endedDirty = true, dirty
-		next = reorgCursor{}
-		c.r.reorgNext = c.now.Add(c.r.cfg.Interval)
+		count, err := rs.ReorgCount(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("count reorged transactions: %w", err)
+		}
+		moved := count != next.Start-int64(next.Left)
+		outcome.ended, outcome.endedDirty = true, dirty || moved
+		next = reorgCursor{Due: moved}
 	}
 	outcome.dirty = next.Dirty
 	if next != cursor {

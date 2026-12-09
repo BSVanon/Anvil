@@ -13,8 +13,10 @@ import (
 // is a fault), and, for a direct conflict, once the conflict reads as no
 // malleated twin of T (R-L) and its checked proof still puts it at least the
 // conflict depth deep in a block that holds right before the release
-// (reconcile_pin.go). A conflict now shallower, or whose block moved, leaves
-// T's outputs listed and T unsettled.
+// (reconcile_pin.go); for a dead ancestor, once the root conflict pin its
+// record carries still holds. A conflict now shallower, or whose block moved,
+// or an ancestor record with no pin, leaves T's outputs listed and T
+// unsettled, counted conflict_moved.
 func (c *reconcileCycle) fillRecorded(ctx context.Context, it *reconcileItem, record *DeadTxRecord) bool {
 	need := 2 // the probe, and a proof fetch when a source names a block
 	if _, cached := c.ev.conflicts[record.Root]; record.Ancestor == "" && !cached {
@@ -48,6 +50,9 @@ func (c *reconcileCycle) fillRecorded(ctx context.Context, it *reconcileItem, re
 			c.conflictMoved(it)
 			return true
 		}
+	} else if !c.conflictHolds(record.rootPin()) {
+		c.conflictMoved(it)
+		return true
 	}
 	return c.fillRelinquish(ctx, it)
 }
@@ -80,6 +85,9 @@ func (c *reconcileCycle) fillProve(ctx context.Context, it *reconcileItem, paren
 		return c.fillRecord(ctx, it, decision)
 	case decision.row == rowWaitingParent && decision.recordFault:
 		return c.fillError(it, false)
+	case decision.row == rowWaitingParent && decision.pinMoved:
+		c.conflictMoved(it) // a parent's root conflict no longer holds
+		return true
 	case decision.row == rowShallow, decision.row == rowError:
 		c.counts.FailedUnproven++
 		c.unsettle(it, c.ev.faults > c.rowFaults)
@@ -93,9 +101,11 @@ func (c *reconcileCycle) fillProve(ctx context.Context, it *reconcileItem, paren
 
 // fillRecord writes the dead record of a T the backfill proved dead, then
 // relinquishes its outputs. Both passes are marked dirty first: the record
-// can resolve a row either pass already examined. A CONFLICT-D whose
-// conflict's block no longer holds right before the record is written
-// (reconcile_pin.go) writes nothing and leaves T unsettled.
+// can resolve a row either pass already examined. A root conflict whose
+// block no longer holds right before the record is written (reconcile_pin.go)
+// writes nothing and leaves T unsettled; once it no longer holds right after,
+// the record stays but T is no dead parent for this cycle's later rows, and
+// nothing is released.
 func (c *reconcileCycle) fillRecord(ctx context.Context, it *reconcileItem, decision reconcileDecision) bool {
 	if c.queued >= c.r.cfg.Verdicts {
 		return false
@@ -107,7 +117,8 @@ func (c *reconcileCycle) fillRecord(ctx context.Context, it *reconcileItem, deci
 	if c.fillMoved(it, decision) {
 		return true
 	}
-	record := DeadTxRecord{Root: decision.competing, Depth: decision.depth, Ancestor: decision.parent, At: c.now.UTC(), Backfill: true}
+	record := decision.deadRecord(c.now.UTC())
+	record.Backfill = true
 	if err := writeDeadRecord(ctx, c.r.store, it.txid, record); err != nil {
 		c.r.logger.DebugContext(ctx, "wallet reconcile dead record not written", "txid", it.txid, "error", err)
 		return c.fillError(it, false)
@@ -115,19 +126,19 @@ func (c *reconcileCycle) fillRecord(ctx context.Context, it *reconcileItem, deci
 	c.queued++
 	c.recorded++
 	c.r.recordGen++
-	c.dead[it.txid] = record
 	c.strandedAt = append(c.strandedAt, decision.strandedAt...)
 	c.counts.BackfillProven++
 	if c.fillMoved(it, decision) {
 		return true // the record stays; a later pass re-checks before any release
 	}
+	c.dead[it.txid] = record
 	return c.fillRelinquish(ctx, it)
 }
 
-// fillMoved reports a CONFLICT-D whose conflict's block no longer holds
-// (reconcile_pin.go), counted and left unsettled.
+// fillMoved reports a CONFLICT-D or DEAD-ANCESTOR whose root conflict's
+// block no longer holds (reconcile_pin.go), counted and left unsettled.
 func (c *reconcileCycle) fillMoved(it *reconcileItem, decision reconcileDecision) bool {
-	if decision.row != rowConflict || c.conflictHolds(decision.pin) {
+	if c.conflictHolds(decision.pin) {
 		return false
 	}
 	c.conflictMoved(it)

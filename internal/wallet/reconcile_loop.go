@@ -148,13 +148,15 @@ type Reconciler struct {
 	logged reconcileLogged // the loop goroutine's only
 	// The cycle goroutine's only: the bad stored proofs and dropped holds
 	// counted so far, the dead records written, as a generation
-	// (reconcile_backfill.go), the queued reorgs, and when the next reorg
-	// pass is due.
+	// (reconcile_backfill.go), the queued reorgs, when the next reorg pass is
+	// due (set only as a cycle's outcome is published), and whether the
+	// last cycle ran any reorg step (reconcile_reorg.go).
 	badSeen   uint64
 	dropSeen  uint64
 	recordGen uint64
 	feed      reorgFeed
 	reorgNext time.Time
+	reorgWork bool
 }
 
 func newReconciler(store reconcileStore, services *AnvilServices, spends SpendChecker, cfg ReconcileConfig, lines *reconcileLineCounter, logger *slog.Logger) *Reconciler {

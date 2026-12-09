@@ -20,6 +20,10 @@ var (
 	// errProofRefused: the proof was read and checked, and it is wrong for
 	// this txid at a height this node has, or it cannot be read at all.
 	errProofRefused = errors.New("merkle proof refused")
+	// errRootNotLocal is the refusal of a proof whose root is not the local
+	// header root at its height: a proof in a block that left this node's
+	// chain gets it.
+	errRootNotLocal = fmt.Errorf("%w: the root is not the local header root", errProofRefused)
 	// errProofUnavailable: no proof could be fetched upstream.
 	errProofUnavailable = errors.New("no merkle proof could be fetched")
 )
@@ -160,7 +164,7 @@ func verifiedPath(ctx context.Context, hdrs proofHeaders, hash *chainhash.Hash, 
 		return nil, hideCause("check the merkle root against local headers", err)
 	}
 	if !valid {
-		return nil, fmt.Errorf("%w: the root is not the local header root at height %d", errProofRefused, path.BlockHeight)
+		return nil, fmt.Errorf("%w at height %d", errRootNotLocal, path.BlockHeight)
 	}
 	raw, err := hdrs.HeaderAtHeight(path.BlockHeight)
 	if err != nil {

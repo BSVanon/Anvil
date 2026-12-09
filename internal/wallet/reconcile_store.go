@@ -171,16 +171,23 @@ func (s providerReconcileStore) ProcessExternalTxStatusUpdate(ctx context.Contex
 //
 // Root is the conflicting transaction mined at Depth confirmations (when the
 // record was written) that spends one of the dead transaction's inputs, or of
-// an ancestor's. Ancestor names the dead wallet parent for a dead-ancestor
-// verdict; it is empty for a direct conflict. Backfill marks a record the
-// backfill wrote for a transaction the toolbox had already failed by itself
-// (reconcile_backfill.go).
+// an ancestor's. RootBlock and RootHeight pin Root's block, as Root's checked
+// proof named it from local headers: its hash in display hex and its height.
+// Ancestor names the dead wallet parent for a dead-ancestor verdict, whose
+// record copies its parent record's pin; it is empty for a direct conflict.
+// Every write and release that rests on a dead ancestor checks that pin
+// first, and a child counts a parent's record only while it holds
+// (reconcile_pin.go); a record with no pin never holds. Backfill marks a
+// record the backfill wrote for a transaction the toolbox had already failed
+// by itself (reconcile_backfill.go).
 type DeadTxRecord struct {
-	Root     string    `json:"root"`
-	Depth    int       `json:"depth"`
-	Ancestor string    `json:"ancestor,omitempty"`
-	At       time.Time `json:"at"`
-	Backfill bool      `json:"backfill,omitempty"`
+	Root       string    `json:"root"`
+	Depth      int       `json:"depth"`
+	RootBlock  string    `json:"root_block,omitempty"`
+	RootHeight uint32    `json:"root_height,omitempty"`
+	Ancestor   string    `json:"ancestor,omitempty"`
+	At         time.Time `json:"at"`
+	Backfill   bool      `json:"backfill,omitempty"`
 }
 
 // DeadTxHandler is told of every transaction the reconciler failed as dead,

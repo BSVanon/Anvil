@@ -454,23 +454,39 @@ against this node's headers, with no network call: it must still be on the
 chain at the configured depth, or nothing is written that cycle
 (`conflict_moved`). Such a transaction stays unsettled and never becomes
 stuck, since the chain moving or this node's headers lagging says nothing
-about the transaction; a later cycle decides again on fresh evidence.
+about the transaction; a later cycle decides again on fresh evidence. A
+transaction failed because a wallet parent died rests on the same conflict:
+the parent's dead record carries that conflict's block, which is checked the
+same way before the child is failed or its outputs released, and while it
+does not hold the child waits, counted `conflict_moved`.
 
 Reorganisations. When this node's headers drop a block, the wallet's proofs in
 that block are cleared through the wallet library, and the wallet's completed
-transactions that were in it are examined again: a transaction mined again on
-the new chain gets its new proof; one whose input is now spent by a conflict at
-the configured depth on the new chain is failed by the rules above; anything
-else waits, and keeps the wallet unsettled. A reorganisation whose notice was
-missed (the node was down, or the notice was dropped) is caught too: each cycle
+transactions that were in it are examined again, by the same rules as pending
+ones: a transaction mined again on the new chain gets its new proof; one whose
+input is now spent by a conflict at the configured depth on the new chain, or
+whose wallet parent is proven dead, is failed by the rules above. Anything
+else is left alone, exactly like a pending transaction in the same state: one
+a source still sees, one no source sees whose inputs are all unspent, or one
+waiting on a wallet parent does not keep the wallet unsettled; an error (a
+lookup fault, a stored proof that cannot be used) does. Such a transaction is
+examined again on every reorganisation pass (each starts
+`wallet.reconcile_interval_secs` after the last one ended) until it is mined
+again or proven dead, and costs lookups on each pass until then. Its outputs
+stay in the wallet's funding meanwhile: the wallet library does not demote
+them. A pass whose transactions change under it by another route ends
+unsettled and starts again. A cycle that fails after handling a reorganisation leaves the wallet
+unsettled, and the next cycle, after a restart too, examines the dropped
+transactions again from the start. A reorganisation whose notice was missed
+(the node was down, or the notice was dropped) is caught too: each cycle
 checks stored proofs against this node's headers from a saved checkpoint, and
-when that checkpoint's block has left the chain, over a window of at least 144
-blocks and at least `wallet.reconcile_conflict_depth`. The first run after an
-upgrade checks every stored proof. A step naming more dropped blocks than the
-header store can roll back (144) is refused and counted (`reorg_refused`):
-nothing is changed, and the wallet stays unsettled. The outputs of a
-transaction whose block was dropped stay in the wallet's funding until it is
-failed: the wallet library does not demote them.
+when that checkpoint's block has left the chain, over a window of the larger
+of 144 blocks and `wallet.reconcile_conflict_depth` below the checkpoint. A
+chain of missed, heavier reorganisations reaching below that window is not
+detected; on mainnet that is accepted as practically impossible. The first run
+after an upgrade checks every stored proof. A step naming more dropped blocks
+than the header store can roll back (144) is refused and counted
+(`reorg_refused`): nothing is changed, and the wallet stays unsettled.
 
 Counts. The reconciler's counts carry no txid, amount or address. `backlog` is
 the work still to do: pending transactions not yet examined in the running

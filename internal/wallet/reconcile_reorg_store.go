@@ -23,6 +23,8 @@ type reorgStore interface {
 	ProvenPage(ctx context.Context, from, to uint32, offset, limit int) ([]*entity.KnownTx, error)
 	// ReorgPage pages the known transactions in status reorg, in txid order.
 	ReorgPage(ctx context.Context, offset, limit int) ([]*entity.KnownTx, error)
+	// ReorgCount counts the known transactions in status reorg.
+	ReorgCount(ctx context.Context) (int64, error)
 }
 
 var _ reorgStore = providerReconcileStore{}
@@ -37,6 +39,10 @@ func (s providerReconcileStore) ProvenPage(ctx context.Context, from, to uint32,
 
 func (s providerReconcileStore) ReorgPage(ctx context.Context, offset, limit int) ([]*entity.KnownTx, error) {
 	return s.provider.KnownTxEntity().Read().Status().Equals(wdk.ProvenTxStatusReorg).Paged(limit, offset, false).Find(ctx)
+}
+
+func (s providerReconcileStore) ReorgCount(ctx context.Context) (int64, error) {
+	return s.provider.KnownTxEntity().Read().Status().Equals(wdk.ProvenTxStatusReorg).Count(ctx)
 }
 
 // Keys of the reorg handling's state, in the toolbox key-value table.
@@ -80,12 +86,18 @@ func writeReorgCheck(ctx context.Context, store reconcileStore, check reorgCheck
 
 // reorgCursor is the reorg pass's place among the known rows in status
 // reorg (reconcile_reorg_pass.go). Mid marks a pass in progress, at Offset;
-// Dirty, a pass that failed a transaction. No cursor, or one not Mid, is a
-// pass to start when one is due.
+// Dirty, a pass that failed a transaction. Start is how many rows were in
+// status reorg when the pass began, and Left how many its own verdicts have
+// moved out since. Due marks a pass to start at once from the first row: a
+// reorg was handed to the toolbox, or the last pass's rows moved under it.
+// No cursor, or one neither Mid nor Due, is a pass to start when one is due.
 type reorgCursor struct {
-	Mid    bool `json:"mid,omitempty"`
-	Offset int  `json:"offset,omitempty"`
-	Dirty  bool `json:"dirty,omitempty"`
+	Mid    bool  `json:"mid,omitempty"`
+	Offset int   `json:"offset,omitempty"`
+	Dirty  bool  `json:"dirty,omitempty"`
+	Due    bool  `json:"due,omitempty"`
+	Start  int64 `json:"start,omitempty"`
+	Left   int   `json:"left,omitempty"`
 }
 
 // readReorgCursor reads the cursor. An unreadable one restarts the pass,
@@ -96,7 +108,7 @@ func readReorgCursor(ctx context.Context, store reconcileStore) (reorgCursor, er
 		return reorgCursor{}, err
 	}
 	var cursor reorgCursor
-	if json.Unmarshal(value, &cursor) != nil || cursor.Offset < 0 {
+	if json.Unmarshal(value, &cursor) != nil || cursor.Offset < 0 || cursor.Start < 0 || cursor.Left < 0 {
 		return reorgCursor{Dirty: true}, nil
 	}
 	return cursor, nil

@@ -75,8 +75,11 @@ func (r *Reconciler) queueReorg(notice headers.ReorgNotice) {
 
 // reorgStep runs the cycle's reorg handling before the pending pass: the
 // feed, the catch-up, then the reorg pass. A storage or header fault fails
-// the cycle.
+// the cycle. Reconciler.reorgWork records whether the cycle ran any reorg
+// step (handed a reorg over, refused one, or ran the reorg pass), so that a
+// failed cycle leaves nothing settled on it (Reconciler.publish).
 func (c *reconcileCycle) reorgStep(ctx context.Context, rs reorgStore) (*cycleOutcome, error) {
+	c.r.reorgWork = false
 	if err := c.handleFeed(ctx, rs); err != nil {
 		return nil, err
 	}
@@ -114,13 +117,16 @@ func (c *reconcileCycle) handleFeed(ctx context.Context, rs reorgStore) error {
 
 // invalidate hands orphaned blocks to the toolbox's reorg handler. First the
 // checkpoint drops to a window check at the fork, so whatever the handler
-// misses is found by the catch-up, and the reorg pass restarts, to examine
+// misses is found by the catch-up, and the reorg pass's cursor is marked
+// due: the next reorg pass starts from the first row, whenever this cycle
+// or a later one (after a failure or a restart) reaches it, and examines
 // every row the handler moves.
 func (c *reconcileCycle) invalidate(ctx context.Context, rs reorgStore, check reorgCheck, hashes []string, fork uint32) error {
+	c.r.reorgWork = true
 	if err := writeReorgCheck(ctx, c.r.store, reorgCheck{Height: min(check.Height, fork)}); err != nil {
 		return fmt.Errorf("write reorg checkpoint: %w", err)
 	}
-	if err := writeReorgCursor(ctx, c.r.store, reorgCursor{}); err != nil {
+	if err := writeReorgCursor(ctx, c.r.store, reorgCursor{Due: true}); err != nil {
 		return fmt.Errorf("write reorg cursor: %w", err)
 	}
 	if len(hashes) > 0 {
@@ -209,7 +215,7 @@ func (c *reconcileCycle) catchUp(ctx context.Context, rs reorgStore) error {
 	switch {
 	case len(orphans) > reorgOrphanMax:
 		c.counts.ReorgRefused++
-		c.reorgRefused = true
+		c.reorgRefused, c.r.reorgWork = true, true
 		return nil
 	case len(orphans) > 0:
 		hashes, fork := make([]string, 0, len(orphans)), tip

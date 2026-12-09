@@ -235,8 +235,8 @@ func (c *reconcileCycle) evaluate(ctx context.Context, it *reconcileItem, parent
 		return true
 	}
 	proof, err := c.r.services.storedPath(ctx, it.hash, it.txid)
-	if it.reorg && errors.Is(err, errProofRefused) {
-		err = nil // the orphaned block's proof: no proof
+	if it.reorg && errors.Is(err, errRootNotLocal) {
+		err = nil // the orphaned block's proof: no proof; any other refusal is a bad proof
 	}
 	if err != nil || proof != nil {
 		it.proof = proof
@@ -297,7 +297,7 @@ func (c *reconcileCycle) decide(ctx context.Context, it *reconcileItem, decision
 		c.counts.Seen++
 		c.r.cache.set(it.txid, wdk.ResultStatusForTxIDKnown, 0)
 	case rowConflict, rowDeadAncestor:
-		c.dead[it.txid] = DeadTxRecord{Root: decision.competing, Depth: decision.depth, Ancestor: decision.parent}
+		c.dead[it.txid] = decision.deadRecord(time.Time{})
 		if _, pendingParent := c.dead[decision.parent]; decision.parent != "" && pendingParent {
 			it.after = decision.parent
 		}
@@ -309,6 +309,10 @@ func (c *reconcileCycle) decide(ctx context.Context, it *reconcileItem, decision
 		if decision.recordFault {
 			c.counts.Errors++
 			c.unsettle(it, false)
+			break
+		}
+		if decision.pinMoved {
+			c.conflictMoved(it) // a parent's root conflict no longer holds
 			break
 		}
 		// Settled, like every row waiting on a wallet parent: a parent the
@@ -358,29 +362,6 @@ func (c *reconcileCycle) unsettle(it *reconcileItem, upstream bool) {
 		row.answered, row.faulted = c.ev.rowAnswered, c.ev.rowFaulted
 	}
 	c.unsettled = append(c.unsettled, row)
-}
-
-// lookupShort records a row that is not wide but needs more lookups than a
-// whole cycle's budget (a budget below the minimum): counted, unsettled, and
-// never stuck, so it keeps the wallet unsettled until the budget is raised.
-func (c *reconcileCycle) lookupShort(it *reconcileItem) {
-	c.counts.LookupShort++
-	c.wait(it)
-}
-
-// conflictMoved records a CONFLICT-D whose conflict's block no longer held
-// right before a write (reconcile_pin.go): counted, unsettled, and never
-// stuck, since the chain moving or local headers lagging says nothing about
-// the row; a later cycle decides again on fresh evidence.
-func (c *reconcileCycle) conflictMoved(it *reconcileItem) {
-	c.counts.ConflictMoved++
-	c.wait(it)
-}
-
-// wait leaves a row unsettled for a cause that is the node's, not the row's,
-// so it never counts toward stuck.
-func (c *reconcileCycle) wait(it *reconcileItem) {
-	c.unsettled = append(c.unsettled, unsettledRow{id: it.row.ID, waiting: true})
 }
 
 // rowNumber is the decision table's row number, for debug logs.

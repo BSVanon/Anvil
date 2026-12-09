@@ -1,8 +1,11 @@
 package wallet
 
+import "time"
+
 // publish folds one cycle's outcome into the snapshot. A failed cycle's
 // outcome is dropped: its rows are examined again. A dead record it wrote
-// still clears every pass's settled state.
+// still clears every pass's settled state, and any reorg step it ran clears
+// the reorg handling's (dropReorg).
 func (r *Reconciler) publish(outcome cycleOutcome, err error) ReconcileSnapshot {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -17,6 +20,7 @@ func (r *Reconciler) publish(outcome cycleOutcome, err error) ReconcileSnapshot 
 			r.mainSettled, r.fillSettled, r.reorgSettled = false, false, false
 			s.Settled = false
 		}
+		r.dropReorg()
 		counts.Backlog = s.Backlog
 		s.Cycle = counts
 		s.Totals.add(counts)
@@ -86,11 +90,27 @@ func (r *Reconciler) publishReorg(outcome cycleOutcome) {
 		r.reorgPass.note(*reorg)
 		if reorg.ended {
 			r.reorgSettled, s.ReorgUnsettled, s.ReorgStuck = r.reorgPass.end(r.now(), reorg.endedDirty)
+			r.reorgNext = r.now().Add(r.cfg.Interval)
 		}
 		if reorg.dirty || reorg.started && !reorg.ended {
 			r.reorgSettled = false
 		}
 	}
+}
+
+// dropReorg handles a failed cycle that ran any reorg step: it handed a
+// reorg to the toolbox, refused one, or ran the reorg pass, whose outcome is
+// dropped. The reorg handling is neither settled nor caught up, the running
+// reorg pass cannot settle (rows it examined were dropped), and the next
+// pass is due at once. A handed-over reorg is also marked durably on the
+// reorg pass's cursor (invalidate), for a restart.
+func (r *Reconciler) dropReorg() {
+	if !r.reorgWork {
+		return
+	}
+	r.reorgSettled, r.reorgCaught, r.snap.Settled = false, false, false
+	r.reorgPass.sinceBoot = false
+	r.reorgNext = time.Time{}
 }
 
 // passBacklog estimates one pass's rows to examine before it can settle: none
