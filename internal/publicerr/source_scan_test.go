@@ -58,6 +58,11 @@ var errorBodyAllowlist = map[string]string{
 	"txrelay/sdk_adapter.go:BroadcastCtx":                                                  "installed in the overlay engine by cmd/anvil/overlay_wire.go; public handlers map broadcast failures to fixed wording",
 	"txrelay/submit_input.go:makeSubmitInput":                                              "transaction parse errors stay in relay input state and public handlers map them to fixed wording",
 	"txsource/proof_each.go:fetchProofEach":                                                "provider proof reasons are combined into an internal fetch error and no public route serializes the slice",
+	"spv/fetcher_probe.go:arcTxAnswer":                                                     "a per-source probe answer's Err goes only to the node wallet's reconciler and status service (wallet/reconcile_evidence.go, wallet/services_status_probe.go), which read it as a fault flag; no public route serializes it",
+	"spv/fetcher_probe.go:wocTxAnswer":                                                     "a per-source probe answer's Err goes only to the node wallet's reconciler and status service (wallet/reconcile_evidence.go, wallet/services_status_probe.go), which read it as a fault flag; no public route serializes it",
+	"txrelay/arc_status_strict.go:walkStatus":                                              "the walk error is the one QueryStatusContext returned before the walk was shared with the strict query, unchanged; its callers keep it in internal fetch state or the wallet's probe answer, and no public route serializes it",
+	"wallet/scanner.go:scanAddress":                                                        "scan detail is returned only by operator-authenticated /wallet/scan; no public route serializes it",
+	"wallet/scanner_spent_check.go:spentCheckFailed":                                       "scan detail is returned only by operator-authenticated /wallet/scan; no public route serializes it",
 	"wallet/scanner_prepare.go:insert":                                                     "scan detail is returned only by operator-authenticated /wallet/scan; no public route serializes it",
 }
 
