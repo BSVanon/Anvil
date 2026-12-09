@@ -112,7 +112,10 @@ families.
 
 - The daemon now runs with umask `0077`, and at start it clears group and other
   access on its data directory and on the child directories it owns. Files it
-  creates are owner-only, including any it writes outside the data directory.
+  creates are owner-only, including any it writes outside the data directory,
+  except two small marker files inside it (the declared-topic migration marker
+  and the wallet library's version file), which keep group read behind the
+  owner-only directories.
   Another account that must read such a file needs root or membership of the
   `anvil` group.
 - `anvil deploy` creates data directories with mode `0700`.
