@@ -74,3 +74,8 @@ The key is in [Settings](settings.md). It takes effect on restart.
   one host.
 - **Unconfirmed spends with no proof.** A spender that never gets mined leaves
   the transaction waiting. The repair asks for its proof again each cycle.
+- **Logging of the node's own sends.** The retry of waiting sends no longer
+  names txids (see "Changed"). A first send of the node's own transaction, such
+  as an advert, can still log its txid from the wallet library's background
+  broadcaster: at info level, or at error level when the send fails. These are
+  the node's own transactions, already public.
