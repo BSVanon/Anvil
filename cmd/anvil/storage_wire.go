@@ -2,6 +2,8 @@ package main
 
 import (
 	"math"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/BSVanon/Anvil/internal/api"
@@ -18,7 +20,25 @@ import (
 func (rt *nodeRuntime) openStorage() (*storage.Store, storage.Options) {
 	opts := storage.OptionsFromConfig(rt.cfg)
 	if !opts.Enabled {
-		return nil, opts
+		if _, err := os.Stat(filepath.Join(rt.cfg.Node.DataDir, storage.DirName)); os.IsNotExist(err) {
+			return nil, opts
+		} else if err != nil {
+			fatalf("storage: inspect storage directory: %v", err)
+		}
+		store, err := storage.Open(opts)
+		if err != nil {
+			fatalf("storage: %v", err)
+		}
+		if _, err := store.ExpireObjects(); err != nil {
+			_ = store.Close()
+			fatalf("storage: expire stored files: %v", err)
+		}
+		if store.UnexpiredFileCount() == 0 {
+			_ = store.Close()
+			return nil, opts
+		}
+		rt.addCleanup(func() { _ = store.Close() })
+		return store, opts
 	}
 	store, err := storage.Open(opts)
 	if err != nil {

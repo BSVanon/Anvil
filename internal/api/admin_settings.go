@@ -123,6 +123,19 @@ func (s *Server) handleAdminSettingsPatch(w http.ResponseWriter, r *http.Request
 	if replacementKeys != nil {
 		s.admin.replaceOperatorKeys(effectiveKeys)
 	}
+	for _, answer := range answers {
+		if answer.Key == "storage.draining" {
+			entry, err := store.Get("storage.draining")
+			draining, ok := entry.Value.(bool)
+			if err != nil || !ok {
+				s.admin.adminMu.Unlock()
+				writeError(w, http.StatusInternalServerError, "settings unavailable")
+				return
+			}
+			s.setStorageDraining(draining)
+			break
+		}
+	}
 	s.admin.adminMu.Unlock()
 	writeJSON(w, http.StatusOK, answers)
 }

@@ -29,6 +29,9 @@ type Status struct {
 	PricePerGBMonthSats int64  `json:"price_per_gb_month_sats"`
 	FileCount           int    `json:"file_count"`
 	PendingAdverts      int    `json:"pending_adverts"`
+	Draining            bool   `json:"draining"`
+	DrainingReason      string `json:"draining_reason"`
+	LastExpiry          int64  `json:"last_expiry"`
 }
 
 // Status reads the store's capacity now.
@@ -40,13 +43,46 @@ func (s *Store) Status() Status {
 	iter := s.db.NewIterator(util.BytesPrefix([]byte(prefixObject)), nil)
 	for iter.Next() {
 		var obj Object
-		if json.Unmarshal(iter.Value(), &obj) == nil && obj.PendingAdvertOutpoint != "" {
-			status.PendingAdverts++
+		if json.Unmarshal(iter.Value(), &obj) == nil {
+			if obj.PendingAdvertOutpoint != "" {
+				status.PendingAdverts++
+			}
+			if !obj.Expired(s.opts.Now()) && obj.Expiry > status.LastExpiry {
+				status.LastExpiry = obj.Expiry
+			}
 		}
 	}
 	iter.Release()
 	s.mu.Unlock()
 	return status
+}
+
+// FileCount returns the in-memory object-record count. Discovery uses this
+// rather than scanning the store.
+func (s *Store) FileCount() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.objects
+}
+
+// UnexpiredFileCount reports how many object records still represent a paid
+// retention obligation. It deliberately includes takedown-marked records only
+// while they are unexpired, so disabled boot can distinguish a live obligation
+// from a crash-marked record whose term already ended.
+func (s *Store) UnexpiredFileCount() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := s.opts.Now()
+	count := 0
+	iter := s.db.NewIterator(util.BytesPrefix([]byte(prefixObject)), nil)
+	for iter.Next() {
+		var obj Object
+		if json.Unmarshal(iter.Value(), &obj) == nil && !obj.Expired(now) {
+			count++
+		}
+	}
+	iter.Release()
+	return count
 }
 
 // StatusWithoutStore is the capacity read for a node whose store is not

@@ -58,6 +58,9 @@ func TestReflectedPolicyTablesCoverConfig(t *testing.T) {
 	if got := settings.Applies("api.operator_keys"); got != settings.AppliesNow {
 		t.Fatalf("operator key applies = %q, want now", got)
 	}
+	if got := settings.Applies("storage.draining"); got != settings.AppliesNow {
+		t.Fatalf("storage draining applies = %q, want now", got)
+	}
 	if got := settings.Applies("content.serve"); got != settings.AppliesRestart {
 		t.Fatalf("content.serve applies = %q, want restart", got)
 	}

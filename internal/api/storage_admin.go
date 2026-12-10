@@ -26,11 +26,14 @@ type storageAdminFile struct {
 // the free disk.
 func (s *Server) handleAdminStorage(w http.ResponseWriter, r *http.Request) {
 	state := s.storageInstalled()
-	if state.store == nil {
+	if !state.active() {
 		writeJSON(w, http.StatusOK, storage.StatusWithoutStore(state.opts))
 		return
 	}
-	writeJSON(w, http.StatusOK, state.store.Status())
+	status := state.store.Status()
+	status.Draining = state.drainingState()
+	status.DrainingReason = state.drainingReason()
+	writeJSON(w, http.StatusOK, status)
 }
 
 // handleAdminStorageFiles answers GET /admin/storage/files: every stored file,
@@ -65,6 +68,7 @@ func (s *Server) handleAdminStorageFiles(w http.ResponseWriter, r *http.Request)
 
 // adminDoctorStorageResults are the storage prerequisite and capacity checks.
 func (s *Server) adminDoctorStorageResults() []doctor.Result {
+	state := s.storageInstalled()
 	store := s.storageStore()
 	if store == nil {
 		return nil
@@ -86,6 +90,9 @@ func (s *Server) adminDoctorStorageResults() []doctor.Result {
 		}},
 	}
 	st := store.Status()
+	results = append(results, doctor.Result{ID: "storage.draining", Status: doctor.StatusOK, Fields: map[string]any{
+		"files": st.FileCount, "last_expiry": st.LastExpiry, "reason": state.drainingReason(),
+	}})
 	if st.FreeDisk == nil {
 		return results
 	}

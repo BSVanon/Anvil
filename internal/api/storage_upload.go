@@ -40,8 +40,12 @@ func (s *Server) handleAdminStorageUpload(w http.ResponseWriter, r *http.Request
 
 func (s *Server) issueStorageUpload(w http.ResponseWriter, r *http.Request, source string) {
 	state := s.storageInstalled()
-	if state.store == nil {
+	if !state.active() {
 		writeStorageDisabled(w)
+		return
+	}
+	if state.drainingState() {
+		writeStorageDraining(w, http.StatusForbidden)
 		return
 	}
 	if s.nodeWallet == nil || state.advertiser == nil {

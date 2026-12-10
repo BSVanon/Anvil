@@ -170,6 +170,7 @@ var manifest = []Definition{
 	check("status", "status.warning", "local runtime warnings are observable", "one warn row per current warning; one ok row when none", stringField("item")),
 	check("storage", "storage.cap_exceeds_disk", "storage is enabled", "warn when storage.max_bytes is more than free disk plus stored bytes", intField("max_bytes"), intField("limit_bytes")),
 	check("storage", "storage.blocklist", "storage is enabled", "fail when the operator hash blocklist could not be read or decoded"),
+	check("storage", "storage.draining", "storage is enabled", "ok with the current drain state", intField("files"), intField("last_expiry"), stringField("reason")),
 	check("storage", "storage.floor_reached", "storage is enabled", "warn when free disk less reserved bytes is at or under storage.min_free_bytes", intField("free_bytes"), intField("floor_bytes")),
 	check("storage", "storage.public_url_missing", "storage is enabled", "warn when node.public_url is not an HTTPS base URL"),
 	check("storage", "storage.price_zero", "storage is enabled", "ok at any price; carries storage.price_per_gb_month_sats, and 0 is noted as the operator's subsidy, never a warning", intField("price_per_gb_month_sats")),

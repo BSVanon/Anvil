@@ -20,8 +20,12 @@ import (
 // renews any file free.
 func (s *Server) handleStorageRenew(w http.ResponseWriter, r *http.Request) {
 	state := s.storageInstalled()
-	if state.store == nil {
+	if !state.active() {
 		writeStorageDisabled(w)
+		return
+	}
+	if state.drainingState() {
+		writeStorageDraining(w, http.StatusForbidden)
 		return
 	}
 	var body struct {

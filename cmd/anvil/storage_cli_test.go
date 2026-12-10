@@ -69,6 +69,21 @@ func TestStorageCLIMatchesAdminRoutes(t *testing.T) {
 		"floor:     1.0G", "max file:  1.0M", "retention: 60 to 600 minutes", "price:     100000 sats per GB-month",
 		"files:     1", "pending adverts: 0",
 	})
+	draining := store.Options()
+	draining.Draining = true
+	srv.SetStorage(store, draining)
+	drainingCLI, _, err := runStorage([]string{"status", "-config", configPath})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if route := adminRouteValue(t, srv, token, "/admin/storage"); !reflect.DeepEqual(route, drainingCLI) {
+		t.Fatalf("draining route != CLI\nroute: %#v\nCLI: %#v", route, drainingCLI)
+	}
+	text.Reset()
+	printStorageResult(&text, drainingCLI)
+	assertContainsAll(t, "draining status text", text.String(), []string{
+		"storage:   draining", "reason:    setting", "last expiry: ", "files:     1",
+	})
 	files, _, err := runStorage([]string{"files", "-config", configPath})
 	if err != nil {
 		t.Fatal(err)

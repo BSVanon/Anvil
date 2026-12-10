@@ -44,6 +44,8 @@ type ServiceDef struct {
 	Available func(*FeatureEnv) bool
 	// On reports whether the feature is on.
 	On func(*FeatureEnv) bool
+	// Draining reports a service that continues only its read side.
+	Draining func(*FeatureEnv) bool
 	// Detail adds public facts while the service is on. Optional.
 	Detail func(*FeatureEnv) map[string]any
 }
@@ -123,8 +125,14 @@ func (s *Server) publicServices() map[string]any {
 			continue
 		}
 		on := def.On(env)
-		entry := map[string]any{"enabled": on}
-		if on && def.Detail != nil {
+		draining := def.Draining != nil && def.Draining(env)
+		entry := map[string]any{"enabled": on && !draining, "state": "off"}
+		if draining {
+			entry["state"] = "draining"
+		} else if on {
+			entry["state"] = "on"
+		}
+		if (on || draining) && def.Detail != nil {
 			for key, value := range def.Detail(env) {
 				if key != "enabled" {
 					entry[key] = value

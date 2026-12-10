@@ -126,6 +126,9 @@ func printStorageResult(out io.Writer, value map[string]any) {
 	if value["enabled"] == true {
 		state = "on"
 	}
+	if value["draining"] == true {
+		state = "draining"
+	}
 	free := "unknown"
 	if value["free_disk"] != nil {
 		free = storageSize(value["free_disk"])
@@ -140,6 +143,10 @@ func printStorageResult(out io.Writer, value map[string]any) {
 	fmt.Fprintf(out, "retention: %v to %v minutes\n", value["min_retention_minutes"], value["max_retention_minutes"])
 	fmt.Fprintf(out, "price:     %s sats per GB-month\n", storageCount(value["price_per_gb_month_sats"]))
 	fmt.Fprintf(out, "files:     %v\n", value["file_count"])
+	if value["draining"] == true {
+		fmt.Fprintf(out, "reason:    %v\n", value["draining_reason"])
+		fmt.Fprintf(out, "last expiry: %s\n", storageTime(value["last_expiry"]))
+	}
 	fmt.Fprintf(out, "pending adverts: %v\n", value["pending_adverts"])
 }
 

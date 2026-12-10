@@ -23,7 +23,7 @@ type storageBlockRequest struct {
 
 func (s *Server) handleAdminStorageDelete(w http.ResponseWriter, r *http.Request) {
 	state := s.storageInstalled()
-	if state.store == nil {
+	if !state.active() {
 		writeStorageDisabled(w)
 		return
 	}
@@ -90,7 +90,7 @@ var errBlocklistTakedownIncomplete = errors.New("blocklist takedown incomplete")
 
 func (s *Server) handleAdminStorageBlock(w http.ResponseWriter, r *http.Request) {
 	state := s.storageInstalled()
-	if state.store == nil {
+	if !state.active() {
 		writeStorageDisabled(w)
 		return
 	}
@@ -165,8 +165,12 @@ type storagePullRequest struct {
 
 func (s *Server) handleAdminStoragePull(w http.ResponseWriter, r *http.Request) {
 	state := s.storageInstalled()
-	if state.store == nil {
+	if !state.active() {
 		writeStorageDisabled(w)
+		return
+	}
+	if state.drainingState() {
+		writeStorageDraining(w, http.StatusForbidden)
 		return
 	}
 	if state.advertiser == nil {

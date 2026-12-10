@@ -7,6 +7,11 @@ are controlled from `anvil.toml`.
 
 ## The local transaction folder
 
+To keep a proof on this node, POST its BEEF to `/broadcast`. The node checks it
+against its own headers and keeps it for `GET /tx/{txid}/beef`. `/content` does
+not read that cache, so inscription pages still need the transaction folder or
+an outside source.
+
 If you run a service that already keeps its own permanent copy of every transaction it
 cares about, point the node at that folder and it will be read before any outside
 provider is ever asked.

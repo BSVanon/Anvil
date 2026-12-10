@@ -70,11 +70,10 @@ current admission receives `403 ERR_SENDER_CERTIFICATE_REQUIRED` from
 `/sendMessage`.
 
 TypeScript `@bsv/sdk` clients can present certificates during this handshake.
-Clients built on Go SDK v1.7.8 can't complete it over HTTP: the node answers the
-client's certificate response with an empty body, and that client's HTTP
-transport treats an empty handshake reply as an error. That client also sends no
-matching certificate when the requested field list is empty. Use `@bsv/sdk`
-clients with a node that has either switch on.
+Go SDK v1.7.9 accepts an empty HTTP reply for every non-initial handshake
+message; v1.7.8 treats an empty reply as an error. Both versions send no
+matching certificate when the requested field list is empty. Use `@bsv/sdk` clients
+with a node that has either switch on.
 
 `[certgate]` supplies the accepted compressed certifier keys and Base64
 certificate type IDs, per-type revealed fields, whether an unrevocable type is
@@ -1160,6 +1159,14 @@ routes `POST /quote`, `POST /upload`, `PUT /put`, `GET /find`, `GET /list`,
 `POST /renew`, and `GET /cdn/{objectID}`, in the shapes the reference storage
 client library sends and reads. Upload, find, list, and renew use BRC-31.
 
+With `storage.draining = true`, quote answers 200 with
+`ERR_STORAGE_DRAINING`; upload, the admin upload and pull routes, and renew
+answer 403 with that code. Existing `PUT /put` reservations and all reads
+continue. The public service entry then has `enabled: false` and
+`state: "draining"`; every service entry includes additive `state` (`on`,
+`draining`, or `off`). `GET /admin/storage` also reports `draining`,
+`draining_reason`, `file_count`, and `last_expiry`.
+
 ### Pricing and payment (v3.9.1+)
 
 The price is `storage.price_per_gb_month_sats`: satoshis per gigabyte (10^9
@@ -1500,6 +1507,7 @@ unchanged.
 | `status.warning` | local runtime warnings are observable | `item:string` | one warn row per current warning; one ok row when none |
 | `storage.cap_exceeds_disk` | storage is enabled | `max_bytes:integer`, `limit_bytes:integer` | warn when storage.max_bytes is more than free disk plus stored bytes |
 | `storage.blocklist` | storage is enabled | — | fail when the operator hash blocklist could not be read or decoded |
+| `storage.draining` | storage is enabled | `files:integer`, `last_expiry:integer`, `reason:string` | ok with the current drain state |
 | `storage.floor_reached` | storage is enabled | `free_bytes:integer`, `floor_bytes:integer` | warn when free disk less reserved bytes is at or under storage.min_free_bytes |
 | `storage.public_url_missing` | storage is enabled | — | warn when node.public_url is not an HTTPS base URL |
 | `storage.price_zero` | storage is enabled | `price_per_gb_month_sats:integer` | ok at any price; carries storage.price_per_gb_month_sats, and 0 is noted as the operator's subsidy, never a warning |
@@ -1901,17 +1909,13 @@ surface in `/.well-known/anvil` under `capabilities[]`:
 
 ```toml
 [[capabilities.custom]]
-type = "avos-offer-oracle"
-description = "MNEE ⇄ BSV oracle-attested swap"
-oracle_pubkey = "02abc..."
-mailbox = "avos.offer@node-identity"
-access = "POST /sendMessage (messageBox: avos.offer)"
-payment = "free"
+type = "terms"
+url = "https://example.invalid/terms"
 ```
 
-Schema-less: any fields declared in the TOML pass through to the
-manifest. Use this to advertise node-specific services (AVOS relays,
-proprietary data feeds, etc.) without Anvil code changes.
+Schema-less: any fields declared in the TOML pass through to the manifest.
+`PATCH /admin/settings` replaces the complete `capabilities.custom` list, so
+send every entry to retain. This setting takes effect after restart.
 
 ### GET /messages/subscribe (v2.1.0+)
 

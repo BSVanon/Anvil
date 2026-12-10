@@ -23,6 +23,7 @@ type Options struct {
 	Dir string
 	// Enabled mirrors storage.enabled; the store is opened only when set.
 	Enabled             bool
+	Draining            bool
 	MaxBytes            int64
 	MinFreeBytes        int64
 	MaxObjectBytes      int64
@@ -50,7 +51,7 @@ type Options struct {
 func OptionsFromConfig(cfg *config.Config) Options {
 	c := cfg.Storage
 	return Options{
-		Dir: filepath.Join(cfg.Node.DataDir, DirName), Enabled: c.Enabled,
+		Dir: filepath.Join(cfg.Node.DataDir, DirName), Enabled: c.Enabled, Draining: c.Draining,
 		MaxBytes: c.MaxBytes, MinFreeBytes: c.MinFreeBytes, MaxObjectBytes: c.MaxObjectBytes,
 		MinRetentionMinutes: c.MinRetentionMinutes, MaxRetentionMinutes: c.MaxRetentionMinutes,
 		UploadWindowMinutes: c.UploadWindowMinutes, PricePerGBMonthSats: c.PricePerGBMonthSats,

@@ -15,7 +15,7 @@ const storageHandlerPricedNote = "handler-priced: the listed price is the least 
 // listed (and never at price 0).
 func storagePriced(s *Server) bool {
 	state := s.storageInstalled()
-	return state.store != nil && state.opts.PricePerGBMonthSats > 0 && s.paymentGate != nil
+	return state.active() && !state.drainingState() && state.opts.PricePerGBMonthSats > 0 && s.paymentGate != nil
 }
 
 func init() {

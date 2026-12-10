@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -108,6 +109,45 @@ func TestAdminSettingsPatchSetsTollQuoteLimit(t *testing.T) {
 	if err != nil || !bytes.Contains(overlay, []byte("toll_quotes_per_ip_per_minute = 7")) {
 		t.Fatalf("overlay = %q, err %v", overlay, err)
 	}
+}
+
+func TestAdminSettingsPatchReplacesCustomCapabilities(t *testing.T) {
+	store, _, _ := newAdminSettingsStore(t, nil, "", "")
+	srv := NewServer(ServerConfig{AuthToken: "token", Admin: AdminConfig{Settings: store}})
+	t.Cleanup(srv.Close)
+	first := tokenAdminRequest(srv, http.MethodPatch, "/admin/settings", "token",
+		`{"set":{"capabilities.custom":[{"type":"terms","url":"https://first.invalid"},{"type":"other"}]}}`)
+	if first.Code != http.StatusOK {
+		t.Fatalf("first custom patch = %d %s", first.Code, first.Body.String())
+	}
+	second := tokenAdminRequest(srv, http.MethodPatch, "/admin/settings", "token",
+		`{"set":{"capabilities.custom":[{"type":"terms","url":"https://second.invalid"}]}}`)
+	if second.Code != http.StatusOK {
+		t.Fatalf("replacement custom patch = %d %s", second.Code, second.Body.String())
+	}
+	entry, err := store.Get("capabilities.custom")
+	if err != nil {
+		t.Fatal(err)
+	}
+	custom, ok := entry.Value.([]interface{})
+	item, itemOK := map[string]interface{}(nil), false
+	if ok && len(custom) == 1 {
+		item, itemOK = custom[0].(map[string]interface{})
+	}
+	if !ok || !itemOK || item["url"] != "https://second.invalid" {
+		t.Fatalf("custom capabilities = %#v, want only replacement", entry.Value)
+	}
+	read := tokenAdminRequest(srv, http.MethodGet, "/admin/settings", "token", "")
+	var entries []settings.Entry
+	if err := json.Unmarshal(read.Body.Bytes(), &entries); read.Code != http.StatusOK || err != nil {
+		t.Fatalf("read custom capabilities = %d %s (%v)", read.Code, read.Body.String(), err)
+	}
+	for _, entry := range entries {
+		if entry.Key == "capabilities.custom" && reflect.DeepEqual(entry.Value, []any{map[string]any{"type": "terms", "url": "https://second.invalid"}}) {
+			return
+		}
+	}
+	t.Fatalf("readback did not exactly retain replacement: %s", read.Body.String())
 }
 
 func TestAdminSettingsMayUnsetOverlayOperatorKeysWhenBaseRemainsNonEmpty(t *testing.T) {

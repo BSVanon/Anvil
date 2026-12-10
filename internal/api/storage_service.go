@@ -25,10 +25,12 @@ import (
 
 // storageState is what SetStorage installs.
 type storageState struct {
-	store      *storage.Store // nil when storage is off
-	opts       storage.Options
-	pricer     storage.RatePricer
-	advertiser *storage.Advertiser
+	store             *storage.Store // nil when storage is off
+	opts              storage.Options
+	pricer            storage.RatePricer
+	advertiser        *storage.Advertiser
+	draining          atomic.Bool
+	disabledWithFiles bool
 }
 
 // storageSlot holds the installed storage state.
@@ -46,8 +48,10 @@ var storageBytesServed = counters.Register(counters.Spec{
 // ownership of the store and closes it after the server stops.
 func (s *Server) SetStorage(store *storage.Store, opts storage.Options) {
 	state := &storageState{store: store, opts: opts}
+	state.draining.Store(opts.Draining)
 	if store != nil {
 		state.opts = store.Options()
+		state.disabledWithFiles = !opts.Enabled && store.FileCount() > 0
 		state.pricer = storage.RatePricer{PerGBMonth: state.opts.PricePerGBMonthSats, Floor: storage.AdvertFeeFloor(strings.TrimRight(s.publicURL, "/"))}
 		if s.nodeWallet != nil && s.storageSubmit != nil && storage.ValidatePublicURL(s.publicURL) == nil {
 			state.advertiser = storage.NewAdvertiser(s.nodeWallet, s.publicURL, s.storageSubmit)
@@ -66,7 +70,13 @@ func (s *Server) storageInstalled() *storageState {
 	return &storageState{}
 }
 
-func (s *Server) storageStore() *storage.Store { return s.storageInstalled().store }
+func (s *Server) storageStore() *storage.Store {
+	state := s.storageInstalled()
+	if !state.active() {
+		return nil
+	}
+	return state.store
+}
 
 func writeStorageDisabled(w http.ResponseWriter) {
 	writeCodedError(w, http.StatusNotFound, "ERR_STORAGE_DISABLED", "Storage is not enabled on this node.")
@@ -75,11 +85,15 @@ func writeStorageDisabled(w http.ResponseWriter) {
 func init() {
 	RegisterService(ServiceDef{
 		Name: "storage", Key: "storage.enabled", Public: true,
-		Summary: "storage host: canonical quote, upload, download, find, list and renew routes",
-		On:      func(e *FeatureEnv) bool { return e.Srv.storageStore() != nil },
+		Summary:  "storage host: canonical quote, upload, download, find, list and renew routes",
+		On:       func(e *FeatureEnv) bool { return e.Srv.storageStore() != nil && !e.Srv.storageDraining() },
+		Draining: func(e *FeatureEnv) bool { return e.Srv.storageDraining() },
 		Detail: func(e *FeatureEnv) map[string]any {
 			detail := map[string]any{"quote": "POST /quote", "upload": "POST /upload", "download": "GET /cdn/{objectID}", "renew": "POST /renew"}
-			if store := e.Srv.storageStore(); store != nil {
+			if e.Srv.storageDraining() {
+				detail = map[string]any{"download": "GET /cdn/{objectID}"}
+			}
+			if store := e.Srv.storageStore(); store != nil && !e.Srv.storageDraining() {
 				o := store.Options()
 				detail["max_object_bytes"] = o.MaxObjectBytes
 				detail["min_retention_minutes"] = o.MinRetentionMinutes

@@ -719,7 +719,8 @@ API.
 `[storage]` rents out disk to hold files for anyone who uploads them. Each file
 is kept until its retention ends, then deleted. Files are stored by content
 under `<data_dir>/storage/`, served at `/cdn/{objectID}` by a random object ID,
-and nothing about them crosses the mesh. All keys apply after restart.
+and nothing about them crosses the mesh. All keys except `storage.draining`
+apply after restart.
 
 The guided install asks "Rent out storage on this server? Files are kept until
 they expire, then deleted." and, on yes, "How much disk may storage use? This
@@ -740,7 +741,8 @@ uploads stay unavailable and `anvil doctor` warns.
 
 | Key | Default | Applies | Notes |
 |---|---|---|---|
-| `storage.enabled` | `false` | restart | Serves `POST /quote`, `POST /upload`, `PUT /put`, `GET /find`, `GET /list`, `POST /renew` and `GET /cdn/{objectID}`. Off, they answer `ERR_STORAGE_DISABLED`. |
+| `storage.enabled` | `false` | restart | Serves `POST /quote`, `POST /upload`, `PUT /put`, `GET /find`, `GET /list`, `POST /renew` and `GET /cdn/{objectID}`. Off, they answer `ERR_STORAGE_DISABLED`; unexpired files keep the node draining so their reads continue. |
+| `storage.draining` | `false` | now | Refuses new files and renewals with `ERR_STORAGE_DRAINING` while continuing reads for files already paid for. |
 | `storage.max_bytes` | `0` | restart | Bytes stored files and open reservations may hold together. Required (above `0`) when storage is enabled. Valid range: `0` through `1125899906842624` (1 PiB), and at most free disk plus stored bytes while enabled. |
 | `storage.min_free_bytes` | `5368709120` (5 GiB) | restart | The floor: free bytes the data dir's disk keeps. At or under it every upload is refused. Valid range: `0` through 1 PiB. |
 | `storage.max_object_bytes` | `1073741824` (1 GiB) | restart | Bytes in one file. Valid range: `1` through 1 PiB. |
@@ -748,6 +750,12 @@ uploads stay unavailable and `anvil doctor` warns.
 | `storage.max_retention_minutes` | `525600` (one year) | restart | Longest retention an upload may ask for. Valid range: `1` through `5256000`. |
 | `storage.upload_window_minutes` | `60` | restart | Minutes an issued `/put` URL holds its in-memory space reservation. Valid range: `1` through `5256000`; reservations never survive restart. |
 | `storage.price_per_gb_month_sats` | `100000` | restart | Customer price for `/upload` and `/renew`, the price `POST /quote` answers: satoshis per gigabyte (10^9 bytes) per 30-day month (43200 minutes), rounded up, and never under the advert floor (the advert transaction's mining fee at the wallet's default rate plus its 1-satoshi output). The default is the reference storage server's 0.03 USD at its 30 USD/BSV fallback rate. `0` is the operator's explicit subsidy: any BRC-31-authenticated caller uploads and renews free, the node pays every advert, and `anvil doctor` notes it as `storage.price_zero`. The operator is never charged. Valid range: `0` through `2100000000000000`. |
+
+To stop selling without stranding a paid file, first set
+`storage.draining = true` and leave the daemon running through the upload
+window (60 minutes by default). Only then change restart-applied storage
+settings or restart the node; restart drops unused in-memory upload
+reservations.
 
 While storage is on and priced above `0`, the storage price floor (the advert
 floor above) replaces any `api.endpoint_prices` entry for `/upload` and
@@ -766,6 +774,19 @@ warns with `storage.cap_exceeds_disk` when the cap is more than the disk can
 hold, and with `storage.floor_reached` when free disk less open reservations is
 at or under the floor. It warns with `storage.public_url_missing` when enabled
 storage lacks its public HTTPS host.
+
+## Custom capabilities
+
+Use an array of tables for each custom capability:
+
+```toml
+[[capabilities.custom]]
+type = "terms"
+url = "https://example.invalid/terms"
+```
+
+`PATCH /admin/settings` replaces the whole `capabilities.custom` list, so send
+every entry to retain. The change takes effect after restart.
 
 `sudo anvil storage put <file> --retention <minutes>` hashes the file, asks
 `POST /admin/storage/upload` for an authorized URL, and streams the bytes to
@@ -789,6 +810,7 @@ Storage routes answer errors as `{"status":"error","code","description"}`:
 | Status | Code | Meaning |
 |---|---|---|
 | 200 (`/quote`), 404 (other routes) | `ERR_STORAGE_DISABLED` | `[storage] enabled` is off on this node |
+| 200 (`/quote`), 403 (new work routes) | `ERR_STORAGE_DRAINING` | storage is draining; paid reads and reserved `PUT /put` continue |
 | 400 | `ERR_NO_SIZE` | `/quote`: no `fileSize` |
 | 400 | `ERR_NO_RETENTION_PERIOD` | `/quote`: no `retentionPeriod` |
 | 400 | `ERR_INVALID_SIZE` | `/quote`: `fileSize` is not a positive whole number, or is over `storage.max_object_bytes` |

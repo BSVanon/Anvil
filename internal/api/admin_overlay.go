@@ -72,19 +72,32 @@ func (s *Server) PollAdminOperatorKeys() {
 	}
 	a.overlayState = observed
 	a.overlayKnown = true
-	entry, err := a.cfg.Settings.Get("api.operator_keys")
+	entries, err := a.cfg.Settings.Show()
 	if err != nil {
 		a.setOverlayWarning("settings: ignored invalid settings.toml; live operator keys unchanged")
 		a.adminMu.Unlock()
 		return
 	}
-	keys, ok := jsonStringSlice(entry.Value)
+	values := make(map[string]any, 2)
+	for _, entry := range entries {
+		if entry.Key == "api.operator_keys" || entry.Key == "storage.draining" {
+			values[entry.Key] = entry.Value
+		}
+	}
+	keys, ok := jsonStringSlice(values["api.operator_keys"])
 	if !ok {
 		a.setOverlayWarning("settings: ignored invalid operator keys; live operator keys unchanged")
 		a.adminMu.Unlock()
 		return
 	}
+	draining, ok := values["storage.draining"].(bool)
+	if !ok {
+		a.setOverlayWarning("settings: ignored invalid storage draining setting; live storage draining unchanged")
+		a.adminMu.Unlock()
+		return
+	}
 	a.replaceOperatorKeys(keys)
+	s.setStorageDraining(draining)
 	a.clearOverlayWarning()
 	a.adminMu.Unlock()
 }

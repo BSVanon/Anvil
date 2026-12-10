@@ -10,6 +10,9 @@ type StorageConfig struct {
 	// Enabled serves the storage routes (/quote, /find, /list, /cdn/{id}).
 	// Default false. Off, they answer ERR_STORAGE_DISABLED.
 	Enabled bool `toml:"enabled"`
+	// Draining refuses new files and renewals while continuing to serve files
+	// already paid for. It applies without a restart.
+	Draining bool `toml:"draining"`
 	// MaxBytes caps the bytes stored files and open reservations hold
 	// together. Required (above 0) when storage is enabled. Lowering it
 	// refuses new uploads and never deletes a file before it expires.

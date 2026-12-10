@@ -55,6 +55,9 @@ func (s *Server) chargeStorage(w http.ResponseWriter, r *http.Request, price int
 			writeCodedError(paidW, http.StatusPaymentRequired, codePaymentRequired, "The payment does not cover the storage price.")
 			return
 		}
+		if s.beforeStorageCharge != nil {
+			s.beforeStorageCharge()
+		}
 		serve(paidW, paidR, price)
 	})(w, priced)
 }

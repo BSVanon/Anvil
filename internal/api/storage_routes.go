@@ -40,8 +40,12 @@ func (s *Server) registerStorageRoutes() {
 // without a failed request.
 func (s *Server) handleStorageQuote(w http.ResponseWriter, r *http.Request) {
 	state := s.storageInstalled()
-	if state.store == nil {
+	if !state.active() {
 		writeCodedError(w, http.StatusOK, "ERR_STORAGE_DISABLED", "Storage is not enabled on this node.")
+		return
+	}
+	if state.drainingState() {
+		writeStorageDraining(w, http.StatusOK)
 		return
 	}
 	var body map[string]json.RawMessage

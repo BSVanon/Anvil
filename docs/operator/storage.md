@@ -44,6 +44,16 @@ Lowering `storage.max_bytes` refuses new uploads. It never deletes a file
 before it expires. At or under `storage.min_free_bytes` (5 GiB by default) every
 upload is refused, whatever the cap says.
 
+## Stopping storage
+
+Set `storage.draining = true` to stop new files and renewals without breaking
+terms already paid for. `POST /quote` returns `ERR_STORAGE_DRAINING`; upload,
+pull and renew return 403 with that code. Existing `/cdn`, `/find` and `/list`
+reads continue until each file expires. Check `anvil storage status` for the
+file count and last expiry, then restart with `storage.enabled = false` after
+the count reaches zero. If storage is disabled while unexpired files remain,
+the node automatically keeps the store open in draining mode until they expire.
+
 ## Prices
 
 `storage.price_per_gb_month_sats` is what the node charges for `/upload` and
@@ -121,6 +131,7 @@ successful pull uses the same advert path as an upload.
 | `storage.floor_reached` | free disk less open reservations is at or under the floor |
 | `storage.public_url_missing` | storage is on but `node.public_url` is not an HTTPS base URL |
 | `storage.blocklist` | fails when the hash blocklist cannot be read |
+| `storage.draining` | informational; shows the drain state, files and last expiry |
 | `storage.price_zero` | informational; shows the price, and notes a subsidy at `0` |
 
 ## What the node logs

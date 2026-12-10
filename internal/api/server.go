@@ -143,6 +143,7 @@ type Server struct {
 	ohttpDeadline        time.Duration
 	storage              storageSlot // storage host; see SetStorage
 	storageSubmit        storage.SubmitAdvert
+	beforeStorageCharge  func() // test seam: after payment settles, before its callback
 }
 
 // NewServer creates a new REST API server.
