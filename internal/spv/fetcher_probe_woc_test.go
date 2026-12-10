@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/BSVanon/Anvil/internal/txsource"
 )
@@ -26,9 +27,33 @@ func wocProviderFetcher(t *testing.T, handler http.HandlerFunc, apiKey string) *
 	return f
 }
 
+func wocProviderFetcherWithPolicy(t *testing.T, handler http.HandlerFunc, policy txsource.SourcePolicy) *ProofFetcher {
+	t.Helper()
+	providers := wocProvidersWithPolicy(t, handler, policy)
+	f := NewProofFetcher(nil, slog.Default())
+	f.SetProviders(providers)
+	return f
+}
+
+func wocProvidersWithPolicy(t *testing.T, handler http.HandlerFunc, policy txsource.SourcePolicy) *txsource.Providers {
+	t.Helper()
+	srv := httptest.NewServer(handler)
+	t.Cleanup(srv.Close)
+	providers, err := txsource.NewProvidersWithPolicies([]string{txsource.WhatsOnChain}, txsource.URLOverrides{WhatsOnChain: srv.URL}, nil, txsource.Policies{txsource.WhatsOnChain: policy})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return providers
+}
+
 func onlyWoCAnswer(t *testing.T, f *ProofFetcher) TxSourceAnswer {
 	t.Helper()
-	answers := f.ProbeTxSources(context.Background(), statusTestTxID)
+	return onlyWoCAnswerCtx(t, f, context.Background())
+}
+
+func onlyWoCAnswerCtx(t *testing.T, f *ProofFetcher, ctx context.Context) TxSourceAnswer {
+	t.Helper()
+	answers := f.ProbeTxSources(ctx, statusTestTxID)
 	if len(answers) != 1 || answers[0].Source != BEEFSourceWoC {
 		t.Fatalf("answers=%+v, want one WoC answer", answers)
 	}
@@ -85,6 +110,87 @@ func TestProbeWoC429AndGateHoldAreFaults(t *testing.T) {
 	}
 	if hits.Load() != 1 {
 		t.Fatalf("WhatsOnChain asked %d times, want 1: the cool-down makes no request", hits.Load())
+	}
+}
+
+func TestProbeWoCWaitsForShortGateCooldown(t *testing.T) {
+	const minimum = 30 * time.Millisecond
+	var hits atomic.Int32
+	policy := txsource.SourcePolicy{RatePerSec: 1000, Burst: 1, RequestTimeout: time.Second, CooldownMin: minimum, CooldownMax: time.Second}
+	providers := wocProvidersWithPolicy(t, func(w http.ResponseWriter, _ *http.Request) {
+		if hits.Add(1) == 1 {
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}, policy)
+	if _, err := providers.FetchWhatsOnChainTxInfo(context.Background(), statusTestTxID, ""); !errors.Is(err, txsource.ErrMiss) {
+		t.Fatalf("priming error = %v, want miss", err)
+	}
+	f := NewProofFetcher(nil, slog.Default())
+	f.SetProviders(providers)
+	start := time.Now()
+	answer := onlyWoCAnswerCtx(t, f, WithCooldownWait(context.Background()))
+	if answer.Err != nil || answer.Found {
+		t.Fatalf("answer %+v, want a usable not-found", answer)
+	}
+	if elapsed := time.Since(start); elapsed < minimum/2 || elapsed > 5*minimum {
+		t.Fatalf("probe took %v, want about one short hold", elapsed)
+	}
+	if got := hits.Load(); got != 2 {
+		t.Fatalf("requests = %d, want 2", got)
+	}
+}
+
+// Without WithCooldownWait (the wallet library's own status and merkle-path
+// calls), even a short hold stays an immediate fault and makes no request.
+func TestProbeWoCUnmarkedShortCooldownStaysFault(t *testing.T) {
+	var hits atomic.Int32
+	policy := txsource.SourcePolicy{RatePerSec: 1000, Burst: 1, RequestTimeout: time.Second, CooldownMin: time.Second, CooldownMax: time.Minute}
+	providers := wocProvidersWithPolicy(t, func(w http.ResponseWriter, _ *http.Request) {
+		if hits.Add(1) == 1 {
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}, policy)
+	if _, err := providers.FetchWhatsOnChainTxInfo(context.Background(), statusTestTxID, ""); !errors.Is(err, txsource.ErrMiss) {
+		t.Fatalf("priming error = %v, want miss", err)
+	}
+	f := NewProofFetcher(nil, slog.Default())
+	f.SetProviders(providers)
+	start := time.Now()
+	answer := onlyWoCAnswer(t, f)
+	var refusal *txsource.GateRefusal
+	if answer.Err == nil || answer.Found || !errors.As(answer.Err, &refusal) || !refusal.Cooldown {
+		t.Fatalf("answer %+v, want the gate's cool-down refusal", answer)
+	}
+	if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
+		t.Fatalf("unmarked probe took %v, want no wait", elapsed)
+	}
+	if got := hits.Load(); got != 1 {
+		t.Fatalf("requests = %d, want 1: the hold makes no request", got)
+	}
+}
+
+func TestProbeWoCHungRequestIsBounded(t *testing.T) {
+	started := make(chan struct{})
+	f := wocProviderFetcherWithPolicy(t, func(_ http.ResponseWriter, r *http.Request) {
+		close(started)
+		<-r.Context().Done()
+	}, txsource.SourcePolicy{RatePerSec: 1000, Burst: 1, RequestTimeout: time.Minute, CooldownMin: time.Millisecond, CooldownMax: time.Second})
+	start := time.Now()
+	answer := onlyWoCAnswerCtx(t, f, WithCooldownWait(context.Background()))
+	if answer.Err == nil || answer.Found {
+		t.Fatalf("answer %+v, want bounded request fault", answer)
+	}
+	select {
+	case <-started:
+	default:
+		t.Fatal("request did not start")
+	}
+	if elapsed := time.Since(start); elapsed < 29*time.Second || elapsed > 35*time.Second {
+		t.Fatalf("probe took %v, want the 30 second request bound", elapsed)
 	}
 }
 

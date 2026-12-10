@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/spendwatch"
+	"github.com/BSVanon/Anvil/internal/spv"
 	"github.com/bsv-blockchain/go-sdk/chainhash"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 	"github.com/bsv-blockchain/go-wallet-toolbox/pkg/wdk"
@@ -149,7 +150,10 @@ func (e *reconcileEvidence) probe(ctx context.Context, hash *chainhash.Hash, key
 			proof, seen, fault = nil, seenUnclear, true
 		}
 	}()
-	answers := source.ProbeTxSources(ctx, key)
+	// The repair may wait out a short WhatsOnChain cool-down: a hold it
+	// skipped would leave the row unanswered, and an unanswered row never
+	// settles (v3.9.3 Gate C2 O6).
+	answers := source.ProbeTxSources(spv.WithCooldownWait(ctx), key)
 	if namesBlock(answers) {
 		if e.lookup(ctx) != nil {
 			e.faults++

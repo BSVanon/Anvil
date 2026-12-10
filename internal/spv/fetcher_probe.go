@@ -77,11 +77,38 @@ func arcTxAnswer(ctx context.Context, client *txrelay.ARCClient, txid string) Tx
 	return answer
 }
 
+// cooldownWaitKey marks a context whose caller may wait out a short
+// WhatsOnChain cool-down; see WithCooldownWait.
+type cooldownWaitKey struct{}
+
+// WithCooldownWait marks ctx so that ProbeTxSources, with the provider list
+// wired, waits out a short WhatsOnChain 429 hold (one that ends within the
+// configured cool-down minimum, at most two minimums in all) and asks again,
+// instead of answering with the gate's refusal. Only the wallet reconciler's
+// probe sets it. Every other caller, the wallet library's own status and
+// merkle-path calls among them, keeps the immediate fault and the 30 second
+// bound on the whole call.
+func WithCooldownWait(ctx context.Context) context.Context {
+	return context.WithValue(ctx, cooldownWaitKey{}, true)
+}
+
+// CooldownWaitAllowed reports whether ctx carries WithCooldownWait's mark.
+func CooldownWaitAllowed(ctx context.Context) bool {
+	allowed, _ := ctx.Value(cooldownWaitKey{}).(bool)
+	return allowed
+}
+
 func (f *ProofFetcher) wocTxAnswer(ctx context.Context, txid string) TxSourceAnswer {
 	answer := TxSourceAnswer{Source: BEEFSourceWoC}
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	body, found, err := f.wocTxRecord(ctx, txid)
+	// The waiting fetch bounds each request to 30 seconds itself, outside its
+	// waits; every other call keeps the bound on the whole call.
+	wait := f.providers != nil && CooldownWaitAllowed(ctx)
+	requestCtx, cancel := ctx, func() {}
+	if !wait {
+		requestCtx, cancel = context.WithTimeout(ctx, 30*time.Second)
+	}
+	body, found, err := f.wocTxRecord(requestCtx, txid, wait)
+	cancel()
 	if err != nil {
 		answer.Err = err
 		return answer
@@ -123,14 +150,21 @@ const wocTxInfoLimit = 1 << 20
 // wired, as on every node, it goes through that list's WhatsOnChain client:
 // the same gate, 429 hold and API key as every other WhatsOnChain fetch, as
 // fetchBlockHeight does. A gate hold, a 429, no WhatsOnChain client in the
-// list, or a reply over wocTxInfoLimit is a fault, never a not-found.
-func (f *ProofFetcher) wocTxRecord(ctx context.Context, txid string) ([]byte, bool, error) {
+// list, or a reply over wocTxInfoLimit is a fault, never a not-found. With
+// wait set, a short 429 hold is waited out first (WithCooldownWait).
+func (f *ProofFetcher) wocTxRecord(ctx context.Context, txid string, wait bool) ([]byte, bool, error) {
 	if f.providers != nil {
 		base := ""
 		if f.wocBaseSet {
 			base = f.wocBaseURL
 		}
-		body, err := f.providers.FetchWhatsOnChainTxInfo(ctx, txid, base)
+		var body []byte
+		var err error
+		if wait {
+			body, err = f.providers.FetchWhatsOnChainTxInfoWaitingCooldown(ctx, txid, base, 30*time.Second)
+		} else {
+			body, err = f.providers.FetchWhatsOnChainTxInfo(ctx, txid, base)
+		}
 		switch {
 		case txsource.IsNotFound(err):
 			return nil, false, nil

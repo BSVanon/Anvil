@@ -151,6 +151,24 @@ func (g *gate) refusal(provider string) error {
 	return &GateRefusal{Provider: provider, Until: until, DailyCap: capped, Cooldown: cooldown}
 }
 
+// cooldownRefusal reports an active 429 hold without reserving a request.
+// Callers that may wait for a short hold use this after a request has started
+// the hold; unlike refusal, this observation cannot consume a gate slot.
+func (g *gate) cooldownRefusal(provider string, now time.Time) *GateRefusal {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if now.Before(g.blockedUntil) {
+		return &GateRefusal{Provider: provider, Until: g.blockedUntil, Cooldown: true}
+	}
+	return nil
+}
+
+func (g *gate) cooldownMinimum() time.Duration {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.cooldownMin
+}
+
 // wait blocks until the gate allows a request, reserving it, or until ctx
 // ends (ctx's error). A daily-cap refusal comes back at once as a
 // *GateRefusal: it is never waited on.

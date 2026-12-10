@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 )
 
 // FetchWhatsOnChainTxInfo gets WhatsOnChain's /tx/{txid} metadata through
@@ -57,4 +58,92 @@ func (p *Providers) FetchWhatsOnChainTxInfo(ctx context.Context, txid, baseOverr
 		return nil, ErrMiss
 	}
 	return body, nil
+}
+
+// FetchWhatsOnChainTxInfoWaitingCooldown is FetchWhatsOnChainTxInfo for the
+// status probe. It waits for a 429 hold only when the hold ends within one
+// configured minimum cool-down from now. At most two minimum cool-downs are
+// waited in one call. requestTimeout bounds each HTTP request, not those
+// waits; a non-positive value leaves the request context unchanged.
+func (p *Providers) FetchWhatsOnChainTxInfoWaitingCooldown(ctx context.Context, txid, baseOverride string, requestTimeout time.Duration) ([]byte, error) {
+	if p == nil || p.woc == nil {
+		return nil, ErrMiss
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if !ValidTxid(txid) {
+		return nil, fmt.Errorf("%w: txid is not 64 lowercase hex characters", ErrMiss)
+	}
+
+	minimum := p.woc.gate.cooldownMinimum()
+	var cooldownWaited time.Duration
+	for {
+		requestCtx, cancel := ctx, func() {}
+		if requestTimeout > 0 {
+			requestCtx, cancel = context.WithTimeout(ctx, requestTimeout)
+		}
+		body, err := p.woc.fetchTxInfo(requestCtx, baseOverride, txid)
+		cancel()
+		if err == nil {
+			return body, nil
+		}
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, ctxErr
+		}
+
+		refusal := cooldownRefusalFrom(err)
+		if refusal == nil && errors.Is(err, ErrMiss) {
+			// A 429 starts the hold while returning the historical ErrMiss.
+			refusal = p.woc.gate.cooldownRefusal(p.woc.name, time.Now())
+		}
+		if refusal == nil {
+			return nil, err
+		}
+		if refusal.DailyCap || !refusal.Cooldown {
+			if refusal.DailyCap {
+				return nil, err
+			}
+			if waitErr := waitUntil(ctx, refusal.Until); waitErr != nil {
+				return nil, waitErr
+			}
+			continue
+		}
+
+		now := time.Now()
+		delay := refusal.Until.Sub(now)
+		if delay < 0 {
+			delay = 0
+		}
+		if refusal.Until.After(now.Add(minimum)) || cooldownWaited+delay > 2*minimum {
+			return nil, err
+		}
+		if waitErr := waitUntil(ctx, refusal.Until); waitErr != nil {
+			return nil, waitErr
+		}
+		cooldownWaited += delay
+	}
+}
+
+func cooldownRefusalFrom(err error) *GateRefusal {
+	var refusal *GateRefusal
+	if errors.As(err, &refusal) {
+		return refusal
+	}
+	return nil
+}
+
+func waitUntil(ctx context.Context, until time.Time) error {
+	delay := time.Until(until)
+	if delay <= 0 {
+		return nil
+	}
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
 }
