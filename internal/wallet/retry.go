@@ -64,11 +64,14 @@ func (nw *NodeWallet) retryWaitingTransactions(ctx context.Context, minimumAge t
 	switch {
 	case err != nil:
 		nw.logger.WarnContext(ctx, "wallet retry of waiting transactions failed",
-			append([]any{"error", txidRun.ReplaceAllString(err.Error(), "<txid>"),
-				"quieted_lines", lines.load()}, refused.attrs()...)...)
+			"error", txidRun.ReplaceAllString(err.Error(), "<txid>"), "quieted_lines", lines.load(),
+			"double_spend", refused.doubleSpend, "service_error", refused.serviceError,
+			"invalid_tx", refused.invalidTx, "other_refusal", refused.other)
 	case refused.any():
 		nw.logger.WarnContext(ctx, "wallet retry of waiting transactions: some were not accepted",
-			append([]any{"quieted_lines", lines.load()}, refused.attrs()...)...)
+			"quieted_lines", lines.load(),
+			"double_spend", refused.doubleSpend, "service_error", refused.serviceError,
+			"invalid_tx", refused.invalidTx, "other_refusal", refused.other)
 	}
 }
 
@@ -100,11 +103,3 @@ func refusedRetryCountsOf(result *wdk.ProcessActionResult) refusedRetryCounts {
 }
 
 func (c refusedRetryCounts) any() bool { return c != refusedRetryCounts{} }
-
-func (c refusedRetryCounts) attrs() []any {
-	if !c.any() {
-		return nil
-	}
-	return []any{"double_spend", c.doubleSpend, "service_error", c.serviceError,
-		"invalid_tx", c.invalidTx, "other_refusal", c.other}
-}
