@@ -37,7 +37,10 @@ two more data files owner-only. It adds no new primitive family. The
 - **The wallet's send retry is quieter.** When the node retries transactions
   waiting to send after a parent failed, the wallet library's per-batch lines
   are logged at debug level. The retry's one warning replaces txids with
-  `<txid>` and counts the lines it quieted as `quieted_lines`.
+  `<txid>` and counts the lines it quieted as `quieted_lines`. When the
+  library refuses some transactions without an error (a double spend, a
+  service error, an invalid transaction), the retry logs one warning with a
+  count for each kind and no txids.
 - **GASP sync checks a SHIP or SLAP root before fetching its ancestors.** It
   asks the topic's own admission rule about the root transaction alone, which
   is exact for SHIP and SLAP (they decide each output from that output alone).

@@ -59,9 +59,52 @@ func (nw *NodeWallet) retryWaitingTransactions(ctx context.Context, minimumAge t
 	}()
 	lines := &quietLineCounter{}
 	retryCtx := withQuietLineCounter(logquiet.With(ctx), lines)
-	if _, err := nw.storage.SendWaitingTransactions(retryCtx, minimumAge); err != nil {
+	result, err := nw.storage.SendWaitingTransactions(retryCtx, minimumAge)
+	refused := refusedRetryCountsOf(result)
+	switch {
+	case err != nil:
 		nw.logger.WarnContext(ctx, "wallet retry of waiting transactions failed",
-			"error", txidRun.ReplaceAllString(err.Error(), "<txid>"),
-			"quieted_lines", lines.load())
+			append([]any{"error", txidRun.ReplaceAllString(err.Error(), "<txid>"),
+				"quieted_lines", lines.load()}, refused.attrs()...)...)
+	case refused.any():
+		nw.logger.WarnContext(ctx, "wallet retry of waiting transactions: some were not accepted",
+			append([]any{"quieted_lines", lines.load()}, refused.attrs()...)...)
 	}
+}
+
+// refusedRetryCounts counts the retried transactions the library reported
+// as not accepted without returning an error (its soft per-transaction
+// outcomes). The library's own warning for each names the txid and is
+// quieted to debug, so this txid-free count is what the operator sees.
+type refusedRetryCounts struct{ doubleSpend, serviceError, invalidTx, other int }
+
+func refusedRetryCountsOf(result *wdk.ProcessActionResult) refusedRetryCounts {
+	var c refusedRetryCounts
+	if result == nil {
+		return c
+	}
+	for _, r := range result.NotDelayedResults {
+		switch r.Status {
+		case wdk.ReviewActionResultStatusSuccess:
+		case wdk.ReviewActionResultStatusDoubleSpend:
+			c.doubleSpend++
+		case wdk.ReviewActionResultStatusServiceError:
+			c.serviceError++
+		case wdk.ReviewActionResultStatusInvalidTx:
+			c.invalidTx++
+		default:
+			c.other++
+		}
+	}
+	return c
+}
+
+func (c refusedRetryCounts) any() bool { return c != refusedRetryCounts{} }
+
+func (c refusedRetryCounts) attrs() []any {
+	if !c.any() {
+		return nil
+	}
+	return []any{"double_spend", c.doubleSpend, "service_error", c.serviceError,
+		"invalid_tx", c.invalidTx, "other_refusal", c.other}
 }
