@@ -50,6 +50,17 @@ func processGASPRoot(ctx context.Context, provider *gasp.GASP, root *transaction
 	if err := checkGASPNodeOutpoint(node, root); err != nil {
 		return fmt.Errorf("error with incoming UTXO %s: %w", root, err)
 	}
+	if precheck := gaspRootPrecheckFrom(ctx); precheck != nil {
+		admitted, precheckErr := precheck.check(ctx, node.RawTx, root.Index)
+		if precheckErr == nil && !admitted {
+			// Refused as the full walk would refuse it at the end: a normal
+			// outcome, not a failed item. The deferred discard cleans up.
+			if stats := gaspRunStatsFrom(ctx); stats != nil {
+				stats.notePrecheckRefusal()
+			}
+			return nil
+		}
+	}
 	walk := &gaspWalk{
 		provider: provider, root: root, seen: make(map[transaction.Outpoint]struct{}),
 		budget: gaspRootBudget{limits: gaspGraphLimitsFrom(ctx)},
@@ -212,10 +223,16 @@ func (w *gaspWalk) fetchDependencies(ctx context.Context, parent *transaction.Ou
 // form) is asked once more under the parent's. This is the one place that
 // retry lives: rootGraphRemote, which used to do it, is no longer in the chain.
 func requestGASPDependency(ctx context.Context, provider *gasp.GASP, root, parent, input *transaction.Outpoint, metadata bool) (*gasp.Node, error) {
+	memo := gaspDependency4xxMemoFrom(ctx)
+	peer := gaspDependencyPeerFrom(ctx)
+	if err := memo.get(peer, *input); err != nil {
+		return nil, err
+	}
 	node, err := provider.Remote.RequestNode(ctx, root, input, metadata)
 	if err != nil && gaspHTTPStatus(err) == http.StatusNotFound && *parent != *root {
 		node, err = provider.Remote.RequestNode(ctx, parent, input, metadata)
 	}
+	memo.remember(peer, *input, err)
 	return node, err
 }
 

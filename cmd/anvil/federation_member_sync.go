@@ -116,6 +116,7 @@ func runNamedPeerGASPSyncWithTimeout(
 		runCtx, cancel := context.WithTimeout(ctx, time.Duration(runTimeoutSecs)*time.Second)
 		defer cancel()
 		var stats gaspRunStats
+		runCtx = withGASPRunStats(runCtx, &stats)
 		err := netguard.Contain(logger, "StartMemberGASPSync", func() error {
 			return syncNamedPeersRun(runCtx, eng, peers, authClient, http.DefaultClient, logger, tracker, backoff, &stats)
 		})
@@ -245,7 +246,9 @@ func memberGASPRouteAbsent(ctx context.Context, peer string, client util.HTTPCli
 
 func syncCanonicalGASPPages(ctx context.Context, eng *engine.Engine, topic, peer, cursorPeer, endpoint string, concurrency int, lastInteraction float64, client util.HTTPClient, logger *slog.Logger, tracker *gaspstatus.Tracker) (float64, error) {
 	logPrefix := "[GASP Sync of " + topic + " with " + peer + "]"
-	base := engine.NewOverlayGASPRemote(endpoint, topic, client, 8)
+	ctx = withGASPDependency4xxMemo(ctx)
+	ctx = withGASPDependencyPeer(ctx, gaspRemoteHost(endpoint))
+	base := newGASPPeerRateRemote(engine.NewOverlayGASPRemote(endpoint, topic, client, 8), endpoint, gaspPeerRequestLimiterFrom(ctx))
 	unavailableSkipping := newUnavailableSkippingRemote(base, peer, topic, tracker)
 	nodeCache := newGASPNodeCacheRemote(unavailableSkipping)
 	provider := gasp.NewGASP(gasp.Params{ //nolint:contextcheck // mirrors upstream's worker lifecycle
@@ -254,6 +257,7 @@ func syncCanonicalGASPPages(ctx context.Context, eng *engine.Engine, topic, peer
 		LastInteraction: lastInteraction, LogPrefix: &logPrefix,
 		Unidirectional: true, Concurrency: concurrency, Topic: topic,
 	})
+	ctx = withGASPRootPrecheck(ctx, newGASPRootPrecheck(eng, topic))
 	defer provider.Close()
 	skips := &gaspSkipRecord{}
 	cursor := lastInteraction

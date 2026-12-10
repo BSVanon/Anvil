@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"log/slog"
 
 	"github.com/BSVanon/Anvil/internal/api"
@@ -15,10 +16,13 @@ import (
 // run with no due pairs at all (nothing configured, no topics, or no peers
 // found) has nothing to be behind on and keeps counting as a fresh sync.
 type gaspRunStats struct {
-	completed  int
-	failed     int
-	backingOff int
+	completed       int
+	failed          int
+	backingOff      int
+	precheckRefused int
 }
+
+func (s *gaspRunStats) notePrecheckRefusal() { s.precheckRefused++ }
 
 // note counts one pair's result from runBackedOffGASPPull.
 func (s *gaspRunStats) note(skipped bool, err error) {
@@ -48,14 +52,26 @@ func recordGASPRun(logger *slog.Logger, tracker *gaspstatus.Tracker, stats *gasp
 		if initial {
 			message = "initial StartGASPSync failed"
 		}
-		logger.Error(message, "error", err)
+		logger.Error(message, "error", err, "root_precheck_refused", stats.precheckRefused)
 	case stats.stalled():
-		logger.Warn("GASP sync pulled nothing: every pair that was due failed or is backing off", "failed", stats.failed, "backing_off", stats.backingOff)
+		logger.Warn("GASP sync pulled nothing: every pair that was due failed or is backing off", "failed", stats.failed, "backing_off", stats.backingOff, "root_precheck_refused", stats.precheckRefused)
 	default:
 		if tracker != nil {
 			tracker.RecordSuccess()
 		}
+		logger.Info("GASP sync run completed", "root_precheck_refused", stats.precheckRefused)
 	}
+}
+
+type gaspRunStatsKey struct{}
+
+func withGASPRunStats(ctx context.Context, stats *gaspRunStats) context.Context {
+	return context.WithValue(ctx, gaspRunStatsKey{}, stats)
+}
+
+func gaspRunStatsFrom(ctx context.Context) *gaspRunStats {
+	stats, _ := ctx.Value(gaspRunStatsKey{}).(*gaspRunStats)
+	return stats
 }
 
 // registerSyncBackoffHealthCheck exposes the count of pairs backing off to the

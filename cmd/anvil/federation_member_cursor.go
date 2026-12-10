@@ -64,6 +64,7 @@ type memberCursorRemote struct {
 	gasp.Remote
 	endpoint, topic string
 	client          util.HTTPClient
+	limiter         *gaspPeerRequestLimiter
 
 	mu          sync.Mutex
 	cursor      memberSyncCursor
@@ -73,6 +74,9 @@ type memberCursorRemote struct {
 }
 
 func (r *memberCursorRemote) GetInitialResponse(ctx context.Context, request *gasp.InitialRequest) (*gasp.InitialResponse, error) {
+	if err := r.limiter.wait(ctx, r.endpoint); err != nil {
+		return nil, err
+	}
 	r.mu.Lock()
 	cursor := r.cursor
 	r.mu.Unlock()
@@ -136,11 +140,14 @@ func (r *memberCursorRemote) Commit(cursor memberSyncCursor) {
 
 func syncMemberGASPPages(ctx context.Context, eng *engine.Engine, topic, peer, endpoint string, concurrency int, cursor memberSyncCursor, client util.HTTPClient, logger *slog.Logger, tracker *gaspstatus.Tracker, cursors memberSyncCursorStorage) (memberSyncCursor, error) {
 	logPrefix := "[GASP Sync of " + topic + " with " + peer + "]"
+	ctx = withGASPDependency4xxMemo(ctx)
+	ctx = withGASPDependencyPeer(ctx, gaspRemoteHost(endpoint))
 	if tracker == nil {
 		tracker = gaspstatus.New(0)
 	}
-	base := engine.NewOverlayGASPRemote(endpoint, topic, client, 8)
-	cursorRemote := &memberCursorRemote{Remote: base, endpoint: endpoint, topic: topic, client: client, cursor: cursor}
+	limiter := gaspPeerRequestLimiterFrom(ctx)
+	base := newGASPPeerRateRemote(engine.NewOverlayGASPRemote(endpoint, topic, client, 8), endpoint, limiter)
+	cursorRemote := &memberCursorRemote{Remote: base, endpoint: endpoint, topic: topic, client: client, limiter: limiter, cursor: cursor}
 	oversizeSkipping := newOversizeSkippingRemote(cursorRemote, peer, topic, tracker)
 	unavailableSkipping := newUnavailableSkippingRemote(oversizeSkipping, peer, topic, tracker)
 	// The route-presence probe already found the member route, so a 404 for a
@@ -150,6 +157,7 @@ func syncMemberGASPPages(ctx context.Context, eng *engine.Engine, topic, peer, e
 	nodeCache := newGASPNodeCacheRemote(unavailableSkipping)
 	provider := gasp.NewGASP(gasp.Params{Storage: newNodeStateGASPStorage(v3engine.NewGASPStorage(topic, eng, nil, v3engine.WithGASPGraphRebuildBytes(gaspGraphLimitsFrom(ctx).bytes))), Remote: nodeCache,
 		LastInteraction: cursor.Score, LogPrefix: &logPrefix, Unidirectional: true, Concurrency: concurrency, Topic: topic})
+	ctx = withGASPRootPrecheck(ctx, newGASPRootPrecheck(eng, topic))
 	defer provider.Close()
 	skips := &gaspSkipRecord{}
 	for {

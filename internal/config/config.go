@@ -196,6 +196,10 @@ type OverlayConfig struct {
 	// 33554432 (32 MiB), range 1048576 to 67108864.
 	GASPMaxGraphBytes int `toml:"gasp_max_graph_bytes"`
 
+	// GASPPeerRequestsPerSec limits all outbound GASP requests to one remote
+	// authority across topics and sync runs. Default 5; 0 disables the limit.
+	GASPPeerRequestsPerSec float64 `toml:"gasp_peer_requests_per_sec"`
+
 	// AdvertiseIntervalSecs is how often the canonical Advertiser
 	// reconciles our own SHIP/SLAP outputs against the hosted topic
 	// set. Historically hardcoded at 1800s; the field exists for

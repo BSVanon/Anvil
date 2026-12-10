@@ -264,6 +264,7 @@ func wireV3FederationMint(
 		gaspTracker.MarkEnabled()
 	}
 	gaspLimits := gaspGraphLimits{nodes: cfg.Overlay.GASPMaxGraphNodes, bytes: cfg.Overlay.GASPMaxGraphBytes}
+	ctx = withGASPPeerRequestLimiter(ctx, newGASPPeerRequestLimiter(cfg.Overlay.GASPPeerRequestsPerSec))
 	if closedNetwork {
 		if nodeWallet == nil {
 			logger.Error("named-peer GASP sync requires the node identity wallet")
@@ -353,6 +354,7 @@ func runGASPSyncWithTimeout(ctx context.Context, eng *engine.Engine, logger *slo
 		runCtx, cancel := context.WithTimeout(ctx, time.Duration(runTimeoutSecs)*time.Second)
 		defer cancel()
 		var stats gaspRunStats
+		runCtx = withGASPRunStats(runCtx, &stats)
 		err := netguard.Contain(logger, "StartGASPSync", func() error {
 			return syncStandardPeersRun(runCtx, eng, http.DefaultClient, logger, tracker, backoff, &stats)
 		})
