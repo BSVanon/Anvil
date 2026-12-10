@@ -75,7 +75,7 @@ func writeMarker(dataDir string, state markerState) error {
 		return errors.New("encode declared migration marker")
 	}
 	data = append(data, '\n')
-	if err := sitesfile.AtomicWriteFile(MarkerPath(dataDir), data, fs.FileMode(0o640), int(stat.Uid), int(stat.Gid)); err != nil {
+	if err := sitesfile.AtomicWriteFile(MarkerPath(dataDir), data, fs.FileMode(0o600), int(stat.Uid), int(stat.Gid)); err != nil {
 		return fmt.Errorf("write declared migration marker: %w", err)
 	}
 	return nil

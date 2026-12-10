@@ -43,6 +43,30 @@ func (c *reconcileLineCounter) load() int64 {
 	return c.n.Load()
 }
 
+// quietLineCounter counts lines demoted for one non-reconcile quiet operation.
+type quietLineCounter struct{ n atomic.Int64 }
+
+func (c *quietLineCounter) load() int64 {
+	if c == nil {
+		return 0
+	}
+	return c.n.Load()
+}
+
+type quietLineCounterKey struct{}
+
+func withQuietLineCounter(ctx context.Context, lines *quietLineCounter) context.Context {
+	return context.WithValue(ctx, quietLineCounterKey{}, lines)
+}
+
+func quietLines(ctx context.Context) *quietLineCounter {
+	if ctx == nil {
+		return nil
+	}
+	lines, _ := ctx.Value(quietLineCounterKey{}).(*quietLineCounter)
+	return lines
+}
+
 type reconcileLogHandler struct {
 	inner slog.Handler
 	lines *reconcileLineCounter
@@ -56,18 +80,22 @@ func newReconcileLogger(base *slog.Logger, lines *reconcileLineCounter) *slog.Lo
 }
 
 func (h reconcileLogHandler) Enabled(ctx context.Context, level slog.Level) bool {
-	if reconcileMarked(ctx) {
+	if logquiet.Quiet(ctx) {
 		return level >= slog.LevelInfo || h.inner.Enabled(ctx, slog.LevelDebug)
 	}
 	return h.inner.Enabled(ctx, level)
 }
 
 func (h reconcileLogHandler) Handle(ctx context.Context, record slog.Record) error {
-	if !reconcileMarked(ctx) {
+	if !logquiet.Quiet(ctx) {
 		return h.inner.Handle(ctx, record)
 	}
 	if record.Level >= slog.LevelInfo {
-		h.lines.n.Add(1)
+		if reconcileMarked(ctx) {
+			h.lines.n.Add(1)
+		} else if lines := quietLines(ctx); lines != nil {
+			lines.n.Add(1)
+		}
 		record.Level = slog.LevelDebug
 	}
 	if !h.inner.Enabled(ctx, record.Level) {

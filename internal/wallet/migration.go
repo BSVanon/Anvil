@@ -123,7 +123,7 @@ func writeWalletToolboxVersion(path, version string) error {
 			_ = os.Remove(temporaryPath)
 		}
 	}()
-	if err := temporary.Chmod(0640); err != nil {
+	if err := temporary.Chmod(0600); err != nil {
 		_ = temporary.Close()
 		return err
 	}

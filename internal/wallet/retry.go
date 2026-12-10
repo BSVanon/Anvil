@@ -4,9 +4,11 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"regexp"
 	"runtime/debug"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/logquiet"
 	"github.com/bsv-blockchain/go-wallet-toolbox/pkg/wdk"
 )
 
@@ -15,6 +17,8 @@ const (
 	walletRetryMinimumAge = 2 * time.Minute
 	walletRetryStackLimit = 4096
 )
+
+var txidRun = regexp.MustCompile(`(?i)[0-9a-f]{64,}`)
 
 type waitingTransactionSender interface {
 	SendWaitingTransactions(context.Context, time.Duration) (*wdk.ProcessActionResult, error)
@@ -53,7 +57,11 @@ func (nw *NodeWallet) retryWaitingTransactions(ctx context.Context, minimumAge t
 				"panic", boundedWalletAnswer(fmt.Sprint(recovered)), "stack", string(stack))
 		}
 	}()
-	if _, err := nw.storage.SendWaitingTransactions(ctx, minimumAge); err != nil {
-		nw.logger.WarnContext(ctx, "wallet retry of waiting transactions failed", "error", err)
+	lines := &quietLineCounter{}
+	retryCtx := withQuietLineCounter(logquiet.With(ctx), lines)
+	if _, err := nw.storage.SendWaitingTransactions(retryCtx, minimumAge); err != nil {
+		nw.logger.WarnContext(ctx, "wallet retry of waiting transactions failed",
+			"error", txidRun.ReplaceAllString(err.Error(), "<txid>"),
+			"quieted_lines", lines.load())
 	}
 }
