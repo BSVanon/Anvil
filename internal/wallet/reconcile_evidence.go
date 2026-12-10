@@ -222,6 +222,13 @@ func (e *reconcileEvidence) classifyExternal(ctx context.Context, outpoint, self
 	case facts.spentBy == self:
 		return inputEvidence{spend: spendSelf}
 	case !facts.confirmed:
+		conflict := e.unconfirmedConflictDepth(ctx, facts.spentBy)
+		if conflict.tx != nil {
+			if conflict.depth >= e.depth {
+				return inputEvidence{spend: spendConflict, competing: facts.spentBy, depth: conflict.depth}
+			}
+			return inputEvidence{spend: spendShallow, competing: facts.spentBy, depth: conflict.depth}
+		}
 		return inputEvidence{spend: spendShallow, competing: facts.spentBy}
 	}
 	conflict := e.conflictDepth(ctx, facts.spentBy)
@@ -248,6 +255,23 @@ func (e *reconcileEvidence) conflictDepth(ctx context.Context, txid string) conf
 	return facts
 }
 
+// unconfirmedConflictDepth tries the same checked-proof lookup as conflictDepth
+// without letting an unavailable proof turn an unconfirmed spend answer into
+// a row fault or retry hold. Only a proven fact is kept for this path, and
+// only a proven fact marks the row (as an answer, like conflictDepth's).
+func (e *reconcileEvidence) unconfirmedConflictDepth(ctx context.Context, txid string) conflictFacts {
+	facts, ok := e.conflicts[txid]
+	if !ok {
+		facts = e.provenDepthQuiet(ctx, txid)
+	}
+	if facts.fault || facts.tx == nil {
+		return conflictFacts{}
+	}
+	e.conflicts[txid] = facts
+	e.mark(sourceProof, txid, false)
+	return facts
+}
+
 func (e *reconcileEvidence) provenDepth(ctx context.Context, txid string) conflictFacts {
 	hash, key, err := walletTxID(txid)
 	if err != nil {
@@ -271,6 +295,37 @@ func (e *reconcileEvidence) provenDepth(ctx context.Context, txid string) confli
 	}
 	if tx == nil {
 		return conflictFacts{fault: true}
+	}
+	header := proof.BlockHeader
+	return conflictFacts{depth: e.services.depthAt(header.Height), tx: tx, pin: conflictPin{hash: header.Hash, height: header.Height}}
+}
+
+// provenDepthQuiet is provenDepth for an unconfirmed spend answer. Its failed
+// paths deliberately leave no reconciliation evidence: a later confirmed
+// answer must still perform the normal fault-accounting lookup.
+func (e *reconcileEvidence) provenDepthQuiet(ctx context.Context, txid string) conflictFacts {
+	hash, key, err := walletTxID(txid)
+	if err != nil {
+		return conflictFacts{}
+	}
+	proof, tx, err := e.services.storedProof(ctx, hash, key)
+	if err != nil {
+		return conflictFacts{}
+	}
+	if proof == nil {
+		holdKey := "proof:" + key
+		source := e.services.evidenceSource()
+		if source == nil || e.backoff.held(holdKey) || e.lookup(ctx) != nil {
+			return conflictFacts{}
+		}
+		proof, tx, err = e.services.fetchedProof(ctx, source, hash, key)
+		if err != nil {
+			return conflictFacts{}
+		}
+		e.backoff.clear(holdKey)
+	}
+	if tx == nil {
+		return conflictFacts{}
 	}
 	header := proof.BlockHeader
 	return conflictFacts{depth: e.services.depthAt(header.Height), tx: tx, pin: conflictPin{hash: header.Hash, height: header.Height}}
