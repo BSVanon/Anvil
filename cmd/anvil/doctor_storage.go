@@ -10,20 +10,26 @@ import (
 )
 
 // doctorStorageChecks prints the Storage section from the same structured
-// results /admin/doctor returns. Storage findings are warnings.
+// results /admin/doctor returns. Storage findings are warnings. A node with
+// storage disabled is still asked: it keeps its store open, draining, while
+// files it was paid for remain unexpired.
 func doctorStorageChecks(cfg *config.Config, apiAvailable bool) int {
-	if !cfg.Storage.Enabled {
-		skip("storage: off")
-		return 0
-	}
 	if !apiAvailable {
-		skip("storage: API not answering")
+		if cfg.Storage.Enabled {
+			skip("storage: API not answering")
+		} else {
+			skip("storage: off")
+		}
 		return 0
 	}
 	endpoint := fmt.Sprintf("http://127.0.0.1%s/admin/doctor", normalizePort(cfg.Node.APIListen))
 	response := doctorReportAdminGet(endpoint, cfg.API.AuthToken)
 	if response == nil {
-		skip("storage: operator doctor report unavailable")
+		if cfg.Storage.Enabled {
+			skip("storage: operator doctor report unavailable")
+		} else {
+			skip("storage: off")
+		}
 		return 0
 	}
 	structured, _ := response["results"].([]interface{})
@@ -37,6 +43,10 @@ func doctorStorageChecks(cfg *config.Config, apiAvailable bool) int {
 		if json.Unmarshal(encoded, &result) == nil && result.Section == "storage" {
 			results = append(results, result)
 		}
+	}
+	if len(results) == 0 && !cfg.Storage.Enabled {
+		skip("storage: off")
+		return 0
 	}
 	printStorageDoctorResults(results)
 	return 0
@@ -83,6 +93,20 @@ func printStorageDoctorResults(results []doctor.Result) {
 				pass("storage hash blocklist loaded")
 			default:
 				skip("storage hash blocklist: not checked")
+			}
+		case "storage.draining":
+			files, _ := result.Fields["files"].(float64)
+			reason, _ := result.Fields["reason"].(string)
+			lastExpiry := storageTime(result.Fields["last_expiry"])
+			switch {
+			case result.Status != doctor.StatusOK:
+				skip("storage draining: not checked")
+			case reason == "setting":
+				pass("storage is draining (storage.draining = true): no new files or renewals; %.0f files served until the last expires at %s", files, lastExpiry)
+			case reason == "disabled_with_files":
+				pass("storage is draining (storage.enabled = false with files still owed): %.0f files served until the last expires at %s", files, lastExpiry)
+			default:
+				pass("storage is selling (storage.draining = false): %.0f files stored", files)
 			}
 		case "storage.price_zero":
 			price, _ := result.Fields["price_per_gb_month_sats"].(float64)

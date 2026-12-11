@@ -170,6 +170,10 @@ func TestStorageDrainingDiscoveryStatusAndDoctor(t *testing.T) {
 	}
 
 	f.srv.setStorageDraining(false)
+	// Not draining: no reason field, since the doctor schema refuses an empty string.
+	if resumed := doctorResultByID(t, f.srv.adminDoctorStorageResults(), "storage.draining"); resumed.Status != doctor.StatusOK || resumed.Fields["reason"] != nil {
+		t.Fatalf("resumed doctor result = %+v", resumed)
+	}
 	for _, path := range []string{"POST /upload", "POST /renew"} {
 		if _, found := discoveryEndpoints(t, f.srv)[path]; !found {
 			t.Fatalf("resumed catalog omitted %s", path)

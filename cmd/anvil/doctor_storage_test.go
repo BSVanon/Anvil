@@ -21,7 +21,7 @@ import (
 func TestCLIDoctorStorageSection(t *testing.T) {
 	cfg := &config.Config{}
 	cfg.API.AuthToken = "token"
-	if output := captureStdout(t, func() { doctorStorageChecks(cfg, true) }); !strings.Contains(output, "storage: off") {
+	if output := captureStdout(t, func() { doctorStorageChecks(cfg, false) }); !strings.Contains(output, "storage: off") {
 		t.Fatalf("storage off output = %q", output)
 	}
 	cfg.Storage.Enabled = true
@@ -62,6 +62,9 @@ func TestCLIDoctorStorageSection(t *testing.T) {
 	if issues != 0 || !strings.Contains(output, "storage cap 10.0M fits the disk") || !strings.Contains(output, "free disk 100.0G is above the storage floor 5.0G") || !strings.Contains(output, "storage public HTTPS URL is configured") {
 		t.Fatalf("healthy storage: issues=%d output=%q", issues, output)
 	}
+	if !strings.Contains(output, "✓ storage is selling (storage.draining = false): 0 files stored") {
+		t.Fatalf("not draining line: output=%q", output)
+	}
 	// This store charges nothing: the doctor notes the operator's subsidy as a
 	// passing line, with no warning anywhere in a healthy section.
 	if !strings.Contains(output, "✓ storage price is 0 sats per GB-month") || strings.Contains(output, "⚠") {
@@ -82,5 +85,52 @@ func TestCLIDoctorStorageSection(t *testing.T) {
 	}
 	if statuses["storage.cap_exceeds_disk"] != doctor.StatusWarn || statuses["storage.floor_reached"] != doctor.StatusWarn || statuses["storage.public_url_missing"] != doctor.StatusOK || statuses["storage.price_zero"] != doctor.StatusOK {
 		t.Fatalf("structured report storage results = %v", statuses)
+	}
+}
+
+// The draining check prints its reason, file count and last expiry. A node
+// with storage disabled is still asked, so files it still owes are reported
+// instead of "storage: off".
+func TestCLIDoctorStorageDraining(t *testing.T) {
+	original := doctorReportAdminGet
+	t.Cleanup(func() { doctorReportAdminGet = original })
+	respond := func(results ...doctor.Result) {
+		doctorReportAdminGet = func(string, string) map[string]interface{} {
+			if results == nil {
+				return nil
+			}
+			encoded, _ := json.Marshal(map[string]any{"results": results})
+			var response map[string]interface{}
+			_ = json.Unmarshal(encoded, &response)
+			return response
+		}
+	}
+	draining := func(reason string, files int, lastExpiry int64) doctor.Result {
+		return doctor.Result{Section: "storage", ID: "storage.draining", Status: doctor.StatusOK,
+			Fields: map[string]any{"files": files, "last_expiry": lastExpiry, "reason": reason}}
+	}
+	cfg := &config.Config{}
+	cfg.Storage.Enabled = true
+
+	respond(draining("setting", 2, 1767225600))
+	if output := captureStdout(t, func() { doctorStorageChecks(cfg, true) }); !strings.Contains(output,
+		"✓ storage is draining (storage.draining = true): no new files or renewals; 2 files served until the last expires at 2026-01-01T00:00:00Z") {
+		t.Fatalf("setting drain output = %q", output)
+	}
+
+	cfg.Storage.Enabled = false
+	respond(draining("disabled_with_files", 1, 1767225600))
+	output := captureStdout(t, func() { doctorStorageChecks(cfg, true) })
+	if strings.Contains(output, "storage: off") || !strings.Contains(output,
+		"✓ storage is draining (storage.enabled = false with files still owed): 1 files served until the last expires at 2026-01-01T00:00:00Z") {
+		t.Fatalf("disabled with files output = %q", output)
+	}
+	respond(doctor.Result{Section: "good_neighbour", ID: "good_neighbour.example", Status: doctor.StatusOK})
+	if output := captureStdout(t, func() { doctorStorageChecks(cfg, true) }); !strings.Contains(output, "storage: off") {
+		t.Fatalf("disabled without store output = %q", output)
+	}
+	respond()
+	if output := captureStdout(t, func() { doctorStorageChecks(cfg, true) }); !strings.Contains(output, "storage: off") {
+		t.Fatalf("disabled, report unavailable output = %q", output)
 	}
 }

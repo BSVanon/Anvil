@@ -90,9 +90,13 @@ func (s *Server) adminDoctorStorageResults() []doctor.Result {
 		}},
 	}
 	st := store.Status()
-	results = append(results, doctor.Result{ID: "storage.draining", Status: doctor.StatusOK, Fields: map[string]any{
-		"files": st.FileCount, "last_expiry": st.LastExpiry, "reason": state.drainingReason(),
-	}})
+	// reason is present only while draining: the doctor schema refuses an
+	// empty string, which would turn a healthy check into an invalid result.
+	drainFields := map[string]any{"files": st.FileCount, "last_expiry": st.LastExpiry}
+	if reason := state.drainingReason(); reason != "" {
+		drainFields["reason"] = reason
+	}
+	results = append(results, doctor.Result{ID: "storage.draining", Status: doctor.StatusOK, Fields: drainFields})
 	if st.FreeDisk == nil {
 		return results
 	}
