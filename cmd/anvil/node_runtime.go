@@ -60,6 +60,7 @@ type nodeRuntime struct {
 	identityPrivKey  *ec.PrivateKey
 	bondCheck        *bond.Checker
 	nodeWallet       *wallet.NodeWallet
+	advertMintGate   *advertMintGate
 	proofFetcher     *spv.ProofFetcher
 	channelScheduler *channels.Scheduler
 	txFolder         *txsource.FolderSource

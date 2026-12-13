@@ -236,6 +236,10 @@ func cmdDoctor(args []string) {
 	section("Good Neighbour")
 	issues += doctorGoodNeighbourChecks(cfg, apiAvailable)
 
+	// ── Federation adverts ──
+	section("Federation Adverts")
+	issues += doctorAdvertChecks(cfg, apiAvailable)
+
 	// ── Storage ──
 	section("Storage")
 	issues += doctorStorageChecks(cfg, apiAvailable)

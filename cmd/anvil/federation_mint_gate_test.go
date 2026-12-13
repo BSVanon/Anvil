@@ -187,7 +187,7 @@ func TestMintGateUnreadableCreateCountsAsFailure(t *testing.T) {
 	}
 }
 
-func TestMintGateStreakResetsOnlyWhenTheWalletReportsCompleted(t *testing.T) {
+func TestMintGateStreakResetsOnlyWhenAdvertisementIsStored(t *testing.T) {
 	f := newMintFixture(t, "")
 	f.gate.RecordCreateFailure()
 	f.gate.RecordCreateFailure()
@@ -202,12 +202,16 @@ func TestMintGateStreakResetsOnlyWhenTheWalletReportsCompleted(t *testing.T) {
 	}
 	f.verdicts[txid] = wallet.TxVerdictCompleted
 	reads := f.reads
-	if err := f.gate.Allow(); err != nil || f.gate.st.Streak != 0 || !f.gate.st.NextAllowed.IsZero() {
-		t.Fatalf("completed mint: err=%v state=%+v", err, f.gate.st)
+	if err := f.gate.Allow(); err != nil || f.gate.st.Streak != 2 || f.gate.st.NextAllowed.IsZero() {
+		t.Fatalf("wallet completion changed the backoff: err=%v state=%+v", err, f.gate.st)
 	}
 	f.gate.Allow()
 	if f.reads != reads+1 {
 		t.Fatalf("wallet reads = %d after the first, want one read per mint", f.reads-reads)
+	}
+	f.gate.RecordSubmitSuccess(txid)
+	if f.gate.st.Streak != 0 || !f.gate.st.NextAllowed.IsZero() {
+		t.Fatalf("stored mint did not clear the backoff: %+v", f.gate.st)
 	}
 }
 

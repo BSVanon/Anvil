@@ -48,7 +48,13 @@ func retryPublicationDeliveries(ctx context.Context, eng *engine.Engine, ledger 
 		if err != nil {
 			return err
 		}
-		return publishAdvertisementToTracker(ctx, tagged, tracker)
+		if err := publishAdvertisementToTracker(ctx, tagged, tracker); err != nil {
+			return err
+		}
+		if len(entry.RemainingTrackers) == 1 {
+			mint.RecordSubmitSuccess(entry.TxID)
+		}
+		return nil
 	})
 }
 

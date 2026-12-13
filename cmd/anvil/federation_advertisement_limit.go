@@ -4,6 +4,7 @@ import (
 	"errors"
 
 	"github.com/BSVanon/Anvil/internal/overlay/federation"
+	"github.com/bsv-blockchain/go-overlay-discovery-services/pkg/utils"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/advertiser"
 	"github.com/bsv-blockchain/go-sdk/overlay"
 )
@@ -19,7 +20,14 @@ type limitedAdvertiser struct {
 	mint     *advertMintGate // refuses a create before the daily cap is touched; nil never refuses
 }
 
+func (a limitedAdvertiser) federationAdvertiser() *federation.Advertiser { return a.Advertiser }
+
 func (a limitedAdvertiser) CreateAdvertisements(data []*advertiser.AdvertisementData) (overlay.TaggedBEEF, error) {
+	// Refuse before the mint gate and daily reservation: this configuration
+	// error is not a failed mint and canonical admittance cannot store it.
+	if a.Advertiser != nil && !utils.IsAdvertisableURI(a.HostingURL) {
+		return overlay.TaggedBEEF{}, federation.ErrHostingURLNotAdvertisable
+	}
 	if err := a.mint.Allow(); err != nil {
 		return overlay.TaggedBEEF{}, err
 	}

@@ -11,6 +11,7 @@ import (
 	"github.com/BSVanon/Anvil/internal/overlay/federation"
 	"github.com/BSVanon/Anvil/internal/overlay/provenance"
 	"github.com/BSVanon/Anvil/internal/overlay/v3engine"
+	"github.com/bsv-blockchain/go-overlay-discovery-services/pkg/utils"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/advertiser"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
 	"github.com/bsv-blockchain/go-sdk/overlay"
@@ -23,6 +24,9 @@ type publicOutputMarker interface {
 
 func syncAdvertisementsOnce(ctx context.Context, eng *engine.Engine, logger *slog.Logger, states ...*goodneighbour.State) error {
 	if len(states) > 0 && states[0] != nil && states[0].AdvertLimitTripped() {
+		return nil
+	}
+	if eng != nil && federationAdvertiserURLInvalid(eng.Advertiser) {
 		return nil
 	}
 	publicCtx := provenance.WithIngress(ctx, provenance.IngressPublic)
@@ -44,6 +48,19 @@ func syncAdvertisementsOnce(ctx context.Context, eng *engine.Engine, logger *slo
 		return reconcilePublicAdvertisements(publicCtx, eng, states...)
 	})
 	return errors.Join(surplusErr, reconcileErr)
+}
+
+func federationAdvertiserURLInvalid(adv advertiser.Advertiser) bool {
+	var raw *federation.Advertiser
+	switch typed := adv.(type) {
+	case *federation.Advertiser:
+		raw = typed
+	case interface {
+		federationAdvertiser() *federation.Advertiser
+	}:
+		raw = typed.federationAdvertiser()
+	}
+	return raw != nil && !utils.IsAdvertisableURI(raw.HostingURL)
 }
 
 func reconcilePublicAdvertisements(ctx context.Context, eng *engine.Engine, states ...*goodneighbour.State) error {

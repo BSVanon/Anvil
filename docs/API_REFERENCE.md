@@ -1458,6 +1458,7 @@ unchanged.
 | `disk.space` | the path is configured | `path_kind:string{data_dir,tx_folder}`, `total_bytes:integer`, `available_bytes:integer`, `used_percent:number` | warn when space cannot be inspected |
 | `dns.resolution` | a gateway DNS host is configured | `host:host`, `a:ip_array`, `aaaa:ip_array`, `cname:host`, `matches_api_host:boolean?`, `stale:boolean`, `omitted_count:integer` | warn on lookup failure or address mismatch |
 | `envelope.store` | the envelope store is configured | — | fail when the local envelope store does not answer |
+| `federation.advert_url` | SHIP/SLAP advertising runtime state is available | `public_url:endpoint`, `advertisable:boolean`, `paused_reason:log_template`, `failure_streak:integer`, `next_allowed:timestamp` | warn when node.public_url is not advertisable or the mint failure streak is at least three |
 | `gateway.acme_dir_mode` | gateway mode is enabled and the cache exists | `compliant:boolean` | fail when the cache mode is not 0700 |
 | `gateway.acme_dir_owner` | gateway mode is enabled and the daemon account is available | `matches_daemon:boolean` | fail when the cache owner differs from the daemon user |
 | `gateway.acme_replication` | gateway mode is enabled | `count:integer` | warn when no allowed peer can replicate challenges |

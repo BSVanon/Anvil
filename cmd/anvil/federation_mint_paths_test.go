@@ -2,11 +2,17 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/goodneighbour"
+	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/BSVanon/Anvil/internal/overlay/federation"
 	"github.com/BSVanon/Anvil/internal/overlay/publication"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/advertiser"
@@ -156,7 +162,7 @@ func TestLegacyPathSubmitFailureIsSeenWhenTheAdvertIsNotPresentAfterSync(t *test
 	seed := newAdvertSeed(t)
 	adv := seed.node("https://node.example", nil)
 	f := newMintFixture(t, "")
-	eng := &engine.Engine{Storage: seed.store, Advertiser: limitedAdvertiser{Advertiser: adv, mint: f.gate}}
+	eng := &engine.Engine{Storage: seed.store, HostingURL: "https://node.example", Advertiser: limitedAdvertiser{Advertiser: adv, mint: f.gate}}
 	data := []*advertiser.AdvertisementData{{Protocol: overlay.ProtocolSHIP, TopicOrServiceName: "tm_alpha"}}
 
 	tagged, _ := mintBeef(t, 1)
@@ -169,10 +175,64 @@ func TestLegacyPathSubmitFailureIsSeenWhenTheAdvertIsNotPresentAfterSync(t *test
 	tagged, _ = mintBeef(t, 2)
 	f.gate.RecordCreate(tagged, data)
 	seed.mint(adv, overlay.ProtocolSHIP, "tm_alpha")
+	stored, err := adv.FindAllAdvertisements(overlay.ProtocolSHIP)
+	if err != nil || len(stored) != 1 {
+		t.Fatalf("stored advert fixture: count=%d err=%v", len(stored), err)
+	}
+	if stored[0].Domain != "https://node.example" || stored[0].TopicOrService != "tm_alpha" {
+		t.Fatalf("stored advert fixture = %+v", stored[0])
+	}
+	if len(f.gate.expect) != 1 || f.gate.expect[0].protocol != overlay.ProtocolSHIP || f.gate.expect[0].name != "tm_alpha" {
+		t.Fatalf("expected adverts = %+v", f.gate.expect)
+	}
+	if slap, err := adv.FindAllAdvertisements(overlay.ProtocolSLAP); err != nil || len(slap) != 0 {
+		t.Fatalf("SLAP fixture: count=%d err=%v", len(slap), err)
+	}
 	confirmLegacyMint(eng)
-	if f.gate.st.Streak != 1 {
-		t.Fatalf("present advert counted as a failure: streak=%d", f.gate.st.Streak)
+	if f.gate.st.Streak != 0 {
+		t.Fatalf("present advert did not clear the failure: streak=%d", f.gate.st.Streak)
 	}
 	confirmLegacyMint(eng) // one check per create
 	confirmLegacyMint(nil)
+}
+
+func TestPublishTopicsCompletedDeliveryClearsMintBackoff(t *testing.T) {
+	f := newMintFixture(t, "")
+	tagged, txid := mintBeef(t, 40)
+	f.gate.RecordCreate(tagged, oneAdvert)
+	f.gate.RecordSubmitFailure(txid)
+	if f.gate.st.Streak != 1 {
+		t.Fatalf("fixture streak = %d", f.gate.st.Streak)
+	}
+
+	tracker := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(tracker.Close)
+	netguard.SetRoundTripperForTest(t, tracker.Client().Transport)
+	dir := t.TempDir()
+	disk := struct {
+		Version int                 `json:"version"`
+		Entries []publication.Entry `json:"entries"`
+	}{Version: 1, Entries: []publication.Entry{{
+		TxID: txid, Protocol: string(overlay.ProtocolSHIP), Beef: tagged.Beef,
+		RemainingTrackers: []string{tracker.URL}, FirstSeen: f.clock, LocalSubmitted: true,
+	}}}
+	body, err := json.Marshal(disk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, publication.FileName), body, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ledger, err := publication.Open(dir, nil, func() time.Time { return f.clock })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := retryPublicationDeliveries(context.Background(), nil, ledger, f.gate); err != nil {
+		t.Fatal(err)
+	}
+	if f.gate.st.Streak != 0 || !f.gate.st.NextAllowed.IsZero() {
+		t.Fatalf("completed delivery did not clear backoff: %+v", f.gate.st)
+	}
 }

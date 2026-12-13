@@ -144,9 +144,11 @@ func chosenAdvertisementTransactions(adv advertiser.Advertiser, plan publication
 			buildErrors = append(buildErrors, err)
 			continue
 		}
-		if len(toCreate) > 0 && !gate.blocked() {
+		if len(toCreate) > 0 && !federationAdvertiserURLInvalid(adv) && !gate.blocked() {
 			tagged, err := adv.CreateAdvertisements(toCreate)
-			if err != nil {
+			if errors.Is(err, federation.ErrHostingURLNotAdvertisable) {
+				continue
+			} else if err != nil {
 				buildErrors = append(buildErrors, fmt.Errorf("create %s advertisements: %w", protocol, err))
 			} else {
 				transactions = append(transactions, chosenPublicationTransaction{protocol: protocol, tagged: tagged, mint: true})

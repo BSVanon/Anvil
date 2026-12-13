@@ -76,6 +76,7 @@ var legacyDoctorRegistrations = buildLegacyDoctorRegistry(map[string][]legacyOut
 	},
 	"doctorNetChecks":           {r("pass", netIDs...), r("warn", netIDs...), r("skip", netIDs...)},
 	"doctorGoodNeighbourChecks": {r("skip", "good_neighbour.outbound"), r("skip", "good_neighbour.outbound")},
+	"doctorAdvertChecks":        {r("skip", "federation.advert_url"), r("skip", "federation.advert_url")},
 	"doctorStorageChecks": {
 		r("skip", storageDoctorIDs...), r("skip", storageDoctorIDs...), r("skip", storageDoctorIDs...),
 		r("skip", storageDoctorIDs...), r("skip", storageDoctorIDs...),
@@ -105,6 +106,9 @@ var legacyDoctorRegistrations = buildLegacyDoctorRegistry(map[string][]legacyOut
 		r("fail", "good_neighbour.outbound"), r("warn", "good_neighbour.outbound"),
 		r("pass", "good_neighbour.outbound"), r("skip", "good_neighbour.outbound"),
 		r("warn", "good_neighbour.repeated_logs"), r("warn", "good_neighbour.repeated_logs"),
+	},
+	"printAdvertResults": {
+		r("warn", "federation.advert_url"), r("pass", "federation.advert_url"), r("skip", "federation.advert_url"),
 	},
 	"doctorDeclaredReindexSuggestions": {r("warn", "overlay.declared_reindex")},
 	"doctorDeclaredTopicCheck":         {r("fail", "config.declared_topic"), r("fail", "config.declared_topic")},

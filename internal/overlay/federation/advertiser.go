@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/bsv-blockchain/go-overlay-discovery-services/pkg/types"
+	"github.com/bsv-blockchain/go-overlay-discovery-services/pkg/utils"
 	oa "github.com/bsv-blockchain/go-overlay-services/pkg/core/advertiser"
 	"github.com/bsv-blockchain/go-sdk/overlay"
 	admintoken "github.com/bsv-blockchain/go-sdk/overlay/admin-token"
@@ -16,6 +17,14 @@ import (
 	"github.com/BSVanon/Anvil/internal/nodeaction"
 	anvilstorage "github.com/BSVanon/Anvil/internal/overlay/storage"
 )
+
+// ErrHostingURLNotAdvertisable refuses SHIP/SLAP tokens that canonical
+// overlay admittance would never store.
+var ErrHostingURLNotAdvertisable = errors.New("federation: node.public_url is not advertisable")
+
+// HostingURLNotAdvertisableMessage is the operator remedy used at startup and
+// by doctor when SHIP/SLAP advertisements cannot be admitted.
+const HostingURLNotAdvertisableMessage = "node.public_url must be https://<host> with no path for SHIP/SLAP adverts; none will be minted"
 
 // Advertiser is Anvil's canonical-primitive-based implementation of the
 // upstream advertiser.Advertiser interface from
@@ -75,6 +84,9 @@ func NewAdvertiser(w wallet.Interface, hostingURL string, shipStore *SHIPStorage
 func (a *Advertiser) CreateAdvertisements(adsData []*oa.AdvertisementData) (overlay.TaggedBEEF, error) {
 	if a == nil || a.Wallet == nil {
 		return overlay.TaggedBEEF{}, errors.New("federation: advertiser: nil wallet")
+	}
+	if !utils.IsAdvertisableURI(a.HostingURL) {
+		return overlay.TaggedBEEF{}, ErrHostingURLNotAdvertisable
 	}
 	if len(adsData) == 0 {
 		return overlay.TaggedBEEF{}, errors.New("federation: advertiser: no advertisement data")

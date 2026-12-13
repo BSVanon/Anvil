@@ -17,11 +17,18 @@ import (
 	"github.com/BSVanon/Anvil/internal/overlay/peerhygiene"
 	"github.com/BSVanon/Anvil/internal/overlay/publication"
 	anvilstorage "github.com/BSVanon/Anvil/internal/overlay/storage"
+	"github.com/bsv-blockchain/go-overlay-discovery-services/pkg/utils"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
 	goSdkOverlay "github.com/bsv-blockchain/go-sdk/overlay"
 	"github.com/bsv-blockchain/go-sdk/overlay/lookup"
 	sdkwallet "github.com/bsv-blockchain/go-sdk/wallet"
 )
+
+func warnUnadvertisableHostingURL(logger *slog.Logger, hostingURL string) {
+	if logger != nil && !utils.IsAdvertisableURI(hostingURL) {
+		logger.Warn(federation.HostingURLNotAdvertisableMessage)
+	}
+}
 
 // overlayNetworkFromBSV returns the canonical overlay network identifier
 // used by go-sdk's LookupResolver. Anvil runs on mainnet by default.
@@ -173,7 +180,8 @@ func wireV3Federation(
 	logger *slog.Logger,
 	states ...*goodneighbour.State,
 ) func() {
-	return wireV3FederationMint(cfg, v3Eng, gaspTracker, shipStore, slapStore, anvilStore, nodeWallet, nil, logger, states...)
+	stop, _ := wireV3FederationMint(cfg, v3Eng, gaspTracker, shipStore, slapStore, anvilStore, nodeWallet, nil, logger, states...)
+	return stop
 }
 
 // wireV3FederationMint is wireV3Federation with the wallet facts the
@@ -189,20 +197,20 @@ func wireV3FederationMint(
 	mintSrc *mintSources,
 	logger *slog.Logger,
 	states ...*goodneighbour.State,
-) func() {
+) (func(), *advertMintGate) {
 	noop := func() {}
 	if v3Eng == nil {
-		return noop
+		return noop, nil
 	}
 	if !cfg.Overlay.EnableGASPSync {
 		log.Printf("v3 federation disabled (cfg.Overlay.EnableGASPSync = false); GASP routes still serve inbound requests")
-		return noop
+		return noop, nil
 	}
 
 	namedPeers := sanitizeNamedPeers(cfg.Overlay.NamedPeers)
 	closedNetwork := len(namedPeers) > 0
 	if !closedNetwork && cfg.Node.PublicURL == "" {
-		return noop
+		return noop, nil
 	}
 
 	shipTrackers, slapTrackers := resolveFederationTrackers(cfg, namedPeers)
@@ -219,14 +227,16 @@ func wireV3FederationMint(
 	v3Eng.SyncConfiguration = buildSyncConfiguration(v3Eng, namedPeers)
 
 	ctx, cancel := context.WithCancel(context.Background())
+	var mint *advertMintGate
 
 	if len(cfg.Overlay.PublishTopics) > 0 {
 		raw := federation.NewAdvertiser(nodeWallet, cfg.Node.PublicURL, shipStore, slapStore, anvilStore)
+		warnUnadvertisableHostingURL(logger, cfg.Node.PublicURL)
 		var chosenState *goodneighbour.State
 		if len(states) > 0 {
 			chosenState = states[0]
 		}
-		mint := newAdvertMintGate(cfg.Node.DataDir, advertiseInterval(cfg.Overlay.AdvertiseIntervalSecs), mintSrc, logger)
+		mint = newAdvertMintGate(cfg.Node.DataDir, advertiseInterval(cfg.Overlay.AdvertiseIntervalSecs), mintSrc, logger)
 		adv := limitChosenAdvertiser(raw, chosenState, mint)
 		if !closedNetwork && !cfg.Mesh.Unlisted {
 			// Upstream uses Advertiser as the gate for ordinary submit
@@ -248,11 +258,12 @@ func wireV3FederationMint(
 		log.Printf("v3 federation: SHIP/SLAP advertiser disabled")
 	} else {
 		adv := federation.NewAdvertiser(nodeWallet, cfg.Node.PublicURL, shipStore, slapStore, anvilStore)
+		warnUnadvertisableHostingURL(logger, cfg.Node.PublicURL)
 		var state *goodneighbour.State
 		if len(states) > 0 {
 			state = states[0]
 		}
-		mint := newAdvertMintGate(cfg.Node.DataDir, advertiseInterval(cfg.Overlay.AdvertiseIntervalSecs), mintSrc, logger)
+		mint = newAdvertMintGate(cfg.Node.DataDir, advertiseInterval(cfg.Overlay.AdvertiseIntervalSecs), mintSrc, logger)
 		v3Eng.Advertiser = limitChosenAdvertiser(adv, state, mint)
 		go runSyncAdvertisements(ctx, v3Eng, logger, cfg.Overlay.AdvertiseIntervalSecs, state)
 	}
@@ -268,13 +279,13 @@ func wireV3FederationMint(
 	if closedNetwork {
 		if nodeWallet == nil {
 			logger.Error("named-peer GASP sync requires the node identity wallet")
-			return cancel
+			return cancel, mint
 		}
 		go runNamedPeerGASPSyncWithTimeout(withGASPGraphLimits(ctx, gaspLimits), v3Eng, namedPeers, nodeWallet, logger, cfg.Overlay.GASPSyncIntervalSecs, cfg.Overlay.GASPSyncRunTimeoutSecs, cfg.Overlay.GASPSyncBackoffMaxSecs, gaspTracker)
 	} else {
 		go runGASPSyncWithTimeout(withGASPGraphLimits(ctx, gaspLimits), v3Eng, logger, cfg.Overlay.GASPSyncIntervalSecs, cfg.Overlay.GASPSyncRunTimeoutSecs, cfg.Overlay.GASPSyncBackoffMaxSecs, gaspTracker)
 	}
-	return cancel
+	return cancel, mint
 }
 
 // runSyncAdvertisements ticks engine.SyncAdvertisements at the

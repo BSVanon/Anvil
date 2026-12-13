@@ -170,13 +170,14 @@ func (g *advertMintGate) reasonLocked() string {
 }
 
 // readVerdictsLocked asks the wallet about each unresolved mint of the last
-// cycle, one txid per call. Any failed mint counts once for the cycle; the
-// streak resets only when every mint is completed.
+// cycle, one txid per call. Any failed mint counts once for the cycle. A
+// completed wallet verdict resolves pending state only; storage confirmation
+// clears the failure backoff.
 func (g *advertMintGate) readVerdictsLocked() {
 	if g.src.verdict == nil || len(g.st.Mints) == 0 {
 		return
 	}
-	changed, failed, allDone := false, false, true
+	changed, failed := false, false
 	for i := range g.st.Mints {
 		m := &g.st.Mints[i]
 		if m.Verdict == "" {
@@ -190,15 +191,11 @@ func (g *advertMintGate) readVerdictsLocked() {
 			}
 		}
 		failed = failed || m.Verdict == "failed"
-		allDone = allDone && m.Verdict == "completed"
 	}
 	switch {
 	case failed && !g.st.Counted:
 		g.st.Counted = true
 		g.failLocked()
-	case allDone && (g.st.Streak != 0 || !g.st.NextAllowed.IsZero()):
-		g.st.Streak, g.st.NextAllowed = 0, time.Time{}
-		g.saveLocked()
 	case changed:
 		g.saveLocked()
 	}
@@ -302,6 +299,52 @@ func (g *advertMintGate) RecordSubmitFailure(txid string) {
 	g.failLocked()
 }
 
+// RecordSubmitSuccess clears failure backoff only for a mint this gate knows
+// was stored. An empty txid is the legacy path's all-expected-adverts check.
+func (g *advertMintGate) RecordSubmitSuccess(txid string) {
+	if g == nil {
+		return
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	known := txid == ""
+	for _, m := range g.st.Mints {
+		known = known || m.TxID == txid
+	}
+	if !known || (g.st.Streak == 0 && g.st.NextAllowed.IsZero()) {
+		return
+	}
+	g.st.Streak, g.st.NextAllowed = 0, time.Time{}
+	g.saveLocked()
+}
+
+// doctorState is a non-mutating snapshot of the gate's current pause and
+// backoff state.
+func (g *advertMintGate) doctorState() (string, int, time.Time) {
+	if g == nil {
+		return "", 0, time.Time{}
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	reason := ""
+	switch {
+	case g.repairLocked():
+		reason = mintReasonRepair
+	default:
+		now := g.now()
+		for _, m := range g.st.Mints {
+			if m.Verdict == "" && now.Sub(m.At) < 2*g.interval {
+				reason = mintReasonPending
+				break
+			}
+		}
+		if reason == "" && now.Before(g.st.NextAllowed) {
+			reason = mintReasonBackoff
+		}
+	}
+	return reason, g.st.Streak, g.st.NextAllowed
+}
+
 // ConfirmLegacySubmit is called after the canonical engine ran its own create
 // and submit, whatever the outcome of the sync. The engine only logs a failed
 // submit, so the gate checks the outcome the engine itself acts on, with its
@@ -338,6 +381,7 @@ func (g *advertMintGate) ConfirmLegacySubmit(hosting string, find func(overlay.P
 			return
 		}
 	}
+	g.RecordSubmitSuccess("")
 }
 
 // confirmLegacyMint runs the legacy path's post-sync check for the engine's

@@ -70,7 +70,7 @@ func TestChosenCycleStopsWhenRepairStartsMidCycle(t *testing.T) {
 }
 
 // The set judges all of a cycle's mints: any pending blocks, any failure counts
-// once, and the streak resets only when every mint is completed.
+// once, and wallet completion alone does not reset the storage backoff.
 func TestMintGateJudgesEveryMintOfTheCycle(t *testing.T) {
 	f := newMintFixture(t, "")
 	f.gate.RecordCreateFailure()
@@ -84,8 +84,12 @@ func TestMintGateJudgesEveryMintOfTheCycle(t *testing.T) {
 		t.Fatalf("one pending mint: err=%v streak=%d", err, f.gate.st.Streak)
 	}
 	f.verdicts[a] = wallet.TxVerdictCompleted
-	if err := f.gate.Allow(); err != nil || f.gate.st.Streak != 0 {
+	if err := f.gate.Allow(); err != nil || f.gate.st.Streak != 1 {
 		t.Fatalf("all completed: err=%v streak=%d", err, f.gate.st.Streak)
+	}
+	f.gate.RecordSubmitSuccess(a)
+	if f.gate.st.Streak != 0 {
+		t.Fatalf("stored advert did not clear streak: %d", f.gate.st.Streak)
 	}
 
 	g := newMintFixture(t, "")
@@ -131,8 +135,8 @@ func TestConfirmLegacySubmitMatchesTheEnginesDomain(t *testing.T) {
 	tagged, _ = mintBeef(t, 2)
 	f.gate.RecordCreate(tagged, data)
 	f.gate.ConfirmLegacySubmit("https://new.example", find("https://new.example"))
-	if f.gate.st.Streak != 1 {
-		t.Fatalf("present advert counted: streak=%d", f.gate.st.Streak)
+	if f.gate.st.Streak != 0 {
+		t.Fatalf("present advert did not clear streak: streak=%d", f.gate.st.Streak)
 	}
 }
 

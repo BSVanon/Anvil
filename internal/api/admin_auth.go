@@ -48,6 +48,7 @@ type AdminConfig struct {
 	DoctorLocalResults    func(context.Context) []doctor.Result
 	DoctorRefresh         func() []doctor.Result
 	GoodNeighbour         func() goodneighbour.Snapshot
+	FederationAdvert      func() AdvertDoctorState
 }
 
 type operatorKeySnapshot struct {
