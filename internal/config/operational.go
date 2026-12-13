@@ -75,6 +75,9 @@ func finalizeOperational(cfg *Config) error {
 	if err := validateInt64("overlay.topic_max_bytes", cfg.Overlay.TopicMaxBytes, 16<<20, 1<<40); err != nil {
 		return err
 	}
+	if err := validateInt("overlay.topic_quota_warn_percent", cfg.Overlay.TopicQuotaWarnPercent, 50, 99); err != nil {
+		return err
+	}
 	if err := validateInt("overlay.gasp_sync_backoff_max_secs", cfg.Overlay.GASPSyncBackoffMaxSecs, 60, 7*24*3600); err != nil {
 		return err
 	}

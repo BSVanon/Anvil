@@ -6,6 +6,7 @@
 package health
 
 import (
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"sort"
@@ -134,6 +135,34 @@ type TopicQuota struct {
 // OverQuota reports whether the topic's stored bytes are at or over its quota.
 func (q TopicQuota) OverQuota() bool {
 	return q.Counted && q.QuotaBytes > 0 && q.Bytes >= uint64(q.QuotaBytes)
+}
+
+// UsedPercent reports stored-byte usage as a whole percentage. An uncounted
+// topic and a disabled quota both report zero.
+func (q TopicQuota) UsedPercent() int {
+	if !q.Counted || q.QuotaBytes <= 0 {
+		return 0
+	}
+	quota := uint64(q.QuotaBytes)
+	whole, remainder := q.Bytes/quota, q.Bytes%quota
+	const maxInt = int(^uint(0) >> 1)
+	if whole > uint64(maxInt)/100 {
+		return maxInt
+	}
+	return int(whole*100 + remainder*100/quota)
+}
+
+// MarshalJSON keeps the operator storage representation explicit while the
+// percentage remains derived from the authoritative bytes and quota values.
+func (q TopicQuota) MarshalJSON() ([]byte, error) {
+	return json.Marshal(struct {
+		Topic       string `json:"topic"`
+		Counted     bool   `json:"counted"`
+		Outputs     uint64 `json:"outputs"`
+		Bytes       uint64 `json:"bytes"`
+		QuotaBytes  int64  `json:"quota_bytes"`
+		UsedPercent int    `json:"used_percent"`
+	}{q.Topic, q.Counted, q.Outputs, q.Bytes, q.QuotaBytes, q.UsedPercent()})
 }
 
 // SetDeclaredQuotaSource installs the live reader of every declared topic's

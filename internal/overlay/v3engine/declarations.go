@@ -108,7 +108,7 @@ func addConfiguredTopics(cfg *Config, logger *slog.Logger, managers map[string]e
 			} else {
 				logger.Info("declared topic size counted", "manager", item.Decl.Manager, "records", size.Outputs, "bytes", size.Bytes, "duration_ms", time.Since(started).Milliseconds())
 			}
-			admit = storedBytesAdmission(cfg.Storage, item.Decl.Manager, cfg.TopicMaxBytes, service.CheckAdmission)
+			admit = storedBytesAdmission(cfg.Storage, item.Decl.Manager, cfg.TopicMaxBytes, cfg.TopicQuotaWarnPercent, logger, service.CheckAdmission)
 		}
 		manager.SetAdmissionCheck(admit)
 		dirty, stateErr := service.IsDirty()

@@ -1,10 +1,13 @@
 package v3engine
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	anvilstorage "github.com/BSVanon/Anvil/internal/overlay/storage"
@@ -73,5 +76,75 @@ func TestDeclaredTopicRefusesAdmissionOverStoredBytesQuota(t *testing.T) {
 	}
 	if DeclaredTopicQuotas(store, []string{"tm_alpha"}, int64(size.Bytes)+1)[0].OverQuota() {
 		t.Fatal("a topic under its quota reads as over")
+	}
+}
+
+func TestDeclaredTopicQuotaWarningRearmsAfterUsageDrops(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "tm_alpha.json"), declarationBytes("tm_alpha", "ls_alpha"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	db, err := leveldb.OpenFile(filepath.Join(t.TempDir(), "db"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	store := anvilstorage.New(db)
+	storedBeef, storedTx := quotaTestBeef(t, 1)
+	if err := store.InsertOutputs(context.Background(), "tm_alpha", storedTx.TxID(), []uint32{0}, nil, storedBeef, nil); err != nil {
+		t.Fatal(err)
+	}
+	size, err := store.RebuildTopicSize(context.Background(), "tm_alpha")
+	if err != nil || size.Bytes == 0 {
+		t.Fatalf("rebuild size=%+v err=%v", size, err)
+	}
+	quota := int64(size.Bytes) * 100 / 79
+	if got := DeclaredTopicQuotas(store, []string{"tm_alpha"}, quota)[0].UsedPercent(); got != 79 {
+		t.Fatalf("initial usage = %d%%, want 79%%", got)
+	}
+	var logs bytes.Buffer
+	managers := make(map[string]engine.TopicManager)
+	cfg := &Config{
+		Storage: store, LookupDB: db, DeclaredDir: dir, BuiltinTopics: []string{},
+		TopicMaxBytes: quota, TopicQuotaWarnPercent: 80,
+	}
+	if err := addConfiguredTopics(cfg, slog.New(slog.NewTextHandler(&logs, nil)), managers, make(map[string]engine.LookupService)); err != nil {
+		t.Fatal(err)
+	}
+	admitAndStore := func(lock uint32) (*transaction.Transaction, error) {
+		beef, tx := quotaTestBeef(t, lock)
+		instructions, err := managers["tm_alpha"].IdentifyAdmissibleOutputs(context.Background(), beef, tx.TxID(), nil)
+		if err != nil {
+			return tx, err
+		}
+		if len(instructions.OutputsToAdmit) != 1 {
+			t.Fatalf("admitted outputs=%d, want 1", len(instructions.OutputsToAdmit))
+		}
+		return tx, store.InsertOutputs(context.Background(), "tm_alpha", tx.TxID(), instructions.OutputsToAdmit, nil, beef, nil)
+	}
+	crossingTx, err := admitAndStore(2)
+	if err != nil {
+		t.Fatalf("crossing admission = %v", err)
+	}
+	if got := strings.Count(logs.String(), "declared topic storage near quota"); got != 1 {
+		t.Fatalf("warnings on crossing admission = %d, logs=%q", got, logs.String())
+	}
+	if _, err := admitAndStore(3); !errors.Is(err, ErrDeclaredStorageFull) {
+		t.Fatalf("second admission at quota = %v", err)
+	}
+	if got := strings.Count(logs.String(), "declared topic storage near quota"); got != 1 {
+		t.Fatalf("warnings after second admission = %d, logs=%q", got, logs.String())
+	}
+	if err := store.DeleteOutput(context.Background(), &transaction.Outpoint{Txid: *crossingTx.TxID(), Index: 0}, "tm_alpha"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := admitAndStore(4); err != nil {
+		t.Fatalf("re-crossing admission = %v", err)
+	}
+	if got := strings.Count(logs.String(), "declared topic storage near quota"); got != 2 {
+		t.Fatalf("warnings after re-crossing = %d, logs=%q", got, logs.String())
+	}
+	if got := DeclaredTopicQuotas(store, []string{"tm_alpha"}, quota)[0].UsedPercent(); got < 80 {
+		t.Fatalf("re-crossed usage = %d%%, want at least 80%%", got)
 	}
 }

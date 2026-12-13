@@ -57,6 +57,33 @@ func (s *Storage) TopicStoredSize(topic string) (size TopicSize, ok bool, err er
 	return size, true, nil
 }
 
+// SetTopicSizeObserver installs the observer for a topic's durable size
+// changes. Passing nil removes its observer. The callback runs after the batch
+// containing the counter update commits.
+func (s *Storage) SetTopicSizeObserver(topic string, observe func(TopicSize)) {
+	s.topicSizeObserverMu.Lock()
+	defer s.topicSizeObserverMu.Unlock()
+	if observe == nil {
+		delete(s.topicSizeObservers, topic)
+		return
+	}
+	s.topicSizeObservers[topic] = observe
+}
+
+func (s *Storage) notifyTopicSize(topic string) {
+	s.topicSizeObserverMu.RLock()
+	observe := s.topicSizeObservers[topic]
+	s.topicSizeObserverMu.RUnlock()
+	if observe == nil {
+		return
+	}
+	size, ok, err := s.TopicStoredSize(topic)
+	if err != nil || !ok {
+		return
+	}
+	observe(size)
+}
+
 // addTopicSize folds a delta into batch when the topic keeps a counter. It runs
 // with insertMu held, so the read-modify-write cannot interleave with another
 // writer, and the new value commits in the same batch as the change it counts.
@@ -110,7 +137,11 @@ func (s *Storage) ResetTopicSize(topic string) error {
 	if _, ok, err := s.TopicStoredSize(topic); err != nil || !ok {
 		return err
 	}
-	return s.db.Put(topicSizeKey(topic), encodeTopicSize(TopicSize{}), nil)
+	if err := s.db.Put(topicSizeKey(topic), encodeTopicSize(TopicSize{}), nil); err != nil {
+		return err
+	}
+	s.notifyTopicSize(topic)
+	return nil
 }
 
 const rebuildWritebackBatch = 1024

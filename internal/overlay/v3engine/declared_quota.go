@@ -2,6 +2,8 @@ package v3engine
 
 import (
 	"errors"
+	"log/slog"
+	"sync"
 
 	"github.com/BSVanon/Anvil/internal/overlay/health"
 	anvilstorage "github.com/BSVanon/Anvil/internal/overlay/storage"
@@ -17,7 +19,35 @@ var ErrDeclaredStorageFull = errors.New("declared topic stored-bytes quota excee
 // stored BEEF bytes reach quota. It also runs the declared index's own check.
 // Nothing already stored is touched. A topic whose counter is not built yet is
 // admitted, since boot builds the counter before the node serves.
-func storedBytesAdmission(store *anvilstorage.Storage, topic string, quota int64, inner func() error) func() error {
+func storedBytesAdmission(store *anvilstorage.Storage, topic string, quota int64, warnPercent int, logger *slog.Logger, inner func() error) func() error {
+	if logger == nil {
+		logger = slog.Default()
+	}
+	if warnPercent < 50 || warnPercent > 99 {
+		warnPercent = 80
+	}
+	var warning struct {
+		sync.Mutex
+		armed bool
+	}
+	observeSize := func(size anvilstorage.TopicSize) {
+		usedPercent := health.TopicQuota{Counted: true, Bytes: size.Bytes, QuotaBytes: quota}.UsedPercent()
+		warning.Lock()
+		logWarning := false
+		if usedPercent < warnPercent {
+			warning.armed = false
+		} else if !warning.armed {
+			warning.armed = true
+			logWarning = true
+		}
+		warning.Unlock()
+		if logWarning {
+			logger.Warn("declared topic storage near quota", "topic", topic, "used_percent", usedPercent)
+		}
+	}
+	if quota > 0 {
+		store.SetTopicSizeObserver(topic, observeSize)
+	}
 	return func() error {
 		if err := inner(); err != nil {
 			return err
@@ -29,7 +59,14 @@ func storedBytesAdmission(store *anvilstorage.Storage, topic string, quota int64
 		if err != nil {
 			return err
 		}
-		if ok && size.Bytes >= uint64(quota) {
+		if !ok {
+			warning.Lock()
+			warning.armed = false
+			warning.Unlock()
+			return nil
+		}
+		observeSize(size)
+		if size.Bytes >= uint64(quota) {
 			return ErrDeclaredStorageFull
 		}
 		return nil

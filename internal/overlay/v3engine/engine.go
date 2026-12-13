@@ -168,11 +168,12 @@ type Config struct {
 
 	// DeclaredDir holds app-provided declaration files. It is optional for
 	// library callers; the daemon supplies <data_dir>/topics.
-	DeclaredDir    string
-	BuiltinTopics  []string
-	TopicMaxBytes  int64
-	SeedRefused    []declared.Refused
-	OnDeclaredLoad func([]declared.Loaded, []declared.Refused, map[string]*declaredlookup.LookupService, map[string]bool)
+	DeclaredDir           string
+	BuiltinTopics         []string
+	TopicMaxBytes         int64
+	TopicQuotaWarnPercent int
+	SeedRefused           []declared.Refused
+	OnDeclaredLoad        func([]declared.Loaded, []declared.Refused, map[string]*declaredlookup.LookupService, map[string]bool)
 
 	// Logger receives structured admission diagnostics from the canonical
 	// topic managers (per-output skip reasons at Debug, no-op admits at

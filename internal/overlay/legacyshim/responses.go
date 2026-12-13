@@ -9,6 +9,7 @@ import (
 	"strconv"
 
 	"github.com/BSVanon/Anvil/internal/overlay/health"
+	"github.com/BSVanon/Anvil/internal/overlay/v3engine"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
 	"github.com/bsv-blockchain/go-sdk/overlay"
 )
@@ -20,6 +21,8 @@ import (
 // like a node outage.)
 func statusForSubmitError(err error) int {
 	switch {
+	case errors.Is(err, v3engine.ErrDeclaredStorageFull):
+		return http.StatusInsufficientStorage
 	case errors.Is(err, engine.ErrUnknownTopic):
 		return http.StatusBadRequest // 400: caller submitted to a topic this node doesn't host
 	case errors.Is(err, engine.ErrInvalidBeef), errors.Is(err, engine.ErrInvalidTransaction):
@@ -29,6 +32,13 @@ func statusForSubmitError(err error) int {
 	default:
 		return http.StatusInternalServerError
 	}
+}
+
+func writeTopicStorageFull(w http.ResponseWriter) {
+	const description = "Declared topic storage quota is full."
+	writeJSON(w, http.StatusInsufficientStorage, map[string]string{
+		"status": "error", "code": "topic_storage_full", "description": description, "error": description,
+	})
 }
 
 // canonicalToLegacySteak narrows the canonical overlay.Steak (uint32 +

@@ -42,6 +42,7 @@ type AdminConfig struct {
 	TopicReserved         []string
 	TopicBoot             operations.State
 	TopicHealth           *health.Registry
+	TopicQuotaWarnPercent int
 	TopicsEnabled         bool
 	TopicRuleDeclared     map[string]string // api.app_payments.topic_rule_signers, applied at boot
 	Doctor                doctor.Inputs

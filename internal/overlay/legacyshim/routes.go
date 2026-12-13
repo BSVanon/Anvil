@@ -3,6 +3,7 @@ package legacyshim
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"time"
 
@@ -272,6 +273,11 @@ func (s *Shim) Submit(w http.ResponseWriter, r *http.Request) {
 
 	respond := func(out submitOutcome) {
 		if out.err != nil {
+			if errors.Is(out.err, v3engine.ErrDeclaredStorageFull) {
+				logLegacyErrorDetail(http.StatusInsufficientStorage, "legacy overlay submit failed", out.err)
+				writeTopicStorageFull(w)
+				return
+			}
 			status := statusForSubmitError(out.err)
 			fallback := "submit failed"
 			switch status {

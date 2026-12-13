@@ -255,6 +255,7 @@ enable_gasp_sync = true
 # The five canonical built-ins are hosted by default; [] is allowed.
 # builtin_topics = ["tm_uhrp", "tm_users", "tm_identity", "tm_kvstore", "tm_messagebox"]
 # topic_max_bytes = 268435456 # 256 MiB per declared topic (16 MiB–1 TiB)
+# topic_quota_warn_percent = 80 # warning threshold for declared topic stored bytes (50–99)
 # gasp_sync_interval_secs = 1800   # interval between federation sync passes
 # gasp_sync_run_timeout_secs = 600  # maximum duration of one complete GASP sync run
 # gasp_max_graph_nodes = 256 # most outputs (outpoints, not transactions) one GASP root may request before it is refused (16–4096)

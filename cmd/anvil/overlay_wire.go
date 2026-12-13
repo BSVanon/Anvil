@@ -138,11 +138,12 @@ func (rt *nodeRuntime) wireOverlay() {
 			// Structured admission diagnostics — canonical topic managers
 			// narrate per-output skip reasons (Debug) + no-op admits
 			// (Warn) so a bounced token is diagnosable operator-side.
-			Logger:        logger,
-			DeclaredDir:   filepath.Join(cfg.Node.DataDir, "topics"),
-			BuiltinTopics: cfg.Overlay.BuiltinTopics,
-			TopicMaxBytes: cfg.Overlay.TopicMaxBytes,
-			SeedRefused:   seedRefused,
+			Logger:                logger,
+			DeclaredDir:           filepath.Join(cfg.Node.DataDir, "topics"),
+			BuiltinTopics:         cfg.Overlay.BuiltinTopics,
+			TopicMaxBytes:         cfg.Overlay.TopicMaxBytes,
+			TopicQuotaWarnPercent: cfg.Overlay.TopicQuotaWarnPercent,
+			SeedRefused:           seedRefused,
 			OnDeclaredLoad: func(loaded []declared.Loaded, refused []declared.Refused, services map[string]*declaredlookup.LookupService, suggested map[string]bool) {
 				declaredLoaded, declaredServices = loaded, services
 				declaredBoot.Loaded = make([]operations.Entry, 0, len(loaded))

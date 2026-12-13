@@ -1,6 +1,8 @@
 package api
 
 import (
+	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/BSVanon/Anvil/internal/doctor"
@@ -8,28 +10,36 @@ import (
 	"github.com/BSVanon/Anvil/internal/overlay/health"
 )
 
-func TestAdminDoctorWarnsForEachDeclaredTopicOverQuota(t *testing.T) {
+func TestAdminDoctorWarnsWhenDeclaredTopicReachesQuotaThreshold(t *testing.T) {
 	registry := health.New()
-	over := []health.TopicQuota{
-		{Topic: "tm_zeta", Counted: true, Bytes: 20, QuotaBytes: 20},
-		{Topic: "tm_alpha", Counted: true, Bytes: 30, QuotaBytes: 20},
-		{Topic: "tm_beta", Counted: true, Bytes: 19, QuotaBytes: 20},
+	quotas := []health.TopicQuota{
+		{Topic: "tm_alpha", Counted: true, Bytes: 79, QuotaBytes: 100},
+		{Topic: "tm_beta", Counted: true, Bytes: 80, QuotaBytes: 100},
+		{Topic: "tm_zeta", Counted: true, Bytes: 100, QuotaBytes: 100},
 	}
-	registry.SetDeclaredQuotaSource(func() []health.TopicQuota { return over })
+	registry.SetDeclaredQuotaSource(func() []health.TopicQuota { return quotas })
 	srv := NewServer(ServerConfig{Admin: AdminConfig{
-		TopicBoot:   operations.State{Loaded: []operations.Entry{{Manager: "tm_alpha"}, {Manager: "tm_zeta"}}},
-		TopicHealth: registry,
+		TopicBoot:             operations.State{Loaded: []operations.Entry{{Manager: "tm_alpha"}, {Manager: "tm_beta"}, {Manager: "tm_zeta"}}},
+		TopicHealth:           registry,
+		TopicQuotaWarnPercent: 80,
 	}})
 	results := srv.adminDoctorDeclaredQuotaResults()
 	if len(results) != 2 {
 		t.Fatalf("results=%#v", results)
 	}
-	for i, topic := range []string{"tm_alpha", "tm_zeta"} {
-		if results[i].ID != "overlay.declared_quota" || results[i].Status != doctor.StatusWarn || results[i].Fields["topic"] != topic {
+	for i, want := range []struct {
+		topic, summary string
+		percent        int
+	}{{"tm_beta", "topic tm_beta at 80% of its stored-bytes quota", 80}, {"tm_zeta", "at or over its stored-bytes quota", 100}} {
+		if results[i].ID != "overlay.declared_quota" || results[i].Status != doctor.StatusWarn || results[i].Fields["topic"] != want.topic || results[i].Fields["used_percent"] != want.percent || !strings.Contains(results[i].Summary, want.summary) {
 			t.Fatalf("result %d=%#v", i, results[i])
 		}
 	}
-	over = over[2:]
+	encoded, err := json.Marshal(srv.adminTopics().Storage)
+	if err != nil || !strings.Contains(string(encoded), `"used_percent":80`) {
+		t.Fatalf("admin topic storage=%s err=%v", encoded, err)
+	}
+	quotas = quotas[:1]
 	result := doctorResultByID(t, srv.adminDoctorDeclaredQuotaResults(), "overlay.declared_quota")
 	if result.Status != doctor.StatusOK {
 		t.Fatalf("under quota result=%#v", result)

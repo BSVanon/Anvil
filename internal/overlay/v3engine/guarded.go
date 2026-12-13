@@ -88,6 +88,11 @@ func (h *Handlers) submitBEEF(w http.ResponseWriter, r *http.Request, topics []s
 	steak, err := SubmitParsedBeef(ctx, h.Engine, sub.Beef, sub.Txid, topics, sub.Atomic, offChain, engine.SubmitModeCurrent, sub.OnSteakReady(nil))
 	sub.Done()
 	if err != nil {
+		if errors.Is(err, ErrDeclaredStorageFull) {
+			logPublicError(http.StatusInsufficientStorage, err)
+			writeCodedError(w, http.StatusInsufficientStorage, "topic_storage_full", "Declared topic storage quota is full.")
+			return
+		}
 		writePublicError(w, submitErrorStatus(err), "submit failed", err)
 		return
 	}

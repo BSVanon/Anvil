@@ -18,6 +18,8 @@ type Storage struct {
 	clock func() time.Time
 
 	insertMu                    sync.Mutex
+	topicSizeObserverMu         sync.RWMutex
+	topicSizeObservers          map[string]func(TopicSize)
 	provenanceMu                sync.RWMutex
 	inboundDefault              provenance.Ingress
 	active                      bool
@@ -45,9 +47,10 @@ func New(db *leveldb.DB) *Storage { return newStorage(db) }
 
 func newStorage(db database) *Storage {
 	return &Storage{
-		db:             db,
-		inboundDefault: provenance.IngressPublic,
-		protectedTopic: make(map[string]struct{}),
+		db:                 db,
+		topicSizeObservers: make(map[string]func(TopicSize)),
+		inboundDefault:     provenance.IngressPublic,
+		protectedTopic:     make(map[string]struct{}),
 	}
 }
 

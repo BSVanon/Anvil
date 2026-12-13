@@ -135,6 +135,9 @@ func (s *Storage) InsertOutputs(
 	if err := s.db.Write(batch, nil); err != nil {
 		return fmt.Errorf("storage: write batch: %w", err)
 	}
+	if len(newVouts) > 0 {
+		s.notifyTopicSize(topic)
+	}
 	if protected && len(newVouts) > 0 {
 		s.noteProtectedTopic(topic)
 	}
@@ -183,6 +186,7 @@ func (s *Storage) DeleteOutput(ctx context.Context, outpoint *transaction.Outpoi
 	if err := s.db.Write(batch, nil); err != nil {
 		return fmt.Errorf("storage: delete batch: %w", err)
 	}
+	s.notifyTopicSize(topic)
 	return s.clearConsumers(topic, outpoint)
 }
 
