@@ -193,6 +193,10 @@ func (rt *nodeRuntime) wireMesh() {
 				return status
 			}
 
+			apiURL := newHeartbeatAPIURL(cfg.Node.PublicURL, identityPubHex,
+				func() bool { return gossipMgr.PublicPeerView().PublishTopology }, nil)
+			apiURL.Start(feedCtx, nil)
+
 			go pub.RunHeartbeat(feedCtx, 60*time.Second, feeds.HeartbeatSources{
 				HeightFn:         headerStore.Tip,
 				PeersFn:          func() int { return gossipMgr.PublicPeerView().Count },
@@ -201,6 +205,7 @@ func (rt *nodeRuntime) wireMesh() {
 				WithheldTopicsFn: heartbeatWithheldTopicsFn(envStore),
 				UpstreamFn:       upstreamFn,
 				MeshURLFn:        meshURLFn,
+				APIURLFn:         apiURL.Fn(),
 			})
 
 			log.Printf("feeds: heartbeat (60s) publisher started")

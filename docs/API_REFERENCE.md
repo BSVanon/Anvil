@@ -1761,6 +1761,13 @@ without direct-polling every node. When peer exchange has a configured or
 verified address, the payload also carries `"mesh_url": "wss://..."`. The
 envelope signature authenticates that address to its publisher identity;
 the field is omitted while advertising is off, unavailable, or unverified.
+The payload may also carry `"api_url": "https://..."`, the node's
+`node.public_url`, under the same signature. It is included only when the url
+is https with a host, no userinfo, query or fragment, and at most 512 bytes
+(a path is allowed); the node publishes topology (it is open and listed); and
+the node's own self-check passed: `GET <url>/status` returned 200 with this
+node's `identity_key`. The check runs at startup and every 30 minutes; a
+failing check drops the field until a later check passes.
 Private-home claims and acknowledgements are never included in this heartbeat
 payload or in the peer-exchange status counters.
 
@@ -1773,6 +1780,14 @@ heartbeat, overlay) and then name. Each node contains at most 100 topics. The
 self node's topics are sorted by name; heartbeat topics keep their heartbeat
 order. When a node's topics are capped, its optional `topics_total` gives the
 number before that cap.
+
+A node's `url` comes from its signed heartbeat `api_url` when it has a valid one
+(same rule as above, plus a public host: an IP literal, a numeric last label
+such as `127.1`, a single-label name such as `localhost`, or a name under
+`.localhost`, `.local`, `.internal`, `.lan` or `.home.arpa` is ignored; the
+scheme and host are served in lower case), and otherwise from the overlay SHIP
+domain. `evidence.heartbeat_url` is `true` when the `url` came from a
+heartbeat. The self entry's `url` is the configured `node.public_url`.
 
 **Public topology (v3.9.0+).** One publication rule covers every public peer
 name, list, description and count: the node must be open and listed, and the

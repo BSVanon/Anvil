@@ -92,6 +92,7 @@ type HeartbeatPayload struct {
 	Demand         map[string]int  `json:"demand,omitempty"` // topic → subscriber/query count
 	UpstreamStatus *UpstreamStatus `json:"upstream_status,omitempty"`
 	MeshURL        string          `json:"mesh_url,omitempty"`
+	APIURL         string          `json:"api_url,omitempty"`
 	Timestamp      int64           `json:"ts"`
 }
 
@@ -113,6 +114,7 @@ type HeartbeatSources struct {
 	WithheldTopicsFn func() map[string]struct{}
 	UpstreamFn       func() *UpstreamStatus // optional
 	MeshURLFn        func() string          // optional, verified/configured mesh address
+	APIURLFn         func() string          // optional, checked https API base url; "" omits it
 }
 
 // RunHeartbeat publishes a mesh:heartbeat envelope every interval.
@@ -170,6 +172,10 @@ func (p *Publisher) publishHeartbeat(ttl int, sources HeartbeatSources) {
 	if sources.MeshURLFn != nil {
 		meshURL = sources.MeshURLFn()
 	}
+	var apiURL string
+	if sources.APIURLFn != nil {
+		apiURL = sources.APIURLFn()
+	}
 
 	hb := HeartbeatPayload{
 		Node:           p.nodeName,
@@ -180,6 +186,7 @@ func (p *Publisher) publishHeartbeat(ttl int, sources HeartbeatSources) {
 		Demand:         demand,
 		UpstreamStatus: upstream,
 		MeshURL:        meshURL,
+		APIURL:         apiURL,
 		Timestamp:      time.Now().Unix(),
 	}
 	data, _ := json.Marshal(hb)

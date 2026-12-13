@@ -6,6 +6,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/feeds"
 	"github.com/BSVanon/Anvil/internal/version"
 )
 
@@ -34,6 +35,7 @@ type MeshEvidence struct {
 	Self            bool `json:"self"`
 	DirectPeer      bool `json:"direct_peer"`
 	Heartbeat       bool `json:"heartbeat"`
+	HeartbeatURL    bool `json:"heartbeat_url,omitempty"`
 	Overlay         bool `json:"overlay"`
 	HeartbeatAgeSec *int `json:"heartbeat_age_secs,omitempty"`
 	ConnectedSec    *int `json:"connected_secs,omitempty"`
@@ -148,6 +150,7 @@ func (s *Server) handleMeshNodes(w http.ResponseWriter, r *http.Request) {
 					Height  uint32   `json:"height"`
 					Peers   int      `json:"peers"`
 					Topics  []string `json:"topics"`
+					APIURL  string   `json:"api_url"`
 				}
 				if err := json.Unmarshal([]byte(env.Payload), &hb); err != nil {
 					continue
@@ -159,6 +162,10 @@ func (s *Server) handleMeshNodes(w http.ResponseWriter, r *http.Request) {
 					nodes[env.Pubkey] = b
 				}
 				b.node.Evidence.Heartbeat = true
+				if apiURL, ok := feeds.PublicAPIURL(hb.APIURL); ok {
+					b.node.URL = apiURL
+					b.node.Evidence.HeartbeatURL = true
+				}
 
 				// Heartbeat is canonical for these fields
 				if hb.Node != "" {
@@ -201,8 +208,8 @@ func (s *Server) handleMeshNodes(w http.ResponseWriter, r *http.Request) {
 				nodes[identity] = b
 			}
 			b.node.Evidence.Overlay = true
-			// Overlay is canonical for URL
-			if domain != "" {
+			// The SHIP domain is the fallback; a signed heartbeat api_url wins.
+			if domain != "" && !b.node.Evidence.HeartbeatURL {
 				b.node.URL = domain
 			}
 			// Overlay name/version only used as fallback
