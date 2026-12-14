@@ -14,7 +14,7 @@ func TestOperationalDefaultsAndBounds(t *testing.T) {
 	}
 	got := []string{cfg.BSV.DialTimeout, cfg.BSV.ReadTimeout, cfg.BSV.LargeTxReadTimeout, cfg.BSV.WriteTimeout, cfg.BSV.HeaderPeerTimeout, cfg.Gateway.TXTLookupTimeout, cfg.Gateway.TXTNegativeTTL, cfg.Gateway.ScopeScanTimeout, cfg.Gateway.ScopeRetryTTL, cfg.Gateway.IndexPollInterval, cfg.Content.CacheTTL, cfg.Content.FetchTimeout, cfg.Content.TrackInterval, cfg.Content.TrackRetryMax, cfg.Content.CredentialCacheTTL, cfg.Mesh.BondCacheTTL, cfg.Mesh.BondRequestTimeout, cfg.Spent.RequestGap, cfg.Spent.BackoffMax, cfg.Spent.RequestTimeout, cfg.Spent.UnconfirmedTTL, cfg.Broadcast.RequestTimeout, cfg.Broadcast.WalkTimeout, cfg.Broadcast.Cooldown, cfg.API.SSEHeartbeat, cfg.API.ProofRefreshInterval}
 	want := []string{"10s", "30s", "120s", "10s", "15s", "3s", "1m", "2m", "1m", "30s", "24h", "15s", "30s", "30m", "10m", "1h", "10s", "1s", "5m", "15s", "60s", "30s", "60s", "60s", "25s", "1m"}
-	if strings.Join(got, ",") != strings.Join(want, ",") || !cfg.BSV.DefaultSeeds || cfg.Gateway.TXTRatePerSec != 5 || cfg.Gateway.TXTRateBurst != 20 || cfg.Gateway.SiteRatePerSec != 50 || cfg.Gateway.SiteRateBurst != 200 || cfg.Gateway.TXTCacheEntries != 10000 || cfg.Gateway.IndexMaxOrigins != 1000 || cfg.Gateway.IndexMaxOutpoints != 200000 || cfg.Gateway.RegistrationPerIdentity != 10 || cfg.Gateway.RegistrationTotal != 1000 {
+	if strings.Join(got, ",") != strings.Join(want, ",") || !cfg.BSV.DefaultSeeds || cfg.Gateway.TXTRatePerSec != 5 || cfg.Gateway.TXTRateBurst != 20 || cfg.Gateway.SiteRatePerSec != 50 || cfg.Gateway.SiteRateBurst != 200 || cfg.Gateway.TXTCacheEntries != 10000 || cfg.Gateway.ScopeMaxDepth != 4 || cfg.Gateway.ScopeMaxOutpoints != 2000 || cfg.Gateway.ScopeMaxBytes != 33554432 || cfg.Gateway.IndexMaxOrigins != 1000 || cfg.Gateway.IndexMaxOutpoints != 200000 || cfg.Gateway.RegistrationPerIdentity != 10 || cfg.Gateway.RegistrationTotal != 1000 {
 		t.Fatalf("operational defaults differ from the release table")
 	}
 	if strings.Join(cfg.BSV.Nodes, ",") != strings.Join(defaultBSVSeeds, ",") {
@@ -76,7 +76,7 @@ func TestOperationalBoundsLoadThroughParse(t *testing.T) {
 		})
 	}
 	type numberCase struct{ key, section, field, min, max string }
-	numbers := []numberCase{{"gateway.txt_rate_per_sec", "gateway", "txt_rate_per_sec", "0.1", "1000"}, {"gateway.site_rate_per_sec", "gateway", "site_rate_per_sec", "0.1", "10000"}, {"gateway.txt_rate_burst", "gateway", "txt_rate_burst", "1", "10000"}, {"gateway.site_rate_burst", "gateway", "site_rate_burst", "1", "100000"}, {"gateway.txt_cache_entries", "gateway", "txt_cache_entries", "100", "1000000"}, {"gateway.index_max_origins", "gateway", "index_max_origins", "1", "100000"}, {"gateway.index_max_outpoints", "gateway", "index_max_outpoints", "1000", "10000000"}, {"gateway.registration_per_identity", "gateway", "registration_per_identity", "1", "1000"}, {"gateway.registration_total", "gateway", "registration_total", "1", "1000000"}}
+	numbers := []numberCase{{"gateway.txt_rate_per_sec", "gateway", "txt_rate_per_sec", "0.1", "1000"}, {"gateway.site_rate_per_sec", "gateway", "site_rate_per_sec", "0.1", "10000"}, {"gateway.txt_rate_burst", "gateway", "txt_rate_burst", "1", "10000"}, {"gateway.site_rate_burst", "gateway", "site_rate_burst", "1", "100000"}, {"gateway.txt_cache_entries", "gateway", "txt_cache_entries", "100", "1000000"}, {"gateway.scope_max_depth", "gateway", "scope_max_depth", "1", "16"}, {"gateway.scope_max_outpoints", "gateway", "scope_max_outpoints", "100", "200000"}, {"gateway.scope_max_bytes", "gateway", "scope_max_bytes", "1048576", "1073741824"}, {"gateway.index_max_origins", "gateway", "index_max_origins", "1", "100000"}, {"gateway.index_max_outpoints", "gateway", "index_max_outpoints", "1000", "10000000"}, {"gateway.registration_per_identity", "gateway", "registration_per_identity", "1", "1000"}, {"gateway.registration_total", "gateway", "registration_total", "1", "1000000"}}
 	for _, source := range []string{"whatsonchain", "bananablocks", "bitails"} {
 		numbers = append(numbers, numberCase{"content_sources." + source + ".rate_per_sec", "content_sources." + source, "rate_per_sec", "0.1", "1000"}, numberCase{"content_sources." + source + ".burst", "content_sources." + source, "burst", "1", "10000"})
 	}
@@ -85,12 +85,9 @@ func TestOperationalBoundsLoadThroughParse(t *testing.T) {
 			for _, item := range []struct {
 				value string
 				valid bool
-			}{{"0", false}, {tc.min, true}, {tc.max, true}, {"10000001", false}} {
+			}{{"0", false}, {tc.min, true}, {tc.max, true}, {tc.max + "1", false}} {
 				if tc.min == "0.1" && item.value == "0" {
 					item.value = "0.09"
-				}
-				if tc.max != "10000000" && item.value == "10000001" {
-					item.value = "10000001"
 				}
 				_, err := Parse([]byte(fmt.Sprintf("[%s]\n%s = %s\n", tc.section, tc.field, item.value)))
 				if item.valid && err != nil || !item.valid && (err == nil || !strings.Contains(err.Error(), tc.key)) {
@@ -133,7 +130,7 @@ func TestOperationalBoundsTable(t *testing.T) {
 	ints := []struct {
 		key      string
 		min, max int
-	}{{"gateway.txt_rate_burst", 1, 10000}, {"gateway.site_rate_burst", 1, 100000}, {"gateway.txt_cache_entries", 100, 1000000}, {"gateway.index_max_origins", 1, 100000}, {"gateway.index_max_outpoints", 1000, 10000000}, {"gateway.registration_per_identity", 1, 1000}, {"gateway.registration_total", 1, 1000000}, {"content_sources.burst", 1, 10000}}
+	}{{"gateway.txt_rate_burst", 1, 10000}, {"gateway.site_rate_burst", 1, 100000}, {"gateway.txt_cache_entries", 100, 1000000}, {"gateway.scope_max_depth", 1, 16}, {"gateway.scope_max_outpoints", 100, 200000}, {"gateway.scope_max_bytes", 1048576, 1073741824}, {"gateway.index_max_origins", 1, 100000}, {"gateway.index_max_outpoints", 1000, 10000000}, {"gateway.registration_per_identity", 1, 1000}, {"gateway.registration_total", 1, 1000000}, {"content_sources.burst", 1, 10000}}
 	for _, tc := range ints {
 		t.Run(tc.key, func(t *testing.T) {
 			if validateInt(tc.key, tc.min, tc.min, tc.max) != nil || validateInt(tc.key, tc.max, tc.min, tc.max) != nil || validateInt(tc.key, tc.min-1, tc.min, tc.max) == nil || validateInt(tc.key, tc.max+1, tc.min, tc.max) == nil {

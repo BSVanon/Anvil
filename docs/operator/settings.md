@@ -109,6 +109,7 @@ upgrade discovery run. The others apply after restart.
 | `gateway.txt_rate_per_sec`, `gateway.txt_rate_burst`, `gateway.site_rate_per_sec`, `gateway.site_rate_burst` | `5`, `20`, `50`, `200` | restart | Bounds respectively: 0.1–1000, 1–10000, 0.1–10000, 1–100000. |
 | `gateway.txt_lookup_timeout`, `gateway.txt_negative_ttl`, `gateway.txt_cache_entries` | `3s`, `1m`, `10000` | restart | Bounds respectively: 500ms–30s, 1s–24h, 100–1000000. |
 | `gateway.scope_scan_timeout`, `gateway.scope_retry_ttl` | `2m`, `1m` | restart | Bounds respectively: 5s–10m, 5s–1h. |
+| `gateway.scope_max_depth`, `gateway.scope_max_outpoints`, `gateway.scope_max_bytes` | `4`, `2000`, `33554432` | restart | Site-scope walk bounds. Valid ranges respectively: 1–16, 100–200000, 1048576–1073741824. Per-site overrides may replace any of these values immediately. |
 | `gateway.index_max_origins`, `gateway.index_max_outpoints`, `gateway.index_poll_interval` | `1000`, `200000`, `30s` | restart | Bounds respectively: 1–100000, 1000–10000000, 5s–1h. |
 | `gateway.registration_per_identity`, `gateway.registration_total` | `10`, `1000` | restart | Bounds respectively: 1–1000, 1–1000000. |
 | `envelopes.max_future_skew_secs` | `600` | restart | How far past its receive time an envelope's timestamp may sit before the node refuses it (POST /data answers 422; gossip and catch-up drop it). Valid range: `60` through `86400`. A timestamp of `0` is still accepted. Stored envelopes are not deleted. |

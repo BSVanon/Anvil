@@ -81,6 +81,7 @@ func doctorGatewayChecksWithAPI(cfg *config.Config, apiURL string, txtStatus fun
 	if msg := contentScopeAnyWarning(cfg.Content.Serve, cfg.Gateway.ContentScope, entries); msg != "" {
 		warn("%s", msg)
 	}
+	doctorGatewayScopeTruncated(apiURL, cfg.API.AuthToken, apiAvailable)
 
 	issues += doctorGatewayTLSChecksWithAPI(cfg, apiURL, entries, portBound, apiAvailable)
 	doctorGatewayMeshChecks(cfg)

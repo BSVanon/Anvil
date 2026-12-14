@@ -135,11 +135,15 @@ func finalizeOperational(cfg *Config) error {
 		{"gateway.txt_rate_burst", g.TXTRateBurst, 1, 10000}, {"gateway.site_rate_burst", g.SiteRateBurst, 1, 100000},
 		{"gateway.txt_cache_entries", g.TXTCacheEntries, 100, 1000000}, {"gateway.index_max_origins", g.IndexMaxOrigins, 1, 100000},
 		{"gateway.index_max_outpoints", g.IndexMaxOutpoints, 1000, 10000000}, {"gateway.registration_per_identity", g.RegistrationPerIdentity, 1, 1000},
-		{"gateway.registration_total", g.RegistrationTotal, 1, 1000000},
+		{"gateway.registration_total", g.RegistrationTotal, 1, 1000000}, {"gateway.scope_max_depth", g.ScopeMaxDepth, 1, 16},
+		{"gateway.scope_max_outpoints", g.ScopeMaxOutpoints, 100, 200000},
 	} {
 		if err := validateInt(item.key, item.value, item.min, item.max); err != nil {
 			return err
 		}
+	}
+	if g.ScopeMaxBytes < 1048576 || g.ScopeMaxBytes > 1073741824 {
+		return fmt.Errorf("gateway.scope_max_bytes must be between 1048576 and 1073741824")
 	}
 	for _, item := range []struct {
 		key, raw string

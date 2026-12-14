@@ -267,8 +267,7 @@ func TestVersionRootsAreBoundedAndEndAtTheLatest(t *testing.T) {
 	}
 }
 
-// The scope cache keeps one result per origin: a new latest version
-// replaces the result for the last one.
+// A new latest version replaces cached results for the previous latest.
 func TestScopeCacheKeepsOneResultPerOrigin(t *testing.T) {
 	f := newVersionedFixture()
 	sc := newScopeCache(f.g)
@@ -279,7 +278,7 @@ func TestScopeCacheKeepsOneResultPerOrigin(t *testing.T) {
 		}
 	}
 	sc.InScope(context.Background(), f.lib, f.libV1, f.outside)
-	if len(sc.byKey) != 2 || sc.byKey[f.origin+"|"+f.v2] == nil {
+	if len(sc.byKey) != 2 || sc.byKey[f.origin+"|"+f.v2+"|"+defaultScopeLimits.key()] == nil {
 		t.Fatalf("cached %d results: %v", len(sc.byKey), sc.byKey)
 	}
 }

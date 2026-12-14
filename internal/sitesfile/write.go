@@ -176,6 +176,13 @@ func newSiteFileOwner() (uid, gid int) {
 	return uid, n
 }
 
+// AtomicWriteSiteFile writes another sites-family data file with the same
+// durability, mode, and best-effort root:anvil ownership as the main files.
+func AtomicWriteSiteFile(path string, data []byte) error {
+	uid, gid := newSiteFileOwner()
+	return AtomicWriteFile(path, data, 0640, uid, gid)
+}
+
 // AtomicWriteFile durably replaces path's contents: stage to a unique
 // temp file in path's own directory (os.CreateTemp, so the later rename
 // stays on one filesystem and is atomic), set its owner and perm, fsync

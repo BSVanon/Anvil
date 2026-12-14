@@ -32,6 +32,7 @@ func (rt *nodeRuntime) adminConfig() api.AdminConfig {
 		RootSitesFile:         rt.cfg.Gateway.SitesFile,
 		OperatorSitesFile:     gateway.OperatorSitesFile(rt.cfg.Node.DataDir),
 		RegistrationSitesFile: gateway.RegistrationFile(rt.cfg.Node.DataDir),
+		SiteLimitsFile:        gateway.SiteLimitsFile(rt.cfg.Node.DataDir),
 		GatewayAPIHost:        rt.cfg.Gateway.APIHost,
 		UpgradeStatus: func() (any, error) {
 			deps := autoUpdateDepsProvider()

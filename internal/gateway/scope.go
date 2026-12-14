@@ -2,31 +2,24 @@ package gateway
 
 import (
 	"context"
-	"regexp"
-	"strconv"
+	"log/slog"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/content"
 	"golang.org/x/sync/singleflight"
 )
 
-// Scan bounds.
-const (
-	scopeMaxDepth     = 4
-	scopeMaxOutpoints = 2000
-	scopeMaxBytes     = 32 << 20 // 32 MiB
-)
-
-// scanScope's loop checks bytesFetched against scopeMaxBytes before
+// scanScope's loop checks bytesFetched against the configured byte limit before
 // each fetch, not against the next fetch's size — content.Inscription has
 // no up-front, pre-fetch size signal to check against (its only per-fetch
 // bound is internal/content/woc_limit.go's maxWoCTxHexBytes, 32 MiB of hex
 // decoding to a 16 MiB transaction, applied inside the fetch itself, not
 // exposed to callers beforehand) — so the scan can run up to one more
-// fetch past scopeMaxBytes before the next loop check stops it: a 16 MiB
-// single fetch is this scan's worst-case overshoot, making ~48 MiB
-// (scopeMaxBytes plus one maximum fetch) the worst-case transient memory
+// fetch past that limit before the next loop check stops it: a 16 MiB
+// single fetch is this scan's worst-case overshoot, making ~48 MiB at the
+// default limit the worst-case transient memory
 // one scan's fetches hold, on top of content.Server's own, separate
 // inscription cache.
 
@@ -42,7 +35,7 @@ const (
 // 30s is this scan's per-fetch floor, not a sane scan-wide ceiling. Two
 // minutes gives room for several such slow-but-legitimate fetches in a
 // row while staying nowhere near the pathological worst case (up to
-// scopeMaxOutpoints sequential fetches against a consistently slow
+// the configured maximum number of sequential fetches against a consistently slow
 // source would take hours, far past any caller still waiting on it), so
 // a genuinely wedged or consistently slow source still can't hold the
 // scan — and the singleflight group every other caller for the same key
@@ -53,7 +46,7 @@ const scopeScanTimeout = 2 * time.Minute
 // amplification bound. Before this, an incomplete result was
 // never cached at all, so a site that references one persistently
 // failing outpoint paid for a full breadth-first rescan — up to
-// scopeScanTimeout and scopeMaxOutpoints fetches — on every single
+// scopeScanTimeout and the configured outpoint limit — on every single
 // request; if the failure was a transient upstream 429, every one of
 // those repeat scans' fetches fed back into the very rate limit causing
 // it. Now: an incomplete result (a fetch error or the scan timing out) is
@@ -76,19 +69,10 @@ type contentFetcher interface {
 	Inscription(ctx context.Context, txid string, vout int) (data []byte, contentType string, err error)
 }
 
-// scopeRefRe matches a literal "/content/<64 hex>_<digits>" reference
-// inside a text inscription — the reachability rule. This is
-// intentionally just a substring scan of raw bytes, the same way a
-// browser or static site finds its own asset URLs; it does not parse
-// HTML/CSS/JS/SVG/JSON, so it also catches a reference sitting inside a
-// template string, a CSS url(), an SVG attribute or JSON — anywhere the
-// literal text appears.
-var scopeRefRe = regexp.MustCompile(`/content/([0-9a-fA-F]{64})_([0-9]+)`)
-
 // scopeResult is one scan's reachable outpoint set. complete controls
 // caching: true for a scan that ran to its natural end — exhausting
-// its queue, or stopping at the deterministic scopeMaxOutpoints/
-// scopeMaxBytes/scopeMaxDepth bounds, all of which are complete, correct
+// its queue, or stopping at the deterministic outpoint, byte, or depth
+// bounds, all of which are complete, correct
 // answers by design — false for one cut short by its context (a timeout)
 // or by a fetch error (the detached context means no caller's own
 // cancellation can reach it any more, so those are the only two ways left
@@ -99,14 +83,15 @@ var scopeRefRe = regexp.MustCompile(`/content/([0-9a-fA-F]{64})_([0-9]+)`)
 // window rather than one per request, while still eventually trying
 // again rather than wedging a site's scope incomplete forever.
 type scopeResult struct {
-	set      map[string]struct{}
-	complete bool
-	expires  time.Time
-}
-
-func (r *scopeResult) has(outpoint string) bool {
-	_, ok := r.set[outpoint]
-	return ok
+	origin         string
+	set            map[string]struct{}
+	complete       bool
+	expires        time.Time
+	truncatedBy    map[string]bool
+	bytesFetched   int64
+	limits         ScopeLimits
+	follows        []scopeFollow
+	followsChecked time.Time
 }
 
 // scopeCache caches the result per (origin, latest
@@ -118,15 +103,22 @@ func (r *scopeResult) has(outpoint string) bool {
 // per-outpoint negative-fetch cache. now is overridable in tests, the
 // same way Resolver's is.
 type scopeCache struct {
-	content contentFetcher
-	sf      singleflight.Group
-	now     func() time.Time
+	content      contentFetcher
+	resolver     content.VersionResolver
+	rootExpander RootExpander
+	limits       ScopeLimits
+	logger       *slog.Logger
+	counters     *Counters
+	sf           singleflight.Group
+	now          func() time.Time
 	// history, when set, lists an origin's versions; see versionRoots.
 	history func(origin string) []string
 
 	mu          sync.Mutex
 	byKey       map[string]*scopeResult
-	keyOf       map[string]string // origin -> its one cached key
+	keyOf       map[string]map[string]struct{} // origin -> cached keys
+	warned      map[string]struct{}            // cache keys already warned truncated
+	counted     map[string]struct{}            // cache keys already counted truncated
 	scanTimeout time.Duration
 	retryTTL    time.Duration
 }
@@ -142,7 +134,11 @@ func newScopeCacheWithOptions(content contentFetcher, scanTimeout, retryTTL time
 	if retryTTL <= 0 {
 		retryTTL = scopeIncompleteCacheTTL
 	}
-	sc := &scopeCache{byKey: make(map[string]*scopeResult), keyOf: make(map[string]string), now: time.Now, scanTimeout: scanTimeout, retryTTL: retryTTL}
+	sc := &scopeCache{
+		byKey: make(map[string]*scopeResult), keyOf: make(map[string]map[string]struct{}),
+		warned: make(map[string]struct{}), counted: make(map[string]struct{}),
+		now: time.Now, limits: defaultScopeLimits, logger: slog.Default(), scanTimeout: scanTimeout, retryTTL: retryTTL,
+	}
 	sc.content = &negativeCachingFetcher{
 		inner:  content,
 		now:    func() time.Time { return sc.now() },
@@ -166,10 +162,14 @@ func newScopeCacheWithOptions(content contentFetcher, scanTimeout, retryTTL time
 // key. Every scopeResult (complete or not) is stored in byKey; cacheGet
 // is what makes an incomplete one's residency temporary.
 func (c *scopeCache) InScope(ctx context.Context, origin, latestOutpoint, target string) bool {
+	return c.InScopeWithLimits(ctx, origin, latestOutpoint, target, c.limits)
+}
+
+func (c *scopeCache) InScopeWithLimits(ctx context.Context, origin, latestOutpoint, target string, limits ScopeLimits) bool {
 	if target == origin || target == latestOutpoint {
 		return true
 	}
-	result := c.scope(ctx, origin, latestOutpoint)
+	result := c.scopeWithLimits(ctx, origin, latestOutpoint, limits)
 	return result != nil && result.has(target)
 }
 
@@ -177,12 +177,15 @@ func (c *scopeCache) InScope(ctx context.Context, origin, latestOutpoint, target
 // result: the content index (scope_index.go) needs every outpoint in it,
 // not one answer. Its scan, context and caching are exactly InScope's.
 func (c *scopeCache) scope(ctx context.Context, origin, latestOutpoint string) *scopeResult {
-	key := origin + "|" + latestOutpoint
+	return c.scopeWithLimits(ctx, origin, latestOutpoint, c.limits)
+}
 
+func (c *scopeCache) scopeWithLimits(ctx context.Context, origin, latestOutpoint string, limits ScopeLimits) *scopeResult {
+	limits = normalizeScopeLimits(limits)
+	key := scopeCacheKey(origin, latestOutpoint, limits)
 	if cached := c.cacheGet(key); cached != nil {
 		return cached
 	}
-
 	v, _, _ := c.sf.Do(key, func() (interface{}, error) {
 		if cached := c.cacheGet(key); cached != nil {
 			return cached, nil
@@ -191,19 +194,48 @@ func (c *scopeCache) scope(ctx context.Context, origin, latestOutpoint string) *
 		scanCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), c.scanTimeout)
 		defer cancel()
 		versions, rooted := c.versionRoots(origin, latestOutpoint)
-		result := scanScope(scanCtx, c.content, origin, latestOutpoint, versions...)
+		result := scanScope(scanCtx, c.content, origin, latestOutpoint, limits, scopeScanOptions{resolver: c.resolver, rootExpander: c.rootExpander}, versions...)
+		if len(result.follows) > 0 {
+			result.followsChecked = c.now()
+		}
 		if !result.complete || !rooted {
 			result.expires = c.now().Add(c.retryTTL)
 		}
 
-		// One result per origin: a new latest version replaces the last.
 		c.mu.Lock()
-		if prev, ok := c.keyOf[origin]; ok && prev != key {
-			delete(c.byKey, prev)
+		prefix := origin + "|" + latestOutpoint + "|"
+		for previous := range c.keyOf[origin] {
+			if !strings.HasPrefix(previous, prefix) {
+				c.removeKeyLocked(origin, previous)
+			}
 		}
-		c.keyOf[origin] = key
+		if _, replaced := c.byKey[key]; replaced {
+			c.removeKeyLocked(origin, key)
+		}
+		if c.keyOf[origin] == nil {
+			c.keyOf[origin] = make(map[string]struct{})
+		}
+		c.keyOf[origin][key] = struct{}{}
 		c.byKey[key] = result
+		_, warned := c.warned[key]
+		_, counted := c.counted[key]
+		truncated := len(result.truncatedBy) > 0
+		logger, counters := c.logger, c.counters
+		if truncated {
+			if !warned {
+				c.warned[key] = struct{}{}
+			}
+			if counters != nil && !counted {
+				c.counted[key] = struct{}{}
+			}
+		}
 		c.mu.Unlock()
+		if truncated && !warned {
+			logTruncation(logger, nil, origin, result)
+		}
+		if truncated && counters != nil && !counted {
+			counters.ScopeTruncated.Add(1)
+		}
 		return result, nil
 	})
 	result, _ := v.(*scopeResult)
@@ -226,12 +258,11 @@ func (c *scopeCache) cacheGet(key string) *scopeResult {
 	if !cached.expires.IsZero() && c.now().After(cached.expires) {
 		return nil
 	}
+	if !c.followsCurrent(cached, c.now()) {
+		c.removeKeyLocked(key[:strings.IndexByte(key, '|')], key)
+		return nil
+	}
 	return cached
-}
-
-type frontierNode struct {
-	outpoint string
-	depth    int
 }
 
 // scanScope performs a breadth-first reachability scan from
@@ -251,18 +282,13 @@ type frontierNode struct {
 //
 // versions are further roots: the origin's other versions, newest first. They
 // are queued only after the origin and latestOutpoint frontier has drained.
-func scanScope(ctx context.Context, content contentFetcher, origin, latestOutpoint string, versions ...string) *scopeResult {
-	visited := map[string]struct{}{}
-	for _, root := range append([]string{origin, latestOutpoint}, versions...) {
-		visited[root] = struct{}{}
-	}
-
+func scanScope(ctx context.Context, fetcher contentFetcher, origin, latestOutpoint string, limits ScopeLimits, options scopeScanOptions, versions ...string) *scopeResult {
+	limits = normalizeScopeLimits(limits)
+	visited, rootSet := admitScopeRoots(origin, latestOutpoint, limits, len(versions))
+	truncated := make(map[string]bool)
 	var queue []frontierNode
 	queued := map[string]struct{}{}
 	queueRoots := func(roots []string) {
-		// Queue each root once: an untracked origin has latestOutpoint ==
-		// origin, and queuing the same outpoint twice would fetch and count it
-		// twice against the byte budget for no benefit.
 		for _, root := range roots {
 			if _, seen := queued[root]; seen {
 				continue
@@ -272,82 +298,102 @@ func scanScope(ctx context.Context, content contentFetcher, origin, latestOutpoi
 		}
 	}
 	queueRoots([]string{origin, latestOutpoint})
-	bytesFetched := 0
+	bytesFetched := int64(0)
 	complete := true
-
+	var follows []scopeFollow
+	add := func(outpoint string, depth int) bool {
+		if _, seen := visited[outpoint]; seen {
+			return true
+		}
+		if len(visited) >= limits.MaxOutpoints {
+			truncated["outpoints"] = true
+			return false
+		}
+		visited[outpoint] = struct{}{}
+		queue = append(queue, frontierNode{outpoint: outpoint, depth: depth})
+		return true
+	}
 	for {
-		for len(queue) > 0 && len(visited) < scopeMaxOutpoints && bytesFetched < scopeMaxBytes {
+		for len(queue) > 0 && !outpointLimitStops(queue, len(visited), limits.MaxOutpoints, origin, latestOutpoint, truncated) {
 			if err := ctx.Err(); err != nil {
 				complete = false
 				break
 			}
+			if bytesFetched >= limits.MaxBytes {
+				truncated["bytes"] = true
+				break
+			}
 			node := queue[0]
 			queue = queue[1:]
-			if node.depth >= scopeMaxDepth {
+			if node.depth >= limits.MaxDepth {
+				truncated["depth"] = true
 				continue
 			}
 			txid, vout, ok := splitOutpoint(node.outpoint)
 			if !ok {
 				continue
 			}
-			data, contentType, err := content.Inscription(ctx, txid, vout)
+			data, contentType, err := fetcher.Inscription(ctx, txid, vout)
 			if err != nil {
 				complete = false
 				continue
 			}
-			bytesFetched += len(data)
+			bytesFetched += int64(len(data))
+			if options.rootExpander != nil {
+				if _, root := rootSet[node.outpoint]; root {
+					for _, raw := range options.rootExpander(contentType, data) {
+						if ref, valid := parseOutpoint(raw); valid {
+							add(ref, 1)
+						}
+					}
+				}
+			}
 			if !isScannableText(contentType) {
 				continue
 			}
-			for _, m := range scopeRefRe.FindAllStringSubmatch(string(data), -1) {
-				ref, ok := parseOutpoint(m[1] + "_" + m[2])
-				if !ok {
+			for _, match := range scopeRefRe.FindAllStringSubmatch(string(data), -1) {
+				ref, valid := parseOutpoint(match[1] + "_" + match[2])
+				if !valid {
 					continue
 				}
-				if _, seen := visited[ref]; seen {
-					continue
-				}
-				if len(visited) >= scopeMaxOutpoints {
+				if !add(ref, node.depth+1) {
 					break
 				}
-				visited[ref] = struct{}{}
-				queue = append(queue, frontierNode{ref, node.depth + 1})
+				seq, versioned := followSequence(match)
+				if !versioned {
+					continue
+				}
+				follow, tracked, err := resolveScopeFollow(options.resolver, ref, seq)
+				if err != nil {
+					complete = false
+					continue
+				}
+				if tracked {
+					follows = append(follows, follow)
+					if !add(follow.content, node.depth+1) {
+						break
+					}
+				}
 			}
 		}
-		if len(queue) > 0 || len(versions) == 0 || len(visited) >= scopeMaxOutpoints || bytesFetched >= scopeMaxBytes {
+		if len(queue) > 0 || len(versions) == 0 {
 			break
 		}
-		queueRoots(versions)
+		if ctx.Err() != nil {
+			complete = false
+			break
+		}
+		if bytesFetched >= limits.MaxBytes {
+			truncated["bytes"] = true
+			break
+		}
+		admitted := admitVersionRoots(visited, rootSet, limits, versions, truncated)
 		versions = nil
+		queued = make(map[string]struct{}, len(admitted))
+		queueRoots(admitted)
 	}
-	return &scopeResult{set: visited, complete: complete}
-}
-
-// splitOutpoint splits a normalised "txid_vout" string into its parts.
-func splitOutpoint(outpoint string) (txid string, vout int, ok bool) {
-	txid, voutStr, hasSep := strings.Cut(outpoint, "_")
-	if !hasSep {
-		return "", 0, false
-	}
-	n, err := strconv.Atoi(voutStr)
-	if err != nil || n < 0 {
-		return "", 0, false
-	}
-	return txid, n, true
-}
-
-// isScannableText reports whether contentType is one of the
-// scannable text kinds: HTML, CSS, JS, SVG or JSON.
-func isScannableText(contentType string) bool {
-	ct := strings.ToLower(contentType)
-	if i := strings.IndexByte(ct, ';'); i >= 0 {
-		ct = ct[:i]
-	}
-	switch strings.TrimSpace(ct) {
-	case "text/html", "text/css", "text/javascript", "application/javascript",
-		"application/json", "text/json", "image/svg+xml":
-		return true
-	default:
-		return false
+	return &scopeResult{
+		origin: origin, set: visited, complete: complete, truncatedBy: truncated, bytesFetched: bytesFetched,
+		limits: limits, follows: follows,
 	}
 }

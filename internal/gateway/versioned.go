@@ -28,6 +28,9 @@ func (sh *SiteHandler) setVersionHistory(versions Versions) {
 	if h, ok := versions.(versionHistory); ok {
 		sh.scope.history = h.History
 	}
+	if resolver, ok := versions.(content.VersionResolver); ok {
+		sh.scope.resolver = resolver
+	}
 }
 
 // versionRoots returns origin's versions before latestOutpoint, newest

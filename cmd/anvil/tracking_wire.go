@@ -181,6 +181,8 @@ type policyFollower struct {
 	allow      *gateway.Allowlist
 	policy     followedPolicy
 	pins       func(map[string]sitesfile.Pin)
+	limits     func(map[string]gateway.ScopeLimits)
+	baseLimits gateway.ScopeLimits
 	versions   *gateway.PinnedVersionView
 	configured []string
 	max        int
@@ -213,6 +215,13 @@ func (f *policyFollower) apply(snap *gateway.Snapshot, origins []string, pins ma
 	if f.pins != nil {
 		f.pins(pins)
 	}
+	if f.limits != nil {
+		if policy, ok := f.policy.(interface {
+			ScopeLimitsFor(*gateway.Snapshot, map[string]string, gateway.ScopeLimits) map[string]gateway.ScopeLimits
+		}); ok {
+			f.limits(policy.ScopeLimitsFor(snap, domainOrigins, f.baseLimits))
+		}
+	}
 	f.set(append(slices.Clone(f.configured), origins...))
 }
 
@@ -228,6 +237,13 @@ func (f *policyFollower) reload(snap *gateway.Snapshot) {
 		}
 		if f.pins != nil {
 			f.pins(pins)
+		}
+		if f.limits != nil {
+			if policy, ok := f.policy.(interface {
+				ScopeLimitsFor(*gateway.Snapshot, map[string]string, gateway.ScopeLimits) map[string]gateway.ScopeLimits
+			}); ok {
+				f.limits(policy.ScopeLimitsFor(snap, f.domainOrigin, f.baseLimits))
+			}
 		}
 	}
 	f.applyMu.Unlock()

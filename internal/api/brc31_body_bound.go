@@ -86,6 +86,8 @@ var brc31BodyRoutes = map[string]brc31BodyRoute{
 	"DELETE /admin/sites/{entry}":              brc31JSONRoute(maxAdminJSONBody),
 	"PUT /admin/sites/{entry}/pin":             brc31JSONRoute(maxAdminJSONBody),
 	"DELETE /admin/sites/{entry}/pin":          brc31JSONRoute(maxAdminJSONBody),
+	"PUT /admin/sites/{entry}/scope-limits":    brc31JSONRoute(maxAdminJSONBody),
+	"DELETE /admin/sites/{entry}/scope-limits": brc31JSONRoute(maxAdminJSONBody),
 	"GET /admin/peers":                         brc31JSONRoute(maxBRC31DefaultBody),
 	"POST /admin/peers":                        brc31JSONRoute(maxAdminJSONBody),
 	"DELETE /admin/peers":                      brc31JSONRoute(maxAdminJSONBody),

@@ -26,7 +26,7 @@ func TestScanScope_ScansLatestTreeBeforeOlderVersions(t *testing.T) {
 		g.setContentType(older, "image/png")
 	}
 
-	result := scanScope(context.Background(), g, origin, latest, olderOne, olderTwo)
+	result := scanScope(context.Background(), g, origin, latest, defaultScopeLimits, scopeScanOptions{}, olderOne, olderTwo)
 
 	if !result.has(asset) {
 		t.Fatal("expected the latest version's CSS-referenced asset to be in scope")
@@ -36,7 +36,7 @@ func TestScanScope_ScansLatestTreeBeforeOlderVersions(t *testing.T) {
 	}
 }
 
-func TestScanScope_VersionRootsRemainInScopeWhenLatestExhaustsByteBudget(t *testing.T) {
+func TestScanScope_VersionRootsWaitWhenLatestExhaustsByteBudget(t *testing.T) {
 	g := newGraphContent()
 	origin := testOutpoint(906, 0)
 	latest := testOutpoint(907, 0)
@@ -58,15 +58,18 @@ func TestScanScope_VersionRootsRemainInScopeWhenLatestExhaustsByteBudget(t *test
 		g.setContentType(image, "image/png")
 	}
 
-	result := scanScope(context.Background(), g, origin, latest, olderOne, olderTwo)
+	result := scanScope(context.Background(), g, origin, latest, defaultScopeLimits, scopeScanOptions{}, olderOne, olderTwo)
 
 	if !result.has(stylesheetAsset) {
 		t.Fatal("expected the latest version's CSS-referenced asset to be in scope")
 	}
 	for _, older := range []string{olderOne, olderTwo} {
-		if !result.has(older) {
-			t.Fatalf("expected older version root %s to remain in scope", older)
+		if result.has(older) {
+			t.Fatalf("older version root %s entered scope before the primary frontier drained", older)
 		}
+	}
+	if !result.truncatedBy["bytes"] {
+		t.Fatalf("truncated = %#v", result.truncatedBy)
 	}
 	if !result.complete {
 		t.Fatal("expected reaching the bytes bound to remain complete")
@@ -86,7 +89,7 @@ func TestScanScope_ScansOlderVersionsAfterLatestTree(t *testing.T) {
 	g.set(olderAsset, "asset")
 	g.setContentType(olderAsset, "image/png")
 
-	result := scanScope(context.Background(), g, origin, latest, older)
+	result := scanScope(context.Background(), g, origin, latest, defaultScopeLimits, scopeScanOptions{}, older)
 
 	if !result.has(older) || !result.has(olderAsset) {
 		t.Fatal("expected an older version and its referenced asset to be in scope")

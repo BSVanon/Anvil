@@ -25,6 +25,10 @@ func cmdGatewaySite(args []string) {
 		printGatewayUsage()
 		os.Exit(1)
 	}
+	if args[0] == "limits" {
+		cmdGatewaySiteLimits(args[1:])
+		return
+	}
 	sub := args[0]
 	opts, err := parseGatewaySiteFlags(sub, args[1:])
 	if err != nil {

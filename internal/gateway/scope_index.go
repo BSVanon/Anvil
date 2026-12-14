@@ -20,7 +20,7 @@ const (
 	// the order SetOrigins lists them; any past it are refused.
 	indexMaxOrigins = 1000
 	// indexMaxOutpoints caps the outpoints the index holds, across every
-	// origin's scope. Each scope already stops at scopeMaxOutpoints.
+	// origin's scope. Each scope has its own configured outpoint limit.
 	indexMaxOutpoints = 200_000
 	// indexWorkers is how many scope scans run at once.
 	indexWorkers = 2
@@ -52,6 +52,9 @@ type ScopeIndexConfig struct {
 	PollInterval     time.Duration
 	ScopeScanTimeout time.Duration
 	ScopeRetryTTL    time.Duration
+	ScopeLimits      ScopeLimits
+	RootExpander     RootExpander
+	Counters         *Counters
 
 	// Zero values below are the defaults above; tests shrink them.
 	maxOrigins, maxOutpoints, workers int
@@ -85,6 +88,7 @@ type ScopeIndex struct {
 	cut     int      // origins listed past maxOrigins
 	entries map[string]*indexEntry
 	pins    map[string]sitesfile.Pin
+	limits  map[string]ScopeLimits
 	stored  int       // outpoints held across entries (fit)
 	dirty   bool      // the view is out of date
 	warned  time.Time // when a latest-version failure was last logged
@@ -95,7 +99,10 @@ type ScopeIndex struct {
 
 var _ content.ScopeIndex = (*ScopeIndex)(nil)
 
-type indexJob struct{ origin, latest string }
+type indexJob struct {
+	origin, latest string
+	limits         ScopeLimits
+}
 
 // indexEntry is one allowed origin's state. It is admitted whole (its
 // roots and its scan's set) or, capped, not at all.
@@ -108,13 +115,14 @@ type indexEntry struct {
 	// resultRoots are the roots result was scanned with, or nil when they
 	// are not known (the history had not yet reached scannedFor): what
 	// decides whether result may stay published past a new latest version.
-	resultRoots []string
-	queued      string // the latest a scan is queued or running for
-	capped      bool   // refused: what it holds would not fit under maxOutpoints
-	held        int    // len(roots) + len(result.set), counted in stored
-	nextPoll    time.Time
-	retryAt     time.Time
-	retry       time.Duration
+	resultRoots  []string
+	queued       string      // the latest a scan is queued or running for
+	queuedLimits ScopeLimits // limits carried by that queued scan
+	capped       bool        // refused: what it holds would not fit under maxOutpoints
+	held         int         // len(roots) + len(result.set), counted in stored
+	nextPoll     time.Time
+	retryAt      time.Time
+	retry        time.Duration
 }
 
 // indexView is what the request path reads.
@@ -148,15 +156,23 @@ func NewScopeIndex(cfg ScopeIndexConfig) *ScopeIndex {
 	setDefault(&cfg.tick, indexTick)
 	setDefault(&cfg.versionPoll, indexVersionPoll)
 	setDefault(&cfg.wakeGap, indexWakeGap)
+	scope := newScopeCacheWithOptions(cfg.Content, cfg.ScopeScanTimeout, cfg.ScopeRetryTTL)
+	scope.limits = normalizeScopeLimits(cfg.ScopeLimits)
+	scope.rootExpander, scope.logger, scope.counters = cfg.RootExpander, cfg.Logger, cfg.Counters
 	x := &ScopeIndex{
-		scope: newScopeCacheWithOptions(cfg.Content, cfg.ScopeScanTimeout, cfg.ScopeRetryTTL), versions: cfg.Versions, logger: cfg.Logger, now: time.Now, cfg: cfg,
+		scope: scope, versions: cfg.Versions, logger: cfg.Logger, now: time.Now, cfg: cfg,
 		kick: make(chan struct{}, 1), jobs: make(chan indexJob, cfg.maxOrigins), entries: make(map[string]*indexEntry),
-		dirty: true, // Run's first round publishes a view even for no origins
-		pins:  make(map[string]sitesfile.Pin),
+		dirty:  true, // Run's first round publishes a view even for no origins
+		pins:   make(map[string]sitesfile.Pin),
+		limits: make(map[string]ScopeLimits),
 	}
 	if h, ok := cfg.Versions.(versionHistory); ok {
 		x.scope.history = h.History
 	}
+	if resolver, ok := cfg.Versions.(content.VersionResolver); ok {
+		x.scope.resolver = resolver
+	}
+	x.scope.now = func() time.Time { return x.now() }
 	x.view.Store(&indexView{status: content.IndexStatus{OutpointsCap: cfg.maxOutpoints}}) // warming: nothing built yet
 	return x
 }
@@ -208,6 +224,56 @@ func (x *ScopeIndex) pinFor(origin string) sitesfile.Pin {
 	x.mu.Lock()
 	defer x.mu.Unlock()
 	return x.pins[origin]
+}
+
+// SetLimits replaces per-origin scope-walk limits and rebuilds changed scopes.
+func (x *ScopeIndex) SetLimits(limits map[string]ScopeLimits) {
+	next := make(map[string]ScopeLimits, len(limits))
+	for origin, value := range limits {
+		next[origin] = normalizeScopeLimits(value)
+	}
+	x.mu.Lock()
+	changedOrigins := make(map[string]struct{})
+	for origin, value := range x.limits {
+		if next[origin] != value {
+			changedOrigins[origin] = struct{}{}
+		}
+	}
+	for origin, value := range next {
+		if x.limits[origin] != value {
+			changedOrigins[origin] = struct{}{}
+		}
+	}
+	changed := len(changedOrigins) > 0
+	if changed {
+		x.limits = next
+		for origin := range changedOrigins {
+			if entry := x.entries[origin]; entry != nil {
+				x.stored -= entry.held
+				delete(x.entries, origin)
+			}
+			x.scope.forget(origin)
+		}
+		x.dirty = true
+		x.publish()
+	}
+	x.mu.Unlock()
+	if changed {
+		x.wake()
+	}
+}
+
+func (x *ScopeIndex) limitsFor(origin string) ScopeLimits {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	return x.limitsForLocked(origin)
+}
+
+func (x *ScopeIndex) limitsForLocked(origin string) ScopeLimits {
+	if limits, ok := x.limits[origin]; ok {
+		return limits
+	}
+	return x.scope.limits
 }
 
 func setDefault[T int | time.Duration](v *T, def T) {
@@ -314,7 +380,7 @@ func (x *ScopeIndex) work(ctx context.Context) {
 			return
 		case job := <-x.jobs:
 			x.scans.Add(1)
-			x.finish(job, x.scope.scope(ctx, job.origin, job.latest))
+			x.finish(job, x.scope.scopeWithLimits(ctx, job.origin, job.latest, job.limits))
 		}
 	}
 }

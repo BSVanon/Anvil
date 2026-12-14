@@ -102,6 +102,54 @@ func mergePin(pins map[string]sitesfile.Pin, origin string, pin sitesfile.Pin) {
 	}
 }
 
+// ScopeLimitsFor maps each site's effective limits onto resolved origins for
+// scoped publication. When several entries resolve to one origin, the index
+// uses one entry's complete effective triple: largest outpoint limit, then
+// byte limit, depth, and finally lexicographically smallest entry key.
+func (p *Policy) ScopeLimitsFor(snap *Snapshot, domainOrigins map[string]string, base ScopeLimits) map[string]ScopeLimits {
+	base = normalizeScopeLimits(base)
+	p.limitsMu.RLock()
+	overrides := make(map[string]SiteScopeLimits, len(p.limits))
+	for key, value := range p.limits {
+		overrides[key] = value
+	}
+	p.limitsMu.RUnlock()
+	type selectedLimits struct {
+		limits ScopeLimits
+		key    string
+	}
+	selected := make(map[string]selectedLimits)
+	merge := func(origin string, entry sitesfile.Entry) {
+		if origin == "" {
+			return
+		}
+		effective := base
+		if override, exists := overrides[siteLimitKey(entry)]; exists {
+			effective = override.effective(base)
+		}
+		key := siteLimitKey(entry)
+		previous, exists := selected[origin]
+		prefer := !exists || effective.MaxOutpoints > previous.limits.MaxOutpoints ||
+			(effective.MaxOutpoints == previous.limits.MaxOutpoints && effective.MaxBytes > previous.limits.MaxBytes) ||
+			(effective.MaxOutpoints == previous.limits.MaxOutpoints && effective.MaxBytes == previous.limits.MaxBytes && effective.MaxDepth > previous.limits.MaxDepth) ||
+			(effective == previous.limits && key < previous.key)
+		if prefer {
+			selected[origin] = selectedLimits{limits: effective, key: key}
+		}
+	}
+	for _, origin := range snap.Origins() {
+		merge(origin, sitesfile.Entry{Kind: "origin", Value: origin})
+	}
+	for _, domain := range snap.Domains() {
+		merge(domainOrigins[domain], sitesfile.Entry{Kind: "domain", Value: domain})
+	}
+	result := make(map[string]ScopeLimits, len(selected))
+	for origin, choice := range selected {
+		result[origin] = choice.limits
+	}
+	return result
+}
+
 // PinConflict reports whether entry's selector disagrees with another
 // cached, currently-resolved entry for the same origin. It deliberately
 // consults only the TXT cache: an admin list operation must never query DNS.

@@ -110,7 +110,7 @@ func (x *ScopeIndex) poll(p pollJob, now time.Time) {
 	if latest != p.latest || !p.rooted {
 		var versions []string
 		versions, rooted = x.scope.versionRoots(p.origin, latest)
-		roots = rootsOf(p.origin, latest, versions)
+		roots = rootsOf(p.origin, latest, versions, x.limitsFor(p.origin).MaxOutpoints)
 	}
 	x.mu.Lock()
 	defer x.mu.Unlock()
@@ -203,12 +203,15 @@ func (e *indexEntry) keepsResult(latest string, roots []string) bool {
 
 // rootsOf is what an origin admits before any scan: itself, its latest
 // version and the versions before it (versionRoots), normalized.
-func rootsOf(origin, latest string, versions []string) []string {
+func rootsOf(origin, latest string, versions []string, maxOutpoints int) []string {
 	roots := []string{origin}
 	if latest != origin {
 		roots = append(roots, latest)
 	}
 	for _, v := range versions {
+		if len(roots) >= maxOutpoints {
+			break
+		}
 		if n, ok := parseOutpoint(v); ok && n != origin && n != latest {
 			roots = append(roots, n)
 		}
@@ -225,12 +228,14 @@ func (x *ScopeIndex) dispatch(now time.Time) {
 		if e == nil || e.queued != "" || e.capped || e.latest == "" {
 			continue
 		}
-		if e.result != nil && e.scannedFor == e.latest && (e.result.expires.IsZero() || now.Before(e.retryAt)) {
+		if e.result != nil && e.scannedFor == e.latest &&
+			(e.result.expires.IsZero() || now.Before(e.retryAt)) && !x.scope.followRefreshDue(e.result, now) {
 			continue
 		}
+		limits := x.limitsForLocked(o)
 		select {
-		case x.jobs <- indexJob{origin: o, latest: e.latest}:
-			e.queued = e.latest
+		case x.jobs <- indexJob{origin: o, latest: e.latest, limits: limits}:
+			e.queued, e.queuedLimits = e.latest, limits
 		default:
 			return
 		}
@@ -242,26 +247,29 @@ func (x *ScopeIndex) dispatch(now time.Time) {
 // refuses its origin.
 func (x *ScopeIndex) finish(job indexJob, result *scopeResult) {
 	defer x.wake()
+	job.limits = normalizeScopeLimits(job.limits)
 	x.mu.Lock()
 	defer x.mu.Unlock()
 	e := x.entries[job.origin]
 	if e == nil {
-		x.scope.forget(job.origin)
+		x.scope.forgetKey(job.origin, job.latest, job.limits)
 		return
 	}
-	if e.queued == job.latest {
-		e.queued = ""
+	if e.queued == job.latest && e.queuedLimits == job.limits {
+		e.queued, e.queuedLimits = "", ScopeLimits{}
 	}
-	if e.capped || e.latest != job.latest || result == nil {
+	if e.capped || e.latest != job.latest || x.limitsForLocked(job.origin) != job.limits || result == nil {
 		// Not taken: the scope cache keeps no result the cap does not count.
 		// Each entry has one scan at a time, so this is the result just made.
-		x.scope.forget(job.origin)
+		x.scope.forgetKey(job.origin, job.latest, job.limits)
 		return
 	}
-	if !x.fit(e, len(e.roots)+len(result.set)) {
+	admittedRoots := slices.DeleteFunc(append([]string(nil), e.roots...), func(root string) bool { return !result.has(root) })
+	if !x.fit(e, len(admittedRoots)+len(result.set)) {
 		x.refuse(e, job.origin, job.latest)
 		return
 	}
+	e.roots = admittedRoots
 	e.result, e.scannedFor = result, job.latest
 	// e.roots are latest's roots, which versionRoots reads from the same
 	// immutable history up to latest as the scan did; while the history
@@ -297,7 +305,7 @@ func (x *ScopeIndex) fit(e *indexEntry, held int) bool {
 // until a listed origin is dropped or it gets a new latest version.
 func (x *ScopeIndex) refuse(e *indexEntry, origin, latest string) {
 	x.stored -= e.held
-	*e = indexEntry{latest: latest, rooted: e.rooted, capped: true, queued: e.queued, nextPoll: e.nextPoll}
+	*e = indexEntry{latest: latest, rooted: e.rooted, capped: true, queued: e.queued, queuedLimits: e.queuedLimits, nextPoll: e.nextPoll}
 	x.scope.forget(origin)
 	x.dirty = true
 	// Both poll-time and finished-scan cap refusals withdraw everything the
@@ -315,18 +323,18 @@ func (x *ScopeIndex) refuse(e *indexEntry, origin, latest string) {
 // against — costing at most one premature retry for that other origin.
 func (c *scopeCache) forget(origin string) {
 	c.mu.Lock()
-	key, ok := c.keyOf[origin]
 	var outpoints []string
-	if ok {
+	for key := range c.keyOf[origin] {
 		if result := c.byKey[key]; result != nil {
-			outpoints = make([]string, 0, len(result.set))
 			for op := range result.set {
 				outpoints = append(outpoints, op)
 			}
 		}
 		delete(c.byKey, key)
-		delete(c.keyOf, origin)
+		delete(c.warned, key)
+		delete(c.counted, key)
 	}
+	delete(c.keyOf, origin)
 	c.mu.Unlock()
 	if neg, ok := c.content.(*negativeCachingFetcher); ok {
 		neg.forgetOutpoints(outpoints)

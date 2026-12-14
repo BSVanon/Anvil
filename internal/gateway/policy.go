@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"context"
+	"sync"
 
 	"github.com/BSVanon/Anvil/internal/sitesfile"
 )
@@ -18,13 +19,15 @@ import (
 // with no valid TXT is refused, never served against a stale or assumed
 // origin.
 type Policy struct {
-	sites *Allowlist
-	txt   *Resolver
+	sites    *Allowlist
+	txt      *Resolver
+	limitsMu sync.RWMutex
+	limits   map[string]SiteScopeLimits
 }
 
 // NewPolicy builds a Policy over a sites allowlist and a TXT resolver.
 func NewPolicy(sites *Allowlist, txt *Resolver) *Policy {
-	return &Policy{sites: sites, txt: txt}
+	return &Policy{sites: sites, txt: txt, limits: make(map[string]SiteScopeLimits)}
 }
 
 // Allowed reports whether host may be served, and the origin to serve,
@@ -50,22 +53,51 @@ func (p *Policy) Allowed(ctx context.Context, host string) (origin string, ok bo
 // A domain entry always owns its own policy; an origin entry is considered
 // only for a host discovered through TXT.
 func (p *Policy) AllowedWithPin(ctx context.Context, host string) (origin string, pin sitesfile.Pin, ok bool) {
+	origin, pin, _, ok = p.allowedSite(ctx, host)
+	return origin, pin, ok
+}
+
+// AllowedWithLimits returns the exact site's effective scope limits. A domain
+// entry owns its override even though DNS supplies the origin it resolves to.
+func (p *Policy) AllowedWithLimits(ctx context.Context, host string, base ScopeLimits) (origin string, pin sitesfile.Pin, limits ScopeLimits, ok bool) {
+	origin, pin, entry, ok := p.allowedSite(ctx, host)
+	if !ok {
+		return "", sitesfile.Pin{}, ScopeLimits{}, false
+	}
+	p.limitsMu.RLock()
+	override := p.limits[siteLimitKey(entry)]
+	p.limitsMu.RUnlock()
+	return origin, pin, override.effective(normalizeScopeLimits(base)), true
+}
+
+func (p *Policy) allowedSite(ctx context.Context, host string) (origin string, pin sitesfile.Pin, entry sitesfile.Entry, ok bool) {
 	host = normalizeHost(host)
 	snap := p.sites.Snapshot()
 	hasDomain := snap.HasDomain(host)
 	if !hasDomain && !snap.HasAnyOrigin() {
-		return "", sitesfile.Pin{}, false
+		return "", sitesfile.Pin{}, sitesfile.Entry{}, false
 	}
 
 	origin, ok = p.txt.Lookup(ctx, host, !hasDomain)
 	if !ok {
-		return "", sitesfile.Pin{}, false
+		return "", sitesfile.Pin{}, sitesfile.Entry{}, false
 	}
 	if hasDomain {
-		return origin, snap.DomainPin(host), true
+		return origin, snap.DomainPin(host), sitesfile.Entry{Kind: "domain", Value: host}, true
 	}
 	if snap.HasOrigin(origin) {
-		return origin, snap.OriginPin(origin), true
+		return origin, snap.OriginPin(origin), sitesfile.Entry{Kind: "origin", Value: origin}, true
 	}
-	return "", sitesfile.Pin{}, false
+	return "", sitesfile.Pin{}, sitesfile.Entry{}, false
+}
+
+// SetSiteLimits replaces the sparse limits overlay used by site resolution.
+func (p *Policy) SetSiteLimits(limits map[string]SiteScopeLimits) {
+	next := make(map[string]SiteScopeLimits, len(limits))
+	for key, value := range limits {
+		next[key] = value
+	}
+	p.limitsMu.Lock()
+	p.limits = next
+	p.limitsMu.Unlock()
 }

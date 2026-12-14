@@ -11,6 +11,7 @@ func skipGateway(put func(Result)) {
 		"dns.resolution", "gateway.acme_dir_mode", "gateway.acme_dir_owner",
 		"gateway.acme_replication", "gateway.acme_tos", "gateway.allowed_peers",
 		"gateway.certificate", "gateway.content_scope", "gateway.default_header_fallback",
+		"gateway.scope_truncated",
 		"gateway.named_peers", "gateway.ordfs_txt", "gateway.port_443",
 		"gateway.port_80", "gateway.public_url", "gateway.sites_file",
 	} {

@@ -43,6 +43,8 @@ type SiteHandlerConfig struct {
 	RateBurst        int
 	ScopeScanTimeout time.Duration
 	ScopeRetryTTL    time.Duration
+	ScopeLimits      ScopeLimits
+	RootExpander     RootExpander
 }
 
 // SiteHandler serves a publisher's own domain: "/" (the
@@ -63,6 +65,7 @@ type SiteHandler struct {
 	scopeAny   bool
 	trustProxy bool
 	trustHops  int
+	limits     ScopeLimits
 }
 
 // NewSiteHandler builds a SiteHandler from cfg.
@@ -86,11 +89,15 @@ func NewSiteHandler(cfg SiteHandlerConfig) *SiteHandler {
 	if cfg.RateBurst <= 0 {
 		cfg.RateBurst = siteTrafficBurst
 	}
+	scope := newScopeCacheWithOptions(cfg.Content, cfg.ScopeScanTimeout, cfg.ScopeRetryTTL)
+	scope.limits = normalizeScopeLimits(cfg.ScopeLimits)
+	scope.rootExpander = cfg.RootExpander
+	scope.logger, scope.counters = cfg.Logger, cfg.Counters
 	sh := &SiteHandler{
 		policy:     cfg.Policy,
 		content:    cfg.Content,
 		versions:   versions,
-		scope:      newScopeCacheWithOptions(cfg.Content, cfg.ScopeScanTimeout, cfg.ScopeRetryTTL),
+		scope:      scope,
 		limiter:    newLimiter(cfg.RatePerSec, cfg.RateBurst),
 		counters:   cfg.Counters,
 		logger:     cfg.Logger,
@@ -98,6 +105,7 @@ func NewSiteHandler(cfg SiteHandlerConfig) *SiteHandler {
 		scopeAny:   cfg.ContentScope == "any",
 		trustProxy: cfg.TrustProxy,
 		trustHops:  cfg.TrustProxyHops,
+		limits:     scope.limits,
 	}
 	sh.setVersionHistory(versions)
 	return sh
@@ -116,7 +124,7 @@ func (sh *SiteHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	sh.counters.Requests.Add(1)
 
 	host := normalizeHost(r.Host)
-	origin, pin, ok := sh.policy.AllowedWithPin(r.Context(), host)
+	origin, pin, limits, ok := sh.policy.AllowedWithLimits(r.Context(), host, sh.limits)
 	if !ok {
 		sh.counters.NotFound.Add(1)
 		http.NotFound(w, r)
@@ -140,7 +148,7 @@ func (sh *SiteHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.URL.Path == "/":
 		sh.serveRoot(w, r, origin, NewPinnedVersions(sh.versions, origin, pin))
 	case strings.HasPrefix(r.URL.Path, "/content/"):
-		sh.serveContentPath(w, r, origin, NewPinnedVersions(sh.versions, origin, pin))
+		sh.serveContentPath(w, r, origin, NewPinnedVersions(sh.versions, origin, pin), limits)
 	default:
 		sh.counters.NotFound.Add(1)
 		http.NotFound(w, r)
@@ -193,7 +201,7 @@ func (sh *SiteHandler) serveRoot(w http.ResponseWriter, r *http.Request, origin 
 //
 // With ?seq, the outpoint is an origin, and the version of it that seq
 // names is served instead.
-func (sh *SiteHandler) serveContentPath(w http.ResponseWriter, r *http.Request, origin string, versions Versions) {
+func (sh *SiteHandler) serveContentPath(w http.ResponseWriter, r *http.Request, origin string, versions Versions, limits ScopeLimits) {
 	target := strings.TrimPrefix(r.URL.Path, "/content/")
 	locator, pathSeq, hasPathSeq, pathErr := content.SplitVersionLocator(target)
 	if pathErr != nil || (hasPathSeq && r.URL.Query().Has("seq")) {
@@ -231,7 +239,7 @@ func (sh *SiteHandler) serveContentPath(w http.ResponseWriter, r *http.Request, 
 		// The site's own origin is always part of its scope, even when a
 		// scanner has not fetched it yet. This also lets ?seq=-1 resolve via
 		// the same pinned Versions wrapper as root serving.
-		if outpoint != origin && !sh.scope.InScope(r.Context(), origin, latest, outpoint) {
+		if outpoint != origin && !sh.scope.InScopeWithLimits(r.Context(), origin, latest, outpoint, limits) {
 			sh.counters.ScopeRefused.Add(1)
 			http.NotFound(w, r)
 			return

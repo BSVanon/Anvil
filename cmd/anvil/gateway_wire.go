@@ -78,9 +78,20 @@ func gatewayHandlerRegistered(ctx context.Context, cfg *config.Config, srv *api.
 		logger,
 	)
 	srv.SetGatewayRegistrationReload(allow.Reload)
-	srv.SetAdminSiteReload(allow.Reload)
 	resolver := gateway.NewResolver(gatewayResolverOptions(cfg.Gateway, counters))
 	policy := gateway.NewPolicy(allow, resolver)
+	limitsPath := gateway.SiteLimitsFile(cfg.Node.DataDir)
+	reloadSites := func() {
+		limits, err := gateway.ReadSiteLimits(limitsPath)
+		if err != nil {
+			logger.Warn("gateway site limits file invalid, keeping last good limits", "error", err)
+		} else {
+			policy.SetSiteLimits(limits)
+		}
+		allow.Reload()
+	}
+	reloadSites()
+	srv.SetAdminSiteReload(reloadSites)
 	var versions gateway.Versions
 	if tracker != nil {
 		versions = tracker
@@ -99,9 +110,11 @@ func gatewayHandlerRegistered(ctx context.Context, cfg *config.Config, srv *api.
 	// origin the policy allows, as the content index of a scoped node
 	// covers them.
 	if tracker != nil || index != nil {
-		f := &policyFollower{set: followSet(tracker, index, cfg.Content.AllowOrigins), allow: allow, policy: policy, versions: versionView, configured: cfg.Content.TrackOrigins, max: cfg.Content.MaxTrackedOrigins, kick: make(chan struct{}, 1)}
+		f := &policyFollower{set: followSet(tracker, index, cfg.Content.AllowOrigins), allow: allow, policy: policy, versions: versionView, configured: cfg.Content.TrackOrigins, max: cfg.Content.MaxTrackedOrigins, kick: make(chan struct{}, 1),
+			baseLimits: gateway.ScopeLimits{MaxDepth: cfg.Gateway.ScopeMaxDepth, MaxOutpoints: cfg.Gateway.ScopeMaxOutpoints, MaxBytes: cfg.Gateway.ScopeMaxBytes}}
 		if index != nil {
 			f.pins = index.SetPins
+			f.limits = index.SetLimits
 		}
 		f.reload(allow.Snapshot())
 		allow.SetReloadHook(f.reload)
@@ -131,6 +144,26 @@ func gatewayHandlerRegistered(ctx context.Context, cfg *config.Config, srv *api.
 		RateBurst:        cfg.Gateway.SiteRateBurst,
 		ScopeScanTimeout: cfg.Gateway.ScopeScanTimeoutDuration(),
 		ScopeRetryTTL:    cfg.Gateway.ScopeRetryTTLDuration(),
+		ScopeLimits:      gateway.ScopeLimits{MaxDepth: cfg.Gateway.ScopeMaxDepth, MaxOutpoints: cfg.Gateway.ScopeMaxOutpoints, MaxBytes: cfg.Gateway.ScopeMaxBytes},
+	})
+	if index != nil {
+		index.SetScopeObservability(counters, logger)
+	}
+	srv.SetAdminScopeTruncations(func() []gateway.ScopeTruncation {
+		truncated := sites.ScopeTruncations()
+		if index != nil {
+			truncated = append(truncated, index.ScopeTruncations()...)
+		}
+		seen := make(map[string]bool)
+		unique := truncated[:0]
+		for _, item := range truncated {
+			key := item.Origin + "\x00" + item.Limit
+			if !seen[key] {
+				seen[key] = true
+				unique = append(unique, item)
+			}
+		}
+		return unique
 	})
 	srv.SetGatewayStats(sites.Stats)
 
@@ -138,7 +171,7 @@ func gatewayHandlerRegistered(ctx context.Context, cfg *config.Config, srv *api.
 		ticker := time.NewTicker(gatewayReloadInterval)
 		defer ticker.Stop()
 		for range ticker.C {
-			allow.Reload()
+			reloadSites()
 		}
 	}()
 

@@ -129,6 +129,7 @@ var manifest = []Definition{
 	check("gateway", "gateway.allowed_peers", "gateway mode is enabled", "warn when a gateway has no allowed peers", intField("count")),
 	check("gateway", "gateway.certificate", "gateway mode and a host are configured", "warn when absent or renewal failed; fail when expired", hostField("host"), boolField("present"), timeField("not_after"), enumField("last_renewal_error", RenewalErrorCodes...)),
 	check("gateway", "gateway.content_scope", "gateway mode is enabled", "warn for an unrestricted gateway scope", enumField("mode", "site", "any")),
+	check("gateway", "gateway.scope_truncated", "gateway mode is enabled", "warn when a cached site scope hit a walk limit", stringField("origin"), enumField("limit", "depth", "outpoints", "bytes"), intField("value")),
 	check("gateway", "gateway.default_header_fallback", "gateway mode is enabled", "warn when a closed gateway retains the public fallback", boolField("present")),
 	check("gateway", "gateway.enabled", "configuration is loaded", "ok for the configured state", boolField("enabled")),
 	check("gateway", "gateway.mode", "configuration is loaded", "ok for the configured node mode", enumField("mode", "standard", "gateway")),

@@ -13,11 +13,12 @@ import "sync/atomic"
 // listeners and the challenge cache need no second stats plumbing into
 // GET /stats — see cmd/anvil's gateway wiring.
 type Counters struct {
-	Requests     atomic.Int64
-	NotFound     atomic.Int64
-	TXTLookups   atomic.Int64
-	TXTStale     atomic.Int64
-	ScopeRefused atomic.Int64
+	Requests       atomic.Int64
+	NotFound       atomic.Int64
+	TXTLookups     atomic.Int64
+	TXTStale       atomic.Int64
+	ScopeRefused   atomic.Int64
+	ScopeTruncated atomic.Int64
 
 	TLSHandshakes   atomic.Int64
 	CertIssued      atomic.Int64
@@ -36,6 +37,7 @@ func (c *Counters) Snapshot() map[string]int64 {
 		"gateway_txt_lookups":      c.TXTLookups.Load(),
 		"gateway_txt_stale_served": c.TXTStale.Load(),
 		"gateway_scope_refused":    c.ScopeRefused.Load(),
+		"gateway_scope_truncated":  c.ScopeTruncated.Load(),
 
 		"gateway_tls_handshakes":    c.TLSHandshakes.Load(),
 		"gateway_cert_issued":       c.CertIssued.Load(),

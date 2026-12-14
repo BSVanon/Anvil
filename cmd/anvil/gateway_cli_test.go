@@ -139,7 +139,7 @@ func TestPrintGatewayUsageMentionsAllSubcommands(t *testing.T) {
 	n, _ := r.Read(buf)
 	out := string(buf[:n])
 
-	for _, want := range []string{"site add", "site remove", "site list", "peer add", "peer remove", "peer list", "info"} {
+	for _, want := range []string{"site add", "site remove", "site list", "site limits", "peer add", "peer remove", "peer list", "info"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("usage text missing %q:\n%s", want, out)
 		}

@@ -31,7 +31,7 @@ func newWindowIndex(t *testing.T, origin string) *windowIndex {
 // current history gives it, rooted or not as the history says.
 func (w *windowIndex) poll(latest string) {
 	versions, rooted := w.x.scope.versionRoots(w.origin, latest)
-	w.pollRoots(latest, rootsOf(w.origin, latest, versions), rooted)
+	w.pollRoots(latest, rootsOf(w.origin, latest, versions, w.x.scope.limits.MaxOutpoints), rooted)
 }
 
 func (w *windowIndex) pollRoots(latest string, roots []string, rooted bool) {

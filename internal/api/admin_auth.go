@@ -11,6 +11,7 @@ import (
 
 	"github.com/BSVanon/Anvil/internal/config/settings"
 	"github.com/BSVanon/Anvil/internal/doctor"
+	"github.com/BSVanon/Anvil/internal/gateway"
 	"github.com/BSVanon/Anvil/internal/goodneighbour"
 	"github.com/BSVanon/Anvil/internal/overlay/declared/operations"
 	"github.com/BSVanon/Anvil/internal/overlay/health"
@@ -30,6 +31,7 @@ type AdminConfig struct {
 	RootSitesFile         string
 	OperatorSitesFile     string
 	RegistrationSitesFile string
+	SiteLimitsFile        string
 	GatewayAPIHost        string
 	UpgradeStatus         func() (any, error)
 	UpgradePatch          func(*bool, *int64) (any, error)
@@ -58,28 +60,29 @@ type operatorKeySnapshot struct {
 }
 
 type adminState struct {
-	cfg             AdminConfig
-	operatorKeys    atomic.Pointer[operatorKeySnapshot]
-	restartPending  atomic.Bool
-	adminMu         sync.Mutex
-	warningsMu      sync.RWMutex
-	configWarnings  []string
-	runtimeWarnings []string
-	overlayWarning  string
-	overlayState    adminOverlayState
-	overlayKnown    bool
-	beforeAdminMu   func(*http.Request)
-	txWriteSlot     chan struct{}
-	beforeTxReauth  func(*http.Request)
-	beforeTxStop    func(*http.Request)
-	txSyncDir       func(string) error
-	reloadMu        sync.RWMutex
-	siteReload      func()
-	pinStatus       func(context.Context, sitesfile.Entry) (string, string)
-	doctorMu        sync.RWMutex
-	doctorHosts     func() []string
-	doctorCertState doctor.CertificateStateFunc
-	doctorTXTLookup func(context.Context, string) bool
+	cfg                    AdminConfig
+	operatorKeys           atomic.Pointer[operatorKeySnapshot]
+	restartPending         atomic.Bool
+	adminMu                sync.Mutex
+	warningsMu             sync.RWMutex
+	configWarnings         []string
+	runtimeWarnings        []string
+	overlayWarning         string
+	overlayState           adminOverlayState
+	overlayKnown           bool
+	beforeAdminMu          func(*http.Request)
+	txWriteSlot            chan struct{}
+	beforeTxReauth         func(*http.Request)
+	beforeTxStop           func(*http.Request)
+	txSyncDir              func(string) error
+	reloadMu               sync.RWMutex
+	siteReload             func()
+	pinStatus              func(context.Context, sitesfile.Entry) (string, string)
+	doctorMu               sync.RWMutex
+	doctorHosts            func() []string
+	doctorCertState        doctor.CertificateStateFunc
+	doctorTXTLookup        func(context.Context, string) bool
+	doctorScopeTruncations func() []gateway.ScopeTruncation
 }
 
 func newAdminState(cfg AdminConfig) *adminState {

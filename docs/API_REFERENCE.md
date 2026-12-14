@@ -126,6 +126,18 @@ entry. A pin that cannot be proven in the tracked history returns 503 when the
 site is served; the gateway never substitutes the latest version. DNS TXT
 records only discover origins and cannot set a pin.
 
+| Route | Method | Body |
+|---|---|---|
+| `/admin/sites/{entry}/scope-limits` | PUT | One or more of `max_depth`, `max_outpoints`, and `max_bytes` |
+| `/admin/sites/{entry}/scope-limits` | DELETE | Empty |
+
+Per-site scope limits are stored separately from the sites files. Fields left
+out of a PUT inherit the node-wide gateway value, and deleting the override
+restores all node-wide values immediately. A cached scope that reaches a walk
+bound remains usable and deterministic, but is reported as `truncated` by
+gateway statistics and the doctor check so the affected origin and limit are
+visible.
+
 ### POST /sendMessage
 
 ```json
@@ -1317,8 +1329,8 @@ identity listed in `api.operator_keys`.
 | `/admin/node`, `/admin/settings`, `/admin/topics`, `/admin/sites`, `/admin/peers`, `/admin/upgrade`, `/admin/doctor`, `/admin/boxes`, `/admin/ohttp`, `/admin/channels`, `/admin/channels/{id}`, `/admin/brc105/recovery` | GET |
 | `/admin/settings` | PATCH |
 | `/admin/restart`, `/admin/sites`, `/admin/peers`, `/admin/tx`, `/admin/boxes/suspend`, `/admin/boxes/resume`, `/admin/wallet/withdraw`, `/admin/ohttp/rotate`, `/admin/channels/{id}/close`, `/admin/channels/{id}/return` | POST |
-| `/admin/topics/{manager}`, `/admin/sites/{entry}`, `/admin/peers`, `/admin/peers/{identity}` | DELETE |
-| `/admin/topics/{manager}` | PUT |
+| `/admin/topics/{manager}`, `/admin/sites/{entry}`, `/admin/sites/{entry}/pin`, `/admin/sites/{entry}/scope-limits`, `/admin/peers`, `/admin/peers/{identity}` | DELETE |
+| `/admin/topics/{manager}`, `/admin/sites/{entry}/pin`, `/admin/sites/{entry}/scope-limits` | PUT |
 | `/admin/tx/{txid}` | GET, PUT |
 | `/admin/tx` | GET, POST |
 | `/admin/storage`, `/admin/storage/files`, `/admin/storage/blocklist` | GET |
@@ -1466,6 +1478,7 @@ unchanged.
 | `gateway.allowed_peers` | gateway mode is enabled | `count:integer` | warn when a gateway has no allowed peers |
 | `gateway.certificate` | gateway mode and a host are configured | `host:host`, `present:boolean`, `not_after:timestamp`, `last_renewal_error:string{authorization,configuration,connection,dns,rate_limited,storage,timeout,unknown}` | warn when absent or renewal failed; fail when expired |
 | `gateway.content_scope` | gateway mode is enabled | `mode:string{site,any}` | warn for an unrestricted gateway scope |
+| `gateway.scope_truncated` | gateway mode is enabled | `origin:string`, `limit:string{depth,outpoints,bytes}`, `value:integer` | warn when a cached site scope hit a walk limit |
 | `gateway.default_header_fallback` | gateway mode is enabled | `present:boolean` | warn when a closed gateway retains the public fallback |
 | `gateway.enabled` | configuration is loaded | `enabled:boolean` | ok for the configured state |
 | `gateway.mode` | configuration is loaded | `mode:string{standard,gateway}` | ok for the configured node mode |

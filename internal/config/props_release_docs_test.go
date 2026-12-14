@@ -127,6 +127,9 @@ func TestEveryAcceptedTOMLKeyIsInExampleOrExplained(t *testing.T) {
 		"junglebus.subscriptions.name":       "retired JungleBus compatibility field; runtime no-op",
 		"junglebus.subscriptions.from_block": "retired JungleBus compatibility field; runtime no-op",
 		"content_sources":                    "container table; source-specific entries are documented separately",
+		"gateway.scope_max_depth":            "documented in the operational settings table",
+		"gateway.scope_max_outpoints":        "documented in the operational settings table",
+		"gateway.scope_max_bytes":            "documented in the operational settings table",
 	}
 	var missing []string
 	for key := range accepted {

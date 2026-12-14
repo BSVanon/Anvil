@@ -95,6 +95,9 @@ type GatewayConfig struct {
 	TXTCacheEntries         int     `toml:"txt_cache_entries"`
 	ScopeScanTimeout        string  `toml:"scope_scan_timeout"`
 	ScopeRetryTTL           string  `toml:"scope_retry_ttl"`
+	ScopeMaxDepth           int     `toml:"scope_max_depth"`
+	ScopeMaxOutpoints       int     `toml:"scope_max_outpoints"`
+	ScopeMaxBytes           int64   `toml:"scope_max_bytes"`
 	IndexMaxOrigins         int     `toml:"index_max_origins"`
 	IndexMaxOutpoints       int     `toml:"index_max_outpoints"`
 	IndexPollInterval       string  `toml:"index_poll_interval"`

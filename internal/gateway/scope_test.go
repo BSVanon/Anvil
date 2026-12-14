@@ -62,7 +62,7 @@ func TestScanScope_DepthBound(t *testing.T) {
 	}
 	g.set(nodes[5], "<html>leaf</html>")
 
-	result := scanScope(context.Background(), g, nodes[0], nodes[0])
+	result := scanScope(context.Background(), g, nodes[0], nodes[0], defaultScopeLimits, scopeScanOptions{})
 
 	// scopeMaxDepth=4: the root (depth 0) through depth-4 nodes are
 	// reachable (5 levels: node0..node4); node5 sits at depth 5 and is
@@ -82,11 +82,11 @@ func TestScanScope_DepthBound(t *testing.T) {
 }
 
 func TestScanScope_CountBound(t *testing.T) {
-	// One root fanning out to more references than scopeMaxOutpoints
+	// One root fanning out to more references than the default outpoint limit
 	// allows.
 	g := newGraphContent()
 	root := testOutpoint(200, 0)
-	const fanOut = scopeMaxOutpoints + 500
+	fanOut := defaultScopeLimits.MaxOutpoints + 500
 
 	var body strings.Builder
 	body.WriteString("<html>")
@@ -98,10 +98,10 @@ func TestScanScope_CountBound(t *testing.T) {
 	body.WriteString("</html>")
 	g.set(root, body.String())
 
-	result := scanScope(context.Background(), g, root, root)
+	result := scanScope(context.Background(), g, root, root, defaultScopeLimits, scopeScanOptions{})
 
-	if len(result.set) != scopeMaxOutpoints {
-		t.Fatalf("expected the scan to stop at exactly %d outpoints, got %d", scopeMaxOutpoints, len(result.set))
+	if len(result.set) != defaultScopeLimits.MaxOutpoints {
+		t.Fatalf("expected the scan to stop at exactly %d outpoints, got %d", defaultScopeLimits.MaxOutpoints, len(result.set))
 	}
 	if !result.has(children[0]) {
 		t.Fatal("expected the first-referenced child to be in scope")
@@ -134,7 +134,7 @@ func TestScanScope_BytesBound(t *testing.T) {
 	g.set(child3, "<html>leaf</html>")
 	g.set(child4, "<html>leaf</html>")
 
-	result := scanScope(context.Background(), g, root, root)
+	result := scanScope(context.Background(), g, root, root, defaultScopeLimits, scopeScanOptions{})
 
 	if !result.has(child1) || !result.has(child2) {
 		t.Fatal("expected both of root's direct references to be in scope")
@@ -157,7 +157,7 @@ func TestScanScope_RootsAlwaysInScopeEvenUnreferenced(t *testing.T) {
 	g.set(origin, "<html>no refs here</html>")
 	g.set(latest, "<html>no refs here either</html>")
 
-	result := scanScope(context.Background(), g, origin, latest)
+	result := scanScope(context.Background(), g, origin, latest, defaultScopeLimits, scopeScanOptions{})
 	if !result.has(origin) || !result.has(latest) {
 		t.Fatal("expected both the origin and the latest outpoint to be in scope unconditionally")
 	}
@@ -171,7 +171,7 @@ func TestScanScope_NonTextContentIsNotScanned(t *testing.T) {
 
 	// Override Inscription via a tiny wrapper to report a non-text type.
 	binG := &binaryTypeContent{inner: g, binaryOutpoints: map[string]bool{root: true}}
-	result := scanScope(context.Background(), binG, root, root)
+	result := scanScope(context.Background(), binG, root, root, defaultScopeLimits, scopeScanOptions{})
 	if result.has(hidden) {
 		t.Fatal("expected a reference inside non-text (binary) content to never be scanned")
 	}
@@ -239,7 +239,7 @@ func TestScanScope_CompleteWhenFinishedNaturally(t *testing.T) {
 	root := testOutpoint(700, 0)
 	g.set(root, "<html>leaf</html>")
 
-	result := scanScope(context.Background(), g, root, root)
+	result := scanScope(context.Background(), g, root, root, defaultScopeLimits, scopeScanOptions{})
 	if !result.complete {
 		t.Fatal("expected a scan that finishes within its bounds to be complete")
 	}
@@ -259,7 +259,7 @@ func TestScanScope_IncompleteWhenContextDone(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel() // already done before the scan starts
 
-	result := scanScope(ctx, g, root, root)
+	result := scanScope(ctx, g, root, root, defaultScopeLimits, scopeScanOptions{})
 	if result.complete {
 		t.Fatal("expected a scan under an already-done context to be incomplete")
 	}
