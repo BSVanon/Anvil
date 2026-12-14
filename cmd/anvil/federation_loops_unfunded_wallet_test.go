@@ -10,6 +10,7 @@ import (
 
 	"github.com/BSVanon/Anvil/internal/headers"
 	anviloverlay "github.com/BSVanon/Anvil/internal/overlay"
+	"github.com/BSVanon/Anvil/internal/overlay/enginelog"
 	"github.com/BSVanon/Anvil/internal/overlay/federation"
 	"github.com/BSVanon/Anvil/internal/overlay/overlaytest"
 	anvilstorage "github.com/BSVanon/Anvil/internal/overlay/storage"
@@ -105,7 +106,7 @@ func TestRunSyncAdvertisements_UnfundedWalletLogsClearlyAndKeepsRunning(t *testi
 
 	var logged syncBuffer
 	previous := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
+	slog.SetDefault(slog.New(enginelog.Wrap(slog.NewTextHandler(&logged, nil))))
 	t.Cleanup(func() { slog.SetDefault(previous) })
 
 	if err := eng.SyncAdvertisements(context.Background()); err != nil {
@@ -125,5 +126,83 @@ func TestRunSyncAdvertisements_UnfundedWalletLogsClearlyAndKeepsRunning(t *testi
 	}
 	if !strings.Contains(out, "not enough funds") {
 		t.Fatalf("expected the warning to name the real cause (not enough funds); got:\n%s", out)
+	}
+}
+
+// TestSyncAdvertisements_PausedMintGateLogsOnlyGateState exercises the
+// upstream engine's SyncAdvertisements create path against Anvil's actual
+// limited advertiser. A repair-paused gate is an expected state, so its own
+// single state-change line remains visible while the engine's repeated Error
+// record is downgraded and dropped at the normal Info logging floor.
+func TestSyncAdvertisements_PausedMintGateLogsOnlyGateState(t *testing.T) {
+	root := t.TempDir()
+
+	hs, err := headers.NewTestStore(filepath.Join(root, "h"))
+	if err != nil {
+		t.Fatalf("headers.NewTestStore: %v", err)
+	}
+	t.Cleanup(func() { _ = hs.Close() })
+	ps, err := spv.NewProofStore(filepath.Join(root, "proofs"))
+	if err != nil {
+		t.Fatalf("spv.NewProofStore: %v", err)
+	}
+	t.Cleanup(func() { _ = ps.Close() })
+	mempool := txrelay.NewMempool()
+	broadcaster := txrelay.NewBroadcaster(mempool, nil, slog.Default())
+
+	priv, err := ec.NewPrivateKey()
+	if err != nil {
+		t.Fatalf("new priv: %v", err)
+	}
+	walletDir := filepath.Join(root, "wallet")
+	if err := os.MkdirAll(walletDir, 0o755); err != nil {
+		t.Fatalf("mkdir wallet dir: %v", err)
+	}
+	nw, err := anvilwallet.New(priv.Wif(), walletDir, hs, ps, broadcaster, nil, slog.Default())
+	if err != nil {
+		t.Fatalf("anvilwallet.New: %v", err)
+	}
+	t.Cleanup(nw.Close)
+
+	dir, err := anviloverlay.NewDirectory(filepath.Join(root, "overlay"))
+	if err != nil {
+		t.Fatalf("open overlay directory: %v", err)
+	}
+	t.Cleanup(func() { _ = dir.Close() })
+	overlaytest.SeedFundingBlock(t, hs)
+	eng, err := v3engine.New(&v3engine.Config{
+		Storage:      anvilstorage.New(dir.DB()),
+		HeadersStore: hs,
+		LookupDB:     dir.DB(),
+		HostingURL:   "https://my-anvil.example.org",
+	})
+	if err != nil {
+		t.Fatalf("v3engine.New: %v", err)
+	}
+
+	var logged syncBuffer
+	previous := slog.Default()
+	logger := slog.New(enginelog.Wrap(slog.NewTextHandler(&logged, nil)))
+	slog.SetDefault(logger)
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	gate := newAdvertMintGate(root, mintTestInterval, &mintSources{
+		repairActive: func() bool { return true },
+	}, logger)
+	raw := federation.NewAdvertiser(nw.Wallet(), "https://my-anvil.example.org",
+		federation.NewSHIPStorage(dir.DB()), federation.NewSLAPStorage(dir.DB()), anvilstorage.New(dir.DB()))
+	eng.Advertiser = limitChosenAdvertiser(raw, nil, gate)
+
+	for range 2 {
+		if err := eng.SyncAdvertisements(context.Background()); err != nil {
+			t.Fatalf("SyncAdvertisements returned an error instead of swallowing the gate refusal: %v", err)
+		}
+	}
+
+	out := logged.String()
+	if strings.Contains(out, "failed to create SHIP/SLAP advertisements") {
+		t.Fatalf("paused mint gate reached the engine's Error log: %s", out)
+	}
+	if count := strings.Count(out, "advertisement mints paused"); count != 1 {
+		t.Fatalf("gate state-change lines = %d, want 1: %s", count, out)
 	}
 }

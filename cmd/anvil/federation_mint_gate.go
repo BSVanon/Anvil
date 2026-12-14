@@ -2,12 +2,12 @@ package main
 
 import (
 	"context"
-	"errors"
 	"log/slog"
 	"path/filepath"
 	"sync"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/overlay/enginelog"
 	"github.com/BSVanon/Anvil/internal/wallet"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/advertiser"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
@@ -34,7 +34,7 @@ func advertiseInterval(secs int) time.Duration {
 	return time.Duration(secs) * time.Second
 }
 
-var errMintGated = errors.New("advertisement mint paused")
+var errMintGated = enginelog.ErrAdvertMintPaused
 
 // mintSources are the wallet facts the gate reads. Either may be nil: a nil
 // repairActive never blocks, and a nil verdict leaves the last mint pending

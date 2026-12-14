@@ -28,35 +28,51 @@ func (r *recorder) Handle(_ context.Context, rec slog.Record) error {
 func (r *recorder) WithAttrs(_ []slog.Attr) slog.Handler { return r }
 func (r *recorder) WithGroup(_ string) slog.Handler      { return r }
 
-// TestWrap_DowngradesCancellationErrorsOnly matches the spec: a cancelled
-// or expired context's Error record is downgraded (and, at the inner
-// handler's ordinary Info floor, dropped), a genuine error's is not.
-func TestWrap_DowngradesCancellationErrorsOnly(t *testing.T) {
+// TestWrap_DowngradesExpectedErrorsOnly proves both downgrade rules, including
+// their Info-floor drop behavior and their Debug visibility.
+func TestWrap_DowngradesExpectedErrorsOnly(t *testing.T) {
 	cases := []struct {
 		name        string
+		message     string
 		err         error
-		wantHandled bool
+		wantDemoted bool
 	}{
-		{"context canceled", context.Canceled, false},
-		{"context deadline exceeded", context.DeadlineExceeded, false},
-		{"wrapped canceled", fmt.Errorf("storage: %w", context.Canceled), false},
-		{"wrapped deadline exceeded", fmt.Errorf("storage: %w", context.DeadlineExceeded), false},
-		{"genuine error", errors.New("disk failure"), true},
+		{"context canceled", "failed to find output in Lookup", context.Canceled, true},
+		{"context deadline exceeded", "failed to find output in Lookup", context.DeadlineExceeded, true},
+		{"wrapped canceled", "failed to find output in Lookup", fmt.Errorf("storage: %w", context.Canceled), true},
+		{"wrapped deadline exceeded", "failed to find output in Lookup", fmt.Errorf("storage: %w", context.DeadlineExceeded), true},
+		{"mint gate", "failed to create SHIP/SLAP advertisements", ErrAdvertMintPaused, true},
+		{"wrapped mint gate", "failed to create SHIP/SLAP advertisements", fmt.Errorf("create: %w", ErrAdvertMintPaused), true},
+		{"other create failure", "failed to create SHIP/SLAP advertisements", errors.New("disk failure"), false},
+		{"mint gate at another call site", "failed to submit SHIP/SLAP advertisements", ErrAdvertMintPaused, false},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			rec := &recorder{minLevel: slog.LevelInfo}
 			logger := slog.New(Wrap(rec))
-			logger.Error("failed to find output in Lookup", "outpoint", "abc:0", "error", c.err)
-			if c.wantHandled {
+			logger.Error(c.message, "outpoint", "abc:0", "error", c.err)
+			if !c.wantDemoted {
 				if len(rec.records) != 1 {
-					t.Fatalf("got %d records, want 1 (a genuine error keeps its Error level and reaches the inner handler)", len(rec.records))
+					t.Fatalf("got %d records, want 1 (an unrelated error keeps its Error level and reaches the inner handler)", len(rec.records))
 				}
 				if rec.records[0].Level != slog.LevelError {
 					t.Errorf("level = %v, want Error", rec.records[0].Level)
 				}
 			} else if len(rec.records) != 0 {
 				t.Fatalf("got %d records, want 0 (downgraded to Debug, which the inner handler's Info floor drops)", len(rec.records))
+			}
+
+			debugRec := &recorder{minLevel: slog.LevelDebug}
+			slog.New(Wrap(debugRec)).Error(c.message, "error", c.err)
+			if len(debugRec.records) != 1 {
+				t.Fatalf("Debug handler got %d records, want 1", len(debugRec.records))
+			}
+			wantLevel := slog.LevelError
+			if c.wantDemoted {
+				wantLevel = slog.LevelDebug
+			}
+			if got := debugRec.records[0].Level; got != wantLevel {
+				t.Errorf("Debug handler level = %v, want %v", got, wantLevel)
 			}
 		})
 	}
