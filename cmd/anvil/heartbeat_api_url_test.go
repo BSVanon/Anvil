@@ -2,14 +2,71 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
 
 const apiURLTestIdentity = "02aabbcc"
+
+type apiURLFakeWaiter struct {
+	requested chan time.Duration
+	advance   chan struct{}
+}
+
+func newAPIURLFakeWaiter() *apiURLFakeWaiter {
+	return &apiURLFakeWaiter{
+		requested: make(chan time.Duration, 1),
+		advance:   make(chan struct{}),
+	}
+}
+
+func (f *apiURLFakeWaiter) wait(ctx context.Context, interval time.Duration) bool {
+	select {
+	case f.requested <- interval:
+	case <-ctx.Done():
+		return false
+	}
+	select {
+	case <-f.advance:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
+func (f *apiURLFakeWaiter) expect(t *testing.T, want time.Duration) {
+	t.Helper()
+	if got := <-f.requested; got != want {
+		t.Fatalf("wait interval %s, want %s", got, want)
+	}
+}
+
+func startWithAPIURLFakeWaiter(t *testing.T, h *heartbeatAPIURL, waiter *apiURLFakeWaiter) (context.CancelFunc, <-chan struct{}) {
+	t.Helper()
+	h.waitFor = waiter.wait
+	ctx, cancel := context.WithCancel(context.Background())
+	done := h.Start(ctx, nil)
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+	return cancel, done
+}
+
+func healthHandler(healthy *atomic.Bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !healthy.Load() {
+			http.Error(w, "down", http.StatusBadGateway)
+			return
+		}
+		statusHandler(apiURLTestIdentity)(w, r)
+	}
+}
 
 func apiURLTestServer(t *testing.T, handler http.HandlerFunc) *httptest.Server {
 	t.Helper()
@@ -139,4 +196,94 @@ func TestHeartbeatAPIURLStartChecksOnTick(t *testing.T) {
 	if h.Fn()() != srv.URL {
 		t.Fatal("not published after checks")
 	}
+}
+
+func TestHeartbeatAPIURLStartRetriesFailureAfter15Seconds(t *testing.T) {
+	var healthy atomic.Bool
+	srv := apiURLTestServer(t, healthHandler(&healthy))
+	h := newHeartbeatAPIURL(srv.URL, apiURLTestIdentity, func() bool { return true }, srv.Client())
+	h.logf = func(string, ...any) {}
+	waiter := newAPIURLFakeWaiter()
+	_, _ = startWithAPIURLFakeWaiter(t, h, waiter)
+
+	waiter.expect(t, 15*time.Second)
+	healthy.Store(true)
+	waiter.advance <- struct{}{}
+	waiter.expect(t, apiURLCheckInterval)
+	if got := h.Fn()(); got != srv.URL {
+		t.Fatalf("published url %q, want %q after retry", got, srv.URL)
+	}
+}
+
+func TestHeartbeatAPIURLStartBacksOffRepeatedFailures(t *testing.T) {
+	var healthy atomic.Bool
+	srv := apiURLTestServer(t, healthHandler(&healthy))
+	h := newHeartbeatAPIURL(srv.URL, apiURLTestIdentity, func() bool { return true }, srv.Client())
+	h.logf = func(string, ...any) {}
+	waiter := newAPIURLFakeWaiter()
+	_, _ = startWithAPIURLFakeWaiter(t, h, waiter)
+
+	for _, want := range []time.Duration{
+		15 * time.Second,
+		30 * time.Second,
+		time.Minute,
+		2 * time.Minute,
+		5 * time.Minute,
+		5 * time.Minute,
+	} {
+		waiter.expect(t, want)
+		waiter.advance <- struct{}{}
+	}
+}
+
+func TestHeartbeatAPIURLStartResetsRetryScheduleAfterPass(t *testing.T) {
+	var healthy atomic.Bool
+	healthy.Store(true)
+	srv := apiURLTestServer(t, healthHandler(&healthy))
+	h := newHeartbeatAPIURL(srv.URL, apiURLTestIdentity, func() bool { return true }, srv.Client())
+	h.logf = func(string, ...any) {}
+	waiter := newAPIURLFakeWaiter()
+	_, _ = startWithAPIURLFakeWaiter(t, h, waiter)
+
+	waiter.expect(t, apiURLCheckInterval)
+	healthy.Store(false)
+	waiter.advance <- struct{}{}
+	waiter.expect(t, 15*time.Second)
+}
+
+func TestHeartbeatAPIURLStartLogsOnlyStateChanges(t *testing.T) {
+	var healthy atomic.Bool
+	srv := apiURLTestServer(t, healthHandler(&healthy))
+	h := newHeartbeatAPIURL(srv.URL, apiURLTestIdentity, func() bool { return true }, srv.Client())
+	var logs []string
+	h.logf = func(format string, args ...any) { logs = append(logs, fmt.Sprintf(format, args...)) }
+	waiter := newAPIURLFakeWaiter()
+	_, _ = startWithAPIURLFakeWaiter(t, h, waiter)
+
+	waiter.expect(t, 15*time.Second)
+	waiter.advance <- struct{}{}
+	waiter.expect(t, 30*time.Second)
+	healthy.Store(true)
+	waiter.advance <- struct{}{}
+	waiter.expect(t, apiURLCheckInterval)
+	if len(logs) != 2 {
+		t.Fatalf("log lines %d, want 2: %q", len(logs), logs)
+	}
+	if !strings.Contains(logs[0], "failed") || !strings.Contains(logs[1], "passed") {
+		t.Fatalf("logs %q, want one failed then one passed line", logs)
+	}
+}
+
+func TestHeartbeatAPIURLStartStopsOnContextCancellation(t *testing.T) {
+	var healthy atomic.Bool
+	healthy.Store(true)
+	srv := apiURLTestServer(t, healthHandler(&healthy))
+	h := newHeartbeatAPIURL(srv.URL, apiURLTestIdentity, func() bool { return true }, srv.Client())
+	h.logf = func(string, ...any) {}
+	waiter := newAPIURLFakeWaiter()
+	cancel, done := startWithAPIURLFakeWaiter(t, h, waiter)
+
+	waiter.expect(t, apiURLCheckInterval)
+	cancel()
+	<-done
 }

@@ -20,6 +20,14 @@ const (
 	apiURLCheckMaxBody  = 64 << 10
 )
 
+var apiURLRetryIntervals = [...]time.Duration{
+	15 * time.Second,
+	30 * time.Second,
+	time.Minute,
+	2 * time.Minute,
+	5 * time.Minute,
+}
+
 // heartbeatAPIURL decides what api_url the heartbeat carries. It returns the
 // configured node.public_url only when the url is a clean https url, the node
 // publishes topology (checked at call time), and a self-check passed: the
@@ -30,10 +38,12 @@ type heartbeatAPIURL struct {
 	publishTopology func() bool
 	client          *http.Client
 	logf            func(format string, args ...any)
+	waitFor         func(context.Context, time.Duration) bool
 
 	mu       sync.Mutex
 	verified bool
 	known    bool // a check has completed at least once
+	retries  int  // consecutive failed checks already scheduled
 }
 
 // newHeartbeatAPIURL builds the checker. base supplies the transport (nil uses
@@ -53,7 +63,7 @@ func newHeartbeatAPIURL(publicURL, identity string, publishTopology func() bool,
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	return &heartbeatAPIURL{
 		url: normalized, identity: strings.ToLower(identity), publishTopology: publishTopology,
-		client: client, logf: log.Printf,
+		client: client, logf: log.Printf, waitFor: waitForAPIURLCheck,
 	}
 }
 
@@ -72,28 +82,56 @@ func (h *heartbeatAPIURL) Fn() func() string {
 	}
 }
 
-// Start runs the self-check now and then every 30 minutes, off the caller's
-// goroutine. tick is replaceable in tests; nil uses a real ticker.
-func (h *heartbeatAPIURL) Start(ctx context.Context, tick <-chan time.Time) {
+// Start runs the self-check now and then at the appropriate interval, off the
+// caller's goroutine. tick is replaceable in tests; nil uses timed checks. The
+// returned channel closes when the checker stops.
+func (h *heartbeatAPIURL) Start(ctx context.Context, tick <-chan time.Time) <-chan struct{} {
+	done := make(chan struct{})
 	if h.url == "" {
-		return
+		close(done)
+		return done
 	}
 	go func() {
+		defer close(done)
 		h.Check(ctx)
-		if tick == nil {
-			ticker := time.NewTicker(apiURLCheckInterval)
-			defer ticker.Stop()
-			tick = ticker.C
-		}
 		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-tick:
-				h.Check(ctx)
+			if tick == nil {
+				if !h.waitFor(ctx, h.nextCheckInterval()) {
+					return
+				}
+			} else {
+				select {
+				case <-ctx.Done():
+					return
+				case <-tick:
+				}
 			}
+			h.Check(ctx)
 		}
 	}()
+	return done
+}
+
+func waitForAPIURLCheck(ctx context.Context, interval time.Duration) bool {
+	timer := time.NewTimer(interval)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
+	}
+}
+
+func (h *heartbeatAPIURL) nextCheckInterval() time.Duration {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.verified {
+		return apiURLCheckInterval
+	}
+	interval := apiURLRetryIntervals[min(h.retries, len(apiURLRetryIntervals)-1)]
+	h.retries++
+	return interval
 }
 
 // Check runs one self-check and records the result, logging only a change.
@@ -102,6 +140,9 @@ func (h *heartbeatAPIURL) Check(ctx context.Context) {
 	h.mu.Lock()
 	changed := !h.known || h.verified != ok
 	h.known, h.verified = true, ok
+	if ok {
+		h.retries = 0
+	}
 	h.mu.Unlock()
 	if !changed {
 		return
