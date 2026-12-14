@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"sort"
+	"strings"
 	"testing"
 	"time"
 
@@ -64,7 +65,15 @@ func TestPrivateHomeProtoWalletSignatureAndTampering(t *testing.T) {
 		"homes":     func(r *PrivateHomeRecord) { r.Homes = []string{} },
 		"issuedAt":  func(r *PrivateHomeRecord) { r.IssuedAt-- },
 		"expiresAt": func(r *PrivateHomeRecord) { r.ExpiresAt-- },
-		"signature": func(r *PrivateHomeRecord) { r.Signature = r.Signature[:len(r.Signature)-2] + "00" },
+		"signature": func(r *PrivateHomeRecord) {
+			// Always change the last byte: a signature that already ends in 00
+			// would otherwise stay intact and verify.
+			last := "00"
+			if strings.HasSuffix(r.Signature, last) {
+				last = "01"
+			}
+			r.Signature = r.Signature[:len(r.Signature)-2] + last
+		},
 	}
 	for name, mutate := range tests {
 		t.Run(name, func(t *testing.T) {
