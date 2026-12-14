@@ -1018,6 +1018,13 @@ framing: with `x-includes-off-chain-values: true`, the body is a Bitcoin varint
 containing the BEEF byte length, followed by that BEEF and the off-chain values.
 The earlier Anvil ordering remains accepted for compatibility.
 
+When a declared topic's stored outputs have reached `overlay.topic_max_bytes`,
+`POST /submit` and `POST /overlay/submit` refuse a submission to that topic with
+507 and
+`{"status":"error","code":"topic_storage_full","description":"Declared topic storage quota is full.","error":"Declared topic storage quota is full."}`.
+Nothing already stored is changed. The submission can succeed once the topic is
+under its quota again.
+
 ### UHRP advertisements
 
 The `tm_uhrp` topic admits canonical BRC-26 PushDrop advertisements only after
