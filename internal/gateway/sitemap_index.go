@@ -1,17 +1,27 @@
 package gateway
 
-import "context"
+import (
+	"context"
+	"reflect"
+)
 
-// SiteMapIndexResolver finds the home-page outpoint for ORDFS site maps.
-// It shares the bounded site-map cache with the gateway site handler, so
-// map verdicts are reused without a second parser or fetch path.
+// SiteMapIndexResolver finds the home-page outpoint for ORDFS site maps. It
+// uses the gateway's site-map cache implementation (same parser, bounds and
+// detached fetch) with its own cache instance.
 type SiteMapIndexResolver struct {
 	cache *siteMapCache
 }
 
 // NewSiteMapIndexResolver creates a resolver backed by content's shared
-// inscription fetcher.
+// inscription fetcher. Without a fetcher (nil, or a typed nil pointer) it
+// returns nil, and a nil resolver resolves nothing.
 func NewSiteMapIndexResolver(content contentFetcher) *SiteMapIndexResolver {
+	if content == nil {
+		return nil
+	}
+	if v := reflect.ValueOf(content); v.Kind() == reflect.Pointer && v.IsNil() {
+		return nil
+	}
 	return &SiteMapIndexResolver{cache: newSiteMapCache(content)}
 }
 

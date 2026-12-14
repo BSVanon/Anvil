@@ -111,3 +111,25 @@ func TestSiteMapIndexResolverHonorsCallerWaitBound(t *testing.T) {
 	}
 	close(finished)
 }
+
+type nilPointerFetcher struct{}
+
+func (*nilPointerFetcher) Inscription(context.Context, string, int) ([]byte, string, error) {
+	panic("a resolver without a fetcher must not fetch")
+}
+
+func TestSiteMapIndexResolverWithoutFetcherResolvesNothing(t *testing.T) {
+	outpoint := testOutpoint(1300, 0)
+	var typedNil *nilPointerFetcher
+	for name, resolver := range map[string]*SiteMapIndexResolver{
+		"nil":       NewSiteMapIndexResolver(nil),
+		"typed nil": NewSiteMapIndexResolver(typedNil),
+	} {
+		if resolver != nil {
+			t.Fatalf("%s fetcher: resolver = %#v, want nil", name, resolver)
+		}
+		if entry, ok := resolver.IndexEntry(context.Background(), outpoint); ok || entry != "" {
+			t.Fatalf("%s fetcher: IndexEntry = %q, %v", name, entry, ok)
+		}
+	}
+}
