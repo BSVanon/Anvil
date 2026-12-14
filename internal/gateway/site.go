@@ -2,7 +2,6 @@ package gateway
 
 import (
 	"errors"
-	"fmt"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -66,6 +65,7 @@ type SiteHandler struct {
 	trustProxy bool
 	trustHops  int
 	limits     ScopeLimits
+	siteMaps   *siteMapCache
 }
 
 // NewSiteHandler builds a SiteHandler from cfg.
@@ -106,6 +106,7 @@ func NewSiteHandler(cfg SiteHandlerConfig) *SiteHandler {
 		trustProxy: cfg.TrustProxy,
 		trustHops:  cfg.TrustProxyHops,
 		limits:     scope.limits,
+		siteMaps:   newSiteMapCache(cfg.Content),
 	}
 	sh.setVersionHistory(versions)
 	return sh
@@ -143,57 +144,19 @@ func (sh *SiteHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// A version is asked for as /content/<origin>?seq= (serveVersion).
 		// "/" with a seq is not served, and must not fall through to "/"'s
 		// plain latest-version behaviour below.
+		setSiteCORS(w.Header(), false)
+		sh.decorateSiteMapResponse(w, r, origin, NewPinnedVersions(sh.versions, origin, pin))
 		sh.counters.NotFound.Add(1)
 		http.NotFound(w, r)
 	case r.URL.Path == "/":
-		sh.serveRoot(w, r, origin, NewPinnedVersions(sh.versions, origin, pin))
+		setSiteCORS(w.Header(), false)
+		sh.serveSitePath(w, r, origin, NewPinnedVersions(sh.versions, origin, pin))
 	case strings.HasPrefix(r.URL.Path, "/content/"):
+		setSiteCORS(w.Header(), false)
 		sh.serveContentPath(w, r, origin, NewPinnedVersions(sh.versions, origin, pin), limits)
 	default:
-		sh.counters.NotFound.Add(1)
-		http.NotFound(w, r)
+		sh.serveSitePath(w, r, origin, NewPinnedVersions(sh.versions, origin, pin))
 	}
-}
-
-// serveRoot implements "/": the latest version, with a
-// short max-age, an ETag honouring If-None-Match, and the mirror headers.
-func (sh *SiteHandler) serveRoot(w http.ResponseWriter, r *http.Request, origin string, versions Versions) {
-	outpoint, err := versions.Latest(origin)
-	if err != nil {
-		if errors.Is(err, ErrPinnedUnavailable) {
-			http.Error(w, "pinned version unavailable", http.StatusServiceUnavailable)
-			return
-		}
-		sh.logger.Warn("gateway latest version lookup failed", "origin", origin)
-		http.Error(w, "latest version unavailable", http.StatusBadGateway)
-		return
-	}
-
-	etag := `"` + outpoint + `"`
-	w.Header().Set("ETag", etag)
-	if etagMatches(r.Header.Get("If-None-Match"), etag) {
-		w.WriteHeader(http.StatusNotModified)
-		return
-	}
-
-	txid, vout, ok := splitOutpoint(outpoint)
-	if !ok {
-		http.Error(w, "invalid version outpoint", http.StatusBadGateway)
-		return
-	}
-	data, contentType, err := sh.content.Inscription(r.Context(), txid, vout)
-	if err != nil {
-		// Content-fetch errors log the txid only.
-		sh.logger.Warn("gateway content fetch failed", "txid", txid)
-		http.Error(w, "fetch failed", http.StatusBadGateway)
-		return
-	}
-
-	w.Header().Set(originHeader, origin)
-	w.Header().Set(outpointHeader, outpoint)
-	w.Header().Set("Content-Type", contentType)
-	w.Header().Set("Cache-Control", fmt.Sprintf("public, max-age=%d", int(sh.rootMaxAge.Seconds())))
-	_, _ = w.Write(data)
 }
 
 // serveContentPath implements "/content/<txid>_<vout>", subject to the

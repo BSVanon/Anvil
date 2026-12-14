@@ -880,6 +880,37 @@ Every raw transaction fetched to serve `/content` is decoded and its bytes are
 hashed before use. A transaction whose computed txid does not match the
 requested txid is rejected.
 
+### Site maps (ORDFS-compatible)
+
+On an allowed site host, a pin-aware latest inscription with content type
+`ord-fs/json` maps real request paths to inscriptions.
+
+| Site request | Result |
+|---|---|
+| `/` | Serve the `index.html` entry, or 404 |
+| `/path` | Serve exact `path`; otherwise redirect to `/path/` when `path/index.html` exists |
+| `/path/` | Serve `path/index.html`, or 404 |
+| Missing path | Serve `404.html` with status 404 when present; otherwise plain 404 |
+| Any path with an invalid map | 502 `invalid site map` |
+
+The map is a UTF-8 JSON object with at most 16,384 unique keys and a 4 MiB
+body. Each value is a string containing `ord://TXID_VOUT` or bare
+`TXID_VOUT`. Keys are case-sensitive relative paths of at most 512 bytes: no
+leading slash or `content/` prefix, no empty, `.` or `..` segment, and no
+`\`, `?`, `#`, or control character. A non-object, duplicate key,
+non-string value, bad path, bad pointer, BOM, or trailing data invalidates the
+whole map. A mapped `ord-fs/json` target is returned as JSON without another
+map lookup.
+
+Every map response, including redirects, not-found answers, conditional 304s,
+and invalid-map errors, carries `X-Site-Map: MAP_OUTPOINT`. Served entries use
+their own outpoint for `X-Outpoint` and ETag, the site origin for `X-Origin`,
+and the short site-root cache lifetime. Site roots and map paths allow
+`Access-Control-Allow-Origin: *` and expose `X-Origin`, `X-Outpoint`, and
+`X-Site-Map`; site-host `/content/` responses expose the first two. Map entries
+also become roots of the site's scoped `/content/` walk, while direct mapped
+path serving remains available if that walk reaches a configured bound.
+
 A node's `[content] serve` setting can narrow what every `/content` form serves
 (`"scoped"`) or close them (`"off"`). In scoped mode, a route serves a
 transaction-folder transaction or an outpoint in the content scope of

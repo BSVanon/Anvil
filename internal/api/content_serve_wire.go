@@ -35,7 +35,8 @@ func (s *Server) WireContentServe(ctx context.Context, cfg *config.Config, logge
 	index := gateway.NewScopeIndex(gateway.ScopeIndexConfig{Content: cs, Versions: versions, Logger: logger,
 		MaxOrigins: cfg.Gateway.IndexMaxOrigins, MaxOutpoints: cfg.Gateway.IndexMaxOutpoints, PollInterval: cfg.Gateway.IndexPollIntervalDuration(),
 		ScopeScanTimeout: cfg.Gateway.ScopeScanTimeoutDuration(), ScopeRetryTTL: cfg.Gateway.ScopeRetryTTLDuration(),
-		ScopeLimits: gateway.ScopeLimits{MaxDepth: cfg.Gateway.ScopeMaxDepth, MaxOutpoints: cfg.Gateway.ScopeMaxOutpoints, MaxBytes: cfg.Gateway.ScopeMaxBytes}})
+		ScopeLimits:  gateway.ScopeLimits{MaxDepth: cfg.Gateway.ScopeMaxDepth, MaxOutpoints: cfg.Gateway.ScopeMaxOutpoints, MaxBytes: cfg.Gateway.ScopeMaxBytes},
+		RootExpander: gateway.SiteMapRootExpander})
 	index.SetOrigins(append(slices.Clone(cfg.Content.AllowOrigins), cfg.Content.TrackOrigins...))
 	cs.SetServePolicy(content.ServeScoped, index)
 	go index.Run(ctx)

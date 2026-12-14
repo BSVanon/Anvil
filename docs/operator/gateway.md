@@ -149,6 +149,29 @@ When enforcing its content-scope limits, the gateway scans the origin and latest
 keeps its `content_scope` in every mode, `"off"` included. On a `"scoped"` gateway the API
 host serves the sites' scope as well. See [Which Content the API Serves](content-serving.md).
 
+## Site maps (ORDFS-compatible)
+
+When a site's pin-aware latest inscription has content type `ord-fs/json`, the
+gateway treats it as a path map. `/` serves `index.html`; an exact path serves
+its matching entry; a path with only a matching `path/index.html` redirects to
+`/path/`; and `/path/` serves `path/index.html`. A missing path uses `404.html`
+with status 404 when present. An invalid map returns 502 `invalid site map`.
+
+The body is a UTF-8 JSON object whose keys are relative, case-sensitive paths
+and whose string values are `ord://TXID_VOUT` or bare `TXID_VOUT` pointers.
+Paths cannot start with `/` or `content/`, contain empty, `.` or `..` segments,
+or contain `\`, `?`, `#`, or control characters. A path is at most 512 bytes.
+Maps are limited to 16,384 entries and 4 MiB; duplicate keys and non-string
+values invalidate the whole map. A map target with content type `ord-fs/json`
+is served as JSON rather than interpreted as another map.
+
+Map responses carry `X-Site-Map` with the effective map outpoint. Served files
+also carry `X-Origin`, `X-Outpoint`, their own content type and ETag, and the
+site's short root cache lifetime. Site-host root, map-path, and `/content/`
+responses allow `*` cross-origin reads and expose the applicable mirror
+headers. Map targets enter the site's `/content/` scope, but path serving does
+not depend on whether a bounded scope walk was truncated.
+
 ## Replacing a server without changing identity
 
 Create an encrypted identity bundle while the old server is still available:

@@ -145,6 +145,7 @@ func gatewayHandlerRegistered(ctx context.Context, cfg *config.Config, srv *api.
 		ScopeScanTimeout: cfg.Gateway.ScopeScanTimeoutDuration(),
 		ScopeRetryTTL:    cfg.Gateway.ScopeRetryTTLDuration(),
 		ScopeLimits:      gateway.ScopeLimits{MaxDepth: cfg.Gateway.ScopeMaxDepth, MaxOutpoints: cfg.Gateway.ScopeMaxOutpoints, MaxBytes: cfg.Gateway.ScopeMaxBytes},
+		RootExpander:     gateway.SiteMapRootExpander,
 	})
 	if index != nil {
 		index.SetScopeObservability(counters, logger)
