@@ -119,7 +119,9 @@ type Server struct {
 	brc31MaxPerSource    int                     // BRC-31 session bound for one initial request source
 	brc31MaxPerIdentity  int                     // BRC-31 session bound for one claimed identity
 	gatewayStatsFn       func() map[string]int64 // optional: merged into GET /stats under "gateway" — see SetGatewayStats
-	messagingPolicy      MessagingPolicy         // see MessagingPolicy's doc comment
+	gatewayScopeReporter siteScopeReporter
+	scopeReportWait      time.Duration
+	messagingPolicy      MessagingPolicy // see MessagingPolicy's doc comment
 	certificateGate      CertificateAdmission
 	tracking             trackingSlot     // POST /broadcast's tip credential; see SetTipCredential
 	spendWatch           spendWatchStatus // GET /status's spend_watch; see SetSpendWatchStatus

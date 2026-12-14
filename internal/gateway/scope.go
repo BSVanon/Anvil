@@ -3,6 +3,7 @@ package gateway
 import (
 	"context"
 	"log/slog"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -83,15 +84,33 @@ type contentFetcher interface {
 // window rather than one per request, while still eventually trying
 // again rather than wedging a site's scope incomplete forever.
 type scopeResult struct {
-	origin         string
-	set            map[string]struct{}
-	complete       bool
-	expires        time.Time
-	truncatedBy    map[string]bool
-	bytesFetched   int64
-	limits         ScopeLimits
-	follows        []scopeFollow
-	followsChecked time.Time
+	origin          string
+	set             map[string]struct{}
+	sortedOnce      sync.Once
+	sortedOutpoints []string
+	sortOutpoints   func([]string)
+	complete        bool
+	expires         time.Time
+	truncatedBy     map[string]bool
+	bytesFetched    int64
+	limits          ScopeLimits
+	follows         []scopeFollow
+	followsChecked  time.Time
+}
+
+func (r *scopeResult) outpoints() []string {
+	r.sortedOnce.Do(func() {
+		r.sortedOutpoints = make([]string, 0, len(r.set))
+		for outpoint := range r.set {
+			r.sortedOutpoints = append(r.sortedOutpoints, outpoint)
+		}
+		if r.sortOutpoints != nil {
+			r.sortOutpoints(r.sortedOutpoints)
+			return
+		}
+		sort.Strings(r.sortedOutpoints)
+	})
+	return r.sortedOutpoints
 }
 
 // scopeCache caches the result per (origin, latest
@@ -181,64 +200,11 @@ func (c *scopeCache) scope(ctx context.Context, origin, latestOutpoint string) *
 }
 
 func (c *scopeCache) scopeWithLimits(ctx context.Context, origin, latestOutpoint string, limits ScopeLimits) *scopeResult {
-	limits = normalizeScopeLimits(limits)
-	key := scopeCacheKey(origin, latestOutpoint, limits)
-	if cached := c.cacheGet(key); cached != nil {
-		return cached
-	}
-	v, _, _ := c.sf.Do(key, func() (interface{}, error) {
-		if cached := c.cacheGet(key); cached != nil {
-			return cached, nil
-		}
-
-		scanCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), c.scanTimeout)
-		defer cancel()
-		versions, rooted := c.versionRoots(origin, latestOutpoint)
-		result := scanScope(scanCtx, c.content, origin, latestOutpoint, limits, scopeScanOptions{resolver: c.resolver, rootExpander: c.rootExpander}, versions...)
-		if len(result.follows) > 0 {
-			result.followsChecked = c.now()
-		}
-		if !result.complete || !rooted {
-			result.expires = c.now().Add(c.retryTTL)
-		}
-
-		c.mu.Lock()
-		prefix := origin + "|" + latestOutpoint + "|"
-		for previous := range c.keyOf[origin] {
-			if !strings.HasPrefix(previous, prefix) {
-				c.removeKeyLocked(origin, previous)
-			}
-		}
-		if _, replaced := c.byKey[key]; replaced {
-			c.removeKeyLocked(origin, key)
-		}
-		if c.keyOf[origin] == nil {
-			c.keyOf[origin] = make(map[string]struct{})
-		}
-		c.keyOf[origin][key] = struct{}{}
-		c.byKey[key] = result
-		_, warned := c.warned[key]
-		_, counted := c.counted[key]
-		truncated := len(result.truncatedBy) > 0
-		logger, counters := c.logger, c.counters
-		if truncated {
-			if !warned {
-				c.warned[key] = struct{}{}
-			}
-			if counters != nil && !counted {
-				c.counted[key] = struct{}{}
-			}
-		}
-		c.mu.Unlock()
-		if truncated && !warned {
-			logTruncation(logger, nil, origin, result)
-		}
-		if truncated && counters != nil && !counted {
-			counters.ScopeTruncated.Add(1)
-		}
-		return result, nil
-	})
-	result, _ := v.(*scopeResult)
+	// Existing content checks deliberately outlive a caller cancellation: a
+	// departing request must not change its own answer or the shared scan's
+	// cache behavior. ScopeReport is the bounded observer and calls the wait
+	// helper directly with its own timeout.
+	result, _ := c.scopeWithLimitsWait(context.WithoutCancel(ctx), origin, latestOutpoint, limits)
 	return result
 }
 

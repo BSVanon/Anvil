@@ -167,6 +167,7 @@ func gatewayHandlerRegistered(ctx context.Context, cfg *config.Config, srv *api.
 		return unique
 	})
 	srv.SetGatewayStats(sites.Stats)
+	srv.SetGatewayScopeReporter(sites)
 
 	go func() {
 		ticker := time.NewTicker(gatewayReloadInterval)

@@ -1,6 +1,13 @@
 package api
 
-import "github.com/BSVanon/Anvil/internal/content"
+import (
+	"context"
+	"time"
+
+	"github.com/BSVanon/Anvil/internal/content"
+	"github.com/BSVanon/Anvil/internal/gateway"
+	"github.com/BSVanon/Anvil/internal/sitesfile"
+)
 
 // ContentServer exposes the node's shared on-chain content server — its
 // existing fetch, txid check and cache (internal/content.Server) — so the
@@ -16,3 +23,19 @@ func (s *Server) ContentServer() *content.Server { return s.contentServer }
 // call wins. A nil or empty-map result omits the "gateway" field entirely
 // (e.g. gateway mode off).
 func (s *Server) SetGatewayStats(fn func() map[string]int64) { s.gatewayStatsFn = fn }
+
+// siteScopeReporter is the small gateway seam used by the operator scope
+// report. Keeping it as an interface leaves gateway mode optional.
+type siteScopeReporter interface {
+	ScopeReport(context.Context, sitesfile.Entry, time.Duration) (gateway.ScopeReport, error)
+}
+
+// SetGatewayScopeReporter makes the live gateway scope reporter available to
+// the admin route. A nil reporter leaves the route present but unavailable.
+func (s *Server) SetGatewayScopeReporter(reporter siteScopeReporter) {
+	s.gatewayScopeReporter = reporter
+}
+
+// SetGatewayScopeReportWait sets the bounded wait for an in-progress shared
+// scan. It is primarily a test seam; production wiring keeps the default.
+func (s *Server) SetGatewayScopeReportWait(wait time.Duration) { s.scopeReportWait = wait }

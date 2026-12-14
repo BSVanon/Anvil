@@ -29,6 +29,10 @@ func cmdGatewaySite(args []string) {
 		cmdGatewaySiteLimits(args[1:])
 		return
 	}
+	if args[0] == "scope" {
+		cmdGatewaySiteScope(args[1:])
+		return
+	}
 	sub := args[0]
 	opts, err := parseGatewaySiteFlags(sub, args[1:])
 	if err != nil {

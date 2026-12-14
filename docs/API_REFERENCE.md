@@ -128,8 +128,27 @@ records only discover origins and cannot set a pin.
 
 | Route | Method | Body |
 |---|---|---|
+| `/admin/sites/{entry}/scope` | GET | Empty |
 | `/admin/sites/{entry}/scope-limits` | PUT | One or more of `max_depth`, `max_outpoints`, and `max_bytes` |
 | `/admin/sites/{entry}/scope-limits` | DELETE | Empty |
+
+`GET /admin/sites/{entry}/scope` reports the same resolved origin, effective
+latest version, pin, and scope limits that site serving uses. It is
+operator-only. The response pages only `scope.outpoints`, in sorted order;
+`?limit=N` defaults to 1000 and accepts 1 through 10000, and
+`?after=TXID_VOUT` resumes strictly after that outpoint. `scope.total` is the
+complete count and `scope.next` is empty on the final page. Versions are
+oldest first and are not paged.
+
+```json
+{"entry":"…","kind":"domain|origin","origin":"TXID_VOUT","latest":"TXID_VOUT","pinned":false,"versions":["TXID_VOUT"],"scope":{"state":"complete|incomplete","truncated_by":[],"total":1,"bytes_fetched":0,"outpoints":["TXID_VOUT"],"next":""},"limits":{"max_depth":4,"max_outpoints":2000,"max_bytes":33554432,"source":"node|site"}}
+```
+
+The route returns `gateway_off` (404) when gateway mode is disabled,
+`site_unknown` (404) for an unconfigured entry, and `site_unresolved` (502)
+when a configured domain has no current `_ordfs` resolution. A scan already in
+progress waits up to 20 seconds, then returns `scope_scanning` (503) with
+`Retry-After: 5`; retrying joins the same scan. Invalid page values return 400.
 
 Per-site scope limits are stored separately from the sites files. Fields left
 out of a PUT inherit the node-wide gateway value, and deleting the override
@@ -1357,7 +1376,7 @@ identity listed in `api.operator_keys`.
 
 | Routes | Methods |
 |---|---|
-| `/admin/node`, `/admin/settings`, `/admin/topics`, `/admin/sites`, `/admin/peers`, `/admin/upgrade`, `/admin/doctor`, `/admin/boxes`, `/admin/ohttp`, `/admin/channels`, `/admin/channels/{id}`, `/admin/brc105/recovery` | GET |
+| `/admin/node`, `/admin/settings`, `/admin/topics`, `/admin/sites`, `/admin/sites/{entry}/scope`, `/admin/peers`, `/admin/upgrade`, `/admin/doctor`, `/admin/boxes`, `/admin/ohttp`, `/admin/channels`, `/admin/channels/{id}`, `/admin/brc105/recovery` | GET |
 | `/admin/settings` | PATCH |
 | `/admin/restart`, `/admin/sites`, `/admin/peers`, `/admin/tx`, `/admin/boxes/suspend`, `/admin/boxes/resume`, `/admin/wallet/withdraw`, `/admin/ohttp/rotate`, `/admin/channels/{id}/close`, `/admin/channels/{id}/return` | POST |
 | `/admin/topics/{manager}`, `/admin/sites/{entry}`, `/admin/sites/{entry}/pin`, `/admin/sites/{entry}/scope-limits`, `/admin/peers`, `/admin/peers/{identity}` | DELETE |

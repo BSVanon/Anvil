@@ -29,6 +29,7 @@ func TestAdminPreflightAllowsEveryAdminMethod(t *testing.T) {
 		{http.MethodPost, "/admin/ohttp/rotate"},
 		{http.MethodPut, "/admin/sites/site.example/pin"},
 		{http.MethodDelete, "/admin/sites/site.example/pin"},
+		{http.MethodGet, "/admin/sites/site.example/scope"},
 		{http.MethodPut, "/admin/sites/site.example/scope-limits"},
 		{http.MethodDelete, "/admin/sites/site.example/scope-limits"},
 	}
