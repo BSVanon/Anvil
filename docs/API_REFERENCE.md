@@ -1627,6 +1627,10 @@ including operator-only ones and earnings, in `GET /admin/node` under
 | `/explorer` | GET | No | Node explorer dashboard |
 | `/app/{name}` | GET | No | Redirect to registered app |
 
+When the listing's content origin is a valid ORDFS site map with an
+`index.html` entry, `/app/{name}` redirects to that entry. A missing, invalid,
+or unavailable map keeps the usual redirect to the content origin.
+
 ## Broadcast response shape (v2.1.0+)
 
 `POST /broadcast` returns a structured response. Wallets should read the

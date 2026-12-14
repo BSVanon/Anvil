@@ -1,13 +1,21 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/BSVanon/Anvil/internal/envelope"
 )
+
+const defaultSiteMapIndexTimeout = 5 * time.Second
+
+type siteMapIndexResolver interface {
+	IndexEntry(context.Context, string) (string, bool)
+}
 
 // findCatalogRedirect scans anvil:catalog envelopes (newest-first) for a
 // matching app name and returns its content_origin, or "" if none. A
@@ -56,7 +64,7 @@ func (s *Server) handleAppRedirect(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if origin := findCatalogRedirect(envs, appName); origin != "" {
-		target := "/content/" + origin
+		target := "/content/" + s.resolveSiteMapIndex(r.Context(), origin)
 		if s.publicURL != "" {
 			target = s.publicURL + target
 		}
@@ -77,7 +85,7 @@ func (s *Server) handleAppRedirectWithFallback(w http.ResponseWriter, r *http.Re
 		envs, err := s.queryPublicEnvelopes("anvil:catalog", 100, 0)
 		if err == nil {
 			if origin := findCatalogRedirect(envs, appName); origin != "" {
-				target := "/content/" + origin
+				target := "/content/" + s.resolveSiteMapIndex(r.Context(), origin)
 				if s.publicURL != "" {
 					target = s.publicURL + target
 				}
@@ -89,7 +97,7 @@ func (s *Server) handleAppRedirectWithFallback(w http.ResponseWriter, r *http.Re
 
 	// Fall back to configured origin
 	if fallbackOrigin != "" {
-		target := "/content/" + fallbackOrigin
+		target := "/content/" + s.resolveSiteMapIndex(r.Context(), fallbackOrigin)
 		if s.publicURL != "" {
 			target = s.publicURL + target
 		}
@@ -98,4 +106,23 @@ func (s *Server) handleAppRedirectWithFallback(w http.ResponseWriter, r *http.Re
 	}
 
 	writeError(w, http.StatusNotFound, "explorer not configured")
+}
+
+// resolveSiteMapIndex preserves the existing origin unless the shared map
+// resolver quickly finds a valid index.html entry. Content serving off leaves
+// the resolver nil, so redirects do no content fetches in that mode.
+func (s *Server) resolveSiteMapIndex(ctx context.Context, origin string) string {
+	if s.siteMapIndexResolver == nil || s.contentServer == nil {
+		return origin
+	}
+	timeout := s.siteMapIndexTimeout
+	if timeout <= 0 {
+		timeout = defaultSiteMapIndexTimeout
+	}
+	lookupCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	if index, ok := s.siteMapIndexResolver.IndexEntry(lookupCtx, origin); ok {
+		return index
+	}
+	return origin
 }

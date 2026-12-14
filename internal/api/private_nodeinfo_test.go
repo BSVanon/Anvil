@@ -196,6 +196,8 @@ func TestPrivateTopicAbsentFromAnvilManifest(t *testing.T) {
 // at all) never redirects based on a private anvil:catalog entry.
 func TestPrivateTopicAbsentFromAppRedirect(t *testing.T) {
 	srv := testServer(t)
+	resolver := &redirectIndexResolver{}
+	srv.siteMapIndexResolver = resolver
 	const pub = "0231600bb272175e990e1639cba5c8f0a8e8c820c7c1b446d2301b0950957f9f66"
 	srv.envelopeStore.StoreEphemeralDirect(&envelope.Envelope{
 		Type: "data", Topic: "anvil:catalog",
@@ -212,5 +214,8 @@ func TestPrivateTopicAbsentFromAppRedirect(t *testing.T) {
 	}
 	if strings.Contains(w.Body.String(), "secret-origin-abc") {
 		t.Fatalf("private catalog content_origin leaked: %s", w.Body.String())
+	}
+	if resolver.callCount() != 0 {
+		t.Fatalf("private catalog entry triggered %d content lookups", resolver.callCount())
 	}
 }

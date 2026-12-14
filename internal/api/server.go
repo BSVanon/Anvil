@@ -85,6 +85,8 @@ type Server struct {
 	bondChecker          *bond.Checker
 	bondMinSats          int
 	contentServer        *content.Server
+	siteMapIndexResolver siteMapIndexResolver
+	siteMapIndexTimeout  time.Duration
 	explorerOrigin       string
 	contact              string
 	publicURL            string // HTTPS public URL — used for /app/ redirects so wallet connections work

@@ -15,10 +15,13 @@ import (
 // It returns the scoped index so gateway wiring can add its own origins.
 func (s *Server) WireContentServe(ctx context.Context, cfg *config.Config, logger *slog.Logger, tracker *ordtrack.Tracker) *gateway.ScopeIndex {
 	cs := s.ContentServer()
+	s.siteMapIndexResolver = nil
 	switch cfg.Content.Serve {
 	case "", config.ContentServeAll:
+		s.siteMapIndexResolver = gateway.NewSiteMapIndexResolver(cs)
 		return nil
 	case config.ContentServeScoped:
+		s.siteMapIndexResolver = gateway.NewSiteMapIndexResolver(cs)
 	case config.ContentServeOff:
 		cs.SetServePolicy(content.ServeOff, nil)
 		logger.Info("content serving off: the API's /content routes serve nothing")
