@@ -152,3 +152,29 @@ func TestGatewaySiteScopeCLIRetryLimit(t *testing.T) {
 		t.Fatalf("retry calls = %d, want %d", got, maxGatewaySiteScopeRetries+1)
 	}
 }
+
+func TestGatewaySiteScopeSummaryPrintsSiteMap(t *testing.T) {
+	base := map[string]any{
+		"origin": "o", "latest": "l", "versions": []any{"o"},
+		"scope":  map[string]any{"state": "complete", "truncated_by": []any{}, "total": 1.0},
+		"limits": map[string]any{"max_depth": 4.0, "max_outpoints": 2000.0, "max_bytes": 1.0, "source": "node"},
+	}
+	var plain strings.Builder
+	base["site_map"] = map[string]any{"present": false, "valid": false, "entries": 0.0, "error": ""}
+	printGatewaySiteScope(&plain, base)
+	if strings.Contains(plain.String(), "site map") {
+		t.Fatalf("plain site printed a site map line:\n%s", plain.String())
+	}
+	var invalid strings.Builder
+	base["site_map"] = map[string]any{"present": true, "valid": false, "entries": 0.0, "error": "duplicate key"}
+	printGatewaySiteScope(&invalid, base)
+	if !strings.Contains(invalid.String(), "site map valid false entries 0 error duplicate key\n") {
+		t.Fatalf("invalid map summary:\n%s", invalid.String())
+	}
+	var unchecked strings.Builder
+	base["site_map"] = map[string]any{"present": false, "valid": false, "entries": 0.0, "error": "fetch failed"}
+	printGatewaySiteScope(&unchecked, base)
+	if !strings.Contains(unchecked.String(), "site map not checked: fetch failed\n") {
+		t.Fatalf("unchecked map summary:\n%s", unchecked.String())
+	}
+}

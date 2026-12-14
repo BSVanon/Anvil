@@ -16,14 +16,15 @@ const maxSiteScopePageLimit = 10000
 const defaultSiteScopeReportWait = 20 * time.Second
 
 type adminSiteScopeResponse struct {
-	Entry    string                    `json:"entry"`
-	Kind     string                    `json:"kind"`
-	Origin   string                    `json:"origin"`
-	Latest   string                    `json:"latest"`
-	Pinned   bool                      `json:"pinned"`
-	Versions []string                  `json:"versions"`
-	Scope    adminSiteScopeResult      `json:"scope"`
-	Limits   gateway.ScopeReportLimits `json:"limits"`
+	Entry    string                     `json:"entry"`
+	Kind     string                     `json:"kind"`
+	Origin   string                     `json:"origin"`
+	Latest   string                     `json:"latest"`
+	Pinned   bool                       `json:"pinned"`
+	Versions []string                   `json:"versions"`
+	Scope    adminSiteScopeResult       `json:"scope"`
+	Limits   gateway.ScopeReportLimits  `json:"limits"`
+	SiteMap  gateway.ScopeReportSiteMap `json:"site_map"`
 }
 
 type adminSiteScopeResult struct {
@@ -94,7 +95,7 @@ func (s *Server) handleAdminSiteScope(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, adminSiteScopeResponse{
 		Entry: report.Entry, Kind: report.Kind, Origin: report.Origin, Latest: report.Latest,
-		Pinned: report.Pinned, Versions: versions, Limits: report.Limits,
+		Pinned: report.Pinned, Versions: versions, Limits: report.Limits, SiteMap: report.SiteMap,
 		Scope: adminSiteScopeResult{State: report.Scope.State, TruncatedBy: truncated, Total: report.Scope.Total,
 			BytesFetched: report.Scope.BytesFetched, Outpoints: outpoints, Next: next},
 	})

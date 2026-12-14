@@ -19,14 +19,25 @@ var (
 
 // ScopeReport is the complete, operator-only view of the scope a site serves.
 type ScopeReport struct {
-	Entry    string            `json:"entry"`
-	Kind     string            `json:"kind"`
-	Origin   string            `json:"origin"`
-	Latest   string            `json:"latest"`
-	Pinned   bool              `json:"pinned"`
-	Versions []string          `json:"versions"`
-	Scope    ScopeReportScope  `json:"scope"`
-	Limits   ScopeReportLimits `json:"limits"`
+	Entry    string             `json:"entry"`
+	Kind     string             `json:"kind"`
+	Origin   string             `json:"origin"`
+	Latest   string             `json:"latest"`
+	Pinned   bool               `json:"pinned"`
+	Versions []string           `json:"versions"`
+	Scope    ScopeReportScope   `json:"scope"`
+	Limits   ScopeReportLimits  `json:"limits"`
+	SiteMap  ScopeReportSiteMap `json:"site_map"`
+}
+
+// ScopeReportSiteMap says whether the effective latest version is a site map
+// (ord-fs/json) and whether it is valid. Error is a fixed reason, never raw
+// fetch text.
+type ScopeReportSiteMap struct {
+	Present bool   `json:"present"`
+	Valid   bool   `json:"valid"`
+	Entries int    `json:"entries"`
+	Error   string `json:"error"`
 }
 
 type ScopeReportScope struct {
@@ -82,11 +93,13 @@ func (sh *SiteHandler) ScopeReport(ctx context.Context, entry sitesfile.Entry, w
 	if !result.complete {
 		state = "incomplete"
 	}
+	siteMap := sh.SiteMapStatus(ctx, latest)
 	return ScopeReport{
 		Entry: entry.Value, Kind: entry.Kind, Origin: origin, Latest: latest,
 		Pinned: pin.Kind != "", Versions: versions,
-		Scope:  ScopeReportScope{State: state, TruncatedBy: truncated, Total: len(outpoints), BytesFetched: result.bytesFetched, Outpoints: outpoints},
-		Limits: ScopeReportLimits{MaxDepth: limits.MaxDepth, MaxOutpoints: limits.MaxOutpoints, MaxBytes: limits.MaxBytes, Source: source},
+		Scope:   ScopeReportScope{State: state, TruncatedBy: truncated, Total: len(outpoints), BytesFetched: result.bytesFetched, Outpoints: outpoints},
+		Limits:  ScopeReportLimits{MaxDepth: limits.MaxDepth, MaxOutpoints: limits.MaxOutpoints, MaxBytes: limits.MaxBytes, Source: source},
+		SiteMap: ScopeReportSiteMap{Present: siteMap.Present, Valid: siteMap.Valid, Entries: siteMap.Entries, Error: siteMap.Error},
 	}, nil
 }
 

@@ -138,10 +138,13 @@ operator-only. The response pages only `scope.outpoints`, in sorted order;
 `?limit=N` defaults to 1000 and accepts 1 through 10000, and
 `?after=TXID_VOUT` resumes strictly after that outpoint. `scope.total` is the
 complete count and `scope.next` is empty on the final page. Versions are
-oldest first and are not paged.
+oldest first and are not paged. `site_map` says whether the effective latest
+version is a site map (`ord-fs/json`), whether it is valid, how many entries it
+has, and a fixed reason when it is invalid. When the latest version cannot be
+fetched, `present` is false and `error` is `fetch failed`.
 
 ```json
-{"entry":"…","kind":"domain|origin","origin":"TXID_VOUT","latest":"TXID_VOUT","pinned":false,"versions":["TXID_VOUT"],"scope":{"state":"complete|incomplete","truncated_by":[],"total":1,"bytes_fetched":0,"outpoints":["TXID_VOUT"],"next":""},"limits":{"max_depth":4,"max_outpoints":2000,"max_bytes":33554432,"source":"node|site"}}
+{"entry":"…","kind":"domain|origin","origin":"TXID_VOUT","latest":"TXID_VOUT","pinned":false,"versions":["TXID_VOUT"],"scope":{"state":"complete|incomplete","truncated_by":[],"total":1,"bytes_fetched":0,"outpoints":["TXID_VOUT"],"next":""},"limits":{"max_depth":4,"max_outpoints":2000,"max_bytes":33554432,"source":"node|site"},"site_map":{"present":false,"valid":false,"entries":0,"error":""}}
 ```
 
 The route returns `gateway_off` (404) when gateway mode is disabled,

@@ -173,4 +173,17 @@ func printGatewaySiteScope(out io.Writer, result map[string]any) {
 	fmt.Fprintf(out, "origin %v latest %v versions %d\n", result["origin"], result["latest"], len(versions))
 	fmt.Fprintf(out, "scope %v truncated_by %v total %v\n", scope["state"], truncated, scope["total"])
 	fmt.Fprintf(out, "limits depth %v outpoints %v bytes %v source %v\n", limits["max_depth"], limits["max_outpoints"], limits["max_bytes"], limits["source"])
+	if siteMap, _ := result["site_map"].(map[string]any); siteMap != nil {
+		reason, _ := siteMap["error"].(string)
+		switch {
+		case siteMap["present"] == true:
+			fmt.Fprintf(out, "site map valid %v entries %v", siteMap["valid"], siteMap["entries"])
+			if reason != "" {
+				fmt.Fprintf(out, " error %s", reason)
+			}
+			fmt.Fprintln(out)
+		case reason != "":
+			fmt.Fprintf(out, "site map not checked: %s\n", reason)
+		}
+	}
 }

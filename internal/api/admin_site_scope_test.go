@@ -39,7 +39,27 @@ func testSiteScopeReport() gateway.ScopeReport {
 		Scope: gateway.ScopeReportScope{State: "complete", TruncatedBy: []string{}, Total: 5, Outpoints: []string{
 			strings.Repeat("1", 64) + "_0", strings.Repeat("2", 64) + "_0", strings.Repeat("3", 64) + "_0", strings.Repeat("4", 64) + "_0", strings.Repeat("5", 64) + "_0",
 		}},
-		Limits: gateway.ScopeReportLimits{MaxDepth: 4, MaxOutpoints: 2000, MaxBytes: 32 << 20, Source: "node"},
+		Limits:  gateway.ScopeReportLimits{MaxDepth: 4, MaxOutpoints: 2000, MaxBytes: 32 << 20, Source: "node"},
+		SiteMap: gateway.ScopeReportSiteMap{Present: true, Valid: true, Entries: 3},
+	}
+}
+
+func TestAdminSiteScopeReportsSiteMapBlock(t *testing.T) {
+	srv := NewServer(ServerConfig{AuthToken: "token"})
+	srv.SetGatewayScopeReporter(&stubSiteScopeReporter{report: testSiteScopeReport()})
+	srv.SetGatewayScopeReportWait(time.Millisecond)
+	response := tokenAdminRequest(srv, http.MethodGet, "/admin/sites/scope.example/scope", "token", "")
+	if response.Code != http.StatusOK {
+		t.Fatalf("status = %d body = %s", response.Code, response.Body.String())
+	}
+	var body struct {
+		SiteMap *gateway.ScopeReportSiteMap `json:"site_map"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.SiteMap == nil || *body.SiteMap != (gateway.ScopeReportSiteMap{Present: true, Valid: true, Entries: 3}) {
+		t.Fatalf("site_map = %#v", body.SiteMap)
 	}
 }
 
@@ -247,7 +267,14 @@ func TestAdminSiteScopeSlowScanReturnsRetryThenCachedResult(t *testing.T) {
 	if second.Code != http.StatusOK {
 		t.Fatalf("second response = %d: %s", second.Code, second.Body.String())
 	}
-	if content.callCount() != 1 {
-		t.Fatalf("fetch calls = %d, want one shared cached scan", content.callCount())
+	// Two fetches of the root: the one shared scan, and the report's site-map
+	// check of the latest version (cached per outpoint). A second scan would
+	// make it three; a third request must fetch nothing more.
+	if content.callCount() != 2 {
+		t.Fatalf("fetch calls = %d, want one shared cached scan plus one site-map check", content.callCount())
+	}
+	third := tokenAdminRequest(srv, http.MethodGet, "/admin/sites/"+origin+"/scope", "token", "")
+	if third.Code != http.StatusOK || content.callCount() != 2 {
+		t.Fatalf("third response = %d, fetch calls = %d, want both results cached", third.Code, content.callCount())
 	}
 }
