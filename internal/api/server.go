@@ -13,6 +13,7 @@ import (
 	"github.com/BSVanon/Anvil/internal/bond"
 	"github.com/BSVanon/Anvil/internal/content"
 	"github.com/BSVanon/Anvil/internal/envelope"
+	"github.com/BSVanon/Anvil/internal/gateway"
 	"github.com/BSVanon/Anvil/internal/gossip"
 	"github.com/BSVanon/Anvil/internal/headers"
 	"github.com/BSVanon/Anvil/internal/mempool"
@@ -85,6 +86,7 @@ type Server struct {
 	bondChecker          *bond.Checker
 	bondMinSats          int
 	contentServer        *content.Server
+	contentDirectory     *gateway.ContentDirectory
 	siteMapIndexResolver siteMapIndexResolver
 	siteMapIndexTimeout  time.Duration
 	explorerOrigin       string
@@ -198,6 +200,7 @@ func NewServer(cfg ServerConfig) *Server {
 		logger = slog.Default()
 	}
 	contentServer := content.NewServer("", cfg.P2PTxSource, cfg.P2PBlockSource, cfg.HeaderLookup)
+	contentDirectory := gateway.NewContentDirectory(contentServer)
 	if cfg.ContentCacheMaxBytes != nil {
 		contentServer.SetCacheMaxBytes(*cfg.ContentCacheMaxBytes)
 	}
@@ -239,6 +242,7 @@ func NewServer(cfg ServerConfig) *Server {
 		bondChecker:          cfg.BondChecker,
 		bondMinSats:          cfg.Earnings.BondMinSats,
 		contentServer:        contentServer,
+		contentDirectory:     contentDirectory,
 		explorerOrigin:       cfg.ExplorerOrigin,
 		contact:              cfg.Contact,
 		publicURL:            strings.TrimRight(cfg.PublicURL, "/"),

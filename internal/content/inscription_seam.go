@@ -2,10 +2,29 @@ package content
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"time"
 )
+
+type inscriptionNotFoundError struct {
+	vout int
+	err  error
+}
+
+func (e *inscriptionNotFoundError) Error() string { return notFoundBody(e.vout) }
+func (e *inscriptionNotFoundError) Unwrap() error { return e.err }
+
+// NotFoundMessage identifies a permanent content miss and returns the exact
+// body the ordinary /content route uses for it.
+func NotFoundMessage(err error) (string, bool) {
+	var target *inscriptionNotFoundError
+	if !errors.As(err, &target) {
+		return "", false
+	}
+	return target.Error(), true
+}
 
 // ImmutableCacheControl is the Cache-Control value ServeContent sends for
 // a txid-addressed outpoint — immutable, because the exact bytes at a
@@ -52,7 +71,7 @@ func (s *Server) Inscription(ctx context.Context, txid string, vout int) (data [
 
 	insc, err := parseInscription(rawHex, voutStr)
 	if err != nil {
-		return nil, "", fmt.Errorf("parse inscription: %w", err)
+		return nil, "", &inscriptionNotFoundError{vout: vout, err: err}
 	}
 
 	s.storeInscription(cacheKey, insc)

@@ -25,6 +25,7 @@ func TestPreflightIsAnsweredForMethodSpecificRoutes(t *testing.T) {
 	}{
 		{"beef", http.MethodGet, "/tx/" + corsPreflightTxID + "/beef", baseHeaders},
 		{"status", http.MethodGet, "/tx/" + corsPreflightTxID + "/status", baseHeaders},
+		{"content directory", http.MethodGet, "/content/" + corsPreflightTxID + "_0/index.html", baseHeaders},
 		{"broadcast", http.MethodPost, "/broadcast", append(append([]string{}, baseHeaders...), "content-type")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

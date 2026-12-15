@@ -206,6 +206,7 @@ type blockingMapFetcher struct {
 	calls   int
 	started chan struct{}
 	release chan struct{}
+	stopped chan struct{}
 	body    []byte
 }
 
@@ -218,9 +219,69 @@ func (f *blockingMapFetcher) Inscription(ctx context.Context, _ string, _ int) (
 	f.mu.Unlock()
 	select {
 	case <-ctx.Done():
+		if f.stopped != nil {
+			close(f.stopped)
+		}
 		return nil, "", ctx.Err()
 	case <-f.release:
 		return f.body, siteMapContentType, nil
+	}
+}
+
+func TestAPISiteMapCacheNonMapsDoNotEvictMaps(t *testing.T) {
+	mapOutpoint := testOutpoint(2100, 0)
+	g := newGraphContent()
+	g.set(mapOutpoint, string(siteMapJSON(siteMapPair("index.html", testOutpoint(2101, 0)))))
+	g.setContentType(mapOutpoint, siteMapContentType)
+	cache := newSiteMapCache(g)
+	if result := cache.loadAPI(context.Background(), mapOutpoint); !result.Valid {
+		t.Fatalf("initial map = %+v", result.SiteMapStatus)
+	}
+	for i := 0; i < siteMapCacheMaps+20; i++ {
+		outpoint := testOutpoint(2200+i, 0)
+		g.set(outpoint, "plain")
+		g.setContentType(outpoint, "text/plain")
+		if result := cache.loadAPI(context.Background(), outpoint); result.Present {
+			t.Fatalf("non-map %s reported present", outpoint)
+		}
+	}
+	if _, ok := cache.get(mapOutpoint); !ok {
+		t.Fatal("non-map churn evicted the cached map")
+	}
+	cache.mu.Lock()
+	items := len(cache.items)
+	cache.mu.Unlock()
+	if items != 1 {
+		t.Fatalf("API cache retained %d entries, want only the map", items)
+	}
+}
+
+func TestAPISiteMapCacheCancellationLeavesFetchToWarmCache(t *testing.T) {
+	outpoint := testOutpoint(2300, 0)
+	fetcher := &blockingMapFetcher{started: make(chan struct{}), release: make(chan struct{}), stopped: make(chan struct{}),
+		body: siteMapJSON(siteMapPair("index.html", testOutpoint(2301, 0)))}
+	cache := newSiteMapCache(fetcher)
+	ctx, cancel := context.WithCancel(context.Background())
+	result := make(chan siteMapResult, 1)
+	go func() { result <- cache.loadAPI(ctx, outpoint) }()
+	<-fetcher.started
+	cancel()
+	select {
+	case got := <-result:
+		if !got.waitCancelled {
+			t.Fatalf("cancelled load = %+v", got)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("cancelled API load did not return")
+	}
+	select {
+	case <-fetcher.stopped:
+		t.Fatal("one waiter cancelled the shared content fetch")
+	default:
+	}
+	close(fetcher.release)
+	if warmed := cache.loadAPI(context.Background(), outpoint); !warmed.Valid {
+		t.Fatalf("completed abandoned fetch did not warm cache: %+v", warmed)
 	}
 }
 
@@ -251,7 +312,7 @@ func TestSiteMapCacheSingleflightsOneOutpoint(t *testing.T) {
 	}
 }
 
-func TestSiteMapCacheDetachedSharedFetchSurvivesCallerCancellation(t *testing.T) {
+func TestAPISiteMapCacheSharedFetchSurvivesCallerCancellation(t *testing.T) {
 	outpoint := testOutpoint(2000, 0)
 	fetcher := &blockingMapFetcher{
 		started: make(chan struct{}), release: make(chan struct{}),
@@ -265,11 +326,14 @@ func TestSiteMapCacheDetachedSharedFetchSurvivesCallerCancellation(t *testing.T)
 		}
 	}()
 	cache := newSiteMapCache(fetcher)
+	attached := make(chan struct{})
+	cache.testHooks = &siteMapLoadTestHooks{attached: func() { attached <- struct{}{} }}
 	firstCtx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	first := make(chan siteMapResult, 1)
-	go func() { first <- cache.load(firstCtx, outpoint) }()
+	go func() { first <- cache.loadAPI(firstCtx, outpoint) }()
 	<-fetcher.started
+	<-attached
 
 	checked := make(chan struct{})
 	go func() {
@@ -282,13 +346,11 @@ func TestSiteMapCacheDetachedSharedFetchSurvivesCallerCancellation(t *testing.T)
 		t.Fatal("cache lock held while fetching")
 	}
 
-	secondStarted := make(chan struct{})
 	second := make(chan siteMapResult, 1)
 	go func() {
-		close(secondStarted)
-		second <- cache.load(context.Background(), outpoint)
+		second <- cache.loadAPI(context.Background(), outpoint)
 	}()
-	<-secondStarted
+	<-attached
 	cancel()
 	select {
 	case result := <-first:

@@ -175,14 +175,20 @@ func (sh *SiteHandler) serveContentPath(w http.ResponseWriter, r *http.Request, 
 	versioned := hasPathSeq || r.URL.Query().Has("seq")
 	if !hasPathSeq && r.URL.Query().Has("seq") {
 		var err error
-		seq, err = strconv.Atoi(r.URL.Query().Get("seq"))
-		if err != nil || seq < -1 {
+		seq, err = content.ParseVersionSequence(r.URL.Query().Get("seq"))
+		if err != nil {
 			http.Error(w, "invalid seq: want -1 or a version number", http.StatusBadRequest)
 			return
 		}
 	}
 	outpoint, ok := parseOutpoint(locator)
 	if !ok {
+		if match := outpointRe.FindStringSubmatch(locator); match != nil {
+			if _, err := strconv.ParseUint(match[2], 10, 32); err != nil {
+				http.Error(w, "invalid txid", http.StatusBadRequest)
+				return
+			}
+		}
 		sh.counters.NotFound.Add(1)
 		http.NotFound(w, r)
 		return

@@ -146,7 +146,10 @@ type listedEndpoint struct {
 
 // catalogAliases maps a route pattern path to the path the catalog uses for it
 // when the two differ.
-var catalogAliases = map[string]string{"/content/{origin}": "/content/{txid}_{vout}"}
+var catalogAliases = map[string]string{
+	"/content/{origin}":           "/content/{txid}_{vout}",
+	"/content/{origin}/{path...}": "/content/{pointer}/{path...}",
+}
 
 func discoveryEndpoints(t *testing.T, srv *Server) map[string]listedEndpoint {
 	t.Helper()

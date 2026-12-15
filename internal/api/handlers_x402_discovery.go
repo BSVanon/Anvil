@@ -63,6 +63,12 @@ func (s *Server) handleX402Discovery(w http.ResponseWriter, r *http.Request) {
 			"price":       0,
 			"description": "Serve on-chain inscription content directly. Decentralized CDN — no GorillaPool dependency.",
 		},
+		{
+			"method":      "GET",
+			"path":        "/content/{pointer}/{path...}",
+			"price":       0,
+			"description": "Serve a path within an ORDFS-compatible site map addressed by a content pointer.",
+		},
 	}
 
 	gatedEndpoints = append(gatedEndpoints, s.registeredPaidEndpoints(priceFor)...)

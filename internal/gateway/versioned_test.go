@@ -174,6 +174,7 @@ func TestSiteServesTrackedVersions(t *testing.T) {
 		{"/content/" + f.plain + "?seq=0", http.StatusNotFound, content.ErrNotTracked.Error()}, // in scope, not tracked
 		{"/content/" + f.outside + "?seq=0", http.StatusNotFound, ""},                          // out of scope
 		{"/content/" + f.origin + "?seq=x", http.StatusBadRequest, "invalid seq"},
+		{"/content/" + f.origin + "?seq=+0", http.StatusBadRequest, "invalid seq"},
 		{"/content/" + f.origin + "?seq=-2", http.StatusBadRequest, "invalid seq"},
 		{"/?seq=1", http.StatusNotFound, ""},
 	} {

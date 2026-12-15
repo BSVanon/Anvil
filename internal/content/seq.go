@@ -78,47 +78,9 @@ func (s *Server) SetVersions(r VersionResolver, shortMaxAge time.Duration) {
 
 // serveVersion answers both /content/<locator>?seq=N and
 // /content/<locator>:N. N is relative to locator.
-func (s *Server) serveVersion(w http.ResponseWriter, r *http.Request, rawLocator string, seq int) {
-	locator, ok := versionOrigin(rawLocator)
+func (s *Server) serveVersion(w http.ResponseWriter, r *http.Request, rawLocator string, seq int, directoryRedirect bool) {
+	resolved, h, ok := s.resolveVersion(w, rawLocator, seq)
 	if !ok {
-		http.Error(w, "invalid origin", http.StatusBadRequest)
-		return
-	}
-	// [content] serve, when not "all" (serve_gate.go): "off" refuses before
-	// any lookup; "scoped" checks the version a lookup resolves to before any
-	// fetch, and answers a failed lookup for a locator it does not serve as
-	// it answers an origin this node does not track.
-	p := s.policy.Load()
-	if p != nil && p.mode != ServeScoped {
-		p.refuseVersion(w)
-		return
-	}
-	h := s.versions.Load()
-	if h == nil {
-		http.Error(w, publicerr.Message(ErrNotTracked, "origin not tracked"), http.StatusNotFound)
-		return
-	}
-	resolved, err := h.r.ResolveVersionAt(locator, seq)
-	if errors.Is(err, ErrCurrentVersionUnavailable) {
-		http.Error(w, publicerr.Message(err, "pinned version unavailable"), http.StatusServiceUnavailable)
-		return
-	}
-	if err != nil && p != nil && !p.admitsLocator(locator) {
-		p.refuseVersion(w)
-		return
-	}
-	switch {
-	case errors.Is(err, ErrNotTracked), errors.Is(err, ErrNoVersion):
-		slog.Debug("content version not found", "error", err)
-		http.Error(w, publicerr.Message(err, "version not found"), http.StatusNotFound)
-		return
-	case err != nil:
-		slog.Warn("content version lookup failed", "error", err)
-		http.Error(w, "version lookup failed", http.StatusBadGateway)
-		return
-	}
-	if p != nil && !p.allowsVersion(resolved.Origin, resolved.ContentOutpoint) {
-		p.refuseVersion(w)
 		return
 	}
 	txid, vout, _ := strings.Cut(resolved.ContentOutpoint, "_")
@@ -138,15 +100,7 @@ func (s *Server) serveVersion(w http.ResponseWriter, r *http.Request, rawLocator
 		}
 		return
 	}
-	w.Header().Set("Content-Type", defaultContentType(insc.ContentType))
-	switch {
-	case seq == -1:
-		w.Header().Set("Cache-Control", "no-store")
-	case resolved.Immutable:
-		w.Header().Set("Cache-Control", VersionImmutableCacheControl)
-	default:
-		w.Header().Set("Cache-Control", fmt.Sprintf("public, max-age=%d", int(h.shortMaxAge.Seconds())))
-	}
+	w.Header().Set("Cache-Control", versionCacheControl(h, resolved, seq))
 	w.Header().Set(OriginHeader, resolved.Origin)
 	w.Header().Set(OutpointHeader, resolved.Outpoint)
 	w.Header().Set(OrdSeqHeader, strconv.Itoa(resolved.Seq))
@@ -156,7 +110,72 @@ func (s *Server) serveVersion(w http.ResponseWriter, r *http.Request, rawLocator
 		expose = prev + ", " + expose
 	}
 	w.Header().Set("Access-Control-Expose-Headers", expose)
+	if directoryRedirect && redirectDirectoryIndex(w, r, defaultContentType(insc.ContentType)) {
+		return
+	}
+	w.Header().Set("Content-Type", defaultContentType(insc.ContentType))
 	writeCounted(w, r, insc.Data)
+}
+
+func (s *Server) resolveVersion(w http.ResponseWriter, rawLocator string, seq int) (VersionLocation, *versionHook, bool) {
+	locator, ok := versionOrigin(rawLocator)
+	if !ok {
+		http.Error(w, "invalid origin", http.StatusBadRequest)
+		return VersionLocation{}, nil, false
+	}
+	// [content] serve, when not "all" (serve_gate.go): "off" refuses before
+	// any lookup; "scoped" checks the version a lookup resolves to before any
+	// fetch, and answers a failed lookup for a locator it does not serve as
+	// it answers an origin this node does not track.
+	p := s.policy.Load()
+	if p != nil && p.mode != ServeScoped {
+		p.refuseVersion(w)
+		return VersionLocation{}, nil, false
+	}
+	h := s.versions.Load()
+	if h == nil {
+		http.Error(w, publicerr.Message(ErrNotTracked, "origin not tracked"), http.StatusNotFound)
+		return VersionLocation{}, nil, false
+	}
+	resolved, err := h.r.ResolveVersionAt(locator, seq)
+	if errors.Is(err, ErrCurrentVersionUnavailable) {
+		http.Error(w, publicerr.Message(err, "pinned version unavailable"), http.StatusServiceUnavailable)
+		return VersionLocation{}, nil, false
+	}
+	if err != nil && p != nil && !p.admitsLocator(locator) {
+		p.refuseVersion(w)
+		return VersionLocation{}, nil, false
+	}
+	switch {
+	case errors.Is(err, ErrNotTracked), errors.Is(err, ErrNoVersion):
+		slog.Debug("content version not found", "error", err)
+		http.Error(w, publicerr.Message(err, "version not found"), http.StatusNotFound)
+		return VersionLocation{}, nil, false
+	case err != nil:
+		slog.Warn("content version lookup failed", "error", err)
+		http.Error(w, "version lookup failed", http.StatusBadGateway)
+		return VersionLocation{}, nil, false
+	}
+	if p != nil && !p.allowsVersion(resolved.Origin, resolved.ContentOutpoint) {
+		p.refuseVersion(w)
+		return VersionLocation{}, nil, false
+	}
+	return resolved, h, true
+}
+
+func versionCacheControl(h *versionHook, resolved VersionLocation, seq int) string {
+	switch {
+	case seq == -1:
+		return "no-store"
+	case resolved.Immutable:
+		return VersionImmutableCacheControl
+	default:
+		return versionShortCacheControl(h)
+	}
+}
+
+func versionShortCacheControl(h *versionHook) string {
+	return fmt.Sprintf("public, max-age=%d", int(h.shortMaxAge.Seconds()))
 }
 
 // SplitVersionLocator separates the optional :seq suffix accepted beside the
@@ -169,11 +188,42 @@ func SplitVersionLocator(raw string) (locator string, seq int, hasSeq bool, err 
 	if i == 0 || i == len(raw)-1 || strings.ContainsRune(raw[:i], ':') {
 		return "", 0, true, errors.New("invalid version locator")
 	}
-	seq, err = strconv.Atoi(raw[i+1:])
-	if err != nil || seq < -1 {
+	seq, err = ParseVersionSequence(raw[i+1:])
+	if err != nil {
 		return "", 0, true, errors.New("invalid version sequence")
 	}
 	return raw[:i], seq, true, nil
+}
+
+// ParseVersionSequence parses the one sequence grammar shared by API and site
+// content routes: -1 for latest, or an unsigned 32-bit version number.
+func ParseVersionSequence(raw string) (int, error) {
+	if raw == "-1" {
+		return -1, nil
+	}
+	n, err := strconv.ParseUint(raw, 10, 32)
+	if err != nil {
+		return 0, err
+	}
+	return int(n), nil
+}
+
+// parseContentPointer is the one parser used by both the body and directory
+// /content routes. It deliberately keeps pointer syntax independent of whether
+// the caller will fetch bytes or traverse a site map.
+func parseContentPointer(r *http.Request, raw string) (locator string, seq int, versioned bool, err error) {
+	locator, seq, versioned, err = SplitVersionLocator(raw)
+	if err != nil || (versioned && r.URL.Query().Has("seq")) {
+		return "", 0, false, errors.New("invalid version sequence")
+	}
+	if versioned || !r.URL.Query().Has("seq") {
+		return locator, seq, versioned, nil
+	}
+	seq, err = ParseVersionSequence(r.URL.Query().Get("seq"))
+	if err != nil {
+		return "", 0, false, errors.New("invalid version sequence")
+	}
+	return raw, seq, true, nil
 }
 
 // versionOrigin normalizes a path's "txid" or "txid_vout" to "txid_vout".

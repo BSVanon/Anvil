@@ -82,6 +82,7 @@ func (s *Server) routes() {
 	}))
 	s.mux.HandleFunc("POST /bootstrap/block/{blockHash}", s.requireAuth(s.contentServer.BootstrapBlock))
 	s.mux.HandleFunc("GET /content/{origin}", contentCachePolicy(s, s.openRead(s.contentServer.ServeContent)))
+	s.mux.Handle("GET /content/{origin}/{path...}", contentCachePolicy(s, s.openRead(s.contentDirectory.ServeHTTP)))
 
 	// Address watching (mempool)
 	s.mux.HandleFunc("POST /mempool/watch", s.requireAuth(s.handleAddWatch))

@@ -67,7 +67,7 @@ func TestServeInvalidTxid(t *testing.T) {
 	}
 }
 
-func TestServeUnfetchableTxidBeforeInvalidVout(t *testing.T) {
+func TestServeRejectsInvalidVoutBeforeFetch(t *testing.T) {
 	s := NewServer("http://woc.invalid", nil, nil, nil)
 	s.client = &http.Client{Transport: rawTxContextTransport(func(r *http.Request) (*http.Response, error) {
 		return &http.Response{
@@ -85,11 +85,11 @@ func TestServeUnfetchableTxidBeforeInvalidVout(t *testing.T) {
 
 	s.ServeContent(w, req)
 
-	if w.Code != http.StatusBadGateway {
-		t.Fatalf("expected fetch-first 502, got %d: %s", w.Code, w.Body.String())
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("expected parser 400, got %d: %s", w.Code, w.Body.String())
 	}
-	if w.Body.String() != "fetch failed\n" {
-		t.Fatalf("body = %q, want %q", w.Body.String(), "fetch failed\n")
+	if w.Body.String() != "invalid txid\n" {
+		t.Fatalf("body = %q, want %q", w.Body.String(), "invalid txid\n")
 	}
 }
 

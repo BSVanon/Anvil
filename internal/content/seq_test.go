@@ -168,6 +168,7 @@ func TestSeqRefusals(t *testing.T) {
 	}{
 		{origin, "?seq=", http.StatusBadRequest},
 		{origin, "?seq=x", http.StatusBadRequest},
+		{origin, "?seq=+0", http.StatusBadRequest},
 		{origin, "?seq=-2", http.StatusBadRequest},
 		{"xyz_0", "?seq=0", http.StatusBadRequest},
 		{txid + "_-1", "?seq=0", http.StatusBadRequest},

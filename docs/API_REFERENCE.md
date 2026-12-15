@@ -877,6 +877,7 @@ material.
 | `/content/{txid}_{vout}` | GET | No | Raw content from a transaction output |
 | `/content/{origin}?seq=N` | GET | No | Tracked origin spend sequence (`0` origin, every later location including plain transfers, `-1` current location) |
 | `/content/{outpoint}:N` | GET | No | Tracked spend sequence relative to the outpoint in the path |
+| `/content/{pointer}/{path...}` | GET | No | ORDFS-compatible directory paths for an `ord-fs/json` site map |
 
 For a sequence location without an inscription, the response body is the most
 recent inscription at or before that location. `X-Outpoint` still names the
@@ -906,6 +907,30 @@ requested txid is rejected.
 
 On an allowed site host, a pin-aware latest inscription with content type
 `ord-fs/json` maps real request paths to inscriptions.
+
+The API host also serves ORDFS-compatible directory paths. Here, `pointer` may
+be any locator accepted by the ordinary `/content/{origin}` route.
+
+Every page served below a node's `/content/` path shares that node's browser
+origin, including browser storage and browser-wallet permissions. A BRC-100
+wallet identifies the calling application by its Origin, so an application
+that keeps browser state or requests wallet permissions should use a site host
+with its own hostname.
+
+| API request | Result |
+|---|---|
+| `/content/{pointer}` for a map | Redirect with 302 to `/content/{pointer}/index.html`, preserving the query string |
+| `/content/{pointer}?raw` for a map | Return the raw map JSON; the presence of `raw` is enough and its value is ignored |
+| `/content/{pointer}` for non-map content | Return the ordinary content response; `raw` has no effect |
+| `/content/{pointer}/` | Serve the map's `index.html` entry |
+| `/content/{pointer}/path` | Serve exact `path`; otherwise redirect with 301 to the trailing-slash path when `path/index.html` exists |
+| `/content/{pointer}/path/` | Serve `path/index.html` |
+| Missing map path | Serve `404.html` with status 404 when present; otherwise plain 404 |
+| Directory path on non-map content | 404 |
+| Any directory path with an invalid map | 502 `invalid site map` |
+
+Directory matching uses the decoded request path and remains exact and
+case-sensitive. Query strings are preserved by both directory redirects.
 
 | Site request | Result |
 |---|---|
@@ -1635,8 +1660,10 @@ including operator-only ones and earnings, in `GET /admin/node` under
 | `/app/{name}` | GET | No | Redirect to registered app |
 
 When the listing's content origin is a valid ORDFS site map with an
-`index.html` entry, `/app/{name}` redirects to that entry. A missing, invalid,
-or unavailable map keeps the usual redirect to the content origin.
+`index.html` entry, `/app/{name}` redirects to `/content/{locator}:-1/`, so it
+opens the latest version and pages and assets keep their relative directory
+links. A missing, invalid, or
+unavailable map keeps the usual redirect to the content origin.
 
 ## Broadcast response shape (v2.1.0+)
 

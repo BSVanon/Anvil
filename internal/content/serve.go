@@ -162,45 +162,31 @@ func (s *Server) BootstrapBlock(w http.ResponseWriter, r *http.Request) {
 // ServeContent handles GET /content/{origin} where origin is txid_vout. A
 // seq query or :seq suffix asks for a tracked version (seq.go).
 func (s *Server) ServeContent(w http.ResponseWriter, r *http.Request) {
+	s.serveContent(w, r, true)
+}
+
+func (s *Server) serveContent(w http.ResponseWriter, r *http.Request, directoryRedirect bool) {
 	raw := r.PathValue("origin")
-	locator, pathSeq, hasPathSeq, pathErr := SplitVersionLocator(raw)
-	if pathErr != nil || (hasPathSeq && r.URL.Query().Has("seq")) {
+	locator, seq, versioned, err := parseContentPointer(r, raw)
+	if err != nil {
 		http.Error(w, "invalid seq: want -1 or a version number", http.StatusBadRequest)
 		return
 	}
-	if hasPathSeq {
-		s.serveVersion(w, r, locator, pathSeq)
+	if versioned {
+		s.serveVersion(w, r, locator, seq, directoryRedirect)
 		return
 	}
-	if r.URL.Query().Has("seq") {
-		seq, err := strconv.Atoi(r.URL.Query().Get("seq"))
-		if err != nil || seq < -1 {
-			http.Error(w, "invalid seq: want -1 or a version number", http.StatusBadRequest)
-			return
-		}
-		s.serveVersion(w, r, raw, seq)
-		return
-	}
-	origin := raw
-	if origin == "" {
+	if locator == "" {
 		http.Error(w, "missing origin", http.StatusBadRequest)
 		return
 	}
-
-	// Parse origin: txid_vout or txid (default vout=0)
-	parts := strings.SplitN(origin, "_", 2)
-	txid := parts[0]
-	vout := "0"
-	if len(parts) == 2 {
-		vout = parts[1]
-	}
-
-	if len(txid) != 64 {
+	outpoint, ok := versionOrigin(locator)
+	if !ok {
 		http.Error(w, "invalid txid", http.StatusBadRequest)
 		return
 	}
+	txid, vout, _ := strings.Cut(outpoint, "_")
 	if p := s.policy.Load(); p != nil {
-		var ok bool
 		if txid, vout, ok = p.gatePlain(w, txid, vout); !ok {
 			return
 		}
@@ -212,6 +198,9 @@ func (s *Server) ServeContent(w http.ResponseWriter, r *http.Request) {
 	cached, ok := s.cache[cacheKey]
 	s.mu.RUnlock()
 	if ok && time.Since(cached.FetchedAt) < s.maxAge {
+		if directoryRedirect && redirectDirectoryIndex(w, r, defaultContentType(cached.ContentType)) {
+			return
+		}
 		serveInscription(w, r, cached.inscription)
 		return
 	}
@@ -234,6 +223,9 @@ func (s *Server) ServeContent(w http.ResponseWriter, r *http.Request) {
 
 	s.storeInscription(cacheKey, insc)
 
+	if directoryRedirect && redirectDirectoryIndex(w, r, defaultContentType(insc.ContentType)) {
+		return
+	}
 	serveInscription(w, r, insc)
 }
 

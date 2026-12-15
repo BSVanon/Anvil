@@ -11,6 +11,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	contentpkg "github.com/BSVanon/Anvil/internal/content"
 	"golang.org/x/sync/singleflight"
 )
 
@@ -48,6 +49,7 @@ type siteMapResult struct {
 	ordered       []siteMapEntry
 	byPath        map[string]string
 	fetchError    string
+	notFound      string
 	waitCancelled bool
 	data          []byte // only returned to the request that fetched a non-map
 	contentType   string
@@ -196,13 +198,19 @@ type siteMapCacheEntry struct {
 	result siteMapResult
 }
 
+type siteMapLoadTestHooks struct {
+	attached     func()
+	fetchContext func(context.Context)
+}
+
 type siteMapCache struct {
-	content contentFetcher
-	mu      sync.Mutex
-	items   map[string]*list.Element
-	lru     *list.List
-	bytes   int64
-	sf      singleflight.Group
+	content   contentFetcher
+	mu        sync.Mutex
+	items     map[string]*list.Element
+	lru       *list.List
+	bytes     int64
+	sf        singleflight.Group
+	testHooks *siteMapLoadTestHooks
 }
 
 func newSiteMapCache(content contentFetcher) *siteMapCache {
@@ -251,10 +259,21 @@ func (c *siteMapCache) put(outpoint string, result siteMapResult) {
 }
 
 func (c *siteMapCache) load(ctx context.Context, outpoint string) siteMapResult {
+	return c.loadWith(ctx, outpoint, true, true, false, outpoint)
+}
+
+// loadAPI keeps API-host misses from displacing useful maps. The shared fetch
+// is detached and bounded like site-host loading, while each caller may stop
+// waiting independently.
+func (c *siteMapCache) loadAPI(ctx context.Context, outpoint string) siteMapResult {
+	return c.loadWith(ctx, outpoint, true, false, true, "api:"+outpoint)
+}
+
+func (c *siteMapCache) loadWith(ctx context.Context, outpoint string, detached, cacheNonMaps, classifyNotFound bool, flightKey string) siteMapResult {
 	if cached, ok := c.get(outpoint); ok {
 		return cached
 	}
-	result := c.sf.DoChan(outpoint, func() (any, error) {
+	result := c.sf.DoChan(flightKey, func() (any, error) {
 		if cached, ok := c.get(outpoint); ok {
 			return cached, nil
 		}
@@ -262,10 +281,22 @@ func (c *siteMapCache) load(ctx context.Context, outpoint string) siteMapResult 
 		if !ok {
 			return siteMapResult{fetchError: "invalid version outpoint"}, nil
 		}
-		fetchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), scopeScanTimeout)
+		fetchCtx := ctx
+		cancel := func() {}
+		if detached {
+			fetchCtx, cancel = context.WithTimeout(context.WithoutCancel(ctx), scopeScanTimeout)
+		}
 		defer cancel()
+		if c.testHooks != nil && c.testHooks.fetchContext != nil {
+			c.testHooks.fetchContext(fetchCtx)
+		}
 		data, contentType, err := c.content.Inscription(fetchCtx, txid, vout)
 		if err != nil {
+			if classifyNotFound {
+				if message, ok := contentpkg.NotFoundMessage(err); ok {
+					return siteMapResult{notFound: message}, nil
+				}
+			}
 			return siteMapResult{fetchError: "fetch failed"}, nil
 		}
 		result := parseSiteMap(contentType, data)
@@ -275,9 +306,14 @@ func (c *siteMapCache) load(ctx context.Context, outpoint string) siteMapResult 
 		if result.cacheSize == 0 {
 			result.cacheSize = 1
 		}
-		c.put(outpoint, result)
+		if result.Present || cacheNonMaps {
+			c.put(outpoint, result)
+		}
 		return result, nil
 	})
+	if c.testHooks != nil && c.testHooks.attached != nil {
+		c.testHooks.attached()
+	}
 	select {
 	case shared := <-result:
 		return shared.Val.(siteMapResult)

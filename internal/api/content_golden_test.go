@@ -51,11 +51,10 @@ func (g goldenRaw) FetchRawTx(txid string) (string, error) {
 	return "", errors.New("not in the test set")
 }
 
-// goldenVersions resolves one origin's versions from a list, in the
-// resolver's contract: seq 0 is the origin, -1 the last.
+// goldenVersions resolves fixed origins in the resolver's contract: seq 0 is
+// the origin, -1 the last.
 type goldenVersions struct {
-	origin   string
-	versions []string
+	versions map[string][]string
 	content  map[string]string // location -> effective content outpoint
 	stable   map[string]bool
 }
@@ -66,31 +65,35 @@ func (g goldenVersions) ResolveVersion(origin string, seq int) (string, string, 
 }
 
 func (g goldenVersions) ResolveVersionAt(locator string, rel int) (content.VersionLocation, error) {
-	start := -1
-	for i, v := range g.versions {
-		if v == locator {
-			start = i
+	for origin, versions := range g.versions {
+		start := -1
+		for i, version := range versions {
+			if version == locator {
+				start = i
+				break
+			}
 		}
+		if start < 0 {
+			continue
+		}
+		seq := start + rel
+		if rel == -1 {
+			seq = len(versions) - 1
+		}
+		if seq < start || seq >= len(versions) {
+			return content.VersionLocation{}, content.ErrNoVersion
+		}
+		at := versions[seq]
+		contentAt := g.content[at]
+		if contentAt == "" {
+			contentAt = at
+		}
+		return content.VersionLocation{
+			Origin: origin, Outpoint: at, ContentOutpoint: contentAt, Seq: seq,
+			Pending: !g.stable[at], Immutable: g.stable[at],
+		}, nil
 	}
-	if start < 0 {
-		return content.VersionLocation{}, content.ErrNotTracked
-	}
-	seq := start + rel
-	if rel == -1 {
-		seq = len(g.versions) - 1
-	}
-	if seq < start || seq >= len(g.versions) {
-		return content.VersionLocation{}, content.ErrNoVersion
-	}
-	at := g.versions[seq]
-	contentAt := g.content[at]
-	if contentAt == "" {
-		contentAt = at
-	}
-	return content.VersionLocation{
-		Origin: g.origin, Outpoint: at, ContentOutpoint: contentAt, Seq: seq,
-		Pending: !g.stable[at], Immutable: g.stable[at],
-	}, nil
+	return content.VersionLocation{}, content.ErrNotTracked
 }
 
 // goldenPush is one minimal script push of data.
@@ -138,7 +141,7 @@ func goldenTx(scripts ...[]byte) (txid, rawHex string) {
 // contentGoldenNode is a node over goldenRaw, its outside provider list a
 // stub that has nothing, so a transaction outside the set fails the same
 // way on every run without the real network.
-func contentGoldenNode(t *testing.T, raw goldenRaw, tokenGate bool) *Server {
+func contentGoldenNode(t *testing.T, raw content.TxSource, tokenGate bool) *Server {
 	t.Helper()
 	hs, err := headers.NewTestStore(filepath.Join(t.TempDir(), "headers"))
 	if err != nil {
@@ -175,8 +178,8 @@ func contentGoldenNode(t *testing.T, raw goldenRaw, tokenGate bool) *Server {
 
 // contentGoldenSet is the fixed transactions: a has a text inscription at
 // output 0, an HTML one referencing b at 1, and a plain lock at 2; b has a
-// B:// file at 0.
-func contentGoldenSet() (a, b string, raw goldenRaw) {
+// B:// file at 0; directory is an ORDFS map pointing at a's HTML output.
+func contentGoldenSet() (a, b, directory string, raw goldenRaw) {
 	b, bHex := goldenTx(append([]byte{0x6a}, append(append(append(
 		goldenPush([]byte("19HxigV4QyBv3tHpQVcUEQyq1pzZVdoAut")),
 		goldenPush([]byte("b-file-bytes"))...),
@@ -187,13 +190,14 @@ func contentGoldenSet() (a, b string, raw goldenRaw) {
 		goldenOrd("text/html", `<html><img src="/content/`+b+`_0"></html>`),
 		goldenLock,
 	)
-	return a, b, goldenRaw{a: aHex, b: bHex}
+	directory, directoryHex := goldenTx(goldenOrd("ord-fs/json", `{"index.html":"`+a+`_1"}`))
+	return a, b, directory, goldenRaw{a: aHex, b: bHex, directory: directoryHex}
 }
 
 type contentGoldenCase struct{ name, method, path string }
 
 // contentGoldenCases is every /content form, valid and not.
-func contentGoldenCases(a, b string) []contentGoldenCase {
+func contentGoldenCases(a, b, directory string, versioned bool) []contentGoldenCase {
 	unknown := strings.Repeat("ab", 32)
 	nonHex := strings.Repeat("zz", 32)
 	cases := []contentGoldenCase{
@@ -203,6 +207,7 @@ func contentGoldenCases(a, b string) []contentGoldenCase {
 		{"upper-case txid", "GET", "/content/" + strings.ToUpper(a) + "_0"},
 		{"html", "GET", "/content/" + a + "_1"},
 		{"leading zero vout", "GET", "/content/" + a + "_01"},
+		{"signed vout", "GET", "/content/" + a + "_+0"},
 		{"b protocol", "GET", "/content/" + b + "_0"},
 		{"no inscription", "GET", "/content/" + a + "_2"},
 		{"vout out of range", "GET", "/content/" + a + "_3"},
@@ -221,6 +226,26 @@ func contentGoldenCases(a, b string) []contentGoldenCase {
 		{"path seq and query seq", "GET", "/content/" + a + "_0:0?seq=0"},
 		{"seq on a bad origin", "GET", "/content/xyz_0?seq=0"},
 		{"seq on a negative vout", "GET", "/content/" + a + "_-1?seq=0"},
+		{"signed seq query", "GET", "/content/" + a + "_0?seq=+1"},
+		{"negative zero seq query", "GET", "/content/" + a + "_0?seq=-0"},
+		{"signed path seq", "GET", "/content/" + a + "_0:+1"},
+		{"vout above uint32", "GET", "/content/" + a + "_4294967296"},
+		{"query seq above uint32", "GET", "/content/" + a + "_0?seq=4294967296"},
+		{"path seq above uint32", "GET", "/content/" + a + "_0:4294967296"},
+		{"map plain redirect", "GET", "/content/" + directory + "_0"},
+		{"map plain raw", "GET", "/content/" + directory + "_0?raw"},
+	}
+	if versioned {
+		for _, c := range []contentGoldenCase{
+			{"map latest query redirect", "GET", "/content/" + directory + "_0?seq=-1"},
+			{"map latest query raw", "GET", "/content/" + directory + "_0?seq=-1&raw"},
+			{"map explicit query redirect", "GET", "/content/" + directory + "_0?seq=0"},
+			{"map explicit query raw", "GET", "/content/" + directory + "_0?seq=0&raw"},
+			{"map path sequence redirect", "GET", "/content/" + directory + "_0:0"},
+			{"map path sequence raw", "GET", "/content/" + directory + "_0:0?raw"},
+		} {
+			cases = append(cases, c)
+		}
 	}
 	for _, q := range []string{"?seq=0", "?seq=1", "?seq=2", "?seq=-1", "?seq=3"} {
 		cases = append(cases, contentGoldenCase{"origin " + q, "GET", "/content/" + a + "_0" + q})
@@ -238,7 +263,7 @@ func contentGoldenCases(a, b string) []contentGoldenCase {
 
 func contentGoldenRun(t *testing.T, wire func(*Server)) []contentGoldenReply {
 	t.Helper()
-	a, b, raw := contentGoldenSet()
+	a, b, directory, raw := contentGoldenSet()
 	var out []contentGoldenReply
 	for _, node := range []struct {
 		name                string
@@ -250,13 +275,14 @@ func contentGoldenRun(t *testing.T, wire func(*Server)) []contentGoldenReply {
 		}
 		if node.versions {
 			srv.ContentServer().SetVersions(goldenVersions{
-				origin:   a + "_0",
-				versions: []string{a + "_0", a + "_1", a + "_2"},
-				content:  map[string]string{a + "_2": a + "_1"},
-				stable:   map[string]bool{a + "_0": true},
+				versions: map[string][]string{
+					a + "_0": {a + "_0", a + "_1", a + "_2"}, directory + "_0": {directory + "_0"},
+				},
+				content: map[string]string{a + "_2": a + "_1"},
+				stable:  map[string]bool{a + "_0": true, directory + "_0": true},
 			}, 30*time.Second)
 		}
-		for _, c := range contentGoldenCases(a, b) {
+		for _, c := range contentGoldenCases(a, b, directory, node.versions) {
 			req := httptest.NewRequest(c.method, c.path, nil)
 			req.Host = "localhost"
 			rec := httptest.NewRecorder()
@@ -334,7 +360,7 @@ func assertContentAllGolden(t *testing.T, got []contentGoldenReply) {
 // TestContentAllAddsNoStatusField: with no switch set, /status and /stats
 // carry no content-serving field.
 func TestContentAllAddsNoStatusField(t *testing.T) {
-	_, _, raw := contentGoldenSet()
+	_, _, _, raw := contentGoldenSet()
 	srv := contentGoldenNode(t, raw, false)
 	for _, path := range []string{"/status", "/stats"} {
 		req := httptest.NewRequest(http.MethodGet, path, nil)

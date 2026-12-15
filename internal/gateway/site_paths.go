@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+
+	"github.com/BSVanon/Anvil/internal/content"
 )
 
 const siteMapHeader = "X-Site-Map"
@@ -81,7 +83,12 @@ func (sh *SiteHandler) serveSitePath(w http.ResponseWriter, r *http.Request, ori
 		http.Error(w, "invalid site map", http.StatusBadGateway)
 		return
 	}
-	sh.routeSiteMap(w, r, origin, result)
+	sh.routeSiteMap(w, r, result, siteMapRoute{
+		path:         strings.TrimPrefix(r.URL.Path, "/"),
+		basePath:     "/",
+		origin:       origin,
+		cacheControl: fmt.Sprintf("public, max-age=%d", int(sh.rootMaxAge.Seconds())),
+	})
 }
 
 func (sh *SiteHandler) serveNonMapRoot(w http.ResponseWriter, r *http.Request, origin, outpoint string, loaded siteMapResult) {
@@ -113,62 +120,100 @@ func (sh *SiteHandler) serveNonMapRoot(w http.ResponseWriter, r *http.Request, o
 	_, _ = w.Write(data)
 }
 
-func (sh *SiteHandler) routeSiteMap(w http.ResponseWriter, r *http.Request, origin string, siteMap siteMapResult) {
-	if r.URL.Path == "/" {
-		sh.serveMapPathOr404(w, r, origin, siteMap, "index.html")
+type siteMapRoute struct {
+	path         string
+	basePath     string
+	origin       string
+	cacheControl string
+	gate         func(http.ResponseWriter, string) (string, bool)
+	prepare      func(http.Header)
+	apiErrors    bool
+}
+
+func (sh *SiteHandler) routeSiteMap(w http.ResponseWriter, r *http.Request, siteMap siteMapResult, route siteMapRoute) {
+	if route.path == "" {
+		sh.serveMapPathOr404(w, r, siteMap, "index.html", route)
 		return
 	}
-	path := strings.TrimPrefix(r.URL.Path, "/")
+	path := route.path
 	if !strings.HasSuffix(path, "/") {
 		if outpoint, ok := siteMap.byPath[path]; ok {
-			sh.serveMapEntry(w, r, origin, outpoint, http.StatusOK)
+			sh.serveMapEntry(w, r, outpoint, http.StatusOK, route)
 			return
 		}
 		indexKey := path + "/index.html"
 		if _, ok := siteMap.byPath[indexKey]; ok {
 			directory := strings.TrimSuffix(indexKey, "/index.html")
-			location := (&url.URL{Path: "/" + directory + "/", RawQuery: r.URL.RawQuery, ForceQuery: r.URL.ForceQuery}).String()
+			if route.prepare != nil {
+				route.prepare(w.Header())
+			}
+			location := (&url.URL{Path: route.basePath + directory + "/", RawQuery: r.URL.RawQuery, ForceQuery: r.URL.ForceQuery}).String()
 			http.Redirect(w, r, location, http.StatusMovedPermanently)
 			return
 		}
-		sh.serveMapPathOr404(w, r, origin, siteMap, "")
+		sh.serveMapPathOr404(w, r, siteMap, "", route)
 		return
 	}
 	key := strings.TrimSuffix(path, "/") + "/index.html"
-	sh.serveMapPathOr404(w, r, origin, siteMap, key)
+	sh.serveMapPathOr404(w, r, siteMap, key, route)
 }
 
-func (sh *SiteHandler) serveMapPathOr404(w http.ResponseWriter, r *http.Request, origin string, siteMap siteMapResult, key string) {
+func (sh *SiteHandler) serveMapPathOr404(w http.ResponseWriter, r *http.Request, siteMap siteMapResult, key string, route siteMapRoute) {
 	if outpoint, ok := siteMap.byPath[key]; ok {
-		sh.serveMapEntry(w, r, origin, outpoint, http.StatusOK)
+		sh.serveMapEntry(w, r, outpoint, http.StatusOK, route)
 		return
 	}
 	sh.counters.NotFound.Add(1)
 	if outpoint, ok := siteMap.byPath["404.html"]; ok {
-		sh.serveMapEntry(w, r, origin, outpoint, http.StatusNotFound)
+		sh.serveMapEntry(w, r, outpoint, http.StatusNotFound, route)
 		return
+	}
+	if route.prepare != nil {
+		route.prepare(w.Header())
 	}
 	http.NotFound(w, r)
 }
 
-func (sh *SiteHandler) serveMapEntry(w http.ResponseWriter, r *http.Request, origin, outpoint string, status int) {
+func (sh *SiteHandler) serveMapEntry(w http.ResponseWriter, r *http.Request, outpoint string, status int, route siteMapRoute) {
+	if route.gate != nil {
+		var ok bool
+		outpoint, ok = route.gate(w, outpoint)
+		if !ok {
+			return
+		}
+	}
 	txid, vout, ok := splitOutpoint(outpoint)
 	if !ok {
+		if route.apiErrors {
+			w.Header().Set("Cache-Control", "no-store")
+		}
 		http.Error(w, "invalid version outpoint", http.StatusBadGateway)
 		return
 	}
 	data, contentType, err := sh.content.Inscription(r.Context(), txid, vout)
 	if err != nil {
+		if route.apiErrors {
+			if message, notFound := content.NotFoundMessage(err); notFound {
+				http.Error(w, message, http.StatusNotFound)
+				return
+			}
+			w.Header().Set("Cache-Control", "no-store")
+		}
 		sh.logger.Warn("gateway content fetch failed", "txid", txid)
 		http.Error(w, "fetch failed", http.StatusBadGateway)
 		return
 	}
+	if route.prepare != nil {
+		route.prepare(w.Header())
+	}
 	etag := `"` + outpoint + `"`
-	w.Header().Set(originHeader, origin)
+	if route.origin != "" {
+		w.Header().Set(originHeader, route.origin)
+	}
 	w.Header().Set(outpointHeader, outpoint)
 	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("ETag", etag)
-	w.Header().Set("Cache-Control", fmt.Sprintf("public, max-age=%d", int(sh.rootMaxAge.Seconds())))
+	w.Header().Set("Cache-Control", route.cacheControl)
 	if etagMatches(r.Header.Get("If-None-Match"), etag) {
 		w.WriteHeader(http.StatusNotModified)
 		return

@@ -18,10 +18,10 @@ func (s *Server) WireContentServe(ctx context.Context, cfg *config.Config, logge
 	s.siteMapIndexResolver = nil
 	switch cfg.Content.Serve {
 	case "", config.ContentServeAll:
-		s.siteMapIndexResolver = gateway.NewSiteMapIndexResolver(cs)
+		s.siteMapIndexResolver = s.contentDirectory
 		return nil
 	case config.ContentServeScoped:
-		s.siteMapIndexResolver = gateway.NewSiteMapIndexResolver(cs)
+		s.siteMapIndexResolver = s.contentDirectory
 	case config.ContentServeOff:
 		cs.SetServePolicy(content.ServeOff, nil)
 		logger.Info("content serving off: the API's /content routes serve nothing")

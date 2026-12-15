@@ -51,6 +51,12 @@ Operators choose `content.serve = "all"|"scoped"|"off"` (default
 `all`) and may configure `content.tx_folder`. A gateway's site content has
 its own configured scope.
 
+Every page below a node's `/content/` path shares that node's browser origin,
+including browser storage and browser-wallet permissions. Because a BRC-100
+wallet identifies the calling application by its Origin, an application that
+keeps browser state or requests wallet permissions should use a site host with
+its own hostname.
+
 ## Payment for node services — want to charge for a node route → use x402 or BRC-121
 
 Read `GET /.well-known/x402` and use the documented x402/BRC-121 payment

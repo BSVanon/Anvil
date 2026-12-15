@@ -111,7 +111,7 @@ func releaseRouteClasses() map[string]releaseRouteClass {
 		"GET /chaintracks/v2/headers", "GET /chaintracks/v2/headers.bin", "GET /tx/{txid}/status",
 		"GET /tx/{txid}/{vout}/spent", "GET /.well-known/anvil")
 	add(openRead, "GET /status", "GET /headers/tip", "GET /headers/range", "GET /tx/{txid}/beef",
-		"GET /overlay/lookup", "GET /content/{origin}", "GET /mempool/watch", "GET /mempool/watch/history",
+		"GET /overlay/lookup", "GET /content/{origin}", "GET /content/{origin}/{path...}", "GET /mempool/watch", "GET /mempool/watch/history",
 		"GET /mempool/watch/subscribe")
 	add(privateRead, "GET /stats", "GET /data", "GET /data/subscribe", "GET /topics",
 		"GET /topics/{topic...}", "GET /identity/{pubkey}")
