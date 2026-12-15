@@ -116,6 +116,11 @@ var legacyDoctorRegistrations = buildLegacyDoctorRegistry(map[string][]legacyOut
 		r("skip", contentIDs...), r("pass", "content.serving"), r("pass", "content.serving"), r("pass", "content.serving"),
 		r("warn", "content.scoped_empty"), r("warn", "content.scan_incomplete"), r("warn", "content.origin_cap"),
 	},
+	"writeDoctorContentIsolationResult": {
+		r("skip", "content.isolated_host"), r("pass", "content.isolated_host"),
+		r("warn", "content.isolated_host"), r("warn", "content.isolated_host"),
+		r("warn", "content.isolated_host"), r("warn", "content.isolated_host"),
+	},
 	"doctorGatewayChecksWithAPI": {
 		r("pass", "gateway.mode"), r("pass", "gateway.enabled"), r("fail", "gateway.sites_file"),
 		r("pass", "gateway.sites_file"), r("pass", "gateway.sites_file"), r("skip", "gateway.ordfs_txt"), r("pass", "gateway.ordfs_txt"), r("warn", "gateway.ordfs_txt"),

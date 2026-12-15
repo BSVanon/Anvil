@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/content"
 	"github.com/BSVanon/Anvil/internal/envelope"
 )
 
@@ -64,10 +65,7 @@ func (s *Server) handleAppRedirect(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if origin := findCatalogRedirect(envs, appName); origin != "" {
-		target := "/content/" + s.resolveSiteMapTarget(r.Context(), origin)
-		if s.publicURL != "" {
-			target = s.publicURL + target
-		}
+		target := s.appRedirectTarget(r.Context(), origin)
 		http.Redirect(w, r, target, http.StatusFound)
 		return
 	}
@@ -85,10 +83,7 @@ func (s *Server) handleAppRedirectWithFallback(w http.ResponseWriter, r *http.Re
 		envs, err := s.queryPublicEnvelopes("anvil:catalog", 100, 0)
 		if err == nil {
 			if origin := findCatalogRedirect(envs, appName); origin != "" {
-				target := "/content/" + s.resolveSiteMapTarget(r.Context(), origin)
-				if s.publicURL != "" {
-					target = s.publicURL + target
-				}
+				target := s.appRedirectTarget(r.Context(), origin)
 				http.Redirect(w, r, target, http.StatusFound)
 				return
 			}
@@ -97,15 +92,36 @@ func (s *Server) handleAppRedirectWithFallback(w http.ResponseWriter, r *http.Re
 
 	// Fall back to configured origin
 	if fallbackOrigin != "" {
-		target := "/content/" + s.resolveSiteMapTarget(r.Context(), fallbackOrigin)
-		if s.publicURL != "" {
-			target = s.publicURL + target
-		}
+		target := s.appRedirectTarget(r.Context(), fallbackOrigin)
 		http.Redirect(w, r, target, http.StatusFound)
 		return
 	}
 
 	writeError(w, http.StatusNotFound, "explorer not configured")
+}
+
+func (s *Server) appRedirectTarget(ctx context.Context, outpoint string) string {
+	resolved := s.resolveSiteMapTarget(ctx, outpoint)
+	if s.isolatedHost != "" {
+		labelOutpoint := outpoint
+		if s.contentServer != nil {
+			if origin, ok := s.contentServer.ResolveOrigin(outpoint); ok {
+				labelOutpoint = origin
+			}
+		}
+		if label, err := content.EncodeLabel(labelOutpoint); err == nil {
+			base := "https://" + label + "." + s.isolatedHost
+			if strings.HasSuffix(resolved, ":-1/") {
+				return base + "/"
+			}
+			return base + "/content/" + resolved
+		}
+	}
+	target := "/content/" + resolved
+	if s.publicURL != "" {
+		target = s.publicURL + target
+	}
+	return target
 }
 
 // resolveSiteMapTarget preserves the existing origin unless the shared map

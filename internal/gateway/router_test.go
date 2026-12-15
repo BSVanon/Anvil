@@ -56,6 +56,20 @@ func TestRouter_APIHostReachesAPI(t *testing.T) {
 	}
 }
 
+func TestRouter_IsolatedChildHostReachesAPI(t *testing.T) {
+	sites := newTestSiteHandler(t, "site.example.org", testOutpoint(30, 0))
+	rt := &Router{API: stubAPIHandler(), Sites: sites, APIHost: "admin.example.org", IsolatedHost: "content.example.org"}
+	for _, host := range []string{"label.content.example.org", "LABEL.CONTENT.EXAMPLE.ORG:443", "invalid.content.example.org"} {
+		req := httptest.NewRequest("GET", "http://placeholder.invalid/status", nil)
+		req.Host = host
+		w := httptest.NewRecorder()
+		rt.ServeHTTP(w, req)
+		if w.Code != http.StatusOK || w.Body.String() != "API" {
+			t.Fatalf("Host %q: expected API dispatch, got %d %q", host, w.Code, w.Body.String())
+		}
+	}
+}
+
 func TestRouter_AllowedSiteReachesSiteHandler(t *testing.T) {
 	origin := testOutpoint(31, 0)
 	sites := newTestSiteHandler(t, "site.example.org", origin)

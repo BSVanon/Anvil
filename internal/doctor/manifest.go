@@ -107,6 +107,7 @@ var manifest = []Definition{
 	check("config", "config.load", "always", "fail when configuration cannot be loaded"),
 	check("config", "config.warnings", "configuration is loaded", "warn when configuration has recorded warnings", intField("count")),
 	check("content", "content.origin_cap", "content runtime state is available", "warn when configured origins exceed the cap", intField("count")),
+	check("content", "content.isolated_host", "content.isolated_host is configured", "warn when wildcard DNS, TLS, routing, access control, or node identity prevents confirmation", hostField("host"), enumField("state", ContentIsolationStateConfirmed, ContentIsolationStateRedirect, ContentIsolationStateAccessControlled, ContentIsolationStateIdentityMismatch, ContentIsolationStateUnreachable)),
 	check("content", "content.scan_incomplete", "content runtime state is available", "warn when a content scan is incomplete", intField("count")),
 	check("content", "content.scoped_empty", "content serving mode is scoped", "warn when scoped serving has no scope"),
 	check("content", "content.serving", "configuration is loaded", "ok for the configured serving mode", enumField("mode", "all", "scoped", "off")),

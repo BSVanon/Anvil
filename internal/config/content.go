@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -15,6 +16,10 @@ import (
 // no track_origins and does not run [gateway] tracks nothing, and serves
 // /content and POST /broadcast exactly as a node without this section.
 type ContentConfig struct {
+	// IsolatedHost is the parent DNS host for opt-in per-app content
+	// origins. Empty (the default) keeps /content on the node origin.
+	IsolatedHost string `toml:"isolated_host"`
+
 	// TrackOrigins lists the origin outpoints ("txid_vout" or "txid.vout")
 	// this node follows. A gateway also follows the origins its sites file
 	// allows. Load normalizes each to "txid_vout" and refuses one that is
@@ -100,6 +105,9 @@ const (
 // finalizeContent applies [content]'s defaults and checks its origins.
 func finalizeContent(cfg *Config) error {
 	c := &cfg.Content
+	if c.IsolatedHost != "" && !validLowerDNSHostname(c.IsolatedHost) {
+		return fmt.Errorf("content.isolated_host must be a lowercase DNS hostname without a scheme, port, or path, got %q", c.IsolatedHost)
+	}
 	if c.MaxTrackedOrigins <= 0 {
 		c.MaxTrackedOrigins = defaultContentMaxTrackedOrigins
 	}
@@ -135,6 +143,25 @@ func finalizeContent(cfg *Config) error {
 		return fmt.Errorf("content.tx_folder must be an absolute path, got %q", c.TxFolder)
 	}
 	return nil
+}
+
+func validLowerDNSHostname(host string) bool {
+	// The isolated content label may consume the DNS maximum of 63 bytes.
+	// Leave room for it and the separating dot within the 253-byte hostname cap.
+	if len(host) == 0 || len(host) > 189 || strings.HasSuffix(host, ".") || net.ParseIP(host) != nil {
+		return false
+	}
+	for _, label := range strings.Split(host, ".") {
+		if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return false
+		}
+		for _, c := range label {
+			if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-') {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func warnContentFolder(cfg *Config) {

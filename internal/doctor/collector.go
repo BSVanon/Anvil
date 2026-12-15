@@ -44,6 +44,9 @@ type Inputs struct {
 	PublicURLPresent    bool
 	DefaultFallback     bool
 	ContentMode         string
+	ContentIsolatedHost string
+	NodeIdentity        string
+	IsolationProbe      func(context.Context, string) (string, error)
 	GatewayContentScope string
 	ContentObserved     bool
 	ContentOrigins      int
@@ -88,6 +91,7 @@ func Collect(ctx context.Context, inputs Inputs) Report {
 		collectDirectories(inputs, putOne)
 		collectGateway(ctx, inputs, putOne)
 		collectContent(inputs, putOne)
+		putOne(ContentIsolationResult(ctx, inputs))
 		collectApplicability(inputs, putOne)
 		collectPayments(ctx, inputs, putOne)
 		put(diskResult("data_dir", inputs.DataDir, inputs.StatFS))

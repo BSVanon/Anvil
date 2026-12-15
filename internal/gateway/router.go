@@ -58,6 +58,9 @@ type Router struct {
 	Mesh    http.Handler
 	Sites   *SiteHandler
 	APIHost string
+	// IsolatedHost sends every direct child (including an invalid label) to
+	// the API, whose isolation middleware validates the label or returns 404.
+	IsolatedHost string
 }
 
 // ServeHTTP implements http.Handler.
@@ -80,7 +83,9 @@ func (rt *Router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		rt.Mesh.ServeHTTP(w, r)
 		return
 	}
-	if (apiHost != "" && host == apiHost) || isLoopbackHost(host) {
+	isolatedSuffix := "." + normalizeHost(rt.IsolatedHost)
+	isIsolated := rt.IsolatedHost != "" && strings.HasSuffix(host, isolatedSuffix)
+	if (apiHost != "" && host == apiHost) || isLoopbackHost(host) || isIsolated {
 		rt.API.ServeHTTP(w, r)
 		return
 	}

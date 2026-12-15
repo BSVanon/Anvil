@@ -903,6 +903,27 @@ Every raw transaction fetched to serve `/content` is decoded and its bytes are
 hashed before use. A transaction whose computed txid does not match the
 requested txid is rejected.
 
+When `content.isolated_host` is set, each inscribed application has a distinct
+browser origin at `https://<label>.<isolated_host>/`. The label is the
+application's origin outpoint: the 32 txid bytes in display order encoded with
+the RFC 4648 base32 alphabet in lowercase without padding (52 characters), a
+hyphen, and the decimal vout. A tracked version chain keeps the label of its
+first outpoint, so browser storage and browser-wallet permissions survive an
+application update while remaining separate from other applications. If the
+origin is untracked or origin resolution is unavailable, the requested
+outpoint gets its own label instead; grants do not carry to another version.
+
+On the main node host, only a `GET /content/...` request carrying both
+`Sec-Fetch-Mode: navigate` and `Sec-Fetch-Dest: document` redirects to that
+label host. The 302 keeps the complete path and query. Fetch/XHR, subresources,
+HEAD, requests without those fetch-metadata headers, and `?raw` reads stay on
+the main host. On a label host, `/` redirects to the origin's latest directory
+form, `/content/<any outpoint>` and every API route are served in place, and no
+navigation redirect is applied.
+
+With `content.isolated_host` empty (the default), all `/content` pages share
+the node's browser origin, including storage and browser-wallet permissions.
+
 ### Site maps (ORDFS-compatible)
 
 On an allowed site host, a pin-aware latest inscription with content type
@@ -911,11 +932,9 @@ On an allowed site host, a pin-aware latest inscription with content type
 The API host also serves ORDFS-compatible directory paths. Here, `pointer` may
 be any locator accepted by the ordinary `/content/{origin}` route.
 
-Every page served below a node's `/content/` path shares that node's browser
-origin, including browser storage and browser-wallet permissions. A BRC-100
-wallet identifies the calling application by its Origin, so an application
-that keeps browser state or requests wallet permissions should use a site host
-with its own hostname.
+Without content isolation, every page served below a node's `/content/` path
+shares that node's browser origin. With content isolation, top-level
+navigations receive the per-application origin described above.
 
 | API request | Result |
 |---|---|
@@ -1541,6 +1560,7 @@ unchanged.
 | `config.load` | always | — | fail when configuration cannot be loaded |
 | `config.warnings` | configuration is loaded | `count:integer` | warn when configuration has recorded warnings |
 | `content.origin_cap` | content runtime state is available | `count:integer` | warn when configured origins exceed the cap |
+| `content.isolated_host` | content.isolated_host is configured | `host:host`, `state:string{confirmed,redirect,access_controlled,identity_mismatch,unreachable}` | warn when wildcard DNS, TLS, routing, access control, or node identity prevents confirmation |
 | `content.scan_incomplete` | content runtime state is available | `count:integer` | warn when a content scan is incomplete |
 | `content.scoped_empty` | content serving mode is scoped | — | warn when scoped serving has no scope |
 | `content.serving` | configuration is loaded | `mode:string{all,scoped,off}` | ok for the configured serving mode |
@@ -1664,6 +1684,9 @@ When the listing's content origin is a valid ORDFS site map with an
 opens the latest version and pages and assets keep their relative directory
 links. A missing, invalid, or
 unavailable map keeps the usual redirect to the content origin.
+When content isolation is enabled, a map listing instead redirects to the
+origin label host's `/`, and a single-inscription listing redirects to that
+label host's `/content/{outpoint}`.
 
 ## Broadcast response shape (v2.1.0+)
 

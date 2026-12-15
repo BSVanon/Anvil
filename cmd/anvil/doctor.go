@@ -255,6 +255,7 @@ func cmdDoctor(args []string) {
 	// ── Content Serving ──
 	section("Content Serving")
 	issues += doctorContentChecks(statusResp, apiAvailable, cfg.Content.TxFolder != "")
+	doctorContentIsolationChecks(cfg)
 
 	// ── Outbound network ──
 	section("Outbound Network")

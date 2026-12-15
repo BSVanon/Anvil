@@ -92,6 +92,7 @@ type Server struct {
 	explorerOrigin       string
 	contact              string
 	publicURL            string // HTTPS public URL — used for /app/ redirects so wallet connections work
+	isolatedHost         string // validated lowercase parent host; empty disables content isolation
 	meshTopicCache       *topicCache
 	headerSyncStatus     func() headers.SyncStats
 	traffic              TrafficConfig // traffic counters on /stats and /admin/node (traffic.go)
@@ -246,6 +247,7 @@ func NewServer(cfg ServerConfig) *Server {
 		explorerOrigin:       cfg.ExplorerOrigin,
 		contact:              cfg.Contact,
 		publicURL:            strings.TrimRight(cfg.PublicURL, "/"),
+		isolatedHost:         cfg.IsolatedHost,
 		meshTopicCache:       newTopicCache(10 * time.Second),
 		headerSyncStatus:     cfg.HeaderSyncStatus,
 		traffic:              cfg.Traffic,
@@ -310,7 +312,7 @@ func (s *Server) Handler() http.Handler {
 		}
 		s.mux.ServeHTTP(w, r)
 	})
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	base := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Trust boundary: strip any client-supplied X-Anvil-Authed. Nothing in
 		// this codebase sets or reads it as a signal anymore — the operator
 		// token is re-checked directly on every request (isOperatorToken,
@@ -321,4 +323,5 @@ func (s *Server) Handler() http.Handler {
 		r.Header.Del("X-Anvil-Authed")
 		serveAndAbandonUnread(routes, w, r)
 	})
+	return s.contentIsolationHandler(base)
 }

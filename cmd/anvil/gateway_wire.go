@@ -177,7 +177,7 @@ func gatewayHandlerRegistered(ctx context.Context, cfg *config.Config, srv *api.
 		}
 	}()
 
-	router := &gateway.Router{API: srv.Handler(), Sites: sites, APIHost: cfg.Gateway.APIHost}
+	router := &gateway.Router{API: srv.Handler(), Sites: sites, APIHost: cfg.Gateway.APIHost, IsolatedHost: cfg.Content.IsolatedHost}
 	cache := startGatewayTLS(cfg, policy, router, counters, gossipMgr, logger, registerServer)
 	srv.SetAdminDoctorSources(
 		func() []string { return allow.Snapshot().Domains() },

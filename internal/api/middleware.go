@@ -1,6 +1,9 @@
 package api
 
-import "net/http"
+import (
+	"net/http"
+	"strings"
+)
 
 const corsAllowedHeaders = "Content-Type, Authorization, X-App-Token, X-Anvil-Auth, X402-Proof, X-Bsv-Payment, X-Topics, x-includes-off-chain-values, x-aggregation, X-BSV-Topic, X-Overlay-Cursor, x-bsv-beef, x-bsv-sender, x-bsv-nonce, x-bsv-time, x-bsv-vout, x-bsv-channel, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-sig"
 
@@ -56,8 +59,15 @@ func (s *Server) openPublic(next http.HandlerFunc) http.HandlerFunc {
 func (s *Server) writePaidPreflight(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Access-Control-Allow-Origin", "*")
 	w.Header().Set("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
-	w.Header().Set("Access-Control-Allow-Headers", s.paidCORSAllowedHeaders())
-	w.Header().Set("Access-Control-Expose-Headers", s.paidCORSExposedHeaders())
+	allowed, exposed := s.paidCORSAllowedHeaders(), s.paidCORSExposedHeaders()
+	// Cross-origin isolated apps can use signed wallet requests independently
+	// of whether this node charges. With isolation off, preserve the pre-S9
+	// preflight byte-for-byte, including its smaller free-node header lists.
+	if s.isolatedHost != "" && strings.Contains(strings.ToLower(r.Header.Get("Access-Control-Request-Headers")), "x-bsv-auth-") {
+		allowed, exposed = corsPaidAllowedHeaders, corsPaidExposedHeaders
+	}
+	w.Header().Set("Access-Control-Allow-Headers", allowed)
+	w.Header().Set("Access-Control-Expose-Headers", exposed)
 	w.WriteHeader(http.StatusNoContent)
 }
 

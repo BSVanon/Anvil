@@ -125,6 +125,7 @@ func (rt *nodeRuntime) wireAPI() {
 		ExplorerOrigin:       cfg.API.ExplorerOrigin,
 		Contact:              cfg.Node.Contact,
 		PublicURL:            storagePublicURL(cfg.Node.PublicURL),
+		IsolatedHost:         cfg.Content.IsolatedHost,
 		HeaderSyncStatus:     syncer.Stats,
 		ServiceHealthFn: func() string {
 			orphans, _ := diagnostics.FindOrphans()

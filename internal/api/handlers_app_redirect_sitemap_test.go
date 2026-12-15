@@ -365,3 +365,32 @@ func TestAppRedirectSkipsLookupWithoutContentSource(t *testing.T) {
 		t.Fatalf("no-content redirect = %d to %q after %d lookups", w.Code, w.Header().Get("Location"), source.callCount(txid))
 	}
 }
+
+func TestAppRedirectUsesIsolatedOriginForMapAndSingle(t *testing.T) {
+	index := strings.Repeat("8", 64) + "_0"
+	mapTx, mapHex := goldenTx(goldenOrd("ord-fs/json", `{"index.html":"`+index+`"}`))
+	mapOut := mapTx + "_0"
+	singleTx, singleHex := goldenTx(goldenOrd("text/plain", "single"))
+	singleOut := singleTx + "_0"
+	for _, tc := range []struct {
+		name, outpoint, raw, suffix string
+	}{
+		{"map", mapOut, mapHex, "/"},
+		{"single", singleOut, singleHex, "/content/" + singleOut},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := testServer(t)
+			srv.isolatedHost = isolatedTestParent
+			srv.publicURL = "https://node.example"
+			txid := strings.SplitN(tc.outpoint, "_", 2)[0]
+			source := &redirectContentSource{raw: goldenRaw{txid: tc.raw}}
+			srv.siteMapIndexResolver = newRedirectDirectory(source, map[string][]string{tc.outpoint: {tc.outpoint}})
+			seedRedirectListing(t, srv, "demo", tc.outpoint)
+			got := getAsClient(t, srv, "/app/demo", nil)
+			want := "https://" + isolatedTestLabel(t, tc.outpoint) + "." + isolatedTestParent + tc.suffix
+			if got.Code != http.StatusFound || got.Header().Get("Location") != want {
+				t.Fatalf("redirect = %d to %q, want %q", got.Code, got.Header().Get("Location"), want)
+			}
+		})
+	}
+}

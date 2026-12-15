@@ -76,6 +76,28 @@ func (s *Server) SetVersions(r VersionResolver, shortMaxAge time.Duration) {
 	s.versions.Store(&versionHook{r: r, shortMaxAge: shortMaxAge})
 }
 
+// ResolveOrigin returns the first outpoint in locator's tracked version chain.
+// An otherwise valid untracked locator is its own origin.
+func (s *Server) ResolveOrigin(rawLocator string) (string, bool) {
+	locator, ok := versionOrigin(rawLocator)
+	if !ok {
+		return "", false
+	}
+	h := s.versions.Load()
+	if h == nil {
+		return locator, true
+	}
+	resolved, err := h.r.ResolveVersionAt(locator, 0)
+	if err != nil || resolved.Origin == "" {
+		return locator, true
+	}
+	origin, ok := versionOrigin(resolved.Origin)
+	if !ok {
+		return locator, true
+	}
+	return origin, true
+}
+
 // serveVersion answers both /content/<locator>?seq=N and
 // /content/<locator>:N. N is relative to locator.
 func (s *Server) serveVersion(w http.ResponseWriter, r *http.Request, rawLocator string, seq int, directoryRedirect bool) {

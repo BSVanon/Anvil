@@ -528,6 +528,7 @@ max_future_skew_secs = 600         # refuse an envelope dated further ahead than
 # <data_dir>/ordtrack. With no track_origins and [gateway] off, nothing is
 # tracked and nothing changes.
 # [content]
+# isolated_host = ""               # parent host for opt-in per-app content origins; requires wildcard DNS and TLS
 # track_origins = ["<txid>_0"]     # origins to follow ("txid_vout" or "txid.vout")
 # max_tracked_origins = 1000       # cap on the tracked set
 # max_watched_outpoints = 10000    # cap on the outpoints the spend watch follows

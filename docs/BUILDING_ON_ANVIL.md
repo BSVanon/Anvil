@@ -51,11 +51,34 @@ Operators choose `content.serve = "all"|"scoped"|"off"` (default
 `all`) and may configure `content.tx_folder`. A gateway's site content has
 its own configured scope.
 
-Every page below a node's `/content/` path shares that node's browser origin,
-including browser storage and browser-wallet permissions. Because a BRC-100
-wallet identifies the calling application by its Origin, an application that
-keeps browser state or requests wallet permissions should use a site host with
-its own hostname.
+When a node enables `content.isolated_host`, a top-level navigation to
+`/content/...` redirects to that application's own subdomain. Versions keep
+the first outpoint's subdomain only when the node tracks that origin, so browser
+storage and browser-wallet grants remain with a tracked application across
+updates. An untracked outpoint, or one whose origin resolver is unavailable,
+gets its own requested-outpoint label instead. Root-relative content and API
+calls continue to work because every existing node route is available on the
+subdomain.
+
+These label hosts are separate browser origins. If `content.isolated_host` is
+under the node's own registrable domain, however, they are still the same site:
+SameSite cookies ride along, process (Spectre) isolation is weaker, and a
+`Domain=` cookie set by one app is readable by every app below that parent. Use
+a separate registrable domain for content, as `githubusercontent.com` is
+separate from `github.com`. Apps should keep state in localStorage or IndexedDB,
+never cookies. The node API neither reads nor sets cookies.
+
+BRC-100 wallet prompts identify an app by this origin label, not a friendly app
+name. Users and app authors should compare it with the app's published origin
+outpoint. To compute it, base32-encode the 32 display-order txid bytes with the
+lowercase RFC 4648 alphabet and no padding (a 52-character txid part), then add
+`-` and the decimal vout.
+
+Without content isolation, pages below a node's `/content/` path share the
+node's browser origin, including storage and browser-wallet permissions. Apps
+that need a distinct origin should use a node with content isolation or a site
+host with its own hostname. Fetches, subresources, `?raw` reads, HEAD, and
+requests without top-level navigation fetch-metadata headers never redirect.
 
 ## Payment for node services — want to charge for a node route → use x402 or BRC-121
 

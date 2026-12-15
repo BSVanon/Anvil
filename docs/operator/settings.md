@@ -55,6 +55,26 @@ Changes normally apply after restart. `api.operator_keys` reports `"now"`;
 the administration API performs that live key swap. The settings layer does
 not otherwise reload running services.
 
+For `content.isolated_host`, DNS and TLS are external prerequisites. Configure
+a wildcard DNS record and a wildcard certificate for
+`*.<isolated_host>`, normally on a reverse proxy that passes the original
+`Host` header to Anvil. Anvil's built-in gateway-mode TLS cannot serve these
+label hosts yet; it does not obtain their wildcard certificate. `anvil doctor`
+checks one label host and warns when wildcard DNS, TLS, routing, or node
+identity does not match.
+
+Prefer a separate registrable domain for `content.isolated_host`, as
+`githubusercontent.com` is separate from `github.com`. Label hosts below the
+node's own registrable domain are separate origins but the same site: SameSite
+cookies ride along, process (Spectre) isolation is weaker, and a `Domain=`
+cookie from one app is readable by every app below that parent. Apps should use
+localStorage or IndexedDB, never cookies. The node API neither reads nor sets
+cookies. Storage and BRC-100 wallet grants carry across versions only when this
+node tracks the origin; otherwise each requested outpoint receives its own
+label. Wallet prompts show that label, whose 52-character txid part is the 32
+display-order txid bytes in lowercase unpadded RFC 4648 base32, followed by `-`
+and the decimal vout. Compare it with the app's published origin outpoint.
+
 ## v3.8.0 keys
 
 These keys are parsed with the defaults below. `api.operator_keys` applies
@@ -69,6 +89,7 @@ upgrade discovery run. The others apply after restart.
 | `api.brc31_max_sessions` | `100000` | restart | Maximum BRC-31 sessions retained across all identities. Valid range: `1000` through `1000000`; at capacity, the node removes the oldest unproven session of the source holding the most unproven sessions (a session is proven once a signed message from its identity has verified through it), and only when none exists the least recently used session of the largest source. |
 | `api.brc31_max_sessions_per_source` | a tenth of `api.brc31_max_sessions` (`10000` by default) | restart | Maximum BRC-31 sessions retained for one source: the client of the initial handshake request, found as route admission finds it, with `api.trust_proxy`. Valid range: `100` through `api.brc31_max_sessions`. At this cap a source's new session removes that source's own oldest pending session, otherwise its own least recently used one, never another source's. At `api.brc31_max_sessions` the node removes a session from whichever source holds the most, so a client that fills its own source cannot push out a smaller source's sessions. Initial requests from a loopback, private or shared address with no trusted forwarded client share one source under the same cap. Behind a proxy not on this host's loopback, set `api.trust_proxy`: without it every session behind the proxy is unattributed (a private or shared proxy address) or counts against the proxy's own address (a public one), so all of its clients share this one cap and one client's sessions can remove the others'. |
 | `api.brc31_max_sessions_per_identity` | `1000` (or `api.brc31_max_sessions` when that is lower) | restart | Maximum proven BRC-31 sessions one identity key may hold. A session is proven once a signed message from its identity has verified through it; the identity in an initial handshake request is unsigned, so a claim alone proves nothing and never counts. A session proven over the cap removes that identity's oldest proven session (by creation), never the new one and never another identity's. Unproven sessions are bounded by the per-source and node caps. An app server that holds more proven sessions on one key raises it. Valid range: `10` through `api.brc31_max_sessions`; a negative value is refused. |
+| `content.isolated_host` | empty | restart | Parent DNS host for per-application content origins. It must be a lowercase hostname of at most 189 characters, with no scheme, port, or path, leaving room for the longest app label. Empty keeps the feature off. |
 | `content.cache_max_bytes` | `268435456` (256 MiB) | restart | Budget for each in-memory cache: parsed content and raw transactions retained from P2P blocks. `0` disables caching; an item over one sixteenth of the budget is served but not cached, and a block over half is fetched but not kept. Entries are served from the parsed-content cache for at most 24 hours; expired entries are reclaimed as new items arrive. |
 | `content.tx_folder_min_free_bytes` | `1073741824` (1 GiB) | restart | Free space that must remain before a transaction-folder write. |
 | `node.contact` | empty | restart | Optional public contact in `/.well-known/x402` and `/.well-known/anvil`; an empty value omits it. |
