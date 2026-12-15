@@ -18,11 +18,11 @@ check-release-keys:
 
 release-amd64: check-release-keys
 	CGO_ENABLED=1 CC=x86_64-linux-gnu-gcc GOOS=linux GOARCH=amd64 \
-		go build -tags nobdk -ldflags="$(LDFLAGS)" -o dist/anvil-linux-amd64 ./cmd/anvil
+		go build -trimpath -tags nobdk -ldflags="$(LDFLAGS)" -o dist/anvil-linux-amd64 ./cmd/anvil
 
 release-arm64: check-release-keys
 	CGO_ENABLED=1 CC=aarch64-linux-gnu-gcc GOOS=linux GOARCH=arm64 \
-		go build -tags nobdk -ldflags="$(LDFLAGS)" -o dist/anvil-linux-arm64 ./cmd/anvil
+		go build -trimpath -tags nobdk -ldflags="$(LDFLAGS)" -o dist/anvil-linux-arm64 ./cmd/anvil
 
 # Generate SHA256 checksums for release binaries.
 # Upload dist/checksums.txt alongside binaries in GitHub Releases.
