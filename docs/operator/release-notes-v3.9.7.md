@@ -57,22 +57,34 @@ survives a restart. It adds no new primitive family; the
 
   Matching is exact and case-sensitive on the decoded path, and both redirects
   keep the query string. `/app/{name}` for a map listing now opens
-  `/content/{locator}:-1/`, the latest version's directory. See the
+  `/content/{locator}:-1/`, the latest version's directory, or, with
+  `content.isolated_host` set, the application's label host
+  `https://<label>.<isolated_host>/`. See the
   [API reference](../API_REFERENCE.md).
 - **Per-application origins (opt-in).** With `content.isolated_host` set, a
   top-level browser navigation to `/content/...` on the main host redirects to
-  `https://<label>.<isolated_host>/...`. The label is the application's origin
+  `https://<label>.<isolated_host>/...`. Only a GET that carries both
+  `Sec-Fetch-Mode: navigate` and `Sec-Fetch-Dest: document` redirects; a
+  request without those headers (an older browser, a script, a tool) is served
+  on the main host as before. The label is the application's origin
   outpoint (lowercase base32 of the display-order txid, `-`, the vout), so each
   inscribed application gets its own browser storage and wallet permissions,
   kept across versions when the node tracks the origin. Fetches, subresources,
   HEAD and `?raw` reads are served in place, and label hosts serve every route,
   so existing reads keep working. Empty (the default) changes nothing.
   - On a label host, another application's content opened as a page or a
-    frame redirects to that application's own label host, so it never runs
+    frame redirects to that application's own label host, so it doesn't run
     with this application's storage or wallet permissions. Other content from
     another origin is still served in place for asset loads, with
-    `Content-Security-Policy: sandbox`. Label-host responses carry
-    `Origin-Agent-Cluster: ?1`.
+    `Content-Security-Policy: sandbox`. When the node can't read a content's
+    recorded origin (a storage error), the label host serves that content in
+    place with the same sandbox header, never unscoped. Label-host responses
+    carry `Origin-Agent-Cluster: ?1`.
+  - With `content.isolated_host` set, a CORS preflight for a paid route such
+    as `/data` that asks for `x-bsv-auth-*` headers gets the paid-route allow
+    and expose header lists even on a node that doesn't charge, so a
+    label-host application can make signed calls. With the key empty, the
+    preflight is unchanged.
   - An application keeps one origin across its pages only when they are
     reached through its site map (`/content/<map>/<path>`) or are tracked
     versions of its origin. A separately inscribed page outside the site map
