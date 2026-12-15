@@ -1069,6 +1069,23 @@ When a declared topic's stored outputs have reached `overlay.topic_max_bytes`,
 Nothing already stored is changed. The submission can succeed once the topic is
 under its quota again.
 
+Both submit routes use the same coded body for the v3.9.7 declared-topic
+admission refusals. In a submit tagged with several topics, a refusal from any
+one topic refuses the whole submit.
+
+| HTTP | `code` | `description` | Retry-After |
+|---|---|---|---|
+| 422 | `topic_multiple_matches` | `Declared topic matched more than one output.` | — |
+| 422 | `topic_tx_beef_too_large` | `Transaction BEEF exceeds the declared topic limit.` | — |
+| 422 | `network_rejected` | `The network rejected the transaction.` | — |
+| 422 | `network_double_spend` | `The network reported a double-spend attempt.` | — |
+| 503 | `network_unconfirmed` | `Network acceptance could not be confirmed.` | `5` |
+
+Each response is
+`{"status":"error","code":"...","description":"...","error":"..."}`;
+`error` repeats the fixed description. It never contains an ARC response body,
+endpoint URL, or internal path.
+
 ### UHRP advertisements
 
 The `tm_uhrp` topic admits canonical BRC-26 PushDrop advertisements only after

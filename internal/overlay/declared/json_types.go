@@ -5,7 +5,55 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"strconv"
 )
+
+// UnmarshalJSON keeps max_tx_beef_bytes optional while giving a wrong JSON
+// type the same stable grammar location as validation failures.
+func (a *Admission) UnmarshalJSON(data []byte) error {
+	var members map[string]json.RawMessage
+	if json.Unmarshal(data, &members) == nil {
+		if raw, present := members["scan"]; present {
+			raw = bytes.TrimSpace(raw)
+			if len(raw) == 0 || raw[0] != '"' {
+				return validationRoot().at("admission", "scan").fail(CodeInvalid, "admission.scan must be a string")
+			}
+		}
+		if raw, present := members["admit_on"]; present {
+			raw = bytes.TrimSpace(raw)
+			if len(raw) == 0 || raw[0] != '"' {
+				return validationRoot().at("admission", "admit_on").fail(CodeInvalid, "admission.admit_on must be a string")
+			}
+		}
+	}
+	var wire struct {
+		Scan           string          `json:"scan"`
+		AdmitOn        string          `json:"admit_on,omitempty"`
+		MaxTxBEEFBytes json.RawMessage `json:"max_tx_beef_bytes,omitempty"`
+		Rules          []Rule          `json:"rules"`
+		SpentInputs    string          `json:"spent_inputs"`
+	}
+	if err := decodeStrict(data, &wire); err != nil {
+		return atLocation(err, "admission")
+	}
+	*a = Admission{
+		Scan: wire.Scan, AdmitOn: wire.AdmitOn, Rules: wire.Rules,
+		SpentInputs: wire.SpentInputs,
+	}
+	if len(wire.MaxTxBEEFBytes) == 0 {
+		return nil
+	}
+	raw := bytes.TrimSpace(wire.MaxTxBEEFBytes)
+	if len(raw) == 0 || raw[0] < '0' || raw[0] > '9' || !validIntegerSyntax(string(raw)) {
+		return validationRoot().at("admission", "max_tx_beef_bytes").fail(CodeInvalid, "admission.max_tx_beef_bytes must be an integer")
+	}
+	value, err := strconv.ParseUint(string(raw), 10, 64)
+	if err != nil {
+		return validationRoot().at("admission", "max_tx_beef_bytes").fail(CodeInvalid, "admission.max_tx_beef_bytes must be an integer")
+	}
+	a.MaxTxBEEFBytes = &value
+	return nil
+}
 
 func (f *FieldScript) UnmarshalJSON(data []byte) error {
 	var wire struct {

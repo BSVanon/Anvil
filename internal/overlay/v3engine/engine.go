@@ -15,6 +15,7 @@ import (
 
 	"github.com/BSVanon/Anvil/internal/headers"
 	"github.com/BSVanon/Anvil/internal/overlay/declared"
+	declaredadmission "github.com/BSVanon/Anvil/internal/overlay/declared/admission"
 	declaredlookup "github.com/BSVanon/Anvil/internal/overlay/declared/lookup"
 	"github.com/BSVanon/Anvil/internal/overlay/federation"
 	"github.com/BSVanon/Anvil/internal/overlay/health"
@@ -172,6 +173,7 @@ type Config struct {
 	BuiltinTopics         []string
 	TopicMaxBytes         int64
 	TopicQuotaWarnPercent int
+	NetworkCheck          declaredadmission.NetworkCheck
 	SeedRefused           []declared.Refused
 	OnDeclaredLoad        func([]declared.Loaded, []declared.Refused, map[string]*declaredlookup.LookupService, map[string]bool)
 
@@ -223,7 +225,8 @@ type Config struct {
 	// storageOverride, when non-nil, stands in for Storage beneath the
 	// engine's detached view of storage (see detached.go). Tests set it to put
 	// a fault-injecting store between that view and the real one.
-	storageOverride engine.Storage
+	storageOverride  engine.Storage
+	declaredBEEFCaps map[string]uint64
 }
 
 // New constructs an engine.Engine wired with Anvil's four canonical
@@ -267,6 +270,7 @@ func New(cfg *Config) (*engine.Engine, error) {
 
 	managers := make(map[string]engine.TopicManager)
 	lookupServices := make(map[string]engine.LookupService)
+	cfg.declaredBEEFCaps = make(map[string]uint64)
 	if err := addConfiguredTopics(cfg, lg, managers, lookupServices); err != nil {
 		return nil, err
 	}
@@ -342,7 +346,7 @@ func New(cfg *Config) (*engine.Engine, error) {
 	eng := engine.NewEngine(&engine.Config{
 		Managers:          managers,
 		LookupServices:    lookupServices,
-		Storage:           detachedStorage{inner: store, coord: coord},
+		Storage:           detachedStorage{inner: store, coord: coord, beefCaps: cfg.declaredBEEFCaps},
 		ChainTracker:      cfg.HeadersStore,
 		HostingURL:        cfg.HostingURL,
 		Advertiser:        cfg.Advertiser,

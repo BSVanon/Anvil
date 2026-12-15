@@ -3,7 +3,6 @@ package legacyshim
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"time"
 
@@ -13,6 +12,7 @@ import (
 	"github.com/BSVanon/Anvil/internal/overlay/routeguard"
 	"github.com/BSVanon/Anvil/internal/overlay/v3engine"
 	"github.com/BSVanon/Anvil/internal/publicerr"
+	"github.com/BSVanon/Anvil/internal/refusallog"
 )
 
 // --- legacy wire types (kept structurally identical to the existing
@@ -273,9 +273,10 @@ func (s *Shim) Submit(w http.ResponseWriter, r *http.Request) {
 
 	respond := func(out submitOutcome) {
 		if out.err != nil {
-			if errors.Is(out.err, v3engine.ErrDeclaredStorageFull) {
-				logLegacyErrorDetail(http.StatusInsufficientStorage, "legacy overlay submit failed", out.err)
-				writeTopicStorageFull(w)
+			if refusal, ok := v3engine.DeclaredSubmitRefusal(out.err); ok {
+				refusallog.Log(r, refusal.HTTPStatus, refusallog.ReasonDeclaredTopicRefusal)
+				logLegacyErrorDetail(refusal.HTTPStatus, "legacy overlay submit failed", out.err)
+				v3engine.WriteSubmitRefusal(w, refusal)
 				return
 			}
 			status := statusForSubmitError(out.err)

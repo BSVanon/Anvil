@@ -79,8 +79,14 @@ func validateDeclaration(ctx validationContext, d *Declaration) error {
 	if len(d.Admission.Rules) == 0 {
 		return ctx.at("admission", "rules").fail(CodeInvalid, "admission.rules must not be empty")
 	}
-	if d.Admission.Scan != "all_outputs" && d.Admission.Scan != "first_match" {
-		return ctx.at("admission", "scan").fail(CodeInvalid, "admission.scan must be all_outputs or first_match")
+	if d.Admission.Scan != "all_outputs" && d.Admission.Scan != "first_match" && d.Admission.Scan != "single_match" {
+		return ctx.at("admission", "scan").fail(CodeInvalid, "admission.scan must be all_outputs, first_match, or single_match")
+	}
+	if d.Admission.AdmitOn != "" && d.Admission.AdmitOn != "local_mempool" && d.Admission.AdmitOn != "network_accepted" {
+		return ctx.at("admission", "admit_on").fail(CodeInvalid, "admission.admit_on must be local_mempool or network_accepted")
+	}
+	if maximum := d.Admission.MaxTxBEEFBytes; maximum != nil && (*maximum < 1024 || *maximum > 64<<20) {
+		return ctx.at("admission", "max_tx_beef_bytes").fail(CodeInvalid, "admission.max_tx_beef_bytes must be 1024..67108864")
 	}
 	if d.Admission.SpentInputs != "remove" && d.Admission.SpentInputs != "retain" {
 		return ctx.at("admission", "spent_inputs").fail(CodeInvalid, "admission.spent_inputs must be remove or retain")

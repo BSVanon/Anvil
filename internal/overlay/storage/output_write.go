@@ -63,7 +63,7 @@ func (s *Storage) InsertOutputs(
 	batch := new(leveldb.Batch)
 	var beefBytes uint64
 	if beef != nil {
-		bb, err := storableBeefBytes(beef)
+		bb, err := StorableBEEFBytes(beef)
 		if err != nil {
 			return fmt.Errorf("storage: serialise beef: %w", err)
 		}

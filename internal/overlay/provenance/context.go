@@ -13,6 +13,8 @@ const (
 )
 
 type ingressKey struct{}
+type admissionDryRunKey struct{}
+type gaspSyncKey struct{}
 
 // WithIngress returns a context carrying an explicit output ingress.
 func WithIngress(ctx context.Context, ingress Ingress) context.Context {
@@ -32,6 +34,36 @@ func IngressFrom(ctx context.Context) (Ingress, bool) {
 		return 0, false
 	}
 	return ingress, true
+}
+
+// WithAdmissionDryRun marks a topic-manager evaluation that must not perform
+// external admission policy, such as GASP graph anchor inspection.
+func WithAdmissionDryRun(ctx context.Context) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, admissionDryRunKey{}, true)
+}
+
+// IsAdmissionDryRun reports a non-committing admission evaluation.
+func IsAdmissionDryRun(ctx context.Context) bool {
+	dry, _ := ctx.Value(admissionDryRunKey{}).(bool)
+	return dry
+}
+
+// WithGASPSync marks historical GASP admission. The marker is local context,
+// never part of the GASP wire protocol.
+func WithGASPSync(ctx context.Context) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, gaspSyncKey{}, true)
+}
+
+// IsGASPSync reports whether admission is running for historical GASP sync.
+func IsGASPSync(ctx context.Context) bool {
+	historical, _ := ctx.Value(gaspSyncKey{}).(bool)
+	return historical
 }
 
 // Requester identifies the trust floor of a storage read made for a remote

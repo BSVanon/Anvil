@@ -111,6 +111,7 @@ func addConfiguredTopics(cfg *Config, logger *slog.Logger, managers map[string]e
 			admit = storedBytesAdmission(cfg.Storage, item.Decl.Manager, cfg.TopicMaxBytes, cfg.TopicQuotaWarnPercent, logger, service.CheckAdmission)
 		}
 		manager.SetAdmissionCheck(admit)
+		manager.SetNetworkCheck(cfg.NetworkCheck)
 		dirty, stateErr := service.IsDirty()
 		complete := false
 		if stateErr == nil {
@@ -144,6 +145,12 @@ func addConfiguredTopics(cfg *Config, logger *slog.Logger, managers map[string]e
 		managers[item.Decl.Manager] = manager
 		services[item.Decl.Service] = service
 		declaredServices[item.Decl.Service] = service
+		if maximum := item.Decl.Admission.MaxTxBEEFBytes; maximum != nil {
+			if cfg.declaredBEEFCaps == nil {
+				cfg.declaredBEEFCaps = make(map[string]uint64)
+			}
+			cfg.declaredBEEFCaps[item.Decl.Manager] = *maximum
+		}
 		accepted = append(accepted, item)
 	}
 	for _, item := range refused {

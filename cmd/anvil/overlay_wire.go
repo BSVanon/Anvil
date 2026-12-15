@@ -143,6 +143,7 @@ func (rt *nodeRuntime) wireOverlay() {
 			BuiltinTopics:         cfg.Overlay.BuiltinTopics,
 			TopicMaxBytes:         cfg.Overlay.TopicMaxBytes,
 			TopicQuotaWarnPercent: cfg.Overlay.TopicQuotaWarnPercent,
+			NetworkCheck:          broadcaster.NetworkAdmissionCheck(headerStore),
 			SeedRefused:           seedRefused,
 			OnDeclaredLoad: func(loaded []declared.Loaded, refused []declared.Refused, services map[string]*declaredlookup.LookupService, suggested map[string]bool) {
 				declaredLoaded, declaredServices = loaded, services

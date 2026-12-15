@@ -34,13 +34,6 @@ func statusForSubmitError(err error) int {
 	}
 }
 
-func writeTopicStorageFull(w http.ResponseWriter) {
-	const description = "Declared topic storage quota is full."
-	writeJSON(w, http.StatusInsufficientStorage, map[string]string{
-		"status": "error", "code": "topic_storage_full", "description": description, "error": description,
-	})
-}
-
 // canonicalToLegacySteak narrows the canonical overlay.Steak (uint32 +
 // AncillaryTxids) into the legacy shape (int, no AncillaryTxids).
 func canonicalToLegacySteak(s overlay.Steak) legacySteak {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	declaredadmission "github.com/BSVanon/Anvil/internal/overlay/declared/admission"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
 	"github.com/bsv-blockchain/go-sdk/chainhash"
 	"github.com/bsv-blockchain/go-sdk/overlay"
@@ -23,9 +24,17 @@ func beginSubmitAttempt(ctx context.Context, eng *engine.Engine) (context.Contex
 	storage, ok := eng.Storage.(detachedStorage)
 	if !ok || storage.coord == nil {
 		attemptCtx, err := fallbackIntentAttempts.begin(ctx)
+		if err == nil {
+			attemptCtx = declaredadmission.WithNetworkCheckMemo(attemptCtx)
+			attemptCtx = declaredadmission.WithBEEFCapMemo(attemptCtx)
+		}
 		return attemptCtx, fallbackIntentAttempts, err
 	}
 	attemptCtx, err := storage.coord.begin(ctx)
+	if err == nil {
+		attemptCtx = declaredadmission.WithNetworkCheckMemo(attemptCtx)
+		attemptCtx = declaredadmission.WithBEEFCapMemo(attemptCtx)
+	}
 	return attemptCtx, storage.coord, err
 }
 

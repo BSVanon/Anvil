@@ -41,10 +41,14 @@ func normalizedBeefFromBytes(blob []byte) (beef *transaction.Beef, err error) {
 	return n.Beef, nil
 }
 
-// storableBeefBytes serialises a BEEF as V2, whose parser round-trips stored
-// data reliably. Clone first: the engine can reuse its BEEF for other topics.
-func storableBeefBytes(beef *transaction.Beef) ([]byte, error) {
+// StorableBEEFBytes serialises a BEEF exactly as overlay storage charges it:
+// V2 after cloning, because the engine can reuse its BEEF for other topics.
+func StorableBEEFBytes(beef *transaction.Beef) ([]byte, error) {
 	b := beef.Clone()
 	b.Version = transaction.BEEF_V2
 	return b.Bytes()
 }
+
+// Keep the package-local name for existing storage tests and fault hooks. It
+// aliases the exported implementation; there is one serialization path.
+var storableBeefBytes = StorableBEEFBytes

@@ -84,6 +84,9 @@ const (
 	// trigger. 400. Wired at v3engine.writeGuardError and
 	// legacyshim.writeLegacyGuardError.
 	ReasonMalformedScript Reason = "malformed_script"
+	// ReasonDeclaredTopicRefusal is a declared-topic policy refusal returned
+	// after guarded BEEF verification by either overlay submit route.
+	ReasonDeclaredTopicRefusal Reason = "declared_topic_refusal"
 	// ReasonInvalidTransaction is engine.ErrInvalidTransaction or
 	// engine.ErrInvalidBeef reaching the default branch of writeGuardError
 	// or writeLegacyGuardError: PreVerify's own scripts-did-not-verify

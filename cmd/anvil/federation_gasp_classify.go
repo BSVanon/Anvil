@@ -79,7 +79,12 @@ func isGASPItemRefusal(err error) bool {
 		errors.Is(err, netguard.ErrGASPNodeRefused) ||
 		errors.Is(err, netguard.ErrGASPNodeUndecodable) ||
 		errors.Is(err, errGASPGraphTooLarge) ||
-		errors.Is(err, v3engine.ErrGASPGraphTooCostly)
+		errors.Is(err, v3engine.ErrGASPGraphTooCostly) ||
+		errors.Is(err, v3engine.ErrTopicMultipleMatches) ||
+		errors.Is(err, v3engine.ErrTopicTxBEEFTooLarge) ||
+		errors.Is(err, v3engine.ErrNetworkRejected) ||
+		errors.Is(err, v3engine.ErrNetworkDoubleSpend) ||
+		errors.Is(err, v3engine.ErrNetworkStatusUnaccepted)
 }
 
 // gaspSkipRecordCap bounds the skipped-item record kept for one pull.
@@ -176,6 +181,7 @@ type gaspPageFailureSource interface {
 // quota, a read-only or failing disk, a closed or corrupt database).
 func isGASPNodeStateFailure(err error) bool {
 	if errors.Is(err, v3engine.ErrDeclaredStorageFull) || errors.Is(err, lookup.ErrQuotaExceeded) ||
+		errors.Is(err, v3engine.ErrNetworkUnconfirmed) ||
 		errors.Is(err, v3engine.ErrGASPAnchorAboveHeaderTip) {
 		return true
 	}

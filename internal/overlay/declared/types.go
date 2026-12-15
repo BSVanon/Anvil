@@ -26,9 +26,11 @@ type Metadata struct {
 
 // Admission controls output scanning, rule alternatives, and spent inputs.
 type Admission struct {
-	Scan        string `json:"scan"`
-	Rules       []Rule `json:"rules"`
-	SpentInputs string `json:"spent_inputs"`
+	Scan           string  `json:"scan"`
+	AdmitOn        string  `json:"admit_on,omitempty"`
+	MaxTxBEEFBytes *uint64 `json:"max_tx_beef_bytes,omitempty"`
+	Rules          []Rule  `json:"rules"`
+	SpentInputs    string  `json:"spent_inputs"`
 }
 
 // Rule is one admission alternative.

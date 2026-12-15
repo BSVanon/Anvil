@@ -3,8 +3,11 @@ package v3engine
 import (
 	"context"
 	"errors"
+	"fmt"
 
+	declaredadmission "github.com/BSVanon/Anvil/internal/overlay/declared/admission"
 	"github.com/BSVanon/Anvil/internal/overlay/overlayctx"
+	anvilstorage "github.com/BSVanon/Anvil/internal/overlay/storage"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
 	"github.com/bsv-blockchain/go-sdk/chainhash"
 	"github.com/bsv-blockchain/go-sdk/overlay"
@@ -46,8 +49,9 @@ import (
 // overlayctx.ReadOnly. Anvil code that holds the store itself, outside the
 // engine, still has its context honored.
 type detachedStorage struct {
-	inner engine.Storage
-	coord *intentCoordinator
+	inner    engine.Storage
+	coord    *intentCoordinator
+	beefCaps map[string]uint64
 }
 
 var _ engine.Storage = detachedStorage{}
@@ -65,8 +69,38 @@ func reading(ctx context.Context) context.Context {
 // InsertOutputs implements engine.Storage without cancellation.
 func (s detachedStorage) InsertOutputs(ctx context.Context, topic string, txid *chainhash.Hash, outputs []uint32, outpointsConsumed []*transaction.Outpoint, beef *transaction.Beef, ancillaryTxids []*chainhash.Hash) error {
 	defer s.submitPanic(ctx, txid)
+	if err := s.enforceFinalBEEFCaps(ctx, topic, beef); err != nil {
+		return s.submitError(ctx, err, txid)
+	}
 	err := s.inner.InsertOutputs(context.WithoutCancel(ctx), topic, txid, outputs, outpointsConsumed, beef, ancillaryTxids)
 	return s.submitError(ctx, err, txid)
+}
+
+func (s detachedStorage) enforceFinalBEEFCaps(ctx context.Context, topic string, beef *transaction.Beef) error {
+	if beef == nil || len(s.beefCaps) == 0 {
+		return nil
+	}
+	topics, shared := declaredadmission.MatchedBEEFCapTopics(ctx)
+	if !shared {
+		topics = []string{topic}
+	}
+	maximum := uint64(0)
+	for _, candidate := range topics {
+		if cap, ok := s.beefCaps[candidate]; ok && (maximum == 0 || cap < maximum) {
+			maximum = cap
+		}
+	}
+	if maximum == 0 {
+		return nil
+	}
+	stored, err := anvilstorage.StorableBEEFBytes(beef)
+	if err != nil {
+		return fmt.Errorf("v3engine: serialize final stored BEEF: %w", err)
+	}
+	if uint64(len(stored)) > maximum {
+		return ErrTopicTxBEEFTooLarge
+	}
+	return nil
 }
 
 // FindOutput implements engine.Storage as a read (see reading). The commit

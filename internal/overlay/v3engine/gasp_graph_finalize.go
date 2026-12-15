@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 
+	"github.com/BSVanon/Anvil/internal/overlay/provenance"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
 	"github.com/bsv-blockchain/go-sdk/chainhash"
 	"github.com/bsv-blockchain/go-sdk/overlay"
@@ -22,6 +23,7 @@ import (
 // on a pointer, so it never matches). Each submit is its own attempt through
 // Submit (submit_boundary.go), the sole boundary for an engine submit.
 func (s submitFinallyGASPStorage) finalizeRecordedGraph(ctx context.Context, record *graphRecord, graphID *transaction.Outpoint) error {
+	ctx = provenance.WithGASPSync(ctx)
 	plan, err := newGraphPlan(ctx, record, *graphID, s.rebuildLimit())
 	if err != nil {
 		return err

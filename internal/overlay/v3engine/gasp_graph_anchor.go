@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/BSVanon/Anvil/internal/overlay/provenance"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
 	"github.com/bsv-blockchain/go-sdk/chainhash"
 	"github.com/bsv-blockchain/go-sdk/spv"
@@ -17,7 +18,7 @@ type dryRunKey struct{}
 // must not leave a transition intent or mark the declared index dirty
 // (intent_coordinator.go).
 func withDryRun(ctx context.Context) context.Context {
-	return context.WithValue(ctx, dryRunKey{}, true)
+	return context.WithValue(provenance.WithAdmissionDryRun(ctx), dryRunKey{}, true)
 }
 
 func isDryRun(ctx context.Context) bool {

@@ -128,10 +128,42 @@ are strict: a listed member is the complete set of accepted members.
 | `manager`, `service` | string | required | BRC-87 `tm_` / `ls_` names, 50 bytes or fewer. |
 | `version`, `documentation` | string | required | Non-empty; documentation is at most 16 KiB. |
 | `metadata` | object | required | `name` and `shortDescription` are required strings of at most 256 bytes. Optional `version` is a non-empty string; optional `iconURL` and `informationURL` are absolute HTTPS URLs of at most 2,048 bytes. URLs are never fetched. |
-| `admission` | object | required | Has `scan`, `rules`, and `spent_inputs`. |
-| `admission.scan` | `all_outputs` or `first_match` | required | Scan all matching outputs, or stop after the first complete match. |
+| `admission` | object | required | Has `scan`, `rules`, and `spent_inputs`; `admit_on` and `max_tx_beef_bytes` are optional. |
+| `admission.scan` | `all_outputs`, `first_match`, or `single_match` | required | Scan all matching outputs, stop after the first complete match, or scan every output and require exactly one output to match. |
+| `admission.admit_on` | `local_mempool` or `network_accepted` | optional; `local_mempool` | Keep the ordinary local-admission boundary, or require a txid-bound accepted network status after the other topic checks. |
+| `admission.max_tx_beef_bytes` | integer 1,024–67,108,864 | optional; no cap | Refuse a matching transaction when the stored V2 BEEF bytes charged to the topic exceed this value. Equality is admitted. |
 | `admission.spent_inputs` | `remove` or `retain` | required | Whether an admitted spent input removes or retains its record. |
 | `admission.rules` | array | required; 1–8 | Rules are tried in order. A rule name is `[a-z0-9_]{1,32}` and is unique. |
+
+Admission runs in this order after rule evaluation finds at least one match:
+`single_match`, `max_tx_beef_bytes`, the node's existing declared-topic quota,
+then `network_accepted`. A transaction with no matching output makes no network
+request. `single_match` counts only outputs that satisfy a rule; ordinary
+payment or change outputs that do not satisfy a rule do not count.
+
+For a submit through Anvil's submit boundary, the authoritative size check runs
+after stored inputs from every tagged topic have been merged into the final BEEF
+and before the first new output is inserted. A refusal therefore stores no new
+output for any topic in that submit. Internal canonical-engine paths that do not
+carry Anvil's shared submit context still check the final charged bytes when the
+capped topic reaches `InsertOutputs`; an earlier topic in that internal commit
+order can already have stored its outputs before a later capped topic refuses.
+The pinned engine marks already-stored consumed inputs spent before output
+commit; a cap refusal does not roll back that spent marker, but it creates and
+charges no output from the refused submit.
+
+`network_accepted` is opt-in. Public submits synchronously ask the configured
+broadcasters for this exact transaction, within 15 seconds or the remaining
+submit deadline, whichever is shorter. A valid subject merkle proof accepted by
+the node's chain tracker needs no broadcaster call. Historical GASP sync only
+probes status and never relays the item. A status answer that is not accepted
+skips that GASP item; if no configured endpoint answers, the page fails without
+advancing its cursor so a later cycle retries it.
+
+When one submit names several topics, a refusal by any one topic refuses the
+whole submit, just as `topic_storage_full` does. The network walk is shared by
+all matching `network_accepted` topics in that submit. A later submit is judged
+again; refusals are not remembered.
 
 Each rule has these required members: `name`, `script`, `captures`, `checks`,
 and `admit`; `satoshis` is optional. `satoshis` is exactly
@@ -264,4 +296,10 @@ before an application relies on a rule. Editing a declaration in place can make
 nodes with the same manager apply different admission and lookup rules. Give a
 changed declaration new, versioned manager and service names instead; run both
 during a migration.
+
+The three admission additions in v3.9.7 are strict grammar members. Hosts older
+than v3.9.7 refuse to load a declaration that carries `single_match`,
+`admit_on`, or `max_tx_beef_bytes`. A declaration without them behaves as it did
+before. Adding any of them changes the file bytes and therefore changes the
+declaration fingerprint.
 

@@ -8,6 +8,8 @@ import (
 	"log/slog"
 
 	"github.com/BSVanon/Anvil/internal/overlay/declared"
+	"github.com/BSVanon/Anvil/internal/overlay/provenance"
+	anvilstorage "github.com/BSVanon/Anvil/internal/overlay/storage"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
 	"github.com/bsv-blockchain/go-sdk/chainhash"
 	"github.com/bsv-blockchain/go-sdk/overlay"
@@ -40,6 +42,7 @@ type TopicManager struct {
 	verifier    signatureVerifier
 	logger      *slog.Logger
 	admit       func() error
+	network     NetworkCheck
 	prepare     func(context.Context, *chainhash.Hash, []uint32, []*transaction.Outpoint) error
 }
 
@@ -79,6 +82,10 @@ func NewTopicManager(declaration *declared.Declaration, logger ...*slog.Logger) 
 // evaluation but before any matching output is returned to the engine.
 func (m *TopicManager) SetAdmissionCheck(check func() error) { m.admit = check }
 
+// SetNetworkCheck installs the separate network-acceptance policy hook. It is
+// consulted only by declarations that opt into network_accepted admission.
+func (m *TopicManager) SetNetworkCheck(check NetworkCheck) { m.network = check }
+
 // SetTransitionIntent installs the durability fence that must complete before
 // admitted outputs or removable inputs are returned to the engine.
 func (m *TopicManager) SetTransitionIntent(prepare func(context.Context, *chainhash.Hash, []uint32, []*transaction.Outpoint) error) {
@@ -111,13 +118,36 @@ func (m *TopicManager) IdentifyAdmissibleOutputs(
 	if tx == nil {
 		return instructions, errTxNotFound
 	}
-	matches, evalErr := m.evaluate(ctx, tx)
+	matches, matchingOutputs, evalErr := m.evaluateAdmission(ctx, tx)
 	if evalErr != nil {
 		return instructions, evalErr
 	}
-	if len(matches) != 0 && m.admit != nil {
-		if err := m.admit(); err != nil {
-			return instructions, err
+	if len(matches) != 0 {
+		if m.declaration.Admission.Scan == "single_match" && matchingOutputs > 1 {
+			return instructions, ErrTopicMultipleMatches
+		}
+		if maximum := m.declaration.Admission.MaxTxBEEFBytes; maximum != nil {
+			stored, err := anvilstorage.StorableBEEFBytes(beef)
+			if err != nil {
+				return instructions, fmt.Errorf("declared admission: serialize stored BEEF: %w", err)
+			}
+			if uint64(len(stored)) > *maximum {
+				return instructions, ErrTopicTxBEEFTooLarge
+			}
+		}
+		markBEEFCapMatch(ctx, m.declaration.Manager)
+		if m.admit != nil {
+			if err := m.admit(); err != nil {
+				return instructions, err
+			}
+		}
+		if m.declaration.Admission.AdmitOn == "network_accepted" && !provenance.IsAdmissionDryRun(ctx) {
+			if m.network == nil {
+				return instructions, ErrNetworkUnconfirmed
+			}
+			if err := runNetworkCheck(ctx, txid, func() error { return m.network(ctx, beef, txid) }); err != nil {
+				return instructions, err
+			}
 		}
 	}
 	instructions.OutputsToAdmit = matchTargets(matches)
@@ -212,24 +242,31 @@ type evaluation struct {
 }
 
 func (m *TopicManager) evaluate(ctx context.Context, tx *transaction.Transaction) ([]admittedMatch, error) {
+	matches, _, err := m.evaluateAdmission(ctx, tx)
+	return matches, err
+}
+
+func (m *TopicManager) evaluateAdmission(ctx context.Context, tx *transaction.Transaction) ([]admittedMatch, int, error) {
 	if m == nil || m.declaration == nil {
-		return nil, errNilDeclaration
+		return nil, 0, errNilDeclaration
 	}
 	if tx == nil {
-		return nil, errNilTransaction
+		return nil, 0, errNilTransaction
 	}
 	state := evaluation{manager: m, ctx: ctx, tx: tx}
 	winners := make([]admittedMatch, len(tx.Outputs))
 	won := make([]bool, len(tx.Outputs))
 	winnerCount := 0
+	matchingOutputs := 0
 	stop := false
 	for source, output := range tx.Outputs {
 		if err := contextError(ctx); err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		if output == nil || output.LockingScript == nil || len(*output.LockingScript) > maxLockingScriptBytes {
 			continue
 		}
+		sourceMatched := false
 		for ruleIndex := range m.declaration.Admission.Rules {
 			match, matched, err := state.matchRule(uint32(source), ruleIndex)
 			if errors.Is(err, errCryptoLimit) {
@@ -237,9 +274,10 @@ func (m *TopicManager) evaluate(ctx context.Context, tx *transaction.Transaction
 				break
 			}
 			if err != nil {
-				return nil, err
+				return nil, 0, err
 			}
 			if matched {
+				sourceMatched = true
 				winner, exists := winners[match.target], won[match.target]
 				if !exists || match.rule < winner.rule || match.rule == winner.rule && match.source < winner.source {
 					winners[match.target] = match
@@ -254,6 +292,9 @@ func (m *TopicManager) evaluate(ctx context.Context, tx *transaction.Transaction
 				break
 			}
 		}
+		if sourceMatched {
+			matchingOutputs++
+		}
 		if stop {
 			break
 		}
@@ -265,9 +306,9 @@ func (m *TopicManager) evaluate(ctx context.Context, tx *transaction.Transaction
 		}
 	}
 	if err := contextError(ctx); err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-	return matches, nil
+	return matches, matchingOutputs, nil
 }
 
 func (m *TopicManager) recoverPanic(err *error) {

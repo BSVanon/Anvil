@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 
 	"github.com/BSVanon/Anvil/internal/config"
+	"github.com/BSVanon/Anvil/internal/overlay/declared"
 	"github.com/BSVanon/Anvil/internal/overlay/declared/migrationrun"
 	"github.com/BSVanon/Anvil/internal/overlay/declared/operations"
 	"github.com/BSVanon/Anvil/internal/overlay/v3engine"
@@ -11,7 +12,8 @@ import (
 
 func doctorDeclaredTopicCheck(cfg *config.Config) int {
 	issues := 0
-	state := operations.List(filepath.Join(cfg.Node.DataDir, "topics"), v3engine.ReservedTopicNames())
+	topicsDir := filepath.Join(cfg.Node.DataDir, "topics")
+	state := operations.List(topicsDir, v3engine.ReservedTopicNames())
 	for _, refused := range state.Refused {
 		fail("declared topic %s refused (%s): %s", refused.File, refused.Code, refused.Message)
 		issues++
@@ -19,6 +21,15 @@ func doctorDeclaredTopicCheck(cfg *config.Config) int {
 	for _, refused := range migrationrun.ReadRefusals(cfg.Node.DataDir) {
 		fail("declared topic %s refused (%s): %s", refused.File, refused.Code, refused.Message)
 		issues++
+	}
+	if len(cfg.ARC.Broadcasters) == 0 {
+		loaded, _ := declared.LoadDir(topicsDir, v3engine.ReservedTopicNames())
+		for _, item := range loaded {
+			if item.Decl.Admission.AdmitOn == "network_accepted" {
+				warn("declared topic %s requires network acceptance but no broadcaster endpoint is configured — enable [arc] and configure a broadcaster", item.Decl.Manager)
+				issues++
+			}
+		}
 	}
 	return issues
 }
