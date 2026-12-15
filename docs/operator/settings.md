@@ -75,6 +75,12 @@ label. Wallet prompts show that label, whose 52-character txid part is the 32
 display-order txid bytes in lowercase unpadded RFC 4648 base32, followed by `-`
 and the decimal vout. Compare it with the app's published origin outpoint.
 
+On a label host, opening another app's content as a page or frame redirects to
+that app's label host. Other foreign content remains available for page assets
+but carries `Content-Security-Policy: sandbox`. An app made of several
+inscribed pages keeps one origin when it uses its site-map directory paths or
+tracked versions of its origin.
+
 ## v3.8.0 keys
 
 These keys are parsed with the defaults below. `api.operator_keys` applies

@@ -95,8 +95,9 @@ func TestContentIsolationLabelHostServesNodeInPlace(t *testing.T) {
 	main := isolatedRequest(srv, http.MethodGet, "node.example", "/content/"+outpoint, nil)
 	label := isolatedRequest(srv, http.MethodGet, strings.ToUpper(labelHost)+":443", "/content/"+outpoint,
 		map[string]string{"Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document"})
-	if main.Code != http.StatusOK || label.Code != main.Code || label.Body.String() != main.Body.String() {
-		t.Fatalf("main = %d %q, label = %d %q", main.Code, main.Body.String(), label.Code, label.Body.String())
+	wantLocation := "https://" + isolatedTestLabel(t, outpoint) + "." + isolatedTestParent + "/content/" + outpoint
+	if main.Code != http.StatusOK || label.Code != http.StatusFound || label.Header().Get("Location") != wantLocation {
+		t.Fatalf("main = %d %q, label = %d to %q, want 302 to %q", main.Code, main.Body.String(), label.Code, label.Header().Get("Location"), wantLocation)
 	}
 	if status := isolatedRequest(srv, http.MethodGet, labelHost, "/status", nil); status.Code != http.StatusOK {
 		t.Fatalf("label /status = %d: %s", status.Code, status.Body.String())

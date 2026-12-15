@@ -89,6 +89,26 @@ func (t *Tracker) ResolveVersionAt(locator string, relativeSeq int) (content.Ver
 	return content.VersionLocation{Origin: ref.Origin, Outpoint: l.Outpoint, ContentOutpoint: l.Content, Seq: absoluteSeq, Pending: l.Status == statusPending, Immutable: stable}, nil
 }
 
+// RecordedOrigin returns a tracked locator's origin from LevelDB and the
+// in-memory tracking set. It deliberately does not reconcile chain anchors.
+func (t *Tracker) RecordedOrigin(locator string) (string, error) {
+	ref, err := t.db.location(locator)
+	if err != nil {
+		if errors.Is(err, leveldb.ErrNotFound) {
+			return "", content.ErrNotTracked
+		}
+		return "", fmt.Errorf("read version locator %s: %w", locator, err)
+	}
+	t.mu.Lock()
+	ch := t.chains[ref.Origin]
+	tracked := ch != nil && ch.tracked
+	t.mu.Unlock()
+	if !tracked {
+		return "", content.ErrNotTracked
+	}
+	return ref.Origin, nil
+}
+
 // History returns every version outpoint of a tracked origin, in order.
 func (t *Tracker) History(origin string) []string {
 	if err := t.reconcileMined(context.Background(), origin); err != nil {

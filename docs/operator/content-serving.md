@@ -5,6 +5,16 @@ routes. By default a node serves any inscription anyone asks for. A node that sh
 only its own app, or a gateway that should serve only its own sites, can narrow that, or
 close the routes altogether.
 
+## Isolated content hosts
+
+When `content.isolated_host` is configured, each inscribed application's label
+host is its browser origin. Opening another application's `/content` page or
+frame from a label host redirects to the other application's label host. Other
+foreign content can still load there as an asset and carries
+`Content-Security-Policy: sandbox`. An application with several inscribed
+pages keeps one origin by reaching them through its site-map directory paths or
+as tracked versions of its origin.
+
 ## Public or private node
 
 A public node uses `all` (the default) and serves every public app and site from anywhere.

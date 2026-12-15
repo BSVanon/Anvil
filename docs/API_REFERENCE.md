@@ -918,8 +918,13 @@ On the main node host, only a `GET /content/...` request carrying both
 label host. The 302 keeps the complete path and query. Fetch/XHR, subresources,
 HEAD, requests without those fetch-metadata headers, and `?raw` reads stay on
 the main host. On a label host, `/` redirects to the origin's latest directory
-form, `/content/<any outpoint>` and every API route are served in place, and no
-navigation redirect is applied.
+form. A different app's `/content` page or frame redirects to that app's label
+host, retaining its path and query. Other foreign content stays in place with
+`Content-Security-Policy: sandbox`, so a document rendered by a browser without
+fetch metadata has an opaque origin. An app made of several inscribed pages
+keeps one origin when its pages are reached through its site-map directory form
+or as tracked versions of its origin. Every label-host response also sends
+`Origin-Agent-Cluster: ?1`; API routes otherwise remain served in place.
 
 With `content.isolated_host` empty (the default), all `/content` pages share
 the node's browser origin, including storage and browser-wallet permissions.

@@ -16,10 +16,14 @@ func (s *Server) contentIsolationHandler(next http.Handler) http.Handler {
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if label, matched := isolatedLabelFromHost(r.Host, s.isolatedHost); matched {
+			w.Header().Set(originAgentClusterHeader, "?1")
 			origin, err := content.DecodeLabel(label)
 			if err != nil {
 				w.WriteHeader(http.StatusNotFound)
 				_, _ = w.Write([]byte(invalidIsolatedHostBody))
+				return
+			}
+			if s.scopeIsolatedLabelHost(w, r, origin) {
 				return
 			}
 			if (r.Method == http.MethodGet || r.Method == http.MethodHead) && r.URL.Path == "/" {
