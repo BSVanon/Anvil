@@ -10,11 +10,9 @@ import (
 
 type inscriptionNotFoundError struct {
 	vout int
-	err  error
 }
 
 func (e *inscriptionNotFoundError) Error() string { return notFoundBody(e.vout) }
-func (e *inscriptionNotFoundError) Unwrap() error { return e.err }
 
 // NotFoundMessage identifies a permanent content miss and returns the exact
 // body the ordinary /content route uses for it.
@@ -23,7 +21,7 @@ func NotFoundMessage(err error) (string, bool) {
 	if !errors.As(err, &target) {
 		return "", false
 	}
-	return target.Error(), true
+	return notFoundBody(target.vout), true
 }
 
 // ImmutableCacheControl is the Cache-Control value ServeContent sends for
@@ -71,7 +69,7 @@ func (s *Server) Inscription(ctx context.Context, txid string, vout int) (data [
 
 	insc, err := parseInscription(rawHex, voutStr)
 	if err != nil {
-		return nil, "", &inscriptionNotFoundError{vout: vout, err: err}
+		return nil, "", fmt.Errorf("%w: %w", &inscriptionNotFoundError{vout: vout}, err)
 	}
 
 	s.storeInscription(cacheKey, insc)

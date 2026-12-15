@@ -80,6 +80,7 @@ func publicRouteFixtureTable(fixture *unlistedSurfaceFixture) []publicRouteFixtu
 		{key: "GET /app/{name}", method: http.MethodGet, target: "/app/sweep", wantStatus: http.StatusOK},
 		{key: "GET /explorer", method: http.MethodGet, target: "/explorer", wantStatus: http.StatusOK},
 		{key: "GET /content/{origin}", method: http.MethodGet, target: "/content/" + fixture.contentOrigin, wantStatus: http.StatusOK},
+		{key: "GET /content/{origin}/{path...}", method: http.MethodGet, target: "/content/" + fixture.directoryOrigin + "/", wantStatus: http.StatusOK},
 		{key: "GET /mempool/watch", method: http.MethodGet, target: "/mempool/watch", wantStatus: http.StatusOK},
 		{key: "GET /mempool/watch/history", method: http.MethodGet, target: "/mempool/watch/history?address=fixture", wantStatus: http.StatusOK},
 		{key: "GET /mempool/watch/subscribe", method: http.MethodGet, target: "/mempool/watch/subscribe", stream: true, wantStatus: http.StatusOK},

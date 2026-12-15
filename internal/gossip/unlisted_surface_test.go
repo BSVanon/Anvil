@@ -38,6 +38,7 @@ type unlistedSurfaceFixture struct {
 	hiddenEndpoints  []string
 	visibleIdentity  string
 	contentOrigin    string
+	directoryOrigin  string
 	beefTxID         string
 	headerHash       string
 	localIdentity    string
@@ -162,7 +163,7 @@ func newUnlistedSurfaceFixture(t *testing.T, localUnlisted bool) *unlistedSurfac
 	}
 	t.Cleanup(func() { _ = proofStore.Close() })
 	beefTxID := seedSurfaceBEEF(t, proofStore, overlayFixture.tagged.Beef)
-	contentSource, contentOrigin := newSurfaceContentSource()
+	contentSource, contentOrigin, directoryOrigin := newSurfaceContentSource(t)
 	seedSurfaceCatalog(t, store, visibleKey, contentOrigin, now+3)
 	headerHash, err := headerStore.HashAtHeight(0)
 	if err != nil {
@@ -180,7 +181,7 @@ func newUnlistedSurfaceFixture(t *testing.T, localUnlisted bool) *unlistedSurfac
 	fixture := &unlistedSurfaceFixture{
 		server: server, manager: manager, store: store, directory: directory,
 		identity: identity, aliases: aliases, hiddenEndpoints: hiddenEndpoints, visibleIdentity: visibleIdentity,
-		contentOrigin: contentOrigin, beefTxID: beefTxID, headerHash: headerHash.String(),
+		contentOrigin: contentOrigin, directoryOrigin: directoryOrigin, beefTxID: beefTxID, headerHash: headerHash.String(),
 		localIdentity: localIdentity, heartbeat: heartbeat, visibleHeartbeat: visibleHeartbeat, overlay: overlayFixture,
 	}
 	assertSurfaceFixtureSeeded(t, fixture)

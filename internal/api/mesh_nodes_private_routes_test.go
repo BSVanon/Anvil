@@ -59,6 +59,10 @@ var publicGETAllowlist = map[string]publicGETAllowedResponse{
 		status: http.StatusBadGateway,
 		reason: "a valid content origin needs transaction bytes from an external or local transaction source",
 	},
+	"GET /content/{origin}/{path...}": {
+		status: http.StatusBadGateway,
+		reason: "the isolated census fixture has no transaction source for the directory map or its entry",
+	},
 	"GET /overlay/topics": {
 		status: http.StatusNotFound,
 		reason: "this release route is mounted on the separate overlay-engine handler, not Server.Handler",

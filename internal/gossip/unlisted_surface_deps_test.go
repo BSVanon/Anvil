@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/BSVanon/Anvil/internal/headers"
+	"github.com/BSVanon/Anvil/internal/ordtrack/ordtracktest"
 	"github.com/BSVanon/Anvil/internal/overlay/legacyshim"
 	"github.com/BSVanon/Anvil/internal/overlay/overlaytest"
 	anvilstorage "github.com/BSVanon/Anvil/internal/overlay/storage"
@@ -16,7 +17,6 @@ import (
 	"github.com/BSVanon/Anvil/internal/overlay/v3engine"
 	"github.com/BSVanon/Anvil/internal/spv"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/gasp"
-	"github.com/bsv-blockchain/go-sdk/chainhash"
 	sdkoverlay "github.com/bsv-blockchain/go-sdk/overlay"
 	"github.com/bsv-blockchain/go-sdk/script"
 	"github.com/bsv-blockchain/go-sdk/transaction"
@@ -114,24 +114,28 @@ func seedSurfaceBEEF(t *testing.T, store *spv.ProofStore, beef []byte) string {
 	return txid
 }
 
-type surfaceContentSource struct{ rawHex string }
+type surfaceContentSource map[string]string
 
-func (source surfaceContentSource) FetchRawTx(string) (string, error) { return source.rawHex, nil }
+func (source surfaceContentSource) FetchRawTx(txid string) (string, error) {
+	raw, ok := source[txid]
+	if !ok {
+		return "", errors.New("unknown transaction")
+	}
+	return raw, nil
+}
 
-func newSurfaceContentSource() (surfaceContentSource, string) {
-	address := []byte("19HxigV4QyBv3tHpQVcUEQyq1pzZVdoAut")
-	scriptBytes := []byte{0x6a, byte(len(address))}
-	scriptBytes = append(scriptBytes, address...)
-	scriptBytes = append(scriptBytes, byte(len(surfacePayload)))
-	scriptBytes = append(scriptBytes, []byte(surfacePayload)...)
-	contentType := []byte("text/plain")
-	scriptBytes = append(scriptBytes, byte(len(contentType)))
-	scriptBytes = append(scriptBytes, contentType...)
-	raw := []byte{1, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, byte(len(scriptBytes))}
-	raw = append(raw, scriptBytes...)
-	raw = append(raw, 0, 0, 0, 0)
-	txid := chainhash.DoubleHashH(raw).String()
-	return surfaceContentSource{rawHex: hex.EncodeToString(raw)}, txid + "_0"
+func newSurfaceContentSource(t *testing.T) (surfaceContentSource, string, string) {
+	t.Helper()
+	wallet := ordtracktest.NewWallet(t)
+	entryTx := wallet.Fund(ordtracktest.Out{Sats: 1, Script: wallet.Inscription("text/plain", []byte(surfacePayload))})
+	entry := entryTx.TxID().String() + "_0"
+	directoryTx := wallet.Fund(ordtracktest.Out{Sats: 1, Script: wallet.Inscription("ord-fs/json", []byte(`{"index.html":"`+entry+`"}`))})
+	directory := directoryTx.TxID().String() + "_0"
+	source := surfaceContentSource{
+		entryTx.TxID().String():     hex.EncodeToString(entryTx.Bytes()),
+		directoryTx.TxID().String(): hex.EncodeToString(directoryTx.Bytes()),
+	}
+	return source, entry, directory
 }
 
 type surfaceProofFetcher struct{}
