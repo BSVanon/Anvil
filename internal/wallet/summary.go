@@ -8,6 +8,7 @@ import (
 	"net/http"
 
 	sdk "github.com/bsv-blockchain/go-sdk/wallet"
+	"github.com/bsv-blockchain/go-wallet-toolbox/pkg/entity"
 	"github.com/bsv-blockchain/go-wallet-toolbox/pkg/storage"
 	"github.com/bsv-blockchain/go-wallet-toolbox/pkg/wdk"
 	"github.com/bsv-blockchain/go-wallet-toolbox/pkg/wdk/primitives"
@@ -42,6 +43,7 @@ type WalletSummary struct {
 	Transactions map[string]int64  `json:"transactions"`
 	Reconcile    ReconcileSnapshot `json:"reconcile"`
 	RepairActive bool              `json:"repair_active"`
+	Unfundable   UnfundableBalance `json:"unfundable"`
 }
 
 // summaryStore is the wallet storage as the summary reads it: one balance
@@ -51,6 +53,10 @@ type WalletSummary struct {
 type summaryStore interface {
 	Balance(ctx context.Context, basket string) (sats uint64, partial bool, err error)
 	TxCount(ctx context.Context, status wdk.TxStatus) (int64, error)
+}
+
+type fundingSummaryStore interface {
+	FundingBalance(ctx context.Context) (fundable uint64, unfundable UnfundableBalance, partial bool, err error)
 }
 
 // Output pages one balance reads, and the page size. The toolbox's
@@ -70,6 +76,7 @@ var (
 type providerSummaryStore struct {
 	provider *storage.Provider
 	userID   *int
+	defaults defaultOutputStore
 }
 
 // newProviderSummaryStore finds the wallet's user by the wallet's identity
@@ -86,18 +93,31 @@ func (nw *NodeWallet) newProviderSummaryStore(ctx context.Context) (summaryStore
 	if err != nil || key == nil || key.PublicKey == nil {
 		return nil, errors.New("wallet identity key unavailable")
 	}
-	users, err := nw.provider.UserEntity().Read().IdentityKey().Equals(hex.EncodeToString(key.PublicKey.Compressed())).Find(ctx)
+	userID, err := providerWalletUserID(ctx, nw.provider, hex.EncodeToString(key.PublicKey.Compressed()))
 	if err != nil {
 		return nil, err
 	}
-	if len(users) > 1 {
-		return nil, errors.New("more than one wallet user for the identity key")
-	}
-	if len(users) == 1 && users[0] != nil {
-		id := users[0].ID
-		store.userID = &id
+	store.userID = userID
+	if userID != nil {
+		store.defaults = providerDefaultOutputStore{provider: nw.provider, userID: userID}
 	}
 	return store, nil
+}
+
+// FundingBalance separates storage-spendable default outputs according to
+// the same UserUTXO index the toolbox funder selects from.
+func (s providerSummaryStore) FundingBalance(ctx context.Context) (uint64, UnfundableBalance, bool, error) {
+	var fundable uint64
+	var unfundable UnfundableBalance
+	partial, err := eachDefaultFundability(ctx, s.defaults, summaryPageSize, summaryMaxPages, func(row *entity.Output, indexed bool) {
+		if indexed {
+			fundable += uint64(row.Satoshis)
+			return
+		}
+		unfundable.Count++
+		unfundable.Satoshis += uint64(row.Satoshis)
+	})
+	return fundable, unfundable, partial, err
 }
 
 // Balance sums the spendable outputs of a basket in pages of summaryPageSize,
@@ -161,7 +181,18 @@ func (nw *NodeWallet) Summary(ctx context.Context) (*WalletSummary, error) {
 		Transactions: make(map[string]int64, len(summaryStatuses)),
 	}
 	for _, basket := range summaryBaskets {
-		sats, partial, err := store.Balance(ctx, basket)
+		var sats uint64
+		var partial bool
+		var err error
+		if basket == wdk.BasketNameForChange {
+			if funding, ok := store.(fundingSummaryStore); ok {
+				sats, out.Unfundable, partial, err = funding.FundingBalance(ctx)
+			} else {
+				sats, partial, err = store.Balance(ctx, basket)
+			}
+		} else {
+			sats, partial, err = store.Balance(ctx, basket)
+		}
 		if err != nil {
 			return nil, err
 		}

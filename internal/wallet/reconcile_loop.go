@@ -83,23 +83,25 @@ const (
 // ReorgUnsettled and ReorgStuck are its last pass's; its rows are not in
 // Backlog.
 type ReconcileSnapshot struct {
-	Enabled           bool            `json:"enabled"`
-	Settled           bool            `json:"settled"`
-	Backlog           int64           `json:"backlog"`
-	Stuck             int             `json:"stuck"`
-	LastPassUnsettled int             `json:"last_pass_unsettled"`
-	PassesCompleted   uint64          `json:"passes_completed"`
-	BackfillUnsettled int             `json:"backfill_unsettled"`
-	BackfillStuck     int             `json:"backfill_stuck"`
-	BackfillPasses    uint64          `json:"backfill_passes"`
-	ReorgUnsettled    int             `json:"reorg_unsettled"`
-	ReorgStuck        int             `json:"reorg_stuck"`
-	Stranded          int64           `json:"stranded"`
-	LastCycleAt       time.Time       `json:"last_cycle_at"`
-	LastCycleFailed   bool            `json:"last_cycle_failed"`
-	Cycles            uint64          `json:"cycles"`
-	Cycle             ReconcileCounts `json:"cycle"`
-	Totals            ReconcileCounts `json:"totals"`
+	Enabled                bool            `json:"enabled"`
+	Settled                bool            `json:"settled"`
+	Backlog                int64           `json:"backlog"`
+	Stuck                  int             `json:"stuck"`
+	LastPassUnsettled      int             `json:"last_pass_unsettled"`
+	PassesCompleted        uint64          `json:"passes_completed"`
+	BackfillUnsettled      int             `json:"backfill_unsettled"`
+	BackfillStuck          int             `json:"backfill_stuck"`
+	BackfillPasses         uint64          `json:"backfill_passes"`
+	BackfillBacklog        int64           `json:"backfill_backlog"`
+	ReorgUnsettled         int             `json:"reorg_unsettled"`
+	ReorgStuck             int             `json:"reorg_stuck"`
+	Stranded               int64           `json:"stranded"`
+	LastCycleAt            time.Time       `json:"last_cycle_at"`
+	LastCycleFailed        bool            `json:"last_cycle_failed"`
+	Cycles                 uint64          `json:"cycles"`
+	Cycle                  ReconcileCounts `json:"cycle"`
+	Totals                 ReconcileCounts `json:"totals"`
+	RecheckingAfterRestart bool            `json:"rechecking_after_restart"`
 }
 
 // RepairActive reports whether the wallet is not yet known to agree with the
@@ -157,6 +159,8 @@ type Reconciler struct {
 	feed      reorgFeed
 	reorgNext time.Time
 	reorgWork bool
+
+	persistence *reconcilePersistence
 }
 
 func newReconciler(store reconcileStore, services *AnvilServices, spends SpendChecker, cfg ReconcileConfig, lines *reconcileLineCounter, logger *slog.Logger) *Reconciler {
@@ -189,7 +193,11 @@ func (r *Reconciler) setDeadHandler(h DeadTxHandler) {
 func (r *Reconciler) Snapshot() ReconcileSnapshot {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.snap
+	snap := r.snap
+	if snap.Settled && r.persistence != nil && r.persistence.writesInFlight() != 0 {
+		snap.Settled = false
+	}
+	return snap
 }
 
 // run waits for the first scan (bounded), then runs a cycle at once, after
@@ -263,6 +271,7 @@ func (r *Reconciler) run(ctx context.Context, scanned <-chan struct{}) {
 // unsettled (they wait for the next pass, not for a busy loop); otherwise
 // the short busy pause.
 func (r *Reconciler) cycle(ctx context.Context) (time.Duration, bool) {
+	r.checkPersistedGeneration(ctx)
 	outcome, err := r.safeCycle(ctx)
 	if ctx.Err() != nil {
 		return r.cfg.Interval, false

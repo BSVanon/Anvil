@@ -158,6 +158,13 @@ func TestDoctorWalletStates(t *testing.T) {
 		{"repair unfinished after three passes", with(func(s *anvilwallet.WalletSummary) {
 			s.RepairActive, s.Reconcile.Settled, s.Reconcile.PassesCompleted = true, false, 3
 		}), 1, "wallet repair is not finished after 3 passes"},
+		{"restart re-check reports backfill progress", with(func(s *anvilwallet.WalletSummary) {
+			s.RepairActive, s.Reconcile.Settled, s.Reconcile.RecheckingAfterRestart = true, false, true
+			s.Reconcile.PassesCompleted, s.Reconcile.BackfillBacklog, s.Reconcile.BackfillPasses = 9, 12000, 2
+		}), 0, "wallet repair re-checking after restart; backfill has 12000 transactions left (2 backfill passes done)"},
+		{"unfundable default outputs", with(func(s *anvilwallet.WalletSummary) {
+			s.Unfundable = anvilwallet.UnfundableBalance{Count: 2, Satoshis: 895000}
+		}), 1, "wallet.funding: 2 default-basket outputs (895000 sats) cannot be used for funding"},
 		{"last cycle failed", with(func(s *anvilwallet.WalletSummary) { s.Reconcile.LastCycleFailed = true }), 1, "last cycle failed"},
 		{"stuck", with(func(s *anvilwallet.WalletSummary) { s.Reconcile.Stuck = 2 }), 1, "2 wallet transactions stay unresolved"},
 		{"stranded", with(func(s *anvilwallet.WalletSummary) { s.Reconcile.Stranded = 3 }), 0, "3 coins are stranded behind dead transactions (report only)"},
@@ -176,6 +183,22 @@ func TestDoctorWalletStates(t *testing.T) {
 			if strings.Contains(out, summaryTxid) {
 				t.Fatalf("doctor output names a transaction: %q", out)
 			}
+			if tc.name == "restart re-check reports backfill progress" && strings.Contains(out, "not finished after") {
+				t.Fatalf("restart re-check used the main-pass warning: %q", out)
+			}
+			if tc.name == "settled passes" && !strings.Contains(out, "wallet.funding: all spendable default-basket outputs can be used for funding") {
+				t.Fatalf("settled funding check was not OK: %q", out)
+			}
 		})
+	}
+}
+
+func TestWalletCLIShowsUnfundableDefaultOutputs(t *testing.T) {
+	summary := settledSummary()
+	summary.Unfundable = anvilwallet.UnfundableBalance{Count: 1, Satoshis: 895000}
+	_, configPath := summaryNode(t, summary)
+	out, _, code := runWallet(t, "", "-config", configPath)
+	if code != 0 || !strings.Contains(out, "Unfundable:        895000 sats in 1 default-basket outputs") {
+		t.Fatalf("code=%d out=%q", code, out)
 	}
 }

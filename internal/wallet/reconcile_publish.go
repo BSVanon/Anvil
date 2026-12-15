@@ -61,6 +61,9 @@ func (r *Reconciler) publish(outcome cycleOutcome, err error) ReconcileSnapshot 
 		s.Stranded = outcome.stranded
 	}
 	s.Settled = r.mainSettled && r.fillSettled && (r.reorgStore == nil || r.reorgSettled && r.reorgCaught)
+	if s.Settled {
+		s.RecheckingAfterRestart = false
+	}
 	// The backlog is both passes' rows still to examine. A cycle whose
 	// backfill did not run keeps the backfill's last estimate.
 	main := passBacklog(r.mainSettled, &outcome, &r.pass)
@@ -69,10 +72,16 @@ func (r *Reconciler) publish(outcome cycleOutcome, err error) ReconcileSnapshot 
 	} else if r.fillSettled {
 		r.fillBacklog = 0
 	}
+	s.BackfillBacklog = r.fillBacklog
 	s.Backlog = main + r.fillBacklog
 	counts.Backlog = s.Backlog
 	s.Cycle = counts
 	s.Totals.add(counts)
+	if s.Settled && !r.persistSettledLocked(*s) {
+		r.mainSettled, r.fillSettled = false, false
+		r.reorgSettled, r.reorgCaught = false, false
+		s.Settled = false
+	}
 	return *s
 }
 

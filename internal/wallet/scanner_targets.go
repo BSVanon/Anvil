@@ -131,21 +131,80 @@ func (s *Scanner) basketSatoshis(ctx context.Context, basket string) (uint64, er
 
 func (s *Scanner) importDefault(ctx context.Context, beef []byte, parsedTx *transaction.Transaction, utxo wocUTXO) error {
 	outpoint := transaction.Outpoint{Txid: *parsedTx.TxID(), Index: utxo.TxPos}
+	key := outpointKey(utxo.TxHash, utxo.TxPos)
+	abortAction := s.inner.AbortAction
+	if s.abortAction != nil {
+		abortAction = s.abortAction
+	}
 	trustSelf := sdk.TrustSelfKnown
-	car, err := s.inner.CreateAction(ctx, sdk.CreateActionArgs{
+	acceptDelayed := false
+	createAction := s.inner.CreateAction
+	if s.createAction != nil {
+		createAction = s.createAction
+	}
+	car, err := createAction(ctx, sdk.CreateActionArgs{
 		Description: sweepDescription(utxo.TxHash, utxo.TxPos),
 		InputBEEF:   beef,
 		Inputs: []sdk.CreateActionInput{{
 			Outpoint: outpoint, InputDescription: "fund wallet from P2PKH", UnlockingScriptLength: 108,
 		}},
 		Labels:  []string{sweepLabel, nodeaction.Label},
-		Options: &sdk.CreateActionOptions{TrustSelf: trustSelf},
+		Options: &sdk.CreateActionOptions{TrustSelf: trustSelf, AcceptDelayedBroadcast: &acceptDelayed},
 	}, "anvil-scanner")
 	if err != nil {
 		return fmt.Errorf("create action: %w", err)
 	}
 	if car.SignableTransaction != nil {
-		return s.signAndComplete(ctx, car, parsedTx, utxo)
+		if err := s.signAndComplete(ctx, car, parsedTx, utxo); err != nil {
+			// CreateAction recognized the legacy stored output as a provided,
+			// known input and reserved it in the same transaction that saved the
+			// unsigned action. Abort restores that output before this scan reports
+			// failure, so a later scan can retry it.
+			aborted, abortErr := abortAction(context.WithoutCancel(ctx), sdk.AbortActionArgs{
+				Reference: car.SignableTransaction.Reference,
+			}, "anvil-scanner")
+			released := false
+			if abortErr != nil || aborted == nil || !aborted.Aborted {
+				var releaseErr error
+				released, releaseErr = s.defaultOutputs.ReleaseSweepReservation(context.WithoutCancel(ctx), car.SignableTransaction.Reference, false)
+				if releaseErr != nil {
+					return fmt.Errorf("sign action: %w (release failed: %v)", err, releaseErr)
+				}
+			}
+			if !released && (abortErr != nil || aborted == nil || !aborted.Aborted) {
+				if s.failedSweepAborts == nil {
+					s.failedSweepAborts = make(map[string][]byte)
+				}
+				s.failedSweepAborts[key] = append([]byte(nil), car.SignableTransaction.Reference...)
+			}
+			if abortErr != nil && !released {
+				return fmt.Errorf("sign action: %w (abort failed: %v)", err, abortErr)
+			}
+			if !released && (aborted == nil || !aborted.Aborted) {
+				return fmt.Errorf("sign action: %w (abort refused)", err)
+			}
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Scanner) recoverFailedSweepAborts(ctx context.Context) error {
+	if len(s.failedSweepAborts) == 0 {
+		return nil
+	}
+	abortAction := s.inner.AbortAction
+	if s.abortAction != nil {
+		abortAction = s.abortAction
+	}
+	for key, reference := range s.failedSweepAborts {
+		if _, err := abortAction(context.WithoutCancel(ctx), sdk.AbortActionArgs{Reference: reference}, "anvil-scanner"); err != nil {
+			return fmt.Errorf("recover prior unsigned action: %w", err)
+		}
+		if _, err := s.defaultOutputs.ReleaseSweepReservation(context.WithoutCancel(ctx), reference, true); err != nil {
+			return fmt.Errorf("recover prior unsigned reservation: %w", err)
+		}
+		delete(s.failedSweepAborts, key)
 	}
 	return nil
 }

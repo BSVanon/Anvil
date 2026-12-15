@@ -8,6 +8,7 @@ import (
 	"github.com/bsv-blockchain/go-sdk/transaction"
 	sdk "github.com/bsv-blockchain/go-sdk/wallet"
 	"github.com/bsv-blockchain/go-wallet-toolbox/pkg/entity"
+	"github.com/bsv-blockchain/go-wallet-toolbox/pkg/storage"
 	"github.com/bsv-blockchain/go-wallet-toolbox/pkg/wdk"
 )
 
@@ -50,10 +51,14 @@ func (s providerReconcileStore) TxOutputs(ctx context.Context, txRowID uint, off
 
 // UserUTXOs reads the fundable-index rows of outputIDs, in chunks.
 func (s providerReconcileStore) UserUTXOs(ctx context.Context, outputIDs []uint) (map[uint]*entity.UserUTXO, error) {
+	return readUserUTXOs(ctx, s.provider, outputIDs)
+}
+
+func readUserUTXOs(ctx context.Context, provider *storage.Provider, outputIDs []uint) (map[uint]*entity.UserUTXO, error) {
 	found := make(map[uint]*entity.UserUTXO, len(outputIDs))
 	for start := 0; start < len(outputIDs); start += reconcileReadChunk {
 		chunk := outputIDs[start:min(start+reconcileReadChunk, len(outputIDs))]
-		rows, err := s.provider.UserUTXOEntity().Read().OutputID().In(chunk...).Find(ctx)
+		rows, err := provider.UserUTXOEntity().Read().OutputID().In(chunk...).Find(ctx)
 		if err != nil {
 			return nil, err
 		}

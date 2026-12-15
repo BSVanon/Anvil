@@ -62,11 +62,15 @@ type Scanner struct {
 	httpClient     *http.Client
 	paymentScripts *PaymentScriptStore
 	rawTxs         rawTransactionReader // the wallet's own transactions, for the outpoints they spent
+	defaultOutputs defaultOutputStore   // storage outputs compared with the funder's index
 	pots           *potsLock            // held from the known set to the last insertion (pots_lock.go)
 	bondSats       uint64
 
-	afterKnownSet func()               // test hook: runs under the pots lock, between known set and insertion
-	insertInto    earningsInternalizer // test hook: stands in for the toolbox wallet on insertion
+	afterKnownSet     func()                                                                               // test hook: runs under the pots lock, between known set and insertion
+	insertInto        earningsInternalizer                                                                 // test hook: stands in for the toolbox wallet on insertion
+	createAction      func(context.Context, sdk.CreateActionArgs, string) (*sdk.CreateActionResult, error) // test hook
+	abortAction       func(context.Context, sdk.AbortActionArgs, string) (*sdk.AbortActionResult, error)   // test hook
+	failedSweepAborts map[string][]byte                                                                    // guarded by pots: unsigned sweeps whose first abort did not complete
 }
 
 // NewScanner creates a UTXO scanner for the node's identity address.
@@ -77,6 +81,7 @@ func NewScanner(
 	logger *slog.Logger,
 	paymentScripts *PaymentScriptStore,
 	rawTxs rawTransactionReader,
+	defaultOutputs defaultOutputStore,
 	pots *potsLock,
 ) *Scanner {
 	paymentScripts.SetLogger(logger)
@@ -88,6 +93,7 @@ func NewScanner(
 		httpClient:     netguard.TrustedClient(netguard.TimeoutOptions(30 * time.Second)),
 		paymentScripts: paymentScripts,
 		rawTxs:         rawTxs,
+		defaultOutputs: defaultOutputs,
 		pots:           pots,
 	}
 }
@@ -118,6 +124,15 @@ func (s *Scanner) scanAddress(ctx context.Context, address string, target scanTa
 	if len(utxos) == 0 {
 		s.logger.Info("scanner: no UTXOs found", "identity", target.identity)
 		return result, nil
+	}
+	// A prior scan can have saved an unsigned sweep and then failed to abort
+	// it. Release those reservations before the spent check can classify their
+	// coins as already known. Startup provides the same recovery after a crash.
+	s.pots.Lock()
+	err = s.recoverFailedSweepAborts(ctx)
+	s.pots.Unlock()
+	if err != nil {
+		return nil, err
 	}
 
 	// Phase 1, outside the pots lock: a first look at the wallet decides which
@@ -257,12 +272,17 @@ func (s *Scanner) signAndComplete(ctx context.Context, car *sdk.CreateActionResu
 	spends[uint32(inputIndex)] = sdk.SignActionSpend{
 		UnlockingScript: unlockScript,
 	}
-	_, err = s.inner.SignAction(ctx, sdk.SignActionArgs{
+	result, err := s.inner.SignAction(ctx, sdk.SignActionArgs{
 		Reference: st.Reference,
 		Spends:    spends,
 	}, "anvil-scanner")
 	if err != nil {
 		return fmt.Errorf("sign action: %w", err)
+	}
+	for _, sent := range result.SendWithResults {
+		if sent.Status == sdk.ActionResultStatusFailed {
+			return fmt.Errorf("sign action: broadcast failed")
+		}
 	}
 
 	return nil
@@ -286,16 +306,23 @@ var spendingActionLabels = []string{sweepLabel, withdrawOriginator}
 // coin the wallet may already hold or have spent is the error this set prevents.
 func (s *Scanner) buildKnownSet(ctx context.Context) (map[string]bool, error) {
 	known := make(map[string]bool)
+	legacy, err := legacyScannedOutpoints(ctx, s.defaultOutputs)
+	if err != nil {
+		return nil, fmt.Errorf("classify default basket funding: %w", err)
+	}
 	for _, basket := range []string{"default", EarningsBasket, BondBasket} {
 		err := EachOutput(ctx, s.inner, sdk.ListOutputsArgs{Basket: basket}, "anvil-scanner", func(out sdk.Output) bool {
-			known[fmt.Sprintf("%s:%d", out.Outpoint.Txid, out.Outpoint.Index)] = true
+			key := fmt.Sprintf("%s:%d", out.Outpoint.Txid, out.Outpoint.Index)
+			if basket != "default" || !legacy[key] {
+				known[key] = true
+			}
 			return true
 		})
 		if err != nil {
 			return nil, fmt.Errorf("list %s basket: %w", basket, err)
 		}
 	}
-	err := EachSpentOutpoint(ctx, s.inner, s.rawTxs, spendingActionLabels, "anvil-scanner", func(outpoint transaction.Outpoint) bool {
+	err = EachSpentOutpoint(ctx, s.inner, s.rawTxs, spendingActionLabels, "anvil-scanner", func(outpoint transaction.Outpoint) bool {
 		known[fmt.Sprintf("%s:%d", outpoint.Txid, outpoint.Index)] = true
 		return true
 	})

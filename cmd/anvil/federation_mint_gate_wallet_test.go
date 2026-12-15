@@ -14,6 +14,7 @@ import (
 	"github.com/BSVanon/Anvil/internal/headers"
 	"github.com/BSVanon/Anvil/internal/overlay/federation"
 	"github.com/BSVanon/Anvil/internal/overlay/overlaytest"
+	"github.com/BSVanon/Anvil/internal/spendwatch"
 	"github.com/BSVanon/Anvil/internal/spv"
 	"github.com/BSVanon/Anvil/internal/txrelay"
 	anvilwallet "github.com/BSVanon/Anvil/internal/wallet"
@@ -25,6 +26,12 @@ import (
 	"github.com/bsv-blockchain/go-sdk/transaction/template/p2pkh"
 	sdk "github.com/bsv-blockchain/go-sdk/wallet"
 )
+
+type emptyMintSpendChecker struct{}
+
+func (emptyMintSpendChecker) CheckDetailed(context.Context, string) (spendwatch.DetailedResult, error) {
+	return spendwatch.DetailedResult{Status: spendwatch.StatusUnknown}, nil
+}
 
 // fundedNodeWallet is a real node wallet funded with one wallet payment of
 // sats (BRC-29, from a random sender), spending overlaytest's mined funding
@@ -162,5 +169,66 @@ func TestMintGateOnARealWalletMintsOnceThenWaits(t *testing.T) {
 	}
 	if got := transactions(); got != before+1 || len(gate.st.Mints) != 1 {
 		t.Fatalf("next cycle re-minted: wallet transactions %d, mints %d", got, len(gate.st.Mints))
+	}
+}
+
+func TestMintGateStartsOpenFromMatchingSettledWalletMarker(t *testing.T) {
+	root := t.TempDir()
+	hs, err := headers.NewTestStore(filepath.Join(root, "h"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = hs.Close() })
+	overlaytest.SeedFundingBlock(t, hs)
+	ps, err := spv.NewProofStore(filepath.Join(root, "proofs"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ps.Close() })
+	priv, err := ec.NewPrivateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	walletDir := filepath.Join(root, "wallet")
+	if err := os.MkdirAll(walletDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	open := func(withScanner bool) *anvilwallet.NodeWallet {
+		var arc *txrelay.ARCClient
+		if withScanner {
+			arc = txrelay.NewARCClient("http://scanner.invalid", "")
+		}
+		broadcaster := txrelay.NewBroadcaster(txrelay.NewMempool(), arc, slog.Default())
+		nw, err := anvilwallet.New(priv.Wif(), walletDir, hs, ps, broadcaster, arc, slog.Default())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return nw
+	}
+
+	first := open(false)
+	if err := first.StartReconcile(anvilwallet.ReconcileConfig{MinAge: time.Nanosecond, Interval: time.Hour}, emptyMintSpendChecker{}); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for first.ReconcileSnapshot().RepairActive() {
+		if time.Now().After(deadline) {
+			t.Fatalf("first wallet did not settle: %+v", first.ReconcileSnapshot())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	first.Close()
+
+	restarted := open(true) // scanner keeps the first live cycle behind its startup wait
+	t.Cleanup(restarted.Close)
+	if err := restarted.StartReconcile(anvilwallet.ReconcileConfig{MinAge: time.Nanosecond, Interval: time.Hour}, emptyMintSpendChecker{}); err != nil {
+		t.Fatal(err)
+	}
+	if snap := restarted.ReconcileSnapshot(); snap.RepairActive() || !snap.Settled {
+		t.Fatalf("matching marker did not start settled: %+v", snap)
+	}
+	gate := newAdvertMintGate(t.TempDir(), mintTestInterval, walletMintSources(restarted), nil)
+	if err := gate.Allow(); err != nil {
+		t.Fatalf("settled restart kept the mint gate closed: %v", err)
 	}
 }

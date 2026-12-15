@@ -201,6 +201,7 @@ type walletSummary struct {
 	Transactions  map[string]int64              `json:"transactions"`
 	RepairActive  bool                          `json:"repair_active"`
 	Reconcile     anvilwallet.ReconcileSnapshot `json:"reconcile"`
+	Unfundable    anvilwallet.UnfundableBalance `json:"unfundable"`
 	BondSats      *int                          `json:"bond_sats"`
 	BondError     string                        `json:"bond_error,omitempty"`
 	Bond          bondDisplay                   `json:"bond"`

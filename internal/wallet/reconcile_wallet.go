@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"sync/atomic"
 )
 
 // nodeReconcile is the NodeWallet's handle on its reconciler.
@@ -12,11 +13,20 @@ type nodeReconcile struct {
 	scanned     chan struct{}         // closed after the first scan pass
 	scannedOnce sync.Once
 
-	mu         sync.Mutex
-	reconciler *Reconciler
-	onDead     DeadTxHandler
-	stop       context.CancelFunc
-	done       chan struct{}
+	mu          sync.Mutex
+	reconciler  *Reconciler
+	onDead      DeadTxHandler
+	stop        context.CancelFunc
+	done        chan struct{}
+	settledPath string
+	identityKey string
+	restarting  bool
+	mutations   atomic.Uint64
+	inFlight    atomic.Int64
+	active      atomic.Pointer[Reconciler]
+
+	beforeRestore func() // test hook: after the restore generation read, before it becomes visible
+	beforePersist func() // test hook: after a settled generation read, before its marker is written
 }
 
 func newNodeReconcile() *nodeReconcile {
@@ -47,6 +57,7 @@ func (nw *NodeWallet) StartReconcile(cfg ReconcileConfig, spends SpendChecker) e
 		return errors.New("wallet reconciler already started")
 	}
 	r := newReconciler(nw.reconcileStore(), nw.services, spends, cfg, n.lines, nw.logger)
+	n.active.Store(r)
 	if hs := nw.services.headerStore; hs != nil {
 		r.tips = hs.SubscribeTip
 		// Reorg handling (reconcile_reorg.go). Its pass shares the cycle,
@@ -54,8 +65,20 @@ func (nw *NodeWallet) StartReconcile(cfg ReconcileConfig, spends SpendChecker) e
 		r.reorgs, r.reorgStore = hs.SubscribeReorg, nw.reconcileStore()
 		r.cache = newReconcileVerdictCache(2*r.cfg.Batch + r.cfg.Workers)
 	}
+	if n.settledPath != "" {
+		r.configurePersistence(context.Background(), &reconcilePersistence{
+			path: n.settledPath, policy: reconcilePersistencePolicy(cfg, r.reorgStore != nil),
+			source:        &providerGenerationSource{provider: nw.provider, identityKey: n.identityKey, headers: nw.services.headerStore},
+			restarting:    n.restarting,
+			mutations:     n.mutations.Load,
+			inFlight:      n.inFlight.Load,
+			beforeRestore: n.beforeRestore,
+			beforePersist: n.beforePersist,
+		})
+	}
 	r.setDeadHandler(n.onDead)
 	if r.cache == nil { // never a typed nil into the override
+		n.active.Store(nil)
 		return errors.New("wallet reconciler has no verdict cache")
 	}
 	nw.SetStatusOverride(r.cache)
@@ -118,5 +141,6 @@ func (nw *NodeWallet) stopReconcile() {
 	}
 	stop()
 	<-done
+	n.active.Store(nil)
 	nw.SetStatusOverride(nil)
 }

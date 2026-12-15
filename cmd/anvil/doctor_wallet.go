@@ -90,16 +90,25 @@ func doctorWalletReport(cfg *config.Config, s *anvilwallet.WalletSummary) int {
 		warn("wallet has 0 sats — run: sudo anvil info  to get your funding address")
 	}
 	doctorBondDisplay(cfg, s.Balances["bond"])
+	if s.Unfundable.Count > 0 {
+		warn("wallet.funding: %d default-basket outputs (%d sats) cannot be used for funding although storage marks them spendable; legacy scanned coins among them are recovered by the next wallet scan", s.Unfundable.Count, s.Unfundable.Satoshis)
+		issues++
+	} else {
+		pass("wallet.funding: all spendable default-basket outputs can be used for funding")
+	}
 
 	rec := s.Reconcile
 	if !rec.Enabled {
 		warn("wallet reconciler is disabled: the wallet's pending transactions are not checked against the chain")
 		issues++
 	}
-	if s.RepairActive && rec.PassesCompleted < doctorRepairPassesBeforeWarn {
+	if s.RepairActive && rec.RecheckingAfterRestart {
+		pass("wallet repair re-checking after restart; backfill has %d transactions left (%d backfill passes done)", rec.BackfillBacklog, rec.BackfillPasses)
+	}
+	if s.RepairActive && !rec.RecheckingAfterRestart && rec.PassesCompleted < doctorRepairPassesBeforeWarn {
 		pass("wallet repair running; the first pass on a large wallet can take hours (%d transactions left to examine, %d passes done)", rec.Backlog, rec.PassesCompleted)
 	}
-	if s.RepairActive && rec.PassesCompleted >= doctorRepairPassesBeforeWarn {
+	if s.RepairActive && !rec.RecheckingAfterRestart && rec.PassesCompleted >= doctorRepairPassesBeforeWarn {
 		warn("wallet repair is not finished after %d passes (%d transactions left to examine)", rec.PassesCompleted, rec.Backlog)
 		issues++
 	}

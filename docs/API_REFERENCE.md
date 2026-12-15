@@ -1386,7 +1386,7 @@ All wallet endpoints require the `Authorization: Bearer <token>` header.
 
 | Endpoint | Method | Description |
 |----------|--------|-------------|
-| `/wallet/summary` | GET | Counts only: spendable sats per basket, transaction counts per status, and the wallet reconciler's state |
+| `/wallet/summary` | GET | Counts only: fundable default sats, other basket balances, unfundable default outputs, transaction counts, and reconciler state |
 | `/wallet/outputs` | GET | List wallet UTXOs |
 | `/wallet/send` | POST | Send BSV to an address |
 | `/wallet/invoice` | POST | Create a payment invoice |
@@ -1404,20 +1404,24 @@ no action. Until then the reserved outputs stay reserved. The label
 `anvil-node-action` is reserved for the node's own actions: `/wallet/create-action`
 answers 400 to a request that carries it.
 
-`GET /wallet/summary` names no transaction, outpoint, address or script, and its
-cost does not grow with the number of outputs. It answers:
+`GET /wallet/summary` names no transaction, outpoint, address or script. Its
+bounded, paged balance reads answer:
 
 ```json
 {
   "balances": {"default": 0, "earnings": 0, "bond": 0, "uhrp advertisements": 0},
   "transactions": {"completed": 0, "unproven": 0, "sending": 0, "failed": 0},
   "reconcile": {"enabled": true, "settled": true, "backlog": 0, "stranded": 0},
-  "repair_active": false
+  "repair_active": false,
+  "unfundable": {"count": 0, "satoshis": 0}
 }
 ```
 
-`balances` are exact unsigned sats of the spendable outputs of each basket the
-node wallet uses (an app may create other baskets through the BRC-100 routes).
+The `default` balance is the unsigned sats present in the toolbox's fundable
+index; the other balances are storage-spendable outputs of each basket the node
+wallet uses (an app may create other baskets through the BRC-100 routes).
+`unfundable` counts storage-spendable default outputs absent from that index.
+If a basket is named in `partial`, its reported sats are a lower bound.
 `transactions` counts the wallet's transactions by their wallet status.
 `reconcile` is the wallet reconciler's published counts (more fields than shown).
 While `repair_active` is true the wallet is not yet known to agree with the chain,
@@ -1636,6 +1640,7 @@ unchanged.
 | `version.latest_release` | the release observer is configured | `version:string` | warn when the cached release check fails or an update exists |
 | `version.running` | configuration is loaded | `version:string` | ok for the compiled version |
 | `wallet.balance` | a wallet is configured | `satoshis:integer` | warn at zero balance |
+| `wallet.funding` | a wallet is configured | `count:integer`, `satoshis:integer` | warn when spendable default-basket outputs are not indexed as fundable |
 | `wallet.outputs` | a wallet is configured | `count:integer` | ok when the output count is readable |
 | `wallet.responding` | a wallet is configured | — | warn when wallet state is unavailable |
 | `whatsonchain.chain_info` | the chain-info observer is configured | — | warn when the bounded chain-info probe fails |

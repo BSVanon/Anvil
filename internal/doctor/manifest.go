@@ -183,6 +183,7 @@ var manifest = []Definition{
 	check("version", "version.latest_release", "the release observer is configured", "warn when the cached release check fails or an update exists", stringField("version")),
 	check("version", "version.running", "configuration is loaded", "ok for the compiled version", stringField("version")),
 	check("wallet", "wallet.balance", "a wallet is configured", "warn at zero balance", intField("satoshis")),
+	check("wallet", "wallet.funding", "a wallet is configured", "warn when spendable default-basket outputs are not indexed as fundable", intField("count"), intField("satoshis")),
 	check("wallet", "wallet.outputs", "a wallet is configured", "ok when the output count is readable", intField("count")),
 	check("wallet", "wallet.responding", "a wallet is configured", "warn when wallet state is unavailable"),
 	check("whatsonchain", "whatsonchain.chain_info", "the chain-info observer is configured", "warn when the bounded chain-info probe fails"),

@@ -51,6 +51,8 @@ func walletRepairText(s *anvilwallet.WalletSummary) string {
 	switch {
 	case !rec.Enabled:
 		return "reconciler disabled"
+	case s.RepairActive && rec.RecheckingAfterRestart:
+		return fmt.Sprintf("re-checking after restart, %d failed transactions left in backfill", rec.BackfillBacklog)
 	case s.RepairActive:
 		return fmt.Sprintf("running, %d transactions left to examine (the first pass on a large wallet can take hours)", rec.Backlog)
 	default:
@@ -82,7 +84,7 @@ func walletShow(args []string) error {
 	summary := walletSummary{
 		Address: address, SpendableSats: counts.Balances["default"],
 		Balances: counts.Balances, Partial: counts.Partial, Transactions: counts.Transactions,
-		RepairActive: counts.RepairActive, Reconcile: counts.Reconcile,
+		RepairActive: counts.RepairActive, Reconcile: counts.Reconcile, Unfundable: counts.Unfundable,
 	}
 	summary.Bond.HeldSats = counts.Balances[anvilwallet.BondBasket]
 	summary.Bond.RequiredSats, summary.Bond.PeersChecked, summary.Bond.PeersUnreached = peerBondRequirement(cfg)
@@ -103,6 +105,7 @@ func walletShow(args []string) error {
 	} else {
 		fmt.Printf("Spendable:         %d sats (change basket)\n", summary.SpendableSats)
 	}
+	fmt.Printf("Unfundable:        %d sats in %d default-basket outputs (not selectable for funding)\n", summary.Unfundable.Satoshis, summary.Unfundable.Count)
 	fmt.Printf("Transactions:      %s\n", sortedCounts(summary.Transactions))
 	fmt.Printf("Wallet repair:     %s\n", walletRepairText(counts))
 	if summary.BondSats != nil {

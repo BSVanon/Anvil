@@ -104,6 +104,9 @@ func New(
 	if err != nil {
 		return nil, fmt.Errorf("create wallet storage: %w", err)
 	}
+	if err := registerReconcileMutationHooks(storageProvider, reconcile); err != nil {
+		return nil, fmt.Errorf("watch wallet storage mutations: %w", err)
+	}
 
 	// Derive identity key from WIF for storage migration
 	identityKey, err := ec.PrivateKeyFromWif(wif)
@@ -111,6 +114,9 @@ func New(
 		return nil, fmt.Errorf("parse identity WIF: %w", err)
 	}
 	storageIdentityKey := hex.EncodeToString(identityKey.PubKey().Compressed())
+	reconcile.settledPath = dataDir + "/" + reconcileSettledFilename
+	reconcile.identityKey = storageIdentityKey
+	reconcile.restarting = !needsInitialization
 
 	migrationVersion, err := prepareWalletMigrationVersion(
 		dataDir, needsInitialization, logger, debug.ReadBuildInfo, migrationStarted,
@@ -162,7 +168,8 @@ func New(
 	pots := newPotsLock()
 	var scanner *Scanner
 	if arcClient != nil {
-		scanner = NewScanner(w, identityKey, arcClient, logger, paymentScripts, newKnownTxReader(storageProvider.KnownTxEntity(), storageProvider.TransactionEntity(), storageProvider.OutputsEntity()), pots)
+		defaultOutputs := providerDefaultOutputStore{provider: storageProvider, identityKey: storageIdentityKey}
+		scanner = NewScanner(w, identityKey, arcClient, logger, paymentScripts, newKnownTxReader(storageProvider.KnownTxEntity(), storageProvider.TransactionEntity(), storageProvider.OutputsEntity()), defaultOutputs, pots)
 	}
 
 	nodeWallet := &NodeWallet{
