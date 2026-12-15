@@ -3,6 +3,7 @@ package storage
 import (
 	"fmt"
 
+	"github.com/bsv-blockchain/go-sdk/chainhash"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 )
 
@@ -33,8 +34,13 @@ import (
 // successful raw blobs, so this is the only snapshot in a merge sequence.
 type ancillaryMerge struct {
 	target   **transaction.Beef
-	original []byte   // the target's bytes before the first blob, taken once
-	good     [][]byte // blobs merged successfully so far, in merge order
+	original []byte          // the target's bytes before the first blob, taken once
+	good     []ancillaryBlob // blobs merged successfully so far, in merge order
+}
+
+type ancillaryBlob struct {
+	body    []byte
+	subject *chainhash.Hash
 }
 
 // newAncillaryMerge starts a merge into *target, which must not be nil,
@@ -56,8 +62,13 @@ func newAncillaryMerge(target **transaction.Beef) (*ancillaryMerge, error) {
 // every blob merge already known good, rather than from a snapshot of the
 // target taken for this attempt. Re-normalization is paid only if a rebuild
 // is required.
-func (m *ancillaryMerge) merge(blob []byte) error {
-	other, err := normalizedBeefFromBytes(blob)
+func (m *ancillaryMerge) merge(blob []byte, subjects ...*chainhash.Hash) error {
+	var subject *chainhash.Hash
+	if len(subjects) > 0 && subjects[0] != nil {
+		subjectCopy := *subjects[0]
+		subject = &subjectCopy
+	}
+	other, err := normalizedBeefFromBytes(blob, subject)
 	if err != nil {
 		return err
 	}
@@ -69,7 +80,7 @@ func (m *ancillaryMerge) merge(blob []byte) error {
 		*m.target = rebuilt
 		return err
 	}
-	m.good = append(m.good, append([]byte(nil), blob...))
+	m.good = append(m.good, ancillaryBlob{body: append([]byte(nil), blob...), subject: subject})
 	return nil
 }
 
@@ -84,7 +95,7 @@ func (m *ancillaryMerge) rebuild() (*transaction.Beef, error) {
 		return nil, err
 	}
 	for _, blob := range m.good {
-		other, err := normalizedBeefFromBytes(blob)
+		other, err := normalizedBeefFromBytes(blob.body, blob.subject)
 		if err != nil {
 			return nil, fmt.Errorf("re-normalize a previously merged ancillary: %w", err)
 		}

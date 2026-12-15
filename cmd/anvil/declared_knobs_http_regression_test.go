@@ -157,7 +157,7 @@ func declaredKnobAtomicBEEF(t *testing.T, tx *transaction.Transaction) ([]byte, 
 
 func declaredKnobStoredSize(t *testing.T, beef *transaction.Beef) uint64 {
 	t.Helper()
-	raw, err := anvilstorage.StorableBEEFBytes(beef)
+	raw, err := anvilstorage.StorableBEEFBytes(beef, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

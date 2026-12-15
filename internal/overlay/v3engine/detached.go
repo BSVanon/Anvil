@@ -93,7 +93,7 @@ func (s detachedStorage) enforceFinalBEEFCaps(ctx context.Context, topic string,
 	if maximum == 0 {
 		return nil
 	}
-	stored, err := anvilstorage.StorableBEEFBytes(beef)
+	stored, err := anvilstorage.StorableBEEFBytes(beef, nil)
 	if err != nil {
 		return fmt.Errorf("v3engine: serialize final stored BEEF: %w", err)
 	}

@@ -50,7 +50,7 @@ func TestMaxTxBEEFBytesUsesExactStoredChargeBoundary(t *testing.T) {
 	declaration := minimalDeclaration(selfTaggedRule("hit"))
 	tx := transactionWithScripts(safeReturn("hit"), bytes.Repeat([]byte{0x51}, 2048))
 	beef := beefFor(t, tx)
-	stored, err := storage.StorableBEEFBytes(beef)
+	stored, err := storage.StorableBEEFBytes(beef, nil)
 	if err != nil || len(stored) < 1024 {
 		t.Fatalf("stored BEEF size=%d err=%v", len(stored), err)
 	}

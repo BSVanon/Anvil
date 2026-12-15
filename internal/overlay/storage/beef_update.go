@@ -29,7 +29,7 @@ func (s *Storage) UpdateTransactionBEEF(ctx context.Context, txid *chainhash.Has
 	var body []byte
 	if beef != nil {
 		var err error
-		body, err = storableBeefBytes(beef)
+		body, err = StorableBEEFBytes(beef, txid)
 		if err != nil {
 			return fmt.Errorf("storage: serialise beef: %w", err)
 		}

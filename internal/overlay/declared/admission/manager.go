@@ -127,7 +127,7 @@ func (m *TopicManager) IdentifyAdmissibleOutputs(
 			return instructions, ErrTopicMultipleMatches
 		}
 		if maximum := m.declaration.Admission.MaxTxBEEFBytes; maximum != nil {
-			stored, err := anvilstorage.StorableBEEFBytes(beef)
+			stored, err := anvilstorage.StorableBEEFBytes(beef, nil)
 			if err != nil {
 				return instructions, fmt.Errorf("declared admission: serialize stored BEEF: %w", err)
 			}

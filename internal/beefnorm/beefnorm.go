@@ -43,6 +43,7 @@ package beefnorm
 import (
 	"encoding/binary"
 	"fmt"
+	"log/slog"
 
 	"github.com/BSVanon/Anvil/internal/beefscan"
 	"github.com/BSVanon/Anvil/internal/publicerr"
@@ -107,6 +108,17 @@ type BEEF struct {
 // case (aliased there as routeguard.ErrMalformed) answer 400 for it instead
 // of falling through to each route's own unnamed-error default.
 func Parse(b []byte) (n *BEEF, err error) {
+	return parse(b, nil)
+}
+
+// ParseSubject parses and normalizes b using subject when b holds that txid
+// as a full transaction. When it does not, ParseSubject preserves Parse's
+// implicit-subject behavior for compatibility with damaged stored blobs.
+func ParseSubject(b []byte, subject chainhash.Hash) (n *BEEF, err error) {
+	return parse(b, &subject)
+}
+
+func parse(b []byte, requested *chainhash.Hash) (n *BEEF, err error) {
 	shape, err := beefscan.Inspect(b)
 	if err != nil {
 		return nil, err
@@ -128,6 +140,13 @@ func Parse(b []byte) (n *BEEF, err error) {
 	// transactions by txid.
 	if len(raw.Transactions) != shape.Txs {
 		return nil, fmt.Errorf("%w: duplicate txid: %d entries hold only %d distinct txids", ErrRefused, shape.Txs, len(raw.Transactions))
+	}
+	if requested != nil {
+		if entry := raw.Transactions[*requested]; entry != nil && entry.Transaction != nil {
+			subject = requested
+		} else {
+			slog.Debug("stored BEEF does not hold its keyed transaction; using its implicit subject", "txid", requested.String())
+		}
 	}
 	if subject == nil {
 		subject = raw.NewestTxID

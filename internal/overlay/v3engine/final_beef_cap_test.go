@@ -204,7 +204,7 @@ func parseFinalCapBEEF(t *testing.T, raw []byte) *transaction.Beef {
 
 func finalCapStoredSize(t *testing.T, beef *transaction.Beef) uint64 {
 	t.Helper()
-	stored, err := anvilstorage.StorableBEEFBytes(beef)
+	stored, err := anvilstorage.StorableBEEFBytes(beef, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

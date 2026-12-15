@@ -355,7 +355,7 @@ func (s *Storage) LoadAncillaryBeef(ctx context.Context, out *engine.Output) err
 			}
 			return fmt.Errorf("storage: load beef: %w", err)
 		}
-		beef, err := normalizedBeefFromBytes(blob)
+		beef, err := normalizedBeefFromBytes(blob, &out.Outpoint.Txid)
 		if err != nil {
 			return fmt.Errorf("storage: parse beef: %w", err)
 		}
@@ -381,7 +381,7 @@ func (s *Storage) LoadAncillaryBeef(ctx context.Context, out *engine.Output) err
 				return nil
 			}
 		}
-		if err := merge.merge(blob); err != nil {
+		if err := merge.merge(blob, h); err != nil {
 			slog.Warn("storage: skipping an ancillary BEEF that cannot be merged",
 				"txid", out.Outpoint.Txid.String(), "vout", out.Outpoint.Index, "ancillary", h.String(), "error", err)
 		}
