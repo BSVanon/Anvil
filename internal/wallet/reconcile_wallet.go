@@ -25,8 +25,9 @@ type nodeReconcile struct {
 	inFlight    atomic.Int64
 	active      atomic.Pointer[Reconciler]
 
-	beforeRestore func() // test hook: after the restore generation read, before it becomes visible
-	beforePersist func() // test hook: after a settled generation read, before its marker is written
+	beforeRestore    func()                    // test hook: after the restore generation read, before it becomes visible
+	beforePersist    func()                    // test hook: after a settled generation read, before its marker is written
+	generationSource reconcileGenerationSource // test hook: persistence generation source
 }
 
 func newNodeReconcile() *nodeReconcile {
@@ -66,15 +67,21 @@ func (nw *NodeWallet) StartReconcile(cfg ReconcileConfig, spends SpendChecker) e
 		r.cache = newReconcileVerdictCache(2*r.cfg.Batch + r.cfg.Workers)
 	}
 	if n.settledPath != "" {
-		r.configurePersistence(context.Background(), &reconcilePersistence{
+		source := n.generationSource
+		if source == nil {
+			source = &providerGenerationSource{provider: nw.provider, identityKey: n.identityKey, headers: nw.services.headerStore}
+		}
+		restoreCtx, cancelRestore := context.WithTimeout(context.Background(), reconcileRestoreBudget)
+		r.configurePersistence(restoreCtx, &reconcilePersistence{
 			path: n.settledPath, policy: reconcilePersistencePolicy(cfg, r.reorgStore != nil),
-			source:        &providerGenerationSource{provider: nw.provider, identityKey: n.identityKey, headers: nw.services.headerStore},
+			source:        source,
 			restarting:    n.restarting,
 			mutations:     n.mutations.Load,
 			inFlight:      n.inFlight.Load,
 			beforeRestore: n.beforeRestore,
 			beforePersist: n.beforePersist,
 		})
+		cancelRestore()
 	}
 	r.setDeadHandler(n.onDead)
 	if r.cache == nil { // never a typed nil into the override

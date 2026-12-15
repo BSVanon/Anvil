@@ -8,7 +8,25 @@ import (
 	"time"
 )
 
-const reconcilePersistTimeout = 30 * time.Second
+const (
+	reconcilePersistTimeout = 30 * time.Second
+	// A COLO-2-sized wallet reads one generation well under two seconds; ten
+	// seconds covers the read and retries, after which a restart safely re-walks.
+	reconcileRestoreBudget = 10 * time.Second
+	// Three consecutive cycle boundaries distinguish a normal overlapping
+	// write or shutdown from a wallet that never yields a stable sample.
+	reconcilePersistInconclusiveLimit = 3
+	// Five reads with four waits give boot writes up to two seconds to finish.
+	reconcileRestoreAttempts   = 5
+	reconcileRestoreRetryDelay = 500 * time.Millisecond
+)
+
+type persistenceGenerationRead struct {
+	generation reconcileGeneration
+	mutation   uint64
+	stable     bool
+	err        error
+}
 
 func (r *Reconciler) configurePersistence(ctx context.Context, persistence *reconcilePersistence) {
 	if persistence == nil || persistence.path == "" || persistence.source == nil {
@@ -17,7 +35,6 @@ func (r *Reconciler) configurePersistence(ctx context.Context, persistence *reco
 	r.mu.Lock()
 	r.persistence = persistence
 	r.mu.Unlock()
-	mutation := persistence.mutationGeneration()
 	state, err := readSettledState(persistence.path)
 	if err != nil {
 		if !errors.Is(err, os.ErrNotExist) {
@@ -26,24 +43,44 @@ func (r *Reconciler) configurePersistence(ctx context.Context, persistence *reco
 		r.markRestartRecheck(ctx, persistence.restarting)
 		return
 	}
-	current, err := persistence.source.generation(ctx)
-	if err != nil || state.Policy != persistence.policy || !sameGeneration(state.Generation, current) {
-		if err != nil {
-			r.logger.Warn("wallet reconcile generation could not be checked; re-checking", "error", err)
+	if state.Policy != persistence.policy {
+		r.markRestartRecheck(ctx, persistence.restarting)
+		return
+	}
+	for attempt := 0; attempt < reconcileRestoreAttempts; attempt++ {
+		read := readPersistenceGeneration(ctx, persistence)
+		if read.err != nil {
+			r.logger.Warn("wallet reconcile generation could not be checked; re-checking", "error", read.err)
+			r.markRestartRecheck(ctx, persistence.restarting)
+			return
 		}
-		r.markRestartRecheck(ctx, persistence.restarting)
-		return
+		generationMatches := sameGeneration(state.Generation, read.generation)
+		if generationMatches && persistence.beforeRestore != nil {
+			persistence.beforeRestore()
+		}
+		if read.stable && !generationMatches {
+			r.markRestartRecheck(ctx, persistence.restarting)
+			return
+		}
+		if read.stable {
+			r.mu.Lock()
+			if read.mutation == persistence.mutationGeneration() && persistence.writesInFlight() == 0 {
+				r.restoreSettledLocked(persistence, state, read.generation)
+				r.mu.Unlock()
+				return
+			}
+			r.mu.Unlock()
+		}
+		if attempt+1 == reconcileRestoreAttempts || !waitPersistenceRetry(ctx) {
+			r.logger.Warn("wallet reconcile generation stayed busy during restore; re-checking",
+				"attempts", reconcileRestoreAttempts)
+			r.markRestartRecheck(ctx, persistence.restarting)
+			return
+		}
 	}
-	if persistence.beforeRestore != nil {
-		persistence.beforeRestore()
-	}
+}
 
-	r.mu.Lock()
-	if mutation != persistence.mutationGeneration() || persistence.writesInFlight() != 0 {
-		r.mu.Unlock()
-		r.markRestartRecheck(ctx, persistence.restarting)
-		return
-	}
+func (r *Reconciler) restoreSettledLocked(persistence *reconcilePersistence, state *reconcileSettledState, current reconcileGeneration) {
 	r.snap = state.Snapshot
 	r.snap.Enabled = true
 	r.snap.Settled = true
@@ -56,7 +93,7 @@ func (r *Reconciler) configurePersistence(ctx context.Context, persistence *reco
 		r.reorgSettled, r.reorgCaught = true, true
 	}
 	persistence.baseline, persistence.loaded = current, true
-	r.mu.Unlock()
+	persistence.retryPersist, persistence.inconclusive = false, 0
 }
 
 func (r *Reconciler) markRestartRecheck(ctx context.Context, restarting bool) {
@@ -76,8 +113,9 @@ func (r *Reconciler) markRestartRecheck(ctx context.Context, restarting bool) {
 }
 
 // checkPersistedGeneration runs before a cycle only while the process is
-// relying on a settled marker. A changed or unreadable generation clears all
-// three restored pass flags before any caller can observe that cycle's work.
+// relying on a settled marker. A clean changed generation or a hard read error
+// clears the restored flags; boundary races and cancellation get a bounded
+// number of later cycles in which to produce a clean sample.
 func (r *Reconciler) checkPersistedGeneration(ctx context.Context) {
 	p := r.persistence
 	if p == nil {
@@ -89,21 +127,39 @@ func (r *Reconciler) checkPersistedGeneration(ctx context.Context) {
 		return
 	}
 	baseline := p.baseline
-	mutation := p.mutationGeneration()
 	r.mu.Unlock()
-	current, err := p.source.generation(ctx)
-	if err == nil && mutation == p.mutationGeneration() && p.writesInFlight() == 0 && samePassScope(current, baseline) {
+	read := readPersistenceGeneration(ctx, p)
+	if read.err != nil && !errors.Is(read.err, context.Canceled) && !errors.Is(read.err, context.DeadlineExceeded) {
+		r.invalidatePersistedGeneration()
+		r.logger.Warn("wallet reconcile generation became unreadable; re-checking", "error", read.err)
 		return
 	}
-	r.invalidatePersistedGeneration()
-	if err != nil {
-		r.logger.Warn("wallet reconcile generation became unreadable; re-checking", "error", err)
+	if read.err != nil || !read.stable {
+		r.mu.Lock()
+		if p.loaded {
+			p.inconclusive++
+			if p.inconclusive >= reconcilePersistInconclusiveLimit {
+				r.invalidatePersistedGenerationLocked()
+			}
+		}
+		r.mu.Unlock()
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !p.loaded {
+		return
+	}
+	p.inconclusive = 0
+	if !samePassScope(read.generation, baseline) {
+		r.invalidatePersistedGenerationLocked()
 	}
 }
 
-// persistSettledLocked writes the marker while publish holds r.mu. Snapshot
-// readers and wallet mutations therefore cannot observe settlement until the
-// marker is durable. It returns false on every failure so publish stays safe.
+// persistSettledLocked writes the marker while publish holds r.mu. A wallet
+// write race defers the marker without dropping in-memory settlement; the
+// commit hook remains armed through retryPersist and the next settled cycle
+// retries. Other failures return false so publish stays safe.
 func (r *Reconciler) persistSettledLocked(snap ReconcileSnapshot) bool {
 	p := r.persistence
 	if p == nil {
@@ -114,18 +170,20 @@ func (r *Reconciler) persistSettledLocked(snap ReconcileSnapshot) bool {
 	}
 	mutation := p.mutationGeneration()
 	if p.writesInFlight() != 0 {
-		p.loaded = false
-		return false
+		p.retryPersist = true
+		return true
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), reconcilePersistTimeout)
 	defer cancel()
 	generation, err := p.source.generation(ctx)
-	if err != nil || mutation != p.mutationGeneration() {
-		if err == nil {
-			err = errors.New("wallet changed while settled state was being saved")
-		}
+	if err == nil && mutation != p.mutationGeneration() {
+		p.retryPersist = true
+		return true
+	}
+	if err != nil {
 		r.logger.Warn("wallet reconcile settled state was not saved", "error", err)
 		p.loaded = false
+		p.retryPersist, p.inconclusive = false, 0
 		_ = os.Remove(p.path)
 		return false
 	}
@@ -141,21 +199,48 @@ func (r *Reconciler) persistSettledLocked(snap ReconcileSnapshot) bool {
 	if err := os.Remove(p.path); err != nil && !errors.Is(err, os.ErrNotExist) {
 		r.logger.Warn("wallet reconcile settled state was not saved", "error", err)
 		p.loaded = false
+		p.retryPersist, p.inconclusive = false, 0
 		return false
 	}
 	if err := writeSettledState(p.path, state); err != nil {
 		r.logger.Warn("wallet reconcile settled state was not saved", "error", err)
 		p.loaded = false
+		p.retryPersist, p.inconclusive = false, 0
 		_ = os.Remove(p.path)
 		return false
 	}
 	if mutation != p.mutationGeneration() || p.writesInFlight() != 0 {
-		p.loaded = false
+		p.retryPersist = true
 		_ = os.Remove(p.path)
-		return false
+		return true
 	}
 	p.baseline, p.loaded = generation, true
+	p.retryPersist, p.inconclusive = false, 0
 	return true
+}
+
+func readPersistenceGeneration(ctx context.Context, p *reconcilePersistence) persistenceGenerationRead {
+	mutation := p.mutationGeneration()
+	writes := p.writesInFlight()
+	generation, err := p.source.generation(ctx)
+	afterMutation := p.mutationGeneration()
+	return persistenceGenerationRead{
+		generation: generation,
+		mutation:   afterMutation,
+		stable:     err == nil && writes == 0 && p.writesInFlight() == 0 && mutation == afterMutation,
+		err:        err,
+	}
+}
+
+func waitPersistenceRetry(ctx context.Context) bool {
+	timer := time.NewTimer(reconcileRestoreRetryDelay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
+	}
 }
 
 func (p *reconcilePersistence) writesInFlight() int64 {

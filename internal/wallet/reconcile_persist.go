@@ -58,12 +58,18 @@ type reconcileSettledState struct {
 	Snapshot   ReconcileSnapshot   `json:"snapshot"`
 }
 
+type reconcileGenerationSource interface {
+	generation(context.Context) (reconcileGeneration, error)
+}
+
 type reconcilePersistence struct {
 	path          string
 	policy        string
-	source        *providerGenerationSource
+	source        reconcileGenerationSource
 	baseline      reconcileGeneration
 	loaded        bool
+	retryPersist  bool
+	inconclusive  int
 	restarting    bool
 	mutations     func() uint64
 	inFlight      func() int64

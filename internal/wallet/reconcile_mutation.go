@@ -286,10 +286,12 @@ func (r *Reconciler) invalidatePersistedGeneration() {
 }
 
 func (r *Reconciler) invalidatePersistedGenerationLocked() {
-	if r.persistence == nil || !r.persistence.loaded {
+	if r.persistence == nil || !r.persistence.loaded && !r.persistence.retryPersist {
 		return
 	}
 	r.persistence.loaded = false
+	r.persistence.retryPersist = false
+	r.persistence.inconclusive = 0
 	r.mainSettled, r.fillSettled = false, false
 	r.reorgSettled, r.reorgCaught = false, false
 	r.snap.Settled = false

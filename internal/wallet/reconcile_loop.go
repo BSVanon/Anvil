@@ -310,8 +310,11 @@ func (r *Reconciler) cycle(ctx context.Context) (time.Duration, bool) {
 	// Each pass is idle once settled, or once it ended with rows left
 	// unsettled: they wait for the next pass, not for a busy loop.
 	fill := outcome.fill
-	mainIdle := r.mainSettled || outcome.ended && snap.LastPassUnsettled > 0
-	fillIdle := r.fillSettled || fill != nil && fill.ended && snap.BackfillUnsettled > 0
+	r.mu.Lock()
+	mainSettled, fillSettled := r.mainSettled, r.fillSettled
+	r.mu.Unlock()
+	mainIdle := mainSettled || outcome.ended && snap.LastPassUnsettled > 0
+	fillIdle := fillSettled || fill != nil && fill.ended && snap.BackfillUnsettled > 0
 	// The reorg handling is idle with no pass mid-way and its check at the
 	// tip, or refused: a refused check waits for the interval.
 	reorg := outcome.reorg
