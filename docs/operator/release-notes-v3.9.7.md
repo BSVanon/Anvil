@@ -127,6 +127,16 @@ survives a restart. It adds no new primitive family; the
   declaration uses `network_accepted` and the node has no broadcaster. See
   [Declaring a topic](../DECLARING_A_TOPIC.md).
 
+## Security
+
+- **Built with Go 1.27.5 and golang.org/x/net 0.64.0.** They fix upstream
+  issues in Go's HTTP, HTTP/2, multipart form, JSON, content-type and
+  domain-name handling (GO-2026-7037, GO-2026-7038, GO-2026-7039,
+  GO-2026-7049, GO-2026-7051, GO-2026-7052). Most are excessive CPU or memory
+  use that a node's public routes could reach. Building from source now needs
+  Go 1.27.5; an older Go 1.21 or later downloads it automatically.
+- **Release binaries no longer embed the build machine's source paths.**
+
 ## Fixed
 
 - **Coins an early scanner recorded are swept into usable change** (above).

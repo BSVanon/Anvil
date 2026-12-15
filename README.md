@@ -218,7 +218,8 @@ const health  = await anvil.health();
 - 1 GB disk minimum. A typical node uses about 0.2–0.5 GB (headers ~80 MB plus
   data stores); allow 3 GB or more for a busy node, plus each declared topic's
   quota (`overlay.topic_max_bytes`, 256 MiB by default).
-- Go 1.26+ (build from source only — binary has no runtime dependencies)
+- Go 1.27.5 or later to build from source (an older Go 1.21+ downloads it
+  automatically); the release binary has no runtime dependencies.
 - No full blockchain download. Headers only (~80 bytes per block).
 
 ## License
