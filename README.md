@@ -212,10 +212,14 @@ const health  = await anvil.health();
 ## Requirements
 
 - Linux (amd64 or arm64)
-- 512 MB RAM minimum, 1 GB recommended
-- 500 MB disk (headers ~75MB + data stores)
+- 1 GB RAM minimum, 2 GB recommended for a busy node. Measured peak resident
+  memory is about 110–260 MB per node, and about 390 MB on a node whose wallet
+  holds a long repair history.
+- 1 GB disk minimum. A typical node uses about 0.2–0.5 GB (headers ~80 MB plus
+  data stores); allow 3 GB or more for a busy node, plus each declared topic's
+  quota (`overlay.topic_max_bytes`, 256 MiB by default).
 - Go 1.26+ (build from source only — binary has no runtime dependencies)
-- No full blockchain download. Headers only (~80 bytes x 942K blocks).
+- No full blockchain download. Headers only (~80 bytes per block).
 
 ## License
 
