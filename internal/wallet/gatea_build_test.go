@@ -2,7 +2,10 @@ package wallet
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
+	"sort"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -12,6 +15,7 @@ import (
 	"github.com/bsv-blockchain/go-sdk/chainhash"
 	"github.com/bsv-blockchain/go-sdk/overlay"
 	"github.com/bsv-blockchain/go-sdk/transaction"
+	"github.com/bsv-blockchain/go-wallet-toolbox/pkg/entity"
 	"github.com/bsv-blockchain/go-wallet-toolbox/pkg/storage"
 	"github.com/bsv-blockchain/go-wallet-toolbox/pkg/wdk"
 )
@@ -65,7 +69,11 @@ func buildGateAWallet(t *testing.T, shape gateAShape) *gateAWallet {
 		g.phantoms = append(g.phantoms, g.sweep(t))
 	}
 	for i := 0; i < shape.adverts; i++ {
-		g.adverts = append(g.adverts, g.mint(t, storageAnswerAccepted, wdk.TxStatusUnproven))
+		if i == 0 {
+			g.adverts = append(g.adverts, g.mint(t, storageAnswerAccepted, wdk.TxStatusUnproven))
+			continue
+		}
+		g.adverts = append(g.adverts, g.mintFromChange(t, g.adverts[i-1], storageAnswerAccepted, wdk.TxStatusUnproven))
 	}
 	for i := 0; i < shape.refused; i++ {
 		g.refused = append(g.refused, g.mint(t, storageAnswerRefused, wdk.TxStatusFailed))
@@ -88,6 +96,139 @@ func buildGateAWallet(t *testing.T, shape gateAShape) *gateAWallet {
 	g.ev.set(g.real, arcMinedAt(height), wocNotFound())
 	g.spends.spentBy(g.coinOut.key(), g.real, true)
 	return g
+}
+
+// mintFromChange leaves only parent's default-basket change fundable while the
+// real advertiser creates this advert. It restores every pinned candidate to
+// its prior state before returning, and proves that restoration with a digest.
+func (g *gateAWallet) mintFromChange(t *testing.T, parent string, answer int32, want wdk.TxStatus) string {
+	t.Helper()
+	pin := g.pinDefaultFunding(t, parent)
+	defer func() {
+		if pin != nil {
+			g.restoreDefaultFunding(t, pin)
+		}
+	}()
+	txid := g.mint(t, answer, want)
+	g.restoreDefaultFunding(t, pin)
+	pin = nil
+	return txid
+}
+
+type gateAFundingPin struct {
+	rows   map[uint]wdk.UTXOStatus
+	digest string
+}
+
+// pinDefaultFunding takes all default-basket UTXOs other than the parent
+// change out of the funder's selectable tiers. The parent change remains on
+// its original tier, so CreateAdvertisements still performs real funding.
+func (g *gateAWallet) pinDefaultFunding(t *testing.T, parent string) *gateAFundingPin {
+	t.Helper()
+	ctx := context.Background()
+	provider := g.nw.storage.(*storage.Provider)
+	outputs, err := provider.OutputsEntity().Read().TxID().Equals(parent).Find(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parentChange := make(map[uint]bool)
+	for _, output := range outputs {
+		if output.Change && output.BasketName != nil && *output.BasketName == wdk.BasketNameForChange {
+			parentChange[output.ID] = true
+		}
+	}
+	if len(parentChange) == 0 {
+		t.Fatalf("advert %s has no default-basket change", parent)
+	}
+	utxos, err := provider.UserUTXOEntity().Read().BasketName().Equals(wdk.BasketNameForChange).Find(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pin := &gateAFundingPin{rows: make(map[uint]wdk.UTXOStatus)}
+	for _, utxo := range utxos {
+		if !parentChange[utxo.OutputID] {
+			pin.rows[utxo.OutputID] = utxo.Status
+		}
+	}
+	if len(pin.rows) == 0 {
+		t.Fatal("no default-basket UTXOs to pin")
+	}
+	pin.digest = g.fundingStateDigest(t, pin.rows)
+	unknown := wdk.UTXOStatus(wdk.UTXOStatusUnknown)
+	for outputID := range pin.rows {
+		if err := provider.UserUTXOEntity().Update(ctx, &entity.UserUTXOUpdateSpecification{
+			OutputID: outputID,
+			Status:   &unknown,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return pin
+}
+
+func (g *gateAWallet) restoreDefaultFunding(t *testing.T, pin *gateAFundingPin) {
+	t.Helper()
+	ctx := context.Background()
+	provider := g.nw.storage.(*storage.Provider)
+	for outputID, status := range pin.rows {
+		status := status
+		if err := provider.UserUTXOEntity().Update(ctx, &entity.UserUTXOUpdateSpecification{
+			OutputID: outputID,
+			Status:   &status,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := g.fundingStateDigest(t, pin.rows); got != pin.digest {
+		t.Fatalf("default funding state after pin restore = %s, want %s", got, pin.digest)
+	}
+}
+
+// fundingStateDigest covers every stored output and UTXO field that can affect
+// funding for the pinned candidates. Those candidates exclude the parent
+// change (which the new advert intentionally spends) and the new advert's own
+// outputs, so matching digests prove the pin itself left no state behind.
+func (g *gateAWallet) fundingStateDigest(t *testing.T, rows map[uint]wdk.UTXOStatus) string {
+	t.Helper()
+	ctx := context.Background()
+	provider := g.nw.storage.(*storage.Provider)
+	ids := make([]uint, 0, len(rows))
+	for outputID := range rows {
+		ids = append(ids, outputID)
+	}
+	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	h := sha256.New()
+	for _, outputID := range ids {
+		outputs, err := provider.OutputsEntity().Read().ID(outputID).Find(ctx)
+		if err != nil || len(outputs) != 1 {
+			t.Fatalf("pinned output %d: count=%d error=%v", outputID, len(outputs), err)
+		}
+		utxos, err := provider.UserUTXOEntity().Read().OutputID().Equals(outputID).Find(ctx)
+		if err != nil || len(utxos) != 1 {
+			t.Fatalf("pinned UTXO %d: count=%d error=%v", outputID, len(utxos), err)
+		}
+		output, utxo := outputs[0], utxos[0]
+		fmt.Fprintf(h, "%d|%d|%s|%s|%d|%d|%t|%t|%s|%d|%s|%d|%s|%d|%d|%s|%d|%d|%s|%d\\n",
+			output.ID, output.UserID, stringValue(output.TxID), stringValue(output.BasketName), output.TransactionID,
+			output.Vout, output.Spendable, output.Change, output.TxStatus, output.Satoshis,
+			hex.EncodeToString(output.LockingScript), uintValue(output.SpentBy), output.Description,
+			utxo.UserID, utxo.OutputID, utxo.BasketName, utxo.Satoshis, utxo.EstimatedInputSize, utxo.Status, uintValue(utxo.ReservedByID))
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+func stringValue(value *string) string {
+	if value == nil {
+		return ""
+	}
+	return *value
+}
+
+func uintValue(value *uint) uint {
+	if value == nil {
+		return 0
+	}
+	return *value
 }
 
 // sweep has the real scanner import path sweep the identity coin once more
