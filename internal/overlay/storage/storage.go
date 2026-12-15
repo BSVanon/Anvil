@@ -20,6 +20,8 @@ type Storage struct {
 	insertMu                    sync.Mutex
 	topicSizeObserverMu         sync.RWMutex
 	topicSizeObservers          map[string]func(TopicSize)
+	topicSizeTrustMu            sync.RWMutex
+	rebuiltTopicSizes           map[string]bool
 	provenanceMu                sync.RWMutex
 	inboundDefault              provenance.Ingress
 	active                      bool
@@ -30,6 +32,9 @@ type Storage struct {
 	// beforeInsertWriteHook is test-only and runs with insertMu held after
 	// first-seen checks and before the resulting batch is written.
 	beforeInsertWriteHook func()
+	// beforeAuxWriteHook is test-only and runs after an auxiliary rewrite has
+	// read its record and immediately before that rewrite is persisted.
+	beforeAuxWriteHook func()
 
 	// provenanceBatchHook is test-only and runs after a durable migration or
 	// activation batch. Returning an error simulates a crash between batches.
@@ -49,6 +54,7 @@ func newStorage(db database) *Storage {
 	return &Storage{
 		db:                 db,
 		topicSizeObservers: make(map[string]func(TopicSize)),
+		rebuiltTopicSizes:  make(map[string]bool),
 		inboundDefault:     provenance.IngressPublic,
 		protectedTopic:     make(map[string]struct{}),
 	}

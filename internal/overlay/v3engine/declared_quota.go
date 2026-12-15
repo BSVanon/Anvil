@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"sync"
 
+	declaredlookup "github.com/BSVanon/Anvil/internal/overlay/declared/lookup"
 	"github.com/BSVanon/Anvil/internal/overlay/health"
 	anvilstorage "github.com/BSVanon/Anvil/internal/overlay/storage"
 )
@@ -14,6 +15,11 @@ import (
 // serialized with the write, so submits racing it can each overshoot by one
 // transaction.
 var ErrDeclaredStorageFull = errors.New("declared topic stored-bytes quota exceeded")
+
+type declaredStorageFullError struct{ topic string }
+
+func (e *declaredStorageFullError) Error() string { return ErrDeclaredStorageFull.Error() }
+func (e *declaredStorageFullError) Unwrap() error { return ErrDeclaredStorageFull }
 
 // storedBytesAdmission refuses new admissions to a declared topic once its
 // stored BEEF bytes reach quota. It also runs the declared index's own check.
@@ -67,7 +73,7 @@ func storedBytesAdmission(store *anvilstorage.Storage, topic string, quota int64
 		}
 		observeSize(size)
 		if size.Bytes >= uint64(quota) {
-			return ErrDeclaredStorageFull
+			return &declaredStorageFullError{topic: topic}
 		}
 		return nil
 	}
@@ -76,9 +82,23 @@ func storedBytesAdmission(store *anvilstorage.Storage, topic string, quota int64
 // DeclaredTopicQuotas reads each declared topic's stored size against quota. A
 // topic that cannot be read is reported as not counted.
 func DeclaredTopicQuotas(store *anvilstorage.Storage, managers []string, quota int64) []health.TopicQuota {
+	return declaredTopicQuotas(store, managers, quota, nil)
+}
+
+// DeclaredTopicQuotasWithRefusals adds the two independent admission-refusal
+// counters to the stored-size report. Services are keyed by manager name.
+func DeclaredTopicQuotasWithRefusals(store *anvilstorage.Storage, managers []string, quota int64, services map[string]*declaredlookup.LookupService) []health.TopicQuota {
+	return declaredTopicQuotas(store, managers, quota, services)
+}
+
+func declaredTopicQuotas(store *anvilstorage.Storage, managers []string, quota int64, services map[string]*declaredlookup.LookupService) []health.TopicQuota {
 	out := make([]health.TopicQuota, 0, len(managers))
 	for _, topic := range managers {
 		item := health.TopicQuota{Topic: topic, QuotaBytes: quota}
+		if service := services[topic]; service != nil {
+			item.IndexQuotaRefusals = service.QuotaRefusals()
+			item.StoredBytesRefusals = service.StoredBytesRefusals()
+		}
 		if store != nil {
 			if size, ok, err := store.TopicStoredSize(topic); err == nil && ok {
 				item.Counted, item.Outputs, item.Bytes = true, size.Outputs, size.Bytes

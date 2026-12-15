@@ -33,6 +33,8 @@ func (s *Storage) UpdateConsumedBy(
 	if outpoint == nil {
 		return errors.New("storage: nil outpoint")
 	}
+	s.insertMu.Lock()
+	defer s.insertMu.Unlock()
 	// Ensure the underlying record exists; UpdateConsumedBy on an absent
 	// output is a no-op (mirrors engine.ErrNotFound suppression at the
 	// engine layer).
@@ -62,6 +64,9 @@ func (s *Storage) UpdateConsumedBy(
 		}
 		batch.Put(consumerKey(topic, outpoint, c), nil)
 	}
+	if s.beforeAuxWriteHook != nil {
+		s.beforeAuxWriteHook()
+	}
 	if err := s.db.Write(batch, nil); err != nil {
 		return fmt.Errorf("storage: update cons: %w", err)
 	}
@@ -84,6 +89,8 @@ func (s *Storage) UpdateOutputBlockHeight(
 	if outpoint == nil {
 		return errors.New("storage: nil outpoint")
 	}
+	s.insertMu.Lock()
+	defer s.insertMu.Unlock()
 	rec, err := s.loadRecord(outpoint, &topic)
 	if err != nil {
 		return err
@@ -96,6 +103,9 @@ func (s *Storage) UpdateOutputBlockHeight(
 	body, err := encodeRecord(rec)
 	if err != nil {
 		return fmt.Errorf("storage: encode record: %w", err)
+	}
+	if s.beforeAuxWriteHook != nil {
+		s.beforeAuxWriteHook()
 	}
 	if err := s.db.Put(outputKey(topic, outpoint), body, nil); err != nil {
 		return fmt.Errorf("storage: put record: %w", err)
@@ -263,14 +273,17 @@ func (s *Storage) ReconcileMerkleRoot(
 			return err
 		}
 		for _, op := range ops {
+			s.insertMu.Lock()
 			rec, err := s.loadRecord(op, &topic)
 			if err != nil {
+				s.insertMu.Unlock()
 				if errors.Is(err, engine.ErrNotFound) {
 					continue
 				}
 				return err
 			}
 			if rec.BlockHeight != blockHeight {
+				s.insertMu.Unlock()
 				continue
 			}
 			oldState := engine.MerkleState(rec.MerkleState)
@@ -284,18 +297,25 @@ func (s *Storage) ReconcileMerkleRoot(
 				newState = engine.MerkleStateInvalidated
 			}
 			if newState == oldState {
+				s.insertMu.Unlock()
 				continue
 			}
 			rec.MerkleState = uint8(newState)
 			body, err := encodeRecord(rec)
 			if err != nil {
+				s.insertMu.Unlock()
 				return fmt.Errorf("storage: encode record: %w", err)
 			}
 			batch := new(leveldb.Batch)
 			batch.Put(outputKey(topic, op), body)
 			batch.Delete(merkleIndexKey(topic, uint8(oldState), op))
 			batch.Put(merkleIndexKey(topic, uint8(newState), op), nil)
-			if err := s.db.Write(batch, nil); err != nil {
+			if s.beforeAuxWriteHook != nil {
+				s.beforeAuxWriteHook()
+			}
+			err = s.db.Write(batch, nil)
+			s.insertMu.Unlock()
+			if err != nil {
 				return fmt.Errorf("storage: reconcile write: %w", err)
 			}
 		}

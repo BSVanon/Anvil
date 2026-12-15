@@ -86,10 +86,11 @@ type LookupService struct {
 	now           func() time.Time
 	admissionTime func(context.Context, string, *transaction.Outpoint) (int64, error)
 
-	mu       sync.Mutex
-	used     int64
-	failed   bool
-	refusals atomic.Uint64
+	mu                  sync.Mutex
+	used                int64
+	failed              bool
+	refusals            atomic.Uint64
+	storedBytesRefusals atomic.Uint64
 
 	// testCandidateFetched observes distinct candidates as probes fetch them.
 	// It is nil outside tests.
@@ -136,6 +137,13 @@ type resolvedSelector struct {
 
 // QuotaRefusals returns admissions refused by this process for disk quota.
 func (s *LookupService) QuotaRefusals() uint64 { return s.refusals.Load() }
+
+// StoredBytesRefusals returns admissions refused because the topic's stored
+// outputs and BEEF had reached their separate quota.
+func (s *LookupService) StoredBytesRefusals() uint64 { return s.storedBytesRefusals.Load() }
+
+// RecordStoredBytesRefusal records one refusal by the stored-output quota.
+func (s *LookupService) RecordStoredBytesRefusal() { s.storedBytesRefusals.Add(1) }
 
 // CheckAdmission enforces the namespace quota before the engine stores an
 // output. Writes already admitted by the engine are never refused here.

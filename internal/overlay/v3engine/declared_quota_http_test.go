@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	declaredlookup "github.com/BSVanon/Anvil/internal/overlay/declared/lookup"
 )
 
 func TestQuotaFullSubmitReturnsCodedRefusal(t *testing.T) {
@@ -18,7 +20,8 @@ func TestQuotaFullSubmitReturnsCodedRefusal(t *testing.T) {
 	if err != nil || !ok || size.Bytes == 0 {
 		t.Fatalf("probe size=%+v counted=%t err=%v", size, ok, err)
 	}
-	server := NewHandlers(newStallingEngineQuota(t, nil, int64(size.Bytes)).eng)
+	se := newStallingEngineQuota(t, nil, int64(size.Bytes))
+	server := NewHandlers(se.eng)
 	submit := func(txBody []byte) *httptest.ResponseRecorder {
 		t.Helper()
 		req := httptest.NewRequest(http.MethodPost, "/submit", bytes.NewReader(txBody))
@@ -46,5 +49,12 @@ func TestQuotaFullSubmitReturnsCodedRefusal(t *testing.T) {
 	}
 	if bytes.Contains(response.Body.Bytes(), []byte(ErrDeclaredStorageFull.Error())) {
 		t.Fatalf("quota-full response leaked raw error: %s", response.Body.String())
+	}
+	if got := se.declaredService.StoredBytesRefusals(); got != 1 {
+		t.Fatalf("stored-bytes refusals=%d, want 1", got)
+	}
+	quotas := DeclaredTopicQuotasWithRefusals(se.store, []string{commitDeclaredTopic}, int64(size.Bytes), map[string]*declaredlookup.LookupService{commitDeclaredTopic: se.declaredService})
+	if len(quotas) != 1 || quotas[0].IndexQuotaRefusals != 0 || quotas[0].StoredBytesRefusals != 1 {
+		t.Fatalf("reported quota counters=%+v", quotas)
 	}
 }

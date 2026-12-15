@@ -20,9 +20,12 @@ type gaspRunStats struct {
 	failed          int
 	backingOff      int
 	precheckRefused int
+	quotaSkipped    int
 }
 
 func (s *gaspRunStats) notePrecheckRefusal() { s.precheckRefused++ }
+
+func (s *gaspRunStats) noteQuotaSkip() { s.quotaSkipped++ }
 
 // note counts one pair's result from runBackedOffGASPPull.
 func (s *gaspRunStats) note(skipped bool, err error) {
@@ -55,6 +58,8 @@ func recordGASPRun(logger *slog.Logger, tracker *gaspstatus.Tracker, stats *gasp
 		logger.Error(message, "error", err, "root_precheck_refused", stats.precheckRefused)
 	case stats.stalled():
 		logger.Warn("GASP sync pulled nothing: every pair that was due failed or is backing off", "failed", stats.failed, "backing_off", stats.backingOff, "root_precheck_refused", stats.precheckRefused)
+	case stats.quotaSkipped > 0:
+		logger.Info("GASP sync run left quota-full topics unsynced", "topics", stats.quotaSkipped, "root_precheck_refused", stats.precheckRefused)
 	default:
 		if tracker != nil {
 			tracker.RecordSuccess()

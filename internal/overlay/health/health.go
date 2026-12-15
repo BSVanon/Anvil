@@ -125,11 +125,13 @@ func (r *Registry) SetDeclaredReindexSuggested(topics []string) {
 // TopicQuota is one declared topic's stored size against its quota. Counted is
 // false when the node holds no counter for the topic.
 type TopicQuota struct {
-	Topic      string `json:"topic"`
-	Counted    bool   `json:"counted"`
-	Outputs    uint64 `json:"outputs"`
-	Bytes      uint64 `json:"bytes"`
-	QuotaBytes int64  `json:"quota_bytes"`
+	Topic               string `json:"topic"`
+	Counted             bool   `json:"counted"`
+	Outputs             uint64 `json:"outputs"`
+	Bytes               uint64 `json:"bytes"`
+	QuotaBytes          int64  `json:"quota_bytes"`
+	IndexQuotaRefusals  uint64 `json:"index_quota_refusals"`
+	StoredBytesRefusals uint64 `json:"stored_bytes_refusals"`
 }
 
 // OverQuota reports whether the topic's stored bytes are at or over its quota.
@@ -156,13 +158,15 @@ func (q TopicQuota) UsedPercent() int {
 // percentage remains derived from the authoritative bytes and quota values.
 func (q TopicQuota) MarshalJSON() ([]byte, error) {
 	return json.Marshal(struct {
-		Topic       string `json:"topic"`
-		Counted     bool   `json:"counted"`
-		Outputs     uint64 `json:"outputs"`
-		Bytes       uint64 `json:"bytes"`
-		QuotaBytes  int64  `json:"quota_bytes"`
-		UsedPercent int    `json:"used_percent"`
-	}{q.Topic, q.Counted, q.Outputs, q.Bytes, q.QuotaBytes, q.UsedPercent()})
+		Topic               string `json:"topic"`
+		Counted             bool   `json:"counted"`
+		Outputs             uint64 `json:"outputs"`
+		Bytes               uint64 `json:"bytes"`
+		QuotaBytes          int64  `json:"quota_bytes"`
+		UsedPercent         int    `json:"used_percent"`
+		IndexQuotaRefusals  uint64 `json:"index_quota_refusals"`
+		StoredBytesRefusals uint64 `json:"stored_bytes_refusals"`
+	}{q.Topic, q.Counted, q.Outputs, q.Bytes, q.QuotaBytes, q.UsedPercent(), q.IndexQuotaRefusals, q.StoredBytesRefusals})
 }
 
 // SetDeclaredQuotaSource installs the live reader of every declared topic's

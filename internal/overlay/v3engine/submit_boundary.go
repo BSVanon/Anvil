@@ -35,7 +35,12 @@ func Submit(ctx context.Context, eng *engine.Engine, tagged overlay.TaggedBEEF, 
 	if err != nil {
 		return nil, err
 	}
-	defer func() { err = errors.Join(err, coord.finish(attemptCtx)) }()
+	defer func() {
+		if errors.Is(err, ErrDeclaredStorageFull) {
+			coord.recordStoredBytesRefusal(err, tagged.Topics)
+		}
+		err = errors.Join(err, coord.finish(attemptCtx))
+	}()
 	return eng.Submit(attemptCtx, tagged, mode, onSteakReady)
 }
 
@@ -45,7 +50,12 @@ func SubmitParsedBeef(ctx context.Context, eng *engine.Engine, beef *transaction
 	if err != nil {
 		return nil, err
 	}
-	defer func() { err = errors.Join(err, coord.finish(attemptCtx)) }()
+	defer func() {
+		if errors.Is(err, ErrDeclaredStorageFull) {
+			coord.recordStoredBytesRefusal(err, topics)
+		}
+		err = errors.Join(err, coord.finish(attemptCtx))
+	}()
 	return eng.SubmitParsedBeef(attemptCtx, beef, txid, topics, atomicBeef, offChainValues, mode, onSteakReady)
 }
 

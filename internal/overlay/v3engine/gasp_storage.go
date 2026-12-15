@@ -100,6 +100,11 @@ func (s submitFinallyGASPStorage) FinalizeGraph(ctx context.Context, graphID *tr
 	if err != nil {
 		return err
 	}
-	defer func() { err = errors.Join(err, coord.finish(attemptCtx)) }()
+	defer func() {
+		if errors.Is(err, ErrDeclaredStorageFull) {
+			coord.recordStoredBytesRefusal(err, []string{s.topic})
+		}
+		err = errors.Join(err, coord.finish(attemptCtx))
+	}()
 	return s.inner.FinalizeGraph(attemptCtx, graphID)
 }

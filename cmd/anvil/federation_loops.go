@@ -276,6 +276,7 @@ func wireV3FederationMint(
 	}
 	gaspLimits := gaspGraphLimits{nodes: cfg.Overlay.GASPMaxGraphNodes, bytes: cfg.Overlay.GASPMaxGraphBytes}
 	ctx = withGASPPeerRequestLimiter(ctx, newGASPPeerRequestLimiter(cfg.Overlay.GASPPeerRequestsPerSec))
+	ctx = withGASPTopicQuotaGate(ctx, newGASPTopicQuotaGate(anvilStore, cfg.Overlay.TopicMaxBytes))
 	if closedNetwork {
 		if nodeWallet == nil {
 			logger.Error("named-peer GASP sync requires the node identity wallet")

@@ -172,3 +172,59 @@ func TestSubmitPastStoredBytesQuotaIsRefusedAndStoresNothing(t *testing.T) {
 		t.Fatalf("size changed across the refusal: %+v -> %+v", before, after)
 	}
 }
+
+func TestGASPStoredBytesRefusalIsCounted(t *testing.T) {
+	large, small := submitQuotaTxs(t)
+	probe := newStallingEngineQuota(t, nil, 0)
+	if err := submitQuotaTx(t, probe.eng, large); err != nil {
+		t.Fatal(err)
+	}
+	size, counted, err := probe.store.TopicStoredSize(commitDeclaredTopic)
+	if err != nil || !counted || size.Bytes == 0 {
+		t.Fatalf("probe size=%+v counted=%t err=%v", size, counted, err)
+	}
+	se := newStallingEngineQuota(t, nil, int64(size.Bytes))
+	if err := submitQuotaTx(t, se.eng, large); err != nil {
+		t.Fatal(err)
+	}
+	smallBEEF := encodeFixtureBEEF(t, small, true)
+	parsed, _, txid, err := transaction.ParseBeef(smallBEEF)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manager, ok := se.eng.GetTopicManager(commitDeclaredTopic)
+	if !ok {
+		t.Fatal("declared manager is not registered")
+	}
+	for name, ctx := range map[string]context.Context{
+		"anchor dry run": withDryRun(t.Context()),
+		"needed inputs":  t.Context(),
+	} {
+		if _, err := manager.IdentifyAdmissibleOutputs(ctx, parsed, txid, nil); !errors.Is(err, ErrDeclaredStorageFull) {
+			t.Fatalf("%s admission error=%v", name, err)
+		}
+	}
+	if got := se.declaredService.StoredBytesRefusals(); got != 0 {
+		t.Fatalf("dry-run admission checks counted %d stored-bytes refusals", got)
+	}
+	storage := submitFinallyGASPStorage{
+		inner: submittingGASPStorage{eng: se.eng, tagged: overlay.TaggedBEEF{
+			Beef: smallBEEF, Topics: []string{commitDeclaredTopic},
+		}},
+		eng: se.eng, topic: commitDeclaredTopic, proofs: newGraphProofHeights(), graphs: newGraphRecords(),
+	}
+	if err := storage.FinalizeGraph(t.Context(), nil); !errors.Is(err, ErrDeclaredStorageFull) {
+		t.Fatalf("GASP finalization error=%v", err)
+	}
+	if got := se.declaredService.StoredBytesRefusals(); got != 1 {
+		t.Fatalf("GASP stored-bytes refusals=%d, want 1", got)
+	}
+	live, _, err := se.store.TopicStoredSize(commitDeclaredTopic)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rebuilt, err := se.store.RebuildTopicSize(t.Context(), commitDeclaredTopic)
+	if err != nil || rebuilt != live {
+		t.Fatalf("live size %+v, rebuilt %+v, err %v", live, rebuilt, err)
+	}
+}

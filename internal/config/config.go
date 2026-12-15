@@ -113,9 +113,9 @@ type OverlayConfig struct {
 	// BuiltinTopics selects the canonical built-ins this node hosts.  The
 	// declaration loader still reserves all five names, including omitted ones.
 	BuiltinTopics []string `toml:"builtin_topics"`
-	// TopicMaxBytes caps one declared topic twice: its declared lookup index,
-	// and its stored outputs plus their BEEF. Past the stored-bytes cap, new
-	// admissions to that topic are refused and nothing is deleted.
+	// TopicMaxBytes separately caps a declared topic's lookup index and stored
+	// output bytes; the latter count stored output scripts and their transaction
+	// BEEF, not per-record index overhead.
 	TopicMaxBytes int64 `toml:"topic_max_bytes"`
 	// TopicQuotaWarnPercent is the stored-bytes usage percentage at which a
 	// declared topic becomes an operator warning. It takes effect on restart.

@@ -149,6 +149,26 @@ func syncNamedPeersOnce(ctx context.Context, eng *engine.Engine, peers []string,
 func syncNamedPeersRun(ctx context.Context, eng *engine.Engine, peers []string, authClient, plainClient util.HTTPClient, logger *slog.Logger, tracker *gaspstatus.Tracker, backoff *peerhygiene.SyncBackoff, stats *gaspRunStats) error {
 	var firstErr error
 	for topic := range eng.ListTopicManagers() {
+		if err := ctx.Err(); err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			return firstErr
+		}
+		if gate := gaspTopicQuotaGateFrom(ctx); gate != nil {
+			skip, err := gate.skip(topic, logger)
+			if err != nil {
+				logger.Warn("GASP topic quota check failed", "topic", topic, "error", err)
+				if firstErr == nil {
+					firstErr = err
+				}
+				continue
+			}
+			if skip {
+				stats.noteQuotaSkip()
+				continue
+			}
+		}
 		concurrency := eng.SyncConfiguration[topic].Concurrency
 		logger.Info("GASP sync topic", "topic", topic, "peers", len(peers))
 		for _, peer := range peers {

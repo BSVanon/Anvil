@@ -59,6 +59,23 @@ func (c *intentCoordinator) owns(token declaredlookup.IntentToken) bool {
 	return ok
 }
 
+func (c *intentCoordinator) recordStoredBytesRefusal(err error, fallbackTopics []string) {
+	var full *declaredStorageFullError
+	if errors.As(err, &full) {
+		if service := c.services[full.topic]; service != nil {
+			service.RecordStoredBytesRefusal()
+		}
+		return
+	}
+	// A caller-supplied manager can return the public sentinel directly. A
+	// single submitted topic is still unambiguous; a multi-topic refusal is not.
+	if len(fallbackTopics) == 1 {
+		if service := c.services[fallbackTopics[0]]; service != nil {
+			service.RecordStoredBytesRefusal()
+		}
+	}
+}
+
 // finish reconciles exactly the context's token and always retires its live
 // registration. A panic in the canonical call still runs this from defer; the
 // caller then re-panics naturally.

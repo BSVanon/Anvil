@@ -14,8 +14,8 @@ func TestAdminDoctorWarnsWhenDeclaredTopicReachesQuotaThreshold(t *testing.T) {
 	registry := health.New()
 	quotas := []health.TopicQuota{
 		{Topic: "tm_alpha", Counted: true, Bytes: 79, QuotaBytes: 100},
-		{Topic: "tm_beta", Counted: true, Bytes: 80, QuotaBytes: 100},
-		{Topic: "tm_zeta", Counted: true, Bytes: 100, QuotaBytes: 100},
+		{Topic: "tm_beta", Counted: true, Bytes: 80, QuotaBytes: 100, IndexQuotaRefusals: 2, StoredBytesRefusals: 3},
+		{Topic: "tm_zeta", Counted: true, Bytes: 100, QuotaBytes: 100, IndexQuotaRefusals: 4, StoredBytesRefusals: 5},
 	}
 	registry.SetDeclaredQuotaSource(func() []health.TopicQuota { return quotas })
 	srv := NewServer(ServerConfig{Admin: AdminConfig{
@@ -34,9 +34,12 @@ func TestAdminDoctorWarnsWhenDeclaredTopicReachesQuotaThreshold(t *testing.T) {
 		if results[i].ID != "overlay.declared_quota" || results[i].Status != doctor.StatusWarn || results[i].Fields["topic"] != want.topic || results[i].Fields["used_percent"] != want.percent || !strings.Contains(results[i].Summary, want.summary) {
 			t.Fatalf("result %d=%#v", i, results[i])
 		}
+		if results[i].Fields["index_quota_refusals"] != uint64(2+i*2) || results[i].Fields["stored_bytes_refusals"] != uint64(3+i*2) {
+			t.Fatalf("result %d refusal counters=%#v", i, results[i].Fields)
+		}
 	}
 	encoded, err := json.Marshal(srv.adminTopics().Storage)
-	if err != nil || !strings.Contains(string(encoded), `"used_percent":80`) {
+	if err != nil || !strings.Contains(string(encoded), `"used_percent":80`) || !strings.Contains(string(encoded), `"stored_bytes_refusals":3`) {
 		t.Fatalf("admin topic storage=%s err=%v", encoded, err)
 	}
 	quotas = quotas[:1]

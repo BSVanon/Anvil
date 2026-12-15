@@ -15,6 +15,8 @@ import (
 	"testing"
 
 	"github.com/BSVanon/Anvil/internal/headers"
+	"github.com/BSVanon/Anvil/internal/overlay/declared"
+	declaredlookup "github.com/BSVanon/Anvil/internal/overlay/declared/lookup"
 	"github.com/BSVanon/Anvil/internal/overlay/overlaytest"
 	anvilstorage "github.com/BSVanon/Anvil/internal/overlay/storage"
 	"github.com/BSVanon/Anvil/internal/overlay/topics"
@@ -150,12 +152,13 @@ func (s *stallingStorage) InsertAppliedTransaction(ctx context.Context, tx *over
 // real anvilstorage.Storage. store and the two databases let a test read the
 // state a submit left without going through the engine.
 type stallingEngine struct {
-	eng         *engine.Engine
-	stall       *stallingStorage
-	store       *anvilstorage.Storage
-	storageDB   *leveldb.DB
-	lookupDB    *leveldb.DB
-	declaredDir string
+	eng             *engine.Engine
+	stall           *stallingStorage
+	store           *anvilstorage.Storage
+	storageDB       *leveldb.DB
+	lookupDB        *leveldb.DB
+	declaredDir     string
+	declaredService *declaredlookup.LookupService
 }
 
 // newStallingEngine wires the engine as newTestEngine does, with a
@@ -198,20 +201,24 @@ func newStallingEngineQuota(t *testing.T, broadcaster transaction.Broadcaster, q
 
 	store := anvilstorage.New(storageDB)
 	stall := &stallingStorage{Storage: store}
+	var declaredService *declaredlookup.LookupService
 	eng, err := New(&Config{
-		Storage:         store,
-		HeadersStore:    hdrStore,
-		LookupDB:        lookupDB,
-		HostingURL:      "https://anvil.test",
-		DeclaredDir:     declaredDir,
-		TopicMaxBytes:   quota,
+		Storage:       store,
+		HeadersStore:  hdrStore,
+		LookupDB:      lookupDB,
+		HostingURL:    "https://anvil.test",
+		DeclaredDir:   declaredDir,
+		TopicMaxBytes: quota,
+		OnDeclaredLoad: func(_ []declared.Loaded, _ []declared.Refused, services map[string]*declaredlookup.LookupService, _ map[string]bool) {
+			declaredService = services[commitDeclaredService]
+		},
 		Broadcaster:     broadcaster,
 		storageOverride: stall,
 	})
 	if err != nil {
 		t.Fatalf("v3engine.New: %v", err)
 	}
-	return &stallingEngine{eng: eng, stall: stall, store: store, storageDB: storageDB, lookupDB: lookupDB, declaredDir: declaredDir}
+	return &stallingEngine{eng: eng, stall: stall, store: store, storageDB: storageDB, lookupDB: lookupDB, declaredDir: declaredDir, declaredService: declaredService}
 }
 
 // commitTopics are the two topics the spend is submitted to, committed by the

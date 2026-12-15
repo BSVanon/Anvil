@@ -128,9 +128,9 @@ upgrade discovery run. The others apply after restart.
 | `api.endpoint_prices`, `api.explorer_origin`, `api.nonce_pool_size`, `api.payment_satoshis` | existing defaults | restart | Existing API route policy settings. |
 | `api.require_mempool`, `api.x402_mint_burst`, `api.x402_mints_per_minute`, `api.x402_proof_scheme` | legacy | restart | Accepted for backward compatibility. |
 
-`overlay.topic_max_bytes` bounds each declared topic twice: its lookup index,
-and its stored outputs plus their BEEF. A topic's stored bytes count one BEEF
-per transaction, split across that transaction's outputs in the topic. At or
+`overlay.topic_max_bytes` bounds each declared topic twice: its lookup index
+and its stored-output bytes. The stored-bytes side counts stored output scripts
+and their transaction BEEF, not per-record index overhead. At or
 over the cap, new admissions to the topic are refused; nothing is deleted, and
 `anvil doctor` warns. Submits that race the check can each overshoot the cap by
 one transaction, because no lock is held on the admission path. `GET

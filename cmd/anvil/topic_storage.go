@@ -31,10 +31,12 @@ func topicStorageSuffix(storage []interface{}, manager string) string {
 		if name, _ := item["topic"].(string); name != manager {
 			continue
 		}
+		indexRefusals, _ := item["index_quota_refusals"].(float64)
+		storedRefusals, _ := item["stored_bytes_refusals"].(float64)
 		if counted, _ := item["counted"].(bool); !counted {
-			return " storage=not-counted"
+			return fmt.Sprintf(" storage=not-counted index_quota_refusals=%.0f stored_bytes_refusals=%.0f", indexRefusals, storedRefusals)
 		}
-		return fmt.Sprintf(" outputs=%.0f bytes=%.0f quota=%.0f", item["outputs"], item["bytes"], item["quota_bytes"])
+		return fmt.Sprintf(" outputs=%.0f bytes=%.0f quota=%.0f index_quota_refusals=%.0f stored_bytes_refusals=%.0f", item["outputs"], item["bytes"], item["quota_bytes"], indexRefusals, storedRefusals)
 	}
 	return ""
 }

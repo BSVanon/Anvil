@@ -74,7 +74,7 @@ func TestTopicSizeKeptOnWritesEqualsRebuild(t *testing.T) {
 		t.Fatalf("outputs after inserts = %d, want 14", got.Outputs)
 	}
 	// Removal paths: deletes, a spend (the record stays, so the count stays),
-	// and an update of the stored BEEF (the charge was fixed at write time).
+	// and an update of the stored BEEF (which recharges the remaining output).
 	for _, vout := range []uint32{0, 1} {
 		if err := s.DeleteOutput(ctxBg(), &transaction.Outpoint{Txid: *txs[0].TxID(), Index: vout}, topicA); err != nil {
 			t.Fatal(err)

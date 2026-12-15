@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"github.com/bsv-blockchain/go-sdk/chainhash"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 	"github.com/syndtr/goleveldb/leveldb"
+	"github.com/syndtr/goleveldb/leveldb/util"
 )
 
 // InsertOutputs atomically writes each first-seen output, its ordinary
@@ -165,7 +167,30 @@ func (s *Storage) DeleteOutput(ctx context.Context, outpoint *transaction.Outpoi
 	}
 	batch := new(leveldb.Batch)
 	batch.Delete(outputKey(topic, outpoint))
-	batch.Delete(txidIndexKey(&outpoint.Txid, topic, outpoint.Index))
+	deletedIndex := txidIndexKey(&outpoint.Txid, topic, outpoint.Index)
+	batch.Delete(deletedIndex)
+	iter := s.db.NewIterator(util.BytesPrefix(txidIndexPrefix(&outpoint.Txid)), nil)
+	otherReference := false
+	for iter.Next() {
+		if !bytes.Equal(iter.Key(), deletedIndex) {
+			otherReference = true
+			break
+		}
+	}
+	iterErr := iter.Error()
+	iter.Release()
+	if iterErr != nil {
+		return fmt.Errorf("storage: scan transaction references: %w", iterErr)
+	}
+	if !otherReference {
+		// This reference check covers stored outputs only. It does not follow
+		// AncillaryTxids through LoadAncillaryBeef; no Anvil topic manager sets
+		// ancillary references today.
+		batch.Delete(beefKey(&outpoint.Txid))
+		batch.Delete(txConsumedKey(&outpoint.Txid))
+		batch.Delete(ancillaryKey(&outpoint.Txid))
+		// Keep gnsz3: child transactions' BEEFs can share this node metadata.
+	}
 	if !rec.Spent {
 		batch.Delete(topicIndexKey(topic, rec.Score, outpoint))
 	}

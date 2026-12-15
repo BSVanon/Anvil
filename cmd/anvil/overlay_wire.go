@@ -173,10 +173,12 @@ func (rt *nodeRuntime) wireOverlay() {
 		}
 		health.Default.SetDeclaredQuotaSource(func() []health.TopicQuota {
 			managers := make([]string, 0, len(declaredLoaded))
+			services := make(map[string]*declaredlookup.LookupService, len(declaredLoaded))
 			for _, item := range declaredLoaded {
 				managers = append(managers, item.Decl.Manager)
+				services[item.Decl.Manager] = declaredServices[item.Decl.Service]
 			}
-			return v3engine.DeclaredTopicQuotas(anvilStore, managers, cfg.Overlay.TopicMaxBytes)
+			return v3engine.DeclaredTopicQuotasWithRefusals(anvilStore, managers, cfg.Overlay.TopicMaxBytes, services)
 		})
 		v3Handlers = v3engine.NewHandlers(v3Eng)
 		v3Handlers.Logger = logger

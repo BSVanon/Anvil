@@ -53,6 +53,20 @@ func syncStandardPeersRun(ctx context.Context, eng *engine.Engine, client util.H
 		if err := ctx.Err(); err != nil {
 			return err
 		}
+		if gate := gaspTopicQuotaGateFrom(ctx); gate != nil {
+			skip, err := gate.skip(topic, logger)
+			if err != nil {
+				logger.Warn("GASP topic quota check failed", "topic", topic, "error", err)
+				if discoveryErr == nil {
+					discoveryErr = err
+				}
+				continue
+			}
+			if skip {
+				stats.noteQuotaSkip()
+				continue
+			}
+		}
 		peers := cfg.Peers
 		if cfg.Type == engine.SyncConfigurationSHIP {
 			discovered, err := discoverSHIPSyncPeers(ctx, eng, topic)

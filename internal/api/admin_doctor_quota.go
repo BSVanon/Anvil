@@ -17,7 +17,11 @@ func (s *Server) adminDoctorDeclaredQuotaResults() []doctor.Result {
 	}
 	var results []doctor.Result
 	for _, quota := range quotas {
-		fields := map[string]any{"topic": quota.Topic, "used_percent": quota.UsedPercent()}
+		fields := map[string]any{
+			"topic": quota.Topic, "used_percent": quota.UsedPercent(),
+			"index_quota_refusals":  quota.IndexQuotaRefusals,
+			"stored_bytes_refusals": quota.StoredBytesRefusals,
+		}
 		switch {
 		case quota.QuotaBytes <= 0:
 		case !quota.Counted:

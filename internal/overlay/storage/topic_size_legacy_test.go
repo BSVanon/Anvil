@@ -99,20 +99,29 @@ func TestTopicSizeLegacyRecordsShareOneBeefAndDeleteStaysConsistent(t *testing.T
 	}
 }
 
-func TestTopicSizeLegacyRecordsSurviveUpdateTransactionBEEF(t *testing.T) {
+func TestTopicSizeLegacyRecordsRechargeOnUpdateTransactionBEEF(t *testing.T) {
 	s, _ := newStore(t)
+	mustRebuild(t, s, topicA)
 	beef, tx := sizedBeef(t, 21, 4)
 	if err := s.InsertOutputs(ctxBg(), topicA, tx.TxID(), []uint32{0, 1, 2, 3}, nil, beef, nil); err != nil {
 		t.Fatal(err)
 	}
 	stripCharges(t, s, topicA, tx)
-	before := mustRebuild(t, s, topicA)
+	before := mustTopicSize(t, s, topicA)
 	smaller, _ := sizedBeef(t, 21, 1)
+	smallerBytes, err := storableBeefBytes(smaller)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := s.UpdateTransactionBEEF(ctxBg(), tx.TxID(), smaller); err != nil {
 		t.Fatal(err)
 	}
-	if after := mustTopicSize(t, s, topicA); after != before {
-		t.Fatalf("a BEEF update changed the size: %+v -> %+v", before, after)
+	after := mustTopicSize(t, s, topicA)
+	if after.Outputs != before.Outputs || after.Bytes != uint64(len(smallerBytes)) || after.Bytes >= before.Bytes {
+		t.Fatalf("BEEF shrink did not recharge: %+v -> %+v, BEEF=%d", before, after, len(smallerBytes))
+	}
+	if rebuilt := mustRebuild(t, s, topicA); rebuilt != after {
+		t.Fatalf("rebuild %+v != live %+v", rebuilt, after)
 	}
 	if err := s.DeleteOutput(ctxBg(), &transaction.Outpoint{Txid: *tx.TxID(), Index: 0}, topicA); err != nil {
 		t.Fatal(err)

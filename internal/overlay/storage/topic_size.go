@@ -155,6 +155,9 @@ const rebuildWritebackBatch = 1024
 func (s *Storage) RebuildTopicSize(ctx context.Context, topic string) (TopicSize, error) {
 	s.insertMu.Lock()
 	defer s.insertMu.Unlock()
+	s.topicSizeTrustMu.Lock()
+	defer s.topicSizeTrustMu.Unlock()
+	delete(s.rebuiltTopicSizes, topic)
 	var size TopicSize
 	iter := s.db.NewIterator(util.BytesPrefix([]byte(prefixOutput+topic+":")), nil)
 	defer iter.Release()
@@ -232,7 +235,28 @@ func (s *Storage) RebuildTopicSize(ctx context.Context, topic string) (TopicSize
 	if err := flush(); err != nil {
 		return TopicSize{}, err
 	}
+	s.rebuiltTopicSizes[topic] = true
 	return size, nil
+}
+
+// TopicSizeRebuilt reports whether this process completed a successful recount
+// for topic. A persisted counter alone is not trusted after a failed boot
+// rebuild because it may describe an earlier on-disk state.
+func (s *Storage) TopicSizeRebuilt(topic string) bool {
+	s.topicSizeTrustMu.RLock()
+	defer s.topicSizeTrustMu.RUnlock()
+	return s.rebuiltTopicSizes[topic]
+}
+
+// RebuiltTopicStoredSize reads a counter only when the successful recount that
+// established its trust cannot be interleaved with this read.
+func (s *Storage) RebuiltTopicStoredSize(topic string) (TopicSize, bool, error) {
+	s.topicSizeTrustMu.RLock()
+	defer s.topicSizeTrustMu.RUnlock()
+	if !s.rebuiltTopicSizes[topic] {
+		return TopicSize{}, false, nil
+	}
+	return s.TopicStoredSize(topic)
 }
 
 type legacyCharge struct {

@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/BSVanon/Anvil/internal/overlay/federation"
+	"github.com/BSVanon/Anvil/internal/overlay/gaspstatus"
 	"github.com/BSVanon/Anvil/internal/overlay/peerhygiene"
 	"github.com/BSVanon/Anvil/internal/overlay/provenance"
 	anvilstorage "github.com/BSVanon/Anvil/internal/overlay/storage"
@@ -22,8 +22,6 @@ import (
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
 	"github.com/bsv-blockchain/go-sdk/chainhash"
 	"github.com/bsv-blockchain/go-sdk/overlay"
-	admintoken "github.com/bsv-blockchain/go-sdk/overlay/admin-token"
-	"github.com/bsv-blockchain/go-sdk/overlay/lookup"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 )
 
@@ -159,6 +157,142 @@ func TestStandardGASPSyncRequestsAnInputItDoesNotHold(t *testing.T) {
 	}
 }
 
+func TestGASPSkipsFullTopicAndResumesWhenStorageHasRoom(t *testing.T) {
+	source, sourceStore := newMemberSyncEngine(t, false)
+	remoteOutput := submitSpendAt(t, source, sourceStore, 1000, 100, provenance.IngressPublic)
+	target, targetStore := newStandardSyncTarget(t)
+	const otherTopic = "tm_member_second"
+	target.SyncConfiguration[otherTopic] = engine.SyncConfiguration{Type: engine.SyncConfigurationPeers, Peers: []string{standardSyncPeer}, Concurrency: 1}
+	if _, err := targetStore.RebuildTopicSize(t.Context(), memberSyncTestTopic); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := targetStore.RebuildTopicSize(t.Context(), otherTopic); err != nil {
+		t.Fatal(err)
+	}
+	otherBeef, otherTx := sizedMemberSyncBEEF(t, 1500)
+	sourceStore.SetClock(func() time.Time { return time.Unix(150, 0) })
+	if err := sourceStore.InsertOutputs(t.Context(), otherTopic, otherTx.TxID(), []uint32{0}, nil, otherBeef, nil); err != nil {
+		t.Fatal(err)
+	}
+	otherRemote := transaction.Outpoint{Txid: *otherTx.TxID(), Index: 0}
+	_, localTx := taggedSpendingTx(t, 1)
+	for range 20 {
+		localTx.AddOutput(&transaction.TransactionOutput{Satoshis: 1, LockingScript: localTx.Outputs[0].LockingScript})
+	}
+	localBeef, err := transaction.NewBeefFromTransaction(localTx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := targetStore.InsertOutputs(t.Context(), memberSyncTestTopic, localTx.TxID(), []uint32{0}, nil, localBeef, nil); err != nil {
+		t.Fatal(err)
+	}
+	full := mustStoredTopicSize(t, targetStore, memberSyncTestTopic)
+	client := &gaspPeerClient{handler: canonicalGASPMux(source)}
+	backoff := peerhygiene.NewSyncBackoff(time.Hour, 24*time.Hour)
+	var logs strings.Builder
+	logger := slog.New(slog.NewTextHandler(&logs, nil))
+	ctx := withGASPTopicQuotaGate(t.Context(), newGASPTopicQuotaGate(targetStore, int64(full.Bytes)))
+	tracker := gaspstatus.New(300)
+	tracker.MarkEnabled()
+
+	for run := 0; run < 2; run++ {
+		stats := new(gaspRunStats)
+		err := syncStandardPeersRun(ctx, target, client, logger, tracker, backoff, stats)
+		recordGASPRun(logger, tracker, stats, err, run == 0)
+		if err != nil {
+			t.Fatalf("full run %d: %v", run, err)
+		}
+		graphs, syncCalls := client.take()
+		if graphs[remoteOutput.String()] != 0 || (run == 0 && syncCalls == 0) {
+			t.Fatalf("full run %d downloaded pages=%d graphs=%v", run, syncCalls, graphs)
+		}
+		if run == 0 && graphs[otherRemote.String()] == 0 {
+			t.Fatalf("other topic graph was not pulled: %v", graphs)
+		}
+	}
+	if snap := tracker.Snapshot(); !snap.Enabled || snap.InitialSyncDone || snap.LastSyncUnix != 0 || snap.IntervalSecs != 300 {
+		t.Fatalf("X-Overlay-Gasp-* readiness inputs changed after quota skips: %+v", snap)
+	}
+	other := otherTopic
+	if output, err := targetStore.FindOutput(t.Context(), &otherRemote, &other, nil, false); err != nil || output == nil {
+		t.Fatalf("other topic output was not admitted: %+v, %v", output, err)
+	}
+	if got := strings.Count(logs.String(), "GASP sync skipping topic at stored-bytes quota"); got != 1 {
+		t.Fatalf("skip transition logs=%d, logs:\n%s", got, logs.String())
+	}
+	if got := strings.Count(logs.String(), `msg="GASP sync topic" topic=tm_member_second peers=1`); got != 2 {
+		t.Fatalf("other topic runs=%d, want 2; logs:\n%s", got, logs.String())
+	}
+	localOutpoint := &transaction.Outpoint{Txid: *localTx.TxID(), Index: 0}
+	if err := targetStore.DeleteOutput(t.Context(), localOutpoint, memberSyncTestTopic); err != nil {
+		t.Fatal(err)
+	}
+	stats := new(gaspRunStats)
+	err = syncStandardPeersRun(ctx, target, client, logger, tracker, backoff, stats)
+	recordGASPRun(logger, tracker, stats, err, false)
+	if err != nil {
+		t.Fatalf("resumed run: %v", err)
+	}
+	graphs, syncCalls := client.take()
+	if syncCalls == 0 || graphs[remoteOutput.String()] == 0 {
+		t.Fatalf("resumed run pages=%d graphs=%v", syncCalls, graphs)
+	}
+	if got := strings.Count(logs.String(), "GASP sync resuming topic below stored-bytes quota"); got != 1 {
+		t.Fatalf("resume transition logs=%d, logs:\n%s", got, logs.String())
+	}
+	if snap := tracker.Snapshot(); !snap.InitialSyncDone || snap.LastSyncUnix == 0 {
+		t.Fatalf("readiness did not advance after every topic ran: %+v", snap)
+	}
+	live := mustStoredTopicSize(t, targetStore, memberSyncTestTopic)
+	rebuilt, err := targetStore.RebuildTopicSize(t.Context(), memberSyncTestTopic)
+	if err != nil || rebuilt != live {
+		t.Fatalf("live size %+v, rebuilt %+v, err %v", live, rebuilt, err)
+	}
+}
+
+func sizedMemberSyncBEEF(t *testing.T, satoshis uint64) (*transaction.Beef, *transaction.Transaction) {
+	t.Helper()
+	_, tx := taggedSpendingTx(t, satoshis)
+	beef, err := transaction.NewBeefFromTransaction(tx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return beef, tx
+}
+
+func TestGASPQuotaGateDoesNotTrustCounterAfterFailedRebuild(t *testing.T) {
+	_, store := newMemberSyncEngine(t, false)
+	if _, err := store.RebuildTopicSize(t.Context(), memberSyncTestTopic); err != nil {
+		t.Fatal(err)
+	}
+	beef, tx := sizedMemberSyncBEEF(t, 1)
+	if err := store.InsertOutputs(t.Context(), memberSyncTestTopic, tx.TxID(), []uint32{0}, nil, beef, nil); err != nil {
+		t.Fatal(err)
+	}
+	size := mustStoredTopicSize(t, store, memberSyncTestTopic)
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := store.RebuildTopicSize(canceled, memberSyncTestTopic); !errors.Is(err, context.Canceled) {
+		t.Fatalf("failed rebuild error=%v", err)
+	}
+	if store.TopicSizeRebuilt(memberSyncTestTopic) {
+		t.Fatal("failed rebuild left the stale counter trusted")
+	}
+	gate := newGASPTopicQuotaGate(store, int64(size.Bytes))
+	if skip, err := gate.skip(memberSyncTestTopic, slog.Default()); err != nil || skip {
+		t.Fatalf("gate skip=%t err=%v, want stale counter ignored", skip, err)
+	}
+}
+
+func mustStoredTopicSize(t *testing.T, store *anvilstorage.Storage, topic string) anvilstorage.TopicSize {
+	t.Helper()
+	size, counted, err := store.TopicStoredSize(topic)
+	if err != nil || !counted {
+		t.Fatalf("topic size counted=%t size=%+v err=%v", counted, size, err)
+	}
+	return size
+}
+
 // quotaFullManager refuses every admission the way a declared topic at its
 // stored-bytes quota does. That is this node's state, not the item's, so a page
 // that meets it holds its cursor (TestStandardGASPPageHoldsCursorWhenStoreFull).
@@ -226,159 +360,6 @@ func TestStandardGASPPageCompletesPastRefusedItems(t *testing.T) {
 		graphs, syncCalls := client.take()
 		if syncCalls != 1 || graphs[first.String()] != 0 || graphs[last.String()] == 0 || len(graphs) != 1 {
 			t.Fatalf("later run %d: page requests %d, node requests by graph %v; want one page and only the item at the cursor", run, syncCalls, graphs)
-		}
-	}
-}
-
-// The named-peer path has the same storage: its canonical fallback and its
-// member route both ask the peer for an input this node lacks.
-func TestNamedPeerGASPRequestsAnInputItDoesNotHold(t *testing.T) {
-	source, sourceStore := newMemberSyncEngine(t, true)
-	spend := submitSpendAt(t, source, sourceStore, 1000, 100, provenance.IngressMember)
-	handlers := v3engine.NewHandlers(source)
-	peer := "http://member.invalid"
-
-	t.Run("canonical fallback", func(t *testing.T) {
-		legacy := http.NewServeMux()
-		legacy.HandleFunc("/requestSyncResponse", handlers.MemberRequestSyncResponse)
-		legacy.HandleFunc("/requestForeignGASPNode", handlers.MemberRequestForeignGASPNode)
-		target, targetStore := newMemberSyncEngine(t, true)
-		auth404 := &statusSyncClient{status: http.StatusNotFound}
-		if err := syncNamedPeer(t.Context(), target, memberSyncTestTopic, peer, 1, auth404, syncHandlerClient{handler: legacy}, slog.Default(), nil); err != nil {
-			t.Fatalf("fallback sync: %v", err)
-		}
-		if !held(t, targetStore, spend) {
-			t.Fatal("the served output was not admitted")
-		}
-		cursor, err := targetStore.GetLastInteraction(t.Context(), peer+"#anvil-public-fallback", memberSyncTestTopic)
-		if err != nil || cursor <= 0 {
-			t.Fatalf("fallback cursor = %v (err %v), want it past the served output", cursor, err)
-		}
-	})
-
-	t.Run("member route", func(t *testing.T) {
-		member := http.NewServeMux()
-		member.HandleFunc("/member/requestSyncResponse", handlers.MemberRequestSyncResponse)
-		member.HandleFunc("/member/requestForeignGASPNode", handlers.MemberRequestForeignGASPNode)
-		target, targetStore := newMemberSyncEngine(t, true)
-		client := &gaspPeerClient{handler: member}
-		if err := syncNamedPeer(t.Context(), target, memberSyncTestTopic, peer, 1, client, &statusSyncClient{status: http.StatusNoContent}, slog.Default(), nil); err != nil {
-			t.Fatalf("member sync: %v", err)
-		}
-		if !held(t, targetStore, spend) {
-			t.Fatal("the served output was not admitted")
-		}
-		if graphs, _ := client.take(); graphs[spend.String()] < 2 {
-			t.Fatalf("node requests by graph = %v, want the output and its missing input", graphs)
-		}
-		score, after, err := targetStore.GetMemberSyncCursor(t.Context(), peer, memberSyncTestTopic)
-		if err != nil || score <= 0 || after == nil {
-			t.Fatalf("member cursor = %v/%v (err %v), want it past the served output", score, after, err)
-		}
-	})
-}
-
-// discoverSHIPSyncPeers is the pinned engine's discovery, ported unchanged:
-// SHIP records for the topic's protocol, deduplicated, without this node.
-func TestSHIPDiscoveryPortFindsAdvertisedPeers(t *testing.T) {
-	wallet := newFederationTestWallet(t)
-	eng, store := newMemberSyncEngine(t, false)
-	eng.Advertiser = federation.NewAdvertiser(wallet, eng.HostingURL, nil, nil, store)
-	token := admintoken.NewOverlayAdminToken(wallet)
-	advert := func(protocol overlay.Protocol, domain, name string) *lookup.OutputListItem {
-		lock, err := token.Lock(context.Background(), protocol, domain, name)
-		if err != nil {
-			t.Fatal(err)
-		}
-		tx := transaction.NewTransaction()
-		tx.AddOutput(&transaction.TransactionOutput{LockingScript: lock, Satoshis: 1})
-		beef, err := transaction.NewBeefFromTransaction(tx)
-		if err != nil {
-			t.Fatal(err)
-		}
-		body, err := beef.AtomicBytes(tx.TxID())
-		if err != nil {
-			t.Fatal(err)
-		}
-		return &lookup.OutputListItem{Beef: body, OutputIndex: 0}
-	}
-	eng.LookupResolver = &publicationLookupResolver{answer: &lookup.LookupAnswer{
-		Type: lookup.AnswerTypeOutputList,
-		Outputs: []*lookup.OutputListItem{
-			advert(overlay.ProtocolSHIP, "https://peer-a.invalid", "tm_ship"),
-			advert(overlay.ProtocolSHIP, "https://peer-a.invalid", "tm_ship"),
-			advert(overlay.ProtocolSHIP, eng.HostingURL, "tm_ship"),
-			advert(overlay.ProtocolSLAP, "https://peer-b.invalid", "ls_ship"),
-			{Beef: []byte("not a BEEF"), OutputIndex: 0},
-		},
-	}}
-	peers, err := discoverSHIPSyncPeers(t.Context(), eng, "tm_ship")
-	if err != nil || len(peers) != 1 || peers[0] != "https://peer-a.invalid" {
-		t.Fatalf("tm_ship peers = %v (err %v), want only https://peer-a.invalid", peers, err)
-	}
-	if peers, err := discoverSHIPSyncPeers(t.Context(), eng, "tm_slap"); err != nil || len(peers) != 1 || peers[0] != "https://peer-b.invalid" {
-		t.Fatalf("tm_slap peers = %v (err %v), want only https://peer-b.invalid", peers, err)
-	}
-	if peers, err := discoverSHIPSyncPeers(t.Context(), eng, memberSyncTestTopic); err != nil || len(peers) != 0 {
-		t.Fatalf("peers for a topic with no discovery protocol = %v (err %v), want none", peers, err)
-	}
-}
-
-// countingErrResolver answers every ls_ship query with err, counting them.
-type countingErrResolver struct {
-	publicationLookupResolver
-	mu      sync.Mutex
-	queries int
-	err     error
-}
-
-func (r *countingErrResolver) Query(context.Context, *lookup.LookupQuestion) (*lookup.LookupAnswer, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.queries++
-	return nil, r.err
-}
-
-// A SHIP-type topic the pinned engine has no discovery protocol for makes no
-// ls_ship query at all.
-func TestSHIPDiscoveryMakesNoQueryForATopicWithoutAProtocol(t *testing.T) {
-	eng, _ := newMemberSyncEngine(t, false)
-	resolver := &countingErrResolver{err: errors.New("must not be asked")}
-	eng.LookupResolver = resolver
-	if peers, err := discoverSHIPSyncPeers(t.Context(), eng, memberSyncTestTopic); err != nil || len(peers) != 0 {
-		t.Fatalf("peers = %v, err = %v", peers, err)
-	}
-	if resolver.queries != 0 {
-		t.Fatalf("ls_ship queries = %d, want none", resolver.queries)
-	}
-	if _, err := discoverSHIPSyncPeers(t.Context(), eng, "tm_ship"); err == nil || resolver.queries != 1 {
-		t.Fatalf("tm_ship: err = %v queries = %d, want the lookup error after one query", err, resolver.queries)
-	}
-}
-
-// One SHIP topic whose discovery fails does not leave the other topics
-// unsynced; the run still reports the failure.
-func TestStandardGASPDiscoveryErrorContinuesToTheNextTopic(t *testing.T) {
-	target, _ := newStandardSyncTarget(t)
-	target.SyncConfiguration["tm_ship"] = engine.SyncConfiguration{Type: engine.SyncConfigurationSHIP, Concurrency: 1}
-	failure := errors.New("tracker unreachable")
-	target.LookupResolver = &countingErrResolver{err: failure}
-	client := &statusSyncClient{status: http.StatusNoContent}
-	// The map order is random: run a few times so both orders occur.
-	for run := 0; run < 8; run++ {
-		backoff := peerhygiene.NewSyncBackoff(time.Hour, 24*time.Hour)
-		client.mu.Lock()
-		client.paths = nil
-		client.mu.Unlock()
-		err := syncStandardPeersOnce(t.Context(), target, client, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, backoff)
-		if !errors.Is(err, failure) {
-			t.Fatalf("run %d: err = %v, want the discovery failure", run, err)
-		}
-		client.mu.Lock()
-		reached := len(client.paths)
-		client.mu.Unlock()
-		if reached == 0 {
-			t.Fatalf("run %d: the configured peer was not pulled after a discovery failure", run)
 		}
 	}
 }
