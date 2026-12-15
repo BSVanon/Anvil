@@ -28,21 +28,31 @@ func TestRestoreDeadlineFallsBackWithoutBlockedGenerationRead(t *testing.T) {
 		path: path, policy: "test-policy", source: source, restarting: true,
 		mutations: mutations.Load, inFlight: inFlight.Load,
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Millisecond)
+	// Cancel explicitly once the read is blocked, so scheduler delay on a
+	// loaded -race run can't fail a correct restore; the guards only catch a
+	// hang. TestStartReconcileRestoreContextHasBudget covers the production
+	// deadline itself.
+	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	started := time.Now()
-	r.configurePersistence(ctx, p)
-	if elapsed := time.Since(started); elapsed > 250*time.Millisecond {
-		t.Fatalf("deadline-bound restore took %s", elapsed)
-	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		r.configurePersistence(ctx, p)
+	}()
 	select {
 	case <-entered:
-	default:
+	case <-time.After(10 * time.Second):
 		t.Fatal("restore never started the generation read")
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("restore did not return after its context ended")
 	}
 	select {
 	case <-returned:
-	case <-time.After(100 * time.Millisecond):
+	default:
 		t.Fatal("generation source remained blocked after restore returned")
 	}
 	if p.loaded || r.Snapshot().Settled || !r.Snapshot().RecheckingAfterRestart {

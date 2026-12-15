@@ -29,6 +29,7 @@ var errorBodyAllowlist = map[string]string{
 	"wallet/create_action_handler.go:handleCreateAction":                                   "POST /wallet/create-action is wrapped with requireAuth in NodeWallet.RegisterRoutes",
 	"wallet/send_handlers.go:handleSignAction":                                             "POST /wallet/sign-action is wrapped with requireAuth in NodeWallet.RegisterRoutes",
 	"wallet/send_response.go:writeActionError":                                             "wallet action errors are written only by operator-authenticated wallet handlers; no public route calls this helper",
+	"wallet/reconcile_persist_runtime.go:readPersistenceGeneration":                        "the generation read error stays in the reconciler's internal read result, which only decides restore or invalidation and is logged; no route or snapshot serializes it",
 	"api/brc121.go:startBRC121":                                                            "setup detail is shown only in the operator-authenticated BRC-121 stats view; no public route serializes it",
 	"api/brc121_verify.go:verifyProofs":                                                    "cause and detail stay on the refusal for logs; public responses use its fixed PublicMessage",
 	"api/private_home_reconcile.go:ReconcilePrivateHomeAdmissions":                         "startup reconciliation errors are returned to the daemon logger; no public route serializes them",
