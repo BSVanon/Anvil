@@ -286,7 +286,7 @@ func (m *Manager) onTopics(senderPK string, raw json.RawMessage) error {
 	m.mu.Lock()
 	m.interests[senderPK] = tp.Prefixes
 	m.mu.Unlock()
-	m.setPeerUnlisted(senderPK, tp.Unlisted)
+	m.setPeerPrivacyAnnouncement(senderPK, tp.Unlisted, tp.Census)
 	m.logger.Debug("peer interests updated", "peer", truncate(senderPK), "prefixes", tp.Prefixes)
 	return nil
 }

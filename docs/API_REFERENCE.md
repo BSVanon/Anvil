@@ -1859,6 +1859,18 @@ self node's topics are sorted by name; heartbeat topics keep their heartbeat
 order. When a node's topics are capped, its optional `topics_total` gives the
 number before that cap.
 
+On an open, listed node, `private_count` is the uncapped number of distinct
+daily anonymous tags from its live unlisted peers and accepted listed-node
+heartbeats, while `private_nodes` contains up to 500 `{tag, linked}` entries
+sorted by tag. At most 128 valid tags are accepted from each heartbeat, and
+each `linked` list contains at most 32 sorted listed identities.
+An unlisted node is counted anonymously; a listed node, closed or open, is
+counted by name and sends no tag. `linked` is the set of listed identities that
+reported a connection to that tag. A stable peer set can let observers follow
+the same hidden node across daily tag rotations, revealing its continued
+existence and listed-node peer set, but never its identity, name, address,
+version, height or topics. Closed or unlisted serving nodes omit both fields.
+
 A node's `url` comes from its signed heartbeat `api_url` when it has a valid one
 (same rule as above, plus a public host: an IP literal, a numeric last label
 such as `127.1`, a single-label name such as `localhost`, or a name under

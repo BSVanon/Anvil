@@ -93,6 +93,7 @@ type HeartbeatPayload struct {
 	UpstreamStatus *UpstreamStatus `json:"upstream_status,omitempty"`
 	MeshURL        string          `json:"mesh_url,omitempty"`
 	APIURL         string          `json:"api_url,omitempty"`
+	PrivatePeers   []string        `json:"private_peers,omitempty"`
 	Timestamp      int64           `json:"ts"`
 }
 
@@ -115,6 +116,7 @@ type HeartbeatSources struct {
 	UpstreamFn       func() *UpstreamStatus // optional
 	MeshURLFn        func() string          // optional, verified/configured mesh address
 	APIURLFn         func() string          // optional, checked https API base url; "" omits it
+	PrivatePeersFn   func() []string        // optional, anonymous tags for live hidden peers
 }
 
 // RunHeartbeat publishes a mesh:heartbeat envelope every interval.
@@ -176,6 +178,10 @@ func (p *Publisher) publishHeartbeat(ttl int, sources HeartbeatSources) {
 	if sources.APIURLFn != nil {
 		apiURL = sources.APIURLFn()
 	}
+	var privatePeers []string
+	if sources.PrivatePeersFn != nil {
+		privatePeers = sources.PrivatePeersFn()
+	}
 
 	hb := HeartbeatPayload{
 		Node:           p.nodeName,
@@ -187,6 +193,7 @@ func (p *Publisher) publishHeartbeat(ttl int, sources HeartbeatSources) {
 		UpstreamStatus: upstream,
 		MeshURL:        meshURL,
 		APIURL:         apiURL,
+		PrivatePeers:   privatePeers,
 		Timestamp:      time.Now().Unix(),
 	}
 	data, _ := json.Marshal(hb)

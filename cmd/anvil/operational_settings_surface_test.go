@@ -225,6 +225,7 @@ var excludedOperationalSettings = map[string]string{
 	"mesh.classes.rate_per_sec":           "mesh class rate policy is outside this brick",
 	"mesh.classes.rate_burst":             "mesh class burst policy is outside this brick",
 	"mesh.unlisted":                       "mesh discovery policy is outside this brick",
+	"mesh.private_census":                 "anonymous node census is outside this brick",
 	"mesh.peer_exchange":                  "mesh exchange switch is outside this brick",
 	"mesh.advertise_url":                  "mesh advertisement endpoint is outside this brick",
 	"mesh.max_exchange_peers":             "mesh exchange capacity is outside this brick",

@@ -213,6 +213,8 @@ type Manager struct {
 	// disableDuplicateConvergence emulates a peer predating capability
 	// negotiation in real-transport compatibility coverage.
 	disableDuplicateConvergence bool
+
+	census censusState
 }
 
 // OverlayDirectory is the interface for SHIP registration storage.
@@ -303,8 +305,10 @@ type ManagerConfig struct {
 	MaxPeers int
 	// Classes are receive-only peer groups. Unlisted suppresses public mesh
 	// discovery while retaining explicit member connectivity.
-	Classes  []PeerClass
-	Unlisted bool
+	Classes       []PeerClass
+	Unlisted      bool
+	PrivateCensus bool
+	censusNow     func() time.Time
 }
 
 // NewManager creates a gossip manager backed by go-sdk auth.Peer.
@@ -346,6 +350,7 @@ func NewManager(cfg ManagerConfig) *Manager {
 		txMempool:          cfg.TxMempool,
 		onTxCallback:       cfg.OnTx,
 		duplicateSafePeers: make(map[string]struct{}),
+		census:             newCensusState(cfg.PrivateCensus, cfg.censusNow),
 		backupHomePeers:    make(map[string]struct{}),
 		homeOwed:           make(map[string]map[string]time.Time),
 		homeHeldUntil:      make(map[string]time.Time),
@@ -380,6 +385,7 @@ func NewManager(cfg ManagerConfig) *Manager {
 		}
 		m.localPubkeys[pk] = struct{}{}
 	}
+	m.startCensusRotation()
 	return m
 }
 

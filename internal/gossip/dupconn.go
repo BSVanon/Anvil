@@ -209,6 +209,7 @@ func (m *Manager) cleanupIdentityLocked(identity string) {
 		if m.disableDuplicateConvergence {
 			delete(m.interests, identity)
 			delete(m.duplicateSafePeers, identity)
+			delete(m.census.peerTags, identity)
 			return
 		}
 		for key, peer := range m.peers {
@@ -224,6 +225,7 @@ func (m *Manager) cleanupIdentityLocked(identity string) {
 	if m.peers[identity] == nil {
 		delete(m.interests, identity)
 		delete(m.duplicateSafePeers, identity)
+		delete(m.census.peerTags, identity)
 	}
 }
 

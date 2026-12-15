@@ -37,12 +37,15 @@ func (m *Manager) peerUnlisted(identity string) bool {
 
 func (m *Manager) setPeerUnlisted(identity string, unlisted bool) {
 	identity = normalizeIdentity(identity)
+	wasRetained := m.knownUnlistedIdentity(identity)
 	if unlisted {
 		m.presenceMu.Lock()
 		defer m.presenceMu.Unlock()
 	}
 	m.mu.Lock()
+	becameUnlisted := unlisted && !wasRetained
 	if peer := m.peers[identity]; peer != nil {
+		becameUnlisted = !peer.unlisted && unlisted
 		peer.unlisted = unlisted
 	}
 	m.mu.Unlock()
@@ -50,7 +53,7 @@ func (m *Manager) setPeerUnlisted(identity string, unlisted bool) {
 	// excluded. A concurrent presence operation therefore completes while the
 	// identity is still listed, or observes the bit and refuses the record.
 	m.updateKnownUnlisted(identity, unlisted, m.unlistedTime())
-	if unlisted {
+	if becameUnlisted {
 		m.purgeUnlistedPresence(identity)
 	}
 }

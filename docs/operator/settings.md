@@ -85,6 +85,7 @@ upgrade discovery run. The others apply after restart.
 | `monitor.ping_interval` | `10m` | restart | Heartbeat interval, at least 1 minute. A heartbeat requires a recent successful header sync, matching source tip, healthy overlay, clear outbound limits, and sufficient free data-dir space. |
 | `monitor.disk_floor_bytes` | `1073741824` (1 GiB) | restart | Minimum free bytes in the data directory required for a healthy heartbeat. |
 | `mesh.unlisted` | `false` | restart | Keeps this node out of public mesh-discovery views. |
+| `mesh.private_census` | `true` | restart | Lets an unlisted node, whether its mesh is open or closed, contribute a daily anonymous tag to the public mesh census. An unlisted node is counted anonymously; a listed node, closed or open, is counted by name and sends no tag. The tag reveals continued existence and the listed-node peer set, so a stable peer set can let observers follow the same hidden node across daily rotations; it never reveals the hidden node's identity, name, address, version, height or topics. Set `false` to opt out. |
 | `[[mesh.classes]].name` | no default; required | restart | Unique, non-empty class name. |
 | `[[mesh.classes]].peers` | no default; required | restart | One or more compressed public keys, optionally followed by an `@wss://` dial URL. A peer cannot also be in `mesh.allowed_peers` or another class. |
 | `[[mesh.classes]].receive_topics` | no default; required | restart | One or more non-empty topics accepted from this class. |

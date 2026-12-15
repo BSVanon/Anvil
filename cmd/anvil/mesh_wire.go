@@ -75,6 +75,7 @@ func (rt *nodeRuntime) wireMesh() {
 			AllowedPeers:     cfg.Mesh.AllowedPeers,
 			Classes:          peerClasses,
 			Unlisted:         cfg.Mesh.Unlisted,
+			PrivateCensus:    cfg.Mesh.PrivateCensus,
 			LocalPubkeys:     localPKs,
 			ConnectionLog:    connLog,
 			IdentityKey:      identityPrivKey,
@@ -206,6 +207,7 @@ func (rt *nodeRuntime) wireMesh() {
 				UpstreamFn:       upstreamFn,
 				MeshURLFn:        meshURLFn,
 				APIURLFn:         apiURL.Fn(),
+				PrivatePeersFn:   gossipMgr.PrivateCensusPeers,
 			})
 
 			log.Printf("feeds: heartbeat (60s) publisher started")

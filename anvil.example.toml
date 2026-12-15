@@ -57,6 +57,7 @@ min_sats = 0                       # proof-of-funds amount published on /status 
 
 [mesh]
 unlisted = false                    # true: keep this node out of public peer lists
+private_census = true               # hidden nodes contribute a rotating anonymous mesh tag
 seeds = [
   # "wss://peer1.example.com:8333",
 ]

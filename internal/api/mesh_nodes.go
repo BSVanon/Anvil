@@ -53,6 +53,7 @@ type MeshEvidence struct {
 func (s *Server) handleMeshNodes(w http.ResponseWriter, r *http.Request) {
 	now := time.Now()
 	peerView := s.publicationPolicy.PublicPeerView()
+	privateCensus := newMeshPrivateCensus(s, peerView.PublishTopology)
 
 	// Keyed by identity pubkey
 	type builder struct {
@@ -145,16 +146,18 @@ func (s *Server) handleMeshNodes(w http.ResponseWriter, r *http.Request) {
 				}
 
 				var hb struct {
-					Node    string   `json:"node"`
-					Version string   `json:"version"`
-					Height  uint32   `json:"height"`
-					Peers   int      `json:"peers"`
-					Topics  []string `json:"topics"`
-					APIURL  string   `json:"api_url"`
+					Node         string   `json:"node"`
+					Version      string   `json:"version"`
+					Height       uint32   `json:"height"`
+					Peers        int      `json:"peers"`
+					Topics       []string `json:"topics"`
+					APIURL       string   `json:"api_url"`
+					PrivatePeers []string `json:"private_peers"`
 				}
 				if err := json.Unmarshal([]byte(env.Payload), &hb); err != nil {
 					continue
 				}
+				privateCensus.addHeartbeat(env.Pubkey, hb.PrivatePeers)
 
 				b, ok := nodes[env.Pubkey]
 				if !ok {
@@ -258,6 +261,7 @@ func (s *Server) handleMeshNodes(w http.ResponseWriter, r *http.Request) {
 		response["total"] = 0
 		response["truncated"] = false
 	}
+	privateCensus.addResponse(response)
 	writeJSON(w, http.StatusOK, response)
 }
 

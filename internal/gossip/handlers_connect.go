@@ -42,8 +42,7 @@ func (m *Manager) requestCatchUp(peer *auth.Peer, identity string) {
 
 // announceInterests sends our topic declarations and connection capabilities.
 func (m *Manager) announceInterests(peer *auth.Peer, identity string) error {
-	topics := m.interestAnnouncement(identity)
-	if err := m.sendControl(peer, nil, interestControl(topics)); err != nil {
+	if err := m.sendInterestAnnouncement(peer, identity); err != nil {
 		return err
 	}
 	if m.allowNonEnvelopePeerSend(identity, sendHomeRecord, envelope.EgressPublicOK) {
@@ -52,12 +51,19 @@ func (m *Manager) announceInterests(peer *auth.Peer, identity string) error {
 	return nil
 }
 
+// sendInterestAnnouncement sends only the interest control frame. It is used
+// for daily census rotation so connect-time private-home work is not restarted.
+func (m *Manager) sendInterestAnnouncement(peer *auth.Peer, identity string) error {
+	return m.sendControl(peer, nil, interestControl(m.interestAnnouncement(identity)))
+}
+
 func (m *Manager) interestAnnouncement(identity string) TopicsPayload {
 	prefixes := m.localInterests
 	if m.isClassPeer(identity) {
 		prefixes = m.classes.receiveTopics(identity)
 	}
 	topics := TopicsPayload{Prefixes: prefixes, Unlisted: m.unlisted}
+	topics.Census = m.currentCensusTag()
 	if !m.disableDuplicateConvergence {
 		topics.Capabilities = []string{exactRemovalCapability}
 	}

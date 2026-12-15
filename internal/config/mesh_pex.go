@@ -11,8 +11,9 @@ type MeshConfig struct {
 	Seeds []string `toml:"seeds"` // WebSocket endpoints of seed peers
 	// Classes admit named receive-only peers with per-class topic and rate
 	// policy. Unlisted keeps this node out of public mesh discovery views.
-	Classes  []MeshClassConfig `toml:"classes"`
-	Unlisted bool              `toml:"unlisted"`
+	Classes       []MeshClassConfig `toml:"classes"`
+	Unlisted      bool              `toml:"unlisted"`
+	PrivateCensus bool              `toml:"private_census"`
 	// PeerExchange advertises and dials authenticated heartbeat peer records.
 	PeerExchange     bool   `toml:"peer_exchange"`
 	AdvertiseURL     string `toml:"advertise_url"`
@@ -67,7 +68,7 @@ type DeprecatedMeshConfig struct {
 }
 
 func defaultMeshConfig() MeshConfig {
-	return MeshConfig{PeerExchange: true, MaxExchangePeers: 8, MaxPeers: 64, BondCacheTTL: "1h", BondRequestTimeout: "10s"}
+	return MeshConfig{PrivateCensus: true, PeerExchange: true, MaxExchangePeers: 8, MaxPeers: 64, BondCacheTTL: "1h", BondRequestTimeout: "10s"}
 }
 
 func finalizeMeshConfig(mesh *MeshConfig, deprecated DeprecatedMeshConfig) error {

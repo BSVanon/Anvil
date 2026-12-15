@@ -183,11 +183,13 @@ func (m *Manager) Stop() {
 			peers = append(peers, peer)
 		}
 		m.peers = make(map[string]*MeshPeer)
+		m.census.peerTags = make(map[string]string)
 		m.mu.Unlock()
 		for _, peer := range peers {
 			m.closeDetachedPeer(peer, "shutdown", 0)
 		}
 		m.homeWorkerWG.Wait()
+		m.census.wg.Wait()
 	})
 }
 

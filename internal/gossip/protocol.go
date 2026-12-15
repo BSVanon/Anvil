@@ -93,6 +93,7 @@ type TopicsPayload struct {
 	Prefixes     []string `json:"prefixes"`
 	Capabilities []string `json:"capabilities,omitempty"`
 	Unlisted     bool     `json:"unlisted,omitempty"`
+	Census       string   `json:"census,omitempty"`
 }
 
 // DataRequestPayload requests cached envelopes for a topic.
