@@ -322,6 +322,41 @@ Disabling `peer_exchange` stops learned advertising and dialing, while private
 home synchronization still runs on configured seeds and admitted inbound
 connections. See [Messaging privacy](operator/messaging-privacy.md).
 
+### Counting a closed network in the public mesh
+
+A closed network (for example a set of gateways that peer only with each
+other) can add its nodes to the public mesh count without opening up. Each node
+keeps its closed members, joins the public mesh as an unlisted node through one
+peer class, and sends an anonymous daily census tag. The public sees only
+`private_count` and `private_nodes` (a tag that changes daily, plus the public
+nodes it links to). It never sees the node's identity, name, address, version,
+height or topics. Because the link set stays the same, observers can tell that
+the same hidden node is still there from day to day.
+
+Every node in the closed network must run v3.9.7 or later before any of them
+gets the class. Older nodes relay protected data under their old rules.
+
+```sh
+sudo anvil config set mesh.unlisted=true
+sudo anvil config set mesh.private_census=true     # the default; false opts out of the count
+sudo anvil config set mesh.peer_exchange=false
+sudo anvil config set 'mesh.classes=[{name="public-mesh", peers=["<public node key>@wss://<public host>/mesh"], receive_topics=["anvil:catalog"], send_topics=["anvil:catalog"], exposure="public"}]'
+```
+
+Restart the node afterwards. `mesh.classes` takes TOML inline tables. Through
+`PATCH /admin/settings`, send it as a JSON array of objects. To count without
+sharing any data, leave out `send_topics` and `exposure`.
+
+`exposure` must be `"public"`. A private class may receive data that arrived
+from the closed members, and a public node passes on whatever it receives. With
+a public class, only envelopes this node accepted directly (for example through
+its own `POST /data`) can cross. Copies that arrived from the closed members
+cannot cross. Heartbeats are not sent unless `send_topics` covers them. Class
+peers never receive SHIP records, messages, home records or ACME traffic.
+
+The public node's operator can see each connected node's identity key and IP
+address in their own operator views (`anvil info`, `GET /admin/node`).
+
 ## Overlay discovery
 
 Nodes self-register on the `anvil:mainnet` overlay topic at startup. When two nodes connect via gossip, they exchange SHIP registrations — so every node learns about every other node in the mesh.
