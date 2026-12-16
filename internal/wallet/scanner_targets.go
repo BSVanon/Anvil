@@ -4,9 +4,9 @@ import (
 	"context"
 	"encoding/hex"
 	"fmt"
-	"github.com/BSVanon/Anvil/internal/nodeaction"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/nodeaction"
 	"github.com/bsv-blockchain/go-sdk/script"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 	"github.com/bsv-blockchain/go-sdk/transaction/template/p2pkh"
@@ -14,11 +14,12 @@ import (
 )
 
 type scanTarget struct {
-	payment  *PaymentScript
-	pending  map[string]PaymentScript
-	identity bool
-	bondHeld *uint64
-	bondSats uint64
+	payment     *PaymentScript
+	pending     map[string]PaymentScript
+	identity    bool
+	bondHeld    *uint64
+	bondSats    uint64
+	checkLegacy bool
 }
 
 func (t scanTarget) paymentRecord(utxo wocUTXO) (PaymentScript, bool) {
@@ -64,7 +65,7 @@ func (s *Scanner) scanAll(ctx context.Context) (*ScanResult, error) {
 		return nil, err
 	}
 	result, err := s.scanAddress(ctx, identity.AddressString, scanTarget{
-		identity: true, pending: pending, bondHeld: &bondHeld, bondSats: s.bondSats,
+		identity: true, pending: pending, bondHeld: &bondHeld, bondSats: s.bondSats, checkLegacy: true,
 	})
 	if err != nil {
 		return nil, err
@@ -93,12 +94,27 @@ func (s *Scanner) scanAll(ctx context.Context) (*ScanResult, error) {
 		}
 		mergeScanResults(result, part)
 	}
+	invoices, err := s.invoiceTargets()
+	if err != nil {
+		return nil, err
+	}
+	for _, invoice := range invoices {
+		if seen[invoice.address] {
+			continue
+		}
+		seen[invoice.address] = true
+		part, err := s.scanAddress(ctx, invoice.address, scanTarget{payment: &invoice.payment})
+		if err != nil {
+			return nil, err
+		}
+		mergeScanResults(result, part)
+	}
 	return result, nil
 }
 
 // ScanAddress retains the operator's explicit scan surface. Scanning the
-// identity address uses the full pot policy; another address is imported as
-// ordinary operator funding because it has no issued derivation record.
+// identity address uses the full pot policy; an invoice address has its own
+// signing instructions.
 func (s *Scanner) ScanAddress(ctx context.Context, address string) (*ScanResult, error) {
 	identity, err := script.NewAddressFromPublicKey(s.identityKey.PubKey(), true)
 	if err != nil {
@@ -107,7 +123,16 @@ func (s *Scanner) ScanAddress(ctx context.Context, address string) (*ScanResult,
 	if address == identity.AddressString {
 		return s.scanAll(ctx)
 	}
-	return s.scanAddress(ctx, address, scanTarget{})
+	invoices, err := s.invoiceTargets()
+	if err != nil {
+		return nil, err
+	}
+	for _, invoice := range invoices {
+		if invoice.address == address {
+			return s.scanAddress(ctx, address, scanTarget{payment: &invoice.payment, checkLegacy: true})
+		}
+	}
+	return s.scanAddress(ctx, address, scanTarget{checkLegacy: true})
 }
 
 func mergeScanResults(total, part *ScanResult) {

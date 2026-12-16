@@ -70,7 +70,9 @@ var legacyDoctorRegistrations = buildLegacyDoctorRegistry(map[string][]legacyOut
 	"doctorWalletReport": {
 		r("pass", "wallet.responding", "wallet.outputs"),
 		r("pass", "wallet.balance"), r("pass", "wallet.balance"), r("warn", "wallet.balance"),
-		r("warn", "wallet.funding"), r("pass", "wallet.funding"),
+		r("warn", "wallet.funding"),
+		r("warn", "wallet.funding"), r("warn", "wallet.funding"), r("warn", "wallet.funding"), r("warn", "wallet.funding"),
+		r("pass", "wallet.funding"),
 		r("warn", "wallet.responding"), r("pass", "wallet.responding"), r("pass", "wallet.responding"),
 		r("warn", "wallet.responding"), r("warn", "wallet.responding"), r("warn", "wallet.responding"),
 		r("pass", "wallet.responding"), r("pass", "wallet.responding"),

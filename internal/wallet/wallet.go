@@ -32,13 +32,14 @@ var invoiceSyncWrite = &opt.WriteOptions{Sync: true}
 
 // Invoice is the stored state for a created invoice, keyed by ID.
 type Invoice struct {
-	ID           string `json:"id"`
-	Address      string `json:"address"`
-	PublicKey    string `json:"public_key"`
-	Description  string `json:"description"`
-	Counterparty string `json:"counterparty"`
-	Protocol     string `json:"protocol"`
-	KeyID        string `json:"key_id"`
+	DerivationVersion int    `json:"derivation_version,omitempty"`
+	ID                string `json:"id"`
+	Address           string `json:"address"`
+	PublicKey         string `json:"public_key"`
+	Description       string `json:"description"`
+	Counterparty      string `json:"counterparty"`
+	Protocol          string `json:"protocol"`
+	KeyID             string `json:"key_id"`
 }
 
 // NodeWallet wraps go-wallet-toolbox's Wallet with Anvil's infrastructure.

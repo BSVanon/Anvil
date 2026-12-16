@@ -1,6 +1,7 @@
 package wallet
 
 import (
+	"bytes"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -8,11 +9,16 @@ import (
 	"net/http"
 	"strconv"
 
+	"github.com/BSVanon/Anvil/internal/addrcheck"
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 	"github.com/bsv-blockchain/go-sdk/script"
 	"github.com/bsv-blockchain/go-sdk/transaction/template/p2pkh"
 	sdk "github.com/bsv-blockchain/go-sdk/wallet"
 )
+
+const recipientInvoiceDerivation = 1
+
+var invoiceProtocol = sdk.Protocol{SecurityLevel: sdk.SecurityLevelEveryApp, Protocol: "invoice payment"}
 
 // handleInvoice derives a BRC-42 payment address for a counterparty.
 // POST /wallet/invoice
@@ -66,13 +72,12 @@ func (nw *NodeWallet) handleInvoice(w http.ResponseWriter, r *http.Request) {
 	invoiceID := strconv.Itoa(nw.nextID)
 	nw.invoiceMu.Unlock()
 
-	protocolID := sdk.Protocol{
-		SecurityLevel: sdk.SecurityLevelEveryApp,
-		Protocol:      "invoice payment",
-	}
+	// BRC-42, Steps for the Recipient: the child key belongs to the node.
+	forSelf := true
 	keyResult, err := nw.inner.GetPublicKey(r.Context(), sdk.GetPublicKeyArgs{
+		ForSelf: &forSelf,
 		EncryptionArgs: sdk.EncryptionArgs{
-			ProtocolID:   protocolID,
+			ProtocolID:   invoiceProtocol,
 			KeyID:        invoiceID,
 			Counterparty: counterparty,
 		},
@@ -91,13 +96,14 @@ func (nw *NodeWallet) handleInvoice(w http.ResponseWriter, r *http.Request) {
 
 	// Persist the invoice to LevelDB so GET /wallet/invoice/:id survives restarts
 	inv := &Invoice{
-		ID:           invoiceID,
-		Address:      addr.AddressString,
-		PublicKey:    hex.EncodeToString(keyResult.PublicKey.Compressed()),
-		Description:  req.Description,
-		Counterparty: req.Counterparty,
-		Protocol:     "invoice payment",
-		KeyID:        invoiceID,
+		DerivationVersion: recipientInvoiceDerivation,
+		ID:                invoiceID,
+		Address:           addr.AddressString,
+		PublicKey:         hex.EncodeToString(keyResult.PublicKey.Compressed()),
+		Description:       req.Description,
+		Counterparty:      req.Counterparty,
+		Protocol:          invoiceProtocol.Protocol,
+		KeyID:             invoiceID,
 	}
 	if err := nw.saveInvoice(inv); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": fmt.Sprintf("persist invoice: %v", err)})
@@ -130,56 +136,44 @@ func (nw *NodeWallet) handleGetInvoice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Query the wallet for outputs — check if any match this invoice's locking script.
-	result, err := ListAllOutputs(r.Context(), nw.inner, sdk.ListOutputsArgs{Basket: "default"}, "anvil")
-	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": fmt.Sprintf("list outputs: %v", err)})
-		return
-	}
-
-	// Build the expected locking script from the invoice's derived pubkey
-	var expectedScript []byte
-	if inv.PublicKey != "" {
-		if pkBytes, err := hex.DecodeString(inv.PublicKey); err == nil {
-			if pk, err := ec.PublicKeyFromBytes(pkBytes); err == nil {
-				if invAddr, err := script.NewAddressFromPublicKey(pk, true); err == nil {
-					if ls, err := p2pkh.Lock(invAddr); err == nil {
-						expectedScript = []byte(*ls)
-					}
-				}
-			}
-		}
-	}
-
-	paid := false
-	var paidTxID string
-	var paidAmount uint64
-	for _, out := range result.Outputs {
-		// Match by locking script (most reliable)
-		if expectedScript != nil && fmt.Sprintf("%x", out.LockingScript) == fmt.Sprintf("%x", expectedScript) {
-			paid = true
-			paidTxID = out.Outpoint.Txid.String()
-			paidAmount = out.Satoshis
-			break
-		}
-		// Fallback: match by custom instructions containing the address
-		if out.CustomInstructions == inv.Address {
-			paid = true
-			paidTxID = out.Outpoint.Txid.String()
-			paidAmount = out.Satoshis
-			break
-		}
-	}
-
 	resp := map[string]interface{}{
 		"id":          inv.ID,
 		"address":     inv.Address,
 		"description": inv.Description,
-		"paid":        paid,
+		"paid":        false,
 	}
-	if paid {
-		resp["txid"] = paidTxID
-		resp["amount"] = paidAmount
+
+	basket := EarningsBasket
+	legacy := inv.DerivationVersion != recipientInvoiceDerivation
+	if legacy {
+		basket = "default"
+		resp["legacy"] = true
+		resp["warning"] = "Funds at this legacy address are unsafe and must be moved. Do not send new payments to it."
+	}
+	lock, _ := invoiceLock(inv.Address)
+	includeCustom := true
+	err = EachOutput(r.Context(), nw.inner, sdk.ListOutputsArgs{
+		Basket: basket, Include: sdk.OutputIncludeLockingScripts, IncludeCustomInstructions: &includeCustom,
+	}, "anvil", func(out sdk.Output) bool {
+		if (lock != nil && bytes.Equal(out.LockingScript, *lock)) || (legacy && out.CustomInstructions == inv.Address) {
+			resp["paid"] = true
+			resp["txid"] = out.Outpoint.Txid.String()
+			resp["amount"] = out.Satoshis
+			return false
+		}
+		return true
+	})
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": fmt.Sprintf("list outputs: %v", err)})
+		return
 	}
 	writeJSON(w, http.StatusOK, resp)
+}
+
+func invoiceLock(address string) (*script.Script, error) {
+	addr, err := addrcheck.ParseMainnetP2PKHAddress(address)
+	if err != nil {
+		return nil, err
+	}
+	return p2pkh.Lock(addr)
 }

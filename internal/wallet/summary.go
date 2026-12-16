@@ -31,19 +31,20 @@ var summaryStatuses = []wdk.TxStatus{
 	wdk.TxStatusFailed, wdk.TxStatusAborted,
 }
 
-// WalletSummary is GET /wallet/summary: counts and sums only. It names no
-// transaction, outpoint, address or script.
+// WalletSummary reports counts and sums. Only the operator's funding-details
+// request adds legacy scanned outpoints and addresses.
 //
 // Balances are the spendable sats per basket, exact unless the basket is
 // named in Partial, where the balance is a lower bound (summaryMaxPages). While RepairActive is true the default balance
 // has not been checked against the chain.
 type WalletSummary struct {
-	Balances     map[string]uint64 `json:"balances"`
-	Partial      []string          `json:"partial,omitempty"` // baskets whose balance is a lower bound
-	Transactions map[string]int64  `json:"transactions"`
-	Reconcile    ReconcileSnapshot `json:"reconcile"`
-	RepairActive bool              `json:"repair_active"`
-	Unfundable   UnfundableBalance `json:"unfundable"`
+	Balances     map[string]uint64  `json:"balances"`
+	Partial      []string           `json:"partial,omitempty"` // baskets whose balance is a lower bound
+	Transactions map[string]int64   `json:"transactions"`
+	Reconcile    ReconcileSnapshot  `json:"reconcile"`
+	RepairActive bool               `json:"repair_active"`
+	Unfundable   UnfundableBalance  `json:"unfundable"`
+	LegacyScans  []LegacyScanDetail `json:"legacy_scans,omitempty"` // operator funding details, when requested
 }
 
 // summaryStore is the wallet storage as the summary reads it: one balance
@@ -221,6 +222,9 @@ func (nw *NodeWallet) handleSummary(w http.ResponseWriter, r *http.Request) {
 		slog.Warn("wallet summary failed", "error", err)
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "wallet summary unavailable"})
 		return
+	}
+	if r.URL.Query().Get("funding") == "details" && summary.Unfundable.Count > 0 {
+		summary.LegacyScans = nw.legacyScanDetails(r.Context())
 	}
 	writeJSON(w, http.StatusOK, summary)
 }

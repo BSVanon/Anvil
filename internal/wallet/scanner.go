@@ -65,6 +65,8 @@ type Scanner struct {
 	defaultOutputs defaultOutputStore   // storage outputs compared with the funder's index
 	pots           *potsLock            // held from the known set to the last insertion (pots_lock.go)
 	bondSats       uint64
+	legacySpends   SpendChecker
+	legacyProofs   minedSpendProofs
 
 	afterKnownSet     func()                                                                               // test hook: runs under the pots lock, between known set and insertion
 	insertInto        earningsInternalizer                                                                 // test hook: stands in for the toolbox wallet on insertion
@@ -120,6 +122,11 @@ func (s *Scanner) scanAddress(ctx context.Context, address string, target scanTa
 		Address:    address,
 		UTXOsFound: len(utxos),
 	}
+	if target.checkLegacy {
+		if err := s.reconcileLegacyScans(ctx, address, utxos, target.identity); err != nil {
+			return nil, fmt.Errorf("check legacy scanned records: %w", err)
+		}
+	}
 
 	if len(utxos) == 0 {
 		s.logger.Info("scanner: no UTXOs found", "identity", target.identity)
@@ -137,7 +144,15 @@ func (s *Scanner) scanAddress(ctx context.Context, address string, target scanTa
 
 	// Phase 1, outside the pots lock: a first look at the wallet decides which
 	// coins need network work, then their transactions and proofs are fetched.
-	preliminary, err := s.buildKnownSet(ctx)
+	knownForTarget := s.buildKnownSet
+	if !target.identity {
+		// Only the identity scan can replace a legacy basket insertion
+		// with a sweep. Other addresses keep their existing records.
+		knownForTarget = func(ctx context.Context) (map[string]bool, error) {
+			return s.readKnownSet(ctx, nil)
+		}
+	}
+	preliminary, err := knownForTarget(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("read wallet state before fetching: %w", err)
 	}
@@ -169,7 +184,7 @@ func (s *Scanner) scanAddress(ctx context.Context, address string, target scanTa
 	// its pages and the insertions (pots_lock.go).
 	s.pots.Lock()
 	defer s.pots.Unlock()
-	knownSet, err := s.buildKnownSet(ctx)
+	knownSet, err := knownForTarget(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("read wallet state before inserting: %w", err)
 	}
@@ -305,15 +320,19 @@ var spendingActionLabels = []string{sweepLabel, withdrawOriginator}
 // A read that fails leaves the set incomplete, so the scan stops: inserting a
 // coin the wallet may already hold or have spent is the error this set prevents.
 func (s *Scanner) buildKnownSet(ctx context.Context) (map[string]bool, error) {
-	known := make(map[string]bool)
 	legacy, err := legacyScannedOutpoints(ctx, s.defaultOutputs)
 	if err != nil {
 		return nil, fmt.Errorf("classify default basket funding: %w", err)
 	}
+	return s.readKnownSet(ctx, legacy)
+}
+
+func (s *Scanner) readKnownSet(ctx context.Context, sweepableLegacy map[string]bool) (map[string]bool, error) {
+	known := make(map[string]bool)
 	for _, basket := range []string{"default", EarningsBasket, BondBasket} {
 		err := EachOutput(ctx, s.inner, sdk.ListOutputsArgs{Basket: basket}, "anvil-scanner", func(out sdk.Output) bool {
 			key := fmt.Sprintf("%s:%d", out.Outpoint.Txid, out.Outpoint.Index)
-			if basket != "default" || !legacy[key] {
+			if basket != "default" || !sweepableLegacy[key] {
 				known[key] = true
 			}
 			return true
@@ -322,7 +341,7 @@ func (s *Scanner) buildKnownSet(ctx context.Context) (map[string]bool, error) {
 			return nil, fmt.Errorf("list %s basket: %w", basket, err)
 		}
 	}
-	err = EachSpentOutpoint(ctx, s.inner, s.rawTxs, spendingActionLabels, "anvil-scanner", func(outpoint transaction.Outpoint) bool {
+	err := EachSpentOutpoint(ctx, s.inner, s.rawTxs, spendingActionLabels, "anvil-scanner", func(outpoint transaction.Outpoint) bool {
 		known[fmt.Sprintf("%s:%d", outpoint.Txid, outpoint.Index)] = true
 		return true
 	})

@@ -94,6 +94,14 @@ func (s *Scanner) insert(ctx context.Context, target scanTarget, coin preparedCo
 	var err error
 	switch basket {
 	case EarningsBasket:
+		if record.Protocol == invoiceProtocol &&
+			(uint64(utxo.TxPos) >= uint64(len(coin.tx.Outputs)) ||
+				coin.tx.Outputs[utxo.TxPos].LockingScript == nil ||
+				hex.EncodeToString(*coin.tx.Outputs[utxo.TxPos].LockingScript) != record.ScriptHex) {
+			detail.Status, detail.Error = "error", "output does not pay the invoice address"
+			result.Errors++
+			return
+		}
 		err = InternalizeEarnings(ctx, s.internalizer(), coin.beef, utxo.TxPos, EarningsDerivation{
 			Protocol: record.Protocol, KeyID: record.KeyID, Counterparty: record.Counterparty,
 		}, "Scanned received payment", nil, "anvil-scanner")

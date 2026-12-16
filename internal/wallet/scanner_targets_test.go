@@ -38,6 +38,11 @@ func newScannerPaymentFixture(t *testing.T, nw *NodeWallet, lock *script.Script,
 	tx.AddInputFromTx(source, 0, nil)
 	tx.Inputs[0].UnlockingScript = &script.Script{}
 	tx.AddOutput(&transaction.TransactionOutput{Satoshis: sats, LockingScript: lock})
+	return scannerFixtureForTx(t, nw, tx)
+}
+
+func scannerFixtureForTx(t *testing.T, nw *NodeWallet, tx *transaction.Transaction) scannerPaymentFixture {
+	t.Helper()
 	height := nw.services.headerStore.Tip() + 1
 	yes, duplicate := true, true
 	path := transaction.NewMerklePath(height, [][]*transaction.PathElement{{
@@ -68,13 +73,13 @@ func newScannerPaymentFixture(t *testing.T, nw *NodeWallet, lock *script.Script,
 	if err != nil {
 		t.Fatal(err)
 	}
-	address, err := lock.Address()
+	address, err := tx.Outputs[0].LockingScript.Address()
 	if err != nil {
 		t.Fatal(err)
 	}
 	return scannerPaymentFixture{
 		address: address.AddressString, tx: tx, beef: beef,
-		utxo:  wocUTXO{TxHash: tx.TxID().String(), TxPos: 0, Value: sats, Height: int64(height)},
+		utxo:  wocUTXO{TxHash: tx.TxID().String(), TxPos: 0, Value: tx.Outputs[0].Satoshis, Height: int64(height)},
 		proof: string(proof),
 	}
 }

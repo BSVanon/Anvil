@@ -45,11 +45,6 @@ func (rt *nodeRuntime) wireWallet() {
 			nodeWallet.SetBondSats(cfg.Wallet.BondSats)
 			rt.addCleanup(nodeWallet.Close)
 			log.Printf("wallet initialized")
-			// Auto-scan: discover external UTXOs on boot, then every 30 min.
-			// Without this, funds sent from other wallets are invisible and
-			// nonce minting / x402 silently fails.
-			go nodeWallet.RunAutoScan(context.Background(), 30*time.Minute)
-
 			// Canonical BRC-88 federation. Now that the wallet
 			// exists, upgrade the v3 engine in place with the canonical
 			// Advertiser + LookupResolver + GASP SyncConfiguration.
@@ -81,6 +76,10 @@ func (rt *nodeRuntime) wireWallet() {
 		nodeWallet.SetChainEvidence(proofFetcher)
 	}
 	spends := newSpendVerification(proofStore, proofFetcher, headerStore, txFolder, providers)
+	if nodeWallet != nil {
+		nodeWallet.SetScanSpendChecker(newSpentRouteWiring(cfg.Spent, spends, logger).checker)
+		go nodeWallet.RunAutoScan(context.Background(), 30*time.Minute)
+	}
 	rt.wireWalletReconcile(nodeWallet, spends) // wallet_reconcile_wire.go
 	var verifierWallet sdkwallet.Interface
 	if nodeWallet != nil {

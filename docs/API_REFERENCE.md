@@ -1412,10 +1412,26 @@ All wallet endpoints require the `Authorization: Bearer <token>` header.
 | `/wallet/outputs` | GET | List wallet UTXOs |
 | `/wallet/send` | POST | Send BSV to an address |
 | `/wallet/invoice` | POST | Create a payment invoice |
-| `/wallet/scan` | POST | Scan for UTXOs at identity address |
+| `/wallet/invoice/{id}` | GET | Get a payment invoice and its wallet payment status |
+| `/wallet/scan` | POST | Scan wallet addresses or a specific address |
 | `/wallet/internalize` | POST | Import a BEEF transaction |
 | `/wallet/create-action` | POST | Low-level BRC-101 action creation |
 | `/wallet/sign-action` | POST | Low-level BRC-101 action signing |
+
+New invoices use the node's BRC-42 receiving key. Scanning imports their
+payments into the earnings basket, where the operator can withdraw them.
+`GET /wallet/invoice/{id}` returns `id`, `address`, `description` and `paid`.
+`paid` is true when the wallet currently lists a matching output for the
+invoice. It can become false after the earnings are withdrawn. Keep payment
+receipts separately. For a matching wallet output the response also includes
+`txid` and `amount` in satoshis.
+Invoices created with the old derivation also return `"legacy": true` and a
+`warning`. Their address is shown for historical reference. Move any funds
+at those addresses and use a new invoice for future payments.
+
+An automatic wallet scan pass stops at the first address whose UTXO listing
+fails. After a failed pass, use `POST /wallet/scan` with
+`{"address":"<invoice address>"}` to scan a specific invoice address.
 
 An action created through `/wallet/create-action` with `signAndProcess: false` is
 held unsigned until `/wallet/sign-action` signs it. Sign it within 24 hours and

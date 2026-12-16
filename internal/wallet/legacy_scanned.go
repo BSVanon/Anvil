@@ -3,7 +3,6 @@ package wallet
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 
 	"github.com/bsv-blockchain/go-wallet-toolbox/pkg/entity"
@@ -214,10 +213,22 @@ func legacyScanned(row *entity.Output, fundable bool) bool {
 }
 
 func legacyScannedOutpoints(ctx context.Context, store defaultOutputStore) (map[string]bool, error) {
+	rows, err := legacyScannedRows(ctx, store)
+	if err != nil {
+		return nil, err
+	}
 	legacy := make(map[string]bool)
+	for _, row := range rows {
+		legacy[outpointKey(*row.TxID, row.Vout)] = true
+	}
+	return legacy, nil
+}
+
+func legacyScannedRows(ctx context.Context, store defaultOutputStore) ([]*entity.Output, error) {
+	var legacy []*entity.Output
 	partial, err := eachDefaultFundability(ctx, store, int(basketPageSize), maxBasketPages, func(row *entity.Output, fundable bool) {
-		if legacyScanned(row, fundable) && row.TxID != nil {
-			legacy[fmt.Sprintf("%s:%d", *row.TxID, row.Vout)] = true
+		if legacyScanned(row, fundable) && row.SpentBy == nil && row.TxID != nil {
+			legacy = append(legacy, row)
 		}
 	})
 	if err != nil {

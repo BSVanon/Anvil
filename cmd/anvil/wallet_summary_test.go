@@ -193,6 +193,32 @@ func TestDoctorWalletStates(t *testing.T) {
 	}
 }
 
+func TestDoctorLegacyFundingDetails(t *testing.T) {
+	summary := settledSummary()
+	summary.Unfundable = anvilwallet.UnfundableBalance{Count: 4, Satoshis: 100_000}
+	summary.LegacyScans = []anvilwallet.LegacyScanDetail{
+		{Outpoint: summaryTxid + ":0", State: anvilwallet.LegacyScanIdentity},
+		{Outpoint: summaryTxid + ":1", State: anvilwallet.LegacyScanSpent},
+		{Outpoint: summaryTxid + ":2", State: anvilwallet.LegacyScanElsewhere, Address: "fixture-address"},
+		{Outpoint: summaryTxid + ":3", State: anvilwallet.LegacyScanUnknown},
+	}
+	out := captureStdout(t, func() {
+		if issues := doctorWalletReport(&config.Config{}, &summary); issues != 1 {
+			t.Fatalf("issues = %d, want 1", issues)
+		}
+	})
+	for _, want := range []string{
+		summaryTxid + ":0 is unspent at the identity address and the next wallet scan will sweep it",
+		summaryTxid + ":1 is spent on chain and the next wallet scan will remove the record",
+		summaryTxid + ":2 is unspent at fixture-address and this wallet cannot sign for it. Operator action is required",
+		"chain status for legacy scanned output " + summaryTxid + ":3 is unresolved",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("doctor output lacks %q: %s", want, out)
+		}
+	}
+}
+
 func TestWalletCLIShowsUnfundableDefaultOutputs(t *testing.T) {
 	summary := settledSummary()
 	summary.Unfundable = anvilwallet.UnfundableBalance{Count: 1, Satoshis: 895000}

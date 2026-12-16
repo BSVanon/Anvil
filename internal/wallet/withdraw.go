@@ -288,6 +288,9 @@ func (nw *NodeWallet) signEarningsInput(ctx context.Context, tx *transaction.Tra
 }
 
 func earningsCounterparty(value string) (sdk.Counterparty, error) {
+	if value == "anyone" {
+		return sdk.Counterparty{Type: sdk.CounterpartyTypeAnyone}, nil
+	}
 	if value == "self" {
 		return sdk.Counterparty{Type: sdk.CounterpartyTypeSelf}, nil
 	}

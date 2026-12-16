@@ -14,7 +14,7 @@ import (
 // basket's spendable outputs in storage, so a large wallet needs a while.
 const doctorWalletTimeout = 20 * time.Second
 
-// doctorWalletMaxBody caps the summary the doctor reads: counts only, a few KB.
+// doctorWalletMaxBody caps the summary and its bounded funding details.
 const doctorWalletMaxBody = 1 << 20
 
 // doctorRepairPassesBeforeWarn is how many completed reconciler passes a
@@ -23,7 +23,7 @@ const doctorRepairPassesBeforeWarn = 3
 
 // fetchWalletSummary reads GET /wallet/summary. It returns nil on any fault.
 func fetchWalletSummary(apiURL, token string) *anvilwallet.WalletSummary {
-	url := apiURL + "/wallet/summary"
+	url := apiURL + "/wallet/summary?funding=details"
 	req, err := http.NewRequest(http.MethodGet, url, nil)
 	if err != nil {
 		return nil
@@ -48,9 +48,7 @@ func fetchWalletSummary(apiURL, token string) *anvilwallet.WalletSummary {
 	return &summary
 }
 
-// doctorWalletChecks is the doctor's wallet section, built on the
-// count-only /wallet/summary. It makes no listing call and prints no txid,
-// outpoint, address or script. It returns the number of issues.
+// doctorWalletChecks reads the operator summary with funding diagnostics.
 func doctorWalletChecks(cfg *config.Config, apiURL, token string) int {
 	summary := fetchWalletSummary(apiURL, token)
 	if summary == nil {
@@ -91,7 +89,19 @@ func doctorWalletReport(cfg *config.Config, s *anvilwallet.WalletSummary) int {
 	}
 	doctorBondDisplay(cfg, s.Balances["bond"])
 	if s.Unfundable.Count > 0 {
-		warn("wallet.funding: %d default-basket outputs (%d sats) cannot be used for funding although storage marks them spendable; legacy scanned coins among them are recovered by the next wallet scan", s.Unfundable.Count, s.Unfundable.Satoshis)
+		warn("wallet.funding: %d default-basket outputs (%d sats) cannot be used for funding although storage marks them spendable", s.Unfundable.Count, s.Unfundable.Satoshis)
+		for _, detail := range s.LegacyScans {
+			switch detail.State {
+			case anvilwallet.LegacyScanIdentity:
+				warn("wallet.funding: %s is unspent at the identity address and the next wallet scan will sweep it", detail.Outpoint)
+			case anvilwallet.LegacyScanSpent:
+				warn("wallet.funding: %s is spent on chain and the next wallet scan will remove the record", detail.Outpoint)
+			case anvilwallet.LegacyScanElsewhere:
+				warn("wallet.funding: %s is unspent at %s and this wallet cannot sign for it. Operator action is required", detail.Outpoint, detail.Address)
+			default:
+				warn("wallet.funding: chain status for legacy scanned output %s is unresolved", detail.Outpoint)
+			}
+		}
 		issues++
 	} else {
 		pass("wallet.funding: all spendable default-basket outputs can be used for funding")
