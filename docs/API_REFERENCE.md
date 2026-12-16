@@ -1706,6 +1706,28 @@ including operator-only ones and earnings, in `GET /admin/node` under
 | `/explorer` | GET | No | Node explorer dashboard |
 | `/app/{name}` | GET | No | Redirect to registered app |
 
+`/app/{name}` and `/explorer` look at the newest 100 public `anvil:catalog`
+envelopes. Set `api.app_publishers` to keep an app name tied to one publisher.
+
+`/app/{name}` matches names case-insensitively and redirects to the newest
+listing from the configured publisher or, for an unpinned name, the sole
+publisher in that window. If an unpinned name has multiple publishers in the
+window, the route returns HTTP 409 with code `ERR_APP_NAME_AMBIGUOUS`. Its JSON
+`publishers` array has up to 16 entries, newest first, each with the compressed
+signer key in hex as `publisher` and that signer's newest `content_origin`.
+
+A publisher's newer private durable listing can replace its older public
+durable listing. Both routes treat this as a withdrawal.
+
+Pass `?publisher=<compressed-public-key-hex>` to select a publisher and get a
+302 redirect. A malformed key returns 400. A publisher with no matching
+listing or one that differs from the configured pin returns 404.
+
+`/explorer` follows the newest public listing from `api.explorer_publisher`
+for the reserved explorer catalog name. It uses `api.explorer_origin` if that
+publisher has no listing or the pin is empty. Looking up the reserved name
+through `/app/{name}` uses the same pin and requires a matching catalog listing.
+
 When the listing's content origin is a valid ORDFS site map with an
 `index.html` entry, `/app/{name}` redirects to `/content/{locator}:-1/`, so it
 opens the latest version and pages and assets keep their relative directory

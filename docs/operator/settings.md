@@ -152,7 +152,10 @@ upgrade discovery run. The others apply after restart.
 | `content_sources` | built-in provider defaults | restart | Table of per-source policies. |
 | `upgrade.discovery` | `hosted_then_chain` | now | `hosted_then_chain` uses the hosted signed release first and scans the chain only when that answer fails; `hosted` disables the fallback; `chain` scans only the chain. |
 | `upgrade.discovery_address` | compiled release-key address | now | Mainnet P2PKH address whose confirmed history carries one-satoshi release markers. Changing it changes only where discovery looks; every candidate still requires a compiled-key signature. |
-| `api.endpoint_prices`, `api.explorer_origin`, `api.nonce_pool_size`, `api.payment_satoshis` | existing defaults | restart | Existing API route policy settings. |
+| `api.endpoint_prices`, `api.nonce_pool_size`, `api.payment_satoshis` | existing defaults | restart | Existing API route policy settings. |
+| `api.explorer_origin` | empty (installer writes the release origin) | restart | Fallback outpoint for `/explorer`. Any configured value that matches a previous release default after normalization follows the current default. Set `explorer_origin = ""` to turn off the fallback. In scoped mode, the effective fallback outpoint is included in the content allowlist. |
+| `api.explorer_publisher` | release publisher key | restart | Compressed public key in hex for the explorer catalog name. Set `explorer_publisher = ""` to turn off the catalog pin and skip catalog lookup for that name. |
+| `api.app_publishers` | `[]` | restart | Pins other app names to publishers. Each entry is `<name>=<compressed public key hex>`. Names are case-insensitive and must be unique. |
 | `api.require_mempool`, `api.x402_mint_burst`, `api.x402_mints_per_minute`, `api.x402_proof_scheme` | legacy | restart | Accepted for backward compatibility. |
 
 `overlay.topic_max_bytes` bounds each declared topic twice: its lookup index

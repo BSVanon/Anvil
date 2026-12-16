@@ -77,7 +77,6 @@ func (s *Server) routes() {
 	s.registerChannelPublicRoutes()
 	s.mux.HandleFunc("GET /app/{name}", cors(s.handleAppRedirect))
 	s.mux.HandleFunc("GET /explorer", cors(func(w http.ResponseWriter, r *http.Request) {
-		r.SetPathValue("name", "Anvil Explorer")
 		s.handleAppRedirectWithFallback(w, r, s.explorerOrigin)
 	}))
 	s.mux.HandleFunc("POST /bootstrap/block/{blockHash}", s.requireAuth(s.contentServer.BootstrapBlock))

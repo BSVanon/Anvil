@@ -619,7 +619,12 @@ trust_proxy = false               # set true behind nginx/caddy
 # trust_proxy = true and trust_proxy_hops = 2.
 # trust_proxy_hops = 1
 # endpoint_prices = {}
-# explorer_origin = ""
+# The installer writes the release fallback origin. Any configured origin
+# that matches a previous release default after normalization follows the
+# current default. Scoped mode includes the fallback in the content allowlist.
+# explorer_origin = ""             # empty or omitted turns the fallback off
+# explorer_publisher = ""          # omit for the release publisher, empty turns the catalog pin off
+# app_publishers = []              # entries use "<name>=<compressed public key hex>"
 # nonce_pool_size = 100
 # payment_satoshis = 0
 # require_mempool = false
@@ -640,7 +645,6 @@ trust_proxy = false               # set true behind nginx/caddy
 payment_satoshis = 0              # x402 price per request (0 = free, experimental)
 # require_mempool = false          # removed in v3.7.0 with the X402-Proof scheme; now ignored
 # endpoint_prices = { "/broadcast" = 0 } # per-route overrides, in satoshis
-# explorer_origin = ""             # fallback origin used when the explorer catalog is empty
 # nonce_pool_size = 100            # removed in v3.7.0 with the X402-Proof scheme; now ignored
 # X402-Proof was removed in v3.7.0: no challenge coin is minted, on any
 # node. An unpaid request gets ERR_PAYMENT_REQUIRED; a request that still

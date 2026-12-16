@@ -123,6 +123,8 @@ func (rt *nodeRuntime) wireAPI() {
 		IdentityPub:          identityPubHex,
 		BondChecker:          bondCheck,
 		ExplorerOrigin:       cfg.API.ExplorerOrigin,
+		ExplorerPublisher:    cfg.API.ExplorerPublisher,
+		AppPublishers:        cfg.API.AppPublisherMap(),
 		Contact:              cfg.Node.Contact,
 		PublicURL:            storagePublicURL(cfg.Node.PublicURL),
 		IsolatedHost:         cfg.Content.IsolatedHost,

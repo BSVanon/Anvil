@@ -4,6 +4,8 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/BSVanon/Anvil/internal/config"
 )
 
 // goldenPeerA / goldenPeerB are fixed, validly-shaped (66-hex-char
@@ -21,11 +23,7 @@ var (
 	}
 )
 
-// TestRenderConfigGolden_StandardUnchanged pins renderConfig's existing
-// output byte-for-byte. renderConfig itself is untouched — the only
-// change is that cmdDeploy now calls it through deployAnyNode instead
-// of directly — so this test exists purely to make that "unchanged"
-// claim provable, not to test new behaviour.
+// TestRenderConfigGolden_StandardUnchanged pins the standard node TOML byte-for-byte.
 func TestRenderConfigGolden_StandardUnchanged(t *testing.T) {
 	got := renderConfig("a", "/var/lib/anvil", "", "golden-node", "http://8.8.8.5:9333", "/etc/anvil")
 	want := `# Anvil Node A
@@ -69,7 +67,7 @@ max_ephemeral_ttl = 3600
 max_durable_size = 65536
 
 [api]
-explorer_origin = "ce15872085966376ffe4479ecf32d88fc6be026aed0246054bf7bfaab2ea756a_0"
+explorer_origin = "` + config.DefaultExplorerOrigin + `"
 rate_limit = 100
 payment_satoshis = 0
 trust_proxy = false
@@ -82,6 +80,9 @@ max_app_price_sats = 10000
 `
 	if got != want {
 		t.Errorf("renderConfig output changed for a standard node.\ngot:\n%s\nwant:\n%s", got, want)
+	}
+	if !strings.Contains(got, "\nexplorer_origin = \"e65aaf42dfc5b8d93a037cb6be5bd9ffaef11bac3f6f775c7d0286708a4cd9e1_0\"\n") {
+		t.Error("renderConfig did not write the expected release explorer_origin")
 	}
 }
 
@@ -139,7 +140,7 @@ acme_accept_tos = true
 acme_email = "ops@example.org"
 
 [api]
-explorer_origin = "ce15872085966376ffe4479ecf32d88fc6be026aed0246054bf7bfaab2ea756a_0"
+explorer_origin = "` + config.DefaultExplorerOrigin + `"
 rate_limit = 100
 payment_satoshis = 0
 trust_proxy = false
@@ -209,7 +210,7 @@ api_host = "gateway-b.example.org"
 sites_file = "/etc/anvil/gateway-sites.conf"
 
 [api]
-explorer_origin = "ce15872085966376ffe4479ecf32d88fc6be026aed0246054bf7bfaab2ea756a_0"
+explorer_origin = "` + config.DefaultExplorerOrigin + `"
 rate_limit = 100
 payment_satoshis = 0
 trust_proxy = false

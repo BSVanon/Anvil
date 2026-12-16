@@ -32,6 +32,12 @@ func loadConfigCLI(path string) (*config.Config, error) {
 	return cfg, withRootHint(err)
 }
 
+// loadOperatorConfigCLI loads the node environment before deriving its operator token.
+func loadOperatorConfigCLI(path string) (*config.Config, error) {
+	loadEnvFile(path)
+	return loadConfigCLI(path)
+}
+
 // dataDirReadHint probes one path under the data directory the way the
 // command is about to read it. A permission error becomes the hinted error;
 // a missing path is not an error here, the command reports that itself.

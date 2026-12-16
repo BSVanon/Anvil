@@ -271,6 +271,8 @@ var excludedOperationalSettings = map[string]string{
 	"api.app_payments.topic_rule_signers": "application payment policy is outside this brick; it has its own CLI and tests",
 	"api.app_payments.max_app_price_sats": "application payment policy is outside this brick",
 	"api.explorer_origin":                 "explorer source is outside this brick",
+	"api.explorer_publisher":              "catalog publisher settings have separate surface tests",
+	"api.app_publishers":                  "catalog publisher settings have separate surface tests",
 	"api.nonce_pool_size":                 "API nonce capacity is outside this brick",
 }
 

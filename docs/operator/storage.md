@@ -29,9 +29,11 @@ every route and code see the [API reference](../API_REFERENCE.md#storage-host).
 ## Turn it on
 
 ```sh
-sudo anvil config set storage.enabled=true
 sudo anvil config set storage.max_bytes=107374182400   # 100 GiB
+sudo anvil config set storage.enabled=true
 ```
+
+Set `storage.max_bytes` first because each assignment validates the whole config, and enabling storage requires a positive capacity.
 
 The keys apply after the node restarts. Restart it the way you restart any
 other change (see [Install](install.md)).

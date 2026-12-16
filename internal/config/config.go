@@ -259,6 +259,8 @@ type APIConfig struct {
 	X402MintsPerMinute   int              `toml:"x402_mints_per_minute"`
 	AppPayments          AppPaymentConfig `toml:"app_payments"`
 	ExplorerOrigin       string           `toml:"explorer_origin"` // fallback content_origin for /explorer (survives catalog expiry)
+	ExplorerPublisher    string           `toml:"explorer_publisher"`
+	AppPublishers        []string         `toml:"app_publishers"`
 	NoncePoolSize        int              `toml:"nonce_pool_size"` // 0 defaults to 100; see the comment above RequireMempool
 	SSEHeartbeat         string           `toml:"sse_heartbeat"`
 	ProofRefreshInterval string           `toml:"proof_refresh_interval"`

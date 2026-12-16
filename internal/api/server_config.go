@@ -82,6 +82,8 @@ type ServerConfig struct {
 	SSEHeartbeat         time.Duration
 	ProofRefreshInterval time.Duration
 	ExplorerOrigin       string // fallback content_origin for /explorer when catalog is empty
+	ExplorerPublisher    string
+	AppPublishers        map[string]string
 	Contact              string // optional public contact for discovery documents
 	PublicURL            string // HTTPS public URL for /app/ redirects (e.g. "https://node.example.com")
 	IsolatedHost         string // parent host for opt-in per-app content origins

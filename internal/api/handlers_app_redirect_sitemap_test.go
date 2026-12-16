@@ -316,9 +316,10 @@ func TestExplorerRedirectResolvesCatalogAndFallbackSiteMaps(t *testing.T) {
 	fallbackTx, fallbackHex := goldenTx(goldenOrd("ord-fs/json", `{"index.html":"`+fallbackIndex+`"}`))
 	fallback := fallbackTx + "_0"
 	t.Run("catalog", func(t *testing.T) {
-		srv := testServer(t)
+		key, publisher := newCatalogSigner(t)
+		srv := testServerWithConfig(t, func(cfg *ServerConfig) { cfg.ExplorerPublisher = publisher })
 		srv.siteMapIndexResolver = newRedirectDirectory(&redirectContentSource{raw: goldenRaw{mapTx: mapHex}}, map[string][]string{mapOut: {mapOut}})
-		seedRedirectListing(t, srv, "Anvil Explorer", mapOut)
+		seedCatalogPublisher(t, srv, key, config.ExplorerCatalogName, mapOut, time.Now().Unix(), false)
 		w := getAsClient(t, srv, "/explorer", nil)
 		if w.Code != 302 || w.Header().Get("Location") != "/content/"+mapOut+":-1/" {
 			t.Fatalf("catalog explorer redirect = %d to %q", w.Code, w.Header().Get("Location"))

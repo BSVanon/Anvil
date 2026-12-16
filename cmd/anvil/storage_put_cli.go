@@ -47,7 +47,7 @@ func runStoragePut(args []string) (map[string]any, bool, error) {
 		return nil, parsed.asJSON, errors.New("the upload file is empty")
 	}
 	hash := hex.EncodeToString(hasher.Sum(nil))
-	cfg, err := loadConfigCLI(parsed.configPath)
+	cfg, err := loadOperatorConfigCLI(parsed.configPath)
 	if err != nil {
 		return nil, parsed.asJSON, fmt.Errorf("config: %w", err)
 	}

@@ -22,7 +22,7 @@ func runStorageAction(sub string, args []string) (map[string]any, bool, error) {
 	if err != nil {
 		return nil, false, err
 	}
-	cfg, err := loadConfigCLI(parsed.configPath)
+	cfg, err := loadOperatorConfigCLI(parsed.configPath)
 	if err != nil {
 		return nil, parsed.asJSON, fmt.Errorf("config: %w", err)
 	}

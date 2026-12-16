@@ -96,5 +96,5 @@ func finalizeAPI(c *APIConfig) error {
 	if c.BRC31MaxPerIdentity < 10 || c.BRC31MaxPerIdentity > c.BRC31MaxSessions {
 		return fmt.Errorf("invalid api.brc31_max_sessions_per_identity %d: must be from 10 through api.brc31_max_sessions (%d)", c.BRC31MaxPerIdentity, c.BRC31MaxSessions)
 	}
-	return nil
+	return finalizeCatalogAPI(c)
 }

@@ -60,7 +60,7 @@ func runStorage(args []string) (map[string]any, bool, error) {
 	default:
 		return nil, false, errors.New(storageUsage)
 	}
-	cfg, err := loadConfigCLI(*configPath)
+	cfg, err := loadOperatorConfigCLI(*configPath)
 	if err != nil {
 		return nil, false, fmt.Errorf("config: %w", err)
 	}

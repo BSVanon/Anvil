@@ -90,6 +90,8 @@ type Server struct {
 	siteMapIndexResolver siteMapIndexResolver
 	siteMapIndexTimeout  time.Duration
 	explorerOrigin       string
+	explorerPublisher    string
+	appPublishers        map[string]string
 	contact              string
 	publicURL            string // HTTPS public URL — used for /app/ redirects so wallet connections work
 	isolatedHost         string // validated lowercase parent host; empty disables content isolation
@@ -245,6 +247,8 @@ func NewServer(cfg ServerConfig) *Server {
 		contentServer:        contentServer,
 		contentDirectory:     contentDirectory,
 		explorerOrigin:       cfg.ExplorerOrigin,
+		explorerPublisher:    cfg.ExplorerPublisher,
+		appPublishers:        cfg.AppPublishers,
 		contact:              cfg.Contact,
 		publicURL:            strings.TrimRight(cfg.PublicURL, "/"),
 		isolatedHost:         cfg.IsolatedHost,

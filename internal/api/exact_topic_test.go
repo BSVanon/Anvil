@@ -3,12 +3,15 @@ package api
 import (
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/config"
 	"github.com/BSVanon/Anvil/internal/envelope"
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 )
@@ -198,19 +201,18 @@ func TestTopicDetailAggregatesOnlyItsExactTopic(t *testing.T) {
 // /app/{name} and /explorer redirect from listings on anvil:catalog only; a
 // listing on a sub-topic such as anvil:catalog:x is not in the catalog.
 func TestAppRedirectReadsOnlyTheCatalogTopic(t *testing.T) {
-	srv := testServer(t)
+	key, publisher := newCatalogSigner(t)
+	srv := testServerWithConfig(t, func(cfg *ServerConfig) { cfg.ExplorerPublisher = publisher })
 	base := time.Now().Unix()
-	listing := func(origin string) string {
-		return `{"name":"Anvil Explorer","content_origin":"` + origin + `"}`
-	}
-	seedEnvelopeAt(t, srv.envelopeStore, "anvil:catalog:x", listing("sub_topic_origin"), base+100, nil)
-	paths := []string{"/app/Anvil%20Explorer", "/explorer"}
+	name := config.ExplorerCatalogName
+	seedEnvelopeBy(t, srv.envelopeStore, key, "anvil:catalog:x", fmt.Sprintf(`{"name":%q,"content_origin":"sub_topic_origin"}`, name), base+100, nil)
+	paths := []string{"/app/" + url.PathEscape(name), "/explorer"}
 	for _, path := range paths {
 		if w := getAsClient(t, srv, path, nil); w.Code != http.StatusNotFound {
 			t.Fatalf("%s with no catalog listing: got %d to %q, want 404", path, w.Code, w.Header().Get("Location"))
 		}
 	}
-	seedEnvelopeAt(t, srv.envelopeStore, "anvil:catalog", listing("catalog_origin"), base, nil)
+	seedCatalogPublisher(t, srv, key, name, "catalog_origin", base, false)
 	for _, path := range paths {
 		w := getAsClient(t, srv, path, nil)
 		if w.Code != http.StatusFound || w.Header().Get("Location") != "/content/catalog_origin" {
