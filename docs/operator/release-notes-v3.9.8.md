@@ -61,9 +61,6 @@ the [contract](../V4_CONTRACT.md) still names the families.
 - **`?publisher=<compressed public key hex>` on `/app/{name}`** selects one
   publisher and redirects (302). A malformed key answers 400; a publisher with
   no matching listing, or one that differs from a configured pin, answers 404.
-- **`POST /wallet/scan` takes an address.** `{"address":"<invoice address>"}`
-  scans one address. An automatic scan pass stops at the first address whose
-  UTXO listing fails, so use this after a failed pass.
 - **Doctor names each unfundable coin.** When `wallet.funding` warns, it now
   lists each legacy scanned coin with its state: unspent at the identity
   address (the next scan sweeps it), spent on chain (the next scan removes the
@@ -79,7 +76,8 @@ the [contract](../V4_CONTRACT.md) still names the families.
   wallet as `unfundable` forever. The wallet scan now removes such a record
   once a provider reports the spend and the spending transaction's merkle
   proof checks against the node's own headers. An unproven or unmined spend
-  leaves the record in place.
+  leaves the record in place, and so does a scan that can't confirm the
+  spend (see Known limits); a later scan tries again.
 - **`anvil storage …` and `anvil box …` read `<config>.env`.** On a node whose
   operator token comes from the WIF in the env file (such as a node made by
   the installer), these commands failed with `api.auth_token is not set`. They now load
@@ -93,8 +91,11 @@ the [contract](../V4_CONTRACT.md) still names the families.
 - [Mesh peering](../MESH_PEERING.md) explains how a closed network counts its
   nodes in the public mesh census.
 - The [API reference](../API_REFERENCE.md) documents `GET
-  /wallet/invoice/{id}`, the address form of `POST /wallet/scan`, and the
-  catalog redirect rules.
+  /wallet/invoice/{id}`, the catalog redirect rules, and the address form of
+  `POST /wallet/scan` (`{"address":"<invoice address>"}`, also
+  `anvil wallet scan --address`). The automatic scan now covers new invoice
+  addresses too, and a pass stops at the first address whose UTXO listing
+  fails, so scan an invoice address by hand after a failed pass.
 
 ## Config keys added
 
@@ -109,6 +110,13 @@ The keys are in [Settings](settings.md).
 default now follows the current default.
 
 ## Known limits
+
+- **Removing a stale scanned record needs WhatsOnChain to answer.** The
+  merkle-proof step finds the spending transaction's block through ARC and
+  WhatsOnChain, and ARC doesn't know an older transaction it didn't
+  broadcast. While WhatsOnChain is rate-limiting the node, the record stays
+  and a later scan (every 30 minutes) removes it. The record is never removed
+  without a proof, and funding never uses it either way.
 
 - **With `gateway.index_max_origins = 1`, the explorer fallback can take the
   slot.** In scoped content mode the effective fallback origin joins the
