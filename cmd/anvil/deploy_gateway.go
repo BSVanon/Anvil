@@ -161,13 +161,13 @@ func renderGatewayPeersBlock(peers []gatewayPeer) string {
 //     a closed gateway should not register a public address);
 //   - [mesh] seeds / allowed_peers and [overlay] named_peers and
 //     [bsv] header_fallback_peers derived from peers;
-//   - [gateway] enabled, api_host, sites_file;
+//   - [gateway] enabled, the configured API host and/or IPs, sites_file;
 //   - [api] trust_proxy = false, payment_satoshis = 0.
 //
-// apiHost must be non-empty — internal/config.Load fails a gateway-enabled
-// config with no resolvable api_host, and this command never sets
-// public_url for it to fall back to, so deployGatewayNode checks this
-// before ever calling renderGatewayConfig.
+// apiHost or args.APIIPs must be non-empty — internal/config.Load fails a
+// gateway-enabled config with no resolvable api_host and no api_ips, and
+// this command never sets public_url for it to fall back to, so deploy
+// argument validation checks this before renderGatewayConfig is called.
 func renderGatewayConfig(node, dataDir, configDir, apiHost, nodeName string, args gatewayDeployArgs) string {
 	meshPort := "8333"
 	apiPort := "9333"
@@ -185,6 +185,13 @@ func renderGatewayConfig(node, dataDir, configDir, apiHost, nodeName string, arg
 	// exactly this path; written out explicitly so an operator reading
 	// the file sees the real path rather than an implicit default.
 	sitesFile := filepath.Join(configDir, "gateway-sites.conf")
+	var apiIdentity strings.Builder
+	if apiHost != "" {
+		fmt.Fprintf(&apiIdentity, "api_host = \"%s\"\n", tomlEscapeString(apiHost))
+	}
+	if len(args.APIIPs) != 0 {
+		fmt.Fprintf(&apiIdentity, "api_ips = %s\n", tomlStringArray(args.APIIPs))
+	}
 	acmeConfig := ""
 	if args.ACMEAcceptTOS {
 		acmeConfig += "acme_accept_tos = true\n"
@@ -232,8 +239,7 @@ operator_reads_all_boxes = false
 
 [gateway]
 enabled = true
-api_host = "%s"
-sites_file = "%s"
+%ssites_file = "%s"
 %s
 [api]
 explorer_origin = "%s"
@@ -251,7 +257,7 @@ max_app_price_sats = 10000
 `, strings.ToUpper(node), tomlEscapeString(name), tomlEscapeString(dataDir), meshPort, apiPort,
 		tomlStringArray(peerMeshURLs(args.Peers)), tomlStringArray(peerPubKeys(args.Peers)),
 		tomlStringArray(peerOverlayURLs(args.Peers)), tomlStringArray(peerOverlayURLs(args.Peers)),
-		tomlEscapeString(apiHost), tomlEscapeString(sitesFile), acmeConfig, config.DefaultExplorerOrigin, renderGatewayPeersBlock(args.Peers))
+		apiIdentity.String(), tomlEscapeString(sitesFile), acmeConfig, config.DefaultExplorerOrigin, renderGatewayPeersBlock(args.Peers))
 }
 
 // deployAnyNode dispatches to deployNode or deployGatewayNode by mode, so

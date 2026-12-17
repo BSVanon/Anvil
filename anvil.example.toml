@@ -116,7 +116,8 @@ max_peers = 64                     # cap on authenticated mesh peers; seeds/allo
 
 [gateway]
 enabled = false                    # default
-# api_host = ""                    # defaults to [node] public_url host; required when enabled
+# api_host = ""                    # defaults to the named [node] public_url host
+# api_ips = []                     # up to 4 distinct public IPs; IPv6 without brackets
 # sites_file = ""                  # defaults to gateway-sites.conf beside anvil.toml
 # txt_cache_ttl = 300               # positive _ordfs answer cache, seconds
 # txt_stale_grace = 86400           # serve the last good TXT answer after resolver errors

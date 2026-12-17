@@ -10,6 +10,7 @@ import (
 
 type gatewayDeployArgs struct {
 	Peers         []gatewayPeer
+	APIIPs        []string
 	ACMEAcceptTOS bool
 	ACMEEmail     string
 }
@@ -26,9 +27,10 @@ func validateGatewayDeployMode(mode string) error {
 }
 
 // validateGatewayDeployAPIHost is resolveGatewayDeployArgs's pure check
-// on --api-host: required in gateway mode (there is no [node] public_url
-// for internal/config.Load to default it from — gateway mode never sets
-// one), and shaped like a hostname — the same rule
+// on --api-host: required in gateway mode when no API IPs were supplied
+// (there is no [node] public_url for internal/config.Load to default it from
+// — gateway mode never sets one). The caller skips this check for an empty
+// host when API IPs are supplied. When given, the host follows the same rule
 // internal/sitesfile.ValidateDomain applies to a site domain, so IP
 // literals and anything but ASCII LDH labels are refused here too. In
 // standard mode apiHost is unused, so nothing is checked.
@@ -37,7 +39,7 @@ func validateGatewayDeployAPIHost(mode, apiHost string) error {
 		return nil
 	}
 	if apiHost == "" {
-		return fmt.Errorf("--mode gateway requires --api-host (there is no [node] public_url for internal/config.Load to default it from — gateway mode never sets one)")
+		return fmt.Errorf("--mode gateway requires --api-host or --api-ips")
 	}
 	if _, ok := sitesfile.ValidateDomain(apiHost); !ok {
 		return fmt.Errorf("--api-host %q is not a valid hostname: no IP literals, ASCII LDH labels only", apiHost)
@@ -72,7 +74,7 @@ func validateGatewayDeployACME(mode string, acceptTOSSet, emailSet bool, email s
 // and parses --gateway-peers, failing fast with a clear message rather
 // than writing a config internal/config.Load would only reject once the
 // daemon tries to start.
-func resolveGatewayDeployArgs(mode, apiHost, gatewayPeersRaw string, acmeAcceptTOS bool, acmeEmail string, acmeAcceptTOSSet, acmeEmailSet bool) gatewayDeployArgs {
+func resolveGatewayDeployArgs(mode, apiHost, gatewayPeersRaw string, acmeAcceptTOS bool, acmeEmail string, acmeAcceptTOSSet, acmeEmailSet bool, apiIPs ...string) gatewayDeployArgs {
 	if err := validateGatewayDeployMode(mode); err != nil {
 		fatal(err.Error())
 	}
@@ -83,8 +85,10 @@ func resolveGatewayDeployArgs(mode, apiHost, gatewayPeersRaw string, acmeAcceptT
 	if err != nil {
 		fatal("--gateway-peers: " + err.Error())
 	}
-	if err := validateGatewayDeployAPIHost(mode, apiHost); err != nil {
-		fatal(err.Error())
+	if apiHost != "" || len(apiIPs) == 0 {
+		if err := validateGatewayDeployAPIHost(mode, apiHost); err != nil {
+			fatal(err.Error())
+		}
 	}
-	return gatewayDeployArgs{Peers: peers, ACMEAcceptTOS: acmeAcceptTOS, ACMEEmail: acmeEmail}
+	return gatewayDeployArgs{Peers: peers, APIIPs: apiIPs, ACMEAcceptTOS: acmeAcceptTOS, ACMEEmail: acmeEmail}
 }

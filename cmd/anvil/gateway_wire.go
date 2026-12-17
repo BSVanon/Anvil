@@ -46,11 +46,10 @@ func wireGateway(cfg *config.Config, srv *api.Server, logger *slog.Logger, deps 
 // content cache and API, wires the gateway counters into the existing
 // GET /stats, starts the sites file's hot-reload ticker, starts the
 // TLS/plain listeners (gossipMgr may be nil — see startGatewayTLS), and
-// returns a Router that sends api_host requests to the API and every allowed
-// site to the SiteHandler. startGatewayTLS makes a shallow copy for 443 and
-// adds api_host's exact /mesh path there; the plain API listener never gains
-// that route. A
-// non-nil tracker serves the sites' versions and, until ctx ends, tracks
+// returns a Router that sends requests for the configured API host and IPs
+// to the API and every allowed site to the SiteHandler. startGatewayTLS
+// makes a shallow copy for 443 and adds /mesh for the gateway identity
+// there. A non-nil tracker serves the sites' versions and, until ctx ends, tracks
 // every origin the policy allows; a non-nil index (a scoped node's, from
 // wireContentServe) covers them too, so the API host serves their scope.
 // [content] serve never changes what a site host serves.
@@ -177,7 +176,13 @@ func gatewayHandlerRegistered(ctx context.Context, cfg *config.Config, srv *api.
 		}
 	}()
 
-	router := &gateway.Router{API: srv.Handler(), Sites: sites, APIHost: cfg.Gateway.APIHost, IsolatedHost: cfg.Content.IsolatedHost}
+	router := &gateway.Router{
+		API:          srv.Handler(),
+		Sites:        sites,
+		APIHost:      cfg.Gateway.APIHost,
+		APIIPs:       gateway.NewAPIIPSet(cfg.Gateway.APIIPs),
+		IsolatedHost: cfg.Content.IsolatedHost,
+	}
 	cache := startGatewayTLS(cfg, policy, router, counters, gossipMgr, logger, registerServer)
 	srv.SetAdminDoctorSources(
 		func() []string { return allow.Snapshot().Domains() },

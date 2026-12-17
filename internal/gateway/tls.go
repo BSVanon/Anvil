@@ -17,6 +17,8 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
+	"strings"
 	"time"
 
 	"golang.org/x/crypto/acme"
@@ -245,12 +247,19 @@ func recordableHost(manager *autocert.Manager, rawHost string) (string, bool) {
 // :860) — and calls the fallback handler, built here, for every other
 // path. The fallback is NOT protected by HostPolicy (autocert.go:381),
 // so it makes its own allow decision: a 308 to https for an allowed site
-// host or api_host, a plain 404 otherwise.
+// host or api_host, a plain 404 otherwise. The IP listener uses the same
+// redirect handler with the configured API IP set.
 func NewHTTPServer(addr string, manager *autocert.Manager, policy *Policy, apiHost string) *http.Server {
+	return NewHTTPServerWithAPIIPs(addr, manager, policy, apiHost, nil)
+}
+
+// NewHTTPServerWithAPIIPs also redirects the gateway's configured IP hosts.
+func NewHTTPServerWithAPIIPs(addr string, manager *autocert.Manager, policy *Policy, apiHost string, apiIPs APIIPSet) *http.Server {
+	// TODO: Serve pending IP HTTP-01 challenges before autocert's handler.
 	return &http.Server{
 		Addr:              addr,
 		ErrorLog:          logaddr.ErrorLog(),
-		Handler:           manager.HTTPHandler(httpRedirectHandler(policy, apiHost)),
+		Handler:           manager.HTTPHandler(httpRedirectHandler(policy, apiHost, apiIPs)),
 		ReadHeaderTimeout: gatewayReadHeaderTimeout,
 		IdleTimeout:       gatewayIdleTimeout,
 		WriteTimeout:      gatewayHTTPWriteTimeout,
@@ -258,22 +267,42 @@ func NewHTTPServer(addr string, manager *autocert.Manager, policy *Policy, apiHo
 }
 
 // httpRedirectHandler is NewHTTPServer's fallback. The redirect preserves
-// the request's path and query (RequestURI) and uses a 308 so the method
+// the request's path and query and uses a 308 so the method
 // is preserved too, though every caller here is a GET in practice.
-func httpRedirectHandler(policy *Policy, apiHost string) http.Handler {
+func httpRedirectHandler(policy *Policy, apiHost string, apiIPs APIIPSet) http.Handler {
 	normAPIHost := normalizeHost(apiHost)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		host := normalizeHost(r.Host)
-		allowed := normAPIHost != "" && host == normAPIHost
-		if !allowed && policy != nil {
-			_, allowed = policy.Allowed(r.Context(), host)
-		}
-		if !allowed {
-			http.NotFound(w, r)
+		if r.URL.Opaque != "" || !strings.HasPrefix(r.URL.Path, "/") {
+			http.Error(w, http.StatusText(http.StatusBadRequest), http.StatusBadRequest)
 			return
 		}
-		target := "https://" + stripHostPort(r.Host) + r.URL.RequestURI()
-		http.Redirect(w, r, target, http.StatusPermanentRedirect)
+		host := normalizeHost(r.Host)
+		var authority string
+		if ip := apiIPs.match(host); ip.IsValid() {
+			authority = ip.String()
+			if ip.Is6() {
+				authority = "[" + authority + "]"
+			}
+		} else {
+			allowed := normAPIHost != "" && host == normAPIHost
+			if !allowed && policy != nil {
+				_, allowed = policy.Allowed(r.Context(), host)
+			}
+			if !allowed {
+				http.NotFound(w, r)
+				return
+			}
+			authority = stripHostPort(r.Host)
+		}
+		target := url.URL{
+			Scheme:     "https",
+			Host:       authority,
+			Path:       r.URL.Path,
+			RawPath:    r.URL.RawPath,
+			RawQuery:   r.URL.RawQuery,
+			ForceQuery: r.URL.ForceQuery,
+		}
+		http.Redirect(w, r, target.String(), http.StatusPermanentRedirect)
 	})
 }
 
@@ -284,6 +313,9 @@ func httpRedirectHandler(policy *Policy, apiHost string) http.Handler {
 // itself bound as http (typically 80).
 func stripHostPort(hostport string) string {
 	if h, _, err := net.SplitHostPort(hostport); err == nil {
+		if strings.Contains(h, ":") {
+			return "[" + h + "]"
+		}
 		return h
 	}
 	return hostport

@@ -17,6 +17,12 @@ after a healthy deployment. Without the flag, the initial policy is off.
 curl -fsSL <install-url> | sudo ANVIL_UNATTENDED=1 ANVIL_MODE=gateway ANVIL_API_HOST=… bash -s -- --set 'api.operator_keys=["<your-identity-key>"]' --set content.tx_folder=/var/lib/anvil/tx --auto-update
 ```
 
+Use `ANVIL_API_IPS` or `--api-ips` to supply a comma-separated list of up to
+four public IPs, or use `auto` to save the public IPv4 and stable public IPv6
+addresses found on the server's interfaces. A server behind 1:1 NAT can
+supply its public IPs explicitly. Unattended gateway mode requires an API
+host or API IPs.
+
 Replace `<your-identity-key>` with your own compressed identity public key (66
 hex characters). The identity WIF is never printed. Back up the `.env` file path reported by
 the guided flow. Gateway mode skips funding because it does not spend from its

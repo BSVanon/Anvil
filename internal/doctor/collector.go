@@ -2,11 +2,15 @@ package doctor
 
 import (
 	"context"
+	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/BSVanon/Anvil/internal/config"
 )
 
 // Inputs contains only daemon-safe facts and injected bounded probes. Its zero
@@ -34,6 +38,8 @@ type Inputs struct {
 	GatewayEnabled      bool
 	Mode                string
 	APIHost             string
+	APIIPs              []string
+	GatewayInterfaceIPs func() ([]netip.Addr, error)
 	SiteHosts           []string
 	SiteHostsKnown      bool
 	HTTPSListen         string
@@ -101,6 +107,7 @@ func Collect(ctx context.Context, inputs Inputs) Report {
 	defer cancelExternal()
 	if inputs.Configured {
 		if inputs.GatewayEnabled {
+			collectGatewayAPIIPs(inputs, put)
 			for _, result := range dnsResults(inputs.APIHost, inputs.SiteHosts, inputs.Resolver, inputs.DNSCache, now, externalCtx) {
 				put(result)
 			}
@@ -253,6 +260,37 @@ func collectDirectories(inputs Inputs, put func(Result)) {
 		status, summary = StatusWarn, "data directory ownership differs from the daemon"
 	}
 	put(Result{ID: "data_dir.owner", Status: status, Summary: summary, Fields: map[string]any{"matches_daemon": matches}})
+}
+
+func collectGatewayAPIIPs(inputs Inputs, put func(Result)) {
+	const id = "gateway.api_ips"
+	if len(inputs.APIIPs) == 0 {
+		put(skippedResult(id, CodeNotConfigured))
+		return
+	}
+	var local []netip.Addr
+	var readable bool
+	if inputs.GatewayInterfaceIPs != nil {
+		var err error
+		local, err = inputs.GatewayInterfaceIPs()
+		readable = err == nil
+	}
+	for _, value := range inputs.APIIPs {
+		ip, _ := netip.ParseAddr(value)
+		result := Result{ID: id, Status: StatusWarn}
+		if ip.IsValid() {
+			result.Fields = map[string]any{"ip": ip.WithZone("").String()}
+		}
+		switch {
+		case !config.IsPublicGatewayIP(ip):
+			result.Status = StatusFail
+		case !readable:
+			result.Code = CodeUnavailable
+		case slices.Contains(local, ip):
+			result.Status = StatusOK
+		}
+		put(result)
+	}
 }
 
 func collectGateway(ctx context.Context, inputs Inputs, put func(Result)) {

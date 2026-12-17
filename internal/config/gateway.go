@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -23,16 +24,21 @@ type GatewayConfig struct {
 
 	// APIHost is the Host header that reaches this node's own API once
 	// gateway mode is on. Left unset, Load resolves it from [node]
-	// public_url's host — overlay federation calls this node at
+	// public_url's named host — overlay federation calls this node at
 	// public_url, so the two must agree, and a gateway node that sets
-	// only public_url (not api_host) gets a working default for free. If
-	// [gateway] is enabled and neither is set, Load fails: Router has
-	// no wildcard any more (an empty APIHost reaches only a loopback
-	// Host, never an arbitrary one), so a gateway with no api_host at all
-	// would be unreachable at its own API. If both are set and their
-	// hosts disagree, Load also fails, since federation would 404 against
-	// whichever one Router isn't using. See finalizeGateway.
+	// only a named public_url (not api_host) gets a working default for free.
+	// If [gateway] is enabled and neither is set and APIIPs is empty,
+	// Load fails: Router has no wildcard any more (an empty APIHost
+	// matches no name, and an empty APIIPs matches no address), so a
+	// gateway with neither would be unreachable at its own API except
+	// from a loopback Host. If both names are set and their hosts disagree,
+	// Load also fails, since federation would 404 against whichever one
+	// Router isn't using. An IP-only gateway can leave APIHost empty.
+	// See finalizeGateway.
 	APIHost string `toml:"api_host"`
+
+	// APIIPs are the gateway's public IP literals, canonicalized by Load.
+	APIIPs []string `toml:"api_ips,omitempty"`
 
 	// SitesFile is the allowlist of domains and/or origins this gateway
 	// serves (internal/gateway's Allowlist). Unset defaults, in Load, to
@@ -183,23 +189,47 @@ func finalizeGateway(cfg *Config, configPath string) error {
 		cfg.Gateway.SitesFile = filepath.Join(filepath.Dir(configPath), "gateway-sites.conf")
 	}
 
+	apiIPs, err := CanonicalGatewayAPIIPs(cfg.Gateway.APIIPs)
+	if err != nil {
+		return err
+	}
+	cfg.Gateway.APIIPs = apiIPs
 	// api_host is resolved from, and reconciled against, [node]
 	// public_url. With the gateway off, none of this can stop the node
-	// from starting: a disagreeing api_host/
-	// public_url and an api_host that happens to also be listed in the
-	// sites file are both only real problems once the gateway is
-	// actually serving anything — the same reasoning the "both empty"
-	// check below already applied.
+	// from starting: a disagreeing api_host/public_url and an api_host
+	// that happens to also be listed in the sites file are both only real
+	// problems once the gateway is actually serving anything — the same
+	// reasoning the missing-identity check below applies. An IP public_url
+	// must be in api_ips and is routed through that list without an api_host.
 	apiHost := strings.TrimSpace(cfg.Gateway.APIHost)
-	publicHost := urlHost(cfg.Node.PublicURL)
+	publicURL := cfg.Node.PublicURL
+	if cfg.Gateway.Enabled {
+		publicURL = normalizeGatewayBracketedIPURL(publicURL)
+	}
+	publicHost := urlHost(publicURL)
+	if cfg.Gateway.Enabled {
+		if ip, err := parseGatewayIPHost(apiHost); err == nil && slices.Contains(apiIPs, ip.String()) {
+			return fmt.Errorf("[gateway] api_host %q is also listed in gateway.api_ips; use api_ips for this address", apiHost)
+		}
+		isIP, err := validateGatewayPublicIPURL(publicURL, publicHost, apiIPs)
+		if err != nil {
+			return err
+		}
+		if isIP {
+			publicHost = "" // An IP public URL is routed through APIIPs.
+		}
+	}
 	switch {
 	case apiHost == "":
 		apiHost = publicHost
 	case cfg.Gateway.Enabled && publicHost != "" && !strings.EqualFold(apiHost, publicHost):
 		return fmt.Errorf("[gateway] api_host %q and [node] public_url's host %q disagree: overlay federation calls this node at public_url, so a mismatch would 404 it", apiHost, publicHost)
 	}
-	if apiHost == "" && cfg.Gateway.Enabled {
-		return fmt.Errorf("[gateway] api_host is required when [gateway] enabled is true, and could not be defaulted from an empty [node] public_url")
+	if cfg.Gateway.Enabled && apiHost == "" && len(apiIPs) == 0 {
+		if strings.TrimSpace(cfg.Node.PublicURL) != "" {
+			return fmt.Errorf("[node] public_url must have a host when used as the gateway's API identity")
+		}
+		return fmt.Errorf("[gateway] api_host or api_ips is required when [gateway] enabled is true and [node] public_url is empty")
 	}
 	cfg.Gateway.APIHost = apiHost
 
@@ -207,10 +237,13 @@ func finalizeGateway(cfg *Config, configPath string) error {
 }
 
 func validateGatewaySitesOverlap(cfg *Config) error {
-	if cfg.Gateway.Enabled && cfg.Gateway.APIHost != "" && sitesFileListsDomain(cfg.Gateway.SitesFile, cfg.Gateway.APIHost) {
+	if !cfg.Gateway.Enabled {
+		return nil
+	}
+	if cfg.Gateway.APIHost != "" && sitesFileListsDomain(cfg.Gateway.SitesFile, cfg.Gateway.APIHost) {
 		return fmt.Errorf("[gateway] api_host %q must not also be listed as a site in the sites file (%s): the API always wins, so a conflicting domain entry there is refused", cfg.Gateway.APIHost, cfg.Gateway.SitesFile)
 	}
-	return nil
+	return validateGatewaySiteIPs(cfg.Gateway.SitesFile, cfg.Gateway.APIIPs)
 }
 
 // urlHost extracts the hostname from a URL string such as
@@ -238,16 +271,17 @@ func urlHost(raw string) string {
 // internal/gateway for its full parser: the only thing Load needs here is
 // this one literal-match check, not sites-file validation.
 func sitesFileListsDomain(path, domain string) bool {
+	want := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(domain)), ".")
+	return want != "" && matchingGatewaySiteDomain(path, func(got string) bool { return got == want }) != ""
+}
+
+func matchingGatewaySiteDomain(path string, matches func(string) bool) string {
 	if path == "" {
-		return false
+		return ""
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return false
-	}
-	want := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(domain)), ".")
-	if want == "" {
-		return false
+		return ""
 	}
 	for _, line := range strings.Split(string(data), "\n") {
 		line = strings.TrimSpace(line)
@@ -259,9 +293,9 @@ func sitesFileListsDomain(path, domain string) bool {
 			continue
 		}
 		got := strings.TrimSuffix(strings.ToLower(fields[1]), ".")
-		if got == want {
-			return true
+		if matches(got) {
+			return got
 		}
 	}
-	return false
+	return ""
 }

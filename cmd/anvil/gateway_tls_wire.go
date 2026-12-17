@@ -72,7 +72,7 @@ func startGatewayTLS(cfg *config.Config, policy *gateway.Policy, router *gateway
 		}
 	}()
 
-	httpSrv := gateway.NewHTTPServer(cfg.Gateway.HTTPListen, manager, policy, cfg.Gateway.APIHost)
+	httpSrv := gateway.NewHTTPServerWithAPIIPs(cfg.Gateway.HTTPListen, manager, policy, cfg.Gateway.APIHost, router.APIIPs)
 	if len(register) > 0 && register[0] != nil {
 		register[0](httpSrv)
 	}

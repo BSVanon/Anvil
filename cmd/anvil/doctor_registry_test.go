@@ -137,6 +137,10 @@ var legacyDoctorRegistrations = buildLegacyDoctorRegistry(map[string][]legacyOut
 		r("warn", "gateway.scope_truncated"), r("pass", "gateway.scope_truncated"),
 		r("skip", "gateway.scope_truncated"), r("skip", "gateway.scope_truncated"),
 	},
+	"doctorGatewayIPs": {
+		r("warn", "gateway.api_ips"), r("fail", "gateway.api_ips"), r("pass", "gateway.api_ips"),
+		r("warn", "gateway.api_ips"), r("warn", "gateway.api_ips"),
+	},
 	"doctorBSVNodeChecks": {
 		r("skip", "bsv.peer"), r("pass", "bsv.peer"), r("warn", "bsv.peer"), r("fail", "bsv.any_peer"),
 	},

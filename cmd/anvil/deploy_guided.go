@@ -23,22 +23,23 @@ import (
 )
 
 type guidedDeps struct {
-	in       io.Reader
-	out      io.Writer
-	env      func(string) string
-	poll     func(string, time.Duration) (int, error)
-	sleep    func(time.Duration)
-	now      func() time.Time
-	terminal bool
-	maxWait  time.Duration
+	in         io.Reader
+	out        io.Writer
+	env        func(string) string
+	apiIPsFlag *string
+	poll       func(string, time.Duration) (int, error)
+	sleep      func(time.Duration)
+	now        func() time.Time
+	terminal   bool
+	maxWait    time.Duration
 	// stepTotal is how many numbered steps this install shows; 0 means the
 	// standard four. Gateway installs skip the funding step and show three.
 	stepTotal int
 }
 
 type guidedAnswers struct {
-	mode, apiHost, peers, tos, email, name, seed string
-	unattended                                   bool
+	mode, apiHost, apiIPs, peers, tos, email, name, seed string
+	unattended                                           bool
 }
 
 type guidedLayout struct {
@@ -75,6 +76,9 @@ func cmdDeployGuided(options deployOptions) {
 		os.Exit(1)
 	}
 	defer closeTTY()
+	if options.apiIPsSet {
+		deps.apiIPsFlag = &options.apiIPs
+	}
 	answers, err := collectGuidedAnswers(&deps)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -122,7 +126,7 @@ func productionGuidedDeps() (guidedDeps, func(), error) {
 	}
 	tty, err := openGuidedTerminal()
 	if err != nil {
-		return guidedDeps{}, func() {}, errors.New("no terminal to read from, and ANVIL_UNATTENDED is not set; set ANVIL_UNATTENDED=1 and answer every question by environment variable: ANVIL_MODE=standard or ANVIL_MODE=gateway (gateway also needs ANVIL_API_HOST). See the Install section of README.md")
+		return guidedDeps{}, func() {}, errors.New("no terminal to read from, and ANVIL_UNATTENDED is not set; set ANVIL_UNATTENDED=1 and answer every question by environment variable: ANVIL_MODE=standard or ANVIL_MODE=gateway (gateway also needs ANVIL_API_HOST or ANVIL_API_IPS). See the Install section of README.md")
 	}
 	deps.in, deps.out, deps.terminal = tty, tty, true
 	return deps, func() { _ = tty.Close() }, nil
@@ -135,12 +139,17 @@ func collectGuidedAnswers(deps *guidedDeps) (guidedAnswers, error) {
 		}
 	}
 	a := guidedAnswers{mode: deps.env("ANVIL_MODE"), apiHost: deps.env("ANVIL_API_HOST"), peers: deps.env("ANVIL_GATEWAY_PEERS"), tos: deps.env("ANVIL_ACME_ACCEPT_TOS"), email: deps.env("ANVIL_ACME_EMAIL"), name: deps.env("ANVIL_NAME"), seed: deps.env("ANVIL_SEED"), unattended: deps.env("ANVIL_UNATTENDED") == "1"}
+	a.apiIPs = deps.env("ANVIL_API_IPS")
+	if deps.apiIPsFlag != nil {
+		a.apiIPs = *deps.apiIPsFlag
+	}
+	a.apiIPs = strings.TrimSpace(a.apiIPs)
 	if a.unattended {
 		if a.mode == "" {
 			return a, errors.New("ANVIL_UNATTENDED=1 requires ANVIL_MODE (standard or gateway)")
 		}
-		if a.mode == "gateway" && a.apiHost == "" {
-			return a, errors.New("ANVIL_UNATTENDED=1 with ANVIL_MODE=gateway requires ANVIL_API_HOST")
+		if a.mode == "gateway" && a.apiHost == "" && a.apiIPs == "" {
+			return a, errors.New("ANVIL_UNATTENDED=1 with ANVIL_MODE=gateway requires ANVIL_API_HOST or ANVIL_API_IPS (--api-ips)")
 		}
 	} else if !deps.terminal {
 		return a, errors.New("no terminal to read from, and ANVIL_UNATTENDED is not set; set ANVIL_UNATTENDED=1 and provide ANVIL_MODE. See the Install section of README.md")
@@ -162,18 +171,22 @@ func collectGuidedAnswers(deps *guidedDeps) (guidedAnswers, error) {
 			a.mode = "standard"
 		}
 	}
-	if !a.unattended && a.mode == "gateway" && a.apiHost == "" {
-		var err error
-		a.apiHost, err = readLine(deps.in, deps.out, "  Gateway API host (the domain or IP this node will be reached at): ")
+	if !a.unattended && a.mode == "gateway" && a.apiHost == "" && a.apiIPs == "" {
+		identity, err := readLine(deps.in, deps.out, "  Gateway API identity (domain, IP address(es), or auto): ")
 		if err != nil {
 			return a, err
+		}
+		if isGuidedGatewayIPAnswer(identity) {
+			a.apiIPs = identity
+		} else {
+			a.apiHost = identity
 		}
 	}
 	if a.mode != "standard" && a.mode != "gateway" {
 		return a, fmt.Errorf("ANVIL_MODE must be standard or gateway (got: %s)", a.mode)
 	}
-	if a.mode == "gateway" && a.apiHost == "" {
-		return a, errors.New("gateway mode needs an API host (ANVIL_API_HOST, or answer the prompt above)")
+	if a.mode == "gateway" && a.apiHost == "" && a.apiIPs == "" {
+		return a, errors.New("gateway mode needs ANVIL_API_HOST, ANVIL_API_IPS (--api-ips), or an answer to the prompt above")
 	}
 	if a.mode != "gateway" && (a.tos != "" || a.email != "") {
 		return a, errors.New("ANVIL_ACME_ACCEPT_TOS and ANVIL_ACME_EMAIL require ANVIL_MODE=gateway")
@@ -195,6 +208,7 @@ func applyGuidedAnswers(options deployOptions, a guidedAnswers, autoUpdate bool)
 	}
 	if a.mode == "gateway" {
 		options.apiHost = a.apiHost
+		options.apiIPs = a.apiIPs
 		if a.peers != "" {
 			options.gatewayPeers = a.peers
 		}
@@ -263,8 +277,13 @@ func loadGuidedLayout(configDir, gatewayAPIHost string) (guidedLayout, error) {
 	if err != nil {
 		return guidedLayout{}, fmt.Errorf("deployed config has an invalid node.listen at %s", configPath)
 	}
-	addrs, _ := net.InterfaceAddrs()
-	explorerHost := resolveExplorerHost(gatewayAPIHost, effective.Node.PublicURL, addrs)
+	var explorerHost string
+	if gatewayAPIHost == "" && effective.Gateway.Enabled && len(effective.Gateway.APIIPs) > 0 {
+		explorerHost = effective.Gateway.APIIPs[0]
+	} else {
+		addrs, _ := net.InterfaceAddrs()
+		explorerHost = resolveExplorerHost(gatewayAPIHost, effective.Node.PublicURL, addrs)
+	}
 	return guidedLayout{
 		configPath:    configPath,
 		envPath:       filepath.Join(filepath.Dir(configPath), "node-a.env"),

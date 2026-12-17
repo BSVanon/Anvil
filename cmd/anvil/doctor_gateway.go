@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"net"
 	"net/url"
 	"os"
 	"os/user"
@@ -49,6 +50,8 @@ func doctorGatewayChecksWithAPI(cfg *config.Config, apiURL string, txtStatus fun
 		pass("gateway disabled")
 		return issues
 	}
+
+	issues += doctorGatewayIPs(cfg.Gateway.APIIPs, net.InterfaceAddrs)
 
 	entries, err := sitesfile.Read(cfg.Gateway.SitesFile)
 	switch {
@@ -105,7 +108,17 @@ func doctorGatewayChecksWithAPI(cfg *config.Config, apiURL string, txtStatus fun
 }
 
 func doctorGatewayMeshChecks(cfg *config.Config) {
-	meshURL := "wss://" + cfg.Gateway.APIHost + "/mesh"
+	apiHost := cfg.Gateway.APIHost
+	ipOnly := apiHost == "" && len(cfg.Gateway.APIIPs) != 0
+	if ipOnly {
+		apiHost = gatewayIPAuthority(cfg.Gateway.APIIPs[0])
+	}
+	meshURL := "wss://" + apiHost + "/mesh"
+	meshStatus := "gateway /mesh is served"
+	if ipOnly {
+		meshStatus = "gateway IP /mesh route is configured"
+		meshURL += " (needs an IP certificate, with gateway.ip_tls support pending)"
+	}
 	identityUsable := false
 	if cfg.Identity.WIF != "" {
 		_, err := ec.PrivateKeyFromWif(cfg.Identity.WIF)
@@ -117,9 +130,9 @@ func doctorGatewayMeshChecks(cfg *config.Config) {
 	} else if !gatewayTLSMeshServed(cfg, identityUsable) {
 		warn("gateway TLS mesh unavailable: identity is not usable")
 	} else if normalizePort(cfg.Gateway.HTTPSListen) == ":443" {
-		pass("gateway /mesh is served on 443: %s", meshURL)
+		pass("%s on 443: %s", meshStatus, meshURL)
 	} else {
-		warn("gateway /mesh is served on %s, not 443: %s", cfg.Gateway.HTTPSListen, meshURL)
+		warn("%s on %s, not 443: %s", meshStatus, cfg.Gateway.HTTPSListen, meshURL)
 	}
 	if cfg.Node.Listen == "" {
 		pass("plaintext mesh listener disabled (node.listen is empty)")

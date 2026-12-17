@@ -50,6 +50,8 @@ func baseDoctorInputs(cfg *config.Config) doctor.Inputs {
 		GatewayEnabled:      cfg.Gateway.Enabled,
 		Mode:                cfg.Node.Mode,
 		APIHost:             cfg.Gateway.APIHost,
+		APIIPs:              append([]string(nil), cfg.Gateway.APIIPs...),
+		GatewayInterfaceIPs: readGatewayInterfaceIPs,
 		HTTPSListen:         cfg.Gateway.HTTPSListen,
 		HTTPListen:          cfg.Gateway.HTTPListen,
 		ACMETOSAccepted:     cfg.Gateway.AcceptTOS,

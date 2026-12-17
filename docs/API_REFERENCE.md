@@ -1626,6 +1626,7 @@ unchanged.
 | `gateway.acme_replication` | gateway mode is enabled | `count:integer` | warn when no allowed peer can replicate challenges |
 | `gateway.acme_tos` | gateway mode is enabled | `accepted:boolean` | warn until ACME terms are accepted |
 | `gateway.allowed_peers` | gateway mode is enabled | `count:integer` | warn when a gateway has no allowed peers |
+| `gateway.api_ips` | gateway mode is enabled and an API IP is configured | `ip:host` | warn when the IP is absent from local interfaces or interfaces cannot be read, and fail when the IP is not public |
 | `gateway.certificate` | gateway mode and a host are configured | `host:host`, `present:boolean`, `not_after:timestamp`, `last_renewal_error:string{authorization,configuration,connection,dns,rate_limited,storage,timeout,unknown}` | warn when absent or renewal failed; fail when expired |
 | `gateway.content_scope` | gateway mode is enabled | `mode:string{site,any}` | warn for an unrestricted gateway scope |
 | `gateway.scope_truncated` | gateway mode is enabled | `origin:string`, `limit:string{depth,outpoints,bytes}`, `value:integer` | warn when a cached site scope hit a walk limit |

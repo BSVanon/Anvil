@@ -17,7 +17,7 @@ func guidedExplorerURL(cfg *config.Config, host, apiPort string) string {
 		if port, err := listenPort(cfg.Gateway.HTTPSListen); err == nil && port != "" && port != "443" {
 			return "https://" + net.JoinHostPort(host, port) + "/explorer"
 		}
-		return "https://" + host + "/explorer"
+		return "https://" + gatewayIPAuthority(host) + "/explorer"
 	case cfg.API.TLSCert != "" && cfg.API.TLSKey != "":
 		return "https://" + net.JoinHostPort(host, apiPort) + "/explorer"
 	}

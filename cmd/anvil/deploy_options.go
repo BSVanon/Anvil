@@ -13,7 +13,9 @@ type deployOptions struct {
 	guided, dryRun, skipHealth, autoUpdate bool
 	configDir, dataBase, installDir        string
 	nodes, seedPeer, nodeName, publicURL   string
-	mode, apiHost, gatewayPeers            string
+	mode, apiHost, apiIPs, gatewayPeers    string
+	apiIPReader                            gatewayIPReader
+	apiIPsSet                              bool
 	acmeAcceptTOS                          bool
 	acmeEmail                              string
 	acmeAcceptTOSSet, acmeEmailSet         bool
@@ -37,6 +39,7 @@ func parseDeployOptions(args []string) deployOptions {
 	fs.StringVar(&options.publicURL, "public-url", "", "public HTTPS URL for this node (e.g. https://my-node.com)")
 	fs.StringVar(&options.mode, "mode", "standard", "node type: standard or gateway")
 	fs.StringVar(&options.apiHost, "api-host", "", "gateway api_host (gateway mode only)")
+	fs.StringVar(&options.apiIPs, "api-ips", os.Getenv("ANVIL_API_IPS"), "comma-separated public IPs or auto (gateway mode only)")
 	fs.StringVar(&options.gatewayPeers, "gateway-peers", "", "comma-separated pubkey@mesh-url@overlay-url peers (gateway mode only)")
 	fs.BoolVar(&options.acmeAcceptTOS, "acme-accept-tos", false, "accept ACME terms for a new gateway config (gateway mode only)")
 	fs.StringVar(&options.acmeEmail, "acme-email", "", "ACME account contact email for a new gateway config (gateway mode only)")
@@ -47,6 +50,8 @@ func parseDeployOptions(args []string) deployOptions {
 	_ = fs.Parse(args)
 	fs.Visit(func(f *flag.Flag) {
 		switch f.Name {
+		case "api-ips":
+			options.apiIPsSet = true
 		case "acme-accept-tos":
 			options.acmeAcceptTOSSet = true
 		case "acme-email":
@@ -61,7 +66,7 @@ func repeatedDeployFlag(args []string) string {
 	valueFlags := map[string]bool{
 		"config-dir": true, "data-dir": true, "install-dir": true,
 		"nodes": true, "seed": true, "name": true, "public-url": true,
-		"mode": true, "api-host": true, "gateway-peers": true, "acme-email": true,
+		"mode": true, "api-host": true, "api-ips": true, "gateway-peers": true, "acme-email": true,
 	}
 	singletons := map[string]bool{
 		"guided": true, "dry-run": true, "skip-health": true, "auto-update": true,
@@ -99,7 +104,15 @@ func resolveDeployOptions(options deployOptions) ([]string, []deployPlan) {
 	if len(nodeList) == 0 {
 		fatal("--nodes must be a, b, or ab")
 	}
-	gatewayArgs := resolveGatewayDeployArgs(options.mode, options.apiHost, options.gatewayPeers, options.acmeAcceptTOS, options.acmeEmail, options.acmeAcceptTOSSet, options.acmeEmailSet)
+	var apiIPs []string
+	if options.mode == "gateway" {
+		var err error
+		apiIPs, err = resolveDeployAPIIPs(options.apiIPs, options.apiIPReader)
+		if err != nil {
+			fatal(err.Error())
+		}
+	}
+	gatewayArgs := resolveGatewayDeployArgs(options.mode, options.apiHost, options.gatewayPeers, options.acmeAcceptTOS, options.acmeEmail, options.acmeAcceptTOSSet, options.acmeEmailSet, apiIPs...)
 	plans := make([]deployPlan, 0, len(nodeList))
 	for _, node := range nodeList {
 		plan, err := resolveDeployPlan(options.mode, node, options.configDir, nodeDataDir(options.dataBase, node), options.installDir, options.seedPeer, options.nodeName, options.publicURL, options.apiHost, gatewayArgs, options.setAssignments)

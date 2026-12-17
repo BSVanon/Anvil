@@ -3,7 +3,9 @@ package main
 import (
 	"flag"
 	"fmt"
+	"net"
 	"os"
+	"strings"
 
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 
@@ -100,14 +102,21 @@ func cmdGatewayInfo(args []string) {
 	if err != nil {
 		fatal("invalid WIF: " + err.Error())
 	}
-	if cfg.Gateway.APIHost == "" {
+	identityHex := fmt.Sprintf("%x", privKey.PubKey().Compressed())
+	if cfg.Gateway.APIHost == "" && len(cfg.Gateway.APIIPs) == 0 {
 		fatal("[gateway] api_host is empty")
 	}
-	identityHex := fmt.Sprintf("%x", privKey.PubKey().Compressed())
+	fmt.Printf("Identity:     %s\n", identityHex)
+	if cfg.Gateway.APIHost == "" {
+		fmt.Printf("API IPs:      %s\n", strings.Join(cfg.Gateway.APIIPs, ", "))
+		for _, ip := range cfg.Gateway.APIIPs {
+			fmt.Printf("%s@ws://%s@https://%s\n", identityHex, net.JoinHostPort(ip, "8333"), gatewayIPAuthority(ip))
+		}
+		return
+	}
 	meshURL := fmt.Sprintf("wss://%s/mesh", cfg.Gateway.APIHost)
 	overlayURL := "https://" + cfg.Gateway.APIHost
 
-	fmt.Printf("Identity:     %s\n", identityHex)
 	fmt.Printf("API host:     %s\n", cfg.Gateway.APIHost)
 	fmt.Printf("Mesh URL:     %s\n", meshURL)
 	fmt.Printf("Overlay URL:  %s\n", overlayURL)

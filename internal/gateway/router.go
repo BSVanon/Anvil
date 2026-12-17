@@ -25,20 +25,23 @@ package gateway
 import (
 	"net"
 	"net/http"
+	"net/netip"
 	"strings"
 )
 
 // Router sends each request to the node's API or to a site's handler, by
 // Host header, so one listener can serve both.
 //
-//   - A Host equal to APIHost, or a loopback name (localhost, an IPv4
+//   - A Host in APIIPs, equal to APIHost, or a loopback name (localhost, an IPv4
 //     literal in 127.0.0.0/8, or ::1), reaches API. The loopback rule
 //     keeps the local CLI and doctor working on a gateway node — they
 //     reach the API at http://127.0.0.1:9333 and http://localhost:9333
 //     (cmd/anvil/doctor.go:958, help.go:41-53) — and adds no exposure,
-//     since the API is already public at APIHost. An empty APIHost is
-//     NEVER a wildcard: with no APIHost configured, only a loopback Host
-//     reaches API — everything else is Sites' call (fail closed).
+//     since the API is already public at APIHost or an address in APIIPs.
+//     An empty APIHost is NEVER a wildcard, and an empty APIIPs matches
+//     nothing. With neither configured, apart from isolated content hosts,
+//     only a loopback Host reaches API — everything else is Sites' call
+//     (fail closed).
 //   - Any other Host is Sites' call: SiteHandler itself 404s a Host that
 //     isn't an allowed site (see site.go's Policy check), which is how
 //     "anything else: a plain 404" is actually reached — Router makes no
@@ -47,17 +50,18 @@ import (
 //
 // API is the existing API handler this wraps — srv.Handler(), the hook
 // internal/api exports unchanged for exactly this purpose. Sites is
-// nil-safe: a nil Sites 404s everything that isn't APIHost or loopback,
-// which is only ever the case in a test or a degenerate wiring;
-// cmd/anvil's real wiring always builds a SiteHandler when [gateway] is
-// on, and internal/config's Load requires a non-empty api_host whenever
-// [gateway] is enabled, so an empty APIHost in production only ever
-// means gateway mode is off (no Router constructed at all).
+// nil-safe: a nil Sites 404s everything that isn't APIHost, in APIIPs,
+// loopback, or an isolated content host. Nil Sites is only ever the case
+// in a test or a degenerate wiring; cmd/anvil's real wiring always builds
+// a SiteHandler when [gateway] is on, and internal/config's Load requires
+// api_host or api_ips whenever [gateway] is enabled. With neither identity
+// configured in production, gateway mode is off (no Router constructed at all).
 type Router struct {
 	API     http.Handler
 	Mesh    http.Handler
 	Sites   *SiteHandler
 	APIHost string
+	APIIPs  APIIPSet
 	// IsolatedHost sends every direct child (including an invalid label) to
 	// the API, whose isolation middleware validates the label or returns 404.
 	IsolatedHost string
@@ -67,11 +71,14 @@ type Router struct {
 func (rt *Router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	host := normalizeHost(r.Host)
 	apiHost := normalizeHost(rt.APIHost)
+	isAPIIP := rt.APIIPs.match(host).IsValid()
 	tlsServerName := ""
 	if r.TLS != nil {
 		tlsServerName = normalizeHost(r.TLS.ServerName)
 	}
-	if apiHost != "" && host == apiHost && tlsServerName == apiHost && r.URL.Path == "/mesh" {
+	namedMesh := !isAPIIP && apiHost != "" && host == apiHost && tlsServerName == apiHost
+	ipMesh := isAPIIP && r.TLS != nil && r.TLS.ServerName == ""
+	if (namedMesh || ipMesh) && r.URL.Path == "/mesh" {
 		if r.ProtoMajor != 1 {
 			http.Error(w, http.StatusText(http.StatusHTTPVersionNotSupported), http.StatusHTTPVersionNotSupported)
 			return
@@ -85,7 +92,7 @@ func (rt *Router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	isolatedSuffix := "." + normalizeHost(rt.IsolatedHost)
 	isIsolated := rt.IsolatedHost != "" && strings.HasSuffix(host, isolatedSuffix)
-	if (apiHost != "" && host == apiHost) || isLoopbackHost(host) || isIsolated {
+	if (apiHost != "" && host == apiHost) || isAPIIP || isLoopbackHost(host) || isIsolated {
 		rt.API.ServeHTTP(w, r)
 		return
 	}
@@ -94,6 +101,32 @@ func (rt *Router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rt.Sites.ServeHTTP(w, r)
+}
+
+// APIIPSet is the canonical set of IP addresses served by the API.
+type APIIPSet map[netip.Addr]struct{}
+
+func NewAPIIPSet(canonical []string) APIIPSet {
+	if len(canonical) == 0 {
+		return nil
+	}
+	ips := make(APIIPSet, len(canonical))
+	for _, value := range canonical {
+		if ip, err := netip.ParseAddr(value); err == nil {
+			ips[ip] = struct{}{}
+		}
+	}
+	return ips
+}
+
+func (ips APIIPSet) match(normalizedHost string) netip.Addr {
+	if len(ips) != 0 {
+		ip, _ := netip.ParseAddr(normalizedHost)
+		if _, ok := ips[ip]; ok {
+			return ip
+		}
+	}
+	return netip.Addr{}
 }
 
 // normalizeHost applies Host normalisation — lower-case, strip an
