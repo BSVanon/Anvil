@@ -22,9 +22,10 @@ new primitive family; the [contract](../V4_CONTRACT.md) still names the families
   `messaging.max_inbox_bytes = 0` to keep that dimension unlimited.
 - **Units named `anvil-*` that are not nodes.** Before, any `/etc/systemd/system/anvil-*.service` that did not run the
   anvil binary (a certificate timer, for example) stopped `anvil upgrade` with `net settings: ... config path cannot be
-  determined; pass --config`. Now a unit that is clearly not a node is skipped. A unit Anvil cannot classify, such as a
-  node started through a wrapper script or `env`, or a program whose arguments mention anvil, still stops the command
-  with the same message: pass `--config`, or rename the unit.
+  determined; pass --config`. Now `anvil upgrade` skips a unit that is clearly not a node (doctor's automatic-update
+  check still lists it; see Known limits). A unit Anvil cannot classify, such as a node started through a wrapper script
+  or `env`, or a program whose arguments mention anvil, still stops the command with the same message: pass `--config`,
+  or rename the unit.
 
 ## Fixed
 
@@ -74,3 +75,8 @@ new primitive family; the [contract](../V4_CONTRACT.md) still names the families
   ignores its proxy setting and `anvil upgrade` doesn't restart it), and drop-ins attached through an alias name or
   kept as dot-files (which systemd ignores) are read differently from systemd. Name such a unit's program `anvil`,
   set `User=anvil`, or pass `--config`.
+- **The automatic-update check still lists a non-node unit.** On a box with an `anvil-*` unit that is not a node,
+  `anvil doctor` marks `automatic-update desired state` ✗ with `unit_unrecognized` for that unit, so `sudo anvil upgrade`
+  ends with `Upgrade partial ... some issues need manual follow-up` although the upgrade completed and the unit was not
+  stopped or restarted. Automatic updates still run for the node. Renaming the unit so its name doesn't start with
+  `anvil-` clears the mark.
