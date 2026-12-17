@@ -3,8 +3,10 @@ package main
 import (
 	"context"
 	"log/slog"
+	"time"
 
 	"github.com/BSVanon/Anvil/internal/api"
+	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/BSVanon/Anvil/internal/overlay/gaspstatus"
 )
 
@@ -42,6 +44,25 @@ func (s *gaspRunStats) note(skipped bool, err error) {
 // stalled reports a run that had pairs but pulled none of them.
 func (s *gaspRunStats) stalled() bool {
 	return s.completed == 0 && s.failed+s.backingOff > 0
+}
+
+func runGASPOnce(ctx context.Context, logger *slog.Logger, tracker *gaspstatus.Tracker, operation string, runTimeoutSecs int, initial bool, syncRun func(context.Context, *gaspRunStats) error) {
+	runCtx, cancel := context.WithTimeout(ctx, time.Duration(runTimeoutSecs)*time.Second)
+	defer cancel()
+	var stats gaspRunStats
+	runCtx = withGASPRunStats(runCtx, &stats)
+	err := netguard.Contain(logger, operation, func() error { return syncRun(runCtx, &stats) })
+	// The timer can fire after a clean sync and before we record the result.
+	if runCtx.Err() == nil || (err == nil && stats.failed == 0 && stats.backingOff == 0) {
+		recordGASPRun(logger, tracker, &stats, err, initial)
+		return
+	}
+	tracker.SetBackingOffPairs(stats.backingOff)
+	if ctx.Err() == nil && runCtx.Err() == context.DeadlineExceeded {
+		logger.Warn("GASP sync run reached its time limit. The next run continues",
+			"limit_secs", runTimeoutSecs, "completed", stats.completed, "failed", stats.failed,
+			"backing_off", stats.backingOff, "root_precheck_refused", stats.precheckRefused, "quota_skipped", stats.quotaSkipped)
+	}
 }
 
 // recordGASPRun finishes one run: the gauge of pairs in backoff is updated, an

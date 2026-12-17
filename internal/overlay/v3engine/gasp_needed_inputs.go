@@ -12,10 +12,17 @@ import (
 )
 
 // FindNeededInputs ports the pinned engine's OverlayGASPStorage.FindNeededInputs
-// (go-overlay-services v1.3.1, engine/gasp-storage.go:150-233) with one
-// change, in stripHeldInputs. Everything else is the same: an unmined node
-// asks for every input, and a mined node asks for the topic manager's needed
-// inputs only when its own output is not admissible on what is held here.
+// (go-overlay-services v1.3.1, engine/gasp-storage.go:150-233). An unmined
+// node asks for every input, and a mined node asks for the topic manager's
+// needed inputs only when its own output is not admissible on what is held
+// here.
+//
+// Anvil's stripHeldInputs treats engine.ErrNotFound as a missing input to
+// request (see stripHeldInputs below). The mined admission probe uses a dry
+// run to avoid preparing transitions and skips the network acceptance check.
+// For a mined network_accepted match that the network check would refuse,
+// the pinned probe returns an error and this probe returns an empty input
+// request. Final admission still refuses the match and writes nothing.
 func (s submitFinallyGASPStorage) FindNeededInputs(ctx context.Context, node *gasp.Node) (*gasp.NodeResponse, error) {
 	response := &gasp.NodeResponse{RequestedInputs: make(map[transaction.Outpoint]*gasp.NodeResponseData)}
 	tx, err := transaction.NewTransactionFromHex(node.RawTx)
@@ -61,7 +68,7 @@ func (s submitFinallyGASPStorage) FindNeededInputs(ctx context.Context, node *ga
 		return nil, fmt.Errorf("%w (identify admissible outputs): %s", engine.ErrNoManagerForTopic, s.topic)
 	}
 	txid := tx.TxID()
-	admit, err := manager.IdentifyAdmissibleOutputs(ctx, beef, txid, previousCoins)
+	admit, err := manager.IdentifyAdmissibleOutputs(withDryRun(ctx), beef, txid, previousCoins)
 	if err != nil {
 		return nil, fmt.Errorf("failed to identify admissible outputs: %w", err)
 	}

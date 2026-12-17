@@ -113,14 +113,9 @@ func runNamedPeerGASPSyncWithTimeout(
 	authClient := newBRC31HTTPClient(wallet, logger)
 	backoff := newGASPSyncBackoff(intervalSecs, backoffMaxSecs)
 	run := func(initial bool) {
-		runCtx, cancel := context.WithTimeout(ctx, time.Duration(runTimeoutSecs)*time.Second)
-		defer cancel()
-		var stats gaspRunStats
-		runCtx = withGASPRunStats(runCtx, &stats)
-		err := netguard.Contain(logger, "StartMemberGASPSync", func() error {
-			return syncNamedPeersRun(runCtx, eng, peers, authClient, http.DefaultClient, logger, tracker, backoff, &stats)
+		runGASPOnce(ctx, logger, tracker, "StartMemberGASPSync", runTimeoutSecs, initial, func(runCtx context.Context, stats *gaspRunStats) error {
+			return syncNamedPeersRun(runCtx, eng, peers, authClient, http.DefaultClient, logger, tracker, backoff, stats)
 		})
-		recordGASPRun(logger, tracker, &stats, err, initial)
 	}
 	run(true)
 	logger.Info("GASPSync loop started", "interval_secs", intervalSecs)

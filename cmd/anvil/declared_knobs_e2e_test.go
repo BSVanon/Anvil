@@ -98,6 +98,11 @@ func newDeclaredKnobEngineWithOptions(t *testing.T, topics map[string][2]string,
 
 func newDeclaredKnobEngineFromJSON(t *testing.T, topics map[string][]byte, arc *txrelay.ARCClient, withBroadcaster bool) (*v3engine.Handlers, *legacyshim.Shim, *headers.Store, *anvilstorage.Storage) {
 	t.Helper()
+	return newDeclaredKnobEngineWithConfig(t, topics, arc, withBroadcaster, nil)
+}
+
+func newDeclaredKnobEngineWithConfig(t *testing.T, topics map[string][]byte, arc *txrelay.ARCClient, withBroadcaster bool, configure func(*v3engine.Config)) (*v3engine.Handlers, *legacyshim.Shim, *headers.Store, *anvilstorage.Storage) {
+	t.Helper()
 	root := t.TempDir()
 	open := func(name string) *leveldb.DB {
 		db, err := leveldb.OpenFile(filepath.Join(root, name), nil)
@@ -136,7 +141,11 @@ func newDeclaredKnobEngineFromJSON(t *testing.T, topics map[string][]byte, arc *
 		}
 	}
 	store := anvilstorage.New(storageDB)
-	eng, err := v3engine.New(&v3engine.Config{Storage: store, HeadersStore: headersStore, LookupDB: lookupDB, HostingURL: "https://anvil.test", DeclaredDir: dir, NetworkCheck: network, Broadcaster: broadcaster})
+	cfg := &v3engine.Config{Storage: store, HeadersStore: headersStore, LookupDB: lookupDB, HostingURL: "https://anvil.test", DeclaredDir: dir, NetworkCheck: network, Broadcaster: broadcaster}
+	if configure != nil {
+		configure(cfg)
+	}
+	eng, err := v3engine.New(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}

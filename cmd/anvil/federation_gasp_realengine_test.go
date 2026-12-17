@@ -8,15 +8,20 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/config"
+	"github.com/BSVanon/Anvil/internal/overlay/declared"
+	declaredlookup "github.com/BSVanon/Anvil/internal/overlay/declared/lookup"
+	"github.com/BSVanon/Anvil/internal/overlay/health"
 	"github.com/BSVanon/Anvil/internal/overlay/overlaytest"
 	"github.com/BSVanon/Anvil/internal/overlay/peerhygiene"
 	"github.com/BSVanon/Anvil/internal/overlay/provenance"
 	anvilstorage "github.com/BSVanon/Anvil/internal/overlay/storage"
+	"github.com/BSVanon/Anvil/internal/overlay/v3engine"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/gasp"
 	"github.com/bsv-blockchain/go-sdk/chainhash"
@@ -62,10 +67,6 @@ func TestRealEngineSHIPDiscoveryCatchesUpRestartedDeclaredTopic(t *testing.T) {
 		}
 	}
 
-	b, _, _, _ := newDeclaredKnobEngine(t, topics, "")
-	bServer := httptest.NewServer(http.HandlerFunc(b.Lookup))
-	bServer.Close()
-
 	body, tx := declaredKnobBEEF(t, 1)
 	sourceStore.SetClock(func() time.Time { return time.Unix(1000, 0) })
 	submitDeclaredKnobGASP(t, a.Engine, body)
@@ -78,8 +79,43 @@ func TestRealEngineSHIPDiscoveryCatchesUpRestartedDeclaredTopic(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	b, _, _, _ = newDeclaredKnobEngine(t, topics, "")
-	bServer = httptest.NewServer(http.HandlerFunc(b.Lookup))
+	for _, alreadyHeld := range []struct {
+		name string
+		held bool
+	}{{"fresh pull", false}, {"already held", true}} {
+		t.Run(alreadyHeld.name, func(t *testing.T) {
+			assertDeclaredGASPCatchUp(t, topic, service, aServer.URL, shipTestIdentity(t, aWallet), aMux, body, tx, alreadyHeld.held)
+		})
+	}
+}
+
+func assertDeclaredGASPCatchUp(t *testing.T, topic, service, sourceURL, sourceIdentity string, source http.Handler, body []byte, tx *transaction.Transaction, held bool) {
+	t.Helper()
+	prior := health.Default.Snapshot().DeclaredReindexSuggested
+	t.Cleanup(func() { health.Default.SetDeclaredReindexSuggested(prior) })
+	var index *declaredlookup.LookupService
+	b, _, _, _ := newDeclaredKnobEngineWithConfig(t, map[string][]byte{topic: declaredKnobJSON(topic, "all_outputs", "")}, nil, false, func(cfg *v3engine.Config) {
+		cfg.OnDeclaredLoad = func(_ []declared.Loaded, _ []declared.Refused, services map[string]*declaredlookup.LookupService, _ map[string]bool) {
+			index = services[service]
+		}
+	})
+	if index == nil {
+		t.Fatal("declared index was not loaded")
+	}
+	if held {
+		submitDeclaredKnobGASP(t, b.Engine, body)
+	}
+	assertClean := func(stage string) {
+		t.Helper()
+		if dirty, err := index.IsDirty(); dirty || err != nil {
+			t.Errorf("%s sync: declared index dirty=%v, err=%v", stage, dirty, err)
+		}
+		if got := health.Default.Snapshot().DeclaredReindexSuggested; slices.Contains(got, topic) {
+			t.Errorf("%s sync: reindex suggested for %s: %v", stage, topic, got)
+		}
+	}
+	assertClean("before")
+	bServer := httptest.NewServer(http.HandlerFunc(b.Lookup))
 	defer bServer.Close()
 	b.Engine.HostingURL = bServer.URL
 	b.Engine.SyncConfiguration = buildSyncConfiguration(b.Engine, nil)
@@ -88,12 +124,12 @@ func TestRealEngineSHIPDiscoveryCatchesUpRestartedDeclaredTopic(t *testing.T) {
 			delete(b.Engine.SyncConfiguration, name)
 		}
 	}
-	b.Engine.LookupResolver = peerhygiene.NewResolver(overlay.NetworkMainnet, []string{aServer.URL}, slog.Default())
-	identities := map[string]struct{}{shipTestIdentity(t, aWallet): {}}
+	b.Engine.LookupResolver = peerhygiene.NewResolver(overlay.NetworkMainnet, []string{sourceURL}, slog.Default())
+	identities := map[string]struct{}{sourceIdentity: {}}
 	ctx := withGASPDiscoveryPolicy(t.Context(), gaspDiscoveryPolicy{
 		scope: config.GASPPeersMesh, meshIdentities: func() map[string]struct{} { return identities },
 	})
-	client := &outpointCountingClient{handler: aMux}
+	client := &outpointCountingClient{handler: source}
 	if err := syncStandardPeersOnce(ctx, b.Engine, client, slog.Default(), nil, newGASPSyncBackoff(60, 60)); err != nil {
 		t.Fatal(err)
 	}
@@ -111,6 +147,10 @@ func TestRealEngineSHIPDiscoveryCatchesUpRestartedDeclaredTopic(t *testing.T) {
 	if client.requests(transaction.Outpoint{Txid: *tx.TxID(), Index: 1}) == 0 {
 		t.Fatal("the inadmissible output was never fetched")
 	}
+	if fetched := client.requests(transaction.Outpoint{Txid: *tx.TxID(), Index: 0}) > 0; fetched == held {
+		t.Fatalf("admissible output fetched=%v with receiver already holding it=%v", fetched, held)
+	}
+	assertClean("after")
 }
 
 // graphTestManager is a topic that admits output 0 of chosen transactions

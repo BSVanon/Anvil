@@ -65,19 +65,27 @@ func judgeNodeUnits(deps autoUpdateDeps) ([]nodeJudgment, error) {
 		if entry.IsDir() || !strings.HasPrefix(name, "anvil-") || !strings.HasSuffix(name, ".service") {
 			continue
 		}
+		service := strings.TrimSuffix(name, ".service")
 		info, queryErr := deps.unitInfo(name)
+		// The on-disk classifier describes what systemd would load after a reload.
+		if queryErr == nil && info.NeedDaemonReload == "no" {
+			unit, _ := classifyAnvilUnit(deps.paths.systemdDir, service, filepath.Join(deps.paths.systemdDir, name))
+			if unit.kind == nonNodeUnit {
+				continue
+			}
+		}
 		if queryErr != nil {
 			var incomplete *incompleteUnitPropertyError
 			if !errors.As(queryErr, &incomplete) {
 				return nil, errors.New("systemd could not report a node unit")
 			}
-			judgment := judgeNodeUnit(deps, strings.TrimSuffix(name, ".service"), info)
+			judgment := judgeNodeUnit(deps, service, info)
 			judgment.Reason = incomplete.property
 			recordNodeJudgment(deps, judgment)
 			judgments = append(judgments, judgment)
 			continue
 		}
-		judgment := judgeNodeUnit(deps, strings.TrimSuffix(name, ".service"), info)
+		judgment := judgeNodeUnit(deps, service, info)
 		recordNodeJudgment(deps, judgment)
 		judgments = append(judgments, judgment)
 	}

@@ -24,6 +24,78 @@ func TestDoctorAutomaticUpdateChecksPass(t *testing.T) {
 	}
 }
 
+func TestAutomaticUpdateJudgmentSkipsNonNodeUnits(t *testing.T) {
+	deps := healthyDoctorAutoDeps(t)
+	writeUnit := func(name, body string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(deps.paths.systemdDir, name+".service"), []byte(body), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const helper, unknown = "anvil-maintenance", "anvil-unknown"
+	writeUnit(helper, "[Service]\nType=oneshot\nUser=root\nExecStart=/usr/bin/true\n")
+	for _, check := range doctorAutomaticUpdateChecks(deps, false) {
+		if !check.Healthy {
+			t.Errorf("with non-node unit, %s failed: %s", check.Name, check.Message)
+		}
+	}
+
+	writeUnit(unknown, "[Service]\nType=oneshot\nExecStart=/bin/sh -c true\n")
+	candidates, reasons := readAutomaticPolicies(deps)
+	if len(reasons) != 2 || reasons[unknown] != updatepolicy.ReasonUnitUnrecognized || reasons["anvil-a"] != updatepolicy.ReasonValid {
+		t.Errorf("unexpected per-service reasons: %v", reasons)
+	}
+	if len(candidates) != 1 || candidates[0].Target.Service != "anvil-a" || !candidates[0].Desired.Enabled || candidates[0].Desired.DelaySeconds != 86400 || candidates[0].Desired.Generation != 4 {
+		t.Errorf("node policy was not read as configured: %+v", candidates)
+	}
+	for _, check := range doctorAutomaticUpdateChecks(deps, false) {
+		if check.Name == "automatic-update desired state" {
+			if check.Healthy || !strings.Contains(check.Message, unknown+" (unit_unrecognized") || strings.Contains(check.Message, helper) {
+				t.Errorf("unexpected desired-state check: %+v", check)
+			}
+			return
+		}
+	}
+	t.Fatal("doctor omitted the automatic-update desired state check")
+}
+
+func TestAutomaticUpdateJudgesNodeWithPendingNonNodeDropIn(t *testing.T) {
+	deps := healthyDoctorAutoDeps(t)
+	const service = "anvil-a"
+	const unit = service + ".service"
+	query := deps.unitInfo
+	loaded, err := query(unit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dropInDir := filepath.Join(deps.paths.systemdDir, unit+".d")
+	if err := os.Mkdir(dropInDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	const oneshot = "[Service]\nType=oneshot\nUser=root\nExecStart=\nExecStart=/usr/bin/true\n"
+	if err := os.WriteFile(filepath.Join(dropInDir, "pending.conf"), []byte(oneshot), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(deps.paths.systemdDir, "anvil-maintenance.service"), []byte(oneshot), 0644); err != nil {
+		t.Fatal(err)
+	}
+	loaded.NeedDaemonReload = "yes"
+	deps.unitInfo = func(name string) (effectiveUnit, error) {
+		if name == unit {
+			return loaded, nil
+		}
+		return query(name)
+	}
+	judgments, err := judgeNodeUnits(deps)
+	if err != nil || len(judgments) != 1 || judgments[0].Service != service || judgments[0].Reason != updatepolicy.UnitReasonNeedDaemonReload {
+		t.Fatalf("want only %s judged with the daemon-reload reason, got %+v (err %v)", service, judgments, err)
+	}
+	targets, reasons, err := scanRootAutoServiceTargets(deps)
+	if err != nil || len(targets) != 0 || len(reasons) != 1 || reasons[service] != updatepolicy.ReasonUnitUnrecognized {
+		t.Fatalf("want only %s reported as unit_unrecognized, got targets=%+v reasons=%v err=%v", service, targets, reasons, err)
+	}
+}
+
 func TestDoctorRefusesFlaglessAutomaticService(t *testing.T) {
 	deps := healthyDoctorAutoDeps(t)
 	path := filepath.Join(deps.paths.systemdDir, autoServiceName)

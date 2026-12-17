@@ -14,11 +14,23 @@ import (
 	"errors"
 	"log"
 	"log/slog"
+	"strings"
 )
 
 // ErrAdvertMintPaused is returned when an advertisement create is intentionally
 // paused by Anvil's mint gate.
 var ErrAdvertMintPaused = errors.New("advertisement mint paused")
+
+// OutsideHostLevel lowers the SDK's remote lookup and GASP failures before
+// repeat counting. Cancellation records still go through Wrap at their original level.
+func OutsideHostLevel(r slog.Record) slog.Level {
+	if r.Level == slog.LevelError &&
+		(r.Message == "Error querying host" || r.Message == "RequestNode failed" || strings.HasPrefix(r.Message, "Error querying tracker: ")) &&
+		!isCancellation(r) {
+		return slog.LevelWarn
+	}
+	return r.Level
+}
 
 // Wrap returns inner with one change: an Error record whose "error" attribute
 // is, or wraps, context.Canceled, context.DeadlineExceeded, or

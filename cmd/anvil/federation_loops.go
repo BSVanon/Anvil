@@ -11,7 +11,6 @@ import (
 
 	"github.com/BSVanon/Anvil/internal/config"
 	"github.com/BSVanon/Anvil/internal/goodneighbour"
-	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/BSVanon/Anvil/internal/overlay/federation"
 	"github.com/BSVanon/Anvil/internal/overlay/gaspstatus"
 	"github.com/BSVanon/Anvil/internal/overlay/peerhygiene"
@@ -368,14 +367,9 @@ func runGASPSyncWithTimeout(ctx context.Context, eng *engine.Engine, logger *slo
 	}
 	backoff := newGASPSyncBackoff(intervalSecs, backoffMaxSecs)
 	run := func(initial bool) {
-		runCtx, cancel := context.WithTimeout(ctx, time.Duration(runTimeoutSecs)*time.Second)
-		defer cancel()
-		var stats gaspRunStats
-		runCtx = withGASPRunStats(runCtx, &stats)
-		err := netguard.Contain(logger, "StartGASPSync", func() error {
-			return syncStandardPeersRun(runCtx, eng, http.DefaultClient, logger, tracker, backoff, &stats)
+		runGASPOnce(ctx, logger, tracker, "StartGASPSync", runTimeoutSecs, initial, func(runCtx context.Context, stats *gaspRunStats) error {
+			return syncStandardPeersRun(runCtx, eng, http.DefaultClient, logger, tracker, backoff, stats)
 		})
-		recordGASPRun(logger, tracker, &stats, err, initial)
 	}
 	run(true)
 	logger.Info("GASPSync loop started", "interval_secs", intervalSecs)

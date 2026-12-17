@@ -45,10 +45,11 @@ type repeatEntry struct {
 // RepeatHandler suppresses excess records sharing the same level and
 // normalised template. Summaries bypass this handler to avoid recursion.
 type RepeatHandler struct {
-	next  slog.Handler
-	limit int
-	now   func() time.Time
-	state *repeatState
+	next        slog.Handler
+	limit       int
+	now         func() time.Time
+	state       *repeatState
+	recordLevel func(slog.Record) slog.Level
 }
 
 type repeatState struct {
@@ -76,7 +77,17 @@ func (h *RepeatHandler) Enabled(ctx context.Context, level slog.Level) bool {
 	return h.next.Enabled(ctx, level)
 }
 
+// WithRecordLevel sets the level used for both the record and its repeat summary.
+func (h *RepeatHandler) WithRecordLevel(level func(slog.Record) slog.Level) *RepeatHandler {
+	clone := h.clone(h.next)
+	clone.recordLevel = level
+	return clone
+}
+
 func (h *RepeatHandler) Handle(ctx context.Context, r slog.Record) error {
+	if h.recordLevel != nil {
+		r.Level = h.recordLevel(r)
+	}
 	now := h.now().UTC()
 	key := repeatKey{level: r.Level, template: normalizeTemplate(r.Message)}
 	h.state.mu.Lock()
@@ -204,7 +215,9 @@ func (h *RepeatHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
 func (h *RepeatHandler) WithGroup(name string) slog.Handler { return h.clone(h.next.WithGroup(name)) }
 
 func (h *RepeatHandler) clone(next slog.Handler) *RepeatHandler {
-	return &RepeatHandler{next: next, limit: h.limit, now: h.now, state: h.state}
+	clone := *h
+	clone.next = next
+	return &clone
 }
 
 // Top returns the ten most frequent templates in the rolling last 60 minutes.
