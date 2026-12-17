@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"log/slog"
 	"sync"
@@ -11,15 +10,8 @@ import (
 	"github.com/BSVanon/Anvil/internal/overlay/gaspstatus"
 	"github.com/BSVanon/Anvil/internal/overlay/peerhygiene"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
-	goSdkOverlay "github.com/bsv-blockchain/go-sdk/overlay"
-	"github.com/bsv-blockchain/go-sdk/overlay/lookup"
-	"github.com/bsv-blockchain/go-sdk/transaction"
 	"github.com/bsv-blockchain/go-sdk/util"
 )
-
-// shipDiscoveryTimeout is the pinned engine's discovery lookup bound
-// (engine/engine.go:1030).
-const shipDiscoveryTimeout = 60 * time.Second
 
 // defaultGASPSyncBackoffMaxSecs is overlay.gasp_sync_backoff_max_secs's
 // default, used when a caller passes 0.
@@ -130,83 +122,6 @@ func runBackedOffGASPPull(ctx context.Context, backoff *peerhygiene.SyncBackoff,
 		}
 	}
 	return false, err
-}
-
-// discoverSHIPSyncPeers ports the pinned engine's discoverSHIPPeers and
-// extractPeerEndpoints (engine/engine.go:1016-1114) unchanged, so a
-// SHIP-type topic finds the same peers it did through StartGASPSync.
-//
-// Divergence from the canonical TypeScript engine (Engine.ts, around lines
-// 1640-1660), which accepts a SHIP advertisement for every topic: the pinned
-// Go engine maps only tm_ship and tm_slap, so any other SHIP-type topic finds
-// no peers here, and no ls_ship query is made for it. This keeps the pinned
-// behaviour.
-func discoverSHIPSyncPeers(ctx context.Context, eng *engine.Engine, topic string) ([]string, error) {
-	expected, known := shipDiscoveryProtocol(topic)
-	if !known {
-		return nil, nil
-	}
-	eng.LookupResolver.SetSLAPTrackers(eng.SLAPTrackers)
-	query, err := json.Marshal(map[string]any{"topics": []string{topic}})
-	if err != nil {
-		return nil, err
-	}
-	timeoutCtx, cancel := context.WithTimeout(ctx, shipDiscoveryTimeout)
-	defer cancel()
-	answer, err := eng.LookupResolver.Query(timeoutCtx, &lookup.LookupQuestion{Service: "ls_ship", Query: query})
-	if err != nil {
-		return nil, err
-	}
-	if answer == nil || answer.Type != lookup.AnswerTypeOutputList {
-		return nil, nil
-	}
-	endpoints := make(map[string]struct{}, len(answer.Outputs))
-	peers := make([]string, 0, len(answer.Outputs))
-	for _, output := range answer.Outputs {
-		domain := advertisedSyncDomain(eng, output, expected)
-		if _, seen := endpoints[domain]; domain == "" || seen || domain == eng.HostingURL {
-			continue
-		}
-		endpoints[domain] = struct{}{}
-		peers = append(peers, domain)
-	}
-	return peers, nil
-}
-
-// shipDiscoveryProtocol is the pinned engine's expectedProtocolForTopic.
-func shipDiscoveryProtocol(topic string) (goSdkOverlay.Protocol, bool) {
-	switch topic {
-	case "tm_ship":
-		return goSdkOverlay.ProtocolSHIP, true
-	case "tm_slap":
-		return goSdkOverlay.ProtocolSLAP, true
-	default:
-		return "", false
-	}
-}
-
-// advertisedSyncDomain is the pinned engine's parseAdvertisementDomain.
-func advertisedSyncDomain(eng *engine.Engine, output *lookup.OutputListItem, expected goSdkOverlay.Protocol) string {
-	if output == nil {
-		return ""
-	}
-	beef, _, txid, err := transaction.ParseBeef(output.Beef)
-	if err != nil || txid == nil {
-		return ""
-	}
-	tx := beef.FindTransactionByHash(txid)
-	if tx == nil || len(tx.Outputs) <= int(output.OutputIndex) {
-		return ""
-	}
-	out := tx.Outputs[output.OutputIndex]
-	if out == nil || out.LockingScript == nil || eng.Advertiser == nil {
-		return ""
-	}
-	advertisement, err := eng.Advertiser.ParseAdvertisement(out.LockingScript)
-	if err != nil || advertisement == nil || advertisement.Protocol != expected {
-		return ""
-	}
-	return advertisement.Domain
 }
 
 var backoffFullLog = struct {

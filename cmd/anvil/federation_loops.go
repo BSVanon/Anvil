@@ -180,12 +180,15 @@ func wireV3Federation(
 	logger *slog.Logger,
 	states ...*goodneighbour.State,
 ) func() {
-	stop, _ := wireV3FederationMint(cfg, v3Eng, gaspTracker, shipStore, slapStore, anvilStore, nodeWallet, nil, logger, states...)
+	stop, _, start := wireV3FederationMint(cfg, v3Eng, gaspTracker, shipStore, slapStore, anvilStore, nodeWallet, nil, logger, states...)
+	if start != nil {
+		start(gaspDiscoveryPolicy{scope: cfg.Overlay.GASPPeers})
+	}
 	return stop
 }
 
 // wireV3FederationMint is wireV3Federation with the wallet facts the
-// advertisement mint gate reads (nil: the gate keeps only its failure backoff).
+// advertisement mint gate reads. The public GASP loop starts once mesh evidence is available.
 func wireV3FederationMint(
 	cfg *config.Config,
 	v3Eng *engine.Engine,
@@ -197,20 +200,20 @@ func wireV3FederationMint(
 	mintSrc *mintSources,
 	logger *slog.Logger,
 	states ...*goodneighbour.State,
-) (func(), *advertMintGate) {
+) (func(), *advertMintGate, func(gaspDiscoveryPolicy)) {
 	noop := func() {}
 	if v3Eng == nil {
-		return noop, nil
+		return noop, nil, nil
 	}
 	if !cfg.Overlay.EnableGASPSync {
 		log.Printf("v3 federation disabled (cfg.Overlay.EnableGASPSync = false); GASP routes still serve inbound requests")
-		return noop, nil
+		return noop, nil, nil
 	}
 
 	namedPeers := sanitizeNamedPeers(cfg.Overlay.NamedPeers)
 	closedNetwork := len(namedPeers) > 0
 	if !closedNetwork && cfg.Node.PublicURL == "" {
-		return noop, nil
+		return noop, nil, nil
 	}
 
 	shipTrackers, slapTrackers := resolveFederationTrackers(cfg, namedPeers)
@@ -280,13 +283,15 @@ func wireV3FederationMint(
 	if closedNetwork {
 		if nodeWallet == nil {
 			logger.Error("named-peer GASP sync requires the node identity wallet")
-			return cancel, mint
+			return cancel, mint, nil
 		}
 		go runNamedPeerGASPSyncWithTimeout(withGASPGraphLimits(ctx, gaspLimits), v3Eng, namedPeers, nodeWallet, logger, cfg.Overlay.GASPSyncIntervalSecs, cfg.Overlay.GASPSyncRunTimeoutSecs, cfg.Overlay.GASPSyncBackoffMaxSecs, gaspTracker)
-	} else {
-		go runGASPSyncWithTimeout(withGASPGraphLimits(ctx, gaspLimits), v3Eng, logger, cfg.Overlay.GASPSyncIntervalSecs, cfg.Overlay.GASPSyncRunTimeoutSecs, cfg.Overlay.GASPSyncBackoffMaxSecs, gaspTracker)
+		return cancel, mint, nil
 	}
-	return cancel, mint
+	return cancel, mint, func(policy gaspDiscoveryPolicy) {
+		syncCtx := withGASPDiscoveryPolicy(withGASPGraphLimits(ctx, gaspLimits), policy)
+		go runGASPSyncWithTimeout(syncCtx, v3Eng, logger, cfg.Overlay.GASPSyncIntervalSecs, cfg.Overlay.GASPSyncRunTimeoutSecs, cfg.Overlay.GASPSyncBackoffMaxSecs, gaspTracker)
+	}
 }
 
 // runSyncAdvertisements ticks engine.SyncAdvertisements at the

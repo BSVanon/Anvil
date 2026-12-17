@@ -5,6 +5,11 @@ import (
 	"time"
 )
 
+const (
+	GASPPeersMesh = "mesh"
+	GASPPeersSHIP = "ship"
+)
+
 // BroadcastConfig controls the bounded network time spent walking broadcast
 // destinations. All values apply when the process next starts.
 type BroadcastConfig struct {
@@ -72,6 +77,11 @@ func validateFloat(key string, value, min, max float64) error {
 }
 
 func finalizeOperational(cfg *Config) error {
+	switch cfg.Overlay.GASPPeers {
+	case GASPPeersMesh, GASPPeersSHIP:
+	default:
+		return fmt.Errorf("overlay.gasp_peers must be %q or %q", GASPPeersMesh, GASPPeersSHIP)
+	}
 	if err := validateInt64("overlay.topic_max_bytes", cfg.Overlay.TopicMaxBytes, 16<<20, 1<<40); err != nil {
 		return err
 	}

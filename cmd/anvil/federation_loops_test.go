@@ -49,13 +49,11 @@ type panickingResolver struct{ calls *atomic.Int64 }
 
 func (r panickingResolver) SLAPTrackers() []string { return nil }
 
-func (r panickingResolver) SetSLAPTrackers([]string) {
-	r.calls.Add(1)
-	panic("resolver panicked")
-}
+func (r panickingResolver) SetSLAPTrackers([]string) {}
 
 func (r panickingResolver) Query(context.Context, *lookup.LookupQuestion) (*lookup.LookupAnswer, error) {
-	return nil, nil
+	r.calls.Add(1)
+	panic("resolver panicked")
 }
 
 type deadlineResolver struct{ deadlines chan<- time.Duration }

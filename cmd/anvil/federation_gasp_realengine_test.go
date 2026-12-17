@@ -7,10 +7,12 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/config"
 	"github.com/BSVanon/Anvil/internal/overlay/overlaytest"
 	"github.com/BSVanon/Anvil/internal/overlay/peerhygiene"
 	"github.com/BSVanon/Anvil/internal/overlay/provenance"
@@ -19,9 +21,97 @@ import (
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/gasp"
 	"github.com/bsv-blockchain/go-sdk/chainhash"
 	"github.com/bsv-blockchain/go-sdk/overlay"
+	"github.com/bsv-blockchain/go-sdk/overlay/lookup"
 	"github.com/bsv-blockchain/go-sdk/script"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 )
+
+func TestRealEngineSHIPDiscoveryCatchesUpRestartedDeclaredTopic(t *testing.T) {
+	const topic, service = "tm_net", "ls_net"
+	topics := map[string][2]string{topic: {"all_outputs", ""}}
+	a, _, _, sourceStore := newDeclaredKnobEngine(t, topics, "")
+	aMux := canonicalGASPMux(a.Engine)
+	aMux.HandleFunc("/lookup", a.Lookup)
+	aServer := httptest.NewServer(aMux)
+	defer aServer.Close()
+	a.Engine.HostingURL = aServer.URL
+	aWallet := newFederationTestWallet(t)
+	for _, ad := range []struct {
+		protocol              overlay.Protocol
+		manager, lookup, name string
+	}{
+		{overlay.ProtocolSHIP, "tm_ship", "ls_ship", topic},
+		{overlay.ProtocolSLAP, "tm_slap", "ls_slap", "ls_ship"},
+	} {
+		advert := syncTestAdvert(t, aWallet, ad.protocol, aServer.URL, ad.name)
+		beef, _, txid, err := transaction.ParseBeef(advert.Beef)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := sourceStore.InsertOutputs(t.Context(), ad.manager, txid, []uint32{0}, nil, beef, nil); err != nil {
+			t.Fatal(err)
+		}
+		service, ok := a.Engine.GetLookupService(ad.lookup)
+		if !ok {
+			t.Fatalf("missing lookup service %s", ad.lookup)
+		}
+		if err := service.OutputAdmittedByTopic(t.Context(), &engine.OutputAdmittedByTopic{
+			Topic: ad.manager, OutputIndex: 0, AtomicBEEF: advert.Beef,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	b, _, _, _ := newDeclaredKnobEngine(t, topics, "")
+	bServer := httptest.NewServer(http.HandlerFunc(b.Lookup))
+	bServer.Close()
+
+	body, tx := declaredKnobBEEF(t, 1)
+	sourceStore.SetClock(func() time.Time { return time.Unix(1000, 0) })
+	submitDeclaredKnobGASP(t, a.Engine, body)
+	// Include a legacy source output that the current declaration refuses.
+	beef, _, _, err := transaction.ParseBeef(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sourceStore.InsertOutputs(t.Context(), topic, tx.TxID(), []uint32{1}, nil, beef, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	b, _, _, _ = newDeclaredKnobEngine(t, topics, "")
+	bServer = httptest.NewServer(http.HandlerFunc(b.Lookup))
+	defer bServer.Close()
+	b.Engine.HostingURL = bServer.URL
+	b.Engine.SyncConfiguration = buildSyncConfiguration(b.Engine, nil)
+	for name := range b.Engine.SyncConfiguration {
+		if name != topic {
+			delete(b.Engine.SyncConfiguration, name)
+		}
+	}
+	b.Engine.LookupResolver = peerhygiene.NewResolver(overlay.NetworkMainnet, []string{aServer.URL}, slog.Default())
+	identities := map[string]struct{}{shipTestIdentity(t, aWallet): {}}
+	ctx := withGASPDiscoveryPolicy(t.Context(), gaspDiscoveryPolicy{
+		scope: config.GASPPeersMesh, meshIdentities: func() map[string]struct{} { return identities },
+	})
+	client := &outpointCountingClient{handler: aMux}
+	if err := syncStandardPeersOnce(ctx, b.Engine, client, slog.Default(), nil, newGASPSyncBackoff(60, 60)); err != nil {
+		t.Fatal(err)
+	}
+	facilitator := peerhygiene.BoundedFacilitator{Client: bServer.Client()}
+	answer, err := facilitator.Lookup(
+		t.Context(), bServer.URL, &lookup.LookupQuestion{Service: service, Query: json.RawMessage("{}")},
+	)
+	if err != nil || answer == nil || len(answer.Outputs) != 1 {
+		t.Fatalf("restarted node lookup = %+v (err %v), want one admitted output", answer, err)
+	}
+	_, _, got, err := transaction.ParseBeef(answer.Outputs[0].Beef)
+	if err != nil || got == nil || *got != *tx.TxID() || answer.Outputs[0].OutputIndex != 0 {
+		t.Fatalf("lookup output = %v:%d (err %v), want %v:0", got, answer.Outputs[0].OutputIndex, err, tx.TxID())
+	}
+	if client.requests(transaction.Outpoint{Txid: *tx.TxID(), Index: 1}) == 0 {
+		t.Fatal("the inadmissible output was never fetched")
+	}
+}
 
 // graphTestManager is a topic that admits output 0 of chosen transactions
 // only: always for an "always" transaction, and for a "needsCoin" one only when

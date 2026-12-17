@@ -61,6 +61,7 @@ type nodeRuntime struct {
 	bondCheck        *bond.Checker
 	nodeWallet       *wallet.NodeWallet
 	advertMintGate   *advertMintGate
+	startGASP        func(gaspDiscoveryPolicy)
 	proofFetcher     *spv.ProofFetcher
 	channelScheduler *channels.Scheduler
 	txFolder         *txsource.FolderSource

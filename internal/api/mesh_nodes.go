@@ -1,11 +1,11 @@
 package api
 
 import (
-	"encoding/json"
 	"net/http"
 	"sort"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/envelope"
 	"github.com/BSVanon/Anvil/internal/feeds"
 	"github.com/BSVanon/Anvil/internal/version"
 )
@@ -124,80 +124,46 @@ func (s *Server) handleMeshNodes(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// 3. Heartbeat envelopes — canonical for liveness
-	if s.envelopeStore != nil {
-		envs, err := s.queryPublicEnvelopes(heartbeatTopic, 100, 0)
-		if err == nil {
-			// Dedup: keep newest heartbeat per pubkey
-			seen := make(map[string]bool)
-			for _, env := range envs {
-				if !peerView.AllowsIdentity(env.Pubkey) {
-					continue
-				}
-				if env.Private {
-					continue
-				}
-				if seen[env.Pubkey] {
-					continue
-				}
-				seen[env.Pubkey] = true
+	s.forEachMeshHeartbeat(peerView, func(env *envelope.Envelope, hb meshHeartbeat) {
+		privateCensus.addHeartbeat(env.Pubkey, hb.PrivatePeers)
 
-				if env.Pubkey == s.identityPub {
-					continue // self already handled
-				}
+		b, ok := nodes[env.Pubkey]
+		if !ok {
+			b = &builder{node: MeshNode{Identity: env.Pubkey}}
+			nodes[env.Pubkey] = b
+		}
+		b.node.Evidence.Heartbeat = true
+		if apiURL, ok := feeds.PublicAPIURL(hb.APIURL); ok {
+			b.node.URL = apiURL
+			b.node.Evidence.HeartbeatURL = true
+		}
 
-				var hb struct {
-					Node         string   `json:"node"`
-					Version      string   `json:"version"`
-					Height       uint32   `json:"height"`
-					Peers        int      `json:"peers"`
-					Topics       []string `json:"topics"`
-					APIURL       string   `json:"api_url"`
-					PrivatePeers []string `json:"private_peers"`
+		// Heartbeat is canonical for these fields
+		if hb.Node != "" {
+			b.node.Name = hb.Node
+		}
+		if hb.Version != "" {
+			b.node.Version = hb.Version
+		}
+		b.node.Height = hb.Height
+		b.node.Peers = hb.Peers
+		if len(hb.Topics) > 0 {
+			b.node.Topics = make([]string, 0, min(len(hb.Topics), maxMeshNodeTopics))
+			for _, topic := range hb.Topics {
+				if len(b.node.Topics) == maxMeshNodeTopics {
+					b.node.TopicsTotal = len(hb.Topics)
+					break
 				}
-				if err := json.Unmarshal([]byte(env.Payload), &hb); err != nil {
-					continue
-				}
-				privateCensus.addHeartbeat(env.Pubkey, hb.PrivatePeers)
-
-				b, ok := nodes[env.Pubkey]
-				if !ok {
-					b = &builder{node: MeshNode{Identity: env.Pubkey}}
-					nodes[env.Pubkey] = b
-				}
-				b.node.Evidence.Heartbeat = true
-				if apiURL, ok := feeds.PublicAPIURL(hb.APIURL); ok {
-					b.node.URL = apiURL
-					b.node.Evidence.HeartbeatURL = true
-				}
-
-				// Heartbeat is canonical for these fields
-				if hb.Node != "" {
-					b.node.Name = hb.Node
-				}
-				if hb.Version != "" {
-					b.node.Version = hb.Version
-				}
-				b.node.Height = hb.Height
-				b.node.Peers = hb.Peers
-				if len(hb.Topics) > 0 {
-					b.node.Topics = make([]string, 0, min(len(hb.Topics), maxMeshNodeTopics))
-					for _, topic := range hb.Topics {
-						if len(b.node.Topics) == maxMeshNodeTopics {
-							b.node.TopicsTotal = len(hb.Topics)
-							break
-						}
-						b.node.Topics = append(b.node.Topics, topic)
-					}
-				}
-
-				// last_seen from local ReceivedAt (not remote clock)
-				ageSecs := int(now.Sub(env.ReceivedAt).Seconds())
-				b.node.Evidence.HeartbeatAgeSec = &ageSecs
-				receivedStr := env.ReceivedAt.UTC().Format(time.RFC3339)
-				b.node.LastSeen = receivedStr
+				b.node.Topics = append(b.node.Topics, topic)
 			}
 		}
-	}
+
+		// last_seen from local ReceivedAt (not remote clock)
+		ageSecs := int(now.Sub(env.ReceivedAt).Seconds())
+		b.node.Evidence.HeartbeatAgeSec = &ageSecs
+		receivedStr := env.ReceivedAt.UTC().Format(time.RFC3339)
+		b.node.LastSeen = receivedStr
+	})
 
 	// 4. Overlay directory — canonical for URL/domain registration
 	if s.overlayDir != nil {

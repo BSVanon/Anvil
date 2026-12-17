@@ -244,6 +244,11 @@ func (a *Advertiser) FindAllAdvertisements(protocol overlay.Protocol) ([]*oa.Adv
 // admin-token.Decode (the canonical PushDrop decoder for overlay admin
 // tokens).
 func (a *Advertiser) ParseAdvertisement(outputScript *script.Script) (*oa.Advertisement, error) {
+	return ParseAdvertisement(outputScript)
+}
+
+// ParseAdvertisement decodes an overlay admin token without a publishing wallet.
+func ParseAdvertisement(outputScript *script.Script) (*oa.Advertisement, error) {
 	if outputScript == nil || len(*outputScript) == 0 {
 		return nil, errors.New("federation: advertiser: empty script")
 	}

@@ -261,6 +261,7 @@ enable_gasp_sync = true
 # topic_max_bytes = 268435456 # 256 MiB per declared topic (16 MiB–1 TiB)
 # topic_quota_warn_percent = 80 # warning threshold for declared topic stored bytes (50–99)
 # gasp_sync_interval_secs = 1800   # interval between federation sync passes
+# gasp_peers = "mesh" # SHIP hosts known through mesh heartbeats or live gossip. "ship" pulls every SHIP host.
 # gasp_sync_run_timeout_secs = 600  # maximum duration of one complete GASP sync run
 # gasp_max_graph_nodes = 256 # most outputs (outpoints, not transactions) one GASP root may request before it is refused (16–4096)
 # gasp_max_graph_bytes = 33554432 # most one GASP root may fetch (counted per output as received, hex plus overhead, so many outputs of one large parent count it many times; a single dependency over about 16 MiB raw is always refused) or rebuild before it is refused (1048576–67108864)
