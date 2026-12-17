@@ -138,7 +138,7 @@ upgrade discovery run. The others apply after restart.
 | `gateway.txt_lookup_timeout`, `gateway.txt_negative_ttl`, `gateway.txt_cache_entries` | `3s`, `1m`, `10000` | restart | Bounds respectively: 500ms–30s, 1s–24h, 100–1000000. |
 | `gateway.scope_scan_timeout`, `gateway.scope_retry_ttl` | `2m`, `1m` | restart | Bounds respectively: 5s–10m, 5s–1h. |
 | `gateway.scope_max_depth`, `gateway.scope_max_outpoints`, `gateway.scope_max_bytes` | `4`, `2000`, `33554432` | restart | Site-scope walk bounds. Valid ranges respectively: 1–16, 100–200000, 1048576–1073741824. Per-site overrides may replace any of these values immediately. |
-| `gateway.index_max_origins`, `gateway.index_max_outpoints`, `gateway.index_poll_interval` | `1000`, `200000`, `30s` | restart | Bounds respectively: 1–100000, 1000–10000000, 5s–1h. |
+| `gateway.index_max_origins`, `gateway.index_max_outpoints`, `gateway.index_poll_interval` | `1000`, `200000`, `30s` | restart | Bounds respectively: 1–100000, 1000–10000000, 5s–1h. Scoped roots are counted in order: explicit `content.allow_origins`, the effective `api.explorer_origin` fallback, tracked origins, then gateway site roots. With `gateway.index_max_origins = 1` and no explicit allowlist entries, the explorer fallback can take the only slot. |
 | `gateway.registration_per_identity`, `gateway.registration_total` | `10`, `1000` | restart | Bounds respectively: 1–1000, 1–1000000. |
 | `envelopes.max_future_skew_secs` | `600` | restart | How far past its receive time an envelope's timestamp may sit before the node refuses it (POST /data answers 422; gossip and catch-up drop it). Valid range: `60` through `86400`. A timestamp of `0` is still accepted. Stored envelopes are not deleted. |
 | `api.app_payments.topic_rule_signers` | empty list | restart | Entries of the form `<topic>=<33-byte compressed public key hex>`. Each names the one signer whose envelopes set that exact topic's payment or token rule, replacing a rule-setter the node learned. A topic appears at most once and may be any non-empty string an envelope can carry. The signer must be a compressed key on the curve. The node applies the entries at boot as permanent operator pins (the signer's later rule envelopes, durable or ephemeral, still update the rule); `anvil topic-rule set` and `clear` change a pin live, and a clear is undone at the next boot while the entry stays in the config. Removing an entry leaves its operator pin in place until `anvil topic-rule clear TOPIC`. |
@@ -205,6 +205,12 @@ If `anvil topic prune` is interrupted, run it again before adding the topic back
 | `messaging.private_home_max_members` | `10000` | restart | Most members one home set may list. Valid range: `1` through `1000000`. |
 | `messaging.private_home_max_ttl` | `2592000` (30 days) | restart | Longest lifetime of a home record, in seconds. Valid range: `3600` through `7776000`. |
 | `messaging.private_homes` | `false` | restart | Keeps the existing closed-mesh home-set behavior and requires non-empty `mesh.allowed_peers`. |
+| `messaging.max_inbox_messages` | `5000` | restart | Maximum stored messages per recipient across all boxes. An explicit `0` disables the count limit. |
+| `messaging.max_inbox_bytes` | `67108864` (64 MiB) | restart | Maximum stored message body bytes per recipient across all boxes. An explicit `0` disables the byte limit. |
+
+An inbox already over either cap keeps its messages and refuses new sends
+with HTTP 429 `ERR_INBOX_QUOTA_EXCEEDED` until acknowledgement or expiry
+frees enough room.
 
 An owner advertises every home through its own `tm_messagebox` records. A
 sender tries one advertised home and moves to the next on connection or send

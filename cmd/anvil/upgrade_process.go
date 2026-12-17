@@ -33,6 +33,10 @@ func strictRunningAnvilServices() ([]string, error) {
 }
 
 func enumerateUpgradeServices(strict bool) ([]diagnostics.ServiceState, error) {
+	return systemdUpgradeServices(strict, true)
+}
+
+func systemdUpgradeServices(strict, nodesOnly bool) ([]diagnostics.ServiceState, error) {
 	out, err := combinedOutputWithTimeout(systemctlCommandTimeout, "systemctl", "list-units", "--all", "--no-legend", "--plain", "anvil-*.service")
 	if err != nil {
 		return nil, fmt.Errorf("systemctl list-units: %w", err)
@@ -49,28 +53,17 @@ func enumerateUpgradeServices(strict bool) ([]diagnostics.ServiceState, error) {
 	}
 	states := make([]diagnostics.ServiceState, 0, len(names))
 	for _, name := range names {
-		show, showErr := combinedOutputWithTimeout(systemctlCommandTimeout, "systemctl", "show", "--property=ActiveState,SubState,NRestarts,MainPID", name+".service")
+		state, fragmentPath, showErr := upgradeServiceState(name)
 		if showErr != nil {
 			if strict {
 				return nil, fmt.Errorf("systemctl show %s.service: %w", name, showErr)
 			}
 			continue
 		}
-		state := diagnostics.ServiceState{Name: name, ActiveState: "unknown"}
-		for _, line := range strings.Split(string(show), "\n") {
-			key, value, found := strings.Cut(line, "=")
-			if !found {
+		if nodesOnly {
+			launch, _ := classifyAnvilUnit(cliSystemdDir, name, fragmentPath)
+			if launch.kind == nonNodeUnit {
 				continue
-			}
-			switch key {
-			case "ActiveState":
-				state.ActiveState = value
-			case "SubState":
-				state.SubState = value
-			case "NRestarts":
-				state.NRestarts, _ = strconv.Atoi(value)
-			case "MainPID":
-				state.MainPID, _ = strconv.Atoi(value)
 			}
 		}
 		states = append(states, state)
@@ -78,12 +71,42 @@ func enumerateUpgradeServices(strict bool) ([]diagnostics.ServiceState, error) {
 	return states, nil
 }
 
+func upgradeServiceState(name string) (diagnostics.ServiceState, string, error) {
+	show, err := combinedOutputWithTimeout(systemctlCommandTimeout, "systemctl", "show", "--property=ActiveState,SubState,NRestarts,MainPID,FragmentPath", name+".service")
+	if err != nil {
+		return diagnostics.ServiceState{}, "", err
+	}
+	state := diagnostics.ServiceState{Name: name, ActiveState: "unknown"}
+	var fragmentPath string
+	for _, line := range strings.Split(string(show), "\n") {
+		key, value, found := strings.Cut(line, "=")
+		if !found {
+			continue
+		}
+		switch key {
+		case "ActiveState":
+			state.ActiveState = value
+		case "SubState":
+			state.SubState = value
+		case "NRestarts":
+			state.NRestarts, _ = strconv.Atoi(value)
+		case "MainPID":
+			state.MainPID, _ = strconv.Atoi(value)
+		case "FragmentPath":
+			fragmentPath = value
+		}
+	}
+	return state, fragmentPath, nil
+}
+
 func findUpgradeOrphans() ([]diagnostics.AnvilProcess, error) {
 	processes, err := diagnostics.EnumerateAnvilProcesses()
 	if err != nil {
 		return nil, err
 	}
-	services, err := enumerateUpgradeServices(false)
+	// A systemd-managed PID is never an orphan, even when its unit is
+	// excluded from the restart plan.
+	services, err := systemdUpgradeServices(false, false)
 	if err != nil {
 		return nil, err
 	}

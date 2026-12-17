@@ -11,8 +11,53 @@ import (
 	"testing"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/config"
 	"github.com/BSVanon/Anvil/internal/messaging"
 )
+
+func TestSendMessageParsedInboxLimit(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		toml   string
+		status int
+		code   string
+	}{
+		{name: "default", status: http.StatusTooManyRequests, code: "ERR_INBOX_QUOTA_EXCEEDED"},
+		{name: "unlimited count", toml: "[messaging]\nmax_inbox_messages = 0\n", status: http.StatusOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, err := config.Parse([]byte(tc.toml))
+			if err != nil {
+				t.Fatal(err)
+			}
+			m := cfg.Messaging
+			srv, _ := messageHandlerServer(t, messaging.Options{
+				TTLSeconds: m.TTLSeconds, MaxInboxMessages: m.MaxInboxMessages, MaxInboxBytes: m.MaxInboxBytes,
+				MaxPairMessages: m.MaxPairMessages, MaxPairBytes: m.MaxPairBytes,
+				MaxStoreMessages: m.MaxStoreMessages, MaxStoreBytes: m.MaxStoreBytes,
+			})
+			_, recipient, _ := newKeyWallet(t)
+			for senderIndex := range 5 {
+				_, sender, _ := newKeyWallet(t)
+				for messageIndex := range 1000 {
+					msg := &messaging.Message{
+						MessageID: fmt.Sprintf("m-%d-%d", senderIndex, messageIndex),
+						Sender:    sender, Recipient: recipient, MessageBox: fmt.Sprintf("box-%d", senderIndex), Body: "x",
+					}
+					if added, err := srv.msgStore.Deliver(msg, sender); err != nil || !added {
+						t.Fatalf("fill inbox at %s = %v, %v", msg.MessageID, added, err)
+					}
+				}
+			}
+			response, body := callMessageHandler(t, srv.handleSendMessage, map[string]string{
+				"recipient": recipient, "messageBox": "another-box", "body": "5001st",
+			})
+			if response.Code != tc.status || (tc.code != "" && body["code"] != tc.code) {
+				t.Fatalf("5001st send = %d %v, want %d %q", response.Code, body, tc.status, tc.code)
+			}
+		})
+	}
+}
 
 func batchBody(recipients []string, ids []string, body string) map[string]any {
 	return nestedSend(map[string]any{

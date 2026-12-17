@@ -14,11 +14,16 @@ func anvilExecStartProgram(content string) (string, bool) {
 	if len(values) != 1 {
 		return "", false
 	}
-	command, ok := parseExecCommand(values[0])
+	command, ok := anvilExecStartCommand(values[0])
+	return command.path, ok
+}
+
+func anvilExecStartCommand(value string) (execCommand, bool) {
+	command, ok := parseExecCommand(value)
 	if !ok || filepath.Clean(command.path) != command.path || filepath.Base(command.path) != "anvil" {
-		return "", false
+		return execCommand{}, false
 	}
-	return command.path, true
+	return command, true
 }
 
 // ensurePrivateTmpIn backfills the directive emitted since v3.0.1. It changes

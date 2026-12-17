@@ -84,13 +84,57 @@ func TestCLINetworkConfigurationFailsClosedOnUnreadableUnitConfig(t *testing.T) 
 }
 
 func TestCLINetworkConfigurationFailsClosedOnUnknownInstalledUnit(t *testing.T) {
+	for _, tc := range []struct{ name, service string }{
+		{"missing config", "ExecStart=/opt/anvil/anvil serve"},
+		{"unparseable config", `ExecStart=/opt/anvil/anvil -config "/etc/anvil/a.toml"`},
+		{"wrapper", "ExecStart=/usr/local/bin/start-anvil"},
+		{"env", "ExecStart=/usr/bin/env anvil -config /etc/anvil/a.toml"},
+		{"argument mentions anvil", "ExecStart=/usr/bin/lego --label=AnViL"},
+		{"continuation mentions anvil", "ExecStart=/usr/bin/lego \\\n  --label=ANVIL"},
+		{"runs as anvil", "User = anvil\nExecStart=/usr/bin/lego renew"},
+		{"two starts", "ExecStart=/usr/bin/lego renew\nExecStart=/usr/bin/lego revoke"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, "anvil-a.service"), []byte("[Service]\n"+tc.service+"\n"), 0644); err != nil {
+				t.Fatal(err)
+			}
+			err := configureNetworkForCLIIn("", dir)
+			const want = "anvil-a.service: config path cannot be determined; pass --config"
+			if err == nil || err.Error() != want {
+				t.Fatalf("error = %v, want %q", err, want)
+			}
+		})
+	}
+}
+
+func TestCLINetworkConfigurationFailsClosedOnUnreadableUnitFile(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "anvil-a.service"), []byte("[Service]\nExecStart=/opt/anvil/anvil serve\n"), 0644); err != nil {
+	if err := os.Symlink(filepath.Join(dir, "missing"), filepath.Join(dir, "anvil-a.service")); err != nil {
 		t.Fatal(err)
 	}
 	err := configureNetworkForCLIIn("", dir)
-	if err == nil || !strings.Contains(err.Error(), "anvil-a.service") || !strings.Contains(err.Error(), "pass --config") {
-		t.Fatalf("error = %v, want unit name and --config guidance", err)
+	if err == nil || !strings.Contains(err.Error(), "anvil-a.service: unit file cannot be read; pass --config") {
+		t.Fatalf("error = %v, want unreadable unit file and --config guidance", err)
+	}
+}
+
+func TestCLINetworkConfigurationFailsClosedOnUnreadableDropIn(t *testing.T) {
+	dir := t.TempDir()
+	unitPath := filepath.Join(dir, "anvil-a.service")
+	if err := os.WriteFile(unitPath, []byte(legoUnit), 0644); err != nil {
+		t.Fatal(err)
+	}
+	dropInDir := unitPath + ".d"
+	if err := os.Mkdir(dropInDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(dir, "missing"), filepath.Join(dropInDir, "10-start.conf")); err != nil {
+		t.Fatal(err)
+	}
+	err := configureNetworkForCLIIn("", dir)
+	if err == nil || !strings.Contains(err.Error(), "anvil-a.service: unit file cannot be read; pass --config") {
+		t.Fatalf("error = %v, want unreadable unit file and --config guidance", err)
 	}
 }
 
@@ -155,6 +199,9 @@ func TestNoFlagUpgradeDiscoveryUsesInstalledAllMode(t *testing.T) {
 	netguard.ResetForTest(t)
 	dir := t.TempDir()
 	writeCLINetworkUnit(t, dir, "anvil-a", "[net]\nproxy='"+proxyURL+"'\nproxy_mode='all'\n")
+	if err := os.WriteFile(filepath.Join(dir, "anvil-label-cert.service"), []byte(legoUnit), 0644); err != nil {
+		t.Fatal(err)
+	}
 	oldSystemdDir := cliSystemdDir
 	cliSystemdDir = dir
 	t.Cleanup(func() { cliSystemdDir = oldSystemdDir })

@@ -137,6 +137,9 @@ enabled = false                    # default
 # scope_scan_timeout = "2m"        # bounds: 5s–10m
 # scope_retry_ttl = "1m"           # bounds: 5s–1h
 # index_max_origins = 1000          # bounds: 1–100000
+# Scoped roots are counted in order: allow_origins, the effective api.explorer_origin
+# fallback, track_origins, then gateway site roots. With index_max_origins = 1
+# and no explicit allow_origins, the explorer fallback can take the only slot.
 # index_max_outpoints = 200000      # bounds: 1000–10000000
 # index_poll_interval = "30s"      # bounds: 5s–1h
 # registration_per_identity = 10    # bounds: 1–1000
@@ -304,8 +307,8 @@ max_future_skew_secs = 600         # refuse an envelope dated further ahead than
 # ttl_seconds = 604800              # how long a stored message lives before expiry (default 7 days)
 # max_pair_messages = 1000          # cap on messages between one sender/recipient pair
 # max_pair_bytes = 67108864         # cap on bytes between one sender/recipient pair (default 64 MiB)
-# max_inbox_messages = 0            # cap on one recipient's whole inbox (0 = unlimited)
-# max_inbox_bytes = 0               # cap on one recipient's whole inbox, in bytes (0 = unlimited)
+# max_inbox_messages = 5000         # cap on one recipient's whole inbox (0 = unlimited)
+# max_inbox_bytes = 67108864        # cap on one recipient's whole inbox, in bytes (0 = unlimited)
 # max_store_messages = 1000000      # cap on messages across the whole store
 # max_store_bytes = 2147483648      # cap on bytes across the whole store (default 2 GiB)
 #

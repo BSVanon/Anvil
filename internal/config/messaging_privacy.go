@@ -52,6 +52,8 @@ func defaultMessagingConfig() MessagingConfig {
 		MaxPairBytes:               64 << 20,
 		MaxStoreMessages:           1000000,
 		MaxStoreBytes:              2 << 30,
+		MaxInboxMessages:           5000,
+		MaxInboxBytes:              64 << 20,
 		BackupHomes:                true,
 		BackupHomePeers:            32,
 		BackupHomeNewOwnersPerHour: 20,

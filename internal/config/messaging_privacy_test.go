@@ -18,6 +18,29 @@ const (
 	testCompressedKey2 = "03bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 )
 
+func TestMessagingInboxQuotaDefaults(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		toml     string
+		messages int64
+		bytes    int64
+	}{
+		{name: "omitted", messages: 5000, bytes: 67108864},
+		{name: "explicit zero", toml: "[messaging]\nmax_inbox_messages = 0\nmax_inbox_bytes = 0\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, err := Parse([]byte(tc.toml))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := cfg.Messaging; got.MaxInboxMessages != tc.messages || got.MaxInboxBytes != tc.bytes {
+				t.Fatalf("inbox limits = %d messages, %d bytes, want %d messages, %d bytes",
+					got.MaxInboxMessages, got.MaxInboxBytes, tc.messages, tc.bytes)
+			}
+		})
+	}
+}
+
 // TestMessagingPrivacyDefaultsAndOverrides covers the four new
 // [messaging] keys directly: default-when-absent (at the *default*
 // ttl_seconds, where forward_copy_ttl's own default does NOT need

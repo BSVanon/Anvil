@@ -120,11 +120,14 @@ through these routes is planned — not part of this release.
 
 In `"scoped"` mode the allowed origins are, in this order:
 
-1. `[content] allow_origins`;
-2. `[content] track_origins`;
-3. on a gateway, every origin its sites file allows: each `origin` entry, and the origin
-   each `domain` entry's TXT record names.
-4. the configured `[api] explorer_origin`.
+1. Explicit `[content] allow_origins`.
+2. The effective `[api] explorer_origin` fallback, when it is a valid outpoint.
+3. `[content] track_origins`.
+4. On a gateway, the allowed site roots, including explicit origins and origins
+   resolved from domain TXT records.
+
+With `gateway.index_max_origins = 1` and an empty `[content] allow_origins` list,
+the explorer fallback can take the only slot.
 
 An origin's **scope** is exactly what a gateway site is served by:
 

@@ -478,8 +478,11 @@ through a closed mesh is never copied to a public-class node.
 - An acknowledgement accepts at most 1,000 message ID strings, each 1–256
   bytes. A list `limit` must be a non-negative integer and is capped at 100.
 - Per sender/recipient storage defaults to 1,000 messages and 64 MiB. The
-  node-wide defaults are 1,000,000 messages and 2 GiB. Per-inbox limits are
-  disabled by default.
+  node-wide defaults are 1,000,000 messages and 2 GiB. Per-inbox limits default
+  to 5,000 messages and 64 MiB across all boxes for a recipient. Set either
+  limit to `0` to disable that dimension. An inbox already over a cap keeps
+  its messages and refuses new sends with HTTP 429 `ERR_INBOX_QUOTA_EXCEEDED`
+  until acknowledgement or expiry frees enough room.
 
 Validation, quota, rate-limit, and internal failures use this shape:
 
@@ -1735,14 +1738,17 @@ signer key in hex as `publisher` and that signer's newest `content_origin`.
 A publisher's newer private durable listing can replace its older public
 durable listing. Both routes treat this as a withdrawal.
 
-Pass `?publisher=<compressed-public-key-hex>` to select a publisher and get a
-302 redirect. A malformed key returns 400. A publisher with no matching
-listing or one that differs from the configured pin returns 404.
+On `/app/{name}`, use `?publisher=<compressed-public-key-hex>` to select a
+publisher and get a 302 redirect. A malformed key returns 400. A publisher
+with no matching listing or one that differs from the configured pin returns 404.
+`/explorer` ignores the publisher parameter.
 
 `/explorer` follows the newest public listing from `api.explorer_publisher`
-for the reserved explorer catalog name. It uses `api.explorer_origin` if that
-publisher has no listing or the pin is empty. Looking up the reserved name
-through `/app/{name}` uses the same pin and requires a matching catalog listing.
+for the reserved explorer catalog name. If the publisher has no listing, the
+pin is empty, or the catalog query fails, it redirects to `api.explorer_origin`
+when set and returns 404 otherwise. Looking up the reserved name through
+`/app/{name}` uses the same pin and requires a matching catalog listing.
+A catalog query failure on `/app/{name}` returns 500 with `catalog query failed`.
 
 When the listing's content origin is a valid ORDFS site map with an
 `index.html` entry, `/app/{name}` redirects to `/content/{locator}:-1/`, so it
@@ -2181,8 +2187,8 @@ max_pair_messages = 1000
 max_pair_bytes = 67108864
 max_store_messages = 1000000
 max_store_bytes = 2147483648
-max_inbox_messages = 0
-max_inbox_bytes = 0
+max_inbox_messages = 5000
+max_inbox_bytes = 67108864
 ```
 
 New gateway configs created with `anvil deploy --mode gateway` set

@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
@@ -50,10 +51,13 @@ func runningAnvilServices() []string {
 	states, err := enumerateUpgradeServices(false)
 	if err != nil {
 		// Fall back to the historical hardcoded list if enumeration fails
-		// (e.g. systemctl not installed in a test env). Preserves the prior
-		// behavior exactly.
+		// (e.g. an older systemctl), leaving out confirmed non-node units.
 		var running []string
 		for _, svc := range []string{"anvil-a", "anvil-b"} {
+			launch, _ := classifyAnvilUnit(cliSystemdDir, svc, filepath.Join(cliSystemdDir, svc+".service"))
+			if launch.kind == nonNodeUnit {
+				continue
+			}
 			out, err := combinedOutputWithTimeout(systemctlCommandTimeout, "systemctl", "is-active", svc)
 			if err == nil && strings.TrimSpace(string(out)) == "active" {
 				running = append(running, svc)

@@ -124,7 +124,7 @@ func needsV3Migrate(currentVer, newVer string) bool {
 }
 
 // extractServiceConfigs returns the `-config <path>` argument from each
-// service's unit-file ExecStart= line. Used by the upgrade migration hook
+// service's effective ExecStart= line. Used by the upgrade migration hook
 // so we run `overlay-migrate` against the exact config systemd uses for
 // each node — never glob /etc/anvil/*.toml, which can drift from reality
 // when operators have custom paths or non-default config names.
@@ -138,21 +138,11 @@ func needsV3Migrate(currentVer, newVer string) bool {
 func extractServiceConfigs(systemdDir string, services []string) map[string]string {
 	result := map[string]string{}
 	for _, svc := range services {
-		unitPath := filepath.Join(systemdDir, svc+".service")
-		raw, err := os.ReadFile(unitPath)
-		if err != nil {
+		launch, _ := classifyAnvilUnit(systemdDir, svc, filepath.Join(systemdDir, svc+".service"))
+		if launch.kind != nodeUnit {
 			continue
 		}
-		content := string(raw)
-		if _, ok := anvilExecStartProgram(content); !ok {
-			continue
-		}
-		value := unitValues(raw, "ExecStart=")[0]
-		command, ok := parseExecCommand(value)
-		if !ok {
-			continue
-		}
-		if configPath, ok := nodeConfigPath([]execCommand{command}); ok {
+		if configPath, ok := nodeConfigPath([]execCommand{launch.command}); ok {
 			result[svc] = configPath
 		}
 	}

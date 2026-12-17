@@ -80,7 +80,10 @@ func configureNetworkForCLIInWithLoader(configPath, systemdDir string, loadConfi
 	var strictest *config.Config
 	strictestRank := -1
 	for _, unit := range services {
-		path := paths[unit]
+		path, ok := paths[unit]
+		if !ok {
+			continue
+		}
 		cfg, loadErr := loadConfig(path)
 		if loadErr != nil {
 			return fmt.Errorf("%s.service: node config %s cannot be read; run with sudo or pass --config: %w", unit, path, loadErr)
@@ -113,19 +116,17 @@ func printCLIConfigWarnings(cfg *config.Config) {
 func strictServiceConfigs(systemdDir string, services []string) (map[string]string, error) {
 	paths := make(map[string]string, len(services))
 	for _, unit := range services {
-		raw, err := os.ReadFile(filepath.Join(systemdDir, unit+".service"))
+		launch, err := classifyAnvilUnit(systemdDir, unit, filepath.Join(systemdDir, unit+".service"))
 		if err != nil {
 			return nil, fmt.Errorf("%s.service: unit file cannot be read; pass --config: %w", unit, err)
 		}
-		content := string(raw)
-		if _, ok := anvilExecStartProgram(content); !ok {
+		if launch.kind == nonNodeUnit {
+			continue
+		}
+		if launch.kind == unknownUnit {
 			return nil, fmt.Errorf("%s.service: config path cannot be determined; pass --config", unit)
 		}
-		command, ok := parseExecCommand(unitValues(raw, "ExecStart=")[0])
-		if !ok {
-			return nil, fmt.Errorf("%s.service: config path cannot be determined; pass --config", unit)
-		}
-		path, ok := nodeConfigPath([]execCommand{command})
+		path, ok := nodeConfigPath([]execCommand{launch.command})
 		if !ok {
 			return nil, fmt.Errorf("%s.service: config path cannot be determined; pass --config", unit)
 		}

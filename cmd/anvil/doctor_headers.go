@@ -150,7 +150,7 @@ func waitHeaderIntegrityCleared(apiURL string, wait, every time.Duration) error 
 // rebuildHeaderStore is steps 1 to 3a of every header rebuild: wipe the
 // header store, restart the active anvil services, and wait for the API to
 // answer. restarted is false when no service was active, so there is nothing
-// to verify. Moved unchanged from applyHeaderRebuildAndVerify.
+// to verify.
 func rebuildHeaderStore(dataDir, apiURL string, svcs []diagnostics.ServiceState) (restarted bool, err error) {
 	// Step 1: wipe on-disk header store
 	if err := wipeHeadersDir(dataDir); err != nil {
@@ -163,6 +163,11 @@ func rebuildHeaderStore(dataDir, apiURL string, svcs []diagnostics.ServiceState)
 	restartedAny := false
 	for _, s := range svcs {
 		if s.ActiveState == "active" || s.ActiveState == "activating" {
+			_, fragmentPath, _ := upgradeServiceState(s.Name)
+			launch, _ := classifyAnvilUnit(cliSystemdDir, s.Name, fragmentPath)
+			if launch.kind == nonNodeUnit {
+				continue
+			}
 			if err := exec.Command("systemctl", "restart", s.Name+".service").Run(); err != nil {
 				return false, fmt.Errorf("restart %s: %w", s.Name, err)
 			}

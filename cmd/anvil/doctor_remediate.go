@@ -52,7 +52,7 @@ func runSelfHealingChecksWithAPI(dataDir, apiURL string, fix, yes, apiAvailable 
 	}
 
 	// ── Crash-looping systemd units ──
-	svcs, err := diagnostics.EnumerateAnvilServices()
+	svcs, err := enumerateUpgradeServices(false)
 	if err != nil {
 		warn("service scan failed: %v", err)
 	} else {
