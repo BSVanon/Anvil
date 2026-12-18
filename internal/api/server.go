@@ -20,6 +20,7 @@ import (
 	"github.com/BSVanon/Anvil/internal/messaging"
 	"github.com/BSVanon/Anvil/internal/overlay"
 	"github.com/BSVanon/Anvil/internal/overlay/routeguard"
+	"github.com/BSVanon/Anvil/internal/sidecar"
 	"github.com/BSVanon/Anvil/internal/spv"
 	"github.com/BSVanon/Anvil/internal/storage"
 	"github.com/BSVanon/Anvil/internal/txrelay"
@@ -80,6 +81,7 @@ type Server struct {
 	tokenGate            *TokenGate
 	logger               *slog.Logger
 	mux                  *http.ServeMux
+	sidecars             *sidecar.Registry
 	authToken            string
 	nodeName             string
 	identityPub          string
@@ -313,7 +315,7 @@ func (s *Server) Handler() http.Handler {
 	// A preflight is answered inside serveAndAbandonUnread like any other
 	// request, so one that declares a body it never sends is still closed.
 	routes := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if s.serveCORSPreflight(w, r) {
+		if s.serveSidecar(w, r) || s.serveCORSPreflight(w, r) {
 			return
 		}
 		s.mux.ServeHTTP(w, r)
@@ -327,6 +329,7 @@ func (s *Server) Handler() http.Handler {
 		// (app_token_context.go, paid_context.go). Stripped here as defense
 		// in depth only.
 		r.Header.Del("X-Anvil-Authed")
+		stripSidecarHeaders(r.Header)
 		serveAndAbandonUnread(routes, w, r)
 	})
 	return ipHostSandbox(s.contentIsolationHandler(base), s.gatewayAPIIPs)

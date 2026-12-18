@@ -210,6 +210,7 @@ func (rt *nodeRuntime) wireAPI() {
 		StorageSubmit:      rt.storageSubmitter(),
 	})
 	rt.addCleanup(srv.Close)
+	rt.wireSidecars(srv)
 	if rt.startGASP != nil {
 		rt.startGASP(gaspDiscoveryPolicy{
 			scope: cfg.Overlay.GASPPeers, self: identityPubHex, meshIdentities: srv.MeshPeerIdentities,

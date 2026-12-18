@@ -49,11 +49,15 @@ func (s *Server) openRead(next http.HandlerFunc) http.HandlerFunc {
 // unauthenticated browser GETs
 // and must never see a 402/token challenge, so it uses this path instead.
 func (s *Server) openPublic(next http.HandlerFunc) http.HandlerFunc {
+	return s.openPublicWithMethods(next, corsDefaultMethods)
+}
+
+func (s *Server) openPublicWithMethods(next http.HandlerFunc, methods string) http.HandlerFunc {
 	h := next
 	if s.rateLimiter != nil {
 		h = s.rateLimiter.Middleware(h)
 	}
-	return cors(h)
+	return corsWithMethods(h, methods)
 }
 
 func (s *Server) writePaidPreflight(w http.ResponseWriter, r *http.Request) {
@@ -90,9 +94,15 @@ func (s *Server) writePaidPreflight(w http.ResponseWriter, r *http.Request) {
 // opt-ins would have failed CORS preflight even though the routes
 // themselves were CORS-wrapped.
 func cors(next http.HandlerFunc) http.HandlerFunc {
+	return corsWithMethods(next, corsDefaultMethods)
+}
+
+const corsDefaultMethods = "GET, POST, DELETE, OPTIONS"
+
+func corsWithMethods(next http.HandlerFunc, methods string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Access-Control-Allow-Origin", "*")
-		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
+		w.Header().Set("Access-Control-Allow-Methods", methods)
 		w.Header().Set("Access-Control-Allow-Headers", corsAllowedHeaders)
 		// Expose the /overlay/query readiness headers so browser callers can read
 		// them (custom response headers are hidden from JS unless exposed).
