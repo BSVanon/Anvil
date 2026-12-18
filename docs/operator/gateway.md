@@ -56,50 +56,98 @@ screen is skipped and the private key is never printed; back it up from the
 printed `.env` path yourself. See [the Install section of README.md](../../README.md#unattended-install)
 for the full variable list.
 
+## IP-only gateway
+
+An IP-only gateway serves its API and authenticated `/mesh` over HTTPS on its
+own public IP addresses. It can run without a domain name. Use the release
+installer from the preceding section as `<install-url>`.
+
+```bash
+curl -fsSL <install-url> | sudo env ANVIL_MODE=gateway ANVIL_UNATTENDED=1 \
+  ANVIL_API_IPS=auto bash -s -- --set gateway.ip_tls=acme --set gateway.acme_accept_tos=true
+```
+
+`ANVIL_API_IPS=auto` reads the server's interfaces and keeps public IPv4
+and stable public IPv6 addresses. On a NAT-only server, it reports the
+following error.
+
+```text
+no public address on this machine's interfaces (NAT?) — set ANVIL_API_IPS to the server's public IP(s)
+```
+
+You can supply a comma-separated list of up to four public IPv4 or IPv6
+literals instead. Ports 80 (ACME HTTP-01 validation) and 443 (HTTPS) must
+be reachable on every listed IP.
+
+`gateway.ip_tls = "acme"` enables IP certificate issuance. Set
+`gateway.ip_acme_directory` to choose the CA directory. The default is
+Let's Encrypt production, and staging uses
+`https://acme-staging-v02.api.letsencrypt.org/directory`.
+`gateway.ip_acme_profile` defaults to `shortlived`, with a certificate lifetime
+of about 160 hours.
+
+On first start, Anvil requests one certificate per IP and stores the
+certificates and a dedicated ACME account under `<data_dir>/acme-ip`. It
+renews each certificate when half its lifetime is left. After a failure it
+retries in 10 minutes, doubling the delay up to 6 hours, and continues to
+serve the current certificate until it expires. Keep the data directory
+across restarts and reinstalls. Let's Encrypt allows five certificates for
+the same IP in seven days, so repeatedly wiping the directory can exhaust
+that limit.
+
+`anvil doctor` reports `gateway.api_ips` and checks `gateway.ip_cert` for
+each IP. The certificate check fails if the terms are unaccepted or the
+certificate is missing or expired. It warns when less than 48 hours remain
+or the last renewal failed.
+
+Use `pubkey@ws://<IP>:8333@https://<IP>` for an IPv4 mesh peer and
+`pubkey@ws://[<v6>]:8333@https://[<v6>]` for an IPv6 mesh peer.
+
+Operators can also add a named `gateway.api_host` or sites. Named hosts keep
+using autocert. Content served directly on the gateway's IP hosts runs in a
+[browser sandbox](content-serving.md#content-on-gateway-ip-hosts).
+
 ## Routing order
 
-Every request to a gateway-enabled listener is dispatched by its Host header, normalised
-first (lower-cased, any `:port` stripped, one trailing dot stripped — so `Admin.Example.ORG`,
-`admin.example.org:9333` and `admin.example.org.` all compare equal). The HTTPS listener
-has one additional first route:
+The gateway routes HTTPS requests by their Host header. It lower-cases the host,
+strips any `:port` and removes one trailing dot, so `Admin.Example.ORG`,
+`admin.example.org:9333` and `admin.example.org.` all compare equal.
 
-1. **On the HTTPS listener only, the Host equals `api_host` and the path is exactly
-   `/mesh`** — the request reaches the authenticated mesh handler. Site hosts, loopback
-   hosts and the plain operator/API listener do not get this special route.
-2. **The Host equals `api_host`, or is a loopback name** — `localhost`, an IPv4 literal
-   anywhere in `127.0.0.0/8`, or `::1` (bracketed or not, with or without a port) — the
-   request reaches this node's own API.
+1. **The path is exactly `/mesh` and the request meets the mesh admission rules.**
+   IP admission requires TLS with empty SNI and a Host matching an entry in
+   `api_ips`. Named admission requires the normalised Host and SNI to match
+   `api_host`. The mesh handler accepts HTTP/1.x.
+2. **The Host is an API host, loopback host or isolated content host.** The
+   request reaches the API if its Host matches `api_host` or an entry in `api_ips`,
+   or is a loopback host. Loopback hosts include `localhost`, IPv4 literals anywhere in
+   `127.0.0.0/8`, and `::1` with optional brackets and port. A request for
+   a valid label under `content.isolated_host` goes to the API's isolation
+   handler before site lookup.
 3. **Otherwise, if the Host is an allowed site** (an entry in the sites file, or an origin the
    Host's `_ordfs` TXT record names), the request reaches that site's content.
 4. **Anything else** gets a plain 404.
 
 The loopback rule exists so the local CLI and `anvil doctor` keep working on a gateway node —
 they reach the API at `http://127.0.0.1:9333` and `http://localhost:9333` regardless of what
-`api_host` is configured to. It adds no exposure: the API is already fully public at
-`api_host`, so a loopback caller reaching the same API changes nothing about what's exposed,
-only where from.
+public API hosts are configured.
 
-**An empty `api_host` is never a wildcard.** With no `api_host` configured, only a loopback
-Host reaches the API — every other Host falls through to step 2 (and 404s there unless it
-happens to be an allowed site). This is a fail-closed design: a gateway node should never end
-up silently exposing its full API under an arbitrary Host header just because `api_host` was
-left unset. In practice this case shouldn't arise — `api_host` is required whenever
-`[gateway] enabled` is true (see below) — but the Router itself enforces the fail-closed rule
-unconditionally, not just when configuration happens to be correct.
+With `api_host` empty, the API is reachable on loopback, the explicitly listed
+`api_ips`, and valid label hosts when `content.isolated_host` is configured.
 
 ## `api_host`: default and failure rules
 
 `api_host` is resolved once, when the config is loaded:
 
-- **If unset,** it defaults to the host of `[node] public_url`. Overlay federation calls this
+- **If unset,** it defaults to the DNS host of `[node] public_url`. Overlay federation calls this
   node at `public_url`, so leaving `api_host` unset on a node that already sets `public_url`
   (the common case for a node turning gateway mode on) gets a working, consistent value for
   free.
-- **If `[gateway] enabled` is true and api_host still can't be resolved** — both `api_host`
-  and `public_url` are empty — config loading fails outright, with a clear message. A gateway
-  node with no reachable `api_host` would mean the routing order above never reaches its own
-  API via any configured name, which is never the intended state.
-- **If both `api_host` and `public_url` are explicitly set and their hosts disagree,**
+- **If `[gateway] enabled` is true,** config loading requires a resolved
+  `api_host` or at least one entry in `api_ips`. An IP-based `public_url` must
+  use `https://`, list its address in `api_ips`, and enclose an IPv6 address in
+  brackets.
+- **A configured API IP cannot also appear in `api_host` or the sites file.**
+- **If both `api_host` and a named `public_url` are explicitly set and their hosts disagree,**
   config loading also fails. Overlay federation calls this node at `public_url`; if Router is
   actually keyed off a different `api_host`, federation traffic arriving at `public_url`'s
   host would 404 instead of reaching the API.

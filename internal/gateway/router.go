@@ -71,7 +71,7 @@ type Router struct {
 func (rt *Router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	host := normalizeHost(r.Host)
 	apiHost := normalizeHost(rt.APIHost)
-	isAPIIP := rt.APIIPs.match(host).IsValid()
+	isAPIIP := rt.APIIPs.MatchHost(r.Host)
 	tlsServerName := ""
 	if r.TLS != nil {
 		tlsServerName = normalizeHost(r.TLS.ServerName)
@@ -117,6 +117,11 @@ func NewAPIIPSet(canonical []string) APIIPSet {
 		}
 	}
 	return ips
+}
+
+// MatchHost reports whether a raw Host header names a configured API IP.
+func (ips APIIPSet) MatchHost(rawHost string) bool {
+	return len(ips) != 0 && ips.match(normalizeHost(rawHost)).IsValid()
 }
 
 func (ips APIIPSet) match(normalizedHost string) netip.Addr {

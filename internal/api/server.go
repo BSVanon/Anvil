@@ -95,6 +95,7 @@ type Server struct {
 	contact              string
 	publicURL            string // HTTPS public URL — used for /app/ redirects so wallet connections work
 	isolatedHost         string // validated lowercase parent host; empty disables content isolation
+	gatewayAPIIPs        gateway.APIIPSet
 	meshTopicCache       *topicCache
 	headerSyncStatus     func() headers.SyncStats
 	traffic              TrafficConfig // traffic counters on /stats and /admin/node (traffic.go)
@@ -252,6 +253,7 @@ func NewServer(cfg ServerConfig) *Server {
 		contact:              cfg.Contact,
 		publicURL:            strings.TrimRight(cfg.PublicURL, "/"),
 		isolatedHost:         cfg.IsolatedHost,
+		gatewayAPIIPs:        gateway.NewAPIIPSet(cfg.GatewayAPIIPs),
 		meshTopicCache:       newTopicCache(10 * time.Second),
 		headerSyncStatus:     cfg.HeaderSyncStatus,
 		traffic:              cfg.Traffic,
@@ -327,5 +329,5 @@ func (s *Server) Handler() http.Handler {
 		r.Header.Del("X-Anvil-Authed")
 		serveAndAbandonUnread(routes, w, r)
 	})
-	return s.contentIsolationHandler(base)
+	return ipHostSandbox(s.contentIsolationHandler(base), s.gatewayAPIIPs)
 }

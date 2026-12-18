@@ -54,6 +54,10 @@ func (rt *nodeRuntime) wireAPI() {
 	certificateAPI := wireAPICertificateGate(cfg, certGate, logger)
 	contentCacheMaxBytes := cfg.Content.CacheMaxBytes
 	contentCacheTTL, contentFetchTimeout := contentOperationalOptions(cfg.Content)
+	var gatewayAPIIPs []string
+	if cfg.Gateway.Enabled {
+		gatewayAPIIPs = cfg.Gateway.APIIPs
+	}
 	memberGASP := api.MemberGASPConfig{}
 	if v3Handlers != nil {
 		memberGASP = api.MemberGASPConfig{
@@ -128,6 +132,7 @@ func (rt *nodeRuntime) wireAPI() {
 		Contact:              cfg.Node.Contact,
 		PublicURL:            storagePublicURL(cfg.Node.PublicURL),
 		IsolatedHost:         cfg.Content.IsolatedHost,
+		GatewayAPIIPs:        gatewayAPIIPs,
 		HeaderSyncStatus:     syncer.Stats,
 		ServiceHealthFn: func() string {
 			orphans, _ := diagnostics.FindOrphans()

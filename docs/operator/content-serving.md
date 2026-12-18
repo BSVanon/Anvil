@@ -15,6 +15,25 @@ foreign content can still load there as an asset and carries
 pages keeps one origin by reaching them through its site-map directory paths or
 as tracked versions of its origin.
 
+## Content on gateway IP hosts
+
+HTTPS `/content/` responses served on a gateway's configured API IP hosts carry
+the following header. It also applies on the API listener when the Host matches
+a configured API IP.
+
+```http
+Content-Security-Policy: sandbox allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals
+```
+
+The gateway's plain-HTTP listener on port 80 answers ACME HTTP-01 challenges
+and redirects other requests for allowed hosts to HTTPS (308). The redirect
+carries no content payload or sandbox header.
+
+An IP host has no per-site browser origin. The sandbox gives each page an
+opaque origin so it can't share browser storage or cookies with other sites
+or with the API. An app that needs browser storage or cookies needs a name,
+either a site domain or a label host.
+
 ## Public or private node
 
 A public node uses `all` (the default) and serves every public app and site from anywhere.

@@ -23,6 +23,8 @@ addresses found on the server's interfaces. A server behind 1:1 NAT can
 supply its public IPs explicitly. Unattended gateway mode requires an API
 host or API IPs.
 
+See [IP-only gateway](gateway.md#ip-only-gateway) for HTTPS and peer setup.
+
 Replace `<your-identity-key>` with your own compressed identity public key (66
 hex characters). The identity WIF is never printed. Back up the `.env` file path reported by
 the guided flow. Gateway mode skips funding because it does not spend from its

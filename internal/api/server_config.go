@@ -84,9 +84,10 @@ type ServerConfig struct {
 	ExplorerOrigin       string // fallback content_origin for /explorer when catalog is empty
 	ExplorerPublisher    string
 	AppPublishers        map[string]string
-	Contact              string // optional public contact for discovery documents
-	PublicURL            string // HTTPS public URL for /app/ redirects (e.g. "https://node.example.com")
-	IsolatedHost         string // parent host for opt-in per-app content origins
+	Contact              string   // optional public contact for discovery documents
+	PublicURL            string   // HTTPS public URL for /app/ redirects (e.g. "https://node.example.com")
+	IsolatedHost         string   // parent host for opt-in per-app content origins
+	GatewayAPIIPs        []string // canonical public IP hosts for gateway content sandboxing
 	HeaderSyncStatus     func() headers.SyncStats
 	// ServiceHealthFn returns this node's own service-process health as
 	// "healthy" | "degraded" | "broken" | "" (unknown). Wired from main.go

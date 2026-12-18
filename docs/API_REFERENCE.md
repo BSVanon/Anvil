@@ -902,6 +902,18 @@ The ordinary `/content` route keeps its content cache policy when no read-token
 gate applies. When a read-token gate is configured for the request, the answer
 is credential-dependent and uses `Cache-Control: private, no-store`.
 
+HTTPS `/content/` responses served on a gateway's configured API IP hosts carry
+the following header. It also applies on the API listener when the Host matches
+a configured API IP.
+
+```http
+Content-Security-Policy: sandbox allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals
+```
+
+The gateway's plain-HTTP listener on port 80 answers ACME HTTP-01 challenges
+and redirects other requests for allowed hosts to HTTPS (308). The redirect
+carries no content payload or sandbox header.
+
 Every raw transaction fetched to serve `/content` is decoded and its bytes are
 hashed before use. A transaction whose computed txid does not match the
 requested txid is rejected.
@@ -929,8 +941,10 @@ keeps one origin when its pages are reached through its site-map directory form
 or as tracked versions of its origin. Every label-host response also sends
 `Origin-Agent-Cluster: ?1`; API routes otherwise remain served in place.
 
-With `content.isolated_host` empty (the default), all `/content` pages share
-the node's browser origin, including storage and browser-wallet permissions.
+With `content.isolated_host` empty (the default), `/content` pages on the
+ordinary node host share its browser origin, including storage and
+browser-wallet permissions. The gateway IP sandbox gives pages served on
+configured API IP addresses opaque origins.
 
 ### Site maps (ORDFS-compatible)
 
@@ -940,9 +954,8 @@ On an allowed site host, a pin-aware latest inscription with content type
 The API host also serves ORDFS-compatible directory paths. Here, `pointer` may
 be any locator accepted by the ordinary `/content/{origin}` route.
 
-Without content isolation, every page served below a node's `/content/` path
-shares that node's browser origin. With content isolation, top-level
-navigations receive the per-application origin described above.
+Directory pages follow the same browser-origin rules as other `/content/`
+responses.
 
 | API request | Result |
 |---|---|
