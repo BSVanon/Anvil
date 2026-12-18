@@ -80,24 +80,61 @@ func doctorAutomaticUpdateReport(deps autoUpdateDeps) []doctorAutoCheck {
 
 	observed, observedReason, _ := deps.scope.ReadObserved(deps.paths.observedPath)
 	now := deps.now().UTC()
-	observedOK := observedReason == "" && observed.CheckedAt <= now.Unix()+300 && now.Unix()-observed.CheckedAt < int64(2*time.Hour/time.Second)
-	checks = append(checks, doctorAutoCheck{Name: "automatic-update observation", Healthy: observedOK, Message: unhealthyMessage(observedOK, "root observation is missing, invalid, or stale")})
+	awaitingFirstTrigger := observedReason == "observed_missing" && automaticTimerHasNotTriggeredSinceBoot(deps)
+	if awaitingFirstTrigger {
+		checks = append(checks, doctorAutoCheck{
+			Name:    "automatic-update observation",
+			Notice:  true,
+			Message: "no root observation since boot; the next anvil_upgrade.timer run writes it, or run 'sudo systemctl start anvil_upgrade.service'",
+		})
+	} else {
+		observedOK := observedReason == "" && observed.CheckedAt <= now.Unix()+300 && now.Unix()-observed.CheckedAt < int64(2*time.Hour/time.Second)
+		checks = append(checks, doctorAutoCheck{Name: "automatic-update observation", Healthy: observedOK, Message: unhealthyMessage(observedOK, "root observation is missing, invalid, or stale")})
+	}
 
 	keyOK := deps.hasKeys() == nil
 	checks = append(checks, doctorAutoCheck{Name: "automatic-update trusted key", Healthy: keyOK, Message: unhealthyMessage(keyOK, "compiled trusted release key is missing")})
 
-	effective, haveEffective := effectiveAutomaticPolicy(candidates)
-	caughtUp := haveEffective && observedReason == ""
-	if caughtUp && (observed.Effective.Generation != effective.Desired.Generation || observed.Effective.SourceService != effective.Target.Service) {
-		caughtUp = now.Unix()-effective.Desired.UpdatedAt < int64(2*time.Hour/time.Second)
+	if !awaitingFirstTrigger {
+		effective, haveEffective := effectiveAutomaticPolicy(candidates)
+		caughtUp := haveEffective && observedReason == ""
+		if caughtUp && (observed.Effective.Generation != effective.Desired.Generation || observed.Effective.SourceService != effective.Target.Service) {
+			caughtUp = now.Unix()-effective.Desired.UpdatedAt < int64(2*time.Hour/time.Second)
+		}
+		checks = append(checks, doctorAutoCheck{Name: "automatic-update generation", Healthy: caughtUp, Message: unhealthyMessage(caughtUp, "root observation has not caught up within two hours")})
 	}
-	checks = append(checks, doctorAutoCheck{Name: "automatic-update generation", Healthy: caughtUp, Message: unhealthyMessage(caughtUp, "root observation has not caught up within two hours")})
 
 	checks = append(checks, nodeAgreementChecks(candidates)...)
 	if message := automaticDropInsMessage(deps, judgments); message != "" {
 		checks = append(checks, doctorAutoCheck{Name: "automatic-update drop-ins", Notice: true, Message: message})
 	}
 	return checks
+}
+
+func automaticTimerHasNotTriggeredSinceBoot(deps autoUpdateDeps) bool {
+	if deps.systemctl == nil {
+		return false
+	}
+	output, err := deps.systemctl("show", "-p", "ActiveState", "-p", "LastTriggerUSecMonotonic", autoTimerName)
+	if err != nil {
+		return false
+	}
+	properties := make(map[string]string)
+	for _, line := range strings.Split(output, "\n") {
+		if key, value, ok := strings.Cut(line, "="); ok {
+			properties[key] = value
+		}
+	}
+	lastTrigger, present := properties["LastTriggerUSecMonotonic"]
+	if !present || properties["ActiveState"] != "active" {
+		return false
+	}
+	switch strings.TrimSpace(lastTrigger) {
+	case "0", "", "n/a":
+		return true
+	default:
+		return false
+	}
 }
 
 // automaticDropInsMessage names, as information, every drop-in systemd

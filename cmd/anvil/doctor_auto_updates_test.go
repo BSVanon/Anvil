@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -21,6 +22,81 @@ func TestDoctorAutomaticUpdateChecksPass(t *testing.T) {
 		if !check.Healthy {
 			t.Errorf("%s failed: %s", check.Name, check.Message)
 		}
+	}
+}
+
+func TestDoctorAutomaticUpdateObservationSinceBoot(t *testing.T) {
+	const observation = "automatic-update observation"
+	const generation = "automatic-update generation"
+	notice := []doctorAutoCheck{{
+		Name:    observation,
+		Notice:  true,
+		Message: "no root observation since boot; the next anvil_upgrade.timer run writes it, or run 'sudo systemctl start anvil_upgrade.service'",
+	}}
+	failures := []doctorAutoCheck{
+		{Name: observation, Message: "root observation is missing, invalid, or stale"},
+		{Name: generation, Message: "root observation has not caught up within two hours"},
+	}
+	healthy := []doctorAutoCheck{{Name: observation, Healthy: true}, {Name: generation, Healthy: true}}
+	tests := []struct {
+		name           string
+		missing        bool
+		invalid        bool
+		timerOutput    string
+		triggerReadErr error
+		want           []doctorAutoCheck
+		wantIssues     int
+	}{
+		{name: "missing before first trigger", missing: true, timerOutput: "ActiveState=active\nLastTriggerUSecMonotonic=0\n", want: notice},
+		{name: "missing with empty last trigger", missing: true, timerOutput: "ActiveState=active\nLastTriggerUSecMonotonic=", want: notice},
+		{name: "missing with unavailable last trigger", missing: true, timerOutput: "ActiveState=active\nLastTriggerUSecMonotonic= n/a\n", want: notice},
+		{name: "missing after a trigger", missing: true, timerOutput: "ActiveState=active\nLastTriggerUSecMonotonic=52min 23.370763s", want: failures, wantIssues: 2},
+		{name: "missing with systemctl error", missing: true, timerOutput: "ActiveState=active\nLastTriggerUSecMonotonic=0", triggerReadErr: errors.New("systemctl failed"), want: failures, wantIssues: 2},
+		{name: "fresh observation", timerOutput: "ActiveState=active\nLastTriggerUSecMonotonic=0", want: healthy},
+		{name: "invalid observation", invalid: true, timerOutput: "ActiveState=active\nLastTriggerUSecMonotonic=0", want: failures, wantIssues: 2},
+		{name: "missing with inactive timer", missing: true, timerOutput: "ActiveState=inactive\nLastTriggerUSecMonotonic=0", want: failures, wantIssues: 2},
+		{name: "missing with failed timer", missing: true, timerOutput: "ActiveState=failed\nLastTriggerUSecMonotonic=0", want: failures, wantIssues: 2},
+		{name: "missing with no active state", missing: true, timerOutput: "LastTriggerUSecMonotonic=0", want: failures, wantIssues: 2},
+		{name: "missing before first trigger with reversed properties", missing: true, timerOutput: "LastTriggerUSecMonotonic=0\nActiveState=active", want: notice},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			deps := healthyDoctorAutoDeps(t)
+			if test.missing {
+				if err := os.Remove(deps.paths.observedPath); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if test.invalid {
+				if err := os.WriteFile(deps.paths.observedPath, []byte(`{"bad":true}`), 0644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			systemctl := deps.systemctl
+			triggerRead := false
+			deps.systemctl = func(args ...string) (string, error) {
+				if slices.Equal(args, []string{"show", "-p", "ActiveState", "-p", "LastTriggerUSecMonotonic", autoTimerName}) {
+					triggerRead = true
+					return test.timerOutput, test.triggerReadErr
+				}
+				return systemctl(args...)
+			}
+			var got []doctorAutoCheck
+			for _, check := range doctorAutomaticUpdateChecks(deps, false) {
+				if check.Name == observation || check.Name == generation {
+					got = append(got, check)
+				}
+			}
+			if !slices.Equal(got, test.want) {
+				t.Errorf("checks = %+v, want %+v", got, test.want)
+			}
+			if triggerRead != test.missing {
+				t.Errorf("last trigger queried = %t, want %t", triggerRead, test.missing)
+			}
+			if issues := printDoctorAutomaticUpdateChecks(deps, false); issues != test.wantIssues {
+				t.Errorf("counted issues = %d, want %d", issues, test.wantIssues)
+			}
+		})
 	}
 }
 
