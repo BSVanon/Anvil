@@ -288,6 +288,9 @@ func wireV3FederationMint(
 		return cancel, mint, nil
 	}
 	return cancel, mint, func(policy gaspDiscoveryPolicy) {
+		if shipStore != nil && policy.shipHosts == nil {
+			policy.shipHosts = shipStore.HostsForTopic
+		}
 		syncCtx := withGASPDiscoveryPolicy(withGASPGraphLimits(ctx, gaspLimits), policy)
 		go runGASPSyncWithTimeout(syncCtx, v3Eng, logger, cfg.Overlay.GASPSyncIntervalSecs, cfg.Overlay.GASPSyncRunTimeoutSecs, cfg.Overlay.GASPSyncBackoffMaxSecs, gaspTracker)
 	}

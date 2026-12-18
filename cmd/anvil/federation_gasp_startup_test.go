@@ -16,7 +16,11 @@ import (
 	"github.com/BSVanon/Anvil/internal/config"
 	"github.com/BSVanon/Anvil/internal/envelope"
 	"github.com/BSVanon/Anvil/internal/headers"
+	"github.com/BSVanon/Anvil/internal/overlay/federation"
+	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
+	"github.com/syndtr/goleveldb/leveldb"
+	"github.com/syndtr/goleveldb/leveldb/storage"
 )
 
 func TestPublicStartupStartsStandardGASPOnce(t *testing.T) {
@@ -68,6 +72,54 @@ func TestPublicStartupStartsStandardGASPOnce(t *testing.T) {
 	identities := policy.meshIdentities()
 	if _, ok := identities[hb.Pubkey]; !ok {
 		t.Fatalf("standard GASP mesh source returned %v after heartbeat, want %s", identities, hb.Pubkey)
+	}
+}
+
+type gaspPolicyCapturingStorage struct {
+	engine.Storage
+	policies chan<- gaspDiscoveryPolicy
+}
+
+func (s gaspPolicyCapturingStorage) GetLastInteraction(ctx context.Context, _, _ string) (float64, error) {
+	policy, _ := ctx.Value(gaspDiscoveryPolicyKey{}).(gaspDiscoveryPolicy)
+	s.policies <- policy
+	return 0, context.Canceled
+}
+
+func TestWireV3FederationMintSuppliesLocalSHIPHosts(t *testing.T) {
+	db, err := leveldb.Open(storage.NewMemStorage(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	shipStore := federation.NewSHIPStorage(db)
+	identity := shipTestIdentity(t, newFederationTestWallet(t))
+	if err := shipStore.StoreSHIPRecord(t.Context(), "tx", 0, identity, standardSyncPeer, memberSyncTestTopic); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &config.Config{}
+	cfg.Node.PublicURL = "https://node.invalid"
+	cfg.Mesh.Unlisted = true
+	cfg.Overlay.EnableGASPSync = true
+	eng := newSyncConfigTestEngine([]string{memberSyncTestTopic}, nil, nil)
+	policies := make(chan gaspDiscoveryPolicy, 1)
+	eng.Storage = gaspPolicyCapturingStorage{policies: policies}
+	stop, _, start := wireV3FederationMint(cfg, eng, nil, shipStore, nil, nil, nil, nil, newFederationTestLogger())
+	t.Cleanup(stop)
+	if start == nil {
+		t.Fatal("federation did not prepare standard GASP")
+	}
+	start(gaspDiscoveryPolicy{
+		scope:          config.GASPPeersMesh,
+		meshIdentities: func() map[string]struct{} { return map[string]struct{}{identity: {}} },
+	})
+	select {
+	case policy := <-policies:
+		if policy.shipHosts == nil {
+			t.Fatal("standard GASP started without the local SHIP host source")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("standard GASP did not select the peer from local SHIP storage")
 	}
 }
 

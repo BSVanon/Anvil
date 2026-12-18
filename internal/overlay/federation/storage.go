@@ -32,6 +32,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/bsv-blockchain/go-overlay-discovery-services/pkg/types"
 	"github.com/syndtr/goleveldb/leveldb"
@@ -56,6 +57,11 @@ const (
 // accept any StorageInterface implementation.
 type SHIPStorage struct {
 	db *leveldb.DB
+}
+
+// SHIPHost identifies an advertised topic host.
+type SHIPHost struct {
+	IdentityKey, Domain string
 }
 
 // NewSHIPStorage constructs a LevelDB-backed SHIP storage adapter
@@ -135,6 +141,20 @@ func (s *SHIPStorage) FindAll(_ context.Context, limit, skip *int, sortOrder *ty
 	return paginate(all, limit, skip, sortOrder), nil
 }
 
+// HostsForTopic returns the node's SHIP hosts for topic in oldest-first order.
+func (s *SHIPStorage) HostsForTopic(_ context.Context, topic string) ([]SHIPHost, error) {
+	records, err := s.scanSHIP(func(r *types.SHIPRecord) bool { return r.Topic == topic })
+	if err != nil {
+		return nil, err
+	}
+	slices.SortStableFunc(records, func(a, b *types.SHIPRecord) int { return a.CreatedAt.Compare(b.CreatedAt) })
+	hosts := make([]SHIPHost, 0, len(records))
+	for _, r := range records {
+		hosts = append(hosts, SHIPHost{IdentityKey: r.IdentityKey, Domain: r.Domain})
+	}
+	return hosts, nil
+}
+
 // EnsureIndexes is a no-op on LevelDB — prefix iteration handles
 // filtering for the volumes we expect (low hundreds of advertisements
 // per node). The canonical contract requires the method to exist; we
@@ -163,9 +183,7 @@ func (s *SHIPStorage) lookupRecord(_ context.Context, txid string, outputIndex i
 	return &rec, nil
 }
 
-// scanSHIP iterates every SHIP record and applies the predicate. Sorted
-// ascending by CreatedAt before returning (pagination applies the final
-// sort direction).
+// scanSHIP iterates every SHIP record in LevelDB key order and applies the predicate.
 func (s *SHIPStorage) scanSHIP(pred func(*types.SHIPRecord) bool) ([]*types.SHIPRecord, error) {
 	iter := s.db.NewIterator(util.BytesPrefix([]byte(shipRecordPrefix)), nil)
 	defer iter.Release()

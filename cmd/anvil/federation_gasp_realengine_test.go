@@ -16,6 +16,7 @@ import (
 	"github.com/BSVanon/Anvil/internal/config"
 	"github.com/BSVanon/Anvil/internal/overlay/declared"
 	declaredlookup "github.com/BSVanon/Anvil/internal/overlay/declared/lookup"
+	"github.com/BSVanon/Anvil/internal/overlay/federation"
 	"github.com/BSVanon/Anvil/internal/overlay/health"
 	"github.com/BSVanon/Anvil/internal/overlay/overlaytest"
 	"github.com/BSVanon/Anvil/internal/overlay/peerhygiene"
@@ -124,10 +125,12 @@ func assertDeclaredGASPCatchUp(t *testing.T, topic, service, sourceURL, sourceId
 			delete(b.Engine.SyncConfiguration, name)
 		}
 	}
-	b.Engine.LookupResolver = peerhygiene.NewResolver(overlay.NetworkMainnet, []string{sourceURL}, slog.Default())
 	identities := map[string]struct{}{sourceIdentity: {}}
 	ctx := withGASPDiscoveryPolicy(t.Context(), gaspDiscoveryPolicy{
 		scope: config.GASPPeersMesh, meshIdentities: func() map[string]struct{} { return identities },
+		shipHosts: func(context.Context, string) ([]federation.SHIPHost, error) {
+			return []federation.SHIPHost{{IdentityKey: sourceIdentity, Domain: sourceURL}}, nil
+		},
 	})
 	client := &outpointCountingClient{handler: source}
 	if err := syncStandardPeersOnce(ctx, b.Engine, client, slog.Default(), nil, newGASPSyncBackoff(60, 60)); err != nil {

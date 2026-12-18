@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -300,3 +301,64 @@ func TestMemberGASPHealthWarningsSurfaceOnStatusForDoctor(t *testing.T) {
 }
 
 var _ util.HTTPClient = syncHandlerClient{}
+
+// The named-peer path has the same storage: its canonical fallback and its
+// member route both ask the peer for an input this node lacks.
+func TestNamedPeerGASPRequestsAnInputItDoesNotHold(t *testing.T) {
+	source, sourceStore := newMemberSyncEngine(t, true)
+	spend := submitSpendAt(t, source, sourceStore, 1000, 100, provenance.IngressMember)
+	handlers := v3engine.NewHandlers(source)
+	peer := "http://member.invalid"
+
+	t.Run("canonical fallback", func(t *testing.T) {
+		legacy := http.NewServeMux()
+		legacy.HandleFunc("/requestSyncResponse", handlers.MemberRequestSyncResponse)
+		legacy.HandleFunc("/requestForeignGASPNode", handlers.MemberRequestForeignGASPNode)
+		target, targetStore := newMemberSyncEngine(t, true)
+		auth404 := &statusSyncClient{status: http.StatusNotFound}
+		if err := syncNamedPeer(t.Context(), target, memberSyncTestTopic, peer, 1, auth404, syncHandlerClient{handler: legacy}, slog.Default(), nil); err != nil {
+			t.Fatalf("fallback sync: %v", err)
+		}
+		if !held(t, targetStore, spend) {
+			t.Fatal("the served output was not admitted")
+		}
+		cursor, err := targetStore.GetLastInteraction(t.Context(), peer+"#anvil-public-fallback", memberSyncTestTopic)
+		if err != nil || cursor <= 0 {
+			t.Fatalf("fallback cursor = %v (err %v), want it past the served output", cursor, err)
+		}
+	})
+
+	t.Run("member route", func(t *testing.T) {
+		member := http.NewServeMux()
+		member.HandleFunc("/member/requestSyncResponse", handlers.MemberRequestSyncResponse)
+		member.HandleFunc("/member/requestForeignGASPNode", handlers.MemberRequestForeignGASPNode)
+		target, targetStore := newMemberSyncEngine(t, true)
+		client := &gaspPeerClient{handler: member}
+		if err := syncNamedPeer(t.Context(), target, memberSyncTestTopic, peer, 1, client, &statusSyncClient{status: http.StatusNoContent}, slog.Default(), nil); err != nil {
+			t.Fatalf("member sync: %v", err)
+		}
+		if !held(t, targetStore, spend) {
+			t.Fatal("the served output was not admitted")
+		}
+		if graphs, _ := client.take(); graphs[spend.String()] < 2 {
+			t.Fatalf("node requests by graph = %v, want the output and its missing input", graphs)
+		}
+		score, after, err := targetStore.GetMemberSyncCursor(t.Context(), peer, memberSyncTestTopic)
+		if err != nil || score <= 0 || after == nil {
+			t.Fatalf("member cursor = %v/%v (err %v), want it past the served output", score, after, err)
+		}
+	})
+}
+
+func TestStandardGASPNamedPeersMakesNoSHIPQuery(t *testing.T) {
+	eng, _ := newMemberSyncEngine(t, true)
+	resolver := &countingErrResolver{err: errors.New("unexpected public lookup")}
+	eng.LookupResolver = resolver
+	client := &statusSyncClient{status: http.StatusNoContent}
+	if err := syncStandardPeersOnce(t.Context(), eng, client, newFederationTestLogger(), nil, newGASPSyncBackoff(1, 1)); err != nil {
+		t.Fatal(err)
+	}
+	if resolver.queries != 0 || len(client.paths) != 0 {
+		t.Fatalf("queries = %d, GASP paths = %v, want neither", resolver.queries, client.paths)
+	}
+}

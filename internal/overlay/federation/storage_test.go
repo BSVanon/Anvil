@@ -3,6 +3,7 @@ package federation
 import (
 	"context"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -53,6 +54,39 @@ func newTestDB(t *testing.T) *leveldb.DB {
 
 func ptrString(s string) *string { return &s }
 func ptrInt(i int) *int          { return &i }
+
+func TestSHIPStorageHostsForTopic(t *testing.T) {
+	stepClock(t)
+	ctx := t.Context()
+	s := NewSHIPStorage(newTestDB(t))
+	const topic = "tm_test"
+	if hosts, err := s.HostsForTopic(ctx, topic); err != nil || len(hosts) != 0 {
+		t.Fatalf("empty store returned %v (err %v), want no hosts", hosts, err)
+	}
+	old := SHIPHost{IdentityKey: "key1", Domain: "https://first.invalid"}
+	newer := SHIPHost{IdentityKey: "key2", Domain: "https://second.invalid"}
+	for _, entry := range []struct {
+		txid, topic string
+		host        SHIPHost
+	}{
+		{"z", topic, old},
+		{"y", "tm_other", old},
+		{"a", topic, newer},
+	} {
+		if err := s.StoreSHIPRecord(ctx, entry.txid, 0, entry.host.IdentityKey, entry.host.Domain, entry.topic); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if hosts, err := s.HostsForTopic(ctx, topic); err != nil || !slices.Equal(hosts, []SHIPHost{old, newer}) {
+		t.Fatalf("topic hosts = %v (err %v), want %v", hosts, err, []SHIPHost{old, newer})
+	}
+	if err := s.DeleteSHIPRecord(ctx, "z", 0); err != nil {
+		t.Fatal(err)
+	}
+	if hosts, err := s.HostsForTopic(ctx, topic); err != nil || !slices.Equal(hosts, []SHIPHost{newer}) {
+		t.Fatalf("topic hosts after delete = %v (err %v), want %v", hosts, err, []SHIPHost{newer})
+	}
+}
 
 func TestSHIPStorage_StoreAndFindRecord(t *testing.T) {
 	ctx := context.Background()

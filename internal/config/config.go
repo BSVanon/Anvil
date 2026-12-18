@@ -132,7 +132,7 @@ type OverlayConfig struct {
 	// because they expose state we already index locally.
 	EnableGASPSync bool `toml:"enable_gasp_sync"`
 
-	// GASPPeers scopes outbound SHIP discovery to mesh identities by default.
+	// GASPPeers defaults to "mesh", which reads local SHIP records to find mesh peers without an outside lookup.
 	GASPPeers string `toml:"gasp_peers"`
 
 	// SHIPTrackers / SLAPTrackers are bootstrap URLs for canonical

@@ -14,15 +14,16 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/api"
 	"github.com/BSVanon/Anvil/internal/config"
+	"github.com/BSVanon/Anvil/internal/overlay/federation"
 	"github.com/BSVanon/Anvil/internal/overlay/peerhygiene"
 	"github.com/BSVanon/Anvil/internal/overlay/provenance"
 	anvilstorage "github.com/BSVanon/Anvil/internal/overlay/storage"
-	"github.com/BSVanon/Anvil/internal/overlay/v3engine"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
 	"github.com/bsv-blockchain/go-sdk/overlay"
 	admintoken "github.com/bsv-blockchain/go-sdk/overlay/admin-token"
@@ -33,54 +34,6 @@ import (
 	"github.com/bsv-blockchain/go-sdk/transaction/template/pushdrop"
 	"github.com/bsv-blockchain/go-sdk/wallet"
 )
-
-// The named-peer path has the same storage: its canonical fallback and its
-// member route both ask the peer for an input this node lacks.
-func TestNamedPeerGASPRequestsAnInputItDoesNotHold(t *testing.T) {
-	source, sourceStore := newMemberSyncEngine(t, true)
-	spend := submitSpendAt(t, source, sourceStore, 1000, 100, provenance.IngressMember)
-	handlers := v3engine.NewHandlers(source)
-	peer := "http://member.invalid"
-
-	t.Run("canonical fallback", func(t *testing.T) {
-		legacy := http.NewServeMux()
-		legacy.HandleFunc("/requestSyncResponse", handlers.MemberRequestSyncResponse)
-		legacy.HandleFunc("/requestForeignGASPNode", handlers.MemberRequestForeignGASPNode)
-		target, targetStore := newMemberSyncEngine(t, true)
-		auth404 := &statusSyncClient{status: http.StatusNotFound}
-		if err := syncNamedPeer(t.Context(), target, memberSyncTestTopic, peer, 1, auth404, syncHandlerClient{handler: legacy}, slog.Default(), nil); err != nil {
-			t.Fatalf("fallback sync: %v", err)
-		}
-		if !held(t, targetStore, spend) {
-			t.Fatal("the served output was not admitted")
-		}
-		cursor, err := targetStore.GetLastInteraction(t.Context(), peer+"#anvil-public-fallback", memberSyncTestTopic)
-		if err != nil || cursor <= 0 {
-			t.Fatalf("fallback cursor = %v (err %v), want it past the served output", cursor, err)
-		}
-	})
-
-	t.Run("member route", func(t *testing.T) {
-		member := http.NewServeMux()
-		member.HandleFunc("/member/requestSyncResponse", handlers.MemberRequestSyncResponse)
-		member.HandleFunc("/member/requestForeignGASPNode", handlers.MemberRequestForeignGASPNode)
-		target, targetStore := newMemberSyncEngine(t, true)
-		client := &gaspPeerClient{handler: member}
-		if err := syncNamedPeer(t.Context(), target, memberSyncTestTopic, peer, 1, client, &statusSyncClient{status: http.StatusNoContent}, slog.Default(), nil); err != nil {
-			t.Fatalf("member sync: %v", err)
-		}
-		if !held(t, targetStore, spend) {
-			t.Fatal("the served output was not admitted")
-		}
-		if graphs, _ := client.take(); graphs[spend.String()] < 2 {
-			t.Fatalf("node requests by graph = %v, want the output and its missing input", graphs)
-		}
-		score, after, err := targetStore.GetMemberSyncCursor(t.Context(), peer, memberSyncTestTopic)
-		if err != nil || score <= 0 || after == nil {
-			t.Fatalf("member cursor = %v/%v (err %v), want it past the served output", score, after, err)
-		}
-	})
-}
 
 func shipTestIdentity(t *testing.T, w wallet.Interface) string {
 	t.Helper()
@@ -147,8 +100,14 @@ func TestSHIPDiscoveryPortFindsAdvertisedPeers(t *testing.T) {
 		},
 	}}
 	identities := map[string]struct{}{shipTestIdentity(t, mesh): {}, shipTestIdentity(t, self): {}}
+	// Mesh scope reads the same SHIP adverts from the node's local records.
+	selfID, meshID := shipTestIdentity(t, self), shipTestIdentity(t, mesh)
+	local := []federation.SHIPHost{{IdentityKey: selfID, Domain: eng.HostingURL}, {IdentityKey: selfID, Domain: "https://old.invalid"},
+		{IdentityKey: meshID, Domain: eng.HostingURL}, {IdentityKey: meshID, Domain: meshURL}, {IdentityKey: meshID, Domain: meshURL},
+		{IdentityKey: shipTestIdentity(t, foreign), Domain: foreignURL}}
 	policy := gaspDiscoveryPolicy{
 		self: strings.ToUpper(shipTestIdentity(t, self)), meshIdentities: func() map[string]struct{} { return identities },
+		shipHosts: func(context.Context, string) ([]federation.SHIPHost, error) { return local, nil },
 	}
 	for _, tc := range []struct {
 		scope string
@@ -214,10 +173,10 @@ func TestMeshSHIPDiscoveryAcceptsAlternateIdentityEncodings(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
 		heartbeat string
-		ad        []byte
+		ad        string
 	}{
-		{"uppercase heartbeat", strings.ToUpper(hex.EncodeToString(key.PubKey().Compressed())), key.PubKey().Compressed()},
-		{"uncompressed heartbeat and advert", hex.EncodeToString(key.PubKey().Uncompressed()), key.PubKey().Uncompressed()},
+		{"uppercase heartbeat", strings.ToUpper(hex.EncodeToString(key.PubKey().Compressed())), shipTestIdentity(t, signer)},
+		{"uncompressed heartbeat and advert", hex.EncodeToString(key.PubKey().Uncompressed()), hex.EncodeToString(key.PubKey().Uncompressed())},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			hb := signedGASPTestHeartbeat(key)
@@ -234,15 +193,93 @@ func TestMeshSHIPDiscoveryAcceptsAlternateIdentityEncodings(t *testing.T) {
 				t.Fatalf("POST /data = %d: %s", response.Code, response.Body)
 			}
 			eng := newSyncConfigTestEngine([]string{memberSyncTestTopic}, nil, nil)
-			eng.LookupResolver = &publicationLookupResolver{answer: &lookup.LookupAnswer{
-				Type:    lookup.AnswerTypeOutputList,
-				Outputs: []*lookup.OutputListItem{syncTestSHIPAdvertWithIdentity(t, signer, tc.ad, peerURL, memberSyncTestTopic)},
-			}}
-			ctx := withGASPDiscoveryPolicy(t.Context(), gaspDiscoveryPolicy{scope: config.GASPPeersMesh, meshIdentities: srv.MeshPeerIdentities})
+			ctx := withGASPDiscoveryPolicy(t.Context(), gaspDiscoveryPolicy{
+				scope: config.GASPPeersMesh, meshIdentities: srv.MeshPeerIdentities,
+				shipHosts: func(context.Context, string) ([]federation.SHIPHost, error) {
+					return []federation.SHIPHost{{IdentityKey: tc.ad, Domain: peerURL}}, nil
+				},
+			})
 			if peers, err := discoverSHIPSyncPeers(ctx, eng, memberSyncTestTopic); err != nil || !slices.Equal(peers, []string{peerURL}) {
 				t.Fatalf("mesh discovery = %v (err %v), want %s", peers, err, peerURL)
 			}
 		})
+	}
+}
+
+func TestMeshSHIPDiscoveryUsesLocalHostsOnly(t *testing.T) {
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	t.Cleanup(server.Close)
+	eng, _ := newMemberSyncEngine(t, false)
+	eng.HostingURL = "https://self.invalid"
+	eng.LookupResolver = peerhygiene.NewResolver(overlay.NetworkMainnet, []string{server.URL}, newFederationTestLogger())
+	a := shipTestIdentity(t, newFederationTestWallet(t))
+	b := shipTestIdentity(t, newFederationTestWallet(t))
+	self := shipTestIdentity(t, newFederationTestWallet(t))
+	c, err := ec.NewPrivateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy := gaspDiscoveryPolicy{scope: config.GASPPeersMesh, self: strings.ToUpper(self),
+		meshIdentities: func() map[string]struct{} {
+			return map[string]struct{}{a: {}, self: {}, hex.EncodeToString(c.PubKey().Compressed()): {}}
+		},
+	}
+	t.Run("local hosts", func(t *testing.T) {
+		policy := policy
+		policy.shipHosts = func(_ context.Context, topic string) ([]federation.SHIPHost, error) {
+			if topic != memberSyncTestTopic {
+				t.Fatalf("local SHIP source queried for %q, want %q", topic, memberSyncTestTopic)
+			}
+			return []federation.SHIPHost{
+				{IdentityKey: a, Domain: "https://a.invalid"},
+				{IdentityKey: a, Domain: "https://a2.invalid"},
+				{IdentityKey: b, Domain: "https://b.invalid"},
+				{IdentityKey: self, Domain: "https://old.invalid"},
+				{IdentityKey: a, Domain: eng.HostingURL},
+				{IdentityKey: a},
+				{IdentityKey: "invalid", Domain: "https://c.invalid"},
+				{IdentityKey: hex.EncodeToString(c.PubKey().Uncompressed()), Domain: "https://c.invalid"},
+				{IdentityKey: a, Domain: "https://a.invalid"},
+			}, nil
+		}
+		peers, err := discoverSHIPSyncPeers(withGASPDiscoveryPolicy(t.Context(), policy), eng, memberSyncTestTopic)
+		want := []string{"https://a.invalid", "https://a2.invalid", "https://c.invalid"}
+		if err != nil || !slices.Equal(peers, want) || requests.Load() != 0 {
+			t.Fatalf("peers = %v (err %v), requests = %d, want %v and zero requests", peers, err, requests.Load(), want)
+		}
+	})
+	t.Run("missing source", func(t *testing.T) {
+		requests.Store(0)
+		peers, err := discoverSHIPSyncPeers(withGASPDiscoveryPolicy(t.Context(), policy), eng, memberSyncTestTopic)
+		if peers != nil || err == nil || requests.Load() != 0 {
+			t.Fatalf("peers = %v (err %v), requests = %d, want nil peers, an error, and zero requests", peers, err, requests.Load())
+		}
+	})
+}
+
+func TestStandardGASPSyncsLocalMeshSHIPHost(t *testing.T) {
+	source, sourceStore := newMemberSyncEngine(t, false)
+	spend := submitSpendAt(t, source, sourceStore, 1000, 100, provenance.IngressPublic)
+	target, targetStore := newMemberSyncEngine(t, false)
+	target.SyncConfiguration = map[string]engine.SyncConfiguration{memberSyncTestTopic: {Type: engine.SyncConfigurationSHIP, Concurrency: 1}}
+	identity := shipTestIdentity(t, newFederationTestWallet(t))
+	ctx := withGASPDiscoveryPolicy(t.Context(), gaspDiscoveryPolicy{
+		scope:          config.GASPPeersMesh,
+		meshIdentities: func() map[string]struct{} { return map[string]struct{}{identity: {}} },
+		shipHosts: func(context.Context, string) ([]federation.SHIPHost, error) {
+			return []federation.SHIPHost{{IdentityKey: identity, Domain: standardSyncPeer}}, nil
+		},
+	})
+	client := &gaspPeerClient{handler: canonicalGASPMux(source)}
+	if err := syncStandardPeersOnce(ctx, target, client, slog.Default(), nil, newGASPSyncBackoff(60, 60)); err != nil {
+		t.Fatal(err)
+	}
+	if !held(t, targetStore, spend) {
+		t.Fatal("the output served by the mesh peer was not admitted")
 	}
 }
 
@@ -278,19 +315,6 @@ func TestSHIPDiscoveryQueriesDeclaredTopic(t *testing.T) {
 	}
 	if err := json.Unmarshal(resolver.question.Query, &query); err != nil || !slices.Equal(query.Topics, []string{memberSyncTestTopic}) {
 		t.Fatalf("query = %s, want only %s (err %v)", resolver.question.Query, memberSyncTestTopic, err)
-	}
-}
-
-func TestStandardGASPNamedPeersMakesNoSHIPQuery(t *testing.T) {
-	eng, _ := newMemberSyncEngine(t, true)
-	resolver := &countingErrResolver{err: errors.New("unexpected public lookup")}
-	eng.LookupResolver = resolver
-	client := &statusSyncClient{status: http.StatusNoContent}
-	if err := syncStandardPeersOnce(t.Context(), eng, client, newFederationTestLogger(), nil, newGASPSyncBackoff(1, 1)); err != nil {
-		t.Fatal(err)
-	}
-	if resolver.queries != 0 || len(client.paths) != 0 {
-		t.Fatalf("queries = %d, GASP paths = %v, want neither", resolver.queries, client.paths)
 	}
 }
 
