@@ -90,7 +90,12 @@ On first start, Anvil requests one certificate per IP and stores the
 certificates and a dedicated ACME account under `<data_dir>/acme-ip`. It
 renews each certificate when half its lifetime is left. After a failure it
 retries in 10 minutes, doubling the delay up to 6 hours, and continues to
-serve the current certificate until it expires. Keep the data directory
+serve the current certificate until it expires. Changing
+`gateway.ip_acme_directory`, for example from staging to production, orders a
+new certificate for each IP at the next start, and the old one is served until
+the new one arrives. A certificate that was issued but could not be written
+to disk is served from memory while Anvil retries the write; no new order runs
+before that certificate's normal renewal time. Keep the data directory
 across restarts and reinstalls. Let's Encrypt allows five certificates for
 the same IP in seven days, so repeatedly wiping the directory can exhaust
 that limit.
