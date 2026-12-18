@@ -312,7 +312,7 @@ func (rt *nodeRuntime) wireAPI() {
 	}
 
 	gatewayProofFetcher := newGatewayProofFetcher(arcClient, logger, txFolder, providers, headerStore)
-	handler := wireGateway(cfg, srv, logger, trackingDeps{headerStore, proofStore, gatewayProofFetcher, broadcaster, gossipMgr, envStore, identityPrivKey, providers, spends.verify}, rt.registerHTTPServer)
+	handler := wireGateway(cfg, srv, logger, trackingDeps{headerStore, proofStore, gatewayProofFetcher, broadcaster, gossipMgr, envStore, identityPrivKey, providers, spends.verify}, rt)
 	if cfg.API.TLSCert != "" && cfg.API.TLSKey != "" {
 		tlsSrv := newTLSAPIServer(cfg.Node.APIListen, handler)
 		rt.registerHTTPServer(tlsSrv)

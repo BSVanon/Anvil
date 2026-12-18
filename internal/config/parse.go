@@ -333,7 +333,7 @@ func defaultConfig() *Config {
 			NoncePoolSize: 100, SSEHeartbeat: "25s", ProofRefreshInterval: "1m",
 			ExplorerPublisher: DefaultExplorerPublisher,
 			AppPayments:       AppPaymentConfig{AllowPassthrough: true, AllowSplit: true, AllowTokenGating: true, MaxAppPriceSats: 10000}},
-		Gateway:       GatewayConfig{TXTRatePerSec: 5, TXTRateBurst: 20, SiteRatePerSec: 50, SiteRateBurst: 200, TXTLookupTimeout: "3s", TXTNegativeTTL: "1m", TXTCacheEntries: 10000, ScopeScanTimeout: "2m", ScopeRetryTTL: "1m", ScopeMaxDepth: 4, ScopeMaxOutpoints: 2000, ScopeMaxBytes: 32 << 20, IndexMaxOrigins: 1000, IndexMaxOutpoints: 200000, IndexPollInterval: "30s", RegistrationPerIdentity: 10, RegistrationTotal: 1000},
+		Gateway:       GatewayConfig{HTTPListen: defaultGatewayHTTPListen, IPACMEDirectory: defaultGatewayACMEDirectory, IPACMEProfile: defaultGatewayIPACMEProfile, TXTRatePerSec: 5, TXTRateBurst: 20, SiteRatePerSec: 50, SiteRateBurst: 200, TXTLookupTimeout: "3s", TXTNegativeTTL: "1m", TXTCacheEntries: 10000, ScopeScanTimeout: "2m", ScopeRetryTTL: "1m", ScopeMaxDepth: 4, ScopeMaxOutpoints: 2000, ScopeMaxBytes: 32 << 20, IndexMaxOrigins: 1000, IndexMaxOutpoints: 200000, IndexPollInterval: "30s", RegistrationPerIdentity: 10, RegistrationTotal: 1000},
 		Content:       ContentConfig{CacheTTL: "24h", FetchTimeout: "15s", TrackInterval: "30s", TrackRetryMax: "30m", CredentialCacheTTL: "10m"},
 		Spent:         SpentConfig{RequestGap: "1s", BackoffMax: "5m", RequestTimeout: "15s", UnconfirmedTTL: "60s"},
 		Broadcast:     BroadcastConfig{RequestTimeout: "30s", WalkTimeout: "60s", Cooldown: "60s"},

@@ -136,6 +136,9 @@ upgrade discovery run. The others apply after restart.
 | `bsv.dial_timeout`, `bsv.read_timeout`, `bsv.large_tx_read_timeout`, `bsv.write_timeout` | `10s`, `30s`, `120s`, `10s` | restart | Bounds respectively: 1s–60s, 5s–10m, 10s–30m, 1s–2m. |
 | `bsv.header_peer_timeout` | `15s` | restart | Bounds: 1s–2m. |
 | `gateway.api_ips` | `[]` | restart | Up to four distinct public IPv4 or IPv6 literals for the gateway API. Write IPv6 without brackets. A gateway with API IPs can omit `gateway.api_host`. An IP in `node.public_url` must be in this list. |
+| `gateway.ip_tls` | `""` | restart | Set to `"acme"` to issue and renew certificates for the API IPs. Requires gateway mode, `gateway.api_ips`, an HTTP listener reachable on port 80 and `gateway.acme_accept_tos = true` for issuance. |
+| `gateway.ip_acme_directory` | `https://acme-v02.api.letsencrypt.org/directory` | restart | HTTPS ACME directory for IP certificates. |
+| `gateway.ip_acme_profile` | `shortlived` | restart | Issuance profile for IP certificates. Use lowercase letters, digits, underscores or hyphens. |
 | `gateway.txt_rate_per_sec`, `gateway.txt_rate_burst`, `gateway.site_rate_per_sec`, `gateway.site_rate_burst` | `5`, `20`, `50`, `200` | restart | Bounds respectively: 0.1–1000, 1–10000, 0.1–10000, 1–100000. |
 | `gateway.txt_lookup_timeout`, `gateway.txt_negative_ttl`, `gateway.txt_cache_entries` | `3s`, `1m`, `10000` | restart | Bounds respectively: 500ms–30s, 1s–24h, 100–1000000. |
 | `gateway.scope_scan_timeout`, `gateway.scope_retry_ttl` | `2m`, `1m` | restart | Bounds respectively: 5s–10m, 5s–1h. |

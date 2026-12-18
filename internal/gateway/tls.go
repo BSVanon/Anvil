@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strings"
 	"time"
@@ -155,10 +156,22 @@ func newHostPolicy(policy *Policy, apiHost string, counters *Counters) autocert.
 // genuine issuance error is also recorded against the requested host, so
 // doctor can report it later without access to this process's memory.
 func NewHTTPSServer(addr string, router http.Handler, manager *autocert.Manager, counters *Counters) *http.Server {
+	return NewHTTPSServerWithIPCerts(addr, router, manager, counters, nil)
+}
+
+type ipCertificateSource interface {
+	ipCertificate(netip.Addr) *tls.Certificate
+}
+
+// NewHTTPSServerWithIPCerts also selects certificates for IP clients.
+func NewHTTPSServerWithIPCerts(addr string, router http.Handler, manager *autocert.Manager, counters *Counters, ips ipCertificateSource) *http.Server {
 	counters = ensureCounters(counters)
 	recorder, _ := manager.Cache.(errorRecorder)
 	tlsConfig := manager.TLSConfig()
 	tlsConfig.GetCertificate = wrapGetCertificate(manager, counters, recorder)
+	if ips != nil {
+		tlsConfig.GetCertificate = withIPCertificates(tlsConfig.GetCertificate, counters, ips)
+	}
 	return &http.Server{
 		Addr:              addr,
 		Handler:           router,
@@ -167,6 +180,30 @@ func NewHTTPSServer(addr string, router http.Handler, manager *autocert.Manager,
 		ReadHeaderTimeout: gatewayReadHeaderTimeout,
 		IdleTimeout:       gatewayIdleTimeout,
 		WriteTimeout:      gatewayHTTPSWriteTimeout,
+	}
+}
+
+func withIPCertificates(fallback func(*tls.ClientHelloInfo) (*tls.Certificate, error), counters *Counters, ips ipCertificateSource) func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+	return func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
+		if _, err := netip.ParseAddr(hello.ServerName); hello.ServerName != "" && err != nil {
+			return fallback(hello)
+		}
+		counters.TLSHandshakes.Add(1)
+		var local netip.Addr
+		if hello.Conn != nil {
+			if addr, ok := hello.Conn.LocalAddr().(*net.TCPAddr); ok {
+				local = addr.AddrPort().Addr().WithZone("").Unmap()
+			} else if addr := hello.Conn.LocalAddr(); addr != nil {
+				host, _, _ := net.SplitHostPort(addr.String())
+				local, _ = netip.ParseAddr(host)
+				local = local.WithZone("").Unmap()
+			}
+		}
+		if cert := ips.ipCertificate(local); cert != nil {
+			return cert, nil
+		}
+		counters.CertErrors.Add(1)
+		return nil, errors.New("gateway: no valid IP certificate")
 	}
 }
 
@@ -254,12 +291,15 @@ func NewHTTPServer(addr string, manager *autocert.Manager, policy *Policy, apiHo
 }
 
 // NewHTTPServerWithAPIIPs also redirects the gateway's configured IP hosts.
-func NewHTTPServerWithAPIIPs(addr string, manager *autocert.Manager, policy *Policy, apiHost string, apiIPs APIIPSet) *http.Server {
-	// TODO: Serve pending IP HTTP-01 challenges before autocert's handler.
+func NewHTTPServerWithAPIIPs(addr string, manager *autocert.Manager, policy *Policy, apiHost string, apiIPs APIIPSet, ipCerts ...*IPCertManager) *http.Server {
+	handler := manager.HTTPHandler(httpRedirectHandler(policy, apiHost, apiIPs))
+	if len(ipCerts) > 0 && ipCerts[0] != nil {
+		handler = ipCerts[0].challenges.handler(apiIPs, handler)
+	}
 	return &http.Server{
 		Addr:              addr,
 		ErrorLog:          logaddr.ErrorLog(),
-		Handler:           manager.HTTPHandler(httpRedirectHandler(policy, apiHost, apiIPs)),
+		Handler:           handler,
 		ReadHeaderTimeout: gatewayReadHeaderTimeout,
 		IdleTimeout:       gatewayIdleTimeout,
 		WriteTimeout:      gatewayHTTPWriteTimeout,

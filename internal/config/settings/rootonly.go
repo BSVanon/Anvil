@@ -25,6 +25,10 @@ func IsRootOnly(key string) bool {
 }
 
 func rootOnlyLike(key string) bool {
+	// The IP issuance switch selects certificates on an existing listener.
+	if key == "gateway.ip_tls" {
+		return false
+	}
 	leaf := key[strings.LastIndex(key, ".")+1:]
 	return strings.HasSuffix(leaf, "_dir") ||
 		strings.HasSuffix(leaf, "_file") ||

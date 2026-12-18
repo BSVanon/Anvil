@@ -52,6 +52,7 @@ func doctorGatewayChecksWithAPI(cfg *config.Config, apiURL string, txtStatus fun
 	}
 
 	issues += doctorGatewayIPs(cfg.Gateway.APIIPs, net.InterfaceAddrs)
+	issues += doctorGatewayIPCerts(cfg, time.Now())
 
 	entries, err := sitesfile.Read(cfg.Gateway.SitesFile)
 	switch {
@@ -117,7 +118,9 @@ func doctorGatewayMeshChecks(cfg *config.Config) {
 	meshStatus := "gateway /mesh is served"
 	if ipOnly {
 		meshStatus = "gateway IP /mesh route is configured"
-		meshURL += " (needs an IP certificate, with gateway.ip_tls support pending)"
+		if cfg.Gateway.IPTLS != "acme" {
+			meshURL += ` (needs gateway.ip_tls = "acme" for an IP certificate)`
+		}
 	}
 	identityUsable := false
 	if cfg.Identity.WIF != "" {

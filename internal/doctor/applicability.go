@@ -14,7 +14,7 @@ func skipGateway(put func(Result)) {
 		"gateway.scope_truncated",
 		"gateway.named_peers", "gateway.ordfs_txt", "gateway.port_443",
 		"gateway.port_80", "gateway.public_url", "gateway.sites_file",
-		"gateway.api_ips",
+		"gateway.api_ips", "gateway.ip_cert",
 	} {
 		put(skippedResult(id, CodeNotApplicable))
 	}

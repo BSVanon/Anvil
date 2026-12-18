@@ -25,14 +25,19 @@ const gatewayReloadInterval = 5 * time.Second
 // (wireTracking, given deps) and installed [content] serve
 // (wireContentServe): gatewayHandler's, with that tracker, the content
 // index and the mesh manager in deps.
-func wireGateway(cfg *config.Config, srv *api.Server, logger *slog.Logger, deps trackingDeps, register ...func(*http.Server)) http.Handler {
+func wireGateway(cfg *config.Config, srv *api.Server, logger *slog.Logger, deps trackingDeps, runtimes ...*nodeRuntime) http.Handler {
 	tracker := wireTracking(cfg, srv, logger, deps)
 	index := wireContentServe(context.Background(), cfg, srv, logger, tracker)
-	var registerServer func(*http.Server)
-	if len(register) > 0 {
-		registerServer = register[0]
+	ctx := context.Background()
+	if len(runtimes) == 0 {
+		return gatewayHandlerRegistered(ctx, cfg, srv, logger, tracker, index, deps.gossip, nil)
 	}
-	return gatewayHandlerRegistered(context.Background(), cfg, srv, logger, tracker, index, deps.gossip, registerServer)
+	rt := runtimes[0]
+	if cfg.Gateway.Enabled && cfg.Gateway.IPTLS == "acme" {
+		ctx, rt.cancelGateway = context.WithCancel(ctx)
+	}
+	return gatewayHandlerRegistered(ctx, cfg, srv, logger, tracker, index, deps.gossip, rt.registerHTTPServer,
+		func(manager *gateway.IPCertManager) { rt.gatewayIPCerts = manager })
 }
 
 // gatewayHandler: with [gateway] off (the default), this is exactly
@@ -57,7 +62,7 @@ func gatewayHandler(ctx context.Context, cfg *config.Config, srv *api.Server, lo
 	return gatewayHandlerRegistered(ctx, cfg, srv, logger, tracker, index, gossipMgr, nil)
 }
 
-func gatewayHandlerRegistered(ctx context.Context, cfg *config.Config, srv *api.Server, logger *slog.Logger, tracker *ordtrack.Tracker, index *gateway.ScopeIndex, gossipMgr *anvilgossip.Manager, registerServer func(*http.Server)) http.Handler {
+func gatewayHandlerRegistered(ctx context.Context, cfg *config.Config, srv *api.Server, logger *slog.Logger, tracker *ordtrack.Tracker, index *gateway.ScopeIndex, gossipMgr *anvilgossip.Manager, registerServer func(*http.Server), trackIPCerts ...func(*gateway.IPCertManager)) http.Handler {
 	if !cfg.Gateway.Enabled {
 		return srv.Handler()
 	}
@@ -183,7 +188,11 @@ func gatewayHandlerRegistered(ctx context.Context, cfg *config.Config, srv *api.
 		APIIPs:       gateway.NewAPIIPSet(cfg.Gateway.APIIPs),
 		IsolatedHost: cfg.Content.IsolatedHost,
 	}
-	cache := startGatewayTLS(cfg, policy, router, counters, gossipMgr, logger, registerServer)
+	ipCerts := gatewayIPCertManager(cfg, logger)
+	cache := startGatewayTLSWithIPCerts(ctx, cfg, policy, router, counters, gossipMgr, logger, ipCerts, registerServer)
+	if len(trackIPCerts) > 0 {
+		trackIPCerts[0](ipCerts)
+	}
 	srv.SetAdminDoctorSources(
 		func() []string { return allow.Snapshot().Domains() },
 		func(ctx context.Context, host string) doctor.CertificateState {

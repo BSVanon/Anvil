@@ -2,8 +2,10 @@ package config
 
 import (
 	"fmt"
+	"net"
 	"net/netip"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -11,6 +13,37 @@ import (
 const MaxGatewayAPIIPs = 4
 
 var gatewayCGNAT = netip.MustParsePrefix("100.64.0.0/10")
+
+const defaultGatewayIPACMEProfile = "shortlived"
+
+var gatewayIPACMEProfilePattern = regexp.MustCompile(`^[a-z0-9_-]+$`)
+
+func validateGatewayIPTLS(cfg GatewayConfig) error {
+	switch cfg.IPTLS {
+	case "":
+	case "acme":
+		if !cfg.Enabled || len(cfg.APIIPs) == 0 || strings.TrimSpace(cfg.HTTPListen) == "" {
+			return fmt.Errorf("gateway.ip_tls acme requires gateway.enabled, gateway.api_ips and gateway.http_listen")
+		}
+	default:
+		return fmt.Errorf(`gateway.ip_tls must be "" or "acme"`)
+	}
+	directory, err := url.Parse(cfg.IPACMEDirectory)
+	if err != nil || directory.Scheme != "https" || directory.Hostname() == "" || directory.User != nil || directory.Fragment != "" {
+		return fmt.Errorf("gateway.ip_acme_directory must be an https URL without user information or a fragment")
+	}
+	if !gatewayIPACMEProfilePattern.MatchString(cfg.IPACMEProfile) {
+		return fmt.Errorf("gateway.ip_acme_profile must contain only lowercase letters, digits, underscores or hyphens")
+	}
+	return nil
+}
+
+func parseGatewayAPIHostIP(host string) (netip.Addr, error) {
+	if hostname, _, err := net.SplitHostPort(host); err == nil {
+		host = hostname
+	}
+	return parseGatewayIPHost(host)
+}
 
 // IsPublicGatewayIP reports whether an address is eligible for gateway.api_ips.
 func IsPublicGatewayIP(ip netip.Addr) bool {

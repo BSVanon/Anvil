@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"log/slog"
 	"net/http"
 	"sync"
@@ -11,6 +12,7 @@ import (
 	"github.com/BSVanon/Anvil/internal/channels"
 	"github.com/BSVanon/Anvil/internal/config"
 	"github.com/BSVanon/Anvil/internal/envelope"
+	"github.com/BSVanon/Anvil/internal/gateway"
 	"github.com/BSVanon/Anvil/internal/goodneighbour"
 	anvilgossip "github.com/BSVanon/Anvil/internal/gossip"
 	"github.com/BSVanon/Anvil/internal/headers"
@@ -81,6 +83,8 @@ type nodeRuntime struct {
 	heartbeat        heartbeatDependencies
 	httpServersMu    sync.Mutex
 	httpServers      []*http.Server
+	cancelGateway    context.CancelFunc
+	gatewayIPCerts   *gateway.IPCertManager
 }
 
 type heartbeatDependencies struct {
@@ -102,6 +106,12 @@ func (rt *nodeRuntime) requestRestart() {
 }
 
 func (rt *nodeRuntime) close() {
+	if rt.cancelGateway != nil {
+		rt.cancelGateway()
+	}
+	if rt.gatewayIPCerts != nil {
+		rt.gatewayIPCerts.Wait()
+	}
 	rt.shutdownHTTPServers()
 	for i := len(rt.cleanups) - 1; i >= 0; i-- {
 		rt.cleanups[i]()

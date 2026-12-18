@@ -7,6 +7,7 @@ package main
 // mechanism exists under.
 
 import (
+	"context"
 	"fmt"
 	"log"
 	"log/slog"
@@ -35,6 +36,14 @@ import (
 // hook, which NewCache already treats the same as an empty
 // [mesh] allowed_peers: replication is simply off.
 func startGatewayTLS(cfg *config.Config, policy *gateway.Policy, router *gateway.Router, counters *gateway.Counters, gossipMgr *anvilgossip.Manager, logger *slog.Logger, register ...func(*http.Server)) *gateway.Cache {
+	return startGatewayTLSContext(context.Background(), cfg, policy, router, counters, gossipMgr, logger, register...)
+}
+
+func startGatewayTLSContext(ctx context.Context, cfg *config.Config, policy *gateway.Policy, router *gateway.Router, counters *gateway.Counters, gossipMgr *anvilgossip.Manager, logger *slog.Logger, register ...func(*http.Server)) *gateway.Cache {
+	return startGatewayTLSWithIPCerts(ctx, cfg, policy, router, counters, gossipMgr, logger, gatewayIPCertManager(cfg, logger), register...)
+}
+
+func startGatewayTLSWithIPCerts(ctx context.Context, cfg *config.Config, policy *gateway.Policy, router *gateway.Router, counters *gateway.Counters, gossipMgr *anvilgossip.Manager, logger *slog.Logger, ipCerts *gateway.IPCertManager, register ...func(*http.Server)) *gateway.Cache {
 	var send gateway.ACMEPeerSender
 	if gossipMgr != nil {
 		send = gossipMgr.BroadcastACMEChallenge
@@ -61,7 +70,13 @@ func startGatewayTLS(cfg *config.Config, policy *gateway.Policy, router *gateway
 		Counters:  counters,
 	})
 
-	httpsSrv := gateway.NewHTTPSServer(cfg.Gateway.HTTPSListen, gatewayTLSRouter(cfg, router, gossipMgr), manager, counters)
+	tlsRouter := gatewayTLSRouter(cfg, router, gossipMgr)
+	var httpsSrv *http.Server
+	if ipCerts == nil {
+		httpsSrv = gateway.NewHTTPSServer(cfg.Gateway.HTTPSListen, tlsRouter, manager, counters)
+	} else {
+		httpsSrv = gateway.NewHTTPSServerWithIPCerts(cfg.Gateway.HTTPSListen, tlsRouter, manager, counters, ipCerts)
+	}
 	if len(register) > 0 && register[0] != nil {
 		register[0](httpsSrv)
 	}
@@ -72,7 +87,7 @@ func startGatewayTLS(cfg *config.Config, policy *gateway.Policy, router *gateway
 		}
 	}()
 
-	httpSrv := gateway.NewHTTPServerWithAPIIPs(cfg.Gateway.HTTPListen, manager, policy, cfg.Gateway.APIHost, router.APIIPs)
+	httpSrv := gateway.NewHTTPServerWithAPIIPs(cfg.Gateway.HTTPListen, manager, policy, cfg.Gateway.APIHost, router.APIIPs, ipCerts)
 	if len(register) > 0 && register[0] != nil {
 		register[0](httpSrv)
 	}
@@ -82,7 +97,25 @@ func startGatewayTLS(cfg *config.Config, policy *gateway.Policy, router *gateway
 			logger.Error("gateway HTTP listener stopped", "addr", cfg.Gateway.HTTPListen, "error", err)
 		}
 	}()
+	if ipCerts != nil {
+		ipCerts.Start(ctx)
+	}
 	return cache
+}
+
+func gatewayIPCertManager(cfg *config.Config, logger *slog.Logger) *gateway.IPCertManager {
+	if cfg.Gateway.IPTLS != "acme" {
+		return nil
+	}
+	manager, err := gateway.NewIPCertManager(gateway.IPCertConfig{
+		DataDir: cfg.Node.DataDir, IPs: cfg.Gateway.APIIPs,
+		Directory: cfg.Gateway.IPACMEDirectory, Profile: cfg.Gateway.IPACMEProfile,
+		Email: cfg.Gateway.ACMEEmail, AcceptTOS: cfg.Gateway.AcceptTOS, Logger: logger,
+	})
+	if err != nil {
+		logger.Error("gateway: could not initialize IP certificates", "error", err)
+	}
+	return manager
 }
 
 func gatewayTLSRouter(cfg *config.Config, base *gateway.Router, gossipMgr *anvilgossip.Manager) *gateway.Router {

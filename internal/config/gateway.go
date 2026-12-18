@@ -40,6 +40,10 @@ type GatewayConfig struct {
 	// APIIPs are the gateway's public IP literals, canonicalized by Load.
 	APIIPs []string `toml:"api_ips,omitempty"`
 
+	IPTLS           string `toml:"ip_tls,omitempty"`
+	IPACMEDirectory string `toml:"ip_acme_directory"`
+	IPACMEProfile   string `toml:"ip_acme_profile"`
+
 	// SitesFile is the allowlist of domains and/or origins this gateway
 	// serves (internal/gateway's Allowlist). Unset defaults, in Load, to
 	// "gateway-sites.conf" next to this node's own config file.
@@ -168,7 +172,7 @@ func finalizeGateway(cfg *Config, configPath string) error {
 	if cfg.Gateway.HTTPSListen == "" {
 		cfg.Gateway.HTTPSListen = defaultGatewayHTTPSListen
 	}
-	if cfg.Gateway.HTTPListen == "" {
+	if cfg.Gateway.HTTPListen == "" && cfg.Gateway.IPTLS != "acme" {
 		cfg.Gateway.HTTPListen = defaultGatewayHTTPListen
 	}
 	if cfg.Gateway.ACMEDirectory == "" {
@@ -194,6 +198,9 @@ func finalizeGateway(cfg *Config, configPath string) error {
 		return err
 	}
 	cfg.Gateway.APIIPs = apiIPs
+	if err := validateGatewayIPTLS(cfg.Gateway); err != nil {
+		return err
+	}
 	// api_host is resolved from, and reconciled against, [node]
 	// public_url. With the gateway off, none of this can stop the node
 	// from starting: a disagreeing api_host/public_url and an api_host
@@ -208,7 +215,7 @@ func finalizeGateway(cfg *Config, configPath string) error {
 	}
 	publicHost := urlHost(publicURL)
 	if cfg.Gateway.Enabled {
-		if ip, err := parseGatewayIPHost(apiHost); err == nil && slices.Contains(apiIPs, ip.String()) {
+		if ip, err := parseGatewayAPIHostIP(apiHost); err == nil && slices.Contains(apiIPs, ip.String()) {
 			return fmt.Errorf("[gateway] api_host %q is also listed in gateway.api_ips; use api_ips for this address", apiHost)
 		}
 		isIP, err := validateGatewayPublicIPURL(publicURL, publicHost, apiIPs)
@@ -216,6 +223,9 @@ func finalizeGateway(cfg *Config, configPath string) error {
 			return err
 		}
 		if isIP {
+			if publicURL != cfg.Node.PublicURL {
+				cfg.Node.PublicURL = strings.TrimSpace(publicURL)
+			}
 			publicHost = "" // An IP public URL is routed through APIIPs.
 		}
 	}

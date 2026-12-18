@@ -55,6 +55,7 @@ func baseDoctorInputs(cfg *config.Config) doctor.Inputs {
 		HTTPSListen:         cfg.Gateway.HTTPSListen,
 		HTTPListen:          cfg.Gateway.HTTPListen,
 		ACMETOSAccepted:     cfg.Gateway.AcceptTOS,
+		IPACMEEnabled:       cfg.Gateway.IPTLS == "acme",
 		NamedPeerCount:      len(cfg.Overlay.NamedPeers),
 		AllowedPeerCount:    len(cfg.Mesh.AllowedPeers),
 		PublicURLPresent:    cfg.Node.PublicURL != "",

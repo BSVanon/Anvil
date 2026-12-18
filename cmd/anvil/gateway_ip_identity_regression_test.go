@@ -52,16 +52,18 @@ func TestGuidedGatewayIdentityPrompt(t *testing.T) {
 
 func TestDoctorGatewayMeshIdentityWording(t *testing.T) {
 	for _, tt := range []struct {
-		name, host, want string
+		name, host, ipTLS, want string
 	}{
-		{"IP only", "", "gateway IP /mesh route is configured on 443: wss://[2001:db8::a]/mesh (needs an IP certificate, with gateway.ip_tls support pending)"},
-		{"named", "api.example", "gateway /mesh is served on 443: wss://api.example/mesh"},
+		{"IP only", "", "", `gateway IP /mesh route is configured on 443: wss://[2001:db8::a]/mesh (needs gateway.ip_tls = "acme" for an IP certificate)`},
+		{"IP ACME", "", "acme", "gateway IP /mesh route is configured on 443: wss://[2001:db8::a]/mesh\n"},
+		{"named", "api.example", "", "gateway /mesh is served on 443: wss://api.example/mesh"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			cfg := &config.Config{}
 			cfg.Gateway.Enabled = true
 			cfg.Gateway.HTTPSListen = ":443"
 			cfg.Gateway.APIHost = tt.host
+			cfg.Gateway.IPTLS = tt.ipTLS
 			cfg.Gateway.APIIPs = []string{"2001:db8::a"}
 			cfg.Identity.WIF = paymentTestWIF
 			out := captureStdout(t, func() { doctorGatewayMeshChecks(cfg) })

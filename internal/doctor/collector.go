@@ -45,6 +45,7 @@ type Inputs struct {
 	HTTPSListen         string
 	HTTPListen          string
 	ACMETOSAccepted     bool
+	IPACMEEnabled       bool
 	NamedPeerCount      int
 	AllowedPeerCount    int
 	PublicURLPresent    bool
@@ -107,7 +108,7 @@ func Collect(ctx context.Context, inputs Inputs) Report {
 	defer cancelExternal()
 	if inputs.Configured {
 		if inputs.GatewayEnabled {
-			collectGatewayAPIIPs(inputs, put)
+			collectGatewayIPChecks(inputs, now, put)
 			for _, result := range dnsResults(inputs.APIHost, inputs.SiteHosts, inputs.Resolver, inputs.DNSCache, now, externalCtx) {
 				put(result)
 			}
