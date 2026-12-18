@@ -235,6 +235,44 @@ func TestJSONCost_BoundsWhatDecodingHolds(t *testing.T) {
 	}
 }
 
+func TestJSONCost_BoundsNumberArrayBEEF(t *testing.T) {
+	const size = 512 << 10
+	// 0 through 255, with their commas, occupy 914 bytes per cycle.
+	numberArray := jsonNumberArray(cyclingBytes(size * 256 / 914))
+	zeros := "[0" + strings.Repeat(",0", size/2-1) + "]"
+	middle := size/2 + 1
+	mixed := zeros[:middle] + `"0"` + zeros[middle+1:]
+	const prefix = `{"type":"output-list",`
+	outputs := `"outputs":[{"beef":` + zeros + ` }]`
+
+	shapes := []struct {
+		name        string
+		body        string
+		discount    bool
+		wantTypeErr bool
+	}{
+		{"a-number-array", prefix + "\n\"outputs\" : [ { \"beef\" : \t" + numberArray + `}]}`, true, false},
+		{"b-zeros", prefix + outputs + "}", true, false},
+		{"c-result", `{"type":"freeform","result":` + zeros + "}", false, false},
+		{"d-title-case", prefix + `"outputs":[{"Beef":` + zeros + `}]}`, false, false},
+		{"d-uppercase", prefix + `"outputs":[{"BEEF":` + zeros + `}]}`, false, false},
+		{"d-escaped", prefix + `"outputs":[{"\u0062eef":` + zeros + `}]}`, false, false},
+		{"e-nested-array", prefix + `"outputs":[{"beef":[` + zeros + `]}]}`, false, true},
+		{"f-duplicate-outputs", prefix + outputs + "," + outputs + "}", true, false},
+		{"g-duplicate-beef", prefix + `"outputs":[{"beef":` + zeros + `,"beef":` + zeros + `}]}`, true, false},
+		{"h-mixed-array", prefix + `"outputs":[{"beef":` + mixed + `}]}`, false, true},
+	}
+	for _, shape := range shapes {
+		t.Run(shape.name, func(t *testing.T) {
+			body := []byte(shape.body)
+			cost, old := checkLookupJSONHeap(t, body, shape.wantTypeErr), oldJSONCost(body)
+			if shape.discount && cost >= old || !shape.discount && cost < old {
+				t.Errorf("discount = %t, old cost %d, new cost %d", shape.discount, old, cost)
+			}
+		})
+	}
+}
+
 // TestLookupCaps_AdmitHonestAnswers: honest SHIP and SLAP answers pass the
 // caps with room to spare. The largest real answers hold tens of
 // advertisements, about 70 during the 2026-06 flood; the caps admit 800 in a
