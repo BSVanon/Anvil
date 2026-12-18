@@ -24,6 +24,37 @@ func TestConfiguredRoutePrice(t *testing.T) {
 	}
 }
 
+func TestDoctorPaymentPathsWithInactiveStoragePrices(t *testing.T) {
+	cfg := config.Config{
+		Node:    config.NodeConfig{DataDir: t.TempDir()},
+		Storage: config.StorageConfig{Enabled: true, PricePerGBMonthSats: 100000},
+		ARC:     config.ARCConfig{Enabled: true},
+	}
+	for _, prices := range []map[string]int{nil, {"/upload": 5, "/renew": 5}} {
+		cfg.API.EndpointPrices = prices
+		if baseDoctorInputs(&cfg).PaymentsConfigured {
+			t.Errorf("doctor inputs count inactive storage with prices %v", prices)
+		}
+		out := captureStdout(t, func() {
+			if got := doctorPaymentPathCheckWithDiscovery(&cfg, unpricedDiscovery()); got != 0 {
+				t.Errorf("got %d issues for inactive storage with prices %v", got, prices)
+			}
+		})
+		if out != "" {
+			t.Errorf("got output %q for inactive storage with prices %v", out, prices)
+		}
+	}
+	cfg.API.EndpointPrices["/stats"] = 5
+	if !baseDoctorInputs(&cfg).PaymentsConfigured {
+		t.Error("doctor inputs did not count the priced /stats route")
+	}
+	captureStdout(t, func() {
+		if got := doctorPaymentPathCheckWithDiscovery(&cfg, unpricedDiscovery()); got != 1 {
+			t.Errorf("got %d issues for a priced route missing from discovery, want 1", got)
+		}
+	})
+}
+
 func TestDiscoveryHasPricedRoute(t *testing.T) {
 	cases := []struct {
 		name      string

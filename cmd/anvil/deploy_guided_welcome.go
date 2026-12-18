@@ -47,10 +47,17 @@ func showWelcome(deps guidedDeps) {
     ▸ Generate your node's unique identity
     ▸ Sync BSV block headers
     ▸ Show your wallet address to fund
-
+`)
+	switch deps.env("ANVIL_MODE") {
+	case "gateway":
+	case "standard":
+		fmt.Fprint(deps.out, `
   You will need about 1,000,000 satoshis (~$0.50 USD)
   to fund the node's wallet. Have a BSV wallet ready.
 `)
+	default:
+		fmt.Fprintln(deps.out, "\n  A standard node needs about 1,000,000 satoshis (~$0.50 USD) in its wallet; a gateway needs none.")
+	}
 }
 
 func showNodeType(deps guidedDeps) {

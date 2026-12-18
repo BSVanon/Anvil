@@ -1,6 +1,11 @@
 package main
 
-import "github.com/BSVanon/Anvil/internal/config"
+import (
+	"slices"
+
+	"github.com/BSVanon/Anvil/internal/api"
+	"github.com/BSVanon/Anvil/internal/config"
+)
 
 func doctorX402DiscoveryCheck(cfg *config.Config, apiURL string) int {
 	x402Resp := httpGet(apiURL + "/.well-known/x402")
@@ -26,7 +31,7 @@ func doctorPaymentPathCheck(cfg *config.Config, apiURL string) int {
 }
 
 func doctorPaymentPathCheckWithDiscovery(cfg *config.Config, discovery map[string]interface{}) int {
-	if !hasConfiguredRoutePrice(cfg) {
+	if !hasConfiguredRoutePrice(cfg, api.HandlerPricedPaths()...) {
 		return 0
 	}
 	if !cfg.ARC.Enabled {
@@ -41,12 +46,12 @@ func doctorPaymentPathCheckWithDiscovery(cfg *config.Config, discovery map[strin
 	return 1
 }
 
-func hasConfiguredRoutePrice(cfg *config.Config) bool {
+func hasConfiguredRoutePrice(cfg *config.Config, excludedPaths ...string) bool {
 	if cfg.API.PaymentSatoshis > 0 {
 		return true
 	}
-	for _, price := range cfg.API.EndpointPrices {
-		if price > 0 {
+	for path, price := range cfg.API.EndpointPrices {
+		if price > 0 && !slices.Contains(excludedPaths, path) {
 			return true
 		}
 	}

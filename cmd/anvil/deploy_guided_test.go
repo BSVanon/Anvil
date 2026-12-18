@@ -242,7 +242,7 @@ func TestGuidedScreenParityKeyLines(t *testing.T) {
 	outputs["welcome"] = struct {
 		text  string
 		lines []string
-	}{buf.String(), []string{"BSV SPV Node · x402 Payments · Mesh", "about 3 minutes", "Download the Anvil binary (with checksum verification)", "1,000,000 satoshis (~$0.50 USD)", "Have a BSV wallet ready"}}
+	}{buf.String(), []string{"BSV SPV Node · x402 Payments · Mesh", "about 3 minutes", "Download the Anvil binary (with checksum verification)", "A standard node needs about 1,000,000 satoshis (~$0.50 USD) in its wallet; a gateway needs none."}}
 	buf.Reset()
 	showNodeType(deps)
 	outputs["node type"] = struct {

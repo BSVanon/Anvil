@@ -5,12 +5,15 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/doctor"
 	"github.com/BSVanon/Anvil/internal/overlay/declared/operations"
 	"github.com/BSVanon/Anvil/internal/overlay/health"
+	"github.com/BSVanon/Anvil/internal/storage"
 )
 
 func TestAdminDoctorMapsMemberSyncAndRootOnlyResults(t *testing.T) {
@@ -84,6 +87,70 @@ func TestAdminDoctorObservesPaymentDiscovery(t *testing.T) {
 				t.Fatal(err)
 			}
 			assertDoctorStatus(t, response.Results, "payment_paths.discovery", test.wantDiscovery)
+			assertDoctorStatus(t, response.Results, "x402.discovery", test.wantX402)
+		})
+	}
+}
+
+func TestAdminDoctorHandlerPricedRoutes(t *testing.T) {
+	concreteBEEFPath := "/tx/" + strings.Repeat("0", 64) + "/beef"
+	tests := []struct {
+		name          string
+		activeStorage bool
+		pricedRoute   string
+		wantX402      doctor.Status
+	}{
+		{name: "inactive storage only", wantX402: doctor.StatusSkipped},
+		{name: "active storage only", activeStorage: true, wantX402: doctor.StatusOK},
+		{name: "another priced route published", pricedRoute: "/stats", wantX402: doctor.StatusOK},
+		{name: "another priced route unpublished", pricedRoute: concreteBEEFPath, wantX402: doctor.StatusFail},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			publicURL := "https://node.invalid"
+			floor := int(storage.AdvertFeeFloor(publicURL))
+			prices := map[string]int{"/upload": floor, "/renew": floor}
+			if test.pricedRoute != "" {
+				prices[test.pricedRoute] = 5
+			}
+			srv := NewServer(withEarnings(t, ServerConfig{
+				AuthToken: "token", PublicURL: publicURL, DataDir: t.TempDir(),
+				PayeeScriptHex: testPayeeScript(t), EndpointPrices: prices,
+				Admin: AdminConfig{Doctor: doctor.Inputs{Configured: true, ConfigLoaded: true}},
+			}))
+			if srv.paymentGate == nil {
+				t.Fatal("expected a live payment gate")
+			}
+			opts := storage.Options{Enabled: true, PricePerGBMonthSats: 100000}
+			if test.activeStorage {
+				store, _ := newStorageTestStore(t, func(o *storage.Options) {
+					o.PricePerGBMonthSats = opts.PricePerGBMonthSats
+				})
+				srv.SetStorage(store, store.Options())
+			} else {
+				srv.SetStorage(nil, opts)
+			}
+			if test.pricedRoute != "" {
+				recorder := httptest.NewRecorder()
+				srv.Handler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, test.pricedRoute, nil))
+				if recorder.Code != http.StatusPaymentRequired {
+					t.Fatalf("GET %s status = %d, want 402", test.pricedRoute, recorder.Code)
+				}
+			}
+			wantConfigured := test.wantX402 != doctor.StatusSkipped
+			if got := srv.adminDoctorInputs().PaymentsConfigured; got != wantConfigured {
+				t.Errorf("PaymentsConfigured = %t, want %t", got, wantConfigured)
+			}
+			recorder := tokenAdminRequest(srv, http.MethodGet, "/admin/doctor", "token", "")
+			if recorder.Code != http.StatusOK {
+				t.Fatalf("status=%d body=%s", recorder.Code, recorder.Body.String())
+			}
+			var response struct {
+				Results []doctor.Result `json:"results"`
+			}
+			if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
+				t.Fatal(err)
+			}
 			assertDoctorStatus(t, response.Results, "x402.discovery", test.wantX402)
 		})
 	}

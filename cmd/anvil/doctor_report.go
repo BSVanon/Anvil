@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/api"
 	"github.com/BSVanon/Anvil/internal/config"
 	"github.com/BSVanon/Anvil/internal/doctor"
 	"github.com/BSVanon/Anvil/internal/gateway"
@@ -46,7 +47,7 @@ func baseDoctorInputs(cfg *config.Config) doctor.Inputs {
 		DaemonUID:           uint32(os.Geteuid()), // #nosec G115 -- Unix uid is non-negative and bounded.
 		WalletConfigured:    cfg.Identity.WIF != "",
 		MempoolConfigured:   cfg.Mempool.Enabled,
-		PaymentsConfigured:  hasConfiguredRoutePrice(cfg),
+		PaymentsConfigured:  hasConfiguredRoutePrice(cfg, api.HandlerPricedPaths()...),
 		GatewayEnabled:      cfg.Gateway.Enabled,
 		Mode:                cfg.Node.Mode,
 		APIHost:             cfg.Gateway.APIHost,

@@ -1,8 +1,10 @@
 package config
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -78,6 +80,41 @@ func TestLoadContentTxFolderMissingDirWarnsAndDoesNotFail(t *testing.T) {
 	}
 	if got := strings.Join(cfg.Warnings, "\n"); !strings.Contains(got, missing) {
 		t.Fatalf("expected a warning naming %q, got warnings:\n%s", missing, got)
+	}
+}
+
+func TestLoadContentMissingTxFolderWarningDependsOnDataDir(t *testing.T) {
+	dir := t.TempDir()
+	dataDir := filepath.Join(dir, "data")
+	for _, test := range []struct {
+		name   string
+		folder string
+		warn   bool
+	}{
+		{name: "inside", folder: dataDir + "/./tx"},
+		{name: "outside", folder: filepath.Join(dir, "elsewhere", "tx"), warn: true},
+		{name: "shared prefix", folder: dataDir + "-x/tx", warn: true},
+		{name: "parent traversal", folder: dataDir + "/../tx", warn: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			body := fmt.Sprintf("[node]\ndata_dir = %q\n[content]\ntx_folder = %q\n", dataDir+"/.", test.folder)
+			cfg, err := Load(writeTestConfig(t, dir, body))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !test.warn {
+				for _, warning := range cfg.Warnings {
+					if strings.HasPrefix(warning, "content: tx_folder ") {
+						t.Errorf("unexpected tx_folder warning %q", warning)
+					}
+				}
+				return
+			}
+			want := fmt.Sprintf("content: tx_folder %q does not exist yet; reads will miss until it is created", test.folder)
+			if !slices.Contains(cfg.Warnings, want) {
+				t.Errorf("warnings = %q, want %q", cfg.Warnings, want)
+			}
+		})
 	}
 }
 

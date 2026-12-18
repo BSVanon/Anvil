@@ -47,8 +47,11 @@ func (s *Server) adminDoctorInputs() doctor.Inputs {
 		inputs.BRC121Observed = true
 		inputs.ARCEnabled = inputs.ARCEnabled || gate.arcClient != nil
 		inputs.PaymentsConfigured = inputs.PaymentsConfigured || gate.priceSats > 0
-		for _, price := range gate.endpointPrices {
-			inputs.PaymentsConfigured = inputs.PaymentsConfigured || price > 0
+		for path, price := range gate.endpointPrices {
+			if price > 0 && (!handlerPricedPaths[path] || paidRouteServed(s, http.MethodPost, path)) {
+				inputs.PaymentsConfigured = true
+				break
+			}
 		}
 	}
 	if s.admin.cfg.DoctorRefresh != nil {
