@@ -210,7 +210,7 @@ func finalizeGateway(cfg *Config, configPath string) error {
 	// must be in api_ips and is routed through that list without an api_host.
 	apiHost := strings.TrimSpace(cfg.Gateway.APIHost)
 	publicURL := cfg.Node.PublicURL
-	if cfg.Gateway.Enabled {
+	if cfg.Gateway.Enabled && len(apiIPs) != 0 {
 		publicURL = normalizeGatewayBracketedIPURL(publicURL)
 	}
 	publicHost := urlHost(publicURL)

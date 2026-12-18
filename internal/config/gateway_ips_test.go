@@ -66,7 +66,7 @@ func TestGatewayAPIPublicURLAgreement(t *testing.T) {
 	}{
 		{"https://89.144.47.58", "", `["89.144.47.58"]`, "", ""},
 		{"https://[2A0F:85C1:0B73:05DD:0:0:0:A]", "vanity.example", `["2a0f:85c1:b73:5dd::a"]`, "vanity.example", ""},
-		{"https://89.144.47.58", "", `[]`, "", "must be listed"},
+		{"https://89.144.47.58", "", `[]`, "89.144.47.58", ""},
 		{"https://[2a0f:85c1:b73:5dd::a]", "", `["89.144.47.58"]`, "", "must be listed"},
 		{"https://2a0f:85c1:b73:5dd::1", "", `["2a0f:85c1:b73:5dd::1"]`, "", "public_url"},
 		{"http://89.144.47.58", "", `["89.144.47.58"]`, "", "must use https"},
@@ -126,6 +126,35 @@ func TestLoadGatewayAPIIPSiteOverlap(t *testing.T) {
 				}
 			} else if err != nil {
 				t.Fatal(err)
+			}
+		})
+	}
+}
+
+// A gateway without api_ips loads an IP public_url exactly as before api_ips
+// existed: no https or listing rule, and the IP host becomes api_host.
+func TestGatewayWithoutAPIIPsKeepsIPPublicURL(t *testing.T) {
+	for _, tt := range []struct{ url, wantHost string }{
+		{"http://127.0.0.1:19971", "127.0.0.1"},
+		{"http://89.144.47.58:9333", "89.144.47.58"},
+		{"https://89.144.47.58", "89.144.47.58"},
+		{"https://[2001:db8::a]:8443", "2001:db8::a"},
+		{"https://[2001:db8::a.]", ""}, // refused before api_ips existed too
+	} {
+		t.Run(tt.url, func(t *testing.T) {
+			input := fmt.Sprintf("[node]\npublic_url = %q\n[gateway]\nenabled = true\n", tt.url)
+			cfg, err := Parse([]byte(input))
+			if tt.wantHost == "" {
+				if err == nil {
+					t.Fatalf("Parse accepted %q, which never loaded as a gateway identity", tt.url)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Parse: %v", err)
+			}
+			if cfg.Gateway.APIHost != tt.wantHost || cfg.Node.PublicURL != tt.url || len(cfg.Gateway.APIIPs) != 0 {
+				t.Fatalf("API host = %q, public URL = %q, api_ips = %v", cfg.Gateway.APIHost, cfg.Node.PublicURL, cfg.Gateway.APIIPs)
 			}
 		})
 	}

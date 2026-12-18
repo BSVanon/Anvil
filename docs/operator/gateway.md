@@ -148,9 +148,10 @@ With `api_host` empty, the API is reachable on loopback, the explicitly listed
   (the common case for a node turning gateway mode on) gets a working, consistent value for
   free.
 - **If `[gateway] enabled` is true,** config loading requires a resolved
-  `api_host` or at least one entry in `api_ips`. An IP-based `public_url` must
-  use `https://`, list its address in `api_ips`, and enclose an IPv6 address in
-  brackets.
+  `api_host` or at least one entry in `api_ips`. When `api_ips` is set, an
+  IP-based `public_url` must use `https://`, list its address in `api_ips`, and
+  enclose an IPv6 address in brackets. Without `api_ips`, an IP-based
+  `public_url` loads as in earlier releases: its address becomes `api_host`.
 - **A configured API IP cannot also appear in `api_host` or the sites file.**
 - **If both `api_host` and a named `public_url` are explicitly set and their hosts disagree,**
   config loading also fails. Overlay federation calls this node at `public_url`; if Router is

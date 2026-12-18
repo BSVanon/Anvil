@@ -20,8 +20,9 @@ Nothing changes on a node that doesn't set the new keys. Nodes on v3.9.10 upgrad
   addresses (write IPv6 without brackets). A request whose Host is one of them reaches the node's API, and `/mesh` is
   served on them over TLS when the client sends no server name. `gateway.api_host` becomes optional when `api_ips` is
   set. Private, shared (CGNAT), loopback, link-local, multicast and IPv4-mapped addresses are refused, as is a list of more
-  than four. An IP in `node.public_url` must be `https://`, must be listed in `api_ips`, and IPv6 goes in brackets. A
-  listed IP can't also appear in `api_host` or the sites file.
+  than four. On a gateway with `api_ips`, an IP in `node.public_url` must be `https://`, must be listed in `api_ips`,
+  and IPv6 goes in brackets; a gateway without `api_ips` loads an IP `public_url` exactly as before. A listed IP can't
+  also appear in `api_host` or the sites file.
 - **Installer: `ANVIL_API_IPS`.** Give a comma list of addresses, or `auto` to read the server's interfaces: public IPv4
   and stable public IPv6 are kept, temporary and deprecated IPv6 are dropped, and a NAT-only server stops with
   `no public address on this machine's interfaces (NAT?) — set ANVIL_API_IPS to the server's public IP(s)`. The guided

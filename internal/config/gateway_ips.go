@@ -105,12 +105,15 @@ func normalizeGatewayBracketedIPURL(raw string) string {
 }
 
 func validateGatewayPublicIPURL(raw, host string, apiIPs []string) (bool, error) {
+	// Without api_ips, a gateway's public_url keeps the earlier rules: an IP
+	// host still becomes api_host, so configs that loaded before api_ips
+	// existed keep loading.
+	if len(apiIPs) == 0 {
+		return false, nil
+	}
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil {
-		if len(apiIPs) != 0 {
-			return false, fmt.Errorf("[node] public_url is invalid for the gateway: %w", err)
-		}
-		return false, nil
+		return false, fmt.Errorf("[node] public_url is invalid for the gateway: %w", err)
 	}
 	// URL.Hostname treats the last colon of a bare IPv6 authority as
 	// a port separator. Such an authority needs brackets.
