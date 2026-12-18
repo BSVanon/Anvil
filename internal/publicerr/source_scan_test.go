@@ -65,6 +65,9 @@ var errorBodyAllowlist = map[string]string{
 	"wallet/scanner.go:scanAddress":                                                        "scan detail is returned only by operator-authenticated /wallet/scan; no public route serializes it",
 	"wallet/scanner_spent_check.go:spentCheckFailed":                                       "scan detail is returned only by operator-authenticated /wallet/scan; no public route serializes it",
 	"wallet/scanner_prepare.go:insert":                                                     "scan detail is returned only by operator-authenticated /wallet/scan; no public route serializes it",
+	"gateway/ipcert.go:NewIPCertManager":                                                   "the IP certificate state-file read error is kept only for the gateway log; no route serializes it",
+	"gateway/ipcert.go:renew":                                                              "IP certificate issuance errors go only to the gateway log and <data_dir>/acme-ip/state.json, read by the root-only terminal doctor; structured doctor reports the closed renewal-error codes; no public route serializes them",
+	"gateway/ipcert.go:saveIssued":                                                         "IP certificate write errors go only to the gateway log and <data_dir>/acme-ip/state.json, read by the root-only terminal doctor; structured doctor reports the closed renewal-error codes; no public route serializes them",
 }
 
 type scannedSource struct {
