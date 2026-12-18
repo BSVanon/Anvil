@@ -4,13 +4,27 @@ package peerhygiene
 // group of slots), an array's boxed slice header and first element, every
 // further member or element (its slot, a boxed scalar, and growth), and every
 // string's boxed header with its bytes and allocator rounding.
-// A type error can also retain the bytes of a number literal.
 const (
 	jsonBaseCost   = 4096
 	jsonObjectCost = 512
 	jsonArrayCost  = 128
 	jsonSepCost    = 80
 	jsonStringCost = 48
+
+	// A failed number conversion can allocate the literal as a string, a
+	// strconv copy, and the decoder's error text and intermediate copies.
+	// Long literals measured up to 4.1 allocated bytes per input byte.
+	jsonNumberBaseCost = 192
+	jsonNumberByteCost = 6
+
+	// Escapes need a temporary unquote buffer and a final value. At 512 KiB
+	// they allocated up to 1.52 bytes per input byte. Invalid UTF-8 can turn
+	// each high byte into three and the buffer can grow repeatedly. Price
+	// those copies and the final string against the expanded length. The
+	// all-invalid fixture allocated about 4.9 bytes per expanded byte.
+	jsonRewriteBaseCost  = 128
+	jsonEscapedByteCost  = 3
+	jsonExpandedByteCost = 9
 
 	// The byte slice's first allocation is 8 bytes. Measuring TotalAlloc
 	// with GC disabled, growing it to 262,144 bytes allocated about 4.5
@@ -28,8 +42,9 @@ const (
 // and every member value follows a colon. jsonCost assumes valid JSON.
 // json.Unmarshal checks the whole input before decoding any values.
 func jsonCost(b []byte) uint64 {
-	var objects, arrays, seps, strs, strBytes, numBytes, byteArraysCost uint64
-	inString, escaped := false, false
+	var objects, arrays, seps, strs, strBytes, zeros uint64
+	var numberCost, rewriteCost, byteArraysCost, highBytes uint64
+	inString, escaped, hasEscape := false, false, false
 	depth, stringStart, beefStart := 0, 0, -1
 	inOutputs := false
 	for i := 0; i < len(b); i++ {
@@ -38,11 +53,19 @@ func jsonCost(b []byte) uint64 {
 			switch {
 			case escaped:
 				escaped = false
-				strBytes++
 			case c == '\\':
-				escaped = true
+				escaped, hasEscape = true, true
 			case c == '"':
 				inString = false
+				width := uint64(i - stringStart - 1)
+				switch {
+				case highBytes > 0:
+					rewriteCost += jsonRewriteBaseCost + (width+2*highBytes)*jsonExpandedByteCost
+				case hasEscape:
+					rewriteCost += jsonRewriteBaseCost + width*jsonEscapedByteCost
+				default:
+					strBytes += width
+				}
 				// In valid JSON, a string followed by a colon is an
 				// object key. At depth 3 inside outputs, its object is
 				// a direct element of that array.
@@ -52,14 +75,16 @@ func jsonCost(b []byte) uint64 {
 				if depth == 3 && inOutputs && string(b[stringStart:i+1]) == `"beef"` {
 					beefStart = jsonMemberArray(b, i+1)
 				}
-			default:
-				strBytes++
+			case c >= 0x80:
+				highBytes++
 			}
 			continue
 		}
 		switch c {
 		case '"':
 			inString = true
+			hasEscape = false
+			highBytes = 0
 			stringStart = i
 			strs++
 		case '{':
@@ -91,11 +116,17 @@ func jsonCost(b []byte) uint64 {
 				}
 				i++
 			}
-			numBytes += uint64(i - start + 1)
+			if i == start && c == '0' {
+				// Bare zero fits both float64 and uint32. Keep the
+				// original charge for the common zero output index.
+				zeros++
+			} else {
+				numberCost += jsonNumberBaseCost + uint64(i-start+1)*jsonNumberByteCost
+			}
 		}
 	}
 	return jsonBaseCost + objects*jsonObjectCost + arrays*jsonArrayCost + seps*jsonSepCost +
-		strs*jsonStringCost + strBytes + strBytes/8 + numBytes + numBytes/8 + byteArraysCost
+		strs*jsonStringCost + strBytes + strBytes/8 + zeros + zeros/8 + numberCost + rewriteCost + byteArraysCost
 }
 
 // jsonMemberArray returns the index of the array after a member name, or -1.

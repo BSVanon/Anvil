@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"runtime"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"testing"
@@ -99,7 +100,12 @@ func TestLookupJSONNumberArrayBEEF(t *testing.T) {
 		}
 	}
 	t.Logf("five outputs with %d decoded BEEF bytes, old cost %d", 5504+8957+9038+8946+1698, oldJSONCost(body))
-	checkLookupJSONHeap(t, body, false)
+	const candidateCost = 283_578 // c2d0dce8
+	cost := checkLookupJSONHeap(t, body, false)
+	// The only numbers outside the byte arrays are five bare zero indices.
+	if cost != candidateCost || cost >= MaxJSONDecodeCost/4 {
+		t.Fatalf("five-output cost %d, want %d and below a quarter of the decode cap", cost, candidateCost)
+	}
 
 	const beefSize = 9 << 10
 	_, item := buildOutput(beefSize)
@@ -147,6 +153,73 @@ func TestJSONCost_BoundsNumberLiterals(t *testing.T) {
 			checkLookupJSONHeap(t, body, shape.wantTypeErr)
 			// The input is already allocated when liveHeap takes its baseline.
 			runtime.KeepAlive(body)
+		})
+	}
+}
+
+func lookupJSONDecodeAlloc(body []byte) (uint64, error) {
+	defer debug.SetGCPercent(debug.SetGCPercent(-1))
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	answer := &lookup.LookupAnswer{}
+	err := json.Unmarshal(body, answer)
+	runtime.ReadMemStats(&after)
+	runtime.KeepAlive(answer)
+	return after.TotalAlloc - before.TotalAlloc, err
+}
+
+func TestJSONCost_BoundsDecodeAllocations(t *testing.T) {
+	// Warm the field cache before measuring. Include the whole decode in
+	// the allocation delta, including its fixed costs.
+	var sample lookup.LookupAnswer
+	if err := json.Unmarshal([]byte(`{"result":[0,"x"],"outputs":[{"outputIndex":0}]}`), &sample); err != nil {
+		t.Fatal(err)
+	}
+
+	const size = 512 << 10
+	badUTF8 := cyclingBytes(size)
+	for i := range badUTF8 {
+		badUTF8[i] |= 0x80
+	}
+	// 1.8 MB exceeded the budget at the measured allocation rate. Keep
+	// the larger fixtures just inside the budget with the new charge.
+	longNumber := strings.Repeat("9", 340<<10)
+	shortNumber := strings.Repeat("9", 128<<10)
+	thousandDigits := strings.Repeat("9", 1000)
+	result := func(value string) string { return `{"result":` + value + `}` }
+	outputIndex := func(value string) string { return `{"outputs":[{"outputIndex":` + value + `}]}` }
+	resultString := func(value string) string { return result(`"` + value + `"`) }
+	for _, shape := range []struct {
+		name        string
+		body        string
+		wantTypeErr bool
+	}{
+		{"long-result-number", result(longNumber), true},
+		{"short-result-number", result(shortNumber), true},
+		{"long-output-index", outputIndex(longNumber), true},
+		{"short-output-index", outputIndex(shortNumber), true},
+		{"result-number-array", result("[" + thousandDigits + strings.Repeat(","+thousandDigits, 99) + "]"), true},
+		{"malformed-utf8", resultString(string(badUTF8)), false},
+		{"three-byte-utf8", resultString(strings.Repeat("€", size/3)), false},
+		{"unicode-escapes", resultString(strings.Repeat(`\u00e9`, size/6)), false},
+		{"newline-escapes", resultString(strings.Repeat(`\n`, size/2)), false},
+		{"mixed-escapes-and-malformed-utf8", resultString(strings.Repeat(`\n`+string(badUTF8[:2]), size/4)), false},
+	} {
+		t.Run(shape.name, func(t *testing.T) {
+			body := []byte(shape.body)
+			cost := jsonCost(body)
+			if shape.wantTypeErr && cost > MaxJSONDecodeCost {
+				t.Errorf("number fixture cost %d exceeds the decode cap %d", cost, MaxJSONDecodeCost)
+			}
+			total, err := lookupJSONDecodeAlloc(body)
+			t.Logf("%7d bytes, cost %10d, TotalAlloc %9d", len(body), cost, total)
+			var typeErr *json.UnmarshalTypeError
+			if shape.wantTypeErr && !errors.As(err, &typeErr) || !shape.wantTypeErr && err != nil {
+				t.Fatalf("Unmarshal error type = %T, want type error = %t", err, shape.wantTypeErr)
+			}
+			if total > cost {
+				t.Errorf("decode allocated %d bytes, over jsonCost %d", total, cost)
+			}
 		})
 	}
 }

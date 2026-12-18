@@ -221,6 +221,10 @@ func TestJSONCost_BoundsWhatDecodingHolds(t *testing.T) {
 	}
 	for name, raw := range shapes {
 		cost := jsonCost(raw)
+		const candidate300OutputsCost = 820_314 // c2d0dce8
+		if name == "300 outputs" && cost != candidate300OutputsCost {
+			t.Errorf("300 outputs cost %d, want %d", cost, candidate300OutputsCost)
+		}
 		peak, kept := liveHeap(func() any {
 			answer := &lookup.LookupAnswer{}
 			if err := json.Unmarshal(raw, answer); err != nil {

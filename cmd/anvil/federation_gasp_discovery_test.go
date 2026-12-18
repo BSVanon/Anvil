@@ -22,7 +22,6 @@ import (
 	"github.com/BSVanon/Anvil/internal/config"
 	"github.com/BSVanon/Anvil/internal/overlay/federation"
 	"github.com/BSVanon/Anvil/internal/overlay/peerhygiene"
-	"github.com/BSVanon/Anvil/internal/overlay/provenance"
 	anvilstorage "github.com/BSVanon/Anvil/internal/overlay/storage"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
 	"github.com/bsv-blockchain/go-sdk/overlay"
@@ -259,28 +258,18 @@ func TestMeshSHIPDiscoveryUsesLocalHostsOnly(t *testing.T) {
 			t.Fatalf("peers = %v (err %v), requests = %d, want nil peers, an error, and zero requests", peers, err, requests.Load())
 		}
 	})
-}
-
-func TestStandardGASPSyncsLocalMeshSHIPHost(t *testing.T) {
-	source, sourceStore := newMemberSyncEngine(t, false)
-	spend := submitSpendAt(t, source, sourceStore, 1000, 100, provenance.IngressPublic)
-	target, targetStore := newMemberSyncEngine(t, false)
-	target.SyncConfiguration = map[string]engine.SyncConfiguration{memberSyncTestTopic: {Type: engine.SyncConfigurationSHIP, Concurrency: 1}}
-	identity := shipTestIdentity(t, newFederationTestWallet(t))
-	ctx := withGASPDiscoveryPolicy(t.Context(), gaspDiscoveryPolicy{
-		scope:          config.GASPPeersMesh,
-		meshIdentities: func() map[string]struct{} { return map[string]struct{}{identity: {}} },
-		shipHosts: func(context.Context, string) ([]federation.SHIPHost, error) {
-			return []federation.SHIPHost{{IdentityKey: identity, Domain: standardSyncPeer}}, nil
-		},
+	t.Run("source returns partial hosts and an error", func(t *testing.T) {
+		requests.Store(0)
+		policy := policy
+		failure := errors.New("local SHIP source failed")
+		policy.shipHosts = func(context.Context, string) ([]federation.SHIPHost, error) {
+			return []federation.SHIPHost{{IdentityKey: a, Domain: "https://a.invalid"}}, failure
+		}
+		peers, err := discoverSHIPSyncPeers(withGASPDiscoveryPolicy(t.Context(), policy), eng, memberSyncTestTopic)
+		if peers != nil || !errors.Is(err, failure) || requests.Load() != 0 {
+			t.Fatalf("peers = %v (err %v), requests = %d, want nil peers, %v, and zero requests", peers, err, requests.Load(), failure)
+		}
 	})
-	client := &gaspPeerClient{handler: canonicalGASPMux(source)}
-	if err := syncStandardPeersOnce(ctx, target, client, slog.Default(), nil, newGASPSyncBackoff(60, 60)); err != nil {
-		t.Fatal(err)
-	}
-	if !held(t, targetStore, spend) {
-		t.Fatal("the output served by the mesh peer was not admitted")
-	}
 }
 
 type countingErrResolver struct {

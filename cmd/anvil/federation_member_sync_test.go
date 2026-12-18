@@ -15,8 +15,10 @@ import (
 	"testing"
 
 	"github.com/BSVanon/Anvil/internal/api"
+	"github.com/BSVanon/Anvil/internal/config"
 	"github.com/BSVanon/Anvil/internal/headers"
 	anviloverlay "github.com/BSVanon/Anvil/internal/overlay"
+	"github.com/BSVanon/Anvil/internal/overlay/federation"
 	"github.com/BSVanon/Anvil/internal/overlay/gaspstatus"
 	"github.com/BSVanon/Anvil/internal/overlay/overlaytest"
 	"github.com/BSVanon/Anvil/internal/overlay/provenance"
@@ -348,6 +350,28 @@ func TestNamedPeerGASPRequestsAnInputItDoesNotHold(t *testing.T) {
 			t.Fatalf("member cursor = %v/%v (err %v), want it past the served output", score, after, err)
 		}
 	})
+}
+
+func TestStandardGASPSyncsLocalMeshSHIPHost(t *testing.T) {
+	source, sourceStore := newMemberSyncEngine(t, false)
+	spend := submitSpendAt(t, source, sourceStore, 1000, 100, provenance.IngressPublic)
+	target, targetStore := newMemberSyncEngine(t, false)
+	target.SyncConfiguration = map[string]engine.SyncConfiguration{memberSyncTestTopic: {Type: engine.SyncConfigurationSHIP, Concurrency: 1}}
+	identity := shipTestIdentity(t, newFederationTestWallet(t))
+	ctx := withGASPDiscoveryPolicy(t.Context(), gaspDiscoveryPolicy{
+		scope:          config.GASPPeersMesh,
+		meshIdentities: func() map[string]struct{} { return map[string]struct{}{identity: {}} },
+		shipHosts: func(context.Context, string) ([]federation.SHIPHost, error) {
+			return []federation.SHIPHost{{IdentityKey: identity, Domain: standardSyncPeer}}, nil
+		},
+	})
+	client := &gaspPeerClient{handler: canonicalGASPMux(source)}
+	if err := syncStandardPeersOnce(ctx, target, client, slog.Default(), nil, newGASPSyncBackoff(60, 60)); err != nil {
+		t.Fatal(err)
+	}
+	if !held(t, targetStore, spend) {
+		t.Fatal("the output served by the mesh peer was not admitted")
+	}
 }
 
 func TestStandardGASPNamedPeersMakesNoSHIPQuery(t *testing.T) {
