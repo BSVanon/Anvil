@@ -317,6 +317,14 @@ When its local API is unavailable, it reports that failure once and skips only t
 
 ## Mesh peer exchange
 
+New gateway installs write `[mesh] closed = true` so the mesh only admits
+configured member and class peers, even before any peers are configured.
+A non-empty `allowed_peers` also closes the mesh. Existing gateway configs
+keep their saved settings.
+
+`mesh.closed` governs mesh admission only. Overlay federation follows
+`node.public_url` and `overlay.named_peers`.
+
 The preferred gateway-to-gateway address is `wss://<api_host>/mesh`. Run
 `anvil gateway info` for the exact `anvil gateway peer add` command; it prints
 this TLS form first and, while `[node] listen` is enabled, the direct
@@ -336,10 +344,9 @@ configured ACME challenge flow.
 
 Gateway mode does not itself publish a mesh address. A gateway with no
 `[node] public_url` and no explicit `[mesh] advertise_url` therefore remains
-silent even though peer exchange defaults on. In a closed gateway mesh,
-`allowed_peers` also prevents URL derivation: configure `advertise_url`
-explicitly if it is needed, and only allowlisted heartbeat identities will be
-dialed. Configured seeds continue to be maintained independently.
+silent even though peer exchange defaults on. A closed gateway mesh never
+derives a URL. Set `advertise_url` explicitly if needed. Only allowlisted
+heartbeat identities will be dialed. Configured seeds continue to be maintained independently.
 
 ## Gateway rates
 

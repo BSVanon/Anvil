@@ -77,10 +77,10 @@ max_peers = 64                     # cap on authenticated mesh peers; seeds/allo
 # allowed_peers = [
 #   "0231600bb272175e990e1639cba5c8f0a8e8c820c7c1b446d2301b0950957f9f66",
 # ]
-# Closed-network mode: when set, a mesh peer (inbound or outbound) whose
-# authenticated identity public key is not listed here is refused right
-# after the handshake, before any of its messages are processed. Leave
-# unset (the default) to accept any peer, as today.
+# The mesh is closed when closed is true or allowed_peers is non-empty.
+# In closed mode, only member and class identities are admitted after the handshake.
+# New gateway installs set closed = true.
+closed = false
 # Peer classes admit named identities in addition to allowed_peers. Only matching
 # inbound envelope topics are accepted; no application data is ever sent to a
 # class peer. A class with send_topics must choose exposure explicitly. A dial

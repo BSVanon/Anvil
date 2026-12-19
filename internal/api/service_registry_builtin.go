@@ -66,7 +66,10 @@ func init() {
 		Name: "closed_mesh", Key: "mesh.allowed_peers",
 		Summary:   "only allowed peers may connect",
 		Available: (*FeatureEnv).HasSettings,
-		On:        func(e *FeatureEnv) bool { return e.NonEmpty("mesh.allowed_peers") },
+		On: func(e *FeatureEnv) bool {
+			closed, _ := e.Srv.runtimeMeshClosure()
+			return closed
+		},
 	})
 	RegisterService(ServiceDef{
 		Name: "unlisted", Key: "mesh.unlisted",

@@ -105,7 +105,7 @@ mode = "gateway"
 
 [mesh]
 seeds = ["wss://peer-a.example:8333", "ws://10.0.0.2:8333"]
-allowed_peers = ["02aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "03bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"]
+allowed_peers = ["02aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "03bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"]` + gatewayClosedGoldenLine + `
 
 [bsv]
 nodes = ["seed.bitcoinsv.io:8333", "seed.satoshisvision.network:8333"]
@@ -177,7 +177,7 @@ mode = "gateway"
 
 [mesh]
 seeds = []
-allowed_peers = []
+allowed_peers = []` + gatewayClosedGoldenLine + `
 
 [bsv]
 nodes = ["seed.bitcoinsv.io:8333", "seed.satoshisvision.network:8333"]

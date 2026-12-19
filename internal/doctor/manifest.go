@@ -127,7 +127,7 @@ var manifest = []Definition{
 	check("gateway", "gateway.acme_dir_owner", "gateway mode is enabled and the daemon account is available", "fail when the cache owner differs from the daemon user", boolField("matches_daemon")),
 	check("gateway", "gateway.acme_replication", "gateway mode is enabled", "warn when no allowed peer can replicate challenges", intField("count")),
 	check("gateway", "gateway.acme_tos", "gateway mode is enabled", "warn until ACME terms are accepted", boolField("accepted")),
-	check("gateway", "gateway.allowed_peers", "gateway mode is enabled", "warn when a gateway has no allowed peers", intField("count")),
+	check("gateway", "gateway.allowed_peers", "gateway mode is enabled", "warn when a gateway mesh is open with no allowed peers", intField("count")),
 	check("gateway", "gateway.api_ips", "gateway mode is enabled and an API IP is configured", "warn when the IP is absent from local interfaces or interfaces cannot be read, and fail when the IP is not public", hostField("ip")),
 	check("gateway", "gateway.ip_cert", "gateway IP ACME is enabled", "fail when terms are unaccepted or a certificate is missing or invalid; warn under 48 hours or after renewal fails", hostField("ip"), boolField("present"), timeField("not_after"), enumField("last_renewal_error", RenewalErrorCodes...), boolField("acme_tos_accepted")),
 	check("gateway", "gateway.certificate", "gateway mode and a host are configured", "warn when absent or renewal failed; fail when expired", hostField("host"), boolField("present"), timeField("not_after"), enumField("last_renewal_error", RenewalErrorCodes...)),

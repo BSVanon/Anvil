@@ -246,6 +246,7 @@ var excludedOperationalSettings = map[string]string{
 	"mesh.peer_exchange":                  "mesh exchange switch is outside this brick",
 	"mesh.advertise_url":                  "mesh advertisement endpoint is outside this brick",
 	"mesh.max_exchange_peers":             "mesh exchange capacity is outside this brick",
+	"mesh.closed":                         "mesh admission policy has its own settings tests",
 	"mesh.allowed_peers":                  "mesh access-control list is outside this brick",
 	"mesh.min_bond_sats":                  "mesh bonding policy is outside this brick",
 	"mesh.bond_check_url":                 "mesh bond source is outside this brick",

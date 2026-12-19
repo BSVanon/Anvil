@@ -114,7 +114,6 @@ func (m *Manager) handlePeerMessage(ctx context.Context, mp *MeshPeer, transport
 		mp.admissionMu.Unlock()
 		return errIdentityMismatch
 	}
-	m.noteDuplicateCapability(identity, payload)
 	m.mu.RLock()
 	current := m.peerMappedLocked(mp)
 	needsAdmission := current && !mp.admitted
@@ -138,7 +137,7 @@ func (m *Manager) handlePeerMessage(ctx context.Context, mp *MeshPeer, transport
 			return fmt.Errorf("bond required: %w", verifyErr)
 		}
 	}
-	firstIdentity, err := m.bindPeerIdentity(mp, senderPK, true)
+	firstIdentity, err := m.bindPeerIdentity(mp, senderPK, true, payload)
 	if err != nil {
 		mp.admissionMu.Unlock()
 		return err

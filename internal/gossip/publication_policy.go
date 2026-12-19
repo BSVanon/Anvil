@@ -20,6 +20,7 @@ type PublicationPolicyConfig struct {
 	Manager       *Manager
 	ManagerSource func() *Manager
 	AllowedPeers  []string
+	Closed        bool
 	Classes       []PeerClass
 	Unlisted      bool
 	LocalIdentity string
@@ -41,22 +42,13 @@ func NewPublicationPolicy(cfg PublicationPolicyConfig) PublicationPolicy {
 		manager:       cfg.Manager,
 		managerSource: cfg.ManagerSource,
 		view: PublicPeerView{
-			PublishTopology: !cfg.Unlisted && !configuredAllowlistEnabled(cfg.AllowedPeers),
+			PublishTopology: !cfg.Unlisted && !ConfiguredMeshClosed(cfg.Closed, cfg.AllowedPeers),
 			hidden:          make(map[string]struct{}),
 			classes:         classes,
 		},
 		localIdentity: normalizeIdentity(cfg.LocalIdentity),
 		privateClass:  classes.hasPrivateExposure(),
 	}
-}
-
-func configuredAllowlistEnabled(peers []string) bool {
-	for _, identity := range peers {
-		if normalizeIdentity(identity) != "" {
-			return true
-		}
-	}
-	return false
 }
 
 func (p *configuredPublicationPolicy) runtime() *Manager {

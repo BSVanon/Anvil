@@ -28,40 +28,40 @@ func (m *Manager) nextConnection(direction string) (string, uint64) {
 	return fmt.Sprintf("%s-%d", direction, id), id
 }
 
-// noteDuplicateCapability records an explicit wire capability before identity
-// binding decides whether it is safe to close a reciprocal socket. Older peers
-// ignore the added topics field and never advertise it, so mixed-version pairs
-// retain both sockets instead of triggering the old exact-removal defect.
-func (m *Manager) noteDuplicateCapability(identity string, payload []byte) {
+// advertisesExactRemoval reports the wire capability that allows reciprocal
+// sockets to converge without triggering the old exact-removal defect.
+func advertisesExactRemoval(payload []byte) bool {
+	if len(payload) == 0 {
+		return false
+	}
 	msg, err := Decode(payload)
 	if err != nil || msg.Type != MsgTopics {
-		return
+		return false
 	}
 	var topics TopicsPayload
 	if json.Unmarshal(msg.Data, &topics) != nil {
-		return
+		return false
 	}
 	for _, capability := range topics.Capabilities {
 		if capability == exactRemovalCapability {
-			m.mu.Lock()
-			m.duplicateSafePeers[identity] = struct{}{}
-			m.mu.Unlock()
-			return
+			return true
 		}
 	}
+	return false
 }
 
 // bindPeerIdentity assigns an authenticated identity to one socket. When the
 // remote has advertised exact-removal support, reciprocal sockets converge on
 // the deterministic winner. Until then both sockets remain live for rolling
 // compatibility, with only the preferred socket stored under the identity key.
-func (m *Manager) bindPeerIdentity(candidate *MeshPeer, identityPK *ec.PublicKey, candidateChecked bool) (bool, error) {
+func (m *Manager) bindPeerIdentity(candidate *MeshPeer, identityPK *ec.PublicKey, candidateChecked bool, payload []byte) (bool, error) {
 	identity := fmt.Sprintf("%x", identityPK.Compressed())
 	if identity == m.localIdentity && identity != "" {
 		m.detachPeer(candidate, "self_connection")
 		return false, errSelfConnection
 	}
 
+	exactRemoval := advertisesExactRemoval(payload)
 	var losers []*MeshPeer
 	m.mu.Lock()
 	if candidate.closed {
@@ -83,6 +83,9 @@ func (m *Manager) bindPeerIdentity(candidate *MeshPeer, identityPK *ec.PublicKey
 	}
 	firstIdentity := candidate.IdentityPK == nil
 	candidate.IdentityPK = identityPK
+	if exactRemoval {
+		m.duplicateSafePeers[identity] = struct{}{}
+	}
 	existing := m.peers[identity]
 	if existing == nil || existing == candidate {
 		m.peers[identity] = candidate

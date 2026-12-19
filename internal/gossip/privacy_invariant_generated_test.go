@@ -21,9 +21,44 @@ import (
 
 type generatedTopology struct {
 	closed, allowed, unlisted                  bool
+	explicitClosed                             bool
 	sourceClass, sourcePrivate                 bool
 	destinationClass, destinationPrivate       bool
 	policyAllows, protected, publicDestination bool
+}
+
+func TestPrivacyInvariantExplicitClosedClasses(t *testing.T) {
+	for i, sourceExposure := range []string{"public", "private"} {
+		t.Run(sourceExposure, func(t *testing.T) {
+			h := newGeneratedFamilyHarness(t, 0, i, generatedTopology{
+				closed: true, explicitClosed: true, sourceClass: true, sourcePrivate: sourceExposure == "private",
+				destinationClass: true, policyAllows: true, protected: true, publicDestination: true,
+			})
+			frame, _ := Encode(MsgTopics, TopicsPayload{Prefixes: []string{""}})
+			for _, id := range []string{h.sourceID, h.destination.identity} {
+				peer := h.manager.peers[id]
+				key := peer.IdentityPK
+				peer.admitted, peer.IdentityPK, peer.Direction = false, nil, "outbound"
+				if err := h.manager.handlePeerMessage(t.Context(), peer, nil, key, frame); err != nil {
+					t.Fatalf("class admission: %v", err)
+				}
+				origin := h.manager.originForPeer(id)
+				h.require(t, peer.admitted && !h.manager.allowlist.isMember(id) && origin == envelope.MemberOrigin(),
+					"origin", "class admitted=%t origin=%+v", peer.admitted, origin)
+			}
+			h.runEnvelope(t, h.manager.originForPeer(h.sourceID))
+			request, _ := Encode(MsgDataRequest, DataRequestPayload{Topic: "topic:allowed:"})
+			h.require(t, h.manager.handleMessage(h.destination.identity, h.destination.identityPK, request) == nil,
+				"envelope_pull", "public class catch-up request failed")
+			want, _ := Encode(MsgDataResponse, DataResponsePayload{Topic: "topic:allowed:", Envelopes: []*envelope.Envelope{}})
+			select {
+			case got := <-h.received:
+				h.require(t, string(got) == string(want), "envelope_pull", "public class response = %s", got)
+			default:
+				t.Fatal("public class did not receive a catch-up response")
+			}
+		})
+	}
 }
 
 func TestPrivacyInvariantSuiteContainsNoCopiedDecisionPredicates(t *testing.T) {
@@ -154,10 +189,10 @@ func newGeneratedFamilyHarness(t *testing.T, seed int64, caseNumber int, topolog
 		classes = append(classes, PeerClass{Name: "destination", Peers: []string{destination.identity}, ReceiveTopics: []string{"topic:"}, SendTopics: []string{"topic:allowed:"}, Exposure: exposure, RatePerSec: 1_000_000, RateBurst: 10_000})
 	}
 	allowed := []string(nil)
-	if topology.allowed || topology.closed {
+	if !topology.explicitClosed && (topology.allowed || topology.closed) {
 		allowed = append(allowed, sourceID, destination.identity)
 	}
-	if topology.closed {
+	if topology.closed && !topology.explicitClosed {
 		_, sentinel := newID(t)
 		allowed = append(allowed, sentinel)
 	}
@@ -165,7 +200,7 @@ func newGeneratedFamilyHarness(t *testing.T, seed int64, caseNumber int, topolog
 	manager.overlayDir = directory
 	manager.txMempool = NewTxRelayMempool(txrelay.NewMempool())
 	manager.classes = newClassPolicy(classes)
-	manager.allowlist = newPeerAllowlist(allowed, manager.classes)
+	manager.allowlist = newPeerAllowlist(topology.explicitClosed, allowed, manager.classes)
 	manager.pex = newPeerExchangeState(true, 8, nil)
 	manager.SetMsgStore(messages)
 	manager.peers[destination.identity] = &MeshPeer{Peer: destination.peer, IdentityPK: destination.identityPK, admitted: true}
@@ -206,7 +241,7 @@ func (h *generatedFamilyHarness) drainTypes() map[MessageType]int {
 func (h *generatedFamilyHarness) withOpenEgress(run func()) {
 	classes, allowlist := h.manager.classes, h.manager.allowlist
 	h.manager.classes = newClassPolicy(nil)
-	h.manager.allowlist = newPeerAllowlist(nil, h.manager.classes)
+	h.manager.allowlist = newPeerAllowlist(false, nil, h.manager.classes)
 	run()
 	h.manager.classes, h.manager.allowlist = classes, allowlist
 }

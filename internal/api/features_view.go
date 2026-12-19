@@ -1,6 +1,11 @@
 package api
 
-import "github.com/BSVanon/Anvil/internal/config/settings"
+import (
+	"fmt"
+
+	"github.com/BSVanon/Anvil/internal/config"
+	"github.com/BSVanon/Anvil/internal/config/settings"
+)
 
 // Where a feature's controlling value was set.
 const (
@@ -12,12 +17,13 @@ const (
 // FeatureLine is one row of the features view: what the feature is, whether it
 // is on, the key that controls it, and where that key's value came from.
 type FeatureLine struct {
-	Name    string `json:"name"`
-	Summary string `json:"summary"`
-	On      bool   `json:"on"`
-	Key     string `json:"key"`
-	Source  string `json:"source"`
-	Public  bool   `json:"public"`
+	Name           string `json:"name"`
+	Summary        string `json:"summary"`
+	On             bool   `json:"on"`
+	Key            string `json:"key"`
+	Source         string `json:"source"`
+	Public         bool   `json:"public"`
+	PendingRestart bool   `json:"pending_restart,omitempty"`
 }
 
 // featureSource names the layer that supplied an effective value.
@@ -52,7 +58,43 @@ func (s *Server) features() []FeatureLine {
 		if entry, ok := env.Settings[def.Key]; ok {
 			line.Source = featureSource(entry.Source)
 		}
+		if def.Name == "closed_mesh" {
+			env.describeSavedMeshClosure(&line)
+		}
 		lines = append(lines, line)
 	}
 	return lines
+}
+
+func (s *Server) runtimeMeshClosure() (closed, explicit bool) {
+	if s.gossipMgr != nil {
+		return s.gossipMgr.MeshClosure()
+	}
+	startup := s.admin.cfg.Doctor
+	return config.EffectiveMeshClosed(startup.MeshClosed, startup.AllowedPeerCount), startup.MeshClosed
+}
+
+func (e *FeatureEnv) describeSavedMeshClosure(line *FeatureLine) {
+	flag, members := e.Settings["mesh.closed"], e.Settings["mesh.allowed_peers"]
+	closed := e.Bool(flag.Key)
+	peers, _ := jsonStringSlice(members.Value)
+	savedClosed := config.EffectiveMeshClosed(closed, len(peers))
+	saved := members
+	if closed {
+		saved = flag
+	}
+	_, runningExplicit := e.Srv.runtimeMeshClosure()
+	line.Key = "mesh.allowed_peers"
+	if runningExplicit {
+		line.Key = "mesh.closed"
+	}
+	startupSource := e.Srv.admin.cfg.MeshClosureSource
+	if startupSource == "" {
+		startupSource = e.Srv.admin.startupMeshSources[line.Key]
+	}
+	line.Source = featureSource(startupSource)
+	line.PendingRestart = line.On != savedClosed || line.Key != saved.Key || line.Source != featureSource(saved.Source)
+	if line.PendingRestart {
+		line.Summary += fmt.Sprintf(" (pending restart: %s from %s)", saved.Key, saved.Source)
+	}
 }

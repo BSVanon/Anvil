@@ -48,6 +48,7 @@ type Inputs struct {
 	IPACMEEnabled       bool
 	NamedPeerCount      int
 	AllowedPeerCount    int
+	MeshClosed          bool
 	PublicURLPresent    bool
 	DefaultFallback     bool
 	ContentMode         string
@@ -92,7 +93,6 @@ func Collect(ctx context.Context, inputs Inputs) Report {
 	overrides := make(map[string][]Result)
 	put := func(result Result) { overrides[result.ID] = append(overrides[result.ID], result) }
 	putOne := func(result Result) { overrides[result.ID] = []Result{result} }
-
 	if inputs.Configured {
 		collectConfig(inputs, putOne)
 		collectDirectories(inputs, putOne)
@@ -311,7 +311,7 @@ func collectGateway(ctx context.Context, inputs Inputs, put func(Result)) {
 	}
 	put(Result{ID: "gateway.sites_file", Status: siteStatus, Summary: siteSummary, Fields: map[string]any{"count": len(inputs.SiteHosts)}})
 	put(warnWhenZero("gateway.named_peers", inputs.NamedPeerCount, "named overlay peers are configured", "no named overlay peers are configured"))
-	put(warnWhenZero("gateway.allowed_peers", inputs.AllowedPeerCount, "allowed mesh peers are configured", "no allowed mesh peers are configured"))
+	put(gatewayAllowedPeers(inputs))
 	publicStatus, publicSummary := StatusOK, "gateway public URL is absent"
 	if inputs.NamedPeerCount > 0 && inputs.PublicURLPresent {
 		publicStatus, publicSummary = StatusWarn, "gateway public URL is configured"

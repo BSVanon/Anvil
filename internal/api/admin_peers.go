@@ -15,12 +15,9 @@ var adminPeerKeys = []string{
 }
 
 type adminPeersResponse struct {
-	Mode                string             `json:"mode"`
-	Seeds               []string           `json:"seeds"`
-	AllowedPeers        []string           `json:"allowed_peers"`
-	NamedPeers          []string           `json:"named_peers"`
-	HeaderFallbackPeers []string           `json:"header_fallback_peers"`
-	Applies             settings.ApplyMode `json:"applies"`
+	Mode string `json:"mode"`
+	config.PeerRoster
+	Applies settings.ApplyMode `json:"applies"`
 }
 
 func (s *Server) readAdminPeers() (adminPeersResponse, error) {
@@ -28,31 +25,9 @@ func (s *Server) readAdminPeers() (adminPeersResponse, error) {
 	if s.admin.cfg.Settings == nil {
 		return response, errAdminUnavailable
 	}
-	entries, err := s.admin.cfg.Settings.Show()
-	if err != nil {
-		return response, err
-	}
-	values := make(map[string][]string, len(adminPeerKeys))
-	for _, entry := range entries {
-		for _, key := range adminPeerKeys {
-			if entry.Key != key {
-				continue
-			}
-			items, ok := jsonStringSlice(entry.Value)
-			if !ok {
-				return response, errAdminUnavailable
-			}
-			values[key] = items
-		}
-	}
-	for _, key := range adminPeerKeys {
-		if _, ok := values[key]; !ok {
-			return response, errAdminUnavailable
-		}
-	}
-	response.Seeds, response.AllowedPeers = values[adminPeerKeys[0]], values[adminPeerKeys[1]]
-	response.NamedPeers, response.HeaderFallbackPeers = values[adminPeerKeys[2]], values[adminPeerKeys[3]]
-	return response, nil
+	roster, err := config.ReadPeerRoster(s.admin.cfg.Settings)
+	response.PeerRoster = roster
+	return response, err
 }
 
 func (s *Server) handleAdminPeers(w http.ResponseWriter, _ *http.Request) {

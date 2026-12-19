@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/config"
 	"github.com/bsv-blockchain/go-sdk/auth"
 )
 
@@ -17,18 +18,16 @@ import (
 // error), since the two call for different retry/backoff treatment.
 var errPeerRefused = errors.New("peer identity not in allowed_peers")
 
-// allowedPeerRefusalLogInterval rate-limits repeated refusal log lines for
-// the same identity, so a peer stuck in a reconnect loop cannot spam the
-// log — each refused identity is logged once per interval, not once per
-// attempt.
+// allowedPeerRefusalLogInterval is the minimum delay between warnings for a
+// retained identity.
 const allowedPeerRefusalLogInterval = time.Minute
 
-// peerAllowlist enforces [mesh] allowed_peers: a closed-network mode where
-// only listed identity public keys (hex) may stay connected, inbound or
-// outbound. An empty/unset list disables the restriction entirely — that is
-// today's behaviour, preserved exactly.
+const allowedPeerRefusalLogLimit = 1024
+
+// peerAllowlist restricts a closed mesh to configured member and class peers.
 type peerAllowlist struct {
-	set     map[string]struct{} // nil/empty = disabled; keys are lowercase hex
+	closed  bool
+	set     map[string]struct{} // member identities as lowercase hex
 	classes *classPolicy
 
 	mu       sync.Mutex
@@ -39,8 +38,8 @@ type peerAllowlist struct {
 // keys. Blank entries are ignored; comparisons are case-insensitive (keys
 // are lowercased on both sides, mirroring how identity hex is produced
 // elsewhere in this package via fmt.Sprintf("%x", ...)).
-func newPeerAllowlist(hexKeys []string, classPolicies ...*classPolicy) *peerAllowlist {
-	a := &peerAllowlist{lastWarn: make(map[string]time.Time)}
+func newPeerAllowlist(closed bool, hexKeys []string, classPolicies ...*classPolicy) *peerAllowlist {
+	a := &peerAllowlist{closed: closed, lastWarn: make(map[string]time.Time)}
 	if len(classPolicies) > 0 {
 		a.classes = classPolicies[0]
 	}
@@ -59,11 +58,20 @@ func newPeerAllowlist(hexKeys []string, classPolicies ...*classPolicy) *peerAllo
 
 // enabled reports whether the allowlist restricts connections at all.
 func (a *peerAllowlist) enabled() bool {
-	return a != nil && len(a.set) > 0
+	return a != nil && config.EffectiveMeshClosed(a.closed, len(a.set))
 }
 
-// allows reports whether pkHex may connect. Always true when the allowlist
-// is disabled (empty allowed_peers — today's behaviour).
+// MeshClosure reports the live mesh admission mode and its explicit flag.
+func (m *Manager) MeshClosure() (closed, explicit bool) {
+	return m.allowlist.enabled(), m.allowlist != nil && m.allowlist.closed
+}
+
+// ConfiguredMeshClosed reports the effective mode for a configured allowlist.
+func ConfiguredMeshClosed(closed bool, allowedPeers []string) bool {
+	return newPeerAllowlist(closed, allowedPeers).enabled()
+}
+
+// allows reports whether pkHex may connect. Open meshes allow any identity.
 func (a *peerAllowlist) allows(pkHex string) bool {
 	if !a.enabled() {
 		return true
@@ -85,14 +93,27 @@ func (a *peerAllowlist) isMember(pkHex string) bool {
 }
 
 // shouldLog reports whether a refusal for pkHex should be logged now,
-// rate-limiting repeated refusals from the same identity to one line per
-// allowedPeerRefusalLogInterval.
+// rate-limiting repeated refusals within the retained, bounded log history.
 func (a *peerAllowlist) shouldLog(pkHex string, now time.Time) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	var oldestKey string
+	var oldestTime time.Time
+	var foundOldest bool
+	for identity, last := range a.lastWarn {
+		if now.Sub(last) >= allowedPeerRefusalLogInterval {
+			delete(a.lastWarn, identity)
+		} else if !foundOldest || last.Before(oldestTime) {
+			oldestKey, oldestTime = identity, last
+			foundOldest = true
+		}
+	}
 	key := strings.ToLower(pkHex)
-	if last, seen := a.lastWarn[key]; seen && now.Sub(last) < allowedPeerRefusalLogInterval {
+	if _, seen := a.lastWarn[key]; seen {
 		return false
+	}
+	if len(a.lastWarn) >= allowedPeerRefusalLogLimit {
+		delete(a.lastWarn, oldestKey)
 	}
 	a.lastWarn[key] = now
 	return true
@@ -101,8 +122,7 @@ func (a *peerAllowlist) shouldLog(pkHex string, now time.Time) bool {
 // checkAllowedPeer enforces [mesh] allowed_peers for a freshly authenticated
 // peer identity, right after the BRC-31 handshake completes and before any
 // of its messages are processed. A refused peer is removed immediately
-// (closing its transport); the refusal is logged once per
-// allowedPeerRefusalLogInterval for that identity, not on every attempt.
+// (closing its transport); repeated warnings use the bounded log history.
 // Returns true if the peer may proceed.
 func (m *Manager) checkAllowedPeer(pkHex, direction, endpoint string) bool {
 	if m.allowlist == nil || m.allowlist.allows(pkHex) {
@@ -177,7 +197,7 @@ func (m *Manager) establishAndAuthorizePeer(ctx context.Context, peer *auth.Peer
 			return pkHex, fmt.Errorf("%w: %v", errBondRejected, err)
 		}
 	}
-	if _, bindErr := m.bindPeerIdentity(mp, senderPK, true); bindErr != nil {
+	if _, bindErr := m.bindPeerIdentity(mp, senderPK, true, nil); bindErr != nil {
 		return pkHex, bindErr
 	}
 	if admitErr := m.admitPeer(mp, balance); admitErr != nil {

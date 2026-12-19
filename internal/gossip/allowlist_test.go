@@ -30,12 +30,12 @@ const strangerHex = "02fffffffffffffffffffffffffffffffffffffffffffffffffffffffff
 func TestPeerAllowlist_UnsetIsUnrestricted(t *testing.T) {
 	cases := [][]string{nil, {}, {""}, {"  ", "\t"}}
 	for _, hexKeys := range cases {
-		a := newPeerAllowlist(hexKeys)
+		a := newPeerAllowlist(false, hexKeys)
 		if a.enabled() {
-			t.Errorf("newPeerAllowlist(%#v).enabled() = true, want false", hexKeys)
+			t.Errorf("newPeerAllowlist(false, %#v).enabled() = true, want false", hexKeys)
 		}
 		if !a.allows("0000000000000000000000000000000000000000000000000000000000000000") {
-			t.Errorf("newPeerAllowlist(%#v).allows(...) = false, want true when disabled", hexKeys)
+			t.Errorf("newPeerAllowlist(false, %#v).allows(...) = false, want true when disabled", hexKeys)
 		}
 	}
 }
@@ -44,7 +44,7 @@ func TestPeerAllowlist_UnsetIsUnrestricted(t *testing.T) {
 // produced elsewhere in this package (fmt.Sprintf("%x", ...), always
 // lowercase) but guards against a configured value using upper case.
 func TestPeerAllowlist_MembershipIsCaseInsensitive(t *testing.T) {
-	a := newPeerAllowlist([]string{"ABCDEF01"})
+	a := newPeerAllowlist(false, []string{"ABCDEF01"})
 	if !a.enabled() {
 		t.Fatal("expected allowlist to be enabled with one non-blank entry")
 	}
@@ -63,7 +63,7 @@ func TestPeerAllowlist_MembershipIsCaseInsensitive(t *testing.T) {
 // same identity log once per allowedPeerRefusalLogInterval, not once per
 // attempt, while a different identity gets its own independent window.
 func TestPeerAllowlist_RefusalLogRateLimited(t *testing.T) {
-	a := newPeerAllowlist([]string{"deadbeef"})
+	a := newPeerAllowlist(false, []string{"deadbeef"})
 	now := time.Now()
 	if !a.shouldLog("abc123", now) {
 		t.Fatal("first refusal for a new identity should log")
@@ -76,6 +76,36 @@ func TestPeerAllowlist_RefusalLogRateLimited(t *testing.T) {
 	}
 	if !a.shouldLog("other", now) {
 		t.Fatal("a different identity has its own rate-limit bucket")
+	}
+}
+
+func TestPeerAllowlist_RefusalLogBounded(t *testing.T) {
+	a := newPeerAllowlist(true, nil)
+	now := time.Now()
+	for i := range allowedPeerRefusalLogLimit + 2 {
+		identity := fmt.Sprintf("%066x", i)
+		if !a.shouldLog(identity, now.Add(time.Duration(i)*time.Millisecond)) {
+			t.Fatalf("first refusal for identity %d was throttled", i)
+		}
+		if size := len(a.lastWarn); size > allowedPeerRefusalLogLimit {
+			t.Fatalf("refusal map reached %d entries, limit %d", size, allowedPeerRefusalLogLimit)
+		}
+	}
+	for i := range 2 {
+		if _, kept := a.lastWarn[fmt.Sprintf("%066x", i)]; kept {
+			t.Fatalf("oldest identity %d was retained", i)
+		}
+	}
+	recent := fmt.Sprintf("%066x", allowedPeerRefusalLogLimit+1)
+	latest := now.Add(time.Duration(allowedPeerRefusalLogLimit+1) * time.Millisecond)
+	if a.shouldLog(recent, latest.Add(time.Second)) {
+		t.Fatal("retained identity should still be throttled")
+	}
+	if !a.shouldLog(recent, latest.Add(allowedPeerRefusalLogInterval)) {
+		t.Fatal("repeat should log after its interval")
+	}
+	if size := len(a.lastWarn); size != 1 {
+		t.Fatalf("refusal map has %d entries after expiry, want 1", size)
 	}
 }
 

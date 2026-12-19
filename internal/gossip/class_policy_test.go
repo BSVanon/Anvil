@@ -112,7 +112,7 @@ func TestClassInterestAnnouncementAndClosedAdmissionUnion(t *testing.T) {
 	if len(announcement.Prefixes) != 1 || announcement.Prefixes[0] != "allowed:" || !announcement.Unlisted {
 		t.Fatalf("class announcement = %+v", announcement)
 	}
-	allowlist := newPeerAllowlist([]string{"member"}, manager.classes)
+	allowlist := newPeerAllowlist(false, []string{"member"}, manager.classes)
 	for _, identity := range []string{"member", "class-peer"} {
 		if !allowlist.allows(identity) {
 			t.Fatalf("closed admission refused %q", identity)

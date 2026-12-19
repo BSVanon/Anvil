@@ -124,9 +124,14 @@ func sanitizeResult(input Result, secretVariants []secretVariant) (Result, bool)
 	if input.Status == StatusSkipped && code == "" {
 		code = CodeUnavailable
 	}
+	summary := fixedSummary(input.Status)
+	// An empty gateway allowlist passes this check only with explicit closure.
+	if def.ID == "gateway.allowed_peers" && input.Status == StatusOK && fields["count"] == 0 {
+		summary = "closed mesh, no member peers yet"
+	}
 	return Result{
 		Section: def.Section, ID: def.ID, Status: input.Status, Code: code,
-		Summary: fixedSummary(input.Status), Fields: fields,
+		Summary: summary, Fields: fields,
 	}, true
 }
 

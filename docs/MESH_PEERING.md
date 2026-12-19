@@ -152,8 +152,8 @@ each is already a deliberate, bounded admission decision of its own:
 
 - configured `[mesh] seeds`, including one that reconnects to this node
   inbound;
-- every peer once `[mesh] allowed_peers` is non-empty — closed-network mode
-  already restricts connections to exactly that named set;
+- every admitted peer in closed mode, which restricts connections to
+  configured member and class identities;
 - a peer admitted under `[mesh] min_bond_sats` with a positive verified bond.
 
 ## Duplicate connections
@@ -259,10 +259,16 @@ allowed_peers = ["02...peer-identity-key..."]
 named_peers = ["https://overlay-a.internal", "https://overlay-b.internal"]
 ```
 
-`[mesh] allowed_peers` contains compressed identity public keys. When it is
-non-empty, an inbound or outbound peer not on the list is dropped immediately
-after the BRC-31 handshake and before either side exchanges gossip state. An
-empty list keeps open peering; bond rules still apply.
+`[mesh] allowed_peers` contains compressed identity public keys for member
+peers. The mesh is closed when `closed = true` or `allowed_peers` is non-empty.
+In closed mode, inbound and outbound peers must match a member or class
+identity. Other peers are dropped after the BRC-31 handshake, before their
+application messages are processed. With `closed = false` and an empty list,
+peering is open and bond rules still apply. New gateway installs write
+`closed = true`, including installs with an empty member list.
+
+`mesh.closed` governs mesh admission only. Overlay federation follows
+`node.public_url` and `overlay.named_peers`.
 
 Closed-network mode never derives a mesh advertisement from `public_url`; set
 `advertise_url` explicitly if peers should learn one. Learned URLs are dialed

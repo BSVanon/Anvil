@@ -43,8 +43,8 @@ admin API. A class change applies on restart.
 ## What the node does with class peers
 
 **Admission.** Class peers are admitted by identity, in addition to
-`allowed_peers`. On a closed node, the set of peers allowed in is
-`allowed_peers` plus every class peer. Class peers don't count against the
+`allowed_peers`. A mesh closed by `mesh.closed` or a non-empty `allowed_peers`
+admits only member and class peers. Class peers don't count against the
 connection cap.
 
 **What it sends them:** the control frames a connection needs:

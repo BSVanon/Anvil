@@ -125,3 +125,15 @@ func TestConfigBaseRootErrorsNameConfigCommand(t *testing.T) {
 		t.Fatalf("deploy root error changed: %v", err)
 	}
 }
+
+func TestConfigCLISetMeshClosed(t *testing.T) {
+	path := configCLIBase(t, "")
+	out := captureStdout(t, func() { cmdConfig([]string{"set", "-config", path, "mesh.closed=true"}) })
+	if !strings.Contains(out, `"applies": "restart"`) {
+		t.Fatalf("set output = %q, want applies restart", out)
+	}
+	cfg, err := config.Load(path)
+	if err != nil || !cfg.Mesh.Closed {
+		t.Fatalf("reload did not enable mesh.closed: cfg=%v, err=%v", cfg, err)
+	}
+}

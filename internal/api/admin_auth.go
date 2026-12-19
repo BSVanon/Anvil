@@ -24,6 +24,7 @@ import (
 // node status, but mutations that lack a provider return unavailable.
 type AdminConfig struct {
 	Settings              *settings.Store
+	MeshClosureSource     settings.Source // controlling mesh setting in the loaded startup config
 	SettingsOverlayFile   string
 	Mode                  string
 	Warnings              []string
@@ -61,6 +62,7 @@ type operatorKeySnapshot struct {
 
 type adminState struct {
 	cfg                    AdminConfig
+	startupMeshSources     map[string]settings.Source
 	operatorKeys           atomic.Pointer[operatorKeySnapshot]
 	restartPending         atomic.Bool
 	adminMu                sync.Mutex
@@ -99,6 +101,16 @@ func newAdminState(cfg AdminConfig) *adminState {
 	a := &adminState{
 		cfg: cfg, configWarnings: append([]string(nil), cfg.Warnings...),
 		txWriteSlot: make(chan struct{}, 1),
+	}
+	if cfg.MeshClosureSource == "" && cfg.Settings != nil {
+		// Capture sources for callers that provide settings without a loaded config.
+		entries, _ := cfg.Settings.Show()
+		a.startupMeshSources = make(map[string]settings.Source, 2)
+		for _, entry := range entries {
+			if entry.Key == "mesh.closed" || entry.Key == "mesh.allowed_peers" {
+				a.startupMeshSources[entry.Key] = entry.Source
+			}
+		}
 	}
 	a.replaceOperatorKeys(cfg.OperatorKeys)
 	return a

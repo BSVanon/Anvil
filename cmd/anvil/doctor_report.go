@@ -59,6 +59,7 @@ func baseDoctorInputs(cfg *config.Config) doctor.Inputs {
 		IPACMEEnabled:       cfg.Gateway.IPTLS == "acme",
 		NamedPeerCount:      len(cfg.Overlay.NamedPeers),
 		AllowedPeerCount:    len(cfg.Mesh.AllowedPeers),
+		MeshClosed:          cfg.Mesh.Closed,
 		PublicURLPresent:    cfg.Node.PublicURL != "",
 		ContentMode:         cfg.Content.Serve,
 		ContentIsolatedHost: cfg.Content.IsolatedHost,

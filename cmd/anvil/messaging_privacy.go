@@ -59,7 +59,7 @@ func wireMessagingPrivacy(cfg *config.Config, v3Eng *engine.Engine, overlayDir *
 }
 
 func backupHomeNewOwnerLimit(cfg *config.Config) int {
-	if len(cfg.Mesh.AllowedPeers) > 0 {
+	if cfg.Mesh.EffectiveClosed() {
 		return 0
 	}
 	return cfg.Messaging.BackupHomeNewOwnersPerHour
@@ -71,7 +71,7 @@ func backupHomeNewOwnerLimit(cfg *config.Config) int {
 func buildMessagingPolicy(cfg *config.Config, v3Eng *engine.Engine, overlayDir *anviloverlay.Directory, msgStore *anvilmsg.Store) anvilapi.MessagingPolicy {
 	policy := wireMessagingPrivacy(cfg, v3Eng, overlayDir)
 	var privateHomes *anvilmsg.PrivateHomeStore
-	closedHomes := len(cfg.Mesh.AllowedPeers) > 0
+	closedHomes := cfg.Mesh.EffectiveClosed()
 	homesEnabled := closedHomes && cfg.Messaging.PrivateHomes || !closedHomes && cfg.Messaging.BackupHomes
 	if homesEnabled && msgStore != nil {
 		ownIdentity := ""
@@ -125,7 +125,7 @@ func applyGossipMessagingPolicy(gossipMgr *anvilgossip.Manager, cfg *config.Conf
 		ForwardCopyTTLSeconds:      policy.ForwardCopyTTLSeconds,
 		ForwardPeers:               anvilgossip.NewForwardPeerFilter(cfg.Messaging.ForwardPeers),
 		PrivateHomes:               policy.PrivateHomes,
-		TargetedHomes:              len(cfg.Mesh.AllowedPeers) == 0,
+		TargetedHomes:              !cfg.Mesh.EffectiveClosed(),
 		BackupHomePeers:            cfg.Messaging.BackupHomePeers,
 		BackupHomeNewOwnersPerHour: backupHomeNewOwnerLimit(cfg),
 	})

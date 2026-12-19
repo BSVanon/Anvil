@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/BSVanon/Anvil/internal/sitesfile"
+	"github.com/BurntSushi/toml"
 )
 
 const (
@@ -105,12 +106,35 @@ func (s *Store) Get(key string) (Entry, error) {
 	return Entry{}, fmt.Errorf("unknown config key %q", key)
 }
 
-func (s *Store) Show() ([]Entry, error) {
+func (s *Store) readBaseAndOverlay() ([]byte, []byte, error) {
 	base, _, dataDir, err := s.readBase()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	overlay, err := readOptional(filepath.Join(dataDir, OverlayFileName))
+	return base, overlay, err
+}
+
+// ReadConfigured decodes the saved base and overlay into dst without applying
+// runtime defaults or normalizing the configured values.
+func (s *Store) ReadConfigured(dst any) error {
+	base, overlay, err := s.readBaseAndOverlay()
+	if err != nil {
+		return err
+	}
+	merged, err := MergeText(base, overlay, s.schema)
+	if err != nil {
+		return err
+	}
+	if _, err := s.parse(merged); err != nil {
+		return err
+	}
+	_, err = toml.Decode(string(merged), dst)
+	return err
+}
+
+func (s *Store) Show() ([]Entry, error) {
+	base, overlay, err := s.readBaseAndOverlay()
 	if err != nil {
 		return nil, err
 	}

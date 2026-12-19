@@ -49,45 +49,19 @@ func cmdGatewayPeer(args []string) {
 }
 
 type gatewayPeerSettings struct {
-	Mode                string   `json:"mode"`
-	Seeds               []string `json:"seeds"`
-	AllowedPeers        []string `json:"allowed_peers"`
-	NamedPeers          []string `json:"named_peers"`
-	HeaderFallbackPeers []string `json:"header_fallback_peers"`
+	Mode string `json:"mode"`
+	config.PeerRoster
 }
 
 func gatewayPeerListJSON(configPath, mode string) {
-	store := settings.NewStore(configPath, config.Config{}, func(data []byte) (any, error) { return config.Parse(data) })
-	entries, err := store.Show()
+	roster, err := readGatewayPeerRoster(configPath)
 	if err != nil {
 		fatal(err.Error())
 	}
 	if mode == "" {
 		mode = "standard"
 	}
-	result := gatewayPeerSettings{Mode: mode}
-	fields := map[string]*[]string{
-		"mesh.seeds": &result.Seeds, "mesh.allowed_peers": &result.AllowedPeers,
-		"overlay.named_peers": &result.NamedPeers, "bsv.header_fallback_peers": &result.HeaderFallbackPeers,
-	}
-	for _, entry := range entries {
-		target := fields[entry.Key]
-		if target == nil {
-			continue
-		}
-		items, ok := entry.Value.([]any)
-		if !ok {
-			fatal(entry.Key + " is not a string array")
-		}
-		*target = make([]string, 0, len(items))
-		for _, item := range items {
-			text, ok := item.(string)
-			if !ok {
-				fatal(entry.Key + " is not a string array")
-			}
-			*target = append(*target, text)
-		}
-	}
+	result := gatewayPeerSettings{Mode: mode, PeerRoster: roster}
 	encoder := json.NewEncoder(os.Stdout)
 	encoder.SetIndent("", "  ")
 	_ = encoder.Encode(result)
@@ -107,42 +81,31 @@ func gatewayPeerList(configPath string) {
 	}
 }
 
-// readGatewayPeersSettings reads the same effective four-array view exposed by
+// readGatewayPeerRoster reads the same configured four-array view exposed by
 // /admin/peers, so CLI listing includes daemon overlay changes as well as the
 // root-owned deploy block.
-func readGatewayPeersSettings(configPath string) ([]gatewayPeer, error) {
+func readGatewayPeerRoster(configPath string) (config.PeerRoster, error) {
 	store := settings.NewStore(configPath, config.Config{}, func(data []byte) (any, error) {
 		return config.Parse(data)
 	})
-	keys := []string{"mesh.seeds", "mesh.allowed_peers", "overlay.named_peers", "bsv.header_fallback_peers"}
-	values := make([][]string, len(keys))
-	for i, key := range keys {
-		entry, err := store.Get(key)
-		if err != nil {
-			return nil, err
-		}
-		items, ok := entry.Value.([]any)
-		if !ok {
-			return nil, fmt.Errorf("%s is not a string array", key)
-		}
-		for _, item := range items {
-			text, ok := item.(string)
-			if !ok {
-				return nil, fmt.Errorf("%s is not a string array", key)
-			}
-			values[i] = append(values[i], text)
-		}
+	return config.ReadPeerRoster(store)
+}
+
+func readGatewayPeersSettings(configPath string) ([]gatewayPeer, error) {
+	roster, err := readGatewayPeerRoster(configPath)
+	if err != nil {
+		return nil, err
 	}
-	count := len(values[1])
+	count := len(roster.AllowedPeers)
 	if count == 0 {
 		return nil, nil
 	}
-	if len(values[0]) < count || len(values[2]) < count || len(values[3]) < count {
+	if len(roster.Seeds) < count || len(roster.NamedPeers) < count || len(roster.HeaderFallbackPeers) < count {
 		return nil, fmt.Errorf("gateway peer arrays are not aligned; use anvil config to repair them")
 	}
 	peers := make([]gatewayPeer, count)
 	for i := range peers {
-		peers[i] = gatewayPeer{PubKey: values[1][i], MeshURL: values[0][i], OverlayURL: values[2][i]}
+		peers[i] = gatewayPeer{PubKey: roster.AllowedPeers[i], MeshURL: roster.Seeds[i], OverlayURL: roster.NamedPeers[i]}
 	}
 	return peers, nil
 }

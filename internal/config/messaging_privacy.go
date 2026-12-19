@@ -63,7 +63,7 @@ func defaultMessagingConfig() MessagingConfig {
 }
 
 func validatePrivateHomeNetwork(cfg *MessagingConfig, mesh *MeshConfig) error {
-	if cfg.PrivateHomes && len(mesh.AllowedPeers) == 0 {
+	if cfg.PrivateHomes && !mesh.EffectiveClosed() {
 		return fmt.Errorf("messaging.private_homes requires non-empty mesh.allowed_peers")
 	}
 	return nil

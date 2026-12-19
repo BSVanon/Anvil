@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -43,6 +44,96 @@ func cliJSONValue(t *testing.T, run func()) any {
 		t.Fatalf("decode CLI JSON %q: %v", output, err)
 	}
 	return value
+}
+
+func TestAdminAndCLIMatchConfiguredPeerRoster(t *testing.T) {
+	peerKey := "02" + strings.Repeat("ab", 32)
+	const seed = "wss://peer.invalid/mesh"
+	const overlay = "https://peer.invalid"
+	empty := config.PeerRoster{Seeds: []string{}, AllowedPeers: []string{}, NamedPeers: []string{}, HeaderFallbackPeers: []string{}}
+	populated := config.PeerRoster{Seeds: []string{seed}, AllowedPeers: []string{peerKey}, NamedPeers: []string{overlay}, HeaderFallbackPeers: []string{overlay}}
+	for _, flag := range []string{"unset", "false", "true", "legacy-seed"} {
+		t.Run(flag, func(t *testing.T) {
+			root := t.TempDir()
+			path := filepath.Join(root, "node.toml")
+			dataDir := filepath.Join(root, "data")
+			var deploy gatewayDeployArgs
+			if flag == "legacy-seed" {
+				deploy.Peers = []gatewayPeer{{PubKey: peerKey, MeshURL: seed, OverlayURL: overlay}}
+			}
+			body := renderGatewayConfig("a", dataDir, root, "api.invalid", "gateway", deploy)
+			if flag == "false" {
+				body = strings.Replace(body, gatewayClosedGoldenLine, "\nclosed = false", 1)
+			} else if flag != "true" {
+				body = strings.Replace(body, gatewayClosedGoldenLine, "", 1)
+			}
+			if flag == "legacy-seed" {
+				body = strings.Replace(body, "seeds = "+tomlStringArray([]string{seed}), "seeds = []", 1)
+				if !strings.Contains(body, "\nseeds = []\n") {
+					t.Fatal("legacy seed fixture must leave the main seed list empty")
+				}
+				legacy, _ := reflect.TypeFor[config.Config]().FieldByName("LegacyMesh")
+				body += fmt.Sprintf("\n[%s]\nseeds = [%q]\n", legacy.Tag.Get("toml"), seed)
+			}
+			if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Mkdir(dataDir, 0750); err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := config.Load(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if flag != "legacy-seed" && len(cfg.BSV.HeaderFallbackPeers) == 0 {
+				t.Fatal("expected a synthesized runtime header fallback")
+			}
+			store := settings.NewStore(path, config.Config{}, func(raw []byte) (any, error) { return config.Parse(raw) })
+			srv := api.NewServer(api.ServerConfig{AuthToken: "token", Admin: api.AdminConfig{Mode: cfg.Node.Mode, Settings: store}})
+			args := []string{"list", "-config", path}
+			assertRoster := func(want config.PeerRoster, wantText string) {
+				t.Helper()
+				route := adminRouteValue(t, srv, "token", "/admin/peers").(map[string]any)
+				delete(route, "applies")
+				cliOutput := captureStdout(t, func() { cmdGatewayPeer(append(args, "-json")) })
+				var cli gatewayPeerSettings
+				var cliMap map[string]any
+				if err := json.Unmarshal([]byte(cliOutput), &cli); err != nil {
+					t.Fatal(err)
+				}
+				if err := json.Unmarshal([]byte(cliOutput), &cliMap); err != nil {
+					t.Fatal(err)
+				}
+				if !reflect.DeepEqual(route, cliMap) || !reflect.DeepEqual(cli.PeerRoster, want) {
+					t.Fatalf("route roster = %v, CLI = %+v, want %+v", route, cli, want)
+				}
+				if got := captureStdout(t, func() { cmdGatewayPeer(args) }); got != wantText {
+					t.Fatalf("gateway peer list = %q, want %q", got, wantText)
+				}
+			}
+			mutate := func(method, path, body string) {
+				t.Helper()
+				request := httptest.NewRequest(method, path, strings.NewReader(body))
+				request.Header.Set("X-Anvil-Auth", "token")
+				request.Header.Set("Content-Type", "application/json")
+				response := httptest.NewRecorder()
+				srv.Handler().ServeHTTP(response, request)
+				if response.Code != http.StatusOK {
+					t.Fatalf("%s %s = %d: %s", method, path, response.Code, response.Body.String())
+				}
+			}
+			wantText := peerKey + "  " + seed + "  " + overlay + "\n"
+			if flag == "legacy-seed" {
+				assertRoster(populated, wantText)
+				return
+			}
+			assertRoster(empty, "no peers configured\n")
+			mutate(http.MethodPost, "/admin/peers", fmt.Sprintf(`{"pubkey":%q,"mesh_url":%q,"overlay_url":%q}`, peerKey, seed, overlay))
+			assertRoster(populated, wantText)
+			mutate(http.MethodDelete, "/admin/peers/"+peerKey, "")
+			assertRoster(empty, "no peers configured\n")
+		})
+	}
 }
 
 func TestAdminRoutesMatchRealCLICommandPaths(t *testing.T) {

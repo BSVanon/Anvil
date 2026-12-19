@@ -25,6 +25,7 @@ func (rt *nodeRuntime) adminConfig() api.AdminConfig {
 	}).WithWriteCheck(storage.SettingsWriteCheck) // a storage cap the disk cannot hold is refused
 	return api.AdminConfig{
 		Settings:              store,
+		MeshClosureSource:     rt.cfg.Mesh.ClosureSource(),
 		SettingsOverlayFile:   filepath.Join(rt.cfg.Node.DataDir, settings.OverlayFileName),
 		Mode:                  mode,
 		Warnings:              rt.cfg.Warnings,

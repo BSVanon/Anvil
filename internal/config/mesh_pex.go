@@ -3,11 +3,16 @@ package config
 import (
 	"fmt"
 	"net/url"
+	"slices"
 	"time"
+
+	"github.com/BSVanon/Anvil/internal/config/settings"
 )
 
 // MeshConfig defines Anvil mesh peering via go-sdk auth.Peer + WebSocket.
 type MeshConfig struct {
+	closureSource settings.Source
+
 	Seeds []string `toml:"seeds"` // WebSocket endpoints of seed peers
 	// Classes admit named receive-only peers with per-class topic and rate
 	// policy. Unlisted keeps this node out of public mesh discovery views.
@@ -19,13 +24,10 @@ type MeshConfig struct {
 	AdvertiseURL     string `toml:"advertise_url"`
 	MaxExchangePeers int    `toml:"max_exchange_peers"`
 
-	// AllowedPeers is a closed-network allowlist of identity public keys
-	// (hex). Empty means today's behaviour: any peer that completes the
-	// BRC-31 handshake may connect (MinBondSats rules still apply). When
-	// set, an inbound or outbound peer whose authenticated identity isn't
-	// listed is dropped immediately after the handshake, before any of
-	// its messages are processed, for both AcceptPeer and
-	// ConnectPeer/ConnectSeedWithReconnect.
+	// Closed enables closed mode even with an empty allowed_peers.
+	// Effective closed mode is closed OR a non-empty allowed_peers.
+	Closed bool `toml:"closed"`
+	// AllowedPeers lists member identity public keys (hex) for mesh peering.
 	AllowedPeers []string `toml:"allowed_peers"`
 
 	MinBondSats  int      `toml:"min_bond_sats"`  // minimum bond UTXO required to peer (0 = no bond required)
@@ -43,6 +45,40 @@ type MeshConfig struct {
 	MaxPeers           int    `toml:"max_peers"`
 	BondCacheTTL       string `toml:"bond_cache_ttl"`
 	BondRequestTimeout string `toml:"bond_request_timeout"`
+}
+
+// EffectiveMeshClosed is the closure rule for configured or normalized members.
+func EffectiveMeshClosed(closed bool, memberCount int) bool {
+	return closed || memberCount > 0
+}
+
+func (c MeshConfig) EffectiveClosed() bool {
+	return EffectiveMeshClosed(c.Closed, len(c.AllowedPeers))
+}
+
+// ClosureSource reports the layer that supplied the loaded closure setting.
+func (c MeshConfig) ClosureSource() settings.Source {
+	if c.closureSource == "" {
+		return settings.SourceDefault
+	}
+	return c.closureSource
+}
+
+func (c MeshConfig) closureKeyLeaf() string {
+	if c.Closed {
+		return "closed"
+	}
+	return "allowed_peers"
+}
+
+func (c *MeshConfig) recordOverlayClosureSource(overlay []byte) {
+	c.recordClosureSource(settings.SourceOverlay, slices.Contains(settings.DocumentKeys(overlay, Config{}), "mesh."+c.closureKeyLeaf()))
+}
+
+func (c *MeshConfig) recordClosureSource(source settings.Source, defined bool) {
+	if defined {
+		c.closureSource = source
+	}
 }
 
 func (c MeshConfig) BondCacheTTLDuration() time.Duration { return durationValue(c.BondCacheTTL) }
@@ -72,10 +108,7 @@ func defaultMeshConfig() MeshConfig {
 }
 
 func finalizeMeshConfig(mesh *MeshConfig, deprecated DeprecatedMeshConfig) error {
-	// Merge the deprecated legacy section into [mesh] for backward compatibility.
-	if len(deprecated.Seeds) > 0 && len(mesh.Seeds) == 0 {
-		mesh.Seeds = deprecated.Seeds
-	}
+	mesh.Seeds = configuredMeshSeeds(mesh.Seeds, deprecated.Seeds)
 	if mesh.MaxExchangePeers < 0 || mesh.MaxExchangePeers > 64 {
 		return fmt.Errorf("mesh.max_exchange_peers must be between 0 and 64")
 	}
@@ -91,6 +124,13 @@ func finalizeMeshConfig(mesh *MeshConfig, deprecated DeprecatedMeshConfig) error
 		return err
 	}
 	return nil
+}
+
+func configuredMeshSeeds(seeds, legacySeeds []string) []string {
+	if len(seeds) == 0 && len(legacySeeds) > 0 {
+		return legacySeeds
+	}
+	return seeds
 }
 
 func validateMeshAdvertiseURL(raw string) error {

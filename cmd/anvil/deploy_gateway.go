@@ -211,6 +211,7 @@ mode = "gateway"
 [mesh]
 seeds = %s
 allowed_peers = %s
+closed = true # Require a configured member or class identity, even with no member peers.
 
 [bsv]
 nodes = ["seed.bitcoinsv.io:8333", "seed.satoshisvision.network:8333"]

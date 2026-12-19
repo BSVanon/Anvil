@@ -91,7 +91,7 @@ func (rt *nodeRuntime) wireAPI() {
 		Broadcaster:   broadcaster,
 		GossipMgr:     gossipMgr,
 		PublicationPolicy: anvilgossip.NewPublicationPolicy(anvilgossip.PublicationPolicyConfig{
-			Manager: gossipMgr, AllowedPeers: cfg.Mesh.AllowedPeers,
+			Manager: gossipMgr, AllowedPeers: cfg.Mesh.AllowedPeers, Closed: cfg.Mesh.Closed,
 			Classes: configuredPeerClasses(cfg.Mesh.Classes), Unlisted: cfg.Mesh.Unlisted,
 			LocalIdentity: identityPubHex,
 		}),

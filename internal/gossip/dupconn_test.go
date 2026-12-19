@@ -39,7 +39,7 @@ func TestDuplicateConnectionKeepsDialFromLowerIdentity(t *testing.T) {
 			m.interests[identity] = []string{"topic:"}
 			m.peerRates[identity] = &peerRate{tokens: 3}
 
-			_, err := m.bindPeerIdentity(candidate, remote, true)
+			_, err := m.bindPeerIdentity(candidate, remote, true, nil)
 			if test.candidateWins && err != nil {
 				t.Fatalf("candidate should win: %v", err)
 			}
@@ -84,7 +84,7 @@ func TestLoserCleanupCannotRemoveKeptIdentity(t *testing.T) {
 	m.peers[identity] = existing
 	m.peers[loser.origKey] = loser
 	m.duplicateSafePeers[identity] = struct{}{}
-	if _, err := m.bindPeerIdentity(loser, remote, true); !errors.Is(err, errDuplicateConnection) {
+	if _, err := m.bindPeerIdentity(loser, remote, true, nil); !errors.Is(err, errDuplicateConnection) {
 		t.Fatalf("bind error = %v", err)
 	}
 	m.removePeerWithReason(loser.origKey, "transport_closed")
@@ -114,7 +114,7 @@ func TestDuplicateConnectionWaitsForExactRemovalCapability(t *testing.T) {
 	m.peers[identity] = existing
 	m.peers[candidate.origKey] = candidate
 
-	if _, err := m.bindPeerIdentity(candidate, remote, true); err != nil {
+	if _, err := m.bindPeerIdentity(candidate, remote, true, nil); err != nil {
 		t.Fatalf("bind without negotiated capability: %v", err)
 	}
 	if existingClosed.Load() != 0 || candidateClosed.Load() != 0 {
@@ -123,6 +123,16 @@ func TestDuplicateConnectionWaitsForExactRemovalCapability(t *testing.T) {
 	}
 	if len(m.peers) != 2 || m.peers[identity] != candidate || m.peers[existing.origKey] != existing {
 		t.Fatalf("compatibility sockets were not retained: peers=%v", m.peers)
+	}
+	announcement, err := Encode(MsgTopics, TopicsPayload{Capabilities: []string{exactRemovalCapability}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.bindPeerIdentity(existing, remote, true, announcement); !errors.Is(err, errDuplicateConnection) {
+		t.Fatalf("bind with negotiated capability: %v", err)
+	}
+	if existingClosed.Load() != 1 || candidateClosed.Load() != 0 || len(m.peers) != 1 || m.peers[identity] != candidate {
+		t.Fatal("capability announcement did not converge on the preferred socket")
 	}
 }
 
@@ -140,7 +150,7 @@ func TestConfiguredSeedReplacesLearnedConnectionForSameIdentity(t *testing.T) {
 	m.peers[seed.origKey] = seed
 	m.duplicateSafePeers[identity] = struct{}{}
 
-	if _, err := m.bindPeerIdentity(seed, remote, true); err != nil {
+	if _, err := m.bindPeerIdentity(seed, remote, true, nil); err != nil {
 		t.Fatalf("bind configured seed: %v", err)
 	}
 	if m.peers[identity] != seed || exchangeClosed.Load() != 1 {
@@ -188,7 +198,7 @@ func TestIdentityRemovalCoversReplacementAndAuthenticatingSocket(t *testing.T) {
 
 	bindDone := make(chan error, 1)
 	go func() {
-		_, err := m.bindPeerIdentity(pending, remote, true)
+		_, err := m.bindPeerIdentity(pending, remote, true, nil)
 		bindDone <- err
 	}()
 	if err := <-bindDone; !errors.Is(err, errIdentityRemoved) {
@@ -213,7 +223,7 @@ func TestSelfConnectionIsClosedBeforeBinding(t *testing.T) {
 	var closed atomic.Int32
 	peer := &MeshPeer{Direction: "inbound", origKey: "self", closeFunc: func() error { closed.Add(1); return nil }}
 	m.peers[peer.origKey] = peer
-	if _, err := m.bindPeerIdentity(peer, self, true); !errors.Is(err, errSelfConnection) {
+	if _, err := m.bindPeerIdentity(peer, self, true, nil); !errors.Is(err, errSelfConnection) {
 		t.Fatalf("bind error = %v", err)
 	}
 	if len(m.peers) != 0 || closed.Load() != 1 {

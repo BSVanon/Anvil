@@ -85,8 +85,7 @@ type Manager struct {
 	// bond checker (nil = no bond required)
 	bondChecker *bond.Checker
 
-	// allowlist enforces [mesh] allowed_peers (nil/empty set = no
-	// restriction, today's behaviour)
+	// allowlist enforces closed mesh admission.
 	allowlist *peerAllowlist
 	classes   *classPolicy
 	unlisted  bool
@@ -273,9 +272,9 @@ type ManagerConfig struct {
 	OverlayDir     OverlayDirectory
 	BondChecker    *bond.Checker
 	// AllowedPeers restricts mesh peering ([mesh] allowed_peers) to these
-	// identity public key hexes, inbound and outbound. Empty means no
-	// restriction — today's behaviour.
+	// identity public key hexes, inbound and outbound.
 	AllowedPeers []string
+	Closed       bool
 	// CatchUpTopics are topics to request from peers on connect.
 	// Ensures new nodes receive critical data (catalog, feeds) immediately.
 	CatchUpTopics []string
@@ -361,7 +360,7 @@ func NewManager(cfg ManagerConfig) *Manager {
 		identityRemovalAge: newIdentityRemovalOrder(),
 		maxPeers:           cfgMaxPeers(cfg.MaxPeers),
 	}
-	m.allowlist = newPeerAllowlist(cfg.AllowedPeers, m.classes)
+	m.allowlist = newPeerAllowlist(cfg.Closed, cfg.AllowedPeers, m.classes)
 	m.startedAt = time.Now()
 	m.catchUpTopics = cfg.CatchUpTopics
 	m.catchUpRounds = make(map[string]int)

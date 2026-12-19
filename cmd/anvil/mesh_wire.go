@@ -73,6 +73,7 @@ func (rt *nodeRuntime) wireMesh() {
 			OverlayDir:       overlayDir,
 			BondChecker:      bondCheck,
 			AllowedPeers:     cfg.Mesh.AllowedPeers,
+			Closed:           cfg.Mesh.Closed,
 			Classes:          peerClasses,
 			Unlisted:         cfg.Mesh.Unlisted,
 			PrivateCensus:    cfg.Mesh.PrivateCensus,

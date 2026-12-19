@@ -20,6 +20,14 @@ func skipGateway(put func(Result)) {
 	}
 }
 
+func gatewayAllowedPeers(inputs Inputs) Result {
+	result := warnWhenZero("gateway.allowed_peers", inputs.AllowedPeerCount, "allowed mesh peers are configured", "no allowed mesh peers are configured")
+	if inputs.MeshClosed && inputs.AllowedPeerCount == 0 {
+		result.Status = StatusOK
+	}
+	return result
+}
+
 func collectApplicability(inputs Inputs, put func(Result)) {
 	if !inputs.WalletConfigured {
 		for _, id := range []string{"wallet.balance", "wallet.outputs", "wallet.responding"} {

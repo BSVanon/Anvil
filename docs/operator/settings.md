@@ -111,6 +111,8 @@ upgrade discovery run. The others apply after restart.
 | `monitor.ping_url`, `monitor.fail_url` | empty | restart | Optional secret HTTP(S) monitor URLs. They are redacted by `sudo anvil config show`, never written to logs, and never appear on public routes. |
 | `monitor.ping_interval` | `10m` | restart | Heartbeat interval, at least 1 minute. A heartbeat requires a recent successful header sync, matching source tip, healthy overlay, clear outbound limits, and sufficient free data-dir space. |
 | `monitor.disk_floor_bytes` | `1073741824` (1 GiB) | restart | Minimum free bytes in the data directory required for a healthy heartbeat. |
+| `mesh.closed` | `false` | restart | Closes the mesh even with no member peers. Effective closed mode is `mesh.closed = true` or a non-empty `mesh.allowed_peers`. New gateway installs write `true`. |
+| `mesh.allowed_peers` | empty list | restart | Compressed identity public keys for mesh member peers. A non-empty list closes the mesh. Configured class peers are also admitted in closed mode. |
 | `mesh.unlisted` | `false` | restart | Keeps this node out of public mesh-discovery views. |
 | `mesh.private_census` | `true` | restart | Lets an unlisted node, whether its mesh is open or closed, contribute a daily anonymous tag to the public mesh census. An unlisted node is counted anonymously; a listed node, closed or open, is counted by name and sends no tag. The tag reveals continued existence and the listed-node peer set, so a stable peer set can let observers follow the same hidden node across daily rotations; it never reveals the hidden node's identity, name, address, version, height or topics. Set `false` to opt out. |
 | `[[mesh.classes]].name` | no default; required | restart | Unique, non-empty class name. |

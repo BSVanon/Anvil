@@ -121,6 +121,7 @@ func parse(data []byte, configPath string, finalizeARC bool) (*Config, error) {
 	if err := finalizeMeshConfig(&cfg.Mesh, cfg.LegacyMesh); err != nil {
 		return nil, err
 	}
+	cfg.Mesh.recordClosureSource(settings.SourceBase, md.IsDefined("mesh", cfg.Mesh.closureKeyLeaf()))
 	if finalizeARC {
 		if err := finalizeARCBroadcasters(&cfg.ARC, &cfg.Providers); err != nil {
 			return nil, err
@@ -223,6 +224,7 @@ func loadBytesWithOverlayReader(data []byte, path string, readOverlay func(strin
 				var mergedConfig *Config
 				mergedConfig, mergeErr = parse(merged, path, false)
 				if mergeErr == nil {
+					mergedConfig.Mesh.recordOverlayClosureSource(overlay)
 					cfg = mergedConfig
 					overlayApplied = true
 				}

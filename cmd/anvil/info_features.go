@@ -10,12 +10,13 @@ import (
 // feature, whether it is on, the key that controls it, and where that key's
 // value came from (default, config_file or runtime_override).
 type infoFeature struct {
-	Name    string `json:"name"`
-	Summary string `json:"summary"`
-	On      bool   `json:"on"`
-	Key     string `json:"key"`
-	Source  string `json:"source"`
-	Public  bool   `json:"public"`
+	Name           string `json:"name"`
+	Summary        string `json:"summary"`
+	On             bool   `json:"on"`
+	Key            string `json:"key"`
+	Source         string `json:"source"`
+	Public         bool   `json:"public"`
+	PendingRestart bool   `json:"pending_restart,omitempty"`
 }
 
 func dash(value string) string {
@@ -43,6 +44,9 @@ func writeFeaturesText(w io.Writer, features []infoFeature) {
 			state = "on"
 		}
 		source := strings.ReplaceAll(dash(f.Source), "_", " ")
+		if f.PendingRestart {
+			source += " (pending restart)"
+		}
 		_, _ = fmt.Fprintf(w, "  %-*s  %-3s  %-*s  %s\n", nameWidth, f.Name, state, keyWidth, dash(f.Key), source)
 	}
 }

@@ -96,7 +96,9 @@ func doctorGatewayChecksWithAPI(cfg *config.Config, apiURL string, txtStatus fun
 	if len(cfg.Overlay.NamedPeers) == 0 {
 		warn("[overlay] named_peers is empty — this node has no closed-network peer list configured")
 	}
-	if len(cfg.Mesh.AllowedPeers) == 0 {
+	if len(cfg.Mesh.AllowedPeers) == 0 && cfg.Mesh.Closed {
+		pass("closed mesh, no member peers yet")
+	} else if len(cfg.Mesh.AllowedPeers) == 0 {
 		warn("[mesh] allowed_peers is empty — any peer that completes the handshake may connect, and ACME challenge replication stays off")
 	}
 	for _, p := range cfg.BSV.HeaderFallbackPeers {

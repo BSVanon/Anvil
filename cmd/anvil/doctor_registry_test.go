@@ -130,7 +130,7 @@ var legacyDoctorRegistrations = buildLegacyDoctorRegistry(map[string][]legacyOut
 		r("pass", "gateway.mode"), r("pass", "gateway.enabled"), r("fail", "gateway.sites_file"),
 		r("pass", "gateway.sites_file"), r("pass", "gateway.sites_file"), r("skip", "gateway.ordfs_txt"), r("pass", "gateway.ordfs_txt"), r("warn", "gateway.ordfs_txt"),
 		r("warn", "gateway.content_scope"), r("warn", "gateway.public_url"), r("warn", "gateway.named_peers"),
-		r("warn", "gateway.allowed_peers"), r("warn", "gateway.default_header_fallback"),
+		r("pass", "gateway.allowed_peers"), r("warn", "gateway.allowed_peers"), r("warn", "gateway.default_header_fallback"),
 	},
 	"doctorGatewayScopeTruncated": {
 		r("skip", "gateway.scope_truncated"), r("skip", "gateway.scope_truncated"),

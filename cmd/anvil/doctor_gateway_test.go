@@ -269,6 +269,17 @@ func TestDoctorGatewayChecks_ClosedPostureWarnings(t *testing.T) {
 		}
 	})
 
+	t.Run("closed with no members passes", func(t *testing.T) {
+		cfg := base()
+		cfg.Mesh.Closed = true
+		cfg.Mesh.AllowedPeers = nil
+		out := captureStdout(t, func() { doctorGatewayChecks(cfg, noAPIURL, noTXTStatus, noPortBound) })
+		if !bytes.Contains([]byte(out), []byte("✓ closed mesh, no member peers yet")) ||
+			bytes.Contains([]byte(out), []byte("[mesh] allowed_peers is empty")) {
+			t.Fatalf("expected closed mesh pass without allowed_peers warning, got:\n%s", out)
+		}
+	})
+
 	t.Run("default public header fallback peer warns but is not an issue", func(t *testing.T) {
 		defaultPeer := config.DefaultHeaderFallbackPeers()[0]
 		cfg := base()
