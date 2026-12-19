@@ -30,6 +30,7 @@ var sidecarRoutes = map[string]sidecarRoute{
 	"GET /admin/settings":                      {sidecar.ScopeAdminRead, 0},
 	"GET /admin/sites":                         {sidecar.ScopeAdminRead, 0},
 	"GET /admin/sites/{entry}/scope":           {sidecar.ScopeAdminRead, 0},
+	"GET /admin/sites/{entry}/dns":             {sidecar.ScopeAdminRead, 0},
 	"GET /admin/peers":                         {sidecar.ScopeAdminRead, 0},
 	"GET /admin/upgrade":                       {sidecar.ScopeAdminRead, 0},
 	"GET /admin/doctor":                        {sidecar.ScopeAdminRead, 0},

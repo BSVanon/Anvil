@@ -33,6 +33,7 @@ type AdminConfig struct {
 	OperatorSitesFile     string
 	RegistrationSitesFile string
 	SiteLimitsFile        string
+	SiteDNSLookup         SiteDNSLookup // nil uses netguard's system resolver
 	GatewayAPIHost        string
 	UpgradeStatus         func() (any, error)
 	UpgradePatch          func(*bool, *int64) (any, error)
@@ -62,6 +63,7 @@ type operatorKeySnapshot struct {
 
 type adminState struct {
 	cfg                    AdminConfig
+	siteDNS                *siteDNSCache
 	startupMeshSources     map[string]settings.Source
 	operatorKeys           atomic.Pointer[operatorKeySnapshot]
 	restartPending         atomic.Bool
@@ -100,6 +102,7 @@ func newAdminState(cfg AdminConfig) *adminState {
 	}
 	a := &adminState{
 		cfg: cfg, configWarnings: append([]string(nil), cfg.Warnings...),
+		siteDNS:     newSiteDNSCache(cfg.SiteDNSLookup),
 		txWriteSlot: make(chan struct{}, 1),
 	}
 	if cfg.MeshClosureSource == "" && cfg.Settings != nil {

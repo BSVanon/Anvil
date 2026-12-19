@@ -33,6 +33,10 @@ func cmdGatewaySite(args []string) {
 		cmdGatewaySiteScope(args[1:])
 		return
 	}
+	if args[0] == "dns" {
+		cmdGatewaySiteDNS(args[1:])
+		return
+	}
 	sub := args[0]
 	opts, err := parseGatewaySiteFlags(sub, args[1:])
 	if err != nil {

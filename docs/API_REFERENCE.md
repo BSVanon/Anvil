@@ -1490,7 +1490,7 @@ identity listed in `api.operator_keys`.
 
 | Routes | Methods |
 |---|---|
-| `/admin/node`, `/admin/settings`, `/admin/topics`, `/admin/sites`, `/admin/sites/{entry}/scope`, `/admin/peers`, `/admin/upgrade`, `/admin/doctor`, `/admin/boxes`, `/admin/ohttp`, `/admin/channels`, `/admin/channels/{id}`, `/admin/brc105/recovery` | GET |
+| `/admin/node`, `/admin/settings`, `/admin/topics`, `/admin/sites`, `/admin/sites/{entry}/scope`, `/admin/sites/{entry}/dns`, `/admin/peers`, `/admin/upgrade`, `/admin/doctor`, `/admin/boxes`, `/admin/ohttp`, `/admin/channels`, `/admin/channels/{id}`, `/admin/brc105/recovery` | GET |
 | `/admin/settings` | PATCH |
 | `/admin/restart`, `/admin/sites`, `/admin/peers`, `/admin/tx`, `/admin/boxes/suspend`, `/admin/boxes/resume`, `/admin/wallet/withdraw`, `/admin/ohttp/rotate`, `/admin/channels/{id}/close`, `/admin/channels/{id}/return` | POST |
 | `/admin/topics/{manager}`, `/admin/sites/{entry}`, `/admin/sites/{entry}/pin`, `/admin/sites/{entry}/scope-limits`, `/admin/peers`, `/admin/peers/{identity}` | DELETE |

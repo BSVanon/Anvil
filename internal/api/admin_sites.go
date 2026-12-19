@@ -18,8 +18,8 @@ type adminSiteEntry struct {
 	ResolutionStatus string `json:"resolution_status"`
 }
 
-func (s *Server) adminSiteEntries(ctx context.Context) ([]adminSiteEntry, error) {
-	sources := []struct {
+func (s *Server) adminSiteFiles() []struct{ path, source string } {
+	return []struct {
 		path   string
 		source string
 	}{
@@ -27,8 +27,11 @@ func (s *Server) adminSiteEntries(ctx context.Context) ([]adminSiteEntry, error)
 		{s.admin.cfg.OperatorSitesFile, "overlay"},
 		{s.admin.cfg.RegistrationSitesFile, "registration"},
 	}
+}
+
+func (s *Server) adminSiteEntries(ctx context.Context) ([]adminSiteEntry, error) {
 	result := make([]adminSiteEntry, 0)
-	for _, source := range sources {
+	for _, source := range s.adminSiteFiles() {
 		if source.path == "" {
 			continue
 		}

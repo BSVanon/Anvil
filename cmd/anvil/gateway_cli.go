@@ -45,6 +45,7 @@ commands:
   site list                                    list operator and registered sites
   site pin <entry> (--seq N|--outpoint X)      hold a site at one tracked version
   site unpin <entry>                           resume the latest tracked version
+  site dns <entry> [--json] [--fresh]           show the node's DNS view of a domain
   site limits <entry> [limits] | --clear       set or clear scope-walk limits
   peer add <pubkey> <mesh-url> <overlay-url>   add or update a federated gateway peer
   peer remove <pubkey>                         remove a federated gateway peer

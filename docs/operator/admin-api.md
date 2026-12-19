@@ -43,6 +43,7 @@ operation; it is not a request syntax.
 | `PUT /admin/topics/{manager}` | raw declaration JSON; 64 KiB | 200: `fingerprint`, `restart_required` | 400 with stable `code`, fixed `message`, and grammar-only `location` when available; 413, 503 | `sudo anvil topic add FILE` |
 | `DELETE /admin/topics/{manager}` | ignored, at most 1 MiB | 200: `restart_required` | 400, 413, 503 | `sudo anvil topic remove MANAGER` |
 | `GET /admin/sites` | — | 200: entries with `kind`, `value`, `source`, `pin`, `resolved_outpoint`, `resolution_status` | 500 | `anvil gateway site list --json` |
+| `GET /admin/sites/{entry}/dns` | — | 200: `domain`, `a`, `aaaa`, `txt`, `self_ips`, `includes_self`, `checked_at`, `cached`, `error` | 400 `site_invalid` or `site_not_domain`, 404 `site_unknown`, 500 | `anvil gateway site dns ENTRY [--json] [--fresh]` |
 | `POST /admin/sites` | `{"entry":"domain-or-origin"}`, `{"kind":"domain","value":"..."}` or `{"kind":"origin","value":"..."}`; 1 MiB | 201: `kind`, `value`, `source` | 400, 409, 413, 503 | `anvil gateway site add` |
 | `DELETE /admin/sites/{entry}` | ignored, at most 1 MiB | 200: `removed` | 400, 404, 409, 413, 500 | `anvil gateway site remove` |
 | `PUT /admin/sites/{entry}/pin` | exactly one of `{"seq":N}` or `{"outpoint":"TXID_VOUT"}` | 200: pin entry | 400, 404, 413, 503 | `anvil gateway site pin` |
@@ -81,6 +82,27 @@ operation; it is not a request syntax.
 | `GET /admin/brc105/recovery` | — | 200: `records` (each `id`, `txid`, `outputIndex`, `live`, `readable`), `total` | 404 `ERR_BRC105_DISABLED`, 500 `ERR_BRC105_RECOVERY_LIST` | `anvil brc105 recovery list` |
 | `DELETE /admin/brc105/recovery/{id}` | — | 200: `id`, `deleted` | 400 `ERR_BRC105_RECOVERY_ID`, 404 `ERR_BRC105_RECOVERY_UNKNOWN` or `ERR_BRC105_DISABLED`, 409 `ERR_BRC105_RECOVERY_LIVE`, 500 `ERR_BRC105_RECOVERY_DELETE` | `anvil brc105 recovery delete ID` |
 | `POST /admin/storage/pull` | `{"sourceURL":"https://...","sha256":"hex","retentionPeriod":minutes}`; 4 KiB | 200: `status`, `objectID`, `uhrpUrl`, `size` | 400, 403 `ERR_HASH_BLOCKED`, 404, 500, 502, 503, 507 | `anvil storage pull URL --sha256 HASH --retention MINUTES` |
+
+The site DNS route looks up a configured domain using the node's resolver.
+`a` and `aaaa` list the domain's addresses, and `txt` lists TXT records at
+`_ordfs.<domain>`. `self_ips` combines `gateway.api_ips` with the host's
+global-unicast, non-private interface addresses. `includes_self` is true when
+any returned address matches a node IP. `checked_at` is the check time in
+RFC 3339 UTC. The in-memory cache lasts 60 seconds per domain. Use `?fresh=1`
+or CLI `--fresh` to bypass it once per domain per 10 seconds. A cache hit,
+including a rate-limited refresh, reports `cached: true`. Both forms of the
+route use the `admin_read` side-car scope. The CLI contacts the running node,
+and `--json` prints the response body.
+
+DNS outcomes use HTTP 200. The `error` field is empty on success or contains
+`nxdomain` (the resolver reported a missing name or record), `timeout`,
+`refused`, `servfail`, `proxy_all`, or `other`. The system resolver may group
+unrecognized DNS failures under `other`. Results from a successful lookup
+are included when the other lookup fails. If both fail, the address lookup
+error takes precedence. With `net.proxy_mode = "all"`, `error` is `proxy_all`
+and all four lists are empty. A malformed entry returns `site_invalid`, an IP
+or outpoint returns `site_not_domain`, and an unconfigured domain returns
+`site_unknown`. A site file read failure returns 500.
 
 For transaction reads, `limit` is 0 through 1,000 (0 selects 1,000). `after`
 must be a transaction ID. A transaction folder that is unset or not writable by

@@ -129,40 +129,55 @@ func gatewaySiteScopeCall(cfg *config.Config, path string) (map[string]any, []by
 }
 
 func gatewaySiteScopeRequest(cfg *config.Config, path string) (map[string]any, []byte, time.Duration, error) {
-	endpoint := fmt.Sprintf("http://127.0.0.1%s%s", normalizePort(cfg.Node.APIListen), path)
-	request, err := http.NewRequest(http.MethodGet, endpoint, nil)
+	value, raw, status, header, err := gatewaySiteReadRequest(cfg, path)
 	if err != nil {
 		return nil, nil, 0, err
 	}
-	request.Header.Set("Authorization", "Bearer "+cfg.API.AuthToken)
-	response, err := loopbackHTTP(25 * time.Second).Do(request)
-	if err != nil {
-		return nil, nil, 0, errors.New("the node did not answer; is it running?")
-	}
-	defer response.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(response.Body, 64<<20))
-	if err != nil {
-		return nil, nil, 0, err
-	}
-	var value map[string]any
-	if err := json.Unmarshal(raw, &value); err != nil {
-		return nil, nil, 0, fmt.Errorf("GET %s answered %d without JSON", path, response.StatusCode)
-	}
-	if response.StatusCode == http.StatusServiceUnavailable && value["code"] == "scope_scanning" {
-		seconds, err := strconv.Atoi(response.Header.Get("Retry-After"))
+	if status == http.StatusServiceUnavailable && value["code"] == "scope_scanning" {
+		seconds, err := strconv.Atoi(header.Get("Retry-After"))
 		if err != nil || seconds <= 0 || seconds > 60 {
 			seconds = 5
 		}
 		return nil, nil, time.Duration(seconds) * time.Second, nil
 	}
-	if response.StatusCode != http.StatusOK {
+	if err := gatewaySiteReadError(path, status, value); err != nil {
+		return nil, nil, 0, err
+	}
+	return value, raw, 0, nil
+}
+
+func gatewaySiteReadRequest(cfg *config.Config, path string) (map[string]any, []byte, int, http.Header, error) {
+	endpoint := fmt.Sprintf("http://127.0.0.1%s%s", normalizePort(cfg.Node.APIListen), path)
+	request, err := http.NewRequest(http.MethodGet, endpoint, nil)
+	if err != nil {
+		return nil, nil, 0, nil, err
+	}
+	request.Header.Set("Authorization", "Bearer "+cfg.API.AuthToken)
+	response, err := loopbackHTTP(25 * time.Second).Do(request)
+	if err != nil {
+		return nil, nil, 0, nil, errors.New("the node did not answer; is it running?")
+	}
+	defer response.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(response.Body, 64<<20))
+	if err != nil {
+		return nil, nil, 0, nil, err
+	}
+	var value map[string]any
+	if err := json.Unmarshal(raw, &value); err != nil {
+		return nil, nil, 0, nil, fmt.Errorf("GET %s answered %d without JSON", path, response.StatusCode)
+	}
+	return value, raw, response.StatusCode, response.Header, nil
+}
+
+func gatewaySiteReadError(path string, status int, value map[string]any) error {
+	if status != http.StatusOK {
 		message, _ := value["error"].(string)
 		if code, _ := value["code"].(string); code != "" {
 			message = code + ": " + message
 		}
-		return nil, nil, 0, fmt.Errorf("GET %s answered %d: %s", path, response.StatusCode, message)
+		return fmt.Errorf("GET %s answered %d: %s", path, status, message)
 	}
-	return value, raw, 0, nil
+	return nil
 }
 
 func printGatewaySiteScope(out io.Writer, result map[string]any) {
