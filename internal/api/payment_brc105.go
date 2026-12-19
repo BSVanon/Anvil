@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/BSVanon/Anvil/internal/beefnorm"
 	"github.com/BSVanon/Anvil/internal/beefscan"
 	"github.com/bsv-blockchain/go-bsv-middleware/pkg/middleware"
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
@@ -130,6 +131,15 @@ func parseBRC105Payment(value string) (*brc105PaymentEnvelope, error) {
 	return &payment, nil
 }
 
+func parseBRC105Transaction(raw []byte) *beefnorm.BEEF {
+	parsed, err := parseBRC121BEEF(raw)
+	if err != nil || parsed.Subject == nil || parsed.Tx == nil || parsed.Format != transaction.ATOMIC_BEEF ||
+		beefscan.Consumed(raw) != len(raw) || parsed.Unbacked() != nil || len(parsed.Tx.Outputs) == 0 {
+		return nil
+	}
+	return parsed
+}
+
 func (pg *PaymentGate) offersBRC105(r *http.Request, payees []Payee, tokenGated, disabledFallback bool) bool {
 	if pg == nil || pg.brc105 == nil || tokenGated || disabledFallback || len(payees) != 1 {
 		return false
@@ -209,9 +219,8 @@ func (pg *PaymentGate) serveBRC105(w http.ResponseWriter, r *http.Request, next 
 		writeBRC105ClaimRefusal(w, errBRC105PrefixUnknown)
 		return
 	}
-	parsed, err := parseBRC121BEEF(payment.Transaction)
-	if err != nil || parsed.Subject == nil || parsed.Tx == nil || parsed.Format != transaction.ATOMIC_BEEF ||
-		beefscan.Consumed(payment.Transaction) != len(payment.Transaction) || parsed.Unbacked() != nil || len(parsed.Tx.Outputs) == 0 {
+	parsed := parseBRC105Transaction(payment.Transaction)
+	if parsed == nil {
 		writeCodedError(w, http.StatusBadRequest, "ERR_PAYMENT_FAILED", "The BRC-105 transaction is not a supported Atomic BEEF.")
 		return
 	}

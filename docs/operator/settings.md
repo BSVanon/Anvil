@@ -875,14 +875,14 @@ Storage routes answer errors as `{"status":"error","code","description"}`:
 | 402 | `ERR_PAYMENT_REQUIRED` | `/upload` or `/renew`: the price (`storage.price_per_gb_month_sats`, as `POST /quote` answers it) is not paid yet; the answer carries the BRC-105 challenge and the node's other payment offers. Never sent to the operator, or at a price of `0` |
 | 400 | `ERR_PAYMENT_FAILED` | `/upload` or `/renew`: the payment does not cover the price or the node wallet refused it; nothing was reserved or spent |
 | 503 | `ERR_STORAGE_PAYMENT_UNAVAILABLE` | `/upload` or `/renew` is priced but the node cannot take payment (no payee: `identity.wif` or the wallet missing) |
-| 400 | `ERR_INVALID_HASH` | `/admin/storage/upload` did not receive a 32-byte SHA-256 value |
+| 400 | `ERR_INVALID_HASH` | missing or invalid required admin SHA-256, or an invalid optional customer SHA-256 pin |
 | 400 | `ERR_INVALID_UPLOAD_METADATA` | `/put` metadata is malformed or differs from its reservation |
 | 400 | `ERR_INVALID_OBJECT_ID` | `/put` object ID is not canonical |
 | 401 | `ERR_INVALID_HMAC` | `/put` authorization does not verify |
 | 409 | `ERR_UPLOAD_IN_PROGRESS` | another request is writing this reservation |
 | 410 | `ERR_UPLOAD_EXPIRED` | the `/put` reservation is missing or past its deadline |
 | 400 | `ERR_SIZE_MISMATCH` | the upload body length differs from the reserved size |
-| 400 | `ERR_HASH_MISMATCH` | the operator upload body differs from its declared SHA-256 |
+| 400 | `ERR_HASH_MISMATCH` | the upload body differs from its declared SHA-256 |
 | 403 | `ERR_HASH_BLOCKED` | `/put`, operator upload, or pull encountered an operator-blocked SHA-256 |
 | 400 or 502 | `ERR_PULL_SOURCE` | the pull source is invalid, non-public, redirects, cannot be reached, or does not answer directly with content |
 | 400 | `ERR_MISSING_FIELDS` | `/renew` omitted `uhrpUrl` or `additionalMinutes` |

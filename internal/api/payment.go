@@ -243,7 +243,7 @@ func (pg *PaymentGate) Middleware(next http.HandlerFunc) http.HandlerFunc {
 		// A channel update (payment_channel.go) is checked before any other
 		// method: with another method's headers it is double-payment (§6.4
 		// rule 2), whichever method would otherwise have been served.
-		if pg.channels != nil && carriesChannelHeaders(r) {
+		if pg.hasChannelPayment(r) {
 			if carriesOtherPayment(r) {
 				writeChannelRefusal(w, errChannelDoublePayment)
 				return
@@ -253,7 +253,8 @@ func (pg *PaymentGate) Middleware(next http.HandlerFunc) http.HandlerFunc {
 				return
 			}
 		}
-		if pg.takesBRC121(r) {
+		method := selectPaymentMethod(r, pg.takesBRC121(r))
+		if method == paymentMethodBRC121 {
 			pg.serveBRC121(w, r, next, payees, tokenGated, disabledFallback) // brc121.go
 			return
 		}
@@ -289,7 +290,7 @@ func (pg *PaymentGate) Middleware(next http.HandlerFunc) http.HandlerFunc {
 
 		// A syntactically valid JSON object selects BRC-105. It is never
 		// retried as raw EF when its fields or payment fail validation.
-		if bsvPayment != "" && proofHeader == "" && isBRC105Payment(bsvPayment) {
+		if method == paymentMethodBRC105 {
 			if !pg.offersBRC105(r, payees, tokenGated, disabledFallback) {
 				writeCodedError(w, http.StatusBadRequest, "ERR_BRC105_UNAVAILABLE", "BRC-105 is available only for a single node payee.")
 				return
@@ -301,7 +302,7 @@ func (pg *PaymentGate) Middleware(next http.HandlerFunc) http.HandlerFunc {
 		// X-Bsv-Payment: an Extended Format tx that pays the payees
 		// directly. The node's own output must match one live issued script,
 		// or the fixed compatibility payee while that setting remains on.
-		if bsvPayment != "" && proofHeader == "" {
+		if method == paymentMethodDirect {
 			binding := paymentRequestBinding(r)
 			resolvedPayees, earning, err := pg.directPaymentPayees(bsvPayment, payees, binding)
 			if err != nil {
@@ -318,7 +319,7 @@ func (pg *PaymentGate) Middleware(next http.HandlerFunc) http.HandlerFunc {
 			countPayment(r, receipt)
 			pg.sidecarEvents.Load().RecordPayment(r, receipt.Satoshis, receipt.TxID)
 			// Paid, never authenticated (withPayment, paid_outputs_context.go).
-			next(w, r.WithContext(pg.withPayment(r.Context(), receipt)))
+			pg.servePaidResult(w, r, next, receipt, method)
 			return
 		}
 

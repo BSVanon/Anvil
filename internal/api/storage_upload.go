@@ -1,11 +1,9 @@
 package api
 
 import (
-	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -24,10 +22,11 @@ var storageUploadProtocol = wallet.Protocol{
 }
 
 type storageUploadRequest struct {
-	FileSize       json.RawMessage `json:"fileSize"`
-	Retention      json.RawMessage `json:"retentionPeriod"`
-	ExpectedSHA256 string          `json:"sha256,omitempty"`
+	FileSize  json.RawMessage `json:"fileSize"`
+	Retention json.RawMessage `json:"retentionPeriod"`
 }
+
+const invalidStoragePinMessage = "A SHA-256 hash must contain 64 hexadecimal digits."
 
 // handleStorageUpload issues an upload URL to a customer, who pays the
 // quoted price first (chargeStorage), or to the operator free.
@@ -53,8 +52,33 @@ func (s *Server) issueStorageUpload(w http.ResponseWriter, r *http.Request, sour
 		writeCodedError(w, http.StatusServiceUnavailable, "ERR_INTERNAL_UPLOAD", "Storage uploads are unavailable.")
 		return
 	}
+	if source == "" {
+		window := time.Duration(state.store.Options().UploadWindowMinutes) * time.Minute
+		r = s.paidResults.beginPaidResult(r, window)
+	}
 	var body storageUploadRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxStorageQuoteBody)).Decode(&body); err != nil {
+	var expectedHash string
+	var invalidPin bool
+	var err error
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxStorageQuoteBody))
+	if source == "admin" {
+		var admin struct {
+			storageUploadRequest
+			ExpectedSHA256 string `json:"sha256,omitempty"`
+		}
+		err = decoder.Decode(&admin)
+		body, expectedHash = admin.storageUploadRequest, strings.TrimSpace(admin.ExpectedSHA256)
+	} else {
+		var customer struct {
+			storageUploadRequest
+			ExpectedSHA256 json.RawMessage `json:"sha256,omitempty"`
+		}
+		err = decoder.Decode(&customer)
+		body = customer.storageUploadRequest
+		pin := customer.ExpectedSHA256
+		invalidPin = len(pin) != 0 && (string(pin) == "null" || json.Unmarshal(pin, &expectedHash) != nil)
+	}
+	if err != nil {
 		writeCodedError(w, http.StatusBadRequest, "ERR_INVALID_SIZE", "The file size must be a positive integer.")
 		return
 	}
@@ -66,6 +90,12 @@ func (s *Server) issueStorageUpload(w http.ResponseWriter, r *http.Request, sour
 	retention, retentionErr := strconv.ParseInt(string(body.Retention), 10, 64)
 	if retentionErr != nil {
 		writeCodedError(w, http.StatusBadRequest, "ERR_NO_RETENTION_PERIOD", "You must specify the number of minutes to host the file.")
+		return
+	}
+	if source == "" && replayPaidResult(w, r, func() bool {
+		_, admitted := s.storageWriteCaller(w, r)
+		return admitted && checkStorageUploadHash(w, state.store, strings.ToLower(expectedHash))
+	}) {
 		return
 	}
 	opts := state.store.Options()
@@ -80,25 +110,23 @@ func (s *Server) issueStorageUpload(w http.ResponseWriter, r *http.Request, sour
 		writeCodedError(w, http.StatusBadRequest, "ERR_INVALID_RETENTION_PERIOD", "The retention period is not accepted.")
 		return
 	}
-	expectedHash := strings.ToLower(strings.TrimSpace(body.ExpectedSHA256))
-	if source == "admin" {
+	if invalidPin {
+		writeCodedError(w, http.StatusBadRequest, "ERR_INVALID_HASH", invalidStoragePinMessage)
+		return
+	}
+	expectedHash = strings.ToLower(expectedHash)
+	if source == "admin" || expectedHash != "" {
 		raw, err := hex.DecodeString(expectedHash)
 		if err != nil || len(raw) != 32 {
-			writeCodedError(w, http.StatusBadRequest, "ERR_INVALID_HASH", "A SHA-256 hash is required.")
+			message := invalidStoragePinMessage
+			if source == "admin" {
+				message = "A SHA-256 hash is required."
+			}
+			writeCodedError(w, http.StatusBadRequest, "ERR_INVALID_HASH", message)
 			return
 		}
-		if state.store.IsHashBlocked(expectedHash) {
-			writeCodedError(w, http.StatusForbidden, "ERR_HASH_BLOCKED", "This content hash is blocked by the operator.")
-			return
-		}
-	} else {
-		expectedHash = ""
 	}
-	if err := state.store.CheckHashAllowed(expectedHash); errors.Is(err, storage.ErrHashBlocked) {
-		writeCodedError(w, http.StatusForbidden, "ERR_HASH_BLOCKED", "This content hash is blocked by the operator.")
-		return
-	} else if err != nil {
-		writeCodedError(w, http.StatusServiceUnavailable, "ERR_INTERNAL_UPLOAD", "Storage uploads are temporarily unavailable.")
+	if !checkStorageUploadHash(w, state.store, expectedHash) {
 		return
 	}
 	base, err := url.Parse(s.publicURL)
@@ -120,7 +148,7 @@ func (s *Server) issueStorageUpload(w http.ResponseWriter, r *http.Request, sour
 		s.writeStorageUploadError(w, err)
 		return
 	}
-	grant := storageUploadGrant{size: fileSize, retention: retention, hash: expectedHash}
+	grant := storageUploadGrant{size: fileSize, retention: retention, hash: expectedHash, customerPin: source == "" && expectedHash != ""}
 	if source == "admin" {
 		s.finishStorageUpload(w, r, state, grant, 0)
 		return
@@ -140,10 +168,26 @@ func (s *Server) issueStorageUpload(w http.ResponseWriter, r *http.Request, sour
 	s.chargeStorage(w, r, price, serve)
 }
 
+func checkStorageUploadHash(w http.ResponseWriter, store *storage.Store, hash string) bool {
+	if store.IsHashBlocked(hash) {
+		writeCodedError(w, http.StatusForbidden, "ERR_HASH_BLOCKED", "This content hash is blocked by the operator.")
+		return false
+	}
+	if err := store.CheckHashAllowed(hash); errors.Is(err, storage.ErrHashBlocked) {
+		writeCodedError(w, http.StatusForbidden, "ERR_HASH_BLOCKED", "This content hash is blocked by the operator.")
+		return false
+	} else if err != nil {
+		writeCodedError(w, http.StatusServiceUnavailable, "ERR_INTERNAL_UPLOAD", "Storage uploads are temporarily unavailable.")
+		return false
+	}
+	return true
+}
+
 // storageUploadGrant is a validated upload request.
 type storageUploadGrant struct {
 	size, retention int64
 	hash            string // the required SHA-256 hex, or empty
+	customerPin     bool
 }
 
 // finishStorageUpload reserves the space and issues the signed upload URL
@@ -163,7 +207,11 @@ func (s *Server) finishStorageUpload(w http.ResponseWriter, r *http.Request, sta
 		reservationLifetime = untilExpiry
 	}
 	uploader := s.storageUploader(r)
-	reservation, err := state.store.ReserveUpload(
+	reserve := state.store.ReserveUpload
+	if grant.customerPin {
+		reserve = state.store.ReservePinnedUpload
+	}
+	reservation, err := reserve(
 		objectID, fileSize, retention, uploader, authorizedExpiry, expectedHash,
 		reservationLifetime,
 	)
@@ -192,6 +240,11 @@ func (s *Server) finishStorageUpload(w http.ResponseWriter, r *http.Request, sta
 	query.Set("uploader", uploader)
 	query.Set("hmac", hex.EncodeToString(mac.HMAC[:]))
 	uploadURL := strings.TrimRight(s.publicURL, "/") + "/put?" + query.Encode()
+	if req, ok := r.Context().Value(paidResultKey{}).(*paidResultRequest); ok {
+		req.reservation = &reservation
+		req.uploadStore = state.store
+		req.reservationDeadline = time.Now().Add(min(req.window, reservation.Expires.Sub(opts.Now())))
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status": "success", "uploadURL": uploadURL, "requiredHeaders": map[string]string{},
 		"amount": amount, "description": "File can now be uploaded.",
@@ -219,115 +272,5 @@ func (s *Server) writeStorageUploadError(w http.ResponseWriter, err error) {
 		writeCodedError(w, http.StatusBadRequest, "ERR_INVALID_RETENTION_PERIOD", "The retention period is not accepted.")
 	default:
 		s.storageInternalError(w, "ERR_INTERNAL_UPLOAD", "upload reserve", err)
-	}
-}
-
-func storagePutCORS(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Access-Control-Allow-Origin", "*")
-		w.Header().Set("Access-Control-Allow-Methods", "PUT, OPTIONS")
-		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Content-Length")
-		if r.Method == http.MethodOptions {
-			w.WriteHeader(http.StatusNoContent)
-			return
-		}
-		next.ServeHTTP(w, r)
-	})
-}
-
-func (s *Server) handleStoragePut(w http.ResponseWriter, r *http.Request) {
-	state := s.storageInstalled()
-	if state.store == nil {
-		writeStorageDisabled(w)
-		return
-	}
-	q := r.URL.Query()
-	objectID := q.Get("objectID")
-	if !storage.ValidObjectID(objectID) {
-		writeCodedError(w, http.StatusBadRequest, "ERR_INVALID_OBJECT_ID", "Invalid object identifier.")
-		return
-	}
-	size, err := strconv.ParseInt(q.Get("fileSize"), 10, 64)
-	expiry, expiryErr := time.Parse(time.RFC3339, q.Get("expiry"))
-	uploader := q.Get("uploader")
-	if err != nil || size <= 0 || expiryErr != nil || uploader == "" {
-		writeCodedError(w, http.StatusBadRequest, "ERR_INVALID_UPLOAD_METADATA", "Invalid upload metadata.")
-		return
-	}
-	if !s.verifyStorageHMAC(r, storageUploadString(size, objectID, q.Get("expiry"), uploader), q.Get("hmac")) {
-		writeCodedError(w, http.StatusUnauthorized, "ERR_INVALID_HMAC", "Invalid upload authorization.")
-		return
-	}
-	reservation, ok := state.store.Reservation(objectID)
-	if !ok {
-		writeCodedError(w, http.StatusGone, "ERR_UPLOAD_EXPIRED", "The upload authorization has expired.")
-		return
-	}
-	if reservation.Size != size || reservation.Uploader != uploader || !reservation.UploadExpiry.Equal(expiry) {
-		writeCodedError(w, http.StatusUnauthorized, "ERR_INVALID_UPLOAD_METADATA", "Upload metadata does not match the reservation.")
-		return
-	}
-	if r.ContentLength != size {
-		writeCodedError(w, http.StatusBadRequest, "ERR_SIZE_MISMATCH", "Upload size does not match the authorization.")
-		return
-	}
-	readDeadline := reservation.Expires.Add(time.Duration(state.store.Options().UploadWindowMinutes) * time.Minute)
-	_ = http.NewResponseController(w).SetReadDeadline(readDeadline)
-	obj, err := state.store.Put(objectID, io.LimitReader(r.Body, size+1), storage.PutMeta{MimeType: r.Header.Get("Content-Type")})
-	if err != nil {
-		s.writeStoragePutError(w, err)
-		return
-	}
-	keep, err := state.store.AdvertiseObject(r.Context(), state.advertiser, obj.ID)
-	if err != nil {
-		if !keep {
-			_ = state.store.Delete(obj.ID)
-		}
-		s.storageInternalError(w, "ERR_INTERNAL", "advertise upload", err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]string{"status": "success"})
-}
-
-func (s *Server) verifyStorageHMAC(r *http.Request, signed, encoded string) bool {
-	raw, err := hex.DecodeString(encoded)
-	if err != nil || len(raw) != 32 || s.nodeWallet == nil {
-		return false
-	}
-	var mac [32]byte
-	copy(mac[:], raw)
-	result, err := s.nodeWallet.VerifyHMAC(r.Context(), wallet.VerifyHMACArgs{
-		EncryptionArgs: wallet.EncryptionArgs{
-			ProtocolID: storageUploadProtocol, KeyID: "1",
-			Counterparty: wallet.Counterparty{Type: wallet.CounterpartyTypeSelf},
-		},
-		Data: []byte(signed), HMAC: mac,
-	}, "")
-	return err == nil && result != nil && subtle.ConstantTimeByteEq(boolByte(result.Valid), 1) == 1
-}
-
-func boolByte(v bool) uint8 {
-	if v {
-		return 1
-	}
-	return 0
-}
-
-func (s *Server) writeStoragePutError(w http.ResponseWriter, err error) {
-	switch {
-	case errors.Is(err, storage.ErrReservationNotFound):
-		writeCodedError(w, http.StatusGone, "ERR_UPLOAD_EXPIRED", "The upload authorization has expired.")
-	case errors.Is(err, storage.ErrHashMismatch):
-		writeCodedError(w, http.StatusBadRequest, "ERR_HASH_MISMATCH", "The uploaded content does not match its SHA-256 hash.")
-	case errors.Is(err, storage.ErrHashBlocked):
-		writeCodedError(w, http.StatusForbidden, "ERR_HASH_BLOCKED", "This content hash is blocked by the operator.")
-	case errors.Is(err, storage.ErrBlocklistUnavailable):
-		writeCodedError(w, http.StatusServiceUnavailable, "ERR_INTERNAL_UPLOAD", "Storage uploads are temporarily unavailable.")
-	case errors.Is(err, storage.ErrBodyTooLarge), errors.Is(err, storage.ErrSizeMismatch), errors.Is(err, storage.ErrEmptyBody):
-		writeCodedError(w, http.StatusBadRequest, "ERR_SIZE_MISMATCH", "Upload size does not match the authorization.")
-	case errors.Is(err, storage.ErrReservationBusy):
-		writeCodedError(w, http.StatusConflict, "ERR_UPLOAD_IN_PROGRESS", "This upload is already in progress.")
-	default:
-		s.storageInternalError(w, "ERR_INTERNAL", "store upload", err)
 	}
 }

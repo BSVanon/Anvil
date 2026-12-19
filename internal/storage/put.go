@@ -41,8 +41,8 @@ func (s *Store) Put(id string, body io.Reader, meta PutMeta) (Object, error) {
 	}
 	temp, hash, size, err := s.writeTemp(body, limit)
 	if err != nil {
-		if s.endWrite(id) {
-			return Object{}, ErrReservationNotFound
+		if endErr := s.endWrite(id); endErr != nil {
+			return Object{}, endErr
 		}
 		return Object{}, err
 	}
@@ -51,35 +51,38 @@ func (s *Store) Put(id string, body io.Reader, meta PutMeta) (Object, error) {
 		_ = os.Remove(temp)
 		return Object{}, ErrReservationNotFound
 	}
-	if s.IsHashBlocked(hash) {
+	mismatch := res.ExpectedHash != "" && !strings.EqualFold(hash, res.ExpectedHash)
+	if (!mismatch || !res.retryHashMismatch) && s.IsHashBlocked(hash) {
 		_ = os.Remove(temp)
-		s.Release(id)
-		return Object{}, ErrHashBlocked
+		return Object{}, s.refuseUpload(id, ErrHashBlocked)
 	}
 	graceEnd := res.Expires.Add(time.Duration(s.opts.UploadWindowMinutes) * time.Minute)
 	now := s.opts.Now()
 	if !now.Before(graceEnd) || (!res.UploadExpiry.IsZero() && !now.Before(res.UploadExpiry)) {
 		_ = os.Remove(temp)
-		s.Release(id)
-		return Object{}, ErrReservationNotFound
+		return Object{}, s.refuseUpload(id, ErrReservationNotFound)
 	}
 	if size != limit && !meta.SizeMayBeLess {
 		_ = os.Remove(temp)
-		s.endWrite(id)
+		_ = s.endWrite(id)
 		return Object{}, ErrSizeMismatch
 	}
-	if res.ExpectedHash != "" && !strings.EqualFold(hash, res.ExpectedHash) {
+	if mismatch {
 		_ = os.Remove(temp)
-		s.Release(id)
+		if res.retryHashMismatch {
+			_ = s.endWrite(id)
+		} else {
+			return Object{}, s.refuseUpload(id, ErrHashMismatch)
+		}
 		return Object{}, ErrHashMismatch
 	}
 	if res.Uploader != "" || !res.UploadExpiry.IsZero() || res.ExpectedHash != "" {
 		meta.RetentionMinutes = res.RetentionMinutes
 		meta.Uploader = res.Uploader
 	}
-	if err := s.checkRetention(meta.RetentionMinutes); err != nil {
+	if err := s.checkRetention(meta.RetentionMinutes); err != nil && !res.paid {
 		_ = os.Remove(temp)
-		s.endWrite(id)
+		_ = s.endWrite(id)
 		return Object{}, err
 	}
 	if s.opts.BeforeCommit != nil {
@@ -88,7 +91,7 @@ func (s *Store) Put(id string, body io.Reader, meta PutMeta) (Object, error) {
 	obj, err := s.commit(id, temp, hash, size, meta)
 	if err != nil {
 		_ = os.Remove(temp)
-		s.endWrite(id)
+		_ = s.endWrite(id)
 		return Object{}, err
 	}
 	return obj, nil
@@ -148,15 +151,21 @@ func (s *Store) commit(id, temp, hash string, size int64, meta PutMeta) (Object,
 	}
 	graceEnd := res.expires.Add(time.Duration(s.opts.UploadWindowMinutes) * time.Minute)
 	if !now.Before(graceEnd) || (!res.uploadExpiry.IsZero() && !now.Before(res.uploadExpiry)) {
-		s.dropLocked(id)
+		if err := s.retireUploadLocked(id, res); err != nil {
+			return Object{}, err
+		}
 		return Object{}, ErrReservationNotFound
 	}
 	if s.blocklistErr != nil {
-		s.dropLocked(id)
+		if err := s.retireUploadLocked(id, res); err != nil {
+			return Object{}, err
+		}
 		return Object{}, fmt.Errorf("%w: %v", ErrBlocklistUnavailable, s.blocklistErr)
 	}
 	if _, blocked := s.blocked[hash]; blocked {
-		s.dropLocked(id)
+		if err := s.retireUploadLocked(id, res); err != nil {
+			return Object{}, err
+		}
 		return Object{}, ErrHashBlocked
 	}
 	final := s.objectPath(hash)
@@ -180,7 +189,7 @@ func (s *Store) commit(id, temp, hash string, size int64, meta PutMeta) (Object,
 		ID: objectID, Hash: hash, Size: size, MimeType: meta.MimeType, Uploader: meta.Uploader,
 		Created: now.Unix(), Expiry: expiry,
 	}
-	if err := s.putRecord(obj); err != nil {
+	if err := s.putRecord(obj, res.paid); err != nil {
 		if newFile && s.refs[hash] == 0 {
 			_ = os.Remove(final)
 		}

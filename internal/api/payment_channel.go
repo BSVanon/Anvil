@@ -57,6 +57,10 @@ func carriesChannelHeaders(r *http.Request) bool {
 	return false
 }
 
+func (pg *PaymentGate) hasChannelPayment(r *http.Request) bool {
+	return pg.channels != nil && carriesChannelHeaders(r)
+}
+
 // carriesOtherPayment reports whether r also names another payment method
 // (§6.4 rule 2): BRC-105 or direct X-Bsv-Payment, BRC-121, or the removed
 // X402-Proof scheme.

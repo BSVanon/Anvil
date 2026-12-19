@@ -7,11 +7,14 @@ import (
 	"net/http"
 	"os"
 	"strconv"
+	"time"
 
 	"github.com/BSVanon/Anvil/internal/config"
 	filestorage "github.com/BSVanon/Anvil/internal/storage"
 	sdkstorage "github.com/bsv-blockchain/go-sdk/storage"
 )
+
+const storageRenewReplayWindow = time.Hour
 
 // handleStorageRenew answers POST /renew {uhrpUrl, additionalMinutes}: it
 // extends the caller's live file by additionalMinutes and replaces its
@@ -28,12 +31,35 @@ func (s *Server) handleStorageRenew(w http.ResponseWriter, r *http.Request) {
 		writeStorageDraining(w, http.StatusForbidden)
 		return
 	}
+	r = s.paidResults.beginPaidResult(r, storageRenewReplayWindow)
 	var body struct {
 		UHRPURL           string          `json:"uhrpUrl"`
 		AdditionalMinutes json.RawMessage `json:"additionalMinutes"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxStorageQuoteBody)).Decode(&body); err != nil || body.UHRPURL == "" || len(body.AdditionalMinutes) == 0 || string(body.AdditionalMinutes) == "null" {
 		writeCodedError(w, http.StatusBadRequest, "ERR_MISSING_FIELDS", "Missing uhrpUrl or additionalMinutes.")
+		return
+	}
+	if replayPaidResult(w, r, func() bool {
+		_, admitted := s.storageWriteCaller(w, r)
+		if !admitted {
+			return false
+		}
+		hash, err := sdkstorage.GetHashFromURL(body.UHRPURL)
+		if err != nil {
+			writeCodedError(w, http.StatusNotFound, "ERR_NOT_FOUND", "No stored file has this UHRP URL.")
+			return false
+		}
+		if err := state.store.CheckHashAllowed(hex.EncodeToString(hash)); err != nil {
+			if errors.Is(err, filestorage.ErrHashBlocked) {
+				writeCodedError(w, http.StatusForbidden, "ERR_HASH_BLOCKED", "This content hash is blocked by the operator.")
+			} else {
+				writeCodedError(w, http.StatusServiceUnavailable, "ERR_INTERNAL_RENEW", "Storage renewals are temporarily unavailable.")
+			}
+			return false
+		}
+		return true
+	}) {
 		return
 	}
 	additionalMinutes, err := strconv.ParseInt(string(body.AdditionalMinutes), 10, 64)

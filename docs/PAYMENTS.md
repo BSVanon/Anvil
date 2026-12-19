@@ -42,6 +42,19 @@ create-action and sign-action calls accept delayed broadcast by default and
 return the toolbox send-with results so callers can distinguish `sending`
 from `failed`.
 
+## Replaying a paid result
+
+`POST /upload` and `POST /renew` keep successful paid replies for
+`storage.upload_window_minutes` (up to the reservation expiry) and one hour,
+respectively. After a lost reply, send the same payment transaction and
+scheme identifiers, method, path, exact body bytes and BRC-31 identity.
+The node applies current storage admission before returning the stored
+success and receipt without settling again. This applies to BRC-105,
+BRC-121 and direct payments. The
+existing payment checks apply to other routes and when no matching result
+is available. Failed service attempts remain subject to the existing
+no-refund policy.
+
 ## Paying a request
 
 A production node offers two payment paths for a priced request:

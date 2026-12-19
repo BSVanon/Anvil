@@ -31,6 +31,10 @@ const paidStorageRate = 100_000_000
 // and takes BRC-105 (the stock uploader's payment). As the node wiring does
 // (cmd/anvil), the upload and renewal routes are listed at the advert floor.
 func newPaidStorageFixture(t *testing.T, rate int64) *storageUploadFixture {
+	return newPaidStorageFixtureWithConfig(t, rate, nil)
+}
+
+func newPaidStorageFixtureWithConfig(t *testing.T, rate int64, configure func(*ServerConfig)) *storageUploadFixture {
 	t.Helper()
 	floor := int(filestorage.AdvertFeeFloor("https://storage.invalid"))
 	return newStorageUploadFixtureWithServer(t, nil,
@@ -42,6 +46,9 @@ func newPaidStorageFixture(t *testing.T, rate int64) *storageUploadFixture {
 				cfg.EndpointPrices = map[string]int{"/upload": floor, "/renew": floor}
 			}
 			*cfg = withEarnings(t, *cfg)
+			if configure != nil {
+				configure(cfg)
+			}
 		})
 }
 

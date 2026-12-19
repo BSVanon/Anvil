@@ -1346,14 +1346,32 @@ service listing's `storage` entry (`price_per_gb_month_sats`).
   accepted payment buys one upload authorization; it is not refunded if the
   `PUT /put` never comes or fails, and a paid `/upload` whose space reservation
   then fails for capacity (concurrent uploads passed the size check first) is
-  refused with `507 ERR_STORAGE_FULL` and its payment kept.
+  refused with `507 ERR_STORAGE_FULL` and its payment kept. An optional
+  `sha256` string pins the upload to 64 hexadecimal digits. Omit it or send
+  an empty string for an unpinned upload. An invalid pin returns
+  `400 ERR_INVALID_HASH`. A blocklisted pin returns `403 ERR_HASH_BLOCKED`
+  before payment.
 - `PUT /put` is not priced: it is authorized by the `/upload` answer (the
   signed URL and its space reservation, which lasts
-  `storage.upload_window_minutes`).
+  `storage.upload_window_minutes`). A body that differs from the pinned hash
+  returns `400 ERR_HASH_MISMATCH`. The same reservation can accept a correct
+  retry within its window.
 - `POST /renew` (BRC-31) extends only the caller's own uploads and is paid the
   same way, for the file's size × the added minutes. The answer carries the
   previous and the new expiry.
 - `GET /find`, `GET /list` and `GET /cdn/{objectID}` are free.
+
+If the reply to a paid `POST /upload` or `POST /renew` is lost, resend the
+same transaction and payment identifiers with the same method, path, exact
+body bytes and BRC-31 identity. Direct payments can use either hex or base64.
+BRC-105 JSON can be re-serialized with the same derivation prefix and suffix.
+Keep the same sender, nonce, timestamp and output index for BRC-121.
+If the identity still passes `storage.allow`, the node returns the stored
+success with its original payment receipt, upload link or renewal expiry at
+no extra charge. The reply window is bounded by the original reservation for
+`/upload` and lasts one hour for `/renew`. An unused upload reservation
+survives restart with its original expiry and hash pin. If the stored result
+is absent or expired, normal payment and storage checks apply.
 
 The operator (an operator identity, or the admin token on
 `POST /admin/storage/upload`) is never charged and never challenged; the node

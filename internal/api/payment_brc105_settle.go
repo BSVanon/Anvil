@@ -152,7 +152,7 @@ func (pg *PaymentGate) settleBRC105(w http.ResponseWriter, r *http.Request, next
 	receipt := brc105Receipt(txid.String(), paidInt, tx)
 	countBRC105Payment(paidInt)
 	pg.sidecarEvents.Load().RecordPayment(r, paidInt, receipt.TxID)
-	next(w, r.WithContext(pg.withPayment(r.Context(), receipt)))
+	pg.servePaidResult(w, r, next, receipt, paymentMethodBRC105)
 }
 
 func writeBRC105InFlight(w http.ResponseWriter) {

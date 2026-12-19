@@ -321,8 +321,8 @@ func (s *Store) List(uploader string, withExpired bool, limit int) (out []Object
 	return out, false, iter.Error()
 }
 
-// putRecord writes an object record and its indexes in one batch.
-func (s *Store) putRecord(obj Object) error {
+// putRecord writes an object, its indexes and any grant retirement atomically.
+func (s *Store) putRecord(obj Object, retireUpload bool) error {
 	raw, err := json.Marshal(obj)
 	if err != nil {
 		return err
@@ -331,5 +331,8 @@ func (s *Store) putRecord(obj Object) error {
 	batch.Put(objectKey(obj.ID), raw)
 	batch.Put(hashKey(obj.Hash, obj.ID), nil)
 	batch.Put(uploaderKey(obj.Uploader, obj.ID), nil)
+	if retireUpload {
+		batch.Put(paidUploadRetiredKey(obj.ID), nil)
+	}
 	return s.db.Write(batch, &opt.WriteOptions{Sync: true})
 }

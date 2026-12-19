@@ -77,6 +77,7 @@ type Server struct {
 	messageCopyLimiter   *RateLimiter
 	backupHomeOwners     *backupHomeOwnerAllowance
 	paymentGate          *PaymentGate
+	paidResults          *paidResultStore
 	paymentOff           string // why configured node charges take no payment (payment_earnings_guard.go)
 	tokenGate            *TokenGate
 	logger               *slog.Logger
@@ -241,6 +242,7 @@ func NewServer(cfg ServerConfig) *Server {
 		brc31MaxPerSource:    maxSessionsPerSource,
 		brc31MaxPerIdentity:  maxSessionsPerIdentity,
 		paymentGate:          pg,
+		paidResults:          openPaidResults(cfg.DataDir, logger),
 		paymentOff:           serverPaymentOff(cfg),
 		tokenGate:            tg,
 		logger:               logger,
@@ -311,6 +313,7 @@ func NewServer(cfg ServerConfig) *Server {
 		s.initPaidBRC31Auth()
 	}
 	s.routes()
+	s.paidResults.start()
 	return s
 }
 

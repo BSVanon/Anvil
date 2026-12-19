@@ -66,6 +66,12 @@ func refuseMalformed(format string, a ...interface{}) error {
 // base64, time and vout unsigned safe integers, and time within brc121Window
 // of now. x-bsv-beef is held to the X-Bsv-Payment header cap.
 func readBRC121Headers(h http.Header, now time.Time) (*brc121Payment, string, error) {
+	return parseBRC121Headers(h, func(ts string) error { return checkBRC121Time(ts, now) })
+}
+
+// A stored result uses the timestamp as an identifier beyond the settlement
+// freshness window. Both paths validate its wire representation.
+func parseBRC121Headers(h http.Header, checkFreshness func(string) error) (*brc121Payment, string, error) {
 	beef, sender := h.Get(headerBRC121Beef), h.Get(headerBRC121Sender)
 	nonce, ts, vout := h.Get(headerBRC121Nonce), h.Get(headerBRC121Time), h.Get(headerBRC121Vout)
 	if beef == "" || sender == "" || nonce == "" || ts == "" || vout == "" {
@@ -88,8 +94,12 @@ func readBRC121Headers(h http.Header, now time.Time) (*brc121Payment, string, er
 	if !canonicalBase64(nonce) {
 		return nil, "", refuseMalformed("%s is not canonical base64", headerBRC121Nonce)
 	}
-	if err := checkBRC121Time(ts, now); err != nil {
-		return nil, "", err
+	if checkFreshness != nil {
+		if err := checkFreshness(ts); err != nil {
+			return nil, "", err
+		}
+	} else if _, ok := unsignedSafe(ts); !ok {
+		return nil, "", refuseMalformed("%s is not a millisecond timestamp", headerBRC121Time)
 	}
 	index, ok := unsignedSafe(vout)
 	if !ok || index > 1<<32-1 {

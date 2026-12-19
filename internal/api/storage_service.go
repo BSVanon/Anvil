@@ -51,6 +51,7 @@ func (s *Server) SetStorage(store *storage.Store, opts storage.Options) {
 	state.draining.Store(opts.Draining)
 	if store != nil {
 		state.opts = store.Options()
+		s.paidResults.restoreUploads(store)
 		state.disabledWithFiles = !opts.Enabled && store.FileCount() > 0
 		state.pricer = storage.RatePricer{PerGBMonth: state.opts.PricePerGBMonthSats, Floor: storage.AdvertFeeFloor(strings.TrimRight(s.publicURL, "/"))}
 		if s.nodeWallet != nil && s.storageSubmit != nil && storage.ValidatePublicURL(s.publicURL) == nil {
