@@ -1,6 +1,7 @@
 package config
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -15,9 +16,9 @@ func TestStorageDefaults(t *testing.T) {
 	want := StorageConfig{
 		Enabled: false, MaxBytes: 0, MinFreeBytes: 5 << 30, MaxObjectBytes: 1 << 30,
 		MinRetentionMinutes: 60, MaxRetentionMinutes: 525600, UploadWindowMinutes: 60,
-		PricePerGBMonthSats: 100000,
+		PricePerGBMonthSats: 100000, Allow: AllowOpen,
 	}
-	if cfg.Storage != want {
+	if !reflect.DeepEqual(cfg.Storage, want) {
 		t.Fatalf("storage defaults = %+v, want %+v", cfg.Storage, want)
 	}
 }
@@ -29,8 +30,8 @@ func TestStorageSettingsParseAndValidate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := StorageConfig{Enabled: true, Draining: true, MaxBytes: 1 << 30, MinFreeBytes: 0, MaxObjectBytes: 4096, MinRetentionMinutes: 5, MaxRetentionMinutes: 5, UploadWindowMinutes: 10}
-	if cfg.Storage != want {
+	want := StorageConfig{Allow: AllowOpen, Enabled: true, Draining: true, MaxBytes: 1 << 30, MinFreeBytes: 0, MaxObjectBytes: 4096, MinRetentionMinutes: 5, MaxRetentionMinutes: 5, UploadWindowMinutes: 10}
+	if !reflect.DeepEqual(cfg.Storage, want) {
 		t.Fatalf("storage = %+v, want %+v", cfg.Storage, want)
 	}
 	for _, tc := range []struct{ doc, wantErr string }{

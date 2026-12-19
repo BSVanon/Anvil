@@ -1319,7 +1319,12 @@ answer 403 with that code. Existing `PUT /put` reservations and all reads
 continue. The public service entry then has `enabled: false` and
 `state: "draining"`; every service entry includes additive `state` (`on`,
 `draining`, or `off`). `GET /admin/storage` also reports `draining`,
-`draining_reason`, `file_count`, and `last_expiry`.
+`draining_reason`, `file_count`, and `last_expiry`. Its optional `allow`
+field reports the storage access mode when it differs from the default `open`.
+
+An authenticated identity outside the configured `storage.allow` policy gets
+`403 ERR_STORAGE_NOT_ALLOWED` on `/upload` and `/renew` before payment or
+reservation. `POST /quote` remains public.
 
 ### Pricing and payment (v3.9.1+)
 
@@ -1354,12 +1359,9 @@ The operator (an operator identity, or the admin token on
 `POST /admin/storage/upload`) is never charged and never challenged; the node
 pays those adverts itself.
 
-A price of `0` is the operator's explicit subsidy: every BRC-31-authenticated
-caller uploads and renews free, no payment is asked for, so no uploader wallet
-is ever linked to a stored file, and the node pays every advert. The BRC-31
-identity is still seen and recorded as the uploader. `anvil doctor` notes the
-setting as `storage.price_zero`. A node that offers storage to a closed group
-of apps sets `0`; a node that offers it to anyone leaves the default.
+At a price of `0`, admitted callers upload and renew free and the node pays
+every advert. The node still records the BRC-31 identity as the uploader.
+`anvil doctor` notes the setting as `storage.price_zero`.
 
 A renewal the node had to finish on its own (the process stopped between the
 wallet's renewal action and the answer; the retry pass completed it) is handed
@@ -1686,7 +1688,7 @@ unchanged.
 | `status.warning` | local runtime warnings are observable | `item:string` | one warn row per current warning; one ok row when none |
 | `storage.cap_exceeds_disk` | storage is enabled | `max_bytes:integer`, `limit_bytes:integer` | warn when storage.max_bytes is more than free disk plus stored bytes |
 | `storage.blocklist` | storage is enabled | — | fail when the operator hash blocklist could not be read or decoded |
-| `storage.draining` | storage is enabled | `files:integer`, `last_expiry:integer`, `reason:string` | ok with the current drain state |
+| `storage.draining` | storage is enabled | `files:integer`, `last_expiry:integer`, `reason:string`, `allow:string` | ok with the current drain state and write access mode |
 | `storage.floor_reached` | storage is enabled | `free_bytes:integer`, `floor_bytes:integer` | warn when free disk less reserved bytes is at or under storage.min_free_bytes |
 | `storage.public_url_missing` | storage is enabled | — | warn when node.public_url is not an HTTPS base URL |
 | `storage.price_zero` | storage is enabled | `price_per_gb_month_sats:integer` | ok at any price; carries storage.price_per_gb_month_sats, and 0 is noted as the operator's subsidy, never a warning |

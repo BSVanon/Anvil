@@ -10,6 +10,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/config"
 	"github.com/BSVanon/Anvil/internal/storage"
 )
 
@@ -134,6 +135,11 @@ func printStorageResult(out io.Writer, value map[string]any) {
 		free = storageSize(value["free_disk"])
 	}
 	fmt.Fprintf(out, "storage:   %s\n", state)
+	mode, _ := value["allow"].(string)
+	if mode == "" {
+		mode = config.AllowOpen
+	}
+	fmt.Fprintf(out, "allow:     %s\n", mode)
 	fmt.Fprintf(out, "cap:       %s\n", storageSize(value["max_bytes"]))
 	fmt.Fprintf(out, "used:      %s\n", storageSize(value["used"]))
 	fmt.Fprintf(out, "reserved:  %s\n", storageSize(value["reserved"]))

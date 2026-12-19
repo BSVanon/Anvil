@@ -503,7 +503,7 @@ max_future_skew_secs = 600         # refuse an envelope dated further ahead than
 # stale_tip_minutes = 90           # refuse paid updates when the header tip is older (1..10080)
 # terminal_keep_blocks = 144       # keep a closed record this many blocks after its close confirmed
 
-# Storage: rent out disk to hold files for anyone who uploads them. Each file
+# Storage: rent out disk to hold files for admitted callers. Each file
 # is kept until its retention ends, then deleted. Files live in
 # <data_dir>/storage, are served at /cdn/<objectID>, and nothing about them
 # crosses the mesh. Off by default; off, the storage routes answer
@@ -514,6 +514,8 @@ max_future_skew_secs = 600         # refuse an envelope dated further ahead than
 # [storage]
 # enabled = false                   # true serves /quote, /upload + /put, /find, /list, /renew and /cdn/<objectID>
 # draining = false                  # true refuses new files and renewals while continuing paid reads
+# allow = "open"                    # "open": any BRC-31 identity; "operator": operator only; "listed": operator and listed identities
+# allowed_identities = []           # compressed 33-byte public keys in hex; applies in "listed" mode
 # max_bytes = 0                     # bytes stored files and open reservations may hold; required when enabled
 # min_free_bytes = 5368709120       # the floor: free disk to keep; at or under it every upload is refused (5 GiB)
 # max_object_bytes = 1073741824     # bytes in one file (1 GiB)

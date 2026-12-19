@@ -53,8 +53,8 @@ func (s *Server) adminDoctorInputs() doctor.Inputs {
 				break
 			}
 		}
-		// A listed priced side-car charges through this gate (sidecar_catalog.go).
-		inputs.PaymentsConfigured = inputs.PaymentsConfigured || len(s.sidecarPaidEndpoints()) > 0
+		// Advertised payment capabilities stay configured when a journal is full.
+		inputs.PaymentsConfigured = inputs.PaymentsConfigured || len(s.advertisedSidecarPayments()) > 0
 	}
 	if s.admin.cfg.DoctorRefresh != nil {
 		inputs.LocalResults = append(inputs.LocalResults, s.admin.cfg.DoctorRefresh()...)

@@ -3,7 +3,7 @@ package config
 import "fmt"
 
 // StorageConfig is the [storage] table: the node rents out disk to hold
-// files for anyone who uploads them, each kept until its retention ends.
+// files for admitted callers, each kept until its retention ends.
 // Files live under <data_dir>/storage and nothing about them crosses the
 // mesh.
 type StorageConfig struct {
@@ -13,6 +13,11 @@ type StorageConfig struct {
 	// Draining refuses new files and renewals while continuing to serve files
 	// already paid for. It applies without a restart.
 	Draining bool `toml:"draining"`
+	// Allow admits "open" (any authenticated identity, the default),
+	// "operator" (operator only), or "listed" (operator and AllowedIdentities).
+	Allow string `toml:"allow"`
+	// AllowedIdentities holds the compressed public keys in hex for "listed".
+	AllowedIdentities []string `toml:"allowed_identities"`
 	// MaxBytes caps the bytes stored files and open reservations hold
 	// together. Required (above 0) when storage is enabled. Lowering it
 	// refuses new uploads and never deletes a file before it expires.
@@ -35,7 +40,7 @@ type StorageConfig struct {
 	// advert's mining fee plus its 1-satoshi output. /quote answers it.
 	// Default 100000, the reference storage server's 0.03 USD at its
 	// 30 USD/BSV fallback rate. 0 is the operator's explicit subsidy: uploads
-	// and renewals are free to any authenticated caller and the node pays
+	// and renewals are free to admitted callers and the node pays
 	// each advert. The operator is never charged.
 	PricePerGBMonthSats int64 `toml:"price_per_gb_month_sats"`
 }
@@ -53,11 +58,14 @@ func defaultStorageConfig() StorageConfig {
 	return StorageConfig{
 		MinFreeBytes: 5 << 30, MaxObjectBytes: 1 << 30,
 		MinRetentionMinutes: 60, MaxRetentionMinutes: 525600, UploadWindowMinutes: 60,
-		PricePerGBMonthSats: 100000,
+		PricePerGBMonthSats: 100000, Allow: AllowOpen,
 	}
 }
 
 func finalizeStorage(c *StorageConfig) error {
+	if err := finalizeIdentityAccess("storage", AllowOpen, &c.Allow, &c.AllowedIdentities); err != nil {
+		return err
+	}
 	checks := []struct {
 		key      string
 		value    int64

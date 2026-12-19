@@ -3,6 +3,7 @@ package api
 import (
 	"net/http"
 
+	"github.com/BSVanon/Anvil/internal/config"
 	"github.com/BSVanon/Anvil/internal/doctor"
 	"github.com/BSVanon/Anvil/internal/storage"
 )
@@ -26,14 +27,22 @@ type storageAdminFile struct {
 // the free disk.
 func (s *Server) handleAdminStorage(w http.ResponseWriter, r *http.Request) {
 	state := s.storageInstalled()
-	if !state.active() {
-		writeJSON(w, http.StatusOK, storage.StatusWithoutStore(state.opts))
-		return
+	var response struct {
+		storage.Status
+		Allow string `json:"allow,omitempty"`
 	}
-	status := state.store.Status()
-	status.Draining = state.drainingState()
-	status.DrainingReason = state.drainingReason()
-	writeJSON(w, http.StatusOK, status)
+	if state.active() {
+		response.Status = state.store.Status()
+		response.Draining = state.drainingState()
+		response.DrainingReason = state.drainingReason()
+	} else {
+		response.Status = storage.StatusWithoutStore(state.opts)
+	}
+	// Open is implicit in the capacity response for existing clients.
+	if mode := s.storageAllowMode(); mode != config.AllowOpen {
+		response.Allow = mode
+	}
+	writeJSON(w, http.StatusOK, response)
 }
 
 // handleAdminStorageFiles answers GET /admin/storage/files: every stored file,
@@ -92,7 +101,7 @@ func (s *Server) adminDoctorStorageResults() []doctor.Result {
 	st := store.Status()
 	// reason is present only while draining: the doctor schema refuses an
 	// empty string, which would turn a healthy check into an invalid result.
-	drainFields := map[string]any{"files": st.FileCount, "last_expiry": st.LastExpiry}
+	drainFields := map[string]any{"files": st.FileCount, "last_expiry": st.LastExpiry, "allow": s.storageAllowMode()}
 	if reason := state.drainingReason(); reason != "" {
 		drainFields["reason"] = reason
 	}

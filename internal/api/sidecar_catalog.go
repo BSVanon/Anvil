@@ -22,32 +22,49 @@ const (
 	sidecarDynamicNote        = "side-car-priced: the listed price is the most a request costs; the side-car prices each request and the node's 402 names that price"
 )
 
-func (s *Server) sidecarPaidEndpoints() []map[string]interface{} {
+type advertisedSidecarPayment struct {
+	entry   sidecar.Entry
+	price   int64
+	methods sidecarPaymentMethods
+}
+
+func (s *Server) advertisedSidecarPayments() []advertisedSidecarPayment {
 	pg := s.paymentGate
 	if s.sidecars == nil || pg == nil || pg.payeeScriptHex == "" {
 		return nil
 	}
-	var out []map[string]interface{}
+	var out []advertisedSidecarPayment
 	for _, entry := range s.sidecars.List() {
-		dynamic := entry.Pricing == sidecar.PricingSidecar
-		price := sidecarListingPrice(entry)
 		brc31 := entry.Auth == "brc31"
 		if !entry.Advertise || (brc31 && s.sidecarBRC31 == nil) {
 			continue
 		}
-		if _, offers := pg.sidecarPaymentReadiness(pg.sidecarPaymentCapabilities(price, brc31, dynamic)); offers == 0 {
+		price := sidecarListingPrice(entry)
+		methods := pg.sidecarPaymentCapabilities(price, brc31, entry.Pricing == sidecar.PricingSidecar)
+		if methods != 0 {
+			out = append(out, advertisedSidecarPayment{entry, price, methods})
+		}
+	}
+	return out
+}
+
+func (s *Server) sidecarPaidEndpoints() []map[string]interface{} {
+	var out []map[string]interface{}
+	for _, paid := range s.advertisedSidecarPayments() {
+		if _, offers := s.paymentGate.sidecarPaymentReadiness(paid.methods); offers == 0 {
 			continue
 		}
+		entry := paid.entry
 		description := entry.Description
 		if description == "" {
 			description = sidecarDefaultDescription
 		}
 		for _, method := range sidecarMethods(entry) {
 			listed := map[string]interface{}{
-				"method": method, "path": "/svc/" + entry.Name + "/...", "price": price,
+				"method": method, "path": "/svc/" + entry.Name + "/...", "price": paid.price,
 				"description": description, "note": sidecarFixedNote,
 			}
-			if dynamic {
+			if entry.Pricing == sidecar.PricingSidecar {
 				listed["price_varies"], listed["price_is_maximum"], listed["note"] = true, true, sidecarDynamicNote
 			}
 			out = append(out, listed)

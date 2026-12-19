@@ -1,6 +1,6 @@
 # Storage host
 
-A node can rent out disk to hold files for anyone who uploads them. Each file
+A node can rent out disk to hold files for admitted callers. Each file
 is kept until its retention ends, then deleted. Files are addressed by their
 content hash (a UHRP URL), served at `/cdn/{objectID}` by a random object ID,
 and advertised on the `tm_uhrp` overlay topic. Nothing about a stored file
@@ -46,6 +46,21 @@ Lowering `storage.max_bytes` refuses new uploads. It never deletes a file
 before it expires. At or under `storage.min_free_bytes` (5 GiB by default) every
 upload is refused, whatever the cap says.
 
+## Who may store
+
+Set `storage.allow` to control uploads and renewals.
+
+- `open` (default) admits any BRC-31-authenticated identity.
+- `operator` admits the operator key or token. There are no customer payment offers for storage.
+- `listed` admits the operator and the BRC-31 identities in `storage.allowed_identities`.
+  Enter their 33-byte compressed public keys in hex. An empty list admits only the operator.
+
+Set either key with `anvil config set` or `PATCH /admin/settings`, then
+restart the node. Read both settings back with `GET /admin/settings`.
+`anvil storage status` and `anvil doctor` show the active mode. The
+allowlist is private. A refused identity gets 403 `ERR_STORAGE_NOT_ALLOWED`
+before any payment or reservation. `POST /quote` remains public.
+
 ## Stopping storage
 
 Set `storage.draining = true` to stop new files and renewals without breaking
@@ -69,7 +84,7 @@ routes.
   priced: the `/upload` answer authorizes it.
 - A payment buys one authorization. If the `PUT` never comes, or fails, the
   node keeps the payment.
-- `0` is a subsidy. Any BRC-31-authenticated caller then uploads and renews
+- `0` is a subsidy. Admitted callers then upload and renew
   free, and you pay every advert. `anvil doctor` notes it as
   `storage.price_zero`. It is never a warning.
 - The operator is never charged. `anvil storage put` and the admin routes skip

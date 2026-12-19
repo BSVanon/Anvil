@@ -1,8 +1,11 @@
 package api
 
 import (
+	"encoding/hex"
 	"net/http"
 
+	"github.com/BSVanon/Anvil/internal/config"
+	"github.com/BSVanon/Anvil/internal/counters"
 	"github.com/bsv-blockchain/go-bsv-middleware/pkg/middleware"
 )
 
@@ -14,28 +17,66 @@ import (
 // uploader pays, x402 and BRC-121 as on every other priced route. A payment
 // buys one attempt: nothing is refunded when the attempt fails after it.
 //
-// The operator (operatorAuthorized) is never charged. A price of 0 is the
-// operator's subsidy: a customer authenticated by BRC-31 is served free and
-// the node pays the advert.
+// The operator is never charged. A price of 0 is the
+// operator's subsidy: an admitted customer is served free and the node
+// pays the advert.
 
 // codeStoragePaymentUnavailable answers a priced upload or renewal the node
 // cannot take payment for: no payment gate (no payee) or a price beyond what
 // the gate can carry. Nothing is reserved or spent.
 const codeStoragePaymentUnavailable = "ERR_STORAGE_PAYMENT_UNAVAILABLE"
 
-// chargeStorage serves r through serve once the price is settled: free for
-// the operator and at a price of 0, otherwise after the payment gate admits a
-// payment that covers price. serve gets the amount charged.
-func (s *Server) chargeStorage(w http.ResponseWriter, r *http.Request, price int64, serve func(http.ResponseWriter, *http.Request, int64)) {
-	if s.operatorAuthorized(r) {
-		serve(w, r, 0)
-		return
+var storageRefused = counters.Register(counters.Spec{
+	Name: "storage_refused",
+	Help: "storage uploads and renewals refused by storage.allow (operator only)",
+})
+
+// SetStorageAccess installs the startup policy for storage uploads and renewals.
+func (s *Server) SetStorageAccess(mode string, identities []string) {
+	s.storageAcl.set(mode, config.AllowOpen, identities)
+}
+
+func (s *Server) storageAllowMode() string {
+	return s.storageAcl.p.Load().effectiveMode(config.AllowOpen)
+}
+
+// storageWriteCaller admits the operator or an authenticated customer. An
+// empty caller denotes the operator, who can also renew another owner's file.
+func (s *Server) storageWriteCaller(w http.ResponseWriter, r *http.Request) (string, bool) {
+	if s.operatorTokenValid(r) {
+		return "", true
 	}
-	if identity, err := middleware.ShouldGetAuthenticatedIdentity(r.Context()); err != nil || identity == nil {
+	identity, err := middleware.ShouldGetAuthenticatedIdentity(r.Context())
+	if err != nil || identity == nil {
 		writeCodedError(w, http.StatusUnauthorized, "ERR_BRC31_REQUIRED", "This route requires BRC-31 authentication.")
+		return "", false
+	}
+	owner := hex.EncodeToString(identity.Compressed())
+	allowed, operator := s.storageAcl.p.Load().admission(owner, s.admin, config.AllowOpen)
+	if operator {
+		return "", true
+	}
+	if !allowed {
+		storageRefused.Inc()
+		writeCodedError(w, http.StatusForbidden, "ERR_STORAGE_NOT_ALLOWED", "This node does not offer storage to this identity.")
+		return "", false
+	}
+	return owner, true
+}
+
+// chargeStorage checks admission at charging time on the open-mode path.
+func (s *Server) chargeStorage(w http.ResponseWriter, r *http.Request, price int64, serve func(http.ResponseWriter, *http.Request, int64)) {
+	owner, ok := s.storageWriteCaller(w, r)
+	if !ok {
 		return
 	}
-	if price == 0 {
+	s.chargeAdmittedStorage(w, r, owner, price, serve)
+}
+
+// chargeAdmittedStorage settles the price using the caller's admission
+// decision. An empty owner means the operator is served free.
+func (s *Server) chargeAdmittedStorage(w http.ResponseWriter, r *http.Request, owner string, price int64, serve func(http.ResponseWriter, *http.Request, int64)) {
+	if owner == "" || price == 0 {
 		serve(w, r, 0)
 		return
 	}

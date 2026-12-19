@@ -45,9 +45,17 @@ func doctorReportRegisteredHealth(cfg *config.Config, inputs doctor.Inputs) []do
 			continue
 		}
 		var result doctor.Result
-		if json.Unmarshal(encoded, &result) != nil || (result.ID != "overlay.declared_reindex" && result.ID != "overlay.declared_quota" &&
-			!strings.HasPrefix(result.ID, "good_neighbour.") && !strings.HasPrefix(result.ID, "storage.")) {
+		if json.Unmarshal(encoded, &result) != nil {
 			continue
+		}
+		switch result.ID {
+		case "overlay.declared_reindex", "overlay.declared_quota",
+			"x402.discovery", "payment_paths.discovery", "payment_paths.arc_enabled":
+			// Use the daemon's configured payment applicability and live discovery findings.
+		default:
+			if !strings.HasPrefix(result.ID, "good_neighbour.") && !strings.HasPrefix(result.ID, "storage.") {
+				continue
+			}
 		}
 		if result.ID == "overlay.declared_reindex" {
 			observedReindex = true

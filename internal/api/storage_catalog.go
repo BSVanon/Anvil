@@ -1,12 +1,14 @@
 package api
 
+import "github.com/BSVanon/Anvil/internal/config"
+
 // The storage upload and renewal routes are handler-priced: each request pays
 // the file's size times its retention (storage_paid.go), never under the
 // advert floor, which is the price the gate lists for the route (cmd/anvil
 // sets it at startup). /.well-known/x402 lists both on a node that charges
 // for storage, with that floor as the minimum (handlerPricedPaths in
 // x402_catalog.go marks them price_is_minimum). A node with storage off, or
-// priced at 0 (the operator's subsidy), lists neither.
+// limited to the operator or priced at 0 (the operator's subsidy), lists neither.
 
 const storageHandlerPricedNote = "handler-priced: the listed price is the least a request costs (the advert floor); each request is priced from its file size and retention, as POST /quote answers"
 
@@ -15,7 +17,8 @@ const storageHandlerPricedNote = "handler-priced: the listed price is the least 
 // listed (and never at price 0).
 func storagePriced(s *Server) bool {
 	state := s.storageInstalled()
-	return state.active() && !state.drainingState() && state.opts.PricePerGBMonthSats > 0 && s.paymentGate != nil
+	return state.active() && !state.drainingState() && state.opts.PricePerGBMonthSats > 0 &&
+		s.paymentGate != nil && s.storageAllowMode() != config.AllowOperator
 }
 
 func init() {

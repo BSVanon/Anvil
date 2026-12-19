@@ -8,8 +8,8 @@ import (
 	"os"
 	"strconv"
 
+	"github.com/BSVanon/Anvil/internal/config"
 	filestorage "github.com/BSVanon/Anvil/internal/storage"
-	"github.com/bsv-blockchain/go-bsv-middleware/pkg/middleware"
 	sdkstorage "github.com/bsv-blockchain/go-sdk/storage"
 )
 
@@ -45,14 +45,10 @@ func (s *Server) handleStorageRenew(w http.ResponseWriter, r *http.Request) {
 		writeCodedError(w, http.StatusBadRequest, "ERR_MISSING_FIELDS", "Missing uhrpUrl or additionalMinutes.")
 		return
 	}
-	uploader := ""
-	if !s.operatorAuthorized(r) {
-		identity, err := middleware.ShouldGetAuthenticatedIdentity(r.Context())
-		if err != nil || identity == nil {
-			writeCodedError(w, http.StatusUnauthorized, "ERR_BRC31_REQUIRED", "This route requires BRC-31 authentication.")
-			return
-		}
-		uploader = hex.EncodeToString(identity.Compressed())
+	restricted := s.storageAllowMode() != config.AllowOpen
+	uploader, admitted := s.storageWriteCaller(w, r)
+	if !admitted {
+		return
 	}
 	hash, err := sdkstorage.GetHashFromURL(body.UHRPURL)
 	if err != nil {
@@ -101,7 +97,7 @@ func (s *Server) handleStorageRenew(w http.ResponseWriter, r *http.Request) {
 		s.storageInternalError(w, "ERR_INTERNAL_RENEW", "renewal price", err)
 		return
 	}
-	s.chargeStorage(w, r, price, func(w http.ResponseWriter, r *http.Request, amount int64) {
+	serve := func(w http.ResponseWriter, r *http.Request, amount int64) {
 		prev, newExpiry, _, err := state.store.RenewHeldBy(r.Context(), state.advertiser, hold, uploader, additionalMinutes*60)
 		if err != nil {
 			s.storageInternalError(w, "ERR_INTERNAL_RENEW", "renew advertisement", err)
@@ -110,7 +106,12 @@ func (s *Server) handleStorageRenew(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{
 			"status": "success", "prevExpiryTime": prev, "newExpiryTime": newExpiry, "amount": amount,
 		})
-	})
+	}
+	if restricted {
+		s.chargeAdmittedStorage(w, r, uploader, price, serve)
+		return
+	}
+	s.chargeStorage(w, r, price, serve)
 }
 
 // writeRenewRetry answers a retryable 503 with a Retry-After, before any

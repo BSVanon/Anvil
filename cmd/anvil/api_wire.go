@@ -224,6 +224,7 @@ func (rt *nodeRuntime) wireAPI() {
 	srv.SetOHTTP(ohttpGateway, cfg.OHTTP.MaxRequestBytes, cfg.OHTTP.MaxResponseBytes,
 		cfg.OHTTP.MaxInFlight, cfg.OHTTP.SharedLimitFactor)
 	srv.SetStorage(storageStore, storageOptions)
+	srv.SetStorageAccess(cfg.Storage.Allow, cfg.Storage.AllowedIdentities)
 	adminPollDone := make(chan struct{})
 	rt.addCleanup(func() { close(adminPollDone) })
 	go func() {

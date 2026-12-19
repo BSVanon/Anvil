@@ -95,6 +95,10 @@ func printStorageDoctorResults(results []doctor.Result) {
 				skip("storage hash blocklist: not checked")
 			}
 		case "storage.draining":
+			access := ""
+			if mode, ok := result.Fields["allow"].(string); ok {
+				access = ", write access " + mode
+			}
 			files, _ := result.Fields["files"].(float64)
 			reason, _ := result.Fields["reason"].(string)
 			lastExpiry := storageTime(result.Fields["last_expiry"])
@@ -102,17 +106,17 @@ func printStorageDoctorResults(results []doctor.Result) {
 			case result.Status != doctor.StatusOK:
 				skip("storage draining: not checked")
 			case reason == "setting":
-				pass("storage is draining (storage.draining = true): no new files or renewals; %.0f files served until the last expires at %s", files, lastExpiry)
+				pass("storage is draining (storage.draining = true): no new files or renewals; %.0f files served until the last expires at %s%s", files, lastExpiry, access)
 			case reason == "disabled_with_files":
-				pass("storage is draining (storage.enabled = false with files still owed): %.0f files served until the last expires at %s", files, lastExpiry)
+				pass("storage is draining (storage.enabled = false with files still owed): %.0f files served until the last expires at %s%s", files, lastExpiry, access)
 			default:
-				pass("storage is selling (storage.draining = false): %.0f files stored", files)
+				pass("storage is selling (storage.draining = false): %.0f files stored%s", files, access)
 			}
 		case "storage.price_zero":
 			price, _ := result.Fields["price_per_gb_month_sats"].(float64)
 			switch {
 			case result.Status == doctor.StatusOK && price == 0:
-				pass("storage price is 0 sats per GB-month: any authenticated client uploads and renews free and this node pays each advertisement (the operator's subsidy)")
+				pass("storage price is 0 sats per GB-month: admitted callers upload and renew free and this node pays each advertisement (the operator's subsidy)")
 			case result.Status == doctor.StatusOK:
 				pass("storage price is %.0f sats per GB-month, never under the advertisement fee", price)
 			default:

@@ -94,7 +94,19 @@ func (s *directPaymentRecoverySet) begin(txid chainhash.Hash, binding string, pa
 func (s *directPaymentRecoverySet) ready() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.hasCapacityLocked(s.now())
+	if len(s.entries) < s.capacity {
+		return true
+	}
+	// A retry can have adopted an entry before it expired. Discovery must
+	// leave that entry in place so the retry can refresh it on finish.
+	now := s.now()
+	live := 0
+	for _, entry := range s.entries {
+		if now.Sub(entry.at) < s.window {
+			live++
+		}
+	}
+	return live < s.capacity
 }
 
 func (s *directPaymentRecoverySet) hasCapacityLocked(now time.Time) bool {

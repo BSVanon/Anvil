@@ -82,6 +82,8 @@ func countWarning(id string, count int) Result {
 }
 
 func collectPayments(ctx context.Context, inputs Inputs, put func(Result)) {
+	// Configuration determines applicability. Live discovery can still fail
+	// an applicable check when the configured routes cannot issue offers.
 	if !inputs.PaymentsConfigured {
 		if !inputs.BRC121Observed {
 			put(Result{ID: "brc121.offered", Status: StatusSkipped, Code: CodeNotConfigured, Fields: map[string]any{"enabled": false}})

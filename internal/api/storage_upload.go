@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/config"
 	"github.com/BSVanon/Anvil/internal/storage"
 	"github.com/bsv-blockchain/go-bsv-middleware/pkg/middleware"
 	"github.com/bsv-blockchain/go-sdk/wallet"
@@ -105,6 +106,15 @@ func (s *Server) issueStorageUpload(w http.ResponseWriter, r *http.Request, sour
 		s.storageInternalError(w, "ERR_INTERNAL_UPLOAD", "upload public URL", err)
 		return
 	}
+	restricted := source != "admin" && s.storageAllowMode() != config.AllowOpen
+	var owner string
+	if restricted {
+		var admitted bool
+		owner, admitted = s.storageWriteCaller(w, r)
+		if !admitted {
+			return
+		}
+	}
 	// Refuse a file that cannot fit before anything is charged.
 	if err := state.store.CheckFits(fileSize, retention); err != nil {
 		s.writeStorageUploadError(w, err)
@@ -120,9 +130,14 @@ func (s *Server) issueStorageUpload(w http.ResponseWriter, r *http.Request, sour
 		s.storageInternalError(w, "ERR_INTERNAL_UPLOAD", "upload price", err)
 		return
 	}
-	s.chargeStorage(w, r, price, func(w http.ResponseWriter, r *http.Request, amount int64) {
+	serve := func(w http.ResponseWriter, r *http.Request, amount int64) {
 		s.finishStorageUpload(w, r, state, grant, amount)
-	})
+	}
+	if restricted {
+		s.chargeAdmittedStorage(w, r, owner, price, serve)
+		return
+	}
+	s.chargeStorage(w, r, price, serve)
 }
 
 // storageUploadGrant is a validated upload request.

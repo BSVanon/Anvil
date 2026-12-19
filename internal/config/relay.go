@@ -1,15 +1,12 @@
 package config
 
-import (
-	"fmt"
-	"strings"
-)
+import "fmt"
 
 // Relay access modes: who may use POST /relay/q.
 const (
-	RelayAllowOperator = "operator"
-	RelayAllowListed   = "listed"
-	RelayAllowOpen     = "open"
+	RelayAllowOperator = AllowOperator
+	RelayAllowListed   = AllowListed
+	RelayAllowOpen     = AllowOpen
 )
 
 // RelayBodyCeiling is the largest relay body the node accepts, the same
@@ -62,7 +59,7 @@ func defaultRelayConfig() RelayConfig {
 }
 
 func finalizeRelay(c *RelayConfig) error {
-	if err := finalizeRelayAccess(c); err != nil {
+	if err := finalizeIdentityAccess("relay", AllowOperator, &c.Allow, &c.AllowedIdentities); err != nil {
 		return err
 	}
 	checks := []struct {
@@ -84,34 +81,5 @@ func finalizeRelay(c *RelayConfig) error {
 			return fmt.Errorf("relay.%s must be from %d through %d, got %d", check.key, check.min, check.max, check.value)
 		}
 	}
-	return nil
-}
-
-// finalizeRelayAccess validates relay.allow and normalizes
-// relay.allowed_identities: lowercase, trimmed, deduplicated, first-seen order.
-func finalizeRelayAccess(c *RelayConfig) error {
-	c.Allow = strings.ToLower(strings.TrimSpace(c.Allow))
-	if c.Allow == "" {
-		c.Allow = RelayAllowOperator
-	}
-	switch c.Allow {
-	case RelayAllowOperator, RelayAllowListed, RelayAllowOpen:
-	default:
-		return fmt.Errorf("relay.allow must be %q, %q or %q, got %q", RelayAllowOperator, RelayAllowListed, RelayAllowOpen, c.Allow)
-	}
-	seen := make(map[string]struct{}, len(c.AllowedIdentities))
-	var ids []string
-	for _, raw := range c.AllowedIdentities {
-		id := strings.ToLower(strings.TrimSpace(raw))
-		if !isCompressedPubKeyHex(id) {
-			return fmt.Errorf("relay.allowed_identities: entry is not a valid compressed public key in hex")
-		}
-		if _, dup := seen[id]; dup {
-			continue
-		}
-		seen[id] = struct{}{}
-		ids = append(ids, id)
-	}
-	c.AllowedIdentities = ids
 	return nil
 }
