@@ -21,6 +21,8 @@ var (
 // Durable envelopes are persisted to LevelDB. Ephemeral envelopes
 // are held in memory with TTL-based expiration.
 type Store struct {
+	sidecarEvents atomic.Pointer[sidecarHook]
+
 	db                      *leveldb.DB
 	ephemeral               map[string]*Envelope // key → envelope
 	ephemeralOrigins        map[string]Origin
@@ -169,7 +171,14 @@ func (s *Store) storeEphemeral(env *Envelope, origin Origin) error {
 	if err := s.pinEphemeralLocked(env); err != nil {
 		return err // not stored, so not published
 	}
+	var prior *Envelope
+	if s.sidecarWatching() {
+		prior = s.ephemeral[env.Key()]
+	}
 	s.putEphemeralLocked(env, origin)
+	if s.sidecarWatching() {
+		s.recordStoredEnvelope(env, prior)
+	}
 	return nil
 }
 

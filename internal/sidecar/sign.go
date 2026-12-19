@@ -49,7 +49,11 @@ func (f Fields) canonical() string {
 }
 
 func (f Fields) singleLine() bool {
-	for _, field := range []string{f.Method, f.Path, f.RawQuery, f.IdentityKey, f.Txid, f.RequestID} {
+	return singleLine(f.Method, f.Path, f.RawQuery, f.IdentityKey, f.Txid, f.RequestID)
+}
+
+func singleLine(fields ...string) bool {
+	for _, field := range fields {
 		if strings.ContainsAny(field, "\r\n") {
 			return false
 		}

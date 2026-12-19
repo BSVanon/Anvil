@@ -247,6 +247,7 @@ func (pg *PaymentGate) serveBRC121(w http.ResponseWriter, r *http.Request, next 
 		return
 	}
 	b.counts.add(&b.counts.accepted)
+	pg.sidecarEvents.Load().RecordPayment(r, receipt.Satoshis, receipt.TxID)
 	receiptJSON, _ := json.Marshal(receipt)
 	w.Header().Set(HeaderX402Receipt, base64Url(receiptJSON))
 	// Paid, never authenticated (withPayment, paid_outputs_context.go).

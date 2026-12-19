@@ -14,7 +14,8 @@ const maxSidecarFileBytes = 64 << 10
 var errSecrets = errors.New("sidecar secrets unavailable")
 
 type Secrets struct {
-	path string
+	path     string
+	snapshot secretSnapshot
 }
 
 func NewSecrets(dataDir string) *Secrets {

@@ -36,6 +36,7 @@ type Registry struct {
 	secrets   *Secrets
 	client    *http.Client
 	transport *http.Transport
+	control   *Control
 
 	mu       sync.RWMutex
 	services map[string]*service
@@ -186,6 +187,7 @@ func (r *Registry) Get(name string) (Entry, bool) {
 
 func cloneEntry(entry Entry) Entry {
 	entry.Methods = slices.Clone(entry.Methods)
+	entry.Events = slices.Clone(entry.Events)
 	return entry
 }
 
@@ -322,6 +324,10 @@ func (r *Registry) replace(entries []Entry) {
 		}
 	}
 	r.services = next
+	if r.control != nil {
+		r.secrets.refresh()
+		r.control.reload(entries)
+	}
 }
 
 // Run watches for registry edits and starts probes only for configured
@@ -349,6 +355,10 @@ func (r *Registry) Run(ctx context.Context) {
 			return
 		case <-ticker.C:
 			_ = r.load(ctx, false)
+			if r.control != nil {
+				r.secrets.refreshIfChanged()
+				r.control.retryListener()
+			}
 		}
 	}
 }

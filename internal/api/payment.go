@@ -6,8 +6,10 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/sidecar"
 	"github.com/BSVanon/Anvil/internal/txrelay"
 	anvilwallet "github.com/BSVanon/Anvil/internal/wallet"
 	"github.com/bsv-blockchain/go-sdk/wallet"
@@ -55,6 +57,8 @@ type X402Receipt struct {
 // It is topic-aware: when a request targets a topic with monetization
 // metadata, the challenge and verification adapt to the declared model.
 type PaymentGate struct {
+	sidecarEvents atomic.Pointer[sidecar.Journal]
+
 	priceSats        int
 	payeeScriptHex   string
 	arcClient        *txrelay.ARCClient // for mempool acceptance verification
@@ -308,6 +312,7 @@ func (pg *PaymentGate) Middleware(next http.HandlerFunc) http.HandlerFunc {
 			receiptJSON, _ := json.Marshal(receipt)
 			w.Header().Set(HeaderX402Receipt, base64Url(receiptJSON))
 			countPayment(r, receipt)
+			pg.sidecarEvents.Load().RecordPayment(r, receipt.Satoshis, receipt.TxID)
 			// Paid, never authenticated (withPayment, paid_outputs_context.go).
 			next(w, r.WithContext(pg.withPayment(r.Context(), receipt)))
 			return
@@ -329,4 +334,8 @@ func (pg *PaymentGate) Middleware(next http.HandlerFunc) http.HandlerFunc {
 		//      loses the free tip path and is routed into this gate.
 		pg.issueDirectPaymentOffer(w, r, payees, codeProofPaymentUnavailable, "proof payments aren't offered by this node")
 	}
+}
+
+func (s *PaymentGate) SetSidecarEvents(events *sidecar.Journal) {
+	s.sidecarEvents.Store(events)
 }

@@ -13,13 +13,20 @@ import (
 // via RecoverFile before retrying. This prevents crash-loops after
 // unclean shutdowns or kernel reboots.
 func OpenWithRecover(path string, o *opt.Options) (*leveldb.DB, error) {
+	db, _, err := OpenWithRecoveryStatus(path, o)
+	return db, err
+}
+
+// OpenWithRecoveryStatus also reports whether recovery succeeded, for callers
+// that need to detect potential data loss.
+func OpenWithRecoveryStatus(path string, o *opt.Options) (*leveldb.DB, bool, error) {
 	db, err := leveldb.OpenFile(path, o)
 	if err == nil {
-		return db, nil
+		return db, false, nil
 	}
 
 	if _, ok := err.(*errors.ErrCorrupted); !ok {
-		return nil, err
+		return nil, false, err
 	}
 
 	slog.Warn("leveldb corrupted, attempting recovery", "path", path, "error", err)
@@ -27,9 +34,9 @@ func OpenWithRecover(path string, o *opt.Options) (*leveldb.DB, error) {
 	db, err = leveldb.RecoverFile(path, o)
 	if err != nil {
 		slog.Error("leveldb recovery failed", "path", path, "error", err)
-		return nil, err
+		return nil, false, err
 	}
 
 	slog.Info("leveldb recovered successfully", "path", path)
-	return db, nil
+	return db, true, nil
 }

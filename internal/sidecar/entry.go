@@ -35,6 +35,9 @@ type Entry struct {
 	Advertise        bool     `json:"advertise"`
 	Description      string   `json:"description"`
 
+	// Control listener event grants. An omitted grant is empty.
+	Events []string `json:"events,omitempty"`
+
 	revision uint64
 }
 
@@ -120,6 +123,19 @@ func (e Entry) validate() error {
 	if !utf8.ValidString(e.Description) || utf8.RuneCountInString(e.Description) > 140 ||
 		strings.ContainsFunc(e.Description, func(r rune) bool { return !unicode.IsPrint(r) }) {
 		return errors.New("invalid sidecar description")
+	}
+	return e.validateEvents()
+}
+
+// validateEvents validates the side-car control event grants.
+func (e Entry) validateEvents() error {
+	var seen [familyCount]bool
+	for _, name := range e.Events {
+		family, ok := parseFamily(name)
+		if !ok || seen[family] {
+			return errors.New("invalid or duplicate sidecar event family")
+		}
+		seen[family] = true
 	}
 	return nil
 }

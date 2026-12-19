@@ -98,6 +98,9 @@ func (s *Store) insertAndNotifyChecked(record *StoredMessage, checkAck bool) (bo
 }
 
 func (s *Store) enqueueNotificationLocked(record *StoredMessage) {
+	if notify := s.sidecarEvents.Load(); notify != nil {
+		(*notify)(record.Recipient, record.MessageID)
+	}
 	if s.closed || s.notifier == nil {
 		return
 	}

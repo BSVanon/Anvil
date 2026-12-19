@@ -374,6 +374,7 @@ func (pg *PaymentGate) serveBRC105(w http.ResponseWriter, r *http.Request, next 
 	w.Header().Set(headerBRC105Paid, strconv.Itoa(paidInt))
 	receipt := brc105Receipt(txid.String(), paidInt, parsed.Tx)
 	countBRC105Payment(paidInt)
+	pg.sidecarEvents.Load().RecordPayment(r, paidInt, receipt.TxID)
 	next(w, r.WithContext(pg.withPayment(r.Context(), receipt)))
 }
 

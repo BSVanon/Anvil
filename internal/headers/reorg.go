@@ -202,5 +202,9 @@ func (s *Store) ReorgTo(headers []*wire.BlockHeader) (adopted bool, forkHeight u
 	rc.committed = true
 	s.reorgFeed.publish(ReorgNotice{ForkHeight: forkHeight, NewTip: newTip, OrphanedHashes: orphaned})
 	s.tipFeed.publish(newTip)
+	if events := s.sidecarEvents.Load(); events != nil {
+		events.reorg(newTip, &prevHash, len(orphaned))
+		events.tip(newTip, &prevHash)
+	}
 	return true, forkHeight, nil
 }

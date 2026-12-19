@@ -6,6 +6,7 @@ import (
 	"log"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/envelope"
@@ -93,6 +94,8 @@ type Options struct {
 }
 
 type Store struct {
+	sidecarEvents atomic.Pointer[func(recipient, messageID string)]
+
 	db   *leveldb.DB
 	opts Options
 
@@ -380,4 +383,8 @@ func parseCompressedKey(value string) (*ec.PublicKey, error) {
 		return nil, ErrInvalidRecipient
 	}
 	return ec.PublicKeyFromBytes(b)
+}
+
+func (s *Store) SetSidecarEvents(record func(recipient, messageID string)) {
+	s.sidecarEvents.Store(&record)
 }

@@ -28,7 +28,23 @@ func TestWireSidecarsStartsForwardingAfterOperatorCreatesRegistry(t *testing.T) 
 		io.WriteString(w, "sidecar response")
 	}))
 	t.Cleanup(upstream.Close)
+	public := func(path string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(w, httptest.NewRequest("GET", path, nil))
+		return w
+	}
+	paths := []string{"/sidecar/v1/events", "/svc/x/resource", "/"}
+	before := make([]*httptest.ResponseRecorder, len(paths))
+	for i, path := range paths {
+		before[i] = public(path)
+	}
 	rt.wireSidecars(srv)
+	for i, path := range paths {
+		after := public(path)
+		require.Equal(t, before[i].Code, after.Code, path)
+		require.Equal(t, before[i].Header(), after.Header(), path)
+		require.Equal(t, before[i].Body.String(), after.Body.String(), path)
+	}
 	t.Cleanup(rt.close)
 
 	handler := srv.Handler()

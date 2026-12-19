@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"math/big"
 	"sync"
+	"sync/atomic"
 
 	"github.com/BSVanon/Anvil/internal/store"
 	sdkchainhash "github.com/bsv-blockchain/go-sdk/chainhash"
@@ -46,6 +47,8 @@ var (
 // Store is a LevelDB-backed block header store that implements the go-sdk
 // ChainTracker interface for sovereign SPV verification.
 type Store struct {
+	sidecarEvents atomic.Pointer[chainEventHooks]
+
 	db      *leveldb.DB
 	mu      sync.RWMutex
 	tip     uint32
@@ -236,6 +239,9 @@ func (s *Store) AddHeaders(startHeight uint32, headers []*wire.BlockHeader) erro
 	s.work = newWork
 	rc.committed = true
 	s.tipFeed.publish(newTip)
+	if events := s.sidecarEvents.Load(); events != nil {
+		events.tip(newTip, tipHash)
+	}
 	return nil
 }
 
@@ -357,4 +363,13 @@ func heightToKey(prefix []byte, height uint32) []byte {
 	copy(key, prefix)
 	binary.BigEndian.PutUint32(key[len(prefix):], height)
 	return key
+}
+
+type chainEventHooks struct {
+	tip   func(uint32, fmt.Stringer)
+	reorg func(uint32, fmt.Stringer, int)
+}
+
+func (s *Store) SetSidecarEvents(tip func(uint32, fmt.Stringer), reorg func(uint32, fmt.Stringer, int)) {
+	s.sidecarEvents.Store(&chainEventHooks{tip: tip, reorg: reorg})
 }

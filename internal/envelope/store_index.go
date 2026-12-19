@@ -251,6 +251,9 @@ func (s *Store) writeDurableLocked(env *Envelope, data []byte, origin Origin) er
 	}
 	s.replaceDurableSummary(old, env)
 	s.replaceDurableGossipSummary(old, oldOrigin, env, effectiveOrigin)
+	if s.sidecarWatching() {
+		s.recordStoredEnvelope(env, old)
+	}
 	return nil
 }
 

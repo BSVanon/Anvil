@@ -14,6 +14,12 @@ func (s *Server) SetSidecars(registry *sidecar.Registry) {
 	s.sidecars = registry
 }
 
+func (s *Server) SetSidecarPaymentEvents(events *sidecar.Journal) {
+	if s.paymentGate != nil {
+		s.paymentGate.SetSidecarEvents(events)
+	}
+}
+
 // Only claim configured names, leaving unknown paths (including OPTIONS)
 // to the existing mux and its preflight handling.
 func (s *Server) serveSidecar(w http.ResponseWriter, r *http.Request) bool {

@@ -75,6 +75,10 @@ func withSidecarLock(ctx context.Context, path string, create bool, fn func(lock
 }
 
 func readJSON(path string, v any, secret bool) (fileStamp, error) {
+	return readSidecarJSON(path, v, true, secret)
+}
+
+func readSidecarJSON(path string, v any, private, secret bool) (fileStamp, error) {
 	file, err := os.OpenFile(path, os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
 	if errors.Is(err, os.ErrNotExist) {
 		return fileStamp{}, nil
@@ -92,7 +96,7 @@ func readJSON(path string, v any, secret bool) (fileStamp, error) {
 		modified: info.ModTime(), size: info.Size(), mode: info.Mode(),
 		inode: uint64(stat.Ino), device: uint64(stat.Dev),
 	}
-	if info.Mode() != 0600 || info.Size() > maxSidecarFileBytes ||
+	if !info.Mode().IsRegular() || (private && info.Mode() != 0600) || info.Size() > maxSidecarFileBytes ||
 		(secret && stat.Uid != uint32(os.Getuid())) {
 		return stamp, errSidecarFile
 	}

@@ -48,6 +48,8 @@ type WatchHit struct {
 
 // Watcher holds a set of watched addresses and matches incoming transactions.
 type Watcher struct {
+	sidecarEvents atomic.Pointer[func(address, txid, spentBy string)]
+
 	mu      sync.RWMutex
 	watches map[[20]byte]string // hash160 → original address string
 
@@ -203,6 +205,9 @@ func (w *Watcher) History(address string, limit int) []WatchHit {
 
 // notify fans out a hit to relevant subscribers. Non-blocking.
 func (w *Watcher) notify(hit WatchHit) {
+	if record := w.sidecarEvents.Load(); record != nil {
+		(*record)(hit.Address, hit.TxID, hit.SpentBy)
+	}
 	w.subMu.RLock()
 	defer w.subMu.RUnlock()
 
@@ -379,4 +384,8 @@ func extractP2PKHHash160(pkScript []byte) []byte {
 		return pkScript[3:23]
 	}
 	return nil
+}
+
+func (s *Watcher) SetSidecarEvents(record func(address, txid, spentBy string)) {
+	s.sidecarEvents.Store(&record)
 }

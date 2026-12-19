@@ -194,6 +194,7 @@ func (pg *PaymentGate) serveChannel(w http.ResponseWriter, r *http.Request, next
 	w.Header().Set(headerChannelBalance, strconv.FormatUint(record.DepositValue-record.Fee-record.LastAmount, 10))
 	counters.Paid.Inc()
 	counters.Earn("channel", debit)
+	pg.sidecarEvents.Load().RecordPayment(r, int(debit), record.DepositTxID)
 	receipt := &X402Receipt{Satoshis: int(debit), Timestamp: time.Now().Unix(), nodeCoverage: debit}
 	if script, err := hex.DecodeString(payees[0].LockingScriptHex); err == nil {
 		receipt.outputs = map[string]uint64{string(script): debit}

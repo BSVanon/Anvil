@@ -139,6 +139,9 @@ func (s *Storage) InsertOutputs(
 	}
 	if len(newVouts) > 0 {
 		s.notifyTopicSize(topic)
+		if record := s.sidecarEvents.Load(); record != nil {
+			(*record)(topic, txid, newVouts)
+		}
 	}
 	if protected && len(newVouts) > 0 {
 		s.noteProtectedTopic(topic)
