@@ -1003,7 +1003,7 @@ A node's `[content] serve` setting can narrow what every `/content` form serves
 transaction-folder transaction or an outpoint in the content scope of
 `content.allow_origins` or `content.track_origins`. A scoped node also adds a
 valid `api.explorer_origin` to that scope. A refused request gets the route's own
-not-found answer: `404` "parse inscription: no inscription found in output N"
+not-found answer: `404` "content not found"
 for the plain form, `404` "origin not tracked by this node" for the sequence
 forms. `/status` and `/stats` then carry a `content` field. See
 [Which Content the API Serves](operator/content-serving.md).

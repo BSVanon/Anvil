@@ -171,7 +171,7 @@ func TestContentDirectoryRealNotFoundResponses(t *testing.T) {
 		t.Fatal("API directory cache retained a non-map verdict")
 	}
 	noInscription := f.get("/content/" + f.noInscription + "/x")
-	if noInscription.Code != http.StatusNotFound || noInscription.Body.String() != "parse inscription: no inscription found in output 0\n" ||
+	if noInscription.Code != http.StatusNotFound || noInscription.Body.String() != "content not found\n" ||
 		noInscription.Header().Get("Cache-Control") != "" {
 		t.Fatalf("no-inscription map = %d %v %q", noInscription.Code, noInscription.Header(), noInscription.Body.String())
 	}

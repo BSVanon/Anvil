@@ -189,14 +189,14 @@ func TestContentDirectoryHeadersConditionalCacheAndGate(t *testing.T) {
 	}
 
 	t.Run("scoped refuses out-of-scope entry", func(t *testing.T) {
-		f.graph.refused[f.exact] = "parse inscription: no inscription found in output 0"
+		f.graph.refused[f.exact] = "content not found"
 		refused := requestDirectory(f.handler, base+"/exact", nil)
-		if refused.Code != http.StatusNotFound || refused.Body.String() != "parse inscription: no inscription found in output 0\n" || refused.Header().Get(siteMapHeader) != "" {
+		if refused.Code != http.StatusNotFound || refused.Body.String() != "content not found\n" || refused.Header().Get(siteMapHeader) != "" {
 			t.Fatalf("refused entry = %d %v %q", refused.Code, refused.Header(), refused.Body.String())
 		}
 	})
 	t.Run("off refuses map", func(t *testing.T) {
-		f.graph.refused[f.mapOut] = "parse inscription: no inscription found in output 0"
+		f.graph.refused[f.mapOut] = "content not found"
 		refusedMap := requestDirectory(f.handler, base+"/", nil)
 		if refusedMap.Code != http.StatusNotFound || refusedMap.Header().Get(siteMapHeader) != "" {
 			t.Fatalf("refused map = %d %v %q", refusedMap.Code, refusedMap.Header(), refusedMap.Body.String())

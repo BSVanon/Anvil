@@ -116,7 +116,7 @@ func (s *Server) serveVersion(w http.ResponseWriter, r *http.Request, rawLocator
 			slog.Debug("content version inscription not found", "error", err)
 		}
 		if status == http.StatusNotFound {
-			writeContentNotFound(w, status, vout)
+			writeContentNotFound(w, status)
 		} else {
 			http.Error(w, publicerr.Message(err, fallback), status)
 		}

@@ -22,17 +22,13 @@ import (
 	"github.com/BSVanon/Anvil/internal/txsource"
 )
 
-func notFoundBody(vout int) string {
-	return fmt.Sprintf("parse inscription: no inscription found in output %d", vout)
-}
+// contentNotFoundBody is the one public body of every /content not-found
+// answer. A real miss and a request refused by content scope share it, so it
+// names neither the parse step nor the output that failed.
+const contentNotFoundBody = "content not found"
 
-func writeContentNotFound(w http.ResponseWriter, status int, vout string) {
-	n, err := strconv.Atoi(vout)
-	if err != nil {
-		http.Error(w, "parse inscription: invalid vout", status)
-		return
-	}
-	http.Error(w, notFoundBody(n), status)
+func writeContentNotFound(w http.ResponseWriter, status int) {
+	http.Error(w, contentNotFoundBody, status)
 }
 
 // inscription holds parsed inscription data.
@@ -217,7 +213,7 @@ func (s *Server) serveContent(w http.ResponseWriter, r *http.Request, directoryR
 	insc, err := parseInscription(rawHex, vout)
 	if err != nil {
 		slog.Debug("content inscription parse failed", "error", err)
-		writeContentNotFound(w, http.StatusNotFound, vout)
+		writeContentNotFound(w, http.StatusNotFound)
 		return
 	}
 
@@ -281,8 +277,8 @@ func parseInscription(rawTxHex string, voutStr string) (*inscription, error) {
 }
 
 // errNoInscription is parseInscription's error for an output holding no
-// inscription. A refusal by the serving switch (serve_gate.go) answers with
-// it too, so the two can never drift apart.
+// inscription. It is log detail only: the public answer for this miss, and
+// for a refusal by the serving switch (serve_gate.go), is contentNotFoundBody.
 func errNoInscription(vout string) error {
 	return fmt.Errorf("no inscription found in output %s", vout)
 }

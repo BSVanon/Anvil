@@ -168,8 +168,8 @@ version through `?seq=-1`, list its origin in `track_origins`.
 The same answer the route gives for content it cannot find, with nothing to mark it as
 refused:
 
-- the plain form gets `404` with the body `parse inscription: no inscription found in
-  output N` — the answer for an output that holds no inscription;
+- the plain form gets `404` with the body `content not found` — the same body a real miss
+  gets, such as an output that holds no inscription;
 - the sequence forms get `404` with the body `origin not tracked by this node` — the answer
   for an origin this node does not track.
 
@@ -177,6 +177,10 @@ A request that is not an outpoint at all (not 64 hex characters, or an output nu
 is not a plain decimal) gets `400 invalid txid` for the plain form, `400 invalid origin` for
 the sequence forms. This is a malformed request, not a policy refusal, so unlike the two
 `404`s above it is never counted in `/status` or `/stats` (below).
+
+Because a refused request and a real miss look the same to the caller on purpose, a
+`content not found` does not tell you which one it was. To see refusals, read `/status`
+`content.refused`, run `anvil doctor`, or call `GET /admin/sites/<entry>/scope`.
 
 ## How requests stay cheap
 

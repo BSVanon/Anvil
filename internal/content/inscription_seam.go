@@ -12,7 +12,10 @@ type inscriptionNotFoundError struct {
 	vout int
 }
 
-func (e *inscriptionNotFoundError) Error() string { return notFoundBody(e.vout) }
+// Error is operator-log detail only; the public body is contentNotFoundBody.
+func (e *inscriptionNotFoundError) Error() string {
+	return fmt.Sprintf("no inscription found in output %d", e.vout)
+}
 
 // NotFoundMessage identifies a permanent content miss and returns the exact
 // body the ordinary /content route uses for it.
@@ -21,7 +24,7 @@ func NotFoundMessage(err error) (string, bool) {
 	if !errors.As(err, &target) {
 		return "", false
 	}
-	return notFoundBody(target.vout), true
+	return contentNotFoundBody, true
 }
 
 // ImmutableCacheControl is the Cache-Control value ServeContent sends for

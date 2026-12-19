@@ -161,7 +161,7 @@ func (p *servePolicy) gatePlain(w http.ResponseWriter, txid, vout string) (strin
 	normTxid, normVout, _ := strings.Cut(outpoint, "_")
 	if !p.allows(outpoint) {
 		p.refused.Add(1)
-		writeContentNotFound(w, http.StatusNotFound, normVout)
+		writeContentNotFound(w, http.StatusNotFound)
 		return "", "", false
 	}
 	return normTxid, normVout, true

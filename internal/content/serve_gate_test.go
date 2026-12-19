@@ -93,7 +93,7 @@ func gateTxs(t *testing.T) (a, plain, c []byte) {
 }
 
 func notInscribed(vout string) string {
-	return "parse inscription: no inscription found in output " + vout + "\n"
+	return "content not found\n"
 }
 
 var notTracked = ErrNotTracked.Error() + "\n"

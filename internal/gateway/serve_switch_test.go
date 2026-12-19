@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -56,7 +57,7 @@ func TestServeSwitchLeavesSiteHostsAlone(t *testing.T) {
 		for _, op := range []string{siteOp, fileOp} {
 			rec := httptest.NewRecorder()
 			api.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/content/"+op, nil))
-			if rec.Code != http.StatusNotFound || rec.Body.String() != "parse inscription: no inscription found in output 0\n" {
+			if rec.Code != http.StatusNotFound || rec.Body.String() != "content not found\n" {
 				t.Fatalf("%s: API /content/%s: %d %q", mode, op, rec.Code, rec.Body.String())
 			}
 		}
@@ -69,5 +70,29 @@ func TestServeSwitchLeavesSiteHostsAlone(t *testing.T) {
 	}
 	if got := cs.ServeStatus()["refused"]; got != int64(2) {
 		t.Fatalf("refused %v, want 2 for the scoped round", got)
+	}
+}
+
+// On a site host, an outpoint outside the site's scope answers the same
+// whether its transaction exists or not: same status, headers and body.
+func TestSiteHostOutOfScopeMatchesMissing(t *testing.T) {
+	w := ordtracktest.NewWallet(t)
+	other := w.Fund(ordtracktest.Out{Sats: 1, Script: w.Inscription("text/plain", []byte("other"))})
+	site := w.Fund(ordtracktest.Out{Sats: 1, Script: w.Inscription("text/html", []byte("<html>plain</html>"))})
+	siteOp := site.TxID().String() + "_0"
+	none := httptest.NewServer(http.NotFoundHandler())
+	t.Cleanup(none.Close)
+	cs := content.NewServer(none.URL, newRawTxs(other, site), nil, nil)
+	p, _, _ := newTestPolicy(t, "domain site.example.org\n", &fakeTXTLookup{records: []string{"ordfs=" + siteOp}})
+	sh := NewSiteHandler(SiteHandlerConfig{Policy: p, Content: cs, ContentScope: "site", RootMaxAge: 30 * time.Second})
+
+	real := getSite(sh, "/content/"+other.TxID().String()+"_0")
+	missing := getSite(sh, "/content/"+strings.Repeat("ab", 32)+"_0")
+	if real.Code != http.StatusNotFound || real.Body.String() != "404 page not found\n" {
+		t.Fatalf("out-of-scope = %d %q", real.Code, real.Body.String())
+	}
+	if real.Code != missing.Code || real.Body.String() != missing.Body.String() || !reflect.DeepEqual(real.Header(), missing.Header()) {
+		t.Fatalf("out-of-scope %d %v %q differs from missing %d %v %q",
+			real.Code, real.Header(), real.Body.String(), missing.Code, missing.Header(), missing.Body.String())
 	}
 }
