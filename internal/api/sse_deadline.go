@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"time"
@@ -31,10 +32,35 @@ var sseWriteDeadline = 10 * time.Second
 func writeSSE(w http.ResponseWriter, data string) error {
 	rc := http.NewResponseController(w)
 	_ = rc.SetWriteDeadline(time.Now().Add(sseWriteDeadline))
+	return flushSSE(rc, w, data)
+}
+
+func flushSSE(rc *http.ResponseController, w http.ResponseWriter, data string) error {
 	if data != "" {
 		if _, err := io.WriteString(w, data); err != nil {
 			return err
 		}
 	}
 	return rc.Flush()
+}
+
+// Abort an in-progress socket write when a scoped grant is retired. Register
+// after setting the normal deadline so the cancellation deadline wins.
+func writeScopedSSE(ctx context.Context, w http.ResponseWriter, data string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	rc := http.NewResponseController(w)
+	_ = rc.SetWriteDeadline(time.Now().Add(sseWriteDeadline))
+	done := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() {
+		_ = rc.SetWriteDeadline(time.Now())
+		close(done)
+	})
+	defer func() {
+		if !stop() {
+			<-done
+		}
+	}()
+	return flushSSE(rc, w, data)
 }

@@ -78,6 +78,7 @@ type lastGoodEntry struct {
 // ResolverConfig configures NewResolver. Zero values use the default
 // defaults.
 type ResolverConfig struct {
+	Lookup        txtLookuper   // nil uses netguard's system resolver
 	PositiveTTL   time.Duration // default 5m
 	NegativeTTL   time.Duration // default 1m — also the resolver-error retry interval; see Lookup
 	StaleGrace    time.Duration // default 24h
@@ -112,6 +113,9 @@ type Resolver struct {
 
 // NewResolver builds a Resolver using the system DNS resolver.
 func NewResolver(cfg ResolverConfig) *Resolver {
+	if cfg.Lookup == nil {
+		cfg.Lookup = netguard.SystemResolver{}
+	}
 	if cfg.PositiveTTL <= 0 {
 		cfg.PositiveTTL = 5 * time.Minute
 	}
@@ -137,7 +141,7 @@ func NewResolver(cfg ResolverConfig) *Resolver {
 		cfg.RateBurst = floodGuardBurst
 	}
 	return &Resolver{
-		lookup:        netguard.SystemResolver{},
+		lookup:        cfg.Lookup,
 		positiveTTL:   cfg.PositiveTTL,
 		negativeTTL:   cfg.NegativeTTL,
 		staleGrace:    cfg.StaleGrace,

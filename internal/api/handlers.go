@@ -16,13 +16,15 @@ import (
 
 // --- Data Envelope Endpoints ---
 
+const maxPostDataBody = 1 << 20
+
 func (s *Server) handlePostData(w http.ResponseWriter, r *http.Request) {
 	if s.envelopeStore == nil {
 		writeError(w, http.StatusServiceUnavailable, "envelope store not configured")
 		return
 	}
 
-	body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	body, err := io.ReadAll(io.LimitReader(r.Body, maxPostDataBody))
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "failed to read body")
 		return
@@ -371,7 +373,7 @@ func (s *Server) handleOverlayDeregister(w http.ResponseWriter, r *http.Request)
 // --- Request/Response helpers ---
 
 func readBEEF(r *http.Request) ([]byte, error) {
-	body, err := io.ReadAll(io.LimitReader(r.Body, 10<<20))
+	body, err := io.ReadAll(io.LimitReader(r.Body, maxBroadcastBody))
 	if err != nil {
 		return nil, fmt.Errorf("failed to read body")
 	}

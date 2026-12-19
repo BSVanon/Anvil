@@ -38,6 +38,9 @@ type Entry struct {
 	// Control listener event grants. An omitted grant is empty.
 	Events []string `json:"events,omitempty"`
 
+	// Control listener call grants. An omitted grant is empty.
+	Scopes []string `json:"scopes,omitempty"`
+
 	// Pricing fields: see validatePricing, below.
 	Pricing      string `json:"pricing"`
 	MaxPriceSats int64  `json:"max_price_sats"`
@@ -148,7 +151,10 @@ func (e Entry) validate() error {
 	if err := e.validateEvents(); err != nil {
 		return err
 	}
-	return e.validatePricing()
+	if err := e.validatePricing(); err != nil {
+		return err
+	}
+	return e.validateScopes()
 }
 
 // validateEvents validates the side-car control event grants.
@@ -160,6 +166,31 @@ func (e Entry) validateEvents() error {
 			return errors.New("invalid or duplicate sidecar event family")
 		}
 		seen[family] = true
+	}
+	return nil
+}
+
+const (
+	ScopePublish       = "publish"
+	ScopeOverlaySubmit = "overlay_submit"
+	ScopeBroadcast     = "broadcast"
+	ScopePrivateRead   = "private_read"
+	ScopeAdminRead     = "admin_read"
+	ScopeAdminWrite    = "admin_write"
+)
+
+func (e Entry) validateScopes() error {
+	seen := make(map[string]bool)
+	for _, scope := range e.Scopes {
+		switch scope {
+		case ScopePublish, ScopeOverlaySubmit, ScopeBroadcast, ScopePrivateRead, ScopeAdminRead, ScopeAdminWrite:
+		default:
+			return errors.New("invalid sidecar scope")
+		}
+		if seen[scope] {
+			return errors.New("duplicate sidecar scope")
+		}
+		seen[scope] = true
 	}
 	return nil
 }

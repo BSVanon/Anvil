@@ -95,6 +95,12 @@ func (s *Server) handleSubscribe(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Access-Control-Allow-Origin", "*")
 	w.WriteHeader(http.StatusOK)
 
+	write := func(data string) error { return writeSSE(w, data) }
+	scoped := hasScopedCall(r)
+	if scoped {
+		write = func(data string) error { return writeScopedSSE(r.Context(), w, data) }
+	}
+
 	// If reconnecting with Last-Event-ID, warn about potential gap. Always
 	// flush at least once (reconnectMsg == "" when there's nothing to warn
 	// about) under a fresh write deadline (sse_deadline.go) — a stalled
@@ -103,7 +109,7 @@ func (s *Server) handleSubscribe(w http.ResponseWriter, r *http.Request) {
 	if lastID := r.Header.Get("Last-Event-ID"); lastID != "" {
 		reconnectMsg = fmt.Sprintf(": reconnected after id %s — events between disconnect and reconnect may be lost; use GET /data?since=TIMESTAMP to backfill\n\n", lastID)
 	}
-	if err := writeSSE(w, reconnectMsg); err != nil {
+	if err := write(reconnectMsg); err != nil {
 		return
 	}
 
@@ -123,6 +129,9 @@ func (s *Server) handleSubscribe(w http.ResponseWriter, r *http.Request) {
 		case <-ctx.Done():
 			return
 		case env := <-ch:
+			if scoped && scopedCallScope(r) == "" {
+				return
+			}
 			if !s.envelopeVisibleToSubscriber(env, authed) {
 				continue
 			}
@@ -137,7 +146,7 @@ func (s *Server) handleSubscribe(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			id := s.sseHub.nextID()
-			if err := writeSSE(w, fmt.Sprintf("id: %d\ndata: %s\n\n", id, data)); err != nil {
+			if err := write(fmt.Sprintf("id: %d\ndata: %s\n\n", id, data)); err != nil {
 				return
 			}
 		}

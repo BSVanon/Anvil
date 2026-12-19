@@ -26,17 +26,23 @@ const gatewayReloadInterval = 5 * time.Second
 // (wireContentServe): gatewayHandler's, with that tracker, the content
 // index and the mesh manager in deps.
 func wireGateway(cfg *config.Config, srv *api.Server, logger *slog.Logger, deps trackingDeps, runtimes ...*nodeRuntime) http.Handler {
+	handler, start := prepareGateway(cfg, srv, logger, deps, runtimes...)
+	start()
+	return handler
+}
+
+func prepareGateway(cfg *config.Config, srv *api.Server, logger *slog.Logger, deps trackingDeps, runtimes ...*nodeRuntime) (http.Handler, func()) {
 	tracker := wireTracking(cfg, srv, logger, deps)
 	index := wireContentServe(context.Background(), cfg, srv, logger, tracker)
 	ctx := context.Background()
 	if len(runtimes) == 0 {
-		return gatewayHandlerRegistered(ctx, cfg, srv, logger, tracker, index, deps.gossip, nil)
+		return prepareGatewayHandler(ctx, cfg, srv, logger, tracker, index, deps.gossip, nil)
 	}
 	rt := runtimes[0]
 	if cfg.Gateway.Enabled && cfg.Gateway.IPTLS == "acme" {
 		ctx, rt.cancelGateway = context.WithCancel(ctx)
 	}
-	return gatewayHandlerRegistered(ctx, cfg, srv, logger, tracker, index, deps.gossip, rt.registerHTTPServer,
+	return prepareGatewayHandler(ctx, cfg, srv, logger, tracker, index, deps.gossip, rt.registerHTTPServer,
 		func(manager *gateway.IPCertManager) { rt.gatewayIPCerts = manager })
 }
 
@@ -63,8 +69,14 @@ func gatewayHandler(ctx context.Context, cfg *config.Config, srv *api.Server, lo
 }
 
 func gatewayHandlerRegistered(ctx context.Context, cfg *config.Config, srv *api.Server, logger *slog.Logger, tracker *ordtrack.Tracker, index *gateway.ScopeIndex, gossipMgr *anvilgossip.Manager, registerServer func(*http.Server), trackIPCerts ...func(*gateway.IPCertManager)) http.Handler {
+	handler, start := prepareGatewayHandler(ctx, cfg, srv, logger, tracker, index, gossipMgr, registerServer, trackIPCerts...)
+	start()
+	return handler
+}
+
+func prepareGatewayHandler(ctx context.Context, cfg *config.Config, srv *api.Server, logger *slog.Logger, tracker *ordtrack.Tracker, index *gateway.ScopeIndex, gossipMgr *anvilgossip.Manager, registerServer func(*http.Server), trackIPCerts ...func(*gateway.IPCertManager)) (http.Handler, func()) {
 	if !cfg.Gateway.Enabled {
-		return srv.Handler()
+		return srv.Handler(), func() {}
 	}
 
 	// One Counters shared between the Resolver and the SiteHandler: the
@@ -189,7 +201,7 @@ func gatewayHandlerRegistered(ctx context.Context, cfg *config.Config, srv *api.
 		IsolatedHost: cfg.Content.IsolatedHost,
 	}
 	ipCerts := gatewayIPCertManager(cfg, logger)
-	cache := startGatewayTLSWithIPCerts(ctx, cfg, policy, router, counters, gossipMgr, logger, ipCerts, registerServer)
+	cache, start := prepareGatewayTLS(ctx, cfg, policy, router, counters, gossipMgr, logger, ipCerts, registerServer)
 	if len(trackIPCerts) > 0 {
 		trackIPCerts[0](ipCerts)
 	}
@@ -204,7 +216,7 @@ func gatewayHandlerRegistered(ctx context.Context, cfg *config.Config, srv *api.
 			return ok
 		},
 	)
-	return router
+	return router, start
 }
 
 func gatewayPinStatus(policy *gateway.Policy, resolver *gateway.Resolver, versions gateway.Versions) func(context.Context, sitesfile.Entry) (string, string) {

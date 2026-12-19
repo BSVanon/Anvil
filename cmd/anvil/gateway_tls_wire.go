@@ -40,10 +40,12 @@ func startGatewayTLS(cfg *config.Config, policy *gateway.Policy, router *gateway
 }
 
 func startGatewayTLSContext(ctx context.Context, cfg *config.Config, policy *gateway.Policy, router *gateway.Router, counters *gateway.Counters, gossipMgr *anvilgossip.Manager, logger *slog.Logger, register ...func(*http.Server)) *gateway.Cache {
-	return startGatewayTLSWithIPCerts(ctx, cfg, policy, router, counters, gossipMgr, logger, gatewayIPCertManager(cfg, logger), register...)
+	cache, start := prepareGatewayTLS(ctx, cfg, policy, router, counters, gossipMgr, logger, gatewayIPCertManager(cfg, logger), register...)
+	start()
+	return cache
 }
 
-func startGatewayTLSWithIPCerts(ctx context.Context, cfg *config.Config, policy *gateway.Policy, router *gateway.Router, counters *gateway.Counters, gossipMgr *anvilgossip.Manager, logger *slog.Logger, ipCerts *gateway.IPCertManager, register ...func(*http.Server)) *gateway.Cache {
+func prepareGatewayTLS(ctx context.Context, cfg *config.Config, policy *gateway.Policy, router *gateway.Router, counters *gateway.Counters, gossipMgr *anvilgossip.Manager, logger *slog.Logger, ipCerts *gateway.IPCertManager, register ...func(*http.Server)) (*gateway.Cache, func()) {
 	var send gateway.ACMEPeerSender
 	if gossipMgr != nil {
 		send = gossipMgr.BroadcastACMEChallenge
@@ -77,30 +79,31 @@ func startGatewayTLSWithIPCerts(ctx context.Context, cfg *config.Config, policy 
 	} else {
 		httpsSrv = gateway.NewHTTPSServerWithIPCerts(cfg.Gateway.HTTPSListen, tlsRouter, manager, counters, ipCerts)
 	}
-	if len(register) > 0 && register[0] != nil {
-		register[0](httpsSrv)
-	}
-	go func() {
-		log.Printf("gateway TLS listening on %s", cfg.Gateway.HTTPSListen)
-		if err := httpsSrv.ListenAndServeTLS("", ""); err != nil && err != http.ErrServerClosed {
-			logger.Error("gateway TLS listener stopped", "addr", cfg.Gateway.HTTPSListen, "error", err)
-		}
-	}()
-
 	httpSrv := gateway.NewHTTPServerWithAPIIPs(cfg.Gateway.HTTPListen, manager, policy, cfg.Gateway.APIHost, router.APIIPs, ipCerts)
-	if len(register) > 0 && register[0] != nil {
-		register[0](httpSrv)
-	}
-	go func() {
-		log.Printf("gateway ACME/redirect listening on %s", cfg.Gateway.HTTPListen)
-		if err := httpSrv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			logger.Error("gateway HTTP listener stopped", "addr", cfg.Gateway.HTTPListen, "error", err)
+	return cache, func() {
+		if len(register) > 0 && register[0] != nil {
+			register[0](httpsSrv)
 		}
-	}()
-	if ipCerts != nil {
-		ipCerts.Start(ctx)
+		go func() {
+			log.Printf("gateway TLS listening on %s", cfg.Gateway.HTTPSListen)
+			if err := httpsSrv.ListenAndServeTLS("", ""); err != nil && err != http.ErrServerClosed {
+				logger.Error("gateway TLS listener stopped", "addr", cfg.Gateway.HTTPSListen, "error", err)
+			}
+		}()
+
+		if len(register) > 0 && register[0] != nil {
+			register[0](httpSrv)
+		}
+		go func() {
+			log.Printf("gateway ACME/redirect listening on %s", cfg.Gateway.HTTPListen)
+			if err := httpSrv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+				logger.Error("gateway HTTP listener stopped", "addr", cfg.Gateway.HTTPListen, "error", err)
+			}
+		}()
+		if ipCerts != nil {
+			ipCerts.Start(ctx)
+		}
 	}
-	return cache
 }
 
 func gatewayIPCertManager(cfg *config.Config, logger *slog.Logger) *gateway.IPCertManager {

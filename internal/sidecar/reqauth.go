@@ -44,15 +44,20 @@ func SignRequest(secret string, fields RequestFields) string {
 }
 
 func requestMAC(secret string, fields RequestFields) []byte {
+	return requestMACWithHeaders(secret, fields, "anvil-sidecar-request/v1", nil)
+}
+
+func requestMACWithHeaders(secret string, fields RequestFields, version string, headers []string) []byte {
 	if !singleLine(fields.Method, fields.Path, fields.RawQuery, fields.Name, fields.RequestID) ||
 		!requestIDPattern.MatchString(fields.RequestID) || secret == "" {
 		return nil
 	}
-	canonical := strings.Join([]string{
-		"anvil-sidecar-request/v1", fields.Method, fields.Path, fields.RawQuery,
+	parts := []string{
+		version, fields.Method, fields.Path, fields.RawQuery,
 		fields.Name, strconv.FormatInt(fields.Timestamp, 10), fields.RequestID,
 		hex.EncodeToString(fields.BodySHA256[:]),
-	}, "\n")
+	}
+	canonical := strings.Join(append(parts, headers...), "\n")
 	mac := hmac.New(sha256.New, []byte(secret))
 	_, _ = mac.Write([]byte(canonical))
 	return mac.Sum(nil)
@@ -83,7 +88,14 @@ type replayCache struct {
 }
 
 func (c *replayCache) add(id string, now, stamp time.Time) bool {
-	id = strings.ToLower(id)
+	if !c.available(id, now) {
+		return false
+	}
+	c.record(id, now, stamp)
+	return true
+}
+
+func (c *replayCache) available(id string, now time.Time) bool {
 	for front := c.order.Front(); front != nil; front = c.order.Front() {
 		record := front.Value.(requestID)
 		if now.Before(record.until) {
@@ -92,9 +104,12 @@ func (c *replayCache) add(id string, now, stamp time.Time) bool {
 		delete(c.ids, record.id)
 		c.order.Remove(front)
 	}
-	if _, exists := c.ids[id]; exists || len(c.ids) >= maxRequestIDs {
-		return false
-	}
+	_, exists := c.ids[strings.ToLower(id)]
+	return !exists && len(c.ids) < maxRequestIDs
+}
+
+func (c *replayCache) record(id string, now, stamp time.Time) {
+	id = strings.ToLower(id)
 	// Expiry is checked from the oldest entry, so an entry whose stamp leads
 	// the clock can outlive later ones: memory only, never a missed replay.
 	until := now
@@ -103,7 +118,6 @@ func (c *replayCache) add(id string, now, stamp time.Time) bool {
 	}
 	c.order.PushBack(requestID{id, until.Add(DefaultMaxSkew + replaySlack)})
 	c.ids[id] = struct{}{}
-	return true
 }
 
 func requestHeader(r *http.Request, key string) string {
@@ -115,16 +129,11 @@ func requestHeader(r *http.Request, key string) string {
 }
 
 func (c *Control) authenticate(r *http.Request, body []byte, now time.Time) (Entry, context.Context, bool) {
-	timestamp := requestHeader(r, HeaderTimestamp)
-	ts, err := strconv.ParseInt(timestamp, 10, 64)
-	if err != nil || strconv.FormatInt(ts, 10) != timestamp {
+	fields, ok := controlRequestFields(r)
+	if !ok {
 		return Entry{}, nil, false
 	}
-	fields := RequestFields{
-		Method: r.Method, Path: r.URL.EscapedPath(), RawQuery: r.URL.RawQuery,
-		Name: requestHeader(r, HeaderName), Timestamp: ts, RequestID: requestHeader(r, HeaderRequestID),
-		BodySHA256: sha256.Sum256(body),
-	}
+	fields.BodySHA256 = sha256.Sum256(body)
 	signature := requestHeader(r, HeaderSignature)
 	if !namePattern.MatchString(fields.Name) {
 		return Entry{}, nil, false
@@ -141,21 +150,44 @@ func (c *Control) authenticate(r *http.Request, body []byte, now time.Time) (Ent
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	cache := c.replays[fields.Name]
-	if cache == nil {
-		cache = &replayCache{ids: make(map[string]struct{})}
-		c.replays[fields.Name] = cache
-	}
-	if !cache.add(fields.RequestID, now, time.Unix(ts, 0)) {
+	if !c.requestReplayCache(fields.Name).add(fields.RequestID, now, time.Unix(fields.Timestamp, 0)) {
 		return Entry{}, nil, false
 	}
 	return svc.entry, svc.generation, true
 }
 
-func readControlBody(w http.ResponseWriter, r *http.Request) ([]byte, error) {
+func controlRequestFields(r *http.Request) (RequestFields, bool) {
+	timestamp := requestHeader(r, HeaderTimestamp)
+	ts, err := strconv.ParseInt(timestamp, 10, 64)
+	if err != nil || strconv.FormatInt(ts, 10) != timestamp {
+		return RequestFields{}, false
+	}
+	return RequestFields{
+		Method: r.Method, Path: r.URL.EscapedPath(), RawQuery: r.URL.RawQuery,
+		Name: requestHeader(r, HeaderName), Timestamp: ts, RequestID: requestHeader(r, HeaderRequestID),
+	}, true
+}
+
+// requestReplayCache shares IDs between scoped calls and the event feed.
+// Caller holds Control.mu while checking and recording IDs.
+func (c *Control) requestReplayCache(name string) *replayCache {
+	cache := c.replays[name]
+	if cache == nil {
+		cache = &replayCache{ids: make(map[string]struct{})}
+		c.replays[name] = cache
+	}
+	return cache
+}
+
+func readControlBody(w http.ResponseWriter, r *http.Request, maxBody int64) ([]byte, error) {
 	if r.Body == nil {
 		return nil, nil
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, maxControlBody)
+	// Let MaxBytesReader tell the server to close the connection when an
+	// oversized body leaves unread bytes behind the audit writer.
+	if wrapper, ok := w.(interface{ Unwrap() http.ResponseWriter }); ok {
+		w = wrapper.Unwrap()
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxBody)
 	return io.ReadAll(r.Body)
 }

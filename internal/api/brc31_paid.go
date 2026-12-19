@@ -54,12 +54,16 @@ func (s *Server) optionalPaidBRC31(next http.HandlerFunc) http.HandlerFunc {
 	}
 	authed := brc31FixedAuthFailure(s.brc31PaidAuth, http.HandlerFunc(next))
 	bounded := s.boundBRC31Body(nil, authed)
-	if s.paymentGate == nil || s.paymentGate.brc105 == nil {
-		return bounded.ServeHTTP
-	}
+	paidHeaders := s.paymentGate != nil && s.paymentGate.brc105 != nil
 	return func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Access-Control-Allow-Headers", corsPaidAllowedHeaders)
-		w.Header().Set("Access-Control-Expose-Headers", corsPaidExposedHeaders)
+		if paidHeaders {
+			w.Header().Set("Access-Control-Allow-Headers", corsPaidAllowedHeaders)
+			w.Header().Set("Access-Control-Expose-Headers", corsPaidExposedHeaders)
+		}
+		if scopedCallScope(r) != "" {
+			next(w, r)
+			return
+		}
 		bounded.ServeHTTP(w, r)
 	}
 }

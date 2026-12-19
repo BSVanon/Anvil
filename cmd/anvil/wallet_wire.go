@@ -53,9 +53,9 @@ func (rt *nodeRuntime) wireWallet() {
 			// Federation wiring and [overlay] named_peers
 			// closed-network override both live in wireV3Federation
 			// (federation_loops.go); deferred to stop its background loop(s) at shutdown.
-			stopFederation, mintGate, startStandardGASP := wireV3FederationMint(cfg, v3Eng, gaspTracker, shipStore, slapStore, anvilStore, nodeWallet.Wallet(), walletMintSources(nodeWallet), logger, rt.goodNeighbour)
+			stopFederation, mintGate, startGASP := wireV3FederationMint(cfg, v3Eng, gaspTracker, shipStore, slapStore, anvilStore, nodeWallet.Wallet(), walletMintSources(nodeWallet), logger, rt.goodNeighbour)
 			rt.advertMintGate = mintGate
-			rt.startGASP = startStandardGASP
+			rt.startGASP = startGASP
 			rt.addCleanup(stopFederation)
 
 			// Bespoke on-chain SHIP publishing is retired. The

@@ -90,7 +90,7 @@ func (s *Server) SetTipCredential(tc TipCredential, stats func() map[string]int6
 func (s *Server) tipCredential(handler, gated http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		h := s.tracking.p.Load()
-		if h == nil || r.Method != http.MethodPost || carriesCredential(r) || !h.cred.Active() {
+		if h == nil || r.Method != http.MethodPost || scopedCallScope(r) != "" || carriesCredential(r) || !h.cred.Active() {
 			gated(w, r)
 			return
 		}

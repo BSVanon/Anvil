@@ -2512,3 +2512,6 @@ clients may receive the following stable codes:
   `ERR_DOMAIN_REGISTERED`, `ERR_NOT_REGISTRATION_OWNER`,
   `ERR_REGISTRATION_NOT_FOUND`, `ERR_REGISTRATION_WRITE`, `ERR_SITE_LIMIT`.
 - Payment state: `ERR_PAYMENT_HEADERS_BEHIND`.
+- The side-car control listener returns `ERR_SIDECAR_RATE` (429) when the
+  side-car exhausts its 100-request burst. The allowance refills at 50 requests
+  per second.

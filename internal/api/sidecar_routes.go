@@ -28,6 +28,10 @@ func (s *Server) serveSidecar(w http.ResponseWriter, r *http.Request) bool {
 	if s.sidecars == nil || !strings.HasPrefix(r.URL.Path, "/svc/") {
 		return false
 	}
+	if hasScopedCall(r) {
+		writeCodedError(w, http.StatusUnauthorized, "ERR_SIDECAR_AUTH", "Sidecar authentication required.")
+		return true
+	}
 	name, _ := sidecar.SplitPath(r.URL)
 	entry, ok := s.sidecars.Get(name)
 	if !ok {

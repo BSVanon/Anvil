@@ -149,9 +149,10 @@ func TestNamedPeerStartupMakesNoPublicGASPRequests(t *testing.T) {
 	finished := &memberGASPStartupLog{Handler: newFederationTestLogger().Handler(), done: make(chan struct{})}
 	stop, _, start := wireV3FederationMint(cfg, eng, nil, nil, nil, store, newFederationTestWallet(t), nil, slog.New(finished))
 	t.Cleanup(stop)
-	if start != nil {
-		t.Fatal("named-peer startup prepared a standard GASP start")
+	if start == nil {
+		t.Fatal("named-peer startup did not prepare deferred GASP")
 	}
+	start(gaspDiscoveryPolicy{})
 	select {
 	case <-finished.done:
 	case <-time.After(10 * time.Second):

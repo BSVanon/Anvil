@@ -187,7 +187,7 @@ func wireV3Federation(
 }
 
 // wireV3FederationMint is wireV3Federation with the wallet facts the
-// advertisement mint gate reads. The public GASP loop starts once mesh evidence is available.
+// advertisement mint gate reads. The caller starts GASP after startup wiring.
 func wireV3FederationMint(
 	cfg *config.Config,
 	v3Eng *engine.Engine,
@@ -284,8 +284,9 @@ func wireV3FederationMint(
 			logger.Error("named-peer GASP sync requires the node identity wallet")
 			return cancel, mint, nil
 		}
-		go runNamedPeerGASPSyncWithTimeout(withGASPGraphLimits(ctx, gaspLimits), v3Eng, namedPeers, nodeWallet, logger, cfg.Overlay.GASPSyncIntervalSecs, cfg.Overlay.GASPSyncRunTimeoutSecs, cfg.Overlay.GASPSyncBackoffMaxSecs, gaspTracker)
-		return cancel, mint, nil
+		return cancel, mint, func(gaspDiscoveryPolicy) {
+			go runNamedPeerGASPSyncWithTimeout(withGASPGraphLimits(ctx, gaspLimits), v3Eng, namedPeers, nodeWallet, logger, cfg.Overlay.GASPSyncIntervalSecs, cfg.Overlay.GASPSyncRunTimeoutSecs, cfg.Overlay.GASPSyncBackoffMaxSecs, gaspTracker)
+		}
 	}
 	return cancel, mint, func(policy gaspDiscoveryPolicy) {
 		if shipStore != nil && policy.shipHosts == nil {

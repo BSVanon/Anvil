@@ -210,12 +210,6 @@ func (rt *nodeRuntime) wireAPI() {
 		StorageSubmit:      rt.storageSubmitter(),
 	})
 	rt.addCleanup(srv.Close)
-	rt.wireSidecars(srv)
-	if rt.startGASP != nil {
-		rt.startGASP(gaspDiscoveryPolicy{
-			scope: cfg.Overlay.GASPPeers, self: identityPubHex, meshIdentities: srv.MeshPeerIdentities,
-		})
-	}
 	srv.SetChannels(channelService)
 	srv.SetQueues(queues)
 	srv.SetPush(pushHub)
@@ -314,7 +308,15 @@ func (rt *nodeRuntime) wireAPI() {
 	}
 
 	gatewayProofFetcher := newGatewayProofFetcher(arcClient, logger, txFolder, providers, headerStore)
-	handler := wireGateway(cfg, srv, logger, trackingDeps{headerStore, proofStore, gatewayProofFetcher, broadcaster, gossipMgr, envStore, identityPrivKey, providers, spends.verify}, rt)
+	startSidecars := rt.prepareSidecars(srv)
+	handler, startGateway := prepareGateway(cfg, srv, logger, trackingDeps{headerStore, proofStore, gatewayProofFetcher, broadcaster, gossipMgr, envStore, identityPrivKey, providers, spends.verify}, rt)
+	startSidecars()
+	if rt.startGASP != nil {
+		rt.startGASP(gaspDiscoveryPolicy{
+			scope: cfg.Overlay.GASPPeers, self: identityPubHex, meshIdentities: srv.MeshPeerIdentities,
+		})
+	}
+	startGateway()
 	if cfg.API.TLSCert != "" && cfg.API.TLSKey != "" {
 		tlsSrv := newTLSAPIServer(cfg.Node.APIListen, handler)
 		rt.registerHTTPServer(tlsSrv)

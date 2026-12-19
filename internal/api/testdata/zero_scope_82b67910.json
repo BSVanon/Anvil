@@ -1,0 +1,162 @@
+{
+  "BRC-31 admin mount": {
+    "Status": 200,
+    "Header": {
+      "X-Bsv-Auth-Identity-Key": [
+        "\u003cvolatile\u003e"
+      ]
+    },
+    "Body": "{\"enabled\":false}\n"
+  },
+  "operator token": {
+    "Status": 200,
+    "Header": {
+      "Access-Control-Allow-Headers": [
+        "Content-Type, Authorization, X-App-Token, X-Anvil-Auth, X402-Proof, X-Bsv-Payment, X-Topics, x-includes-off-chain-values, x-aggregation, X-BSV-Topic, X-Overlay-Cursor, x-bsv-beef, x-bsv-sender, x-bsv-nonce, x-bsv-time, x-bsv-vout, x-bsv-channel, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-sig, X-BSV-Auth-Version, X-BSV-Auth-Message-Type, X-BSV-Auth-Identity-Key, X-BSV-Auth-Nonce, X-BSV-Auth-Your-Nonce, X-BSV-Auth-Signature, X-BSV-Auth-Request-ID, X-BSV-Auth-Requested-Certificates"
+      ],
+      "Access-Control-Allow-Methods": [
+        "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+      ],
+      "Access-Control-Allow-Origin": [
+        "*"
+      ],
+      "Access-Control-Expose-Headers": [
+        "X-Overlay-Gasp-Enabled, X-Overlay-Gasp-Initial-Sync-Done, X-Overlay-Gasp-Last-Sync-Unix, X-Overlay-Gasp-Interval-Secs, X-Overlay-Truncated, X-Overlay-Cursor, X-Overlay-Omitted, X-BEEF-Source, X-BEEF-Subject-Proven, x-bsv-sats, x-bsv-server, x-bsv-channel-accept, x-bsv-channel-terms, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-balance, x-bsv-channel-error, X-BSV-Payment-Version, X-BSV-Payment-Satoshis-Required, X-BSV-Payment-Derivation-Prefix, X-BSV-Payment-Satoshis-Paid, X-BSV-Auth-Version, X-BSV-Auth-Message-Type, X-BSV-Auth-Identity-Key, X-BSV-Auth-Nonce, X-BSV-Auth-Your-Nonce, X-BSV-Auth-Signature, X-BSV-Auth-Request-ID, X-BSV-Auth-Requested-Certificates"
+      ],
+      "Content-Length": [
+        "18"
+      ],
+      "Content-Type": [
+        "application/json"
+      ],
+      "Date": [
+        "\u003cvolatile\u003e"
+      ]
+    },
+    "Body": "{\"enabled\":false}\n"
+  },
+  "priced 402": {
+    "Status": 402,
+    "Header": {
+      "Access-Control-Allow-Origin": [
+        "*"
+      ],
+      "Access-Control-Expose-Headers": [
+        "X-Overlay-Gasp-Enabled, X-Overlay-Gasp-Initial-Sync-Done, X-Overlay-Gasp-Last-Sync-Unix, X-Overlay-Gasp-Interval-Secs, X-Overlay-Truncated, X-Overlay-Cursor, X-Overlay-Omitted, X-BEEF-Source, X-BEEF-Subject-Proven, x-bsv-sats, x-bsv-server, x-bsv-channel-accept, x-bsv-channel-terms, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-balance, x-bsv-channel-error"
+      ],
+      "Content-Length": [
+        "158"
+      ],
+      "Content-Type": [
+        "application/json"
+      ],
+      "Date": [
+        "\u003cvolatile\u003e"
+      ]
+    },
+    "Body": "{\"amount_sats\":123,\"payee_locking_script_hex\":\"76a91462e907b15cbf27d5425399ebf6f0fb50ebb88f1888ac\",\"accepts\":[\"X-Bsv-Payment\"],\"code\":\"ERR_PAYMENT_REQUIRED\"}\n"
+  },
+  "private read denied": {
+    "Status": 200,
+    "Header": {
+      "Access-Control-Allow-Headers": [
+        "Content-Type, Authorization, X-App-Token, X-Anvil-Auth, X402-Proof, X-Bsv-Payment, X-Topics, x-includes-off-chain-values, x-aggregation, X-BSV-Topic, X-Overlay-Cursor, x-bsv-beef, x-bsv-sender, x-bsv-nonce, x-bsv-time, x-bsv-vout, x-bsv-channel, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-sig"
+      ],
+      "Access-Control-Allow-Methods": [
+        "GET, POST, DELETE, OPTIONS"
+      ],
+      "Access-Control-Allow-Origin": [
+        "*"
+      ],
+      "Access-Control-Expose-Headers": [
+        "X-Overlay-Gasp-Enabled, X-Overlay-Gasp-Initial-Sync-Done, X-Overlay-Gasp-Last-Sync-Unix, X-Overlay-Gasp-Interval-Secs, X-Overlay-Truncated, X-Overlay-Cursor, X-Overlay-Omitted, X-BEEF-Source, X-BEEF-Subject-Proven, x-bsv-sats, x-bsv-server, x-bsv-channel-accept, x-bsv-channel-terms, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-balance, x-bsv-channel-error"
+      ],
+      "Cache-Control": [
+        "private, no-store"
+      ],
+      "Content-Length": [
+        "52"
+      ],
+      "Content-Type": [
+        "application/json"
+      ],
+      "Date": [
+        "\u003cvolatile\u003e"
+      ],
+      "Vary": [
+        "Authorization",
+        "X-Anvil-Auth"
+      ]
+    },
+    "Body": "{\"count\":0,\"envelopes\":[],\"topic\":\"parity:private\"}\n"
+  },
+  "public GET": {
+    "Status": 302,
+    "Header": {
+      "Access-Control-Allow-Headers": [
+        "Content-Type, Authorization, X-App-Token, X-Anvil-Auth, X402-Proof, X-Bsv-Payment, X-Topics, x-includes-off-chain-values, x-aggregation, X-BSV-Topic, X-Overlay-Cursor, x-bsv-beef, x-bsv-sender, x-bsv-nonce, x-bsv-time, x-bsv-vout, x-bsv-channel, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-sig"
+      ],
+      "Access-Control-Allow-Methods": [
+        "GET, POST, DELETE, OPTIONS"
+      ],
+      "Access-Control-Allow-Origin": [
+        "*"
+      ],
+      "Access-Control-Expose-Headers": [
+        "X-Overlay-Gasp-Enabled, X-Overlay-Gasp-Initial-Sync-Done, X-Overlay-Gasp-Last-Sync-Unix, X-Overlay-Gasp-Interval-Secs, X-Overlay-Truncated, X-Overlay-Cursor, X-Overlay-Omitted, X-BEEF-Source, X-BEEF-Subject-Proven, x-bsv-sats, x-bsv-server, x-bsv-channel-accept, x-bsv-channel-terms, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-balance, x-bsv-channel-error"
+      ],
+      "Content-Length": [
+        "32"
+      ],
+      "Content-Type": [
+        "text/html; charset=utf-8"
+      ],
+      "Date": [
+        "\u003cvolatile\u003e"
+      ],
+      "Location": [
+        "/explorer"
+      ]
+    },
+    "Body": "\u003ca href=\"/explorer\"\u003eFound\u003c/a\u003e.\n\n"
+  },
+  "public POST": {
+    "Status": 200,
+    "Header": {
+      "Access-Control-Allow-Origin": [
+        "*"
+      ],
+      "Access-Control-Expose-Headers": [
+        "X-Overlay-Gasp-Enabled, X-Overlay-Gasp-Initial-Sync-Done, X-Overlay-Gasp-Last-Sync-Unix, X-Overlay-Gasp-Interval-Secs, X-Overlay-Truncated, X-Overlay-Cursor, X-Overlay-Omitted, X-BEEF-Source, X-BEEF-Subject-Proven, x-bsv-sats, x-bsv-server, x-bsv-channel-accept, x-bsv-channel-terms, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-balance, x-bsv-channel-error"
+      ],
+      "Content-Length": [
+        "114"
+      ],
+      "Content-Type": [
+        "application/json"
+      ],
+      "Date": [
+        "\u003cvolatile\u003e"
+      ]
+    },
+    "Body": "{\"accepted\":true,\"durable\":false,\"key\":\"\u003cenvelope key\u003e\",\"topic\":\"parity:public\"}\n"
+  },
+  "unregistered service": {
+    "Status": 404,
+    "Header": {
+      "Content-Length": [
+        "19"
+      ],
+      "Content-Type": [
+        "text/plain; charset=utf-8"
+      ],
+      "Date": [
+        "\u003cvolatile\u003e"
+      ],
+      "X-Content-Type-Options": [
+        "nosniff"
+      ]
+    },
+    "Body": "404 page not found\n"
+  }
+}

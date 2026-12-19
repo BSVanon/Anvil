@@ -9,6 +9,8 @@ import (
 	"github.com/BSVanon/Anvil/internal/overlay/health"
 )
 
+const maxAdminTopicDeclarationBody = 64 << 10
+
 type adminTopicsResponse struct {
 	Active          []operations.Entry   `json:"active"`
 	BootRefused     []operations.Refusal `json:"boot_refused"`
@@ -75,7 +77,7 @@ func (s *Server) handleAdminTopicsPut(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "topics unavailable")
 		return
 	}
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<10))
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxAdminTopicDeclarationBody))
 	if err != nil {
 		writeError(w, http.StatusRequestEntityTooLarge, "declaration exceeds a limit")
 		return

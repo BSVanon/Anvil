@@ -25,14 +25,22 @@ func (s *Server) openRead(next http.HandlerFunc) http.HandlerFunc {
 	// operator token before the payment/token gate chain even runs, so it
 	// can neither 402 nor 401 them. Matches authOrPay.
 	h := func(w http.ResponseWriter, r *http.Request) {
-		if s.isOperatorToken(r) {
+		if s.isOperatorToken(r) || scopedCallScope(r) != "" {
 			next(w, r)
 			return
 		}
 		gated(w, r)
 	}
 	if s.rateLimiter != nil {
-		h = s.rateLimiter.Middleware(h)
+		read := h
+		limited := s.rateLimiter.Middleware(read)
+		h = func(w http.ResponseWriter, r *http.Request) {
+			if scopedCallScope(r) != "" {
+				read(w, r)
+				return
+			}
+			limited(w, r)
+		}
 	}
 	h = s.optionalPaidBRC31(h)
 	return cors(credentialDependentRead(h))

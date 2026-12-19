@@ -20,7 +20,7 @@ func (s *Server) authOrPay(next http.HandlerFunc) http.HandlerFunc {
 
 		// Operator bearer token, constant-time — same helper isAuthed and
 		// openRead use (auth.go).
-		if s.isOperatorToken(r) {
+		if s.isOperatorToken(r) || scopedCallScope(r) != "" {
 			w.Header().Set("Access-Control-Allow-Origin", "*")
 			next(w, r)
 			return
@@ -88,7 +88,7 @@ func (s *Server) authOrPayBinary(next http.HandlerFunc) http.HandlerFunc {
 		}
 
 		// 1. Bearer token, constant-time — same helper isAuthed and openRead use.
-		if s.isOperatorToken(r) {
+		if s.isOperatorToken(r) || scopedCallScope(r) != "" {
 			w.Header().Set("Access-Control-Allow-Origin", "*")
 			next(w, r)
 			return

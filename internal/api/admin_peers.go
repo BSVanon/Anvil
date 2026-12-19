@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/hex"
+	"errors"
 	"net/http"
 	"net/url"
 	"strings"
@@ -86,7 +87,7 @@ func (s *Server) handleAdminPeersAdd(w http.ResponseWriter, r *http.Request) {
 		peers.AllowedPeers[index], peers.Seeds[index] = pubkey, meshURL
 		peers.NamedPeers[index], peers.HeaderFallbackPeers[index] = overlayURL, overlayURL
 	}
-	if err := s.writeAdminPeers(peers); err != nil {
+	if err := s.writeAdminPeers(peers, r); err != nil {
 		s.admin.adminMu.Unlock()
 		writeError(w, http.StatusBadRequest, "peer change refused")
 		return
@@ -145,7 +146,7 @@ func (s *Server) handleAdminPeersRemove(w http.ResponseWriter, r *http.Request) 
 	peers.Seeds = removeStringAt(peers.Seeds, index)
 	peers.NamedPeers = removeStringAt(peers.NamedPeers, index)
 	peers.HeaderFallbackPeers = removeStringAt(peers.HeaderFallbackPeers, index)
-	if err := s.writeAdminPeers(peers); err != nil {
+	if err := s.writeAdminPeers(peers, r); err != nil {
 		s.admin.adminMu.Unlock()
 		writeError(w, http.StatusBadRequest, "peer change refused")
 		return
@@ -154,7 +155,7 @@ func (s *Server) handleAdminPeersRemove(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, http.StatusOK, peers)
 }
 
-func (s *Server) writeAdminPeers(peers adminPeersResponse) error {
+func (s *Server) writeAdminPeers(peers adminPeersResponse, r *http.Request) error {
 	values := [][]string{peers.Seeds, peers.AllowedPeers, peers.NamedPeers, peers.HeaderFallbackPeers}
 	assignments := make([]settings.Assignment, 0, len(adminPeerKeys))
 	for i, key := range adminPeerKeys {
@@ -168,7 +169,20 @@ func (s *Server) writeAdminPeers(peers adminPeersResponse) error {
 		}
 		assignments = append(assignments, assignment)
 	}
-	_, err := s.admin.cfg.Settings.Patch(assignments, nil)
+	var check func(any) error
+	// Only removing the last allowed peer can produce an empty roster here.
+	// Check the merged configuration under the settings lock, since mesh.closed
+	// may have changed since startup or since the roster was read.
+	if hasScopedCall(r) && len(peers.AllowedPeers) == 0 {
+		check = func(value any) error {
+			cfg, ok := value.(*config.Config)
+			if !ok || !cfg.Mesh.EffectiveClosed() {
+				return errors.New("scoped peer change would open the mesh")
+			}
+			return nil
+		}
+	}
+	_, err := s.admin.cfg.Settings.PatchChecked(assignments, nil, check)
 	return err
 }
 

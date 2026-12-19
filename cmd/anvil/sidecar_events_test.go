@@ -23,15 +23,92 @@ import (
 	"github.com/BSVanon/Anvil/internal/headers"
 	"github.com/BSVanon/Anvil/internal/mempool"
 	"github.com/BSVanon/Anvil/internal/messaging"
+	"github.com/BSVanon/Anvil/internal/overlay/federation"
+	"github.com/BSVanon/Anvil/internal/overlay/provenance"
 	"github.com/BSVanon/Anvil/internal/overlay/storage"
 	"github.com/BSVanon/Anvil/internal/sidecar"
+	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
 	"github.com/bsv-blockchain/go-sdk/chainhash"
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 	p2phash "github.com/libsv/go-p2p/chaincfg/chainhash"
 	"github.com/libsv/go-p2p/wire"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/syndtr/goleveldb/leveldb"
 )
+
+func TestSidecarInitialGASPAdmissionReachesEventsOnlySubscriber(t *testing.T) {
+	data := t.TempDir()
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	require.NoError(t, err)
+	addr := listener.Addr().String()
+	require.NoError(t, listener.Close())
+	require.NoError(t, os.WriteFile(filepath.Join(data, "sidecar-control.json"), []byte(fmt.Sprintf(`{"listen":%q}`, addr)), 0600))
+	entry := sidecar.DefaultEntry("observer", "http://127.0.0.1:1")
+	entry.Events = []string{"overlay.admitted"}
+	require.NoError(t, sidecar.New(data, nil).Add(entry))
+	secret, ok := sidecar.NewSecrets(data).Secret(entry.Name)
+	require.True(t, ok)
+
+	source, sourceStore := newMemberSyncEngine(t, false)
+	outpoint := submitSpendAt(t, source, sourceStore, 1000, 100, provenance.IngressPublic)
+	target, targetStore := newMemberSyncEngine(t, false)
+	target.SyncConfiguration = map[string]engine.SyncConfiguration{memberSyncTestTopic: {Type: engine.SyncConfigurationSHIP, Concurrency: 1}}
+	identity := shipTestIdentity(t, newFederationTestWallet(t))
+	logger := newFederationTestLogger()
+	cfg := &config.Config{Node: config.NodeConfig{DataDir: data, APIListen: "127.0.0.1:0"}}
+	cfg.Overlay.GASPPeers = config.GASPPeersMesh
+	rt := &nodeRuntime{cfg: cfg, logger: logger, anvilStore: targetStore,
+		envStore: newGASPTestEnvelopeStore(t, data), spends: &spendVerification{}}
+	t.Cleanup(rt.close)
+	rt.startGASP = func(policy gaspDiscoveryPolicy) {
+		// Run the first sync synchronously to exercise the earliest possible
+		// commit, using the real sync and storage paths with an in-process peer.
+		policy.meshIdentities = func() map[string]struct{} { return map[string]struct{}{identity: {}} }
+		policy.shipHosts = func(context.Context, string) ([]federation.SHIPHost, error) {
+			return []federation.SHIPHost{{IdentityKey: identity, Domain: standardSyncPeer}}, nil
+		}
+		ctx := withGASPDiscoveryPolicy(t.Context(), policy)
+		peer := &gaspPeerClient{handler: canonicalGASPMux(source)}
+		require.NoError(t, syncStandardPeersOnce(ctx, target, peer, logger, nil, newGASPSyncBackoff(60, 60)))
+	}
+	rt.wireAPI()
+	require.True(t, held(t, targetStore, outpoint))
+
+	client := &http.Client{Timeout: 5 * time.Second}
+	t.Cleanup(client.CloseIdleConnections)
+	var id, after uint64
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		id++
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet,
+			fmt.Sprintf("http://%s/sidecar/v1/events?wait=1&after=%d", addr, after), nil)
+		require.NoError(c, err)
+		fields := sidecar.RequestFields{Method: req.Method, Path: req.URL.EscapedPath(), RawQuery: req.URL.RawQuery,
+			Name: entry.Name, Timestamp: time.Now().Unix(), RequestID: fmt.Sprintf("%016x", id), BodySHA256: sha256.Sum256(nil)}
+		req.Header.Set(sidecar.HeaderName, fields.Name)
+		req.Header.Set(sidecar.HeaderTimestamp, strconv.FormatInt(fields.Timestamp, 10))
+		req.Header.Set(sidecar.HeaderRequestID, fields.RequestID)
+		req.Header.Set(sidecar.HeaderSignature, sidecar.SignRequest(secret, fields))
+		resp, err := client.Do(req)
+		require.NoError(c, err)
+		defer resp.Body.Close()
+		require.Equal(c, http.StatusOK, resp.StatusCode)
+		var page struct {
+			Events []sidecar.Event
+			Next   uint64
+		}
+		require.NoError(c, json.NewDecoder(resp.Body).Decode(&page))
+		after = page.Next
+		for _, event := range page.Events {
+			if event.Family == "overlay.admitted" && bytes.Contains(event.Data, []byte(outpoint.Txid.String())) {
+				require.JSONEq(c, fmt.Sprintf(`{"topic":%q,"txid":%q,"outputs":[%d]}`,
+					memberSyncTestTopic, outpoint.Txid.String(), outpoint.Index), string(event.Data))
+				return
+			}
+		}
+		c.Errorf("initial sync output %s has no overlay.admitted event in page %+v", outpoint, page.Events)
+	}, 5*time.Second, 10*time.Millisecond)
+}
 
 func TestSidecarEventsFromDaemonStores(t *testing.T) {
 	data := t.TempDir()
@@ -68,7 +145,7 @@ func TestSidecarEventsFromDaemonStores(t *testing.T) {
 	secret, ok := sidecar.NewSecrets(data).Secret(entry.Name)
 	require.True(t, ok)
 
-	rt.wireSidecars(srv)
+	rt.prepareSidecars(srv)()
 	t.Cleanup(rt.close)
 
 	signer, err := ec.NewPrivateKey()

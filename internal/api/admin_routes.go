@@ -58,6 +58,17 @@ func (s *Server) registerAdminRoutes(register routeRegistrar) {
 
 func (s *Server) buildAdminMux() *http.ServeMux {
 	mux := http.NewServeMux()
-	s.registerAdminRoutes(mux.Handle)
+	s.registerAdminRoutes(func(pattern string, next http.Handler) {
+		scoped := s.requireOperator(next)
+		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+			// The outer mount only hands off. The inner mux has now set
+			// r.Pattern, so the scoped operator decision can use the match.
+			if hasScopedCall(r) {
+				scoped.ServeHTTP(w, r)
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	})
 	return mux
 }

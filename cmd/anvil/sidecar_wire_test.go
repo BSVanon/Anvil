@@ -38,7 +38,7 @@ func TestWireSidecarsStartsForwardingAfterOperatorCreatesRegistry(t *testing.T) 
 	for i, path := range paths {
 		before[i] = public(path)
 	}
-	rt.wireSidecars(srv)
+	rt.prepareSidecars(srv)()
 	for i, path := range paths {
 		after := public(path)
 		require.Equal(t, before[i].Code, after.Code, path)

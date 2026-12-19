@@ -106,6 +106,7 @@ func (s *Server) registerMessageboxBRC31() {
 	memberAuthMW := middleware.NewAuth(s.nodeWallet, memberAuthOptions...)
 
 	sub := http.NewServeMux()
+	s.brc31Mux = sub
 	s.registerBRC31Route(sub, "POST /.well-known/auth", http.NotFoundHandler())
 	s.registerBRC31Route(sub, "POST /sendMessage", http.HandlerFunc(s.handleSendMessage))
 	s.registerBRC31Route(sub, "POST /listMessages", http.HandlerFunc(s.handleListMessages))
@@ -153,8 +154,16 @@ func (s *Server) registerMessageboxBRC31() {
 	s.mountRelayRoutes(wrapped)
 	s.mountStorageReadRoutes(wrapped)
 	s.mountChannelStatusRoute(wrapped)
-	s.mux.Handle("/admin", wrapped)
-	s.mux.Handle("/admin/", wrapped)
+	scopedAdmin := brc31CORS(s.adminMux)
+	admin := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if hasScopedCall(r) {
+			scopedAdmin.ServeHTTP(w, r)
+			return
+		}
+		wrapped.ServeHTTP(w, r)
+	})
+	s.mux.Handle("/admin", admin)
+	s.mux.Handle("/admin/", admin)
 	if s.messagingPolicy.PrivateHomes != nil {
 		s.mux.Handle("/messages/home", wrapped)
 	}

@@ -18,6 +18,7 @@ var freeWrappers = map[string]bool{
 // a paid route. Anything else the scan cannot classify fails the test: a new
 // route must be written so the scan can read it, or be added here with a reason.
 var unclassifiedAllowed = map[string]string{
+	"admin_routes.go|pattern":                                 "operator sub-mux registration, selectively reauthorized after a scoped match",
 	"admin_auth.go|\"/admin\"":                                "operator routes behind operator auth",
 	"admin_auth.go|\"/admin/\"":                               "operator routes behind operator auth",
 	"brc31_member_gasp.go|\"/member/requestSyncResponse\"":    "BRC-31 mutual auth between members, not payment",

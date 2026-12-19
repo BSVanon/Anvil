@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -31,6 +32,13 @@ type Control struct {
 	replays  map[string]*replayCache
 	reads    map[string]int
 	warned   atomic.Bool
+
+	scopedRoutes  func(*http.Request) ScopedRoute
+	scopesEnabled atomic.Bool
+	scopedBuckets map[string]scopedBucket
+	scopedReads   map[string]int
+	scopedBytes   int64
+	scopedStreams map[*scopedStream]struct{}
 }
 
 // EnableControl attaches control to the registry before its first Load or Run.
@@ -47,7 +55,7 @@ func (r *Registry) EnableControl(dataDir, apiListen string) *Control {
 func (c *Control) Journal() *Journal { return c.journal }
 
 func needsControl(entry Entry) bool {
-	return len(entry.Events) != 0
+	return len(entry.Events) != 0 || len(entry.Scopes) != 0
 }
 
 func (c *Control) reload(entries []Entry) {
@@ -56,14 +64,19 @@ func (c *Control) reload(entries []Entry) {
 	if c.closed {
 		return // A reload after Close restarts nothing.
 	}
+	c.revokeScopedStreamsLocked()
 	c.journal.subscribe(entries)
 	c.enabled = false
+	scoped := false
 	for _, entry := range entries {
 		c.enabled = c.enabled || needsControl(entry)
+		scoped = scoped || len(entry.Scopes) != 0
 	}
+	c.scopesEnabled.Store(scoped)
 	for name := range c.replays {
 		if c.registry.services[name] == nil {
 			delete(c.replays, name)
+			delete(c.scopedBuckets, name)
 		}
 	}
 	if !c.enabled {
@@ -134,7 +147,28 @@ func (c *Control) startLocked() {
 		events(w, r)
 	})
 	server := &http.Server{
-		Handler: mux, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second,
+		DisableGeneralOptionsHandler: true, // Scopes can be activated by reload.
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			scoped := c.scopesEnabled.Load()
+			if r.Method == http.MethodOptions && r.RequestURI == "*" {
+				if scoped {
+					c.serveScoped(w, r)
+				} else {
+					// Match net/http's default response and bounded body read.
+					w.Header().Set("Content-Length", "0")
+					if r.ContentLength != 0 {
+						_, _ = io.Copy(io.Discard, http.MaxBytesReader(w, r.Body, 4<<10))
+					}
+				}
+				return
+			}
+			if scoped && c.scopedRoutes != nil && !strings.HasPrefix(r.URL.Path, "/sidecar/v1/") {
+				c.serveScoped(w, r)
+				return
+			}
+			mux.ServeHTTP(w, r)
+		}),
+		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second,
 		WriteTimeout: 45 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10,
 	}
 	c.server, c.listener = server, listener
@@ -169,8 +203,12 @@ func (c *Control) Close() {
 }
 
 func (c *Control) withAuth(next func(http.ResponseWriter, *http.Request, Entry, context.Context)) http.HandlerFunc {
+	return c.withBoundedAuth(maxControlBody, next)
+}
+
+func (c *Control) withBoundedAuth(maxBody int64, next func(http.ResponseWriter, *http.Request, Entry, context.Context)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		body, err := readControlBody(w, r)
+		body, err := readControlBody(w, r, maxBody)
 		if err != nil {
 			var tooLarge *http.MaxBytesError
 			if errors.As(err, &tooLarge) {

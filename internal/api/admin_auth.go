@@ -174,7 +174,7 @@ func (s *Server) requireOperator(next http.Handler) http.Handler {
 }
 
 func (s *Server) operatorAuthorized(r *http.Request) bool {
-	if s.operatorTokenValid(r) {
+	if s.operatorTokenValid(r) || scopedAdminCall(r) {
 		return true
 	}
 	identity, err := middleware.ShouldGetAuthenticatedIdentity(r.Context())
@@ -198,7 +198,14 @@ func (s *Server) lockAdminMutation(w http.ResponseWriter, r *http.Request) bool 
 }
 
 func (s *Server) registerAdminLegacy() {
-	handler := brc31CORS(s.requireOperator(s.adminMux))
+	legacy := s.requireOperator(s.adminMux)
+	handler := brc31CORS(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if hasScopedCall(r) {
+			s.adminMux.ServeHTTP(w, r)
+			return
+		}
+		legacy.ServeHTTP(w, r)
+	}))
 	s.mux.Handle("/admin", handler)
 	s.mux.Handle("/admin/", handler)
 }

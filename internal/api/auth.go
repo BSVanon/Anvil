@@ -9,6 +9,7 @@ import (
 
 	"github.com/BSVanon/Anvil/internal/clientkey"
 	"github.com/BSVanon/Anvil/internal/envelope"
+	"github.com/BSVanon/Anvil/internal/sidecar"
 )
 
 func operatorTokenDigest(token string) [sha256.Size]byte {
@@ -104,14 +105,14 @@ func (s *Server) requireAuthSSE(next http.HandlerFunc) http.HandlerFunc {
 }
 
 // isAuthed reports whether the request is authenticated: this node's
-// operator token, checked in constant time (isOperatorToken, above) — the
-// ONLY signal that gates `private` envelope data and metadata. A verified
+// operator token (isOperatorToken, above) or a scoped private read from
+// the control listener. A verified
 // x402 payment (withPayment, paid_outputs_context.go) and a validated app
 // token (appTokenTopic, app_token_context.go) are never sufficient on their
 // own. What either one unlocks of a monetized payload is decided per
 // envelope, by envelopeCovered (envelope_redaction.go).
 func (s *Server) isAuthed(r *http.Request) bool {
-	return s.isOperatorToken(r)
+	return s.isOperatorToken(r) || scopedCallScope(r) == sidecar.ScopePrivateRead
 }
 
 // latestVisibleEnvelope returns the newest envelope on a topic that the caller

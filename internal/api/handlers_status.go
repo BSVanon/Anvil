@@ -11,6 +11,7 @@ import (
 
 	"github.com/BSVanon/Anvil/internal/headers"
 	"github.com/BSVanon/Anvil/internal/overlay/health"
+	"github.com/BSVanon/Anvil/internal/sidecar"
 	"github.com/BSVanon/Anvil/internal/spv"
 	"github.com/BSVanon/Anvil/internal/version"
 	"github.com/libsv/go-p2p/wire"
@@ -82,7 +83,9 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
-	headersInfo, warnings := s.buildHeaderStatus(s.isOperatorToken(r))
+	operator := s.isOperatorToken(r)
+	privateEnvelopes := operator || scopedCallScope(r) == sidecar.ScopePrivateRead
+	headersInfo, warnings := s.buildHeaderStatus(operator)
 	stats := map[string]interface{}{
 		"node":    s.nodeName,
 		"version": version.Version,
@@ -90,17 +93,12 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if s.envelopeStore != nil {
-		// openRead admits an unauthenticated or paying caller too (not just
-		// the operator) — show the public-only view by default; only the
-		// operator sees the full aggregate. The ephemeral/durable totals
-		// must use the SAME filter as topics: an unfiltered total next to a
-		// public-only topic map lets a caller recover the private count by
-		// subtraction (durable+ephemeral minus the topic sum), which is
-		// just as much a leak as naming the topic directly.
+		// Keep the counts and topic map on the same visibility rule so a
+		// caller cannot infer hidden envelope counts by subtraction.
 		topics, _, hiddenEphemeral, hiddenDurable := s.publicEnvelopeSummary()
 		ephemeral := s.envelopeStore.PublicCountEphemeral()
 		durable := s.envelopeStore.PublicCountDurable()
-		if s.isAuthed(r) {
+		if privateEnvelopes {
 			topics = s.envelopeStore.Topics()
 			ephemeral = s.envelopeStore.CountEphemeral()
 			durable = s.envelopeStore.CountDurable()
@@ -157,7 +155,7 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if spvInfo, spvWarnings := s.buildSPVStatus(s.isOperatorToken(r)); len(spvInfo) > 0 {
+	if spvInfo, spvWarnings := s.buildSPVStatus(operator); len(spvInfo) > 0 {
 		stats["spv"] = spvInfo
 		warnings = append(warnings, spvWarnings...)
 	}
@@ -167,7 +165,7 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 			stats["gateway"] = g
 		}
 	}
-	if s.isAuthed(r) {
+	if operator {
 		// CH2-F: counts only, operator view; a channel or payer is never named here.
 		if c := s.channelStats(r.Context()); c != nil {
 			stats["channels"] = c
@@ -183,7 +181,7 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 		stats["content"] = cs
 	}
 
-	if s.isAuthed(r) { // the operator's view only (brc121.go)
+	if operator { // the operator's view only (brc121.go)
 		stats["brc121"] = s.paymentStatus()          // payment_earnings_guard.go
 		if b := s.brc105RecoveryStatus(); b != nil { // payment_brc105_server.go
 			stats["brc105"] = b

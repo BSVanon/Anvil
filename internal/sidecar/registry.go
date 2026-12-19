@@ -186,6 +186,7 @@ func (r *Registry) Get(name string) (Entry, bool) {
 func cloneEntry(entry Entry) Entry {
 	entry.Methods = slices.Clone(entry.Methods)
 	entry.Events = slices.Clone(entry.Events)
+	entry.Scopes = slices.Clone(entry.Scopes)
 	return entry
 }
 
@@ -358,7 +359,12 @@ func (r *Registry) Run(ctx context.Context) {
 		case <-ticker.C:
 			_ = r.load(ctx, false)
 			if r.control != nil {
+				r.mu.Lock()
 				r.secrets.refreshIfChanged()
+				r.control.mu.Lock()
+				r.control.revokeScopedStreamsLocked()
+				r.control.mu.Unlock()
+				r.mu.Unlock()
 				r.control.retryListener()
 			}
 		}

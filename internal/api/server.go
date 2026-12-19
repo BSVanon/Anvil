@@ -117,9 +117,10 @@ type Server struct {
 	customCaps           []map[string]interface{}
 	nodeWallet           sdk.Interface // go-sdk wallet for canonical BRC-31 messagebox auth (nil if mesh/wallet disabled)
 	earningsWithdrawer   EarningsWithdrawer
-	msgSessions          *sessionTokenStore      // 2a: per-identity SSE session tokens minted from a BRC-31 handshake
-	messageboxBRC31      bool                    // true when messagebox routes are served behind canonical BRC-31 mutual auth
-	brc31BodyGuard       *routeguard.Guard       // nil uses routeguard.Default; tests may inject a smaller guard
+	msgSessions          *sessionTokenStore // 2a: per-identity SSE session tokens minted from a BRC-31 handshake
+	messageboxBRC31      bool               // true when messagebox routes are served behind canonical BRC-31 mutual auth
+	brc31BodyGuard       *routeguard.Guard  // nil uses routeguard.Default; tests may inject a smaller guard
+	brc31Mux             *http.ServeMux
 	brc31BodyPatterns    map[string]struct{}     // method patterns recorded while building the authenticated sub-mux
 	brc31Sessions        *brc31SessionManager    // shared middleware sessions used to identify certificate-pending requests
 	brc31PaidAuth        brc31AuthFactory        // optional mutual auth on routes that may charge
