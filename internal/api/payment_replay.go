@@ -93,6 +93,20 @@ type paymentReplaySet struct {
 
 type paymentReplayClaim uint8
 
+func (s *paymentReplaySet) ready() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.expire()
+	return s.now().Sub(s.base) >= s.overflowUntil && s.size+len(s.inFlight) < s.capacity
+}
+
+func (s *paymentReplaySet) isInFlight(txid chainhash.Hash) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, ok := s.inFlight[txid]
+	return ok
+}
+
 const (
 	replayClaimed paymentReplayClaim = iota
 	replayAccepted

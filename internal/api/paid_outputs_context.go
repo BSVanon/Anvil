@@ -26,6 +26,7 @@ type verifiedPayment struct {
 	nodeCoverage    uint64            // what a BRC-121 payment paid the node: node coverage only (brc121.go)
 	nodeOutput      *int              // BRC-121's verified x-bsv-vout
 	txid            string            // the verified payment's transaction ID
+	paidSats        int               // verified receipt amount across its payees
 }
 
 type verifiedPaymentKey struct{}
@@ -87,6 +88,7 @@ func (pg *PaymentGate) withPayment(ctx context.Context, receipt *X402Receipt) co
 		nodeCoverage:    receipt.nodeCoverage,
 		nodeOutput:      receipt.nodeOutput,
 		txid:            receipt.TxID,
+		paidSats:        receipt.Satoshis,
 	}
 	ctx = context.WithValue(withPaid(ctx), verifiedPaymentKey{}, payment)
 	np, _ := ctx.Value(nodePriceKey{}).(*nodePrice)

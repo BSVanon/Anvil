@@ -130,7 +130,7 @@ func TestRegistryDefaultsCapacityAndUniqueNames(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, ok := r.Get("x")
-	got.revision = 0
+	got.revision = ""
 	if want := DefaultEntry("x", "http://[::1]:65535"); !ok || !reflect.DeepEqual(got, want) {
 		t.Fatalf("defaults = %+v, want %+v", got, want)
 	}

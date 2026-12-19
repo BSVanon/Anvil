@@ -21,7 +21,9 @@ func (s *Server) SetSidecarPaymentEvents(events *sidecar.Journal) {
 }
 
 // Only claim configured names, leaving unknown paths (including OPTIONS)
-// to the existing mux and its preflight handling.
+// to the existing mux and its preflight handling. An auth=brc31 entry runs
+// on the BRC-31 sub-mux (sidecar_brc31.go); on a node without BRC-31 (no
+// node wallet) it answers 503 here.
 func (s *Server) serveSidecar(w http.ResponseWriter, r *http.Request) bool {
 	if s.sidecars == nil || !strings.HasPrefix(r.URL.Path, "/svc/") {
 		return false
@@ -31,34 +33,47 @@ func (s *Server) serveSidecar(w http.ResponseWriter, r *http.Request) bool {
 	if !ok {
 		return false
 	}
+	if entry.Auth == "brc31" && s.sidecarBRC31 != nil {
+		s.sidecarBRC31.ServeHTTP(w, withSidecarEntry(r, entry))
+		return true
+	}
+	methods := append(sidecarMethods(entry), http.MethodOptions)
+	s.openPublicWithMethods(func(w http.ResponseWriter, r *http.Request) {
+		if !slices.Contains(entry.Methods, r.Method) {
+			writeSidecarMethodNotAllowed(w, entry)
+			return
+		}
+		if entry.Auth == "brc31" {
+			writeSidecarFailure(w, r, sidecar.Unavailable(http.StatusServiceUnavailable))
+			return
+		}
+		s.serveSidecarEntry(w, r, entry)
+	}, strings.Join(methods, ", "))(w, r)
+	return true
+}
+
+// sidecarMethods is the entry's methods in a fixed order.
+func sidecarMethods(entry sidecar.Entry) []string {
 	methods := make([]string, 0, len(entry.Methods)+1)
 	for _, method := range [...]string{http.MethodGet, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete} {
 		if slices.Contains(entry.Methods, method) {
 			methods = append(methods, method)
 		}
 	}
-	methods = append(methods, http.MethodOptions)
-	s.openPublicWithMethods(func(w http.ResponseWriter, r *http.Request) {
-		if !slices.Contains(entry.Methods, r.Method) {
-			w.Header().Set("Allow", strings.Join(entry.Methods, ", "))
-			writeCodedError(w, http.StatusMethodNotAllowed, "ERR_SIDECAR_METHOD_NOT_ALLOWED", "Sidecar method not allowed.")
-			return
-		}
-		var failure *sidecar.Failure
-		if entry.Auth == "brc31" || entry.PriceSats > 0 {
-			failure = sidecar.Unavailable(http.StatusServiceUnavailable)
-		} else {
-			failure = s.sidecars.Forward(w, r, entry, sidecar.Caller{IdentityKey: "unknown"})
-		}
-		if failure != nil {
-			if failure.Status == http.StatusBadRequest {
-				routeguard.Refuse(w, r)
-				r.Body = nil // Skip the server's unread-body probe for a rejected target.
-			}
-			writeCodedError(w, failure.Status, failure.Code, failure.Description)
-		}
-	}, strings.Join(methods, ", "))(w, r)
-	return true
+	return methods
+}
+
+func writeSidecarMethodNotAllowed(w http.ResponseWriter, entry sidecar.Entry) {
+	w.Header().Set("Allow", strings.Join(entry.Methods, ", "))
+	writeCodedError(w, http.StatusMethodNotAllowed, "ERR_SIDECAR_METHOD_NOT_ALLOWED", "Sidecar method not allowed.")
+}
+
+func writeSidecarFailure(w http.ResponseWriter, r *http.Request, failure *sidecar.Failure) {
+	if failure.Status == http.StatusBadRequest {
+		routeguard.Refuse(w, r)
+		r.Body = nil // Skip the server's unread-body probe for a rejected target.
+	}
+	writeCodedError(w, failure.Status, failure.Code, failure.Description)
 }
 
 func stripSidecarHeaders(headers http.Header) {

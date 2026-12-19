@@ -3,7 +3,6 @@ package api
 import (
 	"net/http"
 	"os"
-	"path/filepath"
 	"regexp"
 	"strings"
 )
@@ -74,23 +73,14 @@ func (s *brc105RecoveryStore) deleteRecord(id string) brc105DeleteOutcome {
 	s.passMu.Lock()
 	defer s.passMu.Unlock()
 	s.mu.Lock()
-	_, owned := s.live[name]
-	closed := s.closed
-	s.mu.Unlock()
-	if owned {
+	defer s.mu.Unlock()
+	if _, owned := s.live[name]; owned {
 		return brc105DeleteLive
 	}
-	if closed {
-		return brc105DeleteFailed
-	}
-	if _, err := os.Stat(filepath.Join(s.dir, name)); err != nil {
+	if err := s.removeLocked(name); err != nil {
 		if os.IsNotExist(err) {
 			return brc105DeleteMissing
 		}
-		return brc105DeleteFailed
-	}
-	s.remove(name)
-	if _, err := os.Stat(filepath.Join(s.dir, name)); err == nil {
 		return brc105DeleteFailed
 	}
 	return brc105Deleted

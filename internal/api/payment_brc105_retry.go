@@ -2,7 +2,9 @@ package api
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"os"
 
 	anvilwallet "github.com/BSVanon/Anvil/internal/wallet"
 )
@@ -12,8 +14,8 @@ import (
 // (resumeBRC105Payments) and once per auto-scan tick (RetryBRC105Payments,
 // registered on the node wallet's scan loop by the daemon). A pass is one
 // bounded walk over the records no running request owns, under one deadline;
-// a record is deleted once the wallet holds its transaction, or once the
-// wallet refuses it conclusively (brc105PaymentRefused: a verdict that cannot
+// an inserted record remains for the client's one attempt until its expiry.
+// A record is deleted when the wallet refuses it conclusively (a verdict that cannot
 // change for the same bytes), which also releases the payment's prefix claim
 // and is counted as refused. An uncertain verdict and an unreadable record
 // keep the record, counted, for the operator (brc105Status,
@@ -32,9 +34,8 @@ func (pg *PaymentGate) RetryBRC105Payments() {
 }
 
 // resumeBRC105Payments inserts every payment a stop left between its prefix
-// claim and its insertion, under one deadline. A record is deleted only once
-// the wallet holds its transaction; any other outcome keeps it for the next
-// pass. The caller holds passMu, or runs before any tick can (startup).
+// claim and its insertion, under one deadline, and prunes expired inserted
+// records. The caller holds passMu, or runs before any tick can (startup).
 func (pg *PaymentGate) resumeBRC105Payments() {
 	store := pg.brc105.recovery
 	names, err := store.pending()
@@ -49,8 +50,7 @@ func (pg *PaymentGate) resumeBRC105Payments() {
 		err := pg.resumeBRC105Payment(ctx, name)
 		switch {
 		case err == nil:
-		case brc105PaymentRefused(err):
-			pg.forgetRefusedBRC105Record(name)
+		case errors.Is(err, errBRC105RecoveryRefused):
 			refused++
 		default:
 			kept++
@@ -65,33 +65,47 @@ func (pg *PaymentGate) resumeBRC105Payments() {
 	}
 }
 
+var errBRC105RecoveryRefused = errors.New("BRC-105 recovery payment refused")
+
 func (pg *PaymentGate) resumeBRC105Payment(ctx context.Context, name string) error {
-	rec, err := pg.brc105.recovery.read(name)
+	store := pg.brc105.recovery
+	rec, taken, err := store.take(name)
+	if errors.Is(err, os.ErrNotExist) || (err == nil && !taken) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}
-	if pg.brc105WalletHolds(ctx, rec.TxID) {
-		pg.brc105.recovery.remove(name)
+	defer store.release(name)
+	if !rec.Inserted {
+		if !pg.brc105WalletHolds(ctx, rec.TxID) {
+			err := anvilwallet.InternalizeSealedEarnings(ctx, pg.brc105.wallet, rec.BEEF, rec.OutputIndex, rec.Derivation,
+				"Payment for request", nil, "paymentMiddleware")
+			if err != nil {
+				if brc105PaymentRefused(err) {
+					pg.forgetRefusedBRC105Record(name, rec.TxID)
+					return errBRC105RecoveryRefused
+				}
+				return err
+			}
+		}
+		if err := store.markInserted(name, rec); err != nil {
+			return err
+		}
 		return nil
 	}
-	if err := anvilwallet.InternalizeSealedEarnings(ctx, pg.brc105.wallet, rec.BEEF, rec.OutputIndex, rec.Derivation,
-		"Payment for request", nil, "paymentMiddleware"); err != nil {
-		return err
+	if rec.expired(store.now()) {
+		return store.consume(name)
 	}
-	pg.brc105.recovery.remove(name)
 	return nil
 }
 
 // forgetRefusedBRC105Record deletes a record the wallet refused for good and
 // releases the prefix its payment claimed, so the payer may pay again.
-func (pg *PaymentGate) forgetRefusedBRC105Record(name string) {
-	rec, err := pg.brc105.recovery.read(name)
+func (pg *PaymentGate) forgetRefusedBRC105Record(name, txid string) {
 	pg.brc105.recovery.remove(name)
-	if err != nil {
-		return
-	}
-	if prefix, held := pg.brc105.prefixes.prefixOf(rec.TxID); held {
-		if err := pg.brc105.prefixes.release(prefix, rec.TxID); err != nil {
+	if prefix, held := pg.brc105.prefixes.prefixOf(txid); held {
+		if err := pg.brc105.prefixes.release(prefix, txid); err != nil {
 			pg.logger.Error("BRC-105 payment claim release failed after a refusal at a retry pass")
 		}
 	}

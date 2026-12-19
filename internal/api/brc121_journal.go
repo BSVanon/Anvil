@@ -53,6 +53,7 @@ type brc121Entry struct {
 	BEEF             []byte `json:"beef"` // the subject's closure, as an Atomic BEEF
 	Kept             int64  `json:"kept"` // unix seconds, the node's clock
 	Binding          string `json:"binding,omitempty"`
+	Generation       string `json:"generation,omitempty"`
 }
 
 // releasedFormat reports the journal shape written by released v3.7.0. Those
@@ -70,9 +71,10 @@ func (e *brc121Entry) recoversRequest(binding string) bool {
 // time held in memory so its size and age are read without loading a BEEF.
 // Writes are synced.
 type brc121Journal struct {
-	db   *leveldb.DB
-	mu   sync.Mutex
-	kept map[string]int64 // txid -> Kept
+	db     *leveldb.DB
+	mu     sync.Mutex
+	kept   map[string]int64 // txid -> Kept
+	closed bool
 }
 
 var (
@@ -101,7 +103,18 @@ func openBRC121Journal(dir string) (*brc121Journal, error) {
 	return j, nil
 }
 
-func (j *brc121Journal) close() error { return j.db.Close() }
+func (j *brc121Journal) close() error {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	j.closed = true
+	return j.db.Close()
+}
+
+func (j *brc121Journal) ready() bool {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return !j.closed && len(j.kept) < maxBRC121JournalEntries
+}
 
 // add keeps e. A txid already kept is kept once, at its first time.
 func (j *brc121Journal) add(e *brc121Entry) (bool, error) {
@@ -242,7 +255,7 @@ func (b *brc121Gate) keep(ctx context.Context, p *brc121Payment) error {
 	added, err := b.journal.add(&brc121Entry{
 		TxID: p.txid.String(), Vout: p.vout, Nonce: p.nonce, Time: p.time,
 		SenderCiphertext: base64.RawStdEncoding.EncodeToString(encrypted.Ciphertext),
-		Satoshis:         p.sats, Price: p.price, BEEF: p.atomic, Kept: b.now().Unix(), Binding: p.binding,
+		Satoshis:         p.sats, Price: p.price, BEEF: p.atomic, Kept: b.now().Unix(), Binding: p.binding, Generation: p.generation,
 	})
 	if !added {
 		b.live.cancel(p.client)

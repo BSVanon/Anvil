@@ -218,11 +218,13 @@ func TestConfiguredSidecarRoutePolicies(t *testing.T) {
 		name, method, auth string
 		price              int64
 		want               int
+		code               string
 	}{
-		{"unsupported method", "DELETE", "none", 0, 405},
-		{"requires auth", "GET", "brc31", 0, 503},
-		{"requires payment", "GET", "none", 1, 503},
-		{"awaiting health", "GET", "none", 0, 503},
+		{"unsupported method", "DELETE", "none", 0, 405, ""},
+		// The test server has no node wallet, so no BRC-31 and no payment gate.
+		{"brc31 without a node wallet", "GET", "brc31", 0, 503, "ERR_SIDECAR_UNAVAILABLE"},
+		{"priced without a payment gate", "GET", "none", 1, 503, "ERR_SIDECAR_PAYMENT_UNAVAILABLE"},
+		{"awaiting health", "GET", "none", 0, 503, "ERR_SIDECAR_UNAVAILABLE"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var handler http.Handler
@@ -249,8 +251,8 @@ func TestConfiguredSidecarRoutePolicies(t *testing.T) {
 			if w.Code != tc.want || w.Header().Get("Access-Control-Allow-Origin") != "*" {
 				t.Fatalf("response = %d %v %q", w.Code, w.Header(), w.Body)
 			}
-			if tc.want == 503 {
-				assertSidecarError(t, w, tc.want, "ERR_SIDECAR_UNAVAILABLE", upstream)
+			if tc.code != "" {
+				assertSidecarError(t, w, tc.want, tc.code, upstream)
 			}
 		})
 	}

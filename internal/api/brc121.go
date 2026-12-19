@@ -188,7 +188,7 @@ func (pg *PaymentGate) brc121Offer(r *http.Request, payees []Payee, tokenGated, 
 	if pg.brc121 == nil || tokenGated || disabledFallback || len(payees) == 0 {
 		return 0
 	}
-	if pg.headersFresh != nil && !pg.headersFresh(time.Now()) {
+	if !pg.brc121HeadersReady() {
 		return 0
 	}
 	node := pg.nodePayee(r)
@@ -201,6 +201,10 @@ func (pg *PaymentGate) brc121Offer(r *http.Request, payees []Payee, tokenGated, 
 		}
 	}
 	return node.AmountSats
+}
+
+func (pg *PaymentGate) brc121HeadersReady() bool {
+	return pg.headersFresh == nil || pg.headersFresh(time.Now())
 }
 
 // issueBRC121Offer answers a node-only 402 with BRC-121 headers (price and
@@ -225,6 +229,9 @@ func (pg *PaymentGate) takesBRC121(r *http.Request) bool {
 func (pg *PaymentGate) serveBRC121(w http.ResponseWriter, r *http.Request, next http.HandlerFunc, payees []Payee, tokenGated, disabledFallback bool) {
 	b := pg.brc121
 	offer := pg.brc121Offer(r, payees, tokenGated, disabledFallback)
+	if scope := sidecarRequestOf(r); scope.binding != "" && scope.offers&sidecarBRC121 == 0 {
+		offer = 0
+	}
 	if r.Header.Get(HeaderBSVPayment) != "" || r.Header.Get(HeaderX402Proof) != "" {
 		b.writeBRC121Refusal(w, r, offer, errBRC121MixedMethods)
 		return

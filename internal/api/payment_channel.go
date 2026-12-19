@@ -67,6 +67,9 @@ func carriesOtherPayment(r *http.Request) bool {
 // offersChannel mirrors offersBRC105: the method is offered where the node is
 // the only payee at its own price, never on a token-gated or split route.
 func (pg *PaymentGate) offersChannel(r *http.Request, payees []Payee, tokenGated, disabledFallback bool) bool {
+	if _, sidecarRoute := sidecarEntryOf(r); sidecarRoute {
+		return false // Each paid side-car forward requires a transaction ID.
+	}
 	if pg.channels == nil || tokenGated || disabledFallback || len(payees) != 1 {
 		return false
 	}

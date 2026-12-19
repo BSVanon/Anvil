@@ -42,17 +42,18 @@ var (
 
 // brc121Payment is a BRC-121 payment once its headers and BEEF are read.
 type brc121Payment struct {
-	sender  *ec.PublicKey
-	nonce   string // the derivation prefix, canonical base64
-	time    string // the millisecond timestamp, as sent; its base64 is the suffix
-	vout    uint32
-	tx      *transaction.Transaction // the subject, its inputs linked to the BEEF's
-	txid    chainhash.Hash
-	atomic  []byte // the subject and its kept ancestry, as an Atomic BEEF
-	sats    uint64 // what output vout pays
-	price   int    // price checked when this payment was first journaled
-	client  [32]byte
-	binding string // request fields and payees this payment was kept for
+	sender     *ec.PublicKey
+	nonce      string // the derivation prefix, canonical base64
+	time       string // the millisecond timestamp, as sent; its base64 is the suffix
+	vout       uint32
+	tx         *transaction.Transaction // the subject, its inputs linked to the BEEF's
+	txid       chainhash.Hash
+	atomic     []byte // the subject and its kept ancestry, as an Atomic BEEF
+	sats       uint64 // what output vout pays
+	price      int    // price checked when this payment was first journaled
+	client     [32]byte
+	binding    string // request fields and payees this payment was kept for
+	generation string // side-car revision at admission
 }
 
 func refuseMalformed(format string, a ...interface{}) error {

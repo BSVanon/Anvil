@@ -10,6 +10,7 @@ import (
 	"github.com/BSVanon/Anvil/internal/capbox"
 	"github.com/BSVanon/Anvil/internal/gateway"
 	"github.com/BSVanon/Anvil/internal/overlay/routeguard"
+	"github.com/BSVanon/Anvil/internal/sidecar"
 )
 
 const (
@@ -155,6 +156,15 @@ var brc31BodyRoutes = map[string]brc31BodyRoute{
 	"DELETE /admin/brc105/recovery/{id}":       brc31JSONRoute(maxBRC31DefaultBody),
 	"POST /upload":                             brc31JSONRoute(maxBRC31DefaultBody),
 	"POST /renew":                              brc31JSONRoute(maxBRC31DefaultBody),
+	// Side-car routes for auth=brc31 entries (sidecarBRC31Patterns,
+	// sidecar_brc31.go). Listed here so the table stays complete; the cap
+	// that applies is the entry's own max_body_bytes, set per request by
+	// sidecarBRC31BodyRoute.
+	"GET /svc/":    sidecarBRC31Body,
+	"POST /svc/":   sidecarBRC31Body,
+	"PUT /svc/":    sidecarBRC31Body,
+	"PATCH /svc/":  sidecarBRC31Body,
+	"DELETE /svc/": sidecarBRC31Body,
 }
 
 func brc31RouteFor(mux *http.ServeMux, r *http.Request) brc31BodyRoute {
@@ -189,8 +199,13 @@ func (s *Server) boundBRC31Body(mux *http.ServeMux, next http.Handler) http.Hand
 			spec = route
 		}
 		spec = s.channelBRC31BodyRoute(r, spec)
+		spec = s.sidecarBRC31BodyRoute(r, spec)
 		if r.ContentLength > spec.route.MaxBody {
 			routeguard.Refuse(w, r)
+			if _, ok := sidecarEntryOf(r); ok {
+				writeSidecarFailure(w, r, sidecar.BodyTooLarge())
+				return
+			}
 			s.writeBRC31BodyError(w, &http.MaxBytesError{Limit: spec.route.MaxBody})
 			return
 		}
@@ -216,6 +231,7 @@ func (s *Server) boundBRC31Body(mux *http.ServeMux, next http.Handler) http.Hand
 		}
 		r.Body = io.NopCloser(bytes.NewReader(body))
 		r.ContentLength = int64(len(body))
+		r = withBRC105BodyHash(r, body)
 		done, ok := s.acceptBRC31Handshake(w, r, body)
 		if !ok {
 			return

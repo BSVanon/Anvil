@@ -73,6 +73,7 @@ func (s *Server) handleX402Discovery(w http.ResponseWriter, r *http.Request) {
 
 	gatedEndpoints = append(gatedEndpoints, s.registeredPaidEndpoints(priceFor)...)
 	annotatePriceVariation(gatedEndpoints)
+	gatedEndpoints = append(gatedEndpoints, s.sidecarPaidEndpoints()...) // sidecar_catalog.go
 
 	models := []string{"node_merchant"}
 	if s.paymentGate != nil {

@@ -120,6 +120,7 @@ func (s *Server) registerMessageboxBRC31() {
 	s.registerRelayRoutes(sub)
 	s.registerStorageReadRoutes(sub)
 	s.registerChannelStatusRoute(sub)
+	s.registerSidecarBRC31(sub, authMW)
 	s.registerAdminRoutes(func(pattern string, handler http.Handler) {
 		s.registerBRC31Route(sub, pattern, s.requireOperator(handler))
 	})

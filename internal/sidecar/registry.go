@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"reflect"
 	"slices"
 	"sort"
 	"sync"
@@ -41,7 +40,6 @@ type Registry struct {
 	mu       sync.RWMutex
 	services map[string]*service
 	inFlight map[string]int
-	revision uint64
 
 	// Disk operations serialize independently of request admission and probes.
 	disk    chan struct{}
@@ -211,11 +209,19 @@ func (r *Registry) save(entry Entry, add bool) error {
 			if len(entries) >= maxEntries {
 				return nil, errors.New("sidecar registry is full")
 			}
-			return append(entries, entry), nil
-		}
-		if index < 0 {
+		} else if index < 0 {
 			return nil, errors.New("sidecar name not configured")
 		}
+		nonce, err := randomHex(16)
+		if err != nil {
+			return nil, errRegistry
+		}
+		if add {
+			entry.instance, entry.edit = nonce, ""
+			return append(entries, toRegistryEntry(entry).entry()), nil
+		}
+		entry.instance, entry.edit = entries[index].instance, nonce
+		entry = toRegistryEntry(entry).entry()
 		entries[index] = entry
 		return entries, nil
 	})
@@ -259,7 +265,7 @@ func (r *Registry) mutate(name string, validateSecrets bool, change func([]Entry
 }
 
 func (r *Registry) commit(entries []Entry, reconcile func([]Entry) error) error {
-	if err := writeJSON(r.path, entries); err != nil {
+	if err := writeEntries(r.path, entries); err != nil {
 		return errRegistry
 	}
 	loaded, stamp, err := r.read()
@@ -282,17 +288,20 @@ func (r *Registry) commit(entries []Entry, reconcile func([]Entry) error) error 
 }
 
 func (r *Registry) read() ([]Entry, fileStamp, error) {
-	entries := []Entry{}
-	stamp, err := readJSON(r.path, &entries, false)
-	if err != nil || entries == nil || len(entries) > maxEntries {
+	stored := []registryEntry{}
+	stamp, err := readJSON(r.path, &stored, false)
+	if err != nil || stored == nil || len(stored) > maxEntries {
 		return nil, stamp, errRegistry
 	}
+	entries := make([]Entry, 0, len(stored))
 	names := make(map[string]bool, len(entries))
-	for _, entry := range entries {
+	for _, item := range stored {
+		entry := item.entry()
 		if entry.validate() != nil || names[entry.Name] {
 			return nil, stamp, errRegistry
 		}
 		names[entry.Name] = true
+		entries = append(entries, entry)
 	}
 	return entries, stamp, nil
 }
@@ -302,17 +311,10 @@ func (r *Registry) replace(entries []Entry) {
 	defer r.mu.Unlock()
 	next := make(map[string]*service, len(entries))
 	for _, entry := range entries {
-		entry.revision = 0
-		if current := r.services[entry.Name]; current != nil {
-			old := current.entry
-			old.revision = 0
-			if reflect.DeepEqual(old, entry) {
-				next[entry.Name] = current
-				continue
-			}
+		if current := r.services[entry.Name]; current != nil && current.entry.revision == entry.revision {
+			next[entry.Name] = current
+			continue
 		}
-		r.revision++
-		entry.revision = r.revision
 		generation, retire := context.WithCancel(context.Background())
 		svc := &service{entry: cloneEntry(entry), generation: generation, retire: retire}
 		r.startProbe(svc)

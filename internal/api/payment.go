@@ -259,6 +259,10 @@ func (pg *PaymentGate) Middleware(next http.HandlerFunc) http.HandlerFunc {
 		}
 		proofHeader := r.Header.Get(HeaderX402Proof)
 		bsvPayment := r.Header.Get(HeaderBSVPayment)
+		if sidecarRequestOf(r).binding != "" && (proofHeader != "" || bsvPayment == "") {
+			pg.issueSidecarPaymentOffer(w, r, payees)
+			return
+		}
 		if proofHeader == "" && bsvPayment == "" {
 			offer := pg.brc121Offer(r, payees, tokenGated, disabledFallback)
 			if offer > 0 {

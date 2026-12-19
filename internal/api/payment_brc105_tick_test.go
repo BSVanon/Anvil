@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/BSVanon/Anvil/internal/doctor"
 	anvilwallet "github.com/BSVanon/Anvil/internal/wallet"
@@ -74,24 +75,30 @@ func TestBRC105LeftoverRecordsRetryOnTickAndCorruptOnesAreReported(t *testing.T)
 	}
 
 	gate.RetryBRC105Payments() // the scanner tick
-	if node.callCount() != 2 || brc105PendingCount(t, gate) != 1 {
-		t.Fatalf("after the tick wallet=%d records=%d, want the sound record inserted and removed", node.callCount(), brc105PendingCount(t, gate))
+	if node.callCount() != 2 || brc105PendingCount(t, gate) != 2 {
+		t.Fatalf("after the tick wallet=%d records=%d, want the sound record inserted and kept", node.callCount(), brc105PendingCount(t, gate))
 	}
-	if _, err := os.Stat(filepath.Join(dataDir, brc105RecoveryDir, sound)); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("the inserted record's file: %v, want it removed", err)
+	rec, err := gate.brc105.recovery.read(sound)
+	if err != nil || !rec.Inserted {
+		t.Fatalf("the inserted record's file: %v, want it marked inserted", err)
 	}
 	if _, err := os.Stat(corrupt); err != nil {
 		t.Fatalf("the corrupt record: %v, want it kept", err)
 	}
 	status := gate.brc105Status()
-	if status["unresolved"] != 1 || status["records"] != 1 || status["cap"] != brc105RecoveryCapacity {
-		t.Fatalf("brc105 status after the tick = %v, want unresolved 1, records 1, cap %d", status, brc105RecoveryCapacity)
+	if status["unresolved"] != 1 || status["records"] != 2 || status["cap"] != brc105RecoveryCapacity {
+		t.Fatalf("brc105 status after the tick = %v, want unresolved 1, records 2, cap %d", status, brc105RecoveryCapacity)
 	}
 	if warning := gate.brc105RecoveryWarning(); !strings.Contains(warning, "1") || strings.Contains(warning, corrupt) {
 		t.Fatalf("warning after the tick = %q, want the 1 record left and no path", warning)
 	}
 
-	gate.RetryBRC105Payments() // another tick: the corrupt record is never a wallet call
+	gate.RetryBRC105Payments()
+	if node.callCount() != 2 || brc105PendingCount(t, gate) != 2 {
+		t.Fatal("a second tick reinserted the payment or removed its attempt")
+	}
+	gate.brc105.recovery.now = func() time.Time { return time.Unix(rec.Expires, 0) }
+	gate.RetryBRC105Payments() // expiration removes only the inserted record
 	if node.callCount() != 2 || brc105PendingCount(t, gate) != 1 {
 		t.Fatalf("after a second tick wallet=%d records=%d, want no change", node.callCount(), brc105PendingCount(t, gate))
 	}

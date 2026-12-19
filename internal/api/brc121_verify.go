@@ -47,6 +47,8 @@ func (pg *PaymentGate) acceptBRC121(ctx context.Context, h http.Header, price in
 	}
 	p.client = client
 	p.binding = binding
+	scope, _ := ctx.Value(sidecarPaymentKey{}).(sidecarPaymentRequest)
+	p.generation = scope.generation
 	kept, wasKept, journalErr := b.journal.lookup(p.txid.String())
 	checkedPrice := price
 	matchingKept := wasKept && journalErr == nil && kept.Binding != "" && kept.Binding == binding

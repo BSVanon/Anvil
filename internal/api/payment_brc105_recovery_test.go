@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -80,8 +81,33 @@ func TestBRC105StopBetweenClaimAndInsertionResumesAtStartup(t *testing.T) {
 	case <-time.After(30 * time.Second):
 		t.Fatal("the paid request never reached the wallet insertion")
 	}
+	headers := map[string]string{HeaderBSVPayment: capture.payment()}
+	t.Run("ordinary in-flight duplicate", func(t *testing.T) {
+		duplicateClient := authhttp.New(clientWallet, authhttp.WithoutLogging())
+		duplicate := brc105Fetch(t, duplicateClient, server.URL+"/paid", headers)
+		body, err := io.ReadAll(duplicate.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		const want = `{"status":"error","code":"ERR_PAYMENT_OUTCOME_UNCERTAIN","description":"The payment transaction is already being checked.","error":"The payment transaction is already being checked."}` + "\n"
+		var decoded codedError
+		if err := json.Unmarshal(body, &decoded); err != nil {
+			t.Fatal(err)
+		}
+		if duplicate.StatusCode != http.StatusConflict || decoded.Code != "ERR_PAYMENT_OUTCOME_UNCERTAIN" || string(body) != want {
+			t.Fatalf("duplicate HTTP %d code %q body %q, want HTTP 409 body %q", duplicate.StatusCode, decoded.Code, body, want)
+		}
+		t.Logf("duplicate HTTP %d code %s body %q", duplicate.StatusCode, decoded.Code, body)
+		if brc105PendingCount(t, gate) != 1 || brc105ReserveCount(gate) != 1 || len(gate.brc105.recovery.retryable()) != 0 {
+			t.Fatal("the first request no longer exclusively owns its single recovery record")
+		}
+	})
 	assertTreeOmitsPublicKey(t, dir, payer.PublicKey)
-	gate.close() // the stop: nothing after the claim runs on this node
+	gate.closeBRC105() // stop the journals while insertion is in progress
+	close(stalled.release)
+	<-finished
+	server.Close()
+	gate.close()
 
 	restartedGate, restartedServer := newBRC105Harness(t, node, dir, &runs)
 	defer restartedGate.close()
@@ -89,20 +115,27 @@ func TestBRC105StopBetweenClaimAndInsertionResumesAtStartup(t *testing.T) {
 	if earnings, ordinary := brc105EarningsCount(t, node); earnings != 1 || ordinary != 0 {
 		t.Fatalf("after restart earnings=%d default=%d, want the stopped payment in earnings once", earnings, ordinary)
 	}
-	retry := brc105Fetch(t, authhttp.New(clientWallet, authhttp.WithoutLogging()), restartedServer.URL+"/paid",
-		map[string]string{HeaderBSVPayment: capture.payment()})
-	if retry.StatusCode == http.StatusOK {
-		t.Fatal("the stopped payment's envelope bought a request after the restart")
+	if brc105PendingCount(t, restartedGate) != 1 {
+		t.Fatal("startup did not preserve the service attempt")
 	}
-
-	close(stalled.release)
-	<-finished
-	server.Close()
+	retryClient := authhttp.New(clientWallet, authhttp.WithoutLogging())
+	wrong := brc105Fetch(t, retryClient, restartedServer.URL+"/other", headers)
+	if wrong.StatusCode != http.StatusBadRequest || brc105PendingCount(t, restartedGate) != 1 {
+		t.Fatalf("another route got status %d or removed the record", wrong.StatusCode)
+	}
+	retry := brc105Fetch(t, retryClient, restartedServer.URL+"/paid", headers)
+	if retry.StatusCode != http.StatusOK {
+		t.Fatalf("the stopped payment's retry after restart = %d, want 200", retry.StatusCode)
+	}
+	replay := brc105Fetch(t, retryClient, restartedServer.URL+"/paid", headers)
+	if replay.StatusCode != http.StatusBadRequest {
+		t.Fatalf("replay after the service attempt = %d, want 400", replay.StatusCode)
+	}
 	if earnings, ordinary := brc105EarningsCount(t, node); earnings != 1 || ordinary != 0 {
 		t.Fatalf("finally earnings=%d default=%d, want the payment in earnings once", earnings, ordinary)
 	}
-	if runs.Load() != 0 {
-		t.Fatalf("handler runs = %d, want none: the stopped request was never served", runs.Load())
+	if runs.Load() != 1 {
+		t.Fatalf("handler runs = %d, want one", runs.Load())
 	}
 	if left, err := restartedGate.brc105.recovery.pending(); err != nil || len(left) != 0 {
 		t.Fatalf("recovery records after insertion = %v (%v), want none", left, err)
@@ -127,7 +160,7 @@ func (w *brc105InsertWallet) InternalizeAction(_ context.Context, args wallet.In
 
 // A kept payment the wallet cannot insert at startup stays for the next
 // start; the start that inserts it hands the wallet the kept BEEF and the
-// sealed signing tuple unchanged, and deletes the record. The record names
+// sealed signing tuple unchanged, and marks the record inserted. The record names
 // neither the payer nor the prefix in the clear.
 func TestBRC105KeptPaymentStaysUntilTheWalletInsertsIt(t *testing.T) {
 	dir := t.TempDir()
@@ -177,8 +210,8 @@ func TestBRC105KeptPaymentStaysUntilTheWalletInsertsIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer second.closeBRC105()
-	if left, _ := store.pending(); len(left) != 0 {
-		t.Fatalf("records after an accepted insertion = %v, want none", left)
+	if rec, err := store.read(name); err != nil || !rec.Inserted {
+		t.Fatalf("record after an accepted insertion was not marked inserted: %v", err)
 	}
 	if len(accepting.got) != 1 {
 		t.Fatalf("insertions = %d, want one", len(accepting.got))

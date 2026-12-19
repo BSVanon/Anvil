@@ -175,6 +175,7 @@ func TestWatcherDetectsSameSizeAndMtimeEdits(t *testing.T) {
 		if err := r.Add(entry); err != nil {
 			t.Fatal(err)
 		}
+		entry, _ = r.Get("x")
 		before, err := os.Stat(r.path)
 		if err != nil {
 			t.Fatal(err)
@@ -191,7 +192,7 @@ func TestWatcherDetectsSameSizeAndMtimeEdits(t *testing.T) {
 			path := r.path
 			if tc.replace {
 				path += ".replacement"
-				if err := writeJSON(path, []Entry{entry}); err != nil {
+				if err := writeEntries(path, []Entry{entry}); err != nil {
 					t.Fatal(err)
 				}
 			} else {

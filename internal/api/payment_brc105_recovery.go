@@ -11,9 +11,9 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/BSVanon/Anvil/internal/fsutil"
 	anvilwallet "github.com/BSVanon/Anvil/internal/wallet"
@@ -22,7 +22,7 @@ import (
 
 // A BRC-105 payment whose prefix is claimed has no other copy on the node
 // until the wallet inserts it. brc105RecoveryStore keeps, from before the
-// claim until the insertion's outcome is known, what insertion needs: the
+// claim until the request is served or the inserted record expires, what insertion needs: the
 // verified Atomic BEEF, the output index and the signing tuple (protocol,
 // prefix and suffix, payer) sealed to the node wallet by
 // anvilwallet.SealEarningsDerivation, so no payer key or prefix is on disk in
@@ -30,11 +30,10 @@ import (
 // inserts the output then.
 const (
 	brc105RecoveryDir = "payment-brc105-pending"
-	// brc105RecoveryCapacity bounds the records kept at once. A record lives
-	// only while its payment is being inserted, or after a stop until the
-	// next start inserts it; past the bound new payments get a 503.
+	// brc105RecoveryCapacity bounds both pending and inserted records.
 	brc105RecoveryCapacity = 256
 	brc105RecoveryMaxBytes = 2 * maxPaymentHeaderBytes
+	brc105RecoveryTTL      = 15 * time.Minute
 )
 
 var errBRC105RecoveryFull = errors.New("BRC-105 recovery store is full")
@@ -44,6 +43,16 @@ type brc105RecoveryRecord struct {
 	BEEF        []byte `json:"beef"`
 	OutputIndex uint32 `json:"outputIndex"`
 	Derivation  string `json:"derivation"`
+	Request     string `json:"request,omitempty"`
+	Generation  string `json:"generation,omitempty"`
+	Scope       string `json:"scope,omitempty"`
+	Price       int    `json:"price,omitempty"`
+	Expires     int64  `json:"expires,omitempty"`
+	Inserted    bool   `json:"inserted,omitempty"`
+}
+
+func (rec brc105RecoveryRecord) expired(now time.Time) bool {
+	return rec.Inserted && now.Unix() >= rec.Expires
 }
 
 type brc105RecoveryStore struct {
@@ -54,6 +63,8 @@ type brc105RecoveryStore struct {
 	// live names the records of requests still running: a retry pass
 	// (payment_brc105_retry.go) leaves those to their request.
 	live map[string]struct{}
+	// kept counts records by txid for prefix-journal retention.
+	kept map[string]int
 	// unresolved is how many records the last retry pass left in place.
 	unresolved int
 	// refused counts the records a retry pass deleted on a conclusive wallet
@@ -61,9 +72,13 @@ type brc105RecoveryStore struct {
 	refused int
 	// passMu serializes retry passes: the startup pass and the scan ticks.
 	passMu sync.Mutex
+	now    func() time.Time
 }
 
 func openBRC105RecoveryStore(dataDir string) (*brc105RecoveryStore, error) {
+	if strings.TrimSpace(dataDir) == "" {
+		return nil, errors.New("BRC-105 requires a data directory")
+	}
 	dir := filepath.Join(dataDir, brc105RecoveryDir)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("create BRC-105 recovery directory: %w", err)
@@ -72,14 +87,17 @@ func openBRC105RecoveryStore(dataDir string) (*brc105RecoveryStore, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read BRC-105 recovery directory: %w", err)
 	}
-	s := &brc105RecoveryStore{dir: dir, live: map[string]struct{}{}}
+	s := &brc105RecoveryStore{dir: dir, live: map[string]struct{}{}, kept: map[string]int{}, now: time.Now}
 	for _, entry := range entries {
 		switch name := entry.Name(); {
 		case strings.HasSuffix(name, ".tmp"):
 			// A save that never completed: its prefix claim was never tried.
 			_ = os.Remove(filepath.Join(dir, name))
+		case strings.HasSuffix(name, ".consumed"):
+			_ = os.Remove(filepath.Join(dir, name))
 		case strings.HasSuffix(name, ".json"):
 			s.count++
+			s.kept[recoveryTxID(name)]++
 		}
 	}
 	return s, nil
@@ -120,13 +138,15 @@ func (s *brc105RecoveryStore) save(rec brc105RecoveryRecord) (string, error) {
 		return "", err
 	}
 	name := rec.TxID + "-" + hex.EncodeToString(nonce[:]) + ".json"
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if err := s.writeDurably(name, data); err != nil {
-		s.unreserve()
+		_ = os.Remove(filepath.Join(s.dir, name))
+		s.count--
 		return "", err
 	}
-	s.mu.Lock()
 	s.live[name] = struct{}{}
-	s.mu.Unlock()
+	s.kept[rec.TxID]++
 	return name, nil
 }
 
@@ -160,7 +180,6 @@ func (s *brc105RecoveryStore) writeDurably(name string, data []byte) error {
 		return err
 	}
 	if err := fsutil.SyncDir(s.dir); err != nil {
-		_ = os.Remove(final)
 		return err
 	}
 	return nil
@@ -172,14 +191,42 @@ func (s *brc105RecoveryStore) writeDurably(name string, data []byte) error {
 func (s *brc105RecoveryStore) remove(name string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.closed || name == "" {
-		return
+	_ = s.removeLocked(name)
+}
+
+func (s *brc105RecoveryStore) removeLocked(name string) error {
+	if s.closed {
+		return errors.New("BRC-105 recovery store is closed")
 	}
-	delete(s.live, name)
-	if err := os.Remove(filepath.Join(s.dir, name)); err == nil {
-		s.count--
-		_ = fsutil.SyncDir(s.dir)
+	if err := os.Remove(filepath.Join(s.dir, name)); err != nil {
+		return err
 	}
+	s.removed(name)
+	return fsutil.SyncDir(s.dir)
+}
+
+// consume durably takes a payable record out of circulation. If syncing the
+// rename fails, restore the original before releasing its live reservation.
+func (s *brc105RecoveryStore) consume(name string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return errors.New("BRC-105 recovery store is closed")
+	}
+	path := filepath.Join(s.dir, name)
+	done := path + ".consumed"
+	if err := os.Rename(path, done); err != nil {
+		return err
+	}
+	syncErr := fsutil.SyncDir(s.dir)
+	if syncErr != nil {
+		if err := os.Rename(done, path); err == nil {
+			return syncErr
+		}
+	}
+	s.removed(name)
+	_ = os.Remove(done)
+	return syncErr
 }
 
 // retryable lists the pending records no running request owns.
@@ -199,71 +246,60 @@ func (s *brc105RecoveryStore) retryable() []string {
 	return free
 }
 
-// recordsOf lists the pending records of txid (save names them txid-nonce).
-func (s *brc105RecoveryStore) recordsOf(txid string) []string {
-	names, err := s.pending()
-	if err != nil {
-		return nil
-	}
-	var of []string
-	for _, name := range names {
-		if strings.HasPrefix(name, txid+"-") {
-			of = append(of, name)
-		}
-	}
-	return of
-}
-
-// hasTxID reports whether a record of txid is pending: an earlier attempt's
-// insertion did not complete, and this node answered retry-the-same-transaction.
-func (s *brc105RecoveryStore) hasTxID(txid string) bool { return len(s.recordsOf(txid)) > 0 }
-
-// adopt takes over a pending record of txid for a retry: the record is owned
-// by the request (no retry pass takes it meanwhile) and its sealed derivation
-// is returned, so a retry reserves and saves nothing new; one record per
-// transaction. Reports false when txid has no readable record.
-func (s *brc105RecoveryStore) adopt(txid string) (string, string, bool) {
+// lookup finds a record without claiming it. A handler or retry pass must
+// acquire the record again before it settles or consumes the payment.
+func (s *brc105RecoveryStore) lookup(txid string) (string, brc105RecoveryRecord, bool) {
 	for _, name := range s.recordsOf(txid) {
 		rec, err := s.read(name)
 		if err != nil {
 			continue
 		}
-		s.mu.Lock()
-		s.live[name] = struct{}{}
-		s.mu.Unlock()
-		return name, rec.Derivation, true
+		return name, rec, true
 	}
-	return "", "", false
+	return "", brc105RecoveryRecord{}, false
 }
 
-// removeTxID deletes every record of txid once the payment's outcome is
-// known for good (inserted, or refused by the wallet): this attempt's and any
-// an earlier attempt kept when its insertion did not complete.
-func (s *brc105RecoveryStore) removeTxID(txid string) {
-	for _, name := range s.recordsOf(txid) {
-		s.remove(name)
+func (s *brc105RecoveryStore) take(name string) (brc105RecoveryRecord, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, owned := s.live[name]; owned || s.closed {
+		return brc105RecoveryRecord{}, false, nil
 	}
+	rec, err := s.read(name)
+	if err != nil {
+		return brc105RecoveryRecord{}, false, err
+	}
+	s.live[name] = struct{}{}
+	return rec, true, nil
+}
+
+func (s *brc105RecoveryStore) markInserted(name string, rec brc105RecoveryRecord) error {
+	if !rec.Inserted {
+		rec.Inserted = true
+		rec.Expires = s.now().Add(brc105RecoveryTTL).Unix()
+	}
+	data, err := json.Marshal(rec)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, owned := s.live[name]; s.closed || !owned {
+		return errors.New("BRC-105 recovery record is unavailable")
+	}
+	return s.writeDurably(name, data)
+}
+
+func (s *brc105RecoveryStore) ready() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return !s.closed && s.count < brc105RecoveryCapacity
 }
 
 func (s *brc105RecoveryStore) close() {
 	s.mu.Lock()
 	s.closed = true
 	s.mu.Unlock()
-}
-
-func (s *brc105RecoveryStore) pending() ([]string, error) {
-	entries, err := os.ReadDir(s.dir)
-	if err != nil {
-		return nil, err
-	}
-	var names []string
-	for _, entry := range entries {
-		if strings.HasSuffix(entry.Name(), ".json") {
-			names = append(names, entry.Name())
-		}
-	}
-	sort.Strings(names)
-	return names, nil
 }
 
 func (s *brc105RecoveryStore) read(name string) (brc105RecoveryRecord, error) {
@@ -277,45 +313,44 @@ func (s *brc105RecoveryStore) read(name string) (brc105RecoveryRecord, error) {
 	if err := dec.Decode(&rec); err != nil || rec.TxID == "" || len(rec.BEEF) == 0 || rec.Derivation == "" {
 		return rec, errors.New("BRC-105 recovery record is unreadable")
 	}
+	if rec.Inserted && rec.Expires == 0 {
+		info, err := f.Stat()
+		if err != nil {
+			return rec, err
+		}
+		rec.Expires = info.ModTime().Add(brc105RecoveryTTL).Unix()
+	}
 	return rec, nil
 }
 
 // keepBRC105Payment seals the signing tuple and records the payment durably
 // before its prefix is claimed, and only for a prefix the claim would accept
-// (a retry already holds its claim) and while the recovery store has room:
+// and while the recovery store has room:
 // a full store refuses before the seal, so no wallet call is spent on a
-// payment the node cannot keep. A retry whose transaction already has a
-// record adopts that record instead (fresh is false): no slot, no seal, no
-// write. It answers the request itself when it
-// refuses.
-func (pg *PaymentGate) keepBRC105Payment(w http.ResponseWriter, r *http.Request, prefix, identityTag string, retry bool,
-	rec brc105RecoveryRecord, derivation anvilwallet.EarningsDerivation) (name, sealed string, fresh, ok bool) {
-	if err := pg.brc105.prefixes.check(prefix, identityTag); err != nil && !retry {
+// payment the node cannot keep. It answers the request itself when it refuses.
+func (pg *PaymentGate) keepBRC105Payment(w http.ResponseWriter, r *http.Request, prefix, identityTag string,
+	rec brc105RecoveryRecord, derivation anvilwallet.EarningsDerivation) (string, brc105RecoveryRecord, bool) {
+	if err := pg.brc105.prefixes.check(prefix, identityTag); err != nil {
 		writeBRC105ClaimRefusal(w, err)
-		return "", "", false, false
-	}
-	if retry {
-		if name, sealed, adopted := pg.brc105.recovery.adopt(rec.TxID); adopted {
-			return name, sealed, false, true
-		}
+		return "", rec, false
 	}
 	if err := pg.brc105.recovery.reserve(); err != nil {
 		writeCodedUnavailable(w, directPaymentBusyRetry, "ERR_PAYMENT_RECORDING", "The payment could not be recorded.")
-		return "", "", false, false
+		return "", rec, false
 	}
 	sealed, err := anvilwallet.SealEarningsDerivation(r.Context(), pg.brc105.wallet, derivation, "paymentMiddleware")
 	if err != nil {
 		pg.brc105.recovery.unreserve()
 		writeCodedError(w, http.StatusServiceUnavailable, "ERR_PAYMENT_RECORDING", "The payment could not be recorded.")
-		return "", "", false, false
+		return "", rec, false
 	}
 	rec.Derivation = sealed
-	name, err = pg.brc105.recovery.save(rec)
+	name, err := pg.brc105.recovery.save(rec)
 	if err != nil {
 		writeCodedError(w, http.StatusServiceUnavailable, "ERR_PAYMENT_RECORDING", "The payment could not be recorded.")
-		return "", "", false, false
+		return "", rec, false
 	}
-	return name, sealed, true, true
+	return name, rec, true
 }
 
 func writeBRC105ClaimRefusal(w http.ResponseWriter, err error) {

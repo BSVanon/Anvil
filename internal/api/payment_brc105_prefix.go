@@ -42,14 +42,19 @@ type brc105PrefixEntry struct {
 	identity string
 	used     bool
 	txid     string
+	bound    brc105PriceBinding // a side-car price bound to the challenge (payment_brc105_bind.go)
 }
 
+// Price and Scope appear only on the issue record of a challenge with a price
+// binding; every other record is written exactly as before.
 type brc105PrefixRecord struct {
 	Op       string `json:"op"`
 	Prefix   string `json:"prefix"`
 	Expires  int64  `json:"expires,omitempty"`
 	Identity string `json:"identity,omitempty"`
 	TxID     string `json:"txid,omitempty"`
+	Price    int64  `json:"price,omitempty"`
+	Scope    string `json:"scope,omitempty"`
 }
 
 // brc105PrefixStore is Anvil's durable extension to BRC-105. Canon verifies a
@@ -65,6 +70,7 @@ type brc105PrefixStore struct {
 	log         *slog.Logger // set by enableBRC105 before the sweep starts; nil logs nothing
 	now         func() time.Time
 	entries     map[string]brc105PrefixEntry
+	recoveries  *brc105RecoveryStore
 	pending     map[string]string
 	appends     int
 	fileBytes   int64
@@ -79,7 +85,7 @@ func openBRC105PrefixStore(dataDir string) (*brc105PrefixStore, error) {
 
 // openBRC105PrefixStoreWith opens the store with a given directory-sync
 // function, which a new journal's creation and every compaction call.
-func openBRC105PrefixStoreWith(dataDir string, syncDir func(string) error) (*brc105PrefixStore, error) {
+func openBRC105PrefixStoreWith(dataDir string, syncDir func(string) error, recovery ...*brc105RecoveryStore) (*brc105PrefixStore, error) {
 	if strings.TrimSpace(dataDir) == "" {
 		return nil, errors.New("BRC-105 requires a data directory")
 	}
@@ -97,6 +103,9 @@ func openBRC105PrefixStoreWith(dataDir string, syncDir func(string) error) (*brc
 		syncDir: syncDir, renameFile: os.Rename,
 	}
 	s.syncFile = func() error { return s.file.Sync() }
+	if len(recovery) > 0 {
+		s.recoveries = recovery[0]
+	}
 	if err := s.load(); err != nil {
 		_ = f.Close()
 		return nil, err
@@ -192,7 +201,11 @@ func (s *brc105PrefixStore) applyLoaded(rec brc105PrefixRecord) error {
 		if _, exists := s.entries[rec.Prefix]; exists {
 			return errors.New("duplicate issue")
 		}
-		s.entries[rec.Prefix] = brc105PrefixEntry{expires: time.Unix(0, rec.Expires), identity: rec.Identity}
+		bound := brc105PriceBinding{price: rec.Price, scope: rec.Scope}
+		if !bound.valid() {
+			return errors.New("invalid price binding")
+		}
+		s.entries[rec.Prefix] = brc105PrefixEntry{expires: time.Unix(0, rec.Expires), identity: rec.Identity, bound: bound}
 	case "claim", "use":
 		entry, exists := s.entries[rec.Prefix]
 		if !exists || entry.used || rec.TxID == "" {
@@ -214,7 +227,12 @@ func (s *brc105PrefixStore) applyLoaded(rec brc105PrefixRecord) error {
 }
 
 func (s *brc105PrefixStore) issue(prefix, identity string) error {
-	if prefix == "" || len(prefix) > brc105MaxPrefixBytes || identity == "" {
+	return s.issueBound(prefix, identity, brc105PriceBinding{})
+}
+
+// issueBound issues prefix with bound written in the same issue record.
+func (s *brc105PrefixStore) issueBound(prefix, identity string, bound brc105PriceBinding) error {
+	if prefix == "" || len(prefix) > brc105MaxPrefixBytes || identity == "" || !bound.valid() {
 		return errors.New("invalid BRC-105 prefix")
 	}
 	s.mu.Lock()
@@ -223,14 +241,14 @@ func (s *brc105PrefixStore) issue(prefix, identity string) error {
 		return err
 	}
 	now := s.now()
-	s.pruneExpired(now)
+	retained := s.pruneExpired(now)
 	if _, exists := s.entries[prefix]; exists {
 		return errors.New("duplicate BRC-105 prefix")
 	}
 	if s.outstandingLocked(identity) >= brc105PrefixPerIdentity {
 		return errBRC105PrefixFull
 	}
-	if len(s.entries) >= brc105PrefixCapacity {
+	if len(s.entries)-retained >= brc105PrefixCapacity {
 		if err := s.compactLocked(now); err != nil {
 			return err
 		}
@@ -239,10 +257,11 @@ func (s *brc105PrefixStore) issue(prefix, identity string) error {
 		}
 	}
 	expires := now.Add(brc105PrefixTTL)
-	if err := s.appendLocked(brc105PrefixRecord{Op: "issue", Prefix: prefix, Expires: expires.UnixNano(), Identity: identity}); err != nil {
+	if err := s.appendLocked(brc105PrefixRecord{Op: "issue", Prefix: prefix, Expires: expires.UnixNano(), Identity: identity,
+		Price: bound.price, Scope: bound.scope}); err != nil {
 		return err
 	}
-	s.entries[prefix] = brc105PrefixEntry{expires: expires, identity: identity}
+	s.entries[prefix] = brc105PrefixEntry{expires: expires, identity: identity, bound: bound}
 	return nil
 }
 

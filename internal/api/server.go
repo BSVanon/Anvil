@@ -82,6 +82,7 @@ type Server struct {
 	logger               *slog.Logger
 	mux                  *http.ServeMux
 	sidecars             *sidecar.Registry
+	sidecarBRC31         http.Handler // auth=brc31 side-cars' BRC-31 chain (sidecar_brc31.go), nil without a node wallet
 	authToken            string
 	nodeName             string
 	identityPub          string

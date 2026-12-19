@@ -83,19 +83,29 @@ func (s *directPaymentRecoverySet) begin(txid chainhash.Hash, binding string, pa
 			return nil, clonePayees(entry.payees), false, false
 		}
 	}
+	if !s.hasCapacityLocked(now) {
+		return nil, nil, false, true
+	}
+	recordedPayees = clonePayees(payees)
+	s.entries[txid] = directPaymentRecovery{binding: binding, payees: recordedPayees, at: now}
+	return nil, clonePayees(recordedPayees), false, false
+}
+
+func (s *directPaymentRecoverySet) ready() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.hasCapacityLocked(s.now())
+}
+
+func (s *directPaymentRecoverySet) hasCapacityLocked(now time.Time) bool {
 	if len(s.entries) >= s.capacity {
 		for id, entry := range s.entries {
 			if now.Sub(entry.at) >= s.window {
 				delete(s.entries, id)
 			}
 		}
-		if len(s.entries) >= s.capacity {
-			return nil, nil, false, true
-		}
 	}
-	recordedPayees = clonePayees(payees)
-	s.entries[txid] = directPaymentRecovery{binding: binding, payees: recordedPayees, at: now}
-	return nil, clonePayees(recordedPayees), false, false
+	return len(s.entries) < s.capacity
 }
 
 func clonePayees(payees []Payee) []Payee {
@@ -134,6 +144,9 @@ func retryablePaymentRefusal(err error) *paymentRefusal {
 // checked on first use are stored separately, so a later price change cannot
 // strand a payment that this node told its payer to retry.
 func paymentRequestBinding(r *http.Request) string {
+	if scope := sidecarRequestOf(r).binding; scope != "" {
+		return scope
+	}
 	h := sha256.New()
 	writePaymentBindingPart(h, r.Method)
 	writePaymentBindingPart(h, r.Host)

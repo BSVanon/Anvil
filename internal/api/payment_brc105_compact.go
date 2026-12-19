@@ -46,7 +46,9 @@ func (s *brc105PrefixStore) compactLocked(now time.Time) error {
 		return err
 	}
 	for prefix, entry := range s.entries {
-		for _, rec := range []brc105PrefixRecord{{Op: "issue", Prefix: prefix, Expires: entry.expires.UnixNano(), Identity: entry.identity}, {Op: "claim", Prefix: prefix, TxID: entry.txid}} {
+		issued := brc105PrefixRecord{Op: "issue", Prefix: prefix, Expires: entry.expires.UnixNano(), Identity: entry.identity,
+			Price: entry.bound.price, Scope: entry.bound.scope}
+		for _, rec := range []brc105PrefixRecord{issued, {Op: "claim", Prefix: prefix, TxID: entry.txid}} {
 			if rec.Op == "claim" && !entry.used {
 				continue
 			}

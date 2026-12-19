@@ -38,8 +38,20 @@ type Entry struct {
 	// Control listener event grants. An omitted grant is empty.
 	Events []string `json:"events,omitempty"`
 
-	revision uint64
+	// Pricing fields: see validatePricing, below.
+	Pricing      string `json:"pricing"`
+	MaxPriceSats int64  `json:"max_price_sats"`
+
+	revision string
+	instance string
+	edit     string
 }
+
+// Revision identifies this version of an entry across registry restarts.
+func (e Entry) Revision() string { return e.revision }
+
+// Instance identifies the registration across edits, including price changes.
+func (e Entry) Instance() string { return e.instance }
 
 // DefaultEntry supplies the defaults for callers constructing entries in Go.
 // Add and Set validate the resulting entry, including explicitly set zeros.
@@ -49,12 +61,22 @@ func DefaultEntry(name, upstream string) Entry {
 		Methods: []string{http.MethodGet, http.MethodPost}, Auth: "brc31",
 		TimeoutSecs: 15, MaxBodyBytes: 1048576, MaxResponseBytes: 4194304,
 		MaxConcurrent: 32, HealthPath: "/health", Advertise: true,
+		Pricing: PricingFixed,
 	}
 }
 
 func (e *Entry) UnmarshalJSON(data []byte) error {
-	type plain Entry
-	value := plain(DefaultEntry("", ""))
+	value := entryJSON(DefaultEntry("", ""))
+	if err := decodeEntry(data, &value); err != nil {
+		return err
+	}
+	*e = Entry(value)
+	return nil
+}
+
+type entryJSON Entry
+
+func decodeEntry(data []byte, value any) error {
 	// Reject null fields, which otherwise silently keep scalar defaults.
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(data, &fields); err != nil || fields == nil {
@@ -67,10 +89,9 @@ func (e *Entry) UnmarshalJSON(data []byte) error {
 	}
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&value); err != nil {
+	if err := decoder.Decode(value); err != nil {
 		return errors.New("invalid sidecar field")
 	}
-	*e = Entry(value)
 	return nil
 }
 
@@ -124,7 +145,10 @@ func (e Entry) validate() error {
 		strings.ContainsFunc(e.Description, func(r rune) bool { return !unicode.IsPrint(r) }) {
 		return errors.New("invalid sidecar description")
 	}
-	return e.validateEvents()
+	if err := e.validateEvents(); err != nil {
+		return err
+	}
+	return e.validatePricing()
 }
 
 // validateEvents validates the side-car control event grants.
@@ -167,4 +191,43 @@ func unsafeSegment(segment string) bool {
 	name, _, hasParams := strings.Cut(segment, ";")
 	return name == "." || name == ".." || (hasParams && strings.Trim(segment, ".;") == "") ||
 		strings.ContainsFunc(segment, unicode.IsControl)
+}
+
+// --- Pricing fields ---
+
+const (
+	// PricingFixed charges price_sats for every request; 0 is free.
+	PricingFixed = "fixed"
+	// PricingSidecar lets the side-car name each request's price: it answers
+	// the node's unpaid forward 402 with X-Anvil-Sidecar-Price (price.go).
+	PricingSidecar = "sidecar"
+	maxPriceSats   = 100000000
+)
+
+// validatePricing checks the pricing fields together. pricing=sidecar binds
+// each price the side-car names to the node's BRC-105 challenge, and BRC-105
+// needs the caller's BRC-31 identity, so it requires auth=brc31. A route
+// without one (auth=none) can still charge a fixed price_sats: the gate takes
+// BRC-121 and direct X-Bsv-Payment without an identity.
+func (e Entry) validatePricing() error {
+	switch e.Pricing {
+	case PricingFixed:
+		if e.MaxPriceSats != 0 {
+			return errors.New("max_price_sats is set only with pricing=sidecar")
+		}
+		return nil
+	case PricingSidecar:
+	default:
+		return errors.New("invalid sidecar pricing: use fixed or sidecar")
+	}
+	if e.Auth != "brc31" {
+		return errors.New("pricing=sidecar requires auth=brc31: the node binds the side-car's price to a BRC-105 challenge, which needs the caller's BRC-31 identity")
+	}
+	if e.PriceSats != 0 {
+		return errors.New("pricing=sidecar requires price_sats=0: the side-car names each price")
+	}
+	if e.MaxPriceSats < 1 || e.MaxPriceSats > maxPriceSats {
+		return errors.New("pricing=sidecar requires max_price_sats from 1 to 100000000")
+	}
+	return nil
 }

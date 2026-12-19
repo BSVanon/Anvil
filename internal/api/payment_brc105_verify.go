@@ -21,7 +21,7 @@ type brc105BEEFVerifier interface {
 // answer, the payment is neither kept nor refused (503). A wallet handle
 // without the verifier (test doubles) leaves the verdict to the insertion.
 // Reports whether the request goes on.
-func (pg *PaymentGate) admitBRC105BEEF(w http.ResponseWriter, r *http.Request, prefix, txid string, atomic []byte, retry bool) bool {
+func (pg *PaymentGate) admitBRC105BEEF(w http.ResponseWriter, r *http.Request, prefix, txid string, atomic []byte, kept string) bool {
 	verifier, ok := pg.brc105.wallet.(brc105BEEFVerifier)
 	if !ok {
 		return true
@@ -34,8 +34,8 @@ func (pg *PaymentGate) admitBRC105BEEF(w http.ResponseWriter, r *http.Request, p
 	if valid {
 		return true
 	}
-	if retry {
-		pg.brc105.recovery.removeTxID(txid)
+	if kept != "" {
+		pg.brc105.recovery.remove(kept)
 		if err := pg.brc105.prefixes.release(prefix, txid); err != nil {
 			pg.logger.Error("BRC-105 payment claim release failed")
 			writeCodedError(w, http.StatusServiceUnavailable, "ERR_PAYMENT_RECORDING", "The payment claim could not be released.")

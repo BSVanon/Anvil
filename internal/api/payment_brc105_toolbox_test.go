@@ -109,6 +109,7 @@ type brc105BuiltOutputMode int
 const (
 	brc105BuiltValid brc105BuiltOutputMode = iota
 	brc105BuiltUnderpaid
+	brc105BuiltOverpaid
 	brc105BuiltWrongKey
 	brc105BuiltValueOnOutputOne
 )
@@ -129,6 +130,9 @@ func (w *brc105BuildingWallet) CreateAction(_ context.Context, args wallet.Creat
 	sats := requested.Satoshis
 	if w.mode == brc105BuiltUnderpaid {
 		sats--
+	}
+	if w.mode == brc105BuiltOverpaid {
+		sats++
 	}
 	if w.mode == brc105BuiltWrongKey {
 		wrong, _ := ec.NewPrivateKey()

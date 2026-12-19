@@ -12,13 +12,24 @@ import (
 // lines of expired prefixes.
 const brc105PrefixSweepEvery = brc105PrefixTTL / 3
 
-func (s *brc105PrefixStore) pruneExpired(now time.Time) {
+func (s *brc105PrefixStore) keptClaim(entry brc105PrefixEntry) bool {
+	return entry.used && s.recoveries != nil && s.recoveries.keeps(entry.txid)
+}
+
+// Expired challenges cannot be claimed afresh. A claim with a recovery
+// record stays available to authenticate a retry after the wallet scan.
+func (s *brc105PrefixStore) pruneExpired(now time.Time) (retained int) {
 	for prefix, entry := range s.entries {
 		if !now.Before(entry.expires) {
+			if s.keptClaim(entry) {
+				retained++
+				continue
+			}
 			delete(s.entries, prefix)
 			s.dirty = true
 		}
 	}
+	return retained
 }
 
 // compactStale rewrites the journal, with its atomic rename and directory
@@ -35,7 +46,7 @@ func (s *brc105PrefixStore) compactStale() error {
 	now := s.now()
 	stale := s.dirty
 	for _, entry := range s.entries {
-		if !now.Before(entry.expires) {
+		if !now.Before(entry.expires) && !s.keptClaim(entry) {
 			stale = true
 		}
 	}
@@ -61,6 +72,24 @@ func (s *brc105PrefixStore) ready() error {
 		return errBRC105PrefixUnavailable
 	}
 	return nil
+}
+
+// hasIssueCapacity checks the global cap on unexpired prefixes used by
+// issueBound. Settlement of an issued prefix doesn't need another slot.
+func (s *brc105PrefixStore) hasIssueCapacity() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.entries) < brc105PrefixCapacity {
+		return true
+	}
+	now := s.now()
+	live := 0
+	for _, entry := range s.entries {
+		if now.Before(entry.expires) {
+			live++
+		}
+	}
+	return live < brc105PrefixCapacity
 }
 
 // startSweep runs compactStale every interval until close.
