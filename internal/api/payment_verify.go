@@ -41,6 +41,14 @@ func (pg *PaymentGate) verifyDirectPaymentEarningBound(ctx context.Context, paym
 
 	txHash := tx.TxID()
 	txid := txHash.String()
+	// Hold the claim through the wallet check, recovery decision and recovery
+	// cleanup. A colliding request can read for validation, but cannot
+	// create, refresh or remove the winner's recovery record.
+	claim := pg.claimDirectReplay(*txHash)
+	accepted := false
+	if claim == replayClaimed {
+		defer func() { pg.finishDirectReplay(*txHash, accepted) }()
+	}
 	if pg.brc121 != nil {
 		held, err := pg.brc121.walletHolds(ctx, txid)
 		if err != nil {
@@ -55,29 +63,8 @@ func (pg *PaymentGate) verifyDirectPaymentEarningBound(ctx context.Context, paym
 		return nil, errPaymentReplayed(txid)
 	}
 	if !found {
-		// With no recovery, the current payees apply before recovery capacity,
-		// exactly as they did before recovery records existed.
-		if _, err := matchPayees(tx, payees); err != nil {
-			return nil, err
-		}
-		var full bool
-		previous, recordedPayees, mismatch, full = pg.recoveries.begin(*txHash, binding, payees)
-		if mismatch {
-			return nil, errPaymentReplayed(txid)
-		}
-		if full {
-			switch pg.claimDirectReplay(*txHash) {
-			case replayAccepted, replayInFlight:
-				return nil, errPaymentReplayed(txid)
-			case replayClaimed:
-				pg.finishDirectReplay(*txHash, false)
-			case replayUnavailable:
-				return nil, errPaymentReplayUnavailable
-			}
-			return nil, errPaymentReplayFull
-		}
+		recordedPayees = payees
 	}
-	defer func() { pg.recoveries.finish(*txHash, retryablePaymentRefusal(retErr)) }()
 
 	// A retry is checked against the payees recorded when this node first told
 	// the payer to retry. A first use still checks the current payees.
@@ -89,18 +76,26 @@ func (pg *PaymentGate) verifyDirectPaymentEarningBound(ctx context.Context, paym
 	// One transaction pays for one request, on either payment path
 	// (payment_replay.go). A same-binding collision is retryable while its
 	// winner is still deciding whether the transaction paid.
-	switch pg.claimDirectReplay(*txHash) {
+	switch claim {
 	case replayAccepted:
 		return nil, errPaymentReplayed(txid)
 	case replayInFlight:
 		return nil, paymentOutcomeUncertain("another request is still checking this payment")
 	case replayFull:
+		if pg.keepDirectCapacityBinding(*txHash, binding, recordedPayees) {
+			return nil, errPaymentReplayed(txid)
+		}
 		return nil, errPaymentReplayFull
 	case replayUnavailable:
 		return nil, errPaymentReplayUnavailable
 	}
-	accepted := false
-	defer func() { pg.finishDirectReplay(*txHash, accepted) }()
+	if !found {
+		_, _, _, full := pg.recoveries.begin(*txHash, binding, payees)
+		if full {
+			return nil, errPaymentReplayFull
+		}
+	}
+	defer func() { pg.recoveries.finish(*txHash, retryablePaymentRefusal(retErr)) }()
 
 	// Verify every input's script and signature against the source output the
 	// client supplied (payment_direct_verify.go), before ARC is asked. The

@@ -13,10 +13,9 @@ import (
 	"github.com/bsv-blockchain/go-sdk/chainhash"
 )
 
-// directPaymentRecoveries reserves room before a submit and retains only
-// payments that this node answered with ERR_PAYMENT_SUBMIT_UNCERTAIN. The
-// extra submit-slot allowance means every admitted submit can retain its
-// record even when all earlier records are live.
+// The recovery set reserves room before a submit and retains request bindings
+// for retryable refusals. A capacity refusal retains only the binding and
+// payees, since it provides no evidence of a submission.
 const directPaymentRecoveryCapacity = directPaymentReplayCapacity + maxDirectPaymentSubmits
 
 type directPaymentRecovery struct {
@@ -54,7 +53,6 @@ func (s *directPaymentRecoverySet) lookup(txid chainhash.Hash, binding string) (
 		return nil, nil, false, false
 	}
 	if s.now().Sub(entry.at) >= s.window {
-		delete(s.entries, txid)
 		return nil, nil, false, false
 	}
 	if entry.binding != binding {
@@ -89,6 +87,25 @@ func (s *directPaymentRecoverySet) begin(txid chainhash.Hash, binding string, pa
 	recordedPayees = clonePayees(payees)
 	s.entries[txid] = directPaymentRecovery{binding: binding, payees: recordedPayees, at: now}
 	return nil, clonePayees(recordedPayees), false, false
+}
+
+// keepCapacityBinding reports a binding mismatch. It leaves any prior
+// submission refusal intact so a capacity refusal cannot change recovery.
+func (s *directPaymentRecoverySet) keepCapacityBinding(txid chainhash.Hash, binding string, payees []Payee) (mismatch bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := s.now()
+	entry, exists := s.entries[txid]
+	if exists && now.Sub(entry.at) < s.window {
+		if entry.binding != binding {
+			return true
+		}
+		entry.at = now
+		s.entries[txid] = entry
+	} else if s.hasCapacityLocked(now) {
+		s.entries[txid] = directPaymentRecovery{binding: binding, payees: clonePayees(payees), at: now}
+	}
+	return false
 }
 
 func (s *directPaymentRecoverySet) ready() bool {

@@ -17,8 +17,7 @@ const (
 	// brc121SweepEvery is how often the sweep runs.
 	brc121SweepEvery = 2 * time.Minute
 	// brc121SweepMinAge is how long an entry waits before the sweep tries
-	// it. It must remain greater than brc121Window, so the sweep never races
-	// a payer that can still validly retry the same payment.
+	// it. The saved header also has to be outside the retry window.
 	brc121SweepMinAge = time.Minute
 )
 
@@ -53,18 +52,7 @@ func (pg *PaymentGate) sweepBRC121(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		e, err := b.journal.get(txid)
-		if err != nil {
-			b.logger.Error("BRC-121 journal read failed", "txid", txid, "error", err)
-			continue
-		}
-		if now.Sub(time.Unix(e.Kept, 0)) > brc121JournalTTL {
-			b.drop(txid)
-			b.counts.add(&b.counts.dropped)
-			b.logger.Warn("BRC-121 journal entry expired unclaimed", "txid", txid)
-			continue
-		}
-		if busy := pg.sweepEntry(ctx, e); busy {
+		if busy := pg.sweepEntry(ctx, txid, now); busy {
 			return
 		}
 	}
@@ -73,8 +61,49 @@ func (pg *PaymentGate) sweepBRC121(ctx context.Context) {
 // sweepEntry tries one entry, under the replay claim, so it never races a
 // request presenting the same payment. It reports whether the submit cap was
 // full.
-func (pg *PaymentGate) sweepEntry(ctx context.Context, e *brc121Entry) (busy bool) {
+func (pg *PaymentGate) sweepEntry(ctx context.Context, txid string, now time.Time) (busy bool) {
 	b := pg.brc121
+	id, err := chainhash.NewHashFromHex(txid)
+	if err != nil {
+		return false
+	}
+	expired := b.journal.keptBefore(txid, now.Add(-brc121JournalTTL))
+	recorded := false
+	if expired {
+		if !pg.replays.beginCleanup(*id) {
+			return false
+		}
+		defer pg.replays.endCleanup(*id)
+	} else {
+		if !pg.replays.begin(*id) {
+			return false
+		}
+		defer func() { pg.replays.end(*id, recorded) }()
+	}
+	e, kept, err := b.journal.lookup(txid)
+	if err != nil {
+		b.logger.Error("BRC-121 journal read failed", "txid", txid, "error", err)
+		return false
+	}
+	if !kept {
+		return false
+	}
+	age := now.Sub(time.Unix(e.Kept, 0))
+	if expired {
+		if age > brc121JournalTTL && b.dropSynced(txid) == nil {
+			b.counts.add(&b.counts.dropped)
+			b.logger.Warn("BRC-121 journal entry expired unclaimed", "txid", txid)
+		}
+		return false
+	}
+	if age < brc121SweepMinAge || age > brc121JournalTTL {
+		return false
+	}
+	// Kept is rounded down to seconds. Use the saved header and the same
+	// millisecond precision as request validation to protect the final retry.
+	if millis, ok := unsignedSafe(e.Time); ok && now.UnixMilli() <= int64(millis)+brc121Window.Milliseconds() {
+		return false
+	}
 	p, err := b.payment(ctx, e)
 	if err != nil {
 		b.drop(e.TxID)
@@ -82,11 +111,6 @@ func (pg *PaymentGate) sweepEntry(ctx context.Context, e *brc121Entry) (busy boo
 		b.logger.Error("BRC-121 journal entry unreadable, dropped", "txid", e.TxID, "error", err)
 		return false
 	}
-	if !pg.replays.begin(p.txid) {
-		return false
-	}
-	recorded := false
-	defer func() { pg.replays.end(p.txid, recorded) }()
 	final, err := pg.brc121NetworkSubmit(ctx, p, true, true)
 	if errors.Is(err, errDirectPaymentSubmitsBusy) {
 		return true
@@ -110,11 +134,13 @@ func (pg *PaymentGate) sweepEntry(ctx context.Context, e *brc121Entry) (busy boo
 		b.logger.Warn("BRC-121 kept payment not yet recorded", "txid", e.TxID, "error", err)
 		return false
 	}
-	recorded = true
 	if !alreadyHeld {
 		countBRC121Payment(p)
 	}
-	b.drop(e.TxID)
+	if err := b.dropSynced(e.TxID); err != nil {
+		return false
+	}
+	recorded = true
 	b.counts.add(&b.counts.claimed)
 	return false
 }

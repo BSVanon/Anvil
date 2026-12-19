@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -10,7 +9,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"time"
 
@@ -27,10 +25,11 @@ const (
 )
 
 type paidResultEntry struct {
-	expires            time.Time
-	size               int
-	reservationPending bool
-	reservationID      string
+	expires          time.Time
+	size             int
+	restorePending   bool
+	restoreNeedsSync bool
+	reservationID    string
 }
 
 // Only the size and TTL index live in memory. The results can hold signed
@@ -40,6 +39,7 @@ type paidResultStore struct {
 	logger      *slog.Logger
 	mu          sync.Mutex
 	entries     map[string]paidResultEntry
+	unindexed   map[string]struct{}
 	bytes       int
 	maxCount    int
 	maxBytes    int
@@ -103,60 +103,19 @@ func (s *paidResultStore) close() {
 	}
 }
 
-func (s *paidResultStore) load(dataDir string, now time.Time) error {
-	s.loadedAt = now
-	if err := os.MkdirAll(s.dir, 0o700); err != nil {
-		return err
-	}
-	if err := fsutil.SyncDir(dataDir); err != nil {
-		return err
-	}
-	files, err := os.ReadDir(s.dir)
-	if err != nil {
-		return err
-	}
-	cleaned := false
-	for _, file := range files {
-		name := file.Name()
-		key, isRecord := strings.CutSuffix(name, ".json")
-		_, keyErr := hex.DecodeString(key)
-		if isRecord && keyErr == nil && len(key) == 64 {
-			result, size, err := s.read(name)
-			remaining := min(result.Expires.Sub(now), result.Window)
-			if err == nil && remaining > 0 && len(s.entries) < s.maxCount && size <= s.maxBytes-s.bytes {
-				entry := paidResultEntry{
-					expires: now.Add(remaining), size: size, reservationPending: result.Reservation != nil,
-					reservationID: result.RetiredUploadID,
-				}
-				if result.Reservation != nil {
-					entry.reservationID = result.Reservation.ID
-				}
-				s.entries[key] = entry
-				s.bytes += size
-				continue
-			}
-			if err != nil && !errors.Is(err, errInvalidPaidResult) {
-				return err
-			}
-		} else if !strings.HasPrefix(name, ".result-") {
-			continue
-		}
-		if err := os.Remove(filepath.Join(s.dir, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
-		}
-		cleaned = true
-	}
-	if cleaned {
-		return fsutil.SyncDir(s.dir)
-	}
-	return nil
-}
-
 var errInvalidPaidResult = errors.New("invalid paid result")
 
 func (s *paidResultStore) read(name string) (paidResult, int, error) {
 	var result paidResult
-	f, err := os.Open(filepath.Join(s.dir, name))
+	path := filepath.Join(s.dir, name)
+	info, err := os.Lstat(path)
+	if err != nil {
+		return result, 0, err
+	}
+	if !info.Mode().IsRegular() {
+		return result, 0, errInvalidPaidResult
+	}
+	f, err := os.Open(path)
 	if err != nil {
 		return result, 0, err
 	}
@@ -165,18 +124,35 @@ func (s *paidResultStore) read(name string) (paidResult, int, error) {
 	if err != nil {
 		return result, 0, err
 	}
-	if len(data) > paidResultMaxRecordBytes || json.Unmarshal(data, &result) != nil ||
-		len(result.TxID) != 64 || result.Window <= 0 || result.Status < http.StatusOK || result.Status >= http.StatusMultipleChoices {
+	if len(data) > paidResultMaxRecordBytes || json.Unmarshal(data, &result) != nil || !result.validRecord() {
 		return paidResult{}, 0, errInvalidPaidResult
 	}
 	return result, len(data), nil
+}
+
+func (result paidResult) validRecord() bool {
+	if len(result.TxID) != 64 || result.Window <= 0 || result.Expires.IsZero() ||
+		result.Status < http.StatusOK || result.Status >= http.StatusMultipleChoices {
+		return false
+	}
+	if result.Reservation != nil {
+		return result.RetiredUploadID == "" && result.Reservation.ValidPaidUpload()
+	}
+	return result.RetiredUploadID == "" || storage.ValidObjectID(result.RetiredUploadID)
+}
+
+func (result paidResult) uploadID() string {
+	if result.Reservation != nil {
+		return result.Reservation.ID
+	}
+	return result.RetiredUploadID
 }
 
 func (s *paidResultStore) find(key, txid string, binding paidResultBinding) (paidResult, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	entry, ok := s.entries[key]
-	if !ok || entry.reservationPending || !s.now().Before(entry.expires) {
+	if !ok || entry.restorePending || !s.now().Before(entry.expires) {
 		return paidResult{}, false
 	}
 	result, _, err := s.read(key + ".json")
@@ -191,6 +167,10 @@ func (s *paidResultStore) find(key, txid string, binding paidResultBinding) (pai
 }
 
 func (s *paidResultStore) save(key string, result paidResult, deadline time.Time) {
+	if !result.validRecord() {
+		s.logger.Warn("Invalid paid result could not be saved")
+		return
+	}
 	data, err := json.Marshal(result)
 	if err != nil || len(data) > paidResultMaxRecordBytes {
 		s.logger.Warn("Paid result exceeds the record limit")
@@ -203,71 +183,27 @@ func (s *paidResultStore) save(key string, result paidResult, deadline time.Time
 	if !now.Before(deadline) {
 		return
 	}
-	if len(s.entries) >= s.maxCount || len(data) > s.maxBytes-s.bytes {
+	// Leave room for files the index is waiting to read again.
+	if len(s.entries)+len(s.unindexed) >= s.maxCount ||
+		len(data) > s.maxBytes-s.bytes-len(s.unindexed)*paidResultMaxRecordBytes {
 		s.logger.Warn("Paid result store full")
 		return
 	}
 	if _, exists := s.entries[key]; exists {
 		return
 	}
+	if _, unresolved := s.unindexed[key]; unresolved {
+		return
+	}
 	committed, err := s.writeRecord(key+".json", data)
 	if committed {
-		entry := paidResultEntry{expires: deadline, size: len(data)}
-		if result.Reservation != nil {
-			entry.reservationID = result.Reservation.ID
-		}
+		entry := paidResultEntry{expires: deadline, size: len(data), reservationID: result.uploadID()}
 		s.entries[key] = entry
 		s.bytes += len(data)
 	}
 	if err != nil {
 		s.logger.Warn("Paid result could not be written durably")
 	}
-}
-
-func (s *paidResultStore) restoreUploads(store *storage.Store) {
-	if s == nil {
-		return
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.uploads = store
-	opts := store.Options()
-	window := time.Duration(opts.UploadWindowMinutes) * time.Minute
-	for key, entry := range s.entries {
-		if !entry.reservationPending {
-			continue
-		}
-		if limit := s.loadedAt.Add(window); limit.Before(entry.expires) {
-			entry.expires = limit
-		}
-		result, _, err := s.read(key + ".json")
-		if err != nil || result.Reservation == nil {
-			s.logger.Warn("Paid upload reservation could not be read")
-			continue
-		}
-		now := s.now()
-		storageNow := opts.Now()
-		remaining := min(entry.expires.Sub(now), result.Reservation.Expires.Sub(storageNow))
-		if remaining <= 0 {
-			entry.expires = now
-		} else {
-			reservation := *result.Reservation
-			reservation.Expires = storageNow.Add(remaining)
-			used, err := store.RestorePaidUpload(reservation)
-			if err != nil {
-				s.logger.Warn("Paid upload reservation could not be restored")
-				continue
-			}
-			entry.expires = now.Add(remaining)
-			if used {
-				entry = s.clearUploadLocked(key, entry, result)
-			}
-		}
-		entry.reservationPending = false
-		s.entries[key] = entry
-	}
-	s.pruneLocked(s.now())
-	s.pruneRetiredUploadsLocked()
 }
 
 func (s *paidResultStore) consumeUpload(id string) {
@@ -299,20 +235,24 @@ func (s *paidResultStore) consumeUpload(id string) {
 func (s *paidResultStore) clearUploadLocked(key string, entry paidResultEntry, result paidResult) paidResultEntry {
 	result.RetiredUploadID = entry.reservationID
 	result.Reservation = nil
+	entry, err := s.rewriteLocked(key, entry, result)
+	if err != nil {
+		s.logger.Warn("Paid upload reservation removal could not be synced")
+	}
+	return entry
+}
+
+func (s *paidResultStore) rewriteLocked(key string, entry paidResultEntry, result paidResult) (paidResultEntry, error) {
 	data, err := json.Marshal(result)
 	if err != nil {
-		s.logger.Warn("Paid upload reservation could not be cleared")
-		return entry
+		return entry, err
 	}
 	committed, err := s.writeRecord(key+".json", data)
 	if committed {
 		s.bytes += len(data) - entry.size
 		entry.size = len(data)
 	}
-	if err != nil {
-		s.logger.Warn("Paid upload reservation removal could not be synced")
-	}
-	return entry
+	return entry, err
 }
 
 func (s *paidResultStore) write(name string, data []byte) (bool, error) {
@@ -339,11 +279,16 @@ func (s *paidResultStore) prune(now time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.pruneLocked(now)
+	for key := range s.unindexed {
+		s.indexRecordLocked(key, now)
+	}
+	s.restoreUploadsLocked()
+	s.pruneLocked(s.now())
 	s.pruneRetiredUploadsLocked()
 }
 
 func (s *paidResultStore) pruneRetiredUploadsLocked() {
-	if s.uploads == nil {
+	if s.uploads == nil || len(s.unindexed) != 0 {
 		return
 	}
 	// Persist deletions before forgetting the markers a surviving file needs.

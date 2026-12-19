@@ -106,13 +106,16 @@ func TestBRC121ReleasedJournalWalletHeldDifferentBindingRefusesAfterReopen(t *te
 	assertBRC121WalletReplay(t, w, entry.TxID, calls, f.pg.brc121.journal.has(entry.TxID))
 }
 
-func TestBRC121CurrentJournalWalletHeldRecoversOnceAfterReopen(t *testing.T) {
+func TestBRC121JournalMarkedRecordingRecoversOnceAfterReopen(t *testing.T) {
 	f := newBRC121Fix(t, 100)
 	headers := f.payment(t, 100, brc121Pay{})
 	entry := brc121JournalEntryFromHeaders(t, f, "/stats", headers)
 	entry.Binding = paymentRequestBinding(httptest.NewRequest(http.MethodGet, "/stats", nil))
 	entry.Price = 100
 	if _, err := f.pg.brc121.journal.add(entry); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.pg.brc121.journal.markRecording(entry.TxID); err != nil {
 		t.Fatal(err)
 	}
 	reopenBRC121Journal(t, f)
@@ -126,6 +129,22 @@ func TestBRC121CurrentJournalWalletHeldRecoversOnceAfterReopen(t *testing.T) {
 	if second.Code != http.StatusPaymentRequired || codeOf(t, second) != codeBRC121Replayed || calls != 0 {
 		t.Fatalf("second current-format retry = %d %s; calls=%d", second.Code, second.Body.String(), calls)
 	}
+}
+
+func TestBRC121OldBoundJournalWalletHeldRefusesAfterReopen(t *testing.T) {
+	f := newBRC121Fix(t, 100)
+	headers := f.payment(t, 100, brc121Pay{})
+	entry := brc121JournalEntryFromHeaders(t, f, "/stats", headers)
+	entry.Binding = paymentRequestBinding(httptest.NewRequest(http.MethodGet, "/stats", nil))
+	entry.Price = 100
+	if _, err := f.pg.brc121.journal.add(entry); err != nil {
+		t.Fatal(err)
+	}
+	reopenBRC121Journal(t, f)
+	holdBRC121WalletTx(f, entry.TxID)
+
+	w, calls := serveBRC121WithCalls(f, "/stats", headers)
+	assertBRC121WalletReplay(t, w, entry.TxID, calls, f.pg.brc121.journal.has(entry.TxID))
 }
 
 func holdBRC121WalletTx(f *brc121Fix, txid string) {

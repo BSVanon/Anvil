@@ -54,6 +54,7 @@ type brc121Entry struct {
 	Kept             int64  `json:"kept"` // unix seconds, the node's clock
 	Binding          string `json:"binding,omitempty"`
 	Generation       string `json:"generation,omitempty"`
+	Recording        bool   `json:"recording,omitempty"`
 }
 
 // releasedFormat reports the journal shape written by released v3.7.0. Those
@@ -183,8 +184,8 @@ func (j *brc121Journal) has(txid string) bool {
 
 func (j *brc121Journal) lookup(txid string) (*brc121Entry, bool, error) {
 	j.mu.Lock()
+	defer j.mu.Unlock()
 	_, ok := j.kept[txid]
-	j.mu.Unlock()
 	if !ok {
 		return nil, false, nil
 	}
@@ -193,6 +194,24 @@ func (j *brc121Journal) lookup(txid string) (*brc121Entry, bool, error) {
 		return nil, true, err
 	}
 	return e, true, nil
+}
+
+// markRecording is synced after a successful wallet absence check and
+// before internalization. Older entries and failed wallet reads leave no
+// evidence that a wallet-held transaction is eligible for recovery.
+func (j *brc121Journal) markRecording(txid string) error {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	e, err := j.get(txid)
+	if err != nil || e.Recording {
+		return err
+	}
+	e.Recording = true
+	data, err := json.Marshal(e)
+	if err != nil {
+		return err
+	}
+	return j.db.Put(append(append([]byte{}, brc121EntryPrefix...), txid...), data, brc121Sync)
 }
 
 // stats is the number of entries and the age of the oldest at now.
@@ -209,6 +228,13 @@ func (j *brc121Journal) stats(now time.Time) (int, time.Duration) {
 		return len(j.kept), 0
 	}
 	return len(j.kept), now.Sub(time.Unix(oldest, 0))
+}
+
+func (j *brc121Journal) keptBefore(txid string, cutoff time.Time) bool {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	at, kept := j.kept[txid]
+	return kept && time.Unix(at, 0).Before(cutoff)
 }
 
 // due is the txids kept at or before cutoff, oldest first.

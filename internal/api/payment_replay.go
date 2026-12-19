@@ -80,6 +80,7 @@ type paymentReplaySet struct {
 	capacity      int
 	accepted      map[chainhash.Hash]struct{}
 	inFlight      map[chainhash.Hash]struct{}
+	cleaning      map[chainhash.Hash]struct{}
 	ring          []replayEntry // accepted txids in acceptance order, oldest at head
 	head          int
 	size          int
@@ -103,8 +104,31 @@ func (s *paymentReplaySet) ready() bool {
 func (s *paymentReplaySet) isInFlight(txid chainhash.Hash) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	_, ok := s.inFlight[txid]
-	return ok
+	return s.inFlightLocked(txid)
+}
+
+func (s *paymentReplaySet) inFlightLocked(txid chainhash.Hash) bool {
+	_, verifying := s.inFlight[txid]
+	_, cleaning := s.cleaning[txid]
+	return verifying || cleaning
+}
+
+// An expired journal entry needs exclusive access, but its removal never
+// records an acceptance and does not need a slot for one.
+func (s *paymentReplaySet) beginCleanup(txid chainhash.Hash) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.inFlightLocked(txid) {
+		return false
+	}
+	s.cleaning[txid] = struct{}{}
+	return true
+}
+
+func (s *paymentReplaySet) endCleanup(txid chainhash.Hash) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.cleaning, txid)
 }
 
 const (
@@ -127,6 +151,7 @@ func newPaymentReplaySet(window time.Duration, capacity int, now func() time.Tim
 		capacity:    max(capacity, 1),
 		accepted:    make(map[chainhash.Hash]struct{}),
 		inFlight:    make(map[chainhash.Hash]struct{}),
+		cleaning:    make(map[chainhash.Hash]struct{}),
 		nextExpiry:  time.Duration(1<<63 - 1),
 	}
 	if len(headerTip) > 0 {
@@ -151,7 +176,7 @@ func (s *paymentReplaySet) claim(txid chainhash.Hash) paymentReplayClaim {
 	if _, ok := s.accepted[txid]; ok {
 		return replayAccepted
 	}
-	if _, ok := s.inFlight[txid]; ok {
+	if s.inFlightLocked(txid) {
 		return replayInFlight
 	}
 	if s.now().Sub(s.base) < s.overflowUntil {

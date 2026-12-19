@@ -49,12 +49,11 @@ func (pg *PaymentGate) acceptBRC121(ctx context.Context, h http.Header, price in
 	p.binding = binding
 	scope, _ := ctx.Value(sidecarPaymentKey{}).(sidecarPaymentRequest)
 	p.generation = scope.generation
-	kept, wasKept, journalErr := b.journal.lookup(p.txid.String())
-	checkedPrice := price
-	matchingKept := wasKept && journalErr == nil && kept.Binding != "" && kept.Binding == binding
-	if matchingKept && kept.Price > 0 {
-		checkedPrice = kept.Price
-	}
+	txid := p.txid.String()
+	// The early lookup preserves price validation order. Only the lookup
+	// under the transaction claim can authorize recovery.
+	kept, _, _ := b.journal.lookup(txid)
+	checkedPrice := brc121RecoveryPrice(kept, binding, price)
 	if err := p.checkBRC121Price(checkedPrice); err != nil {
 		return nil, err
 	}
@@ -67,12 +66,6 @@ func (pg *PaymentGate) acceptBRC121(ctx context.Context, h http.Header, price in
 	if err := b.verifyProofs(ctx, p.atomic); err != nil {
 		return nil, err
 	}
-	if journalErr != nil {
-		return nil, errBRC121Kept(p.txid.String(), "the payment journal could not read its record", journalErr)
-	}
-	if wasKept && !kept.recoversRequest(binding) {
-		return nil, brc121ReplayRefusal(p.txid.String())
-	}
 	// One transaction pays for one request, on every payment path
 	// (payment_replay.go); the claim is kept only for a recorded payment.
 	switch pg.replays.claim(p.txid) {
@@ -81,6 +74,13 @@ func (pg *PaymentGate) acceptBRC121(ctx context.Context, h http.Header, price in
 	case replayInFlight:
 		return nil, errBRC121Kept(p.txid.String(), "another request is still checking it")
 	case replayFull:
+		kept, found, err := b.journal.lookup(txid)
+		if err != nil {
+			return nil, errBRC121Kept(txid, "the payment journal could not read its record", err)
+		}
+		if found && !kept.recoversRequest(binding) {
+			return nil, brc121ReplayRefusal(txid)
+		}
 		return nil, &brc121Refusal{status: http.StatusServiceUnavailable, code: codeBRC121Busy,
 			msg: "payment replay protection is full; retry the same transaction after capacity expires", retryAfter: errPaymentReplayFull.retryAfter,
 			cause: errPaymentReplayFull}
@@ -89,6 +89,18 @@ func (pg *PaymentGate) acceptBRC121(ctx context.Context, h http.Header, price in
 	defer func() { pg.replays.end(p.txid, recorded) }()
 	if b.afterClaim != nil {
 		b.afterClaim()
+	}
+	kept, wasKept, journalErr := b.journal.lookup(txid)
+	if journalErr != nil {
+		return nil, errBRC121Kept(txid, "the payment journal could not read its record", journalErr)
+	}
+	if wasKept && !kept.recoversRequest(binding) {
+		return nil, brc121ReplayRefusal(txid)
+	}
+	if current := brc121RecoveryPrice(kept, binding, price); current != checkedPrice {
+		if err := p.checkBRC121Price(current); err != nil {
+			return nil, err
+		}
 	}
 	if err := b.keep(ctx, p); err != nil {
 		if errors.Is(err, errBRC121BindingMismatch) {
@@ -101,7 +113,7 @@ func (pg *PaymentGate) acceptBRC121(ctx context.Context, h http.Header, price in
 		return nil, errBRC121Kept(p.txid.String(), "the node wallet could not read its records", err)
 	}
 	if held {
-		if wasKept && kept.Binding != "" && kept.Binding == binding {
+		if wasKept && kept.Recording && kept.Binding != "" && kept.Binding == binding {
 			// The payment is used before its service: the entry goes first.
 			if err := b.dropSynced(p.txid.String()); err != nil {
 				return nil, errBRC121Kept(p.txid.String(), "the payment journal could not mark it used", err)
@@ -139,6 +151,9 @@ func (pg *PaymentGate) acceptBRC121(ctx context.Context, h http.Header, price in
 	}
 	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), brc121RecordTimeout)
 	defer cancel()
+	if err := b.journal.markRecording(txid); err != nil {
+		return nil, errBRC121Kept(txid, "the payment could not yet be recorded", err)
+	}
 	if err := b.record(rctx, p); err != nil {
 		return nil, errBRC121Kept(p.txid.String(), "the node wallet did not record it", err)
 	}
@@ -151,6 +166,13 @@ func (pg *PaymentGate) acceptBRC121(ctx context.Context, h http.Header, price in
 	recorded = true
 	countBRC121Payment(p)
 	return brc121Receipt(p, b.now()), nil
+}
+
+func brc121RecoveryPrice(kept *brc121Entry, binding string, price int) int {
+	if kept != nil && kept.Binding != "" && kept.Binding == binding && kept.Price > 0 {
+		return kept.Price
+	}
+	return price
 }
 
 func brc121Receipt(p *brc121Payment, now time.Time) *X402Receipt {

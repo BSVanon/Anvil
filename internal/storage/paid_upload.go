@@ -69,12 +69,22 @@ func (s *Store) PrunePaidUploadRetirements(live map[string]struct{}) error {
 	return s.db.Write(&batch, &opt.WriteOptions{Sync: true})
 }
 
+// ValidPaidUpload checks the metadata needed to restore a saved upload hold.
+func (saved Reservation) ValidPaidUpload() bool {
+	if saved.ExpectedHash != "" {
+		if _, err := normalizeHash(saved.ExpectedHash); err != nil {
+			return false
+		}
+	}
+	return ValidObjectID(saved.ID) && saved.Size > 0 && saved.RetentionMinutes > 0 &&
+		saved.Uploader != "" && !saved.UploadExpiry.IsZero() && !saved.Expires.IsZero()
+}
+
 // RestorePaidUpload reinstates a space hold already granted to a customer.
 // Its bytes count toward new admissions even if the configured cap fell.
 // A committed object means the authorization has already been used.
 func (s *Store) RestorePaidUpload(saved Reservation) (used bool, err error) {
-	if !ValidObjectID(saved.ID) || saved.Size <= 0 || saved.RetentionMinutes <= 0 ||
-		saved.Uploader == "" || saved.UploadExpiry.IsZero() {
+	if !saved.ValidPaidUpload() {
 		return false, errors.New("invalid saved upload reservation")
 	}
 	s.mu.Lock()

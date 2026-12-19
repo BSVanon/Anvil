@@ -91,6 +91,20 @@ func (pg *PaymentGate) claimDirectReplay(txid chainhash.Hash) paymentReplayClaim
 	return claim
 }
 
+// Serialize the capacity refusal's binding with admission for the same txid.
+func (pg *PaymentGate) keepDirectCapacityBinding(txid chainhash.Hash, binding string, payees []Payee) (mismatch bool) {
+	s := pg.replays
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, accepted := s.accepted[txid]; accepted {
+		return true
+	}
+	if s.inFlightLocked(txid) {
+		return false
+	}
+	return pg.recoveries.keepCapacityBinding(txid, binding, payees)
+}
+
 func (pg *PaymentGate) releaseDirectReplayClaim() {
 	pg.replayStateMu.Lock()
 	defer pg.replayStateMu.Unlock()
