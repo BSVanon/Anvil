@@ -109,6 +109,7 @@ func (h *GeneralRequestHandler) Handle(ctx context.Context, httpResponse http.Re
 	log.DebugContext(ctx, "Auth message extracted from request")
 
 	peerErr := h.processMessageWithCertificateWait(ctx, authMessage)
+	fullPayload := authMessage.Payload
 	if errors.Is(peerErr, auth.ErrInvalidSignature) && multipartContentType(request) != "" {
 		// A signature refusal happens before go-sdk consumes the nonce.
 		// Accept older clients that sign the same body with stripped parameters.
@@ -118,6 +119,16 @@ func (h *GeneralRequestHandler) Handle(ctx context.Context, httpResponse http.Re
 		}
 		authMessage.Payload = payload
 		peerErr = h.processMessageWithCertificateWait(ctx, authMessage)
+	}
+	if errors.Is(peerErr, auth.ErrInvalidSignature) {
+		payload, err := sdkOrderRequestPayload(fullPayload, request)
+		if err != nil {
+			return errors.Join(ErrInvalidGeneralRequest, ErrFailedToBuildRequestPayload, err)
+		}
+		if payload != nil {
+			authMessage.Payload = payload
+			peerErr = h.processMessageWithCertificateWait(ctx, authMessage)
+		}
 	}
 	if peerErr != nil {
 		return errors.Join(ErrProcessingMessageByPeer, peerErr)
