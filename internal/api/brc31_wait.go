@@ -97,7 +97,7 @@ func (a *brc31WaitAdmission) inUse() int {
 // checks a signature, and parks a request on a certificate-pending session
 // until that session changes. true means the ordinary guarded middleware path
 // should continue.
-func (s *Server) waitForBRC31Certificate(w http.ResponseWriter, r *http.Request) bool {
+func (s *Server) waitForBRC31Certificate(w http.ResponseWriter, r *http.Request, storageCandidate bool) bool {
 	if s.brc31Sessions == nil || isBRC31Handshake(r) {
 		return true
 	}
@@ -131,6 +131,9 @@ func (s *Server) waitForBRC31Certificate(w http.ResponseWriter, r *http.Request)
 	if !admitted {
 		switch s.brc31Sessions.stateFor(&lookup) {
 		case brc31SessionPending:
+			if storageCandidate {
+				routeguard.SetRetryAfter(w)
+			}
 			writeBRC31AuthCapacity(w, r)
 			return false
 		case brc31SessionRemoved:

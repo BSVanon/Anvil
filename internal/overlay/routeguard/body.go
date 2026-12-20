@@ -26,6 +26,9 @@ type Route struct {
 	// go-sdk's parse of a dense BEEF (parseHeadroom) and the verification of
 	// its scripts (scriptHeadroom) may cost beyond Expansion.
 	BEEF bool
+	// BEEFParse reserves the parse headroom for callers that verify proofs
+	// without running scripts.
+	BEEFParse bool
 	// ReadTimeout is how long the body may take to arrive.
 	ReadTimeout time.Duration
 }
@@ -34,9 +37,12 @@ type Route struct {
 // of it that is scriptHeadroom.
 func (r Route) Reservation(n int64) (total, headroom int64) {
 	total = r.Allowance + r.Expansion*n
+	if r.BEEF || r.BEEFParse {
+		total += parseHeadroom(n)
+	}
 	if r.BEEF {
 		headroom = scriptHeadroom(n)
-		total += parseHeadroom(n) + headroom
+		total += headroom
 	}
 	return total, headroom
 }
@@ -83,12 +89,42 @@ var ErrReadTimeout = publicerr.New("request body not received in time")
 // passed, and the server answers with Connection: close and closes the
 // connection once the client has had time to read the answer.
 func (t *Ticket) ReadBody(w http.ResponseWriter, r *http.Request, route Route) ([]byte, error) {
+	return t.ReadBodyWithPrefix(w, r, route, Route{}, nil)
+}
+
+// MatchBodyPrefix checks a declared oversize body's prefix using only the
+// read permits. On success it consumes exactly prefix, which the caller can
+// prepend before a later guarded read.
+func (g *Guard) MatchBodyPrefix(w http.ResponseWriter, r *http.Request, route Route, prefix []byte) (bool, error) {
+	if len(prefix) == 0 {
+		return false, nil
+	}
+	ticket, err := g.Begin(w, r, false)
+	if err != nil {
+		return false, err
+	}
+	defer ticket.Close()
+
+	p := newPacer(g, w, r.Body, r.ContentLength, route.ReadTimeout)
+	read, err := readMatchingPrefix(p, nil, prefix)
+	if err != nil {
+		abandon(w, p)
+		return false, err
+	}
+	p.finish()
+	return bytes.Equal(read, prefix), nil
+}
+
+// ReadBodyWithPrefix lets a bounded wire prefix select a higher body cap
+// before reserving heap or a big-body slot. The prefix uses the same read
+// permit and deadline as the rest of the body and is included in the result.
+func (t *Ticket) ReadBodyWithPrefix(w http.ResponseWriter, r *http.Request, route, extended Route, extendedPrefix []byte) ([]byte, error) {
 	defer t.leave(slotRead)
 	if r.ContentLength > route.MaxBody {
 		Refuse(w, r)
 		return nil, &http.MaxBytesError{Limit: route.MaxBody}
 	}
-	buf, err := t.read(w, r, route)
+	buf, err := t.read(w, r, route, extended, extendedPrefix)
 	if err != nil {
 		return nil, err
 	}
@@ -103,17 +139,13 @@ func (t *Ticket) ReadBody(w http.ResponseWriter, r *http.Request, route Route) (
 
 // read does steps 3 to 5 of ReadBody and clears the read deadline once the
 // body is in.
-func (t *Ticket) read(w http.ResponseWriter, r *http.Request, route Route) ([]byte, error) {
+func (t *Ticket) read(w http.ResponseWriter, r *http.Request, route, extended Route, extendedPrefix []byte) ([]byte, error) {
 	if r.ContentLength == 0 {
 		// Nothing to wait for. The server is already reading the connection
 		// past this request, and a deadline would end that read.
 		return []byte{}, nil
 	}
 	declared := r.ContentLength >= 0
-	n := route.MaxBody
-	if declared {
-		n = r.ContentLength
-	}
 	// The pacer takes r.ContentLength directly, not n: a declared length
 	// paces the body against its own total, but an undeclared one (-1) has
 	// none to pace against, so the pacer paces it against the bytes read so
@@ -121,7 +153,7 @@ func (t *Ticket) read(w http.ResponseWriter, r *http.Request, route Route) ([]by
 	// itself still reserves as if the body were MaxBody, below: an undeclared
 	// body's heap cost is capped before its length is known, whatever its
 	// pace.
-	p := newPacer(t.g, w, http.MaxBytesReader(w, r.Body, route.MaxBody), r.ContentLength, route.ReadTimeout)
+	p := newPacer(t.g, w, http.MaxBytesReader(w, r.Body, max(route.MaxBody, extended.MaxBody)), r.ContentLength, route.ReadTimeout)
 	fail := func(err error) ([]byte, error) {
 		abandon(w, p)
 		return nil, err
@@ -137,6 +169,24 @@ func (t *Ticket) read(w http.ResponseWriter, r *http.Request, route Route) ([]by
 		return []byte{}, nil
 	case err != nil && err != io.EOF:
 		return fail(err)
+	}
+	prefix := first[:]
+	if len(extendedPrefix) > 0 {
+		prefix, err = readMatchingPrefix(p, prefix, extendedPrefix)
+		if err != nil {
+			return fail(err)
+		}
+		if bytes.Equal(prefix, extendedPrefix) {
+			route = extended
+		}
+		if int64(len(prefix)) > route.MaxBody {
+			return fail(&http.MaxBytesError{Limit: route.MaxBody})
+		}
+		p.r = http.MaxBytesReader(w, r.Body, route.MaxBody-int64(len(prefix)))
+	}
+	n := route.MaxBody
+	if declared {
+		n = r.ContentLength
 	}
 	waiting := time.Now()
 	if n > BigBody {
@@ -155,10 +205,10 @@ func (t *Ticket) read(w http.ResponseWriter, r *http.Request, route Route) ([]by
 	var buf []byte
 	if declared {
 		buf = make([]byte, n)
-		buf[0] = first[0]
-		_, err = io.ReadFull(p, buf[1:])
+		copy(buf, prefix)
+		_, err = io.ReadFull(p, buf[len(prefix):])
 	} else {
-		buf, err = io.ReadAll(io.MultiReader(bytes.NewReader(first[:]), p))
+		buf, err = io.ReadAll(io.MultiReader(bytes.NewReader(prefix), p))
 	}
 	if err != nil {
 		return fail(err)
@@ -175,6 +225,22 @@ func (t *Ticket) read(w http.ResponseWriter, r *http.Request, route Route) ([]by
 		}
 	}
 	return buf, nil
+}
+
+// Stop at the first differing byte so ordinary bodies proceed through the
+// base admission path as soon as the larger allowance can be ruled out.
+func readMatchingPrefix(r io.Reader, read, want []byte) ([]byte, error) {
+	var next [1]byte
+	for len(read) < len(want) && (len(read) == 0 || read[len(read)-1] == want[len(read)-1]) {
+		if _, err := io.ReadFull(r, next[:]); err != nil {
+			if err == io.EOF {
+				return read, nil
+			}
+			return nil, err
+		}
+		read = append(read, next[0])
+	}
+	return read, nil
 }
 
 // abandon gives up the rest of a body ReadBody has begun to read. The read

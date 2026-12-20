@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"log/slog"
@@ -201,19 +202,52 @@ func (s *Server) boundBRC31Body(mux *http.ServeMux, next http.Handler) http.Hand
 		}
 		spec = s.channelBRC31BodyRoute(r, spec)
 		spec = s.sidecarBRC31BodyRoute(r, spec)
-		if r.ContentLength > spec.route.MaxBody {
-			routeguard.Refuse(w, r)
-			if _, ok := sidecarEntryOf(r); ok {
-				writeSidecarFailure(w, r, sidecar.BodyTooLarge())
+		innerLimit := spec.route.MaxBody
+		var boundary string
+		if mux != nil {
+			boundary = brc105WireBoundary(r)
+		}
+		extended := spec.route
+		var prefix []byte
+		if boundary != "" && len(r.Header.Values(HeaderBSVPayment)) == 0 {
+			extended.MaxBody = maxBRC105MultipartBodyBytes
+			extended.BEEFParse = true
+			prefix = []byte("--" + boundary + "\r\n" + brc105PaymentPart)
+		}
+		contentLength := r.ContentLength
+		if contentLength > extended.MaxBody {
+			s.refuseBRC31BodySize(w, r, extended.MaxBody)
+			return
+		}
+
+		guard := routeguard.Or(s.brc31BodyGuard)
+		overInner := contentLength > innerLimit
+		if overInner {
+			// A declared oversize form gets the wire allowance only after a
+			// bounded prefix match. All classification permits are returned
+			// before waiting for the certificate.
+			match, err := guard.MatchBodyPrefix(w, r, spec.route, prefix)
+			if err != nil {
+				routeguard.Refuse(w, r)
+				s.writeBRC31BodyError(w, err)
 				return
 			}
-			s.writeBRC31BodyError(w, &http.MaxBytesError{Limit: spec.route.MaxBody})
+			if !match {
+				s.refuseBRC31BodySize(w, r, innerLimit)
+				return
+			}
+			spec.route = extended
+		}
+		if !s.waitForBRC31Certificate(w, r, prefix != nil) {
 			return
 		}
-		if !s.waitForBRC31Certificate(w, r) {
-			return
+		if overInner {
+			r.Body = struct {
+				io.Reader
+				io.Closer
+			}{io.MultiReader(bytes.NewReader(prefix), r.Body), r.Body}
 		}
-		ticket, err := routeguard.Or(s.brc31BodyGuard).Begin(w, r, spec.json)
+		ticket, err := guard.Begin(w, r, spec.json)
 		if err != nil {
 			routeguard.Refuse(w, r)
 			s.writeBRC31BodyError(w, err)
@@ -222,7 +256,17 @@ func (s *Server) boundBRC31Body(mux *http.ServeMux, next http.Handler) http.Hand
 		defer ticket.Close()
 
 		original := r.Body
-		body, err := ticket.ReadBody(w, r, spec.route)
+		var body []byte
+		// Classify small declared forms here, after the certificate wait,
+		// when the full matching prefix fits in the declared length.
+		if !overInner && prefix != nil && (contentLength < 0 || contentLength >= int64(len(prefix))) {
+			if contentLength >= 0 {
+				extended.MaxBody = innerLimit
+			}
+			body, err = ticket.ReadBodyWithPrefix(w, r, spec.route, extended, prefix)
+		} else {
+			body, err = ticket.ReadBody(w, r, spec.route)
+		}
 		if original != nil {
 			_ = original.Close()
 		}
@@ -232,6 +276,10 @@ func (s *Server) boundBRC31Body(mux *http.ServeMux, next http.Handler) http.Hand
 		}
 		r.Body = io.NopCloser(bytes.NewReader(body))
 		r.ContentLength = int64(len(body))
+		if boundary != "" {
+			form := brc105MultipartRequest{boundary: boundary, wire: body, maxBody: innerLimit}
+			r = r.WithContext(context.WithValue(r.Context(), brc105MultipartKey{}, form))
+		}
 		r = withBRC105BodyHash(r, body)
 		done, ok := s.acceptBRC31Handshake(w, r, body)
 		if !ok {
@@ -276,6 +324,15 @@ func (w *brc31ResponseStatus) Write(body []byte) (int, error) {
 
 func (w *brc31ResponseStatus) successful() bool {
 	return w.status >= http.StatusOK && w.status < http.StatusMultipleChoices
+}
+
+func (s *Server) refuseBRC31BodySize(w http.ResponseWriter, r *http.Request, limit int64) {
+	routeguard.Refuse(w, r)
+	if _, ok := sidecarEntryOf(r); ok {
+		writeSidecarFailure(w, r, sidecar.BodyTooLarge())
+		return
+	}
+	s.writeBRC31BodyError(w, &http.MaxBytesError{Limit: limit})
 }
 
 func (s *Server) writeBRC31BodyError(w http.ResponseWriter, err error) {

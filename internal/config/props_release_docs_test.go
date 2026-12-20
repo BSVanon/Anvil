@@ -21,8 +21,10 @@ func TestDocumentedErrorCodesExactlyMatchCode(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		// Skip hidden directories (version control, editor and tool state).
-		if entry.IsDir() && path != root && strings.HasPrefix(entry.Name(), ".") {
+		// Only inventory Anvil's own error codes. External dependencies
+		// were outside this walk before the local module replacement.
+		if entry.IsDir() && path != root && (strings.HasPrefix(entry.Name(), ".") ||
+			path == filepath.Join(root, "third_party")) {
 			return filepath.SkipDir
 		}
 		if entry.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/hex"
 	"net/http"
 
@@ -25,6 +26,8 @@ import (
 // cannot take payment for: no payment gate (no payee) or a price beyond what
 // the gate can carry. Nothing is reserved or spent.
 const codeStoragePaymentUnavailable = "ERR_STORAGE_PAYMENT_UNAVAILABLE"
+
+type brc105StorageStoreKey struct{}
 
 var storageRefused = counters.Register(counters.Spec{
 	Name: "storage_refused",
@@ -91,6 +94,7 @@ func (s *Server) chargeAdmittedStorage(w http.ResponseWriter, r *http.Request, o
 		writeCodedError(w, http.StatusServiceUnavailable, codeStoragePaymentUnavailable, "Storage payment is unavailable on this node.")
 		return
 	}
+	priced = priced.WithContext(context.WithValue(priced.Context(), brc105StorageStoreKey{}, s.storageStore()))
 	pg.Middleware(func(paidW http.ResponseWriter, paidR *http.Request) {
 		if !nodePriceCovered(paidR) {
 			writeCodedError(paidW, http.StatusPaymentRequired, codePaymentRequired, "The payment does not cover the storage price.")

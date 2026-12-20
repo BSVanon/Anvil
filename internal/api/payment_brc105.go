@@ -14,6 +14,7 @@ import (
 
 	"github.com/BSVanon/Anvil/internal/beefnorm"
 	"github.com/BSVanon/Anvil/internal/beefscan"
+	"github.com/BSVanon/Anvil/internal/storage"
 	"github.com/bsv-blockchain/go-bsv-middleware/pkg/middleware"
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 	bsvscript "github.com/bsv-blockchain/go-sdk/script"
@@ -121,6 +122,19 @@ func parseBRC105Payment(value string) (*brc105PaymentEnvelope, error) {
 	if err := checkPaymentHeaderSize(HeaderBSVPayment, value); err != nil {
 		return nil, err
 	}
+	return decodeBRC105Payment(value)
+}
+
+func parseBRC105RequestPayment(r *http.Request) (*brc105PaymentEnvelope, error) {
+	value := r.Header.Get(HeaderBSVPayment)
+	if hasBRC105MultipartPayment(r) {
+		// The signed storage envelope has already passed its own size cap.
+		return decodeBRC105Payment(value)
+	}
+	return parseBRC105Payment(value)
+}
+
+func decodeBRC105Payment(value string) (*brc105PaymentEnvelope, error) {
 	var payment brc105PaymentEnvelope
 	if err := json.Unmarshal([]byte(value), &payment); err != nil {
 		return nil, fmt.Errorf("invalid BRC-105 payment JSON: %w", err)
@@ -139,6 +153,8 @@ func parseBRC105Transaction(raw []byte) *beefnorm.BEEF {
 	}
 	return parsed
 }
+
+var errBRC105StorageRecordingUnavailable = errors.New("BRC-105 storage recovery is unavailable")
 
 func (pg *PaymentGate) offersBRC105(r *http.Request, payees []Payee, tokenGated, disabledFallback bool) bool {
 	if pg == nil || pg.brc105 == nil || tokenGated || disabledFallback || len(payees) != 1 {
@@ -167,6 +183,16 @@ func (pg *PaymentGate) addBRC105Offer(w http.ResponseWriter, r *http.Request) (b
 	if err := pg.brc105.prefixes.ready(); err != nil {
 		return false, err
 	}
+	storageRequest := isBRC105StorageRequest(r)
+	if storageRequest {
+		// Check the capacity for one full recovery record at offer time.
+		// Settlement takes the slot when the client returns with a payment.
+		store, _ := r.Context().Value(brc105StorageStoreKey{}).(*storage.Store)
+		recovery := pg.brc105.recovery
+		if store == nil || !recovery.ready() || store.CheckDiskSpace(recovery.dir, brc105StorageRecoveryMaxBytes) != nil {
+			return false, errBRC105StorageRecordingUnavailable
+		}
+	}
 	capture := newBRC105ResponseCapture()
 	pg.brc105.factory.HTTPHandler(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 		capture.status = http.StatusInternalServerError
@@ -191,7 +217,18 @@ func (pg *PaymentGate) addBRC105Offer(w http.ResponseWriter, r *http.Request) (b
 	for _, name := range []string{headerBRC105Version, headerBRC105Sats, headerBRC105Prefix} {
 		w.Header().Set(name, capture.header.Get(name))
 	}
+	if storageRequest {
+		setBRC105Transports(w.Header(), "header, multipart")
+	}
 	return true, nil
+}
+
+func writeBRC105OfferRefusal(w http.ResponseWriter, err error) {
+	if errors.Is(err, errBRC105StorageRecordingUnavailable) {
+		writeCodedUnavailable(w, directPaymentBusyRetry, "ERR_PAYMENT_RECORDING", "The payment could not be recorded.")
+		return
+	}
+	writeCodedError(w, http.StatusServiceUnavailable, "ERR_BRC105_UNAVAILABLE", "BRC-105 durable payment state is unavailable.")
 }
 
 // serveBRC105 settles output zero using the reference middleware's wallet
@@ -206,7 +243,7 @@ func (pg *PaymentGate) serveBRC105(w http.ResponseWriter, r *http.Request, next 
 		writeCodedError(w, http.StatusUnauthorized, "ERR_BRC31_REQUIRED", "BRC-31 authentication is required for BRC-105 payment.")
 		return
 	}
-	payment, err := parseBRC105Payment(r.Header.Get(HeaderBSVPayment))
+	payment, err := parseBRC105RequestPayment(r)
 	if err != nil {
 		status := http.StatusBadRequest
 		if errors.Is(err, errPaymentHeaderTooLarge) {

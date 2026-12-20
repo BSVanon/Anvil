@@ -105,6 +105,21 @@ func (s *paidResultStore) close() {
 
 var errInvalidPaidResult = errors.New("invalid paid result")
 
+const paidResultDigestField = `,"ContentTypeDigest":`
+
+// The base limits count the result without the digest member. At most 32
+// three-digit values, 31 commas and two brackets are added on disk.
+const paidResultMaxDigestBytes = len(paidResultDigestField) + 32*3 + 31 + 2
+
+func paidResultSize(data []byte, result paidResult) int {
+	size := len(data)
+	if digest := result.Binding.ContentTypeDigest; digest != nil {
+		encoded, _ := json.Marshal(digest)
+		size -= len(paidResultDigestField) + len(encoded)
+	}
+	return size
+}
+
 func (s *paidResultStore) read(name string) (paidResult, int, error) {
 	var result paidResult
 	path := filepath.Join(s.dir, name)
@@ -120,14 +135,18 @@ func (s *paidResultStore) read(name string) (paidResult, int, error) {
 		return result, 0, err
 	}
 	defer f.Close()
-	data, err := io.ReadAll(io.LimitReader(f, paidResultMaxRecordBytes+1))
+	data, err := io.ReadAll(io.LimitReader(f, int64(paidResultMaxRecordBytes+paidResultMaxDigestBytes+1)))
 	if err != nil {
 		return result, 0, err
 	}
-	if len(data) > paidResultMaxRecordBytes || json.Unmarshal(data, &result) != nil || !result.validRecord() {
+	if len(data) > paidResultMaxRecordBytes+paidResultMaxDigestBytes || json.Unmarshal(data, &result) != nil || !result.validRecord() {
 		return paidResult{}, 0, errInvalidPaidResult
 	}
-	return result, len(data), nil
+	size := paidResultSize(data, result)
+	if size > paidResultMaxRecordBytes {
+		return paidResult{}, 0, errInvalidPaidResult
+	}
+	return result, size, nil
 }
 
 func (result paidResult) validRecord() bool {
@@ -148,11 +167,12 @@ func (result paidResult) uploadID() string {
 	return result.RetiredUploadID
 }
 
+// A type mismatch on an otherwise matching live credential returns its record with match false.
 func (s *paidResultStore) find(key, txid string, binding paidResultBinding) (paidResult, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	entry, ok := s.entries[key]
-	if !ok || entry.restorePending || !s.now().Before(entry.expires) {
+	if !ok || !s.now().Before(entry.expires) {
 		return paidResult{}, false
 	}
 	result, _, err := s.read(key + ".json")
@@ -160,10 +180,21 @@ func (s *paidResultStore) find(key, txid string, binding paidResultBinding) (pai
 		s.logger.Warn("Paid result could not be read")
 		return paidResult{}, false
 	}
-	match := s.now().Before(entry.expires) && result.TxID == txid && result.Binding.Method == binding.Method &&
-		result.Binding.Path == binding.Path && result.Binding.Body == binding.Body &&
-		(result.Binding.Identity == [32]byte{} || result.Binding.Identity == binding.Identity)
-	return result, match
+	if !s.now().Before(entry.expires) {
+		return paidResult{}, false
+	}
+	want := result.Binding
+	if result.TxID != txid || want.Method != binding.Method || want.Path != binding.Path || want.Body != binding.Body ||
+		(want.Identity != [32]byte{} && want.Identity != binding.Identity) {
+		return paidResult{}, false
+	}
+	if want.ContentTypeDigest != nil && (binding.ContentTypeDigest == nil || *want.ContentTypeDigest != *binding.ContentTypeDigest) {
+		return result, false
+	}
+	if entry.restorePending {
+		return paidResult{}, false
+	}
+	return result, true
 }
 
 func (s *paidResultStore) save(key string, result paidResult, deadline time.Time) {
@@ -172,7 +203,8 @@ func (s *paidResultStore) save(key string, result paidResult, deadline time.Time
 		return
 	}
 	data, err := json.Marshal(result)
-	if err != nil || len(data) > paidResultMaxRecordBytes {
+	size := paidResultSize(data, result)
+	if err != nil || size > paidResultMaxRecordBytes {
 		s.logger.Warn("Paid result exceeds the record limit")
 		return
 	}
@@ -185,7 +217,7 @@ func (s *paidResultStore) save(key string, result paidResult, deadline time.Time
 	}
 	// Leave room for files the index is waiting to read again.
 	if len(s.entries)+len(s.unindexed) >= s.maxCount ||
-		len(data) > s.maxBytes-s.bytes-len(s.unindexed)*paidResultMaxRecordBytes {
+		size > s.maxBytes-s.bytes-len(s.unindexed)*paidResultMaxRecordBytes {
 		s.logger.Warn("Paid result store full")
 		return
 	}
@@ -197,9 +229,9 @@ func (s *paidResultStore) save(key string, result paidResult, deadline time.Time
 	}
 	committed, err := s.writeRecord(key+".json", data)
 	if committed {
-		entry := paidResultEntry{expires: deadline, size: len(data), reservationID: result.uploadID()}
+		entry := paidResultEntry{expires: deadline, size: size, reservationID: result.uploadID()}
 		s.entries[key] = entry
-		s.bytes += len(data)
+		s.bytes += size
 	}
 	if err != nil {
 		s.logger.Warn("Paid result could not be written durably")
@@ -249,8 +281,9 @@ func (s *paidResultStore) rewriteLocked(key string, entry paidResultEntry, resul
 	}
 	committed, err := s.writeRecord(key+".json", data)
 	if committed {
-		s.bytes += len(data) - entry.size
-		entry.size = len(data)
+		size := paidResultSize(data, result)
+		s.bytes += size - entry.size
+		entry.size = size
 	}
 	return entry, err
 }

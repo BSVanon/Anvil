@@ -90,3 +90,5 @@ require (
 	gorm.io/plugin/dbresolver v1.6.2 // indirect
 	sigs.k8s.io/structured-merge-diff/v7 v7.0.1 // indirect
 )
+
+replace github.com/bsv-blockchain/go-bsv-middleware => ./third_party/go-bsv-middleware

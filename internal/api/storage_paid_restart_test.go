@@ -18,6 +18,7 @@ import (
 	"github.com/BSVanon/Anvil/internal/config"
 	authhttp "github.com/bsv-blockchain/go-sdk/auth/clients/authhttp"
 	"github.com/bsv-blockchain/go-sdk/wallet"
+	"github.com/stretchr/testify/require"
 )
 
 func payForStorageResult(t *testing.T, auth *authhttp.AuthFetch, capture *captureStorageResult, path, body string) (storageResultReply, string) {
@@ -91,6 +92,30 @@ func TestStoragePaidReplayAfterPriceOrLimitsChange(t *testing.T) {
 			assertStorageReplay(t, got, renewResult, err)
 			got, err = fetchStorageResult(t, auth, "/upload", upload, upPayment)
 			assertStorageReplay(t, got, upResult, err)
+			if change == "zero price" {
+				mp, err := sendStorageMultipart(t, f, customer, "/upload", upPayment, upload)
+				assertStorageReplay(t, mp, upResult, err)
+				mp, err = sendStorageMultipart(t, f, customer, "/renew", renewPayment, renew)
+				assertStorageReplay(t, mp, renewResult, err)
+				for _, request := range []struct{ path, body, payment string }{
+					{"/upload", upload, upPayment},
+					{"/renew", renew, renewPayment},
+				} {
+					mp, err := sendStorageMultipartType(t, f, customer, request.path, request.payment, request.body, "text/plain")
+					require.NoError(t, err)
+					require.Equal(t, http.StatusBadRequest, mp.status, mp.body)
+					require.Contains(t, mp.body, "ERR_MALFORMED_PAYMENT")
+					resp, err := auth.Fetch(t.Context(), "https://storage.invalid"+request.path, &authhttp.SimplifiedFetchRequestOptions{
+						Method: http.MethodPost, Body: []byte(request.body),
+						Headers: map[string]string{"Content-Type": "text/plain", HeaderBSVPayment: request.payment},
+					})
+					require.NoError(t, err)
+					header, err := readStorageResult(resp)
+					require.NoError(t, err)
+					require.Equal(t, http.StatusBadRequest, header.status, header.body)
+					require.Contains(t, header.body, "ERR_MALFORMED_PAYMENT")
+				}
+			}
 			upLink, upID := resultUploadLink(t, got)
 			if res, ok := f.store.Reservation(upID); !ok || res.Size != int64(len(data)) ||
 				res.ExpectedHash != hex.EncodeToString(hash[:]) || f.store.Status().Reserved != int64(len(data)) {
@@ -107,12 +132,30 @@ func TestStoragePaidReplayAfterPriceOrLimitsChange(t *testing.T) {
 			}
 			assertStorageResultRefusal(t, auth, "/upload", upload, upPayment, 403, "ERR_HASH_BLOCKED")
 			assertStorageResultRefusal(t, auth, "/renew", renew, renewPayment, 403, "ERR_HASH_BLOCKED")
+			if change == "zero price" {
+				for path, body := range map[string]string{"/upload": upload, "/renew": renew} {
+					payment := upPayment
+					if path == "/renew" {
+						payment = renewPayment
+					}
+					reply, err := sendStorageMultipart(t, f, customer, path, payment, body)
+					require.NoError(t, err)
+					require.Equal(t, http.StatusForbidden, reply.status)
+					require.Contains(t, reply.body, "ERR_HASH_BLOCKED")
+				}
+			}
 			if err := f.store.UnblockHash(hex.EncodeToString(hash[:])); err != nil {
 				t.Fatal(err)
 			}
 			f.srv.SetStorageAccess(config.AllowListed, nil)
 			assertStorageResultRefusal(t, auth, "/upload", upload, upPayment, 403, "ERR_STORAGE_NOT_ALLOWED")
 			assertStorageResultRefusal(t, auth, "/renew", renew, renewPayment, 403, "ERR_STORAGE_NOT_ALLOWED")
+			if change == "zero price" {
+				mp, err := sendStorageMultipart(t, f, customer, "/upload", upPayment, upload)
+				require.NoError(t, err)
+				require.Equal(t, http.StatusForbidden, mp.status)
+				require.Contains(t, mp.body, "ERR_STORAGE_NOT_ALLOWED")
+			}
 			if change == "lower limits" {
 				// New requests retain the limit-before-admission refusal order.
 				assertStorageResultRefusal(t, auth, "/upload", upload, "", 400, "ERR_INVALID_SIZE")

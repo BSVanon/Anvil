@@ -14,3 +14,7 @@ func DiskFree(string) (int64, error) {
 func DiskID(string) (uint64, error) {
 	return 0, errors.New("disk identity is unavailable on this system")
 }
+
+func checkWritableDirectory(string) error {
+	return errors.New("directory write access check is unavailable on this system")
+}

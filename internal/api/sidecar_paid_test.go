@@ -126,7 +126,13 @@ func TestSidecarFixedPriceChallengeHasUploadShape(t *testing.T) {
 		return out
 	}
 	require.Equal(t, upload.offer.StatusCode, svc.offer.StatusCode)
-	require.Equal(t, names(upload.offer.Header), names(svc.offer.Header))
+	require.Equal(t, "header, multipart", upload.offer.Header.Get(headerBRC105Transports))
+	require.Empty(t, svc.offer.Header.Get(headerBRC105Transports))
+	require.Equal(t, corsPaidExposedHeaders+", "+headerBRC105Transports, upload.offer.Header.Get("Access-Control-Expose-Headers"))
+	require.Equal(t, corsPaidExposedHeaders, svc.offer.Header.Get("Access-Control-Expose-Headers"))
+	uploadHeaders := upload.offer.Header.Clone()
+	uploadHeaders.Del(headerBRC105Transports)
+	require.Equal(t, names(uploadHeaders), names(svc.offer.Header))
 	for _, name := range []string{headerBRC105Version, headerBRC105Sats} {
 		require.Equal(t, upload.offer.Header.Get(name), svc.offer.Header.Get(name), name)
 	}

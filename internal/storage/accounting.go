@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"time"
 )
 
@@ -236,13 +237,45 @@ func (s *Store) checkSpaceLocked(size int64) error {
 	if s.used+s.reserved > s.opts.MaxBytes-size {
 		return ErrCapReached
 	}
-	free, err := s.opts.FreeDisk()
+	return s.checkDiskSpaceLocked(existingAncestor(s.opts.Dir), size, s.reserved)
+}
+
+// CheckDiskSpace checks that an existing directory can accept an auxiliary
+// write above the storage floor. It includes uploads reserved on that device.
+func (s *Store) CheckDiskSpace(dir string, size int64) error {
+	return s.checkAuxiliaryDiskSpace(dir, size, DiskID)
+}
+
+func (s *Store) checkAuxiliaryDiskSpace(dir string, size int64, diskID func(string) (uint64, error)) error {
+	if err := checkWritableDirectory(dir); err != nil {
+		return fmt.Errorf("check write access to directory: %w", err)
+	}
+	recoveryDisk, err := diskID(dir)
+	if err != nil {
+		return fmt.Errorf("identify recovery disk: %w", err)
+	}
+	objectDisk, err := diskID(filepath.Join(s.opts.Dir, objectsDirName))
+	if err != nil {
+		return fmt.Errorf("identify object disk: %w", err)
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var reserved int64
+	if recoveryDisk == objectDisk {
+		reserved = s.reserved
+	}
+	return s.checkDiskSpaceLocked(dir, size, reserved)
+}
+
+func (s *Store) checkDiskSpaceLocked(dir string, size, reserved int64) error {
+	free, err := s.opts.FreeBytes(dir)
 	if err != nil {
 		return fmt.Errorf("read free disk space: %w", err)
 	}
 	// Reserved bytes are not on disk yet, so they still count against the
 	// free space the floor protects.
-	if free-s.reserved-size <= s.opts.MinFreeBytes {
+	if free-reserved-size <= s.opts.MinFreeBytes {
 		return ErrFloorReached
 	}
 	return nil

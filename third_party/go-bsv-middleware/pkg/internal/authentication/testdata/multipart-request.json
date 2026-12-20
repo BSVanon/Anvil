@@ -1,0 +1,12 @@
+{
+  "note": "Produced by @bsv/sdk 4.1.1 AuthFetch.serializeRequest using generate-multipart.cjs.",
+  "method": "POST",
+  "target": "/upload?mode=one",
+  "headers": {
+    "content-type": "multipart/form-data; boundary=\"fixture-105\"",
+    "x-bsv-topic": "fixture"
+  },
+  "body": "--fixture-105\r\nContent-Disposition: form-data; name=\"x-bsv-payment\"\r\nContent-Type: application/json\r\n\r\n{\"derivationPrefix\":\"aW50ZXJvcA==\",\"derivationSuffix\":\"YQ==\",\"transaction\":\"AA==\"}\r\n--fixture-105\r\nContent-Disposition: form-data; name=\"body\"\r\nContent-Type: application/json; charset=utf-8\r\n\r\n{\"fileSize\":42,\"retentionPeriod\":60}\r\n--fixture-105--\r\n",
+  "requestID": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+  "preimage": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8EUE9TVAcvdXBsb2FkCT9tb2RlPW9uZQIMY29udGVudC10eXBlK211bHRpcGFydC9mb3JtLWRhdGE7IGJvdW5kYXJ5PSJmaXh0dXJlLTEwNSILeC1ic3YtdG9waWMHZml4dHVyZf1fAS0tZml4dHVyZS0xMDUNCkNvbnRlbnQtRGlzcG9zaXRpb246IGZvcm0tZGF0YTsgbmFtZT0ieC1ic3YtcGF5bWVudCINCkNvbnRlbnQtVHlwZTogYXBwbGljYXRpb24vanNvbg0KDQp7ImRlcml2YXRpb25QcmVmaXgiOiJhVzUwWlhKdmNBPT0iLCJkZXJpdmF0aW9uU3VmZml4IjoiWVE9PSIsInRyYW5zYWN0aW9uIjoiQUE9PSJ9DQotLWZpeHR1cmUtMTA1DQpDb250ZW50LURpc3Bvc2l0aW9uOiBmb3JtLWRhdGE7IG5hbWU9ImJvZHkiDQpDb250ZW50LVR5cGU6IGFwcGxpY2F0aW9uL2pzb247IGNoYXJzZXQ9dXRmLTgNCg0KeyJmaWxlU2l6ZSI6NDIsInJldGVudGlvblBlcmlvZCI6NjB9DQotLWZpeHR1cmUtMTA1LS0NCg=="
+}

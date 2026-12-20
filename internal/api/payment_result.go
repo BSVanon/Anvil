@@ -26,10 +26,11 @@ type paidResultRequest struct {
 }
 
 type paidResultBinding struct {
-	Method   string
-	Path     string
-	Body     [32]byte
-	Identity [32]byte
+	Method            string
+	Path              string
+	Body              [32]byte
+	Identity          [32]byte
+	ContentTypeDigest *[sha256.Size]byte `json:",omitempty"`
 }
 
 type paidResult struct {
@@ -56,6 +57,10 @@ func (s *paidResultStore) beginPaidResult(r *http.Request, window time.Duration)
 		return r
 	}
 	binding := paidResultBinding{Method: r.Method, Path: r.URL.Path}
+	if method == paymentMethodBRC105 {
+		digest := sha256.Sum256([]byte(brc105AuthenticatedContentType(r.Header.Get("Content-Type"))))
+		binding.ContentTypeDigest = &digest
+	}
 	if identity, err := middleware.ShouldGetAuthenticatedIdentity(r.Context()); err == nil && identity != nil {
 		binding.Identity = sha256.Sum256(identity.Compressed())
 	}
@@ -75,8 +80,8 @@ func (s *paidResultStore) beginPaidResult(r *http.Request, window time.Duration)
 	return r.WithContext(context.WithValue(r.Context(), paidResultKey{}, req))
 }
 
-// Check admission and the blocklist on a hit. A miss leaves fresh request
-// validation and settlement to the route.
+// Check admission and the blocklist on a match. A missing credential record
+// leaves fresh request validation and settlement to the route.
 func replayPaidResult(w http.ResponseWriter, r *http.Request, allow func() bool) bool {
 	req, ok := r.Context().Value(paidResultKey{}).(*paidResultRequest)
 	if !ok {
@@ -88,6 +93,10 @@ func replayPaidResult(w http.ResponseWriter, r *http.Request, allow func() bool)
 	}
 	result, ok := req.store.find(key, txid, req.binding)
 	if !ok {
+		if result.TxID != "" {
+			writeMalformedBRC105(w, http.StatusBadRequest)
+			return true
+		}
 		return false
 	}
 	if allow != nil && !allow() {

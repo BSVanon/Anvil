@@ -130,7 +130,7 @@ func (s *Server) registerMessageboxBRC31() {
 		s.registerBRC31Route(sub, "GET /messages/home", http.HandlerFunc(s.handlePrivateHome))
 	}
 
-	authHandler := brc31CertificateWatchStatus(brc31FixedAuthFailure(authMW, s.brc31Sessions.markVerified(sub)))
+	authHandler := brc31CertificateWatchStatus(brc31FixedAuthFailure(authMW, s.brc31Sessions.markVerified(s.unwrapBRC105Multipart(sub))))
 	memberAuthHandler := brc31CertificateWatchStatus(brc31FixedAuthFailure(memberAuthMW, s.brc31Sessions.markVerified(sub)))
 	bounded := s.boundBRC31Body(sub, authHandler)
 	memberBounded := s.boundBRC31Body(sub, memberAuthHandler)

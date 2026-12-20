@@ -13,6 +13,13 @@ const corsPaidAllowedHeaders = corsAllowedHeaders + ", X-BSV-Auth-Version, X-BSV
 
 const corsPaidExposedHeaders = corsExposedHeaders + ", X-BSV-Payment-Version, X-BSV-Payment-Satoshis-Required, X-BSV-Payment-Derivation-Prefix, X-BSV-Payment-Satoshis-Paid, X-BSV-Auth-Version, X-BSV-Auth-Message-Type, X-BSV-Auth-Identity-Key, X-BSV-Auth-Nonce, X-BSV-Auth-Your-Nonce, X-BSV-Auth-Signature, X-BSV-Auth-Request-ID, X-BSV-Auth-Requested-Certificates"
 
+func setBRC105Transports(headers http.Header, value string) {
+	headers.Set(headerBRC105Transports, value)
+	if exposed := headers.Get("Access-Control-Expose-Headers"); exposed == corsPaidExposedHeaders {
+		headers.Set("Access-Control-Expose-Headers", exposed+", "+headerBRC105Transports)
+	}
+}
+
 func (s *Server) openRead(next http.HandlerFunc) http.HandlerFunc {
 	gated := next
 	if s.paymentGate != nil {

@@ -20,7 +20,7 @@ func selectPaymentMethod(r *http.Request, takesBRC121 bool) paymentMethod {
 	if value == "" || r.Header.Get(HeaderX402Proof) != "" {
 		return paymentMethodNone
 	}
-	if isBRC105Payment(value) {
+	if hasBRC105MultipartPayment(r) || isBRC105Payment(value) {
 		return paymentMethodBRC105
 	}
 	return paymentMethodDirect

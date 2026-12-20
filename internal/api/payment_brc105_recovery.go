@@ -33,7 +33,10 @@ const (
 	// brc105RecoveryCapacity bounds both pending and inserted records.
 	brc105RecoveryCapacity = 256
 	brc105RecoveryMaxBytes = 2 * maxPaymentHeaderBytes
-	brc105RecoveryTTL      = 15 * time.Minute
+	// Include the normalized Atomic BEEF in base64, the sealed derivation,
+	// and fixed record metadata. The recovery capacity also bounds disk use.
+	brc105StorageRecoveryMaxBytes = 3 * maxBRC105MultipartPaymentBytes
+	brc105RecoveryTTL             = 15 * time.Minute
 )
 
 var errBRC105RecoveryFull = errors.New("BRC-105 recovery store is full")
@@ -127,7 +130,7 @@ func (s *brc105RecoveryStore) unreserve() {
 // so a concurrent request for the same transaction never removes this
 // request's record. The slot is given back when the write fails.
 func (s *brc105RecoveryStore) save(rec brc105RecoveryRecord) (string, error) {
-	data, err := json.Marshal(rec)
+	data, err := rec.encode()
 	if err != nil {
 		s.unreserve()
 		return "", err
@@ -278,7 +281,7 @@ func (s *brc105RecoveryStore) markInserted(name string, rec brc105RecoveryRecord
 		rec.Inserted = true
 		rec.Expires = s.now().Add(brc105RecoveryTTL).Unix()
 	}
-	data, err := json.Marshal(rec)
+	data, err := rec.encode()
 	if err != nil {
 		return err
 	}
@@ -302,6 +305,18 @@ func (s *brc105RecoveryStore) close() {
 	s.mu.Unlock()
 }
 
+func (rec brc105RecoveryRecord) hasStorageBinding() bool {
+	return strings.HasPrefix(rec.Request, brc105StorageRecoveryVersion)
+}
+
+func (rec brc105RecoveryRecord) encode() ([]byte, error) {
+	data, err := json.Marshal(rec)
+	if rec.hasStorageBinding() && len(data) > brc105StorageRecoveryMaxBytes {
+		return nil, errors.New("BRC-105 recovery record exceeds the storage limit")
+	}
+	return data, err
+}
+
 func (s *brc105RecoveryStore) read(name string) (brc105RecoveryRecord, error) {
 	var rec brc105RecoveryRecord
 	f, err := os.Open(filepath.Join(s.dir, name))
@@ -309,8 +324,9 @@ func (s *brc105RecoveryStore) read(name string) (brc105RecoveryRecord, error) {
 		return rec, err
 	}
 	defer f.Close()
-	dec := json.NewDecoder(io.LimitReader(f, brc105RecoveryMaxBytes))
-	if err := dec.Decode(&rec); err != nil || rec.TxID == "" || len(rec.BEEF) == 0 || rec.Derivation == "" {
+	dec := json.NewDecoder(io.LimitReader(f, brc105StorageRecoveryMaxBytes))
+	if err := dec.Decode(&rec); err != nil || rec.TxID == "" || len(rec.BEEF) == 0 || rec.Derivation == "" ||
+		(!rec.hasStorageBinding() && dec.InputOffset() > brc105RecoveryMaxBytes) {
 		return rec, errors.New("BRC-105 recovery record is unreadable")
 	}
 	if rec.Inserted && rec.Expires == 0 {
@@ -347,6 +363,9 @@ func (pg *PaymentGate) keepBRC105Payment(w http.ResponseWriter, r *http.Request,
 	rec.Derivation = sealed
 	name, err := pg.brc105.recovery.save(rec)
 	if err != nil {
+		if isBRC105StorageRequest(r) {
+			setRetryAfter(w, directPaymentBusyRetry)
+		}
 		writeCodedError(w, http.StatusServiceUnavailable, "ERR_PAYMENT_RECORDING", "The payment could not be recorded.")
 		return "", rec, false
 	}

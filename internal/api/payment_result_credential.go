@@ -30,7 +30,7 @@ func paidResultCredential(r *http.Request, method paymentMethod) (key, txid stri
 		}
 		tx = parsed
 	case paymentMethodBRC105:
-		payment, err := parseBRC105Payment(r.Header.Get(HeaderBSVPayment))
+		payment, err := parseBRC105RequestPayment(r)
 		if err != nil {
 			return "", ""
 		}

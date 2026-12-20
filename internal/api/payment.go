@@ -269,7 +269,7 @@ func (pg *PaymentGate) Middleware(next http.HandlerFunc) http.HandlerFunc {
 			if offer > 0 {
 				if pg.offersBRC105(r, payees, tokenGated, disabledFallback) {
 					if _, err := pg.addBRC105Offer(w, r); err != nil {
-						writeCodedError(w, http.StatusServiceUnavailable, "ERR_BRC105_UNAVAILABLE", "BRC-105 durable payment state is unavailable.")
+						writeBRC105OfferRefusal(w, err)
 						return
 					}
 				}
@@ -279,7 +279,7 @@ func (pg *PaymentGate) Middleware(next http.HandlerFunc) http.HandlerFunc {
 			}
 			if pg.offersBRC105(r, payees, tokenGated, disabledFallback) {
 				if _, err := pg.addBRC105Offer(w, r); err != nil {
-					writeCodedError(w, http.StatusServiceUnavailable, "ERR_BRC105_UNAVAILABLE", "BRC-105 durable payment state is unavailable.")
+					writeBRC105OfferRefusal(w, err)
 					return
 				}
 			}
