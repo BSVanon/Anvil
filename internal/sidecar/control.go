@@ -14,6 +14,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/BSVanon/Anvil/internal/logaddr"
 )
 
 const maxControlBody = 64 << 10
@@ -159,6 +161,7 @@ func (c *Control) startLocked() {
 		events(w, r)
 	})
 	server := &http.Server{
+		ErrorLog:                     logaddr.ErrorLog(),
 		DisableGeneralOptionsHandler: true, // Scopes can be activated by reload.
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			scoped := c.scopesEnabled.Load()
