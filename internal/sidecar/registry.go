@@ -2,6 +2,7 @@ package sidecar
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"slices"
 	"sort"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/netguard"
@@ -36,6 +38,8 @@ type Registry struct {
 	client    *http.Client
 	transport *http.Transport
 	control   *Control
+	catalog   BindingCatalog
+	bindings  atomic.Pointer[decisionBindings]
 
 	mu       sync.RWMutex
 	services map[string]*service
@@ -72,8 +76,8 @@ func New(dataDir string, logger *slog.Logger) *Registry {
 	}
 }
 
-// Load replaces the registry with the on-disk snapshot. A malformed
-// snapshot disables all entries until a valid one appears.
+// Load replaces the registry with the on-disk snapshot. A rejected snapshot
+// preserves accepted decision bindings and rejects unsupported bindings.
 func (r *Registry) Load() error {
 	return r.load(context.Background(), true)
 }
@@ -95,7 +99,7 @@ func (r *Registry) load(ctx context.Context, force bool) error {
 	// An absent startup snapshot needs no on-disk lock or reconciliation.
 	if force && r.stamp == (fileStamp{}) && r.warning == "" && !r.pending {
 		if _, err := os.Lstat(r.path); errors.Is(err, os.ErrNotExist) {
-			return nil
+			return r.restoreDecisionBindings()
 		}
 	}
 	// A passive read needs an existing lock only. If secrets need repairs,
@@ -112,8 +116,7 @@ func (r *Registry) load(ctx context.Context, force bool) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		r.publishReload(nil, fileStamp{failed: true}, registryWarning)
-		return errRegistry
+		return r.rejectDecisionReload(fileStamp{failed: true}, errRegistry)
 	}
 	return err
 }
@@ -123,24 +126,20 @@ func (r *Registry) loadLocked(ctx context.Context, locked, force bool) error {
 	if !force && !r.pending && stamp == r.stamp && r.warning != secretsWarning {
 		return nil
 	}
-	code := ""
-	switch {
-	case err != nil:
-		code = registryWarning
-	default:
-		err = r.secrets.reconcile(ctx, entries, locked)
-		if errors.Is(err, errLockRequired) {
-			return err
-		}
-		if err != nil {
-			code = secretsWarning
-		}
+	if err != nil {
+		return r.rejectDecisionReload(stamp, err)
+	}
+	if stamp == (fileStamp{}) && r.HasDecisionBindings() {
+		return r.rejectDecisionReload(stamp, errRegistry)
+	}
+	err = r.secrets.reconcile(ctx, entries, locked)
+	if errors.Is(err, errLockRequired) {
+		return err
 	}
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	r.publishReload(entries, stamp, code)
-	return err
+	return r.acceptDecisionReload(entries, stamp, err)
 }
 
 func (r *Registry) publishReload(entries []Entry, stamp fileStamp, code string) {
@@ -187,6 +186,8 @@ func cloneEntry(entry Entry) Entry {
 	entry.Methods = slices.Clone(entry.Methods)
 	entry.Events = slices.Clone(entry.Events)
 	entry.Scopes = slices.Clone(entry.Scopes)
+	entry.LookupServices = slices.Clone(entry.LookupServices)
+	entry.AdmissionTopics = slices.Clone(entry.AdmissionTopics)
 	return entry
 }
 
@@ -266,6 +267,9 @@ func (r *Registry) mutate(name string, validateSecrets bool, change func([]Entry
 }
 
 func (r *Registry) commit(entries []Entry, reconcile func([]Entry) error) error {
+	if err := r.validateBindings(entries); err != nil {
+		return err
+	}
 	if err := writeEntries(r.path, entries); err != nil {
 		return errRegistry
 	}
@@ -273,6 +277,9 @@ func (r *Registry) commit(entries []Entry, reconcile func([]Entry) error) error 
 	if err != nil {
 		// An external edit may have replaced the file after our rename.
 		// Publish the commit and let the watcher process that edit.
+		if _, err := r.persistDecisionBindings(entries); err != nil {
+			return err
+		}
 		r.replace(entries)
 		r.pending = true
 		r.record(fileStamp{}, registryWarning)
@@ -282,6 +289,9 @@ func (r *Registry) commit(entries []Entry, reconcile func([]Entry) error) error 
 	if err := reconcile(loaded); err != nil {
 		code = secretsWarning
 	}
+	if _, err := r.persistDecisionBindings(loaded); err != nil {
+		return err
+	}
 	r.replace(loaded)
 	r.pending = code != ""
 	r.record(stamp, code)
@@ -289,22 +299,38 @@ func (r *Registry) commit(entries []Entry, reconcile func([]Entry) error) error 
 }
 
 func (r *Registry) read() ([]Entry, fileStamp, error) {
-	stored := []registryEntry{}
+	stored := []json.RawMessage{}
 	stamp, err := readJSON(r.path, &stored, false)
 	if err != nil || stored == nil || len(stored) > maxEntries {
 		return nil, stamp, errRegistry
 	}
 	entries := make([]Entry, 0, len(stored))
 	names := make(map[string]bool, len(entries))
-	for _, item := range stored {
+	for _, raw := range stored {
+		var item registryEntry
+		if err := json.Unmarshal(raw, &item); err != nil {
+			return nil, stamp, registryEntryError(err)
+		}
 		entry := item.entry()
-		if entry.validate() != nil || names[entry.Name] {
+		err := entry.validate()
+		if err != nil {
+			return nil, stamp, registryEntryError(err)
+		}
+		if names[entry.Name] {
 			return nil, stamp, errRegistry
 		}
 		names[entry.Name] = true
 		entries = append(entries, entry)
 	}
-	return entries, stamp, nil
+	return entries, stamp, r.validateBindings(entries)
+}
+
+func registryEntryError(err error) error {
+	var bindingErr *BindingError
+	if errors.As(err, &bindingErr) {
+		return err
+	}
+	return errRegistry
 }
 
 func (r *Registry) replace(entries []Entry) {
@@ -327,6 +353,7 @@ func (r *Registry) replace(entries []Entry) {
 		}
 	}
 	r.services = next
+	r.publishBindings(entries, next)
 	if r.control != nil {
 		r.secrets.refresh()
 		r.control.reload(entries)

@@ -48,6 +48,8 @@ func NewLookupService(declaration *declared.Declaration, db *leveldb.DB, extract
 		quota:         options.TopicMaxBytes,
 		now:           now,
 		admissionTime: options.AdmissionTime,
+		sidecars:      options.Sidecars,
+		storage:       options.Storage,
 	}
 	if err := s.loadUsage(); err != nil {
 		return nil, err
@@ -224,6 +226,11 @@ func (s *LookupService) Lookup(ctx context.Context, question *sdklookup.LookupQu
 	}
 	if question == nil || question.Service != s.declaration.Service {
 		return nil, errBadService
+	}
+	if s.sidecars != nil {
+		if answer, bound, err := s.sidecarLookup(ctx, question); bound {
+			return answer, err
+		}
 	}
 	query, err := s.parseQuery(question.Query)
 	if err != nil {

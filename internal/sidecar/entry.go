@@ -45,6 +45,10 @@ type Entry struct {
 	Pricing      string `json:"pricing"`
 	MaxPriceSats int64  `json:"max_price_sats"`
 
+	// Optional decision bindings. The registry validates local ownership.
+	LookupServices  []string `json:"lookup_services,omitempty"`
+	AdmissionTopics []string `json:"admission_topics,omitempty"`
+
 	revision string
 	instance string
 	edit     string
@@ -84,6 +88,11 @@ func decodeEntry(data []byte, value any) error {
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(data, &fields); err != nil || fields == nil {
 		return errors.New("invalid sidecar entry")
+	}
+	for name := range fields {
+		if strings.EqualFold(name, "envelope_topics") {
+			return &BindingError{"envelope filters are not supported in this release"}
+		}
 	}
 	for _, field := range fields {
 		if bytes.Equal(field, []byte("null")) {
@@ -149,6 +158,9 @@ func (e Entry) validate() error {
 		return errors.New("invalid sidecar description")
 	}
 	if err := e.validateEvents(); err != nil {
+		return err
+	}
+	if err := e.validateBindingNames(); err != nil {
 		return err
 	}
 	if err := e.validatePricing(); err != nil {

@@ -164,7 +164,7 @@ func syncMemberGASPPages(ctx context.Context, eng *engine.Engine, topic, peer, e
 		// The shared page loop (federation_gasp_page.go) completes the page past
 		// an item this node cannot admit, including an output the peer reports as
 		// oversize or permanently unavailable, which the tracker has recorded.
-		if err := syncGASPPage(ctx, provider, concurrency, logger, logPrefix, skips); err != nil {
+		if err := syncAdmissionGASPPage(ctx, eng, provider, nodeCache, concurrency, logger, logPrefix, skips); err != nil {
 			return cursor, err
 		}
 		pageCursor, _, hasNext := cursorRemote.Page()
@@ -186,6 +186,5 @@ func syncMemberGASPPages(ctx context.Context, eng *engine.Engine, topic, peer, e
 		provider.LastInteraction = cursor.Score
 		oversizeSkipping.ResetRemembered()
 		unavailableSkipping.ResetRemembered()
-		nodeCache.ResetRemembered()
 	}
 }

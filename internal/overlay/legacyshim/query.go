@@ -2,6 +2,7 @@ package legacyshim
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 
@@ -9,6 +10,7 @@ import (
 	"github.com/BSVanon/Anvil/internal/overlay/lookupguard"
 	"github.com/BSVanon/Anvil/internal/overlay/overlayctx"
 	"github.com/BSVanon/Anvil/internal/overlay/routeguard"
+	"github.com/BSVanon/Anvil/internal/sidecar"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
 	"github.com/bsv-blockchain/go-sdk/overlay/lookup"
 )
@@ -40,8 +42,17 @@ func (s *Shim) Query(w http.ResponseWriter, r *http.Request) {
 	}
 
 	question := &lookup.LookupQuestion{Service: q.Service, Query: q.Query}
-	result, err := s.lookup(r, question, cursor)
+	result, err := s.lookup(r.WithContext(t.LookupContext(r.Context())), question, cursor)
 	if err != nil {
+		if errors.Is(err, routeguard.ErrBusy) {
+			writeLegacyGuardError(w, r, err)
+			return
+		}
+		if errors.Is(err, sidecar.ErrLookupUnavailable) {
+			w.Header().Set("Retry-After", "3")
+			writeLegacyError(w, http.StatusServiceUnavailable, "lookup service temporarily unavailable")
+			return
+		}
 		logLegacyErrorDetail(http.StatusBadRequest, "legacy overlay lookup failed", err)
 		writeLegacyError(w, http.StatusBadRequest, "lookup failed")
 		return
@@ -49,13 +60,23 @@ func (s *Shim) Query(w http.ResponseWriter, r *http.Request) {
 	if r.Context().Err() != nil {
 		return
 	}
-	legacy, err := s.canonicalToLegacyAnswer(r.Context(), q.Service, result.Answer)
-	if err != nil {
-		logLegacyErrorDetail(http.StatusInternalServerError, "legacy overlay answer conversion failed", err)
-		writeLegacyError(w, http.StatusInternalServerError, "lookup failed")
-		return
+	var encoded []byte
+	if len(result.Positions) != 0 {
+		var page boundLegacyPage
+		page, err = s.convertBoundLegacyPage(r.Context(), q.Service, &result)
+		if err == nil {
+			encoded, err = json.Marshal(page)
+		}
+	} else {
+		var legacy *legacyLookupAnswer
+		legacy, err = s.canonicalToLegacyAnswer(r.Context(), q.Service, result)
+		if err != nil {
+			logLegacyErrorDetail(http.StatusInternalServerError, "legacy overlay answer conversion failed", err)
+			writeLegacyError(w, http.StatusInternalServerError, "lookup failed")
+			return
+		}
+		encoded, err = capLegacyAnswer(legacy, &result, cursor)
 	}
-	encoded, err := capLegacyAnswer(legacy, &result, cursor)
 	if err != nil {
 		logLegacyErrorDetail(http.StatusInternalServerError, "legacy overlay answer encoding failed", err)
 		writeLegacyError(w, http.StatusInternalServerError, "lookup failed")
@@ -87,45 +108,45 @@ func capLegacyAnswer(answer *legacyLookupAnswer, result *lookupguard.Result, cur
 	}
 
 	all := answer.Outputs
-	outputs := make([]legacyAdmittedOutput, 0, len(all))
-	omitted := 0
-	for i, output := range all {
-		answer.Outputs = []legacyAdmittedOutput{output}
-		single, marshalErr := json.Marshal(answer)
-		if marshalErr != nil {
-			return nil, marshalErr
-		}
-		if int64(len(single)) > routeguard.LookupAllowance {
-			omitted++
-			continue
-		}
-		candidate := append(outputs, output)
-		answer.Outputs = candidate
-		encoded, marshalErr = json.Marshal(answer)
-		if marshalErr != nil {
-			return nil, marshalErr
-		}
-		if int64(len(encoded)) > routeguard.LookupAllowance {
-			answer.Outputs = outputs
-			encoded, marshalErr = json.Marshal(answer)
-			if marshalErr != nil {
-				return nil, marshalErr
-			}
-			result.Truncated = true
-			result.Next = cursor + i
-			result.Omitted += omitted
-			return encoded, nil
-		}
-		outputs = candidate
-	}
-	answer.Outputs = outputs
-	encoded, err = json.Marshal(answer)
+	answer.Outputs = nil
+	empty, err := json.Marshal(answer)
 	if err != nil {
 		return nil, err
 	}
+	baseSize := int64(len(empty) + len(`,"outputs":[]`))
+	pageSize := baseSize
+	outputs := make([]legacyAdmittedOutput, 0, len(all))
+	omitted := 0
+	for i, output := range all {
+		item, err := json.Marshal(output)
+		if err != nil {
+			return nil, err
+		}
+		size := int64(len(item))
+		if baseSize+size > routeguard.LookupAllowance {
+			omitted++
+			continue
+		}
+		if len(outputs) > 0 {
+			size++ // comma between outputs
+		}
+		if pageSize+size > routeguard.LookupAllowance {
+			result.Truncated = true
+			result.Next = cursor + i
+			if len(answer.positions) != 0 {
+				position := answer.positions[i]
+				result.Next = position.Cursor
+				result.Omitted = position.Omitted
+			}
+			break
+		}
+		pageSize += size
+		outputs = append(outputs, output)
+	}
+	answer.Outputs = outputs
 	result.Omitted += omitted
-	if len(outputs) == 0 {
+	if len(outputs) == 0 && len(result.Positions) == 0 {
 		result.Truncated = false
 	}
-	return encoded, nil
+	return json.Marshal(answer)
 }

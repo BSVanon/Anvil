@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/netguard/bodyread"
 	"github.com/BSVanon/Anvil/internal/publicerr"
 )
 
@@ -203,16 +204,11 @@ func abandon(w http.ResponseWriter, p *pacer) {
 // refusals do, instead of leaving the connection to linger while net/http
 // waits on a declared body that is never going to arrive.
 func Refuse(w http.ResponseWriter, r *http.Request) {
-	if r.ContentLength == 0 {
-		return
-	}
-	_ = http.NewResponseController(w).SetReadDeadline(time.Unix(1, 0))
-	closeAfter(w)
+	bodyread.Refuse(w, r)
 }
 
-// closeAfter tells the server to close the connection after its answer.
 func closeAfter(w http.ResponseWriter) {
-	_, _ = http.MaxBytesReader(w, io.NopCloser(bytes.NewReader([]byte{0})), 0).Read(make([]byte, 1))
+	bodyread.CloseAfter(w)
 }
 
 // BodyStatus maps a ReadBody error to the route's status and message. A

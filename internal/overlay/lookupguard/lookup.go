@@ -27,10 +27,12 @@ const (
 type stateKey struct{}
 
 type queryState struct {
-	cursor    int
-	applied   bool
-	truncated bool
-	next      int
+	cursor      int
+	applied     bool
+	truncated   bool
+	next        int
+	topicResult *Result
+	limitJSON   bool
 }
 
 // Result carries a bounded answer and its pagination state.
@@ -39,6 +41,13 @@ type Result struct {
 	Truncated bool
 	Next      int
 	Omitted   int
+	// Positions maps hydrated bound outputs back to the unfiltered selection.
+	Positions []OutputPosition
+}
+
+type OutputPosition struct {
+	Cursor  int
+	Omitted int
 }
 
 // ParseCursor reads the optional result offset supplied by a previous page.
@@ -116,11 +125,14 @@ func LookupForWire(ctx context.Context, eng *engine.Engine, question *lookup.Loo
 	if !ok {
 		return Result{}, engine.ErrUnknownTopic
 	}
-	state := &queryState{cursor: cursor}
+	state := &queryState{cursor: cursor, limitJSON: !binary}
 	ctx = context.WithValue(ctx, stateKey{}, state)
 	answer, err := service.Lookup(ctx, question)
 	if err != nil {
 		return Result{}, err
+	}
+	if state.topicResult != nil {
+		return *state.topicResult, nil
 	}
 	if answer == nil {
 		answer = &lookup.LookupAnswer{Type: lookup.AnswerTypeOutputList}
@@ -129,7 +141,9 @@ func LookupForWire(ctx context.Context, eng *engine.Engine, question *lookup.Loo
 	var result Result
 	switch answer.Type {
 	case lookup.AnswerTypeFormula:
-		result, err = hydrate(ctx, eng, answer.Formulas, cursorIfNeeded(state), !binary)
+		result, err = hydrate(answer.Formulas, cursorIfNeeded(state), newOutputPage(!binary), func(formula *lookup.LookupFormula) (*lookup.OutputListItem, error) {
+			return hydrateOne(ctx, eng, formula)
+		})
 	case lookup.AnswerTypeOutputList:
 		result, err = capOutputs(answer.Outputs, cursorIfNeeded(state), !binary)
 	case lookup.AnswerTypeFreeform:
@@ -155,15 +169,23 @@ func cursorIfNeeded(state *queryState) int {
 	return state.cursor
 }
 
-func hydrate(ctx context.Context, eng *engine.Engine, formulas []lookup.LookupFormula, cursor int, limitJSON bool) (Result, error) {
+func hydrate(formulas []lookup.LookupFormula, cursor int, page *outputPage, load func(*lookup.LookupFormula) (*lookup.OutputListItem, error)) (Result, error) {
 	outputs := make([]*lookup.OutputListItem, 0, min(len(formulas), peerhygiene.MaxLookupOutputs))
-	page := newOutputPage(limitJSON)
-	omitted := 0
+	var result Result
 	for i := cursor; i < len(formulas); i++ {
 		if len(outputs) == peerhygiene.MaxLookupOutputs {
-			return Result{Answer: outputAnswer(outputs), Truncated: true, Next: i, Omitted: omitted}, nil
+			result.Truncated, result.Next = true, i
+			break
 		}
-		item, err := hydrateOne(ctx, eng, &formulas[i])
+		item, err := load(&formulas[i])
+		if err == errHydratedOutputTooLarge {
+			result.Omitted++
+			continue
+		}
+		if err == errHydratedPageFull {
+			result.Truncated, result.Next = true, i
+			break
+		}
 		if err != nil {
 			return Result{}, err
 		}
@@ -171,15 +193,20 @@ func hydrate(ctx context.Context, eng *engine.Engine, formulas []lookup.LookupFo
 			continue
 		}
 		if !page.fits(item) {
-			omitted++
+			result.Omitted++
 			continue
 		}
 		if !page.add(item) {
-			return Result{Answer: outputAnswer(outputs), Truncated: true, Next: i, Omitted: omitted}, nil
+			result.Truncated, result.Next = true, i
+			break
 		}
 		outputs = append(outputs, item)
+		if page.trackPositions {
+			result.Positions = append(result.Positions, OutputPosition{Cursor: i, Omitted: result.Omitted})
+		}
 	}
-	return Result{Answer: outputAnswer(outputs), Omitted: omitted}, nil
+	result.Answer = outputAnswer(outputs)
+	return result, nil
 }
 
 func hydrateOne(ctx context.Context, eng *engine.Engine, formula *lookup.LookupFormula) (*lookup.OutputListItem, error) {
@@ -227,12 +254,15 @@ func capOutputs(source []*lookup.OutputListItem, cursor int, limitJSON bool) (Re
 }
 
 type outputPage struct {
-	wireBytes  int64
-	items      int
-	limitJSON  bool
-	cachedItem *lookup.OutputListItem
-	cachedSize int64
-	cached     bool
+	trackPositions bool
+	binaryBuffers  map[*byte]struct{}
+	binaryBytes    int64
+	wireBytes      int64
+	items          int
+	limitJSON      bool
+	cachedItem     *lookup.OutputListItem
+	cachedSize     int64
+	cached         bool
 }
 
 func newOutputPage(limitJSON bool) *outputPage {
@@ -243,6 +273,17 @@ func newOutputPage(limitJSON bool) *outputPage {
 }
 
 func (p *outputPage) add(item *lookup.OutputListItem) bool {
+	if p.binaryBuffers != nil && len(item.Beef) > 0 {
+		key := &item.Beef[0]
+		if _, exists := p.binaryBuffers[key]; !exists {
+			n := int64(cap(item.Beef))
+			if p.binaryBytes+n > routeguard.LookupAllowance {
+				return false
+			}
+			p.binaryBytes += n
+			p.binaryBuffers[key] = struct{}{}
+		}
+	}
 	if !p.limitJSON {
 		p.items++
 		return true
@@ -266,6 +307,9 @@ func (p *outputPage) add(item *lookup.OutputListItem) bool {
 }
 
 func (p *outputPage) fits(item *lookup.OutputListItem) bool {
+	if p.binaryBuffers != nil {
+		return int64(cap(item.Beef)) <= routeguard.LookupAllowance
+	}
 	if !p.limitJSON {
 		return true
 	}

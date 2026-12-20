@@ -1,11 +1,15 @@
 package v3engine
 
 import (
+	"errors"
+
 	"context"
+	"github.com/BSVanon/Anvil/internal/sidecar"
 	"net/http"
 
 	"github.com/BSVanon/Anvil/internal/overlay/lookupguard"
 	"github.com/BSVanon/Anvil/internal/overlay/overlayctx"
+	"github.com/BSVanon/Anvil/internal/overlay/routeguard"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
 	"github.com/bsv-blockchain/go-sdk/overlay/lookup"
 )
@@ -33,4 +37,18 @@ func boundedLookupForWire(r *http.Request, eng *engine.Engine, question *lookup.
 		return lookupguard.Result{}, r.Context().Err()
 	}
 	return result, err
+}
+
+func writeLookupError(w http.ResponseWriter, err error) {
+	if errors.Is(err, routeguard.ErrBusy) {
+		routeguard.SetRetryAfter(w)
+		writePublicError(w, http.StatusServiceUnavailable, "lookup failed", err)
+		return
+	}
+	if errors.Is(err, sidecar.ErrLookupUnavailable) {
+		w.Header().Set("Retry-After", "3")
+		writeError(w, http.StatusServiceUnavailable, "lookup service temporarily unavailable")
+		return
+	}
+	writePublicError(w, http.StatusBadRequest, "lookup failed", err)
 }

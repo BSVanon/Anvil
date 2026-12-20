@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	declaredadmission "github.com/BSVanon/Anvil/internal/overlay/declared/admission"
+	"github.com/BSVanon/Anvil/internal/sidecar"
 )
 
 var (
@@ -32,10 +33,14 @@ type SubmitRefusal struct {
 func DeclaredSubmitRefusal(err error) (SubmitRefusal, bool) {
 	var refusal SubmitRefusal
 	switch {
+	case errors.Is(err, sidecar.ErrFilterUnavailable):
+		refusal = SubmitRefusal{HTTPStatus: http.StatusServiceUnavailable, Code: sidecar.FilterUnavailableCode, Description: sidecar.FilterUnavailableMessage, RetryAfter: "3"}
 	case errors.Is(err, ErrDeclaredStorageFull):
 		refusal = SubmitRefusal{HTTPStatus: http.StatusInsufficientStorage, Code: "topic_storage_full", Description: "Declared topic storage quota is full."}
 	case errors.Is(err, ErrTopicMultipleMatches):
 		refusal = SubmitRefusal{HTTPStatus: http.StatusUnprocessableEntity, Code: "topic_multiple_matches", Description: "Declared topic matched more than one output."}
+	case errors.Is(err, sidecar.ErrAdmissionRequestTooLarge):
+		refusal = SubmitRefusal{HTTPStatus: http.StatusUnprocessableEntity, Code: "topic_tx_beef_too_large", Description: "Transaction BEEF exceeds the topic filter limit."}
 	case errors.Is(err, ErrTopicTxBEEFTooLarge):
 		refusal = SubmitRefusal{HTTPStatus: http.StatusUnprocessableEntity, Code: "topic_tx_beef_too_large", Description: "Transaction BEEF exceeds the declared topic limit."}
 	case errors.Is(err, ErrNetworkRejected):

@@ -14,6 +14,7 @@ import (
 
 	"github.com/BSVanon/Anvil/internal/config"
 	"github.com/BSVanon/Anvil/internal/overlay/gaspstatus"
+	"github.com/BSVanon/Anvil/internal/overlay/v3engine"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/advertiser"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
 	"github.com/bsv-blockchain/go-sdk/chainhash"
@@ -45,13 +46,17 @@ func (panickingAdvertiser) ParseAdvertisement(*script.Script) (*advertiser.Adver
 }
 
 // panickingResolver panics when StartGASPSync's SHIP peer discovery uses it.
-type panickingResolver struct{ calls *atomic.Int64 }
+type panickingResolver struct{ calls, healthy *atomic.Int64 }
 
 func (r panickingResolver) SLAPTrackers() []string { return nil }
 
 func (r panickingResolver) SetSLAPTrackers([]string) {}
 
-func (r panickingResolver) Query(context.Context, *lookup.LookupQuestion) (*lookup.LookupAnswer, error) {
+func (r panickingResolver) Query(_ context.Context, q *lookup.LookupQuestion) (*lookup.LookupAnswer, error) {
+	if r.healthy != nil && bytes.Contains(q.Query, []byte(`"tm_other"`)) {
+		r.healthy.Add(1)
+		return &lookup.LookupAnswer{Type: lookup.AnswerTypeOutputList}, nil
+	}
 	r.calls.Add(1)
 	panic("resolver panicked")
 }
@@ -150,6 +155,30 @@ func TestRunGASPSync_SurvivesAPanickingRun(t *testing.T) {
 	}
 	if tracker.Snapshot().InitialSyncDone {
 		t.Error("a run that panicked was recorded as a successful sync")
+	}
+}
+
+func TestRunGASPSync_SurvivesBoundWorkerPanic(t *testing.T) {
+	reg, _ := overlayDecisionRegistry(t, "http://127.0.0.1:1")
+	h, _, _, _ := newDeclaredKnobEngineWithConfig(t, decisionTopics(), nil, false, func(c *v3engine.Config) {
+		c.Sidecars = reg
+	})
+	var calls, healthy atomic.Int64
+	var logged syncBuffer
+	logger := slog.New(slog.NewTextHandler(&logged, nil))
+	eng := h.Engine
+	eng.SyncConfiguration = map[string]engine.SyncConfiguration{
+		"tm_bound": {Type: engine.SyncConfigurationSHIP},
+		"tm_other": {Type: engine.SyncConfigurationSHIP},
+	}
+	eng.LookupResolver = panickingResolver{calls: &calls, healthy: &healthy}
+	tracker := gaspstatus.New(1)
+	runLoopUntil(t, &calls, func(ctx context.Context) { runGASPSync(ctx, eng, logger, 1, tracker) })
+	if healthy.Load() == 0 || !strings.Contains(logged.String(), "site=StartGASPSync panic=\"resolver panicked\"") {
+		t.Fatalf("healthy discovery calls = %d, log:\n%s", healthy.Load(), logged.String())
+	}
+	if tracker.Snapshot().InitialSyncDone {
+		t.Error("a run with a panicking worker was recorded as a successful sync")
 	}
 }
 

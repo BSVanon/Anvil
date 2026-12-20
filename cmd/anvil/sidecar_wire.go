@@ -2,13 +2,39 @@ package main
 
 import (
 	"context"
+	"errors"
 
 	"github.com/BSVanon/Anvil/internal/api"
 	"github.com/BSVanon/Anvil/internal/sidecar"
 )
 
+func (rt *nodeRuntime) initSidecars() {
+	rt.sidecars = sidecar.New(rt.cfg.Node.DataDir, rt.logger)
+}
+
+func (rt *nodeRuntime) loadSidecars() {
+	if rt.sidecars == nil {
+		rt.initSidecars()
+	}
+	registry := rt.sidecars
+	catalog := sidecar.BindingCatalog{
+		LookupServices: make(map[string]bool), AdmissionTopics: make(map[string]bool),
+	}
+	for _, entry := range rt.declaredBoot.Loaded {
+		catalog.LookupServices[entry.Service] = true
+		catalog.AdmissionTopics[entry.Manager] = true
+	}
+	registry.SetBindingCatalog(catalog)
+	if err := registry.Load(); errors.Is(err, sidecar.ErrSavedDecisionBindings) {
+		fatalf("sidecar registry: %v", err)
+	}
+}
+
 func (rt *nodeRuntime) prepareSidecars(srv *api.Server) func() {
-	registry := sidecar.New(rt.cfg.Node.DataDir, rt.logger)
+	if rt.sidecars == nil {
+		rt.loadSidecars()
+	}
+	registry := rt.sidecars
 	control := registry.EnableControl(rt.cfg.Node.DataDir, rt.cfg.Node.APIListen)
 	var canonicalLimit, legacyLimit int64
 	if rt.v3Handlers != nil {
@@ -37,7 +63,7 @@ func (rt *nodeRuntime) prepareSidecars(srv *api.Server) func() {
 	srv.SetSidecars(registry)
 	return func() {
 		srv.SetSidecarControl(control, canonicalLimit, legacyLimit)
-		_ = registry.Load() // The registry reports load failures once by code.
+		registry.ActivateControl()
 		ctx, cancel := context.WithCancel(context.Background())
 		done := make(chan struct{})
 		go func() {

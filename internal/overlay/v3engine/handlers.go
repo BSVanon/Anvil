@@ -220,7 +220,7 @@ func (h *Handlers) Lookup(w http.ResponseWriter, r *http.Request) {
 		writePublicError(w, http.StatusBadRequest, "invalid cursor", err)
 		return
 	}
-	result, err := boundedLookupForWire(r, h.Engine, &lookup.LookupQuestion{
+	result, err := boundedLookupForWire(r.WithContext(t.LookupContext(r.Context())), h.Engine, &lookup.LookupQuestion{
 		Service: raw.Service,
 		Query:   raw.Query,
 	}, cursor, r.Header.Get("x-aggregation") == "yes")
@@ -229,7 +229,7 @@ func (h *Handlers) Lookup(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "unknown lookup service: "+raw.Service)
 			return
 		}
-		writePublicError(w, http.StatusBadRequest, "lookup failed", err)
+		writeLookupError(w, err)
 		return
 	}
 	if r.Header.Get("x-aggregation") == "yes" {

@@ -2,8 +2,10 @@ package v3engine
 
 import (
 	"context"
+
 	"errors"
 	"fmt"
+	"github.com/BSVanon/Anvil/internal/overlay/declared/admission"
 	"slices"
 
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
@@ -68,7 +70,7 @@ func (s submitFinallyGASPStorage) FindNeededInputs(ctx context.Context, node *ga
 		return nil, fmt.Errorf("%w (identify admissible outputs): %s", engine.ErrNoManagerForTopic, s.topic)
 	}
 	txid := tx.TxID()
-	admit, err := manager.IdentifyAdmissibleOutputs(withDryRun(ctx), beef, txid, previousCoins)
+	admit, err := manager.IdentifyAdmissibleOutputs(admission.WithInputDiscovery(withDryRun(ctx)), beef, txid, previousCoins)
 	if err != nil {
 		return nil, fmt.Errorf("failed to identify admissible outputs: %w", err)
 	}

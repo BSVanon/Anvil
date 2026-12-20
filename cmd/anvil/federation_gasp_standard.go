@@ -39,57 +39,75 @@ func syncStandardPeersOnce(ctx context.Context, eng *engine.Engine, client util.
 	return syncStandardPeersRun(ctx, eng, client, logger, tracker, backoff, &gaspRunStats{})
 }
 
-func syncStandardPeersRun(ctx context.Context, eng *engine.Engine, client util.HTTPClient, logger *slog.Logger, tracker *gaspstatus.Tracker, backoff *peerhygiene.SyncBackoff, stats *gaspRunStats) error {
-	var discoveryErr error
+func syncStandardPeersRun(ctx context.Context, eng *engine.Engine, client util.HTTPClient, logger *slog.Logger, tracker *gaspstatus.Tracker, backoff *peerhygiene.SyncBackoff, stats *gaspRunStats) (runErr error) {
+	var decisions gaspDecisionRuns
+	defer func() { decisions.merge(stats, &runErr) }()
 	for topic, cfg := range eng.SyncConfiguration {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if gate := gaspTopicQuotaGateFrom(ctx); gate != nil {
-			skip, err := gate.skip(topic, logger)
-			if err != nil {
-				logger.Warn("GASP topic quota check failed", "topic", topic, "error", err)
-				if discoveryErr == nil {
-					discoveryErr = err
-				}
-				continue
-			}
-			if skip {
-				stats.noteQuotaSkip()
-				continue
-			}
+		pull := func(ctx context.Context, stats *gaspRunStats) (error, bool) {
+			return syncStandardTopic(ctx, eng, client, logger, tracker, backoff, stats, topic, cfg)
 		}
-		peers := cfg.Peers
-		if cfg.Type == engine.SyncConfigurationSHIP {
-			discovered, err := discoverSHIPSyncPeers(ctx, eng, topic)
-			if err != nil {
-				// One topic's discovery failing must not leave the others
-				// unsynced (the map order is random); the run still reports it.
-				logger.Warn("GASP peer discovery failed", "topic", topic, "error", err)
-				if discoveryErr == nil {
-					discoveryErr = err
-				}
-				continue
-			}
-			peers = discovered
+		if decisions.start(ctx, eng, topic, logger, "StartGASPSync", pull) {
+			continue
 		}
-		logger.Info("GASP sync topic", "topic", topic, "peers", len(peers))
-		for _, peer := range peers {
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-			lastInteraction, err := eng.Storage.GetLastInteraction(ctx, peer, topic)
-			if err != nil {
-				return err
-			}
-			skipped, pullErr := runBackedOffGASPPull(ctx, backoff, logger, peer, topic, func() (bool, error) {
-				cursor, err := syncCanonicalGASPPages(ctx, eng, topic, peer, peer, peer, cfg.Concurrency, lastInteraction, client, logger, tracker)
-				return cursor > lastInteraction, err
-			})
-			stats.note(skipped, pullErr)
+		err, stop := pull(ctx, stats)
+		if stop {
+			return err
+		}
+		if runErr == nil {
+			runErr = err
 		}
 	}
-	return discoveryErr
+	return runErr
+}
+
+func syncStandardTopic(ctx context.Context, eng *engine.Engine, client util.HTTPClient, logger *slog.Logger, tracker *gaspstatus.Tracker, backoff *peerhygiene.SyncBackoff, stats *gaspRunStats, topic string, cfg engine.SyncConfiguration) (error, bool) {
+	if gaspAdmissionPaused(eng, topic) {
+		stats.note(true, nil)
+		return nil, false
+	}
+	if gate := gaspTopicQuotaGateFrom(ctx); gate != nil {
+		skip, err := gate.skip(topic, logger)
+		if err != nil {
+			logger.Warn("GASP topic quota check failed", "topic", topic, "error", err)
+			return err, false
+		}
+		if skip {
+			stats.noteQuotaSkip()
+			return nil, false
+		}
+	}
+	peers := cfg.Peers
+	if cfg.Type == engine.SyncConfigurationSHIP {
+		discovered, err := discoverSHIPSyncPeers(ctx, eng, topic)
+		if err != nil {
+			logger.Warn("GASP peer discovery failed", "topic", topic, "error", err)
+			return err, false
+		}
+		peers = discovered
+	}
+	logger.Info("GASP sync topic", "topic", topic, "peers", len(peers))
+	for _, peer := range peers {
+		if gaspAdmissionPaused(eng, topic) {
+			stats.note(true, nil)
+			break
+		}
+		if err := ctx.Err(); err != nil {
+			return err, true
+		}
+		lastInteraction, err := eng.Storage.GetLastInteraction(ctx, peer, topic)
+		if err != nil {
+			return err, true
+		}
+		skipped, pullErr := runBackedOffGASPPull(ctx, backoff, logger, peer, topic, func() (bool, error) {
+			cursor, err := syncCanonicalGASPPages(ctx, eng, topic, peer, peer, peer, cfg.Concurrency, lastInteraction, client, logger, tracker)
+			return cursor > lastInteraction, err
+		})
+		stats.note(skipped, pullErr)
+	}
+	return nil, false
 }
 
 // runBackedOffGASPPull runs pull for one (peer, topic) pair unless the pair is

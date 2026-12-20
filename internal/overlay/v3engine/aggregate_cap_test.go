@@ -137,3 +137,36 @@ func aggregatedAnswerSizeReference(outputs []*lookup.OutputListItem) (int64, err
 	}
 	return perOutputAnswerSize(items), nil
 }
+
+func TestCapAggregatedAnswerResumesOriginalSelection(t *testing.T) {
+	tx := transaction.NewTransaction()
+	tx.SetTxHash(&chainhash.Hash{})
+	parse, aggregate := parseAnswerBEEF, buildAggregate
+	t.Cleanup(func() {
+		parseAnswerBEEF, buildAggregate = parse, aggregate
+	})
+	parseAnswerBEEF = func([]byte) (*transaction.Transaction, error) { return tx, nil }
+	tooLarge := make([]byte, routeguard.LookupAllowance+1)
+	buildAggregate = func(items []answerOutput) ([]byte, error) {
+		if len(items) > 1 {
+			return tooLarge, nil
+		}
+		return []byte{0}, nil
+	}
+	item := &lookup.OutputListItem{Beef: []byte{1}}
+	result := lookupguard.Result{
+		Answer:  outputListAnswer([]*lookup.OutputListItem{item, item}),
+		Omitted: 3,
+		Positions: []lookupguard.OutputPosition{
+			{Cursor: 5, Omitted: 1},
+			{Cursor: 9, Omitted: 2},
+		},
+	}
+	got, err := capAggregatedAnswer(result, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.Truncated || got.Next != 9 || got.Omitted != 2 || len(got.Answer.Outputs) != 1 {
+		t.Fatalf("page = %+v, want one output and continuation at selection 9 after two omissions", got)
+	}
+}

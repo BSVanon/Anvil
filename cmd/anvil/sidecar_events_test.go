@@ -145,11 +145,16 @@ func TestSidecarEventsFromDaemonStores(t *testing.T) {
 	secret, ok := sidecar.NewSecrets(data).Secret(entry.Name)
 	require.True(t, ok)
 
+	signer, err := ec.NewPrivateKey()
+	require.NoError(t, err)
+	rt.loadSidecars()
+	early := &envelope.Envelope{Type: "data", Topic: "test:early", Payload: "before hooks", Durable: true, Timestamp: time.Now().Unix()}
+	early.Sign(signer)
+	require.NoError(t, envs.Ingest(early))
+
 	rt.prepareSidecars(srv)()
 	t.Cleanup(rt.close)
 
-	signer, err := ec.NewPrivateKey()
-	require.NoError(t, err)
 	recipient, err := ec.NewPrivateKey()
 	require.NoError(t, err)
 	env := &envelope.Envelope{Type: "data", Topic: "test:events", Payload: "private payload", Private: true, Durable: true, Timestamp: time.Now().Unix()}

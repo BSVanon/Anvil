@@ -12,6 +12,7 @@ import (
 	"github.com/BSVanon/Anvil/internal/overlay/routeguard"
 	"github.com/BSVanon/Anvil/internal/publicerr"
 	"github.com/BSVanon/Anvil/internal/refusallog"
+	"github.com/BSVanon/Anvil/internal/sidecar"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
 )
 
@@ -85,9 +86,13 @@ func (h *Handlers) submitBEEF(w http.ResponseWriter, r *http.Request, topics []s
 	ctx, cancel := h.submitContext(r, deadline)
 	defer cancel()
 	ctx = provenance.WithIngress(ctx, provenance.IngressPublic)
-	steak, err := SubmitParsedBeef(ctx, h.Engine, sub.Beef, sub.Txid, topics, sub.Atomic, offChain, engine.SubmitModeCurrent, sub.OnSteakReady(nil))
+	steak, err := SubmitParsedBeef(sub.AdmissionContext(ctx), h.Engine, sub.Beef, sub.Txid, topics, sub.Atomic, offChain, engine.SubmitModeCurrent, sub.OnSteakReady(nil))
 	sub.Done()
 	if err != nil {
+		if errors.Is(err, routeguard.ErrBusy) || errors.Is(err, sidecar.ErrInvalidAdmissionBEEF) {
+			writeGuardError(w, r, err, "submit failed: ")
+			return
+		}
 		if refusal, ok := DeclaredSubmitRefusal(err); ok {
 			refusallog.Log(r, refusal.HTTPStatus, refusallog.ReasonDeclaredTopicRefusal)
 			logPublicError(refusal.HTTPStatus, err)

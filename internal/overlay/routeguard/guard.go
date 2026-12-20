@@ -143,15 +143,16 @@ var ErrBusy = publicerr.New("node busy: try again shortly")
 // Guard holds the process-wide budgets. The zero value is not usable; use New
 // or Default.
 type Guard struct {
-	mem  *semaphore.Weighted
-	pool int64 // mem's size
-	used atomic.Int64
-	big  *semaphore.Weighted
-	exec *semaphore.Weighted
-	cpu  *semaphore.Weighted
-	json *semaphore.Weighted
-	read *semaphore.Weighted
-	wait time.Duration
+	mem            *semaphore.Weighted
+	pool           int64 // mem's size
+	used           atomic.Int64
+	big            *semaphore.Weighted
+	exec           *semaphore.Weighted
+	cpu            *semaphore.Weighted
+	json           *semaphore.Weighted
+	read           *semaphore.Weighted
+	lookupDecision *semaphore.Weighted
+	wait           time.Duration
 
 	clients *clientSet
 
@@ -169,17 +170,18 @@ type Guard struct {
 // own.
 func New(pool, cpuSlots, jsonSlots int64, wait time.Duration) *Guard {
 	return &Guard{
-		mem:     semaphore.NewWeighted(pool),
-		pool:    pool,
-		big:     semaphore.NewWeighted(1),
-		exec:    semaphore.NewWeighted(1),
-		cpu:     semaphore.NewWeighted(cpuSlots),
-		json:    semaphore.NewWeighted(jsonSlots),
-		read:    semaphore.NewWeighted(ReadPermits),
-		wait:    wait,
-		clients: newClientSet(pool, cpuSlots, jsonSlots),
-		grace:   bodyread.ReadGrace,
-		minRate: MinBodyRate,
+		mem:            semaphore.NewWeighted(pool),
+		pool:           pool,
+		big:            semaphore.NewWeighted(1),
+		exec:           semaphore.NewWeighted(1),
+		cpu:            semaphore.NewWeighted(cpuSlots),
+		json:           semaphore.NewWeighted(jsonSlots),
+		lookupDecision: semaphore.NewWeighted(jsonSlots),
+		read:           semaphore.NewWeighted(ReadPermits),
+		wait:           wait,
+		clients:        newClientSet(pool, cpuSlots, jsonSlots),
+		grace:          bodyread.ReadGrace,
+		minRate:        MinBodyRate,
 	}
 }
 

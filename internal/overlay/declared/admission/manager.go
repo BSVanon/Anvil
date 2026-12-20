@@ -10,6 +10,7 @@ import (
 	"github.com/BSVanon/Anvil/internal/overlay/declared"
 	"github.com/BSVanon/Anvil/internal/overlay/provenance"
 	anvilstorage "github.com/BSVanon/Anvil/internal/overlay/storage"
+	"github.com/BSVanon/Anvil/internal/sidecar"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
 	"github.com/bsv-blockchain/go-sdk/chainhash"
 	"github.com/bsv-blockchain/go-sdk/overlay"
@@ -43,6 +44,7 @@ type TopicManager struct {
 	logger      *slog.Logger
 	admit       func() error
 	network     NetworkCheck
+	sidecars    *sidecar.Registry
 	prepare     func(context.Context, *chainhash.Hash, []uint32, []*transaction.Outpoint) error
 }
 
@@ -141,16 +143,26 @@ func (m *TopicManager) IdentifyAdmissibleOutputs(
 				return instructions, err
 			}
 		}
-		if m.declaration.Admission.AdmitOn == "network_accepted" && !provenance.IsAdmissionDryRun(ctx) {
-			if m.network == nil {
-				return instructions, ErrNetworkUnconfirmed
-			}
-			if err := runNetworkCheck(ctx, txid, func() error { return m.network(ctx, beef, txid) }); err != nil {
-				return instructions, err
-			}
-		}
 	}
 	instructions.OutputsToAdmit = matchTargets(matches)
+	if m.sidecars != nil && (len(instructions.OutputsToAdmit) != 0 || len(previousCoins) != 0) && !isInputDiscovery(ctx) {
+		instructions.OutputsToAdmit, err = m.sidecars.AdmitOutputs(ctx, m.declaration.Manager, beef, txid, instructions.OutputsToAdmit)
+		if err != nil {
+			return overlay.AdmittanceInstructions{}, err
+		}
+	}
+	hasNetworkWork := len(instructions.OutputsToAdmit) != 0 || (len(matches) != 0 && len(previousCoins) != 0)
+	if hasNetworkWork && m.declaration.Admission.AdmitOn == "network_accepted" && !provenance.IsAdmissionDryRun(ctx) {
+		if m.network == nil {
+			return overlay.AdmittanceInstructions{}, ErrNetworkUnconfirmed
+		}
+		if err := networkCheckAfterFilters(ctx, txid, func() error { return m.network(ctx, beef, txid) }); err != nil {
+			return overlay.AdmittanceInstructions{}, err
+		}
+	}
+	if err := CompleteSubmitFilter(ctx, m.declaration.Manager); err != nil {
+		return overlay.AdmittanceInstructions{}, err
+	}
 	var removals []*transaction.Outpoint
 	if m.declaration.Admission.SpentInputs == "retain" {
 		instructions.CoinsToRetain = append([]uint32(nil), previousCoins...)

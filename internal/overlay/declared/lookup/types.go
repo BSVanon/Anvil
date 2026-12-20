@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/overlay/declared"
+	"github.com/BSVanon/Anvil/internal/sidecar"
+	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 	"github.com/syndtr/goleveldb/leveldb"
 )
@@ -32,6 +34,8 @@ type Options struct {
 	Namespace     string
 	TopicMaxBytes int64
 	Now           func() time.Time
+	Sidecars      *sidecar.Registry
+	Storage       engine.Storage
 	AdmissionTime func(context.Context, string, *transaction.Outpoint) (int64, error)
 }
 
@@ -84,6 +88,8 @@ type LookupService struct {
 	pending       []byte
 	quota         int64
 	now           func() time.Time
+	sidecars      *sidecar.Registry
+	storage       engine.Storage
 	admissionTime func(context.Context, string, *transaction.Outpoint) (int64, error)
 
 	mu                  sync.Mutex

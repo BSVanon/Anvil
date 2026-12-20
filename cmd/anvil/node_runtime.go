@@ -25,6 +25,7 @@ import (
 	"github.com/BSVanon/Anvil/internal/overlay/storage"
 	"github.com/BSVanon/Anvil/internal/overlay/v3engine"
 	"github.com/BSVanon/Anvil/internal/p2p"
+	"github.com/BSVanon/Anvil/internal/sidecar"
 	"github.com/BSVanon/Anvil/internal/spendwatch"
 	"github.com/BSVanon/Anvil/internal/spv"
 	"github.com/BSVanon/Anvil/internal/txrelay"
@@ -54,6 +55,7 @@ type nodeRuntime struct {
 	v3Handlers       *v3engine.Handlers
 	legacyShim       *legacyshim.Shim
 	declaredBoot     operations.State
+	sidecars         *sidecar.Registry
 	gaspTracker      *gaspstatus.Tracker
 	shipStore        *federation.SHIPStorage
 	slapStore        *federation.SLAPStorage

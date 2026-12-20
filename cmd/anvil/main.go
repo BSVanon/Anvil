@@ -21,6 +21,7 @@ func runNode() int {
 	defer rt.close()
 	rt.wireHeader()
 	rt.wireStores()
+	rt.initSidecars()
 	rt.wireOverlay()
 	rt.wireWallet()
 	rt.wireMesh()

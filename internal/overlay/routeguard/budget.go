@@ -1,5 +1,7 @@
 package routeguard
 
+import "github.com/BSVanon/Anvil/internal/overlay/limits"
+
 // The routes' caps and weights, from go-sdk v1.7.7 measured on amd64 as the
 // peak heap in use while one request ran through its route's handler, body
 // included (guard_weights_test.go asserts them).
@@ -7,7 +9,7 @@ const (
 	// MaxBEEFBody caps a /submit or /overlay/submit body. It was 64 MiB, but a
 	// 64 MiB submit held 595 to 697 MiB of heap, more than MemoryBudget, so
 	// one such submit could never be served within the budget.
-	MaxBEEFBody int64 = 16 << 20
+	MaxBEEFBody = limits.MaxSubmitBody
 
 	// BEEFExpansion is the heap one BEEF body byte may cost, over the 11.07
 	// measured at 64 MiB and the 10.32 at 16 MiB: the body, its parse, the

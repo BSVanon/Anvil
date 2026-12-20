@@ -3,16 +3,19 @@ package legacyshim
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"time"
 
 	"github.com/bsv-blockchain/go-sdk/overlay"
 
+	"github.com/BSVanon/Anvil/internal/overlay/lookupguard"
 	"github.com/BSVanon/Anvil/internal/overlay/overlayctx"
 	"github.com/BSVanon/Anvil/internal/overlay/routeguard"
 	"github.com/BSVanon/Anvil/internal/overlay/v3engine"
 	"github.com/BSVanon/Anvil/internal/publicerr"
 	"github.com/BSVanon/Anvil/internal/refusallog"
+	"github.com/BSVanon/Anvil/internal/sidecar"
 )
 
 // --- legacy wire types (kept structurally identical to the existing
@@ -64,9 +67,10 @@ type legacyAdmittedOutput struct {
 
 // legacyLookupAnswer mirrors internal/overlay/engine.go:102.
 type legacyLookupAnswer struct {
-	Type    string                 `json:"type"`
-	Outputs []legacyAdmittedOutput `json:"outputs,omitempty"`
-	Result  interface{}            `json:"result,omitempty"`
+	positions []lookupguard.OutputPosition
+	Type      string                 `json:"type"`
+	Outputs   []legacyAdmittedOutput `json:"outputs,omitempty"`
+	Result    interface{}            `json:"result,omitempty"`
 }
 
 // legacyListEntry is the per-entry shape /overlay/topics and
@@ -273,6 +277,10 @@ func (s *Shim) Submit(w http.ResponseWriter, r *http.Request) {
 
 	respond := func(out submitOutcome) {
 		if out.err != nil {
+			if errors.Is(out.err, routeguard.ErrBusy) || errors.Is(out.err, sidecar.ErrInvalidAdmissionBEEF) {
+				writeLegacyGuardError(w, r, out.err)
+				return
+			}
 			if refusal, ok := v3engine.DeclaredSubmitRefusal(out.err); ok {
 				refusallog.Log(r, refusal.HTTPStatus, refusallog.ReasonDeclaredTopicRefusal)
 				logLegacyErrorDetail(refusal.HTTPStatus, "legacy overlay submit failed", out.err)

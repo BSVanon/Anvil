@@ -3,17 +3,75 @@ package main
 import (
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/api"
 	"github.com/BSVanon/Anvil/internal/config"
+	"github.com/BSVanon/Anvil/internal/overlay/declared/operations"
+	"github.com/BSVanon/Anvil/internal/sidecar"
 	"github.com/stretchr/testify/require"
 )
+
+func TestRejectedSidecarRegistryStartup(t *testing.T) {
+	const dataDirEnv = "ANVIL_SIDECAR_RESTART_TEST_DIR"
+	if dir := os.Getenv(dataDirEnv); dir != "" {
+		rt := &nodeRuntime{
+			cfg:          &config.Config{Node: config.NodeConfig{DataDir: dir}},
+			logger:       slog.New(slog.NewTextHandler(os.Stderr, nil)),
+			declaredBoot: operations.State{Loaded: []operations.Entry{{Manager: "tm_bound"}}},
+		}
+		rt.loadSidecars()
+		require.False(t, rt.sidecars.HasDecisionBindings())
+		return
+	}
+	for _, tc := range []struct {
+		name string
+		bad  string
+	}{
+		{name: "empty saved policy"},
+		{name: "unreadable saved policy", bad: "invalid"},
+		{name: "short saved policy", bad: "[null]"},
+		{name: "extra saved slot", bad: "[null,null,null]"},
+		{name: "malformed slot", bad: "[null,{}]"},
+		{name: "null binding name", bad: "[null,[null]]"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			reg := sidecar.New(dir, nil)
+			reg.SetBindingCatalog(sidecar.BindingCatalog{AdmissionTopics: map[string]bool{"tm_bound": true}})
+			entry := sidecar.DefaultEntry("filter", "http://127.0.0.1:1")
+			entry.AdmissionTopics = []string{"tm_bound"}
+			require.NoError(t, reg.Add(entry))
+			if tc.bad == "" {
+				require.NoError(t, reg.Remove(entry.Name))
+			} else {
+				require.NoError(t, os.WriteFile(filepath.Join(dir, "sidecar-decision-bindings.json"), []byte(tc.bad), 0600))
+			}
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "sidecars.json"), []byte("invalid"), 0600))
+			cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestRejectedSidecarRegistryStartup$")
+			cmd.Env = append(os.Environ(), dataDirEnv+"="+dir)
+			output, err := cmd.CombinedOutput()
+			if tc.bad == "" {
+				require.NoError(t, err, "%s", output)
+				require.Equal(t, 1, strings.Count(string(output), "level=WARN"), "%s", output)
+				require.Contains(t, string(output), "sidecar configuration unavailable")
+				return
+			}
+			var exit *exec.ExitError
+			require.ErrorAs(t, err, &exit, "%s", output)
+			require.Equal(t, 1, exit.ExitCode())
+			require.Contains(t, string(output), sidecar.ErrSavedDecisionBindings.Error())
+		})
+	}
+}
 
 func TestWireSidecarsStartsForwardingAfterOperatorCreatesRegistry(t *testing.T) {
 	dir := t.TempDir()

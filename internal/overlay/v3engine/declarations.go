@@ -94,6 +94,7 @@ func addConfiguredTopics(cfg *Config, logger *slog.Logger, managers map[string]e
 		service, err := newDeclaredLookup(item.Decl, cfg.LookupDB, manager, declaredlookup.Options{
 			Namespace: namespace, TopicMaxBytes: cfg.TopicMaxBytes,
 			AdmissionTime: cfg.Storage.StoredOutputAdmissionTime,
+			Sidecars:      cfg.Sidecars, Storage: cfg.Storage,
 		})
 		if err != nil {
 			logger.Warn("declared topic refused", "manager", item.Decl.Manager, "code", declaredLookupInitCode)
@@ -112,6 +113,7 @@ func addConfiguredTopics(cfg *Config, logger *slog.Logger, managers map[string]e
 		}
 		manager.SetAdmissionCheck(admit)
 		manager.SetNetworkCheck(cfg.NetworkCheck)
+		manager.SetSidecar(cfg.Sidecars)
 		dirty, stateErr := service.IsDirty()
 		complete := false
 		if stateErr == nil {

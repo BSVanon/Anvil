@@ -13,6 +13,7 @@ import (
 	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/BSVanon/Anvil/internal/overlay/declared/lookup"
 	"github.com/BSVanon/Anvil/internal/overlay/v3engine"
+	"github.com/BSVanon/Anvil/internal/sidecar"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/gasp"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 	"github.com/syndtr/goleveldb/leveldb"
@@ -71,8 +72,7 @@ func gaspPeerFailure(err error) bool {
 	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.EPIPE)
 }
 
-// isGASPItemRefusal reports an error the netguard layer returns for what one
-// reply holds. The http client wraps a RoundTrip error in *url.Error, which is
+// isGASPItemRefusal reports a permanent refusal of one item (BRC-76 §6). The http client wraps a RoundTrip error in *url.Error, which is
 // a net.Error, so these are matched by sentinel first.
 func isGASPItemRefusal(err error) bool {
 	return errors.Is(err, netguard.ErrResponseTooLarge) ||
@@ -82,6 +82,8 @@ func isGASPItemRefusal(err error) bool {
 		errors.Is(err, v3engine.ErrGASPGraphTooCostly) ||
 		errors.Is(err, v3engine.ErrTopicMultipleMatches) ||
 		errors.Is(err, v3engine.ErrTopicTxBEEFTooLarge) ||
+		errors.Is(err, sidecar.ErrAdmissionRequestTooLarge) ||
+		errors.Is(err, sidecar.ErrInvalidAdmissionBEEF) ||
 		errors.Is(err, v3engine.ErrNetworkRejected) ||
 		errors.Is(err, v3engine.ErrNetworkDoubleSpend) ||
 		errors.Is(err, v3engine.ErrNetworkStatusUnaccepted)
@@ -181,8 +183,8 @@ type gaspPageFailureSource interface {
 // quota, a read-only or failing disk, a closed or corrupt database).
 func isGASPNodeStateFailure(err error) bool {
 	if errors.Is(err, v3engine.ErrDeclaredStorageFull) || errors.Is(err, lookup.ErrQuotaExceeded) ||
-		errors.Is(err, v3engine.ErrNetworkUnconfirmed) ||
-		errors.Is(err, v3engine.ErrGASPAnchorAboveHeaderTip) {
+		errors.Is(err, v3engine.ErrNetworkUnconfirmed) || errors.Is(err, sidecar.ErrFilterUnavailable) ||
+		errors.Is(err, v3engine.ErrGASPAnchorAboveHeaderTip) || errors.Is(err, errGASPPageCapacity) {
 		return true
 	}
 	for _, errno := range []syscall.Errno{syscall.ENOSPC, syscall.EDQUOT, syscall.EROFS, syscall.EIO} {

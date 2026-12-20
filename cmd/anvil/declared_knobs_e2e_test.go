@@ -101,7 +101,7 @@ func newDeclaredKnobEngineFromJSON(t *testing.T, topics map[string][]byte, arc *
 	return newDeclaredKnobEngineWithConfig(t, topics, arc, withBroadcaster, nil)
 }
 
-func newDeclaredKnobEngineWithConfig(t *testing.T, topics map[string][]byte, arc *txrelay.ARCClient, withBroadcaster bool, configure func(*v3engine.Config)) (*v3engine.Handlers, *legacyshim.Shim, *headers.Store, *anvilstorage.Storage) {
+func newDeclaredKnobEngineWithConfig(t *testing.T, topics map[string][]byte, arc *txrelay.ARCClient, withBroadcaster bool, configure func(*v3engine.Config), mempools ...*txrelay.Mempool) (*v3engine.Handlers, *legacyshim.Shim, *headers.Store, *anvilstorage.Storage) {
 	t.Helper()
 	root := t.TempDir()
 	open := func(name string) *leveldb.DB {
@@ -134,7 +134,13 @@ func newDeclaredKnobEngineWithConfig(t *testing.T, topics map[string][]byte, arc
 	var network declaredadmission.NetworkCheck
 	var broadcaster transaction.Broadcaster
 	if arc != nil {
-		b := txrelay.NewBroadcaster(txrelay.NewMempool(), arc, slog.Default())
+		var mempool *txrelay.Mempool
+		if len(mempools) != 0 {
+			mempool = mempools[0]
+		} else {
+			mempool = txrelay.NewMempool()
+		}
+		b := txrelay.NewBroadcaster(mempool, arc, slog.Default())
 		network = b.NetworkAdmissionCheck(headersStore)
 		if withBroadcaster {
 			broadcaster = txrelay.NewSDKBroadcaster(b)

@@ -4,7 +4,7 @@ import (
 	"io"
 	"net/http"
 
-	"github.com/BSVanon/Anvil/internal/overlay/routeguard"
+	"github.com/BSVanon/Anvil/internal/netguard/bodyread"
 )
 
 const (
@@ -17,7 +17,7 @@ func rejectScopedBody(w *scopedResponse, r *http.Request, status int, code strin
 		// Skip the pre-response drain, and expire reads before net/http's
 		// final body close so it cannot wait for a rejected upload.
 		w.Header().Set("Connection", "close")
-		routeguard.Refuse(w.Unwrap(), r)
+		bodyread.Refuse(w.Unwrap(), r)
 	}
 	controlError(w, status, code)
 }

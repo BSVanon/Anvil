@@ -145,6 +145,7 @@ func (rt *nodeRuntime) wireOverlay() {
 			TopicQuotaWarnPercent: cfg.Overlay.TopicQuotaWarnPercent,
 			NetworkCheck:          broadcaster.NetworkAdmissionCheck(headerStore),
 			SeedRefused:           seedRefused,
+			Sidecars:              rt.sidecars,
 			OnDeclaredLoad: func(loaded []declared.Loaded, refused []declared.Refused, services map[string]*declaredlookup.LookupService, suggested map[string]bool) {
 				declaredLoaded, declaredServices = loaded, services
 				declaredBoot.Loaded = make([]operations.Entry, 0, len(loaded))

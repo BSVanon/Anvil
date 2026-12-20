@@ -141,8 +141,9 @@ func syncNamedPeersOnce(ctx context.Context, eng *engine.Engine, peers []string,
 	return syncNamedPeersRun(ctx, eng, peers, authClient, plainClient, logger, tracker, backoff, &gaspRunStats{})
 }
 
-func syncNamedPeersRun(ctx context.Context, eng *engine.Engine, peers []string, authClient, plainClient util.HTTPClient, logger *slog.Logger, tracker *gaspstatus.Tracker, backoff *peerhygiene.SyncBackoff, stats *gaspRunStats) error {
-	var firstErr error
+func syncNamedPeersRun(ctx context.Context, eng *engine.Engine, peers []string, authClient, plainClient util.HTTPClient, logger *slog.Logger, tracker *gaspstatus.Tracker, backoff *peerhygiene.SyncBackoff, stats *gaspRunStats) (firstErr error) {
+	var decisions gaspDecisionRuns
+	defer func() { decisions.merge(stats, &firstErr) }()
 	for topic := range eng.ListTopicManagers() {
 		if err := ctx.Err(); err != nil {
 			if firstErr == nil {
@@ -150,36 +151,55 @@ func syncNamedPeersRun(ctx context.Context, eng *engine.Engine, peers []string, 
 			}
 			return firstErr
 		}
-		if gate := gaspTopicQuotaGateFrom(ctx); gate != nil {
-			skip, err := gate.skip(topic, logger)
-			if err != nil {
-				logger.Warn("GASP topic quota check failed", "topic", topic, "error", err)
-				if firstErr == nil {
-					firstErr = err
-				}
-				continue
-			}
-			if skip {
-				stats.noteQuotaSkip()
-				continue
-			}
+		pull := func(ctx context.Context, stats *gaspRunStats) (error, bool) {
+			return syncNamedTopic(ctx, eng, peers, authClient, plainClient, logger, tracker, backoff, stats, topic), false
 		}
-		concurrency := eng.SyncConfiguration[topic].Concurrency
-		logger.Info("GASP sync topic", "topic", topic, "peers", len(peers))
-		for _, peer := range peers {
-			if err := ctx.Err(); err != nil {
-				if firstErr == nil {
-					firstErr = err
-				}
-				return firstErr
-			}
-			skipped, err := runBackedOffGASPPull(ctx, backoff, logger, peer, topic, func() (bool, error) {
-				return syncNamedPeerProgress(ctx, eng, topic, peer, concurrency, authClient, plainClient, logger, tracker)
-			})
-			stats.note(skipped, err)
-			if err != nil && firstErr == nil {
+		if !decisions.start(ctx, eng, topic, logger, "StartMemberGASPSync", pull) {
+			err, _ := pull(ctx, stats)
+			if firstErr == nil {
 				firstErr = err
 			}
+		}
+	}
+	return firstErr
+}
+
+func syncNamedTopic(ctx context.Context, eng *engine.Engine, peers []string, authClient, plainClient util.HTTPClient, logger *slog.Logger, tracker *gaspstatus.Tracker, backoff *peerhygiene.SyncBackoff, stats *gaspRunStats, topic string) error {
+	if gaspAdmissionPaused(eng, topic) {
+		stats.note(true, nil)
+		return nil
+	}
+	if gate := gaspTopicQuotaGateFrom(ctx); gate != nil {
+		skip, err := gate.skip(topic, logger)
+		if err != nil {
+			logger.Warn("GASP topic quota check failed", "topic", topic, "error", err)
+			return err
+		}
+		if skip {
+			stats.noteQuotaSkip()
+			return nil
+		}
+	}
+	concurrency := eng.SyncConfiguration[topic].Concurrency
+	logger.Info("GASP sync topic", "topic", topic, "peers", len(peers))
+	var firstErr error
+	for _, peer := range peers {
+		if gaspAdmissionPaused(eng, topic) {
+			stats.note(true, nil)
+			break
+		}
+		if err := ctx.Err(); err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			break
+		}
+		skipped, err := runBackedOffGASPPull(ctx, backoff, logger, peer, topic, func() (bool, error) {
+			return syncNamedPeerProgress(ctx, eng, topic, peer, concurrency, authClient, plainClient, logger, tracker)
+		})
+		stats.note(skipped, err)
+		if firstErr == nil {
+			firstErr = err
 		}
 	}
 	return firstErr
@@ -222,7 +242,7 @@ func syncNamedPeerProgress(ctx context.Context, eng *engine.Engine, topic, peer 
 		logger.Warn("named peer member GASP refused", "peer", peer, "topic", topic, "code", code)
 		return progressed, errors.New(code)
 	}
-	if !memberGASPRouteAbsent(ctx, peer, plainClient) {
+	if errors.Is(err, errGASPPageCapacity) || !memberGASPRouteAbsent(ctx, peer, plainClient) {
 		return progressed, err
 	}
 	fallbackPeer := peer + "#anvil-public-fallback"
@@ -280,7 +300,7 @@ func syncCanonicalGASPPages(ctx context.Context, eng *engine.Engine, topic, peer
 		previous := provider.LastInteraction
 		// One item's failure no longer fails the page (federation_gasp_page.go),
 		// so an output the peer refuses with 410 is skipped in place.
-		if err := syncGASPPage(ctx, provider, concurrency, logger, logPrefix, skips); err != nil {
+		if err := syncAdmissionGASPPage(ctx, eng, provider, nodeCache, concurrency, logger, logPrefix, skips); err != nil {
 			return cursor, err
 		}
 		pageMax, pageSize := unavailableSkipping.Page()
@@ -306,7 +326,6 @@ func syncCanonicalGASPPages(ctx context.Context, eng *engine.Engine, topic, peer
 		}
 		cursor = provider.LastInteraction
 		unavailableSkipping.ResetRemembered()
-		nodeCache.ResetRemembered()
 	}
 }
 

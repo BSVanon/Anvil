@@ -15,6 +15,8 @@ import (
 )
 
 func (rt *nodeRuntime) wireWallet() {
+	// Overlay declarations are hosted before wallet wiring prepares named-peer GASP.
+	rt.loadSidecars()
 	cfg, logger, headerStore, proofStore, broadcaster, arcClient, migrationStarted := rt.cfg, rt.logger, rt.headerStore, rt.proofStore, rt.broadcaster, rt.arcClient, rt.migrationStarted
 	v3Eng, gaspTracker, shipStore, slapStore, anvilStore := rt.v3Eng, rt.gaspTracker, rt.shipStore, rt.slapStore, rt.anvilStore
 

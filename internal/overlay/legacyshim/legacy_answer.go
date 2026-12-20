@@ -2,9 +2,13 @@ package legacyshim
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 
+	"github.com/BSVanon/Anvil/internal/overlay/lookupguard"
+	"github.com/BSVanon/Anvil/internal/overlay/routeguard"
 	"github.com/bsv-blockchain/go-sdk/overlay/lookup"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 )
@@ -22,8 +26,9 @@ import (
 func (s *Shim) canonicalToLegacyAnswer(
 	ctx context.Context,
 	service string,
-	answer *lookup.LookupAnswer,
+	result lookupguard.Result,
 ) (*legacyLookupAnswer, error) {
+	answer := result.Answer
 	if answer == nil {
 		return &legacyLookupAnswer{Type: "output-list"}, nil
 	}
@@ -39,7 +44,7 @@ func (s *Shim) canonicalToLegacyAnswer(
 		out := &legacyLookupAnswer{Type: "output-list"}
 		parser := s.Parsers[service]
 		out.Outputs = make([]legacyAdmittedOutput, 0, len(answer.Outputs))
-		for _, item := range answer.Outputs {
+		for i, item := range answer.Outputs {
 			if item == nil || len(item.Beef) == 0 {
 				continue
 			}
@@ -49,12 +54,64 @@ func (s *Shim) canonicalToLegacyAnswer(
 				continue
 			}
 			out.Outputs = append(out.Outputs, legacy)
+			if len(result.Positions) != 0 {
+				out.positions = append(out.positions, result.Positions[i])
+			}
 		}
 		return out, nil
 
 	default:
 		return nil, fmt.Errorf("legacyshim: unsupported answer type %q", answer.Type)
 	}
+}
+
+type boundLegacyPage struct {
+	Type    string            `json:"type"`
+	Outputs []json.RawMessage `json:"outputs,omitempty"`
+}
+
+// convertBoundLegacyPage retains only the encoded outputs that fit the page.
+// Reconstructing the next selection accounts for metadata before we keep it.
+func (s *Shim) convertBoundLegacyPage(ctx context.Context, service string, result *lookupguard.Result) (boundLegacyPage, error) {
+	const framing = len(`{"type":"output-list","outputs":[]}`)
+	page := boundLegacyPage{Type: "output-list"}
+	size, omitted := framing, 0
+	parser := s.Parsers[service]
+	for i, item := range result.Answer.Outputs {
+		if item == nil || len(item.Beef) == 0 {
+			continue
+		}
+		output, err := s.reconstructLegacyOutput(ctx, service, parser, item)
+		if err != nil {
+			continue
+		}
+		// A base64 script this large cannot fit even on an empty page.
+		if framing+base64.StdEncoding.EncodedLen(len(output.OutputScript)) > int(routeguard.LookupAllowance) {
+			omitted++
+			continue
+		}
+		encoded, err := json.Marshal(output)
+		if err != nil {
+			return boundLegacyPage{}, err
+		}
+		if framing+len(encoded) > int(routeguard.LookupAllowance) {
+			omitted++
+			continue
+		}
+		entrySize := len(encoded)
+		if len(page.Outputs) != 0 {
+			entrySize++ // comma between outputs
+		}
+		if size+entrySize > int(routeguard.LookupAllowance) {
+			position := result.Positions[i]
+			result.Truncated, result.Next, result.Omitted = true, position.Cursor, position.Omitted
+			break
+		}
+		page.Outputs = append(page.Outputs, encoded)
+		size += entrySize
+	}
+	result.Omitted += omitted
+	return page, nil
 }
 
 // reconstructLegacyOutput parses an OutputListItem's BEEF, locates the

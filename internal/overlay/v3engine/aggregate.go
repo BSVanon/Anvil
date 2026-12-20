@@ -120,14 +120,21 @@ func capAggregatedAnswer(result lookupguard.Result, cursor int) (lookupguard.Res
 				last = middle - 1
 			}
 		}
+		index := positions[first]
+		next, omitted := cursor+index, omittedBefore[first]
+		if result.Positions != nil {
+			position := result.Positions[index]
+			next = position.Cursor
+			omitted -= result.Omitted - position.Omitted
+		}
 		return lookupguard.Result{
 			Answer:    outputListAnswer(outputs[:first]),
 			Truncated: true,
-			Next:      cursor + positions[first],
-			Omitted:   omittedBefore[first],
+			Next:      next,
+			Omitted:   omitted,
 		}, nil
 	}
-	if result.Truncated && len(outputs) > 0 {
+	if result.Truncated && (len(outputs) > 0 || result.Positions != nil) {
 		return lookupguard.Result{Answer: outputListAnswer(outputs), Truncated: true, Next: result.Next, Omitted: omitted}, nil
 	}
 	return lookupguard.Result{Answer: outputListAnswer(outputs), Omitted: omitted}, nil

@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/BSVanon/Anvil/internal/overlay/provenance"
+	"github.com/BSVanon/Anvil/internal/sidecar"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
 	"github.com/bsv-blockchain/go-sdk/chainhash"
 	"github.com/bsv-blockchain/go-sdk/spv"
@@ -52,7 +53,7 @@ func (s submitFinallyGASPStorage) validateGraphAnchor(ctx context.Context, recor
 	} else if !valid {
 		return engine.ErrGraphAnchorInvalidTx
 	}
-	admitted, err := s.admitsRootWithGraphCoins(withDryRun(ctx), plan, graphID)
+	admitted, err := s.admitsRootWithGraphCoins(provenance.WithGASPSync(withDryRun(ctx)), plan, graphID)
 	if err != nil {
 		return err
 	}
@@ -107,7 +108,8 @@ func (s submitFinallyGASPStorage) admitsRootWithGraphCoins(ctx context.Context, 
 				previousCoins = append(previousCoins, uint32(vin))
 			}
 		}
-		admit, err := manager.IdentifyAdmissibleOutputs(ctx, beef, txid, previousCoins)
+		admitCtx := sidecar.WithAdmissionSubject(ctx, txid, beefBytes, nil)
+		admit, err := manager.IdentifyAdmissibleOutputs(admitCtx, beef, txid, previousCoins)
 		if err != nil {
 			return false, err
 		}

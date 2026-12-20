@@ -8,6 +8,7 @@ import (
 	declaredadmission "github.com/BSVanon/Anvil/internal/overlay/declared/admission"
 	"github.com/BSVanon/Anvil/internal/overlay/overlayctx"
 	anvilstorage "github.com/BSVanon/Anvil/internal/overlay/storage"
+	"github.com/BSVanon/Anvil/internal/sidecar"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
 	"github.com/bsv-blockchain/go-sdk/chainhash"
 	"github.com/bsv-blockchain/go-sdk/overlay"
@@ -52,6 +53,7 @@ type detachedStorage struct {
 	inner    engine.Storage
 	coord    *intentCoordinator
 	beefCaps map[string]uint64
+	sidecars *sidecar.Registry
 }
 
 var _ engine.Storage = detachedStorage{}
@@ -183,6 +185,9 @@ func (s detachedStorage) DoesAppliedTransactionExist(ctx context.Context, tx *ov
 	exists, err := s.inner.DoesAppliedTransactionExist(reading(ctx), tx)
 	if tx == nil {
 		return exists, err
+	}
+	if exists && err == nil {
+		err = declaredadmission.CompleteSubmitFilter(ctx, tx.Topic)
 	}
 	return exists, s.submitError(ctx, err, tx.Txid)
 }

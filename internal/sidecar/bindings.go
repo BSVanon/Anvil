@@ -1,0 +1,153 @@
+package sidecar
+
+import (
+	"context"
+	"fmt"
+	"maps"
+	"strings"
+	"sync/atomic"
+	"time"
+)
+
+type bindingKind int
+
+const (
+	lookupBinding bindingKind = iota
+	admissionBinding
+	bindingKinds
+)
+
+var bindingFields = [bindingKinds]string{"lookup_services", "admission_topics"}
+
+// BindingCatalog is the node's successfully hosted declarations.
+type BindingCatalog struct {
+	LookupServices, AdmissionTopics map[string]bool
+}
+
+// SetBindingCatalog is called at startup before loading the registry.
+func (r *Registry) SetBindingCatalog(c BindingCatalog) {
+	r.catalog = BindingCatalog{maps.Clone(c.LookupServices), maps.Clone(c.AdmissionTopics)}
+}
+
+type BindingError struct{ message string }
+
+func (e *BindingError) Error() string { return e.message }
+
+func (e Entry) bindingNames() [bindingKinds][]string {
+	return [bindingKinds][]string{e.LookupServices, e.AdmissionTopics}
+}
+
+func (e Entry) validateBindingNames() error {
+	// BRC-87 reserves ls_ for lookup services and tm_ for topic managers.
+	prefixes := [bindingKinds]string{"ls_", "tm_"}
+	for kind, names := range e.bindingNames() {
+		for _, name := range names {
+			if !strings.HasPrefix(name, prefixes[kind]) || len(name) <= len(prefixes[kind]) {
+				return &BindingError{fmt.Sprintf("sidecar %q: invalid %s name %q", e.Name, bindingFields[kind], name)}
+			}
+		}
+	}
+	return nil
+}
+
+func (r *Registry) validateBindings(entries []Entry) error {
+	declared := [bindingKinds]map[string]bool{r.catalog.LookupServices, r.catalog.AdmissionTopics}
+	var seen [bindingKinds]map[string]string
+	for _, entry := range entries {
+		for kind, names := range entry.bindingNames() {
+			for _, name := range names {
+				if !declared[kind][name] {
+					return &BindingError{fmt.Sprintf("sidecar %q: %s name %q is not declared and hosted", entry.Name, bindingFields[kind], name)}
+				}
+				if previous, ok := seen[kind][name]; ok {
+					return &BindingError{fmt.Sprintf("sidecar %q: %s name %q already bound by %q", entry.Name, bindingFields[kind], name, previous)}
+				}
+				if seen[kind] == nil {
+					seen[kind] = make(map[string]string)
+				}
+				seen[kind][name] = entry.Name
+			}
+		}
+	}
+	return nil
+}
+
+type decisionBindings [bindingKinds]map[string]*decisionBinding
+
+type decisionBinding struct {
+	service  *service
+	pause    atomic.Int64
+	inFlight atomic.Int32
+}
+
+func (r *Registry) publishBindings(entries []Entry, services map[string]*service) {
+	var next *decisionBindings
+	old := r.bindings.Load()
+	for _, entry := range entries {
+		for kind, names := range entry.bindingNames() {
+			for _, name := range names {
+				if next == nil {
+					next = new(decisionBindings)
+				}
+				if next[kind] == nil {
+					next[kind] = make(map[string]*decisionBinding)
+				}
+				svc := services[entry.Name]
+				binding := &decisionBinding{service: svc}
+				if old != nil {
+					if previous := old[kind][name]; previous != nil && previous.service == svc {
+						binding = previous
+					}
+				}
+				next[kind][name] = binding
+			}
+		}
+	}
+	r.bindings.Store(next)
+}
+
+func (r *Registry) binding(kind bindingKind, name string) *decisionBinding {
+	if r != nil {
+		if snapshot := r.bindings.Load(); snapshot != nil {
+			return snapshot[kind][name]
+		}
+	}
+	return nil
+}
+
+func (r *Registry) AdmissionPaused(topic string) bool {
+	binding := r.binding(admissionBinding, topic)
+	return binding != nil && (binding.service == nil || binding.pause.Load() > time.Now().UnixNano())
+}
+
+func (r *Registry) HasDecisionBindings() bool { return r.bindings.Load() != nil }
+
+func (r *Registry) HasAdmissionBinding(topic string) bool {
+	return r.binding(admissionBinding, topic) != nil
+}
+
+type admissionSnapshotKey struct{}
+
+// WithAdmissionSnapshot fixes the admission bindings for one engine submit.
+// An edited or removed entry still retires its old generation immediately.
+func (r *Registry) WithAdmissionSnapshot(ctx context.Context) context.Context {
+	if _, ok := ctx.Value(admissionSnapshotKey{}).(map[string]*decisionBinding); ok {
+		return ctx
+	}
+	var bindings map[string]*decisionBinding
+	if snapshot := r.bindings.Load(); snapshot != nil {
+		bindings = snapshot[admissionBinding]
+	}
+	return context.WithValue(ctx, admissionSnapshotKey{}, bindings)
+}
+
+func (r *Registry) AdmissionBound(ctx context.Context, topic string) bool {
+	return r.admissionFor(ctx, topic) != nil
+}
+
+func (r *Registry) admissionFor(ctx context.Context, topic string) *decisionBinding {
+	if bindings, ok := ctx.Value(admissionSnapshotKey{}).(map[string]*decisionBinding); ok {
+		return bindings[topic]
+	}
+	return r.binding(admissionBinding, topic)
+}

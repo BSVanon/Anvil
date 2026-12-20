@@ -41,7 +41,8 @@ type Control struct {
 	scopedStreams map[*scopedStream]struct{}
 }
 
-// EnableControl attaches control to the registry before its first Load or Run.
+// EnableControl attaches control before Run. If the registry has already
+// loaded, ActivateControl starts its subscriptions after the hooks are wired.
 func (r *Registry) EnableControl(dataDir, apiListen string) *Control {
 	c := &Control{
 		registry: r, journal: newJournal(dataDir, r.logger), apiListen: apiListen,
@@ -53,6 +54,17 @@ func (r *Registry) EnableControl(dataDir, apiListen string) *Control {
 }
 
 func (c *Control) Journal() *Journal { return c.journal }
+
+func (r *Registry) ActivateControl() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	entries := make([]Entry, 0, len(r.services))
+	for _, svc := range r.services {
+		entries = append(entries, svc.entry)
+	}
+	r.secrets.refresh()
+	r.control.reload(entries)
+}
 
 func needsControl(entry Entry) bool {
 	return len(entry.Events) != 0 || len(entry.Scopes) != 0

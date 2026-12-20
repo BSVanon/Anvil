@@ -20,6 +20,7 @@ import (
 	"github.com/BSVanon/Anvil/internal/overlay/federation"
 	"github.com/BSVanon/Anvil/internal/overlay/health"
 	anvilstorage "github.com/BSVanon/Anvil/internal/overlay/storage"
+	"github.com/BSVanon/Anvil/internal/sidecar"
 	"github.com/bsv-blockchain/go-overlay-discovery-services/pkg/ship"
 	"github.com/bsv-blockchain/go-overlay-discovery-services/pkg/slap"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/advertiser"
@@ -175,6 +176,7 @@ type Config struct {
 	TopicQuotaWarnPercent int
 	NetworkCheck          declaredadmission.NetworkCheck
 	SeedRefused           []declared.Refused
+	Sidecars              *sidecar.Registry
 	OnDeclaredLoad        func([]declared.Loaded, []declared.Refused, map[string]*declaredlookup.LookupService, map[string]bool)
 
 	// Logger receives structured admission diagnostics from the canonical
@@ -337,6 +339,13 @@ func New(cfg *Config) (*engine.Engine, error) {
 	for name, svc := range lookupServices {
 		lookupServices[name] = detachedLookup{inner: countingLookup{inner: svc, reg: health.Default}}
 	}
+	broadcaster := cfg.Broadcaster
+	if broadcaster != nil && cfg.Sidecars != nil {
+		broadcaster = &submitBroadcaster{inner: broadcaster}
+		for name, manager := range managers {
+			managers[name] = broadcastTopicManager{manager}
+		}
+	}
 
 	// The engine sees storage through detachedStorage, so a submit deadline
 	// cannot stop a commit part-way (detached.go).
@@ -346,7 +355,7 @@ func New(cfg *Config) (*engine.Engine, error) {
 	eng := engine.NewEngine(&engine.Config{
 		Managers:          managers,
 		LookupServices:    lookupServices,
-		Storage:           detachedStorage{inner: store, coord: coord, beefCaps: cfg.declaredBEEFCaps},
+		Storage:           detachedStorage{inner: store, coord: coord, beefCaps: cfg.declaredBEEFCaps, sidecars: cfg.Sidecars},
 		ChainTracker:      cfg.HeadersStore,
 		HostingURL:        cfg.HostingURL,
 		Advertiser:        cfg.Advertiser,
@@ -354,7 +363,7 @@ func New(cfg *Config) (*engine.Engine, error) {
 		SHIPTrackers:      cfg.SHIPTrackers,
 		SLAPTrackers:      cfg.SLAPTrackers,
 		LookupResolver:    cfg.LookupResolver,
-		Broadcaster:       cfg.Broadcaster,
+		Broadcaster:       broadcaster,
 	})
 	return eng, nil
 }
