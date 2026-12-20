@@ -61,6 +61,10 @@ restart the node. Read both settings back with `GET /admin/settings`.
 allowlist is private. A refused identity gets 403 `ERR_STORAGE_NOT_ALLOWED`
 before any payment or reservation. `POST /quote` remains public.
 
+Storage uses the same access rules as `relay.allow` with its own allowlist.
+An operator-only policy suppresses customer storage payment offers. Discovery
+and doctor use the same payment-availability checks.
+
 ## Stopping storage
 
 Set `storage.draining = true` to stop new files and renewals without breaking
@@ -89,6 +93,53 @@ routes.
   `storage.price_zero`. It is never a warning.
 - The operator is never charged. `anvil storage put` and the admin routes skip
   the challenge.
+
+## Retry a paid upload or renewal
+
+If the reply is lost, resend the same settled payment with the same method,
+path, exact request payload and authenticated identity. Keep the payment's
+scheme-specific identifiers. Anvil checks current storage admission and the
+hash blocklist before returning the original success and receipt without
+charging again. The upload window lasts until the original reservation
+expires. The renewal window is one hour. Storage must still be active and
+accepting writes.
+
+An unused paid upload reservation keeps its expiry and optional hash pin
+across restart. A successful `PUT /put` retires the reservation. A replay can
+still return the original reply within its window, with no new space hold.
+To pin a customer upload, set `sha256` to the file's 64-digit hexadecimal
+SHA-256 in the `/upload` JSON. A mismatched PUT gets 400
+`ERR_HASH_MISMATCH`; the client can retry with the correct file before expiry.
+
+If the payment was interrupted before service, its identical retry can claim
+the one paid attempt once the node confirms settlement. While confirmation is
+pending, keep retrying with the same payment and honor `Retry-After` when
+present. After the node uses the payment, a matching retained success is
+replayed within its window. The normal used-payment refusal applies when
+there is no remaining attempt or matching stored result. See [payment
+recovery and result replay](../PAYMENTS.md#replaying-a-paid-result).
+
+## Large payments by multipart
+
+Only `POST /upload` and `POST /renew` accept large BRC-105 payments via
+BRC-118. Their 402 challenges expose `X-BSV-Payment-Transports: header, multipart`
+to CORS clients. Other routes use header-only payment.
+
+When the payment JSON exceeds 8 KiB, an eligible client sends a signed
+`multipart/form-data` retry with two parts. Send `x-bsv-payment` first as
+`application/json`, then `body` with the unchanged original payload and its
+own Content-Type. Each part starts with canonical `Content-Disposition`
+then `Content-Type` headers. The signature covers the whole request.
+`@bsv/sdk` 4.1.1 `AuthFetch` handles this automatically.
+
+The payment part is limited to 4,194,304 bytes and the full wire body to
+7,340,032 bytes. The original storage payload still has its usual limit.
+The header transport keeps its 256 KiB cap. A malformed form or a form sent
+with a payment header gets 400 `ERR_MALFORMED_PAYMENT`. An oversized payment
+part gets 431 with the same code. An oversized body gets 413. A busy node
+returns 503 with `Retry-After`.
+
+See [BRC-118 framing and responses](../PAYMENTS.md#large-brc-105-payments-on-storage).
 
 ## Daily work
 

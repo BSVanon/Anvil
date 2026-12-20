@@ -1,0 +1,356 @@
+# Operator guide to side-cars
+
+A side-car is an HTTP service you run on the same machine as Anvil. Anvil health
+checks it and routes `/svc/<name>/` to it, applying the entry's authentication and
+payment rules before forwarding paid work. The node runs no service code itself.
+Without a configured entry, the node has no side-car routes, probes or grants.
+
+## Configure the registry
+
+Edit `sidecars.json` in the node's data directory. File editing is the only
+configuration interface in v3.10.0. There is no side-car admin API or CLI.
+
+Use a UTF-8 JSON array of up to 16 entries with unique names. The registry must
+be a regular file with mode `0600`, at most 65,536 bytes. Use an atomic
+replacement when editing. Anvil checks for changes about once a second and
+keeps the last accepted registration on a binding validation error. A
+malformed, unreadable or otherwise invalid registry also leaves an already
+active set of decision bindings in force. On a registry with no active
+decision bindings, those file errors clear active registrations until a
+valid file loads. At restart, saved bindings can keep affected topics and
+lookups closed to requests until their side-cars are available again.
+Unknown fields and explicit null values are refused. Use an empty array to
+remove all entries and their bindings deliberately.
+
+The node generates a per-entry secret in `sidecar-secrets.json`, a JSON object
+mapping entry names to 64 lowercase hexadecimal characters. This file must be a
+regular file owned by the daemon user with mode `0600` and is also limited to
+65,536 bytes. Give each service only its own secret via a private local
+configuration. The node removes orphaned secrets when it accepts a registry
+without those entries. Adding an entry back after removal generates a new secret.
+
+| Field | JSON type | Default | Accepted values |
+| --- | --- | --- | --- |
+| `name` | string | Required | 1–32 characters. Start with a lowercase ASCII letter or digit. The rest may also include hyphens. |
+| `upstream` | string | Required | `http://127.0.0.1:<port>` or `http://[::1]:<port>`, port 1–65535 with no leading zeros. Supply the origin alone. |
+| `base_path` | string | `"/"` | Absolute path on the upstream, at most 128 bytes, subject to path checks below. |
+| `methods` | array of strings | `["GET", "POST"]` | Unique values from `GET`, `POST`, `PUT`, `PATCH`, `DELETE`. An empty list allows no service methods. Anvil handles CORS preflight. |
+| `auth` | string | `"brc31"` | `"none"` or `"brc31"`. |
+| `pricing` | string | `"fixed"` | `"fixed"` or `"sidecar"`. The latter requires `auth: "brc31"`. |
+| `price_sats` | integer | `0` | 0–100,000,000 satoshis. Must be zero for side-car pricing. |
+| `max_price_sats` | integer | `0` | Must be zero for fixed pricing. Required at 1–100,000,000 for side-car pricing. |
+| `timeout_secs` | integer | `15` | 1–120 seconds. |
+| `max_body_bytes` | integer | `1048576` | 1–8,388,608 request bytes. |
+| `max_response_bytes` | integer | `4194304` | 1–33,554,432 response bytes. |
+| `max_concurrent` | integer | `32` | 1–512 concurrent forwards per entry. Also bounds concurrent calls per decision binding. |
+| `health_path` | string | `"/health"` | Absolute path on the upstream, at most 128 bytes, subject to the same checks as `base_path`. Independent of `base_path`. |
+| `advertise` | boolean | `true` | Whether to include a payable entry in x402 discovery. |
+| `description` | string | `""` | Up to 140 printable Unicode characters. May be published in discovery. |
+| `events` | array of strings | Empty | Unique family names from the event feed below. |
+| `scopes` | array of strings | Empty | Unique grants from the scopes table below. |
+| `lookup_services` | array of strings | Empty | Locally declared and hosted `ls_…` services, each bound at most once across the registry. |
+| `admission_topics` | array of strings | Empty | Locally declared and hosted `tm_…` topics, each bound at most once across the registry. |
+
+The on-disk format also recognizes two bookkeeping string fields,
+`instance` and `edit`. Leave them omitted in hand-written entries and
+preserve them if already present.
+
+This complete entry assumes a service listening on port 9100 that returns a
+2xx from `GET /health`. It grants only chain-tip events and sets a fixed price.
+
+```json
+[
+  {
+    "name": "example-service",
+    "upstream": "http://127.0.0.1:9100",
+    "base_path": "/v1",
+    "methods": ["GET", "POST"],
+    "auth": "brc31",
+    "pricing": "fixed",
+    "price_sats": 10,
+    "max_price_sats": 0,
+    "timeout_secs": 15,
+    "max_body_bytes": 1048576,
+    "max_response_bytes": 4194304,
+    "max_concurrent": 32,
+    "health_path": "/health",
+    "advertise": true,
+    "description": "Example local service",
+    "events": ["chain.tip"],
+    "scopes": [],
+    "lookup_services": [],
+    "admission_topics": []
+  }
+]
+```
+
+## Forwarded requests and receipts
+
+Anvil appends the escaped path below `/svc/<name>` to `base_path` and preserves
+the raw query. A request to `/svc/example-service/items?limit=2` goes to
+`/v1/items?limit=2` in the example. Dot segments, backslashes, encoded slashes or
+backslashes, encoded percent signs and control characters in path segments are
+refused. Configured paths also reject any occurrence of `..`. All connections
+stay on the configured loopback origin. Anvil does not follow redirects.
+
+The node checks health immediately after loading an entry and then every 15
+seconds, with a 3-second timeout. A 2xx marks the entry healthy. It requires
+health and a free slot before quoting or settling a payment, and holds the slot
+through forwarding. Request and response bodies are buffered and bounded.
+Priced paths bound request buffering before settlement and use a forwarding
+deadline for the upstream exchange. A slow exchange can return 504. Side-car
+responses are buffered before any bytes are sent to the caller.
+
+The client headers carried upstream are `Content-Type`, `Accept`,
+`Accept-Language`, `If-None-Match`, `If-Modified-Since` and `User-Agent`.
+Response headers carried back are `Content-Type`, `Cache-Control`, `ETag`,
+`Last-Modified`, `Content-Language` and `Content-Disposition`. Headers
+nominated by `Connection` are excluded from these lists.
+
+Anvil sets these signed request headers.
+
+| Header | Value |
+| --- | --- |
+| `X-Anvil-Sidecar-Identity-Key` | Verified identity key as compressed public-key hex, or `unknown`. Local decision requests use an empty value. |
+| `X-Anvil-Sidecar-Satoshis-Paid` | Actual satoshis paid to the node in decimal, or `0`. |
+| `X-Anvil-Sidecar-Payment-Accepted` | `true` for an accepted payment, otherwise `false`. |
+| `X-Anvil-Sidecar-Payment-Txid` | Payment transaction ID, or empty. |
+| `X-Anvil-Sidecar-Request-Id` | Random request ID, 32 hexadecimal characters. |
+| `X-Anvil-Sidecar-Timestamp` | Unix seconds in decimal. |
+| `X-Anvil-Sidecar-Signature` | `v1=` followed by the lowercase hexadecimal HMAC-SHA256. |
+
+The signature input is UTF-8. Join the following fields in order with a single
+LF byte between fields, keeping empty fields and omitting a final LF.
+
+```text
+method
+escaped upstream path without query
+raw query without the leading ?
+identity key
+decimal satoshis paid
+accepted (true or false)
+payment txid
+request ID
+decimal Unix timestamp
+lowercase hex SHA-256 of the raw body
+```
+
+Use the stored lowercase hex secret **as text** for the HMAC key. Before
+trusting any fields, hash the received body, reconstruct the input from the
+received request, reject CR or LF within a field, require the timestamp to be
+within 60 seconds of the local clock, and compare the signature in constant
+time. Verify the accepted flag and amount before performing paid work. Use the
+payment transaction ID to make paid work idempotent.
+
+## Authentication, pricing and discovery
+
+`auth: "brc31"` uses the node's mutual authentication endpoint and forwards
+the verified identity. It requires a node wallet. An operator using that
+entry can be represented by the node identity when no BRC-31 identity is present.
+`auth: "none"` forwards `unknown`. Operator-authorized requests bypass payment.
+
+- **Fixed price.** `price_sats: 0` is free. At a positive price the node
+  can accept BRC-105 on authenticated routes, BRC-121, or a direct payment,
+  according to its payment configuration and readiness.
+- **Per-request price.** Set `pricing: "sidecar"`, `auth: "brc31"`, a positive
+  `max_price_sats` and `price_sats: 0`. An unpaid request is forwarded with
+  an unpaid receipt. The service may answer normally, or return 402 with
+  exactly one `X-Anvil-Sidecar-Price` header. Send canonical decimal digits,
+  with no sign or leading zero, from 1 through `max_price_sats`. Anvil
+  replaces that reply with its own BRC-105 challenge. Retry with the same
+  authenticated identity, method, target, forwarded headers and body, plus
+  the payment. The node forwards the settled retry with the signed receipt.
+
+The client can receive 402 with an available payment challenge, or
+`ERR_PAYMENT_REQUIRED` when the payment fails to match the bound quote or
+cover the price. Standard payment validation, replay and recovery answers
+also apply. A BRC-105 payment whose wallet outcome is uncertain can return
+503 `ERR_PAYMENT_OUTCOME_UNCERTAIN` with `Retry-After`. A concurrent check
+of the same payment returns 409 with that code. Retry the identical payment
+on the identical request to claim its one paid attempt after recovery. A route the
+node cannot settle or offer returns 503 `ERR_SIDECAR_PAYMENT_UNAVAILABLE`.
+An invalid upstream quote, or a 402 on a regular forward, becomes 502
+`ERR_SIDECAR_UNAVAILABLE`. An accepted payment buys one attempt, including
+when the upstream fails. See the [payment reference](../PAYMENTS.md).
+
+An entry that can take payment appears in `/.well-known/x402` with
+`advertise: true`, including on a closed mesh. Discovery lists one
+`/svc/<name>/...` row per method. Dynamic entries list their maximum price
+with `price_varies` and `price_is_maximum` both true. Set `advertise: false`
+to hide the listing while leaving the route available.
+
+## Loopback control listener
+
+Anvil opens a separate IPv4 listener when any entry has an event or scope grant.
+It binds to `127.0.0.1` at the API port plus 1000, if that is a valid port. To
+choose another port, put `{"listen":"127.0.0.1:9080"}` in
+`sidecar-control.json` in the data directory. Use a regular file of at most
+65,536 bytes. Restart to change an active
+listener's address. The listener closes when the last grant is removed.
+
+For a control request send exactly one each of `X-Anvil-Sidecar-Name`,
+`X-Anvil-Sidecar-Timestamp`, `X-Anvil-Sidecar-Request-Id` and
+`X-Anvil-Sidecar-Signature`. Use decimal Unix seconds within 60 seconds of
+the node's clock and a fresh ID of 16–64 hexadecimal characters for each call,
+including a retry. The listener tracks up to 10,000 live IDs per entry across
+events and scoped calls, comparing IDs case-insensitively.
+
+For events, join these fields with LF and no final LF as above, then use the
+same HMAC key convention and `v1=` signature format.
+
+```text
+anvil-sidecar-request/v1
+method
+escaped request path without query
+raw query without the leading ?
+side-car name
+decimal Unix timestamp
+request ID
+lowercase hex SHA-256 of the raw body
+```
+
+For scoped API calls, use `anvil-sidecar-scoped-request/v2` as the first line
+and send the signature with the prefix `v2=`. Include the body digest as
+`X-Anvil-Sidecar-Body-SHA256`. Append one signed line per header in this order
+using the lowercase name, an equals sign and a Go-quoted string
+(`strconv.Quote`). Trim spaces and tabs from each value. Encode missing or
+empty values as `""`. Duplicate values are rejected.
+
+```text
+content-type=""
+last-event-id=""
+x-includes-off-chain-values=""
+x-topics=""
+```
+
+The listener verifies the scoped signature, grant and replay ID before
+buffering the body, then checks the body digest before dispatch. Scoped calls
+are limited to 50 requests per second per entry with a burst of 100, two
+concurrent body reads per entry, 64 MiB of buffered request bodies across the
+node and eight open streams per entry. Body limits depend on the route.
+Requests without a declared length have a further 64 KiB cap.
+
+## Event feed
+
+Use signed `GET /sidecar/v1/events`. Grant families individually in `events`.
+The journal runs only while a family is granted somewhere in the registry.
+Each grant covers the whole family, including private metadata where present.
+
+| Family | Event `data` |
+| --- | --- |
+| `envelope.stored` | `topic`, `hash`, `signer`, `private`. |
+| `message.received` | `recipient`, `message_id`. |
+| `watch.tx` | Watched `address` and the observed or spending `txid`. |
+| `overlay.admitted` | `topic`, `txid`, `outputs` (newly committed indexes, up to 1,000), and `truncated` when capped. |
+| `payment.received` | Registered `route` pattern, `sats`, `txid` for node routes. Side-car payments arrive in the signed forward. |
+| `chain.tip` | Tip `height` and `hash`. |
+| `chain.reorg` | New tip `height`, `hash` and reorg `depth`. |
+
+Each event has `seq`, Unix-second `time`, `family` and `data`. Send
+`after` as the last scanned sequence (exclusive, default 0), `limit` as 1–1,000
+matches (default 100), `wait` as 0–30 seconds (default 0), and optionally
+`families` as a comma-separated list of granted families. Omitting `families`
+selects all grants. Use at most four concurrent reads per entry.
+
+Persist the returned `next` alongside `epoch` after processing a page. The
+node scans at most 10,000 records per read, so `next` can advance even if
+`events` is empty. The `sidecar-events` journal keeps up to 1,000,000 events
+for up to seven days, with a 10,000-event ingest queue. `dropped` counts
+losses observed since daemon start and resets on restart. An increase
+indicates a gap. Reconcile local state after a gap or journal epoch change.
+
+A cursor older than `oldest - 1` or beyond the journal high-water mark gets
+410 `ERR_SIDECAR_CURSOR_EXPIRED` with `oldest` and `epoch`. After reconciling
+state, resume with `after = oldest - 1` to include the first retained event.
+Use the same recovery when a successful page reports a new epoch.
+
+## Scopes
+
+Only the following powers can be granted. Grant each explicitly using the
+`scopes` list. Removing a grant ends affected open streams.
+
+| Scope | Granted routes or operations |
+| --- | --- |
+| `publish` | `POST /data` to publish signed envelopes. |
+| `overlay_submit` | `POST /submit` and `POST /overlay/submit`. |
+| `broadcast` | `POST /broadcast`. |
+| `private_read` | `GET /data`, `/data/subscribe`, `/topics`, `/topics/{topic…}`, `/identity/{pubkey}` and `/stats`. Includes private data where those routes expose it. |
+| `admin_read` | Admin GET routes for node, settings, sites (including scope and DNS), peers, upgrade status, doctor, topics, topic rules, transaction folder, storage status/files/blocklist, OHTTP status and channel metadata. |
+| `admin_write` | Admin writes for site registration, pins and scope limits, peer rosters, declared topics and topic rules, and the transaction folder. A roster edit that would reopen a closed mesh is refused. |
+
+Wallet and channel spending, private keys, restart, upgrade changes, settings
+writes, side-car management, messaging, queue administration, payment recovery,
+key rotation, storage unblock and other storage admin writes are never
+grantable. All routes outside the explicit allowlist remain outside these
+grants.
+
+## Overlay decisions
+
+Bind declared, hosted lookup services with `lookup_services` and declared,
+hosted topics with `admission_topics`. The node sends signed requests under
+`base_path` using the same forwarding signature and an unpaid receipt. Each
+decision call has a 3-second timeout. An entry containing `envelope_topics`
+is rejected on load.
+
+- **Lookup.** The node sends `POST /anvil/lookup` with JSON `service` and the
+  caller's `query`. Return a 2xx with `{"outpoints":[]}` or up to 1,000
+  outpoint strings in the form `<64-hex-txid>.<vout>`. The node checks topic
+  membership, skips unknown outpoints and builds the BEEF answer. The
+  request cap is 64 KiB and the response cap is 256 KiB.
+  If the bound service cannot answer, lookups return 503 with `Retry-After: 3`.
+- **Admission.** The node runs topic rules first. It sends `POST /anvil/admit`
+  with JSON fields `topic`, `txid`, `outputs` (candidate indexes) and
+  `beef` (base64 Atomic BEEF). Return a 2xx with `{"admit":[]}` or the
+  unsigned 32-bit indexes to keep in that array. Anvil intersects the reply
+  with the topic's candidates. Adding a filter applies to new admissions.
+  The BEEF cap is 16 MiB and the response cap is 64 KiB. An oversized
+  decision request gets 422 `topic_tx_beef_too_large` on submit. A missing
+  or failing filter refuses new submissions with `Retry-After: 3` and
+  pauses sync for that topic alone.
+
+Admission calls share a 144 MiB node-wide byte budget for BEEF and the
+decision request built from it. A submit that cannot get budget in time can
+retry. Sync for bound topics materializes at most two GASP pages at a time
+node-wide, subject to the same budget.
+
+## Error codes
+
+| Code | HTTP status | When returned |
+| --- | --- | --- |
+| `ERR_SIDECAR_AUTH` | 401 | Invalid, stale or replayed control signature, absent scoped grant, failed body verification, retired event authorization, or a scoped call attempting a public side-car route. |
+| `ERR_SIDECAR_BAD_PATH` | 400 | Forward target fails the path or signing field checks. |
+| `ERR_SIDECAR_BODY_BUSY` | 429 | Scoped body read slots or the node's scoped body buffer budget are full. |
+| `ERR_SIDECAR_BODY_TOO_LARGE` | 413 | Request exceeds the applicable forward or control body limit. |
+| `ERR_SIDECAR_BUSY` | 503 | All forward slots for the entry are in use. Free fixed-price forwards without payment include `Retry-After: 1`. |
+| `ERR_SIDECAR_CONCURRENCY` | 429 | Four event reads for the entry are already active. |
+| `ERR_SIDECAR_CONTROL_LISTEN` | Log only | The control address is invalid or the listener could not bind. |
+| `ERR_SIDECAR_CURSOR_EXPIRED` | 410 | The cursor is outside retained journal history. |
+| `ERR_SIDECAR_FILTER_UNAVAILABLE` | 503 | The topic's admission decision failed or the admission budget could not be acquired in time. Includes `Retry-After: 3`. |
+| `ERR_SIDECAR_JOURNAL` | 503 or log | The event journal is unavailable for a read. A journal fault can also be logged with this code. |
+| `ERR_SIDECAR_JOURNAL_OPENING` | 503 | The journal is opening. Includes `Retry-After: 1`. |
+| `ERR_SIDECAR_JOURNAL_RESET` | Log only | The journal was reset. |
+| `ERR_SIDECAR_METHOD_NOT_ALLOWED` | 405 | Method absent from the public entry's list or a method other than GET on the event feed. |
+| `ERR_SIDECAR_PAYMENT_UNAVAILABLE` | 503 | The node cannot offer or settle the necessary side-car payment. |
+| `ERR_SIDECAR_QUERY` | 400 | Invalid or repeated event query parameter. |
+| `ERR_SIDECAR_RATE` | 429 | Scoped request rate exceeds the entry's allowance. |
+| `ERR_SIDECAR_REGISTRY` | Diagnostic only | A registry load or decision binding was rejected. |
+| `ERR_SIDECAR_SCOPE` | 403 | No event grant applies or the query asks for a family outside the grant. |
+| `ERR_SIDECAR_SECRETS` | Diagnostic only | The node could not load or reconcile the entry secrets. |
+| `ERR_SIDECAR_STREAM_LIMIT` | 429 | Eight scoped streams for the entry are already open. |
+| `ERR_SIDECAR_TIMEOUT` | 504 | Request buffering or the upstream exchange timed out. |
+| `ERR_SIDECAR_UNAVAILABLE` | 502 or 503 | 502 for an unavailable secret, failed exchange, invalid quote, unexpected upstream 402 or oversized response. 503 for an unhealthy or retired entry, or unavailable BRC-31 support. |
+
+## Security and known limits
+
+Keep both the service and control listener on loopback. The node daemon runs
+unprivileged. Protect the registry and secrets with mode `0600`, and treat a
+scope or event grant as access to local node data. Side-car secrets, node
+private keys, operator credentials, original payment headers and raw upstream
+failure details stay off the public interface. The signed receipt carries
+payment metadata and the transaction ID. The event feed carries the fields
+listed above and omits message and envelope bodies. Control listener HTTP
+errors use the node's client-address log redaction.
+
+At startup the node publishes event subscriptions after starting the standalone
+mesh. A subscriber can miss mesh events received in the first moments after a
+restart. Side-car configuration is file-only in this release.

@@ -1306,6 +1306,13 @@ signing tuple and no payer detail is returned.
   accepted update or with the operator's mark.
 - The node never refunds a fee: a payment buys one attempt at the route.
 
+## Operator side-cars
+
+Configured service endpoints are mounted below `/svc/<name>/`. The registry
+controls their allowed methods, BRC-31 authentication and payment offers.
+The [side-car guide](operator/sidecars.md) defines the signed request and
+receipt, local event and control calls, decision bindings and error codes.
+
 ## Storage host
 
 When `[storage] enabled` is on, the node serves the canonical public storage
@@ -1322,9 +1329,13 @@ continue. The public service entry then has `enabled: false` and
 `draining_reason`, `file_count`, and `last_expiry`. Its optional `allow`
 field reports the storage access mode when it differs from the default `open`.
 
-An authenticated identity outside the configured `storage.allow` policy gets
-`403 ERR_STORAGE_NOT_ALLOWED` on `/upload` and `/renew` before payment or
-reservation. `POST /quote` remains public.
+`storage.allow` uses the same access rules as `relay.allow`, with its own
+`storage.allowed_identities` list of compressed public keys in hex.
+`open` (default) admits any BRC-31 identity, `operator` admits only the
+operator and `listed` admits the operator and the listed identities. An
+authenticated caller outside the policy gets 403 `ERR_STORAGE_NOT_ALLOWED`
+on `/upload` and `/renew` before payment or reservation. `POST /quote`
+remains public.
 
 ### Pricing and payment (v3.9.1+)
 
@@ -1366,12 +1377,23 @@ same transaction and payment identifiers with the same method, path, exact
 body bytes and BRC-31 identity. Direct payments can use either hex or base64.
 BRC-105 JSON can be re-serialized with the same derivation prefix and suffix.
 Keep the same sender, nonce, timestamp and output index for BRC-121.
-If the identity still passes `storage.allow`, the node returns the stored
-success with its original payment receipt, upload link or renewal expiry at
-no extra charge. The reply window is bounded by the original reservation for
-`/upload` and lasts one hour for `/renew`. An unused upload reservation
-survives restart with its original expiry and hash pin. If the stored result
-is absent or expired, normal payment and storage checks apply.
+While storage still accepts writes and the request passes current admission
+and blocklist checks, the node returns the stored success with its original
+payment receipt, upload link or renewal expiry at no extra charge. The reply
+window ends at the original reservation expiry for `/upload` and lasts one
+hour for `/renew`. An unused upload reservation survives restart with its
+original expiry and hash pin. A used reservation stays retired even if its
+reply is replayed. If the stored result is absent or expired, normal payment
+and storage checks apply.
+
+When payment settlement was interrupted before the handler ran, the identical
+payment retry can claim the original attempt once when the node confirms
+settlement. While recovery remains pending, reuse the payment and honor any
+`Retry-After`. BRC-105, BRC-121 and direct payments have their own recovery
+refusals and eligibility rules. An already-used payment without a recoverable
+attempt or retained success receives the normal used-payment refusal. See
+[payment recovery and result replay](PAYMENTS.md#replaying-a-paid-result) and
+[large BRC-105 payments on storage](PAYMENTS.md#large-brc-105-payments-on-storage).
 
 The operator (an operator identity, or the admin token on
 `POST /admin/storage/upload`) is never charged and never challenged; the node
@@ -1385,12 +1407,12 @@ A renewal the node had to finish on its own (the process stopped between the
 wallet's renewal action and the answer; the retry pass completed it) is handed
 to its caller once: the same caller's next `/renew` of that object for the same
 term, within 24 hours, answers with that recovered renewal's previous and new
-expiry and spends nothing. Any other `/renew` of the object (another term,
-another caller, or after the 24 hours) is a real renewal, priced and paid, and
-extends from the current expiry. Payment is taken before the renewal runs and
-is not refunded: a stock client that retries a renewal whose answer was lost
-pays twice and is extended once, and its retry's answer is the lost renewal's
-expiry.
+expiry. Any other `/renew` of the object (another term, another caller, or
+after the 24 hours) is priced as a new renewal and extends from the current
+expiry. This is storage's wallet-action recovery. Payment is taken before
+the renewal handler runs, so a fresh payment can still be charged for a
+request whose handler returns the recovered expiry. Use the original payment
+and request to replay a retained paid result.
 
 A renewal that arrives after a lost wallet result and before the retry pass
 adopts the successor (at most the retry interval, about a minute) is answered

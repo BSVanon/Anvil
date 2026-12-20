@@ -10,6 +10,19 @@ still protects data received through a closed mesh.
 
 ## Configuration
 
+To close a mesh even with an empty member roster, set the following and
+restart the node.
+
+```toml
+[mesh]
+closed = true
+```
+
+The default is `false`. A non-empty `mesh.allowed_peers` also closes the mesh.
+In either case the node admits only configured member and class identities
+after the handshake. New gateway installs set `closed = true`. With that
+setting, removing the final member leaves the mesh closed.
+
 ```toml
 [[mesh.classes]]
 name = "feed"                                        # your label, unique per node

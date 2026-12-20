@@ -168,10 +168,12 @@ version through `?seq=-1`, list its origin in `track_origins`.
 The same answer the route gives for content it cannot find, with nothing to mark it as
 refused:
 
-- the plain form gets `404` with the body `content not found` — the same body a real miss
-  gets, such as an output that holds no inscription;
-- the sequence forms get `404` with the body `origin not tracked by this node` — the answer
-  for an origin this node does not track.
+- A plain content miss, such as an output with no inscription, and a plain
+  request outside the configured scope both get `404 content not found`.
+  The response uses one neutral body for every output index.
+- A sequence request for an untracked or out-of-scope origin gets
+  `404 origin not tracked by this node`. If a sequence resolves to an output
+  whose content is missing, the reply is `404 content not found`.
 
 A request that is not an outpoint at all (not 64 hex characters, or an output number that
 is not a plain decimal) gets `400 invalid txid` for the plain form, `400 invalid origin` for

@@ -315,6 +315,23 @@ cache-directory ownership/mode, the closed-network settings, and whether an
 allowed peer is connected for challenge replication.
 When its local API is unavailable, it reports that failure once and skips only the checks that require the API.
 
+## Check a site's DNS
+
+Run the following for a configured domain on the running gateway.
+
+```sh
+anvil gateway site dns example.com
+anvil gateway site dns example.com --fresh --json
+```
+
+The command uses the operator token to call `GET /admin/sites/{entry}/dns`.
+It reports the gateway resolver's A and AAAA answers and the TXT records at
+`_ordfs.example.com`. Compare those addresses with the node's reported IPs
+using `includes_self`, which means at least one answer matches. The node
+caches the report for 60 seconds. `--fresh` requests a new lookup, limited
+to one fresh check per domain every 10 seconds. `--json` prints the API
+response. See the [admin API](admin-api.md#site-dns).
+
 ## Mesh peer exchange
 
 New gateway installs write `[mesh] closed = true` so the mesh only admits
@@ -324,6 +341,11 @@ keep their saved settings.
 
 `mesh.closed` governs mesh admission only. Overlay federation follows
 `node.public_url` and `overlay.named_peers`.
+
+The gateway peer CLI and admin peer routes use the same saved roster for
+mesh seeds, allowed identities, named overlay peers and header fallback
+peers. The roster shows configured values, and changes take effect on
+restart.
 
 The preferred gateway-to-gateway address is `wss://<api_host>/mesh`. Run
 `anvil gateway info` for the exact `anvil gateway peer add` command; it prints

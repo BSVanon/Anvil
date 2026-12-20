@@ -83,16 +83,19 @@ operation; it is not a request syntax.
 | `DELETE /admin/brc105/recovery/{id}` | — | 200: `id`, `deleted` | 400 `ERR_BRC105_RECOVERY_ID`, 404 `ERR_BRC105_RECOVERY_UNKNOWN` or `ERR_BRC105_DISABLED`, 409 `ERR_BRC105_RECOVERY_LIVE`, 500 `ERR_BRC105_RECOVERY_DELETE` | `anvil brc105 recovery delete ID` |
 | `POST /admin/storage/pull` | `{"sourceURL":"https://...","sha256":"hex","retentionPeriod":minutes}`; 4 KiB | 200: `status`, `objectID`, `uhrpUrl`, `size` | 400, 403 `ERR_HASH_BLOCKED`, 404, 500, 502, 503, 507 | `anvil storage pull URL --sha256 HASH --retention MINUTES` |
 
-The site DNS route looks up a configured domain using the node's resolver.
+### Site DNS
+
+`GET /admin/sites/{entry}/dns` looks up a configured domain using the node's resolver.
 `a` and `aaaa` list the domain's addresses, and `txt` lists TXT records at
 `_ordfs.<domain>`. `self_ips` combines `gateway.api_ips` with the host's
 global-unicast, non-private interface addresses. `includes_self` is true when
 any returned address matches a node IP. `checked_at` is the check time in
 RFC 3339 UTC. The in-memory cache lasts 60 seconds per domain. Use `?fresh=1`
 or CLI `--fresh` to bypass it once per domain per 10 seconds. A cache hit,
-including a rate-limited refresh, reports `cached: true`. Both forms of the
-route use the `admin_read` side-car scope. The CLI contacts the running node,
-and `--json` prints the response body.
+including a rate-limited refresh, reports `cached: true`. The route is
+operator-only on the public API. A local side-car can call it with the
+`admin_read` grant. The CLI contacts the running node using the operator
+token, and `--json` prints the response body.
 
 DNS outcomes use HTTP 200. The `error` field is empty on success or contains
 `nxdomain` (the resolver reported a missing name or record), `timeout`,

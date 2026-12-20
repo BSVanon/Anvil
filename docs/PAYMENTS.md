@@ -55,6 +55,25 @@ existing payment checks apply to other routes and when no matching result
 is available. Failed service attempts remain subject to the existing
 no-refund policy.
 
+If settlement was interrupted before the paid handler ran, retry the original
+payment and request. Keep the same identity, method, path and payload. An
+eligible recovery record permits one handler attempt once settlement is
+confirmed. While the outcome remains pending, follow the scheme's retry
+response and keep the same payment.
+
+- BRC-105 uses the same transaction and derivation prefix and suffix. A
+  recovery retry can proceed after the wallet accepts the kept payment.
+- BRC-121 uses the original payment headers within their timestamp window.
+  A 503 `PAYMENT_KEPT` calls for the same retry. A background sweep can
+  later record an unclaimed payment without running its original request.
+- Direct payments use the same transaction and the saved request binding.
+  A 503 `ERR_PAYMENT_SUBMIT_UNCERTAIN` calls for the same retry. Recovery
+  checks that the network accepted the original transaction.
+
+A completed storage request with a retained result returns that result.
+An already-used payment with no recoverable attempt or retained result
+gets the payment method's ordinary used-payment refusal.
+
 ## Paying a request
 
 A production node offers two payment paths for a priced request:
@@ -459,13 +478,42 @@ wallet-backed path is off, `ERR_MALFORMED_PAYMENT` for an invalid JSON payment,
 `ERR_INVALID_DERIVATION_PREFIX` for an unknown, expired, busy, or used prefix,
 and `ERR_PAYMENT_FAILED` when the Atomic BEEF or wallet acceptance fails.
 `ERR_PAYMENT_OUTCOME_UNCERTAIN` means the transaction is already being
-checked. `ERR_PAYMENT_REPLAY_UNAVAILABLE` means durable transaction replay
-admission is unavailable. `ERR_PAYMENT_RECORDING` means either that the claim
+checked (409) or wallet insertion or recording still needs recovery (503).
+`ERR_PAYMENT_REPLAYED` is 409 when the BRC-105 gate recognizes an already
+accepted transaction. `ERR_PAYMENT_REPLAY_UNAVAILABLE` means durable
+transaction replay admission is unavailable. `ERR_PAYMENT_RECORDING` means either that the claim
 could not be durably recorded before the wallet call (the wallet was not called
 and nothing was taken), or that the wallet refused the payment and its claim
 release could not yet be durably written (retry later). It never means that the
 wallet accepted. The relay additionally uses `ERR_RELAY_PAYMENT_UNAVAILABLE`
 when its configured price and the payment gate cannot be made consistent.
+
+## Large BRC-105 payments on storage
+
+Only `POST /upload` and `POST /renew` accept [BRC-118 multipart payments](https://github.com/bitcoin-sv/BRCs/blob/master/payments/0118.md).
+Their BRC-105 402 challenges include the CORS-exposed response header
+`X-BSV-Payment-Transports: header, multipart`. Other routes keep header-only
+payment. The existing `X-BSV-Payment` header transport keeps its 256 KiB cap.
+
+When payment JSON exceeds 8 KiB and multipart is advertised, send the
+authenticated retry as `multipart/form-data`. Put the `x-bsv-payment` part
+first with `Content-Type: application/json`, then put the original request
+body in the `body` part with its own `Content-Type`. In each part send
+`Content-Disposition` followed by `Content-Type`, using exactly that
+capitalization, with CRLF line endings and the standard multipart delimiters.
+The reference clients and ordinary browser and Go `mime/multipart` framing
+use this header form. The authentication signature covers the whole wrapped
+request, including the outer Content-Type and wire body. The server restores
+the original body and its content type for storage processing. The original
+route's payload limit still applies. TypeScript `@bsv/sdk` 4.1.1
+`AuthFetch` selects multipart automatically for eligible large payments.
+
+| Case | Answer |
+| --- | --- |
+| Malformed payment form, or a payment form accompanied by an `X-BSV-Payment` header | 400 `ERR_MALFORMED_PAYMENT` |
+| Payment part exceeds 4,194,304 bytes | 431 `ERR_MALFORMED_PAYMENT` |
+| Whole multipart body exceeds 7,340,032 bytes, or the unwrapped body exceeds the route limit | 413 |
+| Server is busy admitting request bodies | 503 with `Retry-After` |
 
 ## What a payment or app token unlocks
 

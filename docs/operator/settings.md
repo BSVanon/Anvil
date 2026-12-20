@@ -202,6 +202,21 @@ continue to public mesh destinations.
 
 If `anvil topic prune` is interrupted, run it again before adding the topic back.
 
+## v3.10.0 keys
+
+This release adds three TOML keys. Each applies on restart.
+
+- [`mesh.closed`](mesh-classes.md#configuration) defaults to `false` and can
+  close a mesh before it has any members. A non-empty `mesh.allowed_peers`
+  continues to imply closure. A new gateway install sets `mesh.closed = true`.
+- [`storage.allow`](storage.md#who-may-store) defaults to `"open"`. The
+  `"operator"` and `"listed"` modes use the same admission rules as the relay.
+- [`storage.allowed_identities`](storage.md#who-may-store) defaults to an empty
+  list and holds the compressed public keys admitted in `"listed"` mode.
+
+Side-car configuration lives in JSON files in the data directory.
+See the [side-car registry](sidecars.md#configure-the-registry).
+
 ## v3.9.1 backup-home keys
 
 | Key | Default | Applies | Notes |
