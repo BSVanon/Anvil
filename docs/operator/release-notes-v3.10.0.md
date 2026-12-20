@@ -57,3 +57,9 @@ restart. Side-car registry edits take effect by live reload.
   A subscriber can miss mesh events received in the first moments after a restart.
 - Configure side-cars by editing the registry file in the data directory.
   This release has no side-car admin API or CLI.
+- A large storage payment must fit the node's transaction-structure limits
+  (up to 10,000 transactions; an unconfirmed chain of roughly 7,000 or
+  fewer). A wallet sends the payment before the node can check it.
+- A side-car entry with `advertise: true` (the default) that can take payment
+  appears in this node's x402 discovery whatever the mesh mode. Set
+  `advertise: false` to keep it out.

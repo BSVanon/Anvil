@@ -514,6 +514,22 @@ route's payload limit still applies. TypeScript `@bsv/sdk` 4.1.1
 | Payment part exceeds 4,194,304 bytes | 431 `ERR_MALFORMED_PAYMENT` |
 | Whole multipart body exceeds 7,340,032 bytes, or the unwrapped body exceeds the route limit | 413 |
 | Server is busy admitting request bodies | 503 with `Retry-After` |
+| Server is busy with sessions waiting for certificates | 503 `ERR_AUTH_CAPACITY` with `Retry-After` |
+| Request body read timed out | 408 |
+| The node cannot record a payment right now: its payment recovery store is full, or its disk is near the storage free-space floor. No payment is quoted | 503 `ERR_PAYMENT_RECORDING` with `Retry-After` |
+
+The node quotes a storage payment only when it can record one, because a
+client such as `@bsv/sdk` 4.1.1 `AuthFetch` sends the payment transaction to
+the network before it sends the paid request. Limits that apply after that
+point:
+
+- The payment's Atomic BEEF must fit the node's transaction-structure limits,
+  shared with `/submit` and `/broadcast`: at most 10,000 transactions, and
+  an unconfirmed chain of roughly 7,000 transactions or fewer. Wallets with
+  ordinary unconfirmed chains are far inside these limits.
+- If the node becomes busy between the quote and the paid request, it answers
+  503 with `Retry-After`. Retry the identical request with the same payment
+  before the quote expires.
 
 ## What a payment or app token unlocks
 

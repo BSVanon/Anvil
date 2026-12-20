@@ -139,6 +139,16 @@ with a payment header gets 400 `ERR_MALFORMED_PAYMENT`. An oversized payment
 part gets 431 with the same code. An oversized body gets 413. A busy node
 returns 503 with `Retry-After`.
 
+Before quoting a storage payment, the node checks that it can record one more
+payment: a free slot in its payment recovery store, and room for one full
+recovery record above the storage free-space floor. Otherwise it answers 503
+`ERR_PAYMENT_RECORDING` with `Retry-After` and quotes nothing. A paid request
+that is interrupted before its answer keeps a recovery record so its
+identical retry can be served. A large payment's record can reach about
+4 MiB, the store holds at most 256 records, and an unserved record is
+retired 15 minutes after its payment is recorded. Allow for about 1.3 GiB of
+recovery records on a node that takes large payments.
+
 See [BRC-118 framing and responses](../PAYMENTS.md#large-brc-105-payments-on-storage).
 
 ## Daily work
