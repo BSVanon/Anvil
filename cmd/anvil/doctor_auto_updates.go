@@ -1,11 +1,13 @@
 package main
 
 import (
+	"context"
 	"os"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/doctor"
 	"github.com/BSVanon/Anvil/internal/updatepolicy"
 )
 
@@ -61,6 +63,59 @@ func doctorAutomaticUpdateRemediation(deps autoUpdateDeps) []doctorAutoCheck {
 		checks = append(checks, doctorAutoCheck{Name: "automatic-update remediation", Message: "unit migration failed"})
 	}
 	return checks
+}
+
+func readDoctorUpdateObservation() *updatepolicy.Observed {
+	deps := autoUpdateDepsProvider()
+	observed, reason, _ := deps.scope.ReadObserved(deps.paths.observedPath)
+	if reason != "" {
+		return nil
+	}
+	return &observed
+}
+
+func doctorUpgradePolicyCurrent(ctx context.Context, observed updatepolicy.Effective) bool {
+	deps := autoUpdateDepsProvider()
+	judgments, err := inspectNodeUnits(deps, false)
+	candidates, reasons := policiesFromJudgments(deps, judgments, err)
+	for _, reason := range reasons {
+		if reason == updatepolicy.ReasonUnsafe {
+			return false
+		}
+	}
+	current, ok := effectiveAutomaticPolicy(candidates)
+	return ok && current.Desired.Enabled && current.Target.Service == observed.SourceService &&
+		current.Desired.Generation == observed.Generation && current.Desired.DelaySeconds == observed.DelaySeconds &&
+		automaticSchedulerActive(ctx, deps) && !doctorUpgradeInstallBlocked(deps)
+}
+
+func doctorUpgradeInstallBlocked(deps autoUpdateDeps) bool {
+	state, err := readAutoUpdateState(deps.paths.statePath, deps.scope)
+	return err != nil || state.Installing != nil
+}
+
+func writeDoctorLatestRelease(running, latest string, observed *updatepolicy.Observed, now time.Time) {
+	probeFailed := latest == ""
+	latest = doctor.UpgradeRelease(latest, observed, now, running)
+	if latest == "" || (probeFailed && observed != nil && observed.Result == "skipped") {
+		warn("could not check GitHub for latest release")
+	}
+	switch {
+	case latest == "":
+		return
+	case versionNewerOrEqual(running, strings.TrimPrefix(latest, "v")):
+		pass("up to date (latest release: %s)", latest)
+	default:
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		automatic, eligibleAt := doctor.ScheduledUpgrade(ctx, observed, now, running, latest, doctorUpgradePolicyCurrent)
+		advice := doctor.UpgradeAdvice(automatic, eligibleAt)
+		if automatic {
+			pass("update available: %s → %s", latest, advice)
+		} else {
+			warn("update available: %s → %s", latest, advice)
+		}
+	}
 }
 
 func doctorAutomaticUpdateReport(deps autoUpdateDeps) []doctorAutoCheck {

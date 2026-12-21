@@ -246,6 +246,11 @@ func execSystemctl(args ...string) ([]byte, error) {
 	return exec.CommandContext(ctx, "systemctl", args...).CombinedOutput()
 }
 
+func readAutomaticTimerState(ctx context.Context) (string, error) {
+	out, err := exec.CommandContext(ctx, "systemctl", "is-active", autoTimerName).CombinedOutput()
+	return string(out), err
+}
+
 func step(msg string) { fmt.Printf("\n[→] %s\n", msg) }
 func ok(msg string)   { fmt.Printf("  ✓ %s\n", msg) }
 func fatal(msg string) {

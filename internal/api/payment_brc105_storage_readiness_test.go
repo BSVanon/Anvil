@@ -3,7 +3,9 @@ package api
 import (
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"os"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -37,6 +39,7 @@ func requireStorageRecordingRefusal(t *testing.T, client *authhttp.AuthFetch, wi
 	require.Equal(t, http.StatusServiceUnavailable, result.status, "%s: %s", path, result.body)
 	require.Contains(t, result.body, "ERR_PAYMENT_RECORDING")
 	require.Equal(t, "1", wire.refusal.Get("Retry-After"))
+	require.Contains(t, strings.Split(wire.refusal.Get("Access-Control-Expose-Headers"), ", "), "Retry-After")
 	require.Empty(t, wire.refusal.Get(headerBRC105Prefix))
 	require.Empty(t, wire.refusal.Get(headerBRC105Transports))
 }
@@ -44,6 +47,16 @@ func requireStorageRecordingRefusal(t *testing.T, client *authhttp.AuthFetch, wi
 func TestStorageBRC105OfferRequiresRecoveryCapacity(t *testing.T) {
 	f := newPaidStorageFixtureWithConfig(t, paidStorageRate, func(c *ServerConfig) {
 		c.EndpointPrices["/status"] = 10
+	})
+	t.Run("upload preflight", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodOptions, "/upload", nil)
+		req.Header.Set("Origin", "https://app.example")
+		req.Header.Set("Access-Control-Request-Method", http.MethodPost)
+		req.Header.Set("Access-Control-Request-Headers", "content-type, x-bsv-payment")
+		w := httptest.NewRecorder()
+		f.srv.Handler().ServeHTTP(w, req)
+		require.Equal(t, http.StatusNoContent, w.Code)
+		require.Contains(t, strings.Split(w.Header().Get("Access-Control-Expose-Headers"), ", "), "Retry-After")
 	})
 	brc105 := f.srv.paymentGate.brc105
 	var recoveryFree atomic.Int64
@@ -115,6 +128,48 @@ func TestStorageBRC105OfferRequiresRecoveryCapacity(t *testing.T) {
 		}
 		require.EqualValues(t, reserved, f.store.Status().Reserved)
 	})
+}
+
+func TestOrdinaryRouteExposesRetryAfter(t *testing.T) {
+	srv := testServerWithConfig(t, func(*ServerConfig) {})
+	t.Cleanup(srv.Close)
+	req := httptest.NewRequest(http.MethodGet, "/status", nil)
+	req.Header.Set("Origin", "https://app.example")
+	w := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(w, req)
+	require.Equal(t, http.StatusOK, w.Code)
+	require.Contains(t, strings.Split(w.Header().Get("Access-Control-Expose-Headers"), ", "), "Retry-After")
+}
+
+func TestStorageAndFeedRateLimitsExposeRetryAfter(t *testing.T) {
+	for _, route := range []struct {
+		method, path string
+	}{
+		{http.MethodGet, "/cdn/object"},
+		{http.MethodPut, "/put"},
+		{http.MethodGet, "/f/feed"},
+	} {
+		t.Run(route.path, func(t *testing.T) {
+			srv := testServerWithConfig(t, func(cfg *ServerConfig) {
+				cfg.MessageboxRateLimit = 1
+				cfg.MessageboxRateBurst = 1
+			})
+			t.Cleanup(srv.Close)
+			request := func() *httptest.ResponseRecorder {
+				req := httptest.NewRequest(route.method, route.path, nil)
+				req.Header.Set("Origin", "https://app.example")
+				w := httptest.NewRecorder()
+				srv.Handler().ServeHTTP(w, req)
+				return w
+			}
+			require.NotEqual(t, http.StatusTooManyRequests, request().Code)
+			w := request()
+			require.Equal(t, http.StatusTooManyRequests, w.Code)
+			require.Equal(t, "*", w.Header().Get("Access-Control-Allow-Origin"))
+			require.Equal(t, "1", w.Header().Get("Retry-After"))
+			require.Contains(t, strings.Split(w.Header().Get("Access-Control-Expose-Headers"), ", "), "Retry-After")
+		})
+	}
 }
 
 func TestStorageBRC105OfferRequiresWritableRecoveryDirectory(t *testing.T) {

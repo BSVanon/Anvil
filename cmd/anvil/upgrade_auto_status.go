@@ -144,6 +144,15 @@ func printAutomaticUpdateStatus(status updatepolicy.Status, asJSON bool) {
 		if status.Observed.DiscoveryIncomplete {
 			fmt.Printf("Discovery scan: incomplete (%s)\n", status.Observed.DiscoveryBound)
 		}
+		if status.Observed.Result != "" {
+			fmt.Printf("Result: %s\n", status.Observed.Result)
+		}
+		if status.Observed.EligibleAt != "" {
+			fmt.Printf("Eligible at: %s\n", status.Observed.EligibleAt)
+		}
+		if status.Observed.Message != "" {
+			fmt.Printf("Message: %s\n", status.Observed.Message)
+		}
 	}
 }
 

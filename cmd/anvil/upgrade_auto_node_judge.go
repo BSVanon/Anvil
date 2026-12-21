@@ -55,6 +55,10 @@ type nodeJudgment struct {
 // judgeNodeUnits judges every node unit in the managed directory and records
 // each judgment in that node's data directory for the node's own API.
 func judgeNodeUnits(deps autoUpdateDeps) ([]nodeJudgment, error) {
+	return inspectNodeUnits(deps, true)
+}
+
+func inspectNodeUnits(deps autoUpdateDeps, record bool) ([]nodeJudgment, error) {
 	entries, err := os.ReadDir(deps.paths.systemdDir)
 	if err != nil {
 		return nil, err
@@ -81,12 +85,16 @@ func judgeNodeUnits(deps autoUpdateDeps) ([]nodeJudgment, error) {
 			}
 			judgment := judgeNodeUnit(deps, service, info)
 			judgment.Reason = incomplete.property
-			recordNodeJudgment(deps, judgment)
+			if record {
+				recordNodeJudgment(deps, judgment)
+			}
 			judgments = append(judgments, judgment)
 			continue
 		}
 		judgment := judgeNodeUnit(deps, service, info)
-		recordNodeJudgment(deps, judgment)
+		if record {
+			recordNodeJudgment(deps, judgment)
+		}
 		judgments = append(judgments, judgment)
 	}
 	sort.Slice(judgments, func(i, j int) bool { return judgments[i].Service < judgments[j].Service })

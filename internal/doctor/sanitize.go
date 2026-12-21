@@ -129,6 +129,12 @@ func sanitizeResult(input Result, secretVariants []secretVariant) (Result, bool)
 	if def.ID == "gateway.allowed_peers" && input.Status == StatusOK && fields["count"] == 0 {
 		summary = "closed mesh, no member peers yet"
 	}
+	if def.ID == "version.latest_release" {
+		if automatic, _ := fields["automatic"].(bool); automatic {
+			eligibleAt, _ := fields["eligible_at"].(string)
+			summary = UpgradeAdvice(true, eligibleAt)
+		}
+	}
 	return Result{
 		Section: def.Section, ID: def.ID, Status: input.Status, Code: code,
 		Summary: summary, Fields: fields,

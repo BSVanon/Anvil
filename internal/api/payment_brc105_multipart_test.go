@@ -101,6 +101,7 @@ func TestBRC105MultipartStorageReplayRecoveryAndRenewal(t *testing.T) {
 	payment, offer := stagedMultipartPayment(t, customer, f.client.Transport, "/upload", upload)
 	require.Equal(t, "header, multipart", offer.Get(headerBRC105Transports))
 	require.Contains(t, offer.Get("Access-Control-Expose-Headers"), headerBRC105Transports)
+	require.Equal(t, corsPaidExposedHeaders+", "+headerBRC105Transports, offer.Get("Access-Control-Expose-Headers"))
 	// Keep the same payment but exceed the auth layer's original body cap.
 	largePayment := strings.TrimSuffix(payment, "}") + `,"padding":"` + strings.Repeat("x", int(maxBRC31DefaultBody)) + `"}`
 	first, err := sendStorageMultipart(t, f, customer, "/upload", largePayment, upload)

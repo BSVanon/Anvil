@@ -11,10 +11,10 @@ import (
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/config"
+	"github.com/BSVanon/Anvil/internal/updatepolicy"
 )
 
-// Inputs contains only daemon-safe facts and injected bounded probes. Its zero
-// value produces a complete manifest of skipped/root-only results.
+// Inputs contains daemon-safe facts and bounded probes. Its zero value produces skipped and root-only results.
 type Inputs struct {
 	Now                 func() time.Time
 	Configured          bool
@@ -68,6 +68,8 @@ type Inputs struct {
 	CertificateCache    *CertificateCache
 	Probe               ProbeFunc
 	LatestRelease       LatestReleaseFunc
+	UpgradeObservation  func() *updatepolicy.Observed
+	UpgradePolicyMatch  func(context.Context, updatepolicy.Effective) bool
 	ExternalCache       *ExternalCache
 	ARCEnabled          bool
 	ARCPolicyURL        string
@@ -80,8 +82,7 @@ type Inputs struct {
 	KnownSecrets        []string
 }
 
-// Collect iterates the shared manifest, replaces entries for checks it can
-// evaluate, sanitizes every outcome, and returns deterministic ordering.
+// Collect evaluates the shared manifest and returns sanitized results in order.
 func Collect(ctx context.Context, inputs Inputs) Report {
 	now := time.Now().UTC()
 	if inputs.Now != nil {
@@ -145,7 +146,6 @@ func Collect(ctx context.Context, inputs Inputs) Report {
 	for _, result := range inputs.RootObservation {
 		addObservation(result, true)
 	}
-
 	results := make([]Result, 0, len(manifest)+len(inputs.SiteHosts)*2)
 	variants := secretVariants(inputs.KnownSecrets)
 	for _, def := range manifest {

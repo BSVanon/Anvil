@@ -21,7 +21,7 @@
         "*"
       ],
       "Access-Control-Expose-Headers": [
-        "X-Overlay-Gasp-Enabled, X-Overlay-Gasp-Initial-Sync-Done, X-Overlay-Gasp-Last-Sync-Unix, X-Overlay-Gasp-Interval-Secs, X-Overlay-Truncated, X-Overlay-Cursor, X-Overlay-Omitted, X-BEEF-Source, X-BEEF-Subject-Proven, x-bsv-sats, x-bsv-server, x-bsv-channel-accept, x-bsv-channel-terms, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-balance, x-bsv-channel-error, X-BSV-Payment-Version, X-BSV-Payment-Satoshis-Required, X-BSV-Payment-Derivation-Prefix, X-BSV-Payment-Satoshis-Paid, X-BSV-Auth-Version, X-BSV-Auth-Message-Type, X-BSV-Auth-Identity-Key, X-BSV-Auth-Nonce, X-BSV-Auth-Your-Nonce, X-BSV-Auth-Signature, X-BSV-Auth-Request-ID, X-BSV-Auth-Requested-Certificates"
+        "X-Overlay-Gasp-Enabled, X-Overlay-Gasp-Initial-Sync-Done, X-Overlay-Gasp-Last-Sync-Unix, X-Overlay-Gasp-Interval-Secs, X-Overlay-Truncated, X-Overlay-Cursor, X-Overlay-Omitted, X-BEEF-Source, X-BEEF-Subject-Proven, x-bsv-sats, x-bsv-server, x-bsv-channel-accept, x-bsv-channel-terms, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-balance, x-bsv-channel-error, Retry-After, X-BSV-Payment-Version, X-BSV-Payment-Satoshis-Required, X-BSV-Payment-Derivation-Prefix, X-BSV-Payment-Satoshis-Paid, X-BSV-Auth-Version, X-BSV-Auth-Message-Type, X-BSV-Auth-Identity-Key, X-BSV-Auth-Nonce, X-BSV-Auth-Your-Nonce, X-BSV-Auth-Signature, X-BSV-Auth-Request-ID, X-BSV-Auth-Requested-Certificates"
       ],
       "Content-Length": [
         "18"
@@ -42,7 +42,7 @@
         "*"
       ],
       "Access-Control-Expose-Headers": [
-        "X-Overlay-Gasp-Enabled, X-Overlay-Gasp-Initial-Sync-Done, X-Overlay-Gasp-Last-Sync-Unix, X-Overlay-Gasp-Interval-Secs, X-Overlay-Truncated, X-Overlay-Cursor, X-Overlay-Omitted, X-BEEF-Source, X-BEEF-Subject-Proven, x-bsv-sats, x-bsv-server, x-bsv-channel-accept, x-bsv-channel-terms, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-balance, x-bsv-channel-error"
+        "X-Overlay-Gasp-Enabled, X-Overlay-Gasp-Initial-Sync-Done, X-Overlay-Gasp-Last-Sync-Unix, X-Overlay-Gasp-Interval-Secs, X-Overlay-Truncated, X-Overlay-Cursor, X-Overlay-Omitted, X-BEEF-Source, X-BEEF-Subject-Proven, x-bsv-sats, x-bsv-server, x-bsv-channel-accept, x-bsv-channel-terms, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-balance, x-bsv-channel-error, Retry-After"
       ],
       "Content-Length": [
         "158"
@@ -69,7 +69,7 @@
         "*"
       ],
       "Access-Control-Expose-Headers": [
-        "X-Overlay-Gasp-Enabled, X-Overlay-Gasp-Initial-Sync-Done, X-Overlay-Gasp-Last-Sync-Unix, X-Overlay-Gasp-Interval-Secs, X-Overlay-Truncated, X-Overlay-Cursor, X-Overlay-Omitted, X-BEEF-Source, X-BEEF-Subject-Proven, x-bsv-sats, x-bsv-server, x-bsv-channel-accept, x-bsv-channel-terms, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-balance, x-bsv-channel-error"
+        "X-Overlay-Gasp-Enabled, X-Overlay-Gasp-Initial-Sync-Done, X-Overlay-Gasp-Last-Sync-Unix, X-Overlay-Gasp-Interval-Secs, X-Overlay-Truncated, X-Overlay-Cursor, X-Overlay-Omitted, X-BEEF-Source, X-BEEF-Subject-Proven, x-bsv-sats, x-bsv-server, x-bsv-channel-accept, x-bsv-channel-terms, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-balance, x-bsv-channel-error, Retry-After"
       ],
       "Cache-Control": [
         "private, no-store"
@@ -103,7 +103,7 @@
         "*"
       ],
       "Access-Control-Expose-Headers": [
-        "X-Overlay-Gasp-Enabled, X-Overlay-Gasp-Initial-Sync-Done, X-Overlay-Gasp-Last-Sync-Unix, X-Overlay-Gasp-Interval-Secs, X-Overlay-Truncated, X-Overlay-Cursor, X-Overlay-Omitted, X-BEEF-Source, X-BEEF-Subject-Proven, x-bsv-sats, x-bsv-server, x-bsv-channel-accept, x-bsv-channel-terms, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-balance, x-bsv-channel-error"
+        "X-Overlay-Gasp-Enabled, X-Overlay-Gasp-Initial-Sync-Done, X-Overlay-Gasp-Last-Sync-Unix, X-Overlay-Gasp-Interval-Secs, X-Overlay-Truncated, X-Overlay-Cursor, X-Overlay-Omitted, X-BEEF-Source, X-BEEF-Subject-Proven, x-bsv-sats, x-bsv-server, x-bsv-channel-accept, x-bsv-channel-terms, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-balance, x-bsv-channel-error, Retry-After"
       ],
       "Content-Length": [
         "32"
@@ -127,7 +127,7 @@
         "*"
       ],
       "Access-Control-Expose-Headers": [
-        "X-Overlay-Gasp-Enabled, X-Overlay-Gasp-Initial-Sync-Done, X-Overlay-Gasp-Last-Sync-Unix, X-Overlay-Gasp-Interval-Secs, X-Overlay-Truncated, X-Overlay-Cursor, X-Overlay-Omitted, X-BEEF-Source, X-BEEF-Subject-Proven, x-bsv-sats, x-bsv-server, x-bsv-channel-accept, x-bsv-channel-terms, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-balance, x-bsv-channel-error"
+        "X-Overlay-Gasp-Enabled, X-Overlay-Gasp-Initial-Sync-Done, X-Overlay-Gasp-Last-Sync-Unix, X-Overlay-Gasp-Interval-Secs, X-Overlay-Truncated, X-Overlay-Cursor, X-Overlay-Omitted, X-BEEF-Source, X-BEEF-Subject-Proven, x-bsv-sats, x-bsv-server, x-bsv-channel-accept, x-bsv-channel-terms, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-balance, x-bsv-channel-error, Retry-After"
       ],
       "Content-Length": [
         "114"

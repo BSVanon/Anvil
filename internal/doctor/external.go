@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/netguard"
+	"github.com/BSVanon/Anvil/internal/updatepolicy"
 	"golang.org/x/sync/singleflight"
 )
 
@@ -75,14 +76,32 @@ func collectExternal(ctx context.Context, inputs Inputs, now time.Time) []Result
 		latest, ok := inputs.ExternalCache.get(ctx, "latest_release", 5*time.Minute, now, func(callCtx context.Context) (string, error) {
 			return inputs.LatestRelease(callCtx)
 		})
+		if !ok {
+			latest = ""
+		}
+		var observed *updatepolicy.Observed
+		if inputs.UpgradeObservation != nil {
+			observed = inputs.UpgradeObservation()
+		}
+		latest = UpgradeRelease(latest, observed, now, inputs.Version)
 		status, summary := StatusWarn, "latest release is unavailable"
 		fields := map[string]any{}
-		if ok {
+		if ok || latest != "" {
 			latest = strings.TrimPrefix(latest, "v")
 			fields["version"] = latest
 			status, summary = StatusOK, "running release is current"
 			if versionNewer(latest, inputs.Version) {
 				status, summary = StatusWarn, "a newer release is available"
+				automatic, eligibleAt := ScheduledUpgrade(ctx, observed, now, inputs.Version, latest, inputs.UpgradePolicyMatch)
+				fields["automatic"] = automatic
+				if automatic {
+					status = StatusOK
+				} else {
+					fields["advice"] = UpgradeAdvice(false, "")
+				}
+				if eligibleAt != "" {
+					fields["eligible_at"] = eligibleAt
+				}
 			}
 		}
 		results = append(results, Result{ID: "version.latest_release", Status: status, Summary: summary, Fields: fields})

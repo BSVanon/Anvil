@@ -13,8 +13,13 @@ func messageboxRateLimit(rl *RateLimiter, next http.Handler) http.Handler {
 			return
 		}
 		if !rl.allowRequestN(r, 1) {
-			w.Header().Set("Retry-After", "1")
-			w.Header().Set("Content-Type", "application/json")
+			header := w.Header()
+			header.Set("Access-Control-Allow-Origin", "*")
+			if header.Get("Access-Control-Expose-Headers") == "" {
+				header.Set("Access-Control-Expose-Headers", corsExposedHeaders)
+			}
+			header.Set("Retry-After", "1")
+			header.Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusTooManyRequests)
 			_, _ = w.Write([]byte(messageboxRateLimitBody))
 			return

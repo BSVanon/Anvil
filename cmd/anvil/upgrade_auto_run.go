@@ -60,6 +60,7 @@ type autoUpdateDeps struct {
 	upgrade          func(releaseTarget, bool, func() error, func(func() error) error, func(string)) (upgradeApplyResult, error)
 	lock             func(string) (func(), bool, error)
 	systemctl        func(...string) (string, error)
+	timerState       func(context.Context) (string, error)
 	unitInfo         func(string) (effectiveUnit, error)
 	lookupUser       func(string) (int, int, error)
 	hasKeys          func() error
@@ -131,6 +132,7 @@ func productionAutoUpdateDeps() autoUpdateDeps {
 			out, err := execSystemctl(args...)
 			return strings.TrimSpace(string(out)), err
 		},
+		timerState: readAutomaticTimerState,
 		unitInfo: func(unit string) (effectiveUnit, error) {
 			return queryEffectiveUnit(unit, runSystemdShow)
 		},
@@ -173,7 +175,7 @@ func resolveLatestAutoReleaseAt(apiURL, downloadBase, binary string, client *htt
 	}, nil
 }
 
-func runAutomaticUpdate(delay time.Duration, deps autoUpdateDeps) autoRunResult {
+func runAutomaticUpdate(delay time.Duration, deps autoUpdateDeps) (observation autoRunResult) {
 	unlock, acquired, err := deps.lock(deps.paths.lockPath)
 	if err != nil {
 		return autoRunResult{Result: "failed", Message: "take upgrade lock: " + err.Error()}
@@ -277,11 +279,16 @@ func runAutomaticUpdate(delay time.Duration, deps autoUpdateDeps) autoRunResult 
 		publishedAt = firstSeen
 	}
 	eligibleAt := publishedAt.Add(delay).UTC()
-	if decisionAt.Before(eligibleAt) {
-		return finishAutoRun(&state, autoRunResult{Result: "waiting", Release: tag, EligibleAt: &eligibleAt, Message: "release delay has not elapsed"}, deps.now().UTC(), deps, false)
-	}
+	defer func() {
+		if observation.Release == tag {
+			observation.EligibleAt = &eligibleAt
+		}
+	}()
 	if skipped, found := isSkipped(state, tag); found {
 		return finishAutoRun(&state, autoRunResult{Result: "skipped", Release: tag, Message: skipped.Reason}, deps.now().UTC(), deps, false)
+	}
+	if decisionAt.Before(eligibleAt) {
+		return finishAutoRun(&state, autoRunResult{Result: "waiting", Release: tag, EligibleAt: &eligibleAt, Message: "release delay has not elapsed"}, deps.now().UTC(), deps, false)
 	}
 	if err := deps.inspect(release.Target); err != nil {
 		return failAutoRun(&state, tag, "release signature pre-check failed: "+err.Error(), deps)

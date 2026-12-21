@@ -34,7 +34,7 @@ var legacyDoctorRegistrations = buildLegacyDoctorRegistry(map[string][]legacyOut
 		r("fail", "identity.wif"), r("fail", "identity.wif"), r("pass", "identity.wif"),
 		r("fail", "api.auth_token"), r("pass", "api.auth_token"),
 		r("warn", "mesh.seeds"), r("pass", "mesh.seeds"), r("warn", "mesh.seed_scheme"),
-		r("pass", "version.running"), r("pass", "version.latest_release"), r("warn", "version.latest_release"), r("warn", "version.latest_release"),
+		r("pass", "version.running"),
 		r("fail", dataDirectoryIDs...), r("fail", dataDirectoryIDs...), r("pass", dataDirectoryIDs...), r("warn", "data_dir.owner"),
 		r("pass", "systemd.service_active"), r("fail", "systemd.service_active"), r("warn", "systemd.service_active"), r("warn", "systemd.service_active"),
 		r("pass", "api.reachable"),
@@ -45,6 +45,10 @@ var legacyDoctorRegistrations = buildLegacyDoctorRegistry(map[string][]legacyOut
 		r("pass", "envelope.store"), r("skip", "envelope.store"), r("pass", "mesh.live_peers"), r("warn", "mesh.live_peers"), r("skip", "mesh.live_peers"),
 		r("pass", "mesh.seed"), r("warn", "mesh.seed"), r("skip", "wallet.responding"),
 		r("skip", "brc121.offered", "brc121.journal"), r("skip", "payment_paths.arc_enabled", "payment_paths.discovery"),
+	},
+	"writeDoctorLatestRelease": {
+		r("warn", "version.latest_release"), r("pass", "version.latest_release"),
+		r("pass", "version.latest_release"), r("warn", "version.latest_release"),
 	},
 	"printDoctorAutomaticUpdateChecks": {
 		r("pass", automaticUpdateIDs...), r("warn", automaticUpdateIDs...), r("fail", automaticUpdateIDs...),

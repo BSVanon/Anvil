@@ -29,6 +29,7 @@ func feedCORS(next http.Handler) http.Handler {
 		h.Set("Access-Control-Allow-Origin", "*")
 		h.Set("Access-Control-Allow-Methods", "GET, OPTIONS")
 		h.Set("Access-Control-Allow-Headers", "Content-Type, Accept, "+queueSecretHeader+", "+feedLastEventHeader)
+		h.Set("Access-Control-Expose-Headers", "Retry-After")
 		h.Set("Cache-Control", "no-store")
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)

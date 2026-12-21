@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/BSVanon/Anvil/internal/config"
 	anvilversion "github.com/BSVanon/Anvil/internal/version"
@@ -103,16 +104,7 @@ func cmdDoctor(args []string) {
 	// ── 1b. Version ──
 	section("Version")
 	pass("running v%s", anvilversion.Version)
-	if latest := doctorCheckLatest(); latest != "" {
-		latestClean := strings.TrimPrefix(latest, "v")
-		if versionNewerOrEqual(anvilversion.Version, latestClean) {
-			pass("up to date (latest release: %s)", latest)
-		} else {
-			warn("update available: %s → run: sudo anvil upgrade", latest)
-		}
-	} else {
-		warn("could not check GitHub for latest release")
-	}
+	writeDoctorLatestRelease(anvilversion.Version, doctorCheckLatest(), readDoctorUpdateObservation(), time.Now())
 
 	// ── 2. Data directories ──
 	section("Data Directories")

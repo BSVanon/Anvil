@@ -165,6 +165,10 @@ func openRootFileParent(scope RootScope, path string, create bool) (*os.File, st
 }
 
 func readRootFile(scope RootScope, path string, limit int64) ([]byte, error) {
+	return readRootFileWithStat(scope, path, limit, nil)
+}
+
+func readRootFileWithStat(scope RootScope, path string, limit int64, identity *unix.Stat_t) ([]byte, error) {
 	dir, name, err := openRootFileParent(scope, path, false)
 	if errors.Is(err, errAnchorMissing) {
 		return nil, os.ErrNotExist
@@ -190,6 +194,9 @@ func readRootFile(scope RootScope, path string, limit int64) ([]byte, error) {
 	if err != nil || int64(len(raw)) > limit {
 		return nil, errAnchorUnsafe
 	}
+	if identity != nil {
+		*identity = stat
+	}
 	return raw, nil
 }
 
@@ -198,7 +205,11 @@ var (
 	atomicAfterRenameSyncHook func(*os.File, string)
 )
 
-func atomicWriteAt(dir *os.File, name, prefix string, raw []byte, mode os.FileMode, uid, gid int) (err error) {
+func atomicWriteAt(dir *os.File, name, prefix string, raw []byte, mode os.FileMode, uid, gid int) error {
+	return atomicWriteAtWithStat(dir, name, prefix, raw, mode, uid, gid, nil)
+}
+
+func atomicWriteAtWithStat(dir *os.File, name, prefix string, raw []byte, mode os.FileMode, uid, gid int, identity *unix.Stat_t) (err error) {
 	tmpName, fd, err := createTempAt(dir, prefix)
 	if err != nil {
 		return err
@@ -257,6 +268,9 @@ func atomicWriteAt(dir *os.File, name, prefix string, raw []byte, mode os.FileMo
 	}
 	if !finalEntryMatches(dir, name, &written) {
 		return errors.New("final file changed during write")
+	}
+	if identity != nil {
+		*identity = written
 	}
 	return nil
 }

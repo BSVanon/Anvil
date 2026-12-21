@@ -69,6 +69,8 @@ func baseDoctorInputs(cfg *config.Config) doctor.Inputs {
 		PortBound:           reportPortBound,
 		Probe:               reportHTTPProbe,
 		LatestRelease:       reportLatestRelease,
+		UpgradeObservation:  readDoctorUpdateObservation,
+		UpgradePolicyMatch:  doctorUpgradePolicyCurrent,
 		ExternalCache:       doctor.NewExternalCache(),
 		ARCEnabled:          cfg.ARC.Enabled,
 		ARCPolicyURL:        strings.TrimRight(cfg.ARC.URL, "/") + "/v1/policy",

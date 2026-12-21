@@ -5,9 +5,12 @@ package updatepolicy
 import (
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 var (
@@ -141,7 +144,8 @@ func nextGeneration(current uint64) uint64 {
 }
 
 func (scope RootScope) ReadObserved(path string) (Observed, string, error) {
-	raw, err := readRootFile(scope, path, 64<<10)
+	var stat unix.Stat_t
+	raw, err := readRootFileWithStat(scope, path, 64<<10, &stat)
 	if errors.Is(err, os.ErrNotExist) {
 		return Observed{}, "observed_missing", nil
 	}
@@ -152,6 +156,9 @@ func (scope RootScope) ReadObserved(path string) (Observed, string, error) {
 	if err != nil {
 		return Observed{}, "observed_invalid", err
 	}
+	if observed.Result == "" && observed.EligibleAt == "" && observed.Message == "" {
+		scope.readObservedDetail(path, observationIdentityOf(stat), &observed)
+	}
 	return observed, "", nil
 }
 
@@ -159,11 +166,30 @@ func (scope RootScope) WriteObserved(path string, observed Observed) error {
 	if _, ok := allowedOutcomes[observed.Outcome]; !ok {
 		return errors.New("invalid observed outcome")
 	}
-	raw, err := json.Marshal(observed)
+	legacy := observed
+	legacy.Result, legacy.EligibleAt, legacy.Message = "", "", ""
+	if err := observed.validateDetail(); err != nil {
+		return err
+	}
+	raw, err := json.Marshal(legacy)
 	if err != nil {
 		return err
 	}
-	return scope.WriteRootFile(path, raw, 0644)
+	dir, name, err := openRootFileParent(scope, path, true)
+	if err != nil {
+		return ErrUnsafeStatusDir
+	}
+	defer dir.Close()
+	var stat unix.Stat_t
+	if err := atomicWriteAtWithStat(dir, name, ".status-", raw, 0644, scope.UID, -1, &stat); err != nil {
+		return err
+	}
+	if observed.Result != "" || observed.EligibleAt != "" || observed.Message != "" {
+		if err := scope.writeObservedDetail(dir, name, observationIdentityOf(stat), observed); err != nil {
+			slog.Warn("could not write automatic update observation detail")
+		}
+	}
+	return nil
 }
 
 func (scope RootScope) WriteRootFile(path string, raw []byte, mode os.FileMode) error {

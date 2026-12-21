@@ -4,6 +4,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -183,25 +184,48 @@ func TestMessageboxAndReadLimitersAreSeparate(t *testing.T) {
 	}
 }
 
-func TestMessageboxLimiterActiveWithoutGeneralRateLimit(t *testing.T) {
-	srv := testServer(t)
-	if srv.rateLimiter != nil {
-		t.Fatal("test server should not have a general rate limiter")
-	}
-	srv.messageboxLimiter = NewRateLimiterWithBurst(1, 1, false, 1)
-	srv.mux = http.NewServeMux()
-	srv.routes()
+func TestLegacyMessageboxRateLimitResponseHasCORS(t *testing.T) {
+	for _, route := range []struct{ method, path string }{
+		{http.MethodPost, "/sendMessage"},
+		{http.MethodPost, "/listMessages"},
+		{http.MethodPost, "/acknowledgeMessage"},
+		{http.MethodGet, "/permissions/quote"},
+		{http.MethodGet, "/messages/subscribe"},
+	} {
+		t.Run(route.path, func(t *testing.T) {
+			srv := testServer(t)
+			if srv.rateLimiter != nil || srv.nodeWallet != nil {
+				t.Fatal("test server should have no general limiter or wallet")
+			}
+			srv.messageboxLimiter = NewRateLimiterWithBurst(1, 1, false, 1)
+			srv.mux = http.NewServeMux()
+			srv.routes()
 
-	request := func() int {
-		req := httptest.NewRequest(http.MethodPost, "/sendMessage", nil)
-		req.RemoteAddr = "203.0.113.7:1234"
-		w := httptest.NewRecorder()
-		srv.Handler().ServeHTTP(w, req)
-		return w.Code
-	}
-	request()
-	if got := request(); got != http.StatusTooManyRequests {
-		t.Fatalf("messagebox route should be limited without a general limiter, got %d", got)
+			request := func() *httptest.ResponseRecorder {
+				req := httptest.NewRequest(route.method, route.path, nil)
+				req.RemoteAddr = "203.0.113.7:1234"
+				req.Header.Set("Origin", "https://client.example")
+				req.Header.Set("X-Anvil-Auth", srv.authToken)
+				w := httptest.NewRecorder()
+				srv.Handler().ServeHTTP(w, req)
+				return w
+			}
+			normal := request()
+			if normal.Code == http.StatusTooManyRequests || normal.Header().Get("Access-Control-Allow-Origin") != "*" ||
+				normal.Header().Get("Access-Control-Expose-Headers") != "" {
+				t.Fatalf("normal response = %d, headers %v", normal.Code, normal.Header())
+			}
+			limited := request()
+			if limited.Code != http.StatusTooManyRequests || limited.Body.String() != messageboxRateLimitBody {
+				t.Fatalf("limited response = %d, body %s", limited.Code, limited.Body)
+			}
+			header := limited.Header()
+			if header.Get("Retry-After") != "1" || header.Get("Access-Control-Allow-Origin") != "*" ||
+				header.Get("Access-Control-Expose-Headers") != corsExposedHeaders ||
+				!strings.Contains(header.Get("Access-Control-Expose-Headers"), "Retry-After") {
+				t.Fatalf("limited response headers = %v", header)
+			}
+		})
 	}
 }
 
@@ -263,6 +287,9 @@ func TestMessageboxBRC31SSERateLimitResponseHasCORS(t *testing.T) {
 	}
 	if got := w.Header().Get("Access-Control-Allow-Origin"); got != "*" {
 		t.Fatalf("SSE 429 missing CORS header: %q", got)
+	}
+	if got := w.Header().Get("Access-Control-Expose-Headers"); got != corsPaidExposedHeaders || !strings.Contains(got, "Retry-After") {
+		t.Fatalf("SSE 429 expose headers = %q", got)
 	}
 }
 

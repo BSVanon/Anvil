@@ -97,6 +97,33 @@ func requireMapHeaders(t *testing.T, response *httptest.ResponseRecorder, f *sit
 	}
 }
 
+func TestSiteRootRateLimitResponseHasCORS(t *testing.T) {
+	f := newSiteMapFixture()
+	f.v.versions[f.origin] = []string{f.origin}
+	sh := f.handler(t, "domain site.example.org")
+	sh.limiter = newLimiter(1, 1)
+	now := time.Now()
+	sh.limiter.now = func() time.Time { return now }
+	headers := http.Header{"Origin": {"https://client.example"}}
+
+	normal := requestSite(sh, "/", headers)
+	expose := normal.Header().Get("Access-Control-Expose-Headers")
+	if normal.Code != http.StatusOK || normal.Body.String() != "old root" ||
+		normal.Header().Get("Access-Control-Allow-Origin") != "*" ||
+		expose != originHeader+", "+outpointHeader {
+		t.Fatalf("normal root response = %d, headers %v, body %q", normal.Code, normal.Header(), normal.Body)
+	}
+	limited := requestSite(sh, "/", headers)
+	if limited.Code != http.StatusTooManyRequests || limited.Body.Len() != 0 {
+		t.Fatalf("limited root response = %d, body %q", limited.Code, limited.Body)
+	}
+	header := limited.Header()
+	if header.Get("Retry-After") != "1" || header.Get("Access-Control-Allow-Origin") != "*" ||
+		header.Get("Access-Control-Expose-Headers") != expose+", Retry-After" {
+		t.Fatalf("limited root response headers = %v", header)
+	}
+}
+
 func TestSiteMapRoutesAndHeaders(t *testing.T) {
 	f := newSiteMapFixture()
 	sh := f.handler(t, "domain site.example.org")

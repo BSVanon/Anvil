@@ -11,12 +11,14 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/BSVanon/Anvil/internal/api"
 	"github.com/BSVanon/Anvil/internal/config"
 	"github.com/BSVanon/Anvil/internal/config/settings"
 	"github.com/BSVanon/Anvil/internal/gateway"
 	"github.com/BSVanon/Anvil/internal/txsource"
+	"github.com/BSVanon/Anvil/internal/updatepolicy"
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 )
 
@@ -186,13 +188,14 @@ func TestAdminRoutesMatchRealCLICommandPaths(t *testing.T) {
 	previousDepsProvider := autoUpdateDepsProvider
 	autoUpdateDepsProvider = func() autoUpdateDeps { return deps }
 	t.Cleanup(func() { autoUpdateDepsProvider = previousDepsProvider })
+	runtime := &nodeRuntime{cfg: &config.Config{Node: config.NodeConfig{DataDir: filepath.Join(deps.scope.Path, "data")}}}
 	identity := hex.EncodeToString(key.PubKey().Compressed())
 	srv := api.NewServer(api.ServerConfig{
 		AuthToken: cfg.API.AuthToken, NodeName: cfg.Node.Name, IdentityPub: identity,
 		Admin: api.AdminConfig{
 			Settings: store, Mode: cfg.Node.Mode, Warnings: cfg.Warnings,
 			RootSitesFile: rootSites, OperatorSitesFile: operatorSites, RegistrationSitesFile: registrationSites,
-			UpgradeStatus: func() (any, error) { return automaticUpdateStatus(deps) },
+			UpgradeStatus: runtime.adminConfig().UpgradeStatus,
 		},
 	})
 
@@ -217,9 +220,31 @@ func TestAdminRoutesMatchRealCLICommandPaths(t *testing.T) {
 		}
 	})
 	t.Run("upgrade", func(t *testing.T) {
+		targets, _, err := scanRootAutoServiceTargets(deps)
+		if err != nil || len(targets) != 1 {
+			t.Fatalf("upgrade targets=%v err=%v", targets, err)
+		}
+		writeTargetDesired(t, targets[0], updatepolicy.Desired{
+			Enabled: true, DelaySeconds: 48 * 3600, Generation: 1, UpdatedAt: deps.now().Unix(),
+		})
+		if result := automaticPolicyRun(nil, deps); result.Result != "waiting" {
+			t.Fatalf("root run = %+v", result)
+		}
 		cli := cliJSONValue(t, func() { cmdUpgradeAuto([]string{"status", "-json"}) })
 		if route := adminRouteValue(t, srv, cfg.API.AuthToken, "/admin/upgrade"); !reflect.DeepEqual(route, cli) {
 			t.Fatalf("route upgrade != upgrade status: route=%#v CLI=%#v", route, cli)
+		}
+		observed := cli.(map[string]any)["observed"].(map[string]any)
+		eligibleAt := formatAutoTime(deps.now().Add(23 * time.Hour))
+		if observed["outcome"] != "waiting_delay" || observed["result"] != "waiting" ||
+			observed["eligible_at"] != eligibleAt || observed["message"] != "the release delay has not elapsed" {
+			t.Fatalf("observed = %#v, eligibility should be %s", observed, eligibleAt)
+		}
+		status := captureStdout(t, func() { cmdUpgradeAuto([]string{"status"}) })
+		for _, line := range []string{"Result: waiting", "Eligible at: " + eligibleAt, "Message: the release delay has not elapsed"} {
+			if !strings.Contains(status, line+"\n") {
+				t.Errorf("missing %q in %s", line, status)
+			}
 		}
 	})
 	t.Run("node identity", func(t *testing.T) {

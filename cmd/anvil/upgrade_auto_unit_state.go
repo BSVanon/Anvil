@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -243,6 +244,17 @@ func automaticUnitsCondition(deps autoUpdateDeps) (bool, string, error) {
 func automaticUnitsHealthy(deps autoUpdateDeps) (bool, error) {
 	healthy, _, err := automaticUnitsCondition(deps)
 	return healthy, err
+}
+
+func automaticSchedulerActive(ctx context.Context, deps autoUpdateDeps) bool {
+	if ctx.Err() != nil || deps.timerState == nil || deps.unitInfo == nil {
+		return false
+	}
+	if healthy, _ := automaticUnitsHealthy(deps); !healthy {
+		return false
+	}
+	state, err := deps.timerState(ctx)
+	return err == nil && ctx.Err() == nil && strings.TrimSpace(state) == "active"
 }
 
 func automaticUnitTrustMessage(name string, unit inspectedUnit) string {

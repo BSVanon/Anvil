@@ -202,7 +202,27 @@ func writeAutomaticObservation(deps autoUpdateDeps, policy autoPolicyCandidate, 
 			Generation: policy.Desired.Generation, SourceService: policy.Target.Service,
 		},
 	}
+	observed.Result = observedRunResult(result.Result)
+	observed.Message = updatepolicy.ObservedMessage(observed.Result)
+	if result.EligibleAt != nil {
+		observed.EligibleAt = formatAutoTime(*result.EligibleAt)
+	}
 	return deps.scope.WriteObserved(deps.paths.observedPath, observed)
+}
+
+func observedRunResult(result string) string {
+	switch result {
+	case "disabled":
+		return "off"
+	case "installed_with_warnings":
+		return "installed"
+	case "busy", "lock_busy":
+		return "skipped"
+	}
+	if updatepolicy.ObservedMessage(result) != "" {
+		return result
+	}
+	return "needs_attention"
 }
 
 func recordAutomaticObservation(deps autoUpdateDeps, policy autoPolicyCandidate, reasons map[string]string, outcome string, result autoRunResult) autoRunResult {

@@ -134,6 +134,8 @@ func (sh *SiteHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	key := clientkey.Key(clientkey.IP(r, sh.trustProxy, sh.trustHops))
 	if !sh.limiter.Allow(key) {
+		setSiteCORS(w.Header(), false)
+		mergeExposeHeaders(w.Header(), "Retry-After")
 		w.Header().Set("Retry-After", "1")
 		w.WriteHeader(http.StatusTooManyRequests)
 		return

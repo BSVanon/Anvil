@@ -1561,6 +1561,24 @@ The `withheld_sends` counters count per-item privacy refusals only; items that a
 public index never contains, and family-level refusals before items are loaded,
 are not counted.
 
+### `GET /admin/upgrade`
+
+Returns the node's desired automatic-update policy and the latest root
+observation. When present, `observed` retains `outcome` and can include the
+following fields.
+
+| Field | Meaning |
+|---|---|
+| `observed.result` | Precise result. One of `waiting_delay`, `waiting`, `backing_off`, `held_major`, `skipped`, `failed`, `needs_attention`, `installed`, `up_to_date`, or `off`. |
+| `observed.eligible_at` | RFC3339 release eligibility time, when known. |
+| `observed.message` | A fixed explanation of the result. |
+
+These fields are optional for compatibility with earlier observations.
+The same details appear in `anvil upgrade auto status --json`.
+
+The endpoint also returns `advice` when root observed a newer release and the
+installing marker is present or unreadable.
+
 ### `GET /admin/doctor` structured report (v3.9.0+)
 
 The authenticated doctor route preserves the existing `checks`,
@@ -1592,7 +1610,7 @@ stay visible without making the report unhealthy. Results are sorted by
 Per-host and per-item checks repeat the stable ID and identify the item in
 `fields`. Fields are the closed, typed allowlist below; absent fields are not
 serialized. Structured result summaries and fields never include secrets,
-fingerprints, absolute paths, command lines, response bodies, raw errors, or
+fingerprints, absolute paths, configured command lines, response bodies, raw errors, or
 URLs containing userinfo or a query string. The legacy `checks`,
 `config_warnings`, and `runtime_warnings` fields are unchanged from v3.8.0 and
 can include the operator's configured paths.
@@ -1604,8 +1622,10 @@ field outside its ID's schema, the entire observation is replaced by a `warn`
 row with `code: "invalid_result"` and no fields. If a summary or field contains
 a configured secret (including its common hex, base64, URL, or SHA-256
 encoding), the entire observation is replaced the same way with
-`code: "redacted"`. Summaries are fixed strings selected from the result status;
-raw collector, response, error, and configuration text is never serialized.
+`code: "redacted"`. Summaries are selected from fixed wording. The latest
+release check can include Anvil's manual upgrade command or the observed
+eligibility timestamp. Raw collector, response, error, and configuration text
+is never serialized.
 
 Field types are closed per ID. `present`, `enabled`, `accepted`, `configured`,
 `bound`, `compliant`, `matches_daemon`, and `stale` are booleans. Counts,
@@ -1744,7 +1764,7 @@ unchanged.
 | `systemd.crash_loop` | a fresh authenticated root observation exists | `unit:string` | root-only because systemd is outside daemon authority |
 | `systemd.private_tmp` | a fresh authenticated root observation exists | `unit:string` | root-only because unit inspection is outside daemon authority |
 | `systemd.service_active` | a fresh authenticated root observation exists | `unit:string` | root-only because systemd is outside daemon authority |
-| `version.latest_release` | the release observer is configured | `version:string` | warn when the cached release check fails or an update exists |
+| `version.latest_release` | the release observer is configured | `version:string`, `automatic:boolean`, `eligible_at:timestamp`, `advice:log_template{run: sudo anvil upgrade}` | warn on a failed release check or a newer release requiring manual action |
 | `version.running` | configuration is loaded | `version:string` | ok for the compiled version |
 | `wallet.balance` | a wallet is configured | `satoshis:integer` | warn at zero balance |
 | `wallet.funding` | a wallet is configured | `count:integer`, `satoshis:integer` | warn when spendable default-basket outputs are not indexed as fundable |

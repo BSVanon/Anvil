@@ -47,6 +47,9 @@ type Observed struct {
 	LatestVersion       string            `json:"latest_version,omitempty"`
 	DiscoveryIncomplete bool              `json:"discovery_incomplete,omitempty"`
 	DiscoveryBound      string            `json:"discovery_bound,omitempty"`
+	Result              string            `json:"result,omitempty"`
+	EligibleAt          string            `json:"eligible_at,omitempty"`
+	Message             string            `json:"message,omitempty"`
 }
 
 type Status struct {
@@ -59,6 +62,7 @@ type Status struct {
 	// UnitReason is root's fixed reason when DesiredReason is
 	// unit_unrecognized; it is absent otherwise.
 	UnitReason string `json:"unit_reason,omitempty"`
+	Advice     string `json:"advice,omitempty"`
 }
 
 var allowedOutcomes = map[string]struct{}{
@@ -160,6 +164,9 @@ func ParseObserved(raw []byte) (Observed, error) {
 	}
 	if _, ok := allowedOutcomes[observed.Outcome]; !ok || observed.PerService == nil {
 		return Observed{}, fmt.Errorf("observed state has an invalid outcome")
+	}
+	if err := observed.validateDetail(); err != nil {
+		return Observed{}, err
 	}
 	return observed, nil
 }

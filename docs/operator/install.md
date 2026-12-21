@@ -82,6 +82,29 @@ can make the same policy change for one node with `PATCH /admin/upgrade`, and
 can compare desired policy with the latest root observation through
 `GET /admin/upgrade` or `sudo anvil upgrade auto status --json`.
 
+The observation keeps its existing `outcome`. It can also include `result`
+with the precise state, `eligible_at` with the RFC3339 eligibility time when
+known, and `message` with a fixed explanation. The detail fields can be
+absent, for example after an interrupted write. The results are
+`waiting_delay`, `waiting`, `backing_off`, `held_major`, `skipped`, `failed`,
+`needs_attention`, `installed`, `up_to_date`, and `off`. The text form of
+`anvil upgrade auto status` prints the same details. `eligible_at` reflects
+the scheduler's actual decision. For a positive delay, the scheduler clamps
+a future publication date to the time of the decision before applying the
+first-seen time and delay.
+
+When the current desired policy matches a fresh root observation waiting for
+the newest known release on the running major version, doctor reports
+“installs automatically after <eligible_at>” or
+“installs automatically at the next timer run” when the time is unknown.
+This update check passes. For an available update, doctor falls back to the
+`run: sudo anvil upgrade` hint when the waiting result is absent, automatic
+updates are off, or the observation reports a failure, backoff, need for
+attention, skip, or major-version hold. Doctor can use the root's held
+release when the release probe is unavailable or reports the running
+version. The operator doctor API reports the same advice in its
+`version.latest_release` row.
+
 The newest valid desired file on the host wins, including its release delay.
 When two files have the same `updated_at`, off wins; files with the same choice
 then break the tie by service name. An accepted off stops an automatic run that
