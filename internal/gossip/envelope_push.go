@@ -11,7 +11,7 @@ func (m *Manager) BroadcastEnvelope(env *envelope.Envelope) {
 func (m *Manager) broadcastEnvelopeTo(env *envelope.Envelope, membersOnly bool, path sendPath) {
 	// Respect no_gossip / private flags — neither is pushed to peers.
 	// (private additionally blocks the pull + unauthenticated read paths.)
-	if env.NoGossip || env.Private {
+	if env.NoGossip || env.Private || m.localServiceHeartbeatRestricted(env) {
 		return
 	}
 
@@ -31,4 +31,11 @@ func (m *Manager) broadcastEnvelopeTo(env *envelope.Envelope, membersOnly bool, 
 		}
 	}
 	m.forwardToInterestedSet("", env.Topic, raw, floor, membersOnly, path)
+}
+
+// A heartbeat cannot have an extension removed after signing. Suppress
+// previously signed local advertisements whenever the node is restricted.
+func (m *Manager) localServiceHeartbeatRestricted(env *envelope.Envelope) bool {
+	return env.Topic == "mesh:heartbeat" && (m.Unlisted() || m.allowlist.enabled()) &&
+		normalizeIdentity(env.Pubkey) == normalizeIdentity(m.localIdentity) && env.HeartbeatHasServices()
 }

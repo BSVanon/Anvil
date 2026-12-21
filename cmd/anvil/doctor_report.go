@@ -120,6 +120,7 @@ func doctorOHTTPKeyResult(cfg *config.Config) doctor.Result {
 
 func cliDoctorInputs(cfg *config.Config) doctor.Inputs {
 	inputs := baseDoctorInputs(cfg)
+	inputs.Sidecars = cliSidecarDiagnostics(cfg)
 	inputs.LocalResults = append(inputs.LocalResults, doctorAutomaticResults(cfg)...)
 	inputs.LocalResults = append(inputs.LocalResults, doctorNetResults(cfg)...)
 	inputs.LocalResults = append(inputs.LocalResults, doctorReportRegisteredHealth(cfg, inputs)...)

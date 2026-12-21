@@ -1313,6 +1313,29 @@ controls their allowed methods, BRC-31 authentication and payment offers.
 The [side-car guide](operator/sidecars.md) defines the signed request and
 receipt, local event and control calls, decision bindings and error codes.
 
+| Operator route | Request and response |
+| --- | --- |
+| `GET /admin/sidecars` | Returns `{"sidecars":[...]}` with registration settings and health. Local upstream details and secrets are omitted. |
+| `POST /admin/sidecars` | Adds an entry from a single JSON object. |
+| `PUT /admin/sidecars/{name}` | Replaces the entry from a single JSON object whose name matches the route. |
+| `DELETE /admin/sidecars/{name}` | Removes the entry. |
+
+A write accepts up to 1 MiB. A completed write returns 200 with
+`{"name":"<name>"}`. A committed write that still needs credential or
+saved-binding reconciliation returns 202 with the name, `status:
+"repair_pending"` and code `ERR_SIDECAR_REPAIR_PENDING`. The daemon retries
+repair. A storage rejection before commit returns 503
+`ERR_SIDECAR_WRITE_REJECTED`. A concurrent hand edit returns 409
+`ERR_SIDECAR_REGISTRY_CONFLICT`. Re-read the registry before retrying.
+Invalid entries return 400 with an operator-safe reason.
+
+`GET /admin/node` includes side-car diagnostics when available and
+`GET /admin/doctor` adds `sidecar.<name>` rows for configured services.
+Open, listed nodes can publish advertised entries in the public manifest,
+healthy heartbeats and the opt-in mesh view. Payment-ready advertised
+services can also appear in the x402 directory. Closed or unlisted nodes
+omit their service entries from these discovery surfaces.
+
 ## Storage host
 
 When `[storage] enabled` is on, the node serves the canonical public storage
@@ -2065,6 +2088,14 @@ heartbeat, overlay) and then name. Each node contains at most 100 topics. The
 self node's topics are sorted by name; heartbeat topics keep their heartbeat
 order. When a node's topics are capped, its optional `topics_total` gives the
 number before that cap.
+
+A request without a query omits `services`. Use `?include=services` to add
+available service advertisements without filtering, or `?service=<name>`
+to return only advertising nodes with that service and include their
+advertisements. Names are 1–32 lowercase ASCII letters, digits or hyphens,
+starting with a letter or digit. A malformed query, repeated option, invalid
+value or raw query longer than 1,024 bytes returns 400
+`ERR_MESH_SERVICE_QUERY`. Counts reflect the service filter when supplied.
 
 On an open, listed node, `private_count` is the uncapped number of distinct
 daily anonymous tags from its live unlisted peers and accepted listed-node

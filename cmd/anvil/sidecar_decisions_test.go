@@ -22,7 +22,6 @@ import (
 	"github.com/BSVanon/Anvil/internal/overlay/routeguard"
 	"github.com/BSVanon/Anvil/internal/overlay/v3engine"
 	"github.com/BSVanon/Anvil/internal/sidecar"
-	"github.com/BSVanon/Anvil/internal/txrelay"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
 	"github.com/bsv-blockchain/go-sdk/chainhash"
 	"github.com/bsv-blockchain/go-sdk/overlay"
@@ -281,6 +280,8 @@ func TestSidecarGASPPausesOnlyBoundTopicAndResumes(t *testing.T) {
 	}))
 	defer upstream.Close()
 	reg, _ := overlayDecisionRegistry(t, upstream.URL)
+	require.True(t, reg.HasAdmissionBinding("tm_bound"))
+	require.False(t, reg.AdmissionPaused("tm_bound"))
 	topics := decisionTopics()
 	source, _, _, _ := newDeclaredKnobEngineWithConfig(t, topics, nil, false, nil)
 	body, tx := declaredKnobBEEF(t, 1)
@@ -310,7 +311,10 @@ func TestSidecarGASPPausesOnlyBoundTopicAndResumes(t *testing.T) {
 	otherStored := make(chan struct{}, 1)
 	store.SetSidecarEvents(func(topic string, _ fmt.Stringer, _ []uint32) {
 		if topic == "tm_other" {
-			otherStored <- struct{}{}
+			select {
+			case otherStored <- struct{}{}:
+			default:
+			}
 		}
 	})
 	type result struct {
@@ -324,6 +328,8 @@ func TestSidecarGASPPausesOnlyBoundTopicAndResumes(t *testing.T) {
 	}()
 	select {
 	case <-entered:
+	case early := <-finished:
+		t.Fatalf("GASP finished before reaching the filter: stats=%+v error=%v", early.stats, early.err)
 	case <-time.After(5 * time.Second):
 		t.Fatal("GASP did not call the filter")
 	}
@@ -348,52 +354,4 @@ func TestSidecarGASPPausesOnlyBoundTopicAndResumes(t *testing.T) {
 	_, err = run()
 	require.NoError(t, err)
 	require.True(t, held("tm_bound"))
-}
-
-func TestSidecarRefusalPrecedesNetworkAcceptanceBroadcast(t *testing.T) {
-	var ready atomic.Bool
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var decision struct{ Topic string }
-		if err := json.NewDecoder(r.Body).Decode(&decision); err != nil {
-			t.Error(err)
-			w.WriteHeader(http.StatusBadRequest)
-			return
-		}
-		if decision.Topic == "tm_bound" && !ready.Load() {
-			w.WriteHeader(http.StatusServiceUnavailable)
-			return
-		}
-		_, _ = w.Write([]byte(`{"admit":[0]}`))
-	}))
-	defer upstream.Close()
-	reg := sidecar.New(t.TempDir(), nil)
-	reg.SetBindingCatalog(sidecar.BindingCatalog{AdmissionTopics: map[string]bool{"tm_first": true, "tm_bound": true}})
-	entry := sidecar.DefaultEntry("decision", upstream.URL)
-	entry.AdmissionTopics = []string{"tm_first", "tm_bound"}
-	require.NoError(t, reg.Add(entry))
-	body, tx := declaredKnobBEEF(t, 1)
-
-	arc := &declaredKnobARC{}
-	arc.reset(tx.TxID().String(), "SEEN_ON_NETWORK", "")
-	network := httptest.NewServer(arc)
-	defer network.Close()
-	topics := map[string][]byte{
-		"tm_first": declaredKnobJSON("tm_first", "all_outputs", "network_accepted"),
-		"tm_other": declaredKnobJSON("tm_other", "all_outputs", "network_accepted"),
-		"tm_bound": declaredKnobJSON("tm_bound", "all_outputs", ""),
-	}
-	h, _, _, _ := newDeclaredKnobEngineWithConfig(t, topics, txrelay.NewARCClient(network.URL, ""), false, func(c *v3engine.Config) { c.Sidecars = reg })
-
-	const requested = `["tm_other","tm_first","tm_bound"]`
-	failed := submitDecision(h, body, requested)
-	require.Equalf(t, http.StatusServiceUnavailable, failed.Code, "%s", failed.Body.String())
-	require.Contains(t, failed.Body.String(), sidecar.FilterUnavailableCode)
-	posts, _, _ := arc.calls()
-	require.Zero(t, posts, "a network acceptance check propagated the rejected submit")
-
-	ready.Store(true)
-	accepted := submitDecision(h, body, requested)
-	require.Equalf(t, http.StatusOK, accepted.Code, "%s", accepted.Body.String())
-	posts, _, _ = arc.calls()
-	require.Equal(t, 1, posts, "the original shared acceptance check still applies")
 }

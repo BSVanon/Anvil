@@ -19,6 +19,10 @@ func TestAdminPreflightAllowsEveryAdminMethod(t *testing.T) {
 	txPath := "/admin/tx/" + strings.Repeat("0", 64)
 	cases := []struct{ method, path string }{
 		{http.MethodGet, "/admin/node"},
+		{http.MethodGet, "/admin/sidecars"},
+		{http.MethodPost, "/admin/sidecars"},
+		{http.MethodPut, "/admin/sidecars/worker"},
+		{http.MethodDelete, "/admin/sidecars/worker"},
 		{http.MethodPatch, "/admin/settings"},
 		{http.MethodPatch, "/admin/upgrade"},
 		{http.MethodPost, "/admin/restart"},

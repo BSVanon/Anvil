@@ -27,7 +27,7 @@ func (rt *nodeRuntime) wireMesh() {
 	envStore, mempool := rt.envStore, rt.mempool
 	certGate := rt.certGate
 	messagingPolicy, gossipMgr := buildStartupMessagingPolicy(cfg, v3Eng, overlayDir, msgStore, certGate, logger), (*anvilgossip.Manager)(nil)
-	meshURLFn := func() string { return "" }
+	var startFeeds func(func() string)
 	meshWanted := meshRuntimeWanted(cfg)
 	if meshWanted && nodeWallet == nil {
 		log.Printf("mesh disabled: identity.wif required for authenticated peering (seeds=%d listen=%q)",
@@ -102,7 +102,19 @@ func (rt *nodeRuntime) wireMesh() {
 		})
 		messagingPolicy = applyGossipMessagingPolicy(gossipMgr, cfg, messagingPolicy, msgStore)
 		rt.addCleanup(gossipMgr.Stop)
-		meshURLFn = startMeshNetworking(context.Background(), cfg, gossipMgr)
+		listener, err := reserveMeshListener(cfg.Node.Listen)
+		if err != nil {
+			fatalf("mesh listener: %v", err)
+		}
+		if listener != nil {
+			rt.addCleanup(func() { _ = listener.Close() })
+		}
+		rt.startMesh = func() {
+			meshURL := startMeshNetworking(context.Background(), cfg, gossipMgr, listener)
+			if startFeeds != nil {
+				startFeeds(meshURL)
+			}
+		}
 
 		// TX mesh relay deprecated (post-Teranode: no mempool to relay).
 		// Keeping code but not wiring announcers.
@@ -197,21 +209,24 @@ func (rt *nodeRuntime) wireMesh() {
 
 			apiURL := newHeartbeatAPIURL(cfg.Node.PublicURL, identityPubHex,
 				func() bool { return gossipMgr.PublicPeerView().PublishTopology }, nil)
-			apiURL.Start(feedCtx, nil)
+			startFeeds = func(meshURL func() string) {
+				apiURL.Start(feedCtx, nil)
 
-			go pub.RunHeartbeat(feedCtx, 60*time.Second, feeds.HeartbeatSources{
-				HeightFn:         headerStore.Tip,
-				PeersFn:          func() int { return gossipMgr.PublicPeerView().Count },
-				TopicsFn:         heartbeatTopicsFn(envStore),
-				DemandFn:         gossipMgr.DemandMap,
-				WithheldTopicsFn: heartbeatWithheldTopicsFn(envStore),
-				UpstreamFn:       upstreamFn,
-				MeshURLFn:        meshURLFn,
-				APIURLFn:         apiURL.Fn(),
-				PrivatePeersFn:   gossipMgr.PrivateCensusPeers,
-			})
+				go pub.RunHeartbeat(feedCtx, 60*time.Second, feeds.HeartbeatSources{
+					HeightFn:         headerStore.Tip,
+					PeersFn:          func() int { return gossipMgr.PublicPeerView().Count },
+					TopicsFn:         heartbeatTopicsFn(envStore),
+					DemandFn:         gossipMgr.DemandMap,
+					WithheldTopicsFn: heartbeatWithheldTopicsFn(envStore),
+					UpstreamFn:       upstreamFn,
+					MeshURLFn:        meshURL,
+					APIURLFn:         apiURL.Fn(),
+					PrivatePeersFn:   gossipMgr.PrivateCensusPeers,
+					ServicesFn:       heartbeatServicesFn(rt.sidecars, gossipMgr),
+				})
 
-			log.Printf("feeds: heartbeat (60s) publisher started")
+				log.Printf("feeds: heartbeat (60s) publisher started")
+			}
 		}
 	}
 

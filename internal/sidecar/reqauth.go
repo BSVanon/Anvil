@@ -141,11 +141,15 @@ func (c *Control) authenticate(r *http.Request, body []byte, now time.Time) (Ent
 	c.registry.mu.RLock()
 	defer c.registry.mu.RUnlock()
 	svc := c.registry.services[fields.Name]
-	secret, found := c.registry.secrets.snapshotSecret(fields.Name)
+	var secret string
+	var found bool
+	if svc != nil {
+		secret, found = c.registry.secrets.snapshotSecret(svc.entry)
+	}
 	if !found {
 		secret = strings.Repeat("0", 64)
 	}
-	if !VerifyRequest(secret, fields, signature, now) || !found || svc == nil {
+	if !VerifyRequest(secret, fields, signature, now) || !found || svc == nil || svc.blocked {
 		return Entry{}, nil, false
 	}
 	c.mu.Lock()

@@ -115,11 +115,29 @@ func (r *Registry) reserve(req *http.Request, entry Entry, payment bool) (*Reser
 	if !safePath(rest) || !fields.singleLine() {
 		return nil, BadPath()
 	}
-	secret, haveSecret := r.secrets.Secret(entry.Name)
+	var res *Reservation
+	var failure *Failure
+	err := withSidecarLock(req.Context(), r.path, true, func(bool) error {
+		if !r.revisionCurrent(entry) {
+			failure = Unavailable(http.StatusServiceUnavailable)
+			return nil
+		}
+		return withSidecarLock(req.Context(), r.secrets.path, true, func(bool) error {
+			res, failure = r.reserveSlot(req, entry, payment)
+			return nil
+		})
+	})
+	if err != nil {
+		return nil, Unavailable(http.StatusServiceUnavailable)
+	}
+	return res, failure
+}
+
+func (r *Registry) reserveSlot(req *http.Request, entry Entry, payment bool) (*Reservation, *Failure) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	svc := r.services[entry.Name]
-	if svc == nil || svc.entry.revision != entry.revision || !svc.status.Healthy || req.Context().Err() != nil {
+	if svc == nil || svc.blocked || svc.entry.revision != entry.revision || !svc.status.Healthy || req.Context().Err() != nil {
 		return nil, Unavailable(http.StatusServiceUnavailable)
 	}
 	entry = svc.entry
@@ -129,6 +147,7 @@ func (r *Registry) reserve(req *http.Request, entry Entry, payment bool) (*Reser
 	if req.ContentLength > entry.MaxBodyBytes {
 		return nil, BodyTooLarge()
 	}
+	secret, haveSecret := r.secrets.forEntry(entry)
 	if !haveSecret {
 		r.logger.Debug("sidecar secret unavailable", "name", entry.Name)
 		return nil, Unavailable(http.StatusBadGateway)

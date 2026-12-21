@@ -102,16 +102,66 @@ func TestRequestAuthUsesSecretSnapshot(t *testing.T) {
 	}
 	require.Equal(t, http.StatusOK, get(f.secret, 1))
 	path := f.registry.secrets.path
-	saved, err := os.ReadFile(path)
-	require.NoError(t, err)
-	require.NoError(t, os.Remove(path))
+	require.NoError(t, os.Rename(path, path+".saved"))
 	require.Equal(t, http.StatusOK, get(f.secret, 2), "no per-request file read")
-	require.NoError(t, os.WriteFile(path, saved, 0600))
+	require.NoError(t, os.Rename(path+".saved", path))
 
-	rotated, err := f.registry.secrets.Rotate(f.entry.Name)
-	require.NoError(t, err)
+	rotated := rotateWithSameMetadata(t, path, f.entry.Name)
 	require.Equal(t, http.StatusOK, get(f.secret, 3), "the snapshot lags until refreshed")
 	f.registry.secrets.refreshIfChanged()
 	require.Equal(t, http.StatusUnauthorized, get(f.secret, 4))
 	require.Equal(t, http.StatusOK, get(rotated, 5))
+
+	otherInstance, err := randomHex(16)
+	require.NoError(t, err)
+	require.NotEqual(t, f.entry.instance, otherInstance)
+	require.NoError(t, writeJSON(path, map[string]credential{
+		f.entry.Name: {Key: rotated, Instance: otherInstance},
+	}))
+	f.registry.secrets.refreshIfChanged()
+	require.Equal(t, http.StatusUnauthorized, get(rotated, 6), "another instance's key cannot authenticate")
+}
+
+func TestControlSecretSnapshot(t *testing.T) {
+	r := New(t.TempDir(), nil)
+	require.NoError(t, r.Add(DefaultEntry("demo", exampleUpstream)))
+	entry, ok := r.Get("demo")
+	require.True(t, ok)
+	r.secrets.refreshIfChanged()
+	original, ok := r.secrets.snapshotSecret(entry)
+	require.True(t, ok)
+	rotated := rotateWithSameMetadata(t, r.secrets.path, entry.Name)
+	r.secrets.refreshIfChanged()
+	current, ok := r.secrets.snapshotSecret(entry)
+	require.True(t, ok && current == rotated && current != original)
+	require.NoError(t, os.Chmod(r.secrets.path, 0644))
+	r.secrets.refreshIfChanged()
+	_, ok = r.secrets.snapshotSecret(entry)
+	require.False(t, ok, "invalid permissions clear the snapshot")
+	require.NoError(t, os.Chmod(r.secrets.path, 0600))
+	r.secrets.refreshIfChanged()
+	current, ok = r.secrets.snapshotSecret(entry)
+	require.True(t, ok && current == rotated)
+}
+
+func rotateWithSameMetadata(t *testing.T, path, name string) string {
+	t.Helper()
+	before, err := os.Stat(path)
+	require.NoError(t, err)
+	saved, err := os.ReadFile(path)
+	require.NoError(t, err)
+	staged := NewSecrets(t.TempDir())
+	require.NoError(t, os.WriteFile(staged.path, saved, 0600))
+	rotated, err := staged.Rotate(name)
+	require.NoError(t, err)
+	data, err := os.ReadFile(staged.path)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(path, data, 0600))
+	require.NoError(t, os.Chtimes(path, before.ModTime(), before.ModTime()))
+	after, err := os.Stat(path)
+	require.NoError(t, err)
+	require.True(t, os.SameFile(before, after), "fixture must keep the same inode")
+	require.Equal(t, before.ModTime(), after.ModTime())
+	require.Equal(t, before.Size(), after.Size())
+	return rotated
 }

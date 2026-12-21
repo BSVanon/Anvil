@@ -77,6 +77,11 @@ func deployWithOptions(options deployOptions) (result deployResult) {
 
 	preflightDeployPlans(plans, options.configDir, options.dryRun)
 
+	for _, plan := range plans {
+		if err := installDeploySidecars(plan, options.dryRun); err != nil {
+			fatal("install sidecar registry: " + err.Error())
+		}
+	}
 	ok("Pre-flight passed")
 
 	// ── Install binary ──

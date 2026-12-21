@@ -68,6 +68,9 @@ func dispatch(args []string) bool {
 	case "brc105":
 		cmdBRC105(args[1:])
 		return true
+	case "sidecar":
+		cmdSidecar(args[1:])
+		return true
 	case "ohttp":
 		cmdOHTTP(args[1:])
 		return true

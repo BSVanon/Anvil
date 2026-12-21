@@ -11,8 +11,9 @@ import (
 // so a manual edit invalidates quotes even when it leaves both nonces intact.
 type registryEntry struct {
 	entryJSON
-	Instance string `json:"instance,omitempty"`
-	Edit     string `json:"edit,omitempty"`
+	Instance        string `json:"instance,omitempty"`
+	Edit            string `json:"edit,omitempty"`
+	CredentialBound bool   `json:"credential_bound,omitempty"`
 }
 
 func (e *registryEntry) UnmarshalJSON(data []byte) error {
@@ -22,12 +23,13 @@ func (e *registryEntry) UnmarshalJSON(data []byte) error {
 }
 
 func toRegistryEntry(e Entry) registryEntry {
-	return registryEntry{entryJSON: entryJSON(e), Instance: e.instance, Edit: e.edit}
+	return registryEntry{entryJSON: entryJSON(e), Instance: e.instance, Edit: e.edit, CredentialBound: e.credentialBound}
 }
 
 func (e registryEntry) entry() Entry {
 	entry := Entry(e.entryJSON)
 	entry.instance, entry.edit = e.Instance, e.Edit
+	entry.credentialBound = e.CredentialBound
 	// The decoded entry can contain only JSON-representable values.
 	data, _ := json.Marshal(e)
 	digest := sha256.Sum256(data)
@@ -35,10 +37,18 @@ func (e registryEntry) entry() Entry {
 	return entry
 }
 
-func writeEntries(path string, entries []Entry) error {
+func encodeEntries(entries []Entry) ([]byte, error) {
 	top := make([]registryEntry, len(entries))
 	for i, entry := range entries {
 		top[i] = toRegistryEntry(entry)
 	}
-	return writeJSON(path, top)
+	return encodeSidecarJSON(top)
+}
+
+func writeEntries(path string, entries []Entry) error {
+	data, err := encodeEntries(entries)
+	if err != nil {
+		return err
+	}
+	return writeSidecarJSON(path, data)
 }

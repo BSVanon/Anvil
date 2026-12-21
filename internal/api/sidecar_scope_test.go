@@ -181,10 +181,19 @@ func TestScopedSidecarAuthAndReload(t *testing.T) {
 	require.Equal(t, http.StatusForbidden, f.call(t, reader, "GET", "/sidecar/v1/events", nil).status)
 
 	// Keep the same listener and secret while removing admin_read by reload.
-	reader.entry.Scopes = []string{sidecar.ScopePrivateRead}
-	body, err := json.Marshal([]sidecar.Entry{events.entry, reader.entry})
+	file := filepath.Join(f.dir, "sidecars.json")
+	body, err := os.ReadFile(file)
 	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(filepath.Join(f.dir, "sidecars.json"), body, 0600))
+	var persisted []map[string]any
+	require.NoError(t, json.Unmarshal(body, &persisted))
+	for _, entry := range persisted {
+		if entry["name"] == reader.entry.Name {
+			entry["scopes"] = []string{sidecar.ScopePrivateRead}
+		}
+	}
+	body, err = json.Marshal(persisted)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(file, body, 0600))
 	require.NoError(t, f.Load())
 	require.Equal(t, http.StatusUnauthorized, f.call(t, reader, "GET", "/admin/node", nil).status)
 	require.Equal(t, http.StatusOK, f.call(t, reader, "GET", "/topics", nil).status)

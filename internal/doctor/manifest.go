@@ -4,14 +4,15 @@ package doctor
 type FieldType string
 
 const (
-	FieldBool      FieldType = "boolean"
-	FieldInteger   FieldType = "integer"
-	FieldNumber    FieldType = "number"
-	FieldString    FieldType = "string"
-	FieldHost      FieldType = "host"
-	FieldEndpoint  FieldType = "endpoint"
-	FieldIPArray   FieldType = "ip_array"
-	FieldTimestamp FieldType = "timestamp"
+	FieldBool        FieldType = "boolean"
+	FieldInteger     FieldType = "integer"
+	FieldNumber      FieldType = "number"
+	FieldString      FieldType = "string"
+	FieldStringArray FieldType = "string_array"
+	FieldHost        FieldType = "host"
+	FieldEndpoint    FieldType = "endpoint"
+	FieldIPArray     FieldType = "ip_array"
+	FieldTimestamp   FieldType = "timestamp"
 	// FieldLogTemplate is a normalised operator log template: printable text
 	// with values already replaced, bounded in length, holding no path.
 	FieldLogTemplate FieldType = "log_template"
@@ -209,6 +210,9 @@ func Manifest() []Definition {
 }
 
 func definition(id string) (Definition, bool) {
+	if def, ok := sidecarDefinition(id); ok {
+		return def, true
+	}
 	for _, item := range manifest {
 		if item.ID == id {
 			return item, true

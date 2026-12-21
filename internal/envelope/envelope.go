@@ -131,6 +131,7 @@ type Envelope struct {
 	// IngestFrom backfilled it. Such an envelope may form a rule pin but never
 	// update one: anyone can replay it, and the backfill would make it look new.
 	zeroTimestamp bool
+	heartbeat     *heartbeatServices
 }
 
 // SigningDigest computes the canonical digest that the signature must cover.

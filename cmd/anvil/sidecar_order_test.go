@@ -22,7 +22,7 @@ func TestSidecarPublicationPrecedesDaemonListeners(t *testing.T) {
 			switch fn := n.Fun.(type) {
 			case *ast.SelectorExpr:
 				switch fn.Sel.Name {
-				case "prepareSidecars", "startGASP", "ListenAndServe", "ListenAndServeTLS":
+				case "prepareSidecars", "startMesh", "startGASP", "ListenAndServe", "ListenAndServeTLS":
 					events = append(events, fn.Sel.Name)
 				}
 			case *ast.Ident:
@@ -34,6 +34,6 @@ func TestSidecarPublicationPrecedesDaemonListeners(t *testing.T) {
 		}
 		return true
 	})
-	require.Equal(t, []string{"prepareSidecars", "prepareGateway", "startSidecars", "startGASP", "startGateway",
+	require.Equal(t, []string{"prepareSidecars", "prepareGateway", "startSidecars", "startMesh", "startGASP", "startGateway",
 		"ListenAndServeTLS", "ListenAndServe"}, events)
 }

@@ -2,27 +2,30 @@ package api
 
 import (
 	"net/http"
+	"slices"
 	"sort"
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/envelope"
 	"github.com/BSVanon/Anvil/internal/feeds"
+	"github.com/BSVanon/Anvil/internal/sidecar"
 	"github.com/BSVanon/Anvil/internal/version"
 )
 
 // MeshNode represents a single node in the merged read-model.
 // Evidence flags preserve the source of each piece of data.
 type MeshNode struct {
-	Identity    string       `json:"identity"`
-	Name        string       `json:"name"`
-	Version     string       `json:"version"`
-	URL         string       `json:"url"`
-	Height      uint32       `json:"height,omitempty"`
-	Peers       int          `json:"peers,omitempty"`
-	Topics      []string     `json:"topics,omitempty"`
-	TopicsTotal int          `json:"topics_total,omitempty"`
-	LastSeen    string       `json:"last_seen"`
-	Evidence    MeshEvidence `json:"evidence"`
+	Identity    string                  `json:"identity"`
+	Name        string                  `json:"name"`
+	Version     string                  `json:"version"`
+	URL         string                  `json:"url"`
+	Height      uint32                  `json:"height,omitempty"`
+	Peers       int                     `json:"peers,omitempty"`
+	Topics      []string                `json:"topics,omitempty"`
+	TopicsTotal int                     `json:"topics_total,omitempty"`
+	LastSeen    string                  `json:"last_seen"`
+	Evidence    MeshEvidence            `json:"evidence"`
+	Services    []sidecar.Advertisement `json:"services,omitempty"`
 }
 
 const (
@@ -52,6 +55,11 @@ type MeshEvidence struct {
 // and switchability decisions without guessing.
 func (s *Server) handleMeshNodes(w http.ResponseWriter, r *http.Request) {
 	now := time.Now()
+	service, include, ok := meshServiceQuery(r.URL.RawQuery)
+	if !ok {
+		writeCodedError(w, http.StatusBadRequest, "ERR_MESH_SERVICE_QUERY", "Invalid mesh service query.")
+		return
+	}
 	peerView := s.publicationPolicy.PublicPeerView()
 	privateCensus := newMeshPrivateCensus(s, peerView.PublishTopology)
 
@@ -92,6 +100,9 @@ func (s *Server) handleMeshNodes(w http.ResponseWriter, r *http.Request) {
 	}
 	if s.gossipMgr != nil {
 		selfNode.node.Peers = peerView.Count
+	}
+	if include && s.sidecars != nil && peerView.PublishTopology {
+		selfNode.node.Services = s.sidecars.Advertisements(true)
 	}
 	nodes[s.identityPub] = selfNode
 
@@ -147,6 +158,9 @@ func (s *Server) handleMeshNodes(w http.ResponseWriter, r *http.Request) {
 		}
 		b.node.Height = hb.Height
 		b.node.Peers = hb.Peers
+		if include {
+			b.node.Services = env.HeartbeatAdvertisements()
+		}
 		if len(hb.Topics) > 0 {
 			b.node.Topics = make([]string, 0, min(len(hb.Topics), maxMeshNodeTopics))
 			for _, topic := range hb.Topics {
@@ -195,6 +209,9 @@ func (s *Server) handleMeshNodes(w http.ResponseWriter, r *http.Request) {
 	// Build sorted result: self first, then direct peers, then observed, then registered-only
 	result := make([]MeshNode, 0, len(nodes))
 	for _, b := range nodes {
+		if service != "" && !slices.ContainsFunc(b.node.Services, func(ad sidecar.Advertisement) bool { return ad.Name == service }) {
+			continue
+		}
 		// Default name to truncated identity if nothing better
 		if b.node.Name == "" && len(b.node.Identity) > 16 {
 			b.node.Name = b.node.Identity[:16] + "..."

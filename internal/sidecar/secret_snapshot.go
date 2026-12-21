@@ -1,10 +1,9 @@
 package sidecar
 
 import (
-	"os"
+	"crypto/sha256"
+	"maps"
 	"sync"
-	"syscall"
-	"time"
 )
 
 // secretSnapshot is the in-memory copy request authentication reads, so a
@@ -12,53 +11,36 @@ import (
 // every reload and when the file changes on disk (a rotation by another
 // process).
 type secretSnapshot struct {
-	mu    sync.RWMutex
-	byKey map[string]string
-	sig   secretFileSig
+	mu     sync.RWMutex
+	byName map[string]credential
+	digest [sha256.Size]byte
 }
 
-type secretFileSig struct {
-	modified time.Time
-	size     int64
-	inode    uint64
-}
-
-func (s *Secrets) fileSig() secretFileSig {
-	info, err := os.Lstat(s.path)
-	if err != nil {
-		return secretFileSig{}
-	}
-	sig := secretFileSig{modified: info.ModTime(), size: info.Size()}
-	if stat, ok := info.Sys().(*syscall.Stat_t); ok {
-		sig.inode = stat.Ino
-	}
-	return sig
-}
-
-// refresh re-reads the file into the snapshot. An unreadable file leaves it
-// empty, so authentication fails closed.
-func (s *Secrets) refresh() {
-	sig := s.fileSig()
-	all, _ := s.read()
-	s.snapshot.mu.Lock()
-	s.snapshot.byKey, s.snapshot.sig = all, sig
-	s.snapshot.mu.Unlock()
-}
-
-// refreshIfChanged costs one stat; the registry calls it on its one-second tick.
+// refreshIfChanged compares the bytes read from the private file. An invalid
+// read clears the snapshot even if the content digest happened to stay the same.
 func (s *Secrets) refreshIfChanged() {
-	s.snapshot.mu.RLock()
-	same := s.snapshot.sig == s.fileSig()
-	s.snapshot.mu.RUnlock()
-	if !same {
-		s.refresh()
+	retired, err := s.readRetirements()
+	all, stamp, _ := s.readStamped()
+	if err != nil {
+		all = nil
+	} else {
+		for name, key := range all {
+			if retired.contains(name, key.Key) {
+				delete(all, name)
+			}
+		}
+	}
+	s.snapshot.mu.Lock()
+	defer s.snapshot.mu.Unlock()
+	if s.snapshot.digest != stamp.digest || !maps.Equal(s.snapshot.byName, all) || (s.snapshot.byName == nil) != (all == nil) {
+		s.snapshot.byName, s.snapshot.digest = all, stamp.digest
 	}
 }
 
 // snapshotSecret answers from memory.
-func (s *Secrets) snapshotSecret(name string) (string, bool) {
+func (s *Secrets) snapshotSecret(entry Entry) (string, bool) {
 	s.snapshot.mu.RLock()
 	defer s.snapshot.mu.RUnlock()
-	secret := s.snapshot.byKey[name]
-	return secret, secret != ""
+	key := s.snapshot.byName[entry.Name]
+	return key.Key, key.matches(entry)
 }

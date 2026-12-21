@@ -30,7 +30,7 @@ type advertisedSidecarPayment struct {
 
 func (s *Server) advertisedSidecarPayments() []advertisedSidecarPayment {
 	pg := s.paymentGate
-	if s.sidecars == nil || pg == nil || pg.payeeScriptHex == "" {
+	if s.sidecars == nil || pg == nil || pg.payeeScriptHex == "" || !s.publicationPolicy.PublicPeerView().PublishTopology {
 		return nil
 	}
 	var out []advertisedSidecarPayment

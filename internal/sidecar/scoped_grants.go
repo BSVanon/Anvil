@@ -33,8 +33,11 @@ func (g ScopedGrant) Valid(scope string) bool {
 
 func (g ScopedGrant) validLocked() bool {
 	svc := g.registry.services[g.Name()]
-	secret, found := g.registry.secrets.snapshotSecret(g.Name())
-	return svc != nil && svc == g.svc && found && g.secret == secret && slices.Contains(svc.entry.Scopes, g.scope)
+	if svc == nil || svc != g.svc || svc.blocked {
+		return false
+	}
+	secret, found := g.registry.secrets.snapshotSecret(svc.entry)
+	return found && g.secret == secret && slices.Contains(svc.entry.Scopes, g.scope)
 }
 
 type scopedStream struct {

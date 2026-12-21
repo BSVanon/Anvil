@@ -3,7 +3,9 @@ package main
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"log"
+	"net"
 	"net/http"
 	"time"
 
@@ -14,7 +16,7 @@ import (
 
 // startMeshNetworking owns the long-running socket loops and returns the
 // heartbeat source for the currently verified/configured advertised URL.
-func startMeshNetworking(ctx context.Context, cfg *config.Config, manager *gossip.Manager) func() string {
+func startMeshNetworking(ctx context.Context, cfg *config.Config, manager *gossip.Manager, listener net.Listener) func() string {
 	if manager == nil {
 		return func() string { return "" }
 	}
@@ -39,7 +41,7 @@ func startMeshNetworking(ctx context.Context, cfg *config.Config, manager *gossi
 		log.Printf("anvil mesh: connecting to %d class peers (auto-reconnect enabled)", classDials)
 	}
 
-	startMeshListener(cfg, manager)
+	startMeshListener(cfg, manager, listener)
 	go manager.RunPeerExchange(ctx)
 	manager.StartPeerExchangeAdvertiser(ctx, gossip.PeerAdvertiseConfig{
 		ExplicitURL: cfg.Mesh.AdvertiseURL,
@@ -50,8 +52,15 @@ func startMeshNetworking(ctx context.Context, cfg *config.Config, manager *gossi
 	return manager.PeerExchangeAdvertisedURL
 }
 
-func startMeshListener(cfg *config.Config, manager *gossip.Manager) {
-	if cfg.Node.Listen == "" {
+func reserveMeshListener(listen string) (net.Listener, error) {
+	if listen == "" {
+		return nil, nil
+	}
+	return net.Listen("tcp", listen)
+}
+
+func startMeshListener(cfg *config.Config, manager *gossip.Manager, listener net.Listener) {
+	if listener == nil {
 		return
 	}
 	go func() {
@@ -65,13 +74,13 @@ func startMeshListener(cfg *config.Config, manager *gossip.Manager) {
 		if cfg.API.TLSCert != "" && cfg.API.TLSKey != "" {
 			log.Printf("mesh listener on %s (wss, TLS)", cfg.Node.Listen)
 			server.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS12}
-			if err := server.ListenAndServeTLS(cfg.API.TLSCert, cfg.API.TLSKey); err != nil {
+			if err := server.ServeTLS(listener, cfg.API.TLSCert, cfg.API.TLSKey); err != nil && !errors.Is(err, net.ErrClosed) {
 				fatalf("mesh listener: %v", err)
 			}
 			return
 		}
 		log.Printf("mesh listener on %s (ws, no TLS — dev only)", cfg.Node.Listen)
-		if err := server.ListenAndServe(); err != nil {
+		if err := server.Serve(listener); err != nil && !errors.Is(err, net.ErrClosed) {
 			fatalf("mesh listener: %v", err)
 		}
 	}()

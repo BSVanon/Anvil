@@ -92,16 +92,20 @@ func boxAdminCall(cfg *config.Config, method, path string, body []byte) (map[str
 	if cfg.API.AuthToken == "" {
 		return nil, errors.New("api.auth_token is not set; the box commands use the operator token")
 	}
-	url := fmt.Sprintf("http://127.0.0.1%s%s", normalizePort(cfg.Node.APIListen), path)
-	request, err := http.NewRequest(method, url, bytes.NewReader(body))
+	origin := "http://127.0.0.1" + normalizePort(cfg.Node.APIListen)
+	return operatorCLIRequest(loopbackHTTP(10*time.Second), cfg.API.AuthToken, method, origin, path, body, false)
+}
+
+func operatorCLIRequest(client *http.Client, token, method, origin, path string, body []byte, acceptPending bool) (map[string]any, error) {
+	request, err := http.NewRequest(method, origin+path, bytes.NewReader(body))
 	if err != nil {
 		return nil, err
 	}
-	request.Header.Set("Authorization", "Bearer "+cfg.API.AuthToken)
+	request.Header.Set("Authorization", "Bearer "+token)
 	if body != nil {
 		request.Header.Set("Content-Type", "application/json")
 	}
-	response, err := loopbackHTTP(10 * time.Second).Do(request)
+	response, err := client.Do(request)
 	if err != nil {
 		return nil, errors.New("the node did not answer; is it running?")
 	}
@@ -110,7 +114,7 @@ func boxAdminCall(cfg *config.Config, method, path string, body []byte) (map[str
 	if err := json.NewDecoder(io.LimitReader(response.Body, 64<<20)).Decode(&value); err != nil {
 		return nil, fmt.Errorf("%s %s answered %d without JSON", method, path, response.StatusCode)
 	}
-	if response.StatusCode != http.StatusOK {
+	if response.StatusCode != http.StatusOK && !(acceptPending && response.StatusCode == http.StatusAccepted) {
 		message, _ := value["error"].(string)
 		if code, _ := value["code"].(string); code != "" {
 			message = code + ": " + message

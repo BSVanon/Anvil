@@ -29,9 +29,13 @@ func (r *Registry) SetBindingCatalog(c BindingCatalog) {
 	r.catalog = BindingCatalog{maps.Clone(c.LookupServices), maps.Clone(c.AdmissionTopics)}
 }
 
-type BindingError struct{ message string }
+type BindingError struct {
+	message string
+	reason  string
+}
 
-func (e *BindingError) Error() string { return e.message }
+func (e *BindingError) Error() string          { return e.message }
+func (e *BindingError) OperatorReason() string { return e.reason }
 
 func (e Entry) bindingNames() [bindingKinds][]string {
 	return [bindingKinds][]string{e.LookupServices, e.AdmissionTopics}
@@ -43,7 +47,7 @@ func (e Entry) validateBindingNames() error {
 	for kind, names := range e.bindingNames() {
 		for _, name := range names {
 			if !strings.HasPrefix(name, prefixes[kind]) || len(name) <= len(prefixes[kind]) {
-				return &BindingError{fmt.Sprintf("sidecar %q: invalid %s name %q", e.Name, bindingFields[kind], name)}
+				return &BindingError{fmt.Sprintf("sidecar %q: invalid %s name %q", e.Name, bindingFields[kind], name), "invalid sidecar binding name"}
 			}
 		}
 	}
@@ -57,10 +61,10 @@ func (r *Registry) validateBindings(entries []Entry) error {
 		for kind, names := range entry.bindingNames() {
 			for _, name := range names {
 				if !declared[kind][name] {
-					return &BindingError{fmt.Sprintf("sidecar %q: %s name %q is not declared and hosted", entry.Name, bindingFields[kind], name)}
+					return &BindingError{fmt.Sprintf("sidecar %q: %s name %q is not declared and hosted", entry.Name, bindingFields[kind], name), "sidecar binding must name a declared and hosted service or topic"}
 				}
 				if previous, ok := seen[kind][name]; ok {
-					return &BindingError{fmt.Sprintf("sidecar %q: %s name %q already bound by %q", entry.Name, bindingFields[kind], name, previous)}
+					return &BindingError{fmt.Sprintf("sidecar %q: %s name %q already bound by %q", entry.Name, bindingFields[kind], name, previous), "sidecar binding is already assigned"}
 				}
 				if seen[kind] == nil {
 					seen[kind] = make(map[string]string)
@@ -80,9 +84,18 @@ type decisionBinding struct {
 	inFlight atomic.Int32
 }
 
-func (r *Registry) publishBindings(entries []Entry, services map[string]*service) {
+func (r *Registry) publishBindings(entries []Entry, services map[string]*service, retain bool) {
 	var next *decisionBindings
 	old := r.bindings.Load()
+	if retain && old != nil {
+		next = new(decisionBindings)
+		for kind, bindings := range *old {
+			next[kind] = make(map[string]*decisionBinding, len(bindings))
+			for name := range bindings {
+				next[kind][name] = &decisionBinding{}
+			}
+		}
+	}
 	for _, entry := range entries {
 		for kind, names := range entry.bindingNames() {
 			for _, name := range names {
@@ -93,6 +106,9 @@ func (r *Registry) publishBindings(entries []Entry, services map[string]*service
 					next[kind] = make(map[string]*decisionBinding)
 				}
 				svc := services[entry.Name]
+				if svc != nil && svc.blocked {
+					svc = nil
+				}
 				binding := &decisionBinding{service: svc}
 				if old != nil {
 					if previous := old[kind][name]; previous != nil && previous.service == svc {

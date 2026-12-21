@@ -207,6 +207,10 @@ func sanitizeTypedField(schema FieldSchema, value any) (any, bool) {
 		if textOK {
 			safe, ok = safeString(text)
 		}
+	case FieldStringArray:
+		if values, valid := value.([]string); valid {
+			safe, ok = safeStringArray(values)
+		}
 	case FieldLogTemplate:
 		text, textOK := value.(string)
 		if textOK {

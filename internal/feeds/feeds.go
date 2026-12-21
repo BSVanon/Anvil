@@ -12,6 +12,7 @@ import (
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 
 	"github.com/BSVanon/Anvil/internal/envelope"
+	"github.com/BSVanon/Anvil/internal/sidecar"
 )
 
 // Publisher publishes signed envelopes into the local store and gossip mesh.
@@ -37,17 +38,21 @@ func NewPublisher(key *ec.PrivateKey, store *envelope.Store, broadcast func(*env
 }
 
 // publish creates, signs, ingests, and broadcasts an envelope.
-func (p *Publisher) publish(topic, payload string, ttl int) {
+func (p *Publisher) publish(topic, payload string, ttl int, origin envelope.Origin) {
+	p.publishAt(topic, payload, ttl, origin, time.Now().Unix())
+}
+
+func (p *Publisher) publishAt(topic, payload string, ttl int, origin envelope.Origin, timestamp int64) {
 	env := &envelope.Envelope{
 		Type:      "data",
 		Topic:     topic,
 		Payload:   payload,
 		TTL:       ttl,
-		Timestamp: time.Now().Unix(),
+		Timestamp: timestamp,
 	}
 	env.Sign(p.key)
 
-	if err := p.store.Ingest(env); err != nil {
+	if err := p.store.IngestFrom(env, origin); err != nil {
 		p.logger.Warn("feed publish failed", "topic", topic, "error", err)
 		return
 	}
@@ -84,17 +89,18 @@ type UpstreamStatus struct {
 
 // HeartbeatPayload is the JSON payload for mesh:heartbeat envelopes.
 type HeartbeatPayload struct {
-	Node           string          `json:"node"`
-	Version        string          `json:"version"`
-	Height         uint32          `json:"height"`
-	Peers          int             `json:"peers"`
-	Topics         []string        `json:"topics"`
-	Demand         map[string]int  `json:"demand,omitempty"` // topic → subscriber/query count
-	UpstreamStatus *UpstreamStatus `json:"upstream_status,omitempty"`
-	MeshURL        string          `json:"mesh_url,omitempty"`
-	APIURL         string          `json:"api_url,omitempty"`
-	PrivatePeers   []string        `json:"private_peers,omitempty"`
-	Timestamp      int64           `json:"ts"`
+	Node           string                    `json:"node"`
+	Version        string                    `json:"version"`
+	Height         uint32                    `json:"height"`
+	Peers          int                       `json:"peers"`
+	Topics         []string                  `json:"topics"`
+	Demand         map[string]int            `json:"demand,omitempty"` // topic → subscriber/query count
+	UpstreamStatus *UpstreamStatus           `json:"upstream_status,omitempty"`
+	MeshURL        string                    `json:"mesh_url,omitempty"`
+	APIURL         string                    `json:"api_url,omitempty"`
+	PrivatePeers   []string                  `json:"private_peers,omitempty"`
+	Timestamp      int64                     `json:"ts"`
+	Services       sidecar.AdvertisementList `json:"services,omitempty"`
 }
 
 // HeartbeatSources bundles the data-source callbacks RunHeartbeat needs.
@@ -117,6 +123,7 @@ type HeartbeatSources struct {
 	MeshURLFn        func() string          // optional, verified/configured mesh address
 	APIURLFn         func() string          // optional, checked https API base url; "" omits it
 	PrivatePeersFn   func() []string        // optional, anonymous tags for live hidden peers
+	ServicesFn       func() []sidecar.Advertisement
 }
 
 // RunHeartbeat publishes a mesh:heartbeat envelope every interval.
@@ -196,8 +203,12 @@ func (p *Publisher) publishHeartbeat(ttl int, sources HeartbeatSources) {
 		PrivatePeers:   privatePeers,
 		Timestamp:      time.Now().Unix(),
 	}
+	origin := envelope.LocalOrigin()
+	if sources.ServicesFn != nil {
+		hb.Services = sources.ServicesFn()
+	}
 	data, _ := json.Marshal(hb)
-	p.publish("mesh:heartbeat", string(data), ttl)
+	p.publishAt("mesh:heartbeat", string(data), ttl, origin, hb.Timestamp)
 	p.logger.Debug("heartbeat published", "height", hb.Height, "peers", hb.Peers)
 }
 
@@ -233,7 +244,7 @@ func (p *Publisher) RunBlockTip(ctx context.Context, pollInterval time.Duration,
 					Node:   p.nodeName,
 				}
 				data, _ := json.Marshal(tip)
-				p.publish("mesh:blocks", string(data), 300)
+				p.publish("mesh:blocks", string(data), 300, envelope.LocalOrigin())
 				p.logger.Info("block tip published", "height", h, "hash", truncateHash(hash))
 				lastHeight = h
 			}

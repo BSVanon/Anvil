@@ -1,0 +1,50 @@
+package doctor
+
+import (
+	"strings"
+
+	"github.com/BSVanon/Anvil/internal/sidecar"
+)
+
+func sidecarDefinition(id string) (Definition, bool) {
+	name, ok := strings.CutPrefix(id, "sidecar.")
+	if !ok || !sidecar.ValidName(name) {
+		return Definition{}, false
+	}
+	return check("sidecar", id, "the side-car is configured", "warn when unhealthy or a binding is unavailable",
+		enumField("health", "healthy", "unhealthy", "unreachable"),
+		enumField("last_error", "unavailable", "timeout", "http_status", "connection"),
+		FieldSchema{Name: "unavailable_bindings", Type: FieldStringArray}), true
+}
+
+func sidecarResults(diagnostics []sidecar.Diagnostic, variants []secretVariant) []Result {
+	var results []Result
+	for _, d := range diagnostics {
+		result := Result{ID: "sidecar." + d.Name, Status: StatusOK, Fields: map[string]any{"health": d.Health}}
+		if d.Health != "healthy" || len(d.UnavailableBindings) != 0 {
+			result.Status = StatusWarn
+		}
+		if d.LastError != "" {
+			result.Fields["last_error"] = d.LastError
+		}
+		if len(d.UnavailableBindings) != 0 {
+			result.Fields["unavailable_bindings"] = d.UnavailableBindings
+		}
+		if safe, ok := sanitizeResult(result, variants); ok {
+			results = append(results, safe)
+		}
+	}
+	return results
+}
+
+func safeStringArray(values []string) ([]string, bool) {
+	result := make([]string, 0, len(values))
+	for _, value := range values {
+		safe, ok := safeString(value)
+		if !ok {
+			return nil, false
+		}
+		result = append(result, safe)
+	}
+	return result, true
+}

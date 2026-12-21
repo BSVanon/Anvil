@@ -20,6 +20,7 @@ type deployOptions struct {
 	acmeEmail                              string
 	acmeAcceptTOSSet, acmeEmailSet         bool
 	setAssignments                         []string
+	sidecarFile                            string
 }
 
 func parseDeployOptions(args []string) deployOptions {
@@ -46,6 +47,7 @@ func parseDeployOptions(args []string) deployOptions {
 	fs.BoolVar(&options.dryRun, "dry-run", false, "validate and show what would happen without changing anything")
 	fs.BoolVar(&options.skipHealth, "skip-health", false, "skip post-deploy health check")
 	fs.BoolVar(&options.autoUpdate, "auto-update", false, "enable signed automatic updates after deployment")
+	fs.StringVar(&options.sidecarFile, "sidecars", "", "install a side-car registry JSON file")
 	fs.Var(&setFlags, "set", "set any config key (repeatable section.key=value)")
 	_ = fs.Parse(args)
 	fs.Visit(func(f *flag.Flag) {
@@ -64,7 +66,7 @@ func parseDeployOptions(args []string) deployOptions {
 
 func repeatedDeployFlag(args []string) string {
 	valueFlags := map[string]bool{
-		"config-dir": true, "data-dir": true, "install-dir": true,
+		"config-dir": true, "data-dir": true, "install-dir": true, "sidecars": true,
 		"nodes": true, "seed": true, "name": true, "public-url": true,
 		"mode": true, "api-host": true, "api-ips": true, "gateway-peers": true, "acme-email": true,
 	}
@@ -120,6 +122,11 @@ func resolveDeployOptions(options deployOptions) ([]string, []deployPlan) {
 			fatal("--set: " + err.Error())
 		}
 		plans = append(plans, plan)
+	}
+	if options.sidecarFile != "" {
+		if err := prepareDeploySidecars(options.sidecarFile, plans, options.configDir); err != nil {
+			fatal("--sidecars: " + err.Error())
+		}
 	}
 	// Each node's cap passed alone; two nodes on one disk must also fit together.
 	allOpts := make([]storage.Options, 0, len(plans))

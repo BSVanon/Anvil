@@ -91,6 +91,10 @@ var legacyDoctorRegistrations = buildLegacyDoctorRegistry(map[string][]legacyOut
 	"doctorChannelsChecks": {
 		r("skip", channelDoctorIDs...), r("skip", channelDoctorIDs...), r("skip", channelDoctorIDs...),
 	},
+	"printSidecarDoctor": {
+		r("pass", "sidecar.sample"),
+		r("warn", "sidecar.sample"),
+	},
 	"printChannelsDoctorResults": {
 		r("warn", "channels.scheduler"), r("pass", "channels.scheduler"), r("skip", "channels.scheduler"),
 		r("warn", "channels.overdue"), r("pass", "channels.overdue"), r("skip", "channels.overdue"),
@@ -288,7 +292,11 @@ func validateLegacyDoctorRegistry(sources map[string]string) []string {
 			problems = append(problems, fmt.Sprintf("legacy output %s#%d has no structured ID", key.Function, key.Ordinal))
 		}
 		for _, id := range registration.IDs {
-			if _, ok := known[id]; !ok {
+			_, knownStatic := known[id]
+			// The side-car family has no fallback row. Check a concrete ID
+			// against the same sanitizer that handles configured rows.
+			_, knownSidecar := doctor.SanitizeResult(doctor.Result{ID: id, Status: doctor.StatusOK})
+			if !knownStatic && (id != "sidecar.sample" || !knownSidecar) {
 				problems = append(problems, fmt.Sprintf("legacy output %s#%d registers unknown ID %s", key.Function, key.Ordinal, id))
 			}
 			registeredIDs[id] = true

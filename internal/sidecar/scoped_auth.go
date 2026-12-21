@@ -77,8 +77,11 @@ func (c *Control) admitScoped(r *http.Request, scope string, now time.Time) (Sco
 	c.registry.mu.RLock()
 	defer c.registry.mu.RUnlock()
 	svc := c.registry.services[fields.Name]
-	secret, found := c.registry.secrets.snapshotSecret(fields.Name)
-	if svc == nil || !found || !slices.Contains(svc.entry.Scopes, scope) ||
+	if svc == nil || svc.blocked {
+		return ScopedGrant{}, nil, fields.BodySHA256, http.StatusUnauthorized
+	}
+	secret, found := c.registry.secrets.snapshotSecret(svc.entry)
+	if !found || !slices.Contains(svc.entry.Scopes, scope) ||
 		!hmac.Equal(scopedMAC(secret, fields, lines), digest) {
 		return ScopedGrant{}, nil, fields.BodySHA256, http.StatusUnauthorized
 	}

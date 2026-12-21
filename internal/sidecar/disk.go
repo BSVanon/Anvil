@@ -113,12 +113,24 @@ func readSidecarJSON(path string, v any, private, secret bool) (fileStamp, error
 }
 
 func writeJSON(path string, v any) error {
-	data, err := json.MarshalIndent(v, "", "  ")
+	data, err := encodeSidecarJSON(v)
 	if err != nil {
 		return err
 	}
-	if len(data)+1 > maxSidecarFileBytes {
-		return errSidecarFile
+	return writeSidecarJSON(path, data)
+}
+
+func encodeSidecarJSON(v any) ([]byte, error) {
+	data, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return nil, err
 	}
-	return sitesfile.AtomicWriteFile(path, append(data, '\n'), 0600, -1, -1)
+	if len(data)+1 > maxSidecarFileBytes {
+		return nil, &entryRefusal{"sidecar file exceeds 64 KiB"}
+	}
+	return append(data, '\n'), nil
+}
+
+func writeSidecarJSON(path string, data []byte) error {
+	return sitesfile.AtomicWriteFile(path, data, 0600, -1, -1)
 }

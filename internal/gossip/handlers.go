@@ -236,7 +236,7 @@ func (m *Manager) onDataAfterClassRate(senderPK string, raw json.RawMessage, cou
 		m.presenceMu.RUnlock()
 	}
 
-	if !env.NoGossip && !env.Private {
+	if !env.NoGossip && !env.Private && !m.localServiceHeartbeatRestricted(env) {
 		m.forwardToInterested(senderPK, env.Topic, raw, effectiveOrigin.Floor)
 	}
 

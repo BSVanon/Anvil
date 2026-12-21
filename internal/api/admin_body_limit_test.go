@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/BSVanon/Anvil/internal/sidecar"
 )
 
 type repeatedAdminBody byte
@@ -30,6 +32,7 @@ func TestEveryAdminBodyRouteRejectsOversizeBody(t *testing.T) {
 		OperatorSitesFile: filepath.Join(dataDir, "operator.conf"), RegistrationSitesFile: filepath.Join(dataDir, "registrations.conf"),
 		TxFolder: folder, DataDir: dataDir, TxFolderMaxBytes: 64,
 	}})
+	srv.SetSidecars(sidecar.New(dataDir, nil))
 	oversize := `"` + strings.Repeat("x", maxAdminJSONBody+1)
 	for _, test := range []struct {
 		name   string
@@ -37,6 +40,9 @@ func TestEveryAdminBodyRouteRejectsOversizeBody(t *testing.T) {
 		path   string
 	}{
 		{"settings patch", http.MethodPatch, "/admin/settings"},
+		{"sidecar add", http.MethodPost, "/admin/sidecars"},
+		{"sidecar set", http.MethodPut, "/admin/sidecars/worker"},
+		{"sidecar remove", http.MethodDelete, "/admin/sidecars/worker"},
 		{"site add", http.MethodPost, "/admin/sites"},
 		{"site remove", http.MethodDelete, "/admin/sites/oversize.invalid"},
 		{"site pin", http.MethodPut, "/admin/sites/oversize.invalid/pin"},

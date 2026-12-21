@@ -2,7 +2,6 @@ package sidecar
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -15,6 +14,7 @@ import (
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/netguard"
+	"github.com/BSVanon/Anvil/internal/sitesfile"
 )
 
 var errRegistry = errors.New("sidecar registry unavailable")
@@ -26,6 +26,7 @@ const (
 
 type service struct {
 	entry      Entry
+	blocked    bool
 	status     HealthStatus
 	generation context.Context
 	retire     context.CancelFunc
@@ -46,10 +47,12 @@ type Registry struct {
 	inFlight map[string]int
 
 	// Disk operations serialize independently of request admission and probes.
-	disk    chan struct{}
-	stamp   fileStamp
-	warning string
-	pending bool
+	disk          chan struct{}
+	writeRegistry func(data []byte, check func() error) error
+	stamp         fileStamp
+	diskStamp     atomic.Pointer[fileStamp]
+	warning       string
+	pending       bool
 
 	ctx    context.Context
 	probes sync.WaitGroup
@@ -69,10 +72,14 @@ func New(dataDir string, logger *slog.Logger) *Registry {
 	client.CheckRedirect = func(*http.Request, []*http.Request) error {
 		return http.ErrUseLastResponse
 	}
+	path := filepath.Join(dataDir, "sidecars.json")
 	return &Registry{
-		path: filepath.Join(dataDir, "sidecars.json"), logger: logger,
+		path: path, logger: logger,
 		secrets: NewSecrets(dataDir), client: client, transport: transport, disk: make(chan struct{}, 1),
 		services: make(map[string]*service), inFlight: make(map[string]int),
+		writeRegistry: func(data []byte, check func() error) error {
+			return sitesfile.AtomicWriteFileChecked(path, data, 0600, -1, -1, check)
+		},
 	}
 }
 
@@ -96,10 +103,17 @@ func (r *Registry) load(ctx context.Context, force bool) error {
 		return err
 	}
 	defer func() { <-r.disk }()
-	// An absent startup snapshot needs no on-disk lock or reconciliation.
+	// Keep the empty startup fast path, unless credentials need cleanup.
 	if force && r.stamp == (fileStamp{}) && r.warning == "" && !r.pending {
 		if _, err := os.Lstat(r.path); errors.Is(err, os.ErrNotExist) {
-			return r.restoreDecisionBindings()
+			if err := r.restoreDecisionBindings(); err != nil {
+				return err
+			}
+			keys, err := r.secrets.read()
+			intent, intentErr := readKeyIntent(r.path)
+			if r.HasDecisionBindings() || (err == nil && len(keys) == 0 && intentErr == nil && intent.Name == "" && !r.secrets.hasRetirements()) {
+				return nil
+			}
 		}
 	}
 	// A passive read needs an existing lock only. If secrets need repairs,
@@ -124,22 +138,33 @@ func (r *Registry) load(ctx context.Context, force bool) error {
 func (r *Registry) loadLocked(ctx context.Context, locked, force bool) error {
 	entries, stamp, err := r.read()
 	if !force && !r.pending && stamp == r.stamp && r.warning != secretsWarning {
-		return nil
+		if _, err := os.Lstat(keyIntentPath(r.path)); errors.Is(err, os.ErrNotExist) && !r.secrets.hasRetirements() {
+			return nil
+		}
 	}
 	if err != nil {
 		return r.rejectDecisionReload(stamp, err)
 	}
-	if stamp == (fileStamp{}) && r.HasDecisionBindings() {
-		return r.rejectDecisionReload(stamp, errRegistry)
+	if err := r.guardMissingSnapshot(stamp); err != nil {
+		return r.rejectDecisionReload(stamp, err)
 	}
-	err = r.secrets.reconcile(ctx, entries, locked)
+	blocked, resolvedIntent, err := r.reconcileMutation(ctx, entries, locked)
+	if blocked != "" {
+		if _, bindingErr := r.persistDecisionBindings(entries, false); bindingErr != nil {
+			blocked = blockAllRegistrations
+		}
+		r.replaceUnavailable(entries, blocked)
+		r.pending = true
+		r.record(stamp, secretsWarning)
+		return err
+	}
 	if errors.Is(err, errLockRequired) {
 		return err
 	}
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	return r.acceptDecisionReload(entries, stamp, err)
+	return r.acceptDecisionReload(entries, stamp, resolvedIntent, err)
 }
 
 func (r *Registry) publishReload(entries []Entry, stamp fileStamp, code string) {
@@ -159,6 +184,7 @@ func (r *Registry) record(stamp fileStamp, code string) {
 		r.logger.Warn("sidecar configuration unavailable", "code", code)
 	}
 	r.stamp, r.warning = stamp, code
+	r.diskStamp.Store(&stamp)
 }
 
 // List returns independent copies in name order.
@@ -203,16 +229,16 @@ func (r *Registry) save(entry Entry, add bool) error {
 	if err := entry.validate(); err != nil {
 		return err
 	}
-	return r.mutate(entry.Name, true, func(entries []Entry, index int) ([]Entry, error) {
+	return r.mutate(entry.Name, add, true, func(entries []Entry, index int) ([]Entry, error) {
 		if add {
 			if index >= 0 {
-				return nil, errors.New("sidecar name already configured")
+				return nil, &entryRefusal{"sidecar name already configured"}
 			}
 			if len(entries) >= maxEntries {
-				return nil, errors.New("sidecar registry is full")
+				return nil, &entryRefusal{"sidecar registry is full"}
 			}
 		} else if index < 0 {
-			return nil, errors.New("sidecar name not configured")
+			return nil, &entryRefusal{"sidecar name not configured"}
 		}
 		nonce, err := randomHex(16)
 		if err != nil {
@@ -220,9 +246,14 @@ func (r *Registry) save(entry Entry, add bool) error {
 		}
 		if add {
 			entry.instance, entry.edit = nonce, ""
+			entry.credentialBound = true
 			return append(entries, toRegistryEntry(entry).entry()), nil
 		}
 		entry.instance, entry.edit = entries[index].instance, nonce
+		entry.credentialBound = entries[index].credentialBound
+		if entry.instance == "" {
+			entry.instance = nonce
+		}
 		entry = toRegistryEntry(entry).entry()
 		entries[index] = entry
 		return entries, nil
@@ -230,121 +261,42 @@ func (r *Registry) save(entry Entry, add bool) error {
 }
 
 func (r *Registry) Remove(name string) error {
-	return r.mutate(name, false, func(entries []Entry, index int) ([]Entry, error) {
+	return r.mutate(name, false, false, func(entries []Entry, index int) ([]Entry, error) {
 		if index < 0 {
-			return nil, errors.New("sidecar name not configured")
+			return nil, &entryRefusal{"sidecar name not configured"}
 		}
 		return slices.Delete(entries, index, index+1), nil
 	})
 }
 
-func (r *Registry) mutate(name string, validateSecrets bool, change func([]Entry, int) ([]Entry, error)) error {
-	ctx := context.Background()
-	r.disk <- struct{}{}
-	defer func() { <-r.disk }()
-	return withSidecarLock(ctx, r.path, true, func(bool) error {
-		entries, _, err := r.read()
-		if err != nil {
-			return err
-		}
-		index := slices.IndexFunc(entries, func(e Entry) bool { return e.Name == name })
-		entries, err = change(entries, index)
-		if err != nil {
-			return err
-		}
-		if !validateSecrets {
-			return r.commit(entries, func(loaded []Entry) error {
-				return r.secrets.reconcile(ctx, loaded, true)
-			})
-		}
-		return withSidecarLock(ctx, r.secrets.path, true, func(bool) error {
-			if _, err := r.secrets.read(); err != nil {
-				return err
-			}
-			return r.commit(entries, r.secrets.reconcileLocked)
-		})
-	})
-}
-
-func (r *Registry) commit(entries []Entry, reconcile func([]Entry) error) error {
-	if err := r.validateBindings(entries); err != nil {
-		return err
-	}
-	if err := writeEntries(r.path, entries); err != nil {
-		return errRegistry
-	}
-	loaded, stamp, err := r.read()
-	if err != nil {
-		// An external edit may have replaced the file after our rename.
-		// Publish the commit and let the watcher process that edit.
-		if _, err := r.persistDecisionBindings(entries); err != nil {
-			return err
-		}
-		r.replace(entries)
-		r.pending = true
-		r.record(fileStamp{}, registryWarning)
-		return nil
-	}
-	code := ""
-	if err := reconcile(loaded); err != nil {
-		code = secretsWarning
-	}
-	if _, err := r.persistDecisionBindings(loaded); err != nil {
-		return err
-	}
-	r.replace(loaded)
-	r.pending = code != ""
-	r.record(stamp, code)
-	return nil
-}
-
-func (r *Registry) read() ([]Entry, fileStamp, error) {
-	stored := []json.RawMessage{}
-	stamp, err := readJSON(r.path, &stored, false)
-	if err != nil || stored == nil || len(stored) > maxEntries {
-		return nil, stamp, errRegistry
-	}
-	entries := make([]Entry, 0, len(stored))
-	names := make(map[string]bool, len(entries))
-	for _, raw := range stored {
-		var item registryEntry
-		if err := json.Unmarshal(raw, &item); err != nil {
-			return nil, stamp, registryEntryError(err)
-		}
-		entry := item.entry()
-		err := entry.validate()
-		if err != nil {
-			return nil, stamp, registryEntryError(err)
-		}
-		if names[entry.Name] {
-			return nil, stamp, errRegistry
-		}
-		names[entry.Name] = true
-		entries = append(entries, entry)
-	}
-	return entries, stamp, r.validateBindings(entries)
-}
-
-func registryEntryError(err error) error {
-	var bindingErr *BindingError
-	if errors.As(err, &bindingErr) {
-		return err
-	}
-	return errRegistry
-}
-
 func (r *Registry) replace(entries []Entry) {
+	r.replaceUnavailable(entries, "")
+}
+
+func (r *Registry) replaceUnavailable(entries []Entry, blocked string) {
+	r.replaceServices(entries, blocked, false)
+}
+
+func (r *Registry) pauseUnconfirmed() {
+	r.replaceServices(r.List(), blockAllRegistrations, true)
+}
+
+func (r *Registry) replaceServices(entries []Entry, blocked string, retainBindings bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	next := make(map[string]*service, len(entries))
+	isBlocked := func(entry Entry) bool { return blocked == blockAllRegistrations || entry.Name == blocked }
 	for _, entry := range entries {
-		if current := r.services[entry.Name]; current != nil && current.entry.revision == entry.revision {
+		waiting := isBlocked(entry)
+		if current := r.services[entry.Name]; current != nil && current.entry.revision == entry.revision && current.blocked == waiting {
 			next[entry.Name] = current
 			continue
 		}
 		generation, retire := context.WithCancel(context.Background())
-		svc := &service{entry: cloneEntry(entry), generation: generation, retire: retire}
-		r.startProbe(svc)
+		svc := &service{entry: cloneEntry(entry), blocked: waiting, generation: generation, retire: retire}
+		if !waiting {
+			r.startProbe(svc)
+		}
 		next[entry.Name] = svc
 	}
 	for name, svc := range r.services {
@@ -353,10 +305,10 @@ func (r *Registry) replace(entries []Entry) {
 		}
 	}
 	r.services = next
-	r.publishBindings(entries, next)
+	r.publishBindings(entries, next, retainBindings)
 	if r.control != nil {
-		r.secrets.refresh()
-		r.control.reload(entries)
+		r.secrets.refreshIfChanged()
+		r.control.reload(slices.DeleteFunc(slices.Clone(entries), isBlocked))
 	}
 }
 
@@ -366,7 +318,9 @@ func (r *Registry) Run(ctx context.Context) {
 	r.mu.Lock()
 	r.ctx = ctx
 	for _, svc := range r.services {
-		r.startProbe(svc)
+		if !svc.blocked {
+			r.startProbe(svc)
+		}
 	}
 	r.mu.Unlock()
 	defer func() {

@@ -73,7 +73,7 @@ func TestPostCommitSecretFailureKeepsSnapshotAndRetries(t *testing.T) {
 		if err := os.WriteFile(r.secrets.path, []byte("{"), 0600); err != nil {
 			t.Fatal(err)
 		}
-		if err := r.Remove("x"); err != nil {
+		if err := r.Remove("x"); !errors.Is(err, ErrRepairPending) {
 			t.Fatalf("committed removal reported failure: %v", err)
 		}
 		check := func() {

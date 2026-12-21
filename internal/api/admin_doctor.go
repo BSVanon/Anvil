@@ -90,6 +90,10 @@ func (s *Server) adminDoctorInputs() doctor.Inputs {
 func (s *Server) handleAdminDoctor(w http.ResponseWriter, r *http.Request) {
 	checks := make([]adminDoctorCheck, 0, len(s.healthChecks))
 	inputs := s.adminDoctorInputs()
+	inputs.Sidecars = nil
+	if !hasScopedCall(r) {
+		inputs.Sidecars = sidecarDiagnostics(s.sidecars)
+	}
 	localResults := s.adminDoctorLocalResults
 	if s.admin.cfg.DoctorLocalResults != nil {
 		localResults = s.admin.cfg.DoctorLocalResults

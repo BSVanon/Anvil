@@ -63,7 +63,7 @@ func writeUpgradeUnitRefusal(w http.ResponseWriter, err error) bool {
 	return false
 }
 
-func (s *Server) handleAdminNode(w http.ResponseWriter, _ *http.Request) {
+func (s *Server) handleAdminNode(w http.ResponseWriter, r *http.Request) {
 	response := map[string]any{
 		"version":            version.Version,
 		"mode":               s.admin.cfg.Mode,
@@ -81,6 +81,11 @@ func (s *Server) handleAdminNode(w http.ResponseWriter, _ *http.Request) {
 		"withheld_sends": withheld.Snapshot(),
 		"features":       s.features(),
 		"traffic":        s.operatorTrafficView(), // every family, hourly buckets, earnings (traffic.go)
+	}
+	if !hasScopedCall(r) {
+		if rows := sidecarDiagnostics(s.sidecars); len(rows) != 0 {
+			response["sidecars"] = rows
+		}
 	}
 	if s.identityPub != "" {
 		response["identity_key"] = s.identityPub

@@ -79,10 +79,11 @@ func (m *Manager) PublicEnvelopeAllowed(env *envelope.Envelope, origins ...envel
 	if m == nil {
 		return true
 	}
+	protected := len(origins) > 0 && origins[0].Floor != envelope.EgressPublicOK
 	if normalizeIdentity(env.Pubkey) == normalizeIdentity(m.localIdentity) {
-		return true
+		return (!protected && !m.localServiceHeartbeatRestricted(env)) || !env.HeartbeatHasServices()
 	}
-	if len(origins) > 0 && origins[0].Floor != envelope.EgressPublicOK {
+	if protected {
 		return false
 	}
 	return m.PublicPeerView().AllowsIdentity(env.Pubkey)

@@ -10,14 +10,16 @@ import (
 )
 
 type deployPlan struct {
-	node          string
-	dataDir       string
-	unitPath      string
-	unitContent   string
-	configContent string
-	statusURL     string
-	gateway       bool
-	storageOpts   storage.Options // the effective storage settings, for the cross-node cap check
+	node           string
+	dataDir        string
+	unitPath       string
+	unitContent    string
+	configContent  string
+	statusURL      string
+	gateway        bool
+	sidecars       []byte
+	overlayEnabled bool
+	storageOpts    storage.Options // the effective storage settings, for the cross-node cap check
 }
 
 func resolveDeployPlan(mode, node, configDir, dataDir, installDir, seedPeer, nodeName, publicURL, apiHost string, args gatewayDeployArgs, assignments []string) (deployPlan, error) {
@@ -57,7 +59,7 @@ func resolveDeployPlan(mode, node, configDir, dataDir, installDir, seedPeer, nod
 		return deployPlan{}, err
 	}
 	unitPath := deployHost.unitPath(serviceName(node))
-	return deployPlan{node: node, dataDir: effective.Node.DataDir, unitPath: unitPath, unitContent: unit, configContent: rendered, statusURL: statusURL, gateway: gateway, storageOpts: storage.OptionsFromConfig(effective)}, nil
+	return deployPlan{node: node, dataDir: effective.Node.DataDir, unitPath: unitPath, unitContent: unit, configContent: rendered, statusURL: statusURL, gateway: gateway, overlayEnabled: effective.Overlay.Enabled, storageOpts: storage.OptionsFromConfig(effective)}, nil
 }
 
 func preflightDeployPlans(plans []deployPlan, configDir string, dryRun bool) {

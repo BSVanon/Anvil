@@ -206,6 +206,14 @@ func AtomicWriteSiteFile(path string, data []byte) error {
 // peers writer, for its anvil.toml rewrite) can reuse one proven
 // implementation instead of a second, possibly-divergent one.
 func AtomicWriteFile(path string, data []byte, perm os.FileMode, newUID, newGID int) error {
+	return AtomicWriteFileChecked(path, data, perm, newUID, newGID, nil)
+}
+
+// ErrAtomicWriteDirSync means the rename succeeded but syncing its directory failed.
+var ErrAtomicWriteDirSync = errors.New("fsync directory after rename")
+
+// AtomicWriteFileChecked runs check after staging and just before the rename.
+func AtomicWriteFileChecked(path string, data []byte, perm os.FileMode, newUID, newGID int, check func() error) error {
 	dir := filepath.Dir(path)
 	tmp, err := os.CreateTemp(dir, filepath.Base(path)+".*.tmp")
 	if err != nil {
@@ -244,15 +252,18 @@ func AtomicWriteFile(path string, data []byte, perm os.FileMode, newUID, newGID 
 		cleanup()
 		return fmt.Errorf("close staging file: %w", err)
 	}
+	if check != nil {
+		if err := check(); err != nil {
+			cleanup()
+			return err
+		}
+	}
 	if err := os.Rename(tmpPath, path); err != nil {
 		cleanup()
 		return fmt.Errorf("rename staging file: %w", err)
 	}
 	if err := fsutil.SyncDir(dir); err != nil {
-		if pathErr, ok := err.(*os.PathError); ok && pathErr.Op == "open" {
-			return fmt.Errorf("open directory for fsync: %w", err)
-		}
-		return fmt.Errorf("fsync directory: %w", err)
+		return fmt.Errorf("%w: %w", ErrAtomicWriteDirSync, err)
 	}
 	return nil
 }

@@ -84,8 +84,10 @@ func (f controlFixture) request(t *testing.T, query string, id uint64) *httptest
 func TestControlReloadBindAndBodyCap(t *testing.T) {
 	f := eventControl(t)
 	require.Nil(t, f.listener)
-	f.entry.Events = []string{"chain.tip"}
-	require.NoError(t, writeJSON(f.registry.path, []Entry{f.entry}))
+	entry, ok := f.registry.Get(f.entry.Name)
+	require.True(t, ok)
+	entry.Events = []string{"chain.tip"}
+	require.NoError(t, writeEntries(f.registry.path, []Entry{entry}))
 	require.NoError(t, f.registry.Load())
 	waitForStartupCheck(t, f.journal)
 	tcp, ok := f.listener.Addr().(*net.TCPAddr)
@@ -109,8 +111,8 @@ func TestControlReloadBindAndBodyCap(t *testing.T) {
 	resp.Body.Close()
 	require.Equal(t, http.StatusNotFound, resp.StatusCode)
 
-	f.entry.Events = nil
-	require.NoError(t, writeJSON(f.registry.path, []Entry{f.entry}))
+	entry.Events = nil
+	require.NoError(t, writeEntries(f.registry.path, []Entry{entry}))
 	require.NoError(t, f.registry.Load())
 	require.Nil(t, f.listener)
 	require.Eventually(t, func() bool { return journalIdle(f.journal) }, time.Second, time.Millisecond)
@@ -271,8 +273,12 @@ func TestEventReadWakeAndScope(t *testing.T) {
 	require.Equal(t, http.StatusForbidden, w.Code)
 	require.Contains(t, w.Body.String(), "ERR_SIDECAR_SCOPE")
 
-	// The pending request snapshots the matching journal asynchronously.
-	// The write can race with that snapshot without losing the notification.
+	// Prime the lazy journal before starting the long poll. Opening the
+	// database is covered separately and can legitimately return 503.
+	f.journal.RecordTip(1, testHash("tip"))
+	waitForOpen(t, f.journal)
+
+	// The write can race with the long poll's snapshot without losing the notification.
 	done := make(chan *httptest.ResponseRecorder, 1)
 	started := make(chan struct{})
 	go func() {
@@ -288,7 +294,6 @@ func TestEventReadWakeAndScope(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("request failed to authenticate")
 	}
-	f.journal.RecordTip(1, testHash("tip"))
 	f.journal.RecordWatch("address", "txid", "")
 	select {
 	case w := <-done:

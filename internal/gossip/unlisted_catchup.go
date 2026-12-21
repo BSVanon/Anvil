@@ -35,6 +35,9 @@ func (m *Manager) queryCatchUpPage(topic string, limit int, after envelope.PageC
 			return results, nil
 		}
 		for _, env := range batch {
+			if m.localServiceHeartbeatRestricted(env) {
+				continue
+			}
 			floor := m.store.OriginFor(env).Floor
 			if allowEnvelopeEgress(floor, destination, class, env.Topic) {
 				results = append(results, env)

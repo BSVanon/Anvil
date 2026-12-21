@@ -62,9 +62,11 @@ func (r *Registry) ActivateControl() {
 	defer r.mu.Unlock()
 	entries := make([]Entry, 0, len(r.services))
 	for _, svc := range r.services {
-		entries = append(entries, svc.entry)
+		if !svc.blocked {
+			entries = append(entries, svc.entry)
+		}
 	}
-	r.secrets.refresh()
+	r.secrets.refreshIfChanged()
 	r.control.reload(entries)
 }
 

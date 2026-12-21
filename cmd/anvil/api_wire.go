@@ -311,6 +311,9 @@ func (rt *nodeRuntime) wireAPI() {
 	startSidecars := rt.prepareSidecars(srv)
 	handler, startGateway := prepareGateway(cfg, srv, logger, trackingDeps{headerStore, proofStore, gatewayProofFetcher, broadcaster, gossipMgr, envStore, identityPrivKey, providers, spends.verify}, rt)
 	startSidecars()
+	if rt.startMesh != nil {
+		rt.startMesh()
+	}
 	if rt.startGASP != nil {
 		rt.startGASP(gaspDiscoveryPolicy{
 			scope: cfg.Overlay.GASPPeers, self: identityPubHex, meshIdentities: srv.MeshPeerIdentities,

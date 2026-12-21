@@ -166,6 +166,13 @@ func (s *Store) storeEphemeral(env *Envelope, origin Origin) error {
 		return fmt.Errorf("TTL %d exceeds max %d", env.TTL, s.maxEphemeralTTL)
 	}
 
+	// Keep the signed bytes intact and retain only bounded, validated discovery data.
+	if env.Topic == "mesh:heartbeat" {
+		stored := *env
+		services := env.readHeartbeatServices()
+		stored.heartbeat = &services
+		env = &stored
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.pinEphemeralLocked(env); err != nil {

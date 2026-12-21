@@ -3,7 +3,6 @@ package sidecar
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -19,6 +18,8 @@ var (
 	namePattern     = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
 	upstreamPattern = regexp.MustCompile(`^http://(?:127\.0\.0\.1|\[::1\]):([1-9][0-9]{0,4})$`)
 )
+
+func ValidName(name string) bool { return namePattern.MatchString(name) }
 
 type Entry struct {
 	Name             string   `json:"name"`
@@ -49,9 +50,10 @@ type Entry struct {
 	LookupServices  []string `json:"lookup_services,omitempty"`
 	AdmissionTopics []string `json:"admission_topics,omitempty"`
 
-	revision string
-	instance string
-	edit     string
+	revision        string
+	instance        string
+	edit            string
+	credentialBound bool
 }
 
 // Revision identifies this version of an entry across registry restarts.
@@ -87,57 +89,61 @@ func decodeEntry(data []byte, value any) error {
 	// Reject null fields, which otherwise silently keep scalar defaults.
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(data, &fields); err != nil || fields == nil {
-		return errors.New("invalid sidecar entry")
+		return &entryRefusal{"invalid sidecar entry"}
 	}
 	for name := range fields {
 		if strings.EqualFold(name, "envelope_topics") {
-			return &BindingError{"envelope filters are not supported in this release"}
+			const reason = "envelope filters are not supported in this release"
+			return &BindingError{reason, reason}
 		}
 	}
 	for _, field := range fields {
 		if bytes.Equal(field, []byte("null")) {
-			return errors.New("invalid null sidecar field")
+			return &entryRefusal{"invalid null sidecar field"}
 		}
 	}
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(value); err != nil {
-		return errors.New("invalid sidecar field")
+		return &entryRefusal{"invalid sidecar field"}
 	}
 	return nil
 }
 
 func (e Entry) validate() error {
+	if (e.credentialBound || e.instance != "") && !validHexToken(e.instance, 16) {
+		return &entryRefusal{"invalid sidecar instance"}
+	}
 	if !namePattern.MatchString(e.Name) {
-		return errors.New("invalid sidecar name")
+		return &entryRefusal{"invalid sidecar name"}
 	}
 	upstream := upstreamPattern.FindStringSubmatch(e.Upstream)
 	if upstream == nil {
-		return errors.New("invalid sidecar upstream")
+		return &entryRefusal{"invalid sidecar upstream"}
 	}
 	if port, err := strconv.ParseUint(upstream[1], 10, 16); err != nil || port == 0 {
-		return errors.New("invalid sidecar upstream port")
+		return &entryRefusal{"invalid sidecar upstream port"}
 	}
 	if !validPath(e.BasePath) || !validPath(e.HealthPath) {
-		return errors.New("invalid sidecar path")
+		return &entryRefusal{"invalid sidecar path"}
 	}
 	if e.Methods == nil {
-		return errors.New("invalid sidecar methods")
+		return &entryRefusal{"invalid sidecar methods"}
 	}
 	seen := make(map[string]bool)
 	for _, method := range e.Methods {
 		switch method {
 		case http.MethodGet, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
 		default:
-			return errors.New("invalid sidecar method")
+			return &entryRefusal{"invalid sidecar method"}
 		}
 		if seen[method] {
-			return errors.New("duplicate sidecar method")
+			return &entryRefusal{"duplicate sidecar method"}
 		}
 		seen[method] = true
 	}
 	if e.Auth != "none" && e.Auth != "brc31" {
-		return errors.New("invalid sidecar auth")
+		return &entryRefusal{"invalid sidecar auth"}
 	}
 	for _, bound := range []struct {
 		value, min, max int64
@@ -150,12 +156,12 @@ func (e Entry) validate() error {
 		{int64(e.MaxConcurrent), 1, 512, "invalid sidecar concurrency limit"},
 	} {
 		if bound.value < bound.min || bound.value > bound.max {
-			return errors.New(bound.message)
+			return &entryRefusal{bound.message}
 		}
 	}
 	if !utf8.ValidString(e.Description) || utf8.RuneCountInString(e.Description) > 140 ||
 		strings.ContainsFunc(e.Description, func(r rune) bool { return !unicode.IsPrint(r) }) {
-		return errors.New("invalid sidecar description")
+		return &entryRefusal{"invalid sidecar description"}
 	}
 	if err := e.validateEvents(); err != nil {
 		return err
@@ -175,7 +181,7 @@ func (e Entry) validateEvents() error {
 	for _, name := range e.Events {
 		family, ok := parseFamily(name)
 		if !ok || seen[family] {
-			return errors.New("invalid or duplicate sidecar event family")
+			return &entryRefusal{"invalid or duplicate sidecar event family"}
 		}
 		seen[family] = true
 	}
@@ -197,10 +203,10 @@ func (e Entry) validateScopes() error {
 		switch scope {
 		case ScopePublish, ScopeOverlaySubmit, ScopeBroadcast, ScopePrivateRead, ScopeAdminRead, ScopeAdminWrite:
 		default:
-			return errors.New("invalid sidecar scope")
+			return &entryRefusal{"invalid sidecar scope"}
 		}
 		if seen[scope] {
-			return errors.New("duplicate sidecar scope")
+			return &entryRefusal{"duplicate sidecar scope"}
 		}
 		seen[scope] = true
 	}
@@ -256,21 +262,21 @@ func (e Entry) validatePricing() error {
 	switch e.Pricing {
 	case PricingFixed:
 		if e.MaxPriceSats != 0 {
-			return errors.New("max_price_sats is set only with pricing=sidecar")
+			return &entryRefusal{"max_price_sats is set only with pricing=sidecar"}
 		}
 		return nil
 	case PricingSidecar:
 	default:
-		return errors.New("invalid sidecar pricing: use fixed or sidecar")
+		return &entryRefusal{"invalid sidecar pricing: use fixed or sidecar"}
 	}
 	if e.Auth != "brc31" {
-		return errors.New("pricing=sidecar requires auth=brc31: the node binds the side-car's price to a BRC-105 challenge, which needs the caller's BRC-31 identity")
+		return &entryRefusal{"pricing=sidecar requires auth=brc31: the node binds the side-car's price to a BRC-105 challenge, which needs the caller's BRC-31 identity"}
 	}
 	if e.PriceSats != 0 {
-		return errors.New("pricing=sidecar requires price_sats=0: the side-car names each price")
+		return &entryRefusal{"pricing=sidecar requires price_sats=0: the side-car names each price"}
 	}
 	if e.MaxPriceSats < 1 || e.MaxPriceSats > maxPriceSats {
-		return errors.New("pricing=sidecar requires max_price_sats from 1 to 100000000")
+		return &entryRefusal{"pricing=sidecar requires max_price_sats from 1 to 100000000"}
 	}
 	return nil
 }

@@ -111,3 +111,13 @@ func resultItem(result Result) string {
 	}
 	return ""
 }
+
+func fallbackResult(def Definition, configured bool) Result {
+	status, code := StatusSkipped, CodeNotConfigured
+	if def.RootOnly {
+		status, code = StatusRootOnly, ""
+	} else if configured {
+		code = def.FallbackCode
+	}
+	return Result{ID: def.ID, Status: status, Code: code}
+}

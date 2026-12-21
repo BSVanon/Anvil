@@ -4,8 +4,8 @@ import (
 	"encoding/json"
 
 	"github.com/BSVanon/Anvil/internal/envelope"
-	"github.com/BSVanon/Anvil/internal/feeds"
 	anvilgossip "github.com/BSVanon/Anvil/internal/gossip"
+	"github.com/BSVanon/Anvil/internal/sidecar"
 )
 
 // heartbeatTopicsFn returns the mesh-heartbeat TopicsFn wiring bound to a
@@ -35,8 +35,19 @@ func mergePublicHeartbeatDemand(envStore *envelope.Store, manager *anvilgossip.M
 	if env == nil || env.Topic != "mesh:heartbeat" || envStore.OriginFor(env).Floor != envelope.EgressPublicOK {
 		return
 	}
-	var heartbeat feeds.HeartbeatPayload
+	var heartbeat struct {
+		Demand map[string]int `json:"demand"`
+	}
 	if err := json.Unmarshal([]byte(env.Payload), &heartbeat); err == nil && len(heartbeat.Demand) > 0 {
 		manager.MergeDemand(heartbeat.Demand)
+	}
+}
+
+func heartbeatServicesFn(registry *sidecar.Registry, manager *anvilgossip.Manager) func() []sidecar.Advertisement {
+	return func() []sidecar.Advertisement {
+		if !manager.PublicPeerView().PublishTopology {
+			return nil
+		}
+		return registry.Advertisements(true)
 	}
 }

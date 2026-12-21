@@ -75,10 +75,11 @@ func (p *configuredPublicationPolicy) PublicEnvelopeAllowed(env *envelope.Envelo
 	if env.Topic != "mesh:heartbeat" {
 		return true
 	}
+	protected := len(origins) > 0 && origins[0].Floor != envelope.EgressPublicOK
 	if p.localIdentity != "" && normalizeIdentity(env.Pubkey) == p.localIdentity {
-		return true
+		return (!protected && p.view.PublishTopology) || !env.HeartbeatHasServices()
 	}
-	if len(origins) > 0 && origins[0].Floor != envelope.EgressPublicOK {
+	if protected {
 		return false
 	}
 	return p.view.AllowsIdentity(env.Pubkey)

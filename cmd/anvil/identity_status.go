@@ -136,6 +136,12 @@ func identityStatusClient(pinned *x509.Certificate) *http.Client {
 	if configured, ok := identityClient.Transport.(*http.Transport); ok {
 		transport = configured.Clone()
 	}
+	client.Transport = transport
+	pinLocalCertificate(transport, pinned)
+	return &client
+}
+
+func pinLocalCertificate(transport *http.Transport, pinned *x509.Certificate) {
 	transport.TLSClientConfig = &tls.Config{
 		MinVersion:         tls.VersionTLS12,
 		InsecureSkipVerify: true, // exact leaf pin below is the sole verification policy
@@ -146,8 +152,6 @@ func identityStatusClient(pinned *x509.Certificate) *http.Client {
 			return nil
 		},
 	}
-	client.Transport = transport
-	return &client
 }
 
 func readIdentityPinnedCertificate(path string) (*x509.Certificate, error) {

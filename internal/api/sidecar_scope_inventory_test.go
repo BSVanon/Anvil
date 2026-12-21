@@ -244,6 +244,65 @@ func sampleSidecarRoute(pattern string) (string, string) {
 	return method, sidecarPathParameter.ReplaceAllString(strings.ReplaceAll(path, "{$}", ""), "sample")
 }
 
+// This table pins the current grant contract independently of the resolver.
+var expectedSidecarGrants = map[string][]string{
+	sidecar.ScopePublish: {
+		"POST /data",
+	},
+	sidecar.ScopeOverlaySubmit: {
+		"/submit",
+		"POST /overlay/submit",
+	},
+	sidecar.ScopeBroadcast: {
+		"POST /broadcast",
+	},
+	sidecar.ScopePrivateRead: {
+		"GET /data",
+		"GET /data/subscribe",
+		"GET /topics",
+		"GET /topics/{topic...}",
+		"GET /identity/{pubkey}",
+		"GET /stats",
+	},
+	sidecar.ScopeAdminRead: {
+		"GET /admin/node",
+		"GET /admin/settings",
+		"GET /admin/sites",
+		"GET /admin/sites/{entry}/scope",
+		"GET /admin/sites/{entry}/dns",
+		"GET /admin/peers",
+		"GET /admin/upgrade",
+		"GET /admin/doctor",
+		"GET /admin/topics",
+		"GET /admin/topic-rules",
+		"GET /admin/tx/{txid}",
+		"GET /admin/tx",
+		"GET /admin/storage",
+		"GET /admin/storage/files",
+		"GET /admin/ohttp",
+		"GET /admin/storage/blocklist",
+		"GET /admin/channels",
+		"GET /admin/channels/{id}",
+	},
+	sidecar.ScopeAdminWrite: {
+		"POST /admin/sites",
+		"DELETE /admin/sites/{entry}",
+		"PUT /admin/sites/{entry}/pin",
+		"DELETE /admin/sites/{entry}/pin",
+		"PUT /admin/sites/{entry}/scope-limits",
+		"DELETE /admin/sites/{entry}/scope-limits",
+		"POST /admin/peers",
+		"DELETE /admin/peers",
+		"DELETE /admin/peers/{identity}",
+		"PUT /admin/topics/{manager}",
+		"DELETE /admin/topics/{manager}",
+		"PUT /admin/topic-rules",
+		"DELETE /admin/topic-rules",
+		"PUT /admin/tx/{txid}",
+		"POST /admin/tx",
+	},
+}
+
 func TestSidecarScopeRouteMatrix(t *testing.T) {
 	srv := sidecarInventoryServer(t)
 	template := srv.mux
@@ -273,11 +332,20 @@ func TestSidecarScopeRouteMatrix(t *testing.T) {
 	for i, scope := range keys {
 		callers[scope] = control.add(t, "scope-"+string(rune('a'+i)), []string{scope}, nil)
 	}
-	for pattern, spec := range sidecarRoutes {
+	expected := make(map[string]string)
+	for scope, patterns := range expectedSidecarGrants {
+		for _, pattern := range patterns {
+			require.NotContains(t, expected, pattern)
+			expected[pattern] = scope
+		}
+	}
+	require.Len(t, sidecarRoutes, len(expected))
+	for pattern, grant := range expected {
+		require.Equal(t, grant, sidecarRoutes[pattern].scope, pattern)
 		method, path := sampleSidecarRoute(pattern)
 		for _, scope := range keys {
 			want := http.StatusUnauthorized
-			if scope == spec.scope {
+			if scope == grant {
 				want = http.StatusNoContent
 			}
 			if got := control.call(t, callers[scope], method, path, nil).status; got != want {

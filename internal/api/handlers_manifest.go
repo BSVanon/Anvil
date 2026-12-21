@@ -79,6 +79,11 @@ func (s *Server) handleAnvilManifest(w http.ResponseWriter, r *http.Request) {
 		"mesh":   meshInfo,
 		"source": "https://github.com/BSVanon/Anvil",
 	}
+	if s.sidecars != nil && s.publicationPolicy.PublicPeerView().PublishTopology {
+		if ads := s.sidecars.Advertisements(false); len(ads) != 0 {
+			result["sidecars"] = ads
+		}
+	}
 	if s.contact != "" {
 		result["contact"] = s.contact
 	}

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/config"
+	"github.com/BSVanon/Anvil/internal/sidecar"
 	"github.com/BSVanon/Anvil/internal/updatepolicy"
 )
 
@@ -77,6 +78,7 @@ type Inputs struct {
 	SeedProbeURL        func(string) string
 	PaymentDiscovery    func(context.Context) bool
 	PortBound           func(context.Context, string) bool
+	Sidecars            []sidecar.Diagnostic
 	LocalResults        []Result
 	RootObservation     []Result
 	KnownSecrets        []string
@@ -159,18 +161,9 @@ func Collect(ctx context.Context, inputs Inputs) Report {
 			}
 		}
 	}
+	results = append(results, sidecarResults(inputs.Sidecars, variants)...)
 	sortResults(results)
 	return Report{Healthy: HealthyResults(results), GeneratedAt: now.Truncate(time.Second), Results: results}
-}
-
-func fallbackResult(def Definition, configured bool) Result {
-	status, code := StatusSkipped, CodeNotConfigured
-	if def.RootOnly {
-		status, code = StatusRootOnly, ""
-	} else if configured {
-		code = def.FallbackCode
-	}
-	return Result{ID: def.ID, Status: status, Code: code}
 }
 
 func collectConfig(inputs Inputs, put func(Result)) {

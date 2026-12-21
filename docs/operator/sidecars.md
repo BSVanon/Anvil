@@ -7,27 +7,57 @@ Without a configured entry, the node has no side-car routes, probes or grants.
 
 ## Configure the registry
 
-Edit `sidecars.json` in the node's data directory. File editing is the only
-configuration interface in v3.10.0. There is no side-car admin API or CLI.
+Manage registrations through the operator API or the `anvil sidecar` CLI.
+For direct edits to `sidecars.json` in the node's data directory, hold an
+exclusive `flock` on `sidecars.json.lock` from the initial read through the
+atomic replacement.
+
+| Operator API | CLI | Operation |
+| --- | --- | --- |
+| `GET /admin/sidecars` | `anvil sidecar list` or `anvil sidecar status [name]` | Read registrations and health. |
+| `POST /admin/sidecars` | `anvil sidecar add entry.json` | Add a registration. |
+| `PUT /admin/sidecars/{name}` | `anvil sidecar set <name> entry.json` | Replace a registration, preserving its secret. |
+| `DELETE /admin/sidecars/{name}` | `anvil sidecar remove <name>` | Retire a registration and remove its secret. |
+
+Add and set take one JSON entry up to 1 MiB. Use `--config` to pick the
+node and `--json` for structured output. The CLI and doctor use the configured
+loopback API and check the configured certificate when native TLS is active.
+Use `anvil sidecar secret <name>` or `anvil sidecar rotate-secret <name>`
+locally for credentials. Operator listings omit the upstream and internal
+paths. Doctor reports configured registrations and uses a read-only local
+fallback when the API is unavailable.
+
+At first install, pass `--sidecars /path/to/registry.json` to `install.sh` or
+`anvil deploy`. Supply the registry array described below. The installer
+validates it before changing the host and installs it in the effective
+`node.data_dir` with mode `0600` and daemon ownership. For bound topics or
+lookups, place their declarations in the node's data directory before
+deployment.
 
 Use a UTF-8 JSON array of up to 16 entries with unique names. The registry must
-be a regular file with mode `0600`, at most 65,536 bytes. Use an atomic
-replacement when editing. Anvil checks for changes about once a second and
-keeps the last accepted registration on a binding validation error. A
+be a regular file with mode `0600`, at most 65,536 bytes. Anvil checks for
+changes about once a second and keeps the last accepted registration on a
+binding validation error. A
 malformed, unreadable or otherwise invalid registry also leaves an already
 active set of decision bindings in force. On a registry with no active
 decision bindings, those file errors clear active registrations until a
 valid file loads. At restart, saved bindings can keep affected topics and
 lookups closed to requests until their side-cars are available again.
 Unknown fields and explicit null values are refused. Use an empty array to
-remove all entries and their bindings deliberately.
+remove all entries and their bindings deliberately. A missing registry with
+retained decision bindings refuses API writes until a valid snapshot is restored.
 
-The node generates a per-entry secret in `sidecar-secrets.json`, a JSON object
-mapping entry names to 64 lowercase hexadecimal characters. This file must be a
-regular file owned by the daemon user with mode `0600` and is also limited to
+The node stores per-entry secrets in `sidecar-secrets.json`. Secrets have 64
+lowercase hexadecimal characters. Existing registrations can have a plain
+string value. New registrations made with the admin API or CLI store their
+secret together with the registration's instance ID. This file must be a
+regular file owned by the daemon user with mode `0600` and is limited to
 65,536 bytes. Give each service only its own secret via a private local
 configuration. The node removes orphaned secrets when it accepts a registry
 without those entries. Adding an entry back after removal generates a new secret.
+If a committed registration loses its pending intent and has no credential
+for its instance, the node issues a fresh credential before activation and
+reports `credential reissued` in operator diagnostics.
 
 | Field | JSON type | Default | Accepted values |
 | --- | --- | --- | --- |
@@ -44,16 +74,18 @@ without those entries. Adding an entry back after removal generates a new secret
 | `max_response_bytes` | integer | `4194304` | 1–33,554,432 response bytes. |
 | `max_concurrent` | integer | `32` | 1–512 concurrent forwards per entry. Also bounds concurrent calls per decision binding. |
 | `health_path` | string | `"/health"` | Absolute path on the upstream, at most 128 bytes, subject to the same checks as `base_path`. Independent of `base_path`. |
-| `advertise` | boolean | `true` | Whether to include a payable entry in x402 discovery. |
+| `advertise` | boolean | `true` | Whether to publish this entry in side-car discovery. |
 | `description` | string | `""` | Up to 140 printable Unicode characters. May be published in discovery. |
 | `events` | array of strings | Empty | Unique family names from the event feed below. |
 | `scopes` | array of strings | Empty | Unique grants from the scopes table below. |
 | `lookup_services` | array of strings | Empty | Locally declared and hosted `ls_…` services, each bound at most once across the registry. |
 | `admission_topics` | array of strings | Empty | Locally declared and hosted `tm_…` topics, each bound at most once across the registry. |
 
-The on-disk format also recognizes two bookkeeping string fields,
-`instance` and `edit`. Leave them omitted in hand-written entries and
-preserve them if already present.
+The on-disk format also recognizes the bookkeeping fields `instance`,
+`edit` and `credential_bound`. Leave them omitted in hand-written entries and
+preserve them if already present. If a hand edit strips the bookkeeping from an
+API or CLI registration, Anvil issues a new key and reports `credential reissued`.
+Give the side-car the new secret.
 
 This complete entry assumes a service listening on port 9100 that returns a
 2xx from `GET /health`. It grants only chain-tip events and sets a fixed price.
@@ -173,11 +205,26 @@ An invalid upstream quote, or a 402 on a regular forward, becomes 502
 `ERR_SIDECAR_UNAVAILABLE`. An accepted payment buys one attempt, including
 when the upstream fails. See the [payment reference](../PAYMENTS.md).
 
-An entry that can take payment appears in `/.well-known/x402` with
-`advertise: true`, including on a closed mesh. Discovery lists one
+On an open, listed node, an entry that can take payment appears in
+`/.well-known/x402` with `advertise: true`. Discovery lists one
 `/svc/<name>/...` row per method. Dynamic entries list their maximum price
 with `price_varies` and `price_is_maximum` both true. Set `advertise: false`
 to hide the listing while leaving the route available.
+
+## Discovery
+
+Open, listed nodes publish configured advertised entries in
+`/.well-known/anvil` and healthy advertisements in signed mesh heartbeats.
+`GET /mesh/nodes` omits services by default.
+`GET /mesh/nodes?include=services` includes available advertisements.
+`GET /mesh/nodes?service=<name>` returns only nodes advertising that name
+and includes their services. Supply one valid side-car name. The complete
+query is limited to 1,024 bytes.
+
+Nodes with `mesh.closed`, a nonempty `mesh.allowed_peers`, or `mesh.unlisted`
+omit their service advertisements from every heartbeat and from public
+discovery, including `/.well-known/x402`. A peer can relay a legacy
+heartbeat without learning any local service names from a restricted node.
 
 ## Loopback control listener
 
@@ -317,6 +364,7 @@ node-wide, subject to the same budget.
 
 | Code | HTTP status | When returned |
 | --- | --- | --- |
+| `ERR_MESH_SERVICE_QUERY` | 400 | Invalid service discovery query or a query over 1,024 bytes. |
 | `ERR_SIDECAR_AUTH` | 401 | Invalid, stale or replayed control signature, absent scoped grant, failed body verification, retired event authorization, or a scoped call attempting a public side-car route. |
 | `ERR_SIDECAR_BAD_PATH` | 400 | Forward target fails the path or signing field checks. |
 | `ERR_SIDECAR_BODY_BUSY` | 429 | Scoped body read slots or the node's scoped body buffer budget are full. |
@@ -334,11 +382,14 @@ node-wide, subject to the same budget.
 | `ERR_SIDECAR_QUERY` | 400 | Invalid or repeated event query parameter. |
 | `ERR_SIDECAR_RATE` | 429 | Scoped request rate exceeds the entry's allowance. |
 | `ERR_SIDECAR_REGISTRY` | Diagnostic only | A registry load or decision binding was rejected. |
+| `ERR_SIDECAR_REGISTRY_CONFLICT` | 409 | A competing edit changed the registry during a write. Re-read the registry before retrying. |
+| `ERR_SIDECAR_REPAIR_PENDING` | 202 | The registry write committed and the daemon will retry readback or reconciliation. |
 | `ERR_SIDECAR_SCOPE` | 403 | No event grant applies or the query asks for a family outside the grant. |
 | `ERR_SIDECAR_SECRETS` | Diagnostic only | The node could not load or reconcile the entry secrets. |
 | `ERR_SIDECAR_STREAM_LIMIT` | 429 | Eight scoped streams for the entry are already open. |
 | `ERR_SIDECAR_TIMEOUT` | 504 | Request buffering or the upstream exchange timed out. |
 | `ERR_SIDECAR_UNAVAILABLE` | 502 or 503 | 502 for an unavailable secret, failed exchange, invalid quote, unexpected upstream 402 or oversized response. 503 for an unhealthy or retired entry, or unavailable BRC-31 support. |
+| `ERR_SIDECAR_WRITE_REJECTED` | 503 | The write was rejected because registry storage or the persisted registry was unavailable. |
 
 ## Security and known limits
 
@@ -351,6 +402,6 @@ payment metadata and the transaction ID. The event feed carries the fields
 listed above and omits message and envelope bodies. Control listener HTTP
 errors use the node's client-address log redaction.
 
-At startup the node publishes event subscriptions after starting the standalone
-mesh. A subscriber can miss mesh events received in the first moments after a
-restart. Side-car configuration is file-only in this release.
+At startup the node reserves the standalone mesh socket and publishes event
+subscriptions before accepting mesh traffic. If the control address overlaps
+the mesh listener, control keeps retrying while mesh continues to serve.

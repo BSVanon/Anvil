@@ -30,7 +30,11 @@ func cmdDoctor(args []string) {
 			fatal("config: " + err.Error())
 		}
 		mustConfigureNetwork(cfg)
-		_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"warnings": cfg.Warnings})
+		result := map[string]any{"warnings": cfg.Warnings}
+		if rows := cliSidecarDiagnostics(cfg); len(rows) != 0 {
+			result["sidecars"] = rows
+		}
+		_ = json.NewEncoder(os.Stdout).Encode(result)
 		return
 	}
 
@@ -332,6 +336,7 @@ func cmdDoctor(args []string) {
 		issues += doctorBRC121(apiURL, cfg.API.AuthToken)
 		issues += doctorPaymentPathCheck(cfg, apiURL)
 	}
+	issues += printSidecarDoctor(cfg)
 	section("Data Directory Privacy")
 	issues += doctorDataDirPrivacy(options.configPath, cfg.Node.DataDir, fix, options.yes)
 	section("Config File Privacy")

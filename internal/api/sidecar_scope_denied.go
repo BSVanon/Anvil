@@ -20,6 +20,10 @@ var sidecarNotGrantable = map[string]struct{}{
 	"POST /admin/storage/delete":               {},
 	"POST /admin/storage/pull":                 {},
 	"POST /admin/storage/upload":               {},
+	"GET /admin/sidecars":                      {},
+	"POST /admin/sidecars":                     {},
+	"PUT /admin/sidecars/{name}":               {},
+	"DELETE /admin/sidecars/{name}":            {},
 	"POST /admin/wallet/withdraw":              {},
 
 	// Method routes on the BRC-31 sub-mux outside the scoped API.
