@@ -70,7 +70,22 @@ response and keep the same payment.
   A 503 `ERR_PAYMENT_SUBMIT_UNCERTAIN` calls for the same retry. Recovery
   checks that the network accepted the original transaction.
 
-A completed storage request with a retained result returns that result.
+A matching BRC-105 storage retry with the same raw query receives 409
+`ERR_PAYMENT_OUTCOME_UNCERTAIN` with `Retry-After` while the original is tracked
+and its reply window and derivation prefix are live. Keep the same payment and
+retry after that interval. If the 4,096-entry tracker was full when the original
+settled, or if its reply window or prefix has expired, the usual payment and
+storage checks apply. A `/renew` retry can then receive 503 `ERR_STORAGE_BUSY`
+with `Retry-After` while the original holds the advertisement lock.
+
+A completed storage request with a retained result returns that result. If an
+identical retry misses its first lookup and the original saves a result before
+the retry reaches the used-prefix refusal, the node returns that stored success
+without running the handler or charging again.
+
+In-progress tracking is held in memory. If the node restarts after consuming
+the BRC-105 prefix and before saving the result, the used prefix receives the
+ordinary 400 `ERR_INVALID_DERIVATION_PREFIX` refusal. The node keeps the fee.
 An already-used payment with no recoverable attempt or retained result
 gets the payment method's ordinary used-payment refusal.
 
@@ -478,7 +493,8 @@ wallet-backed path is off, `ERR_MALFORMED_PAYMENT` for an invalid JSON payment,
 `ERR_INVALID_DERIVATION_PREFIX` for an unknown, expired, busy, or used prefix,
 and `ERR_PAYMENT_FAILED` when the Atomic BEEF or wallet acceptance fails.
 `ERR_PAYMENT_OUTCOME_UNCERTAIN` means the transaction is already being
-checked (409) or wallet insertion or recording still needs recovery (503).
+checked or the matching paid storage request is still in progress (409),
+or wallet insertion or recording still needs recovery (503).
 `ERR_PAYMENT_REPLAYED` is 409 when the BRC-105 gate recognizes an already
 accepted transaction. `ERR_PAYMENT_REPLAY_UNAVAILABLE` means durable
 transaction replay admission is unavailable. `ERR_PAYMENT_RECORDING` means either that the claim

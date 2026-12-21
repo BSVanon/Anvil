@@ -32,13 +32,14 @@ type paidResultEntry struct {
 	reservationID    string
 }
 
-// Only the size and TTL index live in memory. The results can hold signed
-// upload links, so they stay in a private directory and out of log fields.
+// The results can hold signed upload links, so they stay in a private
+// directory and out of log fields.
 type paidResultStore struct {
 	dir         string
 	logger      *slog.Logger
 	mu          sync.Mutex
 	entries     map[string]paidResultEntry
+	inFlight    map[string]*paidResultInFlight
 	unindexed   map[string]struct{}
 	bytes       int
 	maxCount    int
@@ -171,6 +172,10 @@ func (result paidResult) uploadID() string {
 func (s *paidResultStore) find(key, txid string, binding paidResultBinding) (paidResult, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.findLocked(key, txid, binding)
+}
+
+func (s *paidResultStore) findLocked(key, txid string, binding paidResultBinding) (paidResult, bool) {
 	entry, ok := s.entries[key]
 	if !ok || !s.now().Before(entry.expires) {
 		return paidResult{}, false

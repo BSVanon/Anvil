@@ -54,6 +54,10 @@ func paidResultCredential(r *http.Request, method paymentMethod) (key, txid stri
 		return "", ""
 	}
 	txid = tx.TxID().String()
+	return paidResultCredentialKey(method, txid, tx, fields), txid
+}
+
+func paidResultCredentialKey(method paymentMethod, txid string, tx *transaction.Transaction, fields []string) string {
 	h := sha256.New()
 	_, _ = h.Write([]byte{byte(method)})
 	_, _ = io.WriteString(h, txid)
@@ -62,5 +66,5 @@ func paidResultCredential(r *http.Request, method paymentMethod) (key, txid stri
 		_, _ = io.WriteString(h, field)
 	}
 	_, _ = h.Write(tx.Bytes())
-	return hex.EncodeToString(h.Sum(nil)), txid
+	return hex.EncodeToString(h.Sum(nil))
 }

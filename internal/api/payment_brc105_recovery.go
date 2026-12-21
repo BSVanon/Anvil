@@ -347,6 +347,9 @@ func (s *brc105RecoveryStore) read(name string) (brc105RecoveryRecord, error) {
 func (pg *PaymentGate) keepBRC105Payment(w http.ResponseWriter, r *http.Request, prefix, identityTag string,
 	rec brc105RecoveryRecord, derivation anvilwallet.EarningsDerivation) (string, brc105RecoveryRecord, bool) {
 	if err := pg.brc105.prefixes.check(prefix, identityTag); err != nil {
+		if errors.Is(err, errBRC105PrefixUsed) && replayUsedBRC105Result(w, r) {
+			return "", rec, false
+		}
 		writeBRC105ClaimRefusal(w, err)
 		return "", rec, false
 	}

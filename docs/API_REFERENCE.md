@@ -1386,6 +1386,15 @@ original expiry and hash pin. A used reservation stays retired even if its
 reply is replayed. If the stored result is absent or expired, normal payment
 and storage checks apply.
 
+A matching BRC-105 storage retry with the same raw query receives 409
+`ERR_PAYMENT_OUTCOME_UNCERTAIN` with `Retry-After` while the original is tracked
+and its reply window and derivation prefix are live. Retry the same request with
+the same payment after that interval. If the 4,096-entry tracker was full when
+the original settled, or if its reply window or prefix has expired, the usual
+payment and storage checks apply. A `/renew` retry can receive 503
+`ERR_STORAGE_BUSY` with `Retry-After` while the original holds the advertisement
+lock.
+
 When payment settlement was interrupted before the handler ran, the identical
 payment retry can claim the original attempt once when the node confirms
 settlement. While recovery remains pending, reuse the payment and honor any

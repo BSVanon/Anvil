@@ -19,10 +19,13 @@ type paidResultRequest struct {
 	store               *paidResultStore
 	method              paymentMethod
 	binding             paidResultBinding
+	rawQueryDigest      [sha256.Size]byte
 	window              time.Duration
 	reservation         *storage.Reservation
 	uploadStore         *storage.Store
 	reservationDeadline time.Time
+	allowReplay         func() bool
+	releaseInFlight     func()
 }
 
 type paidResultBinding struct {
@@ -57,9 +60,11 @@ func (s *paidResultStore) beginPaidResult(r *http.Request, window time.Duration)
 		return r
 	}
 	binding := paidResultBinding{Method: r.Method, Path: r.URL.Path}
+	var rawQueryDigest [sha256.Size]byte
 	if method == paymentMethodBRC105 {
 		digest := sha256.Sum256([]byte(brc105AuthenticatedContentType(r.Header.Get("Content-Type"))))
 		binding.ContentTypeDigest = &digest
+		rawQueryDigest = sha256.Sum256([]byte(r.URL.RawQuery))
 	}
 	if identity, err := middleware.ShouldGetAuthenticatedIdentity(r.Context()); err == nil && identity != nil {
 		binding.Identity = sha256.Sum256(identity.Compressed())
@@ -76,30 +81,40 @@ func (s *paidResultStore) beginPaidResult(r *http.Request, window time.Duration)
 	} else {
 		binding.Body = sha256.Sum256(nil)
 	}
-	req := &paidResultRequest{store: s, method: method, binding: binding, window: window}
+	req := &paidResultRequest{store: s, method: method, binding: binding, rawQueryDigest: rawQueryDigest, window: window}
 	return r.WithContext(context.WithValue(r.Context(), paidResultKey{}, req))
 }
 
-// Check admission and the blocklist on a match. A missing credential record
-// leaves fresh request validation and settlement to the route.
+// Check admission and the blocklist on a match, including payments in flight.
+// A miss leaves fresh request validation and settlement to the route.
 func replayPaidResult(w http.ResponseWriter, r *http.Request, allow func() bool) bool {
 	req, ok := r.Context().Value(paidResultKey{}).(*paidResultRequest)
 	if !ok {
 		return false
 	}
+	req.allowReplay = allow
+	return req.replay(w, r, true)
+}
+
+func (req *paidResultRequest) replay(w http.ResponseWriter, r *http.Request, refuseTypeMismatch bool) bool {
 	key, txid := paidResultCredential(r, req.method)
 	if key == "" {
 		return false
 	}
-	result, ok := req.store.find(key, txid, req.binding)
-	if !ok {
-		if result.TxID != "" {
+	result, found, inFlight := req.store.findOrInFlight(key, txid, req.binding, req.rawQueryDigest)
+	if !found && !inFlight {
+		if refuseTypeMismatch && result.TxID != "" {
 			writeMalformedBRC105(w, http.StatusBadRequest)
 			return true
 		}
 		return false
 	}
-	if allow != nil && !allow() {
+	if req.allowReplay != nil && !req.allowReplay() {
+		return true
+	}
+	if inFlight {
+		setRetryAfter(w, directPaymentBusyRetry)
+		writeBRC105InFlight(w)
 		return true
 	}
 	for name, values := range result.Header {
@@ -132,6 +147,7 @@ func (pg *PaymentGate) servePaidResult(w http.ResponseWriter, r *http.Request, n
 	next(buffer, r)
 	if !buffer.sent && buffer.status >= 200 && buffer.status < 300 {
 		if req.reservation != nil && !req.uploadStore.TrackPaidUpload(req.reservation.ID) {
+			req.finishInFlight()
 			buffer.send()
 			return
 		}
@@ -153,6 +169,7 @@ func (pg *PaymentGate) servePaidResult(w http.ResponseWriter, r *http.Request, n
 			Status: buffer.status, Header: header, Body: buffer.body.Bytes(), Reservation: req.reservation,
 		}, deadline)
 	}
+	req.finishInFlight()
 	buffer.send()
 }
 

@@ -23,6 +23,9 @@ func (pg *PaymentGate) settleBRC105(w http.ResponseWriter, r *http.Request, next
 		var err error
 		record, taken, err = store.take(name)
 		if errors.Is(err, os.ErrNotExist) {
+			if replayUsedBRC105Result(w, r) {
+				return
+			}
 			writeBRC105ClaimRefusal(w, errBRC105PrefixUnknown)
 			return
 		}
@@ -68,6 +71,9 @@ func (pg *PaymentGate) settleBRC105(w http.ResponseWriter, r *http.Request, next
 	}()
 	if !retry {
 		if err := pg.brc105.prefixes.claim(payment.DerivationPrefix, identityTag, txid.String()); err != nil {
+			if errors.Is(err, errBRC105PrefixUsed) && replayUsedBRC105Result(w, r) {
+				return
+			}
 			writeBRC105ClaimRefusal(w, err)
 			return
 		}
@@ -138,7 +144,9 @@ func (pg *PaymentGate) settleBRC105(w http.ResponseWriter, r *http.Request, next
 		return
 	}
 	claimFinished = true
-	if err := store.consume(name); err != nil {
+	req, _ := r.Context().Value(paidResultKey{}).(*paidResultRequest)
+	defer req.finishInFlight()
+	if err := req.consumeBRC105(pg.brc105, name, payment, txid.String(), tx); err != nil {
 		keepRecord = true
 		_ = store.markInserted(name, record)
 		writeBRC105InsertionUncertain(w)
