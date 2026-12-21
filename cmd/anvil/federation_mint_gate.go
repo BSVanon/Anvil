@@ -79,6 +79,8 @@ type advertMintGate struct {
 	granted  bool             // this cycle passed the full check
 	fresh    bool             // the next recorded create starts a new set of mints
 	expect   []expectedAdvert // the last cycle's adverts, until the legacy path checks them
+
+	repairPausedAt *time.Time // first repair refusal in the current pause, for doctor
 }
 
 type expectedAdvert struct {
@@ -141,6 +143,7 @@ func (g *advertMintGate) Allow() error {
 		g.expect = g.expect[:0]
 		g.granted = g.cycle
 	}
+	g.recordDoctorDecisionLocked(reason)
 	g.noteLocked(reason)
 	if reason != "" {
 		return errMintGated
@@ -316,33 +319,6 @@ func (g *advertMintGate) RecordSubmitSuccess(txid string) {
 	}
 	g.st.Streak, g.st.NextAllowed = 0, time.Time{}
 	g.saveLocked()
-}
-
-// doctorState is a non-mutating snapshot of the gate's current pause and
-// backoff state.
-func (g *advertMintGate) doctorState() (string, int, time.Time) {
-	if g == nil {
-		return "", 0, time.Time{}
-	}
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	reason := ""
-	switch {
-	case g.repairLocked():
-		reason = mintReasonRepair
-	default:
-		now := g.now()
-		for _, m := range g.st.Mints {
-			if m.Verdict == "" && now.Sub(m.At) < 2*g.interval {
-				reason = mintReasonPending
-				break
-			}
-		}
-		if reason == "" && now.Before(g.st.NextAllowed) {
-			reason = mintReasonBackoff
-		}
-	}
-	return reason, g.st.Streak, g.st.NextAllowed
 }
 
 // ConfirmLegacySubmit is called after the canonical engine ran its own create

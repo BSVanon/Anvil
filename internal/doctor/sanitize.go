@@ -125,6 +125,9 @@ func sanitizeResult(input Result, secretVariants []secretVariant) (Result, bool)
 		code = CodeUnavailable
 	}
 	summary := fixedSummary(input.Status)
+	if def.ID == "federation.advert_url" && input.Status == StatusWarn && input.Summary == AdvertRepairPauseSummary {
+		summary = AdvertRepairPauseSummary
+	}
 	// An empty gateway allowlist passes this check only with explicit closure.
 	if def.ID == "gateway.allowed_peers" && input.Status == StatusOK && fields["count"] == 0 {
 		summary = "closed mesh, no member peers yet"

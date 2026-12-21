@@ -16,6 +16,7 @@ type AdvertDoctorState struct {
 	PausedReason  string
 	FailureStreak int
 	NextAllowed   time.Time
+	RepairPaused  bool
 }
 
 func (s *Server) adminDoctorAdvertResults() []doctor.Result {
@@ -25,17 +26,21 @@ func (s *Server) adminDoctorAdvertResults() []doctor.Result {
 	state := s.admin.cfg.FederationAdvert()
 	status := doctor.StatusOK
 	summary := "SHIP/SLAP advertisement URL and mint gate are healthy"
-	if state.FailureStreak >= 3 {
+	advertisable := utils.IsAdvertisableURI(state.PublicURL)
+	switch {
+	case state.Advertising && !advertisable:
+		status = doctor.StatusWarn
+		summary = federation.HostingURLNotAdvertisableMessage
+	case state.RepairPaused:
+		status = doctor.StatusWarn
+		summary = doctor.AdvertRepairPauseSummary
+	case state.FailureStreak >= 3:
 		status = doctor.StatusWarn
 		summary = "SHIP/SLAP advertisement mint failures are backing off"
 	}
-	if state.Advertising && !utils.IsAdvertisableURI(state.PublicURL) {
-		status = doctor.StatusWarn
-		summary = federation.HostingURLNotAdvertisableMessage
-	}
 	fields := map[string]any{
 		"public_url":     state.PublicURL,
-		"advertisable":   utils.IsAdvertisableURI(state.PublicURL),
+		"advertisable":   advertisable,
 		"failure_streak": state.FailureStreak,
 	}
 	parsedURL, parseErr := url.Parse(state.PublicURL)

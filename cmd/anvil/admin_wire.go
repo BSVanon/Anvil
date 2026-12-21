@@ -82,7 +82,7 @@ func (rt *nodeRuntime) adminConfig() api.AdminConfig {
 		},
 		FederationAdvert: func() api.AdvertDoctorState {
 			state := api.AdvertDoctorState{Advertising: rt.advertMintGate != nil, PublicURL: rt.cfg.Node.PublicURL}
-			state.PausedReason, state.FailureStreak, state.NextAllowed = rt.advertMintGate.doctorState()
+			state.PausedReason, state.FailureStreak, state.NextAllowed, state.RepairPaused = rt.advertMintGate.doctorState()
 			return state
 		},
 	}

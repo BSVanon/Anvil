@@ -18,6 +18,9 @@ const (
 	StatusRootOnly Status = "root-only"
 )
 
+// AdvertRepairPauseSummary is the fixed operator message for a sustained repair pause.
+const AdvertRepairPauseSummary = "SHIP/SLAP advertisement mints are paused while the wallet repair runs"
+
 // Code is the closed reason vocabulary used when a check cannot return its
 // normal observation or the report boundary rejects an observation.
 type Code string

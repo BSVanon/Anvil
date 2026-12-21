@@ -42,6 +42,9 @@ func printAdvertResults(results []doctor.Result) int {
 			message := "SHIP/SLAP advertisement mint failures are backing off"
 			if advertisable, _ := result.Fields["advertisable"].(bool); !advertisable {
 				message = federation.HostingURLNotAdvertisableMessage
+			} else if result.Status == doctor.StatusWarn && result.Summary == doctor.AdvertRepairPauseSummary &&
+				result.Fields["paused_reason"] == mintReasonRepair {
+				message = doctor.AdvertRepairPauseSummary
 			}
 			warn("%s (paused %v, failure streak %v, next allowed %v)", message,
 				result.Fields["paused_reason"], result.Fields["failure_streak"], result.Fields["next_allowed"])
