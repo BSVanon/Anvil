@@ -37,6 +37,12 @@ func (p *identityAccess) effectiveMode(defaultMode string) string {
 	return p.mode
 }
 
+// admitsCustomers reports whether any caller outside the operator can use the route.
+func (p *identityAccess) admitsCustomers(defaultMode string) bool {
+	mode := p.effectiveMode(defaultMode)
+	return mode == config.AllowOpen || (mode == config.AllowListed && len(p.listed) > 0)
+}
+
 // admission reports whether the caller is allowed and whether they are the
 // operator, using one snapshot of the operator keys for both decisions.
 func (p *identityAccess) admission(owner string, admin *adminState, defaultMode string) (allowed, operator bool) {

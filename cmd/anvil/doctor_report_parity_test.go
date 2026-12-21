@@ -116,7 +116,7 @@ func TestDoctorReportCLIAndAdminParity(t *testing.T) {
 				nodeWallet := newPaymentTestNodeWallet(t)
 				serverConfig.Wallet = &fundedParityWallet{Interface: nodeWallet.Wallet()}
 				serverConfig.Earnings.PaymentScripts = nodeWallet.PaymentScripts()
-				serverConfig.PaymentSatoshis = cfg.API.PaymentSatoshis
+				serverConfig.EndpointPrices = cfg.API.EndpointPrices
 				serverConfig.PayeeScriptHex = parityPayeeScript()
 			}
 			srv := api.NewServer(serverConfig)
@@ -134,9 +134,6 @@ func TestDoctorReportCLIAndAdminParity(t *testing.T) {
 				}
 				inputs := cliDoctorInputs(loaded)
 				setParityOuterEdges(&inputs, now)
-				inputs.PaymentDiscovery = func(ctx context.Context) bool {
-					return parityPaymentDiscovery(ctx, srv.Handler())
-				}
 				return inputs
 			})
 			var cliReport doctor.Report
@@ -144,6 +141,11 @@ func TestDoctorReportCLIAndAdminParity(t *testing.T) {
 				t.Fatalf("decode CLI report: %v\n%s", err, cliWire.String())
 			}
 			if fixture.payments {
+				for _, id := range []string{"x402.discovery", "payment_paths.discovery"} {
+					if got := parityResultByID(t, cliReport.Results, id).Status; got != doctor.StatusOK {
+						t.Fatalf("CLI %s status = %s, want ok", id, got)
+					}
+				}
 				result := parityResultByID(t, cliReport.Results, "brc121.offered")
 				if result.Status != doctor.StatusSkipped || result.Code != doctor.CodeUnavailable {
 					t.Fatalf("CLI missing BRC-121 observer = %#v, want skipped/unavailable", result)
@@ -208,7 +210,7 @@ func writeDoctorParityConfig(t *testing.T, root string, closed, payments, wallet
 	t.Helper()
 	apiValues := fmt.Sprintf("auth_token = %q", token)
 	if payments {
-		apiValues += "\npayment_satoshis = 5"
+		apiValues += "\nendpoint_prices = { \"/stats\" = 5 }"
 	}
 	var body string
 	if closed {
@@ -268,29 +270,6 @@ func parityPayeeScript() string {
 	payee := make([]byte, 25)
 	payee[0], payee[1], payee[2], payee[23], payee[24] = 0x76, 0xa9, 0x14, 0x88, 0xac
 	return hex.EncodeToString(payee)
-}
-
-func parityPaymentDiscovery(ctx context.Context, handler http.Handler) bool {
-	recorder := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodGet, "/.well-known/x402", nil).WithContext(ctx)
-	handler.ServeHTTP(recorder, request)
-	if recorder.Code != http.StatusOK {
-		return false
-	}
-	var discovery struct {
-		Endpoints []struct {
-			Price int `json:"price"`
-		} `json:"endpoints"`
-	}
-	if json.NewDecoder(recorder.Body).Decode(&discovery) != nil {
-		return false
-	}
-	for _, endpoint := range discovery.Endpoints {
-		if endpoint.Price > 0 {
-			return true
-		}
-	}
-	return false
 }
 
 func parityResultByID(t *testing.T, results []doctor.Result, id string) doctor.Result {

@@ -154,6 +154,7 @@ func cmdDoctor(args []string) {
 	apiURL := fmt.Sprintf("http://127.0.0.1%s", normalizePort(cfg.Node.APIListen))
 	statusResp, statusErr := doctorStatusProbe(apiURL)
 	apiAvailable := statusErr == nil
+	operatorResponse := fetchDoctorOperatorResponse(cfg, apiURL)
 	if apiAvailable {
 		pass("API responding at %s", apiURL)
 		if h, ok := statusResp["headers"].(map[string]interface{}); ok {
@@ -181,9 +182,13 @@ func cmdDoctor(args []string) {
 	}
 
 	if apiAvailable {
-		issues += doctorAvailableAPIExtras(cfg, apiURL)
+		doctorAvailableAPIExtras(apiURL, operatorResponse)
 	} else {
-		doctorUnavailableAPIExtras()
+		doctorUnavailableAPIExtras(operatorResponse == nil)
+	}
+
+	if apiAvailable || operatorResponse != nil {
+		issues += doctorX402DiscoveryCheckWithReport(cfg, apiURL, operatorResponse)
 	}
 
 	// ── Overlay Health ──
@@ -292,32 +297,18 @@ func cmdDoctor(args []string) {
 		skip("envelope store: API not answering")
 	}
 
-	if apiAvailable {
-		meshResp := httpGet(apiURL + "/mesh/status")
-		if meshResp != nil {
-			if mesh, ok := meshResp["mesh"].(map[string]interface{}); ok {
-				if peers, ok := mesh["peers"].(float64); ok {
-					if int(peers) > 0 {
-						pass("live mesh peers: %d", int(peers))
-					} else if len(cfg.Mesh.Seeds) > 0 {
-						warn("live mesh peers: 0 — check firewall, seed config, and remote node health")
-					}
-				}
-			}
-		}
-	} else {
-		skip("local mesh status: API not answering")
-	}
+	doctorLiveMeshPeers(cfg, apiURL, operatorResponse, apiAvailable)
 
 	// Check if any mesh seeds are configured and try their API
 	for _, seed := range cfg.Mesh.Seeds {
-		seedAPI := meshSeedToAPI(seed)
-		if seedAPI != "" {
-			peerStatus := httpGet(seedAPI + "/status")
-			if peerStatus != nil {
-				pass("mesh peer responding: %s", seedAPI)
-			} else {
-				warn("mesh peer not responding: %s", seedAPI)
+		peerAPIs := meshSeedAPIs(seed, cfg.Overlay.NamedPeers, cfg.BSV.HeaderFallbackPeers)
+		for i, peerAPI := range peerAPIs {
+			if httpGet(peerAPI+"/status") != nil {
+				pass("mesh peer responding: %s", peerAPI)
+				break
+			}
+			if i == len(peerAPIs)-1 {
+				warn("mesh peer not responding: %s", peerAPIs[0])
 			}
 		}
 	}
@@ -327,14 +318,16 @@ func cmdDoctor(args []string) {
 	if !apiAvailable {
 		skip("wallet: API not answering")
 		skip("BRC-121: API not answering")
-		skip("payment paths: API not answering")
 	} else if cfg.API.AuthToken != "" {
-		issues += doctorWalletChecks(cfg, apiURL, cfg.API.AuthToken)
+		issues += doctorWalletChecks(cfg, apiURL, cfg.API.AuthToken, doctorStorageHasFiles(operatorResponse))
 		issues += doctorBRC121(apiURL, cfg.API.AuthToken)
-		issues += doctorPaymentPathCheck(cfg, apiURL)
 	} else {
 		issues += doctorBRC121(apiURL, cfg.API.AuthToken)
-		issues += doctorPaymentPathCheck(cfg, apiURL)
+	}
+	if apiAvailable || operatorResponse != nil {
+		issues += doctorPaymentPathCheckWithReport(cfg, apiURL, operatorResponse)
+	} else {
+		skip("payment paths: API not answering")
 	}
 	issues += printSidecarDoctor(cfg)
 	section("Data Directory Privacy")

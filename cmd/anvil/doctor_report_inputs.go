@@ -1,10 +1,6 @@
 package main
 
 import (
-	"context"
-	"encoding/json"
-	"io"
-	"net/http"
 	"reflect"
 	"strings"
 	"time"
@@ -37,35 +33,6 @@ func doctorAutomaticResults(cfg *config.Config) []doctor.Result {
 		trusted.Status = doctor.StatusFail
 	}
 	return []doctor.Result{desired, trusted}
-}
-
-func reportPaymentDiscovery(ctx context.Context, endpoint string) bool {
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
-	if err != nil {
-		return false
-	}
-	response, err := probeHTTP(endpoint, 2*time.Second).Do(request)
-	if err != nil {
-		return false
-	}
-	defer response.Body.Close()
-	if response.StatusCode != http.StatusOK {
-		return false
-	}
-	var discovery struct {
-		Endpoints []struct {
-			Price int `json:"price"`
-		} `json:"endpoints"`
-	}
-	if json.NewDecoder(io.LimitReader(response.Body, 64<<10)).Decode(&discovery) != nil {
-		return false
-	}
-	for _, route := range discovery.Endpoints {
-		if route.Price > 0 {
-			return true
-		}
-	}
-	return false
 }
 
 func doctorKnownSecrets(cfg *config.Config) []string {

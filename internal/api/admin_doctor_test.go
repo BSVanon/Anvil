@@ -63,19 +63,22 @@ func TestAdminDoctorObservesPaymentDiscovery(t *testing.T) {
 	tests := []struct {
 		name          string
 		serverPrice   int
+		endpointPrice int
 		configured    bool
 		wantDiscovery doctor.Status
 		wantX402      doctor.Status
 	}{
 		{name: "payments off", wantDiscovery: doctor.StatusSkipped, wantX402: doctor.StatusSkipped},
-		{name: "configured but unpublished", configured: true, wantDiscovery: doctor.StatusWarn, wantX402: doctor.StatusFail},
-		{name: "published by live handler", serverPrice: 5, configured: true, wantDiscovery: doctor.StatusOK, wantX402: doctor.StatusOK},
+		{name: "configured without a live price", configured: true, wantDiscovery: doctor.StatusSkipped, wantX402: doctor.StatusSkipped},
+		{name: "default price quotes on unlisted routes", serverPrice: 5, configured: true, wantDiscovery: doctor.StatusWarn, wantX402: doctor.StatusFail},
+		{name: "published by live handler", endpointPrice: 5, configured: true, wantDiscovery: doctor.StatusOK, wantX402: doctor.StatusOK},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			srv := NewServer(withEarnings(t, ServerConfig{AuthToken: "token", PaymentSatoshis: test.serverPrice, PayeeScriptHex: testPayeeScript(t), Admin: AdminConfig{
-				Doctor: doctor.Inputs{Configured: true, ConfigLoaded: true, PaymentsConfigured: test.configured},
-			}}))
+			srv := NewServer(withEarnings(t, ServerConfig{AuthToken: "token", PaymentSatoshis: test.serverPrice, PayeeScriptHex: testPayeeScript(t),
+				EndpointPrices: map[string]int{"/stats": test.endpointPrice}, Admin: AdminConfig{
+					Doctor: doctor.Inputs{Configured: true, ConfigLoaded: true, PaymentsConfigured: test.configured},
+				}}))
 			recorder := tokenAdminRequest(srv, http.MethodGet, "/admin/doctor", "token", "")
 			if recorder.Code != http.StatusOK {
 				t.Fatalf("status=%d body=%s", recorder.Code, recorder.Body.String())
@@ -103,7 +106,7 @@ func TestAdminDoctorHandlerPricedRoutes(t *testing.T) {
 		{name: "inactive storage only", wantX402: doctor.StatusSkipped},
 		{name: "active storage only", activeStorage: true, wantX402: doctor.StatusOK},
 		{name: "another priced route published", pricedRoute: "/stats", wantX402: doctor.StatusOK},
-		{name: "another priced route unpublished", pricedRoute: concreteBEEFPath, wantX402: doctor.StatusFail},
+		{name: "another priced route covered by template", pricedRoute: concreteBEEFPath, wantX402: doctor.StatusOK},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

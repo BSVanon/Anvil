@@ -92,6 +92,8 @@ func TestLoadContentMissingTxFolderWarningDependsOnDataDir(t *testing.T) {
 		warn   bool
 	}{
 		{name: "inside", folder: dataDir + "/./tx"},
+		{name: "dot-dot-prefixed child", folder: filepath.Join(dataDir, "..x")},
+		{name: "dot-dot-prefixed sibling", folder: filepath.Join(dir, "..x"), warn: true},
 		{name: "outside", folder: filepath.Join(dir, "elsewhere", "tx"), warn: true},
 		{name: "shared prefix", folder: dataDir + "-x/tx", warn: true},
 		{name: "parent traversal", folder: dataDir + "/../tx", warn: true},

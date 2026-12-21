@@ -43,7 +43,10 @@ per-peer results are not exposed by public status responses.
 
 Both `/.well-known/x402` and `/.well-known/anvil` include an optional top-level
 `contact` field from `[node] contact`. When that setting is empty, the field is
-omitted.
+omitted. The payment menu lists `POST /relay/q` when the relay is enabled,
+has a positive price and a payment gate, and uses open access or listed
+access with at least one allowed identity. Priced storage listings follow
+the same access rule.
 
 ## Messaging Endpoints (BRC-33)
 
@@ -1353,7 +1356,9 @@ continue. The public service entry then has `enabled: false` and
 field reports the storage access mode when it differs from the default `open`.
 
 `storage.allow` uses the same access rules as `relay.allow`, with its own
-`storage.allowed_identities` list of compressed public keys in hex.
+`storage.allowed_identities` list of compressed public keys in hex. When `storage.allow = "listed"` and that list is empty,
+discovery omits `POST /upload` and `POST /renew` because there are no
+customer identities that can pay for those routes.
 `open` (default) admits any BRC-31 identity, `operator` admits only the
 operator and `listed` admits the operator and the listed identities. An
 authenticated caller outside the policy gets 403 `ERR_STORAGE_NOT_ALLOWED`
@@ -1757,8 +1762,8 @@ unchanged.
 | `good_neighbour.repeated_logs` | outbound monitoring is available | `count:integer`, `template:log_template` | warn when log templates repeat |
 | `identity.wif` | configuration is loaded | `present:boolean` | warn when identity material is not configured |
 | `mempool.monitor` | a mempool monitor is configured | — | warn only when the configured monitor is disconnected |
-| `mesh.live_peers` | mesh runtime state is available | `count:integer` | warn at zero when seeds are configured |
-| `mesh.seed` | a mesh seed is configured | `seed:endpoint` | warn when a bounded seed probe fails |
+| `mesh.live_peers` | the operator count or a published public count is available | `count:integer` | warn at zero when seeds are configured. The CLI public fallback leaves the count unavailable on closed or unlisted nodes |
+| `mesh.seed` | a mesh seed is configured | `seed:endpoint` | warn when the API probe fails, using a host-matched named peer or header fallback if configured |
 | `mesh.seed_scheme` | configuration is loaded | `count:integer` | warn for non-wss seeds on a standard node |
 | `mesh.seeds` | configuration is loaded | `count:integer` | warn when no seeds are configured |
 | `net.local_endpoints` | net.proxy_mode is all | `count:integer` | warn when a configured endpoint is a loopback or LAN address, which the proxy refuses |
@@ -1772,7 +1777,7 @@ unchanged.
 | `overlay.member_peer` | named peers are configured | — | warn for a refused or unhealthy member peer |
 | `overlay.member_sync` | named peers are configured | — | warn when named-peer synchronization is unhealthy |
 | `payment_paths.arc_enabled` | payments are configured | `enabled:boolean` | warn when priced paths are configured without ARC |
-| `payment_paths.discovery` | payments are configured | `present:boolean` | warn when priced paths are not published |
+| `payment_paths.discovery` | at least one route quotes a positive price to a non-operator. Otherwise skipped as not configured | `present:boolean` | OK when every such route is covered by a positive or varying price entry or matching template. Warn when any is missing |
 | `payments.brc105_recovery` | BRC-105 payments are taken | — | warn while a BRC-105 payment record left by a stop or an unfinished insertion is not yet inserted into earnings; each scan tick retries |
 | `process.orphan` | a fresh authenticated root observation exists | — | root-only because process inspection and signaling are outside daemon authority |
 | `spv.invalid` | the proof validator is configured | `count:integer` | warn when invalid proofs were observed |
@@ -1789,12 +1794,12 @@ unchanged.
 | `systemd.service_active` | a fresh authenticated root observation exists | `unit:string` | root-only because systemd is outside daemon authority |
 | `version.latest_release` | the release observer is configured | `version:string`, `automatic:boolean`, `eligible_at:timestamp`, `advice:log_template{run: sudo anvil upgrade}` | warn on a failed release check or a newer release requiring manual action |
 | `version.running` | configuration is loaded | `version:string` | ok for the compiled version |
-| `wallet.balance` | a wallet is configured | `satoshis:integer` | warn at zero balance |
+| `wallet.balance` | a wallet is configured | `satoshis:integer` | warn at zero balance when storage is enabled or holds unexpired files, or when the SHIP/SLAP publication loop is configured to run |
 | `wallet.funding` | a wallet is configured | `count:integer`, `satoshis:integer` | warn when spendable default-basket outputs are not indexed as fundable |
 | `wallet.outputs` | a wallet is configured | `count:integer` | ok when the output count is readable |
 | `wallet.responding` | a wallet is configured | — | warn when wallet state is unavailable |
 | `whatsonchain.chain_info` | the chain-info observer is configured | — | warn when the bounded chain-info probe fails |
-| `x402.discovery` | payments are configured | `enabled:boolean`, `present:boolean` | fail when enabled paid routes are absent from discovery |
+| `x402.discovery` | at least one route quotes a positive price to a non-operator. Otherwise skipped as not configured | `enabled:boolean`, `present:boolean` | OK when every such route is covered by a positive or varying price entry or matching template. Fail when any is missing |
 
 `gateway.certificate.last_renewal_error` is a stable code from this closed set
 (stable from v3.9.0); any unrecognized error maps to `unknown`:
@@ -2216,7 +2221,9 @@ flags from v2.2.x scripts are still accepted.
   when a shared-binary upgrade restarts only some services. Fix:
   `systemctl restart` mismatched services; verify each reaches
   `active/running`.
-- **Payment readiness** — priced routes must appear in live x402 discovery;
+- **Payment readiness** — each route that quotes a positive price to a non-operator must appear in live x402 discovery
+  with a positive price or `price_varies`. A listed route template covers matching concrete paths.
+  The discovery rows are skipped as not configured when no public route quotes a positive price.
   ARC must be enabled for BRC-121 and `X-Bsv-Payment`. The doctor reports the
   deprecated proof-only configuration separately and checks the BRC-121
   journal's size and oldest entry.

@@ -5,6 +5,7 @@ import (
 
 	"github.com/BSVanon/Anvil/internal/api"
 	"github.com/BSVanon/Anvil/internal/config"
+	"github.com/BSVanon/Anvil/internal/doctor"
 )
 
 func doctorX402DiscoveryCheck(cfg *config.Config, apiURL string) int {
@@ -23,11 +24,65 @@ func doctorX402DiscoveryCheck(cfg *config.Config, apiURL string) int {
 	return 0
 }
 
-// doctorPaymentPathCheck reports whether configured route prices are published
-// by the live x402 discovery document and whether ARC is enabled for the
-// production payment paths.
-func doctorPaymentPathCheck(cfg *config.Config, apiURL string) int {
-	return doctorPaymentPathCheckWithDiscovery(cfg, httpGet(apiURL+"/.well-known/x402"))
+func doctorX402DiscoveryCheckWithReport(cfg *config.Config, apiURL string, response map[string]interface{}) int {
+	for _, result := range doctorOperatorResults(response) {
+		if result.ID != "x402.discovery" {
+			continue
+		}
+		switch result.Status {
+		case doctor.StatusOK:
+			pass("x402 discovery responding")
+		case doctor.StatusFail:
+			fail("x402 discovery: %s", result.Summary)
+			return 1
+		case doctor.StatusSkipped:
+			if result.Code == doctor.CodeNotConfigured {
+				skip("x402 discovery: not configured")
+			} else {
+				skip("x402 discovery: %s", result.Summary)
+			}
+		}
+		return 0
+	}
+	return doctorX402DiscoveryCheck(cfg, apiURL)
+}
+
+func doctorPaymentPathCheckWithReport(cfg *config.Config, apiURL string, response map[string]interface{}) int {
+	var discovery, arc doctor.Result
+	for _, result := range doctorOperatorResults(response) {
+		switch result.ID {
+		case "payment_paths.discovery":
+			discovery = result
+		case "payment_paths.arc_enabled":
+			arc = result
+		}
+	}
+	if discovery.ID == "" {
+		return doctorPaymentPathCheckWithDiscovery(cfg, httpGet(apiURL+"/.well-known/x402"))
+	}
+	issues := 0
+	if arc.Status == doctor.StatusWarn {
+		warn("clients can't pay priced routes because the node refuses BRC-121 and X-Bsv-Payment without ARC — enable [arc]")
+		issues = 1
+	}
+	switch discovery.Status {
+	case doctor.StatusOK:
+		if arc.Status == doctor.StatusOK {
+			pass("priced routes are published in x402 discovery, and ARC is enabled for BRC-121 and X-Bsv-Payment")
+		} else {
+			pass("priced routes are published in x402 discovery")
+		}
+	case doctor.StatusWarn:
+		warn("priced routes have no available payment path — check identity, wallet, and payment configuration")
+		issues = 1
+	case doctor.StatusSkipped:
+		if discovery.Code == doctor.CodeNotConfigured {
+			skip("payment paths discovery: not configured")
+		} else {
+			skip("payment paths discovery: %s", discovery.Summary)
+		}
+	}
+	return issues
 }
 
 func doctorPaymentPathCheckWithDiscovery(cfg *config.Config, discovery map[string]interface{}) int {

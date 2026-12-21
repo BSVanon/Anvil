@@ -39,7 +39,7 @@ func registeredReleaseRoutes(t *testing.T) map[string]struct{} {
 			}
 			patternArg := 0
 			switch sel.Sel.Name {
-			case "Handle", "HandleFunc":
+			case "Handle", "HandleFunc", "mountPaidRoute":
 			case "registerBRC31Route":
 				// registerBRC31Route(mux, pattern, handler) registers on mux.
 				if len(call.Args) < 2 {

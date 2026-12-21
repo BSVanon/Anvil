@@ -173,7 +173,7 @@ func warnContentFolder(cfg *Config) {
 	switch {
 	case err != nil && os.IsNotExist(err):
 		rel, relErr := filepath.Rel(filepath.Clean(cfg.Node.DataDir), filepath.Clean(c.TxFolder))
-		if relErr == nil && !strings.HasPrefix(rel, "..") && !filepath.IsAbs(rel) {
+		if relErr == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel) {
 			return
 		}
 		cfg.addWarning(fmt.Sprintf("content: tx_folder %q does not exist yet; reads will miss until it is created", c.TxFolder))

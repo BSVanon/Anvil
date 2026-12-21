@@ -7,71 +7,7 @@ import (
 )
 
 func (s *Server) handleX402Discovery(w http.ResponseWriter, r *http.Request) {
-	priceFor := func(path string) int {
-		if s.paymentGate != nil {
-			return s.paymentGate.priceForPath(path)
-		}
-		return 0
-	}
-	gatedEndpoints := []map[string]interface{}{
-		{
-			"method":      "GET",
-			"path":        "/status",
-			"price":       priceFor("/status"),
-			"description": "Node health, version, and current header height",
-		},
-		{
-			"method":      "GET",
-			"path":        "/stats",
-			"price":       priceFor("/stats"),
-			"description": "Extended node stats: envelope counts, active topics, mesh peers, overlay registrations",
-		},
-		{
-			"method":      "GET",
-			"path":        "/headers/tip",
-			"price":       priceFor("/headers/tip"),
-			"description": "Current BSV header chain tip with block hash",
-		},
-		{
-			"method":      "GET",
-			"path":        "/tx/{txid}/beef",
-			"price":       priceFor("/tx/{txid}/beef"),
-			"description": "SPV verification — returns transaction in BEEF format with merkle proof",
-		},
-		{
-			"method":      "GET",
-			"path":        "/mesh/status",
-			"price":       0,
-			"description": "Live mesh status: connected peers, active topics, data flow counters, uptime",
-		},
-		{
-			"method":      "POST",
-			"path":        "/broadcast",
-			"price":       priceFor("/broadcast"),
-			"description": "Submit a BEEF-validated transaction for ARC forwarding. Requires auth token OR x402 payment (authOrPay).",
-			"note":        "POST; request body is binary BEEF. Returns derived status: propagated | queued | rejected | validated-only.",
-		},
-		{
-			"method":      "GET",
-			"path":        "/.well-known/anvil",
-			"price":       0,
-			"description": "Machine-readable manifest of this node's capabilities, payment options, and mesh info",
-		},
-		{
-			"method":      "GET",
-			"path":        "/content/{txid}_{vout}",
-			"price":       0,
-			"description": "Serve on-chain inscription content directly. Decentralized CDN — no GorillaPool dependency.",
-		},
-		{
-			"method":      "GET",
-			"path":        "/content/{pointer}/{path...}",
-			"price":       0,
-			"description": "Serve a path within an ORDFS-compatible site map addressed by a content pointer.",
-		},
-	}
-
-	gatedEndpoints = append(gatedEndpoints, s.registeredPaidEndpoints(priceFor)...)
+	gatedEndpoints := s.catalogEndpoints()
 	annotatePriceVariation(gatedEndpoints)
 	gatedEndpoints = append(gatedEndpoints, s.sidecarPaidEndpoints()...) // sidecar_catalog.go
 

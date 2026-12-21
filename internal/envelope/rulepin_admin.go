@@ -144,6 +144,19 @@ func (s *Store) ListTopicRules() ([]RulePin, int, error) {
 	return pins, total, nil
 }
 
+// AnyTopicRule visits rule keys without the admin list's result limit.
+// The predicate resolves the rule with its usual expiry and visibility checks.
+func (s *Store) AnyTopicRule(matches func(topic string) bool) bool {
+	iter := s.db.NewIterator(util.BytesPrefix(prefixRulePin), nil)
+	defer iter.Release()
+	for iter.Next() {
+		if matches(string(iter.Key()[len(prefixRulePin):])) {
+			return true
+		}
+	}
+	return false
+}
+
 // ApplyDeclaredTopicRules makes each declared topic's pin name its declared
 // signer with source operator and no expiry. A pin that already names that
 // signer keeps its recorded rule. It returns how many topics it changed and

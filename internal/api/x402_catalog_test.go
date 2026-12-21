@@ -40,7 +40,7 @@ func scanRoutes(fset *token.FileSet, name string, src []byte) (paid []paidRoute,
 			return true
 		}
 		sel, ok := call.Fun.(*ast.SelectorExpr)
-		if !ok || (sel.Sel.Name != "HandleFunc" && sel.Sel.Name != "Handle") {
+		if !ok || (sel.Sel.Name != "HandleFunc" && sel.Sel.Name != "Handle" && sel.Sel.Name != "mountPaidRoute") {
 			return true
 		}
 		key := filepath.Base(name) + "|" + text(call.Args[0])

@@ -15,10 +15,23 @@ import (
 var doctorReportAdminGet = httpGetAuth
 
 func doctorReportRegisteredHealth(cfg *config.Config, inputs doctor.Inputs) []doctor.Result {
-	endpoint := fmt.Sprintf("http://127.0.0.1%s/admin/doctor", normalizePort(cfg.Node.APIListen))
-	response := doctorReportAdminGet(endpoint, cfg.API.AuthToken)
+	apiURL := fmt.Sprintf("http://127.0.0.1%s", normalizePort(cfg.Node.APIListen))
+	response := doctorReportAdminGet(apiURL+"/admin/doctor", cfg.API.AuthToken)
 	if response == nil {
-		return append(unavailableRegisteredHealth(inputs), declaredReindexFallback(cfg), declaredQuotaFallback(cfg))
+		results := append(unavailableRegisteredHealth(inputs), declaredReindexFallback(cfg), declaredQuotaFallback(cfg))
+		count, state := doctorPublicMeshCount(apiURL)
+		switch state {
+		case meshCountWithheld:
+			results = append(results, doctor.Result{ID: "mesh.live_peers", Status: doctor.StatusSkipped, Code: doctor.CodeUnavailable})
+		case meshCountObserved:
+			status := doctor.StatusOK
+			if count == 0 && len(cfg.Mesh.Seeds) > 0 {
+				status = doctor.StatusWarn
+			}
+			results = append(results, doctor.Result{ID: "mesh.live_peers", Status: status,
+				Summary: "live mesh peer count is available", Fields: map[string]any{"count": int(count)}})
+		}
+		return results
 	}
 	checks, _ := response["checks"].([]interface{})
 	results := make([]doctor.Result, 0, len(checks))
@@ -38,20 +51,11 @@ func doctorReportRegisteredHealth(cfg *config.Config, inputs doctor.Inputs) []do
 		results = append(results, result)
 	}
 	observedReindex, observedQuota := false, false
-	structured, _ := response["results"].([]interface{})
-	for _, raw := range structured {
-		encoded, err := json.Marshal(raw)
-		if err != nil {
-			continue
-		}
-		var result doctor.Result
-		if json.Unmarshal(encoded, &result) != nil {
-			continue
-		}
+	for _, result := range doctorOperatorResults(response) {
 		switch result.ID {
 		case "overlay.declared_reindex", "overlay.declared_quota",
-			"x402.discovery", "payment_paths.discovery", "payment_paths.arc_enabled":
-			// Use the daemon's configured payment applicability and live discovery findings.
+			"x402.discovery", "payment_paths.discovery", "payment_paths.arc_enabled", "mesh.live_peers":
+			// The operator report supplies these live observations.
 		default:
 			if !strings.HasPrefix(result.ID, "good_neighbour.") && !strings.HasPrefix(result.ID, "storage.") {
 				continue
@@ -69,6 +73,23 @@ func doctorReportRegisteredHealth(cfg *config.Config, inputs doctor.Inputs) []do
 	}
 	if !observedQuota {
 		results = append(results, declaredQuotaFallback(cfg))
+	}
+	return results
+}
+
+func doctorOperatorResults(response map[string]interface{}) []doctor.Result {
+	var results []doctor.Result
+	structured, _ := response["results"].([]interface{})
+	for _, raw := range structured {
+		encoded, err := json.Marshal(raw)
+		if err != nil {
+			continue
+		}
+		var result doctor.Result
+		if json.Unmarshal(encoded, &result) != nil {
+			continue
+		}
+		results = append(results, result)
 	}
 	return results
 }

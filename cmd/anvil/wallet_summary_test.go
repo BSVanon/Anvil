@@ -130,7 +130,7 @@ func TestDoctorWalletReadsSummaryAndNeverLists(t *testing.T) {
 	}))
 	t.Cleanup(node.Close)
 	var issues int
-	out := captureStdout(t, func() { issues = doctorWalletChecks(&config.Config{}, node.URL, "operator") })
+	out := captureStdout(t, func() { issues = doctorWalletChecks(&config.Config{}, node.URL, "operator", false) })
 	if issues != 0 || listings.Load() != 0 || !strings.Contains(out, "wallet balance: 6000000000 sats") {
 		t.Fatalf("issues=%d listings=%d out=%q", issues, listings.Load(), out)
 	}
@@ -171,12 +171,14 @@ func TestDoctorWalletStates(t *testing.T) {
 		{"failed but live", with(func(s *anvilwallet.WalletSummary) { s.Reconcile.Totals.FailedLive = 1 }), 0, "1 wallet transactions marked failed are mined or seen on chain (report only)"},
 		{"partial balance is a lower bound", with(func(s *anvilwallet.WalletSummary) { s.Partial = []string{"default"} }), 0, "wallet balance: at least 6000000000 sats"},
 		{"reconciler disabled", with(func(s *anvilwallet.WalletSummary) { s.Reconcile.Enabled = false }), 1, "reconciler is disabled"},
-		{"zero balance keeps its hint", with(func(s *anvilwallet.WalletSummary) { s.Balances["default"] = 0 }), 0, "sudo anvil info"},
+		{"zero balance with storage keeps its hint", with(func(s *anvilwallet.WalletSummary) { s.Balances["default"] = 0 }), 0, "sudo anvil info"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			var issues int
-			out := captureStdout(t, func() { issues = doctorWalletReport(&config.Config{}, &tc.s) })
+			cfg := &config.Config{}
+			cfg.Storage.Enabled = true
+			out := captureStdout(t, func() { issues = doctorWalletReport(cfg, &tc.s, false) })
 			if issues != tc.issues || !strings.Contains(out, tc.want) {
 				t.Fatalf("issues=%d want %d, output %q lacks %q", issues, tc.issues, out, tc.want)
 			}
@@ -203,7 +205,7 @@ func TestDoctorLegacyFundingDetails(t *testing.T) {
 		{Outpoint: summaryTxid + ":3", State: anvilwallet.LegacyScanUnknown},
 	}
 	out := captureStdout(t, func() {
-		if issues := doctorWalletReport(&config.Config{}, &summary); issues != 1 {
+		if issues := doctorWalletReport(&config.Config{}, &summary, false); issues != 1 {
 			t.Fatalf("issues = %d, want 1", issues)
 		}
 	})

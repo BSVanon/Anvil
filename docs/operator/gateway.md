@@ -45,10 +45,11 @@ the new gateway config. Omit it to leave certificate issuance disabled. These
 values only affect a new config, so an upgrade leaves existing ACME and
 messaging settings unchanged.
 
-A gateway never spends from the node wallet on its own (no adverts, and tip
-updates use the free path), so the installer skips the funding screen for
-gateway mode — it prints one line instead, pointing at `anvil info` for the
-node's address if you want it later.
+The gateway installer skips the funding screen and prints a pointer to
+`anvil info` for the node's funding address. Tip updates use the free path.
+A gateway with storage enabled pays for every storage advert and renewal
+from the node wallet, including when `storage.allow = "operator"` or storage
+writes are subsidized.
 
 For a fully unattended run (no terminal — cron, cloud-init, a provisioning
 tool), add `ANVIL_UNATTENDED=1` to the command above. The identity-backup

@@ -114,13 +114,13 @@ func collectExternal(ctx context.Context, inputs Inputs, now time.Time) []Result
 	if inputs.ChainInfoURL != "" {
 		results = append(results, cachedAvailability(ctx, inputs, now, "whatsonchain.chain_info", "chain_info", inputs.ChainInfoURL, nil))
 	}
-	if inputs.Probe != nil && inputs.SeedProbeURL != nil {
+	if inputs.Probe != nil && inputs.SeedProbeURLs != nil {
 		for index, seed := range inputs.MeshSeeds {
 			if index == dnsHostLimit {
 				break
 			}
-			url := inputs.SeedProbeURL(seed)
-			if url == "" {
+			urls := inputs.SeedProbeURLs(seed)
+			if len(urls) == 0 {
 				continue
 			}
 			endpoint, ok := safeEndpoint(seed)
@@ -128,7 +128,13 @@ func collectExternal(ctx context.Context, inputs Inputs, now time.Time) []Result
 				results = append(results, replacementResultForID("mesh.seed", CodeInvalidResult))
 				continue
 			}
-			result := cachedAvailability(ctx, inputs, now, "mesh.seed", "mesh_seed:"+url, url, map[string]any{"seed": endpoint})
+			var result Result
+			for _, url := range urls {
+				result = cachedAvailability(ctx, inputs, now, "mesh.seed", "mesh_seed:"+url, url, map[string]any{"seed": endpoint})
+				if result.Status == StatusOK {
+					break
+				}
+			}
 			results = append(results, result)
 		}
 	}

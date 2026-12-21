@@ -1,6 +1,8 @@
 package api
 
 import (
+	"net/http"
+	"net/url"
 	"sort"
 	"strings"
 	"sync"
@@ -14,15 +16,30 @@ type PaidEndpoint struct {
 	Path        string // the route pattern's path, so the price lookup matches
 	Description string
 	Note        string
-	// Available says whether the running server serves the route. A route it
-	// does not serve is not listed, so the catalog agrees with the services
-	// block of /.well-known/anvil. Nil means always served.
+	free        bool
+	// Available says whether the running server serves the route and allows
+	// clients outside the operator account to pay for it. Nil means always served.
 	Available func(*Server) bool
 }
 
 var (
 	paidEndpointsMu sync.Mutex
 	paidEndpoints   = []PaidEndpoint{
+		{Method: "GET", Path: "/status", Description: "Node health, version, and current header height"},
+		{Method: "GET", Path: "/stats", Description: "Extended node stats: envelope counts, active topics, mesh peers, overlay registrations"},
+		{Method: "GET", Path: "/headers/tip", Description: "Current BSV header chain tip with block hash"},
+		{Method: "GET", Path: "/tx/{txid}/beef", Description: "SPV verification — returns transaction in BEEF format with merkle proof"},
+		{Method: "GET", Path: "/mesh/status", free: true,
+			Description: "Live mesh status: connected peers, active topics, data flow counters, uptime"},
+		{Method: "POST", Path: "/broadcast",
+			Description: "Submit a BEEF-validated transaction for ARC forwarding. Requires auth token OR x402 payment (authOrPay).",
+			Note:        "POST; request body is binary BEEF. Returns derived status: propagated | queued | rejected | validated-only."},
+		{Method: "GET", Path: "/.well-known/anvil", free: true,
+			Description: "Machine-readable manifest of this node's capabilities, payment options, and mesh info"},
+		{Method: "GET", Path: "/content/{txid}_{vout}", free: true,
+			Description: "Serve on-chain inscription content directly. Decentralized CDN — no GorillaPool dependency."},
+		{Method: "GET", Path: "/content/{pointer}/{path...}", free: true,
+			Description: "Serve a path within an ORDFS-compatible site map addressed by a content pointer."},
 		{Method: "GET", Path: "/data", Available: hasEnvelopeStore,
 			Description: "Query signed data envelopes by topic. Use ?topic=<name>&limit=<n>"},
 		{Method: "POST", Path: "/data", Available: hasEnvelopeStore,
@@ -113,27 +130,30 @@ func paidRouteServed(s *Server, method, path string) bool {
 	paidEndpointsMu.Lock()
 	defer paidEndpointsMu.Unlock()
 	for _, e := range paidEndpoints {
-		if e.Method == method && e.Path == path && e.Available != nil {
-			return e.Available(s)
+		if e.Method == method && e.Path == path {
+			return e.served(s)
 		}
 	}
 	return true
 }
 
-// registeredPaidEndpoints renders the served registered routes with their live
-// price.
-func (s *Server) registeredPaidEndpoints(priceFor func(string) int) []map[string]interface{} {
+// catalogEndpoints renders the served catalog routes with their live price.
+func (s *Server) catalogEndpoints() []map[string]interface{} {
 	paidEndpointsMu.Lock()
 	defer paidEndpointsMu.Unlock()
 	out := make([]map[string]interface{}, 0, len(paidEndpoints))
 	for _, e := range paidEndpoints {
-		if e.Available != nil && !e.Available(s) {
+		if !e.served(s) {
 			continue
+		}
+		price := 0
+		if !e.free && s.paymentGate != nil {
+			price = s.paymentGate.priceForPath(e.Path)
 		}
 		entry := map[string]interface{}{
 			"method":      e.Method,
 			"path":        e.Path,
-			"price":       priceFor(e.Path),
+			"price":       price,
 			"description": e.Description,
 		}
 		if e.Note != "" {
@@ -142,4 +162,47 @@ func (s *Server) registeredPaidEndpoints(priceFor func(string) int) []map[string
 		out = append(out, entry)
 	}
 	return out
+}
+
+func (e PaidEndpoint) served(s *Server) bool {
+	return e.Available == nil || e.Available(s)
+}
+
+// hasDoctorPayment retains prices outside discovery, including concrete queue
+// and topic prices. A catalog route with no available entry is excluded.
+func (s *Server) hasDoctorPayment(defaultPrice int, prices map[string]int) bool {
+	if defaultPrice > 0 {
+		return true
+	}
+	paidEndpointsMu.Lock()
+	defer paidEndpointsMu.Unlock()
+	for path, price := range prices {
+		if price > 0 && s.catalogPathAvailable(path) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Server) catalogPathAvailable(path string) bool {
+	registered := false
+	for _, e := range paidEndpoints {
+		if e.Path != path && !e.matchesConcretePath(s.mux, path) {
+			continue
+		}
+		registered = true
+		if e.served(s) {
+			return true
+		}
+	}
+	return !registered
+}
+
+func (e PaidEndpoint) matchesConcretePath(mux *http.ServeMux, path string) bool {
+	prefix, _, templated := strings.Cut(e.Path, "{")
+	if !templated || !strings.HasPrefix(path, prefix) {
+		return false
+	}
+	_, pattern := mux.Handler(&http.Request{Method: e.Method, URL: &url.URL{Path: path}})
+	return pattern == e.Method+" "+e.Path
 }

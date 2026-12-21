@@ -75,11 +75,12 @@ func baseDoctorInputs(cfg *config.Config) doctor.Inputs {
 		ARCEnabled:          cfg.ARC.Enabled,
 		ARCPolicyURL:        strings.TrimRight(cfg.ARC.URL, "/") + "/v1/policy",
 		ChainInfoURL:        "https://api.whatsonchain.com/v1/bsv/main/chain/info",
-		SeedProbeURL: func(seed string) string {
-			if base := meshSeedToAPI(seed); base != "" {
-				return base + "/status"
+		SeedProbeURLs: func(seed string) []string {
+			endpoints := meshSeedAPIs(seed, cfg.Overlay.NamedPeers, cfg.BSV.HeaderFallbackPeers)
+			for i := range endpoints {
+				endpoints[i] += "/status"
 			}
-			return ""
+			return endpoints
 		},
 		LocalResults: doctorConfigResults(cfg),
 		KnownSecrets: doctorKnownSecrets(cfg),
@@ -142,9 +143,6 @@ func cliDoctorInputs(cfg *config.Config) doctor.Inputs {
 	} else {
 		inputs.CheckOwnership = true
 		inputs.DaemonUID = uint32(uid)
-	}
-	inputs.PaymentDiscovery = func(ctx context.Context) bool {
-		return reportPaymentDiscovery(ctx, "http://127.0.0.1"+normalizePort(cfg.Node.APIListen)+"/.well-known/x402")
 	}
 	entries, err := gatewaySiteEntries(
 		cfg.Gateway.SitesFile,

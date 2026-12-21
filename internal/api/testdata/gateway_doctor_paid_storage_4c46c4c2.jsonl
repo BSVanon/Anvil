@@ -1,0 +1,2 @@
+{"section":"payment_paths","id":"payment_paths.discovery","status":"ok","summary":"check passed","fields":{"present":true}}
+{"section":"x402","id":"x402.discovery","status":"ok","summary":"check passed","fields":{"enabled":true,"present":true}}

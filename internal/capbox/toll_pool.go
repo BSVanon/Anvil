@@ -29,6 +29,18 @@ func (s *Store) PaidQueue(id string) (paid, active bool) {
 	return true, rec.live(s.now()) && !s.has(suspendBoxKey(id)) && !s.has(suspendOwnerKey(rec.Owner))
 }
 
+// VisitActivePaidQueues visits queue IDs for which payment work can begin.
+func (s *Store) VisitActivePaidQueues(visit func(id string)) {
+	iter := s.db.NewIterator(util.BytesPrefix([]byte(prefixBox)), nil)
+	defer iter.Release()
+	for iter.Next() {
+		id := string(iter.Key()[len(prefixBox):])
+		if _, active := s.PaidQueue(id); active {
+			visit(id)
+		}
+	}
+}
+
 // validTollItem reports whether an item can be a toll pool item of owner: a
 // BRC-29 key ID whose derived script is not the node's own payee (checked
 // again at quote, since the payee can change).

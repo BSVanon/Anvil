@@ -211,8 +211,8 @@ func TestExternalProbesCacheSuccessAndFailure(t *testing.T) {
 			return "v3.9.1", nil
 		},
 		ExternalCache: cache, ARCEnabled: true, ARCPolicyURL: "https://arc.example/policy",
-		ChainInfoURL: "https://chain.example/info",
-		SeedProbeURL: func(string) string { return "https://seed.example/status" },
+		ChainInfoURL:  "https://chain.example/info",
+		SeedProbeURLs: func(string) []string { return []string{"https://seed.example/status"} },
 	}
 	first := Collect(context.Background(), inputs)
 	second := Collect(context.Background(), inputs)

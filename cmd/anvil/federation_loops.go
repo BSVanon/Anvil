@@ -231,7 +231,9 @@ func wireV3FederationMint(
 	ctx, cancel := context.WithCancel(context.Background())
 	var mint *advertMintGate
 
-	if len(cfg.Overlay.PublishTopics) > 0 {
+	if !federationPublicationEnabled(cfg, v3Eng != nil, closedNetwork) {
+		log.Printf("v3 federation: SHIP/SLAP advertiser disabled")
+	} else if len(cfg.Overlay.PublishTopics) > 0 {
 		raw := federation.NewAdvertiser(nodeWallet, cfg.Node.PublicURL, shipStore, slapStore, anvilStore)
 		warnUnadvertisableHostingURL(logger, cfg.Node.PublicURL)
 		var chosenState *goodneighbour.State
@@ -256,8 +258,6 @@ func wireV3FederationMint(
 		} else {
 			go runChosenSyncAdvertisements(ctx, v3Eng, adv, plan, publicationTrackers, ledger, logger, cfg.Overlay.AdvertiseIntervalSecs, newChosenMintGate(chosenState, logger, mint))
 		}
-	} else if closedNetwork || cfg.Mesh.Unlisted {
-		log.Printf("v3 federation: SHIP/SLAP advertiser disabled")
 	} else {
 		adv := federation.NewAdvertiser(nodeWallet, cfg.Node.PublicURL, shipStore, slapStore, anvilStore)
 		warnUnadvertisableHostingURL(logger, cfg.Node.PublicURL)

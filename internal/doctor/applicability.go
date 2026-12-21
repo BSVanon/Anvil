@@ -90,26 +90,32 @@ func collectPayments(ctx context.Context, inputs Inputs, put func(Result)) {
 			put(skippedResult("brc121.journal", CodeNotApplicable))
 		}
 		put(Result{ID: "payment_paths.arc_enabled", Status: StatusSkipped, Code: CodeNotConfigured, Fields: map[string]any{"enabled": inputs.ARCEnabled}})
-		put(skippedResult("payment_paths.discovery", CodeNotConfigured))
 		put(skippedResult("payments.brc105_recovery", CodeNotApplicable))
+	} else {
+		if !inputs.BRC121Observed {
+			put(Result{ID: "brc121.offered", Status: StatusSkipped, Code: CodeUnavailable})
+			put(skippedResult("brc121.journal", CodeUnavailable))
+		}
+		arcStatus := StatusOK
+		if !inputs.ARCEnabled {
+			arcStatus = StatusWarn
+		}
+		put(Result{ID: "payment_paths.arc_enabled", Status: arcStatus, Fields: map[string]any{"enabled": inputs.ARCEnabled}})
+	}
+	configured, present := inputs.PaymentsConfigured, false
+	if inputs.PaymentDiscovery != nil {
+		configured, present = inputs.PaymentDiscovery(ctx)
+	}
+	if !configured {
+		put(skippedResult("payment_paths.discovery", CodeNotConfigured))
 		put(Result{ID: "x402.discovery", Status: StatusSkipped, Code: CodeNotConfigured, Fields: map[string]any{"enabled": false}})
 		return
 	}
-	if !inputs.BRC121Observed {
-		put(Result{ID: "brc121.offered", Status: StatusSkipped, Code: CodeUnavailable})
-		put(skippedResult("brc121.journal", CodeUnavailable))
-	}
-	arcStatus := StatusOK
-	if !inputs.ARCEnabled {
-		arcStatus = StatusWarn
-	}
-	put(Result{ID: "payment_paths.arc_enabled", Status: arcStatus, Fields: map[string]any{"enabled": inputs.ARCEnabled}})
 	if inputs.PaymentDiscovery == nil {
 		put(skippedResult("payment_paths.discovery", CodeUnavailable))
 		put(Result{ID: "x402.discovery", Status: StatusSkipped, Code: CodeUnavailable, Fields: map[string]any{"enabled": true}})
 		return
 	}
-	present := inputs.PaymentDiscovery(ctx)
 	discoveryStatus := StatusOK
 	x402Status := StatusOK
 	if !present {

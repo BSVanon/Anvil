@@ -126,6 +126,7 @@ func TestAdminDoctorX402DiscoveryWithPricedSidecars(t *testing.T) {
 	addSidecar(t, srv, "free", func(*sidecar.Entry) {})
 	assertDoctorStatus(t, report(), "x402.discovery", doctor.StatusSkipped)
 	addSidecar(t, srv, "paid", func(e *sidecar.Entry) { e.PriceSats = 5 })
+	assertDoctorStatus(t, report(), "x402.discovery", doctor.StatusOK)
 	addSidecar(t, srv, "dyn", dynamicPricing(100))
 	results := report()
 	assertDoctorStatus(t, results, "x402.discovery", doctor.StatusOK)
@@ -134,6 +135,8 @@ func TestAdminDoctorX402DiscoveryWithPricedSidecars(t *testing.T) {
 			require.Equal(t, true, result.Fields["present"])
 		}
 	}
+	require.NoError(t, srv.sidecars.Remove("paid"))
+	assertDoctorStatus(t, report(), "x402.discovery", doctor.StatusOK)
 }
 
 // Without a priced, advertised side-car the discovery document is byte for

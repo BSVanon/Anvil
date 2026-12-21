@@ -23,6 +23,8 @@ func (rt *nodeRuntime) adminConfig() api.AdminConfig {
 	store := settings.NewStore(rt.configPath, config.Config{}, func(data []byte) (any, error) {
 		return config.Parse(data)
 	}).WithWriteCheck(storage.SettingsWriteCheck) // a storage cap the disk cannot hold is refused
+	doctorInputs := baseDoctorInputs(rt.cfg)
+	doctorInputs.PaymentsConfigured = false // The API resolves live payment applicability.
 	return api.AdminConfig{
 		Settings:              store,
 		MeshClosureSource:     rt.cfg.Mesh.ClosureSource(),
@@ -70,7 +72,9 @@ func (rt *nodeRuntime) adminConfig() api.AdminConfig {
 		TopicQuotaWarnPercent: rt.cfg.Overlay.TopicQuotaWarnPercent,
 		TopicsEnabled:         rt.cfg.Overlay.Enabled,
 		TopicRuleDeclared:     rt.cfg.API.AppPayments.TopicRuleSignerMap(),
-		Doctor:                baseDoctorInputs(rt.cfg),
+		Doctor:                doctorInputs,
+		DoctorDefaultPrice:    rt.cfg.API.PaymentSatoshis,
+		DoctorEndpointPrices:  rt.cfg.API.EndpointPrices,
 		DoctorRefresh: func() []doctor.Result {
 			return doctorRefreshResults(rt.cfg)
 		},

@@ -138,8 +138,8 @@ func TestEveryCollectorDropsRealisticSentinelsAndPaths(t *testing.T) {
 		Probe:         func(context.Context, string) error { return errors.New(sentinel) },
 		LatestRelease: func(context.Context) (string, error) { return "", errors.New(sentinel) },
 		ExternalCache: NewExternalCache(), ChainInfoURL: "https://chain.example/" + secret,
-		SeedProbeURL: func(string) string { return "https://seed.example/status?key=" + secret },
-		KnownSecrets: []string{secret},
+		SeedProbeURLs: func(string) []string { return []string{"https://seed.example/status?key=" + secret} },
+		KnownSecrets:  []string{secret},
 		LocalResults: []Result{
 			{ID: "status.warning", Status: StatusWarn, Summary: sentinel + " " + dataDir, Fields: map[string]any{"item": dataDir}},
 			{ID: "config.declared_topic", Status: StatusFail, Summary: sentinel, Fields: map[string]any{"item": filepath.Join(dataDir, "topic.json"), "code": secret}},

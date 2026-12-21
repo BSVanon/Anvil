@@ -266,8 +266,11 @@ func meshSeedToAPI(seed string) string {
 	s := strings.Replace(seed, "wss://", "https://", 1)
 	s = strings.Replace(s, "ws://", "http://", 1)
 	// Strip path (e.g. /mesh)
-	if idx := strings.Index(s[8:], "/"); idx >= 0 {
-		s = s[:8+idx]
+	if scheme := strings.Index(s, "://"); scheme >= 0 {
+		start := scheme + len("://")
+		if idx := strings.Index(s[start:], "/"); idx >= 0 {
+			s = s[:start+idx]
+		}
 	}
 	s = strings.Replace(s, ":8333", ":9333", 1)
 	s = strings.Replace(s, ":8334", ":9334", 1)

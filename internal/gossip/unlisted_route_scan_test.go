@@ -92,14 +92,15 @@ func scanRegistrationAST(file *ast.File, scan registrationScan) (map[string]stru
 			}
 			return true
 		}
-		if !isRouteRegistrar(selector.X) {
+		paidRoute := scan.api && selector.Sel.Name == "mountPaidRoute"
+		if !isRouteRegistrar(selector.X) && !paidRoute {
 			if selector.Sel.Name == "HandleFunc" || selector.Sel.Name == "Handle" || callUsesRegistrar(call) {
 				scanErr = fmt.Errorf("unrecognized route registrar for %s", selector.Sel.Name)
 				return false
 			}
 			return true
 		}
-		if selector.Sel.Name != "HandleFunc" && selector.Sel.Name != "Handle" {
+		if selector.Sel.Name != "HandleFunc" && selector.Sel.Name != "Handle" && !paidRoute {
 			scanErr = fmt.Errorf("unrecognized route registration call %s", selector.Sel.Name)
 			return false
 		}
@@ -137,7 +138,8 @@ func scanRegistrationAST(file *ast.File, scan registrationScan) (map[string]stru
 	if scanErr == nil {
 		ast.Inspect(target.Body, func(node ast.Node) bool {
 			selector, ok := node.(*ast.SelectorExpr)
-			if !ok || selector.Sel.Name != "HandleFunc" && selector.Sel.Name != "Handle" {
+			if !ok || selector.Sel.Name != "HandleFunc" && selector.Sel.Name != "Handle" &&
+				!(scan.api && selector.Sel.Name == "mountPaidRoute") {
 				return true
 			}
 			if _, recognized := recognizedSelectors[selector]; !recognized {

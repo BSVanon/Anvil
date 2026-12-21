@@ -1,33 +1,23 @@
 package main
 
-import (
-	"fmt"
+import "fmt"
 
-	"github.com/BSVanon/Anvil/internal/config"
-)
-
-func doctorMemberSyncWarnings(cfg *config.Config, apiURL string) {
-	if cfg.API.AuthToken == "" {
-		return
-	}
-	for _, warning := range memberSyncDoctorWarnings(httpGetAuth(apiURL+"/admin/doctor", cfg.API.AuthToken)) {
+func doctorAvailableAPIExtras(apiURL string, response map[string]interface{}) {
+	for _, warning := range memberSyncDoctorWarnings(response) {
 		warn("node warning: %s", warning)
 	}
-}
-
-func doctorAvailableAPIExtras(cfg *config.Config, apiURL string) int {
-	doctorMemberSyncWarnings(cfg, apiURL)
 	if corsOK(apiURL + "/status") {
 		pass("CORS headers present")
 	} else {
 		warn("no CORS headers on /status — Explorer won't work")
 	}
-	return doctorX402DiscoveryCheck(cfg, apiURL)
 }
 
-func doctorUnavailableAPIExtras() {
+func doctorUnavailableAPIExtras(operatorUnavailable bool) {
 	skip("CORS headers: API not answering")
-	skip("x402 discovery: API not answering")
+	if operatorUnavailable {
+		skip("x402 discovery: API not answering")
+	}
 }
 
 func memberSyncDoctorWarnings(response map[string]interface{}) []string {

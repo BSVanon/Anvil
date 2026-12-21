@@ -81,6 +81,10 @@ func (rt *nodeRuntime) wireAPI() {
 	if err != nil {
 		fatalf("payment channels: %v", err)
 	}
+	admin := rt.adminConfig()
+	admin.WalletSpenders = func() []string {
+		return walletSpenders(cfg, !cfg.Storage.Enabled && storageStore != nil && storageStore.UnexpiredFileCount() > 0)
+	}
 	srv := api.NewServer(api.ServerConfig{
 		Traffic:       trafficConfig,
 		HeaderStore:   headerStore,
@@ -206,7 +210,7 @@ func (rt *nodeRuntime) wireAPI() {
 		},
 		CustomCapabilities: cfg.Capabilities.Custom,
 		DataDir:            cfg.Node.DataDir,
-		Admin:              rt.adminConfig(),
+		Admin:              admin,
 		StorageSubmit:      rt.storageSubmitter(),
 	})
 	rt.addCleanup(srv.Close)
@@ -270,12 +274,7 @@ func (rt *nodeRuntime) wireAPI() {
 
 	// Subsystem health checks — surfaced in /status warnings
 	if nodeWallet != nil {
-		srv.RegisterHealthCheck("wallet", func() string {
-			if nodeWallet.SpendableOutputCount() == 0 {
-				return "wallet has zero spendable outputs — run POST /wallet/scan or fund the identity address"
-			}
-			return ""
-		})
+		registerWalletFundingHealth(srv, admin.WalletSpenders, nodeWallet.SpendableOutputCount)
 	} else if cfg.Identity.WIF != "" {
 		srv.RegisterHealthCheck("wallet", func() string {
 			return "wallet failed to initialize — check logs, CGO may be disabled"

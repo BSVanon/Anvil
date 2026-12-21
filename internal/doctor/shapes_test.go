@@ -60,8 +60,8 @@ func standardShape(t *testing.T) Inputs {
 		Probe:         func(context.Context, string) error { return nil },
 		LatestRelease: func(context.Context) (string, error) { return "3.9.0", nil },
 		ExternalCache: NewExternalCache(), ChainInfoURL: "https://chain.example/status",
-		SeedProbeURL: func(string) string { return "https://seed.example/status" },
-		LocalResults: healthyRuntimeResults(false),
+		SeedProbeURLs: func(string) []string { return []string{"https://seed.example/status"} },
+		LocalResults:  healthyRuntimeResults(false),
 	}
 }
 

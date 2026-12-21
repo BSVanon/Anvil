@@ -42,7 +42,7 @@ var legacyDoctorRegistrations = buildLegacyDoctorRegistry(map[string][]legacyOut
 		r("warn", "overlay.lookup_notify"), r("warn", "overlay.lookup_notify"), r("pass", "overlay.lookup_notify"),
 		r("pass", "overlay.lookup_notify"), r("pass", "overlay.lookup_notify"), r("skip", "overlay.lookup_notify"),
 		r("pass", "arc.policy"), r("warn", "arc.policy"), r("pass", "whatsonchain.chain_info"), r("warn", "whatsonchain.chain_info"),
-		r("pass", "envelope.store"), r("skip", "envelope.store"), r("pass", "mesh.live_peers"), r("warn", "mesh.live_peers"), r("skip", "mesh.live_peers"),
+		r("pass", "envelope.store"), r("skip", "envelope.store"),
 		r("pass", "mesh.seed"), r("warn", "mesh.seed"), r("skip", "wallet.responding"),
 		r("skip", "brc121.offered", "brc121.journal"), r("skip", "payment_paths.arc_enabled", "payment_paths.discovery"),
 	},
@@ -165,12 +165,18 @@ var legacyDoctorRegistrations = buildLegacyDoctorRegistry(map[string][]legacyOut
 		r("pass", "gateway.certificate"), r("warn", "gateway.certificate"), r("pass", "gateway.certificate"), r("warn", "gateway.certificate"),
 		r("pass", "gateway.acme_replication"), r("warn", "gateway.acme_replication"), r("skip", "gateway.acme_replication"),
 	},
-	"doctorAcmeDirOwnershipAndMode": {r("fail", "gateway.acme_dir_mode"), r("fail", "gateway.acme_dir_owner")},
-	"doctorHeaderRules":             {r("pass", "headers.rules_enforced"), r("warn", "headers.rules_enforced")},
-	"doctorHeaderStatus":            {r("pass", "headers.height"), r("pass", "headers.sync_lag"), r("warn", "headers.sync_lag")},
-	"doctorAvailableAPIExtras":      {r("pass", "api.cors"), r("warn", "api.cors")},
-	"doctorUnavailableAPIExtras":    {r("skip", "api.cors"), r("skip", "x402.discovery")},
-	"doctorMemberSyncWarnings":      {r("warn", "overlay.member_sync", "overlay.member_peer")},
+	"doctorAcmeDirOwnershipAndMode":      {r("fail", "gateway.acme_dir_mode"), r("fail", "gateway.acme_dir_owner")},
+	"doctorHeaderRules":                  {r("pass", "headers.rules_enforced"), r("warn", "headers.rules_enforced")},
+	"doctorHeaderStatus":                 {r("pass", "headers.height"), r("pass", "headers.sync_lag"), r("warn", "headers.sync_lag")},
+	"doctorAvailableAPIExtras":           {r("warn", "overlay.member_sync", "overlay.member_peer"), r("pass", "api.cors"), r("warn", "api.cors")},
+	"doctorUnavailableAPIExtras":         {r("skip", "api.cors"), r("skip", "x402.discovery")},
+	"doctorLiveMeshPeers":                {r("skip", "mesh.live_peers"), r("skip", "mesh.live_peers"), r("pass", "mesh.live_peers"), r("warn", "mesh.live_peers")},
+	"doctorX402DiscoveryCheckWithReport": {r("pass", "x402.discovery"), r("fail", "x402.discovery"), r("skip", "x402.discovery"), r("skip", "x402.discovery")},
+	"doctorPaymentPathCheckWithReport": {
+		r("warn", "payment_paths.arc_enabled"), r("pass", "payment_paths.arc_enabled", "payment_paths.discovery"),
+		r("pass", "payment_paths.discovery"), r("warn", "payment_paths.discovery"),
+		r("skip", "payment_paths.discovery"), r("skip", "payment_paths.discovery"),
+	},
 	"reportDoctorConnectedPeers": {
 		r("warn", "mesh.live_peers"), r("warn", "mesh.live_peers"), r("warn", "mesh.live_peers"), r("pass", "mesh.live_peers"),
 	},
@@ -244,7 +250,7 @@ func TestLegacyDoctorRegistryRejectsUnregisteredOutputCall(t *testing.T) {
 	})
 	t.Run("transitive helper in another file", func(t *testing.T) {
 		sources := legacyDoctorSources(t)
-		marker := "func doctorAvailableAPIExtras(cfg *config.Config, apiURL string) int {"
+		marker := "func doctorAvailableAPIExtras(apiURL string, response map[string]interface{}) {"
 		inserted := false
 		for path, source := range sources {
 			if !strings.Contains(source, marker) {

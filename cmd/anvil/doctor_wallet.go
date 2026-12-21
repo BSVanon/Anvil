@@ -2,11 +2,14 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/config"
+	"github.com/BSVanon/Anvil/internal/doctor"
 	anvilwallet "github.com/BSVanon/Anvil/internal/wallet"
 )
 
@@ -49,13 +52,24 @@ func fetchWalletSummary(apiURL, token string) *anvilwallet.WalletSummary {
 }
 
 // doctorWalletChecks reads the operator summary with funding diagnostics.
-func doctorWalletChecks(cfg *config.Config, apiURL, token string) int {
+func doctorWalletChecks(cfg *config.Config, apiURL, token string, storageHasFiles bool) int {
 	summary := fetchWalletSummary(apiURL, token)
 	if summary == nil {
 		warn("wallet summary unavailable: check the node log, then run the doctor again")
 		return 0
 	}
-	return doctorWalletReport(cfg, summary)
+	return doctorWalletReport(cfg, summary, storageHasFiles)
+}
+
+// doctorStorageHasFiles uses the live storage report's latest unexpired file.
+func doctorStorageHasFiles(response map[string]interface{}) bool {
+	for _, result := range doctorOperatorResults(response) {
+		if result.ID == "storage.draining" && result.Status == doctor.StatusOK {
+			lastExpiry, _ := result.Fields["last_expiry"].(float64)
+			return lastExpiry > float64(time.Now().Unix())
+		}
+	}
+	return false
 }
 
 // doctorWalletReport prints the checks for one summary.
@@ -64,7 +78,7 @@ func doctorWalletChecks(cfg *config.Config, apiURL, token string) int {
 // "sudo anvil upgrade" and the automatic update that records the run as
 // installed with warnings: it never rolls back, holds or retries
 // (cmd/anvil/upgrade_auto_install.go, upgrade_auto_run.go).
-func doctorWalletReport(cfg *config.Config, s *anvilwallet.WalletSummary) int {
+func doctorWalletReport(cfg *config.Config, s *anvilwallet.WalletSummary, storageHasFiles bool) int {
 	issues := 0
 	var transactions int64
 	for _, n := range s.Transactions {
@@ -79,13 +93,16 @@ func doctorWalletReport(cfg *config.Config, s *anvilwallet.WalletSummary) int {
 			atLeast = "at least " // more outputs than one summary reads
 		}
 	}
+	spenders := walletSpenders(cfg, storageHasFiles)
 	switch {
 	case s.RepairActive:
 		pass("wallet balance: %s%d sats in the default basket, not yet checked against the chain (wallet repair is not finished)", atLeast, balance)
 	case balance > 0:
 		pass("wallet balance: %s%d sats", atLeast, balance)
+	case len(spenders) == 0:
+		fmt.Println("  ℹ wallet has 0 sats — nothing on this node spends from it")
 	default:
-		warn("wallet has 0 sats — run: sudo anvil info  to get your funding address")
+		warn("wallet has 0 sats — %s spend from it — run: sudo anvil info to get your funding address", strings.Join(spenders, ", "))
 	}
 	doctorBondDisplay(cfg, s.Balances["bond"])
 	if s.Unfundable.Count > 0 {

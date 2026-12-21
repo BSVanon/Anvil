@@ -3,16 +3,17 @@ package api
 import "net/http"
 
 func (s *Server) routes() {
+	s.paidRoutePatterns = nil
 	// Root redirects to Explorer when configured
 	s.mux.HandleFunc("GET /{$}", cors(func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/explorer", http.StatusFound)
 	}))
-	s.mux.HandleFunc("GET /status", s.openRead(s.handleStatus))
-	s.mux.HandleFunc("GET /stats", s.openRead(s.handleStats))
+	s.mountPaidRoute("GET /status", s.openRead(s.handleStatus))
+	s.mountPaidRoute("GET /stats", s.openRead(s.handleStats))
 	s.mux.HandleFunc("GET /mesh/status", s.openPublic(s.handleMeshStatus))
 	s.mux.HandleFunc("GET /mesh/nodes", s.openPublic(s.handleMeshNodes))
-	s.mux.HandleFunc("GET /headers/tip", s.openRead(s.handleHeadersTip))
-	s.mux.HandleFunc("GET /headers/range", s.openRead(s.handleHeadersRange))
+	s.mountPaidRoute("GET /headers/tip", s.openRead(s.handleHeadersTip))
+	s.mountPaidRoute("GET /headers/range", s.openRead(s.handleHeadersRange))
 	// Chaintracks-compatible SPV header source for a wallet's
 	// unmodified canonical ChaintracksServiceClient (see handlers_chaintracks.go).
 	// Root-mounted with the {status,value} envelope so the wallet only repoints
@@ -52,20 +53,20 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /chaintracks/v2/header/hash/{hash}", s.openPublic(s.handleChaintracksV2HeaderByHash))
 	s.mux.HandleFunc("GET /chaintracks/v2/headers", s.openPublic(s.handleChaintracksV2Headers))
 	s.mux.HandleFunc("GET /chaintracks/v2/headers.bin", s.openPublic(s.handleChaintracksV2HeadersBinary))
-	s.mux.HandleFunc("GET /tx/{txid}/beef", s.openRead(s.handleGetBEEF))
+	s.mountPaidRoute("GET /tx/{txid}/beef", s.openRead(s.handleGetBEEF))
 	// Confirmation-count status: openPublic (free/portable) so SPV consumers can
 	// offload "did my tx confirm?" polling from external explorers onto any node.
 	s.mux.HandleFunc("GET /tx/{txid}/status", s.openPublic(s.handleTxStatus))
 	s.mux.HandleFunc("GET /tx/{txid}/{vout}/spent", s.openPublic(s.handleSpent))
-	s.mux.HandleFunc("GET /data", s.openRead(s.handleQueryData))
-	s.mux.HandleFunc("GET /data/subscribe", s.openRead(s.handleSubscribe))
+	s.mountPaidRoute("GET /data", s.openRead(s.handleQueryData))
+	s.mountPaidRoute("GET /data/subscribe", s.openRead(s.handleSubscribe))
 	s.mux.HandleFunc("DELETE /data", s.requireAuth(s.handleDeleteData))
-	s.mux.HandleFunc("GET /overlay/lookup", s.openRead(s.handleOverlayLookup))
+	s.mountPaidRoute("GET /overlay/lookup", s.openRead(s.handleOverlayLookup))
 
 	// Topic + identity discovery (v2.0)
-	s.mux.HandleFunc("GET /topics", s.openRead(s.handleListTopics))
-	s.mux.HandleFunc("GET /topics/{topic...}", s.openRead(s.handleGetTopic))
-	s.mux.HandleFunc("GET /identity/{pubkey}", s.openRead(s.handleGetIdentity))
+	s.mountPaidRoute("GET /topics", s.openRead(s.handleListTopics))
+	s.mountPaidRoute("GET /topics/{topic...}", s.openRead(s.handleGetTopic))
+	s.mountPaidRoute("GET /identity/{pubkey}", s.openRead(s.handleGetIdentity))
 
 	// Always register x402 discovery — shows pricing even when free (price=0).
 	// Apps and Explorer use this to discover payment capabilities.
@@ -86,18 +87,18 @@ func (s *Server) routes() {
 	// Address watching (mempool)
 	s.mux.HandleFunc("POST /mempool/watch", s.requireAuth(s.handleAddWatch))
 	s.mux.HandleFunc("DELETE /mempool/watch", s.requireAuth(s.handleRemoveWatch))
-	s.mux.HandleFunc("GET /mempool/watch", s.openRead(s.handleListWatch))
-	s.mux.HandleFunc("GET /mempool/watch/history", s.openRead(s.handleWatchHistory))
-	s.mux.HandleFunc("GET /mempool/watch/subscribe", s.openRead(s.handleWatchSubscribe))
+	s.mountPaidRoute("GET /mempool/watch", s.openRead(s.handleListWatch))
+	s.mountPaidRoute("GET /mempool/watch/history", s.openRead(s.handleWatchHistory))
+	s.mountPaidRoute("GET /mempool/watch/subscribe", s.openRead(s.handleWatchSubscribe))
 
 	// /broadcast accepts auth token OR x402 payment. Pre-wired for the wallet's
 	// future x402 client — consumers
 	// with auth tokens keep working unchanged.
-	s.mux.HandleFunc("POST /broadcast", s.tipCredential(s.handleBroadcast, s.authOrPayBinary(s.handleBroadcast)))
+	s.mountPaidRoute("POST /broadcast", s.tipCredential(s.handleBroadcast, s.authOrPayBinary(s.handleBroadcast)))
 	// POST /data accepts bearer auth OR x402 payment (if payment gate exists).
 	// This lets third-party publishers submit envelopes by paying instead of
 	// needing the operator's auth token.
-	s.mux.HandleFunc("POST /data", s.authOrPay(s.handlePostData))
+	s.mountPaidRoute("POST /data", s.authOrPay(s.handlePostData))
 	s.mux.HandleFunc("OPTIONS /data", s.writePaidPreflight)
 
 	// Storage host: POST /quote and GET /cdn/{objectID}, public (storage_routes.go).

@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -46,20 +45,17 @@ func (s *Server) adminDoctorInputs() doctor.Inputs {
 	if gate := s.paymentGate; gate != nil {
 		inputs.BRC121Observed = true
 		inputs.ARCEnabled = inputs.ARCEnabled || gate.arcClient != nil
-		inputs.PaymentsConfigured = inputs.PaymentsConfigured || gate.priceSats > 0
-		for path, price := range gate.endpointPrices {
-			if price > 0 && (!handlerPricedPaths[path] || paidRouteServed(s, http.MethodPost, path)) {
-				inputs.PaymentsConfigured = true
-				break
-			}
-		}
+		inputs.PaymentsConfigured = inputs.PaymentsConfigured || s.hasDoctorPayment(gate.priceSats, gate.endpointPrices)
 		// Advertised payment capabilities stay configured when a journal is full.
 		inputs.PaymentsConfigured = inputs.PaymentsConfigured || len(s.advertisedSidecarPayments()) > 0
+	}
+	if s.paymentGate == nil {
+		inputs.PaymentsConfigured = inputs.PaymentsConfigured || s.hasDoctorPayment(s.admin.cfg.DoctorDefaultPrice, s.admin.cfg.DoctorEndpointPrices)
 	}
 	if s.admin.cfg.DoctorRefresh != nil {
 		inputs.LocalResults = append(inputs.LocalResults, s.admin.cfg.DoctorRefresh()...)
 	}
-	inputs.PaymentDiscovery = s.adminPaymentDiscoveryPresent
+	inputs.PaymentDiscovery = s.adminPaymentDiscovery
 	if s.contentServer != nil {
 		if status := s.contentServer.ServeStatus(); status != nil {
 			inputs.ContentObserved = true
@@ -297,6 +293,9 @@ func (s *Server) adminDoctorWalletResults(ctx context.Context) []doctor.Result {
 	balanceStatus, balanceSummary := doctor.StatusOK, "wallet has spendable value"
 	if balance == 0 {
 		balanceStatus, balanceSummary = doctor.StatusWarn, "wallet has no spendable value"
+		if s.admin.cfg.WalletSpenders != nil && len(s.admin.cfg.WalletSpenders()) == 0 {
+			balanceStatus, balanceSummary = doctor.StatusOK, "wallet is empty — nothing on this node spends from it"
+		}
 	}
 	return []doctor.Result{
 		{ID: "wallet.outputs", Status: doctor.StatusOK, Summary: "wallet output count is available", Fields: map[string]any{"count": count}},
@@ -344,29 +343,6 @@ func (s *Server) adminDoctorPaymentResults() []doctor.Result {
 		{ID: "brc121.offered", Status: offerStatus, Code: offerCode, Summary: offerSummary, Fields: map[string]any{"enabled": offered}},
 		{ID: "brc121.journal", Status: journalStatus, Code: journalCode, Summary: journalSummary},
 	}
-}
-
-func (s *Server) adminPaymentDiscoveryPresent(ctx context.Context) bool {
-	recorder := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodGet, "/.well-known/x402", nil).WithContext(ctx)
-	s.handleX402Discovery(recorder, request)
-	if recorder.Code != http.StatusOK {
-		return false
-	}
-	var discovery struct {
-		Endpoints []struct {
-			Price int `json:"price"`
-		} `json:"endpoints"`
-	}
-	if json.NewDecoder(recorder.Body).Decode(&discovery) != nil {
-		return false
-	}
-	for _, endpoint := range discovery.Endpoints {
-		if endpoint.Price > 0 {
-			return true
-		}
-	}
-	return false
 }
 
 func doctorCount(value any) int {

@@ -75,13 +75,15 @@ type Inputs struct {
 	ARCEnabled          bool
 	ARCPolicyURL        string
 	ChainInfoURL        string
-	SeedProbeURL        func(string) string
-	PaymentDiscovery    func(context.Context) bool
+	SeedProbeURLs       func(string) []string
 	PortBound           func(context.Context, string) bool
 	Sidecars            []sidecar.Diagnostic
 	LocalResults        []Result
 	RootObservation     []Result
 	KnownSecrets        []string
+
+	// PaymentDiscovery observes whether any route charges and whether discovery covers every charged route.
+	PaymentDiscovery func(context.Context) (configured, present bool)
 }
 
 // Collect evaluates the shared manifest and returns sanitized results in order.
