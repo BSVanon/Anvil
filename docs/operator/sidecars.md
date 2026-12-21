@@ -83,9 +83,16 @@ reports `credential reissued` in operator diagnostics.
 
 The on-disk format also recognizes the bookkeeping fields `instance`,
 `edit` and `credential_bound`. Leave them omitted in hand-written entries and
-preserve them if already present. If a hand edit strips the bookkeeping from an
-API or CLI registration, Anvil issues a new key and reports `credential reissued`.
-Give the side-car the new secret.
+preserve them if already present. The table covers what happens at reload for
+an API or CLI registration with a key bound to its instance.
+
+| Fields removed | Outcome |
+| --- | --- |
+| Only `edit` | The side-car keeps its key. |
+| Only `credential_bound` | The side-car keeps its key. |
+| `edit` and `credential_bound` | The side-car keeps its key. |
+| `instance`, with or without `edit`, while `credential_bound` is still true | Anvil rejects the registry because the side-car instance is invalid. The key on disk stays the same. |
+| `instance` and `credential_bound`, with or without `edit` | Anvil issues a new key and reports `credential reissued`. Give the side-car the new secret. |
 
 This complete entry assumes a service listening on port 9100 that returns a
 2xx from `GET /health`. It grants only chain-tip events and sets a fixed price.
@@ -401,6 +408,14 @@ failure details stay off the public interface. The signed receipt carries
 payment metadata and the transaction ID. The event feed carries the fields
 listed above and omits message and envelope bodies. Control listener HTTP
 errors use the node's client-address log redaction.
+
+A Remove can report repair pending if `sidecar-secrets.json` is unreadable.
+Restore mode `0600` before adding the same name again. If the node crashes
+just after writing the new key, secrets can be unavailable for every side-car.
+The node logs `ERR_SIDECAR_SECRETS` on startup. Stop Anvil, delete
+`sidecars.json.retired-keys` from the node's data directory, and start Anvil.
+The re-added side-car uses the key written by the interrupted Add. The other
+side-cars keep their original keys. Give the re-added side-car its new secret.
 
 At startup the node reserves the standalone mesh socket and publishes event
 subscriptions before accepting mesh traffic. If the control address overlaps
