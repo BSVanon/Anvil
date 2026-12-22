@@ -82,6 +82,14 @@ func (s *Server) SetServePolicy(mode ServeMode, index ScopeIndex) {
 	s.policy.Store(&servePolicy{mode: ServeOff})
 }
 
+// ServeMode reports the current serving mode without collecting index status.
+func (s *Server) ServeMode() ServeMode {
+	if policy := s.policy.Load(); policy != nil {
+		return policy.mode
+	}
+	return ServeAll
+}
+
 // ServeStatus is the installed switch's state for /status and /stats: its
 // mode, the requests it refused and, scoped, the index's progress. It is
 // nil under ServeAll, so a default node's status carries no new field.

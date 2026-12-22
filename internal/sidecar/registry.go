@@ -112,6 +112,8 @@ func (r *Registry) Get(name string) (Entry, bool) {
 
 func cloneEntry(entry Entry) Entry {
 	entry.Methods = slices.Clone(entry.Methods)
+	entry.RequestHeaders = slices.Clone(entry.RequestHeaders)
+	entry.ResponseHeaders = slices.Clone(entry.ResponseHeaders)
 	entry.Events = slices.Clone(entry.Events)
 	entry.Scopes = slices.Clone(entry.Scopes)
 	entry.LookupServices = slices.Clone(entry.LookupServices)

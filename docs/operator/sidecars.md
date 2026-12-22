@@ -85,6 +85,8 @@ credentials then reflect the archive date.
 | `health_path` | string | `"/health"` | Absolute path on the upstream, at most 128 bytes, subject to the same checks as `base_path`. Independent of `base_path`. |
 | `advertise` | boolean | `true` | Whether to publish this entry in side-car discovery. |
 | `description` | string | `""` | Up to 140 printable Unicode characters. May be published in discovery. |
+| `request_headers` | array of strings | Empty | Additional client headers to send to the worker. |
+| `response_headers` | array of strings | Empty | Additional worker headers to return to the client. |
 | `events` | array of strings | Empty | Unique family names from the event feed below. |
 | `scopes` | array of strings | Empty | Unique grants from the scopes table below. |
 | `lookup_services` | array of strings | Empty | Locally declared and hosted `ls_…` services, each bound at most once across the registry. |
@@ -141,6 +143,45 @@ The client headers carried upstream are `Content-Type`, `Accept`,
 Response headers carried back are `Content-Type`, `Cache-Control`, `ETag`,
 `Last-Modified`, `Content-Language` and `Content-Disposition`. Headers
 nominated by `Connection` are excluded from these lists.
+
+`request_headers` and `response_headers` extend those allowlists independently.
+Set either field in the entry JSON passed to `anvil sidecar add` or
+`anvil sidecar set`, or to the corresponding admin API write. Read them with
+`anvil sidecar list --json`, `anvil sidecar status <name> --json` or
+`GET /admin/sidecars`. When replacing an entry, omit a list or pass `[]` to
+clear it. Both fields live in `sidecar-state.json` with the registration.
+
+For byte ranges, set `"request_headers": ["Range"]` and include
+`"Content-Range"` in `response_headers`. A worker's `206 Partial Content`
+then carries its `Content-Range` and partial body. For redirects and created
+resources, include `"Location"` in `response_headers`. Anvil passes one
+relative `Location` without an authority when it resolves to a path under
+`/svc/<name>/`. An absolute URL must have a path under `/svc/<name>/` and match
+the scheme, host and port of `node.public_url`. An empty `node.public_url`
+allows only relative values.
+Anvil drops out-of-scope, malformed or repeated values while preserving the
+status and body.
+
+Each list accepts up to 16 distinct HTTP field names and 1,024 total name
+bytes. Matching is case-insensitive. Anvil refuses `Authorization`, `Cookie`,
+`Set-Cookie`, `Cookie2`, `Set-Cookie2`, `X-App-Token`, `Proxy-*`, `X-BSV-*`,
+`X-Anvil-*`, `X402-Challenge`, `X402-Proof`, `X402-Receipt`, `Refresh`,
+`Access-Control-*`, `Host`, `Content-Length` and the hop-by-hop fields
+`Connection`, `Keep-Alive`, `TE`, `Trailer`, `Transfer-Encoding`, `Upgrade`
+and `HTTP2-Settings`. The `X-BSV-*` prefix covers the payment fields in
+[BRC-105 §§5.2 and 6.5](https://github.com/bitcoin-sv/BRCs/blob/87bdb5898a2718025c8b52f60af7d825c65b02ae/payments/0105.md#52-payment-headers).
+`X402-Challenge` is an x402 payment header referenced in
+[BRC-120 §1](https://github.com/bitcoin-sv/BRCs/blob/87bdb5898a2718025c8b52f60af7d825c65b02ae/payments/0120.md#1-scope).
+Names nominated by a `Connection` header are excluded in either direction.
+Refused header names and list sizes return `ERR_SIDECAR_INVALID_HEADERS`.
+
+With a response list enabled, the worker headers selected for forwarding can
+take up to 32 field lines and 8 KiB in total, including the default fields,
+repeated values and their HTTP field-line separators. Anvil refuses an oversized
+reply before copying its headers or body. Nodes with `[content] serve = "scoped"`
+answer every upstream failure with the node's neutral 404, even when both header
+lists are empty. A paid request that fails this way keeps its payment receipt
+header.
 
 Anvil sets these signed request headers.
 

@@ -16,14 +16,6 @@ import (
 	"github.com/BSVanon/Anvil/internal/netguard"
 )
 
-var requestHeaders = []string{
-	"Content-Type", "Accept", "Accept-Language", "If-None-Match", "If-Modified-Since", "User-Agent",
-}
-
-var responseHeaders = []string{
-	"Content-Type", "Cache-Control", "ETag", "Last-Modified", "Content-Language", "Content-Disposition",
-}
-
 type Failure struct {
 	Status      int
 	Code        string
@@ -100,13 +92,15 @@ type Reservation struct {
 // Reserve checks the target, health, slot, declared body size and signing
 // secret before the caller can charge or probe the side-car.
 func (r *Registry) Reserve(req *http.Request, entry Entry) (*Reservation, *Failure) {
-	return r.reserve(req, entry, false)
+	res, failure := r.reserve(req, entry, false)
+	return res, neutralUpstreamFailure(req, failure)
 }
 
 // ReservePayment keeps the admitted upstream and signing secret available
 // through settlement, even if this generation stops accepting new traffic.
 func (r *Registry) ReservePayment(req *http.Request, entry Entry) (*Reservation, *Failure) {
-	return r.reserve(req, entry, true)
+	res, failure := r.reserve(req, entry, true)
+	return res, neutralUpstreamFailure(req, failure)
 }
 
 func (r *Registry) reserve(req *http.Request, entry Entry, payment bool) (*Reservation, *Failure) {
@@ -187,7 +181,7 @@ func (res *Reservation) Quote(w http.ResponseWriter, req *http.Request, caller C
 	return price, failure
 }
 
-func (res *Reservation) forward(w http.ResponseWriter, req *http.Request, caller Caller, price *int64) *Failure {
+func (res *Reservation) forward(w http.ResponseWriter, req *http.Request, caller Caller, price *int64) (failure *Failure) {
 	start := time.Now()
 	r, svc := res.registry, res.service
 	entry := svc.entry
@@ -222,6 +216,9 @@ func (res *Reservation) forward(w http.ResponseWriter, req *http.Request, caller
 			return failure
 		}
 	}
+	if hidesUpstreamFailures(req) {
+		defer func() { failure = neutralUpstreamFailure(req, failure) }()
+	}
 	requestID, err := randomHex(16)
 	if err != nil {
 		return r.forwardFailure(ctx, entry, "request ID", err)
@@ -235,7 +232,7 @@ func (res *Reservation) forward(w http.ResponseWriter, req *http.Request, caller
 		return r.forwardFailure(ctx, entry, "create request", err)
 	}
 	upstream.URL.RawQuery = req.URL.RawQuery
-	upstream.Header = ForwardRequestHeaders(req.Header)
+	upstream.Header = entry.ForwardRequestHeaders(req.Header)
 	fields.Method, fields.Path, fields.RequestID = upstream.Method, upstream.URL.EscapedPath(), requestID
 	fields.Timestamp, fields.BodySHA256 = time.Now().Unix(), sha256.Sum256(body)
 	setSignedHeaders(upstream.Header, res.secret, fields)
@@ -261,7 +258,12 @@ func (res *Reservation) forward(w http.ResponseWriter, req *http.Request, caller
 		}
 		return quote(resp.Header, entry, price)
 	}
-	if resp.StatusCode < 200 || resp.ContentLength > entry.MaxResponseBytes {
+	if resp.StatusCode < 200 || resp.ContentLength > entry.MaxResponseBytes ||
+		(hidesUpstreamFailures(req) && resp.StatusCode >= 400) {
+		return Unavailable(http.StatusBadGateway)
+	}
+	headers, ok := entry.forwardResponseHeaders(req, resp.Header)
+	if !ok {
 		return Unavailable(http.StatusBadGateway)
 	}
 	response, err := io.ReadAll(io.LimitReader(resp.Body, entry.MaxResponseBytes+1))
@@ -273,7 +275,7 @@ func (res *Reservation) forward(w http.ResponseWriter, req *http.Request, caller
 	}
 	// The server clears the deadline after flushing any buffered bytes.
 	_ = http.NewResponseController(w).SetWriteDeadline(maxTime(deadline, time.Now().Add(5*time.Second)))
-	copyHeaders(w.Header(), resp.Header, responseHeaders)
+	appendResponseHeaders(w.Header(), headers)
 	if resp.StatusCode != http.StatusNoContent && resp.StatusCode != http.StatusNotModified {
 		w.Header().Set("Content-Length", strconv.Itoa(len(response)))
 	}
@@ -341,41 +343,6 @@ func (r *Registry) forwardFailure(ctx context.Context, entry Entry, stage string
 	}
 	r.logger.Debug("sidecar forward failed", "name", entry.Name, "upstream", entry.Upstream, "stage", stage, "detail", netguard.ErrorClass(err))
 	return Unavailable(http.StatusBadGateway)
-}
-
-// ForwardRequestHeaders returns the client headers visible upstream, before
-// the node adds its signed receipt. Bound quotes use the same allowlist.
-func ForwardRequestHeaders(src http.Header) http.Header {
-	headers := make(http.Header)
-	copyHeaders(headers, src, requestHeaders)
-	if headers.Get("User-Agent") == "" {
-		headers.Set("User-Agent", "")
-	}
-	return headers
-}
-
-func copyHeaders(dst, src http.Header, keys []string) {
-	nominated := make(map[string]bool)
-	for name, values := range src {
-		if strings.EqualFold(name, "Connection") {
-			for _, value := range values {
-				for token := range strings.SplitSeq(value, ",") {
-					nominated[strings.ToLower(strings.TrimSpace(token))] = true
-				}
-			}
-		}
-	}
-	for _, key := range keys {
-		if nominated[strings.ToLower(key)] {
-			if key == "Content-Type" {
-				dst[key] = nil // Suppress net/http's inferred response type.
-			}
-			continue
-		}
-		for _, value := range src.Values(key) {
-			dst.Add(key, value)
-		}
-	}
 }
 
 func setSignedHeaders(header http.Header, secret string, f Fields) {

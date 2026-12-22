@@ -4,6 +4,7 @@ import (
 	"encoding/hex"
 	"net/http"
 
+	"github.com/BSVanon/Anvil/internal/content"
 	"github.com/BSVanon/Anvil/internal/sidecar"
 	"github.com/bsv-blockchain/go-bsv-middleware/pkg/middleware"
 )
@@ -41,6 +42,12 @@ func writeSidecarPaymentUnavailable(w http.ResponseWriter) {
 // serveSidecarEntry admits a request before dispatching or asking the payment
 // gate to charge. The slot stays reserved through the gate and the forward.
 func (s *Server) serveSidecarEntry(w http.ResponseWriter, r *http.Request, entry sidecar.Entry) {
+	if len(entry.ResponseHeaders) != 0 && s.publicURL != "" {
+		r = sidecar.WithPublicURL(r, s.publicURL)
+	}
+	if s.contentServer.ServeMode() == content.ServeScoped {
+		r = sidecar.WithNeutralUpstreamFailures(r)
+	}
 	if !sidecar.ValidTarget(r.URL) {
 		writeSidecarFailure(w, r, sidecar.BadPath())
 		return

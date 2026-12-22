@@ -106,6 +106,9 @@ func decodeState(data []byte) (stateFile, error) {
 		if errors.As(err, &bindingErr) {
 			return stateFile{}, errors.Join(bad, bindingErr)
 		}
+		if errors.Is(err, ErrInvalidHeaders) {
+			return stateFile{}, errors.Join(bad, ErrInvalidHeaders)
+		}
 		return stateFile{}, bad
 	}
 	if len(entries) != len(payload.Credentials) {

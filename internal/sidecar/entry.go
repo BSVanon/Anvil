@@ -35,6 +35,8 @@ type Entry struct {
 	HealthPath       string   `json:"health_path"`
 	Advertise        bool     `json:"advertise"`
 	Description      string   `json:"description"`
+	RequestHeaders   []string `json:"request_headers,omitempty"`
+	ResponseHeaders  []string `json:"response_headers,omitempty"`
 
 	// Control listener event grants. An omitted grant is empty.
 	Events []string `json:"events,omitempty"`
@@ -170,6 +172,9 @@ func (e Entry) validate() error {
 		return err
 	}
 	if err := e.validatePricing(); err != nil {
+		return err
+	}
+	if err := e.validateHeaderLists(); err != nil {
 		return err
 	}
 	return e.validateScopes()

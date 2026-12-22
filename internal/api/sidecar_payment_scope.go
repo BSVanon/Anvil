@@ -30,7 +30,7 @@ func bindSidecarRequest(r *http.Request, entry sidecar.Entry, identity string, b
 		r.Method, r.URL.EscapedPath(), r.URL.RawQuery, string(bodyHash[:])} {
 		writePaymentBindingPart(h, part)
 	}
-	_ = sidecar.ForwardRequestHeaders(r.Header).Write(h)
+	_ = entry.ForwardRequestHeaders(r.Header).Write(h)
 	return sidecarPaymentRequest{binding: hex.EncodeToString(h.Sum(nil)), generation: entry.Revision()}
 }
 

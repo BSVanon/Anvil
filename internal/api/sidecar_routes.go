@@ -73,6 +73,10 @@ func writeSidecarMethodNotAllowed(w http.ResponseWriter, entry sidecar.Entry) {
 }
 
 func writeSidecarFailure(w http.ResponseWriter, r *http.Request, failure *sidecar.Failure) {
+	if failure.Status == http.StatusNotFound {
+		http.NotFound(w, r)
+		return
+	}
 	if failure.Status == http.StatusBadRequest {
 		routeguard.Refuse(w, r)
 		r.Body = nil // Skip the server's unread-body probe for a rejected target.

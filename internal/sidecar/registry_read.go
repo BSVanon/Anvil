@@ -111,7 +111,7 @@ func validateRegistryEntries(stored []json.RawMessage) ([]Entry, error) {
 
 func registryEntryError(err error) error {
 	var bindingErr *BindingError
-	if errors.As(err, &bindingErr) {
+	if errors.As(err, &bindingErr) || errors.Is(err, ErrInvalidHeaders) {
 		return err
 	}
 	return errRegistry
