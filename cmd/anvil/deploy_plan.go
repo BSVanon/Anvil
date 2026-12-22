@@ -128,7 +128,9 @@ func writeDeployFile(path, content string, mode os.FileMode) error {
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
 	created := err == nil
 	if os.IsExist(err) {
-		f, err = os.OpenFile(path, os.O_WRONLY|os.O_TRUNC, mode)
+		// An existing name keeps its mode. O_CREATE still creates the target of a
+		// dangling symlink, as os.WriteFile did before.
+		f, err = os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, mode)
 	}
 	if err != nil {
 		return err

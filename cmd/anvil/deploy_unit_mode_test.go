@@ -41,3 +41,19 @@ func TestDeployPreservesExistingUnitMode(t *testing.T) {
 		})
 	}
 }
+
+func TestDeployWritesThroughDanglingUnitSymlink(t *testing.T) {
+	plan, configDir := testDeployPlan(t)
+	stubDeployOwnership(t, nil)
+	target := filepath.Join(filepath.Dir(plan.unitPath), "missing.service")
+	if err := os.Symlink(target, plan.unitPath); err != nil {
+		t.Fatal(err)
+	}
+	if code, stderr := runDeployStep(t, func() { deployResolvedPlan(plan, configDir, false) }); code != -1 {
+		t.Fatalf("deploy exited %d: %s", code, stderr)
+	}
+	body, err := os.ReadFile(target)
+	if err != nil || string(body) != plan.unitContent {
+		t.Fatalf("dangling unit link target not written: %v", err)
+	}
+}

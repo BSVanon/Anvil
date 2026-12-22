@@ -1011,10 +1011,11 @@ for the plain form, `404` "origin not tracked by this node" for the sequence
 forms. `/status` and `/stats` then carry a `content` field. See
 [Which Content the API Serves](operator/content-serving.md).
 
-Scoped upstream failures on `/content` and authenticated block bootstrap
-are byte-identical to the route's scope refusal, with timing that still
-reflects the upstream walk for an allowed miss, so operators who need to hide
-the tracked set use `"off"`.
+Scoped upstream failures on `/content` are byte-identical to the route's
+scope refusal. Timing still reflects the upstream walk for an allowed miss,
+so operators who need to hide the tracked set use `"off"`. The authenticated
+block bootstrap route answers the same neutral body, with its own
+authentication headers.
 Doctor counts these failures with content refusals, and the operator log
 records the reason.
 
