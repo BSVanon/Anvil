@@ -50,6 +50,7 @@ type AdminConfig struct {
 	TopicsEnabled         bool
 	TopicRuleDeclared     map[string]string // api.app_payments.topic_rule_signers, applied at boot
 	Doctor                doctor.Inputs
+	NodePostDoctor        func() []doctor.Result
 	DoctorDefaultPrice    int
 	DoctorEndpointPrices  map[string]int
 	WalletSpenders        func() []string

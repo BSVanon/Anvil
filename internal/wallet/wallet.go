@@ -22,6 +22,7 @@ import (
 	"github.com/bsv-blockchain/go-wallet-toolbox/pkg/defs"
 	"github.com/bsv-blockchain/go-wallet-toolbox/pkg/storage"
 	"github.com/bsv-blockchain/go-wallet-toolbox/pkg/wallet"
+	"github.com/bsv-blockchain/go-wallet-toolbox/pkg/wdk"
 	"github.com/syndtr/goleveldb/leveldb"
 	"github.com/syndtr/goleveldb/leveldb/opt"
 )
@@ -64,10 +65,13 @@ type NodeWallet struct {
 	// in production (summary.go).
 	summarySource summaryStore
 
-	internalizeMu       sync.Mutex
-	depositMu           sync.Mutex
-	depositPath         string
-	depositAmountLogged bool
+	advertRecoveryServices wdk.Services // only set by the offline wallet opener
+	advertVerdictsOnce     sync.Once
+	advertVerdicts         *reconcileVerdictCache
+	internalizeMu          sync.Mutex
+	depositMu              sync.Mutex
+	depositPath            string
+	depositAmountLogged    bool
 
 	invoiceDB *leveldb.DB // persistent invoice storage
 	invoiceMu sync.RWMutex
@@ -112,6 +116,9 @@ func New(
 	storageProvider, err := storage.NewGORMProvider(defs.NetworkMainnet, services, storageOptions...)
 	if err != nil {
 		return nil, fmt.Errorf("create wallet storage: %w", err)
+	}
+	if err := registerVerdictWriteCheck(storageProvider); err != nil {
+		return nil, err
 	}
 	if err := registerReconcileMutationHooks(storageProvider, reconcile); err != nil {
 		return nil, fmt.Errorf("watch wallet storage mutations: %w", err)

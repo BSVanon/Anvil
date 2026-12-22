@@ -159,8 +159,8 @@ func (c *reconcileCycle) applyMined(ctx context.Context, it *reconcileItem) bool
 // of T (the only txid it re-checks) rests on this cycle's evidence and never
 // reaches the probe; the dead record is written, so a crash before the
 // toolbox call repeats harmlessly; then the toolbox fails T. The hold ends
-// when the toolbox call returns, or panics; it outlives the re-check, which
-// runs inside that call. A failure the toolbox did not apply drops it. Once
+// when applyDead returns, or panics; it outlives the toolbox re-check and
+// notification. A failure the toolbox did not apply drops it. Once
 // the failure has landed, T's outputs start leaving funding (relinquishFast,
 // the fast path; the backfill finishes it) and the handler is told.
 func (c *reconcileCycle) applyDead(ctx context.Context, it *reconcileItem) (ok bool) {

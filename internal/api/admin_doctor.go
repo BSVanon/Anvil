@@ -168,6 +168,9 @@ func (s *Server) adminDoctorLocalResults(ctx context.Context) []doctor.Result {
 	results = append(results, s.adminDoctorHeaderResults()...)
 	results = append(results, s.adminDoctorGoodNeighbourResults()...)
 	results = append(results, s.adminDoctorAdvertResults()...)
+	if inspect := s.admin.cfg.NodePostDoctor; inspect != nil {
+		results = append(results, inspect()...)
+	}
 	results = append(results, s.adminDoctorScopeResults()...)
 	results = append(results, s.adminDoctorStorageResults()...)
 	results = append(results, s.adminDoctorChannelResults(ctx)...)

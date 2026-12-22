@@ -219,6 +219,8 @@ func TestWalletWriteRacingPersistCannotPublishStaleSettlement(t *testing.T) {
 	}
 	writeReached, releaseWrite := make(chan struct{}), make(chan struct{})
 	const callback = "anvil:test:persist-write-barrier"
+	// The callback belongs to this test's provider. Its broadcaster may still
+	// be using the registry when cleanup starts, so let it live until shutdown.
 	if err := restarted.provider.Database.DB.Callback().Create().
 		After("anvil:reconcile:create").Before("gorm:create").Register(callback, func(tx *gorm.DB) {
 		if !isTransactionMutation(tx) {
@@ -229,7 +231,6 @@ func TestWalletWriteRacingPersistCannotPublishStaleSettlement(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = restarted.provider.Database.DB.Callback().Create().Remove(callback) })
 
 	persistReached, publish := make(chan struct{}), make(chan struct{})
 	var once sync.Once

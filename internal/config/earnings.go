@@ -10,6 +10,8 @@ type PaymentConfig struct {
 type WalletConfig struct {
 	BondSats int `toml:"bond_sats"`
 
+	NodePostAlarmBlocks uint32 `toml:"node_post_alarm_blocks"`
+
 	Reconcile              bool `toml:"reconcile"`
 	ReconcileMinAgeSecs    int  `toml:"reconcile_min_age_secs"`
 	ReconcileConflictDepth int  `toml:"reconcile_conflict_depth"`

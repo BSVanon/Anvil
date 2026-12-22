@@ -56,6 +56,7 @@ commands:
   withdraw -address ADDR      withdraw one isolated earnings output (POST /admin/wallet/withdraw)
   withdraw -public-key HEX    derive a fresh destination for one earnings output
   deposit -file PATH          deposit a BRC-29 payment (POST /admin/wallet/deposit)
+  replace-advert TOPIC        prepare a replacement for a stuck advert while the daemon is stopped
 
 an action an app creates through POST /wallet/create-action with signAndProcess false must be
 signed (POST /wallet/sign-action) within 24 hours and before the node restarts; at a restart an
@@ -109,6 +110,8 @@ func cmdWallet(args []string) {
 		err = walletWithdraw(rest)
 	case "deposit":
 		err = walletDeposit(rest)
+	case "replace-advert":
+		err = walletReplaceAdvert(rest)
 	default:
 		printWalletUsage()
 		commandExit(1)

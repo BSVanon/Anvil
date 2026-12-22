@@ -17,6 +17,7 @@ import (
 	anvilgossip "github.com/BSVanon/Anvil/internal/gossip"
 	"github.com/BSVanon/Anvil/internal/headers"
 	"github.com/BSVanon/Anvil/internal/messaging"
+	"github.com/BSVanon/Anvil/internal/nodepost"
 	"github.com/BSVanon/Anvil/internal/overlay"
 	"github.com/BSVanon/Anvil/internal/overlay/declared/operations"
 	"github.com/BSVanon/Anvil/internal/overlay/federation"
@@ -64,6 +65,7 @@ type nodeRuntime struct {
 	identityPrivKey  *ec.PrivateKey
 	bondCheck        *bond.Checker
 	nodeWallet       *wallet.NodeWallet
+	nodePoster       *nodepost.Poster
 	advertMintGate   *advertMintGate
 	startGASP        func(gaspDiscoveryPolicy)
 	startMesh        func()

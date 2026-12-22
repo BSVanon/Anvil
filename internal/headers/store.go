@@ -49,13 +49,14 @@ var (
 type Store struct {
 	sidecarEvents atomic.Pointer[chainEventHooks]
 
-	db      *leveldb.DB
-	mu      sync.RWMutex
-	tip     uint32
-	work    *big.Int    // cumulative work of the active chain
-	skipPoW bool        // skips only the hash-meets-target comparison; set only by NewTestStore
-	rules   *chainRules // always mainnetRules() outside tests (rules.go)
-	diff    *difficultyObserver
+	db          *leveldb.DB
+	mu          sync.RWMutex
+	chainWrites sync.RWMutex // acquired before mu by active-chain writers
+	tip         uint32
+	work        *big.Int    // cumulative work of the active chain
+	skipPoW     bool        // skips only the hash-meets-target comparison; set only by NewTestStore
+	rules       *chainRules // always mainnetRules() outside tests (rules.go)
+	diff        *difficultyObserver
 	// observeRules keeps a header that breaks a header rule, counted as a
 	// violation, instead of rejecting it (SetRulesEnforced, health.go).
 	observeRules bool
@@ -164,6 +165,8 @@ func (s *Store) AddHeaders(startHeight uint32, headers []*wire.BlockHeader) erro
 	var rc *ruleCheck
 	defer func() { s.finishRuleCheck(rc) }()
 
+	s.chainWrites.Lock()
+	defer s.chainWrites.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -337,7 +340,10 @@ func (s *Store) readHeadersLocked(from, count uint32) ([][]byte, error) {
 func (s *Store) IsValidRootForHeight(_ context.Context, root *sdkchainhash.Hash, height uint32) (bool, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
+	return s.validRootLocked(root, height)
+}
 
+func (s *Store) validRootLocked(root *sdkchainhash.Hash, height uint32) (bool, error) {
 	merkle, err := s.db.Get(heightToKey(prefixMerkle, height), nil)
 	if err == leveldb.ErrNotFound {
 		return false, nil
@@ -347,6 +353,21 @@ func (s *Store) IsValidRootForHeight(_ context.Context, root *sdkchainhash.Hash,
 	}
 
 	return bytes.Equal(merkle, root[:]), nil
+}
+
+// PinRootAtDepth pins a root and tip through a wallet write. Header reads can
+// continue while the pin is held. The caller must release a successful pin.
+func (s *Store) PinRootAtDepth(ctx context.Context, root *sdkchainhash.Hash, height, minimum uint32) func() {
+	s.chainWrites.RLock()
+	s.mu.RLock()
+	valid, err := s.validRootLocked(root, height)
+	pinned := ctx.Err() == nil && err == nil && valid && height > 0 && height <= s.tip && s.tip-height+1 >= minimum
+	s.mu.RUnlock()
+	if !pinned {
+		s.chainWrites.RUnlock()
+		return nil
+	}
+	return s.chainWrites.RUnlock
 }
 
 // CurrentHeight returns the chain tip height.

@@ -31,7 +31,7 @@ func (rt *nodeRuntime) wireWallet() {
 
 	var bondCheck *bond.Checker
 	var nodeWallet *anvilwallet.NodeWallet
-	if cfg.Identity.WIF != "" {
+	if cfg.Identity.WIF != "" && !nodePostRecoveryInterrupted(cfg.Node.DataDir) {
 		walletDir := filepath.Join(cfg.Node.DataDir, "wallet")
 		nw, err := anvilwallet.New(cfg.Identity.WIF, walletDir, headerStore, proofStore, broadcaster, arcClient, logger, migrationStarted)
 		if err != nil {
@@ -84,6 +84,7 @@ func (rt *nodeRuntime) wireWallet() {
 		go nodeWallet.RunAutoScan(context.Background(), 30*time.Minute)
 	}
 	rt.wireWalletReconcile(nodeWallet, spends) // wallet_reconcile_wire.go
+	rt.wireNodePost(nodeWallet, spends, proofFetcher)
 	var verifierWallet sdkwallet.Interface
 	if nodeWallet != nil {
 		verifierWallet = nodeWallet.ServiceWallet()

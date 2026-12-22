@@ -12,13 +12,13 @@ import (
 func doctorAdvertChecks(cfg *config.Config, apiAvailable bool) int {
 	if !apiAvailable {
 		skip("SHIP/SLAP adverts: API not answering")
-		return 0
+		return printNodePostDoctor(offlineNodePostDoctor(cfg))
 	}
 	endpoint := fmt.Sprintf("http://127.0.0.1%s/admin/doctor", normalizePort(cfg.Node.APIListen))
 	response := doctorReportAdminGet(endpoint, cfg.API.AuthToken)
 	if response == nil {
 		skip("SHIP/SLAP adverts: operator doctor report unavailable")
-		return 0
+		return printNodePostDoctor(offlineNodePostDoctor(cfg))
 	}
 	structured, _ := response["results"].([]interface{})
 	results := make([]doctor.Result, 0, 1)
@@ -32,7 +32,7 @@ func doctorAdvertChecks(cfg *config.Config, apiAvailable bool) int {
 			results = append(results, result)
 		}
 	}
-	return printAdvertResults(results)
+	return printAdvertResults(results) + printNodePostDoctor(doctorOperatorResults(response))
 }
 
 func printAdvertResults(results []doctor.Result) int {

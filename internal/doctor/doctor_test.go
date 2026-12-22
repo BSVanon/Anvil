@@ -161,6 +161,7 @@ func TestCollectCoversManifestAndPreservesAllStatuses(t *testing.T) {
 		{ID: "api.cors", Status: StatusWarn, Summary: "warn fixture"},
 		{ID: "config.declared_topic", Status: StatusFail, Summary: "fail fixture"},
 		{ID: "content.scoped_empty", Status: StatusSkipped, Summary: "skip fixture"},
+		{ID: NodePostID, Status: StatusFail, Code: "journal_blocked"},
 	}})
 	byID := make(map[string][]Result)
 	for _, result := range report.Results {
@@ -176,7 +177,7 @@ func TestCollectCoversManifestAndPreservesAllStatuses(t *testing.T) {
 	}
 	for id, want := range map[string]Status{
 		"api.reachable": StatusOK, "api.cors": StatusWarn,
-		"config.declared_topic": StatusFail, "content.scoped_empty": StatusSkipped,
+		"config.declared_topic": StatusFail, "content.scoped_empty": StatusSkipped, NodePostID: StatusFail,
 	} {
 		if got := byID[id][0].Status; got != want {
 			t.Errorf("%s status = %s, want %s", id, got, want)

@@ -37,6 +37,9 @@ func cmdDoctor(args []string) {
 		if code := cliSidecarStateCode(cfg); code != "" {
 			result["sidecar_state"] = code
 		}
+		if rows := cliNodePostDoctor(cfg); len(rows) != 0 {
+			result["results"] = rows
+		}
 		_ = json.NewEncoder(os.Stdout).Encode(result)
 		return
 	}

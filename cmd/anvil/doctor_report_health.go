@@ -19,6 +19,7 @@ func doctorReportRegisteredHealth(cfg *config.Config, inputs doctor.Inputs) []do
 	response := doctorReportAdminGet(apiURL+"/admin/doctor", cfg.API.AuthToken)
 	if response == nil {
 		results := append(unavailableRegisteredHealth(inputs), declaredReindexFallback(cfg), declaredQuotaFallback(cfg))
+		results = append(results, offlineNodePostDoctor(cfg)...)
 		count, state := doctorPublicMeshCount(apiURL)
 		switch state {
 		case meshCountWithheld:
@@ -53,7 +54,7 @@ func doctorReportRegisteredHealth(cfg *config.Config, inputs doctor.Inputs) []do
 	observedReindex, observedQuota := false, false
 	for _, result := range doctorOperatorResults(response) {
 		switch result.ID {
-		case "overlay.declared_reindex", "overlay.declared_quota",
+		case nodePostDoctorID, "overlay.declared_reindex", "overlay.declared_quota",
 			"x402.discovery", "payment_paths.discovery", "payment_paths.arc_enabled", "mesh.live_peers":
 			// The operator report supplies these live observations.
 		default:

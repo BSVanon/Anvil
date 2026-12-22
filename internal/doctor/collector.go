@@ -156,6 +156,9 @@ func Collect(ctx context.Context, inputs Inputs) Report {
 	for _, def := range manifest {
 		items := overrides[def.ID]
 		if len(items) == 0 {
+			if def.Optional {
+				continue
+			}
 			items = []Result{fallbackResult(def, inputs.Configured)}
 		}
 		for _, item := range items {

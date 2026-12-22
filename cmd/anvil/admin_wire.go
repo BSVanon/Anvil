@@ -73,6 +73,7 @@ func (rt *nodeRuntime) adminConfig() api.AdminConfig {
 		TopicsEnabled:         rt.cfg.Overlay.Enabled,
 		TopicRuleDeclared:     rt.cfg.API.AppPayments.TopicRuleSignerMap(),
 		Doctor:                doctorInputs,
+		NodePostDoctor:        rt.nodePostDoctor,
 		DoctorDefaultPrice:    rt.cfg.API.PaymentSatoshis,
 		DoctorEndpointPrices:  rt.cfg.API.EndpointPrices,
 		DoctorRefresh: func() []doctor.Result {

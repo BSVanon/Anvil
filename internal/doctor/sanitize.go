@@ -125,6 +125,9 @@ func sanitizeResult(input Result, secretVariants []secretVariant) (Result, bool)
 		code = CodeUnavailable
 	}
 	summary := fixedSummary(input.Status)
+	if def.ID == NodePostID {
+		summary = NodePostSummary(code, fields)
+	}
 	if def.ID == "federation.advert_url" && input.Status == StatusWarn && input.Summary == AdvertRepairPauseSummary {
 		summary = AdvertRepairPauseSummary
 	}

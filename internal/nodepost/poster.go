@@ -1,0 +1,308 @@
+package nodepost
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/BSVanon/Anvil/internal/config"
+	"github.com/BSVanon/Anvil/internal/txrelay"
+	"github.com/bsv-blockchain/go-sdk/chainhash"
+	"github.com/bsv-blockchain/go-sdk/transaction/chaintracker"
+)
+
+var (
+	ErrPending    = errors.New("nodepost_pending")
+	ErrProofMoved = errors.New("nodepost_proof_moved")
+	ErrNoChange   = errors.New("nodepost_no_change")
+	ErrNotWritten = errors.New("nodepost_not_written")
+	ErrDurability = errors.New("nodepost_durability_unknown")
+	ErrInput      = errors.New("nodepost_invalid_candidate")
+	ErrOffline    = errors.New("nodepost_offline_recovery_required")
+)
+
+const DefaultAlarmBlocks = config.DefaultNodePostAlarmBlocks
+const settlementDepth = 6
+
+// Change records the wallet's original change remittance and metadata.
+type Change struct {
+	Index        uint32 `json:"index"`
+	Prefix       string `json:"prefix"`
+	Suffix       string `json:"suffix"`
+	Sender       string `json:"sender"`
+	Description  string `json:"description"`
+	Instructions string `json:"instructions"`
+}
+
+// Candidate is a wallet action parked with noSend.
+type Candidate struct {
+	TxID      string   `json:"txid"`
+	Signed    []byte   `json:"signed"`
+	Reference string   `json:"reference"`
+	Funding   []string `json:"funding"`
+	Change    []Change `json:"change,omitempty"`
+}
+
+// ProofPin is acquired at the first wallet write and released after the write
+// operation completes. A nil release means the proof moved or is too shallow.
+type ProofPin func(context.Context) (release func())
+
+type Wallet interface {
+	SnapshotChange(context.Context, Candidate) ([]Change, error)
+	MergeMined(context.Context, Candidate, []byte, ProofPin) error
+	RetireConflict(context.Context, Candidate, string, ProofPin) error
+}
+
+type PostingHeaders interface {
+	chaintracker.ChainTracker
+	PinRootAtDepth(context.Context, *chainhash.Hash, uint32, uint32) func()
+}
+
+type Broadcaster interface {
+	BroadcastBEEFThroughWalk(context.Context, []byte) (*txrelay.BroadcastResult, error)
+}
+
+type SpendChecker interface {
+	Check(context.Context, string) (bool, string, error)
+}
+
+type ProofFetcher interface {
+	FetchBEEFQuiet(context.Context, string) ([]byte, string, error)
+}
+
+type Dependencies struct {
+	Headers     PostingHeaders
+	Proofs      ProofFetcher
+	Spends      SpendChecker
+	Broadcaster Broadcaster
+	Wallet      Wallet
+}
+
+type Poster struct {
+	mu          sync.Mutex
+	dir         string
+	alarmBlocks uint32
+	deps        Dependencies
+	readback    map[string]string // topic to original txid until the alarm is durable
+	lastPost    map[string]uint32
+	shallow     map[string]proof
+	wake        chan struct{}
+	sync        journalSync
+}
+
+func Open(dir string, alarmBlocks uint32, deps Dependencies) *Poster {
+	if alarmBlocks == 0 {
+		alarmBlocks = DefaultAlarmBlocks
+	}
+	return &Poster{dir: dir, alarmBlocks: alarmBlocks, deps: deps,
+		readback: make(map[string]string), lastPost: make(map[string]uint32), shallow: make(map[string]proof), wake: make(chan struct{}, 1), sync: diskSync}
+}
+
+func (p *Poster) load() (journal, error) {
+	if RecoveryInterrupted(p.dir) {
+		return journal{}, ErrOffline
+	}
+	j, err := readJournal(filepath.Join(p.dir, journalName))
+	if err != nil {
+		return journal{}, err
+	}
+	if len(j.Entries) != 0 && syncDir(p.dir) != nil {
+		return journal{}, ErrDurability
+	}
+	return j, nil
+}
+
+func (p *Poster) persist(j journal) error {
+	return p.sync.saveJournal(filepath.Join(p.dir, journalName), j)
+}
+
+func (p *Poster) Submit(ctx context.Context, key string, signed []byte, reference string, funding []string) (string, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	lock, err := lockJournal(p.dir)
+	if err != nil {
+		return "", ErrNotWritten
+	}
+	defer lock.Close()
+	j, err := p.load()
+	if err != nil {
+		return "", ErrNotWritten
+	}
+	if slices.ContainsFunc(j.Entries, func(item record) bool { return item.Key == key }) {
+		return "", ErrPending
+	}
+	tx, err := atomicSubject(signed)
+	if err != nil || !validKey(key) {
+		return "", ErrInput
+	}
+	c := Candidate{TxID: tx.TxID().String(), Signed: slices.Clone(signed), Reference: reference, Funding: slices.Clone(funding)}
+	if !c.valid() || p.deps.Wallet == nil || p.deps.Headers == nil {
+		return "", ErrInput
+	}
+	c.Change, err = p.deps.Wallet.SnapshotChange(ctx, c)
+	if err != nil || !c.valid() {
+		return "", ErrInput
+	}
+	if len(c.Change) == 0 {
+		return "", ErrNoChange
+	}
+	height, err := p.deps.Headers.CurrentHeight(ctx)
+	if err != nil || height == 0 || len(j.Entries) >= EntryCap {
+		return "", ErrNotWritten
+	}
+	j.Entries = append(j.Entries, record{Key: key, Started: height, Original: c})
+	if !j.valid() {
+		return "", ErrPending
+	}
+	if !journalFits(j) {
+		return "", ErrNotWritten
+	}
+	if err := p.persist(j); err != nil {
+		return "", err
+	}
+	select {
+	case p.wake <- struct{}{}:
+	default:
+	}
+	return c.TxID, nil
+}
+
+func (p *Poster) Pending(key string) bool {
+	_, pending, err := p.Status(key)
+	return pending || err != nil
+}
+
+type Status struct {
+	Key            string
+	TxID           string
+	Replacement    string
+	Funding        []string
+	StartHeight    uint32
+	ReadbackFailed bool
+}
+
+func statusOf(item record) Status {
+	s := Status{Key: item.Key, TxID: item.Original.TxID, Funding: item.Original.Funding,
+		StartHeight: item.Started, ReadbackFailed: item.ReadbackFailed}
+	if item.Replacement != nil {
+		s.Replacement = item.Replacement.TxID
+	}
+	return s
+}
+
+func (p *Poster) Status(key string) (Status, bool, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	j, err := p.load()
+	if err != nil {
+		return Status{}, false, ErrDurability
+	}
+	for _, item := range j.Entries {
+		if item.Key == key {
+			item.ReadbackFailed = item.ReadbackFailed || p.readback[item.Key] == item.Original.TxID
+			return statusOf(item), true, nil
+		}
+	}
+	return Status{}, false, nil
+}
+
+// Run checks for proof arrivals and posts each unmined candidate once per local
+// block height, as well as on process restart. It returns when ctx ends.
+func (p *Poster) Run(ctx context.Context) {
+	ticker := time.NewTicker(30 * time.Second)
+	defer ticker.Stop()
+	tips := make(chan uint32, 1)
+	if h, ok := p.deps.Headers.(interface{ SubscribeTip(chan uint32) func() }); ok {
+		defer h.SubscribeTip(tips)()
+	}
+	for ctx.Err() == nil {
+		_ = p.Process(ctx)
+		select {
+		case <-ctx.Done():
+			return
+		case <-p.wake:
+		case <-ticker.C:
+		case <-tips:
+		}
+	}
+}
+
+// Process runs one pass. All wallet mutations are preceded by a durable load
+// and a fresh check of the proof against local headers.
+func (p *Poster) Process(ctx context.Context) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	lock, err := lockJournal(p.dir)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	j, err := p.load()
+	if err != nil || len(j.Entries) == 0 {
+		return err
+	}
+	if p.deps.Headers == nil || p.deps.Broadcaster == nil || p.deps.Wallet == nil || p.deps.Proofs == nil {
+		return ErrInput
+	}
+	height, err := p.deps.Headers.CurrentHeight(ctx)
+	if err != nil || height == 0 {
+		return ErrDurability
+	}
+	var alarmErr error
+	saveAlarm := func(i int) error {
+		item := &j.Entries[i]
+		p.readback[item.Key] = item.Original.TxID
+		item.ReadbackFailed = true
+		err := p.persist(j)
+		if errors.Is(err, ErrNotWritten) {
+			// Keep the alarm in memory and keep processing other entries.
+			item.ReadbackFailed = false
+			alarmErr = err
+			return nil
+		}
+		if err == nil {
+			delete(p.readback, item.Key)
+		}
+		return err
+	}
+	for i := 0; i < len(j.Entries); {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		item := j.Entries[i]
+		remembered := !item.ReadbackFailed && p.readback[item.Key] == item.Original.TxID
+		if remembered {
+			if err := saveAlarm(i); err != nil {
+				return err
+			}
+		}
+		delete(p.shallow, item.Key)
+		retired, failed := p.processRecord(ctx, height, item)
+		switch {
+		case retired:
+			delete(p.shallow, item.Key)
+			j.Entries = slices.Delete(j.Entries, i, i+1)
+			delete(p.lastPost, item.Original.TxID)
+			if item.Replacement != nil {
+				delete(p.lastPost, item.Replacement.TxID)
+			}
+		case failed && !item.ReadbackFailed && !remembered:
+			if err := saveAlarm(i); err != nil {
+				return err
+			}
+			i++
+			continue
+		default:
+			i++
+			continue
+		}
+		if err := p.persist(j); err != nil {
+			return err
+		}
+		delete(p.readback, item.Key)
+	}
+	return alarmErr
+}

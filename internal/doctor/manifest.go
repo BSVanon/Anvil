@@ -36,6 +36,7 @@ type Definition struct {
 	Applicability string
 	StatusRule    string
 	RootOnly      bool
+	Optional      bool
 	FallbackCode  Code
 	Fields        []FieldSchema
 	ReasonCodes   []Code
@@ -186,6 +187,7 @@ var manifest = []Definition{
 	check("version", "version.latest_release", "the release observer is configured", "warn on a failed release check or a newer release requiring manual action", stringField("version"), boolField("automatic"), timeField("eligible_at"),
 		FieldSchema{Name: "advice", Type: FieldLogTemplate, Enum: []string{manualUpgradeAdvice}}),
 	check("version", "version.running", "configuration is loaded", "ok for the compiled version", stringField("version")),
+	nodePostDefinition(),
 	check("wallet", "wallet.balance", "a wallet is configured", "warn at zero balance when storage is enabled or holds unexpired files, or when the SHIP/SLAP publication loop is configured to run", intField("satoshis")),
 	check("wallet", "wallet.funding", "a wallet is configured", "warn when spendable default-basket outputs are not indexed as fundable", intField("count"), intField("satoshis")),
 	check("wallet", "wallet.outputs", "a wallet is configured", "ok when the output count is readable", intField("count")),

@@ -155,6 +155,9 @@ func (s *AnvilServices) GetStatusForTxIDs(ctx context.Context, txIDs []string) (
 // is consulted first, before any upstream probe (services_override.go).
 func (s *AnvilServices) txStatusDetail(ctx context.Context, hash *chainhash.Hash, key string) (wdk.TxStatusDetail, error) {
 	detail := wdk.TxStatusDetail{TxID: key}
+	if verdict, ok := heldConflictStatus(ctx, key); ok {
+		return verdict, nil
+	}
 	if verdict, ok, err := s.overrideAnswer(ctx, hash, key); err != nil {
 		return detail, fmt.Errorf("status: %w", err)
 	} else if ok {

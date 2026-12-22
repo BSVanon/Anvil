@@ -58,7 +58,6 @@ func (nw *NodeWallet) StartReconcile(cfg ReconcileConfig, spends SpendChecker) e
 		return errors.New("wallet reconciler already started")
 	}
 	r := newReconciler(nw.reconcileStore(), nw.services, spends, cfg, n.lines, nw.logger)
-	n.active.Store(r)
 	if hs := nw.services.headerStore; hs != nil {
 		r.tips = hs.SubscribeTip
 		// Reorg handling (reconcile_reorg.go). Its pass shares the cycle,
@@ -66,6 +65,7 @@ func (nw *NodeWallet) StartReconcile(cfg ReconcileConfig, spends SpendChecker) e
 		r.reorgs, r.reorgStore = hs.SubscribeReorg, nw.reconcileStore()
 		r.cache = newReconcileVerdictCache(2*r.cfg.Batch + r.cfg.Workers)
 	}
+	n.active.Store(r)
 	if n.settledPath != "" {
 		source := n.generationSource
 		if source == nil {

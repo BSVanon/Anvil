@@ -14,7 +14,7 @@ func TestWalletReconcileDefaultsOverridesAndValidation(t *testing.T) {
 	if got, want := cfg.Wallet, defaultWalletConfig(); got != want {
 		t.Fatalf("defaults = %+v, want %+v", got, want)
 	}
-	if want := (WalletConfig{Reconcile: true, ReconcileMinAgeSecs: 3600, ReconcileConflictDepth: 6, ReconcileBatch: 100,
+	if want := (WalletConfig{NodePostAlarmBlocks: 6, Reconcile: true, ReconcileMinAgeSecs: 3600, ReconcileConflictDepth: 6, ReconcileBatch: 100,
 		ReconcileLookups: 50, ReconcileVerdicts: 200, ReconcileWorkers: 4, ReconcileIntervalSecs: 300}); cfg.Wallet != want {
 		t.Fatalf("defaults = %+v, want the documented %+v", cfg.Wallet, want)
 	}
@@ -25,7 +25,7 @@ func TestWalletReconcileDefaultsOverridesAndValidation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := (WalletConfig{Reconcile: false, ReconcileMinAgeSecs: 60, ReconcileConflictDepth: 10, ReconcileBatch: 7,
+	if want := (WalletConfig{NodePostAlarmBlocks: 6, Reconcile: false, ReconcileMinAgeSecs: 60, ReconcileConflictDepth: 10, ReconcileBatch: 7,
 		ReconcileLookups: 9, ReconcileVerdicts: 11, ReconcileWorkers: 2, ReconcileIntervalSecs: 120}); cfg.Wallet != want {
 		t.Fatalf("overrides = %+v, want %+v", cfg.Wallet, want)
 	}

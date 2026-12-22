@@ -42,6 +42,7 @@ proxy_mode = "off"                 # off; onion: only .onion hosts use the proxy
 legacy_fixed_payee = true          # v3.9.1 compatibility; false refuses identity-address payments
 
 [wallet]
+node_post_alarm_blocks = 6         # blocks before doctor warns about a pending node advert
 bond_sats = 0                      # identity-address sats reserved in the non-spending bond pot
 reconcile = true                   # check pending wallet txs against the chain: store proofs, fail only the provably dead
 reconcile_min_age_secs = 3600      # a pending tx younger than this is left alone

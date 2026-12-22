@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"time"
 
+	"github.com/bsv-blockchain/go-sdk/transaction/chaintracker"
 	"github.com/bsv-blockchain/go-wallet-toolbox/pkg/defs"
 	"github.com/bsv-blockchain/go-wallet-toolbox/pkg/storage"
 )
@@ -34,7 +35,7 @@ const walletAbandonedAbortDeadline = 30 * time.Second
 //
 // The path is a file: URI with the path escaped, so a "?" or "#" in the data
 // directory is not read as the query.
-func walletStorageOptions(walletDB string, services *AnvilServices) []storage.ProviderOption {
+func walletStorageOptions(walletDB string, services chaintracker.ChainTracker) []storage.ProviderOption {
 	return []storage.ProviderOption{
 		storage.WithDBConfig(walletDatabaseConfig(walletDB)),
 		storage.WithBeefVerifier(storage.NewDefaultBeefVerifier(services)),

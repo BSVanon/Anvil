@@ -6,6 +6,7 @@ import "fmt"
 // transactions against the chain: it stores the proof of each one mined, and
 // fails one only on proof that it can never be mined.
 const (
+	DefaultNodePostAlarmBlocks          = 6
 	DefaultWalletReconcileMinAgeSecs    = 3600
 	DefaultWalletReconcileConflictDepth = 6
 	DefaultWalletReconcileBatch         = 100
@@ -36,6 +37,7 @@ const (
 
 func defaultWalletConfig() WalletConfig {
 	return WalletConfig{
+		NodePostAlarmBlocks:    DefaultNodePostAlarmBlocks,
 		Reconcile:              true,
 		ReconcileMinAgeSecs:    DefaultWalletReconcileMinAgeSecs,
 		ReconcileConflictDepth: DefaultWalletReconcileConflictDepth,
@@ -50,6 +52,9 @@ func defaultWalletConfig() WalletConfig {
 // finalizeWalletReconcile refuses a negative or out-of-range reconciler key,
 // naming it, and gives a zero its default.
 func finalizeWalletReconcile(w *WalletConfig) error {
+	if w.NodePostAlarmBlocks == 0 {
+		w.NodePostAlarmBlocks = DefaultNodePostAlarmBlocks
+	}
 	keys := []struct {
 		name     string
 		value    *int

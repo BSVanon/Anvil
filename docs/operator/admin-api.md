@@ -276,3 +276,59 @@ These root-owned operations remain CLI-only:
 - `anvil overlay-migrate` and `anvil prune-ads` while the daemon is stopped
 - root-only settings keys
 - `anvil release` maintainer commands
+
+## Pending node advertisements
+
+For callers using the shared advert poster, the journal reports `wallet.nodepost` alarms in
+`anvil doctor` and `GET /admin/doctor`. Each pending row identifies the topic,
+transaction ID, held funding outpoint and elapsed blocks.
+`[wallet] node_post_alarm_blocks` defaults to 6. While an advert is pending,
+the node keeps the topic's next mint paused and re-posts the saved transaction
+on new blocks. Clients receiving HTTP 503 with “pending, repeat the same request”
+should repeat the same request.
+
+The simplest recovery is to **wait**. A locally verified mining proof settles
+the advert. A competing spend settles the failure only once its proof is
+verified against local headers, it spends the funding outpoint, and it reaches
+six confirmations.
+
+For a stuck advert with one held funding outpoint, stop the daemon for that
+config and run the following command as the daemon's account. The command
+refuses while the daemon holds the data directory lock.
+
+```sh
+anvil wallet replace-advert TOPIC -config /path/to/anvil.toml
+```
+
+The command saves a signed replacement beside the original and prints its txid
+after the save. Restart the daemon normally. It tries both saved candidates and
+waits for six confirmations before merging the winner's proof and retiring the
+loser. A `journal_blocked` or `wallet_readback_failed` result requires
+investigation before further recovery. An interrupted replacement leaves a
+`recovery_interrupted` alarm and the daemon wallet disabled. With the daemon
+stopped, rerun the same `anvil wallet replace-advert` command for that topic.
+It resumes from the saved stage. If the wallet restores the original claim,
+the command reports `nodepost_coin_freed_no_replacement_saved_original_claim_restored`
+and the daemon can continue posting the original. Preserve the journal and
+database together.
+
+When retiring a topic, run the app's own readiness check first. Then use
+`anvil topic remove` or an explicit withdrawal, wait for the withdrawal
+transaction to mine, and decommission the node last.
+
+### Wallet toolbox release gate
+
+Whenever the pinned Go Wallet Toolbox version changes, run the local BSV
+regtest arms for proof merge, competing-spend settlement and both replacement
+outcomes, together with the toolbox lifecycle and recovery tests.
+
+```sh
+CODEX_NET=1 ANVIL_NOSEND_REGTEST_BIN=/path/to/bitcoin-sv/bin \
+  go test -race -count=1 -timeout 30m \
+  -run '^(TestNoSendLifecycleRegtest|TestNoSendStuckRegtest|TestNodePost(Regtest|RecoveryRegtest))$' \
+  ./internal/wallet
+```
+
+Proof-bearing internalization into a same-wallet `noSend` action is pinned
+toolbox behavior checked by this gate. BRC-100 leaves the same-wallet merge
+behavior unspecified. [BRC-100 wallet interface](https://github.com/bitcoin-sv/BRCs/blob/87bdb5898a2718025c8b52f60af7d825c65b02ae/wallet/0100.md#the-wallet-interface).

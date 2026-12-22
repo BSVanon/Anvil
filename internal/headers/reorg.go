@@ -15,6 +15,8 @@ import (
 // Rollback removes headers from the tip back to the given height (inclusive).
 // Used during reorg when a competing chain has more cumulative work.
 func (s *Store) Rollback(toHeight uint32) error {
+	s.chainWrites.Lock()
+	defer s.chainWrites.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -80,6 +82,8 @@ func (s *Store) ReorgTo(headers []*wire.BlockHeader) (adopted bool, forkHeight u
 	var rc *ruleCheck
 	defer func() { s.finishRuleCheck(rc) }()
 
+	s.chainWrites.Lock()
+	defer s.chainWrites.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
