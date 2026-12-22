@@ -2,12 +2,15 @@ package sidecar
 
 import "encoding/json"
 
+// Legacy intent records predate the envelope binding slot.
+type legacyIntentBindings [envelopeBinding][]string
+
 // keyIntent is the v3.10.1 format used to finish an interrupted upgrade.
 type keyIntent struct {
 	Name, Instance, Secret string
 	Edit                   string `json:",omitempty"`
-	Bindings               *[bindingKinds][]string
-	PreviousBindings       *[bindingKinds][]string `json:",omitempty"`
+	Bindings               *legacyIntentBindings
+	PreviousBindings       *legacyIntentBindings `json:",omitempty"`
 }
 
 func keyIntentPath(path string) string { return path + ".pending-key" }
@@ -45,14 +48,16 @@ func readKeyIntent(path string) (keyIntent, error) {
 	return intent, nil
 }
 
-func decodeIntentBindings(data json.RawMessage) (*[bindingKinds][]string, error) {
+func decodeIntentBindings(data json.RawMessage) (*legacyIntentBindings, error) {
 	var slots [][]string
-	if json.Unmarshal(data, &slots) != nil || len(slots) != int(bindingKinds) {
+	if json.Unmarshal(data, &slots) != nil || len(slots) != int(envelopeBinding) {
 		return nil, errSecrets
 	}
-	names := [bindingKinds][]string(slots)
+	var names [bindingKinds][]string
+	copy(names[:], slots)
 	if entryWithBindings(names).validateBindingNames() != nil {
 		return nil, errSecrets
 	}
-	return &names, nil
+	legacy := legacyIntentBindings(slots)
+	return &legacy, nil
 }

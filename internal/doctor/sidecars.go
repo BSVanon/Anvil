@@ -11,7 +11,10 @@ const SidecarStateID = "sidecar.state_file"
 func sidecarDefinition(id string) (Definition, bool) {
 	if id == SidecarStateID {
 		return check("sidecar", id, "side-car state can be read and loaded", "warn when side-car state is unavailable",
-			enumField("reason", sidecar.StateUnreadable, sidecar.StateDamaged, sidecar.StateMissing, sidecar.StateMigration, sidecar.StateLock)), true
+			enumField("reason", sidecar.StateUnreadable, sidecar.StateDamaged, sidecar.StateMissing, sidecar.StateMigration, sidecar.StateLock),
+			FieldSchema{Name: "unavailable_bindings", Type: FieldStringArray},
+			FieldSchema{Name: "unavailable_binding_count", Type: FieldInteger},
+			boolField("all_data_topics_held")), true
 	}
 	name, ok := strings.CutPrefix(id, "sidecar.")
 	if !ok || !sidecar.ValidName(name) {
@@ -24,10 +27,10 @@ func sidecarDefinition(id string) (Definition, bool) {
 		FieldSchema{Name: "dropped_headers", Type: FieldStringArray}), true
 }
 
-func sidecarResults(diagnostics []sidecar.Diagnostic, stateCode string, variants []secretVariant) []Result {
+func sidecarResults(diagnostics []sidecar.Diagnostic, stateCode string, held sidecar.HeldEnvelopeTopics, variants []secretVariant) []Result {
 	var results []Result
 	if stateCode != "" {
-		if safe, ok := sanitizeResult(sidecarStateResult(stateCode), variants); ok {
+		if safe, ok := sanitizeResult(sidecarStateResult(stateCode, held), variants); ok {
 			results = append(results, safe)
 		}
 	}
@@ -64,7 +67,27 @@ func safeStringArray(values []string) ([]string, bool) {
 	return result, true
 }
 
-func sidecarStateResult(code string) Result {
-	return Result{ID: SidecarStateID, Status: StatusWarn, Summary: "side-car state unavailable",
+// sidecarStateResult names the envelope topics held, listing those whose
+// names are safe labels and counting all of them. When the state's marker
+// could not name them, every data topic is held until the operator repairs it.
+func sidecarStateResult(code string, held sidecar.HeldEnvelopeTopics) Result {
+	result := Result{ID: SidecarStateID, Status: StatusWarn, Summary: "side-car state unavailable",
 		Fields: map[string]any{"reason": code}}
+	if held.All {
+		result.Fields["all_data_topics_held"] = true
+	}
+	paused := held.Topics
+	if len(paused) != 0 {
+		var named []string
+		for _, topic := range paused {
+			if safe, ok := safeString(topic); ok && safe == topic {
+				named = append(named, topic)
+			}
+		}
+		if len(named) != 0 {
+			result.Fields["unavailable_bindings"] = named
+		}
+		result.Fields["unavailable_binding_count"] = len(paused)
+	}
+	return result
 }

@@ -14,60 +14,6 @@ import (
 	"github.com/BSVanon/Anvil/internal/overlay"
 )
 
-// --- Data Envelope Endpoints ---
-
-const maxPostDataBody = 1 << 20
-
-func (s *Server) handlePostData(w http.ResponseWriter, r *http.Request) {
-	if s.envelopeStore == nil {
-		writeError(w, http.StatusServiceUnavailable, "envelope store not configured")
-		return
-	}
-
-	body, err := io.ReadAll(io.LimitReader(r.Body, maxPostDataBody))
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "failed to read body")
-		return
-	}
-
-	env, err := envelope.UnmarshalEnvelope(body)
-	if err != nil {
-		s.logger.Debug("invalid envelope JSON", "error", err)
-		writeError(w, http.StatusBadRequest, "invalid envelope JSON")
-		return
-	}
-
-	if err := s.envelopeStore.Ingest(env); err != nil {
-		s.logger.Debug("envelope rejected", "error", err)
-		if writeIngestFault(w, err) {
-			return
-		}
-		writeError(w, http.StatusUnprocessableEntity, "envelope rejected")
-		return
-	}
-
-	// Catalog dedup: one entry per publisher per topic. Latest wins.
-	if env.Topic == "anvil:catalog" && env.Durable {
-		if n := s.envelopeStore.DeduplicateDurable(env); n > 0 {
-			s.logger.Info("catalog dedup: removed older entries", "pubkey", env.Pubkey[:16], "removed", n)
-		}
-	}
-
-	if s.gossipMgr != nil {
-		s.gossipMgr.BroadcastEnvelope(env)
-	}
-
-	// Notify SSE subscribers (local POST)
-	s.sseHub.notify(env)
-
-	writeJSON(w, http.StatusOK, map[string]interface{}{
-		"accepted": true,
-		"topic":    env.Topic,
-		"durable":  env.Durable,
-		"key":      env.Key(),
-	})
-}
-
 // handleNodePublish signs an envelope with the node's identity key and publishes it.
 // Operator-only (requireAuth). Allows the operator to publish metadata, identity,
 // and catalog envelopes without needing external signing tools.
@@ -101,6 +47,9 @@ func (s *Server) handleNodePublish(w http.ResponseWriter, r *http.Request) {
 	// Sign with node identity key
 	env.Sign(s.signingKey)
 
+	if !s.allowEnvelopePost(w, r, env) {
+		return
+	}
 	if err := s.envelopeStore.Ingest(env); err != nil {
 		if writeIngestFault(w, err) {
 			return

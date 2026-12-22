@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -31,6 +32,8 @@ const (
 
 var (
 	ErrFilterUnavailable        = errors.New("sidecar filter temporarily unavailable")
+	ErrFilterBusy               = error(filterBusyError{})
+	errFilterUnreachable        = fmt.Errorf("%w: unreachable", ErrFilterUnavailable)
 	ErrLookupUnavailable        = errors.New("lookup service temporarily unavailable")
 	ErrAdmissionRequestTooLarge = errors.New("sidecar admission request exceeds size cap")
 )
@@ -111,26 +114,45 @@ func (r *Registry) AdmitOutputs(ctx context.Context, topic string, beef *transac
 }
 
 func (r *Registry) decide(ctx context.Context, binding *decisionBinding, endpoint string, input any, requestCap, responseCap int, field string, output any) error {
-	svc := binding.service
-	if svc == nil {
-		return ErrFilterUnavailable
+	release, err := binding.acquire()
+	if err != nil {
+		return err
 	}
+	defer release()
+	return r.decideHeld(ctx, binding.service, endpoint, input, requestCap, responseCap, field, output)
+}
+
+// acquire takes one of the binding's max_concurrent decision slots.
+func (b *decisionBinding) acquire() (func(), error) {
+	svc := b.service
+	if svc == nil || svc.generation.Err() != nil {
+		return nil, errFilterUnreachable
+	}
+	if b.inFlight.Add(1) > int32(svc.entry.MaxConcurrent) {
+		b.inFlight.Add(-1)
+		return nil, ErrFilterBusy
+	}
+	return func() { b.inFlight.Add(-1) }, nil
+}
+
+// decideHeld runs one decision while the caller holds a slot. A failure to
+// reach the service is errFilterUnreachable; an answer that is not a valid
+// decision, or no answer within the deadline, is ErrFilterUnavailable.
+func (r *Registry) decideHeld(ctx context.Context, svc *service, endpoint string, input any, requestCap, responseCap int, field string, output any) error {
 	ctx, cancel := context.WithTimeout(ctx, decisionTimeout)
 	defer cancel()
 	stop := context.AfterFunc(svc.generation, cancel)
 	defer stop()
 	if svc.generation.Err() != nil {
-		return ErrFilterUnavailable
-	}
-	inFlight := binding.inFlight.Add(1)
-	defer binding.inFlight.Add(-1)
-	if inFlight > int32(svc.entry.MaxConcurrent) {
-		return ErrFilterUnavailable
+		return errFilterUnreachable
 	}
 	var body []byte
-	if request, ok := input.(admissionRequest); ok {
+	switch request := input.(type) {
+	case admissionRequest:
 		body = request.bytes()
-	} else {
+	case encodedEnvelopeDecision:
+		body = request
+	default:
 		var err error
 		body, err = json.Marshal(input)
 		if err != nil {
@@ -143,7 +165,7 @@ func (r *Registry) decide(ctx context.Context, binding *decisionBinding, endpoin
 	entry := svc.entry
 	secret, ok := r.secretForRevision(entry)
 	if !ok {
-		return ErrFilterUnavailable
+		return errFilterUnreachable
 	}
 	path := strings.TrimSuffix((&url.URL{Path: entry.BasePath}).EscapedPath(), "/") + endpoint
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, entry.Upstream+path, bytes.NewReader(body))
@@ -161,6 +183,9 @@ func (r *Registry) decide(ctx context.Context, binding *decisionBinding, endpoin
 	})
 	resp, err := r.client.Do(req)
 	if err != nil {
+		if ctx.Err() == nil {
+			return errFilterUnreachable
+		}
 		return ErrFilterUnavailable
 	}
 	defer resp.Body.Close()

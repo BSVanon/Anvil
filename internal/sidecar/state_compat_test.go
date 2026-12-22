@@ -188,7 +188,7 @@ func TestUnifiedStateDoesNotTrustTamperedLegacyPolicy(t *testing.T) {
 	path := filepath.Join(dir, "sidecars.json.pending-key")
 	intent, err := readKeyIntent(filepath.Join(dir, "sidecars.json"))
 	require.NoError(t, err)
-	intent.Bindings = &[bindingKinds][]string{}
+	intent.Bindings = &legacyIntentBindings{}
 	require.NoError(t, writeJSON(path, intent))
 	registry := filepath.Join(dir, "sidecars.json")
 	require.NoError(t, os.Rename(registry, registry+".held"))

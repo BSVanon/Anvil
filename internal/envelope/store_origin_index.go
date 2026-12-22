@@ -229,6 +229,10 @@ func readOriginRecord(db *leveldb.DB, primary, stored []byte) (Origin, bool, boo
 // QueryGossipTopicPrefix returns a bounded mesh catch-up page selected from
 // an index that already excludes forbidden origin floors and/or heartbeats.
 func (s *Store) QueryGossipTopicPrefix(topic string, limit int, after PageCursor, allowMembersOnly, includeHeartbeat bool) ([]*Envelope, error) {
+	return s.queryGossipTopicPrefix(topic, limit, after, allowMembersOnly, includeHeartbeat, false)
+}
+
+func (s *Store) queryGossipTopicPrefix(topic string, limit int, after PageCursor, allowMembersOnly, includeHeartbeat, checked bool) ([]*Envelope, error) {
 	kind := prefixPublicPull
 	publicOriginOnly := false
 	if !allowMembersOnly {
@@ -241,7 +245,7 @@ func (s *Store) QueryGossipTopicPrefix(topic string, limit int, after PageCursor
 			kind = prefixGossipPublicNoHeartbeat
 		}
 	}
-	durable, err := s.queryDurableGossipIndex(kind, topic, limit, after, publicOriginOnly)
+	durable, err := s.queryDurableGossipIndex(kind, topic, limit, after, publicOriginOnly, checked)
 	if err != nil {
 		return nil, err
 	}
@@ -291,7 +295,7 @@ func selectGossipEnvelopes(list []*Envelope, limit int, after PageCursor) []*Env
 	return results
 }
 
-func (s *Store) queryDurableGossipIndex(kind []byte, topic string, limit int, after PageCursor, publicOriginOnly bool) ([]*Envelope, error) {
+func (s *Store) queryDurableGossipIndex(kind []byte, topic string, limit int, after PageCursor, publicOriginOnly, checked bool) ([]*Envelope, error) {
 	rng := util.BytesPrefix(indexTopicPrefix(kind, topic))
 	if after.ID != "" {
 		rng.Start = append(indexEntryKey(kind, topic, after), 0)
@@ -310,6 +314,22 @@ func (s *Store) queryDurableGossipIndex(kind []byte, topic string, limit int, af
 			break
 		}
 		primary := append([]byte(nil), iter.Value()...)
+		if checked {
+			stored, public, err := s.checkedGossipRow(primary, publicOriginOnly)
+			if err != nil {
+				return nil, err
+			}
+			if stored == nil || !public {
+				continue
+			}
+			if env, err := UnmarshalEnvelope(stored); err == nil {
+				results = append(results, env)
+				if limit > 0 && len(results) == limit {
+					break
+				}
+			}
+			continue
+		}
 		stored, err := s.db.Get(primary, nil)
 		if err != nil {
 			continue

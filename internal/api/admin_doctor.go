@@ -91,6 +91,7 @@ func (s *Server) handleAdminDoctor(w http.ResponseWriter, r *http.Request) {
 	if !hasScopedCall(r) {
 		inputs.Sidecars = sidecarDiagnostics(s.sidecars)
 		inputs.SidecarStateCode = s.sidecars.StateCode()
+		inputs.SidecarHeld = s.sidecars.HeldEnvelopeTopics()
 	}
 	localResults := s.adminDoctorLocalResults
 	if s.admin.cfg.DoctorLocalResults != nil {

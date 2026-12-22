@@ -57,6 +57,7 @@ type Entry struct {
 	// Optional decision bindings. The registry validates local ownership.
 	LookupServices  []string `json:"lookup_services,omitempty"`
 	AdmissionTopics []string `json:"admission_topics,omitempty"`
+	EnvelopeTopics  []string `json:"envelope_topics,omitempty"`
 
 	revision        string
 	instance        string
@@ -98,12 +99,6 @@ func decodeEntry(data []byte, value any) error {
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(data, &fields); err != nil || fields == nil {
 		return &entryRefusal{"invalid sidecar entry"}
-	}
-	for name := range fields {
-		if strings.EqualFold(name, "envelope_topics") {
-			const reason = "envelope filters are not supported in this release"
-			return &BindingError{reason, reason}
-		}
 	}
 	for _, field := range fields {
 		if bytes.Equal(field, []byte("null")) {

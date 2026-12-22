@@ -49,10 +49,12 @@ func cfgMaxPeers(v int) int {
 // This is the Go port of relay-federation's data-relay.js, using
 // canonical go-sdk auth.Peer instead of bespoke WebSocket handshake.
 type Manager struct {
-	mu     sync.RWMutex
-	wallet wallet.Interface
-	store  *envelope.Store
-	logger *slog.Logger
+	envelopeFilter     EnvelopeFilter
+	envelopeReconnects envelopeReconnects
+	mu                 sync.RWMutex
+	wallet             wallet.Interface
+	store              *envelope.Store
+	logger             *slog.Logger
 
 	// peers maps identity pubkey hex -> connected peer
 	peers map[string]*MeshPeer
@@ -262,54 +264,6 @@ type MeshPeer struct {
 }
 
 // ManagerConfig holds configuration for the gossip manager.
-type ManagerConfig struct {
-	Wallet         wallet.Interface
-	Store          *envelope.Store
-	Logger         *slog.Logger
-	LocalInterests []string
-	MaxSeen        int
-	OnEnvelope     func(*envelope.Envelope)
-	OverlayDir     OverlayDirectory
-	BondChecker    *bond.Checker
-	// AllowedPeers restricts mesh peering ([mesh] allowed_peers) to these
-	// identity public key hexes, inbound and outbound.
-	AllowedPeers []string
-	Closed       bool
-	// CatchUpTopics are topics to request from peers on connect.
-	// Ensures new nodes receive critical data (catalog, feeds) immediately.
-	CatchUpTopics []string
-	// LocalPubkeys are identity pubkey hexes for this node's apps.
-	LocalPubkeys  []string
-	ConnectionLog *ConnectionLog
-	// IdentityKey is the node's private key for signing messages.
-	IdentityKey *ec.PrivateKey
-	// RatePerSec is the per-peer envelope rate limit (default: 30).
-	RatePerSec float64
-	// RateBurst is the per-peer burst allowance (default: 100).
-	RateBurst int
-	// TxMempool enables mesh TX relay. When set, the manager announces
-	// txids to peers and responds to tx requests from the local mempool.
-	TxMempool Mempool
-	// OnTx is called when a new transaction is received via the mesh.
-	OnTx OnTxCallback
-	// PeerExchange enables heartbeat peer records and exchange dialing.
-	PeerExchange bool
-	// MaxExchangePeers caps live connections opened by peer exchange.
-	MaxExchangePeers int
-	// SeedURLs are excluded from exchange dialing and never count toward its cap.
-	SeedURLs []string
-	// MaxPeers caps authenticated mesh peers, inbound or outbound (default:
-	// 64 when <= 0). Configured seeds, allow-listed peers, and peers with a
-	// verified bond are exempt and not counted — see mesh_cap.go.
-	MaxPeers int
-	// Classes are receive-only peer groups. Unlisted suppresses public mesh
-	// discovery while retaining explicit member connectivity.
-	Classes       []PeerClass
-	Unlisted      bool
-	PrivateCensus bool
-	censusNow     func() time.Time
-}
-
 // NewManager creates a gossip manager backed by go-sdk auth.Peer.
 func NewManager(cfg ManagerConfig) *Manager {
 	maxSeen := cfg.MaxSeen
@@ -324,6 +278,7 @@ func NewManager(cfg ManagerConfig) *Manager {
 	m := &Manager{
 		wallet:             cfg.Wallet,
 		store:              cfg.Store,
+		envelopeFilter:     cfg.EnvelopeFilter,
 		logger:             logger,
 		peers:              make(map[string]*MeshPeer),
 		interests:          make(map[string][]string),

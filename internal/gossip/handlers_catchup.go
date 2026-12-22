@@ -30,6 +30,8 @@ func (m *Manager) onDataResponseAfterClassRate(senderPKHex string, senderPK *ec.
 	var lastValid *envelope.Envelope
 	offTopic := false
 	storeFault := false // this node's store refused an envelope: stop the page there
+	// filteredLast is a class peer's row after lastValid that its filter refused.
+	var filteredLast *envelope.Envelope
 	origin := m.originForPeer(senderPKHex)
 	for _, env := range resp.Envelopes {
 		if env == nil {
@@ -46,7 +48,11 @@ func (m *Manager) onDataResponseAfterClassRate(senderPKHex string, senderPK *ec.
 					break
 				}
 				if disposition == dataAccepted {
-					lastValid = env
+					lastValid, filteredLast = env, nil
+				} else if disposition == dataFiltered {
+					// Passed like a refused row, without class credit; a
+					// recovery reconnect asks for it again.
+					filteredLast = env
 				} else if disposition == dataOffTopic {
 					offTopic = true
 				}
@@ -60,6 +66,10 @@ func (m *Manager) onDataResponseAfterClassRate(senderPKHex string, senderPK *ec.
 			// Dropped like any refused envelope; it still advances the cursor.
 			m.logger.Debug("catch-up envelope dated in the future dropped", "peer", truncate(senderPKHex), "topic", env.Topic)
 			lastValid = env
+			continue
+		}
+		if !m.allowPeerEnvelope(env, senderPKHex) {
+			lastValid = env // passed like a refused row; recovery asks again
 			continue
 		}
 		presenceLocked := env.Topic == "mesh:heartbeat"
@@ -116,7 +126,10 @@ func (m *Manager) onDataResponseAfterClassRate(senderPKHex string, senderPK *ec.
 
 	if resp.HasMore && !storeFault {
 		next := resp.NextCursor
-		if next == nil && lastValid != nil {
+		if next == nil && filteredLast != nil {
+			cursor := envelope.CursorFor(filteredLast)
+			next = &cursor
+		} else if next == nil && lastValid != nil {
 			cursor := envelope.CursorFor(lastValid)
 			next = &cursor
 		}

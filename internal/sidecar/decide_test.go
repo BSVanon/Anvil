@@ -3,7 +3,6 @@ package sidecar
 import (
 	"crypto/sha256"
 	"encoding/json"
-	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -71,39 +70,40 @@ func TestDecisionBindingValidationAndReload(t *testing.T) {
 	require.Nil(t, loaded.bindings.Load())
 }
 
-func TestUnsupportedEnvelopeBindingPreservesRegistryAndSavedSlots(t *testing.T) {
+func TestEnvelopeBindingSetLoadAndDuplicate(t *testing.T) {
 	reg, entry := decisionRegistry(t, func(w http.ResponseWriter, r *http.Request) {})
+	loaded := New(filepath.Dir(reg.path), nil)
+	loaded.SetBindingCatalog(reg.catalog)
+	require.NoError(t, loaded.Load(), "load the previous two-slot format")
 	path := statePath(reg.path)
-	good := testStateBytes(t, reg)
-	payload := testStatePayload(t, good)
-	require.Equal(t, [][]string{{"ls_example"}, {"tm_example"}}, payload.Bindings)
 	info, err := os.Stat(path)
 	require.NoError(t, err)
 	require.Equal(t, os.FileMode(0600), info.Mode().Perm())
 
-	loaded := New(filepath.Dir(reg.path), nil)
-	loaded.SetBindingCatalog(reg.catalog)
+	// Exercise the operator JSON field as well as the locked state write.
+	require.NoError(t, json.Unmarshal([]byte(`["example"]`), &entry.EnvelopeTopics))
+	require.NoError(t, reg.Set(entry))
 	require.NoError(t, loaded.Load())
-	for _, field := range []string{`["example"]`, "[]", "null"} {
-		payload.Registry = []byte(fmt.Sprintf(`[{"name":"filter","upstream":%q,"envelope_topics":%s}]`, entry.Upstream, field))
-		writeTestStateBytes(t, reg, encodeTestStatePayload(t, payload))
-		for range 2 {
-			require.ErrorContains(t, loaded.Load(), "envelope filters are not supported in this release")
-			require.True(t, loaded.AdmissionPaused("tm_example"))
-			require.NotNil(t, loaded.binding(lookupBinding, "ls_example"))
-		}
-	}
+	persisted, ok := loaded.Get(entry.Name)
+	require.True(t, ok)
+	require.Equal(t, []string{"example"}, persisted.EnvelopeTopics)
+	require.Equal(t, [][]string{{"ls_example"}, {"tm_example"}, {"example"}}, testStatePayload(t, testStateBytes(t, reg)).Bindings)
 
+	other := DefaultEntry("other", entry.Upstream)
+	other.EnvelopeTopics = []string{"example"}
+	require.ErrorContains(t, loaded.Add(other), "already bound")
+	entry.EnvelopeTopics = []string{"mesh:heartbeat"}
+	require.EqualError(t, loaded.Set(entry), ReservedEnvelopeTopicMessage)
+
+	// A truncated current policy cannot make a bound topic unfiltered.
+	payload := testStatePayload(t, testStateBytes(t, reg))
+	payload.Bindings = payload.Bindings[:2]
+	writeTestStateBytes(t, reg, encodeTestStatePayload(t, payload))
 	restarted := New(filepath.Dir(reg.path), nil)
 	restarted.SetBindingCatalog(reg.catalog)
-	require.ErrorContains(t, restarted.Load(), "envelope filters are not supported in this release")
-	require.True(t, restarted.AdmissionPaused("tm_example"))
-	require.NotNil(t, restarted.binding(lookupBinding, "ls_example"))
-	require.Nil(t, restarted.binding(lookupBinding, "ls_example").service)
-	writeTestStateBytes(t, reg, good)
-	require.NoError(t, restarted.Load())
-	require.False(t, restarted.AdmissionPaused("tm_example"))
-	require.NotNil(t, restarted.binding(lookupBinding, "ls_example").service)
+	require.Error(t, restarted.Load())
+	require.NotNil(t, restarted.binding(envelopeBinding, "example"))
+	require.Nil(t, restarted.binding(envelopeBinding, "example").service)
 }
 
 func TestDecisionSigningCapsAndRedirect(t *testing.T) {

@@ -95,7 +95,7 @@ func decodeState(data []byte) (stateFile, error) {
 	if !utf8.Valid(data) || json.Unmarshal(data, &envelope) != nil ||
 		sha256.Sum256(envelope.Payload) != envelope.Digest ||
 		json.Unmarshal(envelope.Payload, &payload) != nil || payload.Version != 1 ||
-		len(payload.Bindings) != int(bindingKinds) || !validBackupName(payload.LegacyBackup) || !validCredentials(payload.Credentials) {
+		(len(payload.Bindings) != int(envelopeBinding) && len(payload.Bindings) != int(bindingKinds)) || !validBackupName(payload.LegacyBackup) || !validCredentials(payload.Credentials) {
 		return stateFile{}, bad
 	}
 	var rows []json.RawMessage
@@ -126,7 +126,10 @@ func decodeState(data []byte) (stateFile, error) {
 		}
 	}
 	for kind, names := range decisionBindingNames(entries) {
-		if !slices.Equal(names, payload.Bindings[kind]) {
+		if kind == len(payload.Bindings) && len(names) == 0 {
+			continue
+		}
+		if kind >= len(payload.Bindings) || !slices.Equal(names, payload.Bindings[kind]) {
 			return stateFile{}, bad
 		}
 	}
@@ -139,7 +142,11 @@ func (s stateFile) encode() ([]byte, error) {
 		return nil, err
 	}
 	names := decisionBindingNames(s.Entries)
-	payload, err := json.Marshal(statePayload{1, registry, s.Keys, names[:], s.Backup})
+	slots := names[:]
+	if len(names[envelopeBinding]) == 0 {
+		slots = slots[:envelopeBinding]
+	}
+	payload, err := json.Marshal(statePayload{1, registry, s.Keys, slots, s.Backup})
 	if err != nil {
 		return nil, errSidecarFile
 	}
@@ -155,9 +162,16 @@ type stateWrite func([]byte, func() error) (os.FileInfo, error)
 func stateWriter(path string, before func(sitesfile.AtomicWriteStep) error) stateWrite {
 	return func(data []byte, check func() error) (os.FileInfo, error) {
 		var staged os.FileInfo
+		topics := stateEnvelopeTopics(data)
 		onStep := func(step sitesfile.AtomicWriteStep) error {
-			if step == sitesfile.AtomicWriteDirSync {
-				if err := markStateSaved(path); err != nil {
+			switch step {
+			case sitesfile.AtomicWriteRename:
+				// The marker names every new envelope topic before the rename.
+				if err := recordMarkerTopics(path, topics, true); err != nil {
+					return err
+				}
+			case sitesfile.AtomicWriteDirSync:
+				if err := recordMarkerTopics(path, topics, false); err != nil {
 					return err
 				}
 			}

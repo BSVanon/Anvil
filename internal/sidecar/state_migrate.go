@@ -66,7 +66,9 @@ func legacyBindingCatalog(entries []Entry) BindingCatalog {
 	catalog := BindingCatalog{LookupServices: make(map[string]bool), AdmissionTopics: make(map[string]bool)}
 	for kind, names := range decisionBindingNames(entries) {
 		for _, name := range names {
-			[bindingKinds]map[string]bool{catalog.LookupServices, catalog.AdmissionTopics}[kind][name] = true
+			if bindingKind(kind) != envelopeBinding {
+				[envelopeBinding]map[string]bool{catalog.LookupServices, catalog.AdmissionTopics}[kind][name] = true
+			}
 		}
 	}
 	return catalog

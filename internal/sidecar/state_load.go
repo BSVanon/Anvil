@@ -62,6 +62,7 @@ func (r *Registry) loadState(check func() error, force bool) error {
 		if !legacyPresent(dir) {
 			if r.stateFault.Load() != nil {
 				r.replace(nil)
+				r.heldAllEnvelopes.Store(false)
 				r.stateFault.Store(nil)
 			}
 			return nil
@@ -80,7 +81,7 @@ func (r *Registry) loadState(check func() error, force bool) error {
 	if err := r.validateBindings(state.Entries); err != nil {
 		return err
 	}
-	if err := ensureStateMarker(path, check); err != nil {
+	if err := ensureStateMarker(path, state.envelopeTopics(), check); err != nil {
 		return err
 	}
 	if state.Backup != "" || r.pending {
@@ -139,7 +140,7 @@ func (r *Registry) stateForWrite(check func() error) (stateFile, fileStamp, erro
 		if r.validateBindings(state.Entries) != nil {
 			return stateFile{}, stamp, stateError(StateDamaged)
 		}
-		if err := ensureStateMarker(path, check); err != nil {
+		if err := ensureStateMarker(path, state.envelopeTopics(), check); err != nil {
 			return stateFile{}, stamp, err
 		}
 		return state, stamp, archiveLegacy(dir, state.Backup, check)
@@ -159,24 +160,11 @@ func (r *Registry) stateForWrite(check func() error) (stateFile, fileStamp, erro
 	return state, stamp, err
 }
 
-// Record valid snapshots saved by an earlier build or restored from backup.
-func ensureStateMarker(path string, check func() error) error {
-	if stateMarkerExists(path) {
-		return nil
-	}
-	if check == nil {
-		return errLockRequired
-	}
-	if check() != nil || markStateSaved(path) != nil || fsutil.SyncDir(filepath.Dir(path)) != nil {
-		return stateError(StateUnreadable)
-	}
-	return nil
-}
-
 func (r *Registry) publishState(state stateFile, stamp fileStamp) {
 	r.loadedState.Store(true)
 	r.stamp = stamp
 	r.replaceServices(state.Entries, "", false, state.Keys, true)
+	r.heldAllEnvelopes.Store(false)
 	r.stateFault.Store(nil)
 }
 
@@ -197,12 +185,17 @@ func (r *Registry) rejectState(err error) {
 	// When the authoritative state is unreadable, a fresh process cannot
 	// tell which hosted declarations were bound. Pause them until recovery.
 	var hosted [bindingKinds][]string
-	for kind, names := range [bindingKinds]map[string]bool{r.catalog.LookupServices, r.catalog.AdmissionTopics} {
+	for kind, names := range [envelopeBinding]map[string]bool{r.catalog.LookupServices, r.catalog.AdmissionTopics} {
 		for name, active := range names {
 			if active {
 				hosted[kind] = append(hosted[kind], name)
 			}
 		}
 	}
+	// Envelope topics have no host declaration. The presence marker names
+	// the bound ones; when it cannot, every data topic is held.
+	var holdAll bool
+	hosted[envelopeBinding], holdAll = heldEnvelopeTopics(statePath(r.path))
 	r.retainDecisionBindings(&hosted)
+	r.heldAllEnvelopes.Store(holdAll)
 }

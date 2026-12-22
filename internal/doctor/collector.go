@@ -79,6 +79,7 @@ type Inputs struct {
 	PortBound           func(context.Context, string) bool
 	Sidecars            []sidecar.Diagnostic
 	SidecarStateCode    string
+	SidecarHeld         sidecar.HeldEnvelopeTopics // envelope topics held while the state is unavailable
 	LocalResults        []Result
 	RootObservation     []Result
 	KnownSecrets        []string
@@ -167,7 +168,7 @@ func Collect(ctx context.Context, inputs Inputs) Report {
 			}
 		}
 	}
-	results = append(results, sidecarResults(inputs.Sidecars, inputs.SidecarStateCode, variants)...)
+	results = append(results, sidecarResults(inputs.Sidecars, inputs.SidecarStateCode, inputs.SidecarHeld, variants)...)
 	sortResults(results)
 	return Report{Healthy: HealthyResults(results), GeneratedAt: now.Truncate(time.Second), Results: results}
 }

@@ -23,16 +23,17 @@ func decisionBindingNames(entries []Entry) [bindingKinds][]string {
 	for _, entry := range entries {
 		saved.LookupServices = append(saved.LookupServices, entry.LookupServices...)
 		saved.AdmissionTopics = append(saved.AdmissionTopics, entry.AdmissionTopics...)
+		saved.EnvelopeTopics = append(saved.EnvelopeTopics, entry.EnvelopeTopics...)
 	}
 	return saved.bindingNames()
 }
 
 func entryWithBindings(names [bindingKinds][]string) Entry {
-	return Entry{LookupServices: names[lookupBinding], AdmissionTopics: names[admissionBinding]}
+	return Entry{LookupServices: names[lookupBinding], AdmissionTopics: names[admissionBinding], EnvelopeTopics: names[envelopeBinding]}
 }
 
 func hasBindingNames(names [bindingKinds][]string) bool {
-	return len(names[lookupBinding])+len(names[admissionBinding]) != 0
+	return len(names[lookupBinding])+len(names[admissionBinding])+len(names[envelopeBinding]) != 0
 }
 
 func (r *Registry) retainDecisionBindings(policies ...*[bindingKinds][]string) {
@@ -71,7 +72,7 @@ func (r *Registry) readSavedDecisionBindings() ([bindingKinds][]string, error) {
 	var names [bindingKinds][]string
 	var slots []json.RawMessage
 	stamp, err := readJSON(r.decisionBindingsPath(), &slots, false)
-	if err != nil || stamp != (fileStamp{}) && len(slots) != int(bindingKinds) {
+	if err != nil || stamp != (fileStamp{}) && len(slots) != int(envelopeBinding) {
 		return names, ErrSavedDecisionBindings
 	}
 	if stamp == (fileStamp{}) {

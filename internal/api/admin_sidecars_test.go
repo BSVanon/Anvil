@@ -98,7 +98,7 @@ func TestAdminSidecarCRUD(t *testing.T) {
 		{http.MethodPut, path, `{"name":"other"}`, "match the route"},
 		{http.MethodPut, path, `{"name":"worker","upstream":"http://user:` + secret + `@127.0.0.1:1"}`, "invalid sidecar upstream"},
 		{http.MethodPut, path, `{"name":"worker","upstream":"http://127.0.0.1:1","lookup_services":["ls_invalid/` + secret + `"]}`, "declared and hosted"},
-		{http.MethodPut, path, `{"name":"worker","envelope_topics":["test"]}`, "envelope filters are not supported"},
+		{http.MethodPut, path, `{"name":"worker","upstream":"http://127.0.0.1:1","envelope_topics":["mesh:heartbeat"]}`, sidecar.ReservedEnvelopeTopicMessage},
 		{http.MethodPut, path, `{"name":"worker","secret":"` + secret + `"}`, "invalid sidecar field"},
 		{http.MethodDelete, adminSidecarsPath + "/missing", "", "not configured"},
 	} {

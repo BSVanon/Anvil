@@ -15,7 +15,13 @@ func (m *Manager) requestCatchUp(peer *auth.Peer, identity string) {
 		configuredTopics = m.classes.receiveTopics(identity)
 		localInterests = nil
 	}
+	if m.envelopeFilter != nil {
+		configuredTopics = append(append([]string(nil), configuredTopics...), m.envelopeFilter.BoundEnvelopeTopics()...)
+	}
 	for _, topic := range configuredTopics {
+		if m.envelopeTopicBound(topic) && !m.classTopicAllowed(identity, topic) {
+			continue
+		}
 		if _, ok := seen[topic]; !ok {
 			seen[topic] = struct{}{}
 			topics = append(topics, topic)
@@ -31,6 +37,14 @@ func (m *Manager) requestCatchUp(peer *auth.Peer, identity string) {
 		}
 	}
 	for _, topic := range topics {
+		if m.envelopeTopicBound(topic) {
+			// Each connection gets a bound topic's full catch-up, as after a
+			// restart, so a recovery reconnect walks it again.
+			roundKey := m.catchUpRoundKey(identity, topic)
+			m.mu.Lock()
+			delete(m.catchUpRounds, roundKey)
+			m.mu.Unlock()
+		}
 		if err := m.sendControl(peer, nil, dataRequestControl{Topic: topic, Limit: 50}); err == nil {
 			m.noteClassCatchUpRequest(identity, topic)
 		}

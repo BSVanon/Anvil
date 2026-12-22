@@ -442,8 +442,7 @@ grants.
 Bind declared, hosted lookup services with `lookup_services` and declared,
 hosted topics with `admission_topics`. The node sends signed requests under
 `base_path` using the same forwarding signature and an unpaid receipt. Each
-decision call has a 3-second timeout. An entry containing `envelope_topics`
-is rejected on load.
+decision call has a 3-second timeout.
 
 - **Lookup.** The node sends `POST /anvil/lookup` with JSON `service` and the
   caller's `query`. Return a 2xx with `{"outpoints":[]}` or up to 1,000
@@ -466,6 +465,97 @@ decision request built from it. A submit that cannot get budget in time can
 retry. Sync for bound topics materializes at most two GASP pages at a time
 node-wide, subject to the same budget.
 
+## Envelope filters
+
+Use `envelope_topics` to bind exact data topic names to one side-car each.
+Any data topic name can be bound; it needs no topic declaration or rule pin.
+Reserved and internal topics cannot be bound: the mesh's own topics
+(`mesh:heartbeat`, `mesh:blocks`, `anvil:catalog`, `anvil:mainnet`) and the
+node's own publications, such as the tracked-tip feed `ordtip:v1`. Setting
+or loading such a binding is refused with the fixed message "envelope_topics
+cannot name a reserved or internal topic".
+
+For `POST /data` and incoming mesh envelopes on a bound topic, Anvil sends
+the validated signed envelope as JSON in a signed, unpaid
+`POST /anvil/admit-envelope` request under the entry's `base_path`. Return
+`{"admit":true}` to let normal checks proceed or `{"admit":false}` to veto.
+The decision deadline is three seconds.
+
+Anvil refuses an envelope if the filter vetoes it, times out, or cannot
+answer. Anvil never admits it unfiltered. For `POST /data`, the node
+returns 503 `ERR_SIDECAR_FILTER_UNAVAILABLE` and `Retry-After: 3` in
+each case. Mesh refusals are dropped without storing or forwarding the
+envelope.
+
+- **Size.** The request cap is 1 MiB, counted from the envelope's fields at
+  their widest JSON encoding before the request is built. A larger envelope
+  can never pass, so its refusal is permanent: `POST /data` returns 413
+  `ERR_SIDECAR_FILTER_ENVELOPE_TOO_LARGE` with no `Retry-After`, and the
+  mesh drops it. No filter is asked and no recovery is scheduled.
+- **Local capacity.** `max_concurrent` bounds the decisions in flight for
+  the entry. An envelope refused only because those slots are full is
+  refused retryably, as above. It is not an outage. When a mesh peer's
+  envelope is refused this way, live or during catch-up, that peer gets a
+  recovery reconnect once a decision slot is free.
+- **Latency.** Mesh decisions run in the sending peer's read path. A slow
+  filter delays that peer's other frames, by at most the three-second
+  decision timeout for each envelope it asks about.
+- **Envelopes stored before the binding.** Binding a topic does not
+  re-check envelopes already stored on it. They are served and forwarded as
+  before. An envelope already stored is not asked about again.
+
+### Recovery by reconnect
+
+When a bound topic's filter is reachable again after refusing envelopes,
+Anvil reconnects each connected peer eligible for that topic through the
+ordinary disconnect path. "Reachable again" means the side-car's health
+probe passes, or any of its decisions gets a definite answer, allow or
+refuse. One envelope that keeps failing on its own does not hold back the
+recovery.
+
+The new connection runs the normal connection-time catch-up, exactly as
+after this node was offline. Both sides request catch-up on every new
+connection, whichever side dialled, and each bound topic gets its full
+catch-up again: one request of 50 envelopes and up to five more pages of
+100. It can recover envelopes those peers still hold within their TTL,
+subject to that limit and the filter's decision. Catch-up answers are not
+matched to requests, so a peer that skips a request only delays recovery
+to the next reconnect.
+
+- **Rate limit.** A peer gets at most one recovery reconnect every 10
+  minutes. Recoveries due in the meantime, for any topic, are combined into
+  its next reconnect. A peer that reconnected on its own after the recovery
+  was scheduled is left alone.
+- **Who redials.** The side that dialled redials, with its usual seed,
+  peer-exchange or class-peer timing. An inbound peer that does not redial
+  stays disconnected, the same as after this node was offline.
+- **Cost.** A side-car that keeps failing some requests while its health
+  probe passes can cause a reconnect of each eligible peer every 10
+  minutes, including after refusals on `POST /data`.
+- **Limit.** An envelope that no connected peer still holds may be lost.
+  Retry a refused local publish if the envelope must be delivered.
+
+### Restart and damaged state
+
+The side-car state's presence marker, `sidecar-state.json.present`, records
+the envelope-bound topic names. It is updated whenever the bindings change,
+before the state file is replaced, so a crash at any point leaves it naming
+every bound topic. A node that never had an envelope binding keeps an empty
+marker.
+
+- If the state file is missing, unreadable or damaged at startup, the
+  topics the marker names are held. Their envelopes are refused retryably on
+  `POST /data` and on the mesh, and no filter is asked. `anvil doctor`
+  reports the state reason and names them under `unavailable_bindings`.
+- If the marker itself cannot be read, or is missing although side-car
+  state existed, Anvil cannot tell which topics were bound. Every data topic
+  is held until the operator repairs the state; the internal topics above
+  keep flowing. `anvil doctor` sets `all_data_topics_held`.
+- A node that never had an envelope binding is unaffected.
+- A held topic is recovered through its side-car once the state loads and
+  the side-car is reachable. Envelopes refused while every data topic was
+  held are recovered only by later catch-ups.
+
 ## Error codes
 
 | Code | HTTP status | When returned |
@@ -479,7 +569,8 @@ node-wide, subject to the same budget.
 | `ERR_SIDECAR_CONCURRENCY` | 429 | Four event reads for the entry are already active. |
 | `ERR_SIDECAR_CONTROL_LISTEN` | Log only | The control address is invalid or the listener could not bind. |
 | `ERR_SIDECAR_CURSOR_EXPIRED` | 410 | The cursor is outside retained journal history. |
-| `ERR_SIDECAR_FILTER_UNAVAILABLE` | 503 | The topic's admission decision failed or the admission budget could not be acquired in time. Includes `Retry-After: 3`. |
+| `ERR_SIDECAR_FILTER_ENVELOPE_TOO_LARGE` | 413 | A bound topic's envelope is too large for its filter request. Permanent: no `Retry-After`. |
+| `ERR_SIDECAR_FILTER_UNAVAILABLE` | 503 | The admission decision or its budget failed, or a bound envelope was refused. Includes `Retry-After: 3`. |
 | `ERR_SIDECAR_INVALID_STREAM` | 400 | The stream mode or limits are invalid, or the entry cannot enable WebSocket. |
 | `ERR_SIDECAR_JOURNAL` | 503 or log | The event journal is unavailable for a read. A journal fault can also be logged with this code. |
 | `ERR_SIDECAR_JOURNAL_OPENING` | 503 | The journal is opening. Includes `Retry-After: 1`. |

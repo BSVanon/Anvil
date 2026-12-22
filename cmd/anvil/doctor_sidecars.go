@@ -24,26 +24,43 @@ func cliSidecarDiagnostics(cfg *config.Config) []sidecar.Diagnostic {
 }
 
 func cliSidecarStateCode(cfg *config.Config) string {
+	code, _ := cliSidecarState(cfg)
+	return code
+}
+
+// cliSidecarState also returns the envelope topics the daemon holds.
+func cliSidecarState(cfg *config.Config) (string, sidecar.HeldEnvelopeTopics) {
 	if cfg.API.AuthToken != "" && sidecar.HasStateFootprint(cfg.Node.DataDir) {
 		report, err := sidecarAdminCall(cfg, "GET", "/admin/doctor", nil)
 		if err == nil {
 			for _, result := range doctorOperatorResults(report) {
 				if result.ID == doctor.SidecarStateID {
 					code, _ := result.Fields["reason"].(string)
-					return code
+					var held sidecar.HeldEnvelopeTopics
+					held.All, _ = result.Fields["all_data_topics_held"].(bool)
+					values, _ := result.Fields["unavailable_bindings"].([]any)
+					for _, value := range values {
+						if topic, ok := value.(string); ok {
+							held.Topics = append(held.Topics, topic)
+						}
+					}
+					return code, held
 				}
 			}
-			return ""
+			return "", sidecar.HeldEnvelopeTopics{}
 		}
 	}
-	return sidecar.OfflineStateCode(cfg.Node.DataDir)
+	return sidecar.OfflineStateCode(cfg.Node.DataDir), sidecar.OfflineHeldEnvelopeTopics(cfg.Node.DataDir)
 }
 
 func printSidecarDoctor(cfg *config.Config) int {
 	rows := cliSidecarDiagnostics(cfg)
-	if code := cliSidecarStateCode(cfg); code != "" {
+	if code, held := cliSidecarState(cfg); code != "" {
+		if held.All {
+			code += ", every data topic held"
+		}
 		rows = append(rows, sidecar.Diagnostic{Name: "state_file", OperatorHealth: sidecar.OperatorHealth{
-			Health: "unreachable", LastError: code,
+			Health: "unreachable", LastError: code, UnavailableBindings: held.Topics,
 		}})
 	}
 	if len(rows) == 0 {

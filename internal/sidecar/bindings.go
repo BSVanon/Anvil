@@ -14,12 +14,14 @@ type bindingKind int
 const (
 	lookupBinding bindingKind = iota
 	admissionBinding
+	envelopeBinding
 	bindingKinds
 )
 
-var bindingFields = [bindingKinds]string{"lookup_services", "admission_topics"}
+var bindingFields = [bindingKinds]string{"lookup_services", "admission_topics", "envelope_topics"}
 
-// BindingCatalog is the node's successfully hosted declarations.
+// BindingCatalog is the node's successfully hosted declarations. Envelope
+// topics need no declaration: any valid data topic name can be bound.
 type BindingCatalog struct {
 	LookupServices, AdmissionTopics map[string]bool
 }
@@ -38,7 +40,7 @@ func (e *BindingError) Error() string          { return e.message }
 func (e *BindingError) OperatorReason() string { return e.reason }
 
 func (e Entry) bindingNames() [bindingKinds][]string {
-	return [bindingKinds][]string{e.LookupServices, e.AdmissionTopics}
+	return [bindingKinds][]string{e.LookupServices, e.AdmissionTopics, e.EnvelopeTopics}
 }
 
 func (e Entry) validateBindingNames() error {
@@ -46,6 +48,9 @@ func (e Entry) validateBindingNames() error {
 	prefixes := [bindingKinds]string{"ls_", "tm_"}
 	for kind, names := range e.bindingNames() {
 		for _, name := range names {
+			if bindingKind(kind) == envelopeBinding && IsSystemEnvelopeTopic(name) {
+				return &BindingError{ReservedEnvelopeTopicMessage, ReservedEnvelopeTopicMessage}
+			}
 			if !strings.HasPrefix(name, prefixes[kind]) || len(name) <= len(prefixes[kind]) {
 				return &BindingError{fmt.Sprintf("sidecar %q: invalid %s name %q", e.Name, bindingFields[kind], name), "invalid sidecar binding name"}
 			}
@@ -60,7 +65,7 @@ func (r *Registry) validateBindings(entries []Entry) error {
 	for _, entry := range entries {
 		for kind, names := range entry.bindingNames() {
 			for _, name := range names {
-				if !declared[kind][name] {
+				if bindingKind(kind) != envelopeBinding && !declared[kind][name] {
 					return &BindingError{fmt.Sprintf("sidecar %q: %s name %q is not declared and hosted", entry.Name, bindingFields[kind], name), "sidecar binding must name a declared and hosted service or topic"}
 				}
 				if previous, ok := seen[kind][name]; ok {

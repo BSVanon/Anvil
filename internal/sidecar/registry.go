@@ -26,14 +26,18 @@ type service struct {
 }
 
 type Registry struct {
-	path      string
-	logger    *slog.Logger
-	secrets   *Secrets
-	client    *http.Client
-	transport *http.Transport
-	control   *Control
-	catalog   BindingCatalog
-	bindings  atomic.Pointer[decisionBindings]
+	path            string
+	logger          *slog.Logger
+	secrets         *Secrets
+	client          *http.Client
+	transport       *http.Transport
+	control         *Control
+	catalog         BindingCatalog
+	bindings        atomic.Pointer[decisionBindings]
+	envelopeOutages envelopeOutages
+	// heldAllEnvelopes holds every data topic: the state failed to load and
+	// its marker could not say which topics were bound.
+	heldAllEnvelopes atomic.Bool
 
 	mu       sync.RWMutex
 	services map[string]*service
@@ -76,7 +80,7 @@ func New(dataDir string, logger *slog.Logger) *Registry {
 }
 
 // Load replaces the registry with the on-disk snapshot. A rejected snapshot
-// preserves accepted decision bindings and rejects unsupported bindings.
+// preserves accepted decision bindings.
 func (r *Registry) Load() error {
 	return r.load(context.Background(), true)
 }
@@ -120,6 +124,7 @@ func cloneEntry(entry Entry) Entry {
 	entry.Scopes = slices.Clone(entry.Scopes)
 	entry.LookupServices = slices.Clone(entry.LookupServices)
 	entry.AdmissionTopics = slices.Clone(entry.AdmissionTopics)
+	entry.EnvelopeTopics = slices.Clone(entry.EnvelopeTopics)
 	return entry
 }
 

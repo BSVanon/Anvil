@@ -66,6 +66,7 @@ func (rt *nodeRuntime) wireMesh() {
 		}
 		gossipMgr = anvilgossip.NewManager(anvilgossip.ManagerConfig{
 			Wallet:           nodeWallet.Wallet(),
+			EnvelopeFilter:   rt.sidecars,
 			Store:            envStore,
 			Logger:           logger,
 			LocalInterests:   []string{""}, // match all topics — relay everything we store

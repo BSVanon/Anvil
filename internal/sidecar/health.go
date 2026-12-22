@@ -61,13 +61,17 @@ func (r *Registry) startProbe(svc *service) {
 func (r *Registry) probe(ctx context.Context, svc *service) {
 	message := r.checkHealth(ctx, svc.entry)
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	if ctx.Err() != nil || r.services[svc.entry.Name] != svc {
+		r.mu.Unlock()
 		return
 	}
 	svc.status = HealthStatus{Healthy: message == "", LastChecked: time.Now(), LastError: message}
 	if message != "" {
 		r.logger.Debug("sidecar health check failed", "name", svc.entry.Name, "upstream", svc.entry.Upstream, "detail", message)
+	}
+	r.mu.Unlock()
+	if message == "" {
+		r.envelopeReachable(svc) // a passing probe recovers the topics it filters
 	}
 }
 

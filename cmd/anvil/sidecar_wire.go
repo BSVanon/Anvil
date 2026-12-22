@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"sync"
 
 	"github.com/BSVanon/Anvil/internal/api"
 	"github.com/BSVanon/Anvil/internal/sidecar"
@@ -68,6 +69,14 @@ func (rt *nodeRuntime) prepareSidecars(srv *api.Server) func() {
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
+			var workers sync.WaitGroup
+			defer workers.Wait()
+			if rt.gossipMgr != nil {
+				workers.Go(func() { registry.RunEnvelopeRecovery(ctx, rt.gossipMgr.RecoverEnvelopeTopic) })
+				workers.Go(func() { rt.gossipMgr.RunEnvelopeReconnects(ctx) })
+			} else {
+				workers.Go(func() { registry.RunEnvelopeRecovery(ctx, func(string) {}) })
+			}
 			registry.Run(ctx)
 		}()
 		rt.addCleanup(func() {
