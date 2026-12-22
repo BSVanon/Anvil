@@ -303,6 +303,14 @@ An invalid upstream quote, or a 402 on a regular forward, becomes 502
 `ERR_SIDECAR_UNAVAILABLE`. An accepted payment buys one attempt, including
 when the upstream fails. See the [payment reference](../PAYMENTS.md).
 
+**Reader-pays content.** `/content` is free to read. To charge readers for
+content, serve it from a side-car under `/svc/<name>/` with a positive
+`price_sats`, or with `pricing: "sidecar"` for a price per item. The node
+settles each payment before it forwards the request. If the same items should
+not also be free at `/content`, set `[content] serve = "off"`. Or set
+`"scoped"`, which serves only the transaction folder and the tracked origins
+(see the [API reference](../API_REFERENCE.md)).
+
 On an open, listed node, an entry that can take payment appears in
 `/.well-known/x402` with `advertise: true`. Discovery lists one
 `/svc/<name>/...` row per method. Dynamic entries list their maximum price
