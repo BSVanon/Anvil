@@ -183,6 +183,7 @@ func syncNamedTopic(ctx context.Context, eng *engine.Engine, peers []string, aut
 	concurrency := eng.SyncConfiguration[topic].Concurrency
 	logger.Info("GASP sync topic", "topic", topic, "peers", len(peers))
 	var firstErr error
+	completed := 0
 	for _, peer := range peers {
 		if gaspAdmissionPaused(eng, topic) {
 			stats.note(true, nil)
@@ -198,9 +199,15 @@ func syncNamedTopic(ctx context.Context, eng *engine.Engine, peers []string, aut
 			return syncNamedPeerProgress(ctx, eng, topic, peer, concurrency, authClient, plainClient, logger, tracker)
 		})
 		stats.note(skipped, err)
+		if !skipped && err == nil {
+			completed++
+		}
 		if firstErr == nil {
 			firstErr = err
 		}
+	}
+	if completed == len(peers) {
+		tracker.RecordTopicSuccess(topic)
 	}
 	return firstErr
 }

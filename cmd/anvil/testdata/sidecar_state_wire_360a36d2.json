@@ -13,7 +13,7 @@
         "*"
       ],
       "Access-Control-Expose-Headers": [
-        "X-Overlay-Gasp-Enabled, X-Overlay-Gasp-Initial-Sync-Done, X-Overlay-Gasp-Last-Sync-Unix, X-Overlay-Gasp-Interval-Secs, X-Overlay-Truncated, X-Overlay-Cursor, X-Overlay-Omitted, X-BEEF-Source, X-BEEF-Subject-Proven, x-bsv-sats, x-bsv-server, x-bsv-channel-accept, x-bsv-channel-terms, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-balance, x-bsv-channel-error, Retry-After, X-BSV-Payment-Version, X-BSV-Payment-Satoshis-Required, X-BSV-Payment-Derivation-Prefix, X-BSV-Payment-Satoshis-Paid, X-BSV-Auth-Version, X-BSV-Auth-Message-Type, X-BSV-Auth-Identity-Key, X-BSV-Auth-Nonce, X-BSV-Auth-Your-Nonce, X-BSV-Auth-Signature, X-BSV-Auth-Request-ID, X-BSV-Auth-Requested-Certificates"
+        "X-Overlay-Gasp-Enabled, X-Overlay-Gasp-Initial-Sync-Done, X-Overlay-Gasp-Last-Sync-Unix, X-Overlay-Gasp-Interval-Secs, X-Overlay-Gasp-Topic-Sync-Done, X-Overlay-Truncated, X-Overlay-Cursor, X-Overlay-Omitted, X-BEEF-Source, X-BEEF-Subject-Proven, x-bsv-sats, x-bsv-server, x-bsv-channel-accept, x-bsv-channel-terms, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-balance, x-bsv-channel-error, Retry-After, X-BSV-Payment-Version, X-BSV-Payment-Satoshis-Required, X-BSV-Payment-Derivation-Prefix, X-BSV-Payment-Satoshis-Paid, X-BSV-Auth-Version, X-BSV-Auth-Message-Type, X-BSV-Auth-Identity-Key, X-BSV-Auth-Nonce, X-BSV-Auth-Your-Nonce, X-BSV-Auth-Signature, X-BSV-Auth-Request-ID, X-BSV-Auth-Requested-Certificates"
       ],
       "Content-Type": [
         "application/json"
@@ -35,7 +35,7 @@
         "*"
       ],
       "Access-Control-Expose-Headers": [
-        "X-Overlay-Gasp-Enabled, X-Overlay-Gasp-Initial-Sync-Done, X-Overlay-Gasp-Last-Sync-Unix, X-Overlay-Gasp-Interval-Secs, X-Overlay-Truncated, X-Overlay-Cursor, X-Overlay-Omitted, X-BEEF-Source, X-BEEF-Subject-Proven, x-bsv-sats, x-bsv-server, x-bsv-channel-accept, x-bsv-channel-terms, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-balance, x-bsv-channel-error, Retry-After"
+        "X-Overlay-Gasp-Enabled, X-Overlay-Gasp-Initial-Sync-Done, X-Overlay-Gasp-Last-Sync-Unix, X-Overlay-Gasp-Interval-Secs, X-Overlay-Gasp-Topic-Sync-Done, X-Overlay-Truncated, X-Overlay-Cursor, X-Overlay-Omitted, X-BEEF-Source, X-BEEF-Subject-Proven, x-bsv-sats, x-bsv-server, x-bsv-channel-accept, x-bsv-channel-terms, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-balance, x-bsv-channel-error, Retry-After"
       ],
       "Content-Type": [
         "application/json"
@@ -57,7 +57,7 @@
         "*"
       ],
       "Access-Control-Expose-Headers": [
-        "X-Overlay-Gasp-Enabled, X-Overlay-Gasp-Initial-Sync-Done, X-Overlay-Gasp-Last-Sync-Unix, X-Overlay-Gasp-Interval-Secs, X-Overlay-Truncated, X-Overlay-Cursor, X-Overlay-Omitted, X-BEEF-Source, X-BEEF-Subject-Proven, x-bsv-sats, x-bsv-server, x-bsv-channel-accept, x-bsv-channel-terms, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-balance, x-bsv-channel-error, Retry-After"
+        "X-Overlay-Gasp-Enabled, X-Overlay-Gasp-Initial-Sync-Done, X-Overlay-Gasp-Last-Sync-Unix, X-Overlay-Gasp-Interval-Secs, X-Overlay-Gasp-Topic-Sync-Done, X-Overlay-Truncated, X-Overlay-Cursor, X-Overlay-Omitted, X-BEEF-Source, X-BEEF-Subject-Proven, x-bsv-sats, x-bsv-server, x-bsv-channel-accept, x-bsv-channel-terms, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-balance, x-bsv-channel-error, Retry-After"
       ],
       "Content-Type": [
         "application/json"
@@ -79,7 +79,7 @@
         "*"
       ],
       "Access-Control-Expose-Headers": [
-        "X-Overlay-Gasp-Enabled, X-Overlay-Gasp-Initial-Sync-Done, X-Overlay-Gasp-Last-Sync-Unix, X-Overlay-Gasp-Interval-Secs, X-Overlay-Truncated, X-Overlay-Cursor, X-Overlay-Omitted, X-BEEF-Source, X-BEEF-Subject-Proven, x-bsv-sats, x-bsv-server, x-bsv-channel-accept, x-bsv-channel-terms, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-balance, x-bsv-channel-error, Retry-After"
+        "X-Overlay-Gasp-Enabled, X-Overlay-Gasp-Initial-Sync-Done, X-Overlay-Gasp-Last-Sync-Unix, X-Overlay-Gasp-Interval-Secs, X-Overlay-Gasp-Topic-Sync-Done, X-Overlay-Truncated, X-Overlay-Cursor, X-Overlay-Omitted, X-BEEF-Source, X-BEEF-Subject-Proven, x-bsv-sats, x-bsv-server, x-bsv-channel-accept, x-bsv-channel-terms, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-balance, x-bsv-channel-error, Retry-After"
       ],
       "Content-Type": [
         "application/json"
@@ -148,7 +148,7 @@
         "*"
       ],
       "Access-Control-Expose-Headers": [
-        "X-Overlay-Gasp-Enabled, X-Overlay-Gasp-Initial-Sync-Done, X-Overlay-Gasp-Last-Sync-Unix, X-Overlay-Gasp-Interval-Secs, X-Overlay-Truncated, X-Overlay-Cursor, X-Overlay-Omitted, X-BEEF-Source, X-BEEF-Subject-Proven, x-bsv-sats, x-bsv-server, x-bsv-channel-accept, x-bsv-channel-terms, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-balance, x-bsv-channel-error, Retry-After, X-BSV-Payment-Version, X-BSV-Payment-Satoshis-Required, X-BSV-Payment-Derivation-Prefix, X-BSV-Payment-Satoshis-Paid, X-BSV-Auth-Version, X-BSV-Auth-Message-Type, X-BSV-Auth-Identity-Key, X-BSV-Auth-Nonce, X-BSV-Auth-Your-Nonce, X-BSV-Auth-Signature, X-BSV-Auth-Request-ID, X-BSV-Auth-Requested-Certificates"
+        "X-Overlay-Gasp-Enabled, X-Overlay-Gasp-Initial-Sync-Done, X-Overlay-Gasp-Last-Sync-Unix, X-Overlay-Gasp-Interval-Secs, X-Overlay-Gasp-Topic-Sync-Done, X-Overlay-Truncated, X-Overlay-Cursor, X-Overlay-Omitted, X-BEEF-Source, X-BEEF-Subject-Proven, x-bsv-sats, x-bsv-server, x-bsv-channel-accept, x-bsv-channel-terms, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-balance, x-bsv-channel-error, Retry-After, X-BSV-Payment-Version, X-BSV-Payment-Satoshis-Required, X-BSV-Payment-Derivation-Prefix, X-BSV-Payment-Satoshis-Paid, X-BSV-Auth-Version, X-BSV-Auth-Message-Type, X-BSV-Auth-Identity-Key, X-BSV-Auth-Nonce, X-BSV-Auth-Your-Nonce, X-BSV-Auth-Signature, X-BSV-Auth-Request-ID, X-BSV-Auth-Requested-Certificates"
       ],
       "Content-Type": [
         "application/json"
@@ -216,7 +216,7 @@
         "*"
       ],
       "Access-Control-Expose-Headers": [
-        "X-Overlay-Gasp-Enabled, X-Overlay-Gasp-Initial-Sync-Done, X-Overlay-Gasp-Last-Sync-Unix, X-Overlay-Gasp-Interval-Secs, X-Overlay-Truncated, X-Overlay-Cursor, X-Overlay-Omitted, X-BEEF-Source, X-BEEF-Subject-Proven, x-bsv-sats, x-bsv-server, x-bsv-channel-accept, x-bsv-channel-terms, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-balance, x-bsv-channel-error, Retry-After, X-BSV-Payment-Version, X-BSV-Payment-Satoshis-Required, X-BSV-Payment-Derivation-Prefix, X-BSV-Payment-Satoshis-Paid, X-BSV-Auth-Version, X-BSV-Auth-Message-Type, X-BSV-Auth-Identity-Key, X-BSV-Auth-Nonce, X-BSV-Auth-Your-Nonce, X-BSV-Auth-Signature, X-BSV-Auth-Request-ID, X-BSV-Auth-Requested-Certificates"
+        "X-Overlay-Gasp-Enabled, X-Overlay-Gasp-Initial-Sync-Done, X-Overlay-Gasp-Last-Sync-Unix, X-Overlay-Gasp-Interval-Secs, X-Overlay-Gasp-Topic-Sync-Done, X-Overlay-Truncated, X-Overlay-Cursor, X-Overlay-Omitted, X-BEEF-Source, X-BEEF-Subject-Proven, x-bsv-sats, x-bsv-server, x-bsv-channel-accept, x-bsv-channel-terms, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-balance, x-bsv-channel-error, Retry-After, X-BSV-Payment-Version, X-BSV-Payment-Satoshis-Required, X-BSV-Payment-Derivation-Prefix, X-BSV-Payment-Satoshis-Paid, X-BSV-Auth-Version, X-BSV-Auth-Message-Type, X-BSV-Auth-Identity-Key, X-BSV-Auth-Nonce, X-BSV-Auth-Your-Nonce, X-BSV-Auth-Signature, X-BSV-Auth-Request-ID, X-BSV-Auth-Requested-Certificates"
       ],
       "Cache-Control": [
         "private, no-store"
@@ -306,7 +306,7 @@
         "*"
       ],
       "Access-Control-Expose-Headers": [
-        "X-Overlay-Gasp-Enabled, X-Overlay-Gasp-Initial-Sync-Done, X-Overlay-Gasp-Last-Sync-Unix, X-Overlay-Gasp-Interval-Secs, X-Overlay-Truncated, X-Overlay-Cursor, X-Overlay-Omitted, X-BEEF-Source, X-BEEF-Subject-Proven, x-bsv-sats, x-bsv-server, x-bsv-channel-accept, x-bsv-channel-terms, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-balance, x-bsv-channel-error, Retry-After, X-BSV-Payment-Version, X-BSV-Payment-Satoshis-Required, X-BSV-Payment-Derivation-Prefix, X-BSV-Payment-Satoshis-Paid, X-BSV-Auth-Version, X-BSV-Auth-Message-Type, X-BSV-Auth-Identity-Key, X-BSV-Auth-Nonce, X-BSV-Auth-Your-Nonce, X-BSV-Auth-Signature, X-BSV-Auth-Request-ID, X-BSV-Auth-Requested-Certificates"
+        "X-Overlay-Gasp-Enabled, X-Overlay-Gasp-Initial-Sync-Done, X-Overlay-Gasp-Last-Sync-Unix, X-Overlay-Gasp-Interval-Secs, X-Overlay-Gasp-Topic-Sync-Done, X-Overlay-Truncated, X-Overlay-Cursor, X-Overlay-Omitted, X-BEEF-Source, X-BEEF-Subject-Proven, x-bsv-sats, x-bsv-server, x-bsv-channel-accept, x-bsv-channel-terms, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-balance, x-bsv-channel-error, Retry-After, X-BSV-Payment-Version, X-BSV-Payment-Satoshis-Required, X-BSV-Payment-Derivation-Prefix, X-BSV-Payment-Satoshis-Paid, X-BSV-Auth-Version, X-BSV-Auth-Message-Type, X-BSV-Auth-Identity-Key, X-BSV-Auth-Nonce, X-BSV-Auth-Your-Nonce, X-BSV-Auth-Signature, X-BSV-Auth-Request-ID, X-BSV-Auth-Requested-Certificates"
       ],
       "Cache-Control": [
         "private, no-store"
@@ -359,7 +359,7 @@
         "*"
       ],
       "Access-Control-Expose-Headers": [
-        "X-Overlay-Gasp-Enabled, X-Overlay-Gasp-Initial-Sync-Done, X-Overlay-Gasp-Last-Sync-Unix, X-Overlay-Gasp-Interval-Secs, X-Overlay-Truncated, X-Overlay-Cursor, X-Overlay-Omitted, X-BEEF-Source, X-BEEF-Subject-Proven, x-bsv-sats, x-bsv-server, x-bsv-channel-accept, x-bsv-channel-terms, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-balance, x-bsv-channel-error, Retry-After, X-BSV-Payment-Version, X-BSV-Payment-Satoshis-Required, X-BSV-Payment-Derivation-Prefix, X-BSV-Payment-Satoshis-Paid, X-BSV-Auth-Version, X-BSV-Auth-Message-Type, X-BSV-Auth-Identity-Key, X-BSV-Auth-Nonce, X-BSV-Auth-Your-Nonce, X-BSV-Auth-Signature, X-BSV-Auth-Request-ID, X-BSV-Auth-Requested-Certificates"
+        "X-Overlay-Gasp-Enabled, X-Overlay-Gasp-Initial-Sync-Done, X-Overlay-Gasp-Last-Sync-Unix, X-Overlay-Gasp-Interval-Secs, X-Overlay-Gasp-Topic-Sync-Done, X-Overlay-Truncated, X-Overlay-Cursor, X-Overlay-Omitted, X-BEEF-Source, X-BEEF-Subject-Proven, x-bsv-sats, x-bsv-server, x-bsv-channel-accept, x-bsv-channel-terms, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-balance, x-bsv-channel-error, Retry-After, X-BSV-Payment-Version, X-BSV-Payment-Satoshis-Required, X-BSV-Payment-Derivation-Prefix, X-BSV-Payment-Satoshis-Paid, X-BSV-Auth-Version, X-BSV-Auth-Message-Type, X-BSV-Auth-Identity-Key, X-BSV-Auth-Nonce, X-BSV-Auth-Your-Nonce, X-BSV-Auth-Signature, X-BSV-Auth-Request-ID, X-BSV-Auth-Requested-Certificates"
       ],
       "Content-Type": [
         "application/json"
@@ -381,7 +381,7 @@
         "*"
       ],
       "Access-Control-Expose-Headers": [
-        "X-Overlay-Gasp-Enabled, X-Overlay-Gasp-Initial-Sync-Done, X-Overlay-Gasp-Last-Sync-Unix, X-Overlay-Gasp-Interval-Secs, X-Overlay-Truncated, X-Overlay-Cursor, X-Overlay-Omitted, X-BEEF-Source, X-BEEF-Subject-Proven, x-bsv-sats, x-bsv-server, x-bsv-channel-accept, x-bsv-channel-terms, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-balance, x-bsv-channel-error, Retry-After, X-BSV-Payment-Version, X-BSV-Payment-Satoshis-Required, X-BSV-Payment-Derivation-Prefix, X-BSV-Payment-Satoshis-Paid, X-BSV-Auth-Version, X-BSV-Auth-Message-Type, X-BSV-Auth-Identity-Key, X-BSV-Auth-Nonce, X-BSV-Auth-Your-Nonce, X-BSV-Auth-Signature, X-BSV-Auth-Request-ID, X-BSV-Auth-Requested-Certificates"
+        "X-Overlay-Gasp-Enabled, X-Overlay-Gasp-Initial-Sync-Done, X-Overlay-Gasp-Last-Sync-Unix, X-Overlay-Gasp-Interval-Secs, X-Overlay-Gasp-Topic-Sync-Done, X-Overlay-Truncated, X-Overlay-Cursor, X-Overlay-Omitted, X-BEEF-Source, X-BEEF-Subject-Proven, x-bsv-sats, x-bsv-server, x-bsv-channel-accept, x-bsv-channel-terms, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-balance, x-bsv-channel-error, Retry-After, X-BSV-Payment-Version, X-BSV-Payment-Satoshis-Required, X-BSV-Payment-Derivation-Prefix, X-BSV-Payment-Satoshis-Paid, X-BSV-Auth-Version, X-BSV-Auth-Message-Type, X-BSV-Auth-Identity-Key, X-BSV-Auth-Nonce, X-BSV-Auth-Your-Nonce, X-BSV-Auth-Signature, X-BSV-Auth-Request-ID, X-BSV-Auth-Requested-Certificates"
       ],
       "Content-Type": [
         "application/json"
@@ -403,7 +403,7 @@
         "*"
       ],
       "Access-Control-Expose-Headers": [
-        "X-Overlay-Gasp-Enabled, X-Overlay-Gasp-Initial-Sync-Done, X-Overlay-Gasp-Last-Sync-Unix, X-Overlay-Gasp-Interval-Secs, X-Overlay-Truncated, X-Overlay-Cursor, X-Overlay-Omitted, X-BEEF-Source, X-BEEF-Subject-Proven, x-bsv-sats, x-bsv-server, x-bsv-channel-accept, x-bsv-channel-terms, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-balance, x-bsv-channel-error, Retry-After, X-BSV-Payment-Version, X-BSV-Payment-Satoshis-Required, X-BSV-Payment-Derivation-Prefix, X-BSV-Payment-Satoshis-Paid, X-BSV-Auth-Version, X-BSV-Auth-Message-Type, X-BSV-Auth-Identity-Key, X-BSV-Auth-Nonce, X-BSV-Auth-Your-Nonce, X-BSV-Auth-Signature, X-BSV-Auth-Request-ID, X-BSV-Auth-Requested-Certificates"
+        "X-Overlay-Gasp-Enabled, X-Overlay-Gasp-Initial-Sync-Done, X-Overlay-Gasp-Last-Sync-Unix, X-Overlay-Gasp-Interval-Secs, X-Overlay-Gasp-Topic-Sync-Done, X-Overlay-Truncated, X-Overlay-Cursor, X-Overlay-Omitted, X-BEEF-Source, X-BEEF-Subject-Proven, x-bsv-sats, x-bsv-server, x-bsv-channel-accept, x-bsv-channel-terms, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-balance, x-bsv-channel-error, Retry-After, X-BSV-Payment-Version, X-BSV-Payment-Satoshis-Required, X-BSV-Payment-Derivation-Prefix, X-BSV-Payment-Satoshis-Paid, X-BSV-Auth-Version, X-BSV-Auth-Message-Type, X-BSV-Auth-Identity-Key, X-BSV-Auth-Nonce, X-BSV-Auth-Your-Nonce, X-BSV-Auth-Signature, X-BSV-Auth-Request-ID, X-BSV-Auth-Requested-Certificates"
       ]
     },
     "Bytes": ""
@@ -446,7 +446,7 @@
         "*"
       ],
       "Access-Control-Expose-Headers": [
-        "X-Overlay-Gasp-Enabled, X-Overlay-Gasp-Initial-Sync-Done, X-Overlay-Gasp-Last-Sync-Unix, X-Overlay-Gasp-Interval-Secs, X-Overlay-Truncated, X-Overlay-Cursor, X-Overlay-Omitted, X-BEEF-Source, X-BEEF-Subject-Proven, x-bsv-sats, x-bsv-server, x-bsv-channel-accept, x-bsv-channel-terms, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-balance, x-bsv-channel-error, Retry-After, X-BSV-Payment-Version, X-BSV-Payment-Satoshis-Required, X-BSV-Payment-Derivation-Prefix, X-BSV-Payment-Satoshis-Paid, X-BSV-Auth-Version, X-BSV-Auth-Message-Type, X-BSV-Auth-Identity-Key, X-BSV-Auth-Nonce, X-BSV-Auth-Your-Nonce, X-BSV-Auth-Signature, X-BSV-Auth-Request-ID, X-BSV-Auth-Requested-Certificates"
+        "X-Overlay-Gasp-Enabled, X-Overlay-Gasp-Initial-Sync-Done, X-Overlay-Gasp-Last-Sync-Unix, X-Overlay-Gasp-Interval-Secs, X-Overlay-Gasp-Topic-Sync-Done, X-Overlay-Truncated, X-Overlay-Cursor, X-Overlay-Omitted, X-BEEF-Source, X-BEEF-Subject-Proven, x-bsv-sats, x-bsv-server, x-bsv-channel-accept, x-bsv-channel-terms, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-balance, x-bsv-channel-error, Retry-After, X-BSV-Payment-Version, X-BSV-Payment-Satoshis-Required, X-BSV-Payment-Derivation-Prefix, X-BSV-Payment-Satoshis-Paid, X-BSV-Auth-Version, X-BSV-Auth-Message-Type, X-BSV-Auth-Identity-Key, X-BSV-Auth-Nonce, X-BSV-Auth-Your-Nonce, X-BSV-Auth-Signature, X-BSV-Auth-Request-ID, X-BSV-Auth-Requested-Certificates"
       ],
       "Content-Type": [
         "application/json"
@@ -468,7 +468,7 @@
         "*"
       ],
       "Access-Control-Expose-Headers": [
-        "X-Overlay-Gasp-Enabled, X-Overlay-Gasp-Initial-Sync-Done, X-Overlay-Gasp-Last-Sync-Unix, X-Overlay-Gasp-Interval-Secs, X-Overlay-Truncated, X-Overlay-Cursor, X-Overlay-Omitted, X-BEEF-Source, X-BEEF-Subject-Proven, x-bsv-sats, x-bsv-server, x-bsv-channel-accept, x-bsv-channel-terms, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-balance, x-bsv-channel-error, Retry-After, X-BSV-Payment-Version, X-BSV-Payment-Satoshis-Required, X-BSV-Payment-Derivation-Prefix, X-BSV-Payment-Satoshis-Paid, X-BSV-Auth-Version, X-BSV-Auth-Message-Type, X-BSV-Auth-Identity-Key, X-BSV-Auth-Nonce, X-BSV-Auth-Your-Nonce, X-BSV-Auth-Signature, X-BSV-Auth-Request-ID, X-BSV-Auth-Requested-Certificates"
+        "X-Overlay-Gasp-Enabled, X-Overlay-Gasp-Initial-Sync-Done, X-Overlay-Gasp-Last-Sync-Unix, X-Overlay-Gasp-Interval-Secs, X-Overlay-Gasp-Topic-Sync-Done, X-Overlay-Truncated, X-Overlay-Cursor, X-Overlay-Omitted, X-BEEF-Source, X-BEEF-Subject-Proven, x-bsv-sats, x-bsv-server, x-bsv-channel-accept, x-bsv-channel-terms, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-balance, x-bsv-channel-error, Retry-After, X-BSV-Payment-Version, X-BSV-Payment-Satoshis-Required, X-BSV-Payment-Derivation-Prefix, X-BSV-Payment-Satoshis-Paid, X-BSV-Auth-Version, X-BSV-Auth-Message-Type, X-BSV-Auth-Identity-Key, X-BSV-Auth-Nonce, X-BSV-Auth-Your-Nonce, X-BSV-Auth-Signature, X-BSV-Auth-Request-ID, X-BSV-Auth-Requested-Certificates"
       ],
       "Content-Type": [
         "application/json"
@@ -490,7 +490,7 @@
         "*"
       ],
       "Access-Control-Expose-Headers": [
-        "X-Overlay-Gasp-Enabled, X-Overlay-Gasp-Initial-Sync-Done, X-Overlay-Gasp-Last-Sync-Unix, X-Overlay-Gasp-Interval-Secs, X-Overlay-Truncated, X-Overlay-Cursor, X-Overlay-Omitted, X-BEEF-Source, X-BEEF-Subject-Proven, x-bsv-sats, x-bsv-server, x-bsv-channel-accept, x-bsv-channel-terms, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-balance, x-bsv-channel-error, Retry-After, X-BSV-Payment-Version, X-BSV-Payment-Satoshis-Required, X-BSV-Payment-Derivation-Prefix, X-BSV-Payment-Satoshis-Paid, X-BSV-Auth-Version, X-BSV-Auth-Message-Type, X-BSV-Auth-Identity-Key, X-BSV-Auth-Nonce, X-BSV-Auth-Your-Nonce, X-BSV-Auth-Signature, X-BSV-Auth-Request-ID, X-BSV-Auth-Requested-Certificates"
+        "X-Overlay-Gasp-Enabled, X-Overlay-Gasp-Initial-Sync-Done, X-Overlay-Gasp-Last-Sync-Unix, X-Overlay-Gasp-Interval-Secs, X-Overlay-Gasp-Topic-Sync-Done, X-Overlay-Truncated, X-Overlay-Cursor, X-Overlay-Omitted, X-BEEF-Source, X-BEEF-Subject-Proven, x-bsv-sats, x-bsv-server, x-bsv-channel-accept, x-bsv-channel-terms, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-balance, x-bsv-channel-error, Retry-After, X-BSV-Payment-Version, X-BSV-Payment-Satoshis-Required, X-BSV-Payment-Derivation-Prefix, X-BSV-Payment-Satoshis-Paid, X-BSV-Auth-Version, X-BSV-Auth-Message-Type, X-BSV-Auth-Identity-Key, X-BSV-Auth-Nonce, X-BSV-Auth-Your-Nonce, X-BSV-Auth-Signature, X-BSV-Auth-Request-ID, X-BSV-Auth-Requested-Certificates"
       ],
       "Content-Type": [
         "application/json"
@@ -518,7 +518,7 @@
         "*"
       ],
       "Access-Control-Expose-Headers": [
-        "X-Overlay-Gasp-Enabled, X-Overlay-Gasp-Initial-Sync-Done, X-Overlay-Gasp-Last-Sync-Unix, X-Overlay-Gasp-Interval-Secs, X-Overlay-Truncated, X-Overlay-Cursor, X-Overlay-Omitted, X-BEEF-Source, X-BEEF-Subject-Proven, x-bsv-sats, x-bsv-server, x-bsv-channel-accept, x-bsv-channel-terms, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-balance, x-bsv-channel-error, Retry-After, X-BSV-Payment-Version, X-BSV-Payment-Satoshis-Required, X-BSV-Payment-Derivation-Prefix, X-BSV-Payment-Satoshis-Paid, X-BSV-Auth-Version, X-BSV-Auth-Message-Type, X-BSV-Auth-Identity-Key, X-BSV-Auth-Nonce, X-BSV-Auth-Your-Nonce, X-BSV-Auth-Signature, X-BSV-Auth-Request-ID, X-BSV-Auth-Requested-Certificates"
+        "X-Overlay-Gasp-Enabled, X-Overlay-Gasp-Initial-Sync-Done, X-Overlay-Gasp-Last-Sync-Unix, X-Overlay-Gasp-Interval-Secs, X-Overlay-Gasp-Topic-Sync-Done, X-Overlay-Truncated, X-Overlay-Cursor, X-Overlay-Omitted, X-BEEF-Source, X-BEEF-Subject-Proven, x-bsv-sats, x-bsv-server, x-bsv-channel-accept, x-bsv-channel-terms, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-balance, x-bsv-channel-error, Retry-After, X-BSV-Payment-Version, X-BSV-Payment-Satoshis-Required, X-BSV-Payment-Derivation-Prefix, X-BSV-Payment-Satoshis-Paid, X-BSV-Auth-Version, X-BSV-Auth-Message-Type, X-BSV-Auth-Identity-Key, X-BSV-Auth-Nonce, X-BSV-Auth-Your-Nonce, X-BSV-Auth-Signature, X-BSV-Auth-Request-ID, X-BSV-Auth-Requested-Certificates"
       ],
       "Content-Type": [
         "application/json"
@@ -540,7 +540,7 @@
         "*"
       ],
       "Access-Control-Expose-Headers": [
-        "X-Overlay-Gasp-Enabled, X-Overlay-Gasp-Initial-Sync-Done, X-Overlay-Gasp-Last-Sync-Unix, X-Overlay-Gasp-Interval-Secs, X-Overlay-Truncated, X-Overlay-Cursor, X-Overlay-Omitted, X-BEEF-Source, X-BEEF-Subject-Proven, x-bsv-sats, x-bsv-server, x-bsv-channel-accept, x-bsv-channel-terms, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-balance, x-bsv-channel-error, Retry-After, X-BSV-Payment-Version, X-BSV-Payment-Satoshis-Required, X-BSV-Payment-Derivation-Prefix, X-BSV-Payment-Satoshis-Paid, X-BSV-Auth-Version, X-BSV-Auth-Message-Type, X-BSV-Auth-Identity-Key, X-BSV-Auth-Nonce, X-BSV-Auth-Your-Nonce, X-BSV-Auth-Signature, X-BSV-Auth-Request-ID, X-BSV-Auth-Requested-Certificates"
+        "X-Overlay-Gasp-Enabled, X-Overlay-Gasp-Initial-Sync-Done, X-Overlay-Gasp-Last-Sync-Unix, X-Overlay-Gasp-Interval-Secs, X-Overlay-Gasp-Topic-Sync-Done, X-Overlay-Truncated, X-Overlay-Cursor, X-Overlay-Omitted, X-BEEF-Source, X-BEEF-Subject-Proven, x-bsv-sats, x-bsv-server, x-bsv-channel-accept, x-bsv-channel-terms, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-balance, x-bsv-channel-error, Retry-After, X-BSV-Payment-Version, X-BSV-Payment-Satoshis-Required, X-BSV-Payment-Derivation-Prefix, X-BSV-Payment-Satoshis-Paid, X-BSV-Auth-Version, X-BSV-Auth-Message-Type, X-BSV-Auth-Identity-Key, X-BSV-Auth-Nonce, X-BSV-Auth-Your-Nonce, X-BSV-Auth-Signature, X-BSV-Auth-Request-ID, X-BSV-Auth-Requested-Certificates"
       ],
       "Content-Type": [
         "application/json"

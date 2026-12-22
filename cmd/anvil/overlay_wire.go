@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"maps"
 	"os"
 	"path/filepath"
 	"time"
@@ -22,6 +23,8 @@ import (
 	"github.com/BSVanon/Anvil/internal/overlay/v3engine"
 	"github.com/BSVanon/Anvil/internal/txrelay"
 	anvilversion "github.com/BSVanon/Anvil/internal/version"
+	"github.com/bsv-blockchain/go-overlay-discovery-services/pkg/ship"
+	"github.com/bsv-blockchain/go-overlay-discovery-services/pkg/slap"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 	"github.com/bsv-blockchain/go-sdk/transaction"
@@ -209,11 +212,17 @@ func (rt *nodeRuntime) wireOverlay() {
 				return service.CompatibilityMetadata(outpoint)
 			}
 		}
+		readinessTopics := maps.Clone(serviceTopics)
+		readinessTopics[ship.Service] = []string{ship.Topic}
+		readinessTopics[slap.Service] = []string{slap.Topic}
+		topicSync := &gaspstatus.LookupReadiness{Tracker: gaspTracker, ServiceTopics: readinessTopics}
+		v3Handlers.TopicSync = topicSync
 		legacyShim = &legacyshim.Shim{
 			Engine:        v3Eng,
 			Parsers:       parsers,
 			Metadata:      metadata,
 			ServiceTopics: serviceTopics,
+			TopicSync:     topicSync,
 			// /overlay/query readiness headers: report how current+complete this
 			// node's federation-synced view is, so callers can tell "ready +
 			// genuinely absent" from "not yet synced". gaspTracker is flipped to

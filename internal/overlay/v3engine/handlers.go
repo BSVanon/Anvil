@@ -46,14 +46,9 @@ type Handlers struct {
 	// Zero or less uses DefaultSubmitTimeout (see submit_deadline.go).
 	SubmitTimeout time.Duration
 
-	// SyncStatus, if set, supplies this node's GASP federation-sync state,
-	// which POST /lookup stamps as X-Overlay-Gasp-* response headers. It lets
-	// a caller judge how settled and complete this node's view is when
-	// weighing an answer — an empty result from a not-yet-synced node is not
-	// the same as one from a fully-synced node. Anvil reports the state; what
-	// a caller does with it is the caller's policy. Nil disables the headers.
-	// The legacy /overlay/query path carries the identical headers.
+	// SyncStatus supplies the node-wide GASP headers on POST /lookup.
 	SyncStatus func() gaspstatus.Snapshot
+	TopicSync  *gaspstatus.LookupReadiness
 }
 
 // NewHandlers wraps an engine with default settings.
@@ -220,6 +215,7 @@ func (h *Handlers) Lookup(w http.ResponseWriter, r *http.Request) {
 		writePublicError(w, http.StatusBadRequest, "invalid cursor", err)
 		return
 	}
+	topicSync := h.TopicSync.HeaderValue(raw.Service)
 	result, err := boundedLookupForWire(r.WithContext(t.LookupContext(r.Context())), h.Engine, &lookup.LookupQuestion{
 		Service: raw.Service,
 		Query:   raw.Query,
@@ -238,6 +234,9 @@ func (h *Handlers) Lookup(w http.ResponseWriter, r *http.Request) {
 			writePublicError(w, http.StatusInternalServerError, "aggregate failed", err)
 			return
 		}
+	}
+	if topicSync != "" {
+		w.Header().Set(gaspstatus.TopicSyncDoneHeader, topicSync)
 	}
 	lookupguard.WriteHeaders(w, result)
 	answer := result.Answer

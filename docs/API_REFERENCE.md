@@ -1051,6 +1051,20 @@ identity key before storing.
 | `/overlay/register` | POST | Bearer | Register a SHIP token |
 | `/overlay/deregister` | POST | Bearer | Remove a SHIP peer |
 
+### Lookup readiness
+
+`POST /lookup` and `POST /overlay/query` include the Anvil response header
+`X-Overlay-Gasp-Topic-Sync-Done` when the answering lookup service has a known
+topic binding. The header is `true` once every bound topic has completed a GASP
+sync with each of its peers in a run since this process started. A run that
+covers a topic with no peers counts as a successful sync for that topic.
+
+For a known binding, the header starts at `false` after a restart. Readiness
+is sampled before the lookup reads the local index. A later failed run leaves
+previously completed topics ready. Browsers can read the header through CORS.
+The existing `X-Overlay-Gasp-Initial-Sync-Done` header still reports node-wide
+readiness, so it can be `false` while a lookup's topic readiness is `true`.
+
 ### Lookup pages
 
 `POST /lookup` and `POST /overlay/query` return up to 10,000 outputs and no
@@ -2668,6 +2682,7 @@ These response headers are part of the public API contract:
 | `X-Origin`, `X-Outpoint`, `X-Ord-Seq` | Origin, served location, and sequence position for versioned content. |
 | `X-Overlay-Cursor`, `X-Overlay-Truncated`, `X-Overlay-Omitted` | Overlay lookup pagination and bounded-result metadata. |
 | `X-Overlay-Gasp-Enabled`, `X-Overlay-Gasp-Initial-Sync-Done`, `X-Overlay-Gasp-Interval-Secs`, `X-Overlay-Gasp-Last-Sync-Unix` | Overlay federation readiness and last-sync state. |
+| `X-Overlay-Gasp-Topic-Sync-Done` | Since-boot GASP readiness for all topics bound to the answering lookup service. |
 | `X-BEEF-Source`, `X-BEEF-Subject-Proven` | Source and proof state of a returned BEEF. |
 | `X-Block-Height`, `X-Start-Height`, `X-Header-Count` | Height and range metadata on binary header responses. |
 | `x-bsv-sats`, `x-bsv-server`, `X402-Receipt` | Payment offer and receipt metadata. |

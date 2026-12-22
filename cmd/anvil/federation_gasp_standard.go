@@ -89,6 +89,7 @@ func syncStandardTopic(ctx context.Context, eng *engine.Engine, client util.HTTP
 		peers = discovered
 	}
 	logger.Info("GASP sync topic", "topic", topic, "peers", len(peers))
+	completed := 0
 	for _, peer := range peers {
 		if gaspAdmissionPaused(eng, topic) {
 			stats.note(true, nil)
@@ -106,6 +107,12 @@ func syncStandardTopic(ctx context.Context, eng *engine.Engine, client util.HTTP
 			return cursor > lastInteraction, err
 		})
 		stats.note(skipped, pullErr)
+		if !skipped && pullErr == nil {
+			completed++
+		}
+	}
+	if completed == len(peers) {
+		tracker.RecordTopicSuccess(topic)
 	}
 	return nil, false
 }

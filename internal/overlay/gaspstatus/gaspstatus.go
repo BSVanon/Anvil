@@ -38,6 +38,7 @@ type Snapshot struct {
 type Tracker struct {
 	mu               sync.RWMutex
 	snap             Snapshot
+	topicsDone       map[string]struct{}
 	now              func() time.Time
 	refusals         map[string]string
 	oversize         map[string]string
@@ -60,7 +61,7 @@ func New(intervalSecs int) *Tracker {
 
 func newWithClock(intervalSecs int, now func() time.Time) *Tracker {
 	return &Tracker{
-		snap: Snapshot{IntervalSecs: intervalSecs}, now: now,
+		snap: Snapshot{IntervalSecs: intervalSecs}, now: now, topicsDone: make(map[string]struct{}),
 		refusals: make(map[string]string), oversize: make(map[string]string),
 		unavailable: make(map[string]string),
 	}

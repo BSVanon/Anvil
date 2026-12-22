@@ -7,6 +7,7 @@ import (
 	"net/http"
 
 	"github.com/BSVanon/Anvil/internal/counters"
+	"github.com/BSVanon/Anvil/internal/overlay/gaspstatus"
 	"github.com/BSVanon/Anvil/internal/overlay/lookupguard"
 	"github.com/BSVanon/Anvil/internal/overlay/overlayctx"
 	"github.com/BSVanon/Anvil/internal/overlay/routeguard"
@@ -41,6 +42,7 @@ func (s *Shim) Query(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	topicSync := s.TopicSync.HeaderValue(q.Service)
 	question := &lookup.LookupQuestion{Service: q.Service, Query: q.Query}
 	result, err := s.lookup(r.WithContext(t.LookupContext(r.Context())), question, cursor)
 	if err != nil {
@@ -81,6 +83,9 @@ func (s *Shim) Query(w http.ResponseWriter, r *http.Request) {
 		logLegacyErrorDetail(http.StatusInternalServerError, "legacy overlay answer encoding failed", err)
 		writeLegacyError(w, http.StatusInternalServerError, "lookup failed")
 		return
+	}
+	if topicSync != "" {
+		w.Header().Set(gaspstatus.TopicSyncDoneHeader, topicSync)
 	}
 	lookupguard.WriteHeaders(w, result)
 	t.Close()

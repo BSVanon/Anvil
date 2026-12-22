@@ -20,6 +20,7 @@ import (
 	"context"
 	"encoding/json"
 
+	"github.com/BSVanon/Anvil/internal/overlay/gaspstatus"
 	"github.com/BSVanon/Anvil/internal/overlay/routeguard"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
 	"github.com/bsv-blockchain/go-sdk/overlay"
@@ -84,6 +85,7 @@ type Shim struct {
 	// tell "ready + absent" from "not ready yet" atomically with the answer.
 	// Nil ⇒ no headers emitted (unchanged legacy behaviour).
 	SyncStatus func() OverlaySyncStatus
+	TopicSync  *gaspstatus.LookupReadiness
 }
 
 // OverlaySyncStatus is a snapshot of this node's federation-sync state, surfaced
