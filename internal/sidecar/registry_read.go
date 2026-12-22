@@ -13,7 +13,7 @@ func readEntries(path string) ([]Entry, fileStamp, error) {
 	if err != nil {
 		return nil, stamp, errRegistry
 	}
-	entries, err := validateRegistryEntries(stored)
+	entries, err := validateRegistryEntries(stored, nil)
 	return entries, stamp, err
 }
 
@@ -25,7 +25,7 @@ func NormalizeRegistry(data []byte, catalog BindingCatalog) ([]byte, error) {
 	if len(data) > MaxInputBytes || !utf8.Valid(data) || json.Unmarshal(data, &stored) != nil {
 		return nil, errRegistry
 	}
-	entries, err := validateRegistryEntries(stored)
+	entries, err := validateRegistryEntries(stored, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -84,7 +84,7 @@ func MatchInstalledRegistry(path string, normalized []byte) (bool, error) {
 	return true, nil
 }
 
-func validateRegistryEntries(stored []json.RawMessage) ([]Entry, error) {
+func validateRegistryEntries(stored []json.RawMessage, droppedHeaders map[string][]string) ([]Entry, error) {
 	if stored == nil || len(stored) > maxEntries {
 		return nil, errRegistry
 	}
@@ -94,6 +94,16 @@ func validateRegistryEntries(stored []json.RawMessage) ([]Entry, error) {
 		var item registryEntry
 		if err := json.Unmarshal(raw, &item); err != nil {
 			return nil, registryEntryError(err)
+		}
+		if droppedHeaders != nil {
+			decoded := Entry(item.entryJSON)
+			if err := decoded.validateHeaderLists(true); err != nil {
+				return nil, err
+			}
+			if dropped := decoded.dropProhibitedHeaders(); len(dropped) != 0 {
+				droppedHeaders[decoded.Name] = dropped
+				item.entryJSON = entryJSON(decoded)
+			}
 		}
 		entry := item.entry()
 		err := entry.validate()
@@ -111,7 +121,7 @@ func validateRegistryEntries(stored []json.RawMessage) ([]Entry, error) {
 
 func registryEntryError(err error) error {
 	var bindingErr *BindingError
-	if errors.As(err, &bindingErr) || errors.Is(err, ErrInvalidHeaders) {
+	if errors.As(err, &bindingErr) || errors.Is(err, ErrInvalidHeaders) || errors.Is(err, ErrInvalidStream) {
 		return err
 	}
 	return errRegistry

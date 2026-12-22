@@ -87,6 +87,12 @@ credentials then reflect the archive date.
 | `description` | string | `""` | Up to 140 printable Unicode characters. May be published in discovery. |
 | `request_headers` | array of strings | Empty | Additional client headers to send to the worker. |
 | `response_headers` | array of strings | Empty | Additional worker headers to return to the client. |
+| `stream` | string | `"none"` | `"none"` or `"response"`. |
+| `websocket` | boolean | `false` | Enable HTTP/1.1 WebSocket upgrades for an unpriced entry with `auth: "none"`. |
+| `websocket_origins` | array of strings | `[]` | Up to 16 additional HTTP or HTTPS origins for WebSocket handshakes, each up to 512 bytes. Use scheme and host with an optional port. |
+| `max_stream_secs` | integer | `300` | Maximum stream lifetime in seconds. 1–3600, or 0 for the default. |
+| `stream_idle_secs` | integer | Up to `30` | Maximum seconds between stream activity. 1 through the effective `max_stream_secs`, or 0 for the smaller of 30 and the stream lifetime. |
+| `max_streams` | integer | `8` | Concurrent stream slots per entry. 1–64, or 0 for the default. |
 | `events` | array of strings | Empty | Unique family names from the event feed below. |
 | `scopes` | array of strings | Empty | Unique grants from the scopes table below. |
 | `lookup_services` | array of strings | Empty | Locally declared and hosted `ls_…` services, each bound at most once across the registry. |
@@ -133,10 +139,9 @@ stay on the configured loopback origin. Anvil does not follow redirects.
 The node checks health immediately after loading an entry and then every 15
 seconds, with a 3-second timeout. A 2xx marks the entry healthy. It requires
 health and a free slot before quoting or settling a payment, and holds the slot
-through forwarding. Request and response bodies are buffered and bounded.
+through forwarding. By default Anvil buffers and bounds request and response bodies.
 Priced paths bound request buffering before settlement and use a forwarding
-deadline for the upstream exchange. A slow exchange can return 504. Side-car
-responses are buffered before any bytes are sent to the caller.
+deadline for the upstream exchange. A slow exchange can return 504.
 
 The client headers carried upstream are `Content-Type`, `Accept`,
 `Accept-Language`, `If-None-Match`, `If-Modified-Since` and `User-Agent`.
@@ -157,7 +162,8 @@ then carries its `Content-Range` and partial body. For redirects and created
 resources, include `"Location"` in `response_headers`. Anvil passes one
 relative `Location` without an authority when it resolves to a path under
 `/svc/<name>/`. An absolute URL must have a path under `/svc/<name>/` and match
-the scheme, host and port of `node.public_url`. An empty `node.public_url`
+the scheme, host and numeric port of `node.public_url`. Anvil compares DNS
+names in canonical ASCII and compares IP literals by address. An empty `node.public_url`
 allows only relative values.
 Anvil drops out-of-scope, malformed or repeated values while preserving the
 status and body.
@@ -165,7 +171,9 @@ status and body.
 Each list accepts up to 16 distinct HTTP field names and 1,024 total name
 bytes. Matching is case-insensitive. Anvil refuses `Authorization`, `Cookie`,
 `Set-Cookie`, `Cookie2`, `Set-Cookie2`, `X-App-Token`, `Proxy-*`, `X-BSV-*`,
-`X-Anvil-*`, `X402-Challenge`, `X402-Proof`, `X402-Receipt`, `Refresh`,
+`X-Anvil-*`, `X402-Challenge`, `X402-Proof`, `X402-Receipt`,
+`Payment-Signature`, `Payment-Required`, `Payment-Response`,
+`WWW-Authenticate`, `Authentication-Info`, `X-Accel-Redirect`, `Refresh`,
 `Access-Control-*`, `Host`, `Content-Length` and the hop-by-hop fields
 `Connection`, `Keep-Alive`, `TE`, `Trailer`, `Transfer-Encoding`, `Upgrade`
 and `HTTP2-Settings`. The `X-BSV-*` prefix covers the payment fields in
@@ -217,6 +225,52 @@ received request, reject CR or LF within a field, require the timestamp to be
 within 60 seconds of the local clock, and compare the signature in constant
 time. Verify the accepted flag and amount before performing paid work. Use the
 payment transaction ID to make paid work idempotent.
+
+## Streaming and WebSocket tunnels
+
+Set `"stream": "response"` to flush SSE events and other HTTP response chunks
+as they arrive. Anvil authenticates the caller and settles any payment before
+starting the response. BRC-31-authenticated HTTP callers receive a buffered,
+signed response because its signature covers the complete response body.
+Operator-token requests and payments without a BRC-31 response signature can
+receive live chunks. [BRC-104 §§6.4 and 6.9](https://github.com/bitcoin-sv/BRCs/blob/87bdb5898a2718025c8b52f60af7d825c65b02ae/peer-to-peer/0104.md#69-signature-preimage-calculation-for-http-response-messages).
+
+On an unpriced entry with `auth: "none"`, `"stream": "response"` also allows
+Anvil to stream the upload directly to the worker without the buffered request
+size cap. These uploads have no Anvil side-car signature because it covers the
+complete request body. Authenticated and payment requests that need a body
+signature or payment binding stay subject to `max_body_bytes`. HTTP responses
+remain subject to `max_response_bytes`.
+
+Set `"websocket": true` to allow a WebSocket upgrade on a `GET` route of an
+unpriced entry with `auth: "none"`. Anvil carries WebSocket frames in both
+directions. The side-car implements any BRC-103 authentication on the socket
+itself. [BRC-103 §5.2](https://github.com/bitcoin-sv/BRCs/blob/87bdb5898a2718025c8b52f60af7d825c65b02ae/peer-to-peer/0103.md#52-transports).
+
+A handshake with an `Origin` header must match the origin of `node.public_url`
+or a configured `websocket_origins` value. Anvil forwards the accepted header
+to the worker. Clients that omit the header may also connect.
+[RFC 6455 §10.2](https://www.rfc-editor.org/rfc/rfc6455#section-10.2).
+
+HTTP streams and WebSocket tunnels share 64 live slots per node and the configured
+`max_streams` slots per entry. Requests reserve an entry's `max_concurrent` slot
+at admission and take a stream slot when forwarding starts. If stream capacity
+fills during settlement, an accepted payment still gets one buffered attempt.
+The lifetime and idle timeouts apply in both directions. Removing or editing an
+entry closes its active streams. A payment accepted during retirement gets one
+attempt with the configuration admitted before settlement. A failure after HTTP
+headers have been sent ends the connection. A scoped node sends its neutral 404
+for upstream failures it detects before sending headers.
+
+The header allowlists and exclusions above apply in both directions,
+including to the WebSocket upgrade. Anvil passes the WebSocket fields
+needed for the handshake and any negotiated subprotocol. The tunnel uses
+WebSocket frames without extensions. HTTP credential and payment headers stay
+on the side of the connection that supplied them.
+
+When loading v3.10.1 state, Anvil drops newly prohibited names from the header
+allowlists. Doctor names the affected entries and fields. Admin writes reject
+those names.
 
 ## Authentication, pricing and discovery
 
@@ -413,11 +467,12 @@ node-wide, subject to the same budget.
 | `ERR_SIDECAR_BAD_PATH` | 400 | Forward target fails the path or signing field checks. |
 | `ERR_SIDECAR_BODY_BUSY` | 429 | Scoped body read slots or the node's scoped body buffer budget are full. |
 | `ERR_SIDECAR_BODY_TOO_LARGE` | 413 | Request exceeds the applicable forward or control body limit. |
-| `ERR_SIDECAR_BUSY` | 503 | All forward slots for the entry are in use. Free fixed-price forwards without payment include `Retry-After: 1`. |
+| `ERR_SIDECAR_BUSY` | 503 | All forward slots for the entry or all applicable stream slots are in use. Free fixed-price forwards without payment include `Retry-After: 1`. |
 | `ERR_SIDECAR_CONCURRENCY` | 429 | Four event reads for the entry are already active. |
 | `ERR_SIDECAR_CONTROL_LISTEN` | Log only | The control address is invalid or the listener could not bind. |
 | `ERR_SIDECAR_CURSOR_EXPIRED` | 410 | The cursor is outside retained journal history. |
 | `ERR_SIDECAR_FILTER_UNAVAILABLE` | 503 | The topic's admission decision failed or the admission budget could not be acquired in time. Includes `Retry-After: 3`. |
+| `ERR_SIDECAR_INVALID_STREAM` | 400 | The stream mode or limits are invalid, or the entry cannot enable WebSocket. |
 | `ERR_SIDECAR_JOURNAL` | 503 or log | The event journal is unavailable for a read. A journal fault can also be logged with this code. |
 | `ERR_SIDECAR_JOURNAL_OPENING` | 503 | The journal is opening. Includes `Retry-After: 1`. |
 | `ERR_SIDECAR_JOURNAL_RESET` | Log only | The journal was reset. |
@@ -436,6 +491,7 @@ node-wide, subject to the same budget.
 | `ERR_SIDECAR_STREAM_LIMIT` | 429 | Eight scoped streams for the entry are already open. |
 | `ERR_SIDECAR_TIMEOUT` | 504 | Request buffering or the upstream exchange timed out. |
 | `ERR_SIDECAR_UNAVAILABLE` | 502 or 503 | 502 for an unavailable secret, failed exchange, invalid quote, unexpected upstream 402 or oversized response. 503 for an unhealthy or retired entry, or unavailable BRC-31 support. |
+| `ERR_SIDECAR_WEBSOCKET` | 400 | A WebSocket upgrade is disabled or the client handshake is invalid. |
 | `ERR_SIDECAR_WRITE_REJECTED` | 503 | The write was rejected because registry storage or the persisted registry was unavailable. |
 
 ## Security and known limits

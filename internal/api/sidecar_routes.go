@@ -56,6 +56,16 @@ func (s *Server) serveSidecar(w http.ResponseWriter, r *http.Request) bool {
 	return true
 }
 
+func (s *Server) serveSidecarUpgrade(w http.ResponseWriter, r *http.Request, entry sidecar.Entry) bool {
+	if (!entry.WebSocket && entry.Stream != sidecar.StreamResponse) || !sidecar.WebSocketRequested(r) {
+		return false
+	}
+	if failure := s.sidecars.TunnelWebSocket(w, r, entry); failure != nil {
+		writeSidecarFailure(w, r, failure)
+	}
+	return true
+}
+
 // sidecarMethods is the entry's methods in a fixed order.
 func sidecarMethods(entry sidecar.Entry) []string {
 	methods := make([]string, 0, len(entry.Methods)+1)

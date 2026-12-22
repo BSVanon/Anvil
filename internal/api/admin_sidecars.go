@@ -97,6 +97,8 @@ func writeSidecarAdminError(w http.ResponseWriter, err error) {
 		writeCodedError(w, http.StatusServiceUnavailable, "ERR_SIDECAR_WRITE_REJECTED", "Sidecar registry unavailable.")
 	case errors.Is(err, sidecar.ErrInvalidHeaders):
 		writeCodedError(w, http.StatusBadRequest, sidecar.InvalidHeadersCode, "Invalid sidecar header list.")
+	case errors.Is(err, sidecar.ErrInvalidStream):
+		writeCodedError(w, http.StatusBadRequest, sidecar.InvalidStreamCode, "Invalid sidecar stream configuration.")
 	case validation:
 		writeError(w, http.StatusBadRequest, reason)
 	default:

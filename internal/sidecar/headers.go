@@ -4,11 +4,14 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 
 	"golang.org/x/net/http/httpguts"
+	"golang.org/x/net/idna"
 )
 
 var requestHeaders = []string{
@@ -31,7 +34,7 @@ const InvalidHeadersCode = "ERR_SIDECAR_INVALID_HEADERS"
 
 var ErrInvalidHeaders = errors.New(InvalidHeadersCode)
 
-func (e Entry) validateHeaderLists() error {
+func (e Entry) validateHeaderLists(legacy bool) error {
 	for _, names := range [][]string{e.RequestHeaders, e.ResponseHeaders} {
 		if len(names) > maxHeaderNames {
 			return ErrInvalidHeaders
@@ -44,7 +47,7 @@ func (e Entry) validateHeaderLists() error {
 				return ErrInvalidHeaders
 			}
 			key := strings.ToLower(name)
-			if seen[key] || neverForwardHeader(key) {
+			if seen[key] || (neverForwardHeader(key) && !(legacy && newlyProhibitedHeader(key))) {
 				return ErrInvalidHeaders
 			}
 			seen[key] = true
@@ -62,8 +65,35 @@ func neverForwardHeader(key string) bool {
 	}
 	// BRC-105 §5.2 and §6.5 use x-bsv-* fields. Anvil's own credentials,
 	// receipts, and CORS policy are also generated or consumed at the node.
-	return strings.HasPrefix(key, "proxy-") || strings.HasPrefix(key, "x-bsv-") ||
+	return newlyProhibitedHeader(key) || strings.HasPrefix(key, "proxy-") || strings.HasPrefix(key, "x-bsv-") ||
 		strings.HasPrefix(key, "x-anvil-") || strings.HasPrefix(key, "access-control-")
+}
+
+// These names were allowed in v3.10.1 state. All writes use the current rules.
+func newlyProhibitedHeader(key string) bool {
+	switch key {
+	case "payment-signature", "payment-required", "payment-response", "www-authenticate",
+		"authentication-info", "x-accel-redirect":
+		return true
+	}
+	return false
+}
+
+func (e *Entry) dropProhibitedHeaders() []string {
+	var dropped []string
+	drop := func(name string) bool {
+		if !newlyProhibitedHeader(strings.ToLower(name)) {
+			return false
+		}
+		canonical := http.CanonicalHeaderKey(name)
+		if !slices.Contains(dropped, canonical) {
+			dropped = append(dropped, canonical)
+		}
+		return true
+	}
+	e.RequestHeaders = slices.DeleteFunc(e.RequestHeaders, drop)
+	e.ResponseHeaders = slices.DeleteFunc(e.ResponseHeaders, drop)
+	return dropped
 }
 
 // ForwardRequestHeaders returns the client headers visible upstream before the
@@ -163,7 +193,7 @@ func validLocation(req *http.Request, name, value string) bool {
 		origin, err := url.Parse(publicURL)
 		if err != nil || origin.Hostname() == "" || origin.User != nil ||
 			(origin.Scheme != "http" && origin.Scheme != "https") || ref.Scheme != origin.Scheme ||
-			!strings.EqualFold(ref.Hostname(), origin.Hostname()) || originPort(ref) != originPort(origin) {
+			!sameOriginAuthority(ref, origin) {
 			return false
 		}
 	}
@@ -172,12 +202,35 @@ func validLocation(req *http.Request, name, value string) bool {
 	return strings.HasPrefix(path, "/svc/"+name+"/") && safePath(path)
 }
 
-func originPort(u *url.URL) string {
+func sameOriginAuthority(a, b *url.URL) bool {
+	left, right := a.Hostname(), b.Hostname()
+	port := originPort(a)
+	if left == "" || right == "" || port == 0 || port != originPort(b) {
+		return false
+	}
+	leftIP, leftErr := netip.ParseAddr(left)
+	rightIP, rightErr := netip.ParseAddr(right)
+	if leftErr == nil || rightErr == nil {
+		return leftErr == nil && rightErr == nil && leftIP == rightIP
+	}
+	if strings.HasPrefix(a.Host, "[") || strings.HasPrefix(b.Host, "[") {
+		return false
+	}
+	leftASCII, leftErr := idna.Lookup.ToASCII(left)
+	rightASCII, rightErr := idna.Lookup.ToASCII(right)
+	return leftErr == nil && rightErr == nil && leftASCII == rightASCII
+}
+
+func originPort(u *url.URL) uint64 {
 	if port := u.Port(); port != "" {
-		return port
+		n, err := strconv.ParseUint(port, 10, 16)
+		if err != nil {
+			return 0
+		}
+		return n
 	}
 	if u.Scheme == "https" {
-		return "443"
+		return 443
 	}
-	return "80"
+	return 80
 }

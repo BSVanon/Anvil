@@ -37,6 +37,12 @@ type Entry struct {
 	Description      string   `json:"description"`
 	RequestHeaders   []string `json:"request_headers,omitempty"`
 	ResponseHeaders  []string `json:"response_headers,omitempty"`
+	Stream           string   `json:"stream,omitempty"`
+	WebSocket        bool     `json:"websocket,omitempty"`
+	WebSocketOrigins []string `json:"websocket_origins,omitempty"`
+	MaxStreamSecs    int      `json:"max_stream_secs,omitempty"`
+	StreamIdleSecs   int      `json:"stream_idle_secs,omitempty"`
+	MaxStreams       int      `json:"max_streams,omitempty"`
 
 	// Control listener event grants. An omitted grant is empty.
 	Events []string `json:"events,omitempty"`
@@ -174,7 +180,10 @@ func (e Entry) validate() error {
 	if err := e.validatePricing(); err != nil {
 		return err
 	}
-	if err := e.validateHeaderLists(); err != nil {
+	if err := e.validateHeaderLists(false); err != nil {
+		return err
+	}
+	if err := e.validateStream(); err != nil {
 		return err
 	}
 	return e.validateScopes()

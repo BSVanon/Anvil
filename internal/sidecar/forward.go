@@ -87,6 +87,7 @@ type Reservation struct {
 	payment  bool
 	body     []byte
 	buffered bool
+	stream   bool
 }
 
 // Reserve checks the target, health, slot, declared body size and signing
@@ -135,13 +136,17 @@ func (r *Registry) reserveSlot(req *http.Request, entry Entry, secret string, pa
 	}
 	entry = svc.entry
 	if r.inFlight[entry.Name] >= entry.MaxConcurrent {
-		return nil, &Failure{http.StatusServiceUnavailable, "ERR_SIDECAR_BUSY", "Sidecar busy."}
+		return nil, sidecarBusy()
 	}
-	if req.ContentLength > entry.MaxBodyBytes {
+	stream := entry.usesStream(req)
+	if req.ContentLength > entry.MaxBodyBytes && !(stream && !payment && entry.openStreamAllowed() && !WebSocketRequested(req)) {
 		return nil, BodyTooLarge()
 	}
+	if stream && !r.streams.available(entry) {
+		return nil, sidecarBusy()
+	}
 	r.inFlight[entry.Name]++
-	return &Reservation{registry: r, service: svc, secret: secret, payment: payment}, nil
+	return &Reservation{registry: r, service: svc, secret: secret, payment: payment, stream: stream}, nil
 }
 
 func (res *Reservation) Release() {
@@ -154,6 +159,12 @@ func (res *Reservation) BufferBody(w http.ResponseWriter, req *http.Request) ([s
 	entry := res.service.entry
 	ctx, cancel := context.WithTimeout(req.Context(), time.Duration(entry.TimeoutSecs)*time.Second)
 	defer cancel()
+	if res.stream {
+		defer cancelOnRetirement(res.service.generation, cancel)()
+		if ctx.Err() != nil {
+			return [sha256.Size]byte{}, res.registry.forwardFailure(ctx, entry, "read request", ctx.Err())
+		}
+	}
 	body, failure := res.registry.readRequest(w, req, ctx, entry)
 	if failure != nil {
 		return [sha256.Size]byte{}, failure
@@ -209,7 +220,8 @@ func (res *Reservation) forward(w http.ResponseWriter, req *http.Request, caller
 		cancel()
 	}
 	body := res.body
-	if !res.buffered {
+	upload := res.stream && !res.buffered && !res.payment && entry.openStreamAllowed() && req.Body != nil && req.Body != http.NoBody
+	if !res.buffered && !upload {
 		var failure *Failure
 		body, failure = r.readRequest(w, req, ctx, entry)
 		if failure != nil {
@@ -219,23 +231,37 @@ func (res *Reservation) forward(w http.ResponseWriter, req *http.Request, caller
 	if hidesUpstreamFailures(req) {
 		defer func() { failure = neutralUpstreamFailure(req, failure) }()
 	}
-	requestID, err := randomHex(16)
-	if err != nil {
-		return r.forwardFailure(ctx, entry, "request ID", err)
+	var stream *streamLifetime
+	if res.stream {
+		stream = res.startStream(req, res.payment && caller.Accepted)
+		if stream != nil {
+			defer stream.stop()
+			ctx = stream
+			_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
+		} else if !res.payment || !caller.Accepted {
+			if entry.openStreamAllowed() {
+				w.Header().Set("Retry-After", "1")
+			}
+			return sidecarBusy()
+		}
+		// If capacity changed during settlement, the accepted payment still
+		// gets one attempt using the reserved service and a buffered response.
 	}
-	path := (&url.URL{Path: entry.BasePath}).EscapedPath()
-	if rest != "" {
-		path = strings.TrimSuffix(path, "/") + rest
+	var payload io.Reader = bytes.NewReader(body)
+	if upload {
+		up, finish := stream.upload(w, req)
+		defer finish()
+		payload = up
 	}
-	upstream, err := http.NewRequestWithContext(ctx, req.Method, entry.Upstream+path, bytes.NewReader(body))
+	upstream, err := res.upstreamRequest(ctx, req, rest, payload)
 	if err != nil {
 		return r.forwardFailure(ctx, entry, "create request", err)
 	}
-	upstream.URL.RawQuery = req.URL.RawQuery
-	upstream.Header = entry.ForwardRequestHeaders(req.Header)
-	fields.Method, fields.Path, fields.RequestID = upstream.Method, upstream.URL.EscapedPath(), requestID
-	fields.Timestamp, fields.BodySHA256 = time.Now().Unix(), sha256.Sum256(body)
-	setSignedHeaders(upstream.Header, res.secret, fields)
+	if upload {
+		upstream.ContentLength = req.ContentLength
+	} else if err := res.signUpstream(upstream, fields, body); err != nil {
+		return r.forwardFailure(ctx, entry, "request ID", err)
+	}
 
 	if _, stamp, err := readState(statePath(r.path)); err != nil || stamp == (fileStamp{}) || generation.Err() != nil {
 		return Unavailable(http.StatusServiceUnavailable)
@@ -249,6 +275,9 @@ func (res *Reservation) forward(w http.ResponseWriter, req *http.Request, caller
 	defer conn.Close()
 	resp, err := conn.RoundTrip(upstream)
 	if err != nil {
+		if stream != nil && stream.Err() != nil {
+			return stream.failure()
+		}
 		return r.forwardFailure(ctx, entry, "upstream request", err)
 	}
 	defer resp.Body.Close()
@@ -265,6 +294,9 @@ func (res *Reservation) forward(w http.ResponseWriter, req *http.Request, caller
 	headers, ok := entry.forwardResponseHeaders(req, resp.Header)
 	if !ok {
 		return Unavailable(http.StatusBadGateway)
+	}
+	if stream != nil {
+		return stream.streamResponse(w, req, resp, headers, entry.MaxResponseBytes)
 	}
 	response, err := io.ReadAll(io.LimitReader(resp.Body, entry.MaxResponseBytes+1))
 	if int64(len(response)) > entry.MaxResponseBytes {

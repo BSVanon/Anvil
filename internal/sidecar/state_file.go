@@ -33,6 +33,8 @@ type stateFile struct {
 	Entries []Entry
 	Keys    map[string]credential
 	Backup  string
+
+	droppedHeaders map[string][]string
 }
 
 type statePayload struct {
@@ -100,7 +102,8 @@ func decodeState(data []byte) (stateFile, error) {
 	if json.Unmarshal(payload.Registry, &rows) != nil {
 		return stateFile{}, bad
 	}
-	entries, err := validateRegistryEntries(rows)
+	droppedHeaders := make(map[string][]string)
+	entries, err := validateRegistryEntries(rows, droppedHeaders)
 	if err != nil {
 		var bindingErr *BindingError
 		if errors.As(err, &bindingErr) {
@@ -108,6 +111,9 @@ func decodeState(data []byte) (stateFile, error) {
 		}
 		if errors.Is(err, ErrInvalidHeaders) {
 			return stateFile{}, errors.Join(bad, ErrInvalidHeaders)
+		}
+		if errors.Is(err, ErrInvalidStream) {
+			return stateFile{}, errors.Join(bad, ErrInvalidStream)
 		}
 		return stateFile{}, bad
 	}
@@ -124,7 +130,7 @@ func decodeState(data []byte) (stateFile, error) {
 			return stateFile{}, bad
 		}
 	}
-	return stateFile{Entries: entries, Keys: payload.Credentials, Backup: payload.LegacyBackup}, nil
+	return stateFile{Entries: entries, Keys: payload.Credentials, Backup: payload.LegacyBackup, droppedHeaders: droppedHeaders}, nil
 }
 
 func (s stateFile) encode() ([]byte, error) {

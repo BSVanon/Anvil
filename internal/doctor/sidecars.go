@@ -17,10 +17,11 @@ func sidecarDefinition(id string) (Definition, bool) {
 	if !ok || !sidecar.ValidName(name) {
 		return Definition{}, false
 	}
-	return check("sidecar", id, "the side-car is configured", "warn when unhealthy or a binding is unavailable",
+	return check("sidecar", id, "the side-car is configured", "warn when unhealthy, a binding is unavailable, or headers were dropped",
 		enumField("health", "healthy", "unhealthy", "unreachable"),
 		enumField("last_error", "unavailable", "timeout", "http_status", "connection"),
-		FieldSchema{Name: "unavailable_bindings", Type: FieldStringArray}), true
+		FieldSchema{Name: "unavailable_bindings", Type: FieldStringArray},
+		FieldSchema{Name: "dropped_headers", Type: FieldStringArray}), true
 }
 
 func sidecarResults(diagnostics []sidecar.Diagnostic, stateCode string, variants []secretVariant) []Result {
@@ -32,7 +33,7 @@ func sidecarResults(diagnostics []sidecar.Diagnostic, stateCode string, variants
 	}
 	for _, d := range diagnostics {
 		result := Result{ID: "sidecar." + d.Name, Status: StatusOK, Fields: map[string]any{"health": d.Health}}
-		if d.Health != "healthy" || len(d.UnavailableBindings) != 0 {
+		if d.Health != "healthy" || len(d.UnavailableBindings) != 0 || len(d.DroppedHeaders) != 0 {
 			result.Status = StatusWarn
 		}
 		if d.LastError != "" {
@@ -40,6 +41,9 @@ func sidecarResults(diagnostics []sidecar.Diagnostic, stateCode string, variants
 		}
 		if len(d.UnavailableBindings) != 0 {
 			result.Fields["unavailable_bindings"] = d.UnavailableBindings
+		}
+		if len(d.DroppedHeaders) != 0 {
+			result.Fields["dropped_headers"] = d.DroppedHeaders
 		}
 		if safe, ok := sanitizeResult(result, variants); ok {
 			results = append(results, safe)

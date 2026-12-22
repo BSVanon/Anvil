@@ -38,6 +38,7 @@ type Registry struct {
 	mu       sync.RWMutex
 	services map[string]*service
 	inFlight map[string]int
+	streams  streamSlots
 
 	// Disk operations serialize independently of request admission and probes.
 	disk          chan struct{}
@@ -114,6 +115,7 @@ func cloneEntry(entry Entry) Entry {
 	entry.Methods = slices.Clone(entry.Methods)
 	entry.RequestHeaders = slices.Clone(entry.RequestHeaders)
 	entry.ResponseHeaders = slices.Clone(entry.ResponseHeaders)
+	entry.WebSocketOrigins = slices.Clone(entry.WebSocketOrigins)
 	entry.Events = slices.Clone(entry.Events)
 	entry.Scopes = slices.Clone(entry.Scopes)
 	entry.LookupServices = slices.Clone(entry.LookupServices)

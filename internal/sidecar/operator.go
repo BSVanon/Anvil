@@ -32,6 +32,7 @@ type OperatorHealth struct {
 	LastChecked         *time.Time `json:"last_checked,omitempty"`
 	LastError           string     `json:"last_error,omitempty"`
 	UnavailableBindings []string   `json:"unavailable_bindings,omitempty"`
+	DroppedHeaders      []string   `json:"dropped_headers,omitempty"`
 	CredentialStatus    string     `json:"credential_status,omitempty"`
 }
 
@@ -39,15 +40,16 @@ func (r *Registry) OperatorEntries() []OperatorEntry {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	entries := make([]OperatorEntry, 0, len(r.services))
-	var secrets map[string]credential
+	var state stateFile
 	if len(r.services) != 0 {
-		secrets, _ = r.secrets.read()
+		state, _, _ = readState(statePath(r.path))
 	}
 	for _, svc := range r.services {
 		entry := cloneEntry(svc.entry)
 		entry.Upstream, entry.BasePath, entry.HealthPath = "", "", ""
 		diagnostic := diagnosticHealth(svc.status)
-		key := secrets[entry.Name]
+		diagnostic.DroppedHeaders = state.droppedHeaders[entry.Name]
+		key := state.Keys[entry.Name]
 		keyMatches := key.matches(entry)
 		if keyMatches && key.Reissued {
 			diagnostic.CredentialStatus = "credential reissued"
@@ -105,6 +107,7 @@ func OfflineDiagnostics(dataDir string) []Diagnostic {
 	var result []Diagnostic
 	for _, entry := range entries {
 		d := Diagnostic{Name: entry.Name, OperatorHealth: diagnosticHealth(HealthStatus{})}
+		d.DroppedHeaders = state.droppedHeaders[entry.Name]
 		result = append(result, d)
 	}
 	return result

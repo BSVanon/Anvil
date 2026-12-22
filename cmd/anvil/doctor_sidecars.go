@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 
 	"github.com/BSVanon/Anvil/internal/config"
 	"github.com/BSVanon/Anvil/internal/doctor"
@@ -51,11 +52,15 @@ func printSidecarDoctor(cfg *config.Config) int {
 	section("Side-cars")
 	issues := 0
 	for _, row := range rows {
-		if row.Health == "healthy" && len(row.UnavailableBindings) == 0 {
+		if row.Health == "healthy" && len(row.UnavailableBindings) == 0 && len(row.DroppedHeaders) == 0 {
 			pass("sidecar.%s %s", row.Name, row.Health)
 			continue
 		}
-		warn("sidecar.%s %s (last error %s, unavailable bindings %v)", row.Name, row.Health, row.LastError, row.UnavailableBindings)
+		dropped := ""
+		if len(row.DroppedHeaders) != 0 {
+			dropped = fmt.Sprintf(", dropped prohibited headers %v", row.DroppedHeaders)
+		}
+		warn("sidecar.%s %s (last error %s, unavailable bindings %v%s)", row.Name, row.Health, row.LastError, row.UnavailableBindings, dropped)
 		issues++
 	}
 	return issues

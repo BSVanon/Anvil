@@ -42,6 +42,7 @@ func TestSidecarDefaultHeadersWire(t *testing.T) {
 		{"get", http.MethodGet, 200, false, false},
 		{"post", http.MethodPost, 201, false, false},
 		{"upstream-error", http.MethodGet, 402, false, false},
+		{"worker-500", http.MethodGet, 500, false, false},
 		{"paid", http.MethodPost, 200, true, false},
 		{"scoped-error", http.MethodGet, 500, false, true},
 		{"scoped-paid-error", http.MethodPost, 500, true, true},
@@ -113,7 +114,7 @@ func TestSidecarDefaultHeadersWire(t *testing.T) {
 				request = maskSidecarWireValue(t, request, `(?mi)^X-Anvil-Sidecar-Payment-Txid:[ \t]*([0-9a-f]{64})[ \t]*\r$`, "<txid>")
 				response = maskSidecarWireReceipt(t, response, caller.Txid)
 			}
-			if tc.scoped {
+			if tc.scoped || tc.name == "worker-500" {
 				response += responseBody
 			}
 			require.Equal(t, before[tc.name], sidecarWireExchange{Request: request, Response: response})

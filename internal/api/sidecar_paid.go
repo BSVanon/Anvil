@@ -40,9 +40,10 @@ func writeSidecarPaymentUnavailable(w http.ResponseWriter) {
 }
 
 // serveSidecarEntry admits a request before dispatching or asking the payment
-// gate to charge. The slot stays reserved through the gate and the forward.
+// gate to charge. Request concurrency stays reserved through the gate and
+// the forward. Active stream slots are acquired at forwarding time.
 func (s *Server) serveSidecarEntry(w http.ResponseWriter, r *http.Request, entry sidecar.Entry) {
-	if len(entry.ResponseHeaders) != 0 && s.publicURL != "" {
+	if (entry.WebSocket || len(entry.ResponseHeaders) != 0) && s.publicURL != "" {
 		r = sidecar.WithPublicURL(r, s.publicURL)
 	}
 	if s.contentServer.ServeMode() == content.ServeScoped {
@@ -52,6 +53,9 @@ func (s *Server) serveSidecarEntry(w http.ResponseWriter, r *http.Request, entry
 		writeSidecarFailure(w, r, sidecar.BadPath())
 		return
 	}
+	if s.serveSidecarUpgrade(w, r, entry) {
+		return
+	}
 	operator := s.operatorAuthorized(r)
 	identity, ok := sidecarIdentity(r, entry)
 	if operator {
@@ -59,6 +63,9 @@ func (s *Server) serveSidecarEntry(w http.ResponseWriter, r *http.Request, entry
 	} else if !ok {
 		writeCodedError(w, http.StatusUnauthorized, "ERR_BRC31_REQUIRED", "This route requires BRC-31 authentication.")
 		return
+	}
+	if entry.Auth == "brc31" && ok && entry.Stream == sidecar.StreamResponse {
+		r = sidecar.WithBufferedResponse(r)
 	}
 	caller := sidecar.Caller{IdentityKey: identity}
 	dynamic := entry.Pricing == sidecar.PricingSidecar
