@@ -1589,6 +1589,15 @@ The `withheld_sends` counters count per-item privacy refusals only; items that a
 public index never contains, and family-level refusals before items are loaded,
 are not counted.
 
+### `GET /admin/node`
+
+`restart_pending` means a restart is underway. `restart_needed_keys` lists
+settings saved and waiting for a restart. It contains only sorted key names for
+settings with `applies: "restart"` whose effective saved values (the settings
+overlay layered over the base TOML) differ from the daemon's boot values. The
+field is omitted when the list is empty. Restarting with the saved configuration
+clears the list, and restoring a setting to its boot value removes that key.
+
 ### `POST /admin/wallet/deposit`
 
 Available from v3.10.2. Older nodes answer 404. Send a BRC-100

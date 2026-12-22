@@ -3,10 +3,12 @@ package settings
 import (
 	"bytes"
 	"fmt"
+	"math"
 	"net/url"
 	"reflect"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/BurntSushi/toml"
 )
@@ -196,13 +198,17 @@ func reflectedValue(root any, key string) (reflect.Value, error) {
 }
 
 func renderValue(value reflect.Value, path string) any {
+	return settingValue(value, path, true)
+}
+
+func settingValue(value reflect.Value, path string, redact bool) any {
 	for value.IsValid() && (value.Kind() == reflect.Interface || value.Kind() == reflect.Pointer) {
 		if value.IsNil() {
 			return nil
 		}
 		value = value.Elem()
 	}
-	if isSecretKey(path) {
+	if redact && isSecretKey(path) {
 		if value.IsValid() && !value.IsZero() {
 			if path == "monitor.ping_url" || path == "monitor.fail_url" {
 				return maskedMonitorURL(fmt.Sprint(value.Interface()))
@@ -216,6 +222,9 @@ func renderValue(value reflect.Value, path string) any {
 	}
 	switch value.Kind() {
 	case reflect.Struct:
+		if !redact && value.Type() == reflect.TypeFor[time.Time]() {
+			return value.Interface() // TOML dates can occur in freeform settings.
+		}
 		out := make(map[string]any)
 		for i := 0; i < value.NumField(); i++ {
 			field := value.Type().Field(i)
@@ -232,14 +241,14 @@ func renderValue(value reflect.Value, path string) any {
 				if omitEmpty && value.Field(i).IsZero() {
 					continue
 				}
-				out[tag] = renderValue(value.Field(i), path+"."+tag)
+				out[tag] = settingValue(value.Field(i), path+"."+tag, redact)
 			}
 		}
 		return out
 	case reflect.Slice, reflect.Array:
 		out := make([]any, value.Len())
 		for i := 0; i < value.Len(); i++ {
-			out[i] = renderValue(value.Index(i), path)
+			out[i] = settingValue(value.Index(i), path, redact)
 		}
 		return out
 	case reflect.Map:
@@ -247,13 +256,20 @@ func renderValue(value reflect.Value, path string) any {
 		iter := value.MapRange()
 		for iter.Next() {
 			key := fmt.Sprint(iter.Key().Interface())
-			out[key] = renderValue(iter.Value(), path+"."+key)
+			out[key] = settingValue(iter.Value(), path+"."+key, redact)
 		}
 		return out
+	case reflect.Float32, reflect.Float64:
+		if !redact && math.IsNaN(value.Float()) {
+			return settingNaN{} // Compare two TOML NaNs as the same saved value.
+		}
+		return value.Interface()
 	default:
 		return value.Interface()
 	}
 }
+
+type settingNaN struct{}
 
 func maskedMonitorURL(value string) string {
 	parsed, err := url.Parse(value)

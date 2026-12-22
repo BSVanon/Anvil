@@ -23,9 +23,19 @@ func (rt *nodeRuntime) adminConfig() api.AdminConfig {
 	store := settings.NewStore(rt.configPath, config.Config{}, func(data []byte) (any, error) {
 		return config.Parse(data)
 	}).WithWriteCheck(storage.SettingsWriteCheck) // a storage cap the disk cannot hold is refused
+	bootSettings := settings.CaptureRestartValues(rt.cfg)
 	doctorInputs := baseDoctorInputs(rt.cfg)
 	doctorInputs.PaymentsConfigured = false // The API resolves live payment applicability.
 	return api.AdminConfig{
+		RestartNeededKeys: func() []string {
+			// Use the same defaults and overlay as startup. Keep node status
+			// available if the saved configuration cannot be loaded.
+			saved, err := config.Load(rt.configPath)
+			if err != nil {
+				return nil
+			}
+			return bootSettings.ChangedKeys(saved)
+		},
 		Settings:              store,
 		MeshClosureSource:     rt.cfg.Mesh.ClosureSource(),
 		SettingsOverlayFile:   filepath.Join(rt.cfg.Node.DataDir, settings.OverlayFileName),

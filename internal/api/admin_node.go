@@ -82,6 +82,11 @@ func (s *Server) handleAdminNode(w http.ResponseWriter, r *http.Request) {
 		"features":       s.features(),
 		"traffic":        s.operatorTrafficView(), // every family, hourly buckets, earnings (traffic.go)
 	}
+	if restartNeeded := s.admin.cfg.RestartNeededKeys; restartNeeded != nil {
+		if keys := restartNeeded(); len(keys) > 0 {
+			response["restart_needed_keys"] = keys
+		}
+	}
 	if !hasScopedCall(r) {
 		if rows := sidecarDiagnostics(s.sidecars); len(rows) != 0 {
 			response["sidecars"] = rows

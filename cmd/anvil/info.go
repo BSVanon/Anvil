@@ -88,10 +88,11 @@ type infoWithheldSends struct {
 
 type infoRuntime struct {
 	operatorview.Topology
-	WithheldSends *infoWithheldSends     `json:"withheld_sends"`
-	Features      []infoFeature          `json:"features"`
-	Traffic       *counters.OperatorView `json:"traffic"`
-	GoodNeighbour goodneighbour.Snapshot `json:"good_neighbour"`
+	WithheldSends     *infoWithheldSends     `json:"withheld_sends"`
+	Features          []infoFeature          `json:"features"`
+	Traffic           *counters.OperatorView `json:"traffic"`
+	GoodNeighbour     goodneighbour.Snapshot `json:"good_neighbour"`
+	RestartNeededKeys []string               `json:"restart_needed_keys"`
 }
 
 func (c *infoWithheldSends) value(name string) uint64 {
@@ -134,6 +135,9 @@ func writeInfoWithRuntime(w io.Writer, identity, address, authToken string, json
 		}
 		if snapshot != nil {
 			snapshot.AddJSON(out)
+			if len(snapshot.RestartNeededKeys) > 0 {
+				out["restart_needed_keys"] = snapshot.RestartNeededKeys
+			}
 			if len(snapshot.Features) > 0 {
 				out["features"] = snapshot.Features
 			}
@@ -153,6 +157,9 @@ func writeInfoWithRuntime(w io.Writer, identity, address, authToken string, json
 		}
 		if snapshot != nil {
 			snapshot.WriteText(w)
+			if len(snapshot.RestartNeededKeys) > 0 {
+				_, _ = fmt.Fprintf(w, "Saved settings waiting for a restart: %s\n", strings.Join(snapshot.RestartNeededKeys, ", "))
+			}
 			writeFeaturesText(w, snapshot.Features)
 			snapshot.writeGoodNeighbourText(w)
 			snapshot.writeTrafficText(w)

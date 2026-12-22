@@ -24,6 +24,7 @@ import (
 // node status, but mutations that lack a provider return unavailable.
 type AdminConfig struct {
 	Settings              *settings.Store
+	RestartNeededKeys     func() []string
 	MeshClosureSource     settings.Source // controlling mesh setting in the loaded startup config
 	SettingsOverlayFile   string
 	Mode                  string

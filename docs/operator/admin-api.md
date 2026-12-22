@@ -35,7 +35,7 @@ operation; it is not a request syntax.
 
 | Method and path | Request body | Success status and response fields | Error statuses | CLI equivalent |
 |---|---|---|---|---|
-| `GET /admin/node` | — | 200: `version`, `mode`, `name`, `operator_keys`, `restart_pending`, `peers`, `recent_connections`, `peer_classes`, `operator_auth`, `warnings`, aggregate `withheld_sends`; `identity_key` when available | — | `anvil info --json` (the API also has `identity_key`) |
+| `GET /admin/node` | — | 200: `version`, `mode`, `name`, `operator_keys`, `restart_pending`, `peers`, `recent_connections`, `peer_classes`, `operator_auth`, `warnings`, aggregate `withheld_sends`, optional `identity_key` and `restart_needed_keys` | — | `anvil info --json` |
 | `GET /admin/settings` | — | 200: setting entries with `key`, redacted `value`, `source`, `root_only`, `applies` | 500, 503 | `sudo anvil config show` |
 | `PATCH /admin/settings` | `{"set":{"key":value},"unset":["key"]}` | 200: changed setting entries | 400, 413, 503 | `anvil config set` / `anvil config unset` |
 | `POST /admin/restart` | ignored, at most 1 MiB | 202: `status`, `restart_pending` | 400, 413 | restart the service |
@@ -190,10 +190,19 @@ For automation, these CLI reads have stable machine output:
 - `anvil gateway peer list --json`
 - `anvil doctor --no-fix --json`
 
-`GET /admin/node` is a superset of `anvil info --json`; `identity_key` and the
-live daemon's aggregate `withheld_sends` snapshot are parity fields. If the
-daemon is offline, `anvil info` still prints its file-derived identity fields
-and omits the runtime snapshot. `GET /admin/doctor` is a superset of
+`GET /admin/node` and `anvil info --json` both report the identity key, aggregate
+`withheld_sends` snapshot, and `restart_needed_keys` when present. The text output
+of `anvil info` also shows these keys. If the daemon is offline, `anvil info`
+still prints its file-derived identity fields and omits the runtime snapshot.
+
+`restart_pending` means a restart is underway. `restart_needed_keys` lists
+settings saved and waiting for a restart. It contains sorted key names only,
+omitting settings that apply immediately or already match their boot values.
+The daemon compares the base TOML with the settings overlay applied against its
+boot configuration. A restart with the saved configuration clears the list.
+Saving a key back to its boot value removes it, and an empty list is omitted.
+
+`GET /admin/doctor` is a superset of
 `anvil doctor --no-fix --json`. The route's `config_warnings` are the warnings
 of the configuration the daemon loaded when it started; the CLI's `warnings` are
 those of the configuration on disk now. They match exactly while the configuration
