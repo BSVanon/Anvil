@@ -10,6 +10,7 @@ func (s *Server) registerAdminRoutes(register routeRegistrar) {
 	register("PATCH /admin/settings", http.HandlerFunc(s.handleAdminSettingsPatch))
 	register("POST /admin/restart", http.HandlerFunc(s.handleAdminRestart))
 	register("POST /admin/wallet/withdraw", http.HandlerFunc(s.handleAdminWalletWithdraw))
+	register("POST "+adminWalletDepositPath, http.HandlerFunc(s.handleAdminWalletDeposit))
 	register("GET /admin/sites", http.HandlerFunc(s.handleAdminSites))
 	register("POST /admin/sites", http.HandlerFunc(s.handleAdminSitesAdd))
 	register("DELETE /admin/sites/{entry}", http.HandlerFunc(s.handleAdminSitesRemove))

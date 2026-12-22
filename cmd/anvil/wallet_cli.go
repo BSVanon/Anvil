@@ -55,6 +55,7 @@ commands:
   send <address> <sats>       send sats from the node wallet (POST /wallet/send); asks first, --yes skips
   withdraw -address ADDR      withdraw one isolated earnings output (POST /admin/wallet/withdraw)
   withdraw -public-key HEX    derive a fresh destination for one earnings output
+  deposit -file PATH          deposit a BRC-29 payment (POST /admin/wallet/deposit)
 
 an action an app creates through POST /wallet/create-action with signAndProcess false must be
 signed (POST /wallet/sign-action) within 24 hours and before the node restarts; at a restart an
@@ -65,7 +66,7 @@ every command accepts -config <path> (default: the same as "anvil info") and -js
 
 // walletValueFlags are the flags that take a value, so splitWalletArgs does
 // not mistake their value for the subcommand.
-var walletValueFlags = map[string]bool{"config": true, "address": true, "basket": true, "public-key": true, "limit": true, "offset": true}
+var walletValueFlags = map[string]bool{"config": true, "address": true, "basket": true, "file": true, "public-key": true, "limit": true, "offset": true}
 
 // splitWalletArgs finds the subcommand anywhere among the arguments, so
 // `anvil wallet -config X scan` works, and returns the arguments without it.
@@ -106,6 +107,8 @@ func cmdWallet(args []string) {
 		err = walletSend(rest)
 	case "withdraw":
 		err = walletWithdraw(rest)
+	case "deposit":
+		err = walletDeposit(rest)
 	default:
 		printWalletUsage()
 		commandExit(1)

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"path/filepath"
 	"runtime/debug"
 	"strconv"
 	"sync"
@@ -29,6 +30,8 @@ import (
 // survive unclean shutdowns. Low volume (one write per invoice creation),
 // so the performance cost is negligible.
 var invoiceSyncWrite = &opt.WriteOptions{Sync: true}
+
+const walletStorageInitializationTimeout = 10 * time.Second
 
 // Invoice is the stored state for a created invoice, keyed by ID.
 type Invoice struct {
@@ -60,6 +63,11 @@ type NodeWallet struct {
 	// summarySource replaces the toolbox storage for GET /wallet/summary; nil
 	// in production (summary.go).
 	summarySource summaryStore
+
+	internalizeMu       sync.Mutex
+	depositMu           sync.Mutex
+	depositPath         string
+	depositAmountLogged bool
 
 	invoiceDB *leveldb.DB // persistent invoice storage
 	invoiceMu sync.RWMutex
@@ -135,12 +143,16 @@ func New(
 		return nil, err
 	}
 
+	storageManager := &initializingWalletStorage{
+		WalletStorage: storage.NewWalletStorageManager(storageIdentityKey, logger, storageProvider),
+	}
 	w, err := wallet.New(
 		defs.NetworkMainnet,
 		wallet.WIF(wif),
 		storageProvider,
 		wallet.WithServices(services),
 		wallet.WithLogger(logger),
+		wallet.WithStorageManager(storageManager),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("create wallet: %w", err)
@@ -165,27 +177,36 @@ func New(
 	validator := spv.NewValidator(headerStore)
 	paymentScripts := newPaymentScriptStore(invoiceDB)
 
-	// Create UTXO scanner if ARC is available (needed for merkle proofs)
-	pots := newPotsLock()
-	var scanner *Scanner
-	if arcClient != nil {
-		defaultOutputs := providerDefaultOutputStore{provider: storageProvider, identityKey: storageIdentityKey}
-		scanner = NewScanner(w, identityKey, arcClient, logger, paymentScripts, newKnownTxReader(storageProvider.KnownTxEntity(), storageProvider.TransactionEntity(), storageProvider.OutputsEntity()), defaultOutputs, pots)
-	}
-
 	nodeWallet := &NodeWallet{
 		inner:          w,
 		services:       services,
 		storage:        storageProvider,
 		provider:       storageProvider,
 		validator:      validator,
-		scanner:        scanner,
-		pots:           pots,
+		depositPath:    filepath.Join(dataDir, depositFilename),
+		pots:           newPotsLock(),
 		logger:         logger,
 		invoiceDB:      invoiceDB,
 		nextID:         maxID,
 		paymentScripts: paymentScripts,
 		reconcile:      reconcile,
+	}
+	// Create UTXO scanner if ARC is available (needed for merkle proofs).
+	if arcClient != nil {
+		defaultOutputs := providerDefaultOutputStore{provider: storageProvider, identityKey: storageIdentityKey}
+		nodeWallet.scanner = NewScanner(nodeWallet.internalizingWallet(), identityKey, arcClient, logger, paymentScripts,
+			newKnownTxReader(storageProvider.KnownTxEntity(), storageProvider.TransactionEntity(), storageProvider.OutputsEntity()), defaultOutputs, nodeWallet.pots)
+	}
+	// The toolbox lazily initializes its storage manager on the first read
+	// or write. Do that here before any scanner, worker or HTTP route uses it.
+	initCtx, cancel := context.WithTimeout(context.Background(), walletStorageInitializationTimeout)
+	_, initErr := storageManager.MakeAvailable(initCtx)
+	cancel()
+	if initErr != nil {
+		logger.Warn("wallet storage initialization failed")
+	}
+	if err := sweepDepositTemps(nodeWallet.depositPath); err != nil {
+		logger.Warn("wallet deposit staging files could not all be removed", "error", err)
 	}
 	nodeWallet.abortAbandonedActions() // once, before the first scan (abandoned.go)
 	nodeWallet.startWaitingTransactionRetry(walletRetryInterval, walletRetryMinimumAge)

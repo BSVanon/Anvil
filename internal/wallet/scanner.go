@@ -13,7 +13,6 @@ import (
 	"github.com/bsv-blockchain/go-sdk/transaction"
 	"github.com/bsv-blockchain/go-sdk/transaction/template/p2pkh"
 	sdk "github.com/bsv-blockchain/go-sdk/wallet"
-	wtkwallet "github.com/bsv-blockchain/go-wallet-toolbox/pkg/wallet"
 )
 
 // wocUTXO is an unspent output from the WhatsOnChain API.
@@ -55,7 +54,7 @@ type ScanDetail struct {
 // (from other wallets, exchanges, etc.) land on-chain but are invisible to
 // go-wallet-toolbox because they weren't received as BEEF.
 type Scanner struct {
-	inner          *wtkwallet.Wallet
+	inner          sdk.Interface
 	identityKey    *ec.PrivateKey
 	arcClient      *txrelay.ARCClient
 	logger         *slog.Logger
@@ -77,7 +76,7 @@ type Scanner struct {
 
 // NewScanner creates a UTXO scanner for the node's identity address.
 func NewScanner(
-	inner *wtkwallet.Wallet,
+	inner sdk.Interface,
 	identityKey *ec.PrivateKey,
 	arcClient *txrelay.ARCClient,
 	logger *slog.Logger,

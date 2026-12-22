@@ -83,6 +83,7 @@ var brc31BodyRoutes = map[string]brc31BodyRoute{
 	"PATCH /admin/settings":                    brc31JSONRoute(maxAdminJSONBody),
 	"POST /admin/restart":                      brc31JSONRoute(maxAdminJSONBody),
 	"POST /admin/wallet/withdraw":              brc31JSONRoute(maxAdminJSONBody),
+	"POST " + adminWalletDepositPath:           brc31JSONRoute(MaxWalletDepositBody),
 	"GET /admin/sites":                         brc31JSONRoute(maxBRC31DefaultBody),
 	"POST /admin/sites":                        brc31JSONRoute(maxAdminJSONBody),
 	"DELETE /admin/sites/{entry}":              brc31JSONRoute(maxAdminJSONBody),
@@ -233,7 +234,7 @@ func (s *Server) boundBRC31Body(mux *http.ServeMux, next http.Handler) http.Hand
 			match, err := guard.MatchBodyPrefix(w, r, spec.route, prefix)
 			if err != nil {
 				routeguard.Refuse(w, r)
-				s.writeBRC31BodyError(w, err)
+				s.writeBRC31RouteBodyError(w, r, err)
 				return
 			}
 			if !match {
@@ -254,7 +255,7 @@ func (s *Server) boundBRC31Body(mux *http.ServeMux, next http.Handler) http.Hand
 		ticket, err := guard.Begin(w, r, spec.json)
 		if err != nil {
 			routeguard.Refuse(w, r)
-			s.writeBRC31BodyError(w, err)
+			s.writeBRC31RouteBodyError(w, r, err)
 			return
 		}
 		defer ticket.Close()
@@ -275,7 +276,7 @@ func (s *Server) boundBRC31Body(mux *http.ServeMux, next http.Handler) http.Hand
 			_ = original.Close()
 		}
 		if err != nil {
-			s.writeBRC31BodyError(w, err)
+			s.writeBRC31RouteBodyError(w, r, err)
 			return
 		}
 		r.Body = io.NopCloser(bytes.NewReader(body))
@@ -336,7 +337,7 @@ func (s *Server) refuseBRC31BodySize(w http.ResponseWriter, r *http.Request, lim
 		writeSidecarFailure(w, r, sidecar.BodyTooLarge())
 		return
 	}
-	s.writeBRC31BodyError(w, &http.MaxBytesError{Limit: limit})
+	s.writeBRC31RouteBodyError(w, r, &http.MaxBytesError{Limit: limit})
 }
 
 func (s *Server) writeBRC31BodyError(w http.ResponseWriter, err error) {

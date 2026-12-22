@@ -8,7 +8,6 @@ import (
 	"net/http"
 
 	"github.com/BSVanon/Anvil/internal/addrcheck"
-	"github.com/BSVanon/Anvil/internal/spv"
 	"github.com/bsv-blockchain/go-sdk/transaction/template/p2pkh"
 	sdk "github.com/bsv-blockchain/go-sdk/wallet"
 )
@@ -177,12 +176,12 @@ func (nw *NodeWallet) handleInternalize(w http.ResponseWriter, r *http.Request) 
 	// SPV gate: validate BEEF before internalization.
 	// Per architecture: "BEEF validated by our SPV layer first"
 	if len(args.Tx) > 0 {
-		result, err := nw.validator.ValidateBEEF(context.Background(), args.Tx)
+		result, valid, err := nw.validateInternalizeBEEF(context.Background(), args.Tx)
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": fmt.Sprintf("SPV validation error: %v", err)})
 			return
 		}
-		if result.Confidence == spv.ConfidenceInvalid {
+		if !valid {
 			writeJSON(w, http.StatusUnprocessableEntity, map[string]interface{}{
 				"error":      "BEEF failed SPV validation",
 				"confidence": result.Confidence,
@@ -190,13 +189,9 @@ func (nw *NodeWallet) handleInternalize(w http.ResponseWriter, r *http.Request) 
 			})
 			return
 		}
-		nw.logger.Info("internalize: BEEF validated",
-			"txid", result.TxID,
-			"confidence", result.Confidence,
-		)
 	}
 
-	result, err := nw.inner.InternalizeAction(context.Background(), args, "anvil")
+	result, err := nw.internalizingWallet().InternalizeAction(context.Background(), args, "anvil")
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return

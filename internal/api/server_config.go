@@ -26,6 +26,7 @@ type EarningsServerConfig struct {
 	LegacyFixedPayee bool
 	PaymentScripts   *anvilwallet.PaymentScriptStore
 	Withdrawer       EarningsWithdrawer
+	Depositor        WalletDepositor
 	BondMinSats      int
 	// PaymentOff names why configured node charges take no payment, for
 	// example a node wallet that failed to start (payment_earnings_guard.go).

@@ -140,8 +140,8 @@ func (s *Scanner) insert(ctx context.Context, target scanTarget, coin preparedCo
 	)
 }
 
-// internalizer is the wallet the scanner inserts through: the bare toolbox
-// wallet (the scanner holds the pots lock itself), or a test's stand-in.
+// internalizer is the scanner's wallet, which leaves the pots lock to the
+// scanner, or a test's stand-in.
 func (s *Scanner) internalizer() earningsInternalizer {
 	if s.insertInto != nil {
 		return s.insertInto

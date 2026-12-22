@@ -119,6 +119,7 @@ type Server struct {
 	customCaps           []map[string]interface{}
 	nodeWallet           sdk.Interface // go-sdk wallet for canonical BRC-31 messagebox auth (nil if mesh/wallet disabled)
 	earningsWithdrawer   EarningsWithdrawer
+	walletDepositor      WalletDepositor
 	msgSessions          *sessionTokenStore // 2a: per-identity SSE session tokens minted from a BRC-31 handshake
 	messageboxBRC31      bool               // true when messagebox routes are served behind canonical BRC-31 mutual auth
 	brc31BodyGuard       *routeguard.Guard  // nil uses routeguard.Default; tests may inject a smaller guard
@@ -278,6 +279,7 @@ func NewServer(cfg ServerConfig) *Server {
 		customCaps:           cfg.CustomCapabilities,
 		nodeWallet:           cfg.Wallet,
 		earningsWithdrawer:   cfg.Earnings.Withdrawer,
+		walletDepositor:      cfg.Earnings.Depositor,
 		messagingPolicy:      cfg.MessagingPolicy,
 		certificateGate:      cfg.CertificateGate,
 		spentChecker:         cfg.SpentChecker,

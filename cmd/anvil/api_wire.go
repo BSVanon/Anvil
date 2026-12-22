@@ -28,6 +28,13 @@ func earningsWithdrawerForAPI(nodeWallet *anvilwallet.NodeWallet) api.EarningsWi
 	return nodeWallet
 }
 
+func walletDepositorForAPI(nodeWallet *anvilwallet.NodeWallet) api.WalletDepositor {
+	if nodeWallet == nil {
+		return nil
+	}
+	return nodeWallet
+}
+
 func (rt *nodeRuntime) wireAPI() {
 	cfg, logger, headerStore, proofStore, envStore := rt.cfg, rt.logger, rt.headerStore, rt.proofStore, rt.envStore
 	overlayDir, broadcaster, gossipMgr, arcClient := rt.overlayDir, rt.broadcaster, rt.gossipMgr, rt.arcClient
@@ -116,6 +123,7 @@ func (rt *nodeRuntime) wireAPI() {
 			LegacyFixedPayee: cfg.Payment.LegacyFixedPayee,
 			PaymentScripts:   paymentScriptsForAPI(nodeWallet),
 			Withdrawer:       earningsWithdrawerForAPI(nodeWallet),
+			Depositor:        walletDepositorForAPI(nodeWallet),
 			BondMinSats:      cfg.Bond.MinSats,
 			PaymentOff:       paymentOffForAPI(cfg, nodeWallet),
 		},

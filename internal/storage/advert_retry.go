@@ -104,6 +104,9 @@ func (s *Store) runAdvertRetry() {
 	}
 }
 
+// WakeAdvertRetry asks the retry worker to check pending adverts immediately.
+func (s *Store) WakeAdvertRetry() { s.wakeAdvertRetry() }
+
 func (s *Store) wakeAdvertRetry() {
 	select {
 	case s.advertWake <- struct{}{}:

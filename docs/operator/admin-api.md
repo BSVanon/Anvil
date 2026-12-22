@@ -70,6 +70,7 @@ operation; it is not a request syntax.
 | `POST /admin/storage/blocklist` | `{"sha256":"hex","delete":bool}`; 4 KiB | 200: `status`, `sha256`, count `deleted` | 400 `ERR_INVALID_HASH`, 404, 500, 503 `ERR_BLOCKLIST_UNAVAILABLE` while the blocklist file failed to load at boot (fix or remove the file and restart) | `anvil storage block HASH [--delete]` |
 | `DELETE /admin/storage/blocklist/{sha256}` | — | 200: `status` | 400, 404, 500, 503 `ERR_BLOCKLIST_UNAVAILABLE` | `anvil storage unblock HASH` |
 | `POST /admin/wallet/withdraw` | exactly one of `{"address":"..."}` or `{"public_key":"..."}`; 1 MiB | 200: `txid`, `satoshis`, `fee_satoshis`, `destination`, `source`, and `destination_derivation` for a public-key withdrawal | 400 `withdrawal could not be completed`, 413, 503 `wallet unavailable` | `anvil wallet withdraw -address ADDR` / `-public-key KEY` |
+| `POST /admin/wallet/deposit` (v3.10.2+) | BRC-100 `InternalizeActionArgs` with numeric Atomic BEEF byte array and BRC-29 wallet-payment outputs; 4,194,304 decoded bytes, 20 MiB JSON | 200 with `txid`, `satoshis`, `default_balance` | 400, 409, 413, 422, 503 with [fixed deposit errors](../API_REFERENCE.md#post-adminwalletdeposit); 404 on older nodes | `anvil wallet deposit -file args.json [-json]` |
 | `GET /admin/topic-rules` | — | 200: `rules` (up to 1000; each `topic`, `signer`, `source` `learned` or `operator`, `expires_at_ms` when the pin lapses (absent for a permanent pin), `model`, `price_sats`, `declared`), `total` | 503 `topic rules unavailable` | `anvil topic-rule list` |
 | `PUT /admin/topic-rules` | `{"topic":"...","signer":"<33-byte pubkey hex>"}`; 1 MiB | 200: `rule`. The rule becomes that signer's newest stored public envelope on the topic (scan bounded at 10,000), or none until the signer posts | 400 `invalid topic rule`, 503 | `anvil topic-rule set TOPIC SIGNER` |
 | `DELETE /admin/topic-rules?topic=T` | — | 200: `cleared`, `declared` (true when the config names the topic, which re-applies at the next boot) | 400 `topic is required`, 503 | `anvil topic-rule clear TOPIC` |
@@ -82,6 +83,31 @@ operation; it is not a request syntax.
 | `GET /admin/brc105/recovery` | — | 200: `records` (each `id`, `txid`, `outputIndex`, `live`, `readable`), `total` | 404 `ERR_BRC105_DISABLED`, 500 `ERR_BRC105_RECOVERY_LIST` | `anvil brc105 recovery list` |
 | `DELETE /admin/brc105/recovery/{id}` | — | 200: `id`, `deleted` | 400 `ERR_BRC105_RECOVERY_ID`, 404 `ERR_BRC105_RECOVERY_UNKNOWN` or `ERR_BRC105_DISABLED`, 409 `ERR_BRC105_RECOVERY_LIVE`, 500 `ERR_BRC105_RECOVERY_DELETE` | `anvil brc105 recovery delete ID` |
 | `POST /admin/storage/pull` | `{"sourceURL":"https://...","sha256":"hex","retentionPeriod":minutes}`; 4 KiB | 200: `status`, `objectID`, `uhrpUrl`, `size` | 400, 403 `ERR_HASH_BLOCKED`, 404, 500, 502, 503, 507 | `anvil storage pull URL --sha256 HASH --retention MINUTES` |
+
+### Wallet deposit retries
+
+Retry with the same transaction, selected outputs and remittances. Anvil
+checks the selection against its durable deposit record and looks for the
+matching payment outputs across baskets for the current wallet identity. If
+the action is still successful and the rows match, Anvil sums the selected
+outputs, including spent ones, and returns their amount and the current default
+balance. A failed or aborted action returns 422 `ERR_DEPOSIT_REJECTED`.
+A changed selection, missing or inconsistent wallet rows, or outputs converted
+to basket insertions return 409 `ERR_DEPOSIT_CONFLICT`. A corrupt recorded
+amount or unresolved broadcast returns 503 `ERR_DEPOSIT_UNAVAILABLE`.
+
+Anvil retains the latest 4,096 deposit records. A recorded txid never runs
+wallet internalization again. Without a record, Anvil runs the fresh deposit
+only if all selected outpoints are absent from the current wallet. An existing
+selected outpoint returns 409.
+
+After deliberately resetting the wallet database, confirm that every selected
+output is unspent on chain using `GET /tx/{txid}/{vout}/spent` on the node or
+an explorer. Only then remove the txid's entry from
+`<data_dir>/wallet/wallet-deposits.json` and retry the deposit.
+
+If a deposit's parent is later double-spent, storage does not automatically
+replace an advert it already built on that deposit.
 
 ### Site DNS
 

@@ -1,10 +1,28 @@
 package wallet
 
 import (
+	"context"
+	"sync"
+
 	"github.com/bsv-blockchain/go-sdk/transaction/chaintracker"
 	sdk "github.com/bsv-blockchain/go-sdk/wallet"
 	"github.com/bsv-blockchain/go-wallet-toolbox/pkg/wallet"
 )
+
+type internalizingWallet struct {
+	*wallet.Wallet
+	mu *sync.Mutex
+}
+
+func (w internalizingWallet) InternalizeAction(ctx context.Context, args sdk.InternalizeActionArgs, originator string) (*sdk.InternalizeActionResult, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.Wallet.InternalizeAction(ctx, args, originator)
+}
+
+func (nw *NodeWallet) internalizingWallet() internalizingWallet {
+	return internalizingWallet{Wallet: nw.inner, mu: &nw.internalizeMu}
+}
 
 // broadcastAwareWallet is the wallet handle other subsystems get: the toolbox
 // wallet, the node's broadcast coordinator, the pots lock, so a pot insertion
@@ -12,7 +30,7 @@ import (
 // Withdraw, and the header store as chain tracker for VerifyAtomicBEEF
 // (beef_verify.go).
 type broadcastAwareWallet struct {
-	*wallet.Wallet
+	internalizingWallet
 	broadcasts *walletBroadcastCoordinator
 	pots       *potsLock
 	chain      chaintracker.ChainTracker
@@ -30,7 +48,7 @@ func (w *broadcastAwareWallet) UnlockPots() { w.pots.Unlock() }
 // Wallet returns the underlying wallet.Interface for use by other subsystems
 // (e.g. gossip mesh auth). The caller must not close it — NodeWallet owns the lifecycle.
 func (nw *NodeWallet) Wallet() sdk.Interface {
-	return &broadcastAwareWallet{Wallet: nw.inner, broadcasts: nw.services.broadcasts, pots: nw.pots, chain: nw.services}
+	return &broadcastAwareWallet{internalizingWallet: nw.internalizingWallet(), broadcasts: nw.services.broadcasts, pots: nw.pots, chain: nw.services}
 }
 
 // PaymentScripts returns the wallet-owned durable store of issued direct-pay

@@ -1569,7 +1569,7 @@ identity listed in `api.operator_keys`.
 |---|---|
 | `/admin/node`, `/admin/settings`, `/admin/topics`, `/admin/sites`, `/admin/sites/{entry}/scope`, `/admin/sites/{entry}/dns`, `/admin/peers`, `/admin/upgrade`, `/admin/doctor`, `/admin/boxes`, `/admin/ohttp`, `/admin/channels`, `/admin/channels/{id}`, `/admin/brc105/recovery` | GET |
 | `/admin/settings` | PATCH |
-| `/admin/restart`, `/admin/sites`, `/admin/peers`, `/admin/tx`, `/admin/boxes/suspend`, `/admin/boxes/resume`, `/admin/wallet/withdraw`, `/admin/ohttp/rotate`, `/admin/channels/{id}/close`, `/admin/channels/{id}/return` | POST |
+| `/admin/restart`, `/admin/sites`, `/admin/peers`, `/admin/tx`, `/admin/boxes/suspend`, `/admin/boxes/resume`, `/admin/wallet/withdraw`, `/admin/wallet/deposit`, `/admin/ohttp/rotate`, `/admin/channels/{id}/close`, `/admin/channels/{id}/return` | POST |
 | `/admin/topics/{manager}`, `/admin/sites/{entry}`, `/admin/sites/{entry}/pin`, `/admin/sites/{entry}/scope-limits`, `/admin/peers`, `/admin/peers/{identity}` | DELETE |
 | `/admin/topics/{manager}`, `/admin/sites/{entry}/pin`, `/admin/sites/{entry}/scope-limits` | PUT |
 | `/admin/tx/{txid}` | GET, PUT |
@@ -1588,6 +1588,69 @@ records.
 The `withheld_sends` counters count per-item privacy refusals only; items that a
 public index never contains, and family-level refusals before items are loaded,
 are not counted.
+
+### `POST /admin/wallet/deposit`
+
+Available from v3.10.2. Older nodes answer 404. Send a BRC-100
+`InternalizeActionArgs` JSON body. Encode `tx` as a numeric array of Atomic
+BEEF bytes, with at most 4,194,304 decoded bytes and a 20 MiB request limit.
+Include at least one selected output in `outputs`. Each entry specifies an
+`outputIndex` explicitly as a non-null integer, the `"wallet payment"` protocol,
+and a `paymentRemittance` with canonical base64 strings for `derivationPrefix`
+and `derivationSuffix` and the hex
+`senderIdentityKey`. Anvil uses a fixed wallet description and label.
+
+For BRC-29, the sender derives the P2PKH payment using the node wallet's
+identity public key as counterparty. The protocol is `[2,"3241645161d8"]`
+and the key ID joins the base64 prefix and suffix with one space. Anvil checks
+the selected outputs and SPV evidence, submits the transaction through its
+broadcasters, then credits the wallet's `default` basket after confirmed
+acceptance. A duplicate succeeds when the walk confirms the transaction is
+on the network or mined. An unresolved broadcast returns 503
+`ERR_DEPOSIT_UNAVAILABLE` without credit. An unmined payment can carry its
+parents in Atomic BEEF.
+
+A success returns `200 {"txid":"…","satoshis":N,"default_balance":M}`.
+After a lost reply, send the same transaction, selected outputs and
+remittances again. Anvil checks the selection against its durable deposit
+record and re-checks the selected payment outputs across baskets for the
+current wallet identity, including spent outputs. If the rows match and the
+action is still successful, Anvil returns the sum of the selected outputs,
+the txid and the current spendable `default_balance`. A failed or aborted
+action returns 422 `ERR_DEPOSIT_REJECTED`. Changed selections, missing or
+inconsistent wallet rows, and outputs converted to basket insertions return
+409 `ERR_DEPOSIT_CONFLICT`. A corrupt recorded amount returns 503
+`ERR_DEPOSIT_UNAVAILABLE`.
+
+Anvil retains the latest 4,096 deposit records. A recorded txid never runs
+wallet internalization again. Without a record, Anvil runs validation,
+broadcast and wallet internalization only if all selected outpoints are absent
+from the current wallet. An existing selected outpoint returns 409.
+
+If a deposit's parent is later double-spent, storage does not automatically
+replace an advert it already built on that deposit.
+
+| Status | `error` | Meaning |
+|---|---|---|
+| 400 | `ERR_DEPOSIT_INVALID` | Invalid request, including a base64 `tx`, missing remittance, or invalid output index |
+| 400 | `ERR_DEPOSIT_NOT_PAYMENT` | An output requests a protocol other than wallet payment or includes basket insertion instructions |
+| 413 | `ERR_DEPOSIT_TOO_LARGE` | Decoded transaction or JSON body exceeds its limit |
+| 422 | `ERR_DEPOSIT_NOT_TO_NODE` | An output does not match the node wallet's derived P2PKH script |
+| 422 | `ERR_DEPOSIT_SPV_INVALID` | The BEEF failed SPV validation |
+| 422 | `ERR_DEPOSIT_REJECTED` | The broadcaster walk returned a definite refusal or the recorded wallet action failed or was aborted |
+| 409 | `ERR_DEPOSIT_CONFLICT` | The request or current wallet disagrees with a recorded deposit, or a selected outpoint already exists in the current wallet without a deposit record |
+| 503 | `ERR_DEPOSIT_UNAVAILABLE` | Broadcast acceptance is unresolved, wallet processing could not finish, or the deposit record is corrupt |
+| 503 | `wallet unavailable` | The node has no wallet |
+
+**BRC-29 parity vector (test-only keys).**
+
+| Input or result | Value |
+|---|---|
+| Node root private key (hex) | `0000000000000000000000000000000000000000000000000000000000000001` |
+| Sender root private key (hex) | `0000000000000000000000000000000000000000000000000000000000000002` |
+| Derivation prefix (base64 of `deposit-prefix`) | `ZGVwb3NpdC1wcmVmaXg=` |
+| Derivation suffix (base64 of `deposit-suffix`) | `ZGVwb3NpdC1zdWZmaXg=` |
+| Expected P2PKH locking script (hex) | `76a914e48eb1856a0bb4c405aa63647a1b78e7d2672ee688ac` |
 
 ### `GET /admin/upgrade`
 
