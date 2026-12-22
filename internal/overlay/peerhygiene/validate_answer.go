@@ -34,17 +34,18 @@ var (
 //     Content-Type test that decodeLookupAnswer uses. decodeLookupAnswer runs
 //     the same decoding, with every wire-supplied count, length and output
 //     index checked against the bytes present before it is used, null outputs
-//     rejected, and any panic recovered. It first prices the decoding: a
-//     binary answer's shared BEEF by beefCost, a JSON answer by jsonCost, and
-//     refuses one over MaxBEEFParseCost or MaxJSONDecodeCost before anything
-//     parses it. It then caps the outputs at MaxLookupOutputs, counts every
-//     output's BEEF (a binary output's re-serialization, repeats included)
-//     against MaxAnswerBEEFBytes, and prices each JSON output's BEEF. Decoding
-//     is deterministic, so a body that passes decodes upstream to the
-//     identical LookupAnswer (the facilitator parity tests pin this), and
-//     upstream's allocations stay within the same bounds: the outpoint list and
-//     contexts within the body, the BEEF parse within its price, the output
-//     BEEFs within MaxAnswerBEEFBytes and the JSON decode within its price.
+//     rejected, and any panic recovered. It first prices a binary answer's
+//     shared BEEF by beefCost and refuses one over MaxBEEFParseCost before
+//     anything parses it; a JSON answer is decoded by decodeJSONAnswer, which
+//     charges each allocation against MaxJSONDecodeCost before making it. It
+//     then caps the outputs at MaxLookupOutputs, counts every output's BEEF (a
+//     binary output's re-serialization, repeats included) against
+//     MaxAnswerBEEFBytes, and prices each JSON output's BEEF. Decoding is
+//     deterministic, so a body that passes decodes upstream to the identical
+//     LookupAnswer (the facilitator parity tests pin this), and upstream's
+//     allocations stay within the same bounds: the outpoint list and contexts
+//     within the body, the BEEF parse within its price, the output BEEFs
+//     within MaxAnswerBEEFBytes and the JSON decode within MaxJSONDecodeCost.
 //  2. LookupResolver.Query and FindCompetentHosts dereference every output,
 //     call transaction.ParseBeef on its BEEF and TxID on the result.
 //     FindCompetentHosts bounds-checks the output index itself.
@@ -67,7 +68,11 @@ func ValidateLookupAnswer(contentType string, body []byte) error {
 
 // PrepareLookupAnswer checks one peer's /lookup reply as ValidateLookupAnswer
 // does and returns the reply to hand go-sdk's facilitator in its place, with
-// its Content-Type. A JSON reply is handed on as it came. A binary reply is
+// its Content-Type. A JSON reply is handed on as the answer decodeLookupAnswer
+// read from it, written in the simple form encodeJSONAnswer gives: no unknown
+// or repeated members, no escapes beyond the necessary ones, no malformed
+// UTF-8, so go-sdk's decoder reads exactly the answer checked here and
+// allocates within what decodeJSONAnswer charged for it. A binary reply is
 // handed on as the JSON answer of the outputs decodeLookupAnswer rebuilt from
 // it, so go-sdk decodes exactly the outputs checked here instead of
 // rebuilding them itself. Rebuilt by go-sdk v1.7.7, each output would carry
@@ -95,7 +100,7 @@ func PrepareLookupAnswer(contentType string, body []byte) (outType string, out [
 		}
 	}
 	if contentType != binaryContentType {
-		return contentType, body, nil
+		return contentType, encodeJSONAnswer(answer), nil
 	}
 	return "application/json", encodeOutputList(answer.Outputs), nil
 }

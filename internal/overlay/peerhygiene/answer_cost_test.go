@@ -3,11 +3,8 @@ package peerhygiene
 import (
 	"bytes"
 	"encoding/binary"
-	"encoding/json"
-	"fmt"
 	"runtime"
 	"runtime/debug"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -187,94 +184,6 @@ func adsBEEF(t *testing.T, n int) []byte {
 		t.Fatalf("Bytes: %v", err)
 	}
 	return raw
-}
-
-// TestJSONCost_BoundsWhatDecodingHolds: for every costly JSON shape, and an
-// answer of 300 honest outputs, decoding into a LookupAnswer holds no more
-// heap at its peak, nor keeps more after, than jsonCost prices.
-func TestJSONCost_BoundsWhatDecodingHolds(t *testing.T) {
-	const size = 512 << 10
-	result := func(elem string, n int) []byte {
-		return []byte(`{"type":"freeform","result":[` + strings.TrimSuffix(strings.Repeat(elem+",", n), ",") + `]}`)
-	}
-	var keys strings.Builder
-	for i := 0; i < size/9; i++ {
-		fmt.Fprintf(&keys, `"%x":0,`, i)
-	}
-	beef, err := adTx(1).BEEF()
-	if err != nil {
-		t.Fatalf("BEEF: %v", err)
-	}
-	item, _ := json.Marshal(&lookup.OutputListItem{Beef: beef})
-	shapes := map[string][]byte{
-		"tiny objects":  result(`{"":0}`, size/7),
-		"empty arrays":  result(`[]`, size/3),
-		"empty objects": result(`{}`, size/3),
-		"zeros":         result(`0`, size/2),
-		"empty strings": result(`""`, size/3),
-		"nulls":         result(`null`, size/5),
-		"nesting":       result(`[[[[0]]]]`, size/10),
-		"one long map":  []byte(`{"type":"freeform","result":{` + strings.TrimSuffix(keys.String(), ",") + `}}`),
-		"long string":   []byte(`{"type":"freeform","result":"` + strings.Repeat("a", size) + `"}`),
-		"empty outputs": []byte(`{"type":"output-list","outputs":[` + strings.Repeat(`{},`, size/3) + `{}]}`),
-		"300 outputs":   []byte(`{"type":"output-list","outputs":[` + strings.TrimSuffix(strings.Repeat(string(item)+",", 300), ",") + `]}`),
-	}
-	for name, raw := range shapes {
-		cost := jsonCost(raw)
-		const candidate300OutputsCost = 820_314 // c2d0dce8
-		if name == "300 outputs" && cost != candidate300OutputsCost {
-			t.Errorf("300 outputs cost %d, want %d", cost, candidate300OutputsCost)
-		}
-		peak, kept := liveHeap(func() any {
-			answer := &lookup.LookupAnswer{}
-			if err := json.Unmarshal(raw, answer); err != nil {
-				t.Errorf("%s: %v", name, err)
-			}
-			return answer
-		})
-		t.Logf("%-14s %7d bytes, cost %10d, peak %9d, kept %9d", name, len(raw), cost, peak, kept)
-		if peak > cost+floatingGarbage || kept > cost {
-			t.Errorf("%s: peak %d or kept %d is over jsonCost %d", name, peak, kept, cost)
-		}
-	}
-}
-
-func TestJSONCost_BoundsNumberArrayBEEF(t *testing.T) {
-	const size = 512 << 10
-	// 0 through 255, with their commas, occupy 914 bytes per cycle.
-	numberArray := jsonNumberArray(cyclingBytes(size * 256 / 914))
-	zeros := "[0" + strings.Repeat(",0", size/2-1) + "]"
-	middle := size/2 + 1
-	mixed := zeros[:middle] + `"0"` + zeros[middle+1:]
-	const prefix = `{"type":"output-list",`
-	outputs := `"outputs":[{"beef":` + zeros + ` }]`
-
-	shapes := []struct {
-		name        string
-		body        string
-		discount    bool
-		wantTypeErr bool
-	}{
-		{"a-number-array", prefix + "\n\"outputs\" : [ { \"beef\" : \t" + numberArray + `}]}`, true, false},
-		{"b-zeros", prefix + outputs + "}", true, false},
-		{"c-result", `{"type":"freeform","result":` + zeros + "}", false, false},
-		{"d-title-case", prefix + `"outputs":[{"Beef":` + zeros + `}]}`, false, false},
-		{"d-uppercase", prefix + `"outputs":[{"BEEF":` + zeros + `}]}`, false, false},
-		{"d-escaped", prefix + `"outputs":[{"\u0062eef":` + zeros + `}]}`, false, false},
-		{"e-nested-array", prefix + `"outputs":[{"beef":[` + zeros + `]}]}`, false, true},
-		{"f-duplicate-outputs", prefix + outputs + "," + outputs + "}", true, false},
-		{"g-duplicate-beef", prefix + `"outputs":[{"beef":` + zeros + `,"beef":` + zeros + `}]}`, true, false},
-		{"h-mixed-array", prefix + `"outputs":[{"beef":` + mixed + `}]}`, false, true},
-	}
-	for _, shape := range shapes {
-		t.Run(shape.name, func(t *testing.T) {
-			body := []byte(shape.body)
-			cost, old := checkLookupJSONHeap(t, body, shape.wantTypeErr), oldJSONCost(body)
-			if shape.discount && cost >= old || !shape.discount && cost < old {
-				t.Errorf("discount = %t, old cost %d, new cost %d", shape.discount, old, cost)
-			}
-		})
-	}
 }
 
 // TestLookupCaps_AdmitHonestAnswers: honest SHIP and SLAP answers pass the

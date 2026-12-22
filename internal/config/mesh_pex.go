@@ -4,9 +4,11 @@ import (
 	"fmt"
 	"net/url"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/config/settings"
+	"github.com/BurntSushi/toml"
 )
 
 // MeshConfig defines Anvil mesh peering via go-sdk auth.Peer + WebSocket.
@@ -73,6 +75,18 @@ func (c MeshConfig) closureKeyLeaf() string {
 
 func (c *MeshConfig) recordOverlayClosureSource(overlay []byte) {
 	c.recordClosureSource(settings.SourceOverlay, slices.Contains(settings.DocumentKeys(overlay, Config{}), "mesh."+c.closureKeyLeaf()))
+}
+
+// definedIgnoringCase reports whether the decoded file sets path, matching
+// each segment as the decoder does: ignoring case. A quoted key that holds a
+// dot is one segment, so it never stands for the nested key.
+func definedIgnoringCase(md toml.MetaData, path ...string) bool {
+	for _, key := range md.Keys() {
+		if len(key) == len(path) && slices.EqualFunc(key, path, strings.EqualFold) {
+			return true
+		}
+	}
+	return false
 }
 
 func (c *MeshConfig) recordClosureSource(source settings.Source, defined bool) {

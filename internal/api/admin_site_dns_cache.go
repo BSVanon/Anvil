@@ -2,20 +2,39 @@ package api
 
 import (
 	"context"
+	"errors"
 	"net"
 	"sync"
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/gateway"
 	"github.com/BSVanon/Anvil/internal/netguard"
-	"golang.org/x/sync/singleflight"
 )
 
 const (
 	siteDNSCacheTTL      = 60 * time.Second
 	siteDNSFreshInterval = 10 * time.Second
 	siteDNSCacheCapacity = 1024
+	// siteDNSFlightCapacity caps the refreshes in flight at once, each a
+	// goroutine and a map entry. A request for another domain while this many
+	// are running is answered at once with the report error "busy".
+	siteDNSFlightCapacity = 1024
+	// siteDNSReserveTimeout bounds how long a refresh waits for a cache slot.
+	siteDNSReserveTimeout = 15 * time.Second
 )
+
+// errSiteDNSBusy marks a refresh that could not start or find a cache slot.
+var errSiteDNSBusy = errors.New("site dns busy")
+
+// siteDNSFlight is one refresh of one domain, shared by every request that
+// asks for the domain while it runs. It runs on its own goroutine, so no
+// request owns it: each request waits for it or leaves on its own context.
+type siteDNSFlight struct {
+	done     chan struct{}
+	report   siteDNSReport
+	err      error
+	lookedUp bool
+}
 
 type siteDNSCacheEntry struct {
 	report    siteDNSReport
@@ -32,7 +51,7 @@ type siteDNSCache struct {
 	mu      sync.Mutex
 	entries map[string]siteDNSCacheEntry
 	changed chan struct{}
-	refresh singleflight.Group
+	flights map[string]*siteDNSFlight
 }
 
 func newSiteDNSCache(lookup SiteDNSLookup) *siteDNSCache {
@@ -43,6 +62,7 @@ func newSiteDNSCache(lookup SiteDNSLookup) *siteDNSCache {
 		lookup: lookup, interfaceAddrs: net.InterfaceAddrs, now: time.Now,
 		entries: make(map[string]siteDNSCacheEntry),
 		changed: make(chan struct{}),
+		flights: make(map[string]*siteDNSFlight),
 	}
 }
 
@@ -53,34 +73,84 @@ func (c *siteDNSCache) report(ctx context.Context, domain string, apiIPs gateway
 		return entry.report
 	}
 
-	// Share a refresh across concurrent requests. Its lookups have their own
-	// deadlines, so one disconnected operator cannot cancel it for the others.
-	lookedUp := false
-	value, err, _ := c.refresh.Do(domain, func() (any, error) {
-		entry, hit := c.get(domain, fresh, c.now())
-		if hit {
-			return entry.report, nil
-		}
-		entry, err := c.reserve(ctx, domain, fresh)
-		if err != nil {
-			return nil, err
-		}
-		entry.report = c.resolve(context.WithoutCancel(ctx), domain, apiIPs)
-		entry.checked = c.now()
-		entry.checking = false
-		entry.report.CheckedAt = entry.checked.UTC().Format(time.RFC3339)
-		c.put(domain, entry)
-		lookedUp = true
-		return entry.report, nil
-	})
-	if err != nil {
-		report := emptySiteDNSReport(domain)
-		report.CheckedAt = c.now().UTC().Format(time.RFC3339)
-		report.setLookupError(err)
-		return report
+	// Share a refresh across concurrent requests. It runs on its own
+	// goroutine and its lookups have their own deadlines, so a disconnected
+	// operator, the one who started it included, cannot cancel it for the
+	// others, and each request leaves on its own context.
+	flight, started := c.joinFlight(domain)
+	if flight == nil {
+		return c.failedReport(domain, errSiteDNSBusy)
 	}
-	report := value.(siteDNSReport)
-	report.Cached = !lookedUp
+	if started {
+		go c.runFlight(flight, domain, apiIPs, fresh)
+	}
+	select {
+	case <-flight.done:
+	case <-ctx.Done():
+		return c.failedReport(domain, ctx.Err())
+	}
+	if flight.err != nil {
+		return c.failedReport(domain, flight.err)
+	}
+	report := flight.report
+	report.Cached = !(started && flight.lookedUp)
+	return report
+}
+
+// joinFlight returns the refresh in flight for domain, starting one (and
+// reporting started) when there is none. It returns nil when siteDNSFlightCapacity
+// refreshes are already running.
+func (c *siteDNSCache) joinFlight(domain string) (flight *siteDNSFlight, started bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if flight, ok := c.flights[domain]; ok {
+		return flight, false
+	}
+	if len(c.flights) >= siteDNSFlightCapacity {
+		return nil, false
+	}
+	flight = &siteDNSFlight{done: make(chan struct{})}
+	c.flights[domain] = flight
+	return flight, true
+}
+
+func (c *siteDNSCache) runFlight(flight *siteDNSFlight, domain string, apiIPs gateway.APIIPSet, fresh bool) {
+	defer func() {
+		if r := recover(); r != nil {
+			flight.err = errors.New("site dns refresh failed")
+		}
+		c.mu.Lock()
+		delete(c.flights, domain)
+		c.mu.Unlock()
+		close(flight.done)
+	}()
+	if entry, hit := c.get(domain, fresh, c.now()); hit {
+		flight.report = entry.report
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), siteDNSReserveTimeout)
+	entry, err := c.reserve(ctx, domain, fresh)
+	cancel()
+	if err != nil {
+		flight.err = errSiteDNSBusy
+		return
+	}
+	entry.report = c.resolve(context.Background(), domain, apiIPs)
+	entry.checked = c.now()
+	entry.checking = false
+	entry.report.CheckedAt = entry.checked.UTC().Format(time.RFC3339)
+	c.put(domain, entry)
+	flight.report, flight.lookedUp = entry.report, true
+}
+
+func (c *siteDNSCache) failedReport(domain string, err error) siteDNSReport {
+	report := emptySiteDNSReport(domain)
+	report.CheckedAt = c.now().UTC().Format(time.RFC3339)
+	if errors.Is(err, errSiteDNSBusy) {
+		report.Error = "busy"
+	} else {
+		report.setLookupError(err)
+	}
 	return report
 }
 

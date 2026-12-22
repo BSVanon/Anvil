@@ -82,9 +82,10 @@ const (
 	// binary answer's shared BEEF, from which every output's re-serialized
 	// BEEF takes a subset, and each output's BEEF in a JSON answer.
 	MaxBEEFParseCost = 4 << 20
-	// MaxJSONDecodeCost (PJSON) caps jsonCost for a JSON answer as a whole,
-	// which bounds what decoding it, its interface{} "result" included,
-	// keeps.
+	// MaxJSONDecodeCost (PJSON) caps what decoding a JSON answer as a whole
+	// allocates, its interface{} "result" included. decodeJSONAnswer charges
+	// every allocation against it before making it, and the body handed on to
+	// go-sdk is the simple form its decoder allocates within it too.
 	MaxJSONDecodeCost = 2 << 20
 	// MaxOutputScriptChunks caps the chunks script.Chunks decodes from the
 	// locking script an output of an answer names. go-sdk's resolver and

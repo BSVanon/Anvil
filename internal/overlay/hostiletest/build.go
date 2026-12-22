@@ -55,9 +55,9 @@ func Costliest(t testing.TB, c *Canary, n int) []*Reply {
 // PastTheCaps returns one reply past each per-answer cap, named for that cap
 // and advertising c.Host of its name. Each passes every cap but its own, so
 // the guard refuses it only for as long as that cap is in place, and each is
-// sized so that letting it through costs far more than the caps allow. No
-// reply is past MaxLookupOutputs in JSON: MaxJSONDecodeCost prices an output
-// at no less than 592 bytes, so it admits no more than about 3,500. Nor is one
+// sized so that letting it through costs far more than the caps allow. None
+// is past MaxLookupOutputs in JSON: the binary reply covers that cap, and the
+// JSON decoder counts it in its own tests. Nor is one
 // past MaxAnswerBEEFBytes in JSON: a JSON reply carries its BEEFs in base64,
 // so MaxLookupResponseBytes holds 1.5 MiB of them at most, under the cap.
 func PastTheCaps(t testing.TB, c *Canary) []*Reply {

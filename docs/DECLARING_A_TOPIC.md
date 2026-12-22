@@ -242,7 +242,7 @@ All limits in this table are fixed.
 | Index and selector values | 64 multi-index elements per output; 256 index entries per output; 64 multi-selector values per array and 256 per query; 16 KiB one selector value; 64 KiB canonical value key. |
 | Admission runtime | 4 MiB locking script; 64 cryptographic checks per transaction and topic. |
 | Lookup runtime | 16 KiB query JSON; 100,000 distinct candidate records. The next candidate returns `query_too_broad`. |
-| Lookup answer | 10,000 outputs and 2 MiB BEEF per answer. |
+| Lookup answer | 10,000 outputs and 2 MiB BEEF per answer. A node applies a 2 MiB decode budget to the JSON answer of another host, which caps the elements of a freeform `result` array: about 14,400 bare zeros or 12,800 short strings. Output-list answers are unaffected. |
 | Refusal path | 256 bytes. |
 
 Configuration is separate from fixed caps.

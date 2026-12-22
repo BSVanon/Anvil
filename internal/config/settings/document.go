@@ -77,6 +77,30 @@ func documentKeys(data []byte, schema any, strict, rejectRoot bool) ([]string, e
 
 func walkDocument(document map[string]any, prefix string, specs map[string]keySpec, strict, rejectRoot bool, keys *[]string) error {
 	for name, value := range document {
+		if strings.Contains(name, ".") {
+			// A quoted dotted key is one literal key. The decoder never reads
+			// it as the nested setting of that name, so it supplies nothing.
+			// It is still accepted where it was, and refused where an
+			// unknown key is, or a root-only setting in the overlay.
+			path := name
+			if prefix != "" {
+				path = prefix + "." + name
+			}
+			_, known := specs[path]
+			if known && rejectRoot && isRootOnlySpec(specs, path) {
+				return fmt.Errorf("%s is root-only and cannot be set in the overlay", path)
+			}
+			if !known && !hasKeyPrefix(specs, path+".") && strict {
+				return fmt.Errorf("unknown config key %q", path)
+			}
+			continue
+		}
+		if !strict {
+			// The decoder matches a key to its field ignoring case, so a
+			// read of what is set must too. An overlay stays exact: it is
+			// merged by exact key.
+			name = canonicalSegment(specs, prefix, name)
+		}
 		path := name
 		if prefix != "" {
 			path = prefix + "." + name
@@ -110,6 +134,34 @@ func walkDocument(document map[string]any, prefix string, specs map[string]keySp
 		}
 	}
 	return nil
+}
+
+// canonicalSegment returns the spelling of the setting segment under prefix
+// that the TOML decoder gives name to: name itself when it is one, else the
+// first segment that equals it ignoring case, else name.
+func canonicalSegment(specs map[string]keySpec, prefix, name string) string {
+	lead := prefix
+	if lead != "" {
+		lead += "."
+	}
+	folded := ""
+	for key := range specs {
+		rest, ok := strings.CutPrefix(key, lead)
+		if !ok {
+			continue
+		}
+		segment, _, _ := strings.Cut(rest, ".")
+		if segment == name {
+			return name
+		}
+		if folded == "" && strings.EqualFold(segment, name) {
+			folded = segment
+		}
+	}
+	if folded != "" {
+		return folded
+	}
+	return name
 }
 
 func walkDocumentValue(value any, path string, specs map[string]keySpec, strict, rejectRoot bool, keys *[]string) error {

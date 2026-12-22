@@ -14,13 +14,15 @@ import (
 // transaction and 44 for every 2-byte duplicate merkle leaf, about 20 times
 // the input, and allocates 55 times it in all. encoding/json, decoding the
 // "result" member that LookupAnswer holds as an interface{}, keeps over 300
-// bytes for every 7-byte object such as {"":0}. beefCost and jsonCost walk the
-// bytes without allocating and price every element at or above what those
-// decoders keep alive for it, so an answer can be refused before a decoder
-// runs. The prices are upper bounds on the heap each element holds while it is
-// decoded, with a fifth or more to spare, also under the race detector, which
-// turns off the allocator's packing of tiny objects; the tests in
-// answer_cost_test.go measure the decoders against them.
+// bytes for every 7-byte object such as {"":0}. beefCost walks a BEEF's bytes
+// without allocating and prices every element at or above what go-sdk's parser
+// keeps alive for it, so a BEEF can be refused before the parser runs. The
+// prices are upper bounds on the heap each element holds while it is parsed,
+// with a fifth or more to spare, also under the race detector, which turns off
+// the allocator's packing of tiny objects; the tests in answer_cost_test.go
+// measure the parser against them. A JSON answer is not priced: it is decoded
+// by decodeJSONAnswer, which charges each allocation as it makes it (see
+// answer_cost_json.go).
 const (
 	// beefBaseCost covers the Beef value and its maps' fixed parts.
 	beefBaseCost = 512

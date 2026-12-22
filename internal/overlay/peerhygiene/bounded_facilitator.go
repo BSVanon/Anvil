@@ -165,11 +165,8 @@ func decodeLookupAnswer(contentType string, body []byte) (answer *lookup.LookupA
 	if contentType == binaryContentType {
 		return parseBinaryLookupAnswer(body)
 	}
-	if cost := jsonCost(body); cost > MaxJSONDecodeCost {
-		return nil, fmt.Errorf("lookup: decoding the JSON answer could cost %d bytes, over the %d-byte cap", cost, MaxJSONDecodeCost)
-	}
-	answer = &lookup.LookupAnswer{}
-	if err := json.Unmarshal(body, answer); err != nil {
+	answer, err = decodeJSONAnswer(body)
+	if err != nil {
 		return nil, err
 	}
 	// go-sdk's LookupResolver dereferences every output without a nil check,

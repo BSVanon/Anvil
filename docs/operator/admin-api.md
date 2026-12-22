@@ -149,13 +149,19 @@ token, and `--json` prints the response body.
 
 DNS outcomes use HTTP 200. The `error` field is empty on success or contains
 `nxdomain` (the resolver reported a missing name or record), `timeout`,
-`refused`, `servfail`, `proxy_all`, or `other`. The system resolver may group
+`refused`, `servfail`, `proxy_all`, `busy`, or `other`. The system resolver may group
 unrecognized DNS failures under `other`. Results from a successful lookup
 are included when the other lookup fails. If both fail, the address lookup
 error takes precedence. With `net.proxy_mode = "all"`, `error` is `proxy_all`
 and all four lists are empty. A malformed entry returns `site_invalid`, an IP
 or outpoint returns `site_not_domain`, and an unconfigured domain returns
 `site_unknown`. A site file read failure returns 500.
+
+`busy` means 1,024 other domains were already being checked, or a cache slot
+did not free within 15 seconds. Nothing was looked up, so ask again. A request
+that is cancelled before its check ends returns at once, with `other` (or
+`timeout` if its deadline passed), while the check finishes for the other
+requests waiting on it.
 
 For transaction reads, `limit` is 0 through 1,000 (0 selects 1,000). `after`
 must be a transaction ID. A transaction folder that is unset or not writable by
