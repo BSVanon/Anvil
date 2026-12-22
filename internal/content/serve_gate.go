@@ -168,11 +168,15 @@ func (p *servePolicy) gatePlain(w http.ResponseWriter, txid, vout string) (strin
 	}
 	normTxid, normVout, _ := strings.Cut(outpoint, "_")
 	if !p.allows(outpoint) {
-		p.refused.Add(1)
-		writeContentNotFound(w, http.StatusNotFound)
+		p.refusePlain(w)
 		return "", "", false
 	}
 	return normTxid, normVout, true
+}
+
+func (p *servePolicy) refusePlain(w http.ResponseWriter) {
+	p.refused.Add(1)
+	writeContentNotFound(w, http.StatusNotFound)
 }
 
 // refuseVersion answers a refused sequence request exactly as serveVersion

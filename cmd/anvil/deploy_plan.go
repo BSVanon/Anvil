@@ -1,7 +1,9 @@
 package main
 
 import (
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 
@@ -92,7 +94,7 @@ func deployResolvedPlan(plan deployPlan, configDir string, dryRun bool) {
 	}
 	if dryRun {
 		fmt.Printf("  [dry-run] would write %s\n", plan.unitPath)
-	} else if err := os.WriteFile(plan.unitPath, []byte(plan.unitContent), 0644); err != nil {
+	} else if err := writeDeployFile(plan.unitPath, plan.unitContent, 0644); err != nil {
 		fatal("write systemd unit: " + err.Error())
 	} else {
 		fmt.Printf("  wrote %s\n", plan.unitPath)
@@ -104,7 +106,7 @@ func deployResolvedPlan(plan deployPlan, configDir string, dryRun bool) {
 	}
 	if dryRun {
 		fmt.Printf("  [dry-run] would write %s%s\n", tomlPath, suffix)
-	} else if err := os.WriteFile(tomlPath, []byte(plan.configContent), 0644); err != nil {
+	} else if err := writeDeployFile(tomlPath, plan.configContent, 0644); err != nil {
 		fatal("write config file: " + err.Error())
 	} else {
 		fmt.Printf("  wrote %s%s\n", tomlPath, suffix)
@@ -120,6 +122,43 @@ func deployResolvedPlan(plan deployPlan, configDir string, dryRun bool) {
 func deployPlanInstalled(plan deployPlan, configDir string) bool {
 	_, err := os.Stat(filepath.Join(configDir, fmt.Sprintf("node-%s.toml", plan.node)))
 	return !os.IsNotExist(err)
+}
+
+func writeDeployFile(path, content string, mode os.FileMode) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
+	created := err == nil
+	if os.IsExist(err) {
+		f, err = os.OpenFile(path, os.O_WRONLY|os.O_TRUNC, mode)
+	}
+	if err != nil {
+		return err
+	}
+	return writeOpenedDeployFile(f, content, mode, created)
+}
+
+func writeOpenedDeployFile(f *os.File, content string, mode os.FileMode, created bool) error {
+	_, err := io.WriteString(f, content)
+	if err == nil && created {
+		err = f.Chmod(mode)
+	}
+	return errors.Join(err, f.Close())
+}
+
+func writeDeployEnv(path, content string) error {
+	const mode = 0600
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
+	if err != nil {
+		return fmt.Errorf("create env file %s", path)
+	}
+	if err := writeOpenedDeployFile(f, content, mode, true); err != nil {
+		_ = os.Remove(path)
+		return fmt.Errorf("write env file %s", path)
+	}
+	if err := deployHost.chown(path, "anvil"); err != nil {
+		_ = os.Remove(path)
+		return fmt.Errorf("set env file ownership: %s", path)
+	}
+	return nil
 }
 
 func deployNode(node, configDir, dataDir, installDir, seedPeer, nodeName, publicURL string, dryRun bool) {

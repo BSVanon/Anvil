@@ -75,6 +75,10 @@ func (d *ContentDirectory) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if result.fetchError != "" {
+		if result.fetchError == "fetch failed" && pointer.RefuseMapFetch(w) {
+			slog.Warn("gateway directory map fetch failed", "outpoint", mapOutpoint)
+			return
+		}
 		w.Header().Set("Cache-Control", "no-store")
 		http.Error(w, result.fetchError, http.StatusBadGateway)
 		return
@@ -109,6 +113,7 @@ func (d *ContentDirectory) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		basePath:     "/content/" + r.PathValue("origin") + "/",
 		cacheControl: pointer.CacheControl,
 		gate:         d.content.GateOutpoint,
+		refuseFetch:  pointer.RefuseMemberFetch,
 		prepare:      prepare,
 		apiErrors:    true,
 	})

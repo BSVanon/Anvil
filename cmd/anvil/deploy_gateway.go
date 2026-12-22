@@ -327,7 +327,7 @@ func deployGatewayNode(node, configDir, dataDir, installDir, apiHost string, arg
 	if dryRun {
 		fmt.Printf("  [dry-run] would write %s\n", unitPath)
 	} else {
-		if err := os.WriteFile(unitPath, []byte(unitContent), 0644); err != nil {
+		if err := writeDeployFile(unitPath, unitContent, 0644); err != nil {
 			fatal("write systemd unit: " + err.Error())
 		}
 		fmt.Printf("  wrote %s\n", unitPath)
@@ -356,7 +356,7 @@ func writeGatewayConfigIfMissing(tomlPath, node, dataDir, configDir, apiHost, no
 		if dryRun {
 			fmt.Printf("  [dry-run] would write %s (gateway)\n", tomlPath)
 		} else {
-			if err := os.WriteFile(tomlPath, []byte(tomlContent), 0644); err != nil {
+			if err := writeDeployFile(tomlPath, tomlContent, 0644); err != nil {
 				fatal("write config file: " + err.Error())
 			}
 			fmt.Printf("  wrote %s (gateway)\n", tomlPath)

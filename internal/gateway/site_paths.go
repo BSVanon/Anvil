@@ -127,6 +127,7 @@ type siteMapRoute struct {
 	cacheControl string
 	gate         func(http.ResponseWriter, string) (string, bool)
 	prepare      func(http.Header)
+	refuseFetch  func(http.ResponseWriter) bool
 	apiErrors    bool
 }
 
@@ -195,6 +196,10 @@ func (sh *SiteHandler) serveMapEntry(w http.ResponseWriter, r *http.Request, out
 		if route.apiErrors {
 			if message, notFound := content.NotFoundMessage(err); notFound {
 				http.Error(w, message, http.StatusNotFound)
+				return
+			}
+			if route.refuseFetch != nil && route.refuseFetch(w) {
+				sh.logger.Warn("gateway content fetch failed", "txid", txid)
 				return
 			}
 			w.Header().Set("Cache-Control", "no-store")

@@ -253,6 +253,11 @@ nothing but this node's own API answers.
 --json`: both scheduler unit files are this release's and the timer is
 enabled. `anvil doctor` also checks what systemd reports for them.
 
+`GET /admin/upgrade` and `sudo anvil upgrade auto status --json` include `advice`
+when the observation shows a newer release and the root install state is
+unreadable or records an unfinished installation. The value is
+`run: sudo anvil upgrade`.
+
 `desired` is null with a fixed `desired_reason` when this node's policy is
 missing, unsafe, or invalid. `observed` is null with an
 `observed_reason` when no readable root observation exists. Otherwise the

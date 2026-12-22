@@ -3,12 +3,14 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/doctor"
 	"github.com/BSVanon/Anvil/internal/updatepolicy"
 )
 
@@ -37,6 +39,10 @@ func automaticUpdateStatus(deps autoUpdateDeps) (updatepolicy.Status, error) {
 // automaticRootUpdateStatus is root's view, for `anvil upgrade auto status`:
 // root judges every node unit from systemd, as each root path does.
 func automaticRootUpdateStatus(deps autoUpdateDeps) (updatepolicy.Status, error) {
+	return rootUpdateStatus(deps, false)
+}
+
+func rootUpdateStatus(deps autoUpdateDeps, useDaemonAdvice bool) (updatepolicy.Status, error) {
 	status := updatepolicy.Status{}
 	targets, _, err := scanRootAutoServiceTargets(deps)
 	if err != nil {
@@ -52,7 +58,44 @@ func automaticRootUpdateStatus(deps autoUpdateDeps) (updatepolicy.Status, error)
 		status.DesiredReason = updatepolicy.ReasonUnitUnrecognized
 	}
 	finishAutomaticStatus(deps, &status, selected)
+	status.Advice = automaticStatusAdvice(deps, status)
+	if useDaemonAdvice {
+		configPath := defaultConfigPath()
+		if selected != nil && selected.ConfigPath != "" {
+			configPath = selected.ConfigPath
+		}
+		if advice, ok := daemonUpdateAdvice(configPath); ok {
+			status.Advice = advice
+		}
+	}
 	return status, nil
+}
+
+func daemonUpdateAdvice(configPath string) (string, bool) {
+	cfg, err := loadOperatorConfigCLI(configPath)
+	if err != nil {
+		return "", false
+	}
+	value, err := boxAdminCall(cfg, http.MethodGet, "/admin/upgrade", nil)
+	if err != nil || value == nil {
+		return "", false
+	}
+	raw, exists := value["advice"]
+	if !exists {
+		return "", true
+	}
+	advice, ok := raw.(string)
+	return advice, ok
+}
+
+func automaticStatusAdvice(deps autoUpdateDeps, status updatepolicy.Status) string {
+	if status.Observed != nil {
+		comparison, err := semverCompare(status.Observed.LatestVersion, deps.current)
+		if err == nil && comparison > 0 && doctorUpgradeInstallBlocked(deps) {
+			return doctor.UpgradeAdvice(false, "")
+		}
+	}
+	return ""
 }
 
 func finishAutomaticStatus(deps autoUpdateDeps, status *updatepolicy.Status, selected *autoServiceTarget) {

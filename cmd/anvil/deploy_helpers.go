@@ -79,7 +79,7 @@ type deployHostOperations struct {
 	installBinary  func(string, string, []string)
 	unitPath       func(string) string
 	chownRecursive func(string, string) error
-	chown          func(string, string)
+	chown          func(string, string) error
 	run            func(string, ...string) error
 }
 
@@ -209,8 +209,8 @@ func chownRecursiveWithRunner(path, username string, runner func(string, ...stri
 	return nil
 }
 
-func chown(path, username string) {
-	_ = exec.Command("chown", username+":"+username, path).Run()
+func chown(path, username string) error {
+	return exec.Command("chown", username+":"+username, path).Run()
 }
 
 func generateWIF() (wif string, identityPub string) {

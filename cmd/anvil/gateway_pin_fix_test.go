@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -136,8 +137,18 @@ func TestReloadPinWithdrawsNodeScopeBeforeFollowerRuns(t *testing.T) {
 		t.Fatal(err)
 	}
 	allow.Reload()
+	refused := serve(mux, "/content/"+asset+"?seq=-1")
+	if refused.Code != http.StatusNotFound || refused.Body.String() != "origin not tracked by this node\n" {
+		t.Fatalf("untracked node latest = %d %q", refused.Code, refused.Body.String())
+	}
+	if rec := serve(mux, "/content/"+origin+"?seq=-1"); rec.Code != refused.Code ||
+		!reflect.DeepEqual(rec.Header(), refused.Header()) || rec.Body.String() != refused.Body.String() {
+		t.Fatalf("scoped unprovable node latest = %d %v %q, want %d %v %q",
+			rec.Code, rec.Header(), rec.Body.String(), refused.Code, refused.Header(), refused.Body.String())
+	}
+	server.SetServePolicy(content.ServeAll, nil)
 	if rec := serve(mux, "/content/"+origin+"?seq=-1"); rec.Code != http.StatusServiceUnavailable || rec.Body.String() != "pinned version unavailable\n" {
-		t.Fatalf("unprovable node latest = %d %q", rec.Code, rec.Body.String())
+		t.Fatalf("all-mode unprovable node latest = %d %q", rec.Code, rec.Body.String())
 	}
 }
 

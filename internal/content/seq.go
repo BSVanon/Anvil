@@ -101,7 +101,8 @@ func (s *Server) ResolveOrigin(rawLocator string) (string, bool) {
 // serveVersion answers both /content/<locator>?seq=N and
 // /content/<locator>:N. N is relative to locator.
 func (s *Server) serveVersion(w http.ResponseWriter, r *http.Request, rawLocator string, seq int, directoryRedirect bool) {
-	resolved, h, ok := s.resolveVersion(w, rawLocator, seq)
+	policy := s.policy.Load()
+	resolved, h, ok := s.resolveVersion(w, rawLocator, seq, policy)
 	if !ok {
 		return
 	}
@@ -112,6 +113,10 @@ func (s *Server) serveVersion(w http.ResponseWriter, r *http.Request, rawLocator
 		if status >= http.StatusInternalServerError {
 			fallback = "fetch failed"
 			slog.Warn("content version fetch failed", "error", err)
+			if policy != nil && policy.mode == ServeScoped {
+				policy.refuseVersion(w)
+				return
+			}
 		} else {
 			slog.Debug("content version inscription not found", "error", err)
 		}
@@ -139,7 +144,7 @@ func (s *Server) serveVersion(w http.ResponseWriter, r *http.Request, rawLocator
 	writeCounted(w, r, insc.Data)
 }
 
-func (s *Server) resolveVersion(w http.ResponseWriter, rawLocator string, seq int) (VersionLocation, *versionHook, bool) {
+func (s *Server) resolveVersion(w http.ResponseWriter, rawLocator string, seq int, p *servePolicy) (VersionLocation, *versionHook, bool) {
 	locator, ok := versionOrigin(rawLocator)
 	if !ok {
 		http.Error(w, "invalid origin", http.StatusBadRequest)
@@ -147,9 +152,7 @@ func (s *Server) resolveVersion(w http.ResponseWriter, rawLocator string, seq in
 	}
 	// [content] serve, when not "all" (serve_gate.go): "off" refuses before
 	// any lookup; "scoped" checks the version a lookup resolves to before any
-	// fetch, and answers a failed lookup for a locator it does not serve as
-	// it answers an origin this node does not track.
-	p := s.policy.Load()
+	// fetch, and masks upstream failures with the scope refusal.
 	if p != nil && p.mode != ServeScoped {
 		p.refuseVersion(w)
 		return VersionLocation{}, nil, false
@@ -160,22 +163,30 @@ func (s *Server) resolveVersion(w http.ResponseWriter, rawLocator string, seq in
 		return VersionLocation{}, nil, false
 	}
 	resolved, err := h.r.ResolveVersionAt(locator, seq)
-	if errors.Is(err, ErrCurrentVersionUnavailable) {
-		http.Error(w, publicerr.Message(err, "pinned version unavailable"), http.StatusServiceUnavailable)
-		return VersionLocation{}, nil, false
-	}
 	if err != nil && p != nil && !p.admitsLocator(locator) {
 		p.refuseVersion(w)
 		return VersionLocation{}, nil, false
 	}
 	switch {
+	case errors.Is(err, ErrCurrentVersionUnavailable):
+		if p != nil {
+			slog.Warn("content pinned version unavailable", "error", err)
+			p.refuseVersion(w)
+		} else {
+			http.Error(w, publicerr.Message(err, "pinned version unavailable"), http.StatusServiceUnavailable)
+		}
+		return VersionLocation{}, nil, false
 	case errors.Is(err, ErrNotTracked), errors.Is(err, ErrNoVersion):
 		slog.Debug("content version not found", "error", err)
 		http.Error(w, publicerr.Message(err, "version not found"), http.StatusNotFound)
 		return VersionLocation{}, nil, false
 	case err != nil:
 		slog.Warn("content version lookup failed", "error", err)
-		http.Error(w, "version lookup failed", http.StatusBadGateway)
+		if p != nil {
+			p.refuseVersion(w)
+		} else {
+			http.Error(w, "version lookup failed", http.StatusBadGateway)
+		}
 		return VersionLocation{}, nil, false
 	}
 	if p != nil && !p.allowsVersion(resolved.Origin, resolved.ContentOutpoint) {

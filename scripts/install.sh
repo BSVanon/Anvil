@@ -42,6 +42,7 @@ TMPBIN=$(mktemp "${TMPDIR:-/tmp}/anvil-install.XXXXXX")
 TMPCHK=
 trap 'rm -f "$TMPBIN"; [ -z "$TMPCHK" ] || rm -f "$TMPCHK"' EXIT
 TMPCHK=$(mktemp "${TMPDIR:-/tmp}/anvil-checksums.XXXXXX")
+chmod 600 "$TMPBIN" "$TMPCHK"
 
 download() {
   if command -v curl >/dev/null 2>&1; then

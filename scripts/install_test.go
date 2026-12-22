@@ -283,3 +283,26 @@ func TestInstallDirectoryOverrideIsTestRootOnly(t *testing.T) {
 		t.Fatal("production install directory is not fixed outside the explicit test-root branch")
 	}
 }
+
+func TestFreshInstallModesUnderUmask(t *testing.T) {
+	for _, mask := range []string{"077", "777"} {
+		t.Run(mask, func(t *testing.T) {
+			bin := filepath.Join(t.TempDir(), "anvil")
+			write(t, bin, `#!/bin/bash
+set -eu
+[ "$(stat -c %a "$0")" = 755 ]
+checksums=("$TMPDIR"/anvil-checksums.*)
+[ "$(stat -c %a "${checksums[0]}")" = 600 ]
+`)
+			h := newHarness(t, bin)
+			wrapper := filepath.Join(h.root, "run-install")
+			t.Setenv("ANVIL_TEST_INSTALL_SCRIPT", h.script)
+			t.Setenv("ANVIL_TEST_UMASK", mask)
+			write(t, wrapper, "#!/bin/bash\numask \"$ANVIL_TEST_UMASK\"\nexec bash \"$ANVIL_TEST_INSTALL_SCRIPT\" \"$@\"\n")
+			h.script = wrapper
+			if out, err := h.run(); err != nil {
+				t.Fatalf("install with umask %s: %v: %s", mask, err, out)
+			}
+		})
+	}
+}

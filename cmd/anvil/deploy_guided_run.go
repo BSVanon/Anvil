@@ -13,6 +13,11 @@ func runGuidedDeploy(options deployOptions) (output string, runErr error) {
 		return "", fmt.Errorf("capture deploy output: %w", err)
 	}
 	path := capture.Name()
+	if err := capture.Chmod(0600); err != nil {
+		_ = capture.Close()
+		_ = os.Remove(path)
+		return "", fmt.Errorf("set deploy output capture mode: %w", err)
+	}
 	oldStdout, oldStderr, oldExit := os.Stdout, os.Stderr, commandExit
 	os.Stdout, os.Stderr = capture, capture
 	commandExit = func(code int) { panic(guidedDeployExit{code: code}) }

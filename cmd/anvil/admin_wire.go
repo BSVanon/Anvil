@@ -51,11 +51,8 @@ func (rt *nodeRuntime) adminConfig() api.AdminConfig {
 			deps := autoUpdateDepsProvider()
 			deps.paths.nodeDataDir = rt.cfg.Node.DataDir
 			status, err := automaticUpdateStatus(deps)
-			if err == nil && status.Observed != nil {
-				comparison, compareErr := semverCompare(status.Observed.LatestVersion, deps.current)
-				if compareErr == nil && comparison > 0 && doctorUpgradeInstallBlocked(deps) {
-					status.Advice = doctor.UpgradeAdvice(false, "")
-				}
+			if err == nil {
+				status.Advice = automaticStatusAdvice(deps, status)
 			}
 			return status, err
 		},

@@ -69,6 +69,10 @@ func installDeploySidecars(plan deployPlan, dryRun bool) error {
 		return err
 	}
 	defer os.Remove(f.Name())
+	if err := f.Chmod(0600); err != nil {
+		_ = f.Close()
+		return err
+	}
 	_, writeErr := f.Write(plan.sidecars)
 	err = errors.Join(writeErr, f.Sync(), f.Close())
 	if err != nil {

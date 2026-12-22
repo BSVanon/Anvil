@@ -66,7 +66,7 @@ func cmdUpgradeAuto(args []string) {
 		if err := autoStatusReadHint(deps); err != nil {
 			fatal(err.Error())
 		}
-		status, err := automaticRootUpdateStatus(deps)
+		status, err := rootUpdateStatus(deps, *asJSON)
 		if err != nil {
 			fatal(err.Error())
 		}

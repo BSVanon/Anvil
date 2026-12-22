@@ -138,7 +138,7 @@ func (s *Server) BootstrapBlock(w http.ResponseWriter, r *http.Request) {
 	// Error is expected (dummy txid won't be found) — but the block may now be cached.
 	if err != nil && !strings.Contains(err.Error(), "not found in block") && !strings.Contains(err.Error(), "not found in cached block") {
 		slog.Warn("content block fetch failed", "error", err)
-		http.Error(w, "block fetch failed", http.StatusBadGateway)
+		writeFetchFailure(w, s.policy.Load(), "block fetch failed")
 		return
 	}
 
@@ -182,7 +182,8 @@ func (s *Server) serveContent(w http.ResponseWriter, r *http.Request, directoryR
 		return
 	}
 	txid, vout, _ := strings.Cut(outpoint, "_")
-	if p := s.policy.Load(); p != nil {
+	p := s.policy.Load()
+	if p != nil {
 		if txid, vout, ok = p.gatePlain(w, txid, vout); !ok {
 			return
 		}
@@ -205,7 +206,7 @@ func (s *Server) serveContent(w http.ResponseWriter, r *http.Request, directoryR
 	rawHex, err := s.fetchRawTx(r.Context(), txid)
 	if err != nil {
 		slog.Warn("content transaction fetch failed", "error", err)
-		http.Error(w, "fetch failed", http.StatusBadGateway)
+		writeFetchFailure(w, p, "fetch failed")
 		return
 	}
 

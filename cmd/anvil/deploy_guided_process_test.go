@@ -49,7 +49,7 @@ func installGuidedTestHost(root string) {
 		},
 		unitPath:       func(service string) string { return filepath.Join(systemdDir, service+".service") },
 		chownRecursive: func(string, string) error { return nil },
-		chown:          func(string, string) {},
+		chown:          func(string, string) error { return nil },
 		run: func(name string, args ...string) error {
 			appendGuidedTestLog(root, "commands", strings.Join(append([]string{name}, args...), " "))
 			if os.Getenv("ANVIL_TEST_GUIDED_FAIL_SYSTEMD") == "1" && name == "systemctl" && len(args) > 0 && args[0] == "start" {

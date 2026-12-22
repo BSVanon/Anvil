@@ -305,7 +305,7 @@ func TestScopedSequenceForms(t *testing.T) {
 	})
 	fake.err = errors.New("store unavailable")
 	check(&gateIndex{origins: map[string]bool{origin: true}}, map[string]want{
-		"/content/" + origin + "?seq=-1":    {502, "version lookup failed\n"},
+		"/content/" + origin + "?seq=-1":    {404, notTracked},
 		"/content/" + untracked + "?seq=-1": {404, notTracked},
 	})
 }

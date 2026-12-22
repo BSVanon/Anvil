@@ -170,6 +170,7 @@ func TestChildMaskLeavesGroupBitsOnChildren(t *testing.T) {
 
 func TestDeployPreflightCreatesPrivateDataDirs(t *testing.T) {
 	stubDeployOwnership(t, nil)
+	deployHost.chown = func(string, string) error { return nil }
 	root := t.TempDir()
 	configDir := filepath.Join(root, "config")
 	dataDir := filepath.Join(root, "var", "lib", "anvil")
