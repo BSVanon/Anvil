@@ -1,6 +1,7 @@
 package sidecar_test
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -34,7 +35,11 @@ func newReplacementFixture(t *testing.T) replacementFixture {
 	server := api.NewServer(api.ServerConfig{AuthToken: "operator-token"})
 	t.Cleanup(server.Close)
 	server.SetSidecars(reg)
-	return replacementFixture{dir, filepath.Join(dir, "sidecars.json"), catalog, reg, server}
+	// A completed migration identifies a lost authoritative snapshot even
+	// during startup, when there is no prior in-memory registry.
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "sidecars.json"), []byte("[]"), 0600))
+	require.NoError(t, reg.Load())
+	return replacementFixture{dir, filepath.Join(dir, "sidecar-state.json"), catalog, reg, server}
 }
 
 func (f replacementFixture) write(t *testing.T, method, topic string, status int) {
@@ -51,19 +56,15 @@ func (f replacementFixture) write(t *testing.T, method, topic string, status int
 	f.server.Handler().ServeHTTP(response, request)
 	require.Equal(t, status, response.Code, response.Body.String())
 	if status == http.StatusAccepted {
-		require.Contains(t, response.Body.String(), "ERR_SIDECAR_REPAIR_PENDING")
+		require.JSONEq(t, `{"name":"worker","status":"repair_pending","code":"ERR_SIDECAR_REPAIR_PENDING"}`, response.Body.String())
 	}
 }
 
-func (f replacementFixture) restart(t *testing.T, missing bool) *sidecar.Registry {
+func (f replacementFixture) restart(t *testing.T, reason string) *sidecar.Registry {
 	t.Helper()
 	reg := sidecar.New(f.dir, nil)
 	reg.SetBindingCatalog(f.catalog)
-	if err := reg.Load(); missing {
-		require.NoError(t, err)
-	} else {
-		require.True(t, sidecar.IsRegistryRejection(err), "got %v", err)
-	}
+	require.ErrorContains(t, reg.Load(), reason)
 	return reg
 }
 
@@ -97,7 +98,11 @@ func TestAdminSidecarReplacementReadbackKeepsBothTopicsPaused(t *testing.T) {
 			requirePausedAdmission(t, f.reg, "tm_old", "tm_new")
 			require.Error(t, f.reg.RegistryWatcherTickForTest(t.Context()))
 			requirePausedAdmission(t, f.reg, "tm_old", "tm_new")
-			restarted := f.restart(t, fault == "missing")
+			reason := sidecar.StateMissing
+			if fault == "unreadable" {
+				reason = sidecar.StateUnreadable
+			}
+			restarted := f.restart(t, reason)
 			requirePausedAdmission(t, restarted, "tm_old", "tm_new")
 			require.NoError(t, os.Rename(held, f.registry))
 			for _, reg := range []*sidecar.Registry{f.reg, restarted} {
@@ -106,7 +111,7 @@ func TestAdminSidecarReplacementReadbackKeepsBothTopicsPaused(t *testing.T) {
 				require.True(t, reg.HasAdmissionBinding("tm_new"))
 				require.False(t, reg.AdmissionPaused("tm_new"))
 			}
-			require.NoFileExists(t, f.registry+".pending-key")
+			require.NoFileExists(t, filepath.Join(f.dir, "sidecars.json.pending-key"))
 		})
 	}
 }
@@ -114,14 +119,11 @@ func TestAdminSidecarReplacementReadbackKeepsBothTopicsPaused(t *testing.T) {
 func TestAdminSidecarReplacementBindingFailureKeepsTopicsPaused(t *testing.T) {
 	f := newReplacementFixture(t)
 	f.write(t, http.MethodPost, "tm_old", http.StatusOK)
-	bindings := filepath.Join(f.dir, "sidecar-decision-bindings.json")
-	require.NoError(t, os.Remove(bindings))
-	require.NoError(t, os.Mkdir(bindings, 0700))
+	f.reg.FailRegistryDirectorySyncForTest()
 	f.write(t, http.MethodPut, "tm_new", http.StatusAccepted)
 	requirePausedAdmission(t, f.reg, "tm_new")
 	require.NoError(t, os.Remove(f.registry))
-	require.NoError(t, os.Remove(bindings))
-	requirePausedAdmission(t, f.restart(t, true), "tm_old", "tm_new")
+	requirePausedAdmission(t, f.restart(t, sidecar.StateMissing), "tm_old", "tm_new")
 }
 
 func TestAdminSidecarIncompleteIntentRefusesStartupAndPausesAdmission(t *testing.T) {
@@ -131,40 +133,39 @@ func TestAdminSidecarIncompleteIntentRefusesStartupAndPausesAdmission(t *testing
 			f.catalog.LookupServices = map[string]bool{"ls_view": true}
 			f.reg.SetBindingCatalog(f.catalog)
 			f.write(t, http.MethodPost, "tm_old", http.StatusOK)
-			bindings := filepath.Join(f.dir, "sidecar-decision-bindings.json")
-			require.NoError(t, os.Remove(bindings))
-			require.NoError(t, os.Mkdir(bindings, 0700))
+			f.reg.FailRegistryDirectorySyncForTest()
 			entry := sidecar.DefaultEntry("worker", "http://127.0.0.1:1")
 			entry.LookupServices = []string{"ls_view"}
 			entry.AdmissionTopics = []string{"tm_new"}
 			require.ErrorIs(t, f.reg.Set(entry), sidecar.ErrRepairPending)
 
-			path := f.registry + ".pending-key"
-			data, err := os.ReadFile(path)
+			data, err := os.ReadFile(f.registry)
 			require.NoError(t, err)
-			var intent map[string]json.RawMessage
-			require.NoError(t, json.Unmarshal(data, &intent))
-			require.Contains(t, intent, "PreviousBindings")
-			if fault == "shortened" {
-				intent["Bindings"] = json.RawMessage(`[["ls_view"]]`)
-			} else {
-				delete(intent, "Bindings")
+			var envelope struct {
+				State json.RawMessage   `json:"state"`
+				Hash  [sha256.Size]byte `json:"sha256"`
 			}
-			damaged, err := json.Marshal(intent)
+			require.NoError(t, json.Unmarshal(data, &envelope))
+			var payload map[string]json.RawMessage
+			require.NoError(t, json.Unmarshal(envelope.State, &payload))
+			require.Contains(t, payload, "bindings")
+			if fault == "shortened" {
+				payload["bindings"] = json.RawMessage(`[["ls_view"]]`)
+			} else {
+				delete(payload, "bindings")
+			}
+			envelope.State, err = json.Marshal(payload)
 			require.NoError(t, err)
-			require.NoError(t, os.WriteFile(path, damaged, 0600))
-			require.NoError(t, os.Rename(f.registry, f.registry+".held"))
+			envelope.Hash = sha256.Sum256(envelope.State)
+			damaged, err := json.Marshal(envelope)
+			require.NoError(t, err)
+			require.NoError(t, os.WriteFile(f.registry, damaged, 0600))
 
-			restarted := sidecar.New(f.dir, nil)
-			restarted.SetBindingCatalog(f.catalog)
-			require.ErrorIs(t, restarted.Load(), sidecar.ErrSavedDecisionBindings)
+			restarted := f.restart(t, sidecar.StateDamaged)
 			requirePausedAdmission(t, restarted, "tm_old", "tm_new")
-
-			require.NoError(t, os.Rename(f.registry+".held", f.registry))
 			require.Error(t, restarted.RegistryWatcherTickForTest(t.Context()))
 			requirePausedAdmission(t, restarted, "tm_new")
-			require.NoError(t, os.WriteFile(path, data, 0600))
-			require.NoError(t, os.Remove(bindings))
+			require.NoError(t, os.WriteFile(f.registry, data, 0600))
 			require.NoError(t, restarted.RegistryWatcherTickForTest(t.Context()))
 			require.True(t, restarted.HasAdmissionBinding("tm_new"))
 			require.False(t, restarted.AdmissionPaused("tm_new"))
@@ -184,7 +185,7 @@ func TestAdminSidecarReadbackAndIntentLossKeepsLiveTopicsPaused(t *testing.T) {
 			held := f.registry + ".held"
 			f.reg.AfterRegistryWriteForTest(func() {
 				require.NoError(t, os.Rename(f.registry, held))
-				require.NoError(t, os.Remove(f.registry+".pending-key"))
+				require.NoFileExists(t, filepath.Join(f.dir, "sidecars.json.pending-key"))
 			})
 			f.write(t, method, "tm_new", http.StatusAccepted)
 			requirePausedAdmission(t, f.reg, topics...)
@@ -194,6 +195,43 @@ func TestAdminSidecarReadbackAndIntentLossKeepsLiveTopicsPaused(t *testing.T) {
 			require.NoError(t, f.reg.RegistryWatcherTickForTest(t.Context()))
 			require.True(t, f.reg.HasAdmissionBinding("tm_new"))
 			require.False(t, f.reg.AdmissionPaused("tm_new"))
+		})
+	}
+}
+
+func TestAdminSidecarPendingBindingSurvivesMissingRegistryAtRestart(t *testing.T) {
+	for _, saved := range []string{"absent", "older", "unreadable"} {
+		t.Run(saved, func(t *testing.T) {
+			f := newReplacementFixture(t)
+			if saved == "older" {
+				f.write(t, http.MethodPost, "tm_old", http.StatusOK)
+			}
+			held := f.registry + ".held"
+			f.reg.AfterRegistryWriteForTest(func() {
+				require.NoError(t, os.Rename(f.registry, held))
+			})
+			method := http.MethodPost
+			if saved == "older" {
+				method = http.MethodPut
+			}
+			f.write(t, method, "tm_new", http.StatusAccepted)
+			require.True(t, f.reg.HasAdmissionBinding("tm_new"))
+			bindings := filepath.Join(f.dir, "sidecar-decision-bindings.json")
+			switch saved {
+			case "older":
+				require.NoError(t, os.WriteFile(bindings, []byte(`[null,["tm_old"]]`), 0600))
+			case "unreadable":
+				require.NoError(t, os.Mkdir(bindings, 0700))
+			}
+			restarted := f.restart(t, sidecar.StateMissing)
+			requirePausedAdmission(t, restarted, "tm_new")
+			if saved == "older" {
+				requirePausedAdmission(t, restarted, "tm_old")
+			}
+			require.NoError(t, os.Rename(held, f.registry))
+			require.NoError(t, restarted.Load())
+			require.False(t, restarted.AdmissionPaused("tm_new"))
+			require.NoFileExists(t, filepath.Join(f.dir, "sidecars.json.pending-key"))
 		})
 	}
 }

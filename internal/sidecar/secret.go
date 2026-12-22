@@ -1,13 +1,11 @@
 package sidecar
 
 import (
-	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
-	"os"
 	"path/filepath"
 )
 
@@ -50,40 +48,15 @@ func (c credential) matches(entry Entry) bool {
 }
 
 func NewSecrets(dataDir string) *Secrets {
-	return &Secrets{path: filepath.Join(dataDir, "sidecar-secrets.json")}
+	return &Secrets{path: filepath.Join(dataDir, legacySecretsName)}
 }
 
-// Ensure returns the existing or newly generated lowercase hex secret.
 func (s *Secrets) Ensure(name string) (string, error) {
-	return s.generate(name, false)
+	return LocalSecret(filepath.Dir(s.path), name, false)
 }
 
-// Rotate replaces the existing secret, or creates one if absent.
 func (s *Secrets) Rotate(name string) (string, error) {
-	return s.generate(name, true)
-}
-
-func (s *Secrets) generate(name string, rotate bool) (string, error) {
-	if !namePattern.MatchString(name) {
-		return "", errors.New("invalid sidecar name")
-	}
-	var secret string
-	err := s.update(func(all map[string]credential) (bool, error) {
-		previous := all[name]
-		secret = previous.Key
-		if secret != "" && !rotate {
-			return false, nil
-		}
-		var err error
-		secret, err = randomHex(32)
-		previous.Key = secret
-		all[name] = previous
-		return true, err
-	})
-	if err != nil {
-		return "", err
-	}
-	return secret, nil
+	return LocalSecret(filepath.Dir(s.path), name, true)
 }
 
 func (s *Secrets) Secret(name string) (string, bool) {
@@ -92,13 +65,9 @@ func (s *Secrets) Secret(name string) (string, bool) {
 }
 
 func (s *Secrets) forEntry(entry Entry) (string, bool) {
-	retired, retirementErr := s.readRetirements()
 	all, err := s.read()
 	key := all[entry.Name]
-	if retirementErr != nil || err != nil || !key.matches(entry) || retired.contains(entry.Name, key.Key) {
-		return "", false
-	}
-	return key.Key, true
+	return key.Key, err == nil && key.matches(entry)
 }
 
 func (s *Secrets) read() (map[string]credential, error) {
@@ -107,113 +76,30 @@ func (s *Secrets) read() (map[string]credential, error) {
 }
 
 func (s *Secrets) readStamped() (map[string]credential, fileStamp, error) {
+	state, stamp, err := readState(filepath.Join(filepath.Dir(s.path), stateFileName))
+	return state.Keys, stamp, err
+}
+
+func (s *Secrets) readLegacy() (map[string]credential, fileStamp, error) {
 	all := make(map[string]credential)
 	stamp, err := readJSON(s.path, &all, true)
-	if err != nil || all == nil || len(all) > maxEntries {
+	if err != nil || !validCredentials(all) {
 		return nil, stamp, errSecrets
-	}
-	for name, key := range all {
-		if !namePattern.MatchString(name) || !validHexToken(key.Key, 32) ||
-			key.Instance != "" && !validHexToken(key.Instance, 16) {
-			return nil, stamp, errSecrets
-		}
 	}
 	return all, stamp, nil
 }
 
-func (s *Secrets) update(change func(map[string]credential) (bool, error)) error {
-	err := withSidecarLock(context.Background(), s.path, true, func(bool) error {
-		all, err := s.read()
-		if err != nil {
-			return err
-		}
-		changed, err := change(all)
-		if err != nil {
-			return err
-		}
-		if !changed {
-			return nil
-		}
-		if len(all) > maxEntries {
-			return errSecrets
-		}
-		return writeJSON(s.path, all)
-	})
-	if err != nil {
-		return errSecrets
+func validCredentials(all map[string]credential) bool {
+	if all == nil || len(all) > maxEntries {
+		return false
 	}
-	return nil
-}
-
-func secretsNeedUpdate(entries []Entry, all map[string]credential, intent keyIntent, retired retiredKeys) bool {
-	if len(entries) != len(all) {
-		return true
-	}
-	for _, entry := range entries {
-		key := all[entry.Name]
-		if !key.matches(entry) || retired.contains(entry.Name, key.Key) ||
-			entry.Name == intent.Name && (key.Key != intent.Secret || key.Instance != intent.Instance) {
-			return true
+	for name, key := range all {
+		if !ValidName(name) || !validHexToken(key.Key, 32) ||
+			key.Instance != "" && !validHexToken(key.Instance, 16) {
+			return false
 		}
 	}
-	return false
-}
-
-func (s *Secrets) reconcile(ctx context.Context, entries []Entry, registryLocked bool, intent keyIntent, retired retiredKeys) error {
-	all, err := s.read()
-	if err != nil || len(retired) == 0 && !secretsNeedUpdate(entries, all, intent, retired) {
-		return err
-	}
-	if !registryLocked {
-		return errLockRequired
-	}
-	err = withSidecarLock(ctx, s.path, true, func(bool) error {
-		if err := s.reconcileLocked(entries, intent, retired); err != nil {
-			return err
-		}
-		if len(retired) != 0 {
-			return os.Remove(s.retirementsPath())
-		}
-		return nil
-	})
-	if err != nil {
-		return errSecrets
-	}
-	return nil
-}
-
-// reconcileLocked installs the intent key or reissues any key whose instance
-// cannot be confirmed. The key and its instance are written atomically.
-func (s *Secrets) reconcileLocked(entries []Entry, intent keyIntent, retired retiredKeys) error {
-	all, err := s.read()
-	if err != nil || !secretsNeedUpdate(entries, all, intent, retired) {
-		return err
-	}
-	next := make(map[string]credential, len(entries))
-	for _, entry := range entries {
-		key := all[entry.Name]
-		wasRetired := retired.contains(entry.Name, key.Key)
-		if entry.Name == intent.Name {
-			if retired[entry.Name] == keyDigest(intent.Secret) || wasRetired && key.Key == intent.Secret {
-				return errSecrets
-			}
-			key = credential{Key: intent.Secret, Instance: intent.Instance, Reissued: wasRetired}
-		} else if !key.matches(entry) || wasRetired {
-			key = credential{Reissued: wasRetired || entry.credentialBound || key.Key != "" || entry.edit != ""}
-			if key.Reissued {
-				key.Instance = entry.instance
-			}
-			key.Key, err = randomHex(32)
-			if err != nil {
-				return errSecrets
-			}
-		}
-		next[entry.Name] = key
-	}
-	if err := writeJSON(s.path, next); err != nil {
-		return errSecrets
-	}
-	return nil
+	return true
 }
 
 func validHexToken(value string, size int) bool {

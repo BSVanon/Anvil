@@ -87,9 +87,10 @@ func TestControlReloadBindAndBodyCap(t *testing.T) {
 	entry, ok := f.registry.Get(f.entry.Name)
 	require.True(t, ok)
 	entry.Events = []string{"chain.tip"}
-	require.NoError(t, writeEntries(f.registry.path, []Entry{entry}))
+	editTestState(t, f.registry, func(state *stateFile) { state.Entries = []Entry{entry} })
 	require.NoError(t, f.registry.Load())
 	waitForStartupCheck(t, f.journal)
+	require.NotNil(t, f.listener)
 	tcp, ok := f.listener.Addr().(*net.TCPAddr)
 	require.True(t, ok)
 	require.Equal(t, "127.0.0.1", tcp.IP.String())
@@ -112,7 +113,7 @@ func TestControlReloadBindAndBodyCap(t *testing.T) {
 	require.Equal(t, http.StatusNotFound, resp.StatusCode)
 
 	entry.Events = nil
-	require.NoError(t, writeEntries(f.registry.path, []Entry{entry}))
+	editTestState(t, f.registry, func(state *stateFile) { state.Entries = []Entry{entry} })
 	require.NoError(t, f.registry.Load())
 	require.Nil(t, f.listener)
 	require.Eventually(t, func() bool { return journalIdle(f.journal) }, time.Second, time.Millisecond)

@@ -1,0 +1,569 @@
+[
+  {
+    "Label": "unused",
+    "Code": 200,
+    "Headers": {
+      "Access-Control-Allow-Headers": [
+        "Content-Type, Authorization, X-App-Token, X-Anvil-Auth, X402-Proof, X-Bsv-Payment, X-Topics, x-includes-off-chain-values, x-aggregation, X-BSV-Topic, X-Overlay-Cursor, x-bsv-beef, x-bsv-sender, x-bsv-nonce, x-bsv-time, x-bsv-vout, x-bsv-channel, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-sig, X-BSV-Auth-Version, X-BSV-Auth-Message-Type, X-BSV-Auth-Identity-Key, X-BSV-Auth-Nonce, X-BSV-Auth-Your-Nonce, X-BSV-Auth-Signature, X-BSV-Auth-Request-ID, X-BSV-Auth-Requested-Certificates"
+      ],
+      "Access-Control-Allow-Methods": [
+        "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+      ],
+      "Access-Control-Allow-Origin": [
+        "*"
+      ],
+      "Access-Control-Expose-Headers": [
+        "X-Overlay-Gasp-Enabled, X-Overlay-Gasp-Initial-Sync-Done, X-Overlay-Gasp-Last-Sync-Unix, X-Overlay-Gasp-Interval-Secs, X-Overlay-Truncated, X-Overlay-Cursor, X-Overlay-Omitted, X-BEEF-Source, X-BEEF-Subject-Proven, x-bsv-sats, x-bsv-server, x-bsv-channel-accept, x-bsv-channel-terms, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-balance, x-bsv-channel-error, Retry-After, X-BSV-Payment-Version, X-BSV-Payment-Satoshis-Required, X-BSV-Payment-Derivation-Prefix, X-BSV-Payment-Satoshis-Paid, X-BSV-Auth-Version, X-BSV-Auth-Message-Type, X-BSV-Auth-Identity-Key, X-BSV-Auth-Nonce, X-BSV-Auth-Your-Nonce, X-BSV-Auth-Signature, X-BSV-Auth-Request-ID, X-BSV-Auth-Requested-Certificates"
+      ],
+      "Content-Type": [
+        "application/json"
+      ]
+    },
+    "Bytes": "{\"sidecars\":[]}\n"
+  },
+  {
+    "Label": "unused /mesh/nodes",
+    "Code": 200,
+    "Headers": {
+      "Access-Control-Allow-Headers": [
+        "Content-Type, Authorization, X-App-Token, X-Anvil-Auth, X402-Proof, X-Bsv-Payment, X-Topics, x-includes-off-chain-values, x-aggregation, X-BSV-Topic, X-Overlay-Cursor, x-bsv-beef, x-bsv-sender, x-bsv-nonce, x-bsv-time, x-bsv-vout, x-bsv-channel, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-sig"
+      ],
+      "Access-Control-Allow-Methods": [
+        "GET, POST, DELETE, OPTIONS"
+      ],
+      "Access-Control-Allow-Origin": [
+        "*"
+      ],
+      "Access-Control-Expose-Headers": [
+        "X-Overlay-Gasp-Enabled, X-Overlay-Gasp-Initial-Sync-Done, X-Overlay-Gasp-Last-Sync-Unix, X-Overlay-Gasp-Interval-Secs, X-Overlay-Truncated, X-Overlay-Cursor, X-Overlay-Omitted, X-BEEF-Source, X-BEEF-Subject-Proven, x-bsv-sats, x-bsv-server, x-bsv-channel-accept, x-bsv-channel-terms, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-balance, x-bsv-channel-error, Retry-After"
+      ],
+      "Content-Type": [
+        "application/json"
+      ]
+    },
+    "Bytes": "{\"count\":1,\"nodes\":[{\"identity\":\"\",\"name\":\"anvil\",\"version\":\"3.10.1\",\"url\":\"\",\"last_seen\":\"fixture-clock\",\"evidence\":{\"self\":true,\"direct_peer\":false,\"heartbeat\":false,\"overlay\":false}}],\"private_count\":0,\"private_nodes\":[],\"total\":1,\"truncated\":false}\n"
+  },
+  {
+    "Label": "unused /.well-known/anvil",
+    "Code": 200,
+    "Headers": {
+      "Access-Control-Allow-Headers": [
+        "Content-Type, Authorization, X-App-Token, X-Anvil-Auth, X402-Proof, X-Bsv-Payment, X-Topics, x-includes-off-chain-values, x-aggregation, X-BSV-Topic, X-Overlay-Cursor, x-bsv-beef, x-bsv-sender, x-bsv-nonce, x-bsv-time, x-bsv-vout, x-bsv-channel, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-sig"
+      ],
+      "Access-Control-Allow-Methods": [
+        "GET, POST, DELETE, OPTIONS"
+      ],
+      "Access-Control-Allow-Origin": [
+        "*"
+      ],
+      "Access-Control-Expose-Headers": [
+        "X-Overlay-Gasp-Enabled, X-Overlay-Gasp-Initial-Sync-Done, X-Overlay-Gasp-Last-Sync-Unix, X-Overlay-Gasp-Interval-Secs, X-Overlay-Truncated, X-Overlay-Cursor, X-Overlay-Omitted, X-BEEF-Source, X-BEEF-Subject-Proven, x-bsv-sats, x-bsv-server, x-bsv-channel-accept, x-bsv-channel-terms, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-balance, x-bsv-channel-error, Retry-After"
+      ],
+      "Content-Type": [
+        "application/json"
+      ]
+    },
+    "Bytes": "{\"capabilities\":[{\"access\":\"GET /tx/{txid}/beef\",\"description\":\"Verify any BSV transaction with merkle proof against synced headers\",\"payment\":\"free\",\"type\":\"spv-verification\"},{\"access\":\"GET /headers/tip\",\"description\":\"Full BSV header chain synced to tip\",\"height\":0,\"payment\":\"free\",\"type\":\"header-chain\"}],\"mesh\":{\"discovery\":\"overlay-ship\",\"gossip\":\"websocket\"},\"name\":\"anvil\",\"network\":\"bsv-mainnet\",\"payment\":{\"discovery\":\"/.well-known/x402\",\"methods\":[\"BRC-121\",\"X-Bsv-Payment\"],\"non_custodial\":true,\"settlement\":\"BSV\",\"standard\":\"HTTP-402\"},\"protocol\":\"anvil-mesh\",\"services\":{\"broadcast\":{\"enabled\":false,\"state\":\"off\"},\"claim_pools\":{\"enabled\":false,\"state\":\"off\"},\"content\":{\"enabled\":true,\"mode\":\"all\",\"state\":\"on\"},\"data_feeds\":{\"enabled\":false,\"state\":\"off\"},\"mempool_watch\":{\"enabled\":false,\"state\":\"off\"},\"messagebox\":{\"enabled\":false,\"state\":\"off\"},\"ohttp_gateway\":{\"enabled\":false,\"state\":\"off\"},\"overlay_topics\":{\"enabled\":false,\"state\":\"off\"},\"owner_relay\":{\"enabled\":false,\"state\":\"off\"},\"payments\":{\"enabled\":false,\"state\":\"off\"},\"queues\":{\"enabled\":false,\"state\":\"off\"},\"storage\":{\"enabled\":false,\"state\":\"off\"},\"web_push\":{\"enabled\":false,\"state\":\"off\"}},\"source\":\"https://github.com/BSVanon/Anvil\",\"version\":\"3.10.1\"}\n"
+  },
+  {
+    "Label": "unused /.well-known/x402",
+    "Code": 200,
+    "Headers": {
+      "Access-Control-Allow-Headers": [
+        "Content-Type, Authorization, X-App-Token, X-Anvil-Auth, X402-Proof, X-Bsv-Payment, X-Topics, x-includes-off-chain-values, x-aggregation, X-BSV-Topic, X-Overlay-Cursor, x-bsv-beef, x-bsv-sender, x-bsv-nonce, x-bsv-time, x-bsv-vout, x-bsv-channel, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-sig"
+      ],
+      "Access-Control-Allow-Methods": [
+        "GET, POST, DELETE, OPTIONS"
+      ],
+      "Access-Control-Allow-Origin": [
+        "*"
+      ],
+      "Access-Control-Expose-Headers": [
+        "X-Overlay-Gasp-Enabled, X-Overlay-Gasp-Initial-Sync-Done, X-Overlay-Gasp-Last-Sync-Unix, X-Overlay-Gasp-Interval-Secs, X-Overlay-Truncated, X-Overlay-Cursor, X-Overlay-Omitted, X-BEEF-Source, X-BEEF-Subject-Proven, x-bsv-sats, x-bsv-server, x-bsv-channel-accept, x-bsv-channel-terms, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-balance, x-bsv-channel-error, Retry-After"
+      ],
+      "Content-Type": [
+        "application/json"
+      ]
+    },
+    "Bytes": "{\"endpoints\":[{\"description\":\"Node health, version, and current header height\",\"method\":\"GET\",\"path\":\"/status\",\"price\":0},{\"description\":\"Extended node stats: envelope counts, active topics, mesh peers, overlay registrations\",\"method\":\"GET\",\"path\":\"/stats\",\"price\":0},{\"description\":\"Current BSV header chain tip with block hash\",\"method\":\"GET\",\"path\":\"/headers/tip\",\"price\":0},{\"description\":\"SPV verification — returns transaction in BEEF format with merkle proof\",\"method\":\"GET\",\"note\":\"price may vary: listed price is the node's price for this route; a concrete path or topic can be priced differently\",\"path\":\"/tx/{txid}/beef\",\"price\":0,\"price_varies\":true},{\"description\":\"Live mesh status: connected peers, active topics, data flow counters, uptime\",\"method\":\"GET\",\"path\":\"/mesh/status\",\"price\":0},{\"description\":\"Submit a BEEF-validated transaction for ARC forwarding. Requires auth token OR x402 payment (authOrPay).\",\"method\":\"POST\",\"note\":\"POST; request body is binary BEEF. Returns derived status: propagated | queued | rejected | validated-only.\",\"path\":\"/broadcast\",\"price\":0},{\"description\":\"Machine-readable manifest of this node's capabilities, payment options, and mesh info\",\"method\":\"GET\",\"path\":\"/.well-known/anvil\",\"price\":0},{\"description\":\"Serve on-chain inscription content directly. Decentralized CDN — no GorillaPool dependency.\",\"method\":\"GET\",\"note\":\"price may vary: listed price is the node's price for this route; a concrete path or topic can be priced differently\",\"path\":\"/content/{txid}_{vout}\",\"price\":0,\"price_varies\":true},{\"description\":\"Serve a path within an ORDFS-compatible site map addressed by a content pointer.\",\"method\":\"GET\",\"note\":\"price may vary: listed price is the node's price for this route; a concrete path or topic can be priced differently\",\"path\":\"/content/{pointer}/{path...}\",\"price\":0,\"price_varies\":true},{\"description\":\"Live stream of envelopes for a topic (server-sent events)\",\"method\":\"GET\",\"note\":\"price may vary: listed price is the node's price for this route; a concrete path or topic can be priced differently\",\"path\":\"/data/subscribe\",\"price\":0,\"price_varies\":true},{\"description\":\"A range of block headers for SPV proof builders\",\"method\":\"GET\",\"path\":\"/headers/range\",\"price\":0}],\"network\":\"bsv-mainnet\",\"node\":\"anvil\",\"non_custodial\":true,\"payment_methods\":[\"BRC-121\",\"X-Bsv-Payment\"],\"payment_models\":[\"node_merchant\"],\"settlement\":\"BSV\",\"version\":\"0.1\"}\n"
+  },
+  {
+    "Label": "unused /svc/unused/",
+    "Code": 404,
+    "Headers": {
+      "Content-Type": [
+        "text/plain; charset=utf-8"
+      ],
+      "X-Content-Type-Options": [
+        "nosniff"
+      ]
+    },
+    "Bytes": "404 page not found\n"
+  },
+  {
+    "Label": "cli list",
+    "Code": 0,
+    "Headers": null,
+    "Bytes": "{\n  \"sidecars\": []\n}\n"
+  },
+  {
+    "Label": "unused heartbeat",
+    "Code": 0,
+    "Headers": null,
+    "Bytes": "{\"type\":\"data\",\"topic\":\"mesh:heartbeat\",\"payload\":\"{\\\"node\\\":\\\"node\\\",\\\"version\\\":\\\"fixture-version\\\",\\\"height\\\":0,\\\"peers\\\":2,\\\"topics\\\":[\\\"sample:public\\\"],\\\"ts\\\":1}\",\"signature\":\"3045022100996f6b3936ba4b02ea7940f9a260c9e79f267db7505f9279eca7480be908312d02202286eab43ef8d470362ba16e0b9ce0d4700ae53990af263910e61305e760d3aa\",\"pubkey\":\"0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798\",\"ttl\":300,\"timestamp\":1}"
+  },
+  {
+    "Label": "unused cli doctor row IDs",
+    "Code": 0,
+    "Headers": null,
+    "Bytes": "[\"api.auth_token\",\"api.cors\",\"api.reachable\",\"arc.policy\",\"automatic_update.desired_state\",\"automatic_update.drop_ins\",\"automatic_update.generation\",\"automatic_update.node_agreement\",\"automatic_update.observation\",\"automatic_update.remediation\",\"automatic_update.trusted_key\",\"automatic_update.units\",\"binary.version_match\",\"brc121.journal\",\"brc121.offered\",\"bsv.any_peer\",\"bsv.peer\",\"bsv.peer\",\"channels.earnings_refused\",\"channels.near_lock\",\"channels.overdue\",\"channels.recheck\",\"channels.scheduler\",\"channels.stale_tip\",\"channels.terminal\",\"channels.write_uncertain\",\"config.declared_topic\",\"config.deprecated_proof_scheme\",\"config.file_secret\",\"config.load\",\"config.warnings\",\"content.isolated_host\",\"content.origin_cap\",\"content.scan_incomplete\",\"content.scoped_empty\",\"content.serving\",\"data_dir.envelopes\",\"data_dir.headers\",\"data_dir.invoices\",\"data_dir.overlay\",\"data_dir.owner\",\"data_dir.private\",\"data_dir.proofs\",\"data_dir.wallet\",\"disk.space\",\"disk.space\",\"dns.resolution\",\"envelope.store\",\"federation.advert_url\",\"gateway.acme_dir_mode\",\"gateway.acme_dir_owner\",\"gateway.acme_replication\",\"gateway.acme_tos\",\"gateway.allowed_peers\",\"gateway.api_ips\",\"gateway.certificate\",\"gateway.content_scope\",\"gateway.default_header_fallback\",\"gateway.enabled\",\"gateway.ip_cert\",\"gateway.mode\",\"gateway.named_peers\",\"gateway.ordfs_txt\",\"gateway.port_443\",\"gateway.port_80\",\"gateway.public_url\",\"gateway.scope_truncated\",\"gateway.sites_file\",\"good_neighbour.outbound\",\"good_neighbour.repeated_logs\",\"headers.checkpoint\",\"headers.height\",\"headers.prev_hash_mismatch\",\"headers.rules_damage\",\"headers.rules_enforced\",\"headers.sync_lag\",\"identity.wif\",\"mempool.monitor\",\"mesh.live_peers\",\"mesh.seed\",\"mesh.seed_scheme\",\"mesh.seeds\",\"net.local_endpoints\",\"net.onion_endpoints\",\"net.proxy_answering\",\"net.proxy_mode\",\"ohttp.key_unreadable\",\"overlay.declared_quota\",\"overlay.declared_reindex\",\"overlay.lookup_notify\",\"overlay.member_peer\",\"overlay.member_sync\",\"payment_paths.arc_enabled\",\"payment_paths.discovery\",\"payments.brc105_recovery\",\"process.orphan\",\"spv.invalid\",\"spv.proofs_stored\",\"status.warning\",\"storage.blocklist\",\"storage.cap_exceeds_disk\",\"storage.draining\",\"storage.floor_reached\",\"storage.price_zero\",\"storage.public_url_missing\",\"systemd.crash_loop\",\"systemd.private_tmp\",\"systemd.service_active\",\"version.latest_release\",\"version.running\",\"wallet.balance\",\"wallet.funding\",\"wallet.outputs\",\"wallet.responding\",\"whatsonchain.chain_info\",\"x402.discovery\"]"
+  },
+  {
+    "Label": "unused admin doctor row IDs",
+    "Code": 0,
+    "Headers": null,
+    "Bytes": "[\"api.auth_token\",\"api.cors\",\"api.reachable\",\"arc.policy\",\"automatic_update.desired_state\",\"automatic_update.drop_ins\",\"automatic_update.generation\",\"automatic_update.node_agreement\",\"automatic_update.observation\",\"automatic_update.remediation\",\"automatic_update.trusted_key\",\"automatic_update.units\",\"binary.version_match\",\"brc121.journal\",\"brc121.offered\",\"bsv.any_peer\",\"bsv.peer\",\"bsv.peer\",\"channels.earnings_refused\",\"channels.near_lock\",\"channels.overdue\",\"channels.recheck\",\"channels.scheduler\",\"channels.stale_tip\",\"channels.terminal\",\"channels.write_uncertain\",\"config.declared_topic\",\"config.deprecated_proof_scheme\",\"config.file_secret\",\"config.load\",\"config.warnings\",\"content.isolated_host\",\"content.origin_cap\",\"content.scan_incomplete\",\"content.scoped_empty\",\"content.serving\",\"data_dir.envelopes\",\"data_dir.headers\",\"data_dir.invoices\",\"data_dir.overlay\",\"data_dir.owner\",\"data_dir.private\",\"data_dir.proofs\",\"data_dir.wallet\",\"disk.space\",\"disk.space\",\"dns.resolution\",\"envelope.store\",\"federation.advert_url\",\"gateway.acme_dir_mode\",\"gateway.acme_dir_owner\",\"gateway.acme_replication\",\"gateway.acme_tos\",\"gateway.allowed_peers\",\"gateway.api_ips\",\"gateway.certificate\",\"gateway.content_scope\",\"gateway.default_header_fallback\",\"gateway.enabled\",\"gateway.ip_cert\",\"gateway.mode\",\"gateway.named_peers\",\"gateway.ordfs_txt\",\"gateway.port_443\",\"gateway.port_80\",\"gateway.public_url\",\"gateway.scope_truncated\",\"gateway.sites_file\",\"good_neighbour.outbound\",\"good_neighbour.repeated_logs\",\"headers.checkpoint\",\"headers.height\",\"headers.prev_hash_mismatch\",\"headers.rules_damage\",\"headers.rules_enforced\",\"headers.sync_lag\",\"identity.wif\",\"mempool.monitor\",\"mesh.live_peers\",\"mesh.seed\",\"mesh.seed_scheme\",\"mesh.seeds\",\"net.local_endpoints\",\"net.onion_endpoints\",\"net.proxy_answering\",\"net.proxy_mode\",\"ohttp.key_unreadable\",\"overlay.declared_quota\",\"overlay.declared_reindex\",\"overlay.lookup_notify\",\"overlay.member_peer\",\"overlay.member_sync\",\"payment_paths.arc_enabled\",\"payment_paths.discovery\",\"payments.brc105_recovery\",\"process.orphan\",\"spv.invalid\",\"spv.proofs_stored\",\"status.warning\",\"storage.blocklist\",\"storage.cap_exceeds_disk\",\"storage.draining\",\"storage.floor_reached\",\"storage.price_zero\",\"storage.public_url_missing\",\"systemd.crash_loop\",\"systemd.private_tmp\",\"systemd.service_active\",\"version.latest_release\",\"version.running\",\"wallet.balance\",\"wallet.funding\",\"wallet.outputs\",\"wallet.responding\",\"whatsonchain.chain_info\",\"x402.discovery\"]"
+  },
+  {
+    "Label": "unused POST /.well-known/auth request",
+    "Code": 0,
+    "Headers": {
+      "Content-Type": [
+        "application/json"
+      ]
+    },
+    "Bytes": "{\"version\":\"0.1\",\"messageType\":\"initialRequest\",\"initialNonce\":\"fixture\",\"requestedCertificates\":{\"certifiers\":[],\"types\":{}},\"identityKey\":\"02c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5\"}"
+  },
+  {
+    "Label": "unused POST /.well-known/auth reply",
+    "Code": 200,
+    "Headers": {
+      "Access-Control-Allow-Headers": [
+        "Content-Type, Authorization, X-App-Token, X-Anvil-Auth, X402-Proof, X-Bsv-Payment, X-Topics, x-includes-off-chain-values, x-aggregation, X-BSV-Topic, X-Overlay-Cursor, x-bsv-beef, x-bsv-sender, x-bsv-nonce, x-bsv-time, x-bsv-vout, x-bsv-channel, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-sig, X-BSV-Auth-Version, X-BSV-Auth-Message-Type, X-BSV-Auth-Identity-Key, X-BSV-Auth-Nonce, X-BSV-Auth-Your-Nonce, X-BSV-Auth-Signature, X-BSV-Auth-Request-ID, X-BSV-Auth-Requested-Certificates"
+      ],
+      "Access-Control-Allow-Methods": [
+        "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+      ],
+      "Access-Control-Allow-Origin": [
+        "*"
+      ],
+      "Access-Control-Expose-Headers": [
+        "X-Overlay-Gasp-Enabled, X-Overlay-Gasp-Initial-Sync-Done, X-Overlay-Gasp-Last-Sync-Unix, X-Overlay-Gasp-Interval-Secs, X-Overlay-Truncated, X-Overlay-Cursor, X-Overlay-Omitted, X-BEEF-Source, X-BEEF-Subject-Proven, x-bsv-sats, x-bsv-server, x-bsv-channel-accept, x-bsv-channel-terms, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-balance, x-bsv-channel-error, Retry-After, X-BSV-Payment-Version, X-BSV-Payment-Satoshis-Required, X-BSV-Payment-Derivation-Prefix, X-BSV-Payment-Satoshis-Paid, X-BSV-Auth-Version, X-BSV-Auth-Message-Type, X-BSV-Auth-Identity-Key, X-BSV-Auth-Nonce, X-BSV-Auth-Your-Nonce, X-BSV-Auth-Signature, X-BSV-Auth-Request-ID, X-BSV-Auth-Requested-Certificates"
+      ],
+      "Content-Type": [
+        "application/json"
+      ],
+      "X-Bsv-Auth-Identity-Key": [
+        "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
+      ],
+      "X-Bsv-Auth-Message-Type": [
+        "initialResponse"
+      ],
+      "X-Bsv-Auth-Nonce": [
+        "fixture"
+      ],
+      "X-Bsv-Auth-Signature": [
+        "fixture"
+      ],
+      "X-Bsv-Auth-Version": [
+        "0.1"
+      ],
+      "X-Bsv-Auth-Your-Nonce": [
+        "fixture"
+      ]
+    },
+    "Bytes": "{\"version\":\"0.1\",\"messageType\":\"initialResponse\",\"nonce\":\"fixture\",\"initialNonce\":\"fixture\",\"yourNonce\":\"fixture\",\"requestedCertificates\":{\"certifiers\":[],\"types\":{}},\"identityKey\":\"0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798\",\"signature\":[48]}"
+  },
+  {
+    "Label": "unused GET /headers/tip request",
+    "Code": 0,
+    "Headers": {
+      "X-Bsv-Auth-Identity-Key": [
+        "02c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5"
+      ],
+      "X-Bsv-Auth-Message-Type": [
+        "general"
+      ],
+      "X-Bsv-Auth-Nonce": [
+        "fixture"
+      ],
+      "X-Bsv-Auth-Request-Id": [
+        "fixture"
+      ],
+      "X-Bsv-Auth-Signature": [
+        "fixture"
+      ],
+      "X-Bsv-Auth-Version": [
+        "0.1"
+      ],
+      "X-Bsv-Auth-Your-Nonce": [
+        "fixture"
+      ]
+    },
+    "Bytes": ""
+  },
+  {
+    "Label": "unused GET /headers/tip reply",
+    "Code": 402,
+    "Headers": {
+      "Access-Control-Allow-Headers": [
+        "Content-Type, Authorization, X-App-Token, X-Anvil-Auth, X402-Proof, X-Bsv-Payment, X-Topics, x-includes-off-chain-values, x-aggregation, X-BSV-Topic, X-Overlay-Cursor, x-bsv-beef, x-bsv-sender, x-bsv-nonce, x-bsv-time, x-bsv-vout, x-bsv-channel, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-sig, X-BSV-Auth-Version, X-BSV-Auth-Message-Type, X-BSV-Auth-Identity-Key, X-BSV-Auth-Nonce, X-BSV-Auth-Your-Nonce, X-BSV-Auth-Signature, X-BSV-Auth-Request-ID, X-BSV-Auth-Requested-Certificates"
+      ],
+      "Access-Control-Allow-Methods": [
+        "GET, POST, DELETE, OPTIONS"
+      ],
+      "Access-Control-Allow-Origin": [
+        "*"
+      ],
+      "Access-Control-Expose-Headers": [
+        "X-Overlay-Gasp-Enabled, X-Overlay-Gasp-Initial-Sync-Done, X-Overlay-Gasp-Last-Sync-Unix, X-Overlay-Gasp-Interval-Secs, X-Overlay-Truncated, X-Overlay-Cursor, X-Overlay-Omitted, X-BEEF-Source, X-BEEF-Subject-Proven, x-bsv-sats, x-bsv-server, x-bsv-channel-accept, x-bsv-channel-terms, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-balance, x-bsv-channel-error, Retry-After, X-BSV-Payment-Version, X-BSV-Payment-Satoshis-Required, X-BSV-Payment-Derivation-Prefix, X-BSV-Payment-Satoshis-Paid, X-BSV-Auth-Version, X-BSV-Auth-Message-Type, X-BSV-Auth-Identity-Key, X-BSV-Auth-Nonce, X-BSV-Auth-Your-Nonce, X-BSV-Auth-Signature, X-BSV-Auth-Request-ID, X-BSV-Auth-Requested-Certificates"
+      ],
+      "Cache-Control": [
+        "private, no-store"
+      ],
+      "Content-Type": [
+        "application/json"
+      ],
+      "Vary": [
+        "Authorization",
+        "X-Anvil-Auth"
+      ],
+      "X-Bsv-Auth-Identity-Key": [
+        "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
+      ],
+      "X-Bsv-Auth-Message-Type": [
+        "general"
+      ],
+      "X-Bsv-Auth-Nonce": [
+        "fixture"
+      ],
+      "X-Bsv-Auth-Request-Id": [
+        "fixture"
+      ],
+      "X-Bsv-Auth-Signature": [
+        "fixture"
+      ],
+      "X-Bsv-Auth-Version": [
+        "0.1"
+      ],
+      "X-Bsv-Auth-Your-Nonce": [
+        "fixture"
+      ],
+      "X-Bsv-Payment-Derivation-Prefix": [
+        "fixture"
+      ],
+      "X-Bsv-Payment-Satoshis-Required": [
+        "10"
+      ],
+      "X-Bsv-Payment-Version": [
+        "1.0"
+      ]
+    },
+    "Bytes": "{\"amount_sats\":10,\"payee_locking_script_hex\":\"fixture\",\"accepts\":[\"X-Bsv-Payment\"],\"code\":\"ERR_PAYMENT_REQUIRED\"}\n"
+  },
+  {
+    "Label": "unused GET /headers/tip request",
+    "Code": 0,
+    "Headers": {
+      "X-Bsv-Auth-Identity-Key": [
+        "02c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5"
+      ],
+      "X-Bsv-Auth-Message-Type": [
+        "general"
+      ],
+      "X-Bsv-Auth-Nonce": [
+        "fixture"
+      ],
+      "X-Bsv-Auth-Request-Id": [
+        "fixture"
+      ],
+      "X-Bsv-Auth-Signature": [
+        "fixture"
+      ],
+      "X-Bsv-Auth-Version": [
+        "0.1"
+      ],
+      "X-Bsv-Auth-Your-Nonce": [
+        "fixture"
+      ],
+      "X-Bsv-Payment": [
+        "{\"derivationPrefix\":\"fixture\",\"derivationSuffix\":\"fixture\",\"transaction\":\"fixture\"}"
+      ]
+    },
+    "Bytes": ""
+  },
+  {
+    "Label": "unused GET /headers/tip reply",
+    "Code": 200,
+    "Headers": {
+      "Access-Control-Allow-Headers": [
+        "Content-Type, Authorization, X-App-Token, X-Anvil-Auth, X402-Proof, X-Bsv-Payment, X-Topics, x-includes-off-chain-values, x-aggregation, X-BSV-Topic, X-Overlay-Cursor, x-bsv-beef, x-bsv-sender, x-bsv-nonce, x-bsv-time, x-bsv-vout, x-bsv-channel, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-sig, X-BSV-Auth-Version, X-BSV-Auth-Message-Type, X-BSV-Auth-Identity-Key, X-BSV-Auth-Nonce, X-BSV-Auth-Your-Nonce, X-BSV-Auth-Signature, X-BSV-Auth-Request-ID, X-BSV-Auth-Requested-Certificates"
+      ],
+      "Access-Control-Allow-Methods": [
+        "GET, POST, DELETE, OPTIONS"
+      ],
+      "Access-Control-Allow-Origin": [
+        "*"
+      ],
+      "Access-Control-Expose-Headers": [
+        "X-Overlay-Gasp-Enabled, X-Overlay-Gasp-Initial-Sync-Done, X-Overlay-Gasp-Last-Sync-Unix, X-Overlay-Gasp-Interval-Secs, X-Overlay-Truncated, X-Overlay-Cursor, X-Overlay-Omitted, X-BEEF-Source, X-BEEF-Subject-Proven, x-bsv-sats, x-bsv-server, x-bsv-channel-accept, x-bsv-channel-terms, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-balance, x-bsv-channel-error, Retry-After, X-BSV-Payment-Version, X-BSV-Payment-Satoshis-Required, X-BSV-Payment-Derivation-Prefix, X-BSV-Payment-Satoshis-Paid, X-BSV-Auth-Version, X-BSV-Auth-Message-Type, X-BSV-Auth-Identity-Key, X-BSV-Auth-Nonce, X-BSV-Auth-Your-Nonce, X-BSV-Auth-Signature, X-BSV-Auth-Request-ID, X-BSV-Auth-Requested-Certificates"
+      ],
+      "Cache-Control": [
+        "private, no-store"
+      ],
+      "Content-Type": [
+        "application/json"
+      ],
+      "Vary": [
+        "Authorization",
+        "X-Anvil-Auth"
+      ],
+      "X-Bsv-Auth-Identity-Key": [
+        "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
+      ],
+      "X-Bsv-Auth-Message-Type": [
+        "general"
+      ],
+      "X-Bsv-Auth-Nonce": [
+        "fixture"
+      ],
+      "X-Bsv-Auth-Request-Id": [
+        "fixture"
+      ],
+      "X-Bsv-Auth-Signature": [
+        "fixture"
+      ],
+      "X-Bsv-Auth-Version": [
+        "0.1"
+      ],
+      "X-Bsv-Auth-Your-Nonce": [
+        "fixture"
+      ],
+      "X-Bsv-Payment-Satoshis-Paid": [
+        "10"
+      ]
+    },
+    "Bytes": "{\"chainwork\":\"0\",\"hash\":\"000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f\",\"height\":0,\"time\":1231006505}\n"
+  },
+  {
+    "Label": "list",
+    "Code": 200,
+    "Headers": {
+      "Access-Control-Allow-Headers": [
+        "Content-Type, Authorization, X-App-Token, X-Anvil-Auth, X402-Proof, X-Bsv-Payment, X-Topics, x-includes-off-chain-values, x-aggregation, X-BSV-Topic, X-Overlay-Cursor, x-bsv-beef, x-bsv-sender, x-bsv-nonce, x-bsv-time, x-bsv-vout, x-bsv-channel, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-sig, X-BSV-Auth-Version, X-BSV-Auth-Message-Type, X-BSV-Auth-Identity-Key, X-BSV-Auth-Nonce, X-BSV-Auth-Your-Nonce, X-BSV-Auth-Signature, X-BSV-Auth-Request-ID, X-BSV-Auth-Requested-Certificates"
+      ],
+      "Access-Control-Allow-Methods": [
+        "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+      ],
+      "Access-Control-Allow-Origin": [
+        "*"
+      ],
+      "Access-Control-Expose-Headers": [
+        "X-Overlay-Gasp-Enabled, X-Overlay-Gasp-Initial-Sync-Done, X-Overlay-Gasp-Last-Sync-Unix, X-Overlay-Gasp-Interval-Secs, X-Overlay-Truncated, X-Overlay-Cursor, X-Overlay-Omitted, X-BEEF-Source, X-BEEF-Subject-Proven, x-bsv-sats, x-bsv-server, x-bsv-channel-accept, x-bsv-channel-terms, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-balance, x-bsv-channel-error, Retry-After, X-BSV-Payment-Version, X-BSV-Payment-Satoshis-Required, X-BSV-Payment-Derivation-Prefix, X-BSV-Payment-Satoshis-Paid, X-BSV-Auth-Version, X-BSV-Auth-Message-Type, X-BSV-Auth-Identity-Key, X-BSV-Auth-Nonce, X-BSV-Auth-Your-Nonce, X-BSV-Auth-Signature, X-BSV-Auth-Request-ID, X-BSV-Auth-Requested-Certificates"
+      ],
+      "Content-Type": [
+        "application/json"
+      ]
+    },
+    "Bytes": "{\"sidecars\":[{\"name\":\"worker\",\"methods\":[\"GET\",\"POST\"],\"auth\":\"brc31\",\"price_sats\":0,\"timeout_secs\":15,\"max_body_bytes\":1048576,\"max_response_bytes\":4194304,\"max_concurrent\":32,\"advertise\":false,\"description\":\"\",\"pricing\":\"fixed\",\"max_price_sats\":0,\"health\":\"unreachable\",\"last_error\":\"unavailable\"}]}\n"
+  },
+  {
+    "Label": "denied",
+    "Code": 401,
+    "Headers": {
+      "Access-Control-Allow-Headers": [
+        "Content-Type, Authorization, X-App-Token, X-Anvil-Auth, X402-Proof, X-Bsv-Payment, X-Topics, x-includes-off-chain-values, x-aggregation, X-BSV-Topic, X-Overlay-Cursor, x-bsv-beef, x-bsv-sender, x-bsv-nonce, x-bsv-time, x-bsv-vout, x-bsv-channel, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-sig, X-BSV-Auth-Version, X-BSV-Auth-Message-Type, X-BSV-Auth-Identity-Key, X-BSV-Auth-Nonce, X-BSV-Auth-Your-Nonce, X-BSV-Auth-Signature, X-BSV-Auth-Request-ID, X-BSV-Auth-Requested-Certificates"
+      ],
+      "Access-Control-Allow-Methods": [
+        "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+      ],
+      "Access-Control-Allow-Origin": [
+        "*"
+      ],
+      "Access-Control-Expose-Headers": [
+        "X-Overlay-Gasp-Enabled, X-Overlay-Gasp-Initial-Sync-Done, X-Overlay-Gasp-Last-Sync-Unix, X-Overlay-Gasp-Interval-Secs, X-Overlay-Truncated, X-Overlay-Cursor, X-Overlay-Omitted, X-BEEF-Source, X-BEEF-Subject-Proven, x-bsv-sats, x-bsv-server, x-bsv-channel-accept, x-bsv-channel-terms, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-balance, x-bsv-channel-error, Retry-After, X-BSV-Payment-Version, X-BSV-Payment-Satoshis-Required, X-BSV-Payment-Derivation-Prefix, X-BSV-Payment-Satoshis-Paid, X-BSV-Auth-Version, X-BSV-Auth-Message-Type, X-BSV-Auth-Identity-Key, X-BSV-Auth-Nonce, X-BSV-Auth-Your-Nonce, X-BSV-Auth-Signature, X-BSV-Auth-Request-ID, X-BSV-Auth-Requested-Certificates"
+      ],
+      "Content-Type": [
+        "application/json"
+      ]
+    },
+    "Bytes": "{\"error\":\"authentication required\"}\n"
+  },
+  {
+    "Label": "preflight",
+    "Code": 204,
+    "Headers": {
+      "Access-Control-Allow-Headers": [
+        "Content-Type, Authorization, X-App-Token, X-Anvil-Auth, X402-Proof, X-Bsv-Payment, X-Topics, x-includes-off-chain-values, x-aggregation, X-BSV-Topic, X-Overlay-Cursor, x-bsv-beef, x-bsv-sender, x-bsv-nonce, x-bsv-time, x-bsv-vout, x-bsv-channel, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-sig, X-BSV-Auth-Version, X-BSV-Auth-Message-Type, X-BSV-Auth-Identity-Key, X-BSV-Auth-Nonce, X-BSV-Auth-Your-Nonce, X-BSV-Auth-Signature, X-BSV-Auth-Request-ID, X-BSV-Auth-Requested-Certificates"
+      ],
+      "Access-Control-Allow-Methods": [
+        "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+      ],
+      "Access-Control-Allow-Origin": [
+        "*"
+      ],
+      "Access-Control-Expose-Headers": [
+        "X-Overlay-Gasp-Enabled, X-Overlay-Gasp-Initial-Sync-Done, X-Overlay-Gasp-Last-Sync-Unix, X-Overlay-Gasp-Interval-Secs, X-Overlay-Truncated, X-Overlay-Cursor, X-Overlay-Omitted, X-BEEF-Source, X-BEEF-Subject-Proven, x-bsv-sats, x-bsv-server, x-bsv-channel-accept, x-bsv-channel-terms, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-balance, x-bsv-channel-error, Retry-After, X-BSV-Payment-Version, X-BSV-Payment-Satoshis-Required, X-BSV-Payment-Derivation-Prefix, X-BSV-Payment-Satoshis-Paid, X-BSV-Auth-Version, X-BSV-Auth-Message-Type, X-BSV-Auth-Identity-Key, X-BSV-Auth-Nonce, X-BSV-Auth-Your-Nonce, X-BSV-Auth-Signature, X-BSV-Auth-Request-ID, X-BSV-Auth-Requested-Certificates"
+      ]
+    },
+    "Bytes": ""
+  },
+  {
+    "Label": "cli list",
+    "Code": 0,
+    "Headers": null,
+    "Bytes": "worker unreachable\n"
+  },
+  {
+    "Label": "cli status",
+    "Code": 0,
+    "Headers": null,
+    "Bytes": "{\n  \"sidecars\": [\n    {\n      \"advertise\": false,\n      \"auth\": \"brc31\",\n      \"description\": \"\",\n      \"health\": \"unreachable\",\n      \"last_error\": \"unavailable\",\n      \"max_body_bytes\": 1048576,\n      \"max_concurrent\": 32,\n      \"max_price_sats\": 0,\n      \"max_response_bytes\": 4194304,\n      \"methods\": [\n        \"GET\",\n        \"POST\"\n      ],\n      \"name\": \"worker\",\n      \"price_sats\": 0,\n      \"pricing\": \"fixed\",\n      \"timeout_secs\": 15\n    }\n  ]\n}\n"
+  },
+  {
+    "Label": "cli secret",
+    "Code": 0,
+    "Headers": null,
+    "Bytes": "{\n  \"name\": \"worker\",\n  \"secret\": \"1111111111111111111111111111111111111111111111111111111111111111\"\n}\n"
+  },
+  {
+    "Label": "cli rotate-secret",
+    "Code": 0,
+    "Headers": null,
+    "Bytes": "{\n  \"name\": \"worker\",\n  \"secret\": \"0000000000000000000000000000000000000000000000000000000000000000\"\n}\n"
+  },
+  {
+    "Label": "add",
+    "Code": 200,
+    "Headers": {
+      "Access-Control-Allow-Headers": [
+        "Content-Type, Authorization, X-App-Token, X-Anvil-Auth, X402-Proof, X-Bsv-Payment, X-Topics, x-includes-off-chain-values, x-aggregation, X-BSV-Topic, X-Overlay-Cursor, x-bsv-beef, x-bsv-sender, x-bsv-nonce, x-bsv-time, x-bsv-vout, x-bsv-channel, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-sig, X-BSV-Auth-Version, X-BSV-Auth-Message-Type, X-BSV-Auth-Identity-Key, X-BSV-Auth-Nonce, X-BSV-Auth-Your-Nonce, X-BSV-Auth-Signature, X-BSV-Auth-Request-ID, X-BSV-Auth-Requested-Certificates"
+      ],
+      "Access-Control-Allow-Methods": [
+        "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+      ],
+      "Access-Control-Allow-Origin": [
+        "*"
+      ],
+      "Access-Control-Expose-Headers": [
+        "X-Overlay-Gasp-Enabled, X-Overlay-Gasp-Initial-Sync-Done, X-Overlay-Gasp-Last-Sync-Unix, X-Overlay-Gasp-Interval-Secs, X-Overlay-Truncated, X-Overlay-Cursor, X-Overlay-Omitted, X-BEEF-Source, X-BEEF-Subject-Proven, x-bsv-sats, x-bsv-server, x-bsv-channel-accept, x-bsv-channel-terms, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-balance, x-bsv-channel-error, Retry-After, X-BSV-Payment-Version, X-BSV-Payment-Satoshis-Required, X-BSV-Payment-Derivation-Prefix, X-BSV-Payment-Satoshis-Paid, X-BSV-Auth-Version, X-BSV-Auth-Message-Type, X-BSV-Auth-Identity-Key, X-BSV-Auth-Nonce, X-BSV-Auth-Your-Nonce, X-BSV-Auth-Signature, X-BSV-Auth-Request-ID, X-BSV-Auth-Requested-Certificates"
+      ],
+      "Content-Type": [
+        "application/json"
+      ]
+    },
+    "Bytes": "{\"name\":\"other\"}\n"
+  },
+  {
+    "Label": "duplicate",
+    "Code": 400,
+    "Headers": {
+      "Access-Control-Allow-Headers": [
+        "Content-Type, Authorization, X-App-Token, X-Anvil-Auth, X402-Proof, X-Bsv-Payment, X-Topics, x-includes-off-chain-values, x-aggregation, X-BSV-Topic, X-Overlay-Cursor, x-bsv-beef, x-bsv-sender, x-bsv-nonce, x-bsv-time, x-bsv-vout, x-bsv-channel, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-sig, X-BSV-Auth-Version, X-BSV-Auth-Message-Type, X-BSV-Auth-Identity-Key, X-BSV-Auth-Nonce, X-BSV-Auth-Your-Nonce, X-BSV-Auth-Signature, X-BSV-Auth-Request-ID, X-BSV-Auth-Requested-Certificates"
+      ],
+      "Access-Control-Allow-Methods": [
+        "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+      ],
+      "Access-Control-Allow-Origin": [
+        "*"
+      ],
+      "Access-Control-Expose-Headers": [
+        "X-Overlay-Gasp-Enabled, X-Overlay-Gasp-Initial-Sync-Done, X-Overlay-Gasp-Last-Sync-Unix, X-Overlay-Gasp-Interval-Secs, X-Overlay-Truncated, X-Overlay-Cursor, X-Overlay-Omitted, X-BEEF-Source, X-BEEF-Subject-Proven, x-bsv-sats, x-bsv-server, x-bsv-channel-accept, x-bsv-channel-terms, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-balance, x-bsv-channel-error, Retry-After, X-BSV-Payment-Version, X-BSV-Payment-Satoshis-Required, X-BSV-Payment-Derivation-Prefix, X-BSV-Payment-Satoshis-Paid, X-BSV-Auth-Version, X-BSV-Auth-Message-Type, X-BSV-Auth-Identity-Key, X-BSV-Auth-Nonce, X-BSV-Auth-Your-Nonce, X-BSV-Auth-Signature, X-BSV-Auth-Request-ID, X-BSV-Auth-Requested-Certificates"
+      ],
+      "Content-Type": [
+        "application/json"
+      ]
+    },
+    "Bytes": "{\"error\":\"sidecar name already configured\"}\n"
+  },
+  {
+    "Label": "set",
+    "Code": 200,
+    "Headers": {
+      "Access-Control-Allow-Headers": [
+        "Content-Type, Authorization, X-App-Token, X-Anvil-Auth, X402-Proof, X-Bsv-Payment, X-Topics, x-includes-off-chain-values, x-aggregation, X-BSV-Topic, X-Overlay-Cursor, x-bsv-beef, x-bsv-sender, x-bsv-nonce, x-bsv-time, x-bsv-vout, x-bsv-channel, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-sig, X-BSV-Auth-Version, X-BSV-Auth-Message-Type, X-BSV-Auth-Identity-Key, X-BSV-Auth-Nonce, X-BSV-Auth-Your-Nonce, X-BSV-Auth-Signature, X-BSV-Auth-Request-ID, X-BSV-Auth-Requested-Certificates"
+      ],
+      "Access-Control-Allow-Methods": [
+        "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+      ],
+      "Access-Control-Allow-Origin": [
+        "*"
+      ],
+      "Access-Control-Expose-Headers": [
+        "X-Overlay-Gasp-Enabled, X-Overlay-Gasp-Initial-Sync-Done, X-Overlay-Gasp-Last-Sync-Unix, X-Overlay-Gasp-Interval-Secs, X-Overlay-Truncated, X-Overlay-Cursor, X-Overlay-Omitted, X-BEEF-Source, X-BEEF-Subject-Proven, x-bsv-sats, x-bsv-server, x-bsv-channel-accept, x-bsv-channel-terms, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-balance, x-bsv-channel-error, Retry-After, X-BSV-Payment-Version, X-BSV-Payment-Satoshis-Required, X-BSV-Payment-Derivation-Prefix, X-BSV-Payment-Satoshis-Paid, X-BSV-Auth-Version, X-BSV-Auth-Message-Type, X-BSV-Auth-Identity-Key, X-BSV-Auth-Nonce, X-BSV-Auth-Your-Nonce, X-BSV-Auth-Signature, X-BSV-Auth-Request-ID, X-BSV-Auth-Requested-Certificates"
+      ],
+      "Content-Type": [
+        "application/json"
+      ]
+    },
+    "Bytes": "{\"name\":\"worker\"}\n"
+  },
+  {
+    "Label": "cli status",
+    "Code": 0,
+    "Headers": null,
+    "Bytes": "worker unreachable\n"
+  },
+  {
+    "Label": "remove",
+    "Code": 200,
+    "Headers": {
+      "Access-Control-Allow-Headers": [
+        "Content-Type, Authorization, X-App-Token, X-Anvil-Auth, X402-Proof, X-Bsv-Payment, X-Topics, x-includes-off-chain-values, x-aggregation, X-BSV-Topic, X-Overlay-Cursor, x-bsv-beef, x-bsv-sender, x-bsv-nonce, x-bsv-time, x-bsv-vout, x-bsv-channel, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-sig, X-BSV-Auth-Version, X-BSV-Auth-Message-Type, X-BSV-Auth-Identity-Key, X-BSV-Auth-Nonce, X-BSV-Auth-Your-Nonce, X-BSV-Auth-Signature, X-BSV-Auth-Request-ID, X-BSV-Auth-Requested-Certificates"
+      ],
+      "Access-Control-Allow-Methods": [
+        "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+      ],
+      "Access-Control-Allow-Origin": [
+        "*"
+      ],
+      "Access-Control-Expose-Headers": [
+        "X-Overlay-Gasp-Enabled, X-Overlay-Gasp-Initial-Sync-Done, X-Overlay-Gasp-Last-Sync-Unix, X-Overlay-Gasp-Interval-Secs, X-Overlay-Truncated, X-Overlay-Cursor, X-Overlay-Omitted, X-BEEF-Source, X-BEEF-Subject-Proven, x-bsv-sats, x-bsv-server, x-bsv-channel-accept, x-bsv-channel-terms, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-balance, x-bsv-channel-error, Retry-After, X-BSV-Payment-Version, X-BSV-Payment-Satoshis-Required, X-BSV-Payment-Derivation-Prefix, X-BSV-Payment-Satoshis-Paid, X-BSV-Auth-Version, X-BSV-Auth-Message-Type, X-BSV-Auth-Identity-Key, X-BSV-Auth-Nonce, X-BSV-Auth-Your-Nonce, X-BSV-Auth-Signature, X-BSV-Auth-Request-ID, X-BSV-Auth-Requested-Certificates"
+      ],
+      "Content-Type": [
+        "application/json"
+      ]
+    },
+    "Bytes": "{\"name\":\"worker\"}\n"
+  },
+  {
+    "Label": "list after remove",
+    "Code": 200,
+    "Headers": {
+      "Access-Control-Allow-Headers": [
+        "Content-Type, Authorization, X-App-Token, X-Anvil-Auth, X402-Proof, X-Bsv-Payment, X-Topics, x-includes-off-chain-values, x-aggregation, X-BSV-Topic, X-Overlay-Cursor, x-bsv-beef, x-bsv-sender, x-bsv-nonce, x-bsv-time, x-bsv-vout, x-bsv-channel, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-sig, X-BSV-Auth-Version, X-BSV-Auth-Message-Type, X-BSV-Auth-Identity-Key, X-BSV-Auth-Nonce, X-BSV-Auth-Your-Nonce, X-BSV-Auth-Signature, X-BSV-Auth-Request-ID, X-BSV-Auth-Requested-Certificates"
+      ],
+      "Access-Control-Allow-Methods": [
+        "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+      ],
+      "Access-Control-Allow-Origin": [
+        "*"
+      ],
+      "Access-Control-Expose-Headers": [
+        "X-Overlay-Gasp-Enabled, X-Overlay-Gasp-Initial-Sync-Done, X-Overlay-Gasp-Last-Sync-Unix, X-Overlay-Gasp-Interval-Secs, X-Overlay-Truncated, X-Overlay-Cursor, X-Overlay-Omitted, X-BEEF-Source, X-BEEF-Subject-Proven, x-bsv-sats, x-bsv-server, x-bsv-channel-accept, x-bsv-channel-terms, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-balance, x-bsv-channel-error, Retry-After, X-BSV-Payment-Version, X-BSV-Payment-Satoshis-Required, X-BSV-Payment-Derivation-Prefix, X-BSV-Payment-Satoshis-Paid, X-BSV-Auth-Version, X-BSV-Auth-Message-Type, X-BSV-Auth-Identity-Key, X-BSV-Auth-Nonce, X-BSV-Auth-Your-Nonce, X-BSV-Auth-Signature, X-BSV-Auth-Request-ID, X-BSV-Auth-Requested-Certificates"
+      ],
+      "Content-Type": [
+        "application/json"
+      ]
+    },
+    "Bytes": "{\"sidecars\":[{\"name\":\"other\",\"methods\":[\"GET\",\"POST\"],\"auth\":\"brc31\",\"price_sats\":0,\"timeout_secs\":15,\"max_body_bytes\":1048576,\"max_response_bytes\":4194304,\"max_concurrent\":32,\"advertise\":true,\"description\":\"\",\"pricing\":\"fixed\",\"max_price_sats\":0,\"health\":\"unreachable\",\"last_error\":\"unavailable\"}]}\n"
+  },
+  {
+    "Label": "cli add",
+    "Code": 0,
+    "Headers": null,
+    "Bytes": "{\n  \"name\": \"third\"\n}\n"
+  },
+  {
+    "Label": "cli set",
+    "Code": 0,
+    "Headers": null,
+    "Bytes": "set third\n"
+  },
+  {
+    "Label": "cli remove",
+    "Code": 0,
+    "Headers": null,
+    "Bytes": "{\n  \"name\": \"third\"\n}\n"
+  }
+]

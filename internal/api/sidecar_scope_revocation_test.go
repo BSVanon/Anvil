@@ -3,11 +3,8 @@ package api
 import (
 	"bufio"
 	"context"
-	"encoding/json"
 	"io"
 	"net/http"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -57,28 +54,10 @@ func TestScopedStreamRevocationKeepsOtherEntryActive(t *testing.T) {
 			case "secret rotated":
 				_, err := sidecar.NewSecrets(f.dir).Rotate(first.entry.Name)
 				require.NoError(t, err)
+			case "scope removed":
+				editSidecarStateFile(t, f.dir, first.entry.Name, "scopes", "")
 			default:
-				path := filepath.Join(f.dir, "sidecars.json")
-				data, err := os.ReadFile(path)
-				require.NoError(t, err)
-				var entries []map[string]json.RawMessage
-				require.NoError(t, json.Unmarshal(data, &entries))
-				for i, entry := range entries {
-					if string(entry["name"]) != `"retiring"` {
-						continue
-					}
-					if change == "scope removed" {
-						delete(entry, "scopes")
-					} else {
-						entries = append(entries[:i], entries[i+1:]...)
-					}
-					break
-				}
-				data, err = json.Marshal(entries)
-				require.NoError(t, err)
-				tmp := filepath.Join(f.dir, "replacement.json")
-				require.NoError(t, os.WriteFile(tmp, data, 0600))
-				require.NoError(t, os.Rename(tmp, path))
+				editSidecarStateFile(t, f.dir, first.entry.Name, "", "")
 			}
 
 			ended := make(chan error, 1)

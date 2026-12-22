@@ -42,7 +42,9 @@ func TestDecisionBindingValidationAndReload(t *testing.T) {
 	duplicate := entry
 	duplicate.Name = "second"
 	require.ErrorContains(t, loaded.Add(duplicate), "already bound")
-	require.NoError(t, writeEntries(reg.path, []Entry{entry, duplicate}))
+	good := testStateBytes(t, reg)
+	entry, _ = reg.Get(entry.Name)
+	writeTestStateEntries(t, reg, entry, duplicate)
 	require.ErrorContains(t, loaded.Load(), "ls_example")
 	require.NotNil(t, loaded.binding(admissionBinding, "tm_example"))
 
@@ -55,23 +57,26 @@ func TestDecisionBindingValidationAndReload(t *testing.T) {
 		{"admission_topics", func(e *Entry) { e.AdmissionTopics = []string{"tm_example", "tm_example"} }},
 		{"lookup_services", func(e *Entry) { e.LookupServices = []string{"bad"} }},
 	} {
+		writeTestStateBytes(t, reg, good)
 		candidate := entry
 		test.edit(&candidate)
-		require.NoError(t, writeEntries(reg.path, []Entry{candidate}))
+		writeTestStateEntries(t, reg, candidate)
 		require.ErrorContains(t, loaded.Load(), test.field)
 		require.NotNil(t, loaded.binding(lookupBinding, "ls_example"))
 	}
-	require.NoError(t, writeEntries(reg.path, []Entry{DefaultEntry("filter", entry.Upstream)}))
+	writeTestStateBytes(t, reg, good)
+	entry.LookupServices, entry.AdmissionTopics = nil, nil
+	writeTestStateEntries(t, reg, entry)
 	require.NoError(t, loaded.Load())
 	require.Nil(t, loaded.bindings.Load())
 }
 
 func TestUnsupportedEnvelopeBindingPreservesRegistryAndSavedSlots(t *testing.T) {
 	reg, entry := decisionRegistry(t, func(w http.ResponseWriter, r *http.Request) {})
-	path := reg.decisionBindingsPath()
-	data, err := os.ReadFile(path)
-	require.NoError(t, err)
-	require.JSONEq(t, `[["ls_example"],["tm_example"]]`, string(data))
+	path := statePath(reg.path)
+	good := testStateBytes(t, reg)
+	payload := testStatePayload(t, good)
+	require.Equal(t, [][]string{{"ls_example"}, {"tm_example"}}, payload.Bindings)
 	info, err := os.Stat(path)
 	require.NoError(t, err)
 	require.Equal(t, os.FileMode(0600), info.Mode().Perm())
@@ -80,12 +85,12 @@ func TestUnsupportedEnvelopeBindingPreservesRegistryAndSavedSlots(t *testing.T) 
 	loaded.SetBindingCatalog(reg.catalog)
 	require.NoError(t, loaded.Load())
 	for _, field := range []string{`["example"]`, "[]", "null"} {
-		invalid := fmt.Sprintf(`[{"name":"filter","upstream":%q,"envelope_topics":%s}]`, entry.Upstream, field)
-		require.NoError(t, os.WriteFile(reg.path, []byte(invalid), 0600))
+		payload.Registry = []byte(fmt.Sprintf(`[{"name":"filter","upstream":%q,"envelope_topics":%s}]`, entry.Upstream, field))
+		writeTestStateBytes(t, reg, encodeTestStatePayload(t, payload))
 		for range 2 {
 			require.ErrorContains(t, loaded.Load(), "envelope filters are not supported in this release")
-			require.NotNil(t, loaded.binding(admissionBinding, "tm_example").service)
-			require.NotNil(t, loaded.binding(lookupBinding, "ls_example").service)
+			require.True(t, loaded.AdmissionPaused("tm_example"))
+			require.NotNil(t, loaded.binding(lookupBinding, "ls_example"))
 		}
 	}
 
@@ -95,7 +100,7 @@ func TestUnsupportedEnvelopeBindingPreservesRegistryAndSavedSlots(t *testing.T) 
 	require.True(t, restarted.AdmissionPaused("tm_example"))
 	require.NotNil(t, restarted.binding(lookupBinding, "ls_example"))
 	require.Nil(t, restarted.binding(lookupBinding, "ls_example").service)
-	require.NoError(t, writeEntries(reg.path, []Entry{entry}))
+	writeTestStateBytes(t, reg, good)
 	require.NoError(t, restarted.Load())
 	require.False(t, restarted.AdmissionPaused("tm_example"))
 	require.NotNil(t, restarted.binding(lookupBinding, "ls_example").service)

@@ -38,11 +38,15 @@ func (e registryEntry) entry() Entry {
 }
 
 func encodeEntries(entries []Entry) ([]byte, error) {
+	return encodeSidecarJSON(storedEntries(entries))
+}
+
+func storedEntries(entries []Entry) []registryEntry {
 	top := make([]registryEntry, len(entries))
 	for i, entry := range entries {
 		top[i] = toRegistryEntry(entry)
 	}
-	return encodeSidecarJSON(top)
+	return top
 }
 
 func writeEntries(path string, entries []Entry) error {

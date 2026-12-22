@@ -14,26 +14,27 @@ func TestInvalidInstanceDoesNotPoisonOtherCredentials(t *testing.T) {
 	require.NoError(t, r.Add(other))
 	require.NoError(t, r.Add(bad))
 	key := reserveCredential(t, r, other)
-	_, before, err := r.secrets.readStamped()
-	require.NoError(t, err)
+	good := testStateBytes(t, r)
+	before := testStatePayload(t, good).Credentials
 	other, _ = r.Get(other.Name)
 	bad, _ = r.Get(bad.Name)
 	damaged := bad
 	damaged.credentialBound = false
 	damaged.instance = damaged.instance[:31]
-	writeHandEditedEntries(t, r, other, damaged)
+	writeTestStateEntries(t, r, other, damaged)
+	badBytes := testStateBytes(t, r)
 
-	require.ErrorIs(t, r.load(t.Context(), false), errRegistry)
+	require.ErrorIs(t, r.load(t.Context(), false), stateError(StateDamaged))
 	require.Empty(t, r.List(), "invalid registry without bindings must pause forwarding")
-	require.ErrorIs(t, r.Set(other), errRegistry)
+	require.ErrorIs(t, r.Set(other), stateError(StateDamaged))
 	require.NoFileExists(t, keyIntentPath(r.path))
 	restarted := New(dir, nil)
-	require.ErrorIs(t, restarted.Load(), errRegistry)
-	_, after, err := restarted.secrets.readStamped()
-	require.NoError(t, err)
-	require.Equal(t, before, after, "the rejected edit wrote credentials")
+	require.ErrorIs(t, restarted.Load(), stateError(StateDamaged))
+	after := testStateBytes(t, r)
+	require.Equal(t, badBytes, after, "the rejected edit wrote state")
+	require.Equal(t, before, testStatePayload(t, after).Credentials, "the rejected edit wrote credentials")
 
-	writeHandEditedEntries(t, r, other, bad)
+	writeTestStateBytes(t, r, good)
 	require.NoError(t, restarted.Load())
 	require.True(t, key == reserveCredential(t, restarted, other), "restart lost the healthy worker's key")
 	other.Description = "updated"
@@ -45,14 +46,13 @@ func TestOpaqueInstanceRefusesSetAndReconcilesAfterCorrection(t *testing.T) {
 	dir := t.TempDir()
 	r := New(dir, nil)
 	entry := DefaultEntry("legacy", exampleUpstream)
-	key, err := r.secrets.Ensure(entry.Name)
-	require.NoError(t, err)
+	key := seedLegacyCredential(t, r, entry.Name)
 	damaged := entry
 	damaged.instance = "opaque"
 	writeHandEditedEntries(t, r, damaged)
 	require.ErrorIs(t, r.Set(entry), errRegistry)
 	require.NoFileExists(t, keyIntentPath(r.path))
-	require.NoError(t, r.load(t.Context(), false)) // Set already recorded this rejected snapshot.
+	require.ErrorIs(t, r.load(t.Context(), false), errRegistry)
 	require.Empty(t, r.List())
 	restarted := New(dir, nil)
 	require.ErrorIs(t, restarted.Load(), errRegistry)
@@ -75,8 +75,7 @@ func TestLegacyBareCredentialSurvivesSetTickAndRestart(t *testing.T) {
 			if fixture == "with instance" {
 				entry.instance = "0123456789abcdef0123456789abcdef"
 			}
-			key, err := r.secrets.Ensure(entry.Name)
-			require.NoError(t, err)
+			key := seedLegacyCredential(t, r, entry.Name)
 			writeHandEditedEntries(t, r, entry)
 			require.NoError(t, r.Load())
 			require.True(t, key == reserveCredential(t, r, entry))

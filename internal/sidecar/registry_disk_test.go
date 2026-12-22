@@ -8,11 +8,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"reflect"
 	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/BSVanon/Anvil/internal/sitesfile"
+	"github.com/stretchr/testify/require"
 )
 
 func TestCorruptOrUnreadableSecretBlocksAddAndSet(t *testing.T) {
@@ -30,48 +32,51 @@ func TestCorruptOrUnreadableSecretBlocksAddAndSet(t *testing.T) {
 				t.Fatal(err)
 			}
 			before := r.List()
-			registry, err := os.ReadFile(r.path)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := os.Remove(r.secrets.path); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(r.secrets.path, []byte(tc.contents), tc.mode); err != nil {
-				t.Fatal(err)
+			good := testStateBytes(t, r)
+			path := statePath(r.path)
+			require.NoError(t, os.WriteFile(path, []byte(tc.contents), 0600))
+			require.NoError(t, os.Chmod(path, tc.mode))
+			want := StateDamaged
+			if tc.mode != 0600 {
+				want = StateUnreadable
 			}
 			x.Description = "replacement"
 			for _, mutate := range []func() error{
 				func() error { return r.Add(DefaultEntry("y", exampleUpstream)) },
 				func() error { return r.Set(x) },
 			} {
-				if err := mutate(); !errors.Is(err, errSecrets) {
-					t.Fatalf("mutation error = %v, want secrets error", err)
-				}
-				got, err := os.ReadFile(r.path)
-				if err != nil || !bytes.Equal(got, registry) || !reflect.DeepEqual(before, r.List()) {
-					t.Fatalf("failed mutation changed registry: %v %v", err, r.List())
-				}
+				require.ErrorIs(t, mutate(), stateError(want))
+				require.Equal(t, []byte(tc.contents), testStateBytes(t, r))
+				info, err := os.Stat(path)
+				require.NoError(t, err)
+				require.Equal(t, tc.mode, info.Mode())
 			}
+			writeTestStateBytes(t, r, good)
+			require.NoError(t, r.Load())
+			require.Equal(t, before, r.List())
+
 		})
 	}
 }
 
 func TestPostCommitSecretFailureKeepsSnapshotAndRetries(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		var logs bytes.Buffer
+		var logs testRegistryLog
 		r := New(t.TempDir(), slog.New(slog.NewTextHandler(&logs, nil)))
 		for _, name := range []string{"x", "y"} {
 			if err := r.Add(DefaultEntry(name, exampleUpstream)); err != nil {
 				t.Fatal(err)
 			}
 		}
-		valid, err := os.ReadFile(r.secrets.path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(r.secrets.path, []byte("{"), 0600); err != nil {
-			t.Fatal(err)
+		path := statePath(r.path)
+		write := r.writeRegistry
+		r.writeRegistry = func(data []byte, check func() error) (os.FileInfo, error) {
+			staged, err := write(data, check)
+			if err != nil {
+				return staged, err
+			}
+			require.NoError(t, os.Chmod(path, 0644))
+			return staged, sitesfile.ErrAtomicWriteDirSync
 		}
 		if err := r.Remove("x"); !errors.Is(err, ErrRepairPending) {
 			t.Fatalf("committed removal reported failure: %v", err)
@@ -81,7 +86,7 @@ func TestPostCommitSecretFailureKeepsSnapshotAndRetries(t *testing.T) {
 			if entries := r.List(); len(entries) != 1 || entries[0].Name != "y" {
 				t.Fatalf("committed snapshot lost after failed reconciliation: %v", entries)
 			}
-			if count := strings.Count(logs.String(), secretsWarning); count != 1 {
+			if count := strings.Count(logs.String(), StateUnreadable); count != 1 {
 				t.Fatalf("secrets warnings = %d, want 1", count)
 			}
 		}
@@ -93,7 +98,7 @@ func TestPostCommitSecretFailureKeepsSnapshotAndRetries(t *testing.T) {
 		time.Sleep(time.Second + time.Millisecond)
 		synctest.Wait()
 		check()
-		if err := os.WriteFile(r.secrets.path, valid, 0600); err != nil {
+		if err := os.Chmod(path, 0600); err != nil {
 			t.Fatal(err)
 		}
 		time.Sleep(time.Second)
@@ -113,11 +118,12 @@ func TestSecretFileSymlinkRefused(t *testing.T) {
 	if err := r.Add(DefaultEntry("x", exampleUpstream)); err != nil {
 		t.Fatal(err)
 	}
-	target := r.secrets.path + ".target"
-	if err := os.Rename(r.secrets.path, target); err != nil {
+	path := statePath(r.path)
+	target := path + ".target"
+	if err := os.Rename(path, target); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(target, r.secrets.path); err != nil {
+	if err := os.Symlink(target, path); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := r.secrets.Secret("x"); ok {
@@ -126,7 +132,7 @@ func TestSecretFileSymlinkRefused(t *testing.T) {
 	if _, err := r.secrets.Rotate("x"); !errors.Is(err, errSecrets) {
 		t.Fatalf("Rotate with symlink: %v", err)
 	}
-	if err := r.Load(); !errors.Is(err, errSecrets) {
+	if err := r.Load(); !errors.Is(err, stateError(StateUnreadable)) {
 		t.Fatalf("Load with symlink: %v", err)
 	}
 }
@@ -149,21 +155,19 @@ func TestRegistryFileSizeBounds(t *testing.T) {
 	}
 	// A semantically valid registry padded past the read bound cannot be
 	// loaded or used as the basis of either mutation.
-	writeRegistryTest(t, r.path, []Entry{entry})
-	raw, err := os.ReadFile(r.path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	raw = append(raw, bytes.Repeat([]byte{' '}, maxSidecarFileBytes-len(raw)+1)...)
-	if err := os.WriteFile(r.path, raw, 0600); err != nil {
-		t.Fatal(err)
-	}
+	path := statePath(r.path)
+	raw := testStateBytes(t, r)
+	exact := append(raw, bytes.Repeat([]byte{' '}, maxStateFileBytes-len(raw))...)
+	writeTestStateBytes(t, r, exact)
+	require.NoError(t, r.Load())
+	raw = append(exact, ' ')
+	writeTestStateBytes(t, r, raw)
 	if r.Add(DefaultEntry("y", exampleUpstream)) == nil || r.Set(entry) == nil || r.Load() == nil {
-		t.Fatal("accepted an oversized registry")
+		t.Fatal("accepted an oversized state snapshot")
 	}
-	got, err := os.ReadFile(r.path)
+	got, err := os.ReadFile(path)
 	if err != nil || !bytes.Equal(raw, got) {
-		t.Fatal("failed mutation wrote the oversized registry")
+		t.Fatal("failed mutation wrote the oversized state snapshot")
 	}
 }
 
@@ -175,11 +179,8 @@ func TestWatcherDetectsSameSizeAndMtimeEdits(t *testing.T) {
 		if err := r.Add(entry); err != nil {
 			t.Fatal(err)
 		}
-		entry, _ = r.Get("x")
-		before, err := os.Stat(r.path)
-		if err != nil {
-			t.Fatal(err)
-		}
+		padTestState(t, r)
+		require.NoError(t, r.Load())
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		go r.Run(ctx)
@@ -188,46 +189,20 @@ func TestWatcherDetectsSameSizeAndMtimeEdits(t *testing.T) {
 			description string
 			replace     bool
 		}{{"other", true}, {"third", false}} {
-			entry.Description = tc.description
-			path := r.path
-			if tc.replace {
-				path += ".replacement"
-				if err := writeEntries(path, []Entry{entry}); err != nil {
-					t.Fatal(err)
-				}
-			} else {
-				raw, err := os.ReadFile(path)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if err := os.WriteFile(path, bytes.Replace(raw, []byte("other"), []byte("third"), 1), 0600); err != nil {
-					t.Fatal(err)
-				}
-			}
-			if err := os.Chtimes(path, before.ModTime(), before.ModTime()); err != nil {
-				t.Fatal(err)
-			}
-			if tc.replace {
-				if err := os.Rename(path, r.path); err != nil {
-					t.Fatal(err)
-				}
-			}
-			after, err := os.Stat(r.path)
-			if err != nil || before.Size() != after.Size() || !before.ModTime().Equal(after.ModTime()) {
-				t.Fatalf("fixture did not preserve metadata: %v %v", after, err)
-			}
+			editTestStateSameMetadata(t, r, tc.replace, func(state *stateFile) {
+				state.Entries[0].Description = tc.description
+			})
 			time.Sleep(time.Second + time.Millisecond)
 			synctest.Wait()
 			if got, _ := r.Get("x"); got.Description != tc.description {
 				t.Fatalf("next watcher tick loaded %q, want %q", got.Description, tc.description)
 			}
-			before = after
 		}
 	})
 }
 
 func TestWatcherLockWaitKeepsSnapshotAccessibleAndCanCancel(t *testing.T) {
-	for _, name := range []string{"registry", "secrets"} {
+	for _, name := range []string{"watcher", "explicit reload"} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				r := New(t.TempDir(), nil)
@@ -235,19 +210,21 @@ func TestWatcherLockWaitKeepsSnapshotAccessibleAndCanCancel(t *testing.T) {
 				if err := r.Add(entry); err != nil {
 					t.Fatal(err)
 				}
-				lockPath := r.path
-				if name == "secrets" {
-					lockPath = r.secrets.path
-				}
-				err := withSidecarLock(t.Context(), lockPath, true, func(bool) error {
-					other := DefaultEntry("y", exampleUpstream)
-					writeRegistryTest(t, r.path, []Entry{entry, other})
+				other := DefaultEntry("y", exampleUpstream)
+				current, ok := r.Get("x")
+				require.True(t, ok)
+				writeTestStateEntries(t, r, current, other)
+				err := withSidecarLock(t.Context(), r.path, true, func(bool) error {
 					ctx, cancel := context.WithCancel(t.Context())
 					defer cancel()
 					done := make(chan struct{})
 					go func() {
 						defer close(done)
-						r.Run(ctx)
+						if name == "watcher" {
+							r.Run(ctx)
+						} else {
+							_ = r.load(ctx, true)
+						}
 					}()
 					synctest.Wait()
 					time.Sleep(time.Second + time.Millisecond)
@@ -316,14 +293,14 @@ func TestReloadWithUnusableRegistryLockFailsClosed(t *testing.T) {
 				if err := os.Symlink(lock+".old", lock); err != nil {
 					t.Fatal(err)
 				}
-				if err := os.WriteFile(r.path, []byte("{"), 0600); err != nil {
+				if err := os.WriteFile(statePath(r.path), []byte("{"), 0600); err != nil {
 					t.Fatal(err)
 				}
 			} else if err := os.Mkdir(lock, 0700); err != nil {
 				t.Fatal(err)
 			}
 			for range 2 {
-				if err := r.load(t.Context(), false); !errors.Is(err, errRegistry) {
+				if err := r.load(t.Context(), false); !errors.Is(err, stateError(StateLock)) {
 					t.Fatalf("reload with unusable lock = %v, want registry error", err)
 				}
 			}
@@ -334,7 +311,7 @@ func TestReloadWithUnusableRegistryLockFailsClosed(t *testing.T) {
 			if failure == nil || failure.Status != http.StatusServiceUnavailable {
 				t.Fatalf("forward with retired entry = %v, want unavailable", failure)
 			}
-			if strings.Count(logs.String(), "level=WARN") != 1 || strings.Count(logs.String(), "code="+registryWarning) != 1 {
+			if strings.Count(logs.String(), "level=WARN") != 1 || strings.Count(logs.String(), "code="+StateLock) != 1 {
 				t.Fatalf("expected one coded warning, got %q", logs.String())
 			}
 		})

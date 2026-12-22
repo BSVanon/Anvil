@@ -3,7 +3,7 @@ package sidecar
 import (
 	"net/http"
 	"net/http/httptest"
-	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -22,8 +22,8 @@ func TestUntaggedRegistrationReissuesRemovedWorkersCredential(t *testing.T) {
 			removed, ok := r.secrets.Secret(entry.Name)
 			require.True(t, ok)
 
-			removeWithRetiredCredential(t, r, entry.Name, removed)
-			keys, err := r.secrets.read()
+			r = retireLegacyFixture(t, r, entry.Name, removed)
+			keys, _, err := r.secrets.readLegacy()
 			require.NoError(t, err)
 			require.NotEmpty(t, keys[entry.Name].Instance)
 			require.True(t, keys[entry.Name].Key == removed)
@@ -52,7 +52,14 @@ func TestLegacySetReportsCredentialReissueAfterMissingFile(t *testing.T) {
 	old, ok := r.secrets.Secret(entry.Name)
 	require.True(t, ok)
 	require.Empty(t, r.OperatorEntries()[0].CredentialStatus)
-	require.NoError(t, os.Remove(r.secrets.path))
+	provisioned, ok := r.Get(entry.Name)
+	require.True(t, ok)
+	r = New(t.TempDir(), nil)
+	var err error
+	provisioned.edit, err = randomHex(16)
+	require.NoError(t, err)
+	require.NoError(t, writeEntries(r.path, []Entry{provisioned}))
+	require.NoFileExists(t, r.secrets.path)
 
 	entry.Description = "updated"
 	require.NoError(t, r.Set(entry))
@@ -67,7 +74,8 @@ func TestRetiredCredentialReissuedAcrossRegistrations(t *testing.T) {
 			entry := DefaultEntry("worker", exampleUpstream)
 			require.NoError(t, r.Add(entry))
 			first := reserveCredential(t, r, entry)
-			removeWithRetiredCredential(t, r, entry.Name, first)
+			r = retireLegacyFixture(t, r, entry.Name, first)
+			dir = filepath.Dir(r.path)
 
 			entry.Upstream = "http://127.0.0.1:23456"
 			writeHandEditedEntries(t, r, entry)
@@ -79,7 +87,8 @@ func TestRetiredCredentialReissuedAcrossRegistrations(t *testing.T) {
 			}
 			second := requireReissuedReservation(t, r, entry, first)
 			require.NoFileExists(t, r.secrets.retirementsPath())
-			removeWithRetiredCredential(t, r, entry.Name, second)
+			r = retireLegacyFixture(t, r, entry.Name, second)
+			dir = filepath.Dir(r.path)
 
 			entry.Upstream = "http://127.0.0.1:23457"
 			writeHandEditedEntries(t, r, entry)
@@ -99,10 +108,14 @@ func TestRetiredCredentialReissuedAfterBookkeepingRemoved(t *testing.T) {
 	require.NoError(t, r.Add(entry))
 	original := reserveCredential(t, r, entry)
 
+	keys, err := r.secrets.read()
+	require.NoError(t, err)
+	r = New(t.TempDir(), nil)
+	require.NoError(t, writeJSON(r.secrets.path, keys))
 	writeHandEditedEntries(t, r, entry)
 	require.NoError(t, r.load(t.Context(), false))
 	old := requireReissuedReservation(t, r, entry, original)
-	removeWithRetiredCredential(t, r, entry.Name, old)
+	r = retireLegacyFixture(t, r, entry.Name, old)
 	entry.Upstream = "http://127.0.0.1:23456"
 	writeHandEditedEntries(t, r, entry)
 	require.NoError(t, r.Set(entry))
@@ -116,26 +129,29 @@ func TestRetiredCredentialReissuedEvenWithMatchingInstance(t *testing.T) {
 	require.NoError(t, r.Add(entry))
 	entry, _ = r.Get(entry.Name)
 	old := reserveCredential(t, r, entry)
-	removeWithRetiredCredential(t, r, entry.Name, old)
+	r = retireLegacyFixture(t, r, entry.Name, old)
 	entry.Upstream = "http://127.0.0.1:23456"
 	writeHandEditedEntries(t, r, entry)
 	require.NoError(t, r.load(t.Context(), false))
 	requireReissuedReservation(t, r, entry, old)
 }
 
-func removeWithRetiredCredential(t *testing.T, r *Registry, name, key string) {
+// The unified Remove prunes the key in the same commit. A stale credential
+// paired with a retirement can arrive only in an imported split snapshot.
+func retireLegacyFixture(t *testing.T, r *Registry, name, key string) *Registry {
 	t.Helper()
-	lock := r.secrets.path + ".lock"
-	require.NoError(t, os.Remove(lock))
-	require.NoError(t, os.Mkdir(lock, 0700))
-	require.ErrorIs(t, r.Remove(name), ErrRepairPending)
-	require.Empty(t, r.List())
-	require.NoError(t, os.Remove(lock))
-	retired, err := r.secrets.readRetirements()
+	keys, err := r.secrets.read()
 	require.NoError(t, err)
-	require.True(t, retired[name] == keyDigest(key), "retirement did not record the credential digest")
-	saved, ok := r.secrets.Secret(name)
-	require.True(t, ok && saved == key, "fixture did not leave the retired credential on disk")
+	require.True(t, keys[name].Key == key)
+	require.NoError(t, r.Remove(name))
+	require.Empty(t, r.List())
+	_, ok := r.secrets.Secret(name)
+	require.False(t, ok)
+
+	legacy := New(t.TempDir(), nil)
+	require.NoError(t, writeJSON(legacy.secrets.path, keys))
+	require.NoError(t, writeJSON(legacy.secrets.retirementsPath(), retiredKeys{name: keyDigest(key)}))
+	return legacy
 }
 
 func writeHandEditedEntries(t *testing.T, r *Registry, entries ...Entry) {

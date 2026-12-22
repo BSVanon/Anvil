@@ -1,7 +1,6 @@
 package sidecar
 
 import (
-	"crypto/sha256"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -24,19 +23,17 @@ func TestLostAddIntentReissuesCredentialBeforeActivation(t *testing.T) {
 			r.SetBindingCatalog(BindingCatalog{AdmissionTopics: map[string]bool{"tm_new": true}})
 			entry := DefaultEntry("worker", exampleUpstream)
 			entry.AdmissionTopics = []string{"tm_new"}
-			orphan, err := r.secrets.Ensure(entry.Name)
+			orphan := seedLegacyCredential(t, r, entry.Name)
+			instance, err := randomHex(16)
 			require.NoError(t, err)
-			original, digest := commitTestAdd(t, r, entry)
+			entry.instance, entry.credentialBound = instance, true
+			require.NoError(t, writeEntries(r.path, []Entry{entry}))
 			intent := keyIntentPath(r.path)
-			require.NoError(t, os.Remove(intent))
 			require.NoError(t, os.Mkdir(intent, 0700))
-			require.ErrorIs(t, r.finishMutation(t.Context(), original, digest, nil, nil), ErrRepairPending)
+			require.ErrorIs(t, r.Load(), stateError(StateMigration))
 			require.True(t, r.AdmissionPaused("tm_new"))
 			req := httptest.NewRequest(http.MethodGet, "/svc/worker/", nil)
-			current, ok := r.Get(entry.Name)
-			require.True(t, ok)
-			r.services[entry.Name].status.Healthy = true
-			res, failure := r.Reserve(req, current)
+			res, failure := r.Reserve(req, entry)
 			require.Nil(t, res)
 			require.Equal(t, "ERR_SIDECAR_UNAVAILABLE", failure.Code)
 			require.NoError(t, os.Remove(intent))
@@ -48,7 +45,7 @@ func TestLostAddIntentReissuesCredentialBeforeActivation(t *testing.T) {
 			require.NoError(t, r.load(t.Context(), restart))
 			require.False(t, r.AdmissionPaused("tm_new"))
 			require.Equal(t, "credential reissued", r.OperatorEntries()[0].CredentialStatus)
-			current, ok = r.Get(entry.Name)
+			current, ok := r.Get(entry.Name)
 			require.True(t, ok)
 			r.services[entry.Name].status.Healthy = true
 			res, failure = r.Reserve(req, current)
@@ -68,8 +65,7 @@ func TestLegacyRegistrationRetainsExistingCredential(t *testing.T) {
 	var err error
 	entry.instance, err = randomHex(16)
 	require.NoError(t, err)
-	key, err := r.secrets.Ensure(entry.Name)
-	require.NoError(t, err)
+	key := seedLegacyCredential(t, r, entry.Name)
 	require.NoError(t, writeEntries(r.path, []Entry{entry}))
 	require.NoError(t, r.Load())
 	actual, ok := r.secrets.forEntry(entry)
@@ -89,15 +85,17 @@ func TestCommittedAddReadbackRestoresPendingTopic(t *testing.T) {
 			require.False(t, r.AdmissionPaused("tm_old"))
 			second := DefaultEntry("second", exampleUpstream)
 			second.AdmissionTopics = []string{"tm_new"}
-			original, digest := commitTestAdd(t, r, second)
-			held := r.path + ".held"
-			require.NoError(t, os.Rename(r.path, held))
-			if fault == "unreadable" {
-				require.NoError(t, os.Symlink(held, r.path))
-			}
-			require.ErrorIs(t, r.finishMutation(t.Context(), original, digest, nil, nil), ErrRepairPending)
+			path := statePath(r.path)
+			held := path + ".held"
+			r.AfterRegistryWriteForTest(func() {
+				require.NoError(t, os.Rename(path, held))
+				if fault == "unreadable" {
+					require.NoError(t, os.Symlink(held, path))
+				}
+			})
+			require.ErrorIs(t, r.Add(second), ErrRepairPending)
 			require.True(t, r.AdmissionPaused("tm_old"))
-			require.FileExists(t, keyIntentPath(r.path))
+			require.FileExists(t, held)
 			tx := overlaytest.FundingTx()
 			beef, err := transaction.NewBeefFromTransaction(tx)
 			require.NoError(t, err)
@@ -108,7 +106,7 @@ func TestCommittedAddReadbackRestoresPendingTopic(t *testing.T) {
 				require.Empty(t, out)
 				require.Error(t, r.Load())
 			}
-			require.NoError(t, os.Rename(held, r.path))
+			require.NoError(t, os.Rename(held, path))
 			require.NoError(t, r.Load())
 			require.False(t, r.AdmissionPaused("tm_new"))
 			require.NoFileExists(t, keyIntentPath(r.path))
@@ -119,40 +117,16 @@ func TestCommittedAddReadbackRestoresPendingTopic(t *testing.T) {
 func TestMissingUnboundRegistryReadbackIsRepairPending(t *testing.T) {
 	r := New(t.TempDir(), nil)
 	require.NoError(t, r.Add(DefaultEntry("worker", exampleUpstream)))
-	entries, original, err := r.read()
-	require.NoError(t, err)
-	entries[0].Description = "committed"
-	data, err := encodeEntries(entries)
-	require.NoError(t, err)
-	require.NoError(t, writeSidecarJSON(r.path, data))
-	require.NoError(t, os.Remove(r.path))
-	require.ErrorIs(t, r.finishMutation(t.Context(), original, sha256.Sum256(data), nil, nil), ErrRepairPending)
+	entry, ok := r.Get("worker")
+	require.True(t, ok)
+	path := statePath(r.path)
+	held := path + ".held"
+	r.AfterRegistryWriteForTest(func() { require.NoError(t, os.Rename(path, held)) })
+	entry.Description = "committed"
+	require.ErrorIs(t, r.Set(entry), ErrRepairPending)
 	require.Error(t, r.Load())
 	require.True(t, r.pending)
-	require.NoError(t, writeSidecarJSON(r.path, data))
+	require.NoError(t, os.Rename(held, path))
 	require.NoError(t, r.Load())
 	require.False(t, r.pending)
-}
-
-// Use the real Add encoding, then place the target registry at the point
-// immediately after its rename but before readback or credential repair.
-func commitTestAdd(t *testing.T, r *Registry, entry Entry) (fileStamp, [sha256.Size]byte) {
-	t.Helper()
-	staged := New(t.TempDir(), nil)
-	staged.SetBindingCatalog(r.catalog)
-	require.NoError(t, staged.Add(entry))
-	entry, ok := staged.Get(entry.Name)
-	require.True(t, ok)
-	key, ok := staged.secrets.Secret(entry.Name)
-	require.True(t, ok)
-	entries, original, err := r.read()
-	require.NoError(t, err)
-	entries = append(entries, entry)
-	names := decisionBindingNames(entries)
-	intent := keyIntent{Name: entry.Name, Instance: entry.instance, Secret: key, Bindings: &names}
-	require.NoError(t, writeJSON(keyIntentPath(r.path), intent))
-	data, err := encodeEntries(entries)
-	require.NoError(t, err)
-	require.NoError(t, writeSidecarJSON(r.path, data))
-	return original, sha256.Sum256(data)
 }

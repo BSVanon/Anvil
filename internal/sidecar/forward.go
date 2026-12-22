@@ -118,14 +118,13 @@ func (r *Registry) reserve(req *http.Request, entry Entry, payment bool) (*Reser
 	var res *Reservation
 	var failure *Failure
 	err := withSidecarLock(req.Context(), r.path, true, func(bool) error {
-		if !r.revisionCurrent(entry) {
+		secret, ok := r.secretForRevision(entry)
+		if !ok {
 			failure = Unavailable(http.StatusServiceUnavailable)
 			return nil
 		}
-		return withSidecarLock(req.Context(), r.secrets.path, true, func(bool) error {
-			res, failure = r.reserveSlot(req, entry, payment)
-			return nil
-		})
+		res, failure = r.reserveSlot(req, entry, secret, payment)
+		return nil
 	})
 	if err != nil {
 		return nil, Unavailable(http.StatusServiceUnavailable)
@@ -133,7 +132,7 @@ func (r *Registry) reserve(req *http.Request, entry Entry, payment bool) (*Reser
 	return res, failure
 }
 
-func (r *Registry) reserveSlot(req *http.Request, entry Entry, payment bool) (*Reservation, *Failure) {
+func (r *Registry) reserveSlot(req *http.Request, entry Entry, secret string, payment bool) (*Reservation, *Failure) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	svc := r.services[entry.Name]
@@ -146,11 +145,6 @@ func (r *Registry) reserveSlot(req *http.Request, entry Entry, payment bool) (*R
 	}
 	if req.ContentLength > entry.MaxBodyBytes {
 		return nil, BodyTooLarge()
-	}
-	secret, haveSecret := r.secrets.forEntry(entry)
-	if !haveSecret {
-		r.logger.Debug("sidecar secret unavailable", "name", entry.Name)
-		return nil, Unavailable(http.StatusBadGateway)
 	}
 	r.inFlight[entry.Name]++
 	return &Reservation{registry: r, service: svc, secret: secret, payment: payment}, nil
@@ -246,7 +240,7 @@ func (res *Reservation) forward(w http.ResponseWriter, req *http.Request, caller
 	fields.Timestamp, fields.BodySHA256 = time.Now().Unix(), sha256.Sum256(body)
 	setSignedHeaders(upstream.Header, res.secret, fields)
 
-	if generation.Err() != nil {
+	if _, stamp, err := readState(statePath(r.path)); err != nil || stamp == (fileStamp{}) || generation.Err() != nil {
 		return Unavailable(http.StatusServiceUnavailable)
 	}
 	// Dial with the generation's context. A pooled Transport.RoundTrip

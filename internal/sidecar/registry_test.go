@@ -12,12 +12,30 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
 )
 
 const exampleUpstream = "http://127.0.0.1:43210"
+
+type testRegistryLog struct {
+	mu     sync.Mutex
+	buffer bytes.Buffer
+}
+
+func (l *testRegistryLog) Write(data []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.buffer.Write(data)
+}
+
+func (l *testRegistryLog) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.buffer.String()
+}
 
 func TestEntryValidationInAddSetAndLoad(t *testing.T) {
 	for _, tc := range []struct {
@@ -94,7 +112,7 @@ func TestEntryValidationInAddSetAndLoad(t *testing.T) {
 			if r.Set(entry) == nil {
 				t.Fatal("invalid replacement accepted by Set")
 			}
-			writeRegistryTest(t, r.path, []Entry{entry})
+			writeTestStateEntries(t, r, entry)
 			if err := r.Load(); err == nil || len(r.List()) != 0 {
 				t.Fatalf("Load = %v, list = %v", err, r.List())
 			}
@@ -151,11 +169,13 @@ func TestRegistryDefaultsCapacityAndUniqueNames(t *testing.T) {
 	if entry.Methods[0] != "GET" {
 		t.Fatal("List aliased registry storage")
 	}
-	writeRegistryTest(t, r.path, append(r.List(), DefaultEntry("extra", exampleUpstream)))
+	good := testStateBytes(t, r)
+	writeTestStateEntries(t, r, append(r.List(), DefaultEntry("extra", exampleUpstream))...)
 	if r.Load() == nil || len(r.List()) != 0 {
 		t.Fatal("loaded entries beyond capacity")
 	}
-	writeRegistryTest(t, r.path, []Entry{got, got})
+	writeTestStateBytes(t, r, good)
+	writeTestStateEntries(t, r, got, got)
 	if r.Load() == nil || len(r.List()) != 0 {
 		t.Fatal("loaded duplicate names")
 	}
@@ -195,14 +215,15 @@ func TestRegistryAndSecretsAtomicPrivateWrites(t *testing.T) {
 		}
 	}
 	entry.Advertise = false
-	assertReplaced(r.path, func() error { return r.Set(entry) })
+	path := statePath(r.path)
+	assertReplaced(path, func() error { return r.Set(entry) })
 	if err := r.Load(); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := r.Get("x"); got.Advertise {
 		t.Fatal("explicit false was lost")
 	}
-	assertReplaced(r.secrets.path, func() error {
+	assertReplaced(path, func() error {
 		next, err := r.secrets.Rotate("x")
 		if next == first || next == "" {
 			t.Error("secret did not rotate")
@@ -215,7 +236,7 @@ func TestRegistryAndSecretsAtomicPrivateWrites(t *testing.T) {
 	if _, ok := r.secrets.Secret("x"); ok {
 		t.Fatal("removed entry still has a secret")
 	}
-	if info, err := os.Stat(r.secrets.path); err != nil || info.Mode().Perm() != 0600 {
+	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0600 {
 		t.Fatalf("secret file mode after remove: %v %v", info, err)
 	}
 	if err := r.Load(); err != nil || len(r.List()) != 0 {
@@ -225,7 +246,7 @@ func TestRegistryAndSecretsAtomicPrivateWrites(t *testing.T) {
 
 func TestWatcherReloadsAndMalformedLogsOnce(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		var logs bytes.Buffer
+		var logs testRegistryLog
 		r := New(t.TempDir(), slog.New(slog.NewTextHandler(&logs, nil)))
 		if err := r.Load(); err != nil {
 			t.Fatal(err)
@@ -234,8 +255,8 @@ func TestWatcherReloadsAndMalformedLogsOnce(t *testing.T) {
 		defer cancel()
 		go r.Run(ctx)
 		synctest.Wait()
-		if logs.Len() != 0 {
-			t.Fatalf("missing file logged: %s", &logs)
+		if output := logs.String(); output != "" {
+			t.Fatalf("missing file logged: %s", output)
 		}
 		// An empty methods list remains representable after reload.
 		entry := DefaultEntry("x", exampleUpstream)
@@ -250,16 +271,18 @@ func TestWatcherReloadsAndMalformedLogsOnce(t *testing.T) {
 		if !ok {
 			t.Fatal("watcher did not provision the secret")
 		}
-		if err := os.WriteFile(r.path, []byte("malformed "+secret), 0600); err != nil {
+		if err := os.WriteFile(statePath(r.path), []byte("malformed "+secret), 0600); err != nil {
 			t.Fatal(err)
 		}
 		time.Sleep(3 * time.Second)
 		synctest.Wait()
-		if len(r.List()) != 0 || strings.Count(logs.String(), "ERR_SIDECAR_REGISTRY") != 1 ||
-			strings.Contains(logs.String(), secret) || strings.Contains(logs.String(), "malformed "+secret) {
-			t.Fatalf("unexpected malformed-file handling (registry size %d)", len(r.List()))
+		entries := r.List()
+		output := logs.String()
+		if len(entries) != 0 || strings.Count(output, StateDamaged) != 1 ||
+			strings.Contains(output, secret) || strings.Contains(output, "malformed "+secret) {
+			t.Fatalf("unexpected malformed-file handling (registry size %d)", len(entries))
 		}
-		if err := os.Remove(r.path); err != nil {
+		if err := os.Remove(statePath(r.path)); err != nil {
 			t.Fatal(err)
 		}
 		time.Sleep(2 * time.Second)
@@ -277,16 +300,16 @@ func TestMalformedSecretIsNotReportedInErrorsOrLogs(t *testing.T) {
 		t.Fatal(err)
 	}
 	secret, _ := r.secrets.Secret("x")
-	if err := os.WriteFile(r.secrets.path, []byte(`{"x":"`+secret+`","oops":`), 0600); err != nil {
+	if err := os.WriteFile(statePath(r.path), []byte(`{"x":"`+secret+`","oops":`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := r.secrets.Rotate("x"); !errors.Is(err, errSecrets) {
 		t.Fatal("expected a fixed secrets error")
 	}
-	if err := r.Load(); !errors.Is(err, errSecrets) || len(r.List()) != 0 {
+	if err := r.Load(); !errors.Is(err, stateError(StateDamaged)) || len(r.List()) != 0 {
 		t.Fatal("expected load to fail closed")
 	}
-	if strings.Contains(logs.String(), secret) || !strings.Contains(logs.String(), "ERR_SIDECAR_SECRETS") {
+	if strings.Contains(logs.String(), secret) || !strings.Contains(logs.String(), StateDamaged) {
 		t.Fatal("invalid secrets file was not reported by code alone")
 	}
 }

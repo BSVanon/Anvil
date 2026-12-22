@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"os"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -192,11 +190,7 @@ func TestSidecarBoundPriceAcrossRegistryRestart(t *testing.T) {
 			const path = "/svc/x/a"
 			payment := captureUnsubmittedSidecarPayment(t, f, client, http.MethodGet, path, nil, nil)
 			if edited {
-				file := filepath.Join(f.registryDir, "sidecars.json")
-				raw, err := os.ReadFile(file)
-				require.NoError(t, err)
-				raw = bytes.Replace(raw, []byte(`"max_price_sats": 100`), []byte(`"max_price_sats": 90`), 1)
-				require.NoError(t, os.WriteFile(file, raw, 0600))
+				editSidecarStateFile(t, f.registryDir, "x", "max_price_sats", "90")
 			}
 			registry := sidecar.New(f.registryDir, nil)
 			require.NoError(t, registry.Load())

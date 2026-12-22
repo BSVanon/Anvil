@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
-	"os"
 	"path/filepath"
 )
 
@@ -34,56 +33,6 @@ func entryWithBindings(names [bindingKinds][]string) Entry {
 
 func hasBindingNames(names [bindingKinds][]string) bool {
 	return len(names[lookupBinding])+len(names[admissionBinding]) != 0
-}
-
-func (r *Registry) persistDecisionBindings(entries []Entry, resolvedIntent bool) (bool, error) {
-	names := decisionBindingNames(entries)
-	bound := hasBindingNames(names)
-	path := r.decisionBindingsPath()
-	if _, err := os.Lstat(path); bound || !errors.Is(err, os.ErrNotExist) {
-		if err := writeJSON(path, names); err != nil {
-			return false, ErrSavedDecisionBindings
-		}
-	}
-	// Keep the binding snapshot in the intent until its replacement is durable.
-	if resolvedIntent && os.Remove(keyIntentPath(r.path)) != nil {
-		return bound, errSecrets
-	}
-	return bound, nil
-}
-
-func (r *Registry) restoreDecisionBindings() error {
-	intent, err := readKeyIntent(r.path)
-	if err != nil {
-		r.pauseUnconfirmed()
-		names, savedErr := r.readSavedDecisionBindings()
-		if savedErr != nil {
-			// Neither file can identify which declarations need to stay paused.
-			for kind, declared := range [bindingKinds]map[string]bool{r.catalog.LookupServices, r.catalog.AdmissionTopics} {
-				for name, hosted := range declared {
-					if hosted {
-						names[kind] = append(names[kind], name)
-					}
-				}
-			}
-		}
-		r.retainDecisionBindings(&names)
-		return ErrSavedDecisionBindings
-	}
-	old := r.bindings.Load()
-	var names [bindingKinds][]string
-	if old == nil {
-		names, err = r.readSavedDecisionBindings()
-		if err != nil && intent.Bindings == nil && intent.PreviousBindings == nil {
-			return err
-		}
-	}
-	// Keep both policies until an authoritative snapshot can be read again.
-	r.retainDecisionBindings(&names, intent.PreviousBindings, intent.Bindings)
-	if old == nil && r.HasDecisionBindings() {
-		r.logger.Warn("sidecar registry unavailable; saved decision bindings are in force until a valid registry loads")
-	}
-	return nil
 }
 
 func (r *Registry) retainDecisionBindings(policies ...*[bindingKinds][]string) {
@@ -148,53 +97,4 @@ func (r *Registry) readSavedDecisionBindings() ([bindingKinds][]string, error) {
 		return [bindingKinds][]string{}, ErrSavedDecisionBindings
 	}
 	return names, nil
-}
-
-func (r *Registry) rejectDecisionReload(stamp fileStamp, cause error) error {
-	var bindingErr *BindingError
-	bindingRejected := errors.As(cause, &bindingErr)
-	if r.stamp == (fileStamp{}) && r.warning == "" && !r.HasDecisionBindings() {
-		if err := r.restoreDecisionBindings(); err != nil {
-			return err
-		}
-		if r.HasDecisionBindings() && !bindingRejected {
-			r.stamp, r.warning = stamp, registryWarning
-			return cause
-		}
-	}
-	if bindingRejected && !r.pending {
-		if r.stamp != stamp || r.warning != registryWarning {
-			r.logger.Warn("sidecar decision binding refused", "reason", bindingErr.OperatorReason())
-			r.stamp, r.warning = stamp, registryWarning
-		}
-		return cause
-	}
-	if r.HasDecisionBindings() || r.pending {
-		r.pauseUnconfirmed()
-		r.record(stamp, registryWarning)
-	} else {
-		r.publishReload(nil, stamp, registryWarning)
-	}
-	return cause
-}
-
-func (r *Registry) acceptDecisionReload(entries []Entry, stamp fileStamp, resolvedIntent bool, cause error) error {
-	bound, err := r.persistDecisionBindings(entries, resolvedIntent)
-	if err != nil {
-		r.replaceUnavailable(entries, blockAllRegistrations)
-		err = r.rejectDecisionReload(stamp, err)
-		r.pending = true
-		return err
-	}
-	switch {
-	case cause == nil:
-		r.publishReload(entries, stamp, "")
-	case bound || r.pending:
-		// A valid startup policy applies even when signing is unavailable.
-		r.replaceUnavailable(entries, blockAllRegistrations)
-		r.record(stamp, secretsWarning)
-	default:
-		r.publishReload(entries, stamp, secretsWarning)
-	}
-	return cause
 }

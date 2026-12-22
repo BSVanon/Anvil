@@ -40,20 +40,15 @@ func (r *Registry) OperatorEntries() []OperatorEntry {
 	defer r.mu.RUnlock()
 	entries := make([]OperatorEntry, 0, len(r.services))
 	var secrets map[string]credential
-	var retired retiredKeys
 	if len(r.services) != 0 {
-		var err error
-		retired, err = r.secrets.readRetirements()
-		if err == nil {
-			secrets, _ = r.secrets.read()
-		}
+		secrets, _ = r.secrets.read()
 	}
 	for _, svc := range r.services {
 		entry := cloneEntry(svc.entry)
 		entry.Upstream, entry.BasePath, entry.HealthPath = "", "", ""
 		diagnostic := diagnosticHealth(svc.status)
 		key := secrets[entry.Name]
-		keyMatches := key.matches(entry) && !retired.contains(entry.Name, key.Key)
+		keyMatches := key.matches(entry)
 		if keyMatches && key.Reissued {
 			diagnostic.CredentialStatus = "credential reissued"
 		}
@@ -95,9 +90,17 @@ func diagnosticHealth(status HealthStatus) OperatorHealth {
 // OfflineDiagnostics uses a read-only snapshot. Live health and availability
 // are unknown when the daemon cannot be queried.
 func OfflineDiagnostics(dataDir string) []Diagnostic {
-	entries, _, err := readEntries(filepath.Join(dataDir, "sidecars.json"))
+	path := filepath.Join(dataDir, legacyRegistryName)
+	state, stamp, err := readState(statePath(path))
 	if err != nil {
 		return nil
+	}
+	entries := state.Entries
+	if stamp == (fileStamp{}) && !stateWasSaved(statePath(path)) {
+		entries, _, err = readEntries(path)
+		if err != nil {
+			return nil
+		}
 	}
 	var result []Diagnostic
 	for _, entry := range entries {
@@ -113,39 +116,87 @@ func LocalSecret(dataDir, name string, rotate bool) (string, error) {
 	if !namePattern.MatchString(name) {
 		return "", errors.New("invalid sidecar name")
 	}
-	path := filepath.Join(dataDir, "sidecars.json")
-	secrets := NewSecrets(dataDir)
+	path := filepath.Join(dataDir, legacyRegistryName)
 	var secret string
-	err := withSidecarLock(context.Background(), path, rotate, func(bool) error {
-		entries, _, err := readEntries(path)
+	err := withCheckedSidecarLock(context.Background(), path, rotate, func(check func() error) error {
+		state, stamp, err := readState(statePath(path))
 		if err != nil {
-			return err
-		}
-		index := slices.IndexFunc(entries, func(entry Entry) bool { return entry.Name == name })
-		if index < 0 {
-			return errors.New("sidecar name not configured")
-		}
-		intent, err := readKeyIntent(path)
-		if err != nil || intent.Name == name {
 			return errSecrets
 		}
-		entry := entries[index]
-		key, ok := secrets.forEntry(entry)
-		if rotate {
-			retired, err := secrets.readRetirements()
-			if err != nil || retired[name] != "" || entry.credentialBound && !ok {
+		if stamp == (fileStamp{}) {
+			if stateWasSaved(statePath(path)) || !legacyPresent(dataDir) {
+				return errors.New("sidecar name not configured")
+			}
+			if !rotate {
+				secret, err = readLocalLegacySecret(path, name)
+				return err
+			}
+			// At daemon startup the actual host catalog is checked again.
+			registry := New(dataDir, nil)
+			entries, _, readErr := readEntries(path)
+			if readErr != nil {
 				return errSecrets
 			}
-			secret, err = secrets.Rotate(name)
-			return err
+			registry.catalog = legacyBindingCatalog(entries)
+			state, err = registry.migrationSnapshot()
+			if err != nil {
+				return errSecrets
+			}
 		}
-		secret = key
+		key, ok := state.Keys[name]
 		if !ok {
+			return errors.New("sidecar name not configured")
+		}
+		secret = key.Key
+		if !rotate {
+			return nil
+		}
+		if stamp != (fileStamp{}) && archiveLegacy(dataDir, state.Backup, check) != nil {
 			return errSecrets
 		}
-		return nil
+		secret, err = randomHex(32)
+		if err != nil {
+			return errSecrets
+		}
+		key.Key = secret
+		state.Keys[name] = key
+		data, err := state.encode()
+		if stamp == (fileStamp{}) && prepareLegacyArchive(dataDir, state.Backup) != nil {
+			return errSecrets
+		}
+		if err != nil {
+			return errSecrets
+		}
+		if _, err := stateWriter(statePath(path), nil)(data, checkStateVersion(statePath(path), stamp, check)); err != nil {
+			return errSecrets
+		}
+		return archiveLegacy(dataDir, state.Backup, check)
 	})
-	return secret, err
+	if err != nil {
+		return "", err
+	}
+	return secret, nil
+}
+
+func readLocalLegacySecret(path, name string) (string, error) {
+	entries, _, err := readEntries(path)
+	if err != nil {
+		return "", err
+	}
+	index := slices.IndexFunc(entries, func(entry Entry) bool { return entry.Name == name })
+	if index < 0 {
+		return "", errors.New("sidecar name not configured")
+	}
+	secrets := NewSecrets(filepath.Dir(path))
+	keys, _, keyErr := secrets.readLegacy()
+	retired, retirementErr := secrets.readRetirements()
+	intent, intentErr := readKeyIntent(path)
+	key := keys[name]
+	if keyErr != nil || retirementErr != nil || intentErr != nil || intent.Name == name ||
+		!key.matches(entries[index]) || retired.contains(name, key.Key) {
+		return "", errSecrets
+	}
+	return key.Key, nil
 }
 
 // ValidationReason returns a fixed, operator-safe entry refusal.
@@ -164,5 +215,5 @@ func (e *entryRefusal) Error() string { return e.reason }
 // IsStorageError reports an unavailable registry or credential store.
 func IsStorageError(err error) bool {
 	return errors.Is(err, errSidecarFile) || errors.Is(err, errSecrets) ||
-		errors.Is(err, ErrSavedDecisionBindings)
+		errors.Is(err, ErrSavedDecisionBindings) || stateCode(err) != ""
 }

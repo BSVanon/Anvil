@@ -8,10 +8,6 @@ Without a configured entry, the node has no side-car routes, probes or grants.
 ## Configure the registry
 
 Manage registrations through the operator API or the `anvil sidecar` CLI.
-For direct edits to `sidecars.json` in the node's data directory, hold an
-exclusive `flock` on `sidecars.json.lock` from the initial read through the
-atomic replacement.
-
 | Operator API | CLI | Operation |
 | --- | --- | --- |
 | `GET /admin/sidecars` | `anvil sidecar list` or `anvil sidecar status [name]` | Read registrations and health. |
@@ -34,30 +30,43 @@ validates it before changing the host and installs it in the effective
 lookups, place their declarations in the node's data directory before
 deployment.
 
-Use a UTF-8 JSON array of up to 16 entries with unique names. The registry must
-be a regular file with mode `0600`, at most 65,536 bytes. Anvil checks for
-changes about once a second and keeps the last accepted registration on a
-binding validation error. A
-malformed, unreadable or otherwise invalid registry also leaves an already
-active set of decision bindings in force. On a registry with no active
-decision bindings, those file errors clear active registrations until a
-valid file loads. At restart, saved bindings can keep affected topics and
-lookups closed to requests until their side-cars are available again.
-Unknown fields and explicit null values are refused. Use an empty array to
-remove all entries and their bindings deliberately. A missing registry with
-retained decision bindings refuses API writes until a valid snapshot is restored.
+Installer input is a UTF-8 JSON array of up to 16 entries with unique
+names. The normalized installer input is limited to 65,536 bytes. Unknown
+fields and explicit null values are refused. Use the operator API or CLI for
+subsequent changes.
 
-The node stores per-entry secrets in `sidecar-secrets.json`. Secrets have 64
-lowercase hexadecimal characters. Existing registrations can have a plain
-string value. New registrations made with the admin API or CLI store their
-secret together with the registration's instance ID. This file must be a
-regular file owned by the daemon user with mode `0600` and is limited to
-65,536 bytes. Give each service only its own secret via a private local
-configuration. The node removes orphaned secrets when it accepts a registry
-without those entries. Adding an entry back after removal generates a new secret.
-If a committed registration loses its pending intent and has no credential
-for its instance, the node issues a fresh credential before activation and
-reports `credential reissued` in operator diagnostics.
+The node keeps registrations, credentials and decision bindings together in
+`sidecar-state.json` under `node.data_dir`. It commits each update as a single
+atomic replacement. Removing a registration removes its credential in the
+same update. Reusing a name creates a new credential. A Set preserves the
+credential. Give each service only its own secret via private configuration.
+
+On the first v3.10.2 start with v3.10.1 data, Anvil reads the legacy registry,
+credentials, pending intent, saved decision bindings and retirements under the
+registry lock. It resolves pending operations against the committed registry
+and archives the original files in a dated `sidecar-v3101-backup-…` directory
+under `node.data_dir`. A local credential rotation can also trigger migration
+before the first start. A restart resumes an interrupted migration. The
+backup contains credentials. Keep it private like the live state. Upgrades are
+forward-only. Downgrading to software that expects the old files is unsupported.
+
+The state file is a regular, daemon-owned `0600` file. The daemon keeps an empty
+`sidecar-state.json.present` marker in the data directory after the first save.
+A missing state file on that node, or a damaged or unreadable state file,
+stops side-car forwarding and pauses affected decisions. At startup,
+when the previous bindings are unknown, Anvil pauses hosted decisions until
+the state is readable. CLI doctor and `GET /admin/doctor` report
+`sidecar.state_file` with a fixed reason code.
+
+To recover, preserve the damaged file for diagnosis. Stop Anvil and restore
+a known-good v3.10.2 state file from a private backup with its original
+ownership and mode, then start Anvil. A permissions-only failure can be fixed
+by restoring daemon ownership and mode `0600`. Anvil checks the file about once
+a second and resumes when it can load valid state. The dated v3.10.1 archive
+contains the original inputs to migration. If it is your only backup, use a
+separate data directory with v3.10.2 and the matching hosted declarations to
+migrate those inputs and restore the resulting state. Registrations and
+credentials then reflect the archive date.
 
 | Field | JSON type | Default | Accepted values |
 | --- | --- | --- | --- |
@@ -80,19 +89,6 @@ reports `credential reissued` in operator diagnostics.
 | `scopes` | array of strings | Empty | Unique grants from the scopes table below. |
 | `lookup_services` | array of strings | Empty | Locally declared and hosted `ls_…` services, each bound at most once across the registry. |
 | `admission_topics` | array of strings | Empty | Locally declared and hosted `tm_…` topics, each bound at most once across the registry. |
-
-The on-disk format also recognizes the bookkeeping fields `instance`,
-`edit` and `credential_bound`. Leave them omitted in hand-written entries and
-preserve them if already present. The table covers what happens at reload for
-an API or CLI registration with a key bound to its instance.
-
-| Fields removed | Outcome |
-| --- | --- |
-| Only `edit` | The side-car keeps its key. |
-| Only `credential_bound` | The side-car keeps its key. |
-| `edit` and `credential_bound` | The side-car keeps its key. |
-| `instance`, with or without `edit`, while `credential_bound` is still true | Anvil rejects the registry because the side-car instance is invalid. The key on disk stays the same. |
-| `instance` and `credential_bound`, with or without `edit` | Anvil issues a new key and reports `credential reissued`. Give the side-car the new secret. |
 
 This complete entry assumes a service listening on port 9100 that returns a
 2xx from `GET /health`. It grants only chain-tip events and sets a fixed price.
@@ -388,11 +384,14 @@ node-wide, subject to the same budget.
 | `ERR_SIDECAR_PAYMENT_UNAVAILABLE` | 503 | The node cannot offer or settle the necessary side-car payment. |
 | `ERR_SIDECAR_QUERY` | 400 | Invalid or repeated event query parameter. |
 | `ERR_SIDECAR_RATE` | 429 | Scoped request rate exceeds the entry's allowance. |
-| `ERR_SIDECAR_REGISTRY` | Diagnostic only | A registry load or decision binding was rejected. |
 | `ERR_SIDECAR_REGISTRY_CONFLICT` | 409 | A competing edit changed the registry during a write. Re-read the registry before retrying. |
-| `ERR_SIDECAR_REPAIR_PENDING` | 202 | The registry write committed and the daemon will retry readback or reconciliation. |
+| `ERR_SIDECAR_REPAIR_PENDING` | 202 | The state rename committed and the daemon will retry durability or migration cleanup. |
 | `ERR_SIDECAR_SCOPE` | 403 | No event grant applies or the query asks for a family outside the grant. |
-| `ERR_SIDECAR_SECRETS` | Diagnostic only | The node could not load or reconcile the entry secrets. |
+| `ERR_SIDECAR_STATE_DAMAGED` | Diagnostic only | The state did not pass format or integrity checks. |
+| `ERR_SIDECAR_STATE_UNREADABLE` | Diagnostic only | The node could not read the state as a private, bounded regular file. |
+| `ERR_SIDECAR_STATE_MISSING` | Diagnostic only | Previously initialized state is missing. |
+| `ERR_SIDECAR_STATE_MIGRATION` | Diagnostic only | The node could not load legacy state, validate bindings or complete migration. |
+| `ERR_SIDECAR_STATE_LOCK` | Diagnostic only | The registry lock could not be acquired safely. |
 | `ERR_SIDECAR_STREAM_LIMIT` | 429 | Eight scoped streams for the entry are already open. |
 | `ERR_SIDECAR_TIMEOUT` | 504 | Request buffering or the upstream exchange timed out. |
 | `ERR_SIDECAR_UNAVAILABLE` | 502 or 503 | 502 for an unavailable secret, failed exchange, invalid quote, unexpected upstream 402 or oversized response. 503 for an unhealthy or retired entry, or unavailable BRC-31 support. |
@@ -408,14 +407,6 @@ failure details stay off the public interface. The signed receipt carries
 payment metadata and the transaction ID. The event feed carries the fields
 listed above and omits message and envelope bodies. Control listener HTTP
 errors use the node's client-address log redaction.
-
-A Remove can report repair pending if `sidecar-secrets.json` is unreadable.
-Restore mode `0600` before adding the same name again. If the node crashes
-just after writing the new key, secrets can be unavailable for every side-car.
-The node logs `ERR_SIDECAR_SECRETS` on startup. Stop Anvil, delete
-`sidecars.json.retired-keys` from the node's data directory, and start Anvil.
-The re-added side-car uses the key written by the interrupted Add. The other
-side-cars keep their original keys. Give the re-added side-car its new secret.
 
 At startup the node reserves the standalone mesh socket and publishes event
 subscriptions before accepting mesh traffic. If the control address overlaps

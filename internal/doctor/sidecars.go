@@ -6,7 +6,13 @@ import (
 	"github.com/BSVanon/Anvil/internal/sidecar"
 )
 
+const SidecarStateID = "sidecar.state_file"
+
 func sidecarDefinition(id string) (Definition, bool) {
+	if id == SidecarStateID {
+		return check("sidecar", id, "side-car state can be read and loaded", "warn when side-car state is unavailable",
+			enumField("reason", sidecar.StateUnreadable, sidecar.StateDamaged, sidecar.StateMissing, sidecar.StateMigration, sidecar.StateLock)), true
+	}
 	name, ok := strings.CutPrefix(id, "sidecar.")
 	if !ok || !sidecar.ValidName(name) {
 		return Definition{}, false
@@ -17,8 +23,13 @@ func sidecarDefinition(id string) (Definition, bool) {
 		FieldSchema{Name: "unavailable_bindings", Type: FieldStringArray}), true
 }
 
-func sidecarResults(diagnostics []sidecar.Diagnostic, variants []secretVariant) []Result {
+func sidecarResults(diagnostics []sidecar.Diagnostic, stateCode string, variants []secretVariant) []Result {
 	var results []Result
+	if stateCode != "" {
+		if safe, ok := sanitizeResult(sidecarStateResult(stateCode), variants); ok {
+			results = append(results, safe)
+		}
+	}
 	for _, d := range diagnostics {
 		result := Result{ID: "sidecar." + d.Name, Status: StatusOK, Fields: map[string]any{"health": d.Health}}
 		if d.Health != "healthy" || len(d.UnavailableBindings) != 0 {
@@ -47,4 +58,9 @@ func safeStringArray(values []string) ([]string, bool) {
 		result = append(result, safe)
 	}
 	return result, true
+}
+
+func sidecarStateResult(code string) Result {
+	return Result{ID: SidecarStateID, Status: StatusWarn, Summary: "side-car state unavailable",
+		Fields: map[string]any{"reason": code}}
 }

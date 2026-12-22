@@ -1,10 +1,6 @@
 package sidecar
 
-import (
-	"bytes"
-	"os"
-	"testing"
-)
+import "testing"
 
 func TestRegistryRevisionSurvivesRestartAndChangesOnOfflineEdit(t *testing.T) {
 	dir := t.TempDir()
@@ -29,14 +25,7 @@ func TestRegistryRevisionSurvivesRestartAndChangesOnOfflineEdit(t *testing.T) {
 	if unchanged.Revision() != entry.Revision() || entry.Revision() == "" {
 		t.Fatal("unchanged entry lost its generation after restart")
 	}
-	raw, err := os.ReadFile(first.path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	raw = bytes.Replace(raw, []byte(`"description": ""`), []byte(`"description": "Offline edit"`), 1)
-	if err := os.WriteFile(first.path, raw, 0600); err != nil {
-		t.Fatal(err)
-	}
+	editTestState(t, first, func(state *stateFile) { state.Entries[0].Description = "Offline edit" })
 	editedRegistry, edited := restart()
 	if edited.Revision() == entry.Revision() || edited.Instance() != entry.Instance() {
 		t.Fatal("offline edit should change the generation and keep the registration")

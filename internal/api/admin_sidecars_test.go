@@ -10,9 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/BSVanon/Anvil/internal/overlay/overlaytest"
 	"github.com/BSVanon/Anvil/internal/sidecar"
-	"github.com/bsv-blockchain/go-sdk/transaction"
 	"github.com/stretchr/testify/require"
 )
 
@@ -37,7 +35,7 @@ func TestAdminSidecarCRUD(t *testing.T) {
 		return rec.Body.String()
 	}
 	path := adminSidecarsPath + "/worker"
-	file := filepath.Join(dir, "sidecars.json")
+	file := filepath.Join(dir, "sidecar-state.json")
 	read := func() []byte {
 		t.Helper()
 		data, err := os.ReadFile(file)
@@ -149,49 +147,49 @@ func TestSidecarAdminDeniedForEveryScopeCombination(t *testing.T) {
 }
 
 func TestAdminSidecarMutationOutcomes(t *testing.T) {
-	for _, fault := range []string{"registry", "intent", "secret", "bindings"} {
+	for _, fault := range []string{"state", "lock"} {
 		t.Run(fault, func(t *testing.T) {
 			dir := t.TempDir()
 			srv := NewServer(ServerConfig{AuthToken: "token"})
 			t.Cleanup(srv.Close)
 			r := sidecar.New(dir, nil)
-			r.SetBindingCatalog(sidecar.BindingCatalog{AdmissionTopics: map[string]bool{"tm_sample": true}})
+			catalog := sidecar.BindingCatalog{AdmissionTopics: map[string]bool{"tm_sample": true}}
+			r.SetBindingCatalog(catalog)
 			srv.SetSidecars(r)
-			files := map[string]string{
-				"registry": "sidecars.json", "intent": "sidecars.json.pending-key",
-				"secret": "sidecar-secrets.json.lock", "bindings": "sidecar-decision-bindings.json",
-			}
-			if fault == "bindings" {
-				require.NoError(t, os.WriteFile(filepath.Join(dir, "sidecars.json"), []byte("[]"), 0600))
-			}
+			files := map[string]string{"state": "sidecar-state.json", "lock": "sidecars.json.lock"}
 			path := filepath.Join(dir, files[fault])
+			if fault == "state" {
+				seedEmptySidecarState(t, dir)
+				require.NoError(t, r.Load())
+				require.NoError(t, os.Rename(path, path+".held"))
+			}
 			require.NoError(t, os.Mkdir(path, 0700))
 			body := `{"name":"worker","upstream":"http://127.0.0.1:1","admission_topics":["tm_sample"]}`
 			w := tokenAdminRequest(srv, http.MethodPost, adminSidecarsPath, "token", body)
-			switch fault {
-			case "registry", "intent":
-				require.Equal(t, 503, w.Code, w.Body.String())
-				require.Contains(t, w.Body.String(), "ERR_SIDECAR_WRITE_REJECTED")
-				require.Empty(t, r.List())
+			require.Equal(t, http.StatusServiceUnavailable, w.Code, w.Body.String())
+			require.Contains(t, w.Body.String(), "ERR_SIDECAR_WRITE_REJECTED")
+			require.Empty(t, r.List())
+			// A damaged state fails closed for all declared admission topics.
+			if fault == "state" {
+				require.True(t, r.AdmissionPaused("tm_sample"))
+			} else {
 				require.False(t, r.HasDecisionBindings())
-				require.NoFileExists(t, filepath.Join(dir, "sidecar-secrets.json"))
-			default:
-				require.Equal(t, 202, w.Code, w.Body.String())
-				require.JSONEq(t, `{"name":"worker","status":"repair_pending","code":"ERR_SIDECAR_REPAIR_PENDING"}`, w.Body.String())
-				require.FileExists(t, filepath.Join(dir, "sidecars.json"))
-				require.True(t, r.HasDecisionBindings())
 			}
+			_, ok := sidecar.NewSecrets(dir).Secret("worker")
+			require.False(t, ok)
 			require.NoError(t, os.Remove(path))
-			if w.Code == 503 {
-				w = tokenAdminRequest(srv, http.MethodPost, adminSidecarsPath, "token", body)
-				require.Equal(t, 200, w.Code, w.Body.String())
+
+			if fault == "state" {
+				require.NoError(t, os.Rename(path+".held", path))
 			}
+			w = tokenAdminRequest(srv, http.MethodPost, adminSidecarsPath, "token", body)
+			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 			restarted := sidecar.New(dir, nil)
-			restarted.SetBindingCatalog(sidecar.BindingCatalog{AdmissionTopics: map[string]bool{"tm_sample": true}})
+			restarted.SetBindingCatalog(catalog)
 			require.NoError(t, restarted.Load())
 			require.Len(t, restarted.List(), 1)
 			require.True(t, restarted.HasDecisionBindings())
-			_, ok := sidecar.NewSecrets(dir).Secret("worker")
+			_, ok = sidecar.NewSecrets(dir).Secret("worker")
 			require.True(t, ok)
 		})
 	}
@@ -208,7 +206,7 @@ func TestAdminSidecarMissingRegistryKeepsAdmissionBinding(t *testing.T) {
 		return tokenAdminRequest(srv, http.MethodPost, adminSidecarsPath, "token", body).Code
 	}
 	require.Equal(t, 200, add(`{"name":"filter","upstream":"http://127.0.0.1:1","admission_topics":["tm_sample"]}`))
-	file := filepath.Join(dir, "sidecars.json")
+	file := filepath.Join(dir, "sidecar-state.json")
 	require.NoError(t, os.Remove(file))
 	require.Equal(t, 503, add(`{"name":"unrelated","upstream":"http://127.0.0.1:1"}`))
 	require.NoFileExists(t, file)
@@ -216,70 +214,20 @@ func TestAdminSidecarMissingRegistryKeepsAdmissionBinding(t *testing.T) {
 	out, err := r.AdmitOutputs(t.Context(), "tm_sample", nil, nil, []uint32{1})
 	require.Error(t, err)
 	require.Empty(t, out)
-	require.NoError(t, os.WriteFile(file, []byte("[]"), 0600))
+	seedEmptySidecarState(t, dir)
 	require.NoError(t, r.Load())
 	require.False(t, r.HasDecisionBindings())
 }
 
-func TestAdminSidecarPendingBindingSurvivesMissingRegistryAtRestart(t *testing.T) {
-	for _, saved := range []string{"absent", "older", "unreadable"} {
-		t.Run(saved, func(t *testing.T) {
-			dir := t.TempDir()
-			srv := NewServer(ServerConfig{AuthToken: "token"})
-			t.Cleanup(srv.Close)
-			catalog := sidecar.BindingCatalog{AdmissionTopics: map[string]bool{"tm_old": true, "tm_new": true}}
-			r := sidecar.New(dir, nil)
-			r.SetBindingCatalog(catalog)
-			srv.SetSidecars(r)
-			registry := filepath.Join(dir, "sidecars.json")
-			bindings := filepath.Join(dir, "sidecar-decision-bindings.json")
-			older := bindings + ".old"
-			if saved == "older" {
-				rec := tokenAdminRequest(srv, http.MethodPost, adminSidecarsPath, "token",
-					`{"name":"first","upstream":"http://127.0.0.1:1","admission_topics":["tm_old"]}`)
-				require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-				require.NoError(t, os.Rename(bindings, older))
-			} else {
-				require.NoError(t, os.WriteFile(registry, []byte("[]"), 0600))
-			}
-			require.NoError(t, os.Mkdir(bindings, 0700))
-			rec := tokenAdminRequest(srv, http.MethodPost, adminSidecarsPath, "token",
-				`{"name":"second","upstream":"http://127.0.0.1:1","admission_topics":["tm_new"]}`)
-			require.Equal(t, http.StatusAccepted, rec.Code, rec.Body.String())
-			require.Contains(t, rec.Body.String(), "ERR_SIDECAR_REPAIR_PENDING")
-			require.True(t, r.HasAdmissionBinding("tm_new"))
-			committed, err := os.ReadFile(registry)
-			require.NoError(t, err)
-			require.NoError(t, os.Remove(registry))
-			if saved != "unreadable" {
-				require.NoError(t, os.Remove(bindings))
-			}
-			if saved == "older" {
-				require.NoError(t, os.Rename(older, bindings))
-			}
-
-			restarted := sidecar.New(dir, nil)
-			restarted.SetBindingCatalog(catalog)
-			require.NoError(t, restarted.Load())
-			require.True(t, restarted.AdmissionPaused("tm_new"))
-			tx := overlaytest.FundingTx()
-			beef, err := transaction.NewBeefFromTransaction(tx)
-			require.NoError(t, err)
-			out, err := restarted.AdmitOutputs(t.Context(), "tm_new", beef, tx.TxID(), []uint32{0})
-			require.ErrorIs(t, err, sidecar.ErrFilterUnavailable)
-			require.Empty(t, out)
-			if saved == "older" {
-				require.True(t, restarted.AdmissionPaused("tm_old"))
-			}
-			if saved == "unreadable" {
-				require.NoError(t, os.Remove(bindings))
-			}
-			require.NoError(t, os.WriteFile(registry, committed, 0600))
-			require.NoError(t, restarted.Load())
-			require.False(t, restarted.AdmissionPaused("tm_new"))
-			require.NoFileExists(t, registry+".pending-key")
-		})
-	}
+func seedEmptySidecarState(t *testing.T, dir string) {
+	t.Helper()
+	source := t.TempDir()
+	empty := sidecar.New(source, nil)
+	require.NoError(t, empty.Add(sidecar.DefaultEntry("unused", "http://127.0.0.1:1")))
+	require.NoError(t, empty.Remove("unused"))
+	data, err := os.ReadFile(filepath.Join(source, "sidecar-state.json"))
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "sidecar-state.json"), data, 0600))
 }
 
 func TestAdminSidecarPersistedBindingRejectionIsStorageError(t *testing.T) {

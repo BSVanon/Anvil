@@ -29,7 +29,7 @@ func TestRejectedSidecarRegistryStartup(t *testing.T) {
 			declaredBoot: operations.State{Loaded: []operations.Entry{{Manager: "tm_bound"}}},
 		}
 		rt.loadSidecars()
-		require.False(t, rt.sidecars.HasDecisionBindings())
+		require.True(t, rt.sidecars.AdmissionPaused("tm_bound"))
 		return
 	}
 	for _, tc := range []struct {
@@ -45,24 +45,25 @@ func TestRejectedSidecarRegistryStartup(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
-			reg := sidecar.New(dir, nil)
-			reg.SetBindingCatalog(sidecar.BindingCatalog{AdmissionTopics: map[string]bool{"tm_bound": true}})
-			entry := sidecar.DefaultEntry("filter", "http://127.0.0.1:1")
-			entry.AdmissionTopics = []string{"tm_bound"}
-			require.NoError(t, reg.Add(entry))
 			if tc.bad == "" {
+				reg := sidecar.New(dir, nil)
+				reg.SetBindingCatalog(sidecar.BindingCatalog{AdmissionTopics: map[string]bool{"tm_bound": true}})
+				entry := sidecar.DefaultEntry("filter", "http://127.0.0.1:1")
+				entry.AdmissionTopics = []string{"tm_bound"}
+				require.NoError(t, reg.Add(entry))
 				require.NoError(t, reg.Remove(entry.Name))
+				require.NoError(t, os.WriteFile(filepath.Join(dir, "sidecar-state.json"), []byte("invalid"), 0600))
 			} else {
+				require.NoError(t, os.WriteFile(filepath.Join(dir, "sidecars.json"), []byte("invalid"), 0600))
 				require.NoError(t, os.WriteFile(filepath.Join(dir, "sidecar-decision-bindings.json"), []byte(tc.bad), 0600))
 			}
-			require.NoError(t, os.WriteFile(filepath.Join(dir, "sidecars.json"), []byte("invalid"), 0600))
 			cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestRejectedSidecarRegistryStartup$")
 			cmd.Env = append(os.Environ(), dataDirEnv+"="+dir)
 			output, err := cmd.CombinedOutput()
 			if tc.bad == "" {
 				require.NoError(t, err, "%s", output)
 				require.Equal(t, 1, strings.Count(string(output), "level=WARN"), "%s", output)
-				require.Contains(t, string(output), "sidecar configuration unavailable")
+				require.Contains(t, string(output), sidecar.StateDamaged)
 				return
 			}
 			var exit *exec.ExitError

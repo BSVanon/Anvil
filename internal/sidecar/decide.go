@@ -141,10 +141,7 @@ func (r *Registry) decide(ctx context.Context, binding *decisionBinding, endpoin
 		return ErrAdmissionRequestTooLarge
 	}
 	entry := svc.entry
-	if !r.revisionCurrent(entry) {
-		return ErrFilterUnavailable
-	}
-	secret, ok := r.secrets.forEntry(entry)
+	secret, ok := r.secretForRevision(entry)
 	if !ok {
 		return ErrFilterUnavailable
 	}

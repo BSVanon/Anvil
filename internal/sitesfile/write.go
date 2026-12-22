@@ -214,6 +214,22 @@ var ErrAtomicWriteDirSync = errors.New("fsync directory after rename")
 
 // AtomicWriteFileChecked runs check after staging and just before the rename.
 func AtomicWriteFileChecked(path string, data []byte, perm os.FileMode, newUID, newGID int, check func() error) error {
+	return AtomicWriteFileWithSteps(path, data, perm, newUID, newGID, check, nil, nil)
+}
+
+type AtomicWriteStep string
+
+const (
+	AtomicWriteTempWrite AtomicWriteStep = "temp_write"
+	AtomicWriteFileSync  AtomicWriteStep = "file_sync"
+	AtomicWriteRename    AtomicWriteStep = "rename"
+	AtomicWriteDirSync   AtomicWriteStep = "dir_sync"
+)
+
+// AtomicWriteFileWithSteps optionally calls before immediately before each
+// persistence step. When supplied, staged receives the temporary file's
+// identity after sync. A directory sync error means the rename succeeded.
+func AtomicWriteFileWithSteps(path string, data []byte, perm os.FileMode, newUID, newGID int, check func() error, before func(AtomicWriteStep) error, staged func(os.FileInfo)) error {
 	dir := filepath.Dir(path)
 	tmp, err := os.CreateTemp(dir, filepath.Base(path)+".*.tmp")
 	if err != nil {
@@ -221,6 +237,14 @@ func AtomicWriteFileChecked(path string, data []byte, perm os.FileMode, newUID, 
 	}
 	tmpPath := tmp.Name()
 	cleanup := func() { _ = os.Remove(tmpPath) }
+	if before == nil {
+		before = func(AtomicWriteStep) error { return nil }
+	}
+	if err := before(AtomicWriteTempWrite); err != nil {
+		_ = tmp.Close()
+		cleanup()
+		return err
+	}
 
 	if _, err := tmp.Write(data); err != nil {
 		_ = tmp.Close()
@@ -243,14 +267,32 @@ func AtomicWriteFileChecked(path string, data []byte, perm os.FileMode, newUID, 
 		_ = tmp.Chown(uid, gid) // best effort — see the doc comment above
 	}
 
+	if err := before(AtomicWriteFileSync); err != nil {
+		_ = tmp.Close()
+		cleanup()
+		return err
+	}
 	if err := tmp.Sync(); err != nil {
 		_ = tmp.Close()
 		cleanup()
 		return fmt.Errorf("fsync staging file: %w", err)
 	}
+	if staged != nil {
+		info, err := tmp.Stat()
+		if err != nil {
+			_ = tmp.Close()
+			cleanup()
+			return fmt.Errorf("stat staging file: %w", err)
+		}
+		staged(info)
+	}
 	if err := tmp.Close(); err != nil {
 		cleanup()
 		return fmt.Errorf("close staging file: %w", err)
+	}
+	if err := before(AtomicWriteRename); err != nil {
+		cleanup()
+		return err
 	}
 	if check != nil {
 		if err := check(); err != nil {
@@ -261,6 +303,9 @@ func AtomicWriteFileChecked(path string, data []byte, perm os.FileMode, newUID, 
 	if err := os.Rename(tmpPath, path); err != nil {
 		cleanup()
 		return fmt.Errorf("rename staging file: %w", err)
+	}
+	if err := before(AtomicWriteDirSync); err != nil {
+		return fmt.Errorf("%w: %w", ErrAtomicWriteDirSync, err)
 	}
 	if err := fsutil.SyncDir(dir); err != nil {
 		return fmt.Errorf("%w: %w", ErrAtomicWriteDirSync, err)

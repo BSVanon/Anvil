@@ -78,6 +78,7 @@ type Inputs struct {
 	SeedProbeURLs       func(string) []string
 	PortBound           func(context.Context, string) bool
 	Sidecars            []sidecar.Diagnostic
+	SidecarStateCode    string
 	LocalResults        []Result
 	RootObservation     []Result
 	KnownSecrets        []string
@@ -163,7 +164,7 @@ func Collect(ctx context.Context, inputs Inputs) Report {
 			}
 		}
 	}
-	results = append(results, sidecarResults(inputs.Sidecars, variants)...)
+	results = append(results, sidecarResults(inputs.Sidecars, inputs.SidecarStateCode, variants)...)
 	sortResults(results)
 	return Report{Healthy: HealthyResults(results), GeneratedAt: now.Truncate(time.Second), Results: results}
 }

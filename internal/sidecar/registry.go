@@ -5,7 +5,6 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"os"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -14,15 +13,9 @@ import (
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/netguard"
-	"github.com/BSVanon/Anvil/internal/sitesfile"
 )
 
 var errRegistry = errors.New("sidecar registry unavailable")
-
-const (
-	registryWarning = "ERR_SIDECAR_REGISTRY"
-	secretsWarning  = "ERR_SIDECAR_SECRETS"
-)
 
 type service struct {
 	entry      Entry
@@ -48,11 +41,11 @@ type Registry struct {
 
 	// Disk operations serialize independently of request admission and probes.
 	disk          chan struct{}
-	writeRegistry func(data []byte, check func() error) error
+	writeRegistry stateWrite
 	stamp         fileStamp
-	diskStamp     atomic.Pointer[fileStamp]
-	warning       string
+	loadedState   atomic.Bool
 	pending       bool
+	stateFault    atomic.Pointer[string]
 
 	ctx    context.Context
 	probes sync.WaitGroup
@@ -72,14 +65,12 @@ func New(dataDir string, logger *slog.Logger) *Registry {
 	client.CheckRedirect = func(*http.Request, []*http.Request) error {
 		return http.ErrUseLastResponse
 	}
-	path := filepath.Join(dataDir, "sidecars.json")
+	path := filepath.Join(dataDir, legacyRegistryName)
 	return &Registry{
 		path: path, logger: logger,
 		secrets: NewSecrets(dataDir), client: client, transport: transport, disk: make(chan struct{}, 1),
 		services: make(map[string]*service), inFlight: make(map[string]int),
-		writeRegistry: func(data []byte, check func() error) error {
-			return sitesfile.AtomicWriteFileChecked(path, data, 0600, -1, -1, check)
-		},
+		writeRegistry: stateWriter(statePath(path), nil),
 	}
 }
 
@@ -96,95 +87,6 @@ func (r *Registry) lockDisk(ctx context.Context) error {
 	case <-ctx.Done():
 		return ctx.Err()
 	}
-}
-
-func (r *Registry) load(ctx context.Context, force bool) error {
-	if err := r.lockDisk(ctx); err != nil {
-		return err
-	}
-	defer func() { <-r.disk }()
-	// Keep the empty startup fast path, unless credentials need cleanup.
-	if force && r.stamp == (fileStamp{}) && r.warning == "" && !r.pending {
-		if _, err := os.Lstat(r.path); errors.Is(err, os.ErrNotExist) {
-			if err := r.restoreDecisionBindings(); err != nil {
-				return err
-			}
-			keys, err := r.secrets.read()
-			intent, intentErr := readKeyIntent(r.path)
-			if r.HasDecisionBindings() || (err == nil && len(keys) == 0 && intentErr == nil && intent.Name == "" && !r.secrets.hasRetirements()) {
-				return nil
-			}
-		}
-	}
-	// A passive read needs an existing lock only. If secrets need repairs,
-	// acquire a registry lock and read again before changing them.
-	err := withSidecarLock(ctx, r.path, false, func(locked bool) error {
-		return r.loadLocked(ctx, locked, force)
-	})
-	if errors.Is(err, errLockRequired) {
-		err = withSidecarLock(ctx, r.path, true, func(locked bool) error {
-			return r.loadLocked(ctx, locked, force)
-		})
-	}
-	if errors.Is(err, errSidecarFile) {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		return r.rejectDecisionReload(fileStamp{failed: true}, errRegistry)
-	}
-	return err
-}
-
-func (r *Registry) loadLocked(ctx context.Context, locked, force bool) error {
-	entries, stamp, err := r.read()
-	if !force && !r.pending && stamp == r.stamp && r.warning != secretsWarning {
-		if _, err := os.Lstat(keyIntentPath(r.path)); errors.Is(err, os.ErrNotExist) && !r.secrets.hasRetirements() {
-			return nil
-		}
-	}
-	if err != nil {
-		return r.rejectDecisionReload(stamp, err)
-	}
-	if err := r.guardMissingSnapshot(stamp); err != nil {
-		return r.rejectDecisionReload(stamp, err)
-	}
-	blocked, resolvedIntent, err := r.reconcileMutation(ctx, entries, locked)
-	if blocked != "" {
-		if _, bindingErr := r.persistDecisionBindings(entries, false); bindingErr != nil {
-			blocked = blockAllRegistrations
-		}
-		r.replaceUnavailable(entries, blocked)
-		r.pending = true
-		r.record(stamp, secretsWarning)
-		return err
-	}
-	if errors.Is(err, errLockRequired) {
-		return err
-	}
-	if ctx.Err() != nil {
-		return ctx.Err()
-	}
-	return r.acceptDecisionReload(entries, stamp, resolvedIntent, err)
-}
-
-func (r *Registry) publishReload(entries []Entry, stamp fileStamp, code string) {
-	// Keep the committed snapshot while a post-commit repair is pending.
-	if code == "" {
-		r.replace(entries)
-		r.pending = false
-	} else if !r.pending || stamp != r.stamp || code != secretsWarning {
-		r.replace(nil)
-		r.pending = false
-	}
-	r.record(stamp, code)
-}
-
-func (r *Registry) record(stamp fileStamp, code string) {
-	if code != "" && (r.stamp != stamp || r.warning != code) {
-		r.logger.Warn("sidecar configuration unavailable", "code", code)
-	}
-	r.stamp, r.warning = stamp, code
-	r.diskStamp.Store(&stamp)
 }
 
 // List returns independent copies in name order.
@@ -270,20 +172,19 @@ func (r *Registry) Remove(name string) error {
 }
 
 func (r *Registry) replace(entries []Entry) {
-	r.replaceUnavailable(entries, "")
-}
-
-func (r *Registry) replaceUnavailable(entries []Entry, blocked string) {
-	r.replaceServices(entries, blocked, false)
+	r.replaceServices(entries, "", false, nil, false)
 }
 
 func (r *Registry) pauseUnconfirmed() {
-	r.replaceServices(r.List(), blockAllRegistrations, true)
+	r.replaceServices(r.List(), blockAllRegistrations, true, nil, true)
 }
 
-func (r *Registry) replaceServices(entries []Entry, blocked string, retainBindings bool) {
+func (r *Registry) replaceServices(entries []Entry, blocked string, retainBindings bool, keys map[string]credential, updateKeys bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if updateKeys {
+		r.secrets.setSnapshot(keys)
+	}
 	next := make(map[string]*service, len(entries))
 	isBlocked := func(entry Entry) bool { return blocked == blockAllRegistrations || entry.Name == blocked }
 	for _, entry := range entries {
@@ -307,7 +208,6 @@ func (r *Registry) replaceServices(entries []Entry, blocked string, retainBindin
 	r.services = next
 	r.publishBindings(entries, next, retainBindings)
 	if r.control != nil {
-		r.secrets.refreshIfChanged()
 		r.control.reload(slices.DeleteFunc(slices.Clone(entries), isBlocked))
 	}
 }
@@ -341,7 +241,6 @@ func (r *Registry) Run(ctx context.Context) {
 			_ = r.load(ctx, false)
 			if r.control != nil {
 				r.mu.Lock()
-				r.secrets.refreshIfChanged()
 				r.control.mu.Lock()
 				r.control.revokeScopedStreamsLocked()
 				r.control.mu.Unlock()

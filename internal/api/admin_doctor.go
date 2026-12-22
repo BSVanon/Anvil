@@ -87,8 +87,10 @@ func (s *Server) handleAdminDoctor(w http.ResponseWriter, r *http.Request) {
 	checks := make([]adminDoctorCheck, 0, len(s.healthChecks))
 	inputs := s.adminDoctorInputs()
 	inputs.Sidecars = nil
+	inputs.SidecarStateCode = ""
 	if !hasScopedCall(r) {
 		inputs.Sidecars = sidecarDiagnostics(s.sidecars)
+		inputs.SidecarStateCode = s.sidecars.StateCode()
 	}
 	localResults := s.adminDoctorLocalResults
 	if s.admin.cfg.DoctorLocalResults != nil {

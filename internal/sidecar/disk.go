@@ -33,22 +33,32 @@ type fileStamp struct {
 // withSidecarLock takes the same advisory lock for watchers and writers.
 // Passive readers may inspect an atomic snapshot without creating a lock.
 func withSidecarLock(ctx context.Context, path string, create bool, fn func(locked bool) error) error {
+	return withCheckedSidecarLock(ctx, path, create, func(check func() error) error {
+		return fn(check != nil)
+	})
+}
+
+// check verifies the pathname still identifies the locked inode immediately
+// before publishing a write.
+func withCheckedSidecarLock(ctx context.Context, path string, create bool, fn func(check func() error) error) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	path += ".lock"
 	flags := os.O_RDONLY | unix.O_NOFOLLOW | unix.O_NONBLOCK
 	if create {
 		flags |= os.O_CREATE
 	}
-	f, err := os.OpenFile(path+".lock", flags, 0640)
+	f, err := os.OpenFile(path, flags, 0640)
 	if !create && errors.Is(err, os.ErrNotExist) {
-		return fn(false)
+		return fn(nil)
 	}
 	if err != nil {
 		return errSidecarFile
 	}
 	defer f.Close()
-	if info, err := f.Stat(); err != nil || !info.Mode().IsRegular() {
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() {
 		return errSidecarFile
 	}
 
@@ -71,7 +81,17 @@ func withSidecarLock(ctx context.Context, path string, create bool, fn func(lock
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return fn(true)
+	check := func() error {
+		current, err := os.Lstat(path)
+		if err != nil || !current.Mode().IsRegular() || !os.SameFile(info, current) {
+			return errSidecarFile
+		}
+		return ctx.Err()
+	}
+	if err := check(); err != nil {
+		return err
+	}
+	return fn(check)
 }
 
 func readJSON(path string, v any, secret bool) (fileStamp, error) {
@@ -79,37 +99,45 @@ func readJSON(path string, v any, secret bool) (fileStamp, error) {
 }
 
 func readSidecarJSON(path string, v any, private, secret bool) (fileStamp, error) {
+	data, stamp, err := readSidecarBytes(path, private, secret, maxSidecarFileBytes)
+	if err != nil || stamp == (fileStamp{}) {
+		return stamp, err
+	}
+	if !utf8.Valid(data) || json.Unmarshal(data, v) != nil {
+		return stamp, errSidecarFile
+	}
+	return stamp, nil
+}
+
+func readSidecarBytes(path string, private, secret bool, cap int64) ([]byte, fileStamp, error) {
 	file, err := os.OpenFile(path, os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
 	if errors.Is(err, os.ErrNotExist) {
-		return fileStamp{}, nil
+		return nil, fileStamp{}, nil
 	}
 	if err != nil {
-		return fileStamp{failed: true}, errSidecarFile
+		return nil, fileStamp{failed: true}, errSidecarFile
 	}
 	defer file.Close()
 	info, err := file.Stat()
 	if err != nil {
-		return fileStamp{failed: true}, errSidecarFile
+		return nil, fileStamp{failed: true}, errSidecarFile
 	}
 	stat := info.Sys().(*syscall.Stat_t)
 	stamp := fileStamp{
 		modified: info.ModTime(), size: info.Size(), mode: info.Mode(),
 		inode: uint64(stat.Ino), device: uint64(stat.Dev),
 	}
-	if !info.Mode().IsRegular() || (private && info.Mode() != 0600) || info.Size() > maxSidecarFileBytes ||
+	if !info.Mode().IsRegular() || (private && info.Mode() != 0600) || info.Size() > cap ||
 		(secret && stat.Uid != uint32(os.Getuid())) {
-		return stamp, errSidecarFile
+		return nil, stamp, errSidecarFile
 	}
-	data, err := io.ReadAll(io.LimitReader(file, maxSidecarFileBytes+1))
-	if err != nil || len(data) > maxSidecarFileBytes {
+	data, err := io.ReadAll(io.LimitReader(file, cap+1))
+	if err != nil || int64(len(data)) > cap {
 		stamp.failed = true
-		return stamp, errSidecarFile
+		return nil, stamp, errSidecarFile
 	}
 	stamp.digest = sha256.Sum256(data)
-	if !utf8.Valid(data) || json.Unmarshal(data, v) != nil {
-		return stamp, errSidecarFile
-	}
-	return stamp, nil
+	return data, stamp, nil
 }
 
 func writeJSON(path string, v any) error {

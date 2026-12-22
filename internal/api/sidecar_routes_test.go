@@ -53,16 +53,16 @@ func TestSidecarUnregisteredParity(t *testing.T) {
 		bad            bool
 	}{
 		{"missing", "", []string{}, false},
-		{"zero byte", "", []string{"sidecars.json"}, true},
-		{"empty array", "[]", []string{"sidecars.json"}, false},
-		{"malformed", "{", []string{"sidecars.json"}, true},
+		{"zero byte", "", []string{"sidecars.json", "sidecars.json.lock"}, true},
+		{"empty array", "[]", []string{"sidecar-state.json", "sidecar-state.json.present", "backup", "sidecars.json.lock"}, false},
+		{"malformed", "{", []string{"sidecars.json", "sidecars.json.lock"}, true},
 		{"unrelated", `[{"name":"other","upstream":"http://127.0.0.1:1"}]`,
-			[]string{"sidecar-secrets.json", "sidecar-secrets.json.lock", "sidecars.json", "sidecars.json.lock"}, false},
+			[]string{"sidecar-state.json", "sidecar-state.json.present", "backup", "sidecars.json.lock"}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
 			registry := sidecar.New(dir, nil)
-			if len(tc.wantFiles) != 0 {
+			if tc.name != "missing" {
 				require.NoError(t, os.WriteFile(filepath.Join(dir, "sidecars.json"), []byte(tc.contents), 0600))
 			}
 			if err := registry.Load(); (err != nil) != tc.bad {
@@ -74,7 +74,15 @@ func TestSidecarUnregisteredParity(t *testing.T) {
 			require.NoError(t, err)
 			names := make([]string, 0, len(files))
 			for _, file := range files {
-				names = append(names, file.Name())
+				name := file.Name()
+				if strings.HasPrefix(name, "sidecar-v3101-backup-") {
+					require.True(t, file.IsDir())
+					original, err := os.ReadFile(filepath.Join(dir, name, "sidecars.json"))
+					require.NoError(t, err)
+					require.Equal(t, tc.contents, string(original))
+					name = "backup"
+				}
+				names = append(names, name)
 			}
 			require.Equal(t, tc.wantFiles, names)
 		})

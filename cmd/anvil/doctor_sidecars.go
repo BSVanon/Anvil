@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 
 	"github.com/BSVanon/Anvil/internal/config"
+	"github.com/BSVanon/Anvil/internal/doctor"
 	"github.com/BSVanon/Anvil/internal/sidecar"
 )
 
@@ -21,8 +22,29 @@ func cliSidecarDiagnostics(cfg *config.Config) []sidecar.Diagnostic {
 	return sidecar.OfflineDiagnostics(cfg.Node.DataDir)
 }
 
+func cliSidecarStateCode(cfg *config.Config) string {
+	if cfg.API.AuthToken != "" {
+		report, err := sidecarAdminCall(cfg, "GET", "/admin/doctor", nil)
+		if err == nil {
+			for _, result := range doctorOperatorResults(report) {
+				if result.ID == doctor.SidecarStateID {
+					code, _ := result.Fields["reason"].(string)
+					return code
+				}
+			}
+			return ""
+		}
+	}
+	return sidecar.OfflineStateCode(cfg.Node.DataDir)
+}
+
 func printSidecarDoctor(cfg *config.Config) int {
 	rows := cliSidecarDiagnostics(cfg)
+	if code := cliSidecarStateCode(cfg); code != "" {
+		rows = append(rows, sidecar.Diagnostic{Name: "state_file", OperatorHealth: sidecar.OperatorHealth{
+			Health: "unreachable", LastError: code,
+		}})
+	}
 	if len(rows) == 0 {
 		return 0
 	}
