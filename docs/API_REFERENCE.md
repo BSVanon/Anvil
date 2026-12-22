@@ -1014,8 +1014,8 @@ forms. `/status` and `/stats` then carry a `content` field. See
 Scoped upstream failures on `/content` are byte-identical to the route's
 scope refusal. Timing still reflects the upstream walk for an allowed miss,
 so operators who need to hide the tracked set use `"off"`. The authenticated
-block bootstrap route answers the same neutral body, with its own
-authentication headers.
+block bootstrap route answers the same neutral body, plus the
+`Access-Control-Allow-Origin` header its authentication wrapper adds.
 Doctor counts these failures with content refusals, and the operator log
 records the reason.
 
