@@ -23,7 +23,7 @@ func cliSidecarDiagnostics(cfg *config.Config) []sidecar.Diagnostic {
 }
 
 func cliSidecarStateCode(cfg *config.Config) string {
-	if cfg.API.AuthToken != "" {
+	if cfg.API.AuthToken != "" && sidecar.HasStateFootprint(cfg.Node.DataDir) {
 		report, err := sidecarAdminCall(cfg, "GET", "/admin/doctor", nil)
 		if err == nil {
 			for _, result := range doctorOperatorResults(report) {

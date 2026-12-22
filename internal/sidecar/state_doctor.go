@@ -1,6 +1,10 @@
 package sidecar
 
-import "path/filepath"
+import (
+	"errors"
+	"os"
+	"path/filepath"
+)
 
 // StateCode reports a fixed reason for an unavailable authoritative snapshot.
 func (r *Registry) StateCode() string {
@@ -49,4 +53,17 @@ func OfflineStateCode(dataDir string) string {
 		return StateMissing
 	}
 	return ""
+}
+
+// HasStateFootprint reports whether the data dir has ever held side-car state:
+// the state file, its marker, or the v3.10.1 registry it migrates from. A stat
+// error other than "does not exist" counts as present, so callers fail safe.
+func HasStateFootprint(dataDir string) bool {
+	path := filepath.Join(dataDir, stateFileName)
+	for _, candidate := range []string{path, path + ".present", filepath.Join(dataDir, legacyRegistryName)} {
+		if _, err := os.Lstat(candidate); !errors.Is(err, os.ErrNotExist) {
+			return true
+		}
+	}
+	return false
 }
