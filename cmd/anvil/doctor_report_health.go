@@ -32,7 +32,7 @@ func doctorReportRegisteredHealth(cfg *config.Config, inputs doctor.Inputs) []do
 			results = append(results, doctor.Result{ID: "mesh.live_peers", Status: status,
 				Summary: "live mesh peer count is available", Fields: map[string]any{"count": int(count)}})
 		}
-		return results
+		return append(results, cliDeclaredAdvertRetentionResults(cfg)...)
 	}
 	checks, _ := response["checks"].([]interface{})
 	results := make([]doctor.Result, 0, len(checks))
@@ -52,7 +52,8 @@ func doctorReportRegisteredHealth(cfg *config.Config, inputs doctor.Inputs) []do
 		results = append(results, result)
 	}
 	observedReindex, observedQuota := false, false
-	for _, result := range doctorOperatorResults(response) {
+	live := doctorOperatorResults(response)
+	for _, result := range live {
 		switch result.ID {
 		case nodePostDoctorID, "overlay.declared_reindex", "overlay.declared_quota",
 			"x402.discovery", "payment_paths.discovery", "payment_paths.arc_enabled", "mesh.live_peers":
@@ -75,7 +76,7 @@ func doctorReportRegisteredHealth(cfg *config.Config, inputs doctor.Inputs) []do
 	if !observedQuota {
 		results = append(results, declaredQuotaFallback(cfg))
 	}
-	return results
+	return append(results, declaredAdvertRetentionDoctorResults(cfg, live, true)...)
 }
 
 func doctorOperatorResults(response map[string]interface{}) []doctor.Result {

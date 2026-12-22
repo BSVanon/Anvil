@@ -4,16 +4,20 @@ import (
 	"path/filepath"
 
 	"github.com/BSVanon/Anvil/internal/config"
+	"github.com/BSVanon/Anvil/internal/doctor"
 	"github.com/BSVanon/Anvil/internal/overlay/declared"
 	"github.com/BSVanon/Anvil/internal/overlay/declared/migrationrun"
 	"github.com/BSVanon/Anvil/internal/overlay/declared/operations"
 	"github.com/BSVanon/Anvil/internal/overlay/v3engine"
 )
 
-func doctorDeclaredTopicCheck(cfg *config.Config) int {
-	issues := 0
+func doctorDeclaredTopicCheck(cfg *config.Config, useLiveRetention ...bool) int {
 	topicsDir := filepath.Join(cfg.Node.DataDir, "topics")
 	state := operations.List(topicsDir, v3engine.ReservedTopicNames())
+	issues := 0
+	if cfg.Overlay.Enabled && len(useLiveRetention) == 0 {
+		issues += printDeclaredAdvertRetentionWarnings(doctor.DeclaredAdvertRetentionResults(topicsDir, state, false))
+	}
 	for _, refused := range state.Refused {
 		fail("declared topic %s refused (%s): %s", refused.File, refused.Code, refused.Message)
 		issues++

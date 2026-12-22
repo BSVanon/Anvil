@@ -76,6 +76,9 @@ func (rt *nodeRuntime) adminConfig() api.AdminConfig {
 		NodePostDoctor:        rt.nodePostDoctor,
 		DoctorDefaultPrice:    rt.cfg.API.PaymentSatoshis,
 		DoctorEndpointPrices:  rt.cfg.API.EndpointPrices,
+
+		AdvertRetentionBootError: rt.advertRetentionBoot != nil,
+
 		DoctorRefresh: func() []doctor.Result {
 			return doctorRefreshResults(rt.cfg)
 		},

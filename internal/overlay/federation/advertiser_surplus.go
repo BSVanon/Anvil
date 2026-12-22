@@ -32,7 +32,7 @@ func (a *Advertiser) SurplusAdvertisements(protocol overlay.Protocol, hosted fun
 		return nil, nil
 	}
 	ctx := context.Background()
-	identityKey, err := a.identityKeyHex(ctx)
+	identityKey, err := a.IdentityKeyHex(ctx)
 	if err != nil {
 		return nil, err
 	}

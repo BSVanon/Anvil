@@ -84,6 +84,22 @@ operation; it is not a request syntax.
 | `DELETE /admin/brc105/recovery/{id}` | — | 200: `id`, `deleted` | 400 `ERR_BRC105_RECOVERY_ID`, 404 `ERR_BRC105_RECOVERY_UNKNOWN` or `ERR_BRC105_DISABLED`, 409 `ERR_BRC105_RECOVERY_LIVE`, 500 `ERR_BRC105_RECOVERY_DELETE` | `anvil brc105 recovery delete ID` |
 | `POST /admin/storage/pull` | `{"sourceURL":"https://...","sha256":"hex","retentionPeriod":minutes}`; 4 KiB | 200: `status`, `objectID`, `uhrpUrl`, `size` | 400, 403 `ERR_HASH_BLOCKED`, 404, 500, 502, 503, 507 | `anvil storage pull URL --sha256 HASH --retention MINUTES` |
 
+### Declared topic advertisements
+
+Anvil keeps existing SHIP and SLAP advertisements for declared topics whose
+declarations stop loading. This preserves discovery and gives the operator a
+chance to repair the declaration. `anvil doctor` and `GET /admin/doctor` report
+the topic and its refusal code. If Anvil cannot read the retention record, it
+pauses automatic withdrawals and reports `advert_retention_unavailable`. On
+an existing overlay with a missing record, Anvil recovers names from the
+node's local SHIP and SLAP records.
+
+Use `sudo anvil topic remove MANAGER` or `DELETE /admin/topics/{manager}` to
+withdraw a declared topic's advertisements. The next advertisement pass
+withdraws its SHIP advertisement and any SLAP advertisement that Anvil can
+associate with the declaration. If all evidence of a manager-to-service
+association is lost, the unidentified SLAP advert remains retained.
+
 ### Wallet deposit retries
 
 Retry with the same transaction, selected outputs and remittances. Anvil

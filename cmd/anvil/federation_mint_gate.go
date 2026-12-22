@@ -367,6 +367,6 @@ func confirmLegacyMint(eng *engine.Engine) {
 		return
 	}
 	if la, ok := eng.Advertiser.(limitedAdvertiser); ok {
-		la.mint.ConfirmLegacySubmit(eng.HostingURL, eng.Advertiser.FindAllAdvertisements)
+		la.mint.ConfirmLegacySubmit(eng.HostingURL, la.Advertiser.FindAllAdvertisements)
 	}
 }

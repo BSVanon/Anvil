@@ -128,7 +128,7 @@ func (rt *nodeRuntime) wireOverlay() {
 		seedRefused = seedResult.Refused
 		shipStore = federation.NewSHIPStorage(overlayDir.DB())
 		slapStore = federation.NewSLAPStorage(overlayDir.DB())
-		v3Eng, err = v3engine.New(&v3engine.Config{
+		overlayConfig := &v3engine.Config{
 			Storage:      anvilStore,
 			HeadersStore: headerStore,
 			LookupDB:     overlayDir.DB(),
@@ -169,10 +169,13 @@ func (rt *nodeRuntime) wireOverlay() {
 			// chain; canonical federation peers would never see our
 			// advertisements via SLAP discovery.
 			Broadcaster: txrelay.NewSDKBroadcaster(broadcaster),
-		})
-		if err != nil {
-			fatalf("v3 canonical engine: %v", err)
 		}
+		identityKey, identityErr := ec.PrivateKeyFromWif(cfg.Identity.WIF)
+		var identityHex string
+		if identityErr == nil {
+			identityHex = fmt.Sprintf("%x", identityKey.PubKey().Compressed())
+		}
+		v3Eng, rt.advertRetentionBoot = newOverlayWithAdvertRetention(overlayConfig, &declaredBoot, overlayExisted, logger, identityHex)
 		health.Default.SetDeclaredQuotaSource(func() []health.TopicQuota {
 			managers := make([]string, 0, len(declaredLoaded))
 			services := make(map[string]*declaredlookup.LookupService, len(declaredLoaded))
@@ -229,15 +232,13 @@ func (rt *nodeRuntime) wireOverlay() {
 			len(v3Eng.ListTopicManagers()), len(v3Eng.ListLookupServiceProviders()))
 
 		if cfg.Identity.WIF != "" { // local SHIP bootstrap
-			identityKey, err := ec.PrivateKeyFromWif(cfg.Identity.WIF)
-			if err != nil {
-				log.Printf("overlay bootstrap: invalid WIF: %v", err)
+			if identityErr != nil {
+				log.Printf("overlay bootstrap: invalid WIF: %v", identityErr)
 			} else {
 				domain := cfg.Node.PublicURL
 				if domain == "" {
 					domain = cfg.Node.Listen
 				}
-				identityHex := fmt.Sprintf("%x", identityKey.PubKey().Compressed())
 
 				localDomains := map[string]string{domain: identityHex}
 				if cleaned := overlayDir.CleanupOnBoot(localDomains, logger); cleaned > 0 {

@@ -46,7 +46,7 @@ func (a *Advertiser) FindAllAdvertisementOutputs(protocol overlay.Protocol) ([]A
 	}
 
 	ctx := context.Background()
-	identityKey, err := a.identityKeyHex(ctx)
+	identityKey, err := a.IdentityKeyHex(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -117,10 +117,10 @@ func (a *Advertiser) advertisementLockingScript(ctx context.Context, outpoint tr
 	return tx.Outputs[outpoint.Index].LockingScript, nil
 }
 
-// identityKeyHex is the identity key as the canonical SHIP and SLAP lookups
+// IdentityKeyHex is the identity key as the canonical SHIP and SLAP lookups
 // store it: lowercase hex of the compressed key in token field 1, the same
 // key CreateAdvertisements writes there.
-func (a *Advertiser) identityKeyHex(ctx context.Context) (string, error) {
+func (a *Advertiser) IdentityKeyHex(ctx context.Context) (string, error) {
 	if a.Wallet == nil {
 		return "", errors.New("federation: advertiser: no wallet")
 	}

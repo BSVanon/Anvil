@@ -18,21 +18,34 @@ import (
 	"github.com/bsv-blockchain/go-sdk/overlay"
 )
 
-func submitPublishedAdvertisement(ctx context.Context, eng *engine.Engine, ledger *publication.Ledger, tagged overlay.TaggedBEEF, protocol overlay.Protocol, trackers []string, mint *advertMintGate, isMint bool) error {
-	if _, err := ledger.Add(tagged, protocol, trackers); err != nil {
+func submitPublishedAdvertisement(ctx context.Context, eng *engine.Engine, ledger *publication.Ledger, tagged overlay.TaggedBEEF, protocol overlay.Protocol, trackers []string, mint *advertMintGate, isMint bool, retention ...*advertRetention) error {
+	txID, err := ledger.Add(tagged, protocol, trackers)
+	if err != nil {
 		if isMint {
 			// The mint was created and cannot be recorded for delivery.
 			mint.RecordSubmitFailure("")
 		}
 		return fmt.Errorf("record advertisement delivery: %w", err)
 	}
-	return retryPublicationDeliveries(ctx, eng, ledger, mint)
+	var policy *advertRetention
+	if len(retention) != 0 {
+		policy = retention[0]
+	}
+	return deliverPendingPublications(ctx, eng, ledger, mint, policy.reviewPublication(txID))
 }
 
 // retryPublicationDeliveries submits and delivers the ledger's pending
 // entries. A failed local submit of the gate's last mint counts as a mint
 // failure (once; the entry stays pending and is retried).
-func retryPublicationDeliveries(ctx context.Context, eng *engine.Engine, ledger *publication.Ledger, mint *advertMintGate) error {
+func retryPublicationDeliveries(ctx context.Context, eng *engine.Engine, ledger *publication.Ledger, mint *advertMintGate, retention ...*advertRetention) error {
+	var policy *advertRetention
+	if len(retention) != 0 {
+		policy = retention[0]
+	}
+	return deliverPendingPublications(ctx, eng, ledger, mint, policy.reviewPublication(""))
+}
+
+func deliverPendingPublications(ctx context.Context, eng *engine.Engine, ledger *publication.Ledger, mint *advertMintGate, review func(publication.Entry) publication.RetryDecision) error {
 	return ledger.Retry(ctx, func(ctx context.Context, entry publication.Entry) error {
 		tagged, err := taggedPublication(entry)
 		if err != nil {
@@ -55,7 +68,7 @@ func retryPublicationDeliveries(ctx context.Context, eng *engine.Engine, ledger 
 			mint.RecordSubmitSuccess(entry.TxID)
 		}
 		return nil
-	})
+	}, review)
 }
 
 func taggedPublication(entry publication.Entry) (overlay.TaggedBEEF, error) {
@@ -114,7 +127,9 @@ func runChosenSyncAdvertisements(ctx context.Context, eng *engine.Engine, adv ad
 	}
 	runRetry := func() error {
 		return netguard.Contain(logger, "RetryPublishedAdvertisements", func() error {
-			return retryPublicationDeliveries(ctx, eng, ledger, gate.mintGate())
+			retention := advertRetentionFor(adv)
+			defer retention.pruneRemovals(ctx, logger)
+			return retryPublicationDeliveries(ctx, eng, ledger, gate.mintGate(), retention)
 		})
 	}
 	if err := runSync(); err != nil {

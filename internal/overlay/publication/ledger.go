@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -161,10 +162,19 @@ func cleanTrackers(trackers []string) []string {
 	return out
 }
 
+type RetryDecision uint8
+
+const (
+	RetryEntry RetryDecision = iota
+	PauseEntry
+	DropEntry
+)
+
 // Retry resumes local admission and then independently retries every tracker.
 // Successful progress is persisted immediately; one failure never blocks a
-// different entry or tracker.
-func (l *Ledger) Retry(ctx context.Context, local func(context.Context, Entry) error, remote func(context.Context, Entry, string) error) error {
+// different entry or tracker. The optional review may pause or discard an
+// entry before local admission.
+func (l *Ledger) Retry(ctx context.Context, local func(context.Context, Entry) error, remote func(context.Context, Entry, string) error, review ...func(Entry) RetryDecision) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if err := l.expireLocked(); err != nil {
@@ -173,6 +183,19 @@ func (l *Ledger) Retry(ctx context.Context, local func(context.Context, Entry) e
 	var retryErrors []error
 	for i := 0; i < len(l.entries); {
 		entry := &l.entries[i]
+		if !entry.LocalSubmitted && len(review) > 0 {
+			switch review[0](cloneEntry(*entry)) {
+			case PauseEntry:
+				i++
+				continue
+			case DropEntry:
+				l.entries = slices.Delete(l.entries, i, i+1)
+				if err := l.saveLocked(); err != nil {
+					return errors.Join(append(retryErrors, err)...)
+				}
+				continue
+			}
+		}
 		if !entry.LocalSubmitted {
 			if err := local(ctx, cloneEntry(*entry)); err != nil {
 				retryErrors = append(retryErrors, fmt.Errorf("submit publication %s locally: %w", entry.TxID, err))
@@ -226,7 +249,7 @@ func (l *Ledger) PendingCount() (int, error) {
 
 // UnsubmittedCount reports entries that are recorded but have not completed
 // local admission. A sync pass must not mint replacements for these entries.
-func (l *Ledger) UnsubmittedCount() (int, error) {
+func (l *Ledger) UnsubmittedCount(review ...func(Entry) RetryDecision) (int, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if err := l.expireLocked(); err != nil {
@@ -234,7 +257,7 @@ func (l *Ledger) UnsubmittedCount() (int, error) {
 	}
 	count := 0
 	for _, entry := range l.entries {
-		if !entry.LocalSubmitted {
+		if !entry.LocalSubmitted && (len(review) == 0 || review[0](cloneEntry(entry)) == RetryEntry) {
 			count++
 		}
 	}

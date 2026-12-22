@@ -37,6 +37,23 @@ func revokeSurplusAdvertisements(ctx context.Context, eng *engine.Engine, logger
 			return fmt.Errorf("find surplus %s advertisements: %w", protocol, err)
 		}
 		surplus = append(surplus, found...)
+		// The engine still hosts declarations loaded at boot. Include
+		// explicit removals of those adverts until the next restart.
+		if retention := advertRetentionFor(eng.Advertiser); retention != nil {
+			s := retention.snapshot()
+			if len(s.removals) == 0 {
+				continue
+			}
+			current, err := eng.Advertiser.FindAllAdvertisements(protocol)
+			if err != nil {
+				return err
+			}
+			for _, ad := range current {
+				if hosted(ad.TopicOrService) && s.removed(protocol, ad.TopicOrService) {
+					surplus = append(surplus, ad)
+				}
+			}
+		}
 	}
 	if len(surplus) == 0 {
 		return nil

@@ -1835,6 +1835,7 @@ unchanged.
 | `net.proxy_mode` | configuration is loaded | `mode:string{off,onion,all}`, `proxy_set:boolean` | warn when onion has no proxy, or a proxy is set while the mode is off |
 | `ohttp.key_unreadable` | OHTTP is enabled | — | fail when the key file cannot be read or decoded |
 | `overlay.declared_quota` | at least one declared topic is loaded | `topic:string`, `used_percent:integer` | warn for each topic at or over overlay.topic_quota_warn_percent, with a distinct refusal warning at overlay.topic_max_bytes; unavailable for a topic with no stored-size count |
+| `overlay.declared_advert_retention` | a declaration is retained or retention storage is unavailable | `topic:string`, `refusal_code:string` | warn when advertisements are retained or withdrawal is paused |
 | `overlay.declared_reindex` | at least one declared topic is loaded | `topic:string` | warn for each topic that needs reindexing |
 | `overlay.lookup_notify` | overlay runtime state is available | `count:integer` | warn for recent errors; fail when sustained |
 | `overlay.member_peer` | named peers are configured | — | warn for a refused or unhealthy member peer |

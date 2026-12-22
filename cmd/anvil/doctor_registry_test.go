@@ -122,7 +122,8 @@ var legacyDoctorRegistrations = buildLegacyDoctorRegistry(map[string][]legacyOut
 	"printAdvertResults": {
 		r("warn", "federation.advert_url"), r("pass", "federation.advert_url"), r("skip", "federation.advert_url"),
 	},
-	"doctorDeclaredReindexSuggestions": {r("warn", "overlay.declared_reindex")},
+	"doctorDeclaredReindexSuggestions":     {r("warn", "overlay.declared_reindex")},
+	"printDeclaredAdvertRetentionWarnings": {r("warn", "overlay.declared_advert_retention"), r("warn", "overlay.declared_advert_retention")},
 	"doctorDeclaredTopicCheck": {
 		r("fail", "config.declared_topic"), r("fail", "config.declared_topic"), r("warn", "config.declared_topic"),
 	},

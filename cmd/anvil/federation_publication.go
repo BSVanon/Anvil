@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sort"
 	"strings"
 
@@ -93,8 +94,10 @@ func syncChosenAdvertisements(ctx context.Context, eng *engine.Engine, adv adver
 	if len(gates) > 0 {
 		gate = gates[0]
 	}
+	retention := advertRetentionFor(adv)
+	defer retention.pruneRemovals(ctx, slog.Default())
 	var syncErrors []error
-	if err := retryPublicationDeliveries(ctx, eng, ledger, gate.mintGate()); err != nil {
+	if err := retryPublicationDeliveries(ctx, eng, ledger, gate.mintGate(), retention); err != nil {
 		syncErrors = append(syncErrors, err)
 	}
 	// Reconcile runs every cycle, even while deliveries are pending: it sets
@@ -104,7 +107,7 @@ func syncChosenAdvertisements(ctx context.Context, eng *engine.Engine, adv adver
 			syncErrors = append(syncErrors, err)
 		}
 	}
-	unsubmitted, err := ledger.UnsubmittedCount()
+	unsubmitted, err := ledger.UnsubmittedCount(retention.reviewPublication(""))
 	if err != nil {
 		syncErrors = append(syncErrors, err)
 		reconcile()
@@ -120,7 +123,7 @@ func syncChosenAdvertisements(ctx context.Context, eng *engine.Engine, adv adver
 		syncErrors = append(syncErrors, err)
 	}
 	for _, tx := range transactions {
-		if err := submitPublishedAdvertisement(ctx, eng, ledger, tx.tagged, tx.protocol, trackers.forProtocol(tx.protocol), gate.mintGate(), tx.mint); err != nil {
+		if err := submitPublishedAdvertisement(ctx, eng, ledger, tx.tagged, tx.protocol, trackers.forProtocol(tx.protocol), gate.mintGate(), tx.mint, retention); err != nil {
 			syncErrors = append(syncErrors, err)
 		}
 	}
@@ -148,6 +151,8 @@ func chosenAdvertisementTransactions(adv advertiser.Advertiser, plan publication
 			tagged, err := adv.CreateAdvertisements(toCreate)
 			if errors.Is(err, federation.ErrHostingURLNotAdvertisable) {
 				continue
+			} else if errors.Is(err, errAdvertRemoved) {
+				// A removal after selection cancels these mints.
 			} else if err != nil {
 				buildErrors = append(buildErrors, fmt.Errorf("create %s advertisements: %w", protocol, err))
 			} else {
@@ -173,10 +178,12 @@ func chosenAdvertisementChanges(adv advertiser.Advertiser, protocol overlay.Prot
 	if err != nil {
 		return nil, nil, fmt.Errorf("find %s advertisements: %w", protocol, err)
 	}
+	retention := advertRetentionFor(adv)
+	s := retention.snapshot()
 	present := make(map[string]struct{}, len(current))
 	toRevoke := make([]*advertiser.Advertisement, 0, len(current))
 	for _, ad := range current {
-		if plan.wants(protocol, ad.TopicOrService) {
+		if plan.wants(protocol, ad.TopicOrService) && !s.removed(protocol, ad.TopicOrService) {
 			present[ad.TopicOrService] = struct{}{}
 		} else {
 			toRevoke = append(toRevoke, ad)
@@ -197,7 +204,7 @@ func chosenAdvertisementChanges(adv advertiser.Advertiser, protocol overlay.Prot
 	}
 	toCreate := make([]*advertiser.AdvertisementData, 0, len(wanted))
 	for _, name := range wanted {
-		if _, exists := present[name]; !exists {
+		if _, exists := present[name]; !exists && !s.removed(protocol, name) {
 			toCreate = append(toCreate, &advertiser.AdvertisementData{Protocol: protocol, TopicOrServiceName: name})
 		}
 	}

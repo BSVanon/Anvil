@@ -31,6 +31,11 @@ func cmdDoctor(args []string) {
 		}
 		mustConfigureNetwork(cfg)
 		result := map[string]any{"warnings": cfg.Warnings}
+		apiURL := fmt.Sprintf("http://127.0.0.1%s", normalizePort(cfg.Node.APIListen))
+		response := fetchDoctorOperatorResponse(cfg, apiURL)
+		if rows := declaredAdvertRetentionDoctorResults(cfg, doctorOperatorResults(response), response != nil); len(rows) != 0 {
+			result["advertisement_retention"] = rows
+		}
 		if rows := cliSidecarDiagnostics(cfg); len(rows) != 0 {
 			result["sidecars"] = rows
 		}
@@ -76,7 +81,7 @@ func cmdDoctor(args []string) {
 	mustConfigureNetwork(cfg)
 	doctorRemovedProofSchemeCheck(cfg)
 	doctorConfigWarnings(cfg)
-	issues += doctorDeclaredTopicCheck(cfg)
+	issues += doctorDeclaredTopicCheck(cfg, true)
 
 	if cfg.Identity.WIF == "" {
 		// Check if the env file exists but wasn't loaded (e.g. permissions)
@@ -161,6 +166,7 @@ func cmdDoctor(args []string) {
 	statusResp, statusErr := doctorStatusProbe(apiURL)
 	apiAvailable := statusErr == nil
 	operatorResponse := fetchDoctorOperatorResponse(cfg, apiURL)
+	issues += printDeclaredAdvertRetentionWarnings(declaredAdvertRetentionDoctorResults(cfg, doctorOperatorResults(operatorResponse), operatorResponse != nil))
 	if apiAvailable {
 		pass("API responding at %s", apiURL)
 		if h, ok := statusResp["headers"].(map[string]interface{}); ok {

@@ -56,6 +56,9 @@ type nodeRuntime struct {
 	v3Handlers       *v3engine.Handlers
 	legacyShim       *legacyshim.Shim
 	declaredBoot     operations.State
+
+	advertRetentionBoot error
+
 	sidecars         *sidecar.Registry
 	gaspTracker      *gaspstatus.Tracker
 	shipStore        *federation.SHIPStorage

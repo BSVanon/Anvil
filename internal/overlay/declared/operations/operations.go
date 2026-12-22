@@ -159,11 +159,7 @@ func Remove(manager, dir string) error {
 	if !IsManagerName(manager) {
 		return &RefusalError{Code: string(declared.CodeBadName), Message: "manager name is invalid"}
 	}
-	err := os.Remove(filepath.Join(dir, manager+".json"))
-	if errors.Is(err, os.ErrNotExist) {
-		return &RefusalError{Code: "not_found", Message: "declaration is not installed"}
-	}
-	return err
+	return removeWithAdvertRetention(manager, dir)
 }
 
 func IsManagerName(manager string) bool {

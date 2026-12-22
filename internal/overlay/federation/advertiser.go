@@ -209,7 +209,7 @@ func (a *Advertiser) FindAllAdvertisements(protocol overlay.Protocol) ([]*oa.Adv
 	case overlay.ProtocolSHIP:
 		query := types.SHIPQuery{Domain: &domain}
 		if a.Wallet != nil {
-			identityKey, err := a.identityKeyHex(ctx)
+			identityKey, err := a.IdentityKeyHex(ctx)
 			if err != nil {
 				return nil, err
 			}
@@ -223,7 +223,7 @@ func (a *Advertiser) FindAllAdvertisements(protocol overlay.Protocol) ([]*oa.Adv
 	case overlay.ProtocolSLAP:
 		query := types.SLAPQuery{Domain: &domain}
 		if a.Wallet != nil {
-			identityKey, err := a.identityKeyHex(ctx)
+			identityKey, err := a.IdentityKeyHex(ctx)
 			if err != nil {
 				return nil, err
 			}

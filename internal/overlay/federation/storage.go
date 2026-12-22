@@ -185,20 +185,33 @@ func (s *SHIPStorage) lookupRecord(_ context.Context, txid string, outputIndex i
 
 // scanSHIP iterates every SHIP record in LevelDB key order and applies the predicate.
 func (s *SHIPStorage) scanSHIP(pred func(*types.SHIPRecord) bool) ([]*types.SHIPRecord, error) {
+	var matched []*types.SHIPRecord
+	err := s.walkSHIP(func(rec *types.SHIPRecord) bool {
+		if pred(rec) {
+			matched = append(matched, rec)
+		}
+		return true
+	})
+	if err != nil {
+		return nil, err
+	}
+	return matched, nil
+}
+
+func (s *SHIPStorage) walkSHIP(visit func(*types.SHIPRecord) bool) error {
 	iter := s.db.NewIterator(util.BytesPrefix([]byte(shipRecordPrefix)), nil)
 	defer iter.Release()
-	var matched []*types.SHIPRecord
 	for iter.Next() {
 		var rec types.SHIPRecord
 		if err := json.Unmarshal(iter.Value(), &rec); err != nil {
 			continue
 		}
-		if pred(&rec) {
-			matched = append(matched, &rec)
+		if !visit(&rec) {
+			break
 		}
 	}
 	if err := iter.Error(); err != nil {
-		return nil, fmt.Errorf("federation: iterate SHIP records: %w", err)
+		return fmt.Errorf("federation: iterate SHIP records: %w", err)
 	}
-	return matched, nil
+	return nil
 }

@@ -109,20 +109,33 @@ func (s *SLAPStorage) lookupRecord(_ context.Context, txid string, outputIndex i
 }
 
 func (s *SLAPStorage) scanSLAP(pred func(*types.SLAPRecord) bool) ([]*types.SLAPRecord, error) {
+	var matched []*types.SLAPRecord
+	err := s.walkSLAP(func(rec *types.SLAPRecord) bool {
+		if pred(rec) {
+			matched = append(matched, rec)
+		}
+		return true
+	})
+	if err != nil {
+		return nil, err
+	}
+	return matched, nil
+}
+
+func (s *SLAPStorage) walkSLAP(visit func(*types.SLAPRecord) bool) error {
 	iter := s.db.NewIterator(util.BytesPrefix([]byte(slapRecordPrefix)), nil)
 	defer iter.Release()
-	var matched []*types.SLAPRecord
 	for iter.Next() {
 		var rec types.SLAPRecord
 		if err := json.Unmarshal(iter.Value(), &rec); err != nil {
 			continue
 		}
-		if pred(&rec) {
-			matched = append(matched, &rec)
+		if !visit(&rec) {
+			break
 		}
 	}
 	if err := iter.Error(); err != nil {
-		return nil, fmt.Errorf("federation: iterate SLAP records: %w", err)
+		return fmt.Errorf("federation: iterate SLAP records: %w", err)
 	}
-	return matched, nil
+	return nil
 }

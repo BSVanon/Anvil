@@ -48,16 +48,19 @@ type AdminConfig struct {
 	TopicHealth           *health.Registry
 	TopicQuotaWarnPercent int
 	TopicsEnabled         bool
-	TopicRuleDeclared     map[string]string // api.app_payments.topic_rule_signers, applied at boot
-	Doctor                doctor.Inputs
-	NodePostDoctor        func() []doctor.Result
-	DoctorDefaultPrice    int
-	DoctorEndpointPrices  map[string]int
-	WalletSpenders        func() []string
-	DoctorLocalResults    func(context.Context) []doctor.Result
-	DoctorRefresh         func() []doctor.Result
-	GoodNeighbour         func() goodneighbour.Snapshot
-	FederationAdvert      func() AdvertDoctorState
+
+	AdvertRetentionBootError bool
+
+	TopicRuleDeclared    map[string]string // api.app_payments.topic_rule_signers, applied at boot
+	Doctor               doctor.Inputs
+	NodePostDoctor       func() []doctor.Result
+	DoctorDefaultPrice   int
+	DoctorEndpointPrices map[string]int
+	WalletSpenders       func() []string
+	DoctorLocalResults   func(context.Context) []doctor.Result
+	DoctorRefresh        func() []doctor.Result
+	GoodNeighbour        func() goodneighbour.Snapshot
+	FederationAdvert     func() AdvertDoctorState
 }
 
 type operatorKeySnapshot struct {

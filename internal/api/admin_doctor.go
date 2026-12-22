@@ -97,6 +97,9 @@ func (s *Server) handleAdminDoctor(w http.ResponseWriter, r *http.Request) {
 		localResults = s.admin.cfg.DoctorLocalResults
 	}
 	inputs.LocalResults = append(inputs.LocalResults, localResults(r.Context())...)
+	if !hasScopedCall(r) {
+		inputs.LocalResults = append(inputs.LocalResults, s.adminDoctorAdvertRetentionResults()...)
+	}
 	warningCount := 0
 	for _, probe := range s.healthChecks {
 		message := probe.Check()

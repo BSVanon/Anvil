@@ -186,9 +186,10 @@ func wireV3Federation(
 	return stop
 }
 
-// wireV3FederationMint is wireV3Federation with the wallet facts the
-// advertisement mint gate reads. The caller starts GASP after startup wiring.
-func wireV3FederationMint(
+// wireV3FederationMintWithRetention wires the advertisement loops after
+// declared topics have loaded. The caller starts GASP after startup wiring.
+func wireV3FederationMintWithRetention(
+	retentionBoot *error,
 	cfg *config.Config,
 	v3Eng *engine.Engine,
 	gaspTracker *gaspstatus.Tracker,
@@ -241,13 +242,13 @@ func wireV3FederationMint(
 			chosenState = states[0]
 		}
 		mint = newAdvertMintGate(cfg.Node.DataDir, advertiseInterval(cfg.Overlay.AdvertiseIntervalSecs), mintSrc, logger)
-		adv := limitChosenAdvertiser(raw, chosenState, mint)
+		plan, missing := planPublishedTopics(v3Eng, cfg.Overlay.PublishTopics)
+		adv := retainDeclaredAdverts(limitChosenAdvertiser(raw, chosenState, mint), cfg.Node.DataDir, plan.wants, retentionBoot, hostedAdvertNames(v3Eng))
 		if !closedNetwork && !cfg.Mesh.Unlisted {
 			// Upstream uses Advertiser as the gate for ordinary submit
 			// propagation and for parsing SHIP peer-discovery records.
 			v3Eng.Advertiser = adv
 		}
-		plan, missing := planPublishedTopics(v3Eng, cfg.Overlay.PublishTopics)
 		for _, name := range missing {
 			logger.Warn("published topic is not hosted and will not be advertised", "name", name)
 		}
@@ -266,7 +267,7 @@ func wireV3FederationMint(
 			state = states[0]
 		}
 		mint = newAdvertMintGate(cfg.Node.DataDir, advertiseInterval(cfg.Overlay.AdvertiseIntervalSecs), mintSrc, logger)
-		v3Eng.Advertiser = limitChosenAdvertiser(adv, state, mint)
+		v3Eng.Advertiser = retainDeclaredAdverts(limitChosenAdvertiser(adv, state, mint), cfg.Node.DataDir, hostedAdvertNames(v3Eng), retentionBoot)
 		go runSyncAdvertisements(ctx, v3Eng, logger, cfg.Overlay.AdvertiseIntervalSecs, state)
 	}
 

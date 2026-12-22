@@ -29,6 +29,9 @@ func syncAdvertisementsOnce(ctx context.Context, eng *engine.Engine, logger *slo
 	if eng != nil && federationAdvertiserURLInvalid(eng.Advertiser) {
 		return nil
 	}
+	if eng != nil {
+		defer advertRetentionFor(eng.Advertiser).pruneRemovals(ctx, logger)
+	}
 	publicCtx := provenance.WithIngress(ctx, provenance.IngressPublic)
 	syncErr := netguard.Contain(logger, "SyncAdvertisements", func() error {
 		return v3engine.SyncAdvertisements(publicCtx, eng)

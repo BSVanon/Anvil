@@ -9,15 +9,18 @@ import (
 	"github.com/bsv-blockchain/go-sdk/overlay"
 )
 
+var errAdvertRemoved = errors.New("advertisement topic removed")
+
 // limitedAdvertiser reserves mint capacity before the canonical advertiser
 // creates any wallet output. Embedding keeps its output finder available.
 type limitedAdvertiser struct {
 	*federation.Advertiser
-	reserve  func(int) bool
-	commit   func(int)
-	rollback func(int)
-	create   func([]*advertiser.AdvertisementData) (overlay.TaggedBEEF, error)
-	mint     *advertMintGate // refuses a create before the daily cap is touched; nil never refuses
+	reserve   func(int) bool
+	commit    func(int)
+	rollback  func(int)
+	create    func([]*advertiser.AdvertisementData) (overlay.TaggedBEEF, error)
+	retention *advertRetention
+	mint      *advertMintGate // refuses a create before the daily cap is touched; nil never refuses
 }
 
 func (a limitedAdvertiser) federationAdvertiser() *federation.Advertiser { return a.Advertiser }
@@ -27,6 +30,19 @@ func (a limitedAdvertiser) CreateAdvertisements(data []*advertiser.Advertisement
 	// error is not a failed mint and canonical admittance cannot store it.
 	if a.Advertiser != nil && !utils.IsAdvertisableURI(a.HostingURL) {
 		return overlay.TaggedBEEF{}, federation.ErrHostingURLNotAdvertisable
+	}
+	if a.retention != nil {
+		s := a.retention.snapshot()
+		eligible := make([]*advertiser.AdvertisementData, 0, len(data))
+		for _, item := range data {
+			if !s.removed(item.Protocol, item.TopicOrServiceName) {
+				eligible = append(eligible, item)
+			}
+		}
+		if len(eligible) == 0 {
+			return overlay.TaggedBEEF{}, errAdvertRemoved
+		}
+		data = eligible
 	}
 	if err := a.mint.Allow(); err != nil {
 		return overlay.TaggedBEEF{}, err

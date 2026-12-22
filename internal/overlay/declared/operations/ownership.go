@@ -11,19 +11,26 @@ import (
 
 var chownDeclarationPath = os.Chown
 
+func dataDirectoryOwner(path string) (uid, gid int, err error) {
+	owner, err := os.Stat(path)
+	if err != nil {
+		return 0, 0, fmt.Errorf("stat data directory: %w", err)
+	}
+	stat, ok := owner.Sys().(*syscall.Stat_t)
+	if !ok {
+		return 0, 0, fmt.Errorf("stat data directory owner")
+	}
+	return int(stat.Uid), int(stat.Gid), nil
+}
+
 // writeOwnedDeclaration gives every path the CLI creates the owner of the
 // data directory. Existing declaration files retain their current owner via
 // AtomicWriteFile's replacement semantics.
 func writeOwnedDeclaration(dir, path string, data []byte) error {
-	owner, err := os.Stat(filepath.Dir(filepath.Clean(dir)))
+	uid, gid, err := dataDirectoryOwner(filepath.Dir(filepath.Clean(dir)))
 	if err != nil {
-		return fmt.Errorf("stat data directory: %w", err)
+		return err
 	}
-	stat, ok := owner.Sys().(*syscall.Stat_t)
-	if !ok {
-		return fmt.Errorf("stat data directory owner")
-	}
-	uid, gid := int(stat.Uid), int(stat.Gid)
 	_, dirErr := os.Stat(dir)
 	createdDir := os.IsNotExist(dirErr)
 	if dirErr != nil && !createdDir {
