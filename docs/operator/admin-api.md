@@ -101,10 +101,18 @@ wallet internalization again. Without a record, Anvil runs the fresh deposit
 only if all selected outpoints are absent from the current wallet. An existing
 selected outpoint returns 409.
 
+A 409 can also mean the payment is already credited without a record: when the
+wallet commits the import but the record write then fails, the request answers
+503 and every retry answers 409. Check the wallet balance before acting on a
+409. Repeating the import is never safe.
+
 After deliberately resetting the wallet database, confirm that every selected
-output is unspent on chain using `GET /tx/{txid}/{vout}/spent` on the node or
-an explorer. Only then remove the txid's entry from
-`<data_dir>/wallet/wallet-deposits.json` and retry the deposit.
+output is unspent on chain before any retry, with or without a record. Use
+`GET /tx/{txid}/{vout}/spent` on the node or an explorer, and act only on
+`"status":"unspent"`. A `"status":"unknown"` answer, a 404 or a 429 means stop
+and check again later. Then stop the node, remove the txid's entry from
+`<data_dir>/wallet/wallet-deposits.json`, start the node and retry the deposit.
+A file that is no longer valid JSON makes every deposit answer 503.
 
 If a deposit's parent is later double-spent, storage does not automatically
 replace an advert it already built on that deposit.
