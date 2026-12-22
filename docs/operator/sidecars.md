@@ -506,12 +506,22 @@ envelope.
 
 ### Recovery by reconnect
 
-When a bound topic's filter is reachable again after refusing envelopes,
-Anvil reconnects each connected peer eligible for that topic through the
-ordinary disconnect path. "Reachable again" means the side-car's health
-probe passes, or any of its decisions gets a definite answer, allow or
-refuse. One envelope that keeps failing on its own does not hold back the
-recovery.
+When a bound topic's filter is reachable again after an outage, Anvil
+reconnects each connected peer eligible for that topic through the ordinary
+disconnect path. The outage is the trigger. A topic is owed a recovery only
+on evidence that its side-car, or its filter state, was down:
+
+- its health probe failed;
+- a decision could not connect to the side-car at all (refused, reset, no
+  response);
+- the topic was held by a state fault when an envelope was refused (see
+  "Restart and damaged state").
+
+One envelope that gets an HTTP error status, or no answer within the
+deadline, while the health probe passes is refused retryably and marks
+nothing owed: the side-car is up, so a reconnect would only pull the same
+envelope again. "Reachable again" means the side-car's health probe passes,
+or any of its decisions gets a definite answer, allow or refuse.
 
 The new connection runs the normal connection-time catch-up, exactly as
 after this node was offline. Both sides request catch-up on every new
@@ -526,12 +536,19 @@ to the next reconnect.
   minutes. Recoveries due in the meantime, for any topic, are combined into
   its next reconnect. A peer that reconnected on its own after the recovery
   was scheduled is left alone.
-- **Who redials.** The side that dialled redials, with its usual seed,
-  peer-exchange or class-peer timing. An inbound peer that does not redial
-  stays disconnected, the same as after this node was offline.
-- **Cost.** A side-car that keeps failing some requests while its health
-  probe passes can cause a reconnect of each eligible peer every 10
-  minutes, including after refusals on `POST /data`.
+- **Who redials.** Every outbound mesh dial comes from the seed and
+  class-peer redial loops, so those peers come back after a recovery
+  reconnect. An inbound peer comes back when its own node redials, the same
+  as after this node was offline. A peer that does not redial stays
+  disconnected.
+- **Disconnect reason.** A recovery reconnect closes each socket of the peer
+  with the reason `envelope_filter_recovery`. It shows as the `reason` of the
+  peer's disconnect event in the connection log. The docs keep no list of
+  disconnect reasons, so it is named here.
+- **Cost.** A side-car whose health probe keeps failing and passing, or that
+  keeps dropping connections, can cause a reconnect of each eligible peer
+  every 10 minutes. A side-car that stays up and only fails some requests
+  causes none.
 - **Limit.** An envelope that no connected peer still holds may be lost.
   Retry a refused local publish if the envelope must be delivered.
 
@@ -554,7 +571,10 @@ marker.
 - A node that never had an envelope binding is unaffected.
 - A held topic is recovered through its side-car once the state loads and
   the side-car is reachable. Envelopes refused while every data topic was
-  held are recovered only by later catch-ups.
+  held owe their topic a recovery too, so once the state is repaired and
+  loaded on the running node, the topic's reconnect re-pulls them. A topic
+  that the repaired state no longer binds is not reconnected for; it is
+  recovered by later catch-ups.
 
 ## Error codes
 

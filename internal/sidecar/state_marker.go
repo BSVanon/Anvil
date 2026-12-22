@@ -2,8 +2,11 @@ package sidecar
 
 import (
 	"encoding/json"
+	"errors"
+	"os"
 	"path/filepath"
 	"slices"
+	"syscall"
 	"unicode/utf8"
 
 	"github.com/BSVanon/Anvil/internal/fsutil"
@@ -22,7 +25,9 @@ func markerPath(path string) string { return path + ".present" }
 // readStateMarker returns the recorded topics, sorted. present is false when
 // there is no marker; ok is false when a marker exists but cannot be read
 // as a regular file holding a valid topic list. The marker holds no secret,
-// so its mode and owner are not checked: a root-run command may create it.
+// so its mode and owner are not checked. Every writer gives it the owner of
+// the state file (markerOwner), so a root-run command leaves it readable by
+// the daemon user.
 func readStateMarker(path string) (topics []string, present, ok bool) {
 	data, stamp, err := readSidecarBytes(markerPath(path), false, false, maxStateFileBytes)
 	if err == nil && stamp == (fileStamp{}) {
@@ -63,7 +68,48 @@ func writeStateMarker(path string, topics []string) error {
 		}
 		data = append(encoded, '\n')
 	}
-	return sitesfile.AtomicWriteFile(markerPath(path), data, 0600, -1, -1)
+	uid, gid := markerOwner(path)
+	if err := sitesfile.AtomicWriteFile(markerPath(path), data, 0600, uid, gid); err != nil {
+		return err
+	}
+	// The replace keeps an existing marker's owner. Give it the state file's,
+	// best effort, so a marker an earlier root-run write left root-owned is
+	// readable by the daemon user again.
+	if uid >= 0 || gid >= 0 {
+		_ = os.Lchown(markerPath(path), uid, gid)
+	}
+	return nil
+}
+
+// markStateSaved creates the empty marker when none exists, owned like the
+// state file.
+func markStateSaved(path string) error {
+	marker, err := os.OpenFile(markerPath(path), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if errors.Is(err, os.ErrExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if uid, gid := markerOwner(path); uid >= 0 || gid >= 0 {
+		_ = marker.Chown(uid, gid) // best effort, as in sitesfile.AtomicWriteFile
+	}
+	return marker.Close()
+}
+
+// markerOwner is the owner a new marker is given: that of the state file, or
+// of its directory before the state file exists. A command run as root then
+// does not leave the daemon user a marker it cannot open, which would hold
+// every data topic. An existing marker keeps its owner when replaced.
+func markerOwner(path string) (uid, gid int) {
+	for _, candidate := range []string{path, filepath.Dir(path)} {
+		if info, err := os.Stat(candidate); err == nil {
+			if stat, ok := info.Sys().(*syscall.Stat_t); ok {
+				return int(stat.Uid), int(stat.Gid)
+			}
+		}
+	}
+	return -1, -1
 }
 
 // recordMarkerTopics makes the marker name topics. With keep set, used

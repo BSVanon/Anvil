@@ -65,17 +65,6 @@ func stateWasSaved(path string) bool {
 	return stateMarkerExists(path) || previouslyMigrated(filepath.Dir(path))
 }
 
-func markStateSaved(path string) error {
-	marker, err := os.OpenFile(path+".present", os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-	if errors.Is(err, os.ErrExist) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	return marker.Close()
-}
-
 func readState(path string) (stateFile, fileStamp, error) {
 	data, stamp, err := readSidecarBytes(path, true, true, maxStateFileBytes)
 	if err != nil {

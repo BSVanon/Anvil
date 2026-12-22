@@ -6,11 +6,12 @@ import (
 	"sync"
 )
 
-// envelopeOutages records the bound topics that refused an envelope because
-// their side-car gave no definite answer. A topic is recovered once its
+// envelopeOutages records the bound topics owed a recovery: their side-car
+// is down (its health probe failed, or a decision could not connect), or
+// their filter was held by a state fault. A topic is recovered once its
 // current side-car is reachable again: its health probe succeeds or one of
 // its decisions is answered (allow or refuse). Nothing is kept per envelope,
-// so one request's own error cannot hold back a topic's recovery.
+// so one request's own error neither owes nor holds back a recovery.
 type envelopeOutages struct {
 	mu     sync.Mutex
 	owed   map[string]struct{}
@@ -33,6 +34,21 @@ func (s *envelopeOutages) owe(topic string) {
 		s.owed = make(map[string]struct{})
 	}
 	s.owed[topic] = struct{}{}
+}
+
+// envelopeUnreachable marks every envelope topic served by svc as owed a
+// recovery: its health probe failed.
+func (r *Registry) envelopeUnreachable(svc *service) {
+	if svc == nil {
+		return
+	}
+	if snapshot := r.bindings.Load(); snapshot != nil {
+		for topic, binding := range snapshot[envelopeBinding] {
+			if binding.service == svc {
+				r.envelopeOutages.owe(topic)
+			}
+		}
+	}
 }
 
 // envelopeReachable moves each owed topic now served by svc to ready. An

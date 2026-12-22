@@ -54,7 +54,7 @@ func TestReplacedBindingNeverSeesRefusedMeshBody(t *testing.T) {
 	const marker = "refused under the first binding"
 	reg := sidecar.New(t.TempDir(), nil)
 	first := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.Error(w, "busy", http.StatusServiceUnavailable)
+		panic(http.ErrAbortHandler) // unreachable: the outage the replacement recovers
 	}))
 	t.Cleanup(first.Close)
 	var leaked atomic.Bool

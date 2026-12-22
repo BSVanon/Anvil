@@ -142,8 +142,7 @@ func exerciseOutageRecovery(t *testing.T, boundDials bool) {
 		default:
 		}
 		if down {
-			http.Error(w, "private upstream detail", http.StatusServiceUnavailable)
-			return
+			panic(http.ErrAbortHandler) // no response: the side-car is unreachable
 		}
 		_, _ = io.WriteString(w, `{"admit":true}`)
 	})

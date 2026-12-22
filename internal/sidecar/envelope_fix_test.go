@@ -125,6 +125,8 @@ func TestEnvelopeRequestErrorNeverBlocksRecovery(t *testing.T) {
 	down.Store(true)
 	reg, entry := decisionRegistry(t, func(w http.ResponseWriter, r *http.Request) {
 		switch {
+		case down.Load() && r.Method == http.MethodPost:
+			panic(http.ErrAbortHandler) // unreachable: no response
 		case down.Load():
 			http.Error(w, "down", http.StatusServiceUnavailable)
 		case r.Method == http.MethodGet:
@@ -149,9 +151,12 @@ func TestEnvelopeRequestErrorNeverBlocksRecovery(t *testing.T) {
 	probeService(t, reg, entry.Name)
 	expectRecovery(t, recovered, true) // a passing probe, though A still fails
 
+	down.Store(true)
+	require.ErrorIs(t, reg.AdmitEnvelope(t.Context(), appTopic, envelopeBody("A")), ErrFilterUnavailable)
+	down.Store(false)
 	require.ErrorIs(t, reg.AdmitEnvelope(t.Context(), appTopic, envelopeBody("A")), ErrFilterUnavailable)
 	require.NoError(t, reg.AdmitEnvelope(t.Context(), appTopic, envelopeBody("C")))
-	expectRecovery(t, recovered, true) // a definite answer
+	expectRecovery(t, recovered, true) // a definite answer after a connection failure
 	expectRecovery(t, recovered, false)
 }
 
@@ -160,7 +165,7 @@ func TestEnvelopeRequestErrorNeverBlocksRecovery(t *testing.T) {
 // reachable.
 func TestReplacedEnvelopeBindingNeverSeesRefusedBody(t *testing.T) {
 	reg, entry := decisionRegistry(t, func(w http.ResponseWriter, r *http.Request) {
-		http.Error(w, "down", http.StatusServiceUnavailable)
+		panic(http.ErrAbortHandler) // unreachable: the outage the new binding recovers
 	})
 	entry, _ = reg.Get(entry.Name)
 	entry.EnvelopeTopics = []string{appTopic}

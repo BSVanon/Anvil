@@ -72,6 +72,8 @@ func (r *Registry) probe(ctx context.Context, svc *service) {
 	r.mu.Unlock()
 	if message == "" {
 		r.envelopeReachable(svc) // a passing probe recovers the topics it filters
+	} else {
+		r.envelopeUnreachable(svc) // a failing probe is the outage evidence
 	}
 }
 

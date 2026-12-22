@@ -24,7 +24,7 @@ func TestPostDataReplacedBindingNeverSeesRefusedBody(t *testing.T) {
 	const marker = "signed private body refused by the first binding"
 	srv := testServer(t)
 	first := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.Error(w, "down", http.StatusServiceUnavailable)
+		panic(http.ErrAbortHandler) // unreachable: the outage the replacement recovers
 	}))
 	t.Cleanup(first.Close)
 	var leaked atomic.Bool
