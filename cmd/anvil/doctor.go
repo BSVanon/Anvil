@@ -32,8 +32,7 @@ func cmdDoctor(args []string) {
 		mustConfigureNetwork(cfg)
 		result := map[string]any{"warnings": cfg.Warnings}
 		apiURL := fmt.Sprintf("http://127.0.0.1%s", normalizePort(cfg.Node.APIListen))
-		response := fetchDoctorOperatorResponse(cfg, apiURL)
-		if rows := declaredAdvertRetentionDoctorResults(cfg, doctorOperatorResults(response), response != nil); len(rows) != 0 {
+		if rows := jsonDeclaredAdvertRetentionResults(cfg, apiURL); len(rows) != 0 {
 			result["advertisement_retention"] = rows
 		}
 		if rows := cliSidecarDiagnostics(cfg); len(rows) != 0 {
