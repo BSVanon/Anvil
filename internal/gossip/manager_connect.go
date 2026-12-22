@@ -10,6 +10,8 @@ import (
 
 	"github.com/bsv-blockchain/go-sdk/auth"
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
+
+	"github.com/BSVanon/Anvil/internal/logaddr"
 )
 
 type connectPeerOptions struct {
@@ -102,7 +104,32 @@ func (m *Manager) connectPeer(ctx context.Context, endpoint string, opts connect
 // handlePeerMessage gates the first general message for both directions. No
 // application message is processed until identity, duplicate, allowlist, and
 // bond decisions have completed for this exact socket.
-func (m *Manager) handlePeerMessage(ctx context.Context, mp *MeshPeer, transport *ServerWSTransport, senderPK *ec.PublicKey, payload []byte) error {
+func (m *Manager) handlePeerMessage(ctx context.Context, mp *MeshPeer, transport *ServerWSTransport, senderPK *ec.PublicKey, payload []byte) (err error) {
+	defer func() {
+		if recover() != nil {
+			// One peer's frame must never stop the process or other peers. The
+			// line is fixed text: no frame body, no panic value, and the peer
+			// only through the address redaction mode.
+			//
+			// Known limit: the locks are not touched here. A panic while a
+			// handler holds presenceMu or m.mu can still stall the node, so a
+			// crash becomes a stall, never a silent continue.
+			m.logger.With(logaddr.Args("endpoint", mp.Endpoint)...).Warn("mesh peer frame handler panicked; frame dropped and peer closed")
+			func() {
+				defer func() {
+					if recover() != nil {
+						m.logger.With(logaddr.Args("endpoint", mp.Endpoint)...).Warn("mesh peer detach after handler panic also panicked")
+					}
+				}()
+				m.removeMeshPeerWithReason(mp, "handler_panic")
+			}()
+			err = nil
+		}
+	}()
+	return m.handlePeerMessageFrame(ctx, mp, transport, senderPK, payload)
+}
+
+func (m *Manager) handlePeerMessageFrame(ctx context.Context, mp *MeshPeer, transport *ServerWSTransport, senderPK *ec.PublicKey, payload []byte) error {
 	identity := fmt.Sprintf("%x", senderPK.Compressed())
 	mp.admissionMu.Lock()
 	if mp.expectedIdentity != "" && identity != mp.expectedIdentity {

@@ -159,7 +159,9 @@ type ServerWSTransport struct {
 	mu         sync.Mutex
 	onDataFunc func(context.Context, *auth.AuthMessage) error
 	onFrame    func()
-	done       chan struct{} // closed when the connection is lost
+	// onDispatchPanic logs a recovered OnData panic (transport_panic.go).
+	onDispatchPanic func()
+	done            chan struct{} // closed when the connection is lost
 
 	authorized chan struct{} // closed by MarkAuthorized
 	authOnce   sync.Once
@@ -348,8 +350,8 @@ func (s *ServerWSTransport) StartReceive() {
 		s.mu.Lock()
 		fn := s.onDataFunc
 		s.mu.Unlock()
-		if fn != nil {
-			_ = fn(context.Background(), &msg)
+		if fn != nil && !s.dispatchAuthMessage(fn, &msg) {
+			return // the callback panicked: this connection is closed
 		}
 	}
 }

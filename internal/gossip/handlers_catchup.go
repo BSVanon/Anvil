@@ -32,6 +32,11 @@ func (m *Manager) onDataResponseAfterClassRate(senderPKHex string, senderPK *ec.
 	storeFault := false // this node's store refused an envelope: stop the page there
 	origin := m.originForPeer(senderPKHex)
 	for _, env := range resp.Envelopes {
+		if env == nil {
+			// A null entry is a malformed envelope: dropped like any envelope
+			// that fails validation, with no cursor movement.
+			continue
+		}
 		if m.isClassPeer(senderPKHex) {
 			rawEnvelope, marshalErr := env.Marshal()
 			if marshalErr == nil {

@@ -16,6 +16,7 @@ type transportQueueBudget struct {
 
 func (m *Manager) attachTransport(transport *ServerWSTransport) {
 	transport.attachQueueBudget(&m.transports.budget)
+	transport.setOnDispatchPanic(func() { m.logTransportDispatchPanic(transport) })
 }
 
 func (s *ServerWSTransport) attachQueueBudget(budget *transportQueueBudget) {
