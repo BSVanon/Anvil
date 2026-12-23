@@ -119,7 +119,9 @@ func livePeak(t *testing.T, budget uint64, send func(url string) int) (code int,
 // busy host the collector gets less CPU, so a sample can only read higher than
 // the request's own peak. The smallest of up to this many samples is the
 // measurement, as in the BRC-31 body measurement, so one starved collection
-// cannot fail a budget the request meets.
+// cannot fail a budget the request meets. The trade: a weight cut that keeps a
+// request under budget on at least one of three samples passes. Mutation
+// checks caught routeguard.BEEFExpansion cut from 12 to 6, but not to 8.
 const heapSamples = 3
 
 // heapPeakWithin measures send up to heapSamples times, with garbage collected

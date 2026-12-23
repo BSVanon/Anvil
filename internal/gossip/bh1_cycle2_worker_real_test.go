@@ -89,6 +89,9 @@ func TestBH1Cycle2PopulatedPacedWorkerReconnectAndCancel(t *testing.T) {
 	manager.mu.Unlock()
 	secondTarget := peerSendTarget{peer: secondPeer, identityPK: keys[1].PubKey(), identity: targetID}
 	// startHomeCatchUp returns only once the worker it replaces has exited.
+	// This bounds the replacement by the old worker's remaining pacing (about
+	// 5 s), looser than the original 500 ms; a worker that ignores cancel still
+	// fails below on sent >= 3000.
 	secondDone := manager.startHomeCatchUp(secondTarget)
 	select {
 	case <-firstDone:

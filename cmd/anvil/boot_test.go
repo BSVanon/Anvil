@@ -307,8 +307,10 @@ func freeLoopbackAddress(t *testing.T) string {
 // address is outside the range the kernel gives outgoing connections.
 func TestFreeLoopbackAddressAvoidsEphemeralRange(t *testing.T) {
 	low := ephemeralPortLow()
-	if low == 0 {
-		t.Skip("the host does not report its ephemeral port range")
+	if low <= 20000 {
+		// freeLoopbackAddress falls back to :0 when the host reports no range
+		// or a range that starts at or below its 20000 floor.
+		t.Skip("the host's ephemeral port range leaves no room below it")
 	}
 	for i := 0; i < 50; i++ {
 		_, port, err := net.SplitHostPort(freeLoopbackAddress(t))
