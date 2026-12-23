@@ -166,7 +166,7 @@ func TestRestoreWithExpiredContextTreatsCachedUnspentAsCheckError(t *testing.T) 
 	if !gate.AdmissionMatches(identity, outpoint) {
 		t.Fatal("unchecked restore was not kept and pinned")
 	}
-	key := cacheKey{identity: identity, typ: restoredAdmissionType, outpoint: outpoint}
+	key := cacheKey{identity: identity, typ: restoredAdmissionType, outpoint: canon(outpoint)}
 	gate.mu.Lock()
 	expires := gate.cache[key].expires
 	gate.mu.Unlock()

@@ -63,6 +63,10 @@ type cacheKey struct{ identity, typ, outpoint string }
 type admission struct {
 	outpoint string
 	expires  time.Time
+	// unchecked: the expiry stands only because a private-home pin kept the
+	// admission through a revocation check that could not be made (strict
+	// mode). The pin keeps its claim; AdmissionState does not count it.
+	unchecked bool
 }
 
 // Gate verifies certificates, caches admissions, and coordinates revocation.
@@ -79,6 +83,7 @@ type Gate struct {
 
 	mu          sync.Mutex
 	cache       map[cacheKey]admission
+	byIdentity  map[string]map[cacheKey]struct{} // cache keys by identity (Admitted)
 	order       *list.List
 	orderByKey  map[cacheKey]*list.Element
 	byOutpoint  map[string]map[cacheKey]struct{}
@@ -86,11 +91,32 @@ type Gate struct {
 	hooks       map[string]func(string)
 	verifySpend func(context.Context, string, string) (int, error)
 	verifyCert  func(context.Context, *certificates.Certificate) error
+	// outcomes holds each identity's last refusal (status.go), bounded.
+	outcomes     map[string]*list.Element
+	outcomeOrder *list.List
+	// checks holds each revocation outpoint's provider check (provider.go).
+	checks map[string]*providerCheck
+	// recorded is the revocation record (revocation.go): every revocation
+	// outpoint learned spent, whoever presented it, final for the life of
+	// the process, bounded by maxRevocations and evicted oldest-refreshed
+	// first.
+	recorded      map[string]*list.Element
+	recordedOrder *list.List
+	// evictions counts the records evicted at maxRevocations: a check that
+	// started at a lower count stores no admission (errCheckStale).
+	evictions uint64
+	// testRestoreStored, when set (tests only), runs in RestoreAdmission
+	// once the admission is stored and before it is pinned.
+	testRestoreStored func()
 
 	verified   atomic.Int64
 	refused    atomic.Int64
 	revoked    atomic.Int64
 	checkError atomic.Int64
+	// checkFailed and watchFailed hold the latest provider check's and
+	// spend-watch registration's outcome, for Readiness.
+	checkFailed atomic.Bool
+	watchFailed atomic.Bool
 }
 
 // New validates cfg and constructs a Gate. No network work happens here.
@@ -116,10 +142,14 @@ func New(cfg Config) (*Gate, error) {
 		wallet: cfg.Wallet, watch: cfg.Watcher, strict: cfg.RevocationCheck != "lazy",
 		recheck: cfg.Recheck, now: cfg.Now, certifiers: map[string]struct{}{},
 		types: map[string]struct{}{}, fields: cfg.RevealFields, unrev: cfg.AllowUnrevocable,
-		cache: map[cacheKey]admission{}, order: list.New(), orderByKey: map[cacheKey]*list.Element{},
+		cache: map[cacheKey]admission{}, byIdentity: map[string]map[cacheKey]struct{}{},
+		order: list.New(), orderByKey: map[cacheKey]*list.Element{},
 		byOutpoint: map[string]map[cacheKey]struct{}{}, pinned: map[string]string{},
 		hooks:      map[string]func(string){},
 		verifyCert: cfg.VerifySignature,
+		outcomes:   map[string]*list.Element{}, outcomeOrder: list.New(),
+		checks:   map[string]*providerCheck{},
+		recorded: map[string]*list.Element{}, recordedOrder: list.New(),
 	}
 	for _, raw := range cfg.Certifiers {
 		b, err := hex.DecodeString(strings.TrimSpace(raw))
@@ -253,33 +283,54 @@ func (g *Gate) verify(ctx context.Context, identity *ec.PublicKey, cert *certifi
 		if err := g.remember(cacheKey{identityHex, typ, ""}, "", g.now().Add(g.recheck)); err != nil {
 			return g.reject(err.Error())
 		}
+		g.clearOutcome(identityHex)
 		g.verified.Add(1)
 		return nil
 	}
-	outpoint := cert.RevocationOutpoint.String()
+	outpoint, ok := canonicalOutpoint(cert.RevocationOutpoint.String())
+	if !ok {
+		return g.reject("certificate revocation outpoint is invalid")
+	}
 	key := cacheKey{identityHex, typ, outpoint}
 	if g.freshAdmission(key, outpoint, g.now()) {
+		g.clearOutcome(identityHex)
 		g.verified.Add(1)
 		return nil
 	}
-	spent, _, err := g.watch.Check(ctx, outpoint)
-	expires := g.now().Add(g.recheck)
+	spent, since, err := g.check(ctx, outpoint)
+	expires, found := g.now().Add(g.recheck), admit{since: since}
 	if err != nil {
-		g.checkError.Add(1)
+		g.noteCheckError(err)
 		if g.strict {
+			g.noteOutcome(identityHex, AdmissionUnchecked, key, true)
 			return g.reject("revocation check failed")
 		}
+		// Lazy admission without a check: never over a recorded revocation.
 		expires = g.now().Add(min(g.recheck, lazyRetry))
 	} else if spent {
+		g.revokeFound(outpoint)
+		g.noteOutcome(identityHex, AdmissionRevoked, key, false)
 		return g.reject(ErrRevoked.Error())
 	}
-	if err := g.watch.Watch(outpoint, watchOwner); err != nil {
+	if err := g.watchOutpoint(outpoint); err != nil {
+		g.noteOutcome(identityHex, AdmissionUnchecked, key, true)
 		return fmt.Errorf("%w: %v", ErrWatchUnavailable, err)
 	}
-	if err := g.remember(key, outpoint, expires); err != nil {
+	if err := g.rememberSince(key, outpoint, expires, found); err != nil {
 		g.unwatchIfUnused(outpoint)
+		switch {
+		case errors.Is(err, ErrRevoked):
+			// Recorded revoked since this check started: it never admits.
+			g.noteOutcome(identityHex, AdmissionRevoked, key, false)
+			return g.reject(ErrRevoked.Error())
+		case errors.Is(err, errCheckStale):
+			g.noteOutcome(identityHex, AdmissionUnchecked, key, true)
+			return g.reject("revocation check failed")
+		}
+		g.noteOutcome(identityHex, AdmissionUnchecked, key, true)
 		return fmt.Errorf("%w: %v", ErrWatchUnavailable, err)
 	}
+	g.clearOutcome(identityHex)
 	g.verified.Add(1)
 	return nil
 }

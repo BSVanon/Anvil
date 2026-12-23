@@ -26,6 +26,8 @@ func (s *Server) openRead(next http.HandlerFunc) http.HandlerFunc {
 	gated := next
 	if s.paymentGate != nil {
 		gated = s.paymentGate.Middleware(gated)
+	} else if s.paymentCertificates != nil {
+		gated = s.paymentCertificates.wrap(gated) // a gated route stays gated unpriced
 	}
 	if s.tokenGate != nil {
 		gated = s.tokenGate.Middleware(gated)

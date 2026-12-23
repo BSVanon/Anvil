@@ -114,6 +114,14 @@ closed = false
 # Go SDK v1.7.8 clients can't complete a certificate-requesting handshake here.
 # [certgate.allow_unrevocable]
 # "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=" = false
+# [certgate.payments]
+# paths = []                        # default off; paid routes (endpoint_prices path keys) that need
+#                                   # a current admission before any payment step. Once set, the
+#                                   # node is certificate-only for BRC-31: every BRC-31 route needs
+#                                   # the certificate set at the handshake, and a client without it
+#                                   # gets 408 CERTIFICATE_TIMEOUT after api.brc31_certificate_wait
+#                                   # (default 10s). Plain HTTP routes, and x402 payment
+#                                   # without BRC-31, are unaffected.
 
 [gateway]
 enabled = false                    # default

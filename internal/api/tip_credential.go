@@ -87,49 +87,59 @@ func (s *Server) SetTipCredential(tc TipCredential, stats func() map[string]int6
 // The work before that fall-through is deliberately not timing-padded. A
 // caller can infer whether an input names a tracked tip from response time;
 // tracked tips are already announced publicly on the ordtip:v1 gossip topic.
+//
+// When [certgate.payments] lists /broadcast, the tip update is a free way in
+// like any other: it is offered only inside gated, after BRC-31 and the
+// certificate decision (authOrPayBinary), so it needs a current admission
+// (the operator stays exempt).
 func (s *Server) tipCredential(handler, gated http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		h := s.tracking.p.Load()
-		if h == nil || r.Method != http.MethodPost || scopedCallScope(r) != "" || carriesCredential(r) || !h.cred.Active() {
+		if s.paymentCertificates.gates(r) || !s.serveTipUpdate(w, r, handler) {
 			gated(w, r)
-			return
-		}
-		if !h.limiter.allowRequestN(r, 1) {
-			gated(w, r)
-			return
-		}
-		body, err := io.ReadAll(io.LimitReader(r.Body, maxBroadcastBody+1))
-		r.Body = replayBody{Reader: io.MultiReader(bytes.NewReader(body), r.Body), Closer: r.Body}
-		if err != nil || len(body) > maxBroadcastBody {
-			gated(w, r)
-			return
-		}
-		u, ok := s.verifyTipUpdate(r, h, body)
-		if !ok {
-			gated(w, r)
-			return
-		}
-		completed := false
-		defer func() {
-			if !completed {
-				u.complete(false)
-			}
-		}()
-		// The handler reads the BEEF verified, not the bytes received, so
-		// what it broadcasts is the transaction checked.
-		vr := r.Clone(r.Context())
-		vr.Body = io.NopCloser(bytes.NewReader(u.beef))
-		vr.ContentLength = int64(len(u.beef))
-		vr.Header.Set("Content-Type", "application/octet-stream")
-		w.Header().Set("Access-Control-Allow-Origin", "*")
-		rec := &broadcastRecorder{ResponseWriter: w}
-		handler(rec, vr)
-		recorded := u.complete(rec.succeeded(u.txid))
-		completed = true
-		if recorded {
-			h.used.Add(1)
 		}
 	}
+}
+
+// serveTipUpdate serves r as a tip update by handler and reports whether it
+// did. When it did not, r's body is as received.
+func (s *Server) serveTipUpdate(w http.ResponseWriter, r *http.Request, handler http.HandlerFunc) bool {
+	h := s.tracking.p.Load()
+	if h == nil || r.Method != http.MethodPost || scopedCallScope(r) != "" || carriesCredential(r) || !h.cred.Active() {
+		return false
+	}
+	if !h.limiter.allowRequestN(r, 1) {
+		return false
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, maxBroadcastBody+1))
+	r.Body = replayBody{Reader: io.MultiReader(bytes.NewReader(body), r.Body), Closer: r.Body}
+	if err != nil || len(body) > maxBroadcastBody {
+		return false
+	}
+	u, ok := s.verifyTipUpdate(r, h, body)
+	if !ok {
+		return false
+	}
+	completed := false
+	defer func() {
+		if !completed {
+			u.complete(false)
+		}
+	}()
+	// The handler reads the BEEF verified, not the bytes received, so
+	// what it broadcasts is the transaction checked.
+	vr := r.Clone(r.Context())
+	vr.Body = io.NopCloser(bytes.NewReader(u.beef))
+	vr.ContentLength = int64(len(u.beef))
+	vr.Header.Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+	rec := &broadcastRecorder{ResponseWriter: w}
+	handler(rec, vr)
+	recorded := u.complete(rec.succeeded(u.txid))
+	completed = true
+	if recorded {
+		h.used.Add(1)
+	}
+	return true
 }
 
 // tipUpdate is a verified tip update: its subject's txid, its BEEF and how

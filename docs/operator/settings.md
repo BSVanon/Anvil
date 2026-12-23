@@ -202,6 +202,18 @@ continue to public mesh destinations.
 
 If `anvil topic prune` is interrupted, run it again before adding the topic back.
 
+## v3.10.2 certificate-gated paid route keys
+
+| Key | Default | Applies | Notes |
+|-----|---------|---------|-------|
+| `certgate.payments.paths` | `[]` (off) | restart | Paid routes that require a current `[certgate]` admission before any payment step. Same path keys as `api.endpoint_prices`, checked against the paid-route catalog; needs `[certgate]` certifiers and types. Once non-empty, the node is certificate-only for BRC-31: the handshake asks every client for the certificate set, and a BRC-31 client without a matching certificate can't use any BRC-31 route on the node (it waits out `api.brc31_certificate_wait`, default `10s`, and gets `408 CERTIFICATE_TIMEOUT`). Plain HTTP routes and x402 payment without BRC-31 are unaffected. The config warnings and `anvil doctor` say so while it is set. See [certificate-gated paid routes](../API_REFERENCE.md#certificate-gated-paid-routes-v3102). |
+
+```bash
+sudo anvil config set 'certgate.payments.paths=["/tx/{txid}/beef","/broadcast"]'
+```
+
+The same assignment works as `--set` on install.
+
 ## v3.10.0 keys
 
 This release adds three TOML keys. Each applies on restart.

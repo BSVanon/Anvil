@@ -138,6 +138,7 @@ type Server struct {
 	scopeReportWait      time.Duration
 	messagingPolicy      MessagingPolicy // see MessagingPolicy's doc comment
 	certificateGate      CertificateAdmission
+	paymentCertificates  *paymentCertificatePolicy
 	tracking             trackingSlot     // POST /broadcast's tip credential; see SetTipCredential
 	spendWatch           spendWatchStatus // GET /status's spend_watch; see SetSpendWatchStatus
 	spentChecker         spentChecker
@@ -312,6 +313,7 @@ func NewServer(cfg ServerConfig) *Server {
 	if s.gossipMgr != nil {
 		s.gossipMgr.SetPresencePurgeHook(s.meshTopicCache.invalidate)
 	}
+	s.bindPaymentCertificates()
 	if s.nodeWallet != nil {
 		s.initPaidBRC31Auth()
 	}

@@ -9,6 +9,7 @@ import (
 func (s *Server) handleX402Discovery(w http.ResponseWriter, r *http.Request) {
 	gatedEndpoints := s.catalogEndpoints()
 	annotatePriceVariation(gatedEndpoints)
+	s.paymentCertificates.annotate(gatedEndpoints)
 	gatedEndpoints = append(gatedEndpoints, s.sidecarPaidEndpoints()...) // sidecar_catalog.go
 
 	models := []string{"node_merchant"}

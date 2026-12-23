@@ -47,13 +47,18 @@ func (c *stepClock) advance(d time.Duration) {
 // does: one script verifier over src, installed with the providers when
 // the Watcher is built, and a provider order with BananaBlocks first and
 // Bitails after it, so a claim that does not verify is passed over for
-// the next provider's answer.
-func newRealGate(t *testing.T, src TransactionSource, stub *claimStub, mode string, clock *stepClock) (*Gate, certFixture) {
+// the next provider's answer. tune, when given, adjusts the watcher's
+// config before it is built.
+func newRealGate(t *testing.T, src TransactionSource, stub *claimStub, mode string, clock *stepClock, tune ...func(*spendwatch.Config)) (*Gate, certFixture) {
 	t.Helper()
-	watch := spendwatch.New(spendwatch.Config{
+	watchCfg := spendwatch.Config{
 		RequestGap: time.Millisecond, Verifier: SpendVerifier(src),
 		Providers: stub.providers(t, txsource.BananaBlocks, txsource.Bitails),
-	})
+	}
+	for _, fn := range tune {
+		fn(&watchCfg)
+	}
+	watch := spendwatch.New(watchCfg)
 	f := newCertFixture(t)
 	cfg := Config{
 		Certifiers: []string{hex.EncodeToString(f.certifier.PubKey().Compressed())}, Types: []string{f.typ},
@@ -186,7 +191,7 @@ func TestWatcherRestoreKeepsTheAdmissionWhenTheCheckFails(t *testing.T) {
 			if !gate.AdmissionMatches(identity, outpoint) || !gate.Admitted(t.Context(), identity) {
 				t.Fatal("the admission was not restored, current and pinned")
 			}
-			key := cacheKey{identity: identity, typ: restoredAdmissionType, outpoint: outpoint}
+			key := cacheKey{identity: identity, typ: restoredAdmissionType, outpoint: canon(outpoint)}
 			gate.mu.Lock()
 			expires := gate.cache[key].expires
 			gate.mu.Unlock()

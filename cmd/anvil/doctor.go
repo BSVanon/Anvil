@@ -259,6 +259,7 @@ func cmdDoctor(args []string) {
 	// ── Payment channels ──
 	section("Channels")
 	issues += doctorChannelsChecks(cfg, apiAvailable)
+	issues += doctorCertificatePaymentChecks(cfg, apiAvailable)
 
 	// ── Gateway ──
 	section("Gateway")

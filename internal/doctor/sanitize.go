@@ -128,6 +128,9 @@ func sanitizeResult(input Result, secretVariants []secretVariant) (Result, bool)
 	if def.ID == NodePostID {
 		summary = NodePostSummary(code, fields)
 	}
+	if def.ID == CertGatePaymentsID {
+		summary = CertGatePaymentsSummary
+	}
 	if def.ID == "federation.advert_url" && input.Status == StatusWarn && input.Summary == AdvertRepairPauseSummary {
 		summary = AdvertRepairPauseSummary
 	}

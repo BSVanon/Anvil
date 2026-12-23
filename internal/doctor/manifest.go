@@ -95,6 +95,7 @@ var manifest = []Definition{
 	check("brc121", "brc121.offered", "payments are configured", "warn when the authenticated offer cannot be checked", boolField("enabled")),
 	check("bsv", "bsv.any_peer", "at least one BSV peer is configured", "fail when every configured peer is unresolved", intField("count")),
 	check("bsv", "bsv.peer", "a BSV peer is configured", "warn for an unresolved peer", endpointField("host")),
+	certGatePaymentsDefinition(),
 	check("channels", "channels.earnings_refused", "channels are enabled", "warn when the earnings wallet has refused a closed channel's node output", intField("count")),
 	check("channels", "channels.near_lock", "channels are enabled", "warn when a close is unconfirmed with fewer than 6 blocks to its refund lock", intField("count")),
 	check("channels", "channels.overdue", "channels are enabled", "warn when a channel past its close height has no close broadcast", intField("count")),

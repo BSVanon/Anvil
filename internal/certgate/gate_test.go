@@ -129,7 +129,7 @@ func TestVerifierRules(t *testing.T) {
 		if err := gate.Verify(t.Context(), f.subject.PubKey(), cert); err != nil {
 			t.Fatal(err)
 		}
-		if !watch.watched[f.outpoint.String()] {
+		if !watch.watched[canon(f.outpoint.String())] {
 			t.Fatal("reverification removed the revocation watch")
 		}
 		if !gate.Admitted(t.Context(), hex.EncodeToString(f.subject.PubKey().Compressed())) {

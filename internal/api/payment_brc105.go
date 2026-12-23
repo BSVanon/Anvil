@@ -264,15 +264,9 @@ func (pg *PaymentGate) serveBRC105(w http.ResponseWriter, r *http.Request, next 
 	txid := *parsed.Subject
 	paid := parsed.Tx.Outputs[0].Satoshis
 	price := pg.requestPrice(r)
-	var name string
-	var record brc105RecoveryRecord
-	var retry bool
-	if pg.brc105.prefixes.holdsTransaction(payment.DerivationPrefix, txid.String()) {
-		name, record, retry = pg.brc105.recovery.lookup(txid.String())
-		retry = retry && record.matchesRequest(r) && !record.expired(pg.brc105.recovery.now())
-		if retry && record.Request == "" {
-			retry = pg.brc105.prefixes.challengeLive(payment.DerivationPrefix)
-		}
+	name, record, retry := pg.brc105StoredAttempt(r, payment.DerivationPrefix, txid.String())
+	if retry && record.Request == "" {
+		retry = pg.brc105.prefixes.challengeLive(payment.DerivationPrefix)
 	}
 	if retry && record.Price > 0 {
 		price = record.Price

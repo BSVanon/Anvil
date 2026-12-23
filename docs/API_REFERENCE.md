@@ -48,6 +48,161 @@ has a positive price and a payment gate, and uses open access or listed
 access with at least one allowed identity. Priced storage listings follow
 the same access rule.
 
+## Certificate-gated paid routes (v3.10.2)
+
+An operator can require a current [certgate](#messaging-endpoints-brc-33)
+admission on the node's own paid routes. The key is off by default:
+
+```toml
+[certgate]
+certifiers = ["<compressed certifier key>"]
+types = ["<Base64 certificate type ID>"]
+
+[certgate.payments]
+paths = ["/tx/{txid}/beef", "/broadcast"]
+```
+
+`paths` uses the same path keys as `[api] endpoint_prices`: a path from the
+paid-route catalog that `/.well-known/x402` lists (a templated path such as
+`/tx/{txid}/beef` gates every request it matches), or a concrete path one of
+the catalog's templated paths matches. Free catalog routes are not paid routes.
+The node refuses to load a path outside the catalog, a repeated path, or a
+non-empty list without `[certgate]` certifiers and types, with a fixed message
+that names the path.
+
+**Setting `paths` makes the node certificate-only for BRC-31.** Once any path
+is gated, the node's one shared BRC-31 handshake asks **every** BRC-31 client
+of the node for the `[certgate]` certificate set, as it already does when
+certgate guards messaging senders, gateway registration, or private homes.
+The BRC-31 session stays unauthenticated until a matching certificate
+arrives, so every BRC-31 route on the node requires the certificate set at
+the handshake, not only the gated paid routes:
+
+- A canonical client (`AuthFetch`) whose wallet holds a matching certificate
+  answers automatically and is served on every route. Its wallet may ask its
+  user to reveal the requested fields even when the client only uses ungated
+  routes.
+- A BRC-31 client without a matching certificate can't use any BRC-31 route
+  on that node, whether it never answers the certificate request or answers
+  it with no certificates. Each request waits out the certificate wait,
+  `api.brc31_certificate_wait` (default `10s`), and gets
+  `408 CERTIFICATE_TIMEOUT`.
+- Plain HTTP routes, which use no BRC-31, are unaffected, and so is x402
+  payment without BRC-31.
+
+`anvil doctor`, the boot log and the operator configuration warnings carry
+one fixed line saying so whenever `paths` is set.
+
+A request on a gated path is handled in this order:
+
+1. BRC-31 authentication. A caller without a BRC-31 identity gets
+   `401 ERR_BRC31_REQUIRED`, the refusal every other BRC-31-required route
+   gives, whatever payment headers it sends. On a gated `/broadcast` that
+   holds at any price, `0` included, whether or not an operator token is
+   configured.
+2. Certificate admission, before any payment step and before any free way
+   into the handler. A node operator, by the operator token or by an operator
+   BRC-31 identity (`[admin]` operator keys), skips this step on every gated
+   route, as on storage; so does an operator-granted side-car scoped call.
+   On a gated `/broadcast` the free tip update of a tracked origin is offered
+   only after this step, so it needs a current admission like a paid
+   broadcast.
+3. The payment challenge and settlement.
+4. The handler.
+
+Three existing rules keep their place around that order:
+
+- **Stored results replay first.** On the routes that replay the original
+  result for an identical settled payment (storage `/upload` and `/renew`,
+  any payment method), that stored result is returned before the
+  certificate step. Nothing is served or settled again: it is the answer the
+  payment already bought.
+- **A started attempt may finish.** A storage payment the node recorded while
+  its payer was admitted, whose attempt did not complete (for example its
+  insertion was interrupted), may complete after a revocation: that
+  completion is the one attempt the payment bought. It applies only to a
+  priced request that the payment step itself would take as that attempt's
+  retry: the same request binding, a recovery record that has not expired,
+  the same authenticated payer, and the payment's prefix held as used by the
+  same transaction. Any other retry, a legacy record with no request binding,
+  or a request the node now quotes at `0` gets the certificate refusal.
+- **Existing gates keep their order.** The messaging sender policy
+  (`[messaging] require_sender_certificate`, `403 ERR_RELAY_NOT_ADMITTED` on
+  `/relay/q`) and the app-token gate of a token-model topic on `GET`/`HEAD`
+  `/data` and `/data/subscribe` answer before the paid-route decision, as
+  they did before. Both refuse before any payment step.
+
+The gate matches a request on the same raw (escaped) path the node's router
+uses, so every request a gated pattern serves is gated. Storage and the owner
+relay make the admission decision once per request.
+
+A refused request is never sent a `402` and never settles a payment. The
+refusals are:
+
+| Status | Code | Meaning |
+|--------|------|---------|
+| 403 | `ERR_CERTIFICATE_REQUIRED` | The identity has no current admission. The body carries `requestedCertificates`: the BRC-103 requested set (`certifiers`, `types` -> fields). |
+| 403 | `ERR_CERTIFICATE_REVOKED` | The identity's certificate was refused or removed because its revocation outpoint was spent. |
+| 503 | `ERR_CERTIFICATE_CHECK_UNAVAILABLE` | The revocation check could not be made (strict mode). `Retry-After: 30`: after a failed check, or one whose caller gave up before the provider answered, the node asks the revocation provider about that certificate at most once per 30 seconds, with at most one check in flight, whichever path asks (a fresh presentation at the handshake, a paid request, or a recheck of a cached admission; a private-home claim restored at boot shares a check in flight but is not deferred), and answers every request in between with this refusal (it fails closed). |
+
+A certificate the gate refuses during the handshake fails that handshake for
+a canonical client, as on a messaging-guarded node; the codes above answer a
+request on a session that is authenticated without a current admission, such
+as one whose certificate was revoked mid-session. A revocation refuses the
+next request. A request that had already settled is served, because a payment
+buys one attempt. On storage `/upload` and `/renew`, which replay the original
+result for an identical settled payment, the replay comes before the
+certificate step: a payer who paid while admitted and retries the identical
+payment after a revocation gets the original result, or the recorded attempt
+its payment bought. A new, unpaid request gets `403 ERR_CERTIFICATE_REVOKED`.
+
+A recorded refusal stands for 15 minutes and is then derived again: an
+unchecked certificate is dropped, so the node asks for it again
+(`ERR_CERTIFICATE_REQUIRED`), and a revoked one stays revoked while its
+revocation outpoint is in the revocation record below. A revocation never
+turns back into an admission.
+
+Revocation is recorded per revocation outpoint, for every identity (BRC-52: a
+spent `revocationOutpoint` means revoked). A spend the spend watcher reports,
+once verified by executing the spend against the output, refuses the next
+request at once, without waiting for the one-hour recheck: every admission,
+private-home claim pin and gateway registration on that outpoint is removed,
+whichever identity holds it. The same holds for a spend found by a fresh
+presentation, a recheck or a boot-time restore. The recorded revocation comes
+before any cached admission. A revocation is final while the node runs: a
+revoked outpoint is refused from the record (`403 ERR_CERTIFICATE_REVOKED`)
+with no revocation provider check, on every path, and no later answer clears
+it, neither the provider's nor a cached one. A revocation that a reorg undoes
+takes effect after the next restart. The record holds 10,000 outpoints. Past
+that, the one recorded longest ago is dropped, and a check that started
+before the drop admits nothing.
+
+A private-home claim keeps its pinned admission
+through a revocation check that can't be made, but the pin does not make a
+paid request current: in `strict` mode that request gets
+`503 ERR_CERTIFICATE_CHECK_UNAVAILABLE` until the check can be made. Canonical clients present certificates only at the
+handshake, so a client refused mid-session (`ERR_CERTIFICATE_REQUIRED` or
+`ERR_CERTIFICATE_REVOKED`) that holds a current certificate opens a new
+BRC-31 session to present it.
+
+Gating applies to the path, whoever is paid on it. Gating `/data`, for
+example, gates every payer of `/data`, including the readers of other apps'
+topics that pay those apps.
+
+`/.well-known/x402` marks each gated catalog entry with
+`"certificate_required": true`; the field is absent otherwise. A concrete
+gated path is not a catalog entry and is not marked. Revealed field values
+stay in certgate's bounded admission cache: they are never logged and never
+appear in a public answer. The operator doctor row `certgate.payments` always
+carries the fixed detail that the node is certificate-only for BRC-31, the
+gated path count, the admission counters, and `ready`. `ready` is false, and
+the row fails, when the gate can't admit anyone (no gate or no node wallet),
+when the spend watcher can't revoke (`spend_watcher` false: no spend verifier,
+or the latest watch registration failed), or when `revocation_check` is
+`strict` and the latest revocation check found no provider answering
+(`revocation_provider` false). `anvil doctor` also lists the gated paths from
+the local configuration.
+
 ## Messaging Endpoints (BRC-33)
 
 Point-to-point messaging between compressed secp256k1 identities. BRC-31
@@ -63,7 +218,10 @@ gates message sends, `[gateway] allow_registration` mounts the gateway
 registration routes described below, and private-home writes use the same gate.
 Enabling any of those uses makes the node ask
 every BRC-31 client for a certificate during the one shared handshake for this
-host. The request applies to `/sendMessage`, `/listMessages`,
+host. A non-empty
+[`[certgate.payments] paths`](#certificate-gated-paid-routes-v3102) does the
+same, and then every BRC-31 route on the node requires the certificate set.
+The request applies to `/sendMessage`, `/listMessages`,
 `/acknowledgeMessage`, `/messages/session`, `/messages/home`, and the two registration endpoints.
 A client that does not present an accepted certificate is not BRC-31
 authenticated on that node, so it cannot use any of those routes as an identity
@@ -82,8 +240,12 @@ with a node that has either switch on.
 certificate type IDs, per-type revealed fields, whether an unrevocable type is
 allowed, and the revocation policy. The default policy is `strict` with a
 one-hour recheck. Revocable certificates are watched by their revocation
-outpoint; spending it removes the admission and any gateway registrations owned
-by that identity. An admission backing a live private-home claim is pinned until
+outpoint; a verified spend of it refuses the next request and removes every
+admission on that outpoint and any gateway registrations owned by those
+identities, without waiting for the recheck. That revocation is final while
+the node runs: the outpoint is refused from a record of 10,000 outpoints with
+no provider check, and a revocation a reorg undoes takes effect after a
+restart. An admission backing a live private-home claim is pinned until
 that claim is released, revoked, expired, or rebound. If private homes and
 certgate are both enabled, `private_home_max_members` cannot exceed the 10,000
 outpoint spend-watch cap.
@@ -1797,6 +1959,7 @@ unchanged.
 | `brc121.offered` | payments are configured | `enabled:boolean` | warn when the authenticated offer cannot be checked |
 | `bsv.any_peer` | at least one BSV peer is configured | `count:integer` | fail when every configured peer is unresolved |
 | `bsv.peer` | a BSV peer is configured | `host:endpoint` | warn for an unresolved peer |
+| `certgate.payments` | [certgate.payments] paths is set | `paths:integer`, `ready:boolean`, `spend_watcher:boolean`, `revocation_provider:boolean`, `verified:integer`, `refused:integer`, `revoked:integer`, `check_errors:integer` | always carries the fixed detail that the node is certificate-only for BRC-31: with `paths` set, every BRC-31 route on the node, gated or not, requires the certificate set at the handshake; fail when the gated paid routes have no certificate gate or no BRC-31 authentication, or revocation_check needs a spend watcher or revocation provider that is unavailable; ok otherwise, with the admission counters |
 | `channels.earnings_refused` | channels are enabled | `count:integer` | warn when the earnings wallet has refused a closed channel's node output |
 | `channels.near_lock` | channels are enabled | `count:integer` | warn when a close is unconfirmed with fewer than 6 blocks to its refund lock |
 | `channels.overdue` | channels are enabled | `count:integer` | warn when a channel past its close height has no close broadcast |

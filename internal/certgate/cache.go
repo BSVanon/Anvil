@@ -17,54 +17,7 @@ func (g *Gate) freshAdmission(key cacheKey, outpoint string, now time.Time) bool
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	adm, ok := g.cache[key]
-	return ok && adm.outpoint == outpoint && now.Before(adm.expires)
-}
-
-// Admitted reports whether identity has any current verified certificate.
-// Expired entries are rechecked before they are used again.
-func (g *Gate) Admitted(ctx context.Context, identity string) bool {
-	g.mu.Lock()
-	var due []struct {
-		key cacheKey
-		adm admission
-	}
-	now := g.now()
-	for key, adm := range g.cache {
-		if key.identity != identity {
-			continue
-		}
-		if now.Before(adm.expires) || adm.outpoint == "" {
-			g.mu.Unlock()
-			return true
-		}
-		due = append(due, struct {
-			key cacheKey
-			adm admission
-		}{key, adm})
-	}
-	g.mu.Unlock()
-	for _, item := range due {
-		spent, _, err := g.watch.Check(ctx, item.adm.outpoint)
-		if err != nil {
-			g.checkError.Add(1)
-			if g.strict {
-				if g.reschedulePinned(item.key, item.adm, now.Add(lazyRetry)) {
-					return true
-				}
-				g.forget(item.key)
-				continue
-			}
-			_ = g.remember(item.key, item.adm.outpoint, now.Add(min(g.recheck, lazyRetry)))
-			return true
-		}
-		if spent {
-			g.revokeOutpoint(item.adm.outpoint)
-			continue
-		}
-		_ = g.remember(item.key, item.adm.outpoint, now.Add(g.recheck))
-		return true
-	}
-	return false
+	return ok && adm.outpoint == outpoint && now.Before(adm.expires) && !g.revokedLocked(outpoint)
 }
 
 // AdmissionOutpoint returns one current admission's revocation outpoint. An
@@ -80,7 +33,8 @@ func (g *Gate) AdmissionOutpoint(ctx context.Context, identity string) (string, 
 	for element := g.order.Back(); element != nil; element = element.Prev() {
 		key := element.Value.(cacheKey)
 		admission := g.cache[key]
-		if key.identity == identity && (admission.outpoint == "" || g.now().Before(admission.expires)) {
+		if key.identity == identity && !g.revokedLocked(admission.outpoint) &&
+			(admission.outpoint == "" || g.now().Before(admission.expires)) {
 			return admission.outpoint, true
 		}
 	}
@@ -92,10 +46,14 @@ func (g *Gate) AdmissionOutpoint(ctx context.Context, identity string) (string, 
 // in between, the caller must undo the write.
 func (g *Gate) AdmissionMatches(identity, outpoint string) bool {
 	identity = strings.ToLower(identity)
+	outpoint, ok := canonicalOutpoint(outpoint)
+	if !ok {
+		return false
+	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	pinnedOutpoint, pinned := g.pinned[identity]
-	if !pinned || pinnedOutpoint != outpoint {
+	if !pinned || pinnedOutpoint != outpoint || g.revokedLocked(outpoint) {
 		return false
 	}
 	for key, admission := range g.cache {
@@ -109,12 +67,17 @@ func (g *Gate) AdmissionMatches(identity, outpoint string) bool {
 // RestoreAdmission rebuilds the revocation check/watch for a persisted claim.
 // It does not trust the stored binding as proof: a revocable outpoint is
 // checked, and a verified spend of it gives ErrRevoked, the one result that
-// means the claim must be revoked. When the check itself cannot be made
+// means the claim must be revoked: that spend is recorded, and every
+// admission and pin on the outpoint, for every identity, is removed. A
+// recorded revocation refuses the restore the same way, from the record,
+// with no provider call. When the check itself cannot be made
 // (every provider failing, or ctx ending), the admission is restored all
 // the same, in either revocation mode, watched, pinned and due for another
 // check within lazyRetry, and the result wraps ErrRestoredUnchecked: an
-// outage at restore time must never revoke a valid member. Any other error
-// means the admission could not be rebuilt at all.
+// outage at restore time must never revoke a valid member. In strict mode
+// it is stored unchecked in the same step, so AdmissionState never counts
+// it. Any other error means the admission could not be rebuilt at all. The
+// outpoint may be spelt "txid.vout" or "txid_vout".
 func (g *Gate) RestoreAdmission(ctx context.Context, identity, outpoint string) error {
 	identity = strings.ToLower(identity)
 	raw, err := hex.DecodeString(identity)
@@ -122,6 +85,10 @@ func (g *Gate) RestoreAdmission(ctx context.Context, identity, outpoint string) 
 		return ErrRefused
 	}
 	if _, err := ec.ParsePubKey(raw); err != nil {
+		return ErrRefused
+	}
+	outpoint, ok := canonicalOutpoint(outpoint)
+	if !ok {
 		return ErrRefused
 	}
 	key := cacheKey{identity: identity, typ: restoredAdmissionType, outpoint: outpoint}
@@ -132,20 +99,24 @@ func (g *Gate) RestoreAdmission(ctx context.Context, identity, outpoint string) 
 		_, err := g.PinAdmission(identity, "")
 		return err
 	}
-	spent, _, checkErr := g.watch.Check(ctx, outpoint)
-	expires := g.now().Add(g.recheck)
+	spent, since, checkErr := g.checkAtRestore(ctx, outpoint)
+	expires, found := g.now().Add(g.recheck), admit{since: since}
 	if checkErr != nil {
-		g.checkError.Add(1)
-		expires = g.now().Add(min(g.recheck, lazyRetry))
+		g.noteCheckError(checkErr)
+		expires, found.unchecked = g.now().Add(min(g.recheck, lazyRetry)), g.strict
 	} else if spent {
+		g.revokeFound(outpoint)
 		return ErrRevoked
 	}
-	if err := g.watch.Watch(outpoint, watchOwner); err != nil {
+	if err := g.watchOutpoint(outpoint); err != nil {
 		return err
 	}
-	if err := g.remember(key, outpoint, expires); err != nil {
+	if err := g.rememberSince(key, outpoint, expires, found); err != nil {
 		g.unwatchIfUnused(outpoint)
 		return err
+	}
+	if g.testRestoreStored != nil {
+		g.testRestoreStored()
 	}
 	if _, err := g.PinAdmission(identity, outpoint); err != nil {
 		g.forget(key)
@@ -157,9 +128,23 @@ func (g *Gate) RestoreAdmission(ctx context.Context, identity, outpoint string) 
 	return nil
 }
 
+// remember caches key's admission until expires, backed by no check: never
+// over a recorded revocation of outpoint.
 func (g *Gate) remember(key cacheKey, outpoint string, expires time.Time) error {
+	return g.rememberSince(key, outpoint, expires, admit{since: sinceNow})
+}
+
+// rememberSince caches key's admission until expires, as found establishes,
+// in one step under the lock. The revocation record is consulted first
+// (admitAllowedLocked): a recorded revocation of outpoint refuses
+// (ErrRevoked), whatever found's check answered, and a check that started
+// before a record was evicted stores nothing (errCheckStale).
+func (g *Gate) rememberSince(key cacheKey, outpoint string, expires time.Time, found admit) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if err := g.admitAllowedLocked(outpoint, found); err != nil {
+		return err
+	}
 	if old, ok := g.cache[key]; ok {
 		if old.outpoint != outpoint {
 			g.removeOutpointKey(old.outpoint, key)
@@ -183,8 +168,12 @@ func (g *Gate) remember(key cacheKey, outpoint string, expires time.Time) error 
 		}
 		element := g.order.PushBack(key)
 		g.orderByKey[key] = element
+		if g.byIdentity[key.identity] == nil {
+			g.byIdentity[key.identity] = map[cacheKey]struct{}{}
+		}
+		g.byIdentity[key.identity][key] = struct{}{}
 	}
-	g.cache[key] = admission{outpoint: outpoint, expires: expires}
+	g.cache[key] = admission{outpoint: outpoint, expires: expires, unchecked: found.unchecked}
 	if outpoint != "" {
 		if g.byOutpoint[outpoint] == nil {
 			g.byOutpoint[outpoint] = map[cacheKey]struct{}{}
@@ -208,19 +197,27 @@ func (g *Gate) forget(key cacheKey) {
 	g.removeAdmissionLocked(key)
 }
 
+// reschedulePinned holds a pinned admission through a revocation check that
+// could not be made: unchecked, due again at expires. It reports whether the
+// pin still holds it, read under the lock, so callers that shared one
+// failed check agree. Only the caller whose snapshot is still current moves
+// its expiry; a later write (another caller's reschedule or a check that
+// succeeded) stands.
 func (g *Gate) reschedulePinned(key cacheKey, expected admission, expires time.Time) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	adm, ok := g.cache[key]
-	if !ok || adm != expected {
+	if !ok || adm.outpoint != expected.outpoint || g.revokedLocked(adm.outpoint) {
 		return false
 	}
 	pinnedOutpoint, pinned := g.pinned[key.identity]
 	if !pinned || pinnedOutpoint != adm.outpoint {
 		return false
 	}
-	adm.expires = expires
-	g.cache[key] = adm
+	if adm == expected {
+		adm.expires, adm.unchecked = expires, true
+		g.cache[key] = adm
+	}
 	return true
 }
 
@@ -230,6 +227,11 @@ func (g *Gate) removeAdmissionLocked(key cacheKey) {
 		return
 	}
 	delete(g.cache, key)
+	if keys := g.byIdentity[key.identity]; keys != nil {
+		if delete(keys, key); len(keys) == 0 {
+			delete(g.byIdentity, key.identity)
+		}
+	}
 	if element := g.orderByKey[key]; element != nil {
 		g.order.Remove(element)
 		delete(g.orderByKey, key)
@@ -250,11 +252,12 @@ func (g *Gate) removeOutpointKey(outpoint string, key cacheKey) {
 // that uses it is removed. The returned value is the previous pinned outpoint.
 func (g *Gate) PinAdmission(identity, outpoint string) (string, error) {
 	identity = strings.ToLower(identity)
+	outpoint, ok := canonicalOutpoint(outpoint)
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	found := false
 	for key, admission := range g.cache {
-		if key.identity == identity && admission.outpoint == outpoint {
+		if ok && key.identity == identity && admission.outpoint == outpoint && !g.revokedLocked(outpoint) {
 			found = true
 			break
 		}
@@ -263,7 +266,7 @@ func (g *Gate) PinAdmission(identity, outpoint string) (string, error) {
 		return "", fmt.Errorf("%w: admission is no longer current", ErrWatchUnavailable)
 	}
 	if outpoint != "" {
-		if err := g.watch.Watch(outpoint, watchOwner); err != nil {
+		if err := g.watchOutpoint(outpoint); err != nil {
 			return "", fmt.Errorf("%w: %v", ErrWatchUnavailable, err)
 		}
 	}
@@ -309,53 +312,6 @@ func (g *Gate) SetSpendVerifier(fn func(context.Context, string, string) (int, e
 	g.mu.Lock()
 	g.verifySpend = fn
 	g.mu.Unlock()
-}
-
-func (g *Gate) onCandidateSpend(outpoint, spendingTxid string) {
-	g.mu.Lock()
-	verify := g.verifySpend
-	g.mu.Unlock()
-	if verify == nil {
-		return
-	}
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		defer cancel()
-		if _, err := verify(ctx, outpoint, spendingTxid); err == nil {
-			g.revokeOutpoint(outpoint)
-		}
-	}()
-}
-
-func (g *Gate) revokeOutpoint(outpoint string) {
-	g.mu.Lock()
-	keys := g.byOutpoint[outpoint]
-	identities := map[string]struct{}{}
-	for key := range keys {
-		identities[key.identity] = struct{}{}
-	}
-	for key := range keys {
-		g.removeAdmissionLocked(key)
-	}
-	for identity, pinnedOutpoint := range g.pinned {
-		if pinnedOutpoint == outpoint {
-			delete(g.pinned, identity)
-		}
-	}
-	hooks := g.hooksLocked()
-	if len(identities) > 0 {
-		_ = g.watch.Watch(outpoint, watchOwner)
-	}
-	g.mu.Unlock()
-	for identity := range identities {
-		for _, hook := range hooks {
-			hook(identity)
-		}
-	}
-	g.unwatchIfUnused(outpoint)
-	for range identities {
-		g.revoked.Add(1)
-	}
 }
 
 func (g *Gate) hooksLocked() []func(string) {

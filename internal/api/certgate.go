@@ -17,14 +17,24 @@ type CertificateAdmission struct {
 	Gate          *certgate.Gate
 	RequireSender bool
 	Registration  http.Handler
+	// PaymentPaths is [certgate.payments] paths: paid routes that need a
+	// current admission before any payment step (certgate_payments.go).
+	// Non-empty, it makes the handshake request the certificate set, so
+	// every BRC-31 route on the node needs it (certificateAuthOptions).
+	PaymentPaths []string
 }
 
+// certificateAuthOptions requests the [certgate] set in the BRC-31 handshake
+// for any use that needs it. The request is node-wide: a session stays
+// unauthenticated until a matching certificate arrives (go-sdk), so with
+// any of these uses on, every BRC-31 route requires the set, and a client
+// without it gets 408 CERTIFICATE_TIMEOUT after the certificate wait.
 func (s *Server) certificateAuthOptions() []func(*middleware.AuthMiddlewareConfig) {
 	opts := []func(*middleware.AuthMiddlewareConfig){
 		middleware.WithAuthAllowUnauthenticated(),
 		middleware.WithAuthCertificateWaitTimeout(s.brc31WaitTimeout),
 	}
-	if s.certificateGate.Gate == nil || (!s.certificateGate.RequireSender && s.certificateGate.Registration == nil && s.messagingPolicy.PrivateHomes == nil) {
+	if s.certificateGate.Gate == nil || (!s.certificateGate.RequireSender && s.certificateGate.Registration == nil && s.messagingPolicy.PrivateHomes == nil && len(s.certificateGate.PaymentPaths) == 0) {
 		return opts
 	}
 	opts = append(opts,

@@ -180,6 +180,7 @@ func (s *Server) adminDoctorLocalResults(ctx context.Context) []doctor.Result {
 	results = append(results, s.adminDoctorChannelResults(ctx)...)
 	results = append(results, s.adminDoctorWalletResults(ctx)...)
 	results = append(results, s.adminDoctorPaymentResults()...)
+	results = append(results, s.adminDoctorCertificatePaymentResults()...)
 	results = append(results, s.adminDoctorDeclaredReindexResults()...)
 	results = append(results, s.adminDoctorDeclaredQuotaResults()...)
 	overlayHealth := health.Default.Snapshot()

@@ -16,7 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func gatewayDiscoveryFixture(t *testing.T, relayAllow, storageAllow string) *Server {
+func gatewayDiscoveryFixture(t *testing.T, relayAllow, storageAllow string, admission ...CertificateAdmission) *Server {
 	t.Helper()
 	cfg, err := config.Parse([]byte(`
 [node]
@@ -39,8 +39,13 @@ payment_satoshis = 0
 		floor := int(storage.AdvertFeeFloor(publicURL))
 		prices["/upload"], prices["/renew"] = floor, floor
 	}
+	var certificates CertificateAdmission
+	if len(admission) > 0 {
+		certificates = admission[0]
+	}
 	srv := NewServer(withEarnings(t, ServerConfig{
-		AuthToken: "token", NodeName: "gateway doctor fixture", PublicURL: publicURL, DataDir: t.TempDir(),
+		CertificateGate: certificates,
+		AuthToken:       "token", NodeName: "gateway doctor fixture", PublicURL: publicURL, DataDir: t.TempDir(),
 		PaymentSatoshis: cfg.API.PaymentSatoshis, PayeeScriptHex: testPayeeScript(t), EndpointPrices: prices,
 		Admin: AdminConfig{Doctor: doctor.Inputs{
 			Configured: true, ConfigLoaded: true, GatewayEnabled: true, MeshClosed: true, APIIPs: cfg.Gateway.APIIPs,

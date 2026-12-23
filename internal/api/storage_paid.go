@@ -79,6 +79,14 @@ func (s *Server) chargeStorage(w http.ResponseWriter, r *http.Request, price int
 // chargeAdmittedStorage settles the price using the caller's admission
 // decision. An empty owner means the operator is served free.
 func (s *Server) chargeAdmittedStorage(w http.ResponseWriter, r *http.Request, owner string, price int64, serve func(http.ResponseWriter, *http.Request, int64)) {
+	if owner != "" {
+		// [certgate.payments]: decided once here, at this price; the payment
+		// step below sees the decision on r and does not decide again.
+		var admitted bool
+		if r, admitted = s.paymentCertificates.admitStorage(w, r, price); !admitted {
+			return
+		}
+	}
 	if owner == "" || price == 0 {
 		serve(w, r, 0)
 		return

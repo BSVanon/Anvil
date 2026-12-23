@@ -204,7 +204,7 @@ func TestPinnedAdmissionSurvivesCachePressureUntilSpendRevokesIt(t *testing.T) {
 		}
 	}
 	w.mu.Lock()
-	watched := w.watched[f.outpoint.String()]
+	watched := w.watched[canon(f.outpoint.String())]
 	w.mu.Unlock()
 	if !gate.AdmissionMatches(identity, f.outpoint.String()) || !watched {
 		t.Fatal("cache pressure removed a pinned admission or its watch")
@@ -215,7 +215,7 @@ func TestPinnedAdmissionSurvivesCachePressureUntilSpendRevokesIt(t *testing.T) {
 			t.Errorf("revoked identity = %q", got)
 		}
 		w.mu.Lock()
-		watched := w.watched[f.outpoint.String()]
+		watched := w.watched[canon(f.outpoint.String())]
 		w.mu.Unlock()
 		if !watched {
 			t.Error("watch was removed before the claim revocation hook")
@@ -311,13 +311,13 @@ func TestPinnedAdmissionRetriesStrictCheckErrorUntilConfirmedSpend(t *testing.T)
 		t.Fatal("strict check error removed a pinned admission")
 	}
 	gate.mu.Lock()
-	adm, admitted := gate.cache[cacheKey{identity: identity, typ: f.typ, outpoint: f.outpoint.String()}]
+	adm, admitted := gate.cache[cacheKey{identity: identity, typ: f.typ, outpoint: canon(f.outpoint.String())}]
 	gate.mu.Unlock()
 	if !admitted || !adm.expires.Equal(now.Add(lazyRetry)) {
 		t.Fatal("strict check error did not schedule a pinned admission retry")
 	}
 	w.mu.Lock()
-	watched := w.watched[f.outpoint.String()]
+	watched := w.watched[canon(f.outpoint.String())]
 	w.mu.Unlock()
 	if hookCalls != 0 || !claimActive || !gate.AdmissionMatches(identity, f.outpoint.String()) || !watched {
 		t.Fatal("strict check error revoked a private-home admission")
@@ -335,7 +335,7 @@ func TestPinnedAdmissionRetriesStrictCheckErrorUntilConfirmedSpend(t *testing.T)
 		t.Fatal("confirmed spend left a pinned admission admitted")
 	}
 	w.mu.Lock()
-	watched = w.watched[f.outpoint.String()]
+	watched = w.watched[canon(f.outpoint.String())]
 	w.mu.Unlock()
 	if hookCalls != 1 || claimActive || watched || gate.AdmissionMatches(identity, f.outpoint.String()) {
 		t.Fatal("confirmed spend did not remove the claim, admission, and watch")
@@ -360,7 +360,7 @@ func TestStrictCheckErrorForgetsUnpinnedAdmission(t *testing.T) {
 		t.Fatal("strict check error retained an unpinned admission")
 	}
 	w.mu.Lock()
-	watched := w.watched[f.outpoint.String()]
+	watched := w.watched[canon(f.outpoint.String())]
 	w.mu.Unlock()
 	if watched {
 		t.Fatal("strict check error retained an unpinned watch")

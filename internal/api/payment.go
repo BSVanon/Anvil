@@ -61,6 +61,7 @@ type PaymentGate struct {
 
 	priceSats        int
 	payeeScriptHex   string
+	certificates     *paymentCertificatePolicy
 	arcClient        *txrelay.ARCClient // for mempool acceptance verification
 	resolver         *TopicMonetizationResolver
 	clientKey        func(*http.Request) string // the key a client's BRC-121 payments are throttled under (payment_bodyshare.go, brc121_share.go)
@@ -215,6 +216,11 @@ func (pg *PaymentGate) Middleware(next http.HandlerFunc) http.HandlerFunc {
 		return next
 	}
 	return func(w http.ResponseWriter, r *http.Request) {
+		// [certgate.payments]: admission comes before any challenge or
+		// settlement on a gated path (certgate_payments.go).
+		if pg.certificates.refuse(w, r) {
+			return
+		}
 		r = pg.withNodePrice(r) // read per envelope (node_price_context.go)
 		topic := r.URL.Query().Get("topic")
 		payees, tokenGated, disabledFallback, ruleErr := pg.resolvePayees(r)

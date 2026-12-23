@@ -19,6 +19,7 @@ type CertGateConfig struct {
 	AllowUnrevocable    map[string]bool     `toml:"allow_unrevocable"`
 	RevocationCheck     string              `toml:"revocation_check"`
 	RevocationRecheck   string              `toml:"revocation_recheck"`
+	Payments            CertGatePayments    `toml:"payments"`
 	SenderRequired      bool                `toml:"-"`
 	RegistrationAllowed bool                `toml:"-"`
 	revocationDuration  time.Duration
@@ -63,6 +64,12 @@ func finalizeCertGate(data []byte, cfg *Config) error {
 	}
 	if c.RegistrationAllowed && !cfg.Gateway.Enabled {
 		return fmt.Errorf("[gateway] allow_registration requires [gateway] enabled")
+	}
+	if err := validateCertGatePayments(c); err != nil {
+		return err
+	}
+	if len(c.Payments.Paths) > 0 {
+		cfg.addWarning(CertGatePaymentsWarning)
 	}
 	if c.RevocationCheck == "" {
 		c.RevocationCheck = "strict"

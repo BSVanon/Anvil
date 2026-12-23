@@ -164,6 +164,7 @@ func TestCollectCoversManifestAndPreservesAllStatuses(t *testing.T) {
 			Fields: map[string]any{"topic": "tm_neutral", "refusal_code": "invalid"}},
 		{ID: "content.scoped_empty", Status: StatusSkipped, Summary: "skip fixture"},
 		{ID: NodePostID, Status: StatusFail, Code: "journal_blocked"},
+		{ID: CertGatePaymentsID, Status: StatusOK, Fields: map[string]any{"paths": 1, "ready": true}},
 	}})
 	byID := make(map[string][]Result)
 	for _, result := range report.Results {

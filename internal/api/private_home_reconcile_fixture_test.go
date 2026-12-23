@@ -243,6 +243,13 @@ func (c *homeClock) advance(d time.Duration) {
 // Watcher's RequestGap; zero means its default.
 func newHomeGate(t *testing.T, mode string, gap time.Duration, src homeTxSource, stub *homeSpendStub, clock *homeClock) *certgate.Gate {
 	t.Helper()
+	gate, _ := newHomeGateWatch(t, mode, gap, src, stub, clock)
+	return gate
+}
+
+// newHomeGateWatch is newHomeGate, returning its Watcher too.
+func newHomeGateWatch(t *testing.T, mode string, gap time.Duration, src homeTxSource, stub *homeSpendStub, clock *homeClock) (*certgate.Gate, *spendwatch.Watcher) {
+	t.Helper()
 	providers, err := txsource.NewProviders(txsource.DefaultOrder, txsource.URLOverrides{
 		WhatsOnChain: stub.srv.URL + "/" + txsource.WhatsOnChain,
 		BananaBlocks: stub.srv.URL + "/" + txsource.BananaBlocks,
@@ -270,5 +277,5 @@ func newHomeGate(t *testing.T, mode string, gap time.Duration, src homeTxSource,
 	if err != nil {
 		t.Fatal(err)
 	}
-	return gate
+	return gate, watch
 }

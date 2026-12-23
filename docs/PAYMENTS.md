@@ -89,6 +89,42 @@ ordinary 400 `ERR_INVALID_DERIVATION_PREFIX` refusal. The node keeps the fee.
 An already-used payment with no recoverable attempt or retained result
 gets the payment method's ordinary used-payment refusal.
 
+## Certificate-gated paid routes
+
+With [`[certgate.payments] paths`](API_REFERENCE.md#certificate-gated-paid-routes-v3102)
+set, a request on a gated paid route goes through BRC-31 authentication, then
+certificate admission, then the payment challenge and settlement, then the
+handler. Admission is decided before any payment step, so a refused caller is
+never sent a `402` and never pays: `401 ERR_BRC31_REQUIRED` without a BRC-31
+identity, `403 ERR_CERTIFICATE_REQUIRED` or `403 ERR_CERTIFICATE_REVOKED`, or
+`503 ERR_CERTIFICATE_CHECK_UNAVAILABLE` with `Retry-After`. On a gated
+`/broadcast` the unauthenticated answer is `401 ERR_BRC31_REQUIRED` at any
+price, and the free tip update comes after the certificate step too. A request
+that has settled is served even if the certificate is revoked while it runs.
+
+Three existing rules keep their place around that order:
+
+- **Stored results replay first.** On storage `/upload` and `/renew`, the
+  stored result of an identical settled payment, whatever the method, is
+  returned before the certificate step. Nothing is served or settled again.
+- **A started attempt may finish.** A storage payment recorded while its payer
+  was admitted, whose attempt did not complete, may complete after a
+  revocation: that is the one attempt the payment bought. Only the retry the
+  payment step itself would take qualifies (same request binding, unexpired
+  recovery record, same authenticated payer, prefix used by the same
+  transaction, and a priced request); any other request is refused.
+- **Existing gates keep their order.** The messaging sender policy on
+  `/relay/q` and the app-token gate of a token-model topic on `/data` reads
+  answer before the paid-route decision, as before. Both refuse before any
+  payment step.
+
+Setting `paths` makes the whole node certificate-only for BRC-31: the
+handshake asks every BRC-31 client for the certificate set, and a BRC-31
+client without a matching certificate can't use any BRC-31 route, priced or
+not. It waits out `api.brc31_certificate_wait` (default `10s`) and gets
+`408 CERTIFICATE_TIMEOUT`. Plain HTTP routes and x402 payment without BRC-31
+are unaffected.
+
 ## Paying a request
 
 A production node offers two payment paths for a priced request:

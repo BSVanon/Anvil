@@ -60,7 +60,7 @@ func TestConfirmedSpendRemovesPinnedAdmissionBeforeHooks(t *testing.T) {
 	var watched bool
 	for time.Now().Before(deadline) {
 		w.mu.Lock()
-		watched = w.watched[outpoint]
+		watched = w.watched[canon(outpoint)]
 		w.mu.Unlock()
 		if !watched {
 			break

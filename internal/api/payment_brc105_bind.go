@@ -46,6 +46,18 @@ func brc105BindingOf(r *http.Request) brc105PriceBinding {
 	return b
 }
 
+// brc105StoredAttempt is the recorded attempt a BRC-105 retry of r presents:
+// prefix is held as used by txid, and txid's recovery record binds r and has
+// not expired. serveBRC105 and the certificate step's recorded-attempt check
+// (holdsSettledStoragePayment) share it.
+func (pg *PaymentGate) brc105StoredAttempt(r *http.Request, prefix, txid string) (string, brc105RecoveryRecord, bool) {
+	if !pg.brc105.prefixes.holdsTransaction(prefix, txid) {
+		return "", brc105RecoveryRecord{}, false
+	}
+	name, record, ok := pg.brc105.recovery.lookup(txid)
+	return name, record, ok && record.matchesRequest(r) && !record.expired(pg.brc105.recovery.now())
+}
+
 func (s *brc105PrefixStore) holdsTransaction(prefix, txid string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()

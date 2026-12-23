@@ -21,6 +21,7 @@ var unclassifiedAllowed = map[string]string{
 	"admin_doctor_discovery.go|pattern": "mountPaidRoute delegates to the mux; the scan checks each caller's pattern and payment wrapper",
 
 	"admin_routes.go|pattern":                                 "operator sub-mux registration, selectively reauthorized after a scoped match",
+	"certgate_payments.go|pattern":                            "a private matcher mux over the paid catalog for [certgate.payments]; never served",
 	"admin_auth.go|\"/admin\"":                                "operator routes behind operator auth",
 	"admin_auth.go|\"/admin/\"":                               "operator routes behind operator auth",
 	"brc31_member_gasp.go|\"/member/requestSyncResponse\"":    "BRC-31 mutual auth between members, not payment",

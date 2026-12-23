@@ -133,6 +133,13 @@ func (s *Server) handleRelayQueue(w http.ResponseWriter, r *http.Request) {
 		writeCodedError(w, http.StatusForbidden, "ERR_RELAY_NOT_ADMITTED", "The relay identity is not admitted.")
 		return
 	}
+	// [certgate.payments] covers the free allowance too, before any body
+	// read, decided once: the payment step sees the decision on r.
+	r, admitted := s.paymentCertificates.admit(w, r)
+	if !admitted {
+		relaysRefused.Inc()
+		return
+	}
 	if store := s.queueStore(); store != nil && store.OwnerSuspended(owner) {
 		relaysRefused.Inc()
 		writeCodedError(w, http.StatusForbidden, "ERR_OWNER_SUSPENDED", "The owner is suspended.")

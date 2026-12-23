@@ -374,6 +374,14 @@ func (w *Watcher) remember(key string, ans answer) {
 	w.cache[key] = c
 }
 
+// NormalizeOutpoint is the watcher's own outpoint key for "txid_vout" or
+// "txid.vout" (any hex case): the form OnSpent callbacks name. ok is false
+// for anything else.
+func NormalizeOutpoint(outpoint string) (key string, ok bool) {
+	key, _, _, ok = normalize(outpoint)
+	return key, ok
+}
+
 // normalize parses "txid_vout" or "txid.vout" into the "txid_vout" key.
 func normalize(outpoint string) (key, txid string, vout uint32, ok bool) {
 	i := strings.LastIndexAny(outpoint, "_.")

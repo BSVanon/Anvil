@@ -33,6 +33,11 @@ func (s *Server) authOrPay(next http.HandlerFunc) http.HandlerFunc {
 			return
 		}
 
+		// A gated route stays gated on a node that charges nothing.
+		if s.paymentCertificates.refuse(w, r) {
+			return
+		}
+
 		// Final fallback: a signed envelope proves key ownership, while the inscription
 		// cost (real sats) is the natural spam filter. Ingest() will still
 		// fully validate the envelope before accepting it.
@@ -92,6 +97,20 @@ func (s *Server) authOrPayBinary(next http.HandlerFunc) http.HandlerFunc {
 			w.Header().Set("Access-Control-Allow-Origin", "*")
 			next(w, r)
 			return
+		}
+
+		// [certgate.payments] lists this path: every other way in, priced or
+		// not, needs the certificate decision first (an unauthenticated
+		// caller gets ERR_BRC31_REQUIRED). An admitted caller may then use
+		// the free tip update, which tipCredential left to this point.
+		if s.paymentCertificates.gates(r) {
+			var admitted bool
+			if r, admitted = s.paymentCertificates.admit(w, r); !admitted {
+				return
+			}
+			if s.serveTipUpdate(w, r, next) {
+				return
+			}
 		}
 
 		// 2. x402 payment — ONLY if this endpoint has a positive price.
