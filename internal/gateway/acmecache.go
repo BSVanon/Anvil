@@ -146,8 +146,25 @@ func (c *Cache) Put(ctx context.Context, key string, data []byte) error {
 		// createCert succeeds — a cache hit never re-Puts — so this is
 		// exactly "a certificate was just issued," not "served."
 		c.counters.CertIssued.Add(1)
+		// A certificate for the domain is now stored, so an earlier
+		// failure note no longer describes its state. A key that is not
+		// a plain hostname ("<domain>+rsa") names no note and is skipped.
+		c.clearIssuanceError(key)
 	}
 	return nil
+}
+
+// clearIssuanceError removes domain's "+lasterror" note, if any. Like
+// RecordIssuanceError it goes through errorNotePath, so a name that is not
+// a valid hostname touches nothing. Best effort: a note that cannot be
+// removed is also ignored by SiteCertState once a newer certificate is
+// present (see noteIsOlderThan).
+func (c *Cache) clearIssuanceError(domain string) {
+	path, err := errorNotePath(string(c.dir), domain)
+	if err != nil {
+		return
+	}
+	_ = os.Remove(path)
 }
 
 // RecordIssuanceError persists a short, human-readable note of the most
@@ -233,18 +250,35 @@ type CertState struct {
 // recently recorded issuance error, if any.
 func (c *Cache) SiteCertState(ctx context.Context, domain string) CertState {
 	var state CertState
+	var notBefore time.Time
 	if blob, err := c.dir.Get(ctx, domain); err == nil {
 		if leaf, perr := parseLeafCertificate(blob); perr == nil {
 			state.Present = true
 			state.NotAfter = leaf.NotAfter
+			notBefore = leaf.NotBefore
 		}
 	}
 	if path, err := errorNotePath(string(c.dir), domain); err == nil {
 		if note, err := os.ReadFile(path); err == nil {
-			state.LastError = strings.TrimSpace(string(note))
+			text := strings.TrimSpace(string(note))
+			// A note written before the present certificate became valid
+			// describes an attempt that certificate has since answered
+			// (one replicated from a peer, or left in an older data dir).
+			if !(state.Present && noteIsOlderThan(text, notBefore)) {
+				state.LastError = text
+			}
 		}
 	}
 	return state
+}
+
+// noteIsOlderThan reports whether note, as RecordIssuanceError wrote it
+// ("<RFC3339 time> <text>"), carries a timestamp before t. A note whose
+// timestamp cannot be read is never treated as older, so it still shows.
+func noteIsOlderThan(note string, t time.Time) bool {
+	stamp, _, _ := strings.Cut(note, " ")
+	at, err := time.Parse(time.RFC3339, stamp)
+	return err == nil && at.Before(t)
 }
 
 // OpenCacheIfExists opens dir — typically <data_dir>/acme — as a Cache
