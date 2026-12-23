@@ -92,7 +92,7 @@ func newRetentionFixture(t *testing.T, chosen bool) *retentionFixture {
 		if status == 0 {
 			status = http.StatusOK
 		}
-		return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader("")), Request: req}, nil
+		return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(trackerSteak(req))), Request: req}, nil
 	}))
 	return f
 }

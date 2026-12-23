@@ -102,7 +102,7 @@ func TestSharedAdvertJournalRegtest(t *testing.T) {
 			if req.URL.Hostname() == "127.0.0.1" && req.URL.Path == "/v1/tx" {
 				return http.DefaultTransport.RoundTrip(req)
 			}
-			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(""))}, nil
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(trackerSteak(req)))}, nil
 		}))
 		actions := openAutomaticAdverts(f.ops.DataDir, p, nw, f.key, verified)
 		f.adv.Automatic = actions

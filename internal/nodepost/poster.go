@@ -98,6 +98,11 @@ type Poster struct {
 	legacyBlocked atomic.Bool
 	tooLarge      map[string]string // key to the reference whose signed bytes did not fit
 	journalFull   map[string]string // key to the reference the shared journal limit refused
+	// notAdmitted holds tracker hosts whose delivery was dropped after seven
+	// days because the tracker never admitted the advert. It is memory only:
+	// it clears on restart or on the next counted delivery to the host.
+	notAdmittedMu sync.Mutex
+	notAdmitted   map[string]bool
 }
 
 func Open(dir string, alarmBlocks uint32, deps Dependencies) *Poster {

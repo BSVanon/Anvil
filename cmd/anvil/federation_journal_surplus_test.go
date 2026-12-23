@@ -45,7 +45,7 @@ func TestChosenJournalResumesMixedWithdrawalAfterAdmission(t *testing.T) {
 			return nil, errors.New("invalid tracker BEEF")
 		}
 		delivered = append(delivered, id.String())
-		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(""))}, nil
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(trackerSteak(req)))}, nil
 	}))
 	const selected, deselected = "tm_example", "tm_slap"
 	for _, names := range [][]string{{selected, deselected}, {selected}} {

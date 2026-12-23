@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -26,7 +27,9 @@ func publishAdvertisementToTracker(ctx context.Context, tagged overlay.TaggedBEE
 		return fmt.Errorf("build advertisement tracker request: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/octet-stream")
-	req.Header.Set("X-Topics", `[`+strings.Join(quotedTopics(tagged.Topics), ",")+`]`)
+	// Sorted, so the same advert always names its topics in the same order.
+	topics := slices.Sorted(slices.Values(tagged.Topics))
+	req.Header.Set("X-Topics", `[`+strings.Join(quotedTopics(topics), ",")+`]`)
 	resp, err := netguard.PublicDo(netguard.PublicClient(netguard.Options{}), req)
 	if err != nil {
 		return fmt.Errorf("send advertisement to public tracker: %w", err)
@@ -40,7 +43,8 @@ func publishAdvertisementToTracker(ctx context.Context, tagged overlay.TaggedBEE
 		return fmt.Errorf("close public tracker response: %w", closeErr)
 	}
 	if resp.StatusCode >= http.StatusOK && resp.StatusCode < http.StatusMultipleChoices {
-		return nil
+		// A 2xx counts only when the tracker admitted the advert.
+		return confirmAdvertAdmission(ctx, tagged, tracker, body)
 	}
 	answer := strings.ToLower(string(body))
 	if strings.Contains(answer, "already known") || strings.Contains(answer, "already-known") || strings.Contains(answer, "txn-already-known") {

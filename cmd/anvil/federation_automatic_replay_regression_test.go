@@ -110,7 +110,7 @@ func testChosenReplayMixedMint(t *testing.T, replace bool) {
 			return nil, err
 		}
 		deliveries[r.URL.Host+r.Header.Get("X-Topics")] = append(deliveries[r.URL.Host+r.Header.Get("X-Topics")], id.String())
-		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(""))}, nil
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(trackerSteak(r)))}, nil
 	}))
 	plan := publicationPlan{ship: []string{topic}, slap: []string{service}}
 	mine := mixed.Beef
@@ -192,7 +192,7 @@ func TestChosenReplayRequiresLegacyMigrationBeforeDelivery(t *testing.T) {
 			entries[0].Outcome != advertTestTaggedID(t, tagged) || !entries[0].LocalAdmitted {
 			t.Fatal("legacy tracker send lacked a journal entry with a local admission checkpoint")
 		}
-		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(""))}, nil
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(trackerSteak(r)))}, nil
 	}))
 	if err := actions.retryDelivery(t.Context(), f.eng, nil, newFederationTestLogger()); err != nil || deliveries != 0 {
 		t.Fatalf("retry before import performed delivery, %d sends, error %v", deliveries, err)

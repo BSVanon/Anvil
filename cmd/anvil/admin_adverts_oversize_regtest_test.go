@@ -72,7 +72,7 @@ func newOversizeRegtest(t *testing.T, rpc advertRegtestRPC) *oversizeRegtest {
 			return nil, err
 		}
 		o.deliveries = append(o.deliveries, advertTestTaggedID(t, overlay.TaggedBEEF{Beef: raw}))
-		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader("")), Header: make(http.Header), Request: r}, nil
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(trackerSteak(r))), Header: make(http.Header), Request: r}, nil
 	}))
 	o.path = filepath.Join(o.cfg.Node.DataDir, "nodepost.json")
 	o.poster = &advertCaptureSubmit{Poster: nodepost.Open(o.cfg.Node.DataDir, 2, o.deps)}

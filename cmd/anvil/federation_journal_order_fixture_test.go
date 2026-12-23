@@ -135,7 +135,7 @@ func newRemovalOrder(t *testing.T, names []string, admit, refuseMint bool, track
 		if r.refuse(url, txid.String()) {
 			status = http.StatusServiceUnavailable
 		}
-		return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader("")), Request: req}, nil
+		return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(trackerSteak(req))), Request: req}, nil
 	}))
 
 	var data []*advertiser.AdvertisementData

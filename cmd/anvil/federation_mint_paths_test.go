@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -187,9 +188,10 @@ func TestLegacyPathSubmitFailureIsSeenWhenTheAdvertIsNotPresentAfterSync(t *test
 func TestPublishTopicsCompletedDeliveryClearsMintBackoff(t *testing.T) {
 	f := newMintFixture(t, "")
 	var delivered atomic.Int32
-	handler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		delivered.Add(1)
-		w.WriteHeader(http.StatusNoContent)
+		raw, _ := io.ReadAll(r.Body)
+		_, _ = io.WriteString(w, trackerSteakFor(raw, r.Header.Get("X-Topics")))
 	})
 	first, second := httptest.NewTLSServer(handler), httptest.NewTLSServer(handler)
 	t.Cleanup(first.Close)

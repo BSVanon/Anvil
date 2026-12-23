@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -66,7 +67,8 @@ func TestChosenPublicationRetriesFirstMintAfterAdmissionFailure(t *testing.T) {
 			return
 		}
 		trackerHits.Add(1)
-		w.WriteHeader(http.StatusOK)
+		raw, _ := io.ReadAll(request.Body)
+		_, _ = io.WriteString(w, trackerSteakFor(raw, request.Header.Get("X-Topics")))
 	}))
 	t.Cleanup(tracker.Close)
 	trackers := publicationTrackers{ship: []string{tracker.URL}}
@@ -232,7 +234,7 @@ func TestChosenPublicationSignedSaveFailureIsPending(t *testing.T) {
 	var deliveries int
 	netguard.SetRoundTripperForTest(t, publicationRoundTripper(func(req *http.Request) (*http.Response, error) {
 		deliveries++
-		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(http.NoBody), Request: req}, nil
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(trackerSteak(req))), Request: req}, nil
 	}))
 	trackers := publicationTrackers{ship: []string{"https://tracker.invalid"}}
 	plan := publicationPlan{ship: []string{"tm_example"}}

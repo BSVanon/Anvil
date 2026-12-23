@@ -113,5 +113,8 @@ func (p *Poster) doctor(tip *uint32) []doctor.Result {
 				Summary: doctor.NodePostSummary(code, fields), Fields: fields})
 		}
 	}
+	for _, host := range p.notAdmittedHosts() {
+		row(doctor.StatusWarn, "advert_tracker_not_admitted", map[string]any{"tracker": host})
+	}
 	return results
 }

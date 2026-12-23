@@ -138,6 +138,7 @@ func TestEngineAdvertMintUsesNodePost(t *testing.T) {
 				t.Error("tracker delivery preceded the local admission checkpoint")
 			}
 			deliveries <- id.String()
+			_, _ = io.WriteString(w, trackerSteakFor(raw, r.Header.Get("X-Topics")))
 		default:
 			http.NotFound(w, r)
 		}

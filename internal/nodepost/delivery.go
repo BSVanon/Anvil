@@ -3,9 +3,16 @@ package nodepost
 import (
 	"context"
 	"errors"
+	"net/url"
 	"slices"
+	"sort"
 	"time"
 )
+
+// ErrNotAdmitted is wrapped by a Send error that means the tracker answered
+// but did not admit the advert. When the delivery window ends on such an
+// error, the tracker's host is remembered in memory for doctor.
+var ErrNotAdmitted = errors.New("tracker did not admit the advertisement")
 
 // Delivery supplies the local overlay and tracker writes. Retire is called
 // before admitting a replacement winner and must be safe to repeat.
@@ -105,8 +112,12 @@ func (p *Poster) deliverEntry(ctx context.Context, entry Entry, now time.Time, e
 		}
 		if err != nil {
 			entry.Trackers = slices.Delete(entry.Trackers, k, k+1)
+			if errors.Is(err, ErrNotAdmitted) {
+				p.setNotAdmitted(tracker.URL, true)
+			}
 		} else {
 			entry.Trackers[k].Delivered = true
+			p.setNotAdmitted(tracker.URL, false)
 			k++
 		}
 		if err := p.saveDelivery(entry, false, Candidate{}, now); err != nil {
@@ -172,4 +183,42 @@ func prepareDelivery(ctx context.Context, entry Entry, delivery Delivery) (Candi
 		}
 	}
 	return winner, nil
+}
+
+// trackerHost is the host a doctor row names for a tracker URL, or "".
+func trackerHost(tracker string) string {
+	u, err := url.Parse(tracker)
+	if err != nil {
+		return ""
+	}
+	return u.Hostname()
+}
+
+func (p *Poster) setNotAdmitted(tracker string, dropped bool) {
+	host := trackerHost(tracker)
+	if host == "" {
+		return
+	}
+	p.notAdmittedMu.Lock()
+	defer p.notAdmittedMu.Unlock()
+	if !dropped {
+		delete(p.notAdmitted, host)
+		return
+	}
+	if p.notAdmitted == nil {
+		p.notAdmitted = make(map[string]bool)
+	}
+	p.notAdmitted[host] = true
+}
+
+// notAdmittedHosts lists the remembered hosts in sorted order.
+func (p *Poster) notAdmittedHosts() []string {
+	p.notAdmittedMu.Lock()
+	defer p.notAdmittedMu.Unlock()
+	hosts := make([]string, 0, len(p.notAdmitted))
+	for host := range p.notAdmitted {
+		hosts = append(hosts, host)
+	}
+	sort.Strings(hosts)
+	return hosts
 }

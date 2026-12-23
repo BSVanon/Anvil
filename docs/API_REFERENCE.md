@@ -2066,7 +2066,7 @@ unchanged.
 | `systemd.service_active` | a fresh authenticated root observation exists | `unit:string` | root-only because systemd is outside daemon authority |
 | `version.latest_release` | the release observer is configured | `version:string`, `automatic:boolean`, `eligible_at:timestamp`, `advice:log_template{run: sudo anvil upgrade}` | warn on a failed release check or a newer release requiring manual action |
 | `version.running` | configuration is loaded | `version:string` | ok for the compiled version |
-| `wallet.nodepost` | only when the node advert journal has an alarm | `topic:string`, `txid:string`, `coin:string`, `blocks:integer`, `replacement_txid:string` | warn for a pending advert past the configured height threshold and fail for blocked journals or wallet read-back errors |
+| `wallet.nodepost` | only when the node advert journal has an alarm | `topic:string`, `txid:string`, `coin:string`, `blocks:integer`, `replacement_txid:string`, `tracker:host` | warn for a pending advert past the configured height threshold and fail for blocked journals or wallet read-back errors |
 | `wallet.balance` | a wallet is configured | `satoshis:integer`, `unconfirmed_satoshis:integer` | warn at zero balance when storage is enabled or holds unexpired files, or when the SHIP/SLAP publication loop is configured to run |
 | `wallet.funding` | a wallet is configured | `count:integer`, `satoshis:integer` | warn when spendable default-basket outputs are not indexed as fundable |
 | `wallet.outputs` | a wallet is configured | `count:integer` | ok when the output count is readable |
@@ -2190,6 +2190,16 @@ transaction and a disjoint selection can proceed while another is pending.
   reason `advert_recovery_too_large`. Let other operator withdrawals finish,
   then repeat. A recovered withdrawal that does not fit the shared 16 MiB
   journal limit is kept the same way, with reason `advert_journal_full`.
+
+A tracker delivery of an advert counts only when the tracker admitted it: its
+submit reply must list the advert output for each topic sent, or, for an empty
+entry (a tracker that already holds the transaction), one `ls_ship` or `ls_slap`
+lookup on that tracker must list the outpoint. Otherwise the delivery is
+retried as a failure is; when the seven-day window then drops a tracker that
+never admitted it, doctor reports `wallet.nodepost` reason
+`advert_tracker_not_admitted` with the tracker's host in `tracker`. The warning
+is in memory only and clears on restart or on the next counted delivery to that
+host. A withdrawal has nothing to admit and counts on a 2xx.
 
 When withdrawals exist, `GET /admin/adverts` returns an object with `adverts`
 and `withdrawals`. Each withdrawal reports its posting key, txid, journal state

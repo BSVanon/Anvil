@@ -54,7 +54,7 @@ func TestAdvertRegtestRecovery(t *testing.T) {
 					return nil, err
 				}
 				deliveries = append(deliveries, advertTestTaggedID(t, overlay.TaggedBEEF{Beef: raw}))
-				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader("")), Header: make(http.Header), Request: r}, nil
+				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(trackerSteak(r))), Header: make(http.Header), Request: r}, nil
 			}))
 			path := filepath.Join(cfg.Node.DataDir, "nodepost.json")
 			lock := filepath.Join(cfg.Node.DataDir, "nodepost-journal.lock")

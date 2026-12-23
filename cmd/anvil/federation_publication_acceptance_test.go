@@ -64,7 +64,8 @@ func TestPublishedAdvertisementsPostToProtocolTrackersOverTLS(t *testing.T) {
 		mu.Lock()
 		seen = append(seen, r.URL.Path)
 		mu.Unlock()
-		w.WriteHeader(http.StatusOK)
+		raw, _ := io.ReadAll(r.Body)
+		_, _ = io.WriteString(w, trackerSteakFor(raw, r.Header.Get("X-Topics")))
 	}))
 	t.Cleanup(tracker.Close)
 	netguard.SetRoundTripperForTest(t, tracker.Client().Transport)
@@ -74,8 +75,9 @@ func TestPublishedAdvertisementsPostToProtocolTrackersOverTLS(t *testing.T) {
 		if protocol == overlay.ProtocolSLAP {
 			topic = "tm_slap"
 		}
+		beef, _ := admissionBEEF(t, admissionAdvert{protocol, "tm_example"})
 		for _, endpoint := range trackers.forProtocol(protocol) {
-			if err := publishAdvertisementToTracker(context.Background(), overlay.TaggedBEEF{Beef: []byte{1}, Topics: []string{topic}}, endpoint); err != nil {
+			if err := publishAdvertisementToTracker(context.Background(), overlay.TaggedBEEF{Beef: beef, Topics: []string{topic}}, endpoint); err != nil {
 				t.Fatal(err)
 			}
 		}

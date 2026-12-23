@@ -197,7 +197,7 @@ func TestAdvertRevokeStartupResumesReservedModuleEntry(t *testing.T) {
 			return nil, err
 		}
 		deliveries = append(deliveries, tx.TxID().String())
-		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader("")), Header: make(http.Header), Request: r}, nil
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(trackerSteak(r))), Header: make(http.Header), Request: r}, nil
 	}))
 	posts := make(chan string, 2)
 	n := advertPostingNetwork{channelsCLIChain: channelsCLIChain{height: 1000}, post: func(_ context.Context, raw []byte) (*txrelay.BroadcastResult, error) {

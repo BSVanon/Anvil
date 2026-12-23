@@ -462,6 +462,21 @@ as it is needed. A tracker that still fails after seven days is dropped from
 the entry. A settled transaction waiting on a tracker raises the delivery
 warning.
 
+A delivery counts only when the tracker admitted the advertisement. The node
+reads the tracker's reply to the submission: for each topic it sent (`tm_ship`
+or `tm_slap`), the reply must list the advert's output index as admitted. A
+tracker that already holds the transaction, for example because it received it
+from another tracker, answers 200 with an empty entry for the topic, so the node
+then asks that same tracker once (`ls_ship` or `ls_slap`, by this node's domain,
+identity key and topic) and counts the delivery only if the answer lists the
+advert's outpoint. A 200 that leaves out a topic, is unreadable, or does not
+admit or list the output does not count and is retried like a failed delivery.
+A withdrawal creates no advert output, so a 200 counts for it. When a tracker
+that never admitted the advertisement is dropped after seven days, doctor shows
+`wallet.nodepost` reason `advert_tracker_not_admitted` with the tracker's host
+in the `tracker` field. The warning is held in memory only: it clears when the
+node restarts or when a delivery to that host next counts.
+
 On upgrade from v3.10.1, the node imports `publication-delivery.json` into
 the posting journal. The old file is removed after the journal is durable.
 An interrupted upgrade can resume without duplicating a transaction.

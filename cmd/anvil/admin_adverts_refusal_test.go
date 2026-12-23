@@ -166,7 +166,7 @@ func TestAdvertRevokePendingSelectionDoesNotBlockDisjointWithdrawal(t *testing.T
 		if r.URL.Host != "tracker.invalid" {
 			return http.DefaultTransport.RoundTrip(r)
 		}
-		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(""))}, nil
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(trackerSteak(r)))}, nil
 	}))
 	rt.cfg.Overlay.SHIPTrackers = f.ops.Trackers["tm_ship"]
 	rt.wireAdminAdvertisements(f.adv.Wallet, f.wallet.actionState, nil)

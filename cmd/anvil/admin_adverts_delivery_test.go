@@ -48,7 +48,7 @@ func TestAdvertRevokeReachesChosenPublicationTracker(t *testing.T) {
 		if len(deliveries) == 4 {
 			status = 503
 		}
-		return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader("")), Header: make(http.Header), Request: r}, nil
+		return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(trackerSteak(r))), Header: make(http.Header), Request: r}, nil
 	}))
 	plan, missing := planPublishedTopics(f.eng, cfg.Overlay.PublishTopics)
 	if len(missing) != 0 {
