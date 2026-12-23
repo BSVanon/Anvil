@@ -511,17 +511,27 @@ reconnects each connected peer eligible for that topic through the ordinary
 disconnect path. The outage is the trigger. A topic is owed a recovery only
 on evidence that its side-car, or its filter state, was down:
 
-- its health probe failed;
 - a decision could not connect to the side-car at all (refused, reset, no
   response);
+- its health probe failed, after the topic had refused an envelope
+  retryably since the side-car was last reachable;
 - the topic was held by a state fault when an envelope was refused (see
   "Restart and damaged state").
 
+A health probe that fails by itself owes nothing. A probe that fails for
+good, such as a `health_path` that answers 404, while decisions are
+answered causes no reconnect, however long it lasts. A real outage still
+recovers: envelopes refused during it, a failing probe, then a passing probe
+or an answered decision give one recovery reconnect.
+
 One envelope that gets an HTTP error status, or no answer within the
-deadline, while the health probe passes is refused retryably and marks
-nothing owed: the side-car is up, so a reconnect would only pull the same
-envelope again. "Reachable again" means the side-car's health probe passes,
-or any of its decisions gets a definite answer, allow or refuse.
+deadline, is refused retryably and marks nothing owed by itself. A filter
+that fails with an HTTP 5xx, or times out, while its health probe passes
+does not trigger recovery at all, even when the cause is a lost backend
+behind the side-car: the probe says the side-car is up. Peers re-send those
+envelopes on their own next reconnect. "Reachable again" means the
+side-car's health probe passes, or any of its decisions gets a definite
+answer, allow or refuse; either also forgets the refusals so far.
 
 The new connection runs the normal connection-time catch-up, exactly as
 after this node was offline. Both sides request catch-up on every new
@@ -545,10 +555,11 @@ to the next reconnect.
   with the reason `envelope_filter_recovery`. It shows as the `reason` of the
   peer's disconnect event in the connection log. The docs keep no list of
   disconnect reasons, so it is named here.
-- **Cost.** A side-car whose health probe keeps failing and passing, or that
-  keeps dropping connections, can cause a reconnect of each eligible peer
-  every 10 minutes. A side-car that stays up and only fails some requests
-  causes none.
+- **Cost.** A side-car whose health probe keeps failing and passing after
+  refused envelopes, or that keeps dropping connections, can cause a
+  reconnect of each eligible peer every 10 minutes. A side-car that stays
+  up and only answers some requests with an error status or a timeout
+  causes none, and neither does a health probe that fails by itself.
 - **Limit.** An envelope that no connected peer still holds may be lost.
   Retry a refused local publish if the envelope must be delivered.
 
@@ -572,9 +583,11 @@ marker.
 - A held topic is recovered through its side-car once the state loads and
   the side-car is reachable. Envelopes refused while every data topic was
   held owe their topic a recovery too, so once the state is repaired and
-  loaded on the running node, the topic's reconnect re-pulls them. A topic
-  that the repaired state no longer binds is not reconnected for; it is
-  recovered by later catch-ups.
+  loaded on the running node, the topic's reconnect re-pulls them. The node
+  cannot tell which topics were bound, so it records at most 256 such
+  topics, the first refused; other topics are re-pulled by later catch-ups.
+  A topic that the repaired state no longer binds is not reconnected for; it
+  is recovered by later catch-ups.
 
 ## Error codes
 

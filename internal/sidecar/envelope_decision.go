@@ -67,13 +67,14 @@ func (r *Registry) EnvelopeCapacityFree(topic string) bool {
 // callers cannot each encode a request past max_concurrent. A topic is
 // marked for recovery only on evidence of an outage: a held binding, or a
 // decision that could not reach the side-car at all. An HTTP error status or
-// a timeout on one envelope is refused retryably and marks nothing: the
-// health probe says whether the side-car is down.
+// a timeout on one envelope is refused retryably and marks nothing owed: it
+// is only remembered, so that a later failing health probe, which says the
+// side-car is down, owes the topic.
 func (r *Registry) AdmitEnvelope(ctx context.Context, topic string, marshal func() ([]byte, error)) error {
 	binding := r.binding(envelopeBinding, topic)
 	if binding == nil {
 		if r.holdsAllEnvelopeTopics(topic) {
-			r.envelopeOutages.owe(topic) // re-pulled once the state is repaired
+			r.envelopeOutages.oweHeldAll(topic) // re-pulled once the state is repaired
 			return errFilterUnreachable
 		}
 		return nil
@@ -96,8 +97,12 @@ func (r *Registry) AdmitEnvelope(ctx context.Context, topic string, marshal func
 	}
 	admit, err := r.decideEnvelopeHeld(ctx, topic, binding, body)
 	if err != nil {
-		if ctx.Err() == nil && errors.Is(err, errFilterUnreachable) {
-			r.envelopeOutages.owe(topic)
+		if ctx.Err() == nil {
+			if errors.Is(err, errFilterUnreachable) {
+				r.envelopeOutages.owe(topic)
+			} else {
+				r.envelopeOutages.refuse(topic) // owed only if its probe then fails
+			}
 		}
 		return ErrFilterUnavailable
 	}
