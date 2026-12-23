@@ -267,9 +267,16 @@ UTC) appears only while a self-restart is due: the hour is set and
 hour's start; after today's self-restart, or once the hour has passed, it is the
 same hour tomorrow. It is absent otherwise, and never on the public `/status`.
 `anvil doctor` and `GET /admin/doctor` carry it as the optional
-`config.restart_scheduled` row (`due_at`), present only while due. A client
-that keeps its own "restart now" fallback can keep it: both paths are safe
-together, because a restart already under way stops the scheduled one.
+`config.restart_scheduled` row (`due_at`), present only while due. The field
+says a restart is due, not that it will run: the checks above can still skip
+it, for example when the daemon started less than an hour ago or a doctor row is
+failing. The next attempt is then the same hour the next day. A client that
+keeps its own "restart now" fallback can keep it: both paths are safe together,
+because a restart already under way stops the scheduled one.
+
+The self-restart runs only on Linux, where the upgrade-lock check reads
+`/proc/locks`. On any other system the node never restarts itself, and waiting
+settings wait for a manual restart.
 
 ## Automatic updates
 
