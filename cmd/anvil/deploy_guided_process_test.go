@@ -61,6 +61,12 @@ func installGuidedTestHost(root string) {
 		},
 	}
 	deployAcquireUpgradeLock = func(string) (func(), bool, error) { return func() {}, true, nil }
+	// The guided screens pause for 2 s after each step and between header
+	// polls, 12 s or more in all, and the child's 20 s limit then fails a
+	// loaded host. The pauses are pacing for a person reading, so the child
+	// runs them at a thousandth of their length: the sequence of screens and
+	// polls is unchanged, and no pause waits on anything.
+	guidedSleep = func(d time.Duration) { time.Sleep(d / 1000) }
 	deployAutoUpdateConfigureLocked = func(_ []deployPlan, enabled bool) error {
 		appendGuidedTestLog(root, "auto-update", map[bool]string{true: "enabled", false: "disabled"}[enabled])
 		return nil

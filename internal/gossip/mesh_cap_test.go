@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -259,13 +260,18 @@ func TestMeshCapLiveRefusesBeyondCapAndReusesFreedSlot(t *testing.T) {
 // TestMeshCapRefusalBacksOffInsteadOfTightRedial proves the dial side's
 // existing peer-exchange back-off (noteExchangeFailure /
 // candidate.NextTry — see dialExchangeCandidate) handles a mesh_full
-// refusal: one dial attempt, then no retry inside several dial intervals.
+// refusal: one dial attempt, then no retry in later dial rounds.
+//
+// The test runs the dial rounds itself (exchangeCandidates, what each tick of
+// RunPeerExchange runs) instead of letting a 20 ms ticker race the dial:
+// between a refused connection closing and the candidate's NextTry being set,
+// a tick landing there on a loaded host redialed, which is a window of
+// scheduling, not a back-off failure. A round is taken once the first dial has
+// finished and recorded its back-off, and each later round must select
+// nothing.
 func TestMeshCapRefusalBacksOffInsteadOfTightRedial(t *testing.T) {
 	allowLoopbackExchangeDial.Store(true)
 	t.Cleanup(func() { allowLoopbackExchangeDial.Store(false) })
-	oldInterval := peerExchangeDialInterval
-	peerExchangeDialInterval = 20 * time.Millisecond
-	t.Cleanup(func() { peerExchangeDialInterval = oldInterval })
 
 	keyA, err := ec.NewPrivateKey()
 	if err != nil {
@@ -299,17 +305,58 @@ func TestMeshCapRefusalBacksOffInsteadOfTightRedial(t *testing.T) {
 		Payload: `{"mesh_url":"` + websocketURL(serverFull.URL) + `"}`,
 	})
 
+	// The refused connection is closed and removed (closeDetachedPeer calls the
+	// transport's closeFunc after the peer has left the table) before the dial
+	// records its back-off, and a dial round that ran right there would redial.
+	// The hook runs a round at that exact point, on the dialing goroutine, so
+	// the window is reached on every run rather than by a ticker's luck.
+	var windowMu sync.Mutex
+	var windowRounds [][]*peerCandidate
+	mgrA.establishHook = func(mp *MeshPeer) {
+		closeTransport := mp.closeFunc
+		mp.closeFunc = func() error {
+			round := mgrA.exchangeCandidates(time.Now())
+			windowMu.Lock()
+			windowRounds = append(windowRounds, round)
+			windowMu.Unlock()
+			return closeTransport()
+		}
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	go mgrA.RunPeerExchange(ctx)
-	waitForMesh(t, 5*time.Second, func() bool { return requests.Load() >= 1 && candidateHasBackoff(mgrA, identityFull) })
-	requireConditionFor(t, 5*peerExchangeDialInterval, "mesh-full refusal retried without backing off", func() bool {
-		return requests.Load() == 1
-	})
+	first := mgrA.exchangeCandidates(time.Now())
+	if len(first) != 1 || first[0].Identity != identityFull {
+		t.Fatalf("first dial round selected %d candidates, want the full node", len(first))
+	}
+	dialed := make(chan struct{})
+	go func() {
+		mgrA.dialExchangeCandidate(ctx, first[0])
+		close(dialed)
+	}()
+	<-dialed
+	if got := requests.Load(); got != 1 {
+		t.Fatalf("first dial made %d requests, want 1", got)
+	}
+	if !candidateHasBackoff(mgrA, identityFull) {
+		t.Fatal("mesh-full refusal left no back-off on the candidate")
+	}
+	for round := 0; round < 5; round++ {
+		if again := mgrA.exchangeCandidates(time.Now()); len(again) != 0 {
+			t.Fatalf("round %d redialed the refused peer without backing off", round)
+		}
+	}
 	if got := requests.Load(); got != 1 {
 		t.Fatalf("mesh-full refusal requests=%d, want 1 (back-off should prevent an immediate retry)", got)
 	}
-	if got := mgrFull.PeerCount(); got != 1 {
-		t.Fatalf("mgrFull.PeerCount() = %d, want 1 (refused peer must not remain admitted)", got)
+	windowMu.Lock()
+	t.Logf("closeFunc ran %d time(s) during the dial", len(windowRounds))
+	for i, round := range windowRounds {
+		if len(round) != 0 {
+			t.Errorf("a dial round at the moment the refused connection closed selected %d candidates (close %d): the candidate was dialable between closing and its back-off", len(round), i)
+		}
 	}
+	windowMu.Unlock()
+	// The hub drops the refused connection on its own goroutine; wait for the
+	// count to settle rather than read it mid-removal.
+	waitForMesh(t, 5*time.Second, func() bool { return mgrFull.PeerCount() == 1 })
 }

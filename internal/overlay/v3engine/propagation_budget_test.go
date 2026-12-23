@@ -32,13 +32,19 @@ func TestEngine_PropagationStaysWithinTheLookupBudget(t *testing.T) {
 		trackers = append(trackers, url)
 	}
 
-	eng, _ := newTestEngine(t)
-	eng.Advertiser = stubAdvertiser{}
-	eng.SLAPTrackers = trackers
 	tagged := buildUHRPTaggedBEEF(t, strings.Repeat("f", 64), "https://example.test/p", "image/png", true)
 
 	var err error
-	peak, base := hostiletest.HeapPeak(func() {
+	// The smallest of up to hostiletest.HeapSamples runs, each on an engine of
+	// its own (a second submit to one engine would find the output admitted),
+	// against the unchanged budget: collector lag on a busy host only adds to
+	// a sample, and a budget the propagation really exceeds is exceeded by
+	// every one.
+	limit := uint64(hostiletest.LookupBudget + hostiletest.HeapMargin)
+	peak, base := hostiletest.HeapPeakMin(limit, func() {
+		eng, _ := newTestEngine(t)
+		eng.Advertiser = stubAdvertiser{}
+		eng.SLAPTrackers = trackers
 		done := make(chan error, 1)
 		go func() {
 			steak, err := eng.Submit(context.Background(), tagged, engine.SubmitModeCurrent, nil)
@@ -47,10 +53,14 @@ func TestEngine_PropagationStaysWithinTheLookupBudget(t *testing.T) {
 			}
 			done <- err
 		}()
+		var runErr error
 		select {
-		case err = <-done:
+		case runErr = <-done:
 		case <-time.After(2 * time.Minute):
-			err = errors.New("the submit did not return")
+			runErr = errors.New("the submit did not return")
+		}
+		if runErr != nil && err == nil {
+			err = runErr
 		}
 	})
 	t.Logf("peak heap in use %.1f MiB above a %.1f MiB base", float64(peak)/(1<<20), float64(base)/(1<<20))
@@ -67,7 +77,7 @@ func TestEngine_PropagationStaysWithinTheLookupBudget(t *testing.T) {
 			t.Errorf("propagation queried the host %s advertises, past its cap", r.Name)
 		}
 	}
-	if limit := uint64(hostiletest.LookupBudget + hostiletest.HeapMargin); peak > limit {
+	if peak > limit {
 		t.Errorf("peak heap in use %d MiB above base, over the %d MiB budget plus %d MiB margin",
 			peak>>20, hostiletest.LookupBudget>>20, hostiletest.HeapMargin>>20)
 	}

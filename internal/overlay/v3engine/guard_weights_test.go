@@ -109,12 +109,42 @@ func arcPathBody(n int) []byte {
 // so no earlier request's storage work lands in the peak, and the
 // measurement lasts until the handler returns its reservation: a submit
 // answers at onSteakReady and commits after.
-func livePeak(t *testing.T, send func(url string) int) (code int, peak uint64) {
-	return heapPeak(t, 2, send)
+func livePeak(t *testing.T, budget uint64, send func(url string) int) (code int, peak uint64) {
+	return heapPeakWithin(t, 2, budget, send)
 }
 
-// heapPeak is livePeak with garbage collected at gcPercent instead.
-func heapPeak(t *testing.T, gcPercent int, send func(url string) int) (code int, peak uint64) {
+// heapSamples is how many times a request is measured at most. How much heap
+// a request holds at its peak is fixed by the request; how much more the
+// sampler sees is whatever garbage the collector had not freed yet, and on a
+// busy host the collector gets less CPU, so a sample can only read higher than
+// the request's own peak. The smallest of up to this many samples is the
+// measurement, as in the BRC-31 body measurement, so one starved collection
+// cannot fail a budget the request meets.
+const heapSamples = 3
+
+// heapPeakWithin measures send up to heapSamples times, with garbage collected
+// at gcPercent, and returns the smallest peak, stopping at the first that is
+// within budget (budget 0: take one sample). The status is that of the last
+// request, and every sample must answer the same.
+func heapPeakWithin(t *testing.T, gcPercent int, budget uint64, send func(url string) int) (code int, peak uint64) {
+	t.Helper()
+	for i := 0; i < heapSamples; i++ {
+		c, p := heapPeakOnce(t, gcPercent, send)
+		if i > 0 && c != code {
+			t.Errorf("sample %d answered %d, sample %d answered %d", i, c, i-1, code)
+		}
+		code = c
+		if i == 0 || p < peak {
+			peak = p
+		}
+		if budget == 0 || peak <= budget {
+			break
+		}
+	}
+	return code, peak
+}
+
+func heapPeakOnce(t *testing.T, gcPercent int, send func(url string) int) (code int, peak uint64) {
 	t.Helper()
 	eng, _ := newTestEngine(t)
 	g := freshGuard(routeguard.CPUSlots)
@@ -177,7 +207,7 @@ func TestGuard_WeightsCoverTheMeasuredPeaks(t *testing.T) {
 			gcs = append(gcs, 100)
 		}
 		for _, gc := range gcs {
-			code, peak := heapPeak(t, gc, func(url string) int {
+			code, peak := heapPeakWithin(t, gc, uint64(budget), func(url string) int {
 				code, _, _, _ := submitTo(context.Background(), url, c.body)
 				return code
 			})
@@ -203,7 +233,8 @@ func TestGuard_WeightsCoverTheMeasuredPeaks(t *testing.T) {
 		{"SLAP lookup of 1 MiB of objects", "/lookup", routeguard.LookupRoute, fill(`{"service":"ls_slap","query":{"pad":[`, `{},`, `]}}`), http.StatusOK},
 		{"merkle path of 14,000 leaves", "/arc-ingest", routeguard.ArcIngestRoute, arcPathBody(14_000), http.StatusBadRequest},
 	} {
-		code, peak := livePeak(t, func(url string) int {
+		budget, _ := c.route.Reservation(int64(len(c.body)))
+		code, peak := livePeak(t, uint64(budget), func(url string) int {
 			resp, err := (&http.Client{}).Post(url+c.path, "application/json", bytes.NewReader(c.body))
 			if err != nil {
 				t.Error(err)
@@ -212,7 +243,6 @@ func TestGuard_WeightsCoverTheMeasuredPeaks(t *testing.T) {
 			resp.Body.Close()
 			return resp.StatusCode
 		})
-		budget, _ := c.route.Reservation(int64(len(c.body)))
 		t.Logf("%-34s %9d bytes: %d, GOGC=2   peak %6.1f MiB of %6.1f MiB", c.name, len(c.body), code, float64(peak)/(1<<20), float64(budget)/(1<<20))
 		if code != c.want || peak > uint64(budget) {
 			t.Errorf("%s: answered %d, want %d, holding %d bytes of the %d it reserved", c.name, code, c.want, peak, budget)

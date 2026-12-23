@@ -7,6 +7,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
+	"sort"
 	"strings"
 	"testing"
 
@@ -23,47 +25,66 @@ type brc31MeasureTransport struct {
 	peak     *runtime.MemStats
 }
 
-type brc31MeasureWriter struct {
-	*httptest.ResponseRecorder
-	peak    *runtime.MemStats
-	sampled bool
-}
-
-func (w *brc31MeasureWriter) WriteHeader(status int) {
-	if !w.sampled {
-		runtime.ReadMemStats(w.peak)
-		w.sampled = true
+// brc31LivePeak samples the heap in use right after each forced collection
+// while the handler runs, so every sample holds the copies the request keeps
+// live at that moment and no garbage. The collector is otherwise off in the
+// measuring process (see the test), so nothing frees a copy between samples
+// but the sampler itself. The highest sample is kept in peak.
+func brc31LivePeak(peak *runtime.MemStats) (stop func()) {
+	quit, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		var m runtime.MemStats
+		for {
+			runtime.GC()
+			runtime.ReadMemStats(&m)
+			if m.HeapInuse > peak.HeapInuse {
+				*peak = m
+			}
+			select {
+			case <-quit:
+				return
+			default:
+			}
+		}
+	}()
+	return func() {
+		close(quit)
+		<-done
 	}
-	w.ResponseRecorder.WriteHeader(status)
-}
-
-func (w *brc31MeasureWriter) Write(body []byte) (int, error) {
-	if !w.sampled {
-		w.WriteHeader(http.StatusOK)
-	}
-	return w.ResponseRecorder.Write(body)
 }
 
 func (t brc31MeasureTransport) RoundTrip(request *http.Request) (*http.Response, error) {
 	request.RequestURI = request.URL.RequestURI()
 	request.RemoteAddr = "127.0.0.1:1"
-	if request.Method == http.MethodPut && strings.HasPrefix(request.URL.Path, "/admin/tx/") {
+	measured := request.Method == http.MethodPut && strings.HasPrefix(request.URL.Path, "/admin/tx/")
+	if measured {
 		runtime.GC()
 		runtime.ReadMemStats(t.baseline)
+		defer brc31LivePeak(t.peak)()
 	}
-	recorder := &brc31MeasureWriter{ResponseRecorder: httptest.NewRecorder(), peak: t.peak}
+	recorder := httptest.NewRecorder()
 	t.handler.ServeHTTP(recorder, request)
-	response := recorder.ResponseRecorder.Result()
+	response := recorder.Result()
 	response.Request = request
 	return response, nil
 }
 
-// TestBRC31BodyExpansionMeasurement measures heap in use after an honest BRC-31
-// transaction request has passed through the bounding wrapper, the real auth
-// middleware and the body-reading handler. brc31BodyExpansion is its rounded-up
-// multiplier. Stray allocation elsewhere in the process can only add to a
-// sample, so the smallest of up to three samples is the measurement; the
-// copies themselves are deterministic.
+// TestBRC31BodyExpansionMeasurement measures the heap the body copies of an
+// honest BRC-31 transaction request keep live while it passes through the
+// bounding wrapper, the real auth middleware and the body-reading handler.
+// brc31BodyExpansion is its rounded-up multiplier.
+//
+// Heap in use read at one instant also counts garbage the collector has not
+// freed yet, and how much that is follows how much CPU the collector got: the
+// same 8 MiB body read 7.05x idle and 9x on a loaded host, and with the
+// collector off every copy ever made reads 9.1x. So the collector is off in
+// the measuring process and a sampler forces one after another while the
+// handler runs, reading the heap in use right after each; the highest sample is
+// the copies the request holds live at its widest, 6.0x. A single reading can
+// be off either way, though (a sampler that misses the widest instant read
+// 5.0x, and one reading in about eight read 9.1x, as if nothing had been
+// freed), so the measurement is the median of five readings.
 //
 // The measurement is process-wide heap, so the test runs it in a fresh
 // process of this test binary where nothing else allocates: tests running
@@ -84,19 +105,23 @@ func TestBRC31BodyExpansionMeasurement(t *testing.T) {
 		}
 		return
 	}
+	debug.SetGCPercent(-1)
 	const bodySize = 8 << 20
-	const samples = 3
+	const samples = 5
+	// The live copies measure 5.99x. One body copy more is 7x, which the 8x
+	// reservation still covers, so the reservation alone would not notice a
+	// handler that holds one more copy; this bound, half a body above the
+	// measurement, does. A change that adds a copy on purpose raises it here
+	// together with the reservation it then needs.
+	const liveBound = bodySize*6 + bodySize/2
 	payload := transactionOfSize(t, bodySize)
-	var delta int64
-	for i := 0; i < samples; i++ {
-		sample := measureBRC31BodyHeap(t, payload, bodySize)
-		if i == 0 || sample < delta {
-			delta = sample
-		}
-		if (delta+bodySize-1)/bodySize <= brc31BodyExpansion {
-			break
-		}
+	readings := make([]int64, samples)
+	for i := range readings {
+		readings[i] = measureBRC31BodyHeap(t, payload, bodySize)
 	}
+	sort.Slice(readings, func(i, j int) bool { return readings[i] < readings[j] })
+	delta := readings[samples/2]
+	t.Logf("readings: %v", readings)
 	runtime.KeepAlive(payload)
 	measured := (delta + bodySize - 1) / bodySize
 	t.Logf("BRC-31 body heap-in-use delta: %d bytes for %d bytes (rounded multiplier %d)", delta, bodySize, measured)
@@ -105,6 +130,9 @@ func TestBRC31BodyExpansionMeasurement(t *testing.T) {
 	}
 	if measured > brc31BodyExpansion {
 		t.Fatalf("measured multiplier %d exceeds reserved multiplier %d", measured, brc31BodyExpansion)
+	}
+	if delta > liveBound {
+		t.Fatalf("live body copies hold %d bytes, %.2fx the body, over the %.1fx they held when calibrated: a request path now holds another copy", delta, float64(delta)/bodySize, float64(liveBound)/bodySize)
 	}
 }
 

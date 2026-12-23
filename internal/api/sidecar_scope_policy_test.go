@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -162,6 +163,8 @@ func TestScopedQueuesAndOHTTPAdministrationOperatorOnly(t *testing.T) {
 	require.Equal(t, original.body, q.admin(t, "GET", "/admin/boxes", "").body)
 }
 
+var staleLagSeconds = regexp.MustCompile(`sync lag \d+s`)
+
 func TestScopedPrivateStatsOnlyAddsPrivateEnvelopes(t *testing.T) {
 	srv, _, _ := brc105AdminFixture(t)
 	t.Cleanup(srv.Close)
@@ -176,10 +179,25 @@ func TestScopedPrivateStatsOnlyAddsPrivateEnvelopes(t *testing.T) {
 		env.Sign(key)
 		require.NoError(t, srv.envelopeStore.Ingest(env))
 	}
+	// The header block reports how long ago the tip header was mined, in whole
+	// seconds read from the wall clock at each request. Three requests that
+	// straddle a second boundary then differ in that one number, and in the
+	// stale-headers warning that quotes it, whatever envelopes they may see.
+	// Take the number out of both; the rest of the comparison is unchanged.
 	decode := func(raw string) map[string]any {
 		t.Helper()
 		var result map[string]any
 		require.NoError(t, json.Unmarshal([]byte(raw), &result))
+		if headerInfo, ok := result["headers"].(map[string]any); ok {
+			delete(headerInfo, "sync_lag_secs")
+		}
+		if warnings, ok := result["warnings"].([]any); ok {
+			for i, warning := range warnings {
+				if text, ok := warning.(string); ok {
+					warnings[i] = staleLagSeconds.ReplaceAllString(text, "sync lag Ns")
+				}
+			}
+		}
 		return result
 	}
 	public := httptest.NewRecorder()

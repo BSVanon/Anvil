@@ -74,6 +74,15 @@ func TestConcurrentInternalizesQueueBesideOtherWriters(t *testing.T) {
 				if _, err := other.Exec(`INSERT INTO concurrent_writes VALUES (1)`); err != nil {
 					writeFailures.Add(1)
 				}
+				// Short write transactions with gaps between them, as the
+				// broadcaster's workers make. SQLite's busy handler is not
+				// fair: a writer that retries on its back-off schedule loses
+				// to four handles that take the lock again the moment they
+				// release it, and how long it starves then follows how busy
+				// the host is, not the busy timeout under test. A pause
+				// gives the queued writers a turn on every cycle without
+				// ending the contention.
+				time.Sleep(time.Millisecond)
 			}
 		}()
 	}

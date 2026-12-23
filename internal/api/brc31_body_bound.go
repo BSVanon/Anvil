@@ -21,9 +21,12 @@ const (
 
 	// brc31BodyExpansion covers the live request-body copies held by the
 	// bounding wrapper, go-bsv-middleware and the transaction handler. The
-	// calibration test measured 59,138,048 to 59,146,240 bytes of peak
+	// calibration test first read 59,138,048 to 59,146,240 bytes of peak
 	// heap-in-use growth for an 8,388,608-byte BRC-31 body (7.05x at the high
-	// end); eight bytes of reservation per body byte rounds up.
+	// end), garbage the collector had not freed yet included; eight bytes of
+	// reservation per body byte rounds up. It now measures the copies held live
+	// (about 50.3 MB, 6.0x) and fails above 6.5x, so a request path that holds
+	// one more copy fails it before the reservation is reached.
 	brc31BodyExpansion int64 = 8
 )
 

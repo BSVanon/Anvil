@@ -92,17 +92,37 @@ func meshBurstEnvelope(t *testing.T, key *ec.PrivateKey, sequence int) *envelope
 	return env
 }
 
+// callBroadcastPromptly runs one broadcast and fails if it takes more than the
+// original 200 ms. The call is timed inside its own goroutine, so how long that
+// goroutine took to start or the test's to wake is not in the reading; the
+// slow peer's write is held for an hour (holdSlowPeerWrites), so a broadcast
+// that waited on that peer's socket would not return at all, and the timer
+// from the moment the call began catches that.
 func callBroadcastPromptly(t *testing.T, manager *Manager, env *envelope.Envelope) {
 	t.Helper()
-	done := make(chan struct{})
+	const bound = 200 * time.Millisecond
+	took, began := make(chan time.Duration, 1), make(chan struct{})
 	go func() {
+		at := time.Now()
+		close(began)
 		manager.BroadcastEnvelope(env)
-		close(done)
+		took <- time.Since(at)
 	}()
+	<-began
 	select {
-	case <-done:
-	case <-time.After(200 * time.Millisecond):
-		t.Fatal("BroadcastEnvelope blocked on a peer socket")
+	case elapsed := <-took:
+		if elapsed > bound {
+			t.Fatalf("BroadcastEnvelope took %v, want at most %v", elapsed, bound)
+		}
+	case <-time.After(bound):
+		select {
+		case elapsed := <-took: // returned as the timer fired
+			if elapsed > bound {
+				t.Fatalf("BroadcastEnvelope took %v, want at most %v", elapsed, bound)
+			}
+		default:
+			t.Fatal("BroadcastEnvelope blocked on a peer socket")
+		}
 	}
 }
 
@@ -117,11 +137,40 @@ func managerTransportFor(t *testing.T, manager *Manager, identity string) *Serve
 	return peer.transport
 }
 
-func configureShortWriteTimeout(transport *ServerWSTransport) {
+// holdSlowPeerWrites keeps the transport's writer from timing out on its own, so
+// the stalled peer stays connected, with its writer blocked, for as long as the
+// test runs; evictStalledPeer then ends that write on the test's own signal.
+func holdSlowPeerWrites(transport *ServerWSTransport) {
 	transport.writeMu.Lock()
-	transport.writeTimeout = 100 * time.Millisecond
+	transport.writeTimeout = time.Hour
 	transport.minWriteRate = 1 << 30
 	transport.writeMu.Unlock()
+}
+
+// evictStalledPeer expires the write deadline of the stalled peer's blocked
+// write, once the transport reports a backlog (its writer is stuck on a frame
+// its reader will never take), and waits for the transport to close itself.
+// The writer sets a fresh deadline for each frame it starts, so a writer still
+// draining would overwrite one expiry with the next frame's hour; the expiry is
+// therefore repeated until the transport closes. The whole eviction is bound by
+// the original 2 s.
+func evictStalledPeer(t *testing.T, transport *ServerWSTransport) {
+	t.Helper()
+	timeout := time.After(2 * time.Second)
+	for {
+		if transport.Backlogged() {
+			if err := transport.conn.SetWriteDeadline(time.Now()); err != nil {
+				t.Fatalf("expire the stalled peer's write deadline: %v", err)
+			}
+		}
+		select {
+		case <-transport.Done():
+			return
+		case <-timeout:
+			t.Fatal("the stalled peer was not evicted within 2s of its write deadline expiring")
+		case <-time.After(time.Millisecond):
+		}
+	}
 }
 
 func waitUntilTransportReady(t *testing.T, transport *ServerWSTransport) {
@@ -155,7 +204,7 @@ func TestSlowPeerCannotBlockBroadcastToHealthyPeer(t *testing.T) {
 	}
 	slow := connectAdmittedStalledPeer(t, m, websocketURL(server.URL))
 	slowOnManager := managerTransportFor(t, m, slow.identity)
-	configureShortWriteTimeout(slowOnManager)
+	holdSlowPeerWrites(slowOnManager)
 	healthyIdentity := fmt.Sprintf("%x", hKey.PubKey().Compressed())
 	waitForMesh(t, 3*time.Second, func() bool {
 		return m.PeerCount() == 2 && len(m.Interests()[healthyIdentity]) == 1
@@ -170,6 +219,7 @@ func TestSlowPeerCannotBlockBroadcastToHealthyPeer(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	waitForMesh(t, 10*time.Second, func() bool { return healthyReceived.Load() == total })
+	evictStalledPeer(t, slowOnManager)
 	waitForMesh(t, 2*time.Second, func() bool { return m.PeerCount() == 1 })
 	if got := healthyOnManager.CloseReason(); got != "" {
 		t.Fatalf("healthy peer transport closed: %s", got)
@@ -198,7 +248,8 @@ func TestSlowPeerCannotBlockAnotherPeersReadLoop(t *testing.T) {
 		t.Fatal(err)
 	}
 	slow := connectAdmittedStalledPeer(t, m, websocketURL(server.URL))
-	configureShortWriteTimeout(managerTransportFor(t, m, slow.identity))
+	slowOnManager := managerTransportFor(t, m, slow.identity)
+	holdSlowPeerWrites(slowOnManager)
 	healthyIdentity := fmt.Sprintf("%x", hKey.PubKey().Compressed())
 	managerIdentity := fmt.Sprintf("%x", mKey.PubKey().Compressed())
 	waitForMesh(t, 3*time.Second, func() bool {
@@ -215,6 +266,7 @@ func TestSlowPeerCannotBlockAnotherPeersReadLoop(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	waitForMesh(t, 10*time.Second, func() bool { return managerReceived.Load() == total })
+	evictStalledPeer(t, slowOnManager)
 	waitForMesh(t, 2*time.Second, func() bool { return m.PeerCount() == 1 })
 	if got := healthyOnManager.CloseReason(); got != "" {
 		t.Fatalf("healthy peer transport closed: %s", got)

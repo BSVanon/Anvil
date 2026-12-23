@@ -80,8 +80,18 @@ rate_burst = 50
 		return a.meshPeers() == 1 && b.meshPeers() == 1 && g.meshPeers() == 3 && p.meshPeers() == 1
 	}, a, b, g, p)
 	// PeerCount is updated at admission just before the interest frame is
-	// handled; allow that final queued control frame to settle before publish.
-	time.Sleep(500 * time.Millisecond)
+	// handled, and no API shows whether it has been, so a fixed wait only
+	// guesses: an envelope published before a node's interest frame is
+	// handled is not forwarded to it, and never is again. Publish probes on a
+	// topic the class accepts until the public node's probe reaches every
+	// member, which can only happen over interests already in place; the
+	// probes are on their own topic, so the counts below do not see them.
+	probes := 0
+	waitForBridge(t, 30*time.Second, func() bool {
+		probes++
+		postBridgeEnvelope(t, p, "bridge:on:ready", fmt.Sprintf(`{"probe":%d}`, probes))
+		return nodeTopicCount(a, "bridge:on:ready") > 0 && nodeTopicCount(b, "bridge:on:ready") > 0 && nodeTopicCount(g, "bridge:on:ready") > 0
+	}, a, b, g, p)
 
 	postBridgeEnvelope(t, p, "bridge:on:item", `{"kind":"accepted"}`)
 	sendHostileClassEnvelopes(t, g, hostileKey,

@@ -326,6 +326,9 @@ func TestSidecarGASPPausesOnlyBoundTopicAndResumes(t *testing.T) {
 		stats, err := run()
 		finished <- result{stats, err}
 	}()
+	// The original limits stand, each measured from the event before it: the
+	// filter is called within 5 s of the run starting, and the other topic's
+	// admission lands within 2 s of that call, while the bound filter is held.
 	select {
 	case <-entered:
 	case early := <-finished:
@@ -335,6 +338,8 @@ func TestSidecarGASPPausesOnlyBoundTopicAndResumes(t *testing.T) {
 	}
 	select {
 	case <-otherStored:
+	case early := <-finished:
+		t.Fatalf("GASP finished without the other topic's admission while the bound filter was held: stats=%+v error=%v", early.stats, early.err)
 	case <-time.After(2 * time.Second):
 		t.Fatal("bound filter held up the other topic's GASP admission")
 	}
@@ -350,8 +355,25 @@ func TestSidecarGASPPausesOnlyBoundTopicAndResumes(t *testing.T) {
 	require.NoError(t, err)
 	require.Positive(t, paused.backingOff)
 	require.False(t, held("tm_bound"))
-	<-time.After(3100 * time.Millisecond)
-	_, err = run()
-	require.NoError(t, err)
-	require.True(t, held("tm_bound"))
+	// The pause ends by itself. Watch it end without running a pass meanwhile
+	// (a pass during the pause only grows the sync back-off), then run until
+	// the topic is stored, which waits out the short back-off the paused pass
+	// set. Both stop at the original's limit, 3.1 s from the paused pass, so a
+	// pause that outlasts its 3 s, or never ends, fails here.
+	resumeBy := time.Now().Add(3100 * time.Millisecond)
+	for reg.AdmissionPaused("tm_bound") {
+		if time.Now().After(resumeBy) {
+			t.Fatal("the pause was still on 3.1 s after the paused pass")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	for !held("tm_bound") {
+		if time.Now().After(resumeBy) {
+			t.Fatal("the bound topic was still not stored 3.1 s after the paused pass")
+		}
+		_, err = run()
+		require.NoError(t, err)
+		time.Sleep(10 * time.Millisecond)
+	}
+	require.False(t, reg.AdmissionPaused("tm_bound"))
 }

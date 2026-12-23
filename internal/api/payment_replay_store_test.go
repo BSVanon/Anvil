@@ -196,7 +196,12 @@ func TestDirectPaymentReplayBootSkipsMalformedRecordsAndRepairsTail(t *testing.T
 	badCRC := encodePaymentReplayRecord(persistedPaymentReplay{txid: replayTxID(2), acceptedAt: now, headerTip: 700_000})
 	badCRC[len(badCRC)-1] ^= 0xff
 	zero := encodePaymentReplayRecord(persistedPaymentReplay{acceptedAt: now, headerTip: 700_000})
-	future := encodePaymentReplayRecord(persistedPaymentReplay{txid: replayTxID(3), acceptedAt: now.Add(5*time.Minute + time.Second), headerTip: 700_000})
+	// Boot judges "future" against its own wall clock, which has moved on from
+	// now (truncated to the second above) by however long setup took. A record
+	// a second past the five-minute tolerance is inside it once that has taken
+	// a second, so the record sits an hour ahead; the boundary itself is
+	// pinned against a fixed clock in TestDecodePaymentReplayRecordFutureTolerance.
+	future := encodePaymentReplayRecord(persistedPaymentReplay{txid: replayTxID(3), acceptedAt: now.Add(time.Hour), headerTip: 700_000})
 	for _, raw := range [][]byte{badCRC[:], zero[:], future[:], {1, 2, 3, 4, 5, 6, 7}} {
 		if err := writeAll(file, raw); err != nil {
 			t.Fatal(err)
@@ -246,6 +251,28 @@ func TestDirectPaymentReplayBootSkipsMalformedRecordsAndRepairsTail(t *testing.T
 	info, _ := os.Stat(reopened.path)
 	if (info.Size()-directPaymentReplayHeaderSize)%directPaymentReplayRecordSize != 0 {
 		t.Fatalf("repaired file size %d is not record-aligned", info.Size())
+	}
+}
+
+// TestDecodePaymentReplayRecordFutureTolerance pins the five-minute tolerance
+// for records stamped ahead of the clock, against a clock the test holds.
+func TestDecodePaymentReplayRecordFutureTolerance(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	for _, test := range []struct {
+		name       string
+		acceptedAt time.Time
+		want       bool
+	}{
+		{"now", now, true},
+		{"at the tolerance", now.Add(5 * time.Minute), true},
+		{"one second past the tolerance", now.Add(5*time.Minute + time.Second), false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			raw := encodePaymentReplayRecord(persistedPaymentReplay{txid: replayTxID(7), acceptedAt: test.acceptedAt, headerTip: 700_000})
+			if _, ok := decodePaymentReplayRecord(raw[:], now); ok != test.want {
+				t.Fatalf("decode accepted=%v, want %v", ok, test.want)
+			}
+		})
 	}
 }
 

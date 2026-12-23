@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"math/rand"
 	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -270,8 +272,26 @@ func (b *lockedBuffer) String() string {
 	return b.b.String()
 }
 
+// freeLoopbackAddress returns a loopback address nothing listens on now. A
+// node started later binds it, and the kernel hands every outgoing connection
+// on the host (this suite's clients, other processes' tests) a port from its
+// ephemeral range, so a port taken from that range can be held by one of those
+// by the time the node binds, and the node exits with "address already in use".
+// The port is therefore taken below the ephemeral range, which only another
+// listener can occupy, and from :0 only if that range cannot be read or is full.
 func freeLoopbackAddress(t *testing.T) string {
 	t.Helper()
+	if low := ephemeralPortLow(); low > 20000 {
+		for attempt := 0; attempt < 200; attempt++ {
+			addr := fmt.Sprintf("127.0.0.1:%d", 20000+rand.Intn(low-20000))
+			if listener, err := net.Listen("tcp", addr); err == nil {
+				if err := listener.Close(); err != nil {
+					t.Fatalf("release loopback port: %v", err)
+				}
+				return addr
+			}
+		}
+	}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("reserve loopback port: %v", err)
@@ -281,6 +301,38 @@ func freeLoopbackAddress(t *testing.T) string {
 		t.Fatalf("release loopback port: %v", err)
 	}
 	return addr
+}
+
+// TestFreeLoopbackAddressAvoidsEphemeralRange pins what the helper is for: the
+// address is outside the range the kernel gives outgoing connections.
+func TestFreeLoopbackAddressAvoidsEphemeralRange(t *testing.T) {
+	low := ephemeralPortLow()
+	if low == 0 {
+		t.Skip("the host does not report its ephemeral port range")
+	}
+	for i := 0; i < 50; i++ {
+		_, port, err := net.SplitHostPort(freeLoopbackAddress(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n, _ := strconv.Atoi(port); n >= low {
+			t.Fatalf("address port %d is inside the ephemeral range starting at %d, where an outgoing connection can take it before the node binds", n, low)
+		}
+	}
+}
+
+// ephemeralPortLow is the lowest port the kernel assigns to outgoing
+// connections, or 0 when the host does not say.
+func ephemeralPortLow() int {
+	raw, err := os.ReadFile("/proc/sys/net/ipv4/ip_local_port_range")
+	if err != nil {
+		return 0
+	}
+	var low, high int
+	if _, err := fmt.Sscan(string(raw), &low, &high); err != nil {
+		return 0
+	}
+	return low
 }
 
 func replaceConfigValue(t *testing.T, config, section, key, value string) string {

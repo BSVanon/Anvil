@@ -103,6 +103,8 @@ func TestDirectPaymentReplayCloseBoundWithBlockedMaintenanceSteps(t *testing.T) 
 			pg.replays.claim(txid)
 			pg.replays.endDirectAt(txid, true, pg.replays.now(), 700_000)
 			ticks <- pg.replayLastCleanup.Add(directPaymentReplayCleanupEvery + time.Second)
+			// The tick reaches the step as soon as the maintenance goroutine runs;
+			// the bound is the original 2 s, from the tick.
 			select {
 			case <-started:
 			case <-time.After(2 * time.Second):
@@ -113,10 +115,31 @@ func TestDirectPaymentReplayCloseBoundWithBlockedMaintenanceSteps(t *testing.T) 
 			if err != nil {
 				t.Fatal(err)
 			}
-			startedClose := time.Now()
-			pg.closePaymentReplayStore()
-			if elapsed := time.Since(startedClose); elapsed > directPaymentReplayMaintenanceStopTimeout+time.Second {
-				t.Fatalf("Close took %s, maintenance bound is %s", elapsed, directPaymentReplayMaintenanceStopTimeout)
+			// Close is timed inside the goroutine that runs it, from the instruction
+			// before the call to the one after, so how long this goroutine took to
+			// start, or the test's to wake, is not in the reading. The bounds are the
+			// original's: it cannot return before its own maintenance timer with the
+			// step still blocked, and not more than a second after it.
+			bound := directPaymentReplayMaintenanceStopTimeout + time.Second
+			took, began := make(chan time.Duration, 1), make(chan struct{})
+			go func() {
+				at := time.Now()
+				close(began)
+				pg.closePaymentReplayStore()
+				took <- time.Since(at)
+			}()
+			<-began
+			var elapsed time.Duration
+			select {
+			case elapsed = <-took:
+			case <-time.After(bound):
+				t.Fatalf("Close still running %s after it began, bound is %s", bound, bound)
+			}
+			if elapsed < directPaymentReplayMaintenanceStopTimeout {
+				t.Fatalf("Close returned after %s with the step still blocked, before its %s maintenance bound", elapsed, directPaymentReplayMaintenanceStopTimeout)
+			}
+			if elapsed > bound {
+				t.Fatalf("Close took %s, bound is %s", elapsed, bound)
 			}
 			if count := strings.Count(logs.String(), "shutdown wait expired"); count != 1 {
 				t.Fatalf("shutdown warnings = %d, want 1; logs=%q", count, logs.String())

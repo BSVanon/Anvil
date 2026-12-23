@@ -144,15 +144,20 @@ func (m *Manager) dialExchangeCandidate(ctx context.Context, candidate *peerCand
 		return
 	}
 	m.noteExchangeSuccess(candidate.Identity)
+	// Record the back-off before the connection leaves the peer table. The
+	// candidate is skipped while connected; once removed with its back-off
+	// still unset (as it was when this ran after the removal), a dial round
+	// landing in between found it dialable and redialed a peer that had just
+	// closed on it, such as one at its mesh cap.
+	var reason string
 	select {
 	case <-ctx.Done():
-		m.removeMeshPeerWithReason(mp, "context_cancelled")
+		reason = "context_cancelled"
 	case <-transport.Done():
-		reason := transport.CloseReason()
+		reason = transport.CloseReason()
 		if reason == "" {
 			reason = "transport_closed"
 		}
-		m.removeMeshPeerWithReason(mp, reason)
 	}
 	m.pex.mu.Lock()
 	if current := m.pex.candidates[candidate.Identity]; current != nil {
@@ -160,6 +165,7 @@ func (m *Manager) dialExchangeCandidate(ctx context.Context, candidate *peerCand
 		current.NextTry = time.Now().Add(peerExchangeBackoffBase)
 	}
 	m.pex.mu.Unlock()
+	m.removeMeshPeerWithReason(mp, reason)
 }
 
 func (m *Manager) noteExchangeSuccess(identity string) {

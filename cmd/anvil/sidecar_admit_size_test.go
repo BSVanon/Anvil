@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -59,6 +60,49 @@ func decisionBEEFAtSizeWithProof(t *testing.T, size, matches int, attachProof fu
 	return body, tx
 }
 
+// sizeAdmissionRequest is what sizeDecisionFilter reads of an admission request.
+type sizeAdmissionRequest struct {
+	Txid    string
+	Outputs []uint32
+	BEEF    int // decoded length of the beef field
+}
+
+// readSizeAdmissionRequest reads a request the way the node writes it (the beef
+// field last, as base64) without decoding the beef: the node's whole decision
+// must finish inside the side-car decision deadline, 3 s, and decoding a
+// near-limit body field by field in this server takes most of that under the
+// race detector, so a loaded host timed the node's decision out here and
+// reported the filter unavailable. The decoded length comes from the base64
+// text, which is exact.
+func readSizeAdmissionRequest(body io.Reader) (sizeAdmissionRequest, error) {
+	raw, err := io.ReadAll(body)
+	if err != nil {
+		return sizeAdmissionRequest{}, err
+	}
+	const marker = `"beef":"`
+	at := bytes.LastIndex(raw, []byte(marker))
+	if at < 0 || !bytes.HasSuffix(raw, []byte(`"}`)) {
+		return sizeAdmissionRequest{}, errors.New("no beef field at the end of the request")
+	}
+	encoded := raw[at+len(marker) : len(raw)-2]
+	head := append(append([]byte(nil), raw[:at]...), `"beef":""}`...)
+	var fields struct {
+		Txid    string
+		Outputs []uint32
+	}
+	if err := json.Unmarshal(head, &fields); err != nil {
+		return sizeAdmissionRequest{}, err
+	}
+	if len(encoded)%4 != 0 {
+		return sizeAdmissionRequest{}, errors.New("beef is not padded base64")
+	}
+	size := len(encoded) / 4 * 3
+	for padding := 0; padding < 2 && len(encoded) > padding && encoded[len(encoded)-1-padding] == '='; padding++ {
+		size--
+	}
+	return sizeAdmissionRequest{Txid: fields.Txid, Outputs: fields.Outputs, BEEF: size}, nil
+}
+
 func sizeDecisionFilter(t *testing.T) (*sidecar.Registry, func(string) []int) {
 	t.Helper()
 	var mu sync.Mutex
@@ -68,18 +112,14 @@ func sizeDecisionFilter(t *testing.T) (*sidecar.Registry, func(string) []int) {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
-		var req struct {
-			Txid    string
-			Outputs []uint32
-			BEEF    []byte
-		}
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || len(req.Outputs) == 0 {
+		req, err := readSizeAdmissionRequest(r.Body)
+		if err != nil || len(req.Outputs) == 0 {
 			t.Errorf("read admission request %s: %v", r.URL.Path, err)
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
 		mu.Lock()
-		sizes[req.Txid] = append(sizes[req.Txid], len(req.BEEF))
+		sizes[req.Txid] = append(sizes[req.Txid], req.BEEF)
 		mu.Unlock()
 		_, _ = io.WriteString(w, `{"admit":[0]}`)
 	}))

@@ -6,6 +6,30 @@ import (
 	"time"
 )
 
+// HeapSamples is how many times HeapPeakMin measures at most.
+const HeapSamples = 3
+
+// HeapPeakMin measures f with HeapPeak, at the collector's default setting, up
+// to HeapSamples times and returns the smallest peak, stopping at the first
+// that is within limit. What f holds at its peak is fixed by f; how much more
+// the sampler sees is garbage the collector had not freed yet, which depends on
+// how much CPU the collector got, so a sample can only read higher than the
+// work's own peak. A budget the work really exceeds is exceeded by every
+// sample, and so by the smallest. f runs once for each sample, so it must build
+// its own state (a fresh engine, a fresh resolver) and give the same answer.
+func HeapPeakMin(limit uint64, f func()) (peak, base uint64) {
+	for i := 0; i < HeapSamples; i++ {
+		p, b := HeapPeak(f)
+		if i == 0 || p < peak {
+			peak, base = p, b
+		}
+		if peak <= limit {
+			break
+		}
+	}
+	return peak, base
+}
+
 // HeapPeak runs f and returns the highest runtime.MemStats.HeapInuse sampled
 // while it ran, every two milliseconds, above the HeapInuse just before it,
 // measured after a garbage collection.

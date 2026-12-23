@@ -233,8 +233,12 @@ func TestWireGateway_DisabledStartsNoListeners(t *testing.T) {
 // TestWireGateway_DisabledStartsNoListeners's positive counterpart: with
 // [gateway] on, both the https and the plain listener actually come up.
 func TestWireGateway_EnabledStartsListeners(t *testing.T) {
-	const httpsAddr = "127.0.0.1:48444"
-	const httpAddr = "127.0.0.1:48081"
+	// Fixed ports sit in the range the kernel hands out to outgoing
+	// connections, so another test's client can hold one when this binds, and
+	// a listener the test never closed would still hold it on the next run.
+	// Reserve free ports, and shut the servers down at the end.
+	httpsAddr := freeLoopbackAddress(t)
+	httpAddr := freeLoopbackAddress(t)
 	dir := t.TempDir()
 
 	cfg := &config.Config{}
@@ -246,9 +250,16 @@ func TestWireGateway_EnabledStartsListeners(t *testing.T) {
 	cfg.Gateway.HTTPSListen = httpsAddr
 	cfg.Gateway.HTTPListen = httpAddr
 
+	// The call under test is wireGateway itself, so a wrapper that stops
+	// starting the listeners fails here. The runtime only collects the servers
+	// wireGateway registers, for the cleanup.
+	rt := &nodeRuntime{}
+	t.Cleanup(rt.shutdownHTTPServers)
 	srv := newTestAPIServer(t)
-	_ = wireGateway(cfg, srv, slog.Default(), trackingDeps{})
+	_ = wireGateway(cfg, srv, slog.Default(), trackingDeps{}, rt)
 
+	// The listeners bind on goroutines wireGateway starts, so the bind is
+	// polled for, within the original shared 2 s.
 	deadline := time.Now().Add(2 * time.Second)
 	for _, addr := range []string{httpsAddr, httpAddr} {
 		var lastErr error
