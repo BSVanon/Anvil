@@ -520,7 +520,11 @@ on evidence that its side-car, or its filter state, was down:
 
 A health probe that fails by itself owes nothing. A probe that fails for
 good, such as a `health_path` that answers 404, while decisions are
-answered causes no reconnect, however long it lasts. A real outage still
+answered causes no reconnect, unless an envelope is refused retryably in
+between. Then one envelope that the filter keeps answering with an error
+status gives one recovery reconnect per eligible peer at most every 10
+minutes, until the health path is fixed. Doctor shows the failing probe.
+A real outage still
 recovers: envelopes refused during it, a failing probe, then a passing probe
 or an answered decision give one recovery reconnect.
 
