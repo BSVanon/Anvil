@@ -274,9 +274,17 @@ func (d *Directory) SweepExpired() int {
 	return removed
 }
 
-func (d *Directory) CleanupOnBoot(localDomains map[string]string, logger *slog.Logger) int {
+// CleanupOnBoot removes expired entries, entries of this node's own domains
+// under a different identity, and this node's own entries the configuration no
+// longer names: a self-registered entry on a domain not in localDomains or on a
+// topic not in topics.
+func (d *Directory) CleanupOnBoot(localDomains map[string]string, topics []string, logger *slog.Logger) int {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	configured := make(map[string]struct{}, len(topics))
+	for _, topic := range topics {
+		configured[topic] = struct{}{}
+	}
 	cutoff := time.Now().Add(-d.ttl)
 	batch, removed := new(leveldb.Batch), 0
 	iter := d.db.NewIterator(util.BytesPrefix(prefixSHIP), nil)
@@ -293,8 +301,10 @@ func (d *Directory) CleanupOnBoot(localDomains map[string]string, logger *slog.L
 		expired := seen.Before(cutoff) && entry.TxID != selfRegisteredTxID
 		currentID, local := localDomains[entry.Domain]
 		staleLocal := local && entry.IdentityPub != currentID
-		if entry.TxID == selfRegisteredTxID && !local {
-			staleLocal = true // the configuration no longer names this domain
+		if entry.TxID == selfRegisteredTxID {
+			if _, named := configured[entry.Topic]; !local || !named {
+				staleLocal = true // the configuration no longer names this domain or topic
+			}
 		}
 		if !expired && !staleLocal {
 			continue

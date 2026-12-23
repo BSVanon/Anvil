@@ -250,7 +250,7 @@ func (rt *nodeRuntime) wireOverlay() {
 				}
 
 				localDomains := map[string]string{domain: identityHex}
-				if cleaned := overlayDir.CleanupOnBoot(localDomains, logger); cleaned > 0 {
+				if cleaned := overlayDir.CleanupOnBoot(localDomains, cfg.Overlay.Topics, logger); cleaned > 0 {
 					log.Printf("overlay: cleaned %d stale SHIP entries on boot", cleaned)
 				}
 

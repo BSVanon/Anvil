@@ -34,6 +34,7 @@ func (m *Manager) ConnectSeedWithReconnect(ctx context.Context, endpoint string,
 			knownIdentity = identity
 			m.noteSeedIdentity(identity)
 		}
+		m.noteSeedDial(endpoint, identity, err == nil || errors.Is(err, errDuplicateConnection))
 		if err != nil {
 			switch {
 			case errors.Is(err, errSelfConnection):

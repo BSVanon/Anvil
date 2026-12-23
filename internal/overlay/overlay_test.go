@@ -158,7 +158,7 @@ func TestCleanupOnBoot(t *testing.T) {
 
 	// Cleanup: local.com should be cleaned (re-key + expired), remote.com should be cleaned (expired)
 	localDomains := map[string]string{"local.com": "new_identity_new_identity_new_identity_new_identity_new_identity_00"}
-	cleaned := d.CleanupOnBoot(localDomains, nil)
+	cleaned := d.CleanupOnBoot(localDomains, nil, nil)
 	if cleaned != 2 {
 		t.Fatalf("expected 2 cleaned, got %d", cleaned)
 	}
@@ -177,7 +177,7 @@ func TestCleanupOnBootKeepsFreshRemote(t *testing.T) {
 	d.AddSHIPPeerFromGossip("old_local_old_local_old_local_old_local_old_local_old_local_old_loc", "local.com", "Local", "0.4.0", "anvil:mainnet")
 
 	localDomains := map[string]string{"local.com": "new_local_new_local_new_local_new_local_new_local_new_local_new_loc"}
-	cleaned := d.CleanupOnBoot(localDomains, nil)
+	cleaned := d.CleanupOnBoot(localDomains, nil, nil)
 	if cleaned != 1 {
 		t.Fatalf("expected 1 cleaned (re-key only), got %d", cleaned)
 	}

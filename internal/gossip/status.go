@@ -122,7 +122,9 @@ func (m *Manager) OperatorPeerList() []PeerInfo {
 // DialedPeers returns the connections this node dialed itself, each with the
 // identity BRC-31 proved on it and the URL it dialed. It is for the node's own
 // trust decisions, never a public or admin answer: a connection the peer opened
-// is left out, since its endpoint is the client's own Origin.
+// is left out, since its endpoint is the client's own Origin. A configured seed
+// whose own dial proved an identity that is connected (even through the socket
+// the peer opened) is listed too.
 func (m *Manager) DialedPeers() []PeerInfo {
 	if m == nil {
 		return nil
@@ -131,15 +133,35 @@ func (m *Manager) DialedPeers() []PeerInfo {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	var list []PeerInfo
+	connected := make(map[string]struct{}, len(m.peers))
 	for _, p := range m.peers {
-		if p.Direction != "outbound" {
+		identity := statusPeerIdentity(p)
+		if identity == "" {
 			continue
 		}
-		if identity := statusPeerIdentity(p); identity != "" {
+		connected[identity] = struct{}{}
+		if p.Direction == "outbound" {
 			list = append(list, peerInfo(p, identity, false, now))
 		}
 	}
+	// A configured seed this node dialed and BRC-31 proved is counted as dialed
+	// whichever socket stayed: the higher identity of a reciprocal seed pair
+	// keeps the inbound one.
+	for _, proven := range m.seedProvenPeers(connected) {
+		if !dialedListed(list, proven) {
+			list = append(list, proven)
+		}
+	}
 	return list
+}
+
+func dialedListed(list []PeerInfo, want PeerInfo) bool {
+	for _, have := range list {
+		if have.Identity == want.Identity && have.Endpoint == want.Endpoint {
+			return true
+		}
+	}
+	return false
 }
 
 // peerListLocked builds the public snapshot without acquiring m.mu. Keeping

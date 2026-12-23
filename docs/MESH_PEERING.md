@@ -372,11 +372,14 @@ names one of this node's own keys (its node identity or a `mesh.local_pubkeys`
 entry, in compressed or uncompressed form) is ignored: it is neither stored nor
 forwarded. So is a peer's claim, under any key and on any topic, for this
 node's own origin. The origin is compared normalized: scheme and host in lower
-case, no trailing slash, default ports removed (https 443, http 80). Such a
+case, no trailing slash, no trailing dot on the host, an international host in
+its ASCII (punycode) form, the port read as a number, default ports removed
+(https 443, http 80). Such a
 claim is dropped and not forwarded, and it never removes or replaces this
 node's own entries. The node's own entries are kept while its configuration
 names them: the 6 h expiry sweep skips them, and they are removed at boot only
-when the configuration no longer names their domain or identity. A claim about
+when the configuration no longer names their domain, identity or topic (an
+entry on a topic taken out of `overlay.topics` is retired at the next start). A claim about
 another identity and origin is kept as before; the signed heartbeat `api_url`
 is what binds a node's `url` to its identity in `GET /mesh/nodes`.
 
@@ -387,8 +390,10 @@ claims stored before an upgrade are not purged; they are no longer refreshed
 and expire within the 6 h SHIP TTL.
 
 Two more. Two of an operator's own nodes behind one shared domain each refuse
-the other's gossip claim for that domain: give each node its own domain, or
-list the peer on `/overlay/register`. And a `mesh.local_pubkeys` entry written
+the other's gossip claim for that domain: give each node its own domain. Listing
+the peer on `/overlay/register` is only a stopgap: that entry is not renewed by
+the peer's own gossip and expires with the 6 h SHIP TTL, so it has to be
+registered again at least that often. And a `mesh.local_pubkeys` entry written
 uncompressed now promotes at the public floor like its compressed form.
 
 Each peer's inbound SHIP sync messages share a small per-peer budget, separate

@@ -209,6 +209,7 @@ type Manager struct {
 	// scoped to the current live connections makes rolling upgrades safe even
 	// if a node later rolls back while retaining its identity key.
 	duplicateSafePeers map[string]struct{}
+	seedProof          seedProofs
 	identityRemovalSeq map[string]identityRemoval
 	identityRemovalAge *identityRemovalOrder
 	// disableDuplicateConvergence emulates a peer predating capability

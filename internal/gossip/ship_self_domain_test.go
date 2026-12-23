@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/BSVanon/Anvil/internal/envelope"
 	"github.com/BSVanon/Anvil/internal/overlay"
@@ -24,7 +25,12 @@ type selfDomainFixture struct {
 // node's own SHIP entry, so each assertion starts from the same clean state.
 func newSelfDomainFixture(t *testing.T, domain, topic string) *selfDomainFixture {
 	t.Helper()
-	directory, err := overlay.NewDirectory(t.TempDir())
+	return newSelfDomainFixtureTTL(t, domain, topic, overlay.DefaultSHIPTTL)
+}
+
+func newSelfDomainFixtureTTL(t *testing.T, domain, topic string, ttl time.Duration) *selfDomainFixture {
+	t.Helper()
+	directory, err := overlay.NewDirectoryWithTTL(t.TempDir(), ttl)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,11 +116,18 @@ func TestSHIPClaimVariantsOfOwnOriginAreDroppedNotForwarded(t *testing.T) {
 }
 
 // The self entry stays in the re-announce set (what ReannounceToAll sends)
-// after the directory's expiry sweep.
+// after the directory's expiry sweep has run on entries past the TTL: a gossip
+// entry of the same age is swept, the self entry is not.
 func TestSelfEntryStaysInReannounceSetAfterSweep(t *testing.T) {
 	const domain, topic = "https://node.example", "anvil:mainnet"
-	f := newSelfDomainFixture(t, domain, topic)
-	f.directory.SweepExpired()
+	f := newSelfDomainFixtureTTL(t, domain, topic, time.Millisecond)
+	if err := f.directory.AddSHIPPeerFromGossipOrigin(f.attackerID, "https://peer.example", "p", "1", topic, envelope.OpenOrigin()); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(20 * time.Millisecond)
+	if swept := f.directory.SweepExpired(); swept != 1 {
+		t.Fatalf("SweepExpired removed %d, want only the aged gossip entry", swept)
+	}
 	entries := f.manager.allSHIPEgressEntries(true)
 	if len(entries) != 1 || entries[0].info.IdentityPub != f.nodeID || entries[0].info.Domain != domain {
 		t.Fatalf("re-announce set = %+v, want the self entry", entries)

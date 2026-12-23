@@ -59,33 +59,84 @@ func requireTopLevelCalls(t *testing.T, name, fn string, calls ...string) {
 	t.Fatalf("%s: function %s not found", name, fn)
 }
 
-// requireKeyedCall fails unless some composite literal of type lit in file has
-// the field key set to a call of fn.
-func requireKeyedCall(t *testing.T, name, lit, key, fn string) {
+// requireLiveStartedLiteral fails unless the live path of a function of file
+// starts the daemon thing with a literal of type lit whose key is a call of fn
+// on exactly the identifiers args: a statement `recv.callee(lit{key: fn(args)})`
+// in the body of fn's FuncDecl, nested only in `if recv.callee != nil` blocks
+// (so not in a dead branch, a closure or a comment, and not a copy next to a
+// literal that dropped the key).
+func requireLiveStartedLiteral(t *testing.T, name, decl, recv, callee, lit, key, fn string, args ...string) {
 	t.Helper()
-	found := false
-	ast.Inspect(parseWiringFile(t, name), func(n ast.Node) bool {
-		comp, ok := n.(*ast.CompositeLit)
+	for _, d := range parseWiringFile(t, name).Decls {
+		fd, ok := d.(*ast.FuncDecl)
+		if !ok || fd.Name.Name != decl || fd.Body == nil {
+			continue
+		}
+		if liveStartedLiteral(fd.Body.List, recv, callee, lit, key, fn, args) {
+			return
+		}
+		t.Fatalf("%s: %s does not start %s.%s with a %s whose %s is %s(%v) on the live path",
+			name, decl, recv, callee, lit, key, fn, args)
+	}
+	t.Fatalf("%s: function %s not found", name, decl)
+}
+
+func liveStartedLiteral(list []ast.Stmt, recv, callee, lit, key, fn string, args []string) bool {
+	isMember := func(e ast.Expr) bool {
+		sel, ok := e.(*ast.SelectorExpr)
 		if !ok {
-			return true
+			return false
 		}
-		if id, isIdent := comp.Type.(*ast.Ident); !isIdent || id.Name != lit {
-			return true
-		}
-		for _, element := range comp.Elts {
-			kv, ok := element.(*ast.KeyValueExpr)
+		x, ok := sel.X.(*ast.Ident)
+		return ok && x.Name == recv && sel.Sel.Name == callee
+	}
+	for _, stmt := range list {
+		switch s := stmt.(type) {
+		case *ast.IfStmt:
+			cond, ok := s.Cond.(*ast.BinaryExpr)
+			if !ok || cond.Op != token.NEQ || !isMember(cond.X) || s.Init != nil {
+				continue
+			}
+			if nilIdent, ok := cond.Y.(*ast.Ident); ok && nilIdent.Name == "nil" &&
+				liveStartedLiteral(s.Body.List, recv, callee, lit, key, fn, args) {
+				return true
+			}
+		case *ast.ExprStmt:
+			call, ok := s.X.(*ast.CallExpr)
+			if !ok || !isMember(call.Fun) || len(call.Args) != 1 {
+				continue
+			}
+			comp, ok := call.Args[0].(*ast.CompositeLit)
 			if !ok {
 				continue
 			}
-			k, _ := kv.Key.(*ast.Ident)
-			call, _ := kv.Value.(*ast.CallExpr)
-			if k != nil && k.Name == key && call != nil && calledName(call) == fn {
-				found = true
+			if id, isIdent := comp.Type.(*ast.Ident); !isIdent || id.Name != lit {
+				continue
+			}
+			for _, element := range comp.Elts {
+				kv, ok := element.(*ast.KeyValueExpr)
+				if !ok {
+					continue
+				}
+				k, _ := kv.Key.(*ast.Ident)
+				value, _ := kv.Value.(*ast.CallExpr)
+				if k == nil || k.Name != key || value == nil {
+					continue
+				}
+				if f, ok := value.Fun.(*ast.Ident); !ok || f.Name != fn || len(value.Args) != len(args) {
+					continue
+				}
+				match := true
+				for i, arg := range value.Args {
+					if id, ok := arg.(*ast.Ident); !ok || id.Name != args[i] {
+						match = false
+					}
+				}
+				if match {
+					return true
+				}
 			}
 		}
-		return true
-	})
-	if !found {
-		t.Fatalf("%s: no %s literal sets %s from a call of %s", name, lit, key, fn)
 	}
+	return false
 }

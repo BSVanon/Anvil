@@ -19,7 +19,11 @@ import (
 // and the BRC-31 handshake on that connection proves the identity). An inbound
 // connection never names a peer by endpoint, since its endpoint is the
 // client's own websocket Origin; it counts only if its identity key is named.
-// A peer that is only known through a heartbeat or gossip is not named. The
+// A dial this node made to a configured seed counts when its identity is
+// connected, even if the connection that stayed is the peer's own (a reciprocal
+// seed pair keeps the socket the lower identity dialed). The release's default
+// seed (config.DefaultMeshSeed) never names a peer. A peer that is only known
+// through a heartbeat or gossip is not named. The
 // overlay URL such a peer announces is trusted as the operator's own; any
 // other peer's is not.
 func namedMeshIdentities(cfg *config.Config, manager *gossip.Manager) func() map[string]struct{} {
@@ -43,15 +47,22 @@ func namedFromPeers(cfg *config.Config, connected []gossip.PeerInfo) map[string]
 		add(peer)
 	}
 	seeds := make(map[string]struct{})
+	addSeed := func(endpoint string) {
+		// The release's bootstrap seed is written by the guided installer, not
+		// chosen by the operator: it never names a peer. Its URLs are public.
+		if key := seedKey(endpoint); key != seedKey(config.DefaultMeshSeed) {
+			seeds[key] = struct{}{}
+		}
+	}
 	for _, seed := range append(append([]string(nil), cfg.Mesh.Seeds...), cfg.Peers.Seeds...) {
-		seeds[seedKey(seed)] = struct{}{}
+		addSeed(seed)
 	}
 	for _, class := range cfg.Mesh.Classes {
 		for _, peer := range class.Peers {
 			if identity, endpoint, err := config.ParseMeshClassPeer(peer); err == nil {
 				add(identity)
 				if endpoint != "" {
-					seeds[seedKey(endpoint)] = struct{}{}
+					addSeed(endpoint)
 				}
 			}
 		}

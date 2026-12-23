@@ -278,4 +278,12 @@ func TestTopicCounterStaysReadableByThePreviousRelease(t *testing.T) {
 	if got := mustTopicSize(t, s, topic); got != rebuilt {
 		t.Fatalf("counter %+v after the rebuild, want %+v", got, rebuilt)
 	}
+	// The records still hold the three outputs, so the rebuild must bring back
+	// exactly what the writes counted, not what the previous release left.
+	if rebuilt != live {
+		t.Fatalf("rebuilt counter %+v differs from the records' count %+v", rebuilt, live)
+	}
+	if rebuilt.Outputs == previous.Outputs {
+		t.Fatalf("the rebuild kept the previous release's count %d", previous.Outputs)
+	}
 }

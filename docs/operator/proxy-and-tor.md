@@ -85,9 +85,18 @@ The node divides its destinations in two.
   `mesh.allowed_peers` or in a `mesh.classes` peer entry, or it is on a
   connection this node dialed to an endpoint you configured in `mesh.seeds`,
   `peers.seeds` or a `mesh.classes` peer URL, and the identity is the one
-  BRC-31 proved on that connection. A connection the peer opened to you never
-  names it by endpoint, since the endpoint of such a connection is whatever the
-  client sent. The announced URL is read only from the advert in this node's
+  BRC-31 proved on that connection. The mesh dials `mesh.seeds` and the
+  `mesh.classes` peer URLs; it does not dial `peers.seeds`, so a peer listed
+  only there is named only if a dial of that exact URL happens (a learned-peer
+  dial, for example) and BRC-31 proves it. A dial of your own that ended as a
+  duplicate counts too: when two nodes list each other in `mesh.seeds`, the
+  connection that stays is the one the lower identity dialed, and each node
+  still names the other from its own dial while that peer is connected. The
+  release's default seed (the one the guided installer writes) never names a
+  peer. A connection the peer opened to you never names it by endpoint, since
+  the endpoint of such a connection is whatever the client sent. Prefer `wss://`
+  seeds: a plaintext `ws://` seed proves only who answered on the path, so a
+  party on that path can answer the dial with its own key and be named. The announced URL is read only from the advert in this node's
   own SHIP store, which the node's `tm_ship` admission checked (the advert's
   signature by its identity key, and that the locking key is the one derived
   for it); it is never taken from another node's `ls_ship` answer. The set is

@@ -118,5 +118,6 @@ func TestDaemonWiringSetsTheOperatorHosts(t *testing.T) {
 // The GASP discovery policy is built with the operator's named peers: without
 // namedIdentities, LAN mesh pairs fall back to Public and are refused.
 func TestDaemonWiringGivesGASPDiscoveryTheNamedPeers(t *testing.T) {
-	requireKeyedCall(t, "api_wire.go", "gaspDiscoveryPolicy", "namedIdentities", "namedMeshIdentities")
+	requireLiveStartedLiteral(t, "api_wire.go", "wireAPI", "rt", "startGASP", "gaspDiscoveryPolicy",
+		"namedIdentities", "namedMeshIdentities", "cfg", "gossipMgr")
 }

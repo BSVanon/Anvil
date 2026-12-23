@@ -32,10 +32,12 @@ func putTopicSize(batch *leveldb.Batch, topic string, size TopicSize) {
 
 // TopicStoredSize returns the counter kept for topic. ok is false until the
 // counter has been built by RebuildTopicSize; writes before that do not keep it.
-// The two keys are read one after the other, so a reader outside insertMu can
-// see one write's change to one of them and not the other; it is then off by
-// that write alone, as an admission check already is by the writes in flight.
-// The writers read under insertMu and cannot see it.
+// The two keys are read one after the other, outside insertMu, so a concurrent
+// write can land between the two reads: the value is then the counter of one
+// moment plus the allowance of another, off by every write in that window and
+// not by one alone. That is the same class as the writes in flight that an
+// admission check already tolerates (concurrent submits can each overshoot by
+// one transaction). The writers read under insertMu and cannot see it.
 func (s *Storage) TopicStoredSize(topic string) (size TopicSize, ok bool, err error) {
 	encoded, err := s.db.Get(topicSizeKey(topic), nil)
 	if err != nil {

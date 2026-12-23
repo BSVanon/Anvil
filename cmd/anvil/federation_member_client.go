@@ -72,9 +72,19 @@ var memberGASPExchangeTimeout = netguard.GASPReadMax
 // request context's deadline falls. The BRC-31 fetch hands its result to the
 // caller over an unbuffered channel and never receives again once its context
 // is done, so a deadline that fires first strands the fetch's goroutine for
-// good. With the transport's timeout first, the fetch ends by its error and is
-// received; the context's deadline then only has to bound what the transport
-// does not, the plain request the SDK falls back to. A variable only so a test
+// good. With the transport's timeout first, a stalled handshake or general
+// request ends by the transport's error and the fetch is received; the
+// context's deadline then only bounds what the transport does not.
+//
+// Known residue, bounded and upstream: the plain request the SDK falls back to
+// when a handshake answer is not 2xx uses the SDK's own bare client, which has
+// no timeout, so only this context deadline ends it, and the fetch's goroutine
+// is stranded when it fires. A fetch also makes more than one exchange (the
+// handshake, then the request), so a peer that delays each can outlast the sum
+// of the timeouts. Each case strands one small goroutine per stalled exchange,
+// only for a peer the operator named, and only until the process restarts; the
+// defect is the go-sdk's (authhttp.go: an unbuffered result channel and a bare
+// fallback client), which this code cannot change. A variable only so a test
 // can shorten it.
 var memberGASPDeadlineGrace = 5 * time.Second
 

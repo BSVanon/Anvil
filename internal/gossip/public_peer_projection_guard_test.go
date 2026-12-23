@@ -95,6 +95,33 @@ type Server struct{ manager *Manager }
 	}
 }
 
+// DialedPeers is a peer view without the unlisted and class filters: it is
+// reachable only from the node's own naming decision.
+func TestPublicPeerViewGuardAllowsDialedPeersOnlyInNamedMeshIdentities(t *testing.T) {
+	const header = `package fixture
+type Manager struct{}
+func (*Manager) DialedPeers() []string { return nil }
+`
+	tests := []struct {
+		name, filename, body string
+		want                 int
+	}{
+		{"naming_closure", "cmd/anvil/named_mesh_peers.go", `func namedMeshIdentities(m *Manager) func() []string { return func() []string { return m.DialedPeers() } }`, 0},
+		{"other_function", "cmd/anvil/named_mesh_peers.go", `func other(m *Manager) []string { return m.DialedPeers() }`, 1},
+		{"other_file", "internal/api/status.go", `func namedMeshIdentities(m *Manager) []string { return m.DialedPeers() }`, 1},
+		{"method_value", "cmd/anvil/named_mesh_peers.go", `func namedMeshIdentities(m *Manager) { _ = m.DialedPeers }`, 1},
+		{"package_initializer", "public.go", `var raw = (*Manager).DialedPeers`, 1},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			violations := fixturePeerViewViolations(t, test.filename, header+test.body+"\n")
+			if len(violations) != test.want {
+				t.Fatalf("guard violations = %v, want %d", violations, test.want)
+			}
+		})
+	}
+}
+
 func TestPublicPeerViewGuardAllowsSharedOperatorViewCall(t *testing.T) {
 	const source = `package operatorview
 type Manager struct{}
@@ -168,7 +195,7 @@ func peerViewViolationsInFile(fset *token.FileSet, file *ast.File, info *types.I
 			violations = append(violations, fset.Position(selector.Pos()).String()+" uses operatorview.FromManager")
 			return true
 		}
-		if selector.Sel.Name != "PeerList" && selector.Sel.Name != "PeerCount" && selector.Sel.Name != "OperatorPeerList" {
+		if selector.Sel.Name != "PeerList" && selector.Sel.Name != "PeerCount" && selector.Sel.Name != "OperatorPeerList" && selector.Sel.Name != "DialedPeers" {
 			return true
 		}
 		if selector.Sel.Name == "PeerCount" && isConnectionEventPeerCount(info, selector) {
@@ -181,6 +208,11 @@ func peerViewViolationsInFile(fset *token.FileSet, file *ast.File, info *types.I
 			return true
 		}
 		if selector.Sel.Name == "OperatorPeerList" && allowedOperatorPeerList(fset, selector, parents) {
+			return true
+		}
+		// DialedPeers lists identities and endpoints without the unlisted or
+		// class filters. The node's own naming decision is its one reader.
+		if selector.Sel.Name == "DialedPeers" && allowedDialedPeers(fset, selector, parents) {
 			return true
 		}
 		violations = append(violations, fset.Position(selector.Pos()).String()+" uses "+selector.Sel.Name)
@@ -203,6 +235,26 @@ func nodeChildren(node ast.Node) []ast.Node {
 
 func allowedOperatorPeerList(fset *token.FileSet, selector *ast.SelectorExpr, parents map[ast.Node]ast.Node) bool {
 	return allowedDirectCall(fset, selector, parents, "internal/operatorview/topology.go", "FromManager")
+}
+
+// allowedDialedPeers allows one direct call of DialedPeers: the closure
+// namedMeshIdentities returns (its identities feed a set the node compares
+// against, and are never answered to anyone).
+func allowedDialedPeers(fset *token.FileSet, selector *ast.SelectorExpr, parents map[ast.Node]ast.Node) bool {
+	call, ok := parents[selector].(*ast.CallExpr)
+	if !ok || call.Fun != selector {
+		return false
+	}
+	filename := filepath.ToSlash(fset.Position(selector.Pos()).Filename)
+	if !strings.HasSuffix(filename, "/cmd/anvil/named_mesh_peers.go") && filename != "cmd/anvil/named_mesh_peers.go" {
+		return false
+	}
+	for node := parents[selector]; node != nil; node = parents[node] {
+		if decl, ok := node.(*ast.FuncDecl); ok {
+			return decl.Name.Name == "namedMeshIdentities"
+		}
+	}
+	return false
 }
 
 func allowedDirectCall(fset *token.FileSet, selector *ast.SelectorExpr, parents map[ast.Node]ast.Node, fileSuffix, function string) bool {

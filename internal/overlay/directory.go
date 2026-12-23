@@ -58,11 +58,17 @@ type Directory struct {
 
 // NewDirectory opens or creates an overlay directory.
 func NewDirectory(path string) (*Directory, error) {
+	return NewDirectoryWithTTL(path, DefaultSHIPTTL)
+}
+
+// NewDirectoryWithTTL is NewDirectory with the age at which a gossip or chain
+// SHIP entry expires; a test shortens it to age entries.
+func NewDirectoryWithTTL(path string, ttl time.Duration) (*Directory, error) {
 	db, err := store.OpenWithRecover(path, nil)
 	if err != nil {
 		return nil, fmt.Errorf("open overlay directory: %w", err)
 	}
-	return &Directory{db: db, ttl: DefaultSHIPTTL}, nil
+	return &Directory{db: db, ttl: ttl}, nil
 }
 
 // Close closes the underlying LevelDB.
