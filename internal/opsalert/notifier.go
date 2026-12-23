@@ -55,6 +55,9 @@ const (
 type Config struct {
 	WebhookURL string
 	NodeName   string
+	// Label is the private alert label (ops.alert_label). It is carried in the
+	// webhook body only, and only while set.
+	Label string
 
 	// MinInterval and EvalInterval default to AlertMinInterval and EvalInterval.
 	// The first pass comes after the lesser of EvalInterval and BootEvalDelay.
@@ -85,6 +88,9 @@ type Notifier struct {
 
 	mu       sync.Mutex
 	failures map[string]string // row id -> fixed code of its latest failed POST; guarded by mu
+	// testFailure is the fixed code of the latest failed test POST, until a later
+	// POST of any kind (test or real) is attempted; guarded by mu.
+	testFailure string
 
 	rows map[string]*rowState // owned by the webhook loop
 }
@@ -180,6 +186,19 @@ func (n *Notifier) send(ctx context.Context, method, target string, body []byte)
 	return ""
 }
 
+// ResultCode is the fixed code for the outcome of one outbound request: "" for
+// a 2xx answer, "status" for any other answer, otherwise the transport error's
+// class (or "canceled"). It is the same set as the doctor row's last_error.
+func ResultCode(status int, err error) string {
+	switch {
+	case err != nil:
+		return errorCode(err)
+	case status < 200 || status > 299:
+		return "status"
+	}
+	return ""
+}
+
 func errorCode(err error) string {
 	if errors.Is(err, context.Canceled) {
 		return "canceled"
@@ -201,6 +220,7 @@ func (n *Notifier) record(id, code string) {
 		return
 	}
 	n.mu.Lock()
+	n.testFailure = "" // a real attempt is newer than any test
 	wasFailing := len(n.failures) > 0
 	if code == "" {
 		delete(n.failures, id)
@@ -225,9 +245,13 @@ func (n *Notifier) settled(id string) {
 	n.mu.Unlock()
 }
 
-// failureCode is the fixed code of the first failing row by id, or "" while
-// every pending notification is delivered. The caller holds mu.
+// failureCode is the fixed code of the latest failed test POST, else of the
+// first failing row by id, or "" while every pending notification is delivered
+// and no test failed. The caller holds mu.
 func (n *Notifier) failureCode() string {
+	if n.testFailure != "" {
+		return n.testFailure
+	}
 	first := ""
 	for id := range n.failures {
 		if first == "" || id < first {

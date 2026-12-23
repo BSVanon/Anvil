@@ -19,14 +19,20 @@ func (rt *nodeRuntime) wireHeartbeat() {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	rt.addCleanup(cancel)
-	h := goodneighbour.Heartbeat{
+	go rt.heartbeatConfig().Run(ctx)
+}
+
+// heartbeatConfig is the running node's monitor heartbeat. The test route
+// (POST /admin/alerts/test) sends through the same value, so a test uses the
+// heartbeat's own client and health function.
+func (rt *nodeRuntime) heartbeatConfig() goodneighbour.Heartbeat {
+	return goodneighbour.Heartbeat{
 		PingURL:  rt.cfg.Monitor.PingURL,
 		FailURL:  rt.cfg.Monitor.FailURL,
 		Interval: rt.cfg.Monitor.PingIntervalDuration(),
 		Healthy:  rt.heartbeatHealthy,
 		Client:   rt.heartbeat.client,
 	}
-	go h.Run(ctx)
 }
 
 func (rt *nodeRuntime) heartbeatHealthy() bool {

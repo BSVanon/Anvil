@@ -65,12 +65,33 @@ func (h Heartbeat) request(ctx context.Context, url string) {
 	if url == "" {
 		return
 	}
+	_, _ = h.Probe(ctx, url)
+}
+
+// Probe makes one GET to url through the heartbeat's own client (same timeout,
+// proxy and redirect rules as a real heartbeat) and returns the answer's
+// status, or the transport error. It never logs url.
+func (h Heartbeat) Probe(ctx context.Context, url string) (int, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		return
+		return 0, err
 	}
 	resp, err := h.client().Do(req)
-	if err == nil && resp != nil {
-		_ = resp.Body.Close()
+	if err != nil {
+		return 0, err
 	}
+	defer func() { _ = resp.Body.Close() }()
+	return resp.StatusCode, nil
+}
+
+// ProbeFail makes one GET to FailURL and returns its outcome. When the node is
+// healthy by the heartbeat's own health function, it then makes one GET to
+// PingURL (when set), so an external check that this call turned red turns
+// back to green. That ping's outcome is not reported.
+func (h Heartbeat) ProbeFail(ctx context.Context) (int, error) {
+	status, err := h.Probe(ctx, h.FailURL)
+	if (h.Healthy == nil || h.Healthy()) && h.PingURL != "" {
+		_, _ = h.Probe(ctx, h.PingURL)
+	}
+	return status, err
 }

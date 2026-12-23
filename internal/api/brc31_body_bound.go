@@ -119,6 +119,7 @@ var brc31BodyRoutes = map[string]brc31BodyRoute{
 	"GET /admin/boxes":                         brc31JSONRoute(maxBRC31DefaultBody),
 	"POST /admin/boxes/suspend":                brc31JSONRoute(maxAdminJSONBody),
 	"POST /admin/boxes/resume":                 brc31JSONRoute(maxAdminJSONBody),
+	"POST /admin/alerts/test":                  brc31JSONRoute(maxAdminJSONBody),
 	"GET /admin/push":                          brc31JSONRoute(maxBRC31DefaultBody),
 	"POST /admin/push/remove":                  brc31JSONRoute(maxAdminJSONBody),
 	"GET /admin/ohttp":                         brc31JSONRoute(maxBRC31DefaultBody),

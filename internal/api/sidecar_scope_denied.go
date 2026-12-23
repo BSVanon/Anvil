@@ -7,6 +7,7 @@ var sidecarNotGrantable = map[string]struct{}{
 	"GET /admin/boxes":                         {},
 	"POST /admin/boxes/suspend":                {},
 	"POST /admin/boxes/resume":                 {},
+	"POST /admin/alerts/test":                  {},
 	"GET /admin/push":                          {},
 	"POST /admin/push/remove":                  {},
 	"GET /admin/brc105/recovery":               {},

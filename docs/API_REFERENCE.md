@@ -728,6 +728,7 @@ turns every queue route off (404 `ERR_QUEUES_DISABLED`).
 | `/queues/options` | POST | BRC-31 only | Change a live queue's options |
 | `/admin/boxes`, `/admin/boxes/suspend`, `/admin/boxes/resume` | GET, POST | operator | Operator suspend; see [Admin API](operator/admin-api.md) |
 | `/admin/push`, `/admin/push/remove` | GET, POST | operator | Operator list and removal of web push devices; see [Admin API](operator/admin-api.md) |
+| `/admin/alerts/test` | POST | operator | Sends one test to the alert webhook, the monitor ping and, when named, the monitor fail URL. Body optional: `{"targets":["webhook","ping","fail"]}`. 200 `{"results":[{"target","sent","error"?}]}` with a fixed `error` code; 400 `ERR_ALERT_TEST_INVALID`; 409 `ERR_ALERT_TEST_NOT_CONFIGURED` or `ERR_ALERT_TEST_RESTART_PENDING`; 429 `ERR_ALERT_TEST_RATE` with `Retry-After`. `ERR_ALERT_TEST_RESTART_PENDING` also covers a webhook test while `ops.alert_label` is pending a restart. A full four-send test can take about 100 s: allow that in a client or proxy, or test one target at a time; the ping and fail probes follow redirects like the heartbeat, the webhook does not. See [Admin API](operator/admin-api.md) |
 
 ### POST /q/{id}
 
@@ -1754,7 +1755,7 @@ identity listed in `api.operator_keys`.
 |---|---|
 | `/admin/node`, `/admin/settings`, `/admin/adverts`, `/admin/topics`, `/admin/sites`, `/admin/sites/{entry}/scope`, `/admin/sites/{entry}/dns`, `/admin/peers`, `/admin/upgrade`, `/admin/doctor`, `/admin/boxes`, `/admin/push`, `/admin/ohttp`, `/admin/channels`, `/admin/channels/{id}`, `/admin/brc105/recovery` | GET |
 | `/admin/settings` | PATCH |
-| `/admin/restart`, `/admin/adverts/revoke`, `/admin/sites`, `/admin/peers`, `/admin/tx`, `/admin/boxes/suspend`, `/admin/boxes/resume`, `/admin/push/remove`, `/admin/wallet/withdraw`, `/admin/ohttp/rotate`, `/admin/channels/{id}/close`, `/admin/channels/{id}/return`, `/admin/wallet/deposit` | POST |
+| `/admin/restart`, `/admin/adverts/revoke`, `/admin/sites`, `/admin/peers`, `/admin/tx`, `/admin/boxes/suspend`, `/admin/boxes/resume`, `/admin/push/remove`, `/admin/alerts/test`, `/admin/wallet/withdraw`, `/admin/ohttp/rotate`, `/admin/channels/{id}/close`, `/admin/channels/{id}/return`, `/admin/wallet/deposit` | POST |
 | `/admin/topics/{manager}`, `/admin/sites/{entry}`, `/admin/sites/{entry}/pin`, `/admin/sites/{entry}/scope-limits`, `/admin/peers`, `/admin/peers/{identity}` | DELETE |
 | `/admin/topics/{manager}`, `/admin/sites/{entry}/pin`, `/admin/sites/{entry}/scope-limits` | PUT |
 | `/admin/tx/{txid}` | GET, PUT |

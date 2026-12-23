@@ -165,18 +165,24 @@ func deployAssignments(environment string, flags []string) []string {
 
 func applyDeployAssignments(rendered string, assignments []string) (string, error) {
 	var err error
+	var keys []string
 	for _, text := range assignments {
 		assignment, parseErr := settings.ParseAssignment(config.Config{}, text)
 		if parseErr != nil {
 			return "", parseErr
 		}
+		keys = append(keys, assignment.Key)
 		rendered, err = settings.ApplyText(rendered, assignment)
 		if err != nil {
 			return "", err
 		}
 	}
-	if _, err := config.Parse([]byte(rendered)); err != nil {
+	effective, err := config.Parse([]byte(rendered))
+	if err != nil {
 		return "", fmt.Errorf("rendered config is invalid: %w", err)
+	}
+	if err := config.AlertLabelWriteCheck(keys, effective); err != nil {
+		return "", err
 	}
 	return rendered, nil
 }

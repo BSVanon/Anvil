@@ -12,7 +12,6 @@ import (
 	"github.com/BSVanon/Anvil/internal/goodneighbour"
 	"github.com/BSVanon/Anvil/internal/overlay/health"
 	"github.com/BSVanon/Anvil/internal/overlay/v3engine"
-	"github.com/BSVanon/Anvil/internal/storage"
 	"github.com/BSVanon/Anvil/internal/updatepolicy"
 )
 
@@ -24,7 +23,7 @@ func (rt *nodeRuntime) adminConfig() api.AdminConfig {
 	}
 	store := settings.NewStore(rt.configPath, config.Config{}, func(data []byte) (any, error) {
 		return config.Parse(data)
-	}).WithWriteCheck(storage.SettingsWriteCheck) // a storage cap the disk cannot hold is refused
+	}).WithWriteCheck(settingsWriteCheck) // a storage cap the disk cannot hold, or a bad alert label, is refused
 	bootSettings := settings.CaptureRestartValues(rt.cfg)
 	doctorInputs := baseDoctorInputs(rt.cfg)
 	doctorInputs.PaymentsConfigured = false // The API resolves live payment applicability.
@@ -98,6 +97,7 @@ func (rt *nodeRuntime) adminConfig() api.AdminConfig {
 		AdvertRetentionBootError: rt.advertRetentionBoot != nil,
 
 		StoredBEEFUnreadable: rt.storedBEEFUnreadable(),
+		AlertTest:            rt.alertTestConfig(),
 		DoctorRefresh: func() []doctor.Result {
 			return doctorRefreshResults(rt.cfg)
 		},

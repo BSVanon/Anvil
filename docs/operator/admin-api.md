@@ -56,6 +56,7 @@ operation; it is not a request syntax.
 | `DELETE /admin/peers/{identity}` | ignored, at most 1 MiB | 200: the peer response fields above | 400, 404, 409, 413, 503 | `anvil gateway peer remove` |
 | `GET /admin/upgrade` | — | 200: `desired`, `desired_reason`, `observed`, `observed_reason`, `effective_from_this_node`, `timer_installed`, and `unit_reason` with `unit_unrecognized` | 503 | `sudo anvil upgrade auto status --json` |
 | `PATCH /admin/upgrade` | `{"enabled"?:bool,"delay_seconds"?:int}`; at least one field, delay 0 through 2,592,000 | 200: the same document as GET | 400; 409 `{"error","message","reason"?}` with `unit_unrecognized`, `unit_changed` or `unit_unchecked`; 413; 503 | `anvil upgrade auto on|off` |
+| `POST /admin/alerts/test` | optional `{"targets":["webhook"\|"ping"\|"fail",...]}`; 1 MiB, no unknown fields; duplicates collapse; no body or empty `targets` means every set target except `fail` | 200: `{"results":[{"target","sent","error"?},...]}` in the order webhook, ping, fail; `error` is a fixed code, never raw text or a URL | 400 `ERR_ALERT_TEST_INVALID`; 409 `ERR_ALERT_TEST_NOT_CONFIGURED` or `ERR_ALERT_TEST_RESTART_PENDING`; 413; 429 `ERR_ALERT_TEST_RATE` with `Retry-After` | `anvil alerts test [-target webhook\|ping\|fail]` |
 | `GET /admin/doctor` | — | 200: `healthy`, `checks`, `config_warnings`, `runtime_warnings` | — | `anvil doctor --no-fix --json` |
 | `PUT /admin/tx/{txid}` | raw transaction bytes; `content.tx_folder_max_bytes` (100 MB by default), and 32 MiB over BRC-31 | 200: `txid`, `status` | 400, 409, 413, 429, 503 | `anvil txfolder add FILE` |
 | `POST /admin/tx` | `{"txs":["hex",...]}`; 128 MiB + 64 KiB JSON body, 1,000 items and 64 MiB decoded total; 32 MiB over BRC-31 | 200: array of `txid`, `status`; 403 after revocation also includes processed `results` | 400, 409, 413, 429, 503 | `anvil txfolder add FILE...` |
@@ -678,3 +679,61 @@ CODEX_NET=1 ANVIL_NOSEND_REGTEST_BIN=/path/to/bitcoin-sv/bin \
 Proof-bearing internalization into a same-wallet `noSend` action is pinned
 toolbox behavior checked by this gate. BRC-100 leaves the same-wallet merge
 behavior unspecified. [BRC-100 wallet interface](https://github.com/bitcoin-sv/BRCs/blob/87bdb5898a2718025c8b52f60af7d825c65b02ae/wallet/0100.md#the-wallet-interface).
+
+## Test an operator notification target
+
+`POST /admin/alerts/test` sends one test to each notification target the running
+node has set, so you can tell the receiver works before anything breaks. It is
+operator-only (token or an `api.operator_keys` identity), not grantable to a
+side-car, and answers the browser preflight like every `/admin` route.
+
+| Target | Setting | What is sent |
+|---|---|---|
+| `webhook` | `ops.alert_webhook_url` | One POST through the alert webhook's own client, timeout (10 s), no redirects and proxy rules, with the fixed alert body: row `ops.alert_webhook`, status `ok`, summary `test alert` (and `label` when `ops.alert_label` is set). It does not count against the per-row alert limit and never delays a real alert still owed. The `ops.alert_webhook` doctor row's `last_error` reflects it: a failed test sets it, a success clears it unless a real alert is still owed. A failed test's `last_error` stays on that row until the next test or the next real alert POST, so on a healthy node it can stay for a long time. The webhook does not follow redirects (a 3xx is `status`). |
+| `ping` | `monitor.ping_url` | One GET through the heartbeat's own client (30 s timeout). It follows redirects as a real heartbeat does, so a 3xx that ends in a 2xx counts as sent. |
+| `fail` | `monitor.fail_url` | Only when named. One GET to the fail URL, then, if the node is healthy by the heartbeat's own health check, one ping, so an external check turns green again. The answer reports the fail request. The fail and trailing ping requests use the heartbeat's client too: 30 s each, redirects followed. |
+
+With no body (or an empty `targets`) the test covers every target that is set,
+except `fail`. `targets` lists names; duplicates collapse; an unknown name is
+`400 ERR_ALERT_TEST_INVALID`. The answer is
+`{"results":[{"target":"webhook","sent":true},{"target":"ping","sent":false,"error":"timeout"}]}`
+in the order webhook, ping, fail. `error` is one of the fixed codes of the
+`ops.alert_webhook` row's `last_error`: `status` (not a 2xx answer, a redirect
+included), `timeout`, `dns`, `connect`, `tls`, `proxy_unreachable`,
+`onion_needs_proxy`, `refused`, `other` (or `canceled` if you hang up). It is
+never raw error text and never a URL.
+
+Refusals come before anything is sent:
+
+- `409 ERR_ALERT_TEST_NOT_CONFIGURED`: a named target is not set (or, with no
+  body, none is set).
+- `409 ERR_ALERT_TEST_RESTART_PENDING`: a tested target's key
+  (`ops.alert_webhook_url`, `monitor.ping_url`, `monitor.fail_url`) is in
+  `restart_needed_keys` of `GET /admin/node`, because testing the running URL
+  would mislead. With no body this also covers a target saved but not yet
+  running. Restart, then test.
+- `409 ERR_ALERT_TEST_RESTART_PENDING` also when the webhook is among the
+  targets (named, or by default) and `ops.alert_label` is in
+  `restart_needed_keys`: the webhook body carries the running label, so a test
+  now would send an old or missing one. Restart, then test; a `ping` or `fail`
+  only test is not affected.
+- `429 ERR_ALERT_TEST_RATE` with `Retry-After` in seconds: one test per minute
+  per node, shared by every target. A refused request does not use it up.
+
+Timing: the sends run one after another, so a full test of every target can
+take about 100 s (webhook 10 s, ping 30 s, fail 30 s, then the trailing ping
+30 s) when receivers hang. A client or reverse proxy in front of the node
+should allow that, or test one target at a time (`{"targets":["webhook"]}`).
+The node keeps sending and spends the one-per-minute limit if the caller hangs
+up first. `anvil alerts test` waits up to 150 s.
+
+The CLI is `anvil alerts test [-target webhook|ping|fail] [-json]`; `-target`
+repeats or takes a comma list. It prints one line per target (`webhook: sent`,
+`ping: failed (timeout)`) and exits 1 if any target failed or the node refused;
+a rate refusal names the wait (`retry after 40 s`, from `Retry-After`).
+No line, log record or doctor field carries a URL.
+
+The webhook body gains one optional field, `label`: the private name from
+`ops.alert_label`, present only while that setting is set. It is only in the
+webhook body, for real alerts and the test, and `node` is unchanged. See
+[Settings](settings.md).

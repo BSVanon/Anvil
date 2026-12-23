@@ -33,6 +33,7 @@ func (s *Server) registerAdminRoutes(register routeRegistrar) {
 	register("GET /admin/upgrade", http.HandlerFunc(s.handleAdminUpgrade))
 	register("PATCH /admin/upgrade", http.HandlerFunc(s.handleAdminUpgradePatch))
 	register("GET /admin/doctor", http.HandlerFunc(s.handleAdminDoctor))
+	register("POST /admin/alerts/test", http.HandlerFunc(s.handleAdminAlertTest))
 	register("GET /admin/topics", http.HandlerFunc(s.handleAdminTopics))
 	register("PUT /admin/topics/{manager}", http.HandlerFunc(s.handleAdminTopicsPut))
 	register("DELETE /admin/topics/{manager}", http.HandlerFunc(s.handleAdminTopicsDelete))

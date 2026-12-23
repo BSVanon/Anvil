@@ -58,6 +58,7 @@ type AdminConfig struct {
 	Doctor               doctor.Inputs
 	NodePostDoctor       func() []doctor.Result
 	OpsDoctor            func() []doctor.Result // the [ops] heartbeat and alert webhook rows; nil rows while unset
+	AlertTest            AlertTestConfig        // POST /admin/alerts/test senders; a nil sender means that target is not set
 	PeerWatchWanted      bool                   // ops.watch_peers names a peer other than this node; with no mesh the row is skipped
 	DoctorDefaultPrice   int
 	DoctorEndpointPrices map[string]int
@@ -90,6 +91,7 @@ type adminState struct {
 	restartPending         atomic.Bool
 	selfRestart            selfRestartState
 	adminMu                sync.Mutex
+	alertTest              alertTestLimiter
 	warningsMu             sync.RWMutex
 	configWarnings         []string
 	runtimeWarnings        []string

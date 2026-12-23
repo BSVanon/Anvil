@@ -65,6 +65,9 @@ func dispatch(args []string) bool {
 	case "push":
 		cmdPush(args[1:])
 		return true
+	case "alerts":
+		cmdAlerts(args[1:])
+		return true
 	case "storage":
 		cmdStorage(args[1:])
 		return true

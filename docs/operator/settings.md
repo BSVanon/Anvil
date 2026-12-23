@@ -109,7 +109,7 @@ upgrade discovery run. The others apply after restart.
 | `net.proxy` | empty | restart | A `socks5h://host:port` proxy, without credentials, for outbound traffic. See [Proxy and Tor](proxy-and-tor.md). |
 | `net.proxy_mode` | `off` | restart | `off`, `onion` (only `.onion` hosts use the proxy) or `all` (every public destination does; needs `net.proxy`). See [Proxy and Tor](proxy-and-tor.md). |
 | `log.repeat_limit_per_minute` | `20` | restart | Maximum records with one message template written each minute; excess records collapse into a suppression summary. |
-| `monitor.ping_url`, `monitor.fail_url` | empty | restart | Optional secret HTTP(S) monitor URLs. They are redacted by `sudo anvil config show`, never written to logs, and never appear on public routes. |
+| `monitor.ping_url`, `monitor.fail_url` | empty | restart | Optional secret HTTP(S) monitor URLs. They are redacted by `sudo anvil config show`, never written to logs, and never appear on public routes. `POST /admin/alerts/test` (`anvil alerts test`) sends them a test; see [Admin API](admin-api.md). |
 | `monitor.ping_interval` | `10m` | restart | Heartbeat interval, at least 1 minute. A heartbeat requires a recent successful header sync, matching source tip, healthy overlay, clear outbound limits, and sufficient free data-dir space. |
 | `monitor.disk_floor_bytes` | `1073741824` (1 GiB) | restart | Minimum free bytes in the data directory required for a healthy heartbeat. |
 | `mesh.closed` | `false` | restart | Closes the mesh even with no member peers. Effective closed mode is `mesh.closed = true` or a non-empty `mesh.allowed_peers`. New gateway installs write `true`. |
@@ -223,7 +223,8 @@ knowledge of what apps send.
 
 | Key | Default | Applies | Notes |
 |-----|---------|---------|-------|
-| `ops.alert_webhook_url` | empty (off) | restart | Secret URL. When a doctor row's status changes between `ok`, `warn` and `fail`, including recovery to `ok`, the node POSTs one small JSON body here. See below. |
+| `ops.alert_webhook_url` | empty (off) | restart | Secret URL. When a doctor row's status changes between `ok`, `warn` and `fail`, including recovery to `ok`, the node POSTs one small JSON body here. See below. `anvil alerts test` sends it a test; see [Admin API](admin-api.md). |
+| `ops.alert_label` | empty (no label) | restart | A private name for this server, 1 to 64 printable ASCII characters (0x20 to 0x7E), trimmed of spaces. Carried only as `"label"` in the alert webhook body. See below. |
 
 A saved change shows in `restart_needed_keys` until the node restarts. The URL
 is a secret, because webhook URLs carry tokens. It must be `https`; `http` is
@@ -233,6 +234,22 @@ message `ops.alert_webhook_url must be an https URL; http is accepted only for a
 loopback host`, which never repeats the value. The URL is redacted as `<set>` in
 `GET /admin/settings`, `anvil config show` and `anvil config get`, never written
 to a log, never put in a doctor row, and never shown on a public route.
+
+**Alert label.** `ops.alert_label` tells alerts from several servers apart
+without the public `node.name`. It is a name, not a secret, so `GET
+/admin/settings` and `anvil config show` list it as written. It is used only in
+the webhook POST body, for real alerts and for the test from `POST
+/admin/alerts/test`, as an extra `"label"` field that is present only while the
+setting is set; `node` is unchanged and a node without a label sends exactly the
+body shown below. It is never in mesh gossip, SHIP adverts, heartbeats,
+`/health`, `/status`, the manifest, x402 answers, any public route or any log
+line. Set it with `PATCH /admin/settings`, `anvil config set|unset` or install
+`--set`; it applies on restart and shows in `restart_needed_keys` until then. A
+value that is not 1 to 64 printable ASCII characters (a control character such
+as a tab, or any non-ASCII character, included) is refused by `PATCH` and
+`anvil config set` with the settings route's usual 400 and by install `--set`;
+a bad value already in a file is ignored at load with a warning, so a node
+still boots.
 
 A dead server is caught by the node's heartbeat, `monitor.ping_url` and
 `monitor.fail_url` (see `monitor.*` above): an external monitor alerts on its
@@ -258,7 +275,8 @@ POSTs, with
 {"node":"my-node","row":"wallet.balance","status":"warn","summary":"check needs attention","at":"2026-12-22T10:00:00Z"}
 ```
 
-`node` is `node.name`, and is left out when the name is empty. `row` is the
+`node` is `node.name`, and is left out when the name is empty. `label` is
+`ops.alert_label` and is left out when it is not set. `row` is the
 doctor row id. `status` is `ok`, `warn` or `fail`. `summary` is fixed text chosen by
 `status`: `check is failing`, `check needs attention` or `check is back to
 normal`. It never carries a row's own text, so no transaction id, outpoint,
@@ -303,7 +321,9 @@ is a `warn` with a fixed `last_error` code (`status` for a non-2xx answer, or a
 network class such as `timeout`, `dns`, `connect`, `tls`). It is `failing` while
 any row's latest POST failed and has not since succeeded (or the row no longer
 needs one), so another row's successful POST never hides it; it is `ok` only
-when every pending notification is delivered. With the key unset the row is absent and
+when every pending notification is delivered. A test from `anvil alerts test`
+also sets `last_error` when it fails and clears it when it succeeds, unless a
+real alert is still owed. With the key unset the row is absent and
 every answer is unchanged. A failing webhook never makes the node unhealthy.
 
 ## v3.10.2 peer-silence watch keys

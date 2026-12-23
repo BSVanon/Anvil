@@ -64,6 +64,10 @@ func (s *Server) handleAdminSettingsPatch(w http.ResponseWriter, r *http.Request
 			writeError(w, http.StatusBadRequest, "invalid settings value")
 			return
 		}
+		if key == "ops.alert_label" && !config.AlertLabelInputValid(value) {
+			writeError(w, http.StatusBadRequest, "settings change refused: "+key)
+			return
+		}
 		if key == "api.operator_keys" {
 			values, ok := jsonStringSlice(value)
 			if !ok || len(values) == 0 {

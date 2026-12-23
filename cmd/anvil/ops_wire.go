@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 
+	"github.com/BSVanon/Anvil/internal/api"
 	"github.com/BSVanon/Anvil/internal/doctor"
 	"github.com/BSVanon/Anvil/internal/opsalert"
 )
@@ -19,6 +20,7 @@ func (rt *nodeRuntime) buildOps() {
 		EvalInterval: rt.opsTestEval,
 		WebhookURL:   ops.AlertWebhookURL,
 		NodeName:     rt.cfg.Node.Name,
+		Label:        ops.AlertLabel,
 	}, func(ctx context.Context) []doctor.Result {
 		if rt.srv == nil {
 			return nil
@@ -41,4 +43,30 @@ func (rt *nodeRuntime) wireOps() {
 	ctx, cancel := context.WithCancel(context.Background())
 	rt.addCleanup(cancel)
 	go rt.ops.Run(ctx)
+}
+
+// alertTestConfig gives POST /admin/alerts/test a sender for each notification
+// target the running node has set: the webhook through the notifier, the ping
+// and fail URLs through the heartbeat. A target that is not set has no sender.
+func (rt *nodeRuntime) alertTestConfig() api.AlertTestConfig {
+	var test api.AlertTestConfig
+	if rt.cfg == nil {
+		return test
+	}
+	rt.buildOps()
+	if rt.ops.Enabled() {
+		test.Webhook = rt.ops.SendTest
+	}
+	heartbeat := rt.heartbeatConfig()
+	if heartbeat.PingURL != "" {
+		test.Ping = func(ctx context.Context) string {
+			return opsalert.ResultCode(heartbeat.Probe(ctx, heartbeat.PingURL))
+		}
+	}
+	if heartbeat.FailURL != "" {
+		test.Fail = func(ctx context.Context) string {
+			return opsalert.ResultCode(heartbeat.ProbeFail(ctx))
+		}
+	}
+	return test
 }

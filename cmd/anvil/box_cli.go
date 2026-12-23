@@ -89,12 +89,18 @@ func runBox(args []string) (map[string]any, bool, error) {
 
 // boxAdminCall makes one operator request to the local node.
 func boxAdminCall(cfg *config.Config, method, path string, body []byte) (map[string]any, error) {
+	return boxAdminCallTimeout(cfg, 10*time.Second, method, path, body)
+}
+
+// boxAdminCallTimeout is boxAdminCall with the client's overall timeout set by
+// the caller, for the one command whose route can run longer than 10 seconds.
+func boxAdminCallTimeout(cfg *config.Config, timeout time.Duration, method, path string, body []byte) (map[string]any, error) {
 	if cfg.API.AuthToken == "" {
 		return nil, errors.New("api.auth_token is not set; the box commands use the operator token")
 	}
 	origin := "http://127.0.0.1" + normalizePort(cfg.Node.APIListen)
 	rememberOperatorNode(cfg)
-	return operatorCLIRequest(operatorLoopbackHTTP(10*time.Second), cfg.API.AuthToken, method, origin, path, body, false)
+	return operatorCLIRequest(operatorLoopbackHTTP(timeout), cfg.API.AuthToken, method, origin, path, body, false)
 }
 
 func operatorCLIRequest(client *http.Client, token, method, origin, path string, body []byte, acceptPending bool) (map[string]any, error) {
@@ -122,6 +128,9 @@ func operatorCLIRequest(client *http.Client, token, method, origin, path string,
 		message, _ := value["error"].(string)
 		if code, _ := value["code"].(string); code != "" {
 			message = code + ": " + message
+		}
+		if wait := strings.TrimSpace(response.Header.Get("Retry-After")); response.StatusCode == http.StatusTooManyRequests && wait != "" {
+			message += " (retry after " + wait + " s)"
 		}
 		return nil, fmt.Errorf("%s %s answered %d: %s", method, path, response.StatusCode, message)
 	}

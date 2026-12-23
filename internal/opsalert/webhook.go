@@ -13,9 +13,10 @@ import (
 // alertBody is the one fixed webhook body. Nothing else is ever sent: no
 // address, key, path, raw error, peer list or dynamic row text. Summary is one
 // of three constants, chosen by status. Node is omitted when the node has no
-// name.
+// name, and Label unless the operator set ops.alert_label.
 type alertBody struct {
 	Node    string `json:"node,omitempty"`
+	Label   string `json:"label,omitempty"`
 	Row     string `json:"row"`
 	Status  string `json:"status"`
 	Summary string `json:"summary"`
@@ -113,7 +114,7 @@ func (n *Notifier) evaluate(ctx context.Context, rows []doctor.Result) {
 		posts++
 		state.lastAttempt = now
 		body, err := json.Marshal(alertBody{
-			Node: n.cfg.NodeName, Row: id, Status: string(current.status),
+			Node: n.cfg.NodeName, Label: n.cfg.Label, Row: id, Status: string(current.status),
 			Summary: summaryFor(current.status), At: now.UTC().Format(time.RFC3339),
 		})
 		if err != nil {

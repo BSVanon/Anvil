@@ -38,6 +38,11 @@ var ErrWatchPeersCap = errors.New("ops.watch_peers lists at most 64 peers")
 type OpsConfig struct {
 	AlertWebhookURL string `toml:"alert_webhook_url"`
 
+	// AlertLabel is a private server name carried only in the alert webhook
+	// body. It is a name, not a secret, but it is never public: not in the
+	// mesh, adverts, heartbeats or any public route (see ops_label.go).
+	AlertLabel string `toml:"alert_label"`
+
 	// WatchPeers lists mesh peer identity keys (compressed public keys, hex)
 	// whose silence the doctor reports as mesh.peer_silence. Empty is off.
 	WatchPeers []string `toml:"watch_peers"`

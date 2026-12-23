@@ -76,6 +76,7 @@ func finalizeGoodNeighbour(c *Config) error {
 	} else if err := validMonitorURL(c.Monitor.FailURL); err != nil {
 		return fmt.Errorf("monitor.fail_url: %w", err)
 	}
+	finalizeAlertLabel(c)
 	return finalizeOps(&c.Ops) // the [ops] alert keys sit beside [monitor]; parse.go is at its size cap
 }
 
