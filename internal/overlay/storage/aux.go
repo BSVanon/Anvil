@@ -357,6 +357,7 @@ func (s *Storage) LoadAncillaryBeef(ctx context.Context, out *engine.Output) err
 		}
 		beef, err := normalizedBeefFromBytes(blob, &out.Outpoint.Txid)
 		if err != nil {
+			s.noteUnreadableBEEF(&out.Outpoint.Txid)
 			return fmt.Errorf("storage: parse beef: %w", err)
 		}
 		out.Beef = beef

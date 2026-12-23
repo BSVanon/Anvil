@@ -31,6 +31,8 @@ func TestAdminPreflightAllowsEveryAdminMethod(t *testing.T) {
 		{http.MethodDelete, "/admin/peers"},
 		{http.MethodPut, txPath},
 		{http.MethodPost, "/admin/tx"},
+		{http.MethodGet, "/admin/push"},
+		{http.MethodPost, "/admin/push/remove"},
 		{http.MethodGet, "/admin/ohttp"},
 		{http.MethodPost, "/admin/ohttp/rotate"},
 		{http.MethodPut, "/admin/sites/site.example/pin"},

@@ -124,6 +124,20 @@ func importIdentity(opts identityImportOptions, passphrase []byte, confirmation 
 		return result, errors.New("deployed node env has an invalid identity")
 	}
 	importedConfig := findIdentityFile(payload.Files, canonicalIdentityConfigPath(payload.Node))
+	// This server's own layout (data directory, listen addresses, TLS paths,
+	// sites file, transaction folder) stands: only the bundle's other
+	// settings replace the deployed ones.
+	keptHostLocal, bundleHostLocal := []string(nil), []string(nil)
+	if merged, kept, unchanged, mergeErr := keepHostLocalSettings(currentConfig, importedConfig.Contents); mergeErr == nil {
+		for i := range payload.Files {
+			if payload.Files[i].Path == importedConfig.Path {
+				wipeBytes(payload.Files[i].Contents)
+				payload.Files[i].Contents = merged
+				importedConfig = payload.Files[i]
+			}
+		}
+		keptHostLocal, bundleHostLocal = kept, unchanged
+	}
 	differences, err := identitySettingsDiff(currentConfig, importedConfig.Contents)
 	if err != nil {
 		return result, errors.New("compare deployed and bundled settings")
@@ -143,7 +157,13 @@ func importIdentity(opts identityImportOptions, passphrase []byte, confirmation 
 			fmt.Fprintf(output, "  %s\n", name)
 		}
 	}
-	fmt.Fprintln(output, "These settings come from the bundle as they are. Import only a bundle you exported from your own server.")
+	for _, name := range keptHostLocal {
+		fmt.Fprintf(output, "Kept this server's own %s.\n", name)
+	}
+	for _, name := range bundleHostLocal {
+		fmt.Fprintf(output, "WARNING: %s comes from the bundle; check that it fits this server.\n", name)
+	}
+	fmt.Fprintln(output, "The other settings come from the bundle as they are. Import only a bundle you exported from your own server.")
 	if findIdentityFile(payload.Files, filepath.Join(identityCanonicalRoot, "gateway-sites.conf")).Path != "" {
 		fmt.Fprintln(output, "The gateway sites file is shared by the whole server and will be replaced.")
 	}

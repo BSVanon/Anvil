@@ -252,8 +252,15 @@ is unavailable. Other platforms are kept buildable, but are not supported
 identity migration targets. Treat the TOML as
 trusted operational input: knowing the bundle passphrase does not prove who
 created it. Import only a bundle exported from your own server. Settings move
-as they are, including listener, data, TLS, content, and sites-file paths; every
-path named by the old settings must exist and be appropriate on the new server.
+as they are, except the new server's own layout: import keeps the new server's
+values for `node.data_dir`, `node.api_listen`, `node.listen`,
+`gateway.http_listen`, `gateway.https_listen`, `gateway.sites_file`,
+`api.tls_cert`, `api.tls_key` and `content.tx_folder`. A key the new server does
+not set stays unset, even when the bundle sets it, and the import prints each
+key it kept. A value of these keys that cannot be edited in place (a multi-line
+value, or a dotted key such as `node.data_dir = ...`) keeps the bundle's value,
+and the import prints a warning naming it. Every other path in the bundle's
+settings must exist and be appropriate on the new server.
 
 On a freshly deployed replacement, deploy the same node letter and mode first,
 copy the bundle there, and import it. Point the API hostname's DNS at the new

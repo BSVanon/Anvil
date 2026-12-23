@@ -9,6 +9,7 @@ import (
 
 	"github.com/BSVanon/Anvil/internal/overlay/provenance"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
+	"github.com/bsv-blockchain/go-sdk/chainhash"
 	"github.com/syndtr/goleveldb/leveldb"
 )
 
@@ -32,6 +33,9 @@ type Storage struct {
 	protectedTopic              map[string]struct{}
 	provenanceMigrationSkipped  int
 	provenanceActivationSkipped int
+
+	unreadableMu   sync.Mutex
+	unreadableBEEF map[chainhash.Hash]struct{}
 
 	// beforeInsertWriteHook is test-only and runs with insertMu held after
 	// first-seen checks and before the resulting batch is written.

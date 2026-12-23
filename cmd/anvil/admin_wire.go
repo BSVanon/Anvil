@@ -97,6 +97,7 @@ func (rt *nodeRuntime) adminConfig() api.AdminConfig {
 
 		AdvertRetentionBootError: rt.advertRetentionBoot != nil,
 
+		StoredBEEFUnreadable: rt.storedBEEFUnreadable(),
 		DoctorRefresh: func() []doctor.Result {
 			return doctorRefreshResults(rt.cfg)
 		},
@@ -113,4 +114,13 @@ func (rt *nodeRuntime) adminConfig() api.AdminConfig {
 			return state
 		},
 	}
+}
+
+// storedBEEFUnreadable reads the overlay store's count of undecodable stored
+// BEEF records, or is nil while the overlay is off.
+func (rt *nodeRuntime) storedBEEFUnreadable() func() int {
+	if rt.anvilStore == nil {
+		return nil
+	}
+	return rt.anvilStore.UnreadableBEEF
 }

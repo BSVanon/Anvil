@@ -89,3 +89,19 @@ func (s *Store) PoolBytes(owner string) (ownerBytes, nodeBytes int64, err error)
 	nodeBytes, err = s.readSum(poolNodeSumKey())
 	return ownerBytes, nodeBytes, err
 }
+
+// PoolTotals is the node's stored pool bytes against the cap on them.
+type PoolTotals struct {
+	Bytes    int64 `json:"bytes"`
+	Cap      int64 `json:"cap"`
+	OwnerCap int64 `json:"owner_cap"`
+}
+
+// PoolTotals reports the bytes every pool on the node holds, with the node
+// cap and the per-owner cap they are checked against.
+func (s *Store) PoolTotals() (PoolTotals, error) {
+	s.pools.sumMu.Lock()
+	defer s.pools.sumMu.Unlock()
+	nodeBytes, err := s.readSum(poolNodeSumKey())
+	return PoolTotals{Bytes: nodeBytes, Cap: s.opts.PoolMaxStoreBytes, OwnerCap: s.opts.PoolOwnerMaxBytes}, err
+}

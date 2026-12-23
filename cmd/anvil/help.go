@@ -71,6 +71,8 @@ func cmdHelp(args []string) {
 	fmt.Printf("    %ssudo anvil identity import FILE%s               Replace identity + settings\n", cyan, nc)
 	fmt.Printf("    %ssudo anvil box list [-json]%s                   List capability boxes\n", cyan, nc)
 	fmt.Printf("    %ssudo anvil box suspend|resume -box ID|-owner KEY|-pool ID%s  Suspend or resume sends\n", cyan, nc)
+	fmt.Printf("    %ssudo anvil push list [-json]%s                  List web push devices (orphans flagged)\n", cyan, nc)
+	fmt.Printf("    %ssudo anvil push remove -owner KEY -device ID | -orphans%s  Remove push devices\n", cyan, nc)
 	fmt.Printf("    %ssudo anvil topic-rule list|set|clear%s          Who may set a /data topic's payment or token rule\n", cyan, nc)
 	fmt.Printf("    %ssudo anvil storage status [-json]%s             Storage capacity and use\n", cyan, nc)
 	fmt.Printf("    %ssudo anvil storage put <file> --retention N%s  Upload and advertise a file\n", cyan, nc)

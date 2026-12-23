@@ -727,6 +727,7 @@ turns every queue route off (404 `ERR_QUEUES_DISABLED`).
 | `/queues/list` | POST | BRC-31 only | The caller's queues |
 | `/queues/options` | POST | BRC-31 only | Change a live queue's options |
 | `/admin/boxes`, `/admin/boxes/suspend`, `/admin/boxes/resume` | GET, POST | operator | Operator suspend; see [Admin API](operator/admin-api.md) |
+| `/admin/push`, `/admin/push/remove` | GET, POST | operator | Operator list and removal of web push devices; see [Admin API](operator/admin-api.md) |
 
 ### POST /q/{id}
 
@@ -1751,9 +1752,9 @@ identity listed in `api.operator_keys`.
 
 | Routes | Methods |
 |---|---|
-| `/admin/node`, `/admin/settings`, `/admin/adverts`, `/admin/topics`, `/admin/sites`, `/admin/sites/{entry}/scope`, `/admin/sites/{entry}/dns`, `/admin/peers`, `/admin/upgrade`, `/admin/doctor`, `/admin/boxes`, `/admin/ohttp`, `/admin/channels`, `/admin/channels/{id}`, `/admin/brc105/recovery` | GET |
+| `/admin/node`, `/admin/settings`, `/admin/adverts`, `/admin/topics`, `/admin/sites`, `/admin/sites/{entry}/scope`, `/admin/sites/{entry}/dns`, `/admin/peers`, `/admin/upgrade`, `/admin/doctor`, `/admin/boxes`, `/admin/push`, `/admin/ohttp`, `/admin/channels`, `/admin/channels/{id}`, `/admin/brc105/recovery` | GET |
 | `/admin/settings` | PATCH |
-| `/admin/restart`, `/admin/adverts/revoke`, `/admin/sites`, `/admin/peers`, `/admin/tx`, `/admin/boxes/suspend`, `/admin/boxes/resume`, `/admin/wallet/withdraw`, `/admin/ohttp/rotate`, `/admin/channels/{id}/close`, `/admin/channels/{id}/return`, `/admin/wallet/deposit` | POST |
+| `/admin/restart`, `/admin/adverts/revoke`, `/admin/sites`, `/admin/peers`, `/admin/tx`, `/admin/boxes/suspend`, `/admin/boxes/resume`, `/admin/push/remove`, `/admin/wallet/withdraw`, `/admin/ohttp/rotate`, `/admin/channels/{id}/close`, `/admin/channels/{id}/return`, `/admin/wallet/deposit` | POST |
 | `/admin/topics/{manager}`, `/admin/sites/{entry}`, `/admin/sites/{entry}/pin`, `/admin/sites/{entry}/scope-limits`, `/admin/peers`, `/admin/peers/{identity}` | DELETE |
 | `/admin/topics/{manager}`, `/admin/sites/{entry}/pin`, `/admin/sites/{entry}/scope-limits` | PUT |
 | `/admin/tx/{txid}` | GET, PUT |
@@ -1957,6 +1958,13 @@ It is on the operator report only:
 a side-car scoped call, every public route and the public mesh views never carry
 it or the watch list. Both keys apply after a restart.
 
+`overlay.stored_beef` (v3.10.2) is `ok` while no read since the node started
+has found a stored BEEF record it could not decode, and `warn` with `count`
+(distinct records, up to 4096) once one has. A record it flags is skipped from
+lookup answers or fails a GASP read, so storage can look healthy while its
+outputs are missing. The count resets at restart, holds no txid or content, and
+the row is `skipped` (`not_applicable`) when the overlay store is not running.
+
 Applicability is also closed: gateway-only rows (all `gateway.*` except
 `gateway.enabled` and `gateway.mode`, plus `dns.resolution`) are `not_applicable`
 on a standard node; `ohttp.key_unreadable` is `not_applicable` when OHTTP is
@@ -2070,6 +2078,7 @@ unchanged.
 | `overlay.lookup_notify` | overlay runtime state is available | `count:integer` | warn for recent errors; fail when sustained |
 | `overlay.member_peer` | named peers are configured | — | warn for a refused or unhealthy member peer |
 | `overlay.member_sync` | named peers are configured | — | warn when named-peer synchronization is unhealthy |
+| `overlay.stored_beef` | overlay storage is running | `count:integer` | warn while a read since the node started found a stored BEEF record it could not decode |
 | `payment_paths.arc_enabled` | payments are configured | `enabled:boolean` | warn when priced paths are configured without ARC |
 | `payment_paths.discovery` | at least one route quotes a positive price to a non-operator. Otherwise skipped as not configured | `present:boolean` | OK when every such route is covered by a positive or varying price entry or matching template. Warn when any is missing |
 | `payments.brc105_recovery` | BRC-105 payments are taken | — | warn while a BRC-105 payment record left by a stop or an unfinished insertion is not yet inserted into earnings; each scan tick retries |
@@ -3020,6 +3029,7 @@ sudo anvil doctor           # validate config, connectivity, mesh health
 sudo anvil token            # print the full operator token directly
 sudo anvil box list         # capability boxes; box suspend|resume -box ID or -owner KEY
 sudo anvil deploy --ownership-timeout 1h   # raise the 30m limit on one data directory ownership walk
+sudo anvil push list        # web push devices; push remove -owner KEY -device ID or -orphans
 curl -s localhost:9333/status   # node status
 sudo journalctl -u anvil-a -f  # live logs
 sudo systemctl restart anvil-a  # restart

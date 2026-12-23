@@ -121,6 +121,7 @@ func (s *Storage) hydrate(out *engine.Output, includeBEEF bool) error {
 		if blob, err := s.db.Get(beefKey(&op.Txid), nil); err == nil {
 			beef, parseErr := normalizedBeefFromBytes(blob, &op.Txid)
 			if parseErr != nil {
+				s.noteUnreadableBEEF(&op.Txid)
 				slog.Warn("storage: output has unparseable or unnormalizable BEEF, skipping from hydration",
 					"txid", op.Txid.String(), "vout", op.Index, "error", parseErr)
 			} else {

@@ -155,6 +155,10 @@ owner, item count and bytes, never an item. `anvil box suspend -pool <id>` (and
 `POST /admin/boxes/suspend` with `{"pool":id}`) refuses that one pool's claims
 with `ERR_POOL_REFUSED`, as for an unknown pool, and refuses its publishes and
 new fallbacks with `ERR_POOL_NOT_FOUND`. `anvil box resume -pool <id>` lifts it.
+`anvil box list` (and `GET /admin/boxes`) also reports `pool_bytes`: the total
+bytes every claim pool on the node holds, with the node cap and the per-owner
+cap they are checked against. A cap lowered below what is stored refuses new
+bytes; stored items stay, and the total shows them.
 These routes are operator-only.
 
 ## Counters

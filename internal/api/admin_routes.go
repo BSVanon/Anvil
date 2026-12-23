@@ -46,6 +46,8 @@ func (s *Server) registerAdminRoutes(register routeRegistrar) {
 	register("GET /admin/boxes", http.HandlerFunc(s.handleAdminBoxes))
 	register("POST /admin/boxes/suspend", http.HandlerFunc(s.handleAdminBoxesSuspend))
 	register("POST /admin/boxes/resume", http.HandlerFunc(s.handleAdminBoxesResume))
+	register("GET /admin/push", http.HandlerFunc(s.handleAdminPush))
+	register("POST /admin/push/remove", http.HandlerFunc(s.handleAdminPushRemove))
 	register("GET /admin/storage", http.HandlerFunc(s.handleAdminStorage))
 	register("GET /admin/storage/files", http.HandlerFunc(s.handleAdminStorageFiles))
 	register("GET /admin/ohttp", http.HandlerFunc(s.handleAdminOHTTP))

@@ -49,6 +49,7 @@ type AdminConfig struct {
 	TopicBoot             operations.State
 	TopicHealth           *health.Registry
 	TopicQuotaWarnPercent int
+	StoredBEEFUnreadable  func() int // distinct stored BEEF records a read found undecodable; nil while overlay storage is off
 	TopicsEnabled         bool
 
 	AdvertRetentionBootError bool

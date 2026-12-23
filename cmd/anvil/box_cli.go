@@ -155,6 +155,9 @@ func printBoxResult(value map[string]any) {
 		if len(boxes) == 0 && len(owners) == 0 {
 			fmt.Println("no boxes")
 		}
+		if totals, ok := value["pool_bytes"].(map[string]any); ok {
+			fmt.Printf("pool bytes %.0f of %.0f (per owner cap %.0f)\n", totals["bytes"], totals["cap"], totals["owner_cap"])
+		}
 		return
 	}
 	if pool, ok := value["pool"].(map[string]any); ok {

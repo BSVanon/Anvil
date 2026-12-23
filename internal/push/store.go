@@ -357,11 +357,7 @@ func (s *Store) List(owner string) []Device {
 	defer s.mu.Unlock()
 	out := make([]Device, 0, len(s.subs[owner]))
 	for _, e := range s.subs[owner] {
-		origin, _ := CheckEndpoint(e.sub.Endpoint)
-		out = append(out, Device{
-			DeviceID: e.sub.DeviceID, Platform: "web", Scope: e.sub.Scope,
-			CreatedAt: e.sub.CreatedAt, LastUsed: e.lastUsed, EndpointOrigin: origin,
-		})
+		out = append(out, deviceView(e))
 	}
 	sortDevices(out)
 	return out

@@ -76,6 +76,8 @@ type AdminBox struct {
 type AdminList struct {
 	Boxes           []AdminBox `json:"boxes"`
 	SuspendedOwners []string   `json:"suspended_owners"`
+	// PoolBytes is the bytes every claim pool holds, against its caps.
+	PoolBytes PoolTotals `json:"pool_bytes"`
 }
 
 // AdminList lists every box for the operator.
@@ -86,6 +88,9 @@ func (s *Store) AdminList() (AdminList, error) {
 		return out, err
 	}
 	out.SuspendedOwners = owners
+	if out.PoolBytes, err = s.PoolTotals(); err != nil {
+		return out, err
+	}
 	suspendedOwner := make(map[string]bool, len(owners))
 	for _, owner := range owners {
 		suspendedOwner[owner] = true
