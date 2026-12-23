@@ -223,6 +223,7 @@ func (s *Store) writeDurableLocked(env *Envelope, data []byte, origin Origin) er
 	batch.Put(primary, data)
 	s.addIndexPuts(batch, primary, env)
 	batch.Put(originSideKey(primary), encodeOriginRecord(effectiveOrigin, data))
+	s.putCountMark(batch, primary, old, env)
 	s.addOriginIndexPuts(batch, primary, env, effectiveOrigin)
 	if rulePinnable(env) { // heartbeat and private envelopes never wait on pinMu
 		s.pinMu.Lock()
@@ -262,7 +263,7 @@ func (s *Store) deleteDurableLocked(primary []byte, env *Envelope) error {
 	origin := s.durableOrigin(primary, stored)
 	batch := new(leveldb.Batch)
 	batch.Delete(primary)
-	batch.Delete(originSideKey(primary))
+	deleteOriginSide(batch, primary)
 	s.addIndexDeletes(batch, env)
 	s.addOriginIndexDeletes(batch, env)
 	if err := s.db.Write(batch, nil); err != nil {

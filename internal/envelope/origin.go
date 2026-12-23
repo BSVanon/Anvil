@@ -92,6 +92,10 @@ func originSideKey(primary []byte) []byte {
 	return append(key, primary...)
 }
 
+// encodeOriginRecord writes the record in the one form every release reads. A
+// release that does not know a record version rewrites it as members-only at
+// its next start, so the version never changes; what a later release needs to
+// remember about an envelope goes in its own key family (see countMarkKey).
 func encodeOriginRecord(origin Origin, stored []byte) []byte {
 	origin = normalizeOrigin(origin)
 	record := make([]byte, originRecordSize)

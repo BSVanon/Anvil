@@ -117,10 +117,12 @@ func (m *Manager) onDataAfterClassRate(senderPK string, raw json.RawMessage, cou
 		if classPeer && countClass {
 			m.recordClassAccepted(senderPK)
 		}
-		if errors.Is(err, envelope.ErrFutureTimestamp) {
-			// Dated past the allowed skew: dropped like any other refused
-			// envelope, so it is neither delivered nor forwarded.
-			m.logger.Debug("envelope dated in the future dropped", "peer", truncate(senderPK), "topic", env.Topic)
+		if errors.Is(err, envelope.ErrFutureTimestamp) || errors.Is(err, envelope.ErrTopicTooLong) {
+			// Dated past the allowed skew, or a topic over envelopes.max_topic_bytes:
+			// dropped like any other refused envelope, so it is neither
+			// delivered nor forwarded. The topic is not logged: it is the
+			// peer's text and as long as the peer chose.
+			m.logger.Debug("envelope refused at ingest dropped", "peer", truncate(senderPK), "reason", err.Error())
 			if presenceLocked {
 				m.presenceMu.RUnlock()
 			}

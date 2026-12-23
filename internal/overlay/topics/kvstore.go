@@ -149,16 +149,25 @@ func NewKVStoreTopicManager(opts ...TopicOption) *KVStoreTopicManager {
 
 // Admit evaluates a transaction for KVStore token outputs.
 func (m *KVStoreTopicManager) Admit(txData []byte, previousUTXOs []anviloverlay.AdmittedOutput) (*anviloverlay.AdmittanceInstructions, error) {
+	return m.AdmitContext(context.Background(), txData, previousUTXOs)
+}
+
+// AdmitContext is Admit under ctx: the submit's deadline ends the loop over the
+// transaction's outputs, each of which can cost a signature verification, so a
+// transaction with very many outputs cannot outlast it.
+func (m *KVStoreTopicManager) AdmitContext(ctx context.Context, txData []byte, previousUTXOs []anviloverlay.AdmittedOutput) (*anviloverlay.AdmittanceInstructions, error) {
 	tx, err := transaction.NewTransactionFromBytes(txData)
 	if err != nil {
 		return nil, fmt.Errorf("kvstore: invalid transaction: %w", err)
 	}
-	ctx := context.Background()
 
 	var outputsToAdmit []int
 	outputMetadata := make(map[int]json.RawMessage)
 
 	for i, out := range tx.Outputs {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if out.LockingScript == nil {
 			continue
 		}

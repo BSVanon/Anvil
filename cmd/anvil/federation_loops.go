@@ -283,6 +283,7 @@ func wireV3FederationMintWithRetention(
 		gaspTracker.MarkEnabled()
 	}
 	gaspLimits := gaspGraphLimits{nodes: cfg.Overlay.GASPMaxGraphNodes, bytes: cfg.Overlay.GASPMaxGraphBytes}
+	ctx = withGASPRunByteLimit(ctx, cfg.Overlay.GASPMaxRunBytes)
 	ctx = withGASPPeerRequestLimiter(ctx, newGASPPeerRequestLimiter(cfg.Overlay.GASPPeerRequestsPerSec))
 	ctx = withGASPTopicQuotaGate(ctx, newGASPTopicQuotaGate(anvilStore, cfg.Overlay.TopicMaxBytes))
 	if closedNetwork {

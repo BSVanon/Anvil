@@ -125,6 +125,9 @@ func finalizeOperational(cfg *Config) error {
 	if err := validateInt("overlay.gasp_max_graph_bytes", cfg.Overlay.GASPMaxGraphBytes, 1<<20, 64<<20); err != nil {
 		return err
 	}
+	if err := validateInt64("overlay.gasp_max_run_bytes", cfg.Overlay.GASPMaxRunBytes, 64<<20, 1<<40); err != nil {
+		return err
+	}
 	if err := validateFloat("overlay.gasp_peer_requests_per_sec", cfg.Overlay.GASPPeerRequestsPerSec, 0, 10000); err != nil {
 		return err
 	}

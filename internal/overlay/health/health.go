@@ -125,18 +125,28 @@ func (r *Registry) SetDeclaredReindexSuggested(topics []string) {
 // TopicQuota is one declared topic's stored size against its quota. Counted is
 // false when the node holds no counter for the topic.
 type TopicQuota struct {
-	Topic               string `json:"topic"`
-	Counted             bool   `json:"counted"`
-	Outputs             uint64 `json:"outputs"`
-	Bytes               uint64 `json:"bytes"`
+	Topic   string `json:"topic"`
+	Counted bool   `json:"counted"`
+	Outputs uint64 `json:"outputs"`
+	Bytes   uint64 `json:"bytes"`
+	// ChargedBytes is what the quota counts: Bytes plus the allowance for each
+	// stored output's record and indexes. Zero (a value built without it)
+	// reads as Bytes.
+	ChargedBytes uint64 `json:"charged_bytes"`
+	// LegacyOutputs is how many of Outputs were stored before the per-output
+	// allowance began; the quota counts them by their BEEF bytes alone.
+	LegacyOutputs       uint64 `json:"legacy_outputs"`
 	QuotaBytes          int64  `json:"quota_bytes"`
 	IndexQuotaRefusals  uint64 `json:"index_quota_refusals"`
 	StoredBytesRefusals uint64 `json:"stored_bytes_refusals"`
 }
 
+// counted is the bytes the quota is measured on.
+func (q TopicQuota) counted() uint64 { return max(q.Bytes, q.ChargedBytes) }
+
 // OverQuota reports whether the topic's stored bytes are at or over its quota.
 func (q TopicQuota) OverQuota() bool {
-	return q.Counted && q.QuotaBytes > 0 && q.Bytes >= uint64(q.QuotaBytes)
+	return q.Counted && q.QuotaBytes > 0 && q.counted() >= uint64(q.QuotaBytes)
 }
 
 // UsedPercent reports stored-byte usage as a whole percentage. An uncounted
@@ -146,7 +156,8 @@ func (q TopicQuota) UsedPercent() int {
 		return 0
 	}
 	quota := uint64(q.QuotaBytes)
-	whole, remainder := q.Bytes/quota, q.Bytes%quota
+	used := q.counted()
+	whole, remainder := used/quota, used%quota
 	const maxInt = int(^uint(0) >> 1)
 	if whole > uint64(maxInt)/100 {
 		return maxInt
@@ -162,11 +173,13 @@ func (q TopicQuota) MarshalJSON() ([]byte, error) {
 		Counted             bool   `json:"counted"`
 		Outputs             uint64 `json:"outputs"`
 		Bytes               uint64 `json:"bytes"`
+		ChargedBytes        uint64 `json:"charged_bytes"`
+		LegacyOutputs       uint64 `json:"legacy_outputs"`
 		QuotaBytes          int64  `json:"quota_bytes"`
 		UsedPercent         int    `json:"used_percent"`
 		IndexQuotaRefusals  uint64 `json:"index_quota_refusals"`
 		StoredBytesRefusals uint64 `json:"stored_bytes_refusals"`
-	}{q.Topic, q.Counted, q.Outputs, q.Bytes, q.QuotaBytes, q.UsedPercent(), q.IndexQuotaRefusals, q.StoredBytesRefusals})
+	}{q.Topic, q.Counted, q.Outputs, q.Bytes, q.counted(), q.LegacyOutputs, q.QuotaBytes, q.UsedPercent(), q.IndexQuotaRefusals, q.StoredBytesRefusals})
 }
 
 // SetDeclaredQuotaSource installs the live reader of every declared topic's

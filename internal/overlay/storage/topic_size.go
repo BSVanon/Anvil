@@ -5,20 +5,75 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"math"
 
 	"github.com/syndtr/goleveldb/leveldb"
 	"github.com/syndtr/goleveldb/leveldb/util"
 )
 
+// topicSizeRecordBytes is the counter's size: the output count and the BEEF
+// bytes. It is the form every release reads and keeps; the allowance is
+// kept in its own key (topicOverheadKey), so a rollback to a release that does
+// not know it still reads, and updates, every counter.
 const topicSizeRecordBytes = 16
 
 // TopicSize is a topic's stored-output count and the BEEF bytes charged to it.
 // A transaction's stored BEEF is shared across the outputs it newly stores in
 // the topic, each charged the size divided by that count and rounded up, so a
-// transaction costs about one BEEF per topic however many outputs it has.
+// transaction costs about one BEEF per topic however many outputs it has. The
+// per-output records and indexes are not in Bytes; Charged adds them for the
+// outputs admitted since the allowance began.
 type TopicSize struct {
 	Outputs uint64
 	Bytes   uint64
+	// Overhead is the allowance (OutputOverheadBytes) summed over the stored
+	// outputs that carry it: those admitted by this version or later. Outputs
+	// stored before it are counted as they always were, by their BEEF alone,
+	// so an upgrade never moves a topic toward its quota.
+	Overhead uint64
+}
+
+// outputOverheadBase and outputOverheadPerTopicByte give the disk a stored
+// output takes beyond its share of the BEEF: its record and its index entries
+// (transaction, topic, merkle state, public-score or protected, and consumer
+// keys). The topic's name is written into the record and into each of those
+// keys, so the allowance is a constant plus a term for the name. Measured, in
+// the largest form an output takes (protected, spent, consumed, mined, at a
+// vout past a million), a 1-character name takes about 760 bytes and a
+// 50-character one about 1060, which is about 754 + 6 bytes per name byte; the
+// constants add a small margin. output_overhead_test.go pins every form.
+const (
+	outputOverheadBase         uint64 = 780
+	outputOverheadPerTopicByte uint64 = 6
+)
+
+// OutputOverheadBytes is the allowance the topic's quota counts for each output
+// of topic admitted since the allowance began. It is an allowance, not an
+// exact size, so a transaction with many small outputs cannot hold far more
+// disk than the quota names.
+func OutputOverheadBytes(topic string) uint64 {
+	return outputOverheadBase + outputOverheadPerTopicByte*uint64(len(topic))
+}
+
+// Charged is what the topic's quota counts: the BEEF bytes charged plus the
+// allowance for the outputs that carry it. It is the one figure admission, the
+// GASP gate and the health report all use. It saturates at the largest uint64.
+func (s TopicSize) Charged() uint64 {
+	if s.Overhead > math.MaxUint64-s.Bytes {
+		return math.MaxUint64
+	}
+	return s.Bytes + s.Overhead
+}
+
+// LegacyOutputs is how many stored outputs are counted without the allowance:
+// those stored before this version first ran. topic must be the counter's
+// topic.
+func (s TopicSize) LegacyOutputs(topic string) uint64 {
+	charged := s.Overhead / OutputOverheadBytes(topic)
+	if charged >= s.Outputs {
+		return 0
+	}
+	return s.Outputs - charged
 }
 
 func topicSizeKey(topic string) []byte { return []byte(prefixTopicSize + topic) }
@@ -26,35 +81,20 @@ func topicSizeKey(topic string) []byte { return []byte(prefixTopicSize + topic) 
 func encodeTopicSize(size TopicSize) []byte {
 	encoded := make([]byte, topicSizeRecordBytes)
 	binary.BigEndian.PutUint64(encoded[:8], size.Outputs)
-	binary.BigEndian.PutUint64(encoded[8:], size.Bytes)
+	binary.BigEndian.PutUint64(encoded[8:16], size.Bytes)
 	return encoded
 }
 
+// decodeTopicSize reads the counter; the allowance is not in it (see
+// topicOverheadKey).
 func decodeTopicSize(encoded []byte) (TopicSize, error) {
 	if len(encoded) != topicSizeRecordBytes {
 		return TopicSize{}, errors.New("storage: invalid topic size record")
 	}
 	return TopicSize{
 		Outputs: binary.BigEndian.Uint64(encoded[:8]),
-		Bytes:   binary.BigEndian.Uint64(encoded[8:]),
+		Bytes:   binary.BigEndian.Uint64(encoded[8:16]),
 	}, nil
-}
-
-// TopicStoredSize returns the counter kept for topic. ok is false until the
-// counter has been built by RebuildTopicSize; writes before that do not keep it.
-func (s *Storage) TopicStoredSize(topic string) (size TopicSize, ok bool, err error) {
-	encoded, err := s.db.Get(topicSizeKey(topic), nil)
-	if err != nil {
-		if errors.Is(err, leveldb.ErrNotFound) {
-			return TopicSize{}, false, nil
-		}
-		return TopicSize{}, false, fmt.Errorf("storage: read topic size: %w", err)
-	}
-	size, err = decodeTopicSize(encoded)
-	if err != nil {
-		return TopicSize{}, false, err
-	}
-	return size, true, nil
 }
 
 // SetTopicSizeObserver installs the observer for a topic's durable size
@@ -87,8 +127,8 @@ func (s *Storage) notifyTopicSize(topic string) {
 // addTopicSize folds a delta into batch when the topic keeps a counter. It runs
 // with insertMu held, so the read-modify-write cannot interleave with another
 // writer, and the new value commits in the same batch as the change it counts.
-func (s *Storage) addTopicSize(batch *leveldb.Batch, topic string, outputs, bytes int64) error {
-	if outputs == 0 && bytes == 0 {
+func (s *Storage) addTopicSize(batch *leveldb.Batch, topic string, outputs, bytes, overhead int64) error {
+	if outputs == 0 && bytes == 0 && overhead == 0 {
 		return nil
 	}
 	size, ok, err := s.TopicStoredSize(topic)
@@ -97,7 +137,8 @@ func (s *Storage) addTopicSize(batch *leveldb.Batch, topic string, outputs, byte
 	}
 	size.Outputs = addClamped(size.Outputs, outputs)
 	size.Bytes = addClamped(size.Bytes, bytes)
-	batch.Put(topicSizeKey(topic), encodeTopicSize(size))
+	size.Overhead = addClamped(size.Overhead, overhead)
+	putTopicSize(batch, topic, size)
 	return nil
 }
 
@@ -137,7 +178,9 @@ func (s *Storage) ResetTopicSize(topic string) error {
 	if _, ok, err := s.TopicStoredSize(topic); err != nil || !ok {
 		return err
 	}
-	if err := s.db.Put(topicSizeKey(topic), encodeTopicSize(TopicSize{}), nil); err != nil {
+	batch := new(leveldb.Batch)
+	putTopicSize(batch, topic, TopicSize{})
+	if err := s.db.Write(batch, nil); err != nil {
 		return err
 	}
 	s.notifyTopicSize(topic)
@@ -213,6 +256,7 @@ func (s *Storage) RebuildTopicSize(ctx context.Context, topic string) (TopicSize
 			continue
 		}
 		size.Outputs++
+		size.Overhead += rec.overhead()
 		if rec.Bytes != nil {
 			size.Bytes += *rec.Bytes
 			continue
@@ -231,7 +275,7 @@ func (s *Storage) RebuildTopicSize(ctx context.Context, topic string) (TopicSize
 	if err := closeGroup(); err != nil {
 		return TopicSize{}, err
 	}
-	batch.Put(topicSizeKey(topic), encodeTopicSize(size))
+	putTopicSize(batch, topic, size)
 	if err := flush(); err != nil {
 		return TopicSize{}, err
 	}

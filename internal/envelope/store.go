@@ -50,6 +50,7 @@ type Store struct {
 	pinMu         sync.Mutex
 	pinCount      expiringPinCount
 	maxFutureSkew atomic.Int64 // seconds a timestamp may lead the receive time
+	maxTopicBytes atomic.Int64 // longest topic IngestFrom takes (envelopes.max_topic_bytes)
 }
 
 // NewStore opens or creates an envelope store.
@@ -107,13 +108,7 @@ func (s *Store) CheckDurableCapacity() (int64, bool) {
 	if s.maxDurableStoreB <= 0 {
 		return 0, false
 	}
-	var size int64
-	iter := s.db.NewIterator(util.BytesPrefix(prefixDurable), nil)
-	for iter.Next() {
-		size += int64(len(iter.Key()) + len(iter.Value()))
-	}
-	iter.Release()
-	size += s.rulePinBytes()
+	size := s.durableDiskBytes() + s.rulePinBytes()
 	full := size >= s.maxDurableStoreB
 	s.durableFull.Store(full)
 	return size, full
@@ -132,6 +127,9 @@ func (s *Store) Ingest(env *Envelope) error {
 // IngestFrom stores an envelope with a local-only snapshot of its first
 // accepted ingress. Exact duplicates retain the origin already stored.
 func (s *Store) IngestFrom(env *Envelope, origin Origin) error {
+	if len(env.Topic) > s.topicLimit() {
+		return ErrTopicTooLong
+	}
 	if err := env.Validate(); err != nil {
 		return fmt.Errorf("invalid envelope: %w", err)
 	}

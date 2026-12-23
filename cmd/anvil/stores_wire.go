@@ -41,6 +41,7 @@ func (rt *nodeRuntime) wireStores() {
 	log.Printf("envelope store opened (max TTL=%ds, max durable=%d bytes)", cfg.Envelopes.MaxEphemeralTTL, cfg.Envelopes.MaxDurableSize)
 	envStore.SetMaxDurableStoreMB(cfg.Envelopes.MaxDurableStoreMB)
 	envStore.SetMaxFutureSkew(cfg.Envelopes.MaxFutureSkewSecs)
+	envStore.SetMaxTopicBytes(cfg.Envelopes.MaxTopicBytes)
 	// Topic rule pins: a one-time migration of today's effective rules, then
 	// the operator's declared rule-setters (api.app_payments.topic_rule_signers).
 	// Neither stops boot; a failure is logged and the next start retries.

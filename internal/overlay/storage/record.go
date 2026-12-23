@@ -35,6 +35,19 @@ type record struct {
 	// written before the counter existed; the boot rebuild splits the current
 	// stored BEEF size across them and writes each share back.
 	Bytes *uint64 `json:"bytes,omitempty"`
+	// Allowance marks an output admitted by a version that charges the topic's
+	// quota for its record and index entries (OutputOverheadBytes). Records
+	// stored before that carry no mark and are never charged it, so an upgrade
+	// does not move a topic's counted size.
+	Allowance bool `json:"ovh,omitempty"`
+}
+
+// overhead is the allowance this record adds to its topic's counter.
+func (r *record) overhead() uint64 {
+	if !r.Allowance {
+		return 0
+	}
+	return OutputOverheadBytes(r.Topic)
 }
 
 // outpoint reconstructs a Outpoint from the record.

@@ -154,7 +154,7 @@ func (s *Storage) rechargeTransactionRecords(ctx context.Context, batch *leveldb
 				if err != nil {
 					return nil, referenced, unreadable, err
 				}
-				batch.Put(topicSizeKey(topic), encodeTopicSize(size))
+				putTopicSize(batch, topic, size)
 				topics = append(topics, topic)
 			}
 			continue
@@ -195,7 +195,7 @@ func (s *Storage) rechargeTransactionRecords(ctx context.Context, batch *leveldb
 			if err != nil {
 				return nil, referenced, unreadable, err
 			}
-			batch.Put(topicSizeKey(topic), encodeTopicSize(size))
+			putTopicSize(batch, topic, size)
 			topics = append(topics, topic)
 			continue
 		}
@@ -203,7 +203,7 @@ func (s *Storage) rechargeTransactionRecords(ctx context.Context, batch *leveldb
 		if err != nil {
 			return nil, referenced, unreadable, err
 		}
-		if err := s.addTopicSize(batch, topic, 0, delta); err != nil {
+		if err := s.addTopicSize(batch, topic, 0, delta, 0); err != nil {
 			return nil, referenced, unreadable, err
 		}
 		if delta != 0 {
@@ -234,6 +234,7 @@ func (s *Storage) recountTopicSize(topic string, replacements map[string]*record
 			continue
 		}
 		size.Outputs++
+		size.Overhead += rec.overhead()
 		if rec.Bytes != nil {
 			size.Bytes += *rec.Bytes
 		} else {

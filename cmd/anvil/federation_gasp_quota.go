@@ -34,7 +34,7 @@ func (g *gaspTopicQuotaGate) skip(topic string, logger *slog.Logger) (bool, erro
 	if err != nil || !counted {
 		return false, err
 	}
-	full := size.Bytes >= uint64(g.quota)
+	full := size.Charged() >= uint64(g.quota)
 	g.mu.Lock()
 	wasSkipping := g.skipping[topic]
 	if full {

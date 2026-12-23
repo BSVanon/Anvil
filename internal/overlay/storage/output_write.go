@@ -108,7 +108,7 @@ func (s *Storage) InsertOutputs(
 		op := &transaction.Outpoint{Txid: *txid, Index: vout}
 		rec := &record{
 			TxidHex: txid.String(), Index: vout, Topic: topic, Score: score,
-			MerkleState: uint8(engine.MerkleStateUnmined), Bytes: &charge,
+			MerkleState: uint8(engine.MerkleStateUnmined), Bytes: &charge, Allowance: true,
 		}
 		body, err := encodeRecord(rec)
 		if err != nil {
@@ -128,7 +128,7 @@ func (s *Storage) InsertOutputs(
 	if batch.Len() == 0 {
 		return nil
 	}
-	if err := s.addTopicSize(batch, topic, int64(len(newVouts)), int64(charge)*int64(len(newVouts))); err != nil {
+	if err := s.addTopicSize(batch, topic, int64(len(newVouts)), int64(charge)*int64(len(newVouts)), int64(OutputOverheadBytes(topic))*int64(len(newVouts))); err != nil {
 		return err
 	}
 	if s.beforeInsertWriteHook != nil {
@@ -207,7 +207,7 @@ func (s *Storage) DeleteOutput(ctx context.Context, outpoint *transaction.Outpoi
 		if err != nil {
 			return err
 		}
-		if err := s.addTopicSize(batch, topic, -1, -int64(charge)); err != nil {
+		if err := s.addTopicSize(batch, topic, -1, -int64(charge), -int64(rec.overhead())); err != nil {
 			return err
 		}
 	}

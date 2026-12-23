@@ -84,12 +84,18 @@ func (s *Store) clearOriginIndexes() error {
 }
 
 func (s *Store) deleteOrphanOriginRecords() error {
+	return s.deleteOrphansOf(prefixOrigin)
+}
+
+// deleteOrphansOf drops every record under prefix (a key family whose keys end
+// in a primary key) whose envelope is gone.
+func (s *Store) deleteOrphansOf(prefix []byte) error {
 	batch := new(leveldb.Batch)
 	pending := 0
-	iter := s.db.NewIterator(util.BytesPrefix(prefixOrigin), nil)
+	iter := s.db.NewIterator(util.BytesPrefix(prefix), nil)
 	for iter.Next() {
 		key := append([]byte(nil), iter.Key()...)
-		primary := key[len(prefixOrigin):]
+		primary := key[len(prefix):]
 		exists, err := s.db.Has(primary, nil)
 		if err != nil {
 			iter.Release()
@@ -133,6 +139,10 @@ func (s *Store) initializeDurableOrigins(migrationStarted func(string) error, ba
 		return err
 	}
 	if err := s.deleteOrphanOriginRecords(); err != nil {
+		return err
+	}
+	// A release that predates the marks deletes an envelope without its mark.
+	if err := s.deleteOrphansOf(prefixCountMark); err != nil {
 		return err
 	}
 

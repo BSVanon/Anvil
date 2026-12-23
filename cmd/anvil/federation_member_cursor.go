@@ -146,7 +146,7 @@ func syncMemberGASPPages(ctx context.Context, eng *engine.Engine, topic, peer, e
 		tracker = gaspstatus.New(0)
 	}
 	limiter := gaspPeerRequestLimiterFrom(ctx)
-	base := newGASPPeerRateRemote(engine.NewOverlayGASPRemote(endpoint, topic, client, 8), endpoint, limiter)
+	base := newGASPPeerRateRemote(engine.NewOverlayGASPRemote(endpoint, topic, gaspReplyCountingClient{base: client}, 8), endpoint, limiter)
 	cursorRemote := &memberCursorRemote{Remote: base, endpoint: endpoint, topic: topic, client: client, limiter: limiter, cursor: cursor}
 	oversizeSkipping := newOversizeSkippingRemote(cursorRemote, peer, topic, tracker)
 	unavailableSkipping := newUnavailableSkippingRemote(oversizeSkipping, peer, topic, tracker)

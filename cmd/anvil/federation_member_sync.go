@@ -3,19 +3,16 @@ package main
 import (
 	"context"
 	"errors"
-	"io"
 	"log/slog"
 	"net/http"
 	"strings"
 	"time"
 
-	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/BSVanon/Anvil/internal/overlay/gaspstatus"
 	"github.com/BSVanon/Anvil/internal/overlay/peerhygiene"
 	"github.com/BSVanon/Anvil/internal/overlay/v3engine"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/gasp"
-	authhttp "github.com/bsv-blockchain/go-sdk/auth/clients/authhttp"
 	"github.com/bsv-blockchain/go-sdk/util"
 	sdkwallet "github.com/bsv-blockchain/go-sdk/wallet"
 )
@@ -27,69 +24,6 @@ const (
 	memberBRC31AuthErrorResponseBytes = 64 * 1024
 	memberBRC31AuthResponseBytes      = 1 * 1024 * 1024
 )
-
-type brc31HTTPClient struct {
-	fetch *authhttp.AuthFetch
-}
-
-func newBRC31HTTPClient(wallet sdkwallet.Interface, logger *slog.Logger) util.HTTPClient {
-	client := &http.Client{Transport: memberGASPResponseCapTransport{base: netguard.OverlayTransport(netguard.TrustedTransport(netguard.Options{}))}}
-	raw := &brc31HTTPClient{fetch: authhttp.New(wallet, authhttp.WithHttpClient(client), authhttp.WithLogger(logger))}
-	return memberGASPResponseCapClient{base: raw}
-}
-
-type memberGASPResponseCapTransport struct{ base http.RoundTripper }
-
-func (t memberGASPResponseCapTransport) RoundTrip(request *http.Request) (*http.Response, error) {
-	response, err := t.base.RoundTrip(request)
-	if err != nil {
-		return nil, err
-	}
-	if strings.HasSuffix(request.URL.Path, "/requestForeignGASPNode") {
-		response.Body = http.MaxBytesReader(nil, response.Body, v3engine.MaxSignedMemberGASPNodeResponseBytes)
-	}
-	if strings.HasSuffix(request.URL.Path, "/.well-known/auth") {
-		limit := int64(memberBRC31AuthResponseBytes)
-		if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
-			limit = memberBRC31AuthErrorResponseBytes
-		}
-		response.Body = http.MaxBytesReader(nil, response.Body, limit)
-	}
-	return response, nil
-}
-
-type memberGASPResponseCapClient struct{ base util.HTTPClient }
-
-func (c memberGASPResponseCapClient) Do(request *http.Request) (*http.Response, error) {
-	response, err := c.base.Do(request)
-	capMemberGASPNodeResponse(request, response, err)
-	return response, err
-}
-
-func capMemberGASPNodeResponse(request *http.Request, response *http.Response, err error) {
-	if err == nil && strings.HasSuffix(request.URL.Path, "/requestForeignGASPNode") {
-		response.Body = http.MaxBytesReader(nil, response.Body, v3engine.MaxMemberGASPNodeResponseBytes)
-	}
-}
-
-func (c *brc31HTTPClient) Do(req *http.Request) (*http.Response, error) {
-	var body []byte
-	var err error
-	if req.Body != nil {
-		body, err = io.ReadAll(req.Body)
-		_ = req.Body.Close()
-		if err != nil {
-			return nil, err
-		}
-	}
-	headers := make(map[string]string, len(req.Header))
-	for name := range req.Header {
-		headers[name] = req.Header.Get(name)
-	}
-	return c.fetch.Fetch(req.Context(), req.URL.String(), &authhttp.SimplifiedFetchRequestOptions{
-		Method: req.Method, Headers: headers, Body: body,
-	})
-}
 
 func memberGASPEndpoint(peer string) string {
 	return strings.TrimRight(peer, "/") + "/member"
@@ -290,7 +224,7 @@ func syncCanonicalGASPPages(ctx context.Context, eng *engine.Engine, topic, peer
 	logPrefix := "[GASP Sync of " + topic + " with " + peer + "]"
 	ctx = withGASPDependency4xxMemo(ctx)
 	ctx = withGASPDependencyPeer(ctx, gaspRemoteHost(endpoint))
-	base := newGASPPeerRateRemote(engine.NewOverlayGASPRemote(endpoint, topic, client, 8), endpoint, gaspPeerRequestLimiterFrom(ctx))
+	base := newGASPPeerRateRemote(engine.NewOverlayGASPRemote(endpoint, topic, gaspReplyCountingClient{base: client}, 8), endpoint, gaspPeerRequestLimiterFrom(ctx))
 	unavailableSkipping := newUnavailableSkippingRemote(base, peer, topic, tracker)
 	nodeCache := newGASPNodeCacheRemote(unavailableSkipping)
 	provider := gasp.NewGASP(gasp.Params{ //nolint:contextcheck // mirrors upstream's worker lifecycle

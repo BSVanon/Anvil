@@ -29,12 +29,17 @@ func TestStoredPinBytesCountTowardCapacity(t *testing.T) {
 	if pinBytes == 0 {
 		t.Fatal("durable rule envelope wrote no pin")
 	}
+	// Every envelope here is stored by this version, so its index and origin
+	// entries count with it. Summed from the key families directly, not from
+	// the helper under test.
 	var durable int64
-	iter := s.db.NewIterator(util.BytesPrefix(prefixDurable), nil)
-	for iter.Next() {
-		durable += int64(len(iter.Key()) + len(iter.Value()))
+	for _, prefix := range [][]byte{prefixDurable, prefixExactAll, prefixExactPublic, prefixPublicPull, prefixGossipPublic, prefixGossipNoHeartbeat, prefixGossipPublicNoHeartbeat, prefixOrigin, prefixCountMark} {
+		iter := s.db.NewIterator(util.BytesPrefix(prefix), nil)
+		for iter.Next() {
+			durable += int64(len(iter.Key()) + len(iter.Value()))
+		}
+		iter.Release()
 	}
-	iter.Release()
 	if size, _ := s.CheckDurableCapacity(); size != durable+pinBytes {
 		t.Fatalf("capacity size %d, want durable %d + pins %d", size, durable, pinBytes)
 	}

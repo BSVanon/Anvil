@@ -27,7 +27,20 @@ identities in `[mesh] allowed_peers`. Missing authentication returns 401;
 an authenticated identity outside the allowlist returns 403. A named-peer
 sync records those refusals as `ERR_GASP_MEMBER_UNAUTHORIZED` or
 `ERR_GASP_MEMBER_FORBIDDEN` in operator-only diagnostics. Peer URLs and these
-per-peer results are not exposed by public status responses.
+per-peer results are not exposed by public status responses. A named-peer sync
+bounds each exchange with a peer to 180 seconds and caps any reply it does not
+already cap more tightly at 64 MiB. That holds on the plain request the
+BRC-31 client falls back to when a peer's handshake fails, too: it is the same
+client path, with the same deadline and the same cap. A very large node on a
+slow link can need longer than 180 seconds; the exchange then fails and the next
+run continues from the saved cursor.
+
+The public `POST /requestForeignGASPNode` reserves the memory of its reply from
+the route guard before it builds the node, from the size stored with the
+transaction: when the guard cannot hold it now the answer is `503` (`node busy`,
+with `Retry-After`), and a node whose reply would exceed the server's capacity
+answers `422` `node response exceeds server capacity`. Nodes with no stored size
+are served as before. A node whose reply would be over about 16 MiB answers `422`; that is reachable only on a node that stored a larger one through GASP with `overlay.gasp_max_graph_bytes` raised.
 
 ## Discovery Endpoints
 
@@ -1277,7 +1290,17 @@ When a declared topic's stored outputs have reached `overlay.topic_max_bytes`,
 507 and
 `{"status":"error","code":"topic_storage_full","description":"Declared topic storage quota is full.","error":"Declared topic storage quota is full."}`.
 Nothing already stored is changed. The submission can succeed once the topic is
-under its quota again.
+under its quota again. The quota counts each transaction's BEEF once per topic
+plus an allowance for every stored output's record and index entries (780
+bytes plus 6 for each byte of the topic name). The allowance applies to outputs
+stored by v3.10.2 or later: outputs stored before the upgrade are counted as
+they always were, by their BEEF alone, so an upgrade does not refuse a topic that
+was admitting. A fresh node counts every output. A rollback to v3.10.1 and back keeps this: v3.10.1 reads the counter as before, and this version recounts each declared topic from its stored records when it starts again (an output v3.10.1 rewrote is then counted without the allowance).
+
+The built-in topics' admission (UHRP, KVStore, identity and MessageBox) runs
+under the submit's deadline: a submit whose deadline passes while a transaction
+with many outputs is still being checked ends with `504`, as for any other part
+of the submit that the deadline cuts short.
 
 Both submit routes use the same coded body for the v3.9.7 declared-topic
 admission refusals. In a submit tagged with several topics, a refusal from any
@@ -2987,6 +3010,8 @@ caller may see: `private` envelopes still never appear in a public read.
 
 `POST /data` refuses an envelope whose `timestamp` is later than the node's clock plus `envelopes.max_future_skew_secs` (default 600) with the usual `422` `{"error":"envelope rejected"}`. Gossip and catch-up drop such envelopes. A timestamp of `0` is accepted.
 
+`POST /data` and gossip also refuse an envelope whose `topic` is longer than `envelopes.max_topic_bytes` (default 256, range 16 to 4096) with the same `422` `{"error":"envelope rejected"}`; gossip and catch-up drop it. A topic is the key of every index entry its envelope writes, and a public envelope writes one per `:` in it, so the bound keeps what one envelope writes small. Envelopes already stored are kept.
+
 A topic's payment or token rule comes from its pinned rule-setter: the signer of the first public envelope on that exact topic that carried a rule (passthrough, split or token). Only that signer's later envelopes (timestamp not older than its last rule) change the rule; envelopes from other signers, backdated envelopes and `private` envelopes never do. An operator may set or replace the signer (`anvil topic-rule`, `topic_rule_signers`).
 
 Pins are stored on the node. A pin formed by a durable envelope is permanent until an operator clears it, even after its envelopes are deleted. A pin formed only by ephemeral envelopes expires when its envelope does. Each later envelope from the pinned signer, received after the pin formed, moves the expiry to its own expiry if that is later. It does so whatever its signed timestamp (older and timestamp 0 included) and without changing the rule. A durable envelope from the signer makes the pin permanent. After a pin lapses the topic is unclaimed and the next rule-bearing envelope claims it. The rule itself changes only by the pinned signer with a non-zero timestamp not older than the recorded one, from either kind of envelope. `GET /topics/{topic}` reports the pinned signer and price.
@@ -2995,7 +3020,7 @@ Known limits:
 
 - A pin lasts until its expiry. Only envelopes from the pinned signer, received after the pin formed, extend it. Other signers never do.
 - Pins survive restarts, but expiry follows the wall clock and runs while the node is down. A forward clock step lapses pins early.
-- Every stored pin counts toward `max_durable_store_mb`, not only durable or operator pins. Expiring pins are still written when the durable store is full.
+- Every stored pin counts toward `max_durable_store_mb`, not only durable or operator pins. The index and origin entries of durable envelopes stored by v3.10.2 or later count too; envelopes stored before the upgrade count by the envelope alone, as before, for as long as they are kept (a durable envelope is kept, so it does not convert), so an upgrade does not fill the store; a rollback to v3.10.1 and back keeps this accounting, and keeps those envelopes offered to public peers as they were. Expiring pins are still written when the durable store is full.
 - At most 10,000 expiring pins are stored at once; a lapsed pin counts until the sweep deletes it. At the cap, a new ephemeral-only claim forms no pin, though its envelope is still stored. A later durable rule envelope from anyone can then claim the topic. Existing pins, durable pins and operator pins are unaffected. The node logs a warning and an operator health check warns while the store is at the cap. To hold a topic for sure, post one durable rule envelope or have the operator set the signer.
 - The first claimer is per node, in that node's receive order, so two nodes can pin different signers. The operator override (`anvil topic-rule set`, `topic_rule_signers`) fixes it.
 - After an operator clear, a NEW rule-bearing public envelope (or an operator set) pins the topic. An exact replay of a durable envelope the node already stores is a duplicate and does not pin. Config-declared entries are re-applied at boot.

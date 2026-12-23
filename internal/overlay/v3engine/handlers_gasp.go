@@ -179,6 +179,9 @@ func (h *Handlers) requestForeignGASPNode(w http.ResponseWriter, r *http.Request
 			return
 		}
 	}
+	if requester == provenance.RequesterPublic && !h.reservePublicGASPNode(w, r, t, h.Engine.Storage, req.Txid) {
+		return
+	}
 	node, err := h.Engine.ProvideForeignGASPNode(requesterCtx, req.GraphID, outpoint, topic)
 	if err != nil {
 		// Canonical contract: missing-output / not-found is a 404, not

@@ -96,7 +96,13 @@ func (a *Adapter) IdentifyAdmissibleOutputs(
 	txBytes := tx.Bytes()
 
 	prev := make([]anvilov.AdmittedOutput, len(previousCoins))
-	inst, err := a.inner.Admit(txBytes, prev)
+	var inst *anvilov.AdmittanceInstructions
+	var err error
+	if admitter, ok := a.inner.(anvilov.ContextAdmitter); ok {
+		inst, err = admitter.AdmitContext(ctx, txBytes, prev)
+	} else {
+		inst, err = a.inner.Admit(txBytes, prev)
+	}
 	if err != nil {
 		return overlay.AdmittanceInstructions{}, fmt.Errorf("topic adapter %s: %w", a.name, err)
 	}

@@ -59,10 +59,10 @@ func TestDeclaredTopicRefusesAdmissionOverStoredBytesQuota(t *testing.T) {
 		instructions, err := managers["tm_alpha"].IdentifyAdmissibleOutputs(context.Background(), newBeef, newTx.TxID(), nil)
 		return len(instructions.OutputsToAdmit), err
 	}
-	if count, err := admit(int64(size.Bytes) + 1); err != nil || count != 1 {
+	if count, err := admit(int64(size.Charged()) + 1); err != nil || count != 1 {
 		t.Fatalf("under quota: admitted=%d err=%v", count, err)
 	}
-	if count, err := admit(int64(size.Bytes)); !errors.Is(err, ErrDeclaredStorageFull) || count != 0 {
+	if count, err := admit(int64(size.Charged())); !errors.Is(err, ErrDeclaredStorageFull) || count != 0 {
 		t.Fatalf("at quota: admitted=%d err=%v", count, err)
 	}
 	// The refusal stored nothing and deleted nothing.
@@ -70,11 +70,11 @@ func TestDeclaredTopicRefusesAdmissionOverStoredBytesQuota(t *testing.T) {
 	if err != nil || after != size {
 		t.Fatalf("size after refusal=%+v err=%v", after, err)
 	}
-	quotas := DeclaredTopicQuotas(store, []string{"tm_alpha", "tm_other"}, int64(size.Bytes))
+	quotas := DeclaredTopicQuotas(store, []string{"tm_alpha", "tm_other"}, int64(size.Charged()))
 	if len(quotas) != 2 || !quotas[0].Counted || !quotas[0].OverQuota() || quotas[0].Outputs != 1 || quotas[1].Counted || quotas[1].OverQuota() {
 		t.Fatalf("quotas=%+v", quotas)
 	}
-	if DeclaredTopicQuotas(store, []string{"tm_alpha"}, int64(size.Bytes)+1)[0].OverQuota() {
+	if DeclaredTopicQuotas(store, []string{"tm_alpha"}, int64(size.Charged())+1)[0].OverQuota() {
 		t.Fatal("a topic under its quota reads as over")
 	}
 }
@@ -98,7 +98,7 @@ func TestDeclaredTopicQuotaWarningRearmsAfterUsageDrops(t *testing.T) {
 	if err != nil || size.Bytes == 0 {
 		t.Fatalf("rebuild size=%+v err=%v", size, err)
 	}
-	quota := int64(size.Bytes) * 100 / 79
+	quota := int64(size.Charged()) * 100 / 79
 	if got := DeclaredTopicQuotas(store, []string{"tm_alpha"}, quota)[0].UsedPercent(); got != 79 {
 		t.Fatalf("initial usage = %d%%, want 79%%", got)
 	}

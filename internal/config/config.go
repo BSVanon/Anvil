@@ -209,6 +209,13 @@ type OverlayConfig struct {
 	// 33554432 (32 MiB), range 1048576 to 67108864.
 	GASPMaxGraphBytes int `toml:"gasp_max_graph_bytes"`
 
+	// GASPMaxRunBytes caps the node bytes one GASP sync run may fetch, over all
+	// its peers, topics and pages. The run ends when it is reached, without
+	// backing any peer off, and the next run continues from the saved cursors.
+	// Default 1073741824 (1 GiB), range 67108864 (64 MiB) to 1099511627776
+	// (1 TiB).
+	GASPMaxRunBytes int64 `toml:"gasp_max_run_bytes"`
+
 	// GASPPeerRequestsPerSec limits all outbound GASP requests to one remote
 	// authority across topics and sync runs. Default 5; 0 disables the limit.
 	GASPPeerRequestsPerSec float64 `toml:"gasp_peer_requests_per_sec"`
@@ -238,6 +245,9 @@ type EnvelopeConfig struct {
 	// MaxFutureSkewSecs: an envelope dated further than this ahead of the
 	// receive time is refused (60..86400, default 600).
 	MaxFutureSkewSecs int `toml:"max_future_skew_secs"`
+	// MaxTopicBytes: an envelope whose topic is longer than this is refused
+	// (16..4096, default 256). Stored envelopes are kept.
+	MaxTopicBytes int `toml:"max_topic_bytes"`
 }
 
 type APIConfig struct {

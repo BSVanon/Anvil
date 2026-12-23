@@ -28,7 +28,10 @@
 // the topic-internal contract.
 package overlay
 
-import "encoding/json"
+import (
+	"context"
+	"encoding/json"
+)
 
 // TopicManager decides which transaction outputs are relevant to a topic.
 // This is the BRC-22 admission interface — canonical-compatible.
@@ -47,6 +50,14 @@ type TopicManager interface {
 
 	// GetMetadata returns machine-readable metadata about this topic.
 	GetMetadata() map[string]interface{}
+}
+
+// ContextAdmitter is a TopicManager whose admission can be cut short by a
+// context: its Admit with the caller's deadline. The adapter to the canonical
+// engine uses it, when a manager has it, so a submit's deadline reaches the
+// per-output work.
+type ContextAdmitter interface {
+	AdmitContext(ctx context.Context, txData []byte, previousUTXOs []AdmittedOutput) (*AdmittanceInstructions, error)
 }
 
 // LookupService answers queries about admitted UTXOs for a topic. The

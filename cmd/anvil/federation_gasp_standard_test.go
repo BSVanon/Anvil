@@ -191,7 +191,7 @@ func TestGASPSkipsFullTopicAndResumesWhenStorageHasRoom(t *testing.T) {
 	backoff := peerhygiene.NewSyncBackoff(time.Hour, 24*time.Hour)
 	var logs strings.Builder
 	logger := slog.New(slog.NewTextHandler(&logs, nil))
-	ctx := withGASPTopicQuotaGate(t.Context(), newGASPTopicQuotaGate(targetStore, int64(full.Bytes)))
+	ctx := withGASPTopicQuotaGate(t.Context(), newGASPTopicQuotaGate(targetStore, int64(full.Charged())))
 	tracker := gaspstatus.New(300)
 	tracker.MarkEnabled()
 

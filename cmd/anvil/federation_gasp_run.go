@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"time"
 
@@ -49,6 +50,9 @@ func (s *gaspRunStats) stalled() bool {
 func runGASPOnce(ctx context.Context, logger *slog.Logger, tracker *gaspstatus.Tracker, operation string, runTimeoutSecs int, initial bool, syncRun func(context.Context, *gaspRunStats) error) {
 	runCtx, cancel := context.WithTimeout(ctx, time.Duration(runTimeoutSecs)*time.Second)
 	defer cancel()
+	runCtx, cancelBytes := context.WithCancelCause(runCtx)
+	defer cancelBytes(nil)
+	runCtx = withGASPRunBytes(runCtx, &gaspRunBytes{limit: gaspRunByteLimitFrom(ctx), cancel: cancelBytes})
 	var stats gaspRunStats
 	runCtx = withGASPRunStats(runCtx, &stats)
 	err := netguard.Contain(logger, operation, func() error { return syncRun(runCtx, &stats) })
@@ -58,6 +62,12 @@ func runGASPOnce(ctx context.Context, logger *slog.Logger, tracker *gaspstatus.T
 		return
 	}
 	tracker.SetBackingOffPairs(stats.backingOff)
+	if ctx.Err() == nil && errors.Is(context.Cause(runCtx), errGASPRunBytesReached) {
+		logger.Warn("GASP sync run reached its byte limit. The next run continues",
+			"limit_bytes", gaspRunByteLimitFrom(ctx), "completed", stats.completed, "failed", stats.failed,
+			"backing_off", stats.backingOff, "root_precheck_refused", stats.precheckRefused, "quota_skipped", stats.quotaSkipped)
+		return
+	}
 	if ctx.Err() == nil && runCtx.Err() == context.DeadlineExceeded {
 		logger.Warn("GASP sync run reached its time limit. The next run continues",
 			"limit_secs", runTimeoutSecs, "completed", stats.completed, "failed", stats.failed,

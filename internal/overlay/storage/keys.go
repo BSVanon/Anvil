@@ -38,28 +38,30 @@ import (
 //	prot3:<topic>:<txid-hex>:<vout>                             protected sentinel
 //	pub3:<topic>:<score-hex16>:<txid-hex>:<vout>                public unspent sentinel
 //	tsz3:<topic>                                                16-byte BE output count + BEEF bytes
+//	tso3:<topic>                                                8-byte BE allowance bytes (absent: none)
 //	opv3:<name>                                                  provenance boot state
 //
 // The "3" suffix distinguishes from the legacy v2 "ovl:" family used by
 // internal/overlay/engine.go so both can share a single LevelDB during
 // migration. Migration will copy v2 → v3 then remove v2.
 const (
-	prefixOutput       = "ovl3:"
-	prefixTxidIndex    = "txi3:"
-	prefixTopicIndex   = "topi3:"
-	prefixMerkleIndex  = "mst3:"
-	prefixBEEF         = "beef3:"
-	prefixGASPNodeSize = "gnsz3:"
-	prefixAncillary    = "anci3:"
-	prefixTxConsumed   = "txco3:"
-	prefixConsumer     = "cons3:"
-	prefixApplied      = "appl3:"
-	prefixPeer         = "peer3:"
-	prefixMemberCursor = "mcur3:"
-	prefixProtected    = "prot3:"
-	prefixPublicScore  = "pub3:"
-	prefixProvState    = "opv3:"
-	prefixTopicSize    = "tsz3:"
+	prefixOutput        = "ovl3:"
+	prefixTxidIndex     = "txi3:"
+	prefixTopicIndex    = "topi3:"
+	prefixMerkleIndex   = "mst3:"
+	prefixBEEF          = "beef3:"
+	prefixGASPNodeSize  = "gnsz3:"
+	prefixAncillary     = "anci3:"
+	prefixTxConsumed    = "txco3:"
+	prefixConsumer      = "cons3:"
+	prefixApplied       = "appl3:"
+	prefixPeer          = "peer3:"
+	prefixMemberCursor  = "mcur3:"
+	prefixProtected     = "prot3:"
+	prefixPublicScore   = "pub3:"
+	prefixProvState     = "opv3:"
+	prefixTopicSize     = "tsz3:"
+	prefixTopicOverhead = "tso3:"
 )
 
 // KeyPrefixes returns every storage key family sharing the overlay database.
@@ -68,7 +70,7 @@ func KeyPrefixes() []string {
 		prefixOutput, prefixTxidIndex, prefixTopicIndex, prefixMerkleIndex,
 		prefixBEEF, prefixGASPNodeSize, prefixAncillary, prefixTxConsumed, prefixConsumer,
 		prefixApplied, prefixPeer, prefixMemberCursor,
-		prefixProtected, prefixPublicScore, prefixProvState, prefixTopicSize,
+		prefixProtected, prefixPublicScore, prefixProvState, prefixTopicSize, prefixTopicOverhead,
 	}
 }
 

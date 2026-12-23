@@ -27,7 +27,7 @@ A new topic is a declaration in the node data directory, not compiled code. See
 [Declaring a topic](DECLARING_A_TOPIC.md). Operators manage it with
 `sudo anvil topic list|check|add|remove|reindex|prune` or
 `GET /admin/topics`; `PUT|DELETE /admin/topics/{manager}`. `overlay.builtin_topics` selects the five
-built-in topics; `overlay.topic_max_bytes` separately caps the declared index and stored-output bytes. The stored-bytes side counts stored output scripts and their transaction BEEF, not per-record index overhead; at or over either cap the topic refuses new admissions.
+built-in topics; `overlay.topic_max_bytes` separately caps the declared index and stored-output bytes. The stored-bytes side counts each transaction's BEEF once per topic plus an allowance for every stored output's record and index entries, 780 bytes plus 6 per byte of the topic name (so a transaction with many small outputs counts what it writes; outputs stored before v3.10.2 count by their BEEF alone, as before); at or over either cap the topic refuses new admissions.
 
 ## Messaging — want identity-to-identity messages → use messagebox
 

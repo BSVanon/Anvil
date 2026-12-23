@@ -320,9 +320,9 @@ func defaultConfig() *Config {
 		// legacy anvil.toml files don't break, but every field below is a runtime
 		// no-op. Default is disabled to avoid suggesting the old path is still active.
 		JungleBus: JungleBusConfig{Enabled: false, URL: "junglebus.gorillapool.io"},
-		Overlay:   OverlayConfig{Enabled: true, Topics: []string{"anvil:mainnet"}, BuiltinTopics: []string{"tm_uhrp", "tm_users", "tm_identity", "tm_kvstore", "tm_messagebox"}, TopicMaxBytes: 256 << 20, TopicQuotaWarnPercent: 80, EnableGASPSync: true, GASPPeers: GASPPeersMesh, GASPSyncIntervalSecs: 1800, GASPSyncRunTimeoutSecs: 600, GASPSyncBackoffMaxSecs: 86400, GASPMaxGraphNodes: 256, GASPMaxGraphBytes: 32 << 20, GASPPeerRequestsPerSec: 5, AdvertiseIntervalSecs: 1800},
+		Overlay:   OverlayConfig{Enabled: true, Topics: []string{"anvil:mainnet"}, BuiltinTopics: []string{"tm_uhrp", "tm_users", "tm_identity", "tm_kvstore", "tm_messagebox"}, TopicMaxBytes: 256 << 20, TopicQuotaWarnPercent: 80, EnableGASPSync: true, GASPPeers: GASPPeersMesh, GASPSyncIntervalSecs: 1800, GASPSyncRunTimeoutSecs: 600, GASPSyncBackoffMaxSecs: 86400, GASPMaxGraphNodes: 256, GASPMaxGraphBytes: 32 << 20, GASPMaxRunBytes: 1 << 30, GASPPeerRequestsPerSec: 5, AdvertiseIntervalSecs: 1800},
 		Mempool:   MempoolConfig{MaxTxSize: 1 << 20, TTLSeconds: 3600},
-		Envelopes: EnvelopeConfig{MaxEphemeralTTL: 3600, MaxDurableSize: 65536, MaxDurableStoreMB: 10240, WarnAtPercent: 80, MaxFutureSkewSecs: 600},
+		Envelopes: EnvelopeConfig{MaxEphemeralTTL: 3600, MaxDurableSize: 65536, MaxDurableStoreMB: 10240, WarnAtPercent: 80, MaxFutureSkewSecs: 600, MaxTopicBytes: 256},
 		Messaging: defaultMessagingConfig(),
 		API: APIConfig{RateLimit: 100, TrustProxyHops: 1, MessageboxRateLimit: 20, MessageboxRateBurst: 40,
 			BRC31CertificateWait:   defaultBRC31CertificateWait.String(),

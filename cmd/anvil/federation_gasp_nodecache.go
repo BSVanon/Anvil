@@ -95,7 +95,18 @@ func (c *gaspNodeCacheRemote) RequestNode(ctx context.Context, graphID, outpoint
 			if held, ok := c.lookup(key); ok {
 				return held, nil
 			}
-			fetched, err := c.Remote.RequestNode(ctx, graphID, outpoint, metadata)
+			fetchCtx, tally := withGASPReplyTally(ctx)
+			fetched, err := c.Remote.RequestNode(fetchCtx, graphID, outpoint, metadata)
+			// A reply from the peer counts toward the run's byte limit (one
+			// fetch, however many callers share it), whether it is kept or not:
+			// the bytes of a refused, undecodable or mismatched reply were
+			// downloaded too. The bytes read are counted when the client counts
+			// them; a remote that reads no HTTP body counts the node's size.
+			read := tally.Load()
+			if read == 0 && fetched != nil {
+				read = int64(gaspNodeSize(fetched))
+			}
+			gaspRunBytesFrom(ctx).add(int(read))
 			if err != nil || fetched == nil {
 				return fetched, err
 			}

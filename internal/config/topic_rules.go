@@ -48,10 +48,14 @@ func (c AppPaymentConfig) TopicRuleSignerMap() map[string]string {
 	return out
 }
 
-// finalizeTopicRules validates envelopes.max_future_skew_secs and
+// finalizeTopicRules validates envelopes.max_future_skew_secs,
+// envelopes.max_topic_bytes and
 // api.app_payments.topic_rule_signers, normalizing the signers to lowercase.
 func finalizeTopicRules(cfg *Config) error {
 	if err := validateInt("envelopes.max_future_skew_secs", cfg.Envelopes.MaxFutureSkewSecs, 60, 86400); err != nil {
+		return err
+	}
+	if err := validateInt("envelopes.max_topic_bytes", cfg.Envelopes.MaxTopicBytes, 16, 4096); err != nil {
 		return err
 	}
 	seen := make(map[string]bool, len(cfg.API.AppPayments.TopicRuleSigners))

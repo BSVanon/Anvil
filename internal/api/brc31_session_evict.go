@@ -4,8 +4,11 @@ import "container/list"
 
 // makeRoomLocked frees a place for a new session from source.
 //
-// At the source's cap it removes that source's own oldest pending session,
-// otherwise its own least recently used one. Then, at the node's cap, it
+// At the source's cap it removes that source's own oldest unproven pending
+// session, otherwise its own oldest unproven one, so a client sharing the
+// source cannot push out a session a signed message has verified through. Only
+// when every session of the source is proven does it take a pending one, and
+// then its least recently used. Then, at the node's cap, it
 // removes the oldest unproven session of the source holding the most unproven
 // sessions: a session no signed message has verified through is the cheapest
 // thing for anyone to open, so it goes first, and the source holding the most
@@ -15,8 +18,12 @@ import "container/list"
 // largest source.
 //
 // Each choice reads the head of a maintained index (the source's lists, the
-// source heaps), so it examines at most one entry; heap maintenance on removal
-// is O(log n).
+// source heaps) and examines one entry, except the first step at a source's
+// cap, which walks the source's pending list past any proven entries. A proven
+// entry in that list is a session proven and then returned to pending, which
+// took its owner a signed message and a certificate exchange, so the walk is as
+// long as the sessions the source has proven that way (at most its cap), not as
+// long as the sessions it can open. Heap maintenance on removal is O(log n).
 func (m *brc31SessionManager) makeRoomLocked(source string) {
 	if source == "" {
 		source = brc31UnattributedSource
@@ -30,6 +37,17 @@ func (m *brc31SessionManager) makeRoomLocked(source string) {
 }
 
 func (m *brc31SessionManager) sourceVictimLocked(index *brc31SourceSessions) *brc31SessionEntry {
+	// A pending session is unproven unless it was proven and then returned to
+	// pending, which takes a signed message and a certificate exchange, so the
+	// walk past proven ones stays short.
+	for element := index.pending.Front(); element != nil; element = element.Next() {
+		if victim := m.visitLocked(element); !victim.proven {
+			return victim
+		}
+	}
+	if victim := m.visitLocked(index.unproven.Front()); victim != nil {
+		return victim
+	}
 	if victim := m.visitLocked(index.pending.Front()); victim != nil {
 		return victim
 	}

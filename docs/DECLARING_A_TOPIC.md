@@ -249,7 +249,7 @@ Configuration is separate from fixed caps.
 
 | Setting | Default and bounds | Effect |
 |---|---|---|
-| `overlay.topic_max_bytes` | 256 MiB; 16 MiB through 1 TiB | Per-topic quota for the declared index and, separately, for stored-output bytes; restart-only. The stored-bytes side counts stored output scripts and their transaction BEEF, not per-record index overhead. At or over either, new admissions to the topic are refused and nothing is deleted. Concurrent submits can each overshoot by one transaction. |
+| `overlay.topic_max_bytes` | 256 MiB; 16 MiB through 1 TiB | Per-topic quota for the declared index and, separately, for stored-output bytes; restart-only. The stored-bytes side counts each transaction's BEEF once per topic plus an allowance for every stored output's record and index entries (780 bytes plus 6 per byte of the topic name), so a transaction with many small outputs counts what it writes. Outputs stored before v3.10.2 count by their BEEF alone, as before, so an upgrade refuses nothing. At or over either, new admissions to the topic are refused and nothing is deleted. Concurrent submits can each overshoot by one transaction. |
 
 ## Index currency and recovery
 
