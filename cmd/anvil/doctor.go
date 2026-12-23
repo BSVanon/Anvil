@@ -30,6 +30,7 @@ func cmdDoctor(args []string) {
 			fatal("config: " + err.Error())
 		}
 		mustConfigureNetwork(cfg)
+		rememberOperatorNode(cfg)
 		result := map[string]any{"warnings": cfg.Warnings}
 		apiURL := fmt.Sprintf("http://127.0.0.1%s", normalizePort(cfg.Node.APIListen))
 		if rows := jsonDeclaredAdvertRetentionResults(cfg, apiURL); len(rows) != 0 {
@@ -78,6 +79,7 @@ func cmdDoctor(args []string) {
 	}
 	pass("config loaded from %s", options.configPath)
 	mustConfigureNetwork(cfg)
+	rememberOperatorNode(cfg)
 	doctorRemovedProofSchemeCheck(cfg)
 	doctorConfigWarnings(cfg)
 	issues += doctorDeclaredTopicCheck(cfg, true)

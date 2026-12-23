@@ -441,6 +441,69 @@ These root-owned operations remain CLI-only:
 - root-only settings keys
 - `anvil release` maintainer commands
 
+## Local credential safety (v3.10.2+)
+
+The operator commands that call the running node (`anvil wallet`, `anvil box`,
+`anvil channels`, `anvil sidecar`, `anvil info`, `anvil doctor`, `anvil gateway
+site scope`) send the operator token to the node's `node.api_listen` port. While
+the node is down, another user on the host could start a listener on that
+port and read the token. Before the first byte of a request, each command now
+looks up which user owns the accepting end of the connection, from the
+kernel's socket table, and refuses one the node's user did not run:
+
+- accepted: root, the user running the command, and the owner of
+  `node.data_dir` (the user the node runs as);
+- refused: anyone else. The command prints `the listener on the node's API
+  port is not run by the node's user, so nothing was sent and the operator
+  token was not given to it`, and exits 1. The request is never written.
+- `ANVIL_CLI_TRUSTED_LISTENER_UIDS` (comma-separated user ids, read from the
+  command's environment, never from a config file) adds accepted users. Use it
+  only where the node's socket owner is not the data directory's owner, such as
+  a container whose user ids are remapped, or a hand-made install whose
+  top-level `node.data_dir` is owned by root while the daemon runs as another
+  user (`sudo anvil wallet` then refuses the real node until the daemon's user
+  id is listed). `sudo` removes most environment variables, so pass it
+  explicitly: `sudo ANVIL_CLI_TRUSTED_LISTENER_UIDS=998 anvil wallet`, or use
+  `sudo -E` where the sudoers policy allows keeping the environment. A node
+  made by `anvil deploy` owns its data directory and needs none of this.
+- A node bound to a private or link-local address (not loopback) must be
+  served by this host. When the socket tables hold no row for the connection,
+  the address belongs to another machine, and the command exits 1 with `the
+  node's configured address is not served from this host, so nothing was sent
+  and the operator token was not given to it`.
+- On a loopback address the check fails open: where Linux's `/proc/net/tcp`
+  tables cannot be read, or hold no row for the connection, the command sends
+  as before, because an attacker cannot switch the tables off and a host the
+  check cannot read must keep working. On a host without those tables (macOS)
+  the owner cannot be read and every command behaves as before.
+
+`anvil wallet` also reaches the node at the host `node.api_listen` names. A
+wildcard or empty host (`0.0.0.0`, `::`, `:9333`) is still `127.0.0.1`; a node
+bound to one address (`10.1.2.3:9333`, `[::1]:9333`) is reached at that
+address, over loopback, private or link-local space only. A node bound to a
+public address is not reached by the CLI, as before.
+
+`anvil wallet send` treats a 200 answer that lacks a `txid` or a `status`, or
+that is not a JSON object, as an unknown outcome: it prints nothing as a result,
+exits 1, and says `outcome unknown: check anvil wallet outputs before sending
+again`. This holds with `--json` too. A 5xx answer, a reset after the request
+was written and an oversize answer give the same warning.
+
+`anvil deploy` changes data directory ownership with its own walk instead of
+`chown -R`. It never follows a symlink, and it leaves a file that has more than
+one hard link as it is, because another link may lead outside the node's
+directory. Each such file is named on standard error (at most ten) so you can
+check where its other links lead, then change its owner by hand. The guided
+install (`deploy --guided`, which `install.sh` runs) prints the same warnings
+after a successful install. A clean data directory gets the same owner and
+group as before. One walk may take at most `--ownership-timeout` (default
+`30m`). Past it, deploy stops with `set data directory ownership: time limit
+reached` and leaves `node-<x>.ownership-pending` beside the node's config. The
+next `anvil deploy` sees the marker, does not rewrite the config, walks the
+data directory again (files already given are skipped) and removes the marker
+when the walk finishes; give it a longer `--ownership-timeout` if the tree is
+very large.
+
 ## Automatic advertisement funding
 
 The node mints SHIP/SLAP advertisements from one wallet coin. Anvil verifies

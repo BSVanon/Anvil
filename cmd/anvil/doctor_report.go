@@ -226,6 +226,7 @@ func printDoctorReportJSONTo(out io.Writer, configPath string, inputsFor func(*c
 		fatal("config: " + err.Error())
 	}
 	mustConfigureNetwork(cfg)
+	rememberOperatorNode(cfg)
 	report := doctor.Collect(context.Background(), inputsFor(cfg))
 	encoder := json.NewEncoder(out)
 	encoder.SetEscapeHTML(true)

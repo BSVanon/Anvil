@@ -92,6 +92,32 @@ func deployResolvedPlan(plan deployPlan, configDir string, dryRun bool) {
 		fmt.Printf("  %s already installed; use `sudo anvil config set`\n", tomlPath)
 		return
 	}
+	// A marker beside the config means an earlier run wrote it and stopped
+	// before the data directory's ownership change finished: only that is left.
+	resuming := fileExists(tomlPath) && fileExists(ownershipPendingPath(configDir, plan.node))
+	if resuming {
+		fmt.Printf("  %s was written by an earlier run; finishing its data directory ownership change\n", tomlPath)
+	} else {
+		writeDeployPlanFiles(plan, tomlPath, dryRun)
+	}
+	if dryRun {
+		return
+	}
+	pending := ownershipPendingPath(configDir, plan.node)
+	if !resuming {
+		if err := writeDeployFile(pending, "data directory ownership change not finished; run anvil deploy again\n", 0644); err != nil {
+			fatal("write ownership marker: " + err.Error())
+		}
+	}
+	if err := deployHost.chownRecursive(plan.dataDir, "anvil"); err != nil {
+		fatal(err.Error())
+	}
+	if err := os.Remove(pending); err != nil && !os.IsNotExist(err) {
+		fatal("remove ownership marker: " + err.Error())
+	}
+}
+
+func writeDeployPlanFiles(plan deployPlan, tomlPath string, dryRun bool) {
 	if dryRun {
 		fmt.Printf("  [dry-run] would write %s\n", plan.unitPath)
 	} else if err := writeDeployFile(plan.unitPath, plan.unitContent, 0644); err != nil {
@@ -111,17 +137,27 @@ func deployResolvedPlan(plan deployPlan, configDir string, dryRun bool) {
 	} else {
 		fmt.Printf("  wrote %s%s\n", tomlPath, suffix)
 	}
-	if dryRun {
-		return
-	}
-	if err := deployHost.chownRecursive(plan.dataDir, "anvil"); err != nil {
-		fatal(err.Error())
-	}
 }
 
+// deployPlanInstalled reports a node that deploy finished installing: its
+// config is written and no ownership marker is waiting.
 func deployPlanInstalled(plan deployPlan, configDir string) bool {
+	if fileExists(ownershipPendingPath(configDir, plan.node)) {
+		return false
+	}
 	_, err := os.Stat(filepath.Join(configDir, fmt.Sprintf("node-%s.toml", plan.node)))
 	return !os.IsNotExist(err)
+}
+
+// ownershipPendingPath is the marker deploy leaves while a node's data
+// directory ownership change has not finished.
+func ownershipPendingPath(configDir, node string) string {
+	return filepath.Join(configDir, fmt.Sprintf("node-%s.ownership-pending", node))
+}
+
+func fileExists(path string) bool {
+	_, err := os.Lstat(path)
+	return err == nil
 }
 
 func writeDeployFile(path, content string, mode os.FileMode) error {

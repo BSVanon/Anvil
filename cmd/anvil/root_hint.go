@@ -29,6 +29,9 @@ func withRootHint(err error) error {
 // and a sudo hint when the load fails for lack of permission.
 func loadConfigCLI(path string) (*config.Config, error) {
 	cfg, err := config.Load(path)
+	if err == nil {
+		rememberOperatorNode(cfg)
+	}
 	return cfg, withRootHint(err)
 }
 

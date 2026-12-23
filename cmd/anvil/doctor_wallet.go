@@ -32,7 +32,7 @@ func fetchWalletSummary(apiURL, token string) *anvilwallet.WalletSummary {
 		return nil
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
-	resp, err := probeHTTP(url, doctorWalletTimeout).Do(req)
+	resp, err := operatorClientFor(url, doctorWalletTimeout).Do(req)
 	if err != nil {
 		return nil
 	}

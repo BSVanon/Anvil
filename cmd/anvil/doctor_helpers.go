@@ -182,7 +182,7 @@ func doctorStatusProbe(apiURL string) (map[string]interface{}, error) {
 }
 
 func httpGetAuth(url, token string) map[string]interface{} {
-	client := probeHTTP(url, 5*time.Second)
+	client := operatorClientFor(url, 5*time.Second)
 	req, _ := http.NewRequest("GET", url, nil)
 	req.Header.Set("Authorization", "Bearer "+token)
 	resp, err := client.Do(req)

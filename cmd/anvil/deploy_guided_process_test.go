@@ -47,9 +47,16 @@ func installGuidedTestHost(root string) {
 			}
 			appendGuidedTestLog(root, "binary", dst)
 		},
-		unitPath:       func(service string) string { return filepath.Join(systemdDir, service+".service") },
-		chownRecursive: func(string, string) error { return nil },
-		chown:          func(string, string) error { return nil },
+		unitPath: func(service string) string { return filepath.Join(systemdDir, service+".service") },
+		chownRecursive: func(path, _ string) error {
+			if os.Getenv("ANVIL_TEST_GUIDED_LINKED") == "1" && filepath.Base(path) == "anvil" {
+				left := []string{filepath.Join(path, "wallet", "planted")}
+				reportLinkedFiles(left)
+				noteLinkedFiles(left)
+			}
+			return nil
+		},
+		chown: func(string, string) error { return nil },
 		run: func(name string, args ...string) error {
 			appendGuidedTestLog(root, "commands", strings.Join(append([]string{name}, args...), " "))
 			if os.Getenv("ANVIL_TEST_GUIDED_FAIL_SYSTEMD") == "1" && name == "systemctl" && len(args) > 0 && args[0] == "start" {
@@ -181,6 +188,21 @@ func TestGuidedSubprocessUnattendedGatewayDeploys(t *testing.T) {
 	}
 	if strings.Contains(out, "=== Anvil Deploy ===") {
 		t.Fatalf("successful deploy internals were not quiet:\n%s", out)
+	}
+}
+
+// The guided install drops deploy's captured output on success, so the files
+// the ownership walk left alone must still reach the operator.
+func TestGuidedInstallShowsLinkedFileWarningsOnSuccess(t *testing.T) {
+	root := t.TempDir()
+	writeGuidedSentinel(t, root)
+	out, err := runGuidedProcess(t, root, map[string]string{"ANVIL_UNATTENDED": "1", "ANVIL_MODE": "standard", "ANVIL_TEST_GUIDED_LINKED": "1"}, guidedTempArgs(root), true, nil)
+	if err != nil {
+		t.Fatalf("guided deploy: %v\n%s", err, out)
+	}
+	assertContainsAll(t, "guided output", out, []string{"YOUR NODE IS LIVE", filepath.Join("anvil", "wallet", "planted") + " has several hard links"})
+	if n := strings.Count(out, "has several hard links"); n != 1 {
+		t.Fatalf("the warning appeared %d times:\n%s", n, out)
 	}
 }
 

@@ -153,8 +153,12 @@ func gatewaySiteReadRequest(cfg *config.Config, path string) (map[string]any, []
 		return nil, nil, 0, nil, err
 	}
 	request.Header.Set("Authorization", "Bearer "+cfg.API.AuthToken)
-	response, err := loopbackHTTP(25 * time.Second).Do(request)
+	rememberOperatorNode(cfg)
+	response, err := operatorLoopbackHTTP(25 * time.Second).Do(request)
 	if err != nil {
+		if refusal := listenerRefusal(err); refusal != nil {
+			return nil, nil, 0, nil, refusal
+		}
 		return nil, nil, 0, nil, errors.New("the node did not answer; is it running?")
 	}
 	defer response.Body.Close()

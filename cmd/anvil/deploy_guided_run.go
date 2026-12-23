@@ -41,6 +41,7 @@ func runGuidedDeploy(options deployOptions) (output string, runErr error) {
 		panic(recovered)
 	}()
 	options.guided = false
+	deployLinkedFiles = nil
 	result := deployWithOptions(options)
 	if result.failedRequiredSteps > 0 && result.unhealthyNodes > 0 {
 		return "", fmt.Errorf("%d required systemd step(s) failed and %d node(s) failed their health check", result.failedRequiredSteps, result.unhealthyNodes)

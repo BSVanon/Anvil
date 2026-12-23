@@ -30,6 +30,19 @@ hex characters). The identity WIF is never printed. Back up the `.env` file path
 the guided flow. Gateway mode skips funding because it does not spend from its
 node wallet.
 
+## Data directory ownership
+
+`anvil deploy` gives the node's data directory to the `anvil` user with its own
+walk (never following a symlink). A file with more than one hard link is left
+as it is and named on standard error, and again after a successful guided
+install; check where its other links lead, then change its owner by hand. One
+walk may take at most `--ownership-timeout` (default `30m`, a Go duration such
+as `90m`). Past it deploy stops and leaves `node-<x>.ownership-pending` beside
+the node's config; run the same `anvil deploy` command again (with a longer
+`--ownership-timeout` if the tree is very large) and it walks again without
+rewriting the config, then removes the marker. See
+[Local credential safety](admin-api.md#local-credential-safety-v3102).
+
 ## Automatic updates
 
 The unit must start the node with `-config <absolute path>`, as the generated unit does.

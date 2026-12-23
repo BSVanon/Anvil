@@ -29,6 +29,10 @@ func (values *deploySetValues) Set(value string) error {
 // Post-flight: starts services, waits for health, verifies mesh peering.
 func cmdDeploy(args []string) {
 	options := parseDeployOptions(args)
+	if options.ownershipTimeout <= 0 {
+		fatal("--ownership-timeout must be longer than zero")
+	}
+	deployOwnershipBudget = options.ownershipTimeout
 	if options.guided {
 		cmdDeployGuided(options)
 		return

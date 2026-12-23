@@ -93,7 +93,8 @@ func boxAdminCall(cfg *config.Config, method, path string, body []byte) (map[str
 		return nil, errors.New("api.auth_token is not set; the box commands use the operator token")
 	}
 	origin := "http://127.0.0.1" + normalizePort(cfg.Node.APIListen)
-	return operatorCLIRequest(loopbackHTTP(10*time.Second), cfg.API.AuthToken, method, origin, path, body, false)
+	rememberOperatorNode(cfg)
+	return operatorCLIRequest(operatorLoopbackHTTP(10*time.Second), cfg.API.AuthToken, method, origin, path, body, false)
 }
 
 func operatorCLIRequest(client *http.Client, token, method, origin, path string, body []byte, acceptPending bool) (map[string]any, error) {
@@ -107,6 +108,9 @@ func operatorCLIRequest(client *http.Client, token, method, origin, path string,
 	}
 	response, err := client.Do(request)
 	if err != nil {
+		if refusal := listenerRefusal(err); refusal != nil {
+			return nil, refusal
+		}
 		return nil, errors.New("the node did not answer; is it running?")
 	}
 	defer response.Body.Close()

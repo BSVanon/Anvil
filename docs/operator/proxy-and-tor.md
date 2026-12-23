@@ -80,8 +80,11 @@ slower and to make clearnet peers that dislike Tor exits harder to reach.
 
 The CLI commands that dial out use the node's proxy mode. If the node's
 settings or its unit cannot be read, the command stops and names the unit
-instead of dialing directly. `anvil wallet` uses the loopback client to the
-local daemon and is not proxied.
+instead of dialing directly. `anvil wallet` reaches the node's own `node.api_listen` address directly (a
+wildcard or loopback host over loopback, a node bound to one private or
+link-local address over that address) and is not proxied. It refuses a
+listener the node's user did not run (see [Local credential
+safety](admin-api.md#local-credential-safety-v3102)).
 
 ## Doctor rows
 

@@ -141,15 +141,15 @@ func walletSend(args []string) error {
 		}
 		return err
 	}
-	if *f.jsonOut {
-		return printRaw(data)
-	}
 	var result struct {
 		TxID   string `json:"txid"`
 		Status string `json:"status"`
 	}
-	if err := json.Unmarshal(data, &result); err != nil {
-		return fmt.Errorf("the node's send answer is not JSON; outcome unknown: check anvil wallet outputs before sending again")
+	if err := json.Unmarshal(data, &result); err != nil || result.TxID == "" || result.Status == "" {
+		return fmt.Errorf("the node's send answer is not a complete result; outcome unknown: check anvil wallet outputs before sending again")
+	}
+	if *f.jsonOut {
+		return printRaw(data)
 	}
 	fmt.Printf("Send %s: %d sats to %s, txid %s\n", result.Status, sats, address, result.TxID)
 	if result.Status == "sending" {

@@ -63,13 +63,39 @@ func LoopbackDialer(timeout time.Duration) func(ctx context.Context, network, ad
 	}
 }
 
+// verifiedDialer runs verify on each connection dial opens and closes the
+// connection when verify refuses it. A nil verify returns dial unchanged.
+func verifiedDialer(dial func(ctx context.Context, network, address string) (net.Conn, error), verify func(net.Conn) error) func(ctx context.Context, network, address string) (net.Conn, error) {
+	if verify == nil {
+		return dial
+	}
+	return func(ctx context.Context, network, address string) (net.Conn, error) {
+		conn, err := dial(ctx, network, address)
+		if err != nil {
+			return nil, err
+		}
+		if err := verify(conn); err != nil {
+			_ = conn.Close()
+			return nil, err
+		}
+		return conn, nil
+	}
+}
+
 // LoopbackTransport returns an http.Transport that reaches loopback
 // addresses only, with Options' handshake and response-header timeouts. A
 // redirect to another host fails at the dial.
 func LoopbackTransport(opts Options) *http.Transport {
+	return LoopbackTransportVerified(opts, nil)
+}
+
+// LoopbackTransportVerified is LoopbackTransport that runs verify on every
+// connection it opens, before any byte is written. A non-nil error closes the
+// connection and fails the dial. A nil verify checks nothing.
+func LoopbackTransportVerified(opts Options, verify func(net.Conn) error) *http.Transport {
 	t := &http.Transport{
 		Proxy:                 nil,
-		DialContext:           LoopbackDialer(opts.dialTimeout()),
+		DialContext:           verifiedDialer(LoopbackDialer(opts.dialTimeout()), verify),
 		MaxIdleConns:          10,
 		IdleConnTimeout:       30 * time.Second,
 		TLSHandshakeTimeout:   opts.tlsHandshakeTimeout(),
@@ -84,11 +110,16 @@ func LoopbackTransport(opts Options) *http.Transport {
 // LoopbackClient returns an http.Client on LoopbackTransport, with
 // Options.Timeout as its whole-request timeout (none when zero).
 func LoopbackClient(opts Options) *http.Client {
+	return LoopbackClientVerified(opts, nil)
+}
+
+// LoopbackClientVerified is LoopbackClient on LoopbackTransportVerified.
+func LoopbackClientVerified(opts Options, verify func(net.Conn) error) *http.Client {
 	timeout := opts.Timeout
 	if timeout < 0 {
 		timeout = 0
 	}
-	return &http.Client{Transport: overridable{base: LoopbackTransport(opts)}, Timeout: timeout}
+	return &http.Client{Transport: overridable{base: LoopbackTransportVerified(opts, verify)}, Timeout: timeout}
 }
 
 // localSocketControl permits only loopback, private and link-local socket
@@ -136,9 +167,16 @@ func LocalDialer(timeout time.Duration) func(ctx context.Context, network, addre
 // refuses every other address. It is for CLI checks that call the address
 // the node listens on.
 func LocalTransport(opts Options) *http.Transport {
+	return LocalTransportVerified(opts, nil)
+}
+
+// LocalTransportVerified is LocalTransport that runs verify on every
+// connection it opens, before any byte is written, as LoopbackTransportVerified
+// does.
+func LocalTransportVerified(opts Options, verify func(net.Conn) error) *http.Transport {
 	t := &http.Transport{
 		Proxy:                 nil,
-		DialContext:           LocalDialer(opts.dialTimeout()),
+		DialContext:           verifiedDialer(LocalDialer(opts.dialTimeout()), verify),
 		MaxIdleConns:          10,
 		IdleConnTimeout:       30 * time.Second,
 		TLSHandshakeTimeout:   opts.tlsHandshakeTimeout(),

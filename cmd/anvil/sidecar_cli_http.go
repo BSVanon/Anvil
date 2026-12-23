@@ -18,7 +18,8 @@ func sidecarAdminCall(cfg *config.Config, method, path string, body []byte) (map
 	if err != nil {
 		return nil, err
 	}
-	client := loopbackHTTP(10 * time.Second)
+	rememberOperatorNode(cfg)
+	client := operatorLoopbackHTTP(10 * time.Second)
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	defer client.CloseIdleConnections()
 	scheme := "http"
@@ -27,7 +28,7 @@ func sidecarAdminCall(cfg *config.Config, method, path string, body []byte) (map
 		if err != nil {
 			return nil, err
 		}
-		transport := netguard.LoopbackTransport(netguard.TimeoutOptions(client.Timeout))
+		transport := netguard.LoopbackTransportVerified(netguard.TimeoutOptions(client.Timeout), verifyNodeListener)
 		pinLocalCertificate(transport, pinned)
 		client.Transport = transport
 		scheme = "https"

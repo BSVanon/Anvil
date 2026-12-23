@@ -103,6 +103,7 @@ func cmdDeployGuided(options deployOptions) {
 		fmt.Fprintln(os.Stderr, "guided deploy:", err)
 		os.Exit(1)
 	}
+	reportDeployLinkedFiles()
 	explorerGatewayHost := ""
 	if answers.mode == "gateway" {
 		explorerGatewayHost = answers.apiHost

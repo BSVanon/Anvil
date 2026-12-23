@@ -3019,10 +3019,21 @@ sudo anvil info -show-secrets # include the full operator token
 sudo anvil doctor           # validate config, connectivity, mesh health
 sudo anvil token            # print the full operator token directly
 sudo anvil box list         # capability boxes; box suspend|resume -box ID or -owner KEY
+sudo anvil deploy --ownership-timeout 1h   # raise the 30m limit on one data directory ownership walk
 curl -s localhost:9333/status   # node status
 sudo journalctl -u anvil-a -f  # live logs
 sudo systemctl restart anvil-a  # restart
 ```
+
+Commands that call the running node send the operator token only to a listener
+the node's own user runs (or root, or the user running the command, or a user
+in `ANVIL_CLI_TRUSTED_LISTENER_UIDS`); otherwise they exit 1 without writing the
+request. `anvil wallet` reaches the host `node.api_listen` names (loopback for
+a wildcard), and `anvil wallet send` exits 1 with `outcome unknown: check anvil
+wallet outputs before sending again` when the node's 200 answer has no `txid`
+or `status`. `anvil deploy` leaves a multiply-linked file's owner alone and
+names it on standard error. Details: [Local credential
+safety](operator/admin-api.md#local-credential-safety-v3102).
 
 ## Release response headers
 

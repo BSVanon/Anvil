@@ -35,16 +35,19 @@ type walletNode struct {
 	client *http.Client
 }
 
-// newWalletNode builds the loopback client for cfg. The API base is the
-// same one "anvil info" and "anvil doctor" use.
+// newWalletNode builds the client for cfg's node. The API base is the
+// node's own listen address (loopback when it listens on a wildcard), and
+// the client checks who runs the listener before it writes the token.
 func newWalletNode(cfg *config.Config) (*walletNode, error) {
 	if cfg.API.AuthToken == "" {
 		return nil, fmt.Errorf("no operator token configured, so the wallet routes are unavailable")
 	}
+	rememberOperatorNode(cfg)
+	base := localAPIOrigin(cfg.Node.APIListen)
 	return &walletNode{
-		base:   "http://127.0.0.1" + normalizePort(cfg.Node.APIListen),
+		base:   base,
 		token:  cfg.API.AuthToken,
-		client: loopbackHTTP(walletReadTimeout),
+		client: operatorClientFor(base, walletReadTimeout),
 	}, nil
 }
 
@@ -92,6 +95,9 @@ func (n *walletNode) call(method, path string, payload any, timeout time.Duratio
 	n.client.Timeout = timeout
 	response, err := n.client.Do(request)
 	if err != nil {
+		if refusal := listenerRefusal(err); refusal != nil {
+			return 0, nil, refusal
+		}
 		if !written {
 			return 0, nil, fmt.Errorf("the node is not answering at %s (is it running?); nothing was sent", n.base)
 		}

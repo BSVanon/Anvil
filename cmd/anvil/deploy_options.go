@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/BSVanon/Anvil/internal/storage"
 )
@@ -21,6 +22,7 @@ type deployOptions struct {
 	acmeAcceptTOSSet, acmeEmailSet         bool
 	setAssignments                         []string
 	sidecarFile                            string
+	ownershipTimeout                       time.Duration
 }
 
 func parseDeployOptions(args []string) deployOptions {
@@ -48,6 +50,7 @@ func parseDeployOptions(args []string) deployOptions {
 	fs.BoolVar(&options.skipHealth, "skip-health", false, "skip post-deploy health check")
 	fs.BoolVar(&options.autoUpdate, "auto-update", false, "enable signed automatic updates after deployment")
 	fs.StringVar(&options.sidecarFile, "sidecars", "", "install a side-car registry JSON file")
+	fs.DurationVar(&options.ownershipTimeout, "ownership-timeout", deployOwnershipBudget, "longest one data directory ownership change may take")
 	fs.Var(&setFlags, "set", "set any config key (repeatable section.key=value)")
 	_ = fs.Parse(args)
 	fs.Visit(func(f *flag.Flag) {
@@ -68,7 +71,7 @@ func repeatedDeployFlag(args []string) string {
 	valueFlags := map[string]bool{
 		"config-dir": true, "data-dir": true, "install-dir": true, "sidecars": true,
 		"nodes": true, "seed": true, "name": true, "public-url": true,
-		"mode": true, "api-host": true, "api-ips": true, "gateway-peers": true, "acme-email": true,
+		"mode": true, "ownership-timeout": true, "api-host": true, "api-ips": true, "gateway-peers": true, "acme-email": true,
 	}
 	singletons := map[string]bool{
 		"guided": true, "dry-run": true, "skip-health": true, "auto-update": true,

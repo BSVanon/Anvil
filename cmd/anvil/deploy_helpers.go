@@ -196,12 +196,6 @@ func atomicCopyFile(src, dst string, perm os.FileMode) error {
 	return atomicReplaceReader(dst, in, perm, nil)
 }
 
-func chownRecursive(path, username string) error {
-	return chownRecursiveWithRunner(path, username, func(name string, args ...string) error {
-		return exec.Command(name, args...).Run()
-	})
-}
-
 func chownRecursiveWithRunner(path, username string, runner func(string, ...string) error) error {
 	if err := runner("chown", "-R", username+":"+username, path); err != nil {
 		return errors.New("set data directory ownership")
