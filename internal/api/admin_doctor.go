@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"time"
 
@@ -33,6 +34,11 @@ func (s *Server) SetAdminDoctorSources(hosts func() []string, cert doctor.Certif
 
 func (s *Server) adminDoctorInputs() doctor.Inputs {
 	inputs := s.admin.cfg.Doctor
+	// Collections run concurrently (the operator route, and the [ops] timers
+	// that read the same collection), so the slices appended to below are
+	// copied first: appending to the shared configured ones would race.
+	inputs.KnownSecrets = slices.Clone(inputs.KnownSecrets)
+	inputs.LocalResults = slices.Clone(inputs.LocalResults)
 	inputs.ConfigWarnings = len(s.admin.recordedConfigWarnings())
 	if inputs.DataDir == "" {
 		inputs.DataDir = s.admin.cfg.DataDir
@@ -83,21 +89,10 @@ func (s *Server) adminDoctorInputs() doctor.Inputs {
 	return inputs
 }
 
-func (s *Server) handleAdminDoctor(w http.ResponseWriter, r *http.Request) {
-	report, checks := s.collectAdminDoctor(r.Context(), hasScopedCall(r))
-	writeJSON(w, http.StatusOK, map[string]any{
-		"healthy":          report.Healthy,
-		"checks":           checks,
-		"config_warnings":  s.admin.recordedConfigWarnings(),
-		"runtime_warnings": s.admin.recordedRuntimeWarnings(),
-		"generated_at":     report.GeneratedAt,
-		"results":          report.Results,
-	})
-}
-
 // collectAdminDoctor builds the report GET /admin/doctor answers with. A scoped
-// call omits the side-car and advert-retention rows. The self-restart check
-// runs the same collection, so it sees exactly what the operator sees.
+// call omits the side-car, advert-retention and [ops] rows. The self-restart
+// check and the ops alert webhook run the same collection, so they see exactly
+// what the operator sees.
 func (s *Server) collectAdminDoctor(ctx context.Context, scoped bool) (doctor.Report, []adminDoctorCheck) {
 	checks := make([]adminDoctorCheck, 0, len(s.healthChecks))
 	inputs := s.adminDoctorInputs()
@@ -115,6 +110,10 @@ func (s *Server) collectAdminDoctor(ctx context.Context, scoped bool) (doctor.Re
 	inputs.LocalResults = append(inputs.LocalResults, localResults(ctx)...)
 	if !scoped {
 		inputs.LocalResults = append(inputs.LocalResults, s.adminDoctorAdvertRetentionResults()...)
+		// The [ops] rows are for the operator, not for a scoped caller.
+		if inspect := s.admin.cfg.OpsDoctor; inspect != nil {
+			inputs.LocalResults = append(inputs.LocalResults, inspect()...)
+		}
 	}
 	inputs.LocalResults = append(inputs.LocalResults, s.adminDoctorSelfRestartResults()...)
 	warningCount := 0

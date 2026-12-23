@@ -266,6 +266,14 @@ reports a rejected settings generation, and a restart brings the two back in lin
 `runtime_warnings` holds daemon-only findings. The route also includes `healthy`
 and `checks`.
 
+While `ops.alert_webhook_url` is set, the doctor report also carries the
+`ops.alert_webhook` row: `state` is `ok` or `failing`, and a failing row (status
+`warn`) names only a fixed `last_error` code, never a URL. It is for the
+operator: a scoped app call doesn't see it. The webhook POSTs
+`{"node","row","status","summary","at"}` when a row changes between `ok`, `warn`
+and `fail`, at most once per row per 15 minutes. The row, the body and the rate
+limit are described in [settings](settings.md#v3102-alert-key-ops).
+
 Public GASP listing uses the public-origin index and does not scan protected
 records.
 `withheld_sends` counts per-item privacy refusals only. It does not count items

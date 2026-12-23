@@ -88,7 +88,7 @@ func collectDoctorSecrets(value reflect.Value, path string, secretPath bool, sec
 
 func doctorSecretName(name string) bool {
 	lower := strings.ToLower(name)
-	for _, marker := range []string{"wif", "token", "key", "secret", "password", "credential"} {
+	for _, marker := range []string{"wif", "token", "key", "secret", "password", "credential", "webhook"} {
 		if strings.Contains(lower, marker) {
 			return true
 		}

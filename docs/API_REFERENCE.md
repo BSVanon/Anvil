@@ -2041,6 +2041,7 @@ unchanged.
 | `net.proxy_answering` | a proxy mode uses a configured proxy | `answering:boolean` | warn when the proxy does not answer a SOCKS5 greeting |
 | `net.proxy_mode` | configuration is loaded | `mode:string{off,onion,all}`, `proxy_set:boolean` | warn when onion has no proxy, or a proxy is set while the mode is off |
 | `ohttp.key_unreadable` | OHTTP is enabled | — | fail when the key file cannot be read or decoded |
+| `ops.alert_webhook` | ops.alert_webhook_url is set | `state:string{off,ok,failing}`, `last_error:string{status,timeout,dns,connect,tls,proxy_unreachable,onion_needs_proxy,refused,other}` | off (skipped) when the feature is not configured; warn when the latest attempt failed, with its last error code; ok otherwise. The row is reported only while ops.alert_webhook_url is set |
 | `overlay.declared_quota` | at least one declared topic is loaded | `topic:string`, `used_percent:integer` | warn for each topic at or over overlay.topic_quota_warn_percent, with a distinct refusal warning at overlay.topic_max_bytes; unavailable for a topic with no stored-size count |
 | `overlay.declared_advert_retention` | a declaration is retained or retention storage is unavailable | `topic:string`, `refusal_code:string` | warn when advertisements are retained or withdrawal is paused |
 | `overlay.declared_reindex` | at least one declared topic is loaded | `topic:string` | warn for each topic that needs reindexing |
@@ -2093,6 +2094,15 @@ when an eligible credited coin is waiting for its first block, or
 `advert_no_verified_funding` when the node needs a mined funding coin.
 In `/admin/doctor`, `wallet.balance.fields.unconfirmed_satoshis` adds the
 credited, unmined portion of `fields.satoshis` when that value is available.
+
+`ops.alert_webhook` (v3.10.2) is an operator-only row, absent for a scoped caller
+and absent altogether on a node without `ops.alert_webhook_url` set. `state` is
+`ok` or `failing` (status `warn`) in practice; `off` stays in the closed set but
+the row is not reported while the URL is unset. A failing row carries
+`last_error`, one of `status` (the answer was not 2xx), `timeout`, `dns`,
+`connect`, `tls`, `proxy_unreachable`, `onion_needs_proxy`, `refused` or `other`.
+A row never names a URL, host or raw error. The key, the webhook body and its
+per-row rate limit are in [settings](operator/settings.md#v3102-alert-key-ops).
 
 ### SHIP and SLAP advertisements
 

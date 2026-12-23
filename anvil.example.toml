@@ -31,6 +31,11 @@ refusal_alert_percent = 50          # alert after at least 20 refused sends when
 ping_interval = "10m"               # at least 1m
 disk_floor_bytes = 1073741824       # stop healthy pings below 1 GiB free in the data directory
 
+[ops]
+# Operator-only alert for a node nobody is watching. Off by default. A dead server is caught by [monitor] above.
+# The URL is a secret (https, or http on a loopback host): never public or logged. Restart to apply.
+# alert_webhook_url = ""            # POST one small JSON when a doctor row changes between ok, warn and fail
+
 [net]
 proxy_mode = "off"                 # off; onion: only .onion hosts use the proxy; all: everything does, fails closed
 # proxy = "socks5h://127.0.0.1:9050" # SOCKS5 proxy; names resolve at the proxy. A .onion host needs one.

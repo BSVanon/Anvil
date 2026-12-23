@@ -17,6 +17,7 @@ import (
 )
 
 func (rt *nodeRuntime) adminConfig() api.AdminConfig {
+	rt.buildOps()
 	mode := rt.cfg.Node.Mode
 	if mode == "" {
 		mode = "standard"
@@ -89,6 +90,7 @@ func (rt *nodeRuntime) adminConfig() api.AdminConfig {
 		TopicRuleDeclared:     rt.cfg.API.AppPayments.TopicRuleSignerMap(),
 		Doctor:                doctorInputs,
 		NodePostDoctor:        rt.nodePostDoctor,
+		OpsDoctor:             rt.opsDoctor,
 		DoctorDefaultPrice:    rt.cfg.API.PaymentSatoshis,
 		DoctorEndpointPrices:  rt.cfg.API.EndpointPrices,
 

@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net/http"
 	"sync"
+	"time"
 
 	"github.com/BSVanon/Anvil/internal/api"
 	"github.com/BSVanon/Anvil/internal/bond"
@@ -18,6 +19,7 @@ import (
 	"github.com/BSVanon/Anvil/internal/headers"
 	"github.com/BSVanon/Anvil/internal/messaging"
 	"github.com/BSVanon/Anvil/internal/nodepost"
+	"github.com/BSVanon/Anvil/internal/opsalert"
 	"github.com/BSVanon/Anvil/internal/overlay"
 	"github.com/BSVanon/Anvil/internal/overlay/declared/operations"
 	"github.com/BSVanon/Anvil/internal/overlay/federation"
@@ -91,10 +93,13 @@ type nodeRuntime struct {
 	configPath       string
 	restartCh        chan struct{}
 	heartbeat        heartbeatDependencies
-	httpServersMu    sync.Mutex
-	httpServers      []*http.Server
-	cancelGateway    context.CancelFunc
-	gatewayIPCerts   *gateway.IPCertManager
+	ops              *opsalert.Notifier
+	// Tests shorten the [ops] timer; zero means the default one.
+	opsTestEval    time.Duration
+	httpServersMu  sync.Mutex
+	httpServers    []*http.Server
+	cancelGateway  context.CancelFunc
+	gatewayIPCerts *gateway.IPCertManager
 }
 
 type heartbeatDependencies struct {

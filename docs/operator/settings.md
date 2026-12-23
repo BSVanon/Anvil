@@ -215,6 +215,92 @@ sudo anvil config set 'certgate.payments.paths=["/tx/{txid}/beef","/broadcast"]'
 
 The same assignment works as `--set` on install.
 
+## v3.10.2 alert key (`[ops]`)
+
+A node nobody is watching can still tell its operator it is in trouble. The
+alert webhook is operator-only, off by default, carries no app data and needs no
+knowledge of what apps send.
+
+| Key | Default | Applies | Notes |
+|-----|---------|---------|-------|
+| `ops.alert_webhook_url` | empty (off) | restart | Secret URL. When a doctor row's status changes between `ok`, `warn` and `fail`, including recovery to `ok`, the node POSTs one small JSON body here. See below. |
+
+A saved change shows in `restart_needed_keys` until the node restarts. The URL
+is a secret, because webhook URLs carry tokens. It must be `https`; `http` is
+accepted only for a loopback host (`localhost`, `127.0.0.0/8`, `::1`), for local
+testing. Any other value is refused when the configuration loads, with the fixed
+message `ops.alert_webhook_url must be an https URL; http is accepted only for a
+loopback host`, which never repeats the value. The URL is redacted as `<set>` in
+`GET /admin/settings`, `anvil config show` and `anvil config get`, never written
+to a log, never put in a doctor row, and never shown on a public route.
+
+A dead server is caught by the node's heartbeat, `monitor.ping_url` and
+`monitor.fail_url` (see `monitor.*` above): an external monitor alerts on its
+silence. The webhook covers the other case, a doctor row that turns `warn` or
+`fail`, or recovers, while the node is up.
+
+The node makes the call through the same network layer as every other URL the
+operator configures (the trusted-endpoint client, so `net.proxy_mode` applies).
+It never follows a redirect, so a token URL is only sent where you wrote it. The
+request has a 10 second timeout and the answer is read up to 4 KiB and dropped.
+A 2xx answer is a success; anything else counts as a failed attempt.
+
+**Alert webhook.** The node evaluates the doctor rows every 15 minutes, from the
+same collection `GET /admin/doctor` serves, plus one pass a minute after boot.
+Each pass runs that whole collection, which includes its outbound checks (the
+latest-release lookup, ARC policy and chain-info probes, mesh-seed probes, DNS
+and peer checks, all answered from the doctor's own short caches where they
+have one), so it is not run oftener than a row may post. For each row id it
+POSTs, with
+`Content-Type: application/json`, exactly this body and nothing else:
+
+```json
+{"node":"my-node","row":"wallet.balance","status":"warn","summary":"check needs attention","at":"2026-12-22T10:00:00Z"}
+```
+
+`node` is `node.name`, and is left out when the name is empty. `row` is the
+doctor row id. `status` is `ok`, `warn` or `fail`. `summary` is fixed text chosen by
+`status`: `check is failing`, `check needs attention` or `check is back to
+normal`. It never carries a row's own text, so no transaction id, outpoint,
+topic, host or number from a doctor row is sent. `at` is the time of the POST, RFC 3339 in UTC.
+There are no addresses, keys, paths, raw errors or peer lists. A row id with
+several items (one per host, say) is one row here, at its worst status.
+
+- **Rate limit.** At most one POST per row per 15 minutes, counting a failed
+  attempt. A change inside the window is held, and the next allowed POST carries
+  the status the row has then. A row that is back to the status you last
+  received before the window ends sends nothing.
+- **Boot.** The first evaluation, one minute after boot, sends nothing for rows
+  already `ok`. It sends a POST for rows already `warn` or `fail`.
+- **A POST that failed** is not marked as delivered; it is tried again once the
+  15 minutes have passed, if the row still differs from what you last received.
+- A row that cannot be observed (unavailable or root-only) is skipped, so a
+  failed probe never reads as a recovery.
+- A row that leaves the report has recovered. Rows the doctor reports only
+  while they have something to say (the node-post wallet row, advert
+  retention, certificate-gated payments) are left out once they resolve; the
+  node posts that row's recovery (`ok`) under the same rate limit, and a later
+  incident posts again. A collection that did not finish (an error, a
+  timeout, an empty result) changes nothing.
+- The `ops.alert_webhook` row itself never raises an alert.
+
+Email or chat comes from any webhook relay that accepts a JSON POST.
+
+```bash
+sudo anvil config set ops.alert_webhook_url=https://relay.example/hook/your-token
+```
+
+Restart the node to apply it.
+
+**Doctor row.** While `ops.alert_webhook_url` is set, `GET /admin/doctor`
+carries the `ops.alert_webhook` row: `state` is `ok` or `failing`; a failing row
+is a `warn` with a fixed `last_error` code (`status` for a non-2xx answer, or a
+network class such as `timeout`, `dns`, `connect`, `tls`). It is `failing` while
+any row's latest POST failed and has not since succeeded (or the row no longer
+needs one), so another row's successful POST never hides it; it is `ok` only
+when every pending notification is delivered. With the key unset the row is absent and
+every answer is unchanged. A failing webhook never makes the node unhealthy.
+
 ## v3.10.0 keys
 
 This release adds three TOML keys. Each applies on restart.

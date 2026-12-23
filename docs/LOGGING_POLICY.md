@@ -33,7 +33,7 @@ Rate-limit and abuse code may hold an address in memory to count it. The rule is
 Whatever the setting, the node does not write these to a log:
 
 - a client address from a public-route log line, unless `log.client_addresses` allows it, and never from the messaging family;
-- secrets: node and app tokens, capability secrets, feed secrets, wallet material, and the monitor URLs (`monitor.ping_url`, `monitor.fail_url`);
+- secrets: node and app tokens, capability secrets, feed secrets, wallet material, the monitor URLs (`monitor.ping_url`, `monitor.fail_url`) and the alert URL (`ops.alert_webhook_url`);
 - a destination: a relay next hop, a mailbox target, an outbound proxy address a client chose;
 - a push endpoint, or the key of a push subscription;
 - private keys of any kind, including the OHTTP key;

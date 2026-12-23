@@ -56,6 +56,7 @@ type AdminConfig struct {
 	TopicRuleDeclared    map[string]string // api.app_payments.topic_rule_signers, applied at boot
 	Doctor               doctor.Inputs
 	NodePostDoctor       func() []doctor.Result
+	OpsDoctor            func() []doctor.Result // the [ops] heartbeat and alert webhook rows; nil rows while unset
 	DoctorDefaultPrice   int
 	DoctorEndpointPrices map[string]int
 	WalletSpenders       func() []string
