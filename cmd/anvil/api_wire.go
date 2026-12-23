@@ -245,6 +245,7 @@ func (rt *nodeRuntime) wireAPI() {
 			}
 		}
 	}()
+	go runSettingsSelfRestart(srv, adminPollDone)
 	attachSpendVerification(srv, spends, certWatch)
 	if nodeWallet != nil {
 		nodeWallet.RegisterRoutes(srv.Mux(), srv.RequireAuth)

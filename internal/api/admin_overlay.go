@@ -78,9 +78,9 @@ func (s *Server) PollAdminOperatorKeys() {
 		a.adminMu.Unlock()
 		return
 	}
-	values := make(map[string]any, 2)
+	values := make(map[string]any, 3)
 	for _, entry := range entries {
-		if entry.Key == "api.operator_keys" || entry.Key == "storage.draining" {
+		if entry.Key == "api.operator_keys" || entry.Key == "storage.draining" || entry.Key == restartHourKey {
 			values[entry.Key] = entry.Value
 		}
 	}
@@ -96,8 +96,15 @@ func (s *Server) PollAdminOperatorKeys() {
 		a.adminMu.Unlock()
 		return
 	}
+	restartHour, ok := restartHourValue(values[restartHourKey])
+	if !ok {
+		a.setOverlayWarning("settings: ignored invalid settings restart hour; live settings restart hour unchanged")
+		a.adminMu.Unlock()
+		return
+	}
 	a.replaceOperatorKeys(keys)
 	s.setStorageDraining(draining)
+	a.selfRestart.setHour(restartHour)
 	a.clearOverlayWarning()
 	a.adminMu.Unlock()
 }

@@ -84,11 +84,26 @@ func (s *Server) adminDoctorInputs() doctor.Inputs {
 }
 
 func (s *Server) handleAdminDoctor(w http.ResponseWriter, r *http.Request) {
+	report, checks := s.collectAdminDoctor(r.Context(), hasScopedCall(r))
+	writeJSON(w, http.StatusOK, map[string]any{
+		"healthy":          report.Healthy,
+		"checks":           checks,
+		"config_warnings":  s.admin.recordedConfigWarnings(),
+		"runtime_warnings": s.admin.recordedRuntimeWarnings(),
+		"generated_at":     report.GeneratedAt,
+		"results":          report.Results,
+	})
+}
+
+// collectAdminDoctor builds the report GET /admin/doctor answers with. A scoped
+// call omits the side-car and advert-retention rows. The self-restart check
+// runs the same collection, so it sees exactly what the operator sees.
+func (s *Server) collectAdminDoctor(ctx context.Context, scoped bool) (doctor.Report, []adminDoctorCheck) {
 	checks := make([]adminDoctorCheck, 0, len(s.healthChecks))
 	inputs := s.adminDoctorInputs()
 	inputs.Sidecars = nil
 	inputs.SidecarStateCode = ""
-	if !hasScopedCall(r) {
+	if !scoped {
 		inputs.Sidecars = sidecarDiagnostics(s.sidecars)
 		inputs.SidecarStateCode = s.sidecars.StateCode()
 		inputs.SidecarHeld = s.sidecars.HeldEnvelopeTopics()
@@ -97,10 +112,11 @@ func (s *Server) handleAdminDoctor(w http.ResponseWriter, r *http.Request) {
 	if s.admin.cfg.DoctorLocalResults != nil {
 		localResults = s.admin.cfg.DoctorLocalResults
 	}
-	inputs.LocalResults = append(inputs.LocalResults, localResults(r.Context())...)
-	if !hasScopedCall(r) {
+	inputs.LocalResults = append(inputs.LocalResults, localResults(ctx)...)
+	if !scoped {
 		inputs.LocalResults = append(inputs.LocalResults, s.adminDoctorAdvertRetentionResults()...)
 	}
+	inputs.LocalResults = append(inputs.LocalResults, s.adminDoctorSelfRestartResults()...)
 	warningCount := 0
 	for _, probe := range s.healthChecks {
 		message := probe.Check()
@@ -125,15 +141,7 @@ func (s *Server) handleAdminDoctor(w http.ResponseWriter, r *http.Request) {
 			Fields: map[string]any{"item": "warning_" + strconv.Itoa(index+1)},
 		})
 	}
-	report := doctor.Collect(r.Context(), inputs)
-	writeJSON(w, http.StatusOK, map[string]any{
-		"healthy":          report.Healthy,
-		"checks":           checks,
-		"config_warnings":  s.admin.recordedConfigWarnings(),
-		"runtime_warnings": s.admin.recordedRuntimeWarnings(),
-		"generated_at":     report.GeneratedAt,
-		"results":          report.Results,
-	})
+	return doctor.Collect(ctx, inputs), checks
 }
 
 func (s *Server) adminDoctorLocalResults(ctx context.Context) []doctor.Result {

@@ -108,6 +108,7 @@ var manifest = []Definition{
 	check("config", "config.deprecated_proof_scheme", "configuration is loaded", "warn when removed proof settings remain", intField("count")),
 	rootCheck("config", "config.file_secret", "root-only because it reads the node config file; fail when that file sets a secret and another account can read it"),
 	check("config", "config.load", "always", "fail when configuration cannot be loaded"),
+	restartScheduledDefinition(),
 	check("config", "config.warnings", "configuration is loaded", "warn when configuration has recorded warnings", intField("count")),
 	check("content", "content.origin_cap", "content runtime state is available", "warn when configured origins exceed the cap", intField("count")),
 	check("content", "content.isolated_host", "content.isolated_host is configured", "warn when wildcard DNS, TLS, routing, access control, or node identity prevents confirmation", hostField("host"), enumField("state", ContentIsolationStateConfirmed, ContentIsolationStateRedirect, ContentIsolationStateAccessControlled, ContentIsolationStateIdentityMismatch, ContentIsolationStateUnreachable)),

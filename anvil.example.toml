@@ -10,6 +10,7 @@ api_listen = "0.0.0.0:9333"      # REST API — HTTPS when TLS configured
 # public_url = "https://anvil.example.org" # public API URL used in overlay advertisements
 # contact = ""                      # optional public contact in discovery documents
 # mode = "standard"               # label/default; [gateway] enabled controls runtime gateway mode
+# settings_restart_hour = 3         # UTC hour 0-23 at which the node restarts its daemon to apply saved settings that wait for a restart; unset = off
 
 [upgrade]
 discovery = "hosted_then_chain"    # hosted_then_chain, hosted, or chain

@@ -81,6 +81,11 @@ type NodeConfig struct {
 	// Mode is "standard" (default) or "gateway" — only changes installer
 	// defaults (internal/gateway); nothing here branches on it at runtime.
 	Mode string `toml:"mode"`
+
+	// SettingsRestartHour is the UTC hour (0-23) at which the node restarts
+	// itself to apply saved settings that wait for a restart. Nil (unset) is
+	// off; 0 is midnight UTC. See settings_restart_hour.go.
+	SettingsRestartHour *int `toml:"settings_restart_hour"`
 }
 
 type IdentityConfig struct {

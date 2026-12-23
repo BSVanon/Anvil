@@ -113,6 +113,8 @@ func (s *Server) handleAdminSettingsPatch(w http.ResponseWriter, r *http.Request
 		s.admin.adminMu.Unlock()
 		if errors.Is(err, errOperatorKeysEmpty) {
 			writeError(w, http.StatusBadRequest, "api.operator_keys cannot be empty; use the CLI to clear it")
+		} else if errors.Is(err, config.ErrSettingsRestartHour) {
+			writeError(w, http.StatusBadRequest, restartHourRefusal)
 		} else if errors.Is(err, storage.ErrCapOverDisk) {
 			writeError(w, http.StatusBadRequest, "settings change refused ("+strings.Join(keys, ", ")+"): "+storage.RefusalCapOverDisk)
 		} else {
@@ -135,6 +137,11 @@ func (s *Server) handleAdminSettingsPatch(w http.ResponseWriter, r *http.Request
 			s.setStorageDraining(draining)
 			break
 		}
+	}
+	if !s.applyRestartHourAnswers(store, answers) {
+		s.admin.adminMu.Unlock()
+		writeError(w, http.StatusInternalServerError, "settings unavailable")
+		return
 	}
 	s.admin.adminMu.Unlock()
 	writeJSON(w, http.StatusOK, answers)

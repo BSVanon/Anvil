@@ -68,6 +68,8 @@ func (rt *nodeRuntime) adminConfig() api.AdminConfig {
 			return automaticUpdateStatus(deps)
 		},
 		Restart:               rt.requestRestart,
+		SettingsRestartHour:   rt.cfg.Node.SettingsRestartHour,
+		UpgradeInProgress:     upgradeInProgress,
 		TxFolder:              rt.cfg.Content.TxFolder,
 		DataDir:               rt.cfg.Node.DataDir,
 		TxFolderMaxBytes:      rt.cfg.Content.TxFolderMaxBytes,

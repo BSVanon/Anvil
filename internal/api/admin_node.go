@@ -85,6 +85,9 @@ func (s *Server) handleAdminNode(w http.ResponseWriter, r *http.Request) {
 	if restartNeeded := s.admin.cfg.RestartNeededKeys; restartNeeded != nil {
 		if keys := restartNeeded(); len(keys) > 0 {
 			response["restart_needed_keys"] = keys
+			if due, ok := s.admin.restartScheduledAt(s.admin.now()); ok {
+				response["restart_scheduled_at"] = due.Format(time.RFC3339)
+			}
 		}
 	}
 	if !hasScopedCall(r) {
@@ -118,6 +121,13 @@ func (s *Server) handleAdminRestart(w http.ResponseWriter, r *http.Request) {
 	first := s.admin.restartPending.CompareAndSwap(false, true)
 	s.admin.adminMu.Unlock()
 	writeJSON(w, http.StatusAccepted, map[string]any{"status": "accepted", "restart_pending": true})
+	s.launchRestart(first)
+}
+
+// launchRestart starts the daemon restart a moment later, so the answer that
+// reports it can leave first. Only the caller that set restartPending passes
+// first; POST /admin/restart and the settings self-restart share this path.
+func (s *Server) launchRestart(first bool) {
 	if first && s.admin.cfg.Restart != nil {
 		restart := s.admin.cfg.Restart
 		go func() {

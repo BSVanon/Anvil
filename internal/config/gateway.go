@@ -159,6 +159,9 @@ func finalizeGateway(cfg *Config, configPath string) error {
 	if err := validateNodeMode(cfg.Node.Mode); err != nil {
 		return err
 	}
+	if err := validateSettingsRestartHour(cfg.Node.SettingsRestartHour); err != nil {
+		return err
+	}
 
 	if cfg.Gateway.TXTCacheTTL <= 0 {
 		cfg.Gateway.TXTCacheTTL = defaultGatewayTXTCacheTTL

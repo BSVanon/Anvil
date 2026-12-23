@@ -60,7 +60,7 @@ func isSecretKey(path string) bool {
 // Applies reports when key takes effect. Brick A performs the live operator
 // key swap; this package only publishes the contract.
 func Applies(key string) ApplyMode {
-	if key == "api.operator_keys" || key == "storage.draining" || key == "upgrade.discovery" || key == "upgrade.discovery_address" {
+	if key == "api.operator_keys" || key == "storage.draining" || key == "upgrade.discovery" || key == "upgrade.discovery_address" || key == "node.settings_restart_hour" {
 		return AppliesNow
 	}
 	return AppliesRestart

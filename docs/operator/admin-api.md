@@ -223,6 +223,54 @@ records.
 that a public index never contains or family-level refusals made before items
 are loaded.
 
+### Applying waiting settings at a set hour
+
+`node.settings_restart_hour` is an integer 0 through 23, a UTC hour; unset
+(the default) is off, and `0` is midnight UTC. It is an ordinary setting: it
+is listed by `GET /admin/settings` (unset reads `value: null`, `source:
+"default"`), changed with `PATCH /admin/settings`, `anvil config set|unset` or
+`--set` at install, and it applies live (`applies: "now"`): the daemon takes a
+change within seconds, it never needs a restart, and it never appears in
+`restart_needed_keys`. A value outside 0 through 23 is refused with the fixed
+message `node.settings_restart_hour must be a whole number from 0 to 23 (UTC
+hour)`.
+
+With an hour set, the node checks once a minute. In that UTC hour it restarts
+its daemon through the same path as `POST /admin/restart`, at most once per UTC
+day, when all of these hold:
+
+- `restart_needed_keys` is not empty;
+- `GET /admin/doctor` has no row with status `fail` (warnings never block; a
+  failing row is treated as something a restart does not fix, so the settings
+  keep waiting and the row stays visible, and the check is not repeated for
+  five minutes after a failure);
+- the daemon has been running for an hour or more, and no self-restart ran in
+  the last hour;
+- no `anvil upgrade` (manual or scheduled) holds the upgrade lock;
+- no restart is already under way.
+
+The saved configuration is read as at any start, and a configuration that no
+longer loads leaves `restart_needed_keys` empty, so the node never restarts
+into one. The day's record is a small `self_restart.json` in the data
+directory, so a restarted daemon knows today's restart is done. If it cannot be
+written the node does not restart.
+
+The restart is the daemon only: the node runs unprivileged and never reboots
+the machine. The operating-system update timer keeps its own reboot role. One
+hour per server can drive both the OS update timer and this setting. If the OS
+reboots in that hour, the node comes up with the waiting settings applied (the
+list is empty) and the daemon has just started, so its own restart is skipped.
+
+`restart_scheduled_at` on `GET /admin/node` and `anvil info --json` (RFC 3339,
+UTC) appears only while a self-restart is due: the hour is set and
+`restart_needed_keys` is not empty. While the hour is under way it is that
+hour's start; after today's self-restart, or once the hour has passed, it is the
+same hour tomorrow. It is absent otherwise, and never on the public `/status`.
+`anvil doctor` and `GET /admin/doctor` carry it as the optional
+`config.restart_scheduled` row (`due_at`), present only while due. A client
+that keeps its own "restart now" fallback can keep it: both paths are safe
+together, because a restart already under way stops the scheduled one.
+
 ## Automatic updates
 
 The automatic-update scheduler stays installed whether the desired policy is

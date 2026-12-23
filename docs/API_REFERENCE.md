@@ -1782,6 +1782,18 @@ overlay layered over the base TOML) differ from the daemon's boot values. The
 field is omitted when the list is empty. Restarting with the saved configuration
 clears the list, and restoring a setting to its boot value removes that key.
 
+`restart_scheduled_at` (RFC 3339, UTC) appears next to `restart_needed_keys`
+only while the node will restart itself to apply them: `node.settings_restart_hour`
+is set and `restart_needed_keys` is not empty. It is the start of the next
+configured UTC hour: while that hour is under way it is that hour's start, and
+once today's self-restart has run, or the hour has passed, it is the same hour
+tomorrow. It is absent otherwise, so the answer is unchanged on a node that does
+not use the setting, and it never appears on the public `/status`. The
+self-restart restarts the daemon only and never reboots the machine; see
+[Settings and timing](operator/admin-api.md#settings-and-timing). `anvil info
+--json` carries the same field, and `GET /admin/doctor` carries it in the
+`config.restart_scheduled` row.
+
 ### `POST /admin/wallet/deposit`
 
 Available from v3.10.2. Older nodes answer 404. Send a BRC-100
@@ -1972,6 +1984,7 @@ unchanged.
 | `config.deprecated_proof_scheme` | configuration is loaded | `count:integer` | warn when removed proof settings remain |
 | `config.file_secret` | a fresh authenticated root observation exists | — | root-only because it reads the node config file; fail when that file sets a secret and another account can read it |
 | `config.load` | always | — | fail when configuration cannot be loaded |
+| `config.restart_scheduled` | node.settings_restart_hour is set and saved settings wait for a restart | `due_at:timestamp` | ok with the time of the next self-restart (RFC 3339, UTC); absent when the hour is unset or nothing waits |
 | `config.warnings` | configuration is loaded | `count:integer` | warn when configuration has recorded warnings |
 | `content.origin_cap` | content runtime state is available | `count:integer` | warn when configured origins exceed the cap |
 | `content.isolated_host` | content.isolated_host is configured | `host:host`, `state:string{confirmed,redirect,access_controlled,identity_mismatch,unreachable}` | warn when wildcard DNS, TLS, routing, access control, or node identity prevents confirmation |

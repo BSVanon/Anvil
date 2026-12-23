@@ -51,8 +51,8 @@ including WIFs, tokens, TLS private keys, and provider API keys, are emitted as
 `"<set>"`. Secret-like names are redacted at any depth, including fields in
 custom maps and arrays of tables.
 
-Changes normally apply after restart. `api.operator_keys` reports `"now"`;
-the administration API performs that live key swap. The settings layer does
+Changes normally apply after restart. `api.operator_keys` and
+`node.settings_restart_hour` report `"now"`; the daemon applies them live. The settings layer does
 not otherwise reload running services.
 
 For `content.isolated_host`, DNS and TLS are external prerequisites. Configure
@@ -99,6 +99,7 @@ upgrade discovery run. The others apply after restart.
 | `content.cache_max_bytes` | `268435456` (256 MiB) | restart | Budget for each in-memory cache: parsed content and raw transactions retained from P2P blocks. `0` disables caching; an item over one sixteenth of the budget is served but not cached, and a block over half is fetched but not kept. Entries are served from the parsed-content cache for at most 24 hours; expired entries are reclaimed as new items arrive. |
 | `content.tx_folder_min_free_bytes` | `1073741824` (1 GiB) | restart | Free space that must remain before a transaction-folder write. |
 | `node.contact` | empty | restart | Optional public contact in `/.well-known/x402` and `/.well-known/anvil`; an empty value omits it. |
+| `node.settings_restart_hour` | unset (off) | now | UTC hour, `0` through `23` (`0` is midnight), at which the node restarts its daemon to apply saved settings that wait for a restart. Unset reads as `null`, never `0`. Applies live; it never needs a restart and never appears in `restart_needed_keys`. The restart happens at most once per UTC day, only when settings wait, the doctor has no failing row, the daemon has run for an hour, and no upgrade is running; it never reboots the operating system. One hour per server can drive both the OS update timer and this setting: an OS reboot in that hour makes the node skip its own restart. See [Admin API](admin-api.md#applying-waiting-settings-at-a-set-hour). |
 | `node.public_url` | empty | restart | SHIP/SLAP advertising requires `https://<host>` with no path; plain HTTP, localhost and URLs with paths are not advertisable. |
 | `good_neighbour.advert_mints_per_day` | `200` | restart | Daily ceiling for minting this node's adverts. At the ceiling outbound minting stops until the next UTC day. |
 | `good_neighbour.sends_per_host_per_minute` | `300` | restart | Per-remote-host ceiling for outbound overlay work. Extra discovered hosts share a bounded `other` bucket. |

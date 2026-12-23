@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/BSVanon/Anvil/internal/config/settings"
 	"github.com/BSVanon/Anvil/internal/doctor"
@@ -62,6 +63,12 @@ type AdminConfig struct {
 	DoctorRefresh        func() []doctor.Result
 	GoodNeighbour        func() goodneighbour.Snapshot
 	FederationAdvert     func() AdvertDoctorState
+
+	// Settings self-restart (node.settings_restart_hour); see admin_selfrestart.go.
+	SettingsRestartHour *int             // the boot value; later changes arrive through the overlay poll
+	UpgradeInProgress   func() bool      // true while a root upgrade holds the upgrade lock; nil means none
+	Now                 func() time.Time // clock; nil uses time.Now
+	StartedAt           time.Time        // when this daemon process started; zero means when the API was built
 }
 
 type operatorKeySnapshot struct {
@@ -75,6 +82,7 @@ type adminState struct {
 	startupMeshSources     map[string]settings.Source
 	operatorKeys           atomic.Pointer[operatorKeySnapshot]
 	restartPending         atomic.Bool
+	selfRestart            selfRestartState
 	adminMu                sync.Mutex
 	warningsMu             sync.RWMutex
 	configWarnings         []string
@@ -124,6 +132,7 @@ func newAdminState(cfg AdminConfig) *adminState {
 		}
 	}
 	a.replaceOperatorKeys(cfg.OperatorKeys)
+	a.selfRestart.init(cfg)
 	return a
 }
 

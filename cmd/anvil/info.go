@@ -93,6 +93,9 @@ type infoRuntime struct {
 	Traffic           *counters.OperatorView `json:"traffic"`
 	GoodNeighbour     goodneighbour.Snapshot `json:"good_neighbour"`
 	RestartNeededKeys []string               `json:"restart_needed_keys"`
+	// RestartScheduledAt is when the node restarts itself to apply the saved
+	// settings; empty (and left out) when no self-restart is due.
+	RestartScheduledAt string `json:"restart_scheduled_at"`
 }
 
 func (c *infoWithheldSends) value(name string) uint64 {
@@ -137,6 +140,9 @@ func writeInfoWithRuntime(w io.Writer, identity, address, authToken string, json
 			snapshot.AddJSON(out)
 			if len(snapshot.RestartNeededKeys) > 0 {
 				out["restart_needed_keys"] = snapshot.RestartNeededKeys
+				if snapshot.RestartScheduledAt != "" {
+					out["restart_scheduled_at"] = snapshot.RestartScheduledAt
+				}
 			}
 			if len(snapshot.Features) > 0 {
 				out["features"] = snapshot.Features
@@ -159,6 +165,9 @@ func writeInfoWithRuntime(w io.Writer, identity, address, authToken string, json
 			snapshot.WriteText(w)
 			if len(snapshot.RestartNeededKeys) > 0 {
 				_, _ = fmt.Fprintf(w, "Saved settings waiting for a restart: %s\n", strings.Join(snapshot.RestartNeededKeys, ", "))
+				if snapshot.RestartScheduledAt != "" {
+					_, _ = fmt.Fprintf(w, "The node restarts itself to apply them at: %s\n", snapshot.RestartScheduledAt)
+				}
 			}
 			writeFeaturesText(w, snapshot.Features)
 			snapshot.writeGoodNeighbourText(w)
