@@ -1,15 +1,14 @@
 package config
 
 import (
+	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/overlay/publication"
-	"github.com/bsv-blockchain/go-sdk/overlay"
-	"github.com/bsv-blockchain/go-sdk/script"
-	"github.com/bsv-blockchain/go-sdk/transaction"
 )
 
 func TestPublishTopicsValidation(t *testing.T) {
@@ -38,21 +37,8 @@ func TestPublishTopicsValidation(t *testing.T) {
 func TestLoadBytesWarnsWhenPublicationDeliveryIsOld(t *testing.T) {
 	dir := t.TempDir()
 	firstSeen := time.Now().Add(-2 * time.Hour)
-	ledger, err := publication.Open(dir, nil, func() time.Time { return firstSeen })
-	if err != nil {
-		t.Fatal(err)
-	}
-	tx := transaction.NewTransaction()
-	tx.AddOutput(&transaction.TransactionOutput{LockingScript: script.NewFromBytes([]byte{0x51}), Satoshis: 1})
-	beef, err := transaction.NewBeefFromTransaction(tx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	beefBytes, err := beef.Bytes()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := ledger.Add(overlay.TaggedBEEF{Beef: beefBytes, Topics: []string{"tm_ship"}}, overlay.ProtocolSHIP, []string{"https://tracker.invalid"}); err != nil {
+	record := fmt.Sprintf(`{"version":2,"entries":[{"kind":"legacy_delivery","first_seen":%q,"trackers":[{"delivered":false}]}]}`, firstSeen.UTC().Format(time.RFC3339))
+	if err := os.WriteFile(filepath.Join(dir, publication.JournalFileName), []byte(record), 0600); err != nil {
 		t.Fatal(err)
 	}
 	raw := []byte("[node]\ndata_dir = \"" + dir + "\"\npublic_url = \"https://node.invalid\"\n[overlay]\nbuiltin_topics = []\npublish_topics = [\"tm_later\"]\n")

@@ -44,6 +44,9 @@ func dispatch(args []string) bool {
 	case "wallet":
 		cmdWallet(args[1:])
 		return true
+	case "advert":
+		cmdAdvert(args[1:])
+		return true
 	case "identity":
 		cmdIdentity(args[1:])
 		return true

@@ -195,6 +195,15 @@ func removeWithAdvertRetention(manager, dir string) error {
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
+		if service := repairedAdvertService(manager, dir, names, pairs); err == nil && service != "" {
+			for i := range pairs {
+				if pairs[i].Service == "" {
+					pairs[i].Service = service
+				}
+			}
+		} else if err == nil && requiresAdvertBindingRepair(manager, dir, names, pairs) {
+			return &RefusalError{Code: AdvertRetentionUnavailable, Message: "repair the declaration before withdrawing its advertisements"}
+		}
 		if len(pairs) == 0 {
 			pairs = append(pairs, AdvertNames{Manager: manager, Removed: true})
 		}

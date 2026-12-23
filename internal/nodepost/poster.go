@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/config"
@@ -18,6 +19,7 @@ var (
 	ErrPending    = errors.New("nodepost_pending")
 	ErrProofMoved = errors.New("nodepost_proof_moved")
 	ErrNoChange   = errors.New("nodepost_no_change")
+	ErrTooLarge   = errors.New("nodepost_manual_too_large")
 	ErrNotWritten = errors.New("nodepost_not_written")
 	ErrDurability = errors.New("nodepost_durability_unknown")
 	ErrInput      = errors.New("nodepost_invalid_candidate")
@@ -82,23 +84,33 @@ type Dependencies struct {
 }
 
 type Poster struct {
-	mu          sync.Mutex
-	dir         string
-	alarmBlocks uint32
-	deps        Dependencies
-	readback    map[string]string // topic to original txid until the alarm is durable
-	lastPost    map[string]uint32
-	shallow     map[string]proof
-	wake        chan struct{}
-	sync        journalSync
+	mu            sync.Mutex
+	workMu        sync.Mutex
+	dir           string
+	alarmBlocks   uint32
+	deps          Dependencies
+	readback      map[string]string // topic to original txid until the alarm is durable
+	lastPost      map[string]uint32
+	shallow       map[string]proof
+	wake          chan struct{}
+	sync          journalSync
+	advertIDs     atomic.Pointer[map[string]bool]
+	legacyBlocked atomic.Bool
+	tooLarge      map[string]string // key to the reference whose signed bytes did not fit
+	journalFull   map[string]string // key to the reference the shared journal limit refused
 }
 
 func Open(dir string, alarmBlocks uint32, deps Dependencies) *Poster {
 	if alarmBlocks == 0 {
 		alarmBlocks = DefaultAlarmBlocks
 	}
-	return &Poster{dir: dir, alarmBlocks: alarmBlocks, deps: deps,
-		readback: make(map[string]string), lastPost: make(map[string]uint32), shallow: make(map[string]proof), wake: make(chan struct{}, 1), sync: diskSync}
+	p := &Poster{dir: dir, alarmBlocks: alarmBlocks, deps: deps,
+		readback: make(map[string]string), lastPost: make(map[string]uint32), shallow: make(map[string]proof), wake: make(chan struct{}, 1), sync: diskSync,
+		tooLarge: make(map[string]string), journalFull: make(map[string]string)}
+	if j, err := readJournal(filepath.Join(dir, journalName)); err == nil {
+		p.rememberAdverts(j)
+	}
+	return p
 }
 
 func (p *Poster) load() (journal, error) {
@@ -109,14 +121,18 @@ func (p *Poster) load() (journal, error) {
 	if err != nil {
 		return journal{}, err
 	}
-	if len(j.Entries) != 0 && syncDir(p.dir) != nil {
+	if (len(j.Entries) != 0 || len(j.Receipts) != 0 || len(j.Published) != 0) && syncDir(p.dir) != nil {
 		return journal{}, ErrDurability
 	}
 	return j, nil
 }
 
 func (p *Poster) persist(j journal) error {
-	return p.sync.saveJournal(filepath.Join(p.dir, journalName), j)
+	err := p.sync.saveJournal(filepath.Join(p.dir, journalName), j)
+	if err == nil || errors.Is(err, ErrDurability) {
+		p.rememberAdverts(j)
+	}
+	return err
 }
 
 func (p *Poster) Submit(ctx context.Context, key string, signed []byte, reference string, funding []string) (string, error) {
@@ -131,8 +147,12 @@ func (p *Poster) Submit(ctx context.Context, key string, signed []byte, referenc
 	if err != nil {
 		return "", ErrNotWritten
 	}
-	if slices.ContainsFunc(j.Entries, func(item record) bool { return item.Key == key }) {
-		return "", ErrPending
+	index := slices.IndexFunc(j.Entries, func(item record) bool { return item.Key == key })
+	if index >= 0 {
+		entry := j.Entries[index]
+		if entry.Stage != StageIntent || entry.AbortPending || entry.Intent.Reference != reference {
+			return "", ErrPending
+		}
 	}
 	tx, err := atomicSubject(signed)
 	if err != nil || !validKey(key) {
@@ -150,19 +170,45 @@ func (p *Poster) Submit(ctx context.Context, key string, signed []byte, referenc
 		return "", ErrNoChange
 	}
 	height, err := p.deps.Headers.CurrentHeight(ctx)
-	if err != nil || height == 0 || len(j.Entries) >= EntryCap {
+	if err != nil || height == 0 {
 		return "", ErrNotWritten
 	}
-	j.Entries = append(j.Entries, record{Key: key, Started: height, Original: c})
+	if index < 0 {
+		j.Entries = append(j.Entries, postingRecord(key, height, c))
+	} else {
+		entry := &j.Entries[index]
+		entry.Stage, entry.Started, entry.Original = StageSigned, height, c
+		if entry.Kind == ManualWithdrawal && !j.manualFits(manualByteCap-manualHeadroom) {
+			// These signed bytes cannot fit; nothing was written. Only the
+			// caller knows whether this action could already have been posted.
+			p.tooLarge[key] = reference
+			return "", ErrTooLarge
+		}
+		// A withdrawal handed off by its parent's removal has Parent cleared.
+		// One still naming a missing parent came from an incomplete restore.
+		if parent := entry.Intent.Parent; parent != "" {
+			if !slices.ContainsFunc(j.Entries, func(e record) bool { return e.Key == parent }) ||
+				!validWithdrawalParent(j.Entries, *entry.Intent) {
+				return "", ErrPending
+			}
+			j.recordWithdrawal(*entry.Intent)
+		}
+	}
 	if !j.valid() {
 		return "", ErrPending
 	}
 	if !journalFits(j) {
+		if index >= 0 {
+			// Nothing was written; the held intent waits, and doctor names it.
+			p.journalFull[key] = reference
+		}
 		return "", ErrNotWritten
 	}
 	if err := p.persist(j); err != nil {
 		return "", err
 	}
+	delete(p.tooLarge, key)
+	delete(p.journalFull, key)
 	select {
 	case p.wake <- struct{}{}:
 	default:
@@ -233,6 +279,8 @@ func (p *Poster) Run(ctx context.Context) {
 // Process runs one pass. All wallet mutations are preceded by a durable load
 // and a fresh check of the proof against local headers.
 func (p *Poster) Process(ctx context.Context) error {
+	p.workMu.Lock()
+	defer p.workMu.Unlock()
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	lock, err := lockJournal(p.dir)
@@ -241,7 +289,9 @@ func (p *Poster) Process(ctx context.Context) error {
 	}
 	defer lock.Close()
 	j, err := p.load()
-	if err != nil || len(j.Entries) == 0 {
+	if err != nil || !slices.ContainsFunc(j.Entries, func(item record) bool {
+		return item.Stage == StageSigned || item.awaitsLegacySettlement()
+	}) {
 		return err
 	}
 	if p.deps.Headers == nil || p.deps.Broadcaster == nil || p.deps.Wallet == nil || p.deps.Proofs == nil {
@@ -250,6 +300,9 @@ func (p *Poster) Process(ctx context.Context) error {
 	height, err := p.deps.Headers.CurrentHeight(ctx)
 	if err != nil || height == 0 {
 		return ErrDurability
+	}
+	if err := p.settleLegacy(ctx, &j, height); err != nil {
+		return err
 	}
 	var alarmErr error
 	saveAlarm := func(i int) error {
@@ -273,6 +326,10 @@ func (p *Poster) Process(ctx context.Context) error {
 			return ctx.Err()
 		}
 		item := j.Entries[i]
+		if item.Stage != StageSigned {
+			i++
+			continue
+		}
 		remembered := !item.ReadbackFailed && p.readback[item.Key] == item.Original.TxID
 		if remembered {
 			if err := saveAlarm(i); err != nil {
@@ -280,11 +337,33 @@ func (p *Poster) Process(ctx context.Context) error {
 			}
 		}
 		delete(p.shallow, item.Key)
-		retired, failed := p.processRecord(ctx, height, item)
+		outcome, failed := p.processRecord(ctx, height, item)
 		switch {
-		case retired:
+		case outcome != "":
 			delete(p.shallow, item.Key)
-			j.Entries = slices.Delete(j.Entries, i, i+1)
+			if item.Kind == postingOnly {
+				j.Entries = slices.Delete(j.Entries, i, i+1)
+			} else {
+				entry := &j.Entries[i]
+				entry.Stage, entry.Outcome, entry.ReadbackFailed = StageSettled, outcome, false
+				if outcome != entry.Original.TxID {
+					if entry.Replacement != nil && outcome == entry.Replacement.TxID {
+						entry.FirstSeen = time.Now().UTC()
+					}
+					entry.LocalAdmitted = false
+					for t := range entry.Trackers {
+						entry.Trackers[t].Delivered = false
+					}
+				}
+				switch {
+				case entry.Withdrawal() && entry.SettledAsOurs():
+					j.forgetSpent(entry.Original.Funding)
+				case entry.Lost():
+					// Nothing will be delivered; the entry only keeps coverage.
+					entry.Trackers = nil
+				}
+				i++
+			}
 			delete(p.lastPost, item.Original.TxID)
 			if item.Replacement != nil {
 				delete(p.lastPost, item.Replacement.TxID)

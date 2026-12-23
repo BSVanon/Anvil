@@ -3,38 +3,58 @@ package publication
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"time"
 )
 
-// PendingOlderThan reads the ledger without changing it and counts unexpired
-// entries older than age. It is used by config loading so doctor can warn.
+const JournalFileName = "nodepost.json"
+
+// PendingOlderThan counts journal entries that still need tracker delivery.
+// This read-only projection is used during configuration loading, before the
+// node poster and its strict journal reader are available.
 func PendingOlderThan(dataDir string, age time.Duration, now time.Time) (int, error) {
-	f, err := os.Open(filepath.Join(dataDir, FileName))
+	f, err := os.Open(filepath.Join(dataDir, JournalFileName))
 	if errors.Is(err, os.ErrNotExist) {
 		return 0, nil
 	}
 	if err != nil {
-		return 0, fmt.Errorf("open publication delivery ledger: %w", err)
+		return 0, err
 	}
 	defer f.Close()
-	var state diskState
-	decoder := json.NewDecoder(io.LimitReader(f, maxLedgerBytes+1))
+	var state struct {
+		Version int `json:"version"`
+		Entries []struct {
+			Kind      string    `json:"kind"`
+			Stage     string    `json:"stage"`
+			FirstSeen time.Time `json:"first_seen"`
+			Trackers  []struct {
+				Delivered bool `json:"delivered"`
+			} `json:"trackers"`
+		} `json:"entries"`
+	}
+	decoder := json.NewDecoder(io.LimitReader(f, MaxLegacyBytes+(17<<20)+1))
 	if err := decoder.Decode(&state); err != nil {
-		return 0, fmt.Errorf("decode publication delivery ledger: %w", err)
+		return 0, err
 	}
-	if state.Version != 1 {
-		return 0, fmt.Errorf("publication delivery ledger has unsupported version %d", state.Version)
+	if state.Version != 2 {
+		return 0, errors.New("unsupported node advert journal version")
 	}
-	warningCutoff := now.UTC().Add(-age)
-	expiryCutoff := now.UTC().Add(-Expiry)
+	cutoff := now.UTC().Add(-age)
 	count := 0
 	for _, entry := range state.Entries {
-		if entry.FirstSeen.After(expiryCutoff) && !entry.FirstSeen.After(warningCutoff) {
-			count++
+		// A withdrawal is delivered only after it settles; until then it is
+		// posting work, reported by the posting alarm.
+		withdrawal := entry.Kind == "automatic_withdrawal" || entry.Kind == "manual_withdrawal"
+		if entry.FirstSeen.IsZero() || entry.FirstSeen.After(cutoff) || withdrawal && entry.Stage != "settled" {
+			continue
+		}
+		for _, tracker := range entry.Trackers {
+			if !tracker.Delivered {
+				count++
+				break
+			}
 		}
 	}
 	return count, nil

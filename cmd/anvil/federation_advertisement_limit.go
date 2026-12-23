@@ -3,7 +3,9 @@ package main
 import (
 	"errors"
 
+	"github.com/BSVanon/Anvil/internal/nodepost"
 	"github.com/BSVanon/Anvil/internal/overlay/federation"
+	"github.com/BSVanon/Anvil/internal/wallet"
 	"github.com/bsv-blockchain/go-overlay-discovery-services/pkg/utils"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/advertiser"
 	"github.com/bsv-blockchain/go-sdk/overlay"
@@ -15,12 +17,13 @@ var errAdvertRemoved = errors.New("advertisement topic removed")
 // creates any wallet output. Embedding keeps its output finder available.
 type limitedAdvertiser struct {
 	*federation.Advertiser
+	tripped   func() bool
 	reserve   func(int) bool
 	commit    func(int)
 	rollback  func(int)
 	create    func([]*advertiser.AdvertisementData) (overlay.TaggedBEEF, error)
 	retention *advertRetention
-	mint      *advertMintGate // refuses a create before the daily cap is touched; nil never refuses
+	mint      *advertMintGate // refuses a create before the daily cap is touched
 }
 
 func (a limitedAdvertiser) federationAdvertiser() *federation.Advertiser { return a.Advertiser }
@@ -30,6 +33,9 @@ func (a limitedAdvertiser) CreateAdvertisements(data []*advertiser.Advertisement
 	// error is not a failed mint and canonical admittance cannot store it.
 	if a.Advertiser != nil && !utils.IsAdvertisableURI(a.HostingURL) {
 		return overlay.TaggedBEEF{}, federation.ErrHostingURLNotAdvertisable
+	}
+	if a.tripped != nil && a.tripped() {
+		return overlay.TaggedBEEF{}, errMintGated
 	}
 	if a.retention != nil {
 		s := a.retention.snapshot()
@@ -59,12 +65,17 @@ func (a limitedAdvertiser) CreateAdvertisements(data []*advertiser.Advertisement
 		if a.rollback != nil {
 			a.rollback(len(data))
 		}
-		a.mint.RecordCreateFailure()
+		if errors.Is(err, wallet.ErrAdvertFunding) {
+			a.mint.noteFunding(true, errors.Is(err, wallet.ErrAdvertFundingUnconfirmed))
+		} else if !errors.Is(err, nodepost.ErrPending) && !errors.Is(err, nodepost.ErrDurability) {
+			a.mint.RecordCreateFailure()
+		}
 		return overlay.TaggedBEEF{}, err
 	}
 	if a.commit != nil {
 		a.commit(len(data))
 	}
+	a.mint.noteFunding(false)
 	a.mint.RecordCreate(beef, data)
 	return beef, nil
 }

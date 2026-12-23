@@ -15,6 +15,7 @@ import (
 	"github.com/bsv-blockchain/go-sdk/chainhash"
 	"github.com/bsv-blockchain/go-sdk/overlay"
 	"github.com/bsv-blockchain/go-sdk/transaction"
+	sdk "github.com/bsv-blockchain/go-sdk/wallet"
 	"github.com/bsv-blockchain/go-wallet-toolbox/pkg/entity"
 	"github.com/bsv-blockchain/go-wallet-toolbox/pkg/storage"
 	"github.com/bsv-blockchain/go-wallet-toolbox/pkg/wdk"
@@ -56,12 +57,20 @@ type gateAWallet struct {
 	realSats uint64 // every output of the real sweep: its change
 }
 
+// Gate A builds legacy broadcast states through the scripted wallet broadcaster.
+type gateALegacyAdvertWallet struct{ sdk.Interface }
+
+func (w gateALegacyAdvertWallet) CreateAction(ctx context.Context, args sdk.CreateActionArgs, originator string) (*sdk.CreateActionResult, error) {
+	args.Options = nil
+	return w.Interface.CreateAction(ctx, args, originator)
+}
+
 func buildGateAWallet(t *testing.T, shape gateAShape) *gateAWallet {
 	t.Helper()
 	nw, state := newStorageBroadcastWallet(t)
 	g := &gateAWallet{nw: nw, state: state, ev: newFakeEvidence(), spends: newFakeSpends()}
 	nw.services.setChainEvidence(g.ev)
-	g.ads = federation.NewAdvertiser(nw.Wallet(), gateAHostingURL, nil, nil, nil)
+	g.ads = federation.NewAdvertiser(gateALegacyAdvertWallet{Interface: nw.Wallet()}, gateAHostingURL, nil, nil, nil)
 	g.coin = newScannerPaymentFixture(t, nw, identityLockOf(t, nw), gateACoinSats)
 	g.coinOut = outpoint{txid: g.coin.utxo.TxHash, vout: g.coin.utxo.TxPos}
 

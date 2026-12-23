@@ -70,7 +70,6 @@ func (a *Advertiser) FindAllAdvertisementOutputs(protocol overlay.Protocol) ([]A
 	}
 
 	out := make([]AdvertisementOutput, 0, len(refs))
-	orphans := 0
 	for _, ref := range refs {
 		if ref.OutputIndex < 0 {
 			return nil, fmt.Errorf("federation: advertiser: negative output index %d", ref.OutputIndex)
@@ -85,7 +84,7 @@ func (a *Advertiser) FindAllAdvertisementOutputs(protocol overlay.Protocol) ([]A
 		if errors.Is(err, engine.ErrNotFound) {
 			// The record outlived its output (a prune or partial write). It is
 			// not a live advert, so it is skipped rather than stopping the pass.
-			orphans++
+			a.warnOrphan(protocol, item)
 			continue
 		}
 		if err != nil {
@@ -93,10 +92,17 @@ func (a *Advertiser) FindAllAdvertisementOutputs(protocol overlay.Protocol) ([]A
 		}
 		out = append(out, item)
 	}
-	if orphans > 0 {
-		slog.Warn("federation: advertiser: skipped advertisement records whose output is gone", "protocol", protocol, "count", orphans)
-	}
 	return out, nil
+}
+
+func (a *Advertiser) warnOrphan(protocol overlay.Protocol, output AdvertisementOutput) {
+	key := struct {
+		protocol overlay.Protocol
+		outpoint transaction.Outpoint
+	}{protocol, output.Outpoint}
+	if _, alreadyWarned := a.warnedOrphans.LoadOrStore(key, struct{}{}); !alreadyWarned {
+		slog.Warn("federation: advertiser: skipped advertisement record whose output is gone", "protocol", protocol, "outpoint", output.Outpoint.String())
+	}
 }
 
 func (a *Advertiser) advertisementLockingScript(ctx context.Context, outpoint transaction.Outpoint, topic string) (*script.Script, error) {
@@ -110,11 +116,19 @@ func (a *Advertiser) advertisementLockingScript(ctx context.Context, outpoint tr
 	if out == nil || out.Beef == nil {
 		return nil, nil
 	}
-	tx := out.Beef.FindTransaction(outpoint.Txid.String())
-	if tx == nil || int(outpoint.Index) >= len(tx.Outputs) || tx.Outputs[outpoint.Index] == nil {
-		return nil, errors.New("advertisement transaction output is absent")
+	output := advertisementTxOutput(out.Beef, outpoint)
+	if output == nil {
+		return nil, engine.ErrNotFound
 	}
-	return tx.Outputs[outpoint.Index].LockingScript, nil
+	return output.LockingScript, nil
+}
+
+func advertisementTxOutput(beef *transaction.Beef, outpoint transaction.Outpoint) *transaction.TransactionOutput {
+	tx := beef.FindTransactionByHash(&outpoint.Txid)
+	if tx == nil || uint64(outpoint.Index) >= uint64(len(tx.Outputs)) {
+		return nil
+	}
+	return tx.Outputs[outpoint.Index]
 }
 
 // IdentityKeyHex is the identity key as the canonical SHIP and SLAP lookups

@@ -1,23 +1,19 @@
 package main
 
 import (
-	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
+	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/BSVanon/Anvil/internal/goodneighbour"
 	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/BSVanon/Anvil/internal/overlay/federation"
-	"github.com/BSVanon/Anvil/internal/overlay/publication"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/advertiser"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
 	"github.com/bsv-blockchain/go-sdk/overlay"
+	"github.com/bsv-blockchain/go-sdk/transaction"
 )
 
 // legacyMintFixture is a limitedAdvertiser on the legacy path with counters
@@ -45,17 +41,17 @@ func newLegacyMintFixture(t *testing.T, f *mintFixture) *legacyMintFixture {
 	return l
 }
 
-func TestLegacyPathGateRefusesBeforeTheDailyCapAndOpensWhenRepairEnds(t *testing.T) {
+func TestLegacyPathGateRefusesBeforeTheDailyCapAndOpensAfterBackoff(t *testing.T) {
 	f := newMintFixture(t, "")
 	l := newLegacyMintFixture(t, f)
-	f.repair = true
+	f.gate.RecordCreateFailure()
 	if _, err := l.limited.CreateAdvertisements(oneAdvert); !errors.Is(err, errMintGated) {
 		t.Fatalf("gated create: %v", err)
 	}
 	if l.reserves != 0 || l.creates != 0 || l.rolls != 0 {
 		t.Fatalf("a gated cycle touched the cap or the wallet: reserves=%d creates=%d rollbacks=%d", l.reserves, l.creates, l.rolls)
 	}
-	f.repair = false
+	f.advance(mintTestInterval)
 	if _, err := l.limited.CreateAdvertisements(oneAdvert); err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +81,7 @@ func TestLegacyPathCreateErrorStartsTheBackoff(t *testing.T) {
 
 func TestLegacyPathRevokeIsNeverGated(t *testing.T) {
 	f := newMintFixture(t, "")
-	f.repair = true
+	f.gate.RecordCreateFailure()
 	l := limitedAdvertiser{Advertiser: &federation.Advertiser{}, mint: f.gate}
 	if _, err := l.RevokeAdvertisements(nil); errors.Is(err, errMintGated) {
 		t.Fatal("a revoke was gated")
@@ -108,7 +104,7 @@ func TestChosenPathGateStopsCreatesNotRevokesAndKeepsTheDailyCap(t *testing.T) {
 	plan := publicationPlan{ship: []string{"tm_a"}}
 	gate := newChosenMintGate(state, nil, f.gate)
 
-	f.repair = true
+	f.gate.RecordCreateFailure()
 	txs, err := chosenAdvertisementTransactions(adv, plan, gate)
 	if err != nil || *walletCalls != 0 || adv.createCalls != 0 {
 		t.Fatalf("gated cycle: err=%v wallet_calls=%d", err, *walletCalls)
@@ -120,7 +116,7 @@ func TestChosenPathGateStopsCreatesNotRevokesAndKeepsTheDailyCap(t *testing.T) {
 		t.Fatal("a gated cycle used the daily cap")
 	}
 
-	f.repair = false
+	f.advance(mintTestInterval)
 	txs, err = chosenAdvertisementTransactions(adv, plan, gate)
 	if err != nil || *walletCalls != 1 || len(txs) != 2 || !txs[0].mint {
 		t.Fatalf("open gate: err=%v wallet_calls=%d txs=%d", err, *walletCalls, len(txs))
@@ -129,31 +125,23 @@ func TestChosenPathGateStopsCreatesNotRevokesAndKeepsTheDailyCap(t *testing.T) {
 
 func TestChosenPathSubmitErrorCountsForTheLastMintOnly(t *testing.T) {
 	f := newMintFixture(t, "")
-	mined, txid := mintBeef(t, 1)
-	f.gate.RecordCreate(mined, oneAdvert)
 	other, _ := mintBeef(t, 2)
-
-	ledger, err := publication.Open(t.TempDir(), nil, time.Now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// The engine has no topic manager, so every local submit fails.
-	eng := &engine.Engine{}
-	if _, err := ledger.Add(other, overlay.ProtocolSHIP, []string{"https://tracker.example"}); err != nil {
-		t.Fatal(err)
-	}
-	if err := retryPublicationDeliveries(context.Background(), eng, ledger, f.gate); err == nil {
-		t.Fatal("the failing submit was not reported")
+	f.gate.RecordCreate(other, oneAdvert)
+	_, actions, txid := journalMintForBackoffTest(t, "")
+	for range 2 {
+		if err := actions.retryDelivery(t.Context(), &engine.Engine{}, f.gate, newFederationTestLogger()); err == nil {
+			t.Fatal("the failing local admission was not reported")
+		}
 	}
 	if f.gate.st.Streak != 0 {
 		t.Fatalf("a submit of another transaction counted: streak=%d", f.gate.st.Streak)
 	}
-	if _, err := ledger.Add(mined, overlay.ProtocolSHIP, []string{"https://tracker.example"}); err != nil {
-		t.Fatal(err)
+	entry := automaticTestEntries(t, actions)[0]
+	f.gate.RecordCreate(overlay.TaggedBEEF{Beef: entry.Original.Signed}, oneAdvert)
+	for range 2 {
+		_ = actions.retryDelivery(t.Context(), &engine.Engine{}, f.gate, newFederationTestLogger())
 	}
-	_ = retryPublicationDeliveries(context.Background(), eng, ledger, f.gate)
-	_ = retryPublicationDeliveries(context.Background(), eng, ledger, f.gate)
-	if f.gate.st.Streak != 1 || len(f.gate.st.Mints) != 1 || f.gate.st.Mints[0].TxID != txid || !f.gate.st.Counted {
+	if f.gate.st.Streak != 1 || len(f.gate.st.Mints) != 2 || f.gate.st.Mints[1].TxID != txid || !f.gate.st.Counted {
 		t.Fatalf("the mint's submit error: %+v", f.gate.st)
 	}
 }
@@ -198,41 +186,50 @@ func TestLegacyPathSubmitFailureIsSeenWhenTheAdvertIsNotPresentAfterSync(t *test
 
 func TestPublishTopicsCompletedDeliveryClearsMintBackoff(t *testing.T) {
 	f := newMintFixture(t, "")
-	tagged, txid := mintBeef(t, 40)
-	f.gate.RecordCreate(tagged, oneAdvert)
+	var delivered atomic.Int32
+	handler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		delivered.Add(1)
+		w.WriteHeader(http.StatusNoContent)
+	})
+	first, second := httptest.NewTLSServer(handler), httptest.NewTLSServer(handler)
+	t.Cleanup(first.Close)
+	t.Cleanup(second.Close)
+	netguard.SetRoundTripperForTest(t, first.Client().Transport)
+	eng, actions, txid := journalMintForBackoffTest(t, first.URL, second.URL)
+	entry := automaticTestEntries(t, actions)[0]
+	f.gate.RecordCreate(overlay.TaggedBEEF{Beef: entry.Original.Signed}, oneAdvert)
 	f.gate.RecordSubmitFailure(txid)
 	if f.gate.st.Streak != 1 {
 		t.Fatalf("fixture streak = %d", f.gate.st.Streak)
 	}
 
-	tracker := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusNoContent)
-	}))
-	t.Cleanup(tracker.Close)
-	netguard.SetRoundTripperForTest(t, tracker.Client().Transport)
-	dir := t.TempDir()
-	disk := struct {
-		Version int                 `json:"version"`
-		Entries []publication.Entry `json:"entries"`
-	}{Version: 1, Entries: []publication.Entry{{
-		TxID: txid, Protocol: string(overlay.ProtocolSHIP), Beef: tagged.Beef,
-		RemainingTrackers: []string{tracker.URL}, FirstSeen: f.clock, LocalSubmitted: true,
-	}}}
-	body, err := json.Marshal(disk)
+	if err := actions.retryDelivery(t.Context(), eng, f.gate, newFederationTestLogger()); err != nil {
+		t.Fatal(err)
+	}
+	if delivered.Load() != 2 || f.gate.st.Streak != 0 || !f.gate.st.NextAllowed.IsZero() {
+		t.Fatalf("completed %d deliveries with backoff %+v", delivered.Load(), f.gate.st)
+	}
+}
+
+func journalMintForBackoffTest(t *testing.T, trackers ...string) (*engine.Engine, *automaticAdverts, string) {
+	t.Helper()
+	admin := newAdvertAdminFixture(t)
+	funding := openFundedAdvertWallet(t, 50_000, nil, true)
+	p, verify, _ := newAdvertPosterFixture(t, admin.ops.DataDir, funding)
+	actions := openAutomaticAdverts(admin.ops.DataDir, p, funding.wallet, funding.key, verify)
+	admin.adv.Automatic = actions
+	for _, tracker := range trackers {
+		if tracker != "" {
+			actions.trackers.ship = append(actions.trackers.ship, tracker)
+		}
+	}
+	tagged, err := admin.adv.CreateAdvertisements(oneAdvert)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, publication.FileName), body, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	ledger, err := publication.Open(dir, nil, func() time.Time { return f.clock })
+	tx, err := transaction.NewTransactionFromBEEF(tagged.Beef)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := retryPublicationDeliveries(context.Background(), nil, ledger, f.gate); err != nil {
-		t.Fatal(err)
-	}
-	if f.gate.st.Streak != 0 || !f.gate.st.NextAllowed.IsZero() {
-		t.Fatalf("completed delivery did not clear backoff: %+v", f.gate.st)
-	}
+	return admin.eng, actions, tx.TxID().String()
 }

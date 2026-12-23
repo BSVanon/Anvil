@@ -5,6 +5,8 @@ import "net/http"
 type routeRegistrar func(string, http.Handler)
 
 func (s *Server) registerAdminRoutes(register routeRegistrar) {
+	register("GET /admin/adverts", http.HandlerFunc(s.handleAdminAdverts))
+	register("POST /admin/adverts/revoke", http.HandlerFunc(s.handleAdminAdvertRevoke))
 	register("GET /admin/node", http.HandlerFunc(s.handleAdminNode))
 	register("GET /admin/settings", http.HandlerFunc(s.handleAdminSettings))
 	register("PATCH /admin/settings", http.HandlerFunc(s.handleAdminSettingsPatch))

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -46,16 +47,26 @@ func writeNodePostDoctorJournal(t *testing.T, dir string) (id, coin, topic strin
 		TxID: id, Signed: beef, Reference: "ref", Funding: []string{coin},
 		Change: []nodepost.Change{{Index: 0, Prefix: "cHJlZml4", Suffix: "c3VmZml4"}},
 	}
-	data, err := json.Marshal(map[string]any{"version": 1, "entries": []map[string]any{{
-		"key": topic, "started": 10, "original": candidate,
-	}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "nodepost.json"), data, 0600); err != nil {
-		t.Fatal(err)
+	p := nodepost.Open(dir, 0, nodepost.Dependencies{
+		Headers: nodePostDoctorHeaders{}, Wallet: nodePostDoctorWallet{change: candidate.Change},
+	})
+	if got, err := p.Submit(t.Context(), topic, beef, candidate.Reference, candidate.Funding); err != nil || got != id {
+		t.Fatalf("write posting journal: %q %v", got, err)
 	}
 	return id, coin, topic
+}
+
+type nodePostDoctorHeaders struct{ nodepost.PostingHeaders }
+
+func (nodePostDoctorHeaders) CurrentHeight(context.Context) (uint32, error) { return 10, nil }
+
+type nodePostDoctorWallet struct {
+	nodepost.Wallet
+	change []nodepost.Change
+}
+
+func (w nodePostDoctorWallet) SnapshotChange(context.Context, nodepost.Candidate) ([]nodepost.Change, error) {
+	return w.change, nil
 }
 
 func writeNodePostDoctorTip(t *testing.T, dir string, tip uint32) {

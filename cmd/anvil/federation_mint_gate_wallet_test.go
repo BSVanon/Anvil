@@ -25,6 +25,8 @@ import (
 	"github.com/bsv-blockchain/go-sdk/transaction"
 	"github.com/bsv-blockchain/go-sdk/transaction/template/p2pkh"
 	sdk "github.com/bsv-blockchain/go-sdk/wallet"
+	p2pchainhash "github.com/libsv/go-p2p/chaincfg/chainhash"
+	"github.com/libsv/go-p2p/wire"
 )
 
 type emptyMintSpendChecker struct{}
@@ -38,7 +40,24 @@ func (emptyMintSpendChecker) CheckDetailed(context.Context, string) (spendwatch.
 // output, internalized through the wallet's public interface.
 func fundedNodeWallet(t *testing.T, sats uint64) *anvilwallet.NodeWallet {
 	t.Helper()
-	ctx := context.Background()
+	return fundedNodeWalletWithARC(t, sats, nil)
+}
+
+func fundedNodeWalletWithARC(t *testing.T, sats uint64, arc *txrelay.ARCClient) *anvilwallet.NodeWallet {
+	return openFundedAdvertWallet(t, sats, arc, false).wallet
+}
+
+type fundedAdvertWallet struct {
+	wallet  *anvilwallet.NodeWallet
+	key     *ec.PrivateKey
+	dir     string
+	headers *headers.Store
+	proofs  *spv.ProofStore
+	coin    string
+}
+
+func openFundedAdvertWallet(t *testing.T, sats uint64, arc *txrelay.ARCClient, mined bool) fundedAdvertWallet {
+	t.Helper()
 	root := t.TempDir()
 	hs, err := headers.NewTestStore(filepath.Join(root, "h"))
 	if err != nil {
@@ -59,14 +78,23 @@ func fundedNodeWallet(t *testing.T, sats uint64) *anvilwallet.NodeWallet {
 	if err := os.MkdirAll(walletDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	broadcaster := txrelay.NewBroadcaster(txrelay.NewMempool(), nil, slog.Default())
-	nw, err := anvilwallet.New(priv.Wif(), walletDir, hs, ps, broadcaster, nil, slog.Default())
+	broadcaster := txrelay.NewBroadcaster(txrelay.NewMempool(), arc, slog.Default())
+	nw, err := anvilwallet.New(priv.Wif(), walletDir, hs, ps, broadcaster, arc, slog.Default())
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(nw.Close)
 
-	w := nw.Wallet()
+	f := fundedAdvertWallet{wallet: nw, key: priv, dir: walletDir, headers: hs, proofs: ps}
+	f.coin = f.addFunding(t, sats, mined)
+	return f
+}
+
+func (f fundedAdvertWallet) addFunding(t *testing.T, sats uint64, mined bool) string {
+	t.Helper()
+	ctx := t.Context()
+	ps := f.proofs
+	w := f.wallet.Wallet()
 	identity, err := w.GetPublicKey(ctx, sdk.GetPublicKeyArgs{IdentityKey: true}, "")
 	if err != nil {
 		t.Fatal(err)
@@ -90,6 +118,9 @@ func fundedNodeWallet(t *testing.T, sats uint64) *anvilwallet.NodeWallet {
 		t.Fatal(err)
 	}
 	payment := overlaytest.SpendingTx(t, &transaction.TransactionOutput{Satoshis: sats, LockingScript: lock})
+	if mined {
+		f.mine(t, payment)
+	}
 	beef, err := transaction.NewBeefFromTransaction(payment)
 	if err != nil {
 		t.Fatal(err)
@@ -97,6 +128,11 @@ func fundedNodeWallet(t *testing.T, sats uint64) *anvilwallet.NodeWallet {
 	atomic, err := beef.AtomicBytes(payment.TxID())
 	if err != nil {
 		t.Fatal(err)
+	}
+	if mined {
+		if _, err := ps.StoreBEEF(atomic); err != nil {
+			t.Fatal(err)
+		}
 	}
 	result, err := w.InternalizeAction(ctx, sdk.InternalizeActionArgs{
 		Tx: atomic,
@@ -107,7 +143,23 @@ func fundedNodeWallet(t *testing.T, sats uint64) *anvilwallet.NodeWallet {
 	if err != nil || result == nil || !result.Accepted {
 		t.Fatalf("fund the node wallet: %v %+v", err, result)
 	}
-	return nw
+	return (transaction.Outpoint{Txid: *payment.TxID(), Index: 0}).String()
+}
+
+func (f fundedAdvertWallet) mine(t *testing.T, tx *transaction.Transaction) {
+	t.Helper()
+	prev, err := f.headers.HashAtHeight(f.headers.Tip())
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := p2pchainhash.Hash(*tx.TxID())
+	if err := f.headers.AddHeaders(f.headers.Tip()+1, []*wire.BlockHeader{wire.NewBlockHeader(1, prev, &root, 0x1d00ffff, 0)}); err != nil {
+		t.Fatal(err)
+	}
+	tx.MerklePath, err = transaction.NewMerklePathFromCoinbaseTxid(tx.TxID(), f.headers.Tip())
+	if err != nil {
+		t.Fatal(err)
+	}
 }
 
 // TestMintGateOnARealWalletMintsOnceThenWaits is T-4.3's gate half (plan

@@ -78,6 +78,7 @@ func (w seedWallet) CreateAction(_ context.Context, args wallet.CreateActionArgs
 type advertSeed struct {
 	t          *testing.T
 	store      *anvilstorage.Storage
+	dbPath     string
 	ship       *federation.SHIPStorage
 	slap       *federation.SLAPStorage
 	shipLookup engine.LookupService
@@ -86,7 +87,8 @@ type advertSeed struct {
 
 func newAdvertSeed(t *testing.T) *advertSeed {
 	t.Helper()
-	db, err := leveldb.OpenFile(filepath.Join(t.TempDir(), "overlay"), nil)
+	dbPath := filepath.Join(t.TempDir(), "overlay")
+	db, err := leveldb.OpenFile(dbPath, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +97,7 @@ func newAdvertSeed(t *testing.T) *advertSeed {
 	if err := store.InitializeProvenance(context.Background(), true); err != nil {
 		t.Fatal(err)
 	}
-	s := &advertSeed{t: t, store: store, ship: federation.NewSHIPStorage(db), slap: federation.NewSLAPStorage(db)}
+	s := &advertSeed{t: t, store: store, dbPath: dbPath, ship: federation.NewSHIPStorage(db), slap: federation.NewSLAPStorage(db)}
 	s.shipLookup, s.slapLookup = ship.NewLookupService(s.ship), slap.NewLookupService(s.slap)
 	return s
 }

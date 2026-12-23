@@ -19,6 +19,8 @@ func TestAdminPreflightAllowsEveryAdminMethod(t *testing.T) {
 	txPath := "/admin/tx/" + strings.Repeat("0", 64)
 	cases := []struct{ method, path string }{
 		{http.MethodGet, "/admin/node"},
+		{http.MethodGet, "/admin/adverts"},
+		{http.MethodPost, "/admin/adverts/revoke"},
 		{http.MethodGet, "/admin/sidecars"},
 		{http.MethodPost, "/admin/sidecars"},
 		{http.MethodPut, "/admin/sidecars/worker"},
@@ -41,6 +43,18 @@ func TestAdminPreflightAllowsEveryAdminMethod(t *testing.T) {
 	for name, srv := range servers {
 		for _, tc := range cases {
 			t.Run(name+" "+tc.method+" "+tc.path, func(t *testing.T) {
+				if strings.HasPrefix(tc.path, "/admin/adverts") {
+					actual := httptest.NewRequest(tc.method, tc.path, nil)
+					want := tc.method + " " + tc.path
+					if _, pattern := srv.adminMux.Handler(actual); pattern != want {
+						t.Fatalf("admin route pattern = %q, want %q", pattern, want)
+					}
+					if name == "brc31" {
+						if _, pattern := srv.brc31Mux.Handler(actual); pattern != want {
+							t.Fatalf("signed admin route pattern = %q, want %q", pattern, want)
+						}
+					}
+				}
 				request := httptest.NewRequest(http.MethodOptions, tc.path, nil)
 				request.Header.Set("Origin", "https://client.invalid")
 				request.Header.Set("Access-Control-Request-Method", tc.method)

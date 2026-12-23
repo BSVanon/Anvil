@@ -1,14 +1,19 @@
 package main
 
-import "time"
+import (
+	"time"
 
-// recordDoctorDecisionLocked tracks the first refusal for wallet repair in memory.
-func (g *advertMintGate) recordDoctorDecisionLocked(reason string) {
-	if reason != mintReasonRepair {
-		g.repairPausedAt = nil
-	} else if g.repairPausedAt == nil {
-		now := g.now()
-		g.repairPausedAt = &now
+	"github.com/BSVanon/Anvil/internal/doctor"
+	"github.com/BSVanon/Anvil/internal/nodepost"
+	"slices"
+)
+
+func (g *advertMintGate) noteFunding(unavailable bool, unconfirmed ...bool) {
+	if g != nil {
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		g.fundingUnavailable = unavailable
+		g.fundingUnconfirmed = len(unconfirmed) > 0 && unconfirmed[0]
 	}
 }
 
@@ -21,11 +26,15 @@ func (g *advertMintGate) doctorState() (string, int, time.Time, bool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	reason := ""
-	repairPaused := false
 	switch {
-	case g.repairLocked():
-		reason = mintReasonRepair
-		repairPaused = g.repairPausedAt != nil && g.now().Sub(*g.repairPausedAt) >= 2*g.interval
+	case g.journalUnavailable:
+		reason = doctor.AdvertJournalUnavailableReason
+	case g.fundingUnavailable && g.fundingUnconfirmed:
+		reason = doctor.AdvertFundingUnconfirmedReason
+	case g.fundingUnavailable:
+		reason = doctor.AdvertFundingReason
+	case g.journalHasPendingMint():
+		reason = mintReasonPending
 	default:
 		now := g.now()
 		for _, m := range g.st.Mints {
@@ -38,5 +47,15 @@ func (g *advertMintGate) doctorState() (string, int, time.Time, bool) {
 			reason = mintReasonBackoff
 		}
 	}
-	return reason, g.st.Streak, g.st.NextAllowed, repairPaused
+	return reason, g.st.Streak, g.st.NextAllowed, g.fundingUnavailable
+}
+
+func (g *advertMintGate) journalHasPendingMint() bool {
+	if g.src.automatic == nil {
+		return false
+	}
+	entries, err := g.src.automatic.poster.Entries()
+	return err == nil && slices.ContainsFunc(entries, func(entry nodepost.Entry) bool {
+		return entry.Kind == nodepost.Mint && !entry.LocalAdmitted
+	})
 }

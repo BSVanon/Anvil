@@ -185,9 +185,8 @@ func TestSyncAdvertisements_PausedMintGateLogsOnlyGateState(t *testing.T) {
 	logger := slog.New(enginelog.Wrap(slog.NewTextHandler(&logged, nil)))
 	slog.SetDefault(logger)
 	t.Cleanup(func() { slog.SetDefault(previous) })
-	gate := newAdvertMintGate(root, mintTestInterval, &mintSources{
-		repairActive: func() bool { return true },
-	}, logger)
+	gate := newAdvertMintGate(root, mintTestInterval, nil, logger)
+	gate.RecordCreateFailure()
 	raw := federation.NewAdvertiser(nw.Wallet(), "https://my-anvil.example.org",
 		federation.NewSHIPStorage(dir.DB()), federation.NewSLAPStorage(dir.DB()), anvilstorage.New(dir.DB()))
 	eng.Advertiser = limitChosenAdvertiser(raw, nil, gate)

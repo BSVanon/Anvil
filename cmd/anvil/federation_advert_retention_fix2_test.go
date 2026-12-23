@@ -4,8 +4,11 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"github.com/BSVanon/Anvil/internal/overlay/federation"
+	"github.com/syndtr/goleveldb/leveldb"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -57,9 +60,9 @@ func TestRetentionFix2AdmittedWithdrawalContinuesDelivery(t *testing.T) {
 	f.boot(0)
 	f.trackerStatus = http.StatusOK
 	f.sync()
-	pending, err := f.openLedger().PendingCount()
-	if f.wallet.revokes != 1 || f.deliveries != 2 || pending != 0 || err != nil {
-		t.Fatalf("after retry: %d builds, %d delivery attempts, %d pending (%v)", f.wallet.revokes, f.deliveries, pending, err)
+	pending := len(automaticTestEntries(t, automaticAdvertActions(f.adv)))
+	if f.wallet.revokes != 1 || f.deliveries != 2 || pending != 0 {
+		t.Fatalf("after retry: %d builds, %d delivery attempts, %d pending", f.wallet.revokes, f.deliveries, pending)
 	}
 }
 
@@ -103,21 +106,20 @@ func TestRetentionFix2PrunesAppliedIntents(t *testing.T) {
 	}
 }
 
-func TestRetentionFix2RekeyDropsQueuedWithdrawal(t *testing.T) {
+func TestRetentionFix2RekeyPreservesUnselectedPreviousIdentity(t *testing.T) {
 	f := newRetentionFixture(t, true)
 	f.boot(0)
 	f.mint()
 	previous := f.adv
-	f.queueSHIPWithdrawal()
 	f.removeFile(f.file)
 	f.removeFile(f.recordPath())
 	f.rekey()
 	f.boot(0)
 	previous.SHIPStore, previous.SLAPStore, previous.AnvilStorage = f.ship, f.slap, f.store
 	f.sync()
-	pending, err := f.openLedger().PendingCount()
-	if f.deliveries != 0 || pending != 0 || err != nil {
-		t.Fatalf("after re-key: %d deliveries, %d pending (%v)", f.deliveries, pending, err)
+	pending := len(automaticTestEntries(t, automaticAdvertActions(f.adv)))
+	if f.deliveries != 0 || pending != 0 || f.wallet.revokes != 0 {
+		t.Fatalf("re-key initiated an advert transaction: %d builds, %d deliveries, %d pending", f.wallet.revokes, f.deliveries, pending)
 	}
 	f.assertPair(previous, true)
 }
@@ -189,8 +191,16 @@ func TestRetentionFix2BootRecoveryBoundsDistinctNames(t *testing.T) {
 	for i := range 4000 {
 		insert(duplicateCount+i, "tm_"+strings.Repeat("a", 40)+advertRecoverySuffix(i))
 	}
+	slapDB, err := leveldb.OpenFile(filepath.Join(t.TempDir(), "slap"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.SLAPStorage = federation.NewSLAPStorage(slapDB)
+	if err := slapDB.Close(); err != nil {
+		t.Fatal(err)
+	}
 	names, err = recoverAdvertNames(cfg, f.eng, identity)
-	if len(names) != 0 || err == nil {
+	if len(names) != 0 || err == nil || err.Error() != operations.AdvertRetentionUnavailable {
 		t.Fatalf("oversized recovery returned %d names, error %v", len(names), err)
 	}
 }
@@ -214,4 +224,64 @@ func retentionFix2Record(t *testing.T, names []operations.AdvertNames) []byte {
 		t.Fatal(err)
 	}
 	return record
+}
+
+func TestRetentionFirstUpgradeBindsRefusedPair(t *testing.T) {
+	for _, path := range []string{"legacy", "chosen"} {
+		t.Run(path, func(t *testing.T) {
+			f := newRetentionFixture(t, path == "chosen")
+			f.boot(0)
+			f.mint()
+			for _, file := range []string{"declared-adverts.json", "declared-advert-removals.json"} {
+				if err := os.Remove(filepath.Join(f.root, file)); err != nil && !os.IsNotExist(err) {
+					t.Fatal(err)
+				}
+			}
+			f.write(f.file, []byte(strings.Replace(acceptanceDeclaration("51"), "{", `{"future_field":true,`, 1)))
+			f.boot(0)
+			if len(f.state.Refused) != 1 {
+				t.Fatal("boot did not refuse the declaration")
+			}
+			f.sync()
+			f.assertPair(f.adv, true)
+			f.admin(http.MethodDelete, "/admin/topics/tm_neutral")
+			f.sync()
+			f.assertPair(f.adv, false)
+		})
+	}
+}
+
+func TestRetentionFirstUpgradeHoldsUnreadablePair(t *testing.T) {
+	for _, path := range []string{"legacy", "chosen"} {
+		t.Run(path, func(t *testing.T) {
+			f := newRetentionFixture(t, path == "chosen")
+			f.boot(0)
+			f.mint()
+			for _, file := range []string{"declared-adverts.json", "declared-advert-removals.json"} {
+				f.removeFile(filepath.Join(f.root, file))
+			}
+			f.write(f.file, []byte("{"))
+			f.boot(0)
+			f.sync()
+			req := httptest.NewRequest(http.MethodDelete, "/admin/topics/tm_neutral", nil)
+			req.Header.Set("X-Anvil-Auth", "retention-token")
+			res := httptest.NewRecorder()
+			f.doctorServer().ServeHTTP(res, req)
+			if res.Code != http.StatusBadRequest || !strings.Contains(res.Body.String(), "repair the declaration") {
+				t.Errorf("ambiguous removal = %d %s", res.Code, res.Body)
+			}
+			f.sync()
+			f.assertPair(f.adv, true)
+			if _, err := os.Stat(f.file); err != nil {
+				t.Errorf("declaration was removed: %v", err)
+			}
+			f.boot(0)
+			f.sync()
+			f.assertPair(f.adv, true)
+			warning := f.admin(http.MethodGet, "/admin/doctor").Body.String()
+			if !strings.Contains(warning, "repair advertisement retention") {
+				t.Errorf("doctor did not advise repair: %s", warning)
+			}
+		})
+	}
 }

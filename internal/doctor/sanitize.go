@@ -131,8 +131,23 @@ func sanitizeResult(input Result, secretVariants []secretVariant) (Result, bool)
 	if def.ID == CertGatePaymentsID {
 		summary = CertGatePaymentsSummary
 	}
-	if def.ID == "federation.advert_url" && input.Status == StatusWarn && input.Summary == AdvertRepairPauseSummary {
-		summary = AdvertRepairPauseSummary
+	if def.ID == DeclaredAdvertRetentionID && input.Status == StatusWarn {
+		switch fields["refusal_code"] {
+		case "advert_retention_uninitialized":
+			summary = "repair refused declarations before withdrawing their advertisements"
+		case "advert_retention_unavailable":
+			summary = "repair advertisement retention before withdrawing advertisements"
+		}
+	}
+	if def.ID == "federation.advert_url" && input.Status == StatusWarn {
+		switch fields["paused_reason"] {
+		case AdvertJournalUnavailableReason:
+			summary = AdvertJournalUnavailableSummary
+		case AdvertFundingReason:
+			summary = AdvertFundingSummary
+		case AdvertFundingUnconfirmedReason:
+			summary = AdvertFundingUnconfirmedSummary
+		}
 	}
 	// An empty gateway allowlist passes this check only with explicit closure.
 	if def.ID == "gateway.allowed_peers" && input.Status == StatusOK && fields["count"] == 0 {

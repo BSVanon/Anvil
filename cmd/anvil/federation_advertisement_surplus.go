@@ -25,6 +25,11 @@ func revokeSurplusAdvertisements(ctx context.Context, eng *engine.Engine, logger
 	if !ok {
 		return nil
 	}
+	actions := automaticAdvertActions(eng.Advertiser)
+	covered, err := coveredAdverts(actions)
+	if err != nil {
+		return err
+	}
 	managers, services := eng.ListTopicManagers(), eng.ListLookupServiceProviders()
 	var surplus []*advertiser.Advertisement
 	for _, protocol := range []overlay.Protocol{overlay.ProtocolSHIP, overlay.ProtocolSLAP} {
@@ -36,7 +41,11 @@ func revokeSurplusAdvertisements(ctx context.Context, eng *engine.Engine, logger
 		if err != nil {
 			return fmt.Errorf("find surplus %s advertisements: %w", protocol, err)
 		}
-		surplus = append(surplus, found...)
+		for _, ad := range found {
+			if !covered[ad.TopicOrService] {
+				surplus = append(surplus, ad)
+			}
+		}
 		// The engine still hosts declarations loaded at boot. Include
 		// explicit removals of those adverts until the next restart.
 		if retention := advertRetentionFor(eng.Advertiser); retention != nil {
@@ -49,7 +58,7 @@ func revokeSurplusAdvertisements(ctx context.Context, eng *engine.Engine, logger
 				return err
 			}
 			for _, ad := range current {
-				if hosted(ad.TopicOrService) && s.removed(protocol, ad.TopicOrService) {
+				if !covered[ad.TopicOrService] && hosted(ad.TopicOrService) && s.removed(protocol, ad.TopicOrService) {
 					surplus = append(surplus, ad)
 				}
 			}
@@ -67,6 +76,9 @@ func revokeSurplusAdvertisements(ctx context.Context, eng *engine.Engine, logger
 	}
 	if logger != nil {
 		logger.Info("revoking surplus duplicate advertisements", "count", len(surplus))
+	}
+	if actions != nil {
+		return actions.retryDelivery(ctx, eng, advertGateFor(eng.Advertiser), logger)
 	}
 	if _, err := v3engine.Submit(ctx, eng, tagged, engine.SubmitModeCurrent, nil); err != nil {
 		return fmt.Errorf("submit surplus advertisement revocation: %w", err)

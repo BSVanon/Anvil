@@ -291,6 +291,27 @@ confuse the mesh. Headers and indexes rebuild in the fresh data directory. After
 the import and identity check succeed, delete transfer copies of the bundle and
 passphrase.
 
+## Clean up or retire SHIP and SLAP advertisements
+
+After changing `node.public_url`, wait for the node to publish at the new URL.
+Run `anvil advert list` to see the records for both URLs. Preview the cleanup
+with `anvil advert revoke --stale --dry-run`, then run
+`anvil advert revoke --stale`. This spends old-domain records and surplus
+duplicates. To spend a particular current record, use `--outpoint TXID.VOUT`.
+
+To retire the identity completely, take these steps.
+
+1. On the retiring node, run `sudo anvil identity export --out retired.id`.
+   Keep the encrypted export and its passphrase available for the next steps.
+2. Stop the retiring node so it stops publishing.
+3. On another node you run, make sure its local SHIP and SLAP stores have
+   synced the retired records and its wallet can fund the fee. Run
+   `anvil advert revoke --identity-bundle retired.id --all --dry-run` there.
+   The CLI prompts for the passphrase and sends it over loopback.
+4. Review the selection, then run
+   `anvil advert revoke --identity-bundle retired.id --all`. Use repeatable
+   `--outpoint TXID.VOUT` flags in place of `--all` for selected records.
+
 ## TLS and ACME
 
 Gateway mode starts HTTPS on `[gateway] https_listen` (default `:443`) and an

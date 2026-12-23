@@ -11,12 +11,12 @@ import (
 
 // AdvertDoctorState is the operator-visible SHIP/SLAP mint-gate snapshot.
 type AdvertDoctorState struct {
-	Advertising   bool
-	PublicURL     string
-	PausedReason  string
-	FailureStreak int
-	NextAllowed   time.Time
-	RepairPaused  bool
+	Advertising        bool
+	PublicURL          string
+	PausedReason       string
+	FailureStreak      int
+	NextAllowed        time.Time
+	FundingUnavailable bool
 }
 
 func (s *Server) adminDoctorAdvertResults() []doctor.Result {
@@ -24,16 +24,25 @@ func (s *Server) adminDoctorAdvertResults() []doctor.Result {
 		return nil
 	}
 	state := s.admin.cfg.FederationAdvert()
+	if !state.Advertising {
+		return []doctor.Result{{ID: "federation.advert_url", Status: doctor.StatusSkipped, Code: doctor.CodeNotApplicable}}
+	}
 	status := doctor.StatusOK
 	summary := "SHIP/SLAP advertisement URL and mint gate are healthy"
 	advertisable := utils.IsAdvertisableURI(state.PublicURL)
 	switch {
-	case state.Advertising && !advertisable:
+	case state.PausedReason == doctor.AdvertJournalUnavailableReason:
+		status = doctor.StatusWarn
+		summary = doctor.AdvertJournalUnavailableSummary
+	case !advertisable:
 		status = doctor.StatusWarn
 		summary = federation.HostingURLNotAdvertisableMessage
-	case state.RepairPaused:
+	case state.FundingUnavailable:
 		status = doctor.StatusWarn
-		summary = doctor.AdvertRepairPauseSummary
+		summary = doctor.AdvertFundingSummary
+		if state.PausedReason == doctor.AdvertFundingUnconfirmedReason {
+			summary = doctor.AdvertFundingUnconfirmedSummary
+		}
 	case state.FailureStreak >= 3:
 		status = doctor.StatusWarn
 		summary = "SHIP/SLAP advertisement mint failures are backing off"

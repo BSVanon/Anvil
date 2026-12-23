@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"path/filepath"
 
 	"github.com/BSVanon/Anvil/internal/api"
@@ -26,7 +27,12 @@ func (rt *nodeRuntime) adminConfig() api.AdminConfig {
 	bootSettings := settings.CaptureRestartValues(rt.cfg)
 	doctorInputs := baseDoctorInputs(rt.cfg)
 	doctorInputs.PaymentsConfigured = false // The API resolves live payment applicability.
+	var unconfirmed func(context.Context, map[string]uint64) (uint64, error)
+	if rt.nodeWallet != nil {
+		unconfirmed = rt.nodeWallet.UnconfirmedBalance
+	}
 	return api.AdminConfig{
+		WalletUnconfirmed: unconfirmed,
 		RestartNeededKeys: func() []string {
 			// Use the same defaults and overlay as startup. Keep node status
 			// available if the saved configuration cannot be loaded.
@@ -97,9 +103,10 @@ func (rt *nodeRuntime) adminConfig() api.AdminConfig {
 			}
 			return rt.goodNeighbour.Snapshot()
 		},
+		Advertisements: rt.advertOps,
 		FederationAdvert: func() api.AdvertDoctorState {
-			state := api.AdvertDoctorState{Advertising: rt.advertMintGate != nil, PublicURL: rt.cfg.Node.PublicURL}
-			state.PausedReason, state.FailureStreak, state.NextAllowed, state.RepairPaused = rt.advertMintGate.doctorState()
+			state := api.AdvertDoctorState{Advertising: federationPublicationEnabled(rt.cfg, rt.v3Eng != nil, len(sanitizeNamedPeers(rt.cfg.Overlay.NamedPeers)) > 0), PublicURL: rt.cfg.Node.PublicURL}
+			state.PausedReason, state.FailureStreak, state.NextAllowed, state.FundingUnavailable = rt.advertMintGate.doctorState()
 			return state
 		},
 	}

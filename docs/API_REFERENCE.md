@@ -1751,9 +1751,9 @@ identity listed in `api.operator_keys`.
 
 | Routes | Methods |
 |---|---|
-| `/admin/node`, `/admin/settings`, `/admin/topics`, `/admin/sites`, `/admin/sites/{entry}/scope`, `/admin/sites/{entry}/dns`, `/admin/peers`, `/admin/upgrade`, `/admin/doctor`, `/admin/boxes`, `/admin/ohttp`, `/admin/channels`, `/admin/channels/{id}`, `/admin/brc105/recovery` | GET |
+| `/admin/node`, `/admin/settings`, `/admin/adverts`, `/admin/topics`, `/admin/sites`, `/admin/sites/{entry}/scope`, `/admin/sites/{entry}/dns`, `/admin/peers`, `/admin/upgrade`, `/admin/doctor`, `/admin/boxes`, `/admin/ohttp`, `/admin/channels`, `/admin/channels/{id}`, `/admin/brc105/recovery` | GET |
 | `/admin/settings` | PATCH |
-| `/admin/restart`, `/admin/sites`, `/admin/peers`, `/admin/tx`, `/admin/boxes/suspend`, `/admin/boxes/resume`, `/admin/wallet/withdraw`, `/admin/wallet/deposit`, `/admin/ohttp/rotate`, `/admin/channels/{id}/close`, `/admin/channels/{id}/return` | POST |
+| `/admin/restart`, `/admin/adverts/revoke`, `/admin/sites`, `/admin/peers`, `/admin/tx`, `/admin/boxes/suspend`, `/admin/boxes/resume`, `/admin/wallet/withdraw`, `/admin/ohttp/rotate`, `/admin/channels/{id}/close`, `/admin/channels/{id}/return`, `/admin/wallet/deposit` | POST |
 | `/admin/topics/{manager}`, `/admin/sites/{entry}`, `/admin/sites/{entry}/pin`, `/admin/sites/{entry}/scope-limits`, `/admin/peers`, `/admin/peers/{identity}` | DELETE |
 | `/admin/topics/{manager}`, `/admin/sites/{entry}/pin`, `/admin/sites/{entry}/scope-limits` | PUT |
 | `/admin/tx/{txid}` | GET, PUT |
@@ -2002,7 +2002,7 @@ unchanged.
 | `disk.space` | the path is configured | `path_kind:string{data_dir,tx_folder}`, `total_bytes:integer`, `available_bytes:integer`, `used_percent:number` | warn when space cannot be inspected |
 | `dns.resolution` | a gateway DNS host is configured | `host:host`, `a:ip_array`, `aaaa:ip_array`, `cname:host`, `matches_api_host:boolean?`, `stale:boolean`, `omitted_count:integer` | warn on lookup failure or address mismatch |
 | `envelope.store` | the envelope store is configured | — | fail when the local envelope store does not answer |
-| `federation.advert_url` | SHIP/SLAP advertising runtime state is available | `public_url:endpoint`, `advertisable:boolean`, `paused_reason:log_template`, `failure_streak:integer`, `next_allowed:timestamp` | warn when node.public_url is not advertisable or the mint failure streak is at least three or mints have been paused by wallet repair for two advertise intervals |
+| `federation.advert_url` | the SHIP/SLAP publication loop is configured to run | `public_url:endpoint`, `advertisable:boolean`, `paused_reason:log_template`, `failure_streak:integer`, `next_allowed:timestamp` | warn when node.public_url is not advertisable, the advert journal is unavailable, an eligible funding coin awaits confirmation, verified mint funding is unavailable or the mint failure streak is at least three |
 | `gateway.acme_dir_mode` | gateway mode is enabled and the cache exists | `compliant:boolean` | fail when the cache mode is not 0700 |
 | `gateway.acme_dir_owner` | gateway mode is enabled and the daemon account is available | `matches_daemon:boolean` | fail when the cache owner differs from the daemon user |
 | `gateway.acme_replication` | gateway mode is enabled | `count:integer` | warn when no allowed peer can replicate challenges |
@@ -2066,7 +2066,7 @@ unchanged.
 | `version.latest_release` | the release observer is configured | `version:string`, `automatic:boolean`, `eligible_at:timestamp`, `advice:log_template{run: sudo anvil upgrade}` | warn on a failed release check or a newer release requiring manual action |
 | `version.running` | configuration is loaded | `version:string` | ok for the compiled version |
 | `wallet.nodepost` | only when the node advert journal has an alarm | `topic:string`, `txid:string`, `coin:string`, `blocks:integer`, `replacement_txid:string` | warn for a pending advert past the configured height threshold and fail for blocked journals or wallet read-back errors |
-| `wallet.balance` | a wallet is configured | `satoshis:integer` | warn at zero balance when storage is enabled or holds unexpired files, or when the SHIP/SLAP publication loop is configured to run |
+| `wallet.balance` | a wallet is configured | `satoshis:integer`, `unconfirmed_satoshis:integer` | warn at zero balance when storage is enabled or holds unexpired files, or when the SHIP/SLAP publication loop is configured to run |
 | `wallet.funding` | a wallet is configured | `count:integer`, `satoshis:integer` | warn when spendable default-basket outputs are not indexed as fundable |
 | `wallet.outputs` | a wallet is configured | `count:integer` | ok when the output count is readable |
 | `wallet.responding` | a wallet is configured | — | warn when wallet state is unavailable |
@@ -2086,6 +2086,131 @@ unchanged.
 | `storage` | Certificate state could not be read or written. |
 | `timeout` | Renewal exceeded its bounded deadline. |
 | `unknown` | An error outside the stable set occurred. |
+
+`federation.advert_url` uses `skipped` when federation publication is disabled.
+For a mint funding warning, `paused_reason` is `advert_funding_unconfirmed`
+when an eligible credited coin is waiting for its first block, or
+`advert_no_verified_funding` when the node needs a mined funding coin.
+In `/admin/doctor`, `wallet.balance.fields.unconfirmed_satoshis` adds the
+credited, unmined portion of `fields.satoshis` when that value is available.
+
+### SHIP and SLAP advertisements
+
+`GET /admin/adverts` returns an array of records found locally for the node's
+identity at any domain. Each row contains `protocol` (`SHIP` or `SLAP`),
+`topic_or_service`, `domain`, `outpoint` (`TXID.VOUT`), and `state`.
+
+| State | Meaning |
+|---|---|
+| `current` | Newest spendable record for its topic or service at the current `node.public_url`. |
+| `stale_domain` | Spendable record for this identity at another domain. |
+| `surplus` | Older spendable duplicate of a current record. |
+| `unspendable` | The local store cannot supply the unspent output and its BEEF. |
+
+`POST /admin/adverts/revoke` accepts one selection. Set `stale: true` to spend
+`stale_domain` and `surplus` records, or provide an `outpoints` array of
+`TXID.VOUT` strings. A current record requires its explicit outpoint. The
+node skips unspendable records and funds the transaction fee from its wallet.
+Listing and stale selection compare URLs with the same scheme, a
+case-insensitive host, the default port omitted, and the root slash
+omitted. An empty `node.public_url` makes a stale selection return 409.
+
+A direct IPv4 or IPv6 loopback caller can supply an encrypted export as
+base64 `identity_bundle` and its text `passphrase`. Either field is refused
+with 403 when `api.trust_proxy` is enabled or when the request has any of
+`X-Forwarded-For`, `X-Real-IP`, `Forwarded`, or `X-Forwarded-Host`. Ordinary
+operator selections are available remotely. In bundle mode use `all: true` or `outpoints` to select
+the retired identity's local records. The node uses the retired identity to
+sign the selected advert inputs. Revocation spends the outputs as described
+in [BRC-199 §1](https://bsv.brc.dev/overlays/0199#1-four-distinct-operations).
+SHIP and SLAP token formats follow [BRC-88](https://bsv.brc.dev/overlays/0088#ship-and-slap-token-formats).
+
+Set `dry_run: true` to receive `{selection, fee_satoshis}` without building or
+spending a transaction. The fee estimate assumes one wallet funding input
+and one change output. The only accepted `dry_run` values are the JSON
+booleans `true` and `false`. A completed revoke returns
+`{txid, revoked, fee_satoshis}` with the actual fee and included outpoints.
+
+The withdrawal journal moves through `reserved` (wallet reference kept),
+`submitted` (the shared poster has durably saved the signed transaction),
+`admitted` (local overlay admission complete), `delivered` (every target
+tracker acknowledged), and `done` (receipt saved), or ends at `lost` (a
+competing spend settled its inputs). The shared poster owns chain
+broadcasting and wallet proof merge. Startup resumes work on the saved
+transaction and a disjoint selection can proceed while another is pending.
+
+- **202** with `{"status":"pending","txid":"…"}` gives the durable txid while
+  settlement, local admission, delivery, or the receipt checkpoint is
+  outstanding. A withdrawal is admitted locally and sent to trackers only once
+  it has settled (mined, with its proof merged), so the first answer is 202.
+  It goes to the union, over its inputs, of the trackers that took each
+  input's mint; an input with no such record (published before v3.10.2)
+  adds the current tracker set. Every holder of any input sees the spend, and
+  a tracker that never held an input admits nothing for it.
+- **200** with `{txid, revoked, fee_satoshis}` confirms settlement, local
+  admission and delivery.
+- **503** with “pending, repeat the same request” also answers a selection
+  that includes an output of a node mint that has not settled yet. Nothing is
+  reserved; repeat once the mint has settled. A selection that spans more than
+  one journaled mint, or a journaled mint and an already finished one, gets the
+  same answer until every journaled mint has finished delivery (at most the
+  seven-day tracker limit). To proceed at once, split the selection: one
+  request per mint.
+- **409** with `ERR_ADVERT_WITHDRAWAL_LOST` answers a repeat of a withdrawal
+  that lost to a competing spend (for example of its fee input). It changed no
+  store, the advert stays listed, and the node does not retry it; doctor reports
+  `wallet.nodepost` reason `advert_withdrawal_lost` naming the output.
+- **503** with `ERR_ADVERT_UNAVAILABLE` means a withdrawal request with no
+  shared journal was refused before any wallet action.
+- **503** with `ERR_ADVERT_UNAVAILABLE` and “pending, repeat the same request”
+  means the node could not confirm durability or proceed with recovery.
+  It supplies no txid. Repeat the same selection.
+- **422** with `ERR_ADVERT_REVOKE_FAILED` requires certainty that the posting
+  journal saved no signed withdrawal and that the wallet confirmed any
+  required abort. While abort confirmation is pending, the node keeps the wallet
+  reference and returns 503.
+- **422** with `ERR_ADVERT_REVOKE_TOO_LARGE` means the signed withdrawal of a
+  fresh request does not fit the journal's 8 MiB withdrawal limit. Nothing was
+  saved or posted, the wallet confirmed the abort and the reservation is
+  released. Repeating the same selection gets the same answer; select fewer
+  outpoints, or use fewer or shorter tracker URLs. When recovery (a repeated
+  request, startup, or a restored journal) meets the same refusal, the action
+  may already have been posted, so the node never aborts it: it keeps the
+  reservation, answers 503 pending, and doctor reports `wallet.nodepost`
+  reason `advert_recovery_too_large`. Let other operator withdrawals finish,
+  then repeat. A recovered withdrawal that does not fit the shared 16 MiB
+  journal limit is kept the same way, with reason `advert_journal_full`.
+
+When withdrawals exist, `GET /admin/adverts` returns an object with `adverts`
+and `withdrawals`. Each withdrawal reports its posting key, txid, journal state
+and the shared poster's chain state. `pending` means the poster still tracks
+the transaction. `wallet_readback_failed` means it reports a wallet alarm.
+`untracked` means the poster has no current entry for that key.
+
+An unreadable, corrupt, or oversized withdrawal journal returns HTTP 503
+with `{"adverts":[…],"journal":"blocked"}` on GET and HTTP 503 with
+`"journal":"blocked"` on new withdrawal requests. The node preserves the file
+and refuses receipt lookup until it is valid. Restore a valid copy containing
+the outstanding entries, then repeat the same selection. Startup can release
+wallet actions that are provably unsigned. The journal holds up to 64 entries
+and 8 MiB. New reservations can displace the oldest completed receipt at the
+entry limit.
+
+For a stuck withdrawal, check the shared posting alarm and wait for chain
+settlement. The offline replacement procedure currently applies to adverts
+with one held input. See [Pending node advertisements](operator/admin-api.md#pending-node-advertisements).
+
+| Status | Code | Condition |
+|---|---|---|
+| 400 | `ERR_ADVERT_INVALID` | Invalid selection, request, or a bundle for the current node identity. |
+| 403 | `ERR_ADVERT_BUNDLE_LOOPBACK_ONLY` | Either bundle field arrived outside a direct loopback request. |
+| 404 | `ERR_ADVERT_NOT_FOUND` | A named outpoint is absent from the selected identity's local records. |
+| 409 | `ERR_ADVERT_NOTHING_TO_REVOKE` | The selection has no spendable records, or stale selection has an empty public URL. |
+| 409 | `ERR_ADVERT_WITHDRAWAL_LOST` | A repeat of a withdrawal that lost to a competing spend; nothing is retried and doctor names the output. |
+| 422 | `ERR_ADVERT_BUNDLE_INVALID` | The bundle or passphrase failed validation. |
+| 422 | `ERR_ADVERT_REVOKE_FAILED` | No signed withdrawal was saved to the posting journal and the wallet confirmed any required abort, or the dry-run fee estimate failed. |
+| 422 | `ERR_ADVERT_REVOKE_TOO_LARGE` | A fresh request's signed withdrawal does not fit the 8 MiB withdrawal journal limit; it was aborted and its reservation released. |
+| 503 | `ERR_ADVERT_UNAVAILABLE` | The wallet, overlay, or node advert journal is unavailable. |
 
 ## Traffic counters on `/stats` (v3.9.1+)
 

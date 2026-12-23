@@ -66,6 +66,7 @@ func cmdHelp(args []string) {
 	fmt.Printf("    %ssudo systemctl stop anvil-a%s                   Stop\n", cyan, nc)
 	fmt.Printf("    %ssudo anvil doctor%s                             Diagnostics\n", cyan, nc)
 	fmt.Printf("    %sanvil sidecar --help%s                       Manage local side-cars\n", cyan, nc)
+	fmt.Printf("    %sanvil advert list%s                            List and revoke SHIP/SLAP advertisements\n", cyan, nc)
 	fmt.Printf("    %ssudo anvil identity export --out FILE%s         Encrypted identity backup\n", cyan, nc)
 	fmt.Printf("    %ssudo anvil identity import FILE%s               Replace identity + settings\n", cyan, nc)
 	fmt.Printf("    %ssudo anvil box list [-json]%s                   List capability boxes\n", cyan, nc)

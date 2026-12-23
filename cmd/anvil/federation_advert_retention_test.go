@@ -8,22 +8,22 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/BSVanon/Anvil/internal/api"
 	"github.com/BSVanon/Anvil/internal/config"
 	"github.com/BSVanon/Anvil/internal/doctor"
 	"github.com/BSVanon/Anvil/internal/headers"
 	"github.com/BSVanon/Anvil/internal/netguard"
+	"github.com/BSVanon/Anvil/internal/nodepost"
 	"github.com/BSVanon/Anvil/internal/overlay/declared"
 	declaredlookup "github.com/BSVanon/Anvil/internal/overlay/declared/lookup"
 	"github.com/BSVanon/Anvil/internal/overlay/declared/operations"
 	"github.com/BSVanon/Anvil/internal/overlay/federation"
 	"github.com/BSVanon/Anvil/internal/overlay/overlaytest"
 	"github.com/BSVanon/Anvil/internal/overlay/provenance"
-	"github.com/BSVanon/Anvil/internal/overlay/publication"
 	anvilstorage "github.com/BSVanon/Anvil/internal/overlay/storage"
 	"github.com/BSVanon/Anvil/internal/overlay/v3engine"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/advertiser"
@@ -165,13 +165,26 @@ func (f *retentionFixture) sync(queuedWithdrawal ...bool) {
 		if f.retaining == nil {
 			f.retaining = retainDeclaredAdverts(limited, f.root, plan.wants, &f.bootErr, hostedAdvertNames(f.eng))
 		}
-		ledger, err := publication.Open(f.root, nil, time.Now)
-		if err != nil {
-			f.t.Fatal(err)
+		if f.adv.Automatic == nil {
+			f.adv.Automatic = f.chosenActions()
 		}
 		trackers := publicationTrackers{ship: []string{"https://tracker.example"}, slap: []string{"https://tracker.example"}}
-		if err := syncChosenAdvertisements(f.t.Context(), f.eng, f.retaining, plan, trackers, ledger); err != nil && len(queuedWithdrawal) == 0 {
+		err := syncChosenAdvertisements(f.t.Context(), f.eng, f.retaining, plan, trackers)
+		if err != nil && len(queuedWithdrawal) == 0 {
 			f.t.Fatal(err)
+		}
+		actions := automaticAdvertActions(f.adv)
+		f.settleChosen(actions.poster.(*nodepost.Poster))
+		if err == nil {
+			// A withdrawal publishes once it has settled; a caller expecting
+			// a refusing tracker sees that refusal here.
+			retryErr := actions.retryDelivery(f.t.Context(), f.eng, nil, newFederationTestLogger())
+			if retryErr != nil && len(queuedWithdrawal) == 0 {
+				f.t.Fatal(retryErr)
+			}
+			if retryErr == nil {
+				advertRetentionFor(f.retaining).pruneRemovals(f.t.Context(), newFederationTestLogger())
+			}
 		}
 	} else {
 		if f.retaining == nil {
@@ -329,11 +342,12 @@ func TestDeclaredAdvertExplicitRemoval(t *testing.T) {
 // the SDK wallet. Signed spends go through the same overlay submit as a node.
 type retentionWallet struct {
 	wallet.Interface
-	t       *testing.T
-	revokes int
-	mints   int
-	tx      *transaction.Transaction
-	beef    *transaction.Beef
+	t        *testing.T
+	revokes  int
+	mints    int
+	tx       *transaction.Transaction
+	beef     *transaction.Beef
+	proofTxs map[string]*transaction.Transaction
 }
 
 func (w *retentionWallet) CreateAction(_ context.Context, args wallet.CreateActionArgs, _ string) (*wallet.CreateActionResult, error) {
@@ -359,13 +373,14 @@ func (w *retentionWallet) CreateAction(_ context.Context, args wallet.CreateActi
 			w.t.Fatalf("missing revoke input source %s", input.Outpoint)
 		}
 		unlock := script.Script{}
+		w.keepProofFixture(source)
 		tx.AddInputFromTx(source, input.Outpoint.Index, nil)
 		tx.Inputs[len(tx.Inputs)-1].UnlockingScript = &unlock
 	}
 	tx.AddOutput(&transaction.TransactionOutput{LockingScript: script.NewFromBytes([]byte{script.OpTRUE})})
 	w.tx, w.beef = tx, beef
 	body, err := tx.AtomicBEEF(true)
-	return &wallet.CreateActionResult{SignableTransaction: &wallet.SignableTransaction{Tx: body}}, err
+	return &wallet.CreateActionResult{SignableTransaction: &wallet.SignableTransaction{Tx: body, Reference: []byte("withdraw-" + strconv.Itoa(w.revokes))}}, err
 }
 
 func (w *retentionWallet) SignAction(_ context.Context, args wallet.SignActionArgs, _ string) (*wallet.SignActionResult, error) {

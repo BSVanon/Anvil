@@ -7,15 +7,17 @@ import (
 
 	"github.com/bsv-blockchain/go-overlay-discovery-services/pkg/types"
 	oa "github.com/bsv-blockchain/go-overlay-services/pkg/core/advertiser"
+	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
 	"github.com/bsv-blockchain/go-sdk/chainhash"
 	"github.com/bsv-blockchain/go-sdk/overlay"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 )
 
-func (a *Advertiser) hydrateAdvertisements(ctx context.Context, refs []types.UTXOReference, protocol overlay.Protocol, topic string) []*oa.Advertisement {
+func (a *Advertiser) hydrateAdvertisements(ctx context.Context, refs []types.UTXOReference, protocol overlay.Protocol, topic string, liveOnly bool) []*oa.Advertisement {
 	out := make([]*oa.Advertisement, 0, len(refs))
 	for _, ref := range refs {
-		if ad, err := a.hydrateAdvertisement(ctx, ref, protocol, topic); err == nil && ad != nil {
+		ad, err := a.hydrateAdvertisement(ctx, ref, protocol, topic, liveOnly)
+		if err == nil && ad != nil {
 			out = append(out, ad)
 		}
 	}
@@ -56,7 +58,7 @@ func (a *Advertiser) loadCanonicalRecord(ctx context.Context, ref types.UTXORefe
 	return "", "", nil
 }
 
-func (a *Advertiser) hydrateAdvertisement(ctx context.Context, ref types.UTXOReference, protocol overlay.Protocol, topic string) (*oa.Advertisement, error) {
+func (a *Advertiser) hydrateAdvertisement(ctx context.Context, ref types.UTXOReference, protocol overlay.Protocol, topic string, liveOnly bool) (*oa.Advertisement, error) {
 	if ref.OutputIndex < 0 {
 		return nil, fmt.Errorf("negative output index %d", ref.OutputIndex)
 	}
@@ -70,7 +72,14 @@ func (a *Advertiser) hydrateAdvertisement(ctx context.Context, ref types.UTXORef
 	ad := &oa.Advertisement{Protocol: protocol, IdentityKey: identityKey, Domain: a.HostingURL, TopicOrService: name, OutputIndex: uint32(ref.OutputIndex)} // #nosec G115 -- checked above.
 	if a.AnvilStorage != nil {
 		if outpoint, ok := recordOutpoint(ref.Txid, ref.OutputIndex); ok {
-			if out, err := a.AnvilStorage.FindOutput(ctx, outpoint, &topic, nil, true); err == nil && out != nil && out.Beef != nil {
+			out, err := a.AnvilStorage.FindOutput(ctx, outpoint, &topic, nil, true)
+			if liveOnly && errors.Is(err, engine.ErrNotFound) {
+				return nil, err
+			}
+			if err == nil && out != nil && out.Beef != nil {
+				if liveOnly && advertisementTxOutput(out.Beef, *outpoint) == nil {
+					return nil, engine.ErrNotFound
+				}
 				if bytes, err := out.Beef.Bytes(); err == nil {
 					ad.Beef = bytes
 				}

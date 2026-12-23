@@ -1,15 +1,15 @@
 package nodepost
 
 import (
-	"bytes"
-	"encoding/json"
 	"errors"
 	"io"
 	"os"
 	"path/filepath"
 	"regexp"
-	"strings"
+	"slices"
 
+	"github.com/BSVanon/Anvil/internal/overlay/publication"
+	"github.com/BSVanon/Anvil/internal/strictjson"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 )
 
@@ -17,23 +17,21 @@ const (
 	atomicPrefixBytes = 36
 	EntryCap          = 64
 	ByteCap           = 16 << 20
+	manualByteCap     = 8 << 20
+	manualHeadroom    = 128 * EntryCap
 
-	journalName       = "nodepost.json"
+	journalName       = publication.JournalFileName
 	maxKeyBytes       = 128
 	maxReferenceBytes = 128
 )
 
-type record struct {
-	Key            string     `json:"key"`
-	Started        uint32     `json:"started"`
-	Original       Candidate  `json:"original"`
-	Replacement    *Candidate `json:"replacement,omitempty"`
-	ReadbackFailed bool       `json:"readback_failed,omitempty"`
-}
+type record = Entry
 
 type journal struct {
-	Version int      `json:"version"`
-	Entries []record `json:"entries"`
+	Version   int             `json:"version"`
+	Entries   []record        `json:"entries"`
+	Receipts  []ManualReceipt `json:"receipts,omitempty"`
+	Published []PublishedMint `json:"published,omitempty"`
 }
 
 // HasPostingState reports pending entries or a blocked journal.
@@ -42,25 +40,44 @@ func HasPostingState(dir string) bool {
 	return err != nil || len(j.Entries) != 0
 }
 
+const maxCombinedJournalBytes = ByteCap + publication.MaxLegacyBytes + (1 << 20)
+
+// NeedsPostingDoctor reports whether the CLI needs posting diagnostics.
+// Delivery-only entries are reported through the publication warning.
+func NeedsPostingDoctor(dir string) bool {
+	j, err := readJournal(filepath.Join(dir, journalName))
+	return err != nil || slices.ContainsFunc(j.Entries, func(e record) bool {
+		// Any intent, a manual or automatic withdrawal or a mint, can be held
+		// by a size or journal-full refusal only the daemon knows; it reports
+		// the reason. An entry past StageIntent is never held this way.
+		return e.Stage == StageSigned || e.Stage == StageIntent || e.LegacyNamesUnavailable() || e.Lost() ||
+			Orphaned(j.Entries, e)
+	})
+}
+
 func readJournal(path string) (journal, error) {
-	empty := journal{Version: 1, Entries: []record{}}
-	data, err := readPrivateFile(path)
+	empty := journal{Version: journalVersion, Entries: []record{}}
+	data, err := readPrivateFileLimit(path, maxCombinedJournalBytes)
 	if errors.Is(err, os.ErrNotExist) {
 		return empty, nil
 	}
 	var j journal
-	if err != nil || decodeStrict(data, &j) != nil || !j.valid() {
+	if err != nil || decodeStrict(data, &j) != nil || !j.valid() || !j.integrityValid(data) || !j.fitsBytes(data) {
 		return journal{}, ErrDurability
 	}
 	return j, nil
 }
 
 func readPrivateFile(path string) ([]byte, error) {
+	return readPrivateFileLimit(path, ByteCap)
+}
+
+func readPrivateFileLimit(path string, limit int) ([]byte, error) {
 	info, err := os.Lstat(path)
 	if err != nil {
 		return nil, err
 	}
-	if !info.Mode().IsRegular() || info.Mode().Perm() != 0600 || info.Size() > ByteCap {
+	if !info.Mode().IsRegular() || info.Mode().Perm() != 0600 || info.Size() > int64(limit) {
 		return nil, ErrDurability
 	}
 	f, err := os.Open(path)
@@ -68,87 +85,15 @@ func readPrivateFile(path string) ([]byte, error) {
 		return nil, ErrDurability
 	}
 	defer f.Close()
-	data, err := io.ReadAll(io.LimitReader(f, ByteCap+1))
-	if err != nil || len(data) > ByteCap {
+	data, err := io.ReadAll(io.LimitReader(f, int64(limit)+1))
+	if err != nil || len(data) > limit {
 		return nil, ErrDurability
 	}
 	return data, nil
 }
 
 func decodeStrict(data []byte, dest any) error {
-	d := json.NewDecoder(bytes.NewReader(data))
-	if err := checkJSON(d, 0); err != nil {
-		return err
-	}
-	d = json.NewDecoder(bytes.NewReader(data))
-	d.DisallowUnknownFields()
-	if d.Decode(dest) != nil || d.Decode(new(any)) != io.EOF {
-		return ErrDurability
-	}
-	return nil
-}
-
-func checkJSON(d *json.Decoder, depth int) error {
-	if depth > 8 {
-		return ErrDurability
-	}
-	token, err := d.Token()
-	if err != nil {
-		return err
-	}
-	open, ok := token.(json.Delim)
-	if !ok {
-		if token == nil {
-			return ErrDurability
-		}
-		return nil
-	}
-	seen := make(map[string]bool)
-	for d.More() {
-		if open == '{' {
-			token, err = d.Token()
-			key, ok := token.(string)
-			if err != nil || !ok || key != strings.ToLower(key) || seen[key] {
-				return ErrDurability
-			}
-			seen[key] = true
-		}
-		if err := checkJSON(d, depth+1); err != nil {
-			return err
-		}
-	}
-	_, err = d.Token()
-	return err
-}
-
-func (j journal) valid() bool {
-	if j.Version != 1 || j.Entries == nil || len(j.Entries) > EntryCap {
-		return false
-	}
-	keys := make(map[string]bool)
-	coins := make(map[string]bool)
-	txids := make(map[string]bool)
-	for _, item := range j.Entries {
-		if !validKey(item.Key) || keys[item.Key] || item.Started == 0 ||
-			len(item.Original.Change) == 0 || !item.Original.valid() || txids[item.Original.TxID] {
-			return false
-		}
-		keys[item.Key], txids[item.Original.TxID] = true, true
-		for _, coin := range item.Original.Funding {
-			if coins[coin] {
-				return false
-			}
-			coins[coin] = true
-		}
-		if c := item.Replacement; c != nil {
-			if len(c.Change) == 0 || !c.valid() || txids[c.TxID] || c.Reference == item.Original.Reference ||
-				len(c.Funding) != 1 || len(item.Original.Funding) != 1 || c.Funding[0] != item.Original.Funding[0] {
-				return false
-			}
-			txids[c.TxID] = true
-		}
-	}
-	return true
+	return strictjson.Decode(data, dest, false)
 }
 
 var keyPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:@+-]*$`)
@@ -205,12 +150,56 @@ func atomicSubject(data []byte) (*transaction.Transaction, error) {
 
 // Admission reserves the exact growth of a read-back alarm for every entry.
 func journalFits(j journal) bool {
-	allAlarms := journal{Version: j.Version, Entries: append([]record{}, j.Entries...)}
+	allAlarms := journal{Version: j.Version, Entries: append([]record{}, j.Entries...), Receipts: j.Receipts, Published: j.Published}
 	for i := range allAlarms.Entries {
-		allAlarms.Entries[i].ReadbackFailed = true
+		entry := &allAlarms.Entries[i]
+		entry.ReadbackFailed = true
+		if entry.Kind == LegacyDelivery {
+			continue
+		}
+		if entry.Kind != postingOnly && entry.Stage == StageSigned {
+			// A settlement checkpoint adds an outcome and may reset delivery.
+			entry.Outcome = entry.Original.TxID
+			entry.LocalAdmitted = false
+			entry.Trackers = slices.Clone(entry.Trackers)
+			for k := range entry.Trackers {
+				entry.Trackers[k].Delivered = false
+			}
+		}
 	}
-	data, err := json.Marshal(allAlarms)
-	return err == nil && len(data) <= ByteCap
+	data, err := allAlarms.encode()
+	return err == nil && allAlarms.fitsBytes(data)
+}
+
+func (j journal) fitsBytes(encoded []byte) bool {
+	// Manual entries keep their own limit inside the shared ceiling.
+	if slices.ContainsFunc(j.Entries, func(e record) bool { return e.Kind == ManualWithdrawal }) && !j.manualFits(manualByteCap) {
+		return false
+	}
+	if len(encoded) <= ByteCap {
+		return true
+	}
+	if len(encoded) > maxCombinedJournalBytes {
+		return false
+	}
+	keep := slices.DeleteFunc(slices.Clone(j.Entries), func(e record) bool { return e.Kind == LegacyDelivery })
+	if len(keep) == len(j.Entries) {
+		return false
+	}
+	j.Entries = keep
+	managed, err := j.encode()
+	return err == nil && len(managed) <= ByteCap
+}
+
+func (j journal) manualFits(limit int) bool {
+	manual := journal{Version: j.Version}
+	for _, entry := range j.Entries {
+		if entry.Kind == ManualWithdrawal {
+			manual.Entries = append(manual.Entries, entry)
+		}
+	}
+	data, err := manual.encode()
+	return err == nil && len(data) <= limit
 }
 
 type journalSync struct {
@@ -222,8 +211,8 @@ var diskSync = journalSync{file: (*os.File).Sync}
 func saveJournal(path string, j journal) error { return diskSync.saveJournal(path, j) }
 
 func (s journalSync) saveJournal(path string, j journal) error {
-	data, err := json.Marshal(j)
-	if err != nil || len(data) > ByteCap || len(j.Entries) > EntryCap {
+	data, err := j.encode()
+	if err != nil || !j.fitsBytes(data) || len(j.Entries) > EntryCap+legacyEntryCap {
 		return ErrNotWritten
 	}
 	return s.write(path, data)

@@ -40,7 +40,7 @@ func (p *Poster) depth(ctx context.Context, evidence proof) uint32 {
 	return height - path.BlockHeight + 1
 }
 
-func (p *Poster) processRecord(ctx context.Context, height uint32, item record) (retired, failed bool) {
+func (p *Poster) processRecord(ctx context.Context, height uint32, item record) (outcome string, failed bool) {
 	candidates := []Candidate{item.Original}
 	minimum := uint32(1)
 	if item.Replacement != nil {
@@ -61,28 +61,28 @@ func (p *Poster) processRecord(ctx context.Context, height uint32, item record) 
 			continue
 		}
 		if err := p.merge(ctx, c, evidence, minimum); err != nil {
-			return false, !errors.Is(err, ErrProofMoved)
+			return "", !errors.Is(err, ErrProofMoved)
 		}
 		if len(candidates) == 2 {
 			if err := p.retireConflict(ctx, candidates[1-i], evidence); err != nil {
-				return false, !errors.Is(err, ErrProofMoved)
+				return "", !errors.Is(err, ErrProofMoved)
 			}
 		}
-		return true, false
+		return c.TxID, false
 	}
 	if seenMined || p.deps.Spends == nil {
-		return false, false
+		return "", false
 	}
 	evidence := p.competitor(ctx, candidates)
 	if evidence.tx == nil {
-		return false, false
+		return "", false
 	}
 	for _, c := range candidates {
 		if err := p.retireConflict(ctx, c, evidence); err != nil {
-			return false, !errors.Is(err, ErrProofMoved)
+			return "", !errors.Is(err, ErrProofMoved)
 		}
 	}
-	return true, false
+	return evidence.tx.TxID().String(), false
 }
 
 func (p *Poster) post(ctx context.Context, height uint32, c Candidate) {

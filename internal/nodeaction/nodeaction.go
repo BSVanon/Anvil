@@ -14,3 +14,10 @@ const Label = "anvil-node-action"
 // issuance only. It lets a reader tell the node's advertisement mints from its
 // other own actions. Revocations do not carry it.
 const AdvertLabel = "anvil-node-advert"
+
+// AutomaticAdvertLabel ties automatic mints and withdrawals to their retained
+// wallet references. Manual actions use their own label and recovery path.
+const AutomaticAdvertLabel = "anvil-node-advert-automatic"
+
+// ManualAdvertLabel identifies operator-requested SHIP/SLAP withdrawals.
+const ManualAdvertLabel = "SHIP/SLAP manual revocation"

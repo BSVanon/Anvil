@@ -171,7 +171,7 @@ func (rt *nodeRuntime) wireOverlay() {
 			// the engine admits ads locally but they never reach the
 			// chain; canonical federation peers would never see our
 			// advertisements via SLAP discovery.
-			Broadcaster: txrelay.NewSDKBroadcaster(broadcaster),
+			Broadcaster: rt.newOverlayBroadcaster(broadcaster),
 		}
 		identityKey, identityErr := ec.PrivateKeyFromWif(cfg.Identity.WIF)
 		var identityHex string
@@ -289,4 +289,9 @@ func (rt *nodeRuntime) wireOverlay() {
 	rt.shipStore = shipStore
 	rt.slapStore = slapStore
 	rt.anvilStore = anvilStore
+}
+
+func (rt *nodeRuntime) newOverlayBroadcaster(broadcaster *txrelay.Broadcaster) *txrelay.SDKBroadcaster {
+	rt.overlayBroadcast = txrelay.NewSDKBroadcaster(broadcaster)
+	return rt.overlayBroadcast
 }

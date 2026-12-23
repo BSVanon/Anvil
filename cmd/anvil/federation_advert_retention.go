@@ -86,6 +86,7 @@ func recoverAdvertNames(cfg *v3engine.Config, eng *engine.Engine, identity strin
 	if overflow {
 		return nil, errors.New(operations.AdvertRetentionUnavailable)
 	}
+	names = operations.BindRefusedAdvertNames(cfg.DeclaredDir, names)
 	slices.SortFunc(names, func(a, b operations.AdvertNames) int {
 		if a.Manager != b.Manager {
 			return strings.Compare(a.Manager, b.Manager)

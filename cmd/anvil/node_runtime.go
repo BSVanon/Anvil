@@ -69,7 +69,9 @@ type nodeRuntime struct {
 	bondCheck        *bond.Checker
 	nodeWallet       *wallet.NodeWallet
 	nodePoster       *nodepost.Poster
+	overlayBroadcast *txrelay.SDKBroadcaster
 	advertMintGate   *advertMintGate
+	advertOps        *api.AdminAdvertisements
 	startGASP        func(gaspDiscoveryPolicy)
 	startMesh        func()
 	proofFetcher     *spv.ProofFetcher

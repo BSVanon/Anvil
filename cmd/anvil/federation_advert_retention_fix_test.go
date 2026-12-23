@@ -7,10 +7,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/nodepost"
 	"github.com/BSVanon/Anvil/internal/overlay/declared/operations"
-	"github.com/BSVanon/Anvil/internal/overlay/publication"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/advertiser"
 	"github.com/bsv-blockchain/go-sdk/overlay"
+	"github.com/bsv-blockchain/go-sdk/transaction"
 )
 
 func TestRetentionHealthyDeselection(t *testing.T) {
@@ -75,47 +76,33 @@ func TestRetentionRemovalOverridesPause(t *testing.T) {
 	}
 }
 
-func TestRetentionDropsReplayAfterRepair(t *testing.T) {
-	for _, repair := range []bool{false, true} {
-		name := "retained"
-		if repair {
-			name = "repaired"
-		}
-		t.Run(name, func(t *testing.T) {
-			f := newRetentionFixture(t, true)
-			f.boot(0)
-			f.mint()
-			f.queueSHIPWithdrawal()
-			saved, err := os.ReadFile(f.recordPath())
-			if err != nil {
-				t.Fatal(err)
-			}
-			if repair {
-				f.write(f.recordPath(), []byte("{"))
-			}
-			f.write(f.file, []byte("{"))
-			f.boot(0)
-			f.sync(true)
-			if repair {
-				if pending, err := f.openLedger().PendingCount(); pending != 1 || err != nil || f.deliveries != 0 {
-					t.Fatalf("damaged record did not pause ledger entry: pending=%d deliveries=%d err=%v", pending, f.deliveries, err)
-				}
-				f.write(f.recordPath(), saved)
-				f.write(f.file, []byte(acceptanceDeclaration("51")))
-				f.boot(0)
-				f.sync(true)
-			}
-			f.assertPair(f.adv, true)
-			pending, err := f.openLedger().PendingCount()
-			if pending != 0 || err != nil || f.wallet.revokes != 1 || f.wallet.mints != 1 || f.deliveries != 0 {
-				t.Fatalf("pending=%d err=%v withdrawal builds=%d mint builds=%d deliveries=%d",
-					pending, err, f.wallet.revokes-1, f.wallet.mints-1, f.deliveries)
-			}
-		})
+func TestRetentionCompletesImportedWithdrawalAfterRepair(t *testing.T) {
+	f := newRetentionFixture(t, true)
+	f.boot(0)
+	f.mint()
+	f.queueSHIPWithdrawal()
+	f.write(f.file, []byte("{"))
+	f.trackerStatus = http.StatusServiceUnavailable
+	f.boot(0)
+	f.sync(true)
+	f.assertAdvert(overlay.ProtocolSHIP, "tm_neutral", false)
+	f.assertAdvert(overlay.ProtocolSLAP, "ls_neutral", true)
+	entries := automaticTestEntries(t, automaticAdvertActions(f.adv))
+	if len(entries) != 1 || entries[0].Kind != nodepost.LegacyDelivery || !entries[0].LocalAdmitted || f.deliveries != 1 {
+		t.Fatalf("imported withdrawal progress: %d entries, %d deliveries", len(entries), f.deliveries)
 	}
+	f.trackerStatus = http.StatusOK
+	f.write(f.file, []byte(acceptanceDeclaration("51")))
+	f.selected = []string{"ls_neutral"}
+	f.boot(0)
+	f.sync()
+	if len(automaticTestEntries(t, automaticAdvertActions(f.adv))) != 0 || f.wallet.revokes != 1 || f.deliveries != 2 {
+		t.Fatalf("repair did not finish the original withdrawal: %d builds, %d deliveries", f.wallet.revokes, f.deliveries)
+	}
+	assertNoLegacyAdvertFiles(t, f.root)
 }
 
-func TestRetentionPausedWithdrawalDoesNotStarveBuiltins(t *testing.T) {
+func TestRetentionTrackerFailureDoesNotStarveBuiltins(t *testing.T) {
 	f := newRetentionFixture(t, true)
 	f.boot(0)
 	f.mint(&advertiser.AdvertisementData{Protocol: overlay.ProtocolSHIP, TopicOrServiceName: "tm_slap"})
@@ -123,13 +110,17 @@ func TestRetentionPausedWithdrawalDoesNotStarveBuiltins(t *testing.T) {
 	f.removeFile(f.recordPath())
 	f.write(f.file, []byte("{"))
 	f.selected = []string{"tm_ship"}
+	f.trackerStatus = http.StatusServiceUnavailable
 	f.boot(0)
-	f.sync()
-	f.assertPair(f.adv, true)
+	f.sync(true)
+	// The settled withdrawal publishes on the next pass; the tracker refuses.
+	_ = automaticAdvertActions(f.adv).retryDelivery(t.Context(), f.eng, nil, newFederationTestLogger())
+	f.assertAdvert(overlay.ProtocolSLAP, "ls_neutral", true)
 	f.assertAdvert(overlay.ProtocolSHIP, "tm_ship", true)
 	f.assertAdvert(overlay.ProtocolSHIP, "tm_slap", false)
-	if pending, err := f.openLedger().PendingCount(); pending != 1 || err != nil {
-		t.Fatalf("paused withdrawal should still be pending, got %d (%v)", pending, err)
+	entries := automaticTestEntries(t, automaticAdvertActions(f.adv))
+	if len(entries) != 3 || entries[0].Kind != nodepost.LegacyDelivery || !entries[0].LocalAdmitted {
+		t.Fatal("pending tracker delivery did not survive alongside the other transactions")
 	}
 }
 
@@ -208,9 +199,14 @@ func (f *retentionFixture) queueSHIPWithdrawal() {
 		if err != nil {
 			f.t.Fatal(err)
 		}
-		if _, err := f.openLedger().Add(tagged, overlay.ProtocolSHIP, []string{"https://tracker.example"}); err != nil {
+		// A v3.10.1 withdrawal publishes only once mined: the fixture chain
+		// holds its proof, so the poster's next pass settles it.
+		tx, err := transaction.NewTransactionFromBEEF(tagged.Beef)
+		if err != nil {
 			f.t.Fatal(err)
 		}
+		f.wallet.keepProofFixture(tx)
+		writeLegacyPublicationFixture(f.t, f.root, tagged, overlay.ProtocolSHIP, []string{"https://tracker.example"}, time.Now())
 		return
 	}
 	f.t.Fatal("no declared SHIP advert to queue")
@@ -225,13 +221,4 @@ func (f *retentionFixture) removeFile(path string) {
 	if err := os.Remove(path); err != nil {
 		f.t.Fatal(err)
 	}
-}
-
-func (f *retentionFixture) openLedger() *publication.Ledger {
-	f.t.Helper()
-	ledger, err := publication.Open(f.root, nil, time.Now)
-	if err != nil {
-		f.t.Fatal(err)
-	}
-	return ledger
 }

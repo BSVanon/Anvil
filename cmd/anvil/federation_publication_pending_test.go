@@ -6,54 +6,52 @@ import (
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/goodneighbour"
-	"github.com/BSVanon/Anvil/internal/overlay/publication"
+	"github.com/BSVanon/Anvil/internal/nodepost"
+	"github.com/bsv-blockchain/go-overlay-services/pkg/core/advertiser"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
 	"github.com/bsv-blockchain/go-sdk/overlay"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 )
 
 // A restart with a delivery that keeps failing must still count duplicate own
-// adverts: reconciliation runs even while the ledger has unsubmitted entries,
-// and no new transaction is built meanwhile.
+// adverts: reconciliation runs even while the journal has unsubmitted entries.
+// The pending entry is a readable import, which blocks only its own names, so
+// the duplicate's withdrawal is still built.
 func TestChosenPathReconcilesWhileDeliveryIsPending(t *testing.T) {
 	const domain = "https://node.example"
 	seed := newAdvertSeed(t)
 	var revokes [][]transaction.Outpoint
 	adv := seed.node(domain, &revokes)
-	seed.mint(adv, overlay.ProtocolSHIP, "tm_alpha")
-	seed.mint(adv, overlay.ProtocolSHIP, "tm_alpha")
+	first := seed.mint(adv, overlay.ProtocolSHIP, "tm_alpha")
+	second := seed.mint(adv, overlay.ProtocolSHIP, "tm_alpha")
 
-	// The engine has no topic manager, so the local submit of the ledger entry
+	// The engine has no topic manager, so the local submit of the journal entry
 	// keeps failing.
 	eng := &engine.Engine{Storage: seed.store, Advertiser: adv}
-	ledger, err := publication.Open(t.TempDir(), nil, time.Now)
+	dir := t.TempDir()
+	p := nodepost.Open(dir, 0, nodepost.Dependencies{})
+	tagged, err := adv.CreateAdvertisements([]*advertiser.AdvertisementData{{Protocol: overlay.ProtocolSHIP, TopicOrServiceName: "tm_pending"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	tx := transaction.NewTransaction()
-	beef, err := transaction.NewBeefFromTransaction(tx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	raw, err := beef.AtomicBytes(tx.TxID())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := ledger.Add(overlay.TaggedBEEF{Beef: raw, Topics: []string{"tm_ship"}}, overlay.ProtocolSHIP, []string{"https://tracker.example"}); err != nil {
+	adv.Automatic = openAutomaticAdverts(dir, p, nil, nil, advertFundingProofs{})
+	writeLegacyPublicationFixture(t, dir, tagged, "SHIP", []string{"https://tracker.example"}, time.Now())
+	if err := p.MigrateLegacyDelivery(); err != nil {
 		t.Fatal(err)
 	}
 
 	state := goodneighbour.NewState(goodneighbour.Limits{}, nil)
 	plan := publicationPlan{ship: []string{"tm_alpha"}}
-	err = syncChosenAdvertisements(context.Background(), eng, adv, plan, publicationTrackers{}, ledger, newChosenMintGate(state, nil))
+	err = syncChosenAdvertisements(context.Background(), eng, adv, plan, publicationTrackers{}, newChosenMintGate(state, nil))
 	if err == nil {
 		t.Fatal("the failing delivery was not reported")
 	}
-	if n, _ := ledger.UnsubmittedCount(); n != 1 {
-		t.Fatalf("unsubmitted = %d, want 1 (delivery must keep failing)", n)
+	entries, err := p.Entries()
+	if err != nil || len(entries) == 0 || entries[0].Kind != nodepost.LegacyDelivery || entries[0].LocalAdmitted {
+		t.Fatalf("expected the import still waiting for admission, got %d entries (%v)", len(entries), err)
 	}
-	if len(revokes) != 0 {
-		t.Fatalf("revoke built while a delivery was pending: %v", revokes)
+	if len(revokes) != 1 || len(revokes[0]) != 1 || revokes[0][0] != first && revokes[0][0] != second {
+		t.Fatalf("an unrelated pending import blocked the duplicate's withdrawal: %v", revokes)
 	}
 	if got := state.Snapshot().DuplicateAdverts; got != 1 {
 		t.Fatalf("duplicate adverts with a pending delivery = %d, want 1", got)

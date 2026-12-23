@@ -36,23 +36,31 @@ var _ engine.LookupService = formulaLookup{}
 // NewSHIPFormulaLookup wraps the SHIP lookup service so that it answers with
 // formulas, one per advertisement tuple.
 func NewSHIPFormulaLookup(inner engine.LookupService, store *SHIPStorage) engine.LookupService {
+	return shipFormulaLookup(inner, store, func(domain string) string { return domain })
+}
+
+func shipFormulaLookup(inner engine.LookupService, store *SHIPStorage, domainKey func(string) string) formulaLookup {
 	return formulaLookup{LookupService: inner, identify: func(ctx context.Context, ref types.UTXOReference) (string, time.Time, bool, error) {
 		rec, err := store.lookupRecord(ctx, ref.Txid, ref.OutputIndex)
 		if err != nil || rec == nil {
 			return "", time.Time{}, false, err
 		}
-		return tupleKey(rec.IdentityKey, rec.Domain, rec.Topic), rec.CreatedAt, true, nil
+		return tupleKey(rec.IdentityKey, domainKey(rec.Domain), rec.Topic), rec.CreatedAt, true, nil
 	}}
 }
 
 // NewSLAPFormulaLookup is NewSHIPFormulaLookup for SLAP.
 func NewSLAPFormulaLookup(inner engine.LookupService, store *SLAPStorage) engine.LookupService {
+	return slapFormulaLookup(inner, store, func(domain string) string { return domain })
+}
+
+func slapFormulaLookup(inner engine.LookupService, store *SLAPStorage, domainKey func(string) string) formulaLookup {
 	return formulaLookup{LookupService: inner, identify: func(ctx context.Context, ref types.UTXOReference) (string, time.Time, bool, error) {
 		rec, err := store.lookupRecord(ctx, ref.Txid, ref.OutputIndex)
 		if err != nil || rec == nil {
 			return "", time.Time{}, false, err
 		}
-		return tupleKey(rec.IdentityKey, rec.Domain, rec.Service), rec.CreatedAt, true, nil
+		return tupleKey(rec.IdentityKey, domainKey(rec.Domain), rec.Service), rec.CreatedAt, true, nil
 	}}
 }
 

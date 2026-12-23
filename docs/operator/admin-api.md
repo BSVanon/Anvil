@@ -39,6 +39,8 @@ operation; it is not a request syntax.
 | `GET /admin/settings` | — | 200: setting entries with `key`, redacted `value`, `source`, `root_only`, `applies` | 500, 503 | `sudo anvil config show` |
 | `PATCH /admin/settings` | `{"set":{"key":value},"unset":["key"]}` | 200: changed setting entries | 400, 413, 503 | `anvil config set` / `anvil config unset` |
 | `POST /admin/restart` | ignored, at most 1 MiB | 202: `status`, `restart_pending` | 400, 413 | restart the service |
+| `GET /admin/adverts` | — | 200 with this identity's local SHIP and SLAP records, including prior domains. When withdrawals are tracked, returns `{adverts, withdrawals}` with their shared poster status. | 503 with `{adverts, journal}` when the journal is blocked. | `anvil advert list [--json]` |
+| `POST /admin/adverts/revoke` | `stale` or `outpoints`, optionally `dry_run`. A direct loopback caller can send `identity_bundle` and `passphrase` with `all` or `outpoints`. | 200 with `txid`, `revoked`, and `fee_satoshis`. Dry run returns `selection` and an estimated `fee_satoshis`. 202 returns `{"status":"pending","txid":"…"}`. | 400, 403, 404, 409, 422, 503. See [advertisement error codes](../API_REFERENCE.md#ship-and-slap-advertisements). | `anvil advert revoke (--stale \| --outpoint TXID.VOUT ...) [--dry-run]` or `anvil advert revoke --identity-bundle FILE (--all \| --outpoint TXID.VOUT ...) [--dry-run]` |
 | `GET /admin/topics` | — | 200: `active`, `boot_refused`, `on_disk`, `restart_required`; entries include `file`, `manager`, `service`, and exact-byte SHA-256 `fingerprint`; `storage` lists each loaded declared topic's `topic`, `counted`, `outputs`, `bytes`, `quota_bytes` and `used_percent` | 503 | `sudo anvil topic list --json` |
 | `PUT /admin/topics/{manager}` | raw declaration JSON; 64 KiB | 200: `fingerprint`, `restart_required` | 400 with stable `code`, fixed `message`, and grammar-only `location` when available; 413, 503 | `sudo anvil topic add FILE` |
 | `DELETE /admin/topics/{manager}` | ignored, at most 1 MiB | 200: `restart_required` | 400, 413, 503 | `sudo anvil topic remove MANAGER` |
@@ -134,6 +136,53 @@ If a deposit's parent is later double-spent, storage does not automatically
 replace an advert it already built on that deposit.
 
 ### Site DNS
+
+For a pending revoke, repeat the same selection to resume the signed
+transaction. The node also resumes it on startup. Supply bundles only over
+a direct IPv4 or IPv6 loopback connection. The route refuses either bundle
+field if `api.trust_proxy` is enabled or any of `X-Forwarded-For`,
+`X-Real-IP`, `Forwarded`, or `X-Forwarded-Host` is present.
+
+Stale selection and listing compare URLs with the same scheme, ignoring
+host case, the default port, and a root slash. Stale selection requires a
+configured `node.public_url`.
+
+#### Recovering advertisement revocations
+
+The shared posting journal keeps the withdrawal's wallet reference, signed
+transaction, chain outcome, local admission and tracker acknowledgements
+in one entry. A withdrawal is admitted locally and delivered only once it has
+settled, so a 202 gives the durable txid while settlement, admission or
+delivery is pending. A 200 confirms settlement, local admission and delivery.
+Read `GET /admin/adverts` for the shared poster's chain status.
+
+A 503 with “pending, repeat the same request” asks the operator to retry the
+same selection without a txid. A 422 requires certainty that no signed
+withdrawal was saved to the posting journal and that the wallet confirmed any
+required abort. While abort confirmation is pending, the node keeps the wallet
+reference and returns 503. A size refusal during recovery is not that
+certainty: the node keeps the action and its reservation, returns 503, and
+doctor reports `advert_recovery_too_large` until other operator withdrawals
+finish and the same selection fits. A recovered withdrawal that the shared
+16 MiB journal limit refuses is kept the same way, with reason
+`advert_journal_full`; let other advert work finish and repeat.
+
+A withdrawal that lost to a competing spend answers a repeat with 409
+`ERR_ADVERT_WITHDRAWAL_LOST`. Startup and the ten-minute recovery skip it;
+doctor reports `advert_withdrawal_lost` naming the output.
+
+When the journal is blocked, GET and POST return 503 with `"journal":"blocked"`.
+Restore a valid copy of `nodepost.json` in the data directory containing the
+outstanding entries. Startup checks the exact wallet reference before it can
+resume signing recovery or release a confirmed abort.
+Wallet startup can release provably unsigned actions during a blocked journal.
+
+For a stuck withdrawal, use the doctor alarm and wait for settlement. See
+[Pending node advertisements](#pending-node-advertisements) for the alarm and
+offline recovery. Multi-input withdrawal replacement requires the corresponding
+offline recovery support.
+
+## Site DNS
 
 `GET /admin/sites/{entry}/dns` looks up a configured domain using the node's resolver.
 `a` and `aaaa` list the domain's addresses, and `txt` lists TXT records at
@@ -368,15 +417,117 @@ These root-owned operations remain CLI-only:
 - root-only settings keys
 - `anvil release` maintainer commands
 
+## Automatic advertisement funding
+
+The node mints SHIP/SLAP advertisements from one wallet coin. Anvil verifies
+the coin's mining proof against local headers and gets a fresh spend answer
+from every configured provider. The coin must be free of wallet reservations
+and pending advertisement actions. When an eligible credited coin is waiting
+for its first confirmation, `federation.advert_url` warns with
+`advert_funding_unconfirmed`. Wait for the next block. Otherwise the funding
+warning is `advert_no_verified_funding`. Fund the node with a mined coin.
+
+Automatic mints and withdrawals and operator withdrawals use the same posting
+record. A stuck action
+appears in [Pending node advertisements](#pending-node-advertisements) with
+the exact key for offline recovery. For a multi-input withdrawal, wait until
+offline recovery supports that input shape.
+
 ## Pending node advertisements
 
-For callers using the shared advert poster, the journal reports `wallet.nodepost` alarms in
-`anvil doctor` and `GET /admin/doctor`. Each pending row identifies the topic,
-transaction ID, held funding outpoint and elapsed blocks.
+The node records each SHIP/SLAP transaction in `nodepost.json`. One entry holds
+the intent, signed transaction, chain outcome, local admission and per-tracker
+delivery. A name is covered from reservation until its entry is removed.
+Coverage pauses another mint for that name, including while a settled mint
+still needs local admission.
+
+The posting alarm appears as `wallet.nodepost` in `anvil doctor` and
+`GET /admin/doctor`. Each pending row identifies the posting key
+in the `topic` field, transaction ID, held funding outpoint and elapsed blocks.
 `[wallet] node_post_alarm_blocks` defaults to 6. While an advert is pending,
 the node keeps the topic's next mint paused and re-posts the saved transaction
 on new blocks. Clients receiving HTTP 503 with “pending, repeat the same request”
 should repeat the same request.
+
+Tracker delivery has a separate warning. Local admission is retried as long
+as it is needed. A tracker that still fails after seven days is dropped from
+the entry. A settled transaction waiting on a tracker raises the delivery
+warning.
+
+On upgrade from v3.10.1, the node imports `publication-delivery.json` into
+the posting journal. The old file is removed after the journal is durable.
+An interrupted upgrade can resume without duplicating a transaction.
+Each imported entry recovers its names from its own SHIP/SLAP outputs and
+covers only those names. An imported entry that withdraws adverts publishes only once a proof shows
+its own txid mined, like every withdrawal; until then the node re-posts it on
+new blocks. One that spends an output of an imported mint also waits for that
+mint to finish publishing. It then keeps its own imported trackers and adds the
+trackers that took each imported mint it spends, so a tracker that took a mint
+before the upgrade still receives the withdrawal. If a competing spend settles its inputs instead, it changes no
+store and doctor reports `advert_withdrawal_lost`. An imported entry whose
+names cannot be read is held, never published. While it is not admitted locally it pauses all automatic
+advert mints and withdrawals, because its names are unknown. Doctor reports it
+as `wallet.nodepost` reason `legacy_advert_names_unavailable`, naming the txid.
+In practice this means a damaged file. To release it, stop the daemon and run
+the following command as the daemon's account. It refuses while the daemon
+holds the data directory lock, prints what the entry covers, then removes that
+one entry. It never opens or changes the wallet.
+
+```sh
+anvil advert drop-import TXID -config /path/to/anvil.toml
+```
+
+A withdrawal, automatic or operator, is posted to the chain at once but is
+admitted locally and sent to trackers only once it has settled as the node's
+own transaction. Until then doctor shows it as posting work, never as the
+delivery warning.
+
+When a name is removed while its mint is still in the journal, the node
+withdraws only that name's output, and the mint always finishes first. The mint
+is admitted locally and delivered to every tracker on its list exactly as it
+was signed, including the output being withdrawn, whether or not the
+withdrawal could be signed yet. The withdrawal waits for the mint; when the
+mint is done, the withdrawal goes only to the trackers that accepted the mint,
+with a fresh seven-day delivery window. A tracker that dropped the mint after
+seven days, or one configured after the mint, never receives the withdrawal.
+An operator revoke of such an output follows the same order; while the mint
+has not settled, it gets “pending, repeat the same request” with nothing
+reserved. An operator selection that spans more than one journaled mint, or a
+journaled mint and an already finished one, gets the same answer until every
+journaled mint has finished (at most the seven-day tracker limit). To proceed
+at once, split the selection into one request per mint. The remaining outputs stay live from the original mint, without a
+second mint.
+
+When a mint leaves the journal, the journal keeps a small record of the
+trackers that accepted it and its live advert outputs. A later withdrawal of
+one of those outputs goes only to those trackers. A withdrawal with several
+inputs goes to the union, over its inputs, of the trackers that took each
+input's mint, and an input with no record adds the current tracker set: every
+holder of any input sees the spend, and a tracker that never held an input
+admits nothing for it. The record shrinks as the
+node's withdrawals settle and is dropped when no output is left. The journal
+keeps at most 128 such records and drops the oldest past that. An advert with
+no record (published before v3.10.2, or past the limit) is withdrawn through
+the current tracker set.
+
+The removed name stays advertised from the moment its mint is published until
+the withdrawal has settled and reached each store that took the mint. If one
+of those trackers keeps failing, that can last up to the seven-day tracker
+limit.
+
+If a withdrawal loses to a competing spend, it changed no store: the advert
+stays listed locally and at the trackers. The wallet keeps the advert output
+unspendable after the loss (it never restores the inputs of a failed action),
+so the node does not try that output again. The entry stays in the journal,
+keeps covering its names, and doctor reports `wallet.nodepost` reason
+`advert_withdrawal_lost` naming the output. Releasing that output needs
+offline recovery support for this input shape, which this release does not
+have.
+
+A withdrawal that names a parent mint the journal no longer holds comes from
+an incomplete restore of `nodepost.json`. It is held: never signed, admitted or
+sent. Doctor reports reason `advert_parent_missing`. Stop the daemon and
+restore a complete copy of the journal.
 
 The simplest recovery is to **wait**. A locally verified mining proof settles
 the advert. A competing spend settles the failure only once its proof is

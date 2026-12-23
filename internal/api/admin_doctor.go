@@ -295,10 +295,14 @@ func (s *Server) adminDoctorWalletResults(ctx context.Context) []doctor.Result {
 	callCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	count, balance := 0, uint64(0)
+	credited := make(map[string]uint64)
 	err := anvilwallet.EachOutput(callCtx, s.nodeWallet, sdk.ListOutputsArgs{Basket: "default"}, "anvil", func(output sdk.Output) bool {
 		count++
 		if output.Spendable {
 			balance += output.Satoshis
+			if s.admin.cfg.WalletUnconfirmed != nil {
+				credited[output.Outpoint.Txid.String()] += output.Satoshis
+			}
 		}
 		return true
 	})
@@ -315,9 +319,15 @@ func (s *Server) adminDoctorWalletResults(ctx context.Context) []doctor.Result {
 			balanceStatus, balanceSummary = doctor.StatusOK, "wallet is empty — nothing on this node spends from it"
 		}
 	}
+	fields := map[string]any{"satoshis": balance}
+	if s.admin.cfg.WalletUnconfirmed != nil {
+		if unconfirmed, err := s.admin.cfg.WalletUnconfirmed(callCtx, credited); err == nil {
+			fields["unconfirmed_satoshis"] = unconfirmed
+		}
+	}
 	return []doctor.Result{
 		{ID: "wallet.outputs", Status: doctor.StatusOK, Summary: "wallet output count is available", Fields: map[string]any{"count": count}},
-		{ID: "wallet.balance", Status: balanceStatus, Summary: balanceSummary, Fields: map[string]any{"satoshis": balance}},
+		{ID: "wallet.balance", Status: balanceStatus, Summary: balanceSummary, Fields: fields},
 	}
 }
 

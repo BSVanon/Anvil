@@ -8,11 +8,9 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/BSVanon/Anvil/internal/overlay/federation"
 	"github.com/BSVanon/Anvil/internal/overlay/overlaytest"
-	"github.com/BSVanon/Anvil/internal/overlay/publication"
 	"github.com/BSVanon/Anvil/internal/overlay/v3engine"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/advertiser"
 	"github.com/bsv-blockchain/go-sdk/overlay"
@@ -130,30 +128,15 @@ func TestDeclaredAdvertFirstUpgradeCanRefuseAnExistingDeclaration(t *testing.T) 
 	f.assertDoctor("tm_neutral", "invalid")
 }
 
-func TestDeclaredAdvertDoesNotReplayQueuedWithdrawal(t *testing.T) {
+func TestDeclaredAdvertRefusalPreventsBuildingWithdrawal(t *testing.T) {
 	f := newRetentionFixture(t, true)
 	f.boot(0)
 	f.mint()
-	ads, err := f.adv.FindAllAdvertisements(overlay.ProtocolSHIP)
-	if err != nil || len(ads) != 1 {
-		t.Fatalf("expected one SHIP advert: %d %v", len(ads), err)
-	}
-	tagged, err := f.adv.RevokeAdvertisements(ads)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ledger, err := publication.Open(f.root, nil, time.Now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := ledger.Add(tagged, overlay.ProtocolSHIP, []string{"https://tracker.example"}); err != nil {
-		t.Fatal(err)
-	}
 	f.write(f.file, []byte("{"))
 	f.boot(0)
-	f.sync(true)
-	if f.wallet.revokes != 1 || f.deliveries != 0 {
-		t.Errorf("queued withdrawal reached a build or tracker: %d builds, %d deliveries", f.wallet.revokes, f.deliveries)
+	f.sync()
+	if f.wallet.revokes != 0 || f.deliveries != 0 {
+		t.Errorf("refused declaration caused %d withdrawal builds and %d deliveries", f.wallet.revokes, f.deliveries)
 	}
 	f.assertPair(f.adv, true)
 }

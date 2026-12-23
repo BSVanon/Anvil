@@ -3,7 +3,6 @@ package nodepost
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"io/fs"
 	"os"
@@ -169,7 +168,7 @@ func TestNodePostJournalRejectsAtomicSuffix(t *testing.T) {
 	dir := t.TempDir()
 	c := signedFixture(t, 1, 1)
 	c.Signed = append(c.Signed, 0x42)
-	j := journal{Version: 1, Entries: []record{{Key: "fixture", Started: 10, Original: c}}}
+	j := journal{Version: journalVersion, Entries: []record{postingRecord("fixture", 10, c)}}
 	if err := saveJournal(filepath.Join(dir, journalName), j); err != nil {
 		t.Fatal(err)
 	}
@@ -191,8 +190,8 @@ func TestNodePostFullJournalAlarm(t *testing.T) {
 	dir, n, c := t.TempDir(), newPostTest(), signedFixture(t, 1, 1)
 	change, _ := (largeChangeWallet{}).SnapshotChange(t.Context(), c)
 	c.Change = change
-	j := journal{Version: 1, Entries: []record{{Key: "fixture", Started: n.tip, Original: c}}}
-	base, err := json.Marshal(j)
+	j := journal{Version: journalVersion, Entries: []record{postingRecord("fixture", n.tip, c)}}
+	base, err := j.encode()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -255,11 +254,11 @@ func TestNodePostFullJournalDoesNotBlockOtherEntries(t *testing.T) {
 	first, second := signedFixture(t, 1, 1), signedFixture(t, 2, 2)
 	first.Change, _ = n.SnapshotChange(ctx, first)
 	second.Change, _ = n.SnapshotChange(ctx, second)
-	j := journal{Version: 1, Entries: []record{
-		{Key: "first", Started: 10, Original: first},
-		{Key: "second", Started: 10, Original: second},
+	j := journal{Version: journalVersion, Entries: []record{
+		postingRecord("first", 10, first),
+		postingRecord("second", 10, second),
 	}}
-	encoded, err := json.Marshal(j)
+	encoded, err := j.encode()
 	if err != nil {
 		t.Fatal(err)
 	}

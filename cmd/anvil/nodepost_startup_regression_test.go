@@ -33,7 +33,7 @@ func TestIdleDoctorJSONBaseRequests(t *testing.T) {
 				wif = ""
 				journal = "damaged journal"
 			case "empty-journal":
-				journal = `{"version":1,"entries":[]}`
+				journal = `{"version":2,"entries":[]}`
 			}
 			if journal != "" {
 				if err := os.WriteFile(filepath.Join(dir, "nodepost.json"), []byte(journal), 0600); err != nil {

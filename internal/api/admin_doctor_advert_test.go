@@ -17,7 +17,7 @@ func TestAdminDoctorAdvertURLAndBackoff(t *testing.T) {
 	}{
 		{name: "invalid active URL", state: AdvertDoctorState{Advertising: true, PublicURL: "http://1.2.3.4:9333"}, want: doctor.StatusWarn},
 		{name: "valid URL", state: AdvertDoctorState{Advertising: true, PublicURL: "https://h.example"}, want: doctor.StatusOK},
-		{name: "inactive advertiser", state: AdvertDoctorState{PublicURL: "http://1.2.3.4:9333"}, want: doctor.StatusOK},
+		{name: "inactive advertiser", state: AdvertDoctorState{PublicURL: "http://1.2.3.4:9333"}, want: doctor.StatusSkipped},
 		{name: "failure streak", state: AdvertDoctorState{Advertising: true, PublicURL: "https://h.example", PausedReason: "backing off", FailureStreak: 3, NextAllowed: next}, want: doctor.StatusWarn},
 	}
 	for _, test := range tests {
@@ -26,6 +26,12 @@ func TestAdminDoctorAdvertURLAndBackoff(t *testing.T) {
 			result := doctorResultByID(t, srv.adminDoctorAdvertResults(), "federation.advert_url")
 			if result.Status != test.want {
 				t.Fatalf("status = %s, want %s: %#v", result.Status, test.want, result)
+			}
+			if test.want == doctor.StatusSkipped {
+				if result.Code != doctor.CodeNotApplicable || len(result.Fields) != 0 {
+					t.Fatalf("inactive publication row: %#v", result)
+				}
+				return
 			}
 			if result.Fields["failure_streak"] != test.state.FailureStreak {
 				t.Fatalf("failure_streak = %#v", result.Fields["failure_streak"])

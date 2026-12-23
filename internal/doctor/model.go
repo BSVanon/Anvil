@@ -18,8 +18,14 @@ const (
 	StatusRootOnly Status = "root-only"
 )
 
-// AdvertRepairPauseSummary is the fixed operator message for a sustained repair pause.
-const AdvertRepairPauseSummary = "SHIP/SLAP advertisement mints are paused while the wallet repair runs"
+const AdvertJournalUnavailableReason = "advert_journal_unavailable"
+const AdvertJournalUnavailableSummary = "The node advert journal is unavailable, so SHIP/SLAP publication is paused."
+
+const AdvertFundingReason = "advert_no_verified_funding"
+const AdvertFundingUnconfirmedReason = "advert_funding_unconfirmed"
+const AdvertFundingUnconfirmedSummary = "A wallet coin that can fund SHIP/SLAP advertisements is waiting for confirmation. Wait for the next block."
+
+const AdvertFundingSummary = "SHIP/SLAP advertisement mints need verified funding. Fund the node with a mined coin."
 
 // Code is the closed reason vocabulary used when a check cannot return its
 // normal observation or the report boundary rejects an observation.

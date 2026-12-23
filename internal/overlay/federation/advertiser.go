@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 
 	"github.com/bsv-blockchain/go-overlay-discovery-services/pkg/types"
 	"github.com/bsv-blockchain/go-overlay-discovery-services/pkg/utils"
@@ -49,11 +50,13 @@ const HostingURLNotAdvertisableMessage = "node.public_url must be https://<host>
 // WalletAdvertiser's runtime requirements do not fit Anvil's single-binary
 // LevelDB topology.
 type Advertiser struct {
-	Wallet       wallet.Interface
-	HostingURL   string
-	SHIPStore    *SHIPStorage
-	SLAPStore    *SLAPStorage
-	AnvilStorage *anvilstorage.Storage
+	Wallet        wallet.Interface
+	HostingURL    string
+	SHIPStore     *SHIPStorage
+	SLAPStore     *SLAPStorage
+	AnvilStorage  *anvilstorage.Storage
+	Automatic     AutomaticActions
+	warnedOrphans sync.Map
 }
 
 // _ oa.Advertiser = (*Advertiser)(nil) is the compile-time pin that
@@ -164,11 +167,25 @@ func (a *Advertiser) CreateAdvertisements(adsData []*oa.AdvertisementData) (over
 		}
 	}
 
-	res, err := a.Wallet.CreateAction(ctx, wallet.CreateActionArgs{
+	args := wallet.CreateActionArgs{
 		Description: "SHIP/SLAP advertisement issuance",
 		Labels:      []string{nodeaction.Label, nodeaction.AdvertLabel},
 		Outputs:     outputs,
-	}, "")
+	}
+	topics := make([]string, 0, len(topicSet))
+	for t := range topicSet {
+		topics = append(topics, t)
+	}
+	if a.Automatic != nil {
+		names := make([]string, 0, len(adsData))
+		for _, ad := range adsData {
+			names = append(names, ad.TopicOrServiceName)
+		}
+		return a.Automatic.Mint(ctx, names, topics, args)
+	}
+	noSend := true
+	args.Options = &wallet.CreateActionOptions{NoSend: &noSend}
+	res, err := a.Wallet.CreateAction(ctx, args, "")
 	if err != nil {
 		return overlay.TaggedBEEF{}, fmt.Errorf("federation: advertiser: create action: %w", err)
 	}
@@ -181,10 +198,6 @@ func (a *Advertiser) CreateAdvertisements(adsData []*oa.AdvertisementData) (over
 		return overlay.TaggedBEEF{}, fmt.Errorf("federation: advertiser: encode BEEF: %w", err)
 	}
 
-	topics := make([]string, 0, len(topicSet))
-	for t := range topicSet {
-		topics = append(topics, t)
-	}
 	return overlay.TaggedBEEF{Beef: beefBytes, Topics: topics}, nil
 }
 
@@ -193,6 +206,16 @@ func (a *Advertiser) CreateAdvertisements(adsData []*oa.AdvertisementData) (over
 // and its identity key, so the revocation pass never tries to spend another
 // node's advertisements.
 func (a *Advertiser) FindAllAdvertisements(protocol overlay.Protocol) ([]*oa.Advertisement, error) {
+	return a.findAdvertisements(protocol, false)
+}
+
+// FindLiveAdvertisements is the publication view of current records. An orphan
+// whose overlay output is gone cannot satisfy a desired advertisement.
+func (a *Advertiser) FindLiveAdvertisements(protocol overlay.Protocol) ([]*oa.Advertisement, error) {
+	return a.findAdvertisements(protocol, true)
+}
+
+func (a *Advertiser) findAdvertisements(protocol overlay.Protocol, liveOnly bool) ([]*oa.Advertisement, error) {
 	if a == nil {
 		return nil, errors.New("federation: advertiser: nil receiver")
 	}
@@ -219,7 +242,7 @@ func (a *Advertiser) FindAllAdvertisements(protocol overlay.Protocol) ([]*oa.Adv
 		if err != nil {
 			return nil, fmt.Errorf("federation: advertiser: query ls_ship: %w", err)
 		}
-		return a.hydrateAdvertisements(ctx, hits, protocol, "tm_ship"), nil
+		return a.hydrateAdvertisements(ctx, hits, protocol, "tm_ship", liveOnly), nil
 	case overlay.ProtocolSLAP:
 		query := types.SLAPQuery{Domain: &domain}
 		if a.Wallet != nil {
@@ -233,7 +256,7 @@ func (a *Advertiser) FindAllAdvertisements(protocol overlay.Protocol) ([]*oa.Adv
 		if err != nil {
 			return nil, fmt.Errorf("federation: advertiser: query ls_slap: %w", err)
 		}
-		return a.hydrateAdvertisements(ctx, hits, protocol, "tm_slap"), nil
+		return a.hydrateAdvertisements(ctx, hits, protocol, "tm_slap", liveOnly), nil
 	default:
 		return nil, fmt.Errorf("federation: advertiser: unsupported protocol %q", protocol)
 	}

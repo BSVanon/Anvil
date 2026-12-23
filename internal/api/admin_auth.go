@@ -59,10 +59,12 @@ type AdminConfig struct {
 	DoctorDefaultPrice   int
 	DoctorEndpointPrices map[string]int
 	WalletSpenders       func() []string
+	WalletUnconfirmed    func(context.Context, map[string]uint64) (uint64, error)
 	DoctorLocalResults   func(context.Context) []doctor.Result
 	DoctorRefresh        func() []doctor.Result
 	GoodNeighbour        func() goodneighbour.Snapshot
 	FederationAdvert     func() AdvertDoctorState
+	Advertisements       *AdminAdvertisements
 
 	// Settings self-restart (node.settings_restart_hour); see admin_selfrestart.go.
 	SettingsRestartHour *int             // the boot value; later changes arrive through the overlay poll
@@ -78,6 +80,7 @@ type operatorKeySnapshot struct {
 
 type adminState struct {
 	cfg                    AdminConfig
+	trustProxy             bool
 	siteDNS                *siteDNSCache
 	startupMeshSources     map[string]settings.Source
 	operatorKeys           atomic.Pointer[operatorKeySnapshot]
@@ -91,6 +94,7 @@ type adminState struct {
 	overlayState           adminOverlayState
 	overlayKnown           bool
 	beforeAdminMu          func(*http.Request)
+	beforeAdvertLock       func()
 	txWriteSlot            chan struct{}
 	beforeTxReauth         func(*http.Request)
 	beforeTxStop           func(*http.Request)
@@ -105,7 +109,7 @@ type adminState struct {
 	doctorScopeTruncations func() []gateway.ScopeTruncation
 }
 
-func newAdminState(cfg AdminConfig) *adminState {
+func newAdminState(cfg AdminConfig, trustProxy bool) *adminState {
 	cfg.Warnings = append([]string(nil), cfg.Warnings...)
 	if cfg.Doctor.DNSCache == nil {
 		cfg.Doctor.DNSCache = doctor.NewDNSCache()
@@ -117,7 +121,8 @@ func newAdminState(cfg AdminConfig) *adminState {
 		cfg.Doctor.ExternalCache = doctor.NewExternalCache()
 	}
 	a := &adminState{
-		cfg: cfg, configWarnings: append([]string(nil), cfg.Warnings...),
+		trustProxy: trustProxy,
+		cfg:        cfg, configWarnings: append([]string(nil), cfg.Warnings...),
 		siteDNS:     newSiteDNSCache(cfg.SiteDNSLookup),
 		txWriteSlot: make(chan struct{}, 1),
 	}

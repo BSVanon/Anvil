@@ -8,8 +8,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/api"
+	"github.com/BSVanon/Anvil/internal/overlay/federation"
+
 	"github.com/BSVanon/Anvil/internal/bond"
 	anvilwallet "github.com/BSVanon/Anvil/internal/wallet"
+	"github.com/bsv-blockchain/go-sdk/chainhash"
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 	sdkwallet "github.com/bsv-blockchain/go-sdk/wallet"
 )
@@ -47,26 +51,6 @@ func (rt *nodeRuntime) wireWallet() {
 			nodeWallet.SetBondSats(cfg.Wallet.BondSats)
 			rt.addCleanup(nodeWallet.Close)
 			log.Printf("wallet initialized")
-			// Canonical BRC-88 federation. Now that the wallet
-			// exists, upgrade the v3 engine in place with the canonical
-			// Advertiser + LookupResolver + GASP SyncConfiguration.
-			// Federation participation is opt-out via
-			// cfg.Overlay.EnableGASPSync = false.
-			// Federation wiring and [overlay] named_peers
-			// closed-network override both live in wireV3Federation
-			// (federation_loops.go); deferred to stop its background loop(s) at shutdown.
-			stopFederation, mintGate, startGASP := wireV3FederationMintWithRetention(&rt.advertRetentionBoot, cfg, v3Eng, gaspTracker, shipStore, slapStore, anvilStore, nodeWallet.Wallet(), walletMintSources(nodeWallet), logger, rt.goodNeighbour)
-			rt.advertMintGate = mintGate
-			rt.startGASP = startGASP
-			rt.addCleanup(stopFederation)
-
-			// Bespoke on-chain SHIP publishing is retired. The
-			// canonical federation Advertiser wired above publishes
-			// SHIP+SLAP advertisements for every active topic via
-			// admin-token PushDrop on the next SyncAdvertisements pass.
-			// Identical effect (an on-chain admin token announcing the
-			// node's hosted topics + lookup services) using the
-			// canonical primitive instead of the bespoke path.
 		}
 	}
 	txFolder, providers, proofFetcher, err := buildTxSources(cfg, arcClient, headerStore, logger)
@@ -85,6 +69,38 @@ func (rt *nodeRuntime) wireWallet() {
 	}
 	rt.wireWalletReconcile(nodeWallet, spends) // wallet_reconcile_wire.go
 	rt.wireNodePost(nodeWallet, spends, proofFetcher)
+	if nodeWallet != nil {
+		// The poster and the verified funding sources are ready before either
+		// federation loop can create an advert.
+		sources := walletMintSources(nodeWallet)
+		sources.automatic = openAutomaticAdverts(cfg.Node.DataDir, rt.nodePoster, nodeWallet, identityPrivKey,
+			rt.automaticAdvertProofs(spends, proofFetcher))
+		sources.automatic.trackers = publicationDeliveryTrackers(cfg)
+		if err := rt.nodePoster.MigrateLegacyDelivery(); err != nil {
+			sources.automatic.blocked = true
+			logger.Warn("publication delivery migration pending", "error", err)
+		}
+		if rt.overlayBroadcast != nil {
+			rt.overlayBroadcast.SetJournaled(sources.automatic.journaled)
+		}
+		stopFederation, mintGate, startGASP := wireV3FederationMintWithRetention(&rt.advertRetentionBoot, cfg, v3Eng, gaspTracker, shipStore, slapStore, anvilStore,
+			nodeWallet.Wallet(), sources, logger, rt.goodNeighbour)
+		rt.advertMintGate, rt.startGASP = mintGate, startGASP
+		rt.addCleanup(stopFederation)
+	}
+	if nodeWallet != nil {
+		var actionState func(context.Context, []byte, *chainhash.Hash) api.AdvertActionState
+		var signedAction func(context.Context, []byte) ([]byte, *chainhash.Hash)
+		if rt.headerStore != nil && rt.broadcaster != nil && proofFetcher != nil {
+			actionState = func(ctx context.Context, ref []byte, txid *chainhash.Hash) api.AdvertActionState {
+				return api.AdvertActionState(nodeWallet.AdvertWithdrawalState(ctx, ref, txid, federation.ManualRevocationLabel))
+			}
+			signedAction = func(ctx context.Context, ref []byte) ([]byte, *chainhash.Hash) {
+				return nodeWallet.AdvertWithdrawalSigned(ctx, ref, federation.ManualRevocationLabel)
+			}
+		}
+		rt.wireAdminAdvertisements(nodeWallet.Wallet(), actionState, signedAction)
+	}
 	var verifierWallet sdkwallet.Interface
 	if nodeWallet != nil {
 		verifierWallet = nodeWallet.ServiceWallet()

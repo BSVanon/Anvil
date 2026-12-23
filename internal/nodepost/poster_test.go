@@ -274,9 +274,9 @@ func TestNodePostJournalDamageAndRestore(t *testing.T) {
 	if err != nil || info.Mode().Perm() != 0600 {
 		t.Fatalf("journal mode: %v %v", info, err)
 	}
-	over := journal{Version: 1}
+	over := journal{Version: journalVersion}
 	for i := range EntryCap + 1 {
-		over.Entries = append(over.Entries, record{Key: fmt.Sprintf("tm_%d", i), Started: 10, Original: signedFixture(t, 1, byte(i+1))})
+		over.Entries = append(over.Entries, postingRecord(fmt.Sprintf("tm_%d", i), 10, signedFixture(t, 1, byte(i+1))))
 	}
 	overEntries, err := json.Marshal(over)
 	if err != nil {
@@ -285,8 +285,8 @@ func TestNodePostJournalDamageAndRestore(t *testing.T) {
 	overBytes := append(bytes.Clone(good), bytes.Repeat([]byte(" "), ByteCap-len(good)+1)...)
 
 	for name, bad := range map[string][]byte{
-		"duplicate": bytes.Replace(good, []byte(`"version":1`), []byte(`"version":1,"version":1`), 1),
-		"unknown":   bytes.Replace(good, []byte(`"version":1`), []byte(`"version":1,"typo":1`), 1),
+		"duplicate": bytes.Replace(good, []byte(`"version":2`), []byte(`"version":2,"version":2`), 1),
+		"unknown":   bytes.Replace(good, []byte(`"version":2`), []byte(`"version":2,"typo":1`), 1),
 		"txid":      bytes.Replace(good, []byte(c.TxID), []byte(strings.Repeat("0", 64)), 1),
 		"progress":  bytes.Replace(good, []byte(`"started":10`), []byte(`"started":0`), 1),
 		"truncated": good[:len(good)-1],

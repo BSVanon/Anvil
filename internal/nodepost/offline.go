@@ -77,6 +77,8 @@ type PrepareReplacement func(context.Context, Candidate, *Candidate, bool) (func
 // ReplaceOffline requires the exclusive daemon lock to be held before opening
 // the wallet. It resumes a durable marker for this key, if present.
 func (p *Poster) ReplaceOffline(ctx context.Context, lock *DirLock, key string, prepare PrepareReplacement) (string, error) {
+	p.workMu.Lock()
+	defer p.workMu.Unlock()
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if lock == nil || lock.file == nil || lock.dir != filepath.Clean(p.dir) {
@@ -97,7 +99,7 @@ func (p *Poster) ReplaceOffline(ctx context.Context, lock *DirLock, key string, 
 		return "", err
 	}
 	i := slices.IndexFunc(j.Entries, func(item record) bool { return item.Key == key })
-	if i < 0 || len(j.Entries[i].Original.Funding) != 1 {
+	if i < 0 || j.Entries[i].Stage != StageSigned || len(j.Entries[i].Original.Funding) != 1 {
 		return "", ErrReplacement
 	}
 	item := &j.Entries[i]

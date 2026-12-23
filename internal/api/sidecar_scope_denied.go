@@ -24,6 +24,8 @@ var sidecarNotGrantable = map[string]struct{}{
 	"POST /admin/sidecars":                     {},
 	"PUT /admin/sidecars/{name}":               {},
 	"DELETE /admin/sidecars/{name}":            {},
+	"GET /admin/adverts":                       {},
+	"POST /admin/adverts/revoke":               {},
 	"POST /admin/wallet/withdraw":              {},
 	"POST " + adminWalletDepositPath:           {},
 

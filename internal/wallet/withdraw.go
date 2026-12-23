@@ -170,6 +170,10 @@ const zeroTxID = "00000000000000000000000000000000000000000000000000000000000000
 // the dust floor, with its derivation and fee. Smaller or unsignable earnings
 // are passed over, not spent; the refusal names the first reason met.
 func (nw *NodeWallet) withdrawalSource(ctx context.Context, destination []byte) (sdk.Output, EarningsDerivation, uint64, error) {
+	held, err := nw.heldAdvertTransactions(ctx)
+	if err != nil {
+		return sdk.Output{}, EarningsDerivation{}, 0, err
+	}
 	includeCustom := true
 	var (
 		source     sdk.Output
@@ -184,9 +188,12 @@ func (nw *NodeWallet) withdrawalSource(ctx context.Context, destination []byte) 
 		}
 		return true
 	}
-	err := EachOutput(ctx, nw.inner, sdk.ListOutputsArgs{
+	err = EachOutput(ctx, nw.inner, sdk.ListOutputsArgs{
 		Basket: EarningsBasket, Include: sdk.OutputIncludeLockingScripts, IncludeCustomInstructions: &includeCustom,
 	}, withdrawOriginator, func(output sdk.Output) bool {
+		if held[output.Outpoint.Txid.String()] {
+			return true
+		}
 		if len(output.LockingScript) == 0 || output.CustomInstructions == "" {
 			return refuse(errors.New("the earnings output has no signing instructions"))
 		}

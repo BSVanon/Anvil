@@ -65,11 +65,14 @@ func (rt *nodeRuntime) wireNodePost(nw *wallet.NodeWallet, spends *spendVerifica
 		deps = nodepost.Dependencies{
 			Headers: rt.headerStore, Proofs: nodePostProofs{local: rt.proofStore, fetcher: fetcher, headers: rt.headerStore},
 			Spends:      newSpentRouteWiring(rt.cfg.Spent, spends, rt.logger).checker,
-			Broadcaster: rt.broadcaster, Wallet: nw,
+			Broadcaster: wallet.AdvertBroadcaster{Broadcaster: rt.broadcaster, Verify: rt.automaticAdvertProofs(spends, fetcher).verify, Wallet: nw}, Wallet: nw,
 		}
 	}
 	p := nodepost.Open(rt.cfg.Node.DataDir, rt.cfg.Wallet.NodePostAlarmBlocks, deps)
 	rt.nodePoster = p
+	if nw != nil {
+		nw.SetNodePoster(p)
+	}
 	if deps.Wallet == nil {
 		return
 	}
@@ -80,6 +83,17 @@ func (rt *nodeRuntime) wireNodePost(nw *wallet.NodeWallet, spends *spendVerifica
 		p.Run(ctx)
 	}()
 	rt.addCleanup(func() { cancel(); <-done })
+}
+
+func (rt *nodeRuntime) automaticAdvertProofs(spends *spendVerification, fetcher *spv.ProofFetcher) advertFundingProofs {
+	if rt.headerStore == nil || spends == nil || fetcher == nil {
+		return advertFundingProofs{}
+	}
+	return advertFundingProofs{
+		headers: rt.headerStore,
+		proofs:  nodePostProofs{local: rt.proofStore, fetcher: fetcher, headers: rt.headerStore},
+		spends:  newSpentRouteWiring(rt.cfg.Spent, spends, rt.logger).checker,
+	}
 }
 
 func (rt *nodeRuntime) nodePostDoctor() []doctor.Result {
@@ -97,7 +111,7 @@ func cliNodePostDoctor(cfg *config.Config) []doctor.Result {
 		return nil
 	}
 	var results []doctor.Result
-	if nodepost.HasPostingState(cfg.Node.DataDir) {
+	if nodepost.NeedsPostingDoctor(cfg.Node.DataDir) {
 		apiURL := fmt.Sprintf("http://127.0.0.1%s", normalizePort(cfg.Node.APIListen))
 		response := doctorReportAdminGet(apiURL+"/admin/doctor", cfg.API.AuthToken)
 		results = doctorOperatorResults(response)

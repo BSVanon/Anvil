@@ -23,19 +23,34 @@ type publicOutputMarker interface {
 }
 
 func syncAdvertisementsOnce(ctx context.Context, eng *engine.Engine, logger *slog.Logger, states ...*goodneighbour.State) error {
-	if len(states) > 0 && states[0] != nil && states[0].AdvertLimitTripped() {
+	if eng == nil && len(states) > 0 && states[0] != nil && states[0].AdvertLimitTripped() {
 		return nil
 	}
-	if eng != nil && federationAdvertiserURLInvalid(eng.Advertiser) {
-		return nil
+	if eng != nil {
+		if federationAdvertiserURLInvalid(eng.Advertiser) {
+			return nil
+		}
+		defer lockAdvertisementActions(eng.Advertiser)()
 	}
 	if eng != nil {
 		defer advertRetentionFor(eng.Advertiser).pruneRemovals(ctx, logger)
 	}
 	publicCtx := provenance.WithIngress(ctx, provenance.IngressPublic)
-	syncErr := netguard.Contain(logger, "SyncAdvertisements", func() error {
-		return v3engine.SyncAdvertisements(publicCtx, eng)
-	})
+	var actions *automaticAdverts
+	if eng != nil {
+		actions = automaticAdvertActions(eng.Advertiser)
+	}
+	var syncErr, replayErr error
+	if actions == nil {
+		syncErr = netguard.Contain(logger, "SyncAdvertisements", func() error {
+			return v3engine.SyncAdvertisements(publicCtx, eng)
+		})
+	} else {
+		replayErr = netguard.Contain(logger, "SyncAdvertisements", func() error {
+			retry := actions.retryDelivery(publicCtx, eng, advertGateFor(eng.Advertiser), logger)
+			return errors.Join(retry, syncJournalAdvertisements(publicCtx, eng, actions, logger))
+		})
+	}
 	// Judge the mint whatever the sync returned, so no outcome leaves a stale
 	// expectation for a later cycle.
 	confirmLegacyMint(eng)
@@ -50,7 +65,21 @@ func syncAdvertisementsOnce(ctx context.Context, eng *engine.Engine, logger *slo
 	reconcileErr := netguard.Contain(logger, "ReconcileAdvertisementProvenance", func() error {
 		return reconcilePublicAdvertisements(publicCtx, eng, states...)
 	})
-	return errors.Join(surplusErr, reconcileErr)
+	return errors.Join(replayErr, surplusErr, reconcileErr)
+}
+
+func automaticAdvertActions(adv advertiser.Advertiser) *automaticAdverts {
+	switch a := adv.(type) {
+	case *federation.Advertiser:
+		actions, _ := a.Automatic.(*automaticAdverts)
+		return actions
+	case interface{ federationAdvertiser() *federation.Advertiser }:
+		if raw := a.federationAdvertiser(); raw != nil {
+			actions, _ := raw.Automatic.(*automaticAdverts)
+			return actions
+		}
+	}
+	return nil
 }
 
 func federationAdvertiserURLInvalid(adv advertiser.Advertiser) bool {

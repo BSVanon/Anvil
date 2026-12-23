@@ -9,9 +9,10 @@ import (
 	"strings"
 
 	"github.com/BSVanon/Anvil/internal/config"
+	"github.com/BSVanon/Anvil/internal/doctor"
+	"github.com/BSVanon/Anvil/internal/nodepost"
 	"github.com/BSVanon/Anvil/internal/overlay/federation"
 	"github.com/BSVanon/Anvil/internal/overlay/provenance"
-	"github.com/BSVanon/Anvil/internal/overlay/publication"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/advertiser"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
 	"github.com/bsv-blockchain/go-sdk/overlay"
@@ -89,46 +90,35 @@ func (p publicationPlan) wants(protocol overlay.Protocol, name string) bool {
 	return false
 }
 
-func syncChosenAdvertisements(ctx context.Context, eng *engine.Engine, adv advertiser.Advertiser, plan publicationPlan, trackers publicationTrackers, ledger *publication.Ledger, gates ...*chosenMintGate) error {
+var errAdvertJournalUnavailable = errors.New(doctor.AdvertJournalUnavailableSummary)
+
+func syncChosenAdvertisements(ctx context.Context, eng *engine.Engine, adv advertiser.Advertiser, plan publicationPlan, trackers publicationTrackers, gates ...*chosenMintGate) error {
+	defer lockAdvertisementActions(adv)()
+	actions := automaticAdvertActions(adv)
+	if actions == nil || actions.poster == nil {
+		return errAdvertJournalUnavailable
+	}
 	var gate *chosenMintGate
 	if len(gates) > 0 {
 		gate = gates[0]
 	}
 	retention := advertRetentionFor(adv)
 	defer retention.pruneRemovals(ctx, slog.Default())
-	var syncErrors []error
-	if err := retryPublicationDeliveries(ctx, eng, ledger, gate.mintGate(), retention); err != nil {
-		syncErrors = append(syncErrors, err)
-	}
-	// Reconcile runs every cycle, even while deliveries are pending: it sets
-	// the doctor duplicate count and marks own outputs public.
-	reconcile := func() {
-		if err := reconcilePublicAdvertisementOutputs(provenance.WithIngress(ctx, provenance.IngressPublic), eng.Storage, adv, gate.goodNeighbourStates()...); err != nil {
-			syncErrors = append(syncErrors, err)
+	actions.trackers, actions.retention = trackers, retention
+	retryErr := actions.retryDelivery(ctx, eng, gate.mintGate(), slog.Default())
+	// Reconcile even while admission is pending so doctor reports the
+	// duplicate count and the node's own outputs stay public.
+	unsubmitted, err := unadmittedPublications(actions, retention.snapshot())
+	var buildErr, deliveryErr error
+	if err == nil && unsubmitted == 0 {
+		var built []chosenPublicationTransaction
+		built, buildErr = chosenAdvertisementTransactions(adv, plan, gate)
+		if len(built) > 0 {
+			deliveryErr = actions.retryDelivery(ctx, eng, gate.mintGate(), slog.Default())
 		}
 	}
-	unsubmitted, err := ledger.UnsubmittedCount(retention.reviewPublication(""))
-	if err != nil {
-		syncErrors = append(syncErrors, err)
-		reconcile()
-		return errors.Join(syncErrors...)
-	}
-	if unsubmitted > 0 {
-		// No new mint or revoke transactions while deliveries are pending.
-		reconcile()
-		return errors.Join(syncErrors...)
-	}
-	transactions, err := chosenAdvertisementTransactions(adv, plan, gate)
-	if err != nil {
-		syncErrors = append(syncErrors, err)
-	}
-	for _, tx := range transactions {
-		if err := submitPublishedAdvertisement(ctx, eng, ledger, tx.tagged, tx.protocol, trackers.forProtocol(tx.protocol), gate.mintGate(), tx.mint, retention); err != nil {
-			syncErrors = append(syncErrors, err)
-		}
-	}
-	reconcile()
-	return errors.Join(syncErrors...)
+	reconcileErr := reconcilePublicAdvertisementOutputs(provenance.WithIngress(ctx, provenance.IngressPublic), eng.Storage, adv, gate.goodNeighbourStates()...)
+	return errors.Join(retryErr, err, buildErr, deliveryErr, reconcileErr)
 }
 
 func chosenAdvertisementTransactions(adv advertiser.Advertiser, plan publicationPlan, gates ...*chosenMintGate) ([]chosenPublicationTransaction, error) {
@@ -174,18 +164,28 @@ func chosenAdvertisementTransactions(adv advertiser.Advertiser, plan publication
 }
 
 func chosenAdvertisementChanges(adv advertiser.Advertiser, protocol overlay.Protocol, plan publicationPlan) ([]*advertiser.AdvertisementData, []*advertiser.Advertisement, error) {
-	current, err := adv.FindAllAdvertisements(protocol)
+	find := adv.FindAllAdvertisements
+	if live, ok := adv.(interface {
+		FindLiveAdvertisements(overlay.Protocol) ([]*advertiser.Advertisement, error)
+	}); ok {
+		find = live.FindLiveAdvertisements
+	}
+	current, err := find(protocol)
 	if err != nil {
 		return nil, nil, fmt.Errorf("find %s advertisements: %w", protocol, err)
 	}
 	retention := advertRetentionFor(adv)
 	s := retention.snapshot()
+	covered, err := coveredAdverts(automaticAdvertActions(adv))
+	if err != nil {
+		return nil, nil, err
+	}
 	present := make(map[string]struct{}, len(current))
 	toRevoke := make([]*advertiser.Advertisement, 0, len(current))
 	for _, ad := range current {
 		if plan.wants(protocol, ad.TopicOrService) && !s.removed(protocol, ad.TopicOrService) {
 			present[ad.TopicOrService] = struct{}{}
-		} else {
+		} else if !covered[ad.TopicOrService] {
 			toRevoke = append(toRevoke, ad)
 		}
 	}
@@ -196,7 +196,11 @@ func chosenAdvertisementChanges(adv advertiser.Advertiser, protocol overlay.Prot
 		if err != nil {
 			return nil, nil, fmt.Errorf("find surplus %s advertisements: %w", protocol, err)
 		}
-		toRevoke = append(toRevoke, surplus...)
+		for _, ad := range surplus {
+			if !covered[ad.TopicOrService] {
+				toRevoke = append(toRevoke, ad)
+			}
+		}
 	}
 	wanted := plan.ship
 	if protocol == overlay.ProtocolSLAP {
@@ -204,7 +208,7 @@ func chosenAdvertisementChanges(adv advertiser.Advertiser, protocol overlay.Prot
 	}
 	toCreate := make([]*advertiser.AdvertisementData, 0, len(wanted))
 	for _, name := range wanted {
-		if _, exists := present[name]; !exists && !s.removed(protocol, name) {
+		if _, exists := present[name]; !exists && !covered[name] && !s.removed(protocol, name) {
 			toCreate = append(toCreate, &advertiser.AdvertisementData{Protocol: protocol, TopicOrServiceName: name})
 		}
 	}
@@ -217,4 +221,28 @@ func quotedTopics(topics []string) []string {
 		quoted = append(quoted, fmt.Sprintf("%q", topic))
 	}
 	return quoted
+}
+
+func unadmittedPublications(actions *automaticAdverts, retention advertRetentionSnapshot) (int, error) {
+	entries, err := actions.poster.Entries()
+	if err != nil {
+		return 0, err
+	}
+	count := 0
+	for _, entry := range entries {
+		if entry.LocalAdmitted || entry.Stage == nodepost.StageIntent ||
+			entry.Stage == nodepost.StageSigned && entry.Replacement != nil || removedMint(entry, retention) ||
+			// A withdrawal waits for settlement, not admission; a lost one
+			// only keeps coverage, and a linked one waits for its parent.
+			entry.Withdrawal() && !entry.SettledAsOurs() || entry.Intent != nil && entry.Intent.Parent != "" {
+			continue
+		}
+		// An unadmitted import is not counted here: build blocks its own
+		// names, or every name while its names cannot be read.
+		switch entry.Kind {
+		case nodepost.Mint, nodepost.AutomaticWithdrawal:
+			count++
+		}
+	}
+	return count, nil
 }

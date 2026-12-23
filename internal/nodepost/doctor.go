@@ -2,6 +2,8 @@ package nodepost
 
 import (
 	"context"
+	"slices"
+
 	"github.com/BSVanon/Anvil/internal/doctor"
 )
 
@@ -36,7 +38,54 @@ func (p *Poster) doctor(tip *uint32) []doctor.Result {
 		return []doctor.Result{{ID: DoctorID, Status: doctor.StatusFail, Summary: doctor.NodePostSummary(code, nil), Code: code}}
 	}
 	var results []doctor.Result
+	row := func(status doctor.Status, code doctor.Code, fields map[string]any) {
+		results = append(results, doctor.Result{ID: DoctorID, Status: status, Code: code,
+			Summary: doctor.NodePostSummary(code, fields), Fields: fields})
+	}
 	for _, item := range j.Entries {
+		switch {
+		case item.LegacyNamesUnavailable():
+			row(doctor.StatusWarn, "legacy_advert_names_unavailable", map[string]any{"txid": item.Outcome})
+		case Orphaned(j.Entries, item):
+			// An incomplete restore: restore a complete copy of the journal.
+			row(doctor.StatusFail, "advert_parent_missing", map[string]any{"topic": item.Key})
+		case item.Lost():
+			txid := item.Original.TxID
+			if item.Kind == LegacyDelivery {
+				txid = item.Outcome
+			}
+			for _, outpoint := range item.lostOutpoints() {
+				row(doctor.StatusWarn, "advert_withdrawal_lost", map[string]any{"topic": item.Key, "txid": txid, "coin": outpoint})
+			}
+		}
+		// A held intent can also be refused for its size; both reasons show.
+		// The reason is keyed by the held entry: one row per coin it holds,
+		// reserved or withdrawn, or one row naming only the entry.
+		for _, held := range []struct {
+			code    doctor.Code
+			refused string
+		}{{"advert_recovery_too_large", p.tooLarge[item.Key]}, {"advert_journal_full", p.journalFull[item.Key]}} {
+			if item.Stage != StageIntent || held.refused == "" || item.Intent.Reference != held.refused {
+				continue
+			}
+			coins := slices.Clone(item.Intent.Reserved)
+			for _, coin := range item.Intent.Outpoints {
+				if !slices.Contains(coins, coin) {
+					coins = append(coins, coin)
+				}
+			}
+			if len(coins) == 0 {
+				row(doctor.StatusWarn, held.code, map[string]any{"topic": item.Key})
+			}
+			for _, coin := range coins {
+				row(doctor.StatusWarn, held.code, map[string]any{"topic": item.Key, "coin": coin})
+			}
+		}
+	}
+	for _, item := range j.Entries {
+		if item.Stage != StageSigned {
+			continue
+		}
 		readbackFailed := item.ReadbackFailed || p.readback[item.Key] == item.Original.TxID
 		blocks := uint32(0)
 		if tip != nil {

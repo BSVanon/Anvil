@@ -20,14 +20,13 @@ import (
 
 const mintTestInterval = 30 * time.Minute
 
-// mintFixture is a gate with a controllable clock, repair flag and wallet
+// mintFixture is a gate with a controllable clock, wallet
 // verdicts.
 type mintFixture struct {
 	t        *testing.T
 	dir      string
 	gate     *advertMintGate
 	clock    time.Time
-	repair   bool
 	verdicts map[string]wallet.TxVerdict
 	reads    int
 	logs     *bytes.Buffer
@@ -42,7 +41,6 @@ func newMintFixture(t *testing.T, dir string) *mintFixture {
 // sources are the fixture's wallet facts.
 func (f *mintFixture) sources() *mintSources {
 	return &mintSources{
-		repairActive: func() bool { return f.repair },
 		verdict: func(_ context.Context, txid string) (wallet.TxVerdict, error) {
 			f.reads++
 			return f.verdicts[txid], nil
@@ -95,23 +93,7 @@ func (f *mintFixture) wantBlockedUntil(at time.Time) {
 	}
 }
 
-func TestMintGateBlocksWhileRepairActiveAndOpensWhenItEnds(t *testing.T) {
-	f := newMintFixture(t, "")
-	f.repair = true
-	if err := f.gate.Allow(); !errors.Is(err, errMintGated) {
-		t.Fatalf("repair active: %v", err)
-	}
-	f.repair = false
-	if err := f.gate.Allow(); err != nil {
-		t.Fatalf("repair ended: %v", err)
-	}
-	var nilGate *advertMintGate
-	if nilGate.Allow() != nil {
-		t.Fatal("a nil gate must never block")
-	}
-}
-
-func TestMintGateWithoutRepairSourceNeverBlocksOnRepair(t *testing.T) {
+func TestMintGateWithoutAWalletVerdictSource(t *testing.T) {
 	g := newAdvertMintGate("", mintTestInterval, nil, nil)
 	if err := g.Allow(); err != nil {
 		t.Fatalf("no wallet: %v", err)
@@ -125,6 +107,13 @@ func TestMintGatePendingMintBlocksOnlyWhileYoungerThanTwiceTheInterval(t *testin
 	f.wantBlockedUntil(start.Add(2 * mintTestInterval))
 	if f.gate.st.Streak != 0 {
 		t.Fatalf("an aged-out pending mint changed the streak: %d", f.gate.st.Streak)
+	}
+}
+
+func TestNilAdvertMintGateAllowsMint(t *testing.T) {
+	var gate *advertMintGate
+	if err := gate.Allow(); err != nil {
+		t.Fatalf("nil gate refused a mint: %v", err)
 	}
 }
 
@@ -247,11 +236,11 @@ func TestMintGateStateSurvivesARestartAndACorruptFileIsFresh(t *testing.T) {
 
 func TestMintGateLogsStateChangesOnceAndNoTxids(t *testing.T) {
 	f := newMintFixture(t, "")
-	f.repair = true
+	f.gate.RecordCreateFailure()
 	for range 3 {
 		f.gate.Allow()
 	}
-	f.repair = false
+	f.advance(mintTestInterval)
 	f.gate.Allow()
 	f.gate.Allow()
 	out := f.logs.String()

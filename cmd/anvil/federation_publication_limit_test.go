@@ -7,12 +7,11 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/BSVanon/Anvil/internal/goodneighbour"
+	"github.com/BSVanon/Anvil/internal/nodepost"
 	"github.com/BSVanon/Anvil/internal/overlay/federation"
 	"github.com/BSVanon/Anvil/internal/overlay/provenance"
-	"github.com/BSVanon/Anvil/internal/overlay/publication"
 	anvilstorage "github.com/BSVanon/Anvil/internal/overlay/storage"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/advertiser"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
@@ -124,16 +123,15 @@ func TestChosenPathCountsDuplicateOwnAdverts(t *testing.T) {
 	}
 
 	state := goodneighbour.NewState(goodneighbour.Limits{}, nil)
-	adv := limitChosenAdvertiser(federation.NewAdvertiser(pw, domain, ship, slap, store), state)
+	raw := federation.NewAdvertiser(pw, domain, ship, slap, store)
+	adv := limitChosenAdvertiser(raw, state)
 	eng := &engine.Engine{Storage: store, Advertiser: adv}
-	ledger, err := publication.Open(t.TempDir(), nil, time.Now)
-	if err != nil {
-		t.Fatal(err)
-	}
+	dir := t.TempDir()
+	raw.Automatic = openAutomaticAdverts(dir, nodepost.Open(dir, 0, nodepost.Dependencies{}), nil, nil, advertFundingProofs{})
 	plan := publicationPlan{ship: []string{"tm_alpha"}}
 	// The surplus duplicate is revoked each cycle; this wallet refuses to build
 	// the revoke, which must be the only error, and the count is taken anyway.
-	err = syncChosenAdvertisements(context.Background(), eng, adv, plan, publicationTrackers{}, ledger, newChosenMintGate(state, nil))
+	err = syncChosenAdvertisements(context.Background(), eng, adv, plan, publicationTrackers{}, newChosenMintGate(state, nil))
 	if err == nil {
 		t.Fatal("the refused revoke was not reported")
 	}

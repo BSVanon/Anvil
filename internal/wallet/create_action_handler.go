@@ -1,12 +1,15 @@
 package wallet
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 
 	"github.com/BSVanon/Anvil/internal/nodeaction"
+	"github.com/bsv-blockchain/go-sdk/chainhash"
 	sdk "github.com/bsv-blockchain/go-sdk/wallet"
 )
 
@@ -32,10 +35,38 @@ func (nw *NodeWallet) handleCreateAction(w http.ResponseWriter, r *http.Request)
 		}
 	}
 
+	if args.Options != nil {
+		err := nw.checkAdvertSendWith(r.Context(), sendWithIDs(args.Options.SendWith))
+		if writeAdvertCreateGuardError(w, err) {
+			return
+		}
+	}
 	result, err := nw.inner.CreateAction(r.Context(), args, "anvil")
 	if err != nil {
+		if writeAdvertCreateGuardError(w, err) {
+			return
+		}
 		writeActionError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, result)
+}
+
+func (nw *NodeWallet) refuseHeldSendWith(ctx context.Context, w http.ResponseWriter, ids []chainhash.Hash) bool {
+	return writeAdvertGuardError(w, nw.checkAdvertSendWith(ctx, sendWithIDs(ids)))
+}
+
+func sendWithIDs(ids []chainhash.Hash) []string {
+	txids := make([]string, len(ids))
+	for i, id := range ids {
+		txids[i] = id.String()
+	}
+	return txids
+}
+
+func writeAdvertCreateGuardError(w http.ResponseWriter, err error) bool {
+	if errors.Is(err, errAdvertPostHeld) {
+		err = errAdvertOutputHeld
+	}
+	return writeAdvertGuardError(w, err)
 }

@@ -65,6 +65,7 @@ type NodeWallet struct {
 	// in production (summary.go).
 	summarySource summaryStore
 
+	advertFunding          advertFundingGuard
 	advertRecoveryServices wdk.Services // only set by the offline wallet opener
 	advertVerdictsOnce     sync.Once
 	advertVerdicts         *reconcileVerdictCache
@@ -118,6 +119,9 @@ func New(
 		return nil, fmt.Errorf("create wallet storage: %w", err)
 	}
 	if err := registerVerdictWriteCheck(storageProvider); err != nil {
+		return nil, err
+	}
+	if err := registerAdvertFundingFilter(storageProvider.Database.DB); err != nil {
 		return nil, err
 	}
 	if err := registerReconcileMutationHooks(storageProvider, reconcile); err != nil {
@@ -198,6 +202,7 @@ func New(
 		paymentScripts: paymentScripts,
 		reconcile:      reconcile,
 	}
+	storageManager.node = nodeWallet
 	// Create UTXO scanner if ARC is available (needed for merkle proofs).
 	if arcClient != nil {
 		defaultOutputs := providerDefaultOutputStore{provider: storageProvider, identityKey: storageIdentityKey}

@@ -6,6 +6,7 @@ import (
 	"sync"
 
 	"github.com/bsv-blockchain/go-wallet-toolbox/pkg/wdk"
+	"github.com/bsv-blockchain/go-wallet-toolbox/pkg/wdk/primitives"
 )
 
 // initializingWalletStorage retries initialization until it succeeds, before
@@ -15,6 +16,7 @@ type initializingWalletStorage struct {
 	wdk.WalletStorage
 	mu       sync.Mutex
 	settings *wdk.TableSettings
+	node     *NodeWallet
 }
 
 func (s *initializingWalletStorage) MakeAvailable(ctx context.Context) (*wdk.TableSettings, error) {
@@ -55,12 +57,28 @@ func (s *initializingWalletStorage) CreateAction(ctx context.Context, args wdk.V
 	if err := s.ready(ctx); err != nil {
 		return nil, err
 	}
+	if s.node != nil {
+		if err := s.node.checkAdvertSendWith(ctx, primitives.TXIDHexStrings(args.Options.SendWith).ToStringSlice()); err != nil {
+			return nil, err
+		}
+		fundingCtx, unlock, err := s.node.lockAdvertFundingSelection(ctx, args)
+		if err != nil {
+			return nil, err
+		}
+		defer unlock()
+		ctx = fundingCtx
+	}
 	return s.WalletStorage.CreateAction(ctx, args)
 }
 
 func (s *initializingWalletStorage) ProcessAction(ctx context.Context, args wdk.ProcessActionArgs) (*wdk.ProcessActionResult, error) {
 	if err := s.ready(ctx); err != nil {
 		return nil, err
+	}
+	if s.node != nil {
+		if err := s.node.checkAdvertProcess(ctx, args); err != nil {
+			return nil, err
+		}
 	}
 	return s.WalletStorage.ProcessAction(ctx, args)
 }

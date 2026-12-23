@@ -110,6 +110,9 @@ func (nw *NodeWallet) handleSignAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if args.Options != nil && nw.refuseHeldSendWith(r.Context(), w, args.Options.SendWith) {
+		return
+	}
 	result, err := nw.inner.SignAction(r.Context(), args, "anvil")
 	if err != nil {
 		writeActionError(w, err)

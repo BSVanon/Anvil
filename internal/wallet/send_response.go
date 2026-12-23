@@ -112,7 +112,22 @@ func (nw *NodeWallet) writeSendOutcome(w http.ResponseWriter, outcome walletSend
 	}
 }
 
+func writeAdvertGuardError(w http.ResponseWriter, err error) bool {
+	switch {
+	case errors.Is(err, errAdvertPostHeld):
+		writeJSON(w, http.StatusConflict, map[string]string{"error": advertPostHeldCode})
+	case errors.Is(err, errAdvertOutputHeld):
+		writeJSON(w, http.StatusConflict, map[string]string{"error": advertOutputHeldCode})
+	default:
+		return false
+	}
+	return true
+}
+
 func writeActionError(w http.ResponseWriter, err error) {
+	if writeAdvertGuardError(w, err) {
+		return
+	}
 	var processErr *toolboxerrors.ProcessActionError
 	if errors.As(err, &processErr) && len(processErr.SendWithResults) > 0 {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{

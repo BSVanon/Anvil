@@ -78,6 +78,8 @@ var brc31BodyRoutes = map[string]brc31BodyRoute{
 	"GET /messages/home":                       brc31JSONRoute(maxBRC31DefaultBody),
 	"POST /gateway/sites":                      brc31JSONRoute(gateway.MaxRegistrationBody),
 	"DELETE /gateway/sites/{domain}":           brc31JSONRoute(maxBRC31DefaultBody),
+	"GET /admin/adverts":                       brc31JSONRoute(maxBRC31DefaultBody),
+	"POST /admin/adverts/revoke":               brc31JSONRoute(maxAdvertRevokeBody),
 	"GET /admin/node":                          brc31JSONRoute(maxBRC31DefaultBody),
 	"GET /admin/settings":                      brc31JSONRoute(maxBRC31DefaultBody),
 	"PATCH /admin/settings":                    brc31JSONRoute(maxAdminJSONBody),

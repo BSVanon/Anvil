@@ -155,6 +155,8 @@ func recordAdvertLoads(dir string, state State, overlayExisted bool, recoverName
 	original := slices.Clone(names)
 	names = currentAdvertBindings(names, advertServiceOwners(state))
 	names = withoutRemovedAdvertNames(names, removed)
+	// A binding that needed repair can become readable after the record exists.
+	names = BindRefusedAdvertNames(dir, names)
 	seen := make(map[AdvertNames]bool, len(names))
 	for _, pair := range names {
 		seen[pair] = true
@@ -237,6 +239,8 @@ func AdvertRetentionWarnings(dir string, state State) []AdvertRetentionWarning {
 	for _, entry := range state.Refused {
 		refused[strings.TrimSuffix(entry.File, ".json")] = entry.Code
 	}
+	saved, _ := readAdvertNames(advertRemovalPath(dir))
+	bindings := append(slices.Clone(names), saved...)
 	var warnings []AdvertRetentionWarning
 	seen := make(map[string]bool)
 	for _, pair := range names {
@@ -251,6 +255,9 @@ func AdvertRetentionWarnings(dir string, state State) []AdvertRetentionWarning {
 			code = "declaration_not_loaded"
 		}
 		warnings = append(warnings, AdvertRetentionWarning{Topic: pair.Manager, Code: code})
+		if refused[pair.Manager] != "" && requiresAdvertBindingRepair(pair.Manager, dir, names, bindings) {
+			warnings = append(warnings, AdvertRetentionWarning{Topic: pair.Manager, Code: AdvertRetentionUnavailable})
+		}
 		seen[pair.Manager] = true
 	}
 	return warnings

@@ -33,6 +33,9 @@ func (nw *NodeWallet) advertOutputs(ctx context.Context, id uint) ([]*entity.Out
 }
 
 func (nw *NodeWallet) SnapshotChange(ctx context.Context, c nodepost.Candidate) ([]nodepost.Change, error) {
+	nw.advertFunding.mu.Lock()
+	defer nw.advertFunding.mu.Unlock()
+	nw.advertFunding.generation.Add(1)
 	action, err := nw.advertAction(ctx, c)
 	if err != nil || action.Status != wdk.TxStatusNoSend {
 		return nil, errAdvertState

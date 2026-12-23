@@ -60,7 +60,7 @@ func (a *Advertiser) SurplusAdvertisements(protocol overlay.Protocol, hosted fun
 	live := make([]types.UTXOReference, 0, len(refs))
 	ads := make(map[types.UTXOReference]*oa.Advertisement, len(refs))
 	for _, ref := range refs {
-		ad, err := a.hydrateAdvertisement(ctx, ref, protocol, topic)
+		ad, err := a.hydrateAdvertisement(ctx, ref, protocol, topic, true)
 		if err != nil || ad == nil || len(ad.Beef) == 0 || !hosted(ad.TopicOrService) {
 			continue
 		}

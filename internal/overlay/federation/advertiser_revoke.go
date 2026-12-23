@@ -7,6 +7,7 @@ import (
 	"log/slog"
 
 	oa "github.com/bsv-blockchain/go-overlay-services/pkg/core/advertiser"
+	"github.com/bsv-blockchain/go-sdk/chainhash"
 	"github.com/bsv-blockchain/go-sdk/overlay"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 	"github.com/bsv-blockchain/go-sdk/transaction/template/pushdrop"
@@ -25,7 +26,101 @@ var ErrNoSpendableAdvertisements = errors.New("no advertisement with stored BEEF
 // one is skipped no transaction is built and ErrNoSpendableAdvertisements is
 // returned.
 func (a *Advertiser) RevokeAdvertisements(ads []*oa.Advertisement) (overlay.TaggedBEEF, error) {
-	if a == nil || a.Wallet == nil {
+	if a == nil {
+		return overlay.TaggedBEEF{}, errors.New("federation: advertiser: nil wallet")
+	}
+	ctx := context.Background()
+	if a.Automatic != nil {
+		names := make([]string, 0, len(ads))
+		var named []string
+		topics := make(map[string]bool)
+		for _, ad := range ads {
+			if ad != nil && len(ad.Beef) != 0 {
+				names = append(names, ad.TopicOrService)
+				_, _, id, err := transaction.ParseBeef(ad.Beef)
+				if err != nil || id == nil {
+					return overlay.TaggedBEEF{}, errors.New("federation: invalid advertisement input")
+				}
+				named = append(named, (transaction.Outpoint{Txid: *id, Index: ad.OutputIndex}).String())
+				switch ad.Protocol {
+				case overlay.ProtocolSHIP:
+					topics["tm_ship"] = true
+				case overlay.ProtocolSLAP:
+					topics["tm_slap"] = true
+				}
+			}
+		}
+		if len(names) == 0 {
+			return overlay.TaggedBEEF{}, ErrNoSpendableAdvertisements
+		}
+		var admissionTopics []string
+		for _, topic := range []string{"tm_ship", "tm_slap"} {
+			if topics[topic] {
+				admissionTopics = append(admissionTopics, topic)
+			}
+		}
+		build := func(keep func([]byte) error) (overlay.TaggedBEEF, error) {
+			action := &manualRevocationAction{keepReference: keep, automatic: true}
+			return a.revokeAdvertisements(ctx, ads, a.Wallet, action)
+		}
+		if selected, ok := a.Automatic.(interface {
+			WithdrawSelected(context.Context, []string, []string, []string, func(func([]byte) error) (overlay.TaggedBEEF, error)) (overlay.TaggedBEEF, error)
+		}); ok {
+			return selected.WithdrawSelected(ctx, names, admissionTopics, named, build)
+		}
+		return a.Automatic.Withdraw(ctx, names, admissionTopics, build)
+	}
+	return a.revokeAdvertisements(ctx, ads, a.Wallet, nil)
+}
+
+const ManualRevocationLabel = nodeaction.ManualAdvertLabel
+
+// BuildRevocation signs without sending. keep records the wallet reference
+// before the inputs are signed. The caller must record the BEEF before submit.
+func (a *Advertiser) BuildRevocation(ctx context.Context, ads []*oa.Advertisement, signer *wallet.ProtoWallet, keep func([]byte) error) (overlay.TaggedBEEF, chainhash.Hash, error) {
+	var unlockWallet wallet.Interface = a.Wallet
+	if signer != nil {
+		unlockWallet = revokeInputWallet{Interface: a.Wallet, signer: signer}
+	}
+	action := &manualRevocationAction{keepReference: keep}
+	tagged, err := a.revokeAdvertisements(ctx, ads, unlockWallet, action)
+	return tagged, action.txid, err
+}
+
+// BuildAutomaticRevocation signs a withdrawal of reserved advertisement inputs.
+func (a *Advertiser) BuildAutomaticRevocation(ctx context.Context, ads []*oa.Advertisement, keep func([]byte) error) (overlay.TaggedBEEF, error) {
+	return a.revokeAdvertisements(ctx, ads, a.Wallet, &manualRevocationAction{automatic: true, keepReference: keep})
+}
+
+// BuildReservedRevocation also checkpoints the full wallet input set before signing.
+func (a *Advertiser) BuildReservedRevocation(ctx context.Context, ads []*oa.Advertisement, signer *wallet.ProtoWallet, keep func([]byte, []string) error) (overlay.TaggedBEEF, chainhash.Hash, error) {
+	var unlockWallet wallet.Interface = a.Wallet
+	if signer != nil {
+		unlockWallet = revokeInputWallet{Interface: a.Wallet, signer: signer}
+	}
+	action := &manualRevocationAction{keepInputs: keep}
+	tagged, err := a.revokeAdvertisements(ctx, ads, unlockWallet, action)
+	return tagged, action.txid, err
+}
+
+type manualRevocationAction struct {
+	keepReference func([]byte) error
+	keepInputs    func([]byte, []string) error
+	txid          chainhash.Hash
+	automatic     bool
+}
+
+type revokeInputWallet struct {
+	wallet.Interface
+	signer *wallet.ProtoWallet
+}
+
+func (w revokeInputWallet) CreateSignature(ctx context.Context, args wallet.CreateSignatureArgs, originator string) (*wallet.CreateSignatureResult, error) {
+	return w.signer.CreateSignature(ctx, args, originator)
+}
+
+func (a *Advertiser) revokeAdvertisements(ctx context.Context, ads []*oa.Advertisement, unlockWallet wallet.Interface, manual *manualRevocationAction) (overlay.TaggedBEEF, error) {
+	if a.Wallet == nil {
 		return overlay.TaggedBEEF{}, errors.New("federation: advertiser: nil wallet")
 	}
 	if len(ads) == 0 {
@@ -53,14 +148,13 @@ func (a *Advertiser) RevokeAdvertisements(ads []*oa.Advertisement) (overlay.Tagg
 		return overlay.TaggedBEEF{}, ErrNoSpendableAdvertisements
 	}
 	ads = spendable
-	ctx := context.Background()
 	inputBEEF := transaction.NewBeef()
 	inputs := make([]wallet.CreateActionInput, 0, len(ads))
 	unlockers := make([]*pushdrop.Unlocker, 0, len(ads))
 	outpoints := make([]transaction.Outpoint, 0, len(ads))
 	topics := make([]string, 0, 2)
 	topicSet := map[string]struct{}{}
-	pd := pushdrop.PushDrop{Wallet: a.Wallet}
+	pd := pushdrop.PushDrop{Wallet: unlockWallet}
 	for i, ad := range ads {
 		if ad == nil {
 			return overlay.TaggedBEEF{}, fmt.Errorf("federation: advertiser: nil ad at index %d", i)
@@ -104,12 +198,49 @@ func (a *Advertiser) RevokeAdvertisements(ads []*oa.Advertisement) (overlay.Tagg
 	if err != nil {
 		return overlay.TaggedBEEF{}, fmt.Errorf("federation: advertiser: encode revoke input BEEF: %w", err)
 	}
+	noSend := true
+	createOptions := &wallet.CreateActionOptions{NoSend: &noSend}
+	signOptions := &wallet.SignActionOptions{NoSend: &noSend}
+	labels := []string{nodeaction.Label}
+	if manual != nil {
+		if manual.automatic {
+			labels = append(labels, nodeaction.AutomaticAdvertLabel)
+		} else {
+			labels = append(labels, ManualRevocationLabel)
+		}
+	}
 	res, err := a.Wallet.CreateAction(ctx, wallet.CreateActionArgs{
 		Description: "SHIP/SLAP advertisement revocation",
-		Labels:      []string{nodeaction.Label},
+		Labels:      labels,
 		Inputs:      inputs,
 		InputBEEF:   inputBytes,
+		Options:     createOptions,
 	}, "")
+	if manual != nil && res != nil && res.SignableTransaction != nil {
+		ref := res.SignableTransaction.Reference
+		if len(ref) == 0 {
+			return overlay.TaggedBEEF{}, errors.New("federation: advertiser: revoke action returned no reference")
+		}
+		if manual.keepInputs != nil {
+			var reserved []string
+			_, tx, _, _ := transaction.ParseBeef(res.SignableTransaction.Tx)
+			if tx != nil {
+				for _, input := range tx.Inputs {
+					if input.SourceTXID == nil {
+						reserved = nil
+						break
+					}
+					outpoint := transaction.Outpoint{Txid: *input.SourceTXID, Index: input.SourceTxOutIndex}
+					reserved = append(reserved, outpoint.String())
+				}
+			}
+			if err := manual.keepInputs(ref, reserved); err != nil {
+				return overlay.TaggedBEEF{}, err
+			}
+		} else if err := manual.keepReference(ref); err != nil {
+			return overlay.TaggedBEEF{}, err
+		}
+	}
 	if err != nil {
 		return overlay.TaggedBEEF{}, fmt.Errorf("federation: advertiser: create revoke action: %w", err)
 	}
@@ -135,9 +266,13 @@ func (a *Advertiser) RevokeAdvertisements(ads []*oa.Advertisement) (overlay.Tagg
 		}
 		spends[uint32(inputIndex)] = wallet.SignActionSpend{UnlockingScript: unlockingScript.Bytes()} // #nosec G115 -- inputIndex is non-negative above.
 	}
-	signRes, err := a.Wallet.SignAction(ctx, wallet.SignActionArgs{Reference: res.SignableTransaction.Reference, Spends: spends}, "")
+	signRes, err := a.Wallet.SignAction(ctx, wallet.SignActionArgs{Reference: res.SignableTransaction.Reference, Spends: spends, Options: signOptions}, "")
 	if err != nil {
 		return overlay.TaggedBEEF{}, fmt.Errorf("federation: advertiser: sign revoke action: %w", err)
+	}
+	if manual != nil && signRes != nil && len(signRes.Tx) != 0 {
+		manual.txid = signRes.Txid
+		return overlay.TaggedBEEF{Beef: signRes.Tx, Topics: topics}, nil
 	}
 	if signRes == nil || len(signRes.Tx) == 0 {
 		return overlay.TaggedBEEF{}, errors.New("federation: advertiser: revoke action returned no signed transaction")

@@ -68,7 +68,9 @@ func (e *walletRouteError) Error() string { return e.message }
 // answering; one after it is an *afterWriteError. Neither names the token.
 func (n *walletNode) call(method, path string, payload any, timeout time.Duration) (int, []byte, error) {
 	var body io.Reader
-	if payload != nil {
+	if encoded, ok := payload.(io.ReadCloser); ok {
+		body = encoded
+	} else if payload != nil {
 		raw, err := json.Marshal(payload)
 		if err != nil {
 			return 0, nil, err

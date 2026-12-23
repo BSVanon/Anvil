@@ -48,6 +48,7 @@ type SDKBroadcaster struct {
 	logger      *slog.Logger
 	skipped     atomic.Uint64
 	lastSkipLog atomic.Int64
+	journaled   atomic.Pointer[func(string) bool]
 }
 
 // NewSDKBroadcaster wraps an Anvil Broadcaster for use by go-sdk
@@ -56,6 +57,12 @@ type SDKBroadcaster struct {
 // lifecycle.
 func NewSDKBroadcaster(inner *Broadcaster) *SDKBroadcaster {
 	return &SDKBroadcaster{inner: inner, logger: slog.Default()}
+}
+
+// SetJournaled identifies transactions whose durable poster owns this walk.
+// The engine may still admit those transactions to its overlay storage.
+func (a *SDKBroadcaster) SetJournaled(check func(string) bool) {
+	a.journaled.Store(&check)
 }
 
 // NewSDKBroadcasterWithLogger lets callers (tests, multi-tenant boots)
@@ -95,8 +102,11 @@ func (a *SDKBroadcaster) BroadcastCtx(_ context.Context, tx *transaction.Transac
 		}
 	}
 
-	raw := tx.Bytes()
 	txid := tx.TxID().String()
+	if check := a.journaled.Load(); check != nil && *check != nil && (*check)(txid) {
+		return &transaction.BroadcastSuccess{Txid: txid}, nil
+	}
+	raw := tx.Bytes()
 
 	// ARC needs the transaction in EXTENDED FORMAT (BIP-239 / EF): each input
 	// annotated with its source locking script + satoshis. A bare raw tx makes

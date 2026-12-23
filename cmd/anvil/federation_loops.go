@@ -186,8 +186,6 @@ func wireV3Federation(
 	return stop
 }
 
-// wireV3FederationMintWithRetention wires the advertisement loops after
-// declared topics have loaded. The caller starts GASP after startup wiring.
 func wireV3FederationMintWithRetention(
 	retentionBoot *error,
 	cfg *config.Config,
@@ -236,12 +234,16 @@ func wireV3FederationMintWithRetention(
 		log.Printf("v3 federation: SHIP/SLAP advertiser disabled")
 	} else if len(cfg.Overlay.PublishTopics) > 0 {
 		raw := federation.NewAdvertiser(nodeWallet, cfg.Node.PublicURL, shipStore, slapStore, anvilStore)
+		if mintSrc != nil && mintSrc.automatic != nil {
+			raw.Automatic = mintSrc.automatic
+		}
 		warnUnadvertisableHostingURL(logger, cfg.Node.PublicURL)
 		var chosenState *goodneighbour.State
 		if len(states) > 0 {
 			chosenState = states[0]
 		}
 		mint = newAdvertMintGate(cfg.Node.DataDir, advertiseInterval(cfg.Overlay.AdvertiseIntervalSecs), mintSrc, logger)
+		mint.journalUnavailable = mintSrc == nil || mintSrc.automatic == nil || mintSrc.automatic.poster == nil
 		plan, missing := planPublishedTopics(v3Eng, cfg.Overlay.PublishTopics)
 		adv := retainDeclaredAdverts(limitChosenAdvertiser(raw, chosenState, mint), cfg.Node.DataDir, plan.wants, retentionBoot, hostedAdvertNames(v3Eng))
 		if !closedNetwork && !cfg.Mesh.Unlisted {
@@ -253,22 +255,25 @@ func wireV3FederationMintWithRetention(
 			logger.Warn("published topic is not hosted and will not be advertised", "name", name)
 		}
 		logger.Info("selected topics will be published on-chain under the node identity key", "topics", cfg.Overlay.PublishTopics, "public_url", cfg.Node.PublicURL)
-		ledger, err := publication.Open(cfg.Node.DataDir, logger, time.Now)
-		if err != nil {
-			logger.Error("selected advertisement delivery ledger unavailable", "error", err)
-		} else {
-			go runChosenSyncAdvertisements(ctx, v3Eng, adv, plan, publicationTrackers, ledger, logger, cfg.Overlay.AdvertiseIntervalSecs, newChosenMintGate(chosenState, logger, mint))
+		if !mint.journalUnavailable {
+			go runChosenSyncAdvertisements(ctx, v3Eng, adv, plan, publicationTrackers, logger, cfg.Overlay.AdvertiseIntervalSecs, newChosenMintGate(chosenState, logger, mint))
 		}
 	} else {
 		adv := federation.NewAdvertiser(nodeWallet, cfg.Node.PublicURL, shipStore, slapStore, anvilStore)
+		if mintSrc != nil && mintSrc.automatic != nil {
+			adv.Automatic = mintSrc.automatic
+		}
 		warnUnadvertisableHostingURL(logger, cfg.Node.PublicURL)
 		var state *goodneighbour.State
 		if len(states) > 0 {
 			state = states[0]
 		}
 		mint = newAdvertMintGate(cfg.Node.DataDir, advertiseInterval(cfg.Overlay.AdvertiseIntervalSecs), mintSrc, logger)
+		mint.journalUnavailable = mintSrc == nil || mintSrc.automatic == nil || mintSrc.automatic.poster == nil
 		v3Eng.Advertiser = retainDeclaredAdverts(limitChosenAdvertiser(adv, state, mint), cfg.Node.DataDir, hostedAdvertNames(v3Eng), retentionBoot)
-		go runSyncAdvertisements(ctx, v3Eng, logger, cfg.Overlay.AdvertiseIntervalSecs, state)
+		if !mint.journalUnavailable {
+			go runSyncAdvertisements(ctx, v3Eng, logger, cfg.Overlay.AdvertiseIntervalSecs, state)
+		}
 	}
 
 	log.Printf("v3 federation wired: %d topics syncable via canonical SHIP/SLAP (trackers=%d)",
@@ -321,6 +326,12 @@ func runSyncAdvertisements(ctx context.Context, eng *engine.Engine, logger *slog
 	logger.Info("SyncAdvertisements loop started", "interval_secs", intervalSecs)
 	ticker := time.NewTicker(time.Duration(intervalSecs) * time.Second)
 	defer ticker.Stop()
+	var retry <-chan time.Time
+	if automaticAdvertActions(eng.Advertiser) != nil {
+		timer := time.NewTicker(publication.RetryInterval)
+		defer timer.Stop()
+		retry = timer.C
+	}
 	for {
 		select {
 		case <-ctx.Done():
@@ -329,26 +340,12 @@ func runSyncAdvertisements(ctx context.Context, eng *engine.Engine, logger *slog
 			if err := run(); err != nil {
 				logger.Error("SyncAdvertisements failed", "error", err)
 			}
+		case <-retry:
+			retryAdvertDelivery(ctx, eng, logger)
 		}
 	}
 }
 
-// runGASPSync ticks the standard-path GASP sync (syncStandardPeersOnce, the
-// pinned engine's StartGASPSync walk with Anvil's page loop and per-pair
-// backoff) at the configured cadence.
-// The canonical sync pulls peer state for each subscribed topic; new
-// admits propagate into our local index. v3.0.0-v3.0.6 hardcoded 5 min
-// (upstream overlay-express default) which translated to ~3 Mbps
-// sustained RX on small VPSes because the canonical engine re-pulls
-// advertisements with since=0 each cycle (no cursor persistence yet —
-// v3.0.8 candidate work). v3.0.7 makes this configurable + bumps
-// default to 1800s (30 min) — cuts bandwidth ~6x without meaningfully
-// degrading freshness, since topic admissions aren't high-rate. 0 or
-// unset → default 1800. Operators wanting tighter discovery can dial
-// down; aim for 60s as a practical floor. Each run is contained and bounded
-// to ten minutes by default, as in
-// runSyncAdvertisements: its SHIP lookups and peer fetches run go-sdk
-// code that trusts what peers send.
 const defaultGASPSyncRunTimeoutSecs = 600
 
 func runGASPSync(ctx context.Context, eng *engine.Engine, logger *slog.Logger, intervalSecs int, tracker *gaspstatus.Tracker) {

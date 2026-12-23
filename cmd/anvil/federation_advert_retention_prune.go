@@ -14,6 +14,11 @@ func (r *advertRetention) pruneRemovals(ctx context.Context, logger *slog.Logger
 	if r == nil || federationAdvertiserURLInvalid(r.advertiser) {
 		return
 	}
+	covered, err := coveredAdverts(automaticAdvertActions(r.advertiser))
+	if err != nil {
+		logger.Warn("declared advertisement removal cleanup unavailable", "code", operations.AdvertRetentionUnavailable)
+		return
+	}
 	pruned, err := operations.PruneAdvertRemovals(r.dir, func(applied []operations.AdvertNames) ([]operations.AdvertNames, error) {
 		managers, services := make(map[string]bool), make(map[string]bool)
 		for _, pair := range applied {
@@ -41,7 +46,7 @@ func (r *advertRetention) pruneRemovals(ctx context.Context, logger *slog.Logger
 			return nil, err
 		}
 		return slices.DeleteFunc(applied, func(pair operations.AdvertNames) bool {
-			return managers[pair.Manager] || services[pair.Service]
+			return managers[pair.Manager] || services[pair.Service] || covered[pair.Manager] || covered[pair.Service]
 		}), nil
 	})
 	for _, pair := range pruned {

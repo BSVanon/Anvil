@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/nodepost"
 	"github.com/BSVanon/Anvil/internal/overlay/enginelog"
 	"github.com/BSVanon/Anvil/internal/wallet"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/advertiser"
@@ -21,7 +22,6 @@ const mintBackoffCap = 24 * time.Hour
 // Reasons a mint is refused. They appear in the one line logged when the gate
 // changes state, and nowhere else.
 const (
-	mintReasonRepair  = "wallet repair active"
 	mintReasonPending = "last advertisement mint still pending in the wallet"
 	mintReasonBackoff = "backing off after failed advertisement mints"
 )
@@ -36,12 +36,10 @@ func advertiseInterval(secs int) time.Duration {
 
 var errMintGated = enginelog.ErrAdvertMintPaused
 
-// mintSources are the wallet facts the gate reads. Either may be nil: a nil
-// repairActive never blocks, and a nil verdict leaves the last mint pending
-// until it is old enough not to block.
+// A nil verdict leaves the last mint pending until it ages out of the gate.
 type mintSources struct {
-	repairActive func() bool
-	verdict      func(ctx context.Context, txid string) (wallet.TxVerdict, error)
+	verdict   func(ctx context.Context, txid string) (wallet.TxVerdict, error)
+	automatic *automaticAdverts
 }
 
 // walletMintSources reads the node wallet. A nil wallet gives nil sources.
@@ -49,23 +47,16 @@ func walletMintSources(nw *wallet.NodeWallet) *mintSources {
 	if nw == nil {
 		return nil
 	}
-	return &mintSources{
-		repairActive: func() bool { return nw.ReconcileSnapshot().RepairActive() },
-		verdict:      nw.TxVerdict,
-	}
+	return &mintSources{verdict: nw.TxVerdict}
 }
 
 // advertMintGate decides whether the node may mint SHIP/SLAP advertisements.
-// Both advertisement paths share one gate. It refuses a create while the wallet
-// repair is active, while a mint of the last cycle is still pending in the
-// wallet and younger than twice the advertise interval, and while a failure
-// backoff runs. Revokes never ask it. A nil gate never blocks and records
-// nothing.
+// Both paths wait for recent pending mints and failed-mint backoff. Revokes
+// never ask the mint gate.
 //
 // A cycle (StartCycle to EndCycle) is judged once: the first create that
 // passes every rule grants the rest of the cycle, so the SHIP and SLAP creates
-// of one cycle both go ahead. A granted cycle still stops if repair turns
-// active mid-cycle. The pending rule and the backoff judge the next cycle.
+// of one cycle both go ahead. Funding is checked separately for each mint.
 type advertMintGate struct {
 	mu       sync.Mutex
 	path     string
@@ -80,7 +71,9 @@ type advertMintGate struct {
 	fresh    bool             // the next recorded create starts a new set of mints
 	expect   []expectedAdvert // the last cycle's adverts, until the legacy path checks them
 
-	repairPausedAt *time.Time // first repair refusal in the current pause, for doctor
+	journalUnavailable bool
+	fundingUnavailable bool
+	fundingUnconfirmed bool
 }
 
 type expectedAdvert struct {
@@ -103,6 +96,13 @@ func newAdvertMintGateAt(dir string, interval time.Duration, src *mintSources, l
 		g.path = filepath.Join(dir, mintStateFile)
 	}
 	g.st = loadMintState(g.path, logger, now())
+	if g.src.automatic != nil {
+		hadSavedMints := len(g.st.Mints) != 0
+		g.loadJournalMints()
+		if hadSavedMints {
+			g.saveLocked()
+		}
+	}
 	return g
 }
 
@@ -134,16 +134,14 @@ func (g *advertMintGate) Allow() error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	var reason string
-	if g.granted {
-		if g.repairLocked() {
-			reason = mintReasonRepair
-		}
-	} else if reason = g.reasonLocked(); reason == "" {
+	if !g.granted {
+		reason = g.reasonLocked()
+	}
+	if !g.granted && reason == "" {
 		g.fresh = true
 		g.expect = g.expect[:0]
 		g.granted = g.cycle
 	}
-	g.recordDoctorDecisionLocked(reason)
 	g.noteLocked(reason)
 	if reason != "" {
 		return errMintGated
@@ -151,14 +149,7 @@ func (g *advertMintGate) Allow() error {
 	return nil
 }
 
-func (g *advertMintGate) repairLocked() bool {
-	return g.src.repairActive != nil && g.src.repairActive()
-}
-
 func (g *advertMintGate) reasonLocked() string {
-	if g.repairLocked() {
-		return mintReasonRepair
-	}
 	g.readVerdictsLocked()
 	now := g.now()
 	for _, m := range g.st.Mints {
@@ -220,7 +211,11 @@ func (g *advertMintGate) failLocked() {
 }
 
 func (g *advertMintGate) saveLocked() {
-	if err := saveMintState(g.path, g.st); err != nil && g.logger != nil {
+	state := g.st
+	if g.src.automatic != nil {
+		state.Mints = nil
+	}
+	if err := saveMintState(g.path, state); err != nil && g.logger != nil {
 		g.logger.Warn("advertisement mint gate state not saved", "error", err)
 	}
 }
@@ -368,5 +363,21 @@ func confirmLegacyMint(eng *engine.Engine) {
 	}
 	if la, ok := eng.Advertiser.(limitedAdvertiser); ok {
 		la.mint.ConfirmLegacySubmit(eng.HostingURL, la.Advertiser.FindAllAdvertisements)
+	}
+}
+
+func (g *advertMintGate) loadJournalMints() {
+	g.st.Mints = nil
+	entries, err := g.src.automatic.poster.Entries()
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		if entry.Kind == nodepost.Mint && entry.Stage == nodepost.StageSigned && g.now().Sub(entry.FirstSeen) < 2*g.interval {
+			g.st.Mints = append(g.st.Mints, mintRec{TxID: entry.Original.TxID, At: entry.FirstSeen})
+		}
+	}
+	if len(g.st.Mints) > maxCycleMints {
+		g.st.Mints = g.st.Mints[len(g.st.Mints)-maxCycleMints:]
 	}
 }

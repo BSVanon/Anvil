@@ -288,7 +288,7 @@ func NewServer(cfg ServerConfig) *Server {
 		sseHeartbeat:         sseHeartbeat,
 		proofRefreshInterval: proofRefresh,
 		memberGASP:           cfg.MemberGASP.normalized(),
-		admin:                newAdminState(cfg.Admin),
+		admin:                newAdminState(cfg.Admin, cfg.TrustProxy),
 		storageSubmit:        cfg.StorageSubmit,
 	}
 	s.bindBackupHomeOwnerAllowance(cfg)

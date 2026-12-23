@@ -33,6 +33,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sync"
 
 	"github.com/bsv-blockchain/go-overlay-discovery-services/pkg/types"
 	"github.com/syndtr/goleveldb/leveldb"
@@ -56,7 +57,8 @@ const (
 // ship.NewStorage; the canonical ship.LookupService + ship.TopicManager
 // accept any StorageInterface implementation.
 type SHIPStorage struct {
-	db *leveldb.DB
+	advertisementActions sync.Mutex
+	db                   *leveldb.DB
 }
 
 // SHIPHost identifies an advertised topic host.

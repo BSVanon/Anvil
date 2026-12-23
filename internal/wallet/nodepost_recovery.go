@@ -9,6 +9,7 @@ import (
 	"slices"
 
 	"github.com/BSVanon/Anvil/internal/headers"
+	"github.com/BSVanon/Anvil/internal/nodeaction"
 	"github.com/BSVanon/Anvil/internal/nodepost"
 	"github.com/bsv-blockchain/go-sdk/chainhash"
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
@@ -173,15 +174,7 @@ func (nw *NodeWallet) recoverParkedReplacement(ctx context.Context, original nod
 	if err != nil || known[id] == nil || known[id].Status != wdk.ProvenTxStatusNoSend {
 		return nodepost.Candidate{}, false
 	}
-	beef, err := transaction.NewBeefFromBytes(known[id].InputBEEF)
-	if err != nil {
-		return nodepost.Candidate{}, false
-	}
-	entry, err := beef.MergeRawTx(known[id].RawTx, nil)
-	if err != nil || entry.Transaction.TxID().String() != id {
-		return nodepost.Candidate{}, false
-	}
-	signed, err := beef.AtomicBytes(entry.Transaction.TxID())
+	signed, err := signedAdvertBEEF(known[id].InputBEEF, known[id].RawTx, id)
 	if err != nil {
 		return nodepost.Candidate{}, false
 	}
@@ -191,8 +184,8 @@ func (nw *NodeWallet) recoverParkedReplacement(ctx context.Context, original nod
 		return nodepost.Candidate{}, false
 	}
 	a, err := transaction.NewTransactionFromBEEF(original.Signed)
-	b := entry.Transaction
-	if err != nil || a.Version != b.Version || a.LockTime != b.LockTime || len(b.Inputs) != 1 ||
+	b, signedErr := transaction.NewTransactionFromBEEF(c.Signed)
+	if err != nil || signedErr != nil || a.Version != b.Version || a.LockTime != b.LockTime || len(b.Inputs) != 1 ||
 		a.Inputs[0].SequenceNumber != b.Inputs[0].SequenceNumber {
 		return nodepost.Candidate{}, false
 	}
@@ -260,12 +253,13 @@ func (nw *NodeWallet) prepareAdvertReplacement(ctx context.Context, c nodepost.C
 		return nil, errAdvertState
 	}
 	outpoint := transaction.Outpoint{Txid: *id, Index: input.Vout}
-	noSend, sign := true, false
 	args := sdk.CreateActionArgs{
 		Description: action.Description, InputBEEF: fundingBEEF,
 		Version: &original.Version, LockTime: &original.LockTime,
-		Inputs:  []sdk.CreateActionInput{{Outpoint: outpoint, InputDescription: "Node advert funding", UnlockingScriptLength: 108}},
-		Options: &sdk.CreateActionOptions{NoSend: &noSend, SignAndProcess: &sign, RandomizeOutputs: &sign},
+		Inputs: []sdk.CreateActionInput{{Outpoint: outpoint, InputDescription: "Node advert funding", UnlockingScriptLength: advertUnlockingLength}},
+	}
+	if slices.Contains(action.Labels, nodeaction.AutomaticAdvertLabel) {
+		args.Labels = []string{nodeaction.AutomaticAdvertLabel}
 	}
 	args.Outputs = advertPaymentOutputs(original, change)
 	if len(args.Outputs) == 0 {
@@ -280,33 +274,14 @@ func (nw *NodeWallet) prepareAdvertReplacement(ctx context.Context, c nodepost.C
 		if err := checkpoint(nil); err != nil {
 			return nodepost.Candidate{}, errAdvertState
 		}
-		result, err := nw.inner.CreateAction(ctx, args, "anvil")
-		if err != nil || result == nil || result.SignableTransaction == nil {
-			return nodepost.Candidate{}, errAdvertState
-		}
-		signable := result.SignableTransaction
-		tx, err := transaction.NewTransactionFromBEEF(signable.Tx)
-		if err != nil || len(tx.Inputs) != 1 || !tx.Inputs[0].SourceTXID.Equal(*id) || tx.Inputs[0].SourceTxOutIndex != input.Vout {
-			return nodepost.Candidate{}, errAdvertState
-		}
 		sequence := original.Inputs[0].SequenceNumber
-		tx.Inputs[0].SequenceNumber = sequence
-		tx.Inputs[0].SetSourceTxOutput(&transaction.TransactionOutput{
+		source := &transaction.TransactionOutput{
 			Satoshis: uint64(input.Satoshis), LockingScript: script.NewFromBytes(input.LockingScript),
-		})
-		unlocking, err := unlock.Sign(tx, 0)
+		}
+		replacement, err := signExplicitAdvert(ctx, nw.inner, args, source, unlock, &sequence, func([]byte) error { return nil })
 		if err != nil {
 			return nodepost.Candidate{}, errAdvertState
 		}
-		signed, err := nw.inner.SignAction(ctx, sdk.SignActionArgs{
-			Reference: signable.Reference,
-			Spends:    map[uint32]sdk.SignActionSpend{0: {UnlockingScript: *unlocking, SequenceNumber: &sequence}},
-			Options:   &sdk.SignActionOptions{NoSend: &noSend},
-		}, "anvil")
-		if err != nil || signed == nil {
-			return nodepost.Candidate{}, errAdvertState
-		}
-		replacement := nodepost.Candidate{TxID: signed.Txid.String(), Signed: signed.Tx, Reference: string(signable.Reference), Funding: c.Funding}
 		replacement.Change, err = nw.SnapshotChange(ctx, replacement)
 		if err != nil || len(replacement.Change) == 0 {
 			return nodepost.Candidate{}, errAdvertState

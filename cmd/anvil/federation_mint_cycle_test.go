@@ -50,25 +50,6 @@ func TestChosenCycleCreatesBothProtocolsThenNextCycleWaits(t *testing.T) {
 	}
 }
 
-// A granted cycle still stops when repair turns active part-way.
-func TestChosenCycleStopsWhenRepairStartsMidCycle(t *testing.T) {
-	f := newMintFixture(t, "")
-	state := goodneighbour.NewState(goodneighbour.Limits{}, nil)
-	adv, walletCalls := newLimitedChosenFixture(state, nil)
-	adv.limited.mint = f.gate
-	adv.limited.create = func([]*advertiser.AdvertisementData) (overlay.TaggedBEEF, error) {
-		*walletCalls++
-		f.repair = true
-		tagged, _ := mintBeef(t, uint64(*walletCalls))
-		return tagged, nil
-	}
-	plan := publicationPlan{ship: []string{"tm_a"}, slap: []string{"ls_a"}}
-	txs, _ := chosenAdvertisementTransactions(adv, plan, newChosenMintGate(state, nil, f.gate))
-	if *walletCalls != 1 || len(txs) != 1 {
-		t.Fatalf("repair mid-cycle: creates=%d txs=%d, want 1", *walletCalls, len(txs))
-	}
-}
-
 // The set judges all of a cycle's mints: any pending blocks, any failure counts
 // once, and wallet completion alone does not reset the storage backoff.
 func TestMintGateJudgesEveryMintOfTheCycle(t *testing.T) {

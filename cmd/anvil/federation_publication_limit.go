@@ -77,6 +77,7 @@ func limitChosenAdvertiser(adv *federation.Advertiser, state *goodneighbour.Stat
 	}
 	limited := limitedAdvertiser{Advertiser: adv, mint: gate}
 	if state != nil {
+		limited.tripped = state.AdvertLimitTripped
 		limited.reserve, limited.commit, limited.rollback = state.ReserveAdverts, state.CommitAdverts, state.RollbackAdverts
 	}
 	return limited
