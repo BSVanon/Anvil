@@ -21,12 +21,17 @@ const (
 	paymentReceived
 	chainTip
 	chainReorg
+	overlaySpent
+	storageStored
+	storageRenewed
+	storageExpired
 	familyCount
 )
 
 var familyNames = [familyCount]string{
 	"envelope.stored", "message.received", "watch.tx", "overlay.admitted",
 	"payment.received", "chain.tip", "chain.reorg",
+	"overlay.spent", "storage.stored", "storage.renewed", "storage.expired",
 }
 
 func parseFamily(name string) (eventFamily, bool) {

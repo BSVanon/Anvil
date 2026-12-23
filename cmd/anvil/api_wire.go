@@ -80,6 +80,7 @@ func (rt *nodeRuntime) wireAPI() {
 	}
 	pushHub := rt.openPush()
 	storageStore, storageOptions := rt.openStorage()
+	rt.hostStore = storageStore
 	ohttpGateway, err := rt.openOHTTP()
 	if err != nil {
 		fatalf("OHTTP gateway: %v", err)

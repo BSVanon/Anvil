@@ -9,6 +9,7 @@ import (
 	"github.com/BSVanon/Anvil/internal/api"
 	"github.com/BSVanon/Anvil/internal/config"
 	"github.com/BSVanon/Anvil/internal/sidecar"
+	hoststorage "github.com/BSVanon/Anvil/internal/storage"
 )
 
 func (rt *nodeRuntime) initSidecars() {
@@ -68,6 +69,11 @@ func (rt *nodeRuntime) prepareSidecars(srv *api.Server) func() {
 	}
 	if rt.anvilStore != nil {
 		rt.anvilStore.SetSidecarEvents(events.RecordOverlay)
+	}
+	if rt.hostStore != nil {
+		rt.hostStore.SetSidecarEvents(hoststorage.EventHooks{
+			Stored: events.RecordStorageStored, Renewed: events.RecordStorageRenewed, Expired: events.RecordStorageExpired,
+		})
 	}
 	srv.SetSidecarPaymentEvents(events)
 	srv.SetSidecars(registry)

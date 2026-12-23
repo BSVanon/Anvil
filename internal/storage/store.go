@@ -25,6 +25,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/store"
@@ -110,6 +111,7 @@ type Store struct {
 	cancel       context.CancelFunc
 	gcDone       chan struct{}
 	advertDone   chan struct{}
+	events       atomic.Pointer[EventHooks]
 	closeOnce    sync.Once
 	closeErr     error
 }

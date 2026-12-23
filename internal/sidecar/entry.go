@@ -219,13 +219,14 @@ const (
 	ScopePrivateRead   = "private_read"
 	ScopeAdminRead     = "admin_read"
 	ScopeAdminWrite    = "admin_write"
+	ScopeWatch         = "watch"
 )
 
 func (e Entry) validateScopes() error {
 	seen := make(map[string]bool)
 	for _, scope := range e.Scopes {
 		switch scope {
-		case ScopePublish, ScopeOverlaySubmit, ScopeBroadcast, ScopePrivateRead, ScopeAdminRead, ScopeAdminWrite:
+		case ScopePublish, ScopeOverlaySubmit, ScopeBroadcast, ScopePrivateRead, ScopeAdminRead, ScopeAdminWrite, ScopeWatch:
 		default:
 			return &entryRefusal{"invalid sidecar scope"}
 		}

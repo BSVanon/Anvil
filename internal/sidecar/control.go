@@ -52,6 +52,7 @@ func (r *Registry) EnableControl(dataDir, apiListen string) *Control {
 		replays: make(map[string]*replayCache), reads: make(map[string]int),
 	}
 	r.control = c
+	r.journal.Store(c.journal)
 	return c
 }
 

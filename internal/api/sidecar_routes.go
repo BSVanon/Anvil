@@ -12,6 +12,7 @@ import (
 // SetSidecars installs the daemon's registry before the server starts.
 func (s *Server) SetSidecars(registry *sidecar.Registry) {
 	s.sidecars = registry
+	s.pruneSidecarWatches(registry)
 }
 
 func (s *Server) SetSidecarPaymentEvents(events *sidecar.Journal) {

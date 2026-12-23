@@ -32,6 +32,8 @@ type Registry struct {
 	client          *http.Client
 	transport       *http.Transport
 	control         *Control
+	scopeHook       atomic.Pointer[scopeHook]
+	journal         atomic.Pointer[Journal] // set with the control; read by event sources that predate it
 	catalog         BindingCatalog
 	bindings        atomic.Pointer[decisionBindings]
 	envelopeOutages envelopeOutages
@@ -190,6 +192,12 @@ func (r *Registry) pauseUnconfirmed() {
 }
 
 func (r *Registry) replaceServices(entries []Entry, blocked string, retainBindings bool, keys map[string]credential, updateKeys bool) {
+	if blocked != blockAllRegistrations {
+		// A state fault blocks every registration with no entries to report:
+		// that is no change of who holds a scope, so nothing is told, and the
+		// recovery that restores the entries finds claims as they were.
+		defer r.notifyScopeHolders(entries) // after the lock below is released
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if updateKeys {

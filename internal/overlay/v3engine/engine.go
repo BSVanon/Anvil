@@ -38,6 +38,8 @@ import (
 type countingLookup struct {
 	inner engine.LookupService
 	reg   *health.Registry
+	// spent, when set, is told of each spent output (spent_event.go).
+	spent spentEvent
 }
 
 var _ engine.LookupService = countingLookup{}
@@ -103,6 +105,7 @@ func (c countingLookup) OutputSpent(ctx context.Context, payload *engine.OutputS
 	if payload != nil {
 		topic = payload.Topic
 	}
+	c.noteSpent(ctx, payload)
 	return c.stateChange(topic, func() error { return c.inner.OutputSpent(ctx, payload) })
 }
 
@@ -229,6 +232,9 @@ type Config struct {
 	// a fault-injecting store between that view and the real one.
 	storageOverride  engine.Storage
 	declaredBEEFCaps map[string]uint64
+	// spentOverride stands in for the side-car journal as the spent-output
+	// reporter, so a test sees the events the engine would send.
+	spentOverride spentEvent
 }
 
 // New constructs an engine.Engine wired with Anvil's four canonical
@@ -337,7 +343,7 @@ func New(cfg *Config) (*engine.Engine, error) {
 	// detachedLookup goes outside it so that no notification the engine makes
 	// can be cancelled part-way through a commit (detached.go).
 	for name, svc := range lookupServices {
-		lookupServices[name] = detachedLookup{inner: countingLookup{inner: svc, reg: health.Default}}
+		lookupServices[name] = detachedLookup{inner: countingLookup{inner: svc, reg: health.Default, spent: spentEventFor(name, cfg)}}
 	}
 	broadcaster := cfg.Broadcaster
 	if broadcaster != nil && cfg.Sidecars != nil {

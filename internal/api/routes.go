@@ -85,8 +85,8 @@ func (s *Server) routes() {
 	s.mux.Handle("GET /content/{origin}/{path...}", contentCachePolicy(s, s.openRead(s.contentDirectory.ServeHTTP)))
 
 	// Address watching (mempool)
-	s.mux.HandleFunc("POST /mempool/watch", s.requireAuth(s.handleAddWatch))
-	s.mux.HandleFunc("DELETE /mempool/watch", s.requireAuth(s.handleRemoveWatch))
+	s.mux.HandleFunc("POST /mempool/watch", s.watchRoute(s.requireAuth(s.handleAddWatch), s.handleSidecarAddWatch))
+	s.mux.HandleFunc("DELETE /mempool/watch", s.watchRoute(s.requireAuth(s.handleRemoveWatch), s.handleSidecarRemoveWatch))
 	s.mountPaidRoute("GET /mempool/watch", s.openRead(s.handleListWatch))
 	s.mountPaidRoute("GET /mempool/watch/history", s.openRead(s.handleWatchHistory))
 	s.mountPaidRoute("GET /mempool/watch/subscribe", s.openRead(s.handleWatchSubscribe))

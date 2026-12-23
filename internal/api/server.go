@@ -109,6 +109,7 @@ type Server struct {
 	sseHub               *envelopeHub
 	msgHub               *messageHub
 	watcher              *mempool.Watcher
+	sidecarWatch         sidecarWatches // addresses side-cars added with the watch scope
 	proofFetcher         beefFetcher
 	proofRefreshMu       sync.Mutex
 	proofRefreshes       map[string]time.Time

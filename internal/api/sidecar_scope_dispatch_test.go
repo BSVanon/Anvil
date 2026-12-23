@@ -100,7 +100,8 @@ func TestScopedRouteBodyCaps(t *testing.T) {
 	for pattern, spec := range sidecarRoutes {
 		var want int64
 		switch pattern {
-		case "POST /data", "PUT /admin/topics/{manager}", "DELETE /admin/topics/{manager}", "DELETE /admin/topic-rules":
+		case "POST /data", "PUT /admin/topics/{manager}", "DELETE /admin/topics/{manager}", "DELETE /admin/topic-rules",
+			"POST /mempool/watch", "DELETE /mempool/watch":
 			want = 64 << 10
 		case "/submit":
 			want = 2 << 20

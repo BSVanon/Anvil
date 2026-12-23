@@ -31,6 +31,7 @@ type scopedFixture struct {
 	client    *http.Client
 	sequence  uint64
 	logs      *sidecarAuditLog
+	control   *sidecar.Control
 }
 
 type sidecarAuditLog struct {
@@ -75,7 +76,7 @@ func newScopedFixture(t *testing.T, srv *Server, overlayLimit int64) *scopedFixt
 	t.Cleanup(control.Close)
 	srv.SetSidecarControl(control, overlayLimit, overlayLimit)
 	srv.SetSidecars(registry)
-	return &scopedFixture{Registry: registry, dir: dir, base: "http://" + addr, logs: logs,
+	return &scopedFixture{Registry: registry, control: control, dir: dir, base: "http://" + addr, logs: logs,
 		client: &http.Client{Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		}},

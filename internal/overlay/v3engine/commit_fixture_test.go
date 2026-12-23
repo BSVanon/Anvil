@@ -172,8 +172,8 @@ func newStallingEngineWithBroadcaster(t *testing.T, broadcaster transaction.Broa
 }
 
 // newStallingEngineQuota is newStallingEngineWithBroadcaster with
-// overlay.topic_max_bytes set to quota (0 leaves it off).
-func newStallingEngineQuota(t *testing.T, broadcaster transaction.Broadcaster, quota int64) *stallingEngine {
+// overlay.topic_max_bytes set to quota (0 leaves it off); mutate edits the Config.
+func newStallingEngineQuota(t *testing.T, broadcaster transaction.Broadcaster, quota int64, mutate ...func(*Config)) *stallingEngine {
 	t.Helper()
 	root := t.TempDir()
 	open := func(name string) *leveldb.DB {
@@ -202,7 +202,7 @@ func newStallingEngineQuota(t *testing.T, broadcaster transaction.Broadcaster, q
 	store := anvilstorage.New(storageDB)
 	stall := &stallingStorage{Storage: store}
 	var declaredService *declaredlookup.LookupService
-	eng, err := New(&Config{
+	cfg := &Config{
 		Storage:       store,
 		HeadersStore:  hdrStore,
 		LookupDB:      lookupDB,
@@ -214,7 +214,11 @@ func newStallingEngineQuota(t *testing.T, broadcaster transaction.Broadcaster, q
 		},
 		Broadcaster:     broadcaster,
 		storageOverride: stall,
-	})
+	}
+	for _, apply := range mutate {
+		apply(cfg)
+	}
+	eng, err := New(cfg)
 	if err != nil {
 		t.Fatalf("v3engine.New: %v", err)
 	}

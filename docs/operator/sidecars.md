@@ -410,6 +410,19 @@ Each grant covers the whole family, including private metadata where present.
 | `payment.received` | Registered `route` pattern, `sats`, `txid` for node routes. Side-car payments arrive in the signed forward. |
 | `chain.tip` | Tip `height` and `hash`. |
 | `chain.reorg` | New tip `height`, `hash` and reorg `depth`. |
+| `overlay.spent` | `topic`, `txid` and `vout` of an admitted output that was spent, and the `spending_txid`. Reported once, after the submit that spent it returns success: a submit that fails (a refused broadcast, a failed commit) or panics reports nothing, the retry that commits reports once, and resubmitting a transaction already applied reports nothing more. If a commit fails after the broadcast went out, the overlay has already dropped the spent output and that spend is never reported. An output admitted in two topics gives one event per topic. |
+| `storage.stored` | `hash` (the content's SHA-256), `size` in bytes and `expiry` in Unix seconds, when an upload is kept. An upload the node deletes because its advert could not be minted reports nothing; one whose advert is minted but not yet submitted is kept, and reports. |
+| `storage.renewed` | The same three fields, with the new `expiry`, when a renewal is admitted. A renewal whose answer was lost and is admitted later reports once, when it is admitted. |
+| `storage.expired` | The same three fields, when the expiry pass removes an object. A manual delete reports nothing. Objects that expire while the node is stopped report nothing. |
+
+`overlay.spent` and `overlay.admitted` carry no closed-network marker: they
+report the topic and nothing about where the output came from. A side-car that
+republishes these events to the public must filter by topic itself.
+
+The four families added in v3.10.2 carry exactly the fields above. They never
+carry file content, an uploader's identity, a client address or a payment. A
+family nobody is granted never reaches the journal, and a journal with none of
+these grants records and answers as it did before.
 
 Each event has `seq`, Unix-second `time`, `family` and `data`. Send
 `after` as the last scanned sequence (exclusive, default 0), `limit` as 1–1,000
@@ -448,12 +461,50 @@ Only the following powers can be granted. Grant each explicitly using the
 | `private_read` | `GET /data`, `/data/subscribe`, `/topics`, `/topics/{topic…}`, `/identity/{pubkey}` and `/stats`. Includes private data where those routes expose it. |
 | `admin_read` | Admin GET routes for node, settings, sites (including scope and DNS), peers, upgrade status, doctor, topics, topic rules, transaction folder, storage status/files/blocklist, OHTTP status and channel metadata. |
 | `admin_write` | Admin writes for site registration, pins and scope limits, peer rosters, declared topics and topic rules, and the transaction folder. A roster edit that would reopen a closed mesh is refused. |
+| `watch` | `POST /mempool/watch` and `DELETE /mempool/watch`, to add and remove watched addresses (see below). |
 
 Wallet and channel spending, private keys, restart, upgrade changes, settings
 writes, side-car management, messaging, queue administration, payment recovery,
 key rotation, storage unblock and other storage admin writes are never
 grantable. All routes outside the explicit allowlist remain outside these
 grants.
+
+### The `watch` scope
+
+An entry with `watch` adds addresses with `POST /mempool/watch` and removes
+them with `DELETE /mempool/watch`, each with the body
+`{"addresses":["<P2PKH address>", …]}`. It reads nothing else of the watch
+list through the grant. **The list itself is public on a default node.**
+`GET /mempool/watch`, `/mempool/watch/history` and `/mempool/watch/subscribe`
+are open read routes, so every address a side-car adds becomes visible to
+anyone who can read them, together with its hits. Grant `watch` only knowing
+that. Addresses added this way also appear in the `watch.tx` feed for any
+side-car granted that family.
+
+- **Cap.** One entry keeps at most 100 claimed addresses
+  (`maxSidecarWatchAddresses`). A request that would pass the cap, or that
+  holds an address that does not parse or more than 100 addresses, is refused
+  whole and adds nothing. A body over 64 KiB is refused earlier, by the
+  side-car layer, with 413 `ERR_SIDECAR_BODY_TOO_LARGE`.
+- **Answers reveal nothing about the operator's list.** Success is
+  `{"added":n,"watching":m}` or `{"removed":n,"watching":m}`, where `watching`
+  is this entry's own claims. The answers, the counts and the cap refusal are
+  the same whether or not the operator or another entry already watches an
+  address. The operator's own watches take no room in the cap.
+- **Claims.** An entry ends only its own claims. An address stays watched while
+  the operator or another entry still wants it. If the operator removes an
+  address, the address is no longer watched and every entry's claim on it ends.
+- **Lifetime.** The list is in memory, as the operator's is: a restart clears
+  both. Removing an entry, or taking the `watch` scope away from it, ends its
+  claims: the addresses nobody else wants are unwatched at once, and an entry
+  that later takes the same name starts empty. A registry state fault (an
+  unreadable or damaged state file) is not a removal: it keeps every watch and
+  claim as it was, and the recovery that restores the entries finds them intact.
+- **Errors.** Fixed codes `ERR_SIDECAR_WATCH_REQUEST` (400),
+  `ERR_SIDECAR_WATCH_LIMIT` (422) and `ERR_SIDECAR_WATCH_UNAVAILABLE` (503, the
+  watcher is off). Without the scope the call is refused as for any ungranted
+  route.
+- The operator's own watches and routes are unchanged.
 
 ## Overlay decisions
 
@@ -676,6 +727,9 @@ keeps the client's HTTP/1.1 connection for the next request.
 | `ERR_SIDECAR_STREAM_LIMIT` | 429 | Eight scoped streams for the entry are already open. |
 | `ERR_SIDECAR_TIMEOUT` | 504 | Request buffering or the upstream exchange timed out. |
 | `ERR_SIDECAR_UNAVAILABLE` | 502 or 503 | 502 for an unavailable secret, failed exchange, invalid quote, unexpected upstream 402 or oversized response. 503 for an unhealthy or retired entry, or unavailable BRC-31 support. |
+| `ERR_SIDECAR_WATCH_LIMIT` | 422 | The `watch` scope request would take the entry past its 100 addresses. |
+| `ERR_SIDECAR_WATCH_REQUEST` | 400 | The `watch` scope request body is not valid JSON, is empty, holds more than 100 addresses, or holds an address that does not parse. |
+| `ERR_SIDECAR_WATCH_UNAVAILABLE` | 503 | The node's address watcher is off. |
 | `ERR_SIDECAR_WEBSOCKET` | 400 | A WebSocket upgrade is disabled or the client handshake is invalid. |
 | `ERR_SIDECAR_WRITE_REJECTED` | 503 | The write was rejected because registry storage or the persisted registry was unavailable. |
 
@@ -687,7 +741,7 @@ scope or event grant as access to local node data. Side-car secrets, node
 private keys, operator credentials, original payment headers and raw upstream
 failure details stay off the public interface. The signed receipt carries
 payment metadata and the transaction ID. The event feed carries the fields
-listed above and omits message and envelope bodies. Control listener HTTP
+listed above and omits message and envelope bodies, stored file content and uploader identities. Control listener HTTP
 errors use the node's client-address log redaction.
 
 At startup the node reserves the standalone mesh socket and publishes event

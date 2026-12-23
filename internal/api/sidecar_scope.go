@@ -59,6 +59,8 @@ var sidecarRoutes = map[string]sidecarRoute{
 	"DELETE /admin/topic-rules":                {sidecar.ScopeAdminWrite, maxAdminJSONBody},
 	"PUT /admin/tx/{txid}":                     {sidecar.ScopeAdminWrite, 0}, // Configured per node.
 	"POST /admin/tx":                           {sidecar.ScopeAdminWrite, maxAdminTxBatchBody},
+	"POST /mempool/watch":                      {sidecar.ScopeWatch, maxSidecarWatchBody},
+	"DELETE /mempool/watch":                    {sidecar.ScopeWatch, maxSidecarWatchBody},
 }
 
 type sidecarCallKey struct{}

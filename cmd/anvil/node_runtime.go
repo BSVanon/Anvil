@@ -31,6 +31,7 @@ import (
 	"github.com/BSVanon/Anvil/internal/sidecar"
 	"github.com/BSVanon/Anvil/internal/spendwatch"
 	"github.com/BSVanon/Anvil/internal/spv"
+	hoststorage "github.com/BSVanon/Anvil/internal/storage"
 	"github.com/BSVanon/Anvil/internal/txrelay"
 	"github.com/BSVanon/Anvil/internal/txsource"
 	"github.com/BSVanon/Anvil/internal/wallet"
@@ -66,6 +67,7 @@ type nodeRuntime struct {
 	shipStore        *federation.SHIPStorage
 	slapStore        *federation.SLAPStorage
 	anvilStore       *storage.Storage
+	hostStore        *hoststorage.Store // the storage host's object store; nil only when storage is off and no unexpired file remains
 	identityPubHex   string
 	identityPrivKey  *ec.PrivateKey
 	bondCheck        *bond.Checker

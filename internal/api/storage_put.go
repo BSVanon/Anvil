@@ -75,10 +75,13 @@ func (s *Server) handleStoragePut(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		if !keep {
 			_ = state.store.Delete(obj.ID)
+		} else {
+			state.store.ReportStored(obj)
 		}
 		s.storageInternalError(w, "ERR_INTERNAL", "advertise upload", err)
 		return
 	}
+	state.store.ReportStored(obj)
 	writeJSON(w, http.StatusOK, map[string]string{"status": "success"})
 }
 

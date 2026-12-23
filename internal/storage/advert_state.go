@@ -259,7 +259,8 @@ func (s *Store) admitPendingAdvert(id string, advert Advertisement, answered, al
 	if obj.PendingAdvertExpiry > 0 {
 		obj.Expiry = obj.PendingAdvertExpiry
 	}
-	if !answered && obj.PendingRenewalPrevExpiry != 0 {
+	renewal := obj.PendingRenewalPrevExpiry != 0
+	if !answered && renewal {
 		obj.markUnansweredRenewal(s.opts.Now())
 	}
 	obj.PendingRenewalPrevExpiry, obj.PendingRenewalUploader = 0, ""
@@ -268,6 +269,9 @@ func (s *Store) admitPendingAdvert(id string, advert Advertisement, answered, al
 	obj.PendingAdvertExpiry = 0
 	if err := s.writeObject(obj); err != nil {
 		return Object{}, err
+	}
+	if renewal {
+		s.emit(EventRenewed, obj)
 	}
 	return obj, nil
 }

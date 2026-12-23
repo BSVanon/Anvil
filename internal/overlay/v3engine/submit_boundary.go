@@ -60,13 +60,18 @@ func Submit(ctx context.Context, eng *engine.Engine, tagged overlay.TaggedBEEF, 
 	if err != nil {
 		return nil, err
 	}
+	attemptCtx, spent := withSpentBatch(attemptCtx)
+	returned := false // stays false when the engine panics, so a panic reports nothing
 	defer func() {
 		if errors.Is(err, ErrDeclaredStorageFull) {
 			coord.recordStoredBytesRefusal(err, tagged.Topics)
 		}
 		err = errors.Join(err, coord.finish(attemptCtx))
+		spent.release(err, returned)
 	}()
-	return eng.Submit(attemptCtx, tagged, mode, onSteakReady)
+	steak, err = eng.Submit(attemptCtx, tagged, mode, onSteakReady)
+	returned = true
+	return steak, err
 }
 
 // SubmitParsedBeef is Anvil's sole boundary for a pre-parsed canonical submit.
@@ -75,11 +80,14 @@ func SubmitParsedBeef(ctx context.Context, eng *engine.Engine, beef *transaction
 	if err != nil {
 		return nil, err
 	}
+	attemptCtx, spent := withSpentBatch(attemptCtx)
+	returned := false // stays false when the engine panics, so a panic reports nothing
 	defer func() {
 		if errors.Is(err, ErrDeclaredStorageFull) {
 			coord.recordStoredBytesRefusal(err, topics)
 		}
 		err = errors.Join(err, coord.finish(attemptCtx))
+		spent.release(err, returned)
 	}()
 	ctx = submitDecisionContext(attemptCtx, eng, topics)
 	if declaredadmission.HasSubmitFilters(ctx) && beef != nil {
@@ -96,7 +104,9 @@ func SubmitParsedBeef(ctx context.Context, eng *engine.Engine, beef *transaction
 			defer finish()
 		}
 	}
-	return eng.SubmitParsedBeef(ctx, beef, txid, topics, atomicBeef, offChainValues, mode, onSteakReady)
+	steak, err = eng.SubmitParsedBeef(ctx, beef, txid, topics, atomicBeef, offChainValues, mode, onSteakReady)
+	returned = true
+	return steak, err
 }
 
 func currentSubmitBroadcaster(ctx context.Context, eng *engine.Engine, mode engine.SumbitMode) (*submitBroadcaster, bool) {
@@ -114,8 +124,15 @@ func SyncAdvertisements(ctx context.Context, eng *engine.Engine) (err error) {
 	if err != nil {
 		return err
 	}
-	defer func() { err = errors.Join(err, coord.finish(attemptCtx)) }()
-	return eng.SyncAdvertisements(attemptCtx)
+	attemptCtx, spent := withSpentBatch(attemptCtx)
+	returned := false // stays false when the engine panics, so a panic reports nothing
+	defer func() {
+		err = errors.Join(err, coord.finish(attemptCtx))
+		spent.release(err, returned)
+	}()
+	err = eng.SyncAdvertisements(attemptCtx)
+	returned = true
+	return err
 }
 
 func submitDecisionContext(ctx context.Context, eng *engine.Engine, topics []string) context.Context {

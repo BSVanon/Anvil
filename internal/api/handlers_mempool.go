@@ -37,7 +37,7 @@ func (s *Server) handleAddWatch(w http.ResponseWriter, r *http.Request) {
 	var added, failed int
 	var errors []string
 	for _, addr := range req.Addresses {
-		if err := s.watcher.Add(addr); err != nil {
+		if err := s.sidecarWatch.operatorAdd(s.watcher, addr); err != nil {
 			failed++
 			errors = append(errors, err.Error())
 		} else {
@@ -75,7 +75,7 @@ func (s *Server) handleRemoveWatch(w http.ResponseWriter, r *http.Request) {
 	}
 
 	for _, addr := range req.Addresses {
-		s.watcher.Remove(addr)
+		s.sidecarWatch.operatorRemove(s.watcher, addr)
 	}
 
 	writeJSON(w, http.StatusOK, map[string]interface{}{

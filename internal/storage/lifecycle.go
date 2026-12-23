@@ -61,6 +61,7 @@ func (s *Store) ExpireObjects() (int, error) {
 		if err := s.deleteLocked(obj); err != nil {
 			return 0, err
 		}
+		s.emit(EventExpired, obj)
 		deleted++
 	}
 	return deleted, nil

@@ -22,7 +22,7 @@ import (
 )
 
 var testSidecarScopes = []string{sidecar.ScopePublish, sidecar.ScopeOverlaySubmit, sidecar.ScopeBroadcast,
-	sidecar.ScopePrivateRead, sidecar.ScopeAdminRead, sidecar.ScopeAdminWrite}
+	sidecar.ScopePrivateRead, sidecar.ScopeAdminRead, sidecar.ScopeAdminWrite, sidecar.ScopeWatch}
 
 func requireScopedDenial(t *testing.T, reply scopedReply) {
 	t.Helper()

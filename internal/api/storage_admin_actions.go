@@ -253,10 +253,13 @@ func (s *Server) handleAdminStoragePull(w http.ResponseWriter, r *http.Request) 
 	if err != nil {
 		if !keep {
 			_ = state.store.Delete(obj.ID)
+		} else {
+			state.store.ReportStored(obj)
 		}
 		s.storageInternalError(w, "ERR_INTERNAL", "advertise pull", err)
 		return
 	}
+	state.store.ReportStored(obj)
 	uhrpURL, err := sdkstorage.GetURLForHash(rawHash)
 	if err != nil {
 		s.storageInternalError(w, "ERR_INTERNAL", "pull UHRP URL", err)

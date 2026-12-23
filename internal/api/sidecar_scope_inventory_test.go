@@ -301,6 +301,10 @@ var expectedSidecarGrants = map[string][]string{
 		"PUT /admin/tx/{txid}",
 		"POST /admin/tx",
 	},
+	sidecar.ScopeWatch: {
+		"POST /mempool/watch",
+		"DELETE /mempool/watch",
+	},
 }
 
 func TestSidecarScopeRouteMatrix(t *testing.T) {
@@ -327,7 +331,7 @@ func TestSidecarScopeRouteMatrix(t *testing.T) {
 	srv.adminMux = admin
 	control := newScopedFixture(t, srv, 0)
 	keys := []string{sidecar.ScopePublish, sidecar.ScopeOverlaySubmit, sidecar.ScopeBroadcast,
-		sidecar.ScopePrivateRead, sidecar.ScopeAdminRead, sidecar.ScopeAdminWrite}
+		sidecar.ScopePrivateRead, sidecar.ScopeAdminRead, sidecar.ScopeAdminWrite, sidecar.ScopeWatch}
 	callers := make(map[string]scopedCaller)
 	for i, scope := range keys {
 		callers[scope] = control.add(t, "scope-"+string(rune('a'+i)), []string{scope}, nil)
