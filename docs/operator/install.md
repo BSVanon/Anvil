@@ -176,6 +176,28 @@ refusal as a follow-up. A type-wide `service.d` drop-in also applies to the
 scheduler service, so one that sets `User` or changes `ExecStart` stops
 automatic updates.
 
+When `systemctl show` fails for one `anvil-*.service` unit (the command errors,
+times out, or answers too much or unusably), root refuses that unit with the
+reason `unit_query_failed` ("systemd could not report the unit"), and the
+effect depends on what the unit is on disk:
+
+- A helper unit (its files show a command that is clearly not an Anvil node)
+  is refused alone, like any unit root does not recognize. Every node on the
+  box is still judged and its policy still read, so a broken helper no longer
+  stops automatic updates for the rest.
+- A node unit, or any unit root cannot tell from its files, stops automatic
+  install for the whole box for that run, as before: its stored policy (an
+  off, say) is unknown and the binary is shared. The failure now names the
+  unit. Every other unit's reason is still reported.
+
+`anvil doctor` names the unit and the reason in the automatic-update
+desired-state row, which stays unhealthy until the unit can be queried again,
+and `sudo anvil upgrade auto run` prints the unit and reason on standard
+error. Fix the unit or systemd, then run `sudo anvil doctor`. The node's own
+API keeps its last recorded check for that unit until root can query it again.
+Updating stays `sudo anvil upgrade`. An unreadable unit directory still fails
+the whole scan, because there is no unit to name.
+
 After rolling back to an older release, the newer scheduler unit fails
 harmlessly because the older binary does not recognize its policy marker. Run
 `sudo anvil upgrade auto on` or `sudo anvil upgrade auto off` with the older

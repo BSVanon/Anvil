@@ -31,6 +31,7 @@ const (
 	UnitReasonUnitFileValues        = "unit_file_values"
 	UnitReasonDropInPaths           = "DropInPaths"
 	UnitReasonUnitCheckChanged      = "unit_check_changed"
+	UnitReasonUnitQueryFailed       = "unit_query_failed"
 	UnitReasonLoadState             = "LoadState"
 	UnitReasonFragmentPath          = "FragmentPath"
 	UnitReasonNeedDaemonReload      = "NeedDaemonReload"
@@ -76,6 +77,7 @@ var UnitRecognitionReasons = map[string]struct{}{
 	UnitReasonUnitFileValues:        {},
 	UnitReasonDropInPaths:           {},
 	UnitReasonUnitCheckChanged:      {},
+	UnitReasonUnitQueryFailed:       {},
 	UnitReasonLoadState:             {},
 	UnitReasonFragmentPath:          {},
 	UnitReasonNeedDaemonReload:      {},

@@ -21,6 +21,7 @@ const (
 	nodeReasonUnitFileValues = updatepolicy.UnitReasonUnitFileValues
 	nodeReasonFiles          = updatepolicy.UnitReasonDropInPaths
 	nodeReasonRecheck        = updatepolicy.UnitReasonUnitCheckChanged
+	nodeReasonQuery          = updatepolicy.UnitReasonUnitQueryFailed
 )
 
 var nodeReasonMessages = map[string]string{
@@ -28,6 +29,7 @@ var nodeReasonMessages = map[string]string{
 	nodeReasonUnitFileValues:                "the unit file does not name exactly one usable user and data directory, at most one group, and only plain commands",
 	nodeReasonFiles:                         "a file systemd reports for the unit cannot be read",
 	nodeReasonRecheck:                       "systemd could not confirm that the unit stayed unchanged during the check",
+	nodeReasonQuery:                         "systemd could not report the unit (the query failed, timed out, or answered unusably)",
 	updatepolicy.UnitReasonLoadState:        "systemd has not loaded the unit",
 	updatepolicy.UnitReasonFragmentPath:     "systemd loads the unit from a different file",
 	updatepolicy.UnitReasonNeedDaemonReload: "the unit changed on disk since systemd loaded it; run 'sudo systemctl daemon-reload'",
@@ -64,6 +66,7 @@ func inspectNodeUnits(deps autoUpdateDeps, record bool) ([]nodeJudgment, error) 
 		return nil, err
 	}
 	var judgments []nodeJudgment
+	nodeQueryFailed := false
 	for _, entry := range entries {
 		name := entry.Name()
 		if entry.IsDir() || !strings.HasPrefix(name, "anvil-") || !strings.HasSuffix(name, ".service") {
@@ -81,7 +84,10 @@ func inspectNodeUnits(deps autoUpdateDeps, record bool) ([]nodeJudgment, error) 
 		if queryErr != nil {
 			var incomplete *incompleteUnitPropertyError
 			if !errors.As(queryErr, &incomplete) {
-				return nil, errors.New("systemd could not report a node unit")
+				var blocks bool
+				judgments, blocks = appendQueryFailure(deps, judgments, service)
+				nodeQueryFailed = nodeQueryFailed || blocks
+				continue
 			}
 			judgment := judgeNodeUnit(deps, service, info)
 			judgment.Reason = incomplete.property
@@ -98,6 +104,9 @@ func inspectNodeUnits(deps autoUpdateDeps, record bool) ([]nodeJudgment, error) 
 		judgments = append(judgments, judgment)
 	}
 	sort.Slice(judgments, func(i, j int) bool { return judgments[i].Service < judgments[j].Service })
+	if nodeQueryFailed {
+		return judgments, errNodeUnitQuery
+	}
 	return judgments, nil
 }
 

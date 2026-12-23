@@ -25,8 +25,8 @@ func policiesFromJudgments(deps autoUpdateDeps, judgments []nodeJudgment, judgeE
 	reasons := make(map[string]string)
 	if judgeErr != nil {
 		fmt.Fprintf(os.Stderr, "automatic update: scan node units: %v\n", judgeErr)
-		return nil, reasons
 	}
+	reportQueryFailures(judgments)
 	var candidates []autoPolicyCandidate
 	for _, judgment := range judgments {
 		if judgment.Reason != "" {
@@ -42,6 +42,9 @@ func policiesFromJudgments(deps autoUpdateDeps, judgments []nodeJudgment, judgeE
 		if reason == updatepolicy.ReasonValid {
 			candidates = append(candidates, autoPolicyCandidate{Target: target, Desired: desired})
 		}
+	}
+	if judgeErr != nil {
+		return nil, reasons
 	}
 	return candidates, reasons
 }
