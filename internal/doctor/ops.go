@@ -18,7 +18,7 @@ var OpsErrorCodes = []string{"status", "timeout", "dns", "connect", "tls", "prox
 
 func opsDefinition(id string) Definition {
 	def := check("ops", id, "ops.alert_webhook_url is set",
-		"off (skipped) when the feature is not configured; warn when the latest attempt failed, with its last error code; ok otherwise. The row is reported only while ops.alert_webhook_url is set",
+		"off (skipped) when the feature is not configured; warn (state failing) while any row's latest POST failed and is still owed, with its last error code; ok once every owed notification is delivered. The row is reported only while ops.alert_webhook_url is set",
 		enumField("state", OpsStateOff, OpsStateOK, OpsStateFailing), enumField("last_error", OpsErrorCodes...))
 	def.Optional = true
 	return def

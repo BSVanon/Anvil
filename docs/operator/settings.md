@@ -282,6 +282,11 @@ several items (one per host, say) is one row here, at its worst status.
   node posts that row's recovery (`ok`) under the same rate limit, and a later
   incident posts again. A collection that did not finish (an error, a
   timeout, an empty result) changes nothing.
+- A side-car removed from the node leaves the report too, so its row posts
+  `ok` once, although the side-car was removed rather than recovered.
+- A change reaches the relay within about 15 minutes. It can take about 30
+  when a pass is skipped (a collection that did not finish) or when more rows
+  changed at once than one pass sends.
 - The `ops.alert_webhook` row itself never raises an alert.
 
 Email or chat comes from any webhook relay that accepts a JSON POST.
