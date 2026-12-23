@@ -98,14 +98,17 @@ func Install() {
 		base := http.DefaultClient.Transport
 		http.DefaultTransport = OverlayTransport(TrustedTransport(Options{}))
 		if base == nil {
-			// The libraries that use http.DefaultClient reach hosts that
-			// peers advertise on chain, not hosts a user typed in, so this
-			// is a Trusted transport: it dials through netguard's proxy
-			// modes and never uses an environment proxy.
+			// The libraries that use http.DefaultClient reach the operator's
+			// own peers and trackers and hosts that peers advertise on
+			// chain. This is a Trusted transport: it dials through
+			// netguard's proxy modes and never uses an environment proxy.
+			// Once the node has called SetOperatorHosts, a host the operator
+			// did not name is sent on the Public transport instead.
 			base = http.DefaultTransport
 		}
 		http.DefaultClient.Transport = &guard{
 			base:           base,
+			public:         PublicTransport(Options{}),
 			maxBytes:       MaxResponseBytes,
 			maxLookupBytes: peerhygiene.MaxLookupResponseBytes,
 			readTimeout:    peerhygiene.LookupReadTimeout,
@@ -127,6 +130,7 @@ const HeaderTimeout = 30 * time.Second
 // guard is the http.RoundTripper Install puts on http.DefaultClient.
 type guard struct {
 	base           http.RoundTripper
+	public         http.RoundTripper // carries a host the operator did not name once SetOperatorHosts is called; nil sends everything on base
 	maxBytes       int64
 	maxLookupBytes int64
 	readTimeout    time.Duration // how long reading one lookup reply's body may take; GASP's own deadline is gaspReadTimeout, not this field
@@ -207,7 +211,7 @@ func (g *guard) RoundTrip(req *http.Request) (*http.Response, error) {
 }
 
 func (g *guard) baseRoundTrip(req *http.Request) (*http.Response, error) {
-	resp, err := g.base.RoundTrip(req)
+	resp, err := g.route(req).RoundTrip(req)
 	recordOverlayResponse(req, resp)
 	return resp, err
 }

@@ -94,6 +94,9 @@ func doctorNetReport(cfg *config.Config, probe func(string) error) ([]netRow, []
 
 	modeFields := map[string]any{"mode": string(mode), "proxy_set": proxySet}
 	switch {
+	case cfg.Net.ProxyUnusable:
+		add("net.proxy_mode", doctor.StatusWarn, "", "the proxy settings cannot be used",
+			fmt.Sprintf("net.proxy_mode = %s but the proxy settings in the ignored settings.toml cannot be used, so every outbound connection that needs the proxy is refused and none goes direct; fix or remove the [net] section in settings.toml", mode), modeFields)
 	case mode == proxyconf.Off && !proxySet:
 		add("net.proxy_mode", doctor.StatusOK, "", "outbound connections go direct",
 			"outbound connections go direct (net.proxy_mode = off)", modeFields)
@@ -111,7 +114,10 @@ func doctorNetReport(cfg *config.Config, probe func(string) error) ([]netRow, []
 			fmt.Sprintf("every outbound connection goes through the proxy at %s, and fails when it is down", proxyAddr), modeFields)
 	}
 
-	if mode == proxyconf.Off || !proxySet {
+	if cfg.Net.ProxyUnusable {
+		add("net.proxy_answering", doctor.StatusSkipped, doctor.CodeNotConfigured, "no usable proxy",
+			"proxy check: no usable proxy", nil)
+	} else if mode == proxyconf.Off || !proxySet {
 		add("net.proxy_answering", doctor.StatusSkipped, doctor.CodeNotConfigured, "no proxy is in use",
 			"proxy check: no proxy in use", nil)
 	} else if err := probe(cfg.Net.Proxy); err != nil {

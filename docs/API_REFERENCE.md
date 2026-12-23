@@ -974,7 +974,7 @@ Request body (JSON):
 
 | Field | Meaning |
 |---|---|
-| `to` | `https://<public host>[:port]/q/<id>`, exactly that shape |
+| `to` | `https://<public host>[:port]/q/<id>`, exactly that shape; a name that can only be local (a single label, or one ending in `.local`, `.localdomain`, `.internal`, `.home.arpa`, `.lan`, `.home`, `.intranet`, `.corp` or `.private`) is `ERR_RELAY_DESTINATION_REFUSED` |
 | `contentType` | media type for the destination request |
 | `body` | the body, base64; at most `relay.max_body_bytes` decoded |
 | `headers` | pass-through headers: `X-Anvil-Capability`, `X-Bsv-Payment`, `Authorization` with the `PrivateToken` scheme, and `x-bsv-channel-*` names |
@@ -1006,7 +1006,7 @@ for the keys and every code.
 | `/devices` | GET | none | `{"status":"success","devices":[...]}` |
 
 Any platform other than `web` answers `400 ERR_PLATFORM_UNSUPPORTED`; the node
-holds no FCM credentials. The endpoint must be a public `https` URL. The list
+holds no FCM credentials. The endpoint must be a public `https` URL; a name that can only be local (a single label, or one ending in `.local`, `.localdomain`, `.internal`, `.home.arpa`, `.lan`, `.home`, `.intranet`, `.corp` or `.private`) is refused like a private address. The list
 shows the endpoint's origin only, never the full endpoint or a key. The node's
 VAPID public key is `web_push.vapid_public_key` in `/.well-known/anvil`.
 

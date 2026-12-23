@@ -1,10 +1,15 @@
 package main
 
 import (
+	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 
+	"github.com/BSVanon/Anvil/internal/doctor"
 	"github.com/BSVanon/Anvil/internal/netguard"
 )
 
@@ -81,5 +86,45 @@ func TestConfigureNetworkAppliesTheNetSection(t *testing.T) {
 	}
 	if err := configureNetwork(nil); err != nil {
 		t.Fatalf("configureNetwork(nil) = %v, want nil", err)
+	}
+}
+
+// TestConfigureNetworkWithAnUnusableProxyRefusesAndNeverDialsDirect: when an
+// ignored settings overlay asked for proxying with a proxy that cannot be
+// used, configureNetwork leaves the node on that mode with no proxy, so a
+// connection that needs the proxy is refused with the fixed proxy error and
+// none is made direct.
+func TestConfigureNetworkWithAnUnusableProxyRefusesAndNeverDialsDirect(t *testing.T) {
+	netguard.ResetForTest(t)
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { hits.Add(1) }))
+	defer srv.Close()
+	cfg := loadNetConfig(t, "")
+	cfg.Net.ProxyMode, cfg.Net.ProxyUnusable = "all", true
+	if err := configureNetwork(cfg); err != nil {
+		t.Fatalf("an unusable proxy must not refuse the boot: %v", err)
+	}
+	client := &http.Client{Transport: netguard.TrustedTransport(netguard.Options{})}
+	_, err := client.Get(srv.URL)
+	if !errors.Is(err, netguard.ErrProxyRequired) {
+		t.Fatalf("err = %v, want the fixed proxy error", err)
+	}
+	if hits.Load() != 0 {
+		t.Fatalf("the server received %d direct requests", hits.Load())
+	}
+}
+
+// TestDoctorSaysTheProxySettingsCannotBeUsed: doctor shows the unusable-proxy
+// state in plain words and names no proxy.
+func TestDoctorSaysTheProxySettingsCannotBeUsed(t *testing.T) {
+	cfg := loadNetConfig(t, "")
+	cfg.Net.ProxyMode, cfg.Net.ProxyUnusable = "all", true
+	_, results := doctorNetReport(cfg, func(string) error { return nil })
+	result := netResult(t, results, "net.proxy_mode")
+	if result.Status != doctor.StatusWarn || !strings.Contains(result.Summary, "cannot be used") {
+		t.Fatalf("net.proxy_mode = %+v, want a warning that the proxy settings cannot be used", result)
+	}
+	if answering := netResult(t, results, "net.proxy_answering"); answering.Status != doctor.StatusSkipped {
+		t.Fatalf("net.proxy_answering = %+v, want skipped", answering)
 	}
 }

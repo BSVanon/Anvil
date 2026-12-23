@@ -61,3 +61,25 @@ func ResetForTest(tb interface {
 	reset()
 	tb.Cleanup(reset)
 }
+
+// ResetOperatorHostsForTest clears the operator's host list and the origins
+// that peers announced, so a test can set them, and restores the previous
+// state when the test ends. It has no use outside tests.
+func ResetOperatorHostsForTest(tb interface {
+	Helper()
+	Cleanup(func())
+}) {
+	tb.Helper()
+	prior := operatorHosts.Load()
+	announced.Lock()
+	priorAnnounced := announced.bySource
+	announced.bySource = nil
+	announced.Unlock()
+	operatorHosts.Store(nil)
+	tb.Cleanup(func() {
+		operatorHosts.Store(prior)
+		announced.Lock()
+		announced.bySource = priorAnnounced
+		announced.Unlock()
+	})
+}

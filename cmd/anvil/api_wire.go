@@ -326,6 +326,7 @@ func (rt *nodeRuntime) wireAPI() {
 	if rt.startGASP != nil {
 		rt.startGASP(gaspDiscoveryPolicy{
 			scope: cfg.Overlay.GASPPeers, self: identityPubHex, meshIdentities: srv.MeshPeerIdentities,
+			namedIdentities: namedMeshIdentities(cfg, gossipMgr),
 		})
 	}
 	startGateway()

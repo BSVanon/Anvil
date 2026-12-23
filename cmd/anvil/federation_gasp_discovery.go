@@ -22,7 +22,10 @@ type gaspDiscoveryPolicy struct {
 	scope          string
 	self           string
 	meshIdentities func() map[string]struct{}
-	shipHosts      func(context.Context, string) ([]federation.SHIPHost, error)
+	// namedIdentities lists the mesh peers the operator named. The overlay URL
+	// such a peer announces stays a Trusted host; any other peer's does not.
+	namedIdentities func() map[string]struct{}
+	shipHosts       func(context.Context, string) ([]federation.SHIPHost, error)
 }
 
 type gaspDiscoveryPolicyKey struct{}
@@ -38,6 +41,10 @@ func discoverSHIPSyncPeers(ctx context.Context, eng *engine.Engine, topic string
 	if configured && policy.scope != config.GASPPeersSHIP {
 		return discoverMeshSHIPSyncPeers(ctx, eng.HostingURL, topic, policy)
 	}
+
+	// What a named peer announced is read from this node's own SHIP store, never
+	// from the answer below: a remote answer is not admission-checked here.
+	trustLocalNamedSHIPHosts(ctx, topic, policy)
 
 	// Callers without a policy retain the lookup error behavior and accept no hosts.
 	query, err := json.Marshal(struct {
@@ -73,6 +80,37 @@ func discoverSHIPSyncPeers(ctx context.Context, eng *engine.Engine, topic string
 	return peers, nil
 }
 
+// trustLocalNamedSHIPHosts is trustNamedSHIPHosts over this node's own SHIP
+// store (policy.shipHosts). Its records come only through the local tm_ship
+// admission, which checks the advert token's signature by the identity key it
+// names and that the locking key is the one derived for it
+// (go-overlay-discovery-services v0.3.4 pkg/shared/admittance.go:88 ->
+// pkg/utils/helpers.go:39-113), so a record binds its domain to that key. With
+// no local store nothing is announced, and a store error leaves the earlier
+// set, as the mesh path does.
+func trustLocalNamedSHIPHosts(ctx context.Context, topic string, policy gaspDiscoveryPolicy) {
+	if policy.shipHosts == nil {
+		trustNamedSHIPHosts(topic, nil, policy)
+		return
+	}
+	hosts, err := policy.shipHosts(ctx, topic)
+	if err != nil {
+		return
+	}
+	trustNamedSHIPHosts(topic, hosts, policy)
+}
+
+// trustNamedSHIPHosts keeps the overlay URLs that peers the operator named
+// announced for topic Trusted, at their exact scheme, host and port. hosts
+// must come from the local admission-verified SHIP store.
+func trustNamedSHIPHosts(topic string, hosts []federation.SHIPHost, policy gaspDiscoveryPolicy) {
+	var named map[string]struct{}
+	if policy.namedIdentities != nil {
+		named = policy.namedIdentities()
+	}
+	announceNamedSHIPHosts(topic, hosts, named)
+}
+
 func discoverMeshSHIPSyncPeers(ctx context.Context, hostingURL, topic string, policy gaspDiscoveryPolicy) ([]string, error) {
 	if policy.shipHosts == nil {
 		return nil, errors.New("mesh GASP discovery requires a local SHIP host source")
@@ -81,6 +119,7 @@ func discoverMeshSHIPSyncPeers(ctx context.Context, hostingURL, topic string, po
 	if err != nil {
 		return nil, err
 	}
+	trustNamedSHIPHosts(topic, hosts, policy)
 	var meshIdentities map[string]struct{}
 	if policy.meshIdentities != nil {
 		meshIdentities = policy.meshIdentities()

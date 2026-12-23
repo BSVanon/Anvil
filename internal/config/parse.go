@@ -248,6 +248,9 @@ func loadBytesWithOverlayReader(data []byte, path string, readOverlay func(strin
 		baseConfig.addWarning(invalidOverlayWarning(overlay, err))
 		cfg, err = finalizeLoadedConfig(baseConfig)
 	}
+	if err == nil && !overlayValid && overlayErr == nil {
+		keepOverlayNet(cfg, overlay)
+	}
 	return cfg, overlayValid, err
 }
 
@@ -300,14 +303,6 @@ func warnNamedPeersWithoutMembers(cfg *Config) {
 			return
 		}
 	}
-}
-
-func invalidOverlayWarning(overlay []byte, err error) string {
-	keys := settings.DocumentKeys(overlay, Config{})
-	if len(keys) == 0 {
-		return fmt.Sprintf("settings: ignored invalid %s: %v", settings.OverlayFileName, err)
-	}
-	return fmt.Sprintf("settings: ignored invalid %s; bad key(s): %s: %v", settings.OverlayFileName, strings.Join(keys, ", "), err)
 }
 
 func defaultConfig() *Config {

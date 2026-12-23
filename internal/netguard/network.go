@@ -125,6 +125,24 @@ func Configure(proxyURL, mode string) error {
 	if err != nil {
 		return err
 	}
+	return setProcessNetwork(n)
+}
+
+// ConfigureUnusableProxy sets the process-wide Network to mode, onion or all,
+// with no usable proxy: the node asked for proxying and the proxy it named
+// cannot be used. A connection that must use the proxy is refused with
+// ErrProxyRequired (a .onion host with ErrOnionNeedsProxy) and none is dialed
+// direct. Mode off has nothing to refuse, so it is the same as Configure with
+// no proxy.
+func ConfigureUnusableProxy(mode string) error {
+	m, err := proxyconf.ParseMode(mode)
+	if err != nil {
+		return err
+	}
+	return setProcessNetwork(&Network{settings: proxyconf.Settings{Mode: m}, resolver: net.DefaultResolver})
+}
+
+func setProcessNetwork(n *Network) error {
 	configMu.Lock()
 	if dialedOnProcessNet.Load() && n.settings != Default().settings {
 		configMu.Unlock()

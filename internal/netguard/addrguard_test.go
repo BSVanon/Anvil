@@ -150,7 +150,7 @@ func TestCheckPublicHostRefusesLocalAndNumericNames(t *testing.T) {
 			t.Errorf("checkPublicHost(%q) = %v, want ErrRefused", host, err)
 		}
 	}
-	for _, host := range []string{"example.com", "Example.COM.", "1.example", "xn--p1ai", "abcdefghijklmnop.onion", "8.8.8.8", "2606:4700:4700::1111"} {
+	for _, host := range []string{"example.com", "Example.COM.", "1.example", "xn--p1ai.example", "abcdefghijklmnop.onion", "8.8.8.8", "2606:4700:4700::1111"} {
 		if err := checkPublicHost(host); err != nil {
 			t.Errorf("checkPublicHost(%q) = %v, want nil", host, err)
 		}

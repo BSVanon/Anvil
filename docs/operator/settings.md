@@ -21,6 +21,25 @@ An invalid overlay does not cause a restart loop. Startup ignores it, uses the
 base, and records a warning naming the invalid key. `anvil doctor` displays the
 same warning.
 
+One part of an invalid overlay is still read: its `[net]` section. Dropping it
+with the rest could send direct the traffic you routed through the proxy, so it
+is read on its own and never loosens the base's `[net]`. The modes rank `off`,
+`onion`, `all`. The overlay's `[net]` applies only if it is at least as strict
+as the base's; at the same strictness its values win, and at a lower strictness
+the base's `[net]` is kept whole and the warning says so. An unknown key inside
+the overlay's `[net]` is skipped on its own. At the same strictness the overlay's
+proxy replaces the base's and the warning says the proxy changed, without printing
+a URL. A bare `proxy` with the base off asks for nothing, since a proxy is never
+used under mode `off`: the base is kept, which is direct. If the overlay asks for
+mode `onion` or `all`, but what it asks for cannot be used (a mode other than `off`, `onion` or `all`,
+`all` without a proxy, or a proxy that is not `socks5h://host:port`) and the
+base is not already as strict, the node starts in that mode with no usable
+proxy: every connection that needs the proxy is refused and none goes direct.
+`anvil doctor` shows it as a `net.proxy_mode` warning. An overlay that is not
+valid TOML has no readable `[net]`: the node starts on the base with the usual
+warning, so keep `net.*` in the base file if a damaged overlay must never
+change the route. See `docs/operator/proxy-and-tor.md`.
+
 ## CLI
 
 The commands accept `-config PATH`; otherwise they use the normal node config.
@@ -133,7 +152,7 @@ upgrade discovery run. The others apply after restart.
 | `overlay.publish_topics` | empty list | restart | Names to publish as SHIP (`tm_*`) or SLAP (`ls_*`) advertisements at `node.public_url`; it publishes exactly hosted names in the list, including when the node is closed or unlisted. It requires an HTTPS `node.public_url`. The node logs once at startup that these names and URL are published on-chain under its identity key. |
 | `overlay.gasp_max_graph_nodes` | `256` | restart | Most outputs one GASP root may request (the count is of outpoints, so a transaction that spends many outputs of one parent counts that parent once per output). A root whose dependency graph needs more is refused and skipped, and the sync moves on. Valid range: 16 through 4096. |
 | `overlay.gasp_max_graph_bytes` | `33554432` (32 MiB) | restart | Most one GASP root may fetch, counted as the replies arrive (the transaction as sent in hex, plus a fixed overhead per node and input), and most the finalizing step may rebuild for it. A root over the limit is refused and skipped. The count is per output requested, so a transaction spending many outputs of one large parent can be refused below its real BEEF size, and any single dependency over about 16 MiB raw (about 32 MiB raw at the 64 MiB maximum) is always refused. Valid range: 1048576 through 67108864. |
-| `overlay.gasp_peers` | `"mesh"` | restart | Scope for outbound GASP discovery on hosted topics. `mesh` reads the node's own SHIP records to find mesh peers without an outside lookup. `mesh` pulls from SHIP hosts whose identity is known through a signed mesh heartbeat or live gossip connection in the public mesh view. `ship` pulls from every discovered SHIP host for each topic. Both skip this node by URL and identity key. The `tm_ship` and `tm_slap` tracker lists and named-peer mode keep their own peer selection. |
+| `overlay.gasp_peers` | `"mesh"` | restart | Scope for outbound GASP discovery on hosted topics. `mesh` reads the node's own SHIP records to find mesh peers without an outside lookup. `mesh` pulls from SHIP hosts whose identity is known through a signed mesh heartbeat or live gossip connection in the public mesh view. `ship` pulls from every discovered SHIP host for each topic. Both skip this node by URL and identity key. Either way, the hosts found are advertised by other nodes, so the node reaches them as public destinations (`https` only, public addresses only, the resolved address checked at the dial, every redirect hop judged the same way), except the overlay URL announced by a peer you named: one whose BRC-31 identity key is in `mesh.allowed_peers` or a `mesh.classes` peer entry, or one on a connection this node dialed to an endpoint in `mesh.seeds`, `peers.seeds` or a `mesh.classes` peer URL (a connection the peer opened never names it by endpoint). The URL is read only from the advert in this node's own SHIP store, never from another node's `ls_ship` answer, and it stays trusted at exactly its announced scheme, host and port while you keep naming the peer. The same holds for every other overlay host learned from a tracker's answer or an advertisement. A host you name in `overlay.named_peers`, `overlay.ship_trackers` or `overlay.slap_trackers` is trusted at the origin you wrote (scheme, host and port; the default port is filled in), not at other ports of the same host. Naming a host this way has side effects: `overlay.named_peers` switches the node to closed (named-peer) mode, and `overlay.ship_trackers` and `overlay.slap_trackers` replace the default trackers. See `docs/operator/proxy-and-tor.md`. The `tm_ship` and `tm_slap` tracker lists and named-peer mode keep their own peer selection. |
 | `overlay.gasp_peer_requests_per_sec` | `5` | restart | Maximum outbound GASP HTTP requests per remote authority, shared by every topic and sync run. The initial page and node requests all count. The initial burst is up to the configured rate rounded up; `0` disables this limit. Valid range: 0 through 10000. |
 | `overlay.gasp_sync_backoff_max_secs` | `86400` (24 hours) | restart | Cap on how long GASP sync skips one peer and topic pair whose pull failed, or returned a full page without moving its cursor. The skip starts at one `overlay.gasp_sync_interval_secs` and doubles with each failed attempt up to this cap; a pull that makes progress or catches up clears it. Skipped pairs get no request at all, and each failed attempt logs one warning. The state is in memory, so a restart retries every pair once. Valid range: 60 through 604800 (7 days); a value below the sync interval skips one interval at most. |
 | `bsv.dial_timeout`, `bsv.read_timeout`, `bsv.large_tx_read_timeout`, `bsv.write_timeout` | `10s`, `30s`, `120s`, `10s` | restart | Bounds respectively: 1s–60s, 5s–10m, 10s–30m, 1s–2m. |
@@ -562,7 +581,9 @@ Endpoints must be public `https` URLs: a private, loopback or reserved address,
 any scheme but `https` (`http`, `wss` and the rest) or a URL with credentials is
 refused at registration, and the send dials only addresses the guard accepts (in
 direct and onion modes a name that resolves to a private address is refused at
-the dial; in proxy-all mode the proxy resolves the name, not the node). Redirects
+the dial; in proxy-all mode the proxy resolves the name, not the node, though a
+name that can only be local, such as a single label or one ending in `.local` or
+`.lan`, is refused before the proxy sees it). Redirects
 are not followed. A 404 or 410 from the push service deletes the subscription and
 its key; any other failure keeps it.
 
@@ -796,7 +817,10 @@ quickly failed connection from a timed-out one, so any allowed identity can prob
 ports of a public host answer, because every port from 1 through 65535 is
 accepted in `to`. In proxy mode the node hands names to the SOCKS proxy
 unresolved, so the private-address check is the proxy's, and a proxy on a
-private network reaches that network's names. With the default
+private network reaches that network's public-looking names. A name that can
+only be local is refused by the node before the proxy sees it: a single label
+(`nas`) or a name ending in `.local`, `.localdomain`, `.internal`, `.home.arpa`,
+`.lan`, `.home`, `.intranet`, `.corp` or `.private`. With the default
 `relay.allow = "operator"` both are confined to the operator; weigh them before
 choosing `listed` or `open`.
 
@@ -1061,7 +1085,7 @@ Storage routes answer errors as `{"status":"error","code","description"}`:
 | 400 | `ERR_SIZE_MISMATCH` | the upload body length differs from the reserved size |
 | 400 | `ERR_HASH_MISMATCH` | the upload body differs from its declared SHA-256 |
 | 403 | `ERR_HASH_BLOCKED` | `/put`, operator upload, or pull encountered an operator-blocked SHA-256 |
-| 400 or 502 | `ERR_PULL_SOURCE` | the pull source is invalid, non-public, redirects, cannot be reached, or does not answer directly with content |
+| 400 or 502 | `ERR_PULL_SOURCE` | the pull source is invalid, non-public (including a name that can only be local: a single label, or one ending in `.local`, `.localdomain`, `.internal`, `.home.arpa`, `.lan`, `.home`, `.intranet`, `.corp` or `.private`), redirects, cannot be reached, or does not answer directly with content |
 | 400 | `ERR_MISSING_FIELDS` | `/renew` omitted `uhrpUrl` or `additionalMinutes` |
 | 400 | `ERR_INVALID_TIME` | `/renew` received an invalid extension |
 | 404 | `ERR_OLD_ADVERTISEMENT_NOT_FOUND` | `/renew` cannot find the current advert output |

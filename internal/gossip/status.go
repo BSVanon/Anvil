@@ -17,6 +17,10 @@ type PeerInfo struct {
 	ConnectedAt string `json:"connected_at,omitempty"`
 	UptimeSecs  int    `json:"uptime_secs,omitempty"`
 	Unlisted    bool   `json:"unlisted,omitempty"`
+	// Outbound is true when this node dialed the connection, so Endpoint is
+	// the URL it chose. On an inbound connection Endpoint is the client's own
+	// websocket Origin and proves nothing. It is not part of any API answer.
+	Outbound bool `json:"-"`
 }
 
 // PeerList returns connected peers after the legacy unlisted-only filter.
@@ -115,6 +119,29 @@ func (m *Manager) OperatorPeerList() []PeerInfo {
 	return m.peerListViewLocked(hidden, time.Now(), true)
 }
 
+// DialedPeers returns the connections this node dialed itself, each with the
+// identity BRC-31 proved on it and the URL it dialed. It is for the node's own
+// trust decisions, never a public or admin answer: a connection the peer opened
+// is left out, since its endpoint is the client's own Origin.
+func (m *Manager) DialedPeers() []PeerInfo {
+	if m == nil {
+		return nil
+	}
+	now := time.Now()
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	var list []PeerInfo
+	for _, p := range m.peers {
+		if p.Direction != "outbound" {
+			continue
+		}
+		if identity := statusPeerIdentity(p); identity != "" {
+			list = append(list, peerInfo(p, identity, false, now))
+		}
+	}
+	return list
+}
+
 // peerListLocked builds the public snapshot without acquiring m.mu. Keeping
 // the hidden-identity lookup in the caller prevents an RWMutex read re-entry
 // from deadlocking behind a queued writer.
@@ -146,7 +173,7 @@ func statusPeerIdentity(peer *MeshPeer) string {
 func peerInfo(peer *MeshPeer, identity string, unlisted bool, now time.Time) PeerInfo {
 	info := PeerInfo{
 		Identity: identity, Endpoint: peer.Endpoint, BondSats: peer.BondSats,
-		Version: peer.Version, Unlisted: unlisted,
+		Version: peer.Version, Unlisted: unlisted, Outbound: peer.Direction == "outbound",
 	}
 	if !peer.ConnectedAt.IsZero() {
 		info.ConnectedAt = peer.ConnectedAt.UTC().Format(time.RFC3339)

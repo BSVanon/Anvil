@@ -39,6 +39,7 @@ func (rt *nodeRuntime) wireHeader() {
 		fatalf("config: %v", err)
 	}
 	mustConfigureNetwork(cfg) // before the first outbound dial
+	applyOperatorOverlayHosts(cfg)
 	rt.configPath = *configPath
 	rt.restartCh = make(chan struct{}, 1)
 	config.WarnRemovedProofSchemeSettings(cfg) // once, here only — not on every Load (anvil doctor prints its own advisory line)

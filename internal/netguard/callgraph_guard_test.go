@@ -44,7 +44,7 @@ var forbiddenSelectors = map[string]map[string]bool{
 // reply.
 // testOnlyHooks are exported for other packages' tests; non-test code may
 // not call them.
-var testOnlyHooks = setOf("ResetForTest", "SetRoundTripperForTest")
+var testOnlyHooks = setOf("ResetForTest", "SetRoundTripperForTest", "ResetOperatorHostsForTest")
 
 var publicConstructors = setOf("PublicClient", "PublicTransport", "PublicDialer", "ExchangeDialer")
 
@@ -53,16 +53,16 @@ var publicConstructors = setOf("PublicClient", "PublicTransport", "PublicDialer"
 // needs a reason a reviewer can check.
 var allowlist = map[string]map[string]string{
 	"cmd/anvil/federation_member_sync.go": {
-		"net/http.DefaultClient": "the overlay library's GASP calls use http.DefaultClient; Install wraps it in the guard on a Trusted base, so this file only passes it through",
+		"net/http.DefaultClient": "the overlay library's GASP calls use http.DefaultClient; Install wraps it in the guard, which sends a host the operator did not name (SetOperatorHosts) on the Public transport and an operator-named host on a Trusted one, so this file only passes it through",
 	},
 	"cmd/anvil/federation_loops.go": {
-		"net/http.DefaultClient": "the standard-path GASP sync hands its remote http.DefaultClient, the client the pinned engine's StartGASPSync used; Install wraps it in the guard on a Trusted base, so this file only passes it through",
+		"net/http.DefaultClient": "the standard-path GASP sync hands its remote http.DefaultClient, the client the pinned engine's StartGASPSync used; Install wraps it in the guard, which sends a host the operator did not name (SetOperatorHosts) on the Public transport and an operator-named host on a Trusted one, so this file only passes it through",
 	},
 	"internal/overlay/peerhygiene/resolver.go": {
-		"net/http.DefaultClient": "the lookup resolver hands the SDK http.DefaultClient, which Install wraps in the guard on a Trusted base",
+		"net/http.DefaultClient": "the lookup resolver hands the SDK http.DefaultClient, which Install wraps in the guard (an origin the operator did not name goes on the Public transport, an operator-named one on a Trusted one)",
 	},
 	"internal/overlay/peerhygiene/bounded_facilitator.go": {
-		"net/http.DefaultClient": "the bounded facilitator hands the SDK http.DefaultClient, which Install wraps in the guard on a Trusted base",
+		"net/http.DefaultClient": "the bounded facilitator hands the SDK http.DefaultClient, which Install wraps in the guard (an origin the operator did not name goes on the Public transport, an operator-named one on a Trusted one)",
 	},
 	"internal/netguard/nettest/nettest.go": {
 		"net.DialTimeout": "the test-only fake SOCKS server connects its recorded target to an in-process backend",

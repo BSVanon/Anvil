@@ -42,6 +42,7 @@ func syncStandardPeersOnce(ctx context.Context, eng *engine.Engine, client util.
 func syncStandardPeersRun(ctx context.Context, eng *engine.Engine, client util.HTTPClient, logger *slog.Logger, tracker *gaspstatus.Tracker, backoff *peerhygiene.SyncBackoff, stats *gaspRunStats) (runErr error) {
 	var decisions gaspDecisionRuns
 	defer func() { decisions.merge(stats, &runErr) }()
+	pruneAnnouncedTopics(eng.SyncConfiguration)
 	for topic, cfg := range eng.SyncConfiguration {
 		if err := ctx.Err(); err != nil {
 			return err

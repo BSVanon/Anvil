@@ -164,7 +164,34 @@ func checkPublicHost(host string) error {
 	if numericLabel(last) {
 		return refused("numeric name")
 	}
+	if localOnlyName(h) {
+		return refused("local name")
+	}
 	return nil
+}
+
+// localOnlySuffixes are the suffixes that name hosts on a local network only:
+// reserved (local, internal, home.arpa) or set aside by the naming authorities
+// and in common use for private networks. Nothing under them is a public host.
+var localOnlySuffixes = []string{
+	".local", ".localdomain", ".internal", ".home.arpa", ".lan", ".home", ".intranet", ".corp", ".private",
+}
+
+// localOnlyName reports whether the normalized host h can only name a host on
+// a local network: a single label (no dot), or a name under localOnlySuffixes.
+// A direct dial resolves the name and refuses a private answer, but through a
+// proxy the name is resolved at the proxy, whose network this node cannot see,
+// so a name that can only be local is refused before the proxy sees it.
+func localOnlyName(h string) bool {
+	if !strings.Contains(h, ".") {
+		return true
+	}
+	for _, suffix := range localOnlySuffixes {
+		if strings.HasSuffix(h, suffix) {
+			return true
+		}
+	}
+	return false
 }
 
 // hostnameSyntaxOK reports whether host is an ASCII hostname: at most 253

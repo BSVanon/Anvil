@@ -23,6 +23,12 @@ import (
 type NetConfig struct {
 	Proxy     string `toml:"proxy"`
 	ProxyMode string `toml:"proxy_mode"`
+
+	// ProxyUnusable is set when a settings overlay that was ignored as
+	// invalid asked for proxying with a proxy that cannot be used. The node
+	// then runs ProxyMode with no usable proxy: every connection that needs
+	// the proxy is refused and none goes direct. It is never read from TOML.
+	ProxyUnusable bool `toml:"-" json:"-"`
 }
 
 // finalizeNet validates [net] and normalizes the mode so the effective

@@ -21,6 +21,11 @@ func configureNetwork(cfg *config.Config) error {
 	if cfg == nil {
 		return nil
 	}
+	if cfg.Net.ProxyUnusable {
+		// An ignored settings overlay asked for proxying with a proxy that
+		// cannot be used: refuse what needs the proxy; never dial direct.
+		return netguard.ConfigureUnusableProxy(cfg.Net.ProxyMode)
+	}
 	return netguard.Configure(cfg.Net.Proxy, cfg.Net.ProxyMode)
 }
 
