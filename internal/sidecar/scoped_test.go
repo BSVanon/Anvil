@@ -49,22 +49,22 @@ func TestScopedRateBurstRefillAndIsolation(t *testing.T) {
 
 	now := time.Now().Add(time.Hour) // Freeze refill for the real-time request below.
 	for range 100 {
-		require.True(t, c.allowScopedLocked(entry.Name, now))
+		require.True(t, c.allowScopedLocked(entry.Name, now, scopedRate, scopedBurst))
 	}
-	require.False(t, c.allowScopedLocked(entry.Name, now))
+	require.False(t, c.allowScopedLocked(entry.Name, now, scopedRate, scopedBurst))
 	req := scopedTestRequest("http://localhost/test", entry.Name, secret, 1, nil)
 	req.ContentLength = 1 // Rate admission must win over the zero body cap.
 	rec := httptest.NewRecorder()
 	c.serveScoped(rec, req)
 	require.Equal(t, http.StatusTooManyRequests, rec.Code)
 	require.Contains(t, rec.Body.String(), "ERR_SIDECAR_RATE")
-	require.True(t, c.allowScopedLocked("other", now))
-	require.False(t, c.allowScopedLocked(entry.Name, now.Add(19*time.Millisecond)))
-	require.True(t, c.allowScopedLocked(entry.Name, now.Add(20*time.Millisecond)))
-	require.False(t, c.allowScopedLocked(entry.Name, now.Add(20*time.Millisecond)))
+	require.True(t, c.allowScopedLocked("other", now, scopedRate, scopedBurst))
+	require.False(t, c.allowScopedLocked(entry.Name, now.Add(19*time.Millisecond), scopedRate, scopedBurst))
+	require.True(t, c.allowScopedLocked(entry.Name, now.Add(20*time.Millisecond), scopedRate, scopedBurst))
+	require.False(t, c.allowScopedLocked(entry.Name, now.Add(20*time.Millisecond), scopedRate, scopedBurst))
 	now = now.Add(10 * time.Second)
 	for range 100 {
-		require.True(t, c.allowScopedLocked(entry.Name, now))
+		require.True(t, c.allowScopedLocked(entry.Name, now, scopedRate, scopedBurst))
 	}
-	require.False(t, c.allowScopedLocked(entry.Name, now))
+	require.False(t, c.allowScopedLocked(entry.Name, now, scopedRate, scopedBurst))
 }

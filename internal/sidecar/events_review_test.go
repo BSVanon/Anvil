@@ -64,8 +64,9 @@ func TestTransientOpenErrorDoesNotMoveJournal(t *testing.T) {
 	waitForOpen(t, j) // The ticker retried the open.
 }
 
-// A record that does not parse, and LevelDB corruption, both read as
-// unreadable; an I/O style error does not.
+// LevelDB corruption reads as unreadable; an I/O style error does not. A
+// stored record that does not parse is no longer either: it is skipped and
+// counted (events_skip_test.go).
 func TestOnlyCorruptionIsUnreadable(t *testing.T) {
 	require.True(t, isCorruption(errJournalUnreadable))
 	require.False(t, isCorruption(errors.New("input/output error")))
@@ -74,8 +75,10 @@ func TestOnlyCorruptionIsUnreadable(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, db.Put(eventKey(1), []byte("not json"), nil))
 	require.NoError(t, db.Close())
-	_, err = openEventDB(dir, time.Now(), 10)
-	require.ErrorIs(t, err, errJournalUnreadable)
+	opened, err := openEventDB(dir, time.Now(), 10)
+	require.NoError(t, err)
+	require.Equal(t, 1, opened.skipped)
+	require.NoError(t, opened.Close())
 }
 
 // The epoch is stored in the journal: it survives restart and changes on reset.
@@ -95,13 +98,9 @@ func TestEpochSurvivesRestartAndChangesOnReset(t *testing.T) {
 	require.Equal(t, epoch, readEpoch(t, again))
 	again.close()
 
-	// Damage a record so the journal is unreadable and gets reset.
-	path := filepath.Join(dir, "sidecar-events")
-	db, err := leveldb.OpenFile(path, nil)
-	require.NoError(t, err)
-	require.NoError(t, db.Put(eventKey(1), []byte("not json"), nil))
-	require.NoError(t, db.Close())
+	// LevelDB files that cannot be read get the journal reset.
 	reset, _ := grantedJournal(t, dir)
+	unreadableFirstOpen(reset)
 	reset.subscribe([]Entry{entry})
 	waitForOpen(t, reset)
 	fresh := readEpoch(t, reset)
@@ -117,11 +116,8 @@ func TestOlderCorruptJournalsRemoved(t *testing.T) {
 		require.NoError(t, os.Mkdir(filepath.Join(dir, name), 0700))
 	}
 	require.NoError(t, os.Mkdir(path, 0700))
-	db, err := leveldb.OpenFile(path, nil)
-	require.NoError(t, err)
-	require.NoError(t, db.Put(eventKey(1), []byte("not json"), nil))
-	require.NoError(t, db.Close())
 	j, entry := grantedJournal(t, dir)
+	unreadableFirstOpen(j)
 	j.subscribe([]Entry{entry})
 	waitForOpen(t, j)
 	aside, err := filepath.Glob(path + ".corrupt-*")

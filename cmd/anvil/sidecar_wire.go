@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"time"
 
 	"github.com/BSVanon/Anvil/internal/api"
+	"github.com/BSVanon/Anvil/internal/config"
 	"github.com/BSVanon/Anvil/internal/sidecar"
 )
 
@@ -31,6 +33,12 @@ func (rt *nodeRuntime) loadSidecars() {
 	}
 }
 
+// applyEventLimits gives the journal the sidecar.events_* keys before any
+// grant starts it.
+func applyEventLimits(journal *sidecar.Journal, limits config.SidecarConfig) {
+	journal.SetEventLimits(uint64(limits.EventsMax), time.Duration(limits.EventsRetentionDays)*24*time.Hour, limits.EventsQueue)
+}
+
 func (rt *nodeRuntime) prepareSidecars(srv *api.Server) func() {
 	if rt.sidecars == nil {
 		rt.loadSidecars()
@@ -45,6 +53,7 @@ func (rt *nodeRuntime) prepareSidecars(srv *api.Server) func() {
 		legacyLimit = rt.legacyShim.MaxBodyBytes
 	}
 	events := control.Journal()
+	applyEventLimits(events, rt.cfg.Sidecar)
 	if rt.envStore != nil {
 		rt.envStore.SetSidecarEvents(events.EnvelopeSubscribed, events.RecordEnvelope)
 	}

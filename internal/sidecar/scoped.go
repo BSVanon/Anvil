@@ -105,15 +105,15 @@ type scopedBucket struct {
 	tokens float64
 }
 
-func (c *Control) allowScopedLocked(name string, now time.Time) bool {
+func (c *Control) allowScopedLocked(name string, now time.Time, rate, burst int) bool {
 	if c.scopedBuckets == nil {
 		c.scopedBuckets = make(map[string]scopedBucket)
 	}
 	bucket, exists := c.scopedBuckets[name]
 	if !exists {
-		bucket = scopedBucket{last: now, tokens: scopedBurst}
+		bucket = scopedBucket{last: now, tokens: float64(burst)}
 	} else if now.After(bucket.last) {
-		bucket.tokens = min(scopedBurst, bucket.tokens+now.Sub(bucket.last).Seconds()*scopedRate)
+		bucket.tokens = min(float64(burst), bucket.tokens+now.Sub(bucket.last).Seconds()*float64(rate))
 		bucket.last = now
 	}
 	allow := bucket.tokens >= 1

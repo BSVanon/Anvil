@@ -43,6 +43,7 @@ type Registry struct {
 	services map[string]*service
 	inFlight map[string]int
 	streams  streamSlots
+	clients  clientLimits
 
 	// Disk operations serialize independently of request admission and probes.
 	disk          chan struct{}
@@ -215,6 +216,7 @@ func (r *Registry) replaceServices(entries []Entry, blocked string, retainBindin
 		}
 	}
 	r.services = next
+	r.clients.retain(next)
 	r.publishBindings(entries, next, retainBindings)
 	if r.control != nil {
 		r.control.reload(slices.DeleteFunc(slices.Clone(entries), isBlocked))

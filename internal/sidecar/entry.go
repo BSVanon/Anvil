@@ -44,6 +44,18 @@ type Entry struct {
 	StreamIdleSecs   int      `json:"stream_idle_secs,omitempty"`
 	MaxStreams       int      `json:"max_streams,omitempty"`
 
+	// Optional limits; 0 keeps the built-in value (entry_knobs.go).
+	ControlRate           int `json:"control_rate,omitempty"`
+	ControlBurst          int `json:"control_burst,omitempty"`
+	DecisionTimeoutMillis int `json:"decision_timeout_ms,omitempty"`
+	HealthIntervalSecs    int `json:"health_interval_secs,omitempty"`
+	HealthTimeoutSecs     int `json:"health_timeout_secs,omitempty"`
+	LookupRequestBytes    int `json:"lookup_request_bytes,omitempty"`
+	LookupResponseBytes   int `json:"lookup_response_bytes,omitempty"`
+	LookupMaxOutpoints    int `json:"lookup_max_outpoints,omitempty"`
+	ClientRatePerMin      int `json:"client_rate_per_min,omitempty"`
+	ClientBurst           int `json:"client_burst,omitempty"`
+
 	// Control listener event grants. An omitted grant is empty.
 	Events []string `json:"events,omitempty"`
 
@@ -165,6 +177,9 @@ func (e Entry) validate() error {
 	if !utf8.ValidString(e.Description) || utf8.RuneCountInString(e.Description) > 140 ||
 		strings.ContainsFunc(e.Description, func(r rune) bool { return !unicode.IsPrint(r) }) {
 		return &entryRefusal{"invalid sidecar description"}
+	}
+	if err := e.validateKnobs(); err != nil {
+		return err
 	}
 	if err := e.validateEvents(); err != nil {
 		return err

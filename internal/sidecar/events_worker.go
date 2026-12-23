@@ -33,6 +33,7 @@ func (j *Journal) startLocked() {
 	}
 	w := &eventWorker{journal: j, queue: j.queue, stop: make(chan struct{}), done: make(chan struct{})}
 	j.worker = w
+	j.starts.Add(1)
 	go w.run()
 }
 
@@ -251,13 +252,17 @@ func (w *eventWorker) openAndPrune(now time.Time, limit uint64) (*eventDB, error
 	if err != nil || db == nil || w.stopped() {
 		return db, err
 	}
-	if err := db.prune(now, limit); err != nil {
+	j.mu.Lock()
+	maxAge := j.maxAge
+	j.mu.Unlock()
+	if err := db.prune(now, limit, maxAge); err != nil {
 		_ = db.Close()
 		if isCorruption(err) {
 			err = errJournalUnreadable
 		}
 		return nil, err
 	}
+	w.noteSkipped(db)
 	return db, nil
 }
 
@@ -286,7 +291,7 @@ func (w *eventWorker) cleanBackups(aside string) {
 func (w *eventWorker) maintain() {
 	j := w.journal
 	j.mu.Lock()
-	fault, now, limit := j.fault, j.now, j.limit
+	fault, now, limit, maxAge := j.fault, j.now, j.limit, j.maxAge
 	j.mu.Unlock()
 	if w.stopped() {
 		return
@@ -302,7 +307,8 @@ func (w *eventWorker) maintain() {
 	if w.stopped() {
 		return
 	}
-	err := w.db.prune(at, limit)
+	err := w.db.prune(at, limit, maxAge)
+	w.noteSkipped(w.db)
 	j.report(err, oldest != w.db.oldest)
 }
 

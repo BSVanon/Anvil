@@ -26,6 +26,7 @@ type eventDB struct {
 	next, oldest uint64
 	lastTime     int64
 	epoch        string // random id of this journal, stored inside it
+	skipped      int    // records that did not parse since the worker last took the count
 }
 
 type encodedEvent struct {
@@ -147,16 +148,8 @@ func (db *eventDB) load(repaired bool) error {
 		return nil
 	}
 	db.oldest = first
-	var event Event
-	raw, err := db.Get(eventKey(last), nil)
-	if err != nil {
-		return err
-	}
-	if err := json.Unmarshal(raw, &event); err != nil {
-		return errJournalUnreadable
-	}
-	db.lastTime = event.Time
-	return nil
+	db.lastTime, err = db.lastGoodTime(last)
+	return err
 }
 
 // append writes the events and the new high-water mark in one synced batch.
@@ -188,21 +181,19 @@ func (db *eventDB) append(now time.Time, limit uint64, events []encodedEvent) er
 	return nil
 }
 
-func (db *eventDB) prune(now time.Time, limit uint64) error {
-	cutoff := now.Add(-eventMaxAge).Unix()
+func (db *eventDB) prune(now time.Time, limit uint64, maxAge time.Duration) error {
+	cutoff := now.Add(-maxAge).Unix()
 	for db.oldest < db.next {
 		it := db.NewIterator(nil, nil)
 		batch := new(leveldb.Batch)
-		oldest := db.oldest
+		oldest, bad := db.oldest, 0
 		for ok := it.Seek(eventKey(oldest)); ok && len(it.Key()) == 8 && batch.Len() < 4096; ok = it.Next() {
 			seq := binary.BigEndian.Uint64(it.Key())
 			if db.next-seq <= limit {
 				var event Event
 				if err := json.Unmarshal(it.Value(), &event); err != nil {
-					it.Release()
-					return errJournalUnreadable
-				}
-				if event.Time > cutoff {
+					bad++ // a record that does not parse is dropped, not the journal
+				} else if event.Time > cutoff {
 					break
 				}
 			}
@@ -218,6 +209,7 @@ func (db *eventDB) prune(now time.Time, limit uint64) error {
 			return err
 		}
 		db.oldest = oldest
+		db.skipped += bad
 	}
 	return nil
 }

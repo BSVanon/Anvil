@@ -45,7 +45,7 @@ func (r *Registry) startProbe(svc *service) {
 	r.probes.Go(func() {
 		defer cancel()
 		defer stop()
-		ticker := time.NewTicker(probeInterval)
+		ticker := time.NewTicker(svc.entry.healthInterval())
 		defer ticker.Stop()
 		for {
 			r.probe(ctx, svc)
@@ -78,7 +78,7 @@ func (r *Registry) probe(ctx context.Context, svc *service) {
 }
 
 func (r *Registry) checkHealth(ctx context.Context, entry Entry) string {
-	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
+	ctx, cancel := context.WithTimeout(ctx, entry.healthTimeout())
 	defer cancel()
 	path := (&url.URL{Path: entry.HealthPath}).EscapedPath()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, entry.Upstream+path, nil)

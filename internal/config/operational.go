@@ -76,6 +76,30 @@ func validateFloat(key string, value, min, max float64) error {
 	return nil
 }
 
+// The advertiser doubles this interval in its mint gates, so a huge value
+// overflows a time.Duration. Seven days is far below that. A value the
+// earlier releases loaded is never refused: it is clamped, with one fixed
+// warning, so a node can always boot and its settings overlay is never dropped.
+const (
+	maxAdvertiseIntervalSecs     = 7 * 24 * 3600
+	defaultAdvertiseIntervalSecs = 1800
+	// AdvertiseIntervalClampedWarning and AdvertiseIntervalResetWarning are
+	// the fixed advisories. They carry no value.
+	AdvertiseIntervalClampedWarning = "config: overlay.advertise_interval_secs is above 604800 (7 days); using 604800"
+	AdvertiseIntervalResetWarning   = "config: overlay.advertise_interval_secs is negative; using the default 1800"
+)
+
+func clampAdvertiseInterval(cfg *Config) {
+	switch secs := cfg.Overlay.AdvertiseIntervalSecs; {
+	case secs < 0:
+		cfg.Overlay.AdvertiseIntervalSecs = defaultAdvertiseIntervalSecs
+		cfg.addWarning(AdvertiseIntervalResetWarning)
+	case secs > maxAdvertiseIntervalSecs:
+		cfg.Overlay.AdvertiseIntervalSecs = maxAdvertiseIntervalSecs
+		cfg.addWarning(AdvertiseIntervalClampedWarning)
+	}
+}
+
 func finalizeOperational(cfg *Config) error {
 	switch cfg.Overlay.GASPPeers {
 	case GASPPeersMesh, GASPPeersSHIP:
@@ -91,6 +115,10 @@ func finalizeOperational(cfg *Config) error {
 	if err := validateInt("overlay.gasp_sync_backoff_max_secs", cfg.Overlay.GASPSyncBackoffMaxSecs, 60, 7*24*3600); err != nil {
 		return err
 	}
+	if err := finalizeSidecar(&cfg.Sidecar); err != nil {
+		return err
+	}
+	clampAdvertiseInterval(cfg)
 	if err := validateInt("overlay.gasp_max_graph_nodes", cfg.Overlay.GASPMaxGraphNodes, 16, 4096); err != nil {
 		return err
 	}

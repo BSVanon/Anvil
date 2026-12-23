@@ -261,6 +261,12 @@ url = "https://arc.gorillapool.io"
 enabled = false
 url = "junglebus.gorillapool.io"
 
+# Side-car event journal limits (see docs/operator/sidecars.md). Each applies after a restart; 0 keeps the default.
+# [sidecar]
+# events_max = 1000000            # most events kept, the oldest go first (1000–100000000)
+# events_retention_days = 7       # longest an event is kept (1–90)
+# events_queue = 10000            # events waiting for the journal writer before more are dropped (100–100000)
+
 # Overlay federation — canonical BRC-88 SHIP/SLAP.
 #
 # enable_gasp_sync = true (default) means this node will:
@@ -288,7 +294,7 @@ enable_gasp_sync = true
 # gasp_max_graph_bytes = 33554432 # most one GASP root may fetch (counted per output as received, hex plus overhead, so many outputs of one large parent count it many times; a single dependency over about 16 MiB raw is always refused) or rebuild before it is refused (1048576–67108864)
 # gasp_peer_requests_per_sec = 5 # maximum GASP HTTP requests per remote authority across topics and runs; 0 disables the limit (0–10000)
 # gasp_sync_backoff_max_secs = 86400 # cap on skipping a peer/topic pair that fails or stalls (60–604800)
-# advertise_interval_secs = 1800   # interval between SHIP/SLAP advertisement reconciliations
+# advertise_interval_secs = 1800   # interval between SHIP/SLAP advertisement reconciliations (above 604800 is used as 604800, below 0 as 1800, each with a warning)
 # publish_topics = ["tm_uhrp", "ls_uhrp"] # publish only these hosted names, including on closed or unlisted nodes
 # ship_trackers = ["https://overlay-us-1.bsvb.tech"]
 # slap_trackers = ["https://overlay-us-1.bsvb.tech"]

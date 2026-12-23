@@ -53,6 +53,9 @@ func (s *Server) serveSidecarEntry(w http.ResponseWriter, r *http.Request, entry
 		writeSidecarFailure(w, r, sidecar.BadPath())
 		return
 	}
+	if s.limitSidecarClient(w, r, entry) {
+		return
+	}
 	if s.serveSidecarUpgrade(w, r, entry) {
 		return
 	}

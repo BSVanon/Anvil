@@ -90,6 +90,8 @@ type Journal struct {
 	logger    *slog.Logger
 	now       func() time.Time
 	limit     uint64
+	maxAge    time.Duration // longest an event is kept
+	queueCap  int           // events that may wait for the writer
 	scanLimit int           // stored events one read may scan
 	tick      time.Duration // maintenance interval
 	openDB    func(path string, now time.Time, limit uint64) (*eventDB, error)
@@ -109,6 +111,7 @@ type Journal struct {
 	shut      chan struct{} // closed by close; ends long polls
 	readers   sync.WaitGroup
 
+	starts   atomic.Int64 // workers started, for tests that must see a transient one
 	dropped  *counters.Counter
 	droppedN atomic.Uint64
 }
@@ -116,7 +119,7 @@ type Journal struct {
 func newJournal(dataDir string, logger *slog.Logger) *Journal {
 	return &Journal{
 		path: filepath.Join(dataDir, "sidecar-events"), logger: logger,
-		now: time.Now, limit: eventMaxCount, scanLimit: eventScanLimit, tick: time.Minute,
+		now: time.Now, limit: eventMaxCount, maxAge: eventMaxAge, queueCap: eventQueueCapacity, scanLimit: eventScanLimit, tick: time.Minute,
 		closeWait: 2 * time.Second, openDB: openEventDB, changed: make(chan struct{}), shut: make(chan struct{}),
 	}
 }
@@ -136,7 +139,7 @@ func (j *Journal) subscribe(entries []Entry) {
 				continue
 			}
 			if j.queue == nil {
-				j.queue = make(chan pendingEvent, eventQueueCapacity)
+				j.queue = make(chan pendingEvent, j.queueCap)
 				j.opening = true
 			}
 			if old != nil {

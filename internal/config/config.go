@@ -37,6 +37,7 @@ type Config struct {
 	GoodNeighbour  GoodNeighbourConfig  `toml:"good_neighbour"`
 	Monitor        MonitorConfig        `toml:"monitor"`
 	Ops            OpsConfig            `toml:"ops"`
+	Sidecar        SidecarConfig        `toml:"sidecar"`
 	Stats          StatsConfig          `toml:"stats"`
 	Net            NetConfig            `toml:"net"`
 	Capbox         CapboxConfig         `toml:"capbox"`

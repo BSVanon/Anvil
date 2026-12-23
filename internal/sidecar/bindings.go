@@ -89,6 +89,15 @@ type decisionBinding struct {
 	inFlight atomic.Int32
 }
 
+// entry is the bound service's entry, or a default one while the binding has
+// no service, so its limits are the built-in values.
+func (b *decisionBinding) entry() Entry {
+	if b.service == nil {
+		return Entry{}
+	}
+	return b.service.entry
+}
+
 func (r *Registry) publishBindings(entries []Entry, services map[string]*service, retain bool) {
 	var next *decisionBindings
 	old := r.bindings.Load()

@@ -97,6 +97,16 @@ credentials then reflect the archive date.
 | `scopes` | array of strings | Empty | Unique grants from the scopes table below. |
 | `lookup_services` | array of strings | Empty | Locally declared and hosted `ls_…` services, each bound at most once across the registry. |
 | `admission_topics` | array of strings | Empty | Locally declared and hosted `tm_…` topics, each bound at most once across the registry. |
+| `control_rate` | integer | `50` | Scoped control calls per second for this entry. 1–1,000, or 0 for the default. |
+| `control_burst` | integer | `100` | Scoped control-call burst for this entry. 1–10,000, or 0 for the default. |
+| `decision_timeout_ms` | integer | `3000` | Timeout of one lookup, admission or envelope decision call, in milliseconds. Also how long a failed admission decision pauses the topic. 100–30,000, or 0 for the default. |
+| `health_interval_secs` | integer | `15` | Seconds between health probes. 1–3,600, or 0 for the default. |
+| `health_timeout_secs` | integer | `3` | Timeout of one health probe. 1–60 and no longer than the effective interval, or 0 for 3 seconds (shortened to the interval when that is shorter). |
+| `lookup_request_bytes` | integer | `65536` | Largest lookup decision request the node sends. 1,024–1,048,576, or 0 for the default. A larger one fails the lookup with 503. |
+| `lookup_response_bytes` | integer | `262144` | Largest lookup decision reply the node reads. 1,024–4,194,304, or 0 for the default. |
+| `lookup_max_outpoints` | integer | `1000` | Most outpoints a lookup decision may return. 1–10,000, or 0 for the default. |
+| `client_rate_per_min` | integer | `0` (unlimited) | Forwards per minute allowed for each client of this entry. 1–600,000, or 0 for no limit. A `brc31` entry counts each verified identity; an `auth: "none"` entry counts each client address (an IPv6 client by its /64). Over the limit the node answers 429 `ERR_SIDECAR_CLIENT_RATE` with `Retry-After: 1` and forwards nothing. Addresses are never logged. **Behind a reverse proxy**, an `auth: "none"` entry sees the proxy's address for every client unless `api.trust_proxy` (and `api.trust_proxy_hops`) name the proxy, so all clients then share one bucket and one noisy client throttles the rest. Set those keys before setting this field. The operator (admin identity or token) is never counted: the entry is already free to them, and a shared bucket must not lock them out. Up to 4,096 clients per entry are tracked; the one unseen longest is forgotten first, and a forgotten client starts again with a full burst, which takes 4,096 other clients inside the time one burst takes to refill. |
+| `client_burst` | integer | `10` | Forwards one client may send at once. 1–1,000, or 0 for 10. Allowed only with `client_rate_per_min`. |
 
 This complete entry assumes a service listening on port 9100 that returns a
 2xx from `GET /health`. It grants only chain-tip events and sets a fixed price.
@@ -137,7 +147,8 @@ refused. Configured paths also reject any occurrence of `..`. All connections
 stay on the configured loopback origin. Anvil does not follow redirects.
 
 The node checks health immediately after loading an entry and then every 15
-seconds, with a 3-second timeout. A 2xx marks the entry healthy. It requires
+seconds, with a 3-second timeout (`health_interval_secs` and
+`health_timeout_secs` change both). A 2xx marks the entry healthy. It requires
 health and a free slot before quoting or settling a payment, and holds the slot
 through forwarding. By default Anvil buffers and bounds request and response bodies.
 Priced paths bound request buffering before settlement and use a forwarding
@@ -378,7 +389,8 @@ x-topics=""
 
 The listener verifies the scoped signature, grant and replay ID before
 buffering the body, then checks the body digest before dispatch. Scoped calls
-are limited to 50 requests per second per entry with a burst of 100, two
+are limited to 50 requests per second per entry with a burst of 100
+(`control_rate` and `control_burst` change both), two
 concurrent body reads per entry, 64 MiB of buffered request bodies across the
 node and eight open streams per entry. Body limits depend on the route.
 Requests without a declared length have a further 64 KiB cap.
@@ -408,8 +420,14 @@ selects all grants. Use at most four concurrent reads per entry.
 Persist the returned `next` alongside `epoch` after processing a page. The
 node scans at most 10,000 records per read, so `next` can advance even if
 `events` is empty. The `sidecar-events` journal keeps up to 1,000,000 events
-for up to seven days, with a 10,000-event ingest queue. `dropped` counts
-losses observed since daemon start and resets on restart. An increase
+for up to seven days, with a 10,000-event ingest queue; the node keys
+`sidecar.events_max`, `sidecar.events_retention_days` and
+`sidecar.events_queue` change them (see below). `dropped` counts
+losses observed since daemon start and resets on restart. A stored record
+that does not parse is skipped, not the journal: it is counted in `dropped`,
+logged once per open or prune with `ERR_SIDECAR_JOURNAL_SKIP`, and the good
+records and the cursor stay. Only LevelDB files that cannot be read at all
+reset the journal (`ERR_SIDECAR_JOURNAL_RESET`). An increase
 indicates a gap. Reconcile local state after a gap or journal epoch change.
 
 A cursor older than `oldest - 1` or beyond the journal high-water mark gets
@@ -442,13 +460,14 @@ grants.
 Bind declared, hosted lookup services with `lookup_services` and declared,
 hosted topics with `admission_topics`. The node sends signed requests under
 `base_path` using the same forwarding signature and an unpaid receipt. Each
-decision call has a 3-second timeout.
+decision call has a 3-second timeout (`decision_timeout_ms`).
 
 - **Lookup.** The node sends `POST /anvil/lookup` with JSON `service` and the
   caller's `query`. Return a 2xx with `{"outpoints":[]}` or up to 1,000
   outpoint strings in the form `<64-hex-txid>.<vout>`. The node checks topic
   membership, skips unknown outpoints and builds the BEEF answer. The
-  request cap is 64 KiB and the response cap is 256 KiB.
+  request cap is 64 KiB and the response cap is 256 KiB
+  (`lookup_request_bytes`, `lookup_response_bytes`, `lookup_max_outpoints`).
   If the bound service cannot answer, lookups return 503 with `Retry-After: 3`.
 - **Admission.** The node runs topic rules first. It sends `POST /anvil/admit`
   with JSON fields `topic`, `txid`, `outputs` (candidate indexes) and
@@ -593,6 +612,34 @@ marker.
   A topic that the repaired state no longer binds is not reconnected for; it
   is recovered by later catch-ups.
 
+## Limits and node keys
+
+Each optional entry field above takes effect when the entry is added,
+replaced or loaded, is checked against its bounds then, and defaults to the
+fixed limit earlier releases used: an entry that sets none behaves, and is
+stored, exactly as before. A value outside its bounds refuses the write or the
+load.
+
+Three node keys set the event journal's limits. Each applies after a restart,
+can be set with `anvil config set`, `PATCH /admin/settings` or `--set` on
+install, and takes 0 or an absent key as the default:
+
+| Key | Default | Bounds | Meaning |
+| --- | --- | --- | --- |
+| `sidecar.events_max` | `1000000` | 1,000–100,000,000 | Most events the journal keeps; the oldest go first. |
+| `sidecar.events_retention_days` | `7` | 1–90 | Longest an event is kept. |
+| `sidecar.events_queue` | `10000` | 100–100,000 | Events waiting for the journal writer before more are dropped and counted. |
+
+`overlay.advertise_interval_secs` (default 1,800) is bounded to seven days
+(604,800). A larger value is used as 604,800 and a negative one as 1,800, each
+with a fixed configuration warning, so a node that loaded before still boots
+and its settings overlay is kept.
+
+A forward whose client cancels frees its entry slot as soon as the forward
+ends, even while the handler is still unwinding. An upstream 205 reaches the
+client with no body and `Content-Length: 0`. A signed forward with a body
+keeps the client's HTTP/1.1 connection for the next request.
+
 ## Error codes
 
 | Code | HTTP status | When returned |
@@ -603,6 +650,7 @@ marker.
 | `ERR_SIDECAR_BODY_BUSY` | 429 | Scoped body read slots or the node's scoped body buffer budget are full. |
 | `ERR_SIDECAR_BODY_TOO_LARGE` | 413 | Request exceeds the applicable forward or control body limit. |
 | `ERR_SIDECAR_BUSY` | 503 | All forward slots for the entry or all applicable stream slots are in use. Free fixed-price forwards without payment include `Retry-After: 1`. |
+| `ERR_SIDECAR_CLIENT_RATE` | 429 | A client is over the entry's `client_rate_per_min`. Includes `Retry-After: 1`. |
 | `ERR_SIDECAR_CONCURRENCY` | 429 | Four event reads for the entry are already active. |
 | `ERR_SIDECAR_CONTROL_LISTEN` | Log only | The control address is invalid or the listener could not bind. |
 | `ERR_SIDECAR_CURSOR_EXPIRED` | 410 | The cursor is outside retained journal history. |
@@ -611,7 +659,8 @@ marker.
 | `ERR_SIDECAR_INVALID_STREAM` | 400 | The stream mode or limits are invalid, or the entry cannot enable WebSocket. |
 | `ERR_SIDECAR_JOURNAL` | 503 or log | The event journal is unavailable for a read. A journal fault can also be logged with this code. |
 | `ERR_SIDECAR_JOURNAL_OPENING` | 503 | The journal is opening. Includes `Retry-After: 1`. |
-| `ERR_SIDECAR_JOURNAL_RESET` | Log only | The journal was reset. |
+| `ERR_SIDECAR_JOURNAL_RESET` | Log only | The journal's LevelDB files could not be read and the journal was set aside and reset. |
+| `ERR_SIDECAR_JOURNAL_SKIP` | Log only | Stored event records that did not parse were skipped and counted in `dropped`. The journal was not reset. |
 | `ERR_SIDECAR_METHOD_NOT_ALLOWED` | 405 | Method absent from the public entry's list or a method other than GET on the event feed. |
 | `ERR_SIDECAR_PAYMENT_UNAVAILABLE` | 503 | The node cannot offer or settle the necessary side-car payment. |
 | `ERR_SIDECAR_QUERY` | 400 | Invalid or repeated event query parameter. |

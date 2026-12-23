@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/netguard"
@@ -88,6 +89,7 @@ type Reservation struct {
 	body     []byte
 	buffered bool
 	stream   bool
+	released sync.Once
 }
 
 // Reserve checks the target, health, slot, declared body size and signing
@@ -149,8 +151,10 @@ func (r *Registry) reserveSlot(req *http.Request, entry Entry, secret string, pa
 	return &Reservation{registry: r, service: svc, secret: secret, payment: payment, stream: stream}, nil
 }
 
+// Release returns the slot. It is safe to call more than once: a forward that
+// ends on its client's cancellation releases early (releaseOnCancel).
 func (res *Reservation) Release() {
-	res.registry.release(res.service.entry.Name)
+	res.released.Do(func() { res.registry.release(res.service.entry.Name) })
 }
 
 // BufferBody reads and bounds the payload before payment. Quote and Forward
@@ -193,6 +197,7 @@ func (res *Reservation) Quote(w http.ResponseWriter, req *http.Request, caller C
 }
 
 func (res *Reservation) forward(w http.ResponseWriter, req *http.Request, caller Caller, price *int64) (failure *Failure) {
+	defer res.releaseOnCancel(req)
 	start := time.Now()
 	r, svc := res.registry, res.service
 	entry := svc.entry
@@ -295,7 +300,7 @@ func (res *Reservation) forward(w http.ResponseWriter, req *http.Request, caller
 	if !ok {
 		return Unavailable(http.StatusBadGateway)
 	}
-	if stream != nil {
+	if stream != nil && resp.StatusCode != http.StatusResetContent { // a 205 has no body to stream
 		return stream.streamResponse(w, req, resp, headers, entry.MaxResponseBytes)
 	}
 	response, err := io.ReadAll(io.LimitReader(resp.Body, entry.MaxResponseBytes+1))
@@ -308,11 +313,7 @@ func (res *Reservation) forward(w http.ResponseWriter, req *http.Request, caller
 	// The server clears the deadline after flushing any buffered bytes.
 	_ = http.NewResponseController(w).SetWriteDeadline(maxTime(deadline, time.Now().Add(5*time.Second)))
 	appendResponseHeaders(w.Header(), headers)
-	if resp.StatusCode != http.StatusNoContent && resp.StatusCode != http.StatusNotModified {
-		w.Header().Set("Content-Length", strconv.Itoa(len(response)))
-	}
-	w.WriteHeader(resp.StatusCode)
-	_, _ = w.Write(response)
+	writeBuffered(w, resp.StatusCode, response)
 	return nil
 }
 

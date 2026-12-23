@@ -127,7 +127,7 @@ func (r *Registry) decideAdmission(ctx context.Context, b *decisionBinding, topi
 	waitCtx := ctx
 	if !provenance.IsGASPSync(ctx) {
 		var cancel context.CancelFunc
-		waitCtx, cancel = context.WithTimeout(ctx, decisionTimeout)
+		waitCtx, cancel = context.WithTimeout(ctx, b.entry().decisionDeadline())
 		defer cancel()
 	}
 	if err := admissionDecisions.Acquire(waitCtx, weight); err != nil {

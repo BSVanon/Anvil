@@ -38,6 +38,7 @@ func (s *Server) serveSidecar(w http.ResponseWriter, r *http.Request) bool {
 		return false
 	}
 	if entry.Auth == "brc31" && s.sidecarBRC31 != nil {
+		keepSidecarConnection(r)
 		s.sidecarBRC31.ServeHTTP(w, withSidecarEntry(r, entry))
 		return true
 	}

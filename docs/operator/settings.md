@@ -329,6 +329,21 @@ sudo anvil config set ops.peer_silence_after=30m
 The same assignments work as `--set` on install. Both keys apply after a
 restart.
 
+## v3.10.2 side-car journal keys
+
+| Key | Default | Applies | Notes |
+|-----|---------|---------|-------|
+| `sidecar.events_max` | `1000000` | restart | Most events the side-car event journal keeps; the oldest go first. 1,000 to 100,000,000; 0 keeps the default. |
+| `sidecar.events_retention_days` | `7` | restart | Longest an event is kept. 1 to 90; 0 keeps the default. |
+| `sidecar.events_queue` | `10000` | restart | Events waiting for the journal writer before more are dropped and counted. 100 to 100,000; 0 keeps the default. The queue is allocated whole at the first grant, so the bound keeps it to about 2.4 MB. |
+
+`overlay.advertise_interval_secs` is bounded to seven days (604,800) because
+the advertiser doubles it, and a huge value overflows. A larger value is used
+as 604,800 and a negative one as the default 1,800, each with a fixed
+configuration warning; the node still boots and the settings overlay is kept.
+The same assignments work as `--set` on install. The per-entry limits (`control_rate`, `client_rate_per_min` and the
+rest) are fields of a side-car entry: see `docs/operator/sidecars.md`.
+
 ## v3.10.0 keys
 
 This release adds three TOML keys. Each applies on restart.

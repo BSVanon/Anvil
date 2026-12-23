@@ -95,7 +95,7 @@ func (c *Control) admitScoped(r *http.Request, scope string, now time.Time) (Sco
 	if !cache.available(fields.RequestID, now) {
 		return ScopedGrant{}, nil, fields.BodySHA256, http.StatusUnauthorized
 	}
-	if !c.allowScopedLocked(fields.Name, now) {
+	if !c.allowScopedLocked(fields.Name, now, svc.entry.controlRate(), svc.entry.controlBurst()) {
 		return grant, nil, fields.BodySHA256, http.StatusTooManyRequests
 	}
 	cache.record(fields.RequestID, now, time.Unix(fields.Timestamp, 0))

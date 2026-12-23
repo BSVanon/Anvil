@@ -50,13 +50,14 @@ func (r *Registry) LookupDecision(ctx context.Context, service string, query jso
 		Query   json.RawMessage `json:"query"`
 	}{service, query}
 	var outpointReply []*string
+	entry := b.entry()
 	decided, err := waitForDecision(ctx, func() bool {
-		return r.decide(ctx, b, "/anvil/lookup", request, lookupRequestCap, lookupResponseCap, "outpoints", &outpointReply) == nil
+		return r.decide(ctx, b, "/anvil/lookup", request, entry.lookupRequestLimit(), entry.lookupResponseLimit(), "outpoints", &outpointReply) == nil
 	})
 	if err != nil {
 		return nil, true, err
 	}
-	if !decided || outpointReply == nil || len(outpointReply) > maxDecisionOutpoints {
+	if !decided || outpointReply == nil || len(outpointReply) > entry.lookupOutpointLimit() {
 		return nil, true, ErrLookupUnavailable
 	}
 	outpoints := make([]string, 0, len(outpointReply))
@@ -78,7 +79,7 @@ func (r *Registry) AdmitOutputs(ctx context.Context, topic string, beef *transac
 	previousPause := b.pause.Load()
 	fail := func() ([]uint32, error) {
 		if ctx.Err() == nil {
-			b.pause.Store(time.Now().Add(decisionTimeout).UnixNano())
+			b.pause.Store(time.Now().Add(b.entry().decisionDeadline()).UnixNano())
 		}
 		return nil, ErrFilterUnavailable
 	}
@@ -139,7 +140,7 @@ func (b *decisionBinding) acquire() (func(), error) {
 // reach the service is errFilterUnreachable; an answer that is not a valid
 // decision, or no answer within the deadline, is ErrFilterUnavailable.
 func (r *Registry) decideHeld(ctx context.Context, svc *service, endpoint string, input any, requestCap, responseCap int, field string, output any) error {
-	ctx, cancel := context.WithTimeout(ctx, decisionTimeout)
+	ctx, cancel := context.WithTimeout(ctx, svc.entry.decisionDeadline())
 	defer cancel()
 	stop := context.AfterFunc(svc.generation, cancel)
 	defer stop()
