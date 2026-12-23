@@ -1936,6 +1936,27 @@ are: `path_kind = data_dir|tx_folder`, `content.serving.mode = all|scoped|off`,
 and `last_renewal_error` is the closed table below. Other string fields are
 bounded labels.
 
+`mesh.peer_silence` (v3.10.2) exists only while `ops.watch_peers` lists at least
+one mesh peer identity key (compressed public key, hex). It is `ok` while no
+watched peer is silent and `warn` while one or more is: a watched peer is silent
+when this node has had no live mesh connection with it, and has received no
+frame from it, for longer than `ops.peer_silence_after` (default `15m`, accepted
+`2m` to `24h`). The clock starts at the later of the moment the last connection
+with that peer ended and this node's own start, so no peer is silent within the
+limit of a restart; the times are kept in memory only. This node's own key in
+the list is never watched and is not counted, so one list can be pasted on every
+server; a list holding only this node's key gives no row. A watched key must be
+a direct mesh peer of this node: a key reachable only through other nodes, or
+kept out by `mesh.max_peers` or a closed mesh, warns once the limit passes. A
+peer whose box dies behind a half-open connection reads as live until the
+transport drops that connection. With a list set and no mesh running the row is
+`skipped` with code `not_applicable`. The list holds at most 64 keys. Its fields
+are `watched` (count), `silent` (count) and, only on a `warn`, `silent_peers`
+(the silent peers' identity keys, sorted, as an array of lowercase hex strings).
+It is on the operator report only:
+a side-car scoped call, every public route and the public mesh views never carry
+it or the watch list. Both keys apply after a restart.
+
 Applicability is also closed: gateway-only rows (all `gateway.*` except
 `gateway.enabled` and `gateway.mode`, plus `dns.resolution`) are `not_applicable`
 on a standard node; `ohttp.key_unreadable` is `not_applicable` when OHTTP is
@@ -2033,6 +2054,7 @@ unchanged.
 | `identity.wif` | configuration is loaded | `present:boolean` | warn when identity material is not configured |
 | `mempool.monitor` | a mempool monitor is configured | — | warn only when the configured monitor is disconnected |
 | `mesh.live_peers` | the operator count or a published public count is available | `count:integer` | warn at zero when seeds are configured. The CLI public fallback leaves the count unavailable on closed or unlisted nodes |
+| `mesh.peer_silence` | ops.watch_peers names at least one mesh peer | `watched:integer`, `silent:integer`, `silent_peers:string_array` | ok when no watched peer is silent; warn while one or more has had no live mesh connection and no frame for longer than ops.peer_silence_after; absent when ops.watch_peers names no peer other than this node; skipped as not_applicable when it does but the node runs no mesh |
 | `mesh.seed` | a mesh seed is configured | `seed:endpoint` | warn when the API probe fails, using a host-matched named peer or header fallback if configured |
 | `mesh.seed_scheme` | configuration is loaded | `count:integer` | warn for non-wss seeds on a standard node |
 | `mesh.seeds` | configuration is loaded | `count:integer` | warn when no seeds are configured |

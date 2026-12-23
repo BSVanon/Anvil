@@ -306,6 +306,29 @@ needs one), so another row's successful POST never hides it; it is `ok` only
 when every pending notification is delivered. With the key unset the row is absent and
 every answer is unchanged. A failing webhook never makes the node unhealthy.
 
+## v3.10.2 peer-silence watch keys
+
+| Key | Default | Applies | Notes |
+|-----|---------|---------|-------|
+| `ops.watch_peers` | `[]` (off) | restart | Mesh peer identity keys to watch: compressed public keys in hex, 66 characters each, at most 64. Each entry is trimmed and checked when the configuration loads; a bad one, or a list over 64, is refused with a fixed message that does not repeat it. Case is ignored and repeats count once. **This node's own key is skipped**, so one list of every server can be pasted on every server. Each watched key must be a direct mesh peer of this node: a key that is only reachable through other nodes, or that `mesh.max_peers` or a closed mesh keeps out, warns once the limit passes. Empty, or holding only this node's key, means no watch and no `mesh.peer_silence` doctor row. With a list set and no mesh running, the row is `skipped` (`not_applicable`). The list is never served on a public route. |
+| `ops.peer_silence_after` | `15m` | restart | How long a watched peer may go with no live mesh connection, and no frame from it, before the doctor calls it silent. A Go duration from `2m` to `24h`; a value outside that range is refused. No peer is silent within this long of the node's own start. A watched box that dies behind a half-open connection is seen only after the transport drops that connection, so detection is this limit plus the transport's own timeout. |
+
+While a watched peer is silent, the operator doctor (`GET /admin/doctor`,
+`anvil doctor`, `anvil doctor --report-json`) shows a `mesh.peer_silence` row
+with status `warn`, the count of watched and of silent peers, and the silent
+peers' identity keys; it is `ok` when none is silent. A reconnect clears it.
+The last time each watched peer was seen is kept in memory only, so a restart
+starts every watched peer's clock again. The row is for the operator: side-car
+scoped calls and public routes never carry it.
+
+```bash
+sudo anvil config set 'ops.watch_peers=["02a1...", "03b2..."]'
+sudo anvil config set ops.peer_silence_after=30m
+```
+
+The same assignments work as `--set` on install. Both keys apply after a
+restart.
+
 ## v3.10.0 keys
 
 This release adds three TOML keys. Each applies on restart.

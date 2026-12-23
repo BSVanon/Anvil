@@ -84,7 +84,7 @@ var legacyDoctorRegistrations = buildLegacyDoctorRegistry(map[string][]legacyOut
 	"doctorNetChecks":           {r("pass", netIDs...), r("warn", netIDs...), r("skip", netIDs...)},
 	"doctorGoodNeighbourChecks": {r("skip", "good_neighbour.outbound"), r("skip", "good_neighbour.outbound")},
 	"doctorAdvertChecks":        {r("skip", "federation.advert_url"), r("skip", "federation.advert_url")},
-	"printNodePostDoctor":       {r("warn", doctor.NodePostID)}, "printRestartScheduledDoctor": {r("pass", doctor.RestartScheduledID)},
+	"printNodePostDoctor":       {r("warn", doctor.NodePostID)}, "printRestartScheduledDoctor": {r("pass", doctor.RestartScheduledID)}, "printPeerSilenceDoctor": {r("warn", doctor.PeerSilenceID)},
 	"doctorStorageChecks": {
 		r("skip", storageDoctorIDs...), r("skip", storageDoctorIDs...), r("skip", storageDoctorIDs...),
 		r("skip", storageDoctorIDs...), r("skip", storageDoctorIDs...),

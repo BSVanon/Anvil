@@ -175,6 +175,7 @@ type Manager struct {
 	envsSent     atomic.Int64
 	shipReceived atomic.Int64
 	startedAt    time.Time
+	watch        *peerWatch // operator-watched peer silence; nil when off
 
 	// mesh health counters for GET /stats (lock-free atomics, cumulative
 	// since boot — see status.go). dedupEvictions covers both seen and
@@ -331,6 +332,7 @@ func NewManager(cfg ManagerConfig) *Manager {
 			m.localIdentity = fmt.Sprintf("%x", result.PublicKey.Compressed())
 		}
 	}
+	m.watch = newPeerWatch(cfg.WatchPeers, m.localIdentity, cfg.PeerSilenceAfter, cfg.WatchClock)
 	m.pex = newPeerExchangeState(cfg.PeerExchange, cfg.MaxExchangePeers, cfg.SeedURLs)
 	for _, pk := range cfg.LocalPubkeys {
 		pk = strings.ToLower(strings.TrimSpace(pk))

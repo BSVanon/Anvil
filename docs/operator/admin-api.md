@@ -335,6 +335,22 @@ The self-restart runs only on Linux, where the upgrade-lock check reads
 `/proc/locks`. On any other system the node never restarts itself, and waiting
 settings wait for a manual restart.
 
+## Watching a peer that goes silent
+
+`ops.watch_peers` lists mesh peer identity keys (compressed public keys, hex)
+and `ops.peer_silence_after` (default `15m`, `2m` to `24h`) sets how long one may
+go without a live mesh connection and without a frame before it counts as
+silent. Both apply after a restart; see [Settings](settings.md#v3102-peer-silence-watch-keys).
+
+`GET /admin/doctor` and `anvil doctor --report-json` then carry a
+`mesh.peer_silence` row: `ok` while no watched peer is silent, `warn` while one
+or more is, with `watched`, `silent` and (only on `warn`) `silent_peers`, the
+silent peers' identity keys. This node's own key in the list is skipped and not counted, so the same list can go on every server; each other key must be a direct mesh peer of this node. A box that dies behind a half-open connection is seen only after the connection drops. With a list set and no mesh running the row is `skipped`. With `ops.watch_peers` empty (or holding only this node's key) the row is absent and
+the answer is the same as before the setting existed. The row is on the
+operator report only: a side-car scoped call and every public route leave it and
+the watch list out. A node starts every watched peer's clock at its own start, so
+a restart never raises the row within the limit.
+
 ## Automatic updates
 
 The automatic-update scheduler stays installed whether the desired policy is

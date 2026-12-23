@@ -35,6 +35,8 @@ disk_floor_bytes = 1073741824       # stop healthy pings below 1 GiB free in the
 # Operator-only alert for a node nobody is watching. Off by default. A dead server is caught by [monitor] above.
 # The URL is a secret (https, or http on a loopback host): never public or logged. Restart to apply.
 # alert_webhook_url = ""            # POST one small JSON when a doctor row changes between ok, warn and fail
+# watch_peers = ["02..."]           # mesh peer identity keys (compressed public keys, hex) the doctor watches; empty = off. Applies after restart
+# peer_silence_after = "15m"        # a watched peer is silent after this long with no live mesh connection; 2m to 24h. Applies after restart
 
 [net]
 proxy_mode = "off"                 # off; onion: only .onion hosts use the proxy; all: everything does, fails closed

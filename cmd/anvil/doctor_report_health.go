@@ -55,7 +55,7 @@ func doctorReportRegisteredHealth(cfg *config.Config, inputs doctor.Inputs) []do
 	live := doctorOperatorResults(response)
 	for _, result := range live {
 		switch result.ID {
-		case nodePostDoctorID, doctor.RestartScheduledID, "overlay.declared_reindex", "overlay.declared_quota",
+		case nodePostDoctorID, doctor.RestartScheduledID, doctor.PeerSilenceID, "overlay.declared_reindex", "overlay.declared_quota",
 			"x402.discovery", "payment_paths.discovery", "payment_paths.arc_enabled", "mesh.live_peers":
 			// The operator report supplies these live observations.
 		default:

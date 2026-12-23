@@ -91,6 +91,7 @@ func (rt *nodeRuntime) adminConfig() api.AdminConfig {
 		Doctor:                doctorInputs,
 		NodePostDoctor:        rt.nodePostDoctor,
 		OpsDoctor:             rt.opsDoctor,
+		PeerWatchWanted:       peerWatchWanted(rt.cfg.Ops, rt.identityPubHex),
 		DoctorDefaultPrice:    rt.cfg.API.PaymentSatoshis,
 		DoctorEndpointPrices:  rt.cfg.API.EndpointPrices,
 

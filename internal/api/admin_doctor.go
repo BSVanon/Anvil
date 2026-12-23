@@ -114,6 +114,7 @@ func (s *Server) collectAdminDoctor(ctx context.Context, scoped bool) (doctor.Re
 		if inspect := s.admin.cfg.OpsDoctor; inspect != nil {
 			inputs.LocalResults = append(inputs.LocalResults, inspect()...)
 		}
+		inputs.LocalResults = append(inputs.LocalResults, s.adminDoctorPeerSilenceResults()...)
 	}
 	inputs.LocalResults = append(inputs.LocalResults, s.adminDoctorSelfRestartResults()...)
 	warningCount := 0

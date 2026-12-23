@@ -1,9 +1,11 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/BSVanon/Anvil/internal/netguard"
 )
@@ -12,22 +14,85 @@ import (
 // configured URLs embed monitor tokens.
 const opsURLMessage = "must be an https URL; http is accepted only for a loopback host"
 
-// OpsConfig holds the operator-only alert knob. It is empty (off) by default.
-// The URL is a secret: settings output redacts it, and nothing logs it or
-// shows it on a public route.
+const (
+	defaultPeerSilenceAfterText = "15m"
+	defaultPeerSilenceAfter     = 15 * time.Minute
+	minPeerSilenceAfter         = 2 * time.Minute
+	maxPeerSilenceAfter         = 24 * time.Hour
+)
+
+// ErrWatchPeers is the fixed refusal for a bad ops.watch_peers entry. It
+// echoes no entry, so it is safe to show on any operator surface.
+var ErrWatchPeers = errors.New("ops.watch_peers entries must be compressed public keys in hex (66 characters)")
+
+// MaxWatchPeers caps ops.watch_peers. The mesh holds at most a few dozen
+// direct peers, and each detach scans the list.
+const MaxWatchPeers = 64
+
+// ErrWatchPeersCap is the fixed refusal for a list over MaxWatchPeers.
+var ErrWatchPeersCap = errors.New("ops.watch_peers lists at most 64 peers")
+
+// OpsConfig holds the operator-only [ops] keys. All are off or defaulted.
+// The alert URL is a secret: settings output redacts it, and nothing logs it
+// or shows it on a public route. The peer-watch keys apply on restart.
 type OpsConfig struct {
 	AlertWebhookURL string `toml:"alert_webhook_url"`
+
+	// WatchPeers lists mesh peer identity keys (compressed public keys, hex)
+	// whose silence the doctor reports as mesh.peer_silence. Empty is off.
+	WatchPeers []string `toml:"watch_peers"`
+	// PeerSilenceAfter is how long a watched peer may go without a live mesh
+	// connection before it counts as silent. Empty means the 15m default;
+	// accepted range 2m to 24h.
+	PeerSilenceAfter string `toml:"peer_silence_after"`
 }
 
 // Enabled reports whether the alert webhook is configured.
 func (o OpsConfig) Enabled() bool { return o.AlertWebhookURL != "" }
 
+// PeerSilenceAfterDuration returns the validated silence limit.
+func (c OpsConfig) PeerSilenceAfterDuration() time.Duration {
+	if d := durationValue(c.PeerSilenceAfter); d > 0 {
+		return d
+	}
+	return defaultPeerSilenceAfter
+}
+
+// WatchedPeers returns the watch list trimmed, lowercased and without
+// duplicates, in the order first given.
+func (c OpsConfig) WatchedPeers() []string {
+	seen := make(map[string]struct{}, len(c.WatchPeers))
+	out := make([]string, 0, len(c.WatchPeers))
+	for _, peer := range c.WatchPeers {
+		peer = strings.ToLower(strings.TrimSpace(peer))
+		if _, dup := seen[peer]; dup {
+			continue
+		}
+		seen[peer] = struct{}{}
+		out = append(out, peer)
+	}
+	return out
+}
+
+// finalizeOps validates the [ops] section. finalizeGoodNeighbour is its one
+// caller (the [ops] keys sit beside [monitor]; parse.go is at its size cap).
 func finalizeOps(o *OpsConfig) error {
 	o.AlertWebhookURL = strings.TrimSpace(o.AlertWebhookURL)
 	if o.AlertWebhookURL != "" && !validOpsURL(o.AlertWebhookURL) {
 		return fmt.Errorf("ops.alert_webhook_url %s", opsURLMessage)
 	}
-	return nil
+	if len(o.WatchPeers) > MaxWatchPeers {
+		return ErrWatchPeersCap
+	}
+	for _, peer := range o.WatchPeers {
+		if !isCompressedPubKeyHex(strings.ToLower(strings.TrimSpace(peer))) {
+			return ErrWatchPeers
+		}
+	}
+	if o.PeerSilenceAfter == "" {
+		o.PeerSilenceAfter = defaultPeerSilenceAfterText
+	}
+	return validateDuration("ops.peer_silence_after", o.PeerSilenceAfter, minPeerSilenceAfter, maxPeerSilenceAfter)
 }
 
 // validOpsURL accepts an absolute https URL, or an http URL whose host is

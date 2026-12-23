@@ -89,6 +89,8 @@ func (rt *nodeRuntime) wireMesh() {
 			MaxExchangePeers: cfg.Mesh.MaxExchangePeers,
 			SeedURLs:         cfg.Mesh.Seeds,
 			MaxPeers:         cfg.Mesh.MaxPeers,
+			WatchPeers:       cfg.Ops.WatchedPeers(),
+			PeerSilenceAfter: cfg.Ops.PeerSilenceAfterDuration(),
 			OnEnvelope: func() func(*envelope.Envelope) {
 				var firstData sync.Once
 				return func(env *envelope.Envelope) {

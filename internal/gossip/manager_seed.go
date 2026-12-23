@@ -180,6 +180,7 @@ func (m *Manager) Stop() {
 			unique[peer] = struct{}{}
 			peer.closed = true
 			peer.closeReason = "shutdown"
+			m.watch.noteGone(peerIdentity(peer)) // the same record every other detach makes
 			peers = append(peers, peer)
 		}
 		m.peers = make(map[string]*MeshPeer)

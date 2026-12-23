@@ -57,4 +57,9 @@ type ManagerConfig struct {
 	Unlisted      bool
 	PrivateCensus bool
 	censusNow     func() time.Time
+	// WatchPeers are identity key hexes ([ops] watch_peers) whose silence
+	// WatchedPeerSilence reports; PeerSilenceAfter is the limit. Empty is off.
+	WatchPeers       []string
+	PeerSilenceAfter time.Duration
+	WatchClock       func() time.Time // clock for the silence limit; nil means time.Now
 }

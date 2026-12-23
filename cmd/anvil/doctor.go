@@ -167,6 +167,7 @@ func cmdDoctor(args []string) {
 	operatorResponse := fetchDoctorOperatorResponse(cfg, apiURL)
 	issues += printDeclaredAdvertRetentionWarnings(declaredAdvertRetentionDoctorResults(cfg, doctorOperatorResults(operatorResponse), operatorResponse != nil))
 	printRestartScheduledDoctor(doctorOperatorResults(operatorResponse))
+	issues += printPeerSilenceDoctor(doctorOperatorResults(operatorResponse))
 	if apiAvailable {
 		pass("API responding at %s", apiURL)
 		if h, ok := statusResp["headers"].(map[string]interface{}); ok {

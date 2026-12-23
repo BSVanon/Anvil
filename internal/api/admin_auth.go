@@ -57,6 +57,7 @@ type AdminConfig struct {
 	Doctor               doctor.Inputs
 	NodePostDoctor       func() []doctor.Result
 	OpsDoctor            func() []doctor.Result // the [ops] heartbeat and alert webhook rows; nil rows while unset
+	PeerWatchWanted      bool                   // ops.watch_peers names a peer other than this node; with no mesh the row is skipped
 	DoctorDefaultPrice   int
 	DoctorEndpointPrices map[string]int
 	WalletSpenders       func() []string

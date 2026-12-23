@@ -177,6 +177,9 @@ func (m *Manager) peerMappedLocked(target *MeshPeer) bool {
 
 // deletePeerPointerLocked removes all aliases for target except keepKey.
 func (m *Manager) deletePeerPointerLocked(target *MeshPeer, keepKey string) {
+	if keepKey == "" {
+		m.watch.noteGone(peerIdentity(target))
+	}
 	for key, peer := range m.peers {
 		if key != keepKey && peer == target {
 			delete(m.peers, key)

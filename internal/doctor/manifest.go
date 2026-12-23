@@ -157,6 +157,7 @@ var manifest = []Definition{
 	check("identity", "identity.wif", "configuration is loaded", "warn when identity material is not configured", boolField("present")),
 	check("mempool", "mempool.monitor", "a mempool monitor is configured", "warn only when the configured monitor is disconnected"),
 	check("mesh", "mesh.live_peers", "the operator count or a published public count is available", "warn at zero when seeds are configured. The CLI public fallback leaves the count unavailable on closed or unlisted nodes", intField("count")),
+	peerSilenceDefinition(),
 	check("mesh", "mesh.seed", "a mesh seed is configured", "warn when the API probe fails, using a host-matched named peer or header fallback if configured", endpointField("seed")),
 	check("mesh", "mesh.seed_scheme", "configuration is loaded", "warn for non-wss seeds on a standard node", intField("count")),
 	check("mesh", "mesh.seeds", "configuration is loaded", "warn when no seeds are configured", intField("count")),
