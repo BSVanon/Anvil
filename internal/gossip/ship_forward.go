@@ -30,7 +30,7 @@ func (m *Manager) storeAndSelectSHIP(entries []SHIPPeerInfo, origins ...envelope
 			continue
 		}
 		canonical, ok := canonicalIdentity(entry.IdentityPub)
-		if !ok || m.peerUnlisted(canonical) {
+		if !ok || m.peerUnlisted(canonical) || m.isLocalSHIPIdentity(canonical) {
 			continue
 		}
 		entry.IdentityPub = canonical
@@ -57,6 +57,22 @@ func (m *Manager) storeAndSelectSHIP(entries []SHIPPeerInfo, origins ...envelope
 		}
 	}
 	return added, forward
+}
+
+// isLocalSHIPIdentity reports whether identity is one of this node's own keys:
+// its node identity or a configured local app key. A SHIP entry is an
+// unsigned claim, so a peer's claim naming one of these keys is never stored
+// or forwarded: this node registers its own entries directly, and a remote
+// claim would replace this node's real address with the peer's choice, then
+// carry it onward as this node's own (local keys travel at the public floor).
+func (m *Manager) isLocalSHIPIdentity(identity string) bool {
+	if identity == "" {
+		return false
+	}
+	if _, local := m.localPubkeys[identity]; local {
+		return true
+	}
+	return identity == m.localIdentity
 }
 
 // forwardSHIPToAll forwards SHIP sync to all peers except the sender.

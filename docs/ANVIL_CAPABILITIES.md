@@ -85,7 +85,7 @@ Data flows through **signed envelopes** on **topics**.
 - `meta:<topic>` — metadata for a topic (schema, description, frequency)
 - `identity:<pubkey>` — publisher profile (name, description)
 - `mesh:heartbeat` — node liveness + demand map + upstream_status (broadcast health, headers sync lag) for federation failover decisions
-- `anvil:catalog` — app directory (one entry per publisher, latest wins)
+- `anvil:catalog` — app directory (one entry per publisher, latest wins; the publisher is the signing key, whichever encoding the envelope's `pubkey` field uses, so a private replacement retires a public entry signed with the same key in another encoding)
 - On upgrade, the node seeds declarations for topics it hosted previously; operators can then manage them like any other declared topic.
 
 ---

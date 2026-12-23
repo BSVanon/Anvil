@@ -165,3 +165,44 @@ func TestSHIPPruneDeletesOriginInSameBatch(t *testing.T) {
 		t.Fatalf("origin after prune: %v", err)
 	}
 }
+
+func TestGossipClaimNeverEvictsOrShadowsSelfRegisteredEntry(t *testing.T) {
+	directory, err := NewDirectory(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer directory.Close()
+	const self, other, domain, topic = "02aa", "03bb", "https://node.example", "topic"
+	selfEntry := &PeerEntry{IdentityPub: self, Domain: domain, Topic: topic, TxID: "self-registered", DiscoveredAt: time.Now()}
+	if err := directory.putSHIP(selfEntry, envelope.EgressPublicOK); err != nil {
+		t.Fatal(err)
+	}
+	for _, identity := range []string{other, self} {
+		err := directory.AddSHIPPeerFromGossipOrigin(identity, domain, "x", "1", topic, envelope.OpenOrigin())
+		if !errors.Is(err, ErrSelfDomainClaim) {
+			t.Fatalf("origin claim by %s: err = %v, want ErrSelfDomainClaim", identity, err)
+		}
+		if err := directory.AddSHIPPeerFromGossip(identity, domain, "x", "1", topic); !errors.Is(err, ErrSelfDomainClaim) {
+			t.Fatalf("legacy claim by %s: err = %v, want ErrSelfDomainClaim", identity, err)
+		}
+	}
+	// A claim for another topic or domain is unaffected and evicts nothing.
+	if err := directory.AddSHIPPeerFromGossipOrigin(other, "other.example", "x", "1", topic, envelope.OpenOrigin()); err != nil {
+		t.Fatal(err)
+	}
+	// A direct (non-gossip) write by another key never removes the self entry.
+	direct := &PeerEntry{IdentityPub: other, Domain: domain, Topic: topic, TxID: "chain", DiscoveredAt: time.Now()}
+	if err := directory.putSHIP(direct, envelope.EgressPublicOK); err != nil {
+		t.Fatal(err)
+	}
+	entries, _ := directory.LookupSHIPByTopic(topic)
+	found := false
+	for _, e := range entries {
+		if e.IdentityPub == self && e.TxID == "self-registered" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("self entry gone: %+v", entries)
+	}
+}

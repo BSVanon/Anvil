@@ -5,8 +5,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
-
-	"github.com/BSVanon/Anvil/internal/counters"
 )
 
 const notificationQueueCapacity = 4096
@@ -93,7 +91,7 @@ func (s *Store) insertAndNotifyChecked(record *StoredMessage, checkAck bool) (bo
 		return false, err
 	}
 	s.enqueueNotificationLocked(record)
-	counters.Delivered.Inc()
+	countDelivered(record)
 	return true, nil
 }
 

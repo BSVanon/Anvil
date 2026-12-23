@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -335,7 +334,9 @@ func NewManager(cfg ManagerConfig) *Manager {
 	m.watch = newPeerWatch(cfg.WatchPeers, m.localIdentity, cfg.PeerSilenceAfter, cfg.WatchClock)
 	m.pex = newPeerExchangeState(cfg.PeerExchange, cfg.MaxExchangePeers, cfg.SeedURLs)
 	for _, pk := range cfg.LocalPubkeys {
-		pk = strings.ToLower(strings.TrimSpace(pk))
+		// Claims arrive in compressed form, so a valid key is stored that way
+		// whatever encoding the operator wrote; anything else stays as typed.
+		pk = normalizeIdentity(pk)
 		if pk == "" {
 			continue
 		}

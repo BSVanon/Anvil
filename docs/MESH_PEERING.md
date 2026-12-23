@@ -367,6 +367,30 @@ address in their own operator views (`anvil info`, `GET /admin/node`).
 
 Nodes self-register on the `anvil:mainnet` overlay topic at startup. When two nodes connect via gossip, they exchange SHIP registrations — so every node learns about every other node in the mesh.
 
+A SHIP registration from a peer is an unsigned claim. A peer's claim that
+names one of this node's own keys (its node identity or a `mesh.local_pubkeys`
+entry, in compressed or uncompressed form) is ignored: it is neither stored nor
+forwarded. So is a peer's claim, under any key and on any topic, for this
+node's own origin. The origin is compared normalized: scheme and host in lower
+case, no trailing slash, default ports removed (https 443, http 80). Such a
+claim is dropped and not forwarded, and it never removes or replaces this
+node's own entries. The node's own entries are kept while its configuration
+names them: the 6 h expiry sweep skips them, and they are removed at boot only
+when the configuration no longer names their domain or identity. A claim about
+another identity and origin is kept as before; the signed heartbeat `api_url`
+is what binds a node's `url` to its identity in `GET /mesh/nodes`.
+
+Two consequences. A peer's SHIP claim for a key listed in this node's
+`mesh.local_pubkeys` is refused even when that app is legitimately hosted on
+another node: remove the key from `local_pubkeys` in that case. And own-key
+claims stored before an upgrade are not purged; they are no longer refreshed
+and expire within the 6 h SHIP TTL.
+
+Two more. Two of an operator's own nodes behind one shared domain each refuse
+the other's gossip claim for that domain: give each node its own domain, or
+list the peer on `/overlay/register`. And a `mesh.local_pubkeys` entry written
+uncompressed now promotes at the public floor like its compressed form.
+
 Each peer's inbound SHIP sync messages share a small per-peer budget, separate
 from the general gossip rate limit above. A peer sending SHIP sync far faster
 than a directory exchange ever needs has the excess dropped and counted

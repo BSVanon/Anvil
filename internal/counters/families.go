@@ -20,6 +20,11 @@ const (
 	// envelopes sent to peers of a private peer class. Private-class traffic
 	// is never counted into a public family.
 	EnvelopesRelayedPrivate = "envelopes_relayed_private"
+	// MessagesDeliveredPrivate is the operator-only twin of MessagesDelivered:
+	// messages stored from a closed mesh or a private peer class. They never
+	// count into the public family, so a later change of mode cannot expose
+	// their total.
+	MessagesDeliveredPrivate = "messages_delivered_private"
 )
 
 var standardSpecs = []Spec{
@@ -28,7 +33,8 @@ var standardSpecs = []Spec{
 	{Name: LookupsAnswered, Public: true, Help: "overlay lookups answered (one family for the GET, mesh and BRC-24 paths)"},
 	{Name: EnvelopesRelayed, Public: true, Help: "envelopes that reached at least one public-class peer (once per envelope)"},
 	{Name: EnvelopesRelayedPrivate, Help: "envelopes that reached at least one private-class peer (operator only)"},
-	{Name: MessagesDelivered, Public: true, Help: "messages stored for a recipient"},
+	{Name: MessagesDelivered, Public: true, Help: "messages stored for a recipient, not counting those that came through a closed mesh or private peer class"},
+	{Name: MessagesDeliveredPrivate, Help: "messages stored for a recipient that came through a closed mesh or private peer class (operator only)"},
 	{Name: ContentBytesServed, Public: true, Help: "content bytes written on GET (HEAD counts nothing)"},
 	{Name: PaidRequests, Help: "payments accepted for node services (operator only: count x price would show earnings)"},
 	{Name: AdvertMints, Help: "adverts minted for this node (operator only)"},
@@ -42,19 +48,20 @@ var standardSpecs = []Spec{
 var Default = NewRegistry()
 
 var (
-	Broadcasts     = Default.Counter(BroadcastsAccepted)
-	Submits        = Default.Counter(OverlaySubmits)
-	Lookups        = Default.Counter(LookupsAnswered)
-	Relayed        = Default.Counter(EnvelopesRelayed)
-	Delivered      = Default.Counter(MessagesDelivered)
-	ContentBytes   = Default.Counter(ContentBytesServed)
-	Paid           = Default.Counter(PaidRequests)
-	RelayedPrivate = Default.Counter(EnvelopesRelayedPrivate)
-	Mints          = Default.Counter(AdvertMints)
-	Outbound       = Default.Counter(OverlaySends)
-	GASPRequests   = Default.Counter(GASPSyncRequests)
-	Refusals       = Default.Counter(RemoteRefusals)
-	Forwarded      = Default.Counter(MessagesForwarded)
+	Broadcasts       = Default.Counter(BroadcastsAccepted)
+	Submits          = Default.Counter(OverlaySubmits)
+	Lookups          = Default.Counter(LookupsAnswered)
+	Relayed          = Default.Counter(EnvelopesRelayed)
+	Delivered        = Default.Counter(MessagesDelivered)
+	DeliveredPrivate = Default.Counter(MessagesDeliveredPrivate)
+	ContentBytes     = Default.Counter(ContentBytesServed)
+	Paid             = Default.Counter(PaidRequests)
+	RelayedPrivate   = Default.Counter(EnvelopesRelayedPrivate)
+	Mints            = Default.Counter(AdvertMints)
+	Outbound         = Default.Counter(OverlaySends)
+	GASPRequests     = Default.Counter(GASPSyncRequests)
+	Refusals         = Default.Counter(RemoteRefusals)
+	Forwarded        = Default.Counter(MessagesForwarded)
 )
 
 // Register declares a family on the Default registry.

@@ -94,7 +94,7 @@ func (d *Directory) AddSHIPPeerFromGossip(identity, domain, nodeName, version, t
 	now := time.Now()
 	return d.putSHIPLegacy(&PeerEntry{
 		IdentityPub: identity, Domain: domain, NodeName: nodeName, Version: version,
-		Topic: topic, TxID: "gossip", DiscoveredAt: now, LastSeen: now,
+		Topic: topic, TxID: gossipTxID, DiscoveredAt: now, LastSeen: now,
 	})
 }
 
@@ -102,7 +102,7 @@ func (d *Directory) AddSHIPPeerFromGossipOrigin(identity, domain, nodeName, vers
 	now := time.Now()
 	return d.putSHIP(&PeerEntry{
 		IdentityPub: identity, Domain: domain, NodeName: nodeName, Version: version,
-		Topic: topic, TxID: "gossip", DiscoveredAt: now, LastSeen: now,
+		Topic: topic, TxID: gossipTxID, DiscoveredAt: now, LastSeen: now,
 	}, origin.Floor)
 }
 
@@ -114,6 +114,9 @@ func (d *Directory) putSHIP(entry *PeerEntry, proposed envelope.EgressFloor) err
 	primary := shipKey(entry.Topic, entry.IdentityPub)
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if d.refusesSelfDomainLocked(entry) {
+		return ErrSelfDomainClaim
+	}
 	floor := normalizeSHIPFloor(proposed)
 	writeSide := true
 	if current, getErr := d.db.Get(primary, nil); getErr == nil {
@@ -156,6 +159,9 @@ func (d *Directory) putSHIPLegacy(entry *PeerEntry) error {
 	primary := shipKey(entry.Topic, entry.IdentityPub)
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if d.refusesSelfDomainLocked(entry) {
+		return ErrSelfDomainClaim
+	}
 	batch := new(leveldb.Batch)
 	d.deleteStaleDomainLocked(batch, entry.Topic, entry.Domain, entry.IdentityPub)
 	batch.Put(primary, data)
@@ -250,6 +256,9 @@ func (d *Directory) SweepExpired() int {
 		if json.Unmarshal(iter.Value(), &entry) != nil {
 			continue
 		}
+		if entry.TxID == selfRegisteredTxID {
+			continue // lives as long as the configuration names it
+		}
 		seen := entry.LastSeen
 		if seen.IsZero() {
 			seen = entry.DiscoveredAt
@@ -281,9 +290,12 @@ func (d *Directory) CleanupOnBoot(localDomains map[string]string, logger *slog.L
 		if seen.IsZero() {
 			seen = entry.DiscoveredAt
 		}
-		expired := seen.Before(cutoff)
+		expired := seen.Before(cutoff) && entry.TxID != selfRegisteredTxID
 		currentID, local := localDomains[entry.Domain]
 		staleLocal := local && entry.IdentityPub != currentID
+		if entry.TxID == selfRegisteredTxID && !local {
+			staleLocal = true // the configuration no longer names this domain
+		}
 		if !expired && !staleLocal {
 			continue
 		}
@@ -291,7 +303,7 @@ func (d *Directory) CleanupOnBoot(localDomains map[string]string, logger *slog.L
 			logger.Info("overlay cleanup: expired entry", "domain", entry.Domain, "identity", truncID(entry.IdentityPub), "last_seen", seen.Format(time.RFC3339))
 		}
 		if logger != nil && staleLocal {
-			logger.Info("overlay cleanup: stale re-key entry", "domain", entry.Domain, "old_identity", truncID(entry.IdentityPub), "current_identity", truncID(currentID))
+			logger.Info("overlay cleanup: stale local entry", "domain", entry.Domain, "old_identity", truncID(entry.IdentityPub), "current_identity", truncID(currentID))
 		}
 		deleteSHIPBatch(batch, append([]byte{}, iter.Key()...))
 		removed++
@@ -302,14 +314,25 @@ func (d *Directory) CleanupOnBoot(localDomains map[string]string, logger *slog.L
 	return removed
 }
 
+// deleteStaleDomainLocked drops other identities on the same domain and
+// topic. A self-registered entry is never removed here: only the boot cleanup
+// retires it, when this node's own identity changes.
 func (d *Directory) deleteStaleDomainLocked(batch *leveldb.Batch, topic, domain, currentIdentity string) {
+	d.eachDomainEntryLocked(topic, domain, func(key []byte, entry PeerEntry) {
+		if entry.IdentityPub != currentIdentity && entry.TxID != selfRegisteredTxID {
+			deleteSHIPBatch(batch, key)
+		}
+	})
+}
+
+func (d *Directory) eachDomainEntryLocked(topic, domain string, fn func(key []byte, entry PeerEntry)) {
 	prefix := append(append([]byte{}, prefixSHIP...), []byte(topic+":")...)
 	iter := d.db.NewIterator(util.BytesPrefix(prefix), nil)
 	defer iter.Release()
 	for iter.Next() {
 		var entry PeerEntry
-		if json.Unmarshal(iter.Value(), &entry) == nil && entry.Domain == domain && entry.IdentityPub != currentIdentity {
-			deleteSHIPBatch(batch, append([]byte{}, iter.Key()...))
+		if json.Unmarshal(iter.Value(), &entry) == nil && entry.Domain == domain {
+			fn(append([]byte{}, iter.Key()...), entry)
 		}
 	}
 }

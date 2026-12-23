@@ -3,7 +3,6 @@ package envelope
 import (
 	"fmt"
 	"sort"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -211,7 +210,7 @@ func (s *Store) DeduplicateDurable(env *Envelope) int {
 		if err != nil {
 			continue
 		}
-		if !strings.EqualFold(stored.Pubkey, env.Pubkey) {
+		if !samePublisher(stored.Pubkey, env.Pubkey) {
 			continue
 		}
 		key := append([]byte(nil), iter.Key()...)

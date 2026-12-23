@@ -3,6 +3,7 @@ package messaging
 import (
 	"encoding/json"
 
+	"github.com/BSVanon/Anvil/internal/counters"
 	"github.com/BSVanon/Anvil/internal/envelope"
 )
 
@@ -33,4 +34,15 @@ func deliveredFloor(floors []envelope.EgressFloor) envelope.EgressFloor {
 		return envelope.EgressPublicOK
 	}
 	return envelope.EgressMembersOnly
+}
+
+// countDelivered counts one newly stored message. A message whose egress
+// floor is not public came through a closed mesh or a private peer class, so
+// it counts into the operator-only twin and never into the public family.
+func countDelivered(record *StoredMessage) {
+	if record.EgressFloor == envelope.EgressPublicOK {
+		counters.Delivered.Inc()
+		return
+	}
+	counters.DeliveredPrivate.Inc()
 }

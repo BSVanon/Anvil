@@ -1236,6 +1236,16 @@ identity key before storing.
 | `/overlay/register` | POST | Bearer | Register a SHIP token |
 | `/overlay/deregister` | POST | Bearer | Remove a SHIP peer |
 
+`GET /overlay/lookup` serves the SHIP entries this node knows. A SHIP entry
+learned from a peer is an unsigned claim: the `domain` for an identity is only
+what whoever sent it said, and a peer's claim naming one of this node's own
+keys, or this node's own origin on any topic (compared with lower-case scheme
+and host, no trailing slash, default ports removed), is dropped and not
+forwarded. The node's own entries are kept while its configuration names them.
+Where signed evidence exists, such as a
+heartbeat `api_url` (`evidence.heartbeat_url` on `GET /mesh/nodes`), that is
+the trustworthy field; this route carries no such flag.
+
 ### Lookup readiness
 
 `POST /lookup` and `POST /overlay/query` include the Anvil response header
@@ -2332,6 +2342,11 @@ per-topic, per-identity or per-peer figure. Operators see every family,
 including operator-only ones and earnings, in `GET /admin/node` under
 `traffic`. The families are listed in [Counters](operator/counters.md).
 
+`messages_delivered` does not count messages that came through a closed mesh
+or a private peer class; the operator view counts those separately as
+`messages_delivered_private`, so a node that opens later never publishes what a
+closed mesh carried.
+
 
 ## Other
 
@@ -2621,7 +2636,9 @@ such as `127.1`, a single-label name such as `localhost`, or a name under
 `.localhost`, `.local`, `.internal`, `.lan` or `.home.arpa` is ignored; the
 scheme and host are served in lower case), and otherwise from the overlay SHIP
 domain. `evidence.heartbeat_url` is `true` when the `url` came from a
-heartbeat. The self entry's `url` is the configured `node.public_url`.
+heartbeat. A SHIP entry is an unsigned claim: a peer's claim naming one of the
+node's own keys is ignored, and a `url` with `evidence.heartbeat_url` false is
+only a claim by whoever sent it. The self entry's `url` is the configured `node.public_url`.
 
 **Public topology (v3.9.0+).** One publication rule covers every public peer
 name, list, description and count: the node must be open and listed, and the

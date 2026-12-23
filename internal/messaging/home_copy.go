@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/BSVanon/Anvil/internal/counters"
 	"github.com/BSVanon/Anvil/internal/envelope"
 	"github.com/syndtr/goleveldb/leveldb"
 	"github.com/syndtr/goleveldb/leveldb/util"
@@ -142,6 +141,6 @@ func (s *Store) insertAndNotifyByMessageID(record *StoredMessage, checkAck bool)
 		return false, nil, fmt.Errorf("store home message copy: %w", err)
 	}
 	s.enqueueNotificationLocked(record)
-	counters.Delivered.Inc()
+	countDelivered(record)
 	return true, nil, nil
 }

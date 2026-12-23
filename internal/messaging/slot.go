@@ -9,8 +9,6 @@ import (
 
 	"github.com/syndtr/goleveldb/leveldb"
 	"github.com/syndtr/goleveldb/leveldb/util"
-
-	"github.com/BSVanon/Anvil/internal/counters"
 )
 
 // The inbox slot. A message occupies (recipient, origin node, sender, ID):
@@ -191,7 +189,7 @@ func (s *Store) CommitBatch(copies []BatchCopy, originNode string) ([]bool, erro
 	for i, record := range records {
 		if stored[i] {
 			s.enqueueNotificationLocked(record)
-			counters.Delivered.Inc()
+			countDelivered(record)
 		}
 	}
 	return stored, nil
