@@ -101,6 +101,7 @@ func (rt *nodeRuntime) adminConfig() api.AdminConfig {
 		DoctorRefresh: func() []doctor.Result {
 			return doctorRefreshResults(rt.cfg)
 		},
+		RootObservation: rootObservationReader(rt.configPath),
 		GoodNeighbour: func() goodneighbour.Snapshot {
 			if rt.goodNeighbour == nil {
 				return goodneighbour.Snapshot{}

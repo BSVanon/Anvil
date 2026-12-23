@@ -297,6 +297,10 @@ type AppPaymentConfig struct {
 	TopicRuleSigners []string `toml:"topic_rule_signers"`
 }
 
+// AuthTokenForWIF is the operator token a node with this identity derives
+// when none is configured.
+func AuthTokenForWIF(wif string) string { return deriveAuthToken(wif) }
+
 // deriveAuthToken deterministically derives an API bearer token from a WIF.
 // Uses HMAC-SHA256 so the token is stable across restarts.
 func deriveAuthToken(wif string) string {

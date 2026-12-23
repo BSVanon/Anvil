@@ -239,16 +239,28 @@ func defaultConfigPath() string {
 // not already present in the environment. Derives the env file path
 // from the config path: /etc/anvil/node-a.toml → /etc/anvil/node-a.env
 func loadEnvFile(configPath string) {
+	for _, entry := range envFileEntries(configPath) {
+		// Don't override existing env vars
+		if os.Getenv(entry[0]) == "" {
+			_ = os.Setenv(entry[0], entry[1])
+		}
+	}
+}
+
+// envFileEntries is the KEY=VALUE pairs of the config's env file, in order.
+// A missing or unreadable file has none.
+func envFileEntries(configPath string) [][2]string {
 	configDir := filepath.Dir(configPath)
 	configBase := strings.TrimSuffix(filepath.Base(configPath), filepath.Ext(configPath))
 	envPath := filepath.Join(configDir, configBase+".env")
 
 	f, err := os.Open(envPath)
 	if err != nil {
-		return // env file is optional
+		return nil // env file is optional
 	}
 	defer f.Close()
 
+	var entries [][2]string
 	scanner := bufio.NewScanner(f)
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
@@ -259,11 +271,7 @@ func loadEnvFile(configPath string) {
 		if len(parts) != 2 {
 			continue
 		}
-		key := strings.TrimSpace(parts[0])
-		val := strings.TrimSpace(parts[1])
-		// Don't override existing env vars
-		if os.Getenv(key) == "" {
-			_ = os.Setenv(key, val)
-		}
+		entries = append(entries, [2]string{strings.TrimSpace(parts[0]), strings.TrimSpace(parts[1])})
 	}
+	return entries
 }

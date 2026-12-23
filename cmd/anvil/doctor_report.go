@@ -215,7 +215,11 @@ func reportLatestRelease(ctx context.Context) (string, error) {
 }
 
 func printDoctorReportJSON(configPath string) {
-	printDoctorReportJSONTo(os.Stdout, configPath, cliDoctorInputs)
+	printDoctorReportJSONTo(os.Stdout, configPath, func(cfg *config.Config) doctor.Inputs {
+		inputs := cliDoctorInputs(cfg)
+		inputs.RootObservation = cliRootObservation(configPath, cfg) // nil unless run as root
+		return inputs
+	})
 }
 
 func printDoctorReportJSONTo(out io.Writer, configPath string, inputsFor func(*config.Config) doctor.Inputs) {

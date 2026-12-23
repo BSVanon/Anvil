@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"log/slog"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -213,6 +214,12 @@ func (s *Server) SelfRestartTick(ctx context.Context) bool {
 // stands for something a restart is not known to fix, such as a full disk or a
 // missing wallet, so the settings keep waiting and the operator sees the row.
 // Warnings never block. A failed run is not repeated for five minutes.
+//
+// The root-observed rows (and the freshness row of their file) are not
+// consulted: root's snapshot can be up to 15 minutes old, most of them are
+// standing conditions of the box that a restart neither causes nor cures
+// (one orphan process would hold every node's restart), and the daemon
+// answering this check already shows the service is up.
 func (s *Server) selfRestartHealthy(ctx context.Context, now time.Time) bool {
 	st := &s.admin.selfRestart
 	st.mu.Lock()
@@ -223,7 +230,7 @@ func (s *Server) selfRestartHealthy(ctx context.Context, now time.Time) bool {
 	}
 	report, _ := s.collectAdminDoctor(ctx, false)
 	for _, result := range report.Results {
-		if result.Status == doctor.StatusFail {
+		if result.Status == doctor.StatusFail && !selfRestartIgnoresRow(result.ID) {
 			st.mu.Lock()
 			st.healthFailedAt = now
 			st.mu.Unlock()
@@ -232,6 +239,12 @@ func (s *Server) selfRestartHealthy(ctx context.Context, now time.Time) bool {
 	}
 	return true
 }
+
+// selfRestartIgnoredRows are the rows root observes for this node, and the
+// row that says whether that observation is fresh.
+var selfRestartIgnoredRows = append(doctor.RootObservedIDs(), doctor.RootObservationID)
+
+func selfRestartIgnoresRow(id string) bool { return slices.Contains(selfRestartIgnoredRows, id) }
 
 func (s *Server) selfRestartLogger() *slog.Logger {
 	if s.logger != nil {

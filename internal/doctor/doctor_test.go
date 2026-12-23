@@ -168,6 +168,7 @@ func TestCollectCoversManifestAndPreservesAllStatuses(t *testing.T) {
 		{ID: RestartScheduledID, Status: StatusOK, Fields: map[string]any{"due_at": "2026-12-23T03:00:00Z"}},
 		{ID: OpsAlertWebhookID, Status: StatusSkipped, Code: CodeNotConfigured, Fields: map[string]any{"state": OpsStateOff}},
 		{ID: PeerSilenceID, Status: StatusOK, Fields: map[string]any{"watched": 1, "silent": 0}},
+		{ID: RootObservationID, Status: StatusOK, Fields: map[string]any{"age_seconds": 60}},
 	}})
 	byID := make(map[string][]Result)
 	for _, result := range report.Results {

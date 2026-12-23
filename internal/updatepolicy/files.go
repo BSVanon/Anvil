@@ -198,7 +198,7 @@ func (scope RootScope) WriteRootFile(path string, raw []byte, mode os.FileMode) 
 		return ErrUnsafeStatusDir
 	}
 	defer dir.Close()
-	return atomicWriteAt(dir, name, ".status-", raw, mode, scope.UID, -1)
+	return atomicWriteAt(dir, name, rootTempPrefix, raw, mode, scope.UID, -1)
 }
 
 // ReadRootFile reads one bounded root-owned regular file without following

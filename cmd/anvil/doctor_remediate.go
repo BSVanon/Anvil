@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/diagnostics"
-	anvilversion "github.com/BSVanon/Anvil/internal/version"
+	"github.com/BSVanon/Anvil/internal/doctor"
 )
 
 func doctorSecretFingerprint(secret string) string {
@@ -136,9 +136,15 @@ func runSelfHealingChecksWithAPI(dataDir, apiURL string, fix, yes, apiAvailable 
 	}
 
 	// ── Running-version != binary-on-disk ──
+	// The running version is what the node's daemon reports, not this
+	// process's: the doctor runs the installed binary itself.
 	onDisk := diagnostics.BinaryVersion(diagnostics.AnvilBinaryPath)
-	running := anvilversion.Version
-	if onDisk != "" && onDisk != running {
+	running := ""
+	if apiAvailable {
+		running = doctorRunningVersion(apiURL)
+	}
+	switch binaryVersionStatus(onDisk, running) {
+	case doctor.StatusFail:
 		fail("running version v%s ≠ binary on disk v%s (service needs restart)", running, onDisk)
 		if fix && confirm(yes, "    Restart anvil services and verify they come up on the new binary?") {
 			for _, s := range svcs {
@@ -153,8 +159,12 @@ func runSelfHealingChecksWithAPI(dataDir, apiURL string, fix, yes, apiAvailable 
 		} else {
 			unresolved++
 		}
-	} else if onDisk != "" {
+	case doctor.StatusOK:
 		pass("version match: running v%s = binary v%s", running, onDisk)
+	default:
+		if onDisk != "" {
+			skip("version match: the node's API did not report its version")
+		}
 	}
 
 	return unresolved

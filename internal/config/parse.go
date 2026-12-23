@@ -337,6 +337,7 @@ func defaultConfig() *Config {
 		Stats:         StatsConfig{PublicTraffic: true},
 		GoodNeighbour: GoodNeighbourConfig{AdvertMintsPerDay: 200, SendsPerHostPerMinute: 300, RefusalAlertPercent: 50},
 		Monitor:       MonitorConfig{PingInterval: "10m", DiskFloorBytes: 1 << 30},
+		Ops:           OpsConfig{RootObservation: true},
 		Capbox:        defaultCapboxConfig(),
 		Feeds:         defaultFeedsConfig(),
 		Push:          defaultPushConfig(),

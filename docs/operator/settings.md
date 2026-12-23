@@ -368,6 +368,19 @@ sudo anvil config set ops.peer_silence_after=30m
 The same assignments work as `--set` on install. Both keys apply after a
 restart.
 
+## v3.10.2 root observation key
+
+| Key | Default | Applies | Notes |
+|-----|---------|---------|-------|
+| `ops.root_observation` | `true` | now | Lets root's doctor timer (`anvil_doctor_observe.timer`, every 15 minutes) write this node's root observation file, which fills the root-only rows of `GET /admin/doctor`. Root reads the key, from the TOML or the settings overlay, at each timer run, so a change takes effect at the next run with no restart. `false` makes the next run remove this node's file; the rows then read `root-only` and the `doctor.root_observation` row is absent, as on a node without the timer. |
+
+```bash
+sudo anvil config set ops.root_observation=false
+```
+
+The same assignment works as `--set` on install and through
+`PATCH /admin/settings`.
+
 ## v3.10.2 side-car journal keys
 
 | Key | Default | Applies | Notes |

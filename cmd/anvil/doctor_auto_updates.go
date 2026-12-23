@@ -119,11 +119,18 @@ func writeDoctorLatestRelease(running, latest string, observed *updatepolicy.Obs
 }
 
 func doctorAutomaticUpdateReport(deps autoUpdateDeps) []doctorAutoCheck {
+	return doctorAutomaticUpdateReportFrom(deps, true)
+}
+
+// doctorAutomaticUpdateReportFrom is the report; record says whether root
+// records its unit judgment in each node's data directory. The root
+// observation timer only observes, so it does not record.
+func doctorAutomaticUpdateReportFrom(deps autoUpdateDeps, record bool) []doctorAutoCheck {
 	checks := make([]doctorAutoCheck, 0, 6)
 	unitsOK, unitsMessage, _ := automaticUnitsCondition(deps)
 	checks = append(checks, doctorAutoCheck{Name: "automatic-update units", Healthy: unitsOK, Message: unhealthyMessage(unitsOK, unitsMessage)})
 
-	judgments, judgeErr := judgeNodeUnits(deps)
+	judgments, judgeErr := inspectNodeUnits(deps, record)
 	candidates, reasons := policiesFromJudgments(deps, judgments, judgeErr)
 	desiredOK := len(reasons) > 0
 	for _, reason := range reasons {

@@ -269,6 +269,24 @@ reports a rejected settings generation, and a restart brings the two back in lin
 `runtime_warnings` holds daemon-only findings. The route also includes `healthy`
 and `checks`.
 
+Rows that need root, such as `systemd.service_active`, `process.orphan`,
+`config.file_secret` and the automatic-update unit rows, come from the root
+observation: root's `anvil_doctor_observe.timer` writes this node's file every
+15 minutes, and the route uses it while it is at most 45 minutes old. Without a
+fresh, root-owned file those rows read `root-only`, as before. The
+`doctor.root_observation` row reports the file: `ok` with `age_seconds`, or
+`warn` with `reason` `root_observation_stale` or `root_observation_untrusted`;
+it is absent when no file exists. A scoped side-car call never sees these rows.
+`ops.root_observation = false` makes the timer remove this node's file at its
+next run, so the rows read `root-only` again; see [settings](settings.md#v3102-root-observation-key) and the
+[API reference](../API_REFERENCE.md) for the file's checks and row list.
+The settings self-restart (`node.settings_restart_hour`) does not wait on these
+rows or on `doctor.root_observation`: they are box conditions a restart neither
+causes nor cures, and the snapshot can be up to 15 minutes old. They still reach
+the alert webhook. `binary.version_match` compares the installed binary with the
+version the node's own daemon reports on its local `/status`; when the daemon
+does not answer, the row is `skipped`.
+
 While `ops.alert_webhook_url` is set, the doctor report also carries the
 `ops.alert_webhook` row: `state` is `ok` or `failing`, and a failing row (status
 `warn`) names only a fixed `last_error` code, never a URL. It is for the

@@ -117,6 +117,7 @@ func (s *Server) collectAdminDoctor(ctx context.Context, scoped bool) (doctor.Re
 		inputs.LocalResults = append(inputs.LocalResults, s.adminDoctorPeerSilenceResults()...)
 	}
 	inputs.LocalResults = append(inputs.LocalResults, s.adminDoctorSelfRestartResults()...)
+	s.addRootObservation(&inputs, scoped)
 	warningCount := 0
 	for _, probe := range s.healthChecks {
 		message := probe.Check()

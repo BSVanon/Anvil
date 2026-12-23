@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/config"
+	"github.com/BSVanon/Anvil/internal/doctor"
 	anvilversion "github.com/BSVanon/Anvil/internal/version"
 )
 
@@ -18,8 +19,13 @@ func cmdDoctor(args []string) {
 		runLocksOnly()
 		return
 	}
+	if options.writeRootObservation {
+		cmdDoctorWriteRootObservation()
+		return
+	}
 	if options.reportJSON {
 		printDoctorReportJSON(options.configPath)
+		finishDoctorRootObservation(false)
 		return
 	}
 	if options.jsonOut {
@@ -46,6 +52,7 @@ func cmdDoctor(args []string) {
 			result["results"] = rows
 		}
 		_ = json.NewEncoder(os.Stdout).Encode(result)
+		finishDoctorRootObservation(false)
 		return
 	}
 
@@ -149,12 +156,13 @@ func cmdDoctor(args []string) {
 	svcName := guessServiceName(cfg)
 	if svcName != "" {
 		status := serviceStatus(svcName)
-		if status == "active" {
+		switch serviceActiveStatus(status) {
+		case doctor.StatusOK:
 			pass("%s is running", svcName)
-		} else if status == "inactive" || status == "failed" {
+		case doctor.StatusFail:
 			fail("%s is %s — run: sudo systemctl start %s", svcName, status, svcName)
 			issues++
-		} else {
+		default:
 			warn("%s status: %s", svcName, status)
 		}
 	} else {
@@ -356,6 +364,8 @@ func cmdDoctor(args []string) {
 	// After self-healing, so root's unit record covers any drop-in it just wrote.
 	section("Automatic Updates")
 	issues += printDoctorAutomaticUpdateChecks(productionAutoUpdateDeps(), options.yes)
+
+	finishDoctorRootObservation(options.yes) // root only; prints nothing on stdout
 
 	// ── Summary ──
 	fmt.Println()

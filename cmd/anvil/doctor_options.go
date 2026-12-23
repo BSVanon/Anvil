@@ -9,6 +9,9 @@ type doctorOptions struct {
 	noFix      bool
 	jsonOut    bool
 	reportJSON bool
+	// writeRootObservation is the root timer's run: write each node's root
+	// observation file and nothing else.
+	writeRootObservation bool
 }
 
 func parseDoctorOptions(args []string) doctorOptions {
@@ -19,6 +22,7 @@ func parseDoctorOptions(args []string) doctorOptions {
 	noFix := fs.Bool("no-fix", false, "diagnostic-only mode (historical behavior; default is interactive fix)")
 	jsonOut := fs.Bool("json", false, "print machine-readable recorded warnings")
 	reportJSON := fs.Bool("report-json", false, "print the structured doctor report without repairs")
+	writeRootObservation := fs.Bool("write-root-observation", false, "as root, write each node's root observation file for its own doctor report, then exit")
 
 	// Legacy aliases — silently accepted for backward compatibility.
 	_ = fs.Bool("fix", false, "[alias] default behavior since v2.3.0")
@@ -31,5 +35,7 @@ func parseDoctorOptions(args []string) doctorOptions {
 		noFix:      *noFix,
 		jsonOut:    *jsonOut,
 		reportJSON: *reportJSON,
+
+		writeRootObservation: *writeRootObservation,
 	}
 }

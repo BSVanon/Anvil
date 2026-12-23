@@ -50,6 +50,10 @@ type OpsConfig struct {
 	// connection before it counts as silent. Empty means the 15m default;
 	// accepted range 2m to 24h.
 	PeerSilenceAfter string `toml:"peer_silence_after"`
+	// RootObservation lets root's doctor timer write this node's root
+	// observation file, which feeds the root-only doctor rows. Root reads it
+	// at each timer run; false makes the next run remove the file. Default true.
+	RootObservation bool `toml:"root_observation"`
 }
 
 // Enabled reports whether the alert webhook is configured.

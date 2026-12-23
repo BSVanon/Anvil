@@ -193,7 +193,7 @@ var legacyDoctorRegistrations = buildLegacyDoctorRegistry(map[string][]legacyOut
 	"runSelfHealingChecksWithAPI": {
 		r("warn", "process.orphan"), r("pass", "process.orphan"), r("fail", "process.orphan"),
 		r("warn", "systemd.crash_loop"), r("fail", "systemd.crash_loop"), r("fail", "headers.prev_hash_mismatch"),
-		r("skip", headerIntegrityIDs...), r("fail", "systemd.private_tmp"), r("fail", "binary.version_match"), r("pass", "binary.version_match"),
+		r("skip", headerIntegrityIDs...), r("fail", "systemd.private_tmp"), r("fail", "binary.version_match"), r("pass", "binary.version_match"), r("skip", "binary.version_match"),
 	},
 	"checkHeaderIntegrity": {r("fail", headerIntegrityIDs...)},
 })

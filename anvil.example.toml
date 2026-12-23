@@ -38,6 +38,7 @@ disk_floor_bytes = 1073741824       # stop healthy pings below 1 GiB free in the
 # alert_label = ""                 # a private name for this server, 1 to 64 printable ASCII characters; sent only as "label" in the alert webhook body. Applies after restart
 # watch_peers = ["02..."]           # mesh peer identity keys (compressed public keys, hex) the doctor watches; empty = off. Applies after restart
 # peer_silence_after = "15m"        # a watched peer is silent after this long with no live mesh connection; 2m to 24h. Applies after restart
+# root_observation = true           # root's doctor timer writes this node's root-only doctor rows; false removes them at its next run
 
 [net]
 proxy_mode = "off"                 # off; onion: only .onion hosts use the proxy; all: everything does, fails closed

@@ -66,6 +66,7 @@ type AdminConfig struct {
 	WalletUnconfirmed    func(context.Context, map[string]uint64) (uint64, error)
 	DoctorLocalResults   func(context.Context) []doctor.Result
 	DoctorRefresh        func() []doctor.Result
+	RootObservation      RootObservationReader // this node's root observation file; nil reads none
 	GoodNeighbour        func() goodneighbour.Snapshot
 	FederationAdvert     func() AdvertDoctorState
 	Advertisements       *AdminAdvertisements

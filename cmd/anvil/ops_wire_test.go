@@ -93,10 +93,16 @@ func TestOpsKeysAreSettableEverywhereRedactedAndNeedARestart(t *testing.T) {
 	values := map[string]any{}
 	for _, entry := range entries {
 		values[entry.Key] = entry.Value
-		if strings.HasPrefix(entry.Key, "ops.") {
+		// ops.root_observation is read by root at each observation run, not
+		// by the daemon, so it needs no restart.
+		if strings.HasPrefix(entry.Key, "ops.") && entry.Key != "ops.root_observation" {
 			require.Equal(t, settings.AppliesRestart, entry.Applies, entry.Key)
 		}
+		if entry.Key == "ops.root_observation" {
+			require.Equal(t, settings.AppliesNow, entry.Applies)
+		}
 	}
+	require.Equal(t, true, values["ops.root_observation"])
 	require.Equal(t, "<set>", values["ops.alert_webhook_url"])
 	for key := range values {
 		require.False(t, strings.HasPrefix(key, "ops.heartbeat"), "the removed %s is still a setting", key)

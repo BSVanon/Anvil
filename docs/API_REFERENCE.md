@@ -1978,6 +1978,34 @@ An applicable observer that is absent is `unavailable`, never a manufactured
 warning or success. Root-owned rows remain `root-only` without an authenticated
 root observation.
 
+Root observation (v3.10.2). Root's doctor timer (`anvil_doctor_observe.timer`,
+every 15 minutes) runs `anvil doctor --write-root-observation`, which writes one
+file per node unit in `/run/anvil_doctor`, named by the first 16 hex characters
+of the SHA-256 of the config path in the unit's `ExecStart`. On each
+`GET /admin/doctor` the node reads only its own file, and only when the file
+and every directory above it are owned by root and writable by root alone, the
+file is a regular file of at most 64 KiB, and it holds a version 1 observation.
+While the file is at most 45 minutes old (and dated no more than two minutes
+ahead), it fills these 12 rows: `automatic_update.drop_ins`,
+`automatic_update.generation`, `automatic_update.node_agreement`,
+`automatic_update.observation`, `automatic_update.units`,
+`binary.version_match`, `config.file_secret`, `data_dir.private`,
+`process.orphan`, `systemd.crash_loop`, `systemd.private_tmp` and
+`systemd.service_active`. `automatic_update.remediation` stays `root-only`: it
+changes root-owned state and never runs from the timer. A stale or untrusted
+file leaves the 12 rows `root-only`.
+
+`doctor.root_observation` reports the file: `ok` with `age_seconds`; `warn`
+with `reason` `root_observation_stale` (older than 45 minutes, or dated more
+than two minutes ahead); `warn` with `reason` `root_observation_untrusted`
+(owner, mode, link, size, version or content refused). With no file the row is
+absent and the report is unchanged. The file holds only fixed row IDs,
+statuses, fixed summaries and schema-typed fields, never a path, a secret, a
+key or an address. The rows are for the operator: side-car scoped calls and
+public routes never carry them. `ops.root_observation = false` makes the next
+timer run remove the node's file. `sudo anvil doctor --report-json` computes
+the same 12 rows directly instead of reading the file.
+
 `anvil doctor --report-json` prints the same structured report model without
 running repairs. The older `anvil doctor --json` warning-only output is
 unchanged.
@@ -2031,6 +2059,7 @@ unchanged.
 | `data_dir.wallet` | a wallet is configured | `present:boolean` | fail when the directory is absent |
 | `disk.space` | the path is configured | `path_kind:string{data_dir,tx_folder}`, `total_bytes:integer`, `available_bytes:integer`, `used_percent:number` | warn when space cannot be inspected |
 | `dns.resolution` | a gateway DNS host is configured | `host:host`, `a:ip_array`, `aaaa:ip_array`, `cname:host`, `matches_api_host:boolean?`, `stale:boolean`, `omitted_count:integer` | warn on lookup failure or address mismatch |
+| `doctor.root_observation` | a root observation file exists for this node | `reason:string{root_observation_stale,root_observation_untrusted}`, `age_seconds:integer` | ok with age_seconds while the file root wrote for this node is at most 45 minutes old; warn with reason root_observation_stale when it is older or dated more than two minutes ahead; warn with reason root_observation_untrusted when it is not a root-owned regular file that only root can change, of at most 64 KiB, holding a version 1 observation; absent when no file exists |
 | `envelope.store` | the envelope store is configured | — | fail when the local envelope store does not answer |
 | `federation.advert_url` | the SHIP/SLAP publication loop is configured to run | `public_url:endpoint`, `advertisable:boolean`, `paused_reason:log_template`, `failure_streak:integer`, `next_allowed:timestamp` | warn when node.public_url is not advertisable, the advert journal is unavailable, an eligible funding coin awaits confirmation, verified mint funding is unavailable or the mint failure streak is at least three |
 | `gateway.acme_dir_mode` | gateway mode is enabled and the cache exists | `compliant:boolean` | fail when the cache mode is not 0700 |

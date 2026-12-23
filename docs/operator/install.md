@@ -189,6 +189,47 @@ refusal as a follow-up. A type-wide `service.d` drop-in also applies to the
 scheduler service, so one that sets `User` or changes `ExecStart` stops
 automatic updates.
 
+## Root doctor observation timer (v3.10.2)
+
+Deploy and `sudo anvil upgrade` (through its `doctor --yes` run) install, refresh
+and enable two more root units, the same way as the automatic-update units:
+
+- `anvil_doctor_observe.service`: a root `oneshot` that runs
+  `/usr/local/bin/anvil doctor --write-root-observation` with
+  `ProtectSystem=strict`, `ReadWritePaths=/run/anvil_doctor` (created by
+  `RuntimeDirectory=anvil_doctor`, mode 0755, kept between runs),
+  `NoNewPrivileges=yes`, `PrivateTmp=yes` and a 5-minute start limit. It only
+  observes: it never signals a process, restarts a unit or changes a file other
+  than its own observation files;
+- `anvil_doctor_observe.timer`: starts it 1 minute after the timer is enabled
+  and 2 minutes after boot, then every 15 minutes, with up to 60 seconds of
+  random delay.
+
+Both files start with the line
+`# Managed by anvil (doctor observation). Do not edit.` A root-owned unit at
+either name that starts with that line is anvil's own: a later release replaces
+it even when its text differs, so a release can change the units. A unit file
+at either name without that first line, or that systemd runs as another user or
+with another command, is refused and left alone; the deploy or upgrade continues
+and prints the refusal. A box that already has both units, enabled, sees no
+change. The names use an underscore so that no `anvil-*.service` step treats the
+observer as a node.
+
+The first rows do not wait for the timer: right after the units are installed,
+deploy writes every node's file once, and the upgrade's `doctor --yes` run does
+the same when it finishes. Any `sudo anvil doctor` run also writes the
+observation files when it finishes. A run never replaces a file that a run
+started after it already wrote, and it removes temp files a crashed run left in
+`/run/anvil_doctor` once they are an hour old. See the
+[API reference](../API_REFERENCE.md) for the rows the files fill.
+
+After a rollback to a release older than v3.10.2 (or a manual downgrade), the
+timer stays enabled, but the older binary does not know
+`--write-root-observation`, so `anvil_doctor_observe.service` fails every 15
+minutes. It changes nothing; to stop it until the node is upgraded again, run
+`sudo systemctl disable --now anvil_doctor_observe.timer`. The next
+`sudo anvil upgrade` enables it again.
+
 When `systemctl show` fails for one `anvil-*.service` unit (the command errors,
 times out, or answers too much or unusably), root refuses that unit with the
 reason `unit_query_failed` ("systemd could not report the unit"), and the

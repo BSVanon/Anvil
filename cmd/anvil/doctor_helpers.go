@@ -181,6 +181,25 @@ func doctorStatusProbe(apiURL string) (map[string]interface{}, error) {
 	return result, nil
 }
 
+// doctorLocalAPIURL is the loopback URL the doctor reaches a node's own API
+// at, from its api_listen.
+func doctorLocalAPIURL(apiListen string) string {
+	return fmt.Sprintf("http://127.0.0.1%s", normalizePort(apiListen))
+}
+
+// doctorRunningVersion is the version the node's running daemon reports on
+// its own /status at apiURL, or "" when it does not answer with one. The
+// installed binary is compared with this, not with the version of the
+// process running the check, which is the installed binary itself.
+func doctorRunningVersion(apiURL string) string {
+	status, err := doctorStatusProbe(apiURL)
+	if err != nil {
+		return ""
+	}
+	version, _ := status["version"].(string)
+	return strings.TrimPrefix(strings.TrimSpace(version), "v")
+}
+
 func httpGetAuth(url, token string) map[string]interface{} {
 	client := operatorClientFor(url, 5*time.Second)
 	req, _ := http.NewRequest("GET", url, nil)

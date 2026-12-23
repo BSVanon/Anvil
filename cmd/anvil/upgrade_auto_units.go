@@ -185,7 +185,9 @@ func restoreAutomaticUnits(deps autoUpdateDeps, paths []string, before []inspect
 }
 
 var deployAutoUpdateConfigureLocked = func(plans []deployPlan, enabled bool) error {
-	return configureDeployAutomaticUpdatesWith(productionAutoUpdateDeps(), plans, enabled)
+	deps := productionAutoUpdateDeps()
+	reportDoctorObserveUnits(installDoctorObserveUnitsAndObserve(productionRootDoctorDepsWith(deps), time.Now()))
+	return configureDeployAutomaticUpdatesWith(deps, plans, enabled)
 }
 
 // configureDeployAutomaticUpdatesWith installs or confirms the scheduler

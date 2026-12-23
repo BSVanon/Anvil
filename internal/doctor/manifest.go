@@ -125,6 +125,7 @@ var manifest = []Definition{
 	check("data_dir", "data_dir.wallet", "a wallet is configured", "fail when the directory is absent", boolField("present")),
 	check("disk", "disk.space", "the path is configured", "warn when space cannot be inspected", enumField("path_kind", "data_dir", "tx_folder"), intField("total_bytes"), intField("available_bytes"), numberField("used_percent")),
 	check("dns", "dns.resolution", "a gateway DNS host is configured", "warn on lookup failure or address mismatch", hostField("host"), ipArrayField("a"), ipArrayField("aaaa"), hostField("cname"), nullableBoolField("matches_api_host"), boolField("stale"), intField("omitted_count")),
+	rootObservationDefinition(),
 	check("envelope", "envelope.store", "the envelope store is configured", "fail when the local envelope store does not answer"),
 	check("federation", "federation.advert_url", "the SHIP/SLAP publication loop is configured to run", "warn when node.public_url is not advertisable, the advert journal is unavailable, an eligible funding coin awaits confirmation, verified mint funding is unavailable or the mint failure streak is at least three", endpointField("public_url"), boolField("advertisable"), templateField("paused_reason"), intField("failure_streak"), timeField("next_allowed")),
 	check("gateway", "gateway.acme_dir_mode", "gateway mode is enabled and the cache exists", "fail when the cache mode is not 0700", boolField("compliant")),
