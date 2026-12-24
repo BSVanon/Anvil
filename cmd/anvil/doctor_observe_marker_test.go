@@ -62,3 +62,55 @@ func TestInstallDoctorObserveUnitsReplacesItsOwnMarkedUnits(t *testing.T) {
 		}
 	})
 }
+
+// A marked unit with other text is replaced before its systemd values can be
+// judged, so they are judged after the write: when systemd then runs it as
+// another user or has not loaded what was written, the install is refused and
+// the earlier files are put back.
+func TestInstallDoctorObserveUnitsChecksWhatSystemdRunsAfterTheWrite(t *testing.T) {
+	const marker = "# Managed by anvil (doctor observation). Do not edit.\n"
+	olderService := marker + "[Unit]\nDescription=Anvil doctor root observation\n\n[Service]\nType=oneshot\n" +
+		"ExecStart=/usr/local/bin/anvil doctor --write-root-observation\n"
+	olderTimer := marker + "[Unit]\nDescription=Anvil doctor root observation timer\n\n[Timer]\nOnBootSec=2min\n" +
+		"OnUnitActiveSec=15min\n\n[Install]\nWantedBy=timers.target\n"
+	// What systemd runs changes when it reloads the files this release wrote,
+	// so nothing is wrong before the write.
+	cases := map[string]func(fake *fakeSystemd){
+		"runs as another user": func(fake *fakeSystemd) {
+			fake.running[doctorObserveServiceName] = map[string]string{"User": "nobody"}
+		},
+		"not loaded as written": func(fake *fakeSystemd) {
+			fake.needReload[doctorObserveServiceName] = true
+		},
+	}
+	for name, afterReload := range cases {
+		t.Run(name, func(t *testing.T) {
+			deps, fake, recorder := doctorObserveDeps(t)
+			writeUnitFile(t, deps.paths.systemdDir, doctorObserveServiceName, olderService)
+			writeUnitFile(t, deps.paths.systemdDir, doctorObserveTimerName, olderTimer)
+			deps.systemctl = func(args ...string) (string, error) {
+				_, _ = recorder.run(args...)
+				if len(args) > 0 && args[0] == "daemon-reload" && len(recorder.calls) == 1 {
+					afterReload(fake) // the first reload loads what was just written
+				}
+				return "", nil
+			}
+			err := installDoctorObserveUnits(deps)
+			if err == nil {
+				t.Fatal("a unit systemd does not run as written was accepted")
+			}
+			t.Logf("refused: %v", err)
+			for unit, want := range map[string]string{doctorObserveServiceName: olderService, doctorObserveTimerName: olderTimer} {
+				raw, err := os.ReadFile(filepath.Join(deps.paths.systemdDir, unit))
+				if err != nil || string(raw) != want {
+					t.Errorf("%s was not put back: %q %v", unit, raw, err)
+				}
+			}
+			for _, call := range recorder.calls {
+				if strings.HasPrefix(call, "enable") {
+					t.Errorf("the timer was enabled after a refusal: %v", recorder.calls)
+				}
+			}
+		})
+	}
+}

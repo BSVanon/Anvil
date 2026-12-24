@@ -40,7 +40,14 @@ var operatorNodeDataDir atomic.Pointer[string]
 
 // rememberOperatorNode records cfg's data directory for the listener check.
 func rememberOperatorNode(cfg *config.Config) {
-	dir := cfg.Node.DataDir
+	rememberOperatorDataDir(cfg.Node.DataDir)
+}
+
+// rememberOperatorDataDir records dir as the data directory whose owner the
+// listener check trusts as the node's own user. A caller that asks several
+// nodes in turn (root's observation) records each node's directory before
+// asking it, so one node's user is never trusted for another.
+func rememberOperatorDataDir(dir string) {
 	operatorNodeDataDir.Store(&dir)
 }
 

@@ -144,10 +144,17 @@ func importIdentity(opts identityImportOptions, passphrase []byte, confirmation 
 	}
 	// The bundle may come from a bigger disk: its storage cap must fit this one,
 	// as at every other place a cap is written.
+	sitesTarget := ""
 	if importedCfg, cfgErr := validateIdentityConfig(importedConfig.Contents, canonicalIdentityConfigPath(payload.Node), false); cfgErr == nil {
 		if err := storage.CheckCap(storage.OptionsFromConfig(importedCfg)); err != nil {
 			return result, fmt.Errorf("bundled settings refused; no files changed: %w", err)
 		}
+	}
+	// The sites file goes only where the DEPLOYED config names it (read before
+	// the merge), else the canonical path. The bundle never chooses a target,
+	// whatever form its value has.
+	if kept := deployedCfg.Gateway.SitesFile; filepath.IsAbs(kept) && kept != filepath.Join(identityCanonicalRoot, "gateway-sites.conf") {
+		sitesTarget = filepath.Clean(kept)
 	}
 	fmt.Fprintf(output, "Identity in file: %s\nIdentity being replaced: %s\nSettings that differ:\n", payload.IdentityPub, currentPub)
 	if len(differences) == 0 {
@@ -178,7 +185,7 @@ func importIdentity(opts identityImportOptions, passphrase []byte, confirmation 
 		}
 	}
 	timestamp := identityNow().UTC().Format("20060102T150405.000000000Z")
-	states, err := snapshotIdentityTargets(payload.Files, timestamp)
+	states, err := snapshotIdentityTargets(payload.Files, sitesTarget, timestamp)
 	if err != nil {
 		return result, err
 	}

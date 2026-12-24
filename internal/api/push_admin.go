@@ -99,22 +99,33 @@ func (s *Server) handleAdminPushRemove(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	removed := 0
-	for _, victim := range victims {
-		gone, err := hub.Store().Delete(victim.Owner, victim.DeviceID)
-		if err != nil {
-			s.logger.Error("admin push remove failed")
-			writeCodedError(w, http.StatusInternalServerError, "ERR_INTERNAL", "The device could not be removed.")
-			return
-		}
-		if gone {
-			hub.Forget(victim.Owner, victim.DeviceID)
-			removed++
-		}
+	removed, err := removeAdminPushDevices(hub, victims)
+	if err != nil {
+		s.logger.Error("admin push remove failed")
+		writeCodedError(w, http.StatusInternalServerError, "ERR_INTERNAL", "The device could not be removed.")
+		return
 	}
 	if !target.Orphans && removed == 0 {
 		writeCodedError(w, http.StatusNotFound, "ERR_DEVICE_NOT_FOUND", "No device with that owner and ID exists on this node.")
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"status": "success", "removed": removed})
+}
+
+// removeAdminPushDevices deletes each victim only while it is still the
+// subscription the operator's list showed, so a device re-registered since the
+// list survives. It returns how many were removed.
+func removeAdminPushDevices(hub *push.Hub, victims []push.AdminDevice) (int, error) {
+	removed := 0
+	for _, victim := range victims {
+		gone, err := hub.Store().DeleteSeen(victim)
+		if err != nil {
+			return removed, err
+		}
+		if gone {
+			hub.Forget(victim.Owner, victim.DeviceID)
+			removed++
+		}
+	}
+	return removed, nil
 }

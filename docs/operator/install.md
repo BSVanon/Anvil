@@ -40,7 +40,9 @@ walk may take at most `--ownership-timeout` (default `30m`, a Go duration such
 as `90m`). Past it deploy stops and leaves `node-<x>.ownership-pending` beside
 the node's config; run the same `anvil deploy` command again (with a longer
 `--ownership-timeout` if the tree is very large) and it walks again without
-rewriting the config, then removes the marker. See
+rewriting the config, then removes the marker. If you fix the ownership by hand
+instead, delete the marker too, or the next `anvil deploy` or `install.sh`
+re-run walks again and restarts the node. See
 [Local credential safety](admin-api.md#local-credential-safety-v3102).
 
 ## Automatic updates
@@ -218,8 +220,11 @@ observer as a node.
 The first rows do not wait for the timer: right after the units are installed,
 deploy writes every node's file once, and the upgrade's `doctor --yes` run does
 the same when it finishes. Any `sudo anvil doctor` run also writes the
-observation files when it finishes. A run never replaces a file that a run
-started after it already wrote, and it removes temp files a crashed run left in
+observation files when it finishes. A run checks before it writes: it
+leaves a file alone when a run that started up to 15 minutes after it has
+already written it. A file dated further ahead (a clock set back) is replaced,
+and a run that checks just before a later run writes can still overwrite that
+file; the next run replaces it. A run also removes temp files a crashed run left in
 `/run/anvil_doctor` once they are an hour old. See the
 [API reference](../API_REFERENCE.md) for the rows the files fill.
 
@@ -229,6 +234,40 @@ timer stays enabled, but the older binary does not know
 minutes. It changes nothing; to stop it until the node is upgraded again, run
 `sudo systemctl disable --now anvil_doctor_observe.timer`. The next
 `sudo anvil upgrade` enables it again.
+
+### Downgrading after saving v3.10.2 settings
+
+v3.10.1 and earlier read the settings overlay strictly: one key they do not
+know makes them ignore the **whole** overlay, so every override saved with
+`anvil config set` (`mesh.closed` and the proxy settings included) is lost, not
+only the new key. Before a manual downgrade to v3.10.1 or earlier, remove each
+of these v3.10.2 keys that you set, for each node:
+
+- `certgate.payments.paths`
+- `envelopes.max_topic_bytes`
+- `node.settings_restart_hour`
+- `ops.alert_label`
+- `ops.alert_webhook_url`
+- `ops.peer_silence_after`
+- `ops.root_observation`
+- `ops.watch_peers`
+- `overlay.gasp_max_run_bytes`
+- `sidecar.events_max`
+- `sidecar.events_queue`
+- `sidecar.events_retention_days`
+- `wallet.node_post_alarm_blocks`
+
+Run `sudo anvil config unset -config /etc/anvil/node-<x>.toml <key>` for each.
+`sudo anvil upgrade --version <older release> --force` prints this list for each
+node that holds any of these keys, with the exact commands, before it installs
+anything; it does not stop (a downgrade already needs `--force`). A downgrade
+through `--from-chain` or the automatic updater does not print it. Keys set in
+the base TOML do not drop the overlay, but v3.10.1 reads them loosely: it ignores
+an unknown key silently in most sections, warns about an unknown `[content]` key,
+and refuses to start on an unknown `[channels]` or `[net]` key. A v3.10.2-only
+key in the base TOML therefore has no effect on v3.10.1 (it is ignored without a
+word) unless it sits in `[channels]` or `[net]`; remove it from the base TOML too
+before a downgrade if the node should not carry it.
 
 When `systemctl show` fails for one `anvil-*.service` unit (the command errors,
 times out, or answers too much or unusably), root refuses that unit with the

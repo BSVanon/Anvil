@@ -103,3 +103,44 @@ func TestAdminPushIsOperatorOnlyAndNeedsPush(t *testing.T) {
 		t.Fatalf("push off = %d %s", a.code, a.body)
 	}
 }
+
+// The orphan sweep deletes from a snapshot: a device the owner registered again
+// between the list and the delete is no longer an orphan and must survive.
+func TestAdminPushOrphanSweepSparesADeviceRegisteredAgainAfterTheList(t *testing.T) {
+	r := newPushRig(t, 0, push.Limits{})
+	_, _, owner := newKeyWallet(t)
+	ownerKey := identityHex(t, owner)
+	deadQueue, _ := r.create(t, owner, nil)
+	other, _ := r.create(t, owner, nil)
+	for device, scope := range map[string]map[string]any{"dead": {"queue": deadQueue}, "gone": {"queue": other}} {
+		if out, code := authPost(t, owner, r.ts.URL+"/registerDevice", webDevice(t, device, deviceEndpoint, scope, nil)); code != 200 {
+			t.Fatalf("registerDevice %s = %d %v", device, code, out)
+		}
+	}
+	for _, id := range []string{deadQueue, other} {
+		if out, code := authPost(t, owner, r.ts.URL+"/queues/revoke", map[string]any{"id": id}); code != http.StatusOK {
+			t.Fatalf("revoke = %d %v", code, out)
+		}
+	}
+	var victims []push.AdminDevice
+	for _, device := range r.srv.adminPushDevices(r.hub) {
+		if device.Orphan {
+			victims = append(victims, device.AdminDevice)
+		}
+	}
+	if len(victims) != 2 {
+		t.Fatalf("snapshot orphans = %v", victims)
+	}
+	// The owner registers "dead" again, now on the inbox, after the snapshot.
+	if out, code := authPost(t, owner, r.ts.URL+"/registerDevice", webDevice(t, "dead", deviceEndpoint, inboxScope(), nil)); code != 200 {
+		t.Fatalf("re-register = %d %v", code, out)
+	}
+	removed, err := removeAdminPushDevices(r.hub, victims)
+	if err != nil || removed != 1 {
+		t.Fatalf("removed = %d, %v; want 1", removed, err)
+	}
+	got := r.store.List(ownerKey)
+	if len(got) != 1 || got[0].DeviceID != "dead" {
+		t.Fatalf("the re-registered device did not survive: %v", got)
+	}
+}

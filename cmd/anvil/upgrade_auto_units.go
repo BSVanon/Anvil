@@ -184,9 +184,16 @@ func restoreAutomaticUnits(deps autoUpdateDeps, paths []string, before []inspect
 	_, _ = deps.systemctl("daemon-reload")
 }
 
+// deployAutoUpdateDeps and deployRootDoctorDeps are the probes the deploy's
+// automatic-update step runs with; tests replace them.
+var (
+	deployAutoUpdateDeps = productionAutoUpdateDeps
+	deployRootDoctorDeps = productionRootDoctorDepsWith
+)
+
 var deployAutoUpdateConfigureLocked = func(plans []deployPlan, enabled bool) error {
-	deps := productionAutoUpdateDeps()
-	reportDoctorObserveUnits(installDoctorObserveUnitsAndObserve(productionRootDoctorDepsWith(deps), time.Now()))
+	deps := deployAutoUpdateDeps()
+	reportDoctorObserveUnits(installDoctorObserveUnitsAndObserve(deployRootDoctorDeps(deps), time.Now()))
 	return configureDeployAutomaticUpdatesWith(deps, plans, enabled)
 }
 

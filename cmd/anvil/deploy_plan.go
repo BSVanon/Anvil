@@ -95,19 +95,21 @@ func deployResolvedPlan(plan deployPlan, configDir string, dryRun bool) {
 	// A marker beside the config means an earlier run wrote it and stopped
 	// before the data directory's ownership change finished: only that is left.
 	resuming := fileExists(tomlPath) && fileExists(ownershipPendingPath(configDir, plan.node))
+	pending := ownershipPendingPath(configDir, plan.node)
 	if resuming {
 		fmt.Printf("  %s was written by an earlier run; finishing its data directory ownership change\n", tomlPath)
 	} else {
+		// The marker goes down before the unit and the config, so a death
+		// between the writes still leaves the next run a walk to finish.
+		if !dryRun {
+			if err := writeDeployFile(pending, "data directory ownership change not finished; run anvil deploy again\n", 0644); err != nil {
+				fatal("write ownership marker: " + err.Error())
+			}
+		}
 		writeDeployPlanFiles(plan, tomlPath, dryRun)
 	}
 	if dryRun {
 		return
-	}
-	pending := ownershipPendingPath(configDir, plan.node)
-	if !resuming {
-		if err := writeDeployFile(pending, "data directory ownership change not finished; run anvil deploy again\n", 0644); err != nil {
-			fatal("write ownership marker: " + err.Error())
-		}
 	}
 	if err := deployHost.chownRecursive(plan.dataDir, "anvil"); err != nil {
 		fatal(err.Error())

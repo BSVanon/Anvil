@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/updatepolicy"
@@ -160,8 +161,10 @@ func RootObservationGeneratedAt(raw []byte) (int64, error) {
 }
 
 // jsonKeysUnique is false when any object in raw names a key twice, which
-// the decoder would otherwise settle silently with the last value. raw has
-// already decoded, so its nesting is bounded.
+// the decoder would otherwise settle silently with the last value. Keys are
+// compared without regard to case, as encoding/json matches field names, so
+// "id" and "ID" count as one. raw has already decoded, so its nesting is
+// bounded.
 func jsonKeysUnique(raw []byte) bool {
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	return jsonValueKeysUnique(decoder)
@@ -181,10 +184,11 @@ func jsonValueKeysUnique(decoder *json.Decoder) bool {
 		if delim == '{' {
 			token, err := decoder.Token()
 			key, isKey := token.(string)
-			if err != nil || !isKey || keys[key] {
+			folded := strings.ToLower(strings.ToUpper(key))
+			if err != nil || !isKey || keys[folded] {
 				return false
 			}
-			keys[key] = true
+			keys[folded] = true
 		}
 		if !jsonValueKeysUnique(decoder) {
 			return false

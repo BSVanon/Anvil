@@ -7,6 +7,18 @@ import "sort"
 type AdminDevice struct {
 	Owner string `json:"owner"`
 	Device
+	sub *Subscription // the stored subscription this view was taken from
+}
+
+// DeleteSeen removes the subscription an AdminList view was taken from, only
+// while it is still that one: a device the owner registered again since the
+// list is left alone. A view built by hand, with no stored subscription behind
+// it, falls back to Delete.
+func (s *Store) DeleteSeen(d AdminDevice) (bool, error) {
+	if d.sub == nil {
+		return s.Delete(d.Owner, d.DeviceID)
+	}
+	return s.DeleteIf(d.sub)
 }
 
 // AdminList returns every subscription on the node, ordered by owner, then
@@ -17,12 +29,14 @@ func (s *Store) AdminList() []AdminDevice {
 	out := make([]AdminDevice, 0, s.total)
 	for owner, devices := range s.subs {
 		views := make([]Device, 0, len(devices))
+		seen := make(map[string]*Subscription, len(devices))
 		for _, e := range devices {
 			views = append(views, deviceView(e))
+			seen[e.sub.DeviceID] = e.sub
 		}
 		sortDevices(views)
 		for _, view := range views {
-			out = append(out, AdminDevice{Owner: owner, Device: view})
+			out = append(out, AdminDevice{Owner: owner, Device: view, sub: seen[view.DeviceID]})
 		}
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Owner < out[j].Owner })

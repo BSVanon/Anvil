@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"os/exec"
@@ -73,7 +74,7 @@ func doctorHeaderStatus(headers map[string]interface{}) {
 func checkHeaderSyncHealth(apiURL string) (lagSecs int, lastErr string, have bool) {
 	// Use a short-lived probe to the local API. If the service isn't running
 	// we can't get this info; return have=false to let the caller skip.
-	client := probeHTTP(apiURL, 2*time.Second)
+	client := doctorStatusClient(apiURL, 2*time.Second)
 	resp, err := client.Get(apiURL + "/status")
 	if err != nil {
 		return 0, "", false
@@ -87,7 +88,7 @@ func checkHeaderSyncHealth(apiURL string) (lagSecs int, lastErr string, have boo
 			} `json:"sync"`
 		} `json:"headers"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&s); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, doctorStatusMaxBody)).Decode(&s); err != nil {
 		return 0, "", false
 	}
 	return s.Headers.SyncLagSecs, s.Headers.Sync.LastError, true
@@ -166,8 +167,20 @@ func httpGet(url string) map[string]interface{} {
 	return result
 }
 
+// doctorStatusMaxBody bounds what the doctor reads of a /status answer.
+const doctorStatusMaxBody = 4 << 20
+
+// doctorStatusClient is the client for every doctor read of the node's own
+// /status. It checks who owns the listener before the first byte, as the
+// operator CLIs do, so a socket another user bound while the node is down is
+// not taken for the node (its version, header state and warnings would
+// steer the doctor's findings and its repairs).
+func doctorStatusClient(apiURL string, timeout time.Duration) *http.Client {
+	return operatorClientFor(apiURL, timeout)
+}
+
 func doctorStatusProbe(apiURL string) (map[string]interface{}, error) {
-	client := probeHTTP(apiURL, 5*time.Second)
+	client := doctorStatusClient(apiURL, 5*time.Second)
 	resp, err := client.Get(apiURL + "/status")
 	if err != nil {
 		return nil, err
@@ -177,7 +190,7 @@ func doctorStatusProbe(apiURL string) (map[string]interface{}, error) {
 		return nil, fmt.Errorf("GET /status returned %s", resp.Status)
 	}
 	var result map[string]interface{}
-	_ = json.NewDecoder(resp.Body).Decode(&result)
+	_ = json.NewDecoder(io.LimitReader(resp.Body, doctorStatusMaxBody)).Decode(&result)
 	return result, nil
 }
 

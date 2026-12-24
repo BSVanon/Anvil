@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"os/exec"
 	"time"
@@ -73,7 +74,7 @@ func (s headerIntegrityStatus) problem() string {
 
 func fetchHeaderIntegrity(apiURL string) (headerIntegrityStatus, bool) {
 	var st headerIntegrityStatus
-	client := probeHTTP(apiURL, 2*time.Second)
+	client := doctorStatusClient(apiURL, 2*time.Second)
 	resp, err := client.Get(apiURL + "/status")
 	if err != nil {
 		return st, false
@@ -82,7 +83,7 @@ func fetchHeaderIntegrity(apiURL string) (headerIntegrityStatus, bool) {
 	if resp.StatusCode != http.StatusOK {
 		return st, false
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&st); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, doctorStatusMaxBody)).Decode(&st); err != nil {
 		return st, false
 	}
 	return st, true

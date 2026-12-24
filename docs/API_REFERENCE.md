@@ -1998,6 +1998,9 @@ has found a stored BEEF record it could not decode, and `warn` with `count`
 lookup answers or fails a GASP read, so storage can look healthy while its
 outputs are missing. The count resets at restart, holds no txid or content, and
 the row is `skipped` (`not_applicable`) when the overlay store is not running.
+The row only counts records that a read has met since the node started. A
+corrupt record nothing has read stays invisible, so an `ok` row does not say
+that every stored BEEF record decodes.
 
 Applicability is also closed: gateway-only rows (all `gateway.*` except
 `gateway.enabled` and `gateway.mode`, plus `dns.resolution`) are `not_applicable`

@@ -84,7 +84,13 @@ func (t brc31MeasureTransport) RoundTrip(request *http.Request) (*http.Response,
 // the copies the request holds live at its widest, 6.0x. A single reading can
 // be off either way, though (a sampler that misses the widest instant read
 // 5.0x, and one reading in about eight read 9.1x, as if nothing had been
-// freed), so the measurement is the median of five readings.
+// freed), and a host under load pushed the median of five to 7.04x against a
+// 6.5x bound. Load only adds to a reading (garbage the collector had not freed,
+// a copy the sampler caught twice), so the measurement is taken from the low
+// end: the second smallest of seven readings. One low reading (the sampler that
+// missed the widest instant) cannot drive it below what the request holds, as
+// it would the smallest; it takes two, while load has to lift six of the seven
+// to fail a correct request.
 //
 // The measurement is process-wide heap, so the test runs it in a fresh
 // process of this test binary where nothing else allocates: tests running
@@ -107,7 +113,7 @@ func TestBRC31BodyExpansionMeasurement(t *testing.T) {
 	}
 	debug.SetGCPercent(-1)
 	const bodySize = 8 << 20
-	const samples = 5
+	const samples = 7
 	// The live copies measure 5.99x. One body copy more is 7x, which the 8x
 	// reservation still covers, so the reservation alone would not notice a
 	// handler that holds one more copy; this bound, half a body above the
@@ -120,7 +126,7 @@ func TestBRC31BodyExpansionMeasurement(t *testing.T) {
 		readings[i] = measureBRC31BodyHeap(t, payload, bodySize)
 	}
 	sort.Slice(readings, func(i, j int) bool { return readings[i] < readings[j] })
-	delta := readings[samples/2]
+	delta := readings[1] // the second smallest: one under-reading cannot lower it
 	t.Logf("readings: %v", readings)
 	runtime.KeepAlive(payload)
 	measured := (delta + bodySize - 1) / bodySize

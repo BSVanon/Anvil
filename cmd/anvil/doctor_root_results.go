@@ -140,6 +140,10 @@ func rootDoctorResults(deps rootDoctorDeps, box rootDoctorBox, node rootDoctorNo
 	results := append([]doctor.Result(nil), box.automatic...)
 	running := ""
 	if node.APIURL != "" {
+		// Root asks the node's own daemon, which runs as the owner of the
+		// node's data directory: trust that user for this node only (never an
+		// arbitrary uid), as the operator CLIs do for the node they load.
+		rememberOperatorDataDir(node.DataDir)
 		running = deps.runningVersion(node.APIURL)
 	}
 	binary := doctor.Result{ID: "binary.version_match", Status: binaryVersionStatus(box.onDisk, running), Fields: unit}

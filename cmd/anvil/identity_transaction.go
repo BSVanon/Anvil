@@ -46,10 +46,16 @@ func identityFinalMode(path string, contents []byte) (os.FileMode, error) {
 	}
 }
 
-func snapshotIdentityTargets(files []identityBundleFile, timestamp string) ([]identityTargetState, error) {
+// snapshotIdentityTargets reads each file's current target. sitesTarget, when
+// set, is where this server's own config keeps its gateway sites file, in place
+// of the canonical path.
+func snapshotIdentityTargets(files []identityBundleFile, sitesTarget, timestamp string) ([]identityTargetState, error) {
 	states := make([]identityTargetState, 0, len(files))
 	for _, file := range files {
 		target := identityHostPath(file.Path)
+		if sitesTarget != "" && filepath.Base(file.Path) == "gateway-sites.conf" {
+			target = sitesTarget
+		}
 		state := identityTargetState{Canonical: file.Path, Target: target, Backup: target + ".replaced-" + timestamp}
 		if _, err := os.Lstat(state.Backup); err == nil {
 			wipeIdentityStates(states)

@@ -78,3 +78,18 @@ func TestRootDoctorYesInstallsTheUnitsAndWritesAtOnce(t *testing.T) {
 		t.Fatalf("observation = %+v", file)
 	}
 }
+
+// The deploy's automatic-update step installs the observation units and
+// writes each node's first file in the same step, not at the timer's first run.
+func TestDeployAutomaticUpdateStepWritesTheFirstObservation(t *testing.T) {
+	deps, node, _ := firstObservationDeps(t)
+	savedAuto, savedRoot := deployAutoUpdateDeps, deployRootDoctorDeps
+	deployAutoUpdateDeps = func() autoUpdateDeps { return deps.auto }
+	deployRootDoctorDeps = func(autoUpdateDeps) rootDoctorDeps { return deps }
+	t.Cleanup(func() { deployAutoUpdateDeps, deployRootDoctorDeps = savedAuto, savedRoot })
+	_ = deployAutoUpdateConfigureLocked(nil, false) // the policy outcome is not this test's concern
+	path := doctor.RootObservationPath(deps.observationDir, node.ConfigPath)
+	if _, err := os.Lstat(path); err != nil {
+		t.Fatalf("the deploy step wrote no first observation: %v", err)
+	}
+}

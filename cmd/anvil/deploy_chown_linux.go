@@ -41,8 +41,7 @@ func chownRecursive(path, username string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), deployOwnershipBudget)
 	defer cancel()
 	left, err := chownTree(ctx, path, uid, gid)
-	reportLinkedFiles(left)
-	noteLinkedFiles(left)
+	reportLinkedFiles(noteNewLinkedFiles(left))
 	if errors.Is(err, errOwnershipTimeout) {
 		return err
 	}

@@ -284,8 +284,11 @@ The settings self-restart (`node.settings_restart_hour`) does not wait on these
 rows or on `doctor.root_observation`: they are box conditions a restart neither
 causes nor cures, and the snapshot can be up to 15 minutes old. They still reach
 the alert webhook. `binary.version_match` compares the installed binary with the
-version the node's own daemon reports on its local `/status`; when the daemon
-does not answer, the row is `skipped`.
+version the node's own daemon reports on its local `/status`; the row is
+`skipped` when the daemon does not answer, when its `/status` is priced,
+rate-limited or served over TLS only on `node.api_listen`, when its overlay
+configuration is invalid, or when the node's config did not load as written.
+Only a listener the node's own user runs is asked.
 
 While `ops.alert_webhook_url` is set, the doctor report also carries the
 `ops.alert_webhook` row: `state` is `ok` or `failing`, and a failing row (status
@@ -318,7 +321,8 @@ its daemon through the same path as `POST /admin/restart`, at most once per UTC
 day, when all of these hold:
 
 - `restart_needed_keys` is not empty;
-- `GET /admin/doctor` has no row with status `fail` (warnings never block; a
+- `GET /admin/doctor` has no row with status `fail`, not counting the
+  root-observed rows and `doctor.root_observation` (warnings never block; a
   failing row is treated as something a restart does not fix, so the settings
   keep waiting and the row stays visible, and the check is not repeated for
   five minutes after a failure);
@@ -523,7 +527,10 @@ reached` and leaves `node-<x>.ownership-pending` beside the node's config. The
 next `anvil deploy` sees the marker, does not rewrite the config, walks the
 data directory again (files already given are skipped) and removes the marker
 when the walk finishes; give it a longer `--ownership-timeout` if the tree is
-very large.
+very large. If you fix the ownership by hand instead, delete the
+`node-<x>.ownership-pending` marker too: while it exists the next `anvil deploy`
+(and an `install.sh` re-run) still walks the data directory again and restarts
+the node.
 
 ## Automatic advertisement funding
 

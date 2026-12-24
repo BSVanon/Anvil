@@ -11,6 +11,26 @@ var deployLinkedFiles []string
 
 func noteLinkedFiles(left []string) { deployLinkedFiles = append(deployLinkedFiles, left...) }
 
+// noteNewLinkedFiles notes the files of left that this run has not noted yet
+// and returns them. The preflight walks each data subdirectory and the plan
+// walks the whole data directory again, so a file under a subdirectory is
+// seen twice and must be named once.
+func noteNewLinkedFiles(left []string) []string {
+	seen := make(map[string]bool, len(deployLinkedFiles))
+	for _, path := range deployLinkedFiles {
+		seen[path] = true
+	}
+	var fresh []string
+	for _, path := range left {
+		if !seen[path] {
+			seen[path] = true
+			fresh = append(fresh, path)
+		}
+	}
+	noteLinkedFiles(fresh)
+	return fresh
+}
+
 // reportLinkedFiles names the files the ownership walk left alone, at most
 // ten, on standard error.
 func reportLinkedFiles(left []string) {

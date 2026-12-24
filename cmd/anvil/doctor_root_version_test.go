@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -80,4 +81,39 @@ func TestWriteRootObservationsAsksEachNodeOnItsOwnAPI(t *testing.T) {
 		}
 	}
 	t.Fatal("no binary.version_match row")
+}
+
+// A config that did not load as written falls back to defaults, whose
+// api_listen can name another node's port. The writer never asks that port:
+// the node's version is unknown and the row reads skipped.
+func TestWriteRootObservationsDoesNotAskTheDefaultedConfigsPort(t *testing.T) {
+	for name, tc := range map[string]struct {
+		config func(dataDir string) string
+		want   []string // the API URLs the version probe is asked at
+	}{
+		"loads as written": {func(dataDir string) string {
+			return "[node]\ndata_dir = \"" + dataDir + "\"\napi_listen = \"127.0.0.1:4321\"\n"
+		}, []string{"http://127.0.0.1:4321"}},
+		"does not parse": {func(dataDir string) string {
+			return "[node]\ndata_dir = \"" + dataDir + "\"\napi_listen = \"127.0.0.1:4321\"\n[broken\n"
+		}, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			deps, node := healthyRootDoctorDeps(t)
+			if err := os.WriteFile(node.ConfigPath, []byte(tc.config(node.DataDir)), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			var asked []string
+			deps.runningVersion = func(apiURL string) string {
+				asked = append(asked, apiURL)
+				return ""
+			}
+			if err := writeRootObservations(deps, rootWriterNow); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(asked, tc.want) {
+				t.Fatalf("the version probe was asked at %q, want %q", asked, tc.want)
+			}
+		})
+	}
 }

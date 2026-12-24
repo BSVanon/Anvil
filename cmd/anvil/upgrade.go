@@ -3,6 +3,7 @@ package main
 import (
 	"flag"
 	"fmt"
+	"os"
 	"path/filepath"
 	"time"
 
@@ -94,6 +95,9 @@ func cmdUpgrade(args []string) {
 
 	if !upgradeVersionAllowed(current, latest, *force) {
 		return
+	}
+	if !versionNewerOrEqual(latest, current) {
+		warnDowngradeOverlay(os.Stdout, productionAutoUpdateDeps(), latest)
 	}
 
 	assertRoot()
