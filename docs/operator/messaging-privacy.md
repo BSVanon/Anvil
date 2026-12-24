@@ -55,6 +55,17 @@ Forwarded copies are now kept for `forward_copy_ttl` instead — 24 hours by def
 7 days. If you relied on the old 7-day retention for in-transit copies, set
 `forward_copy_ttl` back up to (just under) your `ttl_seconds`.
 
+A forwarding copy is replaced by a send of the same message ID from the same sender
+through the same origin node, signed in a later second than the held copy (for example a
+client's re-encrypted resend after the recipient acknowledged the first copy at its home,
+which a relay never learns of), and that resend is relayed on. A resend signed in the same second or earlier is still
+refused or dropped. A forwarded message signed more than max(`ttl_seconds`, 3600) seconds ago (or with a signed time of 0) is neither
+stored nor relayed, and is counted in the operator-only `messages_forward_stale`: it could be a
+replay of a message the recipient already acknowledged, whose acknowledgement tombstone has
+expired (tombstones live the same window). Under a `ttl_seconds` below 3600, a message that
+expired at its home unacknowledged can come back there through a replayed forward for up to
+3600 - `ttl_seconds` seconds after it expired.
+
 A relay of a message this node has no fresh copy of to fall back on — the `forward_copy_ttl
 = 0` case, and a stored node's quota-rejection fallback — still goes through the existing
 mesh-wide relay budget, so an attacker can't use "never gets stored" traffic to flood a

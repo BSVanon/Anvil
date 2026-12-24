@@ -71,7 +71,7 @@ func TestForwardAfterAcknowledgeNeedsNewTimestamp(t *testing.T) {
 	}
 
 	store, mgr := clientIDStore(t)
-	first := signed(1700000000)
+	first := signed(recentTimestamp())
 	if err := mgr.onMsgForward("peer", first); err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +90,7 @@ func TestForwardAfterAcknowledgeNeedsNewTimestamp(t *testing.T) {
 		t.Fatalf("a replay of an acknowledged message was stored: %+v", got)
 	}
 
-	if err := mgr.onMsgForward("peer", signed(1700000100)); err != nil {
+	if err := mgr.onMsgForward("peer", signed(recentTimestamp()+100)); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := store.List(recipient, "box"); len(got) != 1 {

@@ -22,6 +22,7 @@ import (
 	"errors"
 	"strings"
 
+	"github.com/BSVanon/Anvil/internal/counters"
 	"github.com/BSVanon/Anvil/internal/envelope"
 	"github.com/BSVanon/Anvil/internal/messaging"
 )
@@ -159,6 +160,14 @@ func (m *Manager) deliverForward(msg *messaging.Message, attestedBy string, floo
 	floor := envelope.EgressPublicOK
 	if len(floors) > 0 {
 		floor = floors[0]
+	}
+	// A copy signed longer ago than the acknowledgement window (the larger of
+	// ttl_seconds and an hour) may be a replay of one whose acknowledgement
+	// tombstone has expired; it is neither stored nor relayed, and counted.
+	if m.msgStore.ForwardTooOld(msg.Timestamp) {
+		counters.ForwardStale.Inc()
+		m.logger.Debug("forwarded message dropped: signed before the acknowledgement window", "id", msg.MessageID)
+		return forwardDeliveryOutcome{}
 	}
 	policy := m.messagingPolicySnapshot()
 	if policy.ForwardCopyTTLSeconds == nil {

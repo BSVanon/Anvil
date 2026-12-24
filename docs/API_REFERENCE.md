@@ -400,14 +400,55 @@ and response are unchanged.
   entry (ID, origin, sender, signed timestamp), so a current home deletes only
   that copy at that timestamp or earlier. If the acknowledging home holds no
   copy, it sends an up-to entry (ID and acknowledgement time); the receiving
-  home deletes copies signed at or before that time. Received up-to times are
-  capped at the receiver's current time and cannot move an existing up-to
-  tombstone backwards. An older home sends a bare ID instead; each arrival of
-  that bare ID deletes the copies held at that moment.
+  home deletes copies signed at or before that time, and the acknowledging
+  home drops a later-arriving copy signed at or before it the same way.
+  Received up-to times are capped at the receiver's current time and cannot
+  move an existing up-to tombstone backwards. The time has one-second
+  precision and comes from the acknowledging home's clock: a resend signed in
+  the same second, or by an origin whose clock is behind, is covered too, and
+  an acknowledged copy signed by an origin whose clock is ahead is not. An
+  acknowledgement names only IDs, so an up-to entry covers that ID's copies
+  from every sender and origin; two senders that choose the same ID for one
+  recipient share it.
+  An older home (home protocol version 1) sends a bare ID instead; it deletes
+  the copies held when it arrives, except when this home holds any live
+  acknowledgement tombstone of that ID, including one left by a local
+  acknowledgement of another sender's copy: the bare entry is then taken as a
+  replay and deletes nothing (so an older home's acknowledgement of a later
+  resend of that ID is not applied here either: the resend shows again until
+  the recipient acknowledges it at this home or its tombstones expire). A
+  current home sends no acknowledgement entry to a version-1 home, and sends
+  a co-home whose version it has not learned yet nothing until that home's
+  status arrives, when the catch-up sends the stored acknowledgements if its
+  version applies them.
 - An acknowledgement made at the recipient's home does not reach the sender's
-  node when that node holds only a relay copy. A resend of the same ID with new
-  content (for example a re-encrypted body) can then be refused there with
-  `ERR_DUPLICATE_MESSAGE` until the relay copy expires.
+  node when that node holds only a relay copy (the recipient is Elsewhere or
+  Unadvertised there). A resend of the same ID with new content (for example a
+  re-encrypted body), signed in a later second than the held copy, replaces
+  that relay copy and is forwarded. At the recipient's home a resend with new
+  content of a message it still holds is `ERR_DUPLICATE_MESSAGE`, as at the
+  canonical server. A middle node that holds a relay copy of a slot likewise
+  stores and relays a copy of that slot signed later, and drops an older or
+  equal one.
+- Known limit: a custom client that reuses an ID for a new body gets the relay
+  to replace its unread copy, and a home that still holds the original drops
+  the resend without an error (the sender saw success at the relay). Stock
+  clients derive the ID from the body, so a new body has a new ID.
+- Known limit: an identical-body resend after the recipient acknowledged the
+  first copy at its home is lost when the relay kept the original body: the
+  relay forwards the held copy with its old signed time, and the home holds
+  the acknowledgement of that copy and drops it. A re-encrypted body is not
+  affected.
+- A forwarded copy signed more than max(`ttl_seconds`, 3600) seconds ago (the
+  acknowledgement window; a copy exactly that old is still accepted) is
+  dropped, on every row, and counted in the operator-only
+  `messages_forward_stale`: an acknowledgement tombstone lives the same
+  window (through its last second), so an older copy cannot be told from a
+  replay of an acknowledged one. A forward with a signed time of 0 is older
+  than the window and is dropped. A small `ttl_seconds` does not shorten the
+  window. The other side of that: under a `ttl_seconds` below 3600, a message
+  that expired at its home unacknowledged can come back there through a
+  replayed forward for up to 3600 - `ttl_seconds` seconds after it expired.
 - A forwarded copy keeps the ID. A copy that arrives by forward and is already
   held is dropped without an error. An ID of exactly 64 lowercase hex
   characters chosen by a client crosses the mesh only to nodes that carry this
@@ -449,6 +490,9 @@ broadcast, which is what the canonical server does when every fee is 0.
   (the canonical server keeps a `messageId` unique server-wide).
 - An identical resend that is still held is a success; the canonical server
   answers a duplicate.
+- A resend with new content replaces a relay copy (a node that is not the
+  recipient's home); the canonical server, which is always the recipient's
+  server, answers a duplicate while it holds the message.
 - The same recipient twice in one batch is refused with
   `ERR_DUPLICATE_MESSAGE` (the canonical server answers its own
   duplicate-recipient code).
@@ -465,13 +509,14 @@ lowercase hex characters, because its binding check reads that form as a
 node-derived ID. For a stock-client message to cross the mesh, both the
 sender's node and the recipient's home must run this release.
 
-While a recipient's homes run different versions, a v3.9.0 home does not
-understand the structured per-copy or up-to entries sent by a current home. It
-keeps acknowledged messages until it upgrades and reconnects. In the other
-direction, a v3.9.0 home replays bare-ID acknowledgements on reconnect; each
-replay can delete a fresh resend accepted since the preceding replay. Upgrade
-all of a recipient's homes before relying on acknowledgement synchronization
-to preserve resends.
+While a recipient's homes run different versions, a home on v3.9.0 or older
+(home protocol version 1) does not understand the structured per-copy or up-to
+entries, and a bare ID would delete any sender's copy of that ID there and
+refuse a later send of it. A current home therefore sends it no acknowledgement
+entries at all, live or on reconnect: a message acknowledged at another home
+stays visible at the older home until it expires. Upgrade the older home. Its
+own bare-ID acknowledgements still reach the current homes, which apply them
+as described above.
 
 Nested-body error codes: `ERR_MESSAGE_REQUIRED` (`message` is not an object),
 `ERR_RECIPIENT_REQUIRED`, `ERR_TOO_MANY_RECIPIENTS`,

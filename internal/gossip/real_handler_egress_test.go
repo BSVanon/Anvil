@@ -74,7 +74,7 @@ func TestRealHandlerMessageFloorSurvivesRestartToOpenMode(t *testing.T) {
 	_, recipientID := newID(t)
 	message := &messaging.Message{
 		MessageID: "member-first", Sender: senderID, Recipient: recipientID,
-		MessageBox: "box", Body: "protected", Timestamp: 1,
+		MessageBox: "box", Body: "protected", Timestamp: recentTimestamp(),
 	}
 	frame, _ := Encode(MsgForward, legacyForward(t, senderKey, message))
 	if err := member.manager.handleMessage(member.sourceID, member.sourceKey.PubKey(), frame); err != nil {

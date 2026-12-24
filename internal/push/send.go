@@ -34,7 +34,7 @@ func (h *Hub) worker() {
 			pushesShed.Inc() // closing: a queued push that has not started is dropped
 			continue
 		}
-		h.send(st.sub)
+		h.send(h.currentSub(st))
 		h.finished(st)
 	}
 }

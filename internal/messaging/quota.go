@@ -124,6 +124,9 @@ type insertTxn struct {
 	counters map[string]*txnCounter
 	order    []string
 	pointed  map[string]struct{}
+	// unpointed holds (recipient, id) pointers this transaction deletes (see
+	// remove), so an add in the same transaction may point them again.
+	unpointed map[string]struct{}
 }
 
 type txnCounter struct {
@@ -194,9 +197,10 @@ func (tx *insertTxn) add(record *StoredMessage, enforce bool) error {
 	// uniqueness.
 	pointer := indexKey(record.Recipient, record.MessageID)
 	if _, done := tx.pointed[string(pointer)]; !done {
+		_, removed := tx.unpointed[string(pointer)]
 		if held, err := s.db.Has(pointer, nil); err != nil {
 			return fmt.Errorf("read message index: %w", err)
-		} else if !held {
+		} else if !held || removed {
 			tx.batch.Put(pointer, primary)
 		}
 		tx.pointed[string(pointer)] = struct{}{}

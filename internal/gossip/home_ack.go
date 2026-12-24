@@ -2,6 +2,7 @@ package gossip
 
 import (
 	"encoding/json"
+	"errors"
 	"sort"
 	"strings"
 
@@ -27,22 +28,67 @@ func (m *Manager) BroadcastHomeAck(recipient string, ids []string) {
 		return
 	}
 	m.markHomeOwed(recipient, route.Homes, route.EgressFloor)
-	payload, err := Encode(MsgHomeAck, HomeAckPayload{
-		Recipient: recipient, MessageIDs: ids, Homes: route.Homes, EgressFloor: route.EgressFloor,
-	})
-	if err != nil || len(payload) > maxHomeAckPayload {
-		return
-	}
 	homes := make(map[string]struct{}, len(route.Homes))
 	for _, home := range route.Homes {
 		if home != m.ownIdentity() {
 			homes[home] = struct{}{}
 		}
 	}
-	m.sendHomeControlToAllowedPeers(payload, "", homes, route.EgressFloor, func(peer string) {
+	current := m.homeAckPeersByVersion(homes)
+	if len(current) == 0 {
+		return
+	}
+	payload, err := Encode(MsgHomeAck, HomeAckPayload{
+		Recipient: recipient, MessageIDs: ids, Homes: route.Homes, EgressFloor: route.EgressFloor,
+	})
+	if err != nil || len(payload) > maxHomeAckPayload {
+		return
+	}
+	m.sendHomeControlToAllowedPeers(payload, "", current, route.EgressFloor, func(peer string) {
 		m.markHomePeerOwed(recipient, peer, route.EgressFloor)
 	})
 }
+
+// homeAckPeersByVersion picks the co-homes that are sent acknowledgement
+// entries. A home on protocol version 1 (older than copy-aware
+// acknowledgements) cannot apply the entries: it keeps each as a junk ID and
+// would take a bare ID as the acknowledgement of every copy of it, so it gets
+// none, and a message acknowledged elsewhere stays visible there until it
+// expires. A connected home whose HomeStatus has not arrived yet gets nothing
+// now: its status starts one more catch-up, which replays the stored
+// tombstones if its version applies them. Any other home, including one not
+// connected, gets the entries.
+func (m *Manager) homeAckPeersByVersion(homes map[string]struct{}) map[string]struct{} {
+	current := make(map[string]struct{}, len(homes))
+	for identity := range homes {
+		if m.homeAckVersion(identity, true) >= privateHomeCopyAckVersion {
+			current[identity] = struct{}{}
+		}
+	}
+	return current
+}
+
+// homeAckVersion is the home protocol version whose acknowledgement entries
+// identity is sent: 0 for a connected home whose HomeStatus has not arrived
+// (with owed set, flagged so that status starts one more catch-up), its
+// advertised version once known, and the current version for a home not
+// connected now.
+func (m *Manager) homeAckVersion(identity string, owed bool) int {
+	identity = strings.ToLower(identity)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	peer := m.peers[identity]
+	if peer == nil || !admittedPrimaryLocked(identity, peer) {
+		return privateHomeCopyAckVersion
+	}
+	if peer.privateHomeVersion == 0 && owed {
+		peer.privateHomeStatusOwed = true
+	}
+	return peer.privateHomeVersion
+}
+
+// errAckPageFound stops a page walk at its first page.
+var errAckPageFound = errors.New("acknowledgement page found")
 
 func (m *Manager) onHomeAck(sender string, raw json.RawMessage) error {
 	policy := m.messagingPolicySnapshot()
@@ -117,6 +163,27 @@ func (m *Manager) announcePrivateHomeAcks(target peerSendTarget, pacer *homeCont
 		return nil
 	}
 	own := m.ownIdentity()
+	// Before the target's HomeStatus the entry form it applies is unknown;
+	// when acknowledgements are owed to it, that status starts one more
+	// catch-up (see homeAckPeersByVersion).
+	version := m.homeAckVersion(target.identity, false)
+	if version == 0 {
+		err := m.msgStore.ForEachProtectedAcknowledgementPage(target.identity, 1, own, func(string, []string, messaging.AcknowledgementRoute) error {
+			return errAckPageFound
+		})
+		if !errors.Is(err, errAckPageFound) {
+			return err
+		}
+		if m.homeAckProbeHook != nil {
+			m.homeAckProbeHook()
+		}
+		// The HomeStatus may have arrived while the pages were probed; it then
+		// started no catch-up, so this pass sends.
+		version = m.homeAckVersion(target.identity, true)
+	}
+	if version < privateHomeCopyAckVersion {
+		return nil
+	}
 	return m.msgStore.ForEachProtectedAcknowledgementPage(target.identity, maxHomeAckIDs, own, func(recipient string, ids []string, route messaging.AcknowledgementRoute) error {
 		if !m.allowNonEnvelopeItemSend(target.identity, sendHomeRecord, route.EgressFloor) {
 			return nil

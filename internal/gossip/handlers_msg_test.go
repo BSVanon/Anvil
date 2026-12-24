@@ -44,7 +44,7 @@ func sampleMsg(sender, recipient string) *messaging.Message {
 		MessageBox: "dex.swap",
 		Body:       "offer-123",
 		MessageID:  "mid-1",
-		Timestamp:  1700000000,
+		Timestamp:  recentTimestamp(),
 	}
 }
 

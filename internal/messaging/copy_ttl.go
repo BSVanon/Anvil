@@ -78,7 +78,9 @@ func (s *Store) SendElsewhere(msg *Message, originNode string, ttlSeconds int64,
 // (the "Forward received, Unadvertised or Elsewhere" row),
 // validating exactly as Deliver does. ttlSeconds is normally the node's
 // configured forward_copy_ttl. Deliver itself remains the Home row's
-// path, since a Home delivery always keeps the full ttl_seconds.
+// path, since a Home delivery always keeps the full ttl_seconds. A held copy
+// of the same slot signed earlier is replaced (supersede.go), so a resend is
+// stored and relayed on towards the home.
 func (s *Store) DeliverCopy(msg *Message, attestedBy string, ttlSeconds int64, floors ...envelope.EgressFloor) (bool, error) {
 	if err := ValidateForwardMessage(msg); err != nil {
 		return false, err
@@ -94,5 +96,36 @@ func (s *Store) DeliverCopy(msg *Message, attestedBy string, ttlSeconds int64, f
 		ExpiryBase:  expiryBaseFor(receivedAt, ttlSeconds, s.opts.TTLSeconds),
 		EgressFloor: deliveredFloor(floors),
 	}
-	return s.insertAndNotify(record)
+	return s.insertSupersedingAndNotify(record)
+}
+
+// minAckWindowSeconds is the shortest span an acknowledgement tombstone is
+// kept and a forwarded copy is accepted over, whatever ttl_seconds is.
+const minAckWindowSeconds = 3600
+
+// ackWindowSeconds is how long an acknowledgement tombstone is live and how
+// old a forwarded copy may be: max(ttl_seconds, 3600). Both use this one
+// span, so a copy that is still accepted has a live tombstone if it was
+// acknowledged. Only the time a tombstone is read as live changes with it,
+// never what is stored.
+func (s *Store) ackWindowSeconds() int64 {
+	return max(s.opts.TTLSeconds, minAckWindowSeconds)
+}
+
+// ackCutoff is the oldest time a tombstone, or the signed time of a forwarded
+// copy, may carry now: one older than this is expired (or dropped), one at
+// exactly this age is still live (or accepted).
+func (s *Store) ackCutoff() int64 {
+	return s.now().Unix() - s.ackWindowSeconds()
+}
+
+// ForwardTooOld reports whether a forwarded message signed at timestamp is
+// strictly more than the acknowledgement window old (max(ttl_seconds, 3600)
+// seconds). Every acknowledgement tombstone of a copy signed no earlier than
+// that is still live, so such a copy can be told from an acknowledged one; an
+// older one cannot, since its tombstone may have expired, and a replay of it
+// would deliver an acknowledged message again. A copy with Timestamp 0 is
+// too old.
+func (s *Store) ForwardTooOld(timestamp int64) bool {
+	return timestamp < s.ackCutoff()
 }

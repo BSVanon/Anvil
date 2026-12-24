@@ -47,7 +47,8 @@ func TestAcknowledgementExpiryIsChunkedAndReconnectSkipsOverdueRows(t *testing.T
 		}
 	}
 	store.writeMu.Unlock()
-	now = now.Add(61 * time.Second)
+	// A tombstone lives max(ttl_seconds, 3600) seconds: past that window.
+	now = now.Add(3601 * time.Second)
 	store.expireAckTombstones()
 	if total, err := readUint64(store.db, keyAckTotal); err != nil || total != 40 {
 		t.Fatalf("total after one expiry invocation = %d, %v; want 40", total, err)

@@ -53,7 +53,7 @@ families are:
 
 | Group | Families |
 |---|---|
-| Mesh and overlay | `envelopes_relayed_private`, `messages_delivered_private`, `overlay_sends`, `gasp_sync_requests`, `remote_refusals`, `messages_forwarded`, `advert_mints` |
+| Mesh and overlay | `envelopes_relayed_private`, `messages_delivered_private`, `overlay_sends`, `gasp_sync_requests`, `remote_refusals`, `messages_forwarded`, `messages_forward_stale`, `advert_mints` |
 | Payment | `paid_requests`, and `earnings_sats.<method>`, one figure in satoshis per payment method |
 | Pools and queues | `pool_claims_refused`, `queue_sends_refused`, `feed_reads_refused` |
 | Owner relay | `relays_sent`, `relays_refused`, `relays_allowance_refused`, `relays_host_limit_refused` |

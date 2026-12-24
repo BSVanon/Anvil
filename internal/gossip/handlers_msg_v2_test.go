@@ -16,7 +16,7 @@ func v2Forward(t *testing.T) (*messaging.Message, MsgForwardPayload, *ec.Private
 	node, origin := newID(t)
 	_, sender := newID(t)
 	_, recipient := newID(t)
-	msg := &messaging.Message{Sender: sender, Recipient: recipient, MessageBox: "box", Body: "body", Timestamp: 1700000000}
+	msg := &messaging.Message{Sender: sender, Recipient: recipient, MessageBox: "box", Body: "body", Timestamp: recentTimestamp()}
 	id, err := messaging.NewMessageID(msg, origin)
 	if err != nil {
 		t.Fatal(err)
@@ -62,7 +62,7 @@ func TestForwardAcceptsCanonicalMessageIDLimitBeforeDedup(t *testing.T) {
 	mgr := NewManager(ManagerConfig{Logger: slog.Default()})
 	mgr.SetMsgStore(store)
 
-	accepted := &messaging.Message{MessageID: strings.Repeat("x", 200), Sender: sender, Recipient: recipient, MessageBox: "box", Body: "body"}
+	accepted := &messaging.Message{MessageID: strings.Repeat("x", 200), Sender: sender, Recipient: recipient, MessageBox: "box", Body: "body", Timestamp: recentTimestamp()}
 	raw, _ := json.Marshal(originAttest(t, node, accepted))
 	if err := mgr.onMsgForward("peer", raw); err != nil {
 		t.Fatal(err)
@@ -90,7 +90,7 @@ func TestForwardLegacyDigestReframeDoesNotMarkSeen(t *testing.T) {
 	_, recipient := newID(t)
 	legitimate := &messaging.Message{
 		MessageID: "1000000", Sender: sender, Recipient: recipient,
-		MessageBox: "inbox", Body: "part1\npart2", Timestamp: 1700000000,
+		MessageBox: "inbox", Body: "part1\npart2", Timestamp: recentTimestamp(),
 	}
 	digest := messageDigest(legitimate)
 	signature, err := senderKey.Sign(digest[:])
@@ -175,7 +175,7 @@ func TestForwardRejectsV2BindingTamperAndAcceptsLegacy(t *testing.T) {
 	}
 
 	senderKey, sender := newID(t)
-	legacy := &messaging.Message{MessageID: "1000000", Sender: sender, Recipient: base.Recipient, MessageBox: "box", Body: "legacy", Timestamp: 1700000001}
+	legacy := &messaging.Message{MessageID: "1000000", Sender: sender, Recipient: base.Recipient, MessageBox: "box", Body: "legacy", Timestamp: recentTimestamp() + 1}
 	d := messageDigest(legacy)
 	sig, _ := senderKey.Sign(d[:])
 	legacyFwd := MsgForwardPayload{Message: *legacy, Signature: hex.EncodeToString(sig.Serialize())}

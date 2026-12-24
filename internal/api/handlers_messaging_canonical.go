@@ -48,7 +48,10 @@ const (
 // docs/API_REFERENCE.md: a message ID must be printable ASCII (the rule a
 // forwarded copy meets); an ID the recipient already acknowledged is accepted
 // again as a fresh message; an identical resend that is still held counts as
-// delivered where the canonical server answers a duplicate; the same
+// delivered where the canonical server answers a duplicate; a resend with
+// another body replaces a copy this node keeps only as a relay (the recipient
+// may have acknowledged it at its home), where the canonical server, which is
+// always the home, answers a duplicate while it holds the message; the same
 // recipient twice is refused; and two messages with one ID can share an
 // inbox when their senders or origin nodes differ.
 func (s *Server) canonicalSend(w http.ResponseWriter, r *http.Request, caller messageCaller, rawMessage json.RawMessage) {
@@ -137,6 +140,7 @@ func (s *Server) canonicalSend(w http.ResponseWriter, r *http.Request, caller me
 				MessageBox: box, Body: body, MessageID: ids[i],
 			},
 			Store: plans[i].store,
+			Relay: plans[i].relay,
 		}
 		if plans[i].elsewhere {
 			copies[i].TTLSeconds = plans[i].ttl

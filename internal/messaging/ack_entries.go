@@ -78,10 +78,15 @@ func ValidAckEntry(entry string) bool {
 // held copy of that slot only when it was signed at or before the entry's
 // Timestamp, so a fresh send of the same ID is never touched. An up-to entry
 // does the same for every copy of the ID signed at or before its time, and
-// blocks later copies signed no later than that. A bare entry
-// deletes the copies of that ID held now and leaves no tombstone: it cannot
-// name the acknowledged message, so it must not block or delete anything that
-// arrives after it. It returns the number of messages deleted.
+// blocks later copies signed no later than that. A bare entry, which only a
+// home older than
+// copy-aware acknowledgements sends, deletes the copies of that ID held now
+// and leaves no tombstone: it cannot name the acknowledged message, so it
+// must not block or delete anything that arrives after it. Such a home
+// replays its bare entries on every reconnect, so a bare entry deletes
+// nothing once this home holds an acknowledgement tombstone of the ID: the
+// acknowledgement was applied here already, and what is held now arrived
+// after it. It returns the number of messages deleted.
 func (s *Store) ApplyAcknowledgementEntries(recipient string, entries []string, localIdentity string) (int, error) {
 	recipient, err := normalizeRecipient(recipient)
 	if err != nil {
@@ -106,6 +111,10 @@ func (s *Store) ApplyAcknowledgementEntries(recipient string, entries []string, 
 		id := entry
 		if structured {
 			id = parsed.id
+		} else if applied, err := s.acknowledgedIDLocked(recipient, id); err != nil {
+			return deleted, err
+		} else if applied {
+			continue
 		}
 		primaries, err := s.primariesForIDLocked(recipient, id)
 		if err != nil {

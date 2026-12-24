@@ -30,9 +30,9 @@ func (s *Store) ForEachAcknowledgementPage(
 	defer iter.Release()
 	page := make([]string, 0, size)
 	messageOffset := len(prefix) + 8
-	cutoff := s.now().Unix() - s.opts.TTLSeconds
+	cutoff := s.ackCutoff()
 	for iter.Next() {
-		if len(iter.Key()) <= messageOffset || ackTimestampFromIndex(iter.Key(), len(prefix)) <= cutoff {
+		if len(iter.Key()) <= messageOffset || ackTimestampFromIndex(iter.Key(), len(prefix)) < cutoff {
 			continue
 		}
 		entry := string(iter.Key()[messageOffset:])
@@ -43,6 +43,12 @@ func (s *Store) ForEachAcknowledgementPage(
 			entry += "\x00" + strconv.FormatInt(ackTimestampFromIndex(iter.Key(), len(prefix)), 10)
 		}
 		entry = translateAckEntryOrigin(entry, "local", localIdentity)
+		// A tombstone written before acknowledgement IDs were checked can
+		// hold any string; a home drops a whole page that carries one entry
+		// it refuses, so such a tombstone is never sent.
+		if !ValidAckEntry(entry) {
+			continue
+		}
 		page = append(page, entry)
 		if len(page) == size {
 			if err := fn(append([]string(nil), page...)); err != nil {

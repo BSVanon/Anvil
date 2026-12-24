@@ -16,6 +16,9 @@ const (
 	GASPSyncRequests   = "gasp_sync_requests"
 	RemoteRefusals     = "remote_refusals"
 	MessagesForwarded  = "messages_forwarded"
+	// MessagesForwardStale counts forwarded messages dropped as signed
+	// longer ago than the acknowledgement window (operator only).
+	MessagesForwardStale = "messages_forward_stale"
 	// EnvelopesRelayedPrivate is the operator-only twin of EnvelopesRelayed:
 	// envelopes sent to peers of a private peer class. Private-class traffic
 	// is never counted into a public family.
@@ -42,6 +45,7 @@ var standardSpecs = []Spec{
 	{Name: GASPSyncRequests, Help: "outbound GASP sync requests (operator only)"},
 	{Name: RemoteRefusals, Help: "remote 4xx and 5xx responses (operator only)"},
 	{Name: MessagesForwarded, Help: "messages forwarded to remote nodes (operator only)"},
+	{Name: MessagesForwardStale, Help: "forwarded messages dropped, neither stored nor relayed, for being signed longer ago than max(ttl_seconds, 3600) (operator only)"},
 }
 
 // Default is the node's registry. The hot-path counters below belong to it.
@@ -62,6 +66,7 @@ var (
 	GASPRequests     = Default.Counter(GASPSyncRequests)
 	Refusals         = Default.Counter(RemoteRefusals)
 	Forwarded        = Default.Counter(MessagesForwarded)
+	ForwardStale     = Default.Counter(MessagesForwardStale)
 )
 
 // Register declares a family on the Default registry.

@@ -29,6 +29,24 @@ func (s *Store) acknowledgedLocked(recipient, messageID string) (bool, error) {
 	return ok, err
 }
 
+// acknowledgedIDLocked reports whether the recipient holds a live
+// acknowledgement tombstone of messageID: the ID's own (an ID acknowledged
+// while no copy was held) or one of a copy that carries it.
+func (s *Store) acknowledgedIDLocked(recipient, messageID string) (bool, error) {
+	if _, ok, err := s.ackTimeLocked(recipient, messageID); err != nil || ok {
+		return ok, err
+	}
+	iter := s.db.NewIterator(util.BytesPrefix(ackPrimaryKey(recipient, messageID+"\x00")), nil)
+	defer iter.Release()
+	cutoff := s.ackCutoff()
+	for iter.Next() {
+		if raw := iter.Value(); len(raw) == 8 && int64(binary.BigEndian.Uint64(raw)) >= cutoff {
+			return true, nil
+		}
+	}
+	return false, iter.Error()
+}
+
 // ackTimeLocked returns when the tombstone under messageID was written, and
 // whether it is still live. An expired or malformed tombstone is removed.
 func (s *Store) ackTimeLocked(recipient, messageID string) (int64, bool, error) {
@@ -44,7 +62,7 @@ func (s *Store) ackTimeLocked(recipient, messageID string) (int64, bool, error) 
 		return 0, false, s.removeAckTombstoneLocked(primary, 0)
 	}
 	acknowledgedAt := int64(binary.BigEndian.Uint64(raw))
-	if acknowledgedAt > s.now().Unix()-s.opts.TTLSeconds {
+	if acknowledgedAt >= s.ackCutoff() {
 		return acknowledgedAt, true, nil
 	}
 	return 0, false, s.removeAckTombstoneLocked(primary, acknowledgedAt)
@@ -183,7 +201,7 @@ func (s *Store) removeAckTombstoneLocked(primary []byte, acknowledgedAt int64) e
 func (s *Store) expireAckTombstones() {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	cutoff := s.now().Unix() - s.opts.TTLSeconds
+	cutoff := s.ackCutoff()
 	limit := ackTombstoneExpiryChunk
 	if limit < 1 {
 		limit = 1
@@ -194,7 +212,7 @@ func (s *Store) expireAckTombstones() {
 	removed := uint64(0)
 	for removed < uint64(limit) && iter.Next() {
 		acknowledgedAt := ackTimestampFromIndex(iter.Key(), len(prefixAckGlobal))
-		if acknowledgedAt > cutoff {
+		if acknowledgedAt >= cutoff {
 			break
 		}
 		primary := append([]byte(nil), iter.Value()...)

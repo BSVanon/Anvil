@@ -170,10 +170,12 @@ func (s *Server) sendHomeAware(msg *messaging.Message) (id string, forward bool,
 
 // sendPlan is what the Home Rule decides for one recipient's copy: whether
 // this node keeps it, whether it is forwarded, and, for an Elsewhere
-// recipient, the copy TTL.
+// recipient, the copy TTL. relay marks a kept copy at a node that is not the
+// recipient's home (Elsewhere or Unadvertised), where the recipient may
+// acknowledge it elsewhere without this node learning of it.
 type sendPlan struct {
-	store, forward, elsewhere bool
-	ttl                       int64
+	store, forward, elsewhere, relay bool
+	ttl                              int64
 }
 
 // planSend applies the Home Rule's "API send" rows (see sendHomeAware).
@@ -197,9 +199,9 @@ func (s *Server) planSend(recipient string) sendPlan {
 		}
 		return plan
 	case messaging.Elsewhere:
-		return sendPlan{store: store, forward: true, elsewhere: true, ttl: ttl}
+		return sendPlan{store: store, forward: true, elsewhere: true, relay: true, ttl: ttl}
 	default: // Unadvertised
-		return sendPlan{store: true, forward: true}
+		return sendPlan{store: true, forward: true, relay: true}
 	}
 }
 

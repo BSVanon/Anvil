@@ -76,6 +76,7 @@ type Manager struct {
 	onEnvelope           func(*envelope.Envelope)
 	establishHook        func(*MeshPeer)                                      // test-only synchronization point after authentication
 	applicationWriteHook func(identity string, path sendPath, payload []byte) // test-only observation at the central writer
+	homeAckProbeHook     func()                                               // test-only point after the acknowledgement probe of a co-home with no HomeStatus yet
 
 	// overlay directory for SHIP gossip (nil = SHIP sync disabled)
 	overlayDir        OverlayDirectory

@@ -438,6 +438,7 @@ See the [side-car registry](sidecars.md#configure-the-registry).
 | `messaging.private_home_max_ttl` | `2592000` (30 days) | restart | Longest lifetime of a home record, in seconds. Valid range: `3600` through `7776000`. |
 | `messaging.private_homes` | `false` | restart | Keeps the existing closed-mesh home-set behavior and requires non-empty `mesh.allowed_peers`. |
 | `messaging.max_inbox_messages` | `5000` | restart | Maximum stored messages per recipient across all boxes. An explicit `0` disables the count limit. |
+| `messaging.ttl_seconds` | `604800` (7 days) | restart | How long a message is kept at the recipient's home. Acknowledgement tombstones, and the age a forwarded copy may have when it arrives, use the larger of this and 3600 seconds: a value under an hour does not shorten them. A forward signed more than that long ago, or with a signed time of 0, is dropped and counted in the operator-only `messages_forward_stale`. |
 | `messaging.max_inbox_bytes` | `67108864` (64 MiB) | restart | Maximum stored message body bytes per recipient across all boxes. An explicit `0` disables the byte limit. |
 
 An inbox already over either cap keeps its messages and refuses new sends
@@ -629,7 +630,7 @@ counters (`push_sent`, `push_failed`, `push_subscriptions_dropped`, `push_shed`,
 | Key | Default | Applies | Notes |
 |---|---|---|---|
 | `push.enabled` | `true` | restart | Serves `POST /registerDevice`, `POST /unregisterDevice` and `GET /devices`, and sends pushes. Off, the routes answer 404 `ERR_PUSH_DISABLED`. |
-| `push.coalesce_seconds` | `30` | restart | A device gets at most one push in any window. The first arrival after a quiet window pushes at once; arrivals after that push share one more push, sent when the window ends, so a device that fetched on the first push still learns of them. A device has at most one push queued or in flight. Valid range: `1` through `86400`. |
+| `push.coalesce_seconds` | `30` | restart | A device gets at most one push in any window. The first arrival after a quiet window pushes at once; arrivals after that push share one more push, sent when the window ends, so a device that fetched on the first push still learns of them. A device has at most one push queued or in flight. A device that registers again inside a window (a new endpoint or key for the same scope) gets the push scheduled for that window at its new registration. Valid range: `1` through `86400`. |
 | `push.max_devices_per_owner` | `10` | restart | Subscriptions one identity holds. Valid range: `1` through `1000`. |
 | `push.max_subscriptions` | `10000` | restart | Subscriptions on the whole node. Valid range: `1` through `10000000`. |
 

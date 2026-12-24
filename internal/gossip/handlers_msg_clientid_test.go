@@ -32,7 +32,7 @@ func TestForwardKeepsClientChosenHexID(t *testing.T) {
 	sum := sha256.Sum256([]byte("client minted"))
 	msg := &messaging.Message{
 		MessageID: hex.EncodeToString(sum[:]), Sender: sender, Recipient: recipient,
-		MessageBox: "box", Body: "hello", Timestamp: 1700000000,
+		MessageBox: "box", Body: "hello", Timestamp: recentTimestamp(),
 	}
 
 	origin64 := NewManager(ManagerConfig{Logger: slog.Default(), IdentityKey: node})
@@ -40,7 +40,7 @@ func TestForwardKeepsClientChosenHexID(t *testing.T) {
 	if !payload.ClientID || payload.OriginNode != origin {
 		t.Fatalf("a client-chosen ID must be marked: %+v", payload)
 	}
-	derived := &messaging.Message{Sender: sender, Recipient: recipient, MessageBox: "box", Body: "hello", Timestamp: 1700000000}
+	derived := &messaging.Message{Sender: sender, Recipient: recipient, MessageBox: "box", Body: "hello", Timestamp: recentTimestamp()}
 	id, err := messaging.NewMessageID(derived, origin)
 	if err != nil {
 		t.Fatal(err)
@@ -92,7 +92,7 @@ func TestForwardSameIDDifferentRecipients(t *testing.T) {
 	_, r2 := newID(t)
 	store, mgr := clientIDStore(t)
 	for _, recipient := range []string{r1, r2} {
-		msg := &messaging.Message{MessageID: "shared-id", Sender: sender, Recipient: recipient, MessageBox: "box", Body: "b", Timestamp: 1700000000}
+		msg := &messaging.Message{MessageID: "shared-id", Sender: sender, Recipient: recipient, MessageBox: "box", Body: "b", Timestamp: recentTimestamp()}
 		raw, _ := json.Marshal(originAttest(t, node, msg))
 		if err := mgr.onMsgForward("peer", raw); err != nil {
 			t.Fatal(err)
