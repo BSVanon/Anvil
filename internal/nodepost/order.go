@@ -60,10 +60,14 @@ func Orphaned(entries []Entry, e Entry) bool {
 }
 
 // handOff runs in the journal write that removes a finished parent. Each of
-// its native withdrawals gets exactly the parent's delivered trackers, limited
-// to the withdrawal's topics and not yet delivered, and a delivery window
-// starting now. A tracker the parent dropped by expiry, or one configured
-// after the mint, never receives the withdrawal. Clearing Parent marks the
+// a native parent's native withdrawals gets exactly the parent's delivered
+// trackers, limited to the withdrawal's topics and not yet delivered, and a
+// delivery window starting now. A tracker the parent dropped by expiry, or one
+// configured after the mint, never receives the withdrawal. A native
+// withdrawal of a v3.10.1 mint import also keeps its own trackers, the ones
+// the node published to when it was reserved (RouteWithdrawal): v3.10.1 did
+// not keep the list of trackers that already took the mint, so only those can
+// reach a tracker that took it before the upgrade. Clearing Parent marks the
 // hand-off, so a handed-off withdrawal is told apart from one whose parent is
 // missing. A v3.10.1 import's link is derived, so the parent's removal ends it.
 // A v3.10.1 import keeps its own trackers (its imported ones, plus any earlier
@@ -80,6 +84,9 @@ func (j *journal) handOff(parent record, now time.Time) {
 		var trackers []Tracker
 		if child.Intent != nil {
 			childTopics = child.Intent.Topics
+			if parent.Kind == LegacyDelivery && !child.Lost() {
+				trackers = slices.Clone(child.Trackers)
+			}
 		} else {
 			childTopics = child.Legacy.Topics
 			trackers = slices.Clone(child.Trackers)

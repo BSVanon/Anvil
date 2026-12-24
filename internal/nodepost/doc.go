@@ -7,7 +7,10 @@
 // finish, then is delivered only to the trackers that received it. A finished
 // mint leaves a record of who took it (at most PublishedCap records), which
 // RouteWithdrawal uses for later withdrawals of its outputs: the union, over a
-// withdrawal's inputs, of each input's takers. A v3.10.1 import that withdraws
+// withdrawal's inputs, of each input's takers. A withdrawal of a v3.10.1 mint
+// import's outputs, journaled or finished, also goes to the trackers the node
+// publishes to now, because v3.10.1 did not keep the list of trackers that
+// already took it. A v3.10.1 import that withdraws
 // adverts publishes only once a proof shows its txid mined. A withdrawal lost
 // to a competing spend stays journaled, covering its names.
 //

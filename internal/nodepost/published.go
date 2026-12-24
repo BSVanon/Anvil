@@ -27,10 +27,16 @@ type PublishedTracker struct {
 // so a later withdrawal of one of its outputs goes to those trackers (with,
 // for a multi-input withdrawal, the union over its other inputs).
 // It is not an entry: it covers no name and records no transaction.
+// Imported marks the record of a v3.10.1 mint import. v3.10.1 did not keep
+// the list of trackers that already took the mint, so Trackers lists only
+// those that took it after the upgrade, and a withdrawal of its outputs also
+// goes to the trackers the node publishes to now. The checksum covers it; a
+// native record omits it, so its JSON and checksum are unchanged.
 type PublishedMint struct {
 	TxID      string             `json:"txid"`
 	Trackers  []PublishedTracker `json:"trackers"`
 	Outpoints []string           `json:"outpoints"`
+	Imported  bool               `json:"imported,omitempty"`
 	Checksum  string             `json:"checksum,omitempty"`
 }
 
@@ -84,7 +90,7 @@ func (j *journal) recordPublished(entry Entry, winner Candidate) {
 			}
 		}
 	}
-	r := PublishedMint{TxID: winner.TxID, Trackers: []PublishedTracker{}}
+	r := PublishedMint{TxID: winner.TxID, Trackers: []PublishedTracker{}, Imported: entry.Kind == LegacyDelivery}
 	for i, out := range tx.Outputs {
 		ad := admintoken.Decode(out.LockingScript)
 		outpoint := (transaction.Outpoint{Txid: *id, Index: uint32(i)}).String() // #nosec G115 -- output index of a parsed transaction.
@@ -130,15 +136,20 @@ func (j *journal) forgetSpent(coins []string) {
 // Route is the tracker choice for a withdrawal of advert outputs.
 type Route struct {
 	Parent   string    // a journaled mint the withdrawal waits for; trackers come from the hand-off
-	Trackers []Tracker // otherwise, the trackers to reserve
+	Trackers []Tracker // the trackers to reserve; with a Parent, only for a v3.10.1 mint import's
 }
 
 // RouteWithdrawal is the one tracker choice for every withdrawal of named
 // advert outputs, automatic or manual:
 //  1. outputs of a journaled mint: link to it (R2/R3), once it has settled;
+//     a journaled v3.10.1 mint import's link also carries current, which the
+//     hand-off keeps beside the mint's delivered trackers;
 //  2. otherwise, the union over its inputs of the trackers recorded as having
 //     taken each input's mint;
-//  3. an input with no record adds current, the current tracker set.
+//  3. an input with no record, or whose record is a v3.10.1 mint import's,
+//     adds current, the trackers the node publishes to now. v3.10.1 did not
+//     keep the list of trackers that already took a mint, so only current
+//     can reach them.
 //
 // Every holder of any input must see the spend; a tracker that never held an
 // input admits nothing for it. Topics are cut down to the withdrawal's.
@@ -157,26 +168,6 @@ func (p *Poster) RouteWithdrawal(outpoints, topics []string, current []Tracker) 
 }
 
 func (j journal) route(outpoints, topics []string, current []Tracker) (Route, error) {
-	for _, e := range j.Entries {
-		if !e.AdvertMint() {
-			continue
-		}
-		ids := []string{e.Outcome, e.Original.TxID}
-		if e.Replacement != nil {
-			ids = append(ids, e.Replacement.TxID)
-		}
-		mine := func(o string) bool {
-			return slices.ContainsFunc(ids, func(id string) bool { return id != "" && strings.HasPrefix(o, id+".") })
-		}
-		if !slices.ContainsFunc(outpoints, mine) {
-			continue
-		}
-		settled := e.Kind == LegacyDelivery || e.SettledAsOurs()
-		if !settled || slices.ContainsFunc(outpoints, func(o string) bool { return !strings.HasPrefix(o, e.Outcome+".") }) {
-			return Route{}, ErrPending
-		}
-		return Route{Parent: e.Key}, nil
-	}
 	var trackers []Tracker
 	add := func(url string, from []string) {
 		var cut []string
@@ -199,11 +190,41 @@ func (j journal) route(outpoints, topics []string, current []Tracker) (Route, er
 			}
 		}
 	}
+	for _, e := range j.Entries {
+		if !e.AdvertMint() {
+			continue
+		}
+		ids := []string{e.Outcome, e.Original.TxID}
+		if e.Replacement != nil {
+			ids = append(ids, e.Replacement.TxID)
+		}
+		mine := func(o string) bool {
+			return slices.ContainsFunc(ids, func(id string) bool { return id != "" && strings.HasPrefix(o, id+".") })
+		}
+		if !slices.ContainsFunc(outpoints, mine) {
+			continue
+		}
+		settled := e.Kind == LegacyDelivery || e.SettledAsOurs()
+		if !settled || slices.ContainsFunc(outpoints, func(o string) bool { return !strings.HasPrefix(o, e.Outcome+".") }) {
+			return Route{}, ErrPending
+		}
+		if e.Kind == LegacyDelivery {
+			// v3.10.1 did not keep who already took it; the hand-off keeps these.
+			for _, t := range current {
+				add(t.URL, t.Topics)
+			}
+		}
+		return Route{Parent: e.Key, Trackers: trackers}, nil
+	}
 	unrecorded := len(outpoints) == 0
 	for _, o := range outpoints {
 		i := slices.IndexFunc(j.Published, func(r PublishedMint) bool { return slices.Contains(r.Outpoints, o) })
-		if i < 0 {
+		if i < 0 || j.Published[i].Imported {
+			// No record, or a v3.10.1 import's record that lacks the
+			// trackers which took the mint before the upgrade.
 			unrecorded = true
+		}
+		if i < 0 {
 			continue
 		}
 		for _, t := range j.Published[i].Trackers {

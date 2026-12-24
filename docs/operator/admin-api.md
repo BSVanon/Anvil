@@ -598,7 +598,13 @@ its own txid mined, like every withdrawal; until then the node re-posts it on
 new blocks. One that spends an output of an imported mint also waits for that
 mint to finish publishing. It then keeps its own imported trackers and adds the
 trackers that took each imported mint it spends, so a tracker that took a mint
-before the upgrade still receives the withdrawal. If a competing spend settles its inputs instead, it changes no
+before the upgrade still receives the withdrawal. A withdrawal the node makes
+later of an imported mint's outputs, automatic or operator, also goes to the
+trackers the node publishes to now, both while the mint is still in the
+journal (only after the mint has finished) and after it has left. v3.10.1 did
+not keep the list of trackers that already took a mint, so this is the only
+way such a withdrawal reaches a tracker that took the mint before the upgrade.
+A tracker that never held the mint admits nothing for it. If a competing spend settles its inputs instead, it changes no
 store and doctor reports `advert_withdrawal_lost`. An imported entry whose
 names cannot be read is held, never published. While it is not admitted locally it pauses all automatic
 advert mints and withdrawals, because its names are unknown. Doctor reports it
@@ -622,7 +628,8 @@ withdraws only that name's output, and the mint always finishes first. The mint
 is admitted locally and delivered to every tracker on its list exactly as it
 was signed, including the output being withdrawn, whether or not the
 withdrawal could be signed yet. The withdrawal waits for the mint; when the
-mint is done, the withdrawal goes only to the trackers that accepted the mint,
+mint is done, the withdrawal goes only to the trackers that accepted the mint
+(for an imported v3.10.1 mint, also to the current tracker set, see above),
 with a fresh seven-day delivery window. A tracker that dropped the mint after
 seven days, or one configured after the mint, never receives the withdrawal.
 An operator revoke of such an output follows the same order; while the mint
@@ -643,7 +650,9 @@ admits nothing for it. The record shrinks as the
 node's withdrawals settle and is dropped when no output is left. The journal
 keeps at most 128 such records and drops the oldest past that. An advert with
 no record (published before v3.10.2, or past the limit) is withdrawn through
-the current tracker set.
+the current tracker set. A record of an imported v3.10.1 mint lists only the
+trackers that took it after the upgrade, so a withdrawal of its outputs also
+goes to the current tracker set.
 
 The removed name stays advertised from the moment its mint is published until
 the withdrawal has settled and reached each store that took the mint. If one

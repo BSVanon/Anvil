@@ -15,8 +15,9 @@ import (
 
 // An imported mint whose name was removed is published exactly as minted at
 // once, whether or not its withdrawal can be built yet. The withdrawal
-// follows once it can be funded and has settled, and goes only to the
-// tracker that took the import.
+// follows once it can be funded and has settled, and goes to the tracker
+// that took the import and to the trackers the node publishes to now:
+// v3.10.1 did not keep the list of trackers that already took the mint.
 func TestImportedMintWithAppliedRemovalPublishesBeforeItsWithdrawal(t *testing.T) {
 	f := newRetentionFixture(t, true)
 	f.boot(0)
@@ -66,7 +67,8 @@ func TestImportedMintWithAppliedRemovalPublishesBeforeItsWithdrawal(t *testing.T
 	entries := automaticTestEntries(t, actions)
 	if len(entries) != 1 || entries[0].Kind != nodepost.AutomaticWithdrawal ||
 		!slices.Equal(entries[0].Intent.Outpoints, []string{(transaction.Outpoint{Txid: *tx.TxID()}).String()}) ||
-		len(entries[0].Trackers) != 1 || entries[0].Trackers[0].URL != "https://tracker.example" ||
+		len(entries[0].Trackers) != 2 || entries[0].Trackers[0].URL != "https://tracker.example" ||
+		entries[0].Trackers[1].URL != "https://later.example" ||
 		f.deliveries != 1 || f.wallet.revokes != 1 {
 		t.Fatalf("after proof: %+v, %d sends, %d withdrawals", entries, f.deliveries, f.wallet.revokes)
 	}
@@ -74,7 +76,7 @@ func TestImportedMintWithAppliedRemovalPublishesBeforeItsWithdrawal(t *testing.T
 	if err := actions.retryDelivery(t.Context(), f.eng, nil, logger); err != nil {
 		t.Fatal(err)
 	}
-	if f.deliveries != 2 || f.wallet.revokes != 1 || len(automaticTestEntries(t, actions)) != 0 {
+	if f.deliveries != 3 || f.wallet.revokes != 1 || len(automaticTestEntries(t, actions)) != 0 {
 		t.Fatalf("withdrawal delivery: %d sends, %d withdrawals", f.deliveries, f.wallet.revokes)
 	}
 	f.assertAdvert(overlay.ProtocolSHIP, name, false)
