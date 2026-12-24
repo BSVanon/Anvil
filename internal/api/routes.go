@@ -117,6 +117,7 @@ func (s *Server) routes() {
 		s.registerMessageboxBRC31()
 	} else {
 		s.registerMessageboxLegacy()
+		s.registerStorageReadsLegacy()
 		s.registerAdminLegacy()
 	}
 	// Capability queue sends: public, the secret in a header (queue_send.go).

@@ -14,7 +14,7 @@ import (
 	sdkwallet "github.com/bsv-blockchain/go-sdk/wallet"
 )
 
-func (w *storageActionWallet) CreateAction(_ context.Context, args sdkwallet.CreateActionArgs, _ string) (*sdkwallet.CreateActionResult, error) {
+func (w *storageActionWallet) CreateAction(ctx context.Context, args sdkwallet.CreateActionArgs, _ string) (*sdkwallet.CreateActionResult, error) {
 	w.createCalls.Add(1)
 	if w.failCreate.Load() {
 		return nil, errors.New("wallet action refused")
@@ -48,6 +48,11 @@ func (w *storageActionWallet) CreateAction(_ context.Context, args sdkwallet.Cre
 		if len(args.Outputs) != 1 {
 			return nil, errors.New("test wallet expects an output for a mint")
 		}
+		if gate := w.mintGate.Load(); gate != nil {
+			if err := (*gate)(ctx); err != nil {
+				return nil, err
+			}
+		}
 		locking := script.NewFromBytes(args.Outputs[0].LockingScript)
 		output := &transaction.TransactionOutput{LockingScript: locking, Satoshis: args.Outputs[0].Satoshis}
 		tx := overlaytest.SpendingTx(w.t, output)
@@ -61,6 +66,9 @@ func (w *storageActionWallet) CreateAction(_ context.Context, args sdkwallet.Cre
 		w.networkCalls.Add(1)
 		if w.dropCreateResult.Swap(false) {
 			return nil, nil
+		}
+		if w.failAfterCreate.Swap(false) {
+			return nil, errors.New("wallet failed to build the action result")
 		}
 		if w.malformedCreateResult.Load() {
 			return &sdkwallet.CreateActionResult{Tx: []byte{0x01}}, nil

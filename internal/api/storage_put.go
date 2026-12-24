@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"crypto/subtle"
 	"encoding/hex"
 	"errors"
@@ -64,14 +65,23 @@ func (s *Server) handleStoragePut(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	readDeadline := reservation.Expires.Add(time.Duration(state.store.Options().UploadWindowMinutes) * time.Minute)
-	_ = http.NewResponseController(w).SetReadDeadline(readDeadline)
-	obj, err := state.store.Put(objectID, io.LimitReader(r.Body, size+1), storage.PutMeta{MimeType: r.Header.Get("Content-Type")})
+	rc := http.NewResponseController(w)
+	_ = rc.SetReadDeadline(readDeadline)
+	extendStoragePutWrite(r, rc, readDeadline)
+	body := &storagePutBody{r: io.LimitReader(r.Body, size+1), atEnd: func() { clearStoragePutWrite(rc) }}
+	obj, err := state.store.Put(objectID, body, storage.PutMeta{MimeType: r.Header.Get("Content-Type")})
 	if err != nil {
+		armStoragePutAnswer(rc)
 		s.writeStoragePutError(w, err)
 		return
 	}
 	s.paidResults.consumeUpload(objectID)
-	keep, err := state.store.AdvertiseObject(r.Context(), state.advertiser, obj.ID)
+	// The upload is committed and its authorization used: the advert is the
+	// node's work from here, not the request's (storagePutFinalizeTimeout).
+	finalize, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), storagePutFinalizeTimeout)
+	keep, err := state.store.AdvertiseObject(finalize, state.advertiser, obj.ID)
+	cancel()
+	armStoragePutAnswer(rc)
 	if err != nil {
 		if !keep {
 			_ = state.store.Delete(obj.ID)
@@ -83,6 +93,75 @@ func (s *Server) handleStoragePut(w http.ResponseWriter, r *http.Request) {
 	}
 	state.store.ReportStored(obj)
 	writeJSON(w, http.StatusOK, map[string]string{"status": "success"})
+}
+
+// extendStoragePutWrite keeps the listener's write timeout from ending the
+// request while the body is still coming in. The timeout was armed when the
+// request arrived, so a slow upload can pass it before it finishes. It only
+// ever moves the deadline later: a listener with no write timeout is left
+// without one, and one with a timeout, armed at most that long ago, gets
+// a deadline no earlier than now plus that timeout, and the end of the
+// upload window plus one step if that is later. The answer is armed again
+// just before it is written (armStoragePutAnswer).
+func extendStoragePutWrite(r *http.Request, rc *http.ResponseController, windowEnd time.Time) {
+	srv, _ := r.Context().Value(http.ServerContextKey).(*http.Server)
+	if srv == nil || srv.WriteTimeout <= 0 {
+		return
+	}
+	deadline := time.Now().Add(srv.WriteTimeout)
+	if end := windowEnd.Add(cdnWriteStep); end.After(deadline) {
+		deadline = end
+	}
+	_ = rc.SetWriteDeadline(deadline)
+}
+
+// storagePutFinalizeTimeout bounds the advert that follows a committed upload.
+// Once the file is committed the authorization is used, so a client that
+// resets the connection (or an HTTP/1.1 read deadline that passes) must not
+// cancel the wallet's CreateAction: a cancelled mint used to delete the paid
+// file while its authorization stayed used. The advert therefore runs on a
+// context the node owns, cut only by this limit; a mint that ends on it keeps
+// the file for the advert reconciliation (storage.Store.RetryAdvertisements).
+// Two minutes leaves room for the wallet's own 30-second broadcast limit and
+// the in-process overlay submit, and still ends a stuck context-aware call.
+const storagePutFinalizeTimeout = 2 * time.Minute
+
+// storagePutBody clears the write deadline the moment the body has been read
+// to its end: EOF from the body, or the size+1 limit that catches an
+// over-long one. Everything after that point, the temporary file's sync, the
+// commit, the paid-result rewrite and the advert, then runs with no write
+// deadline (clearStoragePutWrite). The read deadline still bounds the body.
+type storagePutBody struct {
+	r       io.Reader
+	atEnd   func()
+	cleared bool
+}
+
+func (b *storagePutBody) Read(p []byte) (int, error) {
+	n, err := b.r.Read(p)
+	if err == io.EOF && !b.cleared {
+		b.cleared = true
+		b.atEnd()
+	}
+	return n, err
+}
+
+// clearStoragePutWrite removes the write deadline once the body is in. On
+// HTTP/2 the stream's own timer resets the stream and cancels the request
+// context when the deadline passes, even with nothing to write, and that would
+// abort a slow commit or the advert and lose the paid answer. A cleared
+// deadline cannot end the request earlier than the listener's own would. The
+// answer is armed again just before it is written (armStoragePutAnswer).
+func clearStoragePutWrite(rc *http.ResponseController) {
+	_ = rc.SetWriteDeadline(time.Time{})
+}
+
+// armStoragePutAnswer gives the answer a fresh write step from now, however
+// long the body, the store and the advert took. It is called just before an
+// answer is written; from the end of the body to then the deadline is cleared
+// instead (clearStoragePutWrite), as a set one could end the request early.
+func armStoragePutAnswer(rc *http.ResponseController) {
+	_ = rc.SetWriteDeadline(time.Now().Add(cdnWriteStep))
 }
 
 func (s *Server) verifyStorageHMAC(r *http.Request, signed, encoded string) bool {

@@ -14,11 +14,18 @@ const storageHandlerPricedNote = "handler-priced: the listed price is the least 
 
 // storagePriced reports whether the node charges for storage and can take the
 // payment. With no payment gate a priced route answers 503, so it is not
-// listed (and never at price 0).
+// listed (and never at price 0). Both routes sit behind the wallet-backed
+// BRC-31 mount, the condition the storage service listing uses: a node with
+// no wallet answers them 503 even when app payments keep its gate, so it
+// lists neither. The gate must also take the node's own payment: with
+// earnings off or no payment-script store (payment_earnings_guard.go) the
+// node's payee is stripped, a gate kept for app payments has none, and a
+// priced storage request answers 503 ERR_STORAGE_PAYMENT_UNAVAILABLE.
 func storagePriced(s *Server) bool {
 	state := s.storageInstalled()
-	return state.active() && !state.drainingState() && state.opts.PricePerGBMonthSats > 0 &&
-		s.paymentGate != nil && s.storageAcl.p.Load().admitsCustomers(config.AllowOpen)
+	return s.messageboxBRC31 && state.active() && !state.drainingState() && state.opts.PricePerGBMonthSats > 0 &&
+		s.paymentGate != nil && s.paymentOff == "" && s.paymentGate.payeeScriptHex != "" &&
+		s.storageAcl.p.Load().admitsCustomers(config.AllowOpen)
 }
 
 func init() {

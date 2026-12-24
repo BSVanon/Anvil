@@ -49,6 +49,7 @@ var unclassifiedAllowed = map[string]string{
 	"pool_owner.go|\"/pools/remove\"":                         "BRC-31 authenticated pool owner route, not payment",
 	"pool_owner.go|\"/pools/delete\"":                         "BRC-31 authenticated pool owner route, not payment",
 	"pool_owner.go|\"/pools/fallback\"":                       "BRC-31 authenticated pool owner route, not payment",
+	"storage_find.go|\"/.well-known/auth\"":                   "refusal on a node with no wallet, which cannot answer the BRC-31 handshake; not payment",
 	"storage_find.go|\"/find\"":                               "BRC-31 authenticated storage read, not payment",
 	"storage_find.go|\"/list\"":                               "BRC-31 authenticated storage read, not payment",
 	"storage_find.go|\"/upload\"":                             "BRC-31 authenticated storage upload, priced per request by its handler (storage_paid.go), as POST /relay/q is",

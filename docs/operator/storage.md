@@ -21,6 +21,11 @@ every route and code see the [API reference](../API_REFERENCE.md#storage-host).
   (`storage.public_url_missing`).
 - A funded node wallet. Every initial advert and every renewal spends a
   1-satoshi output plus its mining fee, from the wallet's `default` pot.
+  Without a node wallet, `POST /upload` and `POST /renew` are not served, and
+  neither are `GET /find` and `GET /list` or the BRC-31 handshake they need:
+  all five answer `503 ERR_BRC31_UNAVAILABLE` (with CORS headers, so a browser
+  page can read the refusal), and the service listing does not name them. Files
+  already stored are still served from `/cdn`.
 - Disk. `storage.max_bytes` is the most the stored files and the open upload
   reservations may hold together. It must not exceed the data directory's
   free disk plus the bytes already stored; the node refuses a larger value at

@@ -41,13 +41,23 @@ func (c *storageTestClock) Advance(d time.Duration) {
 	c.mu.Unlock()
 }
 
+// storageTestAnchor is the fixture clock's starting time. It follows the wall
+// clock, because tests that put a deadline on a real connection build it from
+// the reservation's times: a fixed date turns those into failures once the
+// wall clock passes it. Tests shift it through storageTestAnchorSkew.
+var storageTestAnchorSkew time.Duration
+
+func storageTestAnchor() time.Time {
+	return time.Now().Add(storageTestAnchorSkew).Truncate(time.Second)
+}
+
 const storageTestGiB = int64(1) << 30
 
 // newStorageTestStore opens an enabled store on a temp dir with a fixed
 // clock and 100 GiB free.
 func newStorageTestStore(t *testing.T, mutate func(*storage.Options)) (*storage.Store, *storageTestClock) {
 	t.Helper()
-	clock := &storageTestClock{now: time.Unix(1_800_000_000, 0)}
+	clock := &storageTestClock{now: storageTestAnchor()}
 	opts := storage.Options{
 		Dir: filepath.Join(t.TempDir(), storage.DirName), Enabled: true,
 		MaxBytes: 10 << 20, MinFreeBytes: 5 * storageTestGiB, MaxObjectBytes: 1 << 20,

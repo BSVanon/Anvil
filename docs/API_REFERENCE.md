@@ -1699,6 +1699,62 @@ service listing's `storage` entry (`price_per_gb_month_sats`).
   same way, for the file's size × the added minutes. The answer carries the
   previous and the new expiry.
 - `GET /find`, `GET /list` and `GET /cdn/{objectID}` are free.
+- On a node with no wallet, the BRC-31 handshake (`POST /.well-known/auth`)
+  and the routes behind it (`POST /upload`, `POST /renew`, `GET /find`,
+  `GET /list`) cannot authenticate callers. They still answer the CORS
+  preflight and every request carries CORS headers. The handshake answers
+  `503 ERR_BRC31_UNAVAILABLE` with storage on and with storage off. The four
+  storage requests answer `503 ERR_BRC31_UNAVAILABLE` with storage on and
+  `404 ERR_STORAGE_DISABLED` with storage off. They share the rate limit of
+  the same routes on a node with a wallet. The service listing's `storage`
+  entry names `upload` and `renew` only when the node mounts them (it has a
+  wallet) and storage is not draining, and `quote` only when storage is not
+  draining. It names `find` and `list` whenever the node has a wallet, so a
+  wallet node that is draining still lists `download`, `find` and `list`. A
+  listed route is mounted, not necessarily ready: a node with no public URL,
+  for example, answers `POST /upload` with `503 ERR_INTERNAL_UPLOAD`.
+  `/.well-known/x402` lists `POST /upload` and `POST /renew` only under the
+  same mount condition, only when storage is priced and not draining, and
+  only when the node can take its own payment for them (a node payee, with
+  earnings on and its payment-script store present). (Before, these
+  paths were a bare 404 with no CORS headers, which a browser reports as a
+  blocked request.)
+- A `PUT /put` upload, and a `GET /cdn/{objectID}` download, may run longer than
+  the listener's write timeout (10 minutes on the gateway's TLS listener; the
+  plain API listener has none). A download extends its own write deadline by 30
+  seconds before each write, as before. Two different times bound an upload.
+  The retention cutoff is when the reservation stops accepting the file: its
+  expiry plus one upload window, or the signed URL's `expiry` if that is
+  sooner. Both expiry checks run when the body is in and again at the commit,
+  and a file that fails either is refused with `410 ERR_UPLOAD_EXPIRED`,
+  however long the socket stays open. The socket read deadline, the
+  reservation's expiry plus one upload window, only bounds how long the body
+  may take to arrive; it does not mean an upload is accepted up to that time.
+  While the body arrives the write deadline is only ever moved later than the
+  listener's own: on the gateway it is the later of 10 minutes from now and
+  that read deadline plus 30 seconds; on a listener with no write timeout none
+  is set. From the moment the handler observes the end of the body (the read
+  that returns end-of-file) until the advert returns, the write deadline is
+  cleared: the file's sync, the commit, the paid-result record and the advert
+  run with no stream timer, so on HTTP/2 the stream's own timer cannot reset
+  the stream. Then the write deadline is set again to 30 seconds from that
+  moment; that step covers any cleanup before the answer (a refused file's
+  removal, logging) and the answer's delivery. The advert after a committed
+  upload runs on a context the node owns, which ends after 2 minutes, so a
+  client that disconnects does not cancel it. A stored file is kept when its
+  advert is cut by that context, or when the wallet's answer is uncertain:
+  after a wallet error the node first looks for the advert output in its
+  wallet and adopts one it finds, and keeps the file if that lookup fails.
+  The file is removed only when the advert cannot be made while the call is
+  live: the node cannot mint at all (no public URL), the wallet refuses the
+  advert key, or its CreateAction fails and the lookup then finds no output.
+  A kept file is left to the node's advert reconciliation, a retry that can
+  itself fail: a node whose wallet keeps refusing the advert keeps the file
+  stored, unadvertised, until it expires. Within that interval a slow commit
+  or a slow advert still gets its answer (the `200`, or its coded error) over
+  HTTP/2 and over HTTP/1.1. A slow upload over HTTP/2 holds its stream for as
+  long as the body may take, as over HTTP/1.1, and each such upload needs its
+  own reservation. There is no minimum body rate on `PUT /put`.
 
 If the reply to a paid `POST /upload` or `POST /renew` is lost, resend the
 same transaction and payment identifiers with the same method, path, exact
@@ -3239,6 +3295,7 @@ clients may receive the following stable codes:
   `ERR_MISSING_TOPICS`, `ERR_UNKNOWN_TOPIC`, `ERR_SUBMIT_FAILED`,
   `ERR_ARC_INGEST_FAILED`.
 - Authentication and certificates: `ERR_AUTH_FAILED`, `ERR_BRC31_REQUIRED`,
+  `ERR_BRC31_UNAVAILABLE` (503, a node with no wallet),
   `ERR_CERTIFICATE_REQUIRED`, `ERR_RESPONSE_SIGNING_FAILED`,
   `CERTIFICATE_TIMEOUT` (408), `ERR_AUTH_CAPACITY` (503).
 - Gateway registration: `ERR_INVALID_DOMAIN`, `ERR_DOMAIN_LIMIT`,

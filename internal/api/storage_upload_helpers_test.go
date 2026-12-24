@@ -30,6 +30,7 @@ type storageActionWallet struct {
 	failCreate             atomic.Bool
 	failCreateOnce         atomic.Bool
 	dropCreateResult       atomic.Bool
+	failAfterCreate        atomic.Bool // the mint saves its output, then fails building its result
 	malformedCreateResult  atomic.Bool
 	dropSignResult         atomic.Bool
 	failListAfterSign      atomic.Bool
@@ -47,7 +48,13 @@ type storageActionWallet struct {
 	lastRevocationLabels   []string
 	internalizedSats       []uint64 // every BRC-105 payment the node wallet accepted
 	afterInternalize       func()   // test hook, set under mu: runs after a payment is recorded, before the paid callback
+	mintGate               atomic.Pointer[storageMintGate]
 }
+
+// storageMintGate is a test hook run with the caller's context before the
+// wallet makes an advert's first transaction; an error it returns is the
+// wallet's answer.
+type storageMintGate func(context.Context) error
 
 type storagePendingAction struct {
 	tx        *transaction.Transaction

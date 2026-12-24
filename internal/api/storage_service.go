@@ -90,7 +90,12 @@ func init() {
 		On:       func(e *FeatureEnv) bool { return e.Srv.storageStore() != nil && !e.Srv.storageDraining() },
 		Draining: func(e *FeatureEnv) bool { return e.Srv.storageDraining() },
 		Detail: func(e *FeatureEnv) map[string]any {
-			detail := map[string]any{"quote": "POST /quote", "upload": "POST /upload", "download": "GET /cdn/{objectID}", "renew": "POST /renew"}
+			detail := map[string]any{"quote": "POST /quote", "download": "GET /cdn/{objectID}"}
+			if e.Srv.messageboxBRC31 {
+				// Upload and renew need the BRC-31 handshake; a node that cannot
+				// answer it does not list them.
+				detail["upload"], detail["renew"] = "POST /upload", "POST /renew"
+			}
 			if e.Srv.storageDraining() {
 				detail = map[string]any{"download": "GET /cdn/{objectID}"}
 			}

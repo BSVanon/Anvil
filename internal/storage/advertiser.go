@@ -51,7 +51,7 @@ func (a *Advertiser) Mint(ctx context.Context, obj Object) (Advertisement, bool,
 	}
 	lock, err := a.lock(ctx, obj, obj.Expiry)
 	if err != nil {
-		return Advertisement{}, false, err
+		return Advertisement{}, mintOutcomeUncertain(ctx, err), err
 	}
 	noRandom := false
 	result, err := a.wallet.CreateAction(ctx, wallet.CreateActionArgs{
@@ -65,7 +65,7 @@ func (a *Advertiser) Mint(ctx context.Context, obj Object) (Advertisement, bool,
 		Options: &wallet.CreateActionOptions{RandomizeOutputs: &noRandom},
 	}, "")
 	if err != nil {
-		return Advertisement{}, false, fmt.Errorf("create UHRP advertisement: %w", err)
+		return Advertisement{}, mintOutcomeUncertain(ctx, err), fmt.Errorf("create UHRP advertisement: %w%w", err, errMintCreateAction)
 	}
 	if result == nil || len(result.Tx) == 0 {
 		return Advertisement{}, true, errors.New("create UHRP advertisement returned no transaction")
@@ -79,6 +79,16 @@ func (a *Advertiser) Mint(ctx context.Context, obj Object) (Advertisement, bool,
 		return Advertisement{}, true, errors.New("created UHRP advertisement output is missing")
 	}
 	return Advertisement{Outpoint: transaction.Outpoint{Txid: *txid, Index: uint32(index)}.String(), BEEF: beef}, true, nil // #nosec G115 -- index is checked non-negative and bounded by the transaction outputs.
+}
+
+// mintOutcomeUncertain reports whether a failed mint must keep the committed
+// object (keep=true). A call cut by its context, cancelled or past its
+// deadline, may have reached the wallet, and its outcome is not known: the
+// object stays for the advert reconciliation, which finds any output the
+// wallet made. Only a definitive refusal, the wallet answering no while the
+// call was still live, lets the caller delete the object.
+func mintOutcomeUncertain(ctx context.Context, err error) bool {
+	return ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
 }
 
 // MintRenewal finalizes a transaction spending the current advert without

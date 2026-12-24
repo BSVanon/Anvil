@@ -60,11 +60,19 @@ func (s *Store) AdvertiseObject(ctx context.Context, advertiser *Advertiser, id 
 	}
 	if pending.Outpoint == "" {
 		pending, keep, err = advertiser.Mint(ctx, obj)
+		adopted := false
+		if err != nil && !keep && errors.Is(err, errMintCreateAction) {
+			// Recovery records an output it finds as the pending advert.
+			pending, keep, err = s.recoverFailedMint(ctx, advertiser, obj, err)
+			adopted = err == nil
+		}
 		if err != nil {
 			return keep, err
 		}
-		if err = s.recordPendingAdvert(id, pending, obj.Expiry, false, false); err != nil {
-			return true, fmt.Errorf("record pending UHRP advertisement: %w", err)
+		if !adopted {
+			if err = s.recordPendingAdvert(id, pending, obj.Expiry, false, false); err != nil {
+				return true, fmt.Errorf("record pending UHRP advertisement: %w", err)
+			}
 		}
 	} else {
 		keep = true
@@ -76,6 +84,34 @@ func (s *Store) AdvertiseObject(ctx context.Context, advertiser *Advertiser, id 
 		return true, fmt.Errorf("record admitted UHRP advertisement: %w", err)
 	}
 	return true, nil
+}
+
+// errMintCreateAction marks a failure of the wallet's CreateAction itself
+// (errors.Is). The wallet may have made and saved the output before it failed
+// (for example while building its result), so the error alone is not a
+// refusal. Its text is empty, so a marked error reads as before.
+var errMintCreateAction error = mintCreateMarker{}
+
+type mintCreateMarker struct{}
+
+func (mintCreateMarker) Error() string { return "" }
+
+// recoverFailedMint looks, after a CreateAction error, for the object's
+// tagged advert output with the same wallet recovery AdvertiseObject runs
+// before a mint (recoverWalletAdvert). A found output is adopted and recorded
+// as the pending advert, which the caller then submits (keep=true, nil
+// error). A lookup that fails, or is cut by its context, keeps the object for
+// the advert reconciliation (keep=true). Only a lookup that succeeds and
+// finds no output leaves mintErr a refusal (keep=false).
+func (s *Store) recoverFailedMint(ctx context.Context, advertiser *Advertiser, obj Object, mintErr error) (Advertisement, bool, error) {
+	recovered, _, found, err := s.recoverWalletAdvert(ctx, advertiser, obj, Advertisement{}, false)
+	if err != nil {
+		return Advertisement{}, true, errors.Join(mintErr, err)
+	}
+	if !found {
+		return Advertisement{}, false, mintErr
+	}
+	return recovered, true, nil
 }
 
 // RenewObject finalizes a transaction spending the current advert. The new

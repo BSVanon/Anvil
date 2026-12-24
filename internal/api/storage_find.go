@@ -31,6 +31,34 @@ func (s *Server) mountStorageReadRoutes(wrapped http.Handler) {
 	s.mux.Handle("/renew", wrapped)
 }
 
+// registerStorageReadsLegacy mounts the storage routes that need the BRC-31
+// handshake on a node that cannot answer it: the handshake itself, GET /find,
+// GET /list, POST /upload and POST /renew. Without it these paths fall through
+// to the mux's bare 404, which carries no CORS headers, so a browser page
+// reads a blocked request instead of an answer. They answer the preflight and
+// then a fixed refusal: for the storage routes 404 ERR_STORAGE_DISABLED with
+// storage off, as on a node with the handshake, or 503 ERR_BRC31_UNAVAILABLE
+// with storage on; for the handshake, which other BRC-31 clients use too, 503
+// ERR_BRC31_UNAVAILABLE in both states. They share the rate limiter the
+// handshake-capable mount uses.
+func (s *Server) registerStorageReadsLegacy() {
+	refuse := brc31CORS(messageboxRateLimit(s.messageboxLimiter, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.storageStore() == nil {
+			writeStorageDisabled(w)
+			return
+		}
+		writeCodedError(w, http.StatusServiceUnavailable, "ERR_BRC31_UNAVAILABLE", "Storage requests need mutual authentication, which this node does not offer.")
+	})))
+	handshake := brc31CORS(messageboxRateLimit(s.messageboxLimiter, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		writeCodedError(w, http.StatusServiceUnavailable, "ERR_BRC31_UNAVAILABLE", "Mutual authentication is not offered by this node.")
+	})))
+	s.mux.Handle("/.well-known/auth", handshake)
+	s.mux.Handle("/find", refuse)
+	s.mux.Handle("/list", refuse)
+	s.mux.Handle("/upload", refuse)
+	s.mux.Handle("/renew", refuse)
+}
+
 // storageCaller returns the store and whose files the caller may read: their
 // own identity. It writes the refusal.
 func (s *Server) storageCaller(w http.ResponseWriter, r *http.Request) (*storage.Store, string, bool) {
