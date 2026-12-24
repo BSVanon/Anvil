@@ -379,7 +379,9 @@ claim is dropped and not forwarded, and it never removes or replaces this
 node's own entries. The node's own entries are kept while its configuration
 names them: the 6 h expiry sweep skips them, and they are removed at boot only
 when the configuration no longer names their domain, identity or topic (an
-entry on a topic taken out of `overlay.topics` is retired at the next start). A claim about
+entry on a topic taken out of `overlay.topics` is retired at the next start; so
+is a `self-registered` entry you sent through `POST /overlay/register` for this
+node on a topic outside `overlay.topics`, at every start). A claim about
 another identity and origin is kept as before; the signed heartbeat `api_url`
 is what binds a node's `url` to its identity in `GET /mesh/nodes`.
 

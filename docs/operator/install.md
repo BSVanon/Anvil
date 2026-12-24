@@ -261,7 +261,9 @@ Run `sudo anvil config unset -config /etc/anvil/node-<x>.toml <key>` for each.
 `sudo anvil upgrade --version <older release> --force` prints this list for each
 node that holds any of these keys, with the exact commands, before it installs
 anything; it does not stop (a downgrade already needs `--force`). A downgrade
-through `--from-chain` or the automatic updater does not print it. Keys set in
+through `--from-chain` or the automatic updater does not print it. A target
+older than v3.10.1 is judged by the v3.10.1 snapshot of settable keys, so a key
+added in v3.10.1 or earlier is not named in the warning. Keys set in
 the base TOML do not drop the overlay, but v3.10.1 reads them loosely: it ignores
 an unknown key silently in most sections, warns about an unknown `[content]` key,
 and refuses to start on an unknown `[channels]` or `[net]` key. A v3.10.2-only

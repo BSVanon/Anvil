@@ -141,10 +141,10 @@ func rootDoctorResults(deps rootDoctorDeps, box rootDoctorBox, node rootDoctorNo
 	running := ""
 	if node.APIURL != "" {
 		// Root asks the node's own daemon, which runs as the owner of the
-		// node's data directory: trust that user for this node only (never an
-		// arbitrary uid), as the operator CLIs do for the node they load.
-		rememberOperatorDataDir(node.DataDir)
-		running = deps.runningVersion(node.APIURL)
+		// node's data directory: trust that user for this node's probe only
+		// (never an arbitrary uid), as the operator CLIs do for the node they
+		// load, and leave the directory the CLI remembered as it was.
+		withOperatorDataDir(node.DataDir, func() { running = deps.runningVersion(node.APIURL) })
 	}
 	binary := doctor.Result{ID: "binary.version_match", Status: binaryVersionStatus(box.onDisk, running), Fields: unit}
 	results = append(results, binary, box.orphans,

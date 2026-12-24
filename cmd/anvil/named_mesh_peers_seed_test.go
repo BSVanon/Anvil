@@ -16,7 +16,10 @@ import (
 
 // The release's bootstrap seed is written by the installer, not chosen by the
 // operator: the identity that answers it is never named, whichever list holds
-// it and however it is spelled. Any other seed in the same lists still names.
+// it and under each spelling of the same origin and path listed below. Any other
+// seed in the same lists still names. A different IP or alias of the default
+// host is out of scope: it is another URL to this comparison, and an operator
+// who writes it chose it.
 func TestReleaseDefaultSeedNeverNamesAPeer(t *testing.T) {
 	const other = "wss://lan.example/mesh"
 	id := identityHex(t)
@@ -24,10 +27,12 @@ func TestReleaseDefaultSeedNeverNamesAPeer(t *testing.T) {
 		"mesh.seeds":  func(c *config.Config, u string) { c.Mesh.Seeds = []string{u} },
 		"peers.seeds": func(c *config.Config, u string) { c.Peers.Seeds = []string{u} },
 	} {
-		for _, spelling := range []string{config.DefaultMeshSeed, strings.ToUpper(config.DefaultMeshSeed), config.DefaultMeshSeed + "/"} {
+		for _, spelling := range defaultSeedSpellings() {
 			cfg := &config.Config{}
 			mutate(cfg, spelling)
-			got := namedFromPeers(cfg, []gossip.PeerInfo{{Identity: id, Endpoint: config.DefaultMeshSeed, Outbound: true}})
+			// The dial used the spelling the operator wrote, so that is the
+			// endpoint the manager reports for it.
+			got := namedFromPeers(cfg, []gossip.PeerInfo{{Identity: id, Endpoint: spelling, Outbound: true}})
 			if _, named := got[id]; named {
 				t.Errorf("%s %q named the default seed's identity", name, spelling)
 			}
@@ -99,5 +104,49 @@ func TestReciprocalSeedPairNamesEachOther(t *testing.T) {
 	// A node that lists no seeds names nobody, whoever is connected.
 	if got := namedMeshIdentities(&config.Config{}, mgrA)(); len(got) != 0 {
 		t.Errorf("a node with no named peers names %v", got)
+	}
+}
+
+// defaultSeedSpellings are respellings of config.DefaultMeshSeed that dial the
+// same URL: case, a trailing slash, the other scheme (ws and wss are one origin
+// here, on purpose: the same host and path, and the exclusion errs toward
+// naming nobody), the default port, padding on it, a trailing dot, a query and
+// a doubled slash.
+func defaultSeedSpellings() []string {
+	host := strings.TrimSuffix(strings.TrimPrefix(config.DefaultMeshSeed, "wss://"), "/mesh")
+	return []string{
+		config.DefaultMeshSeed,
+		strings.ToUpper(config.DefaultMeshSeed),
+		config.DefaultMeshSeed + "/",
+		"ws://" + host + "/mesh",
+		"wss://" + host + ":443/mesh",
+		"wss://" + host + ":0443/mesh",
+		"ws://" + host + ":80/mesh",
+		"wss://" + host + "./mesh",
+		"wss://" + host + "/mesh?x=1",
+		"wss://" + host + "//mesh",
+		"  wss://" + host + "/mesh  ",
+	}
+}
+
+// A seed that differs from the default in host, port or path is another seed:
+// it still names.
+func TestDefaultSeedExclusionFoldsOnlySpellings(t *testing.T) {
+	host := strings.TrimSuffix(strings.TrimPrefix(config.DefaultMeshSeed, "wss://"), "/mesh")
+	id := identityHex(t)
+	for _, other := range []string{
+		"wss://" + host + "/other",
+		"wss://" + host + ":8443/mesh",
+		"ws://" + host + ":443/mesh", // not ws's default port
+		"wss://" + host + ":80/mesh", // not wss's default port
+		"wss://other." + host + "/mesh",
+		"wss://lan.example/mesh",
+	} {
+		cfg := &config.Config{}
+		cfg.Mesh.Seeds = []string{other}
+		got := namedFromPeers(cfg, []gossip.PeerInfo{{Identity: id, Endpoint: other, Outbound: true}})
+		if _, named := got[id]; !named {
+			t.Errorf("%q was excluded as the default seed", other)
+		}
 	}
 }

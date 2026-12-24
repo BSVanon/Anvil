@@ -9,24 +9,41 @@ import (
 
 const maxRefusalBackoff = 10 * time.Minute
 
+// seedRecheckIntervals is how many seed intervals pass between two re-dials of
+// a seed URL while its proven identity is connected only through a socket this
+// node did not dial. A proof outlives the seed URL changing hands only that
+// long. Ten keeps the cost to one handshake per ten intervals (five minutes
+// at the node's 30-second seed interval), which ends as a duplicate, while a
+// seed whose URL now answers with another key stops naming the old one within
+// five minutes. A shorter count would redial every few ticks and restart the
+// churn the in-either-direction rule below prevents.
+const seedRecheckIntervals = 10
+
 // ConnectSeedWithReconnect maintains one configured seed. Once the endpoint's
 // identity is known, a connection for that identity in either direction
 // suppresses redials. This prevents reciprocal seed entries from churning.
+// While the identity is connected only through a socket this node did not
+// dial, the seed is dialed again every seedRecheckIntervals intervals: the dial
+// ends as a duplicate and refreshes the proof, proves another identity and
+// replaces it, or fails and drops it.
 func (m *Manager) ConnectSeedWithReconnect(ctx context.Context, endpoint string, interval time.Duration) {
 	consecutiveFails := 0
 	consecutiveRefusals := 0
 	knownIdentity := ""
 	forceEndpointRedial := false
+	inboundOnlyTicks := 0
 	for {
 		if forceEndpointRedial && m.identitySupportsExactRemoval(knownIdentity) {
 			forceEndpointRedial = false
 		}
-		if !forceEndpointRedial && knownIdentity != "" && m.hasIdentityConnection(knownIdentity) {
+		if !forceEndpointRedial && knownIdentity != "" && m.hasIdentityConnection(knownIdentity) &&
+			!m.seedRecheckDue(knownIdentity, &inboundOnlyTicks) {
 			if !waitSeedInterval(ctx, interval) {
 				return
 			}
 			continue
 		}
+		inboundOnlyTicks = 0
 		forceEndpointRedial = false
 
 		mp, transport, identity, err := m.connectPeer(ctx, endpoint, connectPeerOptions{seed: true, dialTimeout: 10 * time.Second})
@@ -133,6 +150,23 @@ func (m *Manager) ConnectClassPeerWithReconnect(ctx context.Context, identity, e
 			return
 		}
 	}
+}
+
+// seedRecheckDue counts one seed interval while identity is connected only
+// through a socket this node did not dial, and reports whether the seed URL is
+// due for another dial. A socket this node dialed resets the count: its dial is
+// the live proof.
+func (m *Manager) seedRecheckDue(identity string, ticks *int) bool {
+	m.mu.RLock()
+	peer := m.peers[identity]
+	inboundOnly := peer != nil && peer.Direction != "outbound"
+	m.mu.RUnlock()
+	if !inboundOnly {
+		*ticks = 0
+		return false
+	}
+	*ticks++
+	return *ticks >= seedRecheckIntervals
 }
 
 func (m *Manager) identitySupportsExactRemoval(identity string) bool {

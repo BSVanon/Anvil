@@ -83,25 +83,50 @@ func TestRootObservationReadsTheDaemonVersionOfTheNodesOwnUser(t *testing.T) {
 }
 
 // Only the node's own user is trusted, and only for that node: a listener
-// owned by another user is refused, even when another node's directory was
-// the one last trusted.
+// owned by another user is refused, even when another node's directory (owned
+// by that very user) was remembered earlier. The earlier directory is not what
+// the probe trusts, and it is back in place once the observation is done.
 func TestRootObservationRefusesAListenerOfAnotherUser(t *testing.T) {
 	asRootWithNoRememberedNode(t)
 	deps, node := healthyRootDoctorDeps(t)
 	api := nodeStatusServer(t, "3.10.1")
-	deps.runningVersion = doctorRunningVersion
 	node.APIURL = api.URL
-	// The listener is this test's user. The node's directory is owned by root
-	// (uid 0) and the previous node's directory by this user: neither makes
-	// this user the node's own.
-	previousNode := node.DataDir
-	rememberOperatorDataDir(previousNode)
-	node.DataDir = "/"
-	if row := rootRows(t, deps, node)["binary.version_match"]; row.Status != doctor.StatusSkipped {
-		t.Fatalf("binary.version_match = %+v, want skipped: the listener is not the node's user", row)
+	// The listener is this test's user. The earlier node's directory is owned
+	// by this user, so if the probe still trusted it, the listener would pass.
+	// Each probed node's own directory is owned by someone else (root) or by no
+	// one the node names (empty): neither makes this user the node's own.
+	earlier := t.TempDir()
+	if owner, ok := pathOwnerUID(earlier); !ok || int(owner) != os.Getuid() {
+		t.Fatalf("the earlier directory is owned by %d (%v), want this user", owner, ok)
+	}
+	var atProbe string
+	deps.runningVersion = func(apiURL string) string {
+		if dir := operatorNodeDataDir.Load(); dir != nil {
+			atProbe = *dir
+		}
+		return doctorRunningVersion(apiURL)
+	}
+	nodeData := node.DataDir
+	for name, dir := range map[string]string{"a root-owned directory": "/", "no directory": ""} {
+		rememberOperatorDataDir(earlier)
+		atProbe = "unset"
+		node.DataDir = dir
+		if row := rootRows(t, deps, node)["binary.version_match"]; row.Status != doctor.StatusSkipped {
+			t.Fatalf("%s: binary.version_match = %+v, want skipped: the listener is not the node's user", name, row)
+		}
+		if atProbe != dir {
+			t.Errorf("%s: the probe trusted %q, want the node's own directory %q", name, atProbe, dir)
+		}
+		if got := operatorNodeDataDir.Load(); got == nil || *got != earlier {
+			remembered := "nothing"
+			if got != nil {
+				remembered = *got
+			}
+			t.Errorf("%s: the observation left %q remembered, want the earlier node's %q", name, remembered, earlier)
+		}
 	}
 	// The same listener and the node's real directory reads.
-	node.DataDir = previousNode
+	node.DataDir = nodeData
 	if row := rootRows(t, deps, node)["binary.version_match"]; row.Status != doctor.StatusFail {
 		t.Fatalf("binary.version_match = %+v, want fail", row)
 	}

@@ -137,6 +137,11 @@ func TestNormalizeSHIPOrigin(t *testing.T) {
 		"http://node.example:080/":   "http://node.example",
 		"https://node.example:08443": "https://node.example:8443",
 		"https://n\u00f6de.example":  "https://xn--nde-sna.example",
+		// A host the strict IDNA profile refuses (STD3: underscore) still gets
+		// one form for its Unicode and its punycode spelling.
+		"https://n\u00f6de_x.example":     "https://xn--nde_x-jua.example",
+		"https://xn--nde_x-jua.example":   "https://xn--nde_x-jua.example",
+		"https://N\u00d6DE_X.example:443": "https://xn--nde_x-jua.example",
 	} {
 		if got := normalizeSHIPOrigin(in); got != want {
 			t.Errorf("normalizeSHIPOrigin(%q) = %q, want %q", in, got, want)

@@ -4,11 +4,13 @@ package main
 
 import (
 	"flag"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"testing"
@@ -22,6 +24,20 @@ var updateSettableKeys = flag.String("update-settable-keys", "", "write the sett
 
 func snapshotPath(release string) string {
 	return filepath.Join("testdata", "settable_keys_v"+release+".txt")
+}
+
+var snapshotReleasePattern = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`)
+
+// checkSnapshotRelease accepts a release for -update-settable-keys: a plain
+// MAJOR.MINOR.PATCH string (no path parts, no "v"), not below the build version.
+func checkSnapshotRelease(release, build string) error {
+	if !snapshotReleasePattern.MatchString(release) {
+		return fmt.Errorf("-update-settable-keys wants a version such as 3.10.2, got %q", release)
+	}
+	if !versionNewerOrEqual(release, build) {
+		return fmt.Errorf("release %s is below this build (%s): its snapshot is never rewritten", release, build)
+	}
+	return nil
 }
 
 func newestSnapshotRelease(t *testing.T) string {
@@ -43,13 +59,15 @@ func newestSnapshotRelease(t *testing.T) string {
 //
 //	go test ./cmd/anvil -run TestSettableKeySnapshotIsCurrent -update-settable-keys=<release>
 //
-// A release already shipped (at or below the version of this build) is never
-// rewritten: its file is what that release knew.
+// A release below the version of this build is never rewritten (its file is
+// what that release knew); the build's own release may be, so a key added after
+// the version bump can still be recorded. The value is a version string only,
+// checked before it becomes part of a path.
 func TestSettableKeySnapshotIsCurrent(t *testing.T) {
 	live := strings.Join(currentSettableKeys(), "\n") + "\n"
 	if release := *updateSettableKeys; release != "" {
-		if versionNewerOrEqual(anvilversion.Version, release) {
-			t.Fatalf("release %s is already shipped (this build is %s): its snapshot is never rewritten", release, anvilversion.Version)
+		if err := checkSnapshotRelease(release, anvilversion.Version); err != nil {
+			t.Fatal(err)
 		}
 		if err := os.WriteFile(snapshotPath(release), []byte(live), 0o644); err != nil {
 			t.Fatal(err)
@@ -133,52 +151,148 @@ func keysAddedAfter(release string) []string {
 	return added
 }
 
-// calledIn returns the names of every function or method the declaration
-// funcName of file calls.
-func calledIn(t *testing.T, file, funcName string) map[string]bool {
+// The snapshot step takes a plain version at or above the build's, and nothing
+// that could leave testdata.
+func TestCheckSnapshotReleaseAcceptsOnlyAVersionNotBelowTheBuild(t *testing.T) {
+	for release, ok := range map[string]bool{
+		"3.10.2": true, "3.10.1": true, "3.11.0": true, "4.0.0": true,
+		"3.10.0": false, "3.9.9": false,
+		"../x": false, "../../etc/x": false, "3.10.2/../../x": false, "/abs": false,
+		"3.10.2/": false, "v3.10.2": false, "3.10": false, "3.10.2.1": false,
+		"3.10.2\n": false, "": false, "3.10.x": false,
+	} {
+		err := checkSnapshotRelease(release, "3.10.1")
+		if (err == nil) != ok {
+			t.Errorf("checkSnapshotRelease(%q, 3.10.1) = %v, want ok=%v", release, err, ok)
+		}
+	}
+	// After the version bump the build's own release is rewritable and the one
+	// before it is not.
+	if err := checkSnapshotRelease("3.10.2", "3.10.2"); err != nil {
+		t.Errorf("the build's own release was refused: %v", err)
+	}
+	if err := checkSnapshotRelease("3.10.1", "3.10.2"); err == nil {
+		t.Error("a release below the build was accepted")
+	}
+}
+
+// upgradeWarnPinProblem reads upgrade.go through the parser and returns what is
+// wrong with the placement of the downgrade warning, or "": cmdUpgrade calls
+// warnDowngradeOverlay inside `if !versionNewerOrEqual(latest, current)`, that
+// guard comes after the `if !upgradeVersionAllowed(...)` check and before the
+// first assertRoot() call of the function body.
+func upgradeWarnPinProblem(t *testing.T, src string) string {
 	t.Helper()
-	parsed, err := parser.ParseFile(token.NewFileSet(), file, nil, 0)
+	parsed, err := parser.ParseFile(token.NewFileSet(), "upgrade.go", src, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	called := map[string]bool{}
 	for _, decl := range parsed.Decls {
 		fn, ok := decl.(*ast.FuncDecl)
-		if !ok || fn.Name.Name != funcName {
+		if !ok || fn.Name.Name != "cmdUpgrade" || fn.Body == nil {
 			continue
 		}
-		ast.Inspect(fn, func(node ast.Node) bool {
-			if call, ok := node.(*ast.CallExpr); ok {
-				switch fun := call.Fun.(type) {
-				case *ast.Ident:
-					called[fun.Name] = true
-				case *ast.SelectorExpr:
-					called[fun.Sel.Name] = true
+		allowed, guard, assert := -1, -1, -1
+		for i, stmt := range fn.Body.List {
+			switch s := stmt.(type) {
+			case *ast.IfStmt:
+				if not, ok := s.Cond.(*ast.UnaryExpr); ok && not.Op == token.NOT {
+					if call, ok := not.X.(*ast.CallExpr); ok {
+						switch callName(call) {
+						case "upgradeVersionAllowed":
+							allowed = i
+						case "versionNewerOrEqual":
+							if identArgs(call, "latest", "current") && blockCalls(s.Body, "warnDowngradeOverlay") && guard < 0 {
+								guard = i
+							}
+						}
+					}
+				}
+			case *ast.ExprStmt:
+				if call, ok := s.X.(*ast.CallExpr); ok && callName(call) == "assertRoot" && assert < 0 {
+					assert = i
 				}
 			}
-			return true
-		})
-		return called
+		}
+		switch {
+		case guard < 0:
+			return "cmdUpgrade has no `if !versionNewerOrEqual(latest, current)` that calls warnDowngradeOverlay"
+		case allowed < 0 || allowed > guard:
+			return "the warning does not come after the upgradeVersionAllowed check"
+		case assert < 0 || assert < guard:
+			return "the warning does not come before assertRoot()"
+		}
+		return ""
 	}
-	t.Fatalf("%s has no function %s", file, funcName)
-	return nil
+	return "cmdUpgrade not found"
 }
 
-// The manual upgrade warns before it installs: removing the call from
-// cmdUpgrade, or the downgrade condition that guards it, fails here.
-func TestManualUpgradeWarnsOfTheOverlayBeforeADowngrade(t *testing.T) {
-	if !calledIn(t, "upgrade.go", "cmdUpgrade")["warnDowngradeOverlay"] {
-		t.Fatal("cmdUpgrade no longer calls warnDowngradeOverlay")
+func callName(call *ast.CallExpr) string {
+	switch fun := call.Fun.(type) {
+	case *ast.Ident:
+		return fun.Name
+	case *ast.SelectorExpr:
+		return fun.Sel.Name
 	}
+	return ""
+}
+
+func identArgs(call *ast.CallExpr, names ...string) bool {
+	if len(call.Args) != len(names) {
+		return false
+	}
+	for i, arg := range call.Args {
+		if id, ok := arg.(*ast.Ident); !ok || id.Name != names[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func blockCalls(block *ast.BlockStmt, name string) bool {
+	for _, stmt := range block.List {
+		if es, ok := stmt.(*ast.ExprStmt); ok {
+			if call, ok := es.X.(*ast.CallExpr); ok && callName(call) == name {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// The manual upgrade warns before it installs: removing the call, moving it
+// after assertRoot(), or taking it out of the downgrade guard fails here, and a
+// reformatted guard line does not.
+func TestManualUpgradeWarnsOfTheOverlayBeforeADowngrade(t *testing.T) {
 	raw, err := os.ReadFile("upgrade.go")
 	if err != nil {
 		t.Fatal(err)
 	}
-	text := string(raw)
-	call := strings.Index(text, "warnDowngradeOverlay(")
-	guard := strings.LastIndex(text[:call], "if !versionNewerOrEqual(latest, current) {")
-	assert := strings.Index(text, "assertRoot()")
-	if guard < 0 || call-guard > 80 || assert < call {
-		t.Fatal("the warning is not guarded by the downgrade check, or does not come before assertRoot and the install")
+	src := string(raw)
+	if problem := upgradeWarnPinProblem(t, src); problem != "" {
+		t.Fatal(problem)
+	}
+	call := "\t\twarnDowngradeOverlay(os.Stdout, productionAutoUpdateDeps(), latest)\n"
+	guard := "\tif !versionNewerOrEqual(latest, current) {\n"
+	for name, mutated := range map[string]string{
+		"call removed":        strings.Replace(src, call, "", 1),
+		"call after assert":   strings.Replace(strings.Replace(src, call, "", 1), "\tassertRoot()\n", "\tassertRoot()\n\twarnDowngradeOverlay(os.Stdout, productionAutoUpdateDeps(), latest)\n", 1),
+		"call outside guard":  strings.Replace(src, guard+call+"\t}\n", guard+"\t}\n"+call, 1),
+		"guard condition off": strings.Replace(src, guard, "\tif versionNewerOrEqual(latest, current) {\n", 1),
+		"guard before check":  strings.Replace(strings.Replace(src, guard+call+"\t}\n", "", 1), "\tif !upgradeVersionAllowed(", guard+call+"\t}\n\tif !upgradeVersionAllowed(", 1),
+	} {
+		if mutated == src {
+			t.Fatalf("%s: the mutation did not change upgrade.go; update this test with the code", name)
+		}
+		if upgradeWarnPinProblem(t, mutated) == "" {
+			t.Errorf("%s: the pin still passes", name)
+		}
+	}
+	reformatted := strings.Replace(src, guard, "\tif !versionNewerOrEqual(\n\t\tlatest,\n\t\tcurrent,\n\t) {\n", 1)
+	if reformatted == src {
+		t.Fatal("the reformat did not change upgrade.go")
+	}
+	if problem := upgradeWarnPinProblem(t, reformatted); problem != "" {
+		t.Errorf("a reformatted guard fails the pin: %s", problem)
 	}
 }

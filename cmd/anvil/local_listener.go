@@ -44,11 +44,24 @@ func rememberOperatorNode(cfg *config.Config) {
 }
 
 // rememberOperatorDataDir records dir as the data directory whose owner the
-// listener check trusts as the node's own user. A caller that asks several
-// nodes in turn (root's observation) records each node's directory before
-// asking it, so one node's user is never trusted for another.
+// listener check trusts as the node's own user. A caller that asks another
+// node than the one loaded (root's observation) uses withOperatorDataDir, so
+// one node's user is never trusted for another and the loaded node's directory
+// stays.
 func rememberOperatorDataDir(dir string) {
 	operatorNodeDataDir.Store(&dir)
+}
+
+// withOperatorDataDir runs f with dir as the remembered data directory, then
+// puts back what was remembered before. A caller that asks a node other than
+// the one the CLI loaded (root's observation reads each unit's own daemon)
+// trusts that node's user for the one probe only: the directory the CLI stored
+// for its own node is not overwritten for a later read.
+func withOperatorDataDir(dir string, f func()) {
+	previous := operatorNodeDataDir.Load()
+	rememberOperatorDataDir(dir)
+	defer operatorNodeDataDir.Store(previous)
+	f()
 }
 
 // operatorTrustedUIDs is the set of users whose process may answer a

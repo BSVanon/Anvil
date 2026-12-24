@@ -41,12 +41,17 @@ func (d *Directory) refusesSelfDomainLocked(entry *PeerEntry) bool {
 	return false
 }
 
+// NormalizeSHIPOrigin is normalizeSHIPOrigin for callers outside this package
+// that match one origin against another, so there is one comparison form.
+func NormalizeSHIPOrigin(domain string) string { return normalizeSHIPOrigin(domain) }
+
 // normalizeSHIPOrigin lower-cases the scheme and host, drops one trailing dot
 // of the host (the same host to a resolver), converts an international host to
 // its ASCII (punycode) form, reads the port as a number (so ":0443" is 443),
 // drops a default port (https 443, http 80) and trailing slashes, so spellings
-// of one origin compare equal. A value that does not parse is compared
-// lower-cased and trimmed.
+// of one origin compare equal (a host the strict IDNA profile refuses, such as
+// one with an underscore, still gets the plain punycode form). A value that
+// does not parse is compared lower-cased and trimmed.
 func normalizeSHIPOrigin(domain string) string {
 	domain = strings.TrimSpace(domain)
 	u, err := url.Parse(domain)
@@ -56,6 +61,11 @@ func normalizeSHIPOrigin(domain string) string {
 	scheme, host := strings.ToLower(u.Scheme), strings.ToLower(u.Hostname())
 	host = strings.TrimSuffix(host, ".")
 	if ascii, err := idna.Lookup.ToASCII(host); err == nil {
+		host = ascii
+	} else if ascii, err := idna.Punycode.ToASCII(host); err == nil {
+		// The strict profile refuses a host such as one with an underscore; the
+		// plain punycode conversion still gives its Unicode and punycode
+		// spellings one form.
 		host = ascii
 	}
 	if strings.Contains(host, ":") {
