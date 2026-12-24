@@ -93,8 +93,10 @@ The node divides its destinations in two.
   connection that stays is the one the lower identity dialed, and each node
   still names the other from its own dial while that peer is connected. The
   release's default seed (the one the guided installer writes) never names a
-  peer, however its URL is spelled (case, `ws://` or `wss://`, `:443`, a
-  trailing dot, a query, a doubled slash). The remedy is to write that node's
+  peer when written as the installer writes it or in a spelling that folds to
+  it (case, `ws://` or `wss://`, its default port, a trailing dot, a query, a
+  doubled slash). An IP address, another name for that host or another port is
+  a seed you chose, and names its peer. The remedy is to write that node's
   identity key in `mesh.allowed_peers`; a non-empty `mesh.allowed_peers` closes
   the mesh as a side effect. A connection the peer opened to you never names it by endpoint, since
   the endpoint of such a connection is whatever the client sent. Prefer `wss://`
