@@ -254,6 +254,7 @@ var excludedOperationalSettings = map[string]string{
 	"mesh.rate_per_sec":                   "mesh envelope rate policy is outside this brick",
 	"mesh.rate_burst":                     "mesh envelope burst policy is outside this brick",
 	"mesh.max_peers":                      "mesh peer capacity is outside this brick",
+	"mesh.connection_log_max_bytes":       "mesh connection log size cap is outside this brick",
 	"spent.unspent_ttl":                   "existing confirmed-status cache policy is outside this brick",
 	"spent.rate_per_min":                  "existing spent-status rate policy is outside this brick",
 	"api.auth_token":                      "API credential is outside this brick",

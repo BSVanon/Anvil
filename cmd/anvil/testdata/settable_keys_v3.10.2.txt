@@ -196,6 +196,7 @@ mesh.bond_check_url
 mesh.bond_request_timeout
 mesh.classes
 mesh.closed
+mesh.connection_log_max_bytes
 mesh.local_pubkeys
 mesh.max_exchange_peers
 mesh.max_peers

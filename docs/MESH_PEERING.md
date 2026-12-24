@@ -222,7 +222,7 @@ If you run a fast local publisher on the same node, exempt its pubkey from doubl
 local_pubkeys = ["02...your-app-pubkey..."]
 ```
 
-Recent peer connect/disconnect events are written to `<data_dir>/mesh/connections.jsonl` (default `/var/lib/anvil/mesh/connections.jsonl`).
+Recent peer connect/disconnect events are written to `<data_dir>/mesh/connections.jsonl` (default `/var/lib/anvil/mesh/connections.jsonl`). The file is capped by `mesh.connection_log_max_bytes` (default 8 MiB): past the cap it is renamed to `connections.jsonl.1`, replacing any older one, so the log holds at most about twice the cap (a larger file left by an earlier release is cut to its last `cap` bytes on the first write); `0` stops file writes and leaves any existing file in place. See [settings](operator/settings.md) for the failure cases.
 
 ## Node names
 

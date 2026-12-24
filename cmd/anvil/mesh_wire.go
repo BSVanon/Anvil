@@ -20,6 +20,12 @@ import (
 	"github.com/libsv/go-p2p/wire"
 )
 
+// openMeshConnectionLog opens the mesh connection log with the configured
+// file cap (mesh.connection_log_max_bytes; 0 keeps events in memory only).
+func openMeshConnectionLog(cfg *config.Config, path string) (*anvilgossip.ConnectionLog, error) {
+	return anvilgossip.NewConnectionLog(path, 50, anvilgossip.WithMaxFileBytes(cfg.Mesh.ConnectionLogMaxBytes))
+}
+
 func (rt *nodeRuntime) wireMesh() {
 	cfg, logger, headerStore, broadcaster := rt.cfg, rt.logger, rt.headerStore, rt.broadcaster
 	v3Eng, overlayDir, msgStore, nodeWallet := rt.v3Eng, rt.overlayDir, rt.msgStore, rt.nodeWallet
@@ -58,11 +64,15 @@ func (rt *nodeRuntime) wireMesh() {
 		}
 		var connLog *anvilgossip.ConnectionLog
 		connLogPath := filepath.Join(cfg.Node.DataDir, "mesh", "connections.jsonl")
-		if cl, err := anvilgossip.NewConnectionLog(connLogPath, 50); err != nil {
+		if cl, err := openMeshConnectionLog(cfg, connLogPath); err != nil {
 			log.Printf("mesh connection log disabled: %v", err)
 		} else {
 			connLog = cl
-			log.Printf("mesh connection log: %s", connLogPath)
+			if cfg.Mesh.ConnectionLogMaxBytes == 0 {
+				log.Printf("mesh connection log: file off (mesh.connection_log_max_bytes = 0), recent events kept in memory")
+			} else {
+				log.Printf("mesh connection log: %s (cap %d bytes)", connLogPath, cfg.Mesh.ConnectionLogMaxBytes)
+			}
 		}
 		gossipMgr = anvilgossip.NewManager(anvilgossip.ManagerConfig{
 			Wallet:           nodeWallet.Wallet(),

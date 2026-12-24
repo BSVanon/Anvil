@@ -44,9 +44,14 @@ type MeshConfig struct {
 	// mode), and peers with a verified bond are exempt and not counted.
 	// Sized for small operator boxes that need to stay up as the mesh
 	// scales past 50 nodes: see docs/MESH_PEERING.md.
-	MaxPeers           int    `toml:"max_peers"`
-	BondCacheTTL       string `toml:"bond_cache_ttl"`
-	BondRequestTimeout string `toml:"bond_request_timeout"`
+	MaxPeers int `toml:"max_peers"`
+	// ConnectionLogMaxBytes caps <data_dir>/mesh/connections.jsonl. Past the
+	// cap the file is renamed to connections.jsonl.1 (replacing any older
+	// one) and a new file starts, so the log holds at most about twice the
+	// cap. 0 writes no file; negative is a config error. Default 8 MiB.
+	ConnectionLogMaxBytes int64  `toml:"connection_log_max_bytes"`
+	BondCacheTTL          string `toml:"bond_cache_ttl"`
+	BondRequestTimeout    string `toml:"bond_request_timeout"`
 }
 
 // EffectiveMeshClosed is the closure rule for configured or normalized members.
@@ -117,8 +122,11 @@ type DeprecatedMeshConfig struct {
 	MaxPeers         int      `toml:"max_peers"`
 }
 
+// DefaultMeshConnectionLogMaxBytes is the default for mesh.connection_log_max_bytes.
+const DefaultMeshConnectionLogMaxBytes int64 = 8 << 20
+
 func defaultMeshConfig() MeshConfig {
-	return MeshConfig{PrivateCensus: true, PeerExchange: true, MaxExchangePeers: 8, MaxPeers: 64, BondCacheTTL: "1h", BondRequestTimeout: "10s"}
+	return MeshConfig{PrivateCensus: true, PeerExchange: true, MaxExchangePeers: 8, MaxPeers: 64, ConnectionLogMaxBytes: DefaultMeshConnectionLogMaxBytes, BondCacheTTL: "1h", BondRequestTimeout: "10s"}
 }
 
 func finalizeMeshConfig(mesh *MeshConfig, deprecated DeprecatedMeshConfig) error {
@@ -128,6 +136,9 @@ func finalizeMeshConfig(mesh *MeshConfig, deprecated DeprecatedMeshConfig) error
 	}
 	if mesh.MaxPeers <= 0 {
 		return fmt.Errorf("mesh.max_peers must be a positive number, got %d", mesh.MaxPeers)
+	}
+	if mesh.ConnectionLogMaxBytes < 0 {
+		return fmt.Errorf("mesh.connection_log_max_bytes must be zero or a positive number, got %d", mesh.ConnectionLogMaxBytes)
 	}
 	if mesh.AdvertiseURL != "" {
 		if err := validateMeshAdvertiseURL(mesh.AdvertiseURL); err != nil {

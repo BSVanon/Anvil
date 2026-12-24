@@ -48,3 +48,29 @@ func TestMeshPeerExchangeValidationNamesKey(t *testing.T) {
 		}
 	}
 }
+
+func TestMeshConnectionLogMaxBytes(t *testing.T) {
+	cfg, err := Parse([]byte(""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Mesh.ConnectionLogMaxBytes != 8388608 {
+		t.Fatalf("default = %d, want 8388608", cfg.Mesh.ConnectionLogMaxBytes)
+	}
+	for _, tc := range []struct {
+		value string
+		want  int64
+	}{{"0", 0}, {"4096", 4096}} {
+		cfg, err := Parse([]byte("[mesh]\nconnection_log_max_bytes = " + tc.value + "\n"))
+		if err != nil {
+			t.Fatalf("%s: %v", tc.value, err)
+		}
+		if cfg.Mesh.ConnectionLogMaxBytes != tc.want {
+			t.Fatalf("%s: got %d", tc.value, cfg.Mesh.ConnectionLogMaxBytes)
+		}
+	}
+	_, err = Parse([]byte("[mesh]\nconnection_log_max_bytes = -1\n"))
+	if err == nil || !strings.Contains(err.Error(), "mesh.connection_log_max_bytes must be zero or a positive number") {
+		t.Fatalf("negative value must be refused with the mesh key error, got %v", err)
+	}
+}

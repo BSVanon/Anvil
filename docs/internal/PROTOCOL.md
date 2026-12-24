@@ -132,7 +132,7 @@ next section is Anvil's extension to BRC.
 ```
 
 **Connection events logged as JSONL:**
-`<data_dir>/mesh/connections.jsonl`
+`<data_dir>/mesh/connections.jsonl` (capped by `mesh.connection_log_max_bytes`, default 8 MiB; one rotated file `connections.jsonl.1`)
 Events: `connected`, `identified`, `rejected`, `disconnected`
 
 **Source:** `internal/gossip/manager.go:183-465`, `internal/gossip/manager_seed.go:15-138`

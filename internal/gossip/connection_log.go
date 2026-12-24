@@ -3,6 +3,7 @@ package gossip
 import (
 	"encoding/json"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"sync"
@@ -25,29 +26,90 @@ type ConnectionEvent struct {
 	connectionID uint64
 }
 
+// DefaultConnectionLogMaxBytes is the size at which the connection log file
+// is rotated when NewConnectionLog gets no WithMaxFileBytes option.
+const DefaultConnectionLogMaxBytes int64 = 8 << 20
+
+// ConnectionLogOption configures NewConnectionLog.
+type ConnectionLogOption func(*ConnectionLog)
+
+// WithMaxFileBytes caps the live log file. When the next line would pass the
+// cap, the file is renamed to <path>.1 (replacing any older one) and a new
+// file starts, so the log holds at most about twice the cap. Zero writes no
+// file at all; only the in-memory tail stays. A negative value reads as zero.
+func WithMaxFileBytes(n int64) ConnectionLogOption {
+	return func(l *ConnectionLog) {
+		if n < 0 {
+			n = 0
+		}
+		l.maxFileBytes = n
+	}
+}
+
 // ConnectionLog appends peer lifecycle events to a durable JSONL file and
 // keeps a small in-memory tail for status endpoints.
 type ConnectionLog struct {
-	path      string
-	maxRecent int
+	path         string
+	maxRecent    int
+	maxFileBytes int64
 
-	mu     sync.Mutex
-	recent []ConnectionEvent
+	mu           sync.Mutex
+	recent       []ConnectionEvent
+	fileSize     int64 // bytes in the live file, kept under mu
+	rotateWarned bool  // a rotation failure has been logged
+	lineWarned   bool  // an event over the cap has been logged
+	rotations    int   // completed rotations, for tests
 }
 
-func NewConnectionLog(path string, maxRecent int) (*ConnectionLog, error) {
+func NewConnectionLog(path string, maxRecent int, opts ...ConnectionLogOption) (*ConnectionLog, error) {
 	if maxRecent <= 0 {
 		maxRecent = 50
+	}
+	l := &ConnectionLog{path: path, maxRecent: maxRecent, maxFileBytes: DefaultConnectionLogMaxBytes}
+	for _, opt := range opts {
+		opt(l)
+	}
+	if l.maxFileBytes == 0 {
+		return l, nil
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
 		return nil, err
 	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0644)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
 	if err != nil {
 		return nil, err
 	}
+	if info, statErr := f.Stat(); statErr == nil {
+		l.fileSize = info.Size()
+	}
 	_ = f.Close()
-	return &ConnectionLog{path: path, maxRecent: maxRecent}, nil
+	return l, nil
+}
+
+// appendFile writes one line to the live file, rotating first when the line
+// would pass the cap. It runs under l.mu and never fails the caller: any
+// error leaves the in-memory tail as the only record of the event.
+func (l *ConnectionLog) appendFile(line []byte) {
+	if l.maxFileBytes <= 0 {
+		return
+	}
+	if int64(len(line)) > l.maxFileBytes {
+		if !l.lineWarned {
+			l.lineWarned = true
+			log.Printf("mesh connection log: an event of %d bytes is over mesh.connection_log_max_bytes (%d), so it is not written to the file", len(line), l.maxFileBytes)
+		}
+		return
+	}
+	if l.fileSize > 0 && l.fileSize+int64(len(line)) > l.maxFileBytes && !l.rotate() {
+		return
+	}
+	f, err := os.OpenFile(l.path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+	if err != nil {
+		return
+	}
+	n, _ := f.Write(line)
+	l.fileSize += int64(n)
+	_ = f.Close()
 }
 
 func (l *ConnectionLog) Record(event ConnectionEvent) {
@@ -73,12 +135,8 @@ func (l *ConnectionLog) Record(event ConnectionEvent) {
 		event.Timestamp = time.Now().UTC().Format(time.RFC3339)
 	}
 
-	line, err := json.Marshal(event)
-	if err == nil {
-		if f, openErr := os.OpenFile(l.path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0644); openErr == nil {
-			_, _ = f.Write(append(line, '\n'))
-			_ = f.Close()
-		}
+	if line, err := json.Marshal(event); err == nil {
+		l.appendFile(append(line, '\n'))
 	}
 
 	l.recent = append(l.recent, event)

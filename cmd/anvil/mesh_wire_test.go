@@ -1,9 +1,12 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/BSVanon/Anvil/internal/config"
+	anvilgossip "github.com/BSVanon/Anvil/internal/gossip"
 )
 
 func TestConfiguredPeerClassesCopiesSendPolicy(t *testing.T) {
@@ -33,5 +36,41 @@ func TestMeshRuntimeWantedForGatewayWithoutPlaintextListener(t *testing.T) {
 	cfg.Gateway.Enabled = true
 	if !meshRuntimeWanted(cfg) {
 		t.Fatal("gateway TLS mesh route must keep the mesh manager running when node.listen is empty")
+	}
+}
+
+// The configured cap reaches the connection log: 0 writes no file, and a
+// positive cap bounds it.
+func TestOpenMeshConnectionLogUsesConfiguredCap(t *testing.T) {
+	off := filepath.Join(t.TempDir(), "mesh", "connections.jsonl")
+	cfg := &config.Config{}
+	cfg.Mesh.ConnectionLogMaxBytes = 0
+	cl, err := openMeshConnectionLog(cfg, off)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cl.Record(anvilgossip.ConnectionEvent{Event: "connected", Endpoint: "wss://peer.example/mesh"})
+	if _, err := os.Stat(off); !os.IsNotExist(err) {
+		t.Fatalf("a zero cap must write no file, stat err = %v", err)
+	}
+
+	capped := filepath.Join(t.TempDir(), "mesh", "connections.jsonl")
+	cfg.Mesh.ConnectionLogMaxBytes = 300
+	cl, err = openMeshConnectionLog(cfg, capped)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 20; i++ {
+		cl.Record(anvilgossip.ConnectionEvent{Event: "connected", Endpoint: "wss://peer.example/mesh"})
+	}
+	info, err := os.Stat(capped)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Size() > 300 {
+		t.Fatalf("live file is %d bytes, over the configured cap of 300", info.Size())
+	}
+	if _, err := os.Stat(capped + ".1"); err != nil {
+		t.Fatalf("the configured cap did not rotate: %v", err)
 	}
 }
