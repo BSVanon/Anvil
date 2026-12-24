@@ -132,40 +132,68 @@ func TestPeerSilenceRowStaysOffScopedCallsAndPublicRoutes(t *testing.T) {
 	}
 }
 
+// timeVaryingDoctorFields lists the doctor fields that read the wall clock and
+// so can differ between two calls made a second apart. headers.sync_lag
+// reports time.Since(tip header timestamp) in whole seconds
+// (headersSyncLagSecs, mesh_status.go) with no clock seam, so its seconds move
+// as soon as a call lands on the next second. Only these are normalised; every
+// other field is compared byte for byte.
+var timeVaryingDoctorFields = map[string][]string{"headers.sync_lag": {"seconds"}}
+
+// comparableDoctorAnswer returns one GET /admin/doctor answer as a string for
+// comparison: generated_at and the time-varying fields above are dropped, and
+// the mesh.peer_silence row too when dropRow is set.
+func comparableDoctorAnswer(t *testing.T, srv *Server, dropRow bool) string {
+	t.Helper()
+	response := tokenAdminRequest(srv, http.MethodGet, "/admin/doctor", "test-token", "")
+	var body map[string]json.RawMessage
+	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	var results []json.RawMessage
+	if err := json.Unmarshal(body["results"], &results); err != nil {
+		t.Fatal(err)
+	}
+	kept := make([]json.RawMessage, 0, len(results))
+	for _, raw := range results {
+		var row map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &row); err != nil {
+			t.Fatal(err)
+		}
+		var id string
+		_ = json.Unmarshal(row["id"], &id)
+		if dropRow && id == doctor.PeerSilenceID {
+			continue
+		}
+		if names := timeVaryingDoctorFields[id]; len(names) > 0 {
+			var fields map[string]json.RawMessage
+			if err := json.Unmarshal(row["fields"], &fields); err != nil {
+				t.Fatalf("%s row has no fields object: %v", id, err)
+			}
+			for _, name := range names {
+				if _, present := fields[name]; !present {
+					t.Fatalf("%s row has no %s field to normalise", id, name)
+				}
+				delete(fields, name)
+			}
+			row["fields"], _ = json.Marshal(fields)
+			raw, _ = json.Marshal(row)
+		}
+		kept = append(kept, raw)
+	}
+	body["results"], _ = json.Marshal(kept)
+	delete(body, "generated_at")
+	out, _ := json.Marshal(body)
+	return string(out)
+}
+
 func TestDoctorAnswerIsByteIdenticalWithTheKeyUnset(t *testing.T) {
 	clock := &silenceClock{now: time.Date(2026, 12, 22, 9, 0, 0, 0, time.UTC)}
 	unset := silenceServer(t, clock)
 	watching := silenceServer(t, clock, silenceKeyA)
 	clock.advance(2 * silenceLimit)
 
-	strip := func(t *testing.T, srv *Server, dropRow bool) string {
-		t.Helper()
-		response := tokenAdminRequest(srv, http.MethodGet, "/admin/doctor", "test-token", "")
-		var body map[string]json.RawMessage
-		if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
-			t.Fatal(err)
-		}
-		var results []json.RawMessage
-		if err := json.Unmarshal(body["results"], &results); err != nil {
-			t.Fatal(err)
-		}
-		kept := results[:0]
-		for _, raw := range results {
-			var head struct {
-				ID string `json:"id"`
-			}
-			_ = json.Unmarshal(raw, &head)
-			if dropRow && head.ID == doctor.PeerSilenceID {
-				continue
-			}
-			kept = append(kept, raw)
-		}
-		body["results"], _ = json.Marshal(kept)
-		delete(body, "generated_at")
-		out, _ := json.Marshal(body)
-		return string(out)
-	}
-	if strip(t, unset, false) != strip(t, watching, true) {
+	if comparableDoctorAnswer(t, unset, false) != comparableDoctorAnswer(t, watching, true) {
 		t.Fatal("the report differs from the unset one beyond the mesh.peer_silence row")
 	}
 }
