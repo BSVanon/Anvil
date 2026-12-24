@@ -153,6 +153,7 @@ func sanitizeResult(input Result, secretVariants []secretVariant) (Result, bool)
 	if def.ID == "gateway.allowed_peers" && input.Status == StatusOK && fields["count"] == 0 {
 		summary = "closed mesh, no member peers yet"
 	}
+	summary = uhrpLegacySummary(def.ID, input.Status, fields, summary)
 	if def.ID == "version.latest_release" {
 		if automatic, _ := fields["automatic"].(bool); automatic {
 			eligibleAt, _ := fields["eligible_at"].(string)

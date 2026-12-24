@@ -58,9 +58,11 @@ type UHRPEntry struct {
 //     this format is spendable: revoking an advertisement is an ordinary
 //     spend of its UTXO.
 //   - Legacy: OP_FALSE OP_RETURN "UHRP" <sha256_hash_hex> [<url>]
-//     [<content_type>], read-only. OP_RETURN outputs are unspendable, so
-//     a legacy advertisement can never be revoked — admitted as-is so
-//     existing entries keep resolving.
+//     [<content_type>], read-only. BRC-26 does not define this form (it
+//     is unsigned and its output is unspendable, so it can never be
+//     revoked). It is admitted by default, as v3.10.1 did, and stored
+//     ones keep resolving; WithUHRPLegacyAdmit(false) makes a node refuse
+//     it from a current submission (see uhrp_policy.go).
 //
 // When an admitted output (of either shape) is later spent, the lookup
 // service's own index drops it unconditionally: the engine notifies every
@@ -80,6 +82,11 @@ type UHRPEntry struct {
 type UHRPTopicManager struct {
 	log          admitLogger
 	anyoneWallet *wallet.ProtoWallet
+	// legacyRefuse makes a current submission refuse a legacy OP_RETURN
+	// advert. The zero value admits, so a manager built with no options
+	// matches the node's default (overlay.uhrp_legacy_admit = true); the key
+	// sets it through WithUHRPLegacyAdmit. See uhrp_policy.go.
+	legacyRefuse bool
 }
 
 // NewUHRPTopicManager creates a UHRP topic manager. It holds a single
@@ -89,6 +96,21 @@ type UHRPTopicManager struct {
 // at verify time. Pass WithLogger to surface per-output admission-skip
 // reasons; with no options the manager stays silent.
 func NewUHRPTopicManager(opts ...TopicOption) *UHRPTopicManager {
+	return NewUHRPTopicManagerWith(nil, opts...)
+}
+
+// NewUHRPTopicManagerWith is NewUHRPTopicManager plus UHRP-specific options.
+func NewUHRPTopicManagerWith(uhrp []UHRPOption, opts ...TopicOption) *UHRPTopicManager {
+	u := newUHRPTopicManager(opts...)
+	for _, o := range uhrp {
+		if o != nil {
+			o(u)
+		}
+	}
+	return u
+}
+
+func newUHRPTopicManager(opts ...TopicOption) *UHRPTopicManager {
 	log := newAdmitLogger(opts...)
 	w, err := wallet.NewProtoWallet(wallet.ProtoWalletArgs{Type: wallet.ProtoWalletArgsTypeAnyone})
 	if err != nil {
@@ -105,13 +127,14 @@ func NewUHRPTopicManager(opts ...TopicOption) *UHRPTopicManager {
 // BRC-26 PushDrop first, falling back to the legacy OP_RETURN format for
 // any output that isn't PushDrop-shaped.
 func (u *UHRPTopicManager) Admit(txData []byte, previousUTXOs []overlay.AdmittedOutput) (*overlay.AdmittanceInstructions, error) {
-	return u.AdmitContext(context.Background(), txData, previousUTXOs)
+	return u.admit(context.Background(), txData, previousUTXOs)
 }
 
-// AdmitContext is Admit under ctx: the submit's deadline ends the loop over the
+// admit is Admit under ctx: the submit's deadline ends the loop over the
 // transaction's outputs, each of which can cost a signature verification, so a
-// transaction with very many outputs cannot outlast it.
-func (u *UHRPTopicManager) AdmitContext(ctx context.Context, txData []byte, previousUTXOs []overlay.AdmittedOutput) (*overlay.AdmittanceInstructions, error) {
+// transaction with very many outputs cannot outlast it (AdmitContext,
+// uhrp_policy.go, is the exported form).
+func (u *UHRPTopicManager) admit(ctx context.Context, txData []byte, previousUTXOs []overlay.AdmittedOutput) (*overlay.AdmittanceInstructions, error) {
 	tx, err := transaction.NewTransactionFromBytes(txData)
 	if err != nil {
 		return nil, fmt.Errorf("invalid transaction: %w", err)
@@ -163,6 +186,18 @@ func (u *UHRPTopicManager) AdmitContext(ctx context.Context, txData []byte, prev
 				u.log.skip(UHRPTopicName, i, reason)
 			}
 			continue
+		}
+		if isCurrentSubmission(ctx) {
+			if u.legacyRefuse {
+				// BRC-26 defines the signed, spendable PushDrop advert; the
+				// legacy OP_RETURN form is unsigned and can never be revoked.
+				// A node set to refuse drops it from a current submission
+				// (historical submissions and stored adverts are untouched).
+				noteLegacyRefused(ctx)
+				u.log.skip(UHRPTopicName, i, "legacy OP_RETURN advert not admitted from a new submission (overlay.uhrp_legacy_admit is off)")
+				continue
+			}
+			noteLegacyAdmitted(ctx)
 		}
 		outputsToAdmit = append(outputsToAdmit, i)
 		if meta, merr := json.Marshal(entry); merr == nil {

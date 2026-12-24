@@ -21,16 +21,18 @@ const declaredLookupInitCode = "lookup_init_failed"
 var newDeclaredLookup = declaredlookup.New
 
 type builtinSpec struct {
-	manager func(*slog.Logger) engine.TopicManager
+	manager func(*Config, *slog.Logger) engine.TopicManager
 	service func(*leveldb.DB) engine.LookupService
 }
 
 var canonicalBuiltins = map[string]builtinSpec{
-	topics.UHRPTopicName:       {func(logger *slog.Logger) engine.TopicManager { return topics.UHRPCanonical(logger) }, func(db *leveldb.DB) engine.LookupService { return lookups.NewUHRPLookupService(db) }},
-	topics.UMPTopicName:        {func(logger *slog.Logger) engine.TopicManager { return topics.UMPCanonical(logger) }, func(db *leveldb.DB) engine.LookupService { return lookups.NewUMPLookupService(db) }},
-	topics.IdentityTopicName:   {func(logger *slog.Logger) engine.TopicManager { return topics.IdentityCanonical(logger) }, func(db *leveldb.DB) engine.LookupService { return lookups.NewIdentityLookupService(db) }},
-	topics.KVStoreTopicName:    {func(logger *slog.Logger) engine.TopicManager { return topics.KVStoreCanonical(logger) }, func(db *leveldb.DB) engine.LookupService { return lookups.NewKVStoreLookupService(db) }},
-	topics.MessageBoxTopicName: {func(logger *slog.Logger) engine.TopicManager { return topics.MessageBoxCanonical(logger) }, func(db *leveldb.DB) engine.LookupService { return lookups.NewMessageBoxLookupService(db) }},
+	topics.UHRPTopicName: {func(cfg *Config, logger *slog.Logger) engine.TopicManager {
+		return topics.UHRPCanonicalWith(logger, !cfg.UHRPLegacyRefuse)
+	}, func(db *leveldb.DB) engine.LookupService { return lookups.NewUHRPLookupService(db) }},
+	topics.UMPTopicName:        {func(_ *Config, logger *slog.Logger) engine.TopicManager { return topics.UMPCanonical(logger) }, func(db *leveldb.DB) engine.LookupService { return lookups.NewUMPLookupService(db) }},
+	topics.IdentityTopicName:   {func(_ *Config, logger *slog.Logger) engine.TopicManager { return topics.IdentityCanonical(logger) }, func(db *leveldb.DB) engine.LookupService { return lookups.NewIdentityLookupService(db) }},
+	topics.KVStoreTopicName:    {func(_ *Config, logger *slog.Logger) engine.TopicManager { return topics.KVStoreCanonical(logger) }, func(db *leveldb.DB) engine.LookupService { return lookups.NewKVStoreLookupService(db) }},
+	topics.MessageBoxTopicName: {func(_ *Config, logger *slog.Logger) engine.TopicManager { return topics.MessageBoxCanonical(logger) }, func(db *leveldb.DB) engine.LookupService { return lookups.NewMessageBoxLookupService(db) }},
 }
 
 func addConfiguredTopics(cfg *Config, logger *slog.Logger, managers map[string]engine.TopicManager, services map[string]engine.LookupService) error {
@@ -43,7 +45,7 @@ func addConfiguredTopics(cfg *Config, logger *slog.Logger, managers map[string]e
 		if !ok {
 			return fmt.Errorf("v3engine: invalid built-in topic %q", name)
 		}
-		manager, service := constructor.manager(logger), constructor.service(cfg.LookupDB)
+		manager, service := constructor.manager(cfg, logger), constructor.service(cfg.LookupDB)
 		managers[name] = manager
 		services[service.GetMetaData().Name] = service
 	}

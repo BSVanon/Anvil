@@ -29,6 +29,12 @@ import (
 // must accept for spv.Verify to pass.
 func newTestEngine(t *testing.T) (*engine.Engine, *leveldb.DB) {
 	t.Helper()
+	return newTestEngineWith(t, nil)
+}
+
+// newTestEngineWith is newTestEngine with a hook to adjust the Config.
+func newTestEngineWith(t *testing.T, mutate func(*Config)) (*engine.Engine, *leveldb.DB) {
+	t.Helper()
 	root := t.TempDir()
 
 	storageDir := filepath.Join(root, "storage-ldb")
@@ -53,12 +59,16 @@ func newTestEngine(t *testing.T) (*engine.Engine, *leveldb.DB) {
 	t.Cleanup(func() { _ = hdrStore.Close() })
 	overlaytest.SeedFundingBlock(t, hdrStore)
 
-	eng, err := New(&Config{
+	cfg := &Config{
 		Storage:      anvilstorage.New(storageDB),
 		HeadersStore: hdrStore,
 		LookupDB:     lookupDB,
 		HostingURL:   "https://anvil.test",
-	})
+	}
+	if mutate != nil {
+		mutate(cfg)
+	}
+	eng, err := New(cfg)
 	if err != nil {
 		t.Fatalf("v3engine.New: %v", err)
 	}

@@ -11,6 +11,7 @@ import (
 	"github.com/BSVanon/Anvil/internal/gateway"
 	"github.com/BSVanon/Anvil/internal/goodneighbour"
 	"github.com/BSVanon/Anvil/internal/overlay/health"
+	"github.com/BSVanon/Anvil/internal/overlay/topics"
 	"github.com/BSVanon/Anvil/internal/overlay/v3engine"
 	"github.com/BSVanon/Anvil/internal/updatepolicy"
 )
@@ -97,6 +98,7 @@ func (rt *nodeRuntime) adminConfig() api.AdminConfig {
 		AdvertRetentionBootError: rt.advertRetentionBoot != nil,
 
 		StoredBEEFUnreadable: rt.storedBEEFUnreadable(),
+		UHRPLegacySubmits:    rt.uhrpLegacySubmits(),
 		AlertTest:            rt.alertTestConfig(),
 		DoctorRefresh: func() []doctor.Result {
 			return doctorRefreshResults(rt.cfg)
@@ -124,4 +126,13 @@ func (rt *nodeRuntime) storedBEEFUnreadable() func() int {
 		return nil
 	}
 	return rt.anvilStore.UnreadableBEEF
+}
+
+// uhrpLegacySubmits reads the count of current submits that admitted a legacy
+// UHRP advert since start, or is nil while the overlay is off.
+func (rt *nodeRuntime) uhrpLegacySubmits() func() int {
+	if rt.v3Eng == nil {
+		return nil
+	}
+	return topics.UHRPLegacySubmits
 }

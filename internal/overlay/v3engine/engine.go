@@ -173,8 +173,13 @@ type Config struct {
 
 	// DeclaredDir holds app-provided declaration files. It is optional for
 	// library callers; the daemon supplies <data_dir>/topics.
-	DeclaredDir           string
-	BuiltinTopics         []string
+	DeclaredDir   string
+	BuiltinTopics []string
+	// UHRPLegacyRefuse makes a current submission refuse a legacy OP_RETURN
+	// UHRP advert for tm_uhrp (overlay.uhrp_legacy_admit = false). The zero
+	// value admits, like the key's default; historical submissions are never
+	// refused.
+	UHRPLegacyRefuse      bool
 	TopicMaxBytes         int64
 	TopicQuotaWarnPercent int
 	NetworkCheck          declaredadmission.NetworkCheck

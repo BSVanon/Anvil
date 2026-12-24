@@ -86,6 +86,7 @@ func (h *Handlers) submitBEEF(w http.ResponseWriter, r *http.Request, topics []s
 	ctx, cancel := h.submitContext(r, deadline)
 	defer cancel()
 	ctx = provenance.WithIngress(ctx, provenance.IngressPublic)
+	ctx, notice := WithUHRPNotice(ctx)
 	steak, err := SubmitParsedBeef(sub.AdmissionContext(ctx), h.Engine, sub.Beef, sub.Txid, topics, sub.Atomic, offChain, engine.SubmitModeCurrent, sub.OnSteakReady(nil))
 	sub.Done()
 	if err != nil {
@@ -103,6 +104,7 @@ func (h *Handlers) submitBEEF(w http.ResponseWriter, r *http.Request, topics []s
 		return
 	}
 	CountAdmittedSubmit(steak)
+	WriteUHRPNotice(w, notice)
 	writeJSON(w, http.StatusOK, canonicalSteak(steak))
 }
 

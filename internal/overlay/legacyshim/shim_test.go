@@ -32,6 +32,12 @@ import (
 // behaviour.
 func newWiredShim(t *testing.T) *legacyshim.Shim {
 	t.Helper()
+	return newWiredShimWith(t, nil)
+}
+
+// newWiredShimWith is newWiredShim with a hook to adjust the engine Config.
+func newWiredShimWith(t *testing.T, mutate func(*v3engine.Config)) *legacyshim.Shim {
+	t.Helper()
 	root := t.TempDir()
 
 	storageDB, err := leveldb.OpenFile(filepath.Join(root, "storage"), nil)
@@ -53,12 +59,16 @@ func newWiredShim(t *testing.T) *legacyshim.Shim {
 	t.Cleanup(func() { _ = hdrStore.Close() })
 	overlaytest.SeedFundingBlock(t, hdrStore)
 
-	eng, err := v3engine.New(&v3engine.Config{
+	cfg := &v3engine.Config{
 		Storage:      anvilstorage.New(storageDB),
 		HeadersStore: hdrStore,
 		LookupDB:     lookupDB,
 		HostingURL:   "https://anvil.test",
-	})
+	}
+	if mutate != nil {
+		mutate(cfg)
+	}
+	eng, err := v3engine.New(cfg)
 	if err != nil {
 		t.Fatalf("v3engine.New: %v", err)
 	}

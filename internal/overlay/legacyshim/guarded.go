@@ -112,7 +112,7 @@ func (s *Shim) runSubmit(ctx context.Context, g *guardedSubmit, beefBytes []byte
 		eng := s.Engine.(*engine.Engine)
 		steak, err = v3engine.SubmitParsedBeef(g.sub.AdmissionContext(ctx), eng, g.sub.Beef, g.sub.Txid, topics, g.sub.Atomic, nil, engine.SubmitModeCurrent, g.sub.OnSteakReady(onSteakReady))
 	} else {
-		steak, err = s.Engine.Submit(ctx, overlay.TaggedBEEF{Beef: beefBytes, Topics: topics}, engine.SubmitModeCurrent, onSteakReady)
+		steak, err = s.Engine.Submit(v3engine.MarkCurrentSubmission(ctx), overlay.TaggedBEEF{Beef: beefBytes, Topics: topics}, engine.SubmitModeCurrent, onSteakReady)
 	}
 	return submitOutcome{steak: steak, err: err}
 }

@@ -41,6 +41,12 @@ import (
 // LevelDB instances plus a headers test store with PoW validation off.
 func newTestEngine(t *testing.T) *engine.Engine {
 	t.Helper()
+	return newTestEngineWith(t, nil)
+}
+
+// newTestEngineWith is newTestEngine with a hook to adjust the engine Config.
+func newTestEngineWith(t *testing.T, mutate func(*v3engine.Config)) *engine.Engine {
+	t.Helper()
 	root := t.TempDir()
 
 	storageDB, err := leveldb.OpenFile(filepath.Join(root, "storage-ldb"), nil)
@@ -65,12 +71,16 @@ func newTestEngine(t *testing.T) *engine.Engine {
 	// store (this engine's ChainTracker) accepts FundingTx's BUMP.
 	overlaytest.SeedFundingBlock(t, hdrStore)
 
-	eng, err := v3engine.New(&v3engine.Config{
+	cfg := &v3engine.Config{
 		Storage:      anvilstorage.New(storageDB),
 		HeadersStore: hdrStore,
 		LookupDB:     lookupDB,
 		HostingURL:   "https://anvil.example.test",
-	})
+	}
+	if mutate != nil {
+		mutate(cfg)
+	}
+	eng, err := v3engine.New(cfg)
 	if err != nil {
 		t.Fatalf("v3engine.New: %v", err)
 	}

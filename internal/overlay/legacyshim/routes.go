@@ -239,6 +239,7 @@ func (s *Shim) Submit(w http.ResponseWriter, r *http.Request) {
 	// signals, coverage never completes, and the engine's error arrives via `done`
 	// and is surfaced.
 	bgCtx, cancel := context.WithDeadline(context.WithoutCancel(r.Context()), deadline)
+	bgCtx, uhrpNotice := v3engine.WithUHRPNotice(bgCtx)
 
 	// Distinct topics we must see durably committed before acking. A buffered
 	// channel sized to the submit means the engine goroutine never blocks
@@ -302,6 +303,7 @@ func (s *Shim) Submit(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		v3engine.CountAdmittedSubmit(out.steak)
+		v3engine.WriteUHRPNotice(w, uhrpNotice)
 		writeJSON(w, http.StatusOK, canonicalToLegacySteak(out.steak))
 	}
 
@@ -331,6 +333,7 @@ func (s *Shim) Submit(w http.ResponseWriter, r *http.Request) {
 				respond(out)
 			case steak := <-steakReady:
 				v3engine.CountAdmittedSubmit(steak)
+				v3engine.WriteUHRPNotice(w, uhrpNotice)
 				writeJSON(w, http.StatusOK, canonicalToLegacySteak(steak))
 			}
 			return

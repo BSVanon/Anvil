@@ -175,6 +175,7 @@ var manifest = []Definition{
 	check("overlay", "overlay.member_peer", "named peers are configured", "warn for a refused or unhealthy member peer"),
 	check("overlay", "overlay.member_sync", "named peers are configured", "warn when named-peer synchronization is unhealthy"),
 	check("overlay", "overlay.stored_beef", "overlay storage is running", "warn while a read since the node started found a stored BEEF record it could not decode", intField("count")),
+	check("overlay", "overlay.uhrp_legacy", "overlay is running", "always ok; never warns or fails, so it never raises the alert webhook; legacy_submits counts current submits that admitted a legacy UHRP advert since the node started (not GASP or history), and the summary says so while it is above zero", intField("legacy_submits")),
 	check("payment_paths", "payment_paths.arc_enabled", "payments are configured", "warn when priced paths are configured without ARC", boolField("enabled")),
 	check("payment_paths", "payment_paths.discovery", "at least one route quotes a positive price to a non-operator. Otherwise skipped as not configured", "OK when every such route is covered by a positive or varying price entry or matching template. Warn when any is missing", boolField("present")),
 	check("payments", "payments.brc105_recovery", "BRC-105 payments are taken", "warn while a BRC-105 payment record left by a stop or an unfinished insertion is not yet inserted into earnings; each scan tick retries"),

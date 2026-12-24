@@ -144,6 +144,7 @@ func (rt *nodeRuntime) wireOverlay() {
 			Logger:                logger,
 			DeclaredDir:           filepath.Join(cfg.Node.DataDir, "topics"),
 			BuiltinTopics:         cfg.Overlay.BuiltinTopics,
+			UHRPLegacyRefuse:      !cfg.Overlay.UHRPLegacyAdmit,
 			TopicMaxBytes:         cfg.Overlay.TopicMaxBytes,
 			TopicQuotaWarnPercent: cfg.Overlay.TopicQuotaWarnPercent,
 			NetworkCheck:          broadcaster.NetworkAdmissionCheck(headerStore),

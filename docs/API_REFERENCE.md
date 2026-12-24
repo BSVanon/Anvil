@@ -1383,6 +1383,42 @@ forms `uhrp:<base58>`, `uhrp://<base58>`, `web+uhrp:<base58>`,
 `web+uhrp://<base58>`, `//<base58>`, or bare Base58Check; scheme matching is
 case-insensitive.
 
+The older unsigned form, an `OP_FALSE OP_RETURN "UHRP" <hash> [<url>] [<content-type>]`
+output, is unspendable and carries no signature, so BRC-26 does not define it.
+`tm_uhrp` still admits a new one by default (`overlay.uhrp_legacy_admit = true`),
+exactly as v3.10.1 did, and every stored one keeps resolving through `ls_uhrp`. From
+v3.10.2 each `200` answer from `POST /submit` or `POST /overlay/submit` that admitted
+a legacy advert carries `X-Overlay-Notice: uhrp_legacy_deprecated`, so an app
+still emitting the legacy form learns that v4 will refuse it. The header is listed in
+`Access-Control-Expose-Headers` on that answer, so a browser app can read it. The
+operator doctor row `overlay.uhrp_legacy` (always `ok`, never a warning, so it never
+raises the alert webhook) carries `legacy_submits`, the number of such submits since
+the node started, and says so in plain words while it is above zero. GASP and other
+history are not counted.
+
+The default changes at the v4 freeze: v4 will refuse a new legacy advert unless an
+operator sets the key to `true`. The v4 plan, not built in v3.10.2, is a cutoff by
+height for history, so a legacy advert that GASP delivers is admitted only when its
+verified merkle proof is at or below a fixed height.
+
+An operator can set `overlay.uhrp_legacy_admit = false` now (restart to apply). That
+is a per-node filter on direct submits only:
+
+- the node refuses a new legacy advert from `POST /submit` or `POST /overlay/submit`;
+  the STEAK answers `200` with an empty `outputsToAdmit` for the topic, as for any
+  output the topic does not admit, and the answer carries
+  `X-Overlay-Notice: uhrp_legacy_refused`;
+- GASP still brings legacy adverts in from peers that admit them (a v3.10.1 node, or
+  a node with the key `true`), because history delivered by GASP is never refused, so
+  nodes can still differ in which legacy adverts they hold;
+- a transaction refused under `false` is recorded as applied. It stays out of the
+  index even if the key is later set to `true` or the same transaction arrives
+  again by GASP, and a resubmit of it answers `200` with the same empty admission and
+  no notice;
+- nothing already stored is removed.
+
+A canonical BRC-26 advert is not affected either way.
+
 ## Payment-channel core (v3.9.1+)
 
 With `channels.enabled = true`, the node serves the `bsv-channel/v1`
@@ -2047,6 +2083,13 @@ The row only counts records that a read has met since the node started. A
 corrupt record nothing has read stays invisible, so an `ok` row does not say
 that every stored BEEF record decodes.
 
+`overlay.uhrp_legacy` (v3.10.2) is operator-only and always `ok`: it never warns
+or fails, so it does not raise the alert webhook. Its field `legacy_submits` counts
+the submits since the node started (not GASP or history) that admitted a legacy
+UHRP advert, and its summary says "an app still sends legacy UHRP adverts; they
+will be refused from v4" while the count is above zero. The row is `skipped`
+(`not_applicable`) when the overlay is off.
+
 Applicability is also closed: gateway-only rows (all `gateway.*` except
 `gateway.enabled` and `gateway.mode`, plus `dns.resolution`) are `not_applicable`
 on a standard node; `ohttp.key_unreadable` is `not_applicable` when OHTTP is
@@ -2190,6 +2233,7 @@ unchanged.
 | `overlay.member_peer` | named peers are configured | — | warn for a refused or unhealthy member peer |
 | `overlay.member_sync` | named peers are configured | — | warn when named-peer synchronization is unhealthy |
 | `overlay.stored_beef` | overlay storage is running | `count:integer` | warn while a read since the node started found a stored BEEF record it could not decode |
+| `overlay.uhrp_legacy` | overlay is running | `legacy_submits:integer` | always ok; never warns or fails, so it never raises the alert webhook; legacy_submits counts current submits that admitted a legacy UHRP advert since the node started (not GASP or history), and the summary says so while it is above zero |
 | `payment_paths.arc_enabled` | payments are configured | `enabled:boolean` | warn when priced paths are configured without ARC |
 | `payment_paths.discovery` | at least one route quotes a positive price to a non-operator. Otherwise skipped as not configured | `present:boolean` | OK when every such route is covered by a positive or varying price entry or matching template. Warn when any is missing |
 | `payments.brc105_recovery` | BRC-105 payments are taken | — | warn while a BRC-105 payment record left by a stop or an unfinished insertion is not yet inserted into earnings; each scan tick retries |
@@ -3175,6 +3219,7 @@ These response headers are part of the public API contract:
 | `X-Overlay-Cursor`, `X-Overlay-Truncated`, `X-Overlay-Omitted` | Overlay lookup pagination and bounded-result metadata. |
 | `X-Overlay-Gasp-Enabled`, `X-Overlay-Gasp-Initial-Sync-Done`, `X-Overlay-Gasp-Interval-Secs`, `X-Overlay-Gasp-Last-Sync-Unix` | Overlay federation readiness and last-sync state. |
 | `X-Overlay-Gasp-Topic-Sync-Done` | Since-boot GASP readiness for all topics bound to the answering lookup service. |
+| `X-Overlay-Notice` | On a `200` answer from `POST /submit` or `POST /overlay/submit`: `uhrp_legacy_deprecated` when `tm_uhrp` admitted a legacy UHRP advert (v4 will refuse it), or `uhrp_legacy_refused` when this node has `overlay.uhrp_legacy_admit = false` and refused one. |
 | `X-BEEF-Source`, `X-BEEF-Subject-Proven` | Source and proof state of a returned BEEF. |
 | `X-Block-Height`, `X-Start-Height`, `X-Header-Count` | Height and range metadata on binary header responses. |
 | `x-bsv-sats`, `x-bsv-server`, `X402-Receipt` | Payment offer and receipt metadata. |

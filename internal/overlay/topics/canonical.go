@@ -18,7 +18,15 @@ const canonicalVersion = "1.0.0"
 // identifier in uhrp.go automatically propagates to the engine
 // registration. logger (may be nil) receives admission-skip diagnostics.
 func UHRPCanonical(logger *slog.Logger) engine.TopicManager {
-	return NewAdapter(UHRPTopicName, NewUHRPTopicManager(WithLogger(logger)), &overlay.MetaData{
+	return UHRPCanonicalWith(logger, true)
+}
+
+// UHRPCanonicalWith is UHRPCanonical with an explicit legacyAdmit: whether a
+// current submission may admit a legacy OP_RETURN advert (the node's
+// overlay.uhrp_legacy_admit key). UHRPCanonical admits, like the key's default.
+func UHRPCanonicalWith(logger *slog.Logger, legacyAdmit bool) engine.TopicManager {
+	manager := NewUHRPTopicManagerWith([]UHRPOption{WithUHRPLegacyAdmit(legacyAdmit)}, WithLogger(logger))
+	return NewAdapter(UHRPTopicName, manager, &overlay.MetaData{
 		Name:        UHRPTopicName,
 		Description: "UHRP (BRC-26) content availability advertisements",
 		Version:     canonicalVersion,

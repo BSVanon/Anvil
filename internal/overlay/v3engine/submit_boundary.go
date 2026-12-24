@@ -3,8 +3,10 @@ package v3engine
 import (
 	"context"
 	"errors"
+	"net/http"
 
 	declaredadmission "github.com/BSVanon/Anvil/internal/overlay/declared/admission"
+	"github.com/BSVanon/Anvil/internal/overlay/topics"
 	"github.com/BSVanon/Anvil/internal/sidecar"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
 	"github.com/bsv-blockchain/go-sdk/chainhash"
@@ -44,6 +46,7 @@ func Submit(ctx context.Context, eng *engine.Engine, tagged overlay.TaggedBEEF, 
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	ctx = markCurrentSubmission(ctx, mode)
 	ctx = submitDecisionContext(ctx, eng, tagged.Topics)
 	if declaredadmission.HasSubmitFilters(ctx) {
 		beef, tx, txid, err := transaction.ParseBeef(tagged.Beef)
@@ -74,8 +77,53 @@ func Submit(ctx context.Context, eng *engine.Engine, tagged overlay.TaggedBEEF, 
 	return steak, err
 }
 
+// markCurrentSubmission tells the topic managers a submit is new to this node
+// (not a historical GASP or journal delivery), which is what the legacy UHRP
+// cutoff keys on.
+func markCurrentSubmission(ctx context.Context, mode engine.SumbitMode) context.Context {
+	if mode == engine.SubmitModeHistorical {
+		return ctx
+	}
+	return topics.WithCurrentSubmission(ctx)
+}
+
+// MarkCurrentSubmission is markCurrentSubmission for a current-mode submit
+// that reaches a raw engine (the legacy shim's non-canonical fallback).
+func MarkCurrentSubmission(ctx context.Context) context.Context {
+	return markCurrentSubmission(ctx, engine.SubmitModeCurrent)
+}
+
+// WithUHRPNotice returns ctx carrying a collector for a refused legacy UHRP
+// advert; a submit route passes it to the submit and then WriteUHRPNotice.
+func WithUHRPNotice(ctx context.Context) (context.Context, *topics.UHRPNotice) {
+	return topics.WithUHRPNotice(ctx)
+}
+
+// WriteUHRPNotice sets the fixed X-Overlay-Notice value on a submit answer
+// when a legacy UHRP advert was refused (uhrp_legacy_refused) or admitted
+// from a current submission (uhrp_legacy_deprecated, which also counts for the
+// overlay.uhrp_legacy doctor row). It must run before the status line.
+func WriteUHRPNotice(w http.ResponseWriter, n *topics.UHRPNotice) {
+	value := n.Value()
+	if value == "" {
+		return
+	}
+	if n.Admitted() && !n.Refused() {
+		topics.CountUHRPLegacySubmit()
+	}
+	h := w.Header()
+	h.Set(topics.UHRPNoticeHeader, value)
+	// A browser app can read the header only if the CORS wrapper's expose
+	// list names it; extend that list on this answer alone so every other
+	// response keeps its bytes.
+	if exposed := h.Get("Access-Control-Expose-Headers"); exposed != "" {
+		h.Set("Access-Control-Expose-Headers", exposed+", "+topics.UHRPNoticeHeader)
+	}
+}
+
 // SubmitParsedBeef is Anvil's sole boundary for a pre-parsed canonical submit.
 func SubmitParsedBeef(ctx context.Context, eng *engine.Engine, beef *transaction.Beef, txid *chainhash.Hash, topics []string, atomicBeef, offChainValues []byte, mode engine.SumbitMode, onSteakReady engine.OnSteakReady) (steak overlay.Steak, err error) {
+	ctx = markCurrentSubmission(ctx, mode)
 	attemptCtx, coord, err := beginSubmitAttempt(ctx, eng)
 	if err != nil {
 		return nil, err
