@@ -600,8 +600,9 @@ mint to finish publishing. It then keeps its own imported trackers and adds the
 trackers that took each imported mint it spends, so a tracker that took a mint
 before the upgrade still receives the withdrawal. A withdrawal the node makes
 later of an imported mint's outputs, automatic or operator, also goes to the
-trackers the node publishes to now, both while the mint is still in the
-journal (only after the mint has finished) and after it has left. v3.10.1 did
+trackers the node publishes to when that withdrawal is reserved, both while the
+mint is still in the journal (sent only after the mint has finished) and after
+it has left. v3.10.1 did
 not keep the list of trackers that already took a mint, so this is the only
 way such a withdrawal reaches a tracker that took the mint before the upgrade.
 A tracker that never held the mint admits nothing for it. If a competing spend settles its inputs instead, it changes no
@@ -629,8 +630,9 @@ is admitted locally and delivered to every tracker on its list exactly as it
 was signed, including the output being withdrawn, whether or not the
 withdrawal could be signed yet. The withdrawal waits for the mint; when the
 mint is done, the withdrawal goes only to the trackers that accepted the mint
-(for an imported v3.10.1 mint, also to the current tracker set, see above),
-with a fresh seven-day delivery window. A tracker that dropped the mint after
+(for an imported v3.10.1 mint, also to the trackers configured when the
+withdrawal was reserved, see above), with a fresh seven-day delivery window.
+Except for an imported v3.10.1 mint, a tracker that dropped the mint after
 seven days, or one configured after the mint, never receives the withdrawal.
 An operator revoke of such an output follows the same order; while the mint
 has not settled, it gets “pending, repeat the same request” with nothing
