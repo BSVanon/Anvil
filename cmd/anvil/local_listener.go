@@ -27,7 +27,9 @@ type peerStatus int
 const (
 	peerUnreadable peerStatus = iota // the tables cannot be read here
 	peerNoRow                        // the tables were read and hold no accepting row
-	peerOwned                        // the accepting row was found
+	peerOwned                        // the accepting row was found, with an owning socket
+	peerNotOwned                     // a row matches but no socket owns it yet (not accepted)
+	peerUnaccepted                   // the row stayed unowned for the whole wait
 )
 
 // errForeignListener is the one error a refused listener produces. It names
@@ -112,7 +114,10 @@ func listenerRefusal(err error) error {
 // another machine, and the token stays here. Where the tables cannot be read
 // (no Linux proc tables), or a loopback peer has no row, the connection is
 // let through: an attacker cannot switch the tables off, and the check does
-// not break a host it cannot read.
+// not break a host it cannot read. A connection the listener has not accepted
+// has no owner in the tables (its row shows uid 0, which would read as root):
+// the check waits a bounded time for the accept and refuses a listener that
+// does not accept in that time, on loopback and elsewhere.
 func verifyNodeListener(conn net.Conn) error {
 	uid, status := peerSocketOwner(conn)
 	switch status {
@@ -120,6 +125,8 @@ func verifyNodeListener(conn net.Conn) error {
 		if !operatorTrustedUIDs()[uid] {
 			return errForeignListener
 		}
+	case peerUnaccepted:
+		return errForeignListener
 	case peerNoRow:
 		if remote, ok := conn.RemoteAddr().(*net.TCPAddr); ok && !remote.IP.IsLoopback() {
 			return errNotLocalListener

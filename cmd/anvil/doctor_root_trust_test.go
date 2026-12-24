@@ -6,6 +6,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/BSVanon/Anvil/internal/doctor"
 )
@@ -89,7 +90,9 @@ func TestRootObservationReadsTheDaemonVersionOfTheNodesOwnUser(t *testing.T) {
 func TestRootObservationRefusesAListenerOfAnotherUser(t *testing.T) {
 	asRootWithNoRememberedNode(t)
 	deps, node := healthyRootDoctorDeps(t)
-	api := nodeStatusServer(t, "3.10.1")
+	// The listener accepts late: until it does, the kernel's row for the
+	// connection has no owner and shows uid 0, which is not the node's user.
+	api := nodeStatusServerAcceptingAfter(t, "3.10.1", 150*time.Millisecond)
 	node.APIURL = api.URL
 	// The listener is this test's user. The earlier node's directory is owned
 	// by this user, so if the probe still trusted it, the listener would pass.

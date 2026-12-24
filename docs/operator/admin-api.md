@@ -481,6 +481,11 @@ kernel's socket table, and refuses one the node's user did not run:
 - refused: anyone else. The command prints `the listener on the node's API
   port is not run by the node's user, so nothing was sent and the operator
   token was not given to it`, and exits 1. The request is never written.
+- A connection the listener has not yet accepted has no owner in the socket
+  table. The command waits up to 2 seconds for the accept, then refuses with the
+  same message. A node too busy to accept within 2 seconds (for example at its
+  file-descriptor limit) is refused the same way; run the command again once the
+  node recovers.
 - `ANVIL_CLI_TRUSTED_LISTENER_UIDS` (comma-separated user ids, read from the
   command's environment, never from a config file) adds accepted users. Use it
   only where the node's socket owner is not the data directory's owner, such as

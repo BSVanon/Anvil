@@ -3,12 +3,14 @@
 package main
 
 import (
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/BSVanon/Anvil/internal/doctor"
 )
@@ -16,13 +18,36 @@ import (
 // nodeStatusServer is a node API whose /status reports version.
 func nodeStatusServer(t *testing.T, version string) *httptest.Server {
 	t.Helper()
-	node := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return nodeStatusServerAcceptingAfter(t, version, 0)
+}
+
+// delayedAccept is a listener whose every Accept starts after delay, so the
+// kernel holds a connection that arrives meanwhile unaccepted for that long.
+type delayedAccept struct {
+	net.Listener
+	delay time.Duration
+}
+
+func (l *delayedAccept) Accept() (net.Conn, error) {
+	time.Sleep(l.delay)
+	return l.Listener.Accept()
+}
+
+// nodeStatusServerAcceptingAfter is nodeStatusServer whose listener accepts
+// each connection only after delay.
+func nodeStatusServerAcceptingAfter(t *testing.T, version string, delay time.Duration) *httptest.Server {
+	t.Helper()
+	node := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/status" {
 			http.NotFound(w, r)
 			return
 		}
 		_, _ = w.Write([]byte(`{"version":"` + version + `"}`))
 	}))
+	if delay > 0 {
+		node.Listener = &delayedAccept{Listener: node.Listener, delay: delay}
+	}
+	node.Start()
 	t.Cleanup(node.Close)
 	return node
 }

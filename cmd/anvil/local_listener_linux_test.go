@@ -42,11 +42,11 @@ func TestParseProcEndpointAndTable(t *testing.T) {
 	table := "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n" +
 		fmt.Sprintf("   0: %s %s 01 00000000:00000000 00:00000000 00000000  1234        0 11 1 0\n", procIPv4(local.IP, 9333), procIPv4(remote.IP, 50000)) +
 		fmt.Sprintf("   1: %s %s 01 00000000:00000000 00:00000000 00000000  4321        0 12 1 0\n", procIPv4(local.IP, 9333), procIPv4(remote.IP, 50001))
-	if uid, ok := socketTableOwner(table, local, remote); !ok || uid != 1234 {
-		t.Fatalf("uid=%d ok=%v", uid, ok)
+	if uid, status := socketTableOwner(table, local, remote); status != peerOwned || uid != 1234 {
+		t.Fatalf("uid=%d status=%v", uid, status)
 	}
-	if _, ok := socketTableOwner(table, local, &net.TCPAddr{IP: remote.IP, Port: 50009}); ok {
-		t.Fatal("an unrelated connection matched a row")
+	if _, status := socketTableOwner(table, local, &net.TCPAddr{IP: remote.IP, Port: 50009}); status != peerNoRow {
+		t.Fatalf("an unrelated connection matched a row: status=%v", status)
 	}
 	for _, bad := range []string{"", "0100007F", "0100007F:ZZ", "0100007:2467"} {
 		if _, ok := parseProcEndpoint(bad); ok {
@@ -83,9 +83,16 @@ func useProcTable(t *testing.T, rows ...string) {
 	t.Cleanup(func() { procNetTables = saved })
 }
 
+// tableRow is an established row owned by a socket (inode 11).
 func tableRow(local, remote *net.TCPAddr, uid int) string {
-	return fmt.Sprintf("   0: %s %s 01 00000000:00000000 00:00000000 00000000  %d        0 11 1 0\n",
-		procIPv4(local.IP, local.Port), procIPv4(remote.IP, remote.Port), uid)
+	return tableRowOf(local, remote, uid, 11, "01")
+}
+
+// tableRowOf is a row with the given uid, socket inode and state column. Inode
+// 0 is what the kernel prints for a connection no socket owns yet.
+func tableRowOf(local, remote *net.TCPAddr, uid, inode int, state string) string {
+	return fmt.Sprintf("   0: %s %s %s 00000000:00000000 00:00000000 00000000  %d        0 %d 1 0\n",
+		procIPv4(local.IP, local.Port), procIPv4(remote.IP, remote.Port), state, uid, inode)
 }
 
 func tcp(ip string, port int) *net.TCPAddr { return &net.TCPAddr{IP: net.ParseIP(ip), Port: port} }
