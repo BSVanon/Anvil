@@ -83,6 +83,10 @@ type PaymentGate struct {
 	// this map, its price overrides priceSats for that endpoint.
 	endpointPrices map[string]int
 
+	// offerChecks is the server's routes, for the binding table's checks
+	// before a multipart-capable offer (payment_offer_checks.go).
+	offerChecks *Server
+
 	headerTip         func() uint32 // the node's header tip (checkPaymentDepth, payment_arc.go)
 	headerAtHeight    func(uint32) ([]byte, error)
 	headersFresh      func(time.Time) bool

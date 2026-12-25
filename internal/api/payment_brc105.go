@@ -154,7 +154,11 @@ func parseBRC105Transaction(raw []byte) *beefnorm.BEEF {
 	return parsed
 }
 
-var errBRC105StorageRecordingUnavailable = errors.New("BRC-105 storage recovery is unavailable")
+var (
+	errBRC105StorageRecordingUnavailable = errors.New("BRC-105 storage recovery is unavailable")
+	// errBRC105OfferAnswered: the route's own refusal is already written.
+	errBRC105OfferAnswered = errors.New("BRC-105 offer refused by the route")
+)
 
 func (pg *PaymentGate) offersBRC105(r *http.Request, payees []Payee, tokenGated, disabledFallback bool) bool {
 	if pg == nil || pg.brc105 == nil || tokenGated || disabledFallback || len(payees) != 1 {
@@ -178,6 +182,10 @@ func (pg *PaymentGate) addBRC105Offer(w http.ResponseWriter, r *http.Request) (b
 	if pg.issueLimiter != nil && !hasRateAdmission(r, pg.issueLimiter) && !pg.issueLimiter.allowRequestN(r, 1) {
 		return false, nil
 	}
+	row, multipart := brc105MultipartRow(r)
+	if multipart && pg.refuseBeforeBRC105Offer(w, r, row) {
+		return false, errBRC105OfferAnswered
+	}
 	// An unavailable journal answers before the middleware mints a nonce or the
 	// wallet binds the identity: nothing is created that could not be recorded.
 	if err := pg.brc105.prefixes.ready(); err != nil {
@@ -192,6 +200,8 @@ func (pg *PaymentGate) addBRC105Offer(w http.ResponseWriter, r *http.Request) (b
 		if store == nil || !recovery.ready() || store.CheckDiskSpace(recovery.dir, brc105StorageRecoveryMaxBytes) != nil {
 			return false, errBRC105StorageRecordingUnavailable
 		}
+	} else if multipart && !pg.brc105.recovery.canRecordLarge() {
+		return false, errBRC105StorageRecordingUnavailable
 	}
 	capture := newBRC105ResponseCapture()
 	pg.brc105.factory.HTTPHandler(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
@@ -217,13 +227,16 @@ func (pg *PaymentGate) addBRC105Offer(w http.ResponseWriter, r *http.Request) (b
 	for _, name := range []string{headerBRC105Version, headerBRC105Sats, headerBRC105Prefix} {
 		w.Header().Set(name, capture.header.Get(name))
 	}
-	if storageRequest {
+	if multipart {
 		setBRC105Transports(w.Header(), "header, multipart")
 	}
 	return true, nil
 }
 
 func writeBRC105OfferRefusal(w http.ResponseWriter, err error) {
+	if errors.Is(err, errBRC105OfferAnswered) {
+		return
+	}
 	if errors.Is(err, errBRC105StorageRecordingUnavailable) {
 		writeCodedUnavailable(w, directPaymentBusyRetry, "ERR_PAYMENT_RECORDING", "The payment could not be recorded.")
 		return
@@ -241,6 +254,9 @@ func (pg *PaymentGate) serveBRC105(w http.ResponseWriter, r *http.Request, next 
 	identity, err := middleware.ShouldGetAuthenticatedIdentity(r.Context())
 	if err != nil || identity == nil {
 		writeCodedError(w, http.StatusUnauthorized, "ERR_BRC31_REQUIRED", "BRC-31 authentication is required for BRC-105 payment.")
+		return
+	}
+	if refuseOverBRC105Payload(w, r) {
 		return
 	}
 	payment, err := parseBRC105RequestPayment(r)

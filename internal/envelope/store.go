@@ -146,8 +146,8 @@ func (s *Store) storeDurable(env *Envelope, origin Origin) error {
 	if s.durableFull.Load() {
 		return fmt.Errorf("durable store full: max capacity reached, rejecting new writes")
 	}
-	if len(env.Payload) > s.maxDurableSize {
-		return fmt.Errorf("payload %d bytes exceeds max %d", len(env.Payload), s.maxDurableSize)
+	if err := s.CheckLimits(env); err != nil {
+		return err
 	}
 
 	data, err := env.Marshal()
@@ -159,8 +159,8 @@ func (s *Store) storeDurable(env *Envelope, origin Origin) error {
 }
 
 func (s *Store) storeEphemeral(env *Envelope, origin Origin) error {
-	if env.TTL > s.maxEphemeralTTL {
-		return fmt.Errorf("TTL %d exceeds max %d", env.TTL, s.maxEphemeralTTL)
+	if err := s.CheckLimits(env); err != nil {
+		return err
 	}
 
 	// Keep the signed bytes intact and retain only bounded, validated discovery data.

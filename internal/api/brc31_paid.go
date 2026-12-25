@@ -52,7 +52,9 @@ func (s *Server) optionalPaidBRC31(next http.HandlerFunc) http.HandlerFunc {
 	if s.brc31PaidAuth == nil {
 		return next
 	}
-	authed := brc31FixedAuthFailure(s.brc31PaidAuth, http.HandlerFunc(next))
+	// The unwrap runs after signature verification over the wire bytes
+	// (BRC-118 §6.1), and only for a route whose table row opts in.
+	authed := brc31FixedAuthFailure(s.brc31PaidAuth, s.unwrapBRC105Multipart(http.HandlerFunc(next)))
 	bounded := s.boundBRC31Body(nil, authed)
 	paidHeaders := s.paymentGate != nil && s.paymentGate.brc105 != nil
 	return func(w http.ResponseWriter, r *http.Request) {

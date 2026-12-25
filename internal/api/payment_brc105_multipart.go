@@ -34,8 +34,10 @@ func isBRC105StorageRequest(r *http.Request) bool {
 	return r.Method == http.MethodPost && (r.URL.Path == "/upload" || r.URL.Path == "/renew")
 }
 
+// brc105WireBoundary is the boundary of a request whose route row accepts
+// multipart payments (payment_binding_table.go), or "" for any other request.
 func brc105WireBoundary(r *http.Request) string {
-	if !isBRC105StorageRequest(r) {
+	if _, ok := brc105MultipartRow(r); !ok {
 		return ""
 	}
 	types := r.Header.Values("Content-Type")
@@ -145,6 +147,11 @@ func (s *Server) unwrapBRC105Multipart(next http.Handler) http.Handler {
 		if int64(len(body)) > m.maxBody {
 			s.writeBRC31BodyError(w, &http.MaxBytesError{Limit: m.maxBody})
 			return
+		}
+		if row, _ := brc105MultipartRow(r); row.innerType == innerTypeAuthenticated && contentType != "" {
+			// The handler sees the type the header transport sends for the
+			// same SDK call, so both transports serve one request.
+			contentType = brc105AuthenticatedContentType(contentType)
 		}
 		next.ServeHTTP(w, setBRC105InnerBody(r, contentType, body))
 	})

@@ -86,15 +86,7 @@ func (s *Server) handleBroadcast(w http.ResponseWriter, r *http.Request) {
 	// (the SPV contract) — a bare transaction has no ancestry to validate and is
 	// refused here rather than relayed blind.
 	if result.Confidence == spv.ConfidenceInvalid {
-		if strings.HasPrefix(result.Message, beefscan.Code+":") {
-			refusallog.Log(r, http.StatusUnprocessableEntity, refusallog.ReasonBroadcastTooComplex)
-		}
-		writeJSON(w, http.StatusUnprocessableEntity, BroadcastResponse{
-			TxID:       result.TxID,
-			Status:     deriveBroadcastStatus(result.Confidence, nil),
-			Confidence: result.Confidence,
-			Message:    result.Message,
-		})
+		writeBroadcastInvalid(w, r, result)
 		return
 	}
 
@@ -168,4 +160,18 @@ func (s *Server) handleBroadcast(w http.ResponseWriter, r *http.Request) {
 		counters.Broadcasts.Inc()
 	}
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// writeBroadcastInvalid is POST /broadcast's 422 for a BEEF the validator
+// refused. The paid handler and the check before a payment offer share it.
+func writeBroadcastInvalid(w http.ResponseWriter, r *http.Request, result *spv.Result) {
+	if strings.HasPrefix(result.Message, beefscan.Code+":") {
+		refusallog.Log(r, http.StatusUnprocessableEntity, refusallog.ReasonBroadcastTooComplex)
+	}
+	writeJSON(w, http.StatusUnprocessableEntity, BroadcastResponse{
+		TxID:       result.TxID,
+		Status:     deriveBroadcastStatus(result.Confidence, nil),
+		Confidence: result.Confidence,
+		Message:    result.Message,
+	})
 }

@@ -119,7 +119,7 @@ func TestStorageMultipartCertificateWaitPressureIsRetryable(t *testing.T) {
 		brc31Waits: newBRC31WaitAdmission(false, 1), brc31WaitTimeout: time.Second,
 	}
 	addBRC31WaitTestSession(t, sessions, "pending", false)
-	handler := srv.boundBRC31Body(brc31TestMux("POST /upload", "POST /renew", "POST /data"), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	handler := srv.boundBRC31Body(brc31TestMux("POST /upload", "POST /renew", "POST /listMessages"), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		t.Error("request reached the handler despite a full certificate wait pool")
 	}))
 	const remote = "198.51.100.1:1234"
@@ -135,7 +135,7 @@ func TestStorageMultipartCertificateWaitPressureIsRetryable(t *testing.T) {
 		{"small declared", "/upload", base, strconv.Itoa(routeguard.RetryAfterSeconds), false},
 		{"large declared", "/renew", large, strconv.Itoa(routeguard.RetryAfterSeconds), false},
 		{"chunked", "/upload", large, strconv.Itoa(routeguard.RetryAfterSeconds), true},
-		{"other route", "/data", base, "", false},
+		{"other route", "/listMessages", base, "", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			req := brc31WaitTestRequest(tc.path, "pending", remote)
@@ -200,10 +200,10 @@ func TestStorageMultipartWireLimit(t *testing.T) {
 	header := "--" + boundary + "\r\n" + brc105PaymentPart
 	wire := header + strings.Repeat("x", maxBRC105MultipartBodyBytes-len(header))
 	srv := &Server{}
-	handler := srv.boundBRC31Body(brc31TestMux("POST /upload", "POST /renew", "POST /data"), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	handler := srv.boundBRC31Body(brc31TestMux("POST /upload", "POST /renew", "POST /listMessages"), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	}))
-	for _, path := range []string{"/upload", "/renew", "/data"} {
+	for _, path := range []string{"/upload", "/renew", "/listMessages"} {
 		for _, chunked := range []bool{false, true} {
 			send := func(body string, status int) {
 				t.Helper()
@@ -217,7 +217,7 @@ func TestStorageMultipartWireLimit(t *testing.T) {
 				handler.ServeHTTP(w, req)
 				require.Equal(t, status, w.Code, w.Body.String())
 			}
-			if path == "/data" {
+			if path == "/listMessages" {
 				send(wire, http.StatusRequestEntityTooLarge)
 				continue
 			}

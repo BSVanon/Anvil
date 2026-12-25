@@ -315,6 +315,9 @@ func NewServer(cfg ServerConfig) *Server {
 		s.gossipMgr.SetPresencePurgeHook(s.meshTopicCache.invalidate)
 	}
 	s.bindPaymentCertificates()
+	if s.paymentGate != nil {
+		s.paymentGate.offerChecks = s
+	}
 	if s.nodeWallet != nil {
 		s.initPaidBRC31Auth()
 	}

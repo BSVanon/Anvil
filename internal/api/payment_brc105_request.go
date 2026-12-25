@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"net/http"
+	"strings"
 )
 
 type brc105BodyHashKey struct{}
@@ -25,7 +26,23 @@ func brc105RecoveryBinding(r *http.Request) string {
 	if isBRC105StorageRequest(r) {
 		return brc105StorageRecoveryVersion + brc105RecoveryBindingForType(r, brc105AuthenticatedContentType(contentType))
 	}
+	if row, ok := brc105MultipartRow(r); ok && row.recovery == recoveryMultipartV1 && hasBRC105MultipartPayment(r) {
+		return brc105MultipartRecoveryVersion + brc105RecoveryBindingForType(r, brc105NeutralContentType(contentType))
+	}
 	return brc105RecoveryBindingForType(r, contentType)
+}
+
+// brc105NeutralContentType is the type a multipart-v1 binding hashes: the
+// authenticated media type, with application/octet-stream read as no type.
+// SDK 4.1.1 labels an untyped body part application/octet-stream, while its
+// header transport sends no Content-Type for the same call (a BRC-118 §4.3
+// divergence), so the two transports agree only when both read as none.
+func brc105NeutralContentType(contentType string) string {
+	mediaType := brc105AuthenticatedContentType(contentType)
+	if strings.EqualFold(mediaType, "application/octet-stream") {
+		return ""
+	}
+	return mediaType
 }
 
 func brc105RecoveryBindingForType(r *http.Request, contentType string) string {
@@ -51,6 +68,24 @@ func (rec brc105RecoveryRecord) matchesRequest(r *http.Request) bool {
 	}
 	if isBRC105StorageRequest(r) && !rec.hasStorageBinding() {
 		return rec.Request == brc105RecoveryBindingForType(r, r.Header.Get("Content-Type"))
+	}
+	if !isBRC105StorageRequest(r) {
+		// Either transport may retry the other's record: a multipart record
+		// names the neutral type, a header record the type as sent, which is
+		// the authenticated type for an SDK call (none for an untyped body).
+		contentType := r.Header.Get("Content-Type")
+		_, opted := brc105MultipartRow(r)
+		if hash, versioned := strings.CutPrefix(rec.Request, brc105MultipartRecoveryVersion); versioned {
+			return opted && hash == brc105RecoveryBindingForType(r, brc105NeutralContentType(contentType))
+		}
+		if rec.Request == brc105RecoveryBindingForType(r, contentType) {
+			return true
+		}
+		// A multipart retry whose part carries the SDK's default label
+		// recovers a header record of the same call, typed or untyped.
+		return opted && hasBRC105MultipartPayment(r) && brc105NeutralContentType(contentType) == "" &&
+			(rec.Request == brc105RecoveryBindingForType(r, "") ||
+				rec.Request == brc105RecoveryBindingForType(r, "application/octet-stream"))
 	}
 	return rec.Request == brc105RecoveryBinding(r)
 }

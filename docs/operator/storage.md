@@ -126,9 +126,10 @@ recovery and result replay](../PAYMENTS.md#replaying-a-paid-result).
 
 ## Large payments by multipart
 
-Only `POST /upload` and `POST /renew` accept large BRC-105 payments via
-BRC-118. Their 402 challenges expose `X-BSV-Payment-Transports: header, multipart`
-to CORS clients. Other routes use header-only payment.
+`POST /upload` and `POST /renew` accept large BRC-105 payments via BRC-118,
+as do `POST /broadcast` and `POST /data`. Their 402 challenges expose
+`X-BSV-Payment-Transports: header, multipart` to CORS clients. Other routes use
+header-only payment.
 
 When the payment JSON exceeds 8 KiB, an eligible client sends a signed
 `multipart/form-data` retry with two parts. Send `x-bsv-payment` first as

@@ -107,6 +107,9 @@ func (s *Server) serveTipUpdate(w http.ResponseWriter, r *http.Request, handler 
 	if h == nil || r.Method != http.MethodPost || scopedCallScope(r) != "" || carriesCredential(r) || !h.cred.Active() {
 		return false
 	}
+	if isBRC105PaymentForm(r) {
+		return false
+	}
 	if !h.limiter.allowRequestN(r, 1) {
 		return false
 	}
@@ -286,4 +289,21 @@ func (s *Server) SubscribeEnvelopes(topic string, fn func(*envelope.Envelope)) (
 			close(done)
 		})
 	}
+}
+
+// isBRC105PaymentForm reports a BRC-118 payment form: a multipart-typed body
+// on a route that accepts them whose first bytes are the payment part. It
+// reads at most that fixed prefix (under 130 bytes) and leaves r's body as
+// received. A payment form is never a BEEF, so it is never a tip update; it is
+// read only under the BRC-31 bound (boundBRC31Body), never here.
+func isBRC105PaymentForm(r *http.Request) bool {
+	boundary := brc105WireBoundary(r)
+	if boundary == "" || r.Body == nil {
+		return false
+	}
+	prefix := []byte("--" + boundary + "\r\n" + brc105PaymentPart)
+	peek := make([]byte, len(prefix))
+	n, err := io.ReadFull(r.Body, peek)
+	r.Body = replayBody{Reader: io.MultiReader(bytes.NewReader(peek[:n]), r.Body), Closer: r.Body}
+	return err == nil && bytes.Equal(peek, prefix)
 }

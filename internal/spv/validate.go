@@ -85,31 +85,25 @@ func NewValidator(tracker chaintracker.ChainTracker) *Validator {
 	}
 }
 
-// ValidateBEEF parses a BEEF binary and verifies all merkle proofs against
-// the local header chain using go-sdk's Beef.Verify(). Returns a confidence
-// level based on the verification depth of the transaction ancestry.
-//
-// The BEEF is parsed only through beefnorm.Parse: beefscan prices its
-// structure first, the parse is linear, and what Verify checks, what the
-// confidence counts and what Result.BEEF holds is the subject and the
-// ancestry its verification reads, with one canonical BUMP per block.
-// Transactions outside that ancestry are dropped, not refused: see beefnorm
-// for that divergence from BRC-95.
-//
-// Confidence model (from architecture):
-//   - spv_verified: all ancestors have merkle proofs verified against local headers
-//   - partially_verified: some ancestors confirmed (SPV), some unconfirmed
-//   - unconfirmed: top-level tx has no confirmed ancestors in this BEEF
-//   - invalid: BEEF failed structural or proof validation
-func (v *Validator) ValidateBEEF(ctx context.Context, beef []byte) (*Result, error) {
+// CheckStructure is the refusal ValidateBEEF gives beef before any proof is
+// checked: empty, unparsable, too complex, refused, not a relay format, or
+// not serializable. It is nil when beef passes those checks. It reads beef
+// alone, so the answer is deterministic, and it records no statistics.
+func CheckStructure(beef []byte) *Result {
+	refusal, _, _, _ := checkStructure(beef)
+	return refusal
+}
+
+// checkStructure is ValidateBEEF's structural stage: a refusal and its
+// statistics reason, or the parsed BEEF and its normalized bytes.
+func checkStructure(beef []byte) (*Result, string, *beefnorm.BEEF, []byte) {
 	if len(beef) == 0 {
 		result := &Result{
 			Valid:      false,
 			Confidence: ConfidenceInvalid,
 			Message:    "empty BEEF input",
 		}
-		v.recordResult(result, "empty_input")
-		return result, nil
+		return result, "empty_input", nil, nil
 	}
 
 	n, err := safeParse(beef)
@@ -131,8 +125,7 @@ func (v *Validator) ValidateBEEF(ctx context.Context, beef []byte) (*Result, err
 		default:
 			result.Message = "parse BEEF: " + publicerr.Message(err, "invalid BEEF")
 		}
-		v.recordResult(result, reason)
-		return result, nil
+		return result, reason, nil, nil
 	}
 	// Callers store and relay only V1 and Atomic BEEFs. Apply the same
 	// post-parse format rule as the tip-update credential.
@@ -143,8 +136,7 @@ func (v *Validator) ValidateBEEF(ctx context.Context, beef []byte) (*Result, err
 			Confidence: ConfidenceInvalid,
 			Message:    "parse transaction from BEEF: " + publicerr.Message(err, "invalid transaction"),
 		}
-		v.recordResult(result, "parse_transaction")
-		return result, nil
+		return result, "parse_transaction", nil, nil
 	}
 	normalized, err := n.Bytes()
 	if err != nil {
@@ -154,8 +146,32 @@ func (v *Validator) ValidateBEEF(ctx context.Context, beef []byte) (*Result, err
 			Confidence: ConfidenceInvalid,
 			Message:    "serialize BEEF: " + publicerr.Message(err, "BEEF could not be serialized"),
 		}
-		v.recordResult(result, "parse_beef")
-		return result, nil
+		return result, "parse_beef", nil, nil
+	}
+	return nil, "", n, normalized
+}
+
+// ValidateBEEF parses a BEEF binary and verifies all merkle proofs against
+// the local header chain using go-sdk's Beef.Verify(). Returns a confidence
+// level based on the verification depth of the transaction ancestry.
+//
+// The BEEF is parsed only through beefnorm.Parse: beefscan prices its
+// structure first, the parse is linear, and what Verify checks, what the
+// confidence counts and what Result.BEEF holds is the subject and the
+// ancestry its verification reads, with one canonical BUMP per block.
+// Transactions outside that ancestry are dropped, not refused: see beefnorm
+// for that divergence from BRC-95.
+//
+// Confidence model (from architecture):
+//   - spv_verified: all ancestors have merkle proofs verified against local headers
+//   - partially_verified: some ancestors confirmed (SPV), some unconfirmed
+//   - unconfirmed: top-level tx has no confirmed ancestors in this BEEF
+//   - invalid: BEEF failed structural or proof validation
+func (v *Validator) ValidateBEEF(ctx context.Context, beef []byte) (*Result, error) {
+	refusal, reason, n, normalized := checkStructure(beef)
+	if refusal != nil {
+		v.recordResult(refusal, reason)
+		return refusal, nil
 	}
 	txid := n.Subject.String()
 

@@ -1,6 +1,11 @@
 package routeguard
 
-import "github.com/BSVanon/Anvil/internal/overlay/limits"
+import (
+	"context"
+
+	"github.com/BSVanon/Anvil/internal/overlay/limits"
+	"github.com/BSVanon/Anvil/internal/publicerr"
+)
 
 // The routes' caps and weights, from go-sdk v1.7.7 measured on amd64 as the
 // peak heap in use while one request ran through its route's handler, body
@@ -43,6 +48,32 @@ const (
 // BEEFExpansion.
 func parseHeadroom(n int64) int64 {
 	return min(parseFactor*n+parseFloor, parseAllowance)
+}
+
+// ErrOverPool means a reservation would take its ticket past the guard's
+// whole pool, which no wait can grant: the route refuses it as too large
+// (413), never as busy.
+var ErrOverPool = publicerr.New("request too large for this node")
+
+// ReserveParse adds the parse headroom of a BEEF of n bytes (what BEEFParse
+// adds to Route.Reservation) to what the ticket holds, for a handler that
+// parses a BEEF its route's reservation did not budget a parse for. It
+// returns the bytes reserved, for Unreserve once the parse is done. It fails
+// with ErrOverPool, at once, when the ticket would then hold more than the
+// guard's whole pool, and otherwise as Reserve does: ErrBusy when the bytes
+// are not free within Wait.
+func (t *Ticket) ReserveParse(ctx context.Context, n int64) (int64, error) {
+	need := parseHeadroom(n)
+	t.mu.Lock()
+	over := t.mem+need > t.g.pool
+	t.mu.Unlock()
+	if over {
+		return 0, ErrOverPool
+	}
+	if err := t.Reserve(ctx, need); err != nil {
+		return 0, err
+	}
+	return need, nil
 }
 
 // Expansions and allowances of the JSON routes, measured with 1 MiB bodies.

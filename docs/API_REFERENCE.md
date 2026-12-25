@@ -8,9 +8,9 @@
 | `/stats` | GET | No | Extended stats: envelopes, peers, recent connections, demand; the same `headers` object as `/status` |
 | `/data` | GET | No | Query envelopes by topic (`?since=TIMESTAMP` for incremental; `?pubkey=KEY`, repeatable, keeps only envelopes signed by those keys) |
 | `/data/subscribe` | GET | No | SSE stream of new envelopes by topic (real-time push) |
-| `/data` | POST | Bearer or x402 | Publish a signed envelope |
+| `/data` | POST | Bearer or x402 | Publish a signed envelope. A BRC-105 payment may use the header or BRC-118 multipart ([large payments](PAYMENTS.md#large-brc-105-payments-on-storage)). |
 | `/data` | DELETE | Bearer | Delete a stored envelope by `topic` + `key` |
-| `/broadcast` | POST | Bearer or x402 | Submit BEEF for validation; forwards to ARC if `?arc=true`. Returns derived `status` field. x402 accepted only when node sets a positive broadcast price. |
+| `/broadcast` | POST | Bearer or x402 | Submit BEEF for validation; forwards to ARC if `?arc=true`. Returns derived `status` field. x402 accepted only when node sets a positive broadcast price. A BRC-105 payment may use the header or BRC-118 multipart. |
 | `/messages/subscribe` | GET | Session ticket, or operator token in a header | SSE stream of new BRC-33 messages in real time |
 | `/mesh/status` | GET | No | Rate-limited health snapshot; up to 1,000 newest topics, `upstream_status`, and peer-exchange state |
 | `/mesh/nodes` | GET | No | Rate-limited federation directory; up to 500 nodes with up to 100 topics each |
@@ -130,9 +130,11 @@ Three existing rules keep their place around that order:
   any payment method), that stored result is returned before the
   certificate step. Nothing is served or settled again: it is the answer the
   payment already bought.
-- **A started attempt may finish.** A storage payment the node recorded while
-  its payer was admitted, whose attempt did not complete (for example its
-  insertion was interrupted), may complete after a revocation: that
+- **A started attempt may finish.** A payment on any of the four
+  multipart-capable routes (storage `POST /upload` and `POST /renew`,
+  `POST /broadcast` and `POST /data`) that the node recorded while its payer
+  was admitted, whose attempt did not complete (for example its insertion
+  was interrupted), may complete after a revocation: that
   completion is the one attempt the payment bought. It applies only to a
   priced request that the payment step itself would take as that attempt's
   retry: the same request binding, a recovery record that has not expired,
@@ -1786,7 +1788,7 @@ settlement. While recovery remains pending, reuse the payment and honor any
 refusals and eligibility rules. An already-used payment without a recoverable
 attempt or retained success receives the normal used-payment refusal. See
 [payment recovery and result replay](PAYMENTS.md#replaying-a-paid-result) and
-[large BRC-105 payments on storage](PAYMENTS.md#large-brc-105-payments-on-storage).
+[large BRC-105 payments](PAYMENTS.md#large-brc-105-payments-on-storage).
 
 The operator (an operator identity, or the admin token on
 `POST /admin/storage/upload`) is never charged and never challenged; the node
@@ -3011,6 +3013,12 @@ script until 24 hours after it expires and puts a coin it finds there in the
 node's earnings.
 With `payment.legacy_fixed_payee = true` (the default), a payment to the node's
 fixed identity script is also accepted.
+
+**BRC-105 multipart.** `POST /upload`, `POST /renew`, `POST /broadcast` and
+`POST /data` accept BRC-118 multipart payments and advertise
+`X-BSV-Payment-Transports: header, multipart` in their challenges. Every other
+paid route is header-only. See
+[large BRC-105 payments](PAYMENTS.md#large-brc-105-payments-on-storage).
 
 **BRC-105 payments** (see [PAYMENTS.md](PAYMENTS.md), "BRC-105 authenticated
 payments"). The node verifies the Atomic BEEF against its own headers before

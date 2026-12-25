@@ -107,12 +107,14 @@ Three existing rules keep their place around that order:
 - **Stored results replay first.** On storage `/upload` and `/renew`, the
   stored result of an identical settled payment, whatever the method, is
   returned before the certificate step. Nothing is served or settled again.
-- **A started attempt may finish.** A storage payment recorded while its payer
-  was admitted, whose attempt did not complete, may complete after a
-  revocation: that is the one attempt the payment bought. Only the retry the
-  payment step itself would take qualifies (same request binding, unexpired
-  recovery record, same authenticated payer, prefix used by the same
-  transaction, and a priced request); any other request is refused.
+- **A started attempt may finish.** A payment on any of the four
+  multipart-capable routes (storage `POST /upload` and `POST /renew`,
+  `POST /broadcast` and `POST /data`) recorded while its payer was admitted,
+  whose attempt did not complete, may complete after a revocation: that is
+  the one attempt the payment bought. Only the retry the payment step itself
+  would take qualifies (same request binding, unexpired recovery record,
+  same authenticated payer, prefix used by the same transaction, and a
+  priced request); any other request is refused.
 - **Existing gates keep their order.** The messaging sender policy on
   `/relay/q` and the app-token gate of a token-model topic on `/data` reads
   answer before the paid-route decision, as before. Both refuse before any
@@ -540,12 +542,22 @@ release could not yet be durably written (retry later). It never means that the
 wallet accepted. The relay additionally uses `ERR_RELAY_PAYMENT_UNAVAILABLE`
 when its configured price and the payment gate cannot be made consistent.
 
-## Large BRC-105 payments on storage
+<a id="large-brc-105-payments-on-storage"></a>
 
-Only `POST /upload` and `POST /renew` accept [BRC-118 multipart payments](https://github.com/bitcoin-sv/BRCs/blob/master/payments/0118.md).
+## Large BRC-105 payments (multipart)
+
+`POST /upload`, `POST /renew`, `POST /broadcast` and `POST /data` accept
+[BRC-118 multipart payments](https://github.com/bitcoin-sv/BRCs/blob/master/payments/0118.md).
 Their BRC-105 402 challenges include the CORS-exposed response header
-`X-BSV-Payment-Transports: header, multipart`. Other routes keep header-only
-payment. The existing `X-BSV-Payment` header transport keeps its 256 KiB cap.
+`X-BSV-Payment-Transports: header, multipart`. Every other paid route,
+including `/relay/q`, `POST /q/{id}`, operator side-cars and the paid `GET`
+reads, keeps header-only payment. The existing `X-BSV-Payment` header
+transport keeps its 256 KiB cap on every route. Apart from the refusals
+before a challenge described below, header payments answer as they did
+before multipart. That is checked against the previous release, exchange by
+exchange, for `POST /upload`, `POST /renew`, `POST /broadcast`, `POST /data`,
+`GET /status`, `GET /headers/tip`, `/relay/q`, `POST /q/{id}` and fixed- and
+side-car-priced side-cars, not for every paid `GET` read.
 
 When payment JSON exceeds 8 KiB and multipart is advertised, send the
 authenticated retry as `multipart/form-data`. Put the `x-bsv-payment` part
@@ -555,22 +567,89 @@ body in the `body` part with its own `Content-Type`. In each part send
 capitalization, with CRLF line endings and the standard multipart delimiters.
 The reference clients and ordinary browser and Go `mime/multipart` framing
 use this header form. The authentication signature covers the whole wrapped
-request, including the outer Content-Type and wire body. The server restores
-the original body and its content type for storage processing. The original
-route's payload limit still applies. TypeScript `@bsv/sdk` 4.1.1
-`AuthFetch` selects multipart automatically for eligible large payments.
+request, including the outer Content-Type and wire body, and is checked
+before the node reads the form. The server then restores the original body
+and its content type. On `/broadcast` and `POST /data` the restored
+Content-Type is the media type without parameters, which is what `@bsv/sdk`
+4.1.1 sends for the same call on the header transport, so both transports
+serve the same request. The original route's payload limit still applies.
+TypeScript `@bsv/sdk` 4.1.1 `AuthFetch` selects multipart automatically for
+eligible large payments.
+
+A payment's recovery record binds the method, path, raw query, the media
+type and the SHA-256 of the restored body. A header record keeps the type as
+sent. On `/broadcast` and `POST /data` a multipart record binds a neutral
+type instead: the media type without parameters, with
+`application/octet-stream` read as no type. The reason is that `@bsv/sdk`
+4.1.1 labels an untyped body part `application/octet-stream`, while its
+header transport sends no Content-Type for the same call. This diverges from
+BRC-118 §4.3, which says the part's type matches what the client would have
+sent without wrapping. The SDK makes an untyped call only with a zero-byte
+body (it refuses a nonempty body without a Content-Type), so with the stock
+SDK the difference is a zero-byte body sent with no type by header and as an
+empty `application/octet-stream` part by multipart. A nonempty untyped
+request, which only another client sends, is bound the same way. The handler
+sees the part's label; neither route reads it (`/broadcast` treats any type
+other than `application/json` as raw BEEF, and `POST /data` ignores the
+type). On `POST /data` the price is the node's own `/data` price: a topic's
+declared price applies only to `GET` and `HEAD` reads.
+
+After `503 ERR_PAYMENT_OUTCOME_UNCERTAIN`, retry the same payment with the
+same method, path, query and body bytes. Which transport and type recover
+depends on the record:
+
+- A multipart record recovers on either transport with the same media type.
+  No type and `application/octet-stream` are interchangeable.
+- A header record recovers by header only with the type exactly as first
+  sent, and by multipart with the same media type. A multipart part labelled
+  `application/octet-stream`, the SDK's label for an untyped body, also
+  recovers a header record sent with no type or as
+  `application/octet-stream`. A header record with no type, retried by header
+  as `application/octet-stream`, is refused: that fallback needs multipart.
+- Size limits the switch. A payment over the 256 KiB header cap can't move
+  from multipart to the header transport, and a form over 7,340,032 bytes, or
+  a payment part over 4,194,304 bytes, can't move from the header to
+  multipart.
+
+One shape never recovers across transports: a JSON-typed request with no body,
+which the SDK sends as `{}` on the header transport and as a payment-only form
+on multipart. `/broadcast` and `POST /data` refuse it before any challenge
+(below), so no payment for it exists there. On `/broadcast` and `POST /data`
+a payment buys one attempt: once served, the same payment is refused with
+`400 ERR_INVALID_DERIVATION_PREFIX`. Storage replays its saved result instead.
+
+Before issuing a payable challenge on `/broadcast` or `POST /data`, the node
+refuses a request the route can never serve, with the route's own answer and
+no challenge:
+
+- on `/broadcast`, a body longer than the 10,485,760 bytes the route reads
+  (`413`), a body that holds no BEEF (`400`, for example an empty body or the
+  SDK's default `{}`), or a BEEF the validator refuses before any proof is
+  checked: unparsable, over the transaction-structure limits, or not a relay
+  format (`422`, the same body the paid request would get);
+- on `POST /data`, a node without an envelope store (`503`), a body that is
+  not an envelope (`400`), or an envelope that fails validation, is over the
+  durable payload size, or is over the ephemeral TTL maximum (`422`).
+
+A paid request that reaches these checks anyway still gets them, after
+settlement, as before. The one exception is a `/broadcast` body over
+10,485,760 bytes, which a BRC-105 payment never pays for: the paid request
+is refused with `413` before settlement. While `/broadcast` checks a BEEF
+before the challenge, it reserves the guard's parse allowance for it; when
+the node is too busy to reserve it, the answer is `503` with `Retry-After`
+and no challenge.
 
 | Case | Answer |
 | --- | --- |
 | Malformed payment form, or a payment form accompanied by an `X-BSV-Payment` header | 400 `ERR_MALFORMED_PAYMENT` |
 | Payment part exceeds 4,194,304 bytes | 431 `ERR_MALFORMED_PAYMENT` |
-| Whole multipart body exceeds 7,340,032 bytes, or the unwrapped body exceeds the route limit | 413 |
+| Whole multipart body exceeds 7,340,032 bytes (on every multipart-capable route, `/broadcast` included), or the unwrapped body exceeds the route limit | 413 |
 | Server is busy admitting request bodies | 503 with `Retry-After` |
 | Server is busy with sessions waiting for certificates | 503 `ERR_AUTH_CAPACITY` with `Retry-After` |
 | Request body read timed out | 408 |
-| The node cannot record a payment right now: its payment recovery store is full, or its disk is near the storage free-space floor. No payment is quoted | 503 `ERR_PAYMENT_RECORDING` with `Retry-After` |
+| The node cannot record a payment right now: its payment recovery store is full, its directory cannot be read and written, or (storage) its disk is near the storage free-space floor (on `/broadcast` and `POST /data`, the disk lacks room for one 12 MiB record). No payment is quoted | 503 `ERR_PAYMENT_RECORDING` with `Retry-After` |
 
-The node quotes a storage payment only when it can record one, because a
+The node quotes a multipart-capable payment only when it can record one, because a
 client such as `@bsv/sdk` 4.1.1 `AuthFetch` sends the payment transaction to
 the network before it sends the paid request. Limits that apply after that
 point:
@@ -579,9 +658,9 @@ point:
   shared with `/submit` and `/broadcast`: at most 10,000 transactions, and
   an unconfirmed chain of roughly 7,000 transactions or fewer. Wallets with
   ordinary unconfirmed chains are far inside these limits.
-- If the node becomes busy between the quote and the paid request, it answers
-  503 with `Retry-After`. Retry the identical request with the same payment
-  before the quote expires.
+- If the node becomes busy between the quote and the paid request, or cannot
+  write the payment's recovery record, it answers 503 with `Retry-After`.
+  Retry the identical request with the same payment before the quote expires.
 
 ## What a payment or app token unlocks
 

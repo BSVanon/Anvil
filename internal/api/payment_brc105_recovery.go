@@ -311,7 +311,7 @@ func (rec brc105RecoveryRecord) hasStorageBinding() bool {
 
 func (rec brc105RecoveryRecord) encode() ([]byte, error) {
 	data, err := json.Marshal(rec)
-	if rec.hasStorageBinding() && len(data) > brc105StorageRecoveryMaxBytes {
+	if rec.hasLargeRecordBinding() && len(data) > brc105StorageRecoveryMaxBytes {
 		return nil, errors.New("BRC-105 recovery record exceeds the storage limit")
 	}
 	return data, err
@@ -326,7 +326,7 @@ func (s *brc105RecoveryStore) read(name string) (brc105RecoveryRecord, error) {
 	defer f.Close()
 	dec := json.NewDecoder(io.LimitReader(f, brc105StorageRecoveryMaxBytes))
 	if err := dec.Decode(&rec); err != nil || rec.TxID == "" || len(rec.BEEF) == 0 || rec.Derivation == "" ||
-		(!rec.hasStorageBinding() && dec.InputOffset() > brc105RecoveryMaxBytes) {
+		(!rec.hasLargeRecordBinding() && dec.InputOffset() > brc105RecoveryMaxBytes) {
 		return rec, errors.New("BRC-105 recovery record is unreadable")
 	}
 	if rec.Inserted && rec.Expires == 0 {
@@ -366,7 +366,7 @@ func (pg *PaymentGate) keepBRC105Payment(w http.ResponseWriter, r *http.Request,
 	rec.Derivation = sealed
 	name, err := pg.brc105.recovery.save(rec)
 	if err != nil {
-		if isBRC105StorageRequest(r) {
+		if _, multipart := brc105MultipartRow(r); multipart {
 			setRetryAfter(w, directPaymentBusyRetry)
 		}
 		writeCodedError(w, http.StatusServiceUnavailable, "ERR_PAYMENT_RECORDING", "The payment could not be recorded.")

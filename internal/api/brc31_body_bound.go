@@ -216,13 +216,16 @@ func (s *Server) boundBRC31Body(mux *http.ServeMux, next http.Handler) http.Hand
 		spec = s.channelBRC31BodyRoute(r, spec)
 		spec = s.sidecarBRC31BodyRoute(r, spec)
 		innerLimit := spec.route.MaxBody
-		var boundary string
-		if mux != nil {
-			boundary = brc105WireBoundary(r)
-		}
+		// Recognition reads the route's table row only: storage on the
+		// messagebox sub-mux, the other opted-in routes on the paid chain.
+		boundary := brc105WireBoundary(r)
 		extended := spec.route
 		var prefix []byte
 		if boundary != "" && len(r.Header.Values(HeaderBSVPayment)) == 0 {
+			// Every opted-in route's form gets the SDK's form limit and the
+			// parse weight, /broadcast included, whose own 32 MiB cap stays
+			// for bodies that are not forms: 8 x 7 MiB + 32 MiB of parse
+			// headroom fits an idle guard pool, declared or chunked.
 			extended.MaxBody = maxBRC105MultipartBodyBytes
 			extended.BEEFParse = true
 			prefix = []byte("--" + boundary + "\r\n" + brc105PaymentPart)
@@ -274,7 +277,7 @@ func (s *Server) boundBRC31Body(mux *http.ServeMux, next http.Handler) http.Hand
 		// when the full matching prefix fits in the declared length.
 		if !overInner && prefix != nil && (contentLength < 0 || contentLength >= int64(len(prefix))) {
 			if contentLength >= 0 {
-				extended.MaxBody = innerLimit
+				extended.MaxBody = min(extended.MaxBody, innerLimit)
 			}
 			body, err = ticket.ReadBodyWithPrefix(w, r, spec.route, extended, prefix)
 		} else {

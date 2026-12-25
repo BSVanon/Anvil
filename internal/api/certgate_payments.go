@@ -79,10 +79,11 @@ type paymentCertificatePolicy struct {
 	// operator reports a node operator BRC-31 identity, exempt from the
 	// certificate step on every gated route as storage's operator is.
 	operator func(identity string) bool
-	// settled reports a priced storage request whose BRC-105 payment is the
-	// node's recorded attempt for exactly this request and payer, so the
-	// payment step completes that one attempt (no-refund rule). Only
-	// admitStorage consults it.
+	// settled reports a request on a multipart-capable route whose BRC-105
+	// payment is the node's recorded attempt for exactly this request and
+	// payer, so the payment step completes that one attempt (no-refund
+	// rule). admitStorage consults it for a priced storage request, admit
+	// for /broadcast and POST /data.
 	settled func(*http.Request) bool
 }
 
@@ -161,7 +162,11 @@ func (p *paymentCertificatePolicy) refuse(w http.ResponseWriter, r *http.Request
 // when it answered w. The returned request is marked decided, so a later
 // payment step on it does not decide again.
 func (p *paymentCertificatePolicy) admit(w http.ResponseWriter, r *http.Request) (*http.Request, bool) {
-	return p.decide(w, r, false)
+	// On /broadcast and POST /data, as on storage, a payment's recorded
+	// attempt may finish: the gate admits before it prices, so the exception
+	// is decided here.
+	_, multipart := brc105MultipartRow(r)
+	return p.decide(w, r, multipart && !isBRC105StorageRequest(r))
 }
 
 // admitStorage is admit for a storage upload or renewal at price. A priced
@@ -259,7 +264,7 @@ func (s *Server) bindPaymentCertificates() {
 func (s *Server) usePaymentCertificates(p *paymentCertificatePolicy) {
 	if p != nil {
 		p.operator = s.admin.hasKey
-		p.settled = s.paymentGate.holdsSettledStoragePayment
+		p.settled = s.paymentGate.holdsSettledPayment
 	}
 	s.paymentCertificates = p
 	if s.paymentGate != nil {
@@ -267,8 +272,9 @@ func (s *Server) usePaymentCertificates(p *paymentCertificatePolicy) {
 	}
 }
 
-// holdsSettledStoragePayment reports a storage upload or renewal whose
-// BRC-105 payment is the node's recorded attempt for this exact request, by
+// holdsSettledPayment reports a request on a multipart-capable route
+// (storage upload or renewal, /broadcast, POST /data) whose BRC-105 payment is
+// the node's recorded attempt for this exact request, by
 // the same checks the payment step makes before it serves a retry
 // (serveBRC105): the price binding, the prefix held as used by this
 // transaction, a recovery record bound to this request and not expired,
@@ -276,9 +282,12 @@ func (s *Server) usePaymentCertificates(p *paymentCertificatePolicy) {
 // no request binding cannot establish the original request: no exception.
 // The payment step then completes that attempt; it never settles a second
 // payment.
-func (pg *PaymentGate) holdsSettledStoragePayment(r *http.Request) bool {
-	if pg == nil || pg.brc105 == nil || !isBRC105StorageRequest(r) {
+func (pg *PaymentGate) holdsSettledPayment(r *http.Request) bool {
+	if _, multipart := brc105MultipartRow(r); pg == nil || pg.brc105 == nil || !multipart {
 		return false
+	}
+	if !isBRC105StorageRequest(r) && pg.priceForPath(r.URL.Path) <= 0 {
+		return false // a zero price takes no payment step (admitStorage's rule)
 	}
 	identity, err := middleware.ShouldGetAuthenticatedIdentity(r.Context())
 	if err != nil || identity == nil {
