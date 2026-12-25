@@ -80,9 +80,9 @@ func TestRuntimeCancelsGatewayIPCertWorkers(t *testing.T) {
 		blocked: make(chan struct{}), release: make(chan struct{}),
 	}
 	releaseOrder := sync.OnceFunc(func() { close(transport.release) })
-	oldClient := http.DefaultClient
-	http.DefaultClient = &http.Client{Transport: transport}
-	t.Cleanup(func() { http.DefaultClient = oldClient })
+	oldClient := gatewayIPACMEHTTPClient
+	gatewayIPACMEHTTPClient = &http.Client{Transport: transport}
+	t.Cleanup(func() { gatewayIPACMEHTTPClient = oldClient })
 
 	dir := t.TempDir()
 	certDir := filepath.Join(dir, "acme-ip")

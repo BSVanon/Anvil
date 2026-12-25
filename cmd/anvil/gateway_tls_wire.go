@@ -106,6 +106,10 @@ func prepareGatewayTLS(ctx context.Context, cfg *config.Config, policy *gateway.
 	}
 }
 
+// gatewayIPACMEHTTPClient, when set, reaches the IP-certificate ACME directory
+// in place of the node's Trusted client. Only tests set it.
+var gatewayIPACMEHTTPClient *http.Client
+
 func gatewayIPCertManager(cfg *config.Config, logger *slog.Logger) *gateway.IPCertManager {
 	if cfg.Gateway.IPTLS != "acme" {
 		return nil
@@ -114,6 +118,7 @@ func gatewayIPCertManager(cfg *config.Config, logger *slog.Logger) *gateway.IPCe
 		DataDir: cfg.Node.DataDir, IPs: cfg.Gateway.APIIPs,
 		Directory: cfg.Gateway.IPACMEDirectory, Profile: cfg.Gateway.IPACMEProfile,
 		Email: cfg.Gateway.ACMEEmail, AcceptTOS: cfg.Gateway.AcceptTOS, Logger: logger,
+		HTTPClient: gatewayIPACMEHTTPClient,
 	})
 	if err != nil {
 		logger.Error("gateway: could not initialize IP certificates", "error", err)

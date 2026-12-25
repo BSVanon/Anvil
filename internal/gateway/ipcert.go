@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"math"
 	"net"
+	"net/http"
 	"net/netip"
 	"sync"
 	"time"
@@ -47,6 +48,9 @@ type IPCertConfig struct {
 	IPs                                []string
 	AcceptTOS                          bool
 	Logger                             *slog.Logger
+	// HTTPClient reaches the ACME directory. Nil uses the node's Trusted
+	// client (the operator configured the directory); never http.DefaultClient.
+	HTTPClient *http.Client
 }
 
 // IPCertManager manages one certificate and renewal loop per API IP.
@@ -84,14 +88,18 @@ func NewIPCertManager(cfg IPCertConfig) (*IPCertManager, error) {
 		return nil, err
 	}
 	store.state, err = readIPCertState(store.dir)
+	// The operator configured this directory: reach it as a Trusted host, as
+	// the domain-certificate client does (NewACMEManager), not through
+	// http.DefaultClient, whose guard sends every origin the operator did not
+	// name as a Public client (public HTTPS only).
+	acmeHTTP := cfg.HTTPClient
+	if acmeHTTP == nil {
+		acmeHTTP = netguard.TrustedClient(netguard.Options{})
+	}
 	m := &IPCertManager{
 		cfg: cfg, store: store, stateError: err, ips: ips, clock: systemIPCertClock{},
 		client: func(key *ecdsa.PrivateKey) ipACMEClient {
-			// The operator configured this directory: reach it as a Trusted
-			// host, as the domain-certificate client does (NewACMEManager), not
-			// through http.DefaultClient, whose guard sends every origin the
-			// operator did not name as a Public client (public HTTPS only).
-			return &acme.Client{Key: key, DirectoryURL: cfg.Directory, HTTPClient: netguard.TrustedClient(netguard.Options{})}
+			return &acme.Client{Key: key, DirectoryURL: cfg.Directory, HTTPClient: acmeHTTP}
 		},
 		challenges: ipCertChallenges{pending: make(map[netip.Addr]map[string]string)},
 		certs:      make(map[netip.Addr]*tls.Certificate),
