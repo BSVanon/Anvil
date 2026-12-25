@@ -265,6 +265,7 @@ overlay.slap_trackers
 overlay.topic_max_bytes
 overlay.topic_quota_warn_percent
 overlay.topics
+overlay.uhrp_legacy_admit
 payment.legacy_fixed_payee
 peers.seeds
 providers.bananablocks_url
