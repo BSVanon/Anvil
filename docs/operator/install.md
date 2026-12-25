@@ -245,6 +245,7 @@ of these v3.10.2 keys that you set, for each node:
 
 - `certgate.payments.paths`
 - `envelopes.max_topic_bytes`
+- `mesh.connection_log_max_bytes`
 - `node.settings_restart_hour`
 - `ops.alert_label`
 - `ops.alert_webhook_url`
@@ -252,6 +253,7 @@ of these v3.10.2 keys that you set, for each node:
 - `ops.root_observation`
 - `ops.watch_peers`
 - `overlay.gasp_max_run_bytes`
+- `overlay.uhrp_legacy_admit`
 - `sidecar.events_max`
 - `sidecar.events_queue`
 - `sidecar.events_retention_days`
