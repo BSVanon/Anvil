@@ -10,6 +10,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/BSVanon/Anvil/internal/sidecar"
 )
 
 const (
@@ -145,16 +147,30 @@ func (s *Server) unwrapBRC105Multipart(next http.Handler) http.Handler {
 		ctx := context.WithValue(r.Context(), brc105MultipartKey{}, nil)
 		r = r.WithContext(context.WithValue(ctx, brc105MultipartPaymentKey{}, true))
 		if int64(len(body)) > m.maxBody {
+			if _, sidecarRequest := sidecarEntryOf(r); sidecarRequest {
+				writeSidecarFailure(w, r, sidecar.BodyTooLarge()) // the side-car's own over-cap answer
+				return
+			}
 			s.writeBRC31BodyError(w, &http.MaxBytesError{Limit: m.maxBody})
 			return
 		}
-		if row, _ := brc105MultipartRow(r); row.innerType == innerTypeAuthenticated && contentType != "" {
-			// The handler sees the type the header transport sends for the
-			// same SDK call, so both transports serve one request.
-			contentType = brc105AuthenticatedContentType(contentType)
-		}
-		next.ServeHTTP(w, setBRC105InnerBody(r, contentType, body))
+		row, _ := brc105MultipartRow(r)
+		next.ServeHTTP(w, setBRC105InnerBody(r, brc105InnerContentType(row.innerType, contentType, len(body)), body))
 	})
+}
+
+// brc105InnerContentType is the type the handler sees for a body part, by the
+// row's rule: as sent, or the type the header transport sends for the same
+// SDK call, so both transports serve one request.
+func brc105InnerContentType(rule brc105InnerType, contentType string, bodyLen int) string {
+	if rule == innerTypeLiteral || contentType == "" {
+		return contentType
+	}
+	contentType = brc105AuthenticatedContentType(contentType)
+	if rule == innerTypeNeutral && bodyLen == 0 && strings.EqualFold(contentType, "application/octet-stream") {
+		return "" // SDK 4.1.1's label for an untyped zero-byte body
+	}
+	return contentType
 }
 
 func setBRC105InnerBody(r *http.Request, contentType string, body []byte) *http.Request {

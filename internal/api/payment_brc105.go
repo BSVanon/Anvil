@@ -201,8 +201,26 @@ func (pg *PaymentGate) addBRC105Offer(w http.ResponseWriter, r *http.Request) (b
 		if store == nil || !recovery.ready() || store.CheckDiskSpace(recovery.dir, brc105StorageRecoveryMaxBytes) != nil {
 			return false, errBRC105StorageRecordingUnavailable
 		}
-	} else if multipart && !pg.brc105.recovery.canRecordLarge() {
-		return false, errBRC105StorageRecordingUnavailable
+	}
+	// No offer on a multipart row while the store can record no payment (full,
+	// its directory read-only or not a directory), whatever the offer would
+	// advertise. A multipart offer also needs room for one record of the
+	// largest payment. Without it, a row that took header payments before it
+	// took forms makes the header-only offer it made then (BRC-118 §4.1: a
+	// client assumes header only; SDK 4.1.1 aborts a larger payment before
+	// sending it). /broadcast and POST /data keep step 1's rule: no offer.
+	advertise := multipart && !storageRequest && row.offerAdvertisesMultipart(r)
+	if multipart && !storageRequest {
+		recovery := pg.brc105.recovery
+		if !recovery.canRecord() {
+			return false, errBRC105StorageRecordingUnavailable
+		}
+		if (advertise || row.offerNeedsLargeRecord) && !recovery.hasLargeRoom() {
+			if row.offerNeedsLargeRecord {
+				return false, errBRC105StorageRecordingUnavailable
+			}
+			advertise = false
+		}
 	}
 	capture := newBRC105ResponseCapture()
 	pg.brc105.factory.HTTPHandler(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
@@ -228,7 +246,7 @@ func (pg *PaymentGate) addBRC105Offer(w http.ResponseWriter, r *http.Request) (b
 	for _, name := range []string{headerBRC105Version, headerBRC105Sats, headerBRC105Prefix} {
 		w.Header().Set(name, capture.header.Get(name))
 	}
-	if multipart {
+	if advertise || (multipart && storageRequest && row.offerAdvertisesMultipart(r)) { // never on GET or HEAD (brc105MultipartRow)
 		setBRC105Transports(w.Header(), "header, multipart")
 	}
 	return true, nil

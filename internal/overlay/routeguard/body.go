@@ -178,6 +178,11 @@ func (t *Ticket) read(w http.ResponseWriter, r *http.Request, route, extended Ro
 		}
 		if bytes.Equal(prefix, extendedPrefix) {
 			route = extended
+			// A declared body the extended cap cannot take whole is refused
+			// here, before it reserves for its declared length.
+			if declared && r.ContentLength > route.MaxBody {
+				return fail(&http.MaxBytesError{Limit: route.MaxBody})
+			}
 		}
 		if int64(len(prefix)) > route.MaxBody {
 			return fail(&http.MaxBytesError{Limit: route.MaxBody})

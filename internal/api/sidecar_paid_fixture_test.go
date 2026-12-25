@@ -118,7 +118,14 @@ type paidSidecarFixture struct {
 
 func newPaidSidecarFixture(t *testing.T, configure func(*sidecar.Entry), reply func(http.ResponseWriter, sidecarCall)) *paidSidecarFixture {
 	t.Helper()
-	f := &paidSidecarFixture{storageUploadFixture: newPaidStorageFixture(t, paidStorageRate), stub: newSidecarStub(t, reply)}
+	return newPaidSidecarFixtureWithConfig(t, configure, reply, nil)
+}
+
+// newPaidSidecarFixtureWithConfig is newPaidSidecarFixture with server knobs.
+func newPaidSidecarFixtureWithConfig(t *testing.T, configure func(*sidecar.Entry), reply func(http.ResponseWriter, sidecarCall),
+	server func(*ServerConfig)) *paidSidecarFixture {
+	t.Helper()
+	f := &paidSidecarFixture{storageUploadFixture: newPaidStorageFixtureWithConfig(t, paidStorageRate, server), stub: newSidecarStub(t, reply)}
 	f.registryDir = t.TempDir()
 	registry, secrets := runSidecarRegistryIn(t, f.registryDir, f.stub.server.URL, configure)
 	f.secrets = secrets

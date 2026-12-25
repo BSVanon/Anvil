@@ -125,6 +125,17 @@ func (s *Store) newTollQuoteID(queue string, tollSats uint64) (string, error) {
 	}
 }
 
+// CheckQuoteID refuses, with ErrQuoteInvalid, a quote ID that no quote could
+// have: missing, not hex of the ID length, or naming a toll above the supply.
+// It reads the ID's bytes alone; whether the quote exists, is used or has
+// expired is decided only when it is presented (SendPaid).
+func CheckQuoteID(quoteID string) error {
+	if toll, ok := quotedTollSats(quoteID); !ok || toll > MaxTollSats {
+		return ErrQuoteInvalid
+	}
+	return nil
+}
+
 func quotedTollSats(quoteID string) (uint64, bool) {
 	if !validID(quoteID) {
 		return 0, false

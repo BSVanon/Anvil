@@ -186,7 +186,7 @@ func sidecarBoundPrice(pg *PaymentGate, r *http.Request, max int64, scope string
 	if carriesChannelHeaders(r) {
 		return 0, false
 	}
-	payment, err := parseBRC105Payment(r.Header.Get(HeaderBSVPayment))
+	payment, err := parseBRC105RequestPayment(r)
 	if err != nil {
 		return 0, false
 	}

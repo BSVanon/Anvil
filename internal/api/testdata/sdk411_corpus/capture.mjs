@@ -18,9 +18,10 @@ const { AuthFetch, LockingScript, MerklePath, P2PKH, Peer, PrivateKey, ProtoWall
 const inputs = JSON.parse(readFileSync(inputsFile, 'utf8'))
 
 class StubWallet extends ProtoWallet {
-  constructor (paddingBytes) {
+  constructor (paddingBytes, toll) {
     super(PrivateKey.fromRandom())
     this.paddingBytes = paddingBytes
+    this.toll = toll
   }
 
   async createAction ({ options, outputs }) {
@@ -33,6 +34,8 @@ class StubWallet extends ProtoWallet {
     tx.addInput({ sourceTransaction: parent, sourceOutputIndex: 0, unlockingScript: new UnlockingScript() })
     const [{ satoshis, lockingScript, customInstructions }] = outputs
     tx.addOutput({ satoshis, lockingScript: LockingScript.fromHex(lockingScript) })
+    // A queue toll is the sender's wallet's own output in the same payment.
+    if (this.toll !== undefined) tx.addOutput({ satoshis: this.toll.sats, lockingScript: LockingScript.fromHex(this.toll.scriptHex) })
     if (this.paddingBytes > 0) {
       const padding = LockingScript.fromASM('OP_0 OP_RETURN')
       padding.writeBin(Array(this.paddingBytes).fill(0))
@@ -89,6 +92,25 @@ const beef = Buffer.from(inputs.beefHex, 'hex')
 const beefJSON = JSON.stringify({ beef: inputs.beefHex })
 const upload = JSON.stringify({ fileSize: 1024, retentionPeriod: 60 })
 const renew = JSON.stringify({ uhrpUrl: inputs.uhrpUrl, additionalMinutes: 60 })
+// rowVectors is one row's quirk set: the plain call, a charset type, an
+// escaped query, an escaped path (when the row has one), extra signed headers
+// whose localeCompare order differs from byte order, the default {} body, a
+// typed-empty JSON body and an untyped zero-byte body.
+function rowVectors (name, row, method, target, type, body, escapedPath) {
+  const jsonBody = type === json ? body : '{"m":"hello"}'
+  const list = [
+    { id: `${name}-plain`, row, method, target, type, body },
+    { id: `${name}-json-charset`, row, method, target, type: 'application/json; charset=utf-8', body: jsonBody },
+    { id: `${name}-query-escaped`, row, method, target: target + '?note=a%20b&x=%2F', type, body },
+    { id: `${name}-header-order`, row, method, target, type, body, extra: { 'x-bsv-a_b': '1', 'x-bsv-a0': '2' } },
+    { id: `${name}-default-body`, row, method, target, type: json },
+    { id: `${name}-typed-empty`, row, method, target, type: json, body: '' },
+    { id: `${name}-zero-byte-untyped`, row, method, target, body: new Uint8Array(0) },
+  ]
+  if (escapedPath !== undefined) list.push({ id: `${name}-escaped-path`, row, method, target: escapedPath, type, body })
+  return list
+}
+
 const vectors = [
   { id: 'upload-json', row: 'POST /upload', method: 'POST', target: '/upload', type: json, body: upload },
   { id: 'upload-json-charset', row: 'POST /upload', method: 'POST', target: '/upload', type: 'application/json; charset=utf-8', body: upload },
@@ -111,26 +133,45 @@ const vectors = [
   { id: 'data-default-body', row: 'POST /data', method: 'POST', target: '/data', type: json },
   { id: 'data-typed-empty', row: 'POST /data', method: 'POST', target: '/data', type: json, body: '' },
   { id: 'data-zero-byte-untyped', row: 'POST /data', method: 'POST', target: '/data', body: new Uint8Array(0) },
-  { id: 'relay-json', row: 'POST /relay/q', method: 'POST', target: '/relay/q', type: json, body: JSON.stringify({ to: 'example', body: 'x' }) },
-  { id: 'queue-json', row: 'POST /q/{id}', method: 'POST', target: '/q/example', type: json, body: JSON.stringify({ body: 'x' }) },
-  { id: 'sidecar-fixed-text', row: '* /svc/{name}/... fixed price', method: 'POST', target: '/svc/example/items', type: 'text/plain', body: 'hello' },
-  { id: 'sidecar-dynamic-escaped', row: '* /svc/{name}/... pricing=sidecar', method: 'PUT', target: '/svc/example/a%20b?x=%2F', type: json, body: '{"a":1}' },
-  { id: 'sidecar-delete-no-body', row: '* /svc/{name}/... fixed price', method: 'DELETE', target: '/svc/example/items' },
+  // The step-2 rows. The relay request names the replay fixture's relay
+  // destination; the queue ID is a recorded placeholder the replay maps to
+  // its own queue; the side-car entry is the replay fixture's entry x.
+  ...rowVectors('relay', 'POST /relay/q', 'POST', '/relay/q', json, inputs.relay),
+  ...rowVectors('queue', 'POST /q/{id}', 'POST', `/q/${inputs.queueID}`, 'text/plain', 'hello queue', `/q/%${inputs.queueID.charCodeAt(0).toString(16)}${inputs.queueID.slice(1)}`),
+  // A literal {} message: the same bytes as the SDK default body.
+  { id: 'queue-braces', row: 'POST /q/{id}', method: 'POST', target: `/q/${inputs.queueID}`, type: json, body: '{}' },
+  ...rowVectors('sidecar-fixed', '* /svc/{name}/... fixed price', 'POST', '/svc/x/items', 'text/plain', 'hello', '/svc/x/a%20b'),
+  // A typed call with no body, and a typed empty body that is not JSON.
+  { id: 'sidecar-fixed-typed-no-body', row: '* /svc/{name}/... fixed price', method: 'POST', target: '/svc/x/items', type: 'text/plain' },
+  { id: 'sidecar-fixed-text-empty', row: '* /svc/{name}/... fixed price', method: 'POST', target: '/svc/x/items', type: 'text/plain', body: '' },
+  { id: 'sidecar-delete-no-body', row: '* /svc/{name}/... fixed price', method: 'DELETE', target: '/svc/x/items' },
+  ...rowVectors('sidecar-dynamic', '* /svc/{name}/... pricing=sidecar', 'PUT', '/svc/x/a', json, '{"a":1}', '/svc/x/a%20b?x=%2F'),
+  { id: 'sidecar-dynamic-delete-default-body', row: '* /svc/{name}/... pricing=sidecar', method: 'DELETE', target: '/svc/x/a', type: json },
+  // Fix 1 corpus gaps: a JSON type that is not lowercase, a side-car call
+  // whose own body is a form (SDK 4.1.1 always pays it with a nested form,
+  // paymentTransport.js preparePaymentTransport, so it has no header run), and
+  // a paid queue send whose payment also carries a toll output.
+  { id: 'relay-json-upper', row: 'POST /relay/q', method: 'POST', target: '/relay/q', type: 'Application/JSON', body: inputs.relay },
+  { id: 'sidecar-fixed-json-upper', row: '* /svc/{name}/... fixed price', method: 'POST', target: '/svc/x/items', type: 'Application/JSON', body: '{"a":1}' },
+  { id: 'sidecar-fixed-form', row: '* /svc/{name}/... fixed price', method: 'POST', target: '/svc/x/items', type: 'multipart/form-data; boundary=app-form', body: '--app-form\r\nContent-Disposition: form-data; name="file"\r\nContent-Type: text/plain\r\n\r\nhello form\r\n--app-form--\r\n', formOnly: true },
+  { id: 'queue-toll', row: 'POST /q/{id}', method: 'POST', target: `/q/${inputs.queueID}`, type: 'text/plain', body: 'hello toll', toll: { scriptHex: inputs.tollScriptHex, sats: 25 } },
 ]
 
 const corpus = { sdk: `${pkg.name}@${pkg.version}`, vectors: [] }
 const runs = []
 for (const v of vectors) {
-  runs.push({ v, transport: 'header', limits: undefined, padding: 0 })
+  if (!v.formOnly) runs.push({ v, transport: 'header', limits: undefined, padding: 0 })
   runs.push({ v, transport: 'multipart', limits: { maxPaymentHeaderBytes: 1 }, padding: 0 })
 }
 // The default limits choose multipart on their own for a payment over 8 KiB.
-runs.push({ v: vectors.find(v => v.id === 'broadcast-raw'), transport: 'multipart-default-limits', limits: undefined, padding: 15 * 1024 })
+for (const id of ['broadcast-raw', 'relay-plain', 'queue-plain', 'sidecar-fixed-plain', 'sidecar-dynamic-plain']) {
+  runs.push({ v: vectors.find(v => v.id === id), transport: 'multipart-default-limits', limits: undefined, padding: 15 * 1024 })
+}
 
 for (const { v, transport, limits, padding } of runs) {
   wire = []
   signed.clear()
-  const wallet = new StubWallet(padding)
+  const wallet = new StubWallet(padding, v.toll)
   const auth = new AuthFetch(wallet, undefined, undefined, undefined, {}, recordingFetch)
   const config = { method: v.method, requireMutualAuth: true, signal: AbortSignal.timeout(15000) }
   if (v.type !== undefined || v.extra !== undefined) config.headers = { ...(v.extra ?? {}) }

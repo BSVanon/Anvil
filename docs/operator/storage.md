@@ -127,9 +127,10 @@ recovery and result replay](../PAYMENTS.md#replaying-a-paid-result).
 ## Large payments by multipart
 
 `POST /upload` and `POST /renew` accept large BRC-105 payments via BRC-118,
-as do `POST /broadcast` and `POST /data`. Their 402 challenges expose
-`X-BSV-Payment-Transports: header, multipart` to CORS clients. Other routes use
-header-only payment.
+as does every other paid route with a request body (`POST /broadcast`,
+`POST /data`, `/relay/q`, `POST /q/{id}` and authenticated side-cars). Their
+402 challenges expose `X-BSV-Payment-Transports: header, multipart` to CORS
+clients. The paid `GET` reads use header-only payment.
 
 When the payment JSON exceeds 8 KiB, an eligible client sends a signed
 `multipart/form-data` retry with two parts. Send `x-bsv-payment` first as
@@ -155,7 +156,7 @@ identical retry can be served. A large payment's record can reach about
 retired 15 minutes after its payment is recorded. Allow for about 1.3 GiB of
 recovery records on a node that takes large payments.
 
-See [BRC-118 framing and responses](../PAYMENTS.md#large-brc-105-payments-on-storage).
+See [BRC-118 framing and responses](../PAYMENTS.md#large-brc-105-payments).
 
 ## Daily work
 

@@ -46,13 +46,16 @@ func TestReserveParse(t *testing.T) {
 	}
 	ticket.Unreserve(held)
 
-	small := New(withParse-1, 1, 1, 20*time.Millisecond)
+	// "At once" is measured against a long wait: a ReserveParse that waited
+	// would take the guard's full 10 s, so half of it separates the two
+	// cases however loaded the host (-race) is.
+	small := New(withParse-1, 1, 1, 10*time.Second)
 	ticket = begin(small)
 	if err := ticket.Reserve(t.Context(), plain); err != nil {
 		t.Fatal(err)
 	}
 	started := time.Now()
-	if _, err := ticket.ReserveParse(t.Context(), n); !errors.Is(err, ErrOverPool) || time.Since(started) > 10*time.Millisecond {
+	if _, err := ticket.ReserveParse(t.Context(), n); !errors.Is(err, ErrOverPool) || time.Since(started) > 5*time.Second {
 		t.Fatalf("over the pool: %v after %v, want ErrOverPool at once", err, time.Since(started))
 	}
 

@@ -53,7 +53,7 @@ func (s *Server) serveSidecar(w http.ResponseWriter, r *http.Request) bool {
 			writeSidecarFailure(w, r, sidecar.Unavailable(http.StatusServiceUnavailable))
 			return
 		}
-		s.serveSidecarEntry(w, r, entry)
+		s.serveSidecarEntry(w, holdUnverifiedPaymentForm(r, entry), entry) // payment_multipart_shape.go
 	}, strings.Join(methods, ", "))(w, r)
 	return true
 }
@@ -85,6 +85,10 @@ func writeSidecarMethodNotAllowed(w http.ResponseWriter, entry sidecar.Entry) {
 }
 
 func writeSidecarFailure(w http.ResponseWriter, r *http.Request, failure *sidecar.Failure) {
+	if unverifiedPaymentFormRefused(r) {
+		writeCodedError(w, http.StatusBadRequest, "ERR_MALFORMED_PAYMENT", "A BRC-118 payment form cannot be verified on this route.")
+		return
+	}
 	if failure.Status == http.StatusNotFound {
 		http.NotFound(w, r)
 		return

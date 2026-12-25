@@ -13,6 +13,7 @@ func TestPublicSentinelsRemainIdentifiableWhenWrapped(t *testing.T) {
 		ErrBusy,
 		ErrReadTimeout,
 		ErrValidationBudget,
+		ErrOverPool,
 		ErrMalformedScript,
 		beefscan.ErrTooComplex,
 	} {

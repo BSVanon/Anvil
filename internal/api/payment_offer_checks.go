@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 
+	"github.com/BSVanon/Anvil/internal/capbox"
 	"github.com/BSVanon/Anvil/internal/envelope"
 	"github.com/BSVanon/Anvil/internal/overlay/routeguard"
 	"github.com/BSVanon/Anvil/internal/spv"
@@ -19,9 +20,17 @@ var checkBroadcastStructure = spv.CheckStructure
 // multipart-capable offer is issued, so a payer is never asked to pay for a
 // request the route always refuses (rule 1). It answers r, with the route's
 // own refusal, when it refuses. The paid handler keeps its own checks.
+//
+// A body longer than the row's payloadLimit is refused with 413 from its
+// length alone (BRC-31 has buffered it and set r.ContentLength), before any
+// copy of it is made.
 func (pg *PaymentGate) refuseBeforeBRC105Offer(w http.ResponseWriter, r *http.Request, row paymentBindingRow) bool {
 	if row.offerCheck == nil || pg.offerChecks == nil {
 		return false
+	}
+	if row.payloadLimit > 0 && r.ContentLength > row.payloadLimit {
+		writeError(w, http.StatusRequestEntityTooLarge, "request body too large")
+		return true
 	}
 	return row.offerCheck(pg.offerChecks, w, r, boundedRequestBody(r))
 }
@@ -42,9 +51,20 @@ func boundedRequestBody(r *http.Request) []byte {
 // body the handler sees: for a form, the unwrapped part) is longer. The
 // handler would act on a truncated prefix while the payment's recovery
 // record binds the whole body, so no payment is taken for it.
+//
+// The length is r.ContentLength, which BRC-31 (boundBRC31Body) and the unwrap
+// (setBRC105InnerBody) set to the buffered body's; the body is copied only
+// when a length is not known.
 func refuseOverBRC105Payload(w http.ResponseWriter, r *http.Request) bool {
 	row, ok := brc105MultipartRow(r)
-	if !ok || row.payloadLimit <= 0 || int64(len(boundedRequestBody(r))) <= row.payloadLimit {
+	if !ok || row.payloadLimit <= 0 {
+		return false
+	}
+	length := r.ContentLength
+	if length < 0 {
+		length = int64(len(boundedRequestBody(r)))
+	}
+	if length <= row.payloadLimit {
 		return false
 	}
 	writeError(w, http.StatusRequestEntityTooLarge, "request body too large")
@@ -85,6 +105,25 @@ func refuseUnservableBroadcast(s *Server, w http.ResponseWriter, r *http.Request
 	}
 	if refusal := checkBroadcastStructure(beef); refusal != nil {
 		writeBroadcastInvalid(w, r, refusal)
+		return true
+	}
+	return false
+}
+
+// refuseUnservableQueueMessage refuses what a paid queue send always refuses
+// for these bytes alone, with the handler's own answer: an empty, non-UTF-8
+// or oversized message (capbox.CheckBody), then a quote ID no quote could
+// have (capbox.CheckQuoteID: missing or malformed). Whether the quote exists,
+// is used or has expired, the rate and the queue's quota depend on the
+// queue's state, so the handler checks them after settlement.
+func refuseUnservableQueueMessage(s *Server, w http.ResponseWriter, r *http.Request, body []byte) bool {
+	err := capbox.CheckBody(body)
+	if err == nil {
+		err = capbox.CheckQuoteID(queueQuoteID(r))
+	}
+	if err != nil {
+		queueSendsRefused.Inc()
+		s.writeQueueSendError(w, err)
 		return true
 	}
 	return false

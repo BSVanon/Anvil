@@ -72,16 +72,27 @@ func newSDK411FixtureWith(t *testing.T, configure func(*ServerConfig)) (*storage
 }
 
 func sdk411Counterpart(corpus sdk411Corpus, v sdk411Vector) sdk411Vector {
+	other, ok := sdk411CounterpartOf(corpus, v)
+	if !ok {
+		panic("no counterpart for " + v.ID)
+	}
+	return other
+}
+
+// sdk411CounterpartOf is the same SDK call recorded on the other transport.
+// A call SDK 4.1.1 always pays with a form (a body that is itself a form)
+// has none.
+func sdk411CounterpartOf(corpus sdk411Corpus, v sdk411Vector) (sdk411Vector, bool) {
 	want := "multipart"
 	if strings.HasPrefix(v.Transport, "multipart") {
 		want = "header"
 	}
 	for _, other := range corpus.Vectors {
 		if other.ID == v.ID && other.Transport == want {
-			return other
+			return other, true
 		}
 	}
-	panic("no counterpart for " + v.ID)
+	return sdk411Vector{}, false
 }
 
 func sdk411Replayable(v sdk411Vector) bool {
@@ -208,9 +219,9 @@ func TestSDK411UnservableShapesNeverGetAnOffer(t *testing.T) {
 	require.Zero(t, node.inserted.Load())
 }
 
-// The rows step 2 opts in stay header-only: their requests are never
-// recognized as multipart payments, whatever the form looks like.
-func TestSDK411HeaderOnlyRowsAreNotRecognized(t *testing.T) {
+// Every paid row with a body now accepts multipart: each corpus form is
+// recognized by its row alone (a side-car's by the matched entry).
+func TestSDK411EveryCorpusRowIsRecognized(t *testing.T) {
 	for _, v := range readSDK411Corpus(t).Vectors {
 		if len(v.Steps) != 2 || !v.Steps[1].multipart() {
 			continue
@@ -218,13 +229,7 @@ func TestSDK411HeaderOnlyRowsAreNotRecognized(t *testing.T) {
 		r, _ := sdk411HandlerRequest(t, v.Steps[0])
 		r.Header.Set("Content-Type", v.Steps[1].Headers["content-type"])
 		_, opted := brc105MultipartRow(r)
-		switch v.Row {
-		case "POST /upload", "POST /renew", "POST /broadcast", "POST /data":
-			require.True(t, opted, v.ID)
-			require.NotEmpty(t, brc105WireBoundary(r), v.ID)
-		default:
-			require.False(t, opted, v.ID)
-			require.Empty(t, brc105WireBoundary(r), v.ID)
-		}
+		require.True(t, opted, v.ID)
+		require.NotEmpty(t, brc105WireBoundary(r), v.ID)
 	}
 }

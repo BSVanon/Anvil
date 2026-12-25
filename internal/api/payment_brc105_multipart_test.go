@@ -1,11 +1,13 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -146,12 +148,18 @@ func TestBRC105MultipartStorageReplayRecoveryAndRenewal(t *testing.T) {
 	require.Len(t, f.wallet.internalized(), 2)
 }
 
+// An app's own form reaches a side-car untouched: a signed multipart body
+// whose first part is not the reserved payment part is forwarded byte for
+// byte on the quote and on the paid dispatch. A form whose first part is the
+// reserved payment part is a BRC-118 payment since side-cars accept
+// multipart: it is answered exactly as the same payment on the header
+// transport, and nothing is forwarded.
 func TestBRC105MultipartNativeSidecarForm(t *testing.T) {
 	f := newPaidSidecarFixture(t, dynamicPricing(100), quoting("50"))
 	caller := payingClient(t, brc105BuiltValid)
 	const boundary = "app-form"
 	const contentType = "multipart/form-data; boundary=" + boundary
-	body := []byte(multipartPaymentWire(boundary, `{"transaction":"AA==","derivationPrefix":"aQ==","derivationSuffix":"YQ=="}`, "text/plain", "opaque\x00bytes"))
+	body := []byte("--" + boundary + "\r\nContent-Disposition: form-data; name=\"file\"\r\nContent-Type: text/plain\r\n\r\nopaque\x00bytes\r\n--" + boundary + "--\r\n")
 	client := multipartTestClient(caller, f.client.Transport, contentType)
 	resp, err := client.Fetch(t.Context(), "https://storage.invalid/svc/x/a", &authhttp.SimplifiedFetchRequestOptions{
 		Method: http.MethodPost, Headers: map[string]string{"Content-Type": contentType}, Body: body,
@@ -166,9 +174,57 @@ func TestBRC105MultipartNativeSidecarForm(t *testing.T) {
 		require.Equal(t, contentType, call.header.Get("Content-Type"))
 	}
 	require.Equal(t, []uint64{50}, f.wallet.internalized())
+
+	const payment = `{"transaction":"AA==","derivationPrefix":"aQ==","derivationSuffix":"YQ=="}`
+	answers := map[string]*brc105ReplyCapture{}
+	for name, send := range map[string]func(http.RoundTripper) error{
+		"multipart": func(rt http.RoundTripper) error {
+			form := []byte(multipartPaymentWire(boundary, payment, "text/plain", "opaque\x00bytes"))
+			_, err := multipartTestClient(caller, rt, contentType).Fetch(t.Context(), "https://storage.invalid/svc/x/a",
+				&authhttp.SimplifiedFetchRequestOptions{Method: http.MethodPost, Headers: map[string]string{"Content-Type": contentType}, Body: form})
+			return err
+		},
+		"header": func(rt http.RoundTripper) error {
+			_, err := authhttp.New(caller, authhttp.WithHttpClient(&http.Client{Transport: rt}), authhttp.WithoutLogging()).Fetch(t.Context(),
+				"https://storage.invalid/svc/x/a", &authhttp.SimplifiedFetchRequestOptions{Method: http.MethodPost,
+					Headers: map[string]string{"Content-Type": "text/plain", HeaderBSVPayment: payment}, Body: []byte("opaque\x00bytes")})
+			return err
+		},
+	} {
+		capture := &brc105ReplyCapture{base: f.client.Transport}
+		require.Error(t, send(capture), name, "the 402 carries no offer to pay")
+		answers[name] = capture
+	}
+	require.Equal(t, http.StatusPaymentRequired, answers["header"].status)
+	require.Contains(t, answers["header"].body, codePaymentRequired)
+	require.Equal(t, answers["header"].status, answers["multipart"].status)
+	require.Equal(t, answers["header"].body, answers["multipart"].body)
+	require.Len(t, f.stub.recorded(), 2, "no payment bytes reach the side-car")
+	require.Equal(t, []uint64{50}, f.wallet.internalized())
 }
 
-func TestBRC105MultipartOffersExcludeNonStorage(t *testing.T) {
+// brc105ReplyCapture records the last non-handshake answer's status and body.
+type brc105ReplyCapture struct {
+	base   http.RoundTripper
+	status int
+	body   string
+}
+
+func (c *brc105ReplyCapture) RoundTrip(r *http.Request) (*http.Response, error) {
+	resp, err := c.base.RoundTrip(r)
+	if err != nil || r.URL.Path == "/.well-known/auth" {
+		return resp, err
+	}
+	raw, _ := io.ReadAll(resp.Body)
+	resp.Body = io.NopCloser(bytes.NewReader(raw))
+	c.status, c.body = resp.StatusCode, string(raw)
+	return resp, nil
+}
+
+// A side-car offer names the multipart transport on every method that can
+// carry a form; GET and HEAD offers stay header-only (SDK 4.1.1 never sends
+// a form on them).
+func TestBRC105MultipartOffersExcludeGetAndHead(t *testing.T) {
 	f := newPaidSidecarFixture(t, func(e *sidecar.Entry) {
 		e.PriceSats = 10
 		e.Methods = []string{http.MethodGet, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete}
@@ -181,8 +237,13 @@ func TestBRC105MultipartOffersExcludeNonStorage(t *testing.T) {
 		require.NotNil(t, capture.offer, method)
 		headers := capture.offer.Header
 		require.NotEmpty(t, headers.Get(headerBRC105Prefix), method)
-		require.Empty(t, headers.Get(headerBRC105Transports), method)
-		require.Equal(t, corsPaidExposedHeaders, headers.Get("Access-Control-Expose-Headers"), method)
+		if method == http.MethodGet {
+			require.Empty(t, headers.Get(headerBRC105Transports), method)
+			require.Equal(t, corsPaidExposedHeaders, headers.Get("Access-Control-Expose-Headers"), method)
+			continue
+		}
+		require.Equal(t, "header, multipart", headers.Get(headerBRC105Transports), method)
+		require.Equal(t, corsPaidExposedHeaders+", "+headerBRC105Transports, headers.Get("Access-Control-Expose-Headers"), method)
 	}
 	// A HEAD dispatched by a GET mux pattern must keep the GET offer shape.
 	paid := newPaidStorageFixtureWithConfig(t, paidStorageRate, func(c *ServerConfig) {

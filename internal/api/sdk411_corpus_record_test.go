@@ -1,10 +1,12 @@
 package api
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -21,6 +23,11 @@ import (
 )
 
 const sdk411CorpusFile = "testdata/sdk411_corpus/corpus.json"
+
+// sdk411QueueID is the queue ID the corpus queue vectors name; a replay maps
+// it to its own paid queue (the ID is part of the path, never of a binding
+// rule).
+const sdk411QueueID = "5d411c0a5d411c0a5d411c0a5d411c0a"
 
 // sdk411RenewData is the object the corpus renew vector names, so a replay can
 // store it first.
@@ -51,8 +58,12 @@ func TestRecordSDK411Corpus(t *testing.T) {
 			http.Error(w, "unauthenticated", http.StatusUnauthorized)
 			return
 		}
-		multipart := strings.EqualFold(strings.TrimSpace(strings.Split(r.Header.Get("Content-Type"), ";")[0]), "multipart/form-data")
-		if r.Header.Get(HeaderBSVPayment) == "" && !multipart {
+		// A paid retry carries the payment header or a form whose first part
+		// is the payment; a call whose own body is a form is not paid by it.
+		body, _ := io.ReadAll(r.Body)
+		boundary := brc105BoundaryPattern.FindStringSubmatch(r.Header.Get("Content-Type"))
+		paidForm := boundary != nil && bytes.HasPrefix(body, []byte("--"+boundary[1]+boundary[2]+"\r\n"+brc105PaymentPart))
+		if r.Header.Get(HeaderBSVPayment) == "" && !paidForm {
 			prefix := make([]byte, 16)
 			_, _ = rand.Read(prefix)
 			w.Header().Set(headerBRC105Version, "1.0")
@@ -73,8 +84,14 @@ func TestRecordSDK411Corpus(t *testing.T) {
 	env.Sign(key)
 	envelopeJSON, err := env.Marshal()
 	require.NoError(t, err)
+	relayJSON, err := json.Marshal(relayRequest{To: relayTestDestination, ContentType: "text/plain", Body: base64.StdEncoding.EncodeToString([]byte("corpus relay"))})
+	require.NoError(t, err)
 	inputs, err := json.Marshal(map[string]string{
 		"beefHex": hex.EncodeToString(buildValidBEEF(t)), "envelope": string(envelopeJSON), "uhrpUrl": storageTestURL(t, sdk411RenewData),
+		"relay": string(relayJSON), "queueID": sdk411QueueID,
+		// A placeholder toll script: the replay builds its own payment to its
+		// own queue's toll.
+		"tollScriptHex": "76a914" + strings.Repeat("00", 20) + "88ac",
 	})
 	require.NoError(t, err)
 	scratch := t.TempDir()

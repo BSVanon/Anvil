@@ -8,7 +8,7 @@
 | `/stats` | GET | No | Extended stats: envelopes, peers, recent connections, demand; the same `headers` object as `/status` |
 | `/data` | GET | No | Query envelopes by topic (`?since=TIMESTAMP` for incremental; `?pubkey=KEY`, repeatable, keeps only envelopes signed by those keys) |
 | `/data/subscribe` | GET | No | SSE stream of new envelopes by topic (real-time push) |
-| `/data` | POST | Bearer or x402 | Publish a signed envelope. A BRC-105 payment may use the header or BRC-118 multipart ([large payments](PAYMENTS.md#large-brc-105-payments-on-storage)). |
+| `/data` | POST | Bearer or x402 | Publish a signed envelope. A BRC-105 payment may use the header or BRC-118 multipart ([large payments](PAYMENTS.md#large-brc-105-payments)). |
 | `/data` | DELETE | Bearer | Delete a stored envelope by `topic` + `key` |
 | `/broadcast` | POST | Bearer or x402 | Submit BEEF for validation; forwards to ARC if `?arc=true`. Returns derived `status` field. x402 accepted only when node sets a positive broadcast price. A BRC-105 payment may use the header or BRC-118 multipart. |
 | `/messages/subscribe` | GET | Session ticket, or operator token in a header | SSE stream of new BRC-33 messages in real time |
@@ -130,9 +130,11 @@ Three existing rules keep their place around that order:
   any payment method), that stored result is returned before the
   certificate step. Nothing is served or settled again: it is the answer the
   payment already bought.
-- **A started attempt may finish.** A payment on any of the four
-  multipart-capable routes (storage `POST /upload` and `POST /renew`,
-  `POST /broadcast` and `POST /data`) that the node recorded while its payer
+- **A started attempt may finish.** A payment on a multipart-capable route
+  the certificate step gates by path (storage `POST /upload` and
+  `POST /renew`, `POST /broadcast`, `POST /data`, `/relay/q` and
+  `POST /q/{id}`; side-cars are priced by their entry and take no such
+  exception) that the node recorded while its payer
   was admitted, whose attempt did not complete (for example its insertion
   was interrupted), may complete after a revocation: that
   completion is the one attempt the payment bought. It applies only to a
@@ -855,7 +857,15 @@ transaction must have one output of at least `toll_sats`
 whose locking script is byte-for-byte `locking_script_hex`. Paying a different
 script, splitting the amount across outputs, underpaying, or reusing the node
 fee output for the toll is refused. The quote is durably marked used before
-the message is stored, so it cannot buy two sends.
+the message is stored, so it cannot buy two sends. A BRC-105 payment over
+8 KiB may arrive as a BRC-118 multipart form
+([large payments](PAYMENTS.md#large-brc-105-payments)); a message
+that is empty or not UTF-8 text is refused with `400 ERR_INVALID_MESSAGE_BODY`
+before an authenticated caller is offered BRC-105, and so is a send with no
+quote ID or one no quote could have (not 32 hex characters, or naming a toll
+above the coin supply), with `404 ERR_TOLL_QUOTE_INVALID`, on either payment
+transport (v3.10.1 offered first and refused after settlement). An unknown,
+used or expired quote is still decided after settlement.
 
 Each quote's binding (its script, expiry and used flag only) is kept, used or
 not and across restarts, until `expires_at` plus one quote TTL
@@ -1089,7 +1099,9 @@ one. The node never pays for you. Refusals before the call, such as
 [Settings](operator/settings.md#v391-owner-relay-keys). After a free hourly
 allowance is spent, the route offers BRC-105 payment for `relay.price_sats`
 (`402 ERR_PAYMENT_REQUIRED`), and the paid attempt is not refunded if the
-destination fails.
+destination fails. The challenge advertises `header, multipart`: a payment over
+8 KiB may arrive as a BRC-118 multipart form
+([large payments](PAYMENTS.md#large-brc-105-payments)).
 
 ## Web push devices (v3.9.1+)
 
@@ -1834,7 +1846,7 @@ settlement. While recovery remains pending, reuse the payment and honor any
 refusals and eligibility rules. An already-used payment without a recoverable
 attempt or retained success receives the normal used-payment refusal. See
 [payment recovery and result replay](PAYMENTS.md#replaying-a-paid-result) and
-[large BRC-105 payments](PAYMENTS.md#large-brc-105-payments-on-storage).
+[large BRC-105 payments](PAYMENTS.md#large-brc-105-payments).
 
 The operator (an operator identity, or the admin token on
 `POST /admin/storage/upload`) is never charged and never challenged; the node
@@ -3071,11 +3083,18 @@ node's earnings.
 With `payment.legacy_fixed_payee = true` (the default), a payment to the node's
 fixed identity script is also accepted.
 
-**BRC-105 multipart.** `POST /upload`, `POST /renew`, `POST /broadcast` and
-`POST /data` accept BRC-118 multipart payments and advertise
-`X-BSV-Payment-Transports: header, multipart` in their challenges. Every other
-paid route is header-only. See
-[large BRC-105 payments](PAYMENTS.md#large-brc-105-payments-on-storage).
+**BRC-105 multipart.** Every paid route with a request body accepts BRC-118
+multipart payments: `POST /upload`, `POST /renew`, `POST /broadcast`,
+`POST /data`, `/relay/q`, `POST /q/{id}` on a paid queue, and authenticated
+(`auth = "brc31"`) side-cars, fixed-price or `pricing = "sidecar"`. Their
+challenges advertise `X-BSV-Payment-Transports: header, multipart`, except a
+challenge for a request whose `@bsv/sdk` 4.1.1 multipart retry would differ
+from the quoted request (exactly `{}` under a JSON type on `POST /q/{id}` and
+side-cars, or an empty typed body on side-cars), which stays header-only. The paid
+`GET` reads are header-only. A signed payment form sent to a side-car with
+`auth = "none"` is refused with `400 ERR_MALFORMED_PAYMENT` and never
+forwarded. See
+[large BRC-105 payments](PAYMENTS.md#large-brc-105-payments).
 
 **BRC-105 payments** (see [PAYMENTS.md](PAYMENTS.md), "BRC-105 authenticated
 payments"). The node verifies the Atomic BEEF against its own headers before

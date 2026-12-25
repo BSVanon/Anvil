@@ -6,10 +6,11 @@
     "headers": {
      "Access-Control-Allow-Headers": "Content-Type, Authorization, X-App-Token, X-Anvil-Auth, X402-Proof, X-Bsv-Payment, X-Topics, x-includes-off-chain-values, x-aggregation, X-BSV-Topic, X-Overlay-Cursor, x-bsv-beef, x-bsv-sender, x-bsv-nonce, x-bsv-time, x-bsv-vout, x-bsv-channel, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-sig, X-BSV-Auth-Version, X-BSV-Auth-Message-Type, X-BSV-Auth-Identity-Key, X-BSV-Auth-Nonce, X-BSV-Auth-Your-Nonce, X-BSV-Auth-Signature, X-BSV-Auth-Request-ID, X-BSV-Auth-Requested-Certificates",
      "Access-Control-Allow-Origin": "*",
-     "Access-Control-Expose-Headers": "X-Overlay-Gasp-Enabled, X-Overlay-Gasp-Initial-Sync-Done, X-Overlay-Gasp-Last-Sync-Unix, X-Overlay-Gasp-Interval-Secs, X-Overlay-Gasp-Topic-Sync-Done, X-Overlay-Truncated, X-Overlay-Cursor, X-Overlay-Omitted, X-BEEF-Source, X-BEEF-Subject-Proven, x-bsv-sats, x-bsv-server, x-bsv-channel-accept, x-bsv-channel-terms, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-balance, x-bsv-channel-error, Retry-After, X-BSV-Payment-Version, X-BSV-Payment-Satoshis-Required, X-BSV-Payment-Derivation-Prefix, X-BSV-Payment-Satoshis-Paid, X-BSV-Auth-Version, X-BSV-Auth-Message-Type, X-BSV-Auth-Identity-Key, X-BSV-Auth-Nonce, X-BSV-Auth-Your-Nonce, X-BSV-Auth-Signature, X-BSV-Auth-Request-ID, X-BSV-Auth-Requested-Certificates",
+     "Access-Control-Expose-Headers": "X-Overlay-Gasp-Enabled, X-Overlay-Gasp-Initial-Sync-Done, X-Overlay-Gasp-Last-Sync-Unix, X-Overlay-Gasp-Interval-Secs, X-Overlay-Gasp-Topic-Sync-Done, X-Overlay-Truncated, X-Overlay-Cursor, X-Overlay-Omitted, X-BEEF-Source, X-BEEF-Subject-Proven, x-bsv-sats, x-bsv-server, x-bsv-channel-accept, x-bsv-channel-terms, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-balance, x-bsv-channel-error, Retry-After, X-BSV-Payment-Version, X-BSV-Payment-Satoshis-Required, X-BSV-Payment-Derivation-Prefix, X-BSV-Payment-Satoshis-Paid, X-BSV-Auth-Version, X-BSV-Auth-Message-Type, X-BSV-Auth-Identity-Key, X-BSV-Auth-Nonce, X-BSV-Auth-Your-Nonce, X-BSV-Auth-Signature, X-BSV-Auth-Request-ID, X-BSV-Auth-Requested-Certificates, X-BSV-Payment-Transports",
      "Content-Type": "application/json",
      "X-Bsv-Payment-Derivation-Prefix": "\u003cX-Bsv-Payment-Derivation-Prefix\u003e",
      "X-Bsv-Payment-Satoshis-Required": "10",
+     "X-Bsv-Payment-Transports": "header, multipart",
      "X-Bsv-Payment-Version": "1.0"
     },
     "body": "{\"amount_sats\":10,\"payee_locking_script_hex\":\"\u003cpayee_locking_script_hex\u003e\",\"accepts\":[\"X-Bsv-Payment\"],\"code\":\"ERR_PAYMENT_REQUIRED\"}\n"
@@ -23,7 +24,7 @@
      "Content-Type": "application/json",
      "X-Bsv-Payment-Satoshis-Paid": "10"
     },
-    "body": "{\"txid\":\"\u003ctxid\u003e\",\"status\":\"validated-only\",\"confidence\":\"unconfirmed\",\"stored\":false,\"mempool\":false,\"message\":\"no merkle proofs in BEEF — fully unconfirmed ancestry\"}\n"
+    "body": "{\"txid\":\"46712ed740a5acba3ffd7ae154a698ab7de27408ec6baa6a53c1345a4f9f3609\",\"status\":\"validated-only\",\"confidence\":\"unconfirmed\",\"stored\":false,\"mempool\":false,\"message\":\"no merkle proofs in BEEF — fully unconfirmed ancestry\"}\n"
    }
   ],
   "insertions": 1,
@@ -37,10 +38,11 @@
     "headers": {
      "Access-Control-Allow-Headers": "Content-Type, Authorization, X-App-Token, X-Anvil-Auth, X402-Proof, X-Bsv-Payment, X-Topics, x-includes-off-chain-values, x-aggregation, X-BSV-Topic, X-Overlay-Cursor, x-bsv-beef, x-bsv-sender, x-bsv-nonce, x-bsv-time, x-bsv-vout, x-bsv-channel, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-sig, X-BSV-Auth-Version, X-BSV-Auth-Message-Type, X-BSV-Auth-Identity-Key, X-BSV-Auth-Nonce, X-BSV-Auth-Your-Nonce, X-BSV-Auth-Signature, X-BSV-Auth-Request-ID, X-BSV-Auth-Requested-Certificates",
      "Access-Control-Allow-Origin": "*",
-     "Access-Control-Expose-Headers": "X-Overlay-Gasp-Enabled, X-Overlay-Gasp-Initial-Sync-Done, X-Overlay-Gasp-Last-Sync-Unix, X-Overlay-Gasp-Interval-Secs, X-Overlay-Gasp-Topic-Sync-Done, X-Overlay-Truncated, X-Overlay-Cursor, X-Overlay-Omitted, X-BEEF-Source, X-BEEF-Subject-Proven, x-bsv-sats, x-bsv-server, x-bsv-channel-accept, x-bsv-channel-terms, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-balance, x-bsv-channel-error, Retry-After, X-BSV-Payment-Version, X-BSV-Payment-Satoshis-Required, X-BSV-Payment-Derivation-Prefix, X-BSV-Payment-Satoshis-Paid, X-BSV-Auth-Version, X-BSV-Auth-Message-Type, X-BSV-Auth-Identity-Key, X-BSV-Auth-Nonce, X-BSV-Auth-Your-Nonce, X-BSV-Auth-Signature, X-BSV-Auth-Request-ID, X-BSV-Auth-Requested-Certificates",
+     "Access-Control-Expose-Headers": "X-Overlay-Gasp-Enabled, X-Overlay-Gasp-Initial-Sync-Done, X-Overlay-Gasp-Last-Sync-Unix, X-Overlay-Gasp-Interval-Secs, X-Overlay-Gasp-Topic-Sync-Done, X-Overlay-Truncated, X-Overlay-Cursor, X-Overlay-Omitted, X-BEEF-Source, X-BEEF-Subject-Proven, x-bsv-sats, x-bsv-server, x-bsv-channel-accept, x-bsv-channel-terms, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-balance, x-bsv-channel-error, Retry-After, X-BSV-Payment-Version, X-BSV-Payment-Satoshis-Required, X-BSV-Payment-Derivation-Prefix, X-BSV-Payment-Satoshis-Paid, X-BSV-Auth-Version, X-BSV-Auth-Message-Type, X-BSV-Auth-Identity-Key, X-BSV-Auth-Nonce, X-BSV-Auth-Your-Nonce, X-BSV-Auth-Signature, X-BSV-Auth-Request-ID, X-BSV-Auth-Requested-Certificates, X-BSV-Payment-Transports",
      "Content-Type": "application/json",
      "X-Bsv-Payment-Derivation-Prefix": "\u003cX-Bsv-Payment-Derivation-Prefix\u003e",
      "X-Bsv-Payment-Satoshis-Required": "10",
+     "X-Bsv-Payment-Transports": "header, multipart",
      "X-Bsv-Payment-Version": "1.0"
     },
     "body": "{\"amount_sats\":10,\"payee_locking_script_hex\":\"\u003cpayee_locking_script_hex\u003e\",\"accepts\":[\"X-Bsv-Payment\"],\"code\":\"ERR_PAYMENT_REQUIRED\"}\n"
@@ -54,7 +56,7 @@
      "Content-Type": "application/json",
      "X-Bsv-Payment-Satoshis-Paid": "10"
     },
-    "body": "{\"txid\":\"\u003ctxid\u003e\",\"status\":\"validated-only\",\"confidence\":\"unconfirmed\",\"stored\":false,\"mempool\":false,\"message\":\"no merkle proofs in BEEF — fully unconfirmed ancestry\"}\n"
+    "body": "{\"txid\":\"46712ed740a5acba3ffd7ae154a698ab7de27408ec6baa6a53c1345a4f9f3609\",\"status\":\"validated-only\",\"confidence\":\"unconfirmed\",\"stored\":false,\"mempool\":false,\"message\":\"no merkle proofs in BEEF — fully unconfirmed ancestry\"}\n"
    }
   ],
   "insertions": 1,
@@ -68,10 +70,11 @@
     "headers": {
      "Access-Control-Allow-Headers": "Content-Type, Authorization, X-App-Token, X-Anvil-Auth, X402-Proof, X-Bsv-Payment, X-Topics, x-includes-off-chain-values, x-aggregation, X-BSV-Topic, X-Overlay-Cursor, x-bsv-beef, x-bsv-sender, x-bsv-nonce, x-bsv-time, x-bsv-vout, x-bsv-channel, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-sig, X-BSV-Auth-Version, X-BSV-Auth-Message-Type, X-BSV-Auth-Identity-Key, X-BSV-Auth-Nonce, X-BSV-Auth-Your-Nonce, X-BSV-Auth-Signature, X-BSV-Auth-Request-ID, X-BSV-Auth-Requested-Certificates",
      "Access-Control-Allow-Origin": "*",
-     "Access-Control-Expose-Headers": "X-Overlay-Gasp-Enabled, X-Overlay-Gasp-Initial-Sync-Done, X-Overlay-Gasp-Last-Sync-Unix, X-Overlay-Gasp-Interval-Secs, X-Overlay-Gasp-Topic-Sync-Done, X-Overlay-Truncated, X-Overlay-Cursor, X-Overlay-Omitted, X-BEEF-Source, X-BEEF-Subject-Proven, x-bsv-sats, x-bsv-server, x-bsv-channel-accept, x-bsv-channel-terms, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-balance, x-bsv-channel-error, Retry-After, X-BSV-Payment-Version, X-BSV-Payment-Satoshis-Required, X-BSV-Payment-Derivation-Prefix, X-BSV-Payment-Satoshis-Paid, X-BSV-Auth-Version, X-BSV-Auth-Message-Type, X-BSV-Auth-Identity-Key, X-BSV-Auth-Nonce, X-BSV-Auth-Your-Nonce, X-BSV-Auth-Signature, X-BSV-Auth-Request-ID, X-BSV-Auth-Requested-Certificates",
+     "Access-Control-Expose-Headers": "X-Overlay-Gasp-Enabled, X-Overlay-Gasp-Initial-Sync-Done, X-Overlay-Gasp-Last-Sync-Unix, X-Overlay-Gasp-Interval-Secs, X-Overlay-Gasp-Topic-Sync-Done, X-Overlay-Truncated, X-Overlay-Cursor, X-Overlay-Omitted, X-BEEF-Source, X-BEEF-Subject-Proven, x-bsv-sats, x-bsv-server, x-bsv-channel-accept, x-bsv-channel-terms, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-balance, x-bsv-channel-error, Retry-After, X-BSV-Payment-Version, X-BSV-Payment-Satoshis-Required, X-BSV-Payment-Derivation-Prefix, X-BSV-Payment-Satoshis-Paid, X-BSV-Auth-Version, X-BSV-Auth-Message-Type, X-BSV-Auth-Identity-Key, X-BSV-Auth-Nonce, X-BSV-Auth-Your-Nonce, X-BSV-Auth-Signature, X-BSV-Auth-Request-ID, X-BSV-Auth-Requested-Certificates, X-BSV-Payment-Transports",
      "Content-Type": "application/json",
      "X-Bsv-Payment-Derivation-Prefix": "\u003cX-Bsv-Payment-Derivation-Prefix\u003e",
      "X-Bsv-Payment-Satoshis-Required": "10",
+     "X-Bsv-Payment-Transports": "header, multipart",
      "X-Bsv-Payment-Version": "1.0"
     },
     "body": "{\"amount_sats\":10,\"payee_locking_script_hex\":\"\u003cpayee_locking_script_hex\u003e\",\"accepts\":[\"X-Bsv-Payment\"],\"code\":\"ERR_PAYMENT_REQUIRED\"}\n"
@@ -181,7 +184,18 @@
   ],
   "insertions": 0,
   "recoveryFiles": 0,
-  "resultFiles": 2
+  "resultFiles": 2,
+  "calls": [
+   {
+    "method": "POST",
+    "target": "https://relay-target.example/q/0123456789abcdef0123456789abcdef",
+    "headers": {
+     "Content-Type": "text/plain",
+     "User-Agent": ""
+    },
+    "body": "x"
+   }
+  ]
  },
  "relay-paid": {
   "exchanges": [
@@ -215,7 +229,18 @@
   ],
   "insertions": 1,
   "recoveryFiles": 0,
-  "resultFiles": 2
+  "resultFiles": 2,
+  "calls": [
+   {
+    "method": "POST",
+    "target": "https://relay-target.example/q/0123456789abcdef0123456789abcdef",
+    "headers": {
+     "Content-Type": "text/plain",
+     "User-Agent": ""
+    },
+    "body": "x"
+   }
+  ]
  },
  "renew": {
   "exchanges": [
@@ -244,7 +269,7 @@
      "Content-Type": "application/json",
      "X-Bsv-Payment-Satoshis-Paid": "209"
     },
-    "body": "{\"amount\":209,\"newExpiryTime\":\"\u003cnewExpiryTime\u003e\",\"prevExpiryTime\":\"\u003cprevExpiryTime\u003e\",\"status\":\"success\"}\n"
+    "body": "{\"amount\":209,\"newExpiryTime\":7200,\"prevExpiryTime\":3600,\"status\":\"success\"}\n"
    }
   ],
   "insertions": 1,
@@ -282,7 +307,41 @@
   ],
   "insertions": 1,
   "recoveryFiles": 0,
-  "resultFiles": 0
+  "resultFiles": 0,
+  "calls": [
+   {
+    "method": "POST",
+    "target": "/a?",
+    "headers": {
+     "Content-Length": "6",
+     "Content-Type": "text/plain",
+     "X-Anvil-Sidecar-Identity-Key": "\u003cX-Anvil-Sidecar-Identity-Key\u003e",
+     "X-Anvil-Sidecar-Payment-Accepted": "false",
+     "X-Anvil-Sidecar-Payment-Txid": "",
+     "X-Anvil-Sidecar-Request-Id": "\u003cX-Anvil-Sidecar-Request-Id\u003e",
+     "X-Anvil-Sidecar-Satoshis-Paid": "0",
+     "X-Anvil-Sidecar-Signature": "\u003cX-Anvil-Sidecar-Signature\u003e",
+     "X-Anvil-Sidecar-Timestamp": "\u003cX-Anvil-Sidecar-Timestamp\u003e"
+    },
+    "body": "golden"
+   },
+   {
+    "method": "POST",
+    "target": "/a?",
+    "headers": {
+     "Content-Length": "6",
+     "Content-Type": "text/plain",
+     "X-Anvil-Sidecar-Identity-Key": "\u003cX-Anvil-Sidecar-Identity-Key\u003e",
+     "X-Anvil-Sidecar-Payment-Accepted": "true",
+     "X-Anvil-Sidecar-Payment-Txid": "\u003cX-Anvil-Sidecar-Payment-Txid\u003e",
+     "X-Anvil-Sidecar-Request-Id": "\u003cX-Anvil-Sidecar-Request-Id\u003e",
+     "X-Anvil-Sidecar-Satoshis-Paid": "50",
+     "X-Anvil-Sidecar-Signature": "\u003cX-Anvil-Sidecar-Signature\u003e",
+     "X-Anvil-Sidecar-Timestamp": "\u003cX-Anvil-Sidecar-Timestamp\u003e"
+    },
+    "body": "golden"
+   }
+  ]
  },
  "sidecar-fixed": {
   "exchanges": [
@@ -315,7 +374,25 @@
   ],
   "insertions": 1,
   "recoveryFiles": 0,
-  "resultFiles": 0
+  "resultFiles": 0,
+  "calls": [
+   {
+    "method": "POST",
+    "target": "/a?",
+    "headers": {
+     "Content-Length": "6",
+     "Content-Type": "text/plain",
+     "X-Anvil-Sidecar-Identity-Key": "\u003cX-Anvil-Sidecar-Identity-Key\u003e",
+     "X-Anvil-Sidecar-Payment-Accepted": "true",
+     "X-Anvil-Sidecar-Payment-Txid": "\u003cX-Anvil-Sidecar-Payment-Txid\u003e",
+     "X-Anvil-Sidecar-Request-Id": "\u003cX-Anvil-Sidecar-Request-Id\u003e",
+     "X-Anvil-Sidecar-Satoshis-Paid": "410",
+     "X-Anvil-Sidecar-Signature": "\u003cX-Anvil-Sidecar-Signature\u003e",
+     "X-Anvil-Sidecar-Timestamp": "\u003cX-Anvil-Sidecar-Timestamp\u003e"
+    },
+    "body": "golden"
+   }
+  ]
  },
  "status": {
   "exchanges": [
@@ -347,7 +424,7 @@
      "Vary": "Authorization|X-Anvil-Auth",
      "X-Bsv-Payment-Satoshis-Paid": "5"
     },
-    "body": "{\"headers\":{\"checkpoint\":{\"height\":976000,\"hash\":\"00000000000000000410f3a9b647da18f6421063b9a9a0c34889037d7fddee8f\",\"ok\":null,\"state\":\"not_reached\"},\"difficulty_check\":{\"mode\":\"observe\",\"checked\":0,\"mismatches\":0},\"hash\":\"000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f\",\"height\":0,\"rules\":{\"mode\":\"enforce\",\"violations\":0},\"sync_lag_secs\":\"\u003csync_lag_secs\u003e\",\"tip_time\":\"2009-01-03T18:15:05Z\",\"work\":\"0\"},\"identity_key\":\"\u003cidentity_key\u003e\",\"node\":\"anvil\",\"overlay_health\":{\"lookup_errors_recent_1h\":0,\"lookup_errors_total\":0,\"self_test_ok\":true},\"version\":\"3.10.1\",\"warnings\":[\"headers are stale (sync lag \u003csecs\u003es)\"]}\n"
+    "body": "{\"headers\":{\"checkpoint\":{\"height\":976000,\"hash\":\"00000000000000000410f3a9b647da18f6421063b9a9a0c34889037d7fddee8f\",\"ok\":null,\"state\":\"not_reached\"},\"difficulty_check\":{\"mode\":\"observe\",\"checked\":0,\"mismatches\":0},\"hash\":\"000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f\",\"height\":0,\"rules\":{\"mode\":\"enforce\",\"violations\":0},\"sync_lag_secs\":-1,\"tip_time\":\"2009-01-03T18:15:05Z\",\"work\":\"0\"},\"identity_key\":\"\u003cidentity_key\u003e\",\"node\":\"anvil\",\"overlay_health\":{\"lookup_errors_recent_1h\":0,\"lookup_errors_total\":0,\"self_test_ok\":true},\"version\":\"\u003cversion.Version\u003e\",\"warnings\":[\"headers are stale (sync lag \u003csecs\u003es)\"]}\n"
    }
   ],
   "insertions": 1,

@@ -1,0 +1,173 @@
+{
+ "file * /svc/{name}/... fixed price": {
+  "status": 402,
+  "headers": {
+   "Access-Control-Allow-Headers": "Content-Type, Authorization, X-App-Token, X-Anvil-Auth, X402-Proof, X-Bsv-Payment, X-Topics, x-includes-off-chain-values, x-aggregation, X-BSV-Topic, X-Overlay-Cursor, x-bsv-beef, x-bsv-sender, x-bsv-nonce, x-bsv-time, x-bsv-vout, x-bsv-channel, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-sig, X-BSV-Auth-Version, X-BSV-Auth-Message-Type, X-BSV-Auth-Identity-Key, X-BSV-Auth-Nonce, X-BSV-Auth-Your-Nonce, X-BSV-Auth-Signature, X-BSV-Auth-Request-ID, X-BSV-Auth-Requested-Certificates",
+   "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
+   "Access-Control-Allow-Origin": "*",
+   "Access-Control-Expose-Headers": "X-Overlay-Gasp-Enabled, X-Overlay-Gasp-Initial-Sync-Done, X-Overlay-Gasp-Last-Sync-Unix, X-Overlay-Gasp-Interval-Secs, X-Overlay-Gasp-Topic-Sync-Done, X-Overlay-Truncated, X-Overlay-Cursor, X-Overlay-Omitted, X-BEEF-Source, X-BEEF-Subject-Proven, x-bsv-sats, x-bsv-server, x-bsv-channel-accept, x-bsv-channel-terms, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-balance, x-bsv-channel-error, Retry-After, X-BSV-Payment-Version, X-BSV-Payment-Satoshis-Required, X-BSV-Payment-Derivation-Prefix, X-BSV-Payment-Satoshis-Paid, X-BSV-Auth-Version, X-BSV-Auth-Message-Type, X-BSV-Auth-Identity-Key, X-BSV-Auth-Nonce, X-BSV-Auth-Your-Nonce, X-BSV-Auth-Signature, X-BSV-Auth-Request-ID, X-BSV-Auth-Requested-Certificates",
+   "Content-Type": "application/json",
+   "X-Bsv-Payment-Derivation-Prefix": "\u003cX-Bsv-Payment-Derivation-Prefix\u003e",
+   "X-Bsv-Payment-Satoshis-Required": "410",
+   "X-Bsv-Payment-Version": "1.0"
+  },
+  "body": "{\"status\":\"error\",\"code\":\"ERR_PAYMENT_REQUIRED\",\"description\":\"Payment is required for this sidecar request.\",\"error\":\"Payment is required for this sidecar request.\"}\n"
+ },
+ "file * /svc/{name}/... pricing=sidecar": {
+  "status": 402,
+  "headers": {
+   "Access-Control-Allow-Headers": "Content-Type, Authorization, X-App-Token, X-Anvil-Auth, X402-Proof, X-Bsv-Payment, X-Topics, x-includes-off-chain-values, x-aggregation, X-BSV-Topic, X-Overlay-Cursor, x-bsv-beef, x-bsv-sender, x-bsv-nonce, x-bsv-time, x-bsv-vout, x-bsv-channel, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-sig, X-BSV-Auth-Version, X-BSV-Auth-Message-Type, X-BSV-Auth-Identity-Key, X-BSV-Auth-Nonce, X-BSV-Auth-Your-Nonce, X-BSV-Auth-Signature, X-BSV-Auth-Request-ID, X-BSV-Auth-Requested-Certificates",
+   "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
+   "Access-Control-Allow-Origin": "*",
+   "Access-Control-Expose-Headers": "X-Overlay-Gasp-Enabled, X-Overlay-Gasp-Initial-Sync-Done, X-Overlay-Gasp-Last-Sync-Unix, X-Overlay-Gasp-Interval-Secs, X-Overlay-Gasp-Topic-Sync-Done, X-Overlay-Truncated, X-Overlay-Cursor, X-Overlay-Omitted, X-BEEF-Source, X-BEEF-Subject-Proven, x-bsv-sats, x-bsv-server, x-bsv-channel-accept, x-bsv-channel-terms, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-balance, x-bsv-channel-error, Retry-After, X-BSV-Payment-Version, X-BSV-Payment-Satoshis-Required, X-BSV-Payment-Derivation-Prefix, X-BSV-Payment-Satoshis-Paid, X-BSV-Auth-Version, X-BSV-Auth-Message-Type, X-BSV-Auth-Identity-Key, X-BSV-Auth-Nonce, X-BSV-Auth-Your-Nonce, X-BSV-Auth-Signature, X-BSV-Auth-Request-ID, X-BSV-Auth-Requested-Certificates",
+   "Content-Type": "application/json",
+   "X-Bsv-Payment-Derivation-Prefix": "\u003cX-Bsv-Payment-Derivation-Prefix\u003e",
+   "X-Bsv-Payment-Satoshis-Required": "50",
+   "X-Bsv-Payment-Version": "1.0"
+  },
+  "body": "{\"status\":\"error\",\"code\":\"ERR_PAYMENT_REQUIRED\",\"description\":\"Payment is required for this sidecar request.\",\"error\":\"Payment is required for this sidecar request.\"}\n"
+ },
+ "file POST /q/{id}": {
+  "status": 402,
+  "headers": {
+   "Access-Control-Allow-Headers": "Content-Type, Authorization, X-App-Token, X-Anvil-Auth, X402-Proof, X-Bsv-Payment, X-Topics, x-includes-off-chain-values, x-aggregation, X-BSV-Topic, X-Overlay-Cursor, x-bsv-beef, x-bsv-sender, x-bsv-nonce, x-bsv-time, x-bsv-vout, x-bsv-channel, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-sig, X-BSV-Auth-Version, X-BSV-Auth-Message-Type, X-BSV-Auth-Identity-Key, X-BSV-Auth-Nonce, X-BSV-Auth-Your-Nonce, X-BSV-Auth-Signature, X-BSV-Auth-Request-ID, X-BSV-Auth-Requested-Certificates",
+   "Access-Control-Allow-Methods": "POST, OPTIONS",
+   "Access-Control-Allow-Origin": "*",
+   "Access-Control-Expose-Headers": "X-Overlay-Gasp-Enabled, X-Overlay-Gasp-Initial-Sync-Done, X-Overlay-Gasp-Last-Sync-Unix, X-Overlay-Gasp-Interval-Secs, X-Overlay-Gasp-Topic-Sync-Done, X-Overlay-Truncated, X-Overlay-Cursor, X-Overlay-Omitted, X-BEEF-Source, X-BEEF-Subject-Proven, x-bsv-sats, x-bsv-server, x-bsv-channel-accept, x-bsv-channel-terms, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-balance, x-bsv-channel-error, Retry-After, X-BSV-Payment-Version, X-BSV-Payment-Satoshis-Required, X-BSV-Payment-Derivation-Prefix, X-BSV-Payment-Satoshis-Paid, X-BSV-Auth-Version, X-BSV-Auth-Message-Type, X-BSV-Auth-Identity-Key, X-BSV-Auth-Nonce, X-BSV-Auth-Your-Nonce, X-BSV-Auth-Signature, X-BSV-Auth-Request-ID, X-BSV-Auth-Requested-Certificates",
+   "Cache-Control": "no-store",
+   "Content-Type": "application/json",
+   "X-Bsv-Payment-Derivation-Prefix": "\u003cX-Bsv-Payment-Derivation-Prefix\u003e",
+   "X-Bsv-Payment-Satoshis-Required": "10",
+   "X-Bsv-Payment-Version": "1.0"
+  },
+  "body": "{\"amount_sats\":10,\"payee_locking_script_hex\":\"\u003cpayee_locking_script_hex\u003e\",\"accepts\":[\"X-Bsv-Payment\"],\"code\":\"ERR_PAYMENT_REQUIRED\"}\n"
+ },
+ "file POST /relay/q": {
+  "status": 402,
+  "headers": {
+   "Access-Control-Allow-Headers": "Content-Type, Authorization, X-App-Token, X-Anvil-Auth, X402-Proof, X-Bsv-Payment, X-Topics, x-includes-off-chain-values, x-aggregation, X-BSV-Topic, X-Overlay-Cursor, x-bsv-beef, x-bsv-sender, x-bsv-nonce, x-bsv-time, x-bsv-vout, x-bsv-channel, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-sig, X-BSV-Auth-Version, X-BSV-Auth-Message-Type, X-BSV-Auth-Identity-Key, X-BSV-Auth-Nonce, X-BSV-Auth-Your-Nonce, X-BSV-Auth-Signature, X-BSV-Auth-Request-ID, X-BSV-Auth-Requested-Certificates",
+   "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
+   "Access-Control-Allow-Origin": "*",
+   "Access-Control-Expose-Headers": "X-Overlay-Gasp-Enabled, X-Overlay-Gasp-Initial-Sync-Done, X-Overlay-Gasp-Last-Sync-Unix, X-Overlay-Gasp-Interval-Secs, X-Overlay-Gasp-Topic-Sync-Done, X-Overlay-Truncated, X-Overlay-Cursor, X-Overlay-Omitted, X-BEEF-Source, X-BEEF-Subject-Proven, x-bsv-sats, x-bsv-server, x-bsv-channel-accept, x-bsv-channel-terms, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-balance, x-bsv-channel-error, Retry-After, X-BSV-Payment-Version, X-BSV-Payment-Satoshis-Required, X-BSV-Payment-Derivation-Prefix, X-BSV-Payment-Satoshis-Paid, X-BSV-Auth-Version, X-BSV-Auth-Message-Type, X-BSV-Auth-Identity-Key, X-BSV-Auth-Nonce, X-BSV-Auth-Your-Nonce, X-BSV-Auth-Signature, X-BSV-Auth-Request-ID, X-BSV-Auth-Requested-Certificates",
+   "Content-Type": "application/json",
+   "X-Bsv-Payment-Derivation-Prefix": "\u003cX-Bsv-Payment-Derivation-Prefix\u003e",
+   "X-Bsv-Payment-Satoshis-Required": "7",
+   "X-Bsv-Payment-Version": "1.0"
+  },
+  "body": "{\"amount_sats\":7,\"payee_locking_script_hex\":\"\u003cpayee_locking_script_hex\u003e\",\"accepts\":[\"X-Bsv-Payment\"],\"code\":\"ERR_PAYMENT_REQUIRED\"}\n"
+ },
+ "low-disk * /svc/{name}/... fixed price": {
+  "status": 402,
+  "headers": {
+   "Access-Control-Allow-Headers": "Content-Type, Authorization, X-App-Token, X-Anvil-Auth, X402-Proof, X-Bsv-Payment, X-Topics, x-includes-off-chain-values, x-aggregation, X-BSV-Topic, X-Overlay-Cursor, x-bsv-beef, x-bsv-sender, x-bsv-nonce, x-bsv-time, x-bsv-vout, x-bsv-channel, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-sig, X-BSV-Auth-Version, X-BSV-Auth-Message-Type, X-BSV-Auth-Identity-Key, X-BSV-Auth-Nonce, X-BSV-Auth-Your-Nonce, X-BSV-Auth-Signature, X-BSV-Auth-Request-ID, X-BSV-Auth-Requested-Certificates",
+   "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
+   "Access-Control-Allow-Origin": "*",
+   "Access-Control-Expose-Headers": "X-Overlay-Gasp-Enabled, X-Overlay-Gasp-Initial-Sync-Done, X-Overlay-Gasp-Last-Sync-Unix, X-Overlay-Gasp-Interval-Secs, X-Overlay-Gasp-Topic-Sync-Done, X-Overlay-Truncated, X-Overlay-Cursor, X-Overlay-Omitted, X-BEEF-Source, X-BEEF-Subject-Proven, x-bsv-sats, x-bsv-server, x-bsv-channel-accept, x-bsv-channel-terms, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-balance, x-bsv-channel-error, Retry-After, X-BSV-Payment-Version, X-BSV-Payment-Satoshis-Required, X-BSV-Payment-Derivation-Prefix, X-BSV-Payment-Satoshis-Paid, X-BSV-Auth-Version, X-BSV-Auth-Message-Type, X-BSV-Auth-Identity-Key, X-BSV-Auth-Nonce, X-BSV-Auth-Your-Nonce, X-BSV-Auth-Signature, X-BSV-Auth-Request-ID, X-BSV-Auth-Requested-Certificates",
+   "Content-Type": "application/json",
+   "X-Bsv-Payment-Derivation-Prefix": "\u003cX-Bsv-Payment-Derivation-Prefix\u003e",
+   "X-Bsv-Payment-Satoshis-Required": "410",
+   "X-Bsv-Payment-Version": "1.0"
+  },
+  "body": "{\"status\":\"error\",\"code\":\"ERR_PAYMENT_REQUIRED\",\"description\":\"Payment is required for this sidecar request.\",\"error\":\"Payment is required for this sidecar request.\"}\n"
+ },
+ "low-disk * /svc/{name}/... pricing=sidecar": {
+  "status": 402,
+  "headers": {
+   "Access-Control-Allow-Headers": "Content-Type, Authorization, X-App-Token, X-Anvil-Auth, X402-Proof, X-Bsv-Payment, X-Topics, x-includes-off-chain-values, x-aggregation, X-BSV-Topic, X-Overlay-Cursor, x-bsv-beef, x-bsv-sender, x-bsv-nonce, x-bsv-time, x-bsv-vout, x-bsv-channel, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-sig, X-BSV-Auth-Version, X-BSV-Auth-Message-Type, X-BSV-Auth-Identity-Key, X-BSV-Auth-Nonce, X-BSV-Auth-Your-Nonce, X-BSV-Auth-Signature, X-BSV-Auth-Request-ID, X-BSV-Auth-Requested-Certificates",
+   "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
+   "Access-Control-Allow-Origin": "*",
+   "Access-Control-Expose-Headers": "X-Overlay-Gasp-Enabled, X-Overlay-Gasp-Initial-Sync-Done, X-Overlay-Gasp-Last-Sync-Unix, X-Overlay-Gasp-Interval-Secs, X-Overlay-Gasp-Topic-Sync-Done, X-Overlay-Truncated, X-Overlay-Cursor, X-Overlay-Omitted, X-BEEF-Source, X-BEEF-Subject-Proven, x-bsv-sats, x-bsv-server, x-bsv-channel-accept, x-bsv-channel-terms, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-balance, x-bsv-channel-error, Retry-After, X-BSV-Payment-Version, X-BSV-Payment-Satoshis-Required, X-BSV-Payment-Derivation-Prefix, X-BSV-Payment-Satoshis-Paid, X-BSV-Auth-Version, X-BSV-Auth-Message-Type, X-BSV-Auth-Identity-Key, X-BSV-Auth-Nonce, X-BSV-Auth-Your-Nonce, X-BSV-Auth-Signature, X-BSV-Auth-Request-ID, X-BSV-Auth-Requested-Certificates",
+   "Content-Type": "application/json",
+   "X-Bsv-Payment-Derivation-Prefix": "\u003cX-Bsv-Payment-Derivation-Prefix\u003e",
+   "X-Bsv-Payment-Satoshis-Required": "50",
+   "X-Bsv-Payment-Version": "1.0"
+  },
+  "body": "{\"status\":\"error\",\"code\":\"ERR_PAYMENT_REQUIRED\",\"description\":\"Payment is required for this sidecar request.\",\"error\":\"Payment is required for this sidecar request.\"}\n"
+ },
+ "low-disk POST /q/{id}": {
+  "status": 402,
+  "headers": {
+   "Access-Control-Allow-Headers": "Content-Type, Authorization, X-App-Token, X-Anvil-Auth, X402-Proof, X-Bsv-Payment, X-Topics, x-includes-off-chain-values, x-aggregation, X-BSV-Topic, X-Overlay-Cursor, x-bsv-beef, x-bsv-sender, x-bsv-nonce, x-bsv-time, x-bsv-vout, x-bsv-channel, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-sig, X-BSV-Auth-Version, X-BSV-Auth-Message-Type, X-BSV-Auth-Identity-Key, X-BSV-Auth-Nonce, X-BSV-Auth-Your-Nonce, X-BSV-Auth-Signature, X-BSV-Auth-Request-ID, X-BSV-Auth-Requested-Certificates",
+   "Access-Control-Allow-Methods": "POST, OPTIONS",
+   "Access-Control-Allow-Origin": "*",
+   "Access-Control-Expose-Headers": "X-Overlay-Gasp-Enabled, X-Overlay-Gasp-Initial-Sync-Done, X-Overlay-Gasp-Last-Sync-Unix, X-Overlay-Gasp-Interval-Secs, X-Overlay-Gasp-Topic-Sync-Done, X-Overlay-Truncated, X-Overlay-Cursor, X-Overlay-Omitted, X-BEEF-Source, X-BEEF-Subject-Proven, x-bsv-sats, x-bsv-server, x-bsv-channel-accept, x-bsv-channel-terms, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-balance, x-bsv-channel-error, Retry-After, X-BSV-Payment-Version, X-BSV-Payment-Satoshis-Required, X-BSV-Payment-Derivation-Prefix, X-BSV-Payment-Satoshis-Paid, X-BSV-Auth-Version, X-BSV-Auth-Message-Type, X-BSV-Auth-Identity-Key, X-BSV-Auth-Nonce, X-BSV-Auth-Your-Nonce, X-BSV-Auth-Signature, X-BSV-Auth-Request-ID, X-BSV-Auth-Requested-Certificates",
+   "Cache-Control": "no-store",
+   "Content-Type": "application/json",
+   "X-Bsv-Payment-Derivation-Prefix": "\u003cX-Bsv-Payment-Derivation-Prefix\u003e",
+   "X-Bsv-Payment-Satoshis-Required": "10",
+   "X-Bsv-Payment-Version": "1.0"
+  },
+  "body": "{\"amount_sats\":10,\"payee_locking_script_hex\":\"\u003cpayee_locking_script_hex\u003e\",\"accepts\":[\"X-Bsv-Payment\"],\"code\":\"ERR_PAYMENT_REQUIRED\"}\n"
+ },
+ "low-disk POST /relay/q": {
+  "status": 402,
+  "headers": {
+   "Access-Control-Allow-Headers": "Content-Type, Authorization, X-App-Token, X-Anvil-Auth, X402-Proof, X-Bsv-Payment, X-Topics, x-includes-off-chain-values, x-aggregation, X-BSV-Topic, X-Overlay-Cursor, x-bsv-beef, x-bsv-sender, x-bsv-nonce, x-bsv-time, x-bsv-vout, x-bsv-channel, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-sig, X-BSV-Auth-Version, X-BSV-Auth-Message-Type, X-BSV-Auth-Identity-Key, X-BSV-Auth-Nonce, X-BSV-Auth-Your-Nonce, X-BSV-Auth-Signature, X-BSV-Auth-Request-ID, X-BSV-Auth-Requested-Certificates",
+   "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
+   "Access-Control-Allow-Origin": "*",
+   "Access-Control-Expose-Headers": "X-Overlay-Gasp-Enabled, X-Overlay-Gasp-Initial-Sync-Done, X-Overlay-Gasp-Last-Sync-Unix, X-Overlay-Gasp-Interval-Secs, X-Overlay-Gasp-Topic-Sync-Done, X-Overlay-Truncated, X-Overlay-Cursor, X-Overlay-Omitted, X-BEEF-Source, X-BEEF-Subject-Proven, x-bsv-sats, x-bsv-server, x-bsv-channel-accept, x-bsv-channel-terms, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-balance, x-bsv-channel-error, Retry-After, X-BSV-Payment-Version, X-BSV-Payment-Satoshis-Required, X-BSV-Payment-Derivation-Prefix, X-BSV-Payment-Satoshis-Paid, X-BSV-Auth-Version, X-BSV-Auth-Message-Type, X-BSV-Auth-Identity-Key, X-BSV-Auth-Nonce, X-BSV-Auth-Your-Nonce, X-BSV-Auth-Signature, X-BSV-Auth-Request-ID, X-BSV-Auth-Requested-Certificates",
+   "Content-Type": "application/json",
+   "X-Bsv-Payment-Derivation-Prefix": "\u003cX-Bsv-Payment-Derivation-Prefix\u003e",
+   "X-Bsv-Payment-Satoshis-Required": "7",
+   "X-Bsv-Payment-Version": "1.0"
+  },
+  "body": "{\"amount_sats\":7,\"payee_locking_script_hex\":\"\u003cpayee_locking_script_hex\u003e\",\"accepts\":[\"X-Bsv-Payment\"],\"code\":\"ERR_PAYMENT_REQUIRED\"}\n"
+ },
+ "read-only * /svc/{name}/... fixed price": {
+  "status": 402,
+  "headers": {
+   "Access-Control-Allow-Headers": "Content-Type, Authorization, X-App-Token, X-Anvil-Auth, X402-Proof, X-Bsv-Payment, X-Topics, x-includes-off-chain-values, x-aggregation, X-BSV-Topic, X-Overlay-Cursor, x-bsv-beef, x-bsv-sender, x-bsv-nonce, x-bsv-time, x-bsv-vout, x-bsv-channel, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-sig, X-BSV-Auth-Version, X-BSV-Auth-Message-Type, X-BSV-Auth-Identity-Key, X-BSV-Auth-Nonce, X-BSV-Auth-Your-Nonce, X-BSV-Auth-Signature, X-BSV-Auth-Request-ID, X-BSV-Auth-Requested-Certificates",
+   "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
+   "Access-Control-Allow-Origin": "*",
+   "Access-Control-Expose-Headers": "X-Overlay-Gasp-Enabled, X-Overlay-Gasp-Initial-Sync-Done, X-Overlay-Gasp-Last-Sync-Unix, X-Overlay-Gasp-Interval-Secs, X-Overlay-Gasp-Topic-Sync-Done, X-Overlay-Truncated, X-Overlay-Cursor, X-Overlay-Omitted, X-BEEF-Source, X-BEEF-Subject-Proven, x-bsv-sats, x-bsv-server, x-bsv-channel-accept, x-bsv-channel-terms, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-balance, x-bsv-channel-error, Retry-After, X-BSV-Payment-Version, X-BSV-Payment-Satoshis-Required, X-BSV-Payment-Derivation-Prefix, X-BSV-Payment-Satoshis-Paid, X-BSV-Auth-Version, X-BSV-Auth-Message-Type, X-BSV-Auth-Identity-Key, X-BSV-Auth-Nonce, X-BSV-Auth-Your-Nonce, X-BSV-Auth-Signature, X-BSV-Auth-Request-ID, X-BSV-Auth-Requested-Certificates",
+   "Content-Type": "application/json",
+   "X-Bsv-Payment-Derivation-Prefix": "\u003cX-Bsv-Payment-Derivation-Prefix\u003e",
+   "X-Bsv-Payment-Satoshis-Required": "410",
+   "X-Bsv-Payment-Version": "1.0"
+  },
+  "body": "{\"status\":\"error\",\"code\":\"ERR_PAYMENT_REQUIRED\",\"description\":\"Payment is required for this sidecar request.\",\"error\":\"Payment is required for this sidecar request.\"}\n"
+ },
+ "read-only * /svc/{name}/... pricing=sidecar": {
+  "status": 402,
+  "headers": {
+   "Access-Control-Allow-Headers": "Content-Type, Authorization, X-App-Token, X-Anvil-Auth, X402-Proof, X-Bsv-Payment, X-Topics, x-includes-off-chain-values, x-aggregation, X-BSV-Topic, X-Overlay-Cursor, x-bsv-beef, x-bsv-sender, x-bsv-nonce, x-bsv-time, x-bsv-vout, x-bsv-channel, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-sig, X-BSV-Auth-Version, X-BSV-Auth-Message-Type, X-BSV-Auth-Identity-Key, X-BSV-Auth-Nonce, X-BSV-Auth-Your-Nonce, X-BSV-Auth-Signature, X-BSV-Auth-Request-ID, X-BSV-Auth-Requested-Certificates",
+   "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
+   "Access-Control-Allow-Origin": "*",
+   "Access-Control-Expose-Headers": "X-Overlay-Gasp-Enabled, X-Overlay-Gasp-Initial-Sync-Done, X-Overlay-Gasp-Last-Sync-Unix, X-Overlay-Gasp-Interval-Secs, X-Overlay-Gasp-Topic-Sync-Done, X-Overlay-Truncated, X-Overlay-Cursor, X-Overlay-Omitted, X-BEEF-Source, X-BEEF-Subject-Proven, x-bsv-sats, x-bsv-server, x-bsv-channel-accept, x-bsv-channel-terms, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-balance, x-bsv-channel-error, Retry-After, X-BSV-Payment-Version, X-BSV-Payment-Satoshis-Required, X-BSV-Payment-Derivation-Prefix, X-BSV-Payment-Satoshis-Paid, X-BSV-Auth-Version, X-BSV-Auth-Message-Type, X-BSV-Auth-Identity-Key, X-BSV-Auth-Nonce, X-BSV-Auth-Your-Nonce, X-BSV-Auth-Signature, X-BSV-Auth-Request-ID, X-BSV-Auth-Requested-Certificates",
+   "Content-Type": "application/json",
+   "X-Bsv-Payment-Derivation-Prefix": "\u003cX-Bsv-Payment-Derivation-Prefix\u003e",
+   "X-Bsv-Payment-Satoshis-Required": "50",
+   "X-Bsv-Payment-Version": "1.0"
+  },
+  "body": "{\"status\":\"error\",\"code\":\"ERR_PAYMENT_REQUIRED\",\"description\":\"Payment is required for this sidecar request.\",\"error\":\"Payment is required for this sidecar request.\"}\n"
+ },
+ "read-only POST /q/{id}": {
+  "status": 402,
+  "headers": {
+   "Access-Control-Allow-Headers": "Content-Type, Authorization, X-App-Token, X-Anvil-Auth, X402-Proof, X-Bsv-Payment, X-Topics, x-includes-off-chain-values, x-aggregation, X-BSV-Topic, X-Overlay-Cursor, x-bsv-beef, x-bsv-sender, x-bsv-nonce, x-bsv-time, x-bsv-vout, x-bsv-channel, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-sig, X-BSV-Auth-Version, X-BSV-Auth-Message-Type, X-BSV-Auth-Identity-Key, X-BSV-Auth-Nonce, X-BSV-Auth-Your-Nonce, X-BSV-Auth-Signature, X-BSV-Auth-Request-ID, X-BSV-Auth-Requested-Certificates",
+   "Access-Control-Allow-Methods": "POST, OPTIONS",
+   "Access-Control-Allow-Origin": "*",
+   "Access-Control-Expose-Headers": "X-Overlay-Gasp-Enabled, X-Overlay-Gasp-Initial-Sync-Done, X-Overlay-Gasp-Last-Sync-Unix, X-Overlay-Gasp-Interval-Secs, X-Overlay-Gasp-Topic-Sync-Done, X-Overlay-Truncated, X-Overlay-Cursor, X-Overlay-Omitted, X-BEEF-Source, X-BEEF-Subject-Proven, x-bsv-sats, x-bsv-server, x-bsv-channel-accept, x-bsv-channel-terms, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-balance, x-bsv-channel-error, Retry-After, X-BSV-Payment-Version, X-BSV-Payment-Satoshis-Required, X-BSV-Payment-Derivation-Prefix, X-BSV-Payment-Satoshis-Paid, X-BSV-Auth-Version, X-BSV-Auth-Message-Type, X-BSV-Auth-Identity-Key, X-BSV-Auth-Nonce, X-BSV-Auth-Your-Nonce, X-BSV-Auth-Signature, X-BSV-Auth-Request-ID, X-BSV-Auth-Requested-Certificates",
+   "Cache-Control": "no-store",
+   "Content-Type": "application/json",
+   "X-Bsv-Payment-Derivation-Prefix": "\u003cX-Bsv-Payment-Derivation-Prefix\u003e",
+   "X-Bsv-Payment-Satoshis-Required": "10",
+   "X-Bsv-Payment-Version": "1.0"
+  },
+  "body": "{\"amount_sats\":10,\"payee_locking_script_hex\":\"\u003cpayee_locking_script_hex\u003e\",\"accepts\":[\"X-Bsv-Payment\"],\"code\":\"ERR_PAYMENT_REQUIRED\"}\n"
+ },
+ "read-only POST /relay/q": {
+  "status": 402,
+  "headers": {
+   "Access-Control-Allow-Headers": "Content-Type, Authorization, X-App-Token, X-Anvil-Auth, X402-Proof, X-Bsv-Payment, X-Topics, x-includes-off-chain-values, x-aggregation, X-BSV-Topic, X-Overlay-Cursor, x-bsv-beef, x-bsv-sender, x-bsv-nonce, x-bsv-time, x-bsv-vout, x-bsv-channel, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-sig, X-BSV-Auth-Version, X-BSV-Auth-Message-Type, X-BSV-Auth-Identity-Key, X-BSV-Auth-Nonce, X-BSV-Auth-Your-Nonce, X-BSV-Auth-Signature, X-BSV-Auth-Request-ID, X-BSV-Auth-Requested-Certificates",
+   "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
+   "Access-Control-Allow-Origin": "*",
+   "Access-Control-Expose-Headers": "X-Overlay-Gasp-Enabled, X-Overlay-Gasp-Initial-Sync-Done, X-Overlay-Gasp-Last-Sync-Unix, X-Overlay-Gasp-Interval-Secs, X-Overlay-Gasp-Topic-Sync-Done, X-Overlay-Truncated, X-Overlay-Cursor, X-Overlay-Omitted, X-BEEF-Source, X-BEEF-Subject-Proven, x-bsv-sats, x-bsv-server, x-bsv-channel-accept, x-bsv-channel-terms, x-bsv-channel-seq, x-bsv-channel-amount, x-bsv-channel-balance, x-bsv-channel-error, Retry-After, X-BSV-Payment-Version, X-BSV-Payment-Satoshis-Required, X-BSV-Payment-Derivation-Prefix, X-BSV-Payment-Satoshis-Paid, X-BSV-Auth-Version, X-BSV-Auth-Message-Type, X-BSV-Auth-Identity-Key, X-BSV-Auth-Nonce, X-BSV-Auth-Your-Nonce, X-BSV-Auth-Signature, X-BSV-Auth-Request-ID, X-BSV-Auth-Requested-Certificates",
+   "Content-Type": "application/json",
+   "X-Bsv-Payment-Derivation-Prefix": "\u003cX-Bsv-Payment-Derivation-Prefix\u003e",
+   "X-Bsv-Payment-Satoshis-Required": "7",
+   "X-Bsv-Payment-Version": "1.0"
+  },
+  "body": "{\"amount_sats\":7,\"payee_locking_script_hex\":\"\u003cpayee_locking_script_hex\u003e\",\"accepts\":[\"X-Bsv-Payment\"],\"code\":\"ERR_PAYMENT_REQUIRED\"}\n"
+ }
+}

@@ -36,10 +36,10 @@ func (s *Store) SendPaid(req PaidSendRequest) (Receipt, error) {
 		s.has(suspendBoxKey(rec.ID)) || s.has(suspendOwnerKey(rec.Owner)) {
 		return Receipt{}, ErrRefused
 	}
-	quotedToll, validQuoteID := quotedTollSats(req.QuoteID)
-	if !validQuoteID || quotedToll > MaxTollSats {
-		return Receipt{}, ErrQuoteInvalid
+	if err := CheckQuoteID(req.QuoteID); err != nil {
+		return Receipt{}, err
 	}
+	quotedToll, _ := quotedTollSats(req.QuoteID)
 	key := tollQuoteKey(rec.ID, req.QuoteID)
 	raw, err := s.db.Get(key, nil)
 	if errors.Is(err, leveldb.ErrNotFound) {

@@ -215,13 +215,15 @@ func (s *Server) boundBRC31Body(mux *http.ServeMux, next http.Handler) http.Hand
 		}
 		spec = s.channelBRC31BodyRoute(r, spec)
 		spec = s.sidecarBRC31BodyRoute(r, spec)
+		spec = headerPaidBEEFRoute(r, spec)
 		innerLimit := spec.route.MaxBody
-		// Recognition reads the route's table row only: storage on the
-		// messagebox sub-mux, the other opted-in routes on the paid chain.
+		// Recognition reads the route's table row only: storage, /relay/q
+		// and the side-cars on the messagebox sub-mux, the other opted-in
+		// routes on the paid chain.
 		boundary := brc105WireBoundary(r)
 		extended := spec.route
 		var prefix []byte
-		if boundary != "" && len(r.Header.Values(HeaderBSVPayment)) == 0 {
+		if boundary != "" && len(r.Header.Values(HeaderBSVPayment)) == 0 && s.takesFormPayment(r) {
 			// Every opted-in route's form gets the SDK's form limit and the
 			// parse weight, /broadcast included, whose own 32 MiB cap stays
 			// for bodies that are not forms: 8 x 7 MiB + 32 MiB of parse
@@ -231,8 +233,16 @@ func (s *Server) boundBRC31Body(mux *http.ServeMux, next http.Handler) http.Hand
 			prefix = []byte("--" + boundary + "\r\n" + brc105PaymentPart)
 		}
 		contentLength := r.ContentLength
-		if contentLength > extended.MaxBody {
-			s.refuseBRC31BodySize(w, r, extended.MaxBody)
+		declaredCap := extended.MaxBody
+		if _, sidecarRequest := sidecarEntryOf(r); sidecarRequest && prefix != nil {
+			// A side-car body that is not a payment form keeps the entry's
+			// own max_body_bytes, as before side-cars took forms: the form cap
+			// applies only once the payment prefix has matched, at the read
+			// (ReadBodyWithPrefix below), still before any settlement.
+			declaredCap = max(declaredCap, innerLimit)
+		}
+		if contentLength > declaredCap {
+			s.refuseBRC31BodySize(w, r, declaredCap)
 			return
 		}
 

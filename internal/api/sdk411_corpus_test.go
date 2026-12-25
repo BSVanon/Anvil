@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -16,6 +17,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/BSVanon/Anvil/internal/sidecar"
 	"github.com/bsv-blockchain/go-sdk/auth"
 	"github.com/bsv-blockchain/go-sdk/auth/brc104"
 	"github.com/bsv-blockchain/go-sdk/auth/transports"
@@ -74,8 +76,15 @@ func (s sdk411Step) body(t *testing.T) []byte {
 	return raw
 }
 
+// multipart reports a payment form: a form whose first part is the payment
+// (the production recognizer), not a call whose own body is a form.
 func (s sdk411Step) multipart() bool {
-	return strings.HasPrefix(s.Headers["content-type"], "multipart/form-data")
+	boundary := brc105BoundaryPattern.FindStringSubmatch(s.Headers["content-type"])
+	if boundary == nil || s.Body == nil {
+		return false
+	}
+	body, err := base64.StdEncoding.DecodeString(*s.Body)
+	return err == nil && brc105MultipartRequest{boundary: boundary[1] + boundary[2], wire: body}.startsWithPayment()
 }
 
 // withPayment is s with the recorded stub payment replaced by payment, in the
@@ -270,6 +279,9 @@ func sdk411HandlerRequest(t *testing.T, step sdk411Step) (*http.Request, bool) {
 	for name, value := range step.Headers {
 		r.Header.Set(name, value)
 	}
+	if strings.HasPrefix(step.Target, "/svc/") {
+		r = withSidecarEntry(r, sdk411SidecarEntry) // the side-car rows' unwrap rule
+	}
 	if !step.multipart() {
 		if r.Header.Get(HeaderBSVPayment) == "" {
 			r.Header.Set(HeaderBSVPayment, "{}") // a quote: hash the body as a payment would
@@ -298,5 +310,14 @@ func sdk411Binding(t *testing.T, step sdk411Step) string {
 	if isBRC105StorageRequest(r) {
 		return strings.TrimPrefix(brc105RecoveryBinding(r), brc105StorageRecoveryVersion)
 	}
+	if _, sidecarRequest := sidecarEntryOf(r); sidecarRequest {
+		// The side-car rows bind the side-car request scope: the request
+		// headers the side-car is forwarded, Content-Type as the handler
+		// sees it, and the body's digest.
+		return bindSidecarRequest(r, sdk411SidecarEntry, "payer", sha256.Sum256(readAllBody(t, r))).binding
+	}
 	return brc105RecoveryBindingForType(r, brc105NeutralContentType(r.Header.Get("Content-Type")))
 }
+
+// sdk411SidecarEntry is the side-car the corpus vectors name (/svc/x/...).
+var sdk411SidecarEntry = sidecar.DefaultEntry("x", "http://127.0.0.1:1")

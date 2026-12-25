@@ -67,13 +67,21 @@ func (rec brc105RecoveryRecord) hasLargeRecordBinding() bool {
 	return rec.hasStorageBinding() || strings.HasPrefix(rec.Request, brc105MultipartRecoveryVersion)
 }
 
-// canRecordLarge is the offer-time check for a multipart-capable route outside
-// storage: a free slot, a directory the node can read, write and search, and
-// free space for one record of the largest size. Settlement takes the slot.
-func (s *brc105RecoveryStore) canRecordLarge() bool {
-	if !s.ready() || storage.CheckWritableDirectory(s.dir) != nil {
-		return false
+// canRecord is the offer-time check for a multipart-capable route outside
+// storage: a free slot and a directory the node can read, write and search.
+// A store that fails it can record no payment, a header payment's included,
+// so no offer is made (as for a full store). Settlement takes the slot.
+func (s *brc105RecoveryStore) canRecord() bool {
+	return s.ready() && storage.CheckWritableDirectory(s.dir) == nil
+}
+
+// hasLargeRoom is whether the disk has free space for one record of the
+// largest size; the offer checks it after canRecord.
+func (s *brc105RecoveryStore) hasLargeRoom() bool {
+	diskFree := s.diskFree
+	if diskFree == nil {
+		diskFree = storage.DiskFree
 	}
-	free, err := storage.DiskFree(s.dir)
+	free, err := diskFree(s.dir)
 	return err == nil && free > brc105StorageRecoveryMaxBytes
 }

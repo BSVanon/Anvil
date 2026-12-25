@@ -6,11 +6,13 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/BSVanon/Anvil/internal/sidecar"
 	"github.com/stretchr/testify/require"
 )
 
-// Every paid route has exactly one row, and only the storage routes,
-// /broadcast and POST /data accept multipart payments in this step.
+// Every paid route has exactly one row, and every paid route with a body
+// (storage, /broadcast, POST /data, /relay/q, /q/{id} and both side-car
+// kinds) accepts multipart payments; the paid GET reads stay header-only.
 func TestPaymentBindingTableCoversEveryPaidRoute(t *testing.T) {
 	rows := map[string]paymentBindingRow{}
 	for _, row := range paymentBindingTable {
@@ -50,16 +52,30 @@ func TestPaymentBindingTableCoversEveryPaidRoute(t *testing.T) {
 			multipart = append(multipart, key)
 		}
 	}
-	require.ElementsMatch(t, []string{"POST /upload", "POST /renew", "POST /broadcast", "POST /data"}, multipart)
+	require.ElementsMatch(t, []string{"POST /upload", "POST /renew", "POST /broadcast", "POST /data", "POST /relay/q",
+		"POST /q/{id}", "* /svc/{name}/... fixed price", "* /svc/{name}/... pricing=sidecar"}, multipart)
 	for _, key := range []string{"POST /upload", "POST /renew"} {
 		require.Equal(t, innerTypeLiteral, rows[key].innerType, "storage keeps its literal inner type")
 		require.Equal(t, recoveryStorageV1, rows[key].recovery)
 		require.Nil(t, rows[key].offerCheck, "storage validates in its own handler")
 	}
-	for _, key := range []string{"POST /broadcast", "POST /data"} {
+	for _, key := range []string{"POST /broadcast", "POST /data", "POST /q/{id}"} {
 		require.Equal(t, innerTypeAuthenticated, rows[key].innerType)
 		require.Equal(t, recoveryMultipartV1, rows[key].recovery)
 		require.NotNil(t, rows[key].offerCheck)
+	}
+	// The relay validates its whole request before any offer (readRelayRequest).
+	require.Equal(t, innerTypeAuthenticated, rows["POST /relay/q"].innerType)
+	require.Equal(t, recoveryMultipartV1, rows["POST /relay/q"].recovery)
+	require.Nil(t, rows["POST /relay/q"].offerCheck)
+	for _, key := range []string{"* /svc/{name}/... fixed price", "* /svc/{name}/... pricing=sidecar"} {
+		require.Equal(t, innerTypeNeutral, rows[key].innerType, "a side-car is forwarded the type")
+		require.Equal(t, recoveryMultipartV1, rows[key].recovery)
+		require.NotNil(t, rows[key].keepsShape)
+	}
+	require.True(t, rows["POST /broadcast"].parsesBEEF)
+	for key, row := range rows {
+		require.Equal(t, key == "POST /broadcast", row.parsesBEEF, key)
 	}
 }
 
@@ -73,11 +89,32 @@ func TestPaymentBindingTableDrivesRecognition(t *testing.T) {
 	}{
 		{http.MethodPost, "/upload", true}, {http.MethodPost, "/renew", true},
 		{http.MethodPost, "/broadcast", true}, {http.MethodPost, "/broadcast?arc=true", true}, {http.MethodPost, "/data", true},
-		{http.MethodGet, "/data", false}, {http.MethodPut, "/broadcast", false}, {http.MethodPost, "/relay/q", false},
-		{http.MethodPost, "/q/example", false}, {http.MethodPost, "/svc/example/items", false}, {http.MethodPost, "/sendMessage", false},
+		{http.MethodGet, "/data", false}, {http.MethodPut, "/broadcast", false}, {http.MethodPost, "/relay/q", true},
+		{http.MethodPost, "/q/" + sdk411QueueID, true}, {http.MethodPost, "/q/a%2Fb", true}, {http.MethodPost, "/q/x/quote", false},
+		{http.MethodPost, "/q/", false}, {http.MethodGet, "/q/" + sdk411QueueID, false},
+		{http.MethodPost, "/svc/example/items", false}, {http.MethodPost, "/sendMessage", false},
 	} {
 		r := httptest.NewRequest(tc.method, tc.target, nil)
 		r.Header.Set("Content-Type", contentType)
 		require.Equal(t, tc.want, brc105WireBoundary(r) == "table", "%s %s", tc.method, tc.target)
+	}
+	// A side-car request is recognized by its matched entry, whatever its
+	// price, pricing kind or method.
+	for _, configure := range []func(*sidecar.Entry){
+		func(*sidecar.Entry) {}, func(e *sidecar.Entry) { e.PriceSats = 0 },
+		func(e *sidecar.Entry) { e.Pricing, e.MaxPriceSats = sidecar.PricingSidecar, 100 },
+	} {
+		entry := sidecar.DefaultEntry("x", "http://127.0.0.1:1")
+		configure(&entry)
+		for _, method := range []string{http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete} {
+			r := withSidecarEntry(httptest.NewRequest(method, "/svc/x/a", nil), entry)
+			r.Header.Set("Content-Type", contentType)
+			require.Equal(t, "table", brc105WireBoundary(r), method)
+		}
+		for _, method := range []string{http.MethodGet, http.MethodHead} {
+			r := withSidecarEntry(httptest.NewRequest(method, "/svc/x/a", nil), entry)
+			r.Header.Set("Content-Type", contentType)
+			require.Empty(t, brc105WireBoundary(r), method)
+		}
 	}
 }

@@ -314,6 +314,44 @@ An invalid upstream quote, or a 402 on a regular forward, becomes 502
 `ERR_SIDECAR_UNAVAILABLE`. An accepted payment buys one attempt, including
 when the upstream fails. See the [payment reference](../PAYMENTS.md).
 
+**Large payments (multipart).** On `auth: "brc31"` entries, fixed-price and
+`pricing: "sidecar"` alike, a BRC-105 challenge advertises
+`X-BSV-Payment-Transports: header, multipart`, so `@bsv/sdk` 4.1.1 can pay
+more than 8 KiB as a BRC-118 multipart form. The node checks the signature
+over the whole form, unwraps it, and forwards only the original body, with
+the Content-Type the header transport sends for the same call (no parameters;
+none for an untyped empty body). The service sees the same request either
+way and never sees the payment part. The payment is bound to what the service
+is asked to do: the method, escaped path, raw query, forwarded headers and
+body digest, in the entry's current generation, and for `pricing: "sidecar"`
+to the price the service quoted. The paid retry is charged that price and is
+not quoted again, so a service that requotes, stops quoting or answers
+differently after the 402 does not change the charge; its answer to the paid
+forward is the one attempt. A challenge stays header-only for a request with
+an empty typed body, or exactly `{}` under a JSON type, because the SDK's
+form of those calls is not the quoted request; an SDK payment over 8 KiB then
+fails before it pays. Edit a priced entry while no challenge is outstanding:
+an edit starts a new generation, and a paid retry quoted before it is refused
+with `402 ERR_PAYMENT_REQUIRED` before settlement on either transport. A signed
+payment form that reaches an `auth: "none"` entry (one changed after its
+challenge) is refused with `400 ERR_MALFORMED_PAYMENT` and never forwarded.
+A signed form whose first part is named `x-bsv-payment` is a payment form
+(BRC-118 §4.3, §4.5) and is handled as a payment, not forwarded; any other
+form is forwarded unchanged, under the entry's own `max_body_bytes`. When the
+node's disk has room for a header payment's record but not the largest
+multipart one, the challenge is header-only, as before v3.10.2; when it can
+record none (the payment recovery store full, read-only, or a file in place
+of its directory), a BRC-105-only entry answers
+`503 ERR_SIDECAR_PAYMENT_UNAVAILABLE` and a fixed-price entry on a node with a
+direct or BRC-121 rail answers a `402` with that offer alone. Bug fix: v3.10.1
+issued a header challenge on a read-only store, or one with a file in place
+of its directory, and then refused the paid request with
+`503 ERR_PAYMENT_RECORDING` after the payer had sent the payment; it now
+answers as on a full store (see the [payment reference](../PAYMENTS.md#large-brc-105-payments)).
+A free entry, or one that takes no BRC-105 payment, keeps its own
+`max_body_bytes` for every form, a payment form included: a longer one is
+refused with `413` unread, as before v3.10.2.
+
 **Reader-pays content.** `/content` is free to read. To charge readers for
 content, serve it from a side-car under `/svc/<name>/` with a positive
 `price_sats`, or with `pricing: "sidecar"` for a price per item. The node

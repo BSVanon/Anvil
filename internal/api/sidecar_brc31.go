@@ -50,7 +50,10 @@ func (s *Server) registerSidecarBRC31(sub *http.ServeMux, authMW brc31AuthFactor
 	for _, pattern := range sidecarBRC31Patterns {
 		s.registerBRC31Route(sub, pattern, http.HandlerFunc(s.handleSidecarBRC31))
 	}
-	authed := brc31FixedAuthFailure(authMW, s.brc31Sessions.markVerified(sidecarBRC31Target(sub)))
+	// The unwrap runs after signature verification over the wire bytes
+	// (BRC-118 §6.1) and the method and target checks, for every entry on
+	// this chain: recognition reads the side-car rows, never the price.
+	authed := brc31FixedAuthFailure(authMW, s.brc31Sessions.markVerified(sidecarBRC31Target(s.unwrapBRC105Multipart(sub))))
 	s.sidecarBRC31 = brc31CORS(messageboxRateLimit(s.messageboxLimiter, s.boundBRC31Body(sub, authed)))
 }
 
@@ -90,6 +93,19 @@ func (s *Server) sidecarBRC31BodyRoute(r *http.Request, spec brc31BodyRoute) brc
 		spec.route.ReadTimeout = routeguard.BEEFReadTimeout
 	}
 	return spec
+}
+
+// takesFormPayment is false for a side-car entry that takes no BRC-105
+// payment (free, or no BRC-105 rail): its forms keep the entry's own
+// max_body_bytes with no prefix read, as before side-cars took forms. Every
+// other opted-in route's form gets the form cap.
+func (s *Server) takesFormPayment(r *http.Request) bool {
+	entry, ok := sidecarEntryOf(r)
+	if !ok {
+		return true
+	}
+	price := sidecarListingPrice(entry)
+	return s.paymentGate.sidecarPaymentCapabilities(price, entry.Auth == "brc31", entry.Pricing == sidecar.PricingSidecar)&sidecarBRC105 != 0
 }
 
 // handleSidecarBRC31 is the sub-mux handler: the caller is verified (or the

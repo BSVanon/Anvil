@@ -11,6 +11,7 @@ import (
 	"os"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -20,16 +21,18 @@ import (
 	"github.com/BSVanon/Anvil/internal/relay"
 	"github.com/BSVanon/Anvil/internal/sidecar"
 	"github.com/BSVanon/Anvil/internal/spv"
+	"github.com/BSVanon/Anvil/internal/version"
 	authhttp "github.com/bsv-blockchain/go-sdk/auth/clients/authhttp"
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 	"github.com/stretchr/testify/require"
 )
 
-// headerGoldenFile holds header-payment exchanges captured on 84708827, the
-// base of the multipart rollout. Regenerate on that tree only:
+// headerGoldenFile holds header-payment exchanges captured on 4851987d, the
+// base of slice 7 step 2 (step 1 landed). Regenerate on that tree only, with
+// this file copied in:
 //
 //	ANVIL_UPDATE_HEADER_GOLDEN=1 go test ./internal/api -run TestHeaderPaymentsMatchBase
-const headerGoldenFile = "testdata/header_payment_golden_84708827.json"
+const headerGoldenFile = "testdata/header_payment_golden_4851987d.json"
 
 type goldenExchange struct {
 	Status  int               `json:"status"`
@@ -45,21 +48,64 @@ type goldenRoute struct {
 	Insertions int `json:"insertions"`
 	Recovery   int `json:"recoveryFiles"`
 	Results    int `json:"resultFiles"`
+	// Calls are the requests the route sent on: the side-car's forwards (its
+	// health probes left out) and the relay's sends to the destination.
+	Calls []goldenCall `json:"calls,omitempty"`
+}
+
+// goldenCall is one request a route sent on, as its receiver saw it.
+type goldenCall struct {
+	Method  string            `json:"method"`
+	Target  string            `json:"target"`
+	Headers map[string]string `json:"headers"`
+	Body    string            `json:"body"`
+}
+
+// goldenCallOf records a forwarded request: its method, target, every
+// header and the body, through goldenNormalize, with the values
+// goldenVolatileCallHeaders names masked when present.
+func goldenCallOf(method, target string, header http.Header, body []byte) goldenCall {
+	call := goldenCall{Method: method, Target: target, Headers: map[string]string{}, Body: goldenNormalize(string(body))}
+	for name, values := range header {
+		value := goldenNormalize(strings.Join(values, "|"))
+		if goldenVolatileCallHeaders[name] && value != "" {
+			value = "<" + name + ">"
+		}
+		call.Headers[name] = value
+	}
+	return call
+}
+
+// goldenVolatileCallHeaders are the side-car forward headers fresh per run:
+// the payer identity the fixture generates, the request ID, the HMAC over
+// the forward, its wall-clock timestamp, and the txid of a payment built
+// with fresh keys. Each is masked only when set, so an empty txid stays
+// empty; payment acceptance and the satoshis paid are compared literally.
+var goldenVolatileCallHeaders = map[string]bool{
+	"X-Anvil-Sidecar-Identity-Key": true, "X-Anvil-Sidecar-Request-Id": true, "X-Anvil-Sidecar-Signature": true,
+	"X-Anvil-Sidecar-Timestamp": true, "X-Anvil-Sidecar-Payment-Txid": true,
 }
 
 // goldenVolatile names every value the comparison masks, each replaced by a
-// placeholder that names it, so fixed keys, codes, messages and amounts stay
-// literal. Each is fresh per run: a key derived for this payment, a txid of a
-// transaction built with fresh keys, an identity key the fixture generates, a
-// time or interval read from the clock, or a storage token derived from them.
+// placeholder that names it, so fixed keys, codes, messages, amounts and the
+// deterministic broadcast txids stay literal. Each masked value is fresh per
+// run: a key derived for this payment, a message ID, an identity key the
+// fixture generates, an interval read from the clock, or a storage token
+// derived from them. A masked number stays a number (-1), a masked string a
+// string. The storage expiry times are not masked: goldenClockRelative
+// compares them exactly, as seconds from the fixture clock's start.
 var goldenVolatile = []struct {
 	pattern *regexp.Regexp
 	replace string
 }{
-	// JSON string or number values at these keys: the per-payment payee
-	// script, txids, message IDs, the node's identity key, expiry times and
-	// the header sync lag.
-	{regexp.MustCompile(`"(payee_locking_script_hex|txid|messageId|identity_key|newExpiryTime|prevExpiryTime|sync_lag_secs)":("[^"]*"|\d+)`), `"$1":"<$1>"`},
+	// JSON string values at these keys: the per-payment payee script, message
+	// IDs and the node's identity key.
+	{regexp.MustCompile(`"(payee_locking_script_hex|messageId|identity_key)":"[^"]*"`), `"$1":"<$1>"`},
+	// JSON number values at these keys: the header sync lag.
+	{regexp.MustCompile(`"(sync_lag_secs)":-?\d+`), `"$1":-1`},
+	// The node version, compared with the running build's: a release bump is
+	// not a golden change, a wrong version is.
+	{regexp.MustCompile(`"version":"` + regexp.QuoteMeta(version.Version) + `"`), `"version":"<version.Version>"`},
 	// The sync lag quoted in the stale-headers warning.
 	{regexp.MustCompile(`sync lag \d+s`), `sync lag <secs>s`},
 	// The upload URL's object ID, uploader identity, the HMAC over them, and
@@ -81,6 +127,25 @@ func goldenDroppedHeader(name string) bool {
 	return strings.HasPrefix(strings.ToLower(name), "x-bsv-auth-") || name == "Date" || name == "Content-Length"
 }
 
+// goldenExpiryTime matches the storage expiry times in an answer.
+var goldenExpiryTime = regexp.MustCompile(`"(newExpiryTime|prevExpiryTime)":(\d+)`)
+
+// goldenClockRelative rewrites each storage expiry time as its offset in
+// seconds from start, the fixture clock's time. That clock follows the wall
+// clock (storageTestAnchor), so the absolute times differ between runs while
+// the offsets (the retention and the renewal the requests ask for) do not.
+// The value stays a number and is compared exactly.
+func goldenClockRelative(value string, start int64) string {
+	return goldenExpiryTime.ReplaceAllStringFunc(value, func(match string) string {
+		parts := goldenExpiryTime.FindStringSubmatch(match)
+		at, err := strconv.ParseInt(parts[2], 10, 64)
+		if err != nil {
+			return match
+		}
+		return fmt.Sprintf(`"%s":%d`, parts[1], at-start)
+	})
+}
+
 func goldenNormalize(value string) string {
 	for _, v := range goldenVolatile {
 		value = v.pattern.ReplaceAllString(value, v.replace)
@@ -92,9 +157,11 @@ func goldenNormalize(value string) string {
 type goldenCapture struct {
 	base http.RoundTripper
 	path string
-	mu   sync.Mutex
-	seen []goldenExchange
-	raw  string
+	// start is the fixture clock's time, in Unix seconds.
+	start int64
+	mu    sync.Mutex
+	seen  []goldenExchange
+	raw   string
 }
 
 func (c *goldenCapture) RoundTrip(r *http.Request) (*http.Response, error) {
@@ -104,7 +171,7 @@ func (c *goldenCapture) RoundTrip(r *http.Request) (*http.Response, error) {
 	}
 	body, _ := io.ReadAll(resp.Body)
 	resp.Body = io.NopCloser(bytes.NewReader(body))
-	exchange := goldenExchange{Status: resp.StatusCode, Headers: map[string]string{}, Body: goldenNormalize(string(body))}
+	exchange := goldenExchange{Status: resp.StatusCode, Headers: map[string]string{}, Body: goldenClockRelative(goldenNormalize(string(body)), c.start)}
 	for name, values := range resp.Header {
 		if goldenDroppedHeader(name) {
 			continue
@@ -144,7 +211,7 @@ type goldenNode struct {
 
 func (g *goldenNode) pay(t *testing.T, name string, caller *brc105BuildingWallet, method, path, contentType string, body []byte) {
 	t.Helper()
-	capture := &goldenCapture{base: g.f.client.Transport, path: path}
+	capture := &goldenCapture{base: g.f.client.Transport, path: path, start: g.f.clock.Now().Unix()}
 	client := authhttp.New(caller, authhttp.WithHttpClient(&http.Client{Transport: capture}), authhttp.WithoutLogging())
 	headers := map[string]string{}
 	if contentType != "" {
@@ -162,7 +229,7 @@ func (g *goldenNode) pay(t *testing.T, name string, caller *brc105BuildingWallet
 	}
 }
 
-// Header payments answer as on 84708827, response and side effects alike, in
+// Header payments answer as on 4851987d, response and side effects alike, in
 // the twelve cases exercised here: POST /upload and /renew, /broadcast with a
 // raw and a JSON body, POST /data, the paid GET /status and /headers/tip,
 // /relay/q free and paid, a fixed-price and a side-car-priced side-car, and
@@ -171,7 +238,8 @@ func (g *goldenNode) pay(t *testing.T, name string, caller *brc105BuildingWallet
 // goldenVolatileHeaders name are masked, and only the headers
 // goldenDroppedHeader names are left out. The other paid routes (the other
 // paid GET reads) are not exercised here. The only difference allowed is the
-// offer's transport advertisement on the two routes this step opts in.
+// offer's transport advertisement on the routes step 2 opts in: /relay/q, the
+// paid queue and both side-car kinds.
 func TestHeaderPaymentsMatchBase(t *testing.T) {
 	g := &goldenNode{results: map[string]goldenRoute{}}
 	hs, err := headers.NewTestStore(t.TempDir())
@@ -193,7 +261,7 @@ func TestHeaderPaymentsMatchBase(t *testing.T) {
 		FreePerAddressPerHour: 10, FreePerIdentityPerHour: 1, FreeNodePerHour: 10, PerHostPerMinute: 10,
 	}))
 	g.f.srv.SetRelayAccess("open", nil)
-	newRelayStub(t, relayReply(http.StatusOK, http.Header{"Content-Type": {"text/plain"}}, "destination"))
+	destination := newRelayStub(t, relayReply(http.StatusOK, http.Header{"Content-Type": {"text/plain"}}, "destination"))
 
 	customer := payingClient(t, brc105BuiltValid)
 	data := []byte("golden upload")
@@ -215,8 +283,18 @@ func TestHeaderPaymentsMatchBase(t *testing.T) {
 	g.pay(t, "status", customer, http.MethodGet, "/status", "", nil)
 	g.pay(t, "headers-tip", customer, http.MethodGet, "/headers/tip", "", nil)
 	relayBody, _ := json.Marshal(relayRequest{To: relayTestDestination, ContentType: "text/plain", Body: base64.StdEncoding.EncodeToString([]byte("x"))})
-	g.pay(t, "relay-free", customer, http.MethodPost, "/relay/q", "application/json", relayBody)
-	g.pay(t, "relay-paid", customer, http.MethodPost, "/relay/q", "application/json", relayBody)
+	for _, name := range []string{"relay-free", "relay-paid"} {
+		sent := destination.count()
+		g.pay(t, name, customer, http.MethodPost, "/relay/q", "application/json", relayBody)
+		route := g.results[name]
+		destination.mu.Lock()
+		for _, call := range destination.calls[sent:] {
+			body, _ := io.ReadAll(call.Body)
+			route.Calls = append(route.Calls, goldenCallOf(call.Method, call.URL.String(), call.Header, body))
+		}
+		destination.mu.Unlock()
+		g.results[name] = route
+	}
 
 	for _, kind := range []struct {
 		name      string
@@ -229,6 +307,13 @@ func TestHeaderPaymentsMatchBase(t *testing.T) {
 		sf := newPaidSidecarFixture(t, kind.configure, kind.reply)
 		node := &goldenNode{f: sf.storageUploadFixture, results: g.results}
 		node.pay(t, kind.name, payingClient(t, brc105BuiltValid), http.MethodPost, "/svc/x/a", "text/plain", []byte("golden"))
+		route := g.results[kind.name]
+		for _, call := range sf.stub.recorded() {
+			if call.path != "/health" {
+				route.Calls = append(route.Calls, goldenCallOf(call.method, call.path+"?"+call.query, call.header, call.body))
+			}
+		}
+		g.results[kind.name] = route
 	}
 
 	g.results["queue-paid"] = goldenPaidQueue(t)
@@ -251,7 +336,7 @@ func TestHeaderPaymentsMatchBase(t *testing.T) {
 	require.Len(t, g.results, len(want))
 	for _, name := range names {
 		got := g.results[name]
-		if name == "data" || strings.HasPrefix(name, "broadcast") {
+		if name == "relay-paid" || name == "queue-paid" || strings.HasPrefix(name, "sidecar-") {
 			for i := range got.Exchanges {
 				exchange := &got.Exchanges[i]
 				if exchange.Status != http.StatusPaymentRequired {

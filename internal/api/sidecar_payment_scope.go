@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"net/http"
+	"strings"
 
 	"github.com/BSVanon/Anvil/internal/sidecar"
 )
@@ -13,6 +14,9 @@ type sidecarPaymentRequest struct {
 	binding    string
 	generation string
 	offers     sidecarPaymentMethods
+	// bodyHash is the digest the binding covers; the offer reads it to
+	// decide its transports (sidecarKeepsShape).
+	bodyHash [sha256.Size]byte
 }
 
 type sidecarPaymentKey struct{}
@@ -31,7 +35,7 @@ func bindSidecarRequest(r *http.Request, entry sidecar.Entry, identity string, b
 		writePaymentBindingPart(h, part)
 	}
 	_ = entry.ForwardRequestHeaders(r.Header).Write(h)
-	return sidecarPaymentRequest{binding: hex.EncodeToString(h.Sum(nil)), generation: entry.Revision()}
+	return sidecarPaymentRequest{binding: hex.EncodeToString(h.Sum(nil)), generation: entry.Revision(), bodyHash: bodyHash}
 }
 
 func (s sidecarPaymentRequest) challengeScope() string {
@@ -53,13 +57,15 @@ func (pg *PaymentGate) sidecarRetry(r *http.Request, method sidecarPaymentMethod
 	switch method {
 	case sidecarBRC105:
 		if pg.brc105 != nil {
-			payment, err := parseBRC105Payment(r.Header.Get(HeaderBSVPayment))
+			payment, err := parseBRC105RequestPayment(r)
 			if err == nil {
 				parsed, err := parseBRC121BEEF(payment.Transaction)
 				if err == nil && parsed.Subject != nil && pg.brc105.prefixes.holdsTransaction(payment.DerivationPrefix, parsed.Subject.String()) {
 					_, record, found := pg.brc105.recovery.lookup(parsed.Subject.String())
 					if found && record.Generation != "" && !record.expired(pg.brc105.recovery.now()) {
-						if record.Request == binding {
+						// A multipart attempt's record names the same scope
+						// under its version tag (brc105RecoveryBinding).
+						if strings.TrimPrefix(record.Request, brc105MultipartRecoveryVersion) == binding {
 							return sidecarPaymentRetry{price: int64(record.Price), scope: record.Scope, found: true}
 						}
 						return sidecarPaymentRetry{found: true}

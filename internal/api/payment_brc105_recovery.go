@@ -75,7 +75,10 @@ type brc105RecoveryStore struct {
 	refused int
 	// passMu serializes retry passes: the startup pass and the scan ticks.
 	passMu sync.Mutex
-	now    func() time.Time
+	// diskFree reads the free space under dir for hasLargeRoom
+	// (storage.DiskFree when nil).
+	diskFree func(string) (int64, error)
+	now      func() time.Time
 }
 
 func openBRC105RecoveryStore(dataDir string) (*brc105RecoveryStore, error) {
@@ -366,7 +369,9 @@ func (pg *PaymentGate) keepBRC105Payment(w http.ResponseWriter, r *http.Request,
 	rec.Derivation = sealed
 	name, err := pg.brc105.recovery.save(rec)
 	if err != nil {
-		if _, multipart := brc105MultipartRow(r); multipart {
+		// Retry-After where 4851987d sent it (storage, /broadcast, POST /data)
+		// and on a multipart payment; a header payment elsewhere answers as before.
+		if row, ok := brc105MultipartRow(r); ok && (row.offerNeedsLargeRecord || row.recovery == recoveryStorageV1 || hasBRC105MultipartPayment(r)) {
 			setRetryAfter(w, directPaymentBusyRetry)
 		}
 		writeCodedError(w, http.StatusServiceUnavailable, "ERR_PAYMENT_RECORDING", "The payment could not be recorded.")

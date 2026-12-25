@@ -41,8 +41,10 @@ func (pg *PaymentGate) sidecarPaymentReadiness(methods sidecarPaymentMethods) (r
 	if methods&sidecarDirect != 0 && !pg.recoveries.ready() {
 		methods &^= sidecarDirect
 	}
+	// A recovery store that can record no payment (full, read-only, or a file
+	// in place of its directory) drops BRC-105 from the offer.
 	if methods&sidecarBRC105 != 0 &&
-		(pg.brc105.prefixes.ready() != nil || !pg.brc105.recovery.ready()) {
+		(pg.brc105.prefixes.ready() != nil || !pg.brc105.recovery.canRecord()) {
 		methods &^= sidecarBRC105
 	}
 	offers = methods
@@ -87,6 +89,8 @@ func (pg *PaymentGate) issueSidecarPaymentOffer(w http.ResponseWriter, r *http.R
 	capture := newBRC105ResponseCapture()
 	issued := false
 	if methods&sidecarBRC105 != 0 {
+		// An offer that cannot be recorded is not issued; the side-car's own
+		// 503 below answers it, as when the recovery store is full.
 		issued, _ = pg.addBRC105Offer(capture, r)
 	}
 	if methods&sidecarBRC121 != 0 {
@@ -107,11 +111,16 @@ func (pg *PaymentGate) issueSidecarPaymentOffer(w http.ResponseWriter, r *http.R
 	writeSidecarPaymentUnavailable(w)
 }
 
+// copyBRC105Offer copies a staged BRC-105 offer: its three headers and, when
+// the offer named one, its transport advertisement.
 func copyBRC105Offer(dst, src http.Header) {
 	for _, name := range []string{headerBRC105Version, headerBRC105Sats, headerBRC105Prefix} {
 		if value := src.Get(name); value != "" {
 			dst.Set(name, value)
 		}
+	}
+	if transports := src.Get(headerBRC105Transports); transports != "" && src.Get(headerBRC105Prefix) != "" {
+		setBRC105Transports(dst, transports)
 	}
 }
 
