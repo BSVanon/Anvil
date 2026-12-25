@@ -31,6 +31,8 @@ type postTest struct {
 	posts            [][]byte
 	merged, retired  []string
 	mergeErr         error
+	status           OriginalStatus // the offline status check's answer
+	statusAsked      []string
 }
 
 func (n *postTest) CurrentHeight(context.Context) (uint32, error) { return n.tip, nil }
@@ -46,8 +48,16 @@ func (n *postTest) PinRootAtDepth(ctx context.Context, root *chainhash.Hash, hei
 func (n *postTest) FetchBEEFQuiet(_ context.Context, id string) ([]byte, string, error) {
 	return n.proofs[id], "fixture", nil
 }
+func (n *postTest) OriginalStatus(_ context.Context, txid string) OriginalStatus {
+	n.statusAsked = append(n.statusAsked, txid)
+	return n.status
+}
 func (n *postTest) Check(_ context.Context, coin string) (bool, string, error) {
 	return coin == n.coin && n.competitor != "", n.competitor, nil
+}
+func (n *postTest) CheckUnspentEverywhere(ctx context.Context, coin, _ string) bool {
+	spent, _, err := n.Check(ctx, coin)
+	return err == nil && !spent
 }
 func (n *postTest) BroadcastBEEFThroughWalk(_ context.Context, data []byte) (*txrelay.BroadcastResult, error) {
 	n.posts = append(n.posts, data)
@@ -79,7 +89,7 @@ func (n *postTest) RetireConflict(ctx context.Context, c Candidate, competitor s
 	return nil
 }
 func (n *postTest) deps() Dependencies {
-	return Dependencies{Headers: n, Proofs: n, Spends: n, Broadcaster: n, Wallet: n}
+	return Dependencies{Headers: n, Proofs: n, Spends: n, Status: n, Broadcaster: n, Wallet: n}
 }
 
 func signedFixture(t *testing.T, output byte, parentByte byte) Candidate {
@@ -125,7 +135,7 @@ func setProof(t *testing.T, n *postTest, c Candidate, height uint32, valid bool)
 }
 
 func newPostTest() *postTest {
-	return &postTest{tip: 10, roots: make(map[uint32]chainhash.Hash), proofs: make(map[string][]byte)}
+	return &postTest{tip: 10, roots: make(map[uint32]chainhash.Hash), proofs: make(map[string][]byte), status: StatusClean}
 }
 
 func submitFixture(t *testing.T, p *Poster, c Candidate) {

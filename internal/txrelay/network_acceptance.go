@@ -68,8 +68,14 @@ func networkAccepted(response *ARCResponse, txid string) bool {
 	if response == nil || response.TxID != txid {
 		return false
 	}
-	switch response.Status {
-	case "SEEN_ON_NETWORK", "MINED", "IMMUTABLE", "CONFIRMED":
+	return response.Status == "SEEN_ON_NETWORK" || arcStatusClaimsBlock(response.Status)
+}
+
+// arcStatusClaimsBlock is the one list of ARC statuses that claim a block,
+// matched exactly.
+func arcStatusClaimsBlock(status string) bool {
+	switch status {
+	case "MINED", "IMMUTABLE", "CONFIRMED":
 		return true
 	default:
 		return false

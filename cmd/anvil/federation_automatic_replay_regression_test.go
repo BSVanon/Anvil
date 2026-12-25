@@ -20,6 +20,20 @@ import (
 	"github.com/bsv-blockchain/go-sdk/transaction"
 )
 
+// offlineUnspentAnswer is a spend checker whose providers all answer unspent.
+type offlineUnspentAnswer struct{ advertSpendAnswer }
+
+func (offlineUnspentAnswer) Check(context.Context, string) (bool, string, error) {
+	return false, "", nil
+}
+
+// offlineCleanStatus is a status check whose sources answer clean.
+type offlineCleanStatus struct{}
+
+func (offlineCleanStatus) OriginalStatus(context.Context, string) nodepost.OriginalStatus {
+	return nodepost.StatusClean
+}
+
 func TestChosenReplayKeepsBothProtocolsAfterEngineInterruption(t *testing.T) {
 	testChosenReplayMixedMint(t, false)
 }
@@ -70,7 +84,12 @@ func testChosenReplayMixedMint(t *testing.T, replace bool) {
 			lock.Close()
 			t.Fatal(err)
 		}
-		winner, err = p.ReplaceOffline(t.Context(), lock, key, offline.PrepareAdvertReplacement(funding.key.Wif()))
+		// The offline command opens its own poster with an all-provider
+		// spend checker and the original's status check; every provider
+		// answers unspent and every status source clean here.
+		recovery := nodepost.Open(dir, 2, nodepost.Dependencies{Headers: funding.headers,
+			Proofs: nodePostProofs{local: funding.proofs, headers: funding.headers}, Spends: offlineUnspentAnswer{true}, Status: offlineCleanStatus{}})
+		winner, err = recovery.ReplaceOffline(t.Context(), lock, key, offline.PrepareAdvertReplacement(funding.key.Wif()))
 		offline.Close()
 		lock.Close()
 		if err != nil || winner == original || winner == "" {

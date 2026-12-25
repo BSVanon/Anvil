@@ -96,6 +96,23 @@ func decodeStrict(data []byte, dest any) error {
 	return strictjson.Decode(data, dest, false)
 }
 
+// Candidate validation has already checked that each list has distinct inputs.
+func sameFunding(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	coins := make(map[string]bool, len(a))
+	for _, coin := range a {
+		coins[coin] = true
+	}
+	for _, coin := range b {
+		if !coins[coin] {
+			return false
+		}
+	}
+	return true
+}
+
 var keyPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:@+-]*$`)
 
 func validKey(key string) bool {

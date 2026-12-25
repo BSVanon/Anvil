@@ -30,6 +30,9 @@ func (f *ProofFetcher) fetchBEEF(ctx context.Context, txid string) ([]byte, stri
 	if err := ctx.Err(); err != nil {
 		return nil, "", 0, err
 	}
+	if f.configuredSourcesMissing() {
+		return nil, "", 0, ErrNoStatusSource
+	}
 	// 1. Fetch raw transaction hex: local folder → provider list (or, with
 	// neither configured, the original WhatsOnChain-only path).
 	rawHex, err := f.fetchRawTx(ctx, txid)

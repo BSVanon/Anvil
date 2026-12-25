@@ -189,8 +189,8 @@ func TestNodePostRecoveryRegtest(t *testing.T) {
 						if (c == nil && (interrupt == "coin-freed" || interrupt == "restore-original-claim")) ||
 							(c != nil && interrupt == "signed-before-wallet-commit") {
 							mineOriginal()
-							row, err := offline.recoveryInput(ctx, original)
-							if err != nil || row.Spendable || row.SpentBy == nil {
+							_, rows, err := offline.recoveryInputs(ctx, original)
+							if err != nil || rows[0].Spendable || rows[0].SpentBy == nil {
 								t.Fatalf("offline wallet exposed the mined input during replacement: %v", err)
 							}
 							return stop
@@ -231,7 +231,10 @@ func TestNodePostRecoveryRegtest(t *testing.T) {
 			}
 			replacement, err := p.ReplaceOffline(t.Context(), lock, nodePostTopic, offline.PrepareAdvertReplacement(wif))
 			offline.Close()
-			if interrupt == "restore-original-claim" {
+			// These interruptions roll the wallet back, so no replacement is
+			// committed and the rerun re-checks eligibility: the original has
+			// mined, so no new replacement is built and the claims stay.
+			if interrupt == "restore-original-claim" || interrupt == "coin-freed" || interrupt == "signed-before-wallet-commit" {
 				if !errors.Is(err, nodepost.ErrClaimRestored) || nodepost.RecoveryInterrupted(dir) {
 					t.Fatalf("original claim restoration: %v", err)
 				}

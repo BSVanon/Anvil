@@ -79,6 +79,7 @@ type Dependencies struct {
 	Headers     PostingHeaders
 	Proofs      ProofFetcher
 	Spends      SpendChecker
+	Status      StatusChecker // offline eligibility only
 	Broadcaster Broadcaster
 	Wallet      Wallet
 }

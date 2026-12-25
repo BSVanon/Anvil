@@ -154,7 +154,6 @@ func (a *Advertiser) revokeAdvertisements(ctx context.Context, ads []*oa.Adverti
 	outpoints := make([]transaction.Outpoint, 0, len(ads))
 	topics := make([]string, 0, 2)
 	topicSet := map[string]struct{}{}
-	pd := pushdrop.PushDrop{Wallet: unlockWallet}
 	for i, ad := range ads {
 		if ad == nil {
 			return overlay.TaggedBEEF{}, fmt.Errorf("federation: advertiser: nil ad at index %d", i)
@@ -169,11 +168,10 @@ func (a *Advertiser) revokeAdvertisements(ctx context.Context, ads []*oa.Adverti
 		if err := inputBEEF.MergeBeef(beef); err != nil {
 			return overlay.TaggedBEEF{}, fmt.Errorf("federation: advertiser: merge ad %d BEEF: %w", i, err)
 		}
-		protocolID := wallet.Protocol{SecurityLevel: wallet.SecurityLevelEveryAppAndCounterparty, Protocol: string(ad.Protocol.ID())}
-		if protocolID.Protocol == "" {
+		unlocker := nodeaction.AdvertUnlocker(ctx, unlockWallet, ad.Protocol)
+		if unlocker == nil {
 			return overlay.TaggedBEEF{}, fmt.Errorf("federation: advertiser: invalid overlay protocol id %q at index %d", ad.Protocol, i)
 		}
-		unlocker := pd.Unlock(ctx, protocolID, "1", wallet.Counterparty{Type: wallet.CounterpartyTypeAnyone}, wallet.SignOutputsAll, false)
 		outpoint := transaction.Outpoint{Txid: *txid, Index: ad.OutputIndex}
 		outpoints = append(outpoints, outpoint)
 		unlockers = append(unlockers, unlocker)

@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/BSVanon/Anvil/internal/nodepost"
@@ -28,6 +29,14 @@ type nodePostRegtest struct {
 	submit  string
 	spender string
 	posts   []string
+	// strictSpent marks inputs the strict all-provider check refuses;
+	// strictChecked records every input it was asked about.
+	strictSpent   map[string]bool
+	strictChecked []string
+	// staleUnspent makes the all-provider check answer "unspent" whatever
+	// the chain holds; status, when set, overrides the status check.
+	staleUnspent bool
+	status       *nodepost.OriginalStatus
 }
 
 func (n *noSendNetwork) PinRootAtDepth(ctx context.Context, root *chainhash.Hash, height, minimum uint32) func() {
@@ -85,15 +94,34 @@ func (n *nodePostRegtest) Check(context.Context, string) (bool, string, error) {
 	return n.spender != "", n.spender, nil
 }
 
+// CheckUnspentEverywhere reads the regtest node's UTXO set, mempool included,
+// when one runs; otherwise it follows the fixture's reported spender.
+func (n *nodePostRegtest) CheckUnspentEverywhere(ctx context.Context, coin, _ string) bool {
+	n.strictChecked = append(n.strictChecked, coin)
+	if n.strictSpent != nil && n.strictSpent[coin] {
+		return false
+	}
+	if n.staleUnspent {
+		return true
+	}
+	if n.rpc.cli == "" {
+		return n.spender == ""
+	}
+	outpoint, err := transaction.OutpointFromString(coin)
+	if err != nil {
+		return false
+	}
+	out, err := n.rpc.call(ctx, "gettxout", outpoint.Txid.String(), strconv.FormatUint(uint64(outpoint.Index), 10), "true")
+	return err == nil && out != "" && out != "null"
+}
+
 func regtestPoster(dir string, f *noSendLifecycle, n *nodePostRegtest, w nodepost.Wallet) *nodepost.Poster {
-	return nodepost.Open(dir, 2, nodepost.Dependencies{Headers: f.network, Proofs: n, Spends: n, Wallet: w, Broadcaster: n})
+	return nodepost.Open(dir, 2, nodepost.Dependencies{Headers: f.network, Proofs: n, Spends: n, Status: n, Wallet: w, Broadcaster: n})
 }
 
 func submitRegtestAdvert(t *testing.T, p *nodepost.Poster, f *noSendLifecycle) string {
 	t.Helper()
-	input := f.raw.Inputs[0]
-	coin := (transaction.Outpoint{Txid: *input.SourceTXID, Index: input.SourceTxOutIndex}).String()
-	id, err := p.Submit(t.Context(), nodePostTopic, f.signed.Tx, string(f.ref), []string{coin})
+	id, err := p.Submit(t.Context(), nodePostTopic, f.signed.Tx, string(f.ref), nodePostFixtureFunding(f.raw))
 	if err != nil || id != f.signed.Txid.String() {
 		t.Fatalf("submit advert: %s %v", id, err)
 	}
@@ -155,13 +183,20 @@ func (w brokenNodePostWallet) MergeMined(ctx context.Context, c nodepost.Candida
 
 func TestNodePostRegtest(t *testing.T) {
 	bin := requireNoSendRegtestBin(t)
-	for _, mode := range []string{"proof", "broken-readback", "external-competitor", "replacement-wins", "original-wins"} {
+	for _, mode := range []string{"proof", "broken-readback", "external-competitor", "replacement-wins", "original-wins", "multi-replacement-wins", "multi-original-wins", "multi-strict-refused", "multi-reported-mined"} {
 		t.Run(mode, func(t *testing.T) {
 			rpc := startNoSendRegtest(t, bin)
 			f := openNoSendLifecycle(t)
 			miner := fundNoSendRegtest(t, rpc, f)
-			f.build(t)
 			n := &nodePostRegtest{noSendNetwork: f.network, rpc: rpc}
+			if strings.HasPrefix(mode, "multi-") {
+				buildMultiInputNodePost(t, f, n, func(id string) {
+					rpc.require(t, "sendrawtransaction", f.raw.Hex())
+					n.mine(t, f, id, miner)
+				})
+			} else {
+				f.build(t)
+			}
 			dir := t.TempDir()
 			var wallet nodepost.Wallet = f.wallet
 			if mode == "broken-readback" {
@@ -172,8 +207,12 @@ func TestNodePostRegtest(t *testing.T) {
 			switch mode {
 			case "external-competitor":
 				runExternalNodePostCompetitor(t, p, n, f, miner)
-			case "replacement-wins", "original-wins":
-				runOfflineNodePostWin(t, dir, p, n, f, miner, id, mode == "replacement-wins")
+			case "multi-strict-refused":
+				runStrictRefusedNodePost(t, dir, p, n, f, miner, id)
+			case "multi-reported-mined":
+				runReportedMinedNodePost(t, dir, p, n, f, miner, id)
+			case "replacement-wins", "original-wins", "multi-replacement-wins", "multi-original-wins":
+				runOfflineNodePostWin(t, dir, p, n, f, miner, id, mode == "replacement-wins" || mode == "multi-replacement-wins")
 			default:
 				n.submit = id
 				processRegtestAdvert(t, p)
@@ -277,6 +316,7 @@ func runOfflineNodePostWin(t *testing.T, dir string, p *nodepost.Poster, n *node
 	}
 	f.open(t)
 	f.requireFunding(t, false, "")
+	requireNodePostInputClaims(t, f.wallet, f.raw, replacementID, true)
 	candidate, pending, err := p.Status(nodePostTopic)
 	if err != nil || !pending || candidate.Replacement != replacementID {
 		t.Fatalf("offline durable status: %+v %t %v", candidate, pending, err)
@@ -298,6 +338,7 @@ func runOfflineNodePostWin(t *testing.T, dir string, p *nodepost.Poster, n *node
 			t.Fatalf("settled before depth six (depth %d)", depth)
 		}
 		f.requireFunding(t, false, "")
+		requireNodePostInputClaims(t, f.wallet, f.raw, replacementID, true)
 		n.rpc.mine(t, "1", miner)
 		n.updateTip(t)
 	}
@@ -309,14 +350,16 @@ func runOfflineNodePostWin(t *testing.T, dir string, p *nodepost.Poster, n *node
 	if err != nil || walletRows[loser] == nil || walletRows[loser].Status != wdk.TxStatusFailed {
 		t.Fatalf("loser failed status: %v %v", walletRows[loser], err)
 	}
-	f.requireInput(t, f.changes(t, f.funding)[0], false)
+	requireNodePostInputClaims(t, f.wallet, f.raw, winner, false)
 	f.requireFunding(t, true, winner)
 	listed := make(map[string]uint64)
 	for _, change := range f.changes(t, winner) {
 		listed[fmt.Sprintf("%s.%d", winner, change.Vout)] = uint64(change.Satoshis)
 	}
 	f.requireListed(t, listed)
-	n.rpc.requireStuckCoinSpent(t, f.funding, f.raw.Inputs[0].SourceTxOutIndex)
+	for _, input := range f.raw.Inputs {
+		n.rpc.requireStuckCoinSpent(t, input.SourceTXID.String(), input.SourceTxOutIndex)
+	}
 	spendNodePostChange(t, n, f, miner, winner)
 }
 

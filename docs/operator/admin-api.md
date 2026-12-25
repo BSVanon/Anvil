@@ -181,9 +181,10 @@ resume signing recovery or release a confirmed abort.
 Wallet startup can release provably unsigned actions during a blocked journal.
 
 For a stuck withdrawal, use the doctor alarm and wait for settlement. See
-[Pending node advertisements](#pending-node-advertisements) for the alarm and
-offline recovery. Multi-input withdrawal replacement requires the corresponding
-offline recovery support.
+[Pending node advertisements](#pending-node-advertisements) for the alarm, and
+[Stuck advert recovery](#stuck-advert-recovery) for the offline replacement. It
+supports any input count, multi-input withdrawals included: the replacement
+spends the complete input set.
 
 ## Site DNS
 
@@ -554,8 +555,8 @@ warning is `advert_no_verified_funding`. Fund the node with a mined coin.
 Automatic mints and withdrawals and operator withdrawals use the same posting
 record. A stuck action
 appears in [Pending node advertisements](#pending-node-advertisements) with
-the exact key for offline recovery. For a multi-input withdrawal, wait until
-offline recovery supports that input shape.
+the exact key for [offline recovery](#stuck-advert-recovery), which supports
+any input count, multi-input withdrawals included.
 
 ## Pending node advertisements
 
@@ -671,29 +672,147 @@ unspendable after the loss (it never restores the inputs of a failed action),
 so the node does not try that output again. The entry stays in the journal,
 keeps covering its names, and doctor reports `wallet.nodepost` reason
 `advert_withdrawal_lost` naming the output. Releasing that output needs
-offline recovery support for this input shape, which this release does not
-have.
+offline recovery support for a lost withdrawal, which this release does not
+have; the stuck advert recovery below does not apply to it.
 
 A withdrawal that names a parent mint the journal no longer holds comes from
 an incomplete restore of `nodepost.json`. It is held: never signed, admitted or
 sent. Doctor reports reason `advert_parent_missing`. Stop the daemon and
 restore a complete copy of the journal.
 
+### Stuck advert recovery
+
 The simplest recovery is to **wait**. A locally verified mining proof settles
 the advert. A competing spend settles the failure only once its proof is
-verified against local headers, it spends the funding outpoint, and it reaches
+verified against local headers, it spends one of the original inputs, and it reaches
 six confirmations.
 
-For a stuck advert with one held funding outpoint, stop the daemon for that
-config and run the following command as the daemon's account. The command
+For a stuck advert transaction, stop the daemon for that config and run the
+following command as the daemon's account. The command
 refuses while the daemon holds the data directory lock.
 
 ```sh
 anvil wallet replace-advert TOPIC -config /path/to/anvil.toml
 ```
 
-The command saves a signed replacement beside the original and prints its txid
-after the save. Restart the daemon normally. It tries both saved candidates and
+The replacement spends the complete input set, meaning every original outpoint
+and no additional outpoints. Before it builds a replacement, the command asks
+only the enabled sources, at their configured URLs, and sends them txids and
+outpoints only:
+
+- each input's spent status: every provider in `[providers].order`, at its
+  `[providers]` URL;
+- the raw bytes of the original, of a reported spender and of its parent: the
+  local tx folder (`content.tx_folder`), then those providers;
+- the status of a reported spender and of a parent the spend check needs: ARC
+  when `[arc]` is enabled, then the `whatsonchain` provider at
+  `providers.whatsonchain_url`, only when `whatsonchain` is in the order;
+- merkle proofs: ARC, then those providers.
+
+No lookup falls back to a public host.
+
+**The original's status check.** Before any spend check, the command asks
+every configured status source about the original's txid from the journal. It
+needs no raw bytes. The status sources are:
+
+- each resolved broadcaster of kind `arc` or `bsv-broadcaster`, one request
+  each. These are the `[[arc.broadcasters]]` entries, or, when `[arc]` is
+  enabled with no list, the default broadcasters it resolves to (the `[arc]`
+  URL as an `arc` entry, the default `bsv-broadcaster`, and the
+  submission-only kinds). Kinds `whatsonchain`, `bitails` and `bananablocks`
+  only accept submissions and are never asked;
+- the `whatsonchain` provider at `providers.whatsonchain_url`, only when
+  `whatsonchain` is in `[providers].order`.
+
+Every answer is read the same way, whatever its source, with a leading
+byte-order mark dropped. In a JSON object, keys match in any letter case, as
+the node's JSON parser matches them (so `txStatuſ` is `txStatus`). An
+answer is for this txid when its `txid` names it in any letter case, with
+surrounding whitespace ignored. Fields of an unexpected type never hide the
+rest of the answer.
+
+Mined signs are read from the top-level fields of the answer, and from the
+elements of an answer that is a top-level JSON array; never from nested
+objects, because a tx-info record's nested `vin[].txid` names its parents and
+would be misread as being about them. A status is the one exception: a status
+that is not a JSON string (an array or an object) has every string inside it
+read, at any depth. A mined sign counts even when the answer has no `txid`;
+only an answer whose `txid` names a different transaction is set aside, even
+when another `txid` key in it names this one; a txid in reversed byte order
+counts as a different transaction. A body that is not one JSON value
+(concatenated values, trailing bytes, plain text) is never clean, and counts
+as mined when a value read before the break shows a mined sign or its text,
+with whitespace and format characters removed, contains a mined status word
+in any letter case; heights, block hashes and confirmations in such a body
+are not read.
+
+The check has three outcomes:
+
+- **mined reported:** any answer not about another txid indicates mined in
+  any form,
+  whatever the other fields hold:
+  - its status (`txStatus`, else `status`), with all whitespace and invisible
+    format characters (such as a zero-width space) removed and in any letter
+    case, is `MINED`, `IMMUTABLE`, `CONFIRMED`, `MINED_IN_STALE_BLOCK` or
+    `STUMP_PROCESSING`, or contains `MINED`; for a status that is not a
+    string, any string inside it does;
+  - a height (`blockHeight` or `height`) is present and is not null, 0 or
+    `""`, in any type: a string, a negative number or a fraction counts;
+  - a block hash (`blockHash`) or a merkle path (`merklePath` or
+    `merkle_path`) is present and is not null or `""`;
+  - `confirmations` is present and is not null or 0, in any type.
+
+  One mined answer anywhere refuses. That includes every answer seen during
+  the run, not only the status check's own requests: the proof lookups for
+  the original and every retry. A later answer that says not mined, an error
+  or a timeout does not undo it. The command refuses with
+  `nodepost_replacement_refused_original_reported_mined` and builds nothing.
+  The report never settles the advert; settlement still needs a verified
+  proof. Wait, with the daemon running normally, for the proof to arrive, or
+  check the original's status at that source.
+- **clean:** at least one source gave a clean answer for this txid, and no
+  answer indicated mined. A broadcaster's answer is clean only when it is an
+  HTTP 200, one JSON object whose every `txid` names this txid, with none
+  of the mined signs above and one string status from the known non-mined
+  list: `QUEUED`, `RECEIVED`, `STORED`,
+  `ANNOUNCED_TO_NETWORK`, `REQUESTED_BY_NETWORK`, `SENT_TO_NETWORK`,
+  `ACCEPTED_BY_NETWORK`, `SEEN_IN_ORPHAN_MEMPOOL`, `DOUBLE_SPEND_ATTEMPTED`,
+  `SEEN_ON_NETWORK` or `REJECTED`. A `bsv-broadcaster` status is first read
+  as its status query reads it: `SEEN_MULTIPLE_NODES` is `SEEN_ON_NETWORK`,
+  and a `REJECTED` needs its verdict detail. The `whatsonchain` provider's
+  answer is clean when it is its record of this txid with none of the mined
+  signs, or its not-found. Only then does the command go on to the spend
+  checks.
+- **unavailable:** no status source is configured, or none answered cleanly:
+  an error, a timeout, a 5xx, a broadcaster's 404, a body that is not one
+  JSON object, a reply naming another txid, or a broadcaster status that is
+  `UNKNOWN`, blank, null, missing or not in the list above. An unknown or
+  blank status is no answer, never clean. The command refuses with
+  `nodepost_replacement_refused_no_status_source` and builds nothing. With no
+  source configured, enable `[arc]` with an `arc` or `bsv-broadcaster` entry,
+  or add `whatsonchain` to the order (its URL may point to a compatible
+  mirror), then rerun.
+
+A broadcaster's 404 is not evidence: a broadcaster answers 404 for any
+transaction it was never given, so it counts as no answer, neither clean nor
+mined. A node without `whatsonchain` in `[providers].order` therefore cannot
+recover an original that never reached a broadcaster: the check ends
+unavailable. Add `whatsonchain` to the order (it is in the default order) and
+rerun. The default config is unaffected.
+
+Each refusal by the status check also writes one line to standard error,
+`original status check:` followed by its code
+(`nodepost_replacement_refused_original_reported_mined` or
+`nodepost_replacement_refused_no_status_source`). A clean check writes none.
+
+Offline recovery fails closed: it refuses while no configured status source
+answers cleanly, so a source outage blocks recovery until it clears, and a
+source that wrongly reports the original mined blocks it until that source
+corrects its answer. Each check belongs to one attempt. Nothing is remembered
+between attempts: the next run asks again, and its own answers decide.
+
+The command saves the replacement beside the original and prints
+its txid after the save. Restart the daemon normally. It tries both saved candidates and
 waits for six confirmations before merging the winner's proof and retiring the
 loser. A `journal_blocked` or `wallet_readback_failed` result requires
 investigation before further recovery. An interrupted replacement leaves a
@@ -701,8 +820,55 @@ investigation before further recovery. An interrupted replacement leaves a
 stopped, rerun the same `anvil wallet replace-advert` command for that topic.
 It resumes from the saved stage. If the wallet restores the original claim,
 the command reports `nodepost_coin_freed_no_replacement_saved_original_claim_restored`
-and the daemon can continue posting the original. Preserve the journal and
-database together.
+and the daemon can continue posting the original.
+
+A rerun without a committed replacement checks eligibility again when its
+marker is `prepared`, or when the wallet reads back that the original still
+holds every input. If an input is no longer unspent at every provider, or the
+original has mined or is reported mined, and the original still holds every
+input, it answers the refusal code (`nodepost_replacement_refused` or one of
+the codes above) and clears the alarm. When that read-back fails, the rerun
+skips the check and may only complete a replacement the wallet already
+committed; it never builds a new one.
+
+A first run that fails after the release step and before the signed
+checkpoint reports `nodepost_coin_freed_no_replacement_saved`, even when the
+wallet rolled the release back; rerun the command to settle the alarm. A run
+that the wallet rolls back after the signed checkpoint reports
+`nodepost_offline_recovery_required`; rerun it the same way.
+
+`nodepost_coin_freed_legacy_release` names a `coin_freed` marker written by a
+development build before the release step became transactional: the
+original's single input was released and no replacement was saved. A rerun
+cannot finish that state, and the daemon wallet stays closed while the marker
+exists. With the daemon stopped, as the daemon's account, replace the marker
+with one that holds only the topic, keeping its private mode, then rerun the
+same command:
+
+```sh
+umask 077; printf '%s' TOPIC > /path/to/data_dir/nodepost-recovery
+anvil wallet replace-advert TOPIC -config /path/to/anvil.toml
+```
+
+That run treats the marker as `prepared`: it checks eligibility again (the
+original's status and every input at every provider) and builds a replacement
+only if every check passes; otherwise it refuses and signs nothing. Because
+the input is already released, a refusal there cannot clear the marker: the
+command reports `nodepost_offline_recovery_required`, the marker stays and the
+daemon wallet stays closed. To tell the cause, read standard error: an
+`original status check: nodepost_replacement_refused_no_status_source` line
+means no status source answered cleanly (an outage), and an
+`original status check: nodepost_replacement_refused_original_reported_mined`
+line means a source reported the original mined. With neither line, the
+status check passed or did not run, and the refusal came from a proof of the
+original or from the spend checks; check the original's status at your source.
+When the refusal came from an outage or a spend answer that has since
+cleared, rerun the same command. When the original has mined, this release
+has no supported step for that state: keep the daemon
+stopped, keep the marker, and preserve the journal and database unchanged.
+Removing the marker would let the daemon spend a coin the chain has already
+spent.
+Preserve the journal and database together.
 
 When retiring a topic, run the app's own readiness check first. Then use
 `anvil topic remove` or an explicit withdrawal, wait for the withdrawal

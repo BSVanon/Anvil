@@ -5,11 +5,22 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/config"
 	"github.com/BSVanon/Anvil/internal/envelope"
 	anvilmsg "github.com/BSVanon/Anvil/internal/messaging"
 	"github.com/BSVanon/Anvil/internal/spv"
 	"github.com/BSVanon/Anvil/internal/txrelay"
 )
+
+func configuredARCClient(cfg *config.Config) *txrelay.ARCClient {
+	if !cfg.ARC.Enabled {
+		return nil
+	}
+	return txrelay.NewARCClientFromBroadcastersWithOptions(cfg.ARC.Broadcasters, txrelay.Options{
+		RequestTimeout: cfg.Broadcast.RequestTimeoutDuration(), WalkTimeout: cfg.Broadcast.WalkTimeoutDuration(),
+		Cooldown: cfg.Broadcast.CooldownDuration(), CooldownSet: true,
+	})
+}
 
 func (rt *nodeRuntime) wireStores() {
 	cfg, logger, migrationStarted := rt.cfg, rt.logger, rt.migrationStarted
@@ -22,9 +33,8 @@ func (rt *nodeRuntime) wireStores() {
 	rt.addCleanup(func() { _ = proofStore.Close() })
 
 	mempool := txrelay.NewMempool()
-	var arcClient *txrelay.ARCClient
-	if cfg.ARC.Enabled {
-		arcClient = txrelay.NewARCClientFromBroadcastersWithOptions(cfg.ARC.Broadcasters, txrelay.Options{RequestTimeout: cfg.Broadcast.RequestTimeoutDuration(), WalkTimeout: cfg.Broadcast.WalkTimeoutDuration(), Cooldown: cfg.Broadcast.CooldownDuration(), CooldownSet: true})
+	arcClient := configuredARCClient(cfg)
+	if arcClient != nil {
 		log.Printf("broadcasters enabled: %s", arcClient.EndpointSummary())
 		if cfg.ARC.SecondaryEnabled {
 			log.Printf("deprecated secondary ARC settings in use; prefer [[arc.broadcasters]]")

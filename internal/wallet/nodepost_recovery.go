@@ -9,14 +9,9 @@ import (
 	"slices"
 
 	"github.com/BSVanon/Anvil/internal/headers"
-	"github.com/BSVanon/Anvil/internal/nodeaction"
 	"github.com/BSVanon/Anvil/internal/nodepost"
-	"github.com/bsv-blockchain/go-sdk/chainhash"
-	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
-	"github.com/bsv-blockchain/go-sdk/script"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 	sdk "github.com/bsv-blockchain/go-sdk/wallet"
-	"github.com/bsv-blockchain/go-wallet-toolbox/pkg/brc29"
 	"github.com/bsv-blockchain/go-wallet-toolbox/pkg/entity"
 	"github.com/bsv-blockchain/go-wallet-toolbox/pkg/storage"
 	toolbox "github.com/bsv-blockchain/go-wallet-toolbox/pkg/wallet"
@@ -62,19 +57,19 @@ func newAdvertRecoveryWallet(wif string, services wdk.Services, logger *slog.Log
 
 // PrepareAdvertReplacement constructs the operation used exclusively by the
 // offline command. It copies the advert outputs and lets the wallet generate
-// new change and calculate the fee for the same input.
+// new change and calculate the fee for the same inputs.
 func (nw *NodeWallet) PrepareAdvertReplacement(wif string) nodepost.PrepareReplacement {
 	return func(ctx context.Context, c nodepost.Candidate, previous *nodepost.Candidate, resuming bool) (func(context.Context, func(*nodepost.Candidate) error) (nodepost.Candidate, error), error) {
 		if nw.advertRecoveryServices == nil {
 			return nil, errAdvertState
 		}
-		input, err := nw.recoveryInput(ctx, c)
+		_, inputs, err := nw.recoveryInputs(ctx, c)
 		if err != nil {
 			return nil, err
 		}
-		if previous != nil && input.SpentBy != nil {
+		if previous != nil {
 			replacement, err := nw.advertAction(ctx, *previous)
-			if err == nil && *input.SpentBy == replacement.ID && !input.Spendable {
+			if err == nil && nw.recoveryClaim(ctx, replacement.ID, inputs) {
 				change, err := nw.SnapshotChange(ctx, *previous)
 				if err != nil || !slices.Equal(change, previous.Change) {
 					return nil, errAdvertState
@@ -84,8 +79,8 @@ func (nw *NodeWallet) PrepareAdvertReplacement(wif string) nodepost.PrepareRepla
 				}, nil
 			}
 		}
-		if previous == nil && resuming && input.SpentBy != nil {
-			if saved, ok := nw.recoverParkedReplacement(ctx, c, *input.SpentBy); ok {
+		if claim := inputs[0].SpentBy; previous == nil && resuming && claim != nil && nw.recoveryClaim(ctx, *claim, inputs) {
+			if saved, ok := nw.recoverParkedReplacement(ctx, c, *claim); ok {
 				return func(_ context.Context, checkpoint func(*nodepost.Candidate) error) (nodepost.Candidate, error) {
 					return saved, checkpoint(&saved)
 				}, nil
@@ -95,8 +90,8 @@ func (nw *NodeWallet) PrepareAdvertReplacement(wif string) nodepost.PrepareRepla
 			return nil, nw.recoveryFailure(ctx, c, resuming, err)
 		}
 		return func(ctx context.Context, checkpoint func(*nodepost.Candidate) error) (replacement nodepost.Candidate, err error) {
-			// The explicit funding claim and signed wallet action commit with
-			// the release. An interruption rolls back the free coin as well.
+			// All claims and the signed wallet action commit with the release.
+			// An interruption rolls back the release of every input.
 			err = nw.provider.Database.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 				services := nw.advertRecoveryServices
 				local, err := newAdvertRecoveryWallet(wif, services, nw.logger, []storage.ProviderOption{
@@ -124,40 +119,59 @@ func (nw *NodeWallet) PrepareAdvertReplacement(wif string) nodepost.PrepareRepla
 	}
 }
 
-func (nw *NodeWallet) recoveryInput(ctx context.Context, c nodepost.Candidate) (*entity.Output, error) {
-	if len(c.Funding) != 1 {
-		return nil, errAdvertState
-	}
+func (nw *NodeWallet) recoveryInputs(ctx context.Context, c nodepost.Candidate) (*entity.Transaction, []*entity.Output, error) {
 	action, err := nw.advertAction(ctx, c)
-	if err != nil {
-		return nil, err
+	if err != nil || len(c.Funding) == 0 {
+		return nil, nil, errAdvertState
 	}
-	return nw.advertCoin(ctx, action.UserID, c.Funding[0])
+	inputs := make([]*entity.Output, 0, len(c.Funding))
+	for _, coin := range c.Funding {
+		input, err := nw.advertCoin(ctx, action.UserID, coin)
+		if err != nil {
+			return nil, nil, errAdvertState
+		}
+		inputs = append(inputs, input)
+	}
+	return action, inputs, nil
 }
 
-// recoveryFailure permits clearing the marker only after reading back the
-// original's exclusive claim. A rolled-back replacement leaves that claim intact.
+func (nw *NodeWallet) recoveryClaim(ctx context.Context, owner uint, inputs []*entity.Output) bool {
+	claimed, err := nw.provider.OutputsEntity().Read().SpentBy().Equals(owner).Find(ctx)
+	if err != nil || len(claimed) != len(inputs) {
+		return false
+	}
+	for _, input := range inputs {
+		if input.Spendable || input.SpentBy == nil || *input.SpentBy != owner {
+			return false
+		}
+		index, err := nw.advertFundingIndex(ctx, input.ID)
+		if err != nil || len(index) != 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// Clear the marker only after reading back the original's entire claim.
 func (nw *NodeWallet) recoveryFailure(ctx context.Context, c nodepost.Candidate, resuming bool, cause error) error {
 	if !resuming {
 		return cause
 	}
-	action, err := nw.advertAction(ctx, c)
-	if err != nil || action.Status != wdk.TxStatusNoSend {
-		return cause
-	}
-	input, err := nw.advertCoin(ctx, action.UserID, c.Funding[0])
-	if err != nil || input.Spendable || input.SpentBy == nil || *input.SpentBy != action.ID {
-		return cause
-	}
-	rows, err := nw.advertFundingIndex(ctx, input.ID)
-	if err != nil || len(rows) != 0 {
+	if !nw.AdvertOriginalHolds(ctx, c) {
 		return cause
 	}
 	return nodepost.ErrClaimRestored
 }
 
+// AdvertOriginalHolds reports whether the parked original action still claims
+// every one of its inputs, and nothing else claims them or can fund with them.
+func (nw *NodeWallet) AdvertOriginalHolds(ctx context.Context, c nodepost.Candidate) bool {
+	action, inputs, err := nw.recoveryInputs(ctx, c)
+	return err == nil && action.Status == wdk.TxStatusNoSend && nw.recoveryClaim(ctx, action.ID, inputs)
+}
+
 // An older marker may predate the signed checkpoint. Recover the wallet's
-// exact parked bytes from the action holding the original input in that case.
+// exact parked bytes from the action holding the original inputs in that case.
 func (nw *NodeWallet) recoverParkedReplacement(ctx context.Context, original nodepost.Candidate, claim uint) (nodepost.Candidate, bool) {
 	action, err := nw.advertAction(ctx, original)
 	if err != nil || claim == action.ID {
@@ -177,15 +191,26 @@ func (nw *NodeWallet) recoverParkedReplacement(ctx context.Context, original nod
 	if err != nil {
 		return nodepost.Candidate{}, false
 	}
-	c := nodepost.Candidate{TxID: id, Reference: rows[0].Reference, Signed: signed, Funding: original.Funding}
-	c.Change, err = nw.SnapshotChange(ctx, c)
-	if err != nil || len(c.Change) == 0 {
+	a, err := transaction.NewTransactionFromBEEF(original.Signed)
+	b, signedErr := transaction.NewTransactionFromBEEF(signed)
+	if err != nil || signedErr != nil || a.Version != b.Version || a.LockTime != b.LockTime || len(a.Inputs) != len(b.Inputs) {
 		return nodepost.Candidate{}, false
 	}
-	a, err := transaction.NewTransactionFromBEEF(original.Signed)
-	b, signedErr := transaction.NewTransactionFromBEEF(c.Signed)
-	if err != nil || signedErr != nil || a.Version != b.Version || a.LockTime != b.LockTime || len(b.Inputs) != 1 ||
-		a.Inputs[0].SequenceNumber != b.Inputs[0].SequenceNumber {
+	sequences := make(map[transaction.Outpoint]uint32, len(a.Inputs))
+	for _, in := range a.Inputs {
+		sequences[advertOutpoint(in)] = in.SequenceNumber
+	}
+	c := nodepost.Candidate{TxID: id, Reference: rows[0].Reference, Signed: signed}
+	for _, in := range b.Inputs {
+		outpoint := advertOutpoint(in)
+		if sequence, ok := sequences[outpoint]; !ok || sequence != in.SequenceNumber {
+			return nodepost.Candidate{}, false
+		}
+		delete(sequences, outpoint)
+		c.Funding = append(c.Funding, outpoint.String())
+	}
+	c.Change, err = nw.SnapshotChange(ctx, c)
+	if err != nil || len(c.Change) == 0 {
 		return nodepost.Candidate{}, false
 	}
 	sameOutputs := slices.EqualFunc(advertPaymentOutputs(a, original.Change), advertPaymentOutputs(b, c.Change),
@@ -193,100 +218,6 @@ func (nw *NodeWallet) recoverParkedReplacement(ctx context.Context, original nod
 			return a.Satoshis == b.Satoshis && bytes.Equal(a.LockingScript, b.LockingScript)
 		})
 	return c, sameOutputs
-}
-
-func (nw *NodeWallet) prepareAdvertReplacement(ctx context.Context, c nodepost.Candidate, wif string, resuming bool) (func(context.Context, func(*nodepost.Candidate) error) (nodepost.Candidate, error), error) {
-	if len(c.Funding) != 1 || len(c.Change) == 0 {
-		return nil, errAdvertState
-	}
-	change, err := nw.SnapshotChange(ctx, c)
-	if err != nil || !slices.Equal(change, c.Change) {
-		return nil, errAdvertState
-	}
-	action, err := nw.advertAction(ctx, c)
-	if err != nil {
-		return nil, errAdvertState
-	}
-	input, err := nw.advertCoin(ctx, action.UserID, c.Funding[0])
-	if err != nil || (!resuming && input.SpentBy == nil) || input.Spendable != (input.SpentBy == nil) || (input.SpentBy != nil && *input.SpentBy != action.ID) ||
-		input.DerivationPrefix == nil || input.DerivationSuffix == nil || input.TxID == nil {
-		return nil, errAdvertState
-	}
-	claimed, err := nw.provider.OutputsEntity().Read().SpentBy().Equals(action.ID).Find(ctx)
-	if err != nil || (input.SpentBy != nil && (len(claimed) != 1 || claimed[0].ID != input.ID)) ||
-		(input.SpentBy == nil && len(claimed) != 0) {
-		return nil, errAdvertState
-	}
-	key, kErr := ec.PrivateKeyFromWif(wif)
-	var storedSender string
-	if input.SenderIdentityKey != nil {
-		storedSender = *input.SenderIdentityKey
-	}
-	sender, sErr := nw.advertChangeSender(ctx, storedSender)
-	if kErr != nil || sErr != nil {
-		return nil, errAdvertState
-	}
-	keyID := brc29.KeyID{DerivationPrefix: *input.DerivationPrefix, DerivationSuffix: *input.DerivationSuffix}
-	unlock, err := brc29.Unlock(sender, keyID, key)
-	if err != nil {
-		return nil, errAdvertState
-	}
-	lock, err := brc29.LockForSelf(sender, keyID, key)
-	if err != nil || !slices.Equal(*lock, input.LockingScript) {
-		return nil, errAdvertState
-	}
-	beef, err := nw.provider.GetBeefForTransaction(ctx, *input.TxID, wdk.StorageGetBeefOptions{})
-	if err != nil {
-		return nil, errAdvertState
-	}
-	fundingBEEF, err := beef.Bytes()
-	if err != nil {
-		return nil, errAdvertState
-	}
-	original, err := transaction.NewTransactionFromBEEF(c.Signed)
-	if err != nil {
-		return nil, errAdvertState
-	}
-	id, err := chainhash.NewHashFromHex(*input.TxID)
-	if err != nil {
-		return nil, errAdvertState
-	}
-	outpoint := transaction.Outpoint{Txid: *id, Index: input.Vout}
-	args := sdk.CreateActionArgs{
-		Description: action.Description, InputBEEF: fundingBEEF,
-		Version: &original.Version, LockTime: &original.LockTime,
-		Inputs: []sdk.CreateActionInput{{Outpoint: outpoint, InputDescription: "Node advert funding", UnlockingScriptLength: advertUnlockingLength}},
-	}
-	if slices.Contains(action.Labels, nodeaction.AutomaticAdvertLabel) {
-		args.Labels = []string{nodeaction.AutomaticAdvertLabel}
-	}
-	args.Outputs = advertPaymentOutputs(original, change)
-	if len(args.Outputs) == 0 {
-		return nil, errAdvertState
-	}
-	return func(ctx context.Context, checkpoint func(*nodepost.Candidate) error) (nodepost.Candidate, error) {
-		if input.SpentBy != nil {
-			if err := nw.provider.Database.CreateRepositories().Outputs.RecreateSpentOutputs(ctx, action.ID); err != nil {
-				return nodepost.Candidate{}, errAdvertState
-			}
-		}
-		if err := checkpoint(nil); err != nil {
-			return nodepost.Candidate{}, errAdvertState
-		}
-		sequence := original.Inputs[0].SequenceNumber
-		source := &transaction.TransactionOutput{
-			Satoshis: uint64(input.Satoshis), LockingScript: script.NewFromBytes(input.LockingScript),
-		}
-		replacement, err := signExplicitAdvert(ctx, nw.inner, args, source, unlock, &sequence, func([]byte) error { return nil })
-		if err != nil {
-			return nodepost.Candidate{}, errAdvertState
-		}
-		replacement.Change, err = nw.SnapshotChange(ctx, replacement)
-		if err != nil || len(replacement.Change) == 0 {
-			return nodepost.Candidate{}, errAdvertState
-		}
-		return replacement, nil
-	}, nil
 }
 
 func advertPaymentOutputs(tx *transaction.Transaction, change []nodepost.Change) []sdk.CreateActionOutput {

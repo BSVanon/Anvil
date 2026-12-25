@@ -113,12 +113,27 @@ func (c *ARCClient) submitARC(ctx context.Context, endpoint BroadcasterEndpoint,
 	return attemptResult{response: &response}
 }
 
-func (c *ARCClient) queryARC(ctx context.Context, endpoint BroadcasterEndpoint, txid string) attemptResult {
+// statusRequest is every status query's one HTTP request: GET /v1/tx/{txid}
+// for arc, /tx/{txid} for bsv-broadcaster. A reply that arrived, at any HTTP
+// status, also goes to the status observer when one is set.
+func (c *ARCClient) statusRequest(ctx context.Context, endpoint BroadcasterEndpoint, txid string) httpAttempt {
+	path := "/v1/tx/" + txid
+	if endpoint.Kind == BroadcasterBSVBroadcaster {
+		path = "/tx/" + txid
+	}
 	headers := map[string]string{}
 	if endpoint.APIKey != "" {
 		headers["Authorization"] = "Bearer " + endpoint.APIKey
 	}
-	httpResult := c.doRequest(ctx, endpoint, http.MethodGet, "/v1/tx/"+txid, nil, "", headers)
+	httpResult := c.doRequest(ctx, endpoint, http.MethodGet, path, nil, "", headers)
+	if httpResult.err == nil && c.statusObserver != nil {
+		c.statusObserver(txid, httpResult.body)
+	}
+	return httpResult
+}
+
+func (c *ARCClient) queryARC(ctx context.Context, endpoint BroadcasterEndpoint, txid string) attemptResult {
+	httpResult := c.statusRequest(ctx, endpoint, txid)
 	if httpResult.err != nil {
 		return attemptResult{err: httpResult.err, reason: httpResult.reason, cooldownReason: httpResult.cooldownReason}
 	}

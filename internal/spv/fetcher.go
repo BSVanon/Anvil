@@ -70,6 +70,13 @@ type ProofFetcher struct {
 
 	// folderWarn rate-limits the folder-mismatch warning, per txid.
 	folderWarn *warnLimiter
+
+	// configuredOnly limits every lookup to ARC and the provider list at
+	// their configured URLs (see SetConfiguredSourcesOnly).
+	configuredOnly bool
+
+	// sightings, when set, remembers every mined report (RecordMinedSightings).
+	sightings *minedSightings
 }
 
 // newFetcherHTTPClient is the fetcher's client: a netguard Trusted client
@@ -189,7 +196,9 @@ func syntheticStatus(mined bool) string {
 // TxStatus never consults the local tx folder or the outside provider list
 // (SetTxFolder/SetProviders) — it is an unverified status probe that payment
 // flows rely on, and its sources stay exactly ARC then WhatsOnChain, same as
-// before those fields existed.
+// before those fields existed. The one exception is a fetcher set to
+// SetConfiguredSourcesOnly, whose WhatsOnChain step is the provider list's
+// configured client.
 func (f *ProofFetcher) TxStatus(txid string) (*TxStatusResult, error) {
 	return f.TxStatusContext(context.Background(), txid)
 }
@@ -229,6 +238,9 @@ func (f *ProofFetcher) TxStatusContext(ctx context.Context, txid string) (*TxSta
 			}, nil
 		}
 	}
+	if f.configuredOnly {
+		return f.txStatusFromConfigured(ctx, txid)
+	}
 	return f.txStatusFromWoC(ctx, txid)
 }
 
@@ -259,7 +271,11 @@ func (f *ProofFetcher) txStatusFromWoC(ctx context.Context, txid string) (*TxSta
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("WoC returned %d", resp.StatusCode)
 	}
+	return parseWoCTxStatus(body)
+}
 
+// parseWoCTxStatus reads WhatsOnChain's tx-info record as a status result.
+func parseWoCTxStatus(body []byte) (*TxStatusResult, error) {
 	var info struct {
 		BlockHeight   int64  `json:"blockheight"`
 		BlockHash     string `json:"blockhash"`

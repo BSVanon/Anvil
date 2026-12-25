@@ -31,6 +31,18 @@ import (
 // Bitails' daily cap are enforced once, not once per call site. See
 // internal/txsource.
 func buildTxSources(cfg *config.Config, arcClient *txrelay.ARCClient, headerLookup spv.HeaderLookup, logger *slog.Logger) (*txsource.FolderSource, *txsource.Providers, *spv.ProofFetcher, error) {
+	return buildTxSourcesFor(cfg, arcClient, headerLookup, logger, false)
+}
+
+// buildConfiguredTxSources is buildTxSources limited to the enabled sources
+// at their configured URLs: no WhatsOnChain client unless whatsonchain is in
+// [providers].order, and a fetcher whose status and height lookups never
+// fall back to the public WhatsOnChain default (offline recovery).
+func buildConfiguredTxSources(cfg *config.Config, arcClient *txrelay.ARCClient, headerLookup spv.HeaderLookup, logger *slog.Logger) (*txsource.FolderSource, *txsource.Providers, *spv.ProofFetcher, error) {
+	return buildTxSourcesFor(cfg, arcClient, headerLookup, logger, true)
+}
+
+func buildTxSourcesFor(cfg *config.Config, arcClient *txrelay.ARCClient, headerLookup spv.HeaderLookup, logger *slog.Logger, configuredOnly bool) (*txsource.FolderSource, *txsource.Providers, *spv.ProofFetcher, error) {
 	var folder *txsource.FolderSource
 	if cfg.Content.TxFolder != "" {
 		folder = txsource.NewFolderSource(cfg.Content.TxFolder, cfg.Content.TxFolderMaxBytes, logger)
@@ -40,7 +52,11 @@ func buildTxSources(cfg *config.Config, arcClient *txrelay.ARCClient, headerLook
 		txsource.BananaBlocks: {RatePerSec: cfg.ContentSources.BananaBlocks.RatePerSec, Burst: cfg.ContentSources.BananaBlocks.Burst, RequestTimeout: cfg.ContentSources.BananaBlocks.RequestTimeoutDuration(), CooldownMin: cfg.ContentSources.BananaBlocks.CooldownMinDuration(), CooldownMax: cfg.ContentSources.BananaBlocks.CooldownMaxDuration()},
 		txsource.Bitails:      {RatePerSec: cfg.ContentSources.Bitails.RatePerSec, Burst: cfg.ContentSources.Bitails.Burst, RequestTimeout: cfg.ContentSources.Bitails.RequestTimeoutDuration(), CooldownMin: cfg.ContentSources.Bitails.CooldownMinDuration(), CooldownMax: cfg.ContentSources.Bitails.CooldownMaxDuration()},
 	}
-	providers, err := txsource.NewProvidersWithPolicies(cfg.Providers.Order, txsource.URLOverrides{
+	newProviders := txsource.NewProvidersWithPolicies
+	if configuredOnly {
+		newProviders = txsource.NewConfiguredProviders
+	}
+	providers, err := newProviders(cfg.Providers.Order, txsource.URLOverrides{
 		WhatsOnChain: cfg.Providers.WhatsOnChainURL,
 		BananaBlocks: cfg.Providers.BananaBlocksURL,
 		Bitails:      cfg.Providers.BitailsURL,
@@ -57,6 +73,9 @@ func buildTxSources(cfg *config.Config, arcClient *txrelay.ARCClient, headerLook
 	fetcher.SetTxFolder(folder)
 	fetcher.SetProviders(providers)
 	fetcher.SetHeaderLookup(headerLookup)
+	if configuredOnly {
+		fetcher.SetConfiguredSourcesOnly()
+	}
 	return folder, providers, fetcher, nil
 }
 

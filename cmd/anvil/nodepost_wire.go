@@ -13,6 +13,7 @@ import (
 	"github.com/BSVanon/Anvil/internal/spv"
 	"github.com/BSVanon/Anvil/internal/wallet"
 	"github.com/bsv-blockchain/go-sdk/transaction"
+	"github.com/bsv-blockchain/go-sdk/transaction/chaintracker"
 )
 
 const nodePostDoctorID = nodepost.DoctorID
@@ -39,7 +40,7 @@ func nodePostRecoveryInterrupted(dir string) bool {
 type nodePostProofs struct {
 	local   *spv.ProofStore
 	fetcher *spv.ProofFetcher
-	headers *headers.Store
+	headers chaintracker.ChainTracker
 }
 
 func (p nodePostProofs) FetchBEEFQuiet(ctx context.Context, txid string) ([]byte, string, error) {

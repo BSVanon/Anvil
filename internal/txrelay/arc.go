@@ -81,6 +81,10 @@ type ARCClient struct {
 	probes     *statusProbeCoordinator
 	opts       Options
 
+	// statusObserver, when set, sees every status query's reply (see
+	// SetStatusObserver). Only offline recovery sets it.
+	statusObserver func(txid string, body []byte)
+
 	cooldownMu sync.Mutex
 	cooldowns  map[int]time.Time
 }

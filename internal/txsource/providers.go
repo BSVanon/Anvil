@@ -201,6 +201,9 @@ type Providers struct {
 	woc      *client
 	logger   *slog.Logger
 	mismatch *onceLimiter
+	// txInfoObserver, when set, sees every tx-info record returned (see
+	// SetTxInfoObserver).
+	txInfoObserver func(txid string, body []byte)
 }
 
 // NewProviders builds the configured provider list. order must be
@@ -217,6 +220,21 @@ func NewProviders(order []string, overrides URLOverrides, logger *slog.Logger) (
 // NewProvidersWithPolicies applies per-source policy while preserving the
 // legacy constructor's defaults for existing callers.
 func NewProvidersWithPolicies(order []string, overrides URLOverrides, logger *slog.Logger, policies Policies) (*Providers, error) {
+	return newProviders(order, overrides, logger, policies, true)
+}
+
+// NewConfiguredProviders is NewProvidersWithPolicies without the separate
+// WhatsOnChain client: when whatsonchain is not in order, nothing is built
+// for it, and the WhatsOnChain tx-info lookups answer ErrMiss (HasTxInfo is
+// false). It is for a caller that must reach only the configured sources.
+func NewConfiguredProviders(order []string, overrides URLOverrides, logger *slog.Logger, policies Policies) (*Providers, error) {
+	return newProviders(order, overrides, logger, policies, false)
+}
+
+// HasTxInfo reports whether the WhatsOnChain tx-info lookups have a client.
+func (p *Providers) HasTxInfo() bool { return p != nil && p.woc != nil }
+
+func newProviders(order []string, overrides URLOverrides, logger *slog.Logger, policies Policies, separateWoC bool) (*Providers, error) {
 	if logger == nil {
 		logger = slog.Default()
 	}
@@ -255,7 +273,7 @@ func NewProvidersWithPolicies(order []string, overrides URLOverrides, logger *sl
 			woc = c
 		}
 	}
-	if woc == nil {
+	if woc == nil && separateWoC {
 		policy := policies[WhatsOnChain]
 		d := defaultPolicy(WhatsOnChain)
 		if policy.RequestTimeout <= 0 {

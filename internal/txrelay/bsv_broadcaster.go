@@ -110,11 +110,7 @@ func (c *ARCClient) pollBSVBroadcaster(ctx context.Context, endpoint Broadcaster
 }
 
 func (c *ARCClient) queryBSVBroadcaster(ctx context.Context, endpoint BroadcasterEndpoint, txid string) attemptResult {
-	headers := map[string]string{}
-	if endpoint.APIKey != "" {
-		headers["Authorization"] = "Bearer " + endpoint.APIKey
-	}
-	httpResult := c.doRequest(ctx, endpoint, http.MethodGet, "/tx/"+txid, nil, "", headers)
+	httpResult := c.statusRequest(ctx, endpoint, txid)
 	if httpResult.err != nil {
 		return attemptResult{err: httpResult.err, reason: httpResult.reason, cooldownReason: httpResult.cooldownReason}
 	}

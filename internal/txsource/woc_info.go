@@ -45,7 +45,7 @@ func (p *Providers) FetchWhatsOnChainTxInfo(ctx context.Context, txid, baseOverr
 		return nil, err
 	}
 	if done {
-		return body, nil
+		return p.observeTxInfo(txid, body), nil
 	}
 	if refusal == nil {
 		return nil, ErrMiss
@@ -57,7 +57,7 @@ func (p *Providers) FetchWhatsOnChainTxInfo(ctx context.Context, txid, baseOverr
 	if !done {
 		return nil, ErrMiss
 	}
-	return body, nil
+	return p.observeTxInfo(txid, body), nil
 }
 
 // FetchWhatsOnChainTxInfoWaitingCooldown is FetchWhatsOnChainTxInfo for the
@@ -86,7 +86,7 @@ func (p *Providers) FetchWhatsOnChainTxInfoWaitingCooldown(ctx context.Context, 
 		body, err := p.woc.fetchTxInfo(requestCtx, baseOverride, txid)
 		cancel()
 		if err == nil {
-			return body, nil
+			return p.observeTxInfo(txid, body), nil
 		}
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return nil, ctxErr
@@ -146,4 +146,21 @@ func waitUntil(ctx context.Context, until time.Time) error {
 	case <-timer.C:
 		return nil
 	}
+}
+
+// SetTxInfoObserver supplies a function that sees every WhatsOnChain tx-info
+// record these providers return, with the queried txid. It only observes;
+// no lookup's result changes. Set it once, before any request; only offline
+// recovery's status check sets it.
+func (p *Providers) SetTxInfoObserver(observe func(txid string, body []byte)) {
+	if p != nil {
+		p.txInfoObserver = observe
+	}
+}
+
+func (p *Providers) observeTxInfo(txid string, body []byte) []byte {
+	if p.txInfoObserver != nil {
+		p.txInfoObserver(txid, body)
+	}
+	return body
 }

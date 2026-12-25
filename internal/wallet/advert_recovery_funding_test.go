@@ -52,7 +52,7 @@ func TestOfflineReplacementChecksAutomaticMintFunding(t *testing.T) {
 	var checkedIDs, checkedCoins []string
 	open := func() *nodepost.Poster {
 		return nodepost.Open(dir, 2, nodepost.Dependencies{
-			Headers: n, Proofs: n, Spends: n, Wallet: f.wallet,
+			Headers: n, Proofs: n, Spends: n, Status: n, Wallet: f.wallet,
 			Broadcaster: AdvertBroadcaster{Broadcaster: walk, Wallet: f.wallet,
 				Verify: func(_ context.Context, coin, retryID string) []byte {
 					checkedIDs = append(checkedIDs, retryID)

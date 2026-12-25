@@ -242,7 +242,7 @@ func (e Entry) validCandidates() bool {
 	}
 	r := e.Replacement
 	return r == nil || (len(r.Change) != 0 && r.valid() && r.TxID != o.TxID && r.Reference != o.Reference &&
-		len(r.Funding) == 1 && len(o.Funding) == 1 && r.Funding[0] == o.Funding[0])
+		sameFunding(o.Funding, r.Funding))
 }
 
 func (e Entry) fundedBy() []string {
