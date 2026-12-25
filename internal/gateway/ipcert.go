@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/netguard"
 	"golang.org/x/crypto/acme"
 )
 
@@ -86,7 +87,11 @@ func NewIPCertManager(cfg IPCertConfig) (*IPCertManager, error) {
 	m := &IPCertManager{
 		cfg: cfg, store: store, stateError: err, ips: ips, clock: systemIPCertClock{},
 		client: func(key *ecdsa.PrivateKey) ipACMEClient {
-			return &acme.Client{Key: key, DirectoryURL: cfg.Directory}
+			// The operator configured this directory: reach it as a Trusted
+			// host, as the domain-certificate client does (NewACMEManager), not
+			// through http.DefaultClient, whose guard sends every origin the
+			// operator did not name as a Public client (public HTTPS only).
+			return &acme.Client{Key: key, DirectoryURL: cfg.Directory, HTTPClient: netguard.TrustedClient(netguard.Options{})}
 		},
 		challenges: ipCertChallenges{pending: make(map[netip.Addr]map[string]string)},
 		certs:      make(map[netip.Addr]*tls.Certificate),
