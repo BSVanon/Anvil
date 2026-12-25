@@ -54,7 +54,7 @@ func TestDoctorCountsTheNetChecksAsIssues(t *testing.T) {
 // dials loads its config, configures netguard, and only then dials.
 func TestEveryDialingEntryPointConfiguresNetguardFirst(t *testing.T) {
 	inOrder(t, "header_wire.go", wiringSource(t, "header_wire.go"),
-		`cfg, err := config.Load(*configPath)`, `mustConfigureNetwork(cfg)`, `go checkForUpdate(logger)`)
+		`cfg, err := config.Load(*configPath)`, `mustConfigureNetwork(cfg)`, `go checkForUpdate(logger, cfg.Upgrade.Discovery)`)
 	inOrder(t, "doctor_report.go", wiringSource(t, "doctor_report.go"),
 		`cfg, err := config.Load(configPath)`, `mustConfigureNetwork(cfg)`, `doctor.Collect(`)
 	inOrder(t, "release_chain_policy.go", wiringSource(t, "release_chain_policy.go"),

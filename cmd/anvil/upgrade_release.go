@@ -6,12 +6,14 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/config"
 	anvilrelease "github.com/BSVanon/Anvil/internal/release"
 	anvilversion "github.com/BSVanon/Anvil/internal/version"
 )
@@ -190,10 +192,19 @@ func fetchRunningVersion(port string) string {
 }
 
 // checkForUpdate queries GitHub for the latest release and logs if behind.
-// Called once on startup in a goroutine — never blocks the node.
-func checkForUpdate(logger *slog.Logger) {
-	client := trustedHTTP(0)
-	body, err := downloadBytes(client, githubAPI, "GitHub API response", githubAPIMaxBytes, metadataRequestLimit)
+// Called once on startup in a goroutine — never blocks the node. With
+// upgrade.discovery = chain it makes no hosted request (and no chain scan
+// either); hosted and hosted_then_chain make the one hosted check.
+func checkForUpdate(logger *slog.Logger, discovery string) {
+	runStartupUpdateCheck(logger, discovery, githubAPI, trustedHTTP(0))
+}
+
+// runStartupUpdateCheck is checkForUpdate against url with client.
+func runStartupUpdateCheck(logger *slog.Logger, discovery, url string, client *http.Client) {
+	if discovery == config.UpgradeDiscoveryChain {
+		return
+	}
+	body, err := downloadBytes(client, url, "GitHub API response", githubAPIMaxBytes, metadataRequestLimit)
 	if err != nil {
 		return // silent — don't spam logs if offline
 	}

@@ -76,7 +76,7 @@ func (rt *nodeRuntime) wireHeader() {
 		log.Printf("  auth:       configured (run 'anvil token' to display)")
 	}
 	configureAdmission(cfg) // logs the memory limit with the lines above
-	go checkForUpdate(logger)
+	go checkForUpdate(logger, cfg.Upgrade.Discovery)
 
 	headerDir := filepath.Join(cfg.Node.DataDir, "headers")
 	headerStore, err := headers.NewStoreForNetwork(headerDir, cfg.BSV.ChainNetwork())

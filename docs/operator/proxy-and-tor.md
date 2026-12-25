@@ -73,8 +73,10 @@ The node divides its destinations in two.
 - **Trusted:** endpoints you configured: the connections to your mesh peers
   and seeds, broadcasters, data providers, the update source and the
   certificate authority. Any address is allowed, so peers on your own network
-  keep working. The overlay hosts the node calls (lookups, submit propagation,
-  GASP) are Trusted only when you named them, and only at the exact origin you
+  keep working. The update source is the hosted release source (the GitHub
+  releases API): the node checks it once at start to log "update available",
+  unless `upgrade.discovery = chain`, and `net.proxy` routes it. The overlay hosts the node calls (lookups, submit
+  propagation, GASP) are Trusted only when you named them, and only at the exact origin you
   named: scheme, host and port, with the default port filled in (`http` 80,
   `https` 443). Naming `http://10.0.0.5:8080` in `overlay.slap_trackers` does
   not make another port of `10.0.0.5` Trusted, nor `https://10.0.0.5:8080`.
