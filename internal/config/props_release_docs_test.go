@@ -43,6 +43,17 @@ func TestDocumentedErrorCodesExactlyMatchCode(t *testing.T) {
 		t.Fatal(err)
 	}
 	documented := documentedErrorCodes(t, root)
+	// Client-side codes the docs quote so an operator can recognize them; no
+	// Anvil code produces them.
+	external := map[string]string{
+		"ERR_PAYMENT_TRANSPORT": "@bsv/sdk 4.1.1 AuthFetch refusal of a payment transport the node did not offer (docs/PAYMENTS.md)",
+	}
+	for name := range external {
+		if code[name] {
+			t.Errorf("%s is listed as an external code but Anvil code now uses it", name)
+		}
+		delete(documented, name)
+	}
 	if missing := setDifference(code, documented); len(missing) != 0 {
 		t.Errorf("error codes missing from documentation: %v", missing)
 	}

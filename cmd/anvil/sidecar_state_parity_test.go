@@ -56,6 +56,9 @@ func TestSidecarStateWireFixture(t *testing.T) {
 		if path == "/mesh/nodes" {
 			response = regexp.MustCompile(`"last_seen":"[^"]+"`).ReplaceAllString(response, `"last_seen":"fixture-clock"`)
 		}
+		if path == "/mesh/nodes" || path == "/.well-known/anvil" {
+			response = maskWireVersion(response)
+		}
 		observations = append(observations, sidecarWireObservation{label, rec.Code, rec.Result().Header, response})
 	}
 	cli := func(normalizeSecret bool, args ...string) {
@@ -110,6 +113,7 @@ func TestSidecarStateWireFixture(t *testing.T) {
 	}
 	golden, err := os.ReadFile("testdata/sidecar_state_wire_360a36d2.json")
 	require.NoError(t, err)
+	golden = maskGoldenVersion(t, golden)
 	if string(data) != string(golden) {
 		var want []sidecarWireObservation
 		require.NoError(t, json.Unmarshal(golden, &want))
@@ -119,4 +123,29 @@ func TestSidecarStateWireFixture(t *testing.T) {
 		}
 		t.Fatal("wire golden formatting differs")
 	}
+}
+
+// wireVersion is the node's own release version in the /mesh/nodes and
+// /.well-known/anvil answers. It changes with every release, so the fixture
+// (recorded at 360a36d2, v3.10.1) pins the wire shape with it masked.
+var wireVersion = regexp.MustCompile(`"version":"[0-9]+\.[0-9]+\.[0-9]+"`)
+
+func maskWireVersion(body string) string {
+	return wireVersion.ReplaceAllString(body, `"version":"fixture-version"`)
+}
+
+// maskGoldenVersion masks the version in the recorded observations the same
+// way and re-encodes them in the fixture's own format.
+func maskGoldenVersion(t *testing.T, golden []byte) []byte {
+	t.Helper()
+	var recorded []sidecarWireObservation
+	require.NoError(t, json.Unmarshal(golden, &recorded))
+	for i := range recorded {
+		if strings.HasSuffix(recorded[i].Label, " /mesh/nodes") || strings.HasSuffix(recorded[i].Label, " /.well-known/anvil") {
+			recorded[i].Bytes = maskWireVersion(recorded[i].Bytes)
+		}
+	}
+	out, err := json.MarshalIndent(recorded, "", "  ")
+	require.NoError(t, err)
+	return append(out, '\n')
 }
