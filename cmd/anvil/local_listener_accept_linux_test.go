@@ -47,20 +47,54 @@ func dialRaw(t *testing.T, listener net.Listener) net.Conn {
 	return conn
 }
 
-// acceptAfter accepts one connection after delay and hands it on.
-func acceptAfter(listener net.Listener, delay time.Duration) <-chan net.Conn {
-	accepted := make(chan net.Conn, 1)
+// lateServer accepts one connection delay after the kernel shows it pending.
+// It starts before the client dials and does not sleep until a connection is
+// waiting unaccepted, so the client's check always meets an unaccepted
+// connection. acceptStart carries the instant just before Accept is called,
+// or the zero time if no connection ever became pending.
+type lateServer struct {
+	accepted    chan net.Conn
+	acceptStart chan time.Time
+}
+
+func acceptAfterPending(listener net.Listener, delay time.Duration) *lateServer {
+	server := &lateServer{accepted: make(chan net.Conn, 1), acceptStart: make(chan time.Time, 1)}
 	go func() {
+		if !waitConnectionPending(listener.Addr(), nil) {
+			server.acceptStart <- time.Time{}
+			server.accepted <- nil
+			return
+		}
 		time.Sleep(delay)
+		server.acceptStart <- time.Now()
 		conn, _ := listener.Accept()
-		accepted <- conn
+		server.accepted <- conn
 	}()
-	return accepted
+	return server
+}
+
+// decidedAfterTheAccept fails the test unless the decision at finished came
+// after the server called accept: the verdict on a pending connection has to
+// wait for the accept, whether it ends in trust or in refusal.
+func (s *lateServer) decidedAfterTheAccept(t *testing.T, finished time.Time) {
+	t.Helper()
+	start := <-s.acceptStart
+	if start.IsZero() {
+		t.Fatal("the connection never showed as pending, so the unaccepted case was not tested")
+	}
+	if finished.Before(start) {
+		t.Fatalf("decided %v before the server accepted: the verdict did not wait for the accept", start.Sub(finished))
+	}
+	if server := <-s.accepted; server != nil {
+		_ = server.Close()
+	}
 }
 
 // Before the listener calls accept(), the kernel's row for the connection
-// shows uid 0 and inode 0. That is no owner, not root: a listener that has not
-// accepted must never be trusted as root's, whatever user runs it.
+// shows uid 0 or the overflow uid (65534 in a user namespace) and inode 0:
+// neither is an owner. The check trusts the socket uid the kernel reports, so
+// a listener that has not accepted must never be trusted on that row, whatever
+// user runs it.
 func TestUnacceptedListenerIsNotTrustedAsRoot(t *testing.T) {
 	untrustedRoot(t)
 	shortAcceptWait(t, 300*time.Millisecond)
@@ -76,22 +110,22 @@ func TestUnacceptedListenerIsNotTrustedAsRoot(t *testing.T) {
 }
 
 // A listener that accepts late is judged by its real owner once it accepts:
-// refused when that user is not trusted.
+// refused when that user is not trusted. The refusal comes after the accept.
 func TestLateAcceptingListenerOfAnotherUserIsRefused(t *testing.T) {
 	untrustedRoot(t)
 	listener := rawListener(t)
-	accepted := acceptAfter(listener, 200*time.Millisecond)
+	late := acceptAfterPending(listener, 200*time.Millisecond)
 	conn := dialRaw(t, listener)
-	if err := verifyNodeListener(conn); err != errForeignListener {
+	err := verifyNodeListener(conn)
+	finished := time.Now()
+	if err != errForeignListener {
 		t.Fatalf("err=%v, want the foreign listener refusal", err)
 	}
-	if server := <-accepted; server != nil {
-		_ = server.Close()
-	}
+	late.decidedAfterTheAccept(t, finished)
 }
 
 // An honest node that is slow to accept still works: the CLI's own user runs
-// the listener and it is let through once it accepts.
+// the listener and it is let through, but only once it has accepted.
 func TestLateAcceptingListenerOfTheCLIsUserIsAllowed(t *testing.T) {
 	savedUID := effectiveUID
 	effectiveUID = os.Geteuid
@@ -99,14 +133,14 @@ func TestLateAcceptingListenerOfTheCLIsUserIsAllowed(t *testing.T) {
 	operatorNodeDataDir.Store(nil)
 	t.Setenv(trustedListenerUIDsEnv, "")
 	listener := rawListener(t)
-	accepted := acceptAfter(listener, 200*time.Millisecond)
+	late := acceptAfterPending(listener, 200*time.Millisecond)
 	conn := dialRaw(t, listener)
-	if err := verifyNodeListener(conn); err != nil {
+	err := verifyNodeListener(conn)
+	finished := time.Now()
+	if err != nil {
 		t.Fatalf("err=%v, want the slow listener of the CLI's own user let through", err)
 	}
-	if server := <-accepted; server != nil {
-		_ = server.Close()
-	}
+	late.decidedAfterTheAccept(t, finished)
 }
 
 // A listener that never accepts is refused at the bound, and the client

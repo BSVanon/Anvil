@@ -24,26 +24,36 @@ func pathOwnerUID(path string) (uint32, bool) {
 // points them at crafted tables.
 var procNetTables = []string{"/proc/net/tcp", "/proc/net/tcp6"}
 
-// listenerAcceptWait bounds how long peerSocketOwner waits for a listener to
-// accept a connection it has not accepted yet; listenerAcceptPoll is the
-// pause between two reads of the tables. A node accepts within milliseconds.
-// A test may shorten the wait.
+// listenerAcceptWait is the polling budget of peerSocketOwner for a listener
+// that has not accepted a connection yet; listenerAcceptPoll is the pause
+// between two reads of the tables. A node accepts within milliseconds. A test
+// may shorten the wait.
 var (
 	listenerAcceptWait = 2 * time.Second
 	listenerAcceptPoll = 5 * time.Millisecond
 )
 
+// scanPeerTables reads the socket tables once; a test replaces it with a
+// scanner of a set duration.
+var scanPeerTables = readPeerSocketOwner
+
 // peerSocketOwner returns the user that owns the far end of a connection
 // this process opened to its own host. Both ends are in this network
 // namespace, so the kernel's TCP tables hold the accepting socket as the row
 // whose local address is our remote address and whose remote address is our
-// local address; its uid column is the accepting process's user. Reading it
-// after the connect and before the first write leaves no gap to race.
+// local address; its uid column is the socket's owner as the kernel reports
+// it, and the check trusts that uid. Reading it after the connect and before
+// the first write leaves no gap to race.
 //
-// Until the listener accepts, the kernel has no owning socket for the row: it
-// shows uid 0 and inode 0, which would read as root. Such a row is not owned.
-// The lookup waits up to listenerAcceptWait for the accept and then reports
-// peerUnaccepted.
+// Until the listener accepts, the kernel has no owning socket for the row: an
+// unowned row can show uid 0 or the overflow uid (65534 in a user namespace)
+// and inode 0, either of which would read as a real user. Such a row is not
+// owned. The lookup polls for the accept within a budget of listenerAcceptWait
+// and then reports peerUnaccepted. The budget is hard: the expiry is checked
+// before each read of the tables and before its result is used, so a read that
+// ends after the budget counts for nothing, and the last pause is cut to the
+// time left. A read in progress at expiry can still run past it by its own
+// duration.
 func peerSocketOwner(conn net.Conn) (uint32, peerStatus) {
 	local, lok := conn.LocalAddr().(*net.TCPAddr)
 	remote, rok := conn.RemoteAddr().(*net.TCPAddr)
@@ -52,14 +62,17 @@ func peerSocketOwner(conn net.Conn) (uint32, peerStatus) {
 	}
 	deadline := time.Now().Add(listenerAcceptWait)
 	for {
-		uid, status := readPeerSocketOwner(remote, local)
-		if status != peerNotOwned {
-			return uid, status
-		}
 		if !time.Now().Before(deadline) {
 			return 0, peerUnaccepted
 		}
-		time.Sleep(listenerAcceptPoll)
+		uid, status := scanPeerTables(remote, local)
+		if !time.Now().Before(deadline) {
+			return 0, peerUnaccepted
+		}
+		if status != peerNotOwned {
+			return uid, status
+		}
+		time.Sleep(min(listenerAcceptPoll, time.Until(deadline)))
 	}
 }
 

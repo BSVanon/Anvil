@@ -9,6 +9,8 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -18,24 +20,43 @@ import (
 // nodeStatusServer is a node API whose /status reports version.
 func nodeStatusServer(t *testing.T, version string) *httptest.Server {
 	t.Helper()
-	return nodeStatusServerAcceptingAfter(t, version, 0)
+	node, _ := nodeStatusServerAcceptingAfter(t, version, 0)
+	return node
 }
 
-// delayedAccept is a listener whose every Accept starts after delay, so the
-// kernel holds a connection that arrives meanwhile unaccepted for that long.
+// delayedAccept is a listener whose every Accept waits until the kernel holds
+// a connection for it that it has not accepted, and then starts delay before
+// it accepts. The delay therefore never runs while no client is waiting, so a
+// check that does not wait for the accept meets an unaccepted connection.
 type delayedAccept struct {
 	net.Listener
-	delay time.Duration
+	delay  time.Duration
+	once   sync.Once
+	closed chan struct{}
+	// pending counts the Accepts that saw a connection waiting.
+	pending atomic.Int32
 }
 
 func (l *delayedAccept) Accept() (net.Conn, error) {
-	time.Sleep(l.delay)
+	if waitConnectionPending(l.Addr(), l.closed) {
+		l.pending.Add(1)
+	}
+	select {
+	case <-time.After(l.delay):
+	case <-l.closed:
+	}
 	return l.Listener.Accept()
 }
 
+func (l *delayedAccept) Close() error {
+	l.once.Do(func() { close(l.closed) })
+	return l.Listener.Close()
+}
+
 // nodeStatusServerAcceptingAfter is nodeStatusServer whose listener accepts
-// each connection only after delay.
-func nodeStatusServerAcceptingAfter(t *testing.T, version string, delay time.Duration) *httptest.Server {
+// each connection only delay after it is pending; the listener it returns is
+// nil when delay is 0.
+func nodeStatusServerAcceptingAfter(t *testing.T, version string, delay time.Duration) (*httptest.Server, *delayedAccept) {
 	t.Helper()
 	node := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/status" {
@@ -44,12 +65,14 @@ func nodeStatusServerAcceptingAfter(t *testing.T, version string, delay time.Dur
 		}
 		_, _ = w.Write([]byte(`{"version":"` + version + `"}`))
 	}))
+	var delayed *delayedAccept
 	if delay > 0 {
-		node.Listener = &delayedAccept{Listener: node.Listener, delay: delay}
+		delayed = &delayedAccept{Listener: node.Listener, delay: delay, closed: make(chan struct{})}
+		node.Listener = delayed
 	}
 	node.Start()
 	t.Cleanup(node.Close)
-	return node
+	return node, delayed
 }
 
 // Root's binary.version_match compares the installed binary with what the

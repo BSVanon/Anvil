@@ -93,8 +93,9 @@ func MarkCurrentSubmission(ctx context.Context) context.Context {
 	return markCurrentSubmission(ctx, engine.SubmitModeCurrent)
 }
 
-// WithUHRPNotice returns ctx carrying a collector for a refused legacy UHRP
-// advert; a submit route passes it to the submit and then WriteUHRPNotice.
+// WithUHRPNotice returns ctx carrying a collector for a legacy UHRP advert the
+// submit refused or admitted; a submit route passes it to the submit and then
+// WriteUHRPNotice.
 func WithUHRPNotice(ctx context.Context) (context.Context, *topics.UHRPNotice) {
 	return topics.WithUHRPNotice(ctx)
 }

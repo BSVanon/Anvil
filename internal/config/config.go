@@ -130,13 +130,13 @@ type OverlayConfig struct {
 
 	// UHRPLegacyAdmit lets a new submission admit a legacy OP_FALSE OP_RETURN
 	// "UHRP" advert into tm_uhrp. On by default (v3.10.1 behaviour), and the
-	// node sends X-Overlay-Notice: uhrp_legacy_deprecated and shows the
-	// overlay.uhrp_legacy doctor row when one is admitted; BRC-26 defines
-	// only the signed PushDrop advert and v4 will refuse the legacy form.
-	// False refuses it from a direct submit (/submit, /overlay/submit) on this
-	// node only: GASP history still brings legacy adverts in from peers that
-	// admit them. Adverts already stored are never removed. It takes effect on
-	// restart.
+	// node sends X-Overlay-Notice: uhrp_legacy_deprecated when one is
+	// admitted; the overlay.uhrp_legacy doctor row is always present while the
+	// overlay runs and counts them. BRC-26 defines only the signed PushDrop
+	// advert and v4 will refuse the legacy form. False refuses it from a
+	// current submit (/submit, /overlay/submit, or one a peer forwards) on this
+	// node only: GASP still brings in legacy adverts that no submit delivered.
+	// Adverts already stored are never removed. It takes effect on restart.
 	UHRPLegacyAdmit bool `toml:"uhrp_legacy_admit"`
 
 	// EnableGASPSync controls participation in canonical BRC-88

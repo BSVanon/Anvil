@@ -72,7 +72,10 @@ never gets the acknowledgement and hands its copy back through the home-copy pat
 no age gate, for a full `ttl_seconds`; and co-homes can hand an expired, unacknowledged copy
 back to each other the same way. An identical-body resend while the sender's node still holds
 the first copy goes out with that copy's signed time, so a node with a shorter window than the
-copy's age drops it as stale; a re-encrypted resend is not affected (see the API reference).
+copy's age drops it as stale. That covers every identical-body resend, including the stock
+client's multi-recipient batch send (one shared plaintext body) and `skipEncryption` sends; a
+relay with a shorter window that is the only path to a home with a longer window drops it the
+same way. Only a re-encrypted resend is not affected (see the API reference).
 
 A relay of a message this node has no fresh copy of to fall back on — the `forward_copy_ttl
 = 0` case, and a stored node's quota-rejection fallback — still goes through the existing

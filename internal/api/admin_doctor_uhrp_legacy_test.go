@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"testing"
 
 	"github.com/BSVanon/Anvil/internal/doctor"
@@ -30,5 +31,27 @@ func TestAdminDoctorUHRPLegacySkippedWhenOverlayOff(t *testing.T) {
 	row := doctorResultByID(t, adminDoctorRows(t, srv), "overlay.uhrp_legacy")
 	if row.Status != doctor.StatusSkipped || row.Code != doctor.CodeNotApplicable {
 		t.Fatalf("row with the overlay off = %#v", row)
+	}
+}
+
+// The count is the operator's: a scoped admin-read call gets the manifest's
+// placeholder (skipped, no fields), never the live count.
+func TestAdminDoctorUHRPLegacyCountIsOperatorOnly(t *testing.T) {
+	srv := NewServer(ServerConfig{AuthToken: "token", Admin: AdminConfig{UHRPLegacySubmits: func() int { return 3 }}})
+	row := func(report doctor.Report) doctor.Result {
+		for _, result := range report.Results {
+			if result.ID == doctor.UHRPLegacyID {
+				return result
+			}
+		}
+		return doctor.Result{}
+	}
+	scoped, _ := srv.collectAdminDoctor(context.Background(), true)
+	if got := row(scoped); got.Status == doctor.StatusOK || len(got.Fields) != 0 {
+		t.Fatalf("a scoped call received the live row: %#v", got)
+	}
+	operator, _ := srv.collectAdminDoctor(context.Background(), false)
+	if got := row(operator); got.Status != doctor.StatusOK || got.Fields["legacy_submits"] != 3 {
+		t.Fatalf("the operator call lost the row or its count: %#v", got)
 	}
 }

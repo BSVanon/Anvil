@@ -482,10 +482,14 @@ kernel's socket table, and refuses one the node's user did not run:
   port is not run by the node's user, so nothing was sent and the operator
   token was not given to it`, and exits 1. The request is never written.
 - A connection the listener has not yet accepted has no owner in the socket
-  table. The command waits up to 2 seconds for the accept, then refuses with the
-  same message. A node too busy to accept within 2 seconds (for example at its
-  file-descriptor limit) is refused the same way; run the command again once the
-  node recovers.
+  table. The command polls for the accept within a budget of about 2 seconds
+  (the last pause is cut to the time left, and a read that ends after the budget
+  is not used; a table read already in progress can run a little past it), then
+  refuses with the same message. A scan whose read finishes after the budget
+  refuses whatever it read (fail closed), so an unusually slow socket-table read
+  refuses the CLI's token on loopback too. A node too busy to accept within that budget
+  (for example at its file-descriptor limit) is refused the same way; run the
+  command again once the node recovers.
 - `ANVIL_CLI_TRUSTED_LISTENER_UIDS` (comma-separated user ids, read from the
   command's environment, never from a config file) adds accepted users. Use it
   only where the node's socket owner is not the data directory's owner, such as

@@ -290,7 +290,7 @@ topics = ["anvil:mainnet"]
 enable_gasp_sync = true
 # The five canonical built-ins are hosted by default; [] is allowed.
 # builtin_topics = ["tm_uhrp", "tm_users", "tm_identity", "tm_kvstore", "tm_messagebox"]
-# uhrp_legacy_admit = true # true admits new legacy OP_RETURN "UHRP" adverts into tm_uhrp with a deprecation notice (BRC-26 defines only the signed PushDrop form; v4 will refuse them); false refuses them from direct submits on this node, GASP history and stored adverts are kept
+# uhrp_legacy_admit = true # true admits new legacy OP_RETURN "UHRP" adverts into tm_uhrp with a deprecation notice (BRC-26 defines only the signed PushDrop form; v4 will refuse them); false refuses them from direct submits (a peer-forwarded submit counts as direct) on this node; GASP still brings in legacy adverts that no submit delivered, and stored adverts are kept; before rolling back past v3.10.2 unset this key (anvil config unset) or keep it here in the base TOML, because the settings overlay is strict and an older release ignores a file with a key it does not know
 # topic_max_bytes = 268435456 # 256 MiB per declared topic (16 MiB–1 TiB)
 # topic_quota_warn_percent = 80 # warning threshold for declared topic stored bytes (50–99)
 # gasp_sync_interval_secs = 1800   # interval between federation sync passes

@@ -115,6 +115,8 @@ func (s *Server) collectAdminDoctor(ctx context.Context, scoped bool) (doctor.Re
 			inputs.LocalResults = append(inputs.LocalResults, inspect()...)
 		}
 		inputs.LocalResults = append(inputs.LocalResults, s.adminDoctorPeerSilenceResults()...)
+		// The legacy-submit count is the operator's, not a scoped caller's.
+		inputs.LocalResults = append(inputs.LocalResults, s.adminDoctorUHRPLegacyResults()...)
 	}
 	inputs.LocalResults = append(inputs.LocalResults, s.adminDoctorSelfRestartResults()...)
 	s.addRootObservation(&inputs, scoped)
@@ -193,7 +195,6 @@ func (s *Server) adminDoctorLocalResults(ctx context.Context) []doctor.Result {
 	results = append(results, s.adminDoctorDeclaredReindexResults()...)
 	results = append(results, s.adminDoctorDeclaredQuotaResults()...)
 	results = append(results, s.adminDoctorStoredBEEFResults()...)
-	results = append(results, s.adminDoctorUHRPLegacyResults()...)
 	overlayHealth := health.Default.Snapshot()
 	lookupStatus := doctor.StatusOK
 	if overlayHealth.RecentTotal > 0 {

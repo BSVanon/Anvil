@@ -1,6 +1,6 @@
 package topics_test
 
-// Row 339 (fix 1): tm_uhrp admits a NEW legacy OP_FALSE OP_RETURN "UHRP" advert
+// tm_uhrp admits a NEW legacy OP_FALSE OP_RETURN "UHRP" advert
 // by default, as v3.10.1 did (BRC-26 defines only the signed PushDrop advert).
 // With overlay.uhrp_legacy_admit = false a node refuses it from a current
 // submission; a historical submission (GASP sync) and everything stored are
@@ -75,10 +75,10 @@ func refuseLegacy(cfg *v3engine.Config) { cfg.UHRPLegacyRefuse = true }
 
 // TestUHRPLegacyDefault_NewLegacyAdvertAdmitted: with the key unset (the
 // zero Config) a current submission of a legacy advert is admitted and
-// resolvable, as in v3.10.1. Fails on the release that refused by default.
+// resolvable, as in v3.10.1. Fails on a build that refuses by default.
 func TestUHRPLegacyDefault_NewLegacyAdvertAdmitted(t *testing.T) {
 	eng := newTestEngine(t)
-	tx, hashHex := legacyAdvertTx(t, []byte("row 339 current legacy default"))
+	tx, hashHex := legacyAdvertTx(t, []byte("current legacy default"))
 	steak := submitMode(t, eng, tx, engine.SubmitModeCurrent)
 	if n := admitted(steak); n != 1 {
 		t.Fatalf("a new legacy advert must be admitted by default, got %d admitted", n)
@@ -89,10 +89,10 @@ func TestUHRPLegacyDefault_NewLegacyAdvertAdmitted(t *testing.T) {
 }
 
 // TestUHRPLegacyCutoff_NewLegacyAdvertRefusedWhenKeyOff: overlay.uhrp_legacy_admit
-// = false refuses a current legacy advert (the row 339 behaviour, opt-in).
+// = false refuses a current legacy advert (the opt-in behaviour).
 func TestUHRPLegacyCutoff_NewLegacyAdvertRefusedWhenKeyOff(t *testing.T) {
 	eng := newTestEngineWith(t, refuseLegacy)
-	tx, hashHex := legacyAdvertTx(t, []byte("row 339 current legacy"))
+	tx, hashHex := legacyAdvertTx(t, []byte("current legacy key off"))
 	steak := submitMode(t, eng, tx, engine.SubmitModeCurrent)
 	if n := admitted(steak); n != 0 {
 		t.Fatalf("a new legacy advert must not be admitted with the key off, got %d admitted", n)
@@ -107,7 +107,7 @@ func TestUHRPLegacyCutoff_NewLegacyAdvertRefusedWhenKeyOff(t *testing.T) {
 // even with the key off.
 func TestUHRPLegacyCutoff_HistoricalLegacyStillAdmitted(t *testing.T) {
 	eng := newTestEngineWith(t, refuseLegacy)
-	tx, hashHex := legacyAdvertTx(t, []byte("row 339 historical legacy"))
+	tx, hashHex := legacyAdvertTx(t, []byte("historical legacy"))
 	steak := submitMode(t, eng, tx, engine.SubmitModeHistorical)
 	if n := admitted(steak); n != 1 {
 		t.Fatalf("historical legacy advert must still be admitted, got %d", n)

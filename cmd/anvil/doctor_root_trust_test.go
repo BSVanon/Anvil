@@ -89,10 +89,13 @@ func TestRootObservationReadsTheDaemonVersionOfTheNodesOwnUser(t *testing.T) {
 // the probe trusts, and it is back in place once the observation is done.
 func TestRootObservationRefusesAListenerOfAnotherUser(t *testing.T) {
 	asRootWithNoRememberedNode(t)
+	// No extra trusted user: the listener's user is only trusted as the node's.
+	t.Setenv(trustedListenerUIDsEnv, "")
 	deps, node := healthyRootDoctorDeps(t)
-	// The listener accepts late: until it does, the kernel's row for the
-	// connection has no owner and shows uid 0, which is not the node's user.
-	api := nodeStatusServerAcceptingAfter(t, "3.10.1", 150*time.Millisecond)
+	// The listener accepts late, and only once a connection is waiting
+	// unaccepted: until it accepts, the kernel's row for the connection has no
+	// owner and shows uid 0 or the overflow uid, neither the node's user.
+	api, delayed := nodeStatusServerAcceptingAfter(t, "3.10.1", 150*time.Millisecond)
 	node.APIURL = api.URL
 	// The listener is this test's user. The earlier node's directory is owned
 	// by this user, so if the probe still trusted it, the listener would pass.
@@ -128,9 +131,20 @@ func TestRootObservationRefusesAListenerOfAnotherUser(t *testing.T) {
 			t.Errorf("%s: the observation left %q remembered, want the earlier node's %q", name, remembered, earlier)
 		}
 	}
-	// The same listener and the node's real directory reads.
+	// The same listener and the node's real directory reads. The 140 ms check
+	// below only confirms the accept happened: a response can only be served
+	// after it. The ordering itself (no verdict before the accept) is proved by
+	// decidedAfterTheAccept in local_listener_accept_linux_test.go and by the
+	// refusal loop above.
 	node.DataDir = nodeData
+	started := time.Now()
 	if row := rootRows(t, deps, node)["binary.version_match"]; row.Status != doctor.StatusFail {
 		t.Fatalf("binary.version_match = %+v, want fail", row)
+	}
+	if waited := time.Since(started); waited < 140*time.Millisecond {
+		t.Fatalf("the trusted probe finished after %v, want it to wait for the 150ms accept", waited)
+	}
+	if delayed.pending.Load() == 0 {
+		t.Fatal("no probe met a connection waiting unaccepted, so the delayed accept was not tested")
 	}
 }

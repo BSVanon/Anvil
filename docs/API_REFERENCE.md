@@ -447,7 +447,8 @@ and response are unchanged.
   first copy at its home is lost when the relay kept the original body: the
   relay forwards the held copy with its old signed time, and the home holds
   the acknowledgement of that copy and drops it. A re-encrypted body is not
-  affected.
+  affected; that holds for a single send, while a batch send shares one body
+  and so is affected.
 - Known limit: for the same reason, an identical-body resend while the
   sender's node still holds the first copy goes out with that copy's signed
   time, so a node whose own window (its max(`ttl_seconds`, 3600), below) is
@@ -457,10 +458,18 @@ and response are unchanged.
   new time: a retried batch stays the same message, and a new time would make a
   retry after the recipient's acknowledgement look like a fresh send, so the
   acknowledged message would show again; a forward carries no other field a
-  receiver could tell the two apart by. A re-encrypted resend (what stock
-  clients send) gets a new time and reaches that home, and so does an
-  identical resend once the held copy has expired (`forward_copy_ttl`) and been
-  swept.
+  receiver could tell the two apart by. These limits apply to every
+  identical-body resend, which includes the stock client's multi-recipient batch
+  send (one shared plaintext body, with an ID derived from the plaintext, so a
+  retried batch repeats each recipient's body and ID) and any send made with
+  `skipEncryption`. A stock client is affected too: after a long
+  outage a batch retry to a home with a shorter window can be dropped there while
+  the client saw `200`. A re-encrypted resend (a single send the client encrypts
+  again) gets a new time and reaches that home, and so does an identical resend
+  once the held copy has expired (`forward_copy_ttl`) and been swept.
+- The same applies to a relay: a node with a shorter window that is the only path
+  to a home with a longer window drops the resend's old-signed forward as stale,
+  and the home does not get it.
 - A forwarded copy signed more than max(`ttl_seconds`, 3600) seconds ago (the
   acknowledgement window; a copy exactly that old is still accepted) is
   dropped, on every row, and counted in the operator-only
@@ -1426,7 +1435,7 @@ still emitting the legacy form learns that v4 will refuse it. The header is list
 operator doctor row `overlay.uhrp_legacy` (always `ok`, never a warning, so it never
 raises the alert webhook) carries `legacy_submits`, the number of such submits since
 the node started, and says so in plain words while it is above zero. GASP and other
-history are not counted.
+history are not counted; a submit a peer forwards counts like a direct one.
 
 The default changes at the v4 freeze: v4 will refuse a new legacy advert unless an
 operator sets the key to `true`. The v4 plan, not built in v3.10.2, is a cutoff by
@@ -1442,14 +1451,21 @@ is a per-node filter on direct submits only:
   `X-Overlay-Notice: uhrp_legacy_refused`;
 - GASP still brings legacy adverts in from peers that admit them (a v3.10.1 node, or
   a node with the key `true`), because history delivered by GASP is never refused, so
-  nodes can still differ in which legacy adverts they hold;
+  nodes can still differ in which legacy adverts they hold. That holds only for an
+  advert that no submit delivered: a submit a peer forwards to this node is a current
+  submit like a direct one. It counts when the key is `true` and is refused when it is
+  `false`, and a refused one is recorded as applied, so GASP cannot bring it in
+  later;
 - a transaction refused under `false` is recorded as applied. It stays out of the
   index even if the key is later set to `true` or the same transaction arrives
   again by GASP, and a resubmit of it answers `200` with the same empty admission and
   no notice;
 - nothing already stored is removed.
 
-A canonical BRC-26 advert is not affected either way.
+A canonical BRC-26 advert is not affected either way. Before rolling back past v3.10.2,
+unset `overlay.uhrp_legacy_admit` (`anvil config unset`) or set it in the base TOML:
+the settings overlay is strict, so an older release that does not know the key
+ignores the whole `settings.toml`.
 
 ## Payment-channel core (v3.9.1+)
 
@@ -2175,7 +2191,8 @@ that every stored BEEF record decodes.
 or fails, so it does not raise the alert webhook. Its field `legacy_submits` counts
 the submits since the node started (not GASP or history) that admitted a legacy
 UHRP advert, and its summary says "an app still sends legacy UHRP adverts; they
-will be refused from v4" while the count is above zero. The row is `skipped`
+will be refused from v4" while the count is above zero. A submit a peer forwards
+counts like a direct one. The row is `skipped`
 (`not_applicable`) when the overlay is off.
 
 Applicability is also closed: gateway-only rows (all `gateway.*` except

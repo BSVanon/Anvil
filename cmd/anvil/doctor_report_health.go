@@ -56,7 +56,8 @@ func doctorReportRegisteredHealth(cfg *config.Config, inputs doctor.Inputs) []do
 	for _, result := range live {
 		switch result.ID {
 		case nodePostDoctorID, doctor.RestartScheduledID, doctor.PeerSilenceID, "overlay.declared_reindex", "overlay.declared_quota",
-			"x402.discovery", "payment_paths.discovery", "payment_paths.arc_enabled", "mesh.live_peers":
+			"x402.discovery", "payment_paths.discovery", "payment_paths.arc_enabled", "mesh.live_peers",
+			doctor.UHRPLegacyID:
 			// The operator report supplies these live observations.
 		default:
 			if !strings.HasPrefix(result.ID, "good_neighbour.") && !strings.HasPrefix(result.ID, "storage.") {

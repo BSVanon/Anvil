@@ -37,7 +37,22 @@ func newRecordingPeer(t *testing.T, transport *ServerWSTransport, opts auth.Peer
 	if err := rp.peer.Start(); err != nil {
 		t.Fatalf("recording peer start: %v", err)
 	}
-	go transport.StartReceive()
+	// The receive loop dispatches into the remote wallet, whose test logger
+	// writes to t. End the loop before the test ends, or that write races the
+	// test's completion: close the transport and wait, bounded, for it to return.
+	received := make(chan struct{})
+	go func() {
+		defer close(received)
+		transport.StartReceive()
+	}()
+	t.Cleanup(func() {
+		_ = transport.Close()
+		select {
+		case <-received:
+		case <-time.After(5 * time.Second):
+			t.Error("the recording peer's receive loop did not stop")
+		}
+	})
 	return rp
 }
 
