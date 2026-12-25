@@ -65,6 +65,7 @@ type AdminConfig struct {
 	DoctorEndpointPrices map[string]int
 	WalletSpenders       func() []string
 	WalletUnconfirmed    func(context.Context, map[string]uint64) (uint64, error)
+	WalletRepair         func() (outstanding, terminal int64, enabled bool) // admin_doctor_wallet_repair.go
 	DoctorLocalResults   func(context.Context) []doctor.Result
 	DoctorRefresh        func() []doctor.Result
 	RootObservation      RootObservationReader // this node's root observation file; nil reads none

@@ -9,7 +9,8 @@ import (
 
 // The failed-transaction backfill runs in every cycle, after the pending
 // pass. It pages the wallet's failed transactions with its own cursor, at
-// most a batch per cycle, and wraps at the end of a pass. For each failed T:
+// most a batch of examined rows per cycle (a skipped terminal row takes no
+// slot: fillPages), and wraps at the end of a pass. For each failed T:
 //
 //   - T has a dead record: T's still-listed outputs are relinquished
 //     (reconcile_relinquish.go);
@@ -29,7 +30,9 @@ import (
 // left of the lookup budget. One row's fault is that row's error and the
 // pass moves on; only a failed read of the failed scope or of its cursor
 // fails the backfill. Rows left unsettled feed Settled as the pending pass's
-// do, through their own pass (Reconciler.fill).
+// do, through their own pass (Reconciler.fill). A T waiting only on failed
+// wallet parents is marked terminal, and skipped unloaded while its mark
+// holds (reconcile_terminal.go).
 
 // The backfill's holds, in the per-key backoff, spare the lookups of a row
 // whose outcome cannot change soon: a live T, a malleated twin, and a T not
@@ -60,33 +63,22 @@ func (c *reconcileCycle) backfill(ctx context.Context, main *cycleOutcome) (*cyc
 	if err != nil {
 		return nil, fmt.Errorf("count failed wallet transactions: %w", err)
 	}
-	page, err := seekPage(ctx, store.FailedPage, "failed", cursor, total, c.r.cfg.Batch)
-	if err != nil {
-		return nil, err
-	}
-	items, parents, err := c.load(ctx, page.rows)
-	if err != nil {
-		return nil, err
-	}
-
-	examined := 0
-	for _, it := range items {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		if c.queued >= c.r.cfg.Verdicts || !c.fillRow(ctx, it, parents) {
-			break
-		}
-		examined++
+	// A failed page read fails the backfill, as it always did. Once earlier
+	// pages of this cycle were run, their rows are kept (the cursor moves past
+	// them and their outcome is published) and the cycle still counts as
+	// failed: the error is returned with the outcome.
+	examined, at, ended, pageErr := c.fillPages(ctx, total)
+	if pageErr != nil && examined == 0 {
+		return nil, pageErr
 	}
 	c.counts.BackfillExamined = examined
 
 	next := c.fillAt
 	if examined > 0 {
-		next = reconcileCursor{Offset: page.first + examined, LastID: items[examined-1].row.ID, Dirty: c.fillAt.Dirty}
+		next = reconcileCursor{Offset: at.Offset, LastID: at.LastID, Dirty: c.fillAt.Dirty}
 	}
 	fill.total = total
-	if examined == len(items) && page.end {
+	if ended {
 		fill.ended, fill.endedDirty = true, c.fillAt.Dirty
 		next = reconcileCursor{}
 	}
@@ -98,7 +90,8 @@ func (c *reconcileCycle) backfill(ctx context.Context, main *cycleOutcome) (*cyc
 		}
 	}
 	fill.unsettled = c.unsettled
-	return fill, nil
+	c.tallyTerminal(ctx, fill)
+	return fill, pageErr
 }
 
 // fillWritten is the backfill cursor as stored: the one read, or its dirty
@@ -114,6 +107,11 @@ func (c *reconcileCycle) fillWritten(read reconcileCursor) reconcileCursor {
 // cycle, when T's next step no longer fits what is left of a budget.
 func (c *reconcileCycle) fillRow(ctx context.Context, it *reconcileItem, parents reconcileParents) bool {
 	c.beginRow()
+	if it.terminal != nil { // a terminal mark that held at the page's read (reconcile_terminal.go)
+		if skipped, err := c.skipTerminal(ctx, it, parents); skipped || err != nil {
+			return skipped || c.fillError(it, false)
+		}
+	}
 	if it.hash == nil {
 		return c.fillError(it, false)
 	}
@@ -164,32 +162,44 @@ func (c *reconcileCycle) fillRow(ctx context.Context, it *reconcileItem, parents
 // a basket or fundable), and whether a wallet child spends one of them.
 func (c *reconcileCycle) fillOutputs(ctx context.Context, rowID uint) (listed, child bool, err error) {
 	for offset := 0; ; offset += reconcileRelinquishChunk {
-		outputs, err := c.r.store.TxOutputs(ctx, rowID, offset, reconcileRelinquishChunk)
+		found, spent, more, _, err := c.fillOutputsAt(ctx, rowID, offset)
 		if err != nil {
 			return false, false, err
 		}
-		ids := make([]uint, 0, len(outputs))
-		for _, output := range outputs {
-			if output == nil {
-				continue
-			}
-			if output.BasketName != nil {
-				return true, child, nil
-			}
-			child = child || output.SpentBy != nil
-			ids = append(ids, output.ID)
-		}
-		rows, err := c.r.store.UserUTXOs(ctx, ids)
-		if err != nil {
-			return false, false, err
-		}
-		if len(rows) > 0 {
+		child = child || spent
+		if found {
 			return true, child, nil
 		}
-		if len(outputs) < reconcileRelinquishChunk {
+		if !more {
 			return false, child, nil
 		}
 	}
+}
+
+// fillOutputsAt is fillOutputs over one chunk of T's outputs, from offset:
+// listed, a wallet child seen in the chunk, whether more outputs may follow,
+// and the reads it took.
+func (c *reconcileCycle) fillOutputsAt(ctx context.Context, rowID uint, offset int) (listed, child, more bool, reads int, err error) {
+	outputs, err := c.r.store.TxOutputs(ctx, rowID, offset, reconcileRelinquishChunk)
+	if err != nil {
+		return false, false, false, 1, err
+	}
+	ids := make([]uint, 0, len(outputs))
+	for _, output := range outputs {
+		if output == nil {
+			continue
+		}
+		if output.BasketName != nil {
+			return true, child, false, 1, nil
+		}
+		child = child || output.SpentBy != nil
+		ids = append(ids, output.ID)
+	}
+	rows, err := c.r.store.UserUTXOs(ctx, ids)
+	if err != nil {
+		return false, false, false, 2, err
+	}
+	return len(rows) > 0, child, len(rows) == 0 && len(outputs) >= reconcileRelinquishChunk, 2, nil
 }
 
 // markForRecord marks both passes dirty before the backfill's first record

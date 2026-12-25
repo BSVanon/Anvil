@@ -86,6 +86,8 @@ func (r *Reconciler) restoreSettledLocked(persistence *reconcilePersistence, sta
 	r.snap.Settled = true
 	r.snap.Backlog = 0
 	r.snap.BackfillBacklog = 0
+	r.snap.Outstanding, r.snap.BackfillOutstanding = 0, 0
+	r.fillTerminal, r.fillOutstanding = state.Snapshot.BackfillTerminal, 0
 	r.snap.LastCycleFailed = false
 	r.snap.RecheckingAfterRestart = false
 	r.mainSettled, r.fillSettled = true, true
@@ -102,12 +104,17 @@ func (r *Reconciler) markRestartRecheck(ctx context.Context, restarting bool) {
 	}
 	pending, pendingErr := r.store.PendingCount(ctx)
 	failed, failedErr := r.store.FailedCount(ctx)
+	terminal, terminalErr := readTerminalCount(ctx, r.store) // the last full pass's: an estimate
+	if terminalErr != nil {
+		terminal = 0
+	}
 	r.mu.Lock()
 	r.snap.RecheckingAfterRestart = true
 	if pendingErr == nil && failedErr == nil {
 		r.fillBacklog = failed
 		r.snap.BackfillBacklog = failed
 		r.snap.Backlog = pending + failed
+		r.seedTerminal(pending, failed, terminal)
 	}
 	r.mu.Unlock()
 }

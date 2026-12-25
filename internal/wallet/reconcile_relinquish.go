@@ -45,6 +45,7 @@ type relinquishResult struct {
 	relinquished int  // outputs whose fundable row is gone after the call
 	waiting      int  // outputs left listed: reserved, refused, or not seen gone
 	done         bool // every output of T was looked at
+	moved        bool // the conflict's block no longer held around a release: the rest is left listed
 }
 
 // relinquish releases dead T's still-listed outputs from funding. It reads
@@ -54,16 +55,25 @@ type relinquishResult struct {
 // touched. Each call takes one unit from take, and when take refuses the run
 // stops, not done. An output counts as relinquished only once its fundable
 // row reads back gone. A failed storage read ends the run with an error.
-func (c *reconcileCycle) relinquish(ctx context.Context, rowID uint, txid string, take func() bool, chunks int) (relinquishResult, error) {
+//
+// pin is the block T's verdict rests on: the direct conflict's, or the root
+// conflict's that a dead ancestor's record carries. Right before each
+// RelinquishOutput call, and again right after it, pin's block must still be
+// the active chain's block at its height at least the conflict depth deep
+// (conflictHolds, reconcile_pin.go). Otherwise the run stops, moved and not
+// done: nothing more of T is released this cycle. A release whose check
+// after the call failed has still been made, since nothing is ever restored.
+func (c *reconcileCycle) relinquish(ctx context.Context, rowID uint, txid string, pin conflictPin, take func() bool, chunks int) (relinquishResult, error) {
 	var result relinquishResult
 	for chunk := 0; chunks == 0 || chunk < chunks; chunk++ {
 		outputs, err := c.r.store.TxOutputs(ctx, rowID, chunk*reconcileRelinquishChunk, reconcileRelinquishChunk)
 		if err != nil {
 			return result, err
 		}
-		relinquished, waiting, complete, err := c.relinquishChunk(ctx, txid, outputs, take)
+		relinquished, waiting, complete, moved, err := c.relinquishChunk(ctx, txid, pin, outputs, take)
 		result.relinquished += relinquished
 		result.waiting += waiting
+		result.moved = moved
 		if err != nil || !complete {
 			return result, err
 		}
@@ -75,7 +85,7 @@ func (c *reconcileCycle) relinquish(ctx context.Context, rowID uint, txid string
 	return result, nil
 }
 
-func (c *reconcileCycle) relinquishChunk(ctx context.Context, txid string, outputs []*entity.Output, take func() bool) (relinquished, waiting int, complete bool, err error) {
+func (c *reconcileCycle) relinquishChunk(ctx context.Context, txid string, pin conflictPin, outputs []*entity.Output, take func() bool) (relinquished, waiting int, complete, moved bool, err error) {
 	ids := make([]uint, 0, len(outputs))
 	for _, output := range outputs {
 		if output != nil {
@@ -84,7 +94,7 @@ func (c *reconcileCycle) relinquishChunk(ctx context.Context, txid string, outpu
 	}
 	rows, err := c.r.store.UserUTXOs(ctx, ids)
 	if err != nil {
-		return 0, 0, false, err
+		return 0, 0, false, false, err
 	}
 	complete = true
 	var called []uint
@@ -100,6 +110,10 @@ func (c *reconcileCycle) relinquishChunk(ctx context.Context, txid string, outpu
 			waiting++ // an action in flight holds it, and the toolbox would keep its row
 			continue
 		}
+		if !c.conflictHolds(pin) {
+			complete, moved = false, true // the block moved before this release
+			break
+		}
 		if !take() {
 			complete = false
 			break
@@ -114,15 +128,19 @@ func (c *reconcileCycle) relinquishChunk(ctx context.Context, txid string, outpu
 			continue
 		}
 		called = append(called, output.ID)
+		if !c.conflictHolds(pin) {
+			complete, moved = false, true // the block moved during this release
+			break
+		}
 	}
 	if len(called) == 0 {
-		return 0, waiting, complete, nil
+		return 0, waiting, complete, moved, nil
 	}
 	after, err := c.r.store.UserUTXOs(ctx, called)
 	if err != nil {
 		// The calls were made, but whether they took is not known.
 		c.r.logger.DebugContext(ctx, "wallet reconcile relinquish not read back", "txid", txid, "error", err)
-		return 0, waiting + len(called), complete, nil
+		return 0, waiting + len(called), complete, moved, nil
 	}
 	for _, id := range called {
 		if after[id] != nil {
@@ -131,7 +149,7 @@ func (c *reconcileCycle) relinquishChunk(ctx context.Context, txid string, outpu
 			relinquished++
 		}
 	}
-	return relinquished, waiting, complete, nil
+	return relinquished, waiting, complete, moved, nil
 }
 
 // relinquishFast is the fast path right after T's failure landed. T's first
@@ -160,9 +178,12 @@ func (c *reconcileCycle) relinquishFast(ctx context.Context, it *reconcileItem) 
 	if !c.pinnedFor(it) {
 		return // the backfill re-checks the conflict before it releases anything
 	}
-	result, err := c.relinquish(ctx, row.ID, it.txid, c.fast.take, 1)
+	result, err := c.relinquish(ctx, row.ID, it.txid, it.decision.pin, c.fast.take, 1)
 	if err != nil {
 		c.r.logger.DebugContext(ctx, "wallet reconcile outputs not read", "txid", it.txid, "error", err)
 	}
 	it.relinquished, it.waiting = result.relinquished, result.waiting
+	if result.moved {
+		it.conflictMoved = true // counted conflict_moved; the backfill re-checks before it releases the rest
+	}
 }

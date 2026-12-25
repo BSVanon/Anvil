@@ -130,13 +130,13 @@ func doctorWalletReport(cfg *config.Config, s *anvilwallet.WalletSummary, storag
 		issues++
 	}
 	if s.RepairActive && rec.RecheckingAfterRestart {
-		pass("wallet repair re-checking after restart; backfill has %d transactions left (%d backfill passes done)", rec.BackfillBacklog, rec.BackfillPasses)
+		pass("wallet repair re-checking after restart; backfill has %d transactions left (%d backfill passes done)%s", rec.BackfillBacklog, rec.BackfillPasses, doctorTerminalNote(rec, rec.BackfillOutstanding))
 	}
 	if s.RepairActive && !rec.RecheckingAfterRestart && rec.PassesCompleted < doctorRepairPassesBeforeWarn {
-		pass("wallet repair running; the first pass on a large wallet can take hours (%d transactions left to examine, %d passes done)", rec.Backlog, rec.PassesCompleted)
+		pass("wallet repair running; the first pass on a large wallet can take hours (%d transactions left to examine, %d passes done)%s", rec.Backlog, rec.PassesCompleted, doctorTerminalNote(rec, rec.Outstanding))
 	}
 	if s.RepairActive && !rec.RecheckingAfterRestart && rec.PassesCompleted >= doctorRepairPassesBeforeWarn {
-		warn("wallet repair is not finished after %d passes (%d transactions left to examine)", rec.PassesCompleted, rec.Backlog)
+		warn("wallet repair is not finished after %d passes (%d transactions left to examine)%s", rec.PassesCompleted, rec.Backlog, doctorTerminalNote(rec, rec.Outstanding))
 		issues++
 	}
 	if rec.LastCycleFailed {
@@ -154,4 +154,15 @@ func doctorWalletReport(cfg *config.Config, s *anvilwallet.WalletSummary, storag
 		pass("%d wallet transactions marked failed are mined or seen on chain (report only)", rec.Totals.FailedLive)
 	}
 	return issues
+}
+
+// doctorTerminalNote adds the real backlog to a repair line once the
+// backfill holds terminal failed transactions: those it skips, and the
+// transactions still to examine. Without terminal rows the line is as
+// before.
+func doctorTerminalNote(rec anvilwallet.ReconcileSnapshot, outstanding int64) string {
+	if rec.BackfillTerminal <= 0 {
+		return ""
+	}
+	return fmt.Sprintf("; %d still to examine, %d failed transactions are terminal and skipped", outstanding, rec.BackfillTerminal)
 }

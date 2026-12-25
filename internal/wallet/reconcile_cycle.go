@@ -38,6 +38,9 @@ type reconcileItem struct {
 	// reorg marks a completed T whose proof's block left the chain
 	// (reconcile_reorg_pass.go): never young, never swept.
 	reorg bool
+	// terminal is the backfill's terminal mark that held when the page was
+	// read: T was not loaded (reconcile_terminal.go).
+	terminal *terminalMark
 }
 
 // reconcileCycle is the state of one cycle: one page of the pending scope.
@@ -69,6 +72,9 @@ type reconcileCycle struct {
 	// says both passes were marked for a backfill record this cycle.
 	fillAt     reconcileCursor
 	fillMarked bool
+	// termReads counts the backfill's reads for terminal marks this cycle,
+	// capped by reconcileTerminalSkipReads (reconcile_terminal_check.go).
+	termReads int
 	// The reorg step's (reconcile_reorg.go): a reorg was handed to the
 	// toolbox, the catch-up refused one, or its check reached the tip clean.
 	reorgHandled, reorgRefused, reorgCaught bool
@@ -86,7 +92,9 @@ type cycleOutcome struct {
 	unsettled  []unsettledRow
 	// fill is the failed-transaction backfill's own pass outcome; nil when
 	// the backfill did not run (the pending pass failed first). fillErr is
-	// the backfill's own failure: the cycle counts as failed.
+	// the backfill's own failure: the cycle counts as failed. Both are set
+	// when a later page's read failed after earlier pages' rows ran
+	// (reconcile_terminal_check.go fillPages): those rows are kept.
 	fill    *cycleOutcome
 	fillErr error
 	// recorded marks a cycle that wrote a dead record: neither pass may
@@ -100,6 +108,9 @@ type cycleOutcome struct {
 	// are the catch-up's (reconcile_reorg.go).
 	reorg                     *cycleOutcome
 	reorgRefused, reorgCaught bool
+	// The backfill's terminal rows over its last pass, and those of them
+	// still ahead of its cursor (reconcile_terminal_tally.go).
+	terminalLast, terminalAhead int64
 }
 
 // runCycle reads one page of pending wallet transactions after the cursor,

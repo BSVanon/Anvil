@@ -197,7 +197,7 @@ var manifest = []Definition{
 		FieldSchema{Name: "advice", Type: FieldLogTemplate, Enum: []string{manualUpgradeAdvice}}),
 	check("version", "version.running", "configuration is loaded", "ok for the compiled version", stringField("version")),
 	nodePostDefinition(),
-	check("wallet", "wallet.balance", "a wallet is configured", "warn at zero balance when storage is enabled or holds unexpired files, or when the SHIP/SLAP publication loop is configured to run", intField("satoshis"), intField("unconfirmed_satoshis")),
+	check("wallet", "wallet.balance", "a wallet is configured", "warn at zero balance when storage is enabled or holds unexpired files, or when the SHIP/SLAP publication loop is configured to run", intField("satoshis"), intField("unconfirmed_satoshis"), intField("repair_outstanding"), intField("repair_terminal")),
 	check("wallet", "wallet.funding", "a wallet is configured", "warn when spendable default-basket outputs are not indexed as fundable", intField("count"), intField("satoshis")),
 	check("wallet", "wallet.outputs", "a wallet is configured", "ok when the output count is readable", intField("count")),
 	check("wallet", "wallet.responding", "a wallet is configured", "warn when wallet state is unavailable"),

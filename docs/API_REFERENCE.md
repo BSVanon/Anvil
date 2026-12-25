@@ -1961,6 +1961,15 @@ wallet uses (an app may create other baskets through the BRC-100 routes).
 If a basket is named in `partial`, its reported sats are a lower bound.
 `transactions` counts the wallet's transactions by their wallet status.
 `reconcile` is the wallet reconciler's published counts (more fields than shown).
+From v3.10.2 it also carries `backfill_terminal` (failed transactions repair holds
+as terminal and skips), and `outstanding` and `backfill_outstanding` (`backlog`
+and `backfill_backlog` without those: the transactions still to examine); see
+[settings](operator/settings.md), wallet reconciler keys. Whenever the wallet
+reconciler is enabled, settled or not, the `/admin/doctor` row `wallet.balance`
+carries the same two figures as `repair_outstanding` (`outstanding`) and
+`repair_terminal` (`backfill_terminal`), also when the row warns that the
+balance is unavailable (then without `satoshis`); a settled wallet shows
+`repair_outstanding` 0.
 While `repair_active` is true the wallet is not yet known to agree with the chain,
 so a balance may still include funds that cannot be spent.
 
@@ -2359,7 +2368,7 @@ unchanged.
 | `version.latest_release` | the release observer is configured | `version:string`, `automatic:boolean`, `eligible_at:timestamp`, `advice:log_template{run: sudo anvil upgrade}` | warn on a failed release check or a newer release requiring manual action |
 | `version.running` | configuration is loaded | `version:string` | ok for the compiled version |
 | `wallet.nodepost` | only when the node advert journal has an alarm | `topic:string`, `txid:string`, `coin:string`, `blocks:integer`, `replacement_txid:string`, `tracker:host` | warn for a pending advert past the configured height threshold and fail for blocked journals or wallet read-back errors |
-| `wallet.balance` | a wallet is configured | `satoshis:integer`, `unconfirmed_satoshis:integer` | warn at zero balance when storage is enabled or holds unexpired files, or when the SHIP/SLAP publication loop is configured to run |
+| `wallet.balance` | a wallet is configured | `satoshis:integer`, `unconfirmed_satoshis:integer`, `repair_outstanding:integer`, `repair_terminal:integer` | warn at zero balance when storage is enabled or holds unexpired files, or when the SHIP/SLAP publication loop is configured to run |
 | `wallet.funding` | a wallet is configured | `count:integer`, `satoshis:integer` | warn when spendable default-basket outputs are not indexed as fundable |
 | `wallet.outputs` | a wallet is configured | `count:integer` | ok when the output count is readable |
 | `wallet.responding` | a wallet is configured | — | warn when wallet state is unavailable |

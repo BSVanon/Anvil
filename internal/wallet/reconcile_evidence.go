@@ -178,7 +178,14 @@ func (e *reconcileEvidence) probe(ctx context.Context, hash *chainhash.Hash, key
 	return nil, seen, false
 }
 
-// spend checks one outpoint, once per cycle.
+// spend checks one outpoint, once per cycle. The answer serves every later
+// row of the cycle, the backfill's further pages included, so a row can
+// settle on a verified conflict where a fresh check of a shared input would
+// have faulted; its verdict still rests on that conflict's checked proof and
+// block, as the settling rule allows (reconcile_terminal.go): the block is
+// checked again right before the row's record is written and right before
+// and after each of its output releases. A release the wallet refuses is not
+// followed by a check, and a release made before a failed check stays made.
 func (e *reconcileEvidence) spend(ctx context.Context, outpoint string) outpointFacts {
 	facts, ok := e.outpoints[outpoint]
 	if !ok {

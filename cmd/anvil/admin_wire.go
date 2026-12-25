@@ -29,11 +29,17 @@ func (rt *nodeRuntime) adminConfig() api.AdminConfig {
 	doctorInputs := baseDoctorInputs(rt.cfg)
 	doctorInputs.PaymentsConfigured = false // The API resolves live payment applicability.
 	var unconfirmed func(context.Context, map[string]uint64) (uint64, error)
+	var repair func() (int64, int64, bool)
 	if rt.nodeWallet != nil {
 		unconfirmed = rt.nodeWallet.UnconfirmedBalance
+		repair = func() (int64, int64, bool) {
+			snap := rt.nodeWallet.ReconcileSnapshot()
+			return snap.Outstanding, snap.BackfillTerminal, snap.Enabled
+		}
 	}
 	return api.AdminConfig{
 		WalletUnconfirmed: unconfirmed,
+		WalletRepair:      repair,
 		RestartNeededKeys: func() []string {
 			// Use the same defaults and overlay as startup. Keep node status
 			// available if the saved configuration cannot be loaded.

@@ -43,3 +43,22 @@ func (s *Store) HeightForHash(hash *p2pwire.Hash) (uint32, error) {
 	}
 	return binary.BigEndian.Uint32(val), nil
 }
+
+// HoldsBlockAtDepth reports whether hash is the active chain's block at
+// height, at least minimum blocks deep (the tip is one deep). The tip and the
+// block at height are read under one hold of the read lock, so no chain write
+// (AddHeaders, Rollback, ReorgTo) lands between them; nothing is held once it
+// returns, and it makes no network call. A wallet write that rests on the
+// block checks it right before and right after the write.
+func (s *Store) HoldsBlockAtDepth(hash *p2pwire.Hash, height, minimum uint32) bool {
+	if hash == nil {
+		return false
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if height > s.tip || s.tip-height+1 < minimum {
+		return false
+	}
+	at, err := s.hashAtHeight(height)
+	return err == nil && at.IsEqual(hash)
+}

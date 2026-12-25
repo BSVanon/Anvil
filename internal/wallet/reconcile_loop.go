@@ -82,6 +82,13 @@ const (
 // the stored proofs checked up to the tip, with no refused reorg.
 // ReorgUnsettled and ReorgStuck are its last pass's; its rows are not in
 // Backlog.
+//
+// BackfillTerminal counts the failed transactions the backfill holds as
+// terminal (reconcile_terminal.go), over its last full pass: they are
+// skipped, not examined. BackfillOutstanding is BackfillBacklog without
+// them, and Outstanding is Backlog without them: the rows repair still has
+// to examine. Both are estimates, kept from the last full pass's count
+// across a restart; Backlog and BackfillBacklog keep their meaning.
 type ReconcileSnapshot struct {
 	Enabled                bool            `json:"enabled"`
 	Settled                bool            `json:"settled"`
@@ -102,6 +109,9 @@ type ReconcileSnapshot struct {
 	Cycle                  ReconcileCounts `json:"cycle"`
 	Totals                 ReconcileCounts `json:"totals"`
 	RecheckingAfterRestart bool            `json:"rechecking_after_restart"`
+	Outstanding            int64           `json:"outstanding"`
+	BackfillOutstanding    int64           `json:"backfill_outstanding"`
+	BackfillTerminal       int64           `json:"backfill_terminal"`
 }
 
 // RepairActive reports whether the wallet is not yet known to agree with the
@@ -147,6 +157,10 @@ type Reconciler struct {
 	// whether the last cycle checked the stored proofs up to the tip clean.
 	reorgSettled, reorgCaught bool
 
+	// fillTerminal and fillOutstanding are the backfill's terminal count and
+	// its backlog without them (reconcile_terminal_tally.go).
+	fillTerminal, fillOutstanding int64
+
 	logged reconcileLogged // the loop goroutine's only
 	// The cycle goroutine's only: the bad stored proofs and dropped holds
 	// counted so far, the dead records written, as a generation
@@ -159,6 +173,12 @@ type Reconciler struct {
 	feed      reorgFeed
 	reorgNext time.Time
 	reorgWork bool
+	// The backfill's terminal tally, the cycle goroutine's only: its running
+	// pass's, its last pass's (an estimate, for display), the count last
+	// stored, whether that is known (read back or written), and whether the
+	// running pass began in this process (reconcile_terminal_tally.go).
+	termRun, termLast, termSaved int64
+	termRead, termFull           bool
 
 	persistence *reconcilePersistence
 }
@@ -293,7 +313,8 @@ func (r *Reconciler) cycle(ctx context.Context) (time.Duration, bool) {
 		"malleated", counts.Malleated, "contradictions", counts.Contradictions, "swept", counts.Swept,
 		"swept_accepted", counts.SweptAccepted, "swept_refused", counts.SweptRefused,
 		"backfill_examined", counts.BackfillExamined, "backfill_proven", counts.BackfillProven,
-		"backfill_errors", counts.BackfillErrors,
+		"backfill_errors", counts.BackfillErrors, "backfill_terminal_skipped", counts.BackfillTerminalSkipped,
+		"backfill_terminal_marked", counts.BackfillTerminalMarked, "backfill_terminal_dropped", counts.BackfillTerminalDropped,
 		"failed_unproven", counts.FailedUnproven, "failed_live", counts.FailedLive, "bad_proof", counts.BadProof,
 		"young", counts.Young, "too_wide", counts.TooWide, "lookup_short", counts.LookupShort,
 		"conflict_moved", counts.ConflictMoved, "reorg_examined", counts.ReorgExamined,

@@ -225,14 +225,16 @@ func seekAligned(page []*entity.Transaction, start, limit int, lastID uint) (int
 		skip++
 	}
 	switch {
+	case skip == len(page) && len(page) == limit:
+		// Rows entered the scope below lastID: its place is further on. This
+		// holds from start 0 too: a full page wholly at or before lastID
+		// leaves no row to take, and taking it would read the same page again.
+		return 0, false
 	case start == 0:
 		return skip, true
 	case len(page) == 0 || page[0].ID > lastID:
 		// Rows before start left the scope: rows after lastID may lie
 		// before start.
-		return 0, false
-	case skip == len(page) && len(page) == limit:
-		// Rows entered the scope below lastID: its place is further on.
 		return 0, false
 	}
 	return skip, true

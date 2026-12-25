@@ -313,7 +313,7 @@ func (s *Server) adminDoctorWalletResults(ctx context.Context) []doctor.Result {
 	if err != nil {
 		return []doctor.Result{
 			{ID: "wallet.outputs", Status: doctor.StatusWarn, Summary: "wallet output state is unavailable"},
-			{ID: "wallet.balance", Status: doctor.StatusWarn, Summary: "wallet balance is unavailable"},
+			s.walletBalanceUnavailable(),
 		}
 	}
 	balanceStatus, balanceSummary := doctor.StatusOK, "wallet has spendable value"
@@ -324,6 +324,7 @@ func (s *Server) adminDoctorWalletResults(ctx context.Context) []doctor.Result {
 		}
 	}
 	fields := map[string]any{"satoshis": balance}
+	s.addWalletRepairFields(fields)
 	if s.admin.cfg.WalletUnconfirmed != nil {
 		if unconfirmed, err := s.admin.cfg.WalletUnconfirmed(callCtx, credited); err == nil {
 			fields["unconfirmed_satoshis"] = unconfirmed

@@ -69,11 +69,14 @@ func (r *Reconciler) publish(outcome cycleOutcome, err error) ReconcileSnapshot 
 	main := passBacklog(r.mainSettled, &outcome, &r.pass)
 	if fill := outcome.fill; fill != nil {
 		r.fillBacklog = passBacklog(r.fillSettled, fill, &r.fill)
+		r.fillTerminal, r.fillOutstanding = fill.terminalLast, passOutstanding(r.fillSettled, fill, &r.fill)
 	} else if r.fillSettled {
-		r.fillBacklog = 0
+		r.fillBacklog, r.fillOutstanding = 0, 0
 	}
 	s.BackfillBacklog = r.fillBacklog
 	s.Backlog = main + r.fillBacklog
+	s.BackfillTerminal, s.BackfillOutstanding = r.fillTerminal, r.fillOutstanding
+	s.Outstanding = main + r.fillOutstanding
 	counts.Backlog = s.Backlog
 	s.Cycle = counts
 	s.Totals.add(counts)

@@ -743,14 +743,66 @@ wallet does not restore a released output. Right before any write that rests
 on a conflict (failing a transaction, writing its dead record or releasing its
 outputs), the conflict's block is checked again
 against this node's headers, with no network call: it must still be on the
-chain at the configured depth, or nothing is written that cycle
-(`conflict_moved`). Such a transaction stays unsettled and never becomes
-stuck, since the chain moving or this node's headers lagging says nothing
-about the transaction; a later cycle decides again on fresh evidence. A
+chain at the configured depth. When it is not, that write is not made and the
+mismatch is counted `conflict_moved`. The counter counts detected mismatches,
+so one transaction can be counted more than once in a cycle (for example by
+the fast path and then by the backfill). Such a transaction stays unsettled
+and never becomes stuck, since the chain moving or this node's headers lagging
+says nothing about the transaction; a later cycle decides again on fresh
+evidence. A
 transaction failed because a wallet parent died rests on the same conflict:
 the parent's dead record carries that conflict's block, which is checked the
 same way before the child is failed or its outputs released, and while it
 does not hold the child waits, counted `conflict_moved`.
+
+Terminal failed transactions (v3.10.2). A failed transaction the backfill
+examines whose every input spends an output of another failed wallet
+transaction with no dead record (the long dead chains a damaged wallet
+holds) can only change on local evidence. After that examination it is
+marked terminal: one entry in the wallet's own key-value table, under a key
+an earlier release never reads. Later passes, after a restart too, skip it
+without asking any chain service and without taking a place in the cycle's
+batch, while the mark holds; each cycle skips at most what a fixed budget of
+local reads allows (about a thousand such transactions). A transaction with
+more than 32 distinct failed wallet parents is never marked: it is examined
+every pass, as before. The mark holds while
+every fact its examination read is unchanged, re-read with indexed local
+reads: the transaction has no dead record and no proof of its own (no
+completed or merkle path on its known row, no proof in the node's proof
+store), its inputs spend exactly the parents the mark names, one of its
+outputs is still listed or spent by a wallet child, and
+each parent it names is still failed with no dead record and was not proven
+dead earlier in the same cycle. While the transaction is held as seen, mined
+or a malleated twin from an earlier examination, it is examined and counted
+by that hold, as before, and its mark is kept. When one of these changes (a parent's root
+proven dead, by this release or an earlier one after a rollback; a parent
+completed or unfailed by the wallet library; the transaction itself mined),
+the mark is dropped and the transaction is examined again by the rules above,
+so a chain proven dead later still has its records written and its listed
+outputs released. A skipped transaction is counted as its examination counts
+it (`backfill_examined`, `failed_unproven`), so no existing count changes
+meaning. A mark itself never changes a status, an output, a label or a
+balance. Settling changes how often repair looks, and can change when a failed
+transaction's verdict is reached: since skips leave room in the batch, a cycle
+can go on to further pages and share its spend checks and lookup budget with
+them, so a dead attempt can be settled sooner (or later) than without settling,
+for example one that would otherwise stay too wide for
+`wallet.reconcile_lookups`. Every verdict is the same proof-checked one: a dead
+record is written only on a conflict whose proof checks against this node's
+headers at `wallet.reconcile_conflict_depth`, with its block checked again
+right before the record is written. Its outputs are released one at a time,
+and right before and right after each release that same block must still be
+the block at its height in this node's headers, at least
+`wallet.reconcile_conflict_depth` deep. When it is not, that release loop
+releases nothing more of the transaction and the mismatch is counted
+`conflict_moved`. A release made before the check that failed stays made;
+nothing is undone. The stop is per release loop: if the chain moves back
+within the same cycle, a later backfill attempt can release more of the
+transaction with a pin that holds again. A call the wallet refuses is not
+followed by a pin check, so a transaction can be reported stuck while an
+output is still listed (nothing is released). A failed transaction
+whose own inputs are verified unspent is not marked, since only a chain
+lookup can show a later conflict.
 
 Reorganisations. When this node's headers drop a block, the wallet's proofs in
 that block are cleared through the wallet library, and the wallet's completed
@@ -783,6 +835,21 @@ than the header store can roll back (144) is refused and counted
 Counts. The reconciler's counts carry no txid, amount or address. `backlog` is
 the work still to do: pending transactions not yet examined in the running
 pass, plus the backfill's failed transactions still to examine.
+`backfill_terminal` counts the failed transactions marked terminal over the
+backfill's last full pass; `outstanding` and `backfill_outstanding` are
+`backlog` and `backfill_backlog` without them: the transactions repair still
+has to examine rather than skip. They are estimates and are kept across a
+restart, so the first figures after a restart are the real backlog, not every
+failed transaction. After a rollback to an earlier release and a
+re-upgrade, `backfill_terminal` may read high, and `outstanding` and
+`backfill_outstanding` low, until the next full backfill pass ends: records
+the earlier release wrote drop marks the count still holds. Each cycle also
+counts `backfill_terminal_skipped` (also counted in `backfill_examined` and
+`failed_unproven`), `backfill_terminal_marked` and `backfill_terminal_dropped`.
+Since a skipped terminal transaction takes no place in the cycle's batch, a
+cycle's `backfill_examined` and `failed_unproven` can exceed
+`wallet.reconcile_batch`; the transactions examined, not skipped, stay within
+it.
 `holds_dropped` counts lookup holds the hold table had no room for: their
 lookups are asked again sooner, and the fault behind each still keeps its
 transaction unsettled. `bad_proof` counts reads of stored proofs that could not

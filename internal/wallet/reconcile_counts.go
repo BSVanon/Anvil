@@ -16,7 +16,11 @@ package wallet
 // used. BackfillErrors counts the backfill's rows left alone on a fault;
 // Errors is the pending pass's. WaitingFailedParent counts the pending
 // rows of WaitingParent whose unresolved parent the toolbox failed without
-// a dead record.
+// a dead record. BackfillTerminalSkipped counts failed transactions skipped
+// unloaded on a terminal mark that held, BackfillTerminalMarked those marked
+// terminal, and BackfillTerminalDropped the marks found no longer holding
+// (reconcile_terminal.go); a skipped row is still counted backfill_examined
+// and failed_unproven, as its examination counted it.
 type ReconcileCounts struct {
 	Examined            int   `json:"examined"`
 	Mined               int   `json:"mined"`
@@ -42,8 +46,10 @@ type ReconcileCounts struct {
 	Terminal            int   `json:"terminal"`
 	TooWide             int   `json:"too_wide"`     // rows wider than a whole cycle's lookup budget
 	LookupShort         int   `json:"lookup_short"` // rows not wide, but over a budget below the minimum
-	// ConflictMoved counts writes skipped because a conflict's block was no
-	// longer on the local chain at the conflict depth (reconcile_pin.go).
+	// ConflictMoved counts detected pin mismatches: a conflict's block was no
+	// longer on the local chain at the conflict depth (reconcile_pin.go). One
+	// record can be counted more than once in a cycle, for example by the fast
+	// path and then by the backfill.
 	ConflictMoved int `json:"conflict_moved"`
 	// The reorg handling's (reconcile_reorg.go): completed rows whose block
 	// left the chain examined again, orphaned blocks handed to the toolbox,
@@ -65,6 +71,10 @@ type ReconcileCounts struct {
 	BadProof         int   `json:"bad_proof"`
 	Lookups          int   `json:"lookups"`
 	ToolboxLines     int64 `json:"toolbox_lines"`
+
+	BackfillTerminalSkipped int `json:"backfill_terminal_skipped"`
+	BackfillTerminalMarked  int `json:"backfill_terminal_marked"`
+	BackfillTerminalDropped int `json:"backfill_terminal_dropped"`
 }
 
 func (t *ReconcileCounts) add(c ReconcileCounts) {
@@ -105,5 +115,8 @@ func (t *ReconcileCounts) add(c ReconcileCounts) {
 	t.BadProof += c.BadProof
 	t.Lookups += c.Lookups
 	t.ToolboxLines += c.ToolboxLines
+	t.BackfillTerminalSkipped += c.BackfillTerminalSkipped
+	t.BackfillTerminalMarked += c.BackfillTerminalMarked
+	t.BackfillTerminalDropped += c.BackfillTerminalDropped
 	t.Backlog = c.Backlog
 }

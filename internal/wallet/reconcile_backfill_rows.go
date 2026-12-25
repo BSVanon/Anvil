@@ -50,11 +50,12 @@ func (c *reconcileCycle) fillRecorded(ctx context.Context, it *reconcileItem, re
 			c.conflictMoved(it)
 			return true
 		}
+		return c.fillRelinquish(ctx, it, facts.pin)
 	} else if !c.conflictHolds(record.rootPin()) {
 		c.conflictMoved(it)
 		return true
 	}
-	return c.fillRelinquish(ctx, it)
+	return c.fillRelinquish(ctx, it, record.rootPin())
 }
 
 // fillProve assesses a failed T with no record. Only CONFLICT-D or
@@ -93,9 +94,13 @@ func (c *reconcileCycle) fillProve(ctx context.Context, it *reconcileItem, paren
 		c.unsettle(it, c.ev.faults > c.rowFaults)
 		return true
 	}
-	// Waiting on a wallet parent, or every input unspent: settled, held.
+	// Waiting on a wallet parent, or every input unspent: settled, held. A T
+	// waiting only on failed wallet parents is marked terminal.
 	c.counts.FailedUnproven++
 	c.r.backoff.failGen(fillUnprovenKey(it.txid), c.r.recordGen)
+	if decision.row == rowWaitingParent {
+		c.markTerminal(ctx, it, parents)
+	}
 	return true
 }
 
@@ -132,7 +137,7 @@ func (c *reconcileCycle) fillRecord(ctx context.Context, it *reconcileItem, deci
 		return true // the record stays; a later pass re-checks before any release
 	}
 	c.dead[it.txid] = record
-	return c.fillRelinquish(ctx, it)
+	return c.fillRelinquish(ctx, it, decision.pin)
 }
 
 // fillMoved reports a CONFLICT-D or DEAD-ANCESTOR whose root conflict's
@@ -146,16 +151,21 @@ func (c *reconcileCycle) fillMoved(it *reconcileItem, decision reconcileDecision
 }
 
 // fillRelinquish relinquishes all of T's listed outputs within the verdict
-// budget. Outputs left listed keep T unsettled; a spent budget leaves T for
-// the next cycle.
-func (c *reconcileCycle) fillRelinquish(ctx context.Context, it *reconcileItem) bool {
-	result, err := c.relinquish(ctx, it.row.ID, it.txid, c.takeVerdict, 0)
+// budget, each release checked against pin, the block T's verdict rests on
+// (relinquish). Outputs left listed keep T unsettled; a spent budget leaves
+// T for the next cycle. A block that no longer holds around a release leaves
+// the rest listed and T unsettled, counted conflict_moved; its record stays
+// and a later cycle checks again before it releases anything.
+func (c *reconcileCycle) fillRelinquish(ctx context.Context, it *reconcileItem, pin conflictPin) bool {
+	result, err := c.relinquish(ctx, it.row.ID, it.txid, pin, c.takeVerdict, 0)
 	c.counts.Relinquished += result.relinquished
 	c.counts.RelinquishWaiting += result.waiting
 	switch {
 	case err != nil:
 		c.r.logger.DebugContext(ctx, "wallet reconcile outputs not read", "txid", it.txid, "error", err)
 		return c.fillError(it, false)
+	case result.moved:
+		c.conflictMoved(it)
 	case !result.done:
 		return false
 	case result.waiting > 0:
