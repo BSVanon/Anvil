@@ -56,8 +56,9 @@ func (m *Manager) BroadcastHomeAck(recipient string, ids []string) {
 // none, and a message acknowledged elsewhere stays visible there until it
 // expires. A connected home whose HomeStatus has not arrived yet gets nothing
 // now: its status starts one more catch-up, which replays the stored
-// tombstones if its version applies them. Any other home, including one not
-// connected, gets the entries.
+// tombstones if its version applies them, and if the connection closes first
+// the home is recorded as owed (markHomeAcksOwedTo). Any other home,
+// including one not connected, gets the entries.
 func (m *Manager) homeAckPeersByVersion(homes map[string]struct{}) map[string]struct{} {
 	current := make(map[string]struct{}, len(homes))
 	for identity := range homes {
@@ -85,6 +86,25 @@ func (m *Manager) homeAckVersion(identity string, owed bool) int {
 		peer.privateHomeStatusOwed = true
 	}
 	return peer.privateHomeVersion
+}
+
+// markHomeAcksOwedTo records peer as owed in homeOwed for every recipient
+// whose stored acknowledgements are routed to it, as a failed send records
+// it. A connection flagged status-owed (homeAckVersion) that closes before its
+// HomeStatus is processed calls it: the acknowledgements held back for that
+// status would otherwise wait for another catch-up, and the redial now
+// carries them.
+func (m *Manager) markHomeAcksOwedTo(peer string) {
+	if m.msgStore == nil {
+		return
+	}
+	peer = strings.ToLower(peer)
+	_ = m.msgStore.ForEachProtectedAcknowledgementRoute(func(owner string, route messaging.AcknowledgementRoute) error {
+		if containsHome(route.Homes, peer) {
+			m.markHomePeerOwed(owner, peer, route.EgressFloor)
+		}
+		return nil
+	})
 }
 
 // errAckPageFound stops a page walk at its first page.

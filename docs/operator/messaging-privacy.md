@@ -64,7 +64,15 @@ stored nor relayed, and is counted in the operator-only `messages_forward_stale`
 replay of a message the recipient already acknowledged, whose acknowledgement tombstone has
 expired (tombstones live the same window). Under a `ttl_seconds` below 3600, a message that
 expired at its home unacknowledged can come back there through a replayed forward for up to
-3600 - `ttl_seconds` seconds after it expired.
+3600 - `ttl_seconds` seconds after it expired. That window is not the only way a message comes
+back: tombstones are capped at 10,000 per recipient and 1,000,000 per node (oldest evicted
+first), and a replayed forward of an evicted one is delivered again inside the window; a
+co-home with a larger `ttl_seconds` that was unreachable for longer than this node's window
+never gets the acknowledgement and hands its copy back through the home-copy path, which has
+no age gate, for a full `ttl_seconds`; and co-homes can hand an expired, unacknowledged copy
+back to each other the same way. An identical-body resend while the sender's node still holds
+the first copy goes out with that copy's signed time, so a node with a shorter window than the
+copy's age drops it as stale; a re-encrypted resend is not affected (see the API reference).
 
 A relay of a message this node has no fresh copy of to fall back on — the `forward_copy_ttl
 = 0` case, and a stored node's quota-rejection fallback — still goes through the existing

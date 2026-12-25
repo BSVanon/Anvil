@@ -196,11 +196,15 @@ func (m *Manager) detachPeer(target *MeshPeer, reason string) {
 	}
 	target.closed = true
 	target.closeReason = reason
+	statusOwed := target.privateHomeStatusOwed
 	m.deletePeerPointerLocked(target, "")
 	identity := peerIdentity(target)
 	m.cleanupIdentityLocked(identity)
 	peerCount := len(m.peers)
 	m.mu.Unlock()
+	if statusOwed && identity != "" {
+		m.markHomeAcksOwedTo(identity)
+	}
 	m.clearPeerRateIfDisconnected(identity)
 	m.closeDetachedPeer(target, reason, peerCount)
 }

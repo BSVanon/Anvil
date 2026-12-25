@@ -25,11 +25,15 @@ func (m *Manager) removePeerWithReason(origKey, reason string) {
 		}
 		exact.closed = true
 		exact.closeReason = reason
+		statusOwed := exact.privateHomeStatusOwed
 		m.deletePeerPointerLocked(exact, "")
 		identity := peerIdentity(exact)
 		m.cleanupIdentityLocked(identity)
 		peerCount := len(m.peers)
 		m.mu.Unlock()
+		if statusOwed && identity != "" {
+			m.markHomeAcksOwedTo(identity)
+		}
 		m.clearPeerRateIfDisconnected(identity)
 		m.clearSHIPRateIfDisconnected(identity)
 		m.closeDetachedPeer(exact, reason, peerCount)
@@ -47,15 +51,22 @@ func (m *Manager) removePeerWithReason(origKey, reason string) {
 			unique[peer] = struct{}{}
 		}
 	}
+	var statusOwed []string
 	for peer := range unique {
 		m.deletePeerPointerLocked(peer, "")
 		peer.closed = true
 		peer.closeReason = reason
+		if identity := peerIdentity(peer); peer.privateHomeStatusOwed && identity != "" {
+			statusOwed = append(statusOwed, identity)
+		}
 	}
 	delete(m.interests, origKey)
 	delete(m.duplicateSafePeers, origKey)
 	peerCount := len(m.peers)
 	m.mu.Unlock()
+	for _, identity := range statusOwed {
+		m.markHomeAcksOwedTo(identity)
+	}
 
 	m.peerRateMu.Lock()
 	delete(m.peerRates, origKey)

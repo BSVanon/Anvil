@@ -17,6 +17,7 @@ import (
 type homeAckPair struct {
 	source, target *backupHomeMeshNode
 	recipient      string
+	server         *httptest.Server // source's mesh endpoint
 	mu             sync.Mutex
 	pages          [][]string
 }
@@ -59,6 +60,7 @@ func newHomeAckPair(t *testing.T, statusVersion int) *homeAckPair {
 	}
 	server := httptest.NewServer(pair.source.manager.MeshHandler())
 	t.Cleanup(server.Close)
+	pair.server = server
 	connectBackupNode(t, pair.target, server)
 	waitForBackupPeerState(t, pair.source.manager, pair.target.identity, true)
 	if statusVersion == 0 {

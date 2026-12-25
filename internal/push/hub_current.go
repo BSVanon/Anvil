@@ -15,7 +15,9 @@ func (s *Store) registrationFor(sub *Subscription) *Subscription {
 // re-registered (a new endpoint or key, for the same scope) after the wake-up
 // was scheduled gets it at its new registration, which st then tracks, so the
 // window keeps coalescing; otherwise it is st's own, which send skips once it
-// is no longer stored.
+// is no longer stored. Once st has been replaced by the new registration's own
+// state, that state makes the device's pushes, so st's wake-up stays with its
+// old registration and is skipped: the device gets at most one push a window.
 func (h *Hub) currentSub(st *deviceState) *Subscription {
 	h.mu.Lock()
 	sub := st.sub
@@ -25,9 +27,12 @@ func (h *Hub) currentSub(st *deviceState) *Subscription {
 		return sub
 	}
 	h.mu.Lock()
-	if st.sub == sub && h.states[stateKey(sub)] == st {
+	defer h.mu.Unlock()
+	if h.states[stateKey(sub)] != st {
+		return sub
+	}
+	if st.sub == sub {
 		st.sub = current
 	}
-	h.mu.Unlock()
 	return current
 }

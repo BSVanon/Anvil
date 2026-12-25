@@ -418,7 +418,13 @@ and response are unchanged.
   acknowledgement of another sender's copy: the bare entry is then taken as a
   replay and deletes nothing (so an older home's acknowledgement of a later
   resend of that ID is not applied here either: the resend shows again until
-  the recipient acknowledges it at this home or its tombstones expire). A
+  the recipient acknowledges it at this home or its tombstones expire). When
+  this home holds no live tombstone of the ID, each replay of a version-1
+  home's bare ID deletes the copies held then, including a fresh resend of the
+  ID accepted here since (for example when the first copy reached only the
+  older home, so its bare ID deleted nothing here and left no tombstone, or
+  when this home's window is shorter than the older home's): upgrade all of a
+  recipient's homes before relying on acknowledgement sync to keep resends. A
   current home sends no acknowledgement entry to a version-1 home, and sends
   a co-home whose version it has not learned yet nothing until that home's
   status arrives, when the catch-up sends the stored acknowledgements if its
@@ -435,12 +441,26 @@ and response are unchanged.
 - Known limit: a custom client that reuses an ID for a new body gets the relay
   to replace its unread copy, and a home that still holds the original drops
   the resend without an error (the sender saw success at the relay). Stock
-  clients derive the ID from the body, so a new body has a new ID.
+  clients derive the ID from the plaintext, so a new message has a new ID; a
+  resend of the same message keeps the ID with a re-encrypted body.
 - Known limit: an identical-body resend after the recipient acknowledged the
   first copy at its home is lost when the relay kept the original body: the
   relay forwards the held copy with its old signed time, and the home holds
   the acknowledgement of that copy and drops it. A re-encrypted body is not
   affected.
+- Known limit: for the same reason, an identical-body resend while the
+  sender's node still holds the first copy goes out with that copy's signed
+  time, so a node whose own window (its max(`ttl_seconds`, 3600), below) is
+  shorter than the copy's age drops it as stale. A home with a shorter window
+  that was unreachable when the first copy went out does not get it from such
+  a resend (earlier releases stored it). The node does not give the resend a
+  new time: a retried batch stays the same message, and a new time would make a
+  retry after the recipient's acknowledgement look like a fresh send, so the
+  acknowledged message would show again; a forward carries no other field a
+  receiver could tell the two apart by. A re-encrypted resend (what stock
+  clients send) gets a new time and reaches that home, and so does an
+  identical resend once the held copy has expired (`forward_copy_ttl`) and been
+  swept.
 - A forwarded copy signed more than max(`ttl_seconds`, 3600) seconds ago (the
   acknowledgement window; a copy exactly that old is still accepted) is
   dropped, on every row, and counted in the operator-only
@@ -451,6 +471,16 @@ and response are unchanged.
   window. The other side of that: under a `ttl_seconds` below 3600, a message
   that expired at its home unacknowledged can come back there through a
   replayed forward for up to 3600 - `ttl_seconds` seconds after it expired.
+  That window is not the only way a message comes back. Tombstones are capped
+  at 10,000 per recipient and 1,000,000 per node, and the oldest is evicted
+  first, so a replayed forward of a copy whose tombstone was evicted is
+  delivered again while it is inside the window. A co-home with a larger
+  `ttl_seconds` that was unreachable for longer than this home's window never
+  gets the acknowledgement (acknowledgement pages are sent only while their
+  tombstones live), and on reconnect hands its copy back here through the
+  home-copy path for a full `ttl_seconds`. That path has no age gate, so
+  co-homes can also hand an expired, unacknowledged copy back to each other,
+  each time with a fresh `ttl_seconds`.
 - A forwarded copy keeps the ID. A copy that arrives by forward and is already
   held is dropped without an error. An ID of exactly 64 lowercase hex
   characters chosen by a client crosses the mesh only to nodes that carry this
