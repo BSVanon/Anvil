@@ -94,6 +94,9 @@ type TopicsPayload struct {
 	Capabilities []string `json:"capabilities,omitempty"`
 	Unlisted     bool     `json:"unlisted,omitempty"`
 	Census       string   `json:"census,omitempty"`
+	// Network is the BSV network the sender runs on. A mainnet node sends
+	// none, and a peer that sends none is mainnet (network_gate.go).
+	Network string `json:"network,omitempty"`
 }
 
 // DataRequestPayload requests cached envelopes for a topic.

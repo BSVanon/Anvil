@@ -1,0 +1,60 @@
+{
+  "arc_secondary_url": "https://arc.taal.com",
+  "arc_url": "https://arc.gorillapool.io",
+  "broadcasters": [
+    {
+      "Kind": "arc",
+      "URL": "https://arc.gorillapool.io",
+      "APIKey": ""
+    },
+    {
+      "Kind": "bsv-broadcaster",
+      "URL": "https://broadcast.bsvblockchain.tech",
+      "APIKey": ""
+    },
+    {
+      "Kind": "whatsonchain",
+      "URL": "https://api.whatsonchain.com/v1/bsv/main",
+      "APIKey": ""
+    },
+    {
+      "Kind": "bitails",
+      "URL": "https://api.bitails.io",
+      "APIKey": ""
+    },
+    {
+      "Kind": "bananablocks",
+      "URL": "https://bananablocks.com/api/v1",
+      "APIKey": ""
+    }
+  ],
+  "bsv_nodes": [
+    "seed.bitcoinsv.io:8333",
+    "seed.satoshisvision.network:8333"
+  ],
+  "explorer_origin": "e65aaf42dfc5b8d93a037cb6be5bd9ffaef11bac3f6f775c7d0286708a4cd9e1_0",
+  "explorer_publisher": "0208ee4491ff6a1049dcd093de7b96eb91b1c96d756d3d5070f1639d92724c8cb2",
+  "header_fallback_peers": [
+    "https://peer.example"
+  ],
+  "mesh_seeds": [
+    "wss://peer.example/mesh"
+  ],
+  "providers": {
+    "Order": [
+      "whatsonchain",
+      "bananablocks",
+      "bitails"
+    ],
+    "WhatsOnChainURL": "",
+    "BananaBlocksURL": "",
+    "BitailsURL": ""
+  },
+  "topics": [
+    "anvil:mainnet"
+  ],
+  "upgrade": {
+    "Discovery": "hosted_then_chain",
+    "DiscoveryAddress": "19NDXHQTLft4rvwqEQ3jv4Bi8NVrXGxct"
+  }
+}

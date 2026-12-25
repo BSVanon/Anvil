@@ -149,6 +149,9 @@ func (m *Manager) sendApplication(identity string, path sendPath, peer *auth.Pee
 	if !m.allowPeerSend(identity, path) {
 		return errClassPeerReceiveOnly
 	}
+	if !m.peerNetworkKnown(identity) {
+		return errPeerNetworkUnknown
+	}
 	ctx := context.Background()
 	if len(contexts) > 0 && contexts[0] != nil {
 		ctx = contexts[0]

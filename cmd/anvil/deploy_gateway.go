@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/BSVanon/Anvil/internal/chainnet"
 	"github.com/BSVanon/Anvil/internal/config"
 )
 
@@ -169,6 +170,13 @@ func renderGatewayPeersBlock(peers []gatewayPeer) string {
 // this command never sets public_url for it to fall back to, so deploy
 // argument validation checks this before renderGatewayConfig is called.
 func renderGatewayConfig(node, dataDir, configDir, apiHost, nodeName string, args gatewayDeployArgs) string {
+	return renderGatewayConfigFor(chainnet.Mainnet, node, dataDir, configDir, apiHost, nodeName, args)
+}
+
+// renderGatewayConfigFor is renderGatewayConfig with network n's seeds, ARC
+// URL, default topic and explorer origin; on mainnet the same bytes.
+func renderGatewayConfigFor(n chainnet.Network, node, dataDir, configDir, apiHost, nodeName string, args gatewayDeployArgs) string {
+	chain, release := chainnet.For(n), config.ReleaseDefaultsFor(n)
 	meshPort := "8333"
 	apiPort := "9333"
 	if node == "b" {
@@ -214,12 +222,12 @@ allowed_peers = %s
 closed = true # Require a configured member or class identity, even with no member peers.
 
 [bsv]
-nodes = ["seed.bitcoinsv.io:8333", "seed.satoshisvision.network:8333"]
+nodes = %s
 header_fallback_peers = %s
 
 [arc]
 enabled = true
-url = "https://arc.gorillapool.io"
+url = "%s"
 
 [junglebus]
 enabled = true
@@ -227,7 +235,7 @@ url = "junglebus.gorillapool.io"
 
 [overlay]
 enabled = true
-topics = ["anvil:mainnet"]
+topics = %s
 named_peers = %s
 
 [envelopes]
@@ -257,8 +265,9 @@ max_app_price_sats = 10000
 %s
 `, strings.ToUpper(node), tomlEscapeString(name), tomlEscapeString(dataDir), meshPort, apiPort,
 		tomlStringArray(peerMeshURLs(args.Peers)), tomlStringArray(peerPubKeys(args.Peers)),
-		tomlStringArray(peerOverlayURLs(args.Peers)), tomlStringArray(peerOverlayURLs(args.Peers)),
-		apiIdentity.String(), tomlEscapeString(sitesFile), acmeConfig, config.DefaultExplorerOrigin, renderGatewayPeersBlock(args.Peers))
+		tomlStringArray(chain.P2PSeeds), tomlStringArray(peerOverlayURLs(args.Peers)), tomlEscapeString(chain.ARCURL),
+		tomlStringArray([]string{chain.DefaultTopic}), tomlStringArray(peerOverlayURLs(args.Peers)),
+		apiIdentity.String(), tomlEscapeString(sitesFile), acmeConfig, release.ExplorerOrigin, renderGatewayPeersBlock(args.Peers))
 }
 
 // deployAnyNode dispatches to deployNode or deployGatewayNode by mode, so

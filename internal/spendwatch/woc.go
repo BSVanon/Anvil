@@ -18,8 +18,8 @@ import (
 // {"txid":"<spending txid>","vin":<input index>,"status":"confirmed"}; an
 // unspent one answers 404. The 200 body is parsed by
 // txsource.ParseWhatsOnChainSpent, the one parser internal/txsource's own
-// WhatsOnChain client uses too.
-const defaultWoCBase = "https://api.whatsonchain.com/v1/bsv/main"
+// WhatsOnChain client uses too. The base defaults to the WhatsOnChain base
+// of this process's network (New, watch.go).
 
 // maxSpentReplyBytes caps a spent-output reply. The real one is about a
 // hundred bytes.

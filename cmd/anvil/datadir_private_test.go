@@ -231,7 +231,7 @@ func TestStartupTightensBeforeAnyStoreOpens(t *testing.T) {
 	}
 	text := string(src)
 	tighten := strings.Index(text, "tightenDataDirsAtStart(")
-	store := strings.Index(text, "headers.NewStore(")
+	store := strings.Index(text, "headers.NewStoreForNetwork(")
 	if tighten < 0 || store < 0 || tighten > store {
 		t.Fatalf("tightenDataDirsAtStart must run before the first store opens (at %d, store at %d)", tighten, store)
 	}

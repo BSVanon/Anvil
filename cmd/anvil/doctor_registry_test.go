@@ -57,7 +57,7 @@ var legacyDoctorRegistrations = buildLegacyDoctorRegistry(map[string][]legacyOut
 		r("warn", "brc121.offered"), r("fail", "brc121.offered"), r("fail", "brc121.offered"),
 		r("pass", "brc121.offered"), r("fail", "brc121.journal"), r("pass", "brc121.journal"),
 	},
-	"doctorConfigWarnings": {r("warn", "config.warnings")},
+	"doctorConfigWarnings": {r("warn", "config.warnings")}, "printNetworkDoctor": {r("warn", doctor.NetworkID), r("pass", doctor.NetworkID)},
 	"doctorDataDirPrivacy": {r("skip", "data_dir.private"), r("skip", "data_dir.private")},
 	"doctorDataDirOne": {
 		r("skip", "data_dir.private"), r("warn", "data_dir.private"), r("fail", "data_dir.private"), r("pass", "data_dir.private"), r("fail", "data_dir.private"),

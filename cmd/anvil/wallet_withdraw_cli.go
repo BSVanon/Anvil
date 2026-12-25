@@ -12,7 +12,7 @@ import (
 
 func walletWithdraw(args []string) error {
 	f := newWalletFlags("withdraw")
-	address := f.fs.String("address", "", "mainnet operator destination")
+	address := f.fs.String("address", "", "operator destination on the node's network")
 	publicKey := f.fs.String("public-key", "", "operator public key for a fresh derived destination")
 	yes := f.fs.Bool("yes", false, "withdraw without asking")
 	positional, err := parseWalletArgs(f.fs, args)
@@ -26,6 +26,7 @@ func walletWithdraw(args []string) error {
 		return fmt.Errorf("provide exactly one of -address or -public-key")
 	}
 	if *address != "" {
+		activateCLINetwork(*f.configPath)
 		if err := checkWalletAddress(*address); err != nil {
 			return err
 		}

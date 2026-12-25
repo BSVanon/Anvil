@@ -3,6 +3,7 @@ package api
 import (
 	"net/http"
 
+	"github.com/BSVanon/Anvil/internal/chainnet"
 	"github.com/BSVanon/Anvil/internal/version"
 )
 
@@ -27,7 +28,7 @@ func (s *Server) handleX402Discovery(w http.ResponseWriter, r *http.Request) {
 
 	result := map[string]interface{}{
 		"version":         "0.1",
-		"network":         "bsv-mainnet",
+		"network":         chainnet.Active().PaymentNetwork,
 		"node":            s.nodeName,
 		"settlement":      "BSV",
 		"non_custodial":   true,
@@ -99,7 +100,7 @@ func (s *Server) handleX402Info(w http.ResponseWriter, r *http.Request) {
 	result := map[string]interface{}{
 		"version":   "0.1",
 		"protocol":  "anvil-x402",
-		"network":   "bsv-mainnet",
+		"network":   chainnet.Active().PaymentNetwork,
 		"node":      s.nodeName,
 		"endpoints": endpoints,
 		"payment": map[string]interface{}{

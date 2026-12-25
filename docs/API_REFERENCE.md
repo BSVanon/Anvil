@@ -2240,6 +2240,7 @@ unchanged.
 | `brc121.journal` | BRC-121 is offered | — | fail for an unreadable, invalid, or full journal |
 | `brc121.offered` | payments are configured | `enabled:boolean` | warn when the authenticated offer cannot be checked |
 | `bsv.any_peer` | at least one BSV peer is configured | `count:integer` | fail when every configured peer is unresolved |
+| `bsv.network` | [bsv] network is testnet | `network:string{testnet}`, `providers_off:string_array` | ok when every default provider and broadcaster has a testnet endpoint or an operator-set base; warn naming each one that is off (no confirmed testnet endpoint, no operator base); absent on mainnet |
 | `bsv.peer` | a BSV peer is configured | `host:endpoint` | warn for an unresolved peer |
 | `certgate.payments` | [certgate.payments] paths is set | `paths:integer`, `ready:boolean`, `spend_watcher:boolean`, `revocation_provider:boolean`, `verified:integer`, `refused:integer`, `revoked:integer`, `check_errors:integer` | always carries the fixed detail that the node is certificate-only for BRC-31: with `paths` set, every BRC-31 route on the node, gated or not, requires the certificate set at the handshake; fail when the gated paid routes have no certificate gate or no BRC-31 authentication, or revocation_check needs a spend watcher or revocation provider that is unavailable; ok otherwise, with the admission counters |
 | `channels.earnings_refused` | channels are enabled | `count:integer` | warn when the earnings wallet has refused a closed channel's node output |

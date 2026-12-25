@@ -9,6 +9,7 @@ import (
 	"os"
 
 	"github.com/BSVanon/Anvil/internal/addrcheck"
+	"github.com/BSVanon/Anvil/internal/chainnet"
 	"github.com/bsv-blockchain/go-sdk/chainhash"
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 	"github.com/bsv-blockchain/go-sdk/script"
@@ -47,7 +48,9 @@ func FundingAddress(key *ec.PrivateKey) (*script.Address, *script.Script, error)
 	if key == nil {
 		return nil, nil, errors.New("funding key is nil")
 	}
-	address, err := script.NewAddressFromPublicKey(key.PubKey(), true)
+	// Deliberately mainnet: signed releases are published on mainnet, whatever
+	// network the node runs.
+	address, err := script.NewAddressFromPublicKey(key.PubKey(), chainnet.For(chainnet.Mainnet).MainnetAddresses())
 	if err != nil {
 		return nil, nil, err
 	}

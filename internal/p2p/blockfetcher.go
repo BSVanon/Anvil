@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/chainnet"
 	"github.com/libsv/go-p2p/chaincfg/chainhash"
 	"github.com/libsv/go-p2p/wire"
 )
@@ -47,7 +48,7 @@ func NewBlockTxFetcher(addresses []string, logger *slog.Logger) *BlockTxFetcher 
 	}
 	f := &BlockTxFetcher{
 		addresses:     addresses,
-		network:       wire.MainNet,
+		network:       chainnet.Active().WireNet,
 		logger:        logger,
 		blockCache:    make(map[string]*cachedBlock),
 		cacheOrder:    list.New(),

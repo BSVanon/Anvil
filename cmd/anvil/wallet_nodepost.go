@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/chainnet"
 	"github.com/BSVanon/Anvil/internal/config"
 	"github.com/BSVanon/Anvil/internal/headers"
 	"github.com/BSVanon/Anvil/internal/nodepost"
@@ -40,7 +41,10 @@ func walletReplaceAdvert(args []string) error {
 		return err
 	}
 	defer lock.Close()
-	chain, err := headers.NewStore(filepath.Join(cfg.Node.DataDir, "headers"))
+	if err := chainnet.CheckDataDir(cfg.Node.DataDir, cfg.BSV.ChainNetwork(), false); err != nil {
+		return errors.New("nodepost_headers_unavailable")
+	}
+	chain, err := headers.NewStoreForNetwork(filepath.Join(cfg.Node.DataDir, "headers"), cfg.BSV.ChainNetwork())
 	if err != nil {
 		return errors.New("nodepost_headers_unavailable")
 	}

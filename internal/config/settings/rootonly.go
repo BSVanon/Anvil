@@ -10,6 +10,7 @@ import (
 var rootOnlyKeys = map[string]struct{}{
 	"api.tls_cert":         {},
 	"api.tls_key":          {},
+	"bsv.network":          {},
 	"content.tx_folder":    {},
 	"gateway.http_listen":  {},
 	"gateway.https_listen": {},

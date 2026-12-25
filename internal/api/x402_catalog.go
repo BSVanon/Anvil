@@ -6,6 +6,8 @@ import (
 	"sort"
 	"strings"
 	"sync"
+
+	"github.com/BSVanon/Anvil/internal/chainnet"
 )
 
 // PaidEndpoint is one priced route in /.well-known/x402. The catalog test
@@ -46,7 +48,7 @@ var (
 			Description: "Publish a signed data envelope. Requires auth token OR x402 payment (authOrPay)."},
 		{Method: "GET", Path: "/data/subscribe", Description: "Live stream of envelopes for a topic (server-sent events)"},
 		{Method: "GET", Path: "/overlay/lookup", Available: func(s *Server) bool { return s.overlayDir != nil },
-			Description: "Discover other nodes in the mesh via overlay registrations. Use ?topic=anvil:mainnet"},
+			Description: "Discover other nodes in the mesh via overlay registrations. Use ?topic=" + defaultTopicMarker},
 		{Method: "GET", Path: "/headers/range", Description: "A range of block headers for SPV proof builders"},
 		{Method: "GET", Path: "/topics", Available: hasEnvelopeStore, Description: "List published data topics"},
 		{Method: "GET", Path: "/topics/{topic...}", Available: hasEnvelopeStore,
@@ -137,6 +139,10 @@ func paidRouteServed(s *Server, method, path string) bool {
 	return true
 }
 
+// defaultTopicMarker stands for this node's network's default topic in a
+// catalog description; catalogEndpoints fills it in.
+const defaultTopicMarker = "{default-topic}"
+
 // catalogEndpoints renders the served catalog routes with their live price.
 func (s *Server) catalogEndpoints() []map[string]interface{} {
 	paidEndpointsMu.Lock()
@@ -154,7 +160,7 @@ func (s *Server) catalogEndpoints() []map[string]interface{} {
 			"method":      e.Method,
 			"path":        e.Path,
 			"price":       price,
-			"description": e.Description,
+			"description": strings.ReplaceAll(e.Description, defaultTopicMarker, chainnet.Active().DefaultTopic),
 		}
 		if e.Note != "" {
 			entry["note"] = e.Note

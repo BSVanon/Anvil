@@ -87,6 +87,7 @@ func (rt *nodeRuntime) wireMesh() {
 			Closed:           cfg.Mesh.Closed,
 			Classes:          peerClasses,
 			Unlisted:         cfg.Mesh.Unlisted,
+			Network:          cfg.BSV.ChainNetwork(),
 			PrivateCensus:    cfg.Mesh.PrivateCensus,
 			LocalPubkeys:     localPKs,
 			ConnectionLog:    connLog,

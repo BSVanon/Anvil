@@ -329,16 +329,25 @@ func (s *Store) RulesStatus() RulesStatus {
 	return st
 }
 
-// CheckpointStatus compares the stored block at the checkpoint height with
-// the checkpoint. NewStore runs it when the store opens, and /status each
-// time it is built. A mismatch, or a block that cannot be read, is logged at
-// ERROR once, not on every call, and a read error is never reported as a
-// mismatch. It changes nothing the store accepts: a stored chain that
-// disagrees with the checkpoint keeps syncing, and the remedy is a header
-// rebuild (anvil doctor).
+// CheckpointStatus compares the stored block at the highest checkpoint the
+// stored tip has reached with that checkpoint: mainnet's one checkpoint, or
+// on testnet the highest of its fixed checkpoints at or below the tip (the
+// genesis block until the tip reaches the first). NewStore runs it when the
+// store opens, and /status each time it is built. A mismatch, or a block
+// that cannot be read, is logged at ERROR once, not on every call, and a
+// read error is never reported as a mismatch. It changes nothing the store
+// accepts: a stored chain that disagrees with the checkpoint keeps syncing,
+// and the remedy is a header rebuild (anvil doctor).
 func (s *Store) CheckpointStatus() CheckpointStatus {
 	s.mu.RLock()
 	cp := s.rules.checkpoint
+	if s.tip >= cp.height {
+		for _, c := range s.rules.fixed {
+			if s.tip >= c.height {
+				cp = c
+			}
+		}
+	}
 	reached := s.tip >= cp.height
 	var stored chainhash.Hash
 	var err error

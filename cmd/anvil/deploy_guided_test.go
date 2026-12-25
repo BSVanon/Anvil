@@ -15,6 +15,7 @@ import (
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 	bsvscript "github.com/bsv-blockchain/go-sdk/script"
 
+	"github.com/BSVanon/Anvil/internal/chainnet"
 	"github.com/BSVanon/Anvil/internal/config"
 )
 
@@ -127,7 +128,7 @@ func TestGuidedWIFSentinelNeverAppearsOnDeployError(t *testing.T) {
 func TestGuidedIdentityErrorsArePathOnly(t *testing.T) {
 	root := t.TempDir()
 	missing := filepath.Join(root, "missing.env")
-	if _, _, err := guidedIdentity(missing); err == nil || !strings.Contains(err.Error(), missing) {
+	if _, _, err := guidedIdentity(missing, chainnet.Mainnet); err == nil || !strings.Contains(err.Error(), missing) {
 		t.Fatalf("missing-file error=%v", err)
 	}
 	path := filepath.Join(root, "node-a.env")
@@ -135,7 +136,7 @@ func TestGuidedIdentityErrorsArePathOnly(t *testing.T) {
 	if err := os.WriteFile(path, []byte("ANVIL_IDENTITY_WIF="+secret+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	_, _, err := guidedIdentity(path)
+	_, _, err := guidedIdentity(path, chainnet.Mainnet)
 	if err == nil || !strings.Contains(err.Error(), path) || strings.Contains(err.Error(), secret) {
 		t.Fatalf("unsafe identity error=%v", err)
 	}
@@ -147,7 +148,7 @@ func TestGuidedIdentityErrorsArePathOnly(t *testing.T) {
 		return nil, errors.New("SECRET_DERIVATION_ERROR")
 	}
 	t.Cleanup(func() { guidedAddressFromPublicKey = oldDerive })
-	_, _, err = guidedIdentity(path)
+	_, _, err = guidedIdentity(path, chainnet.Mainnet)
 	if err == nil || !strings.Contains(err.Error(), path) || strings.Contains(err.Error(), "SECRET_DERIVATION_ERROR") {
 		t.Fatalf("unsafe address-derivation error=%v", err)
 	}

@@ -192,7 +192,15 @@ func resolveLatestManualRelease(path, current string) (autoLatestRelease, error)
 	})
 }
 
+// errChainDiscoveryOff is the fixed answer of chain discovery with no
+// discovery address, which only a testnet node can have: releases are marked
+// on mainnet, and testnet has no release discovery address.
+var errChainDiscoveryOff = errors.New("chain release discovery is off: upgrade.discovery_address is empty")
+
 func resolveChainLatest(cfg *config.Config, current string, automatic bool) (autoLatestRelease, error) {
+	if cfg.Upgrade.DiscoveryAddress == "" {
+		return autoLatestRelease{}, errChainDiscoveryOff
+	}
 	providers, err := upgradeDiscoveryProviders(cfg)
 	if err != nil {
 		return autoLatestRelease{}, err

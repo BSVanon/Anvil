@@ -18,6 +18,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/chainnet"
 	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/BSVanon/Anvil/internal/txsource"
 )
@@ -94,7 +95,7 @@ func (s *Server) SetProviders(p *txsource.Providers) { s.providers = p }
 // NewServer creates a content server.
 func NewServer(wocURL string, p2pSource TxSource, blockSource BlockTxSource, headerLookup func(int) string) *Server {
 	if wocURL == "" {
-		wocURL = "https://api.whatsonchain.com/v1/bsv/main"
+		wocURL = chainnet.Active().WhatsOnChainURL
 	}
 	return &Server{
 		wocURL:              wocURL,

@@ -1,0 +1,61 @@
+# Anvil Node A (gateway)
+[node]
+name = "golden-gw"
+data_dir = "/var/lib/anvil/a"
+listen = "0.0.0.0:8333"
+api_listen = "0.0.0.0:9333"
+mode = "gateway"
+
+[mesh]
+seeds = ["wss://peer.example/mesh"]
+allowed_peers = ["0211aa000000000000000000000000000000000000000000000000000000000000"]
+closed = true # Require a configured member or class identity, even with no member peers.
+
+[bsv]
+nodes = ["seed.bitcoinsv.io:8333", "seed.satoshisvision.network:8333"]
+header_fallback_peers = ["https://peer.example"]
+
+[arc]
+enabled = true
+url = "https://arc.gorillapool.io"
+
+[junglebus]
+enabled = true
+url = "junglebus.gorillapool.io"
+
+[overlay]
+enabled = true
+topics = ["anvil:mainnet"]
+named_peers = ["https://peer.example"]
+
+[envelopes]
+max_ephemeral_ttl = 3600
+max_durable_size = 65536
+
+[messaging]
+# Gateway deployments limit the operator API token to this node's own identity box.
+operator_reads_all_boxes = false
+
+[gateway]
+enabled = true
+api_host = "api.example"
+api_ips = ["192.0.2.10"]
+sites_file = "/etc/anvil/gateway-sites.conf"
+acme_accept_tos = true
+acme_email = "ops@example.org"
+
+[api]
+explorer_origin = "e65aaf42dfc5b8d93a037cb6be5bd9ffaef11bac3f6f775c7d0286708a4cd9e1_0"
+rate_limit = 100
+payment_satoshis = 0
+trust_proxy = false
+
+[api.app_payments]
+allow_passthrough = true
+allow_split = true
+allow_token_gating = true
+max_app_price_sats = 10000
+
+# BEGIN gateway peers
+# 0211aa000000000000000000000000000000000000000000000000000000000000@wss://peer.example/mesh@https://peer.example
+# END gateway peers

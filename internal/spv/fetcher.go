@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/chainnet"
 	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/BSVanon/Anvil/internal/txrelay"
 	"github.com/BSVanon/Anvil/internal/txsource"
@@ -91,7 +92,7 @@ func NewProofFetcher(arcClient *txrelay.ARCClient, logger *slog.Logger) *ProofFe
 		arcClient:  arcClient,
 		httpClient: newFetcherHTTPClient(),
 		logger:     logger,
-		wocBaseURL: "https://api.whatsonchain.com/v1/bsv/main",
+		wocBaseURL: chainnet.Active().WhatsOnChainURL,
 		folderWarn: newWarnLimiter(folderWarnInterval, folderWarnMaxKeys),
 	}
 }

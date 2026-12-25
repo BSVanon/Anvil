@@ -55,7 +55,7 @@ type Store struct {
 	tip         uint32
 	work        *big.Int    // cumulative work of the active chain
 	skipPoW     bool        // skips only the hash-meets-target comparison; set only by NewTestStore
-	rules       *chainRules // always mainnetRules() outside tests (rules.go)
+	rules       *chainRules // rulesFor(the store's network) outside tests (rules.go)
 	diff        *difficultyObserver
 	// observeRules keeps a header that breaks a header rule, counted as a
 	// violation, instead of rejecting it (SetRulesEnforced, health.go).
@@ -70,15 +70,18 @@ type Store struct {
 	reorgFeed *broadcaster[ReorgNotice]
 }
 
-// NewStore opens or creates a header store at the given path.
+// NewStore opens or creates a mainnet header store at the given path.
 // If the store is empty, it writes the genesis header at height 0.
-func NewStore(path string) (*Store, error) {
+func NewStore(path string) (*Store, error) { return openStore(path, mainnetRules()) }
+
+// openStore is NewStore with the given network's rules.
+func openStore(path string, rules *chainRules) (*Store, error) {
 	db, err := store.OpenWithRecover(path, nil)
 	if err != nil {
 		return nil, fmt.Errorf("open header store: %w", err)
 	}
 
-	s := &Store{db: db, work: big.NewInt(0), rules: mainnetRules(), diff: newDifficultyObserver(),
+	s := &Store{db: db, work: big.NewInt(0), rules: rules, diff: newDifficultyObserver(),
 		health: newHealthMonitor(), tipFeed: newBroadcaster[uint32](), reorgFeed: newBroadcaster[ReorgNotice]()}
 
 	// Load current tip

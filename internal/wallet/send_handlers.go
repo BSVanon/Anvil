@@ -42,7 +42,7 @@ func (nw *NodeWallet) handleSend(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Build P2PKH locking script for the destination address using go-sdk
-	addr, err := addrcheck.ParseMainnetP2PKHAddress(req.To)
+	addr, err := addrcheck.ParseActiveP2PKHAddress(req.To)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": fmt.Sprintf("invalid address: %v", err)})
 		return

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/chainnet"
 	"github.com/BSVanon/Anvil/internal/nodeaction"
 	"github.com/bsv-blockchain/go-sdk/script"
 	"github.com/bsv-blockchain/go-sdk/transaction"
@@ -41,7 +42,7 @@ func (t scanTarget) destination(utxo wocUTXO) (PaymentScript, string) {
 }
 
 func (s *Scanner) scanAll(ctx context.Context) (*ScanResult, error) {
-	identity, err := script.NewAddressFromPublicKey(s.identityKey.PubKey(), true)
+	identity, err := script.NewAddressFromPublicKey(s.identityKey.PubKey(), chainnet.Active().MainnetAddresses())
 	if err != nil {
 		return nil, fmt.Errorf("derive address: %w", err)
 	}
@@ -83,8 +84,13 @@ func (s *Scanner) scanAll(ctx context.Context) (*ScanResult, error) {
 			continue
 		}
 		lockingScript := script.Script(raw)
-		address, err := lockingScript.Address()
-		if err != nil || seen[address.AddressString] {
+		// IsP2PKH first: p2pkh.Decode checks only the length and can panic on
+		// a malformed 25-byte script; the guard skips what Address() refused.
+		if !lockingScript.IsP2PKH() {
+			continue
+		}
+		address := p2pkh.Decode(&lockingScript, chainnet.Active().MainnetAddresses())
+		if address == nil || seen[address.AddressString] {
 			continue
 		}
 		seen[address.AddressString] = true
@@ -116,7 +122,7 @@ func (s *Scanner) scanAll(ctx context.Context) (*ScanResult, error) {
 // identity address uses the full pot policy; an invoice address has its own
 // signing instructions.
 func (s *Scanner) ScanAddress(ctx context.Context, address string) (*ScanResult, error) {
-	identity, err := script.NewAddressFromPublicKey(s.identityKey.PubKey(), true)
+	identity, err := script.NewAddressFromPublicKey(s.identityKey.PubKey(), chainnet.Active().MainnetAddresses())
 	if err != nil {
 		return nil, fmt.Errorf("derive address: %w", err)
 	}

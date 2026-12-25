@@ -1,5 +1,7 @@
 package config
 
+import "github.com/BSVanon/Anvil/internal/chainnet"
+
 const (
 	// DefaultMeshSeed is the release bootstrap peer for new installations.
 	DefaultMeshSeed = "wss://anvil.sendbsv.com/mesh"
@@ -23,4 +25,31 @@ const (
 // PreviousExplorerOrigins are release defaults written explicitly by earlier installers.
 var PreviousExplorerOrigins = [...]string{
 	"ce15872085966376ffe4479ecf32d88fc6be026aed0246054bf7bfaab2ea756a_0",
+}
+
+// ReleaseDefaults are the release bootstrap values for one network.
+type ReleaseDefaults struct {
+	MeshSeed           string
+	HeaderFallbackPeer string
+	ExplorerOrigin     string
+	ExplorerPublisher  string
+	SecondaryARCURL    string
+	DiscoveryAddress   string
+}
+
+// ReleaseDefaultsFor returns the release defaults of network n: the
+// constants above on mainnet, and none on testnet, where the operator names
+// their own peers, explorer and release discovery address.
+func ReleaseDefaultsFor(n chainnet.Network) ReleaseDefaults {
+	if n == chainnet.Testnet {
+		return ReleaseDefaults{}
+	}
+	return ReleaseDefaults{
+		MeshSeed:           DefaultMeshSeed,
+		HeaderFallbackPeer: DefaultHeaderFallbackPeer,
+		ExplorerOrigin:     DefaultExplorerOrigin,
+		ExplorerPublisher:  DefaultExplorerPublisher,
+		SecondaryARCURL:    DefaultSecondaryARCURL,
+		DiscoveryAddress:   DefaultReleaseDiscoveryAddress,
+	}
 }

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/beefnorm"
+	"github.com/BSVanon/Anvil/internal/chainnet"
 	"github.com/BSVanon/Anvil/internal/content"
 	"github.com/bsv-blockchain/go-sdk/script/interpreter"
 	"github.com/bsv-blockchain/go-sdk/script/interpreter/scriptflag"
@@ -81,7 +82,7 @@ type verifier struct {
 }
 
 func newVerifier(source Source, chain chaintracker.ChainTracker) *verifier {
-	heights := scriptflag.MainNetActivationHeights
+	heights := chainnet.Active().ScriptHeights
 	if p, ok := chain.(spv.ActivationHeightsProvider); ok {
 		heights = p.ActivationHeights()
 	}

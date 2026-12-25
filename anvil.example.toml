@@ -176,6 +176,8 @@ enabled = false                    # default
 # reaches the handler but gets HTTP 403.
 
 [bsv]
+# network = "mainnet"               # or "testnet"; set at install (anvil deploy --set bsv.network=testnet).
+#                                   # Selects every per-network default; the data dir records it at first start.
 nodes = ["seed.bitcoinsv.io:8333"]
 # default_seeds = true              # false uses only nodes above
 # dial_timeout = "10s"           # bounds: 1s–60s

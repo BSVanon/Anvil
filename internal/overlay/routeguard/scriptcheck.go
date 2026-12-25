@@ -7,6 +7,7 @@ import (
 	"math"
 
 	"github.com/BSVanon/Anvil/internal/beefnorm"
+	"github.com/BSVanon/Anvil/internal/chainnet"
 	"github.com/BSVanon/Anvil/internal/publicerr"
 	"github.com/BSVanon/Anvil/internal/scriptcost"
 	"github.com/BSVanon/Anvil/internal/scriptguard"
@@ -77,7 +78,7 @@ func scanMalformedScripts(g beefnorm.Graph) error {
 // ErrTooComplex for the first input Check refuses, ctx's error when ctx ends
 // first, and otherwise nil, whether or not the scripts would then pass.
 func checkScripts(ctx context.Context, g beefnorm.Graph, tracker chaintracker.ChainTracker) error {
-	heights := scriptflag.MainNetActivationHeights
+	heights := chainnet.Active().ScriptHeights
 	if p, ok := tracker.(spv.ActivationHeightsProvider); ok {
 		heights = p.ActivationHeights()
 	}

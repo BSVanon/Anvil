@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/chainnet"
 	"github.com/libsv/go-p2p/chaincfg/chainhash"
 	"github.com/libsv/go-p2p/wire"
 )
@@ -31,7 +32,7 @@ func NewTxFetcher(addresses []string, logger *slog.Logger) *TxFetcher {
 	}
 	return &TxFetcher{
 		addresses: addresses,
-		network:   wire.MainNet,
+		network:   chainnet.Active().WireNet,
 		logger:    logger,
 		timeout:   30 * time.Second,
 	}

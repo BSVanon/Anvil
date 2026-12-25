@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/BSVanon/Anvil/internal/chainnet"
 	"github.com/BSVanon/Anvil/internal/config/settings"
 	"github.com/BurntSushi/toml"
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
@@ -21,7 +22,10 @@ func Parse(data []byte) (*Config, error) {
 }
 
 func parse(data []byte, configPath string, finalizeARC bool) (*Config, error) {
-	cfg := defaultConfig()
+	cfg, err := networkDefaultConfig(data)
+	if err != nil {
+		return nil, err
+	}
 	md, err := toml.Decode(string(data), cfg)
 	if err != nil {
 		return nil, fmt.Errorf("parse config: %w", err)
@@ -112,7 +116,7 @@ func parse(data []byte, configPath string, finalizeARC bool) (*Config, error) {
 	if err := finalizeProviders(&cfg.Providers); err != nil {
 		return nil, err
 	}
-	if err := finalizeUpgrade(&cfg.Upgrade); err != nil {
+	if err := finalizeNetwork(cfg); err != nil {
 		return nil, err
 	}
 	if err := finalizeNet(cfg, md); err != nil {
@@ -134,7 +138,7 @@ func parse(data []byte, configPath string, finalizeARC bool) (*Config, error) {
 	// repairs those configs at runtime — the fix takes effect on `anvil upgrade`
 	// with no config edit required.
 	if cfg.BSV.DefaultSeeds {
-		cfg.BSV.Nodes = ensureFallbackSeeds(cfg.BSV.Nodes)
+		cfg.BSV.Nodes = ensureFallbackSeedsFrom(cfg.BSV.Nodes, networkSeeds(cfg))
 	}
 	warnInvalidAllowedPeerPoints(cfg)
 	// Bake the canonical header-fallback peer into every config (unless the
@@ -144,7 +148,7 @@ func parse(data []byte, configPath string, finalizeARC bool) (*Config, error) {
 	// stored tip is stale. A closed-network node ([overlay] named_peers set) never
 	// gets the baked-in default appended here either — only its own explicitly
 	// configured header_fallback_peers apply.
-	cfg.BSV.HeaderFallbackPeers = ensureHeaderFallbackPeers(cfg.BSV.HeaderFallbackPeers, cfg.Node.PublicURL, cfg.BSV.HeaderFallbackDisabled, len(cfg.Overlay.NamedPeers) > 0)
+	cfg.BSV.HeaderFallbackPeers = ensureHeaderFallbackPeersFrom(cfg.BSV.HeaderFallbackPeers, cfg.Node.PublicURL, cfg.BSV.HeaderFallbackDisabled, len(cfg.Overlay.NamedPeers) > 0, networkHeaderFallbackPeers(cfg))
 	return cfg, nil
 }
 
@@ -251,6 +255,11 @@ func loadBytesWithOverlayReader(data []byte, path string, readOverlay func(strin
 	if err == nil && !overlayValid && overlayErr == nil {
 		keepOverlayNet(cfg, overlay)
 	}
+	if err == nil {
+		// A process loads its own config file through here, so its network
+		// becomes the process's (chainnet.Active) before anything uses it.
+		chainnet.SetActive(cfg.BSV.ChainNetwork())
+	}
 	return cfg, overlayValid, err
 }
 
@@ -320,7 +329,7 @@ func defaultConfig() *Config {
 		// legacy anvil.toml files don't break, but every field below is a runtime
 		// no-op. Default is disabled to avoid suggesting the old path is still active.
 		JungleBus: JungleBusConfig{Enabled: false, URL: "junglebus.gorillapool.io"},
-		Overlay:   OverlayConfig{Enabled: true, Topics: []string{"anvil:mainnet"}, BuiltinTopics: []string{"tm_uhrp", "tm_users", "tm_identity", "tm_kvstore", "tm_messagebox"}, TopicMaxBytes: 256 << 20, TopicQuotaWarnPercent: 80, UHRPLegacyAdmit: true, EnableGASPSync: true, GASPPeers: GASPPeersMesh, GASPSyncIntervalSecs: 1800, GASPSyncRunTimeoutSecs: 600, GASPSyncBackoffMaxSecs: 86400, GASPMaxGraphNodes: 256, GASPMaxGraphBytes: 32 << 20, GASPMaxRunBytes: 1 << 30, GASPPeerRequestsPerSec: 5, AdvertiseIntervalSecs: 1800},
+		Overlay:   OverlayConfig{Enabled: true, Topics: []string{chainnet.For(chainnet.Mainnet).DefaultTopic}, BuiltinTopics: []string{"tm_uhrp", "tm_users", "tm_identity", "tm_kvstore", "tm_messagebox"}, TopicMaxBytes: 256 << 20, TopicQuotaWarnPercent: 80, UHRPLegacyAdmit: true, EnableGASPSync: true, GASPPeers: GASPPeersMesh, GASPSyncIntervalSecs: 1800, GASPSyncRunTimeoutSecs: 600, GASPSyncBackoffMaxSecs: 86400, GASPMaxGraphNodes: 256, GASPMaxGraphBytes: 32 << 20, GASPMaxRunBytes: 1 << 30, GASPPeerRequestsPerSec: 5, AdvertiseIntervalSecs: 1800},
 		Mempool:   MempoolConfig{MaxTxSize: 1 << 20, TTLSeconds: 3600},
 		Envelopes: EnvelopeConfig{MaxEphemeralTTL: 3600, MaxDurableSize: 65536, MaxDurableStoreMB: 10240, WarnAtPercent: 80, MaxFutureSkewSecs: 600, MaxTopicBytes: 256},
 		Messaging: defaultMessagingConfig(),
@@ -356,41 +365,5 @@ func defaultConfig() *Config {
 			BananaBlocks: ContentSourceConfig{RatePerSec: 4, Burst: 1, RequestTimeout: "20s", CooldownMin: "1m", CooldownMax: "1h"},
 			Bitails:      ContentSourceConfig{RatePerSec: 10, Burst: 1, RequestTimeout: "20s", CooldownMin: "1m", CooldownMax: "1h"},
 		},
-	}
-}
-
-func applyScalarDefaults(cfg *Config) {
-	if cfg.API.TrustProxyHops < 1 {
-		cfg.API.TrustProxyHops = 1
-	}
-	if cfg.API.MessageboxRateLimit <= 0 {
-		cfg.API.MessageboxRateLimit = 20
-	}
-	if cfg.API.MessageboxRateBurst <= 0 {
-		cfg.API.MessageboxRateBurst = 40
-	}
-	if cfg.BSV.HeaderStaleAfterSecs == 0 {
-		cfg.BSV.HeaderStaleAfterSecs = defaultHeaderStaleAfterSecs
-	}
-	if cfg.Messaging.TTLSeconds <= 0 {
-		cfg.Messaging.TTLSeconds = 604800
-	}
-	if cfg.Messaging.MaxPairMessages <= 0 {
-		cfg.Messaging.MaxPairMessages = 1000
-	}
-	if cfg.Messaging.MaxPairBytes <= 0 {
-		cfg.Messaging.MaxPairBytes = 64 << 20
-	}
-	if cfg.Messaging.MaxStoreMessages <= 0 {
-		cfg.Messaging.MaxStoreMessages = 1000000
-	}
-	if cfg.Messaging.MaxStoreBytes <= 0 {
-		cfg.Messaging.MaxStoreBytes = 2 << 30
-	}
-	if cfg.Messaging.MaxInboxMessages < 0 {
-		cfg.Messaging.MaxInboxMessages = 0
-	}
-	if cfg.Messaging.MaxInboxBytes < 0 {
-		cfg.Messaging.MaxInboxBytes = 0
 	}
 }

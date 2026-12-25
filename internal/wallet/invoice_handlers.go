@@ -10,6 +10,7 @@ import (
 	"strconv"
 
 	"github.com/BSVanon/Anvil/internal/addrcheck"
+	"github.com/BSVanon/Anvil/internal/chainnet"
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 	"github.com/bsv-blockchain/go-sdk/script"
 	"github.com/bsv-blockchain/go-sdk/transaction/template/p2pkh"
@@ -88,7 +89,7 @@ func (nw *NodeWallet) handleInvoice(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Generate P2PKH address from the derived public key
-	addr, err := script.NewAddressFromPublicKey(keyResult.PublicKey, true)
+	addr, err := script.NewAddressFromPublicKey(keyResult.PublicKey, chainnet.Active().MainnetAddresses())
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": fmt.Sprintf("generate address: %v", err)})
 		return
@@ -171,7 +172,7 @@ func (nw *NodeWallet) handleGetInvoice(w http.ResponseWriter, r *http.Request) {
 }
 
 func invoiceLock(address string) (*script.Script, error) {
-	addr, err := addrcheck.ParseMainnetP2PKHAddress(address)
+	addr, err := addrcheck.ParseActiveP2PKHAddress(address)
 	if err != nil {
 		return nil, err
 	}

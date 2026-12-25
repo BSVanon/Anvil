@@ -11,19 +11,31 @@ import (
 	"strings"
 
 	"github.com/BSVanon/Anvil/internal/addrcheck"
+	"github.com/BSVanon/Anvil/internal/chainnet"
+	"github.com/BSVanon/Anvil/internal/config"
 )
 
 // walletSendDescription is the fixed description a CLI send carries. The
 // wallet requires 5 to 2000 bytes for it.
 const walletSendDescription = "anvil wallet send"
 
-// checkWalletAddress accepts a mainnet P2PKH address only. The route itself
-// still accepts a testnet address; that is fenced, so the CLI refuses it.
+// checkWalletAddress accepts a P2PKH address of the network this process
+// runs on only (mainnet unless the config names testnet; see
+// activateCLINetwork).
 func checkWalletAddress(address string) error {
-	if _, err := addrcheck.ParseMainnetP2PKHAddress(address); err != nil {
-		return fmt.Errorf("%q is mistyped or not a mainnet address", address)
+	if _, err := addrcheck.ParseActiveP2PKHAddress(address); err != nil {
+		return fmt.Errorf("%q is mistyped or not a %s address", address, chainnet.Active().Network)
 	}
 	return nil
+}
+
+// activateCLINetwork makes the network the config at path names this CLI
+// process's network, before an address is checked. An unreadable config
+// leaves mainnet; the command's own config load reports it.
+func activateCLINetwork(path string) {
+	if data, err := os.ReadFile(path); err == nil {
+		chainnet.SetActive(config.PeekNetwork(data))
+	}
 }
 
 func walletScan(args []string) error {
@@ -37,6 +49,7 @@ func walletScan(args []string) error {
 		return err
 	}
 	if *address != "" {
+		activateCLINetwork(*f.configPath)
 		if err := checkWalletAddress(*address); err != nil {
 			return err
 		}
@@ -106,6 +119,7 @@ func walletSend(args []string) error {
 	if err != nil || sats == 0 {
 		return fmt.Errorf("sats must be a positive whole number")
 	}
+	activateCLINetwork(*f.configPath)
 	if err := checkWalletAddress(address); err != nil {
 		return err
 	}

@@ -19,7 +19,6 @@ import (
 	"github.com/BSVanon/Anvil/internal/txrelay"
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 	sdk "github.com/bsv-blockchain/go-sdk/wallet"
-	"github.com/bsv-blockchain/go-wallet-toolbox/pkg/defs"
 	"github.com/bsv-blockchain/go-wallet-toolbox/pkg/storage"
 	"github.com/bsv-blockchain/go-wallet-toolbox/pkg/wallet"
 	"github.com/bsv-blockchain/go-wallet-toolbox/pkg/wdk"
@@ -114,7 +113,7 @@ func New(
 	// The toolbox storage provider over SQLite (options in abandoned.go).
 	storageOptions := append(walletStorageOptions(walletDB, services),
 		storage.WithLogger(newReconcileLogger(slog.Default(), reconcile.lines)))
-	storageProvider, err := storage.NewGORMProvider(defs.NetworkMainnet, services, storageOptions...)
+	storageProvider, err := storage.NewGORMProvider(walletNetwork(), services, storageOptions...)
 	if err != nil {
 		return nil, fmt.Errorf("create wallet storage: %w", err)
 	}
@@ -158,7 +157,7 @@ func New(
 		WalletStorage: storage.NewWalletStorageManager(storageIdentityKey, logger, storageProvider),
 	}
 	w, err := wallet.New(
-		defs.NetworkMainnet,
+		walletNetwork(),
 		wallet.WIF(wif),
 		storageProvider,
 		wallet.WithServices(services),

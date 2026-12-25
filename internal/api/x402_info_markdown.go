@@ -1,5 +1,7 @@
 package api
 
+import "github.com/BSVanon/Anvil/internal/chainnet"
+
 func x402InfoMarkdown() string {
 	md := `# Anvil Node x402 Protocol
 
@@ -41,7 +43,7 @@ BRC-31 mutual authentication via secp256k1 identity keys.
 BRC-42 key derivation for payment address generation.
 
 ### Settlement
-All payments settle on BSV mainnet. Non-custodial — funds go directly to payees.
+All payments settle on BSV ` + string(chainnet.Active().Network) + `. Non-custodial — funds go directly to payees.
 No stablecoins. No facilitator servers. Payment channels settle on chain through the node's own close.
 `
 	return md

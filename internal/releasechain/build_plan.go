@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/BSVanon/Anvil/internal/addrcheck"
+	"github.com/BSVanon/Anvil/internal/chainnet"
 	"github.com/bsv-blockchain/go-sdk/chainhash"
 	"github.com/bsv-blockchain/go-sdk/script"
 	"github.com/bsv-blockchain/go-sdk/transaction"
@@ -88,7 +89,9 @@ func mainnetP2PKHLock(value string) (*script.Script, error) {
 	if err != nil {
 		return nil, err
 	}
-	canonical, err := script.NewAddressFromPublicKeyHash(address.PublicKeyHash, true)
+	// Deliberately mainnet: signed releases are published on mainnet, whatever
+	// network the node runs.
+	canonical, err := script.NewAddressFromPublicKeyHash(address.PublicKeyHash, chainnet.For(chainnet.Mainnet).MainnetAddresses())
 	if err != nil || canonical.AddressString != value {
 		return nil, errors.New("address is not canonical mainnet P2PKH")
 	}

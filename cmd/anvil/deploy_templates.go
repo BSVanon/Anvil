@@ -6,6 +6,7 @@ import (
 	"strings"
 	"text/template"
 
+	"github.com/BSVanon/Anvil/internal/chainnet"
 	"github.com/BSVanon/Anvil/internal/config"
 	"github.com/BSVanon/Anvil/internal/config/settings"
 )
@@ -71,6 +72,14 @@ func renderUnit(node, configDir, dataDir, installDir string) string {
 }
 
 func renderConfig(node, dataDir, seedPeer, nodeName, publicURL, configDir string) string {
+	return renderConfigFor(chainnet.Mainnet, node, dataDir, seedPeer, nodeName, publicURL, configDir)
+}
+
+// renderConfigFor is renderConfig with network n's seeds, ARC URL, default
+// topic and explorer origin (internal/chainnet and the release defaults).
+// On mainnet it renders the bytes renderConfig always has.
+func renderConfigFor(n chainnet.Network, node, dataDir, seedPeer, nodeName, publicURL, configDir string) string {
+	chain, release := chainnet.For(n), config.ReleaseDefaultsFor(n)
 	meshPort := "8333"
 	apiPort := "9333"
 	seeds := "seeds = []"
@@ -111,7 +120,7 @@ api_listen = "0.0.0.0:%s"
 %s
 
 [bsv]
-nodes = ["seed.bitcoinsv.io:8333", "seed.satoshisvision.network:8333"]
+nodes = %s
 # header_stale_after_secs = 1800
 # Default 1800s; a node behind by more than this consults the trusted fallback even if a P2P peer is still connected.
 # Mesh header self-heal (ON by default): when all BSV P2P peers fail a sync round
@@ -125,7 +134,7 @@ nodes = ["seed.bitcoinsv.io:8333", "seed.satoshisvision.network:8333"]
 
 [arc]
 enabled = true
-url = "https://arc.gorillapool.io"
+url = "%s"
 
 [junglebus]
 enabled = true
@@ -133,7 +142,7 @@ url = "junglebus.gorillapool.io"
 
 [overlay]
 enabled = true
-topics = ["anvil:mainnet"]
+topics = %s
 
 [envelopes]
 max_ephemeral_ttl = 3600
@@ -150,7 +159,9 @@ allow_passthrough = true
 allow_split = true
 allow_token_gating = true
 max_app_price_sats = 10000
-`, strings.ToUpper(node), tomlEscapeString(name), dataDir, meshPort, apiPort, publicURLLine, seeds, config.DefaultExplorerOrigin, paymentSats)
+`, strings.ToUpper(node), tomlEscapeString(name), dataDir, meshPort, apiPort, publicURLLine, seeds,
+		tomlStringArray(chain.P2PSeeds), tomlEscapeString(chain.ARCURL), tomlStringArray([]string{chain.DefaultTopic}),
+		release.ExplorerOrigin, paymentSats)
 }
 
 func deployAssignments(environment string, flags []string) []string {

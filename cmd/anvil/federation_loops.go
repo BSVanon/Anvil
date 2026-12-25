@@ -19,7 +19,6 @@ import (
 	"github.com/bsv-blockchain/go-overlay-discovery-services/pkg/utils"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
 	goSdkOverlay "github.com/bsv-blockchain/go-sdk/overlay"
-	"github.com/bsv-blockchain/go-sdk/overlay/lookup"
 	sdkwallet "github.com/bsv-blockchain/go-sdk/wallet"
 )
 
@@ -30,12 +29,10 @@ func warnUnadvertisableHostingURL(logger *slog.Logger, hostingURL string) {
 }
 
 // overlayNetworkFromBSV returns the canonical overlay network identifier
-// used by go-sdk's LookupResolver. Anvil runs on mainnet by default.
-// (No testnet config field exists today; we'll add an override when
-// testnet operators surface, but the BRC-100 ecosystem is mainnet-only
-// in production so this hardcoded default is the right starting point.)
-func overlayNetworkFromBSV(_ *config.Config) goSdkOverlay.Network {
-	return goSdkOverlay.NetworkMainnet
+// used by go-sdk's LookupResolver: the preset of the network [bsv] network
+// names (internal/chainnet), mainnet by default.
+func overlayNetworkFromBSV(cfg *config.Config) goSdkOverlay.Network {
+	return cfg.Chain().OverlayNetwork
 }
 
 // buildSyncConfiguration constructs the per-topic GASP policy map
@@ -77,20 +74,22 @@ func buildSyncConfiguration(eng *engine.Engine, namedPeers []string) map[string]
 // every outbound overlay call this wiring enables targets only these
 // peers. Otherwise, behaviour is exactly what it was before this setting
 // existed: configured ship_trackers/slap_trackers, falling back to
-// go-sdk's DEFAULT_SLAP_TRACKERS (overlay-us-1.bsvb.tech,
-// overlay-eu-1.bsvb.tech, overlay-ap-1.bsvb.tech, users.bapp.dev) when
-// either is left blank.
+// go-sdk's default tracker set for the node's network when either is left
+// blank: DEFAULT_SLAP_TRACKERS on mainnet (overlay-us-1.bsvb.tech,
+// overlay-eu-1.bsvb.tech, overlay-ap-1.bsvb.tech, users.bapp.dev),
+// DEFAULT_TESTNET_SLAP_TRACKERS on testnet (internal/chainnet), so SHIP and
+// SLAP never reach the other network's trackers by default.
 func resolveFederationTrackers(cfg *config.Config, namedPeers []string) (shipTrackers, slapTrackers []string) {
 	if len(namedPeers) > 0 {
 		return namedPeers, namedPeers
 	}
 	slapTrackers = cfg.Overlay.SLAPTrackers
 	if len(slapTrackers) == 0 {
-		slapTrackers = append(slapTrackers, lookup.DEFAULT_SLAP_TRACKERS...)
+		slapTrackers = append(slapTrackers, cfg.Chain().SLAPTrackers...)
 	}
 	shipTrackers = cfg.Overlay.SHIPTrackers
 	if len(shipTrackers) == 0 {
-		shipTrackers = append(shipTrackers, lookup.DEFAULT_SLAP_TRACKERS...)
+		shipTrackers = append(shipTrackers, cfg.Chain().SLAPTrackers...)
 	}
 	return shipTrackers, slapTrackers
 }

@@ -8,7 +8,11 @@
 // and federation routes.
 package canonical
 
-import "net/http"
+import (
+	"net/http"
+
+	"github.com/BSVanon/Anvil/internal/chainnet"
+)
 
 // Config is the wiring surface for the canonical overlay routes. Every
 // callback returns live data from the host Anvil node; the canonical package
@@ -19,7 +23,8 @@ type Config struct {
 	NodeName string
 
 	// Network is the short network name expected by the conformance vectors
-	// ("main", "test", "local"). Empty means main.
+	// ("main", "test", "local"). Empty means the network this process runs
+	// on (chainnet.Active).
 	Network string
 
 	// AdminIdentityKey is the 66-char hex pubkey of the configured admin
@@ -146,10 +151,10 @@ func (c Config) resolveReady() bool {
 	return c.Ready()
 }
 
-// resolveNetwork applies the "empty means main" default.
+// resolveNetwork applies the "empty means this process's network" default.
 func (c Config) resolveNetwork() string {
 	if c.Network == "" {
-		return "main"
+		return chainnet.Active().ChaintracksNetwork
 	}
 	return c.Network
 }

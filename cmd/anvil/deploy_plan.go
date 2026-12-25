@@ -26,11 +26,12 @@ type deployPlan struct {
 
 func resolveDeployPlan(mode, node, configDir, dataDir, installDir, seedPeer, nodeName, publicURL, apiHost string, args gatewayDeployArgs, assignments []string) (deployPlan, error) {
 	gateway := mode == "gateway"
+	network := deployNetwork(assignments)
 	var rendered string
 	if gateway {
-		rendered = renderGatewayConfig(node, dataDir, configDir, apiHost, nodeName, args)
+		rendered = renderGatewayConfigFor(network, node, dataDir, configDir, apiHost, nodeName, args)
 	} else {
-		rendered = renderConfig(node, dataDir, seedPeer, nodeName, publicURL, configDir)
+		rendered = renderConfigFor(network, node, dataDir, seedPeer, nodeName, publicURL, configDir)
 	}
 	rendered, err := applyDeployAssignments(rendered, assignments)
 	if err != nil {

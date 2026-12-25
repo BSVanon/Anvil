@@ -4,15 +4,17 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/BSVanon/Anvil/internal/chainnet"
 	"github.com/BSVanon/Anvil/internal/txrelay"
 )
 
-const (
-	defaultARCURL            = "https://arc.gorillapool.io"
-	defaultBSVBroadcasterURL = "https://broadcast.bsvblockchain.tech"
-	defaultWhatsOnChainURL   = "https://api.whatsonchain.com/v1/bsv/main"
-	defaultBitailsURL        = "https://api.bitails.io"
-	defaultBananaBlocksURL   = "https://bananablocks.com/api/v1"
+// Mainnet's default broadcaster and provider bases (internal/chainnet).
+var (
+	defaultARCURL            = chainnet.For(chainnet.Mainnet).ARCURL
+	defaultBSVBroadcasterURL = chainnet.For(chainnet.Mainnet).BSVBroadcasterURL
+	defaultWhatsOnChainURL   = chainnet.For(chainnet.Mainnet).WhatsOnChainURL
+	defaultBitailsURL        = chainnet.For(chainnet.Mainnet).BitailsURL
+	defaultBananaBlocksURL   = chainnet.For(chainnet.Mainnet).BananaBlocksURL
 )
 
 // BroadcasterConfig is the TOML shape and the txrelay constructor input.
@@ -28,6 +30,8 @@ type ARCConfig struct {
 	SecondaryURL     string              `toml:"taal_url"`
 	SecondaryAPIKey  string              `toml:"taal_api_key"`
 	Broadcasters     []BroadcasterConfig `toml:"broadcasters"`
+
+	network chainnet.Network // set from [bsv] network before decoding; "" is mainnet
 }
 
 var validBroadcasterKinds = map[string]bool{
@@ -39,12 +43,13 @@ var validBroadcasterKinds = map[string]bool{
 }
 
 func finalizeARCBroadcasters(arc *ARCConfig, providers *ProvidersConfig) error {
+	net := chainnet.For(arc.network)
 	explicit := arc.Broadcasters != nil
 	if explicit {
 		if arc.SecondaryEnabled {
 			return fmt.Errorf("[arc] broadcasters conflicts with taal_enabled; remove taal_enabled or broadcasters")
 		}
-		if arc.URL != defaultARCURL {
+		if arc.URL != net.ARCURL {
 			return fmt.Errorf("[arc] broadcasters conflicts with url; remove url or broadcasters")
 		}
 		if len(arc.Broadcasters) < 1 || len(arc.Broadcasters) > 8 {
@@ -59,12 +64,15 @@ func finalizeARCBroadcasters(arc *ARCConfig, providers *ProvidersConfig) error {
 				Kind: txrelay.BroadcasterARC, URL: arc.SecondaryURL, APIKey: arc.SecondaryAPIKey,
 			})
 		}
-		arc.Broadcasters = append(arc.Broadcasters,
-			BroadcasterConfig{Kind: txrelay.BroadcasterBSVBroadcaster, URL: defaultBSVBroadcasterURL},
-			BroadcasterConfig{Kind: txrelay.BroadcasterWhatsOnChain, URL: providerBase(providers.WhatsOnChainURL, defaultWhatsOnChainURL)},
-			BroadcasterConfig{Kind: txrelay.BroadcasterBitails, URL: providerBase(providers.BitailsURL, defaultBitailsURL)},
-			BroadcasterConfig{Kind: txrelay.BroadcasterBananaBlocks, URL: providerBase(providers.BananaBlocksURL, defaultBananaBlocksURL)},
-		)
+		// A network with no confirmed endpoint for a provider (testnet) has
+		// an empty default for it: that default walk entry is left out. The
+		// primary ARC entry above is kept as configured.
+		arc.Broadcasters = append(arc.Broadcasters, withoutEmptyDefaults([]BroadcasterConfig{
+			{Kind: txrelay.BroadcasterBSVBroadcaster, URL: net.BSVBroadcasterURL},
+			{Kind: txrelay.BroadcasterWhatsOnChain, URL: providerBase(providers.WhatsOnChainURL, net.WhatsOnChainURL)},
+			{Kind: txrelay.BroadcasterBitails, URL: providerBase(providers.BitailsURL, net.BitailsURL)},
+			{Kind: txrelay.BroadcasterBananaBlocks, URL: providerBase(providers.BananaBlocksURL, net.BananaBlocksURL)},
+		})...)
 	}
 
 	if explicit {
@@ -72,11 +80,11 @@ func finalizeARCBroadcasters(arc *ARCConfig, providers *ProvidersConfig) error {
 			endpoint := &arc.Broadcasters[i]
 			switch endpoint.Kind {
 			case txrelay.BroadcasterWhatsOnChain:
-				endpoint.URL = providerBase(endpoint.URL, providerBase(providers.WhatsOnChainURL, defaultWhatsOnChainURL))
+				endpoint.URL = providerBase(endpoint.URL, providerBase(providers.WhatsOnChainURL, net.WhatsOnChainURL))
 			case txrelay.BroadcasterBitails:
-				endpoint.URL = providerBase(endpoint.URL, providerBase(providers.BitailsURL, defaultBitailsURL))
+				endpoint.URL = providerBase(endpoint.URL, providerBase(providers.BitailsURL, net.BitailsURL))
 			case txrelay.BroadcasterBananaBlocks:
-				endpoint.URL = providerBase(endpoint.URL, providerBase(providers.BananaBlocksURL, defaultBananaBlocksURL))
+				endpoint.URL = providerBase(endpoint.URL, providerBase(providers.BananaBlocksURL, net.BananaBlocksURL))
 			}
 		}
 	}
@@ -87,7 +95,9 @@ func finalizeARCBroadcasters(arc *ARCConfig, providers *ProvidersConfig) error {
 		if !validBroadcasterKinds[endpoint.Kind] {
 			return fmt.Errorf("[arc] broadcasters entry %d has unknown kind %q", i+1, endpoint.Kind)
 		}
-		if (endpoint.Kind == txrelay.BroadcasterARC || endpoint.Kind == txrelay.BroadcasterBSVBroadcaster) && endpoint.URL == "" {
+		// Every kind needs a URL; a provider kind gets its network's default
+		// above, which is empty only for a provider off on testnet.
+		if endpoint.URL == "" {
 			return fmt.Errorf("[arc] broadcasters entry %d kind %q requires url", i+1, endpoint.Kind)
 		}
 		if err := validateProviderBaseURL(endpoint.URL); err != nil {
@@ -111,4 +121,17 @@ func providerBase(configured, fallback string) string {
 		return configured
 	}
 	return fallback
+}
+
+// withoutEmptyDefaults drops the default walk entries whose URL is empty,
+// which happens only for a provider with no endpoint on the node's network.
+// On mainnet every default is set, so the walk is unchanged.
+func withoutEmptyDefaults(list []BroadcasterConfig) []BroadcasterConfig {
+	kept := list[:0]
+	for _, endpoint := range list {
+		if endpoint.URL != "" {
+			kept = append(kept, endpoint)
+		}
+	}
+	return kept
 }

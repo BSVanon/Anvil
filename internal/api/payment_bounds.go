@@ -41,7 +41,10 @@ const maxP2PKHSignatureBytes = 73
 
 // nonceScriptFlags are the flags spv.Verify (go-sdk v1.7.7, spv/verify.go)
 // verifies an unmined transaction with, BlockValidationFlags for an unmined
-// spend of an unmined output on mainnet, without its two Chronicle bits. They
+// spend of an unmined output, without its two Chronicle bits. At an unmined
+// height every activation has passed on either network, so the zero
+// ActivationHeights (every change active) give the same flags as mainnet's
+// and testnet's tables (TestNonceScriptFlagsAreNetworkFree). They
 // include VerifySigPushOnly, VerifyLowS, VerifyNullFail, VerifyDERSignatures
 // and VerifyStrictEncoding. Without Chronicle and UTXOAfterChronicle a direct
 // payment's input keeps the epoch it was verified under before
@@ -49,7 +52,7 @@ const maxP2PKHSignatureBytes = 73
 // rules), and those rules hold for every transaction version: under
 // Chronicle the interpreter waives them, VerifySigPushOnly included, for a
 // transaction version above 1.
-var nonceScriptFlags = scriptflag.MainNetActivationHeights.BlockValidationFlags(math.MaxUint32, math.MaxUint32) &^
+var nonceScriptFlags = scriptflag.ActivationHeights{}.BlockValidationFlags(math.MaxUint32, math.MaxUint32) &^
 	(scriptflag.Chronicle | scriptflag.UTXOAfterChronicle)
 
 // nonceScriptTimeout stops the interpreter on one input. A spend that passes

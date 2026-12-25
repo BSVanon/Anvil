@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/chainnet"
 	"github.com/BSVanon/Anvil/internal/txrelay"
 	anvilwallet "github.com/BSVanon/Anvil/internal/wallet"
 	bsvscript "github.com/bsv-blockchain/go-sdk/script"
@@ -63,7 +64,7 @@ func (pg *PaymentGate) issueDirectPayees(r *http.Request, payees []Payee) ([]Pay
 		if err != nil || derived == nil || derived.PublicKey == nil {
 			return nil, errors.New("wallet could not derive a direct payment key")
 		}
-		address, err := bsvscript.NewAddressFromPublicKey(derived.PublicKey, true)
+		address, err := bsvscript.NewAddressFromPublicKey(derived.PublicKey, chainnet.Active().MainnetAddresses())
 		if err != nil {
 			return nil, err
 		}

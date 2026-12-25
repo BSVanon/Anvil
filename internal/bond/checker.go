@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/chainnet"
 	"github.com/BSVanon/Anvil/internal/netguard"
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 	"github.com/bsv-blockchain/go-sdk/script"
@@ -24,8 +25,6 @@ type cacheEntry struct {
 	err       error
 	expiresAt time.Time
 }
-
-const defaultWoCURL = "https://api.whatsonchain.com/v1/bsv/main"
 
 // Checker verifies bond UTXOs for peer identity keys.
 type Checker struct {
@@ -46,7 +45,7 @@ func NewChecker(minSats int, apiURL string) *Checker {
 // NewCheckerWithPolicy builds a checker with bounded, restart-time policy.
 func NewCheckerWithPolicy(minSats int, apiURL string, cacheTTL, requestTimeout time.Duration) *Checker {
 	if apiURL == "" {
-		apiURL = defaultWoCURL
+		apiURL = chainnet.Active().WhatsOnChainURL
 	}
 	if cacheTTL <= 0 {
 		cacheTTL = bondCacheTTL
@@ -193,7 +192,7 @@ func (c *Checker) fetchConfirmed(identityPub *ec.PublicKey) (int, error) {
 
 // pubKeyToAddress derives a P2PKH address from a compressed public key.
 func pubKeyToAddress(pub *ec.PublicKey) (string, error) {
-	addr, err := script.NewAddressFromPublicKey(pub, true)
+	addr, err := script.NewAddressFromPublicKey(pub, chainnet.Active().MainnetAddresses())
 	if err != nil {
 		return "", err
 	}

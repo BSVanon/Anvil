@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/chainnet"
 	"github.com/bsv-blockchain/go-sdk/auth"
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 	"github.com/bsv-blockchain/go-sdk/wallet"
@@ -91,6 +92,13 @@ type Manager struct {
 	allowlist *peerAllowlist
 	classes   *classPolicy
 	unlisted  bool
+	network   chainnet.Network // the BSV network this node runs on (network_gate.go)
+	// networkProofWait, skipConnectHold and afterProofCheck are test seams
+	// (network_gate.go): the network-proof deadline when not zero, no
+	// connect-time hold, and a call between the deadline's check and its close.
+	networkProofWait time.Duration
+	skipConnectHold  bool
+	afterProofCheck  func()
 
 	knownUnlistedMu    sync.Mutex
 	knownUnlisted      map[string]time.Time
@@ -250,6 +258,8 @@ type MeshPeer struct {
 	expectedIdentity string       // identity advertised for an exchange dial
 	unlisted         bool         // remote interest announcement requested privacy
 	lastFrameAt      atomic.Int64 // Unix nanoseconds; updated by the receive loop
+	heldConnectSends func()       // testnet: the connect-time sends held until the peer's interest frame passes; guarded by Manager.mu
+	proofTimer       *time.Timer  // testnet: closes the peer if its interest frame never passes the gate; guarded by Manager.mu
 
 	// bondChecked and admitted are guarded by Manager.mu. admitted is the
 	// application gate: identity binding, duplicate selection, allowlist, and
@@ -295,6 +305,7 @@ func NewManager(cfg ManagerConfig) *Manager {
 		bondChecker:        cfg.BondChecker,
 		classes:            newClassPolicy(cfg.Classes),
 		unlisted:           cfg.Unlisted,
+		network:            normalizeNetwork(cfg.Network),
 		peerRates:          make(map[string]*peerRate),
 		homeRates:          make(map[string]*homeControlRate),
 		shipRates:          make(map[string]*shipSyncRate),

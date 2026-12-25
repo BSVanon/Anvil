@@ -5,6 +5,7 @@ import (
 	"log"
 
 	"github.com/BSVanon/Anvil/internal/api"
+	"github.com/BSVanon/Anvil/internal/chainnet"
 	"github.com/BSVanon/Anvil/internal/config"
 	anvilwallet "github.com/BSVanon/Anvil/internal/wallet"
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
@@ -40,7 +41,7 @@ func wireX402Payment(apiCfg config.APIConfig, identityWIF string, nodeWallet pay
 		if err != nil {
 			return 0, "", fmt.Errorf("x402: invalid identity WIF: %w", err)
 		}
-		addr, err := script.NewAddressFromPublicKey(payeeKey.PubKey(), true)
+		addr, err := script.NewAddressFromPublicKey(payeeKey.PubKey(), chainnet.Active().MainnetAddresses())
 		if err != nil {
 			return 0, "", fmt.Errorf("x402: derive address: %w", err)
 		}

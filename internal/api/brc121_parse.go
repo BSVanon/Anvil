@@ -13,6 +13,7 @@ import (
 
 	"github.com/BSVanon/Anvil/internal/beefnorm"
 	"github.com/BSVanon/Anvil/internal/beefscan"
+	"github.com/BSVanon/Anvil/internal/chainnet"
 	"github.com/bsv-blockchain/go-sdk/chainhash"
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 	bsvscript "github.com/bsv-blockchain/go-sdk/script"
@@ -231,7 +232,7 @@ func (b *brc121Gate) checkDerivation(ctx context.Context, p *brc121Payment) erro
 	if err != nil || res == nil || res.PublicKey == nil {
 		return errBRC121Wallet("the node wallet could not derive the payment key", err)
 	}
-	addr, err := bsvscript.NewAddressFromPublicKey(res.PublicKey, true)
+	addr, err := bsvscript.NewAddressFromPublicKey(res.PublicKey, chainnet.Active().MainnetAddresses())
 	if err != nil {
 		return errBRC121Wallet("the node wallet derived a key it cannot pay to", err)
 	}

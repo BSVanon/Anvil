@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/BSVanon/Anvil/internal/chainnet"
 	"github.com/libsv/go-p2p/chaincfg/chainhash"
 	"github.com/libsv/go-p2p/wire"
 	"github.com/syndtr/goleveldb/leveldb"
@@ -51,10 +52,9 @@ import (
 // handlers_status.go) — that route's hard-error-past-tip contract is
 // unchanged.
 //
-// network is hardcoded to "main": Anvil has no testnet config today
-// (cmd/anvil/main.go, "the BRC-100 ecosystem is mainnet-only") and its header
-// store always seeds BSV mainnet genesis (internal/headers/store.go
-// genesisHeaderBytes).
+// network is "main" or "test", the chaintracks value of the network this
+// node runs on ([bsv] network, internal/chainnet), whose genesis its header
+// store holds at height 0.
 
 // chaintracksV2Header is the 8-field header value every JSON-bodied route
 // answers: block.Header's six consensus fields plus the height and hash the
@@ -74,9 +74,8 @@ type chaintracksV2Header struct {
 	Hash         string `json:"hash"`
 }
 
-// chaintracksV2Network is the network this node serves (see the deviation
-// note above).
-const chaintracksV2Network = "main"
+// chaintracksV2Network is the network this node serves (see the note above).
+func chaintracksV2Network() string { return chainnet.Active().ChaintracksNetwork }
 
 // decodeWireHeaderV2 deserializes a raw 80-byte header, as
 // internal/headers.Store returns from HeaderAtHeight/RangeHeaders.
@@ -121,7 +120,7 @@ func (s *Server) setCacheControlV2(w http.ResponseWriter, height uint32) {
 // handleChaintracksV2Network serves GET /chaintracks/v2/network, bare.
 // Canonical: routes/fiber/routes.go:290-304 handleGetNetwork.
 func (s *Server) handleChaintracksV2Network(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{"network": chaintracksV2Network})
+	writeJSON(w, http.StatusOK, map[string]any{"network": chaintracksV2Network()})
 }
 
 // handleChaintracksV2Height serves GET /chaintracks/v2/height, bare, with

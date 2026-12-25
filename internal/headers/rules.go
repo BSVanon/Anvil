@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"math/big"
 
+	"github.com/BSVanon/Anvil/internal/chainnet"
+	"github.com/bsv-blockchain/go-sdk/script/interpreter/scriptflag"
 	"github.com/libsv/go-p2p/chaincfg/chainhash"
 	"github.com/libsv/go-p2p/wire"
 )
@@ -66,15 +68,29 @@ const (
 	floorDivisor = 4
 )
 
-// chainRules holds the network values the header rules use. Every store gets
-// mainnetRules(); only tests swap in other values, by assigning a store's
-// rules field from a _test.go file, which no production build contains.
+// chainRules holds the network values the header rules use. A production
+// store gets rulesFor(its network), mainnetRules() unless the node runs on
+// testnet; only tests swap in other values, by assigning a store's rules
+// field from a _test.go file, which no production build contains.
 type chainRules struct {
 	powLimit   *big.Int // easiest target a header may claim; never modified
 	checkpoint checkpoint
+	// fixed holds the network's further checkpoints (chainnet's Checkpoints,
+	// ascending): blocks required at their heights, as checkpoint is, that do
+	// not move the difficulty floor.
+	fixed []checkpoint
 	// daaHeight is the parent height from which the cw-144 difficulty
 	// algorithm applies (consensus.daaHeight; GetNextWorkRequired in pow.cpp).
 	daaHeight uint32
+	// ruleFrom is the height above which the difficulty floor and the
+	// difficulty check apply, together with the checkpoint height
+	// (floorHeight).
+	ruleFrom uint32
+	// minDifficulty is consensus.fPowAllowMinDifficultyBlocks (testnet):
+	// see mindiff.go.
+	minDifficulty bool
+	genesis       []byte // the 80-byte genesis header written at height 0
+	scriptHeights scriptflag.ActivationHeights
 }
 
 type checkpoint struct {
@@ -82,13 +98,30 @@ type checkpoint struct {
 	hash   chainhash.Hash
 }
 
-// mainnetPowLimit is consensus.powLimit for mainnet, 2^224 - 1
-// ("00000000ffff...ff" in CMainParams, src/chainparams.cpp). Its compact
-// form is 0x1d00ffff, and no compact value decodes to a number between
-// 0xffff * 2^208 (what 0x1d00ffff decodes to) and the limit, so a target
-// passes this limit exactly when it is no easier than 0x1d00ffff.
-var mainnetPowLimit = new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 224), big.NewInt(1))
+// checkpoints returns every block the rules require at its height: the
+// checkpoint, then the further ones.
+func (r *chainRules) checkpoints() []checkpoint {
+	return append([]checkpoint{r.checkpoint}, r.fixed...)
+}
 
+// floorHeight is the height above which the difficulty floor and the
+// difficulty check apply: above the checkpoint, and above ruleFrom.
+func (r *chainRules) floorHeight() uint32 {
+	if r.ruleFrom > r.checkpoint.height {
+		return r.ruleFrom
+	}
+	return r.checkpoint.height
+}
+
+// rulesFor returns the header rules of one network, from its table in
+// internal/chainnet.
+//
+// Mainnet's powLimit is consensus.powLimit, 2^224 - 1 ("00000000ffff...ff"
+// in CMainParams, src/chainparams.cpp). Its compact form is 0x1d00ffff, and
+// no compact value decodes to a number between 0xffff * 2^208 (what
+// 0x1d00ffff decodes to) and the limit, so a target passes this limit
+// exactly when it is no easier than 0x1d00ffff. Testnet's is the same.
+//
 // Mainnet checkpoint: block 976000, mined 2026-11-18. When it was chosen on
 // 2026-11-26 the best chain ended at block 977268, so it was 1,268 blocks
 // deep. Its hash was read from three independent sources, which agree:
@@ -106,11 +139,11 @@ var mainnetPowLimit = new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 224), big
 //
 // To refresh it, pick a block at least 1,000 below the current tip, read its
 // hash from at least two independent sources as above, confirm they agree,
-// and update the height, the hash and this comment. Pick a block no higher
-// than the last one in the test fixture, or refresh the fixture the same way
-// (two sources, byte-for-byte equal), since the tests read the checkpoint
-// block from it. Then update the tests that depend on the checkpoint height,
-// which fail loudly until they are moved with it:
+// and update the height and the hash in internal/chainnet and this comment.
+// Pick a block no higher than the last one in the test fixture, or refresh
+// the fixture the same way (two sources, byte-for-byte equal), since the
+// tests read the checkpoint block from it. Then update the tests that depend
+// on the checkpoint height, which fail loudly until they are moved with it:
 //
 //   - TestProductionStoresUseMainnetRules (rules_unit_test.go) checks the
 //     height 976000;
@@ -121,22 +154,45 @@ var mainnetPowLimit = new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 224), big
 //   - the forged header (forgedHeader976501, rules_fixture_test.go) carries
 //     real proof of work built on block 976500, so moving those tests
 //     higher also means mining a new forged header on the new parent.
-const (
-	mainnetCheckpointHeight = 976000
-	mainnetCheckpointHash   = "00000000000000000410f3a9b647da18f6421063b9a9a0c34889037d7fddee8f"
-)
-
-// mainnetDAAHeight is consensus.daaHeight for mainnet (CMainParams).
-const mainnetDAAHeight = 504031
-
-// mainnetRules returns the rules every production store uses.
-func mainnetRules() *chainRules {
+//
+// Testnet's checkpoint is its genesis block, which the store writes itself.
+// Its further fixed blocks (chainnet.Params.Checkpoints, go-chaincfg v1.7.1's
+// testnet checkpoints, 546 to 1730000) are required at their heights by the
+// same rules (chainRules.fixed), so a chain that forks below one of them is
+// refused when it reaches that height. They do not move the difficulty
+// floor, which starts above the DAA height.
+func rulesFor(n chainnet.Network) *chainRules {
+	p := chainnet.For(n)
+	limit, ok := new(big.Int).SetString(p.PowLimit, 16)
+	if !ok {
+		panic("chainnet: bad proof-of-work limit")
+	}
+	var fixed []checkpoint
+	for _, cp := range p.Checkpoints {
+		fixed = append(fixed, checkpoint{height: cp.Height, hash: *mustHash(cp.Hash)})
+	}
 	return &chainRules{
-		powLimit:   mainnetPowLimit,
-		checkpoint: checkpoint{height: mainnetCheckpointHeight, hash: *mustHash(mainnetCheckpointHash)},
-		daaHeight:  mainnetDAAHeight,
+		powLimit:      limit,
+		checkpoint:    checkpoint{height: p.Checkpoint.Height, hash: *mustHash(p.Checkpoint.Hash)},
+		fixed:         fixed,
+		daaHeight:     p.DAAHeight,
+		ruleFrom:      p.RuleFrom,
+		minDifficulty: p.MinDifficultyBlocks,
+		genesis:       genesisHeader(p.Genesis),
+		scriptHeights: p.ScriptHeights,
 	}
 }
+
+// mainnetRules returns the rules of a mainnet store.
+func mainnetRules() *chainRules { return rulesFor(chainnet.Mainnet) }
+
+// The mainnet values the tests and ValidatePoW read, from the table.
+var (
+	mainnetPowLimit         = mainnetRules().powLimit
+	mainnetCheckpointHeight = chainnet.For(chainnet.Mainnet).Checkpoint.Height
+	mainnetCheckpointHash   = chainnet.For(chainnet.Mainnet).Checkpoint.Hash
+	mainnetDAAHeight        = chainnet.For(chainnet.Mainnet).DAAHeight
+)
 
 // decodeCompact decodes a compact target exactly as the BSV node's
 // arith_uint256::SetCompact does (src/arith_uint256.cpp), returning its

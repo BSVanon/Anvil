@@ -5,31 +5,39 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/chainnet"
 	p2pwire "github.com/libsv/go-p2p/chaincfg/chainhash"
 	"github.com/libsv/go-p2p/wire"
 	"github.com/syndtr/goleveldb/leveldb"
 )
 
-// BSV mainnet genesis block header (height 0).
-var genesisHeaderBytes = func() []byte {
-	// Hardcoded genesis block header for BSV mainnet.
-	// This is the same as BTC genesis since BSV shares the same genesis.
+// genesisHeader serializes a network's genesis block header (height 0) from
+// its table in internal/chainnet. BSV mainnet's is the same as BTC's, since
+// BSV shares that genesis; testnet's is testnet3's.
+func genesisHeader(g chainnet.Genesis) []byte {
 	h := wire.NewBlockHeader(
-		1,               // version
+		g.Version,
 		&p2pwire.Hash{}, // prev block (all zeros)
-		mustHash("4a5e1e4baab89f3a32518a88c31bc87f618f76673e2cc77ab2127b7afdeda33b"), // merkle root
-		0x1d00ffff, // bits
-		2083236893, // nonce
+		mustHash(g.MerkleRoot),
+		g.Bits,
+		g.Nonce,
 	)
-	h.Timestamp = time.Unix(1231006505, 0)
+	h.Timestamp = time.Unix(g.Time, 0)
 	var buf bytes.Buffer
 	_ = h.Serialize(&buf) // genesis header serialization can't fail
+	if got := h.BlockHash(); got.String() != g.Hash {
+		panic("chainnet: genesis header does not hash to its table hash")
+	}
 	return buf.Bytes()
-}()
+}
+
+// genesisHeaderBytes is the BSV mainnet genesis block header.
+var genesisHeaderBytes = genesisHeader(chainnet.For(chainnet.Mainnet).Genesis)
 
 func (s *Store) writeGenesis() error {
 	var hdr wire.BlockHeader
-	if err := hdr.Deserialize(bytes.NewReader(genesisHeaderBytes)); err != nil {
+	genesis := s.rules.genesis
+	if err := hdr.Deserialize(bytes.NewReader(genesis)); err != nil {
 		return fmt.Errorf("deserialize genesis: %w", err)
 	}
 
@@ -37,7 +45,7 @@ func (s *Store) writeGenesis() error {
 	heightBytes := make([]byte, 4)
 
 	batch := new(leveldb.Batch)
-	batch.Put(heightToKey(prefixHeader, 0), genesisHeaderBytes)
+	batch.Put(heightToKey(prefixHeader, 0), genesis)
 	batch.Put(append(append([]byte{}, prefixHash...), blockHash[:]...), heightBytes)
 	batch.Put(heightToKey(prefixMerkle, 0), hdr.MerkleRoot[:])
 	batch.Put(keyTip, heightBytes) // height 0

@@ -14,6 +14,7 @@ import (
 
 	"github.com/BSVanon/Anvil/internal/beefnorm"
 	"github.com/BSVanon/Anvil/internal/beefscan"
+	"github.com/BSVanon/Anvil/internal/chainnet"
 	"github.com/BSVanon/Anvil/internal/storage"
 	"github.com/bsv-blockchain/go-bsv-middleware/pkg/middleware"
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
@@ -332,7 +333,7 @@ func (pg *PaymentGate) serveBRC105(w http.ResponseWriter, r *http.Request, next 
 		writeCodedError(w, http.StatusBadRequest, "ERR_PAYMENT_FAILED", "The node wallet could not verify the BRC-105 payment key.")
 		return
 	}
-	address, err := bsvscript.NewAddressFromPublicKey(derived.PublicKey, true)
+	address, err := bsvscript.NewAddressFromPublicKey(derived.PublicKey, chainnet.Active().MainnetAddresses())
 	if err != nil {
 		writeCodedError(w, http.StatusBadRequest, "ERR_PAYMENT_FAILED", "The node wallet could not verify the BRC-105 payment key.")
 		return

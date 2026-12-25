@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/chainnet"
 	"github.com/BSVanon/Anvil/internal/netguard"
 )
 
@@ -40,7 +41,7 @@ type URLOverrides struct {
 // build its two paths from a (possibly overridden) base and a txid.
 type endpoint struct {
 	name        string
-	defaultBase string
+	defaultBase func() string // the base on this process's network; "" when it has none
 	rawPath     func(base, txid string) string
 	proofPath   func(base, txid string) string
 	// proofIsArray reports whether this provider's proof endpoint wraps its
@@ -62,7 +63,7 @@ type endpoint struct {
 var endpoints = map[string]endpoint{
 	WhatsOnChain: {
 		name:        WhatsOnChain,
-		defaultBase: "https://api.whatsonchain.com/v1/bsv/main",
+		defaultBase: func() string { return chainnet.Active().WhatsOnChainURL },
 		rawPath:     func(base, txid string) string { return base + "/tx/" + txid + "/hex" },
 		proofPath:   func(base, txid string) string { return base + "/tx/" + txid + "/proof/tsc" },
 		spentPath: func(base, txid string, vout uint32) string {
@@ -73,7 +74,7 @@ var endpoints = map[string]endpoint{
 	},
 	BananaBlocks: {
 		name:        BananaBlocks,
-		defaultBase: "https://bananablocks.com/api/v1",
+		defaultBase: func() string { return chainnet.Active().BananaBlocksURL },
 		rawPath:     func(base, txid string) string { return base + "/tx/" + txid + "/hex" },
 		proofPath:   func(base, txid string) string { return base + "/tx/" + txid + "/proof" },
 		spentPath: func(base, txid string, vout uint32) string {
@@ -84,7 +85,7 @@ var endpoints = map[string]endpoint{
 	},
 	Bitails: {
 		name:        Bitails,
-		defaultBase: "https://api.bitails.io",
+		defaultBase: func() string { return chainnet.Active().BitailsURL },
 		rawPath:     func(base, txid string) string { return base + "/download/tx/" + txid + "/hex" },
 		proofPath:   func(base, txid string) string { return base + "/tx/" + txid + "/proof/tsc" },
 		spentPath: func(base, txid string, vout uint32) string {
@@ -165,7 +166,7 @@ type client struct {
 
 func newClient(ep endpoint, base, apiKey string, g *gate, httpClient *http.Client) *client {
 	if base == "" {
-		base = ep.defaultBase
+		base = ep.defaultBase()
 	}
 	return &client{endpoint: ep, base: strings.TrimRight(base, "/"), apiKey: apiKey, gate: g, http: httpClient}
 }
@@ -244,6 +245,11 @@ func NewProvidersWithPolicies(order []string, overrides URLOverrides, logger *sl
 			apiKey = overrides.WhatsOnChainAPIKey
 		}
 		c := newClient(ep, baseOverride(name, overrides), apiKey, policyGate(name, policy), providerHTTPClientWithTimeout(policy.RequestTimeout))
+		if c.base == "" {
+			// No endpoint on this network (testnet) and no operator base:
+			// the provider is off. On mainnet every provider has a base.
+			continue
+		}
 		clients = append(clients, c)
 		if name == WhatsOnChain {
 			woc = c

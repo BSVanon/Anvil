@@ -289,6 +289,7 @@ func cmdDoctor(args []string) {
 	// ── 5. External connectivity ──
 	section("External Connectivity")
 
+	issues += printNetworkDoctor(cfg)
 	issues += doctorBSVNodeChecks(cfg.BSV.Nodes).issues
 
 	// ARC
@@ -302,7 +303,7 @@ func cmdDoctor(args []string) {
 	}
 
 	// WoC (used by UTXO scanner)
-	wocResp := httpGet("https://api.whatsonchain.com/v1/bsv/main/chain/info")
+	wocResp := httpGet(cfg.Chain().WhatsOnChainURL + "/chain/info")
 	if wocResp != nil {
 		pass("WhatsOnChain API reachable")
 	} else {

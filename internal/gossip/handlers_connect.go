@@ -6,7 +6,13 @@ import (
 )
 
 // requestCatchUp asks a peer for recent envelopes on topics this node cares about.
+//
+// On testnet it sends nothing until the peer's interest frame has shown its
+// network: sendControl, unlike sendApplication, has no gate of its own.
 func (m *Manager) requestCatchUp(peer *auth.Peer, identity string) {
+	if !m.peerNetworkKnown(identity) {
+		return
+	}
 	seen := make(map[string]struct{})
 	var topics []string
 	configuredTopics := m.catchUpTopics
@@ -59,10 +65,16 @@ func (m *Manager) announceInterests(peer *auth.Peer, identity string) error {
 	if err := m.sendInterestAnnouncement(peer, identity); err != nil {
 		return err
 	}
+	m.startPrivateHomeAnnounce(peer, identity)
+	return nil
+}
+
+// startPrivateHomeAnnounce starts the connect-time private-home catch-up for
+// one admitted peer when the policy sends home records to it.
+func (m *Manager) startPrivateHomeAnnounce(peer *auth.Peer, identity string) {
 	if m.allowNonEnvelopePeerSend(identity, sendHomeRecord, envelope.EgressPublicOK) {
 		go m.announcePrivateHomes(peer)
 	}
-	return nil
 }
 
 // sendInterestAnnouncement sends only the interest control frame. It is used
@@ -76,7 +88,7 @@ func (m *Manager) interestAnnouncement(identity string) TopicsPayload {
 	if m.isClassPeer(identity) {
 		prefixes = m.classes.receiveTopics(identity)
 	}
-	topics := TopicsPayload{Prefixes: prefixes, Unlisted: m.unlisted}
+	topics := TopicsPayload{Prefixes: prefixes, Unlisted: m.unlisted, Network: m.announcedNetwork()}
 	topics.Census = m.currentCensusTag()
 	if !m.disableDuplicateConvergence {
 		topics.Capabilities = []string{exactRemovalCapability}

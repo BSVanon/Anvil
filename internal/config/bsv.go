@@ -4,11 +4,18 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/BSVanon/Anvil/internal/chainnet"
 )
 
 const defaultHeaderStaleAfterSecs = 1800
 
 type BSVConfig struct {
+	// Network is the BSV network this node runs on: "mainnet" (the default
+	// and the value when the key is absent) or "testnet". It selects every
+	// per-network value in internal/chainnet and is refused at load
+	// otherwise. Set it at install; the data dir records it at first start.
+	Network            string   `toml:"network"`
 	Nodes              []string `toml:"nodes"`
 	DefaultSeeds       bool     `toml:"default_seeds"`
 	DialTimeout        string   `toml:"dial_timeout"`
@@ -80,10 +87,7 @@ func (c BSVConfig) HeaderPeerTimeoutDuration() time.Duration {
 // fallbacks to whatever the operator configured — which also repairs older
 // single-peer configs written by earlier `anvil deploy` templates, at runtime,
 // with no config edit needed on upgrade.
-var defaultBSVSeeds = []string{
-	"seed.bitcoinsv.io:8333",
-	"seed.satoshisvision.network:8333",
-}
+var defaultBSVSeeds = chainnet.For(chainnet.Mainnet).P2PSeeds
 
 // isTrustedHeaderPeerURL reports whether a header_fallback_peers entry is safe to
 // trust as a header source. Headers from it are not checked against the exact
@@ -132,8 +136,13 @@ func FilterTrustedHeaderPeers(peers []string) (valid, rejected []string) {
 // tried first; the defaults act purely as fallbacks, so a node whose config
 // lists a single (possibly flaky) peer always has others to rotate to.
 func ensureFallbackSeeds(nodes []string) []string {
-	seen := make(map[string]bool, len(nodes)+len(defaultBSVSeeds))
-	out := make([]string, 0, len(nodes)+len(defaultBSVSeeds))
+	return ensureFallbackSeedsFrom(nodes, defaultBSVSeeds)
+}
+
+// ensureFallbackSeedsFrom is ensureFallbackSeeds with a network's seeds.
+func ensureFallbackSeedsFrom(nodes, defaults []string) []string {
+	seen := make(map[string]bool, len(nodes)+len(defaults))
+	out := make([]string, 0, len(nodes)+len(defaults))
 	for _, n := range nodes {
 		if n == "" || seen[n] {
 			continue
@@ -141,7 +150,7 @@ func ensureFallbackSeeds(nodes []string) []string {
 		seen[n] = true
 		out = append(out, n)
 	}
-	for _, s := range defaultBSVSeeds {
+	for _, s := range defaults {
 		if seen[s] {
 			continue
 		}
@@ -176,6 +185,12 @@ var defaultHeaderFallbackPeers = []string{
 // that wants the HTTPS header catch-up in closed-network mode lists its own
 // trusted peers explicitly instead of relying on the public default.
 func ensureHeaderFallbackPeers(peers []string, selfPublicURL string, disabled, suppressDefault bool) []string {
+	return ensureHeaderFallbackPeersFrom(peers, selfPublicURL, disabled, suppressDefault, defaultHeaderFallbackPeers)
+}
+
+// ensureHeaderFallbackPeersFrom is ensureHeaderFallbackPeers with a
+// network's default peers (none on testnet).
+func ensureHeaderFallbackPeersFrom(peers []string, selfPublicURL string, disabled, suppressDefault bool, defaults []string) []string {
 	if disabled {
 		return nil
 	}
@@ -183,8 +198,8 @@ func ensureHeaderFallbackPeers(peers []string, selfPublicURL string, disabled, s
 	if u, err := url.Parse(strings.TrimSpace(selfPublicURL)); err == nil {
 		selfHost = strings.ToLower(u.Hostname())
 	}
-	seen := make(map[string]bool, len(peers)+len(defaultHeaderFallbackPeers))
-	out := make([]string, 0, len(peers)+len(defaultHeaderFallbackPeers))
+	seen := make(map[string]bool, len(peers)+len(defaults))
+	out := make([]string, 0, len(peers)+len(defaults))
 	add := func(list []string) {
 		for _, p := range list {
 			p = strings.TrimSpace(p)
@@ -202,7 +217,7 @@ func ensureHeaderFallbackPeers(peers []string, selfPublicURL string, disabled, s
 	}
 	add(peers)
 	if !suppressDefault {
-		add(defaultHeaderFallbackPeers)
+		add(defaults)
 	}
 	return out
 }

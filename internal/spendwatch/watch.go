@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/chainnet"
 	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/BSVanon/Anvil/internal/txsource"
 	"github.com/bsv-blockchain/go-sdk/transaction"
@@ -41,7 +42,7 @@ type Config struct {
 	PollInterval time.Duration
 	MaxWatched   int
 	// WoCBase is the WhatsOnChain API base, ending in the network
-	// (default https://api.whatsonchain.com/v1/bsv/main).
+	// (default: the WhatsOnChain base of this process's network, chainnet.Active).
 	WoCBase    string
 	HTTPClient *http.Client
 	// RequestGap is the least time between two lookups this Watcher starts,
@@ -127,7 +128,7 @@ func New(cfg Config) *Watcher {
 		cfg.MaxWatched = DefaultMaxWatched
 	}
 	if cfg.WoCBase == "" {
-		cfg.WoCBase = defaultWoCBase
+		cfg.WoCBase = chainnet.Active().WhatsOnChainURL
 	}
 	if cfg.HTTPClient == nil {
 		cfg.HTTPClient = netguard.TrustedClient(netguard.TimeoutOptions(15 * time.Second))

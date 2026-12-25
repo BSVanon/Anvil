@@ -1,0 +1,51 @@
+# Anvil Node B
+[node]
+name = "golden-b"
+data_dir = "/var/lib/anvil/b"
+listen = "0.0.0.0:8334"
+api_listen = "0.0.0.0:9334"
+public_url = "https://node.example"
+
+[mesh]
+seeds = ["wss://seed.example/mesh"]
+
+[bsv]
+nodes = ["seed.bitcoinsv.io:8333", "seed.satoshisvision.network:8333"]
+# header_stale_after_secs = 1800
+# Default 1800s; a node behind by more than this consults the trusted fallback even if a P2P peer is still connected.
+# Mesh header self-heal (ON by default): when all BSV P2P peers fail a sync round
+# or the stored tip is stale, catch up over HTTPS from a TRUSTED Anvil peer. A default peer is baked
+# into the binary (active on upgrade, no edit needed). Add your own trusted peers
+# below (tried first), or set header_fallback_disabled = true to turn it off.
+# Headers are PoW + most-work validated but NOT DAA-validated, so any URL must be
+# https (trusted like a [bsv] node). A healthy, advancing P2P tip never calls it.
+# header_fallback_peers = ["https://my-other-node.example"]
+# header_fallback_disabled = false
+
+[arc]
+enabled = true
+url = "https://arc.gorillapool.io"
+
+[junglebus]
+enabled = true
+url = "junglebus.gorillapool.io"
+
+[overlay]
+enabled = true
+topics = ["anvil:mainnet"]
+
+[envelopes]
+max_ephemeral_ttl = 3600
+max_durable_size = 65536
+
+[api]
+explorer_origin = "e65aaf42dfc5b8d93a037cb6be5bd9ffaef11bac3f6f775c7d0286708a4cd9e1_0"
+rate_limit = 100
+payment_satoshis = 0
+trust_proxy = false
+
+[api.app_payments]
+allow_passthrough = true
+allow_split = true
+allow_token_gating = true
+max_app_price_sats = 10000

@@ -11,6 +11,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/BSVanon/Anvil/internal/chainnet"
+
 	"github.com/bsv-blockchain/go-sdk/auth/certificates"
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 	"github.com/bsv-blockchain/go-sdk/script"
@@ -138,7 +140,7 @@ func convertCaptureValue(capture Capture, memberMatch MemberMatch, source []byte
 		if len(source) != 20 {
 			return ConvertedValue{}, conversionFailure(capture.Type)
 		}
-		address, err := script.NewAddressFromPublicKeyHash(source, true)
+		address, err := script.NewAddressFromPublicKeyHash(source, chainnet.Active().MainnetAddresses())
 		if err != nil {
 			return ConvertedValue{}, conversionFailure(capture.Type)
 		}

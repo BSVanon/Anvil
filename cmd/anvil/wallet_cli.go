@@ -12,6 +12,7 @@ import (
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 	bsvscript "github.com/bsv-blockchain/go-sdk/script"
 
+	"github.com/BSVanon/Anvil/internal/chainnet"
 	"github.com/BSVanon/Anvil/internal/config"
 	"github.com/BSVanon/Anvil/internal/netguard"
 	anvilwallet "github.com/BSVanon/Anvil/internal/wallet"
@@ -222,7 +223,7 @@ func identityAddress(cfg *config.Config) (*ec.PrivateKey, string, error) {
 	if err != nil {
 		return nil, "", fmt.Errorf("invalid WIF")
 	}
-	addr, err := bsvscript.NewAddressFromPublicKey(key.PubKey(), true)
+	addr, err := bsvscript.NewAddressFromPublicKey(key.PubKey(), chainnet.Active().MainnetAddresses())
 	if err != nil {
 		return nil, "", fmt.Errorf("address derivation failed: %w", err)
 	}

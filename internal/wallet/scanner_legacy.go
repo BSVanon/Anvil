@@ -5,9 +5,11 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/chainnet"
 	"github.com/BSVanon/Anvil/internal/logquiet"
 	"github.com/BSVanon/Anvil/internal/spendwatch"
 	"github.com/bsv-blockchain/go-sdk/script"
+	"github.com/bsv-blockchain/go-sdk/transaction/template/p2pkh"
 	"github.com/bsv-blockchain/go-wallet-toolbox/pkg/entity"
 	"github.com/bsv-blockchain/go-wallet-toolbox/pkg/wdk"
 )
@@ -53,7 +55,7 @@ func (nw *NodeWallet) legacyScanDetails(ctx context.Context) []LegacyScanDetail 
 	if err != nil {
 		return nil
 	}
-	identity, err := script.NewAddressFromPublicKey(s.identityKey.PubKey(), true)
+	identity, err := script.NewAddressFromPublicKey(s.identityKey.PubKey(), chainnet.Active().MainnetAddresses())
 	if err != nil {
 		return nil
 	}
@@ -66,7 +68,12 @@ func (nw *NodeWallet) legacyScanDetails(ctx context.Context) []LegacyScanDetail 
 
 func legacyScanAddress(row *entity.Output) string {
 	lock := script.Script(row.LockingScript)
-	if address, err := lock.Address(); err == nil {
+	// IsP2PKH first: p2pkh.Decode checks only the length and can panic on a
+	// malformed 25-byte script.
+	if !lock.IsP2PKH() {
+		return ""
+	}
+	if address := p2pkh.Decode(&lock, chainnet.Active().MainnetAddresses()); address != nil {
 		return address.AddressString
 	}
 	return ""

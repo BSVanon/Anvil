@@ -53,14 +53,14 @@ func (s *Server) chaintracksTip(w http.ResponseWriter) (wire.BlockHeader, uint32
 
 // handleGetChain serves GET /getChain.
 func (s *Server) handleGetChain(w http.ResponseWriter, _ *http.Request) {
-	writeChaintracksValue(w, chaintracksV2Network)
+	writeChaintracksValue(w, chaintracksV2Network())
 }
 
 // handleGetInfo serves GET /getInfo.
 func (s *Server) handleGetInfo(w http.ResponseWriter, _ *http.Request) {
 	tip := s.headerStore.Tip()
 	writeChaintracksValue(w, chaintracksInfo{
-		Chain:         chaintracksV2Network,
+		Chain:         chaintracksV2Network(),
 		HeightBulk:    tip,
 		HeightLive:    tip,
 		Storage:       "anvil-header-store",

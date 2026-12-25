@@ -11,12 +11,13 @@ import (
 	neturl "net/url"
 	"strings"
 
+	"github.com/BSVanon/Anvil/internal/chainnet"
 	"github.com/bsv-blockchain/go-sdk/chainhash"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 )
 
 func (s *Scanner) fetchUTXOs(address string) ([]wocUTXO, error) {
-	url := "https://api.whatsonchain.com/v1/bsv/main/address/" + address + "/unspent/all"
+	url := chainnet.Active().WhatsOnChainURL + "/address/" + address + "/unspent/all"
 	resp, err := s.httpClient.Get(url)
 	if err != nil {
 		// A *url.Error carries the request URL, which holds the address.
@@ -45,7 +46,7 @@ func (s *Scanner) fetchUTXOs(address string) ([]wocUTXO, error) {
 }
 
 func (s *Scanner) fetchRawTx(txid string) (string, error) {
-	url := "https://api.whatsonchain.com/v1/bsv/main/tx/" + txid + "/hex"
+	url := chainnet.Active().WhatsOnChainURL + "/tx/" + txid + "/hex"
 	resp, err := s.httpClient.Get(url)
 	if err != nil {
 		return "", fmt.Errorf("HTTP request: %w", err)
@@ -79,7 +80,7 @@ type tscProof struct {
 }
 
 func (s *Scanner) fetchMerkleProofFromWoC(txid string, blockHeight uint32) (string, error) {
-	url := "https://api.whatsonchain.com/v1/bsv/main/tx/" + txid + "/proof/tsc"
+	url := chainnet.Active().WhatsOnChainURL + "/tx/" + txid + "/proof/tsc"
 	resp, err := s.httpClient.Get(url)
 	if err != nil {
 		return "", fmt.Errorf("WoC TSC request: %w", err)

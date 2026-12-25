@@ -11,11 +11,13 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/chainnet"
 	"github.com/BSVanon/Anvil/internal/headers"
 	"github.com/BSVanon/Anvil/internal/logquiet"
 	"github.com/BSVanon/Anvil/internal/spv"
 	"github.com/BSVanon/Anvil/internal/txrelay"
 	"github.com/bsv-blockchain/go-sdk/chainhash"
+	"github.com/bsv-blockchain/go-sdk/script/interpreter/scriptflag"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 	"github.com/bsv-blockchain/go-wallet-toolbox/pkg/wdk"
 	"github.com/libsv/go-p2p/wire"
@@ -71,6 +73,15 @@ func NewAnvilServices(
 
 func (s *AnvilServices) IsValidRootForHeight(ctx context.Context, root *chainhash.Hash, height uint32) (bool, error) {
 	return s.headerStore.IsValidRootForHeight(ctx, root, height)
+}
+
+// ActivationHeights reports the header store's network's script activation
+// heights (spv.ActivationHeightsProvider).
+func (s *AnvilServices) ActivationHeights() scriptflag.ActivationHeights {
+	if s.headerStore == nil {
+		return chainnet.Active().ScriptHeights
+	}
+	return s.headerStore.ActivationHeights()
 }
 
 func (s *AnvilServices) CurrentHeight(ctx context.Context) (uint32, error) {

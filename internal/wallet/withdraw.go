@@ -7,9 +7,10 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
-	"github.com/BSVanon/Anvil/internal/nodeaction"
 
 	"github.com/BSVanon/Anvil/internal/addrcheck"
+	"github.com/BSVanon/Anvil/internal/chainnet"
+	"github.com/BSVanon/Anvil/internal/nodeaction"
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 	"github.com/bsv-blockchain/go-sdk/script"
 	"github.com/bsv-blockchain/go-sdk/transaction"
@@ -275,7 +276,7 @@ func (nw *NodeWallet) signEarningsInput(ctx context.Context, tx *transaction.Tra
 		}
 		signature = signed.Signature
 	}
-	address, err := script.NewAddressFromPublicKey(publicKey, true)
+	address, err := script.NewAddressFromPublicKey(publicKey, chainnet.Active().MainnetAddresses())
 	if err != nil {
 		return nil, err
 	}
@@ -313,7 +314,7 @@ func (nw *NodeWallet) withdrawDestination(ctx context.Context, request WithdrawR
 		return nil, "", nil, errors.New("provide exactly one destination address or public key")
 	}
 	if request.Address != "" {
-		address, err := addrcheck.ParseMainnetP2PKHAddress(request.Address)
+		address, err := addrcheck.ParseActiveP2PKHAddress(request.Address)
 		if err != nil {
 			return nil, "", nil, fmt.Errorf("invalid destination address: %w", err)
 		}
@@ -341,7 +342,7 @@ func (nw *NodeWallet) withdrawDestination(ctx context.Context, request WithdrawR
 	if err != nil || identity == nil || identity.PublicKey == nil {
 		return nil, "", nil, errors.New("the wallet identity key is unavailable")
 	}
-	address, err := script.NewAddressFromPublicKey(derived.PublicKey, true)
+	address, err := script.NewAddressFromPublicKey(derived.PublicKey, chainnet.Active().MainnetAddresses())
 	if err != nil {
 		return nil, "", nil, err
 	}

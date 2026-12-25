@@ -60,6 +60,9 @@ func (m *Manager) handleMessage(senderPKHex string, senderPK *ec.PublicKey, payl
 		m.logger.Warn("invalid mesh message", "error", err)
 		return nil
 	}
+	if drop, err := m.gatePeerNetwork(senderPKHex, msg); drop || err != nil {
+		return err
+	}
 	if m.isClassPeer(senderPKHex) && classApplicationMessage(msg.Type) && !m.takeClassApplicationFrame(senderPKHex) {
 		return nil
 	}
@@ -72,7 +75,11 @@ func (m *Manager) handleMessage(senderPKHex string, senderPK *ec.PublicKey, payl
 		_, err := m.onDataAfterClassRate(senderPKHex, msg.Data, true)
 		return err
 	case MsgTopics:
-		return m.onTopics(senderPKHex, msg.Data)
+		if err := m.onTopics(senderPKHex, msg.Data); err != nil {
+			return err
+		}
+		m.releaseConnectSends(senderPKHex)
+		return nil
 	case MsgDataRequest:
 		return m.onDataRequest(senderPKHex, senderPK, msg.Data)
 	case MsgDataResponse:

@@ -17,7 +17,6 @@ import (
 	"github.com/bsv-blockchain/go-sdk/transaction"
 	sdk "github.com/bsv-blockchain/go-sdk/wallet"
 	"github.com/bsv-blockchain/go-wallet-toolbox/pkg/brc29"
-	"github.com/bsv-blockchain/go-wallet-toolbox/pkg/defs"
 	"github.com/bsv-blockchain/go-wallet-toolbox/pkg/entity"
 	"github.com/bsv-blockchain/go-wallet-toolbox/pkg/storage"
 	toolbox "github.com/bsv-blockchain/go-wallet-toolbox/pkg/wallet"
@@ -49,11 +48,11 @@ func newAdvertRecoveryWallet(wif string, services wdk.Services, logger *slog.Log
 	if wif == "" {
 		return nil, errAdvertState
 	}
-	provider, err := storage.NewGORMProvider(defs.NetworkMainnet, services, append(opts, storage.WithLogger(logger))...)
+	provider, err := storage.NewGORMProvider(walletNetwork(), services, append(opts, storage.WithLogger(logger))...)
 	if err != nil {
 		return nil, errAdvertState
 	}
-	w, err := toolbox.New(defs.NetworkMainnet, toolbox.WIF(wif), provider, toolbox.WithServices(services), toolbox.WithLogger(logger))
+	w, err := toolbox.New(walletNetwork(), toolbox.WIF(wif), provider, toolbox.WithServices(services), toolbox.WithLogger(logger))
 	if err != nil {
 		provider.Stop(context.Background())
 		return nil, errAdvertState

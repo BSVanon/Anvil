@@ -74,7 +74,7 @@ func baseDoctorInputs(cfg *config.Config) doctor.Inputs {
 		ExternalCache:       doctor.NewExternalCache(),
 		ARCEnabled:          cfg.ARC.Enabled,
 		ARCPolicyURL:        strings.TrimRight(cfg.ARC.URL, "/") + "/v1/policy",
-		ChainInfoURL:        "https://api.whatsonchain.com/v1/bsv/main/chain/info",
+		ChainInfoURL:        cfg.Chain().WhatsOnChainURL + "/chain/info",
 		SeedProbeURLs: func(seed string) []string {
 			endpoints := meshSeedAPIs(seed, cfg.Overlay.NamedPeers, cfg.BSV.HeaderFallbackPeers)
 			for i := range endpoints {
@@ -125,6 +125,7 @@ func cliDoctorInputs(cfg *config.Config) doctor.Inputs {
 	inputs.SidecarStateCode, inputs.SidecarHeld = cliSidecarState(cfg)
 	inputs.LocalResults = append(inputs.LocalResults, doctorAutomaticResults(cfg)...)
 	inputs.LocalResults = append(inputs.LocalResults, doctorNetResults(cfg)...)
+	inputs.LocalResults = append(inputs.LocalResults, doctorNetworkResults(cfg)...)
 	inputs.LocalResults = append(inputs.LocalResults, doctorReportRegisteredHealth(cfg, inputs)...)
 	txtResolver := gateway.NewResolver(gateway.ResolverConfig{})
 	inputs.TXTLookup = func(ctx context.Context, host string) bool {

@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/chainnet"
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 	bsvscript "github.com/bsv-blockchain/go-sdk/script"
 
@@ -54,6 +55,8 @@ type guidedLayout struct {
 	nodeName string
 	// nameFromEnv is true when the operator chose the name (ANVIL_NAME).
 	nameFromEnv bool
+	// network is the deployed config's [bsv] network; it sets the address form.
+	network chainnet.Network
 }
 
 var openGuidedTerminal = func() (io.ReadWriteCloser, error) {
@@ -223,7 +226,8 @@ func applyGuidedAnswers(options deployOptions, a guidedAnswers, autoUpdate bool)
 		if a.email != "" {
 			options.acmeEmail, options.acmeEmailSet = a.email, true
 		}
-	} else if a.seed != "" {
+	} else if a.seed != "" && (a.seed != config.DefaultMeshSeed || deployNetwork(options.setAssignments) == chainnet.Mainnet) {
+		// The release mesh seed is mainnet's; a testnet install names its own.
 		options.seedPeer = a.seed
 	}
 	options.autoUpdate = options.autoUpdate || autoUpdate
@@ -296,6 +300,7 @@ func loadGuidedLayout(configDir, gatewayAPIHost string) (guidedLayout, error) {
 		nodeName:      effective.Node.Name,
 		meshPort:      meshPort,
 		apiPort:       apiPort,
+		network:       effective.BSV.ChainNetwork(),
 	}, nil
 }
 
@@ -305,7 +310,7 @@ func listenPort(address string) (string, error) {
 }
 
 func showGuidedAfterDeploy(deps guidedDeps, a guidedAnswers, layout guidedLayout) error {
-	identity, address, err := guidedIdentity(layout.envPath)
+	identity, address, err := guidedIdentity(layout.envPath, layout.network)
 	if err != nil {
 		return err
 	}
@@ -337,7 +342,7 @@ func showGuidedAfterDeploy(deps guidedDeps, a guidedAnswers, layout guidedLayout
 	return nil
 }
 
-func guidedIdentity(envPath string) (string, string, error) {
+func guidedIdentity(envPath string, network chainnet.Network) (string, string, error) {
 	b, err := os.ReadFile(envPath)
 	if err != nil {
 		return "", "", fmt.Errorf("could not load node identity from %s", envPath)
@@ -350,7 +355,7 @@ func guidedIdentity(envPath string) (string, string, error) {
 		if err != nil {
 			return "", "", fmt.Errorf("could not load node identity from %s", envPath)
 		}
-		addr, err := guidedAddressFromPublicKey(key.PubKey(), true)
+		addr, err := guidedAddressFromPublicKey(key.PubKey(), chainnet.For(network).MainnetAddresses())
 		if err != nil {
 			return "", "", fmt.Errorf("could not load node identity from %s", envPath)
 		}

@@ -3,6 +3,7 @@ package api
 import (
 	"net/http"
 
+	"github.com/BSVanon/Anvil/internal/chainnet"
 	"github.com/BSVanon/Anvil/internal/version"
 )
 
@@ -66,7 +67,7 @@ func (s *Server) handleAnvilManifest(w http.ResponseWriter, r *http.Request) {
 		"name":         s.nodeName,
 		"protocol":     "anvil-mesh",
 		"version":      version.Version,
-		"network":      "bsv-mainnet",
+		"network":      chainnet.Active().PaymentNetwork,
 		"capabilities": capabilities,
 		"services":     s.publicServices(),
 		"payment": map[string]interface{}{

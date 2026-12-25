@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/chainnet"
 	"github.com/BSVanon/Anvil/internal/config"
 	"github.com/BSVanon/Anvil/internal/counters"
 	"github.com/BSVanon/Anvil/internal/goodneighbour"
@@ -57,7 +58,7 @@ func cmdInfo(args []string) {
 	pubKey := privKey.PubKey()
 	identityHex := fmt.Sprintf("%x", pubKey.Compressed())
 
-	addr, err := bsvscript.NewAddressFromPublicKey(pubKey, true)
+	addr, err := bsvscript.NewAddressFromPublicKey(pubKey, chainnet.Active().MainnetAddresses())
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "address derivation failed: %v\n", err)
 		os.Exit(1)

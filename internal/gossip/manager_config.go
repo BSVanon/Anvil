@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/bond"
+	"github.com/BSVanon/Anvil/internal/chainnet"
 	"github.com/BSVanon/Anvil/internal/envelope"
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 	"github.com/bsv-blockchain/go-sdk/wallet"
@@ -56,7 +57,10 @@ type ManagerConfig struct {
 	Classes       []PeerClass
 	Unlisted      bool
 	PrivateCensus bool
-	censusNow     func() time.Time
+	// Network is the BSV network this node runs on ([bsv] network); empty
+	// is mainnet. A peer on the other network is refused (network_gate.go).
+	Network   chainnet.Network
+	censusNow func() time.Time
 	// WatchPeers are identity key hexes ([ops] watch_peers) whose silence
 	// WatchedPeerSilence reports; PeerSilenceAfter is the limit. Empty is off.
 	WatchPeers       []string

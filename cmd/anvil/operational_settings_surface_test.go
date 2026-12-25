@@ -204,6 +204,7 @@ func operationalValueMatches(store *settings.Store, key, want string) error {
 // local: a future field must be classified before this test can proceed.
 var excludedOperationalSettings = map[string]string{
 	"bsv.nodes":                           "header source list is outside this brick's bounded timeout settings",
+	"bsv.network":                         "root-only network choice, set at install; covered by network_testnet_test.go",
 	"bsv.header_sync_interval_secs":       "header synchronization cadence is outside this brick",
 	"bsv.header_stale_after_secs":         "header freshness policy is outside this brick",
 	"bsv.header_fallback_peers":           "trusted fallback source list is outside this brick",

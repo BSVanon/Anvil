@@ -15,6 +15,8 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/BSVanon/Anvil/internal/chainnet"
+
 	"github.com/bsv-blockchain/go-sdk/chainhash"
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 	"github.com/bsv-blockchain/go-sdk/script"
@@ -36,7 +38,7 @@ func NewWallet(tb testing.TB) *Wallet {
 	if err != nil {
 		tb.Fatal(err)
 	}
-	addr, err := script.NewAddressFromPublicKey(key.PubKey(), true)
+	addr, err := script.NewAddressFromPublicKey(key.PubKey(), chainnet.Active().MainnetAddresses())
 	if err != nil {
 		tb.Fatal(err)
 	}

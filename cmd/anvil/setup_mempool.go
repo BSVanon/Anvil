@@ -12,7 +12,6 @@ import (
 	"github.com/BSVanon/Anvil/internal/p2p"
 	anvilstore "github.com/BSVanon/Anvil/internal/store"
 	"github.com/libsv/go-p2p/chaincfg/chainhash"
-	"github.com/libsv/go-p2p/wire"
 	"github.com/syndtr/goleveldb/leveldb"
 )
 
@@ -65,7 +64,7 @@ func setupMempool(cfg *config.Config, logger *slog.Logger) *mempoolComponents {
 	mc := &mempoolComponents{index: idx, watcher: watcher, watchDB: watchDB}
 
 	monitor := p2p.NewMempoolMonitor(
-		cfg.BSV.Nodes[0], wire.MainNet, coverage, cfg.Mempool.MaxTxSize,
+		cfg.BSV.Nodes[0], cfg.Chain().WireNet, coverage, cfg.Mempool.MaxTxSize,
 		func(txHash chainhash.Hash, raw []byte) {
 			var id [32]byte
 			copy(id[:], txHash[:])

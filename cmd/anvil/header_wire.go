@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/chainnet"
 	"github.com/BSVanon/Anvil/internal/config"
 	"github.com/BSVanon/Anvil/internal/goodneighbour"
 	"github.com/BSVanon/Anvil/internal/headers"
@@ -46,6 +47,11 @@ func (rt *nodeRuntime) wireHeader() {
 	logConfigWarnings(cfg)
 	rt.lockAdvertDataDir(cfg)
 	tightenDataDirsAtStart(cfg.Node.DataDir) // before any store opens
+	// Refuse another network's data dir, and record testnet at a testnet
+	// node's first start, before any store opens (internal/chainnet).
+	if err := chainnet.CheckDataDir(cfg.Node.DataDir, cfg.BSV.ChainNetwork(), true); err != nil {
+		fatalf("bsv.network: %v", err)
+	}
 	migrationStarted := migrationmarker.Recorder(cfg.Node.DataDir, anvilversion.Version)
 
 	mode, _ := logaddr.Parse(cfg.Log.ClientAddresses) // Load already validated it; a bad value is off
@@ -73,7 +79,7 @@ func (rt *nodeRuntime) wireHeader() {
 	go checkForUpdate(logger)
 
 	headerDir := filepath.Join(cfg.Node.DataDir, "headers")
-	headerStore, err := headers.NewStore(headerDir)
+	headerStore, err := headers.NewStoreForNetwork(headerDir, cfg.BSV.ChainNetwork())
 	if err != nil {
 		fatalf("header store: %v", err)
 	}
@@ -81,7 +87,7 @@ func (rt *nodeRuntime) wireHeader() {
 	log.Printf("header store opened at height %d", headerStore.Tip())
 	applyHeaderRules(headerStore, cfg.BSV) // header_rules.go
 
-	syncer := headers.NewSyncerWithOptions(headerStore, wire.MainNet, logger, p2p.Options{DialTimeout: cfg.BSV.DialTimeoutDuration(), ReadTimeout: cfg.BSV.ReadTimeoutDuration(), LargeTxReadTimeout: cfg.BSV.LargeTxReadTimeoutDuration(), WriteTimeout: cfg.BSV.WriteTimeoutDuration()}, cfg.BSV.HeaderPeerTimeoutDuration())
+	syncer := headers.NewSyncerWithOptions(headerStore, cfg.Chain().WireNet, logger, p2p.Options{DialTimeout: cfg.BSV.DialTimeoutDuration(), ReadTimeout: cfg.BSV.ReadTimeoutDuration(), LargeTxReadTimeout: cfg.BSV.LargeTxReadTimeoutDuration(), WriteTimeout: cfg.BSV.WriteTimeoutDuration()}, cfg.BSV.HeaderPeerTimeoutDuration())
 	// Header sync runs entirely in the background so the API binds immediately.
 	// A from-genesis resync (e.g. after a doctor header rebuild) must never block
 	// boot — blocking made the node return 502 for the whole catch-up and made

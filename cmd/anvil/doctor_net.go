@@ -75,7 +75,7 @@ func doctorNetResults(cfg *config.Config) []doctor.Result {
 // doctorRefreshResults is what the operator API observes afresh on each
 // doctor request.
 func doctorRefreshResults(cfg *config.Config) []doctor.Result {
-	return append(doctorAutomaticResults(cfg), doctorNetResults(cfg)...)
+	return append(append(doctorAutomaticResults(cfg), doctorNetResults(cfg)...), doctorNetworkResults(cfg)...)
 }
 
 func doctorNetReport(cfg *config.Config, probe func(string) error) ([]netRow, []doctor.Result) {

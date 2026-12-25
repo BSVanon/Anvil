@@ -6,8 +6,8 @@ import (
 	"math"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/chainnet"
 	"github.com/bsv-blockchain/go-sdk/script/interpreter"
-	"github.com/bsv-blockchain/go-sdk/script/interpreter/scriptflag"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 	"github.com/bsv-blockchain/go-sdk/transaction/chaintracker"
 )
@@ -110,7 +110,7 @@ func ScriptVerifier(source TransactionSource, chains ...chaintracker.ChainTracke
 		}
 		if err := interpreter.NewEngine().Execute(
 			interpreter.WithTx(spend, inputIndex, sourceTx.Outputs[op.Index]),
-			interpreter.WithFlags(scriptflag.MainNetActivationHeights.BlockValidationFlags(sourceHeight, spendHeight)),
+			interpreter.WithFlags(chainnet.Active().ScriptHeights.BlockValidationFlags(sourceHeight, spendHeight)),
 			interpreter.WithContext(ctx),
 		); err != nil {
 			return -1, fmt.Errorf("candidate spend script failed: %w", err)

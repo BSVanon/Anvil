@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/beefnorm"
+	"github.com/BSVanon/Anvil/internal/chainnet"
 	"github.com/BSVanon/Anvil/internal/spv"
 	"github.com/BSVanon/Anvil/internal/txrelay"
 	"github.com/bsv-blockchain/go-sdk/script"
@@ -266,7 +267,7 @@ func depositLock(ctx context.Context, wallet sdk.Interface, payment *sdk.Payment
 	if err != nil || key == nil || key.PublicKey == nil {
 		return nil, DepositNotToNode
 	}
-	address, err := script.NewAddressFromPublicKey(key.PublicKey, true)
+	address, err := script.NewAddressFromPublicKey(key.PublicKey, chainnet.Active().MainnetAddresses())
 	if err != nil {
 		return nil, err
 	}

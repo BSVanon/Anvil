@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"time"
 
 	"github.com/libsv/go-p2p/chaincfg/chainhash"
 	"github.com/libsv/go-p2p/wire"
@@ -77,7 +78,8 @@ type ruleCheck struct {
 	skipHash   bool
 	observe    bool        // keep a header that breaks a rule, as a violation (SetRulesEnforced)
 	next       uint32      // height of the next header to check
-	win        *ruleWindow // nil when no header in the batch is above the checkpoint
+	win        *ruleWindow // nil when no header in the batch is above floorHeight
+	now        int64       // the node's clock when the batch began, Unix seconds (floorExempt)
 	observed   []bitsObservation
 	violations []ruleViolation
 	damage     *storeDamage
@@ -91,8 +93,8 @@ type ruleCheck struct {
 // the difficulty check apply. It cannot fail: damage in the stored window
 // only shortens the window.
 func (s *Store) newRuleCheck(start uint32, n int, top chainhash.Hash) *ruleCheck {
-	c := &ruleCheck{rules: s.rules, skipHash: s.skipPoW, observe: s.observeRules, next: start}
-	if n == 0 || uint64(start)+uint64(n)-1 <= uint64(s.rules.checkpoint.height) {
+	c := &ruleCheck{rules: s.rules, skipHash: s.skipPoW, observe: s.observeRules, next: start, now: time.Now().Unix()}
+	if n == 0 || uint64(start)+uint64(n)-1 <= uint64(s.rules.floorHeight()) {
 		return c
 	}
 	c.win, c.damage = s.loadRuleWindow(start, n, top)
@@ -180,17 +182,21 @@ func (s *Store) readStoredHeader(h uint32) (*wire.BlockHeader, string, error) {
 // counted as a violation. The caller holds s.mu.
 func (s *Store) checkCheckpointKept(c *ruleCheck) error {
 	newTip := c.next - 1
-	cp := s.rules.checkpoint
-	if newTip >= cp.height || s.tip < cp.height {
-		return nil
+	for _, cp := range s.rules.checkpoints() {
+		if newTip >= cp.height || s.tip < cp.height {
+			continue
+		}
+		stored, err := s.hashAtHeight(cp.height)
+		if err != nil || *stored != cp.hash {
+			continue
+		}
+		if err := c.enforce(cp.height, cp.hash, ruleCheckpoint, fmt.Errorf(
+			"%w: the new chain ends at height %d and would drop checkpoint block %s at height %d",
+			ErrCheckpointMismatch, newTip, cp.hash, cp.height)); err != nil {
+			return err
+		}
 	}
-	stored, err := s.hashAtHeight(cp.height)
-	if err != nil || *stored != cp.hash {
-		return nil
-	}
-	return c.enforce(cp.height, cp.hash, ruleCheckpoint, fmt.Errorf(
-		"%w: the new chain ends at height %d and would drop checkpoint block %s at height %d",
-		ErrCheckpointMismatch, newTip, cp.hash, cp.height))
+	return nil
 }
 
 // check applies every rule to hdr, the header at height c.next, and advances.
@@ -209,8 +215,10 @@ func (c *ruleCheck) check(hdr *wire.BlockHeader) error {
 		}
 		c.violate(h, hdr.BlockHash(), ruleTargetRange, err)
 	}
-	cp := c.rules.checkpoint
-	if h == cp.height {
+	for _, cp := range c.rules.checkpoints() {
+		if h != cp.height {
+			continue
+		}
 		if got := hdr.BlockHash(); got != cp.hash {
 			err := fmt.Errorf("%w: block %s at height %d, the checkpoint is %s", ErrCheckpointMismatch, got, h, cp.hash)
 			if err := c.enforce(h, got, ruleCheckpoint, err); err != nil {
@@ -220,13 +228,16 @@ func (c *ruleCheck) check(hdr *wire.BlockHeader) error {
 	}
 	if c.win != nil {
 		work := WorkForHeader(hdr)
-		if h > cp.height {
-			if err := c.win.checkFloor(h, work); err != nil {
-				if err := c.enforce(h, hdr.BlockHash(), ruleFloor, err); err != nil {
-					return err
+		if h > c.rules.floorHeight() {
+			t := hdr.Timestamp.Unix()
+			if !c.win.floorExempt(h, t, c.now, c.rules) {
+				if err := c.win.checkFloor(h, work); err != nil {
+					if err := c.enforce(h, hdr.BlockHash(), ruleFloor, err); err != nil {
+						return err
+					}
 				}
 			}
-			if want, ok := c.win.expectedBits(h, c.rules); ok {
+			if want, ok := c.win.expectedBitsAt(h, t, c.rules); ok {
 				c.observed = append(c.observed, bitsObservation{height: h, hdr: hdr, want: want})
 			}
 		}
