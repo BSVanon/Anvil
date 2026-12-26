@@ -1973,6 +1973,8 @@ wallet uses (an app may create other baskets through the BRC-100 routes).
 If a basket is named in `partial`, its reported sats are a lower bound.
 `transactions` counts the wallet's transactions by their wallet status.
 `reconcile` is the wallet reconciler's published counts (more fields than shown).
+`passes_completed` counts every pass since boot; from v3.10.3 `repair_passes`
+counts the passes since the repair last became active (0 while it is not).
 From v3.10.2 it also carries `backfill_terminal` (failed transactions repair holds
 as terminal and skips), and `outstanding` and `backfill_outstanding` (`backlog`
 and `backfill_backlog` without those: the transactions still to examine); see

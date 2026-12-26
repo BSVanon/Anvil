@@ -20,8 +20,8 @@ const doctorWalletTimeout = 20 * time.Second
 // doctorWalletMaxBody caps the summary and its bounded funding details.
 const doctorWalletMaxBody = 1 << 20
 
-// doctorRepairPassesBeforeWarn is how many completed reconciler passes a
-// repair may take before an unfinished one is an issue.
+// doctorRepairPassesBeforeWarn is how many reconciler passes completed since
+// the repair became active it may take before an unfinished one is an issue.
 const doctorRepairPassesBeforeWarn = 3
 
 // fetchWalletSummary reads GET /wallet/summary. It returns nil on any fault.
@@ -132,11 +132,11 @@ func doctorWalletReport(cfg *config.Config, s *anvilwallet.WalletSummary, storag
 	if s.RepairActive && rec.RecheckingAfterRestart {
 		pass("wallet repair re-checking after restart; backfill has %d transactions left (%d backfill passes done)%s", rec.BackfillBacklog, rec.BackfillPasses, doctorTerminalNote(rec, rec.BackfillOutstanding))
 	}
-	if s.RepairActive && !rec.RecheckingAfterRestart && rec.PassesCompleted < doctorRepairPassesBeforeWarn {
-		pass("wallet repair running; the first pass on a large wallet can take hours (%d transactions left to examine, %d passes done)%s", rec.Backlog, rec.PassesCompleted, doctorTerminalNote(rec, rec.Outstanding))
+	if s.RepairActive && !rec.RecheckingAfterRestart && !doctorRepairUnfinished(rec) {
+		pass("wallet repair running; the first pass on a large wallet can take hours (%d transactions left to examine, %d passes done)%s", rec.Backlog, rec.RepairPasses, doctorTerminalNote(rec, rec.Outstanding))
 	}
-	if s.RepairActive && !rec.RecheckingAfterRestart && rec.PassesCompleted >= doctorRepairPassesBeforeWarn {
-		warn("wallet repair is not finished after %d passes (%d transactions left to examine)%s", rec.PassesCompleted, rec.Backlog, doctorTerminalNote(rec, rec.Outstanding))
+	if s.RepairActive && !rec.RecheckingAfterRestart && doctorRepairUnfinished(rec) {
+		warn("wallet repair is not finished after %d passes (%d transactions left to examine)%s", rec.RepairPasses, rec.Backlog, doctorTerminalNote(rec, rec.Outstanding))
 		issues++
 	}
 	if rec.LastCycleFailed {
@@ -154,6 +154,17 @@ func doctorWalletReport(cfg *config.Config, s *anvilwallet.WalletSummary, storag
 		pass("%d wallet transactions marked failed are mined or seen on chain (report only)", rec.Totals.FailedLive)
 	}
 	return issues
+}
+
+// doctorRepairUnfinished reports whether an active repair is unfinished:
+// the passes completed since it became active (not since boot) reached the
+// limit, and rows are still left to examine or unsettled. A wallet with
+// none left, such as one a new transaction only just unsettled, is not.
+func doctorRepairUnfinished(rec anvilwallet.ReconcileSnapshot) bool {
+	if rec.RepairPasses < doctorRepairPassesBeforeWarn {
+		return false
+	}
+	return rec.Backlog > 0 || rec.LastPassUnsettled > 0 || rec.BackfillUnsettled > 0 || rec.ReorgUnsettled > 0
 }
 
 // doctorTerminalNote adds the real backlog to a repair line once the

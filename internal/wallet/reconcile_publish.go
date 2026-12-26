@@ -24,6 +24,7 @@ func (r *Reconciler) publish(outcome cycleOutcome, err error) ReconcileSnapshot 
 		counts.Backlog = s.Backlog
 		s.Cycle = counts
 		s.Totals.add(counts)
+		r.noteRepairPasses()
 		return *s
 	}
 	// The pending pass is folded in even when the backfill then failed: its
@@ -85,7 +86,22 @@ func (r *Reconciler) publish(outcome cycleOutcome, err error) ReconcileSnapshot 
 		r.reorgSettled, r.reorgCaught = false, false
 		s.Settled = false
 	}
+	r.noteRepairPasses()
 	return *s
+}
+
+// noteRepairPasses sets RepairPasses: the passes completed since the repair
+// last became active. While the repair is not active the count's base moves
+// up to PassesCompleted and RepairPasses is 0, so the next activation (a new
+// wallet transaction clears Settled, or a cycle fails) starts from 0. It runs
+// at the end of publish, with r.mu held.
+func (r *Reconciler) noteRepairPasses() {
+	s := &r.snap
+	if !s.RepairActive() {
+		r.repairBase, s.RepairPasses = s.PassesCompleted, 0
+		return
+	}
+	s.RepairPasses = s.PassesCompleted - r.repairBase
 }
 
 // publishReorg folds the reorg step's outcome in (reconcile_reorg.go). The

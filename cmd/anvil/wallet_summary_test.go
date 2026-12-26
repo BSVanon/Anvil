@@ -150,13 +150,13 @@ func TestDoctorWalletStates(t *testing.T) {
 	}{
 		{"settled passes", settledSummary(), 0, "wallet balance: 6000000000 sats"},
 		{"repair running is information", with(func(s *anvilwallet.WalletSummary) {
-			s.RepairActive, s.Reconcile.Settled, s.Reconcile.Backlog, s.Reconcile.PassesCompleted = true, false, 42, 2
+			s.RepairActive, s.Reconcile.Settled, s.Reconcile.Backlog, s.Reconcile.RepairPasses = true, false, 42, 2
 		}), 0, "wallet repair running; the first pass on a large wallet can take hours (42 transactions left"},
 		{"repair running labels the balance", with(func(s *anvilwallet.WalletSummary) {
 			s.RepairActive, s.Reconcile.Settled = true, false
 		}), 0, "not yet checked against the chain"},
 		{"repair unfinished after three passes", with(func(s *anvilwallet.WalletSummary) {
-			s.RepairActive, s.Reconcile.Settled, s.Reconcile.PassesCompleted = true, false, 3
+			s.RepairActive, s.Reconcile.Settled, s.Reconcile.Backlog, s.Reconcile.RepairPasses = true, false, 7, 3
 		}), 1, "wallet repair is not finished after 3 passes"},
 		{"restart re-check reports backfill progress", with(func(s *anvilwallet.WalletSummary) {
 			s.RepairActive, s.Reconcile.Settled, s.Reconcile.RecheckingAfterRestart = true, false, true

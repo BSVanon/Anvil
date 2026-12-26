@@ -854,6 +854,15 @@ it.
 lookups are asked again sooner, and the fault behind each still keeps its
 transaction unsettled. `bad_proof` counts reads of stored proofs that could not
 be used, not distinct transactions.
+`passes_completed` counts every pending-transaction pass since the node
+started. `repair_passes` counts the passes completed since the repair last
+became active (the wallet went from settled to not settled, for example when
+a new wallet transaction arrived) and is 0 while the wallet is settled and
+not repairing. `anvil doctor` warns "wallet repair is not finished" only when
+`repair_passes` has reached 3 and rows are still left to examine
+(`backlog` above 0) or unsettled in a pass. A node that has been up for
+days and receives a transaction is therefore active for a short while with
+nothing left to examine, which doctor reports as running, not as a warning.
 
 Re-post. A pending transaction whose inputs are all verified unspent and that
 no source has seen is left alone, with one exception: the scanner's sweep of a

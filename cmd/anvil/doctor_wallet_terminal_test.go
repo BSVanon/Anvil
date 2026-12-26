@@ -26,10 +26,10 @@ func TestDoctorRepairLinesShowTheRealBacklog(t *testing.T) {
 		want   string
 	}{
 		{"running", repair(func(r *anvilwallet.ReconcileSnapshot) {
-			r.Backlog, r.Outstanding, r.BackfillTerminal, r.PassesCompleted = 86313, 400, 85900, 2
+			r.Backlog, r.Outstanding, r.BackfillTerminal, r.RepairPasses = 86313, 400, 85900, 2
 		}), 0, "wallet repair running; the first pass on a large wallet can take hours (86313 transactions left to examine, 2 passes done); 400 still to examine, 85900 failed transactions are terminal and skipped"},
 		{"unfinished", repair(func(r *anvilwallet.ReconcileSnapshot) {
-			r.Backlog, r.Outstanding, r.BackfillTerminal, r.PassesCompleted = 900, 12, 880, 3
+			r.Backlog, r.Outstanding, r.BackfillTerminal, r.RepairPasses = 900, 12, 880, 3
 		}), 1, "wallet repair is not finished after 3 passes (900 transactions left to examine); 12 still to examine, 880 failed transactions are terminal and skipped"},
 		{"restart", repair(func(r *anvilwallet.ReconcileSnapshot) {
 			r.RecheckingAfterRestart, r.BackfillBacklog, r.BackfillPasses = true, 53014, 0
@@ -45,7 +45,7 @@ func TestDoctorRepairLinesShowTheRealBacklog(t *testing.T) {
 			}
 		})
 	}
-	plain := repair(func(r *anvilwallet.ReconcileSnapshot) { r.Backlog, r.Outstanding, r.PassesCompleted = 42, 42, 1 })
+	plain := repair(func(r *anvilwallet.ReconcileSnapshot) { r.Backlog, r.Outstanding, r.RepairPasses = 42, 42, 1 })
 	out := captureStdout(t, func() { doctorWalletReport(&config.Config{}, &plain, false) })
 	if !strings.Contains(out, "(42 transactions left to examine, 1 passes done)\n") || strings.Contains(out, "terminal") {
 		t.Fatalf("a wallet with no terminal rows changed its repair line: %q", out)

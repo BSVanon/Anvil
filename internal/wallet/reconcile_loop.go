@@ -83,6 +83,10 @@ const (
 // ReorgUnsettled and ReorgStuck are its last pass's; its rows are not in
 // Backlog.
 //
+// PassesCompleted counts every pass since boot; RepairPasses only the passes
+// completed since the repair last became active (RepairActive went from
+// false to true), and is 0 while the repair is not active.
+//
 // BackfillTerminal counts the failed transactions the backfill holds as
 // terminal (reconcile_terminal.go), over its last full pass: they are
 // skipped, not examined. BackfillOutstanding is BackfillBacklog without
@@ -96,6 +100,7 @@ type ReconcileSnapshot struct {
 	Stuck                  int             `json:"stuck"`
 	LastPassUnsettled      int             `json:"last_pass_unsettled"`
 	PassesCompleted        uint64          `json:"passes_completed"`
+	RepairPasses           uint64          `json:"repair_passes"`
 	BackfillUnsettled      int             `json:"backfill_unsettled"`
 	BackfillStuck          int             `json:"backfill_stuck"`
 	BackfillPasses         uint64          `json:"backfill_passes"`
@@ -151,7 +156,8 @@ type Reconciler struct {
 	fill   reconcilePass // the backfill's passes
 	// mainSettled and fillSettled are whether each pass last settled.
 	mainSettled, fillSettled bool
-	fillBacklog              int64 // the backfill's last backlog estimate
+	fillBacklog              int64  // the backfill's last backlog estimate
+	repairBase               uint64 // PassesCompleted when the repair was last not active
 	reorgPass                reconcilePass
 	// reorgSettled is whether the reorg pass last settled, reorgCaught
 	// whether the last cycle checked the stored proofs up to the tip clean.

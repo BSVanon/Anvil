@@ -90,6 +90,7 @@ func (r *Reconciler) restoreSettledLocked(persistence *reconcilePersistence, sta
 	r.fillTerminal, r.fillOutstanding = state.Snapshot.BackfillTerminal, 0
 	r.snap.LastCycleFailed = false
 	r.snap.RecheckingAfterRestart = false
+	r.snap.RepairPasses, r.repairBase = 0, r.snap.PassesCompleted
 	r.mainSettled, r.fillSettled = true, true
 	if r.reorgStore != nil {
 		r.reorgSettled, r.reorgCaught = true, true
