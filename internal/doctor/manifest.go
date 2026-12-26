@@ -146,7 +146,7 @@ var manifest = []Definition{
 	check("gateway", "gateway.ordfs_txt", "gateway mode and a domain site are configured", "warn when a site has no usable ORDFS TXT record", hostField("host")),
 	check("gateway", "gateway.port_443", "gateway mode is enabled", "fail when configured but unbound", boolField("configured"), boolField("bound")),
 	check("gateway", "gateway.port_80", "gateway mode is enabled", "fail when configured but unbound", boolField("configured"), boolField("bound")),
-	check("gateway", "gateway.public_url", "gateway mode is enabled", "warn when a closed gateway publishes a URL", boolField("present")),
+	check("gateway", "gateway.public_url", "gateway mode is enabled", "warn naming each path that publishes node.public_url beyond this node's own answers (ship_slap_adverts, uhrp_file_adverts, public_mesh_view, peer_exchange, push_subject); ok when none does", boolField("present"), FieldSchema{Name: "published_by", Type: FieldStringArray}),
 	check("gateway", "gateway.sites_file", "gateway mode is enabled", "warn when the live site set is unavailable", intField("count")),
 	check("headers", "headers.checkpoint", "the header store is configured", "fail when checkpoint integrity is damaged"),
 	check("headers", "headers.height", "the header store is configured", "ok when the local header height is readable", intField("height")),

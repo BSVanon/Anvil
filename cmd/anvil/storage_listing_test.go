@@ -2,10 +2,12 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"strings"
 	"testing"
 
 	"github.com/BSVanon/Anvil/internal/config"
+	"github.com/BSVanon/Anvil/internal/doctor"
 )
 
 // listingTestConfig is a public node's defaults: tm_uhrp hosted, no named
@@ -166,5 +168,59 @@ func TestStorageStatusTextShowsListing(t *testing.T) {
 		if !strings.Contains(out.String(), tc.want) {
 			t.Fatalf("status text = %q, want %q", out.String(), tc.want)
 		}
+	}
+}
+
+// The CLI gateway row and the structured gateway.public_url row read the same
+// publishers list and agree on the same configuration.
+func TestGatewayPublicURLRowsAgree(t *testing.T) {
+	deuLike := func() *config.Config {
+		cfg := listingTestConfig(t)
+		cfg.Gateway.Enabled = true
+		cfg.Gateway.SitesFile = t.TempDir() + "/gateway-sites.conf"
+		cfg.Overlay.NamedPeers = []string{"https://peer.example"}
+		cfg.Mesh.Unlisted = true
+		cfg.Storage.Enabled = true
+		cfg.Node.Contact = "ops@example.org"
+		return cfg
+	}
+	for _, tc := range []struct {
+		name   string
+		mutate func(*config.Config)
+		want   []string
+	}{
+		{"closed, unlisted, no publish_topics, contact set", func(*config.Config) {}, nil},
+		{"closed, unlisted, push off", func(c *config.Config) { c.Node.Contact, c.Push.Enabled = "", false }, nil},
+		{"push on with no contact", func(c *config.Config) { c.Node.Contact = "" }, []string{"push_subject"}},
+		{"publish_topics with tm_uhrp", func(c *config.Config) { c.Overlay.PublishTopics = []string{"tm_uhrp", "ls_uhrp"} },
+			[]string{"ship_slap_adverts", "uhrp_file_adverts"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := deuLike()
+			tc.mutate(cfg)
+			in := baseDoctorInputs(cfg)
+			report := doctor.Collect(context.Background(), doctor.Inputs{
+				Configured: true, GatewayEnabled: true, NamedPeerCount: in.NamedPeerCount,
+				PublicURLPresent: in.PublicURLPresent, PublicURLPublishers: in.PublicURLPublishers,
+			})
+			var row doctor.Result
+			for _, r := range report.Results {
+				if r.ID == "gateway.public_url" {
+					row = r
+				}
+			}
+			named, _ := row.Fields["published_by"].([]string)
+			out := captureStdout(t, func() { doctorGatewayChecks(cfg, noAPIURL, noTXTStatus, noPortBound) })
+			if len(tc.want) == 0 {
+				if row.Status != doctor.StatusOK || !strings.Contains(out, "✓ [node] public_url is set and nothing publishes it") {
+					t.Fatalf("structured %#v, CLI:\n%s", row, out)
+				}
+				return
+			}
+			if row.Status != doctor.StatusWarn || strings.Join(named, ",") != strings.Join(tc.want, ",") ||
+				!strings.Contains(out, "published by "+publicURLPublisherText(tc.want)+" —") {
+				t.Fatalf("structured %#v, want warn naming %v; CLI:\n%s", row, tc.want, out)
+			}
+		})
 	}
 }

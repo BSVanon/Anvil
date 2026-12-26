@@ -50,7 +50,9 @@ func TestGatewayPublicRowsWarnOnlyWhenClosed(t *testing.T) {
 				Configured: true, GatewayEnabled: true, NamedPeerCount: test.namedPeers,
 				PublicURLPresent: true, DefaultFallback: true,
 			})
-			for _, id := range []string{"gateway.public_url", "gateway.default_header_fallback"} {
+			// gateway.public_url follows what publishes the URL, not the
+			// named peers (TestGatewayPublicURLRow).
+			for _, id := range []string{"gateway.default_header_fallback"} {
 				if result := resultByID(t, report.Results, id); result.Status != test.want {
 					t.Errorf("%s = %#v, want %s", id, result, test.want)
 				}

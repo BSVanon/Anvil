@@ -51,6 +51,7 @@ type Inputs struct {
 	AllowedPeerCount    int
 	MeshClosed          bool
 	PublicURLPresent    bool
+	PublicURLPublishers []string // gateway.public_url: the paths that publish node.public_url
 	DefaultFallback     bool
 	ContentMode         string
 	ContentIsolatedHost string
@@ -312,11 +313,7 @@ func collectGateway(ctx context.Context, inputs Inputs, put func(Result)) {
 	put(Result{ID: "gateway.sites_file", Status: siteStatus, Summary: siteSummary, Fields: map[string]any{"count": len(inputs.SiteHosts)}})
 	put(warnWhenZero("gateway.named_peers", inputs.NamedPeerCount, "named overlay peers are configured", "no named overlay peers are configured"))
 	put(gatewayAllowedPeers(inputs))
-	publicStatus, publicSummary := StatusOK, "gateway public URL is absent"
-	if inputs.NamedPeerCount > 0 && inputs.PublicURLPresent {
-		publicStatus, publicSummary = StatusWarn, "gateway public URL is configured"
-	}
-	put(Result{ID: "gateway.public_url", Status: publicStatus, Summary: publicSummary, Fields: map[string]any{"present": inputs.PublicURLPresent}})
+	put(gatewayPublicURL(inputs))
 	fallbackStatus, fallbackSummary := StatusOK, "default header fallback is absent"
 	if inputs.NamedPeerCount > 0 && inputs.DefaultFallback {
 		fallbackStatus, fallbackSummary = StatusWarn, "default header fallback is configured"

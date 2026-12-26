@@ -91,7 +91,7 @@ func doctorGatewayChecksWithAPI(cfg *config.Config, apiURL string, txtStatus fun
 	doctorGatewayMeshChecks(cfg)
 
 	if publishers := publicURLPublishers(cfg); len(publishers) > 0 {
-		warn("[node] public_url is set on a gateway node and published by %s — a closed gateway should turn these off or leave it empty", strings.Join(publishers, ", "))
+		warn("[node] public_url is set on a gateway node and published by %s — a closed gateway should turn these off or leave it empty", publicURLPublisherText(publishers))
 	} else if cfg.Node.PublicURL != "" {
 		pass("[node] public_url is set and nothing publishes it: it is used only in this node's own answers (storage, /app redirects, payment channel terms)")
 	}

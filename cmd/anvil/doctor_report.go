@@ -61,6 +61,7 @@ func baseDoctorInputs(cfg *config.Config) doctor.Inputs {
 		AllowedPeerCount:    len(cfg.Mesh.AllowedPeers),
 		MeshClosed:          cfg.Mesh.Closed,
 		PublicURLPresent:    cfg.Node.PublicURL != "",
+		PublicURLPublishers: publicURLPublishers(cfg),
 		ContentMode:         cfg.Content.Serve,
 		ContentIsolatedHost: cfg.Content.IsolatedHost,
 		NodeIdentity:        doctorContentIsolationIdentity(cfg.Identity.WIF),
