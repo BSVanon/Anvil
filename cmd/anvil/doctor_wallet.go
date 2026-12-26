@@ -24,6 +24,18 @@ const doctorWalletMaxBody = 1 << 20
 // the repair became active it may take before an unfinished one is an issue.
 const doctorRepairPassesBeforeWarn = 3
 
+// doctorRepairNothingLeftPasses is how many passes since the repair became
+// active a wallet with nothing left to examine may take to settle before
+// that is an issue. The normal window after a new wallet transaction lasts
+// until the next cycle and needs one or two passes (the loop runs a cycle
+// every interval, 5 minutes by default, and a pass over young rows settles
+// at once; the field window read 3463 -> 3465), and a pass is never faster
+// than the 2 second busy pause. Twelve is several times the field window,
+// so it is never reached by a wallet that settles, and a wallet that cannot
+// save its settled state (the node logs it every cycle) reaches it within
+// about half a minute of busy cycles.
+const doctorRepairNothingLeftPasses = 12
+
 // fetchWalletSummary reads GET /wallet/summary. It returns nil on any fault.
 func fetchWalletSummary(apiURL, token string) *anvilwallet.WalletSummary {
 	url := apiURL + "/wallet/summary?funding=details"
@@ -132,11 +144,15 @@ func doctorWalletReport(cfg *config.Config, s *anvilwallet.WalletSummary, storag
 	if s.RepairActive && rec.RecheckingAfterRestart {
 		pass("wallet repair re-checking after restart; backfill has %d transactions left (%d backfill passes done)%s", rec.BackfillBacklog, rec.BackfillPasses, doctorTerminalNote(rec, rec.BackfillOutstanding))
 	}
-	if s.RepairActive && !rec.RecheckingAfterRestart && !doctorRepairUnfinished(rec) {
+	if s.RepairActive && !rec.RecheckingAfterRestart && !doctorRepairUnfinished(rec) && !doctorRepairStalled(rec) {
 		pass("wallet repair running; the first pass on a large wallet can take hours (%d transactions left to examine, %d passes done)%s", rec.Backlog, rec.RepairPasses, doctorTerminalNote(rec, rec.Outstanding))
 	}
 	if s.RepairActive && !rec.RecheckingAfterRestart && doctorRepairUnfinished(rec) {
 		warn("wallet repair is not finished after %d passes (%d transactions left to examine)%s", rec.RepairPasses, rec.Backlog, doctorTerminalNote(rec, rec.Outstanding))
+		issues++
+	}
+	if s.RepairActive && !rec.RecheckingAfterRestart && doctorRepairStalled(rec) {
+		warn("wallet repair has nothing left to examine but has not settled after %d passes; its settled state may not be saving (see the node log)", rec.RepairPasses)
 		issues++
 	}
 	if rec.LastCycleFailed {
@@ -164,7 +180,20 @@ func doctorRepairUnfinished(rec anvilwallet.ReconcileSnapshot) bool {
 	if rec.RepairPasses < doctorRepairPassesBeforeWarn {
 		return false
 	}
+	return doctorRepairRowsLeft(rec)
+}
+
+// doctorRepairRowsLeft reports whether rows are left to examine or unsettled.
+func doctorRepairRowsLeft(rec anvilwallet.ReconcileSnapshot) bool {
 	return rec.Backlog > 0 || rec.LastPassUnsettled > 0 || rec.BackfillUnsettled > 0 || rec.ReorgUnsettled > 0
+}
+
+// doctorRepairStalled reports whether an active repair with nothing left to
+// examine has still not settled after doctorRepairNothingLeftPasses passes:
+// not a window after a new transaction, but a wallet whose settled state
+// does not hold (for example its marker does not save).
+func doctorRepairStalled(rec anvilwallet.ReconcileSnapshot) bool {
+	return rec.RepairPasses >= doctorRepairNothingLeftPasses && !doctorRepairRowsLeft(rec)
 }
 
 // doctorTerminalNote adds the real backlog to a repair line once the

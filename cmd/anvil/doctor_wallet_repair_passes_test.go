@@ -91,3 +91,30 @@ func TestDoctorRepairWarnsOnPassesSinceTheRepairBegan(t *testing.T) {
 		})
 	}
 }
+
+// TestDoctorRepairWarnsWhenNothingLeftYetNeverSettles: an active repair with
+// nothing left to examine that has not settled after the larger pass count
+// warns (the settled marker not saving looks like this); just under it, and
+// the field window, do not.
+func TestDoctorRepairWarnsWhenNothingLeftYetNeverSettles(t *testing.T) {
+	nothingLeft := func(passes uint64) func(*anvilwallet.ReconcileSnapshot) {
+		return func(r *anvilwallet.ReconcileSnapshot) { r.RepairPasses = passes }
+	}
+	issues, out := doctorRepairOutput(t, repairSummary(t, fieldWindowSnapshot, nothingLeft(doctorRepairNothingLeftPasses)))
+	want := "wallet repair has nothing left to examine but has not settled after 12 passes; its settled state may not be saving (see the node log)"
+	if issues != 1 || !strings.Contains(out, want+"\n") || strings.Contains(out, "wallet repair running") || strings.Contains(out, "not finished after") {
+		t.Fatalf("issues=%d, output %q lacks %q", issues, out, want)
+	}
+	issues, out = doctorRepairOutput(t, repairSummary(t, fieldWindowSnapshot, nothingLeft(doctorRepairNothingLeftPasses-1)))
+	if issues != 0 || strings.Contains(out, "has not settled") || !strings.Contains(out, "wallet repair running") {
+		t.Fatalf("one pass under the threshold: issues=%d, output %q", issues, out)
+	}
+	issues, out = doctorRepairOutput(t, repairSummary(t, fieldWindowSnapshot, nothingLeft(2)))
+	if issues != 0 || strings.Contains(out, "has not settled") {
+		t.Fatalf("the field window: issues=%d, output %q", issues, out)
+	}
+	rowsLeft := repairSummary(t, fieldWindowSnapshot, func(r *anvilwallet.ReconcileSnapshot) { r.RepairPasses, r.Backlog = 40, 5 })
+	if _, out = doctorRepairOutput(t, rowsLeft); strings.Contains(out, "has not settled") || !strings.Contains(out, "not finished after 40 passes") {
+		t.Fatalf("rows left keep the original line: %q", out)
+	}
+}

@@ -863,6 +863,11 @@ not repairing. `anvil doctor` warns "wallet repair is not finished" only when
 (`backlog` above 0) or unsettled in a pass. A node that has been up for
 days and receives a transaction is therefore active for a short while with
 nothing left to examine, which doctor reports as running, not as a warning.
+A repair that has nothing left to examine but is still not settled after 12
+passes (a normal window after a new transaction takes one or two) warns
+"wallet repair has nothing left to examine but has not settled": the
+settled state may not be saving, and the node log says why ("wallet
+reconcile settled state was not saved").
 
 Re-post. A pending transaction whose inputs are all verified unspent and that
 no source has seen is left alone, with one exception: the scanner's sweep of a
