@@ -178,6 +178,7 @@ func TestDoctorWalletStates(t *testing.T) {
 			var issues int
 			cfg := &config.Config{}
 			cfg.Storage.Enabled = true
+			cfg.Overlay.BuiltinTopics = []string{"tm_uhrp"} // a node that lists its files, so storage adverts spend
 			out := captureStdout(t, func() { issues = doctorWalletReport(cfg, &tc.s, false) })
 			if issues != tc.issues || !strings.Contains(out, tc.want) {
 				t.Fatalf("issues=%d want %d, output %q lacks %q", issues, tc.issues, out, tc.want)
