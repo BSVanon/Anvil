@@ -83,7 +83,9 @@ const (
 // ReorgUnsettled and ReorgStuck are its last pass's; its rows are not in
 // Backlog.
 //
-// PassesCompleted counts every pass since boot; RepairPasses only the passes
+// PassesCompleted counts every pass: from the process's start, or after a
+// restart that restored the settled marker, from the count that marker held.
+// RepairPasses only the passes
 // completed since the repair last became active (RepairActive went from
 // false to true), and is 0 while the repair is not active.
 //

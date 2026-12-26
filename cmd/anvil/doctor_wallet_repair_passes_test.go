@@ -101,7 +101,7 @@ func TestDoctorRepairWarnsWhenNothingLeftYetNeverSettles(t *testing.T) {
 		return func(r *anvilwallet.ReconcileSnapshot) { r.RepairPasses = passes }
 	}
 	issues, out := doctorRepairOutput(t, repairSummary(t, fieldWindowSnapshot, nothingLeft(doctorRepairNothingLeftPasses)))
-	want := "wallet repair has nothing left to examine but has not settled after 12 passes; its settled state may not be saving (see the node log)"
+	want := "wallet repair has nothing left to examine but has not settled after 12 passes; its settled state may not be saving, or a reorg check was refused (see the node log)"
 	if issues != 1 || !strings.Contains(out, want+"\n") || strings.Contains(out, "wallet repair running") || strings.Contains(out, "not finished after") {
 		t.Fatalf("issues=%d, output %q lacks %q", issues, out, want)
 	}
@@ -116,5 +116,57 @@ func TestDoctorRepairWarnsWhenNothingLeftYetNeverSettles(t *testing.T) {
 	rowsLeft := repairSummary(t, fieldWindowSnapshot, func(r *anvilwallet.ReconcileSnapshot) { r.RepairPasses, r.Backlog = 40, 5 })
 	if _, out = doctorRepairOutput(t, rowsLeft); strings.Contains(out, "has not settled") || !strings.Contains(out, "not finished after 40 passes") {
 		t.Fatalf("rows left keep the original line: %q", out)
+	}
+}
+
+// TestDoctorRepairRowsLeftIgnoresStuckRows: a settled wallet with a stuck
+// row keeps that row in the pass's unsettled count, so a new transaction's
+// window must not read it as rows left; each pass's own stuck count is
+// taken off, and more than 16 stuck rows exclude none.
+func TestDoctorRepairRowsLeftIgnoresStuckRows(t *testing.T) {
+	stuck := repairSummary(t, fieldWindowSnapshot, func(r *anvilwallet.ReconcileSnapshot) {
+		r.RepairPasses, r.LastPassUnsettled, r.Stuck = 3, 1, 1
+	})
+	issues, out := doctorRepairOutput(t, stuck)
+	if issues != 1 || strings.Contains(out, "not finished after") || !strings.Contains(out, "1 wallet transactions stay unresolved") {
+		t.Fatalf("a stuck row in the window: issues=%d, output %q", issues, out)
+	}
+	for name, change := range map[string]func(*anvilwallet.ReconcileSnapshot){
+		"backfill": func(r *anvilwallet.ReconcileSnapshot) { r.BackfillUnsettled, r.BackfillStuck = 2, 2 },
+		"reorg":    func(r *anvilwallet.ReconcileSnapshot) { r.ReorgUnsettled, r.ReorgStuck = 1, 1 },
+	} {
+		s := repairSummary(t, fieldWindowSnapshot, func(r *anvilwallet.ReconcileSnapshot) { r.RepairPasses = 3; change(r) })
+		if _, out := doctorRepairOutput(t, s); strings.Contains(out, "not finished after") {
+			t.Fatalf("%s stuck rows counted as rows left: %q", name, out)
+		}
+	}
+	tooMany := repairSummary(t, fieldWindowSnapshot, func(r *anvilwallet.ReconcileSnapshot) {
+		r.RepairPasses, r.LastPassUnsettled, r.Stuck = 3, 20, 20
+	})
+	if _, out := doctorRepairOutput(t, tooMany); !strings.Contains(out, "not finished after 3 passes") {
+		t.Fatalf("more than 16 stuck rows exclude none: %q", out)
+	}
+}
+
+// TestDoctorRepairWarnsOnBackfillAndReorgRowsLeft: the backfill's and the
+// reorg pass's unsettled rows, which are not in the backlog, keep a repair
+// unfinished after three passes; one of them stuck beside another that is not
+// still counts the one that is not.
+func TestDoctorRepairWarnsOnBackfillAndReorgRowsLeft(t *testing.T) {
+	cases := map[string]func(*anvilwallet.ReconcileSnapshot){
+		"backfill": func(r *anvilwallet.ReconcileSnapshot) { r.BackfillUnsettled = 4 },
+		"reorg":    func(r *anvilwallet.ReconcileSnapshot) { r.ReorgUnsettled = 1 },
+		"backfill beside a stuck one": func(r *anvilwallet.ReconcileSnapshot) {
+			r.BackfillUnsettled, r.BackfillStuck = 3, 2
+		},
+	}
+	for name, change := range cases {
+		t.Run(name, func(t *testing.T) {
+			s := repairSummary(t, fieldWindowSnapshot, func(r *anvilwallet.ReconcileSnapshot) { r.RepairPasses = 3; change(r) })
+			issues, out := doctorRepairOutput(t, s)
+			if issues != 1 || !strings.Contains(out, "wallet repair is not finished after 3 passes (0 transactions left to examine)") {
+				t.Fatalf("issues=%d, output %q", issues, out)
+			}
+		})
 	}
 }

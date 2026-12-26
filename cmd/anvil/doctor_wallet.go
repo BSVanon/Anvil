@@ -152,7 +152,7 @@ func doctorWalletReport(cfg *config.Config, s *anvilwallet.WalletSummary, storag
 		issues++
 	}
 	if s.RepairActive && !rec.RecheckingAfterRestart && doctorRepairStalled(rec) {
-		warn("wallet repair has nothing left to examine but has not settled after %d passes; its settled state may not be saving (see the node log)", rec.RepairPasses)
+		warn("wallet repair has nothing left to examine but has not settled after %d passes; its settled state may not be saving, or a reorg check was refused (see the node log)", rec.RepairPasses)
 		issues++
 	}
 	if rec.LastCycleFailed {
@@ -174,18 +174,14 @@ func doctorWalletReport(cfg *config.Config, s *anvilwallet.WalletSummary, storag
 
 // doctorRepairUnfinished reports whether an active repair is unfinished:
 // the passes completed since it became active (not since boot) reached the
-// limit, and rows are still left to examine or unsettled. A wallet with
-// none left, such as one a new transaction only just unsettled, is not.
+// limit, and rows are still left to examine or unsettled (stuck rows do not
+// count: they hold nothing back and have their own line). A wallet with none
+// left, such as one a new transaction only just unsettled, is not.
 func doctorRepairUnfinished(rec anvilwallet.ReconcileSnapshot) bool {
 	if rec.RepairPasses < doctorRepairPassesBeforeWarn {
 		return false
 	}
-	return doctorRepairRowsLeft(rec)
-}
-
-// doctorRepairRowsLeft reports whether rows are left to examine or unsettled.
-func doctorRepairRowsLeft(rec anvilwallet.ReconcileSnapshot) bool {
-	return rec.Backlog > 0 || rec.LastPassUnsettled > 0 || rec.BackfillUnsettled > 0 || rec.ReorgUnsettled > 0
+	return rec.RowsLeft()
 }
 
 // doctorRepairStalled reports whether an active repair with nothing left to
@@ -193,7 +189,7 @@ func doctorRepairRowsLeft(rec anvilwallet.ReconcileSnapshot) bool {
 // not a window after a new transaction, but a wallet whose settled state
 // does not hold (for example its marker does not save).
 func doctorRepairStalled(rec anvilwallet.ReconcileSnapshot) bool {
-	return rec.RepairPasses >= doctorRepairNothingLeftPasses && !doctorRepairRowsLeft(rec)
+	return rec.RepairPasses >= doctorRepairNothingLeftPasses && !rec.RowsLeft()
 }
 
 // doctorTerminalNote adds the real backlog to a repair line once the

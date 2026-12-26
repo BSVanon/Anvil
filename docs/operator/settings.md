@@ -854,20 +854,23 @@ it.
 lookups are asked again sooner, and the fault behind each still keeps its
 transaction unsettled. `bad_proof` counts reads of stored proofs that could not
 be used, not distinct transactions.
-`passes_completed` counts every pending-transaction pass since the node
-started. `repair_passes` counts the passes completed since the repair last
-became active (the wallet went from settled to not settled, for example when
-a new wallet transaction arrived) and is 0 while the wallet is settled and
-not repairing. `anvil doctor` warns "wallet repair is not finished" only when
-`repair_passes` has reached 3 and rows are still left to examine
-(`backlog` above 0) or unsettled in a pass. A node that has been up for
-days and receives a transaction is therefore active for a short while with
-nothing left to examine, which doctor reports as running, not as a warning.
-A repair that has nothing left to examine but is still not settled after 12
-passes (a normal window after a new transaction takes one or two) warns
-"wallet repair has nothing left to examine but has not settled": the
-settled state may not be saving, and the node log says why ("wallet
-reconcile settled state was not saved").
+`passes_completed` counts every pending-transaction pass. It starts at 0 when
+the node starts, or, after a restart that restores the settled state saved on
+disk, at the count that state held, and goes on from there. `repair_passes`
+counts the passes completed since the repair last became active (the wallet
+went from settled to not settled, for example when a new wallet transaction
+arrived) and is 0 while the wallet is settled and not repairing. `anvil doctor`
+warns "wallet repair is not finished" only when `repair_passes` has reached 3
+and rows are still left: `backlog` above 0, or rows a pass left unsettled,
+not counting the stuck ones (they hold nothing back, unless there are more
+than 16, and have their own line). A node that has been up for days and
+receives a transaction is therefore active for a short while with nothing
+left to examine, which doctor reports as running, not as a warning. A repair
+that has nothing left to examine but is still not settled after 12 passes (a
+normal window after a new transaction takes one or two) warns "wallet repair
+has nothing left to examine but has not settled": its settled state may not be
+saving ("wallet reconcile settled state was not saved" in the node log), or a
+reorganisation check was refused (`reorg_refused`, above).
 
 Re-post. A pending transaction whose inputs are all verified unspent and that
 no source has seen is left alone, with one exception: the scanner's sweep of a

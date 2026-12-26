@@ -155,3 +155,20 @@ func passBacklog(settled bool, outcome *cycleOutcome, pass *reconcilePass) int64
 	}
 	return outcome.remaining + outcome.total
 }
+
+// RowsLeft reports whether rows are still left to examine or unsettled in a
+// way that keeps the wallet unsettled: a backlog, or a pass's unsettled rows
+// less its stuck ones, by the pass's own rule (reconcilePass.end): stuck
+// rows hold nothing back unless there are more than reconcileStuckMax of
+// them. The counters are the last pass's, so a settled wallet with stuck
+// rows reads as none left.
+func (s ReconcileSnapshot) RowsLeft() bool {
+	blocking := func(unsettled, stuck int) bool {
+		if stuck > reconcileStuckMax {
+			return unsettled > 0
+		}
+		return unsettled-stuck > 0
+	}
+	return s.Backlog > 0 || blocking(s.LastPassUnsettled, s.Stuck) ||
+		blocking(s.BackfillUnsettled, s.BackfillStuck) || blocking(s.ReorgUnsettled, s.ReorgStuck)
+}
