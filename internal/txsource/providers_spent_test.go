@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -106,6 +107,35 @@ func TestSpentStatus_BitailsLiveFixtures(t *testing.T) {
 			t.Fatalf("got spent=%v txid=%q err=%v, want an error and never spent=true", spent, txid, err)
 		}
 	})
+}
+
+// TestBitailsCannotConfirmIsOnlyTheDocumentedUnknown: only the documented
+// "unknown" reply for the outpoint (no spent field) is CannotConfirm. A reply
+// for the outpoint with no status, another status, or "unknown" with a spent
+// field fails the same way, with the same text, but is not CannotConfirm.
+func TestBitailsCannotConfirmIsOnlyTheDocumentedUnknown(t *testing.T) {
+	id := spentFixtureSpentOutTxid
+	for _, c := range []struct {
+		name, body string
+		cannot     bool
+	}{
+		{"documented unknown", string(readFixture(t, "bitails_status_unknown.json")), true},
+		{"no status", `{"txid":"` + id + `","index":1}`, false},
+		{"unexpected status", `{"txid":"` + id + `","index":1,"status":"pruned"}`, false},
+		{"exists without spent", `{"txid":"` + id + `","index":1,"status":"exists"}`, false},
+		{"unknown with spent", `{"txid":"` + id + `","index":1,"status":"unknown","spent":true}`, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			spent, txid, _, err := spentStatusFrom(t, Bitails, http.StatusOK, []byte(c.body), id, 1)
+			if err == nil || spent || txid != "" || CannotConfirm(err) != c.cannot {
+				t.Fatalf("got spent=%v txid=%q err=%v (cannot confirm %t), want an error, cannot confirm %t",
+					spent, txid, err, CannotConfirm(err), c.cannot)
+			}
+			if !strings.Contains(err.Error(), "provider's output status does not usably confirm either way") {
+				t.Fatalf("error text changed: %v", err)
+			}
+		})
+	}
 }
 
 // TestSpentStatus_WhatsOnChainFixtures parses WhatsOnChain's unspent (404)

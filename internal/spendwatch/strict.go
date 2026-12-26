@@ -16,15 +16,20 @@ const strictWithoutDeadlineTimeout = 2*time.Minute + checkWithoutDeadlineTimeout
 // StrictRefusal is why a strict check refused. Reason is ReasonRateLimited,
 // ReasonTimeout or ReasonNotEnoughProviders for a refusal that says nothing
 // about the coin (EveryCoin), else StatusSpent or StatusUnknown. Provider
-// names the provider whose answer refused, when one did.
+// names the provider whose answer refused, when one did. Reason stays the
+// first refusal; outage is set when it is about this coin but a later answer
+// in the same check would refuse every coin now: a provider failing to answer
+// (txsource.Unavailable), a daily cap, or a 429 hold not waited for because
+// of the re-ask cap or the deadline, or because it was beyond the bound.
 type StrictRefusal struct {
 	Reason   string
 	Provider string
+	outage   bool
 }
 
 // EveryCoin reports whether the refusal would refuse any coin asked now.
 func (r StrictRefusal) EveryCoin() bool {
-	return r.Reason == ReasonRateLimited || r.Reason == ReasonTimeout || r.Reason == ReasonNotEnoughProviders
+	return r.outage || r.Reason == ReasonRateLimited || r.Reason == ReasonTimeout || r.Reason == ReasonNotEnoughProviders
 }
 
 // CheckUnspentEverywhere checks each configured provider without consulting
@@ -86,11 +91,15 @@ func (w *Watcher) CheckUnspentEverywhereDetailed(ctx context.Context, outpoint, 
 	if s.refused.Reason == "" && retryTxID != "" && !s.namer {
 		s.refuse(ReasonNotEnoughProviders, "")
 	}
+	if s.outage && s.refused.Reason != "" && !s.refused.EveryCoin() {
+		s.refused.outage = true
+	}
 	return s.refused.Reason == "", s.refused
 }
 
 // strictCheck is one strict check's state; namer is set once a provider
-// that can name a spend has answered.
+// that can name a spend has answered, outage once an answer would refuse
+// every coin now (StrictRefusal's outage).
 type strictCheck struct {
 	w         *Watcher
 	key, txid string
@@ -99,6 +108,7 @@ type strictCheck struct {
 	waited    time.Duration
 	reasks    map[int]int // re-asks after a 429 hold, per provider
 	namer     bool
+	outage    bool
 	refused   StrictRefusal
 }
 
@@ -120,13 +130,21 @@ func (s *strictCheck) ask(ctx context.Context, i int) (reply, error) {
 			return r, nil
 		}
 		r.refusal = hold
-		if deadline, ok := ctx.Deadline(); s.refused.Reason != "" || s.reasks[i] >= strictReasksAfterHold ||
-			ok && !hold.Until.Before(deadline) {
+		if deadline, ok := ctx.Deadline(); s.reasks[i] >= strictReasksAfterHold || ok && !hold.Until.Before(deadline) {
+			s.outage = true
+			return r, nil
+		}
+		if s.refused.Reason != "" {
+			// Not judged against the bound: the check has already refused.
 			return r, nil
 		}
 		waited, err := txsource.WaitCooldownWithinBound(ctx, hold.Until, minimum, &s.waited)
-		if err != nil || !waited {
+		if err != nil {
 			return r, err
+		}
+		if !waited {
+			s.outage = true
+			return r, nil
 		}
 		s.reasks[i]++
 	}
@@ -159,10 +177,12 @@ func (s *strictCheck) judge(i int, r reply) {
 	case s.retryTxID != "" && !txsource.CanNameSpend(name) && txsource.CannotConfirm(r.err):
 		// Set aside: this provider cannot tell a spend by retryTxID apart.
 	case r.refusal != nil || errors.Is(r.err, errRateLimited):
+		s.outage = s.outage || r.refusal != nil && r.refusal.DailyCap
 		s.refuse(ReasonRateLimited, name)
 	case r.claimedSpend:
 		s.refuse(StatusSpent, name)
 	case txsource.Unavailable(r.err):
+		s.outage = true
 		s.refuse(ReasonNotEnoughProviders, name)
 	default:
 		s.refuse(StatusUnknown, name)

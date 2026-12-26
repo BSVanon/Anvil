@@ -45,13 +45,13 @@ type statusError struct{ code int }
 func (e *statusError) Error() string { return fmt.Sprintf("provider returned HTTP %d", e.code) }
 
 // Unavailable reports whether err is a provider failing to answer at all,
-// whatever was asked: a transport failure or an HTTP 5xx. Any other status
+// whatever was asked: a transport failure or an HTTP 500-599. Any other status
 // (400, 403, ...) may be about this request only, as may a reply that does
 // not parse or does not usably answer: those are not.
 func Unavailable(err error) bool {
 	var status *statusError
 	var transport *url.Error
-	return errors.As(err, &status) && status.code >= http.StatusInternalServerError || errors.As(err, &transport)
+	return errors.As(err, &status) && status.code >= http.StatusInternalServerError && status.code < 600 || errors.As(err, &transport)
 }
 
 // tscProof is the TSC-ish merkle-proof shape WhatsOnChain, BananaBlocks

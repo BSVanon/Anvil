@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"net/http/httptrace"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -98,6 +99,53 @@ func TestStep2RoutesNeverQuoteWhenRecoveryCannotRecord(t *testing.T) {
 				}
 				require.Contains(t, reply.body, "ERR_PAYMENT_RECORDING", row)
 				require.NotEmpty(t, reply.header.Get("Retry-After"), row)
+			}
+		})
+	}
+}
+
+// One offer decides from one free-space reading: with readings of 16 MiB,
+// then 0, then a statfs error, no reply contradicts the reading its offer
+// last made. A reading with no room for a header payment's record gives no
+// challenge (503 ERR_PAYMENT_RECORDING on /relay/q and /q/{id}); one with
+// room for the largest record gives the multipart offer.
+func TestStep2OfferDecidesFromOneDiskReading(t *testing.T) {
+	type reading struct {
+		free int64
+		err  error
+	}
+	for row, n := range newStep2Nodes(t) {
+		t.Run(step2PlainVectors[row], func(t *testing.T) {
+			readings := []reading{{16 << 20, nil}, {0, nil}, {1 << 40, errors.New("statfs failed")}}
+			var mu sync.Mutex
+			var last reading
+			reads := 0
+			setRecoveryDiskFree(n.srv.paymentGate.brc105.recovery, func(string) (int64, error) {
+				mu.Lock()
+				defer mu.Unlock()
+				last = readings[min(reads, len(readings)-1)]
+				reads++
+				return last.free, last.err
+			})
+			client := n.sdkClient(t, payingClient(t, brc105BuiltValid))
+			v := sdk411VectorOf(t, step2PlainVectors[row], "multipart")
+			for offer := range len(readings) {
+				reply := client.send(n.prepare(v.Steps[0], n.quote()))
+				mu.Lock()
+				used := last
+				mu.Unlock()
+				if used.err != nil || used.free <= brc105RecoveryMaxBytes {
+					require.Empty(t, reply.header.Get(headerBRC105Prefix), "offer %d challenged after reading %+v: %s", offer, used, reply.body)
+					require.Equal(t, http.StatusServiceUnavailable, reply.status, "offer %d: %s", offer, reply.body)
+					if !strings.HasPrefix(row, "*") {
+						require.Contains(t, reply.body, "ERR_PAYMENT_RECORDING", "offer %d", offer)
+					}
+					continue
+				}
+				require.Greater(t, used.free, int64(brc105StorageRecoveryMaxBytes))
+				require.Equal(t, http.StatusPaymentRequired, reply.status, "offer %d: %s", offer, reply.body)
+				require.NotEmpty(t, reply.header.Get(headerBRC105Prefix), "offer %d", offer)
+				require.Equal(t, "header, multipart", reply.header.Get(headerBRC105Transports), "offer %d", offer)
 			}
 		})
 	}

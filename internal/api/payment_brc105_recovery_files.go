@@ -72,23 +72,25 @@ func (rec brc105RecoveryRecord) hasLargeRecordBinding() bool {
 // free disk space for one header payment's record. A store that fails it can
 // record no payment, a header payment's included, so no offer is made (as for
 // a full store). A statfs error counts as no room. Settlement takes the slot.
-func (s *brc105RecoveryStore) canRecord() bool {
-	return s.ready() && storage.CheckWritableDirectory(s.dir) == nil && s.hasFreeSpace(brc105RecoveryMaxBytes)
-}
-
-// hasLargeRoom is whether the disk has free space for one record of the
-// largest size; the offer checks it after canRecord.
-func (s *brc105RecoveryStore) hasLargeRoom() bool {
-	return s.hasFreeSpace(brc105StorageRecoveryMaxBytes)
-}
-
-// hasFreeSpace reads the free space under dir through the diskFree seam; a
-// statfs error is no room.
-func (s *brc105RecoveryStore) hasFreeSpace(floor int64) bool {
+// It returns the free space it read: one offer judges hasLargeRoom from that
+// same reading, never from a second one.
+func (s *brc105RecoveryStore) canRecord() (free int64, ok bool) {
+	if !s.ready() || storage.CheckWritableDirectory(s.dir) != nil {
+		return 0, false
+	}
 	diskFree := s.diskFree
 	if diskFree == nil {
 		diskFree = storage.DiskFree
 	}
 	free, err := diskFree(s.dir)
-	return err == nil && free > floor
+	if err != nil {
+		return 0, false
+	}
+	return free, free > brc105RecoveryMaxBytes
+}
+
+// hasLargeRoom is whether free, canRecord's reading, leaves room for one
+// record of the largest size.
+func hasLargeRoom(free int64) bool {
+	return free > brc105StorageRecoveryMaxBytes
 }

@@ -106,6 +106,28 @@ func TestAutomaticMintSelectionStopsOnAProviderFailure(t *testing.T) {
 	}
 }
 
+// Each coin's first refusal is its own WhatsOnChain 400, but BananaBlocks'
+// slow 503 is an outage every coin would meet: selection stops after one
+// check, and the log line keeps the first reason and provider.
+func TestAutomaticMintSelectionStopsOnAnOutageBehindAPerCoinStatus(t *testing.T) {
+	h, strict, p, adv, logs := heldMint(t, 4)
+	h.reply(txsource.WhatsOnChain, 0, answerHTTP(http.StatusBadRequest))
+	h.reply(txsource.BananaBlocks, 0, func(w http.ResponseWriter, _ *http.Request) {
+		time.Sleep(450 * time.Millisecond)
+		w.WriteHeader(http.StatusServiceUnavailable)
+	})
+	if _, err := adv.CreateAdvertisements(oneAdvert); !errors.Is(err, wallet.ErrAdvertFunding) || len(p.submitted) != 0 {
+		t.Fatalf("mint error %v, submissions %v", err, p.submitted)
+	}
+	if got := strict.calls.Load(); got != 1 {
+		t.Fatalf("selection asked %d strict checks across four coins, want 1", got)
+	}
+	if got := h.requests(txsource.BananaBlocks); got != 1 {
+		t.Fatalf("BananaBlocks received %d requests, want 1", got)
+	}
+	oneRefusalLine(t, logs, spendwatch.StatusUnknown, txsource.WhatsOnChain)
+}
+
 func TestAdvertBroadcastCheckIsBounded(t *testing.T) {
 	funding := openFundedAdvertWallet(t, 50_000, nil, true)
 	funding.addFunding(t, 50_000, true)

@@ -212,10 +212,11 @@ func (pg *PaymentGate) addBRC105Offer(w http.ResponseWriter, r *http.Request) (b
 	advertise := multipart && !storageRequest && row.offerAdvertisesMultipart(r)
 	if multipart && !storageRequest {
 		recovery := pg.brc105.recovery
-		if !recovery.canRecord() {
+		free, ok := recovery.canRecord()
+		if !ok {
 			return false, errBRC105StorageRecordingUnavailable
 		}
-		if (advertise || row.offerNeedsLargeRecord) && !recovery.hasLargeRoom() {
+		if (advertise || row.offerNeedsLargeRecord) && !hasLargeRoom(free) {
 			if row.offerNeedsLargeRecord {
 				return false, errBRC105StorageRecordingUnavailable
 			}

@@ -75,7 +75,7 @@ type brc105RecoveryStore struct {
 	refused int
 	// passMu serializes retry passes: the startup pass and the scan ticks.
 	passMu sync.Mutex
-	// diskFree reads the free space under dir for canRecord and hasLargeRoom
+	// diskFree reads the free space under dir for canRecord, once per call
 	// (storage.DiskFree when nil).
 	diskFree func(string) (int64, error)
 	now      func() time.Time

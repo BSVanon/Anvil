@@ -2,6 +2,7 @@ package spendwatch
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -113,5 +114,84 @@ func TestStrictRefusalsWithoutAnAnswer(t *testing.T) {
 	if ok, refusal := w.CheckUnspentEverywhereDetailed(t.Context(), coin, ""); ok ||
 		refusal != (StrictRefusal{Reason: ReasonNotEnoughProviders}) || !refusal.EveryCoin() {
 		t.Fatalf("no providers gave %t, %+v", ok, refusal)
+	}
+}
+
+func TestStrictRetrySetsAsideOnlyTheDocumentedUnknown(t *testing.T) {
+	spender, _ := spenders()
+	for _, c := range []struct {
+		name, body string
+		want       bool
+	}{
+		{"documented unknown", `{"txid":"%s","index":%d,"status":"unknown"}`, true},
+		{"no status", `{"txid":"%s","index":%d}`, false},
+		{"unexpected status", `{"txid":"%s","index":%d,"status":"pruned"}`, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			// Both providers that can name a spend answer unspent.
+			h, w, _, coin := strictFixture(t, nil, defaultOrder...)
+			h.set(txsource.Bitails, func(_, txid string, vout uint32) (int, string) {
+				return http.StatusOK, fmt.Sprintf(c.body, txid, vout)
+			})
+			ok, refusal := w.CheckUnspentEverywhereDetailed(t.Context(), coin, spender)
+			if ok != c.want {
+				t.Fatalf("the retry question gave %t (%+v), want %t", ok, refusal, c.want)
+			}
+			if !ok && (refusal.Reason != StatusUnknown || refusal.Provider != txsource.Bitails || refusal.EveryCoin()) {
+				t.Fatalf("refusal %+v, want Bitails' unusable reply", refusal)
+			}
+			if ok, _ := w.CheckUnspentEverywhereDetailed(t.Context(), coin, ""); ok {
+				t.Fatal("the fresh question passed without Bitails' unspent")
+			}
+		})
+	}
+}
+
+// After a refusal about this coin (WhatsOnChain's 400), a later answer that
+// would refuse every coin now makes the refusal EveryCoin; the first reason
+// and provider stay.
+func TestStrictCarriesAnOutageBehindAPerCoinRefusal(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		setup  func(*heldStub, *txsource.Providers, string)
+		every  bool
+		within time.Duration
+	}{
+		{"no outage", func(*heldStub, *txsource.Providers, string) {}, false, 0},
+		{"5xx", func(h *heldStub, _ *txsource.Providers, _ string) {
+			h.set(txsource.BananaBlocks, answerStatus(http.StatusServiceUnavailable))
+		}, true, 0},
+		{"daily cap", func(_ *heldStub, p *txsource.Providers, coin string) {
+			id, _, _ := strings.Cut(coin, ".")
+			for i := 0; i < 1000; i++ {
+				if _, _, _, err := p.SpentStatus(context.Background(), txsource.Bitails, id, 0); err != nil {
+					panic(err)
+				}
+			}
+		}, true, 0},
+		{"hold past the deadline", func(h *heldStub, _ *txsource.Providers, _ string) {
+			h.hold(txsource.BananaBlocks, 1, "5")
+		}, true, 2 * time.Second},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			policies := txsource.Policies{txsource.Bitails: {RatePerSec: 1e6, Burst: 1000}}
+			h, w, p, coin := strictFixture(t, policies, defaultOrder...)
+			h.set(txsource.WhatsOnChain, answerStatus(http.StatusBadRequest))
+			c.setup(h, p, coin)
+			ctx := t.Context()
+			if c.within > 0 {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithTimeout(ctx, c.within)
+				defer cancel()
+			}
+			start := time.Now()
+			ok, refusal := w.CheckUnspentEverywhereDetailed(ctx, coin, "")
+			if ok || refusal.Reason != StatusUnknown || refusal.Provider != txsource.WhatsOnChain || refusal.EveryCoin() != c.every {
+				t.Fatalf("got %t, %+v (every coin %t); want WhatsOnChain's unknown, every coin %t", ok, refusal, refusal.EveryCoin(), c.every)
+			}
+			if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
+				t.Fatalf("check waited %v", elapsed)
+			}
+		})
 	}
 }

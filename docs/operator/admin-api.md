@@ -553,26 +553,51 @@ for its first confirmation, `federation.advert_url` warns with
 warning is `advert_no_verified_funding`. Fund the node with a mined coin.
 
 The spend answer is asked when the coin is chosen, again before the mint is
-submitted, and before each broadcast. A provider in a 429 hold is waited for
-only when the hold ends within its minimum cool-down
+submitted, before each broadcast and when the node admits the signed advert
+locally for delivery (not on each later send to a tracker). A provider in a
+429 hold is waited for only when the hold ends within its minimum cool-down
 (`content_sources.<source>.cooldown_min`, 60 s by default), at most two
-minimum cool-downs and two re-asks per check, and must then answer afresh. A longer hold, a
-daily cap, an error or a spend refuses the coin. A check reports its first
-refusal. A refusal from a rate limit, a timeout or an unavailable provider (a
-transport failure or an HTTP 5xx) ends coin selection for that attempt. A
-refusal of one coin (a spend, another HTTP status such as 400 or 403, or an
-unusable reply) moves on to the next coin.
-A re-post of a transaction already sent also accepts "spent by this same
-transaction"; a provider that cannot name a spend (Bitails) is then set aside
-when it cannot confirm, and at least one provider that can name one must
-answer.
+minimum cool-downs per check and two re-asks per provider, and must then
+answer afresh. A longer hold, a daily cap, an error or a spend refuses the
+coin.
 
-At coin selection, at the re-check before submit and before tracker delivery,
+A check reports its first refusal. Coin selection for that attempt ends when
+the refusal is from a rate limit, a timeout or an unavailable provider (a
+transport failure or an HTTP 500-599), and also when
+the first refusal is about this coin but the same check then met an
+unavailable provider, a daily cap, or a 429 hold it did not wait for because
+the hold ran past the bound, the re-ask limit or the check's deadline. A hold
+skipped only because the check had already refused does not end selection.
+Otherwise a refusal of one coin (a spend, another HTTP status such as 400 or
+403, or an unusable reply) moves on to the next coin. Treating a 5xx as
+provider-wide is a heuristic: a provider's 500 for one coin ends that
+attempt's selection even if another coin would have passed.
+
+The check at selection and the re-check before submit ask whether the coin is
+unspent. The check before each broadcast, the first broadcast included, and
+the delivery check ask with the signed transaction's txid: "spent by this
+transaction" also passes. Bitails cannot name a spend, so it is set aside on
+that question only when it gives its documented "cannot confirm" reply
+(status `unknown` for that output, with no `spent` field); any other unusable
+reply refuses. At least one provider that can name a spend (WhatsOnChain or
+BananaBlocks) must answer. Automatic adverts therefore need `whatsonchain` or
+`bananablocks` in `[providers].order`: with only Bitails, a mint can be signed
+but its broadcast and delivery checks always refuse, so the advert stays
+pending.
+
+At coin selection, at the re-check before submit and at the delivery check,
 the check has no deadline of its own, and its spend answer takes at most
-150 s. The check before each broadcast, mining proof included, takes at most
-30 s, as in v3.10.2, because the posting pass holds its journal lock through
-it. It waits only for a hold that ends within those 30 s. A longer hold
-refuses that broadcast, and the node re-posts at the next block.
+150 s. The check before each broadcast takes at most 30 s in all, mining-proof
+fetch included (v3.10.2 gave the spend answer its own 30 s after the proof
+fetch), because the posting pass holds its journal lock through it. It waits
+only for a hold that ends within those 30 s. A longer hold refuses that
+broadcast, and the node re-posts at the next block. Keep each provider's
+pacing fast enough for one check's requests (raw transaction, block height,
+mining proof, spend status) to fit well inside 30 s. A provider at very slow
+pacing, for example the only provider at `burst` 1 and `rate_per_sec` 0.1,
+can space those requests 10 s apart, so every broadcast check runs out of
+time and a signed advert is never broadcast. The defaults (3 to 10 requests
+per second) are well clear of this.
 
 The waits are sized to the default `cooldown_min`. With `cooldown_min` at or
 above 150 s, a 429 without `Retry-After` during a check with no deadline holds
@@ -587,11 +612,13 @@ Selection checks one coin at a time, and each check's wait is bounded on its
 own. A walk over several coins that each wait out a hold and are then refused
 for their own reason therefore takes longer, up to one bounded check per coin.
 The attempt runs in the background. Meanwhile it holds the node's advert
-actions, so an operator advert withdrawal waits for it. The next attempt
-starts fresh. A stop does not cut a check's wait short. If an operator advert
-recovery is queued behind the attempt, the stop waits for the attempt, at most
-until the service stop timeout (30 s in the unit `anvil deploy` writes) ends
-the process. The next start resumes from the posting record.
+actions lock, also while a check waits out a hold, so the startup advert
+sync, an operator advert withdrawal and the admin advert list can wait for it.
+The next attempt starts fresh. A stop does not cut a check's wait short. If an
+operator advert recovery is queued behind the attempt, the stop waits for the
+attempt, at most until the service stop timeout (30 s in the unit
+`anvil deploy` writes) ends the process. The next start resumes from the
+posting record.
 
 A funding refusal writes one Info line, `advert funding check refused`, with
 its `class` (`rate_limited`, `timeout`, `not_enough_providers`, `spent`,

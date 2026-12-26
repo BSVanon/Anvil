@@ -221,12 +221,21 @@ func decodeBitailsStatus(body []byte, txid string, vout uint32) (bool, string, b
 	if r.Status == "exists" && r.Spent != nil && !*r.Spent {
 		return false, "", false, nil
 	}
-	return false, "", false, errCannotConfirm
+	if r.Status == "unknown" && r.Spent == nil {
+		return false, "", false, errCannotConfirm
+	}
+	return false, "", false, errUnusableStatus
 }
 
-// errCannotConfirm is Bitails' status reply that confirms neither unspent
-// nor a spend: a spent output and a nonexistent one both give it.
-var errCannotConfirm = errors.New("provider's output status does not usably confirm either way")
+// errCannotConfirm is Bitails' documented status reply that confirms neither
+// unspent nor a spend: status "unknown" with no spent field, which a spent
+// output and a nonexistent one both give. errUnusableStatus, with the same
+// text, is any other reply for the outpoint that confirms nothing: an
+// ordinary failure, never set aside as "cannot confirm".
+var (
+	errCannotConfirm  = errors.New("provider's output status does not usably confirm either way")
+	errUnusableStatus = errors.New("provider's output status does not usably confirm either way")
+)
 
 // CannotConfirm reports whether err is a provider's reply that confirms
 // neither unspent nor a spend (Bitails' "unknown"), not a failure to answer.

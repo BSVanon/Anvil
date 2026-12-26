@@ -43,9 +43,13 @@ func (pg *PaymentGate) sidecarPaymentReadiness(methods sidecarPaymentMethods) (r
 	}
 	// A recovery store that can record no payment (full, read-only, or a file
 	// in place of its directory) drops BRC-105 from the offer.
-	if methods&sidecarBRC105 != 0 &&
-		(pg.brc105.prefixes.ready() != nil || !pg.brc105.recovery.canRecord()) {
+	if methods&sidecarBRC105 != 0 && pg.brc105.prefixes.ready() != nil {
 		methods &^= sidecarBRC105
+	}
+	if methods&sidecarBRC105 != 0 {
+		if _, ok := pg.brc105.recovery.canRecord(); !ok {
+			methods &^= sidecarBRC105
+		}
 	}
 	offers = methods
 	if offers&sidecarBRC105 != 0 && !pg.brc105.prefixes.hasIssueCapacity() {
