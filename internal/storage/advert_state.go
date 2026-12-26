@@ -51,7 +51,7 @@ func (s *Store) AdvertiseObject(ctx context.Context, advertiser *Advertiser, id 
 			s.wakeAdvertRetry()
 		}
 	}()
-	pending, _, _, err = s.recoverWalletAdvert(ctx, advertiser, obj, pending, false)
+	pending, _, _, err = s.recoverWalletAdvert(ctx, advertiser, obj, pending, false, false)
 	if err != nil {
 		return true, err
 	}
@@ -107,7 +107,7 @@ func (mintCreateMarker) Error() string { return "" }
 // the advert reconciliation (keep=true). Only a lookup that succeeds and
 // finds no output leaves mintErr a refusal (keep=false).
 func (s *Store) recoverFailedMint(ctx context.Context, advertiser *Advertiser, obj Object, mintErr error) (Advertisement, bool, error) {
-	recovered, _, found, err := s.recoverWalletAdvert(ctx, advertiser, obj, Advertisement{}, false)
+	recovered, _, found, err := s.recoverWalletAdvert(ctx, advertiser, obj, Advertisement{}, false, false)
 	if err != nil {
 		return Advertisement{}, true, errors.Join(mintErr, err)
 	}
@@ -170,7 +170,7 @@ func (s *Store) renewLocked(ctx context.Context, advertiser *Advertiser, obj Obj
 		return marker.PrevExpiry, marker.Expiry, true, nil
 	}
 	var recovered bool
-	pending, renewedExpiry, recovered, err = s.recoverWalletAdvert(ctx, advertiser, obj, pending, allowTakedown)
+	pending, renewedExpiry, recovered, err = s.recoverWalletAdvert(ctx, advertiser, obj, pending, allowTakedown, true)
 	if err != nil {
 		return prev, 0, true, err
 	}
@@ -229,11 +229,13 @@ func (s *Store) renewLocked(ctx context.Context, advertiser *Advertiser, obj Obj
 // recoverWalletAdvert is the single recovery gate used before either initial
 // minting or renewal. A spendable wallet output wins over creating a new
 // action, including when reconciliation discovers an unrecorded successor.
-func (s *Store) recoverWalletAdvert(ctx context.Context, advertiser *Advertiser, obj Object, pending Advertisement, allowTakedown bool) (Advertisement, int64, bool, error) {
+// renewal skips a wallet output it cannot read rather than refuse a renewal
+// that may already be paid (matchingWalletAdvertisements).
+func (s *Store) recoverWalletAdvert(ctx context.Context, advertiser *Advertiser, obj Object, pending Advertisement, allowTakedown, renewal bool) (Advertisement, int64, bool, error) {
 	if pending.Outpoint != "" {
 		return pending, obj.PendingAdvertExpiry, false, nil
 	}
-	found, ok, err := advertiser.findWalletAdvertisement(ctx, obj)
+	found, ok, err := advertiser.findWalletAdvertisement(ctx, obj, renewal)
 	if err != nil {
 		return Advertisement{}, 0, false, err
 	}

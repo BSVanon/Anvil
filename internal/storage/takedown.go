@@ -157,7 +157,7 @@ func (s *Store) finishTakedown(ctx context.Context, advertiser *Advertiser, obj 
 		}
 	}
 
-	outputs, err := advertiser.matchingWalletAdvertisements(ctx, current)
+	outputs, err := advertiser.matchingWalletAdvertisements(ctx, current, false)
 	if err != nil {
 		return err
 	}
@@ -202,7 +202,7 @@ func (s *Store) finishTakedown(ctx context.Context, advertiser *Advertiser, obj 
 			return errors.New("UHRP revocation is not fully submitted")
 		}
 	}
-	remaining, err := advertiser.matchingWalletAdvertisements(ctx, current)
+	remaining, err := advertiser.matchingWalletAdvertisements(ctx, current, false)
 	if err != nil {
 		return err
 	}

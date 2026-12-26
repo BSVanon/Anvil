@@ -32,7 +32,7 @@ func (a *Advertiser) advertisementSpendable(ctx context.Context, obj Object, out
 	if a == nil || a.wallet == nil {
 		return false, errors.New("UHRP advertiser is unavailable")
 	}
-	outputs, err := a.matchingWalletAdvertisements(ctx, obj)
+	outputs, err := a.matchingWalletAdvertisements(ctx, obj, false)
 	if err != nil {
 		return false, err
 	}
@@ -46,9 +46,10 @@ func (a *Advertiser) advertisementSpendable(ctx context.Context, obj Object, out
 
 // findWalletAdvertisement treats the wallet basket as the durable record of a
 // finalized advert. It returns the farthest-expiring spendable output other
-// than the advert currently recorded on the object.
-func (a *Advertiser) findWalletAdvertisement(ctx context.Context, obj Object) (walletAdvertisement, bool, error) {
-	outputs, err := a.matchingWalletAdvertisements(ctx, obj)
+// than the advert currently recorded on the object. renewal skips a tagged
+// output it cannot read (matchingWalletAdvertisements).
+func (a *Advertiser) findWalletAdvertisement(ctx context.Context, obj Object, renewal bool) (walletAdvertisement, bool, error) {
+	outputs, err := a.matchingWalletAdvertisements(ctx, obj, renewal)
 	if err != nil {
 		return walletAdvertisement{}, false, err
 	}
@@ -92,7 +93,14 @@ func isRenewalSuccessor(advert walletAdvertisement, obj Object) bool {
 	return false
 }
 
-func (a *Advertiser) matchingWalletAdvertisements(ctx context.Context, obj Object) ([]walletAdvertisement, error) {
+// matchingWalletAdvertisements lists the wallet's spendable adverts for obj.
+// A tagged output whose transaction cannot be read is the object's recorded
+// current or pending advert when its outpoint says so: the node holds that
+// advert's BEEF and uses it. Any other unreadable output makes the lookup
+// inconclusive (an error), unless skipUnreadable: a renewal skips it, as
+// v3.10.2 did, so a paid renewal is not refused by a row it cannot use
+// (the spend of the current advert still decides it).
+func (a *Advertiser) matchingWalletAdvertisements(ctx context.Context, obj Object, skipUnreadable bool) ([]walletAdvertisement, error) {
 	if a == nil || a.wallet == nil {
 		return nil, errors.New("UHRP advertiser is unavailable")
 	}
@@ -120,6 +128,13 @@ func (a *Advertiser) matchingWalletAdvertisements(ctx context.Context, obj Objec
 			continue
 		}
 		advert, err := walletAdvertFromOutput(result.BEEF, output, expected)
+		if held, ok := obj.heldAdvert(output.Outpoint.String()); ok && errors.Is(err, errAdvertUndecodable) {
+			outputs = append(outputs, held)
+			continue
+		}
+		if errors.Is(err, errAdvertUndecodable) && skipUnreadable {
+			continue
+		}
 		if errors.Is(err, errAdvertUndecodable) {
 			// A tagged, spendable output whose transaction cannot be read may
 			// be this object's advert: the lookup cannot say it is absent.
@@ -138,6 +153,18 @@ func (a *Advertiser) matchingWalletAdvertisements(ctx context.Context, obj Objec
 		}
 	}
 	return outputs, nil
+}
+
+// heldAdvert is the object's recorded current or pending advert at outpoint,
+// with the BEEF the node stored for it.
+func (o Object) heldAdvert(outpoint string) (walletAdvertisement, bool) {
+	switch {
+	case outpoint == o.AdvertOutpoint && len(o.AdvertBEEF) > 0:
+		return walletAdvertisement{Advertisement{Outpoint: outpoint, BEEF: append([]byte(nil), o.AdvertBEEF...)}, o.Expiry}, true
+	case outpoint == o.PendingAdvertOutpoint && len(o.PendingAdvertBEEF) > 0:
+		return walletAdvertisement{Advertisement{Outpoint: outpoint, BEEF: append([]byte(nil), o.PendingAdvertBEEF...)}, o.PendingAdvertExpiry}, true
+	}
+	return walletAdvertisement{}, false
 }
 
 // errAdvertUndecodable marks a wallet output whose BEEF is absent, does not

@@ -245,19 +245,28 @@ directory, written atomically with private modes. It covers storage only. It
 does not cover `/content`.
 
 The node wallet may list a tagged advert output for a file but fail to return
-that output's transaction. The node then cannot tell whether the output is the
-file's advert, so it treats the lookup as inconclusive and does not act on a
-guess: it keeps the file and its bytes. The request that met it (an upload, a
-renewal or a takedown) answers HTTP 500, and the node logs a Warn line,
-`storage request failed`, naming the operation. The background advert pass
-then retries the file's advert, and its takedown if one is marked, with
-backoff: 1 s, doubling up to 1 min. That pass writes no log line of its own.
-It does not repeat a renewal: the renewal that met the lookup built no
-transaction. While a takedown waits, the file is not
+that output's transaction. When the output is the file's own recorded advert
+(its outpoint is the one the node stored), the node uses the transaction it
+holds and goes on. A renewal skips any other such output and renews from the
+advert it holds, so a paid renewal is not refused for it. Otherwise (an
+upload or pull, the advert pass, or a takedown) the node cannot tell whether
+the output is the file's advert, so it treats the lookup as inconclusive and
+does not act on a guess: it keeps the file and its bytes. An upload or pull
+that met it answers HTTP 500, but the file is kept and served, and the node
+logs a Warn line, `storage request failed`, naming the operation. The
+background advert pass then retries the file's advert, and its takedown if
+one is marked, with backoff: 1 s, doubling up to 1 min. That pass writes no
+log line of its own. While a takedown waits, the file is not
 served: its marker already hides it from `/cdn`, `/find` and `/list`, but the
 bytes stay on disk until the takedown completes. No doctor row or admin field
 shows the retry. The `pending adverts` count in `anvil storage status` covers
 only files whose advert transaction is waiting to be admitted.
+
+A paid renewal is charged before the node renews, and a payment buys one
+attempt. A renewal that still fails after the charge (the wallet's listing
+fails outright, or the old advert can no longer be spent) answers HTTP 500,
+keeps the payment and extends nothing; resending the identical payment is
+refused, since only a successful answer is kept for replay.
 
 If the blocklist file is corrupt, uploads and pulls are refused and `anvil
 doctor` fails `storage.blocklist`. Reads and takedowns keep working. While the
