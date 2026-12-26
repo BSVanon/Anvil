@@ -15,6 +15,7 @@ import (
 	"github.com/BSVanon/Anvil/internal/nodepost"
 	"github.com/BSVanon/Anvil/internal/overlay/federation"
 	"github.com/BSVanon/Anvil/internal/overlay/publication"
+	"github.com/BSVanon/Anvil/internal/spendwatch"
 	"github.com/BSVanon/Anvil/internal/txrelay"
 	"github.com/BSVanon/Anvil/internal/wallet"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/advertiser"
@@ -28,6 +29,10 @@ type advertSpendFunc func(context.Context, string, string) bool
 
 func (f advertSpendFunc) CheckUnspentEverywhere(ctx context.Context, coin, retry string) bool {
 	return f(ctx, coin, retry)
+}
+
+func (f advertSpendFunc) CheckUnspentEverywhereDetailed(ctx context.Context, coin, retry string) (bool, spendwatch.StrictRefusal) {
+	return advertSpendAnswer(f(ctx, coin, retry)).CheckUnspentEverywhereDetailed(ctx, coin, retry)
 }
 
 func TestWalletRefusesAdvertChangeUntilPosterRetires(t *testing.T) {

@@ -75,7 +75,7 @@ func (f *retentionFixture) settleChosen(p *nodepost.Poster) {
 }
 
 func (w *retentionWallet) BuildAdvertMint(_ context.Context, _ *ec.PrivateKey, args wallet.CreateActionArgs,
-	_ func(context.Context, string) []byte, keep func([]byte, string) error,
+	_ func(context.Context, string) ([]byte, error), keep func([]byte, string) error,
 ) (nodepost.Candidate, error) {
 	w.mints++
 	funding := overlaytest.FundingTx()

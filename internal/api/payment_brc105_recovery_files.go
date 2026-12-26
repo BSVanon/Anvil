@@ -68,20 +68,27 @@ func (rec brc105RecoveryRecord) hasLargeRecordBinding() bool {
 }
 
 // canRecord is the offer-time check for a multipart-capable route outside
-// storage: a free slot and a directory the node can read, write and search.
-// A store that fails it can record no payment, a header payment's included,
-// so no offer is made (as for a full store). Settlement takes the slot.
+// storage: a free slot, a directory the node can read, write and search, and
+// free disk space for one header payment's record. A store that fails it can
+// record no payment, a header payment's included, so no offer is made (as for
+// a full store). A statfs error counts as no room. Settlement takes the slot.
 func (s *brc105RecoveryStore) canRecord() bool {
-	return s.ready() && storage.CheckWritableDirectory(s.dir) == nil
+	return s.ready() && storage.CheckWritableDirectory(s.dir) == nil && s.hasFreeSpace(brc105RecoveryMaxBytes)
 }
 
 // hasLargeRoom is whether the disk has free space for one record of the
 // largest size; the offer checks it after canRecord.
 func (s *brc105RecoveryStore) hasLargeRoom() bool {
+	return s.hasFreeSpace(brc105StorageRecoveryMaxBytes)
+}
+
+// hasFreeSpace reads the free space under dir through the diskFree seam; a
+// statfs error is no room.
+func (s *brc105RecoveryStore) hasFreeSpace(floor int64) bool {
 	diskFree := s.diskFree
 	if diskFree == nil {
 		diskFree = storage.DiskFree
 	}
 	free, err := diskFree(s.dir)
-	return err == nil && free > brc105StorageRecoveryMaxBytes
+	return err == nil && free > floor
 }

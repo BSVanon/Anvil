@@ -120,13 +120,31 @@ func (a *Advertiser) matchingWalletAdvertisements(ctx context.Context, obj Objec
 			continue
 		}
 		advert, err := walletAdvertFromOutput(result.BEEF, output, expected)
+		if errors.Is(err, errAdvertUndecodable) {
+			// A tagged, spendable output whose transaction cannot be read may
+			// be this object's advert: the lookup cannot say it is absent.
+			return nil, fmt.Errorf("UHRP advertisement lookup is inconclusive: %w", err)
+		}
 		if err != nil {
 			continue
 		}
 		outputs = append(outputs, advert)
 	}
+	if len(outputs) == 0 {
+		// A wallet that answers after the context ended may have cut its
+		// listing short: an empty reply is not a conclusive miss then.
+		if err := ctx.Err(); err != nil {
+			return nil, fmt.Errorf("list UHRP advertisements: %w", err)
+		}
+	}
 	return outputs, nil
 }
+
+// errAdvertUndecodable marks a wallet output whose BEEF is absent, does not
+// parse, or lacks the output's transaction (errors.Is). It is the lookup's
+// inconclusive answer, unlike an advert that decodes but names another
+// object, which is a genuine non-match.
+var errAdvertUndecodable = errors.New("wallet UHRP advertisement transaction is unreadable")
 
 func (a *Advertiser) advertExpectation(ctx context.Context, obj Object) (advertExpectation, error) {
 	identity, err := a.wallet.GetPublicKey(ctx, wallet.GetPublicKeyArgs{IdentityKey: true}, "")
@@ -146,14 +164,17 @@ func (a *Advertiser) advertExpectation(ctx context.Context, obj Object) (advertE
 
 func walletAdvertFromOutput(raw []byte, output wallet.Output, expected advertExpectation) (walletAdvertisement, error) {
 	if len(raw) == 0 {
-		return walletAdvertisement{}, errors.New("wallet UHRP advertisement has no BEEF")
+		return walletAdvertisement{}, fmt.Errorf("wallet UHRP advertisement has no BEEF: %w", errAdvertUndecodable)
 	}
 	beef, err := transaction.NewBeefFromBytes(raw)
 	if err != nil {
-		return walletAdvertisement{}, fmt.Errorf("parse wallet UHRP BEEF: %w", err)
+		return walletAdvertisement{}, fmt.Errorf("parse wallet UHRP BEEF: %w: %w", err, errAdvertUndecodable)
 	}
 	tx := beef.FindTransactionByHash(&output.Outpoint.Txid)
-	if tx == nil || uint64(output.Outpoint.Index) >= uint64(len(tx.Outputs)) {
+	if tx == nil {
+		return walletAdvertisement{}, fmt.Errorf("wallet UHRP advertisement transaction is missing: %w", errAdvertUndecodable)
+	}
+	if uint64(output.Outpoint.Index) >= uint64(len(tx.Outputs)) {
 		return walletAdvertisement{}, errors.New("wallet UHRP advertisement output is missing")
 	}
 	parsed := pushdrop.Decode(tx.Outputs[output.Outpoint.Index].LockingScript)
@@ -166,7 +187,7 @@ func walletAdvertFromOutput(raw []byte, output wallet.Output, expected advertExp
 	}
 	atomic, err := beef.AtomicBytes(&output.Outpoint.Txid)
 	if err != nil {
-		return walletAdvertisement{}, fmt.Errorf("encode wallet UHRP BEEF: %w", err)
+		return walletAdvertisement{}, fmt.Errorf("encode wallet UHRP BEEF: %w: %w", err, errAdvertUndecodable)
 	}
 	return walletAdvertisement{
 		Advertisement: Advertisement{Outpoint: output.Outpoint.String(), BEEF: atomic},

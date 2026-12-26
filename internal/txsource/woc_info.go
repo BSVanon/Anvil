@@ -110,19 +110,32 @@ func (p *Providers) FetchWhatsOnChainTxInfoWaitingCooldown(ctx context.Context, 
 			continue
 		}
 
-		now := time.Now()
-		delay := refusal.Until.Sub(now)
-		if delay < 0 {
-			delay = 0
-		}
-		if refusal.Until.After(now.Add(minimum)) || cooldownWaited+delay > 2*minimum {
-			return nil, err
-		}
-		if waitErr := waitUntil(ctx, refusal.Until); waitErr != nil {
+		waited, waitErr := WaitCooldownWithinBound(ctx, refusal.Until, minimum, &cooldownWaited)
+		if waitErr != nil {
 			return nil, waitErr
 		}
-		cooldownWaited += delay
+		if !waited {
+			return nil, err
+		}
 	}
+}
+
+// WaitCooldownWithinBound waits out a 429 hold that ends at until, but only
+// when it ends within one minimum cool-down from now and the call's
+// cool-down waits, *waited plus this one, stay within two minimum
+// cool-downs. Outside that bound it reports false without waiting. After a
+// wait it adds the wait to *waited. ctx ending returns ctx's error.
+func WaitCooldownWithinBound(ctx context.Context, until time.Time, minimum time.Duration, waited *time.Duration) (bool, error) {
+	now := time.Now()
+	delay := max(until.Sub(now), 0)
+	if until.After(now.Add(minimum)) || *waited+delay > 2*minimum {
+		return false, nil
+	}
+	if err := waitUntil(ctx, until); err != nil {
+		return false, err
+	}
+	*waited += delay
+	return true, nil
 }
 
 func cooldownRefusalFrom(err error) *GateRefusal {

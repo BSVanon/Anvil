@@ -272,7 +272,6 @@ func (w *storageActionWallet) ListOutputs(ctx context.Context, args sdkwallet.Li
 		return w.Interface.ListOutputs(ctx, args, originator)
 	}
 	w.mu.Lock()
-	defer w.mu.Unlock()
 	result := &sdkwallet.ListOutputsResult{}
 	for _, stored := range w.outputs {
 		if stored.basket != args.Basket || !storageTagsMatch(stored.output.Tags, args.Tags, args.TagQueryMode) {
@@ -285,8 +284,20 @@ func (w *storageActionWallet) ListOutputs(ctx context.Context, args sdkwallet.Li
 		result.Outputs = append(result.Outputs, output)
 		result.TotalOutputs++
 		if args.Include == sdkwallet.OutputIncludeEntireTransactions {
-			result.BEEF = append([]byte(nil), stored.beef...)
+			// One BEEF holds every listed transaction, as the wallet's does.
+			merged := transaction.NewBeefV2()
+			if len(result.BEEF) != 0 {
+				_ = merged.MergeBeefBytes(result.BEEF)
+			}
+			_ = merged.MergeBeefBytes(stored.beef)
+			if body, err := merged.Bytes(); err == nil {
+				result.BEEF = body
+			}
 		}
+	}
+	w.mu.Unlock()
+	if override := w.listOverride.Load(); override != nil {
+		return (*override)(ctx, result)
 	}
 	return result, nil
 }

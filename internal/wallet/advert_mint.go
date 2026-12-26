@@ -22,8 +22,10 @@ var ErrAdvertFundingUnconfirmed = fmt.Errorf("advert_funding_unconfirmed: %w", E
 
 // BuildAdvertMint chooses a wallet-owned coin that the caller verified against
 // the node's current chain view and provider walk, and signs only that input.
+// verify returns a coin's checked BEEF, or nil; its error means the refusal
+// applies to every coin, so the selection stops there.
 func (nw *NodeWallet) BuildAdvertMint(ctx context.Context, key *ec.PrivateKey, args sdk.CreateActionArgs,
-	verify func(context.Context, string) []byte, keep func([]byte, string) error,
+	verify func(context.Context, string) ([]byte, error), keep func([]byte, string) error,
 ) (nodepost.Candidate, error) {
 	const pageSize = 100
 	minimum, err := advertMintMinimum(args.Outputs)
@@ -57,9 +59,12 @@ func (nw *NodeWallet) BuildAdvertMint(ctx context.Context, key *ec.PrivateKey, a
 				continue
 			}
 			coin := fmt.Sprintf("%s.%d", *row.TxID, row.Vout)
-			beef := verify(ctx, coin)
+			beef, everyCoin := verify(ctx, coin)
 			if len(beef) == 0 && nw.isUnconfirmedCredit(ctx, *row.TxID) {
 				fundingErr = ErrAdvertFundingUnconfirmed
+			}
+			if everyCoin != nil {
+				return nodepost.Candidate{}, fundingErr
 			}
 			tx, err := transaction.NewTransactionFromBEEF(beef)
 			if err != nil || tx.TxID().String() != *row.TxID || uint64(row.Vout) >= uint64(len(tx.Outputs)) {

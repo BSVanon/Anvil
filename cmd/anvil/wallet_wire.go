@@ -76,6 +76,7 @@ func (rt *nodeRuntime) wireWallet() {
 		sources.automatic = openAutomaticAdverts(cfg.Node.DataDir, rt.nodePoster, nodeWallet, identityPrivKey,
 			rt.automaticAdvertProofs(spends, proofFetcher))
 		sources.automatic.trackers = publicationDeliveryTrackers(cfg)
+		sources.automatic.logger = logger
 		if err := rt.nodePoster.MigrateLegacyDelivery(); err != nil {
 			sources.automatic.blocked = true
 			logger.Warn("publication delivery migration pending", "error", err)

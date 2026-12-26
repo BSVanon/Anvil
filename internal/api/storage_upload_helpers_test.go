@@ -49,7 +49,12 @@ type storageActionWallet struct {
 	internalizedSats       []uint64 // every BRC-105 payment the node wallet accepted
 	afterInternalize       func()   // test hook, set under mu: runs after a payment is recorded, before the paid callback
 	mintGate               atomic.Pointer[storageMintGate]
+	listOverride           atomic.Pointer[storageListOverride]
 }
+
+// storageListOverride is a test hook that answers an advert-basket listing in
+// place of the wallet's own.
+type storageListOverride func(ctx context.Context, result *sdkwallet.ListOutputsResult) (*sdkwallet.ListOutputsResult, error)
 
 // storageMintGate is a test hook run with the caller's context before the
 // wallet makes an advert's first transaction; an error it returns is the

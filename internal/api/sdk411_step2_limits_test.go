@@ -1,6 +1,7 @@
 package api
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httptrace"
@@ -64,8 +65,10 @@ func TestMultipartPaymentAtLimitOnStep2Routes(t *testing.T) {
 // side-car's own ERR_SIDECAR_PAYMENT_UNAVAILABLE on a side-car. A store that
 // can take a header payment's record but not the largest multipart payment's
 // gets 4851987d's header-only offer instead (TestStep2DegradedOffersMatchBase).
+// A disk with no room for a header payment's record (free space at or under
+// brc105RecoveryMaxBytes, or a statfs error) answers as the full store does.
 func TestStep2RoutesNeverQuoteWhenRecoveryCannotRecord(t *testing.T) {
-	for _, condition := range []string{"full", "ready"} {
+	for _, condition := range []string{"full", "no-room", "statfs-error", "ready"} {
 		t.Run(condition, func(t *testing.T) {
 			for row, n := range newStep2Nodes(t) {
 				recovery := n.srv.paymentGate.brc105.recovery
@@ -74,6 +77,10 @@ func TestStep2RoutesNeverQuoteWhenRecoveryCannotRecord(t *testing.T) {
 					recovery.mu.Lock()
 					recovery.count = brc105RecoveryCapacity
 					recovery.mu.Unlock()
+				case "no-room":
+					setRecoveryDiskFree(recovery, func(string) (int64, error) { return brc105RecoveryMaxBytes, nil })
+				case "statfs-error":
+					setRecoveryDiskFree(recovery, func(string) (int64, error) { return 1 << 40, errors.New("statfs failed") })
 				}
 				client := n.sdkClient(t, payingClient(t, brc105BuiltValid))
 				reply := client.send(n.prepare(sdk411VectorOf(t, step2PlainVectors[row], "header").Steps[0], n.quote()))

@@ -31,27 +31,27 @@ type regtestAutomaticAdverts struct {
 
 func (a regtestAutomaticAdverts) Mint(ctx context.Context, _, topics []string, args sdk.CreateActionArgs) (overlay.TaggedBEEF, error) {
 	args.Labels = append(args.Labels, nodeaction.AutomaticAdvertLabel)
-	candidate, err := a.fixture.wallet.BuildAdvertMint(ctx, a.key, args, func(ctx context.Context, outpoint string) []byte {
+	candidate, err := a.fixture.wallet.BuildAdvertMint(ctx, a.key, args, func(ctx context.Context, outpoint string) ([]byte, error) {
 		if a.verify != nil {
-			return a.verify(ctx, outpoint)
+			return a.verify(ctx, outpoint), nil
 		}
 		id, vout, _ := strings.Cut(outpoint, ".")
 		if a.source != "" && id != a.source {
-			return nil
+			return nil, nil
 		}
 		unspent, err := a.network.rpc.call(ctx, "gettxout", id, vout)
 		if err != nil || unspent == "" || unspent == "null" {
-			return nil
+			return nil, nil
 		}
 		beef, _, _ := a.network.FetchBEEFQuiet(ctx, id)
 		tx, err := transaction.NewTransactionFromBEEF(beef)
 		if err != nil || tx.MerklePath == nil {
-			return nil
+			return nil, nil
 		}
 		if ok, err := tx.MerklePath.Verify(ctx, tx.TxID(), a.network); !ok || err != nil {
-			return nil
+			return nil, nil
 		}
-		return beef
+		return beef, nil
 	}, func([]byte, string) error { return nil })
 	if err != nil {
 		return overlay.TaggedBEEF{}, err

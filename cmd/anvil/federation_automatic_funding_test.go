@@ -25,7 +25,7 @@ import (
 type mintWithExtraInput struct{ *wallet.NodeWallet }
 
 func (w mintWithExtraInput) BuildAdvertMint(ctx context.Context, key *ec.PrivateKey, args sdk.CreateActionArgs,
-	verify func(context.Context, string) []byte, keep func([]byte, string) error,
+	verify func(context.Context, string) ([]byte, error), keep func([]byte, string) error,
 ) (nodepost.Candidate, error) {
 	candidate, err := w.NodeWallet.BuildAdvertMint(ctx, key, args, verify, keep)
 	if err != nil {

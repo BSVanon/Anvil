@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -37,6 +38,21 @@ var (
 // IsNotFound reports whether err is a provider's own HTTP 404, as opposed to
 // a miss (a 429, a gate hold, no such provider client) or any other fault.
 func IsNotFound(err error) bool { return errors.Is(err, errProviderNotFound) }
+
+// statusError is a provider's HTTP status other than 200, 404 and 429.
+type statusError struct{ code int }
+
+func (e *statusError) Error() string { return fmt.Sprintf("provider returned HTTP %d", e.code) }
+
+// Unavailable reports whether err is a provider failing to answer at all,
+// whatever was asked: a transport failure or an HTTP 5xx. Any other status
+// (400, 403, ...) may be about this request only, as may a reply that does
+// not parse or does not usably answer: those are not.
+func Unavailable(err error) bool {
+	var status *statusError
+	var transport *url.Error
+	return errors.As(err, &status) && status.code >= http.StatusInternalServerError || errors.As(err, &transport)
+}
 
 // tscProof is the TSC-ish merkle-proof shape WhatsOnChain, BananaBlocks
 // and Bitails all answer with — the same four fields (index, txOrId,
@@ -260,7 +276,7 @@ func (c *client) statusOK(resp *http.Response) error {
 		c.gate.rateLimited(RetryAfter(resp.Header.Get("Retry-After")))
 		return ErrMiss
 	default:
-		return fmt.Errorf("provider returned HTTP %d", resp.StatusCode)
+		return &statusError{code: resp.StatusCode}
 	}
 }
 

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 )
 
 // SpentStatus asks provider name, now, whether txid:vout is spent, through
@@ -47,6 +48,21 @@ func (p *Providers) SpentStatus(ctx context.Context, name, txid string, vout uin
 func CanNameSpend(name string) bool {
 	ep, ok := endpoints[name]
 	return ok && ep.namesSpend
+}
+
+// CooldownHold reports provider name's 429 hold running now, nil when none
+// is (or name is not configured), and its configured minimum cool-down. It
+// only reads the gate: it reserves and spends no request slot.
+func (p *Providers) CooldownHold(name string) (*GateRefusal, time.Duration) {
+	if p == nil {
+		return nil, 0
+	}
+	for _, c := range p.clients {
+		if c.name == name {
+			return c.gate.cooldownRefusal(c.name, time.Now()), c.gate.cooldownMinimum()
+		}
+	}
+	return nil, 0
 }
 
 // spentStatus gets and parses txid:vout's spent status through the same gate
@@ -205,5 +221,13 @@ func decodeBitailsStatus(body []byte, txid string, vout uint32) (bool, string, b
 	if r.Status == "exists" && r.Spent != nil && !*r.Spent {
 		return false, "", false, nil
 	}
-	return false, "", false, errors.New("provider's output status does not usably confirm either way")
+	return false, "", false, errCannotConfirm
 }
+
+// errCannotConfirm is Bitails' status reply that confirms neither unspent
+// nor a spend: a spent output and a nonexistent one both give it.
+var errCannotConfirm = errors.New("provider's output status does not usably confirm either way")
+
+// CannotConfirm reports whether err is a provider's reply that confirms
+// neither unspent nor a spend (Bitails' "unknown"), not a failure to answer.
+func CannotConfirm(err error) bool { return errors.Is(err, errCannotConfirm) }

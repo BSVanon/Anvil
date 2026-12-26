@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"sync"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"github.com/BSVanon/Anvil/internal/doctor"
 	"github.com/BSVanon/Anvil/internal/nodeaction"
 	"github.com/BSVanon/Anvil/internal/nodepost"
+	"github.com/BSVanon/Anvil/internal/spendwatch"
 	"github.com/BSVanon/Anvil/internal/wallet"
 	"github.com/bsv-blockchain/go-sdk/overlay"
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
@@ -34,7 +36,7 @@ type automaticAdvertPoster interface {
 }
 
 type automaticAdvertWallet interface {
-	BuildAdvertMint(context.Context, *ec.PrivateKey, sdk.CreateActionArgs, func(context.Context, string) []byte, func([]byte, string) error) (nodepost.Candidate, error)
+	BuildAdvertMint(context.Context, *ec.PrivateKey, sdk.CreateActionArgs, func(context.Context, string) ([]byte, error), func([]byte, string) error) (nodepost.Candidate, error)
 	ReadAutomaticAdvert(context.Context, string) (nodepost.Candidate, wdk.TxStatus, error)
 	AbortUnsharedAdvert(context.Context, string) error
 }
@@ -58,6 +60,8 @@ type automaticAdverts struct {
 	retention *advertRetention
 	now       func() time.Time
 	blocked   bool
+	logger    *slog.Logger
+	refused   spendwatch.StrictRefusal // the current attempt's latest funding refusal, under mu
 }
 
 func openAutomaticAdverts(_ string, p automaticAdvertPoster, w automaticAdvertWallet, key *ec.PrivateKey, proofs advertFundingProofs) *automaticAdverts {
@@ -71,11 +75,15 @@ func (a *automaticAdverts) journaled(txid string) bool {
 func (a *automaticAdverts) Mint(ctx context.Context, names, topics []string, args sdk.CreateActionArgs) (overlay.TaggedBEEF, error) {
 	args.Labels = append(args.Labels, nodeaction.AutomaticAdvertLabel)
 	return a.build(ctx, nodepost.Mint, names, topics, nil, "", func(keep func([]byte, string) error, held map[string]bool) (nodepost.Candidate, error) {
-		return a.wallet.BuildAdvertMint(ctx, a.key, args, func(ctx context.Context, coin string) []byte {
+		return a.wallet.BuildAdvertMint(ctx, a.key, args, func(ctx context.Context, coin string) ([]byte, error) {
 			if held[coin] {
-				return nil
+				return nil, nil
 			}
-			return a.proofs.verify(ctx, coin, "")
+			beef, refusal := a.fundingCheck(ctx, coin)
+			if len(beef) == 0 && refusal.EveryCoin() {
+				return nil, wallet.ErrAdvertFunding
+			}
+			return beef, nil
 		}, keep)
 	})
 }
@@ -129,6 +137,7 @@ func (a *automaticAdverts) build(ctx context.Context, kind nodepost.Kind, names,
 		}
 	}
 	held := a.reservations(entries)
+	a.refused = spendwatch.StrictRefusal{}
 	candidate, err := build(func(reference []byte, mintInput string) error {
 		intent.Reference = string(reference)
 		if mintInput != "" {
@@ -137,12 +146,15 @@ func (a *automaticAdverts) build(ctx context.Context, kind nodepost.Kind, names,
 		return a.poster.Reserve(key, kind, intent, trackers, a.now())
 	}, held)
 	if err != nil {
+		a.logFundingRefusal(err)
 		if intent.Reference != "" && !errors.Is(err, nodepost.ErrDurability) {
 			err = errors.Join(err, a.abortFresh(ctx, key, intent.Reference))
 		}
 		return overlay.TaggedBEEF{}, err
 	}
+	a.refused = spendwatch.StrictRefusal{}
 	tagged, err := a.submit(ctx, key, intent, candidate, held)
+	a.logFundingRefusal(err)
 	if errors.Is(err, wallet.ErrAdvertFunding) || errors.Is(err, nodepost.ErrInput) ||
 		errors.Is(err, nodepost.ErrNoChange) || errors.Is(err, nodepost.ErrNotWritten) {
 		if abortErr := a.abort(ctx, key, intent.Reference); abortErr != nil {
@@ -188,7 +200,10 @@ func (a *automaticAdverts) submit(ctx context.Context, key string, intent nodepo
 		return overlay.TaggedBEEF{}, nodepost.ErrInput
 	}
 	for _, coin := range coins {
-		if held[coin] || len(a.proofs.verify(ctx, coin, "")) == 0 {
+		if held[coin] {
+			return overlay.TaggedBEEF{}, wallet.ErrAdvertFunding
+		}
+		if beef, _ := a.fundingCheck(ctx, coin); len(beef) == 0 {
 			return overlay.TaggedBEEF{}, wallet.ErrAdvertFunding
 		}
 	}
@@ -200,6 +215,24 @@ func (a *automaticAdverts) submit(ctx context.Context, key string, intent nodepo
 		return overlay.TaggedBEEF{}, nodepost.ErrPending
 	}
 	return overlay.TaggedBEEF{Beef: candidate.Signed, Topics: intent.Topics}, nil
+}
+
+// fundingCheck is the fresh funding check of coin under mu, keeping a
+// refusal for the attempt's log line.
+func (a *automaticAdverts) fundingCheck(ctx context.Context, coin string) ([]byte, spendwatch.StrictRefusal) {
+	beef, refusal := a.proofs.check(ctx, coin, "")
+	if len(beef) == 0 {
+		a.refused = refusal
+	}
+	return beef, refusal
+}
+
+// logFundingRefusal writes the attempt's one Info line when err is a funding
+// refusal a check explained.
+func (a *automaticAdverts) logFundingRefusal(err error) {
+	if a.logger != nil && a.refused.Reason != "" && errors.Is(err, wallet.ErrAdvertFunding) {
+		a.logger.Info("advert funding check refused", "class", a.refused.Reason, "provider", a.refused.Provider)
+	}
 }
 
 func (a *automaticAdverts) abort(ctx context.Context, key, reference string) error {

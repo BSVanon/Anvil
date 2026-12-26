@@ -191,6 +191,21 @@ stop in the middle resumes after restart. The blocklist is a file in the data
 directory, written atomically with private modes. It covers storage only. It
 does not cover `/content`.
 
+The node wallet may list a tagged advert output for a file but fail to return
+that output's transaction. The node then cannot tell whether the output is the
+file's advert, so it treats the lookup as inconclusive and does not act on a
+guess: it keeps the file and its bytes. The request that met it (an upload, a
+renewal or a takedown) answers HTTP 500, and the node logs a Warn line,
+`storage request failed`, naming the operation. The background advert pass
+then retries the file's advert, and its takedown if one is marked, with
+backoff: 1 s, doubling up to 1 min. That pass writes no log line of its own.
+It does not repeat a renewal: the renewal that met the lookup built no
+transaction. While a takedown waits, the file is not
+served: its marker already hides it from `/cdn`, `/find` and `/list`, but the
+bytes stay on disk until the takedown completes. No doctor row or admin field
+shows the retry. The `pending adverts` count in `anvil storage status` covers
+only files whose advert transaction is waiting to be admitted.
+
 If the blocklist file is corrupt, uploads and pulls are refused and `anvil
 doctor` fails `storage.blocklist`. Reads and takedowns keep working. While the
 file failed to load, `block` and `unblock` answer 503

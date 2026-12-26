@@ -552,6 +552,61 @@ for its first confirmation, `federation.advert_url` warns with
 `advert_funding_unconfirmed`. Wait for the next block. Otherwise the funding
 warning is `advert_no_verified_funding`. Fund the node with a mined coin.
 
+The spend answer is asked when the coin is chosen, again before the mint is
+submitted, and before each broadcast. A provider in a 429 hold is waited for
+only when the hold ends within its minimum cool-down
+(`content_sources.<source>.cooldown_min`, 60 s by default), at most two
+minimum cool-downs and two re-asks per check, and must then answer afresh. A longer hold, a
+daily cap, an error or a spend refuses the coin. A check reports its first
+refusal. A refusal from a rate limit, a timeout or an unavailable provider (a
+transport failure or an HTTP 5xx) ends coin selection for that attempt. A
+refusal of one coin (a spend, another HTTP status such as 400 or 403, or an
+unusable reply) moves on to the next coin.
+A re-post of a transaction already sent also accepts "spent by this same
+transaction"; a provider that cannot name a spend (Bitails) is then set aside
+when it cannot confirm, and at least one provider that can name one must
+answer.
+
+At coin selection, at the re-check before submit and before tracker delivery,
+the check has no deadline of its own, and its spend answer takes at most
+150 s. The check before each broadcast, mining proof included, takes at most
+30 s, as in v3.10.2, because the posting pass holds its journal lock through
+it. It waits only for a hold that ends within those 30 s. A longer hold
+refuses that broadcast, and the node re-posts at the next block.
+
+The waits are sized to the default `cooldown_min`. With `cooldown_min` at or
+above 150 s, a 429 without `Retry-After` during a check with no deadline holds
+that provider past the check's end, so the check refuses at once, as in
+v3.10.2. A shorter `Retry-After`, or a hold already running that ends sooner,
+is still waited out. One check has one wait budget, shared by its providers:
+each wait must fit, with the waits before it, in two `cooldown_min` of the
+provider being waited for. With different `cooldown_min` values, a check waits
+at most two of the largest, and never past its time limit.
+
+Selection checks one coin at a time, and each check's wait is bounded on its
+own. A walk over several coins that each wait out a hold and are then refused
+for their own reason therefore takes longer, up to one bounded check per coin.
+The attempt runs in the background. Meanwhile it holds the node's advert
+actions, so an operator advert withdrawal waits for it. The next attempt
+starts fresh. A stop does not cut a check's wait short. If an operator advert
+recovery is queued behind the attempt, the stop waits for the attempt, at most
+until the service stop timeout (30 s in the unit `anvil deploy` writes) ends
+the process. The next start resumes from the posting record.
+
+A funding refusal writes one Info line, `advert funding check refused`, with
+its `class` (`rate_limited`, `timeout`, `not_enough_providers`, `spent`,
+`unknown`, `source_not_found` or `proof_invalid`) and the `provider` that
+refused, when one did. It is written once per attempt, in two cases:
+- a mint's coin selection ends without a coin after a check refused one (the
+  line names the last refusal);
+- the re-check before submit refuses, for a mint or an automatic withdrawal.
+
+No line is written in these cases:
+- a coin is skipped or refused because a pending advertisement holds it;
+- the re-check refuses while the node resumes a signed action that an
+  interrupted attempt left behind;
+- the check before a broadcast or a tracker delivery refuses.
+
 Automatic mints and withdrawals and operator withdrawals use the same posting
 record. A stuck action
 appears in [Pending node advertisements](#pending-node-advertisements) with

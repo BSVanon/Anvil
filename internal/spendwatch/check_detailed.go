@@ -29,6 +29,10 @@ const (
 	checkWithoutDeadlineTimeout = 30 * time.Second
 )
 
+// CheckWithoutDeadlineTimeout is checkWithoutDeadlineTimeout, the limit a
+// strict check had in v3.10.2, for a caller that must keep a check that short.
+const CheckWithoutDeadlineTimeout = checkWithoutDeadlineTimeout
+
 var resolveWithoutDeadlineTimeout = checkWithoutDeadlineTimeout
 
 // Verifier returns the input index that spends outpoint after validating the

@@ -17,6 +17,7 @@ import (
 	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/BSVanon/Anvil/internal/nodepost"
 	"github.com/BSVanon/Anvil/internal/overlay/federation"
+	"github.com/BSVanon/Anvil/internal/spendwatch"
 	"github.com/BSVanon/Anvil/internal/txrelay"
 	"github.com/BSVanon/Anvil/internal/wallet"
 	"github.com/bsv-blockchain/go-sdk/overlay"
@@ -31,6 +32,13 @@ type advertSpendAnswer bool
 
 func (a advertSpendAnswer) CheckUnspentEverywhere(context.Context, string, string) bool {
 	return bool(a)
+}
+
+func (a advertSpendAnswer) CheckUnspentEverywhereDetailed(context.Context, string, string) (bool, spendwatch.StrictRefusal) {
+	if a {
+		return true, spendwatch.StrictRefusal{}
+	}
+	return false, spendwatch.StrictRefusal{Reason: spendwatch.StatusSpent}
 }
 
 type advertProofFunc func(context.Context, string) ([]byte, string, error)

@@ -737,7 +737,7 @@ answer is `503` with `Retry-After` and no challenge.
 | Server is busy admitting request bodies | 503 with `Retry-After` |
 | Server is busy with sessions waiting for certificates | 503 `ERR_AUTH_CAPACITY` with `Retry-After` |
 | Request body read timed out | 408 |
-| The node cannot record any payment: its payment recovery store is full, or its directory cannot be read, written and searched (read-only, or a file in its place); storage also when its disk is near the storage free-space floor. No payment is quoted on these routes, for any request shape, a header-only one included. Side-cars answer as in the list below | 503 `ERR_PAYMENT_RECORDING` with `Retry-After` |
+| The node cannot record any payment: its payment recovery store is full, or its directory cannot be read, written and searched (read-only, or a file in its place), or its disk has no more free space than one header payment's record can take (512 KiB) or the free space cannot be read; storage also when its disk is near the storage free-space floor. No payment is quoted on these routes, for any request shape, a header-only one included. Side-cars answer as in the list below | 503 `ERR_PAYMENT_RECORDING` with `Retry-After` |
 | The store can record a payment but its disk lacks the room for one record of the largest multipart payment (12 MiB) | `/broadcast` and `POST /data`: 503 `ERR_PAYMENT_RECORDING` with `Retry-After`, no challenge. `/relay/q`, `POST /q/{id}` and side-cars: the header-only offer v3.10.1 made (no `multipart` in `X-BSV-Payment-Transports`) |
 | A signed payment form sent to a side-car route with no BRC-31 chain (an entry changed to `auth = "none"`), its first part named `x-bsv-payment` in any MIME form within its first 8 KiB (or `max_body_bytes` + 1 bytes when that is less and the entry does not stream uploads). Those bytes are read only when the forward reads the body, under the entry's own timeout and after its own checks (which may answer first); any other body reaches the side-car byte for byte, and a body that fails to arrive gets the forward's own answer. On an entry that streams uploads (`stream = "response"`) the node holds those first bytes before passing them on, so a client that sends less than 8 KiB and then waits for an answer (a full-duplex stream) waits until the entry's `stream_idle_secs`, and a refused payment form reaches the side-car as a request whose body ends at once. A payment form is never unwrapped or forwarded | 400 `ERR_MALFORMED_PAYMENT` |
 
@@ -768,10 +768,13 @@ issued a BRC-105 header challenge and then refused the paid request with 503
 `ERR_PAYMENT_RECORDING` after the payer had sent the payment. A side-car now
 answers that state as it answers a full store, above, before any challenge.
 
-Not covered: a disk with no free space at all. `/relay/q`, `POST /q/{id}` and
-side-cars still make the header-only offer there, as v3.10.1 did, and a
-header payment whose record then cannot be written answers 503
-`ERR_PAYMENT_RECORDING` after the payer has sent it.
+Bug fix in v3.10.3: v3.10.2 made the header-only offer on a disk with no free
+space at all, and a header payment whose record then could not be written
+answered 503 `ERR_PAYMENT_RECORDING` after the payer had sent it. A disk
+whose free space is at or under 512 KiB (twice the largest header payment),
+or whose free space cannot be read, now answers as a full store does, before
+any challenge. Between that and 12 MiB the header-only offer above is
+unchanged.
 
 The node advertises multipart only when it can record the largest payment, because a
 client such as `@bsv/sdk` 4.1.1 `AuthFetch` sends the payment transaction to

@@ -33,7 +33,7 @@ type countingAdvertMintWallet struct {
 	builds int
 }
 
-func (w *countingAdvertMintWallet) BuildAdvertMint(ctx context.Context, key *ec.PrivateKey, args sdk.CreateActionArgs, verify func(context.Context, string) []byte, keep func([]byte, string) error) (nodepost.Candidate, error) {
+func (w *countingAdvertMintWallet) BuildAdvertMint(ctx context.Context, key *ec.PrivateKey, args sdk.CreateActionArgs, verify func(context.Context, string) ([]byte, error), keep func([]byte, string) error) (nodepost.Candidate, error) {
 	w.builds++
 	return w.NodeWallet.BuildAdvertMint(ctx, key, args, verify, keep)
 }
