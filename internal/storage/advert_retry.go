@@ -46,15 +46,24 @@ func (s *Store) advertCandidates() ([]advertCandidate, error) {
 	defer iter.Release()
 	now := s.opts.Now()
 	var candidates []advertCandidate
+	var checked map[string]bool
 	for iter.Next() {
 		var obj Object
 		if err := json.Unmarshal(iter.Value(), &obj); err != nil {
 			return nil, err
 		}
+		if s.skipUnlistedLocked(obj) {
+			if checked == nil {
+				checked = make(map[string]bool)
+			}
+			checked[obj.ID] = true
+			continue
+		}
 		if obj.Takedown || !obj.Expired(now) {
 			candidates = append(candidates, advertCandidate{id: obj.ID, takedown: obj.Takedown})
 		}
 	}
+	s.unlistedChecked = checked // objects gone since drop out
 	return candidates, iter.Error()
 }
 

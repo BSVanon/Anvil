@@ -21,7 +21,7 @@ func (s *Store) beginAdvert(id string, renewal bool) (Object, Advertisement, err
 		return Object{}, Advertisement{}, ErrTakedown
 	}
 	pending := Advertisement{Outpoint: obj.PendingAdvertOutpoint, BEEF: append([]byte(nil), obj.PendingAdvertBEEF...)}
-	if renewal && pending.Outpoint == "" && (obj.AdvertOutpoint == "" || len(obj.AdvertBEEF) == 0) {
+	if renewal && !s.unlisted && pending.Outpoint == "" && (obj.AdvertOutpoint == "" || len(obj.AdvertBEEF) == 0) {
 		return Object{}, Advertisement{}, ErrOldAdvertUnavailable
 	}
 	s.advertising[id] = true

@@ -140,6 +140,12 @@ func printStorageResult(out io.Writer, value map[string]any) {
 		mode = config.AllowOpen
 	}
 	fmt.Fprintf(out, "allow:     %s\n", mode)
+	switch value["listing"] {
+	case true:
+		fmt.Fprintln(out, "listing:   on (each file gets a UHRP advert)")
+	case false:
+		fmt.Fprintln(out, "listing:   off (files are stored and served with no UHRP advert)")
+	}
 	fmt.Fprintf(out, "cap:       %s\n", storageSize(value["max_bytes"]))
 	fmt.Fprintf(out, "used:      %s\n", storageSize(value["used"]))
 	fmt.Fprintf(out, "reserved:  %s\n", storageSize(value["reserved"]))

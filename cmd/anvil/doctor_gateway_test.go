@@ -230,7 +230,7 @@ func TestDoctorGatewayChecks_ClosedPostureWarnings(t *testing.T) {
 		}
 	})
 
-	t.Run("public_url set warns but is not an issue", func(t *testing.T) {
+	t.Run("public_url set that nothing publishes passes and is not an issue", func(t *testing.T) {
 		cfg := base()
 		cfg.Node.PublicURL = "https://gateway.example.org:9333"
 		var issues int
@@ -238,8 +238,8 @@ func TestDoctorGatewayChecks_ClosedPostureWarnings(t *testing.T) {
 		if issues != 0 {
 			t.Errorf("issues = %d, want 0", issues)
 		}
-		if !bytes.Contains([]byte(out), []byte("public_url")) {
-			t.Errorf("expected a public_url warning, got:\n%s", out)
+		if !bytes.Contains([]byte(out), []byte("✓ [node] public_url is set and nothing publishes it")) || bytes.Contains([]byte(out), []byte("⚠")) {
+			t.Errorf("expected a passing public_url row and no warning, got:\n%s", out)
 		}
 	})
 

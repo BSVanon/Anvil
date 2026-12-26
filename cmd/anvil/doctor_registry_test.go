@@ -112,7 +112,7 @@ var legacyDoctorRegistrations = buildLegacyDoctorRegistry(map[string][]legacyOut
 		r("warn", "storage.public_url_missing"), r("pass", "storage.public_url_missing"), r("skip", "storage.public_url_missing"),
 		r("fail", "storage.blocklist"), r("pass", "storage.blocklist"), r("skip", "storage.blocklist"),
 		r("skip", "storage.draining"), r("pass", "storage.draining"), r("pass", "storage.draining"), r("pass", "storage.draining"),
-		r("pass", "storage.price_zero"), r("pass", "storage.price_zero"), r("skip", "storage.price_zero"),
+		r("pass", "storage.price_zero"), r("pass", "storage.price_zero"), r("pass", "storage.price_zero"), r("pass", "storage.price_zero"), r("skip", "storage.price_zero"),
 	},
 	"printGoodNeighbourResults": {
 		r("fail", "good_neighbour.outbound"), r("warn", "good_neighbour.outbound"),
@@ -139,7 +139,7 @@ var legacyDoctorRegistrations = buildLegacyDoctorRegistry(map[string][]legacyOut
 	"doctorGatewayChecksWithAPI": {
 		r("pass", "gateway.mode"), r("pass", "gateway.enabled"), r("fail", "gateway.sites_file"),
 		r("pass", "gateway.sites_file"), r("pass", "gateway.sites_file"), r("skip", "gateway.ordfs_txt"), r("pass", "gateway.ordfs_txt"), r("warn", "gateway.ordfs_txt"),
-		r("warn", "gateway.content_scope"), r("warn", "gateway.public_url"), r("warn", "gateway.named_peers"),
+		r("warn", "gateway.content_scope"), r("warn", "gateway.public_url"), r("pass", "gateway.public_url"), r("warn", "gateway.named_peers"),
 		r("pass", "gateway.allowed_peers"), r("warn", "gateway.allowed_peers"), r("warn", "gateway.default_header_fallback"),
 	},
 	"doctorGatewayScopeTruncated": {

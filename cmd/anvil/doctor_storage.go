@@ -48,11 +48,14 @@ func doctorStorageChecks(cfg *config.Config, apiAvailable bool) int {
 		skip("storage: off")
 		return 0
 	}
-	printStorageDoctorResults(results)
+	printStorageDoctorResults(results, storageListsFiles(cfg))
 	return 0
 }
 
-func printStorageDoctorResults(results []doctor.Result) {
+// printStorageDoctorResults prints the storage rows. listing is whether the
+// node lists its files (storageListsFiles): only then does it pay an advert
+// for each file and renewal.
+func printStorageDoctorResults(results []doctor.Result, listing bool) {
 	for _, result := range results {
 		switch result.ID {
 		case "storage.cap_exceeds_disk":
@@ -115,10 +118,14 @@ func printStorageDoctorResults(results []doctor.Result) {
 		case "storage.price_zero":
 			price, _ := result.Fields["price_per_gb_month_sats"].(float64)
 			switch {
-			case result.Status == doctor.StatusOK && price == 0:
+			case result.Status == doctor.StatusOK && price == 0 && listing:
 				pass("storage price is 0 sats per GB-month: admitted callers upload and renew free and this node pays each advertisement (the operator's subsidy)")
-			case result.Status == doctor.StatusOK:
+			case result.Status == doctor.StatusOK && price == 0:
+				pass("storage price is 0 sats per GB-month: admitted callers upload and renew free (the operator's subsidy); this node does not list its files, so it pays no advertisement")
+			case result.Status == doctor.StatusOK && listing:
 				pass("storage price is %.0f sats per GB-month, never under the advertisement fee", price)
+			case result.Status == doctor.StatusOK:
+				pass("storage price is %.0f sats per GB-month, never under the advertisement fee floor; this node does not list its files, so it pays no advertisement (the floor still covers one if listing is turned on)", price)
 			default:
 				skip("storage price: not checked")
 			}

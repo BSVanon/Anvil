@@ -114,6 +114,9 @@ type Store struct {
 	events       atomic.Pointer[EventHooks]
 	closeOnce    sync.Once
 	closeErr     error
+
+	unlisted        bool            // no new UHRP adverts are minted (SetListing); under mu
+	unlistedChecked map[string]bool // objects whose recovery came back empty while unlisted; under mu
 }
 
 // Open opens (or creates) the store in opts.Dir.

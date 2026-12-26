@@ -8,14 +8,20 @@ import (
 
 func walletSpenders(cfg *config.Config, storageHasFiles bool) []string {
 	var spenders []string
-	if cfg.Storage.Enabled || storageHasFiles {
+	if (cfg.Storage.Enabled || storageHasFiles) && storageListsFiles(cfg) {
 		spenders = append(spenders, "storage adverts")
 	}
-	if federationPublicationEnabled(cfg, cfg.Overlay.Enabled, len(sanitizeNamedPeers(cfg.Overlay.NamedPeers)) > 0) &&
-		(len(cfg.Overlay.PublishTopics) > 0 || utils.IsAdvertisableURI(cfg.Node.PublicURL)) {
+	if shipSlapAdvertsOn(cfg) {
 		spenders = append(spenders, "SHIP/SLAP adverts")
 	}
 	return spenders
+}
+
+// shipSlapAdvertsOn reports, from the configuration, whether the node mints
+// its own SHIP/SLAP adverts naming node.public_url.
+func shipSlapAdvertsOn(cfg *config.Config) bool {
+	return federationPublicationEnabled(cfg, cfg.Overlay.Enabled, len(sanitizeNamedPeers(cfg.Overlay.NamedPeers)) > 0) &&
+		(len(cfg.Overlay.PublishTopics) > 0 || utils.IsAdvertisableURI(cfg.Node.PublicURL))
 }
 
 func registerWalletFundingHealth(srv *api.Server, spenders func() []string, outputCount func() int) {

@@ -221,6 +221,7 @@ func (rt *nodeRuntime) wireAPI() {
 		DataDir:            cfg.Node.DataDir,
 		Admin:              admin,
 		StorageSubmit:      rt.storageSubmitter(),
+		StorageUnlisted:    !storageListsFiles(cfg),
 	})
 	rt.addCleanup(srv.Close)
 	srv.SetChannels(channelService)

@@ -54,6 +54,9 @@ func (s *Server) SetStorage(store *storage.Store, opts storage.Options) {
 		s.paidResults.restoreUploads(store)
 		state.disabledWithFiles = !opts.Enabled && store.FileCount() > 0
 		state.pricer = storage.RatePricer{PerGBMonth: state.opts.PricePerGBMonthSats, Floor: storage.AdvertFeeFloor(strings.TrimRight(s.publicURL, "/"))}
+		// Listing is set before the advertiser wakes the retry pass, so a
+		// node that does not list never mints at boot.
+		store.SetListing(!s.storageUnlisted)
 		if s.nodeWallet != nil && s.storageSubmit != nil && storage.ValidatePublicURL(s.publicURL) == nil {
 			state.advertiser = storage.NewAdvertiser(s.nodeWallet, s.publicURL, s.storageSubmit)
 			store.SetAdvertiser(state.advertiser)

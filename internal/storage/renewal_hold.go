@@ -56,7 +56,7 @@ func (s *Store) RenewHeldBy(ctx context.Context, advertiser *Advertiser, hold *R
 		return 0, 0, true, err
 	}
 	pending := Advertisement{Outpoint: obj.PendingAdvertOutpoint, BEEF: append([]byte(nil), obj.PendingAdvertBEEF...)}
-	if pending.Outpoint == "" && (obj.AdvertOutpoint == "" || len(obj.AdvertBEEF) == 0) {
+	if s.Listing() && pending.Outpoint == "" && (obj.AdvertOutpoint == "" || len(obj.AdvertBEEF) == 0) {
 		return 0, 0, true, ErrOldAdvertUnavailable
 	}
 	return s.renewLocked(ctx, advertiser, obj, pending, requester, func(o Object) int64 { return o.Expiry + seconds }, true)

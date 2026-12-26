@@ -55,7 +55,10 @@ func (s *Store) AdvertiseObject(ctx context.Context, advertiser *Advertiser, id 
 	if err != nil {
 		return true, err
 	}
-	if pending.Outpoint == "" && obj.AdvertOutpoint != "" {
+	if pending.Outpoint == "" && (obj.AdvertOutpoint != "" || !s.Listing()) {
+		// Nothing to recover: an object with an advert keeps it, and one a
+		// store that does not list holds is kept with none (listing.go).
+		s.noteUnlistedChecked(id)
 		return true, nil
 	}
 	if pending.Outpoint == "" {
@@ -191,6 +194,14 @@ func (s *Store) renewLocked(ctx context.Context, advertiser *Advertiser, obj Obj
 		expiry := target(obj)
 		if expiry <= obj.Expiry {
 			return prev, 0, true, errRenewalNotLater
+		}
+		if !s.Listing() {
+			// A store that does not list extends the term with no advert; an
+			// advert already out keeps its own expiry (listing.go).
+			if err = s.extendUnlisted(id, expiry, allowTakedown); err != nil {
+				return prev, 0, true, fmt.Errorf("record unlisted renewal: %w", err)
+			}
+			return prev, expiry, true, nil
 		}
 		if err = s.noteRenewalRequester(id, requester); err != nil {
 			return prev, 0, true, fmt.Errorf("record UHRP renewal requester: %w", err)

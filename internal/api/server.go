@@ -163,6 +163,7 @@ type Server struct {
 	storage              storageSlot        // storage host; see SetStorage
 	storageAcl           identityAccessSlot // storage.allow; see SetStorageAccess
 	storageSubmit        storage.SubmitAdvert
+	storageUnlisted      bool   // see ServerConfig.StorageUnlisted
 	beforeStorageCharge  func() // test seam: after payment settles, before its callback
 }
 
@@ -291,6 +292,7 @@ func NewServer(cfg ServerConfig) *Server {
 		memberGASP:           cfg.MemberGASP.normalized(),
 		admin:                newAdminState(cfg.Admin, cfg.TrustProxy),
 		storageSubmit:        cfg.StorageSubmit,
+		storageUnlisted:      cfg.StorageUnlisted,
 	}
 	s.bindBackupHomeOwnerAllowance(cfg)
 	bindPublicationPolicy(s)

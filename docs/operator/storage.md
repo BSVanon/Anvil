@@ -3,8 +3,9 @@
 A node can rent out disk to hold files for admitted callers. Each file
 is kept until its retention ends, then deleted. Files are addressed by their
 content hash (a UHRP URL), served at `/cdn/{objectID}` by a random object ID,
-and advertised on the `tm_uhrp` overlay topic. Nothing about a stored file
-crosses the mesh.
+and, on a node that lists its files, advertised on the `tm_uhrp` overlay topic
+(see [Listing files](#listing-files)). Nothing about a stored file crosses the
+mesh.
 
 Storage is off by default. The node does not read what it stores, and it does
 not copy files to other operators. An application that wants copies uploads to
@@ -19,8 +20,9 @@ every route and code see the [API reference](../API_REFERENCE.md#storage-host).
   refused without one, and a node that already has storage on but no HTTPS URL
   boots with uploads unavailable and `anvil doctor` warns
   (`storage.public_url_missing`).
-- A funded node wallet. Every initial advert and every renewal spends a
-  1-satoshi output plus its mining fee, from the wallet's `default` pot.
+- A funded node wallet. On a node that lists its files, every initial advert
+  and every renewal spends a 1-satoshi output plus its mining fee, from the
+  wallet's `default` pot.
   Without a node wallet, `POST /upload` and `POST /renew` are not served, and
   neither are `GET /find` and `GET /list` or the BRC-31 handshake they need:
   all five answer `503 ERR_BRC31_UNAVAILABLE` (with CORS headers, so a browser
@@ -50,6 +52,56 @@ a storage key, asks nothing.
 Lowering `storage.max_bytes` refuses new uploads. It never deletes a file
 before it expires. At or under `storage.min_free_bytes` (5 GiB by default) every
 upload is refused, whatever the cap says.
+
+## Listing files
+
+A node that lists its files gives each one an on-chain UHRP advert. The advert
+names the file's hash and `node.public_url` + `/cdn/{objectID}`, so anyone can
+find the file and this node's address. A node that does not list stores and
+serves files at `/cdn` exactly as before, with no advert and no wallet spend
+for them. There is no separate key: the node lists its files exactly while it
+publishes the UHRP topic.
+
+- `overlay.publish_topics` is empty: the node lists its files when it is
+  public, with no `overlay.named_peers` and `mesh.unlisted = false`. This is
+  the behaviour of earlier releases on a public node, whatever
+  `overlay.enable_gasp_sync` says. `mesh.closed` and `mesh.allowed_peers` do
+  not enter.
+- `overlay.publish_topics` is not empty: the node lists its files exactly
+  when the list names `tm_uhrp` (an app's "list these files" switch adds
+  `tm_uhrp` and `ls_uhrp`).
+- A node that does not host `tm_uhrp` (`overlay.builtin_topics` without it)
+  never lists.
+
+The rule is decided at boot: `overlay.publish_topics` applies after a
+restart. `GET /admin/storage` reports it as `listing`, and `anvil storage
+status` prints it.
+
+With listing off:
+
+- An upload, `anvil storage put` or a pull stores the file, serves it at
+  `/cdn` and answers as usual. The node mints no advert. It still recovers an
+  advert that a mint interrupted before the change left in its wallet, and
+  submits a pending one.
+- A renewal (`POST /renew`) extends the file's term and answers with the new
+  expiry, at the usual price. It mints nothing. A file that still has an
+  advert from when the node listed keeps that advert unchanged: the advert
+  carries the expiry it was minted with and lapses then, before the file's
+  extended term ends.
+- A takedown revokes every advert the file still has, exactly as when
+  listing, then deletes the bytes.
+
+Un-listing (a restart that turns listing off) leaves the adverts already out
+as they are; each lapses at the expiry it carries. The node mints no new
+advert and no renewal advert, and it does not revoke them. To withdraw one at
+once, take the file down.
+
+Turning listing on later (a restart with `tm_uhrp` added, or a public node
+with an empty list) lets the background advert pass advertise every unexpired
+stored file that has no advert, one at a time, with its usual backoff. Each
+costs one advert mint (a 1-satoshi output plus its mining fee) from the node
+wallet. A file whose advert from an earlier listing period has lapsed is not
+advertised again until its next renewal.
 
 ## Who may store
 
@@ -87,15 +139,16 @@ the node automatically keeps the store open in draining mode until they expire.
 gigabyte per 30 days. The price is bytes times retention, rounded up, and never
 below the advert floor: the mining fee for the advert plus its 1-satoshi
 output. The floor replaces any `api.endpoint_prices` entry for those two
-routes.
+routes. It applies whether or not the node lists its files, so a price
+already covers the advert if listing is turned on later.
 
 - A caller pays with BRC-105 on `/upload` and `/renew`. `PUT /put` is not
   priced: the `/upload` answer authorizes it.
 - A payment buys one authorization. If the `PUT` never comes, or fails, the
   node keeps the payment.
 - `0` is a subsidy. Admitted callers then upload and renew
-  free, and you pay every advert. `anvil doctor` notes it as
-  `storage.price_zero`. It is never a warning.
+  free, and, on a node that lists its files, you pay every advert. `anvil
+  doctor` notes it as `storage.price_zero`. It is never a warning.
 - The operator is never charged. `anvil storage put` and the admin routes skip
   the challenge.
 
@@ -161,7 +214,7 @@ See [BRC-118 framing and responses](../PAYMENTS.md#large-brc-105-payments).
 ## Daily work
 
 ```sh
-sudo anvil storage status            # cap, used, reserved, free disk, file count, pending adverts
+sudo anvil storage status            # listing, cap, used, reserved, free disk, file count, pending adverts
 sudo anvil storage files             # every stored file: uploader, size, type, expiry
 sudo anvil storage put FILE --retention 1440
 ```
@@ -232,7 +285,7 @@ successful pull uses the same advert path as an upload.
 | `storage.public_url_missing` | storage is on but `node.public_url` is not an HTTPS base URL |
 | `storage.blocklist` | fails when the hash blocklist cannot be read |
 | `storage.draining` | informational; shows the drain state, files and last expiry |
-| `storage.price_zero` | informational; shows the price, and notes a subsidy at `0` |
+| `storage.price_zero` | informational; shows the price, notes a subsidy at `0`, and says whether the node pays adverts (only while it lists its files) |
 
 ## What the node logs
 

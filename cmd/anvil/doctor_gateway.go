@@ -90,8 +90,10 @@ func doctorGatewayChecksWithAPI(cfg *config.Config, apiURL string, txtStatus fun
 	issues += doctorGatewayTLSChecksWithAPI(cfg, apiURL, entries, portBound, apiAvailable)
 	doctorGatewayMeshChecks(cfg)
 
-	if cfg.Node.PublicURL != "" {
-		warn("[node] public_url is set on a gateway node — this registers a public address; a closed gateway should leave it empty")
+	if publishers := publicURLPublishers(cfg); len(publishers) > 0 {
+		warn("[node] public_url is set on a gateway node and published by %s — a closed gateway should turn these off or leave it empty", strings.Join(publishers, ", "))
+	} else if cfg.Node.PublicURL != "" {
+		pass("[node] public_url is set and nothing publishes it: it is used only in this node's own answers (storage, /app redirects, payment channel terms)")
 	}
 	if len(cfg.Overlay.NamedPeers) == 0 {
 		warn("[overlay] named_peers is empty — this node has no closed-network peer list configured")

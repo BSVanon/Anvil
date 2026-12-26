@@ -118,4 +118,8 @@ type ServerConfig struct {
 	MemberGASP         MemberGASPConfig
 	Admin              AdminConfig
 	StorageSubmit      storage.SubmitAdvert
+	// StorageUnlisted is set when this node does not list its stored files:
+	// it stores and serves them with no new UHRP advert (storage.Store
+	// SetListing). The zero value lists, as before.
+	StorageUnlisted bool
 }

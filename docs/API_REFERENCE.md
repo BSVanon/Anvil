@@ -1757,7 +1757,10 @@ service listing's `storage` entry (`price_per_gb_month_sats`).
   retry within its window.
 - `POST /renew` (BRC-31) extends only the caller's own uploads and is paid the
   same way, for the file's size × the added minutes. The answer carries the
-  previous and the new expiry.
+  previous and the new expiry. A node that does not list its files (no UHRP
+  adverts; `GET /admin/storage` `listing: false`, see
+  [Listing files](operator/storage.md#listing-files)) extends the file the
+  same way with no advert.
 - `GET /find`, `GET /list` and `GET /cdn/{objectID}` are free.
 - On a node with no wallet, the BRC-31 handshake (`POST /.well-known/auth`)
   and the routes behind it (`POST /upload`, `POST /renew`, `GET /find`,

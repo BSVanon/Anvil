@@ -17,10 +17,11 @@ import (
 const storageRenewReplayWindow = time.Hour
 
 // handleStorageRenew answers POST /renew {uhrpUrl, additionalMinutes}: it
-// extends the caller's live file by additionalMinutes and replaces its
-// advert. A customer renews only their own uploads and pays the quoted price
-// for the file's size times the added minutes (chargeStorage); the operator
-// renews any file free.
+// extends the caller's live file by additionalMinutes and, on a node that
+// lists its files, replaces its advert (a node that does not list mints
+// none: storage.Store.SetListing). A customer renews only their own uploads
+// and pays the quoted price for the file's size times the added minutes
+// (chargeStorage); the operator renews any file free.
 func (s *Server) handleStorageRenew(w http.ResponseWriter, r *http.Request) {
 	state := s.storageInstalled()
 	if !state.active() {
@@ -110,7 +111,7 @@ func (s *Server) handleStorageRenew(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer hold.Release()
-	if obj.AdvertOutpoint == "" {
+	if obj.AdvertOutpoint == "" && state.store.Listing() {
 		writeCodedError(w, http.StatusNotFound, "ERR_OLD_ADVERTISEMENT_NOT_FOUND", "The old advertisement was not found.")
 		return
 	}
