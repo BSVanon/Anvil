@@ -193,6 +193,7 @@ func TestGatewayDoctorEmptyWalletWarnings(t *testing.T) {
 [node]
 data_dir = %q
 api_listen = "127.0.0.1:0"
+public_url = "https://node.invalid"
 [overlay]
 enable_gasp_sync = false
 [api]

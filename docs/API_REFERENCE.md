@@ -2337,7 +2337,7 @@ unchanged.
 | `gateway.ordfs_txt` | gateway mode and a domain site are configured | `host:host` | warn when a site has no usable ORDFS TXT record |
 | `gateway.port_443` | gateway mode is enabled | `configured:boolean`, `bound:boolean` | fail when configured but unbound |
 | `gateway.port_80` | gateway mode is enabled | `configured:boolean`, `bound:boolean` | fail when configured but unbound |
-| `gateway.public_url` | gateway mode is enabled | `present:boolean`, `published_by:string_array` | warn naming each path that publishes node.public_url beyond this node's own answers (ship_slap_adverts, uhrp_file_adverts, public_mesh_view, peer_exchange, push_subject); ok when none does |
+| `gateway.public_url` | gateway mode is enabled | `present:boolean`, `published_by:string_array`, `not_chosen:string_array` | published_by names each path that publishes node.public_url beyond this node's own answers (ship_slap_adverts, uhrp_file_adverts, public_mesh_view, peer_exchange, push_subject); warn only on a node meant to be closed (named peers, unlisted or mesh.closed) where a path it did not choose (public_mesh_view, peer_exchange, push_subject) is on, naming those in not_chosen; ok otherwise |
 | `gateway.sites_file` | gateway mode is enabled | `count:integer` | warn when the live site set is unavailable |
 | `headers.checkpoint` | the header store is configured | — | fail when checkpoint integrity is damaged |
 | `headers.height` | the header store is configured | `height:integer` | ok when the local header height is readable |

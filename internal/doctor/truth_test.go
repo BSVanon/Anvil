@@ -40,19 +40,21 @@ func TestGatewayPublicRowsWarnOnlyWhenClosed(t *testing.T) {
 	for _, test := range []struct {
 		name       string
 		namedPeers int
+		publishers []string
+		unchosen   []string
 		want       Status
 	}{
-		{name: "open gateway", want: StatusOK},
-		{name: "closed gateway", namedPeers: 1, want: StatusWarn},
+		// An open gateway publishes its URL by its defaults, as chosen.
+		{name: "open gateway", publishers: []string{"ship_slap_adverts", "public_mesh_view"}, want: StatusOK},
+		{name: "closed gateway", namedPeers: 1, publishers: []string{"public_mesh_view"}, unchosen: []string{"public_mesh_view"}, want: StatusWarn},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			report := Collect(context.Background(), Inputs{
 				Configured: true, GatewayEnabled: true, NamedPeerCount: test.namedPeers,
 				PublicURLPresent: true, DefaultFallback: true,
+				PublicURLPublishers: test.publishers, PublicURLUnchosen: test.unchosen,
 			})
-			// gateway.public_url follows what publishes the URL, not the
-			// named peers (TestGatewayPublicURLRow).
-			for _, id := range []string{"gateway.default_header_fallback"} {
+			for _, id := range []string{"gateway.public_url", "gateway.default_header_fallback"} {
 				if result := resultByID(t, report.Results, id); result.Status != test.want {
 					t.Errorf("%s = %#v, want %s", id, result, test.want)
 				}

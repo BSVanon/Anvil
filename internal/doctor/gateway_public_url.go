@@ -1,15 +1,24 @@
 package doctor
 
-// gatewayPublicURL is the gateway.public_url row: it warns, naming them,
-// when any path publishes node.public_url beyond this node's own answers
-// (Inputs.PublicURLPublishers, decided by the caller from the configuration),
-// and passes otherwise. present says whether a URL is configured at all.
+// gatewayPublicURL is the gateway.public_url row. published_by names every
+// path that publishes node.public_url beyond this node's own answers
+// (Inputs.PublicURLPublishers); the row warns only when the caller found
+// some of them unchosen on a node meant to be closed
+// (Inputs.PublicURLUnchosen), and names those in not_chosen. Both lists are
+// decided by the caller from the configuration. present says whether a URL
+// is configured at all.
 func gatewayPublicURL(inputs Inputs) Result {
 	fields := map[string]any{"present": inputs.PublicURLPresent}
-	if !inputs.PublicURLPresent || len(inputs.PublicURLPublishers) == 0 {
+	if !inputs.PublicURLPresent {
 		return Result{ID: "gateway.public_url", Status: StatusOK, Fields: fields}
 	}
-	fields["published_by"] = append([]string(nil), inputs.PublicURLPublishers...)
+	if len(inputs.PublicURLPublishers) > 0 {
+		fields["published_by"] = append([]string(nil), inputs.PublicURLPublishers...)
+	}
+	if len(inputs.PublicURLUnchosen) == 0 {
+		return Result{ID: "gateway.public_url", Status: StatusOK, Fields: fields}
+	}
+	fields["not_chosen"] = append([]string(nil), inputs.PublicURLUnchosen...)
 	return Result{ID: "gateway.public_url", Status: StatusWarn, Fields: fields}
 }
 
@@ -21,7 +30,9 @@ func gatewayPublicURLSummary(id string, status Status, fields map[string]any, su
 	}
 	switch {
 	case status == StatusWarn:
-		return "gateway public URL is published beyond this node's own answers"
+		return "gateway public URL is published by paths this closed gateway did not choose"
+	case status == StatusOK && fields["published_by"] != nil:
+		return "gateway public URL is published as this node's configuration chooses"
 	case status == StatusOK && fields["present"] == true:
 		return "gateway public URL is used only in this node's own answers"
 	case status == StatusOK:

@@ -90,9 +90,12 @@ func doctorGatewayChecksWithAPI(cfg *config.Config, apiURL string, txtStatus fun
 	issues += doctorGatewayTLSChecksWithAPI(cfg, apiURL, entries, portBound, apiAvailable)
 	doctorGatewayMeshChecks(cfg)
 
-	if publishers := publicURLPublishers(cfg); len(publishers) > 0 {
-		warn("[node] public_url is set on a gateway node and published by %s — a closed gateway should turn these off or leave it empty", publicURLPublisherText(publishers))
-	} else if cfg.Node.PublicURL != "" {
+	switch publishers, unchosen := publicURLPublishers(cfg); {
+	case len(unchosen) > 0:
+		warn("[node] public_url is published by %s, which this closed gateway did not choose — turn these off or leave public_url empty", publicURLPublisherText(unchosen))
+	case len(publishers) > 0:
+		pass("[node] public_url is published by %s, as this node's configuration chooses", publicURLPublisherText(publishers))
+	case cfg.Node.PublicURL != "":
 		pass("[node] public_url is set and nothing publishes it: it is used only in this node's own answers (storage, /app redirects, payment channel terms)")
 	}
 	if len(cfg.Overlay.NamedPeers) == 0 {

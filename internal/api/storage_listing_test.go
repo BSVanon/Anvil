@@ -107,11 +107,12 @@ func TestStorageUnlistedUploadAndPullStoreAndServeWithNoAdvert(t *testing.T) {
 	// The retry pass mints nothing and, once each file's recovery has come
 	// back empty, does not ask the wallet again.
 	advertiser := filestorage.NewAdvertiser(f.wallet, "https://storage.invalid", fixtureSubmit(f))
+	if _, err := f.store.RetryAdvertisements(context.Background(), advertiser); err != nil {
+		t.Fatal(err)
+	}
 	lists := f.wallet.listCalls.Load()
-	for range 2 {
-		if _, err := f.store.RetryAdvertisements(context.Background(), advertiser); err != nil {
-			t.Fatal(err)
-		}
+	if _, err := f.store.RetryAdvertisements(context.Background(), advertiser); err != nil {
+		t.Fatal(err)
 	}
 	if got := f.wallet.listCalls.Load(); got != lists {
 		t.Fatalf("retry passes listed the wallet %d more times, want 0", got-lists)

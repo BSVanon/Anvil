@@ -178,7 +178,9 @@ func TestDoctorWalletStates(t *testing.T) {
 			var issues int
 			cfg := &config.Config{}
 			cfg.Storage.Enabled = true
-			cfg.Overlay.BuiltinTopics = []string{"tm_uhrp"} // a node that lists its files, so storage adverts spend
+			// A storage node that advertises its files, so storage adverts
+			// spend: a wallet, the overlay and an HTTPS public URL.
+			cfg.Identity.WIF, cfg.Overlay.Enabled, cfg.Node.PublicURL = paymentTestWIF, true, "https://node.invalid"
 			out := captureStdout(t, func() { issues = doctorWalletReport(cfg, &tc.s, false) })
 			if issues != tc.issues || !strings.Contains(out, tc.want) {
 				t.Fatalf("issues=%d want %d, output %q lacks %q", issues, tc.issues, out, tc.want)

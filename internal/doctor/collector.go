@@ -52,6 +52,7 @@ type Inputs struct {
 	MeshClosed          bool
 	PublicURLPresent    bool
 	PublicURLPublishers []string // gateway.public_url: the paths that publish node.public_url
+	PublicURLUnchosen   []string // gateway.public_url: those a closed-intent node did not choose (warn)
 	DefaultFallback     bool
 	ContentMode         string
 	ContentIsolatedHost string

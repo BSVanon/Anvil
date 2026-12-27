@@ -156,7 +156,9 @@ func (a *Advertiser) matchingWalletAdvertisements(ctx context.Context, obj Objec
 }
 
 // heldAdvert is the object's recorded current or pending advert at outpoint,
-// with the BEEF the node stored for it.
+// with the BEEF the node stored for it. For the current advert, Expiry is the
+// object's expiry, which after an unlisted renewal is not the expiry the
+// advert carries; no caller reads it for the current outpoint.
 func (o Object) heldAdvert(outpoint string) (walletAdvertisement, bool) {
 	switch {
 	case outpoint == o.AdvertOutpoint && len(o.AdvertBEEF) > 0:

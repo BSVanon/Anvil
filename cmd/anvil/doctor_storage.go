@@ -48,13 +48,13 @@ func doctorStorageChecks(cfg *config.Config, apiAvailable bool) int {
 		skip("storage: off")
 		return 0
 	}
-	printStorageDoctorResults(results, storageListsFiles(cfg))
+	printStorageDoctorResults(results, storageAdvertisesFiles(cfg))
 	return 0
 }
 
 // printStorageDoctorResults prints the storage rows. listing is whether the
-// node lists its files (storageListsFiles): only then does it pay an advert
-// for each file and renewal.
+// node advertises its files (storageAdvertisesFiles): only then does it pay
+// an advert for each file and renewal.
 func printStorageDoctorResults(results []doctor.Result, listing bool) {
 	for _, result := range results {
 		switch result.ID {

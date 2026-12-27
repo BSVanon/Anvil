@@ -78,8 +78,13 @@ func (s *Server) handleStoragePut(w http.ResponseWriter, r *http.Request) {
 	s.paidResults.consumeUpload(objectID)
 	// The upload is committed and its authorization used: the advert is the
 	// node's work from here, not the request's (storagePutFinalizeTimeout).
+	// A node that does not list mints nothing, so a new file needs no wallet
+	// read here; the advert pass still recovers listing-era mints.
 	finalize, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), storagePutFinalizeTimeout)
-	keep, err := state.store.AdvertiseObject(finalize, state.advertiser, obj.ID)
+	keep := true
+	if state.store.Listing() {
+		keep, err = state.store.AdvertiseObject(finalize, state.advertiser, obj.ID)
+	}
 	cancel()
 	armStoragePutAnswer(rc)
 	if err != nil {

@@ -11,13 +11,15 @@ import (
 )
 
 // listingTestConfig is a public node's defaults: tm_uhrp hosted, no named
-// peers, not unlisted, empty publish_topics.
+// peers, not unlisted, empty publish_topics, with a wallet so its storage
+// can advertise.
 func listingTestConfig(t *testing.T) *config.Config {
 	t.Helper()
 	cfg, err := config.Parse([]byte("[node]\npublic_url = 'https://node.example'\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
+	cfg.Identity.WIF = paymentTestWIF
 	return cfg
 }
 
@@ -43,6 +45,8 @@ func TestStorageListsFilesRule(t *testing.T) {
 		{"publish_topics without tm_uhrp on a public node", func(c *config.Config) { c.Overlay.PublishTopics = []string{"tm_users"} }, false},
 		{"publish_topics with only ls_uhrp", func(c *config.Config) { c.Overlay.PublishTopics = []string{"ls_uhrp"} }, false},
 		{"tm_uhrp not hosted", func(c *config.Config) { c.Overlay.BuiltinTopics = []string{"tm_users"} }, false},
+		{"builtin_topics unset hosts every built-in, as the engine reads it", func(c *config.Config) { c.Overlay.BuiltinTopics = nil }, true},
+		{"builtin_topics set empty hosts none", func(c *config.Config) { c.Overlay.BuiltinTopics = []string{} }, false},
 		{"tm_uhrp not hosted though published", func(c *config.Config) {
 			c.Overlay.BuiltinTopics = []string{"tm_users"}
 			c.Overlay.PublishTopics = []string{"tm_uhrp"}
@@ -107,6 +111,36 @@ func TestDoctorStoragePriceRowFollowsListing(t *testing.T) {
 	}
 }
 
+// Storage advertises only when it lists and the server can install its
+// advertiser: a wallet, the overlay and an HTTPS public URL.
+func TestStorageAdvertisesFilesNeedsAnAdvertiser(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		mutate func(*config.Config)
+		want   bool
+	}{
+		{"listing node with wallet, overlay and URL", func(*config.Config) {}, true},
+		{"overlay off", func(c *config.Config) { c.Overlay.Enabled = false }, false},
+		{"no wallet", func(c *config.Config) { c.Identity.WIF = "" }, false},
+		{"no HTTPS URL", func(c *config.Config) { c.Node.PublicURL = "http://node.example" }, false},
+		{"not listing", func(c *config.Config) { c.Mesh.Unlisted = true }, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := listingTestConfig(t)
+			cfg.Storage.Enabled = true
+			cfg.Overlay.EnableGASPSync = false
+			tc.mutate(cfg)
+			if got := storageAdvertisesFiles(cfg); got != tc.want {
+				t.Fatalf("storageAdvertisesFiles = %v, want %v", got, tc.want)
+			}
+			named := strings.Join(walletSpenders(cfg, false), ",") == "storage adverts"
+			if named != tc.want {
+				t.Fatalf("wallet spenders name storage adverts = %v, want %v", named, tc.want)
+			}
+		})
+	}
+}
+
 func TestDoctorGatewayPublicURLRowNamesWhatPublishesIt(t *testing.T) {
 	closed := func() *config.Config {
 		cfg := listingTestConfig(t)
@@ -122,34 +156,34 @@ func TestDoctorGatewayPublicURLRowNamesWhatPublishesIt(t *testing.T) {
 	}
 	t.Run("closed gateway with storage: nothing publishes the URL", func(t *testing.T) {
 		out := captureStdout(t, func() { doctorGatewayChecks(closed(), noAPIURL, noTXTStatus, noPortBound) })
-		if !strings.Contains(out, "✓ [node] public_url is set and nothing publishes it") || strings.Contains(out, "public_url is set on a gateway") {
+		if !strings.Contains(out, "✓ [node] public_url is set and nothing publishes it") || strings.Contains(out, "⚠ [node] public_url") {
 			t.Fatalf("closed gateway public_url row:\n%s", out)
 		}
 	})
-	t.Run("listing files publishes it in UHRP adverts", func(t *testing.T) {
+	t.Run("a closed gateway that chose to list publishes it as chosen", func(t *testing.T) {
 		cfg := closed()
-		cfg.Overlay.EnableGASPSync = false
 		cfg.Overlay.PublishTopics = []string{"tm_uhrp", "ls_uhrp"}
 		out := captureStdout(t, func() { doctorGatewayChecks(cfg, noAPIURL, noTXTStatus, noPortBound) })
-		if !strings.Contains(out, "⚠ [node] public_url is set on a gateway node and published by UHRP file adverts —") {
+		if !strings.Contains(out, "✓ [node] public_url is published by SHIP/SLAP adverts, UHRP file adverts, as this node's configuration chooses") || strings.Contains(out, "⚠ [node] public_url") {
 			t.Fatalf("listing gateway public_url row:\n%s", out)
 		}
 	})
-	t.Run("with no contact the web push subject carries it", func(t *testing.T) {
+	t.Run("with no contact the web push subject carries it unchosen", func(t *testing.T) {
 		cfg := closed()
 		cfg.Node.Contact = ""
 		out := captureStdout(t, func() { doctorGatewayChecks(cfg, noAPIURL, noTXTStatus, noPortBound) })
-		if !cfg.Push.Enabled || !strings.Contains(out, "published by the web push subject —") {
+		if !cfg.Push.Enabled || !strings.Contains(out, "⚠ [node] public_url is published by the web push subject, which this closed gateway did not choose") {
 			t.Fatalf("push=%v public_url row:\n%s", cfg.Push.Enabled, out)
 		}
 	})
-	t.Run("a public gateway names every path that is on", func(t *testing.T) {
+	t.Run("an open public gateway publishes it as chosen and is not told to stop", func(t *testing.T) {
 		cfg := listingTestConfig(t)
 		cfg.Gateway.Enabled = true
 		cfg.Gateway.SitesFile = t.TempDir() + "/gateway-sites.conf"
 		cfg.Storage.Enabled = true
 		out := captureStdout(t, func() { doctorGatewayChecks(cfg, noAPIURL, noTXTStatus, noPortBound) })
-		if !strings.Contains(out, "published by SHIP/SLAP adverts, UHRP file adverts, the public /mesh/nodes view and heartbeats") {
+		if !strings.Contains(out, "✓ [node] public_url is published by SHIP/SLAP adverts, UHRP file adverts, the public /mesh/nodes view and heartbeats") ||
+			strings.Contains(out, "⚠ [node] public_url") || strings.Contains(out, "turn these off") {
 			t.Fatalf("public gateway public_url row:\n%s", out)
 		}
 	})
@@ -172,7 +206,7 @@ func TestStorageStatusTextShowsListing(t *testing.T) {
 }
 
 // The CLI gateway row and the structured gateway.public_url row read the same
-// publishers list and agree on the same configuration.
+// decision and agree on the same configuration.
 func TestGatewayPublicURLRowsAgree(t *testing.T) {
 	deuLike := func() *config.Config {
 		cfg := listingTestConfig(t)
@@ -185,15 +219,21 @@ func TestGatewayPublicURLRowsAgree(t *testing.T) {
 		return cfg
 	}
 	for _, tc := range []struct {
-		name   string
-		mutate func(*config.Config)
-		want   []string
+		name          string
+		mutate        func(*config.Config)
+		published, nc []string // published_by, and not_chosen (the warn)
 	}{
-		{"closed, unlisted, no publish_topics, contact set", func(*config.Config) {}, nil},
-		{"closed, unlisted, push off", func(c *config.Config) { c.Node.Contact, c.Push.Enabled = "", false }, nil},
-		{"push on with no contact", func(c *config.Config) { c.Node.Contact = "" }, []string{"push_subject"}},
-		{"publish_topics with tm_uhrp", func(c *config.Config) { c.Overlay.PublishTopics = []string{"tm_uhrp", "ls_uhrp"} },
-			[]string{"ship_slap_adverts", "uhrp_file_adverts"}},
+		{"closed, unlisted, no publish_topics, contact set", func(*config.Config) {}, nil, nil},
+		{"closed, unlisted, push off", func(c *config.Config) { c.Node.Contact, c.Push.Enabled = "", false }, nil, nil},
+		{"closed, push on with no contact", func(c *config.Config) { c.Node.Contact = "" },
+			[]string{"push_subject"}, []string{"push_subject"}},
+		{"closed and listed: publish_topics with tm_uhrp", func(c *config.Config) { c.Overlay.PublishTopics = []string{"tm_uhrp", "ls_uhrp"} },
+			[]string{"ship_slap_adverts", "uhrp_file_adverts"}, nil},
+		{"open public gateway", func(c *config.Config) {
+			c.Overlay.NamedPeers, c.Mesh.Unlisted, c.Storage.Enabled = nil, false, false
+		}, []string{"ship_slap_adverts", "public_mesh_view", "peer_exchange"}, nil},
+		{"named peers on an open mesh, not unlisted", func(c *config.Config) { c.Mesh.Unlisted, c.Mesh.PeerExchange = false, false },
+			[]string{"public_mesh_view"}, []string{"public_mesh_view"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := deuLike()
@@ -202,6 +242,7 @@ func TestGatewayPublicURLRowsAgree(t *testing.T) {
 			report := doctor.Collect(context.Background(), doctor.Inputs{
 				Configured: true, GatewayEnabled: true, NamedPeerCount: in.NamedPeerCount,
 				PublicURLPresent: in.PublicURLPresent, PublicURLPublishers: in.PublicURLPublishers,
+				PublicURLUnchosen: in.PublicURLUnchosen,
 			})
 			var row doctor.Result
 			for _, r := range report.Results {
@@ -209,17 +250,25 @@ func TestGatewayPublicURLRowsAgree(t *testing.T) {
 					row = r
 				}
 			}
-			named, _ := row.Fields["published_by"].([]string)
-			out := captureStdout(t, func() { doctorGatewayChecks(cfg, noAPIURL, noTXTStatus, noPortBound) })
-			if len(tc.want) == 0 {
-				if row.Status != doctor.StatusOK || !strings.Contains(out, "✓ [node] public_url is set and nothing publishes it") {
-					t.Fatalf("structured %#v, CLI:\n%s", row, out)
-				}
-				return
+			published, _ := row.Fields["published_by"].([]string)
+			notChosen, _ := row.Fields["not_chosen"].([]string)
+			if strings.Join(published, ",") != strings.Join(tc.published, ",") || strings.Join(notChosen, ",") != strings.Join(tc.nc, ",") {
+				t.Fatalf("structured %#v, want published_by %v not_chosen %v", row, tc.published, tc.nc)
 			}
-			if row.Status != doctor.StatusWarn || strings.Join(named, ",") != strings.Join(tc.want, ",") ||
-				!strings.Contains(out, "published by "+publicURLPublisherText(tc.want)+" —") {
-				t.Fatalf("structured %#v, want warn naming %v; CLI:\n%s", row, tc.want, out)
+			out := captureStdout(t, func() { doctorGatewayChecks(cfg, noAPIURL, noTXTStatus, noPortBound) })
+			switch {
+			case len(tc.nc) > 0:
+				if row.Status != doctor.StatusWarn || !strings.Contains(out, "⚠ [node] public_url is published by "+publicURLPublisherText(tc.nc)+", which this closed gateway did not choose") {
+					t.Fatalf("structured %s, CLI:\n%s", row.Status, out)
+				}
+			case len(tc.published) > 0:
+				if row.Status != doctor.StatusOK || !strings.Contains(out, "✓ [node] public_url is published by "+publicURLPublisherText(tc.published)+", as this node's configuration chooses") {
+					t.Fatalf("structured %s, CLI:\n%s", row.Status, out)
+				}
+			default:
+				if row.Status != doctor.StatusOK || !strings.Contains(out, "✓ [node] public_url is set and nothing publishes it") {
+					t.Fatalf("structured %s, CLI:\n%s", row.Status, out)
+				}
 			}
 		})
 	}

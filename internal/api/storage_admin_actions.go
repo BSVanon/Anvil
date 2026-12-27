@@ -249,7 +249,10 @@ func (s *Server) handleAdminStoragePull(w http.ResponseWriter, r *http.Request) 
 		s.writeStoragePutError(w, err)
 		return
 	}
-	keep, err := state.store.AdvertiseObject(r.Context(), state.advertiser, obj.ID)
+	keep := true // a node that does not list mints nothing, so no wallet read
+	if state.store.Listing() {
+		keep, err = state.store.AdvertiseObject(r.Context(), state.advertiser, obj.ID)
+	}
 	if err != nil {
 		if !keep {
 			_ = state.store.Delete(obj.ID)

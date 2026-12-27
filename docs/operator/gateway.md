@@ -399,6 +399,30 @@ silent even though peer exchange defaults on. A closed gateway mesh never
 derives a URL. Set `advertise_url` explicitly if needed. Only allowlisted
 heartbeat identities will be dialed. Configured seeds continue to be maintained independently.
 
+## Where `node.public_url` is published
+
+`anvil doctor` and `GET /admin/doctor` report `gateway.public_url`. Its
+`published_by` field names each path that carries `node.public_url` beyond the
+node's own answers:
+
+- `ship_slap_adverts` (on-chain SHIP/SLAP adverts);
+- `uhrp_file_adverts` (on-chain advert for each stored file, see
+  [Listing files](storage.md#listing-files));
+- `public_mesh_view` (`GET /mesh/nodes` and heartbeats, while the mesh is
+  open and the node is listed);
+- `peer_exchange` (peer-exchange records derived from the URL);
+- `push_subject` (the web push subject sent to push services when
+  `node.contact` gives none).
+
+A node meant to be closed sets `overlay.named_peers`, `mesh.unlisted` or
+`mesh.closed`. On such a node the on-chain adverts come only from
+`overlay.publish_topics`, which is an explicit choice. The row warns only
+when a closed node has a path on that it did not choose (`public_mesh_view`,
+`peer_exchange` or `push_subject`), and names those in `not_chosen`. An open
+public gateway, and a closed one that chose to list, pass. The URL is always
+used in the node's own answers: storage, `/app` redirects and payment channel
+terms.
+
 ## Gateway rates
 
 Two rate limits are part of gateway mode's traffic shaping. Configure them with

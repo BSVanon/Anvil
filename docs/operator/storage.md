@@ -70,19 +70,27 @@ publishes the UHRP topic.
 - `overlay.publish_topics` is not empty: the node lists its files exactly
   when the list names `tm_uhrp` (an app's "list these files" switch adds
   `tm_uhrp` and `ls_uhrp`).
-- A node that does not host `tm_uhrp` (`overlay.builtin_topics` without it)
-  never lists.
+- A node that does not host `tm_uhrp` (`overlay.builtin_topics` set without
+  it) never lists. An unset `overlay.builtin_topics` hosts every built-in.
 
 The rule is decided at boot: `overlay.publish_topics` applies after a
-restart. `GET /admin/storage` reports it as `listing`, and `anvil storage
-status` prints it.
+restart. A node that lists still advertises only when it can: it needs a node
+wallet, the overlay (`overlay.enabled`) and an HTTPS `node.public_url`.
+`GET /admin/storage` reports the result as `listing` (`true` when the node
+will advertise its files), and `anvil storage status` prints it. Those two
+read the running node, which follows the configuration it booted with. `anvil
+doctor`'s storage price and wallet rows read the configuration on disk, so
+after a settings change they may differ until the restart.
 
 With listing off:
 
 - An upload, `anvil storage put` or a pull stores the file, serves it at
-  `/cdn` and answers as usual. The node mints no advert. It still recovers an
-  advert that a mint interrupted before the change left in its wallet, and
-  submits a pending one.
+  `/cdn` and answers as usual. The node mints no advert and does not read its
+  wallet for the file. The background advert pass still recovers an advert
+  that a mint interrupted before the change left in its wallet, and submits a
+  pending one. So the first boot after listing is turned off can still
+  publish one advert for each mint that was interrupted while the node
+  listed.
 - A renewal (`POST /renew`) extends the file's term and answers with the new
   expiry, at the usual price. It mints nothing. A file that still has an
   advert from when the node listed keeps that advert unchanged: the advert

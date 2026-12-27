@@ -24,8 +24,9 @@ type storageAdminFile struct {
 // handleAdminStorage answers GET /admin/storage, the capacity read `anvil
 // storage status` prints: the settings, the bytes used and reserved, the
 // free disk and the file count. With storage off it reports the settings and
-// the free disk. listing is whether this node lists its files (mints UHRP
-// adverts for them), as decided at boot (ServerConfig.StorageUnlisted).
+// the free disk. listing is whether this node will mint UHRP adverts for its
+// files: it lists them, as decided at boot (ServerConfig.StorageUnlisted),
+// and has an advertiser (wallet, overlay submit path, HTTPS public URL).
 func (s *Server) handleAdminStorage(w http.ResponseWriter, r *http.Request) {
 	state := s.storageInstalled()
 	var response struct {
@@ -33,7 +34,7 @@ func (s *Server) handleAdminStorage(w http.ResponseWriter, r *http.Request) {
 		Allow   string `json:"allow,omitempty"`
 		Listing bool   `json:"listing"`
 	}
-	response.Listing = !s.storageUnlisted
+	response.Listing = !s.storageUnlisted && state.advertiser != nil
 	if state.active() {
 		response.Status = state.store.Status()
 		response.Draining = state.drainingState()

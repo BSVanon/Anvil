@@ -8,7 +8,7 @@ import (
 
 func walletSpenders(cfg *config.Config, storageHasFiles bool) []string {
 	var spenders []string
-	if (cfg.Storage.Enabled || storageHasFiles) && storageListsFiles(cfg) {
+	if (cfg.Storage.Enabled || storageHasFiles) && storageAdvertisesFiles(cfg) {
 		spenders = append(spenders, "storage adverts")
 	}
 	if shipSlapAdvertsOn(cfg) {

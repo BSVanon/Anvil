@@ -6,7 +6,6 @@ import (
 	"github.com/BSVanon/Anvil/internal/config"
 	"github.com/BSVanon/Anvil/internal/gossip"
 	"github.com/BSVanon/Anvil/internal/push"
-	"github.com/BSVanon/Anvil/internal/storage"
 )
 
 // publicURLPublishers names, as doctor field values, the paths that carry
@@ -17,30 +16,43 @@ import (
 // topology: not unlisted, mesh not closed), peer-exchange records derived
 // from it, and the web push subject sent to push services when node.contact
 // gives none. The answers to a caller of this node (storage, /app redirects,
-// payment channel terms) are not publication and are not named. Both the CLI
-// row and the structured gateway.public_url row read this one list.
-func publicURLPublishers(cfg *config.Config) []string {
+// payment channel terms) are not publication and are not named.
+//
+// unchosen is what the gateway.public_url rows warn about: on a node meant to
+// be closed (overlay.named_peers set, mesh.unlisted or mesh.closed), the
+// publishers its configuration did not choose (the mesh view, peer exchange,
+// the push subject). The on-chain adverts on such a node come only from
+// overlay.publish_topics, an explicit choice; on a public node every
+// publisher is the intended default, so nothing is unchosen. Both the CLI row
+// and the structured row read this one decision.
+func publicURLPublishers(cfg *config.Config) (on, unchosen []string) {
 	if cfg.Node.PublicURL == "" {
-		return nil
+		return nil, nil
 	}
-	var on []string
+	closedIntent := len(sanitizeNamedPeers(cfg.Overlay.NamedPeers)) > 0 || cfg.Mesh.Unlisted || cfg.Mesh.Closed
+	add := func(id string, chosen bool) {
+		on = append(on, id)
+		if closedIntent && !chosen {
+			unchosen = append(unchosen, id)
+		}
+	}
 	if shipSlapAdvertsOn(cfg) {
-		on = append(on, "ship_slap_adverts")
+		add("ship_slap_adverts", true)
 	}
-	if cfg.Storage.Enabled && cfg.Overlay.Enabled && storageListsFiles(cfg) && storage.ValidatePublicURL(cfg.Node.PublicURL) == nil {
-		on = append(on, "uhrp_file_adverts")
+	if cfg.Storage.Enabled && storageAdvertisesFiles(cfg) {
+		add("uhrp_file_adverts", true)
 	}
 	publicMesh := !cfg.Mesh.Unlisted && !gossip.ConfiguredMeshClosed(cfg.Mesh.Closed, cfg.Mesh.AllowedPeers)
 	if publicMesh {
-		on = append(on, "public_mesh_view")
+		add("public_mesh_view", false)
 	}
 	if publicMesh && cfg.Mesh.PeerExchange && cfg.Mesh.AdvertiseURL == "" {
-		on = append(on, "peer_exchange")
+		add("peer_exchange", false)
 	}
 	if cfg.Push.Enabled && push.SubjectClaim(cfg.Node.Contact, "") == "" && push.SubjectClaim("", cfg.Node.PublicURL) != "" {
-		on = append(on, "push_subject")
+		add("push_subject", false)
 	}
-	return on
+	return on, unchosen
 }
 
 var publicURLPublisherWords = map[string]string{
