@@ -1759,8 +1759,18 @@ service listing's `storage` entry (`price_per_gb_month_sats`).
   same way, for the file's size × the added minutes. The answer carries the
   previous and the new expiry. A node that does not list its files (no UHRP
   adverts; `GET /admin/storage` `listing: false`, see
-  [Listing files](operator/storage.md#listing-files)) extends the file the
-  same way with no advert.
+  [Listing files](operator/storage.md#listing-files)) extends a file it never
+  advertised the same way with no advert. A file that still has advert state
+  from when the node listed (a current or pending advert, a renewal in flight
+  or an unanswered renewal) is refused there before any payment challenge
+  with `409 ERR_RENEWAL_NEEDS_LISTING` ("This file was listed; renew it after
+  the node lists files again."), for the operator too; only the retry that a
+  lost renewal's answer is kept for is still answered. The file renews again
+  once the node lists. `listing` needs an installable advertiser: a node
+  wallet, `overlay.enabled` and an HTTPS `node.public_url`. Without one,
+  `listing` is false; `POST /upload` and the admin upload then answer 503
+  `ERR_INTERNAL_UPLOAD`, the admin pull 503 `ERR_INTERNAL` and `POST /renew`
+  503 `ERR_INTERNAL_RENEW`.
 - `GET /find`, `GET /list` and `GET /cdn/{objectID}` are free.
 - On a node with no wallet, the BRC-31 handshake (`POST /.well-known/auth`)
   and the routes behind it (`POST /upload`, `POST /renew`, `GET /find`,
@@ -1883,7 +1893,10 @@ retry pass) and stays so for about two seconds, `/renew` answers 503
 `ERR_STORAGE_BUSY` with `Retry-After: 1`. While an earlier renewal of the
 object is waiting to be admitted (its overlay submit failed; the node retries
 about once a minute) `/renew` answers 503 `ERR_RENEWAL_PENDING` with
-`Retry-After: 60`, not 404. Neither is charged.
+`Retry-After: 60`, not 404. Neither is charged. On a node that does not list,
+a renewal of a file with advert state from when it listed is refused before
+any payment with 409 `ERR_RENEWAL_NEEDS_LISTING`, which is not retryable until
+the node lists again.
 
 Storage administration is operator-only. `POST /admin/storage/delete` accepts
 `{"target":"objectID-or-uhrp-url"}`. It durably hides the object before it

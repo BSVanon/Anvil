@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -102,7 +103,8 @@ func TestStorageRestartUnlistedDoesNotMintAListingEraFile(t *testing.T) {
 }
 
 // The paid path: a file advertised while listing, renewed for payment once
-// the node no longer lists, is extended and keeps its old advert unchanged.
+// the node no longer lists, is refused before any charge and keeps its old
+// advert and term unchanged (ERR_RENEWAL_NEEDS_LISTING).
 func TestPaidRenewAfterListingStopsKeepsOldAdvert(t *testing.T) {
 	f := newPaidStorageFixture(t, paidStorageRate)
 	customer := payingClient(t, brc105BuiltValid)
@@ -111,14 +113,13 @@ func TestPaidRenewAfterListingStopsKeepsOldAdvert(t *testing.T) {
 		t.Fatalf("paid upload has no advert: %+v", before)
 	}
 	f.store.SetListing(false) // what a restart with listing off decides
-	mints, price := f.wallet.createCalls.Load(), quotedPrice(t, f, before.Size, 43200)
-	renewed, err := up.RenewFile(context.Background(), uhrpURL, 43200)
-	if err != nil || renewed.Amount != price || renewed.NewExpiryTime != before.Expiry+43200*60 {
-		t.Fatalf("RenewFile = %+v, %v", renewed, err)
+	mints, paid := f.wallet.createCalls.Load(), len(f.wallet.internalized())
+	if renewed, err := up.RenewFile(context.Background(), uhrpURL, 43200); err == nil || !strings.Contains(err.Error(), "409") {
+		t.Fatalf("RenewFile = %+v, %v; want the 409 refusal", renewed, err)
 	}
 	after, _, _ := f.store.Get(before.ID)
-	if after.Expiry != before.Expiry+43200*60 || after.AdvertOutpoint != before.AdvertOutpoint || f.wallet.createCalls.Load() != mints {
-		t.Fatalf("renewed object = %s, mints %d -> %d", renewalState(after), mints, f.wallet.createCalls.Load())
+	if after.Expiry != before.Expiry || after.AdvertOutpoint != before.AdvertOutpoint || f.wallet.createCalls.Load() != mints || len(f.wallet.internalized()) != paid {
+		t.Fatalf("refused object = %s, mints %d -> %d, payments %d -> %d", renewalState(after), mints, f.wallet.createCalls.Load(), paid, len(f.wallet.internalized()))
 	}
 	if uhrpLookupCount(t, f, uhrpURL) != 1 {
 		t.Fatal("the old advert left the overlay")

@@ -94,3 +94,35 @@ func TestPaidRenewWithCurrentAdvertListedWithoutBEEFRenewsOnce(t *testing.T) {
 		t.Fatalf("node wallet internalized %v, want the upload and one renewal", paid)
 	}
 }
+
+type cancelledLookupKey struct{}
+
+// A renewal whose wallet lookup answers empty after the renewal's context
+// ended goes on as in v3.10.2: it spends the current advert and records the
+// extension (pending its submit, or admitted), rather than failing with
+// nothing extended. (On 936870ab the empty reply was inconclusive in renewal
+// mode too: an error and no extension.)
+func TestRenewalCancelledDuringEmptyLookupRecordsItsExtension(t *testing.T) {
+	f := newStorageUploadFixture(t)
+	before, _ := uploadStorageObject(t, f, []byte("renewal cancelled during its lookup"))
+	if before.AdvertOutpoint == "" {
+		t.Fatalf("listed upload has no advert: %s", renewalState(before))
+	}
+	ctx, cancel := context.WithCancel(context.WithValue(context.Background(), cancelledLookupKey{}, true))
+	defer cancel()
+	emptyAfterCancel := storageListOverride(func(lookup context.Context, result *sdkwallet.ListOutputsResult) (*sdkwallet.ListOutputsResult, error) {
+		if lookup.Value(cancelledLookupKey{}) != nil && lookup.Err() == nil {
+			cancel()
+			result.Outputs = nil
+		}
+		return result, nil
+	})
+	f.wallet.listOverride.Store(&emptyAfterCancel)
+	_, _, _, err := f.store.RenewObjectBy(ctx, f.srv.storageInstalled().advertiser, before.ID, "", 30*60)
+	after, _, _ := f.store.Get(before.ID)
+	want := before.Expiry + 30*60
+	if after.Expiry != want && (after.PendingAdvertOutpoint == "" || after.PendingAdvertExpiry != want) {
+		t.Fatalf("cancelled renewal (%v) left %s, want its +30 min recorded", err, renewalState(after))
+	}
+	t.Logf("cancelled renewal: err=%v, object %s", err, renewalState(after))
+}

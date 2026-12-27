@@ -1,6 +1,9 @@
 package storage
 
-import "os"
+import (
+	"errors"
+	"os"
+)
 
 // Listing. A node that lists its files mints a UHRP advert for each one
 // (AdvertiseObject) and spends it forward on every renewal. A node that does
@@ -8,8 +11,19 @@ import "os"
 // the advertiser installed with SetAdvertiser still recovers, submits and
 // admits adverts already made (a crashed mint, a pending submit) and revokes
 // them on a takedown, but AdvertiseObject and the retry pass mint no new
-// advert and a renewal extends the file's term with no advert. An advert
-// already out keeps the expiry it carries and lapses then.
+// advert. A renewal extends the term, with no advert, of a file that has no
+// advert state; one that has advert state from when the store listed is
+// refused (ErrRenewalNeedsListing). An advert already out keeps the expiry it
+// carries and lapses then.
+
+// ErrRenewalNeedsListing refuses, on a store that does not list, a renewal of
+// a file with advert state from when it listed (hasAdvertState). Extending
+// its term with no advert would leave its advert chain behind the term: a
+// successor signed for it earlier is recognised only by an expiry later than
+// the term (isRenewalSuccessor), so once listing returns a renewal would
+// spend the old advert again and fail after its charge. Such a file renews
+// again once the store lists.
+var ErrRenewalNeedsListing = errors.New("renewal of a file with a listing-era advert needs listing")
 
 // SetListing sets whether the store mints new UHRP adverts. A store lists by
 // default.
@@ -53,22 +67,35 @@ func (s *Store) skipUnlistedLocked(obj Object) bool {
 // hasAdvertState reports whether a renewal of o, with pending its pending
 // advert, may meet an advert from when the store listed: a recorded current
 // advert, a pending advert, a renewal noted in flight
-// (PendingRenewalUploader) or an unanswered-renewal marker. Such a file keeps
-// the wallet recovery a renewal ran in v3.10.2 for an advertised file, so no
-// payer is worse off than there (v3.10.2 charged a renewal only for a file
-// with a current advert). A file with none of them on a store that does not
-// list is extended with no wallet read (renewLocked); the advert pass still
-// recovers a listing-era mint left in the wallet. An operator renewal noted in
-// flight leaves PendingRenewalUploader empty, but it is only noted while the
-// file has a current advert to spend, which this already reads.
+// (PendingRenewalUploader) or an unanswered-renewal marker. On a store that
+// does not list such a renewal is refused before any charge
+// (unlistedRenewalRefused); a file with none of them is extended with no
+// wallet read (renewLocked), and the advert pass still recovers a listing-era
+// mint left in the wallet. An operator renewal noted in flight leaves
+// PendingRenewalUploader empty, but it is only noted while the file has a
+// current advert, which this already reads.
 func (o Object) hasAdvertState(pending Advertisement) bool {
 	return pending.Outpoint != "" || o.AdvertOutpoint != "" || o.PendingAdvertOutpoint != "" ||
 		o.PendingRenewalUploader != "" || len(o.UnansweredRenewals) > 0
 }
 
+// unlistedRenewalRefused reports that a renewal of obj by requester, whose
+// target from a starting expiry is targetFrom, is refused with
+// ErrRenewalNeedsListing: the store does not list, obj has advert state, and
+// no lost-renewal marker answers the request (that retry is still answered,
+// renewLocked).
+func (s *Store) unlistedRenewalRefused(obj Object, pending Advertisement, requester string, targetFrom func(start int64) int64) bool {
+	if s.Listing() || !obj.hasAdvertState(pending) {
+		return false
+	}
+	_, answered := obj.lostRenewalMarker(requester, targetFrom, s.opts.Now())
+	return !answered
+}
+
 // extendUnlisted moves the object's expiry to expiry with no advert, for a
-// renewal while the store does not list. A takedown marked meanwhile is
-// refused unless allowTakedown, as recordPendingAdvert does.
+// renewal, while the store does not list, of a file with no advert state. A
+// takedown marked meanwhile is refused unless allowTakedown, as
+// recordPendingAdvert does.
 func (s *Store) extendUnlisted(id string, expiry int64, allowTakedown bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

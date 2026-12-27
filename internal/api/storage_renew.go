@@ -19,7 +19,8 @@ const storageRenewReplayWindow = time.Hour
 // handleStorageRenew answers POST /renew {uhrpUrl, additionalMinutes}: it
 // extends the caller's live file by additionalMinutes and, on a node that
 // lists its files, replaces its advert (a node that does not list mints
-// none: storage.Store.SetListing). A customer renews only their own uploads
+// none, and refuses a file with advert state from when it listed:
+// storage.ErrRenewalNeedsListing). A customer renews only their own uploads
 // and pays the quoted price for the file's size times the added minutes
 // (chargeStorage); the operator renews any file free.
 func (s *Server) handleStorageRenew(w http.ResponseWriter, r *http.Request) {
@@ -117,6 +118,16 @@ func (s *Server) handleStorageRenew(w http.ResponseWriter, r *http.Request) {
 	}
 	if state.advertiser == nil {
 		writeCodedError(w, http.StatusServiceUnavailable, "ERR_INTERNAL_RENEW", "Storage renewals are unavailable.")
+		return
+	}
+	// A node that does not list refuses, before any charge, a file with
+	// advert state from when it listed; the retry a lost renewal's marker
+	// answers still runs (storage.ErrRenewalNeedsListing).
+	if err := state.store.CheckHeldRenewal(hold, uploader, additionalMinutes*60); errors.Is(err, filestorage.ErrRenewalNeedsListing) {
+		writeCodedError(w, http.StatusConflict, "ERR_RENEWAL_NEEDS_LISTING", "This file was listed; renew it after the node lists files again.")
+		return
+	} else if err != nil {
+		s.storageInternalError(w, "ERR_INTERNAL_RENEW", "find renewal", err)
 		return
 	}
 	price, err := state.pricer.Price(obj.Size, additionalMinutes)

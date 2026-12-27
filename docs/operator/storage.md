@@ -91,17 +91,23 @@ With listing off:
   pending one. So the first boot after listing is turned off can still
   publish one advert for each mint that was interrupted while the node
   listed.
-- A renewal (`POST /renew`) extends the file's term and answers with the new
-  expiry, at the usual price. It mints nothing. A file with no advert state
-  (no current or pending advert, no renewal in flight and no unanswered
-  renewal) is extended without reading the node wallet, so a wallet error
-  cannot fail it after the charge; the identical-payment retry gets the same
-  answer. A file that still has an advert from when the node listed keeps
-  that advert unchanged: the advert carries the expiry it was minted with and
-  lapses then, before the file's extended term ends. For such a file the
-  renewal first looks in the node wallet for a successor of that advert, as
-  v3.10.2 did for every advertised file, so a wallet listing error fails it
-  with a 500 after the charge, as it did there.
+- A renewal (`POST /renew`) of a file that has no advert state (no current
+  or pending advert, no renewal in flight and no unanswered renewal), such as
+  a file stored while the node did not list, extends the file's term and
+  answers with the new expiry, at the usual price. It mints nothing and does
+  not read the node wallet, so a wallet error cannot fail it after the
+  charge; the identical-payment retry gets the same answer.
+- A renewal of a file that still has advert state from when the node listed
+  is refused before any payment challenge, for the operator too, with 409
+  `ERR_RENEWAL_NEEDS_LISTING` ("This file was listed; renew it after the node
+  lists files again."). Nothing is charged and nothing changes: the file
+  keeps its term and its advert, which lapses at the expiry it carries. Only
+  the retry that a lost renewal's answer is kept for (the same caller and
+  term, within 24 hours) is still answered. The refusal lifts when the node
+  lists again (a restart with listing on); the next renewal then continues
+  the file's advert chain as v3.10.2 did. Extending the term without the
+  advert would leave the two apart, and a later listed renewal could fail
+  after its charge.
 - A takedown revokes every advert the file still has, exactly as when
   listing, then deletes the bytes.
 
@@ -282,10 +288,21 @@ shows the retry. The `pending adverts` count in `anvil storage status` covers
 only files whose advert transaction is waiting to be admitted.
 
 A paid renewal is charged before the node renews, and a payment buys one
-attempt. A renewal that still fails after the charge (the wallet's listing
-fails outright, or the old advert can no longer be spent) answers HTTP 500,
-keeps the payment and extends nothing; resending the identical payment is
-refused, since only a successful answer is kept for replay.
+attempt. A renewal that fails after the charge answers HTTP 500 and keeps the
+payment; resending the identical payment is refused, since only a successful
+answer is kept for replay. What it extends depends on where it failed:
+
+- Before the wallet signed a new advert (the wallet's listing fails outright,
+  or the old advert can no longer be spent): nothing.
+- After the wallet signed but its answer was lost: the background advert pass
+  adopts the signed advert and extends the term; the same caller's retry of
+  the same term within 24 hours is answered with it (that request can be
+  charged a fresh payment).
+- After the extension is recorded (the new advert's overlay submit or its
+  admission fails): the extension stays recorded as pending, the node keeps
+  the new term, and the background advert pass submits it and finishes the
+  renewal. A renewal cancelled while it runs (the caller disconnects) ends the
+  same way once it has got that far.
 
 If the blocklist file is corrupt, uploads and pulls are refused and `anvil
 doctor` fails `storage.blocklist`. Reads and takedowns keep working. While the

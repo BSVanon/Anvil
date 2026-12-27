@@ -43,6 +43,26 @@ func (h *RenewalHold) Release() {
 	h.once.Do(func() { h.s.endAdvert(h.id) })
 }
 
+// CheckHeldRenewal refuses, before the charge, the held renewal by requester
+// for seconds that RenewHeldBy would refuse with ErrRenewalNeedsListing: on a
+// store that does not list, a file with advert state from when it listed. A
+// retry that a lost-renewal marker answers is not refused. Any other error is
+// a failed read.
+func (s *Store) CheckHeldRenewal(hold *RenewalHold, requester string, seconds int64) error {
+	if hold == nil || hold.s != s {
+		return errors.New("renewal is not held")
+	}
+	obj, err := s.takedownObject(hold.id)
+	if err != nil {
+		return err
+	}
+	pending := Advertisement{Outpoint: obj.PendingAdvertOutpoint}
+	if s.unlistedRenewalRefused(obj, pending, requester, func(start int64) int64 { return start + seconds }) {
+		return ErrRenewalNeedsListing
+	}
+	return nil
+}
+
 // RenewHeldBy renews the held object for seconds past the expiry it has now.
 // It does not refuse a takedown marked after the charge: the renewal was paid
 // while the object was live, and the takedown runs when the hold is released.

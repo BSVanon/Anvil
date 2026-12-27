@@ -169,11 +169,15 @@ func (s *Store) renewLocked(ctx context.Context, advertiser *Advertiser, obj Obj
 		}
 		return marker.PrevExpiry, marker.Expiry, true, nil
 	}
+	// A store that does not list refuses a file with listing-era advert
+	// state (the route refuses it before any charge) and extends any other
+	// without reading the wallet, so a wallet error cannot fail a paid
+	// renewal (listing.go).
+	if s.unlistedRenewalRefused(obj, pending, requester, targetFrom) {
+		return prev, 0, true, ErrRenewalNeedsListing
+	}
 	var recovered bool
-	// A store that does not list extends a file with no advert state without
-	// reading the wallet, so a wallet error cannot fail a paid renewal; a file
-	// with listing-era advert state keeps the wallet recovery (listing.go).
-	if s.Listing() || obj.hasAdvertState(pending) {
+	if s.Listing() {
 		pending, renewedExpiry, recovered, err = s.recoverWalletAdvert(ctx, advertiser, obj, pending, allowTakedown, true)
 		if err != nil {
 			return prev, 0, true, err
@@ -201,8 +205,8 @@ func (s *Store) renewLocked(ctx context.Context, advertiser *Advertiser, obj Obj
 			return prev, 0, true, errRenewalNotLater
 		}
 		if !s.Listing() {
-			// A store that does not list extends the term with no advert; an
-			// advert already out keeps its own expiry (listing.go).
+			// A store that does not list extends the term, with no advert,
+			// of a file with no advert state (refused above otherwise).
 			if err = s.extendUnlisted(id, expiry, allowTakedown); err != nil {
 				return prev, 0, true, fmt.Errorf("record unlisted renewal: %w", err)
 			}

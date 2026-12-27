@@ -414,14 +414,27 @@ node's own answers:
 - `push_subject` (the web push subject sent to push services when
   `node.contact` gives none).
 
+`published_by` is an estimate from the configuration, not a record of what
+the node sent. It can miss a draining store (storage turned off with files
+still stored) that still advertises its files. It can name
+`ship_slap_adverts` for an `overlay.publish_topics` list whose only topic the
+node does not host, which publication skips. It can name `peer_exchange`
+while the node has no verified address to put in a record.
+
 A node meant to be closed sets `overlay.named_peers`, `mesh.unlisted` or
-`mesh.closed`. On such a node the on-chain adverts come only from
-`overlay.publish_topics`, which is an explicit choice. The row warns only
-when a closed node has a path on that it did not choose (`public_mesh_view`,
-`peer_exchange` or `push_subject`), and names those in `not_chosen`. An open
-public gateway, and a closed one that chose to list, pass. The URL is always
-used in the node's own answers: storage, `/app` redirects and payment channel
-terms.
+`mesh.closed`. The row warns only when such a node has a path on that it did
+not choose (`public_mesh_view`, `peer_exchange` or `push_subject`), and names
+those in `not_chosen`; it never warns about the on-chain adverts. With
+`overlay.named_peers` or `mesh.unlisted`, those adverts come only from
+`overlay.publish_topics`, an explicit choice. A node closed only by
+`mesh.closed`, with an empty `overlay.publish_topics`, publishes its SHIP/SLAP
+adverts (with `overlay.enable_gasp_sync` on) and its file adverts by default
+(see [Listing files](storage.md#listing-files)), and the row does not warn
+about them; set `overlay.publish_topics` to choose.
+An open public gateway passes. A closed node that chose to list passes only
+when no unchosen path is on: with push on and no `node.contact`,
+`push_subject` still warns. The URL is always used in the node's own answers:
+storage, `/app` redirects and payment channel terms.
 
 ## Gateway rates
 

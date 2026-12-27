@@ -145,9 +145,13 @@ func (a *Advertiser) matchingWalletAdvertisements(ctx context.Context, obj Objec
 		}
 		outputs = append(outputs, advert)
 	}
-	if len(outputs) == 0 {
+	if len(outputs) == 0 && !skipUnreadable {
 		// A wallet that answers after the context ended may have cut its
-		// listing short: an empty reply is not a conclusive miss then.
+		// listing short: an empty reply is not a conclusive miss then. A
+		// renewal (skipUnreadable) takes the empty reply as v3.10.2 did and
+		// goes on to spend the current advert, so a cancelled paid renewal
+		// still records its extension as pending where the spend gets that
+		// far.
 		if err := ctx.Err(); err != nil {
 			return nil, fmt.Errorf("list UHRP advertisements: %w", err)
 		}

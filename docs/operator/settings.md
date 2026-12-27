@@ -1205,6 +1205,7 @@ Storage routes answer errors as `{"status":"error","code","description"}`:
 | 400 | `ERR_MISSING_FIELDS` | `/renew` omitted `uhrpUrl` or `additionalMinutes` |
 | 400 | `ERR_INVALID_TIME` | `/renew` received an invalid extension |
 | 404 | `ERR_OLD_ADVERTISEMENT_NOT_FOUND` | `/renew` cannot find the current advert output |
+| 409 | `ERR_RENEWAL_NEEDS_LISTING` | `/renew` on a node that does not list, of a file with advert state from when it listed; refused before any charge, and renewable again once the node lists |
 | 500 | `ERR_INTERNAL_UPLOAD` | upload URL creation failed inside the node |
 | 500 | `ERR_INTERNAL_RENEW` | renewal failed inside the node |
 

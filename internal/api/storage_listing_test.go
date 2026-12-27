@@ -178,9 +178,9 @@ func TestStorageUnlistedPaidRenewExtendsWithNoAdvert(t *testing.T) {
 	}
 }
 
-// A file advertised while the node listed keeps that advert, unchanged, when
-// it is renewed after the node stops listing; the advert lapses at the expiry
-// it carries.
+// A file advertised while the node listed keeps that advert and its term,
+// unchanged, when the node stops listing: its renewal is refused
+// (ERR_RENEWAL_NEEDS_LISTING) and the advert lapses at the expiry it carries.
 func TestStorageRenewAfterListingStopsKeepsOldAdvert(t *testing.T) {
 	f := newStorageUploadFixture(t)
 	before, uhrpURL := uploadStorageObject(t, f, []byte("advertised, then unlisted"))
@@ -190,12 +190,12 @@ func TestStorageRenewAfterListingStopsKeepsOldAdvert(t *testing.T) {
 	restartStorageServer(t, f, true)
 	creates := f.wallet.createCalls.Load()
 	status, answer := storageAuthFetch(t, f, f.operator, http.MethodPost, "/renew", map[string]any{"uhrpUrl": uhrpURL, "additionalMinutes": 30})
-	if status != http.StatusOK || answer["newExpiryTime"] != float64(before.Expiry+30*60) {
+	if status != http.StatusConflict || answer["code"] != "ERR_RENEWAL_NEEDS_LISTING" {
 		t.Fatalf("renew = %d %#v", status, answer)
 	}
 	after, _, _ := f.store.Get(before.ID)
-	if after.Expiry != before.Expiry+30*60 || after.AdvertOutpoint != before.AdvertOutpoint || f.wallet.createCalls.Load() != creates {
-		t.Fatalf("renewed object = %+v, creates %d -> %d", after, creates, f.wallet.createCalls.Load())
+	if after.Expiry != before.Expiry || after.AdvertOutpoint != before.AdvertOutpoint || f.wallet.createCalls.Load() != creates {
+		t.Fatalf("refused object = %+v, creates %d -> %d", after, creates, f.wallet.createCalls.Load())
 	}
 	if uhrpLookupCount(t, f, uhrpURL) != 1 {
 		t.Fatal("the old advert left the overlay")
