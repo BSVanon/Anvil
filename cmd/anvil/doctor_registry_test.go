@@ -78,7 +78,7 @@ var legacyDoctorRegistrations = buildLegacyDoctorRegistry(map[string][]legacyOut
 		r("warn", "wallet.funding"), r("warn", "wallet.funding"), r("warn", "wallet.funding"), r("warn", "wallet.funding"),
 		r("pass", "wallet.funding"),
 		r("warn", "wallet.responding"), r("pass", "wallet.responding"), r("pass", "wallet.responding"),
-		r("warn", "wallet.responding"), r("warn", "wallet.responding"), r("warn", "wallet.responding"),
+		r("warn", "wallet.responding"), r("warn", "wallet.responding"), r("warn", "wallet.responding"), r("warn", "wallet.responding"),
 		r("pass", "wallet.responding"), r("pass", "wallet.responding"),
 	},
 	"doctorNetChecks":           {r("pass", netIDs...), r("warn", netIDs...), r("skip", netIDs...)},
