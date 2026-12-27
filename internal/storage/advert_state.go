@@ -170,9 +170,14 @@ func (s *Store) renewLocked(ctx context.Context, advertiser *Advertiser, obj Obj
 		return marker.PrevExpiry, marker.Expiry, true, nil
 	}
 	var recovered bool
-	pending, renewedExpiry, recovered, err = s.recoverWalletAdvert(ctx, advertiser, obj, pending, allowTakedown, true)
-	if err != nil {
-		return prev, 0, true, err
+	// A store that does not list extends a file with no advert state without
+	// reading the wallet, so a wallet error cannot fail a paid renewal; a file
+	// with listing-era advert state keeps the wallet recovery (listing.go).
+	if s.Listing() || obj.hasAdvertState(pending) {
+		pending, renewedExpiry, recovered, err = s.recoverWalletAdvert(ctx, advertiser, obj, pending, allowTakedown, true)
+		if err != nil {
+			return prev, 0, true, err
+		}
 	}
 	if term, adopted := obj.adoptedRenewalTerm(recovered, renewedExpiry); adopted {
 		adoptedPrev := obj.adoptedRenewalPrev(recovered)

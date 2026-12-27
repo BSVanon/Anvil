@@ -50,6 +50,22 @@ func (s *Store) skipUnlistedLocked(obj Object) bool {
 	return s.unlisted && !obj.Takedown && obj.PendingAdvertOutpoint == "" && s.unlistedChecked[obj.ID]
 }
 
+// hasAdvertState reports whether a renewal of o, with pending its pending
+// advert, may meet an advert from when the store listed: a recorded current
+// advert, a pending advert, a renewal noted in flight
+// (PendingRenewalUploader) or an unanswered-renewal marker. Such a file keeps
+// the wallet recovery a renewal ran in v3.10.2 for an advertised file, so no
+// payer is worse off than there (v3.10.2 charged a renewal only for a file
+// with a current advert). A file with none of them on a store that does not
+// list is extended with no wallet read (renewLocked); the advert pass still
+// recovers a listing-era mint left in the wallet. An operator renewal noted in
+// flight leaves PendingRenewalUploader empty, but it is only noted while the
+// file has a current advert to spend, which this already reads.
+func (o Object) hasAdvertState(pending Advertisement) bool {
+	return pending.Outpoint != "" || o.AdvertOutpoint != "" || o.PendingAdvertOutpoint != "" ||
+		o.PendingRenewalUploader != "" || len(o.UnansweredRenewals) > 0
+}
+
 // extendUnlisted moves the object's expiry to expiry with no advert, for a
 // renewal while the store does not list. A takedown marked meanwhile is
 // refused unless allowTakedown, as recordPendingAdvert does.

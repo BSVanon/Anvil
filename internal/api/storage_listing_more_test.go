@@ -134,3 +134,41 @@ func TestAdminStorageListingNeedsAnAdvertiser(t *testing.T) {
 		t.Fatalf("/admin/storage without an advertiser = %d %#v", status, answer)
 	}
 }
+
+// An unlisted paid renewal of a file with no advert does not read the wallet:
+// with every advert listing failing, the first request extends the file once
+// and answers 200, and the identical-payment retry replays that 200.
+func TestStorageUnlistedPaidRenewIgnoresAFailingWalletRead(t *testing.T) {
+	f := newPaidStorageFixtureWithConfig(t, paidStorageRate, func(cfg *ServerConfig) { cfg.StorageUnlisted = true })
+	customer := payingClient(t, brc105BuiltValid)
+	_, before, uhrpURL := paidUpload(t, f, customer, randomBytes(t, 4096))
+	if before.AdvertOutpoint != "" || before.PendingAdvertOutpoint != "" {
+		t.Fatalf("unlisted paid upload has an advert: %s", renewalState(before))
+	}
+	var renewed atomic.Int64
+	f.store.SetSidecarEvents(filestorage.EventHooks{Renewed: func(string, int64, int64) { renewed.Add(1) }})
+	failingWalletLists(f)
+	capture := &paidAnswerCapture{base: f.client.Transport}
+	auth := authhttp.New(customer, authhttp.WithHttpClient(&http.Client{Transport: capture}), authhttp.WithoutLogging())
+	renew := fmt.Sprintf(`{"uhrpUrl":%q,"additionalMinutes":30}`, uhrpURL)
+	if first, err := fetchStorageResult(t, auth, "/renew", renew, ""); err != nil || first.status != http.StatusOK {
+		t.Errorf("first paid renew with a failing wallet read = %d %s (%v)", first.status, first.body, err)
+	}
+	capture.mu.Lock()
+	payment, firstReply := capture.payment, capture.reply
+	capture.mu.Unlock()
+	_, err := fetchStorageResult(t, auth, "/renew", renew, payment)
+	capture.mu.Lock()
+	replayed := capture.reply
+	capture.mu.Unlock()
+	if firstReply.status != http.StatusOK || replayed.status != http.StatusOK {
+		t.Fatalf("paid renew = %d, identical-payment retry = %d %s", firstReply.status, replayed.status, replayed.body)
+	}
+	assertStorageReplay(t, replayed, firstReply, err)
+	after, _, _ := f.store.Get(before.ID)
+	if after.Expiry != before.Expiry+30*60 || renewed.Load() != 1 || f.wallet.createCalls.Load() != 0 ||
+		after.AdvertOutpoint != "" || after.PendingAdvertOutpoint != "" {
+		t.Fatalf("expiry %d (want %d), renewed events %d, mints %d, object %s",
+			after.Expiry, before.Expiry+30*60, renewed.Load(), f.wallet.createCalls.Load(), renewalState(after))
+	}
+}

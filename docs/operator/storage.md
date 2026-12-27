@@ -92,10 +92,16 @@ With listing off:
   publish one advert for each mint that was interrupted while the node
   listed.
 - A renewal (`POST /renew`) extends the file's term and answers with the new
-  expiry, at the usual price. It mints nothing. A file that still has an
-  advert from when the node listed keeps that advert unchanged: the advert
-  carries the expiry it was minted with and lapses then, before the file's
-  extended term ends.
+  expiry, at the usual price. It mints nothing. A file with no advert state
+  (no current or pending advert, no renewal in flight and no unanswered
+  renewal) is extended without reading the node wallet, so a wallet error
+  cannot fail it after the charge; the identical-payment retry gets the same
+  answer. A file that still has an advert from when the node listed keeps
+  that advert unchanged: the advert carries the expiry it was minted with and
+  lapses then, before the file's extended term ends. For such a file the
+  renewal first looks in the node wallet for a successor of that advert, as
+  v3.10.2 did for every advertised file, so a wallet listing error fails it
+  with a 500 after the charge, as it did there.
 - A takedown revokes every advert the file still has, exactly as when
   listing, then deletes the bytes.
 
@@ -110,6 +116,11 @@ stored file that has no advert, one at a time, with its usual backoff. Each
 costs one advert mint (a 1-satoshi output plus its mining fee) from the node
 wallet. A file whose advert from an earlier listing period has lapsed is not
 advertised again until its next renewal.
+
+Rolling back to v3.10.2 or earlier: those releases list every stored file.
+Their background advert pass advertises each unexpired file that has no
+advert, so after a rollback a node that did not list puts those files' hashes
+and its address on chain.
 
 ## Who may store
 
