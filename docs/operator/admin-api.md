@@ -578,7 +578,7 @@ unspent. The check before each broadcast, the first broadcast included, and
 the delivery check ask with the signed transaction's txid: "spent by this
 transaction" also passes. Bitails cannot name a spend, so it is set aside on
 that question only when it gives its documented "cannot confirm" reply
-(status `unknown` for that output, with no `spent` field); any other unusable
+(status `unknown` for that output, with no `spent` value: the field absent or `null`); any other unusable
 reply refuses. At least one provider that can name a spend (WhatsOnChain or
 BananaBlocks) must answer. Automatic adverts therefore need `whatsonchain` or
 `bananablocks` in `[providers].order`: with only Bitails, a mint can be signed
