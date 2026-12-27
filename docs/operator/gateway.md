@@ -428,12 +428,13 @@ those in `not_chosen`; it never warns about the on-chain adverts. With
 `overlay.named_peers` or `mesh.unlisted`, those adverts come only from
 `overlay.publish_topics`, an explicit choice. A node closed only by
 `mesh.closed`, with an empty `overlay.publish_topics`, publishes its SHIP/SLAP
-adverts (with `overlay.enable_gasp_sync` on) and its file adverts by default
+adverts (with `overlay.enable_gasp_sync` on and a `node.public_url` set) and
+its file adverts by default
 (see [Listing files](storage.md#listing-files)), and the row does not warn
 about them; set `overlay.publish_topics` to choose.
 An open public gateway passes. A closed node that chose to list passes only
 when no unchosen path is on: with push on and no `node.contact`,
-`push_subject` still warns. The URL is always used in the node's own answers:
+`push_subject` still warns when `node.public_url` gives a usable push subject. The URL is always used in the node's own answers:
 storage, `/app` redirects and payment channel terms.
 
 ## Gateway rates

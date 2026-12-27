@@ -1770,7 +1770,8 @@ service listing's `storage` entry (`price_per_gb_month_sats`).
   wallet, `overlay.enabled` and an HTTPS `node.public_url`. Without one,
   `listing` is false; `POST /upload` and the admin upload then answer 503
   `ERR_INTERNAL_UPLOAD`, the admin pull 503 `ERR_INTERNAL` and `POST /renew`
-  503 `ERR_INTERNAL_RENEW`.
+  503 `ERR_INTERNAL_RENEW` (a file with no recorded advert gets
+  `404 ERR_OLD_ADVERTISEMENT_NOT_FOUND` first on a node that lists).
 - `GET /find`, `GET /list` and `GET /cdn/{objectID}` are free.
 - On a node with no wallet, the BRC-31 handshake (`POST /.well-known/auth`)
   and the routes behind it (`POST /upload`, `POST /renew`, `GET /find`,

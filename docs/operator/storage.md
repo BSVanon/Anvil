@@ -294,8 +294,9 @@ answer is kept for replay. What it extends depends on where it failed:
 
 - Before the wallet signed a new advert (the wallet's listing fails outright,
   or the old advert can no longer be spent): nothing.
-- After the wallet signed but its answer was lost: the background advert pass
-  adopts the signed advert and extends the term; the same caller's retry of
+- After the wallet signed but its answer was lost: once the wallet lists the
+  signed advert and can return its transaction, the background advert pass
+  adopts it and extends the term (until then it keeps retrying); the same caller's retry of
   the same term within 24 hours is answered with it (that request can be
   charged a fresh payment).
 - After the extension is recorded (the new advert's overlay submit or its
