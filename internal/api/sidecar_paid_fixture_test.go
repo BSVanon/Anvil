@@ -87,11 +87,16 @@ func runSidecarRegistryIn(t *testing.T, dir, upstream string, configure func(*si
 		configure(&entry)
 	}
 	require.NoError(t, registry.Add(entry))
-	startSidecarRegistry(t, registry)
+	startSidecarRegistryFor(t, registry, entry.Name)
 	return registry, sidecar.NewSecrets(dir)
 }
 
 func startSidecarRegistry(t *testing.T, registry *sidecar.Registry) {
+	t.Helper()
+	startSidecarRegistryFor(t, registry, "x")
+}
+
+func startSidecarRegistryFor(t *testing.T, registry *sidecar.Registry, name string) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct{})
@@ -103,7 +108,7 @@ func startSidecarRegistry(t *testing.T, registry *sidecar.Registry) {
 		cancel()
 		<-done
 	})
-	require.Eventually(t, func() bool { return registry.Healthy("x") }, 3*time.Second, 5*time.Millisecond)
+	require.Eventually(t, func() bool { return registry.Healthy(name) }, 3*time.Second, 5*time.Millisecond)
 }
 
 // paidSidecarFixture is a node with BRC-31, a payment gate taking BRC-105

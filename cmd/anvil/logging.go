@@ -5,7 +5,7 @@ import (
 	"log/slog"
 
 	"github.com/BSVanon/Anvil/internal/goodneighbour"
-	"github.com/BSVanon/Anvil/internal/overlay/enginelog"
+	"github.com/BSVanon/Anvil/internal/logsetup"
 )
 
 // installEngineLog installs the process logger with overlay log filtering
@@ -14,10 +14,7 @@ func installEngineLog(repeatLimit int) (*slog.Logger, *goodneighbour.RepeatHandl
 	// Do not build on slog's default handler: it writes through package log,
 	// which would recurse once package log is routed through the repeat handler.
 	// Capture its destination first and give slog a direct text handler instead.
-	out := log.Writer()
-	repeats := goodneighbour.NewRepeatHandler(enginelog.Wrap(slog.NewTextHandler(out, nil)), repeatLimit).
-		WithRecordLevel(enginelog.OutsideHostLevel)
-	logger := slog.New(repeats)
+	logger, repeats := logsetup.New(log.Writer(), slog.LevelInfo, repeatLimit)
 	slog.SetDefault(logger)
 	engineRepeats = repeats
 	log.SetOutput(goodneighbour.NewStandardLogWriter(logger))

@@ -137,6 +137,20 @@ func (c *Control) retryListener() {
 	c.startLocked()
 }
 
+func (c *Control) controlMux() *http.ServeMux {
+	mux := http.NewServeMux()
+	events := c.withAuth(c.serveEvents)
+	mux.HandleFunc("/sidecar/v1/events", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			w.Header().Set("Allow", http.MethodGet)
+			controlError(w, http.StatusMethodNotAllowed, "ERR_SIDECAR_METHOD_NOT_ALLOWED")
+			return
+		}
+		events(w, r)
+	})
+	return mux
+}
+
 func (c *Control) startLocked() {
 	if !c.enabled || c.closed || c.server != nil {
 		return
@@ -153,16 +167,7 @@ func (c *Control) startLocked() {
 		return
 	}
 	c.warned.Store(false)
-	mux := http.NewServeMux()
-	events := c.withAuth(c.serveEvents)
-	mux.HandleFunc("/sidecar/v1/events", func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet {
-			w.Header().Set("Allow", http.MethodGet)
-			controlError(w, http.StatusMethodNotAllowed, "ERR_SIDECAR_METHOD_NOT_ALLOWED")
-			return
-		}
-		events(w, r)
-	})
+	mux := c.controlMux()
 	server := &http.Server{
 		ErrorLog:                     logaddr.ErrorLog(),
 		DisableGeneralOptionsHandler: true, // Scopes can be activated by reload.

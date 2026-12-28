@@ -8,12 +8,12 @@ import (
 	"go/token"
 	"net/http"
 	"net/http/httptest"
-	"reflect"
 	"regexp"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
 	"github.com/stretchr/testify/require"
 
 	"github.com/BSVanon/Anvil/internal/channels"
@@ -21,59 +21,33 @@ import (
 	"github.com/BSVanon/Anvil/internal/overlay/legacyshim"
 	"github.com/BSVanon/Anvil/internal/overlay/v3engine"
 	"github.com/BSVanon/Anvil/internal/sidecar"
+	"github.com/BSVanon/Anvil/internal/testlog"
 	nodewallet "github.com/BSVanon/Anvil/internal/wallet"
 )
 
-// ServeMux has no public enumeration method. Read its routing tree after all
-// registrations so this test also sees dynamic registrations and both map
-// layouts. A change to net/http's representation must fail the inventory test.
-func allMuxPatterns(t *testing.T, mux *http.ServeMux) []string {
-	t.Helper()
-	root := reflect.ValueOf(mux).Elem().FieldByName("tree")
-	if !root.IsValid() {
-		t.Fatal("update ServeMux inventory for this Go version")
-	}
-	var patterns []string
-	var visit func(reflect.Value)
-	visit = func(node reflect.Value) {
-		if p := node.FieldByName("pattern"); !p.IsNil() {
-			patterns = append(patterns, p.Elem().FieldByName("str").String())
-		}
-		for _, name := range []string{"multiChild", "emptyChild"} {
-			if child := node.FieldByName(name); !child.IsNil() {
-				visit(child.Elem())
-			}
-		}
-		children := node.FieldByName("children")
-		list := children.FieldByName("s")
-		for i := 0; i < list.Len(); i++ {
-			visit(list.Index(i).FieldByName("value").Elem())
-		}
-		entries := children.FieldByName("m").MapRange()
-		for entries.Next() {
-			visit(entries.Value().Elem())
-		}
-	}
-	visit(root)
-	if len(patterns) == 0 {
-		t.Fatal("ServeMux inventory is empty")
-	}
-	return patterns
-}
-
 func sidecarInventoryServer(t *testing.T) *Server {
 	t.Helper()
+	return sidecarInventoryServerWithConfig(t, nil)
+}
+
+func sidecarInventoryServerWithConfig(t *testing.T, configure func(*ServerConfig)) *Server {
+	t.Helper()
 	_, identity, wallet := newKeyWallet(t)
-	srv := NewServer(ServerConfig{
+	cfg := ServerConfig{
 		Wallet: wallet, IdentityPub: identity,
 		MessagingPolicy: MessagingPolicy{PrivateHomes: messaging.NewPrivateHomeStore(nil, messaging.PrivateHomeOptions{})},
 		CertificateGate: CertificateAdmission{Registration: http.NotFoundHandler()},
-	})
+	}
+	if configure != nil {
+		configure(&cfg)
+	}
+	srv := NewServer(cfg)
 	t.Cleanup(srv.Close)
 	srv.SetChannels(&channels.Service{})
 	(&nodewallet.NodeWallet{}).RegisterRoutes(srv.Mux(), srv.RequireAuth)
-	(&v3engine.Handlers{}).Register(srv.Mux(), srv.CorsWrap)
-	(&legacyshim.Shim{}).Register(srv.Mux(), srv.CorsWrap)
+	eng := engine.NewEngine(&engine.Config{})
+	v3engine.NewHandlers(eng).Register(srv.Mux(), srv.CorsWrap)
+	(&legacyshim.Shim{Engine: eng}).Register(srv.Mux(), srv.CorsWrap)
 	return srv
 }
 
@@ -105,7 +79,7 @@ func sidecarRouteInventory(t *testing.T, full, legacy *Server) map[string]bool {
 	t.Helper()
 	registered := make(map[string]bool)
 	for _, mux := range []*http.ServeMux{full.mux, legacy.mux, full.brc31Mux, full.adminMux} {
-		for _, pattern := range allMuxPatterns(t, mux) {
+		for _, pattern := range testlog.MuxPatterns(t, mux) {
 			registered[pattern] = true
 		}
 	}
@@ -317,7 +291,7 @@ func TestSidecarScopeRouteMatrix(t *testing.T) {
 		w.WriteHeader(http.StatusNoContent)
 	})
 	srv.mux = http.NewServeMux()
-	for _, pattern := range allMuxPatterns(t, template) {
+	for _, pattern := range testlog.MuxPatterns(t, template) {
 		if pattern == "/admin" || pattern == "/admin/" {
 			srv.mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) { srv.adminMux.ServeHTTP(w, r) })
 		} else {
@@ -325,7 +299,7 @@ func TestSidecarScopeRouteMatrix(t *testing.T) {
 		}
 	}
 	admin := http.NewServeMux()
-	for _, pattern := range allMuxPatterns(t, srv.adminMux) {
+	for _, pattern := range testlog.MuxPatterns(t, srv.adminMux) {
 		admin.Handle(pattern, stub)
 	}
 	srv.adminMux = admin

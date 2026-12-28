@@ -197,13 +197,17 @@ func (p *brc121Payment) checkBRC121Price(price int) error {
 }
 
 // parseBRC121BEEF is beefnorm.Parse, with a panic in it refused.
-func parseBRC121BEEF(raw []byte) (n *beefnorm.BEEF, err error) {
+func parseBRC121BEEF(raw []byte) (*beefnorm.BEEF, error) {
+	return parseBRC121BEEFWith(raw, beefnorm.Parse)
+}
+
+func parseBRC121BEEFWith(raw []byte, parse func([]byte) (*beefnorm.BEEF, error)) (n *beefnorm.BEEF, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			n, err = nil, fmt.Errorf("BEEF parse panicked: %v", r)
 		}
 	}()
-	return beefnorm.Parse(raw)
+	return parse(raw)
 }
 
 // brc121KeyID is the BRC-29 key ID a payment is derived under: the nonce, a

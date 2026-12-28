@@ -30,13 +30,17 @@ func isBRC31Handshake(r *http.Request) bool {
 // dereferences nil on a JSON null body; that panic is returned here as an
 // error, and the same body panics in the middleware's decode before the SDK
 // processes any message.
-func decodeBRC31Handshake(body []byte) (message auth.AuthMessage, err error) {
+func decodeBRC31Handshake(body []byte) (auth.AuthMessage, error) {
+	return decodeBRC31HandshakeWith(json.NewDecoder(bytes.NewReader(body)).Decode)
+}
+
+func decodeBRC31HandshakeWith(decode func(any) error) (message auth.AuthMessage, err error) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			err = fmt.Errorf("decode handshake message: %v", recovered)
 		}
 	}()
-	err = json.NewDecoder(bytes.NewReader(body)).Decode(&message)
+	err = decode(&message)
 	return message, err
 }
 

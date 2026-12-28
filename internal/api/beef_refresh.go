@@ -171,14 +171,18 @@ func (s *Server) fetchedBEEFSPVVerified(ctx context.Context, beef []byte) ([]byt
 }
 
 // cacheBEEF serializes cache writes and preserves an existing subject proof.
-func (s *Server) cacheBEEF(beef []byte) (stored bool, err error) {
+func (s *Server) cacheBEEF(beef []byte) (bool, error) {
+	return s.cacheBEEFWithParser(beef, safeParseBEEF)
+}
+
+func (s *Server) cacheBEEFWithParser(beef []byte, parse func([]byte) (*transaction.Transaction, error)) (stored bool, err error) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			stored = false
 			err = fmt.Errorf("cache BEEF panicked: %v", recovered)
 		}
 	}()
-	tx, err := safeParseBEEF(beef)
+	tx, err := parse(beef)
 	if err != nil {
 		return false, err
 	}
@@ -198,14 +202,18 @@ func (s *Server) cacheBEEF(beef []byte) (stored bool, err error) {
 	return true, nil
 }
 
-func safeParseBEEF(beef []byte) (tx *transaction.Transaction, err error) {
+func safeParseBEEF(beef []byte) (*transaction.Transaction, error) {
+	return safeParseBEEFWith(beef, transaction.NewTransactionFromBEEF)
+}
+
+func safeParseBEEFWith(beef []byte, parse func([]byte) (*transaction.Transaction, error)) (tx *transaction.Transaction, err error) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			tx = nil
 			err = fmt.Errorf("BEEF parse panicked: %v", recovered)
 		}
 	}()
-	return transaction.NewTransactionFromBEEF(beef)
+	return parse(beef)
 }
 
 // beefSubjectProven identifies whether the subject transaction (rather than an

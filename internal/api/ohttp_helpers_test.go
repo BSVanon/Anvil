@@ -61,8 +61,13 @@ func newOHTTPTestRelay(t *testing.T, gatewayURL string) *httptest.Server {
 
 func ohttpPublicConfig(t *testing.T, base string) ohttp.PublicConfig {
 	t.Helper()
+	return ohttpPublicConfigWithClient(t, http.DefaultClient, base)
+}
+
+func ohttpPublicConfigWithClient(t *testing.T, client *http.Client, base string) ohttp.PublicConfig {
+	t.Helper()
 	request, _ := http.NewRequest(http.MethodGet, base+ohttpGatewayPath, nil)
-	response, err := http.DefaultClient.Do(request)
+	response, err := client.Do(request)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +93,12 @@ type preparedOHTTP struct {
 }
 
 func prepareOHTTP(request *http.Request, client ohttp.Client) (preparedOHTTP, error) {
-	binaryRequest := ohttp.BinaryRequest(*request)
+	// The pinned Binary HTTP encoder reads URL.Path as the full target.
+	binary := request.Clone(request.Context())
+	binary.URL.Path = request.URL.RequestURI()
+	binary.URL.RawPath = ""
+	binary.URL.RawQuery = ""
+	binaryRequest := ohttp.BinaryRequest(*binary)
 	raw, err := binaryRequest.Marshal()
 	if err != nil {
 		return preparedOHTTP{}, err

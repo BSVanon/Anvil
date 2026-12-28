@@ -195,13 +195,17 @@ func carriesCredential(r *http.Request) bool {
 }
 
 // parseBEEFSafely is beefnorm.Parse behind a panic recover.
-func parseBEEFSafely(b []byte) (n *beefnorm.BEEF, err error) {
+func parseBEEFSafely(b []byte) (*beefnorm.BEEF, error) {
+	return parseBEEFSafelyWith(b, beefnorm.Parse)
+}
+
+func parseBEEFSafelyWith(b []byte, parse func([]byte) (*beefnorm.BEEF, error)) (n *beefnorm.BEEF, err error) {
 	defer func() {
 		if p := recover(); p != nil {
 			n, err = nil, fmt.Errorf("BEEF parse panicked: %v", p)
 		}
 	}()
-	return beefnorm.Parse(b)
+	return parse(b)
 }
 
 // replayBody gives back the bytes already read, then the rest of the body.

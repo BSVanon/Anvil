@@ -274,14 +274,18 @@ func marshalOHTTPResponse(status int, header http.Header, body []byte) ([]byte, 
 }
 
 // decodeOHTTPInnerRequest contains decoder failures from untrusted Binary HTTP.
-func decodeOHTTPInnerRequest(raw []byte) (request *http.Request, err error) {
+func decodeOHTTPInnerRequest(raw []byte) (*http.Request, error) {
+	return decodeOHTTPInnerRequestWith(raw, ohttp.UnmarshalBinaryRequest)
+}
+
+func decodeOHTTPInnerRequestWith(raw []byte, decode func([]byte) (*http.Request, error)) (request *http.Request, err error) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			request = nil
 			err = errors.New("invalid Binary HTTP request decoder panic")
 		}
 	}()
-	request, err = ohttp.UnmarshalBinaryRequest(raw)
+	request, err = decode(raw)
 	if err != nil {
 		return nil, err
 	}
