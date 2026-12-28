@@ -23,14 +23,29 @@ type alertBody struct {
 	At      string `json:"at"`
 }
 
-// rowState is what the webhook knows about one doctor row id.
+// rowState is what the webhook knows about one alert subject.
 type rowState struct {
-	notified    doctor.Status // the status the operator last received; ok before any POST
+	subject
+	notified    doctor.Status // the last delivered status or the initial baseline
+	epoch       uint64        // the last delivered epoch
 	lastAttempt time.Time     // the last POST attempt, successful or not
 }
 
+type subject struct {
+	id, key string
+}
+
+func (s subject) stateKey() string {
+	if s.key == "" {
+		return s.id
+	}
+	return s.id + "#" + s.key
+}
+
 type observation struct {
+	subject
 	status doctor.Status
+	epoch  uint64
 }
 
 // summaryFor is the body's summary: a constant per status. A row's own
@@ -55,9 +70,10 @@ func (n *Notifier) webhookOnce(ctx context.Context) {
 }
 
 // evaluate takes the rows of one completed doctor collection and posts for each
-// row id whose status differs from what the operator last received. A row not
-// yet seen counts as ok, so the first pass after boot posts only for rows
-// already warn or fail. After a POST attempt a row waits the minimum interval;
+// subject whose status differs from what the operator last received, or whose
+// non-ok epoch advanced. Unkeyed rows start at ok. A keyed row with a store
+// starts from its durable record, or with no delivery if the read found none.
+// After a POST attempt a row waits the minimum interval;
 // a change meanwhile is folded into the next allowed POST, which carries the
 // latest status. A failed POST is not marked delivered, and is tried again only
 // after that interval.
@@ -82,8 +98,8 @@ func (n *Notifier) evaluate(ctx context.Context, rows []doctor.Result) {
 		if present[id] {
 			continue
 		}
-		if state.notified != doctor.StatusOK {
-			seen[id] = observation{status: doctor.StatusOK}
+		if state.notified != "" && state.notified != doctor.StatusOK {
+			seen[id] = observation{subject: state.subject, status: doctor.StatusOK, epoch: state.epoch}
 		} else {
 			n.settled(id) // nothing was delivered for it, so nothing is pending
 		}
@@ -93,28 +109,39 @@ func (n *Notifier) evaluate(ctx context.Context, rows []doctor.Result) {
 		ids = append(ids, id)
 	}
 	sort.Strings(ids)
+	if n.resumeID != "" {
+		start := sort.SearchStrings(ids, n.resumeID)
+		if start < len(ids) {
+			ids = append(ids[start:], ids[:start]...)
+		}
+		n.resumeID = ""
+	}
 	posts := 0
 	for _, id := range ids {
+		current := seen[id]
 		state := n.rows[id]
 		if state == nil {
-			state = &rowState{notified: doctor.StatusOK}
+			state = n.initialState(current.subject)
 			n.rows[id] = state
 		}
-		current := seen[id]
-		if current.status == state.notified {
+		if current.status == state.notified && (current.status == doctor.StatusOK || current.epoch <= state.epoch) {
 			n.settled(id)
 			continue
 		}
 		if !state.lastAttempt.IsZero() && now.Sub(state.lastAttempt) < n.cfg.MinInterval {
 			continue
 		}
-		if posts == maxPostsPerPass || ctx.Err() != nil {
+		if posts == maxPostsPerPass {
+			n.resumeID = id
+			return
+		}
+		if ctx.Err() != nil {
 			return
 		}
 		posts++
 		state.lastAttempt = now
 		body, err := json.Marshal(alertBody{
-			Node: n.cfg.NodeName, Label: n.cfg.Label, Row: id, Status: string(current.status),
+			Node: n.cfg.NodeName, Label: n.cfg.Label, Row: current.id, Status: string(current.status),
 			Summary: summaryFor(current.status), At: now.UTC().Format(time.RFC3339),
 		})
 		if err != nil {
@@ -122,22 +149,41 @@ func (n *Notifier) evaluate(ctx context.Context, rows []doctor.Result) {
 		}
 		code := n.send(ctx, http.MethodPost, n.cfg.WebhookURL, body)
 		if code == "" {
-			state.notified = current.status
+			state.notified, state.epoch = current.status, current.epoch
+			if n.store != nil && current.key != "" {
+				if err := n.store.MarkDelivered(current.id, current.key, current.status, current.epoch); err != nil {
+					n.logf("ops: alert webhook delivery_unwritten")
+				}
+			}
 		}
 		n.record(id, code)
 	}
 }
 
-// observe reduces the rows to one status per row id, the worst of its rows
+func (n *Notifier) initialState(s subject) *rowState {
+	state := &rowState{subject: s, notified: doctor.StatusOK}
+	if n.store != nil && s.key != "" {
+		state.notified = ""
+		if status, epoch, ok := n.store.Delivered(s.id, s.key); ok {
+			state.notified, state.epoch = status, epoch
+		}
+	}
+	return state
+}
+
+// observe reduces the rows to one status per subject, the worst of its rows
 // (fail over warn over ok). A skipped row that is not applicable or not
 // configured counts as ok. A row that could not be observed (unavailable, or
 // root-only) is left out of the first map, so a failed probe never reads as a
-// recovery, but its id is in the second, so it is not read as absent either.
+// recovery, but its key is in the second, so it is not read as absent either.
 func observe(rows []doctor.Result) (map[string]observation, map[string]bool) {
 	out := make(map[string]observation)
 	present := make(map[string]bool)
 	for _, row := range rows {
-		present[row.ID] = true
+		key, _ := row.Fields["alert_key"].(string)
+		s := subject{id: row.ID, key: key}
+		id := s.stateKey()
+		present[id] = true
 		status := row.Status
 		switch status {
 		case doctor.StatusOK, doctor.StatusWarn, doctor.StatusFail:
@@ -149,8 +195,13 @@ func observe(rows []doctor.Result) (map[string]observation, map[string]bool) {
 		default:
 			continue
 		}
-		if previous, found := out[row.ID]; !found || severity(status) > severity(previous.status) {
-			out[row.ID] = observation{status: status}
+		var epoch uint64
+		if key != "" {
+			epoch = row.AlertEpoch()
+		}
+		if previous, found := out[id]; !found || severity(status) > severity(previous.status) ||
+			(status == previous.status && epoch > previous.epoch) {
+			out[id] = observation{subject: s, status: status, epoch: epoch}
 		}
 	}
 	return out, present

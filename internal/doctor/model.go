@@ -3,9 +3,15 @@
 package doctor
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"reflect"
 	"sort"
 	"time"
 )
+
+// FieldOpaqueID accepts exactly sixteen lowercase hexadecimal characters.
+const FieldOpaqueID FieldType = "opaque_id"
 
 // Status is the stable outcome vocabulary of a structured doctor result.
 type Status string
@@ -49,6 +55,29 @@ type Result struct {
 	Code    Code           `json:"code,omitempty"`
 	Summary string         `json:"summary"`
 	Fields  map[string]any `json:"fields,omitempty"`
+}
+
+// AlertKey derives the opaque identifier used for an operator watch subject.
+func AlertKey(kind, subject string) string {
+	sum := sha256.Sum256([]byte("anvil-watch/v1\x00" + kind + "\x00" + subject))
+	return hex.EncodeToString(sum[:8])
+}
+
+// AlertEpoch returns the optional epoch using the doctor integer rules.
+func (r Result) AlertEpoch() uint64 {
+	value, ok := nonNegativeInteger(r.Fields["alert_epoch"])
+	if !ok {
+		return 0
+	}
+	number := reflect.ValueOf(value)
+	switch number.Kind() {
+	case reflect.Int, reflect.Int32, reflect.Int64:
+		return uint64(number.Int())
+	case reflect.Float64:
+		return uint64(number.Float())
+	default:
+		return number.Uint()
+	}
 }
 
 // Report is the common CLI/API representation.

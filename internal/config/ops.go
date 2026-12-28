@@ -54,6 +54,12 @@ type OpsConfig struct {
 	// observation file, which feeds the root-only doctor rows. Root reads it
 	// at each timer run; false makes the next run remove the file. Default true.
 	RootObservation bool `toml:"root_observation"`
+
+	WatchSites        []WatchSiteConfig `toml:"watch_sites"`
+	WatchDoH          []string          `toml:"watch_doh"`
+	WatchInterval     string            `toml:"watch_interval"`
+	WatchFilesPerPass int               `toml:"watch_files_per_pass"`
+	WatchVersionHold  string            `toml:"watch_version_hold"`
 }
 
 // Enabled reports whether the alert webhook is configured.
@@ -101,7 +107,10 @@ func finalizeOps(o *OpsConfig) error {
 	if o.PeerSilenceAfter == "" {
 		o.PeerSilenceAfter = defaultPeerSilenceAfterText
 	}
-	return validateDuration("ops.peer_silence_after", o.PeerSilenceAfter, minPeerSilenceAfter, maxPeerSilenceAfter)
+	if err := validateDuration("ops.peer_silence_after", o.PeerSilenceAfter, minPeerSilenceAfter, maxPeerSilenceAfter); err != nil {
+		return err
+	}
+	return finalizeOpsWatch(o)
 }
 
 // validOpsURL accepts an absolute https URL, or an http URL whose host is

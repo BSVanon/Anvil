@@ -386,6 +386,35 @@ sudo anvil config set ops.peer_silence_after=30m
 The same assignments work as `--set` on install. Both keys apply after a
 restart.
 
+## v3.11.0 site watch settings
+
+| Key | Default | Applies | Notes |
+|-----|---------|---------|-------|
+| `ops.watch_sites` | `[]` (off) | restart | Up to 16 site entries, with at most 128 gateway addresses in total. An empty list disables the site and name checks. |
+| `ops.watch_doh` | `[]` (off) | restart | Up to eight unique HTTPS DNS-over-HTTPS endpoints without userinfo, query or fragment. The name check needs endpoints on at least two distinct hosts. |
+| `ops.watch_interval` | `15m` | restart | Time between site and name check passes, from `5m` through `24h`. |
+| `ops.watch_files_per_pass` | `32` | restart | Number of files sampled per gateway per pass, from 1 through 512. |
+| `ops.watch_version_hold` | `24h` | restart | Hold for an unacknowledged new version, from `1h` through `720h`. With a webhook configured, the hold runs from delivery. |
+
+Each site has a unique lowercase DNS `name` with at least two labels and at
+most 253 bytes, plus one to eight unique unicast IP literals in `addrs`.
+An optional `origin` identifies the content as `txid_vout`. Leave it out for
+a DNS-only entry. The optional `paths` list defaults to `["index.html"]`.
+Use `paths=[]` to check only the paths included in every pass. The list takes
+up to 64 map keys, each at most 512 bytes, with no leading slash or control
+characters.
+
+```bash
+sudo anvil config set 'ops.watch_sites=[{name="www.example.org", addrs=["203.0.113.5"], origin="0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef_0"}]'
+sudo anvil config set 'ops.watch_doh=["https://dns-a.example.org/dns-query", "https://dns-b.example.org/dns-query"]'
+```
+
+The settings are operator-only and can also be set via installer `--set`
+and `PATCH /admin/settings`. The webhook tracks each site's alerts
+independently. If several versions arrive within the minimum webhook
+interval, one POST can cover them. The body retains the same fields for
+every webhook, and the watch status shows the affected site and its epoch.
+
 ## v3.10.2 root observation key
 
 | Key | Default | Applies | Notes |

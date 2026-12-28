@@ -156,9 +156,14 @@ func setThroughInstall(t *testing.T, key, value string) error {
 
 func setThroughAdminPatch(t *testing.T, key, value string) error {
 	t.Helper()
+	return setThroughAdminPatchJSON(t, key, value, value)
+}
+
+func setThroughAdminPatchJSON(t *testing.T, key, jsonValue, want string) error {
+	t.Helper()
 	store, _ := operationalStore(t)
 	srv := api.NewServer(api.ServerConfig{AuthToken: "token", Admin: api.AdminConfig{Settings: store}})
-	req := httptest.NewRequest(http.MethodPatch, "/admin/settings", strings.NewReader(fmt.Sprintf(`{"set":{%q:%s}}`, key, value)))
+	req := httptest.NewRequest(http.MethodPatch, "/admin/settings", strings.NewReader(fmt.Sprintf(`{"set":{%q:%s}}`, key, jsonValue)))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Anvil-Auth", "token")
 	rec := httptest.NewRecorder()
@@ -166,7 +171,7 @@ func setThroughAdminPatch(t *testing.T, key, value string) error {
 	if rec.Code != http.StatusOK {
 		return fmt.Errorf("%s", strings.TrimSpace(rec.Body.String()))
 	}
-	return operationalValueMatches(store, key, value)
+	return operationalValueMatches(store, key, want)
 }
 
 func operationalStore(t *testing.T) (*settings.Store, string) {

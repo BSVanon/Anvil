@@ -28,7 +28,7 @@ func parse(data []byte, configPath string, finalizeARC bool) (*Config, error) {
 	}
 	md, err := toml.Decode(string(data), cfg)
 	if err != nil {
-		return nil, fmt.Errorf("parse config: %w", err)
+		return nil, fmt.Errorf("parse config: %w", settings.WatchDecodeRefusal(err))
 	}
 	cfg.Content.cacheMaxBytesSet = md.IsDefined("content", "cache_max_bytes")
 	if keys := undecodedContentKeys(md); len(keys) > 0 {
@@ -346,7 +346,7 @@ func defaultConfig() *Config {
 		Stats:         StatsConfig{PublicTraffic: true},
 		GoodNeighbour: GoodNeighbourConfig{AdvertMintsPerDay: 200, SendsPerHostPerMinute: 300, RefusalAlertPercent: 50},
 		Monitor:       MonitorConfig{PingInterval: "10m", DiskFloorBytes: 1 << 30},
-		Ops:           OpsConfig{RootObservation: true},
+		Ops:           defaultOpsConfig(),
 		Capbox:        defaultCapboxConfig(),
 		Feeds:         defaultFeedsConfig(),
 		Push:          defaultPushConfig(),

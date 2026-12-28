@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/BSVanon/Anvil/internal/config"
+	"github.com/BSVanon/Anvil/internal/config/settings"
 )
 
 func writeWarningConfig(t *testing.T) string {
@@ -62,6 +63,35 @@ func TestLogConfigWarningsOnce(t *testing.T) {
 		if got := counts["WARNING: "+warning]; got != 1 {
 			t.Fatalf("%q logged %d times, want once", warning, got)
 		}
+	}
+}
+
+func TestWatchSettingsOverlayRefusalInStartupWarning(t *testing.T) {
+	const rejected = "9223372036854775808"
+	const privateLine = "private-sentinel"
+	dir := t.TempDir()
+	path := filepath.Join(dir, "anvil.toml")
+	if err := os.WriteFile(path, []byte(fmt.Sprintf("[node]\ndata_dir = %q\n", dir)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	overlay := filepath.Join(dir, settings.OverlayFileName)
+	value := "[\"\"\"\n" + privateLine + " = part of a value\n\"\"\", " + rejected + "]"
+	if err := os.WriteFile(overlay, []byte("[ops]\nwatch_doh = "+value+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var logs bytes.Buffer
+	old := configWarningLogf
+	configWarningLogf = func(format string, args ...any) { fmt.Fprintf(&logs, format+"\n", args...) }
+	t.Cleanup(func() { configWarningLogf = old })
+	logConfigWarnings(cfg)
+	want := "WARNING: settings: ignored invalid " + settings.OverlayFileName +
+		": parse settings overlay: ops.watch_doh has an invalid TOML value\n"
+	if got := logs.String(); got != want {
+		t.Fatalf("startup warning = %q, want %q", got, want)
 	}
 }
 

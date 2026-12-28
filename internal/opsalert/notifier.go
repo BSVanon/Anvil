@@ -72,6 +72,17 @@ type Report func(context.Context) []doctor.Result
 // Option adjusts a Notifier.
 type Option func(*Notifier)
 
+// DeliveryStore supplies the last durable delivery for a keyed row. A read
+// error returns ok=false. MarkDelivered is called only after a 2xx POST.
+// The store owns write retry and any persistence warning in the producer row.
+type DeliveryStore interface {
+	Delivered(id, key string) (status doctor.Status, epoch uint64, ok bool)
+	MarkDelivered(id, key string, status doctor.Status, epoch uint64) error
+}
+
+// WithDeliveryStore enables restart-aware delivery for keyed doctor rows.
+func WithDeliveryStore(store DeliveryStore) Option { return func(n *Notifier) { n.store = store } }
+
 // WithClock replaces the time source.
 func WithClock(now func() time.Time) Option { return func(n *Notifier) { n.now = now } }
 
@@ -85,6 +96,7 @@ type Notifier struct {
 	client *http.Client
 	now    func() time.Time
 	logf   func(string, ...any)
+	store  DeliveryStore
 
 	mu       sync.Mutex
 	failures map[string]string // row id -> fixed code of its latest failed POST; guarded by mu
@@ -92,7 +104,8 @@ type Notifier struct {
 	// POST of any kind (test or real) is attempted; guarded by mu.
 	testFailure string
 
-	rows map[string]*rowState // owned by the webhook loop
+	rows     map[string]*rowState // owned by the webhook loop
+	resumeID string               // next subject after a capped pass, owned by the webhook loop
 }
 
 // New builds a notifier. Its outbound client is a netguard Trusted client, the

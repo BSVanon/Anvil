@@ -97,6 +97,46 @@ func TestAdminSettingsPatchUsesOverlayAndReportsApplies(t *testing.T) {
 	}
 }
 
+func TestAdminSettingsPatchInvalidValueNamesOnlySettableKey(t *testing.T) {
+	store, _, _ := newAdminSettingsStore(t, nil, "", "")
+	srv := NewServer(ServerConfig{AuthToken: "token", Admin: AdminConfig{Settings: store}})
+	for _, tc := range []struct {
+		key, value, message string
+	}{
+		{"ops.watch_sites", "null", "settings change refused: ops.watch_sites"},
+		{"ops.watch_sites", `{"name":"private-sentinel.example"}`, "settings change refused: ops.watch_sites"},
+		{"ops.watch_sites", `[{"name":null}]`, "settings change refused: ops.watch_sites"},
+		{"ops.watch_sites.private-sentinel", "null", "invalid settings value"},
+		{"ops.watch_sites.private-sentinel", `{"name":"private-sentinel.example"}`, "settings change refused"},
+		{"ops.watch_sites.name", "null", "invalid settings value"},
+		{"identity.wif", "null", "root-only setting"},
+	} {
+		t.Run(tc.key+"/"+tc.value, func(t *testing.T) {
+			body := fmt.Sprintf(`{"set":{%q:%s}}`, tc.key, tc.value)
+			recorder := tokenAdminRequest(srv, http.MethodPatch, "/admin/settings", "token", body)
+			want := fmt.Sprintf("{\"error\":%q}\n", tc.message)
+			if recorder.Code != http.StatusBadRequest || recorder.Body.String() != want {
+				t.Fatalf("settings patch = %d %s, want 400 %s", recorder.Code, recorder.Body.String(), want)
+			}
+		})
+	}
+}
+
+func TestAdminSettingsPatchAcceptsTrimmedAssignmentKey(t *testing.T) {
+	store, _, dataDir := newAdminSettingsStore(t, nil, "", "")
+	srv := NewServer(ServerConfig{AuthToken: "token", Admin: AdminConfig{Settings: store}})
+	t.Cleanup(srv.Close)
+	recorder := tokenAdminRequest(srv, http.MethodPatch, "/admin/settings", "token",
+		`{"set":{" ops.peer_silence_after ":"30m"}}`)
+	if recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), `"key":"ops.peer_silence_after"`) {
+		t.Fatalf("settings patch = %d %s, want 200 and the canonical key", recorder.Code, recorder.Body.String())
+	}
+	overlay, err := os.ReadFile(filepath.Join(dataDir, settings.OverlayFileName))
+	if err != nil || !bytes.Contains(overlay, []byte(`peer_silence_after = "30m"`)) {
+		t.Fatalf("overlay = %q, err %v, want the persisted 30m setting", overlay, err)
+	}
+}
+
 func TestAdminSettingsPatchSetsTollQuoteLimit(t *testing.T) {
 	store, _, dataDir := newAdminSettingsStore(t, nil, "", "")
 	srv := NewServer(ServerConfig{AuthToken: "token", Admin: AdminConfig{Settings: store}})

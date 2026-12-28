@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 
@@ -61,7 +62,7 @@ func (s *Server) handleAdminSettingsPatch(w http.ResponseWriter, r *http.Request
 		}
 		value, err := decodeJSONValue(patch.Set[key])
 		if err != nil {
-			writeError(w, http.StatusBadRequest, "invalid settings value")
+			writeSettingsValueRefusal(w, key, "invalid settings value")
 			return
 		}
 		if key == "ops.alert_label" && !config.AlertLabelInputValid(value) {
@@ -78,12 +79,12 @@ func (s *Server) handleAdminSettingsPatch(w http.ResponseWriter, r *http.Request
 		}
 		literal, err := settings.TOMLLiteral(value)
 		if err != nil {
-			writeError(w, http.StatusBadRequest, "invalid settings value")
+			writeSettingsValueRefusal(w, key, "invalid settings value")
 			return
 		}
 		assignment, err := settings.ParseAssignment(config.Config{}, key+"="+literal)
-		if err != nil {
-			writeError(w, http.StatusBadRequest, "settings change refused")
+		if err != nil || assignment.Key != strings.TrimSpace(key) {
+			writeSettingsValueRefusal(w, key, "settings change refused")
 			return
 		}
 		assignments = append(assignments, assignment)
@@ -178,6 +179,16 @@ func writeAdminDecodeError(w http.ResponseWriter, err error, message string) {
 		return
 	}
 	writeError(w, http.StatusBadRequest, message)
+}
+
+func writeSettingsValueRefusal(w http.ResponseWriter, key, fallback string) {
+	if slices.ContainsFunc(settings.KnownKeys(config.Config{}), func(known settings.Key) bool {
+		return known.Name == key && !known.RootOnly
+	}) {
+		writeError(w, http.StatusBadRequest, "settings change refused: "+key)
+		return
+	}
+	writeError(w, http.StatusBadRequest, fallback)
 }
 
 func decodeJSONValue(raw json.RawMessage) (any, error) {

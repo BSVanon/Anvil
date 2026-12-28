@@ -2,6 +2,7 @@ package settings
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"math"
 	"net/url"
@@ -18,10 +19,10 @@ import (
 func MergeText(base, overlay []byte, schema any) ([]byte, error) {
 	var baseMap, overlayMap map[string]any
 	if _, err := toml.Decode(string(base), &baseMap); err != nil {
-		return nil, fmt.Errorf("parse base config: %w", err)
+		return nil, fmt.Errorf("parse base config: %w", WatchDecodeRefusal(err))
 	}
 	if _, err := toml.Decode(string(overlay), &overlayMap); err != nil {
-		return nil, fmt.Errorf("parse settings overlay: %w", err)
+		return nil, fmt.Errorf("parse settings overlay: %w", WatchDecodeRefusal(err))
 	}
 	if _, err := documentKeys(overlay, schema, true, true); err != nil {
 		return nil, err
@@ -32,6 +33,28 @@ func MergeText(base, overlay []byte, schema any) ([]byte, error) {
 		return nil, fmt.Errorf("encode merged config: %w", err)
 	}
 	return out.Bytes(), nil
+}
+
+// WatchDecodeError identifies a TOML refusal safe to show on its own.
+type WatchDecodeError struct{ key string }
+
+func (e WatchDecodeError) Error() string { return "ops." + e.key + " has an invalid TOML value" }
+
+// WatchDecodeRefusal replaces a TOML error about a watch value with a fixed
+// refusal naming only the canonical top-level watch key.
+func WatchDecodeRefusal(err error) error {
+	var detail toml.ParseError
+	if errors.As(err, &detail) {
+		section, suffix, _ := strings.Cut(strings.ToLower(detail.LastKey), ".")
+		key, _, _ := strings.Cut(suffix, ".")
+		if section == "ops" {
+			switch key {
+			case "watch_peers", "watch_sites", "watch_doh", "watch_interval", "watch_files_per_pass", "watch_version_hold":
+				return WatchDecodeError{key: key}
+			}
+		}
+	}
+	return err
 }
 
 func mergeMaps(base, overlay map[string]any) map[string]any {

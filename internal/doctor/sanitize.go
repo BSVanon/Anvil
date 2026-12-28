@@ -12,6 +12,7 @@ var (
 	fingerprintPattern = regexp.MustCompile(`(?i)sha256:[0-9a-f]{8,}`)
 	commandPattern     = regexp.MustCompile(`(?i)(^|[[:space:]])(sudo|systemctl|chown|chmod)[[:space:]]|[[:space:]]--[a-z]`)
 	safeLabelPattern   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:@+-]{0,127}$`)
+	opaqueIDPattern    = regexp.MustCompile(`^[0-9a-f]{16}$`)
 )
 
 // RenewalErrorCodes is the closed, stable v3.9.0 vocabulary returned in
@@ -250,6 +251,10 @@ func sanitizeTypedField(schema FieldSchema, value any) (any, bool) {
 		}
 	case FieldIPArray:
 		safe, ok = safeIPArray(value)
+	case FieldOpaqueID:
+		if text, isString := value.(string); isString && opaqueIDPattern.MatchString(text) {
+			safe, ok = text, true
+		}
 	case FieldTimestamp:
 		text, textOK := value.(string)
 		if textOK {

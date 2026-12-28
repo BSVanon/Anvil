@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -11,7 +12,13 @@ import (
 )
 
 func invalidOverlayWarning(overlay []byte, err error) string {
-	keys := settings.DocumentKeys(overlay, Config{})
+	var keys []string
+	var watchErr settings.WatchDecodeError
+	// The refusal already names the watch key. A lexical scan of malformed
+	// TOML could mistake lines from a multiline value for keys.
+	if !errors.As(err, &watchErr) {
+		keys = settings.DocumentKeys(overlay, Config{})
+	}
 	if len(keys) == 0 {
 		return fmt.Sprintf("settings: ignored invalid %s: %v", settings.OverlayFileName, err)
 	}

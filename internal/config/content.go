@@ -148,7 +148,11 @@ func finalizeContent(cfg *Config) error {
 func validLowerDNSHostname(host string) bool {
 	// The isolated content label may consume the DNS maximum of 63 bytes.
 	// Leave room for it and the separating dot within the 253-byte hostname cap.
-	if len(host) == 0 || len(host) > 189 || strings.HasSuffix(host, ".") || net.ParseIP(host) != nil {
+	return validLowerDNSName(host, 189)
+}
+
+func validLowerDNSName(host string, maxLength int) bool {
+	if len(host) == 0 || len(host) > maxLength || net.ParseIP(host) != nil {
 		return false
 	}
 	for _, label := range strings.Split(host, ".") {
