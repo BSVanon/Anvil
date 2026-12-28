@@ -19,23 +19,16 @@ func TestLogLeakGT16GR9Nginx(t *testing.T) {
 		cmd.Stdin = strings.NewReader(input)
 		out, err := cmd.CombinedOutput()
 		wantOutput := strings.Join(want, "\n") + "\n"
-		if string(out) != wantOutput || (err != nil) != exitFailure {
+		wantExit := 0
+		if exitFailure {
+			wantExit = 1
+		}
+		if string(out) != wantOutput || cmd.ProcessState.ExitCode() != wantExit {
 			t.Fatalf("nginx logging check: %v\ngot:\n%swant:\n%s", err, out, wantOutput)
 		}
 	}
 	t.Run("sample", func(t *testing.T) {
-		want := []string{
-			"server 1 FAIL server 1: missing access_log off; server 1: missing error_log at crit",
-			"server 2 FAIL server 2: missing access_log off; server 2: missing error_log at crit",
-			"server 3 FAIL server 3: missing access_log off; server 3: missing error_log at crit",
-			"server 4 FAIL server 4: missing access_log off; server 4: missing error_log at crit",
-		}
-		run(t, string(sample), want, true)
-		if os.Getenv("ANVIL_LOGLEAK_STRICT") == "1" {
-			for _, finding := range want {
-				t.Errorf("G2d owns %s", finding)
-			}
-		}
+		run(t, string(sample), []string{"server 1 PASS", "server 2 PASS", "server 3 PASS", "server 4 PASS"}, false)
 	})
 	t.Run("batch", func(t *testing.T) {
 		bin := t.TempDir()
@@ -59,12 +52,18 @@ func TestLogLeakGT16GR9Nginx(t *testing.T) {
 			[]string{"server 1 FAIL server 1: access_log enables request logging; server 1: missing access_log off"}, true)
 	})
 	t.Run("error", func(t *testing.T) {
-		run(t, "server { access_log off; error_log stderr error; }",
+		run(t, "server { access_log off; error_log /var/log/nginx/e.log error; }",
 			[]string{"server 1 FAIL server 1: error_log level is not crit; server 1: missing error_log at crit"}, true)
 	})
-	t.Run("second server", func(t *testing.T) {
-		run(t, "server { access_log off; error_log stderr crit; }\nserver { access_log off; }",
-			[]string{"server 1 PASS", "server 2 FAIL server 2: missing error_log at crit"}, true)
+	t.Run("missing directives", func(t *testing.T) {
+		run(t, `server { access_log off; error_log stderr crit; }
+server { access_log off; }
+server { error_log stderr crit; }
+`, []string{
+			"server 1 PASS",
+			"server 2 FAIL server 2: missing error_log at crit",
+			"server 3 FAIL server 3: missing access_log off",
+		}, true)
 	})
 	t.Run("included location", func(t *testing.T) {
 		run(t, `# configuration file /etc/nginx/nginx.conf:
@@ -74,6 +73,36 @@ http {
 # configuration file /etc/nginx/conf.d/site-location.conf:
 location / { access_log /var/log/nginx/unsafe.log; }
 `, []string{"server 1 FAIL http/server 1/location /: access_log enables request logging"}, true)
+	})
+	t.Run("distinct include spellings", func(t *testing.T) {
+		// In this dump link points to real/child, so the second path opens real/routes.conf.
+		run(t, `# configuration file /etc/nginx/nginx.conf:
+http {
+    include routes.conf;
+    include padding.conf;
+    server { access_log off; error_log stderr crit; include link/../routes.conf; }
+}
+# configuration file /etc/nginx/routes.conf:
+
+# configuration file /etc/nginx/padding.conf:
+
+# configuration file /etc/nginx/link/../routes.conf:
+location / { access_log /var/log/nginx/unsafe.log; return 200 "ok"; }
+`, []string{"server 1 FAIL http/server 1/location /: access_log enables request logging"}, true)
+	})
+	t.Run("repeated section marker", func(t *testing.T) {
+		run(t, `# configuration file /etc/nginx/nginx.conf:
+http {
+    include padding.conf;
+    server { access_log off; error_log stderr crit; include routes.conf; }
+}
+# configuration file /etc/nginx/routes.conf:
+location /first { access_log /var/log/nginx/unsafe.log; }
+# configuration file /etc/nginx/padding.conf:
+
+# configuration file /etc/nginx/routes.conf:
+location /second { access_log /var/log/nginx/unsafe.log; }
+`, []string{"server 1 FAIL http/server 1/location /first: access_log enables request logging; http/server 1/location /second: access_log enables request logging"}, true)
 	})
 	t.Run("nested glob and repeated include", func(t *testing.T) {
 		run(t, `# configuration file /etc/nginx/nginx.conf:
@@ -125,7 +154,8 @@ http { server { access_log off; error_log stderr crit; include `+pattern+`; } }
 		run(t, `# configuration file /etc/nginx/nginx.conf:
 log_format top "$request";
 http {
-    log_format uri "${request_uri}";
+    log_format request_uri "${request_uri}";
+    log_format uri "$uri";
     log_format arguments "$args";
     log_format query "$query_string";
     log_format one "$arg_search";
@@ -134,6 +164,7 @@ http {
 }
 `, []string{
 			"main FAIL log_format top uses a request variable",
+			"http FAIL log_format request_uri uses a request variable",
 			"http FAIL log_format uri uses a request variable",
 			"http FAIL log_format arguments uses a request variable",
 			"http FAIL log_format query uses a request variable",

@@ -57,6 +57,26 @@ screen is skipped and the private key is never printed; back it up from the
 printed `.env` path yourself. See [the Install section of README.md](../../README.md#unattended-install)
 for the full variable list.
 
+## nginx logging
+
+In every nginx `server` block that fronts a node or gateway hostname, disable
+access logging and set the error log to `crit`. Use your configured error log path.
+
+```nginx
+access_log off;
+error_log /var/log/nginx/error.log crit;
+```
+
+At nginx's default `error` level, error entries can include the request line and
+its path. Keep `$request`, `$request_uri`, `$uri`, `$args`, and `$query_string`
+out of every `log_format`.
+
+Run `sudo bash scripts/nginx_log_check.sh` from the checkout once per box before
+and after an upgrade. The check reports pass or fail for each server block.
+
+A gateway that terminates TLS itself has no nginx in front. The gateway's own
+logging protections apply to those requests.
+
 ## IP-only gateway
 
 An IP-only gateway serves its API and authenticated `/mesh` over HTTPS on its

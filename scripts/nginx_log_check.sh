@@ -74,17 +74,11 @@ scan() {
         }
     }
     function unsafe_format(arg) {
-        return tolower(arg) ~ /\$(\{(request|request_uri|args|query_string|arg_[A-Za-z0-9_]+)\}|(request|request_uri|args|query_string|arg_[A-Za-z0-9_]+)([^A-Za-z0-9_]|$))/
+        return tolower(arg) ~ /\$(\{(request|request_uri|uri|args|query_string|arg_[A-Za-z0-9_]+)\}|(request|request_uri|uri|args|query_string|arg_[A-Za-z0-9_]+)([^A-Za-z0-9_]|$))/
     }
-    function absolute(path,    result, terms, count, i) {
-        if (path !~ /^\//) path = prefix path
-        count = split(path, terms, "/")
-        for (i = 1; i <= count; i++) {
-            if (terms[i] == "" || terms[i] == ".") continue
-            if (terms[i] == "..") sub(/\/[^\/]*$/, "", result)
-            else result = result "/" terms[i]
-        }
-        return result
+    # Preserve nginx path spellings. A symlink can change where .. leads.
+    function absolute(path) {
+        return path ~ /^\// ? path : prefix path
     }
     function glob(pattern,    result, i, c) {
         result = "^"
@@ -117,7 +111,7 @@ scan() {
             return
         }
         pattern = glob(target)
-        for (i = 1; i <= file; i++) {
+        for (i = 1; i <= file_count; i++) {
             if (paths[i] ~ pattern) scan_file(i)
         }
     }
@@ -181,7 +175,7 @@ scan() {
         if (depth != starting_depth || directive != "") issue("incomplete configuration in " paths[id])
         delete active[id]
     }
-    BEGIN { file = 1 }
+    BEGIN { file = file_count = 1 }
     /^# configuration file .*:$/ && !quote {
         path = substr($0, 22, length($0) - 22)
         if (!dump && !size[file]) {
@@ -189,14 +183,18 @@ scan() {
             prefix = path
             sub(/[^\/]*$/, "", prefix)
             paths[file] = absolute(path)
+            files[paths[file]] = file
         } else {
             path = absolute(path)
-            if (!reached_by_include(path) || path in files) next
-            paths[++file] = path
+            if (!reached_by_include(path)) next
+            if (!(path in files)) {
+                files[path] = ++file_count
+                paths[file_count] = path
+            }
+            file = files[path]
             head = ""
             argc = 0
         }
-        files[paths[file]] = file
         next
     }
     { lex($0) }
